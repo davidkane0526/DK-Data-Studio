@@ -47,6 +47,8 @@ function StatusMoreGlyph({ color }: { color: string }) {
 // Preservation priority. When space contracts, DevTool is folded first, then
 // memory, theme, web service, SMB; AI is the final canonical item to fold.
 const preservationPriority = (row: StatusRow) => {
+  // A running measurement stays visible longest.
+  if (/-run-status$/.test(row.id)) return 1000;
   const key = `${row.pluginId || ''}:${row.id}:${row.label}`.toLowerCase();
   if (/\bai\b|agent|dkai/.test(key)) return 600;
   if (row.synthetic === 'history' || /history|历史/.test(key)) return 550;
@@ -106,7 +108,7 @@ export function NativeStatusBar({ shell, palette, onAction, onSheet, onOverflowC
 }) {
   const allRows: StatusRow[] = (shell.statusItems || [])
     .filter(item => !item.activityId || item.activityId === shell.activityId)
-    .map(item => ({ ...item, key: `${item.pluginId}:${item.id}` }));
+    .map(item => ({ ...item, key: `${item.pluginId}:${item.id}`, label: item.pluginId === 'builtin.connectivity-center' && item.id === 'ai-agent' ? 'AI' : item.label }));
   const leftRows = allRows.filter(item => item.side === 'left');
   const rows = allRows.filter(item => item.side !== 'left');
   rows.push({ key: 'native:history', id: 'history', label: '历史', state: '', clickable: true, synthetic: 'history', title: '操作历史' });

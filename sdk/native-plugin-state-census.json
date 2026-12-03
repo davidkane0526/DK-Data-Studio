@@ -860,7 +860,7 @@
         },
         {
           "file": "src/plugins/connectivity-center/plugin.js",
-          "line": 175,
+          "line": 199,
           "kind": "property",
           "raw": "disabled",
           "state": "enabled",
@@ -868,7 +868,7 @@
         },
         {
           "file": "src/plugins/connectivity-center/plugin.js",
-          "line": 178,
+          "line": 209,
           "kind": "property",
           "raw": "disabled",
           "state": "enabled",
@@ -910,7 +910,7 @@
         },
         {
           "file": "src/plugins/connectivity-center/plugin.js",
-          "line": 180,
+          "line": 211,
           "kind": "class",
           "raw": "hidden",
           "state": "visible",
@@ -986,7 +986,7 @@
         },
         {
           "file": "src/plugins/connectivity-center/plugin.js",
-          "line": 167,
+          "line": 186,
           "name": "aria-label",
           "value": "移除引用 ${esc(row.label)}",
           "kind": "static-aria"
@@ -995,12 +995,12 @@
       "keyboard": [
         {
           "file": "src/plugins/connectivity-center/plugin.js",
-          "line": 182,
+          "line": 213,
           "key": "Enter"
         },
         {
           "file": "src/plugins/connectivity-center/plugin.js",
-          "line": 182,
+          "line": 213,
           "key": "Enter"
         }
       ],

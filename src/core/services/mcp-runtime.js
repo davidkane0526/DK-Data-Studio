@@ -8,7 +8,7 @@
   const clone=value=>{try{return structuredClone(value);}catch{try{return JSON.parse(JSON.stringify(value));}catch{return null;}}};
   const toolRows=()=>{
     const K=kernel();
-    const rows=K?.list?.()||[];
+    const rows=(K?.list?.()||[]).filter(row=>K.automationAllows?.(row.id)!==false);
     return [
       {name:'kernel_call',description:'Call any DK Data Studio kernel capability by stable tool id. This is the generic full-kernel escape hatch.',inputSchema:{type:'object',required:['tool'],properties:{tool:{type:'string'},args:{type:'object'}},additionalProperties:false},kernelId:''},
       ...rows.map(row=>({name:row.mcpName,description:`[${row.domain}] ${row.description||row.title} (kernel id: ${row.id})`,inputSchema:clone(row.inputSchema||{type:'object',properties:{}}),kernelId:row.id}))
@@ -54,7 +54,7 @@
     const id=req?.id??null;if(req?.jsonrpc!=='2.0'||typeof req?.method!=='string')return error(id,-32600,'Invalid Request');
     if(req.method==='initialize'){
       const requested=String(req.params?.protocolVersion||'');if(!requested)return error(id,-32602,'initialize requires params.protocolVersion');if(!PROTOCOLS.has(requested))return error(id,-32019,`Unsupported protocol version: ${requested}`);
-      return result(id,{protocolVersion:requested,capabilities:{tools:{listChanged:true},resources:{subscribe:false,listChanged:true}},serverInfo:{name:'DK Data Studio',version:VERSION},instructions:'This server exposes the full DK Data Studio capability kernel. Inspect kernel/tools and project/artifacts before mutating data. Use plugin tools to author and install .dkplugin packages when requested.'});
+      return result(id,{protocolVersion:requested,capabilities:{tools:{listChanged:true},resources:{subscribe:false,listChanged:true}},serverInfo:{name:'DK Data Studio',version:VERSION},instructions:'This server exposes the full DK Data Studio capability kernel. Inspect kernel/tools and project/artifacts before mutating data. Use plugin tools to author and install .dkplugin packages when requested.'+(kernel()?.guide?.()||'')});
     }
     if(protocolHeader&&!PROTOCOLS.has(protocolHeader))return error(id,-32019,`Unsupported MCP-Protocol-Version: ${protocolHeader}`);
     if(req.method==='ping')return result(id,{});

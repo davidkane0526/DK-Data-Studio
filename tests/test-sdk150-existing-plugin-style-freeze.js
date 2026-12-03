@@ -10,7 +10,7 @@ const EXPECTED_NON_MIGRATING_BLOBS=Object.freeze({
   "connectivity-center/interactive-tcp.js":"b28424c1f806525c2a9b1c22e5e84e8cb438df9f",
   "connectivity-center/interactive-tcp-panel.js":"45ed2c473b69cdb0535856d8945fe022fe25ac5d",
   "connectivity-center/plugin.css":"a63b2cb1aa3a6b716b24c409919edbfcaa14f332",
-  "connectivity-center/plugin.js":"e1f488f99ee649439607f784001b3c5529e5479e",
+  "connectivity-center/plugin.js":"81a13b30becaa80c2aa602cea9a74488d72a0768",
   "connectivity-center/plugin.json":"97d0ad3c0883bff0dbf618cb998f64755249ba61",
   "flexible-import/plugin.js":"61018d5ff02369c88d51fb173c2f9fdd6516a7c2",
   "flexible-import/plugin.json":"d128231eb1658a28131e38b4124878aaf7d0024e",

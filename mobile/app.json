@@ -26,6 +26,9 @@
       "./plugins/withDkdsAndroidNativeHost.js",
       "./plugins/withDkdsReleaseSigning.js"
     ],
-    "icon": "./assets/icon.png"
+    "icon": "./assets/icon.png",
+    "androidStatusBar": {
+      "hidden": true
+    }
   }
 }

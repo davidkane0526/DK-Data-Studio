@@ -38,4 +38,21 @@ const index=read('src/index.html'),dedicated=read('src/plugin-window/index.html'
 for(const name of ['ui/plot-pinch','scientific/chart-host','ui/look','ui/parts-runtime','project/recovery-runtime','plugins/package-check-runtime','ui/language-runtime'])
   assert(index.includes('core/'+name+'.js')&&dedicated.includes('core/'+name+'.js'),name+' must load in both windows.');
 assert(index.indexOf('scientific/chart-host.js')<index.indexOf('scientific/d3-chart-renderer.js'));
-console.log('Core UI services PASS');
+// Automation may install plugins; a measurement plugin closes the ways around its authorization.
+(async()=>{
+  const host={};
+  const context=vm.createContext({window:host,structuredClone,console});host.window=host;
+  vm.runInContext(read('src/core/host/studio-kernel-runtime.js'),context);
+  const kernel=host.DKDSKernel;
+  assert.strictEqual(kernel.automationAllows('core.capabilities.invoke',{}),true);
+  host.DKDSCapabilities={localProxy:()=>({tools:()=>[],guide:()=>'guide'})};
+  assert.strictEqual(kernel.guide(),'guide');
+  for(const id of ['plugin.package.install','plugin.package.validate'])assert.strictEqual(kernel.automationAllows(id,{}),true);
+  assert.strictEqual(kernel.automationAllows('plugin.enable',{enabled:true}),true);
+  assert.strictEqual(kernel.automationAllows('plugin.enable',{enabled:false}),false);
+  for(const id of ['core.capabilities.invoke','plugin.uninstall','runtime.automation.run']){
+    assert.strictEqual(kernel.automationAllows(id,{}),false);
+    for(const source of ['mcp','ai-agent'])await assert.rejects(kernel.call(id,{},{source}),/测量插件/);
+  }
+  console.log('Core UI services PASS');
+})().catch(error=>{console.error(error);process.exitCode=1;});

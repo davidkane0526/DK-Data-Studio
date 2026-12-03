@@ -115,7 +115,7 @@ export default function App() {
   return (
     <SafeAreaProvider>
       <SafeAreaView style={[styles.root, { backgroundColor: palette.background }]} edges={['top', 'left', 'right']}>
-        <StatusBar style={shell.theme === 'dark' ? 'light' : 'dark'} />
+        <StatusBar hidden style={shell.theme === 'dark' ? 'light' : 'dark'} />
         <NavigationBar hidden style={shell.theme === 'dark' ? 'dark' : 'light'} />
         <NativeHeader shell={shell} palette={palette} onAction={sendAction} onSheet={setSheet} onOverflowChange={setPluginOverflowKeys} />
         {webView}

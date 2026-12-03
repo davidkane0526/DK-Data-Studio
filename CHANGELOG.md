@@ -6,6 +6,8 @@
 - Connectivity: one shared interactive TCP session (`network.tcp.interactive`) and replies that end with NUL (`responseTerminator: 'nul'`). No instrument commands.
 - The window asks plugins before it closes (`dkds:prepare-to-close`). AI operation is shown by a light on desktop and Android; `tools/mobile/generate-ai-stage.js` builds the Android page.
 - Android accepts newer packages of built-in plugins. A workbench with `data.assignment: "explicit"` only gets data assigned to it by name.
+- Automation may install and enable plugins. While a plugin provides `studio.workflow` (measurements), automation may not call raw capabilities, run automation tests, or disable and remove plugins. AI chats are stored with the project.
+- Android hides the system status bar, as in DK Test Studio.
 - Not tested on real Windows and Android devices in this repository yet; the same code ran in DK Test Studio test builds.
 
 # 3.72.4 — In-app full-update smoke release (dev)

@@ -26,14 +26,34 @@
     tools.set(id,row);return descriptor(row);
   }
   function descriptor(row){return {id:row.id,mcpName:row.mcpName,domain:row.domain,title:row.title,description:row.description,version:row.version,readOnly:row.readOnly,destructive:row.destructive,network:row.network,filesystem:row.filesystem,pluginAuthoring:row.pluginAuthoring,inputSchema:clone(row.inputSchema)};}
-  function list(query={}){const q=typeof query==='string'?{domain:query}:query||{};return [...tools.values()].filter(row=>(!q.domain||row.domain===q.domain)&&(!q.readOnly||row.readOnly)&&(!q.id||row.id===q.id)).map(descriptor).sort((a,b)=>a.domain.localeCompare(b.domain)||a.id.localeCompare(b.id));}
-  function get(id){const row=tools.get(text(id));return row?descriptor(row):null;}
+  const workflowProxy=()=>window.DKDSCapabilities?.localProxy?.('studio.workflow');
+  const workflowTools=()=>(workflowProxy()?.tools?.()||[]).map(tool=>({
+    ...tool,domain:'studio',title:tool.id,mcpName:tool.id.replaceAll('.','_'),destructive:!tool.readOnly
+  }));
+  // While a measurement plugin is present, automation may install and enable plugins, but may not go
+  // around its authorization: no raw capability calls, no removing or disabling plugins.
+  const GUARDED=['core.capabilities.invoke','plugin.uninstall','runtime.automation.run'];
+  const automationAllows=(id,args)=>!workflowProxy()||!(GUARDED.includes(id)||id==='plugin.enable'&&args?.enabled===false);
+  const guide=()=>workflowProxy()?.guide?.()||'';
   const automationSource=source=>['ai-agent','mcp'].includes(source);
+  function list(query={}){const q=typeof query==='string'?{domain:query}:query||{};return [...tools.values(),...workflowTools()].filter(row=>(!q.domain||row.domain===q.domain)&&(!q.readOnly||row.readOnly)&&(!q.id||row.id===q.id)).map(descriptor).sort((a,b)=>a.domain.localeCompare(b.domain)||a.id.localeCompare(b.id));}
+  function get(id){const row=tools.get(text(id))||workflowTools().find(item=>item.id===id);return row?descriptor(row):null;}
   async function call(id,args={},context={}){
-    if(automationSource(text(context?.source))&&!context.aiPresence&&window.DKDSAiPresence){
-      const name=text(id),row=tools.get(name==='commands.run'?text(args?.id):name)||tools.get(name);
+    const name=text(id),source=String(context?.source||''),automated=automationSource(source);
+    if(source==='ai-agent'&&context.projectToken&&workflowProxy()?.scopeMatches?.(context.projectToken)!==true)
+      throw new Error('工程上下文已切换。请返回原工程后重新继续 AI 对话。');
+    const commandId=name==='commands.run'?String(args.id||''):name;
+    if(automated&&!context.aiPresence&&window.DKDSAiPresence){
+      const row=workflowTools().find(item=>item.id===commandId)||tools.get(commandId);
       return window.DKDSAiPresence.run(name,args||{},row?.readOnly===true,()=>call(id,args,{...context,aiPresence:true}));
-    }const row=tools.get(text(id));if(!row)throw new Error(`Studio kernel tool not found: ${id}`);return await row.handler(clone(args)||{},context||{},row);}
+    }
+    if(workflowTools().some(item=>item.id===commandId)){
+      const payload=name==='commands.run'?args.payload:args;
+      return window.DKDSPlugins.commands.run(commandId,clone(payload)||{}, {source:automated?'studio-'+source:source||'script'});
+    }
+    if(automated&&!automationAllows(name,args))
+      throw new Error('测量插件运行时，AI 不能使用此功能。请使用测量插件提供的工具。');
+const row=tools.get(text(id));if(!row)throw new Error(`Studio kernel tool not found: ${id}`);return await row.handler(clone(args)||{},context||{},row);}
   function describe(){const rows=list();const domains={};for(const row of rows)domains[row.domain]=(domains[row.domain]||0)+1;return {name:'DK Data Studio Kernel',version:VERSION,toolCount:rows.length,domains,capabilityRuntime:window.DKDSCapabilities?.version||'',dataModelVersion:window.DKDSData?.STORE_VERSION||'',pluginApiVersion:window.DKDSPlugins?.API_VERSION||'1.19.0',accessModel:'full-kernel-capability-registry',note:'AI Agent and MCP share this registry; raw data is fetched on demand rather than copied into the initial model context.'};}
 
   function numericStats(values=[]){
@@ -191,5 +211,5 @@
   register({id:'diagnostics.plugins',domain:'diagnostics',title:'Plugin diagnostics',description:'Read plugin kernel diagnostics and activation errors.',readOnly:true,inputSchema:jsonSchemaObject(),handler:()=>window.DKDSPlugins?.diagnostics?.()||null});
   register({id:'diagnostics.performance',domain:'diagnostics',title:'Performance diagnostics',description:'Read Studio performance counters and scheduler metrics.',readOnly:true,inputSchema:jsonSchemaObject(),handler:()=>window.DKDSPerformance?.snapshot?.()||null});
 
-  window.DKDSKernel=Object.freeze({VERSION,configure(next={}){host={...host,...next};return describe();},register,list,get,call,describe,mcpName:toolName,preview:artifactPreview,stats:artifactStats});
+  window.DKDSKernel=Object.freeze({VERSION,configure(next={}){host={...host,...next};return describe();},register,list,get,call,automationAllows,guide,describe,mcpName:toolName,preview:artifactPreview,stats:artifactStats});
 })();
