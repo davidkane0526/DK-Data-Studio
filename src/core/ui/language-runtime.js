@@ -53,20 +53,19 @@
  }
  function watch(){
   if(observer||!document.documentElement)return;
-  observer=new MutationObserver(rows=>{
+  observer=window.DKDSDOMMutationHub?.subscribe?.('core.language',rows=>{
    for(const row of rows){
     if(row.type==='characterData')textNode(row.target);
     else if(row.type==='attributes')attribute(row.target,row.attributeName);
     else for(const node of row.addedNodes)toEnglish(node);
    }
-  });
-  observer.observe(document.documentElement,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:ATTRIBUTES});
+  },{characterData:true,attributes:true,attributeFilter:ATTRIBUTES})||null;
  }
  function apply(){
   if(!document.documentElement)return;
   document.documentElement.lang=language;
   if(language==='en'){watch();toEnglish(document.documentElement);}
-  else{observer?.disconnect();observer=null;toChinese(document.documentElement);}
+  else{observer?.();observer=null;toChinese(document.documentElement);}
  }
  function announce(){
   for(const listener of [...listeners])try{listener(language);}catch(error){console.error('[DKDS language]',error);}

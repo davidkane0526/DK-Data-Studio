@@ -120,6 +120,9 @@
   }
 
   function reconnect() {
+    // Changes not delivered yet would be lost with the old observation.
+    const pending = observer?.takeRecords?.() || [];
+    if (pending.length) defer(() => dispatch(pending));
     observer?.disconnect?.();
     observerActive = false;
     stats.reconnects++;

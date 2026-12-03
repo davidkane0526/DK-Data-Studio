@@ -1,3 +1,5 @@
+> **V3.72.6 Release（dev）**：语言切换改用 DKDS 统一的页面监听；其余内容与 V3.72.5 相同。
+
 > **V3.72.5 Release — 界面部件与服务（dev）**：状态栏一键切换中英文；数据图内置双指缩放；AI 操作时显示光效；插件可直接使用数字键盘、树、分组列表等部件。已通过自动测试和浏览器比对，未在真 Windows 和平板上单独验证。
 
 > **V3.72.4 Release — DKDS 软件内更新验证版（dev）**：将完整程序版本统一提升至 V3.72.4，供已安装旧版 DKDS 的 Windows、Android 用户通过软件内版本按钮测试更新检测、下载、校验和安装。GitHub Actions 的 Windows/Android 预览发布与独立 CSS 热更新均改从 `dev` 分支发布；热更新编号 `aNNNN` 与完整程序版本独立。DKDS 只保留通用通信与原有分析能力，不包含 DKTS 或 KXCI 专用仪器逻辑。更新成功需以 Actions 发布完成和真实设备安装验证为准。
@@ -177,7 +179,7 @@
 
 > **v3.69.4 Final Archive 保持不变**：Phase E 的正式互操作合同仍冻结于 3.69.0；3.69.4 继续作为完成 Phase A–E 与真实 Android 验收后的长期归档基线。
 
-当前版本：**v3.72.5**  ·  状态：**WIP**  ·  Plugin API：**1.19.0**  ·  SDK：**1.51.90**  ·  Unit Templates：**2.5.38**  ·  Theme Contract：**3.10.0**
+当前版本：**v3.72.6**  ·  状态：**WIP**  ·  Plugin API：**1.19.0**  ·  SDK：**1.51.90**  ·  Unit Templates：**2.5.38**  ·  Theme Contract：**3.10.0**
 
 DK Data Studio 是面向科学数据分析的插件化桌面工作台。Electron、LAN Web 与移动端共享数据、算法与插件契约；Core 负责宿主无关的数据生命周期、科学绘图基础设施、Material/Theme 语义和插件运行时，具体领域分析由插件提供。
 

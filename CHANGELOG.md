@@ -1,3 +1,7 @@
+# 3.72.6 — Language switch on the shared DOM observer
+
+- The language service watches the page through `DKDSDOMMutationHub`. The hub no longer loses changes that are pending when a subscriber is added or removed.
+
 # 3.72.5 — Core UI services
 
 - Interface language is a Core service (`ctx.ui.parts.language`): one button in the status bar right of the theme, tables of Chinese and English that plugins can extend, shared with the Android shell.
