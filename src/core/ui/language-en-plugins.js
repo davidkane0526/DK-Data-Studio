@@ -2,6 +2,7 @@
  'use strict';
  // English of the DKDS analysis plugins, until each plugin registers its own table.
  window.DKDSLanguage.register('plugins',{
+  "曲线检查器":"Curve inspector",
   "未记录":"Not recorded",
   "按周期点数":"By points per cycle",
   "按时间协议":"By timing protocol",
