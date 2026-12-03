@@ -1,4 +1,4 @@
-# Unreleased — Core UI services
+# 3.72.5 — Core UI services
 
 - Interface language is a Core service (`ctx.ui.parts.language`): one button in the status bar right of the theme, tables of Chinese and English that plugins can extend, shared with the Android shell.
 - Every data plot has two-finger zoom, point marks that follow plot size and point count, and one set of quiet header icons (`ctx.ui.parts.plotIcon`). A chart without data no longer shows a grey box.
