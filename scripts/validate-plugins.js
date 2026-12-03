@@ -29,7 +29,10 @@ const requirementUsage=[
   ['ui.interaction',/ctx\.ui\.(?:interaction|interactions)\b/],['ui.interaction-behavior',/ctx\.ui\.interactionBehaviors\b/],['ui.menus',/ctx\.ui\.menus\b/],['ui.context-menus',/ctx\.ui\.contextMenus\b/],
   ['ui.activities',/ctx\.ui\.activities\b/],['ui.top-workspace',/ctx\.ui\.topWorkspace\b/],['ui.toolbar',/ctx\.ui\.toolbar\b/],
   ['ui.status-bar',/ctx\.ui\.statusBar\b/],['ui.shortcuts',/ctx\.ui\.shortcuts\b/],['ui.pages',/ctx\.ui\.pages\b/],
-  ['ui.styles',/ctx\.ui\.styles\b/],['ui.theme',/ctx\.ui\.theme\b/],['ui.portable',/ctx\.ui\.portable\b/],['ui.edit',/ctx\.ui\.edit\b/]
+  ['ui.styles',/ctx\.ui\.styles\b/],['ui.theme',/ctx\.ui\.theme\b/],['ui.portable',/ctx\.ui\.portable\b/],['ui.edit',/ctx\.ui\.edit\b/],
+  ['ui.parts',/ctx\.ui\.parts\b/],
+  ['recovery',/ctx\.recovery\b/],
+  ['packages',/ctx\.packages\b/]
 ];
 
 function fail(message) {

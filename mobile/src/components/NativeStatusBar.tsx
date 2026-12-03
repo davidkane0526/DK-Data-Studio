@@ -2,6 +2,7 @@ import React from 'react';
 import { LayoutChangeEvent, NativeSyntheticEvent, NativeTouchEvent, Pressable, ScrollView, Text, View } from 'react-native';
 import type { NativeStatusOverflowRow, NativeWebServiceState, RendererShellState, ShellSheet } from '../model/shell-types';
 import { packPriorityControls, type WidthMap } from '../model/overflow-layout';
+import { aiTarget } from '../ai/AiStage';
 import type { Palette } from '../theme/palette';
 import { shellStyles } from '../styles/shell-styles';
 
@@ -51,6 +52,7 @@ const preservationPriority = (row: StatusRow) => {
   if (row.synthetic === 'history' || /history|历史/.test(key)) return 550;
   if (/smb/.test(key)) return 500;
   if (row.synthetic === 'web-service' || /lan-web|网页服务|web/.test(key)) return 400;
+  if (row.id === 'language') return 300;
   if (/theme|主题/.test(key)) return 300;
   if (/memory|内存/.test(key)) return 200;
   if (/devtool|devtools/.test(key)) return 100;
@@ -166,7 +168,7 @@ export function NativeStatusBar({ shell, palette, onAction, onSheet, onOverflowC
     return palette.accent;
   };
   const renderRow = (item: StatusRow, measuring = false) => (
-    <Pressable
+    <Pressable ref={aiTarget(measuring ? null : `status:${item.key}`.toLowerCase())}
       key={`${measuring ? 'measure:' : ''}${item.key}`}
       disabled={measuring || item.disabled || item.clickable === false}
       onLayout={measuring ? event => measureRow(item.key, event) : undefined}
@@ -185,7 +187,7 @@ export function NativeStatusBar({ shell, palette, onAction, onSheet, onOverflowC
       <View style={shellStyles.nativeStatusItems}>
         {visible.map(item => renderRow(item))}
         {hidden.length ? (
-          <Pressable accessibilityRole="button" accessibilityLabel="更多状态项目" onPress={() => onSheet('status-overflow')} style={shellStyles.nativeStatusOverflow}>
+          <Pressable ref={aiTarget('header:status-more')} accessibilityRole="button" accessibilityLabel="更多状态项目" onPress={() => onSheet('status-overflow')} style={shellStyles.nativeStatusOverflow}>
             <StatusMoreGlyph color={dark ? '#ffffff' : palette.textSoft} />
           </Pressable>
         ) : null}

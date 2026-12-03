@@ -14,7 +14,7 @@ const NATIVE_PLUGIN_SERVICE_BLUEPRINTS=Object.freeze({
   'scientific-data-contracts':Object.freeze({services:[],migrations:[]}),
   'shell-navigation':Object.freeze({services:[],migrations:[]}),
   'standard-transport-algorithms':Object.freeze({services:[],migrations:[]}),
-  'status-monitor':Object.freeze({services:['dom','statusBar'],migrations:[Object.freeze({from:'statusBar.add',to:'status',count:4}),Object.freeze({from:'dom.style',to:'meter',count:1})]}),
+  'status-monitor':Object.freeze({services:['dom','statusBar'],migrations:[Object.freeze({from:'statusBar.add',to:'status',count:5}),Object.freeze({from:'dom.style',to:'meter',count:1})]}),
   'ter-analysis':Object.freeze({services:['activities','dom','interaction','menus','pages','portable','scientificPlot','selection','shortcuts','topWorkspace','unitTemplates'],migrations:[Object.freeze({from:'menus.add',to:'menu',count:1}),Object.freeze({from:'portable.create',to:'portable',count:1})]}),
   'thin-glass-theme':Object.freeze({services:['theme'],migrations:[]}),
   'transfer-vth-lab':Object.freeze({services:['activities','dom','interactionBehaviors','pages','settings','topWorkspace','unitTemplates'],migrations:[]}),

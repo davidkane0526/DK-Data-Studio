@@ -4,6 +4,7 @@ import type { AppStateStatus } from 'react-native';
 import type { WebView } from 'react-native-webview';
 import type { RendererShellState } from '../model/shell-types';
 import { HOST_CHANNEL, shellState } from './protocol';
+import { applyLanguage } from './language';
 import type { HostResponse } from './protocol';
 
 type PendingHostRequest = {
@@ -108,6 +109,10 @@ export function useHostBridge(setShell: React.Dispatch<React.SetStateAction<Rend
     if (req.kind === 'event' && req.event === 'ready') {
       hostReady.current = true;
       flushHostQueue();
+      return true;
+    }
+    if (req.kind === 'event' && req.event === 'language') {
+      applyLanguage(req.payload);
       return true;
     }
     if (req.kind === 'event' && req.event === 'state') {

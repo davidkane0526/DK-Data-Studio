@@ -8,7 +8,7 @@ const walk=(dir,out=[])=>{if(!fs.existsSync(dir))return out;for(const e of fs.re
 
 const core=read('src/core.css');
 const motion=read('src/styles/motion/recipes.css');
-const expected='@layer dkds.foundation, dkds.plugin, dkds.plugin-platform, dkds.structure, dkds.presentation, dkds.theme, dkds.motion, dkds.platform, dkds.window, dkds.utility;';
+const expected='@layer dkds.foundation, dkds.unit-base, dkds.plugin, dkds.plugin-platform, dkds.structure, dkds.presentation, dkds.theme, dkds.unit-look, dkds.plugin-page, dkds.motion, dkds.platform, dkds.window, dkds.unit-state, dkds.utility;';
 assert(core.startsWith(expected),'Motion must be an explicit cascade layer between Theme tokens and Platform configuration.');
 assert(core.includes('@import url("./styles/motion/recipes.css") layer(dkds.motion);'),'Core must load exactly one authored Motion Recipes entry.');
 assert(motion.includes('Temporal behavior has one authored owner'),'Motion owner contract must be explicit.');

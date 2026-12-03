@@ -107,6 +107,7 @@ const pluginAuthoringRuntime=createPluginAuthoringRuntime({app,appRoot:APP_ROOT,
 nativeSaveRuntime.installIntentTrace(ipcMain);
 
 const shutdownRuntime=createShutdownRuntime({app,
+  prepareToQuit:()=>require('./main-modules/close-guard').preparePrimaryWindowClose(primaryWindow,['dkds:prepare-to-close']),
   setAppQuitting:v=>{appQuitting=!!v;},drainAuxiliaryWindows:drainAllAuxiliaryWindows,
   prepareProjectSafety:()=>projectFileSafety?.prepareForQuit('app-before-quit'),
   stopLanUpdater:()=>lanUpdater?.stop(),stopLanWebServer:()=>lanWebServer?.stop(false),

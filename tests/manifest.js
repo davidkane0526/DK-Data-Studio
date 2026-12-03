@@ -1,5 +1,6 @@
 module.exports = {
   "test": [
+    { "file": "tests/test-v3724-core-ui-services.js", "args": [] },
     { "file": "tests/test-dkds-no-builtin-4200-external-plugin.js", "args": [] },
     { "file": "tests/test-dkds-github-update-403.js", "args": [] },
     { "file": "tests/test-dkds-startup-update-ui.js", "args": [] },
@@ -2177,6 +2178,7 @@ module.exports = {
     }
   ],
   "check": [
+    { "file": "tests/test-v3724-core-ui-services.js", "args": [] },
     { "file": "tests/test-dkds-android-update-versioning.js", "args": [] },
     { "file": "tests/test-dkds-ui-hot-release-order.js", "args": [] },
     { "file": "tests/test-dkds-update-scope.js", "args": [] },

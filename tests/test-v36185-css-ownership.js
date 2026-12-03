@@ -43,7 +43,7 @@ for(const js of walk(path.join(root,'src','plugins','ter-analysis')).filter(file
 
 // Shared and host-selected plugin styles have two explicit, ordered cascade owners.
 const styleLoader=readComposition(root,'src/core/plugins/kernel');
-assert(styleLoader.includes("requestedLayer==='dkds.plugin-platform'?'dkds.plugin-platform':'dkds.plugin'")&&styleLoader.includes('`@layer ${layer}'), 'Plugin stylesheet lifecycle must stay bounded to shared dkds.plugin or host-selected dkds.plugin-platform layers.');
+assert(styleLoader.includes("window.DKDSLook.layer(requestedLayer)")&&styleLoader.includes('`@layer ${layer}'), 'Plugin stylesheet lifecycle must stay bounded to shared dkds.plugin or host-selected dkds.plugin-platform layers.');
 
 // Mobile/plot infrastructure observes semantic markers instead of named plugins.
 const mobile=read('src/core/host/mobile-host-runtime.js'),presentation=read('src/core/ui/modules/presentation/model.js');

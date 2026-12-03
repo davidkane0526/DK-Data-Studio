@@ -26,6 +26,7 @@ const {selectionReferences}=require('../selection/data-interaction');
       this.container.classList.add('dkds-scientific-surface-host');globalThis.DKDSMaterialSurface?.apply?.(this.container,'surface');
       this.layoutState={status:'initial',width:0,height:0,preferredMinWidth:Number(spec.minWidth)||260,preferredMinHeight:Number(spec.minHeight)||180,hardMinWidth:Math.max(72,Number(spec.hardMinWidth)||112),hardMinHeight:Math.max(72,Number(spec.hardMinHeight)||96),fallbackApplied:false,compact:false,reason:'initial'};
       this.layoutFallbackOwned=false;this.legendHost=null;this.legendController=null;this.legendSoloId='';this.legendSelectedId='';this.legendGroup=null;this.legendGroupOff=null;this.legendLayoutState={enabled:false,placement:'none',count:0,rows:0,width:0,height:0,reserve:0};
+      this.pinch=window.DKDSPlotPinch?.curve(this,this.container)||null;
       this.installLegendHost();
       this.installNavigationTools();
       this.resizeObserver=window.ResizeObserver?new ResizeObserver(()=>{if(document.documentElement?.classList?.contains('dkds-split-drag-active'))return;this.clampNavigationTools();this.requestRender('resize');this.scheduleNavigationCollisionCheck();}):null;
@@ -94,14 +95,37 @@ const {selectionReferences}=require('../selection/data-interaction');
       return {...defaults,...configured};
     }
     finite(value){return Number.isFinite(Number(value));}
+    pointMarkRadius(list,x,y,width,height){
+      const steps=[];let total=0;
+      for(const points of list){
+        const every=Math.max(1,Math.floor(points.length/256));total+=points.length;
+        for(let i=1;i<points.length;i+=every){const a=points[i-1],b=points[i],d=Math.hypot(x(b.x)-x(a.x),y(this.yDisplayValue(b.y))-y(this.yDisplayValue(a.y)));if(Number.isFinite(d))steps.push(d);}
+      }
+      const largest=Math.max(2,Math.min(4,Math.min(width,height)/90));
+      if(!steps.length)return largest;
+      steps.sort((a,b)=>a-b);
+      // Many curves share one plot: also leave each point its share of the area.
+      const radius=Math.min(largest,steps[steps.length>>1]*.6,Math.sqrt(width*height/Math.max(1,total))*.32);
+      return radius<.75?0:radius;
+    }
+    pointMarksPath(points,x,y,left,top,right,bottom){
+      let d='';
+      for(const p of points){
+        if(!this.yDisplayable(p.y))continue;
+        const px=x(p.x),py=y(this.yDisplayValue(p.y));
+        if(px<left||px>right||py<top||py>bottom)continue;
+        d+='M'+px.toFixed(1)+' '+py.toFixed(1)+'h0';
+      }
+      return d;
+    }
     yDisplayValue(value){const n=Number(value);return this.displayYAxisType==='log'?Math.abs(n):n;}
     yDisplayable(value){const n=this.yDisplayValue(value);return Number.isFinite(n)&&(this.displayYAxisType!=='log'||n>0);}
     logDecadeTicks(domain){const rows=(Array.isArray(domain)?domain:[]).map(Number).filter(value=>Number.isFinite(value)&&value>0);if(rows.length<2)return rows;const lo=Math.min(...rows),hi=Math.max(...rows),from=Math.ceil(Math.log10(lo)-1e-12),to=Math.floor(Math.log10(hi)+1e-12),ticks=[];for(let exp=from;exp<=to;exp++)ticks.push(Math.pow(10,exp));if(!ticks.length){const mid=Math.pow(10,Math.round((Math.log10(lo)+Math.log10(hi))/2));if(mid>=lo&&mid<=hi)ticks.push(mid);}return ticks;}
-    curves(){const rows=this.spec.getCurves?.()||[];return Array.isArray(rows)?rows.filter(Boolean):[];}
+    curves(){if(this.pinch?.active()&&this.pinchedCurves)return this.pinchedCurves;const rows=this.spec.getCurves?.()||[];return this.pinchedCurves=Array.isArray(rows)?rows.filter(Boolean):[];}
     markers(){const rows=this.spec.getMarkers?.()||[];return Array.isArray(rows)?rows.filter(Boolean):[];}
     manipulators(){const rows=this.spec.getManipulators?.()||[];return Array.isArray(rows)?rows.filter(row=>row&&row.id&&row.kind):[];}
-    view(){const raw=this.spec.getView?.()||{};return raw&&typeof raw==='object'?raw:{};}
-    setView(next,meta={}){this.spec.setView?.(next,meta);this.spec.onViewChanged?.(next,meta);}
+    view(){const raw=(this.spec.getView||this.spec.setView?this.spec.getView?.():this.ownView)||{};return raw&&typeof raw==='object'?raw:{};}
+    setView(next,meta={}){if(!this.spec.getView&&!this.spec.setView)this.ownView={...this.ownView,...next};this.spec.setView?.(next,meta);this.spec.onViewChanged?.(next,meta);}
     toggleYAxisDisplay(meta={}){const next=this.displayYAxisType==='log'?'linear':'log';if(next==='log'&&!this.curves().some(curve=>this.normalizedPoints(curve).some(point=>Math.abs(Number(point.y))>0)))return false;const current=this.view();this.displayYAxisType=next;this.target.dataset.dkdsYScale=this.displayYAxisType;this.setView({xDomain:Array.isArray(current.xDomain)?current.xDomain.slice():null,yDomain:null},{reason:'axis-scale-toggle',...meta});this.spec.onDisplayScaleChanged?.({axis:'y',type:this.displayYAxisType,surface:this,...meta});this.requestRender('axis-scale-toggle');return this.displayYAxisType;}
     setInteraction(interaction){if(this.interaction===interaction)return;this.selectionOff?.();this.selectionOff=null;this.interaction=interaction||null;if(this.interaction?.subscribe)this.selectionOff=this.interaction.subscribe(snapshot=>{this.selectionSnapshot=snapshot;this.requestRender('entity-selection');},{immediate:true});}
     routeInteraction(gesture,target,event,payload={},extra={}){const input={gesture,target,event,payload,targetId:String(extra.targetId||payload?.marker?.id||payload?.curve?.id||payload?.manipulator?.id||''),button:extra.button};return this.behavior?.route?.(input)||{handled:false,intent:'',binding:null,input};}

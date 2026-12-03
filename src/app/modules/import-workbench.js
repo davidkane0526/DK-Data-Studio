@@ -291,7 +291,7 @@ const publishCapabilitySnapshot=(...args)=>deps.windows.publishCapabilitySnapsho
   function dataConsumerTargets(){
     const rows=window.DKDSPlugins?.manager?.list?.()||[];
     return rows.filter(row=>row?.enabled!==false&&row?.pluginType==='workbench').map(row=>({
-      id:String(row.id),label:String(row.workspaceTitle||row.name||row.id),icon:String(row.workspaceIcon||row.icon||'◇'),order:Number(row.order)||100,accepts:Array.isArray(row?.data?.accepts)?row.data.accepts.map(String):[]
+      id:String(row.id),label:String(row.workspaceTitle||row.name||row.id),icon:String(row.workspaceIcon||row.icon||'◇'),order:Number(row.order)||100,accepts:Array.isArray(row?.data?.accepts)?row.data.accepts.map(String):[],explicit:String(row?.data?.assignment||'')==='explicit'
     })).sort((a,b)=>a.order-b.order||a.label.localeCompare(b.label));
   }
 

@@ -14,9 +14,9 @@ const {pluginHostView}=require('../host-facade');
     el.dataset.pluginId = pluginId;
     el.dataset.pluginStyle = id;
     const requestedLayer=String(options?.layer||'dkds.plugin').trim();
-    const layer=requestedLayer==='dkds.plugin-platform'?'dkds.plugin-platform':'dkds.plugin';
+    const layer=window.DKDSLook.layer(requestedLayer);
     el.dataset.pluginStyleLayer=layer;
-    const css = String(cssText || '');
+    const css = window.DKDSLook.expand(cssText || '');
     el.textContent = `@layer ${layer} {\n${css}\n}`;
     // Shared plugin paint and platform presentation paint have explicit, ordered
     // cascade owners. Public ctx.ui.styles.add(...) remains in dkds.plugin; only

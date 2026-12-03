@@ -70,31 +70,12 @@
       "geometry": [],
       "services": {
         "services": [
-          "actions",
-          "components",
-          "dom",
           "interaction",
           "interactionBehaviors",
           "pages",
-          "workspaceSurface"
+          "unitTemplates"
         ],
-        "migrations": [
-          {
-            "from": "workspaceSurface.create",
-            "to": "workspace",
-            "count": 1
-          },
-          {
-            "from": "actions.mount",
-            "to": "actionRow",
-            "count": 1
-          },
-          {
-            "from": "components.mount",
-            "to": "componentTree",
-            "count": 2
-          }
-        ]
+        "migrations": []
       },
       "presentation": {
         "surfaces": [],
@@ -121,9 +102,7 @@
         "textareas": [],
         "tables": [],
         "dynamicElements": [],
-        "markers": {
-          "analysis-page-header": 2
-        },
+        "markers": {},
         "checks": [],
         "counts": {
           "buttons": 0,
@@ -703,12 +682,12 @@
           {
             "from": "menus.add",
             "to": "menu",
-            "count": 2
+            "count": 3
           },
           {
             "from": "statusBar.add",
             "to": "status",
-            "count": 2
+            "count": 3
           }
         ]
       },
@@ -748,7 +727,7 @@
           "Enter"
         ],
         "counts": {
-          "states": 11,
+          "states": 16,
           "roles": 2,
           "a11y": 8,
           "keyboard": 2,
@@ -912,7 +891,34 @@
           },
           {
             "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 70,
+            "line": 65,
+            "tag": "button",
+            "id": "",
+            "type": "",
+            "className": "",
+            "label": "×"
+          },
+          {
+            "file": "src/plugins/connectivity-center/plugin.js",
+            "line": 65,
+            "tag": "button",
+            "id": "",
+            "type": "",
+            "className": "",
+            "label": "连接"
+          },
+          {
+            "file": "src/plugins/connectivity-center/plugin.js",
+            "line": 65,
+            "tag": "button",
+            "id": "",
+            "type": "",
+            "className": "",
+            "label": "发送并接收"
+          },
+          {
+            "file": "src/plugins/connectivity-center/plugin.js",
+            "line": 81,
             "tag": "button",
             "id": "",
             "type": "",
@@ -921,7 +927,7 @@
           },
           {
             "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 71,
+            "line": 82,
             "tag": "button",
             "id": "",
             "type": "",
@@ -930,7 +936,7 @@
           },
           {
             "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 72,
+            "line": 83,
             "tag": "button",
             "id": "",
             "type": "",
@@ -939,7 +945,7 @@
           },
           {
             "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 156,
+            "line": 167,
             "tag": "button",
             "id": "",
             "type": "",
@@ -948,7 +954,7 @@
           },
           {
             "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 159,
+            "line": 170,
             "tag": "button",
             "id": "",
             "type": "",
@@ -1037,6 +1043,33 @@
             "type": "",
             "className": "",
             "label": "任意非空 Token；建议使用随机长 Token"
+          },
+          {
+            "file": "src/plugins/connectivity-center/plugin.js",
+            "line": 65,
+            "tag": "input",
+            "id": "",
+            "type": "",
+            "className": "",
+            "label": ""
+          },
+          {
+            "file": "src/plugins/connectivity-center/plugin.js",
+            "line": 65,
+            "tag": "input",
+            "id": "",
+            "type": "",
+            "className": "",
+            "label": ""
+          },
+          {
+            "file": "src/plugins/connectivity-center/plugin.js",
+            "line": 65,
+            "tag": "input",
+            "id": "",
+            "type": "",
+            "className": "",
+            "label": ""
           }
         ],
         "selects": [
@@ -1057,6 +1090,15 @@
             "type": "",
             "className": "",
             "label": "完整内核（推荐） 只读分析"
+          },
+          {
+            "file": "src/plugins/connectivity-center/plugin.js",
+            "line": 65,
+            "tag": "select",
+            "id": "",
+            "type": "",
+            "className": "",
+            "label": "自动 以太网 Wi-Fi 指定接口"
           }
         ],
         "textareas": [
@@ -1068,12 +1110,30 @@
             "type": "",
             "className": "dkai-input dkds-field-control",
             "label": ""
+          },
+          {
+            "file": "src/plugins/connectivity-center/plugin.js",
+            "line": 65,
+            "tag": "textarea",
+            "id": "",
+            "type": "",
+            "className": "",
+            "label": ""
+          },
+          {
+            "file": "src/plugins/connectivity-center/plugin.js",
+            "line": 65,
+            "tag": "textarea",
+            "id": "",
+            "type": "",
+            "className": "",
+            "label": ""
           }
         ],
         "tables": [],
         "dynamicElements": [],
         "markers": {
-          "dkds-surface-header": 3,
+          "dkds-surface-header": 4,
           "dkds-list": 6,
           "dkds-list-item": 5,
           "dkds-note": 1,
@@ -1091,7 +1151,7 @@
           },
           {
             "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 79,
+            "line": 90,
             "tag": "input",
             "id": "",
             "type": "checkbox",
@@ -1100,10 +1160,10 @@
           }
         ],
         "counts": {
-          "buttons": 22,
-          "inputs": 9,
-          "selects": 2,
-          "textareas": 1,
+          "buttons": 25,
+          "inputs": 12,
+          "selects": 3,
+          "textareas": 3,
           "checks": 2,
           "tables": 0,
           "dynamicElements": 0
@@ -1112,12 +1172,46 @@
       "stateCensus": {
         "states": [
           {
-            "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 58,
+            "file": "src/plugins/connectivity-center/interactive-tcp-panel.js",
+            "line": 13,
             "kind": "property",
             "raw": "disabled",
             "state": "enabled",
             "property": "disabled"
+          },
+          {
+            "file": "src/plugins/connectivity-center/interactive-tcp-panel.js",
+            "line": 14,
+            "kind": "property",
+            "raw": "disabled",
+            "state": "enabled",
+            "property": "disabled"
+          },
+          {
+            "file": "src/plugins/connectivity-center/interactive-tcp-panel.js",
+            "line": 16,
+            "kind": "property",
+            "raw": "disabled",
+            "state": "enabled",
+            "property": "disabled"
+          },
+          {
+            "file": "src/plugins/connectivity-center/interactive-tcp-panel.js",
+            "line": 44,
+            "kind": "class",
+            "raw": "hidden",
+            "state": "visible",
+            "className": "hidden",
+            "legacy": false
+          },
+          {
+            "file": "src/plugins/connectivity-center/interactive-tcp-panel.js",
+            "line": 45,
+            "kind": "class",
+            "raw": "hidden",
+            "state": "visible",
+            "className": "hidden",
+            "legacy": false
           },
           {
             "file": "src/plugins/connectivity-center/plugin.js",
@@ -1129,7 +1223,15 @@
           },
           {
             "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 63,
+            "line": 58,
+            "kind": "property",
+            "raw": "disabled",
+            "state": "enabled",
+            "property": "disabled"
+          },
+          {
+            "file": "src/plugins/connectivity-center/plugin.js",
+            "line": 74,
             "kind": "property",
             "raw": "checked",
             "state": "checked",
@@ -1137,7 +1239,7 @@
           },
           {
             "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 80,
+            "line": 91,
             "kind": "property",
             "raw": "disabled",
             "state": "enabled",
@@ -1145,7 +1247,7 @@
           },
           {
             "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 164,
+            "line": 175,
             "kind": "property",
             "raw": "disabled",
             "state": "enabled",
@@ -1153,7 +1255,7 @@
           },
           {
             "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 167,
+            "line": 178,
             "kind": "property",
             "raw": "disabled",
             "state": "enabled",
@@ -1195,7 +1297,7 @@
           },
           {
             "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 169,
+            "line": 180,
             "kind": "class",
             "raw": "hidden",
             "state": "visible",
@@ -1271,7 +1373,7 @@
           },
           {
             "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 156,
+            "line": 167,
             "name": "aria-label",
             "value": "移除引用 ${esc(row.label)}",
             "kind": "static-aria"
@@ -1280,17 +1382,17 @@
         "keyboard": [
           {
             "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 171,
+            "line": 182,
             "key": "Enter"
           },
           {
             "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 171,
+            "line": 182,
             "key": "Enter"
           }
         ],
         "counts": {
-          "states": 11,
+          "states": 16,
           "roles": 2,
           "a11y": 8,
           "keyboard": 2,
@@ -4291,7 +4393,7 @@
           },
           {
             "file": "src/plugins/resonance-workbench/feature-main-plot-runtime.js",
-            "line": 22,
+            "line": 23,
             "kind": "class",
             "raw": "hidden",
             "state": "visible",
@@ -4300,7 +4402,7 @@
           },
           {
             "file": "src/plugins/resonance-workbench/feature-main-plot-runtime.js",
-            "line": 33,
+            "line": 34,
             "kind": "class",
             "raw": "hidden",
             "state": "visible",
@@ -4309,7 +4411,7 @@
           },
           {
             "file": "src/plugins/resonance-workbench/feature-main-plot-runtime.js",
-            "line": 89,
+            "line": 88,
             "kind": "class",
             "raw": "hidden",
             "state": "visible",
@@ -4318,7 +4420,7 @@
           },
           {
             "file": "src/plugins/resonance-workbench/feature-main-plot-runtime.js",
-            "line": 117,
+            "line": 116,
             "kind": "class",
             "raw": "hidden",
             "state": "visible",
@@ -4327,7 +4429,7 @@
           },
           {
             "file": "src/plugins/resonance-workbench/feature-main-plot-runtime.js",
-            "line": 117,
+            "line": 116,
             "kind": "class",
             "raw": "hidden",
             "state": "visible",
@@ -4336,7 +4438,7 @@
           },
           {
             "file": "src/plugins/resonance-workbench/feature-runtime.js",
-            "line": 442,
+            "line": 449,
             "kind": "class",
             "raw": "active",
             "state": "pressed",
@@ -4345,7 +4447,7 @@
           },
           {
             "file": "src/plugins/resonance-workbench/feature-runtime.js",
-            "line": 443,
+            "line": 450,
             "kind": "class",
             "raw": "active",
             "state": "pressed",
@@ -4354,7 +4456,7 @@
           },
           {
             "file": "src/plugins/resonance-workbench/unit-presentation.js",
-            "line": 37,
+            "line": 42,
             "kind": "aria",
             "raw": "aria-hidden",
             "state": "visible",
@@ -4363,7 +4465,7 @@
           },
           {
             "file": "src/plugins/resonance-workbench/unit-presentation.js",
-            "line": 165,
+            "line": 173,
             "kind": "class",
             "raw": "hidden",
             "state": "visible",
@@ -4372,7 +4474,7 @@
           },
           {
             "file": "src/plugins/resonance-workbench/unit-presentation.js",
-            "line": 166,
+            "line": 174,
             "kind": "class",
             "raw": "hidden",
             "state": "visible",
@@ -4381,7 +4483,7 @@
           },
           {
             "file": "src/plugins/resonance-workbench/unit-presentation.js",
-            "line": 167,
+            "line": 175,
             "kind": "class",
             "raw": "hidden",
             "state": "visible",
@@ -4390,7 +4492,7 @@
           },
           {
             "file": "src/plugins/resonance-workbench/unit-presentation.js",
-            "line": 169,
+            "line": 177,
             "kind": "class",
             "raw": "hidden",
             "state": "visible",
@@ -4399,7 +4501,7 @@
           },
           {
             "file": "src/plugins/resonance-workbench/unit-presentation.js",
-            "line": 170,
+            "line": 178,
             "kind": "class",
             "raw": "hidden",
             "state": "visible",
@@ -4408,7 +4510,7 @@
           },
           {
             "file": "src/plugins/resonance-workbench/unit-presentation.js",
-            "line": 171,
+            "line": 179,
             "kind": "class",
             "raw": "hidden",
             "state": "visible",
@@ -4471,21 +4573,21 @@
         "roles": [
           {
             "file": "src/plugins/resonance-workbench/unit-presentation.js",
-            "line": 32,
+            "line": 37,
             "name": "role",
             "value": "group",
             "kind": "dynamic-attribute"
           },
           {
             "file": "src/plugins/resonance-workbench/unit-presentation.js",
-            "line": 37,
+            "line": 42,
             "name": "tabindex",
             "value": "-1",
             "kind": "dynamic-attribute"
           },
           {
             "file": "src/plugins/resonance-workbench/unit-presentation.js",
-            "line": 82,
+            "line": 90,
             "name": "role",
             "value": "dialog",
             "kind": "dynamic-attribute"
@@ -4494,42 +4596,42 @@
         "a11y": [
           {
             "file": "src/plugins/resonance-workbench/unit-presentation.js",
-            "line": 32,
+            "line": 37,
             "name": "aria-label",
             "value": "扫描可见性模式",
             "kind": "dynamic-aria"
           },
           {
             "file": "src/plugins/resonance-workbench/unit-presentation.js",
-            "line": 82,
+            "line": 90,
             "name": "aria-label",
             "value": "框选区域操作",
             "kind": "dynamic-aria"
           },
           {
             "file": "src/plugins/resonance-workbench/unit-presentation.js",
-            "line": 102,
+            "line": 110,
             "name": "aria-label",
             "value": "关闭",
             "kind": "dynamic-aria"
           },
           {
             "file": "src/plugins/resonance-workbench/unit-presentation.js",
-            "line": 113,
+            "line": 121,
             "name": "aria-label",
             "value": "缩小",
             "kind": "dynamic-aria"
           },
           {
             "file": "src/plugins/resonance-workbench/unit-presentation.js",
-            "line": 114,
+            "line": 122,
             "name": "aria-label",
             "value": "关闭",
             "kind": "dynamic-aria"
           },
           {
             "file": "src/plugins/resonance-workbench/unit-presentation.js",
-            "line": 158,
+            "line": 166,
             "name": "aria-label",
             "value": "共振分析命令",
             "kind": "dynamic-aria"
@@ -4872,7 +4974,7 @@
           {
             "from": "statusBar.add",
             "to": "status",
-            "count": 4
+            "count": 5
           },
           {
             "from": "dom.style",
@@ -4889,6 +4991,12 @@
             "id": "theme",
             "side": "right",
             "order": 10
+          },
+          {
+            "kind": "status",
+            "id": "language",
+            "side": "right",
+            "order": 11
           },
           {
             "kind": "status",
@@ -4943,7 +5051,7 @@
         "buttons": [
           {
             "file": "src/plugins/status-monitor/plugin.js",
-            "line": 38,
+            "line": 44,
             "tag": "button",
             "id": "dkdsThemeSettingsBtn",
             "type": "button",
@@ -4952,7 +5060,7 @@
           },
           {
             "file": "src/plugins/status-monitor/plugin.js",
-            "line": 39,
+            "line": 45,
             "tag": "button",
             "id": "dkdsThemePanelClose",
             "type": "button",
@@ -4961,7 +5069,7 @@
           },
           {
             "file": "src/plugins/status-monitor/plugin.js",
-            "line": 47,
+            "line": 53,
             "tag": "button",
             "id": "",
             "type": "button",
@@ -4970,7 +5078,7 @@
           },
           {
             "file": "src/plugins/status-monitor/plugin.js",
-            "line": 48,
+            "line": 54,
             "tag": "button",
             "id": "",
             "type": "button",
@@ -4979,7 +5087,7 @@
           },
           {
             "file": "src/plugins/status-monitor/plugin.js",
-            "line": 62,
+            "line": 68,
             "tag": "button",
             "id": "",
             "type": "button",
@@ -4988,7 +5096,7 @@
           },
           {
             "file": "src/plugins/status-monitor/plugin.js",
-            "line": 93,
+            "line": 99,
             "tag": "button",
             "id": "dkdsMemoryPanelClose",
             "type": "button",
@@ -4997,7 +5105,7 @@
           },
           {
             "file": "src/plugins/status-monitor/plugin.js",
-            "line": 123,
+            "line": 129,
             "tag": "button",
             "id": "",
             "type": "button",
@@ -5029,7 +5137,7 @@
         "states": [
           {
             "file": "src/plugins/status-monitor/plugin.js",
-            "line": 67,
+            "line": 73,
             "kind": "aria",
             "raw": "aria-pressed",
             "state": "pressed",
@@ -5037,7 +5145,7 @@
           },
           {
             "file": "src/plugins/status-monitor/plugin.js",
-            "line": 62,
+            "line": 68,
             "kind": "aria-static",
             "raw": "aria-selected=${active?",
             "state": "selected",
@@ -5046,7 +5154,7 @@
           },
           {
             "file": "src/plugins/status-monitor/plugin.js",
-            "line": 185,
+            "line": 191,
             "kind": "property",
             "raw": "disabled",
             "state": "enabled",
@@ -5054,7 +5162,7 @@
           },
           {
             "file": "src/plugins/status-monitor/plugin.js",
-            "line": 185,
+            "line": 191,
             "kind": "property",
             "raw": "disabled",
             "state": "enabled",
@@ -5062,7 +5170,7 @@
           },
           {
             "file": "src/plugins/status-monitor/plugin.js",
-            "line": 64,
+            "line": 70,
             "kind": "class",
             "raw": "hidden",
             "state": "visible",
@@ -5071,7 +5179,7 @@
           },
           {
             "file": "src/plugins/status-monitor/plugin.js",
-            "line": 67,
+            "line": 73,
             "kind": "class",
             "raw": "active",
             "state": "pressed",
@@ -5080,7 +5188,7 @@
           },
           {
             "file": "src/plugins/status-monitor/plugin.js",
-            "line": 71,
+            "line": 77,
             "kind": "class",
             "raw": "hidden",
             "state": "visible",
@@ -5089,7 +5197,7 @@
           },
           {
             "file": "src/plugins/status-monitor/plugin.js",
-            "line": 75,
+            "line": 81,
             "kind": "class",
             "raw": "hidden",
             "state": "visible",
@@ -5098,7 +5206,7 @@
           },
           {
             "file": "src/plugins/status-monitor/plugin.js",
-            "line": 101,
+            "line": 107,
             "kind": "class",
             "raw": "hidden",
             "state": "visible",
@@ -5107,7 +5215,7 @@
           },
           {
             "file": "src/plugins/status-monitor/plugin.js",
-            "line": 132,
+            "line": 138,
             "kind": "class",
             "raw": "hidden",
             "state": "visible",
@@ -5118,28 +5226,28 @@
         "roles": [
           {
             "file": "src/plugins/status-monitor/plugin.js",
-            "line": 43,
+            "line": 49,
             "name": "role",
             "value": "listbox",
             "kind": "static-attribute"
           },
           {
             "file": "src/plugins/status-monitor/plugin.js",
-            "line": 46,
+            "line": 52,
             "name": "role",
             "value": "group",
             "kind": "static-attribute"
           },
           {
             "file": "src/plugins/status-monitor/plugin.js",
-            "line": 62,
+            "line": 68,
             "name": "role",
             "value": "option",
             "kind": "static-attribute"
           },
           {
             "file": "src/plugins/status-monitor/plugin.js",
-            "line": 124,
+            "line": 130,
             "name": "tabindex",
             "value": "0",
             "kind": "static-attribute"
@@ -5148,35 +5256,35 @@
         "a11y": [
           {
             "file": "src/plugins/status-monitor/plugin.js",
-            "line": 38,
+            "line": 44,
             "name": "aria-label",
             "value": "主题参数",
             "kind": "static-aria"
           },
           {
             "file": "src/plugins/status-monitor/plugin.js",
-            "line": 39,
+            "line": 45,
             "name": "aria-label",
             "value": "关闭",
             "kind": "static-aria"
           },
           {
             "file": "src/plugins/status-monitor/plugin.js",
-            "line": 43,
+            "line": 49,
             "name": "aria-label",
             "value": "主题配置",
             "kind": "static-aria"
           },
           {
             "file": "src/plugins/status-monitor/plugin.js",
-            "line": 46,
+            "line": 52,
             "name": "aria-label",
             "value": "亮暗模式",
             "kind": "static-aria"
           },
           {
             "file": "src/plugins/status-monitor/plugin.js",
-            "line": 93,
+            "line": 99,
             "name": "aria-label",
             "value": "关闭",
             "kind": "static-aria"
@@ -5185,7 +5293,7 @@
         "keyboard": [
           {
             "file": "src/plugins/status-monitor/plugin.js",
-            "line": 194,
+            "line": 200,
             "key": "Escape"
           }
         ],
@@ -5821,134 +5929,7 @@
           "mobile"
         ]
       },
-      "geometry": [
-        {
-          "match": "dkds-vth-page-body|dkds-vth-workbench",
-          "unit": "workspace",
-          "variant": "standard",
-          "mechanism": "unit+accepted-geometry",
-          "role": "scientific-workspace"
-        },
-        {
-          "match": "dkds-vth-sidebar",
-          "unit": "layout",
-          "variant": "stack-comfortable",
-          "mechanism": "recipe+accepted-geometry",
-          "role": "controls-stack"
-        },
-        {
-          "match": "dkds-vth-card$",
-          "unit": "panel",
-          "variant": "plain",
-          "mechanism": "unit+accepted-geometry",
-          "role": "card"
-        },
-        {
-          "match": "dkds-vth-card-body",
-          "unit": "section",
-          "variant": "controls",
-          "mechanism": "unit+accepted-geometry",
-          "role": "card-body"
-        },
-        {
-          "match": "dkds-vth-card-head|dkds-vth-card h3",
-          "unit": "header",
-          "variant": "panel",
-          "mechanism": "unit+accepted-geometry",
-          "role": "card-header"
-        },
-        {
-          "match": "dkds-vth-field",
-          "unit": "field",
-          "variant": "integrated",
-          "mechanism": "unit+accepted-geometry",
-          "role": "field"
-        },
-        {
-          "match": "dkds-vth-check",
-          "unit": "check",
-          "variant": "checkbox",
-          "mechanism": "unit+accepted-geometry",
-          "role": "check"
-        },
-        {
-          "match": "dkds-vth-hint",
-          "unit": "note",
-          "variant": "normal",
-          "mechanism": "unit+accepted-geometry",
-          "role": "hint"
-        },
-        {
-          "match": "dkds-vth-source-badge",
-          "unit": "chip",
-          "variant": "quiet",
-          "mechanism": "unit+accepted-geometry",
-          "role": "source-badge"
-        },
-        {
-          "match": "dkds-vth-main",
-          "unit": "layout",
-          "variant": "fill-rows",
-          "mechanism": "recipe+accepted-geometry",
-          "role": "main"
-        },
-        {
-          "match": "dkds-vth-metrics",
-          "unit": "layout",
-          "variant": "metric-grid",
-          "mechanism": "recipe+accepted-geometry",
-          "role": "metrics"
-        },
-        {
-          "match": "dkds-vth-metric",
-          "unit": "metric",
-          "variant": "standard",
-          "mechanism": "unit+accepted-geometry",
-          "role": "metric"
-        },
-        {
-          "match": "dkds-vth-content-split",
-          "unit": "layout",
-          "variant": "split-results",
-          "mechanism": "recipe+accepted-geometry",
-          "role": "results-split"
-        },
-        {
-          "match": "dkds-vth-plot-card",
-          "unit": "layout",
-          "variant": "plot-card-fill",
-          "mechanism": "recipe+accepted-geometry",
-          "role": "plot-card"
-        },
-        {
-          "match": "dkds-vth-plot-head",
-          "unit": "layout",
-          "variant": "plot-card-header",
-          "mechanism": "recipe+accepted-geometry",
-          "role": "plot-header"
-        },
-        {
-          "match": "dkds-vth-plot-target",
-          "unit": "scientificPlot",
-          "variant": "curve",
-          "mechanism": "unit+accepted-geometry",
-          "role": "plot-canvas"
-        },
-        {
-          "match": "dkds-vth-results-host",
-          "unit": "layout",
-          "variant": "scroll-pane",
-          "mechanism": "recipe+accepted-geometry",
-          "role": "results-scroll"
-        },
-        {
-          "match": "dkds-vth-results-splitter",
-          "unit": "splitHandle",
-          "variant": "horizontal",
-          "mechanism": "unit+accepted-geometry",
-          "role": "splitter"
-        }
-      ],
+      "geometry": [],
       "services": {
         "services": [
           "activities",

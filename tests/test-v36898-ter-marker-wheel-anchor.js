@@ -32,7 +32,7 @@ function applyRestyle(data,update,indices){const ids=Array.isArray(indices)?indi
   assert.deepStrictEqual(Array.from(last.layout.xaxis.range),[-.25,.75],'a display rerender must preserve the current relayout/viewport instead of restoring stale layout state');
 
   const d3Context={console,structuredClone,WeakMap,Map,Set,Number,Math,DKDSStyleGate:{set(){},remove(){},setPaint(){},removePaint(){}},DKDSScientificDisplay:{},DKDSScientificHeatmapCanvas:{},DKDSScientificHeatmapSelection:{}};
-  d3Context.window=d3Context;d3Context.globalThis=d3Context;vm.createContext(d3Context);vm.runInContext(d3Code,d3Context,{filename:'d3-chart-renderer.js'});
+  d3Context.window=d3Context;d3Context.globalThis=d3Context;vm.createContext(d3Context);vm.runInContext(fs.readFileSync(path.join(root,'src/core/scientific/chart-host.js'),'utf8'),d3Context,{filename:'chart-host.js'});vm.runInContext(d3Code,d3Context,{filename:'d3-chart-renderer.js'});
   const zoomRange=d3Context.DKDSD3Renderer.geometry.zoomRange;
   const linear={domain:()=>[0,10],invert:px=>px/10};
   assert.deepStrictEqual(Array.from(zoomRange(linear,{type:'linear'},20,.5)),[1,6],'wheel zoom near the left side must stay anchored at the mouse data coordinate, not the plot center');

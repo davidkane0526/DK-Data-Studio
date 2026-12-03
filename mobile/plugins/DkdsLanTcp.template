@@ -219,24 +219,42 @@ private object DkdsLanTcp {
       val readTimeout=bounded(p.optInt("readTimeoutMs",5000),250,120000,"read timeout")
       val idleTimeout=bounded(p.optInt("idleTimeoutMs",120),20,10000,"idle timeout")
       val maxBytes=bounded(p.optInt("maxBytes",65536),1,MAX_RESPONSE_BYTES,"response size")
+      val framed=p.optString("responseTerminator","")=="nul"
+      if(framed && (bytes.isEmpty() || bytes.last()!=0.toByte() || bytes.indexOf(0.toByte())!=bytes.lastIndex))
+        throw IllegalArgumentException("Framed exchange requires one NUL-terminated request and a response.")
       row.socket.getOutputStream().apply{write(bytes);flush()}
       val output=ByteArrayOutputStream()
       val input=row.socket.getInputStream()
       val buffer=ByteArray(4096)
       row.socket.soTimeout=readTimeout
+      val deadline=System.nanoTime()+readTimeout.toLong()*1000000L
+      var frameComplete=false
       while(output.size()<maxBytes){
         try{
+          if(framed){
+            val remaining=deadline-System.nanoTime()
+            if(remaining<=0L)throw SocketTimeoutException("TCP frame deadline expired")
+            row.socket.soTimeout=((remaining+999999L)/1000000L).coerceIn(1L,readTimeout.toLong()).toInt()
+          }
           val count=input.read(buffer,0,minOf(buffer.size,maxBytes-output.size()))
           if(count<0)break
           if(count==0)continue
           output.write(buffer,0,count)
-          row.socket.soTimeout=idleTimeout
+          if(framed){
+            val end=(0 until count).firstOrNull{buffer[it]==0.toByte()}
+            if(end!=null){
+              if(end!=count-1)throw IllegalStateException("TCP received extra bytes after the response terminator.")
+              frameComplete=true
+              break
+            }
+          }else row.socket.soTimeout=idleTimeout
         }catch(error:SocketTimeoutException){
-          if(output.size()==0)throw IllegalStateException("TCP read timed out before any response; session closed to prevent stale replies.",error)
+          if(framed || output.size()==0)throw IllegalStateException("TCP read timed out before a complete response; session closed to prevent stale replies.",error)
           break
         }
       }
-      if(output.size()>=maxBytes)throw IllegalStateException("TCP response reached the configured byte limit. Session closed.")
+      if(framed && !frameComplete)throw IllegalStateException("TCP response is missing its NUL terminator.")
+      if(output.size()>=maxBytes && !frameComplete)throw IllegalStateException("TCP response reached the configured byte limit. Session closed.")
       if(output.size()==0)throw IllegalStateException("TCP peer returned an empty response.")
       val response=output.toByteArray()
       row.lastUsed=System.currentTimeMillis()

@@ -5,6 +5,7 @@ function createShutdownRuntime({
   setAppQuitting=()=>{},
   drainAuxiliaryWindows=()=>{},
   prepareProjectSafety=()=>{},
+  prepareToQuit=()=>true,
   stopLanUpdater=()=>{},
   stopLanWebServer=()=>{},
   stopMcpServer=()=>{},
@@ -70,7 +71,7 @@ function createShutdownRuntime({
     readyForQuit=true;
   };
 
-  const requestQuit=(reason='quit')=>{
+  const finishQuit=(reason='quit')=>{
     if(!shutdownPromise){
       shutdownPromise=run(reason)
         .catch(error=>logFailure('coordinator',error))
@@ -84,6 +85,8 @@ function createShutdownRuntime({
     }
     return shutdownPromise;
   };
+
+  const requestQuit=require('./close-guard').createQuitGate({isQuitting:()=>shutdownPromise,prepareToQuit,finishQuit,logFailure});
 
   const beforeQuit=event=>{
     if(readyForQuit)return;

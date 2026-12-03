@@ -45,6 +45,6 @@ export function useWebServiceController() {
       return next;
     }
   }, []);
-  useEffect(() => { void refresh(); }, [refresh]);
+  useEffect(() => { void refresh(); const timer = setInterval(() => { void refresh(); }, 2000); return () => clearInterval(timer); }, [refresh]);
   return { state, refresh };
 }

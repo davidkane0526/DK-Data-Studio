@@ -1,3 +1,13 @@
+# Unreleased — Core UI services
+
+- Interface language is a Core service (`ctx.ui.parts.language`): one button in the status bar right of the theme, tables of Chinese and English that plugins can extend, shared with the Android shell.
+- Every data plot has two-finger zoom, point marks that follow plot size and point count, and one set of quiet header icons (`ctx.ui.parts.plotIcon`). A chart without data no longer shows a grey box.
+- `ctx.ui.parts` (number pad, trees, grouped lists, drawers, alerts, compact fields), `ctx.recovery` and `ctx.packages` are declarable in `requiresCore`. Plugin sheets named `*-page.css` load above the theme and name their look with `--dkds-look`.
+- Connectivity: one shared interactive TCP session (`network.tcp.interactive`) and replies that end with NUL (`responseTerminator: 'nul'`). No instrument commands.
+- The window asks plugins before it closes (`dkds:prepare-to-close`). AI operation is shown by a light on desktop and Android; `tools/mobile/generate-ai-stage.js` builds the Android page.
+- Android accepts newer packages of built-in plugins. A workbench with `data.assignment: "explicit"` only gets data assigned to it by name.
+- Not tested on real Windows and Android devices in this repository yet; the same code ran in DK Test Studio test builds.
+
 # 3.72.4 — In-app full-update smoke release (dev)
 
 - Prepare a controlled complete application update to V3.72.4 from older DKDS builds so users can test update discovery, verified download and platform installation directly from the version button.

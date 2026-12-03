@@ -496,3 +496,19 @@ body.dkds-modern-ui input[type="number"]::-webkit-outer-spin-button{-webkit-appe
 #updatePanel .dkds-advanced-updates>summary{cursor:pointer;font-size:11px;opacity:.72;padding:6px 0}
 #updatePanel .dkds-advanced-updates>.update-status-card{margin-top:6px}
 @media(max-width:540px){#updatePanel .dkds-update-choices{grid-template-columns:1fr}}
+
+/* Unit appearance, added after the Core theme. */
+/* Green (secondary) buttons: a pure green edge in every state. Core mixes 68% of the grey
+   control border into it, and mixing in the surface colour looks grey on tablets. */
+body.dkds-modern-ui button[data-dkds-component-variant="secondary"][data-dkds-component-identity][data-dkds-component-variant],
+body.dkds-modern-ui button[data-dkds-component-variant="secondary"][data-dkds-component-identity][data-dkds-component-variant]:is(:hover,:active,:focus,:disabled){
+ border:1px solid var(--dkui-accent-alt);background-clip:padding-box;
+ -webkit-tap-highlight-color:transparent
+}
+body.dkds-modern-ui button[data-dkds-component-variant="secondary"][data-dkds-component-identity]:not(:focus-visible){box-shadow:none;outline:none}
+/* The theme's header colours at half strength, for cells that act as a header. */
+html[data-dkds-theme-header-effect="true"]{
+ --dkds-unit-header-tint:linear-gradient(var(--dkui-effect-gradient-angle,90deg),
+  color-mix(in srgb,var(--dkui-effect-header-gradient-start,transparent) 50%,transparent),
+  color-mix(in srgb,var(--dkui-effect-header-gradient-end,transparent) 50%,transparent))
+}

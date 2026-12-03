@@ -2,6 +2,7 @@ import React, { useCallback, useState } from 'react';
 import { ActivityIndicator, Linking, Pressable, StyleSheet, Text, View } from 'react-native';
 import { WebView } from 'react-native-webview';
 import type { WebViewMessageEvent } from 'react-native-webview';
+import { AI_NATIVE_FLAG, aiReset, aiWorkspace } from '../ai/AiStage';
 import type { Palette } from '../theme/palette';
 import type { RendererShellState } from '../model/shell-types';
 import { EMPTY_SHELL, LOCAL_APP, shellState, nativeHost } from '../host/protocol';
@@ -32,7 +33,7 @@ export function RendererWorkspace(props: {
   }, [resetHostBridge, resetNativeFiles, setShell]);
 
   return (
-    <View style={styles.webContainer}>
+    <View ref={aiWorkspace} collapsable={false} style={styles.webContainer}>
       <WebView
         key={rendererKey}
         ref={webRef}
@@ -53,7 +54,10 @@ export function RendererWorkspace(props: {
         textZoom={100}
         cacheEnabled
         onMessage={onMessage}
+        injectedJavaScriptBeforeContentLoaded={AI_NATIVE_FLAG}
+        injectedJavaScript={AI_NATIVE_FLAG}
         onLoadStart={() => {
+          aiReset();
           markRendererLoading();
           setShell(current => ({ ...current, ready: false }));
         }}
@@ -64,7 +68,7 @@ export function RendererWorkspace(props: {
             if(css&&css.length<400000)await hostRequest('ui-hot-style',{css}).catch(()=>{});
           }).catch(error => setLoadError(error?.message || String(error)));
         }}
-        onRenderProcessGone={() => setLoadError('Android WebView 渲染进程已退出，请重新载入工作区。')}
+        onRenderProcessGone={() => { aiReset(); setLoadError('Android WebView 渲染进程已退出，请重新载入工作区。'); }}
         onError={event => setLoadError(event.nativeEvent.description || 'WebView 加载失败')}
         onHttpError={event => setLoadError(`HTTP ${event.nativeEvent.statusCode}`)}
         onShouldStartLoadWithRequest={request => {

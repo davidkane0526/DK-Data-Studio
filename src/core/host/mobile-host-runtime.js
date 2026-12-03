@@ -329,6 +329,7 @@
 
   window.addEventListener('message',receive);document.addEventListener('message',receive);
   const announceReady=()=>post({kind:'event',event:'ready',payload:{protocol:VERSION}});announceReady();
+  window.DKDSLanguage?.mirror(row=>post({kind:'event',event:'language',payload:row}));
   window.DKDSMobileHost=Object.freeze({
     protocol:VERSION,
     configure(next={}){configured={...configured,...next};publish();},

@@ -603,13 +603,13 @@ Layout recipes are Core-owned geometry distilled from accepted native-plugin lay
 
 ## Accepted geometry vocabulary
 
-Layout geometry is Core-owned and restricted to **48 properties / 387 accepted values** distilled from frozen native-plugin geometry. Arbitrary CSS values are rejected at runtime.
+Layout geometry is Core-owned and restricted to **48 properties / 382 accepted values** distilled from frozen native-plugin geometry. Arbitrary CSS values are rejected at runtime.
 
 Accepted responsive breakpoints: `310px`, `460px`, `520px`, `620px`, `680px`, `720px`, `760px`, `900px`, `920px`, `950px`, `980px`, `1000px`, `1050px`, `1120px`, `1180px`, `1250px`
 
 | CSS property | Accepted values |
 |---|---|
-| `align-content` | `start`, `stretch` |
+| `align-content` | `start` |
 | `align-items` | `baseline`, `center`, `end`, `flex-end`, `flex-start`, `start`, `stretch` |
 | `align-self` | `center`, `end`, `flex-end`, `flex-start`, `start`, `stretch` |
 | `aspect-ratio` | `1 / 1` |
@@ -626,12 +626,12 @@ Accepted responsive breakpoints: `310px`, `460px`, `520px`, `620px`, `680px`, `7
 | `grid-column` | `1`, `1 / -1`, `1/-1`, `2`, `2 / span 2`, `auto` |
 | `grid-template-areas` | `"source source" "tool chart"`, `"source" "tool" "chart"` |
 | `grid-template-columns` | `1fr`, `1fr 1fr`, `1fr auto`, `18px minmax(0,1fr) auto`, `22px minmax(0,1fr)`, `30px minmax(120px,1fr) 70px`, `34px minmax(170px,1fr) 90px 105px`, `54px minmax(0,1fr)`, `70px minmax(0,1fr)`, `110px minmax(0,1fr)`, `120px minmax(0,1fr)`, `130px minmax(0,1fr)`, `150px minmax(0,1fr)`, `230px minmax(0,1fr)`, `235px minmax(0,1fr)`, `240px minmax(0,1fr)`, `260px minmax(0,1fr)`, `280px minmax(0,1fr)`, `290px minmax(0,1fr)`, `auto minmax(0,1fr)`, `minmax(0,1.25fr) minmax(320px,.75fr)`, `minmax(0,1fr)`, `minmax(0,1fr) 34px`, `minmax(0,1fr) auto`, `minmax(0,1fr) auto auto`, `minmax(0,1fr) auto minmax(0,1fr)`, `minmax(0,1fr) minmax(0,1fr) minmax(0,1fr) minmax(72px,.55fr)`, `minmax(0,1fr) minmax(220px,330px)`, `minmax(112px,.72fr) minmax(210px,1.3fr) minmax(90px,.5fr) minmax(118px,.64fr)`, `minmax(220px,1.45fr) repeat(4,minmax(118px,.8fr)) minmax(148px,.72fr)`, `minmax(360px,420px) minmax(0,1fr)`, `minmax(360px,520px) minmax(520px,1fr)`, `repeat(2,minmax(0,1fr))`, `repeat(2,minmax(128px,1fr))`, `repeat(2,minmax(180px,1fr)) repeat(2,minmax(132px,.62fr))`, `repeat(3,minmax(0,1fr))`, `repeat(3,minmax(128px,1fr))`, `repeat(4,minmax(0,1fr))`, `repeat(4,minmax(128px,1fr))`, `repeat(6,minmax(80px,1fr))`, `repeat(auto-fit,minmax(150px,1fr))` |
-| `grid-template-rows` | `46px minmax(0,1fr) auto auto`, `48px minmax(0,1fr)`, `48px minmax(0,1fr) auto`, `300px 260px`, `auto auto`, `auto auto auto`, `auto auto auto auto`, `auto auto auto minmax(0,1fr)`, `auto auto auto minmax(320px,1fr)`, `auto auto minmax(0,1fr) auto`, `auto minmax(0,1fr)`, `auto minmax(0,1fr) auto`, `auto minmax(0,1fr) minmax(0,.58fr)`, `minmax(0,1fr) 8px 180px`, `minmax(0,1fr) 8px var(--dkds-unit-results-height,180px)`, `minmax(0,1fr) auto`, `none` |
-| `height` | `0`, `8px`, `9px`, `18px`, `22px`, `25px`, `26px`, `34px`, `100%`, `210px`, `360px`, `380px`, `460px`, `560px`, `620px`, `auto`, `calc(100vh - 18px)`, `clamp(180px,42dvh,340px)`, `clamp(290px,44vh,360px)`, `clamp(360px,42vh,440px)`, `min(540px,calc(100vh - var(--dkds-statusbar-height,28px) - var(--dkds-status-popover-gap,8px) - 10px))`, `min(575px,calc(100vh - 92px))`, `min(670px,82vh)` |
+| `grid-template-rows` | `46px minmax(0,1fr) auto auto`, `48px minmax(0,1fr)`, `48px minmax(0,1fr) auto`, `300px 260px`, `auto auto`, `auto auto auto`, `auto auto auto auto`, `auto auto auto minmax(0,1fr)`, `auto auto auto minmax(320px,1fr)`, `auto auto minmax(0,1fr) auto`, `auto minmax(0,1fr)`, `auto minmax(0,1fr) auto`, `auto minmax(0,1fr) minmax(0,.58fr)`, `minmax(0,1fr) 8px var(--dkds-unit-results-height,180px)`, `minmax(0,1fr) auto`, `none` |
+| `height` | `0`, `8px`, `9px`, `18px`, `22px`, `25px`, `26px`, `34px`, `100%`, `210px`, `360px`, `380px`, `560px`, `620px`, `auto`, `calc(100vh - 18px)`, `clamp(180px,42dvh,340px)`, `clamp(290px,44vh,360px)`, `clamp(360px,42vh,440px)`, `min(540px,calc(100vh - var(--dkds-statusbar-height,28px) - var(--dkds-status-popover-gap,8px) - 10px))`, `min(575px,calc(100vh - 92px))`, `min(670px,82vh)` |
 | `inset` | `0`, `auto` |
 | `justify-content` | `center`, `flex-end`, `flex-start`, `space-between`, `stretch` |
 | `left` | `0`, `6px`, `10px`, `72px`, `82px` |
-| `margin` | `0`, `0 0 7px`, `0 0 8px`, `0 0 9px`, `0 12px`, `0 14px 13px`, `0 auto`, `2px 0 0`, `5px 0 0 24px`, `6px 0`, `6px 10px 0`, `7px 0`, `7px 10px 0`, `8px 0`, `8px 0 0` |
+| `margin` | `0`, `0 0 7px`, `0 0 8px`, `0 12px`, `0 14px 13px`, `0 auto`, `2px 0 0`, `5px 0 0 24px`, `6px 0`, `6px 10px 0`, `7px 0`, `7px 10px 0`, `8px 0` |
 | `margin-bottom` | `3px`, `5px`, `6px`, `7px`, `8px`, `9px`, `10px`, `12px` |
 | `margin-left` | `0`, `4px`, `6px`, `auto` |
 | `margin-right` | `2px`, `4px` |
@@ -679,7 +679,6 @@ Legacy plugin-private geometry variables are migration evidence only. Unit Templ
 | `--dkds-plot-content-flex` | `plot-view-content-geometry` | `plotView` | `1 1 0` |
 | `--dkds-plot-content-height` | `plot-view-content-geometry` | `plotView` | `auto` |
 | `--dkds-plot-content-min-height` | `plot-view-content-geometry` | `plotView` | `0px`, `320px` |
-| `--dkds-vth-results-height` | `accepted-layout-geometry` | `layout` | `minmax(0,1fr) 8px 180px` |
 | `--pulse-raw-plot-height` | `accepted-layout-geometry` | `layout` | `clamp(290px,44vh,360px)`, `clamp(360px,42vh,440px)`, `calc(clamp(360px,42vh,440px) + 60px)` |
 | `--respar-main-chrome-height` | `accepted-layout-geometry` | `layout` | `34px` |
 
@@ -1534,7 +1533,7 @@ This census is generated from frozen native plugin source and is migration evide
 |---|---:|---:|---:|---:|
 | `_template` | 0 | 0 | 0 | 0 |
 | `aurora-pop-theme` | 0 | 0 | 0 | 0 |
-| `connectivity-center` | 11 | 2 | 8 | 2 |
+| `connectivity-center` | 16 | 2 | 8 | 2 |
 | `data-center` | 20 | 2 | 1 | 1 |
 | `flexible-import` | 0 | 0 | 0 | 0 |
 | `pulse-analysis` | 8 | 0 | 0 | 0 |
@@ -1730,6 +1729,7 @@ These policies define mandatory Core chrome. Domain actions may fill only the de
 #### status-monitor
 
 - Host contribution `status` `theme`: `right` / order 10
+- Host contribution `status` `language`: `right` / order 11
 - Host contribution `status` `memory`: `right` / order 20
 - Host contribution `status` `devtools`: `right` / order 25
 - Host contribution `status` `lan-web`: `right` / order 30
@@ -2011,7 +2011,7 @@ This census is generated directly from the frozen native plugin source. It is re
 |---|---:|---:|---:|---:|---:|
 | `_template` | 0 | 0 | 0 | 0 | 0 |
 | `aurora-pop-theme` | 0 | 0 | 0 | 0 | 0 |
-| `connectivity-center` | 22 | 10 | 2 | 2 | 0 |
+| `connectivity-center` | 25 | 15 | 3 | 2 | 0 |
 | `data-center` | 3 | 0 | 0 | 0 | 0 |
 | `flexible-import` | 0 | 0 | 0 | 0 | 0 |
 | `pulse-analysis` | 0 | 0 | 0 | 1 | 0 |
@@ -2040,7 +2040,6 @@ Every geometry-bearing rule in the frozen native plugin CSS must map to a public
 | `pulse-analysis` | 43 |
 | `resonance-workbench` | 52 |
 | `ter-analysis` | 22 |
-| `transfer-vth-lab` | 18 |
 
 ### Geometry mapping details
 
@@ -2257,27 +2256,6 @@ Every geometry-bearing rule in the frozen native plugin CSS must map to a public
 - `heatmap-display-controls strong` → `layout` / `row` (role=`heatmap-control-label`, mechanism=`recipe+accepted-geometry`)
 - `heatmap-display-controls select|heatmap-display-controls input` → `field` / `analysis-control` (role=`heatmap-control`, mechanism=`unit+accepted-geometry`)
 
-#### transfer-vth-lab
-
-- `dkds-vth-page-body|dkds-vth-workbench` → `workspace` / `standard` (role=`scientific-workspace`, mechanism=`unit+accepted-geometry`)
-- `dkds-vth-sidebar` → `layout` / `stack-comfortable` (role=`controls-stack`, mechanism=`recipe+accepted-geometry`)
-- `dkds-vth-card$` → `panel` / `plain` (role=`card`, mechanism=`unit+accepted-geometry`)
-- `dkds-vth-card-body` → `section` / `controls` (role=`card-body`, mechanism=`unit+accepted-geometry`)
-- `dkds-vth-card-head|dkds-vth-card h3` → `header` / `panel` (role=`card-header`, mechanism=`unit+accepted-geometry`)
-- `dkds-vth-field` → `field` / `integrated` (role=`field`, mechanism=`unit+accepted-geometry`)
-- `dkds-vth-check` → `check` / `checkbox` (role=`check`, mechanism=`unit+accepted-geometry`)
-- `dkds-vth-hint` → `note` / `normal` (role=`hint`, mechanism=`unit+accepted-geometry`)
-- `dkds-vth-source-badge` → `chip` / `quiet` (role=`source-badge`, mechanism=`unit+accepted-geometry`)
-- `dkds-vth-main` → `layout` / `fill-rows` (role=`main`, mechanism=`recipe+accepted-geometry`)
-- `dkds-vth-metrics` → `layout` / `metric-grid` (role=`metrics`, mechanism=`recipe+accepted-geometry`)
-- `dkds-vth-metric` → `metric` / `standard` (role=`metric`, mechanism=`unit+accepted-geometry`)
-- `dkds-vth-content-split` → `layout` / `split-results` (role=`results-split`, mechanism=`recipe+accepted-geometry`)
-- `dkds-vth-plot-card` → `layout` / `plot-card-fill` (role=`plot-card`, mechanism=`recipe+accepted-geometry`)
-- `dkds-vth-plot-head` → `layout` / `plot-card-header` (role=`plot-header`, mechanism=`recipe+accepted-geometry`)
-- `dkds-vth-plot-target` → `scientificPlot` / `curve` (role=`plot-canvas`, mechanism=`unit+accepted-geometry`)
-- `dkds-vth-results-host` → `layout` / `scroll-pane` (role=`results-scroll`, mechanism=`recipe+accepted-geometry`)
-- `dkds-vth-results-splitter` → `splitHandle` / `horizontal` (role=`splitter`, mechanism=`unit+accepted-geometry`)
-
 
 ## Core behavior service catalog
 
@@ -2356,10 +2334,7 @@ Every direct native call that is not a Unit migration must appear here. This clo
 
 #### _template
 
-- Services: `actions`, `components`, `dom`, `interaction`, `interactionBehaviors`, `pages`, `workspaceSurface`
-- Migration: `workspaceSurface.create` → Unit `workspace` × 1
-- Migration: `actions.mount` → Unit `actionRow` × 1
-- Migration: `components.mount` → Unit `componentTree` × 2
+- Services: `interaction`, `interactionBehaviors`, `pages`, `unitTemplates`
 
 #### aurora-pop-theme
 
@@ -2369,8 +2344,8 @@ Every direct native call that is not a Unit migration must appear here. This clo
 
 - Services: `dom`, `layout`, `menus`, `statusBar`
 - Migration: `layout.move` → Unit `movableWindow` × 2
-- Migration: `menus.add` → Unit `menu` × 2
-- Migration: `statusBar.add` → Unit `status` × 2
+- Migration: `menus.add` → Unit `menu` × 3
+- Migration: `statusBar.add` → Unit `status` × 3
 
 #### data-center
 
@@ -2425,7 +2400,7 @@ Every direct native call that is not a Unit migration must appear here. This clo
 #### status-monitor
 
 - Services: `dom`, `statusBar`
-- Migration: `statusBar.add` → Unit `status` × 4
+- Migration: `statusBar.add` → Unit `status` × 5
 - Migration: `dom.style` → Unit `meter` × 1
 
 #### ter-analysis

@@ -15,7 +15,7 @@ function contextMenuInteractionWithin(target,ancestor){
   for(const menu of OPEN_CONTEXT_MENUS){
     const element=menu?.element,anchor=menu?.spec?.anchor||null;
     if(!element?.contains?.(target))continue;
-    if(anchor===ancestor||ancestor.contains?.(anchor))return true;
+    if(!anchor||anchor===ancestor||ancestor.contains?.(anchor))return true;
   }
   return false;
 }

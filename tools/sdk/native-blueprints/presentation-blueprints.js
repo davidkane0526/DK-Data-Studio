@@ -29,7 +29,7 @@ const NATIVE_PLUGIN_PRESENTATION_BLUEPRINTS=Object.freeze({
   'scientific-data-contracts':blueprint(),
   'shell-navigation':blueprint(),
   'standard-transport-algorithms':blueprint(),
-  'status-monitor':blueprint([], [contribution('status','theme','right',10),contribution('status','memory','right',20),contribution('status','devtools','right',25),contribution('status','lan-web','right',30)]),
+  'status-monitor':blueprint([], [contribution('status','theme','right',10),contribution('status','language','right',11),contribution('status','memory','right',20),contribution('status','devtools','right',25),contribution('status','lan-web','right',30)]),
   'ter-analysis':blueprint([
     surface('main','primary','scientific-primary',100,false),surface('data-control','prime','data-control',90,true)
   ]),

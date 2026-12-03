@@ -105,6 +105,8 @@ class DesktopPresentationShell {
     const primary=document.querySelector('#primaryActivityBar'),secondary=document.querySelector('#activityBar'),overflow=document.querySelector('#activityMoreMenu'),tools=document.querySelector('#pluginToolsMenu');
     if(!secondary)return false;
     primary?.replaceChildren();secondary.replaceChildren();overflow?.replaceChildren();
+    document.querySelector('#contextOverflowMenu')?.querySelectorAll(':scope > .activity-tab[data-dkds-context-overflow-activity="1"]')
+      .forEach(node=>node.remove());
     tools?.querySelectorAll?.('[data-tool-workspace-entry]')?.forEach?.(node=>node.remove());
     for(const item of snapshot.navigation.primary)primary?.appendChild(this.activityButton(item));
     for(const item of snapshot.navigation.secondary)secondary.appendChild(this.activityButton(item));

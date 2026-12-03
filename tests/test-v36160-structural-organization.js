@@ -46,7 +46,7 @@ assert.equal(buildCompositionSource('src/core/plugins/kernel').source,read('src/
 assert.equal(buildCompositionSource('src/app').source,read('src/generated/runtime/app.js'),'Generated App runtime must exactly match the declared composition.');
 
 const coreCss=read('src/core.css');
-assert(coreCss.startsWith('@layer dkds.foundation, dkds.plugin, dkds.plugin-platform, dkds.structure, dkds.presentation, dkds.theme, dkds.motion, dkds.platform, dkds.window, dkds.utility;'),'Core CSS must declare one explicit cascade order.');
+assert(coreCss.startsWith('@layer dkds.foundation, dkds.unit-base, dkds.plugin, dkds.plugin-platform, dkds.structure, dkds.presentation, dkds.theme, dkds.unit-look, dkds.plugin-page, dkds.motion, dkds.platform, dkds.window, dkds.unit-state, dkds.utility;'),'Core CSS must declare one explicit cascade order.');
 for(const layer of ['foundation','structure','presentation','theme','motion','platform']){
   assert(coreCss.includes(`styles/${layer}/`),`Core CSS entry must import ${layer} modules.`);
 }

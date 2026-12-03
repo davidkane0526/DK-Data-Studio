@@ -17,7 +17,7 @@ const superCss=read('src/styles/structure/super-top-contract.css');
 const dataCenter=read('src/plugins/data-center/unit-presentation.js');
 const resonance=read('src/plugins/resonance-workbench/unit-presentation.js');
 
-assert(coreCss.startsWith('@layer dkds.foundation, dkds.plugin, dkds.plugin-platform, dkds.structure, dkds.presentation, dkds.theme, dkds.motion, dkds.platform, dkds.window, dkds.utility;'),
+assert(coreCss.startsWith('@layer dkds.foundation, dkds.unit-base, dkds.plugin, dkds.plugin-platform, dkds.structure, dkds.presentation, dkds.theme, dkds.unit-look, dkds.plugin-page, dkds.motion, dkds.platform, dkds.window, dkds.unit-state, dkds.utility;'),
   'Core must keep workbench geometry below a final paint-free visibility utility.');
 assert(!coreCss.includes('dkds.state')&&!coreCss.includes('styles/state/visibility.css'),
   'Legacy dkds.state must not return; visibility is a narrow utility contract rather than a general state/paint layer.');

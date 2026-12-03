@@ -72,7 +72,10 @@
     'ui.styles':api=>!!api?.ui?.styles,
     'ui.theme':api=>!!api?.ui?.theme,
     'ui.portable':api=>!!api?.ui?.portable,
-    'ui.edit':api=>!!api?.ui?.edit
+    'ui.edit':api=>!!api?.ui?.edit,
+    'ui.parts':api=>!!api?.ui?.parts,
+    'recovery':api=>!!api?.recovery,
+    'packages':api=>!!api?.packages
   });
   const ids=Object.freeze(Object.keys(REQUIREMENTS));
   const normalize=list=>[...new Set((Array.isArray(list)?list:[]).map(v=>String(v||'').trim()).filter(Boolean))];

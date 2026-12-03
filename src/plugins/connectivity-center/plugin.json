@@ -13,9 +13,16 @@
     "ui.dom",
     "ui.menus",
     "ui.status-bar",
-    "ui.workspace"
+    "ui.workspace",
+    "events",
+    "modules"
   ],
   "entry": "plugin.js",
+  "scripts": [
+    "interactive-tcp.js",
+    "interactive-tcp-panel.js",
+    "plugin.js"
+  ],
   "enabled": true,
   "order": 34,
   "description": "Built-in generic TCP/IP communication interface, Ethernet/Wi-Fi transport, SMB browser and AI services. No instrument-specific protocol.",
@@ -26,7 +33,8 @@
     "mcp.kernel-server",
     "ui.status-bar",
     "network.tcp",
-    "network.interface.generic"
+    "network.interface.generic",
+    "network.tcp.interactive"
   ],
   "pluginType": "foundation",
   "styles": [

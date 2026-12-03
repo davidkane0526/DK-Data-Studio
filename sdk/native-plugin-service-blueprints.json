@@ -303,12 +303,12 @@
         {
           "from": "menus.add",
           "to": "menu",
-          "count": 2
+          "count": 3
         },
         {
           "from": "statusBar.add",
           "to": "status",
-          "count": 2
+          "count": 3
         }
       ]
     },
@@ -465,7 +465,7 @@
         {
           "from": "statusBar.add",
           "to": "status",
-          "count": 4
+          "count": 5
         },
         {
           "from": "dom.style",

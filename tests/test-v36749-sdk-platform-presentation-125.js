@@ -54,7 +54,7 @@ assert(layerLine.indexOf('dkds.plugin')<layerLine.indexOf('dkds.plugin-platform'
 assert(layerLine.indexOf('dkds.plugin-platform')<layerLine.indexOf('dkds.structure'));
 
 const panels=read('src/core/plugins/kernel/modules/pages/panels.js');
-assert(panels.includes("requestedLayer==='dkds.plugin-platform'?'dkds.plugin-platform':'dkds.plugin'"),'Core style injector must bound platform layer selection.');
+assert(panels.includes("window.DKDSLook.layer(requestedLayer)"),'Core style injector must bound platform layer selection.');
 const runtime=read('src/core/plugins/kernel/modules/package-runtime.js');
 assert(runtime.includes("declared==='mobile'?'mobile':'desktop'"),'Main renderer must select one active presentation host.');
 assert(runtime.includes("{layer:'dkds.plugin-platform'}"),'Selected platform styles must use the dedicated platform layer.');

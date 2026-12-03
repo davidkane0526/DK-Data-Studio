@@ -474,7 +474,7 @@
         "Enter"
       ],
       "counts": {
-        "states": 11,
+        "states": 16,
         "roles": 2,
         "a11y": 8,
         "keyboard": 2,
@@ -785,12 +785,46 @@
     "connectivity-center": {
       "states": [
         {
-          "file": "src/plugins/connectivity-center/plugin.js",
-          "line": 58,
+          "file": "src/plugins/connectivity-center/interactive-tcp-panel.js",
+          "line": 13,
           "kind": "property",
           "raw": "disabled",
           "state": "enabled",
           "property": "disabled"
+        },
+        {
+          "file": "src/plugins/connectivity-center/interactive-tcp-panel.js",
+          "line": 14,
+          "kind": "property",
+          "raw": "disabled",
+          "state": "enabled",
+          "property": "disabled"
+        },
+        {
+          "file": "src/plugins/connectivity-center/interactive-tcp-panel.js",
+          "line": 16,
+          "kind": "property",
+          "raw": "disabled",
+          "state": "enabled",
+          "property": "disabled"
+        },
+        {
+          "file": "src/plugins/connectivity-center/interactive-tcp-panel.js",
+          "line": 44,
+          "kind": "class",
+          "raw": "hidden",
+          "state": "visible",
+          "className": "hidden",
+          "legacy": false
+        },
+        {
+          "file": "src/plugins/connectivity-center/interactive-tcp-panel.js",
+          "line": 45,
+          "kind": "class",
+          "raw": "hidden",
+          "state": "visible",
+          "className": "hidden",
+          "legacy": false
         },
         {
           "file": "src/plugins/connectivity-center/plugin.js",
@@ -802,7 +836,15 @@
         },
         {
           "file": "src/plugins/connectivity-center/plugin.js",
-          "line": 63,
+          "line": 58,
+          "kind": "property",
+          "raw": "disabled",
+          "state": "enabled",
+          "property": "disabled"
+        },
+        {
+          "file": "src/plugins/connectivity-center/plugin.js",
+          "line": 74,
           "kind": "property",
           "raw": "checked",
           "state": "checked",
@@ -810,7 +852,7 @@
         },
         {
           "file": "src/plugins/connectivity-center/plugin.js",
-          "line": 80,
+          "line": 91,
           "kind": "property",
           "raw": "disabled",
           "state": "enabled",
@@ -818,7 +860,7 @@
         },
         {
           "file": "src/plugins/connectivity-center/plugin.js",
-          "line": 164,
+          "line": 175,
           "kind": "property",
           "raw": "disabled",
           "state": "enabled",
@@ -826,7 +868,7 @@
         },
         {
           "file": "src/plugins/connectivity-center/plugin.js",
-          "line": 167,
+          "line": 178,
           "kind": "property",
           "raw": "disabled",
           "state": "enabled",
@@ -868,7 +910,7 @@
         },
         {
           "file": "src/plugins/connectivity-center/plugin.js",
-          "line": 169,
+          "line": 180,
           "kind": "class",
           "raw": "hidden",
           "state": "visible",
@@ -944,7 +986,7 @@
         },
         {
           "file": "src/plugins/connectivity-center/plugin.js",
-          "line": 156,
+          "line": 167,
           "name": "aria-label",
           "value": "移除引用 ${esc(row.label)}",
           "kind": "static-aria"
@@ -953,17 +995,17 @@
       "keyboard": [
         {
           "file": "src/plugins/connectivity-center/plugin.js",
-          "line": 171,
+          "line": 182,
           "key": "Enter"
         },
         {
           "file": "src/plugins/connectivity-center/plugin.js",
-          "line": 171,
+          "line": 182,
           "key": "Enter"
         }
       ],
       "counts": {
-        "states": 11,
+        "states": 16,
         "roles": 2,
         "a11y": 8,
         "keyboard": 2,
@@ -1465,7 +1507,7 @@
         },
         {
           "file": "src/plugins/resonance-workbench/feature-main-plot-runtime.js",
-          "line": 22,
+          "line": 23,
           "kind": "class",
           "raw": "hidden",
           "state": "visible",
@@ -1474,7 +1516,7 @@
         },
         {
           "file": "src/plugins/resonance-workbench/feature-main-plot-runtime.js",
-          "line": 33,
+          "line": 34,
           "kind": "class",
           "raw": "hidden",
           "state": "visible",
@@ -1483,7 +1525,7 @@
         },
         {
           "file": "src/plugins/resonance-workbench/feature-main-plot-runtime.js",
-          "line": 89,
+          "line": 88,
           "kind": "class",
           "raw": "hidden",
           "state": "visible",
@@ -1492,7 +1534,7 @@
         },
         {
           "file": "src/plugins/resonance-workbench/feature-main-plot-runtime.js",
-          "line": 117,
+          "line": 116,
           "kind": "class",
           "raw": "hidden",
           "state": "visible",
@@ -1501,7 +1543,7 @@
         },
         {
           "file": "src/plugins/resonance-workbench/feature-main-plot-runtime.js",
-          "line": 117,
+          "line": 116,
           "kind": "class",
           "raw": "hidden",
           "state": "visible",
@@ -1510,7 +1552,7 @@
         },
         {
           "file": "src/plugins/resonance-workbench/feature-runtime.js",
-          "line": 442,
+          "line": 449,
           "kind": "class",
           "raw": "active",
           "state": "pressed",
@@ -1519,7 +1561,7 @@
         },
         {
           "file": "src/plugins/resonance-workbench/feature-runtime.js",
-          "line": 443,
+          "line": 450,
           "kind": "class",
           "raw": "active",
           "state": "pressed",
@@ -1528,7 +1570,7 @@
         },
         {
           "file": "src/plugins/resonance-workbench/unit-presentation.js",
-          "line": 37,
+          "line": 42,
           "kind": "aria",
           "raw": "aria-hidden",
           "state": "visible",
@@ -1537,7 +1579,7 @@
         },
         {
           "file": "src/plugins/resonance-workbench/unit-presentation.js",
-          "line": 165,
+          "line": 173,
           "kind": "class",
           "raw": "hidden",
           "state": "visible",
@@ -1546,7 +1588,7 @@
         },
         {
           "file": "src/plugins/resonance-workbench/unit-presentation.js",
-          "line": 166,
+          "line": 174,
           "kind": "class",
           "raw": "hidden",
           "state": "visible",
@@ -1555,7 +1597,7 @@
         },
         {
           "file": "src/plugins/resonance-workbench/unit-presentation.js",
-          "line": 167,
+          "line": 175,
           "kind": "class",
           "raw": "hidden",
           "state": "visible",
@@ -1564,7 +1606,7 @@
         },
         {
           "file": "src/plugins/resonance-workbench/unit-presentation.js",
-          "line": 169,
+          "line": 177,
           "kind": "class",
           "raw": "hidden",
           "state": "visible",
@@ -1573,7 +1615,7 @@
         },
         {
           "file": "src/plugins/resonance-workbench/unit-presentation.js",
-          "line": 170,
+          "line": 178,
           "kind": "class",
           "raw": "hidden",
           "state": "visible",
@@ -1582,7 +1624,7 @@
         },
         {
           "file": "src/plugins/resonance-workbench/unit-presentation.js",
-          "line": 171,
+          "line": 179,
           "kind": "class",
           "raw": "hidden",
           "state": "visible",
@@ -1645,21 +1687,21 @@
       "roles": [
         {
           "file": "src/plugins/resonance-workbench/unit-presentation.js",
-          "line": 32,
+          "line": 37,
           "name": "role",
           "value": "group",
           "kind": "dynamic-attribute"
         },
         {
           "file": "src/plugins/resonance-workbench/unit-presentation.js",
-          "line": 37,
+          "line": 42,
           "name": "tabindex",
           "value": "-1",
           "kind": "dynamic-attribute"
         },
         {
           "file": "src/plugins/resonance-workbench/unit-presentation.js",
-          "line": 82,
+          "line": 90,
           "name": "role",
           "value": "dialog",
           "kind": "dynamic-attribute"
@@ -1668,42 +1710,42 @@
       "a11y": [
         {
           "file": "src/plugins/resonance-workbench/unit-presentation.js",
-          "line": 32,
+          "line": 37,
           "name": "aria-label",
           "value": "扫描可见性模式",
           "kind": "dynamic-aria"
         },
         {
           "file": "src/plugins/resonance-workbench/unit-presentation.js",
-          "line": 82,
+          "line": 90,
           "name": "aria-label",
           "value": "框选区域操作",
           "kind": "dynamic-aria"
         },
         {
           "file": "src/plugins/resonance-workbench/unit-presentation.js",
-          "line": 102,
+          "line": 110,
           "name": "aria-label",
           "value": "关闭",
           "kind": "dynamic-aria"
         },
         {
           "file": "src/plugins/resonance-workbench/unit-presentation.js",
-          "line": 113,
+          "line": 121,
           "name": "aria-label",
           "value": "缩小",
           "kind": "dynamic-aria"
         },
         {
           "file": "src/plugins/resonance-workbench/unit-presentation.js",
-          "line": 114,
+          "line": 122,
           "name": "aria-label",
           "value": "关闭",
           "kind": "dynamic-aria"
         },
         {
           "file": "src/plugins/resonance-workbench/unit-presentation.js",
-          "line": 158,
+          "line": 166,
           "name": "aria-label",
           "value": "共振分析命令",
           "kind": "dynamic-aria"
@@ -1787,7 +1829,7 @@
       "states": [
         {
           "file": "src/plugins/status-monitor/plugin.js",
-          "line": 67,
+          "line": 73,
           "kind": "aria",
           "raw": "aria-pressed",
           "state": "pressed",
@@ -1795,7 +1837,7 @@
         },
         {
           "file": "src/plugins/status-monitor/plugin.js",
-          "line": 62,
+          "line": 68,
           "kind": "aria-static",
           "raw": "aria-selected=${active?",
           "state": "selected",
@@ -1804,7 +1846,7 @@
         },
         {
           "file": "src/plugins/status-monitor/plugin.js",
-          "line": 185,
+          "line": 191,
           "kind": "property",
           "raw": "disabled",
           "state": "enabled",
@@ -1812,7 +1854,7 @@
         },
         {
           "file": "src/plugins/status-monitor/plugin.js",
-          "line": 185,
+          "line": 191,
           "kind": "property",
           "raw": "disabled",
           "state": "enabled",
@@ -1820,7 +1862,7 @@
         },
         {
           "file": "src/plugins/status-monitor/plugin.js",
-          "line": 64,
+          "line": 70,
           "kind": "class",
           "raw": "hidden",
           "state": "visible",
@@ -1829,7 +1871,7 @@
         },
         {
           "file": "src/plugins/status-monitor/plugin.js",
-          "line": 67,
+          "line": 73,
           "kind": "class",
           "raw": "active",
           "state": "pressed",
@@ -1838,7 +1880,7 @@
         },
         {
           "file": "src/plugins/status-monitor/plugin.js",
-          "line": 71,
+          "line": 77,
           "kind": "class",
           "raw": "hidden",
           "state": "visible",
@@ -1847,7 +1889,7 @@
         },
         {
           "file": "src/plugins/status-monitor/plugin.js",
-          "line": 75,
+          "line": 81,
           "kind": "class",
           "raw": "hidden",
           "state": "visible",
@@ -1856,7 +1898,7 @@
         },
         {
           "file": "src/plugins/status-monitor/plugin.js",
-          "line": 101,
+          "line": 107,
           "kind": "class",
           "raw": "hidden",
           "state": "visible",
@@ -1865,7 +1907,7 @@
         },
         {
           "file": "src/plugins/status-monitor/plugin.js",
-          "line": 132,
+          "line": 138,
           "kind": "class",
           "raw": "hidden",
           "state": "visible",
@@ -1876,28 +1918,28 @@
       "roles": [
         {
           "file": "src/plugins/status-monitor/plugin.js",
-          "line": 43,
+          "line": 49,
           "name": "role",
           "value": "listbox",
           "kind": "static-attribute"
         },
         {
           "file": "src/plugins/status-monitor/plugin.js",
-          "line": 46,
+          "line": 52,
           "name": "role",
           "value": "group",
           "kind": "static-attribute"
         },
         {
           "file": "src/plugins/status-monitor/plugin.js",
-          "line": 62,
+          "line": 68,
           "name": "role",
           "value": "option",
           "kind": "static-attribute"
         },
         {
           "file": "src/plugins/status-monitor/plugin.js",
-          "line": 124,
+          "line": 130,
           "name": "tabindex",
           "value": "0",
           "kind": "static-attribute"
@@ -1906,35 +1948,35 @@
       "a11y": [
         {
           "file": "src/plugins/status-monitor/plugin.js",
-          "line": 38,
+          "line": 44,
           "name": "aria-label",
           "value": "主题参数",
           "kind": "static-aria"
         },
         {
           "file": "src/plugins/status-monitor/plugin.js",
-          "line": 39,
+          "line": 45,
           "name": "aria-label",
           "value": "关闭",
           "kind": "static-aria"
         },
         {
           "file": "src/plugins/status-monitor/plugin.js",
-          "line": 43,
+          "line": 49,
           "name": "aria-label",
           "value": "主题配置",
           "kind": "static-aria"
         },
         {
           "file": "src/plugins/status-monitor/plugin.js",
-          "line": 46,
+          "line": 52,
           "name": "aria-label",
           "value": "亮暗模式",
           "kind": "static-aria"
         },
         {
           "file": "src/plugins/status-monitor/plugin.js",
-          "line": 93,
+          "line": 99,
           "name": "aria-label",
           "value": "关闭",
           "kind": "static-aria"
@@ -1943,7 +1985,7 @@
       "keyboard": [
         {
           "file": "src/plugins/status-monitor/plugin.js",
-          "line": 194,
+          "line": 200,
           "key": "Escape"
         }
       ],

@@ -293,7 +293,10 @@ document.getElementById('key')?.addEventListener('keydown',e=>{if(e.key==='Enter
 
   safeStaticPath(urlPath) {
     const clean = decodeURIComponent(urlPath.split('?')[0]);
-    if (clean === '/app' || clean === '/app/') return path.join(this.root, 'src', 'index.html');
+    if (clean === '/app/') return path.join(this.root, 'src', 'index.html');
+    if (['/assets/dkds-icon.png', '/sdk/platform-presentation-contract.js',
+      '/sdk/theme-contract.js', '/sdk/theme-coverage-contract.js'].includes(clean))
+      return path.join(this.root, clean.slice(1));
     if (clean.startsWith('/app/')) {
       const rel = clean.slice('/app/'.length);
       const normalized = path.normalize(rel).replace(/^([.][.][/\\])+/, '');
@@ -469,6 +472,11 @@ document.getElementById('key')?.addEventListener('keydown',e=>{if(e.key==='Enter
       return;
     }
 
+    if (u.pathname === '/app') {
+      res.writeHead(302, { Location:'/app/' + u.search, 'Cache-Control':'no-store' });
+      res.end();
+      return;
+    }
     const filePath = this.safeStaticPath(u.pathname);
     if (!filePath) {
       res.writeHead(404, { 'Content-Type':'text/plain; charset=utf-8' });

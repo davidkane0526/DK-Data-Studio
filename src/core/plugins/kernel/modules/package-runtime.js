@@ -157,7 +157,7 @@ purgeRetiredPluginPreferences();
     return (Array.isArray(window.DKDS_BUILTIN_PLUGINS)?window.DKDS_BUILTIN_PLUGINS:[]).filter(row=>!RETIRED_PLUGIN_IDS.has(startupRowId(row)));
   }
   function missingBuiltinCatalogRows(){
-    const registered=new Set(definitions.filter(def=>String(def?.packageSource||'builtin')==='builtin').map(def=>String(def?.manifest?.id||'')).filter(Boolean));
+    const registered=new Set(definitions.filter(def=>['builtin','override'].includes(String(def?.packageSource||'builtin'))).map(def=>String(def?.manifest?.id||'')).filter(Boolean));
     return generatedBuiltinRows().filter(row=>{const id=startupRowId(row);return id&&!registered.has(id);});
   }
   function uniqueBuiltinRows(rows=[]){
@@ -308,7 +308,7 @@ purgeRetiredPluginPreferences();
             const file=sharedStyleFiles[i];
             const css=pkg?.files?.[file];
             if(typeof css!=='string')throw new Error(`External plugin stylesheet missing: ${file}`);
-            api.ui.styles.add(`package-style-${i}`,css);
+            if(String(file).endsWith('-page.css'))addStyle(manifest.id,`package-style-${i}`,css,{layer:'dkds.plugin-page'});else api.ui.styles.add(`package-style-${i}`,css);
           }
           for(let i=0;i<platformStyleFiles.length;i++){
             const file=platformStyleFiles[i];
@@ -507,6 +507,7 @@ purgeRetiredPluginPreferences();
     if(overrideError)throw new Error(`Installed override failed current-contract validation for ${id}: ${overrideError.error}`);
     const override=id?builtinOverrideById.get(id):null;
     if(override){
+      if(String(definitionById(id)?.packageSource||'')==='override')return;
       try{await loadOverridePackage(override);return;}
       catch(err){
         overrideLoadErrors.push({file:id,error:err.message});
@@ -541,7 +542,7 @@ purgeRetiredPluginPreferences();
         for(let i=0;i<styleSources.length;i++){
           const source=styleSources[i];
           if(typeof source?.css!=='string')throw new Error(`Built-in plugin stylesheet missing: ${id}/${source?.file||i}`);
-          api.ui.styles.add(`builtin-style-${i}`,source.css);
+          if(String(source.file).endsWith('-page.css'))addStyle(id,`builtin-style-${i}`,source.css,{layer:'dkds.plugin-page'});else api.ui.styles.add(`builtin-style-${i}`,source.css);
         }
         for(let i=0;i<platformStyleSources.length;i++){
           const source=platformStyleSources[i];

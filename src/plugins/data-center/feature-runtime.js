@@ -102,7 +102,7 @@
 
     function assignmentTargets(){try{return sourceCapability?.targets?.()||[];}catch{return [];}}
     function artifactAssignments(a){return Array.isArray(a?.metadata?.dataAssignments)?a.metadata.dataAssignments.map(String):null;}
-    function assignmentMatches(a,filter=assignmentFilter){if(filter==='all')return true;const rows=artifactAssignments(a);if(filter==='unassigned')return Array.isArray(rows)&&rows.length===0;if(!Array.isArray(rows))return false;return rows.includes('*')||rows.includes(filter);}
+    function assignmentMatches(a,filter=assignmentFilter){if(filter==='all')return true;const rows=artifactAssignments(a);if(filter==='unassigned')return Array.isArray(rows)&&rows.length===0;if(!Array.isArray(rows))return false;return rows.includes('*')&&!assignmentTargets().some(row=>String(row.id)===filter&&row.explicit===true)||rows.includes(filter);}
     function assignmentSummary(a){const rows=artifactAssignments(a);if(!Array.isArray(rows))return '';if(rows.includes('*'))return '全部分析';if(!rows.length)return '仅数据中心';const map=new Map(assignmentTargets().map(row=>[String(row.id),String(row.label||row.name||row.id)]));return rows.map(id=>map.get(id)||id).join('、');}
     function artifactOrigin(a){
       const parents=Array.isArray(a?.lineage?.parents)?a.lineage.parents.filter(Boolean):[];
@@ -138,7 +138,7 @@
     function invertVisibleArtifactSelection(){const next=selectionRuntime.invert();if(next.length)state.activeArtifactId=next.at(-1).id;artifactSelectionView?.refresh?.({reveal:false});return next.length;}
     function clearVisibleArtifactSelection(){selectionRuntime.clear();artifactSelectionView?.refresh?.({reveal:false});return true;}
     function renderAssignmentFilter(){const select=$('#dcAssignmentFilter');if(!select)return;const targets=assignmentTargets(),value=assignmentFilter;dom.html(select,'<option value="all">全部用途</option><option value="unassigned">仅数据中心</option>'+targets.map(row=>`<option value="${esc(row.id)}">${esc(row.icon||'◇')} ${esc(row.label||row.name||row.id)}</option>`).join(''));select.value=[...select.options].some(option=>option.value===value)?value:'all';assignmentFilter=select.value;}
-    function expandedAssignments(a,targets=assignmentTargets()){const raw=artifactAssignments(a)||[];return raw.includes('*')?targets.map(row=>String(row.id)):raw.slice();}
+    function expandedAssignments(a,targets=assignmentTargets()){const raw=artifactAssignments(a)||[];return raw.includes('*')?targets.filter(row=>row.explicit!==true).map(row=>String(row.id)):raw.slice();}
     async function setArtifactAssignments(rows,ids){
       const eligible=normalizeArtifactRows(rows).filter(a=>isImportedSource(a)&&sourceCapability?.setAssignments);if(!eligible.length)return false;
       for(const a of eligible){const ref=sourceRef(a);if(!ref.path&&!ref.sourcePath&&!ref.artifactId)continue;await sourceCapability.setAssignments(ref,ids);}

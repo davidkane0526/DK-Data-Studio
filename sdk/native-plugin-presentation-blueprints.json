@@ -230,6 +230,12 @@
         },
         {
           "kind": "status",
+          "id": "language",
+          "side": "right",
+          "order": 11
+        },
+        {
+          "kind": "status",
           "id": "memory",
           "side": "right",
           "order": 20

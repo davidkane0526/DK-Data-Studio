@@ -28,7 +28,7 @@ const scientificComposition=read('src/core/ui/modules/composition/scientific.js'
 const automationRuntime=(read('src/diagnostics/automation-test-runtime.js')+read('src/diagnostics/automation-smoke-cases.js'));
 const index=read('src/index.html');
 
-assert(coreCss.startsWith('@layer dkds.foundation, dkds.plugin, dkds.plugin-platform, dkds.structure, dkds.presentation, dkds.theme, dkds.motion, dkds.platform, dkds.window, dkds.utility;'),
+assert(coreCss.startsWith('@layer dkds.foundation, dkds.unit-base, dkds.plugin, dkds.plugin-platform, dkds.structure, dkds.presentation, dkds.theme, dkds.unit-look, dkds.plugin-page, dkds.motion, dkds.platform, dkds.window, dkds.unit-state, dkds.utility;'),
   'Visibility utility must be the final authored cascade layer.');
 assert(coreCss.includes('styles/utility/visibility.css')&&/:where\(\.hidden,\[hidden\]\)\{display:none;\}/.test(utility),
   'Global .hidden/[hidden] state must be single-owned by the final utility layer.');

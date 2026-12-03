@@ -28,7 +28,12 @@
   function descriptor(row){return {id:row.id,mcpName:row.mcpName,domain:row.domain,title:row.title,description:row.description,version:row.version,readOnly:row.readOnly,destructive:row.destructive,network:row.network,filesystem:row.filesystem,pluginAuthoring:row.pluginAuthoring,inputSchema:clone(row.inputSchema)};}
   function list(query={}){const q=typeof query==='string'?{domain:query}:query||{};return [...tools.values()].filter(row=>(!q.domain||row.domain===q.domain)&&(!q.readOnly||row.readOnly)&&(!q.id||row.id===q.id)).map(descriptor).sort((a,b)=>a.domain.localeCompare(b.domain)||a.id.localeCompare(b.id));}
   function get(id){const row=tools.get(text(id));return row?descriptor(row):null;}
-  async function call(id,args={},context={}){const row=tools.get(text(id));if(!row)throw new Error(`Studio kernel tool not found: ${id}`);return await row.handler(clone(args)||{},context||{},row);}
+  const automationSource=source=>['ai-agent','mcp'].includes(source);
+  async function call(id,args={},context={}){
+    if(automationSource(text(context?.source))&&!context.aiPresence&&window.DKDSAiPresence){
+      const name=text(id),row=tools.get(name==='commands.run'?text(args?.id):name)||tools.get(name);
+      return window.DKDSAiPresence.run(name,args||{},row?.readOnly===true,()=>call(id,args,{...context,aiPresence:true}));
+    }const row=tools.get(text(id));if(!row)throw new Error(`Studio kernel tool not found: ${id}`);return await row.handler(clone(args)||{},context||{},row);}
   function describe(){const rows=list();const domains={};for(const row of rows)domains[row.domain]=(domains[row.domain]||0)+1;return {name:'DK Data Studio Kernel',version:VERSION,toolCount:rows.length,domains,capabilityRuntime:window.DKDSCapabilities?.version||'',dataModelVersion:window.DKDSData?.STORE_VERSION||'',pluginApiVersion:window.DKDSPlugins?.API_VERSION||'1.19.0',accessModel:'full-kernel-capability-registry',note:'AI Agent and MCP share this registry; raw data is fetched on demand rather than copied into the initial model context.'};}
 
   function numericStats(values=[]){

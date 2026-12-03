@@ -181,10 +181,10 @@
 
   function loadInlineStyle(source,label,layer='dkds.plugin') {
     const style=document.createElement('style');
-    const resolvedLayer=String(layer||'')==='dkds.plugin-platform'?'dkds.plugin-platform':'dkds.plugin';
+    const resolvedLayer=window.DKDSLook.layer(layer);
     style.dataset.dkdsExternalWindowStyle=label;
     style.dataset.dkdsExternalWindowStyleLayer=resolvedLayer;
-    style.textContent=`@layer ${resolvedLayer} {\n${String(source||'')}\n}`;
+    style.textContent=`@layer ${resolvedLayer} {\n${window.DKDSLook.expand(source||'')}\n}`;
     document.head.appendChild(style);
     return style;
   }
@@ -726,7 +726,7 @@
       for(const file of (spec.platformStyles||[]))loadInlineStyle(externalPackageFile(spec,file),`${spec.pluginId}/${file}`,'dkds.plugin-platform');
       for(const file of (spec.platformScripts||[]))await loadTargetScript(file,'platform-presentation');
     }else{
-      for(const row of (spec.styleSources||[]))loadInlineStyle(row.css,`${spec.pluginId}/${row.file}`,'dkds.plugin');
+      for(const row of (spec.styleSources||[]))loadInlineStyle(row.css,`${spec.pluginId}/${row.file}`,window.DKDSLook.layerOf(row.file));
       for(const file of (spec.packageScripts||[spec.entry]))await loadTargetScript(file,file===spec.entry?'entry':'package');
       for(const row of (spec.platformStyleSources||[]))loadInlineStyle(row.css,`${spec.pluginId}/${row.file}`,'dkds.plugin-platform');
       for(const file of (spec.platformScripts||[]))await loadTargetScript(file,'platform-presentation');

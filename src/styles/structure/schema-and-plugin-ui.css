@@ -778,3 +778,15 @@ textarea:not(.dkds-field-control):not(.dkds-analysis-workbench *):not(.schema-pa
 .plugin-manager-authoring-ir{display:grid;grid-template-columns:auto repeat(3,minmax(0,1fr));gap:8px;align-items:center;min-width:0;}
 .plugin-manager-authoring-ir>span{min-width:0;overflow-wrap:anywhere;}
 @media(max-width:900px){.plugin-manager-authoring-ir{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.plugin-manager-authoring-ir>strong{grid-column:1/-1;}}
+
+@media (max-width:760px){
+ html[data-dkds-host="web"] .topbar-primary{height:auto;min-height:0}
+ html[data-dkds-host="web"] .topbar-primary{flex-wrap:wrap;gap:4px;padding:4px 5px}
+ html[data-dkds-host="web"] .topbar-primary>.brand{display:none}
+ html[data-dkds-host="web"] .topbar-primary>.global-commandbar{order:1}
+ html[data-dkds-host="web"] .topbar-primary>.system-commandbar{order:2}
+ html[data-dkds-host="web"] .topbar-primary :is(.global-commandbar,.system-commandbar) .toolbar-btn{
+  --dkds-command-padding-inline:5px;font-size:11px;min-width:0
+ }
+ html[data-dkds-host="web"] .topbar-primary #editMenuBtn{min-width:0}
+}

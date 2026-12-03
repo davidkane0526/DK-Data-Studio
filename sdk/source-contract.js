@@ -21,6 +21,7 @@ const PUBLIC_UI_FACADES=Object.freeze({
   tables:'ui.table',
   settings:'ui.settings',
   dialogs:'ui.dialogs',
+  parts:'ui.parts',
   selection:'ui.selection',
   interaction:'ui.interaction',
   interactions:'ui.interaction',

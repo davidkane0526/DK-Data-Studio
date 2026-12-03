@@ -1,0 +1,315 @@
+/* Unit parts: what always holds, whatever the theme. */
+.dkds-numeric-pad .dkds-keypad-row button:where(:not(.dkds-field-control)):not(.dkds-key-done){
+ background-color:color-mix(in srgb,currentColor 8%,transparent);
+ border:1px solid color-mix(in srgb,currentColor 24%,transparent)
+}
+.dkds-numeric-pad .dkds-keypad-row button:where(:not(.dkds-field-control)):not(.dkds-key-done):active{
+ background-color:color-mix(in srgb,currentColor 18%,transparent)
+}
+.dkds-numeric-pad{
+ z-index:2147483000
+}
+.dkds-numeric-pad .dkds-keypad-handle{
+ height:33.6px;
+ min-height:0;
+ padding-block:2px
+}
+.dkds-rail-drawer{
+ z-index:2147483000
+}
+.dkds-compact-alert{
+ z-index:2147483000
+}
+.dkds-numeric-pad .dkds-keypad-row button:where(:not(.dkds-field-control)){
+ font-size:13.2px;
+ height:33px;
+ min-height:33px
+}
+.dkds-numeric-pad .dkds-keypad-functions button:where(:not(.dkds-field-control)),
+.dkds-numeric-pad .dkds-keypad-foot button:where(:not(.dkds-field-control)){
+ height:28.6px;
+ min-height:28.6px
+}
+.dkds-numeric-pad .dkds-numeric-display :is(input,.dkds-field-control){
+ font-size:13.2px;
+ height:33px;
+ min-height:33px
+}
+.dkds-rail-drawer.dkds-rail-drawer.dkds-fixed-popover{
+ border:0;
+ border-radius:0 6px 6px 0;
+ background:color-mix(in srgb,var(--accent-primary,rgb(54 102 191)) 21%,var(--surface-primary,white));
+ box-shadow:none
+}
+.dkds-rail-drawer .dkds-rail-drawer-actions button.dkds-rail-anchor{
+ background:color-mix(in srgb,var(--accent-primary,rgb(54 102 191)) 36%,var(--surface-primary,white));
+ box-shadow:inset 3px 0 var(--accent-primary,rgb(54 102 191)),4px 0 7px -2px rgb(16 36 80/.3)
+}
+.dkds-tree .dkds-tree-row .dkds-list-item:is(.selected,[data-dkds-component-identity=menuItem]){
+ border-radius:0
+}
+.dkds-tree .dkds-tree-row .dkds-list-item.selected{
+ background:transparent;
+ border-color:transparent;
+ box-shadow:none
+}
+.dkds-rail-drawer .dkds-rail-drawer-actions button{
+ padding:0;
+ border-radius:0;
+ border:0
+}
+.dkds-rail-drawer .dkds-rail-drawer-actions button{
+ height:var(--dkds-rail-height,38px);
+ min-height:var(--dkds-rail-height,38px)
+}
+.dkds-grouped-records.dkds-grouped-records .dkds-list-item{
+ border:0;
+ border-radius:0
+}
+.dkds-grouped-records.dkds-grouped-records .dkds-list-item.selected{
+ box-shadow:inset 3px 0 var(--accent-primary,rgb(54 102 191))
+}
+.dkds-grouped-columns .dkds-grouped-column{
+ justify-self:start;
+ justify-content:flex-start;
+ min-block-size:26px;
+ padding:2px 8px;
+ border:0;
+ border-radius:5px;
+ background:transparent
+}
+.dkds-grouped-columns .dkds-grouped-column:hover{
+ background:color-mix(in srgb,var(--accent-primary,rgb(54 102 191)) 10%,transparent)
+}
+.dkds-grouped-columns .dkds-grouped-column[data-dkds-filtered]{
+ color:var(--accent-primary,rgb(54 102 191));
+ background:color-mix(in srgb,var(--accent-primary,rgb(54 102 191)) 12%,transparent)
+}
+[data-dkds-nav-rail="true"] .dkds-tree-row.dkds-tree-row{
+ align-items:stretch
+}
+[data-dkds-nav-rail="true"] .dkds-tree-row.dkds-tree-row>.dkds-list{
+ align-self:stretch;
+ block-size:auto;
+ display:flex
+}
+[data-dkds-nav-rail="true"] .dkds-tree-row.dkds-tree-row .dkds-list-item{
+ block-size:auto;
+ min-block-size:100%;
+ border:0;
+ border-radius:0
+}
+[data-dkds-nav-rail="true"] .dkds-tree-row.dkds-tree-row .dkds-list-item:hover{
+ background:color-mix(in srgb,var(--accent-primary,rgb(54 102 191)) 12%,transparent)
+}
+[data-dkds-nav-rail="true"] .dkds-tree-branch{
+ border-radius:0
+}
+.dkds-tree-leaves:not([data-dkds-nav-rail="true"] *)>.dkds-tree-row:has(>.dkds-list>.dkds-list-item.selected){
+ margin-inline-start:-7px;
+ padding-inline-start:7px
+}
+.dkds-tree-group:not([data-dkds-nav-rail="true"] *)>.dkds-tree-row:has(>.dkds-list>.dkds-list-item.selected){
+ margin-inline-start:-11px;
+ padding-inline-start:11px
+}
+.dkds-tree-row:not([data-dkds-nav-rail="true"] *).dkds-tree-row:has(>.dkds-list>.dkds-list-item.selected)::before{
+ content:none
+}
+.dkds-grouped-records.dkds-grouped-records .dkds-list-item.selected{
+ box-shadow:inset 3px 0 var(--accent-primary,rgb(54 102 191)),0 1px color-mix(in srgb,var(--accent-primary,rgb(54 102 191)) 9%,var(--surface-primary,white))
+}
+.dkds-rail-drawer.dkds-rail-drawer.dkds-fixed-popover{
+ background:color-mix(in srgb,color-mix(in srgb,var(--accent-primary,rgb(54 102 191)) 34%,var(--surface-primary,white)) 34%,transparent);
+ -webkit-backdrop-filter:blur(5px) saturate(1.5);
+ backdrop-filter:blur(5px) saturate(1.5)
+}
+@supports (color:light-dark(white,black)){
+.dkds-rail-drawer.dkds-rail-drawer.dkds-fixed-popover{
+ background:light-dark(color-mix(in srgb,color-mix(in srgb,var(--accent-primary,rgb(54 102 191)) 34%,var(--surface-primary,white)) 34%,transparent),
+   color-mix(in srgb,color-mix(in srgb,var(--accent-primary,rgb(54 102 191)) 42%,rgb(116 128 172)) 42%,transparent))
+}
+}
+@supports (color:light-dark(white,black)){
+.dkds-rail-drawer .dkds-rail-drawer-actions button.dkds-rail-anchor{
+ background:light-dark(color-mix(in srgb,var(--accent-primary,rgb(54 102 191)) 36%,var(--surface-primary,white)),
+   color-mix(in srgb,var(--accent-primary,rgb(54 102 191)) 46%,rgb(62 72 108)))
+}
+}
+@supports (color:light-dark(white,black)){
+.dkds-rail-drawer .dkds-rail-drawer-actions button{
+ color:light-dark(var(--text-primary,black),rgb(238 242 255))
+}
+}
+.dkds-tree-row:not([data-dkds-nav-rail="true"] *).dkds-tree-row:not(:has(>.dkds-list>.dkds-list-item.selected)):hover{
+ background:color-mix(in srgb,var(--accent-primary,rgb(54 102 191)) 8%,transparent)
+}
+.dkds-tree-row:not([data-dkds-nav-rail="true"] *).dkds-tree-row .dkds-list-item:hover{
+ background:transparent;
+ border-color:transparent;
+ box-shadow:none
+}
+.dkds-tree .dkds-tree-row>button:where(:not(.dkds-field-control)){
+ align-self:center;
+ inline-size:26px;
+ min-inline-size:26px;
+ block-size:24px;
+ min-block-size:24px;
+ margin:0 2px;
+ padding:0;
+ border-radius:5px;
+ box-shadow:none;
+ border-color:transparent
+}
+.dkds-tree .dkds-tree-row>button:where(:not(.dkds-field-control)):hover{
+ background:color-mix(in srgb,var(--accent-primary,rgb(54 102 191)) 16%,transparent)
+}
+.dkds-grouped-columns .dkds-grouped-column.dkds-grouped-column,
+.dkds-grouped-columns .dkds-grouped-column.dkds-grouped-column:hover,
+.dkds-grouped-columns .dkds-grouped-column.dkds-grouped-column[data-dkds-filtered]{
+ background:transparent;
+ box-shadow:none;
+ border:0;
+ border-radius:0;
+ padding:0;
+ -webkit-backdrop-filter:none;
+ backdrop-filter:none
+}
+.dkds-grouped-columns .dkds-grouped-column>button.dkds-action-button{
+ display:inline-flex;
+ justify-content:flex-start;
+ min-block-size:26px;
+ padding:0;
+ margin:0;
+ border:0;
+ border-radius:0;
+ background:transparent;
+ box-shadow:none
+}
+.dkds-grouped-columns .dkds-grouped-column>button:is(:hover,[aria-expanded="true"]),
+.dkds-grouped-columns .dkds-grouped-column[data-dkds-filtered]>button{
+ color:var(--accent-primary,rgb(54 102 191))
+}
+.dkds-grouped-columns .dkds-grouped-column .dkds-action-caret{
+ font-size:0
+}
+.dkds-grouped-columns.dkds-grouped-columns{
+ padding-inline-start:36px
+}
+.dkds-rail-drawer.dkds-rail-drawer.dkds-fixed-popover{
+ box-shadow:inset 0 1px rgb(255 255 255/.45),inset -1px 0 rgb(255 255 255/.4),inset 0 -1px rgb(255 255 255/.18)
+}
+@supports (color:light-dark(white,black)){
+.dkds-rail-drawer.dkds-rail-drawer.dkds-fixed-popover{
+ box-shadow:inset 0 1px light-dark(rgb(255 255 255/.45),transparent),inset -1px 0 light-dark(rgb(255 255 255/.4),transparent),inset 0 -1px light-dark(rgb(255 255 255/.18),transparent)
+}
+}
+.dkds-grouped-records.dkds-grouped-records .dkds-list-item{
+ min-block-size:26px
+}
+.dkds-grouped-records.dkds-grouped-records,
+.dkds-grouped-records.dkds-grouped-records>.dkds-list{
+ max-block-size:none;
+ overflow:visible
+}
+[data-dkds-header="line"][data-dkds-header]{
+ display:flex;flex-direction:row;flex-wrap:nowrap;align-items:center
+}
+[data-dkds-header="line"]>:first-child{
+ flex:1 1 auto;min-width:0
+}
+[data-dkds-header="line"]>:last-child{
+ flex:none;flex-wrap:nowrap;inline-size:auto;max-inline-size:100%;margin-inline-start:auto
+}
+[data-dkds-header="compact"] .dkds-plot-view-head{
+ box-sizing:border-box;height:35px;min-height:35px;max-height:35px
+}
+/* The + and - of a parameter row: opaque edges, the minus red, both drawn as lines. */
+button:where(:not(.dkds-field-control))[data-dkds-row-button]{
+ --dkds-row-add:rgb(15 159 154);--dkds-row-remove:var(--danger,rgb(210 59 69));--dkds-row-base:var(--surface-primary,white);
+ box-sizing:border-box;border-radius:6px;box-shadow:none;opacity:1
+}
+button:where(:not(.dkds-field-control))[data-dkds-row-button="add"]{
+ color:var(--dkds-row-add);
+ background:color-mix(in srgb,var(--dkds-row-add) 10%,var(--dkds-row-base)) padding-box
+}
+button:where(:not(.dkds-field-control))[data-dkds-row-button="remove"]{
+ color:var(--dkds-row-remove);border:1px solid color-mix(in srgb,var(--dkds-row-remove) 55%,var(--dkds-row-base));
+ background:color-mix(in srgb,var(--dkds-row-remove) 9%,var(--dkds-row-base)) padding-box;
+ block-size:28px;min-block-size:28px;max-block-size:28px;padding-block:0
+}
+button:where(:not(.dkds-field-control))[data-dkds-row-button="remove"]:not(:empty){
+ font-size:0
+}
+button:where(:not(.dkds-field-control))[data-dkds-row-button]::after{
+ content:'';position:absolute;inset:0;margin:auto;inline-size:10px;block-size:1px;background:currentColor;pointer-events:none
+}
+button:where(:not(.dkds-field-control))[data-dkds-row-button="remove"]::after{
+ background:var(--dkds-row-remove)
+}
+button:where(:not(.dkds-field-control))[data-dkds-row-button="add"]::before{
+ content:'';position:absolute;inset:0;margin:auto;inline-size:1px;block-size:10px;background:currentColor;pointer-events:none
+}
+[data-dkds-nav-rail="true"][data-dkds-nav-rail] :is(.dkds-tree-branch,.dkds-tree-groups,.dkds-tree-group,.dkds-tree-leaves,.dkds-tree-row){
+ gap:0;margin:0;padding:0;border-inline-start:0;inline-size:100%
+}
+[data-dkds-nav-rail="true"][data-dkds-nav-rail] :is(.dkds-tree-groups,.dkds-tree-leaves){
+ box-shadow:none
+}
+.dkds-grouped-columns.dkds-grouped-columns.dkds-grouped-columns{
+ position:sticky;inset-block-start:-1px;z-index:3;
+ background:linear-gradient(var(--surface-primary,white),var(--surface-primary,white)),var(--app-bg,white);opacity:1;
+ box-shadow:none
+}
+/* The icons of a data plot: one 16px grid, one line width, one dim colour, no arrows, equal spacing.
+   Placement and file come from Core; a plugin adds "view" and "data" with ctx.ui.parts.plotIcon. */
+.dkds-plot-view-actions.dkds-plot-view-actions,.dkds-plot-view-actions.dkds-plot-view-actions .dkds-portable-controls,.dkds-plot-view-actions.dkds-plot-view-actions :has(>[data-dkds-plot-icon]){
+ gap:2px
+}
+.dkds-plot-view-actions.dkds-plot-view-actions>span:empty{
+ display:none
+}
+.dkds-plot-view-actions.dkds-plot-view-actions :is([data-dkds-plot-icon]>button,button[data-dkds-plot-icon],.dkds-portable-placement-trigger,.dkds-plot-view-menu-trigger){
+ display:inline-flex;align-items:center;justify-content:center;gap:0;box-sizing:border-box;
+ flex:0 0 28px;width:28px;min-width:28px;max-width:28px;padding:0;margin:0
+}
+.dkds-plot-view-actions.dkds-plot-view-actions :is([data-dkds-plot-icon]>button,button[data-dkds-plot-icon],.dkds-portable-placement-trigger,.dkds-plot-view-menu-trigger):not(:hover,[aria-expanded="true"]),
+.dkds-plot-view-actions.dkds-plot-view-actions :is(.dkds-portable-location-icon,[data-dkds-plot-icon] .dkds-action-label){
+ color:inherit
+}
+.dkds-plot-view-actions.dkds-plot-view-actions :is(.dkds-portable-location-icon,[data-dkds-plot-icon] .dkds-action-label){
+ display:block;flex:0 0 16px;width:16px;min-width:16px;height:16px;overflow:hidden;margin:0;padding:0;
+ font-size:0;line-height:0;background:currentColor;opacity:.58;
+ -webkit-mask:var(--dkds-unit-icon) 0 0/16px 16px no-repeat;mask:var(--dkds-unit-icon) 0 0/16px 16px no-repeat
+}
+.dkds-plot-view-actions.dkds-plot-view-actions :is([data-dkds-plot-icon]>button,button[data-dkds-plot-icon],.dkds-portable-placement-trigger,.dkds-plot-view-menu-trigger):is(:hover,[aria-expanded="true"]) :is(.dkds-portable-location-icon,[data-dkds-plot-icon] .dkds-action-label){
+ opacity:.9
+}
+.dkds-plot-view-actions.dkds-plot-view-actions :is(.dkds-portable-location-icon,[data-dkds-plot-icon] .dkds-action-label)::before{
+ content:none
+}
+.dkds-plot-view-actions.dkds-plot-view-actions :is(.dkds-portable-location-icon,[data-dkds-plot-icon] .dkds-action-label)>svg,
+.dkds-plot-view-actions.dkds-plot-view-actions :is([data-dkds-plot-icon]>button,button[data-dkds-plot-icon],.dkds-portable-placement-trigger,.dkds-plot-view-menu-trigger) :is(.dkds-portable-caret,.dkds-action-caret){
+ display:none
+}
+.dkds-plot-view-actions.dkds-plot-view-actions .dkds-portable-location-icon{
+ --dkds-unit-icon:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.25' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='2.5' y='2.5' width='11' height='11' rx='1.5'/%3E%3Cpath d='M8.5 2.5v11'/%3E%3C/svg%3E")
+}
+.dkds-plot-view-actions.dkds-plot-view-actions .dkds-portable-location-icon.dkds-plot-view-menu-icon{
+ --dkds-unit-icon:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.25' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3.5 2.5h6l3 3v8h-9z'/%3E%3Cpath d='M9.5 2.5v3h3'/%3E%3C/svg%3E")
+}
+.dkds-plot-view-actions.dkds-plot-view-actions [data-dkds-plot-icon="view"] .dkds-action-label{
+ --dkds-unit-icon:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.25' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.5 2.5v11h11'/%3E%3Cpath d='M5 10.5l2.5-3 2.2 1.7 3.8-4.7'/%3E%3C/svg%3E")
+}
+.dkds-plot-view-actions.dkds-plot-view-actions [data-dkds-plot-icon="data"] .dkds-action-label{
+ --dkds-unit-icon:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.25' stroke-linecap='round' stroke-linejoin='round'%3E%3Cellipse cx='8' cy='4.5' rx='5.5' ry='2'/%3E%3Cpath d='M2.5 4.5v7c0 1.1 2.5 2 5.5 2s5.5-.9 5.5-2v-7'/%3E%3Cpath d='M2.5 8c0 1.1 2.5 2 5.5 2s5.5-.9 5.5-2'/%3E%3C/svg%3E")
+}
+/* The upright lines of the file icon on the pixel grid of the tablet (2.625 per CSS pixel). */
+@media (pointer:coarse){
+ .dkds-plot-view-actions.dkds-plot-view-actions .dkds-plot-view-menu-trigger .dkds-plot-view-menu-icon{
+  --dkds-unit-icon:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.25' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3.2 2.5h6.6l3 3v8h-9.6z'/%3E%3Cpath d='M9.8 2.5v3h3'/%3E%3C/svg%3E")
+ }
+}
+.dkds-scientific-surface-host,.dkds-d3-chart-host{
+ touch-action:pan-x pan-y
+}

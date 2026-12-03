@@ -55,6 +55,7 @@ vm.createContext(rendererContext);
 vm.runInContext(displayRuntime,rendererContext,{filename:'display-runtime.js'});
 vm.runInContext(heatmapRuntime,rendererContext,{filename:'heatmap-canvas-runtime.js'});
 vm.runInContext(heatmapSelectionRuntime,rendererContext,{filename:'heatmap-selection-overlay-runtime.js'});
+vm.runInContext(read('src/core/scientific/chart-host.js'),rendererContext,{filename:'chart-host.js'});
 vm.runInContext(renderer,rendererContext,{filename:'d3-chart-renderer.js'});
 const geometry=rendererContext.window.DKDSD3Renderer.geometry;
 assert(geometry,'D3 renderer must expose pure geometry diagnostics for regression testing.');

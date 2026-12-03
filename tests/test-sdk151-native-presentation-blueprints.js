@@ -21,5 +21,5 @@ for(const [role,row] of Object.entries(PRESENTATION_ROLE_POLICIES)){
   assert(row.mobileRegion,`${role}: mobile region policy missing`);
 }
 const statusOrder=[];for(const id of ['status-monitor','connectivity-center'])for(const row of NATIVE_PLUGIN_PRESENTATION_BLUEPRINTS[id].contributions.filter(x=>x.kind==='status'&&x.side==='right'))statusOrder.push([row.id,row.order]);
-assert.deepStrictEqual(statusOrder.sort((a,b)=>a[1]-b[1]),[['theme',10],['memory',20],['devtools',25],['lan-web',30],['smb-browser',31],['ai-agent',32]],'Accepted right status contribution order drift');
+assert.deepStrictEqual(statusOrder.sort((a,b)=>a[1]-b[1]),[['theme',10],['language',11],['memory',20],['devtools',25],['lan-web',30],['smb-browser',31],['ai-agent',32]],'Accepted right status contribution order drift');
 console.log(`SDK 1.51 native presentation blueprints PASS (${surfaces} surfaces / ${contributions} host contributions)`);

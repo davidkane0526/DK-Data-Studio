@@ -230,11 +230,11 @@ button.plugin-status-item{cursor:pointer;}
 .dkds-ui-workspace{min-width:0;min-height:0;position:relative;}.dkds-ui-region{min-width:0;min-height:0;}
 /* Core layout splitter geometry. Presentation is owned by the visual layer. */
 .dkds-split-handle{position:relative;flex:0 0 auto;touch-action:none;user-select:none;}
-.dkds-split-handle[data-axis="y"]{height:8px;cursor:row-resize;}
-.dkds-split-handle[data-axis="x"]{width:8px;cursor:col-resize;}
+.dkds-split-handle[data-axis="y"]{height:var(--dkds-split-handle-size,8px);cursor:row-resize;}
+.dkds-split-handle[data-axis="x"]{width:var(--dkds-split-handle-size,8px);cursor:col-resize;}
 .dkds-split-handle::after{content:"";position:absolute;}
-.dkds-split-handle[data-axis="y"]::after{left:50%;top:3px;width:44px;height:2px;transform:translateX(-50%);}
-.dkds-split-handle[data-axis="x"]::after{left:3px;top:50%;width:2px;height:44px;transform:translateY(-50%);}
+.dkds-split-handle[data-axis="y"]::after{left:50%;top:var(--dkds-split-grip-inset,3px);width:var(--dkds-split-grip-length,44px);height:2px;transform:translateX(-50%);}
+.dkds-split-handle[data-axis="x"]::after{left:var(--dkds-split-grip-inset,3px);top:50%;width:2px;height:var(--dkds-split-grip-length,44px);transform:translateY(-50%);}
 .dkds-portable-view{
   --dkds-portable-fill-height:initial;
   --dkds-portable-fill-min-height:initial;

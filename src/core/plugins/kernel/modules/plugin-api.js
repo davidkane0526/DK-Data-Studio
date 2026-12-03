@@ -67,7 +67,7 @@ const {pluginHostView}=require('./host-facade');
         if(prop==='acquisitionOrder')return options=>{const visible=new Set((target.list?.({consumer:pluginId})||[]).map(row=>String(row?.artifactId||'')));return (target.acquisitionOrder?.(options)||[]).filter(row=>visible.has(String(row?.artifactId||'')));};
         if(prop==='detach')return ref=>{
           const rows=target.list?.({consumer:pluginId})||[];const row=rows.find(item=>String(item?.artifactId||item?.path||'')===String(ref?.artifactId||ref?.path||ref||'')||String(item?.sourcePath||'')===String(ref?.sourcePath||''));if(!row)return {updated:false};
-          const targets=target.targets?.()||[];const current=Array.isArray(row.assignments)?row.assignments.map(String):[];const expanded=current.includes('*')?targets.map(item=>String(item.id)):current;return target.setAssignments?.({artifactId:row.artifactId,path:row.path,sourcePath:row.sourcePath},expanded.filter(id=>id!==pluginId));
+          const targets=target.targets?.()||[];const current=Array.isArray(row.assignments)?row.assignments.map(String):[];const expanded=current.includes('*')?targets.filter(item=>!item.explicit).map(item=>String(item.id)):current;return target.setAssignments?.({artifactId:row.artifactId,path:row.path,sourcePath:row.sourcePath},expanded.filter(id=>id!==pluginId));
         };
         const value=Reflect.get(target,prop,receiver);return typeof value==='function'?value.bind(target):value;
       }});
@@ -251,6 +251,8 @@ const {pluginHostView}=require('./host-facade');
       services: serviceScope,
       tasks: taskScope,
       modules: moduleScope,
+      recovery: window.DKDSRecovery || null,
+      packages: window.DKDSPackageCheck?.forPlugin(pluginId) || null,
       recipes: Object.freeze({
         use:(id,options={})=>{
           if(!window.DKDSHostRecipes?.use)throw new Error('Core Host Recipe Runtime is unavailable.');
@@ -458,6 +460,7 @@ const {pluginHostView}=require('./host-facade');
         tables: infrastructureScope?.tables || null,
         settings: infrastructureScope?.settings || null,
         dialogs: window.DKDSUI?.dialogs || null,
+        parts: window.DKDSUIParts || null,
         interactions: infrastructureScope?.interactions || null,
         interaction: infrastructureScope?.interactionRuntime || null,
         interactionBehaviors: infrastructureScope?.interactionBehaviors || null,
@@ -491,6 +494,7 @@ const {pluginHostView}=require('./host-facade');
         activities: {
           add: spec => registerActivity(pluginId, spec.id, spec),
           activate: id => setActiveActivity(id,{invoke:true}),
+          activateEmbedded: id => setActiveActivity(id,{invoke:true,forceEmbedded:true}),
           active: () => state.activeActivityId
         },
         edit: {

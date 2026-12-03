@@ -6,10 +6,12 @@
   const Display=globalThis.DKDSScientificDisplay;
   const HeatmapCanvas=globalThis.DKDSScientificHeatmapCanvas;
   const HeatmapSelection=globalThis.DKDSScientificHeatmapSelection;
+  const ChartHost=globalThis.DKDSChartHost;
   if(!StyleGate)throw new Error('DKDSStyleGate must initialize before D3 chart renderer.');
   if(!Display)throw new Error('DKDSScientificDisplay must initialize before D3 chart renderer.');
   if(!HeatmapCanvas)throw new Error('DKDSScientificHeatmapCanvas must initialize before D3 chart renderer.');
   if(!HeatmapSelection)throw new Error('DKDSScientificHeatmapSelection must initialize before D3 chart renderer.');
+  if(!ChartHost)throw new Error('DKDSChartHost must initialize before D3 chart renderer.');
   const STYLE_OWNER='core.d3-chart-renderer';
   const STYLE_SOURCE='src/core/scientific/d3-chart-renderer.js';
   const d3StyleSet=(el,prop,value,component='scientific-d3-runtime')=>StyleGate.set(el,prop,value,{owner:STYLE_OWNER,component,kind:'runtime-inline',source:STYLE_SOURCE});
@@ -33,23 +35,6 @@
   const theme=()=>themeName()==='dark'
     ?{paper:'#1d232e',plot:'#1d232e',grid:'#303a49',zero:'#414d5f',axis:'#5a687c',text:'#d8e0eb',muted:'#9aa7b9',tooltip:'rgba(20,26,35,.94)',tooltipBorder:'rgba(255,255,255,.16)'}
     :{paper:'#ffffff',plot:'#ffffff',grid:'#e8edf4',zero:'#d3dbe6',axis:'#adb8c7',text:'#46546a',muted:'#6f7d91',tooltip:'rgba(31,41,55,.94)',tooltipBorder:'rgba(255,255,255,.22)'};
-
-  function ensureEmitter(el){
-    if(el.__dkdsChartEmitter)return el.__dkdsChartEmitter;
-    const handlers=new Map();
-    const emitter={
-      on(name,handler){const key=String(name||'');if(!handlers.has(key))handlers.set(key,new Set());handlers.get(key).add(handler);return el;},
-      removeListener(name,handler){handlers.get(String(name||''))?.delete(handler);return el;},
-      removeAllListeners(name){if(name===undefined)handlers.clear();else handlers.delete(String(name||''));return el;},
-      emit(name,payload){for(const handler of [...(handlers.get(String(name||''))||[])])try{handler(payload);}catch(err){console.warn('[DKDS D3 renderer event]',err);}return el;},
-      clear(){handlers.clear();}
-    };
-    if(typeof el.on!=='function')el.on=(name,handler)=>emitter.on(name,handler);
-    if(typeof el.removeListener!=='function')el.removeListener=(name,handler)=>emitter.removeListener(name,handler);
-    if(typeof el.removeAllListeners!=='function')el.removeAllListeners=name=>emitter.removeAllListeners(name);
-    Object.defineProperty(el,'__dkdsChartEmitter',{value:emitter,configurable:true});
-    return emitter;
-  }
 
   function getState(target){const el=element(target)||target;return el?states.get(el)||null:null;}
   function stateSnapshot(target){const s=getState(target);return s?Object.freeze({renderer:'d3',width:s.width,height:s.height,revision:s.revision,traceCount:s.data.length,kind:s.kind,dataRevision:s.dataRevision||0,geometryRevision:s.geometryRevision||0,paintRevision:s.paintRevision||0,selectionRevision:s.selectionRevision||0,invalidations:Object.freeze({...s.invalidations}),display:Object.freeze({...s.displayStats}),nodes:Object.freeze({...s.nodeStats}),raster:HeatmapCanvas.snapshot(s.el)}):null;}
@@ -112,7 +97,7 @@
     if(explicit)generator.tickValues(explicit);else if(linear?.length)generator.tickValues(linear);else generator.ticks?.(count);
     if(explicit&&Array.isArray(axis?.ticktext)&&axis.ticktext.length)generator.tickFormat((value,index)=>axis.ticktext[index]??formatValue(value));return generator;}
 
-  function prepareHost(el){el.classList.add('dkds-d3-chart-host','dkds-scientific-chart-host');if(!el.style.position)d3StyleSet(el,'position','relative','scientific-chart-host');return el;}
+  function prepareHost(el){ChartHost.prepare(el);el.classList.add('dkds-d3-chart-host','dkds-scientific-chart-host');if(!el.style.position)d3StyleSet(el,'position','relative','scientific-chart-host');return el;}
   function clearRendererNodes(el){for(const node of [...el.querySelectorAll(':scope > .dkds-d3-chart-svg,:scope > .dkds-d3-chart-tooltip')])node.remove();}
   function resolveGeometry(state){const rect=state.el.getBoundingClientRect?.()||{},layout=state.layout||{},width=Math.max(120,Math.round(Number(layout.width)||Number(rect.width)||state.el.clientWidth||640)),height=Math.max(100,Math.round(Number(layout.height)||Number(rect.height)||state.el.clientHeight||360)),margin={l:56,r:18,t:18,b:46,...(layout.margin||{})};Object.assign(state,{width,height,margin,innerW:Math.max(24,width-margin.l-margin.r),innerH:Math.max(24,height-margin.t-margin.b)});return state;}
   function newSvg(state){const d3=window.d3;let svg=d3.select(state.el).select(':scope > svg.dkds-d3-chart-svg');if(svg.empty())svg=d3.select(state.el).append('svg').attr('class','dkds-d3-chart-svg');svg.selectAll('*').remove();svg.attr('width',state.width).attr('height',state.height).attr('role','img');selectionStyle(svg,'width',`${state.width}px`,'scientific-chart-svg');selectionStyle(svg,'height',`${state.height}px`,'scientific-chart-svg');state.svg=svg;return svg;}
@@ -161,7 +146,7 @@
     const xAxis=state.layout?.xaxis||{},yAxis=state.layout?.yaxis||{},y2Axis=state.layout?.yaxis2||{},yRows=active.filter(({trace})=>String(trace.yaxis||'y')!=='y2'),y2Rows=active.filter(({trace})=>String(trace.yaxis||'y')==='y2'),xRows=active.map(row=>row.trace),yPrimary=yRows.map(row=>row.trace),ySecondary=y2Rows.map(row=>row.trace),xValues=String(xAxis.type||'linear').toLowerCase()==='category'?active.flatMap(({trace})=>Array.isArray(trace.x)?trace.x:[]):Display.axisSummary(xRows,'x'),yValues=String(yAxis.type||'linear').toLowerCase()==='category'?yRows.flatMap(({trace})=>Array.isArray(trace.y)?trace.y:[]):Display.axisSummary(yPrimary,'y'),y2Values=String(y2Axis.type||'linear').toLowerCase()==='category'?y2Rows.flatMap(({trace})=>Array.isArray(trace.y)?trace.y:[]):Display.axisSummary(ySecondary,'y');
     const yRange=axisDomainPixels(yAxis,m.t,state.innerH),y2Range=axisDomainPixels(y2Axis,m.t,state.innerH),x=scaleForAxis(d3,xAxis,xValues,[m.l,m.l+state.innerW]),y=scaleForAxis(d3,yAxis,yValues,yRange),y2=y2Rows.length?scaleForAxis(d3,y2Axis,y2Values,y2Range):null;
     const anchor=String(state.layout?.xaxis?.anchor||'y'),anchorScale=anchor==='y2'&&y2?y2:y,xAxisY=anchorScale?.range?.()?.[0]??(m.t+state.innerH),scales={x,y,y2,xAxisY};
-    svg.append('rect').attr('class','dkds-d3-plot-bg').attr('x',m.l).attr('y',m.t).attr('width',state.innerW).attr('height',state.innerH).call(selectionPaint,'fill',t.plot);
+    svg.append('rect').attr('class','dkds-d3-plot-bg').attr('x',m.l).attr('y',m.t).attr('width',state.innerW).attr('height',state.innerH).call(selectionPaint,'fill',ChartHost.plotFill(state,t.plot));
     drawAxes(state,scales);updateFullLayout(state,scales);drawShapes(state,scales);
     const clipId=`dkds-d3-clip-${Math.random().toString(36).slice(2,9)}`;svg.append('defs').append('clipPath').attr('id',clipId).append('rect').attr('x',m.l).attr('y',m.t).attr('width',state.innerW).attr('height',state.innerH);const plot=svg.append('g').attr('class','dkds-d3-data-layer').attr('clip-path',`url(#${clipId})`),plotNode=plot.node();
     const displayTotals={rawPoints:0,visiblePoints:0,displayPoints:0,segments:0,traces:active.length},nodeTotals={reusedTraces:0,createdTraces:0,removedTraces:0,reusedMarkers:0,createdMarkers:0,removedMarkers:0};
@@ -226,7 +211,7 @@
   }
   function paintTheme(state){
     if(!state?.svg)return false;const d3=window.d3,t=theme(),svg=state.svg;
-    svg.selectAll('.dkds-d3-plot-bg').call(selectionPaint,'fill',t.plot);if(state.kind==='heatmap')HeatmapCanvas.repaint(state.el,{background:t.plot});svg.selectAll('.dkds-d3-grid line').call(selectionPaint,'stroke',t.grid);
+    svg.selectAll('.dkds-d3-plot-bg').call(selectionPaint,'fill',ChartHost.plotFill(state,t.plot));if(state.kind==='heatmap')HeatmapCanvas.repaint(state.el,{background:t.plot});svg.selectAll('.dkds-d3-grid line').call(selectionPaint,'stroke',t.grid);
     svg.selectAll('.dkds-d3-axis').each(function(){const group=d3.select(this);group.selectAll('path,line').call(selectionPaint,'stroke',t.axis);group.selectAll('text').call(selectionPaint,'fill',t.muted);});
     svg.selectAll('.dkds-d3-axis-title').call(selectionPaint,'fill',t.text);
     svg.selectAll('.dkds-d3-annotation').each(function(){const index=Number(this.getAttribute('data-annotation-index'))||0,row=state.layout?.annotations?.[index]||{};d3.select(this).call(selectionPaint,'fill',row?.font?.color||t.muted);});
@@ -238,7 +223,7 @@
   function render(state,invalidation='data'){
     if(!window.d3)throw new Error('D3 runtime unavailable.');ensureInvalidationState(state);prepareHost(state.el);resolveGeometry(state);state.kind=state.data.some(row=>traceType(row)==='heatmap')?'heatmap':'cartesian';if(state.kind==='heatmap')renderHeatmap(state);else renderScatter(state);reapplySelectionOverlays(state);state.revision+=1;if(invalidation==='data')state.dataRevision=(Number(state.dataRevision)||0)+1;else state.geometryRevision=(Number(state.geometryRevision)||0)+1;emitInvalidation(state,invalidation==='data'?'data':'geometry');state.el.dataset.dkdsChartRenderer='d3';state.el.data=state.data;state.el.layout=state.layout;state.el._context=state.config;state.el._fullData=state.data;state.emitter.emit('dkds_chart_rendered',{renderer:'d3',revision:state.revision,invalidation,target:state.el});return state.el;
   }
-  function react(target,data=[],layout={},config={}){const el=element(target)||target;if(!el)throw new Error('D3 chart target not found.');if(!supports(data))throw new Error('D3 renderer received an unsupported trace type.');let state=states.get(el);if(!state){state={el,data:[],layout:{},config:{},width:0,height:0,revision:0,dataRevision:0,geometryRevision:0,paintRevision:0,selectionRevision:0,invalidations:{data:0,geometry:0,themePaint:0,selectionOverlay:0},selectionOverlays:new Map(),heatmapGeometry:null,displayStats:{},nodeStats:{},kind:'cartesian',emitter:ensureEmitter(el)};states.set(el,state);}state.data=clone(Array.isArray(data)?data:[]);state.layout=clone(layout||{});state.config={...(config||{})};state.selectionOverlays.clear();return Promise.resolve(render(state,'data'));}
+  function react(target,data=[],layout={},config={}){const el=element(target)||target;if(!el)throw new Error('D3 chart target not found.');if(!supports(data))throw new Error('D3 renderer received an unsupported trace type.');let state=states.get(el);if(!state){state={el,data:[],layout:{},config:{},width:0,height:0,revision:0,dataRevision:0,geometryRevision:0,paintRevision:0,selectionRevision:0,invalidations:{data:0,geometry:0,themePaint:0,selectionOverlay:0},selectionOverlays:new Map(),heatmapGeometry:null,displayStats:{},nodeStats:{},kind:'cartesian',emitter:ChartHost.ensureEmitter(el)};states.set(el,state);}state.data=clone(Array.isArray(data)?data:[]);state.layout=clone(layout||{});state.config={...(config||{})};state.selectionOverlays.clear();return Promise.resolve(render(state,'data'));}
   function restyle(target,update,traces){const state=getState(target);if(!state)return Promise.resolve(false);const indices=traces===undefined?state.data.map((_,i)=>i):(Array.isArray(traces)?traces:[traces]);applyRestyle(state.data,update,indices);return Promise.resolve(render(state,'data'));}
   function relayout(target,update){const state=getState(target);if(!state)return Promise.resolve(false);applyRelayout(state.layout,update||{});const result=render(state,'geometry'),payload=clone(update||{});emitChartEvent(state,'relayout',payload);return Promise.resolve(result);}
   function resize(target){const state=getState(target);if(!state)return false;render(state,'geometry');return true;}

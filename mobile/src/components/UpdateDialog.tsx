@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 import { nativeHost } from '../host/protocol';
+import { AiStage } from '../ai/AiStage';
 import type { Palette } from '../theme/palette';
 
 type UpdateState = { status:string; version?:string; installedVersion?:string; progress?:number; error?:string };
@@ -58,7 +59,7 @@ export function UpdateDialog({ visible,version,palette,autoPrompt=false,onClose,
       <Text style={{color:palette.text,fontSize:12}}>{title}</Text>
     </Pressable>
   );
-  return <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
+  return <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose} statusBarTranslucent>
     <View style={styles.shade}>
       <View style={[styles.card,{backgroundColor:palette.surface,borderColor:palette.divider}]}>
         <View style={styles.row}>
@@ -88,6 +89,7 @@ export function UpdateDialog({ visible,version,palette,autoPrompt=false,onClose,
         </View>
       </View>
     </View>
+    <AiStage />
   </Modal>;
 }
 const styles=StyleSheet.create({

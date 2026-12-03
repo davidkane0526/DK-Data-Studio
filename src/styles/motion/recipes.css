@@ -109,3 +109,82 @@ body.dkds-modern-ui [data-dkds-motion-role="content-swap"]{
 /* Native overflowing PlotView titles pan themselves without exposing a horizontal scrollbar. */
 html[data-dkds-host="mobile"].react-native-client .dkds-plot-view-title.is-overflowing>.dkds-plot-view-title-track{animation:dkds-mobile-plot-title-pan var(--dkds-plot-title-pan-duration,7s) ease-in-out 1s infinite alternate}
 @keyframes dkds-mobile-plot-title-pan{from{transform:translateX(0)}to{transform:translateX(calc(0px - var(--dkds-plot-title-pan,0px)))}}
+
+.dkds-rail-drawer.dkds-rail-drawer.dkds-fixed-popover{
+ animation:dkds-rail-open 260ms cubic-bezier(.2,.75,.25,1) both
+}
+.dkds-rail-drawer button:not(.dkds-rail-anchor){
+ animation:dkds-rail-slide 260ms cubic-bezier(.2,.75,.25,1) both
+}
+@keyframes dkds-rail-open{
+ from{clip-path:inset(0 calc(100% - var(--dkds-rail-width,40px)) 0 0)}
+ to{clip-path:inset(0)}
+}
+@keyframes dkds-rail-slide{from{transform:translateX(-84px)}to{transform:none}}
+@media(prefers-reduced-motion:reduce){
+.dkds-rail-drawer.dkds-rail-drawer.dkds-fixed-popover,
+.dkds-rail-drawer button:not(.dkds-rail-anchor){
+ animation:none
+}
+}
+
+/* AI light: light along the screen edges while AI operates the window.
+   Each edge slides a gradient strip with transform only, so the GPU does the work. */
+.dkds-ai-presence{
+ position:fixed;inset:0;z-index:2147483646;pointer-events:none;overflow:hidden;contain:strict;
+ opacity:0;transition:opacity 650ms ease;--dkds-ai-depth:clamp(34px,7vmin,76px);
+ --dkds-ai-colours:rgb(37 99 235),rgb(34 211 238),rgb(59 130 246),rgb(129 92 246),rgb(217 92 214),rgb(59 130 246),rgb(37 99 235)
+}
+.dkds-ai-presence[hidden]{display:none}
+.dkds-ai-presence[data-on="true"]{opacity:1;transition-duration:320ms}
+.dkds-ai-edge{position:absolute;overflow:hidden;animation:dkds-ai-breathe 2.8s ease-in-out infinite alternate}
+.dkds-ai-edge>i{position:absolute;display:block;will-change:transform}
+.dkds-ai-edge:is([data-side="top"],[data-side="bottom"]){inset-inline:0;block-size:var(--dkds-ai-depth)}
+.dkds-ai-edge:is([data-side="left"],[data-side="right"]){inset-block:0;inline-size:var(--dkds-ai-depth)}
+.dkds-ai-edge[data-side="top"]{top:0;transform-origin:top;--fade:to bottom}
+.dkds-ai-edge[data-side="bottom"]{bottom:0;transform-origin:bottom;--fade:to top;animation-delay:-1.4s}
+.dkds-ai-edge[data-side="left"]{left:0;transform-origin:left;--fade:to right;animation-name:dkds-ai-breathe-x;animation-delay:-2.1s}
+.dkds-ai-edge[data-side="right"]{right:0;transform-origin:right;--fade:to left;animation-name:dkds-ai-breathe-x;animation-delay:-.7s}
+.dkds-ai-edge{
+ -webkit-mask-image:linear-gradient(var(--fade),rgb(0 0 0) 0,rgb(0 0 0/.62) 5%,rgb(0 0 0/.34) 26%,rgb(0 0 0/.12) 58%,transparent);
+ mask-image:linear-gradient(var(--fade),rgb(0 0 0) 0,rgb(0 0 0/.62) 5%,rgb(0 0 0/.34) 26%,rgb(0 0 0/.12) 58%,transparent)
+}
+.dkds-ai-edge:is([data-side="top"],[data-side="bottom"])>i{
+ inset-block:0;left:-100%;inline-size:200%;background:linear-gradient(to right,var(--dkds-ai-colours)) 0 0/50% 100%;
+ animation:dkds-ai-flow-x 5s linear infinite
+}
+.dkds-ai-edge:is([data-side="left"],[data-side="right"])>i{
+ inset-inline:0;top:-100%;block-size:200%;background:linear-gradient(to bottom,var(--dkds-ai-colours)) 0 0/100% 50%;
+ animation:dkds-ai-flow-y 5s linear infinite
+}
+.dkds-ai-edge:is([data-side="bottom"],[data-side="left"])>i{animation-direction:reverse}
+.dkds-ai-presence:not([data-on="true"]) .dkds-ai-edge,.dkds-ai-presence:not([data-on="true"]) .dkds-ai-edge>i{animation-play-state:paused}
+@keyframes dkds-ai-flow-x{to{transform:translateX(50%)}}
+@keyframes dkds-ai-flow-y{to{transform:translateY(50%)}}
+@keyframes dkds-ai-breathe{from{transform:scaleY(.68);opacity:.74}to{transform:scaleY(1);opacity:1}}
+@keyframes dkds-ai-breathe-x{from{transform:scaleX(.68);opacity:.74}to{transform:scaleX(1);opacity:1}}
+
+.dkds-ai-trail{position:absolute;inset:0;inline-size:100%;block-size:100%}
+.dkds-ai-point{position:absolute;left:-28px;top:-28px;inline-size:56px;block-size:56px;will-change:transform}
+.dkds-ai-point[hidden]{display:none}
+.dkds-ai-point::before,.dkds-ai-point::after{content:'';position:absolute;border-radius:50%}
+.dkds-ai-point::before{
+ inset:0;background:radial-gradient(circle,rgb(56 189 248/.75) 0,rgb(59 130 246/.42) 34%,rgb(129 92 246/.16) 60%,transparent 72%);
+ animation:dkds-ai-glow 900ms ease-in-out infinite alternate
+}
+.dkds-ai-point::after{
+ inset:21px;background:rgb(255 255 255);border:2px solid rgb(37 99 235);box-sizing:border-box;
+ animation:dkds-ai-blink 900ms ease-in-out infinite alternate
+}
+.dkds-ai-ring{
+ position:absolute;inline-size:60px;block-size:60px;margin:-30px 0 0 -30px;border-radius:50%;box-sizing:border-box;
+ border:2px solid rgb(56 189 248);opacity:0;animation:dkds-ai-tap 720ms cubic-bezier(.1,.7,.3,1) both
+}
+@keyframes dkds-ai-glow{from{transform:scale(.72);opacity:.6}to{transform:scale(1.12);opacity:1}}
+@keyframes dkds-ai-blink{from{opacity:.7}to{opacity:1}}
+@keyframes dkds-ai-tap{from{transform:scale(.25);opacity:.95}to{transform:scale(1.25);opacity:0}}
+@media (prefers-reduced-motion:reduce){
+ .dkds-ai-presence .dkds-ai-edge,.dkds-ai-presence .dkds-ai-edge>i,.dkds-ai-point::before,.dkds-ai-point::after{animation:none}
+ .dkds-ai-ring{display:none}
+}
+/* End of AI light */

@@ -3,6 +3,7 @@
 const net=require('net');
 const crypto=require('crypto');
 const os=require('os');
+const {isFramed,readFrame}=require('./tcp-frame');
 
 function boundedInt(value,fallback,min,max){
   const n=Number(value);
@@ -198,6 +199,7 @@ function createTcpRuntime(options={}){
     const readTimeoutMs=boundedInt(payload.readTimeoutMs,5000,250,120000);
     const idleTimeoutMs=boundedInt(payload.idleTimeoutMs,120,20,10000);
     const maxBytes=boundedInt(payload.maxBytes,65536,1,8*1024*1024);
+    const framed=isFramed(payload,write);
     if(write.length>1024*1024)throw new Error('TCP write exceeds the 1 MiB safety limit.');
 
     row.busy=true;
@@ -237,13 +239,15 @@ function createTcpRuntime(options={}){
           finishError(new Error('TCP response exceeded '+maxBytes+' bytes; session closed.'));
           return;
         }
-        chunks.push(data);total+=data.length;armIdle();
+        chunks.push(data);total+=data.length;
+        if(framed)return readFrame(data,finishOk,finishError);
+        armIdle();
       };
       const onError=error=>finishError(error);
-      const onClose=()=>{if(total>0)finishOk();else finishError(new Error('TCP session closed before a response was received.'));};
+      const onClose=()=>{if(!framed&&total>0)finishOk();else finishError(new Error('TCP session closed before a complete response was received.'));};
 
       readTimer=setTimeout(()=>{
-        if(total>0)return finishOk();
+        if(!framed&&total>0)return finishOk();
         closeSession(row.id);
         finishError(new Error('TCP read timeout after '+readTimeoutMs+' ms; session closed to prevent late-response contamination.'));
       },readTimeoutMs);

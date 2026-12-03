@@ -2,6 +2,7 @@ import React from 'react';
 import { Animated, Easing, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import type { NativeStatusOverflowRow, RendererShellState, ShellHistoryBranch, ShellSheet } from '../model/shell-types';
 import { navigableSurfaces, surfaceDetail, surfaceRequestId } from '../model/shell-model';
+import { AiStage } from '../ai/AiStage';
 import type { Palette } from '../theme/palette';
 import { shellStyles } from '../styles/shell-styles';
 
@@ -117,6 +118,7 @@ function ProjectDrawer({ shell, palette, onAction, onClose, onVersionPress, inst
           </Pressable>
         </Animated.View>
       </View>
+      <AiStage />
     </Modal>
   );
 }
@@ -247,6 +249,7 @@ export function ShellActionSheet({ visible, shell, palette, onAction, onSheet, p
           </ScrollView>
         </View>
       </View>
+      <AiStage />
     </Modal>
   );
 }

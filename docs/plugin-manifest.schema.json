@@ -124,7 +124,10 @@
           "ui.portable",
           "ui.edit",
           "data.importers",
-          "data.import-workbench"
+          "data.import-workbench",
+          "ui.parts",
+          "recovery",
+          "packages"
         ]
       }
     },

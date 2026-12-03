@@ -197,6 +197,11 @@
   };
   const mobilePluginPut=pkg=>mobilePluginStore('readwrite',store=>store.put(pkg));
   const mobilePluginDelete=id=>mobilePluginStore('readwrite',store=>store.delete(String(id||'')));
+  // Built-in override layer for Android (mirrors desktop plugin-overrides).
+  const bundledRow=id=>(window.DKDS_BUILTIN_PLUGINS||[]).find(row=>String(row?.id||'')===String(id||''))||null;
+  const versionParts=v=>String(v||'0').split(/[.+-]/).slice(0,3).map(x=>Number.parseInt(x,10)||0);
+  const newerVersion=(a,b)=>{const x=versionParts(a),y=versionParts(b);for(let i=0;i<3;i++){if(x[i]!==y[i])return x[i]>y[i];}return false;};
+  const effectiveVersion=(row,previous)=>{const bundled=String(row?.manifest?.version||'0.0.0'),installed=String(previous?.manifest?.version||'');return installed&&newerVersion(installed,bundled)?installed:bundled;};
 
 
   async function decodeFile(file,encoding='auto') {
@@ -521,8 +526,18 @@
 
     pluginExternalList: async()=>{
       if(!nativeBridge)return {packages:[],errors:[],unsupported:true};
-      try{return {packages:await mobilePluginList(),errors:[],unsupported:false};}
+      try{return {packages:(await mobilePluginList()).filter(pkg=>!bundledRow(pkg?.manifest?.id)),errors:[],unsupported:false};}
       catch(err){return {packages:[],errors:[{file:'Android plugin store',error:err.message}],unsupported:false};}
+    },
+    pluginOverrideList: async()=>{
+      if(!nativeBridge)return {packages:[],errors:[]};
+      const packages=[];
+      for(const pkg of await mobilePluginList()){
+        const row=bundledRow(pkg?.manifest?.id);if(!row)continue;
+        // An APK update can ship a newer baseline; drop overrides it supersedes.
+        if(newerVersion(pkg.manifest.version,row.manifest?.version||'0.0.0'))packages.push(pkg);else await mobilePluginDelete(pkg.manifest.id);
+      }
+      return {packages,errors:[]};
     },
     pluginSelectPackage: async()=>{
       if(!nativeBridge)return {canceled:true};
@@ -533,7 +548,10 @@
         const pkg=window.DKDSMobilePluginPackage?.normalize(decoded.text);
         if(!pkg)throw new Error('Mobile plugin package validator is unavailable.');
         assertCurrentExternalPluginId(pkg.manifest.id);
-        const previous=await mobilePluginGet(pkg.manifest.id),token=`plugin-${uuid()}`;
+        const previous=await mobilePluginGet(pkg.manifest.id),token=`plugin-${uuid()}`,bundled=bundledRow(pkg.manifest.id);
+        if(bundled){const effective=effectiveVersion(bundled,previous);if(!newerVersion(pkg.manifest.version,effective))throw new Error(`内置插件更新版本必须高于当前有效版本 ${effective}`);
+          pluginInstallPending.set(token,{pkg,previous,bundled:true});
+          return {ok:true,token,manifest:pkg.manifest,exists:true,installationKind:'override',requiresRestart:true,bundledVersion:String(bundled.manifest?.version||''),previousVersion:effective};}
         pluginInstallPending.set(token,{pkg,previous});
         return {ok:true,token,manifest:pkg.manifest,exists:!!previous,previousVersion:previous?.manifest?.version||null};
       }catch(err){return {ok:false,error:{title:'移动端插件包校验失败',message:err.message,code:'mobile-package-invalid'}};}
@@ -545,6 +563,7 @@
       pluginInstallPending.delete(String(token||''));
       const installed={...pending.pkg,installedAt:new Date().toISOString()};
       await mobilePluginPut(installed);
+      if(pending.bundled)return {ok:true,installationKind:'override',requiresRestart:true,package:{...installed,installationKind:'override',requiresRestart:true,previousPackage:pending.previous||null}};
       return {ok:true,package:{...installed,previousPackage:pending.previous||null}};
     },
     pluginValidateGeneratedPackage: async raw=>{
@@ -562,9 +581,11 @@
         const pkg=window.DKDSMobilePluginPackage?.normalize(raw);
         if(!pkg)throw new Error('Mobile plugin package validator is unavailable.');
         assertCurrentExternalPluginId(pkg.manifest.id);
-        const previous=await mobilePluginGet(pkg.manifest.id);
+        const previous=await mobilePluginGet(pkg.manifest.id),bundled=bundledRow(pkg.manifest.id);
+        if(bundled){const effective=effectiveVersion(bundled,previous);if(!newerVersion(pkg.manifest.version,effective))throw new Error(`内置插件更新版本必须高于当前有效版本 ${effective}`);}
         const installed={...pkg,installedAt:new Date().toISOString(),generatedBy:String(payload?.source||'studio-kernel')};
         await mobilePluginPut(installed);
+        if(bundled)return {ok:true,installationKind:'override',requiresRestart:true,package:{...installed,installationKind:'override',requiresRestart:true,previousPackage:previous||null}};
         return {ok:true,package:{...installed,previousPackage:previous||null}};
       }catch(err){return {ok:false,error:{title:'生成插件安装失败',message:String(err?.message||err),code:'mobile-generated-install-failed'}};}
     },

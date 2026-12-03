@@ -18,7 +18,7 @@ const index=read('src/index.html');
 const persistence=read('src/app/modules/project-persistence.js');
 const startup=read('src/app/modules/startup.js');
 
-assert(coreCss.startsWith('@layer dkds.foundation, dkds.plugin, dkds.plugin-platform, dkds.structure, dkds.presentation, dkds.theme, dkds.motion, dkds.platform, dkds.window, dkds.utility;'),
+assert(coreCss.startsWith('@layer dkds.foundation, dkds.unit-base, dkds.plugin, dkds.plugin-platform, dkds.structure, dkds.presentation, dkds.theme, dkds.unit-look, dkds.plugin-page, dkds.motion, dkds.platform, dkds.window, dkds.unit-state, dkds.utility;'),
   'Renderer interactivity requires a paint-free final visibility utility above structural display rules.');
 assert(!/(^|[},])\s*\.hidden\s*\{\s*display\s*:\s*none/m.test(foundation),'Foundation must not own global hidden state.');
 assert(/:where\(\.hidden,\[hidden\]\)\{display:none;\}/.test(utility),'Final utility must own .hidden/[hidden].');

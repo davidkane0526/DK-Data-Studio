@@ -3,6 +3,7 @@ import { LayoutChangeEvent, Pressable, Text, View } from 'react-native';
 import type { RendererShellState, ShellSheet, ShellSurface } from '../model/shell-types';
 import { canonicalDataControlSurface, navigableSurfaces, primarySurface, surfaceRequestId } from '../model/shell-model';
 import { packOrderedControls, type WidthMap } from '../model/overflow-layout';
+import { aiTarget } from '../ai/AiStage';
 import type { Palette } from '../theme/palette';
 import { shellStyles } from '../styles/shell-styles';
 
@@ -136,7 +137,7 @@ export function NativeHeader({ shell, palette, onAction, onSheet, onOverflowChan
     const primary = row.kind === 'action' && row.variant === 'primary';
     const selected = row.active && !primary;
     return (
-    <Pressable
+    <Pressable ref={aiTarget(measuring ? null : row.kind === 'surface' ? `surface:${surfaceRequestId(row as ShellSurface)}` : `action:${row.id}`)}
       key={`${measuring ? 'measure:' : ''}${pluginKey(row)}`}
       accessibilityRole={measuring ? undefined : 'button'}
       accessibilityLabel={measuring ? undefined : row.label}
@@ -160,7 +161,7 @@ export function NativeHeader({ shell, palette, onAction, onSheet, onOverflowChan
       <View style={shellStyles.unifiedHeaderRow}>
         <View style={shellStyles.projectTabGroup} accessibilityLabel="项目标签区">
           {activeProject ? (
-            <Pressable
+            <Pressable ref={aiTarget('header:projects')}
               accessibilityRole="tab"
               accessibilityLabel={`${activeProject.title}，当前项目，点击管理项目`}
               onPress={() => onSheet('projects')}
@@ -171,7 +172,7 @@ export function NativeHeader({ shell, palette, onAction, onSheet, onOverflowChan
               <Text style={[shellStyles.projectChevron, { color: dark ? '#ffffff' : palette.accent }]}>⌄</Text>
             </Pressable>
           ) : null}
-          <Pressable
+          <Pressable ref={aiTarget('header:new')}
             accessibilityRole="button"
             accessibilityLabel="新建项目"
             onPress={() => onAction('project-new')}
@@ -183,7 +184,7 @@ export function NativeHeader({ shell, palette, onAction, onSheet, onOverflowChan
         <View style={[shellStyles.headerDivider, { backgroundColor: palette.divider }]} accessibilityElementsHidden />
         <View style={shellStyles.globalButtonGroup} accessibilityLabel="系统按钮区">
           {GLOBAL_ACTIONS.map(row => (
-            <Pressable
+            <Pressable ref={aiTarget(`header:${row.id}`)}
               key={row.id}
               accessibilityRole="button"
               accessibilityLabel={row.label}
@@ -202,7 +203,7 @@ export function NativeHeader({ shell, palette, onAction, onSheet, onOverflowChan
           <View style={shellStyles.pluginButtonGroup}>
             {visiblePluginRows.map(row => renderPluginButton(row))}
             {hasPluginOverflow ? (
-              <Pressable accessibilityRole="button" accessibilityLabel="更多插件按钮" onPress={() => onSheet('actions')} style={({ pressed }) => [shellStyles.moreAction, { backgroundColor: palette.surfaceSoft }, pressed && shellStyles.pressed]}>
+              <Pressable ref={aiTarget('header:more')} accessibilityRole="button" accessibilityLabel="更多插件按钮" onPress={() => onSheet('actions')} style={({ pressed }) => [shellStyles.moreAction, { backgroundColor: palette.surfaceSoft }, pressed && shellStyles.pressed]}>
                 <MoreGlyph color={textColor} />
               </Pressable>
             ) : null}
@@ -213,20 +214,20 @@ export function NativeHeader({ shell, palette, onAction, onSheet, onOverflowChan
         </View>
 
         <View style={shellStyles.headerUtilityGroup}>
-          <Pressable
+          <Pressable ref={aiTarget('header:undo')}
             accessibilityRole="button" accessibilityLabel="撤销" disabled={!shell.history?.canUndo}
             onPress={() => onAction('history-undo')}
             style={[shellStyles.headerHistoryButton, { backgroundColor: palette.surfaceSoft, borderColor: palette.controlBorder, opacity: shell.history?.canUndo ? 1 : .38 }]}>
             <HistoryGlyph direction="undo" color={textColor} />
           </Pressable>
-          <Pressable
+          <Pressable ref={aiTarget('header:redo')}
             accessibilityRole="button" accessibilityLabel="恢复" disabled={!shell.history?.canRedo}
             onPress={() => onAction('history-redo')}
             style={[shellStyles.headerHistoryButton, { backgroundColor: palette.surfaceSoft, borderColor: palette.controlBorder, opacity: shell.history?.canRedo ? 1 : .38 }]}>
             <HistoryGlyph direction="redo" color={textColor} />
           </Pressable>
           {dataControlSurface ? (
-            <Pressable
+            <Pressable ref={aiTarget(`surface:${surfaceRequestId(dataControlSurface)}`)}
               accessibilityRole="button"
               accessibilityLabel={dataControlSurface.label || '参数'}
               onPress={() => onAction('surface', { id: surfaceRequestId(dataControlSurface) })}

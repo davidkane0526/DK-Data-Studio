@@ -265,3 +265,9 @@ body.dkds-modern-ui :is(.toolbar-btn,.activity-tab,.plugin-toolbar-btn,.plugin-m
 
 
 .plugin-export-context{padding:6px 10px 5px;font-size:11px;font-weight:600;line-height:1.25;white-space:nowrap}
+
+@media (max-width:760px){
+ html[data-dkds-host="web"] .topbar{height:auto;min-height:0}
+ html[data-dkds-host="web"] .topbar-primary>.workspace-commandbar{order:3;flex:1 1 100%}
+ html[data-dkds-host="web"] .context-commandbar{padding-left:0}
+}

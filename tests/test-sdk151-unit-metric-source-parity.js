@@ -45,8 +45,8 @@ has('src/styles/structure/sdk-semantic-surfaces.css','.dkds-metric{box-sizing:bo
 has('src/styles/presentation/shell.css','.dkds-list-item{border-radius:var(--dkds-visual-radius-sm);','list item radius');
 
 // Split, portable and popup geometry.
-has('src/styles/structure/super-top-contract.css','.dkds-split-handle[data-axis="y"]{height:8px;cursor:row-resize;}','split horizontal hit region');
-has('src/styles/structure/super-top-contract.css','.dkds-split-handle[data-axis="y"]::after{left:50%;top:3px;width:44px;height:2px;','split horizontal visual');
+has('src/styles/structure/super-top-contract.css','.dkds-split-handle[data-axis="y"]{height:var(--dkds-split-handle-size,8px);cursor:row-resize;}','split horizontal hit region');
+has('src/styles/structure/super-top-contract.css','.dkds-split-handle[data-axis="y"]::after{left:50%;top:var(--dkds-split-grip-inset,3px);width:var(--dkds-split-grip-length,44px);height:2px;','split horizontal visual');
 has('src/styles/structure/super-top-contract.css','--dkds-portable-header-height:32px;','portable header height');
 has('src/styles/structure/super-top-contract.css','.dkds-portable-header{ --dkds-header-action-height:22px; height:var(--dkds-portable-header-height);','portable header actions');
 has('src/styles/structure/sdk-semantic-surfaces.css','.dkds-fixed-popover-header{box-sizing:border-box;min-width:0;min-height:42px;padding:7px 8px 7px 11px;display:flex;align-items:center;justify-content:space-between;gap:8px}','popover header geometry');

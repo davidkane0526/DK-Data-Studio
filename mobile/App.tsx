@@ -12,6 +12,7 @@ import {
   ShellActionSheet,
   type ShellSheet,
 } from './src/Shell';
+import { AiStage, aiMessage, aiShell } from './src/ai/AiStage';
 import { RendererWorkspace } from './src/components/RendererWorkspace';
 import { UpdateDialog } from './src/components/UpdateDialog';
 import { EMPTY_SHELL, nativeHost } from './src/host/protocol';
@@ -35,6 +36,7 @@ export default function App() {
   const palette = useMemo(() => paletteFor(shell.theme, shell.themeTokens || {}), [shell.theme, shell.themeTokens]);
 
   const host = useHostBridge(setShell);
+  aiShell(shell, host.webRef);
   const applyVerifiedUiCss=useCallback((css:string)=>{
     if(!css||css.length>400000)return;
     void host.hostRequest('ui-hot-style',{css}).catch(()=>{});
@@ -102,7 +104,7 @@ export default function App() {
       shell={shell}
       setShell={setShell}
       palette={palette}
-      onMessage={onMessage}
+      onMessage={event => { if (!aiMessage(event)) void onMessage(event); }}
       hostRequest={host.hostRequest}
       markRendererLoading={host.markRendererLoading}
       resetHostBridge={host.resetHostBridge}
@@ -132,6 +134,7 @@ export default function App() {
           installedAppVersion={installedAppVersion}
         />
       </SafeAreaView>
+      <AiStage root />
     </SafeAreaProvider>
   );
 }

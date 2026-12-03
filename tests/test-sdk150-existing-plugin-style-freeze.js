@@ -7,9 +7,11 @@ const EXPECTED_NON_MIGRATING_BLOBS=Object.freeze({
   "aurora-pop-theme/plugin.js":"9a0a1f3197e1359bd46041cf53c18e2e7fd4894a",
   "aurora-pop-theme/plugin.json":"0ecbbd1123e46490f45e88da0679b4f38e64be43",
   "aurora-pop-theme/README.md":"f74e5d6a4d6df03a868130fc8c11900ecc250dd0",
+  "connectivity-center/interactive-tcp.js":"b28424c1f806525c2a9b1c22e5e84e8cb438df9f",
+  "connectivity-center/interactive-tcp-panel.js":"45ed2c473b69cdb0535856d8945fe022fe25ac5d",
   "connectivity-center/plugin.css":"a63b2cb1aa3a6b716b24c409919edbfcaa14f332",
-  "connectivity-center/plugin.js":"321c8869cfe70c66fc34e48f430d019512f83f1d",
-  "connectivity-center/plugin.json":"b71d15d7a6f4e00fc3d5fdccf2174f5d16bb04a7",
+  "connectivity-center/plugin.js":"e1f488f99ee649439607f784001b3c5529e5479e",
+  "connectivity-center/plugin.json":"97d0ad3c0883bff0dbf618cb998f64755249ba61",
   "flexible-import/plugin.js":"61018d5ff02369c88d51fb173c2f9fdd6516a7c2",
   "flexible-import/plugin.json":"d128231eb1658a28131e38b4124878aaf7d0024e",
   "flexible-import/README.md":"b9d55ca9df6569d4643d7b39e29008e20f75b023",
@@ -30,7 +32,7 @@ const EXPECTED_NON_MIGRATING_BLOBS=Object.freeze({
   "standard-transport-algorithms/plugin.js":"33ec00d2c2906c7e2bb18fc828c02b9632dfb08b",
   "standard-transport-algorithms/plugin.json":"98e6cb5e7fac747f4dd25a34039b56ec2c3614ff",
   "standard-transport-algorithms/transport-task.js":"bef97a02028af5e9dffd764fdb4403aab30e9f7a",
-  "status-monitor/plugin.js":"3c2f8c1eeaf4fe766723824b7841bbe5af660675",
+  "status-monitor/plugin.js":"19e56302f284c2064f347d05c12167f5ec94c520",
   "status-monitor/plugin.json":"6f343ae58541f88a0c5fe59df51e7a4a40bf9acd",
   "status-monitor/theme-layout.js":"ffc71cd7445cfdbc32457035f2f96fddd8052625",
   "thin-glass-theme/plugin.js":"8465ddb48d7e062b598489f1a5d4eec493b0b34d",
@@ -69,7 +71,7 @@ const pulseManifest=JSON.parse(fs.readFileSync('src/plugins/pulse-sampler-tool/p
 assert.deepStrictEqual(pulseManifest.styles,[],'Pulse Sampler production Unit presentation must load no private CSS.');
 
 const styles=digest('src/styles');
-assert.strictEqual(styles.count,36,'Core style layer inventory must remain stable during presentation-only Unit migration work.');
+assert.strictEqual(styles.count,39,'Core style layer inventory must remain stable during presentation-only Unit migration work.');
 // Whole-tree CSS hashes are intentionally not release gates: legitimate Core-owned
 // platform fixes (for example native Mobile title suppression or drawer density)
 // must be protected by semantic/runtime invariants instead of freezing unrelated bytes.

@@ -31,6 +31,12 @@
       title:'选择主题',onClick:context=>toggleThemePanel(context)
     });
 
+    const language=window.DKDSLanguage;
+    if(language){
+      const row=()=>language.current()==='en'?{label:'中文',title:'Switch to Chinese'}:{label:'EN',title:'切换为英文'};
+      const languageItem=ctx.ui.statusBar.add({id:'language',side:'right',order:11,icon:'',state:'',className:'compact',...row(),onClick:()=>language.toggle()});
+      language.subscribe(()=>languageItem.update(row()));
+    }
     const themePanel=ctx.ui.dom.create('aside',{className:'dkds-theme-panel dkds-fixed-popover dkds-material-role-popover hidden',attrs:{id:'dkdsThemePanel','aria-label':'主题选择','data-dkds-portable-chrome':'false','data-dkds-portable':'false'},html:`
       <div class="dkds-theme-panel-head dkds-fixed-popover-header">
         <div class="dkds-theme-panel-heading"><strong>主题</strong><span id="dkdsThemeCurrentLabel">—</span></div>
