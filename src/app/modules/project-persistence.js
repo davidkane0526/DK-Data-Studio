@@ -34,7 +34,7 @@ function makeProject(){
   return {
     format:'dk-data-studio-project',
     schemaVersion:3,
-    version:unchanged?tab.savedProject.version:'3.72.6',
+    version:unchanged?tab.savedProject.version:'3.72.7',
     dataModel:dataModel,
     plugins:window.DKDSPlugins?.project?.serialize?.(activeProjectTab()?.pluginState||{})||activeProjectTab()?.pluginState||{},
     host:{}

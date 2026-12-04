@@ -1,3 +1,8 @@
+# 3.72.7 — Framework without product names
+
+- A test stops instrument or DK Test Studio code from entering DKDS. Only the files that remove the old built-in 4200 plugin may name it.
+- The SUPER page text says "the app" instead of a product name, so the English translation matches in every product.
+
 # 3.72.6 — Language switch on the shared DOM observer
 
 - The language service watches the page through `DKDSDOMMutationHub`. The hub no longer loses changes that are pending when a subscriber is added or removed.

@@ -1,5 +1,21 @@
 # AI Development Rules — DK Data Studio
 
+## 改哪里：DKDS 还是 DK Test Studio
+
+DKDS 是唯一的框架。DK Test Studio（DKTS，私有仓库 `davidkane0526/DK-Test-Studio`）是实验室版：它用 DKDS 的提交编译，只加 4200A 插件和一份实验室配置（名称、图标、安卓包名、更新地址、默认打开 4200A）。
+
+| 要改的东西 | 去哪里 |
+|---|---|
+| 界面框架、部件、主题、绘图、数据中心、工程文件、插件管理、通信、AI、更新器、Electron 和安卓外壳 | **DKDS** |
+| 4200A 测试界面、KXCI 通信、测量计划、仪器安全限值 | DKTS 的插件 `integrations/dkds-native/` |
+| 实验室版的名称、图标、包名、更新地址、默认工作区 | DKTS 的 `product.json` |
+
+- DKDS 不放仪器或 DK Test Studio 的代码，`tests/test-dkds-no-product-code.js` 会拦下。只有清理旧内置 4200 插件的三个文件可以提到它。
+- 实验室版需要的框架能力，在 DKDS 里做成通用功能，不要写死实验室版的名字。
+- DKDS 不读取 DKTS：DKTS 是私有仓库，DKDS 的编译拿不到它。
+- Core 和 UI 留在同一个仓库、同一个版本，用文件夹分层，不要拆成多个仓库。
+
+
 This repository uses a plugin-first architecture.
 
 ## 第一工程准则 / Primary engineering principle

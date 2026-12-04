@@ -10,7 +10,7 @@
   "软件更新":"Software update",
   "未加载数据":"No data loaded",
   "尚未指定 / 当前主界面不可用":"Not chosen / main workbench unavailable",
-  "请选择一个已启用且完成 TOP 工作区契约的插件作为 SUPER。若当前 SUPER 加载失败，DK Test Studio 会保留该选择并停留在此页，不会自动切换到其他 TOP。":"Choose an enabled plugin with a complete TOP workspace as SUPER. If SUPER fails to load, DK Test Studio keeps the choice and stays on this page; it does not switch to another TOP.",
+  "请选择一个已启用且完成 TOP 工作区契约的插件作为 SUPER。若当前 SUPER 加载失败，程序会保留该选择并停留在此页，不会自动切换到其他 TOP。":"Choose an enabled plugin with a complete TOP workspace as SUPER. If SUPER fails to load, the app keeps the choice and stays on this page; it does not switch to another TOP.",
   "打开插件管理":"Open plugin manager",
   "启用、停用、重新加载和诊断插件。插件开关属于本机全局设置，不随工程切换。":"Turn plugins on or off, reload and diagnose them. These are settings of this device and do not change with the project.",
   "导出SDK":"Export SDK",
