@@ -1,3 +1,8 @@
+# 3.72.14 — Unified language switch status icon
+
+- Add a bidirectional switch icon to the language status item using the existing shared status-bar appearance and behavior.
+- Bump the full application version because the status-monitor JavaScript change is outside the CSS hot-update allowlist.
+
 # 3.72.13 — Version dot paint in the theme layer
 
 - The green update dot on the version number takes its color and shape from the presentation layer, as the style architecture check requires; 3.72.12's Windows build stopped on that check.
