@@ -31,6 +31,19 @@ const externalLoadErrors=[];
 const builtinLoadErrors=[];
 const commandMenuPortals=new WeakMap();
 
+// Only the kernel may release a plugin's modules (core/plugins/module-runtime.js):
+// it takes the handle as it loads, before any plugin runs, and removes it.
+// A removed plugin definition takes its modules with it, so the next load of
+// the same plugin (replace, rollback, reinstall) registers them afresh.
+const moduleHost=typeof window!=='undefined'?window.DKDSPluginModuleHost||null:null;
+if(moduleHost)delete window.DKDSPluginModuleHost;
+function removeDefinition(id){
+  const index=definitions.findIndex(d=>d.manifest.id===id);
+  if(index>=0)definitions.splice(index,1);
+  disabled.delete(id);
+  moduleHost?.release?.(id);
+}
+
 module.exports=Object.freeze({
   state,
   definitions,
@@ -45,5 +58,6 @@ module.exports=Object.freeze({
   overrideLoadErrors,
   externalLoadErrors,
   builtinLoadErrors,
-  commandMenuPortals
+  commandMenuPortals,
+  removeDefinition
 });

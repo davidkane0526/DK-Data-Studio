@@ -1,3 +1,7 @@
+# 3.72.9 — Replace a plugin without restarting
+
+- Replacing, rolling back or uninstalling a plugin forgets the modules it registered, so the next load no longer fails with "Plugin module already defined". Only the plugin kernel can release modules; plugins cannot release one another's.
+
 # 3.72.8 — Update panel fits its content
 
 - The desktop update panel is as tall as its content instead of a fixed 610 px; the LAN section still opens and scrolls inside the window.

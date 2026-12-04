@@ -1,5 +1,5 @@
 'use strict';
-const {state, definitions, active, disabled, registries, externalPackages, overridePackages, overrideLoadErrors, externalLoadErrors, builtinLoadErrors}=require('./context');
+const {state, definitions, active, disabled, registries, externalPackages, overridePackages, overrideLoadErrors, externalLoadErrors, builtinLoadErrors, removeDefinition}=require('./context');
 const {preferenceStorageKey, prewarmPreferenceStorageKey, superPreferenceStorageKey, API_VERSION, readPreferences, preferenceFor, isDefinitionEnabled, setPreference, clearPreference, clearPrewarmPreference, definitionById, topWorkspaceRows, superState, readSuperPreference, isSuperEligibleDefinition}=require('./bootstrap');
 const {setSuperPlugin, initializeSuperSelection}=require('./workspace/top');
 const {assertId}=require('./registry');
@@ -45,12 +45,6 @@ purgeRetiredPluginPreferences();
     return Array.isArray(rows)?rows:[];
   }
 
-
-  function removeDefinition(id){
-    const index=definitions.findIndex(d=>d.manifest.id===id);
-    if(index>=0)definitions.splice(index,1);
-    disabled.delete(id);
-  }
 
   const activationOrder=()=>definitions.slice().sort((a,b)=>(a.manifest.order||100)-(b.manifest.order||100));
   let deferredBuiltinRows=[];
