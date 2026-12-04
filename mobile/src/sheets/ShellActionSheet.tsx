@@ -17,6 +17,7 @@ export type SheetProps = {
   onClose: () => void;
   onVersionPress?: () => void;
   installedAppVersion?: string;
+  updateAvailable?: boolean;
 };
 
 function SheetAction({
@@ -83,7 +84,7 @@ function ProjectRow({ project, palette, onSwitch, onDelete }: {
   );
 }
 
-function ProjectDrawer({ shell, palette, onAction, onClose, onVersionPress, installedAppVersion }: Pick<SheetProps, 'shell' | 'palette' | 'onAction' | 'onClose' | 'onVersionPress' | 'installedAppVersion'>) {
+function ProjectDrawer({ shell, palette, onAction, onClose, onVersionPress, installedAppVersion, updateAvailable }: Pick<SheetProps, 'shell' | 'palette' | 'onAction' | 'onClose' | 'onVersionPress' | 'installedAppVersion' | 'updateAvailable'>) {
   const run = (action: string, payload?: unknown, close = true) => { if (close) onClose(); onAction(action, payload); };
   const slide = React.useRef(new Animated.Value(-380)).current;
   React.useEffect(() => {
@@ -114,7 +115,10 @@ function ProjectDrawer({ shell, palette, onAction, onClose, onVersionPress, inst
           </ScrollView>
           <Pressable accessibilityRole="button" accessibilityLabel="软件版本，检查更新" onPress={() => { onClose(); onVersionPress?.(); }}
             style={({ pressed }) => [shellStyles.projectDrawerVersion, pressed && shellStyles.pressed]}>
-            <Text style={{ color: palette.textSoft, fontSize: 11 }}>DK Data Studio V{installedAppVersion || shell.appVersion || '—'}</Text>
+            <View style={{ alignSelf: 'center' }}>
+              <Text style={{ color: palette.textSoft, fontSize: 11 }}>DK Data Studio V{installedAppVersion || shell.appVersion || '—'}</Text>
+              {updateAvailable ? <View accessibilityLabel="有程序更新" style={{ position: 'absolute', top: -2, right: -8, width: 7, height: 7, borderRadius: 4, backgroundColor: '#22c55e' }} /> : null}
+            </View>
           </Pressable>
         </Animated.View>
       </View>
@@ -123,8 +127,8 @@ function ProjectDrawer({ shell, palette, onAction, onClose, onVersionPress, inst
   );
 }
 
-export function ShellActionSheet({ visible, shell, palette, onAction, onSheet, pluginOverflowKeys = [], statusOverflowItems = [], onClose, onVersionPress, installedAppVersion }: SheetProps) {
-  if (visible === 'projects') return <ProjectDrawer shell={shell} palette={palette} onAction={onAction} onClose={onClose} onVersionPress={onVersionPress} installedAppVersion={installedAppVersion} />;
+export function ShellActionSheet({ visible, shell, palette, onAction, onSheet, pluginOverflowKeys = [], statusOverflowItems = [], onClose, onVersionPress, installedAppVersion, updateAvailable }: SheetProps) {
+  if (visible === 'projects') return <ProjectDrawer shell={shell} palette={palette} onAction={onAction} onClose={onClose} onVersionPress={onVersionPress} installedAppVersion={installedAppVersion} updateAvailable={updateAvailable} />;
   const run = (action: string, payload?: unknown) => {
     onClose();
     onAction(action, payload);

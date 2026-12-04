@@ -1,3 +1,8 @@
+# 3.72.12 — Quiet update check, tooltips that go away
+
+- Startup checks for updates in the background and never opens the update panel, on desktop and Android. A waiting program update shows a green dot on the version number; the panel opens only when the user clicks it.
+- A tooltip shows on focus only for keyboard focus, and hides when its control is pressed or the window loses focus. A clicked button such as "Install plugin" no longer keeps its tooltip after a file dialog.
+
 # 3.72.11 — Update panel shows its progress
 
 - Downloading a program update shows the percentage, then checking the file, then installing. Check and install cannot be clicked again while it runs.

@@ -26,10 +26,10 @@ import { useWebServiceController } from './src/services/useWebServiceController'
 export default function App() {
   const [shell, setShell] = useState<RendererShellState>(EMPTY_SHELL);
   const [updateVisible,setUpdateVisible]=useState(false);
-  const [updateAutoPrompt,setUpdateAutoPrompt]=useState(false);
+  // A background check found a program update: a dot on the version number.
+  const [updateAvailable,setUpdateAvailable]=useState(false);
   const [installedAppVersion,setInstalledAppVersion]=useState('');
   const startupUpdateChecked=useRef(false);
-  const updateDismissedThisSession=useRef(false);
   const [sheet, setSheet] = useState<ShellSheet>(null);
   const [pluginOverflowKeys, setPluginOverflowKeys] = useState<string[]>([]);
   const [statusOverflowItems, setStatusOverflowItems] = useState<NativeStatusOverflowRow[]>([]);
@@ -61,11 +61,8 @@ export default function App() {
             const css=await nativeHost.uiHotCss().catch(()=>'');
             if(css)applyVerifiedUiCss(css);
           }
-          if(!canceled&&!updateDismissedThisSession.current&&
-             (app?.status==='available'||app?.status==='ready'||ui?.status==='updated')){
-            setUpdateAutoPrompt(true);setUpdateVisible(true);
-            return;
-          }
+          // Never open the update dialog by itself: only the user opens it.
+          if(!canceled&&(app?.status==='available'||app?.status==='ready'))setUpdateAvailable(true);
           const appDone=!app||!['idle','checking'].includes(app.status);
           const uiDone=!ui||!['idle','checking'].includes(ui.status);
           if(appDone&&uiDone)return;
@@ -76,11 +73,10 @@ export default function App() {
     return()=>{canceled=true;};
   },[shell.ready,applyVerifiedUiCss]);
   const dismissUpdate=useCallback(()=>{
-    updateDismissedThisSession.current=true;
-    setUpdateVisible(false);setUpdateAutoPrompt(false);
+    setUpdateVisible(false);
   },[]);
   const openManualUpdate=useCallback(()=>{
-    setUpdateAutoPrompt(false);setUpdateVisible(true);
+    setUpdateVisible(true);
   },[]);
   const files = useNativeFileService();
   const webService = useWebServiceController();
@@ -120,7 +116,7 @@ export default function App() {
         <NativeHeader shell={shell} palette={palette} onAction={sendAction} onSheet={setSheet} onOverflowChange={setPluginOverflowKeys} />
         {webView}
         <NativeStatusBar shell={shell} palette={palette} onAction={sendAction} onSheet={setSheet} onOverflowChange={setStatusOverflowItems} webService={webService.state} />
-        <UpdateDialog visible={updateVisible} version={installedAppVersion||shell.appVersion||'3.72.11'} palette={palette} autoPrompt={updateAutoPrompt} onClose={dismissUpdate} onUiCss={applyVerifiedUiCss} />
+        <UpdateDialog visible={updateVisible} version={installedAppVersion||shell.appVersion||'3.72.12'} palette={palette} onClose={dismissUpdate} onUiCss={applyVerifiedUiCss} />
         <ShellActionSheet
           visible={sheet}
           shell={shell}
@@ -132,6 +128,7 @@ export default function App() {
           onClose={() => setSheet(null)}
           onVersionPress={openManualUpdate}
           installedAppVersion={installedAppVersion}
+          updateAvailable={updateAvailable}
         />
       </SafeAreaView>
       <AiStage root />

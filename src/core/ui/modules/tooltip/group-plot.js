@@ -56,13 +56,16 @@ const {ActiveLayoutSolver}=require('../series/layout');
       this.onOver=event=>{const target=this.target(event);if(!target||target.contains?.(event.relatedTarget))return;this.show(target,event);};
       this.onMove=event=>{if(this.active&&this.active.contains?.(event.target))this.service.move(event);};
       this.onOut=event=>{if(!this.active)return;const target=this.target(event);if(target!==this.active||this.active.contains?.(event.relatedTarget))return;this.active=null;this.service.hide();};
-      this.onFocus=event=>{const target=this.target(event);if(target)this.show(target);};
+      // Focus shows the tip only for keyboard focus: a clicked button keeps focus
+      // through a file dialog and would show its tip again when the window returns.
+      this.onFocus=event=>{const target=this.target(event);if(target&&target.matches?.(':focus-visible')!==false)this.show(target);};
+      this.onPress=()=>{if(!this.active)return;this.active=null;this.service.hide();};
       this.onBlur=event=>{if(this.active&&this.active===this.target(event)){this.active=null;this.service.hide();}};
-      document.addEventListener('mouseover',this.onOver);document.addEventListener('mousemove',this.onMove);document.addEventListener('mouseout',this.onOut);document.addEventListener('focusin',this.onFocus);document.addEventListener('focusout',this.onBlur);
+      document.addEventListener('mouseover',this.onOver);document.addEventListener('mousemove',this.onMove);document.addEventListener('mouseout',this.onOut);document.addEventListener('focusin',this.onFocus);document.addEventListener('focusout',this.onBlur);document.addEventListener('pointerdown',this.onPress,true);globalThis.addEventListener?.('blur',this.onPress);
       const hub=globalThis.DKDSDOMMutationHub;
       if(hub?.subscribe)this.observerCleanup=hub.subscribe('core.declarative-tooltip',rows=>{for(const row of rows){if(row.type==='attributes'){this.normalizeTarget(row.target);continue;}for(const node of row.addedNodes||[])if(node?.nodeType===1)this.normalize(node);}if(this.active&&!this.active.isConnected){this.active=null;this.service.hide();}},{subtree:true,childList:true,attributes:true,attributeFilter:['title']});
     }
-    dispose(){this.observerCleanup?.();this.observerCleanup=null;if(!this.bound){this.service.dispose();this.active=null;return;}this.bound=false;if(typeof document!=='undefined'&&typeof document.removeEventListener==='function'){document.removeEventListener('mouseover',this.onOver);document.removeEventListener('mousemove',this.onMove);document.removeEventListener('mouseout',this.onOut);document.removeEventListener('focusin',this.onFocus);document.removeEventListener('focusout',this.onBlur);}this.service.dispose();this.active=null;}
+    dispose(){this.observerCleanup?.();this.observerCleanup=null;if(!this.bound){this.service.dispose();this.active=null;return;}this.bound=false;if(typeof document!=='undefined'&&typeof document.removeEventListener==='function'){document.removeEventListener('mouseover',this.onOver);document.removeEventListener('mousemove',this.onMove);document.removeEventListener('mouseout',this.onOut);document.removeEventListener('focusin',this.onFocus);document.removeEventListener('focusout',this.onBlur);document.removeEventListener('pointerdown',this.onPress,true);globalThis.removeEventListener?.('blur',this.onPress);}this.service.dispose();this.active=null;}
   }
 
   const GROUP_PLOT_DENSITIES=Object.freeze({

@@ -251,6 +251,9 @@
 .update-panel-body{padding:12px;flex:1 1 auto;min-height:0;}
 /* The update panel is as tall as its two cards: no resize grip. */
 .floating-panel.update-panel:not(.dkds-portable-view){resize:none;min-height:0;}
+/* A program update is waiting: green dot at the version number's top right. */
+.dkds-version-trigger{position:relative;}
+.dkds-version-trigger[data-dkds-update="available"]::after{content:"";position:absolute;top:0;right:-2px;width:7px;height:7px;border-radius:50%;background:var(--success,#22c55e);pointer-events:none;}
 .update-status-card{
   padding:12px;
 }

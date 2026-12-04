@@ -213,6 +213,8 @@ async function displayOnlineUpdate(result={}){
     (state==='downloading'?' · '+Math.max(0,Math.min(100,Number(result.progress)||0))+'%':'')+
     (result.error?'：'+String(result.error).slice(0,160):'');
   $('#onlineUpdateInstallBtn')?.classList.toggle('hidden',!(state==='available'||state==='ready'));
+  const version=$('#appVersionBtn');
+  if(version){if(state==='available'||state==='ready')version.dataset.dkdsUpdate='available';else if(state!=='downloading'&&state!=='verifying'&&state!=='checking')delete version.dataset.dkdsUpdate;}
 }
 async function checkOnlineUpdate(){
   await displayOnlineUpdate({status:'checking'});
@@ -229,19 +231,12 @@ async function openUpdatePanel({check=false}={}){
   if(check){void checkOnlineUpdate();void checkUiHotUpdate();}
 }
 let startupUpdateChecked=false;
-let autoUpdatePromptDismissed=false;
-// Closing the update panel is the skip: no automatic prompt again this launch.
-$('#updatePanel .panel-close')?.addEventListener('click',()=>{autoUpdatePromptDismissed=true;});
 async function checkUpdatesOnStartup(){
-  // One silent check per window launch. Never create repeat prompts this session.
+  // One silent check per window launch. It never opens the update panel: a
+  // program update only lights the dot on the version number.
   if(startupUpdateChecked||!window.electronAPI?.onlineUpdateCheck)return;
   startupUpdateChecked=true;
-  const [native,ui]=await Promise.allSettled([checkOnlineUpdate(),checkUiHotUpdate()]);
-  const nativeState=native.status==='fulfilled'?native.value?.status:'error';
-  const uiState=ui.status==='fulfilled'?ui.value?.status:'error';
-  if(autoUpdatePromptDismissed)return;
-  if(nativeState==='available'||nativeState==='ready'||uiState==='updated')
-    await openUpdatePanel({check:false});
+  await Promise.allSettled([checkOnlineUpdate(),checkUiHotUpdate()]);
 }
 setTimeout(()=>{void checkUpdatesOnStartup();},2000);
 $('#updateBtn').onclick=()=>void openUpdatePanel({check:false});
