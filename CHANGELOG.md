@@ -1,3 +1,9 @@
+# 3.72.11 — Update panel shows its progress
+
+- Downloading a program update shows the percentage, then checking the file, then installing. Check and install cannot be clicked again while it runs.
+- The LAN update section is gone from the update panel: the released Portable build cannot install LAN updates. The LAN client stays in the app for LAN plugin delivery.
+- The update panel has no resize grip; it is as tall as its two cards.
+
 # 3.72.10 — Plugins in their own window look as they do in the main window
 
 - A packaged plugin's sheets load into the layer their file name selects, so `*-page.css` sits above the theme in a plugin window too. Before this, page styles lost to the theme there: hidden fields, old-style buttons, boxed tabs, a clipped navigation rail.

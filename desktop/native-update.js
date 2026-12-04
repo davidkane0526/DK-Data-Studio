@@ -193,6 +193,7 @@ function createPortableUpdater({app,userData,scriptPath,currentVersion,portableP
           await fs.promises.rename(temp,staged);
         }catch(e){await fs.promises.rm(temp,{force:true});throw e;}
       }
+      state='verifying';
       // A cached EXE is not trusted merely because it passed verification earlier.
       const verifiedHash=crypto.createHash('sha256');
       let verifiedSize=0;

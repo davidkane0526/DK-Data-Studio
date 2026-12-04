@@ -249,6 +249,8 @@
 }
 .update-panel{--dkds-floating-z:1850;left:270px;top:88px;width:540px;height:auto;min-height:0;max-height:calc(100vh - 120px);display:flex;flex-direction:column;}
 .update-panel-body{padding:12px;flex:1 1 auto;min-height:0;}
+/* The update panel is as tall as its two cards: no resize grip. */
+.floating-panel.update-panel:not(.dkds-portable-view){resize:none;min-height:0;}
 .update-status-card{
   padding:12px;
 }

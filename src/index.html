@@ -70,7 +70,7 @@
   <div id="app">
     <header class="topbar dkds-material-role-chrome">
       <div class="topbar-primary">
-        <div class="brand"><img class="brand-mark" src="../assets/dkds-mark.svg" alt="" aria-hidden="true"><span class="brand-full">DK Data Studio</span><button id="appVersionBtn" class="dkds-version-trigger" type="button" title="点击检查界面热更新和程序更新" aria-controls="updatePanel"><span class="version">v3.72.10</span></button></div>
+        <div class="brand"><img class="brand-mark" src="../assets/dkds-mark.svg" alt="" aria-hidden="true"><span class="brand-full">DK Data Studio</span><button id="appVersionBtn" class="dkds-version-trigger" type="button" title="点击检查界面热更新和程序更新" aria-controls="updatePanel"><span class="version">v3.72.11</span></button></div>
 
         <div class="global-commandbar" aria-label="全局命令">
           <div class="toolbar-group file-command-group dkds-segmented-command-group" role="group" aria-label="文件操作">
@@ -658,58 +658,6 @@
             <div class="update-actions"><button id="uiHotCheckBtn" type="button">检查并应用</button></div>
           </div>
         </div>
-        <details class="dkds-advanced-updates"><summary>局域网更新（高级）</summary>
-        <div class="update-status-card">
-          <div class="update-status-line">
-            <span id="updatePhaseDot" class="update-phase-dot idle"></span>
-            <strong id="updateStatusTitle">等待更新服务</strong>
-          </div>
-          <div id="updateStatusMessage" class="update-status-message">正在读取更新状态…</div>
-          <div class="update-progress-wrap">
-            <div class="update-progress-track"><div id="updateProgressBar" class="update-progress-bar"></div></div>
-            <span id="updateProgressText">0%</span>
-          </div>
-        </div>
-
-        <div class="update-info-grid">
-          <div>当前版本</div><div id="updateCurrentVersion">—</div>
-          <div>可用版本</div><div id="updateAvailableVersion">—</div>
-          <div>服务器</div><div id="updateServerDisplay">尚未发现</div>
-          <div>完整性</div><div id="updateIntegrityState">SHA512 下载校验</div>
-          <div>模式</div><div id="updateRuntimeMode">—</div>
-          <div>上次检查</div><div id="updateLastCheck">—</div>
-        </div>
-
-        <div class="update-actions">
-          <button id="updateCheckNowBtn" class="primary">立即检查</button>
-          <button id="updateDownloadBtn" class="hidden">开始下载</button>
-          <button id="updateInstallBtn" class="primary hidden">保存工程并重启安装</button>
-        </div>
-
-        <details class="update-settings-details">
-          <summary>局域网更新服务器设置</summary>
-          <div class="update-settings-body">
-            <label>手动服务器地址
-              <input id="updateServerUrlInput" type="text" placeholder="留空 = 自动发现，例如 http://192.168.1.10:45880">
-            </label>
-            <label class="inline-check">
-              <input id="updateAutoDiscover" type="checkbox" checked>
-              自动发现局域网服务器（multicast）
-            </label>
-            <label class="inline-check">
-              <input id="updateAutoDownload" type="checkbox" checked>
-              验证通过后自动下载
-            </label>
-            <button id="updateSaveSettingsBtn">保存更新设置</button>
-          </div>
-        </details>
-
-        <div class="update-security-note">
-          当前采用“可信局域网简化模式”：无需任何密钥。客户端从你指定/自动发现的局域网服务器读取
-          latest.yml，并由 electron-updater 使用其中的 SHA512 校验下载安装包完整性。
-          请只连接你信任的实验室或办公室局域网服务器。
-        </div>
-        </details>
       </div>
     </div>
 

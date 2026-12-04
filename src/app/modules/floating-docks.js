@@ -2,7 +2,7 @@
 const {$, state, status}=require('./context');
 const {createOwner}=require('./style-gate');
 const style=createOwner('app.floating-docks','runtime-floating-docks');
-const {copyTextToClipboard, ensureFloatingPanelVisible, floatingSafeBounds, hideLanWebPanel, importActiveItem, importProvider, lanWebShareUrl, loadLanWebSettings, loadUpdateSettingsIntoPanel, normalizeLanWebBaseUrl, renderLanWebQr, renderLanWebStatus, renderUpdateStatus, setStatus, showLanWebPanel}=require('./foundation');
+const {copyTextToClipboard, ensureFloatingPanelVisible, floatingSafeBounds, hideLanWebPanel, importActiveItem, importProvider, lanWebShareUrl, loadLanWebSettings, normalizeLanWebBaseUrl, renderLanWebQr, renderLanWebStatus, setStatus, showLanWebPanel}=require('./foundation');
 let deps=null;
 function configure(next){deps=next;return module.exports;}
 const activeProjectTab=(...args)=>deps.projectTabs.activeProjectTab(...args);
@@ -202,8 +202,9 @@ async function displayOnlineUpdate(result={}){
     checking:'正在检查 GitHub Releases…',
     current:'当前程序已是最新版本',
     available:'发现程序更新',
-    ready:'已下载并验证，准备安装',
+    ready:'已下载并通过校验，准备安装',
     downloading:'正在下载程序更新',
+    verifying:'正在校验下载文件',
     restarting:'正在关闭旧版并安装',
     error:'检查或安装失败'
   };
@@ -223,10 +224,6 @@ async function openUpdatePanel({check=false}={}){
   panel.classList.remove('hidden');
   globalThis.DKDSMaterialSurface?.apply?.(panel,'elevated');
   ensureFloatingPanelVisible(panel);
-  if(window.electronAPI?.updateGetSettings){
-    await loadUpdateSettingsIntoPanel();
-    renderUpdateStatus(await window.electronAPI.updateGetStatus());
-  }
   await displayOnlineUpdate(await window.electronAPI?.onlineUpdateStatus?.()||{status:'unsupported'});
   ensureFloatingPanelVisible(panel);
   if(check){void checkOnlineUpdate();void checkUiHotUpdate();}
@@ -254,41 +251,15 @@ $('#uiHotCheckBtn')?.addEventListener('click',()=>void checkUiHotUpdate());
 $('#onlineUpdateInstallBtn')?.addEventListener('click',async()=>{
   const saved=await saveProject();
   if(!saved&&!state.projectPath&&!window.confirm('当前项目尚未保存。仍然继续安装更新？'))return;
-  const button=$('#onlineUpdateInstallBtn');button.disabled=true;
-  try{await displayOnlineUpdate(await window.electronAPI.onlineUpdateInstall());}
-  catch(error){await displayOnlineUpdate({status:'error',error:String(error.message||error)});}
-  finally{button.disabled=false;}
+  const button=$('#onlineUpdateInstallBtn'),check=$('#onlineUpdateCheckBtn');button.disabled=true;if(check)check.disabled=true;
+  // The install call returns only when it is done: read the download progress meanwhile.
+  await displayOnlineUpdate({status:'downloading',progress:0});
+  let finished=false;
+  const poll=setInterval(async()=>{const info=await window.electronAPI.onlineUpdateStatus?.().catch(()=>null);if(info&&!finished)await displayOnlineUpdate(info);},400);
+  try{const info=await window.electronAPI.onlineUpdateInstall();finished=true;await displayOnlineUpdate(info);}
+  catch(error){finished=true;await displayOnlineUpdate({status:'error',error:String(error.message||error)});}
+  finally{clearInterval(poll);button.disabled=false;if(check)check.disabled=false;}
 });
-$('#updateCheckNowBtn').onclick=async()=>{
-  $('#updateCheckNowBtn').disabled=true;
-  try{await window.electronAPI.updateCheckNow();}finally{$('#updateCheckNowBtn').disabled=false;}
-};
-$('#updateDownloadBtn').onclick=async()=>{
-  $('#updateDownloadBtn').disabled=true;
-  try{await window.electronAPI.updateDownloadNow();}finally{$('#updateDownloadBtn').disabled=false;}
-};
-$('#updateInstallBtn').onclick=async()=>{
-  const ok=window.confirm('建议先保存当前工程。点击“确定”后将尝试保存当前项目，然后立即重启安装已下载更新。');
-  if(!ok)return;
-  const saved=await saveProject();
-  if(!saved && !state.projectPath){
-    const continueWithoutSave=window.confirm('当前项目未保存。仍然立即重启安装更新？');
-    if(!continueWithoutSave)return;
-  }
-  await window.electronAPI.updateInstallNow();
-};
-$('#updateSaveSettingsBtn').onclick=async()=>{
-  const settings=await window.electronAPI.updateSetSettings({
-    serverUrl:$('#updateServerUrlInput').value.trim(),
-    autoDiscover:$('#updateAutoDiscover').checked,
-    autoDownload:$('#updateAutoDownload').checked
-  });
-  if(settings){
-    $('#updateServerUrlInput').value=settings.serverUrl||'';
-    setStatus(settings.serverUrl?'更新服务器设置已保存。':'已恢复局域网自动发现更新服务器。');
-  }
-};
-
 $('#newProjectTabBtn').onclick=()=>createProjectTab(null,true);
 const historyRowTime=row=>Number(row?.updatedAt||row?.createdAt)||0;
 const normalizeEditHistory=value=>{

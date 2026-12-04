@@ -123,78 +123,6 @@ function formatUpdateTime(value){
   return Number.isNaN(d.getTime())?'—':d.toLocaleString();
 }
 
-function renderUpdateStatus(status){
-  if(!status)return;
-
-  const phase=status.phase||'idle';
-  const dot=$('#updatePhaseDot');
-  if(dot)dot.className=`update-phase-dot ${phase}`;
-
-  const titles={
-    idle:'等待更新服务',
-    discovering:'正在发现服务器',
-    connected:'已连接更新服务',
-    checking:'正在检查版本',
-    available:'发现新版本',
-    'available-dev':'发现新版本（当前模式不安装）',
-    downloading:'正在下载更新',
-    downloaded:'更新已就绪',
-    'up-to-date':'已是最新版本',
-    error:'更新异常',
-    disabled:'更新已禁用'
-  };
-  $('#updateStatusTitle').textContent=titles[phase]||phase;
-  $('#updateStatusMessage').textContent=status.message||'—';
-  $('#updateCurrentVersion').textContent=status.currentVersion||'—';
-  $('#updateAvailableVersion').textContent=status.availableVersion||status.downloadedVersion||'—';
-  $('#updateServerDisplay').textContent=status.serverUrl
-    ? `${status.serverName?status.serverName+' · ':''}${status.serverUrl}`
-    : '尚未发现';
-  $('#updateIntegrityState').textContent='electron-updater SHA512';
-  $('#updateRuntimeMode').textContent=status.isPackaged
-    ? (status.isPortable?'Portable（仅发现）':'Setup 安装版（可自动更新）')
-    : '开发版（不执行安装）';
-  $('#updateLastCheck').textContent=formatUpdateTime(status.lastCheckAt);
-
-  const progress=Math.max(0,Math.min(100,Number(status.progress)||0));
-  style.set($('#updateProgressBar'),'width',`${progress}%`,{component:'update-progress'});
-  $('#updateProgressText').textContent=phase==='downloading'
-    ? `${progress.toFixed(1)}%`
-    : (phase==='downloaded'?'100%':'');
-  $('#updateProgressText').title=status.total
-    ? `${formatBytes(status.transferred)} / ${formatBytes(status.total)}`
-    : '';
-
-  const badge=$('#updateBadge');
-  if(badge){
-    badge.classList.remove('hidden','ready','downloading');
-    if(phase==='downloaded')badge.classList.add('ready');
-    else if(phase==='downloading'||phase==='checking')badge.classList.add('downloading');
-    else if(['available','available-dev','error'].includes(phase)){}
-    else badge.classList.add('hidden');
-  }
-
-  $('#updateDownloadBtn').classList.toggle('hidden',!(phase==='available'&&status.canApply));
-  $('#updateInstallBtn').classList.toggle('hidden',!(phase==='downloaded'&&status.canApply));
-}
-
-async function loadUpdateSettingsIntoPanel(){
-  const settings=await window.electronAPI.updateGetSettings();
-  if(!settings)return;
-  $('#updateServerUrlInput').value=settings.serverUrl||'';
-  $('#updateAutoDiscover').checked=settings.autoDiscover!==false;
-  $('#updateAutoDownload').checked=settings.autoDownload!==false;
-}
-
-async function initializeUpdateUi(){
-  if(!window.electronAPI?.updateGetStatus)return;
-  try{
-    const current=await window.electronAPI.updateGetStatus();
-    renderUpdateStatus(current);
-    await loadUpdateSettingsIntoPanel();
-  }catch{}
-  window.electronAPI.onUpdateStatus?.(next=>renderUpdateStatus(next));
-}
 let lanWebQrRenderToken=0;
 
 function normalizeLanWebBaseUrl(url){
@@ -487,4 +415,4 @@ function projectBaseName(path){
   return raw.replace(/\.dkds\.json$/i,'').replace(/\.json$/i,'')||'项目';
 }
 
-module.exports=Object.freeze({configure, importActiveItem, importProviders, importScope, importAcceptedTypes, availableImportProviders, importProvider, flexibleImportProvider, fileExtension, chooseImportProvider, providerForImportItem, setStatus, pushArtifactDeltaToActivityWindows, snapshotArtifactRows, diffArtifactRows, formatBytes, formatUpdateTime, renderUpdateStatus, loadUpdateSettingsIntoPanel, initializeUpdateUi, normalizeLanWebBaseUrl, lanWebShareUrl, chooseDefaultLanWebUrl, renderLanWebQr, renderLanWebStatus, loadLanWebSettings, initializeLanWebUi, floatingSafeBounds, ensureFloatingPanelVisible, showLanWebPanel, hideLanWebPanel, escapeHtml, csvCell, safeName, copyTextToClipboard, projectBaseName, lanWebQrRenderToken});
+module.exports=Object.freeze({configure, importActiveItem, importProviders, importScope, importAcceptedTypes, availableImportProviders, importProvider, flexibleImportProvider, fileExtension, chooseImportProvider, providerForImportItem, setStatus, pushArtifactDeltaToActivityWindows, snapshotArtifactRows, diffArtifactRows, formatBytes, formatUpdateTime, normalizeLanWebBaseUrl, lanWebShareUrl, chooseDefaultLanWebUrl, renderLanWebQr, renderLanWebStatus, loadLanWebSettings, initializeLanWebUi, floatingSafeBounds, ensureFloatingPanelVisible, showLanWebPanel, hideLanWebPanel, escapeHtml, csvCell, safeName, copyTextToClipboard, projectBaseName, lanWebQrRenderToken});

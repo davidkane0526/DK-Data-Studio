@@ -29,6 +29,13 @@ assert(floating.includes("$('#updatePanel .panel-close')"));
 const shell=read('src/styles/structure/analysis-shell.css');
 assert(/\.update-panel\{[^}]*height:auto[^}]*max-height:/.test(shell)&&!/\.update-panel\{[^}]*height:610px/.test(shell));
 assert(html.includes('class="dkds-update-choices"'));
-assert(html.includes('<details class="dkds-advanced-updates">'));
+// The released Portable build cannot install LAN updates, so the panel offers none.
+assert(!html.includes('dkds-advanced-updates')&&!html.includes('updateCheckNowBtn')&&!html.includes('局域网更新'));
+assert(!floating.includes('#updateCheckNowBtn')&&!floating.includes('renderUpdateStatus'));
+// No resize grip: the panel is as tall as its cards.
+assert(/\.floating-panel\.update-panel:not\(\.dkds-portable-view\)\{resize:none;min-height:0;\}/.test(shell));
+// Download progress and verification are shown while the install call runs.
+assert(/const poll=setInterval\([\s\S]*?onlineUpdateStatus[\s\S]*?clearInterval\(poll\)/.test(floating));
+assert(floating.includes("verifying:'正在校验下载文件'")&&read('desktop/native-update.js').includes("state='verifying';"));
 assert(read('src/styles/theme/component-appearance.css').includes('grid-template-columns:repeat(2,minmax(0,1fr))'));
 console.log('DKDS startup update prompt and unique Android version location PASS');

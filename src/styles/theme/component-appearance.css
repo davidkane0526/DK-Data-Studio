@@ -491,9 +491,6 @@ body.dkds-modern-ui input[type="number"]::-webkit-outer-spin-button{-webkit-appe
 #updatePanel .dkds-update-choices .update-status-message{font-size:12px;line-height:1.45;min-height:34px;overflow-wrap:anywhere}
 #updatePanel .dkds-update-choices .update-actions{margin-top:auto;display:flex;gap:6px;flex-wrap:wrap}
 #updatePanel .dkds-update-choices .update-actions button{padding:6px 10px;font-size:12px}
-#updatePanel .dkds-advanced-updates{margin-top:10px}
-#updatePanel .dkds-advanced-updates>summary{cursor:pointer;font-size:11px;opacity:.72;padding:6px 0}
-#updatePanel .dkds-advanced-updates>.update-status-card{margin-top:6px}
 @media(max-width:540px){#updatePanel .dkds-update-choices{grid-template-columns:1fr}}
 
 /* Unit appearance, added after the Core theme. */

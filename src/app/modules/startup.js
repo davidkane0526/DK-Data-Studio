@@ -1,6 +1,6 @@
 'use strict';
 const {$, state}=require('./context');
-const {initializeLanWebUi, initializeUpdateUi, setStatus}=require('./foundation');
+const {initializeLanWebUi, setStatus}=require('./foundation');
 const {blankProjectTab, mountProjectTab, renderProjectTabs, switchProjectTab}=require('./project-tabs-history');
 const {openImportWorkbench}=require('./import-workbench');
 const {applySuperWorkspace, bindSuperWorkspaceControls, renderAll, syncAnalysisPageViewport, updateMainModeButtons}=require('./workspace-super-shell');
@@ -43,7 +43,6 @@ async function startApplication(){
   renderProjectTabs();
   updateMainModeButtons();
   renderAll();
-  initializeUpdateUi();
   initializeLanWebUi();
   window.electronAPI?.onPluginLanUpdate?.(info=>{
     setStatus(`插件 ${info?.name||info?.id||''} v${info?.version||'?'} 已通过局域网接收；重启软件后启用新版本。`);
