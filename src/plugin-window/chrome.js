@@ -63,10 +63,16 @@
     queueMicrotask(()=>requestAnimationFrame(()=>sync(page)));
   }
 
+  let pluginActionsShown='';
   function renderPluginActions(activityId){
     const zone=zones.plugin();if(!zone)return [];
-    zone.replaceChildren();
     const rows=window.DKDSUI?.actions?.list?.(activityId)||[];
+    // Rebuild only when what the buttons show changed: a click that opens a
+    // popover keeps its button, so the popover stays anchored to it.
+    const shown=JSON.stringify([activityId,rows.map(({owner,...row})=>row)]);
+    if(shown===pluginActionsShown&&zone.childElementCount===rows.length)return rows;
+    pluginActionsShown=shown;
+    zone.replaceChildren();
     for(const row of rows){
       const button=makeButton({
         id:row.id,label:row.label,icon:row.icon,active:!!row.active,variant:row.variant,enabled:row.enabled!==false,menuButton:!!row.menu,kind:'plugin',nativeSave:row.nativeSave,nativeCopy:row.nativeCopy,
@@ -76,7 +82,7 @@
             menu?.dispose?.();menu=null;
             const items=(Array.isArray(row.items)?row.items:[]).map(item=>({
               id:item.id,label:item.label,icon:item.icon,enabled:item.enabled!==false,nativeSave:item.nativeSave,nativeCopy:item.nativeCopy,
-              onInvoke:()=>{window.DKDSUI?.actions?.invoke?.(activityId,row.id,item.id);queueSync();}
+              onInvoke:()=>{window.DKDSUI?.actions?.invoke?.(activityId,row.id,item.id,{button});queueSync();}
             }));
             if(items.length&&window.DKDSUI?.ContextMenu){
               const rect=button.getBoundingClientRect();
@@ -85,7 +91,7 @@
             }
             return;
           }
-          window.DKDSUI?.actions?.invoke?.(activityId,row.id);
+          window.DKDSUI?.actions?.invoke?.(activityId,row.id,'',{event,button:event.currentTarget});
           queueSync();
         }
       });

@@ -137,10 +137,12 @@ const menuRemove=(el,property)=>StyleGate.remove(el,property,{owner:CONTEXT_MENU
       }
       return rows.filter(row=>row.id);
     }
-    invokeMobile(actionId,itemId=''){
+    // origin: the control the host presented this action as (a window title bar
+    // button), so popovers the action opens can anchor to it.
+    invokeMobile(actionId,itemId='',{event=null,button=null}={}){
       const action=this.actions.find(row=>String(row?.id||'')===String(actionId||''));
       if(!action)return false;
-      const ctx={action,group:this,state:this.state,event:null,button:null,mobile:true};
+      const ctx={action,group:this,state:this.state,event,button,mobile:true};
       if(this.value(action.visible,{action,group:this})===false||this.value(action.enabled,{action,group:this})===false)return false;
       if(itemId){
         const rawItems=typeof action.items==='function'?action.items(ctx):action.items;

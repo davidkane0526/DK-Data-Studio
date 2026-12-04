@@ -113,11 +113,11 @@ const {PluginScope}=require('../scope/plugin-scope');
         }
         return rows;
       },
-      invoke(activity,id,itemId=''){
+      invoke(activity,id,itemId='',origin={}){
         const target=String(activity||'');
         for(const group of scopes.values())for(const scope of group)for(const actionGroup of (scope.actionGroups||[])){
           if(String(actionGroup.spec?.activity||'')!==target)continue;
-          if(actionGroup.invokeMobile?.(id,itemId))return true;
+          if(actionGroup.invokeMobile?.(id,itemId,origin))return true;
         }
         return false;
       }

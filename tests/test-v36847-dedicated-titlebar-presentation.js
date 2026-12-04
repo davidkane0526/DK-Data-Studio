@@ -12,7 +12,7 @@ const chrome=read('src/plugin-window/chrome.js');
 assert(chrome.includes('window.DKDSUI?.actions?.list?.(activityId)'),'Dedicated titlebar must consume the current Core action registry instead of moving plugin DOM.');
 assert(chrome.includes('window.DKDSUI?.workspaces?.actions?.(activityId)'),'Dedicated titlebar must consume the current Core workspace registry.');
 assert(chrome.includes("filter(row=>String(row.kind||'')!=='primary')"),'Same-name PRIMARY routes must not be recreated in the dedicated titlebar.');
-assert(chrome.includes("window.DKDSUI?.actions?.invoke?.(activityId,row.id)"),'Plugin titlebar proxies must invoke the canonical Core action registry.');
+assert(chrome.includes("window.DKDSUI?.actions?.invoke?.(activityId,row.id,''"),'Plugin titlebar proxies must invoke the canonical Core action registry.');
 assert(chrome.includes('variant:row.variant')&&chrome.includes("const semanticVariant=String(variant||'').trim()||(active?'active':'quiet')"),'Dedicated titlebar proxies must preserve the canonical action variant instead of forcing every command to quiet.');
 assert(chrome.includes("window.DKDSUI?.workspaces?.invoke?.(activityId,row.id||row.surfaceId)"),'Core surface buttons must invoke the canonical workspace registry.');
 assert(chrome.includes("page?.querySelector?.('[data-dkds-slot=\"workbench-import\"] button,[data-dkds-core-action=\"workbench-import\"]')"),'Dedicated titlebar must present the Core workbench import action when available.');

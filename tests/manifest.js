@@ -6,6 +6,7 @@ module.exports = {
     { "file": "tests/test-dkds-github-update-403.js", "args": [] },
     { "file": "tests/test-dkds-startup-update-ui.js", "args": [] },
     { "file": "tests/test-dkds-plugin-module-release.js", "args": [] },
+    { "file": "tests/test-dkds-plugin-window-ui.js", "args": [] },
     {
       "file": "tests/test-dkds-android-update-versioning.js",
       "args": []

@@ -1,3 +1,9 @@
+# 3.72.10 — Plugins in their own window look as they do in the main window
+
+- A packaged plugin's sheets load into the layer their file name selects, so `*-page.css` sits above the theme in a plugin window too. Before this, page styles lost to the theme there: hidden fields, old-style buttons, boxed tabs, a clipped navigation rail.
+- Actions shown as title-bar buttons receive the clicked button (`ctx.button`), so their popovers open under it instead of the top-left corner. The title bar keeps its buttons while the actions are unchanged.
+- Popovers that close on an outside click also close on Escape.
+
 # 3.72.9 — Replace a plugin without restarting
 
 - Replacing, rolling back or uninstalling a plugin forgets the modules it registered, so the next load no longer fails with "Plugin module already defined". Only the plugin kernel can release modules; plugins cannot release one another's.

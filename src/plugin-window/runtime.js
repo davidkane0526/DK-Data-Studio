@@ -584,7 +584,7 @@
 
   function baseHost() {
     return {
-      appVersion:'3.72.9',
+      appVersion:'3.72.10',
       isAuxiliaryWindow:true,
       isWebClient:false,
       renderActivityNavigation:()=>window.DKDSDesktopPresentationShell?.renderNavigation?.({isAuxiliaryWindow:true}),
@@ -721,7 +721,7 @@
       applyRuntimePackage(provider);
     }
     if(packagedSource){
-      for(const file of (spec.styles||[]))loadInlineStyle(externalPackageFile(spec,file),`${spec.pluginId}/${file}`,'dkds.plugin');
+      for(const file of (spec.styles||[]))loadInlineStyle(externalPackageFile(spec,file),`${spec.pluginId}/${file}`,window.DKDSLook.layerOf(file));
       for(const file of (spec.packageScripts||[spec.entry]))await loadTargetScript(file,file===spec.entry?'entry':'package');
       for(const file of (spec.platformStyles||[]))loadInlineStyle(externalPackageFile(spec,file),`${spec.pluginId}/${file}`,'dkds.plugin-platform');
       for(const file of (spec.platformScripts||[]))await loadTargetScript(file,'platform-presentation');
