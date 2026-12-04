@@ -1,6 +1,7 @@
 # 3.72.6 — Language switch on the shared DOM observer
 
 - The language service watches the page through `DKDSDOMMutationHub`. The hub no longer loses changes that are pending when a subscriber is added or removed.
+- The Windows build no longer downloads or checks plugins from other projects.
 
 # 3.72.5 — Core UI services
 
