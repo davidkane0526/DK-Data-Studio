@@ -247,8 +247,8 @@
   min-width:7px;
   height:7px;
 }
-.update-panel{--dkds-floating-z:1850;left:270px;top:88px;width:540px;height:610px;}
-.update-panel-body{padding:12px;}
+.update-panel{--dkds-floating-z:1850;left:270px;top:88px;width:540px;height:auto;min-height:0;max-height:calc(100vh - 120px);display:flex;flex-direction:column;}
+.update-panel-body{padding:12px;flex:1 1 auto;min-height:0;}
 .update-status-card{
   padding:12px;
 }

@@ -1,3 +1,8 @@
+# 3.72.8 — Update panel fits its content
+
+- The desktop update panel is as tall as its content instead of a fixed 610 px; the LAN section still opens and scrolls inside the window.
+- The "Skip" button is gone from desktop and Android. Closing the panel is the skip: no automatic prompt again this launch.
+
 # 3.72.7 — Framework without product names
 
 - A test stops instrument or DK Test Studio code from entering DKDS. Only the files that remove the old built-in 4200 plugin may name it.

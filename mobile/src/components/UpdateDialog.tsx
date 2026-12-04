@@ -85,7 +85,7 @@ export function UpdateDialog({ visible,version,palette,autoPrompt=false,onClose,
         <View style={[styles.row,{justifyContent:'flex-end',flexWrap:'wrap'}]}>
           {button('检查更新',()=>void checkAll())}
           {['available','ready'].includes(native.status)?button('下载并安装',install,true):null}
-          {button(autoPrompt?'本次跳过':'关闭',onClose)}
+          {button('关闭',onClose)}
         </View>
       </View>
     </View>

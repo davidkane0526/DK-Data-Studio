@@ -233,10 +233,8 @@ async function openUpdatePanel({check=false}={}){
 }
 let startupUpdateChecked=false;
 let autoUpdatePromptDismissed=false;
-$('#updateSkipBtn')?.addEventListener('click',()=>{
-  autoUpdatePromptDismissed=true;
-  $('#updatePanel')?.classList.add('hidden');
-});
+// Closing the update panel is the skip: no automatic prompt again this launch.
+$('#updatePanel .panel-close')?.addEventListener('click',()=>{autoUpdatePromptDismissed=true;});
 async function checkUpdatesOnStartup(){
   // One silent check per window launch. Never create repeat prompts this session.
   if(startupUpdateChecked||!window.electronAPI?.onlineUpdateCheck)return;

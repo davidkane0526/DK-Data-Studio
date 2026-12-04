@@ -116,7 +116,6 @@
   "下载并安装":"Download and install",
   "界面":"UI",
   "检查并应用":"Check and apply",
-  "本次跳过":"Skip",
   "局域网更新（高级）":"LAN update (advanced)",
   "正在读取更新状态…":"Reading update status…",
   "可用版本":"Available version",
