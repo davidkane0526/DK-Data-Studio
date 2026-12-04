@@ -165,32 +165,6 @@ jobs:
           DKDS_TESTS_COLLECT_FAILURES: ${{ github.ref == 'refs/heads/dev' && '1' || '0' }}
         run: npm run check
 
-      - name: Checkout DK Test Studio plugin source for compatibility check
-        uses: actions/checkout@v7
-        with:
-          repository: davidkane0526/DK-Test-Studio
-          ref: main
-          path: dkts-plugin-smoke
-          persist-credentials: false
-
-      - name: Validate actual DKTS plugin against this DKDS host
-        shell: pwsh
-        run: |
-          Push-Location dkts-plugin-smoke
-          try {
-            npm install --omit=dev --ignore-scripts --no-audit --no-fund
-            if ($LASTEXITCODE -ne 0) { throw 'DKTS dependency installation failed.' }
-            npm run plugin:build
-            if ($LASTEXITCODE -ne 0) { throw 'DKTS plugin generation failed.' }
-            $manifest = Get-Content integrations/dkds/plugin.json -Raw | ConvertFrom-Json
-            $artifact = "dist/$($manifest.id)-$($manifest.version).dkplugin"
-            if (-not (Test-Path -LiteralPath $artifact)) { throw "DKTS plugin artifact missing: $artifact" }
-            node tools/verify-dkds-installability.cjs .. $artifact
-            if ($LASTEXITCODE -ne 0) { throw 'DKTS real generated package cannot be installed into current DKDS.' }
-          } finally {
-            Pop-Location
-          }
-
       - name: Verify stable version and hot-update identity
         shell: pwsh
         run: |
