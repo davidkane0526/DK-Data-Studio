@@ -1,3 +1,7 @@
+# 3.72.13 — Version dot paint in the theme layer
+
+- The green update dot on the version number takes its color and shape from the presentation layer, as the style architecture check requires; 3.72.12's Windows build stopped on that check.
+
 # 3.72.12 — Quiet update check, tooltips that go away
 
 - Startup checks for updates in the background and never opens the update panel, on desktop and Android. A waiting program update shows a green dot on the version number; the panel opens only when the user clicks it.

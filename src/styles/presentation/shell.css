@@ -295,6 +295,7 @@ body.dkds-modern-ui .floating-panel{outline:0;
   color:var(--dkui-muted);
   border-top:1px solid var(--dkui-divider);
 }
+.dkds-version-trigger[data-dkds-update="available"]::after{border-radius:50%;background:var(--success);}
 .update-badge{
   border-radius:999px;
   background:var(--danger);

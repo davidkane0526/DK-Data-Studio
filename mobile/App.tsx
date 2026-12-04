@@ -116,7 +116,7 @@ export default function App() {
         <NativeHeader shell={shell} palette={palette} onAction={sendAction} onSheet={setSheet} onOverflowChange={setPluginOverflowKeys} />
         {webView}
         <NativeStatusBar shell={shell} palette={palette} onAction={sendAction} onSheet={setSheet} onOverflowChange={setStatusOverflowItems} webService={webService.state} />
-        <UpdateDialog visible={updateVisible} version={installedAppVersion||shell.appVersion||'3.72.12'} palette={palette} onClose={dismissUpdate} onUiCss={applyVerifiedUiCss} />
+        <UpdateDialog visible={updateVisible} version={installedAppVersion||shell.appVersion||'3.72.13'} palette={palette} onClose={dismissUpdate} onUiCss={applyVerifiedUiCss} />
         <ShellActionSheet
           visible={sheet}
           shell={shell}

@@ -39,7 +39,7 @@ assert(/\.floating-panel\.update-panel:not\(\.dkds-portable-view\)\{resize:none;
 assert(/const poll=setInterval\([\s\S]*?onlineUpdateStatus[\s\S]*?clearInterval\(poll\)/.test(floating));
 assert(floating.includes("verifying:'正在校验下载文件'")&&read('desktop/native-update.js').includes("state='verifying';"));
 assert(read('src/styles/theme/component-appearance.css').includes('grid-template-columns:repeat(2,minmax(0,1fr))'));
-assert(/\.dkds-version-trigger\[data-dkds-update="available"\]::after\{/.test(shell),'green dot on the version number');
+assert(/\.dkds-version-trigger\[data-dkds-update="available"\]::after\{/.test(shell)&&read('src/styles/presentation/shell.css').includes('.dkds-version-trigger[data-dkds-update="available"]::after{border-radius:50%;background:var(--success);}'),'green dot on the version number');
 const tip=read('src/core/ui/modules/tooltip/group-plot.js');
 assert(tip.includes("matches?.(':focus-visible')")&&tip.includes("addEventListener('pointerdown',this.onPress,true)")&&tip.includes("addEventListener?.('blur',this.onPress)"),'a clicked control does not keep its tooltip');
 console.log('DKDS startup update prompt and unique Android version location PASS');
