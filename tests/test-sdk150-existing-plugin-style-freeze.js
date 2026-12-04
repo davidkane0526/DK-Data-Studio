@@ -32,7 +32,8 @@ const EXPECTED_NON_MIGRATING_BLOBS=Object.freeze({
   "standard-transport-algorithms/plugin.js":"33ec00d2c2906c7e2bb18fc828c02b9632dfb08b",
   "standard-transport-algorithms/plugin.json":"98e6cb5e7fac747f4dd25a34039b56ec2c3614ff",
   "standard-transport-algorithms/transport-task.js":"bef97a02028af5e9dffd764fdb4403aab30e9f7a",
-  "status-monitor/plugin.js":"19e56302f284c2064f347d05c12167f5ec94c520",
+  // V3.72.14: explicitly approved language-switch icon; all other frozen assets stay unchanged.
+  "status-monitor/plugin.js":"a9434d78310b23bcbd8c544573bb33d56517b541",
   "status-monitor/plugin.json":"6f343ae58541f88a0c5fe59df51e7a4a40bf9acd",
   "status-monitor/theme-layout.js":"ffc71cd7445cfdbc32457035f2f96fddd8052625",
   "thin-glass-theme/plugin.js":"8465ddb48d7e062b598489f1a5d4eec493b0b34d",
