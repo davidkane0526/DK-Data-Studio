@@ -2,7 +2,7 @@
 // Release packaging only. Development, SDK export, plugin resources and the
 // generated runtime remain intact. The manifest is the proof of composition.
 const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
-const root=path.resolve(__dirname,'..');
+const root=path.resolve(__dirname,'../..');
 const COMPOSITIONS=[
   {dir:'src/app',modules:'src/app/modules'},
   {dir:'src/core/ui/composition',modules:'src/core/ui/modules'},
@@ -29,7 +29,7 @@ function walk(dir){
 function validate(){
   const pkg=JSON.parse(fs.readFileSync(path.join(root,'package.json'),'utf8'));
   for(const pattern of EXCLUSIONS)assert(pkg.build.files.includes(pattern),'Missing Windows package exclusion: '+pattern);
-  const {buildCompositionSource}=require('./generate-runtime-compositions');
+  const {buildCompositionSource}=require('../../scripts/generate-runtime-compositions');
   for(const row of COMPOSITIONS){
     const built=buildCompositionSource(row.dir);
     const declared=new Set((built.manifest.importableModules||[]).map(item=>normalize(item.path)));

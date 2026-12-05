@@ -26,7 +26,7 @@ for(const token of ['src\\generated','mobile\\assets\\web','assets\\dkds-icon.pn
 const sync=read('mobile/scripts/sync-web-assets.js');
 assert(sync.includes('generate-runtime-compositions.js')&&sync.indexOf('generate-runtime-compositions.js')<sync.indexOf('fs.cpSync(source, out'),'Mobile sync must materialize deterministic Core runtime bundles before copying the clean source tree.');
 
-const packaging=require('../scripts/production-package-policy');
+const packaging=require('../tools/quality/production-package-policy');
 for(const rel of ['src/app/modules/context.js','src/core/ui/modules/runtime.js','src/core/plugins/kernel/modules/runtime.js','src/app/composition.json','assets/dkds-icon-source.png'])assert(packaging.excluded(rel),'Build-only input must be excluded: '+rel);
 for(const rel of ['src/generated/runtime/app.js','src/core/ui/frame-scheduler.js','src/core/contracts/presentation.js','src/plugins/status-monitor/plugin.js','src/generated/dkds-sdk-export.zip','assets/dkds-icon.png','sdk/python/dkds_plugin_gen.py'])assert(!packaging.excluded(rel),'Runtime input must be retained: '+rel);
 assert(sync.includes('policy.validate()')&&sync.includes('filter: includeRuntimeAsset'),'Mobile must consume the shared packaging policy.');

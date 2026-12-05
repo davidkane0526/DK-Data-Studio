@@ -1,3 +1,5 @@
+> **V3.72.16 Release（dev）**：生产打包审计工具归入 quality 工具层，SDK 导出使用标准 ZIP Deflate 压缩，保持完整文件、清单、内容哈希和离线导出能力。
+
 > **V3.72.15 Release（dev）**：精简 Windows 和 Android 生产打包，排除已经进入生成 Runtime 的构建专用组成源码、构建清单及品牌设计原稿；保留 SDK、插件、运行时和界面资源，并在 CI 中统计实际发布包体积。
 
 > **V3.72.14 Release（dev）**：底部状态栏中英切换按钮增加双向切换图标，沿用统一状态栏组件和主题样式。
@@ -189,7 +191,7 @@
 
 > **v3.69.4 Final Archive 保持不变**：Phase E 的正式互操作合同仍冻结于 3.69.0；3.69.4 继续作为完成 Phase A–E 与真实 Android 验收后的长期归档基线。
 
-当前版本：**v3.72.15**  ·  状态：**WIP**  ·  Plugin API：**1.19.0**  ·  SDK：**1.51.90**  ·  Unit Templates：**2.5.38**  ·  Theme Contract：**3.10.0**
+当前版本：**v3.72.16**  ·  状态：**WIP**  ·  Plugin API：**1.19.0**  ·  SDK：**1.51.90**  ·  Unit Templates：**2.5.38**  ·  Theme Contract：**3.10.0**
 
 DK Data Studio 是面向科学数据分析的插件化桌面工作台。Electron、LAN Web 与移动端共享数据、算法与插件契约；Core 负责宿主无关的数据生命周期、科学绘图基础设施、Material/Theme 语义和插件运行时，具体领域分析由插件提供。
 

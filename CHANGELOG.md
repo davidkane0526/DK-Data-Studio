@@ -1,3 +1,8 @@
+# 3.72.16 — Production packaging policy ownership and lossless SDK archive compression
+
+- Move the shared production package audit to the quality tool layer without relaxing repository structure gates.
+- Compress SDK export entries with built-in Node Deflate, retaining stored entries when compression would increase size. Verify exact original file bytes, manifest hashes and archive completeness.
+
 # 3.72.15 — Production packaging audit and source deduplication
 
 - Exclude only composition-owned build inputs and the unused brand source PNG from Windows and Android production payloads. Keep generated runtime, SDK export and authoring, all plugin resources, and all rendering behavior unchanged.

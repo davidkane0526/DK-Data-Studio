@@ -1,6 +1,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const { deflateRawSync } = require('node:zlib');
 
 const root = path.resolve(__dirname, '..');
 const output = path.join(root, 'src', 'generated', 'sdk-authoring-reference.js');
@@ -98,7 +99,7 @@ function crc32(buffer) {
   return (crc ^ 0xffffffff) >>> 0;
 }
 
-function makeStoredZip(entries) {
+function makeSdkZip(entries) {
   const locals = [];
   const centrals = [];
   let offset = 0;
@@ -106,31 +107,34 @@ function makeStoredZip(entries) {
     const name = Buffer.from(String(entry.name).replaceAll('\\', '/'), 'utf8');
     const data = Buffer.isBuffer(entry.data) ? entry.data : Buffer.from(String(entry.data ?? ''), 'utf8');
     const crc = crc32(data);
+    const compressed = deflateRawSync(data, { level: 9 });
+    const method = compressed.length < data.length ? 8 : 0;
+    const payload = method === 8 ? compressed : data;
     const local = Buffer.alloc(30 + name.length);
     local.writeUInt32LE(0x04034b50, 0);
     local.writeUInt16LE(20, 4);
     local.writeUInt16LE(0x0800, 6);
-    local.writeUInt16LE(0, 8);
+    local.writeUInt16LE(method, 8);
     local.writeUInt16LE(0, 10);
     local.writeUInt16LE(33, 12); // 1980-01-01, deterministic ZIP timestamp.
     local.writeUInt32LE(crc, 14);
-    local.writeUInt32LE(data.length, 18);
+    local.writeUInt32LE(payload.length, 18);
     local.writeUInt32LE(data.length, 22);
     local.writeUInt16LE(name.length, 26);
     local.writeUInt16LE(0, 28);
     name.copy(local, 30);
-    locals.push(local, data);
+    locals.push(local, payload);
 
     const central = Buffer.alloc(46 + name.length);
     central.writeUInt32LE(0x02014b50, 0);
     central.writeUInt16LE(20, 4);
     central.writeUInt16LE(20, 6);
     central.writeUInt16LE(0x0800, 8);
-    central.writeUInt16LE(0, 10);
+    central.writeUInt16LE(method, 10);
     central.writeUInt16LE(0, 12);
     central.writeUInt16LE(33, 14);
     central.writeUInt32LE(crc, 16);
-    central.writeUInt32LE(data.length, 20);
+    central.writeUInt32LE(payload.length, 20);
     central.writeUInt32LE(data.length, 24);
     central.writeUInt16LE(name.length, 28);
     central.writeUInt16LE(0, 30);
@@ -141,7 +145,7 @@ function makeStoredZip(entries) {
     central.writeUInt32LE(offset, 42);
     name.copy(central, 46);
     centrals.push(central);
-    offset += local.length + data.length;
+    offset += local.length + payload.length;
   }
   const centralOffset = offset;
   const centralSize = centrals.reduce((sum, part) => sum + part.length, 0);
@@ -183,7 +187,7 @@ function buildSdkExport() {
     {name:'SDK_MANIFEST.json',data:JSON.stringify(manifest,null,2)+'\n'},
     ...rows.map(row=>({name:row.path,data:row.data}))
   ];
-  const zip = makeStoredZip(entries);
+  const zip = makeSdkZip(entries);
   fs.writeFileSync(exportOutput, zip);
   return {zip,manifest};
 }

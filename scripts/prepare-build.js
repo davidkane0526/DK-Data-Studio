@@ -20,7 +20,7 @@ fs.writeFileSync(outPath,JSON.stringify(info,null,2)+'\n','utf8');
 console.log(`Build preparation complete: ${durationDays}-day packaged metadata ${info.builtAt} -> ${info.expiresAt}.`);
 
 if(process.argv.includes('--windows-package')){
-  require('./production-package-policy').validate();
+  require('../tools/quality/production-package-policy').validate();
   // Packaging is intentionally not a normal desktop development dependency.
   // Ordinary dependency repair needs Electron itself but not the much larger
   // signing/notarization/builder toolchain. Fetch the exact current builder
