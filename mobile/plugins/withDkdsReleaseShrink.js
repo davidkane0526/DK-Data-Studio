@@ -7,6 +7,58 @@ const SETTINGS=Object.freeze({
   'android.enableMinifyInReleaseBuilds':'true',
   'android.enableShrinkResourcesInReleaseBuilds':'false'
 });
+// jCIFS 2.1.10 Crypto.getMD4() and SMB2/3 signing explicitly select BC.
+// BC 1.76 loads these mapping classes by name; their implementation names
+// are registered as strings. The remaining library is subject to reachability.
+const SMB_REFLECTION_CLASSES=Object.freeze([
+  "org.bouncycastle.jcajce.provider.digest.MD4$Mappings",
+  "org.bouncycastle.jcajce.provider.digest.MD4$Digest",
+  "org.bouncycastle.jcajce.provider.symmetric.AES$Mappings",
+  "org.bouncycastle.jcajce.provider.symmetric.AES$AESCMAC"
+]);
+// The Android host only creates NtlmPasswordAuthenticator and never provides
+// LDAP certificate lookup, Kerberos/JAAS credentials or servlet hosting.
+// SLF4J 1.x intentionally falls back to NOP when its optional binder is absent.
+// Exact classes from R8 diagnostics, not a package-wide suppression.
+const OPTIONAL_JVM_CLASSES=Object.freeze([
+  "javax.naming.NamingEnumeration",
+  "javax.naming.NamingException",
+  "javax.naming.directory.Attribute",
+  "javax.naming.directory.Attributes",
+  "javax.naming.directory.DirContext",
+  "javax.naming.directory.InitialDirContext",
+  "javax.naming.directory.SearchControls",
+  "javax.naming.directory.SearchResult",
+  "javax.security.auth.callback.NameCallback",
+  "javax.security.auth.kerberos.KerberosKey",
+  "javax.security.auth.kerberos.KerberosPrincipal",
+  "javax.security.auth.kerberos.KerberosTicket",
+  "javax.security.auth.login.AppConfigurationEntry$LoginModuleControlFlag",
+  "javax.security.auth.login.AppConfigurationEntry",
+  "javax.security.auth.login.Configuration",
+  "javax.security.auth.login.LoginContext",
+  "javax.servlet.Filter",
+  "javax.servlet.FilterChain",
+  "javax.servlet.FilterConfig",
+  "javax.servlet.ServletConfig",
+  "javax.servlet.ServletException",
+  "javax.servlet.ServletOutputStream",
+  "javax.servlet.ServletRequest",
+  "javax.servlet.ServletResponse",
+  "javax.servlet.http.HttpServlet",
+  "javax.servlet.http.HttpServletRequest",
+  "javax.servlet.http.HttpServletRequestWrapper",
+  "javax.servlet.http.HttpServletResponse",
+  "javax.servlet.http.HttpSession",
+  "org.ietf.jgss.GSSContext",
+  "org.ietf.jgss.GSSCredential",
+  "org.ietf.jgss.GSSException",
+  "org.ietf.jgss.GSSManager",
+  "org.ietf.jgss.GSSName",
+  "org.ietf.jgss.MessageProp",
+  "org.ietf.jgss.Oid",
+  "org.slf4j.impl.StaticLoggerBinder"
+]);
 const BEGIN='# BEGIN DKDS RELEASE SHRINK POLICY';
 const END='# END DKDS RELEASE SHRINK POLICY';
 function applyProperties(rows){
@@ -26,9 +78,10 @@ function applyRules(source,packageName){
     '# Native host, update, document, TCP, SMB, MCP, LAN and plugin bridge.',
     '-keep class '+packageName+'.** { *; }',
     '-keepclassmembers class * { @com.facebook.react.bridge.ReactMethod <methods>; }',
-    '# SMB authentication dynamically resolves cryptographic provider algorithms.',
-    '-keep class jcifs.** { *; }',
-    '-keep class org.bouncycastle.** { *; }',
+    '# SMB reflection entry points only; direct dependencies are handled by R8.',
+    ...SMB_REFLECTION_CLASSES.map(name=>'-keep class '+name+' { *; }'),
+    '# Optional desktop JVM APIs absent on Android (audited individually).',
+    ...OPTIONAL_JVM_CLASSES.map(name=>'-dontwarn '+name),
     END
   ].join('\n')+'\n';
 }
@@ -54,3 +107,5 @@ module.exports=withDkdsReleaseShrink;
 module.exports.applyProperties=applyProperties;
 module.exports.applyRules=applyRules;
 module.exports.SETTINGS=SETTINGS;
+module.exports.SMB_REFLECTION_CLASSES=SMB_REFLECTION_CLASSES;
+module.exports.OPTIONAL_JVM_CLASSES=OPTIONAL_JVM_CLASSES;

@@ -1,3 +1,9 @@
+# 3.72.20 — Bound Android R8 optional JVM dependencies
+
+- Replace blanket jCIFS and Bouncy Castle keep rules with explicit MD4 and AES-CMAC reflection entry points required by jCIFS 2.1.10. Android SMB uses NTLM credentials; LDAP, JAAS/Kerberos and servlet server APIs are not exposed by the host.
+- Permit only the individually audited missing optional JVM classes and SLF4J 1.x fallback binder from the previous R8 diagnostic. No wildcard suppression or global ignorewarnings. Keep Android native bridge and library consumer rules.
+- Check actual DEX class definitions for the required crypto mapping/implementation and SMB/host classes before publishing; real device SMB verification remains an acceptance requirement.
+
 # 3.72.19 — Conservative Android release code shrinking
 
 - Enable R8 dead-code removal through the generated Android build properties. Preserve names and disable method optimization and resource shrinking for this first acceptance stage.
