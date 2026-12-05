@@ -6,6 +6,7 @@ const mobileRoot = path.resolve(__dirname, '..');
 const repoRoot = process.env.DKDS_REPO_ROOT
   ? path.resolve(process.env.DKDS_REPO_ROOT)
   : path.resolve(mobileRoot, '..');
+const policy = require(path.join(repoRoot, 'scripts', 'production-package-policy.js'));
 const source = path.join(repoRoot, 'src');
 const out = path.join(mobileRoot, 'assets', 'web');
 const runtimeAssetManifest = JSON.parse(fs.readFileSync(path.join(mobileRoot, 'runtime-assets.json'), 'utf8'));
@@ -44,9 +45,11 @@ function requireFile(rel) {
 
 fs.rmSync(out, { recursive: true, force: true });
 fs.mkdirSync(out, { recursive: true });
-fs.cpSync(source, out, { recursive: true });
+policy.validate();
+const includeRuntimeAsset = file => !policy.excluded(path.relative(repoRoot, file));
+fs.cpSync(source, out, { recursive: true, filter: includeRuntimeAsset });
 const sharedAssets = path.join(repoRoot, 'assets');
-if (fs.existsSync(sharedAssets)) fs.cpSync(sharedAssets, path.join(out, 'assets'), { recursive: true });
+if (fs.existsSync(sharedAssets)) fs.cpSync(sharedAssets, path.join(out, 'assets'), { recursive: true, filter: includeRuntimeAsset });
 
 // Theme Contract is shared SDK runtime data, not desktop-only source. Package the
 // exact contract modules consumed by src/index.html so Android uses the same

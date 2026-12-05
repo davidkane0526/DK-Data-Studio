@@ -34,6 +34,7 @@ if (versionMatch[1] !== pkg.version) {
 
 if (!fs.existsSync(path.join(root, 'build-info.json'))) fail('build-info.json missing');
 
+require('./production-package-policy').verifyWindows(dist);
 console.log('Build validation passed.');
 console.log(`  version : ${pkg.version}`);
 console.log(`  latest  : ${latest}`);

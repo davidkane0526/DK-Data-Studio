@@ -1,6 +1,6 @@
 {
   "name": "dk-data-studio",
-  "version": "3.72.14",
+  "version": "3.72.15",
   "description": "Plugin-oriented interactive scientific data analysis studio",
   "main": "desktop/main.js",
   "author": {
@@ -122,7 +122,14 @@
       "sdk/source-contract.js",
       "package.json",
       "build-info.json",
-      "config/update-config.default.json"
+      "config/update-config.default.json",
+      "!src/app/modules/**/*",
+      "!src/core/ui/modules/**/*",
+      "!src/core/plugins/kernel/modules/**/*",
+      "!src/app/composition.json",
+      "!src/core/ui/composition/composition.json",
+      "!src/core/plugins/kernel/composition.json",
+      "!assets/dkds-icon-source.png"
     ],
     "win": {
       "target": [

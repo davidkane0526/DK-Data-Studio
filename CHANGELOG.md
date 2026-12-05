@@ -1,3 +1,8 @@
+# 3.72.15 — Production packaging audit and source deduplication
+
+- Exclude only composition-owned build inputs and the unused brand source PNG from Windows and Android production payloads. Keep generated runtime, SDK export and authoring, all plugin resources, and all rendering behavior unchanged.
+- Validate composition ownership and current generated output before packaging; verify the actual ASAR and APK inventories and report raw payload and installed Windows file sizes.
+
 # 3.72.14 — Unified language switch status icon
 
 - Add a bidirectional switch icon to the language status item using the existing shared status-bar appearance and behavior.

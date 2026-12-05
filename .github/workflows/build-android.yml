@@ -186,6 +186,8 @@ jobs:
           APK="mobile/android/app/build/outputs/apk/release/app-release.apk"
           test -f "$APK"
 
+          python3 -c 'import json,sys,zipfile; z=zipfile.ZipFile(sys.argv[1]); print(json.dumps([{"path": i.filename, "size": i.file_size} for i in z.infolist() if not i.is_dir()]))' "$APK" | node scripts/production-package-policy.js --apk-list
+
           echo "Packaged native ABIs:"
           ABIS="$(unzip -Z1 "$APK" | awk -F/ '/^lib\/[^/]+\// {print $2}' | sort -u)"
           printf '%s\n' "$ABIS"
