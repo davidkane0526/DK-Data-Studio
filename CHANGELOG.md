@@ -1,3 +1,8 @@
+# 3.72.18 — Renderer dependency payload and Android CI toolchains
+
+- Retain the complete browser D3 bundle and package/license metadata; omit redundant D3 source, unminified distribution, and standalone submodule distributions/locales from Windows production payloads. Validate actual ASAR contents and reject direct imports of pruned D3 modules.
+- Android hosted CI explicitly uses installed JDK 17 and 21, disabling automatic toolchain downloads and removing only the pinned, optional Foojay resolver declaration from the installed React Native Gradle settings. Do not alter local development toolchain behavior.
+
 # 3.72.17 — Windows production locale payload
 
 - Use electron-builder's Windows electronLanguages option to retain en-US, en-GB, zh-CN and zh-TW Chromium locale packs. DKDS translations, Unicode data, GPU runtime and license notices remain intact.

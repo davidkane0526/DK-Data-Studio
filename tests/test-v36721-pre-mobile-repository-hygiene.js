@@ -31,6 +31,8 @@ for(const rel of ['src/app/modules/context.js','src/core/ui/modules/runtime.js',
 for(const rel of ['src/generated/runtime/app.js','src/core/ui/frame-scheduler.js','src/core/contracts/presentation.js','src/plugins/status-monitor/plugin.js','src/generated/dkds-sdk-export.zip','assets/dkds-icon.png','sdk/python/dkds_plugin_gen.py'])assert(!packaging.excluded(rel),'Runtime input must be retained: '+rel);
 assert(sync.includes('policy.validate()')&&sync.includes('filter: includeRuntimeAsset'),'Mobile must consume the shared packaging policy.');
 assert(packaging.validate().bytes>0,'Production packaging exclusions must remove actual source bytes.');
+for(const rel of ['node_modules/d3/src/index.js','node_modules/d3/dist/d3.js','node_modules/d3-array/dist/d3-array.min.js','node_modules/d3-format/locale/en-US.json'])assert(packaging.redundantD3(rel),'Redundant D3 asset must be excluded: '+rel);
+for(const rel of ['node_modules/d3/dist/d3.min.js','node_modules/d3/LICENSE','node_modules/d3-array/LICENSE','node_modules/qrcode/lib/index.js','node_modules/electron-updater/out/main.js'])assert(!packaging.redundantD3(rel),'Required dependency must be retained: '+rel);
 const localeRows=['en-US','en-GB','zh-CN','zh-TW'].map(name=>({path:'locales/'+name+'.pak',size:100}));
 packaging.verifyWindowsLocales(localeRows);
 assert.throws(()=>packaging.verifyWindowsLocales(localeRows.filter(row=>!row.path.includes('en-US'))),/locale inventory/,'English fallback must not be removed.');

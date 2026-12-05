@@ -4,6 +4,12 @@
 const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
 const root=path.resolve(__dirname,'../..');
 const WINDOWS_LOCALES=Object.freeze(['en-US','en-GB','zh-CN','zh-TW']);
+const D3_EXCLUSIONS=Object.freeze(["!node_modules/d3/src/**/*","!node_modules/d3/dist/d3.js","!node_modules/d3/dist/*.map","!node_modules/d3-*/src/**/*","!node_modules/d3-*/dist/**/*","!node_modules/d3-*/locale/**/*"]);
+function redundantD3(file){
+  const rel=normalize(file);
+  return /^node_modules\/d3\/(?:src\/|dist\/d3\.js$|dist\/[^/]+\.map$)/.test(rel)
+    || /^node_modules\/d3-[^/]+\/(?:src|dist|locale)\//.test(rel);
+}
 const COMPOSITIONS=[
   {dir:'src/app',modules:'src/app/modules'},
   {dir:'src/core/ui/composition',modules:'src/core/ui/modules'},
@@ -30,7 +36,7 @@ function walk(dir){
 function validate(){
   const pkg=JSON.parse(fs.readFileSync(path.join(root,'package.json'),'utf8'));
   assert.deepEqual([...pkg.build.win.electronLanguages].sort(),[...WINDOWS_LOCALES].sort(),'Windows production locales must retain both supported language families and English fallback.');
-  for(const pattern of EXCLUSIONS)assert(pkg.build.files.includes(pattern),'Missing Windows package exclusion: '+pattern);
+  for(const pattern of [...EXCLUSIONS,...D3_EXCLUSIONS])assert(pkg.build.files.includes(pattern),'Missing Windows package exclusion: '+pattern);
   const {buildCompositionSource}=require('../../scripts/generate-runtime-compositions');
   for(const row of COMPOSITIONS){
     const built=buildCompositionSource(row.dir);
@@ -52,6 +58,9 @@ function validate(){
       if(excluded(rel)||rel.startsWith('src/generated/'))continue;
       if(!/\.(?:html|[cm]?js)$/i.test(rel))continue;
       const source=fs.readFileSync(path.join(root,rel),'utf8');
+      if(!rel.endsWith('.html')){
+        assert(!/\b(?:require\s*\(\s*|import\s*\(\s*|(?:from|import)\s+)['"]d3(?:-[\w-]+)?(?:\/[^'"]*)?['"]/.test(source),'Production D3 must use the complete browser bundle, not direct npm module imports: '+rel);
+      }
       const matches=rel.endsWith('.html')
         ?source.matchAll(/\b(?:src|href)\s*=\s*["']([^"']+)["']/gi)
         :source.matchAll(/\brequire\s*\(\s*['"](\.{1,2}\/[^'"]+)['"]\s*\)/g);
@@ -85,7 +94,13 @@ function verifyInventory(rows,platform){
     }
   }else{
     for(const rel of ['desktop/main.js','sdk/contract.json','sdk/python/dkds_plugin_gen.py','node_modules/d3/dist/d3.min.js'])assert(names.has(rel),'Packaged Windows runtime missing: '+rel);
-    for(const row of rows)assert(!excluded(row.path),'Build-only asset present in ASAR: '+row.path);
+    for(const row of rows){
+      assert(!excluded(row.path),'Build-only asset present in ASAR: '+row.path);
+      assert(!redundantD3(row.path),'Redundant D3 module asset present in ASAR: '+row.path);
+    }
+    assert(names.has('node_modules/d3/LICENSE'),'D3 license must remain in the production application.');
+    const d3=rows.find(row=>row.path==='node_modules/d3/dist/d3.min.js');
+    assert.equal(d3.size,fs.statSync(path.join(root,'node_modules/d3/dist/d3.min.js')).size,'Complete browser D3 bundle must be retained.');
   }
 }
 function report(label,rows,group){
@@ -139,7 +154,7 @@ function verifyApk(rows){
   verifyInventory(rows,'android');
   report('Android APK uncompressed entries',rows,name=>name.startsWith('assets/dkds/')?'DKDS offline web assets':name.startsWith('lib/')?'Native libraries':name.startsWith('res/')?'Android resources':name.split('/')[0]);
 }
-module.exports=Object.freeze({EXCLUSIONS,excluded,validate,verifyInventory,asarEntries,verifyWindowsLocales,verifyWindows,verifyApk});
+module.exports=Object.freeze({EXCLUSIONS,excluded,redundantD3,validate,verifyInventory,asarEntries,verifyWindowsLocales,verifyWindows,verifyApk});
 if(require.main===module){
   if(process.argv[2]==='--apk-list')verifyApk(JSON.parse(fs.readFileSync(0,'utf8')));
   else validate();

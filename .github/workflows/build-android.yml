@@ -152,6 +152,11 @@ jobs:
         shell: bash
         run: npm install --no-audit --no-fund
 
+      - name: Prepare preinstalled Java toolchains
+        working-directory: mobile
+        shell: bash
+        run: node scripts/prepare-ci-toolchains.js
+
       - name: Keep stable Android versionName and stamp monotonic versionCode
         shell: bash
         run: node tools/updates/stamp-android-build.cjs
