@@ -152,6 +152,10 @@ function verifyWindows(dist){
 function verifyApk(rows){
   assert(Array.isArray(rows)&&rows.every(row=>typeof row.path==='string'&&Number.isSafeInteger(row.size)&&row.size>=0),'Invalid APK inventory');
   verifyInventory(rows,'android');
+  const dex=rows.filter(row=>/^classes(?:[0-9]+)?\.dex$/.test(row.path));
+  const dexBytes=dex.reduce((sum,row)=>sum+row.size,0);
+  assert(dex.length>0&&dexBytes>0,'APK must contain executable DEX code.');
+  console.log('Android DEX payload: '+dex.length+' files, '+dexBytes+' raw bytes; reference V3.72.18: 25661740 bytes.');
   report('Android APK uncompressed entries',rows,name=>name.startsWith('assets/dkds/')?'DKDS offline web assets':name.startsWith('lib/')?'Native libraries':name.startsWith('res/')?'Android resources':name.split('/')[0]);
 }
 module.exports=Object.freeze({EXCLUSIONS,excluded,redundantD3,validate,verifyInventory,asarEntries,verifyWindowsLocales,verifyWindows,verifyApk});

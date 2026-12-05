@@ -33,6 +33,18 @@ assert(sync.includes('policy.validate()')&&sync.includes('filter: includeRuntime
 assert(packaging.validate().bytes>0,'Production packaging exclusions must remove actual source bytes.');
 for(const rel of ['node_modules/d3/src/index.js','node_modules/d3/dist/d3.js','node_modules/d3-array/dist/d3-array.min.js','node_modules/d3-format/locale/en-US.json'])assert(packaging.redundantD3(rel),'Redundant D3 asset must be excluded: '+rel);
 for(const rel of ['node_modules/d3/dist/d3.min.js','node_modules/d3/LICENSE','node_modules/d3-array/LICENSE','node_modules/qrcode/lib/index.js','node_modules/electron-updater/out/main.js'])assert(!packaging.redundantD3(rel),'Required dependency must be retained: '+rel);
+const shrink=require('../mobile/plugins/withDkdsReleaseShrink');
+assert(json('mobile/app.json').expo.plugins.includes('./plugins/withDkdsReleaseShrink.js'),'All generated Android builds must consume one release shrink policy.');
+const properties=shrink.applyProperties([{type:'property',key:'android.enableMinifyInReleaseBuilds',value:'false'},{type:'property',key:'unrelated',value:'retained'}]);
+assert.deepEqual(properties.filter(row=>row.key==='android.enableMinifyInReleaseBuilds'),[{type:'property',key:'android.enableMinifyInReleaseBuilds',value:'true'}]);
+assert(properties.some(row=>row.key==='android.enableShrinkResourcesInReleaseBuilds'&&row.value==='false'));
+assert(properties.some(row=>row.key==='unrelated'&&row.value==='retained'));
+assert.deepEqual(shrink.applyProperties(properties),properties,'Release shrink properties must be idempotent.');
+const rules=shrink.applyRules('# Existing consumer configuration\n','com.dk.datastudio');
+for(const token of ['# Existing consumer configuration','-dontobfuscate','-dontoptimize','-keep class com.dk.datastudio.** { *; }','@com.facebook.react.bridge.ReactMethod','-keep class jcifs.** { *; }','-keep class org.bouncycastle.** { *; }'])assert(rules.includes(token),'Release shrink boundary missing: '+token);
+assert.equal(shrink.applyRules(rules,'com.dk.datastudio'),rules,'Release shrink rules must be idempotent.');
+assert.throws(()=>shrink.applyRules('# BEGIN DKDS RELEASE SHRINK POLICY','com.dk.datastudio'),/Malformed/);
+assert(!rules.includes('-dontshrink')&&!rules.includes('-ignorewarnings')&&!rules.includes('-dontwarn'),'Do not disable shrinking or mask unresolved dependencies.');
 const localeRows=['en-US','en-GB','zh-CN','zh-TW'].map(name=>({path:'locales/'+name+'.pak',size:100}));
 packaging.verifyWindowsLocales(localeRows);
 assert.throws(()=>packaging.verifyWindowsLocales(localeRows.filter(row=>!row.path.includes('en-US'))),/locale inventory/,'English fallback must not be removed.');

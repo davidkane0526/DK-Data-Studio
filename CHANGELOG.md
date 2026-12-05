@@ -1,3 +1,9 @@
+# 3.72.19 — Conservative Android release code shrinking
+
+- Enable R8 dead-code removal through the generated Android build properties. Preserve names and disable method optimization and resource shrinking for this first acceptance stage.
+- Preserve DKDS native bridge and SMB cryptographic reflection entry points; keep library-provided consumer rules and fail on unresolved R8 dependencies.
+- Verify generated release configuration, actual mapping output, APK DEX size and complete offline assets; retain R8 diagnostics for release investigation.
+
 # 3.72.18 — Renderer dependency payload and Android CI toolchains
 
 - Retain the complete browser D3 bundle and package/license metadata; omit redundant D3 source, unminified distribution, and standalone submodule distributions/locales from Windows production payloads. Validate actual ASAR contents and reject direct imports of pruned D3 modules.

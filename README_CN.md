@@ -1,3 +1,5 @@
+> **V3.72.19 Release（dev）**：Android Release 启用 R8 保守代码裁剪，保留类名、方法行为、原生桥接、SMB 加密及全部资源；CI 验证 R8 输出并统计 DEX 体积。实机验收后再决定是否进一步优化。
+
 > **V3.72.18 Release（dev）**：精简 Windows D3 重复模块资源，保留完整浏览器版与许可证；Android CI 使用预装 JDK 工具链，避免自动下载 JDK 所需的外部解析插件阻塞构建。
 
 > **V3.72.17 Release（dev）**：Windows 生产包仅保留 Chromium 英语（美国、英国）和中文（简体、繁体）语言资源，通过实际产物检查确保所需语言包完整，保留 Chromium 核心、GPU、ICU、许可证及所有 DKDS 功能。
@@ -195,7 +197,7 @@
 
 > **v3.69.4 Final Archive 保持不变**：Phase E 的正式互操作合同仍冻结于 3.69.0；3.69.4 继续作为完成 Phase A–E 与真实 Android 验收后的长期归档基线。
 
-当前版本：**v3.72.18**  ·  状态：**WIP**  ·  Plugin API：**1.19.0**  ·  SDK：**1.51.90**  ·  Unit Templates：**2.5.38**  ·  Theme Contract：**3.10.0**
+当前版本：**v3.72.19**  ·  状态：**WIP**  ·  Plugin API：**1.19.0**  ·  SDK：**1.51.90**  ·  Unit Templates：**2.5.38**  ·  Theme Contract：**3.10.0**
 
 DK Data Studio 是面向科学数据分析的插件化桌面工作台。Electron、LAN Web 与移动端共享数据、算法与插件契约；Core 负责宿主无关的数据生命周期、科学绘图基础设施、Material/Theme 语义和插件运行时，具体领域分析由插件提供。
 
