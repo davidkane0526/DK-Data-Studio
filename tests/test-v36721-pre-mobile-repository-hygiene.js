@@ -31,6 +31,11 @@ for(const rel of ['src/app/modules/context.js','src/core/ui/modules/runtime.js',
 for(const rel of ['src/generated/runtime/app.js','src/core/ui/frame-scheduler.js','src/core/contracts/presentation.js','src/plugins/status-monitor/plugin.js','src/generated/dkds-sdk-export.zip','assets/dkds-icon.png','sdk/python/dkds_plugin_gen.py'])assert(!packaging.excluded(rel),'Runtime input must be retained: '+rel);
 assert(sync.includes('policy.validate()')&&sync.includes('filter: includeRuntimeAsset'),'Mobile must consume the shared packaging policy.');
 assert(packaging.validate().bytes>0,'Production packaging exclusions must remove actual source bytes.');
+const localeRows=['en-US','en-GB','zh-CN','zh-TW'].map(name=>({path:'locales/'+name+'.pak',size:100}));
+packaging.verifyWindowsLocales(localeRows);
+assert.throws(()=>packaging.verifyWindowsLocales(localeRows.filter(row=>!row.path.includes('en-US'))),/locale inventory/,'English fallback must not be removed.');
+assert.throws(()=>packaging.verifyWindowsLocales([...localeRows,{path:'locales/fr.pak',size:100}]),/locale inventory/,'Unrequested Chromium locale must not return.');
+assert.throws(()=>packaging.verifyWindowsLocales(localeRows.map(row=>({...row,size:0}))),/must not be empty/,'Empty locale resources must fail validation.');
 
 if(fs.existsSync(path.join(root,'.git'))){
   const tracked=cp.execFileSync('git',['ls-files'],{cwd:root,encoding:'utf8'}).split(/\r?\n/).filter(Boolean);

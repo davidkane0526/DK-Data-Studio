@@ -1,6 +1,6 @@
 {
   "name": "dk-data-studio",
-  "version": "3.72.16",
+  "version": "3.72.17",
   "description": "Plugin-oriented interactive scientific data analysis studio",
   "main": "desktop/main.js",
   "author": {
@@ -147,7 +147,13 @@
         }
       ],
       "icon": "assets/dkds-icon.ico",
-      "executableName": "DK Data Studio"
+      "executableName": "DK Data Studio",
+      "electronLanguages": [
+        "en-US",
+        "en-GB",
+        "zh-CN",
+        "zh-TW"
+      ]
     },
     "nsis": {
       "oneClick": false,

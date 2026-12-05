@@ -3,6 +3,7 @@
 // generated runtime remain intact. The manifest is the proof of composition.
 const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
 const root=path.resolve(__dirname,'../..');
+const WINDOWS_LOCALES=Object.freeze(['en-US','en-GB','zh-CN','zh-TW']);
 const COMPOSITIONS=[
   {dir:'src/app',modules:'src/app/modules'},
   {dir:'src/core/ui/composition',modules:'src/core/ui/modules'},
@@ -28,6 +29,7 @@ function walk(dir){
 }
 function validate(){
   const pkg=JSON.parse(fs.readFileSync(path.join(root,'package.json'),'utf8'));
+  assert.deepEqual([...pkg.build.win.electronLanguages].sort(),[...WINDOWS_LOCALES].sort(),'Windows production locales must retain both supported language families and English fallback.');
   for(const pattern of EXCLUSIONS)assert(pkg.build.files.includes(pattern),'Missing Windows package exclusion: '+pattern);
   const {buildCompositionSource}=require('../../scripts/generate-runtime-compositions');
   for(const row of COMPOSITIONS){
@@ -116,19 +118,28 @@ function asarEntries(file){
     visit(index);return rows;
   }finally{fs.closeSync(fd);}
 }
+function verifyWindowsLocales(rows){
+  const localeRows=rows.filter(row=>/^locales\/[^/]+\.pak$/i.test(normalize(row.path)));
+  const actual=localeRows.map(row=>normalize(row.path).slice('locales/'.length,-4)).sort();
+  assert.deepEqual(actual,[...WINDOWS_LOCALES].sort(),'Packaged Chromium locale inventory differs from the supported production languages.');
+  assert(localeRows.every(row=>row.size>0),'Chromium locale packs must not be empty.');
+  console.log('Windows production locales PASS: '+actual.join(', ')+'; '+localeRows.reduce((sum,row)=>sum+row.size,0)+' raw bytes.');
+}
 function verifyWindows(dist){
   const unpacked=path.join(dist,'win-unpacked');
   const rows=asarEntries(path.join(unpacked,'resources','app.asar'));
   verifyInventory(rows,'windows');
   report('Windows application ASAR raw payload',rows,name=>name.startsWith('node_modules/')?'node_modules/'+name.split('/')[1]:name.split('/')[0]);
-  report('Windows unpacked installation files',walk(unpacked),name=>name.startsWith('locales/')?'Chromium locales':name.startsWith('resources/')?'App resources':name.includes('/')?name.split('/')[0]:'Electron runtime');
+  const installed=walk(unpacked);
+  verifyWindowsLocales(installed);
+  report('Windows unpacked installation files',installed,name=>name.startsWith('locales/')?'Chromium locales':name.startsWith('resources/')?'App resources':name.includes('/')?name.split('/')[0]:'Electron runtime');
 }
 function verifyApk(rows){
   assert(Array.isArray(rows)&&rows.every(row=>typeof row.path==='string'&&Number.isSafeInteger(row.size)&&row.size>=0),'Invalid APK inventory');
   verifyInventory(rows,'android');
   report('Android APK uncompressed entries',rows,name=>name.startsWith('assets/dkds/')?'DKDS offline web assets':name.startsWith('lib/')?'Native libraries':name.startsWith('res/')?'Android resources':name.split('/')[0]);
 }
-module.exports=Object.freeze({EXCLUSIONS,excluded,validate,verifyInventory,asarEntries,verifyWindows,verifyApk});
+module.exports=Object.freeze({EXCLUSIONS,excluded,validate,verifyInventory,asarEntries,verifyWindowsLocales,verifyWindows,verifyApk});
 if(require.main===module){
   if(process.argv[2]==='--apk-list')verifyApk(JSON.parse(fs.readFileSync(0,'utf8')));
   else validate();

@@ -1,3 +1,8 @@
+# 3.72.17 — Windows production locale payload
+
+- Use electron-builder's Windows electronLanguages option to retain en-US, en-GB, zh-CN and zh-TW Chromium locale packs. DKDS translations, Unicode data, GPU runtime and license notices remain intact.
+- Validate the configured locale set and actual packaged locale inventory before publishing the application.
+
 # 3.72.16 — Production packaging policy ownership and lossless SDK archive compression
 
 - Move the shared production package audit to the quality tool layer without relaxing repository structure gates.
