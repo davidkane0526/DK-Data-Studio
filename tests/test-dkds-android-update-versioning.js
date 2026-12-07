@@ -48,7 +48,7 @@ try{
   assert(windows.includes('V$env:DKDS_RELEASE_VERSION $env:DKDS_HOT_BUILD_ID'));
   assert(windows.includes('--title "DK Data Studio Windows · V$env:DKDS_RELEASE_VERSION $env:DKDS_HOT_BUILD_ID"'),'Windows Release create/edit titles must both expose Vx.y.z aNNNN.');
   assert(!windows.includes('npm version $ciVersion'),'Windows CI must not rewrite the stable application version.');
-  assert(windows.includes('gh release upload $tag $portableExe --clobber'),'Windows full installer release must be rerunnable for the same aNNNN build.');
+  assert(windows.includes('gh release upload $tag $portableExe $setupExe --clobber'),'Windows full installer release must be rerunnable for the same aNNNN build.');
   const hotWorkflow=fs.readFileSync(path.join(root,'.github/workflows/ui-hot-update.yml'),'utf8');
   assert(hotWorkflow.includes('DKDS_UI_APP_VERSION="$DKDS_RELEASE_VERSION"'));
   assert(hotWorkflow.includes('DKDS_UI_BUILD_ID="$DKDS_HOT_BUILD_ID"'));

@@ -1,3 +1,10 @@
+# 3.72.23 — Windows Setup edition; signed Windows packages
+
+- Releases carry a Windows Setup EXE (installs for the current user, no administrator rights) next to the portable EXE. The installed edition is recognized by its NSIS uninstaller; its in-app update downloads only the Setup package of the next release, checks SHA-256, then installs silently over the existing folder and reopens the app. The portable edition updates as before.
+- Both EXEs are signed after the build with the DK Studio certificate (`tools/windows/dk-studio-signing.cer`); the private key exists only as a GitHub secret given to the signing step. The updater refuses a package whose Authenticode signer is not in `WINDOWS_SIGNERS` or whose signature is damaged; a self-signed chain this PC does not trust is accepted when the thumbprint matches.
+- `tools/windows/trust-dk-studio-certificate.ps1` trusts the certificate for the current Windows user (Trusted Root and Trusted Publishers). PCs without it still show SmartScreen for files downloaded in a browser.
+- Thirty seconds after start, the downloaded update package and the portable rollback copy (`*.dkds-previous`) are removed.
+
 # 3.72.22 — Unlimited authorization choice; AI / MCP window above the app chrome
 
 - The authorization area shows runs and minutes as lists supplied by the plugin (`authorization().choices`, `defaults`); `null` is shown as 「不限」 and passed to `authorize` as `null`. Status reads 次数不限 / 时长不限 when the plugin reports `remaining` or `expiresAt` as `null`.

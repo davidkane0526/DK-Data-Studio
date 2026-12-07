@@ -1,7 +1,9 @@
 'use strict';
 /*
- * DK Data Studio portable updater. Only the original GitHub repository's
- * preview portable executable is accepted, with a GitHub API SHA-256 digest.
+ * DK Data Studio Windows updater for the portable executable and the
+ * installed (Setup) edition. Only the original GitHub repository's preview
+ * package of the running edition is accepted, with a GitHub API SHA-256
+ * digest and, when WINDOWS_SIGNERS is set, one of the pinned signers.
  * Renderer receives a narrow check/status/install interface, never a URL/path.
  */
 const https=require('node:https');
@@ -14,7 +16,40 @@ const {Transform}=require('node:stream');
 const RELEASES='https://api.github.com/repos/davidkane0526/DK-Data-Studio/releases?per_page=100';
 const PREVIEW=/^dkds-windows-v(\d+\.\d+\.\d+)-(a\d{4,})$/;
 const PORTABLE=/^DK-Data-Studio-Portable-(\d+\.\d+\.\d+)-(a\d{4,})-x64\.exe$/;
+const SETUP=/^DK-Data-Studio-Setup-(\d+\.\d+\.\d+)-(a\d{4,})-x64\.exe$/;
+// SHA-1 thumbprints of the certificates allowed to sign Windows packages
+// (tools/windows/dk-studio-signing.cer). Empty: no signer check.
+const WINDOWS_SIGNERS=Object.freeze(['1A4C0243E07E5F26E19E2ACACD2589A855D683B6']);
 const LIMIT=180*1024*1024;
+// An NSIS installation keeps its uninstaller next to the application.
+function installedBySetup(dir){
+  try{return fs.readdirSync(dir).some(name=>/^Uninstall .+\.exe$/i.test(name));}
+  catch{return false;}
+}
+// Authenticode of a file: the signer thumbprint and whether the file is intact.
+// A self-signed signer that this PC does not trust reports UnknownError.
+function readWindowsSignature(file){
+  return new Promise((resolve,reject)=>{
+    const child=spawn('powershell.exe',['-NoProfile','-NonInteractive','-Command',
+      '$s=Get-AuthenticodeSignature -LiteralPath $env:DKDS_SIGNED_FILE;'+
+      '[Console]::Out.Write([string]$s.Status+"|"+[string]$s.SignerCertificate.Thumbprint)'],
+    {env:{...process.env,DKDS_SIGNED_FILE:file},stdio:['ignore','pipe','ignore'],windowsHide:true});
+    let out='';
+    child.stdout.on('data',chunk=>{out+=chunk;});
+    child.once('error',reject);
+    child.once('close',()=>{
+      const [status='',thumbprint='']=out.trim().split('|');
+      resolve({status,thumbprint:thumbprint.toUpperCase()});
+    });
+  });
+}
+async function verifyWindowsSigner(file,signers=WINDOWS_SIGNERS,read=readWindowsSignature){
+  if(!signers.length)return true;
+  const {status,thumbprint}=await read(file);
+  if(!['Valid','UnknownError'].includes(status))throw Error('更新文件签名无效（'+(status||'未签名')+'）');
+  if(!signers.includes(thumbprint))throw Error('更新文件不是由固定证书签名的');
+  return true;
+}
 function trusted(url){
   return url.protocol==='https:'&&(
     url.hostname==='api.github.com'||url.hostname==='github.com'||
@@ -113,7 +148,7 @@ function compareBuildIds(a,b){
   const left=BigInt(x[1]),right=BigInt(y[1]);
   return left===right?0:left>right?1:-1;
 }
-function pickRelease(releases,currentVersion){
+function pickRelease(releases,currentVersion,kind='portable'){
   let best=null;
   for(const release of releases){
     const releaseMatch=PREVIEW.exec(String(release.tag_name||''));
@@ -121,7 +156,7 @@ function pickRelease(releases,currentVersion){
     const releaseVersion=releaseMatch[1],releaseBuildId=releaseMatch[2];
     const assets=Array.isArray(release.assets)?release.assets:[];
     for(const asset of assets){
-      const match=PORTABLE.exec(String(asset.name||''));
+      const match=(kind==='setup'?SETUP:PORTABLE).exec(String(asset.name||''));
       if(!match||match[1]!==releaseVersion||match[2]!==releaseBuildId||!newer(releaseVersion,currentVersion))continue;
       const expected='https://github.com/davidkane0526/DK-Data-Studio/releases/download/'+release.tag_name+'/';
       if(!String(asset.browser_download_url||'').startsWith(expected))continue;
@@ -137,11 +172,20 @@ function pickRelease(releases,currentVersion){
   return best;
 }
 function createPortableUpdater({app,userData,scriptPath,currentVersion,portablePath=process.env.PORTABLE_EXECUTABLE_FILE||''}){
-  const enabled=process.platform==='win32'&&app?.isPackaged&&path.isAbsolute(portablePath)&&
+  const packaged=process.platform==='win32'&&app?.isPackaged;
+  const portableMode=packaged&&path.isAbsolute(portablePath)&&
     path.extname(portablePath).toLowerCase()==='.exe'&&fs.existsSync(portablePath);
+  const mode=portableMode?'portable':packaged&&installedBySetup(path.dirname(process.execPath))?'setup':'';
+  const enabled=!!mode;
   let state=enabled?'idle':'unsupported',error='',progress=0,candidate=null,file=null,working=false;
   const status=()=>({status:state,version:candidate?.version||currentVersion,error,progress,
-    supported:enabled});
+    supported:enabled,mode});
+  // Once this version runs, the downloaded package and the portable rollback copy are no longer needed.
+  if(enabled)setTimeout(()=>{
+    if(working)return;
+    fs.promises.rm(path.join(userData,'native-updates'),{recursive:true,force:true}).catch(()=>{});
+    if(mode==='portable')fs.promises.rm(portablePath+'.dkds-previous',{force:true}).catch(()=>{});
+  },30000).unref?.();
   async function check(){
     if(!enabled)return status();
     if(working)return status();
@@ -149,7 +193,7 @@ function createPortableUpdater({app,userData,scriptPath,currentVersion,portableP
     try{
       const releases=await readJson(RELEASES);
       if(!Array.isArray(releases))throw Error('GitHub 版本清单格式错误');
-      const next=pickRelease(releases,currentVersion);
+      const next=pickRelease(releases,currentVersion,mode);
       if(!next){candidate=null;state='current';}
       else {
         candidate=next;
@@ -160,7 +204,7 @@ function createPortableUpdater({app,userData,scriptPath,currentVersion,portableP
     return status();
   }
   async function install(){
-    if(!enabled)throw Error('仅支持 Windows 便携版应用内替换');
+    if(!enabled)throw Error('仅支持 Windows 安装版或便携版应用内更新');
     if(working)throw Error('正在执行更新，请稍后');
     if(!candidate)throw Error('请先检查应用更新');
     if(!newer(candidate.version,currentVersion))throw Error('更新版本必须高于本地版本');
@@ -169,7 +213,7 @@ function createPortableUpdater({app,userData,scriptPath,currentVersion,portableP
     try{
       const folder=path.join(userData,'native-updates');
       await fs.promises.mkdir(folder,{recursive:true});
-      staged=path.join(folder,'DKDS-portable-'+candidate.version+'.exe');
+      staged=path.join(folder,'DKDS-'+mode+'-'+candidate.version+'.exe');
       const downloadNeeded=file?.version!==candidate.version||
         file?.digest!==candidate.digest||!fs.existsSync(staged);
       if(downloadNeeded){
@@ -205,10 +249,24 @@ function createPortableUpdater({app,userData,scriptPath,currentVersion,portableP
       if(verifiedSize!==candidate.size||verifiedHash.digest('hex')!==candidate.digest){
         await fs.promises.rm(staged,{force:true});
         file=null;
-        throw Error('Windows 便携更新缓存校验失败，请重新下载');
+        throw Error('Windows 更新缓存校验失败，请重新下载');
       }
+      try{await verifyWindowsSigner(staged);}
+      catch(e){await fs.promises.rm(staged,{force:true});file=null;throw e;}
       file={version:candidate.version,digest:candidate.digest};
       progress=100;state='ready';
+      if(mode==='setup'){
+        // The installer reuses the existing install folder and reopens the app.
+        const setup=spawn(staged,['/S','--updated','--force-run'],{detached:true,stdio:'ignore',windowsHide:true});
+        await new Promise((resolve,reject)=>{
+          setup.once('error',reject);
+          setup.once('spawn',resolve);
+        });
+        setup.unref();
+        state='restarting';
+        setTimeout(()=>app.quit(),350);
+        return status();
+      }
       if(!fs.existsSync(scriptPath))throw Error('便携更新脚本缺失');
       // Electron packages scripts in app.asar; PowerShell cannot address asar
       // pseudo paths, so write the trusted bundled script to a real local file.
@@ -232,4 +290,4 @@ function createPortableUpdater({app,userData,scriptPath,currentVersion,portableP
   }
   return Object.freeze({check,install,status});
 }
-module.exports={createPortableUpdater,pickRelease,newer,compareBuildIds,trusted,openHttps,readJson,githubHttpError,RELEASES};
+module.exports={createPortableUpdater,pickRelease,installedBySetup,verifyWindowsSigner,WINDOWS_SIGNERS,SETUP,newer,compareBuildIds,trusted,openHttps,readJson,githubHttpError,RELEASES};

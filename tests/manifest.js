@@ -4,6 +4,7 @@ module.exports = {
     { "file": "tests/test-dkds-no-builtin-4200-external-plugin.js", "args": [] },
     { "file": "tests/test-dkds-no-product-code.js", "args": [] },
     { "file": "tests/test-dkds-github-update-403.js", "args": [] },
+    { "file": "tests/test-dkds-windows-setup-update.js", "args": [] },
     { "file": "tests/test-dkds-startup-update-ui.js", "args": [] },
     { "file": "tests/test-dkds-plugin-module-release.js", "args": [] },
     { "file": "tests/test-dkds-plugin-window-ui.js", "args": [] },

@@ -221,6 +221,10 @@ jobs:
             Where-Object { $_.Name -match '(?i)portable' } | Select-Object -First 1
           if (-not $portable) { throw 'Portable EXE not found in dist.' }
           Copy-Item -LiteralPath $portable.FullName -Destination $stage
+          $setup = Get-ChildItem -Path dist -File -Filter '*.exe' |
+            Where-Object { $_.Name -match '(?i)-Setup-' } | Select-Object -First 1
+          if (-not $setup) { throw 'Setup EXE not found in dist.' }
+          Copy-Item -LiteralPath $setup.FullName -Destination $stage
 
           $latest = Join-Path $PWD 'dist\latest.yml'
           if (-not (Test-Path -LiteralPath $latest)) { throw 'latest.yml not found in dist.' }
@@ -286,6 +290,38 @@ jobs:
 
           Write-Host 'Staged files:'
           Get-ChildItem -Path $stage -Recurse | Select-Object FullName, Length
+
+      # The signing key is only given to this step, after the build and tests.
+      - name: Sign Windows packages with the pinned certificate
+        if: github.event_name == 'push' && github.ref == 'refs/heads/dev'
+        shell: pwsh
+        env:
+          WINDOWS_SIGNING_PFX: ${{ secrets.WINDOWS_SIGNING_PFX }}
+          WINDOWS_SIGNING_PASSWORD: ${{ secrets.WINDOWS_SIGNING_PASSWORD }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not $env:WINDOWS_SIGNING_PFX) { throw 'WINDOWS_SIGNING_PFX secret is missing.' }
+          $signtool = Get-ChildItem 'C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe' |
+            Sort-Object FullName -Descending | Select-Object -First 1
+          if (-not $signtool) { throw 'signtool.exe not found.' }
+          $pfx = Join-Path $env:RUNNER_TEMP 'signing.pfx'
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WINDOWS_SIGNING_PFX))
+          $expected = ([System.Security.Cryptography.X509Certificates.X509Certificate2]::new('tools\windows\dk-studio-signing.cer')).Thumbprint
+          try {
+            $exes = @(Get-ChildItem -Path artifact-windows -File -Filter '*.exe')
+            if ($exes.Count -ne 2) { throw "Expected the Portable and Setup EXE, found $($exes.Count)." }
+            foreach ($exe in $exes) {
+              & $signtool.FullName sign /fd SHA256 /f $pfx /p $env:WINDOWS_SIGNING_PASSWORD /tr http://timestamp.digicert.com /td SHA256 $exe.FullName
+              if ($LASTEXITCODE -ne 0) { throw "signtool failed for $($exe.Name)" }
+              $signature = Get-AuthenticodeSignature -LiteralPath $exe.FullName
+              if ($signature.SignerCertificate.Thumbprint -ne $expected -or $signature.Status -notin 'Valid','UnknownError') {
+                throw "Signature check failed for $($exe.Name): $($signature.Status)"
+              }
+              Write-Host "Signed $($exe.Name) by $expected"
+            }
+          } finally {
+            Remove-Item -LiteralPath $pfx -Force -ErrorAction SilentlyContinue
+          }
 
       - name: Upload standalone Portable executable
         uses: actions/upload-artifact@v7
@@ -366,6 +402,9 @@ jobs:
             Where-Object { $_.Name -match '(?i)portable' } |
             Select-Object -First 1
           if (-not $portable) { throw 'Portable EXE not found for GitHub Release.' }
+          $setup = Get-ChildItem -Path (Join-Path $PWD 'artifact-windows') -File -Filter '*.exe' |
+            Where-Object { $_.Name -match '(?i)-Setup-' } | Select-Object -First 1
+          if (-not $setup) { throw 'Setup EXE not found for GitHub Release.' }
 
           gh release view $tag *> $null
           if ($LASTEXITCODE -ne 0) {
@@ -392,9 +431,14 @@ jobs:
           Copy-Item -LiteralPath $portable.FullName -Destination $releaseExe -Force
           gh release upload $tag $releaseExe --clobber
           if ($LASTEXITCODE -ne 0) { throw 'Failed to upload Portable EXE to GitHub Release.' }
+          $releaseSetup = Join-Path $releaseDir 'DK-Data-Studio-Windows-Setup.exe'
+          Copy-Item -LiteralPath $setup.FullName -Destination $releaseSetup -Force
+          gh release upload $tag $releaseSetup --clobber
+          if ($LASTEXITCODE -ne 0) { throw 'Failed to upload Setup EXE to GitHub Release.' }
 
           $allowed = @(
             'DK-Data-Studio-Windows-Portable.exe',
+            'DK-Data-Studio-Windows-Setup.exe',
             'DK-Data-Studio-Android-arm64.apk'
           )
           $release = gh release view $tag --json assets | ConvertFrom-Json
@@ -405,7 +449,7 @@ jobs:
             }
           }
 
-      - name: Publish DKDS Windows preview (portable only)
+      - name: Publish DKDS Windows preview (Portable and Setup)
         if: github.event_name == 'push' && github.ref == 'refs/heads/dev'
         shell: pwsh
         env:
@@ -422,10 +466,15 @@ jobs:
           $portable = Get-ChildItem -Path (Join-Path $PWD 'artifact-windows') -File -Filter '*.exe' |
             Where-Object { $_.Name -match '(?i)portable' } | Select-Object -First 1
           if (-not $portable) { throw 'Portable Windows EXE not found.' }
+          $setup = Get-ChildItem -Path (Join-Path $PWD 'artifact-windows') -File -Filter '*.exe' |
+            Where-Object { $_.Name -match '(?i)-Setup-' } | Select-Object -First 1
+          if (-not $setup) { throw 'Setup Windows EXE not found.' }
           $releaseDir = Join-Path $env:RUNNER_TEMP 'dkds-windows-release'
           New-Item -ItemType Directory -Force -Path $releaseDir | Out-Null
           $portableExe = Join-Path $releaseDir "DK-Data-Studio-Portable-$env:DKDS_RELEASE_VERSION-$env:DKDS_HOT_BUILD_ID-x64.exe"
           Copy-Item -LiteralPath $portable.FullName -Destination $portableExe -Force
+          $setupExe = Join-Path $releaseDir "DK-Data-Studio-Setup-$env:DKDS_RELEASE_VERSION-$env:DKDS_HOT_BUILD_ID-x64.exe"
+          Copy-Item -LiteralPath $setup.FullName -Destination $setupExe -Force
           $notes = @"
           Automated preview of the generic DK Data Studio host.
 
@@ -434,7 +483,7 @@ jobs:
           - Complete build identity: $env:DKDS_BUILD_LABEL
           - Commit: $env:GITHUB_SHA
           - Build: https://github.com/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID
-          - Distribution: standalone Windows portable executable.
+          - Distribution: Windows Setup (installs for the current user) and standalone portable executable, both signed by the DK Studio certificate.
           - Plugin functionality is supplied by external DKDS plugin packages and installed through Plugin Manager.
           - The host provides generic plugin lifecycle, project services and TCP networking.
 
@@ -454,7 +503,7 @@ jobs:
             gh release edit $tag --title "DK Data Studio Windows · V$env:DKDS_RELEASE_VERSION $env:DKDS_HOT_BUILD_ID" --notes-file $notesPath --prerelease
             if ($LASTEXITCODE -ne 0) { throw 'Failed to refresh DKDS Windows preview Release metadata.' }
           }
-          gh release upload $tag $portableExe --clobber
-          if ($LASTEXITCODE -ne 0) { throw 'Failed to upload the complete Windows Portable EXE.' }
+          gh release upload $tag $portableExe $setupExe --clobber
+          if ($LASTEXITCODE -ne 0) { throw 'Failed to upload the Windows Portable and Setup EXE.' }
           gh release view $tag --json url,assets,isPrerelease
           if ($LASTEXITCODE -ne 0) { throw 'Unable to verify DKDS Windows preview Release.' }
