@@ -727,7 +727,7 @@
           "Enter"
         ],
         "counts": {
-          "states": 16,
+          "states": 19,
           "roles": 2,
           "a11y": 8,
           "keyboard": 2,
@@ -864,7 +864,25 @@
           },
           {
             "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 46,
+            "line": 40,
+            "tag": "button",
+            "id": "dkaiGrantStart",
+            "type": "",
+            "className": "primary",
+            "label": "授权"
+          },
+          {
+            "file": "src/plugins/connectivity-center/plugin.js",
+            "line": 40,
+            "tag": "button",
+            "id": "dkaiGrantStop",
+            "type": "",
+            "className": "",
+            "label": "结束授权"
+          },
+          {
+            "file": "src/plugins/connectivity-center/plugin.js",
+            "line": 47,
             "tag": "button",
             "id": "dkaiChatSettings",
             "type": "",
@@ -873,7 +891,7 @@
           },
           {
             "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 46,
+            "line": 47,
             "tag": "button",
             "id": "dkaiChatClose",
             "type": "",
@@ -882,7 +900,7 @@
           },
           {
             "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 49,
+            "line": 50,
             "tag": "button",
             "id": "dkaiSend",
             "type": "",
@@ -891,7 +909,7 @@
           },
           {
             "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 65,
+            "line": 66,
             "tag": "button",
             "id": "",
             "type": "",
@@ -900,7 +918,7 @@
           },
           {
             "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 65,
+            "line": 66,
             "tag": "button",
             "id": "",
             "type": "",
@@ -909,7 +927,7 @@
           },
           {
             "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 65,
+            "line": 66,
             "tag": "button",
             "id": "",
             "type": "",
@@ -918,7 +936,7 @@
           },
           {
             "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 81,
+            "line": 82,
             "tag": "button",
             "id": "",
             "type": "",
@@ -927,7 +945,7 @@
           },
           {
             "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 82,
+            "line": 83,
             "tag": "button",
             "id": "",
             "type": "",
@@ -936,7 +954,7 @@
           },
           {
             "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 83,
+            "line": 84,
             "tag": "button",
             "id": "",
             "type": "",
@@ -945,7 +963,7 @@
           },
           {
             "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 186,
+            "line": 213,
             "tag": "button",
             "id": "",
             "type": "",
@@ -954,7 +972,7 @@
           },
           {
             "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 189,
+            "line": 216,
             "tag": "button",
             "id": "",
             "type": "",
@@ -1046,7 +1064,25 @@
           },
           {
             "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 65,
+            "line": 40,
+            "tag": "input",
+            "id": "dkaiGrantRuns",
+            "type": "",
+            "className": "",
+            "label": ""
+          },
+          {
+            "file": "src/plugins/connectivity-center/plugin.js",
+            "line": 40,
+            "tag": "input",
+            "id": "dkaiGrantMinutes",
+            "type": "",
+            "className": "",
+            "label": ""
+          },
+          {
+            "file": "src/plugins/connectivity-center/plugin.js",
+            "line": 66,
             "tag": "input",
             "id": "",
             "type": "",
@@ -1055,7 +1091,7 @@
           },
           {
             "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 65,
+            "line": 66,
             "tag": "input",
             "id": "",
             "type": "",
@@ -1064,7 +1100,7 @@
           },
           {
             "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 65,
+            "line": 66,
             "tag": "input",
             "id": "",
             "type": "",
@@ -1093,7 +1129,7 @@
           },
           {
             "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 65,
+            "line": 66,
             "tag": "select",
             "id": "",
             "type": "",
@@ -1104,7 +1140,7 @@
         "textareas": [
           {
             "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 49,
+            "line": 50,
             "tag": "textarea",
             "id": "dkaiInput",
             "type": "",
@@ -1113,7 +1149,7 @@
           },
           {
             "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 65,
+            "line": 66,
             "tag": "textarea",
             "id": "",
             "type": "",
@@ -1122,7 +1158,7 @@
           },
           {
             "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 65,
+            "line": 66,
             "tag": "textarea",
             "id": "",
             "type": "",
@@ -1151,7 +1187,7 @@
           },
           {
             "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 90,
+            "line": 91,
             "tag": "input",
             "id": "",
             "type": "checkbox",
@@ -1160,8 +1196,8 @@
           }
         ],
         "counts": {
-          "buttons": 25,
-          "inputs": 12,
+          "buttons": 27,
+          "inputs": 14,
           "selects": 3,
           "textareas": 3,
           "checks": 2,
@@ -1215,7 +1251,7 @@
           },
           {
             "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 58,
+            "line": 59,
             "kind": "property",
             "raw": "disabled",
             "state": "enabled",
@@ -1223,7 +1259,7 @@
           },
           {
             "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 58,
+            "line": 59,
             "kind": "property",
             "raw": "disabled",
             "state": "enabled",
@@ -1231,7 +1267,7 @@
           },
           {
             "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 74,
+            "line": 75,
             "kind": "property",
             "raw": "checked",
             "state": "checked",
@@ -1239,7 +1275,7 @@
           },
           {
             "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 91,
+            "line": 92,
             "kind": "property",
             "raw": "disabled",
             "state": "enabled",
@@ -1247,7 +1283,7 @@
           },
           {
             "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 199,
+            "line": 159,
             "kind": "property",
             "raw": "disabled",
             "state": "enabled",
@@ -1255,7 +1291,7 @@
           },
           {
             "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 209,
+            "line": 160,
             "kind": "property",
             "raw": "disabled",
             "state": "enabled",
@@ -1263,7 +1299,23 @@
           },
           {
             "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 58,
+            "line": 226,
+            "kind": "property",
+            "raw": "disabled",
+            "state": "enabled",
+            "property": "disabled"
+          },
+          {
+            "file": "src/plugins/connectivity-center/plugin.js",
+            "line": 236,
+            "kind": "property",
+            "raw": "disabled",
+            "state": "enabled",
+            "property": "disabled"
+          },
+          {
+            "file": "src/plugins/connectivity-center/plugin.js",
+            "line": 59,
             "kind": "dataset",
             "raw": "busy",
             "state": "busy",
@@ -1271,20 +1323,11 @@
           },
           {
             "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 58,
+            "line": 59,
             "kind": "dataset",
             "raw": "busy",
             "state": "busy",
             "dataset": "busy"
-          },
-          {
-            "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 56,
-            "kind": "class",
-            "raw": "hidden",
-            "state": "visible",
-            "className": "hidden",
-            "legacy": false
           },
           {
             "file": "src/plugins/connectivity-center/plugin.js",
@@ -1297,7 +1340,25 @@
           },
           {
             "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 211,
+            "line": 58,
+            "kind": "class",
+            "raw": "hidden",
+            "state": "visible",
+            "className": "hidden",
+            "legacy": false
+          },
+          {
+            "file": "src/plugins/connectivity-center/plugin.js",
+            "line": 153,
+            "kind": "class",
+            "raw": "hidden",
+            "state": "visible",
+            "className": "hidden",
+            "legacy": false
+          },
+          {
+            "file": "src/plugins/connectivity-center/plugin.js",
+            "line": 238,
             "kind": "class",
             "raw": "hidden",
             "state": "visible",
@@ -1352,28 +1413,28 @@
           },
           {
             "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 46,
+            "line": 47,
             "name": "aria-label",
             "value": "AI / MCP 设置",
             "kind": "static-aria"
           },
           {
             "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 46,
+            "line": 47,
             "name": "aria-label",
             "value": "收起",
             "kind": "static-aria"
           },
           {
             "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 49,
+            "line": 50,
             "name": "aria-label",
             "value": "发送",
             "kind": "static-aria"
           },
           {
             "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 186,
+            "line": 213,
             "name": "aria-label",
             "value": "移除引用 ${esc(row.label)}",
             "kind": "static-aria"
@@ -1382,17 +1443,17 @@
         "keyboard": [
           {
             "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 213,
+            "line": 240,
             "key": "Enter"
           },
           {
             "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 213,
+            "line": 240,
             "key": "Enter"
           }
         ],
         "counts": {
-          "states": 16,
+          "states": 19,
           "roles": 2,
           "a11y": 8,
           "keyboard": 2,

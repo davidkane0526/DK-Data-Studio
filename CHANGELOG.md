@@ -1,3 +1,8 @@
+# 3.72.21 — Measurement authorization in the MCP window; AI touch follows the real control
+
+- The MCP Server section of the AI Agent / MCP window shows a generic authorization area when a plugin registers `studio.workflow` with `authorization`, `authorize({runs, minutes})` and `revokeAuthorization`. The plugin supplies the title, limits and its own confirmation; automation still cannot call capabilities while a workflow is present, so AI and MCP cannot grant themselves.
+- `studio.workflow` may provide `presenceTarget(commandId, input)` returning `{target, press}` or `null`. The AI touch point then goes to that `data-dkds-ai-target`; `press:false` points without pressing, and a pressing command waits for the touch before it runs. Stop commands never wait.
+
 # 3.72.20 — Bound Android R8 optional JVM dependencies
 
 - Replace blanket jCIFS and Bouncy Castle keep rules with explicit MD4 and AES-CMAC reflection entry points required by jCIFS 2.1.10. Android SMB uses NTLM credentials; LDAP, JAAS/Kerberos and servlet server APIs are not exposed by the host.

@@ -71,10 +71,26 @@
   }
   return null;
  }
- function target(id,args){
+ // A workflow plugin may say which of its controls a command really operates:
+ // presenceTarget(commandId, input) returns {target, press} or null for none.
+ // press:false points at the control without pressing it. Anything else falls back to the guess below.
+ function pointed(id,args){
+  if(UI_TOOLS.has(id))return undefined;
+  try{
+   const flow=window.DKDSCapabilities?.localProxy?.('studio.workflow');
+   if(typeof flow?.presenceTarget!=='function')return undefined;
+   const command=id==='commands.run'?String(args.id||''):id,input=id==='commands.run'?args.payload||{}:args;
+   const value=flow.presenceTarget(command,input);
+   if(value===null)return null;
+   if(value&&typeof value.target==='string'&&value.target)return {target:value.target,press:value.press!==false};
+  }catch(error){console.warn('[AI] AI presence target',error);}
+  return undefined;
+ }
+ function target(id,args,hint){
   if(id==='ui.activity.activate')return find(['data-activity-id'],[args.id]);
   if(id==='ui.action.invoke')return find(['data-action-id','data-workspace-action-id','data-item-id','id'],[args.itemId,args.id]);
   if(id==='ui.surface.invoke')return find(['data-surface-id','data-action-id','data-workspace-action-id','id'],[args.id]);
+  if(hint!==undefined)return hint?find(['data-dkds-ai-target'],[hint.target]):null;
   const input=id==='commands.run'?args.payload||{}:args,page=input.pageId||input.testId||'';
   return page?find(['data-dkds-ai-target'],['run:'+page,page]):null;
  }
@@ -165,10 +181,10 @@
  }
  // Wait briefly so the point lands before the control reacts. Timers, not frames,
  // end the wait: a hidden window draws no frames.
- function reach(spot){
+ function reach(spot,press=true){
   return new Promise(resolve=>{
    const limit=setTimeout(resolve,MAX_TRAVEL_MS+PAUSE_MS);
-   moveTo(spot,()=>{tap(spot);setTimeout(()=>{clearTimeout(limit);resolve();},PAUSE_MS);});
+   moveTo(spot,()=>{if(press)tap(spot);setTimeout(()=>{clearTimeout(limit);resolve();},PAUSE_MS);});
   });
  }
 
@@ -193,10 +209,11 @@
    try{
     if(document.visibilityState==='visible'){
      show();
-     const spot=target(id,args||{});
+     const hint=pointed(id,args||{}),spot=target(id,args||{},hint);
      // Stops and measurement commands are never held back by the animation.
      const name=[id,args?.id,args?.itemId].map(value=>String(value||'')).join(' ');
-     if(spot||shell()){const arrived=shell()?reachShell(spot,nativeKey(id,args||{})):reach(spot);if(ui&&!name.split(' ').some(part=>STOP.test(part)))await arrived;}
+     // A plugin command that presses a control waits for the press, as a UI command does, so touch and action line up.
+     if(spot||shell()){const arrived=shell()?reachShell(spot,nativeKey(id,args||{})):reach(spot,hint?.press!==false);if((ui||hint?.press===true&&!!spot)&&!name.split(' ').some(part=>STOP.test(part)))await arrived;}
     }
    }catch(error){console.warn('[AI] AI presence',error);}
    return await work();

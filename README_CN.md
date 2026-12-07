@@ -1,3 +1,5 @@
+> **V3.72.21 Release（dev）**：「AI Agent / MCP」设置窗口的 MCP Server 一节新增通用测量授权区（由注册 `studio.workflow` 的插件提供标题、限额与确认）；AI 光点可由插件指明真实控件，按下类命令等光点落下再执行。
+
 > **V3.72.20 Release（dev）**：收敛 Android R8 第三方反射保护，精确保留 NTLM/SMB3 所需 MD4、AES-CMAC 实现；仅对已审计的桌面 Java 可选接口使用精确缺失类例外，并检查最终 DEX 的关键类定义。
 
 > **V3.72.19 Release（dev）**：Android Release 启用 R8 保守代码裁剪，保留类名、方法行为、原生桥接、SMB 加密及全部资源；CI 验证 R8 输出并统计 DEX 体积。实机验收后再决定是否进一步优化。
@@ -199,7 +201,7 @@
 
 > **v3.69.4 Final Archive 保持不变**：Phase E 的正式互操作合同仍冻结于 3.69.0；3.69.4 继续作为完成 Phase A–E 与真实 Android 验收后的长期归档基线。
 
-当前版本：**v3.72.20**  ·  状态：**WIP**  ·  Plugin API：**1.19.0**  ·  SDK：**1.51.90**  ·  Unit Templates：**2.5.38**  ·  Theme Contract：**3.10.0**
+当前版本：**v3.72.21**  ·  状态：**WIP**  ·  Plugin API：**1.19.0**  ·  SDK：**1.51.90**  ·  Unit Templates：**2.5.38**  ·  Theme Contract：**3.10.0**
 
 DK Data Studio 是面向科学数据分析的插件化桌面工作台。Electron、LAN Web 与移动端共享数据、算法与插件契约；Core 负责宿主无关的数据生命周期、科学绘图基础设施、Material/Theme 语义和插件运行时，具体领域分析由插件提供。
 
