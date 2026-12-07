@@ -1,7 +1,7 @@
 (() => {
   const requiresCore=['runtime','status','io','services','capabilities','data.import-workbench','ui.dom','ui.menus','ui.status-bar','ui.workspace','events','modules'];
   const platformPresentation={desktop:{mode:'shared'},mobile:{mode:'adaptive'}};
-  DKDSPlugins.define({"id":"builtin.connectivity-center","name":"Communication & Connectivity","version":"1.2.10","apiVersion":"1.19.0","requiresCore":["runtime","status","io","services","capabilities","data.import-workbench","ui.dom","ui.menus","ui.status-bar","ui.workspace","events","modules"],"entry":"plugin.js","scripts":["interactive-tcp.js","interactive-tcp-panel.js","plugin.js"],"enabled":true,"order":34,"description":"Built-in generic TCP/IP communication interface, Ethernet/Wi-Fi transport, SMB browser and AI services. No instrument-specific protocol.","capabilities":["network.smb","ai.agent.kernel","ai.chat.mentions","mcp.kernel-server","ui.status-bar","network.tcp","network.interface.generic","network.tcp.interactive"],"pluginType":"foundation","styles":["plugin.css"],"platformPresentation":{"desktop":{"mode":"shared"},"mobile":{"mode":"adaptive"}}}, async ctx => {
+  DKDSPlugins.define({"id":"builtin.connectivity-center","name":"Communication & Connectivity","version":"1.2.11","apiVersion":"1.19.0","requiresCore":["runtime","status","io","services","capabilities","data.import-workbench","ui.dom","ui.menus","ui.status-bar","ui.workspace","events","modules"],"entry":"plugin.js","scripts":["interactive-tcp.js","interactive-tcp-panel.js","plugin.js"],"enabled":true,"order":34,"description":"Built-in generic TCP/IP communication interface, Ethernet/Wi-Fi transport, SMB browser and AI services. No instrument-specific protocol.","capabilities":["network.smb","ai.agent.kernel","ai.chat.mentions","mcp.kernel-server","ui.status-bar","network.tcp","network.interface.generic","network.tcp.interactive"],"pluginType":"foundation","styles":["plugin.css"],"platformPresentation":{"desktop":{"mode":"shared"},"mobile":{"mode":"adaptive"}}}, async ctx => {
     const dom=ctx.ui.dom;
     const connectivity=ctx.services.require('connectivity');
     const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -27,7 +27,7 @@
       </div>`});
     dom.append(dom.query('body'),smbOverlay);
 
-    const settingsOverlay=dom.create('div',{className:'dksvc-overlay dkds-overlay hidden',html:`
+    const settingsOverlay=dom.create('div',{className:'dksvc-overlay dkds-overlay hidden',dataset:{dkdsOverlayStack:'foreground',dkdsOverlayEffect:'dim'},html:`
       <div class="dksvc-window dkai-window dkds-dialog-shell" role="dialog" aria-modal="true">
         <div class="dksvc-head dkds-surface-header"><span class="dksvc-title dkds-surface-title">AI Agent / MCP</span><span class="dksvc-sub dkds-meta">Studio Kernel 服务</span><button id="dkaiSettingsClose" class="dksvc-close dkds-icon-button dkds-panel-close-button" aria-label="关闭">×</button></div>
         <div class="dkai-settings-body" data-dkds-material-content="true">
@@ -37,7 +37,7 @@
             <div class="dkai-field dkds-field"><label>API Key</label><input id="dkaiKey" type="password" autocomplete="off" placeholder="保存在系统安全存储"></div><div class="dkai-field dkds-field"><label>权限</label><select id="dkaiAccess"><option value="full">完整内核（推荐）</option><option value="read-only">只读分析</option></select></div>
           </div><div class="dkai-actions dkds-toolbar"><button id="dkaiSave" class="primary">保存</button><button id="dkaiTest">测试连接</button><span id="dkaiAgentState" class="dkai-statusline dkds-chip quiet" title="未测试">未测试</span></div></section>
           <section class="dkai-section"><div class="dkai-section-title">MCP Server</div><div class="dkai-grid"><div class="dkai-field dkds-field full"><label>访问 Token</label><input id="dkaiMcpToken" autocomplete="off" placeholder="任意非空 Token；建议使用随机长 Token"></div></div><div class="dkai-actions dkds-toolbar"><button id="dkaiMcpStart" class="primary">启动 MCP</button><button id="dkaiMcpStop">停止</button><button id="dkaiMcpCopy" data-dkds-native-copy="clipboard">复制地址</button><span id="dkaiMcpState" class="dkai-mcp-state dkai-statusline dkds-chip quiet" title="检查中…">检查中…</span></div>
-            <div id="dkaiGrant" class="dkai-section hidden"><div id="dkaiGrantTitle" class="dkai-section-title">测量授权</div><div class="dkai-grid"><div class="dkai-field dkds-field"><label for="dkaiGrantRuns">授权次数</label><input id="dkaiGrantRuns" inputmode="numeric" autocomplete="off" value="5"></div><div class="dkai-field dkds-field"><label for="dkaiGrantMinutes">时长（分钟）</label><input id="dkaiGrantMinutes" inputmode="numeric" autocomplete="off" value="30"></div></div><div class="dkai-actions dkds-toolbar"><button id="dkaiGrantStart" class="primary">授权</button><button id="dkaiGrantStop">结束授权</button><span id="dkaiGrantState" class="dkai-statusline dkds-chip quiet" title="未授权">未授权</span></div></div></section>
+            <div id="dkaiGrant" class="dkai-section hidden"><div id="dkaiGrantTitle" class="dkai-section-title">测量授权</div><div class="dkai-grid"><div class="dkai-field dkds-field"><label for="dkaiGrantRuns">授权次数</label><select id="dkaiGrantRuns"></select></div><div class="dkai-field dkds-field"><label for="dkaiGrantMinutes">时长（分钟）</label><select id="dkaiGrantMinutes"></select></div></div><div class="dkai-actions dkds-toolbar"><button id="dkaiGrantStart" class="primary">授权</button><button id="dkaiGrantStop">结束授权</button><span id="dkaiGrantState" class="dkai-statusline dkds-chip quiet" title="未授权">未授权</span></div></div></section>
           <section class="dkai-section dkai-help dkds-note">AI Agent 与 MCP 共用 Studio Kernel Registry。完整模式可以读取/清洗数据、分析与绘制数据图、运行算法与 Workflow、访问文件/SMB、编写/验证/安装插件。Token 仅要求非空且不超过 256 字符，没有人为的最小位数限制。</section>
         </div>
       </div>`});
@@ -147,12 +147,23 @@
     // so AI and MCP can never grant themselves: capability calls are closed to automation while a workflow is present.
     const workflow=(method,...args)=>ctx.capabilities.invoke('studio.workflow',method,...args);
     const clock=ms=>{const date=new Date(Number(ms));return Number.isFinite(date.getTime())?`${String(date.getHours()).padStart(2,'0')}:${String(date.getMinutes()).padStart(2,'0')}`:'';};
+    // Choices come from the plugin; null means unlimited. The list is rebuilt only when it changes, so a pick survives refreshes.
+    function fillChoices(sel,values,fallback){
+      const select=$(sel);if(!select)return;
+      const rows=(Array.isArray(values)&&values.length?values:[fallback??null]).map(value=>value==null?'':String(value));
+      const key=rows.join('|');if(select.dataset.choices===key)return;
+      const keep=select.dataset.choices?select.value:String(fallback??'');
+      select.replaceChildren(...rows.map(value=>{const option=dom.create('option',{textContent:value||'不限'});option.value=value;return option;}));
+      select.dataset.choices=key;select.value=rows.includes(keep)?keep:rows[0];
+    }
     async function refreshGrant(){
       const box=$('#dkaiGrant');if(!box)return null;
       let info=null;try{info=await workflow('authorization');}catch{info=null;}
       box.classList.toggle('hidden',!info);if(!info)return null;
       setText('#dkaiGrantTitle',info.title||'测量授权');
-      const line=info.active?`已授权 · 剩余 ${info.remaining} 次 · 到 ${clock(info.expiresAt)}`:info.reason||(info.target?`未授权 · ${info.target}`:'未授权');
+      const runs=info.remaining==null?'次数不限':`剩余 ${info.remaining} 次`,until=info.expiresAt==null?'时长不限':`到 ${clock(info.expiresAt)}`;
+      const line=info.active?`已授权 · ${runs} · ${until}`:info.reason||(info.target?`未授权 · ${info.target}`:'未授权');
+      fillChoices('#dkaiGrantRuns',info.choices?.runs,info.defaults?.runs);fillChoices('#dkaiGrantMinutes',info.choices?.minutes,info.defaults?.minutes);
       setText('#dkaiGrantState',line);
       const state=$('#dkaiGrantState');if(state)state.title=[line,info.detail].filter(Boolean).join('\n');
       const start=$('#dkaiGrantStart'),stop=$('#dkaiGrantStop');
@@ -176,7 +187,7 @@
     dom.on($('#dkaiTest'),'click',()=>setBusy('#dkaiTest',async()=>{const settings=await saveAiSettings();setText('#dkaiAgentState','测试中…');await connectivity.agent.test(settings);aiHealth='ok';setText('#dkaiAgentState','连接正常');await refreshAiStatus();}).catch(err=>{aiHealth='error';setText('#dkaiAgentState',`失败：${err.message}`);void refreshAiStatus();}));
     dom.on($('#dkaiMcpStart'),'click',()=>setBusy('#dkaiMcpStart',async()=>{const token=$('#dkaiMcpToken').value.trim();await connectivity.mcp.start(token);await refreshMcp();await refreshAiStatus();}).catch(err=>setText('#dkaiMcpState',`启动失败：${err.message}`)));
     dom.on($('#dkaiMcpStop'),'click',()=>setBusy('#dkaiMcpStop',async()=>{await connectivity.mcp.stop();await refreshMcp();await refreshAiStatus();}).catch(err=>setText('#dkaiMcpState',`停止失败：${err.message}`)));
-    const grantNumber=sel=>Number(String($(sel)?.value||'').trim());
+    const grantNumber=sel=>{const value=String($(sel)?.value||'').trim();return value?Number(value):null;};
     dom.on($('#dkaiGrantStart'),'click',()=>void setBusy('#dkaiGrantStart',()=>
       workflow('authorize',{runs:grantNumber('#dkaiGrantRuns'),minutes:grantNumber('#dkaiGrantMinutes')}))
       .then(granted=>refreshGrant().then(()=>{if(granted===false)setText('#dkaiGrantState','已取消');}),

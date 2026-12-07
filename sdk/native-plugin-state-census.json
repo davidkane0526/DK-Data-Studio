@@ -860,7 +860,7 @@
         },
         {
           "file": "src/plugins/connectivity-center/plugin.js",
-          "line": 159,
+          "line": 170,
           "kind": "property",
           "raw": "disabled",
           "state": "enabled",
@@ -868,7 +868,7 @@
         },
         {
           "file": "src/plugins/connectivity-center/plugin.js",
-          "line": 160,
+          "line": 171,
           "kind": "property",
           "raw": "disabled",
           "state": "enabled",
@@ -876,7 +876,7 @@
         },
         {
           "file": "src/plugins/connectivity-center/plugin.js",
-          "line": 226,
+          "line": 237,
           "kind": "property",
           "raw": "disabled",
           "state": "enabled",
@@ -884,7 +884,7 @@
         },
         {
           "file": "src/plugins/connectivity-center/plugin.js",
-          "line": 236,
+          "line": 247,
           "kind": "property",
           "raw": "disabled",
           "state": "enabled",
@@ -926,7 +926,7 @@
         },
         {
           "file": "src/plugins/connectivity-center/plugin.js",
-          "line": 153,
+          "line": 162,
           "kind": "class",
           "raw": "hidden",
           "state": "visible",
@@ -935,7 +935,7 @@
         },
         {
           "file": "src/plugins/connectivity-center/plugin.js",
-          "line": 238,
+          "line": 249,
           "kind": "class",
           "raw": "hidden",
           "state": "visible",
@@ -1011,7 +1011,7 @@
         },
         {
           "file": "src/plugins/connectivity-center/plugin.js",
-          "line": 213,
+          "line": 224,
           "name": "aria-label",
           "value": "移除引用 ${esc(row.label)}",
           "kind": "static-aria"
@@ -1020,12 +1020,12 @@
       "keyboard": [
         {
           "file": "src/plugins/connectivity-center/plugin.js",
-          "line": 240,
+          "line": 251,
           "key": "Enter"
         },
         {
           "file": "src/plugins/connectivity-center/plugin.js",
-          "line": 240,
+          "line": 251,
           "key": "Enter"
         }
       ],

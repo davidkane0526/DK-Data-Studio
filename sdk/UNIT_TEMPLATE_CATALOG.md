@@ -2011,7 +2011,7 @@ This census is generated directly from the frozen native plugin source. It is re
 |---|---:|---:|---:|---:|---:|
 | `_template` | 0 | 0 | 0 | 0 | 0 |
 | `aurora-pop-theme` | 0 | 0 | 0 | 0 | 0 |
-| `connectivity-center` | 27 | 17 | 3 | 2 | 0 |
+| `connectivity-center` | 27 | 15 | 5 | 2 | 0 |
 | `data-center` | 3 | 0 | 0 | 0 | 0 |
 | `flexible-import` | 0 | 0 | 0 | 0 | 0 |
 | `pulse-analysis` | 0 | 0 | 0 | 1 | 0 |

@@ -11,7 +11,7 @@
 - 插件包：`ctx.packages.newerVersion`、`sha256Hex`、`install`（只能更新自己）。
 - 切到别的功能：`ctx.ui.activities.activateEmbedded`。
 - AI 测量流程：注册能力 `studio.workflow`，提供 `tools`、`guide`、`conversation`、`appendTurn`、`scopeMatches`。注册后 AI 不能直接调用底层能力、运行自动化测试、停用或卸载插件；可以安装和启用插件。
-- 测量授权：`studio.workflow` 再提供 `authorization()`（返回 `{title, target, active, owned, remaining, expiresAt, canAuthorize, reason, detail}`）、`authorize({runs, minutes})`（插件自己弹确认，取消返回 `false`）、`revokeAuthorization()`，「AI Agent / MCP」设置窗口的 MCP Server 一节就显示授权区。状态变化时发事件 `studio:workflow-authorization`。
+- 测量授权：`studio.workflow` 再提供 `authorization()`（返回 `{title, target, active, owned, remaining, expiresAt, canAuthorize, reason, detail, choices:{runs, minutes}, defaults:{runs, minutes}}`；`choices` 里的 `null` 显示为「不限」，`remaining`／`expiresAt` 为 `null` 表示不限）、`authorize({runs, minutes})`（插件自己弹确认，取消返回 `false`）、`revokeAuthorization()`，「AI Agent / MCP」设置窗口的 MCP Server 一节就显示授权区。状态变化时发事件 `studio:workflow-authorization`。
 - AI 光点指向真实控件：`studio.workflow` 提供同步的 `presenceTarget(commandId, input)`，返回 `{target, press}`（`target` 对应 `data-dkds-ai-target`；`press:false` 只指向不按下）或 `null`（不移动）。按下的命令会等光点落下再执行；停止类命令从不等待。
 
 - 界面语言：`ctx.ui.parts.language` 的 `current`、`set`、`toggle`、`subscribe`、`register`。`register(名字, {中文: 英文})` 登记自己的词表，`§` 代表数值。

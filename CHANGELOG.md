@@ -1,3 +1,8 @@
+# 3.72.22 — Unlimited authorization choice; AI / MCP window above the app chrome
+
+- The authorization area shows runs and minutes as lists supplied by the plugin (`authorization().choices`, `defaults`); `null` is shown as 「不限」 and passed to `authorize` as `null`. Status reads 次数不限 / 时长不限 when the plugin reports `remaining` or `expiresAt` as `null`.
+- The AI Agent / MCP window joins the foreground overlay stack like the SMB window, so on small windows its title bar is no longer covered by the project tab bar; the content still scrolls inside the window.
+
 # 3.72.21 — Measurement authorization in the MCP window; AI touch follows the real control
 
 - The MCP Server section of the AI Agent / MCP window shows a generic authorization area when a plugin registers `studio.workflow` with `authorization`, `authorize({runs, minutes})` and `revokeAuthorization`. The plugin supplies the title, limits and its own confirmation; automation still cannot call capabilities while a workflow is present, so AI and MCP cannot grant themselves.
