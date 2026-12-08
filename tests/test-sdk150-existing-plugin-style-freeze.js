@@ -33,8 +33,8 @@ const EXPECTED_NON_MIGRATING_BLOBS=Object.freeze({
   "standard-transport-algorithms/plugin.json":"98e6cb5e7fac747f4dd25a34039b56ec2c3614ff",
   "standard-transport-algorithms/transport-task.js":"bef97a02028af5e9dffd764fdb4403aab30e9f7a",
   // R-20261208-024/025: language icon and the dedicated screen capture plugin.
-  "screen-capture/plugin.js":"1ce6e38c5a187ec500199935659953a6ed217ccf",
-  "screen-capture/plugin.json":"be16daf8349c1853d56652aab27109aee94ac584",
+  "screen-capture/plugin.js":"6c1524d6fdbb86abc1fde20e0c83b1a53d894d1e",
+  "screen-capture/plugin.json":"c5d2d0239ab77ef8d19f2080a5f7ee7b7071aaf7",
   "screen-capture/README.md":"661b15b505ac8db38f0349deb01dfcab0c903c8b",
   "status-monitor/plugin.js":"49cf3e123e8598c783b64032595de189b0bf6270",
   "status-monitor/plugin.json":"b07d86e10f82dbf81f7795cb56b992660f13dc3d",

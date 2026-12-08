@@ -4926,25 +4926,25 @@
             "kind": "status",
             "id": "capture-timer",
             "side": "right",
-            "order": 12
+            "order": 6
           },
           {
             "kind": "status",
             "id": "capture-pause",
             "side": "right",
-            "order": 13
+            "order": 7
           },
           {
             "kind": "status",
             "id": "capture-save",
             "side": "right",
-            "order": 14
+            "order": 8
           },
           {
             "kind": "status",
             "id": "capture-abort",
             "side": "right",
-            "order": 15
+            "order": 9
           }
         ]
       },
@@ -4955,12 +4955,14 @@
         ],
         "roles": [],
         "tabIndex": [],
-        "aria": [],
+        "aria": [
+          "aria-label"
+        ],
         "keys": [],
         "counts": {
           "states": 4,
           "roles": 0,
-          "a11y": 0,
+          "a11y": 2,
           "keyboard": 0,
           "unmapped": 0
         }
@@ -4988,7 +4990,7 @@
         "states": [
           {
             "file": "src/plugins/screen-capture/plugin.js",
-            "line": 135,
+            "line": 142,
             "kind": "aria",
             "raw": "aria-expanded",
             "state": "expanded",
@@ -4996,7 +4998,7 @@
           },
           {
             "file": "src/plugins/screen-capture/plugin.js",
-            "line": 139,
+            "line": 149,
             "kind": "aria",
             "raw": "aria-expanded",
             "state": "expanded",
@@ -5014,7 +5016,7 @@
           },
           {
             "file": "src/plugins/screen-capture/plugin.js",
-            "line": 133,
+            "line": 138,
             "kind": "class",
             "raw": "hidden",
             "state": "visible",
@@ -5023,12 +5025,26 @@
           }
         ],
         "roles": [],
-        "a11y": [],
+        "a11y": [
+          {
+            "file": "src/plugins/screen-capture/plugin.js",
+            "line": 141,
+            "name": "aria-label",
+            "kind": "dynamic-aria"
+          },
+          {
+            "file": "src/plugins/screen-capture/plugin.js",
+            "line": 147,
+            "name": "aria-label",
+            "value": "缩小窗口",
+            "kind": "dynamic-aria"
+          }
+        ],
         "keyboard": [],
         "counts": {
           "states": 4,
           "roles": 0,
-          "a11y": 0,
+          "a11y": 2,
           "keyboard": 0,
           "unmapped": 0
         }

@@ -224,25 +224,25 @@
           "kind": "status",
           "id": "capture-timer",
           "side": "right",
-          "order": 12
+          "order": 6
         },
         {
           "kind": "status",
           "id": "capture-pause",
           "side": "right",
-          "order": 13
+          "order": 7
         },
         {
           "kind": "status",
           "id": "capture-save",
           "side": "right",
-          "order": 14
+          "order": 8
         },
         {
           "kind": "status",
           "id": "capture-abort",
           "side": "right",
-          "order": 15
+          "order": 9
         }
       ]
     },

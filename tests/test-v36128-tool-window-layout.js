@@ -9,7 +9,8 @@ const pkg=JSON.parse(read('package.json'));
 
 const modern=readCoreCss(root);
 assert(/#pluginToolsMenu\s*\{[\s\S]*?width\s*:\s*max-content/i.test(modern),'Tools menu must size to its content');
-assert(/#pluginToolsMenu\s*>\s*\.tool-workspace-menu-item\s*\{[\s\S]*?justify-content\s*:\s*flex-start/i.test(modern),'Tools menu items must keep icon and label together');
+assert(/#pluginToolsMenu\s*>\s*\.plugin-menu-item\s*\{[^}]*justify-content\s*:\s*flex-start[^}]*text-align\s*:\s*start/i.test(modern),'All Tools menu items must keep their labels left-aligned.');
+assert(/#pluginToolsMenu>\.plugin-menu-item>:is\(\.activity-icon,\[data-dkds-command-icon\]\)\{[^}]*flex\s*:\s*0 0 16px/i.test(modern),'Tools menus must use one icon column for workspace and command items.');
 
 const infra=read('src/generated/runtime/ui-infrastructure.js');
 assert(infra.includes("navigationMode||'auto'"),'PluginWorkspace must expose auto navigation mode');

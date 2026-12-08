@@ -209,12 +209,12 @@ const NATIVE_PLUGIN_STATE_BLUEPRINTS=Object.freeze({
     'channels': ['expanded','visible'],
     'roles': [],
     'tabIndex': [],
-    'aria': [],
+    'aria': ['aria-label'],
     'keys': [],
     'counts': {
       'states': 4,
       'roles': 0,
-      'a11y': 0,
+      'a11y': 2,
       'keyboard': 0,
       'unmapped': 0
     }

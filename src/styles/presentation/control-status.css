@@ -45,6 +45,7 @@ body.dkds-modern-ui .plugin-status-item{
   border-radius:6px;
   --status-accent:currentColor;
 }
+body.dkds-modern-ui .plugin-status-item.dkds-status-icon-only{--dkds-status-item-padding-inline:3px}
 body.dkds-modern-ui .plugin-status-item::before{display:none}
 /* Status icons inherit the Theme-owned Status Bar text by default. A status
    contribution may opt into semantic state color through the Core status-bar
@@ -53,6 +54,13 @@ body.dkds-modern-ui #statusBar.statusbar .plugin-status-icon{color:var(--status-
 [data-dkds-command-icon="translate-en"]{--dkds-command-mask:url('../../icons/translate-en.svg')}
 [data-dkds-command-icon="translate-zh"]{--dkds-command-mask:url('../../icons/translate-zh.svg')}
 [data-dkds-command-icon="screen-capture"]{--dkds-command-mask:url('../../icons/screen-capture.svg')}
+[data-dkds-command-icon="record"]{--dkds-command-mask:url('../../icons/record.svg')}
+[data-dkds-command-icon="pause"]{--dkds-command-mask:url('../../icons/pause.svg')}
+[data-dkds-command-icon="resume"]{--dkds-command-mask:url('../../icons/resume.svg')}
+[data-dkds-command-icon="stop"]{--dkds-command-mask:url('../../icons/stop.svg')}
+[data-dkds-command-icon="abort"]{--dkds-command-mask:url('../../icons/abort.svg')}
+[data-dkds-command-icon="minimize"]{--dkds-command-mask:url('../../icons/minimize.svg')}
+[data-dkds-command-icon="expand"]{--dkds-command-mask:url('../../icons/expand.svg')}
 [data-dkds-command-icon]:not([data-dkds-command-icon=""]){background-color:currentColor;mask:var(--dkds-command-mask) center / contain no-repeat}
 body.dkds-modern-ui #statusBar.statusbar .plugin-status-item[data-color-policy="semantic"][data-state="running"],
 body.dkds-modern-ui #statusBar.statusbar .plugin-status-item[data-color-policy="semantic"][data-state="done"],

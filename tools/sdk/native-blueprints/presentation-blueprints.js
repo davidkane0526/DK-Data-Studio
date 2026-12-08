@@ -28,9 +28,9 @@ const NATIVE_PLUGIN_PRESENTATION_BLUEPRINTS=Object.freeze({
   ]),
   'scientific-data-contracts':blueprint(),
   'screen-capture':blueprint([], [
-    contribution('menu','screen-capture-tool','tools',380),contribution('status','capture-timer','right',12),
-    contribution('status','capture-pause','right',13),contribution('status','capture-save','right',14),
-    contribution('status','capture-abort','right',15)
+    contribution('menu','screen-capture-tool','tools',380),contribution('status','capture-timer','right',6),
+    contribution('status','capture-pause','right',7),contribution('status','capture-save','right',8),
+    contribution('status','capture-abort','right',9)
   ]),
   'shell-navigation':blueprint(),
   'standard-transport-algorithms':blueprint(),

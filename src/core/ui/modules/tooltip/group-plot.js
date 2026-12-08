@@ -20,8 +20,11 @@ const {ActiveLayoutSolver}=require('../series/layout');
 
   class DeclarativeTooltipRuntime {
     constructor(){this.service=new TooltipService(null);this.active=null;this.bound=false;this.observerCleanup=null;this.bind();}
-    target(event){return event?.target?.closest?.('[data-dkds-tooltip]')||null;}
-    text(target){return String(target?.dataset?.dkdsTooltip||'').trim();}
+    target(event){return event?.target?.closest?.('[data-dkds-tooltip],[data-dkds-tooltip-from-label]')||null;}
+    text(target){
+      const label=target?.hasAttribute?.('data-dkds-tooltip-from-label')?target.getAttribute('aria-label'):'';
+      return String(target?.dataset?.dkdsTooltip||label||'').trim();
+    }
     policy(target){return String(target?.dataset?.dkdsTooltipPolicy||'always').trim().toLowerCase();}
     shouldShow(target){
       if(!target||!this.text(target))return false;

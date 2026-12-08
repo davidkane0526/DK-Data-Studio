@@ -1,6 +1,6 @@
 (() => {
   const title='截屏和录屏';
-  const manifest={"id":"builtin.screen-capture","name":"截屏和录屏","version":"1.1.0","apiVersion":"1.19.0","entry":"plugin.js","enabled":true,"order":380,"description":"通过框架采集当前窗口，并设置保存文件夹、文件名前缀、录制帧率和画质。","pluginType":"extension","requiresCore":["runtime","io","status","ui.dom","ui.menus","ui.status-bar","ui.unit-templates"],"capabilities":["ui.status-bar","ui.unit-templates"],"platformPresentation":{"desktop":{"mode":"adaptive"},"mobile":{"mode":"adaptive"}}};
+  const manifest={"id":"builtin.screen-capture","name":"截屏和录屏","version":"1.1.1","apiVersion":"1.19.0","entry":"plugin.js","enabled":true,"order":380,"description":"通过框架采集当前窗口，并设置保存文件夹、文件名前缀、录制帧率和画质。","pluginType":"extension","requiresCore":["runtime","io","status","ui.dom","ui.menus","ui.status-bar","ui.unit-templates"],"capabilities":["ui.status-bar","ui.unit-templates"],"platformPresentation":{"desktop":{"mode":"adaptive"},"mobile":{"mode":"adaptive"}}};
   DKDSPlugins.define(manifest, ctx => {
     if(ctx.runtime.isAuxiliaryWindow)return;
     const capture=ctx.io.capture;
@@ -71,10 +71,10 @@
       void saving.catch(()=>{});
     }
 
-    const timer=ctx.ui.statusBar.add({id:'capture-timer',side:'right',order:12,label:'录屏',hidden:true});
-    const pause=ctx.ui.statusBar.add({id:'capture-pause',side:'right',order:13,label:'暂停',title:'暂停录屏',hidden:true,onClick:togglePause});
-    const save=ctx.ui.statusBar.add({id:'capture-save',side:'right',order:14,label:'停止并保存',title:'停止录屏并保存',hidden:true,onClick:()=>finish(false)});
-    const abort=ctx.ui.statusBar.add({id:'capture-abort',side:'right',order:15,label:'中止',title:'中止录屏并丢弃',hidden:true,onClick:()=>finish(true)});
+    const timer=ctx.ui.statusBar.add({id:'capture-timer',side:'right',order:6,iconName:'record',label:'0:00',title:'录制 0:00',hidden:true});
+    const pause=ctx.ui.statusBar.add({id:'capture-pause',side:'right',order:7,iconName:'pause',title:'暂停录屏',hidden:true,onClick:togglePause});
+    const save=ctx.ui.statusBar.add({id:'capture-save',side:'right',order:8,iconName:'stop',title:'停止录屏并保存',hidden:true,onClick:()=>finish(false)});
+    const abort=ctx.ui.statusBar.add({id:'capture-abort',side:'right',order:9,iconName:'abort',title:'中止录屏并丢弃',hidden:true,onClick:()=>finish(true)});
 
     function renderControls(){
       cancelTick?.();
@@ -84,11 +84,15 @@
       const busy=session?.state==='saving'||session?.state==='aborting';
       const seconds=Math.floor((session?.elapsedMs||0)/1000);
       const elapsed=`${Math.floor(seconds/60)}:${String(seconds%60).padStart(2,'0')}`;
-      const label=busy?(session.state==='saving'?'保存中':'正在中止'):paused?`已暂停 ${elapsed}`:`录制 ${elapsed}`;
-      if(timer.value.label!==label||timer.value.hidden!==!session)timer.update({hidden:!session,label});
+      const title=busy?(session.state==='saving'?'保存中':'正在中止'):paused?`已暂停 ${elapsed}`:`录制 ${elapsed}`;
+      const timerIcon=busy?(session.state==='saving'?'stop':'abort'):paused?'pause':'record';
+      if(timer.value.title!==title||timer.value.hidden!==!session){
+        timer.update({hidden:!session,label:elapsed,title,iconName:timerIcon});
+      }
       const controlHidden=!session||busy;
-      if(pause.value.hidden!==controlHidden||pause.value.label!==(paused?'继续':'暂停')){
-        pause.update({hidden:controlHidden,label:paused?'继续':'暂停',title:paused?'继续录屏':'暂停录屏'});
+      const pauseIcon=paused?'resume':'pause';
+      if(pause.value.hidden!==controlHidden||pause.value.iconName!==pauseIcon){
+        pause.update({hidden:controlHidden,iconName:pauseIcon,title:paused?'继续录屏':'暂停录屏'});
       }
       if(save.value.hidden!==controlHidden)save.update({hidden:controlHidden});
       if(abort.value.hidden!==controlHidden)abort.update({hidden:controlHidden});
@@ -127,15 +131,21 @@
         onClose(){move?.dispose();move=null;panel=null;}
       });
       move=units.movableWindow.adopt(panel.element,{id:'capture-window',handle:panel.header.element,persist:false});
+      const minimizeIcon=ctx.ui.dom.create('span',{attrs:{'data-dkds-command-icon':'minimize','aria-hidden':'true'}});
       const {button:minimize}=units.action.create(panel.header.actionHost,{
-        id:'screen-capture-minimize',variant:'quiet',direct:true,label:'缩小窗口',onInvoke:()=>{
+        id:'screen-capture-minimize',variant:'quiet',direct:true,label:'',onInvoke:()=>{
           collapsed=!collapsed;
           panel.body.classList.toggle('hidden',collapsed);
-          minimize.textContent=collapsed?'展开窗口':'缩小窗口';
+          minimizeIcon.dataset.dkdsCommandIcon=collapsed?'expand':'minimize';
+          const label=collapsed?'展开窗口':'缩小窗口';
+          minimize.setAttribute('aria-label',label);
           minimize.setAttribute('aria-expanded',String(!collapsed));
           move.clamp();
         }
       });
+      ctx.ui.dom.append(minimize,minimizeIcon);
+      minimize.setAttribute('aria-label','缩小窗口');
+      minimize.setAttribute('data-dkds-tooltip-from-label','');
       minimize.setAttribute('aria-expanded','true');
       const body=units.layout.create(panel.body,{variant:'scroll-stack',geometry:{
         width:'calc(100vw - 16px)',maxWidth:'320px',maxHeight:'calc(100vh - 105px)',boxSizing:'border-box'

@@ -1542,7 +1542,7 @@ This census is generated from frozen native plugin source and is migration evide
 | `resonance-detector-robust` | 0 | 0 | 0 | 0 |
 | `resonance-workbench` | 36 | 3 | 6 | 5 |
 | `scientific-data-contracts` | 0 | 0 | 0 | 0 |
-| `screen-capture` | 4 | 0 | 0 | 0 |
+| `screen-capture` | 4 | 0 | 2 | 0 |
 | `shell-navigation` | 0 | 0 | 0 | 0 |
 | `standard-transport-algorithms` | 0 | 0 | 0 | 0 |
 | `status-monitor` | 10 | 4 | 5 | 1 |
@@ -1722,10 +1722,10 @@ These policies define mandatory Core chrome. Domain actions may fill only the de
 #### screen-capture
 
 - Host contribution `menu` `screen-capture-tool`: `tools` / order 380
-- Host contribution `status` `capture-timer`: `right` / order 12
-- Host contribution `status` `capture-pause`: `right` / order 13
-- Host contribution `status` `capture-save`: `right` / order 14
-- Host contribution `status` `capture-abort`: `right` / order 15
+- Host contribution `status` `capture-timer`: `right` / order 6
+- Host contribution `status` `capture-pause`: `right` / order 7
+- Host contribution `status` `capture-save`: `right` / order 8
+- Host contribution `status` `capture-abort`: `right` / order 9
 
 #### shell-navigation
 

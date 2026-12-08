@@ -33,17 +33,6 @@ body.dkds-modern-ui .plugin-card-details {
 }
 body.dkds-modern-ui .tool-workspace-menu-item .activity-icon {color:var(--dkui-accent)
 }
-body.dkds-modern-ui #pluginToolsMenu>.tool-workspace-menu-item {
-  width:100%;
-  min-width:0;
-  justify-content:flex-start;
-  gap:7px
-}
-body.dkds-modern-ui #pluginToolsMenu>.tool-workspace-menu-item>.activity-icon {
-  flex:0 0 auto;
-  min-width:14px;
-  text-align:center
-}
 body.dkds-modern-ui .dkds-memory-panel-head {display:flex;align-items:center;justify-content:space-between;gap:10px;padding:11px 12px 8px;border-bottom:1px solid var(--dkui-border)
 }
 body.dkds-modern-ui .dkds-memory-panel-title {display:flex;align-items:baseline;gap:8px;min-width:0

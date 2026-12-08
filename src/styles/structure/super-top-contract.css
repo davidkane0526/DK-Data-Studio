@@ -118,7 +118,6 @@
 button.plugin-status-item{cursor:pointer;}
 .plugin-status-icon{display:inline-grid;place-items:center;min-width:12px;font-weight:750;}
 [data-dkds-command-icon]:not([data-dkds-command-icon=""]){display:inline-block;width:16px;height:16px;flex:none;vertical-align:middle}
-.plugin-menu-item [data-dkds-command-icon]{margin-inline-end:6px}
 .plugin-status-label{overflow:hidden;text-overflow:ellipsis;max-width:190px;}
 .plugin-status-item.compact .plugin-status-label{max-width:130px;}
 
