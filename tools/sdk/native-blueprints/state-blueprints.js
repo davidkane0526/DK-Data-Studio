@@ -50,7 +50,7 @@ const NATIVE_PLUGIN_STATE_BLUEPRINTS=Object.freeze({
     'counts': {
       'states': 19,
       'roles': 2,
-      'a11y': 8,
+      'a11y': 9,
       'keyboard': 2,
       'unmapped': 0
     }

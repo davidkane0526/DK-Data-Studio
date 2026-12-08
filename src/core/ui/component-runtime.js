@@ -137,7 +137,7 @@
       query:(selector,from=base)=>resolve(resolve(base,from)||base,selector),
       all:(selector,from=base)=>{const host=resolve(base,from)||base;try{return [...host.querySelectorAll(selector)];}catch{return[];}},
       createNS(namespace,tag,{className='',text='',attrs={}}={}){const el=document.createElementNS(namespace,tag);if(className)el.setAttribute('class',className);if(text!==undefined&&text!=='')el.textContent=String(text);setAttrs(el,attrs,id,provenance);return el;},
-      create(tag,{className='',text='',html='',attrs={},dataset={}}={}){const el=document.createElement(tag);if(className)el.className=className;if(text!==undefined&&text!=='')el.textContent=String(text);if(html)el.innerHTML=String(html);setAttrs(el,attrs,id,provenance);setDataset(el,dataset);return el;},
+      create(tag,{className='',text='',textContent,html='',attrs={},dataset={}}={}){const el=document.createElement(tag);if(className)el.className=className;const label=text!==undefined&&text!==''?text:textContent;if(label!==undefined&&label!=='')el.textContent=String(label);if(html)el.innerHTML=String(html);setAttrs(el,attrs,id,provenance);setDataset(el,dataset);return el;},
       action,
       actionGroup,
       tabs,

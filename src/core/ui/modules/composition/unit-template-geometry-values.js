@@ -389,7 +389,6 @@ const ACCEPTED_LAYOUT_GEOMETRY_VALUES=Object.freeze({
     "10px 12px",
     "11px 14px 2px",
     "12px",
-    "12px 0",
     "12px 10px",
     "14px",
     "14px 16px",
