@@ -1,3 +1,5 @@
+> **V3.72.25 Release（dev）**：状态栏加入内置「截屏」「录屏」：Windows 截当前窗口存到「图片\<程序名>」，录屏只录本程序窗口、存到「视频\<程序名>」；安卓截屏存相册，录屏请用系统「屏幕录制」；网页版由浏览器选择画面后下载。功能由 Core 提供（`ctx.io.capture`）。语言切换图标改为「文A」，外国用户也能认出。
+
 > **V3.72.24 Release（dev）**：AI Agent / MCP 窗口更紧凑：MCP 的 Token 与按钮、测量授权的次数／分钟与按钮各放一行，窄屏整行换行；授权次数和时长下拉框显示数值，不限时写「不限」（修复 `dom.create` 不认 `textContent` 导致的空白选项）；状态栏语言切换改用「文」图标，不再和「通信」相同。
 
 > **V3.72.21 Release（dev）**：「AI Agent / MCP」设置窗口的 MCP Server 一节新增通用测量授权区（由注册 `studio.workflow` 的插件提供标题、限额与确认）；AI 光点可由插件指明真实控件，按下类命令等光点落下再执行。
@@ -203,7 +205,7 @@
 
 > **v3.69.4 Final Archive 保持不变**：Phase E 的正式互操作合同仍冻结于 3.69.0；3.69.4 继续作为完成 Phase A–E 与真实 Android 验收后的长期归档基线。
 
-当前版本：**v3.72.24**  ·  状态：**WIP**  ·  Plugin API：**1.19.0**  ·  SDK：**1.51.90**  ·  Unit Templates：**2.5.38**  ·  Theme Contract：**3.10.0**
+当前版本：**v3.72.25**  ·  状态：**WIP**  ·  Plugin API：**1.19.0**  ·  SDK：**1.51.90**  ·  Unit Templates：**2.5.38**  ·  Theme Contract：**3.10.0**
 
 DK Data Studio 是面向科学数据分析的插件化桌面工作台。Electron、LAN Web 与移动端共享数据、算法与插件契约；Core 负责宿主无关的数据生命周期、科学绘图基础设施、Material/Theme 语义和插件运行时，具体领域分析由插件提供。
 

@@ -1,3 +1,11 @@
+# 3.72.25 — Built-in screenshot and screen recording; language icon 文A
+
+- Status bar gains 截屏 (screenshot) and 录屏 (record; click again to stop). Core owns the feature as `ctx.io.capture`.
+- Windows captures the app's own window: screenshots go to Pictures\<app>, recordings to Videos\<app> (mp4, else webm). Display media is limited to the requesting window.
+- Android saves screenshots to the gallery (Pictures/<app>) via PixelCopy; recording points to the system screen recorder instead of pretending to record.
+- Browsers ask which tab or window to capture, then download the file.
+- The language switch icon is 文A so non-Chinese users can recognise it.
+
 # 3.72.24 — Compact AI Agent / MCP window; grant dropdowns show values
 
 - MCP token and its buttons, and the measurement grant's runs/minutes and buttons, each sit on one line; on narrow screens the button row wraps as a whole.
