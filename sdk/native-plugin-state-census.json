@@ -1854,7 +1854,7 @@
       "states": [
         {
           "file": "src/plugins/screen-capture/plugin.js",
-          "line": 142,
+          "line": 143,
           "kind": "aria",
           "raw": "aria-expanded",
           "state": "expanded",
@@ -1862,7 +1862,7 @@
         },
         {
           "file": "src/plugins/screen-capture/plugin.js",
-          "line": 149,
+          "line": 150,
           "kind": "aria",
           "raw": "aria-expanded",
           "state": "expanded",
@@ -1880,7 +1880,7 @@
         },
         {
           "file": "src/plugins/screen-capture/plugin.js",
-          "line": 138,
+          "line": 139,
           "kind": "class",
           "raw": "hidden",
           "state": "visible",
@@ -1892,13 +1892,13 @@
       "a11y": [
         {
           "file": "src/plugins/screen-capture/plugin.js",
-          "line": 141,
+          "line": 142,
           "name": "aria-label",
           "kind": "dynamic-aria"
         },
         {
           "file": "src/plugins/screen-capture/plugin.js",
-          "line": 147,
+          "line": 148,
           "name": "aria-label",
           "value": "缩小窗口",
           "kind": "dynamic-aria"

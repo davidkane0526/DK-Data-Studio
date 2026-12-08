@@ -76,8 +76,15 @@ class DesktopPresentationShell {
       button.setAttribute('aria-pressed',item.active?'true':'false');
     }
     button.setAttribute('aria-label',text(item.label||item.activityId));
-    const icon=item.icon?`<span class="activity-icon" aria-hidden="true">${text(item.icon)}</span>`:'';
+    const toolIconName=tool?item.toolMenuIconName:'';
+    const icon=item.icon&&!toolIconName?`<span class="activity-icon" aria-hidden="true">${text(item.icon)}</span>`:'';
     button.innerHTML=`${icon}<span class="activity-label">${text(item.label||item.activityId)}</span>`;
+    if(toolIconName){
+      const toolIcon=document.createElement('span');
+      toolIcon.dataset.dkdsCommandIcon=toolIconName;
+      toolIcon.setAttribute('aria-hidden','true');
+      button.prepend(toolIcon);
+    }
     this.bindButton(button,item);return button;
   }
   surfaceButton(item,activityId){

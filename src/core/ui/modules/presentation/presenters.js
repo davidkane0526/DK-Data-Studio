@@ -9,6 +9,7 @@ function desktopNavigationItem(workspace,slot,activeId,context={}){
   return Object.freeze({
     id:workspace.activityId,activityId:workspace.activityId,pluginId:workspace.pluginId,label:workspace.label,contextLabel:workspace.contextLabel,icon:workspace.icon,
     description:workspace.description,order:workspace.order,slot,active:workspace.activityId===activeId,isSuper:workspace.isSuper,workspaceRole:workspace.role,pluginType:workspace.pluginType,
+    toolMenuIconName:workspace.toolMenuIconName,
     activation:opensWindow?'window':'embedded'
   });
 }

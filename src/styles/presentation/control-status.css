@@ -46,21 +46,53 @@ body.dkds-modern-ui .plugin-status-item{
   --status-accent:currentColor;
 }
 body.dkds-modern-ui .plugin-status-item.dkds-status-icon-only{--dkds-status-item-padding-inline:3px}
+body.dkds-modern-ui .plugin-status-item.dkds-status-item-compact{
+  --dkds-status-item-gap:3px;
+  --dkds-status-item-padding-inline:3px;
+  --dkds-command-icon-size:14px;
+  font-variant-numeric:tabular-nums;
+}
+.plugin-status-item:not(.hidden)+.plugin-status-item.dkds-status-item-joined{
+  --dkds-status-item-margin-start:calc(2px - var(--dkds-statusbar-zone-gap));
+}
 body.dkds-modern-ui .plugin-status-item::before{display:none}
 /* Status icons inherit the Theme-owned Status Bar text by default. A status
    contribution may opt into semantic state color through the Core status-bar
    contract; labels stay visually uniform so the bar remains one command row. */
 body.dkds-modern-ui #statusBar.statusbar .plugin-status-icon{color:var(--status-accent,currentColor)}
-[data-dkds-command-icon="translate-en"]{--dkds-command-mask:url('../../icons/translate-en.svg')}
-[data-dkds-command-icon="translate-zh"]{--dkds-command-mask:url('../../icons/translate-zh.svg')}
-[data-dkds-command-icon="screen-capture"]{--dkds-command-mask:url('../../icons/screen-capture.svg')}
-[data-dkds-command-icon="record"]{--dkds-command-mask:url('../../icons/record.svg')}
-[data-dkds-command-icon="pause"]{--dkds-command-mask:url('../../icons/pause.svg')}
-[data-dkds-command-icon="resume"]{--dkds-command-mask:url('../../icons/resume.svg')}
-[data-dkds-command-icon="stop"]{--dkds-command-mask:url('../../icons/stop.svg')}
-[data-dkds-command-icon="abort"]{--dkds-command-mask:url('../../icons/abort.svg')}
-[data-dkds-command-icon="minimize"]{--dkds-command-mask:url('../../icons/minimize.svg')}
-[data-dkds-command-icon="expand"]{--dkds-command-mask:url('../../icons/expand.svg')}
+/* Command masks are bundled with the stylesheet for the first paint. */
+[data-dkds-command-icon="translate"],
+[data-dkds-command-icon="translate-en"],
+[data-dkds-command-icon="translate-zh"]{
+  --dkds-command-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.5 5.5h12M8.5 2.5v3M12.5 5.5c-1.6 5-4.9 8.5-9.5 10.1m2.5-7.1c1.8 3.4 4.1 5.6 7.3 7M13 21l4.3-10 4.3 10m-7.5-2.6h6.4'/%3E%3C/svg%3E");
+}
+[data-dkds-command-icon="pulse-waveform"]{
+  --dkds-command-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2 8h3l1.5-3 2.2 6 1.8-3H14'/%3E%3C/svg%3E");
+}
+[data-dkds-command-icon="screen-capture"]{
+  --dkds-command-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 5.5h2.5L6.5 4h3l1 1.5H13a1 1 0 0 1 1 1V11a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V6.5a1 1 0 0 1 1-1Z'/%3E%3Ccircle cx='8' cy='8.6' r='1.7'/%3E%3C/svg%3E");
+}
+[data-dkds-command-icon="record"]{
+  --dkds-command-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='currentColor' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='8' cy='8' r='4' fill='currentColor' stroke='none'/%3E%3C/svg%3E");
+}
+[data-dkds-command-icon="pause"]{
+  --dkds-command-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='currentColor' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5.5 4v8m5-8v8' stroke-width='2.25'/%3E%3C/svg%3E");
+}
+[data-dkds-command-icon="resume"]{
+  --dkds-command-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='currentColor' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 4 6 4-6 4z' fill='currentColor' stroke='none'/%3E%3C/svg%3E");
+}
+[data-dkds-command-icon="stop"]{
+  --dkds-command-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='currentColor' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='4' y='4' width='8' height='8' rx='1' fill='currentColor' stroke='none'/%3E%3C/svg%3E");
+}
+[data-dkds-command-icon="abort"]{
+  --dkds-command-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='currentColor' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4.5 4.5 7 7m0-7-7 7'/%3E%3C/svg%3E");
+}
+[data-dkds-command-icon="minimize"]{
+  --dkds-command-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='currentColor' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 8h8'/%3E%3C/svg%3E");
+}
+[data-dkds-command-icon="expand"]{
+  --dkds-command-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='currentColor' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='4' y='4' width='8' height='8' rx='1'/%3E%3C/svg%3E");
+}
 [data-dkds-command-icon]:not([data-dkds-command-icon=""]){background-color:currentColor;mask:var(--dkds-command-mask) center / contain no-repeat}
 body.dkds-modern-ui #statusBar.statusbar .plugin-status-item[data-color-policy="semantic"][data-state="running"],
 body.dkds-modern-ui #statusBar.statusbar .plugin-status-item[data-color-policy="semantic"][data-state="done"],

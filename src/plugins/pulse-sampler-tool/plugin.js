@@ -445,7 +445,7 @@
     if(!ctx.runtime.isAuxiliaryWindow)ctx.modules.require('domain-adapter')?.provide?.(ctx,liveDomain);
 
     ctx.ui.activities.add({
-      id:'pulse-sampler-tool',label:'脉冲与采样处理',contextLabel:'Pulse & Sampling',icon:'⌁',order:360,primary:true,openMode:'window',artifactHydration:'live',
+      id:'pulse-sampler-tool',label:'脉冲与采样处理',contextLabel:'Pulse & Sampling',icon:'⌁',toolMenuIconName:'pulse-waveform',order:360,primary:true,openMode:'window',artifactHydration:'live',
       description:'生成并组合 Vd/Vs/Vg 脉冲，按时间轴提取稳态读写电流。',onActivate:()=>{ctx.workspace.openPage('pulseSamplerToolPage');refreshSources();}
     });
 

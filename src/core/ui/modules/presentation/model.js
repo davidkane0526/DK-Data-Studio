@@ -112,7 +112,7 @@ class PresentationModel {
       const presentationComplete=!!contract&&surfaces.length>0&&presentationIssues.length===0;
       return Object.freeze({
         id:text(row.id),activityId:text(row.id),pluginId:text(row.pluginId),label:text(row.label||row.name||row.id),contextLabel:text(row.contextLabel||row.label||row.name||row.id),icon:text(row.icon||contract?.icon),description:text(row.description),
-        order:number(row.order,100),primaryNavigation:row.primary===true,default:row.default===true,navigation:text(row.navigation),openMode:text(row.openMode),pluginType:text(row.pluginType),
+        order:number(row.order,100),primaryNavigation:row.primary===true,default:row.default===true,navigation:text(row.navigation),openMode:text(row.openMode),pluginType:text(row.pluginType),toolMenuIconName:text(row.toolMenuIconName),
         role:contract?'top':'system',system,isSuper:!!row.isSuper,presentationComplete,presentationIssues:Object.freeze(presentationIssues),
         primary,primes:Object.freeze(surfaces.filter(surface=>surface.kind==='prime')),subs:Object.freeze(surfaces.filter(surface=>surface.kind==='sub')),
         surfaces,actions:Object.freeze(actionRows(text(row.id)))

@@ -1,5 +1,5 @@
 (() => {
-  DKDSPlugins.define({"id":"builtin.status-monitor","name":"Status Monitor","version":"1.3.8","apiVersion":"1.19.0","requiresCore":["runtime","events","status","services","workspace","ui.dom","ui.status-bar","ui.theme"],"entry":"plugin.js","enabled":true,"order":7,"description":"Unified bottom status bar for theme selection, runtime memory, DevTools, and LAN web service state.","capabilities":["ui.status-bar","system.runtime-status","lan.web-status","ui.theme"],"pluginType":"foundation","systemCritical":true,"platformPresentation":{"desktop":{"mode":"adaptive"},"mobile":{"mode":"adaptive"}},"scripts":["theme-layout.js","plugin.js"]}, async ctx => {
+  DKDSPlugins.define({"id":"builtin.status-monitor","name":"Status Monitor","version":"1.3.9","apiVersion":"1.19.0","requiresCore":["runtime","events","status","services","workspace","ui.dom","ui.status-bar","ui.theme"],"entry":"plugin.js","enabled":true,"order":7,"description":"Unified bottom status bar for theme selection, runtime memory, DevTools, and LAN web service state.","capabilities":["ui.status-bar","system.runtime-status","lan.web-status","ui.theme"],"pluginType":"foundation","systemCritical":true,"platformPresentation":{"desktop":{"mode":"adaptive"},"mobile":{"mode":"adaptive"}},"scripts":["theme-layout.js","plugin.js"]}, async ctx => {
     const runtimeService=ctx.services.require('runtime');
     const lanService=ctx.services.require('lanWeb');
     const ThemeLayout=globalThis.DKDSStatusMonitorThemeLayout;
@@ -34,9 +34,9 @@
     const language=window.DKDSLanguage;
     if(language){
       const row=()=>language.current()==='en'
-        ?{iconName:'translate-zh',label:'中文',title:'Switch to Chinese'}
-        :{iconName:'translate-en',label:'EN',title:'切换为英文'};
-      const languageItem=ctx.ui.statusBar.add({id:'language',side:'right',order:11,state:'',className:'compact',...row(),onClick:()=>language.toggle()});
+        ?{label:'中文',title:'Switch to Chinese'}
+        :{label:'EN',title:'切换为英文'};
+      const languageItem=ctx.ui.statusBar.add({id:'language',side:'right',order:11,iconName:'translate',state:'',className:'compact',...row(),onClick:()=>language.toggle()});
       language.subscribe(()=>languageItem.update(row()));
     }
     const themePanel=ctx.ui.dom.create('aside',{className:'dkds-theme-panel dkds-fixed-popover dkds-material-role-popover hidden',attrs:{id:'dkdsThemePanel','aria-label':'主题选择','data-dkds-portable-chrome':'false','data-dkds-portable':'false'},html:`

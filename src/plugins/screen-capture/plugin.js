@@ -1,6 +1,6 @@
 (() => {
   const title='截屏和录屏';
-  const manifest={"id":"builtin.screen-capture","name":"截屏和录屏","version":"1.1.1","apiVersion":"1.19.0","entry":"plugin.js","enabled":true,"order":380,"description":"通过框架采集当前窗口，并设置保存文件夹、文件名前缀、录制帧率和画质。","pluginType":"extension","requiresCore":["runtime","io","status","ui.dom","ui.menus","ui.status-bar","ui.unit-templates"],"capabilities":["ui.status-bar","ui.unit-templates"],"platformPresentation":{"desktop":{"mode":"adaptive"},"mobile":{"mode":"adaptive"}}};
+  const manifest={"id":"builtin.screen-capture","name":"截屏和录屏","version":"1.1.2","apiVersion":"1.19.0","entry":"plugin.js","enabled":true,"order":380,"description":"通过框架采集当前窗口，并设置保存文件夹、文件名前缀、录制帧率和画质。","pluginType":"extension","requiresCore":["runtime","io","status","ui.dom","ui.menus","ui.status-bar","ui.unit-templates"],"capabilities":["ui.status-bar","ui.unit-templates"],"platformPresentation":{"desktop":{"mode":"adaptive"},"mobile":{"mode":"adaptive"}}};
   DKDSPlugins.define(manifest, ctx => {
     if(ctx.runtime.isAuxiliaryWindow)return;
     const capture=ctx.io.capture;
@@ -71,10 +71,11 @@
       void saving.catch(()=>{});
     }
 
-    const timer=ctx.ui.statusBar.add({id:'capture-timer',side:'right',order:6,iconName:'record',label:'0:00',title:'录制 0:00',hidden:true});
-    const pause=ctx.ui.statusBar.add({id:'capture-pause',side:'right',order:7,iconName:'pause',title:'暂停录屏',hidden:true,onClick:togglePause});
-    const save=ctx.ui.statusBar.add({id:'capture-save',side:'right',order:8,iconName:'stop',title:'停止录屏并保存',hidden:true,onClick:()=>finish(false)});
-    const abort=ctx.ui.statusBar.add({id:'capture-abort',side:'right',order:9,iconName:'abort',title:'中止录屏并丢弃',hidden:true,onClick:()=>finish(true)});
+    const joined='dkds-status-item-compact dkds-status-item-joined';
+    const timer=ctx.ui.statusBar.add({id:'capture-timer',side:'right',order:6,iconName:'record',className:'dkds-status-item-compact',label:'0:00',title:'录制 0:00',hidden:true});
+    const pause=ctx.ui.statusBar.add({id:'capture-pause',side:'right',order:7,iconName:'pause',className:joined,title:'暂停录屏',hidden:true,onClick:togglePause});
+    const save=ctx.ui.statusBar.add({id:'capture-save',side:'right',order:8,iconName:'stop',className:joined,title:'停止录屏并保存',hidden:true,onClick:()=>finish(false)});
+    const abort=ctx.ui.statusBar.add({id:'capture-abort',side:'right',order:9,iconName:'abort',className:joined,title:'中止录屏并丢弃',hidden:true,onClick:()=>finish(true)});
 
     function renderControls(){
       cancelTick?.();
