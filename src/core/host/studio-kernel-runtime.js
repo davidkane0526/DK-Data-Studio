@@ -53,7 +53,16 @@
     }
     if(automated&&!automationAllows(name,args))
       throw new Error('测量插件运行时，AI 不能使用此功能。请使用测量插件提供的工具。');
-const row=tools.get(text(id));if(!row)throw new Error(`Studio kernel tool not found: ${id}`);return await row.handler(clone(args)||{},context||{},row);}
+const row=tools.get(text(id));if(!row)throw new Error(`Studio kernel tool not found: ${id}`);
+    // AI and MCP calls: name a wrong or missing argument instead of quietly returning nothing.
+    if(automated)checkArguments(row,args||{});
+    return await row.handler(clone(args)||{},context||{},row);}
+  function checkArguments(row,args){
+    const schema=row.inputSchema||{},known=Object.keys(schema.properties||{});
+    const unknown=schema.additionalProperties===false?Object.keys(args).filter(key=>!known.includes(key)):[];
+    const missing=(schema.required||[]).filter(key=>args[key]===undefined||args[key]===null||args[key]==='');
+    if(unknown.length||missing.length)throw new Error(`${row.id}: `+[unknown.length?`unknown argument ${unknown.join(', ')}`:'',missing.length?`missing ${missing.join(', ')}`:''].filter(Boolean).join('; ')+(known.length?` (arguments: ${known.join(', ')})`:''));
+  }
   function describe(){const rows=list();const domains={};for(const row of rows)domains[row.domain]=(domains[row.domain]||0)+1;return {name:'DK Data Studio Kernel',version:VERSION,toolCount:rows.length,domains,capabilityRuntime:window.DKDSCapabilities?.version||'',dataModelVersion:window.DKDSData?.STORE_VERSION||'',pluginApiVersion:window.DKDSPlugins?.API_VERSION||'1.19.0',accessModel:'full-kernel-capability-registry',note:'AI Agent and MCP share this registry; raw data is fetched on demand rather than copied into the initial model context.'};}
 
   function numericStats(values=[]){

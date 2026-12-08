@@ -11,5 +11,6 @@ vm.runInContext(fs.readFileSync(path.join(root,'src/core/host/studio-kernel-runt
  const columns=await context.DKDSKernel.call('data.artifacts.columns',{id:table.id});assert.strictEqual(columns[1].key,'y');assert.strictEqual(fullGets,0);
  const range=await context.DKDSKernel.call('data.artifacts.column-range',{id:table.id,column:'y',start:1,limit:2});assert.deepStrictEqual(Array.from(range.values),[11,12]);assert.strictEqual(range.totalLength,4);assert.strictEqual(fullGets,0);
  const preview=await context.DKDSKernel.call('data.artifacts.preview',{id:table.id,limit:2});assert.strictEqual(fullGets,0,'DataTable preview must use bounded column ranges instead of get().');assert.deepStrictEqual(Array.from(preview.rows,r=>[r.x,r.y]),[[0,10],[1,11]]);assert.strictEqual(preview.truncated,true);
+ await assert.rejects(context.DKDSKernel.call('data.artifacts.preview',{artifactId:table.id},{source:'mcp'}),/unknown argument artifactId; missing id/,'MCP calls must name a wrong argument instead of returning null.');
  console.log('v3.68.78 Kernel/MCP metadata + bounded table preview path passed.');
 })().catch(err=>{console.error(err?.stack||err);process.exit(2);});
