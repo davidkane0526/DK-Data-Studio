@@ -1,3 +1,9 @@
+# 3.72.24 — Compact AI Agent / MCP window; grant dropdowns show values
+
+- MCP token and its buttons, and the measurement grant's runs/minutes and buttons, each sit on one line; on narrow screens the button row wraps as a whole.
+- `dom.create` accepts `textContent` as well as `text`. Grant dropdown options (and two other labels) were blank; they now read 1/5/10/20/50/不限 and 10/30/60/120/240/不限.
+- The status bar language switch uses 文; ⇄ stays with 通信 (they looked the same).
+
 # 3.72.23 — Windows Setup edition; signed Windows packages
 
 - Releases carry a Windows Setup EXE (installs for the current user, no administrator rights) next to the portable EXE. The installed edition is recognized by its NSIS uninstaller; its in-app update downloads only the Setup package of the next release, checks SHA-256, then installs silently over the existing folder and reopens the app. The portable edition updates as before.
