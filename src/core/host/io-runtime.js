@@ -200,6 +200,78 @@
     return saveText({defaultName,content:String(content??''),filters:[{name:'CSV',extensions:['csv']}]});
   }
 
+  // R-20261208-007: built-in screenshot and screen recording (ctx.io.capture).
+  // Desktop: the host captures its own window and saves to Pictures / Videos.
+  // Android: the host saves a screenshot to the gallery; recording is left to the system recorder.
+  // Browser (LAN web / preview): the browser asks which tab or window to capture, then downloads.
+  const pad=n=>String(n).padStart(2,'0');
+  const stamp=()=>{const d=new Date();return `${d.getFullYear()}${pad(d.getMonth()+1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;};
+  const frames=count=>new Promise(resolve=>{const step=left=>left>0?requestAnimationFrame(()=>step(left-1)):resolve();step(count);});
+  // Browser fallback: hand the file to the normal save path (a download in the browser).
+  async function download(blob,name){
+    const bytes=new Uint8Array(await blob.arrayBuffer());let binary='';
+    for(let i=0;i<bytes.length;i+=32768)binary+=String.fromCharCode(...bytes.subarray(i,i+32768));
+    await saveBase64({defaultName:name,base64:btoa(binary),mimeType:blob.type||'application/octet-stream',source:'core.io.capture'});
+  }
+  async function displayStream(){
+    if(typeof bridge().recordingUnsupported==='string')throw new Error(bridge().recordingUnsupported);
+    if(!navigator.mediaDevices?.getDisplayMedia)throw new Error('当前环境不支持屏幕采集');
+    return navigator.mediaDevices.getDisplayMedia({video:{frameRate:30},audio:false,preferCurrentTab:true,selfBrowserSurface:'include'});
+  }
+  async function screenshot(){
+    const name=`截屏-${stamp()}.png`;
+    await frames(2);
+    if(typeof bridge().captureScreenshot==='function')return bridge().captureScreenshot({name});
+    const stream=await displayStream();
+    try{
+      const video=document.createElement('video');video.muted=true;video.playsInline=true;video.srcObject=stream;
+      await video.play();await frames(3);
+      const canvas=document.createElement('canvas');canvas.width=video.videoWidth;canvas.height=video.videoHeight;
+      canvas.getContext('2d').drawImage(video,0,0);
+      const blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/png'));
+      if(!blob)throw new Error('截屏失败：没有取到画面');
+      await download(blob,name);
+      return {path:name,downloaded:true};
+    }finally{stream.getTracks().forEach(track=>track.stop());}
+  }
+  let active=null;
+  const recordingType=()=>['video/mp4;codecs=avc1','video/mp4','video/webm;codecs=vp9','video/webm'].find(type=>window.MediaRecorder?.isTypeSupported?.(type))||'';
+  async function save(session){
+    const blob=new Blob(session.chunks,{type:session.type||'video/webm'});
+    const name=`录屏-${session.stamp}.${/mp4/.test(session.type)?'mp4':'webm'}`;
+    if(!blob.size)throw new Error('录屏没有画面');
+    if(typeof bridge().saveRecording==='function')return bridge().saveRecording({name,bytes:new Uint8Array(await blob.arrayBuffer())});
+    await download(blob,name);
+    return {path:name,downloaded:true};
+  }
+  // onEnd(result,error) is also called when the capture ends outside the app (for example the browser's stop button).
+  async function startRecording(onEnd){
+    if(active)return false;
+    if(typeof window.MediaRecorder!=='function'&&typeof bridge().recordingUnsupported!=='string')throw new Error('当前环境不支持录屏');
+    const stream=await displayStream();
+    const type=recordingType(),recorder=new MediaRecorder(stream,type?{mimeType:type,videoBitsPerSecond:4000000}:undefined);
+    const session={recorder,stream,type:type||recorder.mimeType,chunks:[],stamp:stamp(),startedAt:Date.now()};
+    recorder.ondataavailable=event=>{if(event.data?.size)session.chunks.push(event.data);};
+    session.done=new Promise(resolve=>{recorder.onstop=resolve;}).then(async()=>{
+      stream.getTracks().forEach(track=>track.stop());
+      if(active===session)active=null;
+      try{const result=await save(session);onEnd?.(result,null);return result;}
+      catch(error){onEnd?.(null,error);throw error;}
+    });
+    session.done.catch(()=>{});
+    stream.getVideoTracks()[0]?.addEventListener('ended',()=>{if(recorder.state!=='inactive')recorder.stop();});
+    recorder.start(1000);
+    active=session;
+    return true;
+  }
+  function stopRecording(){
+    const session=active;if(!session)return Promise.resolve(null);
+    if(session.recorder.state!=='inactive')session.recorder.stop();
+    return session.done;
+  }
+  const recording=()=>active?{startedAt:active.startedAt}:null;
+  const capture=Object.freeze({screenshot,startRecording,stopRecording,recording});
+
   function createScope(owner){
     const id=String(owner||'plugin');
     const scopedSaveText=options=>saveText({...options,source:options?.source||`plugin:${id}:saveText`});
@@ -222,11 +294,12 @@
       clipboard:Object.freeze({writeText:writeClipboardText}),
       svg:Object.freeze({serialize:svgText,save:scopedSaveSvg,savePng:scopedSaveSvgPng}),
       csv:Object.freeze({cell:escCsv,table:tableCsv}),
-      names:Object.freeze({safe:safeName})
+      names:Object.freeze({safe:safeName}),
+      capture
     });
     ownerScopes.set(id,scope);return scope;
   }
   function disposeOwner(owner){ownerScopes.delete(String(owner||''));}
 
-  window.DKDSIO=Object.freeze({VERSION,configure,createScope,disposeOwner,saveText,saveBase64,openDataFiles,readDataText,readDataTextPreview,readDataTextChunks,readDataLines,readDataChunks,dataReadPolicy,clipboard:Object.freeze({writeText:writeClipboardText}),svg:Object.freeze({serialize:svgText,save:saveSvg,savePng:saveSvgPng}),csv:Object.freeze({cell:escCsv,table:tableCsv,save:saveCsv}),names:Object.freeze({safe:safeName})});
+  window.DKDSIO=Object.freeze({VERSION,configure,createScope,disposeOwner,saveText,saveBase64,openDataFiles,readDataText,readDataTextPreview,readDataTextChunks,readDataLines,readDataChunks,dataReadPolicy,clipboard:Object.freeze({writeText:writeClipboardText}),svg:Object.freeze({serialize:svgText,save:saveSvg,savePng:saveSvgPng}),csv:Object.freeze({cell:escCsv,table:tableCsv,save:saveCsv}),names:Object.freeze({safe:safeName}),capture});
 })();

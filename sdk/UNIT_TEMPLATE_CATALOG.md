@@ -2403,7 +2403,7 @@ Every direct native call that is not a Unit migration must appear here. This clo
 #### status-monitor
 
 - Services: `dom`, `statusBar`
-- Migration: `statusBar.add` → Unit `status` × 5
+- Migration: `statusBar.add` → Unit `status` × 7
 - Migration: `dom.style` → Unit `meter` × 1
 
 #### ter-analysis

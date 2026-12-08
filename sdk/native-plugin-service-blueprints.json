@@ -465,7 +465,7 @@
         {
           "from": "statusBar.add",
           "to": "status",
-          "count": 5
+          "count": 7
         },
         {
           "from": "dom.style",

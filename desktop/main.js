@@ -26,6 +26,7 @@ const { createNativeSaveRuntime } = require('./main-modules/native-save-runtime'
 const { createSdkExportRuntime } = require('./main-modules/sdk-export-runtime');
 const { createPluginAuthoringRuntime } = require('./main-modules/plugin-authoring-runtime');
 const { createShutdownRuntime } = require('./main-modules/shutdown-runtime');
+const { installScreenCaptureIpc } = require('./main-modules/screen-capture-runtime');
 
 const DKDSProjectFormat = require('../src/core/project/format');
 require('../src/project-importers/compatibility-gateway').register(DKDSProjectFormat);
@@ -163,6 +164,7 @@ app.whenReady().then(() => {
   if(persistedAppearance)applyNativeAppearance(persistedAppearance,{persist:false,broadcast:false});
   else try{nativeTheme.themeSource='system';}catch{}
   Menu.setApplicationMenu(null);
+  installScreenCaptureIpc({app,ipcMain,BrowserWindow,desktopCapturer:require('electron').desktopCapturer,session,webContents:require('electron').webContents});
 
   ipcMain.handle('windows:openActivity', async (event, payload) => {
     const owner = BrowserWindow.fromWebContents(event.sender);

@@ -268,6 +268,11 @@
   window.electronAPI = {
     isWebClient:!nativeBridge,
     isNativeClient:!!nativeBridge,
+    // R-20261208-007: Android saves screenshots natively; recording uses the system recorder.
+    ...(nativeBridge?{
+      captureScreenshot:payload=>nativeCall('captureScreen',{name:String(payload?.name||'')}),
+      recordingUnsupported:'安卓请用系统下拉菜单里的「屏幕录制」'
+    }:{}),
 
     openDataFiles: async()=>{
       if(nativeBridge){

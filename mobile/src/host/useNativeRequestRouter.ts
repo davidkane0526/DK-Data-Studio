@@ -98,6 +98,11 @@ export function useNativeRequestRouter(
         resolveWeb(req.id, true, await files.shareBase64File(req.payload?.name || 'dkds-export.png', raw, req.payload?.mimeType, req.payload?.uri));
         return;
       }
+      if (req.type === 'captureScreen') {
+        if (!nativeHost?.captureScreen) throw new Error('当前安装包不支持截屏，请更新应用。');
+        resolveWeb(req.id, true, await nativeHost.captureScreen(String(req.payload?.name || '')));
+        return;
+      }
       if (req.type === 'runtimeStatus') { resolveWeb(req.id, true, await nativeHost?.runtimeStatus?.()); return; }
       if (req.type === 'webStatus') {
         resolveWeb(req.id, true, await nativeHost?.webStatus?.() || { running: false });

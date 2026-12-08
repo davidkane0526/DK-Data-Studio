@@ -60,6 +60,7 @@ export type DkdsNativeHostApi = {
   appUpdateStatus?: () => Promise<string>;
   appUpdateCheck?: () => Promise<boolean>;
   appUpdateInstall?: () => Promise<boolean>;
+  captureScreen?: (name: string) => Promise<{ path?: string }>;
   runtimeStatus?: () => Promise<{ runtime?: string; platform?: string; processCount?: number; memory?: Record<string, number>; components?: any[] }>;
   startWebVersion?: (openBrowser: boolean) => Promise<string>;
   stopWebVersion?: () => Promise<boolean>;

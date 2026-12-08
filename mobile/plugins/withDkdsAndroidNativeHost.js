@@ -24,6 +24,16 @@ import android.net.Uri\nimport android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.Debug
 import android.os.Process
+import android.os.Build
+import android.os.Environment
+import android.os.Handler
+import android.os.Looper
+import android.content.ContentValues
+import android.graphics.Bitmap
+import android.provider.MediaStore
+import android.view.PixelCopy
+import java.io.File
+import java.io.FileOutputStream
 import android.provider.OpenableColumns
 import android.provider.DocumentsContract
 import android.security.keystore.KeyGenParameterSpec
@@ -771,6 +781,53 @@ class DkdsNativeHostModule(private val context: ReactApplicationContext) : React
     } catch (error: Throwable) { promise.reject("E_WRITE_DOCUMENT", error) }
   }
 
+  // R-20261208-007: built-in screenshot. PixelCopy includes the WebView surface; the file goes to the gallery.
+  @ReactMethod fun captureScreen(name: String, promise: Promise) {
+    val activity = reactApplicationContext.currentActivity ?: return promise.reject("E_CAPTURE", "当前没有可截取的窗口。")
+    activity.runOnUiThread {
+      try {
+        val window = activity.window
+        val view = window.decorView
+        if (view.width <= 0 || view.height <= 0) { promise.reject("E_CAPTURE", "窗口尚未显示。"); return@runOnUiThread }
+        val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+        PixelCopy.request(window, bitmap, { result ->
+          if (result != PixelCopy.SUCCESS) { bitmap.recycle(); promise.reject("E_CAPTURE", "截屏失败（代码 " + result + "）。"); return@request }
+          thread(name = "dkds-capture-save", isDaemon = true) {
+            try { promise.resolve(saveScreenshot(bitmap, name)) } catch (e: Throwable) { promise.reject("E_CAPTURE", e.message ?: "截屏保存失败。", e) } finally { bitmap.recycle() }
+          }
+        }, Handler(Looper.getMainLooper()))
+      } catch (e: Throwable) { promise.reject("E_CAPTURE", e.message ?: "截屏失败。", e) }
+    }
+  }
+  private fun saveScreenshot(bitmap: Bitmap, rawName: String): WritableMap {
+    val clean = rawName.filter { it.isLetterOrDigit() || it == '-' || it == '_' || it == '.' || it == ' ' }.take(80)
+    val name = if (clean.endsWith(".png") && clean.length > 4 && clean.first().isLetterOrDigit()) clean else "capture-" + System.currentTimeMillis() + ".png"
+    val label = context.applicationInfo.loadLabel(context.packageManager).toString().filter { it.isLetterOrDigit() || it == ' ' || it == '-' }.trim().ifEmpty { "DK Studio" }
+    val out = WritableNativeMap()
+    if (Build.VERSION.SDK_INT >= 29) {
+      val folder = Environment.DIRECTORY_PICTURES + "/" + label
+      val values = ContentValues()
+      values.put(MediaStore.Images.Media.DISPLAY_NAME, name)
+      values.put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+      values.put(MediaStore.Images.Media.RELATIVE_PATH, folder)
+      values.put(MediaStore.Images.Media.IS_PENDING, 1)
+      val resolver = context.contentResolver
+      val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: throw IllegalStateException("无法写入相册。")
+      try {
+        val stream = resolver.openOutputStream(uri) ?: throw IllegalStateException("无法写入相册。")
+        stream.use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        val done = ContentValues(); done.put(MediaStore.Images.Media.IS_PENDING, 0); resolver.update(uri, done, null, null)
+      } catch (e: Throwable) { resolver.delete(uri, null, null); throw e }
+      out.putString("path", "相册 " + folder + "/" + name)
+    } else {
+      val dir = File(context.getExternalFilesDir(Environment.DIRECTORY_PICTURES), label)
+      dir.mkdirs()
+      val file = File(dir, name)
+      FileOutputStream(file).use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+      out.putString("path", file.absolutePath)
+    }
+    return out
+  }
   @ReactMethod fun runtimeStatus(promise: Promise) {
     thread(name = "dkds-runtime-status", isDaemon = true) {
       try {

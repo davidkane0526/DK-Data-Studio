@@ -5063,7 +5063,7 @@
           {
             "from": "statusBar.add",
             "to": "status",
-            "count": 5
+            "count": 7
           },
           {
             "from": "dom.style",
@@ -5140,7 +5140,7 @@
         "buttons": [
           {
             "file": "src/plugins/status-monitor/plugin.js",
-            "line": 44,
+            "line": 68,
             "tag": "button",
             "id": "dkdsThemeSettingsBtn",
             "type": "button",
@@ -5149,7 +5149,7 @@
           },
           {
             "file": "src/plugins/status-monitor/plugin.js",
-            "line": 45,
+            "line": 69,
             "tag": "button",
             "id": "dkdsThemePanelClose",
             "type": "button",
@@ -5158,7 +5158,7 @@
           },
           {
             "file": "src/plugins/status-monitor/plugin.js",
-            "line": 53,
+            "line": 77,
             "tag": "button",
             "id": "",
             "type": "button",
@@ -5167,7 +5167,7 @@
           },
           {
             "file": "src/plugins/status-monitor/plugin.js",
-            "line": 54,
+            "line": 78,
             "tag": "button",
             "id": "",
             "type": "button",
@@ -5176,7 +5176,7 @@
           },
           {
             "file": "src/plugins/status-monitor/plugin.js",
-            "line": 68,
+            "line": 92,
             "tag": "button",
             "id": "",
             "type": "button",
@@ -5185,7 +5185,7 @@
           },
           {
             "file": "src/plugins/status-monitor/plugin.js",
-            "line": 99,
+            "line": 123,
             "tag": "button",
             "id": "dkdsMemoryPanelClose",
             "type": "button",
@@ -5194,7 +5194,7 @@
           },
           {
             "file": "src/plugins/status-monitor/plugin.js",
-            "line": 129,
+            "line": 153,
             "tag": "button",
             "id": "",
             "type": "button",
@@ -5226,7 +5226,7 @@
         "states": [
           {
             "file": "src/plugins/status-monitor/plugin.js",
-            "line": 73,
+            "line": 97,
             "kind": "aria",
             "raw": "aria-pressed",
             "state": "pressed",
@@ -5234,7 +5234,7 @@
           },
           {
             "file": "src/plugins/status-monitor/plugin.js",
-            "line": 68,
+            "line": 92,
             "kind": "aria-static",
             "raw": "aria-selected=${active?",
             "state": "selected",
@@ -5243,7 +5243,7 @@
           },
           {
             "file": "src/plugins/status-monitor/plugin.js",
-            "line": 191,
+            "line": 215,
             "kind": "property",
             "raw": "disabled",
             "state": "enabled",
@@ -5251,7 +5251,7 @@
           },
           {
             "file": "src/plugins/status-monitor/plugin.js",
-            "line": 191,
+            "line": 215,
             "kind": "property",
             "raw": "disabled",
             "state": "enabled",
@@ -5259,7 +5259,7 @@
           },
           {
             "file": "src/plugins/status-monitor/plugin.js",
-            "line": 70,
+            "line": 94,
             "kind": "class",
             "raw": "hidden",
             "state": "visible",
@@ -5268,7 +5268,7 @@
           },
           {
             "file": "src/plugins/status-monitor/plugin.js",
-            "line": 73,
+            "line": 97,
             "kind": "class",
             "raw": "active",
             "state": "pressed",
@@ -5277,7 +5277,7 @@
           },
           {
             "file": "src/plugins/status-monitor/plugin.js",
-            "line": 77,
+            "line": 101,
             "kind": "class",
             "raw": "hidden",
             "state": "visible",
@@ -5286,7 +5286,7 @@
           },
           {
             "file": "src/plugins/status-monitor/plugin.js",
-            "line": 81,
+            "line": 105,
             "kind": "class",
             "raw": "hidden",
             "state": "visible",
@@ -5295,7 +5295,7 @@
           },
           {
             "file": "src/plugins/status-monitor/plugin.js",
-            "line": 107,
+            "line": 131,
             "kind": "class",
             "raw": "hidden",
             "state": "visible",
@@ -5304,7 +5304,7 @@
           },
           {
             "file": "src/plugins/status-monitor/plugin.js",
-            "line": 138,
+            "line": 162,
             "kind": "class",
             "raw": "hidden",
             "state": "visible",
@@ -5315,28 +5315,28 @@
         "roles": [
           {
             "file": "src/plugins/status-monitor/plugin.js",
-            "line": 49,
+            "line": 73,
             "name": "role",
             "value": "listbox",
             "kind": "static-attribute"
           },
           {
             "file": "src/plugins/status-monitor/plugin.js",
-            "line": 52,
+            "line": 76,
             "name": "role",
             "value": "group",
             "kind": "static-attribute"
           },
           {
             "file": "src/plugins/status-monitor/plugin.js",
-            "line": 68,
+            "line": 92,
             "name": "role",
             "value": "option",
             "kind": "static-attribute"
           },
           {
             "file": "src/plugins/status-monitor/plugin.js",
-            "line": 130,
+            "line": 154,
             "name": "tabindex",
             "value": "0",
             "kind": "static-attribute"
@@ -5345,35 +5345,35 @@
         "a11y": [
           {
             "file": "src/plugins/status-monitor/plugin.js",
-            "line": 44,
+            "line": 68,
             "name": "aria-label",
             "value": "主题参数",
             "kind": "static-aria"
           },
           {
             "file": "src/plugins/status-monitor/plugin.js",
-            "line": 45,
+            "line": 69,
             "name": "aria-label",
             "value": "关闭",
             "kind": "static-aria"
           },
           {
             "file": "src/plugins/status-monitor/plugin.js",
-            "line": 49,
+            "line": 73,
             "name": "aria-label",
             "value": "主题配置",
             "kind": "static-aria"
           },
           {
             "file": "src/plugins/status-monitor/plugin.js",
-            "line": 52,
+            "line": 76,
             "name": "aria-label",
             "value": "亮暗模式",
             "kind": "static-aria"
           },
           {
             "file": "src/plugins/status-monitor/plugin.js",
-            "line": 99,
+            "line": 123,
             "name": "aria-label",
             "value": "关闭",
             "kind": "static-aria"
@@ -5382,7 +5382,7 @@
         "keyboard": [
           {
             "file": "src/plugins/status-monitor/plugin.js",
-            "line": 200,
+            "line": 224,
             "key": "Escape"
           }
         ],

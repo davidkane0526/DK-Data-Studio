@@ -9,6 +9,7 @@
     "status",
     "services",
     "workspace",
+    "io",
     "ui.dom",
     "ui.status-bar",
     "ui.theme"
