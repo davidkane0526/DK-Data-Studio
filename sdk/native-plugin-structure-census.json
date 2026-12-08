@@ -568,8 +568,8 @@
           "tag": "input",
           "id": "dkaiMcpToken",
           "type": "",
-          "className": "",
-          "label": "任意非空 Token；建议使用随机长 Token"
+          "className": "dkai-row-grow",
+          "label": "访问 Token（任意非空）"
         },
         {
           "file": "src/plugins/connectivity-center/plugin.js",

@@ -603,7 +603,7 @@ Layout recipes are Core-owned geometry distilled from accepted native-plugin lay
 
 ## Accepted geometry vocabulary
 
-Layout geometry is Core-owned and restricted to **48 properties / 382 accepted values** distilled from frozen native-plugin geometry. Arbitrary CSS values are rejected at runtime.
+Layout geometry is Core-owned and restricted to **48 properties / 381 accepted values** distilled from frozen native-plugin geometry. Arbitrary CSS values are rejected at runtime.
 
 Accepted responsive breakpoints: `310px`, `460px`, `520px`, `620px`, `680px`, `720px`, `760px`, `900px`, `920px`, `950px`, `980px`, `1000px`, `1050px`, `1120px`, `1180px`, `1250px`
 
@@ -643,7 +643,7 @@ Accepted responsive breakpoints: `310px`, `460px`, `520px`, `620px`, `680px`, `7
 | `overflow` | `auto`, `hidden`, `visible` |
 | `overflow-x` | `auto` |
 | `overflow-y` | `hidden` |
-| `padding` | `0`, `0 4px`, `0 4px 6px`, `0 7px`, `0 8px 8px`, `0 10px`, `0 10px 6px`, `0 12px`, `0 14px 14px`, `0 20px 4px 12px`, `2px 5px`, `3px`, `3px 6px`, `3px 7px`, `3px 7px 8px`, `3px 8px`, `4px 0`, `4px 8px`, `5px`, `5px 8px`, `5px 8px 5px 10px`, `6px 9px`, `6px 10px 4px`, `7px`, `7px 9px`, `7px 10px`, `8px`, `8px 0`, `8px 9px`, `8px 9px 9px`, `8px 10px`, `8px 10px 10px`, `9px 12px`, `9px 12px 11px`, `10px`, `10px 11px 11px`, `10px 12px`, `11px 14px 2px`, `12px`, `12px 0`, `12px 10px`, `14px`, `14px 16px`, `14px 18px 16px`, `18px`, `20px`, `24px`, `42px 18px` |
+| `padding` | `0`, `0 4px`, `0 4px 6px`, `0 7px`, `0 8px 8px`, `0 10px`, `0 10px 6px`, `0 12px`, `0 14px 14px`, `0 20px 4px 12px`, `2px 5px`, `3px`, `3px 6px`, `3px 7px`, `3px 7px 8px`, `3px 8px`, `4px 0`, `4px 8px`, `5px`, `5px 8px`, `5px 8px 5px 10px`, `6px 9px`, `6px 10px 4px`, `7px`, `7px 9px`, `7px 10px`, `8px`, `8px 0`, `8px 9px`, `8px 9px 9px`, `8px 10px`, `8px 10px 10px`, `9px 12px`, `9px 12px 11px`, `10px`, `10px 11px 11px`, `10px 12px`, `11px 14px 2px`, `12px`, `12px 10px`, `14px`, `14px 16px`, `14px 18px 16px`, `18px`, `20px`, `24px`, `42px 18px` |
 | `padding-bottom` | `6px`, `8px`, `10px`, `12px`, `34px` |
 | `padding-left` | `max(18px,calc((100vw - 1840px)/2 + 18px))` |
 | `padding-right` | `2px`, `max(18px,calc((100vw - 1840px)/2 + 18px))` |
@@ -1533,7 +1533,7 @@ This census is generated from frozen native plugin source and is migration evide
 |---|---:|---:|---:|---:|
 | `_template` | 0 | 0 | 0 | 0 |
 | `aurora-pop-theme` | 0 | 0 | 0 | 0 |
-| `connectivity-center` | 19 | 2 | 8 | 2 |
+| `connectivity-center` | 19 | 2 | 9 | 2 |
 | `data-center` | 20 | 2 | 1 | 1 |
 | `flexible-import` | 0 | 0 | 0 | 0 |
 | `pulse-analysis` | 8 | 0 | 0 | 0 |
@@ -2035,7 +2035,7 @@ Every geometry-bearing rule in the frozen native plugin CSS must map to a public
 
 | Native plugin | Geometry mappings |
 |---|---:|
-| `connectivity-center` | 40 |
+| `connectivity-center` | 43 |
 | `data-center` | 41 |
 | `pulse-analysis` | 43 |
 | `resonance-workbench` | 52 |
@@ -2069,6 +2069,9 @@ Every geometry-bearing rule in the frozen native plugin CSS must map to a public
 - `dkai-grid` → `layout` / `form-grid-2` (role=`settings-grid`, mechanism=`recipe+accepted-geometry`)
 - `dkai-field` → `field` / `integrated` (role=`settings-field`, mechanism=`unit+accepted-geometry`)
 - `dkai-actions` → `toolbar` / `ordinary` (role=`settings-actions`, mechanism=`unit+accepted-geometry`)
+- `dkai-line` → `layout` / `wrap-strip` (role=`settings-inline-row`, mechanism=`recipe+accepted-geometry`)
+- `dkai-row-grow` → `field` / `integrated` (role=`settings-inline-input`, mechanism=`unit+accepted-geometry`)
+- `dkai-inline-field` → `field` / `integrated` (role=`settings-inline-select`, mechanism=`unit+accepted-geometry`)
 - `dkai-(?:statusline|mcp-state)` → `status` / `compact` (role=`assistant-status`, mechanism=`unit+accepted-geometry`)
 - `dkai-help` → `note` / `normal` (role=`help`, mechanism=`unit+accepted-geometry`)
 - `dkai-chat$` → `layout` / `chat-rows` (role=`assistant-chat`, mechanism=`recipe+accepted-geometry`)

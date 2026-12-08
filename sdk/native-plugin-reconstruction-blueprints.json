@@ -554,6 +554,27 @@
           "role": "settings-actions"
         },
         {
+          "match": "dkai-line",
+          "unit": "layout",
+          "variant": "wrap-strip",
+          "mechanism": "recipe+accepted-geometry",
+          "role": "settings-inline-row"
+        },
+        {
+          "match": "dkai-row-grow",
+          "unit": "field",
+          "variant": "integrated",
+          "mechanism": "unit+accepted-geometry",
+          "role": "settings-inline-input"
+        },
+        {
+          "match": "dkai-inline-field",
+          "unit": "field",
+          "variant": "integrated",
+          "mechanism": "unit+accepted-geometry",
+          "role": "settings-inline-select"
+        },
+        {
           "match": "dkai-(?:statusline|mcp-state)",
           "unit": "status",
           "variant": "compact",
@@ -729,7 +750,7 @@
         "counts": {
           "states": 19,
           "roles": 2,
-          "a11y": 8,
+          "a11y": 9,
           "keyboard": 2,
           "unmapped": 0
         }
@@ -1059,8 +1080,8 @@
             "tag": "input",
             "id": "dkaiMcpToken",
             "type": "",
-            "className": "",
-            "label": "任意非空 Token；建议使用随机长 Token"
+            "className": "dkai-row-grow",
+            "label": "访问 Token（任意非空）"
           },
           {
             "file": "src/plugins/connectivity-center/plugin.js",
@@ -1413,6 +1434,13 @@
           },
           {
             "file": "src/plugins/connectivity-center/plugin.js",
+            "line": 39,
+            "name": "aria-label",
+            "value": "访问 Token",
+            "kind": "static-aria"
+          },
+          {
+            "file": "src/plugins/connectivity-center/plugin.js",
             "line": 47,
             "name": "aria-label",
             "value": "AI / MCP 设置",
@@ -1455,7 +1483,7 @@
         "counts": {
           "states": 19,
           "roles": 2,
-          "a11y": 8,
+          "a11y": 9,
           "keyboard": 2,
           "unmapped": 0
         }

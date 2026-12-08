@@ -476,7 +476,7 @@
       "counts": {
         "states": 19,
         "roles": 2,
-        "a11y": 8,
+        "a11y": 9,
         "keyboard": 2,
         "unmapped": 0
       }
@@ -990,6 +990,13 @@
         },
         {
           "file": "src/plugins/connectivity-center/plugin.js",
+          "line": 39,
+          "name": "aria-label",
+          "value": "访问 Token",
+          "kind": "static-aria"
+        },
+        {
+          "file": "src/plugins/connectivity-center/plugin.js",
           "line": 47,
           "name": "aria-label",
           "value": "AI / MCP 设置",
@@ -1032,7 +1039,7 @@
       "counts": {
         "states": 19,
         "roles": 2,
-        "a11y": 8,
+        "a11y": 9,
         "keyboard": 2,
         "unmapped": 0
       }
