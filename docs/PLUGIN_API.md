@@ -675,11 +675,11 @@ const value = settings.get();
 Plugin settings are user preferences. Scientific results and project-domain state still belong in the plugin project slice / Artifact model rather than SettingsSurface.
 ### Screen capture
 
-Declare `io` to use `ctx.io.capture`. Call `support()` for screenshot and recording availability. Each field is empty when available and contains a host message otherwise. Start capture from a user action so browsers can display the source picker.
+Declare `io` to use `ctx.io.capture`. Call `support()` for screenshot and recording availability. Those fields are empty when available and contain a host message otherwise. The `directory` flag reports whether the host supports choosing a destination. Call `chooseDirectory()` from a user action and pass its returned handle as `directory` in the capture options. Canceling the picker returns `null` on native hosts or rejects with `AbortError` on the web.
 
-- `screenshot({prefix?})` saves a PNG and resolves to `{path, downloaded?}`.
-- `startRecording(onEnd, {frameRate?, videoBitsPerSecond?})` defaults to 30 fps and 4 Mbps. It resolves to `false` when a recording is starting, active, or saving. The optional callback receives `(result, error)` when the recording ends, including when a browser ends screen sharing.
-- `recording()` exposes the active recording's `startedAt`. `stopRecording()` resolves to the saved file result, or `null` if no recording is active.
+- `screenshot({prefix?, directory?})` saves a PNG and resolves to `{path, downloaded?}`.
+- `startRecording(onEnd, {frameRate?, videoBitsPerSecond?, directory?})` defaults to 30 fps and 4 Mbps. Start from a user action so browsers can display the source picker. It resolves to `false` when a recording is starting, active, or saving. The optional callback receives `(result, error)` when the recording ends, including when a browser ends screen sharing.
+- `recording()` reports the current `state` and `elapsedMs`, excluding paused time. `pauseRecording()` and `resumeRecording()` return whether the operation was applied. `stopRecording()` saves the file. `stopRecording({discard:true})` ends without writing a file and returns `null`.
 
 Electron captures the calling application window. Web browsers offer their own source picker. Android saves screenshots through the native host and reports that recording is available through the operating system.
 

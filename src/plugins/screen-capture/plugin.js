@@ -1,73 +1,142 @@
 (() => {
   const title='截屏和录屏';
-  const manifest={"id":"builtin.screen-capture","name":"截屏和录屏","version":"1.0.0","apiVersion":"1.19.0","entry":"plugin.js","enabled":true,"order":380,"description":"通过框架采集当前窗口，并设置文件名前缀、录制帧率和画质。","pluginType":"extension","requiresCore":["runtime","io","status","ui.dom","ui.menus","ui.unit-templates"],"capabilities":["ui.unit-templates"],"platformPresentation":{"desktop":{"mode":"adaptive"},"mobile":{"mode":"adaptive"}}};
+  const manifest={"id":"builtin.screen-capture","name":"截屏和录屏","version":"1.1.0","apiVersion":"1.19.0","entry":"plugin.js","enabled":true,"order":380,"description":"通过框架采集当前窗口，并设置保存文件夹、文件名前缀、录制帧率和画质。","pluginType":"extension","requiresCore":["runtime","io","status","ui.dom","ui.menus","ui.status-bar","ui.unit-templates"],"capabilities":["ui.status-bar","ui.unit-templates"],"platformPresentation":{"desktop":{"mode":"adaptive"},"mobile":{"mode":"adaptive"}}};
   DKDSPlugins.define(manifest, ctx => {
     if(ctx.runtime.isAuxiliaryWindow)return;
     const capture=ctx.io.capture;
     const units=ctx.ui.unitTemplates;
-    let prefix='',frameRate=30,bitRate=4;
-    let panel=null,cancelTick=null,renderRecording=null;
-    let starting=false,saving=false,ownsRecording=false,disposed=false,screenshotPending=false;
+    let prefix='',frameRate=30,bitRate=4,directory=null;
+    let panel=null,move=null,cancelTick=null;
+    let starting=false,ownsRecording=false,disposed=false,screenshotPending=false;
+
+    function showPanel(visible){
+      panel?.element.classList.toggle('hidden',!visible);
+      if(visible)move?.clamp();
+    }
 
     function report(label,result){
       if(disposed||!result)return;
-      ctx.status.set(result.downloaded?`${label}已下载 ${result.path}`:`${label}已保存到 ${result.path||''}`);
+      ctx.status.set(result.downloaded?`${label}已下载 ${result.path}`:`${label}已保存到 ${result.path}`);
     }
 
     async function takeScreenshot(){
       if(screenshotPending)return;
       screenshotPending=true;
-      panel?.close();
-      try{report('截屏',await capture.screenshot({prefix}));}
+      showPanel(false);
+      try{report('截屏',await capture.screenshot({prefix,directory}));}
       catch(error){
         if(!disposed&&error.name!=='NotAllowedError')ctx.status.set(`截屏失败：${error.message}`);
-      }finally{screenshotPending=false;}
+      }finally{
+        screenshotPending=false;
+        if(!disposed)showPanel(true);
+      }
     }
 
     function recordingEnded(result,error){
-      saving=false;
       ownsRecording=false;
       if(disposed)return;
+      renderControls();
       if(error)ctx.status.set(`录屏保存失败：${error.message}`);
-      else report('录屏',result);
-      renderRecording?.();
+      else if(result)report('录屏',result);
+      else ctx.status.set('录屏已中止，未保存');
+      showPanel(true);
     }
 
-    async function toggleRecording(){
-      if(starting||saving)return;
-      if(capture.recording()){
-        saving=true;
-        renderRecording?.();
-        try{await capture.stopRecording();}
-        catch{/* The completion callback reports recording and save errors. */}
-        return;
-      }
+    async function startRecording(){
+      if(starting||ownsRecording||screenshotPending)return;
       starting=true;
-      panel?.close();
+      showPanel(false);
       try{
-        ownsRecording=await capture.startRecording(recordingEnded,{frameRate,videoBitsPerSecond:bitRate*1000000});
+        ownsRecording=await capture.startRecording(recordingEnded,{directory,frameRate,videoBitsPerSecond:bitRate*1000000});
         if(ownsRecording&&disposed)await capture.stopRecording();
-        else if(ownsRecording)ctx.status.set('正在录屏 · 从工具菜单停止录屏');
+        else if(ownsRecording)renderControls();
       }catch(error){
         if(!disposed&&error.name!=='NotAllowedError')ctx.status.set(`录屏未开始：${error.message}`);
       }finally{
         starting=false;
-        renderRecording?.();
+        if(!disposed&&!ownsRecording)showPanel(true);
       }
     }
 
-    function open(event){
-      panel?.close();
-      const bounds=event.currentTarget.getBoundingClientRect();
-      panel=units.popover.detached({
-        variant:'picker',title,point:{x:bounds.left,y:bounds.bottom+4},
-        onClose(){
-          cancelTick?.();
-          cancelTick=null;
-          renderRecording=null;
-          panel=null;
+    function togglePause(){
+      if(capture.recording()?.state==='paused')capture.resumeRecording();
+      else capture.pauseRecording();
+      renderControls();
+    }
+
+    function finish(discard){
+      const saving=capture.stopRecording({discard});
+      renderControls();
+      // The completion callback owns save feedback.
+      void saving.catch(()=>{});
+    }
+
+    const timer=ctx.ui.statusBar.add({id:'capture-timer',side:'right',order:12,label:'录屏',hidden:true});
+    const pause=ctx.ui.statusBar.add({id:'capture-pause',side:'right',order:13,label:'暂停',title:'暂停录屏',hidden:true,onClick:togglePause});
+    const save=ctx.ui.statusBar.add({id:'capture-save',side:'right',order:14,label:'停止并保存',title:'停止录屏并保存',hidden:true,onClick:()=>finish(false)});
+    const abort=ctx.ui.statusBar.add({id:'capture-abort',side:'right',order:15,label:'中止',title:'中止录屏并丢弃',hidden:true,onClick:()=>finish(true)});
+
+    function renderControls(){
+      cancelTick?.();
+      cancelTick=null;
+      const session=ownsRecording?capture.recording():null;
+      const paused=session?.state==='paused';
+      const busy=session?.state==='saving'||session?.state==='aborting';
+      const seconds=Math.floor((session?.elapsedMs||0)/1000);
+      const elapsed=`${Math.floor(seconds/60)}:${String(seconds%60).padStart(2,'0')}`;
+      const label=busy?(session.state==='saving'?'保存中':'正在中止'):paused?`已暂停 ${elapsed}`:`录制 ${elapsed}`;
+      if(timer.value.label!==label||timer.value.hidden!==!session)timer.update({hidden:!session,label});
+      const controlHidden=!session||busy;
+      if(pause.value.hidden!==controlHidden||pause.value.label!==(paused?'继续':'暂停')){
+        pause.update({hidden:controlHidden,label:paused?'继续':'暂停',title:paused?'继续录屏':'暂停录屏'});
+      }
+      if(save.value.hidden!==controlHidden)save.update({hidden:controlHidden});
+      if(abort.value.hidden!==controlHidden)abort.update({hidden:controlHidden});
+      if(session?.state==='recording')cancelTick=ctx.ui.dom.timeout(renderControls,500);
+    }
+
+    function buildDirectoryControls(host,support){
+      const current=units.note.create(host,{variant:'meta',text:'默认保存位置'});
+      const actions=units.layout.create(host,{variant:'row',geometry:{gap:'6px',flexWrap:'wrap'}});
+      units.action.create(actions,{
+        id:'screen-capture-directory',variant:'secondary',direct:true,label:'选择文件夹',
+        enabled:support.directory,onInvoke:async()=>{
+          try{
+            const next=await capture.chooseDirectory();
+            if(next&&!disposed){directory=next;current.textContent=next.name;}
+          }catch(error){
+            if(!disposed&&error.name!=='AbortError')ctx.status.set(`选择文件夹失败：${error.message}`);
+          }
         }
       });
+      if(support.directory)units.action.create(actions,{
+        id:'screen-capture-directory-reset',variant:'quiet',direct:true,label:'使用默认位置',
+        onInvoke:()=>{directory=null;current.textContent='默认保存位置';}
+      });
+      else current.textContent='由浏览器下载设置决定保存位置';
+      if(directory)current.textContent=directory.name;
+    }
+
+    function open(event){
+      if(starting||ownsRecording||screenshotPending)return;
+      if(panel){showPanel(true);return;}
+      const bounds=event.currentTarget.getBoundingClientRect();
+      let collapsed=false;
+      panel=units.popover.detached({
+        variant:'picker',title,point:{x:bounds.left,y:bounds.bottom+4},actionHost:true,dismissOnOutside:false,
+        onClose(){move?.dispose();move=null;panel=null;}
+      });
+      move=units.movableWindow.adopt(panel.element,{id:'capture-window',handle:panel.header.element,persist:false});
+      const {button:minimize}=units.action.create(panel.header.actionHost,{
+        id:'screen-capture-minimize',variant:'quiet',direct:true,label:'缩小窗口',onInvoke:()=>{
+          collapsed=!collapsed;
+          panel.body.classList.toggle('hidden',collapsed);
+          minimize.textContent=collapsed?'展开窗口':'缩小窗口';
+          minimize.setAttribute('aria-expanded',String(!collapsed));
+          move.clamp();
+        }
+      });
+      minimize.setAttribute('aria-expanded','true');
       const body=units.layout.create(panel.body,{variant:'scroll-stack',geometry:{
         width:'calc(100vw - 16px)',maxWidth:'320px',maxHeight:'calc(100vh - 105px)',boxSizing:'border-box'
       }});
@@ -86,40 +155,33 @@
 
       const recording=units.panel.create(body,{title:'录屏'});
       units.layout.apply(recording.body,{variant:'stack',geometry:{padding:'10px',gap:'8px'}});
-      const frame=units.field.create(recording.body,{
-        id:'screenCaptureFrameRate',label:'帧率',kind:'select',value:String(frameRate),
+      units.field.create(recording.body,{
+        id:'screenCaptureFrameRate',label:'帧率',kind:'select',value:String(frameRate),disabled:!!support.recording,
         options:[15,30,60].map(value=>({value:String(value),label:`${value} fps`})),
         onChange:event=>{frameRate=Number(event.target.value);}
       });
-      const quality=units.field.create(recording.body,{
-        id:'screenCaptureQuality',label:'画质',kind:'select',value:String(bitRate),
+      units.field.create(recording.body,{
+        id:'screenCaptureQuality',label:'画质',kind:'select',value:String(bitRate),disabled:!!support.recording,
         options:[2,4,8].map(value=>({value:String(value),label:`${value} Mbps`})),
         onChange:event=>{bitRate=Number(event.target.value);}
       });
-      const {button}=units.action.create(recording.body,{
-        id:'screen-capture-recording',variant:'primary',direct:true,label:'开始录屏',onInvoke:toggleRecording
+      units.action.create(recording.body,{
+        id:'screen-capture-recording',variant:'primary',direct:true,label:'开始录屏',enabled:!support.recording,onInvoke:startRecording
       });
       if(support.recording)units.note.create(recording.body,{variant:'meta',text:support.recording});
-      renderRecording=()=>{
-        cancelTick?.();
-        cancelTick=null;
-        const session=capture.recording();
-        const seconds=Math.max(0,Math.floor((Date.now()-(session?.startedAt??Date.now()))/1000));
-        const elapsed=`${Math.floor(seconds/60)}:${String(seconds%60).padStart(2,'0')}`;
-        button.textContent=saving?'保存中':starting?'正在启动':session?`停止录屏 ${elapsed}`:'开始录屏';
-        button.disabled=!!support.recording||starting||saving;
-        frame.control.disabled=quality.control.disabled=button.disabled||!!session;
-        if(session&&!saving)cancelTick=ctx.ui.dom.timeout(renderRecording,1000);
-      };
-      renderRecording();
+      const destination=units.panel.create(body,{title:'保存位置'});
+      units.layout.apply(destination.body,{variant:'stack',geometry:{padding:'10px',gap:'8px'}});
+      buildDirectoryControls(destination.body,support);
       panel.reposition();
+      move.clamp();
       ctx.ui.dom.query('[data-dkds-unit-close]',panel.element)?.focus({preventScroll:true});
     }
 
-    ctx.ui.menus.add({id:'screen-capture-tool',menu:'tools',label:title,order:380,onClick:open});
+    ctx.ui.menus.add({id:'screen-capture-tool',menu:'tools',iconName:'screen-capture',label:title,order:380,onClick:open});
     return {
       async deactivate(){
         disposed=true;
+        cancelTick?.();
         panel?.close();
         if(ownsRecording&&capture.recording()){
           try{await capture.stopRecording();}

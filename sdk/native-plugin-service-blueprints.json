@@ -452,6 +452,7 @@
       "services": [
         "dom",
         "menus",
+        "statusBar",
         "unitTemplates"
       ],
       "migrations": [
@@ -459,6 +460,11 @@
           "from": "menus.add",
           "to": "menu",
           "count": 1
+        },
+        {
+          "from": "statusBar.add",
+          "to": "status",
+          "count": 4
         }
       ]
     },

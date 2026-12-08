@@ -270,7 +270,11 @@
     isNativeClient:!!nativeBridge,
     // R-20261208-007: Android saves screenshots natively; recording uses the system recorder.
     ...(nativeBridge?{
-      captureScreenshot:payload=>nativeCall('captureScreen',{name:String(payload?.name||'')}),
+      pickCaptureDirectory:async()=>{
+        const directory=await nativeCall('pickCaptureDirectory');
+        return directory?{id:directory.uri,name:directory.name||directory.uri}:null;
+      },
+      captureScreenshot:payload=>nativeCall('captureScreen',{name:String(payload?.name||''),directoryId:String(payload?.directoryId||'')}),
       recordingUnsupported:'安卓请用系统下拉菜单里的「屏幕录制」'
     }:{}),
 

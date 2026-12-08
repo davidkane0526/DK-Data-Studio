@@ -98,9 +98,14 @@ export function useNativeRequestRouter(
         resolveWeb(req.id, true, await files.shareBase64File(req.payload?.name || 'dkds-export.png', raw, req.payload?.mimeType, req.payload?.uri));
         return;
       }
+      if (req.type === 'pickCaptureDirectory') {
+        if (!nativeHost?.openDocumentTree) throw new Error('当前安装包不支持选择截屏文件夹。');
+        resolveWeb(req.id, true, await nativeHost.openDocumentTree());
+        return;
+      }
       if (req.type === 'captureScreen') {
         if (!nativeHost?.captureScreen) throw new Error('当前安装包不支持截屏，请更新应用。');
-        resolveWeb(req.id, true, await nativeHost.captureScreen(String(req.payload?.name || '')));
+        resolveWeb(req.id, true, await nativeHost.captureScreen(String(req.payload?.name || ''), String(req.payload?.directoryId || '')));
         return;
       }
       if (req.type === 'runtimeStatus') { resolveWeb(req.id, true, await nativeHost?.runtimeStatus?.()); return; }

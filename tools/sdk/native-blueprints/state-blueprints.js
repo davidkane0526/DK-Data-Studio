@@ -206,13 +206,13 @@ const NATIVE_PLUGIN_STATE_BLUEPRINTS=Object.freeze({
     }
   },
   'screen-capture': {
-    'channels': ['enabled'],
+    'channels': ['expanded','visible'],
     'roles': [],
     'tabIndex': [],
     'aria': [],
     'keys': [],
     'counts': {
-      'states': 3,
+      'states': 4,
       'roles': 0,
       'a11y': 0,
       'keyboard': 0,

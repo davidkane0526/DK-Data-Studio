@@ -1,3 +1,10 @@
+# 3.72.26 — Screen Capture controls and MCP feedback
+
+- Tools has a Screen Capture plugin with a draggable, collapsible settings window. The settings window hides during capture. A selected folder can receive screenshots and recordings when the host supports folder access.
+- The status bar shows active recording time and offers Pause, Resume, Stop and save, and Abort. Time spent paused is excluded.
+- The language switch shows the supplied English and Chinese icons in the current theme's icon color.
+- MCP measurement parameter changes demonstrate each edited control in sequence. MCP and AI calls report missing or unknown argument names.
+
 # 3.72.25 — Built-in screenshot and screen recording; language icon 文A
 
 - Status bar gains 截屏 (screenshot) and 录屏 (record; click again to stop). Core owns the feature as `ctx.io.capture`.

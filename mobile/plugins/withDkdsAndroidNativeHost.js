@@ -782,7 +782,7 @@ class DkdsNativeHostModule(private val context: ReactApplicationContext) : React
   }
 
   // R-20261208-007: built-in screenshot. PixelCopy includes the WebView surface; the file goes to the gallery.
-  @ReactMethod fun captureScreen(name: String, promise: Promise) {
+  @ReactMethod fun captureScreen(name: String, directoryUri: String, promise: Promise) {
     val activity = reactApplicationContext.currentActivity ?: return promise.reject("E_CAPTURE", "当前没有可截取的窗口。")
     activity.runOnUiThread {
       try {
@@ -793,17 +793,36 @@ class DkdsNativeHostModule(private val context: ReactApplicationContext) : React
         PixelCopy.request(window, bitmap, { result ->
           if (result != PixelCopy.SUCCESS) { bitmap.recycle(); promise.reject("E_CAPTURE", "截屏失败（代码 " + result + "）。"); return@request }
           thread(name = "dkds-capture-save", isDaemon = true) {
-            try { promise.resolve(saveScreenshot(bitmap, name)) } catch (e: Throwable) { promise.reject("E_CAPTURE", e.message ?: "截屏保存失败。", e) } finally { bitmap.recycle() }
+            try { promise.resolve(saveScreenshot(bitmap, name, directoryUri)) } catch (e: Throwable) { promise.reject("E_CAPTURE", e.message ?: "截屏保存失败。", e) } finally { bitmap.recycle() }
           }
         }, Handler(Looper.getMainLooper()))
       } catch (e: Throwable) { promise.reject("E_CAPTURE", e.message ?: "截屏失败。", e) }
     }
   }
-  private fun saveScreenshot(bitmap: Bitmap, rawName: String): WritableMap {
+  private fun saveScreenshot(bitmap: Bitmap, rawName: String, directoryUri: String): WritableMap {
     val clean = rawName.filter { it.isLetterOrDigit() || it == '-' || it == '_' || it == '.' || it == ' ' }.take(80)
     val name = if (clean.endsWith(".png") && clean.length > 4 && clean.first().isLetterOrDigit()) clean else "capture-" + System.currentTimeMillis() + ".png"
     val label = context.applicationInfo.loadLabel(context.packageManager).toString().filter { it.isLetterOrDigit() || it == ' ' || it == '-' }.trim().ifEmpty { "DK Studio" }
     val out = WritableNativeMap()
+    if (directoryUri.isNotBlank()) {
+      val resolver = context.contentResolver
+      val tree = Uri.parse(directoryUri)
+      if (!DocumentsContract.isTreeUri(tree) || resolver.persistedUriPermissions.none { it.uri == tree && it.isWritePermission }) {
+        throw IllegalStateException("请重新选择可写的截屏文件夹。")
+      }
+      val directory = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
+      val uri = DocumentsContract.createDocument(resolver, directory, "image/png", name)
+        ?: throw IllegalStateException("无法在所选文件夹创建截屏。")
+      try {
+        val stream = resolver.openOutputStream(uri) ?: throw IllegalStateException("无法写入截屏。")
+        stream.use { if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) throw IllegalStateException("无法编码截屏。") }
+      } catch (e: Throwable) {
+        runCatching { DocumentsContract.deleteDocument(resolver, uri) }
+        throw e
+      }
+      out.putString("path", treeName(tree) + "/" + (documentInfo(uri, false).getString("name") ?: name))
+      return out
+    }
     if (Build.VERSION.SDK_INT >= 29) {
       val folder = Environment.DIRECTORY_PICTURES + "/" + label
       val values = ContentValues()

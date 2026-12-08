@@ -44,10 +44,11 @@ assert(io.includes("const nativeCopy=bridge()?.copyText"),'Host I/O clipboard mu
 
 const main=read('desktop/main.js');
 const auxiliary=read('desktop/main-modules/auxiliary-window-runtime.js');
+const shutdown=read('desktop/main-modules/shutdown-runtime.js');
 assert(main.includes('process.title = APP_NAME'),'Desktop main process must publish the DK Data Studio process title.');
-assert(main.includes("win.on('close',event=>")&&main.includes('event.preventDefault();')&&main.includes('queueMicrotask(()=>app.quit())'),'Primary-window close must transition into a real application quit.');
-assert(main.includes('closeAuxiliaryWindowsForOwner(win.webContents.id)'),'Primary-window shutdown must retire all owned TOP windows.');
-assert(main.includes('closeAllAuxiliaryWindows();'),'before-quit must enforce final auxiliary-window teardown.');
+assert(main.includes("win.on('close',event=>")&&main.includes("shutdownRuntime.requestQuit('primary-window-close')")&&shutdown.includes('app.exit(0)'),'Primary-window close must transition into a real application quit.');
+assert(main.includes('drainAuxiliaryWindows:drainAllAuxiliaryWindows')&&shutdown.includes("safeCall('auxiliary-windows',drainAuxiliaryWindows)"),'Primary-window shutdown must retire all owned TOP windows.');
+assert(shutdown.includes("safeCall('auxiliary-windows-final',drainAuxiliaryWindows"),'Shutdown must enforce final auxiliary-window teardown.');
 assert(auxiliary.includes('function closeAuxiliaryWindowsForOwner(ownerWebContentsId)')&&auxiliary.includes('function closeAllAuxiliaryWindows()'),'Auxiliary runtime must own generic owner/all-window teardown.');
 
 const pkg=JSON.parse(read('package.json'));

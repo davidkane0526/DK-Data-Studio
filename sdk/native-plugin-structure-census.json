@@ -1124,7 +1124,7 @@
       "buttons": [
         {
           "file": "src/plugins/status-monitor/plugin.js",
-          "line": 44,
+          "line": 46,
           "tag": "button",
           "id": "dkdsThemeSettingsBtn",
           "type": "button",
@@ -1133,7 +1133,7 @@
         },
         {
           "file": "src/plugins/status-monitor/plugin.js",
-          "line": 45,
+          "line": 47,
           "tag": "button",
           "id": "dkdsThemePanelClose",
           "type": "button",
@@ -1142,7 +1142,7 @@
         },
         {
           "file": "src/plugins/status-monitor/plugin.js",
-          "line": 53,
+          "line": 55,
           "tag": "button",
           "id": "",
           "type": "button",
@@ -1151,7 +1151,7 @@
         },
         {
           "file": "src/plugins/status-monitor/plugin.js",
-          "line": 54,
+          "line": 56,
           "tag": "button",
           "id": "",
           "type": "button",
@@ -1160,7 +1160,7 @@
         },
         {
           "file": "src/plugins/status-monitor/plugin.js",
-          "line": 68,
+          "line": 70,
           "tag": "button",
           "id": "",
           "type": "button",
@@ -1169,7 +1169,7 @@
         },
         {
           "file": "src/plugins/status-monitor/plugin.js",
-          "line": 99,
+          "line": 101,
           "tag": "button",
           "id": "dkdsMemoryPanelClose",
           "type": "button",
@@ -1178,7 +1178,7 @@
         },
         {
           "file": "src/plugins/status-monitor/plugin.js",
-          "line": 129,
+          "line": 131,
           "tag": "button",
           "id": "",
           "type": "button",

@@ -1542,7 +1542,7 @@ This census is generated from frozen native plugin source and is migration evide
 | `resonance-detector-robust` | 0 | 0 | 0 | 0 |
 | `resonance-workbench` | 36 | 3 | 6 | 5 |
 | `scientific-data-contracts` | 0 | 0 | 0 | 0 |
-| `screen-capture` | 3 | 0 | 0 | 0 |
+| `screen-capture` | 4 | 0 | 0 | 0 |
 | `shell-navigation` | 0 | 0 | 0 | 0 |
 | `standard-transport-algorithms` | 0 | 0 | 0 | 0 |
 | `status-monitor` | 10 | 4 | 5 | 1 |
@@ -1722,6 +1722,10 @@ These policies define mandatory Core chrome. Domain actions may fill only the de
 #### screen-capture
 
 - Host contribution `menu` `screen-capture-tool`: `tools` / order 380
+- Host contribution `status` `capture-timer`: `right` / order 12
+- Host contribution `status` `capture-pause`: `right` / order 13
+- Host contribution `status` `capture-save`: `right` / order 14
+- Host contribution `status` `capture-abort`: `right` / order 15
 
 #### shell-navigation
 
@@ -1781,7 +1785,7 @@ The `accepted-scientific-v1` preset is a public composition example built only f
 | `resonance-detector-robust` | `algorithm-provider` | `provider` | `function` |
 | `resonance-workbench` | `scientific-workbench` | `page`, `pageHeader`, `workspace`, `layout`, `surface`, `panel`, `section`, `header`, `toolbar`, `action`, `actionRow`, `field`, `check`, `chip`, `note`, `metric`, `summary`, `divider`, `emptyState`, `list`, `parameterForm`, `table`, `prime`, `plotView`, `plotGroup`, `scientificPlot`, `legend`, `floatingChrome`, `portable`, `dialog`, `menu`, `popover`, `status` | `function`, `structure`, `geometry`, `style`, `interaction`, `responsive`, `mobile` |
 | `scientific-data-contracts` | `foundation-provider` | `provider` | `function` |
-| `screen-capture` | `extension-ui` | `menu`, `popover`, `layout`, `panel`, `field`, `action`, `note` | `function`, `structure`, `geometry`, `style`, `interaction`, `responsive`, `mobile` |
+| `screen-capture` | `extension-ui` | `menu`, `popover`, `movableWindow`, `layout`, `panel`, `field`, `action`, `note`, `status` | `function`, `structure`, `geometry`, `style`, `interaction`, `responsive`, `mobile` |
 | `shell-navigation` | `shell-provider` | `provider` | `function` |
 | `standard-transport-algorithms` | `algorithm-provider` | `provider` | `function` |
 | `status-monitor` | `foundation-ui` | `layout`, `status`, `popover`, `surface`, `header`, `toolbar`, `action`, `chip`, `list`, `meter` | `function`, `structure`, `geometry`, `style`, `interaction`, `responsive`, `mobile` |
@@ -1953,6 +1957,8 @@ The `accepted-scientific-v1` preset is a public composition example built only f
 
 - `screen-capture-tool` → `menu` / `dropdown` (role=tools-menu)
 - `capture-settings` → `popover` / `picker` (role=capture-settings)
+- `capture-window` → `movableWindow` / `utility` (role=capture-window)
+- `capture-controls` → `status` / `compact` (role=statusbar)
 - `capture-form` → `layout` / `scroll-stack` (role=capture-form)
 
 #### shell-navigation
@@ -2407,8 +2413,9 @@ Every direct native call that is not a Unit migration must appear here. This clo
 
 #### screen-capture
 
-- Services: `dom`, `menus`, `unitTemplates`
+- Services: `dom`, `menus`, `statusBar`, `unitTemplates`
 - Migration: `menus.add` → Unit `menu` × 1
+- Migration: `statusBar.add` → Unit `status` × 4
 
 #### shell-navigation
 

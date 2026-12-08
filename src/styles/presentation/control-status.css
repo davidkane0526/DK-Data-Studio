@@ -50,7 +50,10 @@ body.dkds-modern-ui .plugin-status-item::before{display:none}
    contribution may opt into semantic state color through the Core status-bar
    contract; labels stay visually uniform so the bar remains one command row. */
 body.dkds-modern-ui #statusBar.statusbar .plugin-status-icon{color:var(--status-accent,currentColor)}
-.dkds-status-translate-icon{fill:none;stroke:currentColor;stroke-width:1;stroke-linecap:round;stroke-linejoin:round}
+[data-dkds-command-icon="translate-en"]{--dkds-command-mask:url('../../icons/translate-en.svg')}
+[data-dkds-command-icon="translate-zh"]{--dkds-command-mask:url('../../icons/translate-zh.svg')}
+[data-dkds-command-icon="screen-capture"]{--dkds-command-mask:url('../../icons/screen-capture.svg')}
+[data-dkds-command-icon]:not([data-dkds-command-icon=""]){background-color:currentColor;mask:var(--dkds-command-mask) center / contain no-repeat}
 body.dkds-modern-ui #statusBar.statusbar .plugin-status-item[data-color-policy="semantic"][data-state="running"],
 body.dkds-modern-ui #statusBar.statusbar .plugin-status-item[data-color-policy="semantic"][data-state="done"],
 body.dkds-modern-ui #statusBar.statusbar .plugin-status-item[data-color-policy="semantic"][data-state="ok"]{--status-accent:var(--dkui-success)}

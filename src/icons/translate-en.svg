@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120">
+  <defs>
+    <mask id="rear" maskUnits="userSpaceOnUse" x="0" y="0" width="120" height="120">
+      <rect width="120" height="120" fill="white" />
+      <g fill="none" stroke="black" stroke-width="5.2" stroke-linecap="butt">
+        <path d="M82.5 50 V57.5" />
+        <path d="M66 57.5 H100" />
+        <path d="M92 58.5 Q86 73 72 82" />
+        <path d="M72 62 Q82 75 96.5 83" />
+      </g>
+    </mask>
+    <mask id="front" maskUnits="userSpaceOnUse" x="0" y="0" width="120" height="120">
+      <rect width="120" height="120" fill="white" />
+      <path fill="black" fill-rule="evenodd" d="M39.5 35 H45.5 L57.5 67.5 H50.5 L47.8 59.5 H37.2 L34.5 67.5 H27.5 Z M42.5 42 L38.6 54.5 H46.4 Z" />
+    </mask>
+  </defs>
+  <path d="M61 32.5 H100 A5 5 0 0 1 105 37.5 V100 A5 5 0 0 1 100 105 H65 Z" fill="black" mask="url(#rear)" opacity=".5" />
+  <path d="M57.5 87.5 H82.5 L65 105 Z" fill="black" opacity=".74" />
+  <path d="M20 15 H55 L82.5 87.5 H20 A5 5 0 0 1 15 82.5 V20 A5 5 0 0 1 20 15 Z" fill="black" mask="url(#front)" />
+</svg>

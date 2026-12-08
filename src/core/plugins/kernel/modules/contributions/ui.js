@@ -77,6 +77,12 @@ const {pluginHostView}=require('../host-facade');
     button.id=spec.id||`${pluginId}__${spec.command||spec.label}`;
     button.className=className;
     button.textContent=spec.label||spec.id||pluginId;
+    if(spec.iconName){
+      const icon=document.createElement('span');
+      icon.dataset.dkdsCommandIcon=String(spec.iconName);
+      icon.setAttribute('aria-hidden','true');
+      button.prepend(icon);
+    }
     button.setAttribute('aria-label',String(spec.label||spec.title||spec.id||pluginId));
     button.dataset.pluginId=pluginId;
     button.dataset.pluginOrder=String(Number(spec.order)||100);

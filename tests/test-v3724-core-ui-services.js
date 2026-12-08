@@ -40,7 +40,7 @@ for(const name of ['ui/plot-pinch','scientific/chart-host','ui/look','ui/parts-r
 assert(index.indexOf('scientific/chart-host.js')<index.indexOf('scientific/d3-chart-renderer.js'));
 
 async function checkCapture(){
-  let frameRate,recorderOptions,trackStops=0,stoppedByBrowser,recorded;
+  let frameRate,recorderOptions,trackStops=0,stoppedByBrowser,recorded,clock=0,saveCalls=0;
   const track={
     stop:()=>{trackStops++;},
     addEventListener:(name,fn)=>{if(name==='ended')stoppedByBrowser=fn;}
@@ -49,15 +49,23 @@ async function checkCapture(){
     static isTypeSupported(type){return type==='video/webm';}
     constructor(_stream,options){recorderOptions=options;}
     start(){this.state='recording';}
+    pause(){this.state='paused';}
+    resume(){this.state='recording';}
     stop(){
       this.state='inactive';
       this.ondataavailable({data:new Blob(['recording'])});
       this.onstop();
     }
   }
-  const host={MediaRecorder:Recorder,electronAPI:{
-    captureScreenshot:async({name})=>({path:name}),
-    saveRecording:async({name,bytes})=>{assert.strictEqual(bytes.length,9);return {path:name};}
+  const host={MediaRecorder:Recorder,performance:{now:()=>clock},electronAPI:{
+    pickCaptureDirectory:async()=>({id:'chosen-folder',name:'test-folder'}),
+    captureScreenshot:async({name,directoryId})=>{assert.strictEqual(directoryId,'chosen-folder');return {path:name};},
+    saveRecording:async({name,bytes,directoryId})=>{
+      saveCalls++;
+      assert.strictEqual(bytes.length,9);
+      assert.strictEqual(directoryId,'chosen-folder');
+      return {path:name};
+    }
   }};
   const navigator={mediaDevices:{getDisplayMedia:async options=>{
     frameRate=options.video.frameRate.max;
@@ -67,21 +75,35 @@ async function checkCapture(){
     window:host,navigator,MediaRecorder:Recorder,requestAnimationFrame:fn=>fn(),Blob,Uint8Array,console
   });
   const capture=host.DKDSIO.createScope('capture-test').capture;
-  const shot=await capture.screenshot({prefix:'test/run'});
+  const directory=await capture.chooseDirectory();
+  assert.strictEqual(directory.name,'test-folder');
+  await assert.rejects(capture.screenshot({directory:{name:'not-granted'}}),/请重新选择/);
+  const shot=await capture.screenshot({prefix:'test/run',directory});
   assert.match(shot.path,/^test_run-[0-9-]+\.png$/);
   const starting=capture.startRecording((result,error)=>{assert.ifError(error);recorded=result;},{
-    frameRate:15,videoBitsPerSecond:2000000
+    frameRate:15,videoBitsPerSecond:2000000,directory
   });
   assert.strictEqual(await capture.startRecording(),false,'A pending source picker blocks another recording request.');
   assert.strictEqual(await starting,true);
   assert.strictEqual(frameRate,15);
   assert.strictEqual(recorderOptions.videoBitsPerSecond,2000000);
+  clock=2000;
+  assert.strictEqual(capture.pauseRecording(),true);
+  clock=8000;
+  assert.strictEqual(capture.recording().elapsedMs,2000);
+  assert.strictEqual(capture.resumeRecording(),true);
+  clock=9000;
+  assert.strictEqual(capture.recording().elapsedMs,3000);
   stoppedByBrowser();
   const result=await capture.stopRecording();
   assert.match(result.path,/^录屏-[0-9-]+\.webm$/);
   assert.strictEqual(recorded,result);
   assert.strictEqual(trackStops,1);
   assert.strictEqual(capture.recording(),null);
+  assert.strictEqual(await capture.startRecording(undefined,{directory}),true);
+  assert.strictEqual(await capture.stopRecording({discard:true}),null);
+  assert.strictEqual(saveCalls,1);
+  assert.strictEqual(trackStops,2);
   host.electronAPI.recordingUnsupported='Use the Android system recorder';
   assert.strictEqual(capture.support().screenshot,'');
   assert.strictEqual(capture.support().recording,'Use the Android system recorder');

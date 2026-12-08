@@ -1061,11 +1061,13 @@
       "units": [
         "menu",
         "popover",
+        "movableWindow",
         "layout",
         "panel",
         "field",
         "action",
-        "note"
+        "note",
+        "status"
       ],
       "regions": [
         {
@@ -1079,6 +1081,18 @@
           "unit": "popover",
           "variant": "picker",
           "role": "capture-settings"
+        },
+        {
+          "id": "capture-window",
+          "unit": "movableWindow",
+          "variant": "utility",
+          "role": "capture-window"
+        },
+        {
+          "id": "capture-controls",
+          "unit": "status",
+          "variant": "compact",
+          "role": "statusbar"
         },
         {
           "id": "capture-form",

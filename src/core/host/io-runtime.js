@@ -214,11 +214,43 @@
     await saveBase64({defaultName:name,base64:btoa(binary),mimeType:blob.type||'application/octet-stream',source:'core.io.capture'});
   }
   const displayUnavailable=()=>navigator.mediaDevices?.getDisplayMedia?'':'当前环境不支持屏幕采集';
+  const captureDirectories=new WeakMap();
+  async function chooseCaptureDirectory(){
+    const native=typeof bridge().pickCaptureDirectory==='function';
+    if(!native&&typeof window.showDirectoryPicker!=='function')throw new Error('当前环境不支持选择采集文件夹。');
+    const target=native?await bridge().pickCaptureDirectory():await window.showDirectoryPicker({mode:'readwrite'});
+    if(!target)return null;
+    const directory=Object.freeze({name:target.name});
+    captureDirectories.set(directory,native?{id:target.id}:{handle:target});
+    return directory;
+  }
+  function captureDirectory(directory){
+    if(!directory)return {};
+    const target=captureDirectories.get(directory);
+    if(!target)throw new Error('请重新选择采集保存文件夹。');
+    return target;
+  }
+  async function saveCaptureBlob(blob,name,handle){
+    if(!handle){await download(blob,name);return {path:name,downloaded:true};}
+    const ext=name.slice(name.lastIndexOf('.')),base=name.slice(0,-ext.length);
+    let fileName=name;
+    for(let n=2;;n++){
+      try{await handle.getFileHandle(fileName);}
+      catch(error){if(error.name==='NotFoundError')break;throw error;}
+      fileName=`${base}-${n}${ext}`;
+    }
+    const file=await handle.getFileHandle(fileName,{create:true});
+    const writable=await file.createWritable();
+    try{await writable.write(blob);await writable.close();}
+    catch(error){try{await writable.abort();}catch{}throw error;}
+    return {path:`${handle.name}/${fileName}`};
+  }
   function captureSupport(){
     return {
       screenshot:typeof bridge().captureScreenshot==='function'?'':displayUnavailable(),
       recording:bridge().recordingUnsupported||displayUnavailable()||
-        (typeof window.MediaRecorder==='function'?'':'当前环境不支持录屏')
+        (typeof window.MediaRecorder==='function'?'':'当前环境不支持录屏'),
+      directory:typeof bridge().pickCaptureDirectory==='function'||typeof window.showDirectoryPicker==='function'
     };
   }
   async function displayStream(frameRate=30){
@@ -226,12 +258,13 @@
     if(reason)throw new Error(reason);
     return navigator.mediaDevices.getDisplayMedia({video:{frameRate:{ideal:frameRate,max:frameRate}},audio:false,preferCurrentTab:true,selfBrowserSurface:'include'});
   }
-  async function screenshot({prefix=''}={}){
+  async function screenshot({prefix='',directory}={}){
+    const target=captureDirectory(directory);
     const cleaned=String(prefix).replace(/[^\p{L}\p{N} ._-]/gu,'_').replace(/^[^\p{L}\p{N}]+/u,'').slice(0,40).trimEnd();
     const name=`${cleaned||'截屏'}-${stamp()}.png`;
     if(typeof bridge().captureScreenshot==='function'){
       await frames(2);
-      return bridge().captureScreenshot({name});
+      return bridge().captureScreenshot({name,directoryId:target.id});
     }
     const stream=await displayStream();
     try{
@@ -241,8 +274,7 @@
       canvas.getContext('2d').drawImage(video,0,0);
       const blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/png'));
       if(!blob)throw new Error('截屏失败：没有取到画面');
-      await download(blob,name);
-      return {path:name,downloaded:true};
+      return await saveCaptureBlob(blob,name,target.handle);
     }finally{stream.getTracks().forEach(track=>track.stop());}
   }
   let active=null,starting=false;
@@ -251,22 +283,23 @@
     const blob=new Blob(session.chunks,{type:session.type||'video/webm'});
     const name=`录屏-${session.stamp}.${/mp4/.test(session.type)?'mp4':'webm'}`;
     if(!blob.size)throw new Error('录屏没有画面');
-    if(typeof bridge().saveRecording==='function')return bridge().saveRecording({name,bytes:new Uint8Array(await blob.arrayBuffer())});
-    await download(blob,name);
-    return {path:name,downloaded:true};
+    if(typeof bridge().saveRecording==='function')return bridge().saveRecording({name,bytes:new Uint8Array(await blob.arrayBuffer()),directoryId:session.target.id});
+    return saveCaptureBlob(blob,name,session.target.handle);
   }
   // onEnd(result,error) is also called when the capture ends outside the app (for example the browser's stop button).
-  async function startRecording(onEnd,{frameRate=30,videoBitsPerSecond=4000000}={}){
+  async function startRecording(onEnd,{frameRate=30,videoBitsPerSecond=4000000,directory}={}){
     if(active||starting)return false;
     const reason=captureSupport().recording;
     if(reason)throw new Error(reason);
     if(!Number.isFinite(frameRate)||frameRate<1||frameRate>60)throw new RangeError('Invalid capture frame rate.');
     if(!Number.isInteger(videoBitsPerSecond)||videoBitsPerSecond<1||videoBitsPerSecond>20000000)throw new RangeError('Invalid video bit rate.');
+    const target=captureDirectory(directory);
     starting=true;
     let stream;
     try{
       stream=await displayStream(frameRate);
-      beginRecording(stream,videoBitsPerSecond,onEnd);
+      await frames(2);
+      beginRecording(stream,videoBitsPerSecond,target,onEnd);
       return true;
     }catch(error){
       stream?.getTracks().forEach(track=>track.stop());
@@ -275,31 +308,65 @@
       starting=false;
     }
   }
-  function beginRecording(stream,videoBitsPerSecond,onEnd){
+  const clock=()=>window.performance?.now?.()??Date.now();
+  function beginRecording(stream,videoBitsPerSecond,target,onEnd){
     const type=recordingType();
     const recorder=new MediaRecorder(stream,type?{mimeType:type,videoBitsPerSecond}:{videoBitsPerSecond});
-    const session={recorder,stream,type:type||recorder.mimeType,chunks:[],stamp:stamp(),startedAt:Date.now()};
-    recorder.ondataavailable=event=>{if(event.data?.size)session.chunks.push(event.data);};
+    const session={
+      recorder,target,type:type||recorder.mimeType,chunks:[],stamp:stamp(),startedAt:Date.now(),
+      startTime:clock(),pausedAt:null,pausedDuration:0,finishTime:null,discard:false
+    };
+    recorder.ondataavailable=event=>{if(event.data?.size&&!session.discard)session.chunks.push(event.data);};
     session.done=new Promise((resolve,reject)=>{
       recorder.onstop=resolve;
       recorder.onerror=event=>reject(event.error||new Error('当前环境不支持录屏'));
     }).finally(()=>{
       stream.getTracks().forEach(track=>track.stop());
-    }).then(()=>save(session)).finally(()=>{
+    }).then(()=>session.discard?null:save(session)).finally(()=>{
       if(active===session)active=null;
     });
     session.done.then(result=>onEnd?.(result,null),error=>onEnd?.(null,error)).catch(console.error);
-    stream.getVideoTracks()[0]?.addEventListener('ended',()=>{if(recorder.state!=='inactive')recorder.stop();});
+    stream.getVideoTracks()[0]?.addEventListener('ended',()=>{
+      if(active===session)void stopRecording();
+    });
     recorder.start(1000);
     active=session;
   }
-  function stopRecording(){
+  function pauseRecording(){
+    if(!active||active.finishTime!==null||active.pausedAt!==null)return false;
+    active.recorder.pause();
+    active.pausedAt=clock();
+    return true;
+  }
+  function resumeRecording(){
+    if(!active||active.finishTime!==null||active.pausedAt===null)return false;
+    active.recorder.resume();
+    active.pausedDuration+=clock()-active.pausedAt;
+    active.pausedAt=null;
+    return true;
+  }
+  function stopRecording({discard=false}={}){
     const session=active;if(!session)return Promise.resolve(null);
-    if(session.recorder.state!=='inactive')session.recorder.stop();
+    if(session.finishTime===null&&session.recorder.state!=='inactive'){
+      session.finishTime=clock();
+      session.discard=discard;
+      if(discard)session.chunks.length=0;
+      session.recorder.stop();
+    }
     return session.done;
   }
-  const recording=()=>active?{startedAt:active.startedAt}:null;
-  const capture=Object.freeze({support:captureSupport,screenshot,startRecording,stopRecording,recording});
+  function recording(){
+    if(!active)return null;
+    const {startedAt,startTime,pausedAt,pausedDuration,finishTime,discard}=active;
+    return {
+      startedAt,elapsedMs:Math.max(0,(pausedAt??finishTime??clock())-startTime-pausedDuration),
+      state:finishTime!==null?(discard?'aborting':'saving'):pausedAt!==null?'paused':'recording'
+    };
+  }
+  const capture=Object.freeze({
+    support:captureSupport,chooseDirectory:chooseCaptureDirectory,screenshot,startRecording,
+    pauseRecording,resumeRecording,stopRecording,recording
+  });
 
   function createScope(owner){
     const id=String(owner||'plugin');

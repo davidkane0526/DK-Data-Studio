@@ -54,8 +54,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
   getRuntimeStatus: () => ipcRenderer.invoke('system:getRuntimeStatus'),
   getDevToolsState: () => ipcRenderer.invoke('system:getDevToolsState'),
   toggleDevTools: () => ipcRenderer.invoke('system:toggleDevTools'),
-  captureScreenshot: payload => ipcRenderer.invoke('capture:screenshot', {name:String(payload?.name||'')}),
-  saveRecording: payload => ipcRenderer.invoke('capture:saveRecording', {name:String(payload?.name||''),bytes:payload?.bytes}),
+  pickCaptureDirectory: () => ipcRenderer.invoke('capture:pickDirectory'),
+  captureScreenshot: payload => ipcRenderer.invoke('capture:screenshot', {name:String(payload?.name||''),directoryId:String(payload?.directoryId||'')}),
+  saveRecording: payload => ipcRenderer.invoke('capture:saveRecording', {name:String(payload?.name||''),bytes:payload?.bytes,directoryId:String(payload?.directoryId||'')}),
   appearanceGetTheme: () => ipcRenderer.invoke('system:getAppearanceTheme'),
   appearanceSetTheme: theme => ipcRenderer.invoke('system:setAppearanceTheme', theme),
   onAppearanceThemeChanged: callback => {

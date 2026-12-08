@@ -32,7 +32,8 @@ assert(modernCss.includes('.statusbar-message + .statusbar-command-cluster{margi
 assert(kernel.includes("registerContribution(pluginId,'ui.statusItems'"),'plugin kernel must register status items generically.');
 assert(kernel.includes('statusBar: {')&&kernel.includes('add: spec => addStatusBarItem(pluginId, spec)'),'plugin API must expose ui.statusBar.add().');
 assert(manifest.capabilities.includes('ui.status-bar'),'status monitor must declare status-bar capability.');
-assert(plugin.includes("id:'language',side:'right',order:11,iconName:'translate',state:'',className:'compact',...row(),onClick:()=>language.toggle()"),'Language switch must use the shared compact status item with the translation icon and toggle action.');
+assert(plugin.includes("id:'language',side:'right',order:11,state:'',className:'compact',...row(),onClick:()=>language.toggle()"),'Language switch must use the shared compact status item and toggle action.');
+assert(plugin.includes("iconName:'translate-zh'")&&plugin.includes("iconName:'translate-en'"),'The language switch must show the destination language artwork.');
 assert(!/id:'(?:screenshot|screen-recording)'/.test(plugin),'Capture actions belong in the Tools menu.');
 assert(plugin.includes("language.subscribe(()=>languageItem.update(row()))"),'Language changes must update the existing status item.');
 assert(plugin.includes("id:'memory'")&&plugin.includes("runtimeService.getStatus"),'status plugin must show live runtime memory through Core Service Registry.');

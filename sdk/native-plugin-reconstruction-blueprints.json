@@ -4842,11 +4842,13 @@
         "units": [
           "menu",
           "popover",
+          "movableWindow",
           "layout",
           "panel",
           "field",
           "action",
-          "note"
+          "note",
+          "status"
         ],
         "regions": [
           {
@@ -4860,6 +4862,18 @@
             "unit": "popover",
             "variant": "picker",
             "role": "capture-settings"
+          },
+          {
+            "id": "capture-window",
+            "unit": "movableWindow",
+            "variant": "utility",
+            "role": "capture-window"
+          },
+          {
+            "id": "capture-controls",
+            "unit": "status",
+            "variant": "compact",
+            "role": "statusbar"
           },
           {
             "id": "capture-form",
@@ -4883,6 +4897,7 @@
         "services": [
           "dom",
           "menus",
+          "statusBar",
           "unitTemplates"
         ],
         "migrations": [
@@ -4890,6 +4905,11 @@
             "from": "menus.add",
             "to": "menu",
             "count": 1
+          },
+          {
+            "from": "statusBar.add",
+            "to": "status",
+            "count": 4
           }
         ]
       },
@@ -4901,19 +4921,44 @@
             "id": "screen-capture-tool",
             "side": "tools",
             "order": 380
+          },
+          {
+            "kind": "status",
+            "id": "capture-timer",
+            "side": "right",
+            "order": 12
+          },
+          {
+            "kind": "status",
+            "id": "capture-pause",
+            "side": "right",
+            "order": 13
+          },
+          {
+            "kind": "status",
+            "id": "capture-save",
+            "side": "right",
+            "order": 14
+          },
+          {
+            "kind": "status",
+            "id": "capture-abort",
+            "side": "right",
+            "order": 15
           }
         ]
       },
       "state": {
         "channels": [
-          "enabled"
+          "expanded",
+          "visible"
         ],
         "roles": [],
         "tabIndex": [],
         "aria": [],
         "keys": [],
         "counts": {
-          "states": 3,
+          "states": 4,
           "roles": 0,
           "a11y": 0,
           "keyboard": 0,
@@ -4943,34 +4988,45 @@
         "states": [
           {
             "file": "src/plugins/screen-capture/plugin.js",
-            "line": 110,
-            "kind": "property",
-            "raw": "disabled",
-            "state": "enabled",
-            "property": "disabled"
+            "line": 135,
+            "kind": "aria",
+            "raw": "aria-expanded",
+            "state": "expanded",
+            "attribute": "aria-expanded"
           },
           {
             "file": "src/plugins/screen-capture/plugin.js",
-            "line": 111,
-            "kind": "property",
-            "raw": "disabled",
-            "state": "enabled",
-            "property": "disabled"
+            "line": 139,
+            "kind": "aria",
+            "raw": "aria-expanded",
+            "state": "expanded",
+            "attribute": "aria-expanded",
+            "value": "true"
           },
           {
             "file": "src/plugins/screen-capture/plugin.js",
-            "line": 111,
-            "kind": "property",
-            "raw": "disabled",
-            "state": "enabled",
-            "property": "disabled"
+            "line": 13,
+            "kind": "class",
+            "raw": "hidden",
+            "state": "visible",
+            "className": "hidden",
+            "legacy": false
+          },
+          {
+            "file": "src/plugins/screen-capture/plugin.js",
+            "line": 133,
+            "kind": "class",
+            "raw": "hidden",
+            "state": "visible",
+            "className": "hidden",
+            "legacy": false
           }
         ],
         "roles": [],
         "a11y": [],
         "keyboard": [],
         "counts": {
-          "states": 3,
+          "states": 4,
           "roles": 0,
           "a11y": 0,
           "keyboard": 0,
@@ -5282,7 +5338,7 @@
         "buttons": [
           {
             "file": "src/plugins/status-monitor/plugin.js",
-            "line": 44,
+            "line": 46,
             "tag": "button",
             "id": "dkdsThemeSettingsBtn",
             "type": "button",
@@ -5291,7 +5347,7 @@
           },
           {
             "file": "src/plugins/status-monitor/plugin.js",
-            "line": 45,
+            "line": 47,
             "tag": "button",
             "id": "dkdsThemePanelClose",
             "type": "button",
@@ -5300,7 +5356,7 @@
           },
           {
             "file": "src/plugins/status-monitor/plugin.js",
-            "line": 53,
+            "line": 55,
             "tag": "button",
             "id": "",
             "type": "button",
@@ -5309,7 +5365,7 @@
           },
           {
             "file": "src/plugins/status-monitor/plugin.js",
-            "line": 54,
+            "line": 56,
             "tag": "button",
             "id": "",
             "type": "button",
@@ -5318,7 +5374,7 @@
           },
           {
             "file": "src/plugins/status-monitor/plugin.js",
-            "line": 68,
+            "line": 70,
             "tag": "button",
             "id": "",
             "type": "button",
@@ -5327,7 +5383,7 @@
           },
           {
             "file": "src/plugins/status-monitor/plugin.js",
-            "line": 99,
+            "line": 101,
             "tag": "button",
             "id": "dkdsMemoryPanelClose",
             "type": "button",
@@ -5336,7 +5392,7 @@
           },
           {
             "file": "src/plugins/status-monitor/plugin.js",
-            "line": 129,
+            "line": 131,
             "tag": "button",
             "id": "",
             "type": "button",
@@ -5368,7 +5424,7 @@
         "states": [
           {
             "file": "src/plugins/status-monitor/plugin.js",
-            "line": 73,
+            "line": 75,
             "kind": "aria",
             "raw": "aria-pressed",
             "state": "pressed",
@@ -5376,7 +5432,7 @@
           },
           {
             "file": "src/plugins/status-monitor/plugin.js",
-            "line": 68,
+            "line": 70,
             "kind": "aria-static",
             "raw": "aria-selected=${active?",
             "state": "selected",
@@ -5385,7 +5441,7 @@
           },
           {
             "file": "src/plugins/status-monitor/plugin.js",
-            "line": 191,
+            "line": 193,
             "kind": "property",
             "raw": "disabled",
             "state": "enabled",
@@ -5393,7 +5449,7 @@
           },
           {
             "file": "src/plugins/status-monitor/plugin.js",
-            "line": 191,
+            "line": 193,
             "kind": "property",
             "raw": "disabled",
             "state": "enabled",
@@ -5401,7 +5457,7 @@
           },
           {
             "file": "src/plugins/status-monitor/plugin.js",
-            "line": 70,
+            "line": 72,
             "kind": "class",
             "raw": "hidden",
             "state": "visible",
@@ -5410,7 +5466,7 @@
           },
           {
             "file": "src/plugins/status-monitor/plugin.js",
-            "line": 73,
+            "line": 75,
             "kind": "class",
             "raw": "active",
             "state": "pressed",
@@ -5419,7 +5475,7 @@
           },
           {
             "file": "src/plugins/status-monitor/plugin.js",
-            "line": 77,
+            "line": 79,
             "kind": "class",
             "raw": "hidden",
             "state": "visible",
@@ -5428,7 +5484,7 @@
           },
           {
             "file": "src/plugins/status-monitor/plugin.js",
-            "line": 81,
+            "line": 83,
             "kind": "class",
             "raw": "hidden",
             "state": "visible",
@@ -5437,7 +5493,7 @@
           },
           {
             "file": "src/plugins/status-monitor/plugin.js",
-            "line": 107,
+            "line": 109,
             "kind": "class",
             "raw": "hidden",
             "state": "visible",
@@ -5446,7 +5502,7 @@
           },
           {
             "file": "src/plugins/status-monitor/plugin.js",
-            "line": 138,
+            "line": 140,
             "kind": "class",
             "raw": "hidden",
             "state": "visible",
@@ -5457,28 +5513,28 @@
         "roles": [
           {
             "file": "src/plugins/status-monitor/plugin.js",
-            "line": 49,
+            "line": 51,
             "name": "role",
             "value": "listbox",
             "kind": "static-attribute"
           },
           {
             "file": "src/plugins/status-monitor/plugin.js",
-            "line": 52,
+            "line": 54,
             "name": "role",
             "value": "group",
             "kind": "static-attribute"
           },
           {
             "file": "src/plugins/status-monitor/plugin.js",
-            "line": 68,
+            "line": 70,
             "name": "role",
             "value": "option",
             "kind": "static-attribute"
           },
           {
             "file": "src/plugins/status-monitor/plugin.js",
-            "line": 130,
+            "line": 132,
             "name": "tabindex",
             "value": "0",
             "kind": "static-attribute"
@@ -5487,35 +5543,35 @@
         "a11y": [
           {
             "file": "src/plugins/status-monitor/plugin.js",
-            "line": 44,
+            "line": 46,
             "name": "aria-label",
             "value": "主题参数",
             "kind": "static-aria"
           },
           {
             "file": "src/plugins/status-monitor/plugin.js",
-            "line": 45,
+            "line": 47,
             "name": "aria-label",
             "value": "关闭",
             "kind": "static-aria"
           },
           {
             "file": "src/plugins/status-monitor/plugin.js",
-            "line": 49,
+            "line": 51,
             "name": "aria-label",
             "value": "主题配置",
             "kind": "static-aria"
           },
           {
             "file": "src/plugins/status-monitor/plugin.js",
-            "line": 52,
+            "line": 54,
             "name": "aria-label",
             "value": "亮暗模式",
             "kind": "static-aria"
           },
           {
             "file": "src/plugins/status-monitor/plugin.js",
-            "line": 99,
+            "line": 101,
             "name": "aria-label",
             "value": "关闭",
             "kind": "static-aria"
@@ -5524,7 +5580,7 @@
         "keyboard": [
           {
             "file": "src/plugins/status-monitor/plugin.js",
-            "line": 200,
+            "line": 202,
             "key": "Escape"
           }
         ],

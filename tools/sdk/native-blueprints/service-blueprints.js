@@ -12,7 +12,9 @@ const NATIVE_PLUGIN_SERVICE_BLUEPRINTS=Object.freeze({
   'resonance-detector-robust':Object.freeze({services:[],migrations:[]}),
   'resonance-workbench':Object.freeze({services:['actions','activities','contextMenus','dialogs','dom','edit','interaction','interactionBehaviors','menus','pages','scientificPlot','selection','series','settings','statusBar','toolbar','topWorkspace','unitTemplates','parameters'],migrations:[Object.freeze({from:'toolbar.add',to:'toolbar',count:1}),Object.freeze({from:'statusBar.add',to:'status',count:1}),Object.freeze({from:'menus.add',to:'menu',count:1}),Object.freeze({from:'parameters.render',to:'parameterForm',count:1})]}),
   'scientific-data-contracts':Object.freeze({services:[],migrations:[]}),
-  'screen-capture':Object.freeze({services:['dom','menus','unitTemplates'],migrations:[Object.freeze({from:'menus.add',to:'menu',count:1})]}),
+  'screen-capture':Object.freeze({services:['dom','menus','statusBar','unitTemplates'],migrations:[
+    Object.freeze({from:'menus.add',to:'menu',count:1}),Object.freeze({from:'statusBar.add',to:'status',count:4})
+  ]}),
   'shell-navigation':Object.freeze({services:[],migrations:[]}),
   'standard-transport-algorithms':Object.freeze({services:[],migrations:[]}),
   'status-monitor':Object.freeze({services:['dom','statusBar'],migrations:[Object.freeze({from:'statusBar.add',to:'status',count:5}),Object.freeze({from:'dom.style',to:'meter',count:1})]}),

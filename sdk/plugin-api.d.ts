@@ -194,7 +194,8 @@ export interface DKDSDomRuntime {
   on(target:EventTarget,event:string,handler:(event:any)=>void,options?:any):()=>void; delegate(target:any,event:string,selector:string,handler:(event:any,hit:HTMLElement)=>void,options?:any):()=>void;
   observe(target:any,callback:(entries:any)=>void,options?:{resize?:boolean;mutation?:boolean|MutationObserverInit}):()=>void; frame(fn:()=>void):()=>void; timeout(fn:()=>void,delay?:number):()=>void; interval(fn:()=>void,delay?:number):()=>void; microtask(fn:()=>void):void; dispose():void;
 }
-export interface DKDSStatusBarItemSpec { id:string; side?:'left'|'right'; order?:number; icon?:string; iconName?:'translate'; label?:string; title?:string; activity?:string; activityId?:string; state?:'info'|'ok'|'warn'|'error'|'running'|'stopped'|'checking'|'starting'|'waiting'|'done'|'ready'|'mcp'|string; colorPolicy?:'theme'|'semantic'; hidden?:boolean; disabled?:boolean; className?:string; onClick?:(payload:{event:Event;element:HTMLButtonElement;pluginId:string;id:string;host:DKDSPluginHost})=>void }
+export type DKDSCommandIcon = 'translate-en'|'translate-zh'|'screen-capture';
+export interface DKDSStatusBarItemSpec { id:string; side?:'left'|'right'; order?:number; icon?:string; iconName?:DKDSCommandIcon; label?:string; title?:string; activity?:string; activityId?:string; state?:'info'|'ok'|'warn'|'error'|'running'|'stopped'|'checking'|'starting'|'waiting'|'done'|'ready'|'mcp'|string; colorPolicy?:'theme'|'semantic'; hidden?:boolean; disabled?:boolean; className?:string; onClick?:(payload:{event:Event;element:HTMLButtonElement;pluginId:string;id:string;host:DKDSPluginHost})=>void }
 export interface DKDSStatusBarItem { readonly id:string; readonly pluginId:string; readonly element:HTMLButtonElement; update(patch:Partial<DKDSStatusBarItemSpec>):DKDSStatusBarItem; remove():void; readonly value:DKDSStatusBarItemSpec }
 export interface DKDSStatusBarRuntime { add(spec:DKDSStatusBarItemSpec):DKDSStatusBarItem; own():DKDSStatusBarItem[] }
 
@@ -744,7 +745,7 @@ export interface DKDSCommandsRuntime {
 
 export interface DKDSMenuAvailability { visible?:boolean; enabled?:boolean; reason?:string }
 export interface DKDSMenuAvailabilityContext { host:DKDSPluginHost; activityId:string|null; pluginId:string; menu:string }
-export interface DKDSMenuItemSpec { id:string; menu?:string; label:string; order?:number; activity?:string; command?:string; onClick?:(event?:Event)=>any; availability?:boolean|DKDSMenuAvailability|((context:DKDSMenuAvailabilityContext)=>boolean|DKDSMenuAvailability) }
+export interface DKDSMenuItemSpec { id:string; menu?:string; label:string; iconName?:DKDSCommandIcon; order?:number; activity?:string; command?:string; onClick?:(event?:Event)=>any; availability?:boolean|DKDSMenuAvailability|((context:DKDSMenuAvailabilityContext)=>boolean|DKDSMenuAvailability) }
 export interface DKDSMenusRuntime { add(spec:DKDSMenuItemSpec):HTMLButtonElement }
 
 export interface DKDSPluginContext {

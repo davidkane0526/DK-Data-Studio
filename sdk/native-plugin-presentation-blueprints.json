@@ -219,6 +219,30 @@
           "id": "screen-capture-tool",
           "side": "tools",
           "order": 380
+        },
+        {
+          "kind": "status",
+          "id": "capture-timer",
+          "side": "right",
+          "order": 12
+        },
+        {
+          "kind": "status",
+          "id": "capture-pause",
+          "side": "right",
+          "order": 13
+        },
+        {
+          "kind": "status",
+          "id": "capture-save",
+          "side": "right",
+          "order": 14
+        },
+        {
+          "kind": "status",
+          "id": "capture-abort",
+          "side": "right",
+          "order": 15
         }
       ]
     },
