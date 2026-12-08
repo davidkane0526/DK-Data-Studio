@@ -7,7 +7,7 @@
  'use strict';
  if(window.DKDSAiPresence)return;
  // The light stays between steps: it goes out only after the AI has done nothing for this long.
- const IDLE_MS=20000,HIDE_MS=700,TRAIL_MS=1000,MAX_TRAVEL_MS=480,PAUSE_MS=140,STOP=/(^|[.\-_])(stop|abort|cancel|emergency)/i;
+ const IDLE_MS=20000,HIDE_MS=700,TRAIL_MS=1000,MAX_TRAVEL_MS=480,PAUSE_MS=140,MAX_STEPS=40,STEP_HOOK_MS=4000,STOP=/(^|[.\-_])(stop|abort|cancel|emergency)/i;
  const UI_TOOLS=new Set(['ui.activity.activate','ui.action.invoke','ui.surface.invoke']);
  const styleSet=(element,property,value)=>window.DKDSStyleGate.set(element,property,value,{owner:'core.ai-presence',component:'ai-presence',kind:'motion',source:'src/core/host/ai-presence.js'});
  const reduced=()=>window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches===true;
@@ -82,6 +82,14 @@
    const command=id==='commands.run'?String(args.id||''):id,input=id==='commands.run'?args.payload||{}:args;
    const value=flow.presenceTarget(command,input);
    if(value===null)return null;
+   // {steps:[{target,press}]} walks several controls in order. Before each stop the plugin may
+   // prepare the view (presenceStep: open a tab, scroll the control in); after it lands the plugin
+   // may show the change (presenceArrived: type the new value). Both are display only.
+   if(value&&Array.isArray(value.steps)&&value.steps.length){
+    const steps=value.steps.slice(0,MAX_STEPS).filter(step=>step&&typeof step.target==='string'&&step.target)
+     .map(step=>({target:step.target,press:step.press!==false}));
+    if(steps.length)return {target:steps[0].target,press:steps[0].press,steps,flow,command,input};
+   }
    if(value&&typeof value.target==='string'&&value.target)return {target:value.target,press:value.press!==false};
   }catch(error){console.warn('[AI] AI presence target',error);}
   return undefined;
@@ -93,6 +101,22 @@
   if(hint!==undefined)return hint?find(['data-dkds-ai-target'],[hint.target]):null;
   const input=id==='commands.run'?args.payload||{}:args,page=input.pageId||input.testId||'';
   return page?find(['data-dkds-ai-target'],['run:'+page,page]):null;
+ }
+ // A plugin hook that never answers must not hold the command back.
+ function bounded(value){
+  return Promise.race([Promise.resolve(value),new Promise(resolve=>setTimeout(resolve,STEP_HOOK_MS))]);
+ }
+ async function walk(hint){
+  const {flow,command,input}=hint;
+  for(const [index,step] of hint.steps.entries()){
+   try{
+    if(typeof flow.presenceStep==='function')await bounded(flow.presenceStep(command,input,index));
+    const spot=find(['data-dkds-ai-target'],[step.target]);
+    if(shell())await reachShell(spot,'step:'+step.target);
+    else if(spot)await reach(spot,step.press);
+    if(typeof flow.presenceArrived==='function')await bounded(flow.presenceArrived(command,input,index));
+   }catch(error){console.warn('[AI] AI presence step',error);}
+  }
  }
 
  // Names the native shell uses for its own buttons in the header and status bar.
@@ -212,8 +236,9 @@
      const hint=pointed(id,args||{}),spot=target(id,args||{},hint);
      // Stops and measurement commands are never held back by the animation.
      const name=[id,args?.id,args?.itemId].map(value=>String(value||'')).join(' ');
+     if(hint?.steps&&!name.split(' ').some(part=>STOP.test(part)))await walk(hint);
      // A plugin command that presses a control waits for the press, as a UI command does, so touch and action line up.
-     if(spot||shell()){const arrived=shell()?reachShell(spot,nativeKey(id,args||{})):reach(spot,hint?.press!==false);if((ui||hint?.press===true&&!!spot)&&!name.split(' ').some(part=>STOP.test(part)))await arrived;}
+     else if(spot||shell()){const arrived=shell()?reachShell(spot,nativeKey(id,args||{})):reach(spot,hint?.press!==false);if((ui||hint?.press===true&&!!spot)&&!name.split(' ').some(part=>STOP.test(part)))await arrived;}
     }
    }catch(error){console.warn('[AI] AI presence',error);}
    return await work();
