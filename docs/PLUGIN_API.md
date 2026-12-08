@@ -673,6 +673,16 @@ const value = settings.get();
 ```
 
 Plugin settings are user preferences. Scientific results and project-domain state still belong in the plugin project slice / Artifact model rather than SettingsSurface.
+### Screen capture
+
+Declare `io` to use `ctx.io.capture`. Call `support()` for screenshot and recording availability. Each field is empty when available and contains a host message otherwise. Start capture from a user action so browsers can display the source picker.
+
+- `screenshot({prefix?})` saves a PNG and resolves to `{path, downloaded?}`.
+- `startRecording(onEnd, {frameRate?, videoBitsPerSecond?})` defaults to 30 fps and 4 Mbps. It resolves to `false` when a recording is starting, active, or saving. The optional callback receives `(result, error)` when the recording ends, including when a browser ends screen sharing.
+- `recording()` exposes the active recording's `startedAt`. `stopRecording()` resolves to the saved file result, or `null` if no recording is active.
+
+Electron captures the calling application window. Web browsers offer their own source picker. Android saves screenshots through the native host and reports that recording is available through the operating system.
+
 ### Core Dialog Runtime
 
 插件需要阻断式提示或确认时声明 `ui.dialogs` 并使用 `ctx.ui.dialogs`。不要调用 `window.alert / confirm / prompt`，这样亮暗主题、层级、键盘交互和窗口行为由 Core 统一管理。

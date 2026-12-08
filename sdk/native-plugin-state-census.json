@@ -631,6 +631,22 @@
         "unmapped": 0
       }
     },
+    "screen-capture": {
+      "channels": [
+        "enabled"
+      ],
+      "roles": [],
+      "tabIndex": [],
+      "aria": [],
+      "keys": [],
+      "counts": {
+        "states": 3,
+        "roles": 0,
+        "a11y": 0,
+        "keyboard": 0,
+        "unmapped": 0
+      }
+    },
     "shell-navigation": {
       "channels": [],
       "roles": [],
@@ -1831,6 +1847,44 @@
         "unmapped": 0
       }
     },
+    "screen-capture": {
+      "states": [
+        {
+          "file": "src/plugins/screen-capture/plugin.js",
+          "line": 110,
+          "kind": "property",
+          "raw": "disabled",
+          "state": "enabled",
+          "property": "disabled"
+        },
+        {
+          "file": "src/plugins/screen-capture/plugin.js",
+          "line": 111,
+          "kind": "property",
+          "raw": "disabled",
+          "state": "enabled",
+          "property": "disabled"
+        },
+        {
+          "file": "src/plugins/screen-capture/plugin.js",
+          "line": 111,
+          "kind": "property",
+          "raw": "disabled",
+          "state": "enabled",
+          "property": "disabled"
+        }
+      ],
+      "roles": [],
+      "a11y": [],
+      "keyboard": [],
+      "counts": {
+        "states": 3,
+        "roles": 0,
+        "a11y": 0,
+        "keyboard": 0,
+        "unmapped": 0
+      }
+    },
     "shell-navigation": {
       "states": [],
       "roles": [],
@@ -1861,7 +1915,7 @@
       "states": [
         {
           "file": "src/plugins/status-monitor/plugin.js",
-          "line": 97,
+          "line": 73,
           "kind": "aria",
           "raw": "aria-pressed",
           "state": "pressed",
@@ -1869,7 +1923,7 @@
         },
         {
           "file": "src/plugins/status-monitor/plugin.js",
-          "line": 92,
+          "line": 68,
           "kind": "aria-static",
           "raw": "aria-selected=${active?",
           "state": "selected",
@@ -1878,7 +1932,7 @@
         },
         {
           "file": "src/plugins/status-monitor/plugin.js",
-          "line": 215,
+          "line": 191,
           "kind": "property",
           "raw": "disabled",
           "state": "enabled",
@@ -1886,7 +1940,7 @@
         },
         {
           "file": "src/plugins/status-monitor/plugin.js",
-          "line": 215,
+          "line": 191,
           "kind": "property",
           "raw": "disabled",
           "state": "enabled",
@@ -1894,7 +1948,7 @@
         },
         {
           "file": "src/plugins/status-monitor/plugin.js",
-          "line": 94,
+          "line": 70,
           "kind": "class",
           "raw": "hidden",
           "state": "visible",
@@ -1903,7 +1957,7 @@
         },
         {
           "file": "src/plugins/status-monitor/plugin.js",
-          "line": 97,
+          "line": 73,
           "kind": "class",
           "raw": "active",
           "state": "pressed",
@@ -1912,7 +1966,7 @@
         },
         {
           "file": "src/plugins/status-monitor/plugin.js",
-          "line": 101,
+          "line": 77,
           "kind": "class",
           "raw": "hidden",
           "state": "visible",
@@ -1921,7 +1975,7 @@
         },
         {
           "file": "src/plugins/status-monitor/plugin.js",
-          "line": 105,
+          "line": 81,
           "kind": "class",
           "raw": "hidden",
           "state": "visible",
@@ -1930,7 +1984,7 @@
         },
         {
           "file": "src/plugins/status-monitor/plugin.js",
-          "line": 131,
+          "line": 107,
           "kind": "class",
           "raw": "hidden",
           "state": "visible",
@@ -1939,7 +1993,7 @@
         },
         {
           "file": "src/plugins/status-monitor/plugin.js",
-          "line": 162,
+          "line": 138,
           "kind": "class",
           "raw": "hidden",
           "state": "visible",
@@ -1950,28 +2004,28 @@
       "roles": [
         {
           "file": "src/plugins/status-monitor/plugin.js",
-          "line": 73,
+          "line": 49,
           "name": "role",
           "value": "listbox",
           "kind": "static-attribute"
         },
         {
           "file": "src/plugins/status-monitor/plugin.js",
-          "line": 76,
+          "line": 52,
           "name": "role",
           "value": "group",
           "kind": "static-attribute"
         },
         {
           "file": "src/plugins/status-monitor/plugin.js",
-          "line": 92,
+          "line": 68,
           "name": "role",
           "value": "option",
           "kind": "static-attribute"
         },
         {
           "file": "src/plugins/status-monitor/plugin.js",
-          "line": 154,
+          "line": 130,
           "name": "tabindex",
           "value": "0",
           "kind": "static-attribute"
@@ -1980,35 +2034,35 @@
       "a11y": [
         {
           "file": "src/plugins/status-monitor/plugin.js",
-          "line": 68,
+          "line": 44,
           "name": "aria-label",
           "value": "主题参数",
           "kind": "static-aria"
         },
         {
           "file": "src/plugins/status-monitor/plugin.js",
-          "line": 69,
+          "line": 45,
           "name": "aria-label",
           "value": "关闭",
           "kind": "static-aria"
         },
         {
           "file": "src/plugins/status-monitor/plugin.js",
-          "line": 73,
+          "line": 49,
           "name": "aria-label",
           "value": "主题配置",
           "kind": "static-aria"
         },
         {
           "file": "src/plugins/status-monitor/plugin.js",
-          "line": 76,
+          "line": 52,
           "name": "aria-label",
           "value": "亮暗模式",
           "kind": "static-aria"
         },
         {
           "file": "src/plugins/status-monitor/plugin.js",
-          "line": 123,
+          "line": 99,
           "name": "aria-label",
           "value": "关闭",
           "kind": "static-aria"
@@ -2017,7 +2071,7 @@
       "keyboard": [
         {
           "file": "src/plugins/status-monitor/plugin.js",
-          "line": 224,
+          "line": 200,
           "key": "Escape"
         }
       ],

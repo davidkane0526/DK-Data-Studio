@@ -1,0 +1,17 @@
+{
+  "id": "builtin.screen-capture",
+  "name": "截屏和录屏",
+  "version": "1.0.0",
+  "apiVersion": "1.19.0",
+  "entry": "plugin.js",
+  "enabled": true,
+  "order": 380,
+  "description": "通过框架采集当前窗口，并设置文件名前缀、录制帧率和画质。",
+  "pluginType": "extension",
+  "requiresCore": ["runtime", "io", "status", "ui.dom", "ui.menus", "ui.unit-templates"],
+  "capabilities": ["ui.unit-templates"],
+  "platformPresentation": {
+    "desktop": {"mode": "adaptive"},
+    "mobile": {"mode": "adaptive"}
+  }
+}

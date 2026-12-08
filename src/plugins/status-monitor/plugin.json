@@ -1,7 +1,7 @@
 {
   "id": "builtin.status-monitor",
   "name": "Status Monitor",
-  "version": "1.3.6",
+  "version": "1.3.7",
   "apiVersion": "1.19.0",
   "requiresCore": [
     "runtime",
@@ -9,7 +9,6 @@
     "status",
     "services",
     "workspace",
-    "io",
     "ui.dom",
     "ui.status-bar",
     "ui.theme"

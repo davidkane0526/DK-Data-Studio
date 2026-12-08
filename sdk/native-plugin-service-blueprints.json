@@ -448,6 +448,20 @@
       "services": [],
       "migrations": []
     },
+    "screen-capture": {
+      "services": [
+        "dom",
+        "menus",
+        "unitTemplates"
+      ],
+      "migrations": [
+        {
+          "from": "menus.add",
+          "to": "menu",
+          "count": 1
+        }
+      ]
+    },
     "shell-navigation": {
       "services": [],
       "migrations": []
@@ -465,7 +479,7 @@
         {
           "from": "statusBar.add",
           "to": "status",
-          "count": 7
+          "count": 5
         },
         {
           "from": "dom.style",

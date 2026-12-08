@@ -1063,6 +1063,25 @@
         "dynamicElements": 0
       }
     },
+    "screen-capture": {
+      "buttons": [],
+      "inputs": [],
+      "selects": [],
+      "textareas": [],
+      "tables": [],
+      "dynamicElements": [],
+      "markers": {},
+      "checks": [],
+      "counts": {
+        "buttons": 0,
+        "inputs": 0,
+        "selects": 0,
+        "textareas": 0,
+        "checks": 0,
+        "tables": 0,
+        "dynamicElements": 0
+      }
+    },
     "shell-navigation": {
       "buttons": [],
       "inputs": [],
@@ -1105,7 +1124,7 @@
       "buttons": [
         {
           "file": "src/plugins/status-monitor/plugin.js",
-          "line": 68,
+          "line": 44,
           "tag": "button",
           "id": "dkdsThemeSettingsBtn",
           "type": "button",
@@ -1114,7 +1133,7 @@
         },
         {
           "file": "src/plugins/status-monitor/plugin.js",
-          "line": 69,
+          "line": 45,
           "tag": "button",
           "id": "dkdsThemePanelClose",
           "type": "button",
@@ -1123,7 +1142,7 @@
         },
         {
           "file": "src/plugins/status-monitor/plugin.js",
-          "line": 77,
+          "line": 53,
           "tag": "button",
           "id": "",
           "type": "button",
@@ -1132,7 +1151,7 @@
         },
         {
           "file": "src/plugins/status-monitor/plugin.js",
-          "line": 78,
+          "line": 54,
           "tag": "button",
           "id": "",
           "type": "button",
@@ -1141,7 +1160,7 @@
         },
         {
           "file": "src/plugins/status-monitor/plugin.js",
-          "line": 92,
+          "line": 68,
           "tag": "button",
           "id": "",
           "type": "button",
@@ -1150,7 +1169,7 @@
         },
         {
           "file": "src/plugins/status-monitor/plugin.js",
-          "line": 123,
+          "line": 99,
           "tag": "button",
           "id": "dkdsMemoryPanelClose",
           "type": "button",
@@ -1159,7 +1178,7 @@
         },
         {
           "file": "src/plugins/status-monitor/plugin.js",
-          "line": 153,
+          "line": 129,
           "tag": "button",
           "id": "",
           "type": "button",

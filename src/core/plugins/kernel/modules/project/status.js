@@ -6,6 +6,9 @@ const {sortContributions}=require('../activity/shell');
 const {registerContribution}=require('../commands/toolbar');
 const {restorePluginProjectState}=require('../lifecycle');
 const {pluginHostView}=require('../host-facade');
+const statusBarIcons=Object.freeze({
+  translate:'<svg class="dkds-status-translate-icon" width="16" height="16" viewBox="0 0 16 16"><path d="M7.5 9.5h-6v-8h8V5m-2 1.5h7v8h-7zM3 4h5M5.5 3v1M4 5.5a6 6 0 0 0 2.5 2M7 4c-.5 2-1.6 3.2-3.5 4M9 12.5l2-4 2 4m-3.3-1.4h2.6"/></svg>'
+});
   function statusBarZone(side='right') {
     const normalized=String(side||'right').toLowerCase()==='left'?'left':'right';
     return document.querySelector(normalized==='left'?'#statusBarPluginLeft':'#statusBarPluginRight');
@@ -46,8 +49,11 @@ const {pluginHostView}=require('../host-facade');
       button.removeAttribute?.('title');
       delete button.dataset.dkdsTooltip;
       const accessibleName=String(current.title||current.label||'').trim();if(accessibleName)button.setAttribute('aria-label',accessibleName);else button.removeAttribute('aria-label');
-      icon.textContent=String(current.icon||'');
-      icon.classList.toggle('hidden',!current.icon);
+      const drawing=Object.hasOwn(statusBarIcons,current.iconName)?statusBarIcons[current.iconName]:'';
+      if(drawing){if(icon.dataset.iconName!==current.iconName)icon.innerHTML=drawing;}
+      else icon.textContent=String(current.icon||'');
+      icon.dataset.iconName=drawing?current.iconName:'';
+      icon.classList.toggle('hidden',!drawing&&!current.icon);
       label.textContent=String(current.label??'');
       label.classList.toggle('hidden',current.label===undefined||current.label===null||String(current.label)==='');
       moveToZone();

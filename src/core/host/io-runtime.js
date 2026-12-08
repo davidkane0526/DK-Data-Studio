@@ -213,15 +213,26 @@
     for(let i=0;i<bytes.length;i+=32768)binary+=String.fromCharCode(...bytes.subarray(i,i+32768));
     await saveBase64({defaultName:name,base64:btoa(binary),mimeType:blob.type||'application/octet-stream',source:'core.io.capture'});
   }
-  async function displayStream(){
-    if(typeof bridge().recordingUnsupported==='string')throw new Error(bridge().recordingUnsupported);
-    if(!navigator.mediaDevices?.getDisplayMedia)throw new Error('当前环境不支持屏幕采集');
-    return navigator.mediaDevices.getDisplayMedia({video:{frameRate:30},audio:false,preferCurrentTab:true,selfBrowserSurface:'include'});
+  const displayUnavailable=()=>navigator.mediaDevices?.getDisplayMedia?'':'当前环境不支持屏幕采集';
+  function captureSupport(){
+    return {
+      screenshot:typeof bridge().captureScreenshot==='function'?'':displayUnavailable(),
+      recording:bridge().recordingUnsupported||displayUnavailable()||
+        (typeof window.MediaRecorder==='function'?'':'当前环境不支持录屏')
+    };
   }
-  async function screenshot(){
-    const name=`截屏-${stamp()}.png`;
-    await frames(2);
-    if(typeof bridge().captureScreenshot==='function')return bridge().captureScreenshot({name});
+  async function displayStream(frameRate=30){
+    const reason=displayUnavailable();
+    if(reason)throw new Error(reason);
+    return navigator.mediaDevices.getDisplayMedia({video:{frameRate:{ideal:frameRate,max:frameRate}},audio:false,preferCurrentTab:true,selfBrowserSurface:'include'});
+  }
+  async function screenshot({prefix=''}={}){
+    const cleaned=String(prefix).replace(/[^\p{L}\p{N} ._-]/gu,'_').replace(/^[^\p{L}\p{N}]+/u,'').slice(0,40).trimEnd();
+    const name=`${cleaned||'截屏'}-${stamp()}.png`;
+    if(typeof bridge().captureScreenshot==='function'){
+      await frames(2);
+      return bridge().captureScreenshot({name});
+    }
     const stream=await displayStream();
     try{
       const video=document.createElement('video');video.muted=true;video.playsInline=true;video.srcObject=stream;
@@ -234,7 +245,7 @@
       return {path:name,downloaded:true};
     }finally{stream.getTracks().forEach(track=>track.stop());}
   }
-  let active=null;
+  let active=null,starting=false;
   const recordingType=()=>['video/mp4;codecs=avc1','video/mp4','video/webm;codecs=vp9','video/webm'].find(type=>window.MediaRecorder?.isTypeSupported?.(type))||'';
   async function save(session){
     const blob=new Blob(session.chunks,{type:session.type||'video/webm'});
@@ -245,24 +256,42 @@
     return {path:name,downloaded:true};
   }
   // onEnd(result,error) is also called when the capture ends outside the app (for example the browser's stop button).
-  async function startRecording(onEnd){
-    if(active)return false;
-    if(typeof window.MediaRecorder!=='function'&&typeof bridge().recordingUnsupported!=='string')throw new Error('当前环境不支持录屏');
-    const stream=await displayStream();
-    const type=recordingType(),recorder=new MediaRecorder(stream,type?{mimeType:type,videoBitsPerSecond:4000000}:undefined);
+  async function startRecording(onEnd,{frameRate=30,videoBitsPerSecond=4000000}={}){
+    if(active||starting)return false;
+    const reason=captureSupport().recording;
+    if(reason)throw new Error(reason);
+    if(!Number.isFinite(frameRate)||frameRate<1||frameRate>60)throw new RangeError('Invalid capture frame rate.');
+    if(!Number.isInteger(videoBitsPerSecond)||videoBitsPerSecond<1||videoBitsPerSecond>20000000)throw new RangeError('Invalid video bit rate.');
+    starting=true;
+    let stream;
+    try{
+      stream=await displayStream(frameRate);
+      beginRecording(stream,videoBitsPerSecond,onEnd);
+      return true;
+    }catch(error){
+      stream?.getTracks().forEach(track=>track.stop());
+      throw error;
+    }finally{
+      starting=false;
+    }
+  }
+  function beginRecording(stream,videoBitsPerSecond,onEnd){
+    const type=recordingType();
+    const recorder=new MediaRecorder(stream,type?{mimeType:type,videoBitsPerSecond}:{videoBitsPerSecond});
     const session={recorder,stream,type:type||recorder.mimeType,chunks:[],stamp:stamp(),startedAt:Date.now()};
     recorder.ondataavailable=event=>{if(event.data?.size)session.chunks.push(event.data);};
-    session.done=new Promise(resolve=>{recorder.onstop=resolve;}).then(async()=>{
+    session.done=new Promise((resolve,reject)=>{
+      recorder.onstop=resolve;
+      recorder.onerror=event=>reject(event.error||new Error('当前环境不支持录屏'));
+    }).finally(()=>{
       stream.getTracks().forEach(track=>track.stop());
+    }).then(()=>save(session)).finally(()=>{
       if(active===session)active=null;
-      try{const result=await save(session);onEnd?.(result,null);return result;}
-      catch(error){onEnd?.(null,error);throw error;}
     });
-    session.done.catch(()=>{});
+    session.done.then(result=>onEnd?.(result,null),error=>onEnd?.(null,error)).catch(console.error);
     stream.getVideoTracks()[0]?.addEventListener('ended',()=>{if(recorder.state!=='inactive')recorder.stop();});
     recorder.start(1000);
     active=session;
-    return true;
   }
   function stopRecording(){
     const session=active;if(!session)return Promise.resolve(null);
@@ -270,7 +299,7 @@
     return session.done;
   }
   const recording=()=>active?{startedAt:active.startedAt}:null;
-  const capture=Object.freeze({screenshot,startRecording,stopRecording,recording});
+  const capture=Object.freeze({support:captureSupport,screenshot,startRecording,stopRecording,recording});
 
   function createScope(owner){
     const id=String(owner||'plugin');

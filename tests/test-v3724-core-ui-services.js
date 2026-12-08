@@ -38,8 +38,59 @@ const index=read('src/index.html'),dedicated=read('src/plugin-window/index.html'
 for(const name of ['ui/plot-pinch','scientific/chart-host','ui/look','ui/parts-runtime','project/recovery-runtime','plugins/package-check-runtime','ui/language-runtime'])
   assert(index.includes('core/'+name+'.js')&&dedicated.includes('core/'+name+'.js'),name+' must load in both windows.');
 assert(index.indexOf('scientific/chart-host.js')<index.indexOf('scientific/d3-chart-renderer.js'));
+
+async function checkCapture(){
+  let frameRate,recorderOptions,trackStops=0,stoppedByBrowser,recorded;
+  const track={
+    stop:()=>{trackStops++;},
+    addEventListener:(name,fn)=>{if(name==='ended')stoppedByBrowser=fn;}
+  };
+  class Recorder {
+    static isTypeSupported(type){return type==='video/webm';}
+    constructor(_stream,options){recorderOptions=options;}
+    start(){this.state='recording';}
+    stop(){
+      this.state='inactive';
+      this.ondataavailable({data:new Blob(['recording'])});
+      this.onstop();
+    }
+  }
+  const host={MediaRecorder:Recorder,electronAPI:{
+    captureScreenshot:async({name})=>({path:name}),
+    saveRecording:async({name,bytes})=>{assert.strictEqual(bytes.length,9);return {path:name};}
+  }};
+  const navigator={mediaDevices:{getDisplayMedia:async options=>{
+    frameRate=options.video.frameRate.max;
+    return {getTracks:()=>[track],getVideoTracks:()=>[track]};
+  }}};
+  vm.runInNewContext(read('src/core/host/io-runtime.js'),{
+    window:host,navigator,MediaRecorder:Recorder,requestAnimationFrame:fn=>fn(),Blob,Uint8Array,console
+  });
+  const capture=host.DKDSIO.createScope('capture-test').capture;
+  const shot=await capture.screenshot({prefix:'test/run'});
+  assert.match(shot.path,/^test_run-[0-9-]+\.png$/);
+  const starting=capture.startRecording((result,error)=>{assert.ifError(error);recorded=result;},{
+    frameRate:15,videoBitsPerSecond:2000000
+  });
+  assert.strictEqual(await capture.startRecording(),false,'A pending source picker blocks another recording request.');
+  assert.strictEqual(await starting,true);
+  assert.strictEqual(frameRate,15);
+  assert.strictEqual(recorderOptions.videoBitsPerSecond,2000000);
+  stoppedByBrowser();
+  const result=await capture.stopRecording();
+  assert.match(result.path,/^录屏-[0-9-]+\.webm$/);
+  assert.strictEqual(recorded,result);
+  assert.strictEqual(trackStops,1);
+  assert.strictEqual(capture.recording(),null);
+  host.electronAPI.recordingUnsupported='Use the Android system recorder';
+  assert.strictEqual(capture.support().screenshot,'');
+  assert.strictEqual(capture.support().recording,'Use the Android system recorder');
+  await assert.rejects(capture.startRecording(),/system recorder/);
+}
+
 // Automation may install plugins; a measurement plugin closes the ways around its authorization.
 (async()=>{
+  await checkCapture();
   const host={};
   const context=vm.createContext({window:host,structuredClone,console});host.window=host;
   vm.runInContext(read('src/core/host/studio-kernel-runtime.js'),context);

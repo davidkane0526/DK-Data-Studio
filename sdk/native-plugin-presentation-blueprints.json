@@ -211,6 +211,17 @@
       "surfaces": [],
       "contributions": []
     },
+    "screen-capture": {
+      "surfaces": [],
+      "contributions": [
+        {
+          "kind": "menu",
+          "id": "screen-capture-tool",
+          "side": "tools",
+          "order": 380
+        }
+      ]
+    },
     "shell-navigation": {
       "surfaces": [],
       "contributions": []

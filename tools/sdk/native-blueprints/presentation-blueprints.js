@@ -27,6 +27,7 @@ const NATIVE_PLUGIN_PRESENTATION_BLUEPRINTS=Object.freeze({
     contribution('status','main-summary','left',1,{activity:'resonance',presentationOnly:true}),contribution('toolbar','res-settings','UTILITY',980,{activity:'resonance',priority:10})
   ]),
   'scientific-data-contracts':blueprint(),
+  'screen-capture':blueprint([], [contribution('menu','screen-capture-tool','tools',380)]),
   'shell-navigation':blueprint(),
   'standard-transport-algorithms':blueprint(),
   'status-monitor':blueprint([], [contribution('status','theme','right',10),contribution('status','language','right',11),contribution('status','memory','right',20),contribution('status','devtools','right',25),contribution('status','lan-web','right',30)]),

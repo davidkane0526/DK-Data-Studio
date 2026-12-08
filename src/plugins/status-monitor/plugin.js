@@ -1,5 +1,5 @@
 (() => {
-  DKDSPlugins.define({"id":"builtin.status-monitor","name":"Status Monitor","version":"1.3.6","apiVersion":"1.19.0","requiresCore":["runtime","events","status","services","workspace","io","ui.dom","ui.status-bar","ui.theme"],"entry":"plugin.js","enabled":true,"order":7,"description":"Unified bottom status bar for theme selection, runtime memory, DevTools, and LAN web service state.","capabilities":["ui.status-bar","system.runtime-status","lan.web-status","ui.theme"],"pluginType":"foundation","systemCritical":true,"platformPresentation":{"desktop":{"mode":"adaptive"},"mobile":{"mode":"adaptive"}},"scripts":["theme-layout.js","plugin.js"]}, async ctx => {
+  DKDSPlugins.define({"id":"builtin.status-monitor","name":"Status Monitor","version":"1.3.7","apiVersion":"1.19.0","requiresCore":["runtime","events","status","services","workspace","ui.dom","ui.status-bar","ui.theme"],"entry":"plugin.js","enabled":true,"order":7,"description":"Unified bottom status bar for theme selection, runtime memory, DevTools, and LAN web service state.","capabilities":["ui.status-bar","system.runtime-status","lan.web-status","ui.theme"],"pluginType":"foundation","systemCritical":true,"platformPresentation":{"desktop":{"mode":"adaptive"},"mobile":{"mode":"adaptive"}},"scripts":["theme-layout.js","plugin.js"]}, async ctx => {
     const runtimeService=ctx.services.require('runtime');
     const lanService=ctx.services.require('lanWeb');
     const ThemeLayout=globalThis.DKDSStatusMonitorThemeLayout;
@@ -34,32 +34,8 @@
     const language=window.DKDSLanguage;
     if(language){
       const row=()=>language.current()==='en'?{label:'中文',title:'Switch to Chinese'}:{label:'EN',title:'切换为英文'};
-      const languageItem=ctx.ui.statusBar.add({id:'language',side:'right',order:11,icon:'文A',state:'',className:'compact',...row(),onClick:()=>language.toggle()});
+      const languageItem=ctx.ui.statusBar.add({id:'language',side:'right',order:11,iconName:'translate',state:'',className:'compact',...row(),onClick:()=>language.toggle()});
       language.subscribe(()=>languageItem.update(row()));
-    }
-    // R-20261208-007: built-in screenshot and screen recording.
-    const Capture=ctx.io?.capture;
-    if(Capture){
-      const where=result=>result?.downloaded?`已下载 ${result.path}`:`已保存到 ${result?.path||''}`;
-      ctx.ui.statusBar.add({id:'screenshot',side:'right',order:12,icon:'▣',label:'截屏',title:'截取当前窗口',state:'',className:'compact',
-        onClick:async()=>{try{ctx.status.set(`截屏${where(await Capture.screenshot())}`);}catch(err){ctx.status.set(`截屏失败：${err?.message||err}`);}}});
-      let cancelTick=null;
-      const idle={icon:'●',label:'录屏',title:'录制当前窗口，再点一次停止',state:''};
-      const recordItem=ctx.ui.statusBar.add({id:'screen-recording',side:'right',order:13,colorPolicy:'semantic',className:'compact',...idle,
-        onClick:async()=>{
-          if(Capture.recording()){recordItem.update({label:'保存中',disabled:true});try{await Capture.stopRecording();}catch{}return;}
-          try{
-            const started=await Capture.startRecording((result,error)=>{
-              cancelTick?.();cancelTick=null;recordItem.update({...idle,disabled:false});
-              ctx.status.set(error?`录屏保存失败：${error?.message||error}`:`录屏${where(result)}`);
-            });
-            if(!started)return;
-            const tick=()=>{const s=Math.floor((Date.now()-(Capture.recording()?.startedAt||Date.now()))/1000);
-              recordItem.update({icon:'■',label:`停止 ${Math.floor(s/60)}:${String(s%60).padStart(2,'0')}`,title:'停止录屏并保存',state:'error'});
-              cancelTick=ctx.ui.dom.timeout(tick,1000);};
-            tick();
-          }catch(err){if(err?.name!=='NotAllowedError')ctx.status.set(`录屏未开始：${err?.message||err}`);}
-        }});
     }
     const themePanel=ctx.ui.dom.create('aside',{className:'dkds-theme-panel dkds-fixed-popover dkds-material-role-popover hidden',attrs:{id:'dkdsThemePanel','aria-label':'主题选择','data-dkds-portable-chrome':'false','data-dkds-portable':'false'},html:`
       <div class="dkds-theme-panel-head dkds-fixed-popover-header">

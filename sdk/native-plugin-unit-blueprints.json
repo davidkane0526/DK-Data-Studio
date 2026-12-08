@@ -1056,6 +1056,47 @@
         "function"
       ]
     },
+    "screen-capture": {
+      "kind": "extension-ui",
+      "units": [
+        "menu",
+        "popover",
+        "layout",
+        "panel",
+        "field",
+        "action",
+        "note"
+      ],
+      "regions": [
+        {
+          "id": "screen-capture-tool",
+          "unit": "menu",
+          "variant": "dropdown",
+          "role": "tools-menu"
+        },
+        {
+          "id": "capture-settings",
+          "unit": "popover",
+          "variant": "picker",
+          "role": "capture-settings"
+        },
+        {
+          "id": "capture-form",
+          "unit": "layout",
+          "variant": "scroll-stack",
+          "role": "capture-form"
+        }
+      ],
+      "parity": [
+        "function",
+        "structure",
+        "geometry",
+        "style",
+        "interaction",
+        "responsive",
+        "mobile"
+      ]
+    },
     "shell-navigation": {
       "kind": "shell-provider",
       "units": [
