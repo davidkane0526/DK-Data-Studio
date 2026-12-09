@@ -1,3 +1,7 @@
+# 3.72.32 — Android language icon on one line
+
+- The Android status bar's language icon is one character (文): the native icon slot is 12 px wide and "文A" wrapped into two stacked lines. Native status icons are also kept to one line.
+
 # 3.72.31 — Plot legend that really wraps
 
 - A plot legend stays above the plot: entries wrap into at most two lines with full labels, more lines scroll up and down with a 4 px scrollbar, and the mouse wheel scrolls it on hover without zooming the plot.

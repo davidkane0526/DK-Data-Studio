@@ -31,7 +31,7 @@ function StatusSemanticGlyph({ row, color }: { row: StatusRow; color: string }) 
   if (/devtool|devtools/.test(key)) return <View style={shellStyles.statusGlyphCanvas} pointerEvents="none"><View style={[shellStyles.statusGlyphTerminal,{borderColor:color}]}/><View style={[shellStyles.statusGlyphTerminalLine,{backgroundColor:color}]}/></View>;
   if (/\bai\b|agent|dkai/.test(key)) return <View style={shellStyles.statusGlyphCanvas} pointerEvents="none"><View style={[shellStyles.statusGlyphAi,{borderColor:color}]}/><View style={[shellStyles.statusGlyphAiCore,{backgroundColor:color}]}/></View>;
   if (row.synthetic === 'web-service' || /lan-web|网页服务|web/.test(key)) return <View style={shellStyles.statusGlyphCanvas} pointerEvents="none"><View style={[shellStyles.statusGlyphWeb,{borderColor:color}]}/><View style={[shellStyles.statusGlyphWebLine,{backgroundColor:color}]}/></View>;
-  return row.icon ? <Text style={[shellStyles.nativeStatusIcon, { color }]}>{row.icon}</Text> : null;
+  return row.icon ? <Text numberOfLines={1} style={[shellStyles.nativeStatusIcon, { color }]}>{row.icon}</Text> : null;
 }
 
 function StatusMoreGlyph({ color }: { color: string }) {
