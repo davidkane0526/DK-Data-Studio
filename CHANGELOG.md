@@ -1,3 +1,8 @@
+# 3.72.31 — Plot legend that really wraps
+
+- A plot legend stays above the plot: entries wrap into at most two lines with full labels, more lines scroll up and down with a 4 px scrollbar, and the mouse wheel scrolls it on hover without zooming the plot.
+- Fixed: the analysis workbench's generic button rule made every legend entry 32 px tall, so two lines showed as one and a half; labels were cut at 120 px; an automatic legend with many entries moved to a narrow side column; the shell scrollbar colour switched the thin bar off.
+
 # 3.72.30 — Project-closed event and comfortable dialogs
 
 - Closing a project tab sends `dkds:project-closed` with `{id, title, saved}`, so plugins can drop what they keep for a project closed without saving (for example local recovery copies).

@@ -200,7 +200,8 @@ body.plugin-window-host{
   .dkds-separated-action-group button,
   .dkds-portable-controls button,
   .panel-header-actions button,
-  .dkds-plot-view-actions button
+  .dkds-plot-view-actions button,
+  .dkds-plot-legend-item
 ){
   min-height:var(--dkds-workbench-button-min-height);
   padding:4px var(--plugin-control-pad-x);

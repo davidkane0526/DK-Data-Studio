@@ -99,13 +99,10 @@
     }
     const maxEntry=Math.max(72,...entries.map(entry=>labelWidth(entry.label,options)));
     const sideWidth=Math.min(Math.max(maxEntry+12,options.minSideWidth),Math.max(options.minSideWidth,width*options.maxSideFraction));
-    const sideFits=width-sideWidth-Math.max(0,margin.left)-Math.max(0,margin.right)>=options.minPlotWidth;
     let placement=['top','bottom','right','left'].includes(requested)?requested:'top';
-    if(requested==='auto'){
-      if(rawRows<=maxRows)placement='top';
-      else if(sideFits&&width>=620)placement='right';
-      else placement='top';
-    }
+    // An automatic legend stays above the plot: it wraps into at most two lines and scrolls
+    // up and down when more entries do not fit (a side legend cut long labels short).
+    if(requested==='auto')placement='top';
     const horizontal=placement==='top'||placement==='bottom';
     const rowGroups=horizontal?splitRows(entries,availableW,rows,options):entries.map(entry=>[entry]);
     const reserve=horizontal?(rows*options.rowHeight+Math.max(0,rows-1)*options.rowGap+options.edgePadding):sideWidth+options.edgePadding;
@@ -138,6 +135,13 @@
       if(this.host?.isConnected)return this.host;
       if(!this.container||typeof document==='undefined')return null;
       const host=document.createElement('div');host.className='dkds-plot-legend dkds-scientific-auto-legend hidden';host.dataset.dkdsLegend='auto';host.dataset.dkdsLegendEngine=String(this.spec.engine||'core');host.setAttribute('aria-label',String(this.spec.ariaLabel||'图例'));
+      // The wheel over a wrapped legend scrolls it on hover, without a click, and stops there
+      // instead of zooming the plot underneath.
+      host.addEventListener('wheel',event=>{
+        if(host.scrollHeight<=host.clientHeight+1)return;
+        const before=host.scrollTop;host.scrollTop+=Number(event.deltaY)||Number(event.deltaX)||0;
+        if(host.scrollTop!==before){event.preventDefault();event.stopPropagation();}
+      },{passive:false});
       host.addEventListener('click',event=>{
         const button=event.target?.closest?.('button[data-legend-key]');if(!button||!host.contains(button)||button.disabled)return;
         event.preventDefault();event.stopPropagation();const key=String(button.dataset.legendKey||'');if(!key)return;

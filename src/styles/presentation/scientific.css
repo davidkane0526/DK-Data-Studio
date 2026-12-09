@@ -295,6 +295,9 @@ html[data-dkds-host="mobile"].react-native-client body.dkds-modern-ui.dkds-table
   box-shadow:0 0 5px color-mix(in srgb,var(--dkui-accent) 40%,transparent)
 }
 /* Thin scrollbar of a wrapped top or bottom plot legend. */
+/* The shell's scrollbar-color for every element would switch off the 4 px WebKit bar. */
+.dkds-scientific-auto-legend.is-top,
+.dkds-scientific-auto-legend.is-bottom{scrollbar-color:auto;scrollbar-width:auto}
 .dkds-scientific-auto-legend.is-top::-webkit-scrollbar-track,
 .dkds-scientific-auto-legend.is-bottom::-webkit-scrollbar-track{background:transparent}
 .dkds-scientific-auto-legend.is-top::-webkit-scrollbar-thumb,

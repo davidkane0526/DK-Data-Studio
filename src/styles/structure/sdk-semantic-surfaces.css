@@ -80,13 +80,13 @@
   overflow-y:auto;
   overscroll-behavior:contain;
   touch-action:pan-y;
-  scrollbar-width:auto;
-  scrollbar-color:auto;
 }
 .dkds-scientific-auto-legend.is-top>.dkds-plot-legend-row,
 .dkds-scientific-auto-legend.is-bottom>.dkds-plot-legend-row{display:contents}
 .dkds-scientific-auto-legend.is-top .dkds-plot-legend-item,
-.dkds-scientific-auto-legend.is-bottom .dkds-plot-legend-item{flex:none}
+.dkds-scientific-auto-legend.is-bottom .dkds-plot-legend-item{flex:none;max-width:100%}
+.dkds-scientific-auto-legend.is-top .dkds-plot-legend-label,
+.dkds-scientific-auto-legend.is-bottom .dkds-plot-legend-label{max-width:none}
 .dkds-scientific-auto-legend.is-top::-webkit-scrollbar,
 .dkds-scientific-auto-legend.is-bottom::-webkit-scrollbar{width:4px;height:0}
 .dkds-plot-legend-row{
