@@ -60,6 +60,13 @@ body.dkds-modern-ui .plugin-status-item::before{display:none}
    contribution may opt into semantic state color through the Core status-bar
    contract; labels stay visually uniform so the bar remains one command row. */
 body.dkds-modern-ui #statusBar.statusbar .plugin-status-icon{color:var(--status-accent,currentColor)}
+body.dkds-modern-ui #statusBar.statusbar .plugin-status-icon:is(
+  [data-dkds-command-icon="translate"],
+  [data-dkds-command-icon="translate-en"],
+  [data-dkds-command-icon="translate-zh"]
+){
+  --dkds-command-icon-size:12px;
+}
 /* Command masks are bundled with the stylesheet for the first paint. */
 [data-dkds-command-icon="translate"],
 [data-dkds-command-icon="translate-en"],
