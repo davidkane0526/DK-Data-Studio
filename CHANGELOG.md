@@ -1,3 +1,8 @@
+# 3.72.27 — Scientific plot secondary (right) Y axis
+
+- A curve with `yAxis:'right'` (or `'y2'`) is drawn on a right-hand Y axis with its own domain, tick format (`y2TickFormat`) and title (`y2Title`). The right axis appears only when some, but not all, curves use it.
+- Box zoom, wheel zoom, pinch zoom, fit and reset act on both axes; `getView`/`setView` carry `y2Domain`. Double-clicking either axis toggles log for both.
+
 # 3.72.26 — Screen Capture controls and MCP feedback
 
 - Tools has a Screen Capture plugin with a draggable, collapsible settings window. The settings window hides during capture. A selected folder can receive screenshots and recordings when the host supports folder access.
