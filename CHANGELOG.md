@@ -1,3 +1,7 @@
+# 3.72.33 — Android language icon keeps its look
+
+- Reverts the one-character 文 icon of 3.72.32. The Android status bar draws the language icon as on desktop, 文 top left and A bottom right, inside the 12 px icon slot, instead of one text line that wrapped into a stack.
+
 # 3.72.32 — Android language icon on one line
 
 - The Android status bar's language icon is one character (文): the native icon slot is 12 px wide and "文A" wrapped into two stacked lines. Native status icons are also kept to one line.

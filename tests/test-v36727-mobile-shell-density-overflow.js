@@ -98,7 +98,7 @@ for(const rel of ['src/styles/platform/native-client-shell.css','src/styles/plat
     const {PresentationModel}=require(path.join(root,'src/core/ui/modules/presentation/model.js'));
     const item=new PresentationModel().snapshot().status.items.find(row=>row.id==='language');
     assert(item&&item.icon,'language status item must carry a text icon for the native Android status bar.');
-    assert.equal([...item.icon].length,1,'the native icon slot holds one character; a longer glyph wraps into two lines.');
+    assert.equal(item.icon,'文A','the language item keeps its 文A icon.');
   }finally{global.window=prior;}
 }
 

@@ -30,6 +30,9 @@ function StatusSemanticGlyph({ row, color }: { row: StatusRow; color: string }) 
   if (/theme|主题/.test(key)) return <View style={shellStyles.statusGlyphCanvas} pointerEvents="none"><View style={[shellStyles.statusGlyphTheme,{borderColor:color}]}/><View style={[shellStyles.statusGlyphThemeHalf,{backgroundColor:color}]}/></View>;
   if (/devtool|devtools/.test(key)) return <View style={shellStyles.statusGlyphCanvas} pointerEvents="none"><View style={[shellStyles.statusGlyphTerminal,{borderColor:color}]}/><View style={[shellStyles.statusGlyphTerminalLine,{backgroundColor:color}]}/></View>;
   if (/\bai\b|agent|dkai/.test(key)) return <View style={shellStyles.statusGlyphCanvas} pointerEvents="none"><View style={[shellStyles.statusGlyphAi,{borderColor:color}]}/><View style={[shellStyles.statusGlyphAiCore,{backgroundColor:color}]}/></View>;
+  // The language icon keeps its desktop look, 文 top left and A bottom right, inside the 12 px slot;
+  // as one text line the two characters wrapped into a stack.
+  if (row.id === 'language' || row.icon === '文A') return <View style={shellStyles.statusGlyphCanvas} pointerEvents="none"><Text numberOfLines={1} allowFontScaling={false} style={[shellStyles.statusGlyphLanguageWen,{color}]}>文</Text><Text numberOfLines={1} allowFontScaling={false} style={[shellStyles.statusGlyphLanguageA,{color}]}>A</Text></View>;
   if (row.synthetic === 'web-service' || /lan-web|网页服务|web/.test(key)) return <View style={shellStyles.statusGlyphCanvas} pointerEvents="none"><View style={[shellStyles.statusGlyphWeb,{borderColor:color}]}/><View style={[shellStyles.statusGlyphWebLine,{backgroundColor:color}]}/></View>;
   return row.icon ? <Text numberOfLines={1} style={[shellStyles.nativeStatusIcon, { color }]}>{row.icon}</Text> : null;
 }

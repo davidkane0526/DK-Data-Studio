@@ -51,9 +51,8 @@ function runtimeSurface(row={},fallback=null){
   });
 }
 // Native shells (Android) draw status icons as text. A status item that names a Core command
-// icon (drawn by CSS on desktop and web) gets a one-character glyph here so its icon is not lost
-// (the native icon slot is 12 px wide; "文A" wrapped into two lines).
-const STATUS_ICON_TEXT=Object.freeze({translate:'文','translate-en':'文','translate-zh':'文'});
+// icon (drawn by CSS on desktop and web) gets a text glyph here so its icon is not lost.
+const STATUS_ICON_TEXT=Object.freeze({translate:'文A','translate-en':'文A','translate-zh':'文A'});
 function statusRows(){
   const rows=window.DKDSPlugins?.statusBar?.list?.()||[];
   return rows.filter(row=>!row?.value?.hidden).map(row=>{
