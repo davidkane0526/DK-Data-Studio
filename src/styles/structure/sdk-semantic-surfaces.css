@@ -16,7 +16,7 @@
   min-height:0;
   max-width:none;
   max-height:none;}
-.dkds-scientific-auto-legend.is-top,.dkds-scientific-auto-legend.is-bottom{align-content:center;}
+.dkds-scientific-auto-legend.is-top,.dkds-scientific-auto-legend.is-bottom{align-content:flex-start;}
 .dkds-scientific-auto-legend.is-right,.dkds-scientific-auto-legend.is-left{flex-direction:column;align-items:stretch;justify-content:flex-start;}
 .dkds-scientific-nav-tools{
   --dkds-scientific-nav-item-width:28px;
@@ -66,16 +66,29 @@
 }
 .dkds-plot-legend.dkds-scientific-auto-legend::-webkit-scrollbar,
 .dkds-plot-legend-row::-webkit-scrollbar{width:0;height:0}
+/* A top or bottom legend wraps into at most two lines; more entries scroll up and down
+   with a thin scrollbar, and the mouse wheel scrolls it on hover without a click. */
 .dkds-scientific-auto-legend.is-top,
 .dkds-scientific-auto-legend.is-bottom{
   display:flex;
-  flex-direction:column;
-  flex-wrap:nowrap;
-  justify-content:center;
-  align-items:stretch;
-  --dkds-legend-gap:1px;
+  flex-flow:row wrap;
+  justify-content:safe center;
+  align-items:center;
+  --dkds-legend-gap:1px 7px;
   max-height:43px;
+  overflow-x:hidden;
+  overflow-y:auto;
+  overscroll-behavior:contain;
+  touch-action:pan-y;
+  scrollbar-width:auto;
+  scrollbar-color:auto;
 }
+.dkds-scientific-auto-legend.is-top>.dkds-plot-legend-row,
+.dkds-scientific-auto-legend.is-bottom>.dkds-plot-legend-row{display:contents}
+.dkds-scientific-auto-legend.is-top .dkds-plot-legend-item,
+.dkds-scientific-auto-legend.is-bottom .dkds-plot-legend-item{flex:none}
+.dkds-scientific-auto-legend.is-top::-webkit-scrollbar,
+.dkds-scientific-auto-legend.is-bottom::-webkit-scrollbar{width:4px;height:0}
 .dkds-plot-legend-row{
   display:flex;
   align-items:center;

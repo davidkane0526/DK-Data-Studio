@@ -1,3 +1,7 @@
+# 3.72.29 — Two-line plot legend
+
+- A plot legend at the top or bottom wraps into at most two lines. More entries scroll up and down with a thin scrollbar, and the mouse wheel scrolls the legend while the pointer is over it, without a click.
+
 # 3.72.28 — Plugin card actions and Android language icon
 
 - A plugin can put its own buttons on its card in Plugin Manager with `ctx.registry.add('ui.pluginManagerActions', id, {label, title, onInvoke})`, for example "Check for updates". The buttons are disabled while the plugin is inactive or busy.
