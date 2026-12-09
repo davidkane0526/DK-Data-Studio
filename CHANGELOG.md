@@ -1,3 +1,8 @@
+# 3.72.30 — Project-closed event and comfortable dialogs
+
+- Closing a project tab sends `dkds:project-closed` with `{id, title, saved}`, so plugins can drop what they keep for a project closed without saving (for example local recovery copies).
+- `ctx.ui.dialogs.show/prompt({size:'comfortable'})` asks a short question (a count, a name) with larger text, field and buttons.
+
 # 3.72.29 — Two-line plot legend
 
 - A plot legend at the top or bottom wraps into at most two lines. More entries scroll up and down with a thin scrollbar, and the mouse wheel scrolls the legend while the pointer is over it, without a click.

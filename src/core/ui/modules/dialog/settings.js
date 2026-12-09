@@ -12,7 +12,7 @@ const {hostState, esc, resolveElement, isTypingTarget, cleanupCall}=require('../
       return new Promise(resolve=>{
         const previous=document.activeElement;
         const overlay=document.createElement('div');overlay.className='dkds-dialog-overlay';overlay.dataset.tone=String(options.tone||'info');
-        const dialog=document.createElement('section');dialog.className=`dkds-dialog dkds-dialog-${String(options.tone||'info')}`;dialog.setAttribute('role',options.tone==='error'?'alertdialog':'dialog');dialog.setAttribute('aria-modal','true');
+        const dialog=document.createElement('section');dialog.className=`dkds-dialog dkds-dialog-${String(options.tone||'info')}`;if(options.size==='comfortable')dialog.dataset.dkdsDialogSize='comfortable';dialog.setAttribute('role',options.tone==='error'?'alertdialog':'dialog');dialog.setAttribute('aria-modal','true');
         const header=document.createElement('header');header.className='dkds-dialog-header';
         const icon=document.createElement('span');icon.className='dkds-dialog-icon';icon.setAttribute('aria-hidden','true');icon.textContent=this.toneIcon(options.tone);
         const titleWrap=document.createElement('div');titleWrap.className='dkds-dialog-title-wrap';

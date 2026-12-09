@@ -213,6 +213,14 @@ body.dkds-table-resizing *{cursor:col-resize;}
   padding-block:var(--dkds-dialog-field-padding-block);padding-inline:var(--dkds-dialog-field-padding-inline);
   font-size:10px;
 }
+/* size:'comfortable' — a short question (a count, a name) asked with larger text, field and buttons. */
+.dkds-dialog[data-dkds-dialog-size="comfortable"]{width:min(580px,calc(100vw - 36px));}
+.dkds-dialog[data-dkds-dialog-size="comfortable"] .dkds-dialog-title{font-size:17px;}
+.dkds-dialog[data-dkds-dialog-size="comfortable"] .dkds-dialog-message{font-size:14px;}
+.dkds-dialog[data-dkds-dialog-size="comfortable"] .dkds-dialog-field{--dkds-dialog-field-height:42px;--dkds-dialog-field-padding-inline:12px;gap:8px;margin-top:16px;font-size:13px;}
+.dkds-dialog[data-dkds-dialog-size="comfortable"] .dkds-dialog-field>input,.dkds-dialog[data-dkds-dialog-size="comfortable"] .dkds-dialog-field>select{font-size:15px;}
+.dkds-dialog[data-dkds-dialog-size="comfortable"] .dkds-dialog-footer{--dkds-dialog-action-height:40px;--dkds-dialog-action-padding-inline:20px;gap:10px;padding:14px 18px;}
+.dkds-dialog[data-dkds-dialog-size="comfortable"] .dkds-dialog-action{min-width:88px;font-size:14px;}
 
 /* Bottom dock owns no decorative spacer. Its resize hit target is
    overlaid around a 1px structural seam so the scientific canvas meets the

@@ -147,12 +147,14 @@ async function closeProjectTab(id){
   }
   const pending=projectDirtyTimers.get(t.id);if(pending){clearTimeout(pending);projectDirtyTimers.delete(t.id);}
   window.electronAPI?.disposeProjectActivityWindows?.(id);
+  // Plugins drop what they keep for a project closed without saving (local recovery copies).
+  const announceClosed=()=>window.dispatchEvent(new CustomEvent('dkds:project-closed',{detail:{id,title:t.title,saved:action==='save'}}));
   if(state.projectTabs.length===1){
-    const fresh=blankProjectTab('项目 1');fresh.id=t.id;state.projectTabs=[fresh];state.activeProjectTabId=fresh.id;mountProjectTab(fresh);renderProjectTabs();renderAll();return true;
+    const fresh=blankProjectTab('项目 1');fresh.id=t.id;state.projectTabs=[fresh];state.activeProjectTabId=fresh.id;mountProjectTab(fresh);renderProjectTabs();renderAll();announceClosed();return true;
   }
   const idx=state.projectTabs.findIndex(q=>q.id===id),wasActive=id===state.activeProjectTabId;state.projectTabs.splice(idx,1);
   if(wasActive){const next=state.projectTabs[Math.max(0,idx-1)]||state.projectTabs[0];state.activeProjectTabId=next.id;mountProjectTab(next);renderAll();scheduleMainPlotRelayout();}
-  renderProjectTabs();return true;
+  renderProjectTabs();announceClosed();return true;
 }
 
 function renderProjectTabs(){
