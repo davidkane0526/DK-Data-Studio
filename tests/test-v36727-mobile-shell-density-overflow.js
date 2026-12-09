@@ -89,4 +89,16 @@ assert(dataCenter.includes("id:'data-control'")&&dataCenter.includes("presentati
 for(const rel of ['src/styles/platform/native-client-shell.css','src/styles/platform/native-workspace-presentation.css','src/plugins/resonance-workbench/plugin.css','src/plugins/data-center/plugin.css'])
   assert(!/!important/.test(read(rel)),`${rel} must not introduce !important while fixing mobile layout.`);
 
+// The Android status bar draws icons as text: a status item that only names a Core command icon
+// (the language switch uses iconName 'translate') must still reach the native shell with an icon.
+{
+  const prior=global.window;
+  global.window={DKDSPlugins:{statusBar:{list:()=>[{pluginId:'builtin.status-monitor',id:'language',value:{side:'right',order:11,iconName:'translate',label:'EN',onClick(){}}}]},activities:{active:()=>''}}};
+  try{
+    const {PresentationModel}=require(path.join(root,'src/core/ui/modules/presentation/model.js'));
+    const item=new PresentationModel().snapshot().status.items.find(row=>row.id==='language');
+    assert(item&&item.icon,'language status item must carry a text icon for the native Android status bar.');
+  }finally{global.window=prior;}
+}
+
 console.log('v3.67.27 Mobile shell density/overflow PASS: measured plugin-only top overflow, generated parameter drawer, preserved desktop-style status bar with strict AI>SMB>Web>Theme>Memory>DevTool retention, compact dark-safe header, anchored Theme settings, touch-following scientific tools and non-overlapping responsive scientific/data layouts.');

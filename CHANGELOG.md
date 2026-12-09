@@ -1,3 +1,8 @@
+# 3.72.28 — Plugin card actions and Android language icon
+
+- A plugin can put its own buttons on its card in Plugin Manager with `ctx.registry.add('ui.pluginManagerActions', id, {label, title, onInvoke})`, for example "Check for updates". The buttons are disabled while the plugin is inactive or busy.
+- The Android status bar shows the language switch icon again. Status items that name a Core command icon reach native shells with a text glyph.
+
 # 3.72.27 — Scientific plot secondary (right) Y axis
 
 - A curve with `yAxis:'right'` (or `'y2'`) is drawn on a right-hand Y axis with its own domain, tick format (`y2TickFormat`) and title (`y2Title`). The right axis appears only when some, but not all, curves use it.

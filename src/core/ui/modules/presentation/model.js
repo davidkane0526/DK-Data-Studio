@@ -50,11 +50,14 @@ function runtimeSurface(row={},fallback=null){
     presentationDeclared:hasDeclaredPresentationRole(row)||!!fallback?.presentationDeclared,source:fallback?'core-runtime+contract':'core-runtime'
   });
 }
+// Native shells (Android) draw status icons as text. A status item that names a Core command
+// icon (drawn by CSS on desktop and web) gets a text glyph here so its icon is not lost.
+const STATUS_ICON_TEXT=Object.freeze({translate:'文A','translate-en':'文A','translate-zh':'文A'});
 function statusRows(){
   const rows=window.DKDSPlugins?.statusBar?.list?.()||[];
   return rows.filter(row=>!row?.value?.hidden).map(row=>{
     const value=row?.value||{};
-    return Object.freeze({pluginId:text(row?.pluginId),id:text(row?.id),side:text(value.side)==='left'?'left':'right',order:number(value.order,100),label:text(value.label),icon:text(value.icon),state:text(value.state),className:text(value.className),colorPolicy:text(value.colorPolicy||'theme'),disabled:!!value.disabled,clickable:typeof value.onClick==='function',title:text(value.title),activityId:text(value.activityId||value.activity)});
+    return Object.freeze({pluginId:text(row?.pluginId),id:text(row?.id),side:text(value.side)==='left'?'left':'right',order:number(value.order,100),label:text(value.label),icon:text(value.icon)||STATUS_ICON_TEXT[text(value.iconName)]||'',state:text(value.state),className:text(value.className),colorPolicy:text(value.colorPolicy||'theme'),disabled:!!value.disabled,clickable:typeof value.onClick==='function',title:text(value.title),activityId:text(value.activityId||value.activity)});
   }).filter(row=>row.pluginId&&row.id&&row.id!=='lan-web').sort((a,b)=>a.side.localeCompare(b.side)||a.order-b.order||a.id.localeCompare(b.id));
 }
 function actionRows(activityId){
