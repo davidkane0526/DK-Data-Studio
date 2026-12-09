@@ -126,12 +126,19 @@
     return capability;
   }
 
+  // Buttons a plugin adds to its own card: ctx.registry.add('ui.pluginManagerActions', id,
+  // {label, title, onInvoke}) — for example "Check for updates".
+  function pluginManagerActions(plugin){
+    const rows=window.DKDSPlugins?.registry?.list?.('ui.pluginManagerActions')||[];
+    return rows.filter(row=>row.pluginId===plugin.id&&typeof row.value?.onInvoke==='function').map(row=>({...row.value,id:String(row.id),label:String(row.value.label||row.id),title:String(row.value.title||'')}));
+  }
   function contributionKindLabel(kind){
     const map={
       'ui.activities':'顶级工作区',
       'ui.pages':'分析页面',
       'ui.panels':'功能面板',
       'ui.statusItems':'状态栏项目',
+      'ui.pluginManagerActions':'插件管理操作',
       'ui.styles':'界面样式',
       'ui.theme':'主题配置',
       'ui.sidebar':'侧栏区域',
@@ -374,6 +381,7 @@
             <span>优先级 ${Number(plugin.order)||100}</span>
           </div>
           <div class="plugin-card-actions">
+            ${pluginManagerActions(plugin).map(action=>`<button class="plugin-own-action-btn" type="button" data-plugin-action="${escapeHtml(action.id)}"${action.title?` data-dkds-tooltip="${escapeHtml(action.title)}"`:''} ${(busy||!plugin.active)?'disabled':''}>${escapeHtml(action.label)}</button>`).join('')}
             <button class="plugin-details-btn" type="button">详情</button>
             <button class="plugin-export-btn" type="button" data-dkds-native-save="export" ${busy?'disabled':''}>导出</button>
             <button class="plugin-reload-btn" type="button" ${(!plugin.enabled||busy)?'disabled':''}>${busy?'处理中…':actionLabel}</button>
@@ -474,6 +482,13 @@
         catch(err){state.host?.setStatus?.(`${restoring?'恢复内置版本':'卸载插件'}失败：${err.message}`);}
         finally{state.busy.delete(plugin.id);renderList({anchorPluginId:plugin.id});}
       };
+
+      card.querySelectorAll('.plugin-own-action-btn').forEach(button=>{button.onclick=async()=>{
+        const action=pluginManagerActions(plugin).find(row=>row.id===button.dataset.pluginAction);
+        if(!action||state.busy.has(plugin.id))return;
+        try{await action.onInvoke();}
+        catch(err){state.host?.setStatus?.(`${display.name}：${action.label}失败：${err.message}`);}
+      };});
 
       card.querySelector('.plugin-details-btn').onclick=()=>{
         const details=card.querySelector('.plugin-card-details');
