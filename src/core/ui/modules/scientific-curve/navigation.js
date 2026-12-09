@@ -147,7 +147,7 @@ function applyScientificCurveNavigation(ScientificCurveSurface){
     }
     zoomBy(factor,meta={}){
       const last=this.lastRender;if(!last)return false;const xd=last.x.domain(),yd=last.y.domain(),cx=(xd[0]+xd[1])/2,logY=this.displayYAxisType==='log',cy=logY?Math.sqrt(Number(yd[0])*Number(yd[1])):(yd[0]+yd[1])/2;
-      this.setView({xDomain:this.scaleDomainAround(xd,cx,Number(factor)||1),yDomain:this.scaleDomainAround(yd,cy,Number(factor)||1,logY?1e-6:1e-12,logY?'log':'linear')},{reason:'toolbar-zoom',...meta});this.requestRender('toolbar-zoom');return true;
+      const next={xDomain:this.scaleDomainAround(xd,cx,Number(factor)||1),yDomain:this.scaleDomainAround(yd,cy,Number(factor)||1,logY?1e-6:1e-12,logY?'log':'linear')};if(last.y2){const d2=last.y2.domain();next.y2Domain=this.scaleDomainAround(d2,logY?Math.sqrt(Number(d2[0])*Number(d2[1])):(d2[0]+d2[1])/2,Number(factor)||1,logY?1e-6:1e-30,logY?'log':'linear');}this.setView(next,{reason:'toolbar-zoom',...meta});this.requestRender('toolbar-zoom');return true;
     }
     scaleDomainAround(domain,center,factor,minSpan=1e-12,mode='linear'){
       const values=Array.isArray(domain)?domain.map(Number):[];const c=Number(center),f=Number(factor);if(values.length!==2||!values.every(Number.isFinite)||!Number.isFinite(c)||!Number.isFinite(f)||f<=0)return Array.isArray(domain)?domain.slice():domain;
@@ -160,8 +160,8 @@ function applyScientificCurveNavigation(ScientificCurveSurface){
     }
     symbolType(shape,d3){return ({circle:d3.symbolCircle,diamond:d3.symbolDiamond,triangle:d3.symbolTriangle,square:d3.symbolSquare,cross:d3.symbolCross,star:d3.symbolStar})[String(shape||'circle')]||d3.symbolCircle;}
     requestRender(reason='request'){if(this.disposed||this.renderQueued)return;this.renderQueued=true;requestAnimationFrame(()=>{this.renderQueued=false;if(!this.disposed)this.render(reason);});}
-    fitToData(meta={}){this.setView({xDomain:null,yDomain:null},{reason:'fit-data',...meta});this.spec.onFit?.(meta);this.requestRender('fit-data');return true;}
-    resetView(meta={}){this.setView({xDomain:null,yDomain:null},{reason:'reset',...meta});this.spec.onReset?.(meta);this.requestRender('reset');return true;}
+    fitToData(meta={}){this.setView({xDomain:null,yDomain:null,y2Domain:null},{reason:'fit-data',...meta});this.spec.onFit?.(meta);this.requestRender('fit-data');return true;}
+    resetView(meta={}){this.setView({xDomain:null,yDomain:null,y2Domain:null},{reason:'reset',...meta});this.spec.onReset?.(meta);this.requestRender('reset');return true;}
     updateMarkerVisual(marker,point){
       const last=this.lastRender;if(!last||!marker||!point)return false;const id=String(marker.id),xv=Number(point.x??point.v),yv=Number(point.y??point.i);if(!Number.isFinite(xv)||!Number.isFinite(yv))return false;
       marker.x=xv;marker.y=yv;const {dataLayer,x,y}=last;if(!dataLayer||!x||!y)return false;
@@ -171,9 +171,9 @@ function applyScientificCurveNavigation(ScientificCurveSurface){
       if(nodes?.hit){visible?navPresentationRemove(nodes.hit,'display'):navPresentationSet(nodes.hit,'display','none');if(visible){nodes.hit.setAttribute('cx',String(x(xv)));nodes.hit.setAttribute('cy',String(y(this.yDisplayValue(yv))));}}else dataLayer.selectAll('circle.dkds-scientific-marker-hit').filter(d=>String(d?.id)===id).call(selectionPresentation,'display',visible?null:'none').attr('cx',visible?x(xv):null).attr('cy',visible?y(yv):null);
       return true;
     }
-    nearestCurveAtPixel(px,py,x,y,curves,maxDistancePx=18){
+    nearestCurveAtPixel(px,py,x,y,curves,maxDistancePx=18,yFor=null){
       let best=null;
-      for(const curve of curves){const points=this.normalizedPoints(curve);if(!points.length)continue;const idx=this.nearestIndex(points,x.invert(px));for(let j=Math.max(0,idx-2);j<=Math.min(points.length-1,idx+2);j++){const p=points[j];if(!this.yDisplayable(p.y))continue;const dx=x(p.x)-px,dy=y(this.yDisplayValue(p.y))-py,dist=Math.hypot(dx,dy);if(!best||dist<best.distance)best={curve,point:p,index:Number.isFinite(Number(p.sourceIndex))?Number(p.sourceIndex):j,distance:dist};}}
+      for(const curve of curves){const cy=typeof yFor==='function'?yFor(curve):y,points=this.normalizedPoints(curve);if(!points.length)continue;const idx=this.nearestIndex(points,x.invert(px));for(let j=Math.max(0,idx-2);j<=Math.min(points.length-1,idx+2);j++){const p=points[j];if(!this.yDisplayable(p.y))continue;const dx=x(p.x)-px,dy=cy(this.yDisplayValue(p.y))-py,dist=Math.hypot(dx,dy);if(!best||dist<best.distance)best={curve,point:p,index:Number.isFinite(Number(p.sourceIndex))?Number(p.sourceIndex):j,distance:dist};}}
       return best&&best.distance<=maxDistancePx?best:null;
     }
 

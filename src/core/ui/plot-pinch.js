@@ -37,11 +37,13 @@
  }
  function curve(surface,host){
   return attach(host,{
-   begin:()=>surface.lastRender?{x:surface.lastRender.x.domain(),y:surface.lastRender.y.domain()}:null,
+   begin:()=>surface.lastRender?{x:surface.lastRender.x.domain(),y:surface.lastRender.y.domain(),y2:surface.lastRender.y2?.domain?.()||null}:null,
    zoom(start,factor){
     const log=surface.displayYAxisType==='log',[y0,y1]=start.y.map(Number);
-    surface.setView({xDomain:surface.scaleDomainAround(start.x,(start.x[0]+start.x[1])/2,factor),
-     yDomain:surface.scaleDomainAround(start.y,log?Math.sqrt(y0*y1):(y0+y1)/2,factor,log?1e-6:1e-12,log?'log':'linear')},{reason:'pinch'});
+    const next={xDomain:surface.scaleDomainAround(start.x,(start.x[0]+start.x[1])/2,factor),
+     yDomain:surface.scaleDomainAround(start.y,log?Math.sqrt(y0*y1):(y0+y1)/2,factor,log?1e-6:1e-12,log?'log':'linear')};
+    if(start.y2){const [a,b]=start.y2.map(Number);next.y2Domain=surface.scaleDomainAround(start.y2,log?Math.sqrt(a*b):(a+b)/2,factor,log?1e-6:1e-30,log?'log':'linear');}
+    surface.setView(next,{reason:'pinch'});
     surface.requestRender('pinch');
    },
    end:()=>surface.requestRender('pinch-end')

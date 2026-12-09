@@ -41,7 +41,7 @@ assert(Math.log10(sci.next.yDomain[1]/sci.next.yDomain[0])<4,'Toolbar zoom-in mu
 
 const model=read('src/core/ui/modules/scientific-curve/model.js');
 const render=read('src/core/ui/modules/scientific-curve/render.js');
-assert(model.includes("yDomain:null},{reason:'axis-scale-toggle'"),'Switching linear/log display must invalidate the old Y viewport so the new scale starts from a correctly padded domain.');
+assert(model.includes("yDomain:null,y2Domain:null},{reason:'axis-scale-toggle'"),'Switching linear/log display must invalidate the old Y viewport so the new scale starts from a correctly padded domain.');
 assert(render.includes("pad=Math.max(.08,span*Number(this.spec.yPaddingFactor??.07))"),'Log autorange must reserve adaptive headroom instead of pinning extrema to the axes.');
 assert(render.includes('dkds-scientific-marker-selection-halo')&&render.includes('hasMarkerSelection&&!selected'),'Selected markers must use a dedicated halo and de-emphasize unselected markers.');
 
