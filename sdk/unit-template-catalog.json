@@ -1822,6 +1822,7 @@
         "input",
         "select",
         "textarea",
+        "display",
         "integrated",
         "analysis-control"
       ],

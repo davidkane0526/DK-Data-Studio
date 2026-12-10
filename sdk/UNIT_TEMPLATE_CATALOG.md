@@ -907,7 +907,7 @@ Legacy plugin-private geometry variables are migration evidence only. Unit Templ
 - Owner: `core`
 - Metric group: `field`
 - Canonical classes: `dkds-field`, `dkds-field-control`
-- Variants: `input`, `select`, `textarea`, `integrated`, `analysis-control`
+- Variants: `input`, `select`, `textarea`, `display`, `integrated`, `analysis-control`
 - Plugin owns: label, optional unit annotation, value, options, validation, source-parity control geometry
 - Core owns: semantic association, label/unit alignment and typography, default geometry/paint when the plugin does not declare accepted detail geometry
 - Purpose: Labeled input/select/textarea control.

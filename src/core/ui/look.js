@@ -53,6 +53,8 @@
   'radius-3':'border-radius:3px',
   'radius-4':'border-radius:4px',
   'radius-5':'border-radius:5px',
+  // The radius of a field control (select, input, display field), for plugin parts that sit beside one.
+  'radius-field':'border-radius:var(--dkui-component-field-radius,7px)',
   'round':'border-radius:50%',
   'flat':'box-shadow:none',
   'surface-shadow':'box-shadow:var(--surface-shadow)',

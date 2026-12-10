@@ -398,6 +398,11 @@
  function createCompactField(units,host,spec){
   return units.field.create(host,{...spec,className:['dkds-compact-field',spec.className].filter(Boolean).join(' ')});
  }
+ // A field that shows content (a badge, a name) but takes no input, at the dense row height. It has the same
+ // label row, height, radius and surface as the compact fields beside it.
+ function createDisplayField(units,host,spec){
+  return createCompactField(units,host,{...spec,kind:'display',variant:'display'});
+ }
  // Layout Units write display on the element itself, so [hidden] alone does not hide them.
  const shownDisplay=new WeakMap();
  function setShown(element,shown){
@@ -462,6 +467,6 @@
  const part=name=>window.DKDSLook.part(name);
  // The two plot icons a plugin may add beside placement and file: "view" and "data".
  const plotIcon=(action,name)=>action?.element?.setAttribute?.('data-dkds-plot-icon',name);
- const api=Object.freeze({language:window.DKDSLanguage,plotIcon,part,plotImage,pageColor,openActivity,setShown,fitOrFold,markRowButton,markHeader,createCompactField,createNumericPad,createPopoverToggle,attachBandSelect,createTree,createRailDrawer,showCompactAlert,createGroupedList});
+ const api=Object.freeze({language:window.DKDSLanguage,plotIcon,part,plotImage,pageColor,openActivity,setShown,fitOrFold,markRowButton,markHeader,createCompactField,createDisplayField,createNumericPad,createPopoverToggle,attachBandSelect,createTree,createRailDrawer,showCompactAlert,createGroupedList});
  window.DKDSUIParts=api;
 })();

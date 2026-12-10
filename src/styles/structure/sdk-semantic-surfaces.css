@@ -316,6 +316,14 @@ body.dkds-modern-ui .dkds-plot-legend-item:hover{
   padding-inline:var(--dkds-field-control-padding-inline,8px);
   line-height:var(--dkds-field-control-line-height,1.15);
 }
+/* A display field (kind 'display') is one control tall: its content is centred in the control's min-height
+   with no block padding of its own. */
+.dkds-field-control[data-dkds-field-display]{
+  display:flex;align-items:center;gap:6px;overflow:hidden;white-space:nowrap;--dkds-field-control-padding-block:0px;
+}
+/* size 'content': the field is as wide as what its control shows (its intrinsic width); a layout that
+   stretches the field still stretches the control. */
+.dkds-field[data-dkds-field-size="content"]>.dkds-field-control{field-sizing:content;min-width:var(--dkds-field-content-min-width,4em)}
 [data-dkds-unit-template="action-v2"][data-dkds-unit-control-height="field"]{
   box-sizing:border-box;
   height:var(--dkds-field-control-min-height,var(--plugin-control-height,32px));
