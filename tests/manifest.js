@@ -2073,6 +2073,10 @@ module.exports = {
       "args": []
     },
     {
+      "file": "tests/test-v37235-popover-above-chrome.js",
+      "args": []
+    },
+    {
       "file": "tests/test-v36721-pre-mobile-repository-hygiene.js",
       "args": []
     },
@@ -4172,6 +4176,10 @@ module.exports = {
     },
     {
       "file": "tests/test-v36720-r7w-scientific-drag-hover-parity.js",
+      "args": []
+    },
+    {
+      "file": "tests/test-v37235-popover-above-chrome.js",
       "args": []
     },
     {

@@ -233,7 +233,7 @@
       list.dataset.dkdsRenderedArtifactRows=String(rows.length);syncArtifactChecks();
     }
     function renderPreview(){
-      const meta=activeMeta();renderDataAction(meta);$('#dcActiveName').textContent=meta?.name||'未选择数据';$('#dcActiveMeta').textContent=meta?`${meta.kind} · ${meta.id}`:'—';
+      const meta=activeMeta();renderDataAction(meta);$('#dcActiveName').textContent=meta?.name||'未选择数据';{const line=$('#dcActiveMeta');line.textContent=meta?({'data.table':'数据表','analysis.result':'分析结果'}[meta.kind]||'数据'):'—';line.title=meta?`${meta.kind} · ${meta.id}`:'';}
       if(!meta){presentation.showPreviewEmpty('暂无数据对象');return;}
       if(meta.kind==='data.table'){
         const columns=ctx.data.artifacts.columnMetadata(meta.id)||[],n=Math.min(Number(meta.rowCount)||0,18),ranges=n?columns.map(column=>ctx.data.artifacts.readColumnRange(meta.id,column.id,{start:0,limit:n})):columns.map(()=>null);
