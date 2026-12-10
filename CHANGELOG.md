@@ -1,3 +1,12 @@
+# 3.72.36 — Display and numeric fields; content-sized fields; centred title-bar row buttons
+
+- `kind:'display'` field (`ctx.ui.parts.createDisplayField`): a box at the field height that shows content (a badge, a name) and takes no input.
+- `size:'content'` makes a field as wide as what it shows.
+- Field corners use the theme token `--dkui-component-field-radius` (look token `radius-field`).
+- `ctx.ui.parts.createNumericField`: a number box that keeps only number characters (`numbersOnly:false` allows expressions). On touch screens it opens the Core number pad instead of the system keyboard.
+- A read-only box is no longer focused by a tap, so it does not call up a keyboard.
+- A + or − row button in a title bar is centred in the bar, with a thin tint instead of an opaque fill.
+
 # 3.72.35 — Popovers above window chrome; readable Data Center header; uniform number length
 
 - Anchored popovers (`.dkds-fixed-popover`) sit at z-index 1450, above the project tabs (1300) and the topbar (1400) and below foreground overlays, so a popover opened from the topbar no longer has its header covered.
