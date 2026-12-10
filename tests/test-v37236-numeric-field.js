@@ -1,0 +1,19 @@
+'use strict';
+// A numeric field takes only number characters and, on touch screens, opens the Core number pad instead of the
+// system keyboard. A read-only field does not take focus from a tap. A row button in a title bar has a thin tint.
+const assert=require('assert'),fs=require('fs'),path=require('path');
+const root=path.resolve(__dirname,'..'),read=file=>fs.readFileSync(path.join(root,file),'utf8');
+const parts=read('src/core/ui/parts-runtime.js');
+assert.match(parts,/function createNumericField\(units,host,spec=\{\}\)\{/);
+assert.match(parts,/inputMode:touch\?'none':\(rest\.inputMode\|\|'decimal'\)/,'touch screens never call up the system keyboard');
+assert.match(parts,/input\.dataset\.dkdsNumeric='true'/);
+assert.match(parts,/clean=raw\.replace\(\/\[\^0-9eE\.\+\\-\]\/g,''\)/,'only number characters are kept');
+assert.match(parts,/\},\{capture:true\}\);/,'the filter runs before the plugin input handler');
+assert.match(parts,/numbersOnly=true,\.\.\.rest\}=spec;[\s\S]*if\(numbersOnly\)input\.addEventListener\('input'/,'boxes that take expressions can opt out');
+assert.match(parts,/numericPad\.open\(input,title,next=>\{\s*input\.value=next;\s*for\(const type of \['input','change'\]\)input\.dispatchEvent/);
+assert.match(parts,/createDisplayField,createNumericField,/);
+assert.match(read('src/core/ui/modules/composition/unit-template-foundation.js'),
+ /if\(tag!=='select'&&!display\)control\.addEventListener\('pointerdown',event=>\{if\(control\.readOnly\)event\.preventDefault\(\);\}\);/,
+ 'a read-only box is not focused by a tap, so it does not look editable');
+assert.match(read('src/styles/unit/parts-state.css'),/:where\(\.dkds-surface-header\) button:where\(:not\(\.dkds-field-control\)\)\[data-dkds-row-button\]\{--dkds-row-base:transparent\}/);
+console.log('numeric field: ok');

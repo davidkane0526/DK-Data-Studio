@@ -398,6 +398,39 @@
  function createCompactField(units,host,spec){
   return units.field.create(host,{...spec,className:['dkds-compact-field',spec.className].filter(Boolean).join(' ')});
  }
+ // A number box at the dense row height. It takes only number characters (digits, sign, point, exponent);
+ // numbersOnly:false keeps other text for boxes that also take expressions.
+ // On touch screens it never calls up the system keyboard: a tap opens the Core number pad, and the value
+ // from the pad is written back with input and change events, then given to onCommit.
+ const tr=(zh,en)=>window.DKDSLanguage?.current?.()==='en'?en:zh;
+ let numericPad=null,openNumeric=null;
+ function createNumericField(units,host,spec={}){
+  const {onCommit,padTitle,padHost,numbersOnly=true,...rest}=spec;
+  const touch=Boolean(window.matchMedia?.('(pointer: coarse)')?.matches);
+  const field=createCompactField(units,host,{...rest,kind:'input',inputMode:touch?'none':(rest.inputMode||'decimal')});
+  const input=field.control;
+  if(!input)return field;
+  input.dataset.dkdsNumeric='true';
+  // Runs before the plugin's own input handler (capture at the target), so it only ever sees a number draft.
+  if(numbersOnly)input.addEventListener('input',()=>{
+   const raw=String(input.value??''),clean=raw.replace(/[^0-9eE.+\-]/g,'');
+   if(clean===raw)return;
+   const at=Math.max(0,(input.selectionStart??raw.length)-(raw.length-clean.length));
+   input.value=clean;input.setSelectionRange?.(at,at);
+  },{capture:true});
+  if(touch)input.addEventListener('focus',()=>{
+   if(input.readOnly||input.disabled)return;
+   numericPad||=createNumericPad({units,tr,field:(target,options)=>createCompactField(units,target,options)});
+   openNumeric?.close?.();openNumeric=null;
+   const title=padTitle||field.label?.textContent||input.getAttribute('aria-label')||'';
+   numericPad.open(input,title,next=>{
+    input.value=next;
+    for(const type of ['input','change'])input.dispatchEvent(new Event(type,{bubbles:true}));
+    onCommit?.(next);
+   },{host:padHost||null,opened:pop=>{openNumeric=pop;},closed:pop=>{if(openNumeric===pop)openNumeric=null;}});
+  });
+  return field;
+ }
  // A field that shows content (a badge, a name) but takes no input, at the dense row height. It has the same
  // label row, height, radius and surface as the compact fields beside it.
  function createDisplayField(units,host,spec){
@@ -467,6 +500,6 @@
  const part=name=>window.DKDSLook.part(name);
  // The two plot icons a plugin may add beside placement and file: "view" and "data".
  const plotIcon=(action,name)=>action?.element?.setAttribute?.('data-dkds-plot-icon',name);
- const api=Object.freeze({language:window.DKDSLanguage,plotIcon,part,plotImage,pageColor,openActivity,setShown,fitOrFold,markRowButton,markHeader,createCompactField,createDisplayField,createNumericPad,createPopoverToggle,attachBandSelect,createTree,createRailDrawer,showCompactAlert,createGroupedList});
+ const api=Object.freeze({language:window.DKDSLanguage,plotIcon,part,plotImage,pageColor,openActivity,setShown,fitOrFold,markRowButton,markHeader,createCompactField,createDisplayField,createNumericField,createNumericPad,createPopoverToggle,attachBandSelect,createTree,createRailDrawer,showCompactAlert,createGroupedList});
  window.DKDSUIParts=api;
 })();
