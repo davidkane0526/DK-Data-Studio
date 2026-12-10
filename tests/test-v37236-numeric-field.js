@@ -16,4 +16,5 @@ assert.match(read('src/core/ui/modules/composition/unit-template-foundation.js')
  /if\(tag!=='select'&&!display\)control\.addEventListener\('pointerdown',event=>\{if\(control\.readOnly\)event\.preventDefault\(\);\}\);/,
  'a read-only box is not focused by a tap, so it does not look editable');
 assert.match(read('src/styles/unit/parts-state.css'),/:where\(\.dkds-surface-header\) button:where\(:not\(\.dkds-field-control\)\)\[data-dkds-row-button\]\{--dkds-row-base:transparent\}/);
+assert.match(read('src/styles/structure/sdk-semantic-surfaces.css'),/:is\(\.dkds-surface-header,\.dkds-content-header\) \[data-dkds-unit-template="action-v2"\]\[data-dkds-row-button\]\{align-self:center\}/,'a row button in a title bar is centred');
 console.log('numeric field: ok');
