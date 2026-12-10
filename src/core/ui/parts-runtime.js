@@ -412,13 +412,13 @@
   if(!input)return field;
   input.setAttribute?.('data-dkds-numeric','true');
   // Runs before the plugin's own input handler (capture at the target), so it only ever sees a number draft.
-  if(numbersOnly)input.addEventListener('input',()=>{
+  if(numbersOnly)input.addEventListener?.('input',()=>{
    const raw=String(input.value??''),clean=raw.replace(/[^0-9eE.+\-]/g,'');
    if(clean===raw)return;
    const at=Math.max(0,(input.selectionStart??raw.length)-(raw.length-clean.length));
    input.value=clean;input.setSelectionRange?.(at,at);
   },{capture:true});
-  if(touch)input.addEventListener('focus',()=>{
+  if(touch)input.addEventListener?.('focus',()=>{
    if(input.readOnly||input.disabled)return;
    numericPad||=createNumericPad({units,tr,field:(target,options)=>createCompactField(units,target,options)});
    openNumeric?.close?.();openNumeric=null;

@@ -9,7 +9,7 @@ assert.match(parts,/inputMode:touch\?'none':\(rest\.inputMode\|\|'decimal'\)/,'t
 assert.match(parts,/input\.setAttribute\?\.\('data-dkds-numeric','true'\);/);
 assert.match(parts,/clean=raw\.replace\(\/\[\^0-9eE\.\+\\-\]\/g,''\)/,'only number characters are kept');
 assert.match(parts,/\},\{capture:true\}\);/,'the filter runs before the plugin input handler');
-assert.match(parts,/numbersOnly=true,\.\.\.rest\}=spec;[\s\S]*if\(numbersOnly\)input\.addEventListener\('input'/,'boxes that take expressions can opt out');
+assert.match(parts,/numbersOnly=true,\.\.\.rest\}=spec;[\s\S]*if\(numbersOnly\)input\.addEventListener\?\.\('input'/,'boxes that take expressions can opt out');
 assert.match(parts,/numericPad\.open\(input,title,next=>\{\s*input\.value=next;\s*for\(const type of \['input','change'\]\)input\.dispatchEvent/);
 assert.match(parts,/createDisplayField,createNumericField,/);
 assert.match(read('src/core/ui/modules/composition/unit-template-foundation.js'),
