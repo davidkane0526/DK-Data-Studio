@@ -11,6 +11,7 @@ assert.match(foundation,/control\.className='dkds-field-control'/,'a display fie
 assert.match(read('src/core/ui/modules/composition/unit-template-spec.js'),/'textarea','display'/);
 const css=read('src/styles/structure/sdk-semantic-surfaces.css');
 assert.match(css,/\.dkds-field-control\[data-dkds-field-display\]\{[^}]*--dkds-field-control-padding-block:0px;/);
+assert.match(css,/data-dkds-field-display\]\{[^}]*max-height:var\(--dkds-field-control-min-height/,'never taller than the selects beside it');
 assert.match(css,/\.dkds-field\[data-dkds-field-size="content"\]>\.dkds-field-control\{field-sizing:content/);
 const parts=read('src/core/ui/parts-runtime.js');
 assert.match(parts,/function createDisplayField\(units,host,spec\)\{\s*return createCompactField\(units,host,\{\.\.\.spec,kind:'display',variant:'display'\}\);/);
