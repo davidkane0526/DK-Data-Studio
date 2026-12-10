@@ -239,7 +239,11 @@
         const columns=ctx.data.artifacts.columnMetadata(meta.id)||[],n=Math.min(Number(meta.rowCount)||0,18),ranges=n?columns.map(column=>ctx.data.artifacts.readColumnRange(meta.id,column.id,{start:0,limit:n})):columns.map(()=>null);
         const cell=(columnIndex,rowIndex)=>ranges[columnIndex]?.values?.[rowIndex],artifact=activeArtifact();
         const tableColumns=[{key:'__index',label:'#',sortable:false},...columns.map(c=>({key:String(c.id),label:String(c.name||c.id),unit:c.unit||''}))];
-        const rows=Array.from({length:n},(_,r)=>{const row={rowId:D.rowId(artifact,r),__index:r+1};columns.forEach((c,index)=>{const value=cell(index,r);row[String(c.id)]=Number.isFinite(value)?Number(value).toPrecision(7):String(value??'');});return row;});
+        // Every number of a column shows with the same length: 7 significant digits padded with zeros
+        // (C "%#.7g": -3.000000, 0.05000000, 1.923858e-13); a column of whole numbers stays integers.
+        const significant=v=>{if(v===0)return '0.000000';const [m,p]=v.toExponential(6).split('e'),e=Number(p);return e<-4||e>=7?m+'e'+(e<0?'-':'+')+String(Math.abs(e)).padStart(2,'0'):v.toFixed(6-e);};
+        const whole=columns.map((c,index)=>Array.from({length:n},(_,r)=>cell(index,r)).every(v=>!Number.isFinite(v)||Number.isInteger(Number(v))));
+        const rows=Array.from({length:n},(_,r)=>{const row={rowId:D.rowId(artifact,r),__index:r+1};columns.forEach((c,index)=>{const value=cell(index,r);row[String(c.id)]=Number.isFinite(value)?(whole[index]?String(Number(value)):significant(Number(value))):String(value??'');});return row;});
         presentation.showPreviewTable(tableColumns,rows,{note:Number(meta.rowCount||0)>n?`预览前 ${n} / ${meta.rowCount} 行`:'',selection:{artifactId:String(meta.id),rowId:({rowData})=>String(rowData?.rowId||''),type:'data.point',role:'row',source:'data-center-table'}});return;
       }
       const a=activeArtifact();if(a?.kind==='result.analysis'){
