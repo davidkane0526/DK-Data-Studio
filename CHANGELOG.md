@@ -1,3 +1,9 @@
+# 3.72.35 — Popovers above window chrome; readable Data Center header; uniform number length
+
+- Anchored popovers (`.dkds-fixed-popover`) sit at z-index 1450, above the project tabs (1300) and the topbar (1400) and below foreground overlays, so a popover opened from the topbar no longer has its header covered.
+- Data Center header shows a readable kind (数据表 / 分析结果 / 数据); the artifact kind and ID move to the hover title.
+- Data Center preview: numbers in a column share one length, 7 significant digits padded with zeros (C `%#.7g`: -3.000000, 0.05000000, 1.923858e-13); whole-number columns stay integers.
+
 # 3.72.34 — Plot point hover; Android language icon overlap
 
 - Scientific curves show a small tip when the pointer is over a data point: the curve name, the point number and its x and y. A plugin may write its own lines with `formatPointTooltip({curve,point,index})`, or turn it off with `pointTooltip:false`. The tip takes no pointer events, so box zoom, wheel zoom and curve clicks are unchanged. The code lives in `scientific-curve/point-tip.js`.
