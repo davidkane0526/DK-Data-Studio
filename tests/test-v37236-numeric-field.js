@@ -6,7 +6,7 @@ const root=path.resolve(__dirname,'..'),read=file=>fs.readFileSync(path.join(roo
 const parts=read('src/core/ui/parts-runtime.js');
 assert.match(parts,/function createNumericField\(units,host,spec=\{\}\)\{/);
 assert.match(parts,/inputMode:touch\?'none':\(rest\.inputMode\|\|'decimal'\)/,'touch screens never call up the system keyboard');
-assert.match(parts,/input\.dataset\.dkdsNumeric='true'/);
+assert.match(parts,/input\.setAttribute\?\.\('data-dkds-numeric','true'\);/);
 assert.match(parts,/clean=raw\.replace\(\/\[\^0-9eE\.\+\\-\]\/g,''\)/,'only number characters are kept');
 assert.match(parts,/\},\{capture:true\}\);/,'the filter runs before the plugin input handler');
 assert.match(parts,/numbersOnly=true,\.\.\.rest\}=spec;[\s\S]*if\(numbersOnly\)input\.addEventListener\('input'/,'boxes that take expressions can opt out');

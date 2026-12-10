@@ -410,7 +410,7 @@
   const field=createCompactField(units,host,{...rest,kind:'input',inputMode:touch?'none':(rest.inputMode||'decimal')});
   const input=field.control;
   if(!input)return field;
-  input.dataset.dkdsNumeric='true';
+  input.setAttribute?.('data-dkds-numeric','true');
   // Runs before the plugin's own input handler (capture at the target), so it only ever sees a number draft.
   if(numbersOnly)input.addEventListener('input',()=>{
    const raw=String(input.value??''),clean=raw.replace(/[^0-9eE.+\-]/g,'');
