@@ -63,8 +63,9 @@ export const shellStyles = StyleSheet.create({
   statusGlyphGridD: { position:'absolute', right:1.2, bottom:1.2, width:4, height:4, borderWidth:.8, borderRadius:.8 },
   statusGlyphMemory: { position:'absolute', left:1, top:2.2, width:10, height:7.6, borderWidth:.8, borderRadius:1.4 },
   statusGlyphMemoryLine: { position:'absolute', left:3, top:5.6, width:6, height:.8, borderRadius:.4 },
-  statusGlyphLanguageWen: { position:'absolute', left:-.5, top:-1, width:8, fontSize:7.5, lineHeight:9, textAlign:'center', includeFontPadding:false, fontWeight:'400' },
-  statusGlyphLanguageA: { position:'absolute', right:-.5, bottom:-1, width:6, fontSize:7, lineHeight:8, textAlign:'center', includeFontPadding:false, fontWeight:'600' },
+  // 文 sits in the top 8 px and A in the bottom 8 px of the 12 px box, so the two glyphs overlap by half their height.
+  statusGlyphLanguageWen: { position:'absolute', left:-.5, top:0, width:8, fontSize:7.5, lineHeight:8, textAlign:'center', includeFontPadding:false, fontWeight:'400' },
+  statusGlyphLanguageA: { position:'absolute', right:-.5, bottom:0, width:6, fontSize:7, lineHeight:8, textAlign:'center', includeFontPadding:false, fontWeight:'600' },
   statusGlyphTheme: { position:'absolute', left:1.5, top:1.5, width:9, height:9, borderWidth:.8, borderRadius:5 },
   statusGlyphThemeHalf: { position:'absolute', left:2.3, top:2.3, width:4.1, height:7.4, borderTopLeftRadius:4, borderBottomLeftRadius:4 },
   statusGlyphTerminal: { position:'absolute', left:1, top:2, width:10, height:8, borderWidth:.8, borderRadius:1.5 },

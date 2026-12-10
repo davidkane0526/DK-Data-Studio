@@ -234,6 +234,10 @@
       "path": "src/core/ui/modules/scientific-curve/navigation.js"
     },
     {
+      "id": "ui/scientific-curve/point-tip",
+      "path": "src/core/ui/modules/scientific-curve/point-tip.js"
+    },
+    {
       "id": "ui/scientific-curve/render",
       "path": "src/core/ui/modules/scientific-curve/render.js"
     },

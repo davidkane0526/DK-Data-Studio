@@ -302,3 +302,7 @@ html[data-dkds-host="mobile"].react-native-client body.dkds-modern-ui.dkds-table
 .dkds-scientific-auto-legend.is-bottom::-webkit-scrollbar-track{background:transparent}
 .dkds-scientific-auto-legend.is-top::-webkit-scrollbar-thumb,
 .dkds-scientific-auto-legend.is-bottom::-webkit-scrollbar-thumb{background:var(--border-strong);border-radius:999px}
+/* Data point hover tip: number, x and y of the point under the pointer. */
+.dkds-scientific-point-tip-box{fill:var(--surface-primary);stroke:var(--border-strong);stroke-width:1px}
+.dkds-scientific-point-tip-text{fill:var(--text-primary);font-size:11px;font-variant-numeric:tabular-nums}
+.dkds-scientific-point-tip-dot{fill:none;stroke-width:2px}

@@ -20,4 +20,12 @@ for(const [label,source] of [['ScientificCurve',curve],['ChartRuntime',chart]]){
 assert(css.includes('[data-dkds-component-identity="floatingChrome"].dkds-integrated-action-group>')&&css.includes('[data-dkds-component-identity="toolbarAction"]:hover:not(:disabled)'), 'Floating scientific children must use canonical ToolbarAction hover paint.');
 assert(!/\.dkds-scientific-nav-drag\s*\{[^}]*(?:background|border(?:-color)?|box-shadow|color)\s*:/s.test(semantics),'Drag semantics CSS must not repaint the handle independently.');
 assert(diagnostics.includes("assert(drag.tagName==='BUTTON'"),'Windows visual diagnostics must protect native-button drag-handle identity.');
+// 3.72.34: hovering a data point shows its number, x and y; the tip never takes pointer events.
+{
+  const tip=read('src/core/ui/modules/scientific-curve/point-tip.js'),render=read('src/core/ui/modules/scientific-curve/render.js');
+  assert(render.includes("require('./point-tip')")&&render.includes("this.spec.pointTooltip!==false)installPointTip("),'The curve renderer installs the point tip unless pointTooltip is false.');
+  assert(tip.includes("call(present,'pointer-events','none')"),'The point tip must not take pointer events.');
+  assert(tip.includes('formatPointTooltip')&&tip.includes("'#'+(best.index+1)"),'The tip shows the 1-based point number and lets plugins format the lines.');
+  assert(read('src/core/ui/composition/composition.json').includes('scientific-curve/point-tip.js'),'point-tip.js is declared in the UI composition.');
+}
 console.log('v3.67.20 R7W scientific navigation drag hover parity PASS.');

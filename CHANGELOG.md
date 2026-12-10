@@ -1,3 +1,8 @@
+# 3.72.34 — Plot point hover; Android language icon overlap
+
+- Scientific curves show a small tip when the pointer is over a data point: the curve name, the point number and its x and y. A plugin may write its own lines with `formatPointTooltip({curve,point,index})`, or turn it off with `pointTooltip:false`. The tip takes no pointer events, so box zoom, wheel zoom and curve clicks are unchanged. The code lives in `scientific-curve/point-tip.js`.
+- Android status bar language icon: 文 and A now overlap by half their height (文 in the top 8 px, A in the bottom 8 px of the 12 px slot). Needs a new APK.
+
 # 3.72.33 — Android language icon keeps its look
 
 - Reverts the one-character 文 icon of 3.72.32. The Android status bar draws the language icon as on desktop, 文 top left and A bottom right, inside the 12 px icon slot, instead of one text line that wrapped into a stack.
