@@ -244,13 +244,13 @@ button:where(:not(.dkds-field-control))[data-dkds-row-button="remove"]:not(:empt
  font-size:0
 }
 button:where(:not(.dkds-field-control))[data-dkds-row-button]::after{
- content:'';position:absolute;inset:0;margin:auto;inline-size:10px;block-size:1px;background:currentColor;pointer-events:none
+ content:'';position:absolute;inset:0;margin:auto;inline-size:var(--dkds-row-glyph,10px);block-size:1px;background:currentColor;pointer-events:none
 }
 button:where(:not(.dkds-field-control))[data-dkds-row-button="remove"]::after{
  background:var(--dkds-row-remove)
 }
 button:where(:not(.dkds-field-control))[data-dkds-row-button="add"]::before{
- content:'';position:absolute;inset:0;margin:auto;inline-size:1px;block-size:10px;background:currentColor;pointer-events:none
+ content:'';position:absolute;inset:0;margin:auto;inline-size:1px;block-size:var(--dkds-row-glyph,10px);background:currentColor;pointer-events:none
 }
 [data-dkds-nav-rail="true"][data-dkds-nav-rail] :is(.dkds-tree-branch,.dkds-tree-groups,.dkds-tree-group,.dkds-tree-leaves,.dkds-tree-row){
  gap:0;margin:0;padding:0;border-inline-start:0;inline-size:100%

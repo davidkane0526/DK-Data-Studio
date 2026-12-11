@@ -333,6 +333,14 @@ body.dkds-modern-ui .dkds-plot-legend-item:hover{
 }
 /* In a title bar a + or - row button is centred in the bar, not lined up with the bottom of a field. */
 :is(.dkds-surface-header,.dkds-content-header) [data-dkds-unit-template="action-v2"][data-dkds-row-button]{align-self:center}
+/* There it is also smaller: no taller than the title line, so the bar keeps its height and nothing is clipped by
+   a bar that hides overflow (the mobile title bars do). */
+:is(.dkds-surface-header,.dkds-content-header) button[data-dkds-unit-template="action-v2"][data-dkds-row-button]{
+  --dkds-row-button-size:var(--dkds-header-row-button-size,20px);--dkds-row-glyph:8px;
+  box-sizing:border-box;padding:0;flex:0 0 auto;
+  height:var(--dkds-row-button-size);min-height:var(--dkds-row-button-size);max-height:var(--dkds-row-button-size);
+  width:var(--dkds-row-button-size);min-width:var(--dkds-row-button-size);max-width:var(--dkds-row-button-size);
+}
 .dkds-check{display:flex;align-items:center;gap:7px;font-size:var(--plugin-font-label,12px)}
 .dkds-check>input[type="checkbox"],.dkds-check>input[type="radio"]{width:auto;height:auto;margin:0}
 .dkds-chip{display:inline-flex;align-items:center;gap:5px;min-height:22px;padding:2px 7px;font-size:var(--plugin-font-meta,11px);line-height:1.2}
