@@ -1,3 +1,7 @@
+# 3.72.37 — Smaller title-bar row buttons
+
+- A + or − row button in a title bar is 20px (`--dkds-header-row-button-size`) with an 8px glyph (`--dkds-row-glyph`), no taller than the title line. The bar keeps its height, and mobile title bars, which hide overflow, no longer cut the button off.
+
 # 3.72.36 — Display and numeric fields; content-sized fields; centred title-bar row buttons
 
 - `kind:'display'` field (`ctx.ui.parts.createDisplayField`): a box at the field height that shows content (a badge, a name) and takes no input.
