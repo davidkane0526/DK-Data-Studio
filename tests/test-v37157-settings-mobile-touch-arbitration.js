@@ -32,7 +32,7 @@ assert(unit.includes("const mobileBoxGesture=String(spec.mobileBoxGesture||'none
 assert(unit.includes('UNIT_SCIENTIFIC_MOBILE_BOX_GESTURE_INVALID'),'Unit must validate explicit Mobile box gesture declarations.');
 const renderer=read('src/core/ui/modules/scientific-curve/render.js');
 assert(renderer.includes("if(touchLike&&String(this.spec.mobileBoxGesture||'none')==='none')return"),'Scientific renderer must not start a drag-box on touch/pen without explicit declaration.');
-assert(renderer.includes("resolvedIntent=drag.mobileIntent&&drag.mobileIntent!=='none'?drag.mobileIntent:decision.intent"),'An explicit Mobile box declaration must determine the touch-box intent without requiring keyboard modifiers.');
+assert(renderer.includes("resolvedIntent=drag.mobileIntent&&drag.mobileIntent!=='none'?drag.mobileIntent:this.boxIntent(decision)"),'An explicit Mobile box declaration must determine the touch-box intent without requiring keyboard modifiers.');
 const model=read('src/core/ui/modules/scientific-curve/model.js');
 assert(model.includes("this.target.dataset.dkdsMobileBoxGesture=String(spec.mobileBoxGesture||'none')"),'Scientific surface must expose the resolved Mobile gesture policy for platform CSS/diagnostics.');
 const dts=read('sdk/plugin-api.d.ts');

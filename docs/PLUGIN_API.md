@@ -398,6 +398,8 @@ When a trace/point Entity is focused, ScientificPlot automatically emphasizes th
 
 For Core `ScientificCurveSurface` (D3/SVG), declare `interaction` and stable `entityId` values on curves/markers. The surface derives the focused parent curve through the Entity graph and owns the same focus styling. Core also owns snapping, direct-manipulation geometry, post-drag click suppression, zoom/range gestures and range/window handles. Describe editable geometry through `getManipulators()`. Use `onManipulationPreview` only for pointer-rate visual feedback and persist domain/project state from the one-shot `onManipulationCommit` payload. A `range` manipulator always commits the complete `{start,end}` geometry even when only one handle moved. Domain callbacks remain optional for commands such as “open inspector” or “create manual peak”.
 
+Dragging a box on a scientific curve plot zooms to that region by default. A plot with `onRangeSelect` receives the region for its own action. Explicit interaction bindings and mobile gesture settings retain their declared behavior.
+
 Use `ctx.ui.plotViews.bind(...)` for generic chart chrome, placement and CSV/image export:
 
 ```js

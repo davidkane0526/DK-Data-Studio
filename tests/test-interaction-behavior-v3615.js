@@ -67,4 +67,9 @@ assert(profile.resolve({gesture:'key',target:'keyboard',chord:'Ctrl+ArrowLeft',e
 profile.route({gesture:'click',target:'curve',event:{shiftKey:true},payload:{x:1}});
 assert(commandCalls.length===1&&commandCalls[0].id==='test.add'&&commandCalls[0].payload.x===1,'Behavior route must invoke the Command Registry with the semantic payload.');
 profile.dispose();
+const boxIntent=fakeWindow.DKDSUI.ScientificCurveSurface.prototype.boxIntent;
+const fallback={intent:'select-region',binding:{id:'core.background.select-region'}};
+assert(boxIntent.call({spec:{}},fallback)==='zoom-box','Plain box drag zooms if a plot has no region action.');
+assert(boxIntent.call({spec:{onRangeSelect(){}}},fallback)==='select-region','A plot region action retains the plain box drag.');
+assert(boxIntent.call({spec:{}},{intent:'command',binding:{id:'plugin.box'}})==='command','Explicit box bindings retain their intent.');
 console.log('v3.61.5 Interaction Behavior / command arbitration architecture checks passed.');
