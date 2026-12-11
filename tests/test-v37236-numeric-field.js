@@ -17,6 +17,6 @@ assert.match(read('src/core/ui/modules/composition/unit-template-foundation.js')
  'a read-only box is not focused by a tap, so it does not look editable');
 assert.match(read('src/styles/unit/parts-state.css'),/:where\(\.dkds-surface-header\) button:where\(:not\(\.dkds-field-control\)\)\[data-dkds-row-button\]\{--dkds-row-base:transparent\}/);
 assert.match(read('src/styles/structure/sdk-semantic-surfaces.css'),/:is\(\.dkds-surface-header,\.dkds-content-header\) \[data-dkds-unit-template="action-v2"\]\[data-dkds-row-button\]\{align-self:center\}/,'a row button in a title bar is centred');
-assert.match(read('src/styles/structure/sdk-semantic-surfaces.css'),/--dkds-row-button-size:var\(--dkds-header-row-button-size,20px\);--dkds-row-glyph:8px;/,'title-bar row buttons are smaller');
+assert.match(read('src/styles/unit/parts-state.css'),/--dkds-row-button-size:var\(--dkds-header-row-button-size,20px\);--dkds-row-glyph:8px;/,'title-bar row buttons are smaller');
 assert.match(read('src/styles/unit/parts-state.css'),/inline-size:var\(--dkds-row-glyph,10px\);block-size:1px/);
 console.log('numeric field: ok');

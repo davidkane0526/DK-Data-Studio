@@ -240,6 +240,14 @@ button:where(:not(.dkds-field-control))[data-dkds-row-button="remove"]{
  background:color-mix(in srgb,var(--dkds-row-remove) 9%,var(--dkds-row-base)) padding-box;
  block-size:28px;min-block-size:28px;max-block-size:28px;padding-block:0
 }
+/* In a title bar the + and - are smaller: no taller than the title line, so the bar keeps its height and a bar
+   that hides overflow (the mobile title bars do) does not cut them off. */
+:is(.dkds-surface-header,.dkds-content-header) button:where(:not(.dkds-field-control))[data-dkds-row-button]{
+ --dkds-row-button-size:var(--dkds-header-row-button-size,20px);--dkds-row-glyph:8px;
+ padding:0;flex:0 0 auto;
+ block-size:var(--dkds-row-button-size);min-block-size:var(--dkds-row-button-size);max-block-size:var(--dkds-row-button-size);
+ inline-size:var(--dkds-row-button-size);min-inline-size:var(--dkds-row-button-size);max-inline-size:var(--dkds-row-button-size)
+}
 button:where(:not(.dkds-field-control))[data-dkds-row-button="remove"]:not(:empty){
  font-size:0
 }
