@@ -32,7 +32,6 @@ for(const token of [
   "surfaceActive:LIGHT_EMERALD.fill,surfaceSelected:'#6F50FF'",
   "textActive:'#FFFFFF',textSelected:'#FFFFFF'",
   "primary:{surface:'#6F50FF',surfaceHover:'#5F3FF1',text:'#FFFFFF',textActive:'#FFFFFF'",
-  "secondary:{surface:LIGHT_EMERALD.fill,surfaceHover:LIGHT_EMERALD.fillHover,text:'#FFFFFF',textActive:'#FFFFFF'",
   "selected:{surface:'#6F50FF',text:'#FFFFFF'",
   "active:{surface:LIGHT_EMERALD.fill,text:'#FFFFFF'"
 ])assert(aurora.includes(token),`Aurora light semantic state is missing ${token}`);

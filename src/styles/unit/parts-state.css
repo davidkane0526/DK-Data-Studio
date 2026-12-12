@@ -226,7 +226,7 @@
 }
 /* The + and - of a parameter row: opaque edges, the minus red, both drawn as lines. */
 button:where(:not(.dkds-field-control))[data-dkds-row-button]{
- --dkds-row-add:rgb(15 159 154);--dkds-row-remove:var(--danger,rgb(210 59 69));--dkds-row-base:var(--surface-primary,white);
+ --dkds-row-add:var(--dkds-light-action-tone,rgb(15 159 154));--dkds-row-remove:var(--danger,rgb(210 59 69));--dkds-row-base:var(--surface-primary,white);
  box-sizing:border-box;border-radius:6px;box-shadow:none;opacity:1
 }
 /* In a title bar the + and - sit on the bar's own colour: a thin tint of their colour, not a solid block. */

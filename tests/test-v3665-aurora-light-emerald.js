@@ -20,7 +20,6 @@ for(const token of [
   "fillHover:'#07996F'",
   "accentAlt:LIGHT_EMERALD.accent",
   "surfaceActive:LIGHT_EMERALD.softSurface",
-  "secondary:{surface:LIGHT_EMERALD.fill,surfaceHover:LIGHT_EMERALD.fillHover,text:'#FFFFFF'",
   "active:{surface:LIGHT_EMERALD.softSurface,text:LIGHT_EMERALD.text",
   "edgeGlow:LIGHT_EMERALD.accent"
 ])assert(aurora.includes(token),`Aurora light emerald contract missing ${token}`);
@@ -28,4 +27,5 @@ for(const token of [
 assert(!aurora.includes("'#008B97'")&&!aurora.includes("'#00818C'"),'The reverted deep cyan-teal action fills must not return.');
 assert(aurora.includes("seriesPalette:['#6F5CFF','#00B8C8'"),'Scientific series palette must remain unchanged by the UI interaction-color refinement.');
 
-console.log('v3.66.5+ Aurora light emerald PASS: secondary stays filled, while light active toolbar actions use the accepted mint/teal state.');
+assert(!aurora.includes('secondary:{'),'Aurora must not repaint secondary commands; they share the Core light tint of the row + button (V3.72.38).');
+console.log('v3.66.5+ Aurora light emerald PASS: secondary uses the shared light tint, while light active toolbar actions use the accepted mint/teal state.');

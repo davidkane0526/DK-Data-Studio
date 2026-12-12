@@ -3,6 +3,7 @@ module.exports = {
     { "file": "tests/test-v3724-core-ui-services.js", "args": [] },
     { "file": "tests/test-v37236-display-field.js", "args": [] },
     { "file": "tests/test-v37236-numeric-field.js", "args": [] },
+    { "file": "tests/test-v37238-secondary-light-tint.js", "args": [] },
     { "file": "tests/test-dkds-no-builtin-4200-external-plugin.js", "args": [] },
     { "file": "tests/test-dkds-no-product-code.js", "args": [] },
     { "file": "tests/test-dkds-github-update-403.js", "args": [] },

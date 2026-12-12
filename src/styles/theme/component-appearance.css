@@ -116,6 +116,7 @@ body.dkds-modern-ui [data-dkds-component-identity="toolbarAction"]{
   --dkds-ca-action-shadow-selected:var(--dkui-component-toolbar-action-shadow-selected,var(--dkds-ca-action-shadow));
   background:var(--dkds-ca-action-surface);color:var(--dkds-ca-action-text);-webkit-text-fill-color:currentColor;border:1px solid var(--dkds-ca-action-border);border-radius:var(--dkui-component-toolbar-action-radius,var(--ui-control-radius,8px));box-shadow:var(--dkds-ca-action-shadow)
 }
+:root{--dkds-light-action-tone:rgb(15 159 154)}
 /* Theme 3.10 resolves standalone/grouped appearance through Component Context. */
 /* Controlled Theme 3.10 component variants. Theme declares values; Core owns
    the fixed variant vocabulary, including hover/pressed state consumption. */
@@ -133,17 +134,19 @@ body.dkds-modern-ui [data-dkds-component-identity="toolbarAction"][data-dkds-com
 }
 
 /* Theme 3.10 depth is resolved by Core from Component Context + Material Role. */
+/* Secondary (green) commands share the look of the row + button: a thin tint of one tone,
+   the tone as label and edge. The tone lives in :root so both read the same value. */
 body.dkds-modern-ui [data-dkds-component-identity="toolbarAction"][data-dkds-component-variant="secondary"]{
-  --dkds-ca-action-surface:var(--dkui-component-toolbar-action-variant-secondary-surface,var(--dkui-accent-alt-soft));
-  --dkds-ca-action-surface-hover:var(--dkui-component-toolbar-action-variant-secondary-surface-hover,var(--dkui-component-toolbar-action-variant-secondary-surface,var(--dkui-accent-alt-soft)));
-  --dkds-ca-action-surface-active:var(--dkui-component-toolbar-action-variant-secondary-surface-active,var(--dkui-component-toolbar-action-variant-secondary-surface,var(--dkui-accent-alt-soft)));
-  --dkds-ca-action-surface-selected:var(--dkui-component-toolbar-action-variant-secondary-surface-selected,var(--dkui-component-toolbar-action-variant-secondary-surface,var(--dkui-accent-alt-soft)));
-  --dkds-ca-action-text:var(--dkui-component-toolbar-action-variant-secondary-text,var(--dkui-accent-alt));
-  --dkds-ca-action-text-active:var(--dkui-component-toolbar-action-variant-secondary-text-active,var(--dkui-component-toolbar-action-variant-secondary-text,var(--dkui-accent-alt)));
-  --dkds-ca-action-text-selected:var(--dkui-component-toolbar-action-variant-secondary-text-selected,var(--dkui-component-toolbar-action-variant-secondary-text,var(--dkui-accent-alt)));
-  --dkds-ca-action-border:var(--dkui-component-toolbar-action-variant-secondary-border,color-mix(in srgb,var(--dkui-accent-alt) 32%,var(--dkui-control-border)));
-  --dkds-ca-action-border-hover:var(--dkui-component-toolbar-action-variant-secondary-border-hover,var(--dkui-component-toolbar-action-variant-secondary-border,var(--dkui-control-border)));
-  --dkds-ca-action-border-active:var(--dkui-component-toolbar-action-variant-secondary-border-active,var(--dkui-component-toolbar-action-variant-secondary-border,var(--dkui-selection-border)))
+  --dkds-ca-action-surface:var(--dkui-component-toolbar-action-variant-secondary-surface,color-mix(in srgb,var(--dkds-light-action-tone) 10%,transparent));
+  --dkds-ca-action-surface-hover:var(--dkui-component-toolbar-action-variant-secondary-surface-hover,color-mix(in srgb,var(--dkds-light-action-tone) 16%,transparent));
+  --dkds-ca-action-surface-active:var(--dkui-component-toolbar-action-variant-secondary-surface-active,color-mix(in srgb,var(--dkds-light-action-tone) 22%,transparent));
+  --dkds-ca-action-surface-selected:var(--dkui-component-toolbar-action-variant-secondary-surface-selected,color-mix(in srgb,var(--dkds-light-action-tone) 22%,transparent));
+  --dkds-ca-action-text:var(--dkui-component-toolbar-action-variant-secondary-text,var(--dkds-light-action-tone));
+  --dkds-ca-action-text-active:var(--dkui-component-toolbar-action-variant-secondary-text-active,var(--dkui-component-toolbar-action-variant-secondary-text,var(--dkds-light-action-tone)));
+  --dkds-ca-action-text-selected:var(--dkui-component-toolbar-action-variant-secondary-text-selected,var(--dkui-component-toolbar-action-variant-secondary-text,var(--dkds-light-action-tone)));
+  --dkds-ca-action-border:var(--dkui-component-toolbar-action-variant-secondary-border,var(--dkds-light-action-tone));
+  --dkds-ca-action-border-hover:var(--dkui-component-toolbar-action-variant-secondary-border-hover,var(--dkui-component-toolbar-action-variant-secondary-border,var(--dkds-light-action-tone)));
+  --dkds-ca-action-border-active:var(--dkui-component-toolbar-action-variant-secondary-border-active,var(--dkui-component-toolbar-action-variant-secondary-border,var(--dkds-light-action-tone)))
 }
 body.dkds-modern-ui [data-dkds-component-identity="toolbarAction"][data-dkds-component-variant="active"]{
   --dkds-ca-action-surface:var(--dkui-component-toolbar-action-variant-active-surface,var(--dkui-component-toolbar-action-surface-active,var(--dkui-active-surface)));
@@ -392,7 +395,7 @@ body.dkds-modern-ui [data-dkds-component-identity="toolbarAction"][data-dkds-com
    own fill, border and indicator colors; Core owns legibility. */
 html[data-dkds-theme="dark"] body.dkds-modern-ui [data-dkds-component-identity="toolbarAction"]:is(
   .primary,.strong,.active,.selected,[aria-pressed="true"],[aria-selected="true"],
-  [data-dkds-component-variant="primary"],[data-dkds-component-variant="secondary"],
+  [data-dkds-component-variant="primary"],
   [data-dkds-component-variant="active"],[data-dkds-component-variant="selected"]
 ){color:#fff;-webkit-text-fill-color:#fff}
 html[data-dkds-theme="dark"] body.dkds-modern-ui [data-dkds-component-identity="tab"]:is(
@@ -494,12 +497,10 @@ body.dkds-modern-ui input[type="number"]::-webkit-outer-spin-button{-webkit-appe
 @media(max-width:540px){#updatePanel .dkds-update-choices{grid-template-columns:1fr}}
 
 /* Unit appearance, added after the Core theme. */
-/* Green (secondary) buttons: a pure green edge in every state. Core mixes 68% of the grey
-   control border into it, and mixing in the surface colour looks grey on tablets. */
-body.dkds-modern-ui button[data-dkds-component-variant="secondary"][data-dkds-component-identity][data-dkds-component-variant],
-body.dkds-modern-ui button[data-dkds-component-variant="secondary"][data-dkds-component-identity][data-dkds-component-variant]:is(:hover,:active,:focus,:disabled){
- border:1px solid var(--dkui-accent-alt);background-clip:padding-box;
- -webkit-tap-highlight-color:transparent
+/* Green (secondary) buttons: the tint stays inside the edge, and a tap shows no grey flash.
+   Their colours come from the secondary variant tokens above. */
+body.dkds-modern-ui button[data-dkds-component-variant="secondary"][data-dkds-component-identity]{
+ background-clip:padding-box;-webkit-tap-highlight-color:transparent
 }
 body.dkds-modern-ui button[data-dkds-component-variant="secondary"][data-dkds-component-identity]:not(:focus-visible){box-shadow:none;outline:none}
 /* The theme's header colours at half strength, for cells that act as a header. */

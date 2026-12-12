@@ -4,7 +4,7 @@ function digest(root,{include=()=>true}={}){const files=[];function walk(dir){fo
 const blobSha=file=>{const bytes=fs.readFileSync(file),header=Buffer.from('blob '+bytes.length+'\x00');return crypto.createHash('sha1').update(header).update(bytes).digest('hex');};
 const NON_MIGRATING_EXCLUDED=['ter-analysis/','pulse-analysis/','resonance-workbench/','data-center/','pulse-sampler-tool/','transfer-vth-lab/','keithley-4200/','_template/'];
 const EXPECTED_NON_MIGRATING_BLOBS=Object.freeze({
-  "aurora-pop-theme/plugin.js":"9a0a1f3197e1359bd46041cf53c18e2e7fd4894a",
+  "aurora-pop-theme/plugin.js":"0a680b914e15303b515fc5e290b89fc3efde66c0",
   "aurora-pop-theme/plugin.json":"0ecbbd1123e46490f45e88da0679b4f38e64be43",
   "aurora-pop-theme/README.md":"f74e5d6a4d6df03a868130fc8c11900ecc250dd0",
   "connectivity-center/interactive-tcp.js":"b28424c1f806525c2a9b1c22e5e84e8cb438df9f",
