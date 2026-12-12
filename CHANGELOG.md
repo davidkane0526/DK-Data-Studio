@@ -1,3 +1,8 @@
+# 3.72.38 — Light secondary buttons; box-select zoom by default
+
+- Secondary (green) toolbar actions share the light look of the title-bar row + button: one Core tone (`--dkds-light-action-tone`) as label and 1px edge over a 10% tint (16% hover, 22% pressed). Aurora Pop no longer paints secondary as a solid fill; dark mode keeps the tone as the label.
+- A scientific plot zooms to a box selection when the plugin gives the box no other action.
+
 # 3.72.37 — Smaller title-bar row buttons
 
 - A + or − row button in a title bar is 20px (`--dkds-header-row-button-size`) with an 8px glyph (`--dkds-row-glyph`), no taller than the title line. The bar keeps its height, and mobile title bars, which hide overflow, no longer cut the button off.
