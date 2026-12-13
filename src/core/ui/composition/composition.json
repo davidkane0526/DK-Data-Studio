@@ -238,6 +238,10 @@
       "path": "src/core/ui/modules/scientific-curve/point-tip.js"
     },
     {
+      "id": "ui/scientific-curve/axis-layout",
+      "path": "src/core/ui/modules/scientific-curve/axis-layout.js"
+    },
+    {
       "id": "ui/scientific-curve/render",
       "path": "src/core/ui/modules/scientific-curve/render.js"
     },

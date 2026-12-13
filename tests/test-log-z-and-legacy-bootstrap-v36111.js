@@ -51,7 +51,7 @@ function assert(v,m){if(!v)throw new Error(m);}
   const dataCenterStore=D.restoreStore({schema:2,artifacts:liveSnapshot});assert(dataCenterStore.list({includeTransient:true}).length===1,'Data Center live hydration must restore the owner snapshot without a second dataset reconciliation path.');
 
   const ui=read('src/generated/runtime/ui-infrastructure.js');
-  assert(ui.includes('logDecadeTicks(domain)')&&ui.includes('yAxisGenerator.tickValues(this.logDecadeTicks(y.domain()))'),'D3 ScientificCurveSurface must label only powers of ten in log Y mode.');
+  assert(ui.includes('logDecadeTicks(domain)')&&ui.includes('yTicksFixed:logY?this.logDecadeTicks(y.domain()):null')&&ui.includes('if(fixedValues)generator.tickValues(fixedValues)'),'D3 ScientificCurveSurface must label only powers of ten in log Y mode.');
   const app=read('src/generated/runtime/app.js'),mainAux=read('desktop/main-modules/auxiliary-window-runtime.js'),aux=read('src/plugin-window/runtime.js');
   assert(app.includes("artifactHydration||''")&&app.includes("==='live'?snapshotArtifactRows():null"),'Activities that declare live Artifact hydration must receive the owner snapshot.');
   const dc=read('src/plugins/data-center/feature-runtime.js');assert(dc.includes("artifactHydration:'live'"),'Data Center must explicitly request live Artifact hydration.');
