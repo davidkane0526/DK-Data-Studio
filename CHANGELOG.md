@@ -1,3 +1,9 @@
+# 3.72.39 — Scientific plot axis labels never overlap
+
+- Axis tick labels are measured in the SVG. The left and bottom bands grow to hold the labels, an 8px gap and the axis title, and the X and Y titles sit 8px beyond the labels at any width.
+- The X tick count (and a linear Y tick count) drops until neighbouring labels keep 8px apart, so narrow plots on tablets no longer run labels into each other.
+- Where the SVG cannot measure text, the old fixed placement stays.
+
 # 3.72.38 — Light secondary buttons; box-select zoom by default
 
 - Secondary (green) toolbar actions share the light look of the title-bar row + button: one Core tone (`--dkds-light-action-tone`) as label and 1px edge over a 10% tint (16% hover, 22% pressed). Aurora Pop no longer paints secondary as a solid fill; dark mode keeps the tone as the label.
