@@ -83,7 +83,7 @@ function lightweightActivityProject(tab,pluginId='',options={}){
     // every open is unnecessary synchronous work on the user's click path.
     dataModel:{schema:2,artifacts:[]},
     plugins,
-    host:{}
+    host:{...(tab?.projectId?{projectId:tab.projectId}:{})}
   };
 }
 
@@ -332,6 +332,7 @@ async function initializePluginArchitecture(){
     openImportWorkbench:options=>openImportWorkbench(options||{}),
     makeProject:()=>makeProject(),
     getActiveProjectTab:()=>activeProjectTab(),
+    restoreProjectIdentity:(id,tabId)=>deps.projectTabs.restoreProjectIdentity(id,tabId),
     captureActiveProjectTab,
     setStatus,
     renderAll,

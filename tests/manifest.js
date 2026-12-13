@@ -1,5 +1,8 @@
 module.exports = {
   "test": [
+    { "file": "tests/test-recovery-index.js", "args": [] },
+    { "file": "tests/test-project-identity.js", "args": [] },
+    { "file": "tests/test-product-profile.js", "args": [] },
     { "file": "tests/test-v3724-core-ui-services.js", "args": [] },
     { "file": "tests/test-v37236-display-field.js", "args": [] },
     { "file": "tests/test-v37236-numeric-field.js", "args": [] },
@@ -2198,6 +2201,10 @@ module.exports = {
     }
   ],
   "check": [
+    { "file": "tests/test-product-profile.js", "args": [] },
+    { "file": "tests/test-recovery-index.js", "args": [] },
+    { "file": "tests/test-project-identity.js", "args": [] },
+    { "file": "tests/test-v37236-numeric-field.js", "args": [] },
     { "file": "tests/test-v3724-core-ui-services.js", "args": [] },
     { "file": "tests/test-dkds-android-update-versioning.js", "args": [] },
     { "file": "tests/test-dkds-ui-hot-release-order.js", "args": [] },

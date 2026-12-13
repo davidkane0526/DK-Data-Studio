@@ -30,8 +30,7 @@ const { installScreenCaptureIpc } = require('./main-modules/screen-capture-runti
 
 const DKDSProjectFormat = require('../src/core/project/format');
 require('../src/project-importers/compatibility-gateway').register(DKDSProjectFormat);
-const APP_NAME = 'DK Data Studio';
-const APP_ID = 'com.dk.datastudio';
+const {name:APP_NAME,appId:APP_ID,olderCloseEvents}=require('../src/core/host/product-profile');
 
 app.setName(APP_NAME);
 if (process.platform === 'win32') app.setAppUserModelId(APP_ID);
@@ -108,7 +107,7 @@ const pluginAuthoringRuntime=createPluginAuthoringRuntime({app,appRoot:APP_ROOT,
 nativeSaveRuntime.installIntentTrace(ipcMain);
 
 const shutdownRuntime=createShutdownRuntime({app,
-  prepareToQuit:()=>require('./main-modules/close-guard').preparePrimaryWindowClose(primaryWindow,['dkds:prepare-to-close']),
+  prepareToQuit:()=>require('./main-modules/close-guard').preparePrimaryWindowClose(primaryWindow,['dkds:prepare-to-close',...olderCloseEvents]),
   setAppQuitting:v=>{appQuitting=!!v;},drainAuxiliaryWindows:drainAllAuxiliaryWindows,
   prepareProjectSafety:()=>projectFileSafety?.prepareForQuit('app-before-quit'),
   stopLanUpdater:()=>lanUpdater?.stop(),stopLanWebServer:()=>lanWebServer?.stop(false),

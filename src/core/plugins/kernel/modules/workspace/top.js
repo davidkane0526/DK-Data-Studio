@@ -127,7 +127,7 @@ const {pluginHostView}=require('../host-facade');
   async function initializeSuperSelection({persistFallback=true,preferredId=''}={}) {
     if(state.host?.isAuxiliaryWindow)return false;
     const saved=readSuperPreference();
-    const selected=String(saved||preferredId||defaultSuperCandidate()||'').trim();
+    const selected=String(saved||preferredId||globalThis.window?.DKDSProduct?.defaultWorkspace||defaultSuperCandidate()||'').trim();
     state.superPluginId=selected||null;
     // First run may persist the manifest-declared default even when that plugin
     // is temporarily broken. This guarantees the next launch retries the same

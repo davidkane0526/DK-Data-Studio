@@ -4,6 +4,19 @@
  const GATE=Object.freeze({owner:'core.ui-parts',component:'ui-parts',kind:'runtime-inline'});
  const styleSet=(element,property,value)=>value===''?StyleGate.remove(element,property,{...GATE,source:'src/core/ui/parts-runtime.js'}):StyleGate.set(element,property,value,{...GATE,source:'src/core/ui/parts-runtime.js'});
  // Interface parts for plugins (ctx.ui.parts). They know no instrument and no test page.
+ // Numeric text is a draft until the whole token parses. Never delete an
+ // unrecognised character: e.g. turning a unicode minus into nothing flips polarity.
+ const normalizeMinus=value=>String(value??'').replace(/\u2212/g,'-');
+ function numericState(value,allowEmpty=false){
+  const text=normalizeMinus(value).trim();
+  if(!text&&allowEmpty)return 'valid';
+  if(/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(text)){
+   const n=Number(text);
+   // A nonzero mantissa underflowing to zero is not an intentional zero.
+   return Number.isFinite(n)&&(n!==0||!/[1-9]/.test(text.split(/e/i)[0]))?'valid':'invalid';
+  }
+  return /^[+-]?(?:\.?|(?:\d+(?:\.\d*)?|\.\d+)e[+-]?)$/i.test(text)?'draft':'invalid';
+ }
  function createNumericPad({units,tr,field}){
   // The draggable number pad: drag bar, sign, exponent, digits, cursor keys. It stays where
   // it was dragged until the application restarts.
@@ -19,8 +32,9 @@
    if(key==='backspace'){if(left!==right)return replace('');return left?replace('',left-1,left):keep;}
    if(key==='sign'){
     const exp=original.toLowerCase().indexOf('e');
-    if(exp>=0&&left>exp)return original[exp+1]==='-'?replace('',exp+1,exp+2):replace('-',exp+1,exp+1);
-    return original.startsWith('-')?replace('',0,1):replace('-',0,0);
+    const index=exp>=0&&left>exp?exp+1:0;
+    if(original[index]==='-'||original[index]==='−')return replace('',index,index+1);
+    return replace('-',index,index+(original[index]==='+'?1:0));
    }
    const base=original.slice(0,left)+original.slice(right);
    if(key==='exp')return /e/i.test(base)||!/\d/.test(base)?keep:replace('e');
@@ -29,7 +43,7 @@
    return replace(key);
   }
   let padPosition=null;
-  function open(input,title,commit,{host=null,opened,closed}={}){
+  function open(input,title,commit,{host=null,opened,closed,allowEmpty=true}={}){
    const pop=units.popover.create(host,{
     variant:'picker',title:title||tr('数值','Value'),role:'dialog',className:'dkds-numeric-pad',
     ariaLabel:'科学计数法数字键盘',anchor:padPosition?null:input,placement:'bottom-start',
@@ -44,12 +58,12 @@
    const issue=units.note.create(pop.body,{variant:'warning',text:tr('请输入有效数字，例如 -1e-6','Enter a valid number, such as -1e-6')});
    issue.hidden=true;
    const accept=()=>{
-    const draft=value.value.trim();
-    if(draft&&(!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(draft)||!Number.isFinite(Number(draft)))){
+    const draft=normalizeMinus(value.value).trim();
+    if(numericState(draft,allowEmpty)!=='valid'){
      issue.hidden=false;value.focus();return;
     }
     commit(draft);
-    pop.close();closed?.(pop);
+    pop.close();
    };
    value.addEventListener('input',()=>{issue.hidden=true;});
    value.addEventListener('keydown',event=>{
@@ -398,26 +412,41 @@
  function createCompactField(units,host,spec){
   return units.field.create(host,{...spec,className:['dkds-compact-field',spec.className].filter(Boolean).join(' ')});
  }
- // A number box at the dense row height. It takes only number characters (digits, sign, point, exponent);
+ // A dense number box: validate complete tokens without rewriting invalid drafts.
  // numbersOnly:false keeps other text for boxes that also take expressions.
  // On touch screens it never calls up the system keyboard: a tap opens the Core number pad, and the value
  // from the pad is written back with input and change events, then given to onCommit.
  const tr=(zh,en)=>window.DKDSLanguage?.current?.()==='en'?en:zh;
  let numericPad=null,openNumeric=null;
  function createNumericField(units,host,spec={}){
-  const {onCommit,padTitle,padHost,numbersOnly=true,...rest}=spec;
+  const {onCommit,padTitle,padHost,numbersOnly=true,allowEmpty=false,...rest}=spec;
   const touch=Boolean(window.matchMedia?.('(pointer: coarse)')?.matches);
   const field=createCompactField(units,host,{...rest,kind:'input',inputMode:touch?'none':(rest.inputMode||'decimal')});
   const input=field.control;
   if(!input)return field;
   input.setAttribute?.('data-dkds-numeric','true');
-  // Runs before the plugin's own input handler (capture at the target), so it only ever sees a number draft.
-  if(numbersOnly)input.addEventListener?.('input',()=>{
-   const raw=String(input.value??''),clean=raw.replace(/[^0-9eE.+\-]/g,'');
-   if(clean===raw)return;
-   const at=Math.max(0,(input.selectionStart??raw.length)-(raw.length-clean.length));
-   input.value=clean;input.setSelectionRange?.(at,at);
-  },{capture:true});
+  // onInput is the draft channel. Keep the original draft for validation and
+  // block change/commit while invalid. Unit-aware expressions explicitly opt out.
+  if(numbersOnly){
+   const validate=()=>{
+    const raw=String(input.value??''),next=normalizeMinus(raw);
+    if(next!==raw){
+     const start=input.selectionStart,end=input.selectionEnd,direction=input.selectionDirection;
+     input.value=next;
+     if(start!=null)input.setSelectionRange?.(start,end??start,direction||'none');
+    }
+    const state=numericState(next,allowEmpty);
+    input.setAttribute?.('data-dkds-numeric-state',state);
+    input.setCustomValidity?.(state==='valid'?'':tr('请输入完整数字，不要包含单位或分隔符。','Enter a complete number without units or separators.'));
+    return state==='valid';
+   };
+   input.addEventListener?.('input',event=>{if(!event.isComposing)validate();},{capture:true});
+   input.addEventListener?.('compositionend',validate,{capture:true});
+   input.addEventListener?.('change',event=>{
+    if(!validate()){event.preventDefault?.();event.stopImmediatePropagation?.();}
+   },{capture:true});
+   if(input.value!==''&&input.value!=null)validate();
+  }
   if(touch)input.addEventListener?.('focus',()=>{
    if(input.readOnly||input.disabled)return;
    numericPad||=createNumericPad({units,tr,field:(target,options)=>createCompactField(units,target,options)});
@@ -427,9 +456,50 @@
     input.value=next;
     for(const type of ['input','change'])input.dispatchEvent(new Event(type,{bubbles:true}));
     onCommit?.(next);
-   },{host:padHost||null,opened:pop=>{openNumeric=pop;},closed:pop=>{if(openNumeric===pop)openNumeric=null;}});
+   },{host:padHost||null,allowEmpty,opened:pop=>{openNumeric=pop;},closed:pop=>{if(openNumeric===pop)openNumeric=null;}});
   });
   return field;
+ }
+ // Resolve only inside this particular surface and only while the user has
+ // not picked another target. Replacing or dismissing a surface cancels its request.
+ const pendingFocus=new WeakMap();
+ function focusAfterRender(host,selector,{select=false}={}){
+  if(!host?.querySelector||typeof selector!=='string'||!selector)return ()=>{};
+  pendingFocus.get(host)?.();
+  const doc=host.ownerDocument,view=doc?.defaultView||window;
+  const nextFrame=view.requestAnimationFrame?.bind(view);
+  let frame=null,stopped=false,observer=null,remaining=4,last=null;
+  const stop=()=>{
+   if(stopped)return;
+   stopped=true;
+   if(frame!=null)view.cancelAnimationFrame?.(frame);
+   observer?.disconnect();
+   for(const type of ['pointerdown','keydown','focusin'])doc?.removeEventListener?.(type,manual,true);
+   if(pendingFocus.get(host)===stop)pendingFocus.delete(host);
+  };
+  function manual(event){if(event.type!=='focusin'||event.target!==last)stop();}
+  function resolve(){
+   if(stopped||host.isConnected===false){stop();return;}
+   const node=host.querySelector(selector);
+   if(!node||node.disabled||node.readOnly||node.isConnected===false||node===last||node.closest?.('[hidden],[inert]'))return;
+   last=node;
+   if(doc?.activeElement!==node){
+    node.focus?.({preventScroll:false});
+    if(!stopped&&select)node.select?.();
+    if(!stopped)node.scrollIntoView?.({block:'nearest'});
+   }
+  }
+  function tick(){
+   frame=null;
+   resolve();
+   if(stopped||!nextFrame||--remaining<=0){stop();return;}
+   frame=nextFrame(tick);
+  }
+  pendingFocus.set(host,stop);
+  for(const type of ['pointerdown','keydown','focusin'])doc?.addEventListener?.(type,manual,true);
+  if(view.MutationObserver){observer=new view.MutationObserver(resolve);observer.observe(host,{childList:true,subtree:true});}
+  if(nextFrame)frame=nextFrame(tick);else tick();
+  return stop;
  }
  // A field that shows content (a badge, a name) but takes no input, at the dense row height. It has the same
  // label row, height, radius and surface as the compact fields beside it.
@@ -500,6 +570,6 @@
  const part=name=>window.DKDSLook.part(name);
  // The two plot icons a plugin may add beside placement and file: "view" and "data".
  const plotIcon=(action,name)=>action?.element?.setAttribute?.('data-dkds-plot-icon',name);
- const api=Object.freeze({language:window.DKDSLanguage,plotIcon,part,plotImage,pageColor,openActivity,setShown,fitOrFold,markRowButton,markHeader,createCompactField,createDisplayField,createNumericField,createNumericPad,createPopoverToggle,attachBandSelect,createTree,createRailDrawer,showCompactAlert,createGroupedList});
+ const api=Object.freeze({language:window.DKDSLanguage,plotIcon,part,plotImage,pageColor,openActivity,setShown,fitOrFold,markRowButton,markHeader,createCompactField,createDisplayField,createNumericField,numericState,focusAfterRender,createNumericPad,createPopoverToggle,attachBandSelect,createTree,createRailDrawer,showCompactAlert,createGroupedList});
  window.DKDSUIParts=api;
 })();

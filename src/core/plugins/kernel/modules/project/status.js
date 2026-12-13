@@ -123,4 +123,13 @@ const {pluginHostView}=require('../host-facade');
       }
     }
   }
-module.exports=Object.freeze({statusBarZone, addStatusBarItem, registerProjectSlice, serializeProject, restoreProject, resetProjectSlices});
+  function projectApi(pluginId){
+    return {
+        registerSlice: (key, hooks) => registerProjectSlice(pluginId, key, hooks),
+        current:()=>state.host?.getActiveProjectTab?.()||null,
+        restoreIdentity:(id,tabId)=>state.host?.restoreProjectIdentity?.(id,tabId)===true,
+        create:()=>state.host?.makeProject?.()||{},
+        capture:()=>state.host?.captureActiveProjectTab?.()
+    };
+  }
+module.exports=Object.freeze({projectApi, statusBarZone, addStatusBarItem, registerProjectSlice, serializeProject, restoreProject, resetProjectSlices});

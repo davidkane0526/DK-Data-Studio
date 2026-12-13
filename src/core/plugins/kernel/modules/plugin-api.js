@@ -8,7 +8,7 @@ const {setActiveActivity}=require('./activity/shell');
 const {registerActivity, addSidebarSection, addMainOverlay, addMainTool, addMenuItem}=require('./contributions/ui');
 const {createToolbarButton, registerCommand, runCommand, commandGet, commandList, commandHistory, replayCommand, registerContribution}=require('./commands/toolbar');
 const {registerTypedContribution, listContributions, registerProviderCapability, listProvidersWithCapabilities}=require('./contributions/typed');
-const {addStatusBarItem, registerProjectSlice}=require('./project/status');
+const {addStatusBarItem, registerProjectSlice, projectApi}=require('./project/status');
 const {addStyle, addPage, addPanel, addPanelToggle}=require('./pages/panels');
 const {deactivate, setPluginEnabled, reloadPlugin}=require('./lifecycle');
 const {replaceExternalPluginPackage}=require('./package-runtime');
@@ -217,12 +217,7 @@ const {pluginHostView}=require('./host-facade');
         },
         snapshot:()=>window.DKDSCapabilities?.snapshot?.({remoteOnly:true})||{schema:2,providers:[]}
       },
-      project: {
-        registerSlice: (key, hooks) => registerProjectSlice(pluginId, key, hooks),
-        current:()=>state.host?.getActiveProjectTab?.()||null,
-        create:()=>state.host?.makeProject?.()||{},
-        capture:()=>state.host?.captureActiveProjectTab?.()
-      },
+      project: projectApi(pluginId),
       history: Object.freeze({
         state:()=>window.DKDSCapabilities?.invoke?.('core.project-history','state'),
         undo:()=>window.DKDSCapabilities?.invoke?.('core.project-history','undo'),

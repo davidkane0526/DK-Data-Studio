@@ -15,6 +15,7 @@ function blankProjectTab(title=null){
   const n=++state.projectTabSeq;
   return {
     id:`project-tab-${Date.now()}-${n}-${Math.random().toString(36).slice(2,7)}`,
+    projectId:window.DKDSRecovery?.newProjectId?.(),
     title:title||`项目 ${n}`,
     artifactStore:window.DKDSData.createStore(),
     importDraft:{files:[],activePath:null,loading:false,fileDialogOpen:false,targets:null,selectionAnchorPath:null,columnFieldFilter:''},
@@ -30,6 +31,18 @@ function blankProjectTab(title=null){
 
 function activeProjectTab(){
   return state.projectTabs.find(t=>t.id===state.activeProjectTabId)||null;
+}
+
+// Restore only into the still-active, empty session observed before asynchronous loading.
+function restoreProjectIdentity(projectId,tabId){
+  const tab=activeProjectTab();
+  if(!tab||!tabId||tab.id!==tabId||!window.DKDSRecovery?.validProjectId?.(projectId))return false;
+  if(state.projectPath||tab.projectPath||tab.savedProject||tab.dirty||tab.identityRestored||
+     state.importDraft?.files?.length||state.artifactStore?.listMetadata?.({includeTransient:false})?.length||
+     state.projectTabs.some(other=>other!==tab&&other.projectId===projectId))return false;
+  tab.projectId=projectId;
+  tab.identityRestored=true;
+  return true;
 }
 
 function activeProjectHistory(){
@@ -190,4 +203,4 @@ function renderProjectTabs(){
   window.dispatchEvent(new CustomEvent('dkds:project-changed',{detail:{id:active?.id||'',title:active?.title||''}}));
 }
 
-module.exports=Object.freeze({configure, blankProjectTab, activeProjectTab, activeProjectHistory, projectHistorySnapshot, projectFingerprint, markProjectClean, refreshProjectDirty, scheduleProjectDirtyCheck, notifySystemHistory, recordProjectHistory, undoProjectHistory, redoProjectHistory, captureActiveProjectTab, mountProjectTab, createProjectTab, switchProjectTab, closeProjectTab, renderProjectTabs, projectDirtyTimers});
+module.exports=Object.freeze({configure, blankProjectTab, activeProjectTab, restoreProjectIdentity, activeProjectHistory, projectHistorySnapshot, projectFingerprint, markProjectClean, refreshProjectDirty, scheduleProjectDirtyCheck, notifySystemHistory, recordProjectHistory, undoProjectHistory, redoProjectHistory, captureActiveProjectTab, mountProjectTab, createProjectTab, switchProjectTab, closeProjectTab, renderProjectTabs, projectDirtyTimers});

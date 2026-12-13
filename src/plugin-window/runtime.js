@@ -597,7 +597,7 @@
         return true;
       },
       getState:()=>pluginRuntime?.getState?.() || project,
-      getActiveProjectTab:()=>({id:bootstrap?.projectTabId||'plugin-window', title:bootstrap?.title||'', pluginState:project.plugins||{}}),
+      getActiveProjectTab:()=>({id:bootstrap?.projectTabId||'plugin-window', projectId:project.host?.projectId, title:bootstrap?.title||'', pluginState:project.plugins||{}}),
       captureActiveProjectTab:scheduleSnapshot,
       setStatus,
       renderAll:()=>pluginRuntime?.render?.(),

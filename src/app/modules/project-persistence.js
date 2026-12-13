@@ -37,7 +37,7 @@ function makeProject(){
     version:unchanged?tab.savedProject.version:'3.72.39',
     dataModel:dataModel,
     plugins:window.DKDSPlugins?.project?.serialize?.(activeProjectTab()?.pluginState||{})||activeProjectTab()?.pluginState||{},
-    host:{}
+    host:{...(tab?.savedProject?.host||{}),...(tab?.projectId?{projectId:tab.projectId}:{})}
   };
 }
 
@@ -89,11 +89,17 @@ function chooseProjectSaveMode(){
 }
 
 async function saveProject(options={}){
+  const tab=activeProjectTab();
   const mode=options.mode||await chooseProjectSaveMode();
+  if(activeProjectTab()!==tab)return null;
   if(!mode||mode==='cancel')return null;
   const project=makeProject();
-  const tab=activeProjectTab();
-  if(mode==='current'&&state.projectPath&&tab?.savedProject&&JSON.stringify(project)===JSON.stringify(tab.savedProject)){setStatus('工程内容未变化，无需写入。');return state.projectPath;}
+  // A legacy file gets its ID only on an actual write. Merely opening it or
+  // saving unchanged content must not rewrite it or create a spurious revision.
+  const comparable=!tab?.savedProject?.host?.projectId&&project.host.projectId?
+    {...project,host:{...project.host}}:project;
+  if(comparable!==project)delete comparable.host.projectId;
+  if(mode==='current'&&state.projectPath&&tab?.savedProject&&JSON.stringify(comparable)===JSON.stringify(tab.savedProject)){setStatus('工程内容未变化，无需写入。');return state.projectPath;}
   const saved=await window.electronAPI.saveProject({
     mode,
     path:state.projectPath,
@@ -102,11 +108,11 @@ async function saveProject(options={}){
     source:options.source||`core.project.${mode}`
   });
   if(saved){
-    state.projectPath=saved;
-    const tab=activeProjectTab();
+    // A native file chooser can outlive a tab switch. Only update the tab that supplied the bytes.
     if(tab){tab.projectPath=saved;tab.title=projectBaseName(saved);tab.savedProject=JSON.parse(JSON.stringify(project));}
-    captureActiveProjectTab();
-    markProjectClean(tab,makeProject());
+    if(activeProjectTab()===tab){state.projectPath=saved;captureActiveProjectTab();}
+    markProjectClean(tab,project);
+    if(activeProjectTab()===tab)deps.projectTabs.scheduleProjectDirtyCheck?.(tab);
     renderProjectTabs();
     const verb=mode==='saveAs'?'工程已另存为':'工程已保存';
     const browserDownload=window.electronAPI?.isWebClient&&String(saved).startsWith('web://');
@@ -121,7 +127,13 @@ function loadProjectIntoActive(pr,path){
   state.projectPath=path||null;
   state.artifactStore=window.DKDSData.restoreStore(pr.dataModel||{schema:2,artifacts:[]});
   const artifactTab=activeProjectTab();
-  if(artifactTab){artifactTab.artifactStore=state.artifactStore;artifactTab.savedProject=JSON.parse(JSON.stringify(pr));}
+  if(artifactTab){
+    const id=pr.host?.projectId;
+    if(window.DKDSRecovery?.validProjectId?.(id)&&!state.projectTabs.some(other=>other!==artifactTab&&other.projectId===id))
+      artifactTab.projectId=id;
+    artifactTab.artifactStore=state.artifactStore;
+    artifactTab.savedProject=JSON.parse(JSON.stringify(pr));
+  }
   // Project Compatibility Gateway guarantees a canonical Schema v3 payload
   // before runtime restore, so every renderer receives the same Artifact diff.
   const projectRestoreDelta=diffArtifactRows(previousArtifacts,snapshotArtifactRows());

@@ -500,7 +500,7 @@ export interface DKDSUnitListHandle { readonly element:HTMLElement; item(spec?:D
 export interface DKDSUnitTableSpec extends DKDSTableMountSpec { variant?:'standard'|'compact' }
 export interface DKDSUnitLegendSpec { variant?:DKDSUnitLegendVariant;content?:Element|string|Array<Element|string>;className?:string }
 export interface DKDSUnitStatusSpec { variant?:DKDSUnitStatusVariant;text?:string;state?:string;content?:Element|string|Array<Element|string>;className?:string;dataset?:Record<string,any> }
-export interface DKDSUnitFloatingChromeSpec extends DKDSUnitToolbarSpec { variant?:DKDSUnitFloatingChromeVariant }
+export interface DKDSUnitFloatingChromeSpec extends Omit<DKDSUnitToolbarSpec,'variant'> { variant?:DKDSUnitFloatingChromeVariant }
 export interface DKDSUnitSplitHandleSpec { variant?:'horizontal'|'vertical';axis?:'horizontal'|'vertical';className?:string }
 export type DKDSUnitPopoverPlacement='point'|'bottom-start'|'bottom-end'|'top-start'|'top-end'|'right-start'|'left-start';
 export interface DKDSUnitPopoverPoint { x?:number;y?:number;clientX?:number;clientY?:number }
@@ -521,7 +521,7 @@ export interface DKDSCoreServiceDescriptor { readonly kind:string; readonly publ
 export interface DKDSNativePluginServiceMigration { readonly from:string; readonly to:DKDSUnitTemplateId; readonly count:number }
 export interface DKDSNativePluginServiceBlueprint { readonly services:readonly string[]; readonly migrations:readonly DKDSNativePluginServiceMigration[] }
 export interface DKDSUnitPrimeDetailGeometry { /** Accepted outer inset for non-parameter PRIME surfaces only. Parameter-purpose PRIME uses the uniform Core-owned metric and rejects plugin overrides. */ contentInsetPx?:number; /** Minimum usable PRIME content-box inline size. It is an intrinsic constraint consumed by the Presenter, never a direct Drawer-width write. */ minContentInlinePx?:number; /** Minimum usable PRIME content-box block size for non-parameter companion surfaces. Parameter-purpose PRIME rejects this field. */ minContentBlockPx?:number }
-export interface DKDSUnitPrimeSpec extends Omit<DKDSPluginWorkspacePrimeSpec,'contentInset'> { role?:'data-control'|'inspector'|'scientific-secondary'; variant?:'accepted-scientific-data-control'|'accepted-scientific-inspector'|'fixed-titleless'|'canonical-header'; header?:DKDSUnitTemplatePrimeHeader|false; meta?:string|(()=>string); headerActions?:any[]; closable?:boolean; /** Explicit plugin accepted-source geometry, validated and applied by Unit Templates. */ detailGeometry?:DKDSUnitPrimeDetailGeometry; /** Mounted exactly once into the canonical PRIME body. */ content?:Element|string|Array<Element|string> }
+export interface DKDSUnitPrimeSpec extends Omit<DKDSPluginWorkspacePrimeSpec,'contentInset'|'header'> { role?:'data-control'|'inspector'|'scientific-secondary'; variant?:'accepted-scientific-data-control'|'accepted-scientific-inspector'|'fixed-titleless'|'canonical-header'; header?:DKDSUnitTemplatePrimeHeader|false; meta?:string|(()=>string); headerActions?:any[]; closable?:boolean; /** Explicit plugin accepted-source geometry, validated and applied by Unit Templates. */ detailGeometry?:DKDSUnitPrimeDetailGeometry; /** Mounted exactly once into the canonical PRIME body. */ content?:Element|string|Array<Element|string> }
 export interface DKDSUnitPlotViewDetailGeometry { /** Scientific content width:height ratio. */ contentAspectRatio?:number; /** Accepted source lower/upper content-height bounds in CSS px. */ contentMinHeightPx?:number; contentMaxHeightPx?:number }
 export interface DKDSStrictPlotViewSpec extends Omit<DKDSPlotViewSpec,'contentAspectRatio'|'contentMinHeight'|'contentMaxHeight'> {
   /** complete owns movement; prime-contained delegates movement to exactly one enclosing movable PRIME while retaining title/header/export. */
@@ -703,7 +703,7 @@ export interface DKDSThemeCapability {
   materialRoles():DKDSThemeMaterialRole[];
   materialContexts():DKDSThemeMaterialContext[];
   componentContexts():DKDSThemeComponentContext[];
-  materials(platform?:'web'|'native'):{base:Readonly<Record<string,string|number>>;roles:Partial<Record<DKDSThemeMaterialRole,Readonly<Record<string,string|number>>>>;contexts?:Partial<Record<DKDSThemeMaterialContext,Readonly<Record<string,string|number>>>>;roleContexts?:Partial<Record<DKDSThemeMaterialRole,Partial<Record<DKDSThemeMaterialContext,Readonly<Record<string,string|number>>>>>};
+  materials(platform?:'web'|'native'):{base:Readonly<Record<string,string|number>>;roles:Partial<Record<DKDSThemeMaterialRole,Readonly<Record<string,string|number>>>>;contexts?:Partial<Record<DKDSThemeMaterialContext,Readonly<Record<string,string|number>>>>;roleContexts?:Partial<Record<DKDSThemeMaterialRole,Partial<Record<DKDSThemeMaterialContext,Readonly<Record<string,string|number>>>>>>};
   materialFor(role:DKDSThemeMaterialRole,context?:DKDSThemeMaterialContext,platform?:'web'|'native'):Readonly<Record<string,string|number>>;
   appearanceRoles():{roles:Partial<Record<DKDSThemeMaterialRole,Readonly<DKDSThemeRoleAppearanceValues>>>;components:Partial<Record<DKDSThemeAppearanceComponent,Readonly<DKDSThemeComponentAppearanceValues>>>};
   appearanceComponents():Partial<Record<DKDSThemeAppearanceComponent,Readonly<DKDSThemeComponentAppearanceValues>>>;
@@ -748,6 +748,44 @@ export interface DKDSMenuAvailabilityContext { host:DKDSPluginHost; activityId:s
 export interface DKDSMenuItemSpec { id:string; menu?:string; label:string; iconName?:DKDSCommandIcon; order?:number; activity?:string; command?:string; onClick?:(event?:Event)=>any; availability?:boolean|DKDSMenuAvailability|((context:DKDSMenuAvailabilityContext)=>boolean|DKDSMenuAvailability) }
 export interface DKDSMenusRuntime { add(spec:DKDSMenuItemSpec):HTMLButtonElement }
 
+/** Host storage adapters. batch() commits deletes and puts as a single transaction. */
+export interface DKDSRecoveryStorage {
+  get(key:string):Promise<any>;
+  put(key:string,value:any):Promise<unknown>;
+  delete(key:string):Promise<unknown>;
+  keys():Promise<string[]>;
+  batch?(puts:[string,unknown][],deletes?:string[]):Promise<unknown>;
+  summaries?():Promise<DKDSRecoverySummary[]>;
+}
+export interface DKDSRecoveryReceipt {
+  schema:string|number; savedAt:number; artifactIds:string[]; projectId?:string;
+}
+export interface DKDSRecoverySummary extends DKDSRecoveryReceipt {
+  runId:string; kind:'sequence'|'run';
+}
+export interface DKDSRecoveryWorkspace {
+  saveSnapshot(snapshot:{state:object; artifactIds:string[]; projectId?:string}):Promise<DKDSRecoveryReceipt>;
+  savePublication(run:{runId:string; kind?:string; result:unknown; artifactIds:string[]; projectId?:string}):Promise<DKDSRecoverySummary>;
+  load():Promise<{savedAt:number; state:object; artifactIds:string[]; projectId?:string; runs:(DKDSRecoverySummary & {result:any})[]}|null>;
+  summaries():Promise<DKDSRecoverySummary[]>;
+  runs():Promise<(DKDSRecoverySummary & {result:any})[]>;
+  prune():Promise<number>;
+  forgetSnapshot():Promise<void>;
+  clear():Promise<void>;
+}
+export interface DKDSRecoveryRuntime {
+  create(storage:DKDSRecoveryStorage,options:{schema:string|number; validResult:(result:any)=>boolean; maxRuns?:number; keepUnreferencedMs?:number; now?:()=>number}):DKDSRecoveryWorkspace;
+  memoryStorage():DKDSRecoveryStorage;
+  indexedDbStorage(factory:IDBFactory,name:string):DKDSRecoveryStorage|null;
+  newProjectId():string;
+  validProjectId(id:unknown):boolean;
+}
+export interface DKDSUIPartsRuntime {
+  numericState(raw:string|number,allowEmpty?:boolean):'valid'|'draft'|'invalid';
+  createNumericField(units:DKDSUnitTemplateRuntime,host:HTMLElement,spec?:{value?:number|string; numbersOnly?:boolean; allowEmpty?:boolean; onCommit?:(text:string)=>void; [key:string]:any}):{control:HTMLInputElement; [key:string]:any};
+  focusAfterRender(host:HTMLElement,selector:string,options?:{select?:boolean}):()=>void;
+}
+
 export interface DKDSPluginContext {
   readonly apiVersion:'1.19.0'; readonly manifest:Readonly<DKDSManifest>;
   readonly runtime:{appVersion:string;isAuxiliaryWindow:boolean;isWebClient:boolean};
@@ -755,7 +793,8 @@ export interface DKDSPluginContext {
   readonly events:{on(name:string,fn:(payload:any)=>void):()=>void;emit(name:string,payload?:any):boolean};
   readonly commands:DKDSCommandsRuntime;
   readonly history:DKDSProjectHistoryRuntime;
-  readonly project:{registerSlice(key:string,hooks:{serialize?():any;restore?(data:any,context?:{pluginData:Record<string,any>}):void;reset?(context?:{pluginData?:Record<string,any>;reason?:string}):void}):any;current():any;create():any;capture():void};
+  readonly recovery:DKDSRecoveryRuntime|null;
+  readonly project:{registerSlice(key:string,hooks:{serialize?():any;restore?(data:any,context?:{pluginData:Record<string,any>}):void;reset?(context?:{pluginData?:Record<string,any>;reason?:string}):void}):any;current():any;restoreIdentity(projectId:string,tabId:string):boolean;create():any;capture():void};
   readonly workspace:{openPage(id:string):any;closeCurrentWindow():any;isAuxiliary():boolean};
   readonly io:any;
   readonly science:DKDSScienceRuntime;
@@ -782,6 +821,7 @@ export interface DKDSPluginContext {
   };
   readonly parameters:{render(container:any,schema:any,options?:any):any;validate(schema:any,values:any,context?:any):any;defaults(schema:any,initial?:any):any};
   readonly ui:{
+    parts:DKDSUIPartsRuntime|null;
     dom:DKDSDomRuntime; components:{mount(container:any,spec:any,context?:any):any;escape(value:any):string;action(spec:any):HTMLButtonElement|null;actionGroup(spec:any):HTMLElement|null;tabs(spec:any):HTMLElement|null;surfaceHeader(spec:any):HTMLElement|null;field(spec:any):HTMLElement|null;hydrate(root?:any):any};
     scientificPlot:DKDSScientificPlotRuntime; sections:DKDSScientificSectionRuntime; plotGroups:DKDSPlotGroupRuntime; scientificWorkbench:DKDSScientificWorkbenchRuntime; unitTemplates:DKDSUnitTemplateRuntime; series:DKDSSeriesRegistry; legends:{group(id?:string,spec?:any):DKDSLegendGroup;get(id:string):DKDSLegendGroup|null}; groupPlots:{create(container:Element|string,spec?:any):DKDSGroupPlot}; groupArea:DKDSGroupAreaRuntime; tooltips:DKDSTooltipRuntime; plotViews:DKDSPlotViewRuntime; tables:DKDSTableRuntime; settings:DKDSSettingsRuntime; dialogs:DKDSDialogRuntime; selection:DKDSSelectionRuntime; interaction:DKDSInteractionRuntime; interactions:any; interactionBehaviors:DKDSInteractionBehaviorRuntime; contextMenus:any;
     /** Canonical runtime facade for manifest requirement `ui.workspace` / capability label `ui.plugin-workspace`. There is intentionally no `ctx.ui.pluginWorkspace`. */
