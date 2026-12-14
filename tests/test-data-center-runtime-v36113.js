@@ -160,6 +160,42 @@ const views={pageHtml:()=>'',attach:()=>presentationStub};
   assert(liveState.active.preview.rows.length===2&&liveState.active.preview.rows.length<=18,'Data Center live-domain preview must use the same bounded <=18 row window as production presentation.');
   assert(liveState.active.preview.columns.length===artifact.columns.length,'Data Center live-domain preview must expose real production column metadata.');
 
+  // Exercise the mounted Data Center exporter, not the generic Core CSV helper.
+  // Reopen its bytes through the registered reader with the original declarations.
+  const strict=require('node:assert/strict');
+  for(const file of ['node_modules/d3/dist/d3.min.js','src/core/data/model.js','src/core/host/io-runtime.js','src/plugins/data-center/table-csv.js'])
+    vm.runInContext(read(file),sandbox,{filename:file});
+  const model=sandbox.window.DKDSData,io=sandbox.window.DKDSIO.createScope(ctx.manifest.id);
+  D.COLUMN_BUFFER_DTYPES=model.COLUMN_BUFFER_DTYPES;
+  let importer;
+  modules.get('builtin.data-center:table-csv').register({manifest:ctx.manifest,io,data:{model,
+    flow:{importers:{register:(id,provider)=>{strict.equal(id,'table-csv');importer=provider;}}}}});
+  const exportTable=async columns=>{
+    const table=model.createTable({name:'orders',columns});
+    catalogRows=[table];state.activeArtifactId=table.id;changed({type:'replace'});
+    let output;
+    ctx.io.saveCsv=async(text,name)=>{strict.equal(name,'orders.csv');output=text;};
+    await mounted.domain.actions.exportActiveTableCsv();
+    return output;
+  };
+  const declared=[{header:'price',dtype:'number',unit:'SGD'}];
+  const mixed='price,status\n,NaN\n0,01\n-2.5,"OK, ""manual"""\n,"line\r\nbreak"\n,';
+  const readTable=text=>importer.run({text,columns:declared}).artifacts[0];
+  const initial=readTable(mixed),saved=await exportTable(initial.columns);
+  strict.equal(saved,mixed);strict.deepEqual(readTable(saved).columns,initial.columns);
+  // A final bare empty line is discarded by CSV readers. The quoted empty
+  // field keeps a missing last row, including in a one-cell table.
+  for(const values of [[NaN],[NaN,1,NaN,NaN]]){
+    const output=await exportTable([{key:'price',dtype:'number',values}]);
+    strict.equal(output,['price',...values.map(v=>Number.isNaN(v)?'""':String(v))].join('\n'));
+    strict.deepEqual(Array.from(readTable(output).columns[0].values),values);
+  }
+  const typed=model.COLUMN_BUFFER_DTYPES.map(dtype=>({key:dtype,dtype,values:[NaN,0]}));
+  strict.equal(await exportTable(typed),[typed.map(c=>c.key).join(','),typed.map(()=>'').join(','),typed.map(()=>'0').join(',')].join('\n'));
+  strict.equal(await exportTable([{key:'n',dtype:'number',values:[Infinity,-Infinity,'NaN']},
+    {key:'u',dtype:'unknown',values:[NaN,'01','NaN']}]),'n,u\nInfinity,NaN\n-Infinity,01\nNaN,NaN');
+  strict.throws(()=>readTable('price\nNaN'),/unambiguous decimal/);
+
   mounted.deactivate();
   console.log('v3.61.14 Data Center executable mount + Artifact render smoke passed.');
 })().catch(err=>{console.error(err?.stack||err);process.exit(2);});
