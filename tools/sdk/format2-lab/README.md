@@ -1,6 +1,6 @@
 # Private SDK lab: text-only Format 2 proof
 
-This directory contains opt-in, **in-memory experiments**, not a public packaging contract. Desktop now accepts the bounded text-only STORE profile alongside JSON through its existing manual picker. No default format, SDK CLI, channel, updater or API version switches to Format 2. The lab stays under `tools/sdk`, outside the shipped `sdk/` directory and authoring corpus. The ordinary SDK developer bundle uses the extracted deterministic ZIP writer with its original compression policy. A compressed SDK export is **not** a plugin.
+This directory contains opt-in, **in-memory experiments**, not a public packaging contract. Desktop and Android builds with the dual reader accept the bounded text-only STORE profile alongside JSON through their existing manual pickers. The standalone CLI explicitly opts in via `package-archive` and `inspect-archive`; no default or API version changes. The lab stays under `tools/sdk`, outside the shipped `sdk/` directory and authoring corpus. The ordinary SDK developer bundle uses the extracted deterministic ZIP writer with its original compression policy. A compressed SDK export is **not** a plugin.
 
 Run only the inert examples in this directory from a checkout that has the schema-1 inventory:
 
@@ -10,9 +10,9 @@ node --test tools/sdk/format2-lab/container.test.js
 
 ## Source-checkout codec (opt in)
 
-The implementation is `tools/sdk/plugin-package-codec.js`; this directory's
-`container.js` forwards to it. The source tool is not a switch in the
-distributed SDK, a public CLI release or a request to change a feed.
+The standalone Node 18+ CLI imports `sdk/format2/plugin-package-codec.mjs`.
+This directory's `container.js` uses the same codec through the synchronous
+`tools/sdk/plugin-package-codec.js` checkout adapter (Node >=22.12).
 
 ```js
 const { readPackage, writeFormat2 } = require('./tools/sdk/plugin-package-codec');
@@ -52,7 +52,7 @@ Run from a source checkout, never from the app or a plugin:
 node --test tools/sdk/format2-lab/container.test.js tools/sdk/format2-lab/host-inspection.test.mjs tools/sdk/format2-lab/store-core.test.mjs tools/sdk/format2-lab/delivery-preview.test.mjs
 ```
 
-`src/core/plugins/format2/bounded-input.mjs` accepts a Uint8Array or a **trusted, already bound**
+`sdk/format2/bounded-input.mjs` accepts a Uint8Array or a **trusted, already bound**
 `options => io.readDataChunks({ ...options, path: selected })` function.
 The caller supplies the separately pinned byte count, raw SHA-256 hex,
 id, version and API version. It snapshots these before the first await.
@@ -82,9 +82,9 @@ Neither a successful inspection nor a valid pin authorizes execution.
 
 ## Portable STORE projection, still not an installer
 
-`src/core/plugins/format2/store-core.mjs` owns the single STORE parser. Both the synchronous SDK
+`sdk/format2/store-core.mjs` owns the single STORE parser. Both the synchronous SDK
 route and the asynchronous `inspectStoreForHost` route use it. The reader
-and SDK writer share CRC and record layout in `src/core/plugins/format2/zip-records.mjs`. Only
+and SDK writer share CRC and record layout in `sdk/format2/zip-records.mjs`. Only
 the writer has the existing optional Deflate path. The portable module
 graph uses browser byte arrays, TextEncoder/Decoder and structuredClone.
 It does not import the Node SDK inventory or any compression runtime.
@@ -128,16 +128,13 @@ existing path. Do not ship a second parser, a Node shim or a silent fallback.
   Installation writes normalized JSON, not a ZIP. Startup does not activate
   archives simply placed in the installed directory. There is no extraction.
   See `node tests/test-desktop-plugin-dual-reader.js`.
-- Android's picker (`src/web-bridge.js`) still obtains a full Base64
-  payload and decodes text. The existing Core binary read route uses
-  `src/core/host/io-runtime.js`, the Web bridge, the React Native router
-  and Android document sessions. It requires a registered file reference,
-  not the raw picker result. Real SAF, memory, interrupted I/O, permission
-  and low-storage trials remain open. Web clients gain no install route.
-- LAN, AI authoring, SDK CLI, downstream packaging and update channels
-  stay on schema 1. Installed records with host metadata are not outer
-  three-field source packages. Neither activated migration nor a new
-  publication format is covered by this experiment.
+- Android's picker (`src/web-bridge.js`) uses the bounded selected-file bridge
+  and the same STORE parser linked into the mobile build. Real SAF, memory,
+  interrupted I/O, permission and low-storage trials remain separate.
+  Web clients gain no install route.
+- Imported archives still project to the schema-1 model. Installed records
+  with host metadata are not three-field source packages. LAN, AI and
+  updater compatibility must be checked per host before a channel switch.
 
 ## Local, read-only companion preview
 

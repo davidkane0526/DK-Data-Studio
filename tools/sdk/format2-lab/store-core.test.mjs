@@ -4,11 +4,11 @@ import { createHash } from 'node:crypto';
 import schema from '../../../sdk/plugin-manifest.schema.json' with { type: 'json' };
 import checks from '../../../src/core/plugins/package-check-runtime.js';
 import desktop from '../../../desktop/plugin-package.js';
-import { zipEntry, zipEnd } from '../../../src/core/plugins/format2/zip-records.mjs';
+import { zipEntry, zipEnd } from '../../../sdk/format2/zip-records.mjs';
 import writer from '../deterministic-zip.js';
 import codec from './container.js';
 import examples from './examples.js';
-import { checkEntry, checkIndex, inspectStoreForHost } from '../../../src/core/plugins/format2/store-core.mjs';
+import { checkEntry, checkIndex, inspectStoreForHost } from '../../../sdk/format2/store-core.mjs';
 
 const encode = value => Buffer.from(JSON.stringify(value));
 const hash = data => createHash('sha256').update(data).digest('hex');

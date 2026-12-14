@@ -93,3 +93,67 @@ console.log('SDK archive: '+rawBytes+' raw bytes -> '+fs.statSync(zipPath).size+
 assert(read('.gitignore').includes('src/generated/dkds-sdk-export.zip')&&read('scripts/clean-generated.js').includes('src/generated/dkds-sdk-export.zip'),'The SDK ZIP must remain a reproducible generated artifact, not tracked source.');
 assert(read('.gitignore').includes('__pycache__/')&&read('scripts/clean-generated.js').includes('sdk/python/__pycache__'),'Python generator bytecode must remain generated/cache state, never public SDK source.');
 console.log('v3.70.0 SDK export PASS: Plugin Manager exports one current complete SDK ZIP on Electron, Web and Android with explicit save intent.');
+
+// Exercise just sdk/ from the shipped bytes, without a checkout or dependencies.
+{
+  const {spawnSync}=require('node:child_process');
+  const temp=fs.mkdtempSync(path.join(require('node:os').tmpdir(),'dkds-sdk-archive-'));
+  try{
+    for(const [name,data] of entries){
+      if(!name.startsWith('sdk/'))continue;
+      const dest=path.join(temp,name);
+      fs.mkdirSync(path.dirname(dest),{recursive:true});
+      fs.writeFileSync(dest,data);
+    }
+    const cli='sdk/tools/dkds-plugin.js',legacy='example-v1.dkplugin',store='example-v2.dkplugin';
+    const identity=['com.example.tool-workspace','1.1.0','1.19.0'];
+    const before=[...identity,'5284','d0d1f1178dd6fa344d168d60dd6c377ebda076bb4ca87533d9d828b4398e2e47'];
+    const after=[...identity,'5559','64b9beee507be1c0ae6da960497587929ad951977a15a2d52ed9d2daa0b28933'];
+    const run=(args,expected=0)=>{
+      const result=spawnSync(process.execPath,[cli,...args],{cwd:temp,encoding:'utf8',timeout:20000});
+      assert.strictEqual(result.status,expected,String(result.error||result.stderr||args[0]));
+      if(expected!==0)assert.strictEqual(result.stdout,'');
+      return result.stdout;
+    };
+    const example=args=>{
+      assert(entries.get('sdk/README.md').toString('utf8').includes(['node',cli,...args].join(' ')));
+      return run(args);
+    };
+    example(['package','sdk/templates/tool-plugin',legacy]);
+    const input=JSON.parse(run(['inspect',legacy,before[4]]));
+    const converted=JSON.parse(example(['package-archive',legacy,store,...before]));
+    const inspected=JSON.parse(example(['inspect-archive',store,...after]));
+    assert.strictEqual(converted.digestCompared,false);
+    assert.strictEqual(inspected.digestCompared,true);
+    assert.strictEqual(inspected.packageFormat,2);
+    assert.strictEqual(inspected.sha256,after[4]);
+    assert.deepStrictEqual(inspected,{...converted,digestCompared:true});
+    assert.deepStrictEqual(inspected.files,input.files);
+
+    // The synchronous checkout writer is also used by downstream packaging.
+    const codec=require('../tools/sdk/plugin-package-codec');
+    const {readPluginPackageFile}=require('../desktop/plugin-package-reader');
+    const original=fs.readFileSync(path.join(temp,legacy));
+    const archive=fs.readFileSync(path.join(temp,store));
+    assert(archive.equals(codec.writeFormat2(original,{...input,packageFormat:1})));
+    assert.deepStrictEqual(readPluginPackageFile(path.join(temp,store)),readPluginPackageFile(path.join(temp,legacy)));
+    assert.deepStrictEqual(codec.readPackage(archive,inspected).files,input.files);
+
+    // Wrong format, stale pins, missing arguments and overwrites stay closed.
+    run(['inspect',store],2);
+    run(['inspect-archive',legacy,...before],2);
+    run(['inspect-archive',store,...after.slice(0,-1)],2);
+    run(['inspect-archive',store,...after.slice(0,-1),'0'.repeat(64)],2);
+    run(['package-archive',store,'unwanted.dkplugin',...after],2);
+    run(['package-archive',legacy,store,...before],2);
+    run(['package-archive',legacy,legacy,...before],2);
+    for(const [index,value] of ['different.plugin','1.1.1','1.20.0','5285','0'.repeat(64)].entries()){
+      const wrong=before.slice();wrong[index]=value;
+      run(['package-archive',legacy,'unwanted.dkplugin',...wrong],2);
+    }
+    assert.deepStrictEqual(fs.readdirSync(temp).sort(),[legacy,store,'sdk']);
+    assert(original.equals(fs.readFileSync(path.join(temp,legacy))));
+    assert(archive.equals(fs.readFileSync(path.join(temp,store))));
+  }finally{fs.rmSync(temp,{recursive:true,force:true});}
+}
+console.log('Extracted SDK archive CLI PASS: independent pins, unchanged JSON, shared writer and Desktop projection.');

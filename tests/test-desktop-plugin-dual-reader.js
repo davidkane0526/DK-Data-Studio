@@ -10,7 +10,7 @@ const { createPluginPackageRuntime } = require('../desktop/main-modules/plugin-p
 const { normalizePluginPackage, referencedPluginAssets, pluginPackageFileName } = require('../desktop/plugin-package');
 const codec = require('../tools/sdk/format2-lab/container');
 const { minimal } = require('../tools/sdk/format2-lab/examples');
-const { matchesHost } = require('../src/core/plugins/format2/store-core.mjs');
+const { matchesHost } = require('../sdk/format2/store-core.mjs');
 const { readPluginPackageFile } = require('../desktop/plugin-package-reader');
 
 const root = path.resolve(__dirname, '..');

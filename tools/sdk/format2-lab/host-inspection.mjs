@@ -1,7 +1,7 @@
 // Development-only composition, not a runtime plugin loader. The SDK
 // dual-format adapter still retains the Node-only SDK inventory gate.
-import { checkHost } from '../../../src/core/plugins/format2/store-core.mjs';
-import { capturePinned } from '../../../src/core/plugins/format2/bounded-input.mjs';
+import { checkHost } from '../../../sdk/format2/store-core.mjs';
+import { capturePinned } from '../../../sdk/format2/bounded-input.mjs';
 import codec from './container.js';
 import checks from '../../../src/core/plugins/package-check-runtime.js';
 

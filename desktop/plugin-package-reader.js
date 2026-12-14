@@ -7,9 +7,9 @@ const { createHash } = require('node:crypto');
 const { normalizePluginPackage } = require('./plugin-package');
 const schema = require('../sdk/plugin-manifest.schema.json');
 const { inspectPackageBytes } = require('../sdk/package-inventory');
-const { readPackageView, packageFormat } = require('../src/core/plugins/format2/pinned-profile.mjs');
-const { MAX_INPUT_BYTES, snapshotPin } = require('../src/core/plugins/format2/bounded-input.mjs');
-const { readStoreSync, matchesHost } = require('../src/core/plugins/format2/store-core.mjs');
+const { readPackageView, packageFormat } = require('../sdk/format2/pinned-profile.mjs');
+const { MAX_INPUT_BYTES, snapshotPin } = require('../sdk/format2/bounded-input.mjs');
+const { readStoreSync, matchesHost } = require('../sdk/format2/store-core.mjs');
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
 
 function readSelection(file) {

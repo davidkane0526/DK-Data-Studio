@@ -1,7 +1,7 @@
 // Development-only rehearsal before selection. No package token, install
 // plan, source text, files, URLs or authorization ever leave this function.
-import { capturePinned, snapshotPin } from '../../../src/core/plugins/format2/bounded-input.mjs';
-import { inspectStoreForHost, jsonSource, matchesHost, matchesSource } from '../../../src/core/plugins/format2/store-core.mjs';
+import { capturePinned, snapshotPin } from '../../../sdk/format2/bounded-input.mjs';
+import { inspectStoreForHost, jsonSource, matchesHost, matchesSource } from '../../../sdk/format2/store-core.mjs';
 
 const sameIdentity = (pin, m) =>
   ['id', 'version', 'apiVersion'].every(key => pin[key] === m?.[key]);

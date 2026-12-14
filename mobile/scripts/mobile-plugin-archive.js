@@ -20,7 +20,7 @@ function mobilePluginArchive(root) {
     ]
   };
   const modules = Object.entries(graph).map(([file, expected]) => {
-    const source = fs.readFileSync(path.join(root, 'src/core/plugins/format2', file), 'utf8');
+    const source = fs.readFileSync(path.join(root, 'sdk/format2', file), 'utf8');
     const lines = source.split(/\r?\n/);
     const imports = lines.filter(line => /^\s*import\b/.test(line));
     if (imports.join('\n') !== expected.join('\n')) throw Error('Review mobile package dependencies: ' + file);

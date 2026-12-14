@@ -4,7 +4,7 @@
 
 DK Data Studio supports installable plugins on Desktop and Android so a new algorithm or scientific workflow does not require rebuilding the application.
 
-A package is a text-only JSON container with the extension `.dkplugin`.
+The default `.dkplugin` is text-only schema-1 JSON. An explicit [archive workflow](#optional-zip-store-profile) can package the same text for a compatible host; do not rely on the extension to identify the bytes.
 
 ```text
 DK Data Studio desktop
@@ -98,10 +98,36 @@ The outer hash covers **all** bytes including metadata and JSON whitespace. File
 
 This opt-in SDK profile requires UTF-8 JSON without BOM, numeric schema 1, the current SDK identity fields and a map of text files. It limits input to 10 MiB, 64 files, 4 Mi UTF-16 code units per file and 8 Mi total. Metadata depth is limited to 64 and structural items (open containers and commas) to 16,384. Only canonical relative NFC names up to 220 code units and JS/CSS/Markdown/JSON/TXT assets are inventoried. Duplicate JSON keys, case collisions, missing referenced assets and undeclared JS files fail inspection. The inventory is intentionally narrower than some historic JSON readers. It does not replace host manifest, capability, dependency or source checks.
 
+### Optional ZIP STORE profile
+
+See [the runnable standalone example](../sdk/README.md#optional-archive-packaging-nodejs-18).
+These opt-in developer commands do not change the default package or installation paths:
+
+```text
+package-archive <schema1-file> <new-store-file> <id> <version> <apiVersion> <bytes> <sha256>
+inspect-archive <store-file> <id> <version> <apiVersion> <bytes> <sha256>
+```
+
+Each command checks the input identity, byte count and externally expected SHA-256.
+Do not pass the JSON pin for its ZIP. The JSON input must be a source package
+(`schema`, `manifest`, `files`), not a host's installed record with extra fields.
+There is no folder extraction, source execution, installation or fallback to a
+different format. Use a new output path. On any error discard incomplete output.
+
+The canonical ZIP32 profile uses UTF-8 names, fixed timestamps, sorted entries,
+STORE (no compression) and no extra fields. `plugin.json` (up to 256 KiB)
+contains `packageFormat: 2` and the single manifest. The final inventory is
+`integrity.json` (up to 64 KiB) with byte sizes and SHA-256 of the descriptor
+and assets, excluding itself. Both names are reserved. Use only portable,
+relative ASCII paths with no duplicate or case-colliding names. Binary data,
+general ZIPs, Deflate, and undeclared executable scripts are not supported.
+The SDK README lists byte and file limits. The inventory does not authorize
+running code. Confirm the publisher and check host compatibility separately.
+
 ### Migration boundary
 
-- Keep existing JSON writers and transfer hashes. The ZIP produced by SDK **export** distributes developer tools, not an installable plugin. ZIP input is refused; a filename or channel number never negotiates a new package format.
-- A future format must first demonstrate the same manifest identity, script order, task/window and platform assets, source checks and one active plugin per ID in the existing Kernel. Equal inventory rows alone cannot prove that.
+- Keep existing JSON writers and transfer hashes. The ZIP produced by SDK **export** distributes developer tools, not an installable plugin. Legacy `inspect` refuses ZIP input; a filename, SDK number or Plugin API version never negotiates a new package format.
+- A new delivery path must first demonstrate the same manifest identity, script order, task/window and platform assets, source checks and one active plugin per ID in the existing Kernel. Equal inventory rows alone cannot prove that.
 - Before changing any default: test local import, generated object validation, LAN, same-ID updates, restart-pending overrides and recovery on each supported host. Include activation failures, interrupted writes, offline restart and preserved project data. Keep JSON delivery for existing hosts until compatibility is verified.
 
 ## Install / update / uninstall
@@ -207,7 +233,7 @@ This is not a cryptographically signed marketplace system.
 
 ## Web and Android
 
-LAN Web remains a non-installing client. Android/React Native is a distinct native host and can install the same SDK-produced text-only `.dkplugin` through Android's document picker. The package is validated and stored in the application's private IndexedDB storage, then loaded by the same Core plugin kernel; there is no Android source conversion step.
+LAN Web remains a non-installing client. Android/React Native is a distinct native host. Builds with the bounded dual reader accept either JSON or this text-only STORE profile through the user-selected document picker, up to 10 MiB. Keep JSON for older hosts and unverified update paths. The package is validated and stored in the application's private IndexedDB storage, then loaded by the same Core plugin kernel; there is no Android source conversion step.
 
 Algorithm/data/workbench packages using documented Plugin API contracts are portable. `ctx.ui.actions` is projected into the native action sheet, and PluginWorkspace PRIMARY/PRIME/SUB plus true-TOP window contracts are mapped to Android routes/layout. Direct Electron/Node access, private desktop DOM coupling and mouse-only controls are not portable and must be replaced with Core host/platform/input services.
 
