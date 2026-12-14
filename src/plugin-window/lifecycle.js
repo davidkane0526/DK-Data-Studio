@@ -1,5 +1,38 @@
 (() => {
   'use strict';
+  // Subscribe before the initial snapshot, but do not let owner updates
+  // hydrate the shell until the plugin and its activity are registered.
+  function watchBootstrap(apply,onError){
+    const api=window.electronAPI;
+    let requested=0,handled=0,started=false,running=false,disposed=false;
+    const unsubscribe=api?.onActivityBootstrapChanged?.(()=>{requested++;void drain();});
+    function dispose(){
+      if(disposed)return;
+      disposed=true;
+      unsubscribe?.();
+    }
+    window.addEventListener('beforeunload',dispose,{once:true});
+    async function drain(){
+      if(disposed||!started||running)return;
+      running=true;
+      try{
+        while(!disposed&&handled<requested){
+          const epoch=requested;
+          handled=epoch;
+          let next;
+          try{next=await api.getActivityWindowBootstrap();}
+          catch(err){if(!disposed&&epoch===requested)onError(err);continue;}
+          // A newer notification supersedes the in-flight read. Once an
+          // application starts, finish it before obtaining its successor.
+          if(disposed||epoch!==requested)continue;
+          try{await apply(next);}
+          catch(err){if(!disposed)onError(err);}
+        }
+      }finally{running=false;}
+    }
+    return {start(){started=true;void drain();},dispose};
+  }
+
   function install({
     electronAPI=window.electronAPI,
     isProjectHydrated=()=>false,
@@ -43,5 +76,5 @@
     window.addEventListener('beforeunload',()=>{pushSnapshot(true);window.DKDSPerformance?.clear?.();});
     return true;
   }
-  window.DKDSPluginWindowLifecycle=Object.freeze({install});
+  window.DKDSPluginWindowLifecycle=Object.freeze({install,watchBootstrap});
 })();

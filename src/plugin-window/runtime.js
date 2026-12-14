@@ -787,7 +787,7 @@
 
 
   async function replaceProjectFromBootstrap(nextBootstrap) {
-    if (!nextBootstrap?.project) return;
+    if (!nextBootstrap?.project) throw new Error('没有收到主窗口项目快照。');
     const previousBootstrap=bootstrap;
     const sameProject = previousBootstrap?.projectDigest
       && previousBootstrap.projectDigest === nextBootstrap.projectDigest
@@ -797,35 +797,36 @@
     bootstrap = nextBootstrap;
     DKDSPluginWindowChrome?.configure?.(bootstrap);
     window.DKDSCapabilities?.importRemote?.(bootstrap?.capabilitySnapshot||null, payload=>window.electronAPI?.invokeOwnerCapability?.(payload));
-    try {
-      if(promoteFromPrewarm||!projectHydrated||!activityOpened){
-        await hydrateProjectAndOpenActivity(nextBootstrap.project,{reason:promoteFromPrewarm?'prewarm-open':'project-hydrate'});
-        setStatus(`${bootstrap.pluginWindow?.title || bootstrap.activityId} 已就绪`);
-        window.electronAPI?.markActivityWindowReady?.({startupProfile:{...startupProfile,prewarmMode:'hydrated-open'}});
-        return;
-      }
-      if(sameProject&&liveArtifactsChanged&&Array.isArray(nextBootstrap.artifactSnapshot)){
-        project=ensureProjectShape(nextBootstrap.project);
-        restoreArtifactStore();
-        window.DKDSPlugins?.events?.emit?.('data:artifacts-changed',{
-          type:'owner-live-replace',reason:'bootstrap-artifact-refresh',
-          artifacts:artifactStore?.list?.({includeTransient:true})||[]
-        });
-        setStatus(`${bootstrap.pluginWindow?.title || bootstrap.activityId} · 数据已同步`);
-        return;
-      }
-      if(sameProject){await reconcileOwnerArtifactStore({reason:'bootstrap-refresh'});setStatus(`${bootstrap.pluginWindow?.title || bootstrap.activityId} 已就绪`);return;}
-      await hydrateProjectAndOpenActivity(nextBootstrap.project,{reason:'project-replace'});
-      setStatus(`${bootstrap.pluginWindow?.title || bootstrap.activityId} · 项目已同步`);
-    } catch (err) {
-      console.error('[DKDS plugin window project replace]',err);
-      setStatus(`项目同步失败：${err.message}`);
-      if(promoteFromPrewarm)window.electronAPI?.markActivityWindowFailed?.({activityId:String(bootstrap?.activityId||''),pluginId:String(bootstrap?.pluginWindow?.pluginId||''),error:err?.stack||err?.message||String(err),startupProfile});
+    if(nextBootstrap.prewarm===true)return;
+    if(promoteFromPrewarm||!projectHydrated||!activityOpened){
+      await hydrateProjectAndOpenActivity(nextBootstrap.project,{reason:promoteFromPrewarm?'prewarm-open':'project-hydrate'});
+      setStatus(`${bootstrap.pluginWindow?.title || bootstrap.activityId} 已就绪`);
+      window.electronAPI?.markActivityWindowReady?.({startupProfile:{...startupProfile,prewarmMode:'hydrated-open'}});
+      return;
     }
+    if(sameProject&&liveArtifactsChanged&&Array.isArray(nextBootstrap.artifactSnapshot)){
+      project=ensureProjectShape(nextBootstrap.project);
+      restoreArtifactStore();
+      window.DKDSPlugins?.events?.emit?.('data:artifacts-changed',{
+        type:'owner-live-replace',reason:'bootstrap-artifact-refresh',
+        artifacts:artifactStore?.list?.({includeTransient:true})||[]
+      });
+      setStatus(`${bootstrap.pluginWindow?.title || bootstrap.activityId} · 数据已同步`);
+      return;
+    }
+    if(sameProject){await reconcileOwnerArtifactStore({reason:'bootstrap-refresh'});setStatus(`${bootstrap.pluginWindow?.title || bootstrap.activityId} 已就绪`);return;}
+    await hydrateProjectAndOpenActivity(nextBootstrap.project,{reason:'project-replace'});
+    setStatus(`${bootstrap.pluginWindow?.title || bootstrap.activityId} · 项目已同步`);
   }
 
-async function start() {
+  async function start() {
+    let updates;
     try {
+      updates=window.DKDSPluginWindowLifecycle.watchBootstrap(replaceProjectFromBootstrap,err=>{
+        if(!activityOpened)return fail(err);
+        console.error('[DKDS plugin window project replace]',err);
+        setStatus(`项目同步失败：${err.message}`);
+      });
       bootstrap = await measure('bootstrap',()=>window.electronAPI?.getActivityWindowBootstrap?.());
       if (!bootstrap?.project) throw new Error('没有收到主窗口项目快照。');
       if (!bootstrap?.pluginWindow) throw new Error('当前插件没有独立窗口定义。');
@@ -837,10 +838,6 @@ async function start() {
       await measure('window-chrome-ready',()=>window.DKDSPluginWindowChrome?.ready?.()||true);
       DKDSPluginWindowDockLayout?.install?.();
 
-      window.electronAPI?.onActivityBootstrapChanged?.(async () => {
-        const next = await window.electronAPI?.getActivityWindowBootstrap?.();
-        if (next) await replaceProjectFromBootstrap(next);
-      });
       window.DKDSPluginWindowLifecycle?.install?.({
         isProjectHydrated:()=>projectHydrated,reconcileOwnerArtifacts:reconcileOwnerArtifactStore,
         projectTabId:()=>bootstrap?.projectTabId,applyOwnerArtifactDelta,pushSnapshot,buildSnapshotPayload,
@@ -848,7 +845,11 @@ async function start() {
       });
 
       await loadTargetPlugin();
-    } catch (err) {
+      updates.start();
+    } catch (err) {fail(err);}
+
+    function fail(err){
+      updates?.dispose();
       console.error('[DKDS plugin window startup]', err);
       showStartupError(err);
       startupProfile.totalMs=roundMs(performance.now()-startupStartedAt);

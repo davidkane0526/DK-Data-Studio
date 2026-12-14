@@ -153,6 +153,12 @@ function waitForAuxiliaryWindowClosed(win, timeoutMs=1800) {
 function markAuxiliaryWindowReady(win,payload={}) {
   if(!win||win.isDestroyed())return;
   const id=win.webContents.id;
+  // The owner may already have promoted this renderer while its prewarm
+  // signal was in flight. Only the current phase can satisfy pending show.
+  const bootstrap=auxiliaryBootstrap.get(id);
+  const mode=payload?.startupProfile?.prewarmMode;
+  if(!bootstrap)return;
+  if(bootstrap.prewarm ? mode!=='runtime-only' : mode!=='full-open'&&mode!=='hydrated-open')return;
   const profile=auxiliaryStartupProfiles.get(id)||{};
   profile.readyAtMs=Date.now();
   profile.main=profile.main||{};
@@ -413,26 +419,25 @@ function createOrFocusAuxiliaryWindow(ownerWindow, payload = {}) {
     // code is loaded, but before domain project state or the activity is mounted.
     // First user open must therefore wait for a second, hydrated readiness signal.
     // Never show the prewarmed DOM early just because the runtime shell is warm.
+    const failure=auxiliaryFailures.get(previous.webContents.id);
     if (promoteFromPrewarm) {
       auxiliaryReady.delete(previous.webContents.id);
-      auxiliaryFailures.delete(previous.webContents.id);
-      auxiliaryPendingShow.add(previous.webContents.id);
+      if(!failure)auxiliaryPendingShow.add(previous.webContents.id);
     }
 
     // A cached plugin renderer keeps its runtime and chart libraries. Only push
     // bootstrap replacement when project/capability/prewarm state changed.
-    if (projectChanged) previous.webContents.send('windows:activityBootstrapChanged');
+    if (projectChanged && !failure) previous.webContents.send('windows:activityBootstrapChanged');
 
     if (payload.prewarm === true) {
       return { reused:true, dedicated:!!pluginWindow, synchronized:projectChanged, ready:auxiliaryReady.has(previous.webContents.id) };
     }
 
     if (previous.isMinimized()) previous.restore();
-    if (promoteFromPrewarm) {
+    if (promoteFromPrewarm && !failure) {
       return { reused:true, dedicated:!!pluginWindow, synchronized:projectChanged, warming:true, prewarmed:true };
     }
     if (pluginWindow && !auxiliaryReady.has(previous.webContents.id)) {
-      const failure=auxiliaryFailures.get(previous.webContents.id);
       if(failure){
         try { previous.webContents.send('windows:activityWillShow'); } catch {}
         previous.show();

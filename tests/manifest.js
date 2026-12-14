@@ -1671,6 +1671,10 @@ module.exports = {
       "args": []
     },
     {
+      "file": "tests/test-plugin-window-bootstrap-readiness.js",
+      "args": []
+    },
+    {
       "file": "tests/test-workspace-safeguards.js",
       "args": []
     },
@@ -3797,6 +3801,10 @@ module.exports = {
     },
     {
       "file": "tests/test-plugin-windows.js",
+      "args": []
+    },
+    {
+      "file": "tests/test-plugin-window-bootstrap-readiness.js",
       "args": []
     },
     {
