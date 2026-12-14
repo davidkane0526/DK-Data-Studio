@@ -98,4 +98,36 @@ live.workspace.scanVisibility=[
 ];
 assertMode('');
 
+
+// The group owns its caption, not the selected IDs or scientific values.
+{
+  let factory;
+  const window={DKDSPluginModules:{define(_,id,value){if(id==='feature-group-runtime')factory=value;}}};
+  vm.runInNewContext(read('src/plugins/resonance-workbench/feature-group-runtime.js'),{window});
+  const a={id:'a',direction:1},b={id:'b',direction:-1};
+  let visible=[a,b],sweep=a,peak={sweepId:'a',direction:1,num:1};
+  const caption={textContent:''},listeners=new Set();
+  const live={workspace:{peaks:[]},interactionSelection:{subscribe(fn){listeners.add(fn);return ()=>listeners.delete(fn);}}};
+  function emit(){for(const fn of listeners)fn();}
+  const group=factory.create({live,
+    services:{$:id=>id==='#reswinGroupContext'?caption:{},dom:{query:()=>({})},charts:{}},
+    actions:{selectedSweep:()=>sweep,selectedPeak:()=>peak,visibleSweeps:()=>visible,
+      visibleSweepIds:()=>visible.map(s=>s.id),peakLabel:p=>'峰'+p.num},
+    utils:{directionName:d=>d>0?'正扫':'反扫'}});
+  group.render();group.render();
+  assert(caption.textContent==='主图可见数据：正扫 · 峰1 · 2 条扫描','Keep the existing label for a visible peak.');
+  visible=[b];sweep=b;group.render();
+  assert(caption.textContent==='主图可见数据：反扫 · 当前曲线峰族 · 1 条扫描','Never label a hidden selection as visible.');
+  peak={direction:-1,sweepId:'b',num:2};emit();
+  assert(caption.textContent==='主图可见数据：反扫 · 峰2 · 1 条扫描','Refresh the label on selection without rebuilding group plots.');
+  assert(listeners.size===1,'Only one caption listener per group.');
+  visible=[];emit();
+  assert(!/正扫|反扫/.test(caption.textContent),'An empty scan list cannot name a direction.');
+  live.interactionSelection=null;group.render();
+  assert(listeners.size===0,'Detach when the selection model changes.');
+  live.interactionSelection={subscribe(fn){listeners.add(fn);return ()=>listeners.delete(fn);}};
+  group.render();group.dispose();
+  assert(listeners.size===0,'Closing the group releases its listener.');
+}
+
 console.log('v3.67.40 Resonance scan-mode selection PASS: current preset has fill; every non-current preset clears fill, including mixed visibility.');

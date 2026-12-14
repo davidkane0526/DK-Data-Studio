@@ -62,7 +62,7 @@
       return rows.join('\n');
     }
     function groupContextText(){
-      const p=selectedPeak(),sw=selectedSweep(),visible=visibleSweeps().length;
+      const rows=visibleSweeps(),visible=rows.length,peak=selectedPeak(),sweep=selectedSweep(),sw=rows.find(row=>row.id===sweep?.id),p=sw&&peak?.sweepId===sw.id?peak:null;
       if(p)return `主图可见数据：${directionName(p.direction)} · ${peakLabel(p)} · ${visible} 条扫描`;
       if(sw)return `主图可见数据：${directionName(sw.direction)} · 当前曲线峰族 · ${visible} 条扫描`;
       return `主图可见数据：全部已采纳峰族 · ${visible} 条扫描`;
@@ -87,7 +87,7 @@
       return row;
     }
     function disposeGroupViews(){
-      groupRenderKey='';groupLayoutKey='';
+      bindCaption(null);groupRenderKey='';groupLayoutKey='';
       for(const key of [...groupCards.keys()])try{groupGridController?.removePlot?.(`resonance-group:${key}`);}catch{}for(const surface of groupScientificSurfaces.values())try{surface?.dispose?.();}catch{}groupScientificSurfaces.clear();groupPlotViews.clear();groupPortables.clear();groupCards.clear();
     }
     function groupDataFingerprint(){
@@ -100,7 +100,7 @@
     function renderGroup(){
       const hostEl=$('#reswinGroupGrid');if(!hostEl||!charts)return;
       ensureGroupGrid(hostEl);
-      const context=$('#reswinGroupContext');if(context)context.textContent=groupContextText();
+      bindCaption(live.interactionSelection);refreshCaption();
       const nextKey=groupDataFingerprint();
       if(nextKey===groupRenderKey&&groupCards.size){live.uiRuntime?.infrastructure?.requestChartResize?.({reason:'resonance-group-focus'});return;}
       groupRenderKey=nextKey;
@@ -141,6 +141,20 @@
     function invalidate(){groupRenderKey='';}
     function metricWaveSettled(){invalidate();const panel=$('#resparGroupPanel');if(!panel||panel.offsetParent===null||metricRenderRaf)return false;metricRenderRaf=dom.frame(()=>{metricRenderRaf=0;if($('#resparGroupPanel')?.offsetParent!==null)renderGroup();});return true;}
     function state(){return {cards:groupCards.size,plots:groupPlotViews.size,renderKey:groupRenderKey};}
+    // Selection echoes can leave the same IDs in the feature runtime. The
+    // caption follows the live model without rebuilding plots or writing IDs.
+    let captionSource=null,releaseCaption=null;
+    function bindCaption(source){
+      if(source===captionSource)return;
+      releaseCaption?.();
+      captionSource=source;
+      releaseCaption=source?.subscribe?.(refreshCaption,{immediate:false})||null;
+    }
+    function refreshCaption(){
+      const node=$('#reswinGroupContext');if(!node)return;
+      const text=groupContextText();
+      if(node.textContent!==text)node.textContent=text;
+    }
     return Object.freeze({render:renderGroup,dispose:disposeGroupViews,invalidate,state,metricWaveSettled,contextText:groupContextText,effectiveColumns:()=>effectiveGroupColumns(),orientation:groupOrientation,syncLayout:syncGroupLayout,applyLayout:()=>syncGroupLayout({apply:true,force:true})});
   }
   window.DKDSPluginModules.define('builtin.resonance-workbench','feature-group-runtime',Object.freeze({create}));
