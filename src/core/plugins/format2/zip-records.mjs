@@ -1,4 +1,4 @@
-// Canonical ZIP32 metadata shared by the SDK writer and the private STORE
+// Canonical ZIP32 metadata shared by the SDK writer and the shared STORE
 // reader. Pure bytes only: the caller owns policy, ordering and any compression.
 const CRC_TABLE = (() => {
   const table = new Uint32Array(256);

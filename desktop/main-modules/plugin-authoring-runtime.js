@@ -10,7 +10,7 @@ const MAX_SOURCE_BYTES=4*1024*1024;
 const SESSION_TTL_MS=30*60*1000;
 const PYTHON_FILES=['dkds_source_import.py','dkds_source_workflow.py','dkds_table_transform.py','dkds_table_transform_task.py','dkds_plugin_gen.py','dkds_portable_task.py'];
 
-function createPluginAuthoringRuntime({app,appRoot,dialog,nativeSaveRuntime,nativeDialogBroker,pluginInstallPlan,commitPluginInstall,restoreInstalledPackage}){
+function createPluginAuthoringRuntime({app,appRoot,dialog,nativeSaveRuntime,nativeDialogBroker,pluginInstallPlan,commitPluginInstall}){
   const sessions=new Map();
   let pythonCache=null;
   let toolRootCache='';
@@ -179,15 +179,9 @@ function createPluginAuthoringRuntime({app,appRoot,dialog,nativeSaveRuntime,nati
 
   function install(row){
     if(!row.package)throw new Error('请先构建并验证插件。');
-    let plan=null;
-    try{
-      plan=pluginInstallPlan(row.package);
-      const installed=commitPluginInstall(plan,{generatedBy:'python-source-import'});
-      return {ok:true,package:installed,installationKind:plan.installationKind,requiresRestart:plan.requiresRestart};
-    }catch(err){
-      try{if(plan)restoreInstalledPackage(plan.manifest.id,plan.previousPackage||null);}catch{}
-      throw err;
-    }
+    const plan=pluginInstallPlan(row.package);
+    const installed=commitPluginInstall(plan,{generatedBy:'python-source-import'});
+    return {ok:true,package:installed,installationKind:plan.installationKind,requiresRestart:plan.requiresRestart};
   }
 
   function installIpc(ipcMain){

@@ -3,7 +3,7 @@
 // Preserve the existing SDK export's Deflate/STORE choice unless the caller explicitly opts out.
 const { deflateRawSync } = require('node:zlib');
 
-const { zipEntry, zipEnd } = require('./zip-records.mjs');
+const { zipEntry, zipEnd } = require('../../src/core/plugins/format2/zip-records.mjs');
 
 function makeSdkZip(entries, { storeOnly = false } = {}) {
   const locals = [];

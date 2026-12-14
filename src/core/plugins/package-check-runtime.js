@@ -27,9 +27,28 @@
   const digest=crypto?.subtle?new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)):sha256Bytes(bytes);
   return Array.from(digest,b=>b.toString(16).padStart(2,'0')).join('');
  }
+ // The raw byte capability exists only on supported Desktop hosts.
+ // Validate bounds and copy the exact subview before crossing the preload bridge.
+ function readerFor(pluginId){
+  const host=typeof window==='undefined'?null:window.electronAPI;
+  if(!host?.isElectronApp||host.isWebClient||typeof host.pluginReadPackage!=='function')return {};
+  return {async readPackage(input,expected){
+   if(!(input instanceof Uint8Array)||!input.length||input.length>10*1024*1024)
+    throw Error('Expected 1 byte to 10 MiB of package data.');
+   const {bytes,sha256,id,version,apiVersion,packageFormat}=expected||{};
+   if(id!==pluginId||bytes!==input.length||typeof sha256!=='string'||!/^[a-f0-9]{64}$/i.test(sha256)||
+      ![id,version,apiVersion].every(value=>typeof value==='string'&&value.length<=1024&&value.trim())||
+      (packageFormat!==undefined&&packageFormat!==1&&packageFormat!==2))
+    throw Error('Expected a pinned update for the calling plugin.');
+   const pkg=await host.pluginReadPackage(new Uint8Array(input),{bytes,sha256,id,version,apiVersion,packageFormat});
+   if(pkg?.schema!==1||pkg.manifest?.id!==pluginId||pkg.manifest.version!==version||pkg.manifest.apiVersion!==apiVersion)
+    throw Error('Package identity mismatch.');
+   return pkg;
+  }};
+ }
  // A plugin may install a new package of itself and of nothing else.
  function forPlugin(pluginId){
-  return Object.freeze({newerVersion,sha256Hex,get install(){
+  return Object.freeze({newerVersion,sha256Hex,...readerFor(pluginId),get install(){
    const run=window.DKDSPlugins?.external?.installPackage;
    if(typeof run!=='function')return null;
    return (pkg,options)=>{

@@ -1,12 +1,35 @@
 # Private SDK lab: text-only Format 2 proof
 
-This is an opt-in, **in-memory experiment**, not a public packaging contract. No host, installer, SDK CLI, default format, channel, updater or API version switches to Format 2. The lab stays under `tools/sdk`, outside the shipped `sdk/` directory and authoring corpus. The ordinary SDK developer bundle uses the extracted deterministic ZIP writer with its original compression policy. A compressed SDK export is **not** a plugin.
+This directory contains opt-in, **in-memory experiments**, not a public packaging contract. Desktop now accepts the bounded text-only STORE profile alongside JSON through its existing manual picker. No default format, SDK CLI, channel, updater or API version switches to Format 2. The lab stays under `tools/sdk`, outside the shipped `sdk/` directory and authoring corpus. The ordinary SDK developer bundle uses the extracted deterministic ZIP writer with its original compression policy. A compressed SDK export is **not** a plugin.
 
 Run only the inert examples in this directory from a checkout that has the schema-1 inventory:
 
 ```sh
 node --test tools/sdk/format2-lab/container.test.js
 ```
+
+## Source-checkout codec (opt in)
+
+The implementation is `tools/sdk/plugin-package-codec.js`; this directory's
+`container.js` forwards to it. The source tool is not a switch in the
+distributed SDK, a public CLI release or a request to change a feed.
+
+```js
+const { readPackage, writeFormat2 } = require('./tools/sdk/plugin-package-codec');
+const zipBytes = writeFormat2(jsonBytes, jsonPin); // pin describes the input
+const view = readPackage(zipBytes, zipPin);       // a different pin for the ZIP
+```
+
+On supported Desktop builds only, a plugin can call
+`await ctx.packages.readPackage(bytes, expected)` with a Uint8Array and a
+trusted `{bytes,sha256,id,version,apiVersion}` index record for itself.
+An optional numeric `packageFormat` (1 for JSON or 2 for STORE) must match
+the input, including on the SDK paths. The result is a detached
+`{schema:1,manifest,files}` object, not an install approval. There is no
+path, network, install or update fallback in this operation. Check for the
+function before choosing a download; hosts without it retain their JSON
+path. Do not downgrade to JSON after a failed check. Existing installation
+and activation rules still apply, and a digest alone never proves trust.
 
 ## What the experiment proves
 
@@ -17,9 +40,9 @@ node --test tools/sdk/format2-lab/container.test.js
 - The reader walks bounded local records without following central directory offsets, then compares each local header, CRC, directory and end record to the canonical writer's bytes, and the complete inventory to the raw member sizes and hashes. It does not assemble another copy of the archive. Only after those checks does it decode the descriptor and source bodies. It does not inflate, mount, write, import or run a file.
 - Budget: 10 MiB for the input and bounded JSON projection, 64 text assets, 4 MiB per asset, 8 MiB total, 256 KiB descriptor and 64 KiB inventory. Portable ASCII paths, reserved metadata names, text extensions and current API constraints are intentionally stricter than historical JSON. Compressed entries, binary resources, ZIP64, comments, extra fields, links and unknown encodings are outside the profile. The proof keeps data in memory; it is not a streaming or lazy mobile reader.
 
-## Blocked from activation
+## No default distribution change
 
-Do not distribute these bytes or use this experiment as an installer. Real activation still requires prior visual and interaction acceptance (including the built-in analysis workbench and external instrument workbench), a reviewed shared reader and legacy compatibility tests on Desktop, Android SAF and storage, LAN, AI and downstream product hosts, bounded resource access, source/manifest and dependency checks, trusted-source approval and recovery of installed state. Keep the existing JSON channels for old hosts. Verify real import/update, cross-version project reopening, offline/interrupted updates, failed activation rollback, hot/full releases and source/package identity before considering any switch. The dormant lab has no migration or version-bump side effects.
+Do not use these experiments as an installer or a reason to change release channels. General rollout still requires prior visual and interaction acceptance (including the built-in analysis workbench and external instrument workbench), a reviewed shared reader and legacy compatibility tests on Desktop, Android SAF and storage, LAN, AI and downstream product hosts, bounded resource access, source/manifest and dependency checks, trusted-source approval and recovery of installed state. Keep the existing JSON channels for old hosts. Verify real import/update, cross-version project reopening, offline/interrupted updates, failed activation rollback, hot/full releases and source/package identity before considering any switch. The dormant lab has no migration or version-bump side effects.
 
 ## Explicit host-boundary experiment
 
@@ -29,7 +52,7 @@ Run from a source checkout, never from the app or a plugin:
 node --test tools/sdk/format2-lab/container.test.js tools/sdk/format2-lab/host-inspection.test.mjs tools/sdk/format2-lab/store-core.test.mjs tools/sdk/format2-lab/delivery-preview.test.mjs
 ```
 
-`bounded-input.mjs` accepts a Uint8Array or a **trusted, already bound**
+`src/core/plugins/format2/bounded-input.mjs` accepts a Uint8Array or a **trusted, already bound**
 `options => io.readDataChunks({ ...options, path: selected })` function.
 The caller supplies the separately pinned byte count, raw SHA-256 hex,
 id, version and API version. It snapshots these before the first await.
@@ -59,9 +82,9 @@ Neither a successful inspection nor a valid pin authorizes execution.
 
 ## Portable STORE projection, still not an installer
 
-`store-core.mjs` owns the single STORE parser. Both the synchronous SDK
+`src/core/plugins/format2/store-core.mjs` owns the single STORE parser. Both the synchronous SDK
 route and the asynchronous `inspectStoreForHost` route use it. The reader
-and SDK writer share CRC and record layout in `../zip-records.mjs`. Only
+and SDK writer share CRC and record layout in `src/core/plugins/format2/zip-records.mjs`. Only
 the writer has the existing optional Deflate path. The portable module
 graph uses browser byte arrays, TextEncoder/Decoder and structuredClone.
 It does not import the Node SDK inventory or any compression runtime.
@@ -94,12 +117,17 @@ SDK gate; its equality cannot be assumed for every host or historical
 manifest. No product code imports these lab files. Keep JSON on its
 existing path. Do not ship a second parser, a Node shim or a silent fallback.
 
-## Unchanged product boundaries
+## Product boundaries
 
-- Desktop's plugin picker (`desktop/main.js`) still opens JSON directly;
-  its separate `files:openDataRead`/read/close handlers are not wired to
-  the picker. The ordinary plugin plan, checks, confirmation and rollback
-  remain responsible for installation.
+- Desktop's manual picker passes its selected file to
+  `desktop/plugin-package-reader.js`. It bounds the open file, recognizes
+  canonical STORE by the ZIP local-header signature, verifies the inventory
+  and host projection, and returns the legacy envelope. A locally measured
+  SHA-256 is **not** a trusted publisher pin. The ordinary install plan,
+  dependency checks, explicit trust confirmation and recovery still apply.
+  Installation writes normalized JSON, not a ZIP. Startup does not activate
+  archives simply placed in the installed directory. There is no extraction.
+  See `node tests/test-desktop-plugin-dual-reader.js`.
 - Android's picker (`src/web-bridge.js`) still obtains a full Base64
   payload and decodes text. The existing Core binary read route uses
   `src/core/host/io-runtime.js`, the Web bridge, the React Native router
@@ -159,11 +187,11 @@ sessions. Do not reset an active workspace for this purpose.
   For example, a sparse window may normalize equally from both formats
   on Desktop, yet add an undefined runtime, empty script list and default
   persistence not present on Mobile. An undefined property disappears
-  during JSON serialization. The strict raw-to-host check still stops this
-  candidate. This alone proves neither data loss nor a failed JSON install.
+  during JSON serialization. Only absent runtime → undefined and absent
+  scripts → [] are accepted as host defaults; implicit persistence still
+  stops this candidate. This alone proves neither data loss nor a failed JSON install.
 
 Keep the original JSON file, checksum, discovery and approval path intact.
 Existing consumers must never be directed to alternate bytes. The private
-preview does not authorize publishing a companion or moving the parser
-into an app. Real native picker ownership, memory limits, platform parity,
+preview does not authorize publishing a companion. Real native picker ownership, memory limits, platform parity,
 interrupted reads, trust and rollback remain separate acceptance gates.

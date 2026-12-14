@@ -12,6 +12,7 @@ const path = require('path');
 const APP_ROOT = path.resolve(__dirname, '..');
 const crypto = require('crypto');
 const { validPluginId } = require('./plugin-package');
+const { readPluginPackageFile } = require('./plugin-package-reader');
 const SmbService = require('../services/smb-service');
 const { McpServer } = require('../services/mcp-server');
 const { createAppearanceRuntime } = require('./main-modules/appearance-runtime');
@@ -103,7 +104,7 @@ const visualClosureRuntime=createVisualClosureRuntime({app,appRoot:APP_ROOT,diag
 const nativeDialogBroker=createNativeDialogBroker({BrowserWindow,logger:console});
 const nativeSaveRuntime=createNativeSaveRuntime({session,nativeDialogBroker});
 const sdkExportRuntime=createSdkExportRuntime({app,appRoot:APP_ROOT,dialog,nativeSaveRuntime,nativeDialogBroker});
-const pluginAuthoringRuntime=createPluginAuthoringRuntime({app,appRoot:APP_ROOT,dialog,nativeSaveRuntime,nativeDialogBroker,pluginInstallPlan,commitPluginInstall,restoreInstalledPackage});
+const pluginAuthoringRuntime=createPluginAuthoringRuntime({app,appRoot:APP_ROOT,dialog,nativeSaveRuntime,nativeDialogBroker,pluginInstallPlan,commitPluginInstall});
 nativeSaveRuntime.installIntentTrace(ipcMain);
 
 const shutdownRuntime=createShutdownRuntime({app,
@@ -439,9 +440,7 @@ app.whenReady().then(() => {
     try{
       const result=await dialog.showOpenDialog({title:'选择 DK Data Studio 插件',properties:['openFile'],filters:[{name:'DK Data Studio Plugin',extensions:['dkplugin']},{name:'JSON',extensions:['json']}]});
       if(result.canceled||!result.filePaths.length)return {ok:true,canceled:true};
-      const sourcePath=result.filePaths[0],stat=fs.statSync(sourcePath);
-      if(stat.size>10*1024*1024)return {ok:false,error:pluginInstallErrorPayload('插件包超过 10 MB 限制。',{code:'PLUGIN_PACKAGE_TOO_LARGE',title:'插件包过大'})};
-      const raw=JSON.parse(fs.readFileSync(sourcePath,'utf8'));manifest=raw?.manifest||null;const plan=pluginInstallPlan(raw);manifest=plan.manifest;
+      const raw=readPluginPackageFile(result.filePaths[0]);manifest=raw?.manifest||null;const plan=pluginInstallPlan(raw);manifest=plan.manifest;
       const token=crypto.randomUUID();pendingPluginInstalls.set(token,{...plan,createdAt:Date.now()});
       return {ok:true,canceled:false,token,manifest,exists:plan.exists,installationKind:plan.installationKind,requiresRestart:plan.requiresRestart,previousVersion:plan.previousVersion,bundledVersion:plan.bundledVersion};
     }catch(err){return {ok:false,error:installPlanError(err,manifest)};}
@@ -451,9 +450,8 @@ app.whenReady().then(() => {
     sweepPendingPluginInstalls();const key=String(token||''),pending=pendingPluginInstalls.get(key);
     if(!pending)return {ok:false,error:pluginInstallErrorPayload('安装会话已失效，请重新选择插件包。',{code:'PLUGIN_INSTALL_SESSION_EXPIRED',title:'安装会话已失效'})};
     pendingPluginInstalls.delete(key);const manifest=pending.pkg.manifest;
-    try{const plan=pluginInstallPlan(pending.pkg),installed=commitPluginInstall(plan);return {ok:true,package:installed,installationKind:plan.installationKind,requiresRestart:plan.requiresRestart};}
+    try{const plan=pluginInstallPlan(pending.pkg),installed=commitPluginInstall(plan,{confirmedPlan:pending});return {ok:true,package:installed,installationKind:plan.installationKind,requiresRestart:plan.requiresRestart};}
     catch(err){
-      try{restoreInstalledPackage(manifest.id,pending.previousPackage||null);}catch(restoreErr){return {ok:false,error:pluginInstallErrorPayload(`${err.message||err}；写入失败后的自动恢复也失败：${restoreErr.message||restoreErr}`,{code:'PLUGIN_INSTALL_AND_RESTORE_FAILED',title:'插件安装与自动恢复均失败',manifest})};}
       return {ok:false,error:installPlanError(err,manifest,'PLUGIN_INSTALL_FAILED','插件安装失败')};
     }
   });
@@ -462,8 +460,8 @@ app.whenReady().then(() => {
     catch(err){return {ok:false,error:installPlanError(err,manifest,'PLUGIN_PACKAGE_INVALID','生成插件包无效')};}
   });
   ipcMain.handle('plugins:installGeneratedPackage', async (_event, payload={}) => {
-    let manifest=null,plan=null;try{const raw=payload?.package||payload,serialized=JSON.stringify(raw||{});if(Buffer.byteLength(serialized,'utf8')>10*1024*1024)throw new Error('插件包超过 10 MB 限制。');manifest=raw?.manifest||null;plan=pluginInstallPlan(raw);manifest=plan.manifest;const installed=commitPluginInstall(plan,{generatedBy:String(payload?.source||'studio-kernel')});return {ok:true,package:installed,installationKind:plan.installationKind,requiresRestart:plan.requiresRestart};}
-    catch(err){try{if(plan)restoreInstalledPackage(manifest.id,plan.previousPackage||null);}catch{}return {ok:false,error:installPlanError(err,manifest,'PLUGIN_GENERATED_INSTALL_FAILED','生成插件安装失败')};}
+    let manifest=null;try{const raw=payload?.package||payload,serialized=JSON.stringify(raw||{});if(Buffer.byteLength(serialized,'utf8')>10*1024*1024)throw new Error('插件包超过 10 MB 限制。');manifest=raw?.manifest||null;const plan=pluginInstallPlan(raw);manifest=plan.manifest;const installed=commitPluginInstall(plan,{generatedBy:String(payload?.source||'studio-kernel')});return {ok:true,package:installed,installationKind:plan.installationKind,requiresRestart:plan.requiresRestart};}
+    catch(err){return {ok:false,error:installPlanError(err,manifest,'PLUGIN_GENERATED_INSTALL_FAILED','生成插件安装失败')};}
   });
   ipcMain.handle('plugins:algorithmCatalog', async (_event, ref) => algorithmPackageCatalog(ref||{}));
   ipcMain.handle('plugins:restorePackage', async (_event, payload) => restoreInstalledPackage(String(payload?.id||payload?.package?.manifest?.id||''),payload?.package||null));

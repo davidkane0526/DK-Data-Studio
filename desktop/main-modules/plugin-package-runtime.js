@@ -3,6 +3,7 @@
 const fs=require('fs');
 const path=require('path');
 const crypto=require('crypto');
+const {isDeepStrictEqual}=require('node:util');
 const {normalizePluginPackage,pluginPackageFileName,validPluginId,referencedPluginAssets}=require('../plugin-package');
 const AlgorithmPackageCatalog=require('../algorithm-package-catalog');
 const PluginOverridePolicy=require('../plugin-override-policy');
@@ -21,7 +22,21 @@ function createPluginPackageRuntime({app,BrowserWindow}){
   function pluginLanStatePath(){return path.join(app.getPath('userData'),'plugin-lan-update-state.json');}
   function readPluginLanState(){try{return JSON.parse(fs.readFileSync(pluginLanStatePath(),'utf8'))||{};}catch{return {};}}
   function writePluginLanState(state){const target=pluginLanStatePath();fs.mkdirSync(path.dirname(target),{recursive:true});const tmp=`${target}.tmp-${process.pid}-${Date.now()}`;fs.writeFileSync(tmp,JSON.stringify(state,null,2)+'\n','utf8');if(fs.existsSync(target))fs.rmSync(target,{force:true});fs.renameSync(tmp,target);}
-  function atomicWritePluginPackage(target,pkg){fs.mkdirSync(path.dirname(target),{recursive:true});const tmp=`${target}.tmp-${process.pid}-${Date.now()}`;fs.writeFileSync(tmp,JSON.stringify(pkg,null,2)+'\n','utf8');if(fs.existsSync(target))fs.rmSync(target,{force:true});fs.renameSync(tmp,target);}
+  function atomicWritePluginPackage(target,pkg){
+    fs.mkdirSync(path.dirname(target),{recursive:true});
+    // Keep the last good file in place until the same-directory replacement
+    // succeeds. A locked target must fail closed; never delete it and retry.
+    const tmp=`${target}.tmp-${crypto.randomUUID()}`;
+    const file=fs.openSync(tmp,'wx');
+    try{
+      try{fs.writeFileSync(file,JSON.stringify(pkg,null,2)+'\n','utf8');}
+      finally{fs.closeSync(file);}
+      fs.renameSync(tmp,target);
+    }catch(err){
+      try{fs.rmSync(tmp,{force:true});}catch(cleanup){err.cleanupError=cleanup;}
+      throw err;
+    }
+  }
 
   function readBuiltinPluginManifests(){
     const base=path.join(app.getAppPath(),'src','plugins'),rows=[];
@@ -127,8 +142,16 @@ function createPluginPackageRuntime({app,BrowserWindow}){
     }
     const previousPackage=installedExternalPackage(id);return {pkg,manifest,installationKind:'external',requiresRestart:false,target:path.join(ensureExternalPluginDirectory(),pluginPackageFileName(id)),exists:!!previousPackage,previousPackage,previousVersion:String(previousPackage?.manifest?.version||''),bundledVersion:''};
   }
-  function commitPluginInstall(plan,{generatedBy=''}={}){
+  function commitPluginInstall(plan,{generatedBy='',confirmedPlan=null}={}){
     const {pkg,target,previousPackage,installationKind,requiresRestart}=plan||{};if(!pkg?.manifest?.id||!target)throw new Error('无效的插件安装计划。');
+    // The user's confirmation covers the package that was actually shown,
+    // not a different version or replacement installed while the dialog was open.
+    if(confirmedPlan&&(confirmedPlan.target!==target||confirmedPlan.previousVersion!==plan.previousVersion||
+        !isDeepStrictEqual(confirmedPlan.previousPackage,previousPackage))){
+      throw Object.assign(new Error('等待确认时插件已变更，请重新选择插件包并确认当前版本。'),{
+        code:'PLUGIN_INSTALL_STATE_CHANGED',title:'插件版本已变更'
+      });
+    }
     const installed={...pkg,installedAt:new Date().toISOString(),...(generatedBy?{generatedBy:String(generatedBy)}:{})};atomicWritePluginPackage(target,installed);return {...installed,installedPath:target,previousPackage,installationKind,requiresRestart:!!requiresRestart};
   }
   function restoreInstalledPackage(id,pkg=null){

@@ -1,4 +1,4 @@
-// Private lab, no Node globals, files or transport of its own. For a host
+// No Node globals, files or transport of its own. For a host
 // session pass options => io.readDataChunks({ ...options, path: selected }).
 // A digest match is an input check, never a trust or installation decision.
 export const MAX_INPUT_BYTES = 10 * 1024 * 1024;

@@ -1,6 +1,5 @@
-// One internal byte reader for the SDK lab and portable host projection.
-// Never exposed by the SDK archive or loaded by either production picker.
-import { zipEntry, zipEnd } from '../zip-records.mjs';
+// Shared, byte-only STORE parser. The caller owns trust, host policy and installation.
+import { zipEntry, zipEnd } from './zip-records.mjs';
 import { capturePinned, MAX_INPUT_BYTES } from './bounded-input.mjs';
 
 export const DESCRIPTOR = 'plugin.json', INTEGRITY = 'integrity.json';
@@ -280,6 +279,14 @@ export function matchesHost(view, host) {
   const m = view.manifest;
   const effective = { ...m, scripts: m.scripts?.length ? m.scripts : [m.entry],
     styles: m.styles || [], enabled: Object.hasOwn(m, 'enabled') ? m.enabled : true };
+  // Desktop materializes absent window fields. Mobile can leave them absent.
+  // Only recognize these two empty defaults; never discard an explicit value.
+  const window = host?.manifest?.window;
+  if (record(m.window) && record(window)) {
+    effective.window = { ...m.window };
+    if (!Object.hasOwn(m.window, 'runtime') && Object.hasOwn(window, 'runtime')) effective.window.runtime = undefined;
+    if (!Object.hasOwn(m.window, 'scripts') && Object.hasOwn(window, 'scripts')) effective.window.scripts = [];
+  }
   return host?.schema === 1 && sameValue(effective, host.manifest) && matchesFiles(view, host.files);
 }
 

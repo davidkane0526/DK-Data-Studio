@@ -116,6 +116,8 @@
       "sdk/platform-presentation-contract.js",
       "sdk/theme-contract.js",
       "sdk/contract.json",
+      "sdk/plugin-manifest.schema.json",
+      "sdk/package-inventory.js",
       "sdk/python/**/*",
       "sdk/theme-coverage-contract.js",
       "sdk/layout-contract.js",

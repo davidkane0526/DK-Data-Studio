@@ -1291,6 +1291,8 @@ module.exports = {
       "args": []
     },
     { "file": "tests/test-sdk-package-inventory.js", "args": [] },
+    { "file": "tests/test-desktop-plugin-dual-reader.js", "args": [] },
+    { "file": "tests/test-plugin-package-reader-api.js", "args": [] },
     {
       "file": "tests/test-plugin-override-policy-v36113.js",
       "args": []
@@ -3699,6 +3701,8 @@ module.exports = {
       "args": []
     },
     { "file": "tests/test-sdk-package-inventory.js", "args": [] },
+    { "file": "tests/test-desktop-plugin-dual-reader.js", "args": [] },
+    { "file": "tests/test-plugin-package-reader-api.js", "args": [] },
     {
       "file": "tests/test-plugin-override-policy-v36113.js",
       "args": []
