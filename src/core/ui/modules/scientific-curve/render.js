@@ -9,6 +9,13 @@ function selectionPaint(selection,attribute,value,component='scientific-curve-pa
 const VISIBILITY_OWNER='core.scientific-curve-visibility';
 function selectionPresentation(selection,attribute,value,component='scientific-marker-visibility'){selection?.each?.(function(d,i,nodes){const next=typeof value==='function'?value.call(this,d,i,nodes):value;if(next===null||next===undefined||next==='')StyleGate.removePresentation(this,attribute,{owner:VISIBILITY_OWNER,component,scope:'scientific-render',source:STYLE_SOURCE});else StyleGate.setPresentation(this,attribute,next,{owner:VISIBILITY_OWNER,component,scope:'scientific-render',source:STYLE_SOURCE});});return selection;}
 
+// D3 defaults to the bound datum as its drag subject. A marker datum
+// carries scientific values, while drag events and scale.invert use SVG
+// coordinates. Keep the rendered centre and the original grab offset.
+function markerDragSubject(){
+  return {x:Number(this.getAttribute('cx')),y:Number(this.getAttribute('cy'))};
+}
+
 function applyScientificCurveRender(ScientificCurveSurface){
   class ScientificCurveRenderMixin {
     render(reason='render'){
@@ -98,7 +105,7 @@ function applyScientificCurveRender(ScientificCurveSurface){
         marks.each(function(marker){const id=String(marker?.id||'');if(!id)return;const row=markerNodes.get(id)||{};row.mark=this;markerNodes.set(id,row);});
         hits.each(function(marker){const id=String(marker?.id||'');if(!id)return;const row=markerNodes.get(id)||{};row.hit=this;markerNodes.set(id,row);});
         const dragState=new Map();
-        hits.call(d3.drag().clickDistance(7).filter((event,marker)=>{const manipulator=manipulatorByTarget.get(String(marker?.id||''));return event.button===0&&!!manipulator&&this.canManipulate(manipulator,event);}).on('start',(event,marker)=>{
+        hits.call(d3.drag().clickDistance(7).subject(markerDragSubject).filter((event,marker)=>{const manipulator=manipulatorByTarget.get(String(marker?.id||''));return event.button===0&&!!manipulator&&this.canManipulate(manipulator,event);}).on('start',(event,marker)=>{
           const manipulator=manipulatorByTarget.get(String(marker.id));if(!manipulator||manipulator.locked||marker.locked)return;const geometry={x:Number(manipulator.geometry?.x??marker.x),y:Number(manipulator.geometry?.y??marker.y)};dragState.set(String(marker.id),{x:Number(event.x),y:Number(event.y),moved:false,manipulator,initialGeometry:{...geometry},geometry:{...geometry},curve:null,index:-1,point:null});emitManipulation('start',{manipulator,handle:'point',geometry:{...geometry},initialGeometry:{...geometry},event,surface:this});
         }).on('drag',(event,marker)=>{
           const state=dragState.get(String(marker.id));if(!state||state.manipulator.locked||marker.locked)return;if(!state.moved){state.moved=Math.hypot(Number(event.x)-state.x,Number(event.y)-state.y)>=5;if(!state.moved)return;}
@@ -187,4 +194,4 @@ function applyScientificCurveRender(ScientificCurveSurface){
   }
   return ScientificCurveSurface;
 }
-module.exports=Object.freeze({applyScientificCurveRender});
+module.exports=Object.freeze({applyScientificCurveRender,markerDragSubject});

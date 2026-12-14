@@ -10,6 +10,24 @@ const sdk=read('sdk/plugin-api.d.ts');
 const docs=read('sdk/README.md');
 const resonance=read('src/plugins/resonance-workbench/feature-main-plot-runtime.js');
 
+// D3 computes drag.x/y from the subject and pointer deltas. The subject
+// must use the rendered SVG centre even for reversed or logarithmic axes.
+{
+  const Module=require('module');
+  process.env.NODE_PATH=[path.join(root,'src/core'),process.env.NODE_PATH||''].filter(Boolean).join(path.delimiter);
+  Module._initPaths();
+  require('../src/core/theme/style-ownership-gate-runtime.js');
+  const {markerDragSubject}=require('../src/core/ui/modules/scientific-curve/render.js');
+  assert(typeof markerDragSubject==='function'&&ui.includes('.subject(markerDragSubject)'), 'Marker drag requires a projected subject.');
+  for(const [x,y,cx,cy] of [[-.43,1.38e-7,271.21,95.8],[.2,-.001,370.4,220.75],[0,0,40,380]]){
+    const hit={getAttribute:name=>String({cx,cy}[name])};
+    const start={x:cx+3,y:cy-4},subject=markerDragSubject.call(hit,start,{x,y});
+    assert(subject.x===cx&&subject.y===cy,'Do not use data values or off-centre pointer as the subject.');
+    const pointerEnd={x:start.x+12,y:start.y-8};
+    assert(Math.abs(pointerEnd.x+subject.x-start.x-(cx+12))<1e-9&&Math.abs(pointerEnd.y+subject.y-start.y-(cy-8))<1e-9,'Drag offset must survive projection.');
+  }
+}
+
 for(const kind of ["kind==='point'","kind==='axis'","kind==='range'"])
   assert(ui.includes(kind),`Core generic manipulation primitive missing ${kind}`);
 for(const hook of ['getManipulators','onManipulationStart','onManipulationPreview','onManipulationCommit','onManipulationReset'])
