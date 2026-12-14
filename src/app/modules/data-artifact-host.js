@@ -56,13 +56,28 @@ function artifactHostApi(){
 }
 
 function commitOwnerArtifactMutation(beforeRows,type='project-history'){
-  const delta=diffArtifactRows(beforeRows,snapshotArtifactRows());
-  if(delta.upserts.length||delta.removedIds.length){window.DKDSPlugins?.events?.emit?.('data:artifacts-changed',{type,artifactDelta:delta,artifacts:snapshotArtifactRows()});pushArtifactDeltaToActivityWindows(delta,type);}
+  const store=state.artifactStore,delta=diffArtifactRows(beforeRows,snapshotArtifactRows());
+  if(delta.upserts.length||delta.removedIds.length){
+    window.DKDSPlugins?.events?.emit?.('data:artifacts-changed',{type,artifactDelta:delta,artifacts:snapshotArtifactRows()});
+    // The event can synchronously activate another project. Never broadcast
+    // the source project's delta under that tab's ID.
+    if(state.artifactStore!==store)return delta;
+    pushArtifactDeltaToActivityWindows(delta,type);
+  }
   const tab=activeProjectTab();if(tab)tab.artifactStore=state.artifactStore;void publishCapabilitySnapshot();renderAll();refreshOpenAnalysisPage();captureActiveProjectTab();return delta;
 }
-function applyArtifactHistoryPatch(patch={},type='history-artifact'){
-  const before=snapshotArtifactRows(),upserts=Array.isArray(patch.upserts)?patch.upserts:[],removedIds=Array.isArray(patch.removedIds)?patch.removedIds:[];
-  state.artifactStore?.batch?.(api=>{for(const id of removedIds)api.remove?.(String(id));for(const artifact of upserts)if(artifact?.id)api.upsert?.(window.DKDSData.deepClone(artifact));});commitOwnerArtifactMutation(before,type);return true;
+function applyArtifactHistoryPatch(patch={},type='history-artifact',check=null,record=null){
+  const before=snapshotArtifactRows(),store=state.artifactStore;
+  const upserts=Array.isArray(patch.upserts)?patch.upserts:[],removedIds=Array.isArray(patch.removedIds)?patch.removedIds:[];
+  store?.batch?.(api=>{
+    for(const id of removedIds){check?.(id);api.remove?.(String(id));}
+    for(const artifact of upserts)if(artifact?.id){check?.(artifact.id);api.upsert?.(window.DKDSData.deepClone(artifact));}
+    // Store subscribers may switch tabs synchronously. Commit the guarded
+    // undo entry inside this same batch, before subscriber notifications.
+    if(record){check();record();}
+  });
+  if(store===state.artifactStore)commitOwnerArtifactMutation(before,type);
+  return true;
 }
 function snapshotProjectDataState(){return {artifacts:snapshotArtifactRows().map(window.DKDSData.deepClone)};}
 function restoreProjectDataState(snapshot,type='history-data-restore'){
@@ -76,7 +91,56 @@ function projectArtifactSnapshotApi(){
   };
 }
 
-function projectHistoryHostApi(){return {state:()=>projectHistorySnapshot(),undo:()=>systemUndo(),redo:()=>systemRedo(),commitArtifactMutation(payload={}){const label=String(payload.label||'数据对象修改'),beforePatch=payload.before&&typeof payload.before==='object'?payload.before:{upserts:[],removedIds:[]},afterPatch=payload.after&&typeof payload.after==='object'?payload.after:{upserts:[],removedIds:[]};applyArtifactHistoryPatch(afterPatch,'history-artifact-commit');recordProjectHistory({label,metadata:{kind:'artifact'},undo:()=>applyArtifactHistoryPatch(beforePatch,'history-artifact-undo'),redo:()=>applyArtifactHistoryPatch(afterPatch,'history-artifact-redo')});return {updated:true,state:projectHistorySnapshot()};}};}
+function projectHistoryHostApi(){
+  return {state:()=>projectHistorySnapshot(),undo:()=>systemUndo(),redo:()=>systemRedo(),
+    commitArtifactMutation:payload=>commitArtifactMutation(payload)};
+}
+function commitArtifactMutation(payload={},check=null){
+  const label=String(payload.label||'数据对象修改');
+  const before=payload.before&&typeof payload.before==='object'?payload.before:{upserts:[],removedIds:[]};
+  const after=payload.after&&typeof payload.after==='object'?payload.after:{upserts:[],removedIds:[]};
+  const tab=check&&activeProjectTab(),id=tab?.projectId;
+  // A committed change can be undone after a normal reactivation of its
+  // own tab. Never apply an inactive owner's history into the visible one.
+  const replay=(patch,type)=>(!tab||(activeProjectTab()===tab&&tab.projectId===id))&&applyArtifactHistoryPatch(patch,type);
+  const record=()=>recordProjectHistory({label,metadata:{kind:'artifact'},
+    undo:()=>replay(before,'history-artifact-undo'),redo:()=>replay(after,'history-artifact-redo')});
+  applyArtifactHistoryPatch(after,'history-artifact-commit',check,check?record:null);
+  if(!check)record();
+  return {updated:true,state:projectHistorySnapshot()};
+}
+
+function captureWorkflowScope(){
+  const current=deps.projectTabs.captureProjectScope(),store=state.artifactStore,revision=store?.revision();
+  // A later write or deletion of the same output ID wins. An unrelated
+  // project edit does not invalidate the detached inputs of this run.
+  const changed=id=>store.artifactRevision(id)>revision;
+  function publish(rows,label,check){
+    if(!rows.length)return;
+    check();
+    const history=deps.projectTabs.activeProjectHistory();
+    if(!history||history.isApplying())throw new Error('Project history is unavailable or busy.');
+    const D=window.DKDSData,before={upserts:[],removedIds:[]},staged=new Map();
+    // Validate the entire set before the first write. Store.batch defers
+    // notifications, but it is not a rollback mechanism.
+    for(const row of rows){
+      if(!row.id)throw new Error('Artifact id is required.');
+      check(row.id);
+      const artifact=D.rehydrateArtifact(row),valid=D.validateArtifact(artifact);
+      if(!valid.ok)throw new Error(valid.errors.join(' '));
+      if(staged.has(artifact.id)){
+        if(D.fingerprintArtifact(staged.get(artifact.id))!==D.fingerprintArtifact(artifact))throw new Error('Conflicting workflow output IDs.');
+        continue;
+      }
+      staged.set(artifact.id,artifact);
+      const previous=store.get(artifact.id);
+      if(previous)before.upserts.push(previous);else before.removedIds.push(artifact.id);
+    }
+    check();
+    commitArtifactMutation({label,before,after:{upserts:[...staged.values()]}},check);
+  }
+  return {current,changed,publish};
+}
 
 function dataSourceHostApi(){
   const assignmentsFor=value=>value?.metadata&&Object.prototype.hasOwnProperty.call(value.metadata,'dataAssignments')?(Array.isArray(value.metadata.dataAssignments)?value.metadata.dataAssignments.map(String).filter(Boolean):[]):['*'];
@@ -117,4 +181,4 @@ function pluginUiContext(){
   };
 }
 
-module.exports=Object.freeze({configure, importFiles, artifactHostApi, commitOwnerArtifactMutation, applyArtifactHistoryPatch, snapshotProjectDataState, restoreProjectDataState, projectArtifactSnapshotApi, projectHistoryHostApi, dataSourceHostApi, pluginUiContext});
+module.exports=Object.freeze({configure, importFiles, artifactHostApi, commitOwnerArtifactMutation, applyArtifactHistoryPatch, snapshotProjectDataState, restoreProjectDataState, projectArtifactSnapshotApi, projectHistoryHostApi, captureWorkflowScope, dataSourceHostApi, pluginUiContext});

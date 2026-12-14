@@ -34,7 +34,25 @@
     const renderer=window.DKDSD3Renderer;if(!renderer?.toImage)throw new Error('D3 scientific renderer unavailable.');
     return renderer.toImage(el,{format,width,height,scale});
   }
-  async function saveImage(target,baseName='plot',format='png'){
+  // Namespaced opt-in: never infer output dimensions from viewport, UI zoom,
+  // DPR or legacy options. Preserve the existing defaults when not requested.
+  function pngSaveSize(options){
+    const request=options==null?null:Object.getOwnPropertyDescriptor(options,'pngSize');
+    if(!request)return null;
+    const size=request.value;
+    if(!size||typeof size!=='object'||Array.isArray(size)||
+       Reflect.ownKeys(size).some(key=>!['width','height','scale'].includes(key)))
+      throw new TypeError('PNG_EXPORT_SIZE: expected {width,height,scale?}.');
+    const width=Object.getOwnPropertyDescriptor(size,'width')?.value;
+    const height=Object.getOwnPropertyDescriptor(size,'height')?.value;
+    const multiple=Object.getOwnPropertyDescriptor(size,'scale');
+    const scale=multiple?multiple.value:2;
+    if(![width,height,scale].every(Number.isSafeInteger)||width<1||height<1||scale<1||scale>4||
+       width*scale>8192||height*scale>8192||width*height*scale*scale>16777216)
+      throw new RangeError('PNG_EXPORT_SIZE: positive integers, scale 1-4, output up to 8192 px per edge and 16777216 pixels.');
+    return {width,height,scale};
+  }
+  async function saveImage(target,baseName='plot',format='png',options){
     if(typeof window.DKDSIO?.saveBase64!=='function'&&typeof window.DKDSIO?.saveText!=='function')throw new Error('Core I/O runtime unavailable.');
     const type=String(format||'png').toLowerCase();
     if(type==='svg'){
@@ -42,7 +60,9 @@
       const content=decodeURIComponent(String(uri).split(',').slice(1).join(','));
       return window.DKDSIO.saveText({defaultName:`${baseName}.svg`,content,filters:[{name:'SVG',extensions:['svg']}],source:'core.scientific-chart.image.svg'});
     }
-    const uri=await toImage(target,{format:'png',scale:2});
+    const size=type==='png'?pngSaveSize(options):null;
+    const uri=await toImage(target,size?{format:'png',...size}:{format:'png',scale:2});
+    if(size&&!/^data:image\/png;base64,[A-Za-z0-9+/]/.test(uri))throw new Error('PNG_EXPORT_EMPTY: no PNG produced.');
     return window.DKDSIO.saveBase64({defaultName:`${baseName}.png`,base64:String(uri).split(',')[1]||'',mimeType:'image/png',filters:[{name:'PNG',extensions:['png']}],source:'core.scientific-chart.image.png'});
   }
   window.DKDSChartExport=Object.freeze({adopt,sourceData,purge,toImage,saveImage});

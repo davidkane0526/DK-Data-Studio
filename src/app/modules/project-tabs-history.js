@@ -71,7 +71,15 @@ function scheduleProjectDirtyCheck(tab=activeProjectTab()){
   projectDirtyTimers.set(tab.id,timer);
 }
 function notifySystemHistory(reason='change',detail={}){try{window.dispatchEvent(new CustomEvent('dkds:history-changed',{detail:{scope:'project',reason,at:Date.now(),...detail}}));}catch{}}
-function recordProjectHistory(entry){const ok=activeProjectHistory()?.record?.(entry)||false;if(ok){const tab=activeProjectTab();if(tab)tab.dirty=true;scheduleProjectDirtyCheck(tab);notifySystemHistory('record',{label:String(entry?.label||'项目修改')});}return ok;}
+function recordProjectHistory(entry){
+  const tab=activeProjectTab(),ok=activeProjectHistory()?.record?.(entry)||false;
+  if(ok){
+    if(tab)tab.dirty=true;
+    scheduleProjectDirtyCheck(tab);
+    if(activeProjectTab()===tab)notifySystemHistory('record',{label:String(entry?.label||'项目修改')});
+  }
+  return ok;
+}
 async function undoProjectHistory(){const history=activeProjectHistory();if(!history?.canUndo?.())return false;const label=history.snapshot?.().undoLabel||'项目修改';const ok=await history.undo();if(ok){const tab=activeProjectTab();if(tab)tab.dirty=true;scheduleProjectDirtyCheck(tab);notifySystemHistory('undo',{label});setStatus(`已撤销：${label}`);}return ok;}
 async function redoProjectHistory(){const history=activeProjectHistory();if(!history?.canRedo?.())return false;const label=history.snapshot?.().redoLabel||'项目修改';const ok=await history.redo();if(ok){const tab=activeProjectTab();if(tab)tab.dirty=true;scheduleProjectDirtyCheck(tab);notifySystemHistory('redo',{label});setStatus(`已重做：${label}`);}return ok;}
 
@@ -89,7 +97,16 @@ function captureActiveProjectTab(){
   scheduleProjectDirtyCheck(t);
 }
 
+// The same project and tab can be mounted again before an older Promise
+// resolves. A mount token, unlike a tab ID, never becomes current twice.
+let activation={};
+function captureProjectScope(){
+  const token=activation,tab=activeProjectTab(),id=tab?.projectId,store=state.artifactStore;
+  return ()=>!!tab&&!!store&&activation===token&&activeProjectTab()===tab&&tab.projectId===id&&
+    state.artifactStore===store&&tab.artifactStore===store;
+}
 function mountProjectTab(t){
+  activation={};
   if(!t.history)t.history=window.DKDSProjectHistory?.create?.({limit:80})||null;
   state.artifactStore=t.artifactStore||window.DKDSData.createStore();
   t.artifactStore=state.artifactStore;
@@ -203,4 +220,4 @@ function renderProjectTabs(){
   window.dispatchEvent(new CustomEvent('dkds:project-changed',{detail:{id:active?.id||'',title:active?.title||''}}));
 }
 
-module.exports=Object.freeze({configure, blankProjectTab, activeProjectTab, restoreProjectIdentity, activeProjectHistory, projectHistorySnapshot, projectFingerprint, markProjectClean, refreshProjectDirty, scheduleProjectDirtyCheck, notifySystemHistory, recordProjectHistory, undoProjectHistory, redoProjectHistory, captureActiveProjectTab, mountProjectTab, createProjectTab, switchProjectTab, closeProjectTab, renderProjectTabs, projectDirtyTimers});
+module.exports=Object.freeze({configure, blankProjectTab, activeProjectTab, restoreProjectIdentity, activeProjectHistory, projectHistorySnapshot, projectFingerprint, markProjectClean, refreshProjectDirty, scheduleProjectDirtyCheck, notifySystemHistory, recordProjectHistory, undoProjectHistory, redoProjectHistory, captureActiveProjectTab, captureProjectScope, mountProjectTab, createProjectTab, switchProjectTab, closeProjectTab, renderProjectTabs, projectDirtyTimers});

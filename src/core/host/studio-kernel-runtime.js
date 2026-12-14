@@ -38,10 +38,17 @@
   const automationSource=source=>['ai-agent','mcp'].includes(source);
   function list(query={}){const q=typeof query==='string'?{domain:query}:query||{};return [...tools.values(),...workflowTools()].filter(row=>(!q.domain||row.domain===q.domain)&&(!q.readOnly||row.readOnly)&&(!q.id||row.id===q.id)).map(descriptor).sort((a,b)=>a.domain.localeCompare(b.domain)||a.id.localeCompare(b.id));}
   function get(id){const row=tools.get(text(id))||workflowTools().find(item=>item.id===id);return row?descriptor(row):null;}
+  const workflowOwner=Symbol();
   async function call(id,args={},context={}){
     const name=text(id),source=String(context?.source||''),automated=automationSource(source);
     if(source==='ai-agent'&&context.projectToken&&workflowProxy()?.scopeMatches?.(context.projectToken)!==true)
-      throw new Error('工程上下文已切换。请返回原工程后重新继续 AI 对话。');
+      throw Object.assign(new Error('工程上下文已切换。请返回原工程后重新继续 AI 对话。'),name==='workflow.run'?{name:'AbortError',code:'WORKFLOW_PROJECT_CHANGED'}:{});
+    if(name==='workflow.run'&&!context[workflowOwner]){
+      // Bind before UI delays. Standalone hosts need a stable Store.
+      const owner=host,scope=owner.captureWorkflowScope?.(),store=scope?null:owner.artifacts?.();
+      const current=()=>owner===host&&(scope?scope.current():!owner.projectList&&store&&owner.artifacts()===store);
+      context={...context,[workflowOwner]:{...scope,current}};
+    }
     const commandId=name==='commands.run'?String(args.id||''):name;
     if(automated&&!context.aiPresence&&window.DKDSAiPresence){
       const row=workflowTools().find(item=>item.id===commandId)||tools.get(commandId);
@@ -252,7 +259,18 @@ const row=tools.get(text(id));if(!row)throw new Error(`Studio kernel tool not fo
   register({id:'transform.run.scalar_field',domain:'transform',title:'Run scalar-field transform',description:'Run a canonical scientific transform across sweeps and optionally publish a matrix artifact.',inputSchema:jsonSchemaObject({transformId:{type:'string'},artifactIds:{type:'array',items:{type:'string'}},options:{type:'object'},publish:{type:'boolean'},outputId:{type:'string'},name:{type:'string'}},['transformId','artifactIds']),handler:args=>{const inputs=(args.artifactIds||[]).map(id=>requireHost('artifacts')().get(id)).filter(Boolean);const value=window.DKDSScientificTransforms?.runScalarField?.(args.transformId,inputs,args.options||{});if(args.publish===false)return value;const row=window.DKDSScientificTransforms?.resolve?.(args.transformId);const artifact=window.DKDSData?.createMatrix?.({id:text(args.outputId)||window.DKDSData.makeId(`field-${args.transformId}`),name:text(args.name)||value?.label||row?.title||args.transformId,semanticType:value?.semanticType||row?.fieldType||'science.scalar-field',x:value?.targets||[],y:value?.vgs||[],z:value?.matrix||[],xName:'Vd',yName:'Vg',valueName:value?.label||args.transformId,xUnit:'V',yUnit:'V',valueUnit:value?.unit||row?.unit||'',parameters:clone(args.options||{}),lineage:{parents:inputs.map(a=>a.id),relation:'transform'}});return requireHost('artifactUpsert')(artifact,`AI 场变换 · ${value?.label||args.transformId}`);}});
 
   register({id:'workflow.providers.list',domain:'workflow',title:'List workflow providers',description:'List processors, analyzers or chart providers registered by Core/plugins.',readOnly:true,inputSchema:jsonSchemaObject({type:{type:'string',enum:['processor','analyzer','chart']}},['type']),handler:args=>(window.DKDSWorkflow?.listProviders?.(args.type)||[]).map(row=>({id:row.id,name:row.name||row.id,description:row.description||'',version:row.version||'',inputKinds:row.inputKinds||[],outputKinds:row.outputKinds||[],parameterSchema:clone(row.parameterSchema||{})}))});
-  register({id:'workflow.run',domain:'workflow',title:'Run scientific workflow',description:'Run a typed Core workflow/recipe against canonical artifacts.',destructive:true,inputSchema:jsonSchemaObject({recipe:{type:'object'},inputArtifactIds:{type:'object'},parameters:{type:'object'}},['recipe']),handler:async args=>{const artifacts=requireHost('artifacts')();const inputs={};for(const [key,id] of Object.entries(args.inputArtifactIds||{}))inputs[key]=artifacts.get(id);const result=await window.DKDSWorkflow?.run?.(args.recipe,{inputs,parameters:args.parameters||{},context:{source:'kernel'}});const found=[];const collect=v=>{if(window.DKDSData?.isArtifact?.(v))found.push(v);else if(Array.isArray(v))v.forEach(collect);else if(v&&typeof v==='object')Object.values(v).forEach(collect);};collect(result?.outputs);for(const artifact of found)await requireHost('artifactUpsert')(artifact,`AI Workflow · ${args.recipe?.name||args.recipe?.id||'workflow'}`);return {executionId:result?.id||'',outputs:result?.outputs,published:found.map(a=>a.id)};}});
+  register({id:'workflow.run',domain:'workflow',title:'Run scientific workflow',description:'Run a typed Core workflow/recipe against canonical artifacts.',destructive:true,inputSchema:jsonSchemaObject({recipe:{type:'object'},inputArtifactIds:{type:'object'},parameters:{type:'object'}},['recipe']),handler:async(args,context)=>{
+    const scope=context[workflowOwner],label='AI Workflow · '+(args.recipe?.name||args.recipe?.id||'workflow');
+    let published=[];
+    const publish=(rows,check)=>{
+      published=rows.map(a=>a.id);
+      if(scope.publish)return scope.publish(rows,label,check);
+      return (async()=>{for(const a of rows){check(a.id);await requireHost('artifactUpsert')(a,label);}})();
+    };
+    const result=await window.DKDSWorkflow.run(args.recipe,{parameters:args.parameters||{},context:{source:'kernel'},signal:context.signal},
+      {scope,publish,artifacts:requireHost('artifacts'),ids:args.inputArtifactIds});
+    return {executionId:result.id,outputs:result.outputs,published};
+  }});
 
   register({id:'plot.inspect',domain:'plot',title:'Inspect rendered plots',description:'Read D3 plot traces/layout currently rendered by Studio so an Agent can reason about visible data graphics.',readOnly:true,inputSchema:jsonSchemaObject({limit:{type:'integer',minimum:1,maximum:50}}),handler:args=>requireHost('plotInspect')(args)});
   register({id:'plot.render',domain:'plot',title:'Render plot',description:'Render line/scatter/heatmap data in the Core-owned AI Plot surface using Studio D3.',destructive:false,inputSchema:jsonSchemaObject({title:{type:'string'},artifactIds:{type:'array',items:{type:'string'}},x:{type:'string'},ys:{type:'array',items:{type:'string'}},traces:{type:'array',items:{type:'object'}},layout:{type:'object'} }),handler:args=>requireHost('plotRender')({...args,traces:plotTracesFromArtifacts(args)})});

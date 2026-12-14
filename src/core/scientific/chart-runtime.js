@@ -351,7 +351,7 @@
     if(typeof el.on!=='function')return()=>{};if(replace){try{el.removeAllListeners?.(name);}catch{}}el.on(name,handler);return track(owner,()=>{try{el.removeListener?.(name,handler);}catch{}});
   }
   const toImage=(target,options)=>ChartExport.toImage(target,options);
-  const saveImage=(target,baseName,format)=>ChartExport.saveImage(target,baseName,format);
+  const saveImage=(target,baseName,format,options={})=>ChartExport.saveImage(target,baseName,format,options);
   function d3Symbol(name='circle'){
     const d3=window.d3;if(!d3)return null;
     const map={circle:d3.symbolCircle,diamond:d3.symbolDiamond,triangle:d3.symbolTriangle,square:d3.symbolSquare,cross:d3.symbolCross,star:d3.symbolStar,'triangle-down':d3.symbolTriangle,kite:d3.symbolDiamond,hexagon:d3.symbolCircle};

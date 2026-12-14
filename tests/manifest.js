@@ -820,6 +820,8 @@ module.exports = {
       "args": []
     },
     { "file": "tests/test-workflow-terminal-events.js", "args": [] },
+    { "file": "tests/test-workflow-input-lineage.js", "args": [] },
+    { "file": "tests/test-workflow-project-lifetime.js", "args": [] },
     {
       "file": "tests/test-v36880-bounded-core-task-runner.js",
       "args": []
@@ -1509,6 +1511,10 @@ module.exports = {
     },
     {
       "file": "tests/test-scientific-plot-runtime-v342.js",
+      "args": []
+    },
+    {
+      "file": "tests/test-scientific-png-save-size.js",
       "args": []
     },
     {
@@ -2922,6 +2928,8 @@ module.exports = {
       "args": []
     },
     { "file": "tests/test-workflow-terminal-events.js", "args": [] },
+    { "file": "tests/test-workflow-input-lineage.js", "args": [] },
+    { "file": "tests/test-workflow-project-lifetime.js", "args": [] },
     {
       "file": "tests/test-v36880-bounded-core-task-runner.js",
       "args": []
@@ -3566,6 +3574,10 @@ module.exports = {
     },
     {
       "file": "tests/test-scientific-plot-runtime-v342.js",
+      "args": []
+    },
+    {
+      "file": "tests/test-scientific-png-save-size.js",
       "args": []
     },
     {

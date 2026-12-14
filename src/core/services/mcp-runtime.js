@@ -61,7 +61,11 @@
     if(req.method==='tools/list')return result(id,{tools:toolRows().map(({kernelId,...row})=>row)});
     if(req.method==='tools/call'){
       try{const value=await call(String(req.params?.name||''),req.params?.arguments||{});return result(id,{content:[{type:'text',text:JSON.stringify(value)}],structuredContent:value,isError:false});}
-      catch(err){return result(id,{content:[{type:'text',text:String(err?.message||err)}],isError:true});}
+      catch(err){
+        const cancelled=err?.name==='AbortError'&&['WORKFLOW_PROJECT_CHANGED','WORKFLOW_ABORTED','WORKFLOW_OUTPUT_CHANGED'].includes(err.code);
+        return result(id,{content:[{type:'text',text:String(err?.message||err)}],isError:true,
+          ...(cancelled?{structuredContent:{state:'cancelled',code:err.code}}:{})});
+      }
     }
     if(req.method==='resources/list')return result(id,{resources:resourceRows()});
     if(req.method==='resources/templates/list')return result(id,{resourceTemplates:resourceTemplates()});

@@ -187,6 +187,22 @@ nodeResults
 
 Artifact outputs receive workflow provenance with execution and node ids.
 
+For Kernel `workflow.run` calls, the Store lookup binds the actual input
+object to its ID, Store-local revision and canonical fingerprint. Node
+provenance keeps `inputs` as the original list of IDs. For a single
+verified ID, `environment.input` holds
+`{artifactId, artifactRevision, fingerprint}` as in table cleaning.
+For several IDs, `environment.inputs` lists only verified references.
+A missing reference means **unknown**, not revision zero. Direct SDK
+objects, unpublished intermediate results, ambiguous IDs and changed
+input copies cannot borrow a Store version by ID alone.
+
+These fields describe the input consumed by this step, not the current
+project state or the revision assigned after reopening. They are not
+a data copy, a cryptographic proof or permission to replay a task.
+Returning a previous run's result preserves that run's step; returning
+a newly created provider step augments it without adding another one.
+
 ### Execution events and cancellation
 
 Each invocation of `run` reports **one** Workflow outcome through the
