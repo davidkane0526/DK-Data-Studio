@@ -37,6 +37,7 @@ const explicit = [
   'sdk/TOP_WORKSPACES.md',
   'sdk/TOOL_PLUGINS.md',
   'sdk/layout-contract.js',
+  'sdk/package-inventory.js',
   'sdk/tools/dkds-plugin.js',
   'docs/PLUGIN_API.md',
   'docs/PLUGIN_PACKAGES.md',

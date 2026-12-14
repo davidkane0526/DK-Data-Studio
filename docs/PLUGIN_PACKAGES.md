@@ -2,7 +2,7 @@
 
 ## Purpose
 
-The `plugin` branch supports installable desktop plugins so a new algorithm or scientific workflow does not require rebuilding the application.
+DK Data Studio supports installable plugins on Desktop and Android so a new algorithm or scientific workflow does not require rebuilding the application.
 
 A package is a text-only JSON container with the extension `.dkplugin`.
 
@@ -20,7 +20,7 @@ This mechanism is intentionally separate from built-in plugins. External plugins
 
 ## Package format
 
-Schema version 1:
+Schema version 1 (shape only; placeholder file contents):
 
 ```json
 {
@@ -31,11 +31,13 @@ Schema version 1:
     "version": "1.0.0",
     "apiVersion": "1.19.0",
     "entry": "plugin.js",
+    "pluginType": "algorithm",
+    "platformPresentation": {"desktop":{"mode":"shared"},"mobile":{"mode":"adaptive"}},
     "scripts": ["plugin.js"],
     "styles": ["style.css"],
     "enabled": true,
     "requiresCore": ["analysis.algorithms"],
-  "capabilities": ["analysis.peak-detector"]
+    "capabilities": ["analysis.peak-detector"]
   },
   "files": {
     "plugin.js": "...JavaScript source...",
@@ -80,6 +82,27 @@ node sdk/tools/dkds-plugin.js package my-plugin my-plugin.dkplugin
 The distributable SDK contains the manifest schema, API declarations, validator/packager, standalone-workbench, true-TOP-workbench, tool and algorithm templates. For a dedicated TOP start from `sdk/templates/top-workspace-plugin/` and read `sdk/TOP_WORKSPACES.md`.
 
 The folder must contain `plugin.json` and its declared source/style files.
+
+## Read-only SDK inventory (JSON schema 1)
+
+Use **inspect** on an existing package before considering any trusted-source validation. It reads one bounded regular file, never follows package paths, never runs entry code, and writes no files. By contrast, the SDK's **validate** and **package** commands evaluate the plugin entry in a development harness: use them only on source you trust.
+
+```sh
+node sdk/tools/dkds-plugin.js inspect my-plugin.dkplugin
+node sdk/tools/dkds-plugin.js inspect my-plugin.dkplugin "$EXPECTED_SHA256"
+```
+
+The JSON report contains `format`, `schema`, `id`, `version`, `apiVersion`, exact input `bytes` and `sha256`, `digestCompared`, and sorted `files` rows (`path`, `bytes`, `sha256`). Without an independent expected digest, `digestCompared` is false. Mismatches fail rather than returning a positive report. The SDK module `require('./sdk/package-inventory').inspectPackageBytes(bytes, expected)` accepts a Uint8Array and an optional expected record: `sha256` required when supplied, with optional exact `bytes`, `id`, `version`, and `apiVersion`.
+
+The outer hash covers **all** bytes including metadata and JSON whitespace. File rows hash the UTF-8 text values after JSON decoding, without newline normalization. They do not include the manifest or establish load order. A matching hash is not a signature, proof of trust, API review or permission to install.
+
+This opt-in SDK profile requires UTF-8 JSON without BOM, numeric schema 1, the current SDK identity fields and a map of text files. It limits input to 10 MiB, 64 files, 4 Mi UTF-16 code units per file and 8 Mi total. Metadata depth is limited to 64 and structural items (open containers and commas) to 16,384. Only canonical relative NFC names up to 220 code units and JS/CSS/Markdown/JSON/TXT assets are inventoried. Duplicate JSON keys, case collisions, missing referenced assets and undeclared JS files fail inspection. The inventory is intentionally narrower than some historic JSON readers. It does not replace host manifest, capability, dependency or source checks.
+
+### Migration boundary
+
+- Keep existing JSON writers and transfer hashes. The ZIP produced by SDK **export** distributes developer tools, not an installable plugin. ZIP input is refused; a filename or channel number never negotiates a new package format.
+- A future format must first demonstrate the same manifest identity, script order, task/window and platform assets, source checks and one active plugin per ID in the existing Kernel. Equal inventory rows alone cannot prove that.
+- Before changing any default: test local import, generated object validation, LAN, same-ID updates, restart-pending overrides and recovery on each supported host. Include activation failures, interrupted writes, offline restart and preserved project data. Keep JSON delivery for existing hosts until compatibility is verified.
 
 ## Install / update / uninstall
 

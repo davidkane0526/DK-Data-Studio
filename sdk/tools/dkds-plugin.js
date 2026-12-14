@@ -3,6 +3,7 @@
 const fs=require('fs');
 const path=require('path');
 const vm=require('vm');
+const {MAX_PACKAGE_BYTES,declaredAssets,inspectPackageBytes}=require('../package-inventory');
 const {inspectWorkspaceStyles}=require('../layout-contract');
 const ThemeContract=require('../theme-contract');
 const ThemeCoverageContract=require('../theme-coverage-contract');
@@ -55,7 +56,7 @@ function readManifest(folder){
   return JSON.parse(fs.readFileSync(file,'utf8'));
 }
 function referencedFiles(manifest,folder){
-  const set=new Set([manifest.entry,...(manifest.scripts||[]),...(manifest.styles||[]),...PlatformPresentation.referencedPlatformAssets(manifest),...(manifest.window?.runtime?[manifest.window.runtime]:[]),...(manifest.window?.scripts||[]),...(manifest.tasks||[]).flatMap(row=>[row?.entry,...(row?.imports||[])]).filter(Boolean)]);
+  const set=declaredAssets(manifest);
   if(fs.existsSync(path.join(folder,'README.md')))set.add('README.md');
   return [...set].map(relFile);
 }
@@ -209,13 +210,32 @@ async function pack(folder,output){
   for(const rel of files)payload.files[rel]=fs.readFileSync(path.join(folder,rel),'utf8');
   const out=path.resolve(output||`${manifest.id}-${manifest.version}.dkplugin`);fs.mkdirSync(path.dirname(out),{recursive:true});fs.writeFileSync(out,JSON.stringify(payload,null,2)+'\n','utf8');return out;
 }
+function inspectFile(file,expectedDigest){
+  const initial=fs.lstatSync(file);
+  if(!initial.isFile()||!initial.size||initial.size>MAX_PACKAGE_BYTES)throw Error('Expected a regular package file of 1 byte to 10 MiB.');
+  const fd=fs.openSync(file,fs.constants.O_RDONLY|(fs.constants.O_NOFOLLOW||0)|(fs.constants.O_NONBLOCK||0));
+  try{
+    const info=fs.fstatSync(fd);
+    if(!info.isFile()||info.size!==initial.size||info.dev!==initial.dev||info.ino!==initial.ino)throw Error('Package changed before reading.');
+    const buffer=Buffer.alloc(info.size+1);
+    let offset=0;
+    while(offset<buffer.length){
+      const n=fs.readSync(fd,buffer,offset,buffer.length-offset,null);
+      if(!n)break;
+      offset+=n;
+    }
+    if(offset!==info.size)throw Error('Package changed while reading.');
+    return inspectPackageBytes(buffer.subarray(0,offset),expectedDigest===undefined?undefined:{sha256:expectedDigest});
+  }finally{fs.closeSync(fd);}
+}
 const [command,folder,output]=process.argv.slice(2);
 (async()=>{
   try{
-    if(command==='validate'&&folder){const result=await validate(folder);console.log(`DKDS SDK validation OK: ${result.manifest.id}@${result.manifest.version}`);}
+    if(command==='inspect'&&folder&&process.argv.length<=5)console.log(JSON.stringify(inspectFile(folder,output),null,2));
+    else if(command==='validate'&&folder){const result=await validate(folder);console.log(`DKDS SDK validation OK: ${result.manifest.id}@${result.manifest.version}`);}
     else if(command==='test-runtime'&&folder){const result=await validate(folder);console.log(`DKDS SDK runtime contract OK: ${result.manifest.id}@${result.manifest.version}`);}
     else if(command==='test-layout'&&folder){const result=await validate(folder);const layout=runLayoutHarness();if(layout.skipped)throw new Error(layout.issues.join('; '));if(!layout.ok)throw new Error(`layout harness failed: ${layout.issues.join('; ')}`);console.log(`DKDS SDK layout harness OK: ${result.manifest.id}@${result.manifest.version} (${layout.cases} canonical cases)`);}
     else if(command==='package'&&folder){console.log(`Created DKDS plugin package: ${await pack(folder,output)}`);}
-    else die('usage: dkds-plugin.js validate <plugin-folder> | test-runtime <plugin-folder> | test-layout <plugin-folder> | package <plugin-folder> [output.dkplugin]');
+    else die('usage: dkds-plugin.js inspect <file> [expected-sha256] | validate <plugin-folder> | test-runtime <plugin-folder> | test-layout <plugin-folder> | package <plugin-folder> [output.dkplugin]');
   }catch(e){die(e.message);}
 })();

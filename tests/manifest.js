@@ -1285,6 +1285,7 @@ module.exports = {
       "file": "tests/test-plugin-package.js",
       "args": []
     },
+    { "file": "tests/test-sdk-package-inventory.js", "args": [] },
     {
       "file": "tests/test-plugin-override-policy-v36113.js",
       "args": []
@@ -3661,6 +3662,7 @@ module.exports = {
       "file": "tests/test-plugin-package.js",
       "args": []
     },
+    { "file": "tests/test-sdk-package-inventory.js", "args": [] },
     {
       "file": "tests/test-plugin-override-policy-v36113.js",
       "args": []
