@@ -61,7 +61,8 @@
     if(automated&&!automationAllows(name,args))
       throw new Error('测量插件运行时，AI 不能使用此功能。请使用测量插件提供的工具。');
 const row=tools.get(text(id));if(!row)throw new Error(`Studio kernel tool not found: ${id}`);
-    // Direct plots must not silently ignore unsupported selectors either.
+    // Deny before errors can echo argument names. Validate direct plots too.
+    if(row.handler===denyRead)return row.handler();
     if(automated||name==='plot.render')checkArguments(row,args||{});
     return await row.handler(clone(args)||{},context||{},row);}
   function checkArguments(row,args){
@@ -313,11 +314,17 @@ const row=tools.get(text(id));if(!row)throw new Error(`Studio kernel tool not fo
   register({id:'plugin.enable',domain:'plugin',title:'Enable plugin',description:'Enable or disable an installed plugin.',destructive:true,inputSchema:jsonSchemaObject({id:{type:'string'},enabled:{type:'boolean'}},['id','enabled']),handler:args=>requireHost('pluginSetEnabled')(args.id,!!args.enabled)});
   register({id:'plugin.uninstall',domain:'plugin',title:'Remove installed plugin layer',description:'Remove an external plugin package or a managed bundled-plugin override.',destructive:true,pluginAuthoring:true,filesystem:true,inputSchema:jsonSchemaObject({id:{type:'string'}},['id']),handler:args=>requireHost('pluginUninstall')(args.id)});
 
-  register({id:'filesystem.provider.select',domain:'filesystem',title:'Select provider folder',description:'Select a native/SAF DocumentsProvider directory.',filesystem:true,inputSchema:jsonSchemaObject(),handler:()=>requireHost('files')().openDirectory()});
-  register({id:'filesystem.provider.list',domain:'filesystem',title:'List provider folder',description:'Browse a selected filesystem/DocumentsProvider directory.',readOnly:true,filesystem:true,inputSchema:jsonSchemaObject({uri:{type:'string'},root:{type:'string'},relativePath:{type:'string'}}),handler:args=>requireHost('files')().listDirectory(args)});
-  register({id:'filesystem.provider.read',domain:'filesystem',title:'Read provider file',description:'Read a filesystem/DocumentsProvider file as text/base64.',readOnly:true,filesystem:true,inputSchema:jsonSchemaObject({uri:{type:'string'},path:{type:'string'},name:{type:'string'}},['uri']),handler:args=>requireHost('files')().read(args)});
-  register({id:'filesystem.save.text',domain:'filesystem',title:'Save text file',description:'Save arbitrary UTF-8 text through the desktop/mobile native save provider. Useful for CSV, JSON, source, reports and generated plugin artifacts.',filesystem:true,inputSchema:jsonSchemaObject({defaultName:{type:'string'},content:{type:'string'},filters:{type:'array'}},['content']),handler:args=>requireHost('files')().saveText(args)});
-  register({id:'filesystem.save.base64',domain:'filesystem',title:'Save binary file',description:'Save binary content represented as base64 through the native save provider.',filesystem:true,inputSchema:jsonSchemaObject({defaultName:{type:'string'},base64:{type:'string'},filters:{type:'array'}},['base64']),handler:args=>requireHost('files')().saveBase64(args)});
+  function denyRead(){throw Object.assign(new Error(this.description),{code:'FILE_GRANT_PENDING',state:'pending'});}
+  const str=()=>({type:'string'});
+  const fileTool=spec=>register({...spec,domain:'filesystem',filesystem:true});
+  fileTool({id:'filesystem.provider.select',title:'Select provider folder',description:'Select a native/SAF DocumentsProvider directory.',inputSchema:jsonSchemaObject(),handler:()=>requireHost('files')().openDirectory()});
+  fileTool({id:'filesystem.provider.list',title:'List provider folder',description:'Browse a selected filesystem/DocumentsProvider directory.',readOnly:true,inputSchema:jsonSchemaObject({uri:str(),root:str(),relativePath:str()}),handler:args=>requireHost('files')().listDirectory(args)});
+  fileTool({id:'filesystem.provider.read',title:'Read provider file',
+    description:'Project file grants pending. Import manually; use data.artifacts.preview.',
+    readOnly:true,inputSchema:jsonSchemaObject({uri:str(),path:str(),name:str()},['uri']),
+    handler:denyRead});
+  fileTool({id:'filesystem.save.text',title:'Save text file',description:'Save arbitrary UTF-8 text through the desktop/mobile native save provider. Useful for CSV, JSON, source, reports and generated plugin artifacts.',inputSchema:jsonSchemaObject({defaultName:str(),content:str(),filters:{type:'array'}},['content']),handler:args=>requireHost('files')().saveText(args)});
+  fileTool({id:'filesystem.save.base64',title:'Save binary file',description:'Save binary content represented as base64 through the native save provider.',inputSchema:jsonSchemaObject({defaultName:str(),base64:str(),filters:{type:'array'}},['base64']),handler:args=>requireHost('files')().saveBase64(args)});
   register({id:'smb.discover',domain:'smb',title:'Discover SMB hosts',description:'Discover reachable SMB hosts.',readOnly:true,network:true,inputSchema:jsonSchemaObject(),handler:()=>requireHost('smb')().discover()});
   register({id:'smb.shares',domain:'smb',title:'List SMB shares',description:'List SMB shares for a server.',readOnly:true,network:true,inputSchema:jsonSchemaObject({connection:{type:'object'}},['connection']),handler:args=>requireHost('smb')().listShares(args.connection)});
   register({id:'smb.list',domain:'smb',title:'List SMB directory',description:'List a remote SMB directory.',readOnly:true,network:true,filesystem:true,inputSchema:jsonSchemaObject({connection:{type:'object'},path:{type:'string'}},['connection']),handler:args=>requireHost('smb')().list(args.connection,args.path||'')});

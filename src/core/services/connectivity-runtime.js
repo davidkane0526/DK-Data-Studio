@@ -80,7 +80,35 @@
   function safeJson(value,maxChars=3000000){let raw;try{raw=JSON.stringify(value);}catch{raw=JSON.stringify({error:'Tool result is not serializable.'});}if(raw.length<=maxChars)return raw;return JSON.stringify({truncated:true,originalChars:raw.length,message:'Tool result exceeded Agent context limit. Use data.artifacts.preview/stats or narrower queries.',preview:raw.slice(0,maxChars)});}
   function loadAudit(){try{return JSON.parse(localStorage.getItem(auditKey)||'[]');}catch{return [];}}
   function appendAudit(entry){const rows=loadAudit();rows.push({...entry,time:new Date().toISOString()});while(rows.length>200)rows.shift();try{localStorage.setItem(auditKey,JSON.stringify(rows));}catch{}return rows.length;}
-  async function invokeTool(name,args,settings,runId){const row=rowByToolName(name);if(!row)throw new Error(`AI 调用了未知内核工具：${name}`);if(settings.accessMode==='read-only'&&!row.readOnly)throw new Error(`只读模式拒绝修改工具：${row.id}`);const started=performance.now();try{const value=await kernel().call(row.id,args||{},{source:'ai-agent',runId,projectToken:settings.projectToken});appendAudit({runId,tool:row.id,args:clone(args),ok:true,durationMs:Math.round(performance.now()-started)});return value;}catch(err){appendAudit({runId,tool:row.id,args:clone(args),ok:false,error:String(err?.message||err),durationMs:Math.round(performance.now()-started)});throw err;}}
+  // Never echo rejected file arguments into the next assistant/tool exchange.
+  const fileRead='filesystem.provider.read';
+  const withheld=name=>name===fileRead||!!name&&name===kernel().get?.(fileRead)?.mcpName;
+  function replayFunction(call){
+    if(!withheld(call?.function?.name))return call;
+    return {...call,function:{...call.function,arguments:'{}'}};
+  }
+  function replayBlock(block){
+    return block?.type==='tool_use'&&withheld(block.name)?{...block,input:{}}:block;
+  }
+  function toolFailure(error){
+    const result={ok:false,error:String(error?.message||error)};
+    if(error?.code==='FILE_GRANT_PENDING')Object.assign(result,{state:'pending',code:error.code});
+    return result;
+  }
+  async function invokeTool(name,args,settings,runId){
+    const row=rowByToolName(name);if(!row)throw new Error(`AI 调用了未知内核工具：${name}`);
+    if(settings.accessMode==='read-only'&&!row.readOnly)throw new Error(`只读模式拒绝修改工具：${row.id}`);
+    const started=performance.now();
+    const auditArgs=()=>row.id===fileRead?{}:clone(args);
+    try{
+      const value=await kernel().call(row.id,args||{},{source:'ai-agent',runId,projectToken:settings.projectToken});
+      appendAudit({runId,tool:row.id,args:auditArgs(),ok:true,durationMs:Math.round(performance.now()-started)});
+      return value;
+    }catch(err){
+      appendAudit({runId,tool:row.id,args:auditArgs(),ok:false,error:String(err?.message||err),durationMs:Math.round(performance.now()-started)});
+      throw err;
+    }
+  }
   function systemPrompt(settings){return `你是 DK Data Studio 的内核级 AI Agent。你拥有由 Studio Kernel Registry 暴露的${settings.accessMode==='read-only'?'只读':'完整'}能力。你的任务是实际使用工具完成用户要求，而不是只给操作建议。${kernel().guide?.()||''}\n规则：\n1. 对数据、图、插件或工程状态的结论必须先调用工具读取真实状态，不得猜测 ID、列名、插件能力或图形内容。\n2. 分析数据优先先 list/columns/preview/stats；大表优先用 column-range 分页读取，再按需读取完整 artifact；清洗和派生必须生成规范 DKDS artifact 并保留 lineage/history。\n3. 绘图使用 plot.render；分析当前图使用 plot.inspect。\n4. 可执行的领域动作优先先 commands.list/get，再通过 commands.run 调用与 UI 相同的验证命令；需要底层能力时再用 core.capabilities.list/get/invoke。数据导入/导出/变换/分析 Provider 可通过 data.flows.list/run 发现和执行。\n5. 需要新功能时先读取 plugin.authoring.contract；复杂插件必须继续调用 sdk.authoring.search / sdk.authoring.read 查阅随软件打包的完整 SDK 1.40.0、Plugin API 类型、manifest schema、UI/Workspace/DataModel 文档和模板，再编写完整 .dkplugin。先 plugin.package.validate，再 plugin.package.install。插件代码应使用 SDK/Core 契约，不得私接 Electron/React Native bridge。\n6. 文件、SMB、工作流、科学变换、历史和诊断都通过相应 Kernel 工具；需要把分析结果、源码或报告交给用户时可用 filesystem.save.*。\n7. 不要索取或输出 API Key。不要虚构工具执行结果。\n8. 工具已经经过本地权限边界；完整模式下用户明确授权你执行必要的修改操作。\n9. 完成后用简洁中文说明你实际做了什么、生成/修改了哪些数据或插件以及重要分析结论。`;}
   async function http(settings,key,body){const headers=settings.provider==='anthropic'?{'x-api-key':key,'anthropic-version':'2023-06-01'}:{Authorization:`Bearer ${key}`};return api('agentHttpJson',{endpoint:settings.endpoint,headers,body,timeoutMs:120000});}
   function normalizeChatMessages(messages){return (Array.isArray(messages)?messages:[]).map(row=>({role:row?.role==='assistant'?'assistant':'user',content:String(row?.content??row?.text??'')})).filter(row=>row.content.trim()).slice(-24);}
@@ -91,8 +119,8 @@
       const response=await http(settings,key,body);if(!response?.ok)throw new Error(`AI 请求失败：HTTP ${response?.status||0} ${response?.body?.error?.message||response?.statusText||''}`.trim());
       const message=response.body?.choices?.[0]?.message;if(!message)throw new Error('AI Provider 未返回 message。');const calls=Array.isArray(message.tool_calls)?message.tool_calls:[];
       if(!calls.length)return {runId,text:String(message.content||''),rounds:round+1,audit,provider:settings.presetId,model:settings.model};
-      messages.push({role:'assistant',content:message.content||null,tool_calls:calls});
-      for(const call of calls){const name=String(call?.function?.name||'');let args={};try{args=JSON.parse(call?.function?.arguments||'{}');}catch{throw new Error(`AI 工具参数不是合法 JSON：${name}`);}let value,errorText='';try{value=await invokeTool(name,args,settings,runId);}catch(err){errorText=String(err?.message||err);value={ok:false,error:errorText};}audit.push({tool:rowByToolName(name)?.id||name,ok:!errorText});messages.push({role:'tool',tool_call_id:String(call.id||''),name,content:safeJson(value)});}
+      messages.push({role:'assistant',content:message.content||null,tool_calls:calls.map(replayFunction)});
+      for(const call of calls){const name=String(call?.function?.name||'');let args={};try{args=JSON.parse(call?.function?.arguments||'{}');}catch{throw new Error(`AI 工具参数不是合法 JSON：${name}`);}let value,errorText='';try{value=await invokeTool(name,args,settings,runId);}catch(err){value=toolFailure(err);errorText=value.error;}audit.push({tool:rowByToolName(name)?.id||name,ok:!errorText});messages.push({role:'tool',tool_call_id:String(call.id||''),name,content:safeJson(value)});}
     }
     throw new Error(`AI Agent 已达到最大工具轮次 ${settings.maxToolRounds}，请缩小任务或继续下一轮。`);
   }
@@ -103,8 +131,8 @@
       const response=await http(settings,key,body);if(!response?.ok)throw new Error(`AI 请求失败：HTTP ${response?.status||0} ${response?.body?.error?.message||response?.statusText||''}`.trim());
       const content=Array.isArray(response.body?.content)?response.body.content:[],calls=content.filter(row=>row?.type==='tool_use');
       if(!calls.length)return {runId,text:content.filter(row=>row?.type==='text').map(row=>row.text).join('\n').trim(),rounds:round+1,audit,provider:settings.presetId,model:settings.model};
-      messages.push({role:'assistant',content});const toolResults=[];
-      for(const call of calls){let value,errorText='';try{value=await invokeTool(call.name,call.input||{},settings,runId);}catch(err){errorText=String(err?.message||err);value={ok:false,error:errorText};}audit.push({tool:rowByToolName(call.name)?.id||call.name,ok:!errorText});toolResults.push({type:'tool_result',tool_use_id:call.id,content:safeJson(value),is_error:!!errorText});}
+      messages.push({role:'assistant',content:content.map(replayBlock)});const toolResults=[];
+      for(const call of calls){let value,errorText='';try{value=await invokeTool(call.name,call.input||{},settings,runId);}catch(err){value=toolFailure(err);errorText=value.error;}audit.push({tool:rowByToolName(call.name)?.id||call.name,ok:!errorText});toolResults.push({type:'tool_result',tool_use_id:call.id,content:safeJson(value),is_error:!!errorText});}
       messages.push({role:'user',content:toolResults});
     }
     throw new Error(`AI Agent 已达到最大工具轮次 ${settings.maxToolRounds}，请缩小任务或继续下一轮。`);

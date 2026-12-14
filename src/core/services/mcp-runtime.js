@@ -64,7 +64,8 @@
       catch(err){
         const cancelled=err?.name==='AbortError'&&['WORKFLOW_PROJECT_CHANGED','WORKFLOW_ABORTED','WORKFLOW_OUTPUT_CHANGED'].includes(err.code);
         return result(id,{content:[{type:'text',text:String(err?.message||err)}],isError:true,
-          ...(cancelled?{structuredContent:{state:'cancelled',code:err.code}}:{})});
+          ...(cancelled?{structuredContent:{state:'cancelled',code:err.code}}:{}),
+          ...(err?.code==='FILE_GRANT_PENDING'?{structuredContent:{state:'pending',code:err.code}}:{})});
       }
     }
     if(req.method==='resources/list')return result(id,{resources:resourceRows()});
