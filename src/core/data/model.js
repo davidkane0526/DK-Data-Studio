@@ -359,6 +359,10 @@
     out.provenance=safeArray(parent.provenance).map(provenanceStep);
     out.provenance.push(provenanceStep({...step,inputs:[...(step.inputs||[]),parent.id],outputs:[out.id]}));
     out.lineage=normalizeLineage(spec.lineage||{parents:[parent.id,...safeArray(step.inputs)],role:spec.role||step.role||'derived',producer:step.providerId||step.pluginId||'',operation:step.type||'derive',parameters:step.parameters});
+    // Keep the import evidence, not membership in the original source catalog.
+    if(out.id!==parent.id&&out.lineage.role==='derived'&&parent.metadata?.importedSource===true&&out.metadata?.importedSource===true){
+      out.metadata.importedSource=false;
+    }
     return out;
   }
 

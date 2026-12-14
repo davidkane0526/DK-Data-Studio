@@ -114,6 +114,37 @@ const plain=value=>structuredClone(value);
   assert.equal(stepOf(edited.outputs.result).environment.input,undefined);
   assert.deepEqual(snapshot('clean'),updated);
 
+  // A local provider can return a derived copy of an import. Its source
+  // evidence stays intact, but it must not become a second original.
+  const original=D.createTable({id:'raw-sales',name:'sales.csv',source:{name:'sales.csv',encoding:'utf-8'},
+    metadata:{importedSource:true,importerId:'fixture',dataAssignments:['*'],business:{region:'SG'},
+      acquisition:{sequenceIndex:3,provenance:'source'}},
+    lineage:{role:'raw',producer:'fixture',operation:'import'},
+    provenance:[{type:'import',providerId:'fixture',source:{name:'sales.csv'},outputs:['raw-sales']}],
+    rowIds:['r1','r2'],columns:[{key:'sales',unit:'SGD',values:[30,NaN]},{key:'status',dtype:'string',values:['01','held']}]});
+  store.upsert(original);
+  const rawRef=snapshot(original.id),rawCopy=plain(store.get(original.id));
+  analyze=({inputs})=>D.derive(inputs.input,{id:'derived-sales',metadata:{method:'half'},
+    patch:{columns:[...inputs.input.columns,{key:'half',unit:'SGD',values:[15,NaN]}]}},
+    {providerId:'summary',type:'analyzer',parameters:{divisor:2},environment:{method:'divide',model:'fixture'}});
+  const handoff=await run([node('discount')],{main:original.id},'ai-agent');
+  const delivered=handoff.outputs.result,saved=reopen().get(delivered.id);
+  assert.equal(delivered.metadata.importedSource,false);
+  assert.deepEqual(plain(saved.metadata),{...rawCopy.metadata,importedSource:false,method:'half'});
+  assert.deepEqual(plain(saved.source),rawCopy.source);assert.deepEqual(plain(saved.provenance[0]),rawCopy.provenance[0]);
+  assert.deepEqual(plain(saved.rowIds),rawCopy.rowIds);assert.deepEqual(plain(saved.columns.slice(0,2)),rawCopy.columns);
+  assert.equal(saved.lineage.role,'derived');assert.deepEqual(plain(saved.lineage.parents),[original.id]);
+  assert.deepEqual(plain(stepOf(saved).environment.input),rawRef);assert.equal(stepOf(saved).parameters.divisor,2);
+  assert.equal(stepOf(saved).environment.model,'fixture');assert.equal(stepOf(saved).environment.method,'divide');
+  assert.deepEqual(plain(reopen().get(original.id)),rawCopy);assert.deepEqual(snapshot(original.id),rawRef);
+  // No load-time migration, no change to same-ID edits or non-derived clones.
+  const legacy=D.deepClone(saved);legacy.metadata.importedSource=true;
+  assert.deepEqual(plain(D.restoreStore({artifacts:[legacy]}).get(legacy.id)),plain(legacy));
+  assert.equal(D.derive(original,{id:original.id}).metadata.importedSource,true);
+  assert.equal(D.derive(original,{id:'copy',role:'copy'}).metadata.importedSource,true);
+  assert.equal(D.derive(original,{id:'clone',lineage:{role:'raw'}}).metadata.importedSource,true);
+  assert.equal(Object.hasOwn(D.derive(D.createTable({id:'plain'})).metadata,'importedSource'),false);
+
   // A direct SDK invocation can supply arbitrary objects. An ID or a tag in
   // caller context alone cannot manufacture Store evidence. A Store without
   // valid revisions must likewise not generate revision zero.
