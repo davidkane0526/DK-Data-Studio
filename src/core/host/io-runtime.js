@@ -189,6 +189,23 @@
       return saveBase64({defaultName,base64:dataUrl.split(',')[1]||'',mimeType:'image/png',filters:[{name:'PNG',extensions:['png']}]});
     } finally { URL.revokeObjectURL(url); }
   }
+  // Use the existing D3 row decoder, never object conversion or type inference.
+  // Its permissive tokenizer can otherwise skip a character after a closing
+  // quote, so reject malformed quotes before decoding. Quoted newlines are valid.
+  function parseRows(text,readRow){
+    if(typeof text!=='string'||typeof window.d3?.csvParseRows!=='function')throw new Error('CSV row decoder unavailable or missing text.');
+    const raw=text.replace(/^\uFEFF/,'');
+    const separator=c=>c===','||c==='\n'||c==='\r';
+    let quoted=false;
+    for(let i=raw.indexOf('"');i>=0;i=raw.indexOf('"',i+1)){
+      if(quoted&&raw[i+1]==='"'){i++;continue;}
+      if(quoted?i+1<raw.length&&!separator(raw[i+1]):i>0&&!separator(raw[i-1]))
+        throw new Error('CSV quote outside a field boundary.');
+      quoted=!quoted;
+    }
+    if(quoted)throw new Error('CSV quoted field has no closing quote.');
+    return window.d3.csvParseRows(raw,readRow);
+  }
   function tableCsv(table,{columns=null,rows=null}={}){
     const cols=(columns||table?.columns||[]).map(c=>typeof c==='string'?{key:c,name:c}:c);
     const n=rows==null?Number(table?.rowCount||Math.max(0,...cols.map(c=>c.values?.length||0))):Number(rows);
@@ -389,7 +406,7 @@
       openDataFiles,readDataText,readDataTextPreview,readDataTextChunks,readDataLines,readDataChunks,dataReadPolicy,saveText:scopedSaveText,saveBase64:scopedSaveBase64,saveCsv:scopedSaveCsv,
       clipboard:Object.freeze({writeText:writeClipboardText}),
       svg:Object.freeze({serialize:svgText,save:scopedSaveSvg,savePng:scopedSaveSvgPng}),
-      csv:Object.freeze({cell:escCsv,table:tableCsv}),
+      csv:Object.freeze({cell:escCsv,table:tableCsv,parseRows}),
       names:Object.freeze({safe:safeName}),
       capture
     });
@@ -397,5 +414,5 @@
   }
   function disposeOwner(owner){ownerScopes.delete(String(owner||''));}
 
-  window.DKDSIO=Object.freeze({VERSION,configure,createScope,disposeOwner,saveText,saveBase64,openDataFiles,readDataText,readDataTextPreview,readDataTextChunks,readDataLines,readDataChunks,dataReadPolicy,clipboard:Object.freeze({writeText:writeClipboardText}),svg:Object.freeze({serialize:svgText,save:saveSvg,savePng:saveSvgPng}),csv:Object.freeze({cell:escCsv,table:tableCsv,save:saveCsv}),names:Object.freeze({safe:safeName}),capture});
+  window.DKDSIO=Object.freeze({VERSION,configure,createScope,disposeOwner,saveText,saveBase64,openDataFiles,readDataText,readDataTextPreview,readDataTextChunks,readDataLines,readDataChunks,dataReadPolicy,clipboard:Object.freeze({writeText:writeClipboardText}),svg:Object.freeze({serialize:svgText,save:saveSvg,savePng:saveSvgPng}),csv:Object.freeze({cell:escCsv,table:tableCsv,parseRows,save:saveCsv}),names:Object.freeze({safe:safeName}),capture});
 })();
