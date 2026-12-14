@@ -9,12 +9,7 @@ function selectionPaint(selection,attribute,value,component='scientific-curve-pa
 const VISIBILITY_OWNER='core.scientific-curve-visibility';
 function selectionPresentation(selection,attribute,value,component='scientific-marker-visibility'){selection?.each?.(function(d,i,nodes){const next=typeof value==='function'?value.call(this,d,i,nodes):value;if(next===null||next===undefined||next==='')StyleGate.removePresentation(this,attribute,{owner:VISIBILITY_OWNER,component,scope:'scientific-render',source:STYLE_SOURCE});else StyleGate.setPresentation(this,attribute,next,{owner:VISIBILITY_OWNER,component,scope:'scientific-render',source:STYLE_SOURCE});});return selection;}
 
-// D3 defaults to the bound datum as its drag subject. A marker datum
-// carries scientific values, while drag events and scale.invert use SVG
-// coordinates. Keep the rendered centre and the original grab offset.
-function markerDragSubject(){
-  return {x:Number(this.getAttribute('cx')),y:Number(this.getAttribute('cy'))};
-}
+const {bindMarkerInput,projectedMarkerSubject,resolveMarkerHit}=require('./marker-input');
 
 function applyScientificCurveRender(ScientificCurveSurface){
   class ScientificCurveRenderMixin {
@@ -96,22 +91,22 @@ function applyScientificCurveRender(ScientificCurveSurface){
         const marks=dataLayer.append('g').selectAll('path.dkds-scientific-marker').data(markers,m=>m.id).join('path').attr('class',m=>`dkds-scientific-marker ${selectedMarkerIds.has(String(m.id))?'is-selected':''} ${m.locked?'is-locked':''} ${hasCurveSelection&&!selectedCurveIds.has(String(m.curveId))?'is-dimmed':''}`)
           .attr('d',m=>d3.symbol().type(this.symbolType(m.shape,d3)).size((selectedMarkerIds.has(String(m.id))?230:100)*mobileVisualScale)()).call(selectionPresentation,'display',m=>this.yDisplayable(m.y)?null:'none').attr('transform',m=>this.yDisplayable(m.y)?`translate(${x(Number(m.x))},${y(this.yDisplayValue(m.y))})`:null).call(selectionPaint,'fill',m=>m.color||'#2563eb')
           .call(selectionPaint,'stroke',m=>selectedMarkerIds.has(String(m.id))?'var(--dkui-marker-selected-stroke,#172033)':(m.accepted!==false?'#fff':'#6b7280')).call(selectionPaint,'stroke-width',m=>selectedMarkerIds.has(String(m.id))?3:1.8).call(selectionPaint,'opacity',m=>{const selected=selectedMarkerIds.has(String(m.id));let o=m.accepted!==false?Number(selectionVisuals.markerActiveOpacity):.34;if(hasMarkerSelection&&!selected)o=Math.min(o,Number(selectionVisuals.markerInactiveOpacity));if(hasCurveSelection&&!selectedCurveIds.has(String(m.curveId)))o=Math.min(o,Number(selectionVisuals.markerOtherCurveOpacity));return o;});
-        const hits=dataLayer.append('g').selectAll('circle.dkds-scientific-marker-hit').data(markers,m=>m.id).join('circle').attr('class',m=>`dkds-scientific-marker-hit ${m.locked?'is-locked':''} ${manipulatorByTarget.has(String(m.id))?'is-manipulable':''}`).call(selectionPresentation,'display',m=>this.yDisplayable(m.y)?null:'none').attr('cx',m=>this.yDisplayable(m.y)?x(Number(m.x)):null).attr('cy',m=>this.yDisplayable(m.y)?y(this.yDisplayValue(m.y)):null).attr('r',m=>selectedMarkerIds.has(String(m.id))?12:10)
-          .on('click',(event,marker)=>{event.stopPropagation();const id=String(marker?.id||'');if((this.markerClickSuppressUntil.get(id)||0)>Date.now()){event.preventDefault();return;}const payload={marker,event,surface:this,additive:false};const decision=this.routeInteraction('click','marker',event,payload,{targetId:id});if(decision.handled)return;if(decision.intent==='select'){payload.additive=decision.binding?.selectionMode==='additive';this.spec.onMarkerSelect?.(payload);}})
-          .on('dblclick',(event,marker)=>{event.preventDefault();event.stopPropagation();const payload={marker,event,surface:this};const decision=this.routeInteraction('double-click','marker',event,payload,{targetId:marker?.id});if(decision.handled)return;if(decision.intent==='activate')this.spec.onMarkerDoubleClick?.(payload);})
-          .on('contextmenu',(event,marker)=>{const payload={marker,event,surface:this};const decision=this.routeInteraction('context','marker',event,payload,{targetId:marker?.id,button:'secondary'});if(decision.handled){event.preventDefault();event.stopPropagation();return;}if(decision.intent==='context-menu'&&(event.ctrlKey||event.shiftKey)){event.preventDefault();event.stopPropagation();if(!marker.locked)this.spec.onMarkerDelete?.(payload);else this.spec.onLockedMarkerAction?.({marker,action:'delete',event,surface:this});}})
-          .on('mouseenter',(event,marker)=>this.spec.onMarkerHover?.({marker,event,surface:this,phase:'enter'})).on('mousemove',(event,marker)=>this.spec.onMarkerHover?.({marker,event,surface:this,phase:'move'})).on('mouseleave',(event,marker)=>this.spec.onMarkerHover?.({marker,event,surface:this,phase:'leave'}));
+        const hits=dataLayer.append('g').selectAll('circle.dkds-scientific-marker-hit').data(markers,m=>m.id).join('circle').attr('class',m=>`dkds-scientific-marker-hit ${m.locked?'is-locked':''} ${manipulatorByTarget.has(String(m.id))?'is-manipulable':''}`).call(selectionPresentation,'display',m=>this.yDisplayable(m.y)?null:'none').attr('cx',m=>this.yDisplayable(m.y)?x(Number(m.x)):null).attr('cy',m=>this.yDisplayable(m.y)?y(this.yDisplayValue(m.y)):null).attr('r',m=>selectedMarkerIds.has(String(m.id))?12:10);
+        const markerDragSubject=bindMarkerInput.call(this,hits,{markers,selectedMarkerIds,d3,manipulatorByTarget});
         halos.each(function(marker){const id=String(marker?.id||'');if(!id)return;const row=markerNodes.get(id)||{};row.halo=this;markerNodes.set(id,row);});
         marks.each(function(marker){const id=String(marker?.id||'');if(!id)return;const row=markerNodes.get(id)||{};row.mark=this;markerNodes.set(id,row);});
         hits.each(function(marker){const id=String(marker?.id||'');if(!id)return;const row=markerNodes.get(id)||{};row.hit=this;markerNodes.set(id,row);});
         const dragState=new Map();
-        hits.call(d3.drag().clickDistance(7).subject(markerDragSubject).filter((event,marker)=>{const manipulator=manipulatorByTarget.get(String(marker?.id||''));return event.button===0&&!!manipulator&&this.canManipulate(manipulator,event);}).on('start',(event,marker)=>{
+        hits.call(d3.drag().clickDistance(7).subject(markerDragSubject).filter(event=>event.button===0).on('start',event=>{
+          const {marker}=event.subject;
           const manipulator=manipulatorByTarget.get(String(marker.id));if(!manipulator||manipulator.locked||marker.locked)return;const geometry={x:Number(manipulator.geometry?.x??marker.x),y:Number(manipulator.geometry?.y??marker.y)};dragState.set(String(marker.id),{x:Number(event.x),y:Number(event.y),moved:false,manipulator,initialGeometry:{...geometry},geometry:{...geometry},curve:null,index:-1,point:null});emitManipulation('start',{manipulator,handle:'point',geometry:{...geometry},initialGeometry:{...geometry},event,surface:this});
-        }).on('drag',(event,marker)=>{
+        }).on('drag',event=>{
+          const {marker}=event.subject;
           const state=dragState.get(String(marker.id));if(!state||state.manipulator.locked||marker.locked)return;if(!state.moved){state.moved=Math.hypot(Number(event.x)-state.x,Number(event.y)-state.y)>=5;if(!state.moved)return;}
           const snapped=snapToCurve(state.manipulator,event),axis=String(state.manipulator.axis||'xy');let nx=snapped.xValue,ny=snapped.yValue;if(axis==='x')ny=state.initialGeometry.y;if(axis==='y')nx=state.initialGeometry.x;state.geometry={x:Number(nx),y:Number(ny)};state.curve=snapped.curve;state.index=snapped.index;state.point=snapped.point;
           const payload={manipulator:state.manipulator,handle:'point',geometry:{...state.geometry},initialGeometry:{...state.initialGeometry},curve:snapped.curve,index:snapped.index,point:snapped.point,event,surface:this};emitManipulation('preview',payload);this.updateMarkerVisual(marker,{x:nx,y:ny});
-        }).on('end',(event,marker)=>{
+        }).on('end',event=>{
+          const {marker}=event.subject;
           const state=dragState.get(String(marker.id));dragState.delete(String(marker.id));if(!state?.moved)return;this.markerClickSuppressUntil.set(String(marker.id),Date.now()+160);emitManipulation('commit',{manipulator:state.manipulator,handle:'point',geometry:{...state.geometry},initialGeometry:{...state.initialGeometry},curve:state.curve,index:state.index,point:state.point,event,surface:this});this.requestRender('manipulation-end');
         }));
       }
@@ -194,4 +189,4 @@ function applyScientificCurveRender(ScientificCurveSurface){
   }
   return ScientificCurveSurface;
 }
-module.exports=Object.freeze({applyScientificCurveRender,markerDragSubject});
+module.exports=Object.freeze({applyScientificCurveRender,markerDragSubject:projectedMarkerSubject,resolveMarkerHit});
