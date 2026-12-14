@@ -91,6 +91,32 @@ Agent/MCP code should operate on Canonical Artifacts and typed registries, not l
 - Current figures are inspected through `plot.inspect`; new figures are rendered by the Core D3 renderer through `plot.render`.
 - Generated reports, CSV/JSON, source, and binary outputs use native filesystem save tools.
 
+### Table derivation and source identity
+
+Read the input ID and `artifactRevision` from `data.artifacts.list`. Pass both
+as `id` and `artifactRevision` to `data.clean.table` or `data.formula.derive`
+when acting on a previous preview. The revision is optional for existing
+callers. A stale revision fails without writing history. Revisions belong to
+the current store; after reopening a project refresh the catalog.
+
+Cleaning selects and renames columns before applying missing-value checks,
+a filter, deduplication, sorting and ordered formula steps. Use post-rename
+names for those steps. Unresolved cleaning columns and filter evaluation
+errors fail the request instead of silently dropping rows. A supplied
+`outputId` must be unused or an earlier clean result of that same input.
+One history entry publishes the whole result, not intermediate formula tables.
+
+Derived tables retain source row identities and declared units, not the
+imported-source flag. `lineage.metadata.input` and the new provenance steps'
+`environment.input` identify the source by `artifactId`, `artifactRevision`
+and the store's non-cryptographic `fingerprint`. Formula units must be
+provided by the caller; they are not inferred. See
+`tests/test-kernel-clean-lineage.js` for the offline CSV → plot and save request
+fixture. Its importer binding and plot/save hosts are test doubles, not
+evidence of a shipping general-purpose import UI, actual file writes,
+rendered graphs or cloud execution. The CSV contains column labels and
+values; restore the project Artifact for units and provenance.
+
 ## 7. Host boundary
 
 Plugins and Agent-generated plugins must not access Electron IPC, React Native modules, or raw host bridges directly. OS-specific operations remain Core/Host services so the same plugin and Kernel semantics work on desktop and Android.

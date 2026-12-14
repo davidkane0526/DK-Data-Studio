@@ -109,22 +109,92 @@ const row=tools.get(text(id));if(!row)throw new Error(`Studio kernel tool not fo
     if(artifact.kind==='result.matrix'){const flat=(artifact.z||[]).flat();return {id:artifact.id,kind:artifact.kind,name:artifact.name,shape:[artifact.z?.length||0,artifact.z?.[0]?.length||0],z:numericStats(flat)};}
     return {id:artifact.id,kind:artifact.kind,name:artifact.name};
   }
-  function columnBy(table,key){const token=text(key);return (table?.columns||[]).find(c=>String(c.key)===token||String(c.name)===token||String(c.id)===token)||null;}
-  function cleanTable(table,args={}){
-    if(table?.kind!=='data.table')throw new Error('data.clean.table requires a data.table artifact.');
-    const D=window.DKDSData;if(!D?.createTable)throw new Error('Data Model unavailable.');
-    let columns=(table.columns||[]).map(c=>({...clone(c),values:[...(c.values||[])]})),rowCount=Number(table.rowCount)||Math.max(0,...columns.map(c=>c.values.length));
-    const select=(args.selectColumns||[]).map(String).filter(Boolean);if(select.length){const wanted=new Set(select);columns=columns.filter(c=>wanted.has(String(c.key))||wanted.has(String(c.name))||wanted.has(String(c.id)));if(!columns.length)throw new Error('selectColumns removed every column.');}
-    const rename=args.renameColumns&&typeof args.renameColumns==='object'?args.renameColumns:{};columns=columns.map(c=>{const next=rename[c.key]??rename[c.name];return next?{...c,key:String(next),name:String(next)}:c;});
-    let indices=Array.from({length:rowCount},(_,i)=>i);
-    const drop=(Array.isArray(args.dropNonFinite)?args.dropNonFinite:args.dropNonFinite===true?columns.map(c=>c.key):[]).map(String);if(drop.length){const checked=drop.map(key=>columnBy({columns},key)).filter(Boolean);indices=indices.filter(i=>checked.every(c=>Number.isFinite(Number(c.values?.[i]))));}
-    if(text(args.filterFormula)){const temp=D.createTable({id:'kernel:filter-temp',name:'filter-temp',columns,rowCount});const compiled=window.DKDSFormula?.compile?.(args.filterFormula,temp);if(!compiled)throw new Error('Formula engine unavailable.');indices=indices.filter(i=>{try{return !!compiled.evaluate(i);}catch{return false;}});}
-    const dedupe=(args.deduplicateBy||[]).map(String).filter(Boolean);if(dedupe.length){const keys=dedupe.map(key=>columnBy({columns},key)).filter(Boolean);const seen=new Set();indices=indices.filter(i=>{const token=JSON.stringify(keys.map(c=>c.values?.[i]));if(seen.has(token))return false;seen.add(token);return true;});}
-    const sortRows=Array.isArray(args.sortBy)?args.sortBy:args.sortBy?[args.sortBy]:[];if(sortRows.length){indices.sort((ia,ib)=>{for(const rule of sortRows){const c=columnBy({columns},rule.column||rule.key);if(!c)continue;const a=c.values?.[ia],b=c.values?.[ib],dir=String(rule.direction||'asc').toLowerCase()==='desc'?-1:1;if(a==b)continue;if(a==null)return 1;if(b==null)return -1;return (Number.isFinite(Number(a))&&Number.isFinite(Number(b))?Number(a)-Number(b):String(a).localeCompare(String(b)))*dir;}return ia-ib;});}
-    columns=columns.map(c=>({...c,values:indices.map(i=>c.values?.[i]??null)}));rowCount=indices.length;
-    let out=D.createTable({id:text(args.outputId)||D.makeId('agent-clean'),name:text(args.name)||`${table.name||'Data'} · cleaned`,semanticType:table.semanticType||'',columns,rowCount,source:clone(table.source||{}),metadata:{...(clone(table.metadata)||{}),agentGenerated:true,cleaning:{dropNonFinite:drop,filterFormula:text(args.filterFormula),deduplicateBy:dedupe,sortBy:sortRows,selectColumns:select,renameColumns:rename}},lineage:{parents:[table.id],relation:'derived'}});
-    for(const item of Array.isArray(args.deriveColumns)?args.deriveColumns:[]){const result=window.DKDSFormula?.deriveColumn?.(out,{...item,providerId:'core.kernel.data-clean',pluginId:'core',version:VERSION});if(result?.table)out=result.table;}
+  function resolveColumn(columns,ref){
+    const key=text(ref),found=columns.filter(c=>c.key===key||c.id===key||c.name===key);
+    if(found.length!==1)throw new Error('Unknown or ambiguous column: '+key);
+    return found[0];
+  }
+  function formulaTable(table,item,providerId){
+    const result=window.DKDSFormula?.deriveColumn?.(table,{...item,providerId,pluginId:'core',version:VERSION});
+    if(!result?.table)throw new Error('Formula derivation failed.');
+    // Empty selections and short-circuit expressions may not have evaluated every reference.
+    result.references.forEach(ref=>resolveColumn(table.columns,ref));
+    return result;
+  }
+  function cleanTable(table,args){
+    const D=window.DKDSData,providerId='core.kernel.data-clean';
+    let columns=table.columns;
+    const resolve=ref=>resolveColumn(columns,ref);
+    const select=args.selectColumns||[],rename=args.renameColumns||{};
+    if(select.length){const wanted=new Set(select.map(resolve));columns=columns.filter(c=>wanted.has(c));}
+    const names=new Map(Object.entries(rename).map(([k,v])=>[resolve(k),text(v)]));
+    if(names.size){
+      columns=columns.map(c=>names.has(c)?{...c,key:names.get(c),name:names.get(c)}:c);
+      for(const name of names.values()){if(!name)throw new Error('Missing column name.');resolve(name);}
+    }
+    let indices=Array.from({length:table.rowCount},(_,i)=>i);
+    const drop=args.dropNonFinite===true?columns.map(c=>c.key):args.dropNonFinite||[];
+    if(drop.length){const checked=drop.map(resolve);indices=indices.filter(i=>checked.every(c=>Number.isFinite(Number(c.values[i]))));}
+    const filterFormula=text(args.filterFormula);
+    if(filterFormula){
+      const compiled=window.DKDSFormula.compile(filterFormula,{columns});
+      compiled.references.forEach(resolve);
+      indices=indices.filter(i=>!!compiled.evaluate(i));
+    }
+    const dedupe=args.deduplicateBy||[];
+    if(dedupe.length){
+      const keys=dedupe.map(resolve),seen=new Set();
+      indices=indices.filter(i=>{const token=JSON.stringify(keys.map(c=>c.values[i]));if(seen.has(token))return false;seen.add(token);return true;});
+    }
+    const sortRows=Array.isArray(args.sortBy)?args.sortBy:args.sortBy?[args.sortBy]:[];
+    if(sortRows.length){
+      const rules=sortRows.map(r=>({c:resolve(r.column||r.key),dir:text(r.direction).toLowerCase()==='desc'?-1:1}));
+      indices.sort((ia,ib)=>{
+        for(const {c,dir} of rules){
+          const a=c.values[ia],b=c.values[ib];
+          if(a==b)continue;if(a==null)return 1;if(b==null)return -1;
+          return (Number.isFinite(Number(a))&&Number.isFinite(Number(b))?Number(a)-Number(b):String(a).localeCompare(String(b)))*dir;
+        }
+        return ia-ib;
+      });
+    }
+    const cleaning={dropNonFinite:drop,filterFormula,deduplicateBy:dedupe,sortBy:sortRows,selectColumns:select,renameColumns:rename};
+    const out=D.createTable({id:text(args.outputId)||D.makeId('agent-clean'),name:text(args.name)||table.name+' · cleaned',
+      semanticType:table.semanticType,tags:table.tags,source:table.source,metadata:{...table.metadata,cleaning},
+      columns:columns.map(c=>({...c,values:indices.map(i=>c.values[i])})),rowCount:indices.length,
+      rowIds:(table.rowIds||indices.some((i,j)=>i!==j))?indices.map(i=>D.rowId(table,i)):[],
+      lineage:{parents:[table.id],role:'derived',producer:providerId,operation:'clean'},
+      provenance:[...table.provenance,{type:'clean',providerId,pluginId:'core',version:VERSION,parameters:cleaning}]});
+    // Formula intermediates never enter the store. Keep one published identity and ordered steps.
+    for(const item of args.deriveColumns||[]){
+      const result=formulaTable(out,item,providerId);
+      result.column.id='col:'+D.hashString(out.id+':'+result.column.key);
+      out.columns=result.table.columns;
+      out.provenance.push(result.table.provenance.at(-1));
+    }
     return out;
+  }
+  function deriveTable(args,clean){
+    const store=requireHost('artifacts')(),artifactRevision=store.artifactRevision(args.id);
+    if(args.artifactRevision!==undefined&&args.artifactRevision!==artifactRevision)throw new Error('Artifact revision changed: '+args.id);
+    if(clean&&text(args.outputId)){
+      const id=text(args.outputId),target=store.listMetadata?store.listMetadata({id})[0]:store.get(id);
+      const lineage=target?.lineage;
+      if(target&&(target.id===args.id||target.kind!=='data.table'||target.metadata.importedSource||
+        lineage?.producer!=='core.kernel.data-clean'||lineage.parents.length!==1||lineage.parents[0]!==args.id)){
+        throw new Error('Output ID already in use: '+id);
+      }
+    }
+    const table=store.get(args.id);
+    if(table?.kind!=='data.table')throw new Error('Expected a data.table artifact.');
+    const input={artifactId:table.id,artifactRevision,fingerprint:store.fingerprint(table.id)};
+    const out=clean?cleanTable(table,args):formulaTable(table,args,'core.kernel.formula').table;
+    Object.assign(out.metadata,{agentGenerated:true,importedSource:false,derivedFrom:table.id});
+    out.lineage.metadata.input=input;
+    for(const step of out.provenance.slice(table.provenance.length)){
+      step.inputs=[table.id];step.outputs=[out.id];step.environment.input=input;
+    }
+    return requireHost('artifactUpsert')(out,clean?args.label||'AI 清洗 · '+table.name:'AI 公式列 · '+args.name);
   }
 
   register({id:'kernel.describe',domain:'kernel',title:'Describe kernel',description:'Describe the full Studio kernel interface shared by AI Agent and MCP.',readOnly:true,inputSchema:jsonSchemaObject(),handler:()=>describe()});
@@ -170,8 +240,8 @@ const row=tools.get(text(id));if(!row)throw new Error(`Studio kernel tool not fo
   register({id:'data.artifacts.remove',domain:'data',title:'Remove data artifact',description:'Remove an artifact and record undo/redo history.',destructive:true,inputSchema:jsonSchemaObject({id:{type:'string'},label:{type:'string'}},['id']),handler:args=>requireHost('artifactRemove')(args.id,args.label||'AI 删除数据对象')});
   register({id:'data.flows.list',domain:'data',title:'List data-flow providers',description:'List plugin/Core importers, exporters, transformers or analyzers registered in the shared DataFlow runtime.',readOnly:true,inputSchema:jsonSchemaObject({kind:{type:'string',enum:['importer','exporter','transformer','analyzer']},owner:{type:'string'},inputKind:{type:'string'},outputKind:{type:'string'}},['kind']),handler:args=>(window.DKDSDataFlow?.list?.(args.kind,args)||[]).map(row=>({id:row.id,kind:row.kind,owner:row.owner,version:row.version,title:row.title,inputKinds:[...(row.inputKinds||[])],outputKinds:[...(row.outputKinds||[])],extensions:[...(row.extensions||[])],parameterSchema:clone(row.parameterSchema),metadata:clone(row.metadata)}))});
   register({id:'data.flows.run',domain:'data',title:'Run data-flow provider',description:'Run a registered importer, exporter, transformer or analyzer. This exposes plugin-provided data pipelines directly to AI/MCP.',destructive:true,inputSchema:jsonSchemaObject({kind:{type:'string',enum:['importer','exporter','transformer','analyzer']},id:{type:'string'},payload:{},context:{type:'object'}},['kind','id']),handler:args=>window.DKDSDataFlow?.run?.(args.kind,args.id,clone(args.payload),{source:'studio-kernel',...(args.context||{})})});
-  register({id:'data.clean.table',domain:'data',title:'Clean table',description:'Create a derived cleaned table: select/rename columns, drop non-finite rows, filter by formula, deduplicate, sort and derive formula columns.',destructive:true,inputSchema:jsonSchemaObject({id:{type:'string'},outputId:{type:'string'},name:{type:'string'},selectColumns:{type:'array',items:{type:'string'}},renameColumns:{type:'object'},dropNonFinite:{oneOf:[{type:'boolean'},{type:'array',items:{type:'string'}}]},filterFormula:{type:'string'},deduplicateBy:{type:'array',items:{type:'string'}},sortBy:{type:'array',items:{type:'object',properties:{column:{type:'string'},direction:{type:'string',enum:['asc','desc']}},required:['column']}},deriveColumns:{type:'array',items:{type:'object'}}},['id']),handler:async args=>{const source=requireHost('artifacts')().get(args.id);const out=cleanTable(source,args);return requireHost('artifactUpsert')(out,args.label||`AI 清洗 · ${source?.name||args.id}`);}});
-  register({id:'data.formula.derive',domain:'data',title:'Derive formula column',description:'Derive one numeric column with the Studio formula engine and publish a new table artifact.',destructive:true,inputSchema:jsonSchemaObject({id:{type:'string'},name:{type:'string'},key:{type:'string'},formula:{type:'string'},unit:{type:'string'},role:{type:'string'},replace:{type:'boolean'}},['id','name','formula']),handler:args=>{const source=requireHost('artifacts')().get(args.id);const result=window.DKDSFormula?.deriveColumn?.(source,{...args,providerId:'core.kernel.formula',pluginId:'core',version:VERSION});if(!result?.table)throw new Error('Formula derivation failed.');return requireHost('artifactUpsert')(result.table,`AI 公式列 · ${args.name}`);}});
+  register({id:'data.clean.table',domain:'data',title:'Clean table',description:'Create a derived cleaned table: select/rename columns, drop non-finite rows, filter by formula, deduplicate, sort and derive formula columns.',destructive:true,inputSchema:jsonSchemaObject({id:{type:'string'},artifactRevision:{type:'integer',minimum:1},outputId:{type:'string'},name:{type:'string'},selectColumns:{type:'array',items:{type:'string'}},renameColumns:{type:'object'},dropNonFinite:{oneOf:[{type:'boolean'},{type:'array',items:{type:'string'}}]},filterFormula:{type:'string'},deduplicateBy:{type:'array',items:{type:'string'}},sortBy:{type:'array',items:{type:'object',properties:{column:{type:'string'},direction:{type:'string',enum:['asc','desc']}},required:['column']}},deriveColumns:{type:'array',items:{type:'object'}}},['id']),handler:args=>deriveTable(args,true)});
+  register({id:'data.formula.derive',domain:'data',title:'Derive formula column',description:'Derive one numeric column with the Studio formula engine and publish a new table artifact.',destructive:true,inputSchema:jsonSchemaObject({id:{type:'string'},artifactRevision:{type:'integer',minimum:1},name:{type:'string'},key:{type:'string'},formula:{type:'string'},unit:{type:'string'},role:{type:'string'},replace:{type:'boolean'}},['id','name','formula']),handler:args=>deriveTable(args,false)});
 
   register({id:'transform.list',domain:'transform',title:'List scientific transforms',description:'List canonical scientific transforms and their semantic output types.',readOnly:true,inputSchema:jsonSchemaObject(),handler:()=>window.DKDSScientificTransforms?.list?.()||[]});
   register({id:'transform.run.curve',domain:'transform',title:'Run curve transform',description:'Run a canonical scientific transform on a curve/sweep artifact and optionally publish the result.',inputSchema:jsonSchemaObject({transformId:{type:'string'},artifactId:{type:'string'},parameters:{type:'object'},publish:{type:'boolean'},outputId:{type:'string'},name:{type:'string'}},['transformId','artifactId']),handler:args=>{const input=requireHost('artifacts')().get(args.artifactId);if(!input)throw new Error(`Artifact not found: ${args.artifactId}`);const value=window.DKDSScientificTransforms?.runCurve?.(args.transformId,input,{parameters:args.parameters||{}});if(args.publish===false)return value;const row=window.DKDSScientificTransforms?.resolve?.(args.transformId);const x=(value?.points||[]).map(p=>p.v),y=(value?.points||[]).map(p=>p.y);const artifact=window.DKDSData?.createTransform?.({id:text(args.outputId)||window.DKDSData.makeId(`transform-${args.transformId}`),name:text(args.name)||`${input.name||input.id} · ${value?.label||args.transformId}`,semanticType:value?.semanticType||row?.outputType||'',x,y,xName:input.xName||'X',yName:value?.label||row?.title||args.transformId,xUnit:input.xUnit||'',yUnit:value?.unit||row?.unit||'',transform:args.transformId,parameters:clone(args.parameters||{}),lineage:{parents:[input.id],relation:'transform'}});return requireHost('artifactUpsert')(artifact,`AI 变换 · ${value?.label||args.transformId}`);}});

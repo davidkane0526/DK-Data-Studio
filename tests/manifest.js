@@ -839,6 +839,7 @@ module.exports = {
       "file": "tests/test-v36878-column-metadata-range-read.js",
       "args": []
     },
+    { "file": "tests/test-kernel-clean-lineage.js", "args": [] },
     {
       "file": "tests/test-v36878-kernel-bounded-artifact-access.js",
       "args": []
@@ -2929,6 +2930,7 @@ module.exports = {
       "file": "tests/test-v36878-column-metadata-range-read.js",
       "args": []
     },
+    { "file": "tests/test-kernel-clean-lineage.js", "args": [] },
     {
       "file": "tests/test-v36878-kernel-bounded-artifact-access.js",
       "args": []
