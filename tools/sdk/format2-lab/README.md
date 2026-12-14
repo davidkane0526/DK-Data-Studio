@@ -26,7 +26,7 @@ Do not distribute these bytes or use this experiment as an installer. Real activ
 Run from a source checkout, never from the app or a plugin:
 
 ```sh
-node --test tools/sdk/format2-lab/container.test.js tools/sdk/format2-lab/host-inspection.test.mjs tools/sdk/format2-lab/store-core.test.mjs
+node --test tools/sdk/format2-lab/container.test.js tools/sdk/format2-lab/host-inspection.test.mjs tools/sdk/format2-lab/store-core.test.mjs tools/sdk/format2-lab/delivery-preview.test.mjs
 ```
 
 `bounded-input.mjs` accepts a Uint8Array or a **trusted, already bound**
@@ -110,3 +110,60 @@ existing path. Do not ship a second parser, a Node shim or a silent fallback.
   stay on schema 1. Installed records with host metadata are not outer
   three-field source packages. Neither activated migration nor a new
   publication format is covered by this experiment.
+
+## Local, read-only companion preview
+
+`delivery-preview.mjs` rehearses comparison **before** choosing an
+installer or creating a plan. It is not a new channel or an update policy.
+Only use inert test data and trusted checkout adapters:
+
+```js
+import { previewDelivery } from './delivery-preview.mjs';
+
+const result = await previewDelivery({
+  json: { source: v1Bytes, pin: v1Pin },
+  store: { source: v2Bytes, pin: v2Pin }
+}, {
+  compareStore: true, // omit to skip the second input entirely
+  normalize: hostNormalizer,
+  schema: trustedManifestSchema,
+  sha256Hex: DKDSPackageCheck.sha256Hex,
+  signal
+});
+```
+
+Use an independent pin for **each** byte sequence, not a digest taken
+from that input. Each pin needs `{ id, version, apiVersion, bytes, sha256 }`.
+The first three must agree. A source is a byte array or the already bound
+chunk reader described above. This code never locates a file or acquires
+a reference. A future picker must distinguish its own references from
+borrowed references and release its own on exit as well as closing read
+sessions. Do not reset an active workspace for this purpose.
+
+- The default checks the JSON envelope, identity and host normalization
+  only. `JSON_ONLY` is not SDK certification. Only literal `true` requests
+  the additional comparison. A missing or incompatible companion never
+  initiates discovery, download, installation or a retry in another format.
+- `HOST_PAIR_MATCH` requires both outer pins, the bounded STORE inventory,
+  agreement with the original JSON manifest (including omitted fields and
+  order within arrays), exact file names and text, and the strict existing
+  host check on both projections. Compact JSON and the SDK's two-space +
+  LF encoding are recognized. Other equivalent encodings require review.
+- `SOURCE_DIFFERS`, `HOST_DIFFERS`, `JSON_ENCODING_REVIEW` and
+  `STORE_HOST_REJECTED` are not a match. Neither are cancellations, absent
+  inputs, incomplete pins, identity mismatches or read failures. The frozen
+  report only contains status, verified-input bookkeeping and, when
+  relevant, names of defaulted JSON window fields. It is not an install
+  token, a source of authority or a replacement for SDK validation.
+- Compare formats **on the same host** separately from comparing hosts.
+  For example, a sparse window may normalize equally from both formats
+  on Desktop, yet add an undefined runtime, empty script list and default
+  persistence not present on Mobile. An undefined property disappears
+  during JSON serialization. The strict raw-to-host check still stops this
+  candidate. This alone proves neither data loss nor a failed JSON install.
+
+Keep the original JSON file, checksum, discovery and approval path intact.
+Existing consumers must never be directed to alternate bytes. The private
+preview does not authorize publishing a companion or moving the parser
+into an app. Real native picker ownership, memory limits, platform parity,
+interrupted reads, trust and rollback remain separate acceptance gates.

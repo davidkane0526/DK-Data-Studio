@@ -258,14 +258,33 @@ function sameValue(a, b) {
     keys.every(key => Object.hasOwn(b, key) && sameValue(a[key], b[key]));
 }
 
-export function checkHost(view, normalize) {
-  const host = normalize(decode(view.schema1Bytes()));
+// Per-platform selection tokens and installed records are not publisher
+// inputs. The SDK still runs its independent inventory before this check.
+export function jsonSource(text) {
+  const pkg = JSON.parse(text);
+  if (!record(pkg) || pkg.schema !== 1 || !record(pkg.manifest) || !record(pkg.files) ||
+      Object.keys(pkg).length !== 3) throw Error('Only the three schema-1 envelope fields can be migrated.');
+  return pkg;
+}
+
+function matchesFiles(view, files) {
+  return record(files) && Object.keys(files).length === view.files.length &&
+    view.files.every(({ path }) => Object.hasOwn(files, path) && files[path] === view.readText(path));
+}
+
+export function matchesSource(view, pkg) {
+  return pkg?.schema === 1 && sameValue(view.manifest, pkg.manifest) && matchesFiles(view, pkg.files);
+}
+
+export function matchesHost(view, host) {
   const m = view.manifest;
   const effective = { ...m, scripts: m.scripts?.length ? m.scripts : [m.entry],
     styles: m.styles || [], enabled: Object.hasOwn(m, 'enabled') ? m.enabled : true };
-  if (host?.schema !== 1 || !sameValue(effective, host.manifest) ||
-      Object.keys(host.files || {}).length !== view.files.length ||
-      view.files.some(({ path }) => !Object.hasOwn(host.files, path) || host.files[path] !== view.readText(path))) {
+  return host?.schema === 1 && sameValue(effective, host.manifest) && matchesFiles(view, host.files);
+}
+
+export function checkHost(view, normalize) {
+  if (!matchesHost(view, normalize(decode(view.schema1Bytes())))) {
     throw Error('Host normalization changed the manifest or package files.');
   }
   return view;

@@ -8,7 +8,7 @@ const { MAX_PACKAGE_BYTES, inspectPackageBytes } = require('../../../sdk/package
 const schema = require('../../../sdk/plugin-manifest.schema.json');
 
 const { DESCRIPTOR, INTEGRITY, checkProfile, checkEntry, checkIndex, compare,
-  descriptor, integrity, inventoryRow, readStoreSync, packageView } = require('./store-core.mjs');
+  descriptor, integrity, inventoryRow, readStoreSync, packageView, jsonSource } = require('./store-core.mjs');
 const hash = data => createHash('sha256').update(data).digest('hex');
 const sdkBytes = data => Buffer.from(data.buffer, data.byteOffset, data.byteLength);
 
@@ -30,8 +30,7 @@ function readPackage(input, expected) {
   const bytes = Buffer.from(input), sha256 = hash(bytes);
   if (sha256 !== expected.sha256.toLowerCase()) throw Error('Pinned package digest mismatch.');
   const info = inspectPackageBytes(bytes);
-  const pkg = JSON.parse(new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes));
-  if (Object.keys(pkg).length !== 3) throw Error('Only the three schema-1 envelope fields can be migrated.');
+  const pkg = jsonSource(new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes));
   for (const key of ['id', 'version', 'apiVersion']) {
     if (expected[key] !== undefined && expected[key] !== info[key]) throw Error('Package identity mismatch.');
   }

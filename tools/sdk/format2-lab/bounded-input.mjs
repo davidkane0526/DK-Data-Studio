@@ -7,7 +7,7 @@ function active(signal) {
   if (signal?.aborted) throw Object.assign(Error('Package read cancelled.'), { name: 'AbortError' });
 }
 
-function snapshot(expected) {
+export function snapshotPin(expected) {
   const { bytes, sha256, id, version, apiVersion } = expected || {};
   if (!Number.isSafeInteger(bytes) || bytes < 1 || bytes > MAX_INPUT_BYTES ||
       typeof sha256 !== 'string' || !/^[0-9a-f]{64}$/i.test(sha256) ||
@@ -44,7 +44,7 @@ async function collect(read, size, signal) {
 }
 
 export async function capturePinned(source, expected, { sha256Hex, signal } = {}) {
-  const pin = snapshot(expected);
+  const pin = snapshotPin(expected);
   active(signal);
   if (typeof sha256Hex !== 'function') throw Error('A host SHA-256 function is required.');
   let bytes;
