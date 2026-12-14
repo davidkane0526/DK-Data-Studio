@@ -115,10 +115,41 @@ async function checkTask(kind){
   assert.equal(snapshot.running+snapshot.queued,0);
   expectEvents('started node-started node-'+state+' '+state);
 }
+async function checkQueuedDisposal(mode){
+  const latest=mode!=='replace';
+  // Occupy every slot with a different owner. No worker may ever receive the retired job.
+  const busy=Array.from({length:tasks.snapshot().limit},(_,i)=>tasks.submit('mean',{}, {key:'busy:'+i}));
+  const active=workers.slice(-busy.length),before=workers.length;
+  const install=()=>ctx.DKDSTasks.createScope('retired',[{id:'mean',entry:'mean.js',source:'self.DKDSTaskDefinition={run:x=>x};'}]);
+  const owner=install();let retired,published=0;
+  analyze=()=>{
+    retired=owner.submit('mean',{}, {latest,publish:()=>published++});
+    return retired.promise;
+  };
+  const run=W.run(recipe,{inputs}).catch(error=>error);
+  assert.equal(retired.state,'queued');
+  if(mode==='dispose')owner.dispose();
+  if(mode==='cancel-all')assert.equal(owner.cancelAll(),1);
+  // A same-ID registration also disposes the prior generation implicitly.
+  const replacement=mode==='cancel-all'?owner:install();
+  assert.equal(retired.state,'cancelled','retired queued task survived owner disposal');
+  assert.equal(replacement.snapshot().queued,0);
+  assert(aborted(await run));expectEvents('started node-started node-cancelled cancelled');
+  assert.deepEqual(Array.from(replacement.snapshot().recent).filter(t=>t.id===retired.id).map(t=>t.state),['queued','cancelled']);
+  assert(busy.every(handle=>handle.state==='running'));
+  const fresh=replacement.submit('mean',{}, {key:'fresh'});
+  active[0].send('result',{result:10});
+  assert.equal(workers.length,before+1);assert.equal(fresh.state,'running');
+  workers.at(-1).send('result',{result:21});assert.equal(await fresh.promise,21);
+  for(const worker of active.slice(1))worker.send('result',{result:10});
+  assert((await Promise.all(busy.map(job=>job.promise))).every(value=>value===10));
+  assert.equal(published,0);replacement.dispose();
+}
 (async()=>{
   try{
     await checkWorkflow();
     for(const kind of ['worker-failure','publish-failure','cancel','cancel-signal','cancel-on-flush','success'])await checkTask(kind);
+    for(const mode of ['dispose','replace','cancel-all'])await checkQueuedDisposal(mode);
     console.log('Workflow → Task terminal events PASS: one outcome, cancelled final step, guarded publication, intact errors and provenance.');
   }finally{off.forEach(remove=>remove());tasks.dispose();}
 })().catch(error=>{console.error(error);process.exitCode=1;});

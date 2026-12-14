@@ -108,7 +108,10 @@ self.onmessage=async event=>{
     const active=running.get(task.id);if(active){try{active.worker.terminate();}catch{}running.delete(task.id);}
     task.reject(cancellationError(task.cancelReason));pump();return true;
   }
-  function disposeOwner(owner){owner=String(owner||'');owners.delete(owner);for(const url of ownerUrls.get(owner)||[]){try{URL.revokeObjectURL(url);}catch{}}ownerUrls.delete(owner);for(const task of [...queue,...running.values()].map(x=>x.task||x).filter(t=>t.owner===owner))cancelTask(task,'owner-disposed');for(const [key,id] of latestByKey)if(key.startsWith(`${owner}::`))latestByKey.delete(key);}
+  // The queue holds tasks directly; only running entries wrap them as {task,worker}.
+  // Cancel queued work first so freeing a running slot cannot dispatch a retired job.
+  const ownerTasks=owner=>[...queue,...Array.from(running.values(),entry=>entry.task)].filter(task=>task.owner===owner);
+  function disposeOwner(owner){owner=String(owner||'');owners.delete(owner);for(const url of ownerUrls.get(owner)||[]){try{URL.revokeObjectURL(url);}catch{}}ownerUrls.delete(owner);for(const task of ownerTasks(owner))cancelTask(task,'owner-disposed');for(const [key,id] of latestByKey)if(key.startsWith(`${owner}::`))latestByKey.delete(key);}
   function pump(){
     const limit=concurrencyLimit();
     while(running.size<limit&&queue.length){
@@ -157,7 +160,7 @@ self.onmessage=async event=>{
     queue.push(task);note(task,'queued');pump();
     return Object.freeze({id,generation,get state(){return task.state;},get progress(){return task.progress;},promise,cancel:reason=>cancelTask(task,reason||'caller'),onProgress:listener=>{if(typeof listener!=='function')throw new TypeError('Task progress listener must be a function.');if(['completed','failed','cancelled'].includes(task.state))return()=>{};task.progressListeners.add(listener);return()=>task.progressListeners.delete(listener);}});
   }
-  function createScope(owner,definitions,baseUrl){registerOwner(owner,definitions,baseUrl);return Object.freeze({version:VERSION,submit:(task,input,options)=>submit(owner,task,input,options),cancelAll:reason=>{let n=0;for(const row of [...queue,...[...running.values()].map(x=>x.task)])if(row.owner===owner&&cancelTask(row,reason||'scope-cancel'))n++;return n;},snapshot:()=>snapshot(owner),dispose:()=>disposeOwner(owner)});}
+  function createScope(owner,definitions,baseUrl){registerOwner(owner,definitions,baseUrl);return Object.freeze({version:VERSION,submit:(task,input,options)=>submit(owner,task,input,options),cancelAll:reason=>{let n=0;for(const row of ownerTasks(owner))if(cancelTask(row,reason||'scope-cancel'))n++;return n;},snapshot:()=>snapshot(owner),dispose:()=>disposeOwner(owner)});}
   function snapshot(owner=''){const filter=t=>!owner||t.owner===owner;return Object.freeze({version:VERSION,host:hostKind(),limit:concurrencyLimit(),hardwareConcurrency:hardware(),deviceMemory:memory(),queued:queue.filter(filter).length,running:[...running.values()].map(x=>x.task).filter(filter).length,recent:history.filter(filter).slice(-40)});}
   globalThis.DKDSTasks=Object.freeze({version:VERSION,createScope,registerOwner,disposeOwner,submit,snapshot,concurrencyLimit});
 })();
