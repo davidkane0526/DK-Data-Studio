@@ -61,8 +61,8 @@
     if(automated&&!automationAllows(name,args))
       throw new Error('测量插件运行时，AI 不能使用此功能。请使用测量插件提供的工具。');
 const row=tools.get(text(id));if(!row)throw new Error(`Studio kernel tool not found: ${id}`);
-    // AI and MCP calls: name a wrong or missing argument instead of quietly returning nothing.
-    if(automated)checkArguments(row,args||{});
+    // Direct plots must not silently ignore unsupported selectors either.
+    if(automated||name==='plot.render')checkArguments(row,args||{});
     return await row.handler(clone(args)||{},context||{},row);}
   function checkArguments(row,args){
     const schema=row.inputSchema||{},known=Object.keys(schema.properties||{});
@@ -95,18 +95,29 @@ const row=tools.get(text(id));if(!row)throw new Error(`Studio kernel tool not fo
     }
     return artifactPreview(artifacts.get(id),max);
   }
-  function plotTracesFromArtifacts(args={}){
-    if(Array.isArray(args.traces)&&args.traces.length)return clone(args.traces);
-    const artifacts=requireHost('artifacts')(),ids=Array.isArray(args.artifactIds)?args.artifactIds:[],out=[];
-    for(const id of ids){const a=artifacts.get(id);if(!a)continue;
-      if(['data.series','data.sweep','data.transform'].includes(a.kind))out.push({name:a.name||a.id,x:[...(a.x||[])],y:[...(a.y||[])],type:'scatter',mode:'lines'});
-      else if(a.kind==='result.matrix')out.push({name:a.name||a.id,x:[...(a.x||[])],y:[...(a.y||[])],z:(a.z||[]).map(row=>[...row]),type:'heatmap'});
-      else if(a.kind==='data.table'){
-        const xcol=(a.columns||[]).find(c=>String(c.key)===String(args.x||'')||String(c.name)===String(args.x||''))||(a.columns||[])[0];
-        const requested=Array.isArray(args.ys)&&args.ys.length?new Set(args.ys.map(String)):null;
-        for(const c of a.columns||[]){if(c===xcol)continue;if(requested&&!requested.has(String(c.key))&&!requested.has(String(c.name)))continue;out.push({name:`${a.name||a.id} · ${c.name||c.key}`,x:[...(xcol?.values||[])],y:[...(c.values||[])],type:'scatter',mode:'lines'});}
-      }
+  function plotTracesFromArtifacts({artifactIds:ids=[],traces,x,ys=[]}){
+    if(!Array.isArray(ys)||!Array.isArray(ids))throw new Error('Expected ID and Y column lists.');
+    const select=x!==undefined||ys.length;
+    if(Array.isArray(traces)&&traces.length){
+      if(select)throw new Error('Specify traces or columns.');
+      return traces;
     }
+    const store=requireHost('artifacts')(),out=[];
+    const line=(name,x=[],y=[])=>out.push({name,x:[...x],y:[...y],type:'scatter',mode:'lines'});
+    let table=false;
+    for(const id of ids){
+      const a=store.get(id),name=a?.name||id;
+      if(select&&!a)throw new Error('Missing column source.');
+      if(a?.kind==='data.table'){
+        table=true;
+        const cols=a.columns,resolve=k=>resolveColumn(cols,k,true);
+        const axis=x===undefined?cols[0]:resolve(x),want=new Set(ys.map(resolve));
+        if(want.has(axis))throw new Error('X and Y columns overlap.');
+        for(const c of cols)if(c!==axis&&(!want.size||want.has(c)))line(name+' · '+(c.name||c.key),axis.values,c.values);
+      }else if(['data.series','data.sweep','data.transform'].includes(a?.kind))line(name,a.x,a.y);
+      else if(a?.kind==='result.matrix')out.push(clone({name,x:a.x,y:a.y,z:a.z,type:'heatmap'}));
+    }
+    if(select&&!table)throw new Error('Columns require a table.');
     return out;
   }
   function artifactStats(artifact){
@@ -116,8 +127,8 @@ const row=tools.get(text(id));if(!row)throw new Error(`Studio kernel tool not fo
     if(artifact.kind==='result.matrix'){const flat=(artifact.z||[]).flat();return {id:artifact.id,kind:artifact.kind,name:artifact.name,shape:[artifact.z?.length||0,artifact.z?.[0]?.length||0],z:numericStats(flat)};}
     return {id:artifact.id,kind:artifact.kind,name:artifact.name};
   }
-  function resolveColumn(columns,ref){
-    const key=text(ref),found=columns.filter(c=>c.key===key||c.id===key||c.name===key);
+  function resolveColumn(columns,ref,exact){
+    const key=exact?ref:text(ref),found=columns.filter(c=>c.key===key||c.id===key||c.name===key);
     if(found.length!==1)throw new Error('Unknown or ambiguous column: '+key);
     return found[0];
   }
@@ -273,7 +284,7 @@ const row=tools.get(text(id));if(!row)throw new Error(`Studio kernel tool not fo
   }});
 
   register({id:'plot.inspect',domain:'plot',title:'Inspect rendered plots',description:'Read D3 plot traces/layout currently rendered by Studio so an Agent can reason about visible data graphics.',readOnly:true,inputSchema:jsonSchemaObject({limit:{type:'integer',minimum:1,maximum:50}}),handler:args=>requireHost('plotInspect')(args)});
-  register({id:'plot.render',domain:'plot',title:'Render plot',description:'Render line/scatter/heatmap data in the Core-owned AI Plot surface using Studio D3.',destructive:false,inputSchema:jsonSchemaObject({title:{type:'string'},artifactIds:{type:'array',items:{type:'string'}},x:{type:'string'},ys:{type:'array',items:{type:'string'}},traces:{type:'array',items:{type:'object'}},layout:{type:'object'} }),handler:args=>requireHost('plotRender')({...args,traces:plotTracesFromArtifacts(args)})});
+  register({id:'plot.render',domain:'plot',title:'Render plot',description:'D3: unique x/ys by key, name or ID. For groups use traces instead.',destructive:false,inputSchema:jsonSchemaObject({title:{type:'string'},artifactIds:{type:'array',items:{type:'string'}},x:{type:'string'},ys:{type:'array',items:{type:'string'}},traces:{type:'array',items:{type:'object'}},layout:{type:'object'} }),handler:args=>requireHost('plotRender')({...args,traces:plotTracesFromArtifacts(args)})});
   register({id:'plot.close',domain:'plot',title:'Close AI plot',description:'Close the Core-owned AI Plot surface.',inputSchema:jsonSchemaObject(),handler:()=>requireHost('plotClose')()});
 
   register({id:'sdk.authoring.describe',domain:'sdk',title:'Describe SDK authoring reference',description:'Describe the packaged machine-readable SDK/Plugin API authoring corpus available to AI Agent and MCP.',readOnly:true,pluginAuthoring:true,inputSchema:jsonSchemaObject(),handler:async()=>(await sdkReference()).describe()});

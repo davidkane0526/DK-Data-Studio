@@ -844,6 +844,7 @@ module.exports = {
     },
     { "file": "tests/test-kernel-clean-lineage.js", "args": [] },
     { "file": "tests/test-data-center-table-csv.js", "args": [] },
+    { "file": "tests/test-kernel-plot-columns.js", "args": [] },
     {
       "file": "tests/test-v36878-kernel-bounded-artifact-access.js",
       "args": []
@@ -2953,6 +2954,7 @@ module.exports = {
     },
     { "file": "tests/test-kernel-clean-lineage.js", "args": [] },
     { "file": "tests/test-data-center-table-csv.js", "args": [] },
+    { "file": "tests/test-kernel-plot-columns.js", "args": [] },
     {
       "file": "tests/test-v36878-kernel-bounded-artifact-access.js",
       "args": []
