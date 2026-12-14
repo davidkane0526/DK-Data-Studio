@@ -48,21 +48,85 @@
   }
 
   async function run(recipe,{inputs={},parameters={},context={},signal=null,onProgress=null}={}){
-    const valid=validateRecipe(recipe);if(!valid.ok)throw new Error(valid.errors.join(' '));
-    const recipeParameters={...window.DKDSParameters?.defaultValues?.(recipe.parameterSchema||{fields:[]},recipe.defaultParameters||{}),...parameters};
-    const recipeValidation=window.DKDSParameters?.validate?.(recipe.parameterSchema||{fields:[]},recipeParameters,{inputs,...context});if(recipeValidation&&!recipeValidation.ok)throw new Error(`Recipe parameters: ${Object.values(recipeValidation.errors).join(' ')}`);
-    const order=executionOrder(recipe);const executionId=D?.makeId?.('workflow')||`workflow:${Date.now()}`;const nodeResults=new Map();const startedAt=new Date().toISOString();adapter.emit?.('workflow:started',{executionId,recipe,parameters:recipeParameters});
-    for(let index=0;index<order.length;index++){
-      if(signal?.aborted)throw new DOMException('Workflow aborted.','AbortError');const node=order[index];const provider=getProvider(node.type,node.provider);if(!provider)throw new Error(`Provider not found for ${node.type}: ${node.provider}`);
-      const resolvedInputs={};if(Object.keys(node.inputs||{}).length){for(const [k,ref] of Object.entries(node.inputs))resolvedInputs[k]=resolveRef(ref,inputs,nodeResults);}else if(index>0)resolvedInputs.input=nodeResults.get(order[index-1].id);else resolvedInputs.input=inputs.main??Object.values(inputs)[0];
-      const inputArtifacts=collectArtifacts(resolvedInputs);if(provider.inputKinds?.length&&!inputArtifacts.length)throw new Error(`Node ${node.id}: ${provider.name} requires an artifact of kind ${provider.inputKinds.join(' / ')}, but no typed artifact was provided.`);if(provider.inputKinds?.length&&!inputArtifacts.every(a=>provider.inputKinds.includes(a.kind)))throw new Error(`Node ${node.id}: ${provider.name} requires ${provider.inputKinds.join(' / ')}, received ${[...new Set(inputArtifacts.map(a=>a.kind))].join(' / ')}.`);
-      const nodeParameters=resolveParameterBindings(node.parameters||{},recipeParameters);const parameters={...(provider.defaultParameters||{}),...nodeParameters};const vr=window.DKDSParameters?.validate?.(provider.parameterSchema||{fields:[]},parameters,{inputs:resolvedInputs,...context});if(vr&&!vr.ok)throw new Error(`Node ${node.id}: ${Object.values(vr.errors).join(' ')}`);
-      onProgress?.({executionId,index,total:order.length,node,provider,phase:'running'});adapter.emit?.('workflow:node-started',{executionId,node,provider});
-      let result;if(node.type==='chart'){result=provider.buildSpec?await provider.buildSpec({inputs:resolvedInputs,parameters,context,signal,execution:{id:executionId,recipeId:recipe.id,nodeId:node.id}}):{kind:'chart.render-request',providerId:provider.id,inputs:resolvedInputs,parameters};}else result=await provider.run({inputs:resolvedInputs,parameters,context,signal,execution:{id:executionId,recipeId:recipe.id,nodeId:node.id}});
-      const decorated=decorateArtifacts(result,{node,provider,parameters,inputArtifacts,executionId});const outputArtifacts=collectArtifacts(decorated);if(provider.outputKinds?.length&&!outputArtifacts.length)throw new Error(`Node ${node.id}: ${provider.name} must return an artifact of kind ${provider.outputKinds.join(' / ')}, but returned no typed artifact.`);if(provider.outputKinds?.length&&!outputArtifacts.every(a=>provider.outputKinds.includes(a.kind)))throw new Error(`Node ${node.id}: ${provider.name} returned unsupported artifact kind ${[...new Set(outputArtifacts.map(a=>a.kind))].join(' / ')}.`);nodeResults.set(node.id,decorated);adapter.emit?.('workflow:node-completed',{executionId,node,provider,result:decorated});onProgress?.({executionId,index:index+1,total:order.length,node,provider,phase:'completed'});
+    const executionId=D?.makeId?.('workflow')||('workflow:'+Date.now()),startedAt=new Date().toISOString();
+    const nodeResults=new Map();
+    let order=[],node=null,provider=null,nodeRunning=false,stage='validation';
+    const checkAbort=()=>{
+      if(!signal?.aborted)return;
+      if(typeof DOMException==='function')throw new DOMException('Workflow aborted.','AbortError');
+      const error=new Error('Workflow aborted.');error.name='AbortError';throw error;
+    };
+    // Observers must not turn a settled run into a different outcome or mask its original error.
+    const terminal=(name,data)=>{try{adapter.emit?.(name,data);}catch{}};
+    try{
+      const valid=validateRecipe(recipe);if(!valid.ok)throw new Error(valid.errors.join(' '));
+      const recipeParameters={...window.DKDSParameters?.defaultValues?.(recipe.parameterSchema||{fields:[]},recipe.defaultParameters||{}),...parameters};
+      const recipeValidation=window.DKDSParameters?.validate?.(recipe.parameterSchema||{fields:[]},recipeParameters,{inputs,...context});
+      if(recipeValidation&&!recipeValidation.ok)throw new Error('Recipe parameters: '+Object.values(recipeValidation.errors).join(' '));
+      order=executionOrder(recipe);
+      adapter.emit?.('workflow:started',{executionId,recipe,parameters:recipeParameters});
+      checkAbort();
+      for(let index=0;index<order.length;index++){
+        stage='input';node=order[index];provider=getProvider(node.type,node.provider);
+        if(!provider)throw new Error('Provider not found for '+node.type+': '+node.provider);
+        const resolvedInputs={};
+        if(Object.keys(node.inputs||{}).length){
+          for(const [k,ref] of Object.entries(node.inputs))resolvedInputs[k]=resolveRef(ref,inputs,nodeResults);
+        }else if(index>0)resolvedInputs.input=nodeResults.get(order[index-1].id);
+        else resolvedInputs.input=inputs.main??Object.values(inputs)[0];
+        const inputArtifacts=collectArtifacts(resolvedInputs);
+        if(provider.inputKinds?.length){
+          const expected='Node '+node.id+': '+provider.name+' requires ';
+          if(!inputArtifacts.length)throw new Error(expected+'an artifact of kind '+provider.inputKinds.join(' / ')+', but no typed artifact was provided.');
+          if(!inputArtifacts.every(a=>provider.inputKinds.includes(a.kind)))throw new Error(expected+provider.inputKinds.join(' / ')+', received '+[...new Set(inputArtifacts.map(a=>a.kind))].join(' / ')+'.');
+        }
+        const nodeParameters=resolveParameterBindings(node.parameters||{},recipeParameters);
+        const parameters={...(provider.defaultParameters||{}),...nodeParameters};
+        const vr=window.DKDSParameters?.validate?.(provider.parameterSchema||{fields:[]},parameters,{inputs:resolvedInputs,...context});
+        if(vr&&!vr.ok)throw new Error('Node '+node.id+': '+Object.values(vr.errors).join(' '));
+        stage='provider';
+        onProgress?.({executionId,index,total:order.length,node,provider,phase:'running'});
+        checkAbort();
+        nodeRunning=true;
+        adapter.emit?.('workflow:node-started',{executionId,node,provider});
+        checkAbort();
+        const request={inputs:resolvedInputs,parameters,context,signal,execution:{id:executionId,recipeId:recipe.id,nodeId:node.id}};
+        let result;
+        if(node.type==='chart'){
+          result=provider.buildSpec?await provider.buildSpec(request):{kind:'chart.render-request',providerId:provider.id,inputs:resolvedInputs,parameters};
+        }else result=await provider.run(request);
+        // A provider may ignore cancellation. Do not promote a late result, even on the final node.
+        checkAbort();
+        stage='output';
+        const decorated=decorateArtifacts(result,{node,provider,parameters,inputArtifacts,executionId});
+        const outputArtifacts=collectArtifacts(decorated);
+        if(provider.outputKinds?.length){
+          if(!outputArtifacts.length)throw new Error('Node '+node.id+': '+provider.name+' must return an artifact of kind '+provider.outputKinds.join(' / ')+', but returned no typed artifact.');
+          if(!outputArtifacts.every(a=>provider.outputKinds.includes(a.kind)))throw new Error('Node '+node.id+': '+provider.name+' returned unsupported artifact kind '+[...new Set(outputArtifacts.map(a=>a.kind))].join(' / ')+'.');
+        }
+        nodeResults.set(node.id,decorated);nodeRunning=false;
+        adapter.emit?.('workflow:node-completed',{executionId,node,provider,result:decorated});
+        onProgress?.({executionId,index:index+1,total:order.length,node,provider,phase:'completed'});
+        checkAbort();
+      }
+      const outputs={};
+      if(recipe.outputs&&Object.keys(recipe.outputs).length){
+        for(const [k,ref] of Object.entries(recipe.outputs))outputs[k]=resolveRef(ref,inputs,nodeResults);
+      }else if(order.length)outputs.result=nodeResults.get(order.at(-1).id);
+      else outputs.result=inputs.main??Object.values(inputs)[0];
+      const result={id:executionId,recipeId:recipe.id,recipeVersion:recipe.version||'1.0.0',parameters:recipeParameters,startedAt,completedAt:new Date().toISOString(),outputs,nodeResults:Object.fromEntries(nodeResults)};
+      terminal('workflow:completed',{...result,executionId,state:'completed'});
+      return result;
+    }catch(error){
+      const state=signal?.aborted||error?.name==='AbortError'?'cancelled':'failed';
+      // Global failure events carry identifiers, not private input data, exception text or partial results.
+      const summary=Object.freeze({id:executionId,executionId,recipeId:recipe?.id,nodeId:node?.id,providerId:node?.provider,
+        state,stage,index:nodeResults.size,total:order.length,startedAt,completedAt:new Date().toISOString()});
+      if(nodeRunning)terminal('workflow:node-'+state,summary);
+      terminal('workflow:'+state,summary);
+      try{onProgress?.({...summary,phase:state,node,provider});}catch{}
+      throw error;
     }
-    const outputs={};if(recipe.outputs&&Object.keys(recipe.outputs).length){for(const [k,ref] of Object.entries(recipe.outputs))outputs[k]=resolveRef(ref,inputs,nodeResults);}else if(order.length)outputs.result=nodeResults.get(order.at(-1).id);else outputs.result=inputs.main??Object.values(inputs)[0];
-    const result={id:executionId,recipeId:recipe.id,recipeVersion:recipe.version||'1.0.0',parameters:recipeParameters,startedAt,completedAt:new Date().toISOString(),outputs,nodeResults:Object.fromEntries(nodeResults)};adapter.emit?.('workflow:completed',result);return result;
   }
 
   function buildSequentialRecipe({id='custom.workflow',name='Custom workflow',version='1.0.0',steps=[],inputName='main',workspace={}}={}){

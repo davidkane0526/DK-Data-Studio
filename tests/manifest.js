@@ -819,6 +819,7 @@ module.exports = {
       "file": "tests/test-v36881-analysis-task-runner-adoption.js",
       "args": []
     },
+    { "file": "tests/test-workflow-terminal-events.js", "args": [] },
     {
       "file": "tests/test-v36880-bounded-core-task-runner.js",
       "args": []
@@ -2910,6 +2911,7 @@ module.exports = {
       "file": "tests/test-v36881-analysis-task-runner-adoption.js",
       "args": []
     },
+    { "file": "tests/test-workflow-terminal-events.js", "args": [] },
     {
       "file": "tests/test-v36880-bounded-core-task-runner.js",
       "args": []

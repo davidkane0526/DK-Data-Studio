@@ -187,6 +187,34 @@ nodeResults
 
 Artifact outputs receive workflow provenance with execution and node ids.
 
+### Execution events and cancellation
+
+Each invocation of `run` reports **one** Workflow outcome through the
+existing plugin event bus: `workflow:completed`, `workflow:failed`, or
+`workflow:cancelled`. Correlate by `executionId`, not recipe name. The
+success event retains the result fields and adds `executionId` and `state`;
+the returned result shape is unchanged. Recipe validation can fail before
+`workflow:started`. A node that actually started also ends with a matching
+`workflow:node-completed`, `workflow:node-failed` or
+`workflow:node-cancelled`. An invalid input does not fabricate a node start.
+
+Failure and cancellation events contain IDs, state, stage (validation,
+input, provider or output), completed-node count (`index`), total and
+timestamps, not exception text, parameter values or partial outputs.
+The original error still rejects the caller's Promise. An `onProgress`
+callback can receive a final `failed` or `cancelled` phase. A node phase
+of `completed` does not mean that the whole workflow has completed.
+
+An aborted signal or an `AbortError` from an existing Core Task cancels
+the workflow. Providers receive the signal and remain responsible for
+honouring it, including cancelling their own task handles. If a provider
+ignores cancellation, the engine waits for it to settle and rejects a late
+result before handing it to the next node or returning it to the host.
+This is not proof that an external operation stopped, nor does it undo
+side effects, retry a task, or resume after restart. A Core Task's final
+progress listener can cancel before publication; a synchronous publish
+callback that throws fails the task without first recording success.
+
 ## Sequential builder
 
 For UI-driven workflows where every step consumes the previous step:

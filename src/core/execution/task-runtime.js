@@ -84,7 +84,7 @@ self.onmessage=async event=>{
     if(!progressIsCurrent(task)){task.pendingProgress=null;return false;}
     const progress=task.pendingProgress;if(!progress)return false;
     task.pendingProgress=null;task.progress=progress;task.progressDeliveredAt=Date.now();
-    for(const listener of [...task.progressListeners]){try{listener(progress);}catch(err){console.error('[DKDS tasks progress]',err);}}
+    for(const listener of [...task.progressListeners]){if(!progressIsCurrent(task))break;try{listener(progress);}catch(err){console.error('[DKDS tasks progress]',err);}}
     return true;
   }
   function queueProgress(task,value){
@@ -102,7 +102,7 @@ self.onmessage=async event=>{
     if(clearListeners)task.progressListeners?.clear?.();
   }
   function cancelTask(task,reason='cancelled'){
-    if(!task||['completed','failed','cancelled'].includes(task.state))return false;
+    if(!task||task.publishing||['completed','failed','cancelled'].includes(task.state))return false;
     task.cancelReason=String(reason||'cancelled');stopProgress(task);note(task,'cancelled');
     const idx=queue.indexOf(task);if(idx>=0)queue.splice(idx,1);
     const active=running.get(task.id);if(active){try{active.worker.terminate();}catch{}running.delete(task.id);}
@@ -125,8 +125,18 @@ self.onmessage=async event=>{
           stopProgress(task);try{worker.terminate();}catch{}running.delete(task.id);const err=new Error(msg.error||'Task failed.');if(msg.stack)err.stack=msg.stack;note(task,'failed',err.message);task.reject(err);pump();return;
         }
         if(msg.type==='result'){
-          stopProgress(task,{flush:true,clearListeners:false});try{worker.terminate();}catch{}running.delete(task.id);note(task,'completed');
-          try{if(typeof task.publish==='function')task.publish(msg.result,Object.freeze({id:task.id,generation:task.generation,key:task.key}));task.resolve(msg.result);}catch(err){note(task,'failed',err?.message||err);task.reject(err);}finally{task.progressListeners.clear();}
+          stopProgress(task,{flush:true,clearListeners:false});
+          // A synchronous final progress listener can cancel or supersede this task.
+          if(!running.has(task.id))return;
+          try{worker.terminate();}catch{}
+          running.delete(task.id);
+          task.publishing=true;
+          try{
+            if(typeof task.publish==='function')task.publish(msg.result,Object.freeze({id:task.id,generation:task.generation,key:task.key}));
+            note(task,'completed');task.resolve(msg.result);
+          }catch(err){
+            note(task,'failed',err?.message||err);task.reject(err);
+          }finally{task.publishing=false;task.progressListeners.clear();}
           pump();
         }
       };
