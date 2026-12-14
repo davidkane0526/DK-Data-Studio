@@ -71,6 +71,21 @@ const root=path.resolve(__dirname,'..');
   assert.strictEqual(captureCalls,0,'Applying a TER hide snapshot must not serialize the owner project.');
   assert.strictEqual(eventCalls,0,'A TER hide snapshot without artifact changes must not wake Resonance data listeners.');
 
+  // Web/embedded hosts have no dedicated-window bridge. A fallback must
+  // terminate in local activation instead of feeding the window opener again.
+  delete window.electronAPI.openActivityWindow;
+  const fallbackCalls=[];
+  window.DKDSPlugins.activities.set=async(id,options)=>{
+    fallbackCalls.push([id,options]);
+    assert.equal(options?.forceEmbedded,true,'Window fallback would re-enter the host');
+    return id==='activity';
+  };
+  assert.equal(await dedicated.openPluginActivityWindow('activity'),true);
+  assert.equal(await dedicated.openPluginActivityWindow('unregistered'),false);
+  assert.deepEqual(fallbackCalls,[['activity',{forceEmbedded:true}],['unregistered',{forceEmbedded:true}]]);
+  delete window.DKDSPlugins.activities.set;
+  assert.equal(await dedicated.openPluginActivityWindow('missing-host'),false);
+
   // Execute the real plugin-window lifecycle hide callback and verify the exact lightweight flush contract.
   let hideHandler=null;const pushed=[];
   global.window={

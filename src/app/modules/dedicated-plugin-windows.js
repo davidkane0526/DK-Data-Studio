@@ -91,7 +91,8 @@ async function openPluginActivityWindow(activityId){
   const tab=activeProjectTab();
   if(!tab)return false;
   if(!window.electronAPI?.openActivityWindow){
-    return window.DKDSPlugins?.activities?.set?.(activityId);
+    // On web hosts, an unqualified TOP activation calls this opener again.
+    return window.DKDSPlugins?.activities?.set?.(activityId,{forceEmbedded:true})??false;
   }
   // The renderer activity list and the main-process dedicated-window list are
   // independent registries. Preflight the machine window contract so a Tool
