@@ -107,7 +107,7 @@ const {pluginHostView}=require('../host-facade');
         key,
         presented:()=>({...current}),
         describe:()=>({
-          key,pluginId,id,name:policy?.name||String(runtime.label||runtime.title||id),
+          key,pluginId,id,name:policy?.name||String(runtime.label||runtime.title||id),nameEn:policy?.nameEn||'',
           allowed:[...allowedFields(policy,runtime)],available:!runtime.hidden,
           visible:!current.hidden,side:current.side,order:current.order,disabled:!!current.disabled
         }),

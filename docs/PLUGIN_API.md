@@ -711,6 +711,11 @@ events and Core Presentation Model use the resolved value instead. A mobile
 text ticker cannot carry an action or an icon without a label; such side
 changes are disabled there, without erasing a saved desktop choice.
 
+In the main desktop/web window, Software → Interface · Status bar opens
+the same SettingsSurface. It lists available editable rows, previews the
+adjustable groups in text and commits only on Apply. Cancel also discards a
+pending reset. This checkpoint does not introduce a new native mobile menu.
+
 The Core host uses a SettingsRegistry surface, not a project slice. Its
 `statusBar.preferences` host methods list current policies, read settings,
 apply a partial `{schema:1,items:{"example.plugin/cache":{visible:false}}}`

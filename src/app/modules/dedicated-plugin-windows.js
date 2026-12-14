@@ -318,15 +318,26 @@ async function initializePluginArchitecture(){
     }
   });
 
+  // The packaged status monitor reports a failed runtime read with an
+  // empty status code. Protect it on the service signal, never a title,
+  // until fresh data is available. Preserve the original failure contract.
+  const unavailableIndicators=new Set();
+  async function readMonitorStatus(){
+    try{
+      const result=await window.electronAPI?.getRuntimeStatus?.();
+      if(result)unavailableIndicators.delete('memory');
+      return result;
+    }catch(error){unavailableIndicators.add('memory');throw error;}
+  }
   window.DKDSPlugins.configure({
     appVersion:'3.72.39',
     isAuxiliaryWindow:false,
     // Layout authority for audited bundled indicators only. This is host
     // policy, not project state or a permission granted to an override.
     statusIndicators:{
-      'builtin.status-monitor':{version:'1.3.9',entry:'plugins/status-monitor/plugin.js',items:{
-        memory:{role:'indicator',name:'内存',visible:true,side:true,order:true},
-        devtools:{role:'indicator',name:'开发者工具',visible:true,side:true,order:true}
+      'builtin.status-monitor':{version:'1.3.9',entry:'plugins/status-monitor/plugin.js',unavailableIndicators,items:{
+        memory:{role:'indicator',name:'内存',nameEn:'Memory',visible:true,side:true,order:true},
+        devtools:{role:'indicator',name:'开发者工具',nameEn:'DevTools',visible:true,side:true,order:true}
       }}
     },
     isWebClient:!!window.electronAPI?.isWebClient,
@@ -356,7 +367,7 @@ async function initializePluginArchitecture(){
     saveChartImage,
     makeFloating,
     artifacts:artifactHostApi(),
-    services:{runtime:Object.freeze({getStatus:()=>window.electronAPI?.getRuntimeStatus?.(),getDevToolsState:()=>window.electronAPI?.getDevToolsState?.(),toggleDevTools:()=>window.electronAPI?.toggleDevTools?.(),releaseActivityWindow:payload=>window.electronAPI?.releaseActivityWindow?.(payload||{})}),lanWeb:Object.freeze({getStatus:()=>state.lanWebStatusState||window.electronAPI?.lanWebGetStatus?.(),openPanel:showLanWebPanel,hidePanel:hideLanWebPanel}),connectivity:window.DKDSConnectivity,tcp:Object.freeze({supportsRelay:!!window.electronAPI?.isElectronApp,
+    services:{runtime:Object.freeze({getStatus:readMonitorStatus,getDevToolsState:()=>window.electronAPI?.getDevToolsState?.(),toggleDevTools:()=>window.electronAPI?.toggleDevTools?.(),releaseActivityWindow:payload=>window.electronAPI?.releaseActivityWindow?.(payload||{})}),lanWeb:Object.freeze({getStatus:()=>state.lanWebStatusState||window.electronAPI?.lanWebGetStatus?.(),openPanel:showLanWebPanel,hidePanel:hideLanWebPanel}),connectivity:window.DKDSConnectivity,tcp:Object.freeze({supportsRelay:!!window.electronAPI?.isElectronApp,
       open:payload=>{const fn=window.electronAPI?.tcpOpen;if(typeof fn!=='function')return Promise.reject(new Error('TCP Host service unavailable.'));return fn(payload||{});},
       exchange:payload=>{const fn=window.electronAPI?.tcpExchange;if(typeof fn!=='function')return Promise.reject(new Error('TCP Host service unavailable.'));return fn(payload||{});},
       close:payload=>{const fn=window.electronAPI?.tcpClose;return typeof fn==='function'?fn(payload||{}):Promise.resolve(false);}

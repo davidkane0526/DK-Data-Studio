@@ -12,7 +12,7 @@ const fullId=/^[a-z0-9][a-z0-9._-]{0,127}\/[a-z0-9][a-z0-9._-]{0,127}$/i;
 const empty=()=>({schema:1,items:{}});
 function policyFor(spec,key,definition){
   const [pluginId,id]=key.split('/');
-  let declaration=spec.management;
+  let declaration=spec.management,unavailable=null;
   const host=state.host?.statusIndicators;
   if(host&&Object.hasOwn(host,pluginId)){
     const rule=host[pluginId];
@@ -20,14 +20,16 @@ function policyFor(spec,key,definition){
        definition.packageSource!=='builtin'||definition.manifest?.version!==rule.version||
        definition.sourceIdentity!==rule.entry||!Object.hasOwn(rule.items,id))return null;
     declaration=rule.items[id];
+    const gate=rule.unavailableIndicators;
+    if(gate instanceof Set)unavailable=()=>gate.has(id);
   }
   if(!fullId.test(key)||spec.mandatory||spec.presentationOnly||
       declaration?.role!=='indicator'||typeof declaration.name!=='string'||!declaration.name.trim())return null;
   const allowed=options.filter(field=>declaration[field]===true);
-  return allowed.length?Object.freeze({name:declaration.name.trim(),allowed:Object.freeze(allowed)}):null;
+  return allowed.length?Object.freeze({name:declaration.name.trim(),nameEn:typeof declaration.nameEn==='string'?declaration.nameEn.trim():'',unavailable,allowed:Object.freeze(allowed)}):null;
 }
 function allowedFields(policy,current){
-  if(!policy||(current.management&&current.management.role!=='indicator')||current.disabled||current.mandatory||current.presentationOnly||
+  if(!policy||policy.unavailable?.()||(current.management&&current.management.role!=='indicator')||current.disabled||current.mandatory||current.presentationOnly||
       !ordinaryStates.has(String(current.state??'').trim().toLowerCase()))return [];
   // The native mobile left group is a text ticker: never move actions or
   // icon-only indicators there. A stored side remains dormant on that host.
@@ -69,6 +71,59 @@ function checked(value){
 function models(){
   return listContributions('ui.statusItems').map(row=>row.value?.[statusModel]).filter(Boolean);
 }
+// Project the current registry into an ephemeral SettingsSurface form.
+// Only the schema-checked status profile is ever persisted, never controls,
+// translated labels, application data or plugin callbacks.
+function editor(saved,commit){
+  const en=window.DKDSLanguage?.current?.()==='en';
+  const fields=[],values={},defaults={},rows=[];
+  const left=en?'Left':'左侧',right=en?'Right':'右侧';
+  const labels={visible:en?'Show':'显示',side:en?'Group':'分组',order:en?'Order':'顺序'};
+  for(const {value} of listContributions('ui.statusItems')){
+    const row=value?.[statusModel]?.describe();
+    if(!row?.available||!row.allowed.length)continue;
+    const owner=value.value;
+    const start={visible:true,side:owner.side==='left'?'left':'right',order:Number(owner.order)||100};
+    const name=en?row.nameEn||row.name:row.name;
+    rows.push({row,name,start,model:value[statusModel]});
+    for(const prop of row.allowed){
+      const id=row.key+':'+prop;
+      defaults[id]=start[prop];
+      values[id]=saved.items[row.key]?.[prop]??defaults[id];
+      const field={id,label:name+' · '+labels[prop]};
+      if(prop==='visible')field.type='boolean';
+      if(prop==='side')Object.assign(field,{type:'select',options:[{value:'left',label:left},{value:'right',label:right}]});
+      if(prop==='order')Object.assign(field,{type:'number',min:1,max:9999,step:1});
+      fields.push(field);
+    }
+  }
+  function preview(draft){
+    if(!rows.length)return en?'No optional indicators are available.':'当前没有可调整的状态项。';
+    const groups={left:[],right:[],hidden:[]};
+    for(const {row,name,start} of rows){
+      const get=prop=>draft[row.key+':'+prop]??start[prop];
+      groups[get('visible')?(get('side')==='left'?'left':'right'):'hidden'].push({name,order:get('order')});
+    }
+    const names=key=>groups[key].sort((a,b)=>a.order-b.order).map(row=>row.name).join(', ')||'—';
+    return (en?'Preview · ':'可调项预览 · ')+left+': '+names('left')+' | '+right+': '+names('right')+
+      (en?' | Hidden: ':' | 隐藏: ')+names('hidden');
+  }
+  return {fields,values,defaults,preview,submit(draft,reset){
+    const patch=empty();
+    const current=new Set(models());
+    for(const {row,model} of rows)for(const prop of row.allowed){
+      const id=row.key+':'+prop,next=draft[id];
+      if(next===(reset?defaults:values)[id])continue;
+      // A removed/replaced item cannot receive an edit addressed to its predecessor.
+      if(!current.has(model)||!model.describe().available)
+        throw new Error('状态项已变更，请重新打开设置。');
+      if(prop==='order'&&(!Number.isInteger(next)||next<1||next>9999))
+        throw new Error('状态栏顺序必须是 1 到 9999 之间的整数。');
+      (patch.items[row.key]??={})[prop]=next;
+    }
+    return commit(patch,reset);
+  }};
+}
 function createStatusPreferences(){
   // One Core SettingsSurface, never a project slice or plugin service switch.
   let surface=null;
@@ -76,7 +131,7 @@ function createStatusPreferences(){
     if(!surface&&window.DKDSUI?.SettingsRegistry){
       // '@' is not a valid plugin ID prefix: plugin settings cannot alias this owner.
       const registry=new window.DKDSUI.SettingsRegistry({owner:'@core/interface'});
-      surface=registry.define('statusBar',{title:'界面管理 · 状态栏',requirePersistence:true,replaceOnSave:true});
+      surface=registry.define('statusBar',{title:'界面管理 · 状态栏',description:'仅调整可选状态项。恢复默认后，点击应用才会保存。',requirePersistence:true,replaceOnSave:true});
       surface.subscribe(()=>{
         const {items}=read();
         for(const model of models())model.refresh(items[model.key]);
@@ -97,10 +152,10 @@ function createStatusPreferences(){
     return read();
   }
   function list(){return models().map(model=>model.describe());}
-  function apply(profile){
+  function commit(profile,replace=false){
     // Validate every change before writing once. Previously saved, currently
     // absent plugins retain their choices; imports cannot create orphan IDs.
-    const patch=checked(profile),next=read();
+    const patch=checked(profile),next=replace?empty():read();
     const live=new Map(list().map(row=>[row.key,row]));
     for(const [key,row] of Object.entries(patch.items)){
       const item=live.get(key);
@@ -108,7 +163,7 @@ function createStatusPreferences(){
         throw new Error('此状态栏项目或选项当前不可编辑。');
       next.items[key]={...next.items[key],...row};
     }
-    return Object.keys(patch.items).length?write(next):next;
+    return replace||Object.keys(patch.items).length?write(next):next;
   }
   function reset(key){
     if(key===undefined)return write(empty());
@@ -117,7 +172,13 @@ function createStatusPreferences(){
     delete next.items[key];
     return write(next);
   }
-  return Object.freeze({list,read,apply,reset});
+  function open(){
+    if(!['desktop','web'].includes(globalThis.__DKDS_HOST_KIND__))return null;
+    const store=settings();
+    if(!store)return null;
+    return store.open({form:editor(read(),commit)});
+  }
+  return Object.freeze({list,read,apply:profile=>commit(profile),reset,open});
 }
 const preferences=createStatusPreferences();
 module.exports=Object.freeze({statusModel,policyFor,allowedFields,resolveStatus,preferences});

@@ -19,6 +19,11 @@ async function startApplication(){
     configureAutomationTests();runtime?.open?.();
   },true);
   await initializePluginArchitecture();
+  const layout=$('#statusLayoutBtn'),preferences=window.DKDSPlugins?.statusBar?.preferences;
+  if(layout&&preferences?.open&&['desktop','web'].includes(globalThis.__DKDS_HOST_KIND__)){
+    layout.classList.remove('hidden');
+    layout.addEventListener('click',()=>preferences.open());
+  }
   bindSuperWorkspaceControls();
   applySuperWorkspace(window.DKDSPlugins?.workspace?.super?.());
   syncAnalysisPageViewport();

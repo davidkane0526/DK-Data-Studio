@@ -57,8 +57,15 @@ async function main(){
   const authorized=()=>p.list().find(row=>row.key==='host.sample/item').allowed.length;
   let check=issue(trusted);assert.equal(authorized(),0);check.remove();
   bundledDefinitions.add(trusted);
+  const unavailable=state.host.statusIndicators['host.sample'].unavailableIndicators=new Set();
   check=statusRegistrar(trusted)('host.sample',{id:'item',label:'Host'});
-  assert.equal(authorized(),3);change({visible:false},'host.sample/item');check.remove();
+  assert.equal(authorized(),3);change({visible:false},'host.sample/item');
+  unavailable.add('item');check.update({state:'',title:'Unlabelled service failure'});
+  assert.equal(authorized(),0);assert.equal(resolved('host.sample').hidden,false);
+  assert.throws(()=>change({visible:false},'host.sample/item'));
+  unavailable.delete('item');check.update({state:'',title:'Restored'});
+  assert.equal(authorized(),3);assert.equal(resolved('host.sample').hidden,true);
+  check.remove();
   for(const source of ['override','external','builtin']){
     const replacement={...trusted,packageSource:source};
     definitions[0]=replacement;check=issue(replacement);
@@ -151,6 +158,41 @@ async function main(){
   p.reset(key);assert.equal(resolved().order,222);assert.equal(reinstalled.element.parentElement,right);
   assert.equal(resolved('sample.b').order,6);
   p.reset();assert.equal(resolved('sample.b').order,20);assert.equal(storage.has(storageKey),false);
+  // Exercise the actual host form through SettingsSurface while leaving the
+  // lightweight Node DOM shim in place; the browser test also clicks it.
+  const {SettingsSurface}=require('../src/core/ui/modules/dialog/settings');
+  const open=SettingsSurface.prototype.open;
+  SettingsSurface.prototype.open=function({form}){assert.equal(this.storageKey(),storageKey);return form;};
+  try{
+    global.__DKDS_HOST_KIND__='mobile';assert.equal(p.open(),null);
+    global.__DKDS_HOST_KIND__='web';
+    const form=p.open(),beforeOpen=writes;
+    const field=key+':visible',order=key+':order',side=key+':side';
+    assert.ok(form.fields.some(row=>row.id===field));
+    assert.ok(!form.fields.some(row=>/sample[.](stop|required|legacy|summary)\//.test(row.id)));
+    assert.deepEqual(form.fields.filter(row=>row.id.startsWith('sample.partial/')).map(row=>row.type),['number']);
+    assert.equal(form.values[order],222);
+    const hidden={...form.values,[field]:false};
+    assert.notEqual(form.preview(hidden),form.preview(form.values));
+    assert.throws(()=>form.submit({...form.values,[order]:0},false),/9999/);
+    reinstalled.update({state:'error'});
+    assert.throws(()=>form.submit(hidden,false),/不可编辑/);
+    reinstalled.update({state:'',hidden:true});
+    assert.throws(()=>form.submit(hidden,false),/已变更/);
+    reinstalled.update({hidden:false});
+    assert.equal(writes,beforeOpen);
+    form.submit({...hidden,[side]:'left',[order]:6},false);
+    assert.equal(resolved().hidden,true);
+    const resetForm=p.open();
+    assert.equal(resetForm.values[field],false);
+    assert.equal(resetForm.defaults[field],true);
+    assert.equal(resolved().hidden,true); // Draft/reset preview cannot modify the active display.
+    resetForm.submit(resetForm.defaults,true);
+    assert.equal(resolved().hidden,false);assert.equal(storage.has(storageKey),false);
+    reinstalled.remove();controller('sample.a',{order:12});
+    assert.throws(()=>form.submit(hidden,false),/已变更/);
+    assert.equal(resolved().order,12);assert.equal(resolved().hidden,false);
+  }finally{SettingsSurface.prototype.open=open;}
   assert.equal(stop.invoke({}),true);assert.equal(stops,2);
   assert.equal(JSON.stringify(serializeProject()),before);assert.equal(application.running,true);
   assert.deepEqual([...storage],[['application.data','preserve'],['dkds.plugin.state.preferences.v1','{"other":true}']]);

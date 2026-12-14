@@ -89,9 +89,50 @@ const {hostState, esc, resolveElement, isTypingTarget, cleanupCall}=require('../
     close(){this.dialog?.remove?.();this.dialog=null;}
     open(options={}){
       this.close();const overlay=document.createElement('div');overlay.className='dkds-settings-overlay dkds-overlay';overlay.dataset.dkdsOverlayStack='foreground';overlay.innerHTML=`<section class="dkds-settings-dialog dkds-dialog-shell" role="dialog" aria-modal="true"><header><div><strong>${esc(options.title||this.spec.title||'插件设置')}</strong>${this.spec.description?`<span>${esc(this.spec.description)}</span>`:''}</div><button type="button" class="dkds-panel-close-button" data-action="close" aria-label="关闭">×</button></header><div class="dkds-settings-body"></div><footer><button type="button" data-action="reset">恢复默认</button><span></span><button type="button" data-action="cancel">取消</button><button type="button" class="primary" data-action="apply">应用</button></footer></section>`;globalThis.DKDSMaterialSurface?.apply?.(overlay.querySelector('.dkds-settings-dialog'),'elevated');
-      document.body.appendChild(overlay);this.dialog=overlay;const body=overlay.querySelector('.dkds-settings-body'),controls=new Map(),current=this.get();
-      for(const field of this.spec.fields||[]){if(!field?.id)continue;const row=document.createElement('label');row.className=`dkds-settings-field ${String(field.type||'text')==='boolean'||String(field.type||'text')==='checkbox'?'is-check':''}`;const text=document.createElement('span');text.className='dkds-settings-label';text.textContent=String(field.label||field.id);const input=this.createControl(field,current[field.id]);controls.set(String(field.id),{field,input});if(String(field.type||'')==='boolean'||String(field.type||'')==='checkbox'){row.append(input,text);}else{row.append(text,input);}if(field.description){const help=document.createElement('small');help.textContent=String(field.description);row.appendChild(help);}body.appendChild(row);}
-      const finish=action=>{if(action==='apply'){const patch={};for(const [id,row] of controls)patch[id]=this.controlValue(row.field,row.input);const next=this.set(patch,{source:'settings-dialog'});try{this.spec.onApply?.(next,{surface:this});}catch(err){console.warn('[DKDS settings apply]',err);}try{options.onApply?.(next,{surface:this});}catch{}this.close();return;}if(action==='reset'){const next=this.reset({source:'settings-dialog'});for(const [id,row] of controls){const value=next[id],type=String(row.field.type||'text');if(type==='boolean'||type==='checkbox')row.input.checked=!!value;else row.input.value=value??'';}try{this.spec.onApply?.(next,{surface:this,reset:true});}catch{}try{options.onApply?.(next,{surface:this,reset:true});}catch{}return;}this.close();};
+      document.body.appendChild(overlay);this.dialog=overlay;const body=overlay.querySelector('.dkds-settings-body'),controls=new Map(),form=options.form,current=form?.values||this.get();
+      for(const field of form?.fields||this.spec.fields||[]){if(!field?.id)continue;const row=document.createElement('label');row.className=`dkds-settings-field ${String(field.type||'text')==='boolean'||String(field.type||'text')==='checkbox'?'is-check':''}`;const text=document.createElement('span');text.className='dkds-settings-label';text.textContent=String(field.label||field.id);const input=this.createControl(field,current[field.id]);controls.set(String(field.id),{field,input});if(String(field.type||'')==='boolean'||String(field.type||'')==='checkbox'){row.append(input,text);}else{row.append(text,input);}if(field.description){const help=document.createElement('small');help.textContent=String(field.description);row.appendChild(help);}body.appendChild(row);}
+      const collect=()=>{
+        const patch={};
+        for(const [id,row] of controls)patch[id]=this.controlValue(row.field,row.input);
+        return patch;
+      };
+      let resetDraft=false,preview=null,error=null;
+      const updatePreview=()=>{if(preview)preview.textContent=form.preview(collect());};
+      if(form?.preview){
+        preview=document.createElement('small');preview.setAttribute('aria-live','polite');
+        body.prepend(preview);body.addEventListener('input',updatePreview);body.addEventListener('change',updatePreview);updatePreview();
+      }
+      const finish=action=>{
+        if(action!=='apply'&&action!=='reset'){this.close();return;}
+        const reset=action==='reset';
+        let next;
+        if(form){
+          // A structured host form owns validation/commit. Reset is a draft
+          // until Apply. Cancel never overwrites the last saved settings.
+          if(error){error.remove();error=null;}
+          if(!reset){
+            try{form.submit(collect(),resetDraft);this.close();}
+            catch(err){
+              error=document.createElement('small');error.setAttribute('role','alert');
+              error.textContent=String(err?.message||'无法保存设置。');body.prepend(error);
+              error.scrollIntoView?.({block:'nearest'});
+            }
+            return;
+          }
+          resetDraft=true;next=form.defaults;
+        }else next=reset?this.reset({source:'settings-dialog'}):this.set(collect(),{source:'settings-dialog'});
+        if(reset){
+          for(const [id,row] of controls){
+            const value=next[id],type=String(row.field.type||'text');
+            if(type==='boolean'||type==='checkbox')row.input.checked=!!value;else row.input.value=value??'';
+          }
+          if(form){updatePreview();return;}
+        }
+        const detail=reset?{surface:this,reset:true}:{surface:this};
+        try{this.spec.onApply?.(next,detail);}catch(err){console.warn('[DKDS settings apply]',err);}
+        try{options.onApply?.(next,detail);}catch{}
+        if(!reset)this.close();
+      };
       overlay.addEventListener('click',event=>{const action=event.target?.closest?.('[data-action]')?.dataset?.action;if(action)finish(action);else if(event.target===overlay)finish('cancel');});overlay.addEventListener('keydown',event=>{if(event.key==='Escape'){event.preventDefault();finish('cancel');}});Promise.resolve().then(()=>overlay.querySelector('select,input,button')?.focus?.());return overlay;
     }
     button(container,options={}){const host=resolveElement(container);if(!host)return null;const button=document.createElement('button');button.type='button';button.className=String(options.className||'');button.textContent=String(options.label||'设置');button.setAttribute('aria-label',String(options.label||options.title||'设置'));button.addEventListener('click',event=>{event.preventDefault();event.stopPropagation();this.open(options);});host.appendChild(button);return button;}
