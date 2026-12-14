@@ -3824,6 +3824,10 @@ module.exports = {
       "args": []
     },
     {
+      "file": "tests/test-mobile-plugin-archive.js",
+      "args": []
+    },
+    {
       "file": "tests/test-v36161-visual-state-keyboard-regression.js",
       "args": []
     },
@@ -4751,6 +4755,10 @@ module.exports = {
     },
     {
       "file": "tests/test-mobile-plugin-package.js",
+      "args": []
+    },
+    {
+      "file": "tests/test-mobile-plugin-archive.js",
       "args": []
     },
     {

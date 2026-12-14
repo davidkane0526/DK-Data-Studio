@@ -48,7 +48,8 @@ assert.deepEqual(assets.apkAssets,[
   'assets/dkds/mobile.css',
   'assets/dkds/web-bridge.js',
   'assets/dkds/core/host/mobile-host-runtime.js',
-  'assets/dkds/core/host/mobile-plugin-package.js'
+  'assets/dkds/core/host/mobile-plugin-package.js',
+  'assets/dkds/core/host/mobile-plugin-archive.js'
 ]);
 const ps=read('tools/windows/dkds-tools.ps1');
 assert(ps.includes("mobile\\runtime-assets.json")&&ps.includes('$assetManifest.apkAssets'),'APK validation must consume the shared mobile runtime asset manifest');

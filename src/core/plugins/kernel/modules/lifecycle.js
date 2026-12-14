@@ -200,4 +200,21 @@ function configure(next){deps=next;return module.exports;}
     return listPluginStates();
   }
 
-module.exports=Object.freeze({configure, restorePluginProjectState, activateDefinition, deactivate, pluginTypeForManifest, pluginStateRow, listPluginStates, setPluginEnabled, setPluginPrewarm, reloadPlugin, resetPluginPreferences});
+// One mobile WebView owns activation and rollback until the installer settles.
+// Do not lock during the picker or confirmation, and never queue an older
+// approval for later replay. Different plugin IDs remain independent.
+const mobileInstalls = new Set();
+async function runInstall(id, token, apply) {
+  const host = window.electronAPI;
+  if (!host?.isNativeClient) return apply();
+  if (mobileInstalls.has(id)) {
+    if (token) await host.pluginCancelInstall?.(token);
+    throw Object.assign(new Error('该插件仍在安装或回滚，请在完成后重新选择插件包。'),
+      { code: 'mobile-install-in-progress' });
+  }
+  mobileInstalls.add(id);
+  try { return await apply(); }
+  finally { mobileInstalls.delete(id); }
+}
+
+module.exports=Object.freeze({configure, runInstall, restorePluginProjectState, activateDefinition, deactivate, pluginTypeForManifest, pluginStateRow, listPluginStates, setPluginEnabled, setPluginPrewarm, reloadPlugin, resetPluginPreferences});

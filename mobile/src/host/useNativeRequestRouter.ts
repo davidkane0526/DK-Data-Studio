@@ -8,7 +8,7 @@ type FileService = {
   openFiles: (request: NativeRequest) => Promise<any[]>;
   registerDocumentUri: (payload: { uri?: string; name?: string; size?: number; mimeType?: string }) => any;
   readFile: (token: string) => Promise<string>;
-  openFileRead: (token: string) => Promise<any>;
+  openFileRead: (token: string, pluginSelection?: boolean) => Promise<any>;
   readFileReadChunk: (token: string, offset: number, length: number) => Promise<any>;
   closeFileRead: (token: string) => Promise<any>;
   releaseFiles: (tokens: unknown[]) => void;
@@ -32,7 +32,7 @@ export function useNativeRequestRouter(
       if (req.type === 'openFiles') { resolveWeb(req.id, true, await files.openFiles(req)); return; }
       if (req.type === 'registerDocumentUri') { resolveWeb(req.id, true, files.registerDocumentUri(req.payload || {})); return; }
       if (req.type === 'readFile') { resolveWeb(req.id, true, await files.readFile(req.payload?.token)); return; }
-      if (req.type === 'openFileRead') { resolveWeb(req.id, true, await files.openFileRead(req.payload?.token)); return; }
+      if (req.type === 'openFileRead') { resolveWeb(req.id, true, await files.openFileRead(req.payload?.token, req.payload?.selection === 'plugin')); return; }
       if (req.type === 'readFileReadChunk') { resolveWeb(req.id, true, await files.readFileReadChunk(req.payload?.token, req.payload?.offset, req.payload?.length)); return; }
       if (req.type === 'closeFileRead') { resolveWeb(req.id, true, await files.closeFileRead(req.payload?.token)); return; }
       if (req.type === 'openDirectory') {

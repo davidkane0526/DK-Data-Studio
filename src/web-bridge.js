@@ -155,6 +155,61 @@
     return base64Bytes(base64);
   }
 
+  // Use only the current picker's opaque grant. The native stream can report
+  // EOF from stale size metadata, so request a sentinel byte even at the cap.
+  async function selectedPluginBytes(assets,limit){
+    const tokens=assets.map(asset=>asset?.token).filter(Boolean);
+    const changed=()=>new Error('插件包读取不完整或大小已改变，请重新选择。');
+    const tooLarge=()=>new Error('插件包不能超过 10 MiB（包括 JSON 和 ZIP）。');
+    const checkSize=size=>{
+      if(!Number.isSafeInteger(size)||size<0)throw changed();
+      if(size>limit)throw tooLarge();
+      return size;
+    };
+    const decodeBlock=(encoded,count)=>{
+      if(typeof encoded!=='string'||encoded.length!==4*Math.ceil(count/3))throw changed();
+      const bytes=base64Bytes(encoded);
+      if(bytes.length!==count)throw changed();
+      return bytes;
+    };
+    let stream;
+    try{
+      if(assets.length!==1||tokens.length!==1)throw changed();
+      const declared=checkSize(assets[0].size);
+      stream=await nativeCall('openFileRead',{token:tokens[0],selection:'plugin'});
+      const reported=checkSize(stream?.size);
+      if(declared&&reported&&declared!==reported)throw changed();
+      if(stream.pickerCopy===true&&!stream.token){
+        if(!declared||declared!==reported)throw changed();
+        return decodeBlock(stream.base64,declared);
+      }
+      const chunk=stream.maxChunkBytes;
+      if(!stream.token||!Number.isSafeInteger(chunk)||chunk<1||chunk>DATA_READ_CHUNK_MAX)throw changed();
+      const size=reported||declared,bytes=new Uint8Array(size||limit);
+      let offset=0;
+      for(let i=0;i<256;i++){
+        const length=Math.min(chunk,bytes.length+1-offset);
+        const part=await nativeCall('readFileReadChunk',{token:stream.token,offset,length});
+        const n=part?.bytesRead;
+        if(!Number.isSafeInteger(n)||n<0||n>length||part.nextOffset!==offset+n||
+           part.size!==reported||typeof part.eof!=='boolean')throw changed();
+        if(offset+n>limit)throw tooLarge();
+        if(offset+n>bytes.length)throw changed();
+        bytes.set(decodeBlock(part.base64,n),offset);
+        offset+=n;
+        if(n<length){
+          if(!part.eof||!offset||(size&&offset!==size))throw changed();
+          return bytes.subarray(0,offset);
+        }
+        if(part.eof&&size&&offset!==size)throw changed();
+      }
+      throw changed();
+    }finally{
+      try{if(stream?.token)await nativeCall('closeFileRead',{token:stream.token});}
+      finally{if(tokens.length)await nativeCall('releaseFiles',{tokens});}
+    }
+  }
+
   function mobilePluginDb(){
     if(!nativeBridge)return Promise.reject(new Error('Mobile plugin storage is only available in the Android host.'));
     return new Promise((resolve,reject)=>{
@@ -197,6 +252,35 @@
   };
   const mobilePluginPut=pkg=>mobilePluginStore('readwrite',store=>store.put(pkg));
   const mobilePluginDelete=id=>mobilePluginStore('readwrite',store=>store.delete(String(id||'')));
+  // The selection owns a structured-clone snapshot, not a lock. Compare the
+  // complete JSON record (including assets and installation metadata), not just
+  // its version: two distinct packages may have the same version.
+  function sameInstalledRecord(a,b){
+    if(Object.is(a,b))return true;
+    if(!a||!b||typeof a!=='object'||typeof b!=='object')return false;
+    const type=Object.prototype.toString.call(a);
+    if(type!==Object.prototype.toString.call(b)||
+       (type!=='[object Object]'&&type!=='[object Array]')||
+       (Array.isArray(a)&&a.length!==b.length))return false;
+    const keys=Object.keys(a);
+    return keys.length===Object.keys(b).length&&keys.every(key=>Object.hasOwn(b,key)&&sameInstalledRecord(a[key],b[key]));
+  }
+
+  async function commitSelectedPlugin(pkg,expected){
+    let matched=false;
+    await mobilePluginStore('readwrite',store=>{
+      const read=store.get(pkg.manifest.id);
+      read.onsuccess=()=>{
+        if(!sameInstalledRecord(read.result,expected))return;
+        // Queue the put synchronously in this same transaction. Its completion,
+        // not the request dispatch, determines the outcome returned to the host.
+        store.put(pkg);
+        matched=true;
+      };
+    });
+    return matched;
+  }
+
   // Built-in override layer for Android (mirrors desktop plugin-overrides).
   const bundledRow=id=>(window.DKDS_BUILTIN_PLUGINS||[]).find(row=>String(row?.id||'')===String(id||''))||null;
   const versionParts=v=>String(v||'0').split(/[.+-]/).slice(0,3).map(x=>Number.parseInt(x,10)||0);
@@ -551,10 +635,15 @@
     pluginSelectPackage: async()=>{
       if(!nativeBridge)return {canceled:true};
       try{
-        const assets=await nativeCall('openFiles',{multiple:false,type:['application/json','text/plain','application/octet-stream']});
-        const asset=assets?.[0];if(!asset)return {canceled:true};
-        const decoded=decodeBytes(await nativeFileBytes(asset),'utf-8');
-        const pkg=window.DKDSMobilePluginPackage?.normalize(decoded.text);
+        const archive=window.DKDSMobilePluginArchive;
+        if(!archive)throw new Error('当前客户端缺少插件包读取组件，请更新 Android 客户端。');
+        const assets=await nativeCall('openFiles',{multiple:false,selection:'plugin',
+          type:['application/json','text/plain','application/octet-stream','application/zip','application/x-zip-compressed']});
+        if(!assets?.length)return {canceled:true};
+        const bytes=await selectedPluginBytes(assets,archive.maxBytes);
+        const pkg=archive.packageFormat(bytes)===2
+          ? await archive.normalizeStore(bytes)
+          : window.DKDSMobilePluginPackage?.normalize(decodeBytes(bytes,'utf-8').text);
         if(!pkg)throw new Error('Mobile plugin package validator is unavailable.');
         assertCurrentExternalPluginId(pkg.manifest.id);
         const previous=await mobilePluginGet(pkg.manifest.id),token=`plugin-${uuid()}`,bundled=bundledRow(pkg.manifest.id);
@@ -571,7 +660,10 @@
       if(!pending)return {ok:false,error:{message:'插件安装确认已过期，请重新选择插件包。',code:'mobile-install-token-expired'}};
       pluginInstallPending.delete(String(token||''));
       const installed={...pending.pkg,installedAt:new Date().toISOString()};
-      await mobilePluginPut(installed);
+      if(!await commitSelectedPlugin(installed,pending.previous)){
+        return {ok:false,error:{code:'mobile-install-state-changed',title:'插件版本已变更',
+          message:'等待确认时插件已变更，请重新选择插件包并确认当前版本。'}};
+      }
       if(pending.bundled)return {ok:true,installationKind:'override',requiresRestart:true,package:{...installed,installationKind:'override',requiresRestart:true,previousPackage:pending.previous||null}};
       return {ok:true,package:{...installed,previousPackage:pending.previous||null}};
     },

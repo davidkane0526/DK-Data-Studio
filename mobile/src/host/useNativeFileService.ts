@@ -6,7 +6,7 @@ import { mimeFromName, nativeHost, safeName } from './protocol';
 import type { NativeFile, NativeRequest } from './protocol';
 
 export function useNativeFileService() {
-  const nativeFiles = useRef(new Map<string, NativeFile>());
+  const nativeFiles = useRef(new Map<string, NativeFile & { pickerCopy?: boolean }>());
 
   const shareTextFile = useCallback(async (name: string, content: string, mimeType?: string, existingUri?: string) => {
     const fileName = safeName(name, 'dkds-export.txt');
@@ -59,7 +59,10 @@ export function useNativeFileService() {
     if (result.canceled) return [];
     return (result.assets || []).map(asset => {
       const token = `file-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-      nativeFiles.current.set(token, { uri: asset.uri, name: asset.name, size: asset.size || 0, mimeType: asset.mimeType || '' });
+      nativeFiles.current.set(token, {
+        uri: asset.uri, name: asset.name, size: asset.size || 0, mimeType: asset.mimeType || '',
+        pickerCopy: request.payload?.selection === 'plugin',
+      });
       return {
         path: `nativefile://${token}/${encodeURIComponent(asset.name)}`,
         token,
@@ -84,8 +87,20 @@ export function useNativeFileService() {
     return FileSystem.readAsStringAsync(file.uri, { encoding: FileSystem.EncodingType.Base64 });
   }, []);
 
-  const openFileRead = useCallback(async (token: string) => {
+  const openFileRead = useCallback(async (token: string, pluginSelection = false) => {
     const file=nativeFiles.current.get(String(token||''));if(!file)throw new Error('文件会话已失效，请重新选择文件。');
+    if (pluginSelection && !nativeHost?.openDocumentRead) {
+      // Expo picker copies only. A URI registered by another surface, an
+      // unknown size, or a host missing the bounded adapter is not a fallback.
+      if (!file.pickerCopy || !FileSystem.cacheDirectory || !file.uri.startsWith(FileSystem.cacheDirectory) ||
+          !Number.isSafeInteger(file.size) || file.size < 1 || file.size > 10 * 1024 * 1024) {
+        throw new Error('当前客户端无法安全读取此插件包。请使用支持分块读取的 Android 客户端。');
+      }
+      const base64 = await FileSystem.readAsStringAsync(file.uri, {
+        encoding: FileSystem.EncodingType.Base64, position: 0, length: file.size + 1,
+      });
+      return { pickerCopy: true, size: file.size, base64 };
+    }
     if(!nativeHost?.openDocumentRead)throw new Error('Android bounded read session is unavailable.');
     return nativeHost.openDocumentRead(file.uri,Number(file.size)||0);
   }, []);

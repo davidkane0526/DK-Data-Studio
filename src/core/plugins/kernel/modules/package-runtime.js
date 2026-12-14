@@ -9,7 +9,7 @@ const {bindShellOnce}=require('./shortcuts/menu');
 const {runCommand,commandList,commandGet,commandHistory,replayCommand}=require('./commands/toolbar');
 const {listContributions, listProvidersWithCapabilities}=require('./contributions/typed');
 const {serializeProject, restoreProject, resetProjectSlices, statusBar}=require('./project/status');
-const {restorePluginProjectState, activateDefinition, deactivate, pluginTypeForManifest, pluginStateRow, listPluginStates, setPluginEnabled, setPluginPrewarm, reloadPlugin, resetPluginPreferences}=require('./lifecycle');
+const {runInstall, restorePluginProjectState, activateDefinition, deactivate, pluginTypeForManifest, pluginStateRow, listPluginStates, setPluginEnabled, setPluginPrewarm, reloadPlugin, resetPluginPreferences}=require('./lifecycle');
 const {pluginHostView,resetPluginHostView}=require('./host-facade');
 const {addStyle}=require('./pages/panels');
 
@@ -416,11 +416,13 @@ purgeRetiredPluginPreferences();
       cancelLabel:'取消',confirmLabel:isBundledUpdate?'安装更新':isUpdate?'更新插件':'安装插件'
     });
     if(!confirmed){await window.electronAPI?.pluginCancelInstall?.(selection.token);return null;}
-    const committed=await window.electronAPI.pluginInstallPackage(selection.token);
-    if(!committed?.ok)throw pluginInstallRendererError(committed?.error);
-    const pkg=committed.package;if(!pkg)return null;
-    if(committed.requiresRestart||pkg.requiresRestart||committed.installationKind==='override'||pkg.installationKind==='override')return stagedOverrideState(pkg,'内置插件更新已安装');
-    return replaceExternalPluginPackage(pkg,{statusPrefix:isUpdate?'已更新插件':'已安装插件'});
+    return runInstall(manifest.id,selection.token,async()=>{
+      const committed=await window.electronAPI.pluginInstallPackage(selection.token);
+      if(!committed?.ok)throw pluginInstallRendererError(committed?.error);
+      const pkg=committed.package;if(!pkg)return null;
+      if(committed.requiresRestart||pkg.requiresRestart||committed.installationKind==='override'||pkg.installationKind==='override')return stagedOverrideState(pkg,'内置插件更新已安装');
+      return replaceExternalPluginPackage(pkg,{statusPrefix:isUpdate?'已更新插件':'已安装插件'});
+    });
   }
 
   async function validateGeneratedPluginPackage(pkg){
@@ -432,13 +434,15 @@ purgeRetiredPluginPreferences();
   async function installGeneratedPluginPackage(pkg,{enable=true}={}){
     if(!window.electronAPI?.pluginInstallGeneratedPackage)throw new Error('当前运行环境不支持安装生成插件。');
     const validated=await validateGeneratedPluginPackage(pkg);
-    const committed=await window.electronAPI.pluginInstallGeneratedPackage({package:validated.package||pkg,source:'studio-kernel'});
-    if(!committed?.ok)throw pluginInstallRendererError(committed?.error,'生成插件安装失败。');
-    const installedPackage=committed.package;
-    if(committed.requiresRestart||installedPackage?.requiresRestart||committed.installationKind==='override'||installedPackage?.installationKind==='override')return stagedOverrideState(installedPackage,'内置插件生成更新已安装');
-    const installedState=await replaceExternalPluginPackage(installedPackage,{statusPrefix:'已安装生成插件'});
-    if(enable===false&&installedState?.id)await setPluginEnabled(installedState.id,false);
-    return installedState;
+    return runInstall((validated.package||pkg)?.manifest?.id,null,async()=>{
+      const committed=await window.electronAPI.pluginInstallGeneratedPackage({package:validated.package||pkg,source:'studio-kernel'});
+      if(!committed?.ok)throw pluginInstallRendererError(committed?.error,'生成插件安装失败。');
+      const installedPackage=committed.package;
+      if(committed.requiresRestart||installedPackage?.requiresRestart||committed.installationKind==='override'||installedPackage?.installationKind==='override')return stagedOverrideState(installedPackage,'内置插件生成更新已安装');
+      const installedState=await replaceExternalPluginPackage(installedPackage,{statusPrefix:'已安装生成插件'});
+      if(enable===false&&installedState?.id)await setPluginEnabled(installedState.id,false);
+      return installedState;
+    });
   }
 
   async function uninstallExternalPlugin(id){

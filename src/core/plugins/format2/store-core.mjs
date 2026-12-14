@@ -290,11 +290,28 @@ export function matchesHost(view, host) {
   return host?.schema === 1 && sameValue(effective, host.manifest) && matchesFiles(view, host.files);
 }
 
+function normalizeProjection(view, normalize) {
+  const host = normalize(decode(view.schema1Bytes()));
+  if (!matchesHost(view, host)) throw Error('Host normalization changed the manifest or package files.');
+  return host;
+}
+
 export function checkHost(view, normalize) {
-  if (!matchesHost(view, normalize(decode(view.schema1Bytes())))) {
-    throw Error('Host normalization changed the manifest or package files.');
-  }
+  normalizeProjection(view, normalize);
   return view;
+}
+
+// Manual selection has no independent update pin. The checksum describes the
+// local snapshot only; the existing host still requires installation consent.
+export async function normalizeSelectedStore(input, { schema, sha256Hex, normalize }) {
+  if (!(input instanceof Uint8Array) || !input.length || input.length > MAX_INPUT_BYTES ||
+      !schema?.properties || typeof sha256Hex !== 'function' || typeof normalize !== 'function') {
+    throw Error('Expected a bounded package and host validators.');
+  }
+  const bytes = new Uint8Array(input);
+  const pin = { bytes: bytes.length, sha256: await sha256Hex(bytes.slice()) };
+  const view = await projectStore(bytes, pin, schema, sha256Hex);
+  return normalizeProjection(view, normalize);
 }
 
 // Explicit, private STORE-only path. No picker, fallback, installer, network,

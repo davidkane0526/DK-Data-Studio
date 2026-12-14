@@ -82,9 +82,15 @@ const vendor = path.join(out, 'vendor');
 fs.mkdirSync(vendor, { recursive: true });
 fs.copyFileSync(requireFile('node_modules/d3/dist/d3.min.js'), path.join(vendor, 'd3.min.js'));
 
+const { mobilePluginArchive } = require('./mobile-plugin-archive');
+const archivePath = 'core/host/mobile-plugin-archive.js';
+fs.writeFileSync(path.join(out, archivePath), mobilePluginArchive(repoRoot), 'utf8');
+const bridgeTag = '<script src="web-bridge.js"></script>';
 const indexPath = path.join(out, 'index.html');
 let html = fs.readFileSync(indexPath, 'utf8');
+if (html.split(bridgeTag).length !== 2) throw Error('Expected one WebView bridge entry.');
 html = html
+  .replace(bridgeTag, `<script src="${archivePath}"></script>\n  ${bridgeTag}`)
   .replace('../node_modules/d3/dist/d3.min.js', 'vendor/d3.min.js')
   .replaceAll('../assets/', 'assets/')
   .replaceAll('../sdk/', 'sdk/')
