@@ -13,6 +13,40 @@
     {id:'qwen',label:'通义千问',provider:'openai-compatible',endpoint:'https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions',models:['qwen3-max','qwen-plus']},
     {id:'custom',label:'自定义 OpenAI 兼容接口',provider:'openai-compatible',endpoint:'',models:[]}
   ];
+  // Static adapter wiring only. Tool arguments are not structured model output;
+  // replaying local chat messages is not a resumable cloud run.
+  const chatFeatures=Object.freeze({
+    text:'implemented',toolCalling:'implemented',
+    imageInput:'unsupported',pdfInput:'unsupported',fileUpload:'unsupported',
+    codeExecution:'unsupported',structuredOutput:'unsupported',streaming:'unsupported',
+    fileDownload:'unsupported',sessionResume:'unsupported',taskResume:'unsupported'
+  });
+  const adapterFeatures=new Map([['openai-compatible',chatFeatures],['anthropic',chatFeatures]]);
+  function capabilities(request={}){
+    const scope={scope:'local-adapter',serviceStatus:'unverified'};
+    const invalid={...scope,status:'invalid-request'};
+    if(!request||typeof request!=='object'||Array.isArray(request)||
+      Object.keys(request).some(key=>key!=='presetId'&&key!=='requires'))return invalid;
+    const {presetId,requires=[]}=request;
+    if(!Array.isArray(requires)||requires.length>32)return invalid;
+    const requested=[...new Set(requires)];
+    if(requested.some(key=>typeof key!=='string'||!Object.prototype.hasOwnProperty.call(chatFeatures,key)))return invalid;
+    if(presetId===undefined){
+      if(requested.length)return {...scope,status:'preset-required'};
+      return {...scope,status:'catalog',features:Object.keys(chatFeatures),
+        presets:presets.map(row=>({presetId:row.id,adapter:row.provider}))};
+    }
+    if(typeof presetId!=='string'||!presetId.trim())return invalid;
+    const preset=presets.find(row=>row.id===presetId);
+    if(!preset)return {...scope,status:'unknown-preset'};
+    const features=adapterFeatures.get(preset.provider);
+    if(!features)return {...scope,status:'unavailable'};
+    const unsupported=requested.filter(key=>features[key]!=='implemented');
+    return {...scope,status:unsupported.length?'unsupported':'unverified',
+      presetId:preset.id,adapter:preset.provider,features:{...features},unsupported,
+      limits:{maxUploadBytes:null,cost:null,usage:null}};
+  }
+
   const defaultSettings={presetId:'openai',provider:'openai-compatible',endpoint:'https://api.openai.com/v1/chat/completions',model:'gpt-5-mini',accessMode:'full',maxToolRounds:12,temperature:null};
   const clone=value=>{try{return structuredClone(value);}catch{try{return JSON.parse(JSON.stringify(value));}catch{return null;}}};
   function loadSettings(){try{return {...defaultSettings,...JSON.parse(localStorage.getItem(settingsKey)||'{}')};}catch{return {...defaultSettings};}}
@@ -79,6 +113,6 @@
   async function run(instruction,override={}){return chat([{role:'user',content:String(instruction||'')}],override);}
   async function test(settingsOverride={}){const settings=saveSettings(settingsOverride),key=await api('agentGetSecret',settings.presetId||'default');if(!key)throw new Error('请先保存 AI API Key。');const body=settings.provider==='anthropic'?{model:settings.model,max_tokens:16,messages:[{role:'user',content:'Reply with OK.'}]}:{model:settings.model,messages:[{role:'user',content:'Reply with OK.'}],max_tokens:8};const response=await http(settings,key,body);if(!response?.ok)throw new Error(`连接失败：HTTP ${response?.status||0}`);return true;}
 
-  const agent=Object.freeze({presets:()=>presets.map(row=>({...row,models:[...row.models]})),loadSettings,saveSettings,getSecret:key=>api('agentGetSecret',key),setSecret:(key,value)=>api('agentSetSecret',{key,value}),test,chat,run,context:snapshot,tools:()=>availableTools(loadSettings()),audit:()=>loadAudit()});
+  const agent=Object.freeze({capabilities,presets:()=>presets.map(row=>({...row,models:[...row.models]})),loadSettings,saveSettings,getSecret:key=>api('agentGetSecret',key),setSecret:(key,value)=>api('agentSetSecret',{key,value}),test,chat,run,context:snapshot,tools:()=>availableTools(loadSettings()),audit:()=>loadAudit()});
   window.DKDSConnectivity=Object.freeze({configure(next={}){core={...core,...next};},files,smb,tcp,agent,mcp});
 })();

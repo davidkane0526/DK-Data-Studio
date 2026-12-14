@@ -1426,6 +1426,7 @@ module.exports = {
       "file": "tests/test-v36139-stable-plugin-viewport.js",
       "args": []
     },
+    { "file": "tests/test-provider-capabilities.js", "args": [] },
     {
       "file": "tests/test-v36147-connectivity-kernel.js",
       "args": []
@@ -1460,6 +1461,10 @@ module.exports = {
     },
     {
       "file": "tests/test-statusbar-project-save.js",
+      "args": []
+    },
+    {
+      "file": "tests/test-interface-layout-preflight.js",
       "args": []
     },
     {
@@ -3474,6 +3479,7 @@ module.exports = {
       "file": "tests/test-v36139-stable-plugin-viewport.js",
       "args": []
     },
+    { "file": "tests/test-provider-capabilities.js", "args": [] },
     {
       "file": "tests/test-v36147-connectivity-kernel.js",
       "args": []
@@ -3512,6 +3518,10 @@ module.exports = {
     },
     {
       "file": "tests/test-statusbar-project-save.js",
+      "args": []
+    },
+    {
+      "file": "tests/test-interface-layout-preflight.js",
       "args": []
     },
     {

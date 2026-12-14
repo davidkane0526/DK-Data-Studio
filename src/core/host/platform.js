@@ -5,6 +5,12 @@
   const STYLE_SOURCE='src/core/host/platform.js';
   const platformToken=(el,token,value)=>StyleGate.setToken(el,token,value,{owner:'core.platform-profile',scope:'runtime-platform-token',source:STYLE_SOURCE});
 
+  // One breakpoint owner for live layout and read-only viewport estimates.
+  function classifyViewport(width,height) {
+    const size=width<720?'compact':width<1180?'medium':'large';
+    return {size,orientation:height>width?'portrait':'landscape'};
+  }
+
   function computeProfile() {
     const w = Math.max(1, window.innerWidth || document.documentElement.clientWidth || 1);
     const h = Math.max(1, window.innerHeight || document.documentElement.clientHeight || 1);
@@ -14,12 +20,7 @@
     const webClient = !!window.__DKDS_WEB_CLIENT__;
     const android = /\bAndroid\b/i.test(navigator.userAgent || '');
 
-    let size = 'large';
-    if (w < 720) size = 'compact';
-    else if (w < 1180) size = 'medium';
-
-    let orientation = 'landscape';
-    if (h > w) orientation = 'portrait';
+    const {size,orientation}=classifyViewport(w,h);
 
     return {
       runtime: webClient ? 'web' : 'electron',
@@ -82,6 +83,7 @@
 
   window.DKDSPlatform = {
     get profile() { return profile; },
+    classifyViewport,
     refresh,
     onChange(fn) {
       listeners.add(fn);

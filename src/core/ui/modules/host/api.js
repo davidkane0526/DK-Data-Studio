@@ -18,6 +18,7 @@ const {ScientificCurveSurface}=require('../scientific-curve/surface');
 const {AnalysisWorkbench}=require('../workbench/analysis');
 const {PluginWorkspace}=require('../workbench/plugin');
 const {PluginScope}=require('../scope/plugin-scope');
+const interfaceLayout=require('./interface-layout');
 
 
   let declarativeTooltipRuntime=null;
@@ -48,6 +49,7 @@ const {PluginScope}=require('../scope/plugin-scope');
     version:VERSION,
     host:{
       configure:configureHost,
+      interfaceLayout,
       zone:name=>hostState.zones.get(String(name))||null,
       snapshot:()=>({root:hostState.root,zones:Object.fromEntries([...hostState.zones].map(([k,v])=>[k,v])),activity:hostState.activity?.()||''})
     },

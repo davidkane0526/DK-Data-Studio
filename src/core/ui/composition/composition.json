@@ -222,6 +222,10 @@
       "path": "src/core/ui/modules/presentation/mobile-web-surface.js"
     },
     {
+      "id": "ui/host/interface-layout",
+      "path": "src/core/ui/modules/host/interface-layout.js"
+    },
+    {
       "id": "ui/host/api",
       "path": "src/core/ui/modules/host/api.js"
     },
