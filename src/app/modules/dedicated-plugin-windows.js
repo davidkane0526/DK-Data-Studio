@@ -321,6 +321,14 @@ async function initializePluginArchitecture(){
   window.DKDSPlugins.configure({
     appVersion:'3.72.39',
     isAuxiliaryWindow:false,
+    // Layout authority for audited bundled indicators only. This is host
+    // policy, not project state or a permission granted to an override.
+    statusIndicators:{
+      'builtin.status-monitor':{version:'1.3.9',entry:'plugins/status-monitor/plugin.js',items:{
+        memory:{role:'indicator',name:'内存',visible:true,side:true,order:true},
+        devtools:{role:'indicator',name:'开发者工具',visible:true,side:true,order:true}
+      }}
+    },
     isWebClient:!!window.electronAPI?.isWebClient,
     renderActivityNavigation:()=>window.DKDSDesktopPresentationShell?.renderNavigation?.({isAuxiliaryWindow:false}),
     getRuntimeStatus:()=>window.electronAPI?.getRuntimeStatus?.(),

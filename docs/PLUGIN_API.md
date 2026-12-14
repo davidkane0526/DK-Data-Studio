@@ -682,6 +682,45 @@ const value = settings.get();
 ```
 
 Plugin settings are user preferences. Scientific results and project-domain state still belong in the plugin project slice / Artifact model rather than SettingsSurface.
+### Status contributions and layout preferences (unreleased checkpoint)
+
+Register a normal indicator through the existing `ui.status-bar` capability.
+Without an explicit declaration it cannot be changed by layout preferences.
+The main host also declares two audited bundled indicators (Memory and
+DevTools) against their loader-owned definition, source and version. A
+replacement package, inline fallback or unknown source never inherits these
+layout grants, even with the same name and version.
+
+```js
+const item = ctx.ui.statusBar.add({
+  id:'cache', side:'right', order:35, label:'Cache',
+  management:{role:'indicator', name:'Cache', visible:true, side:true, order:true}
+});
+item.update({state:'warn', label:'Cache unavailable'});
+```
+
+Management permissions are captured at registration, not granted by update.
+Declare stops, warnings and required controls as `stop`, `safety`, `essential`,
+or omit management entirely. Keep the independent safety notice and stop
+action outside configurable indicators. Use `mandatory:true` for a runtime
+escalation. Disabled, mandatory, presentation-only and nonordinary states
+(any state except empty, info, ok, ready or done) ignore all layout overrides.
+User visibility never forces a plugin-hidden contribution onto the screen.
+A plugin reads its own runtime value. The desktop button, published status
+events and Core Presentation Model use the resolved value instead. A mobile
+text ticker cannot carry an action or an icon without a label; such side
+changes are disabled there, without erasing a saved desktop choice.
+
+The Core host uses a SettingsRegistry surface, not a project slice. Its
+`statusBar.preferences` host methods list current policies, read settings,
+apply a partial `{schema:1,items:{"example.plugin/cache":{visible:false}}}`
+and reset one key or all keys. Accepted values: boolean visibility, left or
+right, integer order 1–9999. Invalid, unknown or noneditable changes reject
+the entire request before writing. Stored choices for removed contributions
+remain dormant until the same key returns with sufficient permissions.
+Failed persistence does not alter the live layout. No plugin gets a new
+cross-owner settings capability through `ctx`.
+
 ### Screen capture
 
 Declare `io` to use `ctx.io.capture`. Call `support()` for screenshot and recording availability. Those fields are empty when available and contain a host message otherwise. The `directory` flag reports whether the host supports choosing a destination. Call `chooseDirectory()` from a user action and pass its returned handle as `directory` in the capture options. Canceling the picker returns `null` on native hosts or rejects with `AbortError` on the web.

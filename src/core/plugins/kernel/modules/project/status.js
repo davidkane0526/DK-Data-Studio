@@ -1,6 +1,7 @@
 'use strict';
 const {state, disabled, projectSlices}=require('../context');
-const {assertId,addCleanup}=require('../registry');
+const {assertId,addCleanup,listContributions}=require('../registry');
+const {statusModel,policyFor,allowedFields,resolveStatus,preferences}=require('./status-preferences');
 const {eventEmit}=require('../events/history');
 const {sortContributions}=require('../activity/shell');
 const {registerContribution}=require('../commands/toolbar');
@@ -10,10 +11,27 @@ const {pluginHostView}=require('../host-facade');
     const normalized=String(side||'right').toLowerCase()==='left'?'left':'right';
     return document.querySelector(normalized==='left'?'#statusBarPluginLeft':'#statusBarPluginRight');
   }
-  function addStatusBarItem(pluginId,spec={}) {
+  function statusBarItems(){
+    return listContributions('ui.statusItems').map(({pluginId,id,value})=>({pluginId,id,value:value?.[statusModel]?.presented()||value?.value||{}}));
+  }
+  const statusBar=Object.freeze({
+    list:statusBarItems,
+    preferences,
+    invoke(pluginId,id,event){
+      const row=listContributions('ui.statusItems').find(item=>item.pluginId===String(pluginId)&&item.id===String(id));
+      return row?.value?.invoke?.(event)===true;
+    }
+  });
+  function statusRegistrar(definition){
+    return (pluginId,spec)=>addStatusBarItem(pluginId,spec,definition);
+  }
+  function addStatusBarItem(pluginId,spec={},definition) {
     const id=String(spec.id||'').trim();
     assertId(id,'status item id');
-    let current={order:100,side:'right',icon:'',label:'',title:'',state:'',colorPolicy:'theme',hidden:false,disabled:false,className:'',...spec,id};
+    const key=pluginId+'/'+id,policy=policyFor(spec,key,definition);
+    let choice=policy?preferences.read().items[key]:undefined,disposed=false;
+    let runtime={order:100,side:'right',icon:'',label:'',title:'',state:'',colorPolicy:'theme',hidden:false,disabled:false,className:'',...spec,id};
+    let current=runtime;
     const button=document.createElement('button');
     button.type='button';
     button.className='plugin-status-item quiet';
@@ -35,7 +53,9 @@ const {pluginHostView}=require('../host-facade');
       return true;
     };
     const apply=patch=>{
-      if(patch&&typeof patch==='object')current={...current,...patch,id};
+      if(disposed)return controller;
+      if(patch&&typeof patch==='object')runtime={...runtime,...patch,id};
+      current=resolveStatus(runtime,policy,choice);
       clickHandler=typeof current.onClick==='function'?current.onClick:null;
       button.dataset.pluginOrder=String(Number(current.order)||100);
       button.dataset.state=String(current.state||'');
@@ -55,14 +75,14 @@ const {pluginHostView}=require('../host-facade');
       label.textContent=String(current.label??'');
       label.classList.toggle('hidden',current.label===undefined||current.label===null||String(current.label)==='');
       moveToZone();
-      queueMicrotask(()=>eventEmit('status:changed',{pluginId,id,value:{...current}}));
+      queueMicrotask(()=>{if(!disposed)eventEmit('status:changed',{pluginId,id,value:{...current}});});
       return controller;
     };
     const controller={
       id,pluginId,element:button,
       update:patch=>apply(patch),
       invoke:event=>{
-        if(button.disabled||typeof clickHandler!=='function')return false;
+        if(disposed||button.disabled||typeof clickHandler!=='function')return false;
         try{
           const supplied=event&&typeof event==='object'&&event.anchorRect&&typeof event.anchorRect==='object'?event.anchorRect:null;
           const measured=!supplied&&button?.getBoundingClientRect?button.getBoundingClientRect():null;
@@ -77,13 +97,30 @@ const {pluginHostView}=require('../host-facade');
         }
         catch(err){console.error(`[DKDS status bar:${pluginId}/${id}]`,err);return false;}
       },
-      remove:()=>{button.remove();eventEmit('status:changed',{pluginId,id,removed:true});},
-      get value(){return {...current};}
+      remove:()=>{
+        if(disposed)return;
+        disposed=true;unregister();button.remove();eventEmit('status:changed',{pluginId,id,removed:true});
+      },
+      // A plugin always reads its own live spec, never user layout overrides.
+      get value(){return {...runtime};},
+      [statusModel]:{
+        key,
+        presented:()=>({...current}),
+        describe:()=>({
+          key,pluginId,id,name:policy?.name||String(runtime.label||runtime.title||id),
+          allowed:[...allowedFields(policy,runtime)],available:!runtime.hidden,
+          visible:!current.hidden,side:current.side,order:current.order,disabled:!!current.disabled
+        }),
+        refresh:next=>{
+          if(!policy||disposed||['visible','side','order'].every(k=>choice?.[k]===next?.[k]))return;
+          choice=next;apply();
+        }
+      }
     };
     button.addEventListener('click',event=>controller.invoke(event));
-    registerContribution(pluginId,'ui.statusItems',id,controller);
-    addCleanup(pluginId,()=>button.remove());
-    apply(current);
+    const unregister=registerContribution(pluginId,'ui.statusItems',id,controller);
+    addCleanup(pluginId,controller.remove);
+    apply();
     return controller;
   }
   function registerProjectSlice(pluginId, key, hooks) {
@@ -132,4 +169,4 @@ const {pluginHostView}=require('../host-facade');
         capture:()=>state.host?.captureActiveProjectTab?.()
     };
   }
-module.exports=Object.freeze({projectApi, statusBarZone, addStatusBarItem, registerProjectSlice, serializeProject, restoreProject, resetProjectSlices});
+module.exports=Object.freeze({projectApi, statusBarZone, statusBar, statusRegistrar, addStatusBarItem, registerProjectSlice, serializeProject, restoreProject, resetProjectSlices});

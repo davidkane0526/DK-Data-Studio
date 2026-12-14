@@ -8,7 +8,7 @@ const {setActiveActivity}=require('./activity/shell');
 const {registerActivity, addSidebarSection, addMainOverlay, addMainTool, addMenuItem}=require('./contributions/ui');
 const {createToolbarButton, registerCommand, runCommand, commandGet, commandList, commandHistory, replayCommand, registerContribution}=require('./commands/toolbar');
 const {registerTypedContribution, listContributions, registerProviderCapability, listProvidersWithCapabilities}=require('./contributions/typed');
-const {addStatusBarItem, registerProjectSlice, projectApi}=require('./project/status');
+const {statusRegistrar, registerProjectSlice, projectApi}=require('./project/status');
 const {addStyle, addPage, addPanel, addPanelToggle}=require('./pages/panels');
 const {deactivate, setPluginEnabled, reloadPlugin}=require('./lifecycle');
 const {replaceExternalPluginPackage}=require('./package-runtime');
@@ -16,6 +16,7 @@ const {requirePluginType}=require('./manifest');
 const {pluginHostView}=require('./host-facade');
   function createApi(definition) {
     const pluginId = definition.manifest.id;
+    const addStatusBarItem=statusRegistrar(definition);
     const componentSource=String(definition.sourceIdentity||definition.manifest?.entry||`plugin:${pluginId}/plugin.js`).trim();
     const pluginType=requirePluginType(definition.manifest);
     const contributionActivity=['workbench','tool'].includes(pluginType)?workspaceMeta(definition.manifest).activity:'';

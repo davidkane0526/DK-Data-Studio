@@ -59,8 +59,24 @@ const {hostState, esc, resolveElement, isTypingTarget, cleanupCall}=require('../
     normalize(value={}){return {...(this.spec.defaults||{}),...(value&&typeof value==='object'?value:{})};}
     read(){try{return this.normalize(JSON.parse(localStorage.getItem(this.storageKey())||'null')||{});}catch{return this.normalize({});}}
     get(key){const value=this.normalize(this.value);return key===undefined?{...value}:value?.[key];}
-    set(patch={},meta={}){const next=this.normalize({...this.value,...(patch&&typeof patch==='object'?patch:{})});this.value=next;try{localStorage.setItem(this.storageKey(),JSON.stringify(next));}catch{}for(const fn of this.listeners)try{fn({...next},meta);}catch(err){console.warn('[DKDS settings change]',err);}return {...next};}
-    reset(meta={}){this.value=this.normalize({});try{localStorage.removeItem(this.storageKey());}catch{}for(const fn of this.listeners)try{fn({...this.value},{...meta,reset:true});}catch{}return {...this.value};}
+    commit(next,meta,reset=false){
+      // Existing plugin surfaces retain their in-memory fallback. Strict
+      // host preferences must commit before either value or listeners change.
+      try{
+        if(reset)localStorage.removeItem(this.storageKey());
+        else localStorage.setItem(this.storageKey(),JSON.stringify(next));
+      }catch(err){
+        if(this.spec.requirePersistence===true)throw new Error('无法保存设置，请检查本机存储空间和访问权限。',{cause:err});
+      }
+      this.value=next;
+      for(const fn of this.listeners)try{fn({...next},meta);}catch(err){console.warn('[DKDS settings change]',err);}
+      return {...next};
+    }
+    set(patch={},meta={}){
+      const base=this.spec.replaceOnSave===true?{}:this.value;
+      return this.commit(this.normalize({...base,...(patch&&typeof patch==='object'?patch:{})}),meta);
+    }
+    reset(meta={}){return this.commit(this.normalize({}),{...meta,reset:true},true);}
     subscribe(fn,{immediate=false}={}){if(typeof fn!=='function')return()=>{};this.listeners.add(fn);if(immediate)fn(this.get(),{initial:true});return()=>this.listeners.delete(fn);}
     fieldOptions(field){const rows=Array.isArray(field?.options)?field.options:[];return rows.map(row=>typeof row==='object'?{value:String(row.value??row.id??''),label:String(row.label??row.title??row.value??row.id??'')}:{value:String(row),label:String(row)});}
     createControl(field,value){

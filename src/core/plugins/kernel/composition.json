@@ -59,6 +59,10 @@
       "path": "src/core/plugins/kernel/modules/contributions/typed.js"
     },
     {
+      "id": "kernel/project/status-preferences",
+      "path": "src/core/plugins/kernel/modules/project/status-preferences.js"
+    },
+    {
       "id": "kernel/project/status",
       "path": "src/core/plugins/kernel/modules/project/status.js"
     },

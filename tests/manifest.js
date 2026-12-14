@@ -1463,6 +1463,10 @@ module.exports = {
       "args": []
     },
     {
+      "file": "tests/test-statusbar-preferences.js",
+      "args": []
+    },
+    {
       "file": "tests/test-analysis-page-viewport.js",
       "args": []
     },
@@ -3508,6 +3512,10 @@ module.exports = {
     },
     {
       "file": "tests/test-statusbar-project-save.js",
+      "args": []
+    },
+    {
+      "file": "tests/test-statusbar-preferences.js",
       "args": []
     },
     {

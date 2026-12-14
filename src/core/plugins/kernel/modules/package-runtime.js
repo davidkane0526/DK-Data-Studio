@@ -1,5 +1,5 @@
 'use strict';
-const {state, definitions, active, disabled, registries, externalPackages, overridePackages, overrideLoadErrors, externalLoadErrors, builtinLoadErrors, removeDefinition}=require('./context');
+const {state, definitions, bundledDefinitions, active, disabled, registries, externalPackages, overridePackages, overrideLoadErrors, externalLoadErrors, builtinLoadErrors, removeDefinition}=require('./context');
 const {preferenceStorageKey, prewarmPreferenceStorageKey, superPreferenceStorageKey, API_VERSION, readPreferences, preferenceFor, isDefinitionEnabled, setPreference, clearPreference, clearPrewarmPreference, definitionById, topWorkspaceRows, superState, readSuperPreference, isSuperEligibleDefinition}=require('./bootstrap');
 const {setSuperPlugin, initializeSuperSelection}=require('./workspace/top');
 const {assertId}=require('./registry');
@@ -8,7 +8,7 @@ const {renderActivityBar, refreshActivityVisibility, setActiveActivity, chooseFa
 const {bindShellOnce}=require('./shortcuts/menu');
 const {runCommand,commandList,commandGet,commandHistory,replayCommand}=require('./commands/toolbar');
 const {listContributions, listProvidersWithCapabilities}=require('./contributions/typed');
-const {serializeProject, restoreProject, resetProjectSlices}=require('./project/status');
+const {serializeProject, restoreProject, resetProjectSlices, statusBar}=require('./project/status');
 const {restorePluginProjectState, activateDefinition, deactivate, pluginTypeForManifest, pluginStateRow, listPluginStates, setPluginEnabled, setPluginPrewarm, reloadPlugin, resetPluginPreferences}=require('./lifecycle');
 const {pluginHostView,resetPluginHostView}=require('./host-facade');
 const {addStyle}=require('./pages/panels');
@@ -467,12 +467,14 @@ purgeRetiredPluginPreferences();
       return url.href;
     }catch{return raw;}
   }
+  const bundledScripts=new WeakSet();
   function loadScriptOnce(src,{retry=0}={}) {
     return new Promise((resolve, reject) => {
       const script = document.createElement('script');
       script.src = pluginScriptUrl(src,{retry});
       script.async = false;
       script.dataset.dkdsPluginEntry = src;
+      bundledScripts.add(script);
       script.onload = () => resolve(src);
       script.onerror = () => {script.remove?.();reject(new Error(`Failed to load plugin entry: ${src}`));};
       document.head.appendChild(script);
@@ -638,7 +640,9 @@ purgeRetiredPluginPreferences();
       if (typeof activate !== 'function') throw new Error(`Plugin ${manifest.id} must provide activate(api).`);
       const declaredSource=String(document.currentScript?.dataset?.dkdsPackageSource||'builtin');
       const packageSource=['external','override'].includes(declaredSource)?declaredSource:'builtin';
-      definitions.push({ manifest: { apiVersion: API_VERSION, order: 100, ...manifest }, activate, packageSource, sourceIdentity:currentPluginSource(manifest) });
+      const definition={manifest:{apiVersion:API_VERSION,order:100,...manifest},activate,packageSource,sourceIdentity:currentPluginSource(manifest)};
+      if(bundledScripts.has(document.currentScript))bundledDefinitions.add(definition);
+      definitions.push(definition);
     },
     configure(nextHost) {
       state.host = nextHost || {};resetPluginHostView();
@@ -712,10 +716,7 @@ purgeRetiredPluginPreferences();
       activateEmbedded:(id,options={})=>setActiveActivity(id,{invoke:options?.invoke!==false,forceEmbedded:true}),
       refresh:()=>{renderActivityBar();refreshActivityVisibility();}
     },
-    statusBar: {
-      list:()=>listContributions('ui.statusItems').map(row=>({pluginId:row.pluginId,id:row.id,value:row.value?.value||{}})),
-      invoke:(pluginId,id,event)=>{const row=listContributions('ui.statusItems').find(row=>row.pluginId===String(pluginId)&&row.id===String(id));return row?.value?.invoke?.(event)===true;}
-    },
+    statusBar,
     workspace: {
       super:()=>superState(),
       setSuper:id=>setSuperPlugin(id),

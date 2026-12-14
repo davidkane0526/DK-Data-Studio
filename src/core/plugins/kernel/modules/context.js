@@ -18,6 +18,9 @@ const state={
 };
 
 const definitions=[];
+// Loader-owned identity; a package-supplied ID, version or source string
+// cannot stand in for the script node and definition registered from it.
+const bundledDefinitions=new WeakSet();
 const active=new Map();
 const disabled=new Map();
 const registries=new Map();
@@ -47,6 +50,7 @@ function removeDefinition(id){
 module.exports=Object.freeze({
   state,
   definitions,
+  bundledDefinitions,
   active,
   disabled,
   registries,
