@@ -27,4 +27,34 @@ assert(css.includes('--dkui-divider:rgba(166,181,202,.024)')&&shell.includes("di
 const sdkContext={window:{},structuredClone,console};vm.createContext(sdkContext);vm.runInContext(sdkReference,sdkContext,{filename:'sdk-authoring-reference.js'});vm.runInContext(kernel,sdkContext,{filename:'studio-kernel-runtime.js'});vm.runInContext(mcp,sdkContext,{filename:'mcp-runtime.js'});
 const ref=sdkContext.window.DKDSSdkAuthoringReference,K=sdkContext.window.DKDSKernel,M=sdkContext.window.DKDSMcpRuntime;
 assert(ref&&sdkAtLeast(ref.describe().sdkVersion,'1.49.0')&&ref.describe().pluginApiVersion==='1.19.0'&&ref.describe().fileCount>=30,'Generated SDK authoring corpus must contain current complete SDK reference set.');
-(async()=>{const desc=await K.call('sdk.authoring.describe',{});assert(sdkAtLeast(desc.sdkVersion,'1.49.0'));const templates=await M.handle(JSON.stringify({jsonrpc:'2.0',id:1,method:'resources/templates/list'}),'2025-06-18');assert(templates.result.resourceTemplates.some(row=>row.uriTemplate==='dkds://sdk/file/{path}'),'MCP must publish SDK resource template.');console.log('v3.61.54 kernel AI/MCP, SMB file-manager and @-context contracts passed.');})().catch(error=>{console.error(error);process.exitCode=1;});
+async function checkAuthoringExample(){
+  // Exercise the actual read-only MCP entry with bundled SDK metadata. Never install or run package code.
+  const method='plugin.authoring.contract';
+  assert.strictEqual(K.get(method).readOnly,true);
+  const reply=await M.handle(JSON.stringify({jsonrpc:'2.0',id:2,method:'tools/call',params:{name:K.get(method).mcpName,arguments:{}}}),'2025-06-18');
+  assert.strictEqual(reply.result.isError,false,reply.result.content[0].text);
+  const {minimalPackage:sample,packageFormat}=JSON.parse(reply.result.content[0].text);
+  const contract=JSON.parse(read('sdk/contract.json')),schema=JSON.parse(read('sdk/plugin-manifest.schema.json'));
+  assert.strictEqual(sample.schema,contract.packageSchema);
+  assert.strictEqual(packageFormat.schema,sample.schema);
+  assert.strictEqual(sample.manifest.apiVersion,contract.pluginApiVersion);
+  assert.deepStrictEqual(packageFormat.requiredPackage,['schema','manifest','files']);
+  assert.deepStrictEqual(packageFormat.required,schema.required);
+  for(const field of schema.required)assert(Object.hasOwn(sample.manifest,field),'Example is missing '+field);
+  const source=sample.files[sample.manifest.entry];
+  assert.strictEqual(typeof source,'string');
+  assert(source.startsWith('DKDSPlugins.define('+JSON.stringify(sample.manifest)+','),'Inline manifest must match package metadata.');
+  new vm.Script(source); // Syntax only.
+  const host={window:{},DKDSPlatformPresentationContract:require('../sdk/platform-presentation-contract')};
+  host.window.DKDSPlatformPresentationContract=host.DKDSPlatformPresentationContract;
+  for(const rel of ['src/core/host/mobile-plugin-package.js','src/core/plugins/contract-runtime.js'])vm.runInNewContext(read(rel),host);
+  const check=host.window.DKDSPluginContract.validateManifest(sample.manifest);
+  assert(check.ok,check.errors.join('; '));
+  for(const normalize of [require('../desktop/plugin-package').normalizePluginPackage,host.window.DKDSMobilePluginPackage.normalize]){
+    K.configure({pluginValidate:raw=>normalize(raw)});
+    const result=await K.call('plugin.package.validate',{package:sample},{source:'ai-agent'});
+    assert.deepStrictEqual(JSON.parse(JSON.stringify(result.manifest)),sample.manifest);
+    assert.strictEqual(result.files[sample.manifest.entry],source);
+  }
+}
+(async()=>{const desc=await K.call('sdk.authoring.describe',{});await checkAuthoringExample();assert(sdkAtLeast(desc.sdkVersion,'1.49.0'));const templates=await M.handle(JSON.stringify({jsonrpc:'2.0',id:1,method:'resources/templates/list'}),'2025-06-18');assert(templates.result.resourceTemplates.some(row=>row.uriTemplate==='dkds://sdk/file/{path}'),'MCP must publish SDK resource template.');console.log('v3.61.54 kernel AI/MCP, SMB file-manager and @-context contracts passed.');})().catch(error=>{console.error(error);process.exitCode=1;});

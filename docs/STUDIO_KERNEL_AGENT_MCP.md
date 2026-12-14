@@ -57,12 +57,12 @@ Complex plugin generation follows this loop:
 2. Search the packaged reference with `sdk.authoring.search`.
 3. Read exact contracts/types/templates with `sdk.authoring.read`.
 4. Inspect live `core.capabilities.list` and `data.flows.list` because installed plugins may extend the runtime beyond the static SDK.
-5. Generate a complete `.dkplugin` object.
-6. Call `plugin.package.validate`.
-7. Call `plugin.package.install` only after validation succeeds.
-8. Verify activation through `plugin.list`, `core.capabilities.list`, activities/surfaces, or plugin diagnostics.
+5. Generate a complete JSON package object. The response's `minimalPackage` is a schema-1 extension example, not an install request. Its top-level fields are `schema`, `manifest` and `files`; `files[manifest.entry]` contains the entry source as text. Generate the inline manifest from the same object. `packageFormat.required` lists manifest fields, not top-level keys.
+6. Call `plugin.package.validate` with `{package: minimalPackage}` (or your completed package). Validation neither authenticates the author nor grants approval to execute code.
+7. Call `plugin.package.install` only if the source is trusted, validation succeeds and installation is authorized.
+8. Check whether a restart is required. Verify activation through `plugin.list`, `core.capabilities.list`, activities/surfaces, or plugin diagnostics.
 
-The machine-readable authoring corpus includes SDK 1.40.0 / Plugin API 1.19.0 / Theme Contract 3.10.0 contract JSON, manifest schema, TypeScript API definitions, UI/workspace/data-model guides and official plugin templates.
+Use `sdk.authoring.describe` and `sdk.authoring.read` on `sdk/contract.json` for the bundled versions. Read `sdk/plugin-manifest.schema.json` and `docs/PLUGIN_PACKAGES.md` for the current envelope and manifest rules. The reference also contains TypeScript API definitions, UI/workspace/data-model guides and official plugin templates.
 
 ## 5. MCP resources
 
