@@ -52,9 +52,9 @@
     ctx.workflow.analyzers.register('table.summary',{
       name:'列统计摘要',description:'计算数值列的 count / min / max / mean / median / std。',inputKinds:['data.table'],outputKinds:['result.analysis'],parameterSchema:{fields:[{id:'columns',type:'columns',label:'统计列',required:false,description:'留空时分析全部数值列。'}]},
       run({inputs,parameters}){
-        const table=inputs.table||inputs.input||Object.values(inputs)[0];const selected=new Set(parameters.columns||[]);const rows=[];
-        for(const c of table.columns){if(selected.size&&!selected.has(c.key))continue;const a=c.values.filter(Number.isFinite).sort((x,y)=>x-y);if(!a.length)continue;const mean=a.reduce((s,v)=>s+v,0)/a.length;const mid=Math.floor(a.length/2),median=a.length%2?a[mid]:(a[mid-1]+a[mid])/2;const variance=a.length>1?a.reduce((s,v)=>s+(v-mean)**2,0)/(a.length-1):0;rows.push({key:c.key,name:c.name,unit:c.unit,count:a.length,min:a[0],max:a.at(-1),mean,median,std:Math.sqrt(variance)});}
-        return D.createAnalysisResult({name:`${table.name} · summary`,summary:{sourceTable:table.id,columnCount:rows.length},tables:[{name:'summary',rows}],source:{artifactId:table.id}});
+        const table=inputs.table||inputs.input||Object.values(inputs)[0];
+        const rows=D.statistics.summaryRows(table,parameters.columns),source=D.statistics.source(table,ctx.runtime.isAuxiliaryWindow?null:ctx.data.artifacts);
+        return D.createAnalysisResult({name:`${table.name} · summary`,summary:{sourceTable:table.id,columnCount:rows.length},tables:[{name:'summary',rows}],source,lineage:{parents:[table.id],role:'derived',producer:'table.summary',operation:'summary',metadata:{input:source}}});
       }
     });
 

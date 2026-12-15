@@ -215,7 +215,13 @@
     if (!ordered.includes('capability-runtime')) ordered.push('capability-runtime');
     ordered.push('plugin-kernel');
 
-    for (const id of ordered) await measure(id,()=>loadScript(DEPENDENCY_SCRIPTS[id]),startupProfile.dependencies,{src:DEPENDENCY_SCRIPTS[id]});
+    for (const id of ordered){
+      await measure(id,()=>loadScript(DEPENDENCY_SCRIPTS[id]),startupProfile.dependencies,{src:DEPENDENCY_SCRIPTS[id]});
+      if(id==='data-model'){
+        const src='../core/data/statistics.js';
+        await measure('data-statistics',()=>loadScript(src),startupProfile.dependencies,{src});
+      }
+    }
     window.DKDSCharts?.configureRuntime?.({preferredRenderer:'d3',host:'dedicated-top'});
     if (!window.DKDSPlugins) throw new Error('插件内核未加载。');
     window.DKDSUI?.host?.configure?.({

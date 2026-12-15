@@ -91,6 +91,45 @@ Agent/MCP code should operate on Canonical Artifacts and typed registries, not l
 - Current figures are inspected through `plot.inspect`; new figures are rendered by the Core D3 renderer through `plot.render`.
 - Generated reports, CSV/JSON, source, and binary outputs use native filesystem save tools.
 
+### Statistics without exporting the source rows
+
+Call `data.artifacts.stats` (`dkds_data_artifacts_stats` in MCP) with
+`{"id":"orders:clean"}`. Use the reply's `input.artifactId` as `id` and
+pass back **both** `input.artifactRevision` and `input.fingerprint` on a
+follow-up. A missing or changed input then fails instead of silently
+reporting on a different table. A revision belongs to one Store; another
+project can reuse it. The canonical fingerprint ignores timestamps and is
+a change detector, not a cryptographic proof or a project identifier.
+
+The result covers all stored observations, not just the preview. Tables
+use positional reads of at most 65,536 cells at a time. Computing the exact
+median still sorts one column's finite values in memory. A curve reports
+X and Y separately, and a matrix reports its Z cells. No raw rows are
+returned. Units and column IDs accompany the numbers.
+
+- `count` = `finite` + `missing` + `nonNumeric` + `nonFinite`. Null, numeric
+  NaN and blank cells are missing, not zero. Text such as `NaN`, `01`,
+  status flags and booleans is not a measurement.
+- `numericText` is the subset of `finite` parsed from decimal text (including
+  scientific notation). Parsing uses JS numbers, excluding unsafe integers
+  and nonzero text that underflows to zero. Overflow counts as non-finite.
+  Source values are not rewritten.
+- Min, max, mean, median and sample standard deviation use only finite
+  cells. With no such cells the metrics are null. A singleton has standard
+  deviation zero; an unrepresentable standard deviation is null.
+
+In Data Center → 列统计摘要, leave the selection empty for numeric
+columns, or explicitly select a text column to analyze decimal readings.
+For compatibility, workflow rows use `count` for **finite** observations
+and `total` for all rows. A wholly missing numeric column stays visible.
+The result retains its source fingerprint. Only an input matching the main
+Store gets a revision. An independent window has its own snapshot numbering:
+it reports the original ID and fingerprint, not a guessed owner revision.
+For such a report, check the fingerprint in the originating project before
+reusing it; a later edit makes the old report historical, not live.
+Plugins can feature-detect `ctx.data.model.statistics`
+and use `summaryRows(table, keys)` or `fromStore(ctx.data.artifacts, {id})`.
+
 ### Native grouped plot from one table
 
 Call `plot.render` (`dkds_plot_render` in MCP) after previewing the table.

@@ -96,7 +96,29 @@ export interface DKDSAcquisitionOrderRow { readonly artifactId:string; readonly 
 export interface DKDSArtifactMetadata { readonly acquisition?:Readonly<DKDSAcquisitionMetadata>; readonly artifactVersion?:number; readonly schemaVersion?:number; readonly id:string; readonly kind:string; readonly name:string; readonly semanticType:string; readonly createdAt:string; readonly updatedAt:string; readonly transient:boolean; readonly tags:readonly string[]; readonly source:Record<string,unknown>; readonly metadata:Record<string,unknown>; readonly lineage:any; readonly provenanceCount:number; readonly provenanceTypes:readonly string[]; readonly artifactRevision:number; readonly rowCount?:number; readonly length?:number; readonly shape?:readonly [number,number]; readonly columns?:readonly DKDSColumnMetadata[]; readonly xName?:string; readonly yName?:string; readonly valueName?:string; readonly xUnit?:string; readonly yUnit?:string; readonly valueUnit?:string; readonly xDimension?:string; readonly yDimension?:string; readonly valueDimension?:string; readonly xQuantity?:string; readonly yQuantity?:string; readonly valueQuantity?:string }
 export interface DKDSColumnRangeSnapshot { readonly version:1; readonly owner:Readonly<DKDSColumnBufferOwner>; readonly dtype:string; readonly start:number; readonly end:number; readonly length:number; readonly totalLength:number; readonly artifactRevision:number; readonly bufferRevision:number; readonly values:readonly unknown[] }
 export interface DKDSColumnRangeOptions { start?:number; /** Required, finite, 1..65536. */ limit:number }
+/** Aggregate of stored observations. count = finite + missing + nonNumeric + nonFinite. */
+export interface DKDSNumericStats {
+  count:number; finite:number; missing:number; nonNumeric:number; nonFinite:number; numericText:number;
+  min:number|null; max:number|null; mean:number|null; median:number|null; std:number|null;
+}
+export interface DKDSStatisticsInput { artifactId:string; artifactRevision?:number; fingerprint?:string }
+export interface DKDSArtifactStats {
+  id:string; kind:string; name:string; rowCount?:number;
+  columns?:Array<{id:string;key:string;name:string;unit:string;role:string;dtype:string;stats:DKDSNumericStats}>;
+  x?:DKDSNumericStats; y?:DKDSNumericStats; xUnit?:string; yUnit?:string;
+  z?:DKDSNumericStats; shape?:[number,number]; valueUnit?:string;
+}
+export interface DKDSDataStatistics {
+  numeric(values:Iterable<unknown>):DKDSNumericStats;
+  artifact(artifact:any):DKDSArtifactStats|null;
+  /** Pin the Store-local revision and content fingerprint together when reusing an earlier result. */
+  fromStore(store:DKDSArtifactStore,args:{id:string;artifactRevision?:number;fingerprint?:string}):(DKDSArtifactStats & {input:DKDSStatisticsInput;artifactRevision?:number})|null;
+  source(table:any,store?:DKDSArtifactStore):DKDSStatisticsInput;
+  /** table.summary uses count for finite observations and total for all rows. */
+  summaryRows(table:any,keys?:readonly string[]):Array<Omit<DKDSNumericStats,'finite'> & {key:string;name:string;unit:string;dtype:string;total:number}>;
+}
 export interface DKDSDataModelRuntime {
+  /** Present when the shared Core statistics extension is loaded. */ readonly statistics?:DKDSDataStatistics;
   readonly COLUMN_BUFFER_VERSION:1; readonly COLUMN_RANGE_VERSION:1; readonly MAX_COLUMN_RANGE_VALUES:65536; readonly COLUMN_BUFFER_DTYPES:readonly DKDSColumnBufferDtype[];
   /** Numeric factory inputs may be arrays or TypedArrays. Core copies them into the current serializable Artifact representation. */
   createSeries(spec:{id?:string;name?:string;x:DKDSNumericSequence;y:DKDSNumericSequence;[key:string]:any}):any;

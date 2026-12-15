@@ -66,7 +66,7 @@ const artifact={
 };
 const initialState={schema:1,activeArtifactId:null,recipeName:'我的工作流',steps:[],savedRecipes:[],chart:{provider:'xy-line',parameters:{mode:'lines+markers'}}};
 const stateStore=sandbox.window.DKDSState.create(initialState),state=stateStore.get();
-const menus=new Map(),registry=new Map(),processors=new Map();
+const menus=new Map(),registry=new Map(),processors=new Map(),analyzers=new Map();
 const commands=require('../src/core/plugins/kernel/modules/commands/domain').createDomainCommandRuntime({artifacts:()=>ctx.data.artifacts,resolveCommand:id=>registry.get(id)});
 const controller={store:stateStore,getState:()=>stateStore.get(),interaction:{bindView:()=>({dispose:noop})},select:noop};
 let frameCalls=0;
@@ -109,7 +109,7 @@ const ctx={
     scientificPlot:{resize:()=>{resizeCalls+=1;},get:()=>null},styles:{add:noop},
     interactionBehaviors:{create:()=>({bind:noop})},tables:{bind:noop},contextMenus:{open:()=>null}
   },
-  workflow:{processors:{register:(id,p)=>processors.set(id,p),list:()=>[]},analyzers:{register:noop,list:()=>[]},recipes:{register:noop,list:()=>[]},buildSequentialRecipe:()=>({})},
+  workflow:{processors:{register:(id,p)=>processors.set(id,p),list:()=>[]},analyzers:{register:(id,p)=>analyzers.set(id,p),list:()=>[]},recipes:{register:noop,list:()=>[]},buildSequentialRecipe:()=>({})},
   charts:{register:noop,list:()=>[]},
   parameters:{defaults:(_schema,value)=>value||{},render:(_host,_schema,{value}={})=>({getValue:()=>value||{},validate:()=>({ok:true}),destroy:noop})},
   runtime:{isAuxiliaryWindow:false},workspace:{openPage:()=>true},status:{set:noop},
@@ -169,7 +169,7 @@ const views={pageHtml:()=>'',attach:()=>presentationStub};
   // Exercise the mounted Data Center exporter, not the generic Core CSV helper.
   // Reopen its bytes through the registered reader with the original declarations.
   const strict=require('node:assert/strict');
-  for(const file of ['node_modules/d3/dist/d3.min.js','src/core/data/model.js','src/core/host/io-runtime.js','src/plugins/data-center/table-csv.js'])
+  for(const file of ['node_modules/d3/dist/d3.min.js','src/core/data/model.js','src/core/data/statistics.js','src/core/host/io-runtime.js','src/plugins/data-center/table-csv.js'])
     vm.runInContext(read(file),sandbox,{filename:file});
   const model=sandbox.window.DKDSData,io=sandbox.window.DKDSIO.createScope(ctx.manifest.id);
   D.COLUMN_BUFFER_DTYPES=model.COLUMN_BUFFER_DTYPES;
@@ -214,6 +214,56 @@ const views={pageHtml:()=>'',attach:()=>presentationStub};
   strict.equal(none.rowCount,0);strict.equal(none.rowIds.length,0);
   strict.equal(finite(model.createTable({columns:[{key:'price',values:[0,1]}]})).rowIds,undefined);
   strict.deepEqual(Array.from(finite(both).rowIds),['row:1','row:4']);
+  // Summary must not drop a selected, entirely missing measurement or
+  // label a detached intermediate as the current Store's input revision.
+  D.createAnalysisResult=model.createAnalysisResult;D.statistics=model.statistics;
+  const summarize=(input,columns=[])=>analyzers.get('table.summary').run({inputs:{input},parameters:{columns}});
+  const readings=importer.run({text:'sample,price,loss\n01,0,\n02,,\n03,6,',columns:[...declared,{header:'loss',unit:'%',dtype:'number'}]}).artifacts[0];
+  const summary=summarize(readings),rows=summary.tables[0].rows;
+  strict.deepEqual(Array.from(rows,r=>r.key),['price','loss']);
+  strict.deepEqual([rows[0].count,rows[0].total,rows[0].missing,rows[0].mean],[2,3,1,3]);
+  strict.deepEqual([rows[1].count,rows[1].total,rows[1].missing,rows[1].mean,rows[1].unit],[0,3,3,null,'%']);
+  strict.equal(summary.lineage.parents[0],readings.id);strict.equal(summary.lineage.producer,'table.summary');
+  strict.equal(summary.source.fingerprint,model.fingerprintArtifact(readings));
+  strict.equal(summary.source.artifactRevision,undefined);
+  strict.equal(summarize(readings,['sample']).tables[0].rows[0].nonNumeric,3);
+  strict.throws(()=>summarize(readings,['price','unknown']),/unknown/i);
+  const initialStore=ctx.data.artifacts;
+  ctx.data.artifacts=model.createStore([readings]);
+  const owned=summarize(readings).source;
+  strict.equal(owned.artifactRevision,ctx.data.artifacts.artifactRevision(readings.id));
+  ctx.runtime.isAuxiliaryWindow=true;
+  const mirrored=summarize(readings).source;
+  strict.equal(mirrored.artifactRevision,undefined);
+  strict.equal(mirrored.fingerprint,owned.fingerprint);
+  ctx.runtime.isAuxiliaryWindow=false;
+  const edits=model.deepClone(readings);edits.columns[1].values[0]=91;
+  ctx.data.artifacts.upsert(edits);
+  strict.equal(summarize(readings).source.artifactRevision,undefined);
+  strict.throws(()=>model.statistics.fromStore(ctx.data.artifacts,{id:readings.id,fingerprint:mirrored.fingerprint}),/fingerprint changed/);
+  const secondStore=model.createStore([edits]);
+  strict.equal(secondStore.artifactRevision(readings.id),owned.artifactRevision);
+  strict.throws(()=>model.statistics.fromStore(secondStore,{id:readings.id,fingerprint:mirrored.fingerprint}),/fingerprint changed/);
+  ctx.data.artifacts=initialStore;
+  // Exercise the dedicated renderer's own manifest-based loader. Running
+  // only src/index.html cannot catch a missing dependency in a separate TOP.
+  const runtime=read('src/plugin-window/runtime.js'),dedicated={window:{DKDSPlugins:{}},startupProfile:{},measure:(_id,fn)=>fn()};
+  const scriptNames=[];
+  vm.createContext(dedicated);
+  dedicated.loadScript=src=>{
+    if(!src.startsWith('../core/data/'))return;
+    scriptNames.push(src);
+    if(src.endsWith('/model.js')||src.endsWith('/statistics.js'))vm.runInContext(read(path.join('src/plugin-window',src)),dedicated);
+  };
+  const loader=vm.runInContext([
+    runtime.slice(runtime.indexOf('const DEPENDENCY_SCRIPTS'),runtime.indexOf('let bootstrap =')),
+    runtime.slice(runtime.indexOf('async function loadDependencies'),runtime.indexOf('function beginDeclaredChartPreload')),
+    'loadDependencies'
+  ].join('\n'),dedicated);
+  const spec=JSON.parse(read('src/plugins/data-center/plugin.json')).window;
+  await loader({...spec,dependencies:[...spec.dependencies,'data-model']});
+  strict.equal(scriptNames.filter(p=>p.endsWith('/statistics.js')).length,1);
+  strict.equal(dedicated.window.DKDSData.statistics.summaryRows(readings)[0].mean,3);
   // A final bare empty line is discarded by CSV readers. The quoted empty
   // field keeps a missing last row, including in a one-cell table.
   for(const values of [[NaN],[NaN,1,NaN,NaN]]){

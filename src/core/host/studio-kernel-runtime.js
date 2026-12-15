@@ -73,10 +73,6 @@ const row=tools.get(text(id));if(!row)throw new Error(`Studio kernel tool not fo
   }
   function describe(){const rows=list();const domains={};for(const row of rows)domains[row.domain]=(domains[row.domain]||0)+1;return {name:'DK Data Studio Kernel',version:VERSION,toolCount:rows.length,domains,capabilityRuntime:window.DKDSCapabilities?.version||'',dataModelVersion:window.DKDSData?.STORE_VERSION||'',pluginApiVersion:window.DKDSPlugins?.API_VERSION||'1.19.0',accessModel:'full-kernel-capability-registry',note:'AI Agent and MCP share this registry; raw data is fetched on demand rather than copied into the initial model context.'};}
 
-  function numericStats(values=[]){
-    const rows=(values||[]).map(Number).filter(Number.isFinite);if(!rows.length)return {count:0,finite:0,min:null,max:null,mean:null,median:null,std:null};
-    let sum=0,min=Infinity,max=-Infinity;for(const v of rows){sum+=v;if(v<min)min=v;if(v>max)max=v;}const mean=sum/rows.length,sorted=[...rows].sort((a,b)=>a-b),mid=Math.floor(sorted.length/2),median=sorted.length%2?sorted[mid]:(sorted[mid-1]+sorted[mid])/2;let variance=0;for(const v of rows)variance+=(v-mean)**2;variance/=Math.max(1,rows.length-1);return {count:values.length,finite:rows.length,min,max,mean,median,std:Math.sqrt(variance)};
-  }
   function artifactPreview(artifact,limit=40){
     const max=Math.max(1,Math.min(500,Number(limit)||40));if(!artifact)return null;
     if(artifact.kind==='data.table'){
@@ -105,13 +101,7 @@ const row=tools.get(text(id));if(!row)throw new Error(`Studio kernel tool not fo
       return {artifact,input};
     },resolveColumn,window.DKDSData?.rowId);
   }
-  function artifactStats(artifact){
-    if(!artifact)return null;
-    if(artifact.kind==='data.table')return {id:artifact.id,kind:artifact.kind,name:artifact.name,rowCount:artifact.rowCount,columns:(artifact.columns||[]).map(c=>({key:c.key,name:c.name,unit:c.unit||'',role:c.role||'',stats:numericStats(c.values||[])}))};
-    if(['data.series','data.sweep','data.transform'].includes(artifact.kind))return {id:artifact.id,kind:artifact.kind,name:artifact.name,x:numericStats(artifact.x||[]),y:numericStats(artifact.y||[])};
-    if(artifact.kind==='result.matrix'){const flat=(artifact.z||[]).flat();return {id:artifact.id,kind:artifact.kind,name:artifact.name,shape:[artifact.z?.length||0,artifact.z?.[0]?.length||0],z:numericStats(flat)};}
-    return {id:artifact.id,kind:artifact.kind,name:artifact.name};
-  }
+  function artifactStats(artifact){return window.DKDSData.statistics.artifact(artifact);}
   function resolveColumn(columns,ref,exact){
     const key=exact?ref:text(ref),found=columns.filter(c=>c.key===key||c.id===key||c.name===key);
     if(found.length!==1)throw new Error('Unknown or ambiguous column: '+key);
@@ -241,7 +231,10 @@ const row=tools.get(text(id));if(!row)throw new Error(`Studio kernel tool not fo
   register({id:'data.artifacts.columns',domain:'data',title:'List table columns',description:'Enumerate lightweight DataTable column metadata without copying column values.',readOnly:true,inputSchema:jsonSchemaObject({id:{type:'string'}},['id']),handler:args=>requireHost('artifacts')().columnMetadata?.(args.id)||null});
   register({id:'data.artifacts.column-range',domain:'data',title:'Read column range',description:'Read an explicit bounded DataTable column slice. limit is required and capped by Core at 65536 values.',readOnly:true,inputSchema:jsonSchemaObject({id:{type:'string'},column:{oneOf:[{type:'string'},{type:'integer',minimum:0}]},start:{type:'integer',minimum:0},limit:{type:'integer',minimum:1,maximum:65536}},['id','column','limit']),handler:args=>requireHost('artifacts')().readColumnRange?.(args.id,args.column,{start:args.start??0,limit:args.limit})||null});
   register({id:'data.artifacts.preview',domain:'data',title:'Preview data artifact',description:'Read bounded rows/points/matrix values for AI analysis without truncating project storage. DataTable preview uses bounded column ranges.',readOnly:true,inputSchema:jsonSchemaObject({id:{type:'string'},limit:{type:'integer',minimum:1,maximum:500}},['id']),handler:args=>artifactPreviewFromStore(requireHost('artifacts')(),args.id,args.limit)});
-  register({id:'data.artifacts.stats',domain:'data',title:'Data statistics',description:'Compute finite descriptive statistics for a table, curve or matrix artifact.',readOnly:true,inputSchema:jsonSchemaObject({id:{type:'string'}},['id']),handler:args=>artifactStats(requireHost('artifacts')().get(args.id))});
+  register({id:'data.artifacts.stats',domain:'data',title:'Data statistics',
+    description:'Summarize all stored table rows, curve points or matrix cells. Distinguishes missing, non-numeric and non-finite values, and counts parsed decimal text. Pin artifactRevision and fingerprint from input to reject changed data.',
+    readOnly:true,inputSchema:jsonSchemaObject({id:{type:'string'},artifactRevision:{type:'integer',minimum:1},fingerprint:{type:'string'}},['id']),
+    handler:args=>window.DKDSData.statistics.fromStore(requireHost('artifacts')(),args)});
   register({id:'data.artifacts.lineage',domain:'data',title:'Data lineage',description:'Read artifact parents, children, ancestors and descendants.',readOnly:true,inputSchema:jsonSchemaObject({id:{type:'string'}},['id']),handler:args=>requireHost('artifacts')().lineage(args.id)});
   register({id:'data.artifacts.upsert',domain:'data',title:'Upsert data artifact',description:'Create or replace a canonical Studio artifact and record project history.',destructive:true,inputSchema:jsonSchemaObject({artifact:{type:'object'},label:{type:'string'}},['artifact']),handler:args=>requireHost('artifactUpsert')(args.artifact,args.label||'AI 修改数据对象')});
   register({id:'data.artifacts.remove',domain:'data',title:'Remove data artifact',description:'Remove an artifact and record undo/redo history.',destructive:true,inputSchema:jsonSchemaObject({id:{type:'string'},label:{type:'string'}},['id']),handler:args=>requireHost('artifactRemove')(args.id,args.label||'AI 删除数据对象')});
