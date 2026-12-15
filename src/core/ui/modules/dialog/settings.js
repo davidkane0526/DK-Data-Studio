@@ -51,6 +51,80 @@ const {hostState, esc, resolveElement, isTypingTarget, cleanupCall}=require('../
   const dialogService=new DialogService();
 
 
+  // Keep keyboard navigation inside this modal. Both window-capture shortcut
+  // routers honor the marker only for events originating in this overlay.
+  function scopeProfile(overlay){
+    overlay.dataset.dkdsProfile='';
+    const opener=document.activeElement;
+    overlay.__dkdsReturnFocus=opener?.closest?.('.menu-anchor')?.querySelector('.menu-trigger')||opener;
+    const dialog=overlay.querySelector('[role="dialog"]');
+    dialog.setAttribute('aria-label',dialog.querySelector('header strong').textContent);
+    overlay.addEventListener('keydown',event=>{
+      event.stopPropagation(); // do not also undo, navigate or deselect the project
+      if(event.key!=='Tab')return;
+      const items=[...dialog.querySelectorAll('button:enabled,input:enabled,select:enabled')]
+        .filter(node=>node.tabIndex>=0&&node.getClientRects().length);
+      const first=items[0],last=items.at(-1);
+      if(first&&event.target===(event.shiftKey?first:last)){
+        event.preventDefault();(event.shiftKey?last:first).focus();
+      }
+    });
+  }
+
+  // Optional profile transfer for a structured host form. An import is a
+  // validated field patch, never a call to set/reset or a project import.
+  function profileActions({body,transfer,controls,collect,updatePreview,feedback}){
+    const {action,actionGroup}=window.DKDSComponents;
+    const picker=document.createElement('input');
+    picker.type='file';picker.accept='.json,application/json';picker.hidden=true;
+    let revision=0,previous=null;
+    const read=input=>input.type==='checkbox'?input.checked:input.value;
+    const fill=(input,value)=>{if(input.type==='checkbox')input.checked=value;else input.value=value;};
+    const load=action({label:'导入布局',dataset:{profileAction:'import'},onClick:()=>picker.click()});
+    const save=action({label:'导出布局',dataset:{profileAction:'export'},nativeSave:'export',onClick:async()=>{
+      const started=++revision;
+      let content;
+      try{content=transfer.encode(collect());}
+      catch(err){feedback(err.message,true);return;}
+      try{
+        const saved=await window.DKDSIO.saveText({defaultName:transfer.defaultName,content,
+          filters:[{name:'JSON',extensions:['json']}],source:'core.settings.profile'});
+        if(started===revision&&body.isConnected)feedback(saved?'布局已导出。':'未导出布局。');
+      }catch{if(started===revision&&body.isConnected)feedback('无法导出布局，请检查文件权限。',true);}
+    }});
+    const undo=action({label:'撤销导入',dataset:{profileAction:'undo'},disabled:true,onClick:()=>{
+      if(!previous)return;
+      // Do not overwrite manual edits made after the import.
+      for(const {input,before,imported} of previous)if(read(input)===imported)fill(input,before);
+      reset();load.focus();updatePreview();feedback('已撤销导入。');
+    }});
+    const reset=()=>{revision++;previous=null;undo.disabled=true;};
+    picker.addEventListener('change',async()=>{
+      const file=picker.files?.[0];picker.value='';
+      if(!file)return;
+      const started=++revision;
+      if(file.size>transfer.maxBytes){feedback('请选择不超过 256 KB 的 JSON 文件。',true);return;}
+      let text;
+      try{text=await file.text();}
+      catch{if(started===revision&&body.isConnected)feedback('无法读取布局文件。',true);return;}
+      if(started!==revision||!body.isConnected)return;
+      try{
+        const patch=transfer.decode(text);
+        const changes=Object.entries(patch).map(([id,value])=>{
+          const {input}=controls.get(id);
+          return {input,before:read(input),value};
+        });
+        for(const item of changes){fill(item.input,item.value);item.imported=read(item.input);}
+        previous=changes;undo.disabled=false;
+        updatePreview();feedback('已载入预览。点击应用才会保存。');
+      }catch(err){feedback(err.message,true);}
+    });
+    // A slow read may not overwrite newer edits, a reset or another import.
+    body.addEventListener('input',e=>{if(e.target!==picker)revision++;});
+    body.prepend(actionGroup({wrap:true,actions:[load,save,undo]}),picker);
+    return reset;
+  }
+
   class SettingsSurface {
     constructor(scope,id,spec={}){
       this.scope=scope||null;this.owner=String(scope?.owner||spec.owner||'core');this.id=String(id||spec.id||'defaults');this.spec={title:'插件设置',fields:[],defaults:{},...spec};this.listeners=new Set();this.dialog=null;this.value=this.read();
@@ -86,7 +160,11 @@ const {hostState, esc, resolveElement, isTypingTarget, cleanupCall}=require('../
       input.dataset.settingId=String(field.id||'');return input;
     }
     controlValue(field,input){const type=String(field?.type||'text');if(type==='boolean'||type==='checkbox')return !!input.checked;if(type==='number'){const n=Number(input.value);return Number.isFinite(n)?n:(field.default??this.spec.defaults?.[field.id]??null);}return String(input.value??'');}
-    close(){this.dialog?.remove?.();this.dialog=null;}
+    close(){
+      const opener=this.dialog?.__dkdsReturnFocus;
+      this.dialog?.remove?.();this.dialog=null;
+      if(opener?.isConnected)opener.focus?.({preventScroll:true});
+    }
     open(options={}){
       this.close();const overlay=document.createElement('div');overlay.className='dkds-settings-overlay dkds-overlay';overlay.dataset.dkdsOverlayStack='foreground';overlay.innerHTML=`<section class="dkds-settings-dialog dkds-dialog-shell" role="dialog" aria-modal="true"><header><div><strong>${esc(options.title||this.spec.title||'插件设置')}</strong>${this.spec.description?`<span>${esc(this.spec.description)}</span>`:''}</div><button type="button" class="dkds-panel-close-button" data-action="close" aria-label="关闭">×</button></header><div class="dkds-settings-body"></div><footer><button type="button" data-action="reset">恢复默认</button><span></span><button type="button" data-action="cancel">取消</button><button type="button" class="primary" data-action="apply">应用</button></footer></section>`;globalThis.DKDSMaterialSurface?.apply?.(overlay.querySelector('.dkds-settings-dialog'),'elevated');
       document.body.appendChild(overlay);this.dialog=overlay;const body=overlay.querySelector('.dkds-settings-body'),controls=new Map(),form=options.form,current=form?.values||this.get();
@@ -102,6 +180,17 @@ const {hostState, esc, resolveElement, isTypingTarget, cleanupCall}=require('../
         preview=document.createElement('small');preview.setAttribute('aria-live','polite');
         body.prepend(preview);body.addEventListener('input',updatePreview);body.addEventListener('change',updatePreview);updatePreview();
       }
+      const feedback=(message,failed=false)=>{
+        error?.remove();error=null;
+        if(!message)return;
+        error=document.createElement('small');
+        error.setAttribute('role',failed?'alert':'status');
+        error.textContent=message;body.prepend(error);
+        error.scrollIntoView?.({block:'nearest'});
+      };
+      if(form?.profile)scopeProfile(overlay);
+      const resetProfile=form?.transfer&&window.DKDSComponents?
+        profileActions({body,transfer:form.transfer,controls,collect,updatePreview,feedback}):null;
       const finish=action=>{
         if(action!=='apply'&&action!=='reset'){this.close();return;}
         const reset=action==='reset';
@@ -109,17 +198,13 @@ const {hostState, esc, resolveElement, isTypingTarget, cleanupCall}=require('../
         if(form){
           // A structured host form owns validation/commit. Reset is a draft
           // until Apply. Cancel never overwrites the last saved settings.
-          if(error){error.remove();error=null;}
+          feedback();
           if(!reset){
             try{form.submit(collect(),resetDraft);this.close();}
-            catch(err){
-              error=document.createElement('small');error.setAttribute('role','alert');
-              error.textContent=String(err?.message||'无法保存设置。');body.prepend(error);
-              error.scrollIntoView?.({block:'nearest'});
-            }
+            catch(err){feedback(String(err?.message||'无法保存设置。'),true);}
             return;
           }
-          resetDraft=true;next=form.defaults;
+          resetProfile?.();resetDraft=true;next=form.defaults;
         }else next=reset?this.reset({source:'settings-dialog'}):this.set(collect(),{source:'settings-dialog'});
         if(reset){
           for(const [id,row] of controls){

@@ -108,7 +108,46 @@ function editor(saved,commit){
     return (en?'Preview · ':'可调项预览 · ')+left+': '+names('left')+' | '+right+': '+names('right')+
       (en?' | Hidden: ':' | 隐藏: ')+names('hidden');
   }
-  return {fields,values,defaults,preview,submit(draft,reset){
+  // Profiles describe only the visible editor's permitted indicator fields.
+  // Never serialize plugin labels/callbacks, unavailable choices, or tombstones.
+  function toDraft(profile){
+    const current=new Set(models()),targets=new Map(rows.map(item=>[item.row.key,item]));
+    const draft={};
+    for(const [key,options] of Object.entries(profile.items)){
+      const target=targets.get(key);
+      if(!target)throw new Error('此状态栏项目或选项当前不可编辑。');
+      const live=target.model.describe();
+      if(!current.has(target.model)||!live.available)
+        throw new Error('状态项已变更，请重新打开设置。');
+      for(const [prop,value] of Object.entries(options)){
+        if(!target.row.allowed.includes(prop)||!live.allowed.includes(prop))
+          throw new Error('此状态栏项目或选项当前不可编辑。');
+        draft[key+':'+prop]=value;
+      }
+    }
+    if(!Object.keys(draft).length)throw new Error('没有可导入的状态项。');
+    return draft;
+  }
+  const maxBytes=256*1024;
+  const transfer=rows.length?{
+    defaultName:'dkds-status-bar.json',maxBytes,
+    encode(draft){
+      const profile=empty();
+      for(const {row} of rows)for(const prop of row.allowed){
+        (profile.items[row.key]??={})[prop]=draft[row.key+':'+prop];
+      }
+      toDraft(checked(profile));
+      return JSON.stringify(profile,null,2)+'\n';
+    },
+    decode(text){
+      if(typeof text!=='string'||text.length>maxBytes)throw new Error('请选择不超过 256 KB 的 JSON 文件。');
+      let parsed;
+      try{parsed=JSON.parse(text.replace(/^\uFEFF/,''));}
+      catch{throw new Error('无法解析 JSON 布局文件。');}
+      return toDraft(checked(parsed));
+    }
+  }:null;
+  return {fields,values,defaults,preview,profile:true,transfer,submit(draft,reset){
     const patch=empty();
     const current=new Set(models());
     for(const {row,model} of rows)for(const prop of row.allowed){

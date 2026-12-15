@@ -48,6 +48,28 @@ const controller=(name,extra)=>addStatusBarItem(name,{...spec,...extra});
 const observed=[];
 eventOn('status:changed',event=>observed.push(event));
 async function main(){
+  // Window capture shortcuts must not steal keys from the status editor,
+  // including when focus is on a button rather than a text input.
+  const {shortcutHub}=require('../src/core/ui/modules/foundation/shortcuts');
+  const {registerContribution}=require(base+'registry');
+  global.DKDSStyleGate={};
+  const {dispatchPluginShortcut}=require(base+'shortcuts/menu');
+  delete global.DKDSStyleGate;
+  for(const keyName of ['Escape','Delete','ArrowLeft']){
+    let hits=0;
+    const testEvent=inside=>({
+      key:keyName,target:{tagName:'BUTTON',closest:s=>inside&&s==='.dkds-settings-overlay[data-dkds-profile]'?{}:null},
+      preventDefault(){},stopImmediatePropagation(){},stopPropagation(){}
+    });
+    const off=shortcutHub.register('sample','test-profile',{chord:keyName,handler:()=>{hits++;}});
+    const remove=registerContribution('sample','ui.shortcuts','test-profile',{match:()=>true,handler:()=>{hits++;}});
+    try{
+      shortcutHub.handle(testEvent(true));dispatchPluginShortcut(testEvent(true));
+      assert.equal(hits,0,'status profile owns keyboard focus');
+      shortcutHub.handle(testEvent(false));dispatchPluginShortcut(testEvent(false));
+      assert.equal(hits,2,'shortcut dispatch outside the editor is unchanged');
+    }finally{off();remove();}
+  }
   // Host-issued permissions are not obtainable by reusing a trusted ID or
   // copying entry/version fields. Replacement packages retain no authority.
   const trusted={manifest:{id:'host.sample',version:'1'},sourceIdentity:'entry.js',packageSource:'builtin'};
@@ -174,6 +196,44 @@ async function main(){
     assert.equal(form.values[order],222);
     const hidden={...form.values,[field]:false};
     assert.notEqual(form.preview(hidden),form.preview(form.values));
+    // JSON round-trips only the controls currently available to this form.
+    // Transferring a draft never applies it, even when the user changed it.
+    const transfer=form.transfer;
+    assert.ok(transfer,'A desktop/Web form exposes status-bar profile transfer');
+    assert.equal(transfer.defaultName,'dkds-status-bar.json');
+    const draft={...hidden,[order]:66,[side]:'left',unrelated:application};
+    const text=transfer.encode(draft);
+    const decoded=JSON.parse(text);
+    assert.deepEqual(decoded,{schema:1,items:{
+      'sample.a/item':{visible:false,side:'left',order:66},
+      'sample.b/item':{visible:true,side:'right',order:20},
+      'sample.partial/item':{order:40}
+    }});
+    assert.deepEqual(transfer.decode(text),{...hidden,[order]:66,[side]:'left'});
+    assert.deepEqual(transfer.decode('\ufeff'+JSON.stringify({schema:1,items:{[key]:{order:7}}})),{[order]:7});
+    assert.equal(writes,beforeOpen);assert.equal(resolved().hidden,false);
+    const forbidden=[
+      {schema:2,items:{[key]:{visible:false}}},
+      {schema:1,items:{[key]:{visible:false}},app:application},
+      {schema:1,items:{[key]:{visible:false},'sample.stop/item':{visible:false}}},
+      {schema:1,items:{'sample.partial/item':{side:'left'}}},
+      {schema:1,items:{'sample.required/item':{order:40}}},
+      {schema:1,items:{'missing/item':{order:40}}},
+      {schema:1,items:{[key]:{order:0}}},
+      {schema:1,items:{[key]:{side:'center'}}},
+      {schema:1,items:{[key]:{visible:1}}}
+    ];
+    for(const bad of forbidden)assert.throws(()=>transfer.decode(JSON.stringify(bad)));
+    for(const bad of ['{',null,' '.repeat(transfer.maxBytes)+text])assert.throws(()=>transfer.decode(bad));
+    assert.throws(()=>transfer.encode({...draft,[order]:0}));
+    assert.throws(()=>transfer.encode({...draft,[order]:null}));
+    assert.equal(writes,beforeOpen);
+    reinstalled.update({state:'warning'});
+    assert.throws(()=>transfer.decode(text));
+    assert.throws(()=>transfer.encode(draft));
+    assert.equal(resolved().hidden,false);
+    reinstalled.update({state:'ok'});
+    assert.equal(writes,beforeOpen);
     assert.throws(()=>form.submit({...form.values,[order]:0},false),/9999/);
     reinstalled.update({state:'error'});
     assert.throws(()=>form.submit(hidden,false),/不可编辑/);
@@ -190,6 +250,7 @@ async function main(){
     resetForm.submit(resetForm.defaults,true);
     assert.equal(resolved().hidden,false);assert.equal(storage.has(storageKey),false);
     reinstalled.remove();controller('sample.a',{order:12});
+    assert.throws(()=>transfer.decode(text),/已变更/);
     assert.throws(()=>form.submit(hidden,false),/已变更/);
     assert.equal(resolved().order,12);assert.equal(resolved().hidden,false);
   }finally{SettingsSurface.prototype.open=open;}

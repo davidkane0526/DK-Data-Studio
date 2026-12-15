@@ -716,6 +716,19 @@ the same SettingsSurface. It lists available editable rows, previews the
 adjustable groups in text and commits only on Apply. Cancel also discards a
 pending reset. This checkpoint does not introduce a new native mobile menu.
 
+**Import layout** merges a UTF-8 JSON file (up to 256 KiB) into this
+preview. It uses the same schema-1 object below. Only keys and fields
+offered in the open form and **still** editable are accepted. Empty,
+invalid, unavailable or unsupported choices reject the entire import.
+Unspecified fields retain their draft values. **Undo import** reverts
+the latest import without overwriting subsequent changes to those values.
+**Reset** discards this undo point. Only **Apply** stores the final draft.
+**Export layout** saves all currently editable draft values (even before
+Apply) to `dkds-status-bar.json` via the host save dialog/download.
+No project state, hidden plugin records, names, handlers, service settings,
+instrument configuration or measurements are included. An indicator hidden
+only by the user's preference is editable and can be restored from the file.
+
 The Core host uses a SettingsRegistry surface, not a project slice. Its
 `statusBar.preferences` host methods list current policies, read settings,
 apply a partial `{schema:1,items:{"example.plugin/cache":{visible:false}}}`

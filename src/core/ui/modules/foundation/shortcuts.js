@@ -91,7 +91,7 @@
     }
     removeOwner(owner){this.rows=this.rows.filter(row=>row.owner!==owner);}
     handle(event){
-      if(!event||event.defaultPrevented)return;
+      if(!event||event.defaultPrevented||event.target?.closest?.('.dkds-settings-overlay[data-dkds-profile]'))return;
       const active=String(hostState.activity?.()||'');
       const chord=eventChord(event);
       const rows=this.rows.slice().sort((a,b)=>(Number(b.spec.priority)||0)-(Number(a.spec.priority)||0)||a.seq-b.seq);
