@@ -61,10 +61,10 @@
     const display=layout(units,left,{tagName:'section'});
     if(nativeMobile)units.layout.apply(display,{variant:'form-grid-2'});
     const displayTitle=text(dom,'h3','显示');display.appendChild(displayTitle);if(nativeMobile)units.layout.apply(displayTitle,{variant:'identity',geometry:{gridColumn:'1 / -1'}});
-    check(units,display,{id:'reswinShowRejected',label:' 显示不采纳峰'});
-    check(units,display,{id:'reswinShowWidth',label:' 显示选中峰宽'});
-    check(units,display,{id:'reswinShowPoints',label:' 显示峰位点'});
-    check(units,display,{id:'reswinPhysicsLabels',label:' 主图标注物理类型'});
+    check(units,display,{id:'reswinShowRejected',className:'respar-display-check',label:' 显示不采纳峰'});
+    check(units,display,{id:'reswinShowWidth',className:'respar-display-check',label:' 显示选中峰宽'});
+    check(units,display,{id:'reswinShowPoints',className:'respar-display-check',label:' 显示峰位点'});
+    check(units,display,{id:'reswinPhysicsLabels',className:'respar-display-check',label:' 主图标注物理类型'});
     const transform=labeledControl(dom,units,display,{id:'reswinTransform',label:'辅助视图',kind:'select',labelClassName:'respar-select-label dkds-field',layoutSpec:nativeMobile?PARAMETER_INLINE_LABEL_LAYOUT:null,options:transformOptions(ctx)});
     if(nativeMobile)units.layout.apply(transform.wrapper,{variant:'identity',geometry:{gridColumn:'1 / -1'}});
 

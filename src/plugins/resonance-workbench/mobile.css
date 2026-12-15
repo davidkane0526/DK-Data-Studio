@@ -41,3 +41,6 @@
 #resonanceDedicatedPage [data-dkds-mobile-region="drawer"][data-dkds-mobile-active="true"].respar-dataset-vg{display:grid;grid-template-columns:auto minmax(72px,110px) auto;align-items:center}
 #resonanceDedicatedPage [data-dkds-mobile-region="drawer"][data-dkds-mobile-active="true"].respar-dataset-vg input{width:100%;min-width:0}
 #resonanceDedicatedPage [data-dkds-mobile-region="drawer"][data-dkds-mobile-active="true"].respar-dataset-transform{grid-template-columns:minmax(44px,max-content) minmax(0,1fr);align-items:center}
+
+/* Let whole display choices wrap between each other, not across labels. */
+#resonanceDedicatedPage [data-dkds-mobile-region="drawer"][data-dkds-mobile-active="true"].respar-left-panel .respar-display-check{display:inline-block;max-inline-size:100%}

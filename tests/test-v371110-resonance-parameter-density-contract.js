@@ -23,4 +23,13 @@ const layoutRuntime=read('src/core/ui/modules/composition/unit-template-layout.j
 assert(layoutRuntime.includes('function lastResortMaxWidth')&&layoutRuntime.includes('preferredMin=densityFloor>0?densityFloor+1:0'),'Unit Layout must convert the declared last-resort breakpoint into the intrinsic preferred minimum.');
 assert(layoutRuntime.includes("kind:'avoid-last-resort'")&&layoutRuntime.includes('minInlinePx:preferredMin'),'Unit Layout must publish that density floor to the shared geometry registry.');
 
+// The existing analysis Check Unit keeps its native input/label. Only the active
+// parameter drawer owns grouping of the four choice labels as atomic inline boxes.
+for(const id of ['reswinShowRejected','reswinShowWidth','reswinShowPoints','reswinPhysicsLabels']){
+  assert(unit.includes("check(units,display,{id:'"+id+"',className:'respar-display-check',label:"),id+' must remain a native Check inside the display group.');
+}
+assert.equal((unit.match(/className:'respar-display-check'/g)||[]).length,4,'The scoping marker belongs only to the four paired display labels.');
+assert(mobile.includes('#resonanceDedicatedPage [data-dkds-mobile-region="drawer"][data-dkds-mobile-active="true"].respar-left-panel .respar-display-check{display:inline-block;max-inline-size:100%}'),'An active mobile drawer may wrap a whole Check to the next row, but text from one control may not flow into the next.');
+assert(!read('src/plugins/resonance-workbench/plugin.css').includes('respar-display-check'),'Desktop styles do not own this mobile drawer refinement.');
+
 console.log('v3.71.110 Resonance parameter density contract PASS');
