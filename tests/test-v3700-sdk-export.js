@@ -215,3 +215,120 @@ console.log('v3.70.0 SDK export PASS: Plugin Manager exports one current complet
   }finally{fs.rmSync(temp,{recursive:true,force:true});}
 }
 console.log('Extracted SDK archive CLI PASS: independent pins, JSON/STORE source parity, unchanged JSON, shared writer and Desktop projection.');
+
+async function checkExportIdentity(){
+  const vm=require('node:vm');
+  const {spawnSync}=require('node:child_process');
+  const {createSdkExportRuntime}=require('../desktop/main-modules/sdk-export-runtime');
+  const temp=fs.mkdtempSync(path.join(require('node:os').tmpdir(),'dkds-sdk-export-identity-'));
+  const generated='src/generated/sdk-authoring-reference.js';
+  const bundle='src/generated/dkds-sdk-export.zip';
+  const keys=['appName','appVersion','coreName','coreVersion','minimumAppVersion','minimumAppVersionAppliesTo'];
+  const identity=value=>Object.fromEntries(keys.filter(key=>Object.hasOwn(value,key)).map(key=>[key,value[key]]));
+  const expected={minimumAppVersion:contract.minimumAppVersion,minimumAppVersionAppliesTo:'coreVersion'};
+  async function kernelDescribe(dir){
+    const window={};
+    const context=vm.createContext({window,console,structuredClone});
+    vm.runInContext(fs.readFileSync(path.join(dir,generated),'utf8'),context);
+    vm.runInContext(read('src/core/host/studio-kernel-runtime.js'),context);
+    return window.DKDSKernel.call('sdk.authoring.describe',{},{source:'ai-agent'});
+  }
+  try{
+    const own=await kernelDescribe(root);
+    assert.deepStrictEqual(identity(manifest),{...expected,appName:pkg.build.productName,appVersion:pkg.version,coreName:'DK Data Studio'});
+    assert.deepStrictEqual(identity(own),identity(manifest));
+    assert.strictEqual(own.sdkVersion,contract.sdkVersion);
+    assert.strictEqual(own.pluginApiVersion,contract.pluginApiVersion);
+    assert.strictEqual(own.packageSchema,contract.packageSchema);
+    assert.strictEqual(own.name,'DK Data Studio SDK Authoring Reference');
+    assert(entries.get('AI_START_HERE.md').toString('utf8').includes('Exported by '+pkg.build.productName+' '+pkg.version+'.'));
+
+    function write(relative,data){
+      const file=path.join(temp,relative);
+      fs.mkdirSync(path.dirname(file),{recursive:true});
+      fs.writeFileSync(file,data);
+    }
+    write('scripts/generate-sdk-authoring-reference.js',generator);
+    write('tools/sdk/deterministic-zip.js',read('tools/sdk/deterministic-zip.js'));
+    for(const row of manifest.files)write(row.path,entries.get(row.path));
+    const fixture = {name:'scientific-bench',version:'0.3.101',build:{productName:'Scientific Bench'}};
+    function rebuild(pkg,shouldPass=true){
+      write('package.json',JSON.stringify(pkg));
+      const out=spawnSync(process.execPath,['scripts/generate-sdk-authoring-reference.js'],
+        {cwd:temp,encoding:'utf8',timeout:20000});
+      assert.equal(out.status,shouldPass?0:1,String(out.error||out.stderr||out.stdout));
+      if(!shouldPass){assert.strictEqual(out.stdout,'');assert(out.stderr.includes('sdkExportIdentity'));}
+    }
+    async function readFixture(values,meetsMinimum){
+      const fixtureEntries=sdkZipEntries(fs.readFileSync(path.join(temp,bundle)));
+      const fixtureManifest=JSON.parse(fixtureEntries.get('SDK_MANIFEST.json').toString('utf8'));
+      const fixtureDescribe=await kernelDescribe(temp);
+      assert.deepStrictEqual(identity(fixtureManifest),{...expected,...values});
+      assert.deepStrictEqual(identity(fixtureDescribe),identity(fixtureManifest));
+      assert.deepStrictEqual(fixtureManifest.files,manifest.files);
+      for(const row of manifest.files)assert(fixtureEntries.get(row.path).equals(entries.get(row.path)),row.path);
+      for(const metadata of [fixtureManifest,fixtureDescribe]){
+        assert(!atLeast(tuple(metadata.appVersion),tuple(metadata.minimumAppVersion)));
+        const reportedVersion=metadata[metadata.minimumAppVersionAppliesTo];
+        const comparison=reportedVersion===undefined?null:atLeast(tuple(reportedVersion),tuple(metadata.minimumAppVersion));
+        assert.strictEqual(comparison,meetsMinimum);
+      }
+      assert.strictEqual(fixtureDescribe.name,own.name);
+      assert.strictEqual(fixtureDescribe.packageSchema,own.packageSchema);
+      assert.strictEqual(fixtureDescribe.sdkVersion,own.sdkVersion);
+      assert.strictEqual(fixtureDescribe.pluginApiVersion,own.pluginApiVersion);
+      assert.strictEqual(fixtureDescribe.fileCount,own.fileCount);
+      assert.strictEqual(JSON.stringify(fixtureDescribe.categories),JSON.stringify(own.categories));
+      return fixtureEntries.get('AI_START_HERE.md').toString('utf8');
+    }
+    rebuild(fixture);
+    const fallback=await readFixture({appName:'Scientific Bench',appVersion:'0.3.101',coreName:'DK Data Studio'},null);
+    assert(fallback.includes('Exported by Scientific Bench 0.3.101.'));
+    assert(fallback.includes('Framework (Core): DK Data Studio (build version not reported)'));
+    assert(!fallback.includes('DK Data Studio 0.3.101'));
+    const label={appName:'Bench [A] <測定> & Notes',coreName:'Framework Lab',coreVersion:contract.minimumAppVersion};
+    rebuild({...fixture,sdkExportIdentity:label});
+    const handoff=await readFixture({...label,appVersion:fixture.version},true);
+    assert(handoff.includes('Exported by Bench \\[A\\] \\<測定\\> \\& Notes 0.3.101.'));
+    assert(handoff.includes('Framework (Core): Framework Lab '+label.coreVersion));
+    assert(handoff.includes('Minimum framework version declared by the SDK: '+contract.minimumAppVersion));
+    assert(handoff.includes("not the exporting host's appVersion"));
+
+    // Run the actual Desktop save handler with an isolated explicit save.
+    const saved=path.join(temp,'export-from-plugin-manager.zip'),handlers=new Map();
+    const runtime=createSdkExportRuntime({
+      app:{getPath(kind){assert.strictEqual(kind,'downloads');return temp;}},appRoot:temp,
+      nativeSaveRuntime:{authorized(payload,kind){return kind==='export'&&payload.intent==='export-fixture';}},
+      nativeDialogBroker:{run(event,request,open){assert.strictEqual(request.kind,'sdkExportBundle');return open();}},
+      dialog:{showSaveDialog(options){
+        assert.strictEqual(path.basename(options.defaultPath),'DKDS-SDK-'+contract.sdkVersion+'.zip');
+        return {canceled:false,filePath:saved};
+      }}
+    });
+    runtime.install({handle(id,handler){handlers.set(id,handler);}});
+    const receipt=await handlers.get('sdk:exportBundle')({},{intent:'export-fixture'});
+    assert.strictEqual(receipt.sdkVersion,contract.sdkVersion);
+    assert.strictEqual(receipt.pluginApiVersion,contract.pluginApiVersion);
+    assert.strictEqual(receipt.path,saved);
+    assert(fs.readFileSync(saved).equals(fs.readFileSync(path.join(temp,bundle))));
+    // The same host version says nothing about Core compatibility: a
+    // one-step-lower reported Core remains a valid identity, but is below
+    // the declared minimum. The export itself never enforces plugin policy.
+    const below=tuple(contract.minimumAppVersion);
+    const pos=below.findLastIndex(part=>part>0);
+    assert(pos>=0);
+    below[pos]--;
+    const older={...label,coreVersion:below.join('.')};
+    rebuild({...fixture,sdkExportIdentity:older});
+    await readFixture({...older,appVersion:fixture.version},false);
+    const predicted=[generated,bundle].map(file=>fs.readFileSync(path.join(temp,file)));
+
+    for (const invalid of [null,[],{appVersion:'4.0.0'},{appName:'Bench\nLab'},{coreName:'a'.repeat(81)},
+      {coreVersion:'0.3'},{coreVersion:'3.72.39\n'},{coreVersion:37239}]){
+      rebuild({...fixture,sdkExportIdentity:invalid},false);
+      for(const [i,file] of [generated,bundle].entries())assert(fs.readFileSync(path.join(temp,file)).equals(predicted[i]),file);
+    }
+    console.log('SDK export identity PASS: native and distinct hosts, unknown/below/exact Core minimum, AI describe, real Desktop save handler, unchanged inventory and generation on invalid input.');
+  }finally{fs.rmSync(temp,{recursive:true,force:true});}
+}
+checkExportIdentity().catch(error=>{console.error(error);process.exitCode=1;});

@@ -455,6 +455,40 @@ unsupported assets. See the package guide in a full export for details.
 
 Plugins own domain logic, domain state, domain types and domain views. Core owns application infrastructure: project persistence, I/O, artifacts, entities, selection, workspace layout, chart lifecycle, scheduling and plugin lifecycle.
 
+### SDK export identity
+
+`SDK_MANIFEST.json`, `AI_START_HERE.md` and `sdk.authoring.describe` distinguish
+the host that exported the SDK from the framework it bundles. The
+machine-readable `appVersion` still means the host's `package.json.version`.
+`minimumAppVersion` is the minimum framework version declared in
+`sdk/contract.json` (`minimumAppVersionAppliesTo: "coreVersion"`); it is
+not a minimum for the host's release numbering. Check the actual Plugin API
+and required Core capabilities separately. Export identity is descriptive;
+it does not change package acceptance, grant capabilities or select releases.
+
+When generating the SDK for a host derived from this framework, set these
+optional labels in the staged **application** `package.json`, not a plugin's
+manifest. Use the framework version from the actual bundled source:
+
+```json
+{
+  "sdkExportIdentity": {
+    "appName": "Scientific Bench",
+    "coreName": "DK Data Studio",
+    "coreVersion": "3.72.39"
+  }
+}
+```
+
+If omitted, `appName` uses `build.productName`, then `productName` or
+`name`, and `coreName` uses "DK Data Studio". Supply `coreVersion` only
+when the build knows it. Otherwise it is absent rather than inferred from
+`appVersion` or `minimumAppVersion`. Labels must be non-empty, printable,
+single-line strings no longer than 80 UTF-16 code units. A reported
+`coreVersion` must use `major.minor.patch` with optional prerelease/build
+suffix. Unknown fields or invalid explicit values stop SDK export generation
+before it writes the generated files.
+
 ### Scientific presentation contract (SDK 1.18.0)
 
 The Core D3 scientific renderer is a rendering engine only. Core owns one shared **Scientific Presentation** layer for automatic legend placement, two-row packing, per-surface legend scope, curve-to-legend focus, reversible legend isolation, compact draggable navigation tools, and semantic light/dark styling. A plugin should declare series identity/labels/groups and data; it should not implement its own generic legend packing or renderer chrome.
