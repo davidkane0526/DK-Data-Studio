@@ -1,3 +1,8 @@
+# 3.72.40 — Main-line identity after 3.72.39
+
+- Version bump only: no code change. Main has moved well past the 3.72.39 release (Data Center fixes, STORE plugin packages, optional status and table-row-spacing settings, scientific marker drag fixes, resonance group caption and mobile drawer wrapping), so a pinned main build can now be told apart from the 3.72.39 release by its version.
+- Not a dev release: no tag, installer or channel change.
+
 # 3.72.39 — Scientific plot axis labels never overlap
 
 - Axis tick labels are measured in the SVG. The left and bottom bands grow to hold the labels, an 8px gap and the axis title, and the X and Y titles sit 8px beyond the labels at any width.
