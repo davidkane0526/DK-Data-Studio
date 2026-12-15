@@ -84,9 +84,9 @@
     const provider=control(units,chartHeader.actions,{id:'dcChartProvider',kind:'select',className:'dc-chart-provider',ariaLabel:'图形类型',options:[]});
     const plotActions=dom.create('span');setId(plotActions,'dcPlotViewActions');chartHeader.actions.appendChild(plotActions);
     const chartParams=units.layout.create(chartPanel.element,{variant:'identity',className:'dc-chart-params',geometry:{display:'grid',gridTemplateColumns:'minmax(0,1fr) minmax(0,1fr) minmax(0,1fr) minmax(72px,.55fr)',justifyContent:'stretch',alignItems:'end',rowGap:'4px',columnGap:'12px',minWidth:'0'}});setId(chartParams,'dcChartParams');
-    const chart=units.layout.create(chartPanel.element,{variant:'identity',className:'dc-chart'});setId(chart,'dcChart');chart.dataset.scientificPlot='true';
+    function createChartHost(){const node=units.layout.create(chartPanel.element,{variant:'identity',className:'dc-chart'});setId(node,'dcChart');node.dataset.scientificPlot='true';return node;}let chart=createChartHost();
     const chartView=units.plotView.adopt('data-center:preview',chartPanel.element,{variant:'prime-contained',positionOwner:'prime',title:'通用图形预览',plot:chart,header:chartHeader.element,actionsHost:plotActions,fileStem:()=>handlers.chartFileStem?.()||'data_center_chart',csv:()=>handlers.chartCsv?.()||'',images:true,stateVersion:'data-center-chart-inline-v2'});
-    const scientificSurface=units.scientificPlot.create(chart,{variant:'curve',source:'data-center:preview',renderOwner:'runtime'});
+    const createSurface=()=>units.scientificPlot.create(chart,{variant:'curve',source:'data-center:preview',renderOwner:'runtime'});let scientificSurface=createSurface();
     const chartPrime=units.prime.build({id:'chart-preview',label:'图形预览',title:'通用图形预览',variant:'canonical-header',presentationRole:'scientific-secondary',semanticKind:'panel',priority:60,collapsible:true,existingNode:chartPanel.element,inlineHost:main,autoOpen:true,handle:chartHeader.element,controlsHost:plotActions,defaultPlacement:'inline',placements:['inline','right','bottom','float','global'],stateVersion:'data-center-chart-inline-v2',mount:()=>dom.frame(()=>{try{ctx.ui.scientificPlot.resize(chart);}catch{}})});
 
     workbench.compose({primary:{id:'main',label:'数据中心',presentationRole:'data-primary',scroll:'auto',titlePolicy:'host-only',mainNode:main},primes:[dataControl,chartPrime],subs:[]});
@@ -98,8 +98,19 @@
     function renderFormulaRefs(rows=[]){formulaRefs.replaceChildren();for(const row of rows){const key=String(row?.key??row?.id??row??'');if(!key)continue;const chip=units.chip.create(formulaRefs,{variant:'quiet',className:'dc-ref-chip',text:key,interactive:true});chip.dataset.ref=key;}return formulaRefs;}
     function mountParameterForm(host,schema,options){return units.parameterForm.mount(host,schema,options);}
 
+    // A Chart Provider owns its target until its promise settles. Rebind
+    // the existing PlotView (including its export menu), not the PRIME or
+    // toolbar, when the previous project can still write to that target.
+    function renewChartHost(){
+      scientificSurface.dispose();
+      chart.remove();
+      chart=createChartHost();
+      chartView.configure({plot:chart});
+      scientificSurface=createSurface();
+      return chart;
+    }
     disposables.push(()=>previewTable?.dispose?.(),()=>chartView?.dispose?.(),()=>scientificSurface?.dispose?.(),()=>workbench?.dispose?.());
-    return Object.freeze({page,body,header,workbench,objects,objectHeader,artifactList:artifactList.element,artifactListUnit:artifactList,main,sourcePanel,sourceHeader,tabs,previewHost,previewTable,previewNote,previewJson,formulaPanel:formulaPanel.element,formulaParams,formulaRefs,workflowPanel:workflowPanel.element,workflowSteps,workflowStatus,provenancePanel:provenancePanel.element,provenanceList,chartPanel:chartPanel.element,chartHeader,chartParams,chart,chartView,scientificSurface,provider,showPreviewTable,showPreviewEmpty,showPreviewJson,renderFormulaRefs,mountParameterForm,dispose(){for(const fn of disposables.splice(0).reverse())try{fn?.();}catch{}}});
+    return Object.freeze({page,body,header,workbench,objects,objectHeader,artifactList:artifactList.element,artifactListUnit:artifactList,main,sourcePanel,sourceHeader,tabs,previewHost,previewTable,previewNote,previewJson,formulaPanel:formulaPanel.element,formulaParams,formulaRefs,workflowPanel:workflowPanel.element,workflowSteps,workflowStatus,provenancePanel:provenancePanel.element,provenanceList,chartPanel:chartPanel.element,chartHeader,chartParams,get chart(){return chart;},chartView,get scientificSurface(){return scientificSurface;},renewChartHost,provider,showPreviewTable,showPreviewEmpty,showPreviewJson,renderFormulaRefs,mountParameterForm,dispose(){for(const fn of disposables.splice(0).reverse())try{fn?.();}catch{}}});
   }
   window.DKDSPluginModules.define('builtin.data-center','unit-presentation',Object.freeze({mount}));
 })();

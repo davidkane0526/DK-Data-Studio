@@ -77,7 +77,7 @@
     })||null;
     if(!presentation?.workbench)throw new Error('Data Center Unit presentation did not provide PluginWorkspace.');
     const workbench=presentation.workbench,artifactListUnit=presentation.artifactListUnit||null,artifactListEl=artifactListUnit?.element||presentation.artifactList||$('#dcArtifactList');
-    const chartRuntime=chartRuntimeModule.create(ctx,{controller,query:$,getState:()=>state,currentOutputArtifact,page:()=>page,onStateChange:reason=>domain?.notify?.(reason),mountParameterForm:(host,schema,options)=>presentation.mountParameterForm(host,schema,options)});
+    const chartRuntime=chartRuntimeModule.create(ctx,{controller,query:$,getState:()=>state,renewChartHost:()=>presentation.renewChartHost(),currentOutputArtifact,page:()=>page,onStateChange:reason=>domain?.notify?.(reason),mountParameterForm:(host,schema,options)=>presentation.mountParameterForm(host,schema,options)});
 
     ctx.ui.topWorkspace.register({
       id:'data-center',activity:'data-center',label:'数据中心',icon:'▦',
@@ -92,7 +92,7 @@
       const hasActiveArtifact=()=>!!activeMeta();
       const menuRows=[
         ['dc-export-table-csv','当前数据表 · CSV',10,()=>exportActiveTableCsv(),hasActiveTable],
-        ['dc-export-chart-png','数据中心图形预览 · PNG',30,()=>ctx.ui.scientificPlot.saveImage('dcChart','data_center_chart','png'),hasActiveTable],
+        ['dc-export-chart-png','数据中心图形预览 · PNG',30,()=>chartRuntime.hasPreview()&&ctx.ui.scientificPlot.saveImage('dcChart','data_center_chart','png'),()=>hasActiveTable()&&chartRuntime.hasPreview()],
         ['dc-copy-provenance','当前数据对象 · 复制来源链 JSON',50,()=>ctx.io.clipboard.writeText(JSON.stringify(activeArtifact()?.provenance||[],null,2)),hasActiveArtifact]
       ];
       for(const [id,label,order,onClick,availability] of menuRows)ctx.ui.menus.add({id,menu:'export',label,activity:'data-center',order,onClick,availability,nativeCopy:id==='dc-copy-provenance'?'clipboard':undefined});
@@ -258,7 +258,7 @@
       quickPanel=presentation.mountParameterForm(host,formulaSchema,{value:{name:'Derived',formula:a.columns.some(c=>c.key==='Vd')&&a.columns.some(c=>c.key==='Id')?'abs(Vd / Id)':'abs('+a.columns[0].key+')',unit:'',role:'derived',replace:false},context:{table:a},layoutOwner:'host',onChange:()=>domain?.notify?.('formula-parameters')});
       presentation.renderFormulaRefs(a.columns.map(c=>({key:c.key})));
     }
-    const formulaCommandId=Commands.register(ctx,{model:D,activeMeta,panel:()=>quickPanel,onOutput:(out,exec)=>{state.activeArtifactId=out.id;lastExecution=exec;ctx.status.set(`已生成派生 DataTable：${out.name}`);renderAllUi();}});
+    const formulaCommandId=Commands.register(ctx,{model:D,projectSignal,activeMeta,panel:()=>quickPanel,onOutput:(out,exec)=>{state.activeArtifactId=out.id;lastExecution=exec;ctx.status.set(`已生成派生 DataTable：${out.name}`);renderAllUi();}});
 
     function refreshProviderSelect(){const type=$('#dcStepType')?.value||'processor',select=$('#dcProviderSelect');if(!select)return;const rows=type==='processor'?ctx.workflow.processors.list():ctx.workflow.analyzers.list();dom.html(select,rows.map(p=>`<option value="${esc(p.id)}">${esc(p.name||p.id)}</option>`).join(''));}
     function renderSteps(){
@@ -268,7 +268,7 @@
     }
     function addStep(){const type=$('#dcStepType').value,providerId=$('#dcProviderSelect').value;if(!providerId)return;const p=provider(type,providerId);state.steps.push({id:`step-${Date.now()}-${Math.random().toString(36).slice(2,5)}`,type,provider:providerId,parameters:ctx.parameters.defaults(p?.parameterSchema||{fields:[]},{})});renderSteps();}
     function currentRecipe(){stepPanels.forEach((h,i)=>{if(state.steps[i])state.steps[i].parameters=h.getValue();});state.recipeName=$('#dcRecipeName').value.trim()||'我的工作流';return ctx.workflow.buildSequentialRecipe({id:`user.${D.hashString(state.recipeName)}`,name:state.recipeName,steps:state.steps.map(s=>({...s})),workspace:{sourceArtifactId:state.activeArtifactId}});}
-    async function runWorkflow(){const a=activeArtifact();if(!a){ctx.status.set('请选择输入 DataTable。');return;}const status=$('#dcWorkflowStatus');try{workflowStatus={state:'running',text:'正在运行…'};status.className='dc-workflow-status dkds-status running';status.textContent=workflowStatus.text;const recipe=currentRecipe();const exec=await ctx.workflow.run(recipe,{inputs:{main:a},onProgress:p=>{status.textContent=`${p.index}/${p.total} · ${p.provider?.name||p.node?.provider}`;}});lastExecution=exec;const outputs=[];const seen=new Set();const collect=value=>{if(D.isArtifact(value)){if(!seen.has(value.id)){seen.add(value.id);outputs.push(value);}return;}if(Array.isArray(value)){value.forEach(collect);return;}if(value&&typeof value==='object')Object.values(value).forEach(collect);};Object.values(exec.nodeResults||{}).forEach(collect);Object.values(exec.outputs||{}).forEach(collect);ctx.data.artifacts.batch?.(api=>{for(const artifact of outputs)(api.publish?.(artifact)||api.upsert?.(artifact));})||outputs.forEach(artifact=>ctx.data.artifacts.publish?.(artifact)||ctx.data.artifacts.upsert(artifact));const lastTable=outputs.filter(o=>o.kind==='data.table').at(-1);if(lastTable)state.activeArtifactId=lastTable.id;workflowStatus={state:'done',text:`完成 · ${recipe.nodes.length} 步 · 保存 ${outputs.length} 个结果对象`};status.className='dc-workflow-status dkds-status done';status.textContent=workflowStatus.text;ctx.status.set(`工作流“${recipe.name}”执行完成。`);renderAllUi();}catch(err){workflowStatus={state:'error',text:`失败：${err.message}`};status.className='dc-workflow-status dkds-status error';status.textContent=workflowStatus.text;ctx.status.set(`工作流失败：${err.message}`);}}
+
     function renderSavedRecipes(){const sel=$('#dcSavedRecipe');if(!sel)return;const registered=ctx.workflow.recipes.list();dom.html(sel,'<option value="">—</option>'+`${registered.length?`<optgroup label="插件 Recipe">${registered.map(r=>`<option value="plugin:${esc(r.id)}">${esc(r.name||r.id)}</option>`).join('')}</optgroup>`:''}${state.savedRecipes.length?`<optgroup label="当前工程">${state.savedRecipes.map(r=>`<option value="saved:${esc(r.id)}">${esc(r.name)}</option>`).join('')}</optgroup>`:''}`);}
     function saveRecipe(){const recipe=currentRecipe();const saved={...D.deepClone(recipe),savedAt:new Date().toISOString()};const i=state.savedRecipes.findIndex(r=>r.id===saved.id);if(i>=0)state.savedRecipes[i]=saved;else state.savedRecipes.push(saved);renderSavedRecipes();$('#dcSavedRecipe').value=`saved:${saved.id}`;ctx.status.set(`Recipe 已保存到当前工程：${saved.name}`);}
     function loadRecipe(){const raw=$('#dcSavedRecipe').value;if(!raw)return;const pluginRecipe=raw.startsWith('plugin:');const id=raw.replace(/^(plugin:|saved:)/,'');const r=pluginRecipe?ctx.workflow.recipes.list().find(x=>x.id===id):state.savedRecipes.find(x=>x.id===id);if(!r)return;state.recipeName=r.name||r.id;state.steps=(r.nodes||[]).map(n=>({id:n.id,type:n.type,provider:n.provider,parameters:D.deepClone(n.parameters||{})}));$('#dcRecipeName').value=state.recipeName;renderSteps();ctx.status.set(`${pluginRecipe?'已载入插件 Recipe':'已载入工程 Recipe'}：${state.recipeName}`);}
@@ -284,7 +284,7 @@
     let artifactSelectionView=null;
     const domainBridge=ctx.modules.require('live-domain-bridge');
     if(!domainBridge?.create)throw new Error('Data Center live domain bridge unavailable.');
-    domain=domainBridge.create(ctx,{model:D,controller,state,selectionRuntime,chartRuntime,
+    domain=domainBridge.create(ctx,{model:D,controller,getState:()=>state,selectionRuntime,chartRuntime,
       getFilters:()=>({assignment:assignmentFilter,lineage:lineageFilter,field:fieldFilter}),
       setFilters:value=>{if(value.assignment!==undefined)assignmentFilter=String(value.assignment||'all');if(value.lineage!==undefined)lineageFilter=String(value.lineage||'all');if(value.field!==undefined)fieldFilter=String(value.field||'');},
       getMultiSelect:()=>multiSelectMode,setMultiSelect:value=>{multiSelectMode=!!value;},getActiveTool:()=>activeTool,getWorkflowStatus:()=>workflowStatus,getFormulaValue:()=>formulaValue(),getQuickPanel:()=>quickPanel,getStepPanels:()=>stepPanels,getArtifactSelectionView:()=>artifactSelectionView,
@@ -305,7 +305,10 @@
     dom.on($('#dcSelectAllBtn'),'click',()=>selectAllVisibleArtifacts());
     dom.on($('#dcInvertSelectionBtn'),'click',()=>invertVisibleArtifactSelection());
     dom.on($('#dcClearSelectionBtn'),'click',()=>clearVisibleArtifactSelection());
-    dom.on($('#dcApplyFormula'),'click',()=>ctx.commands.run(formulaCommandId).catch(err=>ctx.status.set(`公式计算失败：${err.message}`)));
+    dom.on($('#dcApplyFormula'),'click',()=>{
+      const signal=projectSignal();
+      return ctx.commands.run(formulaCommandId).catch(err=>{if(!signal.aborted)ctx.status.set(`公式计算失败：${err.message}`);});
+    });
     const dataActionsBtn=$('#dcDataActionsBtn');dom.on(dataActionsBtn,'click',event=>{const rect=dataActionsBtn.getBoundingClientRect();openDataActions({clientX:rect.left,clientY:rect.bottom+4},activeArtifact());event.stopPropagation();});
     const assignmentFilterEl=$('#dcAssignmentFilter');dom.on(assignmentFilterEl,'change',()=>{assignmentFilter=assignmentFilterEl.value||'all';renderAllUi();});
     const lineageFilterEl=$('#dcLineageFilter');dom.on(lineageFilterEl,'change',()=>{lineageFilter=lineageFilterEl.value||'all';fieldFilter='';renderAllUi();});
@@ -322,10 +325,84 @@
     dom.delegate($('#dcWorkflowSteps'),'click','[data-act]',(_event,button)=>{const card=button.closest('.dc-step-card'),index=Number(card?.dataset?.stepIndex),act=button.dataset.act;if(!Number.isInteger(index)||index<0||index>=state.steps.length)return;if(act==='up'&&index){[state.steps[index-1],state.steps[index]]=[state.steps[index],state.steps[index-1]];renderSteps();}else if(act==='down'&&index<state.steps.length-1){[state.steps[index+1],state.steps[index]]=[state.steps[index],state.steps[index+1]];renderSteps();}else if(act==='remove'){state.steps.splice(index,1);renderSteps();}});
     ctx.events.on('data:artifacts-changed',()=>{invalidateArtifactCaches();renderAllUi();});ctx.events.on('layout:resize',()=>{dom.frame(()=>chartRuntime.resize());});
 
-    stateStore.subscribe((next,meta)=>{
+    // Project restoration replaces the Store value. Neither a tab id nor an
+    // artifact revision distinguishes reopening the same project or A → B → A.
+    let projectRuns=null;
+    function projectSignal(){
+      projectRuns??=new AbortController();
+      return projectRuns.signal;
+    }
+    function invalidateProjectRuns(){
+      const pending=projectRuns;
+      projectRuns=null;
+      pending?.abort(Object.assign(new Error('工程已切换或重新打开，未写入工作流结果。'),
+        {name:'AbortError',code:'WORKFLOW_PROJECT_CHANGED'}));
+    }
+    function setWorkflowStatus(stage,text){
+      workflowStatus={state:stage,text};
+      const status=$('#dcWorkflowStatus');
+      status.classList.remove('running','done','error');
+      if(stage!=='idle')status.classList.add(stage);
+      status.textContent=text;
+    }
+    async function runWorkflow(){
+      const a=activeArtifact();
+      if(!a){ctx.status.set('请选择输入 DataTable。');return;}
+      const signal=projectSignal();
+      try{
+        setWorkflowStatus('running','正在运行…');
+        const recipe=currentRecipe();
+        const exec=await ctx.workflow.run(recipe,{inputs:{main:a},signal,onProgress:p=>{
+          if(!signal.aborted)$('#dcWorkflowStatus').textContent=`${p.index}/${p.total} · ${p.provider?.name||p.node?.provider}`;
+        }});
+        // A provider can ignore abort, or the project can change inside the
+        // workflow:completed event after the runner's final cancellation check.
+        if(signal.aborted)return false;
+        const outputs=[],seen=new Set();
+        const collect=value=>{
+          if(D.isArtifact(value)){
+            if(!seen.has(value.id)){seen.add(value.id);outputs.push(value);}
+            return;
+          }
+          if(value&&typeof value==='object')Object.values(value).forEach(collect);
+        };
+        Object.values(exec.nodeResults||{}).forEach(collect);
+        Object.values(exec.outputs||{}).forEach(collect);
+        const publish=api=>{
+          for(const artifact of outputs){
+            if(signal.aborted)break;
+            if(api.publish)api.publish(artifact);else api.upsert(artifact);
+          }
+          // The plugin batch adapter falls back to an unbatched call on
+          // a falsy return. Never publish a completed batch twice.
+          return true;
+        };
+        const store=ctx.data.artifacts;
+        if(store.batch)store.batch(publish);else publish(store);
+        if(signal.aborted)return false;
+        lastExecution=exec;
+        const lastTable=outputs.filter(o=>o.kind==='data.table').at(-1);
+        if(lastTable)state.activeArtifactId=lastTable.id;
+        setWorkflowStatus('done',`完成 · ${recipe.nodes.length} 步 · 保存 ${outputs.length} 个结果对象`);
+        ctx.status.set(`工作流“${recipe.name}”执行完成。`);
+        renderAllUi();
+      }catch(err){
+        if(signal.aborted)return false;
+        setWorkflowStatus('error',`失败：${err.message}`);
+        ctx.status.set(`工作流失败：${err.message}`);
+      }
+    }
+
+    const offState=stateStore.subscribe((next,meta)=>{
       state=next;
-      if(meta?.reason==='project-reset'||meta?.reason==='reset')lastExecution=null;
       if(meta?.reason==='project-restore'||meta?.reason==='project-reset'||meta?.reason==='reset')invalidateArtifactCaches();
+      else return;
+      lastExecution=null;
+      invalidateProjectRuns();
+      selectionRuntime.clear();
+      chartRuntime.resetProject();
+      setWorkflowStatus('idle','尚未运行。');
+      $('#dcRecipeName').value=state.recipeName;
       if(page&&(meta?.reason==='project-restore'||meta?.reason==='project-reset'||meta?.reason==='reset')){renderAllUi();if(artifactListEl)artifactListEl.scrollTop=0;}
     });
 
@@ -337,7 +414,7 @@
     invalidateArtifactCaches();
     renderAllUi();
 
-    return {domain,presentation,deactivate(){offArtifactSelectionChecks?.();artifactSelectionView?.dispose?.();quickPanel?.destroy?.();stepPanels.forEach(h=>h?.destroy?.());chartRuntime.dispose?.();presentation?.dispose?.();}};
+    return {domain,presentation,deactivate(){offState?.();invalidateProjectRuns();offArtifactSelectionChecks?.();artifactSelectionView?.dispose?.();quickPanel?.destroy?.();stepPanels.forEach(h=>h?.destroy?.());chartRuntime.dispose?.();presentation?.dispose?.();}};
   }
   function reportCsvSave(status,saved){
     // The desktop/web bridge can acknowledge the export without returning a

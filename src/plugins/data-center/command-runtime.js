@@ -26,12 +26,23 @@
       return {artifactId,parameters};
     };
     const handler=async({artifactId,parameters})=>{
+      const signal=options.projectSignal();
       const input=ctx.data.artifacts.get(String(artifactId||''));
       if(!input||input.kind!=='data.table')throw new Error('公式派生列需要有效的 DataTable 输入。');
       const recipe=ctx.workflow.buildSequentialRecipe({id:'quick.formula',name:'Quick formula',steps:[{type:'processor',provider:'formula.derived-column',parameters:D.deepClone(parameters||{})}]});
-      const exec=await ctx.workflow.run(recipe,{inputs:{main:input}}),output=exec.outputs.result;
+      let exec;
+      try{exec=await ctx.workflow.run(recipe,{inputs:{main:input},signal});}
+      catch(err){signal.throwIfAborted();throw err;}
+      // The workflow's terminal event can itself switch projects. Check the
+      // scope here, not only in the provider or the post-write UI callback.
+      signal.throwIfAborted();
+      const output=exec.outputs.result;
       if(!D.isArtifact(output))throw new Error('公式处理器没有返回 DataTable Artifact。');
-      ctx.data.artifacts.upsert(output);options.onOutput?.(output,exec);return output;
+      ctx.data.artifacts.upsert(output);
+      signal.throwIfAborted();
+      options.onOutput?.(output,exec);
+      signal.throwIfAborted();
+      return output;
     };
     ctx.commands.register(ID,handler,{domainCommand:{domain:'data-processing',version:'1.0.0',title:'公式派生列',replayable:true,inputSchema:{type:'object',properties:{artifactId:{type:'string'},parameters:{type:'object'}}},captureArgs:capture,inputs:args=>[{artifactId:args.artifactId,role:'main'}],algorithm:()=>({category:'workflow.processor',id:'formula.derived-column',version:ctx.manifest.version,provider:`${ctx.manifest.id}@${ctx.manifest.version}`}),parameters:args=>args.parameters||{},outputs:result=>result?.id?[{artifactId:result.id,role:'result'}]:[]}});
     return ID;

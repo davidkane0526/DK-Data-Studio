@@ -88,7 +88,7 @@ assert(nativeWorkspace.includes('overscroll-behavior-y:auto'),'Native Mobile nes
 const stableFileHashes={
   'src/plugins/data-center/controller.js':'8b63f932cd97c6657e03b671fd6239de82f162a9b7b0d08942cb9147575aff8f',
   'src/plugins/data-center/artifact-selection.js':'92ee60f53de971a91bdbdd07fb2fbe2bd159300eb19757172279946f4883f6a8',
-  'src/plugins/data-center/command-runtime.js':'bb3a89ded0c2997ccba4a2b881910fb567addb7302c3a2e2a495a80fff81d795',
+  'src/plugins/data-center/command-runtime.js':'3e65c7094e02544471fd4ebc616e0bd33344bffa59547069924fb7ac80861861',
   'src/plugins/pulse-analysis/analysis-service.js':'4fc900e81126a9bcb05677fe1bc87551d530898bd36e085c446d489cd09996b8',
   'src/plugins/pulse-analysis/controller.js':'5d2dd4f5195611655d7614520f5617c7646b5ee5d6d2be2d1df33313ef366ab8',
   'src/plugins/pulse-analysis/pulse-analysis-task.js':'04c4c91a0eb3b02aa4db3e54a653577aaf4cfa09b8a05062ca0074d50ef74b7e',

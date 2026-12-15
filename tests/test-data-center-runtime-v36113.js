@@ -17,12 +17,13 @@ const sandbox={
   console,
   window:{DKDSPluginModules:{define:(id,name,obj)=>modules.set(`${id}:${name}`,obj),get:(id,name)=>modules.get(`${id}:${name}`)||null},confirm:()=>true,prompt:()=>null},
   document:{},
-  setTimeout,clearTimeout,
+  setTimeout,clearTimeout,AbortController,
   requestAnimationFrame:fn=>fn()
 };
 sandbox.window.window=sandbox.window;
 sandbox.globalThis=sandbox.window;
 vm.createContext(sandbox);
+vm.runInContext(read('src/core/data/state-store.js'),sandbox,{filename:'state-store.js'});
 vm.runInContext(read('src/plugins/data-center/artifact-selection.js'),sandbox,{filename:'data-center/artifact-selection.js'});
 vm.runInContext(read('src/plugins/data-center/command-runtime.js'),sandbox,{filename:'data-center/command-runtime.js'});
 vm.runInContext(read('src/plugins/data-center/domain-runtime.js'),sandbox,{filename:'data-center/domain-runtime.js'});
@@ -63,9 +64,11 @@ const artifact={
   metadata:{adapter:'legacy-dataset',legacyDatasetPath:'legacy://VG=0',dataAssignments:['*']},
   source:{path:'legacy://VG=0'}
 };
-const state={schema:1,activeArtifactId:null,recipeName:'我的工作流',steps:[],savedRecipes:[],chart:{provider:'xy-line',parameters:{mode:'lines+markers'}}};
-const stateStore={get:()=>state,subscribe:()=>noop};
-const controller={store:stateStore,getState:()=>state,interaction:{bindView:()=>({dispose:noop})},select:noop};
+const initialState={schema:1,activeArtifactId:null,recipeName:'我的工作流',steps:[],savedRecipes:[],chart:{provider:'xy-line',parameters:{mode:'lines+markers'}}};
+const stateStore=sandbox.window.DKDSState.create(initialState),state=stateStore.get();
+const menus=new Map(),registry=new Map();
+const commands=require('../src/core/plugins/kernel/modules/commands/domain').createDomainCommandRuntime({artifacts:()=>ctx.data.artifacts,resolveCommand:id=>registry.get(id)});
+const controller={store:stateStore,getState:()=>stateStore.get(),interaction:{bindView:()=>({dispose:noop})},select:noop};
 let frameCalls=0;
 let resizeCalls=0;
 const D={
@@ -82,13 +85,16 @@ const metadataSnapshot=a=>({...a,artifactRevision:1,provenanceCount:a.provenance
 const ctx={
   manifest:{id:'builtin.data-center',version:'1.15.37'},
   modules:{require:name=>modules.get(`builtin.data-center:${name}`)},
-  commands:{register:()=>noop,run:()=>Promise.resolve(true)},
+  commands:{
+    register:(id,handler,meta)=>registry.set(id,{id,handler,meta,pluginId:ctx.manifest.id,pluginVersion:ctx.manifest.version}),
+    run:(id,args)=>commands.execute(registry.get(id),args,{source:'ui'})
+  },
   data:{
     model:D,formula:{},sources:{targets:()=>[]},
     artifacts:{listMetadata:()=>catalogRows.map(metadataSnapshot),columnMetadata:()=>artifact.columns.map(c=>({id:c.key,key:c.key,name:c.name,unit:c.unit,role:c.role,dtype:'number',length:c.values.length,metadata:{}})),readColumnRange:(_id,ref,{start=0,limit})=>{const c=artifact.columns.find(row=>row.key===ref)||artifact.columns[0];return {values:c.values.slice(start,start+limit),start,end:Math.min(c.values.length,start+limit),length:Math.min(limit,c.values.length-start),totalLength:c.values.length,artifactRevision:1};},get:id=>catalogRows.find(row=>row.id===id)||null,revision:()=>1,artifactRevision:()=>1,lineage:()=>({descendants:[]}),syncLegacy:()=>null}
   },
   ui:{
-    activities:{add:noop},pages:{add:()=>page},
+    activities:{add:noop},pages:{add:()=>page},menus:{add:row=>menus.set(row.id,row)},
     dom:{
       query:(selector,root=page)=>root?.querySelector?.(selector)||null,
       all:(selector,root=page)=>Array.from(root?.querySelectorAll?.(selector)||[]),
@@ -106,7 +112,7 @@ const ctx={
   workflow:{processors:{register:noop,list:()=>[]},analyzers:{register:noop,list:()=>[]},recipes:{register:noop,list:()=>[]},buildSequentialRecipe:()=>({})},
   charts:{register:noop,list:()=>[]},
   parameters:{defaults:(_schema,value)=>value||{},render:(_host,_schema,{value}={})=>({getValue:()=>value||{},validate:()=>({ok:true}),destroy:noop})},
-  runtime:{isAuxiliaryWindow:true},workspace:{openPage:()=>true},status:{set:noop},
+  runtime:{isAuxiliaryWindow:false},workspace:{openPage:()=>true},status:{set:noop},
   io:{clipboard:{writeText:noop}},platform:{onChange:()=>noop},
   events:{on:(name,fn)=>{const rows=handlers.get(name)||[];rows.push(fn);handlers.set(name,rows);}}
 };
@@ -230,6 +236,172 @@ const views={pageHtml:()=>'',attach:()=>presentationStub};
     strict.equal(saved,!!result);
   }
 
-  mounted.deactivate();
+  // Project restore replaces the Store value, not just the active id. A
+  // completed result belongs to the old scope even if ids/revisions collide.
+  const {actions,snapshot}=mounted.domain,store=ctx.data.artifacts;
+  const table=(name,x,id=name)=>model.createTable({id,name,columns:[
+    {key:'x',dtype:'number',values:[x,x+1]},{key:'y',dtype:'number',values:[2,3]}]});
+  const a=table('A',7),b=table('B',150),result=table('B-result',152);
+  const csv=menus.get('dc-export-table-csv'),png=menus.get('dc-export-chart-png');
+  const status=page.querySelector('#dcWorkflowStatus');
+  let chart=page.querySelector('#dcChart');
+  presentationStub.renewChartHost=()=>{
+    chart=new FakeNode('#dcChart');page.map.set('#dcChart',chart);return chart;
+  };
+  const writes=[],notices=[];
+  let downloaded=null;
+  store.columnMetadata=id=>metadataSnapshot(store.get(id)).columns;
+  store.readColumnRange=(id,key)=>({values:D.column(store.get(id),key).values});
+  store.publish=store.upsert=output=>{
+    writes.push(output.id);catalogRows.push(output);changed({type:'upsert'});return output;
+  };
+  store.batch=fn=>fn(store);
+  ctx.io.saveCsv=async text=>{downloaded=text;return true;};
+  ctx.status.set=text=>notices.push(text);
+  ctx.workflow.buildSequentialRecipe=recipe=>({...recipe,nodes:recipe.steps});
+  const provider={id:'xy-line',render:({artifact,container})=>{container.plot=artifact.id;}};
+  ctx.charts.list=()=>[provider];
+  ctx.ui.scientificPlot.purge=node=>{node.plot=null;};
+  ctx.ui.scientificPlot.saveImage=()=>chart.plot;
+  const open=async(source,reason='project-restore')=>{
+    catalogRows=source?[source]:[];
+    const next={...state,activeArtifactId:source?.id||null,recipeName:source?.name||'Empty',
+      chart:{provider:'xy-line',parameters:{}},steps:[{type:'processor',provider:'example',parameters:{}}]};
+    stateStore.restore(next,{reason});
+    await Promise.resolve();
+  };
+  const execution={id:'old-run',outputs:{result},nodeResults:{last:result}};
+  ctx.workflow.run=async()=>execution;
+  await open(b);
+  await actions.deriveFormula({artifactId:b.id});
+  strict.equal(commands.history()[0].outputs[0].artifactId,result.id);
+  strict.equal(snapshot().formula.lastOutputArtifactId,result.id);
+  await csv.onClick();strict.equal(downloaded,'x,y\n152,2\n153,3');
+  await open(a);
+  await actions.exportActiveTableCsv();strict.equal(downloaded,'x,y\n7,2\n8,3');
+  strict.equal(csv.availability(),true);strict.equal(png.availability(),true);
+  strict.equal(png.onClick(),a.id);strict.equal(snapshot().active.preview.rows[0].x,7);
+  strict.equal(snapshot().formula.lastOutputArtifactId,'');strict.equal(snapshot().workflow.lastExecution,null);
+  strict.equal(snapshot().state.activeArtifactId,a.id);strict.equal(snapshot().chart.artifactId,a.id);
+  strict.equal(page.querySelector('#dcRecipeName').value,'A');
+  actions.setRecipeName({value:'A only'});actions.setStepParameters({index:0,value:{n:42}});
+  strict.equal(stateStore.get().recipeName,'A only');strict.equal(stateStore.get().steps[0].parameters.n,42);
+  strict.equal(state.recipeName,'我的工作流');
+
+  // A valid current execution may export an intermediate table even if
+  // the final result isn't a table. Keep this behavior and publish once.
+  ctx.workflow.run=async()=>({id:'valid',outputs:{result:{id:'summary',kind:'result.analysis'}},nodeResults:{step:{table:result}}});
+  writes.length=0;
+  await actions.runWorkflow();
+  strict.deepEqual(writes,[result.id,'summary']);
+  strict.equal(snapshot().workflow.status.state,'done');strict.equal(snapshot().workflow.lastExecution.outputArtifactId,result.id);
+  await csv.onClick();strict.equal(downloaded,'x,y\n152,2\n153,3');
+  await open(null,'project-reset');
+  strict.equal(csv.availability(),false);strict.equal(png.availability(),false);
+  strict.equal(snapshot().chart.artifactId,'');strict.equal(snapshot().workflow.lastExecution,null);
+  await strict.rejects(actions.exportActiveTableCsv(),/DataTable/);
+
+  // Providers may ignore cancellation, fail late or trigger a switch
+  // synchronously while publishing. None may repopulate the next scope.
+  const gate=()=>{
+    let resolve,reject;
+    const promise=new Promise((ok,fail)=>{resolve=ok;reject=fail;});
+    return {promise,resolve,reject};
+  };
+  for(const route of ['formula','workflow'])for(const lateError of [false,true]){
+    for(const destination of ['other','bounce','reopen','reset']){
+      await open(b);
+      const pending=gate();let request;
+      ctx.workflow.run=(_recipe,args)=>{request=args;return pending.promise;};
+      writes.length=0;notices.length=0;
+      const run=route==='formula'?actions.deriveFormula({parameters:{}}):actions.runWorkflow();
+      strict.equal(request.inputs.main.id,b.id);
+      if(destination==='bounce')await open(a);
+      const target=destination==='other'?a:table('Reopened',77,b.id);
+      await open(target,destination==='reset'?'reset':'project-restore');
+      strict.equal(request.signal.aborted,true);
+      request.onProgress?.({index:2,total:3,provider:{name:'ignored'}});
+      if(lateError)pending.reject(new Error('late failure'));else pending.resolve(execution);
+      if(route==='formula'){
+        await strict.rejects(run,{name:'AbortError',code:'WORKFLOW_PROJECT_CHANGED'});
+        strict.equal(commands.history()[0].outputs.length,0);
+        strict.notEqual(commands.history()[0].status,'completed');
+      }else await run;
+      strict.deepEqual(writes,[]);strict.deepEqual(notices,[]);
+      strict.equal(status.textContent,'尚未运行。');
+      const now=snapshot();
+      strict.equal(now.workflow.status.state,'idle');strict.equal(now.workflow.lastExecution,null);
+      strict.equal(now.formula.lastOutputArtifactId,'');strict.equal(now.chart.artifactId,target.id);
+      strict.equal(now.active.name,target.name);strict.equal(now.state.activeArtifactId,target.id);
+      strict.equal(now.workflow.recipeName,target.name);
+      strict.equal(JSON.stringify(stateStore.snapshot()).includes(result.id),false);
+      await csv.onClick();strict.equal(downloaded,target===a?'x,y\n7,2\n8,3':'x,y\n77,2\n78,3');
+    }
+  }
+
+  // The designated current result wins even when the last published
+  // intermediate table is a different one. Explicit selection clears it.
+  const other=table('intermediate',42);
+  await open(b);
+  ctx.workflow.run=async()=>({outputs:{result},nodeResults:{first:result,second:other}});
+  await actions.runWorkflow();
+  strict.equal(snapshot().active.id,other.id);strict.equal(snapshot().chart.artifactId,result.id);
+  await csv.onClick();strict.equal(downloaded,'x,y\n152,2\n153,3');
+  actions.activateArtifact({id:other.id});
+  await csv.onClick();strict.equal(downloaded,'x,y\n42,2\n43,3');
+
+  // Synchronous artifact listeners can switch projects during the first
+  // write. They must not redirect a second write, history output or UI.
+  const upsert=store.upsert;
+  for(const formula of [true,false]){
+    await open(b);
+    writes.length=0;notices.length=0;
+    store.publish=store.upsert=output=>{upsert(output);void open(a);return output;};
+    if(formula){
+      await strict.rejects(actions.deriveFormula({parameters:{}}),{code:'WORKFLOW_PROJECT_CHANGED'});
+      strict.deepEqual(commands.history()[0].outputs,[]);
+    }else await actions.runWorkflow();
+    strict.deepEqual(writes,[result.id]);strict.deepEqual(notices,[]);
+    strict.deepEqual(catalogRows,[a]);strict.equal(snapshot().chart.artifactId,a.id);
+    strict.equal(snapshot().workflow.lastExecution,null);
+  }
+  store.publish=store.upsert=upsert;
+
+  // A stale renderer writes AFTER the next project is ready and waits
+  // indefinitely before settling. Inspect the live export in that window.
+  const draw=provider.render;
+  for(const target of [a,null])for(const rejectLate of [false,true]){
+    const pending=gate(),settle=gate();
+    provider.render=async request=>{
+      if(request.artifact.id!==b.id)return draw(request);
+      await pending.promise;draw(request);await settle.promise;
+      if(rejectLate)throw new Error('late chart error');
+    };
+    await open(b);const previous=chart;await open(target);
+    pending.resolve();await new Promise(done=>setImmediate(done));
+    strict.equal(previous.plot,b.id);
+    strict.equal(chart.plot,target?.id||null);
+    strict.notEqual(previous,chart);
+    strict.equal(png.onClick(),target?.id||false);
+    settle.resolve();await new Promise(done=>setImmediate(done));
+    strict.equal(chart.plot,target?.id||null);
+    strict.equal(png.availability(),!!target);
+    if(!target)strict.equal(png.onClick(),false);
+  }
+  provider.render=draw;
+  await open(a);
+  ctx.workflow.run=async()=>{throw new Error('current failure');};
+  await actions.runWorkflow();strict.equal(snapshot().workflow.status.state,'error');
+  strict.match(status.textContent,/current failure/);
+  const pending=gate();
+  ctx.workflow.run=()=>pending.promise;
+  const running=actions.deriveFormula({parameters:{}});
+  writes.length=0;
+  mounted.deactivate();pending.resolve(execution);
+  await strict.rejects(running,{name:'AbortError'});strict.deepEqual(writes,[]);
+  strict.equal(stateStore.listeners.size,0);
+  const oldText=status.textContent;
+  stateStore.restore(initialState,{reason:'project-restore'});
+  strict.equal(status.textContent,oldText);
   console.log('v3.61.14 Data Center executable mount + Artifact render smoke passed.');
 })().catch(err=>{console.error(err?.stack||err);process.exit(2);});

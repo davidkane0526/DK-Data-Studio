@@ -9,10 +9,10 @@
       const artifactRevision=ctx.data.artifacts.artifactRevision(artifact.id),traces=ys.map(y=>({x:x.values,y:y.values,mode:parameters.mode||'lines+markers',name:y.name,artifactId:artifact.id,artifactRevision,seriesId:D.seriesId(artifact,y.key),...(Array.isArray(artifact.rowIds)?{rowIds:artifact.rowIds}:{rowIdAt:index=>D.rowId(artifact,index)}),hovertemplate:`${esc(x.name)}=%{x}<br>${esc(y.name)}=%{y}<extra>${esc(y.name)}</extra>`}));
       return ctx.ui.scientificPlot.react(container,traces,{margin:{l:72,r:22,t:30,b:62},xaxis:{title:`${x.name}${x.unit?` (${x.unit})`:''}`,automargin:true},yaxis:{title:ys.length===1?`${ys[0].name}${ys[0].unit?` (${ys[0].unit})`:''}`:'Value',automargin:true},legend:{orientation:'h',y:1.08},showlegend:parameters.showLegend!==false,hovermode:'closest',autosize:true},{responsive:true,displaylogo:false,scrollZoom:true},{interaction:controller?.interaction,source:'data-center-chart',renderKey:`data-center:${artifact.id}:${artifactRevision}:${JSON.stringify(parameters||{})}`,legendPolicy:{link:true,linkGroup:`data-center:${artifact.id}:legend`},traceEntity:(trace,index)=>{const y=ys[index];if(!y)return {id:artifact.id,type:'data-center.artifact',label:artifact.name};const ref=ctx.ui.selection.refs.series(artifact.id,D.seriesId(artifact,y.key),{artifactRevision});return {id:`data-center.column:${artifact.id}:${y.key}`,type:'data-center.column',parents:[artifact.id],label:y.name,ref,metadata:{columnId:String(y.key),name:y.name,unit:y.unit,role:y.role}};}});
     }});
-    let panel=null,renderRevision=0;
+    let panel=null,caption=null,renderRevision=0,draws={pending:0},previewReady=false;
     const providers=()=>{const a=currentOutputArtifact();return ctx.charts.list().filter(p=>!p.inputKinds?.length||!a||p.inputKinds.includes(a.kind));};
     function clearPreview(message='选择 DataTable 后可配置图形。'){
-      renderRevision+=1;const host=query('#dcChart');if(!host)return false;try{ctx.ui.scientificPlot.purge?.(host);}catch{}try{ctx.ui.scientificPlot.get?.(host)?.dispose?.();}catch{}host.replaceChildren();if(message)ctx.ui.dom.html(host,`<div class="empty-state">${esc(message)}</div>`);return true;
+      previewReady=false;renderRevision+=1;const host=query('#dcChart');if(!host)return false;try{ctx.ui.scientificPlot.purge?.(host);}catch{}try{ctx.ui.scientificPlot.get?.(host)?.dispose?.();}catch{}host.replaceChildren();if(message)ctx.ui.dom.html(host,`<div class="empty-state">${esc(message)}</div>`);caption=host.firstElementChild;return true;
     }
     function renderParams(){
       const state=getState(),a=currentOutputArtifact();panel?.destroy?.();const provider=ctx.charts.list().find(x=>x.id===query('#dcChartProvider')?.value);
@@ -21,13 +21,55 @@
       panel=(spec.mountParameterForm||ctx.parameters.render)(query('#dcChartParams'),provider.parameterSchema||{fields:[]},{value:defaults,context:{table:a},compact:true,autoFit:true,layoutOwner:'host',onChange:value=>{state.chart.parameters=value;spec.onStateChange?.('chart-parameters');schedule('parameter-change');}});state.chart.parameters=panel.getValue();
     }
     function renderControls(){const state=getState(),rows=providers(),select=query('#dcChartProvider');if(!select)return;ctx.ui.dom.html(select,rows.map(p=>`<option value="${esc(p.id)}">${esc(p.name||p.id)}</option>`).join(''));if(rows.some(p=>p.id===state.chart.provider))select.value=state.chart.provider;else state.chart.provider=select.value||'';select.hidden=rows.length<=1;select.title=rows.length>1?'切换 Chart Provider':'';renderParams();}
-    async function render({silent=false}={}){const state=getState(),a=currentOutputArtifact(),select=query('#dcChartProvider'),provider=ctx.charts.list().find(x=>x.id===select?.value);if(!a||!provider||a.kind!=='data.table'){clearPreview();return false;}const valid=panel?.validate?.();if(valid&&!valid.ok){if(!silent)ctx.status.set('图形参数存在错误。');return false;}state.chart.parameters=panel?.getValue?.()||state.chart.parameters||{};const revision=++renderRevision;try{await Promise.resolve(provider.render({container:query('#dcChart'),artifact:a,parameters:state.chart.parameters,context:{page:page?.()||null}}));if(revision!==renderRevision)return false;ctx.ui.dom.frame(()=>resize());return true;}catch(err){if(revision!==renderRevision)return false;const host=query('#dcChart');if(host&&!ctx.ui.dom.query('.dkds-scientific-chart-host',host))ctx.ui.dom.html(host,`<div class="empty-state">图形预览失败：${esc(err?.message||err)}</div>`);ctx.status.set(`绘图失败：${err?.message||err}`);return false;}}
+    function resetProject(){
+      const retired=draws;
+      draws={pending:0};
+      clearPreview('');
+      // A provider can draw first and resolve much later. A post-await
+      // revision check alone cannot protect the visible/exportable host.
+      if(retired.pending)spec.renewChartHost();
+    }
+    async function render({silent=false}={}){
+      const state=getState(),a=currentOutputArtifact(),select=query('#dcChartProvider');
+      const provider=ctx.charts.list().find(x=>x.id===select?.value);
+      if(!a||!provider||a.kind!=='data.table'){clearPreview();return false;}
+      const valid=panel?.validate?.();
+      if(valid&&!valid.ok){if(!silent)ctx.status.set('图形参数存在错误。');return false;}
+      state.chart.parameters=panel?.getValue?.()||state.chart.parameters||{};
+      const revision=++renderRevision,scope=draws,container=query('#dcChart');
+      scope.pending+=1;
+      try{
+        // The renderer appends to the PlotView host; do not retain a
+        // previous empty/error caption above the next project's axes.
+        caption?.remove();caption=null;
+        await provider.render({container,artifact:a,parameters:state.chart.parameters,context:{page:page?.()||null}});
+        if(revision!==renderRevision)return false;
+        previewReady=true;
+        ctx.ui.dom.frame(()=>resize());
+        return true;
+      }catch(err){
+        if(revision!==renderRevision)return false;
+        const host=query('#dcChart');
+        if(host&&!ctx.ui.dom.query('.dkds-scientific-chart-host',host)){
+          ctx.ui.dom.html(host,`<div class="empty-state">图形预览失败：${esc(err?.message||err)}</div>`);
+          caption=host.firstElementChild;
+        }
+        ctx.status.set(`绘图失败：${err?.message||err}`);
+        return false;
+      }finally{
+        scope.pending-=1;
+        if(scope!==draws&&!scope.pending){
+          try{ctx.ui.scientificPlot.purge?.(container);}catch{}
+          container?.replaceChildren();
+        }
+      }
+    }
     function schedule(reason='auto'){const revision=++renderRevision;ctx.ui.dom.frame(()=>{if(revision!==renderRevision)return;void render({silent:reason!=='manual'});});}
     function resize(){try{ctx.ui.scientificPlot.resize(query('#dcChart'));}catch{}}
     function setProvider(value){const state=getState();state.chart.provider=String(value??'');const select=query('#dcChartProvider');if(select)select.value=state.chart.provider;renderParams();spec.onStateChange?.('chart-provider');schedule('domain-provider-change');return true;}
     function setParameters(value){const state=getState();state.chart.parameters=D.deepClone(value||{});panel?.setValue?.(state.chart.parameters);spec.onStateChange?.('chart-parameters');schedule('domain-parameter-change');return true;}
-    function dispose(){renderRevision+=1;panel?.destroy?.();panel=null;try{ctx.ui.scientificPlot.get?.(query('#dcChart'))?.dispose?.();}catch{}}
-    return Object.freeze({providers,renderControls,renderParams,render,schedule,resize,setProvider,setParameters,dispose});
+    function dispose(){draws={pending:0};previewReady=false;renderRevision+=1;panel?.destroy?.();panel=null;try{ctx.ui.scientificPlot.get?.(query('#dcChart'))?.dispose?.();}catch{}}
+    return Object.freeze({providers,resetProject,hasPreview:()=>previewReady,renderControls,renderParams,render,schedule,resize,setProvider,setParameters,dispose});
   }
   window.DKDSPluginModules.define('builtin.data-center','chart-runtime',Object.freeze({create}));
 })();

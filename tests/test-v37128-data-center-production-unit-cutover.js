@@ -43,7 +43,7 @@ assert(parity.cutover?.status?.includes('production-unit')&&parity.cutover?.doma
 // preserving a whole-file hash would block legitimate Unit-owned mobile layout fixes.
 const mobileCss=read('src/plugins/data-center/mobile.css');
 assert(mobileCss.includes('.dc-main')&&mobileCss.includes('--dc-main-columns')&&mobileCss.includes('--dc-main-areas'),'Data Center accepted responsive layout contract must remain explicit.');
-for(const [rel,expected] of [['controller.js','8b63f932cd97c6657e03b671fd6239de82f162a9b7b0d08942cb9147575aff8f'],['artifact-selection.js','92ee60f53de971a91bdbdd07fb2fbe2bd159300eb19757172279946f4883f6a8'],['command-runtime.js','bb3a89ded0c2997ccba4a2b881910fb567addb7302c3a2e2a495a80fff81d795']]){
+for(const [rel,expected] of [['controller.js','8b63f932cd97c6657e03b671fd6239de82f162a9b7b0d08942cb9147575aff8f'],['artifact-selection.js','92ee60f53de971a91bdbdd07fb2fbe2bd159300eb19757172279946f4883f6a8'],['command-runtime.js','3e65c7094e02544471fd4ebc616e0bd33344bffa59547069924fb7ac80861861']]){
   const actual=crypto.createHash('sha256').update(fs.readFileSync(`src/plugins/data-center/${rel}`)).digest('hex');
   assert.strictEqual(actual,expected,`Data Center accepted non-presentation owner changed during cutover: ${rel}`);
 }
