@@ -41,5 +41,60 @@ assert.throws(()=>runtime.createLayout(parent,{variant:'identity',geometry:{padd
 assert.throws(()=>runtime.createLayout(parent,{variant:'identity',responsiveGeometry:[{maxWidth:777,geometry:{width:'100%'}}]}),/UNIT_LAYOUT_BREAKPOINT_FORBIDDEN/,'Unit layout must reject unpublished responsive breakpoints.');
 const decorated=new FakeElement('section');parent.appendChild(decorated);runtime.applyLayout(decorated,{variant:'identity',geometry:{minHeight:'220px',boxSizing:'border-box'}});assert.strictEqual(decorated._style['min-height'],'220px');assert.strictEqual(decorated._style['box-sizing'],'border-box');assert.strictEqual(decorated.dataset.dkdsUnitLayoutDecorator,'true');
 
+// CSSOM expands place-items into two slots. Model its remove/set behavior
+// to ensure a later shorthand cleanup cannot erase explicit flex alignment.
+function alignmentTarget(){
+  const el=new FakeElement('div');
+  el._style=new Proxy({},{
+    set(style,key,value){
+      if(key==='place-items'){
+        style['align-items']=value;
+        style['justify-items']=value;
+      }else style[key]=value;
+      return true;
+    },
+    deleteProperty(style,key){
+      if(key==='place-items'){
+        delete style['align-items'];
+        delete style['justify-items'];
+      }else delete style[key];
+      return true;
+    }
+  });
+  return parent.appendChild(el);
+}
+const alignment=el=>[el._style['align-items'],el._style['justify-items']];
+for(const display of ['flex','inline-flex']){
+  for(const key of ['alignItems','align-items']){
+    for(const value of ['center','baseline','end','flex-start','flex-end','start','stretch']){
+      const el=alignmentTarget();
+      runtime.applyLayout(el,{variant:'identity',geometry:{display,[key]:value}});
+      assert.deepStrictEqual(alignment(el),[value,undefined],display+' '+key+':'+value);
+    }
+  }
+  const both=alignmentTarget();
+  runtime.applyLayout(both,{variant:'identity',geometry:{display,alignItems:'end',placeItems:'center'}});
+  assert.deepStrictEqual(alignment(both),['center','center'],'place-items retains precedence');
+}
+const adaptive=alignmentTarget();
+adaptive.clientWidth=900;
+runtime.applyLayout(adaptive,{variant:'identity',geometry:{display:'grid',alignItems:'end'},responsiveGeometry:[
+  {maxWidth:760,geometry:{display:'flex',alignItems:'flex-start'}},
+  {maxWidth:520,geometry:{placeItems:'center'}}
+]});
+const reflow=observers.at(-1).cb;
+for(const [width,align,justify] of [
+  [900,undefined,undefined],[720,'flex-start',undefined],[500,'center','center'],
+  [720,'flex-start',undefined],[900,undefined,undefined],[500,'center','center']
+]){
+  adaptive.clientWidth=width;reflow();
+  assert.deepStrictEqual(alignment(adaptive),[align,justify],'responsive alignment at '+width);
+}
+const implicit=alignmentTarget();
+runtime.applyLayout(implicit,{variant:'row'});
+assert.deepStrictEqual(alignment(implicit),[undefined,undefined],'legacy recipe still defers to stylesheet alignment');
+assert.throws(()=>runtime.applyLayout(alignmentTarget(),{variant:'identity',geometry:{display:'flex',alignItems:'safe center'}}),/UNIT_LAYOUT_GEOMETRY_VALUE_FORBIDDEN/);
+
 for(const fn of cleanups.reverse())fn();
+assert.deepStrictEqual(alignment(adaptive),[undefined,undefined],'dispose releases both alignment slots');
 console.log(`SDK 1.51 layout recipe runtime PASS (${Object.keys(LAYOUT_RECIPES).length} recipes)`);

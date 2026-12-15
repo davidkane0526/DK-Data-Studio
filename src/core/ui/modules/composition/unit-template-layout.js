@@ -26,8 +26,16 @@ const SHORTHAND_FAMILIES=Object.freeze({
   overflow:Object.freeze(['overflow-x','overflow-y']),
   gap:Object.freeze(['row-gap','column-gap'])
 });
-function applyActiveStyle(node,active={}){
+function applyActiveStyle(node,active={},variant){
   const handled=new Set();
+  // Removing place-items also clears align-items. For explicit identity flex
+  // geometry, clear the shorthand first; leave grid and recipe defaults under
+  // their existing stylesheet ownership. A supplied place-items still wins.
+  if(variant==='identity'&&(active.display==='flex'||active.display==='inline-flex')
+    &&active['align-items']!==undefined&&active['place-items']===undefined){
+    remove(node,'place-items');
+    handled.add('place-items');
+  }
   for(const [shorthand,members] of Object.entries(SHORTHAND_FAMILIES)){
     if(active[shorthand]!==undefined){
       // CSSOM longhands override their shorthand. Clear any stale longhand first,
@@ -142,7 +150,7 @@ class LayoutUnitRuntime extends FoundationUnitRuntime {
       const target=measure(),width=Math.max(0,Number(target?.clientWidth)||Number(node.clientWidth)||Number(parent?.clientWidth)||0);
       const active={...normalizedStyle(responsiveRecipe(recipe,width)),...geometry};
       for(const patch of activeResponsiveGeometry(responsiveGeometry,width))Object.assign(active,patch.geometry);
-      applyActiveStyle(node,active);node.dataset.dkdsUnitLayoutResponsive=String(width||0);
+      applyActiveStyle(node,active,variant);node.dataset.dkdsUnitLayoutResponsive=String(width||0);
     };
     node.__dkdsUnitLayoutReflow=apply;
     apply();let ro=null;const hasResponsive=(Array.isArray(recipe.responsive)&&recipe.responsive.length)||responsiveGeometry.length;if(hasResponsive&&globalThis.ResizeObserver){ro=new ResizeObserver(apply);const observed=new Set([node,responsiveTarget,parent].filter(row=>row&&row.nodeType===1));for(const row of observed)ro.observe(row);}this.scope.track(()=>{try{ro?.disconnect?.();}catch{}releaseInlineConstraint?.();for(const property of ALL_PROPERTIES)remove(node,property);delete node.__dkdsUnitLayoutReflow;delete node.dataset.dkdsUnitInlinePreferredMin;delete node.dataset.dkdsUnitInlineConstraint;});return node;
