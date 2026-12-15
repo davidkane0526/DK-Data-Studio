@@ -28,8 +28,8 @@ function hook(name, bindings) {
 
 function fixture(bytes, opts = {}) {
   const size = opts.size ?? bytes.length, reported = opts.reported ?? size;
-  const calls = [], reads = [], transactions = [], packages = new Map(), grants = new Map(), streams = new Set();
-  const asset = { name: 'selected.dkplugin', size, uri: opts.uri || (opts.expo ? 'file:///cache/selected' : 'content://fixture/selected') };
+  const calls = [], reads = [], pickerOptions = [], transactions = [], packages = new Map(), grants = new Map(), streams = new Set();
+  const asset = { name: opts.name || 'selected.dkplugin', size, uri: opts.uri || (opts.expo ? 'file:///cache/selected' : 'content://fixture/selected') };
   const nativeHost = opts.expo ? undefined : {
     openDocumentsExtended: () => opts.cancel ? [] : [asset],
     openDocumentRead: opts.unsupported ? undefined : () => {
@@ -46,7 +46,7 @@ function fixture(bytes, opts = {}) {
     },
     closeDocumentRead: token => streams.delete(token)
   };
-  const DocumentPicker = { getDocumentAsync: () => ({ assets: [asset] }) };
+  const DocumentPicker = { getDocumentAsync: options => { pickerOptions.push(options); return opts.cancel ? { canceled: true } : { assets: [asset] }; } };
   const FileSystem = {
     cacheDirectory: 'file:///cache/', EncodingType: { Base64: 'base64' },
     readAsStringAsync(uri, options) {
@@ -104,8 +104,20 @@ function fixture(bytes, opts = {}) {
     assert.deepEqual(packages, before);
     return result;
   }
-  return { select, api: window.electronAPI, recovery: window.DKDSMobilePackageRecoveryHost, window, reads, calls, packages, transactions };
+  return { select, api: window.electronAPI, recovery: window.DKDSMobilePackageRecoveryHost, window, reads, calls, packages, transactions, pickerOptions, grants };
 }
+
+test('Android PDF reference picker neither copies, returns a URI, nor grants a content read', async () => {
+  const f=fixture(Buffer.from('synthetic PDF bytes'),{name:'paper.pdf',uri:'content://private/synthetic-document'});
+  assert.deepEqual(structuredClone(await f.api.pickPdfReference()),{name:'paper.pdf',size:19});
+  assert.deepEqual(structuredClone(f.pickerOptions),[{type:'application/pdf',multiple:false,copyToCacheDirectory:false}]);
+  assert(f.calls.some(row=>row.type==='pickPdfReference'));
+  assert(!f.calls.some(row=>['openFiles','readFile','openFileRead','readFileReadChunk'].includes(row.type)));
+  assert.equal(f.reads.length,0);
+  assert.equal(f.grants.size,0);
+  const cancel=fixture(archive,{cancel:true});
+  assert.equal(await cancel.api.pickPdfReference(),null);
+});
 
 test('Web/preview cannot select a package; native picker cancellation grants nothing', async () => {
   const web = fixture(archive, { web: true });

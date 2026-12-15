@@ -39,6 +39,10 @@
       "path": "src/app/modules/scientific-panels-export.js"
     },
     {
+      "id": "app/project-references",
+      "path": "src/app/modules/project-references.js"
+    },
+    {
       "id": "app/project-persistence",
       "path": "src/app/modules/project-persistence.js"
     },

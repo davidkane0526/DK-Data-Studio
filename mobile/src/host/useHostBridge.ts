@@ -97,7 +97,7 @@ export function useHostBridge(setShell: React.Dispatch<React.SetStateAction<Rend
   const hostRequest = useCallback((method: string, payload: any = {}) => {
     const id = `host-${Date.now()}-${Math.random().toString(36).slice(2)}`;
     return new Promise<any>((resolve, reject) => {
-      const interactiveFileCommand = method === 'command' && ['import', 'file.open', 'file.folder', 'project.open', 'project.save', 'connectivity.smb.open'].includes(String(payload?.id || ''));
+      const interactiveFileCommand = method === 'command' && ['import', 'file.open', 'file.folder', 'file.reference', 'project.open', 'project.save', 'connectivity.smb.open'].includes(String(payload?.id || ''));
       hostPending.current.set(id, { resolve, reject, timer: null, method, payload, timeoutMs: interactiveFileCommand ? 10 * 60 * 1000 : 45 * 1000 });
       if (hostReady.current && appStateRef.current === 'active') dispatchHostRequest(id);
       else hostQueue.current.push(id);

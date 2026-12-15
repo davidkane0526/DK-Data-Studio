@@ -63,7 +63,11 @@ const row=tools.get(text(id));if(!row)throw new Error(`Studio kernel tool not fo
     // Deny before errors can echo argument names. Validate direct plots too.
     if(row.handler===denyRead)return row.handler();
     if(automated||name==='plot.render')checkArguments(row,args||{});
-    return await row.handler(clone(args)||{},context||{},row);}
+    const refs=source==='ai-agent'?host.projectReferenceAgent:null;
+    refs?.before(name,args);
+    const value=await row.handler(clone(args)||{},context||{},row);
+    return refs?refs.after(name,args,value):value;
+  }
   function checkArguments(row,args){
     const schema=row.inputSchema||{},known=Object.keys(schema.properties||{});
     const unknown=schema.additionalProperties===false?Object.keys(args).filter(key=>!known.includes(key)):[];

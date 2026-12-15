@@ -407,6 +407,12 @@
       recordingUnsupported:'安卓请用系统下拉菜单里的「屏幕录制」'
     }:{}),
 
+    pickPdfReference: async()=>{
+      if(nativeBridge)return nativeCall('pickPdfReference');
+      const [file]=await chooseFiles({multiple:false,accept:'.pdf,application/pdf'});
+      return file?{name:file.name,size:file.size}:null;
+    },
+
     openDataFiles: async()=>{
       if(nativeBridge){
         const assets=await nativeCall('openFiles',{multiple:true,type:studioReadableMimeTypes});

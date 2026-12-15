@@ -31,6 +31,7 @@ export function useShellActions(shell: RendererShellState, hostRequest: HostRequ
         if (!result?.handled) exitAfterUnhandledBack();
       } else if (action === 'import' || action === 'file-open') await hostRequest('command', { id: 'file.open' });
       else if (action === 'file-folder') await hostRequest('command', { id: 'file.folder' });
+      else if (action === 'file-reference') await hostRequest('command', { id: 'file.reference' });
       else if (action === 'smb-open') await hostRequest('command', { id: 'connectivity.smb.open' });
       else if (action === 'ai-settings') await hostRequest('command', { id: 'connectivity.ai.settings' });
       else if (action === 'ai-chat') await hostRequest('command', { id: 'connectivity.ai.chat' });

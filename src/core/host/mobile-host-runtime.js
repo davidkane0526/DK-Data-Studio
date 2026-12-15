@@ -184,6 +184,7 @@
       import:configured.importFiles,
       'file.open':configured.openAnyFiles||configured.importFiles,
       'file.folder':configured.openAnyDirectory,
+      'file.reference':configured.addDocumentReference,
       'project.open':configured.openProject,
       'project.save':configured.saveProject,
       'project.new':configured.newProject,

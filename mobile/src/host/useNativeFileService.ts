@@ -73,6 +73,17 @@ export function useNativeFileService() {
     });
   }, []);
 
+  const pickPdfReference = useCallback(async () => {
+    // This is metadata only: do not copy to cache or allocate a read token.
+    try {
+      const result = await DocumentPicker.getDocumentAsync({
+        type: 'application/pdf', multiple: false, copyToCacheDirectory: false,
+      });
+      const asset = result.canceled ? null : result.assets?.[0];
+      return asset ? { name: asset.name, size: asset.size ?? null } : null;
+    } catch { throw new Error('无法获取所选 PDF 的文件元数据。'); }
+  }, []);
+
   const registerDocumentUri = useCallback((payload: { uri?: string; name?: string; size?: number; mimeType?: string }) => {
     const uri=String(payload?.uri||'').trim();if(!uri)throw new Error('文档 URI 无效。');
     const name=String(payload?.name||'document'),size=Math.max(0,Number(payload?.size)||0),mimeType=String(payload?.mimeType||'');
@@ -124,5 +135,5 @@ export function useNativeFileService() {
     nativeFiles.current.clear();
   }, []);
 
-  return { openFiles, registerDocumentUri, readFile, openFileRead, readFileReadChunk, closeFileRead, releaseFiles, resetNativeFiles, shareTextFile, shareBase64File };
+  return { openFiles, pickPdfReference, registerDocumentUri, readFile, openFileRead, readFileReadChunk, closeFileRead, releaseFiles, resetNativeFiles, shareTextFile, shareBase64File };
 }

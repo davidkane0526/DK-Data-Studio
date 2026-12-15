@@ -7,6 +7,7 @@ import type { HostResponse, NativeRequest } from './protocol';
 type FileService = {
   openFiles: (request: NativeRequest) => Promise<any[]>;
   registerDocumentUri: (payload: { uri?: string; name?: string; size?: number; mimeType?: string }) => any;
+  pickPdfReference: () => Promise<{name: string; size: number | null} | null>;
   readFile: (token: string) => Promise<string>;
   openFileRead: (token: string, pluginSelection?: boolean) => Promise<any>;
   readFileReadChunk: (token: string, offset: number, length: number) => Promise<any>;
@@ -30,6 +31,7 @@ export function useNativeRequestRouter(
     try {
       if (req.type === 'ready') { resolveWeb(req.id, true, true); return; }
       if (req.type === 'openFiles') { resolveWeb(req.id, true, await files.openFiles(req)); return; }
+      if (req.type === 'pickPdfReference') { resolveWeb(req.id, true, await files.pickPdfReference()); return; }
       if (req.type === 'registerDocumentUri') { resolveWeb(req.id, true, files.registerDocumentUri(req.payload || {})); return; }
       if (req.type === 'readFile') { resolveWeb(req.id, true, await files.readFile(req.payload?.token)); return; }
       if (req.type === 'openFileRead') { resolveWeb(req.id, true, await files.openFileRead(req.payload?.token, req.payload?.selection === 'plugin')); return; }

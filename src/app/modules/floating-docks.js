@@ -59,6 +59,11 @@ document.querySelectorAll('.panel-close').forEach(b=>b.onclick=()=>{
 $('#openBtn').onclick=()=>openImportWorkbench(); $('#saveProjectBtn').onclick=saveProject;
 const dataCenterSystemBtn=$('#dataCenterSystemBtn');if(dataCenterSystemBtn)dataCenterSystemBtn.onclick=()=>openPluginActivityWindow('data-center');
 $('#importChooseFilesBtn').onclick=addImportFiles;
+const addDocumentReference=$('#importDocumentReferenceBtn');
+if(addDocumentReference&&typeof window.electronAPI?.pickPdfReference==='function'){
+  addDocumentReference.classList.remove('hidden');
+  addDocumentReference.onclick=()=>void deps.references.addSelected();
+}
 $('#importCloseBtn').onclick=closeImportWorkbench;
 $('#importCancelBtn').onclick=closeImportWorkbench;
 $('#importCommitBtn').onclick=commitImportWorkbench;

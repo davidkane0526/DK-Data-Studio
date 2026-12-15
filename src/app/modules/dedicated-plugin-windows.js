@@ -395,6 +395,7 @@ async function initializePluginArchitecture(){
     importFiles:()=>importFiles(),
     openAnyFiles:()=>openFilesAuto(),
     openAnyDirectory:()=>openDirectoryAuto(),
+    addDocumentReference:()=>deps.references.addSelected(),
     openProject:()=>openProject(),
     saveProject:()=>saveProject(),
     newProject:()=>createProjectTab(null,true),
@@ -419,7 +420,8 @@ async function initializePluginArchitecture(){
     if(method==='command'&&payload.id==='project.redo')return systemRedo();
     throw new Error(`Unsupported Studio Core control: ${method}`);
   };
-  window.DKDSConnectivity?.configure?.({snapshot:connectivitySnapshot,invoke:connectivityInvoke});
+  window.DKDSConnectivity?.configure?.({snapshot:connectivitySnapshot,invoke:connectivityInvoke,
+    validateReferenceGrant:grant=>deps.references.validateGrant(grant)});
 
   const kernelArtifactApi=()=>artifactHostApi();
   const kernelArtifactUpsert=(artifact,label='AI 修改数据对象')=>{
@@ -454,8 +456,10 @@ async function initializePluginArchitecture(){
   };
   const kernelPlotRender=async args=>{const traces=Array.isArray(args?.traces)?window.DKDSData.deepClone(args.traces):[];if(!traces.length)throw new Error('No plottable traces were supplied.');const panel=kernelPlotPanel();panel.classList.remove('hidden');panel.querySelector('.drag-handle strong').textContent=String(args?.title||'AI Plot');const target=panel.querySelector('.dkds-kernel-plot');const layout={autosize:true,margin:{l:64,r:24,t:34,b:54},showlegend:true,hovermode:'closest',...(args?.layout||{})};await window.DKDSCharts.react(target,traces,layout,{responsive:true,displayModeBar:true,scrollZoom:true,doubleClick:'reset'});return {ok:true,id:panel.id,traceCount:traces.length};};
   const kernelRuntimeStatus=async()=>({host:await window.electronAPI?.getRuntimeStatus?.(),charts:window.DKDSCharts?.runtimeState?.()||null,performance:window.DKDSPerformance?.snapshot?.()||null,plugins:window.DKDSPlugins?.diagnostics?.()||null,kernel:window.DKDSKernel?.describe?.()||null});
+  deps.references.registerKernelTools(window.DKDSKernel);
   window.DKDSKernel?.configure?.({
     captureWorkflowScope:deps.artifacts.captureWorkflowScope,
+    projectReferenceAgent:deps.references.agentDispatch,
     projectSnapshot:connectivitySnapshot,
     projectList:()=> (state.projectTabs||[]).map(tab=>({id:String(tab.id),title:String(tab.title||'未命名项目'),active:tab.id===state.activeProjectTabId,dirty:!!tab.dirty})),
     projectSwitch:id=>switchProjectTab(String(id||'')),projectNew:args=>createProjectTab(String(args?.title||'').trim()||null,true),projectOpen:()=>openProject(),projectSave:()=>saveProject(),
@@ -491,19 +495,27 @@ async function initializePluginArchitecture(){
   window.DKDSCapabilities?.register?.('core','core.ai-context',{
     kind:'service',title:'AI Mention Context',version:'1.0.0',remote:false,
     methods:{
+      referenceScope:()=>deps.references.scope(),
+      references:query=>deps.references.catalog({query}),
       catalog:async()=>{
-        const artifacts=await window.DKDSKernel?.call?.('data.artifacts.list',{includeTransient:true})||[];
+        const artifacts=(await window.DKDSKernel?.call?.('data.artifacts.list',{includeTransient:true})||[]).filter(row=>row.semanticType!=='documents.reference');
         const plots=await window.DKDSKernel?.call?.('plot.inspect',{limit:50})||[];
         const results=artifacts.filter(row=>String(row.kind||'')==='result'||String(row.kind||'').startsWith('result.')||String(row.semanticType||'').startsWith('result.'));
         return {artifacts,plots,results};
       },
       resolve:async refs=>{
-        const plots=await window.DKDSKernel?.call?.('plot.inspect',{limit:50})||[],out=[];
-        for(const ref of (Array.isArray(refs)?refs:[]).slice(0,8)){
+        const selected=(Array.isArray(refs)?refs:[]).slice(0,8);
+        const plots=selected.some(ref=>ref?.type==='plot')?(await window.DKDSKernel?.call?.('plot.inspect',{limit:50})||[]):[],out=[];
+        for(const ref of selected){
           const type=String(ref?.type||'artifact'),id=String(ref?.id||'');if(!id)continue;
+          if(type==='reference'){
+            const reference=deps.references.read(ref);
+            out.push({type,id,label:reference.name,reference});continue;
+          }
           if(type==='plot'){const row=plots.find(plot=>String(plot.id)===id);if(row)out.push({type,id,label:String(ref?.label||row.title||id),plot:row});continue;}
           const summary=(await window.DKDSKernel?.call?.('data.artifacts.list',{includeTransient:true})||[]).find(row=>String(row.id)===id);
           if(!summary)continue;
+          if(summary.semanticType==='documents.reference')throw Error('请重新用 @ 选择文档引用。');
           const [preview,stats,lineage]=await Promise.all([
             window.DKDSKernel?.call?.('data.artifacts.preview',{id,limit:120}),
             window.DKDSKernel?.call?.('data.artifacts.stats',{id}),
@@ -511,6 +523,7 @@ async function initializePluginArchitecture(){
           ]);
           out.push({type,id,label:String(ref?.label||summary.name||id),summary,preview,stats,lineage});
         }
+        for(const ref of selected)if(ref?.type==='reference')deps.references.read(ref);
         return out;
       }
     }

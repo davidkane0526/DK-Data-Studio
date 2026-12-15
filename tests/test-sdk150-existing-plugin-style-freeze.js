@@ -10,7 +10,9 @@ const EXPECTED_NON_MIGRATING_BLOBS=Object.freeze({
   "connectivity-center/interactive-tcp.js":"b28424c1f806525c2a9b1c22e5e84e8cb438df9f",
   "connectivity-center/interactive-tcp-panel.js":"45ed2c473b69cdb0535856d8945fe022fe25ac5d",
   "connectivity-center/plugin.css":"69a19b3cbb0fcbe7acb6bb18403b569cb6e847af",
-  "connectivity-center/plugin.js":"7c24bac60bc0d4c477b6b5dafe94e4cd56dd16a8",
+  // §10.4/10.5: explicit PDF-reference picker integration in AI chat only.
+  // Default chat/settings markup and every style, manifest and other plugin remain frozen.
+  "connectivity-center/plugin.js":"043904ccde0a6bac7864baff0ea0208714eaa884",
   "connectivity-center/plugin.json":"04f2095fc8559710703b413e9870229df0dd27d7",
   "flexible-import/plugin.js":"61018d5ff02369c88d51fb173c2f9fdd6516a7c2",
   "flexible-import/plugin.json":"d128231eb1658a28131e38b4124878aaf7d0024e",

@@ -219,6 +219,7 @@ export function ShellActionSheet({ visible, shell, palette, onAction, onSheet, p
               <>
                 <SheetAction glyph="□" label="选择文件" detail="优先显示 CSV / DAT / TXT / TSV / JSON 等 Studio 常用数据与工程文件；第三方文件管理器和云盘同样可用" palette={palette} onPress={() => run('file-open')} />
                 <SheetAction glyph="▦" label="选择文件夹" detail="Android SAF 树授权；支持 DocumentsProvider 的 NAS / SMB / 云盘应用可直接提供目录" palette={palette} onPress={() => run('file-folder')} />
+                <SheetAction glyph="↗" label="添加 PDF 文档引用" detail="只记录文件名与手填页码，不读取或上传正文" palette={palette} onPress={() => run('file-reference')} />
                 <SheetAction glyph="▤" label="Studio SMB" detail="使用 Studio 内置 SMB 文件管理器浏览服务器、共享与目录；自动识别文件类型" palette={palette} onPress={() => run('smb-open')} />
               </>
             ) : visible === 'history' ? (

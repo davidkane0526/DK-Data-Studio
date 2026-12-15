@@ -542,6 +542,17 @@ app.whenReady().then(() => {
   function sweepDataReadSessions(){const cutoff=Date.now()-DATA_READ_SESSION_TTL_MS;for(const [token,row] of dataReadSessions)if(Number(row.lastAccess||row.createdAt||0)<cutoff)dataReadSessions.delete(token);}
   function dataReadSession(event,token){sweepDataReadSessions();const row=dataReadSessions.get(String(token||''));if(!row||row.senderId!==event.sender.id)throw new Error('Data read token is invalid or expired.');row.lastAccess=Date.now();return row;}
 
+  ipcMain.handle('files:pickPdfReference',async()=>{
+    const result=await dialog.showOpenDialog({title:'选择 PDF 文档引用',properties:['openFile'],
+      filters:[{name:'PDF',extensions:['pdf']}]});
+    const selected=result.canceled?null:result.filePaths[0];
+    if(!selected||path.extname(selected).toLowerCase()!=='.pdf')return null;
+    try{
+      const stat=fs.statSync(selected,{throwIfNoEntry:false});
+      return stat?.isFile()?{name:path.basename(selected),size:stat.size}:null;
+    }catch{throw Error('无法读取所选 PDF 的文件元数据。');}
+  });
+
   ipcMain.handle('files:openData', async () => {
     const result = await dialog.showOpenDialog({
       title: '选择数据 / 项目文件', properties: ['openFile', 'multiSelections'],

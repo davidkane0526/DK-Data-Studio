@@ -16,6 +16,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   isElectronApp: true,
   openCsvFiles: () => ipcRenderer.invoke('files:openCsv'),
   openDataFiles: () => ipcRenderer.invoke('files:openData'),
+  pickPdfReference: () => ipcRenderer.invoke('files:pickPdfReference'),
   openDataDirectory: () => ipcRenderer.invoke('files:openDataDirectory'),
   listDataDirectory: payload => ipcRenderer.invoke('files:listDataDirectory', payload || {}),
   readDataText: payload => ipcRenderer.invoke('files:readDataText', payload),
