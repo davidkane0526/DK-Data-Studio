@@ -207,6 +207,29 @@ const views={pageHtml:()=>'',attach:()=>presentationStub};
     {key:'u',dtype:'unknown',values:[NaN,'01','NaN']}]),'n,u\nInfinity,NaN\n-Infinity,01\nNaN,NaN');
   strict.throws(()=>readTable('price\nNaN'),/unambiguous decimal/);
 
+  // Save dialogs can cancel, return a document URI, or acknowledge the
+  // write without disclosing the chosen name. A suggestion isn't a receipt.
+  for(const [title,suggested,result,message] of [
+    ['sample.csv','sample.csv',false,'未导出 CSV。'],
+    ['sample.CSV.csv','sample.csv',null,'未导出 CSV。'],
+    ['sample','sample.csv',true,'已导出 CSV。'],
+    ['a/b\\c:*?"<>|.CSV','a_b_c_.csv',true,'已导出 CSV。'],
+    ['sample.csv','sample.csv','chosen.CSV.csv','已导出 chosen.CSV.csv。'],
+    ['sample.csv','sample.csv','C:\\private\\chosen.csv','已导出 chosen.csv。'],
+    ['sample.csv','sample.csv','content://provider/document/251','已导出 CSV。']
+  ]){
+    const table=model.createTable({name:title,columns:[{key:'code',dtype:'string',values:['01']}]});
+    catalogRows=[table];state.activeArtifactId=table.id;changed({type:'replace'});
+    const notices=[];
+    let target;
+    ctx.status.set=text=>notices.push(text);
+    ctx.io.saveCsv=async(text,name)=>{strict.equal(text,'code\n01');target=name;return result;};
+    const saved=await mounted.domain.actions.exportActiveTableCsv();
+    strict.deepEqual(notices,[message]);
+    strict.equal(target,suggested);
+    strict.equal(saved,!!result);
+  }
+
   mounted.deactivate();
   console.log('v3.61.14 Data Center executable mount + Artifact render smoke passed.');
 })().catch(err=>{console.error(err?.stack||err);process.exit(2);});

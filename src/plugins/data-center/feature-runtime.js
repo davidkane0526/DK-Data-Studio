@@ -217,7 +217,7 @@
     function currentOutputArtifact(){const result=lastExecution?.outputs?.result;if(D.isArtifact(result)&&result.kind==='data.table')return result;if(lastExecution?.nodeResults){const candidates=Object.values(lastExecution.nodeResults).flatMap(v=>D.isArtifact(v)?[v]:v&&typeof v==='object'?Object.values(v).filter(D.isArtifact):[]).filter(a=>a.kind==='data.table');if(candidates.length)return candidates.at(-1);}return activeArtifact();}
     function csvCell(value,column,single){const text=Number.isNaN(value)&&D.COLUMN_BUFFER_DTYPES.includes(column?.dtype)?'':String(value??'');if(single&&text==='')return '""';return /[",\n\r]/.test(text)?`"${text.replace(/"/g,'""')}"`:text;}
     function activeTableCsv(){const table=currentOutputArtifact();if(!table||table.kind!=='data.table')throw new Error('当前没有可导出的 DataTable。');const columns=Array.isArray(table.columns)?table.columns:[];if(!columns.length)throw new Error('当前 DataTable 没有列。');const rows=[columns.map(c=>csvCell(c.name||c.key||'column')).join(',')];for(let r=0;r<Number(table.rowCount||0);r++)rows.push(columns.map(c=>csvCell(c.values?.[r],c,columns.length===1)).join(','));return {table,text:rows.join('\n')};}
-    async function exportActiveTableCsv(){const {table,text}=activeTableCsv();const safe=String(table.name||'data_table').replace(/[\/:*?"<>|]+/g,'_');await ctx.io.saveCsv(text,`${safe}.csv`);ctx.status.set(`已导出 ${safe}.csv。`);}
+    async function exportActiveTableCsv(){const {table,text}=activeTableCsv(),stem=String(table.name||'').trim().replace(/[\\/:*?"<>|]+/g,'_').replace(/(?:\.csv)+$/i,'')||'data_table';const saved=await ctx.io.saveCsv(text,`${stem}.csv`);return reportCsvSave(ctx.status,saved);}
 
     function syncArtifactChecks(){const s=selectionRuntime.selectedIds();for(const i of Array.from(artifactListEl?.querySelectorAll?.('.dc-artifact-item')||[])){const c=dom.query('.dc-artifact-check',i);if(c)c.checked=s.has(String(i.dataset.artifactId||''));}}
     function renderArtifacts(){
@@ -338,6 +338,15 @@
     renderAllUi();
 
     return {domain,presentation,deactivate(){offArtifactSelectionChecks?.();artifactSelectionView?.dispose?.();quickPanel?.destroy?.();stepPanels.forEach(h=>h?.destroy?.());chartRuntime.dispose?.();presentation?.dispose?.();}};
+  }
+  function reportCsvSave(status,saved){
+    // The desktop/web bridge can acknowledge the export without returning a
+    // name. An Android document URI is opaque, not a display name.
+    const path=typeof saved==='string'?saved:'';
+    if(saved!==true&&!path.trim()){status.set('未导出 CSV。');return false;}
+    const name=/^[a-z][\w+.-]*:\/\//i.test(path)?'':path.split(/[\\/]/).pop();
+    status.set(`已导出 ${name||'CSV'}。`);
+    return true;
   }
   window.DKDSPluginModules.define('builtin.data-center','feature-runtime',Object.freeze({mount}));
 })();

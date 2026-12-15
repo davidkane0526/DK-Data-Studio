@@ -516,6 +516,8 @@
   "删除选中（§）":"Delete selected (§)",
   "当前没有可导出的 DataTable。":"No DataTable to export.",
   "当前 DataTable 没有列。":"The DataTable has no columns.",
+  "未导出 CSV。":"CSV not exported.",
+  "已导出 CSV。":"Exported CSV.",
   "已导出 §.csv。":"Exported §.csv.",
   "§ 个":"§",
   "当前筛选条件下没有数据对象。可清除用途/层级/字段筛选，或从主界面导入并调整“数据用途”。":"No data fits the filter. Clear the filters, or import from the main view and change \"Data use\".",
