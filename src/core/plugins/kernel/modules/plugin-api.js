@@ -14,6 +14,7 @@ const {deactivate, setPluginEnabled, reloadPlugin}=require('./lifecycle');
 const {replaceExternalPluginPackage}=require('./package-runtime');
 const {requirePluginType}=require('./manifest');
 const {pluginHostView}=require('./host-facade');
+const {packagesFor}=require('./package-scope');
   function createApi(definition) {
     const pluginId = definition.manifest.id;
     const addStatusBarItem=statusRegistrar(definition);
@@ -248,7 +249,7 @@ const {pluginHostView}=require('./host-facade');
       tasks: taskScope,
       modules: moduleScope,
       recovery: window.DKDSRecovery || null,
-      packages: window.DKDSPackageCheck?.forPlugin(pluginId) || null,
+      packages: packagesFor(definition),
       recipes: Object.freeze({
         use:(id,options={})=>{
           if(!window.DKDSHostRecipes?.use)throw new Error('Core Host Recipe Runtime is unavailable.');

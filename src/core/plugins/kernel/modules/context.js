@@ -40,6 +40,10 @@ const commandMenuPortals=new WeakMap();
 // the same plugin (replace, rollback, reinstall) registers them afresh.
 const moduleHost=typeof window!=='undefined'?window.DKDSPluginModuleHost||null:null;
 if(moduleHost)delete window.DKDSPluginModuleHost;
+// The Android receipt store is scoped by the real plugin context, not a
+// renderer-global method that accepts an arbitrary plugin ID.
+const mobilePackageRecovery=typeof window!=='undefined'?window.DKDSMobilePackageRecoveryHost||null:null;
+if(mobilePackageRecovery)delete window.DKDSMobilePackageRecoveryHost;
 function removeDefinition(id){
   const index=definitions.findIndex(d=>d.manifest.id===id);
   if(index>=0)definitions.splice(index,1);
@@ -63,5 +67,6 @@ module.exports=Object.freeze({
   externalLoadErrors,
   builtinLoadErrors,
   commandMenuPortals,
+  mobilePackageRecovery,
   removeDefinition
 });

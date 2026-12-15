@@ -12,6 +12,7 @@
   const nativePending = new Map();
   const pluginInstallPending = new Map();
   const mobileOverrideTrials = new Map();
+  const mobileRollbackPending = new Map();
   const MOBILE_RETIRED_PLUGIN_IDS=new Set(['com.dkds.keithley-4200']);
   const assertCurrentExternalPluginId=id=>{if(MOBILE_RETIRED_PLUGIN_IDS.has(String(id||'')))throw new Error('旧版 DKDS 内置 4200 插件已退役。请安装 DK Test Studio 当前生成的独立插件包（com.dkts.keithley-4200）。');};
   const nativeBridge = window.ReactNativeWebView?.postMessage
@@ -281,9 +282,10 @@
     return matched;
   }
 
+  const baselineRecoveryRecord=record=>record?.androidRollback?.layer==='builtin'&&record.schema===undefined;
   function appliedMobilePackage(record){
-    if(!record)return null;
-    const {androidOverrideTrial,...pkg}=record;
+    if(!record||baselineRecoveryRecord(record))return null;
+    const {androidOverrideTrial,androidRollback,...pkg}=record;
     return pkg;
   }
   function stagedMobileOverride(pkg,previous){
@@ -299,6 +301,37 @@
   const newerVersion=(a,b)=>{const x=versionParts(a),y=versionParts(b);for(let i=0;i<3;i++){if(x[i]!==y[i])return x[i]>y[i];}return false;};
   const effectiveVersion=(row,previous)=>{const bundled=String(row?.manifest?.version||'0.0.0'),installed=String(previous?.manifest?.version||'');return installed&&newerVersion(installed,bundled)?installed:bundled;};
 
+
+  function receiptVersion(version){
+    return typeof version==='string'&&version.length<=80&&
+      /^(?:0|[1-9]\d{0,7})(?:\.(?:0|[1-9]\d{0,7})){2}(?:-[0-9A-Za-z.-]+)?$/.test(version);
+  }
+  function rollbackMatches(record,id,version,layer){
+    const marker=record?.androidRollback,bundled=bundledRow(id);
+    if(!bundled||record?.manifest?.id!==id||marker?.layer!==layer||marker.restoredVersion!==version||
+       !receiptVersion(version)||!receiptVersion(marker.failedVersion)||!newerVersion(marker.failedVersion,version)||
+       typeof marker.attemptId!=='string'||!marker.attemptId||marker.attemptId.length>96)return false;
+    if(layer==='builtin')return baselineRecoveryRecord(record)&&bundled.manifest?.version===version;
+    return layer==='override'&&record.schema===1&&record.manifest.version===version&&newerVersion(version,bundled.manifest?.version);
+  }
+  function notePendingRollback(record){
+    const marker=record?.androidRollback,id=record?.manifest?.id;
+    if(marker?.confirmed===false&&rollbackMatches(record,id,marker.restoredVersion,marker.layer))
+      mobileRollbackPending.set(id,record);
+  }
+  if(nativeBridge)Object.defineProperty(window,'DKDSMobilePackageRecoveryHost',{configurable:true,value:Object.freeze({
+    confirm(id,version,layer){
+      const expected=mobileRollbackPending.get(id);
+      if(!expected||!rollbackMatches(expected,id,version,layer))return null;
+      mobileRollbackPending.delete(id);
+      return compareAndStoreMobilePlugin(id,expected,{...expected,androidRollback:{...expected.androidRollback,confirmed:true}});
+    },
+    async read(id,version,layer){
+      const current=await mobilePluginGet(id);
+      if(!rollbackMatches(current,id,version,layer)||current.androidRollback.confirmed!==true)return null;
+      return {schema:1,id,failedVersion:current.androidRollback.failedVersion,restoredVersion:version,activeVersion:version,confirmed:true};
+    }
+  })});
 
   async function decodeFile(file,encoding='auto') {
     const buf=await file.arrayBuffer();
@@ -631,14 +664,22 @@
 
     pluginExternalList: async()=>{
       if(!nativeBridge)return {packages:[],errors:[],unsupported:true};
-      try{return {packages:(await mobilePluginList()).filter(pkg=>!bundledRow(pkg?.manifest?.id)),errors:[],unsupported:false};}
+      try{return {packages:(await mobilePluginList()).filter(pkg=>!bundledRow(pkg?.manifest?.id)).map(appliedMobilePackage).filter(Boolean),errors:[],unsupported:false};}
       catch(err){return {packages:[],errors:[{file:'Android plugin store',error:err.message}],unsupported:false};}
     },
     pluginOverrideList: async()=>{
       if(!nativeBridge)return {packages:[],errors:[]};
       const packages=[],trialIds=[];
       for(const record of await mobilePluginList()){
-        const id=record?.manifest?.id,row=bundledRow(id);if(!row)continue;
+        const id=record?.manifest?.id,row=bundledRow(id);
+        if(baselineRecoveryRecord(record)){
+          // The marker is not executable. Its zero version is also ignored
+          // and pruned by older Android hosts that lack the receipt API.
+          if(rollbackMatches(record,id,row?.manifest?.version,'builtin'))notePendingRollback(record);
+          else await compareAndStoreMobilePlugin(id,record,null);
+          continue;
+        }
+        if(!row)continue;
         // An APK may supply a newer baseline. Do not delete a newer record
         // installed by another view after taking this snapshot.
         if(!newerVersion(record.manifest.version,row.manifest?.version||'0.0.0')){
@@ -649,7 +690,7 @@
         if(record.androidOverrideTrial){
           mobileOverrideTrials.set(id,record);
           trialIds.push(id);
-        }
+        }else notePendingRollback(record);
       }
       return {packages,errors:[],trialIds};
     },
@@ -660,10 +701,22 @@
       mobileOverrideTrials.delete(id);
       const baseline=bundledRow(id)?.manifest?.version||'0.0.0';
       const previous=record.androidOverrideTrial.previous;
-      const fallback=previous?.manifest?.id===id&&newerVersion(previous.manifest.version,baseline)?previous:null;
-      const candidate=decision==='keep'?appliedMobilePackage(record):fallback;
+      const fallback=previous?.manifest?.id===id&&newerVersion(previous.manifest.version,baseline)?appliedMobilePackage(previous):null;
+      if(decision==='keep')return {ok:await compareAndStoreMobilePlugin(id,record,appliedMobilePackage(record)),package:null};
+      // Record the outcome in the same CAS as package rollback. This is not
+      // yet a receipt; the kernel will confirm only after actual activation.
+      const failedVersion=record.manifest.version,restoredVersion=fallback?.manifest?.version||baseline;
+      // Legacy JSON may have other version labels. Keep its existing restore
+      // behavior without projecting ambiguous labels as a confirmed receipt.
+      if(!receiptVersion(failedVersion)||!receiptVersion(restoredVersion)){
+        if(!await compareAndStoreMobilePlugin(id,record,fallback))return {ok:false};
+        return {ok:true,package:fallback};
+      }
+      const marker={attemptId:uuid(),layer:fallback?'override':'builtin',failedVersion,restoredVersion,confirmed:false};
+      const candidate={...(fallback||{manifest:{id,version:'0.0.0'}}),androidRollback:marker};
       if(!await compareAndStoreMobilePlugin(id,record,candidate))return {ok:false};
-      return {ok:true,package:decision==='restore'?candidate:null};
+      notePendingRollback(candidate);
+      return {ok:true,package:fallback};
     },
     pluginSelectPackage: async()=>{
       if(!nativeBridge)return {canceled:true};

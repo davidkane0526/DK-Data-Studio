@@ -104,7 +104,7 @@ function fixture(bytes, opts = {}) {
     assert.deepEqual(packages, before);
     return result;
   }
-  return { select, api: window.electronAPI, window, reads, calls, packages, transactions };
+  return { select, api: window.electronAPI, recovery: window.DKDSMobilePackageRecoveryHost, window, reads, calls, packages, transactions };
 }
 
 test('Web/preview cannot select a package; native picker cancellation grants nothing', async () => {
@@ -240,7 +240,13 @@ test('Android rollback tries only the last confirmed same-ID override, not an in
   assert.equal(Object.hasOwn(scanned.packages[0],'androidOverrideTrial'),false);
   assert.equal((await f.api.pluginSettleMobileOverride(id,'ignore')).ok,false);
   assert.deepEqual(structuredClone(await f.api.pluginSettleMobileOverride(id,'restore')),{ok:true,package:old});
-  assert.deepEqual(f.packages.get(id),old);
+  const {androidRollback,...restored}=f.packages.get(id);
+  assert.deepEqual(restored,old);
+  assert.equal(androidRollback.confirmed,false);
+  assert.equal(await f.recovery.read(id,'1.2.0','override'),null);
+  assert.equal(await f.recovery.confirm(id,'1.2.0','override'),true);
+  assert.deepEqual(structuredClone(await f.recovery.read(id,'1.2.0','override')),
+    {schema:1,id,failedVersion:'1.4.0',restoredVersion:'1.2.0',activeVersion:'1.2.0',confirmed:true});
   assert.equal((await f.api.pluginSettleMobileOverride(id,'restore')).ok,false);
 
   // No stable previous override: this recovery removes only the failed
@@ -250,8 +256,20 @@ test('Android rollback tries only the last confirmed same-ID override, not an in
   scanned = await f.api.pluginOverrideList();
   assert.deepEqual(structuredClone(scanned.trialIds),[id]);
   assert.deepEqual(structuredClone(await f.api.pluginSettleMobileOverride(id,'restore')),{ok:true,package:null});
-  assert(!f.packages.has(id));
+  const marker=f.packages.get(id);
+  assert.equal(marker.manifest.version,'0.0.0');
+  assert.equal(marker.files,undefined);
+  assert.deepEqual(structuredClone((await f.api.pluginOverrideList()).packages),[]);
+  assert.equal(await f.recovery.read(id,'1.0.0','builtin'),null);
+  assert.equal(await f.recovery.confirm(id,'1.0.0','builtin'),true);
+  assert.equal((await f.recovery.read(id,'1.0.0','builtin')).failedVersion,'1.3.0');
+  // Cancelling a same-version retry preserves the old outcome. Approving it
+  // removes that outcome in the same CAS that stages the new attempt.
+  assert.equal(await f.api.pluginCancelInstall((await f.select()).token),true);
+  assert.equal((await f.recovery.read(id,'1.0.0','builtin')).confirmed,true);
   await f.api.pluginInstallPackage((await f.select()).token);
+  assert.equal(await f.recovery.read(id,'1.0.0','builtin'),null);
+  assert.equal(Object.hasOwn(f.packages.get(id),'androidRollback'),false);
   await f.api.pluginOverrideList();
   assert.equal((await f.api.pluginSettleMobileOverride(id,'keep')).ok,true);
   assert.equal(f.packages.get(id).manifest.version,'1.3.0');
@@ -277,6 +295,48 @@ test('A stale Android WebView cannot confirm or roll back a more recent installe
   assert.equal((await web.api.pluginSettleMobileOverride(id,'restore')).ok,false);
   assert.equal(web.transactions.length,0);
   assert.equal(typeof web.window.DKDSPackageCheck.forPlugin(id).readPackage,'undefined');
+  assert.equal(web.recovery,undefined);
+});
+
+test('An older recovered activation cannot overwrite a newly staged retry receipt', async () => {
+  const id = minimal.manifest.id;
+  const draft = { ...minimal, manifest: { ...minimal.manifest, version:'1.2.0' } };
+  const f = fixture(zip(Buffer.from(JSON.stringify(draft))),{ builtins:[{id,manifest:minimal.manifest}] });
+  assert((await f.api.pluginInstallPackage((await f.select()).token)).ok);
+  await f.api.pluginOverrideList();
+  assert((await f.api.pluginSettleMobileOverride(id,'restore')).ok);
+  const marker=f.packages.get(id);
+  assert.equal(await f.recovery.read(id,'1.0.0','builtin'),null);
+  assert.equal(await f.recovery.confirm(id,'1.0.0','override'),null);
+  assert.equal(await f.recovery.read('org.example.other','1.0.0','builtin'),null);
+  assert((await f.api.pluginInstallPackage((await f.select()).token)).ok);
+  const retry=f.packages.get(id);
+  assert.equal(await f.recovery.confirm(id,'1.0.0','builtin'),false);
+  assert.deepEqual(f.packages.get(id),retry);
+  assert.equal(await f.recovery.read(id,'1.0.0','builtin'),null);
+  await f.api.pluginOverrideList();
+  assert((await f.api.pluginSettleMobileOverride(id,'restore')).ok);
+  assert.notEqual(f.packages.get(id).androidRollback.attemptId,marker.androidRollback.attemptId);
+  assert.equal(await f.recovery.confirm(id,'1.0.0','builtin'),true);
+  assert.equal((await f.recovery.read(id,'1.0.0','builtin')).confirmed,true);
+  await f.api.pluginUninstall(id);
+  assert.equal(await f.recovery.read(id,'1.0.0','builtin'),null);
+});
+
+test('Non-canonical legacy update labels preserve recovery without claiming a structured receipt', async () => {
+  const id=minimal.manifest.id;
+  for(const version of ['1.2.0-old suffix','01.2.0','100000000.2.0']){
+    const draft={...minimal,manifest:{...minimal.manifest,version}};
+    const f=fixture(Buffer.from(JSON.stringify(draft)),{builtins:[{id,manifest:minimal.manifest}]});
+    const selected=await f.select();
+    assert(selected.ok,selected.error?.message);
+    assert((await f.api.pluginInstallPackage(selected.token)).ok);
+    await f.api.pluginOverrideList();
+    assert((await f.api.pluginSettleMobileOverride(id,'restore')).ok);
+    assert(!f.packages.has(id));
+    assert.equal(await f.recovery.confirm(id,'1.0.0','builtin'),null);
+    assert.equal(await f.recovery.read(id,'1.0.0','builtin'),null);
+  }
 });
 
 test('Mobile picker and self-update share one per-ID owner until settlement; other IDs and Desktop remain independent', async t => {

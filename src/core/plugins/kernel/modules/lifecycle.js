@@ -4,6 +4,7 @@ const {writePreferences, preferenceFor, isSystemLockedDefinition, isDefinitionEn
 const {getRegistry}=require('./registry');
 const {eventEmit}=require('./events/history');
 const {requirePluginType}=require('./manifest');
+const {noteActivation}=require('./package-scope');
 let deps=null;
 function configure(next){deps=next;return module.exports;}
 
@@ -49,6 +50,7 @@ function configure(next){deps=next;return module.exports;}
         const tab = state.host?.getActiveProjectTab?.();
         restorePluginProjectState(manifest.id, tab?.pluginState || {});
       }
+      noteActivation(definition);
       eventEmit('plugin:activated', { id: manifest.id, manifest });
       eventEmit('plugin:state-changed', { id:manifest.id, reason:'activated' });
       return instance || null;
