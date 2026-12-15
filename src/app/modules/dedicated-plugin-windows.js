@@ -98,6 +98,7 @@ async function openPluginActivityWindow(activityId){
   // independent registries. Preflight the machine window contract so a Tool
   // menu entry can never fail as an unexplained no-op when only the renderer
   // contribution exists.
+  const stillCurrent=deps.projectTabs.captureProjectScope?.();
   let contract=null;
   if(window.electronAPI?.listPluginWindows){
     const configured=await window.electronAPI.listPluginWindows()||[];
@@ -113,6 +114,8 @@ async function openPluginActivityWindow(activityId){
   // special-cased here.
   const pluginWindowSpec=(window.DKDSPlugins?.manager?.list?.()||[]).find(row=>String(row?.window?.activity||'')===String(activityId||''))?.window||null;
   const artifactHydration=String(activitySpec?.artifactHydration||pluginWindowSpec?.artifactHydration||contract?.artifactHydration||'');
+  // The manifest preflight yielded: never label another tab’s snapshot with this tab id.
+  if(artifactHydration==='live'&&stillCurrent&&!stillCurrent())return false;
   const artifactSnapshot=artifactHydration==='live'?snapshotArtifactRows():null;
   const artifactRevision=artifactHydration==='live'?Number(state.artifactStore?.revision?.()||0):0;
   return window.electronAPI.openActivityWindow({

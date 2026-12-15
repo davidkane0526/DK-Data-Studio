@@ -407,7 +407,8 @@ function createOrFocusAuxiliaryWindow(ownerWindow, payload = {}) {
       return {reused:true,dedicated:!!pluginWindow,prewarmSkipped:true,ready:auxiliaryReady.has(previous.webContents.id)};
     }
     const nextBootstrap = makeAuxiliaryBootstrap(ownerWebContentsId, payload, pluginWindow);
-    const projectChanged = !cachedBootstrap || cachedBootstrap.projectDigest !== nextBootstrap.projectDigest
+    const projectChanged = !cachedBootstrap || cachedBootstrap.projectTabId !== nextBootstrap.projectTabId
+      || cachedBootstrap.projectDigest !== nextBootstrap.projectDigest
       || cachedBootstrap.projectPath !== nextBootstrap.projectPath
       || cachedBootstrap.artifactDigest !== nextBootstrap.artifactDigest
       || cachedBootstrap.prewarm !== nextBootstrap.prewarm

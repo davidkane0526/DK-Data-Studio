@@ -84,9 +84,28 @@ function restoreProjectDataState(snapshot,type='history-data-restore'){
   const before=snapshotArtifactRows();state.artifactStore=window.DKDSData.createStore((snapshot?.artifacts||[]).map(window.DKDSData.deepClone));commitOwnerArtifactMutation(before,type);return true;
 }
 function projectArtifactSnapshotApi(){
+  // The optional scope is a precondition on the active owner, never a tab lookup.
+  // Store revisions can repeat after replacement or A → B → A remounts.
+  const mounts=new WeakMap();
+  let serial=0;
+  function revision(scope){
+    const store=state.artifactStore;
+    if(!scope)return Number(store?.revision?.()||0);
+    const tab=activeProjectTab();
+    if(!tab||!store||tab.id!==scope.projectTabId||tab.projectId!==scope.projectId||tab.artifactStore!==store)return null;
+    let mount=mounts.get(store);
+    if(!mount?.current()){
+      mount={id:++serial,current:deps.projectTabs.captureProjectScope()};
+      mounts.set(store,mount);
+    }
+    return mount.id+':'+store.revision();
+  }
   return {
-    revision:()=>Number(state.artifactStore?.revision?.()||0),
-    list:(options={})=>(state.artifactStore?.list?.({includeTransient:options?.includeTransient!==false})||[]).map(row=>window.DKDSData.deepClone(row)),
+    revision,
+    list(options={}){
+      if(options?.scope&&(!options.version||options.version!==revision(options.scope)))return null;
+      return (state.artifactStore?.list?.({includeTransient:options?.includeTransient!==false})||[]).map(row=>window.DKDSData.deepClone(row));
+    },
     get:id=>{const row=state.artifactStore?.get?.(String(id||''));return row?window.DKDSData.deepClone(row):null;}
   };
 }

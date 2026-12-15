@@ -96,7 +96,8 @@ assert(/function routeArtifactDelta\(event,payload=\{\}\)/.test(auxiliaryWindowR
   assert.strictEqual(auxMessages.length,1);assert.strictEqual(auxMessages[0].channel,'windows:ownerArtifactDelta');assert.deepStrictEqual(auxMessages[0].payload.artifactDelta,delta);
 }
 const host=read('src/app/modules/data-artifact-host.js');
-assert(/function projectArtifactSnapshotApi\(\)/.test(host)&&/revision:\(\)=>Number\(state\.artifactStore\?\.revision\?\.\(\)\|\|0\)/.test(host),'Main window must expose a revisioned canonical Artifact snapshot API.');
+assert(/function projectArtifactSnapshotApi\(\)/.test(host)&&/function revision\(scope\)/.test(host)&&/Number\(store\?\.revision\?\.\(\)\|\|0\)/.test(host),'Main window must expose the canonical numeric revision alongside guarded live reads.');
+assert(windowRuntime.includes("invoke(remote.id,'revision',scope)")&&!windowRuntime.includes("remote.revision()"),'Read the store version through invoke, not the numeric proxy metadata.');
 const windowsHost=read('src/app/modules/dedicated-plugin-windows.js');
 assert(/register\?\.\('core','core\.project-artifacts'/.test(windowsHost)&&/methods:projectArtifactSnapshotApi\(\)/.test(windowsHost),'Main window must publish the canonical project Artifact graph as a remote Core capability.');
 // Runtime evidence: the published snapshot API must return the current revision and deep-cloned canonical rows.

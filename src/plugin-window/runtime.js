@@ -69,8 +69,8 @@
   let artifactUpserts = new Map();
   let artifactRemovals = new Set();
   let artifactStorePrimedForBootstrap = false;
-  let ownerArtifactRevision = -1;
-  let ownerArtifactReconcilePromise = null;
+  let ownerVersion;
+  let ownerPull;
 
   function isTypingTarget(el) {
     if (!el) return false;
@@ -262,6 +262,7 @@
   }
 
   function restoreArtifactStore() {
+    ownerPull=ownerVersion=null;
     const liveSnapshot=Array.isArray(bootstrap?.artifactSnapshot)?bootstrap.artifactSnapshot:null;
     artifactStore = window.DKDSData?.restoreStore
       ? window.DKDSData.restoreStore(liveSnapshot!==null?{schema:2,artifacts:liveSnapshot}:(project.dataModel || { schema:1, artifacts:[] }))
@@ -272,24 +273,28 @@
   }
 
   async function reconcileOwnerArtifactStore({force=false,reason='owner-reconcile'}={}) {
-    if(bootstrap?.prewarm===true||String(bootstrap?.pluginWindow?.artifactHydration||'')!=='live')return false;
-    if(ownerArtifactReconcilePromise)return ownerArtifactReconcilePromise;
-    const remote=window.DKDSCapabilities?.proxy?.('core.project-artifacts')||null;
-    if(!remote?.revision||!remote?.list)return false;
-    ownerArtifactReconcilePromise=(async()=>{
+    if(bootstrap?.prewarm||bootstrap?.pluginWindow?.artifactHydration!=='live')return false;
+    if(ownerPull)return ownerPull;
+    const cap=window.DKDSCapabilities,remote=cap?.proxy?.('core.project-artifacts');
+    if(!remote?.list||!artifactStore)return false;
+    const store=artifactStore,local=store.revision();
+    const scope={projectTabId:bootstrap.projectTabId,projectId:bootstrap.project.host?.projectId};
+    // proxy.revision is metadata.
+    const read=()=>cap.invoke(remote.id,'revision',scope);
+    const pull=(async()=>{
       try{
-        const revision=Number(await remote.revision())||0;
-        if(!force&&revision===ownerArtifactRevision)return false;
-        const rows=await remote.list({includeTransient:true});
-        if(!Array.isArray(rows))return false;
-        artifactStore=window.DKDSData?.restoreStore?window.DKDSData.restoreStore({schema:2,artifacts:rows}):artifactStore;
-        artifactUpserts=new Map();artifactRemovals=new Set();ownerArtifactRevision=revision;
-        if(projectHydrated)window.DKDSPlugins?.events?.emit?.('data:artifacts-changed',{type:'owner-live-reconcile',reason,artifacts:artifactStore?.list?.({includeTransient:true})||[]});
+        const version=await read();
+        if(typeof version!=='string'||(!force&&version===ownerVersion))return false;
+        const rows=await remote.list({scope,version,includeTransient:true});
+        if(!Array.isArray(rows)||await read()!==version||store!==artifactStore||local!==store.revision())return false;
+        artifactStore=window.DKDSData.restoreStore({schema:2,artifacts:rows});
+        artifactUpserts.clear();artifactRemovals.clear();ownerVersion=version;
+        if(projectHydrated)window.DKDSPlugins?.events?.emit?.('data:artifacts-changed',{type:'owner-live-reconcile',reason,artifacts:artifactStore.list({includeTransient:true})});
         return true;
       }catch(err){console.warn('[DKDS owner artifact reconcile]',err);return false;}
-      finally{ownerArtifactReconcilePromise=null;}
     })();
-    return ownerArtifactReconcilePromise;
+    ownerPull=pull;
+    try{return await pull;}finally{if(ownerPull===pull)ownerPull=null;}
   }
 
   async function primeArtifactStoreForRuntime() {
@@ -304,12 +309,7 @@
     }
     restoreArtifactStore();
     artifactStorePrimedForBootstrap = true;
-    const initialRows=artifactStore?.list?.({includeTransient:true})||[];
-    if(!initialRows.length)await reconcileOwnerArtifactStore({force:true,reason:'initial-live-empty'});
-    else{
-      const remote=window.DKDSCapabilities?.proxy?.('core.project-artifacts')||null;
-      try{if(remote?.revision)ownerArtifactRevision=Number(await remote.revision())||0;}catch{}
-    }
+    if(!artifactStore?.size())await reconcileOwnerArtifactStore({force:true,reason:'initial-live-empty'});
     return artifactStore;
   }
 
@@ -796,6 +796,7 @@
     if (!nextBootstrap?.project) throw new Error('没有收到主窗口项目快照。');
     const previousBootstrap=bootstrap;
     const sameProject = previousBootstrap?.projectDigest
+      && previousBootstrap.projectTabId === nextBootstrap.projectTabId
       && previousBootstrap.projectDigest === nextBootstrap.projectDigest
       && previousBootstrap.projectPath === nextBootstrap.projectPath;
     const liveArtifactsChanged = String(previousBootstrap?.artifactDigest||'') !== String(nextBootstrap?.artifactDigest||'');
