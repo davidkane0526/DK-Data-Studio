@@ -194,6 +194,19 @@ errors fail the request instead of silently dropping rows. A supplied
 `outputId` must be unused or an earlier clean result of that same input.
 One history entry publishes the whole result, not intermediate formula tables.
 
+`dropNonFinite: true` checks only the selected, declared numeric columns
+(`number`, `float64`, `float32` and the supported integer dtypes), after
+renaming. If none are numeric, this step drops nothing. Use a column list,
+such as `dropNonFinite: ["current"]`, to check individual columns by key,
+name or ID, even when they are text. Every checked cell must be a finite
+number or unambiguous decimal/scientific text, e.g. `0`, `-0`, `+1.2e-3`
+or `-2.5E+2`. Surrounding whitespace is allowed around a valid token, but
+empty or whitespace-only cells, booleans, hex, padded identifiers like
+`"01"`, unsafe integer text, overflow and nonzero text that underflows to
+zero do not qualify. The cleaning step neither changes cell types/spellings
+nor guesses locale. If needed, choose the import locale before cleaning.
+`false` or an empty list skips this step.
+
 Derived tables retain source row identities and declared units, not the
 imported-source flag. `lineage.metadata.input` and the new provenance steps'
 `environment.input` identify the source by `artifactId`, `artifactRevision`

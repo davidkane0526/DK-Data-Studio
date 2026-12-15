@@ -9,7 +9,7 @@ const ctx={console,structuredClone,setTimeout,clearTimeout,
   DKDSPluginModules:{define:(id,k,v)=>{assert.equal(id,owner);modules.set(k,v);}}};
 ctx.window=ctx;ctx.globalThis=ctx;vm.createContext(ctx);
 const load=file=>vm.runInContext(fs.readFileSync(path.join(root,file),'utf8'),ctx,{filename:file});
-for(const file of ['node_modules/d3/dist/d3.min.js','src/core/data/model.js','src/core/data/flow-runtime.js',
+for(const file of ['node_modules/d3/dist/d3.min.js','src/core/data/model.js','src/core/data/statistics.js','src/core/data/flow-runtime.js',
   'src/core/host/io-runtime.js','src/core/data/formula-engine.js','src/core/host/studio-kernel-runtime.js',
   'src/core/services/mcp-runtime.js'])load(file);
 const base='src/plugins/data-center/',definition=require('../'+base+'plugin.json');
@@ -66,6 +66,38 @@ const file={name:'orders.csv',encoding:'utf-8',text:'\uFEFFday,store,orders,sale
   const typed=[{header:'x',dtype:'number'}];
   const exact=(await importer({text:'x,y\n1e-3,001\n-2.5,  a  \n+1.30e+02,""\n',columns:typed})).artifacts[0];
   assert.deepEqual(exact.columns[0].values,[.001,-2.5,130]);assert.deepEqual(exact.columns[1].values,['001','  a  ','']);
+  const rpcList=await ctx.DKDSMcpRuntime.handle(JSON.stringify({jsonrpc:'2.0',id:2,method:'tools/list'}),'2025-11-25');
+  const mcpClean=rpcList.result.tools.find(t=>t.name==='dkds_data_clean_table');
+  assert.match(mcpClean.inputSchema.properties.dropNonFinite.description,/selected numeric dtype columns/);
+  assert.deepEqual(mcpClean.inputSchema.properties.dropNonFinite.oneOf,[{type:'boolean'},{type:'array',items:{type:'string'}}]);
+  // The normal MCP tool must keep valid mixed CSV rows, including real zeros.
+  // Unselected string columns are never interpreted as measurement columns in bulk mode.
+  const bulk=await call('data.clean.table',{id,artifactRevision,dropNonFinite:true});
+  assert.deepEqual(bulk.metadata.cleaning.dropNonFinite,['day','orders','sales']);
+  assert.deepEqual(bulk.rowIds,['record:2','record:4','record:5','record:6']);
+  assert.deepEqual(bulk.columns[1].values,['01','02','02','01']);assert.equal(bulk.columns[3].values[3],0);
+  assert.deepEqual(bulk.columns[4].values,['OK','OK, "manual"','repeat','void']);
+
+  // A CSV imported without declarations is plain text: no numeric columns are inferred.
+  await call('data.artifacts.upsert',{artifact:plain});
+  const textBulk=await call('data.clean.table',{id:plain.id,dropNonFinite:true});
+  assert.deepEqual(textBulk.metadata.cleaning.dropNonFinite,[]);
+  assert.deepEqual(textBulk.rowIds,plain.rowIds);
+  assert.deepEqual(textBulk.columns,plain.columns);
+  // Ask explicitly to classify a text column; keep accepted spellings, identifiers and whitespace intact.
+  const cells=['','   ','0x10','0b11','0o4','Infinity','-Infinity','NaN','1e309','1e+', '0','  +1.2E+2  ','-2.5e-03','.5','1.','+010','1,25','1e-999','9007199254740993','0e999','5e-324','1,234.56','12 A'];
+  const csvText='id,legacy,comment\n'+cells.map((v,i)=>[String(i).padStart(3,'0'),JSON.stringify(v),JSON.stringify(' keep '+i+' ')].join(',')).join('\n');
+  const textCases=(await importer({name:'legacy.csv',text:csvText})).artifacts[0];
+  await call('data.artifacts.upsert',{artifact:textCases});
+  const selected=await call('data.clean.table',{id:textCases.id,dropNonFinite:['legacy']});
+  const good=cells.flatMap((v,i)=>['0','  +1.2E+2  ','-2.5e-03','.5','1.','0e999','5e-324'].includes(v)?[i]:[]);
+  assert.deepEqual(selected.rowIds,good.map(i=>'record:'+(i+2)));
+  assert.deepEqual(selected.columns[0].values,good.map(i=>String(i).padStart(3,'0')));
+  assert.deepEqual(selected.columns[1].values,good.map(i=>cells[i]));
+  assert.deepEqual(selected.columns[2].values,good.map(i=>' keep '+i+' '));
+  assert.equal(selected.columns[1].dtype,'string');
+  assert.deepEqual(store.get(textCases.id).columns[1].values,cells);
+
   const maxColumns=Array.from({length:256},(_,i)=>'v'+i).join(',');
   const max=await flows.run('importer','table-csv',{text:maxColumns+'\n'+('0,'.repeat(255)+'0\n').repeat(256)});
   assert.equal(max.artifacts[0].rowCount,256);assert.equal(max.artifacts[0].columns.length,256);
@@ -82,7 +114,7 @@ const file={name:'orders.csv',encoding:'utf-8',text:'\uFEFFday,store,orders,sale
     {text:maxColumns+',extra\n'+('1,'.repeat(256))+'2'},{text:'x,y\n'+('1,a\n').repeat(32769)},{text:'x,y\n'+('x'.repeat(1048577))},{text:'x,y\n1,\u0000'}
   ])await assert.rejects(importer({...file,...bad}),/CSV/i);
   const d3=ctx.d3;ctx.d3=null;await assert.rejects(importer(file),/CSV row decoder unavailable/);ctx.d3=d3;
-  assert.equal(store.size(),2);assert.equal(store.fingerprint(id),fingerprint);
+  assert.equal(store.size(),7);assert.equal(store.fingerprint(id),fingerprint);
   flows.removeOwner(owner);assert.equal(flows.get('importer','table-csv'),null);
   await activate({...app,runtime:{isAuxiliaryWindow:true}});
   assert.equal(flows.get('importer','table-csv'),null,'Only the Studio owner registers the Kernel reader.');

@@ -4,8 +4,8 @@
 // paths. Capture plot and CSV save requests at the host boundary, not a screenshot or a saved file.
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
 const ctx={console,structuredClone};ctx.window=ctx;ctx.globalThis=ctx;vm.createContext(ctx);
-for(const file of ['src/science/common.js','src/science/import.js','src/core/data/model.js','src/core/data/flow-runtime.js',
-  'src/core/data/formula-engine.js','src/core/project/history.js','src/core/host/io-runtime.js','src/core/scientific/display-runtime.js','src/core/host/studio-kernel-runtime.js']){
+for(const file of ['src/science/common.js','src/science/import.js','src/core/data/model.js','src/core/data/statistics.js','src/core/data/flow-runtime.js',
+  'src/core/data/formula-engine.js','src/core/project/history.js','src/core/host/io-runtime.js','src/core/scientific/display-runtime.js','src/core/host/studio-kernel-runtime.js','src/core/services/mcp-runtime.js']){
   vm.runInContext(fs.readFileSync(path.resolve(__dirname,'..',file),'utf8'),ctx,{filename:file});
 }
 const {DKDSData:D,DKDSKernel:K,DKDSScience:S,DKDSDataFlow:flows}=ctx;
@@ -119,5 +119,53 @@ flows.register('fixture','importer','orders-csv',{async run(file){
   assert.deepEqual(plain(sorted.rowIds),['row:1','row:2','row:0']);
   assert.deepEqual(plain(sorted.provenance[0].parameters.renameColumns),{amount:'net'});
   assert.equal(host.dataSourceHostApi().list().length,2);
+  // Legacy numeric declarations can contain non-numeric cells. Rows are removed,
+  // not repaired or reclassified. The named MCP tool executes the same handler as Agent.
+  const numericCells=[0,-0,NaN,Infinity,-Infinity,false,true,null,'',' \t\u00a0','0x10','0b11','0o7',[],[1],{},'-.25e+2','+1.2E-03',2,'1e309','1e+','1,25','1.234,56','1e-999','9007199254740993','0e999','5e-324',9007199254740992];
+  const specimen=D.createTable({id:'mixed-legacy',name:'Mixed legacy',metadata:{importedSource:true},
+    rowIds:numericCells.map((_,i)=>String(i).padStart(3,'0')),
+    columns:[{key:'stamp',dtype:'string',values:numericCells.map((_,i)=>' code '+i+' ')},
+      {id:'raw-legacy-v',key:'raw',dtype:'float64',unit:'V',values:numericCells},
+      {key:'label',dtype:'string',values:numericCells.map((_,i)=>i%2?'':'status')}]});
+  api.add(specimen);
+  const prior=api.fingerprint(specimen.id),revision=api.artifactRevision(specimen.id);
+  const rpc=async(name,args)=>{
+    const res=await ctx.DKDSMcpRuntime.handle(JSON.stringify({jsonrpc:'2.0',id:41,method:'tools/call',params:{name,arguments:args}}),'2025-11-25');
+    assert.equal(res.id,41);assert(!res.result.isError,res.result.content[0].text);return plain(res.result.structuredContent);
+  };
+  const opts={id:specimen.id,artifactRevision:revision,renameColumns:{raw:'voltage'},dropNonFinite:true};
+  const throughMcp=await rpc(K.get('data.clean.table').mcpName,opts);
+  const throughAgent=await K.call('data.clean.table',{...opts,dropNonFinite:['raw-legacy-v']},{source:'ai-agent'});
+  const valid=[0,1,16,17,18,25,26,27],validIds=valid.map(i=>String(i).padStart(3,'0'));
+  const check=result=>{
+    assert.deepEqual(plain(result.rowIds),validIds);
+    const cols=plain(result.columns);
+    assert.deepEqual(cols.map(c=>c.key),['stamp','voltage','label']);
+    assert.deepEqual(cols[0].values,valid.map(i=>' code '+i+' '));
+    assert.deepEqual(cols[1].values,valid.map(i=>numericCells[i]));assert.equal(cols[1].unit,'V');
+    assert.deepEqual(cols[2].values,valid.map(i=>i%2?'':'status'));
+  };
+  check(throughMcp);check(throughAgent);
+  assert.deepEqual(throughMcp.metadata.cleaning.dropNonFinite,['voltage']);
+  assert.deepEqual(plain(throughAgent.metadata.cleaning.dropNonFinite),['raw-legacy-v']);
+  assert.equal(api.fingerprint(specimen.id),prior);assert.equal(api.artifactRevision(specimen.id),revision);
+  const noop=await call('data.clean.table',{id:specimen.id,dropNonFinite:false});
+  assert.deepEqual(plain(noop.rowIds),plain(specimen.rowIds));assert.equal(noop.rowCount,numericCells.length);
+  // The scientific importer owns explicitly chosen decimal comma and returns numbers before cleaning.
+  const locales=[['comma','1,25',1.25],['comma','1.234,56',1234.56],['dot','1,234.56',1234.56]];
+  const localeCells=[];
+  for(const [decimalSeparator,cell,expected] of locales){
+    const file={name:'localized.txt',text:'x;y\n1;'+cell};
+    const importOptions={...S.defaultImportOptions(),headerMode:'first',delimiter:'semicolon',decimalSeparator};
+    const parser=S.createNumericTableStream(file,importOptions,S.inspectDataText(file,importOptions));
+    await parser.pushLines(file.text.split('\n'));
+    const parsed=parser.finish().columns[1][0];
+    assert.equal(parsed,expected);localeCells.push(parsed);
+  }
+  const localized=D.createTable({id:'explicit-locale',columns:[{key:'v',dtype:'number',values:localeCells}]});
+  api.add(localized);
+  const preserved=await call('data.clean.table',{id:localized.id,dropNonFinite:true});
+  assert.deepEqual(plain(preserved.columns[0].values),localeCells);
+
   console.log('Kernel data: synthetic CSV → revision-bound table → plot + CSV save requests → project round trip / undo / redo PASS.');
 })().catch(error=>{console.error(error);process.exit(1);});

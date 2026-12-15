@@ -9,7 +9,6 @@
   const jsonSchemaObject=(properties={},required=[])=>({type:'object',properties,required,additionalProperties:false});
   const toolName=id=>`dkds_${String(id||'').replace(/[^0-9A-Za-z]+/g,'_').replace(/^_+|_+$/g,'')}`.slice(0,64);
   const requireHost=name=>{const fn=host?.[name];if(typeof fn!=='function')throw new Error(`Studio kernel host method unavailable: ${name}`);return fn;};
-  const finite=v=>Number.isFinite(Number(v));
   const sdkReference=async()=>{const ref=window.DKDSSdkAuthoringReference||await window.DKDSOptionalRuntime?.ensureSdkAuthoringReference?.();if(!ref)throw new Error('SDK Authoring Reference is unavailable.');return ref;};
 
   function register(spec={}){
@@ -126,8 +125,14 @@ const row=tools.get(text(id));if(!row)throw new Error(`Studio kernel tool not fo
       for(const name of names.values()){if(!name)throw new Error('Missing column name.');resolve(name);}
     }
     let indices=Array.from({length:table.rowCount},(_,i)=>i);
-    const drop=args.dropNonFinite===true?columns.map(c=>c.key):args.dropNonFinite||[];
-    if(drop.length){const checked=drop.map(resolve);indices=indices.filter(i=>checked.every(c=>Number.isFinite(Number(c.values[i]))));}
+    const bulk=args.dropNonFinite===true;
+    const named=bulk?[]:args.dropNonFinite||[];
+    const checked=bulk?columns.filter(c=>D.COLUMN_BUFFER_DTYPES.includes(c.dtype)):named.map(resolve);
+    const drop=bulk?checked.map(c=>c.key):named;
+    if(checked.length){
+      const {isFiniteCell}=D.statistics;
+      indices=indices.filter(i=>checked.every(c=>isFiniteCell(c.values[i])));
+    }
     const filterFormula=text(args.filterFormula);
     if(filterFormula){
       const compiled=window.DKDSFormula.compile(filterFormula,{columns});
@@ -240,7 +245,7 @@ const row=tools.get(text(id));if(!row)throw new Error(`Studio kernel tool not fo
   register({id:'data.artifacts.remove',domain:'data',title:'Remove data artifact',description:'Remove an artifact and record undo/redo history.',destructive:true,inputSchema:jsonSchemaObject({id:{type:'string'},label:{type:'string'}},['id']),handler:args=>requireHost('artifactRemove')(args.id,args.label||'AI 删除数据对象')});
   register({id:'data.flows.list',domain:'data',title:'List data-flow providers',description:'List plugin/Core importers, exporters, transformers or analyzers registered in the shared DataFlow runtime.',readOnly:true,inputSchema:jsonSchemaObject({kind:{type:'string',enum:['importer','exporter','transformer','analyzer']},owner:{type:'string'},inputKind:{type:'string'},outputKind:{type:'string'}},['kind']),handler:args=>(window.DKDSDataFlow?.list?.(args.kind,args)||[]).map(row=>({id:row.id,kind:row.kind,owner:row.owner,version:row.version,title:row.title,inputKinds:[...(row.inputKinds||[])],outputKinds:[...(row.outputKinds||[])],extensions:[...(row.extensions||[])],parameterSchema:clone(row.parameterSchema),metadata:clone(row.metadata)}))});
   register({id:'data.flows.run',domain:'data',title:'Run data-flow provider',description:'Run a registered importer, exporter, transformer or analyzer. This exposes plugin-provided data pipelines directly to AI/MCP.',destructive:true,inputSchema:jsonSchemaObject({kind:{type:'string',enum:['importer','exporter','transformer','analyzer']},id:{type:'string'},payload:{},context:{type:'object'}},['kind','id']),handler:args=>window.DKDSDataFlow?.run?.(args.kind,args.id,clone(args.payload),{source:'studio-kernel',...(args.context||{})})});
-  register({id:'data.clean.table',domain:'data',title:'Clean table',description:'Create a derived cleaned table: select/rename columns, drop non-finite rows, filter by formula, deduplicate, sort and derive formula columns.',destructive:true,inputSchema:jsonSchemaObject({id:{type:'string'},artifactRevision:{type:'integer',minimum:1},outputId:{type:'string'},name:{type:'string'},selectColumns:{type:'array',items:{type:'string'}},renameColumns:{type:'object'},dropNonFinite:{oneOf:[{type:'boolean'},{type:'array',items:{type:'string'}}]},filterFormula:{type:'string'},deduplicateBy:{type:'array',items:{type:'string'}},sortBy:{type:'array',items:{type:'object',properties:{column:{type:'string'},direction:{type:'string',enum:['asc','desc']}},required:['column']}},deriveColumns:{type:'array',items:{type:'object'}}},['id']),handler:args=>deriveTable(args,true)});
+  register({id:'data.clean.table',domain:'data',title:'Clean table',description:'Create a derived cleaned table: select/rename columns, drop non-finite rows, filter by formula, deduplicate, sort and derive formula columns.',destructive:true,inputSchema:jsonSchemaObject({id:{type:'string'},artifactRevision:{type:'integer',minimum:1},outputId:{type:'string'},name:{type:'string'},selectColumns:{type:'array',items:{type:'string'}},renameColumns:{type:'object'},dropNonFinite:{description:'True checks all selected numeric dtype columns after renaming; false skips this step. An array selects columns by key, name or ID. Keep finite numbers or unambiguous decimal/scientific text without converting cells.',oneOf:[{type:'boolean'},{type:'array',items:{type:'string'}}]},filterFormula:{type:'string'},deduplicateBy:{type:'array',items:{type:'string'}},sortBy:{type:'array',items:{type:'object',properties:{column:{type:'string'},direction:{type:'string',enum:['asc','desc']}},required:['column']}},deriveColumns:{type:'array',items:{type:'object'}}},['id']),handler:args=>deriveTable(args,true)});
   register({id:'data.formula.derive',domain:'data',title:'Derive formula column',description:'Derive one numeric column with the Studio formula engine and publish a new table artifact.',destructive:true,inputSchema:jsonSchemaObject({id:{type:'string'},artifactRevision:{type:'integer',minimum:1},name:{type:'string'},key:{type:'string'},formula:{type:'string'},unit:{type:'string'},role:{type:'string'},replace:{type:'boolean'}},['id','name','formula']),handler:args=>deriveTable(args,false)});
 
   register({id:'transform.list',domain:'transform',title:'List scientific transforms',description:'List canonical scientific transforms and their semantic output types.',readOnly:true,inputSchema:jsonSchemaObject(),handler:()=>window.DKDSScientificTransforms?.list?.()||[]});

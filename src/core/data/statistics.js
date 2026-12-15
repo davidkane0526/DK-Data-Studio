@@ -5,25 +5,32 @@
   // but not JS coercions such as Number(' '), Number(false) or Number('0x10').
   const decimal=/^[+-]?(?:(?:0|[1-9]\d*)(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
 
+  const missingCell=Symbol('missing'),nonNumericCell=Symbol('nonNumeric'),nonFiniteCell=Symbol('nonFinite');
+  function numericCell(cell){
+    if(typeof cell==='number')return Number.isFinite(cell)?cell:Number.isNaN(cell)?missingCell:nonFiniteCell;
+    if(cell==null)return missingCell;
+    if(typeof cell!=='string')return nonNumericCell;
+    const token=cell.trim();
+    if(!token)return missingCell;
+    if(!decimal.test(token))return nonNumericCell;
+    const n=Number(token);
+    if(!Number.isFinite(n))return nonFiniteCell;
+    // Do not round an identifier or underflow a nonzero reading to 0.
+    if((Number.isInteger(n)&&!Number.isSafeInteger(n))||
+       (n===0&&/[1-9]/.test(token.split(/[eE]/,1)[0])))return nonNumericCell;
+    return n;
+  }
+
   function numeric(values){
     const numbers=[];
     let count=0,missing=0,nonNumeric=0,nonFinite=0,numericText=0;
     for(const cell of values){
       count++;
-      if(cell==null||Number.isNaN(cell)){missing++;continue;}
-      let n=cell;
-      if(typeof cell==='string'){
-        const token=cell.trim();
-        if(!token){missing++;continue;}
-        if(!decimal.test(token)){nonNumeric++;continue;}
-        n=Number(token);
-        if(!Number.isFinite(n)){nonFinite++;continue;}
-        // Do not round an identifier or underflow a nonzero reading to 0.
-        if((Number.isInteger(n)&&!Number.isSafeInteger(n))||
-           (n===0&&/[1-9]/.test(token.split(/[eE]/,1)[0]))){nonNumeric++;continue;}
-        numericText++;
-      }else if(typeof cell!=='number'){nonNumeric++;continue;}
-      else if(!Number.isFinite(n)){nonFinite++;continue;}
+      const n=numericCell(cell);
+      if(n===missingCell){missing++;continue;}
+      if(n===nonNumericCell){nonNumeric++;continue;}
+      if(n===nonFiniteCell){nonFinite++;continue;}
+      if(typeof cell==='string')numericText++;
       numbers.push(n);
     }
     const finite=numbers.length,counts={count,finite,missing,nonNumeric,nonFinite,numericText};
@@ -129,5 +136,5 @@
     return rows;
   }
 
-  D.statistics=Object.freeze({numeric,artifact:a=>artifact(a),fromStore,source,summaryRows});
+  D.statistics=Object.freeze({numeric,isFiniteCell:cell=>typeof numericCell(cell)==='number',artifact:a=>artifact(a),fromStore,source,summaryRows});
 })();
