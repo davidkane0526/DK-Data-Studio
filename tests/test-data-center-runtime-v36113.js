@@ -66,7 +66,7 @@ const artifact={
 };
 const initialState={schema:1,activeArtifactId:null,recipeName:'我的工作流',steps:[],savedRecipes:[],chart:{provider:'xy-line',parameters:{mode:'lines+markers'}}};
 const stateStore=sandbox.window.DKDSState.create(initialState),state=stateStore.get();
-const menus=new Map(),registry=new Map();
+const menus=new Map(),registry=new Map(),processors=new Map();
 const commands=require('../src/core/plugins/kernel/modules/commands/domain').createDomainCommandRuntime({artifacts:()=>ctx.data.artifacts,resolveCommand:id=>registry.get(id)});
 const controller={store:stateStore,getState:()=>stateStore.get(),interaction:{bindView:()=>({dispose:noop})},select:noop};
 let frameCalls=0;
@@ -109,7 +109,7 @@ const ctx={
     scientificPlot:{resize:()=>{resizeCalls+=1;},get:()=>null},styles:{add:noop},
     interactionBehaviors:{create:()=>({bind:noop})},tables:{bind:noop},contextMenus:{open:()=>null}
   },
-  workflow:{processors:{register:noop,list:()=>[]},analyzers:{register:noop,list:()=>[]},recipes:{register:noop,list:()=>[]},buildSequentialRecipe:()=>({})},
+  workflow:{processors:{register:(id,p)=>processors.set(id,p),list:()=>[]},analyzers:{register:noop,list:()=>[]},recipes:{register:noop,list:()=>[]},buildSequentialRecipe:()=>({})},
   charts:{register:noop,list:()=>[]},
   parameters:{defaults:(_schema,value)=>value||{},render:(_host,_schema,{value}={})=>({getValue:()=>value||{},validate:()=>({ok:true}),destroy:noop})},
   runtime:{isAuxiliaryWindow:false},workspace:{openPage:()=>true},status:{set:noop},
@@ -189,6 +189,31 @@ const views={pageHtml:()=>'',attach:()=>presentationStub};
   const readTable=text=>importer.run({text,columns:declared}).artifacts[0];
   const initial=readTable(mixed),saved=await exportTable(initial.columns);
   strict.equal(saved,mixed);strict.deepEqual(readTable(saved).columns,initial.columns);
+  // Filtered cells and their original CSV record identities move together.
+  // The plot provider and the table selection owner both use model.rowId.
+  D.derive=model.derive;
+  const finite=(input,columns=['price'],mode='all')=>processors.get('table.finite-rows').run({inputs:{input},parameters:{columns,mode}});
+  const kept=finite(initial);
+  strict.deepEqual(Array.from(kept.rowIds),['record:3','record:4']);
+  strict.deepEqual(Array.from(kept.columns[0].values),[0,-2.5]);
+  strict.deepEqual(Array.from(kept.columns[1].values),['01','OK, "manual"']);
+  strict.equal(kept.rowCount,kept.rowIds.length);strict.equal(kept.columns[0].unit,'SGD');
+  strict.equal(kept.metadata.importedSource,false);strict.equal(kept.lineage.parents[0],initial.id);
+  strict.equal(kept.provenance.at(-1).providerId,'table.finite-rows');
+  strict.deepEqual(Array.from(initial.rowIds),['record:2','record:3','record:4','record:5','record:6']);
+  strict.deepEqual(Array.from(model.createStore([kept]).get(kept.id).rowIds),['record:3','record:4']);
+  const samples=model.createTable({columns:[
+    {key:'price',values:[NaN,0,3,NaN,6]},{key:'other',values:[NaN,2,NaN,NaN,5]}]});
+  const some=finite(samples,['price','other'],'any'),both=finite(some,['price','other']);
+  strict.deepEqual(Array.from(some.rowIds),['row:1','row:2','row:4']);
+  strict.deepEqual(Array.from(both.rowIds),['row:1','row:4']);
+  strict.equal(model.rowId(both,1),'row:4');
+  strict.equal(model.rowId(both,2),'');
+  strict.equal(samples.rowIds,undefined);
+  const none=finite(readTable('price\n""\n""'));
+  strict.equal(none.rowCount,0);strict.equal(none.rowIds.length,0);
+  strict.equal(finite(model.createTable({columns:[{key:'price',values:[0,1]}]})).rowIds,undefined);
+  strict.deepEqual(Array.from(finite(both).rowIds),['row:1','row:4']);
   // A final bare empty line is discarded by CSV readers. The quoted empty
   // field keeps a missing last row, including in a one-cell table.
   for(const values of [[NaN],[NaN,1,NaN,NaN]]){

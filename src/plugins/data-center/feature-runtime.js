@@ -43,8 +43,9 @@
       run({inputs,parameters}){
         const table=inputs.table||inputs.input||Object.values(inputs)[0];const cols=(parameters.columns||[]).map(k=>D.column(table,k)).filter(Boolean);if(!cols.length)throw new Error('请选择检查列。');
         const keep=[];for(let r=0;r<table.rowCount;r++){const flags=cols.map(c=>Number.isFinite(c.values[r]));if(parameters.mode==='any'?flags.some(Boolean):flags.every(Boolean))keep.push(r);}
-        const outCols=table.columns.map(c=>({...D.deepClone(c),values:keep.map(r=>c.values[r]),length:keep.length}));
-        return D.derive(table,{name:`${table.name} · finite`,patch:{columns:outCols,rowCount:keep.length}},{type:'process',label:'Filter finite rows',providerId:'table.finite-rows',pluginId:ctx.manifest.id,version:ctx.manifest.version,parameters});
+        const patch={columns:table.columns.map(c=>({...c,values:keep.map(r=>c.values[r]),length:keep.length})),rowCount:keep.length};
+        if(keep.length!==table.rowCount)patch.rowIds=keep.map(r=>D.rowId(table,r));
+        return D.derive(table,{name:`${table.name} · finite`,patch},{type:'process',label:'Filter finite rows',providerId:'table.finite-rows',pluginId:ctx.manifest.id,version:ctx.manifest.version,parameters});
       }
     });
 
@@ -59,7 +60,6 @@
 
     const chartRuntimeModule=ctx.modules.require('chart-runtime');
     if(!chartRuntimeModule?.create)throw new Error('Data Center chart runtime unavailable.');
-
 
     ctx.workflow.recipes.register('formula-example',{
       schema:1,id:'formula-example',name:'公式派生列',version:'1.0.0',description:'从一张 DataTable 计算新的派生列。',
