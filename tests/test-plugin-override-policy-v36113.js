@@ -48,7 +48,8 @@ try{
 }finally{fs.rmSync(tempRoot,{recursive:true,force:true});}
 
 const packageRuntime=fs.readFileSync(path.join(root,'src/core/plugins/kernel/modules/package-runtime.js'),'utf8');
-assert(packageRuntime.includes('Installed override failed current-contract load'),'A broken installed override must surface as a current-contract load failure.');
+const overrideStartup=fs.readFileSync(path.join(root,'src/core/plugins/kernel/modules/override-startup.js'),'utf8');
+assert(overrideStartup.includes('Installed override failed current-contract load'),'Existing desktop or non-trial overrides must surface a current-contract load failure.');
 assert(!packageRuntime.includes('[DKDS built-in plugin override fallback]'),'A broken override must not silently fall back to bundled code.');
 const manager=fs.readFileSync(path.join(root,'src/core/plugins/manager-ui.js'),'utf8');
 assert(!manager.includes('plugin-history-btn')&&!manager.includes('external.history')&&!manager.includes('external.rollback'),'Plugin Manager must not expose package-version compatibility/history rollback UI.');

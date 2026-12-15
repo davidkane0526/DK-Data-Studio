@@ -12,6 +12,7 @@ const {serializeProject, restoreProject, resetProjectSlices, statusBar}=require(
 const {runInstall, restorePluginProjectState, activateDefinition, deactivate, pluginTypeForManifest, pluginStateRow, listPluginStates, setPluginEnabled, setPluginPrewarm, reloadPlugin, resetPluginPreferences}=require('./lifecycle');
 const {pluginHostView,resetPluginHostView}=require('./host-facade');
 const {addStyle}=require('./pages/panels');
+const overrides=require('./override-startup').create({loadOverridePackage,loadBundledRow});
 
 const RETIRED_PLUGIN_IDS=new Set(['com.dkds.keithley-4200']);
 function purgeRetiredPluginPreferences(){
@@ -48,8 +49,6 @@ purgeRetiredPluginPreferences();
 
   const activationOrder=()=>definitions.slice().sort((a,b)=>(a.manifest.order||100)-(b.manifest.order||100));
   let deferredBuiltinRows=[];
-  let builtinOverrideById=new Map();
-  let builtinOverrideErrorById=new Map();
   let deferredEntryLoadPromise=null;
   let startupNeedsExternalSuper=false;
   let startupNeedsExternalTheme=false;
@@ -111,7 +110,7 @@ purgeRetiredPluginPreferences();
     visit(themeId);return rows.filter(row=>ids.has(startupRowId(row)));
   }
   async function activateStartupRows(rows=[]){
-    for(const row of rows){const def=definitionById(startupRowId(row));if(def&&isDefinitionEnabled(def)&&!active.has(def.manifest.id))await activateDefinition(def,{restoreCurrentProject:false});}
+    for(const row of rows){const def=definitionById(startupRowId(row));if(def&&isDefinitionEnabled(def)&&!active.has(def.manifest.id))await overrides.activate(def,{restoreCurrentProject:false});}
   }
   function startupSuperId(){
     const saved=String(readSuperPreference?.()||'').trim();
@@ -177,7 +176,7 @@ purgeRetiredPluginPreferences();
       await loadDeferredEntries({includeExternal});
       for(const def of activationOrder()){
         if(!isDefinitionEnabled(def)||active.has(def.manifest.id))continue;
-        await activateDefinition(def,{restoreCurrentProject:true});
+        await overrides.activate(def,{restoreCurrentProject:true});
       }
       const unresolved=missingBuiltinCatalogRows();
       // Never publish a partial first-party catalog as ready. A failed entry is
@@ -205,7 +204,7 @@ purgeRetiredPluginPreferences();
     const ordered=activationOrder(),critical=startupCriticalIds();
     for(const def of ordered){
       if(!isDefinitionEnabled(def)||active.has(def.manifest.id))continue;
-      if(critical.has(def.manifest.id))await activateDefinition(def,{restoreCurrentProject:false});
+      if(critical.has(def.manifest.id))await overrides.activate(def,{restoreCurrentProject:false});
     }
     const preferredId=startupPreferredSuperId||String(readSuperPreference?.()||'').trim()||startupSuperId();
     // SUPER identity is deterministic. If the selected/default SUPER does not
@@ -501,19 +500,8 @@ purgeRetiredPluginPreferences();
     throw firstError||new Error(`Failed to load plugin entry: ${src}`);
   }
 
-  async function loadBuiltinRow(row){
+  async function loadBundledRow(row){
     const id=String(row?.id||'');
-    const overrideError=id?builtinOverrideErrorById.get(id):null;
-    if(overrideError)throw new Error(`Installed override failed current-contract validation for ${id}: ${overrideError.error}`);
-    const override=id?builtinOverrideById.get(id):null;
-    if(override){
-      if(String(definitionById(id)?.packageSource||'')==='override')return;
-      try{await loadOverridePackage(override);return;}
-      catch(err){
-        overrideLoadErrors.push({file:id,error:err.message});
-        throw new Error(`Installed override failed current-contract load for ${id}: ${err?.message||err}`);
-      }
-    }
     const platform=activePresentationPlatform();
     const scripts=Array.isArray(row?.scripts)&&row.scripts.length?row.scripts:[row.entry];
     const selectedPlatformScripts=platformRows(row,'platformScripts',platform);
@@ -557,7 +545,7 @@ purgeRetiredPluginPreferences();
   async function loadBuiltinRowSafe(row,phase='startup'){
     const id=startupRowId(row)||String(row?.entry||'<unknown>');
     try{
-      await loadBuiltinRow(row);
+      if(!await overrides.load(row))await loadBundledRow(row);
       if(id&&!definitionById(id))throw new Error(`Built-in entry completed without registering current definition: ${id}`);
       return true;
     }catch(err){
@@ -574,14 +562,7 @@ purgeRetiredPluginPreferences();
       const generated=Array.isArray(window.DKDS_BUILTIN_PLUGINS)&&window.DKDS_BUILTIN_PLUGINS.length
         ? window.DKDS_BUILTIN_PLUGINS
         : entries.map(src=>({id:'',entry:src}));
-      let overrideResult={packages:[],errors:[]};
-      if(window.electronAPI?.pluginOverrideList&&!window.electronAPI?.isWebClient){
-        try{overrideResult=await window.electronAPI.pluginOverrideList()||overrideResult;}
-        catch(err){overrideLoadErrors.push({file:'<override directory>',error:err.message});}
-      }
-      for(const row of overrideResult?.errors||[])overrideLoadErrors.push(row);
-      builtinOverrideById=new Map((overrideResult?.packages||[]).map(pkg=>[String(pkg?.manifest?.id||''),pkg]));
-      builtinOverrideErrorById=new Map((overrideResult?.errors||[]).map(row=>[String(row?.id||''),row]).filter(([id])=>id));
+      await overrides.scan();
       const staged=options?.startupOnly===true&&!state.host?.isAuxiliaryWindow;
       if(staged){
         const critical=builtinStartupCriticalIds(generated),ordered=startupLoadOrder(generated,critical),themeRows=startupThemeRows(ordered),themeIds=new Set(themeRows.map(startupRowId));
@@ -665,7 +646,7 @@ purgeRetiredPluginPreferences();
     async activateAll() {
       for (const def of activationOrder()) {
         if (!isDefinitionEnabled(def)) continue;
-        await activateDefinition(def, { restoreCurrentProject:false });
+        await overrides.activate(def, { restoreCurrentProject:false });
       }
       if(state.host?.isAuxiliaryWindow)chooseFallbackActivity();
       else await initializeSuperSelection();

@@ -11,6 +11,7 @@
   const projectFileHandles = new Map();
   const nativePending = new Map();
   const pluginInstallPending = new Map();
+  const mobileOverrideTrials = new Map();
   const MOBILE_RETIRED_PLUGIN_IDS=new Set(['com.dkds.keithley-4200']);
   const assertCurrentExternalPluginId=id=>{if(MOBILE_RETIRED_PLUGIN_IDS.has(String(id||'')))throw new Error('旧版 DKDS 内置 4200 插件已退役。请安装 DK Test Studio 当前生成的独立插件包（com.dkts.keithley-4200）。');};
   const nativeBridge = window.ReactNativeWebView?.postMessage
@@ -266,19 +267,30 @@
     return keys.length===Object.keys(b).length&&keys.every(key=>Object.hasOwn(b,key)&&sameInstalledRecord(a[key],b[key]));
   }
 
-  async function commitSelectedPlugin(pkg,expected){
+  async function compareAndStoreMobilePlugin(id,expected,next){
     let matched=false;
     await mobilePluginStore('readwrite',store=>{
-      const read=store.get(pkg.manifest.id);
+      const read=store.get(id);
       read.onsuccess=()=>{
         if(!sameInstalledRecord(read.result,expected))return;
-        // Queue the put synchronously in this same transaction. Its completion,
-        // not the request dispatch, determines the outcome returned to the host.
-        store.put(pkg);
+        // Read and write share one transaction, including startup recovery.
+        if(next)store.put(next);else store.delete(id);
         matched=true;
       };
     });
     return matched;
+  }
+
+  function appliedMobilePackage(record){
+    if(!record)return null;
+    const {androidOverrideTrial,...pkg}=record;
+    return pkg;
+  }
+  function stagedMobileOverride(pkg,previous){
+    // Replacing a pending update must not turn that untested update into
+    // the rollback target. Retain exactly one last confirmed package.
+    const fallback=previous?.androidOverrideTrial?previous.androidOverrideTrial.previous:previous;
+    return {...pkg,androidOverrideTrial:{previous:appliedMobilePackage(fallback)}};
   }
 
   // Built-in override layer for Android (mirrors desktop plugin-overrides).
@@ -624,13 +636,34 @@
     },
     pluginOverrideList: async()=>{
       if(!nativeBridge)return {packages:[],errors:[]};
-      const packages=[];
-      for(const pkg of await mobilePluginList()){
-        const row=bundledRow(pkg?.manifest?.id);if(!row)continue;
-        // An APK update can ship a newer baseline; drop overrides it supersedes.
-        if(newerVersion(pkg.manifest.version,row.manifest?.version||'0.0.0'))packages.push(pkg);else await mobilePluginDelete(pkg.manifest.id);
+      const packages=[],trialIds=[];
+      for(const record of await mobilePluginList()){
+        const id=record?.manifest?.id,row=bundledRow(id);if(!row)continue;
+        // An APK may supply a newer baseline. Do not delete a newer record
+        // installed by another view after taking this snapshot.
+        if(!newerVersion(record.manifest.version,row.manifest?.version||'0.0.0')){
+          await compareAndStoreMobilePlugin(id,record,null);
+          continue;
+        }
+        packages.push(appliedMobilePackage(record));
+        if(record.androidOverrideTrial){
+          mobileOverrideTrials.set(id,record);
+          trialIds.push(id);
+        }
       }
-      return {packages,errors:[]};
+      return {packages,errors:[],trialIds};
+    },
+    pluginSettleMobileOverride: async(id,decision)=>{
+      if(!nativeBridge||!['keep','restore'].includes(decision))return {ok:false};
+      const record=mobileOverrideTrials.get(id);
+      if(!record)return {ok:false};
+      mobileOverrideTrials.delete(id);
+      const baseline=bundledRow(id)?.manifest?.version||'0.0.0';
+      const previous=record.androidOverrideTrial.previous;
+      const fallback=previous?.manifest?.id===id&&newerVersion(previous.manifest.version,baseline)?previous:null;
+      const candidate=decision==='keep'?appliedMobilePackage(record):fallback;
+      if(!await compareAndStoreMobilePlugin(id,record,candidate))return {ok:false};
+      return {ok:true,package:decision==='restore'?candidate:null};
     },
     pluginSelectPackage: async()=>{
       if(!nativeBridge)return {canceled:true};
@@ -660,11 +693,12 @@
       if(!pending)return {ok:false,error:{message:'插件安装确认已过期，请重新选择插件包。',code:'mobile-install-token-expired'}};
       pluginInstallPending.delete(String(token||''));
       const installed={...pending.pkg,installedAt:new Date().toISOString()};
-      if(!await commitSelectedPlugin(installed,pending.previous)){
+      const next=pending.bundled?stagedMobileOverride(installed,pending.previous):installed;
+      if(!await compareAndStoreMobilePlugin(installed.manifest.id,pending.previous,next)){
         return {ok:false,error:{code:'mobile-install-state-changed',title:'插件版本已变更',
           message:'等待确认时插件已变更，请重新选择插件包并确认当前版本。'}};
       }
-      if(pending.bundled)return {ok:true,installationKind:'override',requiresRestart:true,package:{...installed,installationKind:'override',requiresRestart:true,previousPackage:pending.previous||null}};
+      if(pending.bundled)return {ok:true,installationKind:'override',requiresRestart:true,package:{...installed,installationKind:'override',requiresRestart:true,previousPackage:appliedMobilePackage(pending.previous)}};
       return {ok:true,package:{...installed,previousPackage:pending.previous||null}};
     },
     pluginValidateGeneratedPackage: async raw=>{
@@ -685,8 +719,13 @@
         const previous=await mobilePluginGet(pkg.manifest.id),bundled=bundledRow(pkg.manifest.id);
         if(bundled){const effective=effectiveVersion(bundled,previous);if(!newerVersion(pkg.manifest.version,effective))throw new Error(`内置插件更新版本必须高于当前有效版本 ${effective}`);}
         const installed={...pkg,installedAt:new Date().toISOString(),generatedBy:String(payload?.source||'studio-kernel')};
+        if(bundled){
+          const next=stagedMobileOverride(installed,previous);
+          if(!await compareAndStoreMobilePlugin(pkg.manifest.id,previous,next))
+            throw Error('插件已在另一窗口更新，请重新检查版本。');
+          return {ok:true,installationKind:'override',requiresRestart:true,package:{...installed,installationKind:'override',requiresRestart:true,previousPackage:appliedMobilePackage(previous)}};
+        }
         await mobilePluginPut(installed);
-        if(bundled)return {ok:true,installationKind:'override',requiresRestart:true,package:{...installed,installationKind:'override',requiresRestart:true,previousPackage:previous||null}};
         return {ok:true,package:{...installed,previousPackage:previous||null}};
       }catch(err){return {ok:false,error:{title:'生成插件安装失败',message:String(err?.message||err),code:'mobile-generated-install-failed'}};}
     },

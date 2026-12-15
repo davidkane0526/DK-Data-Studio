@@ -83,6 +83,10 @@
       "path": "src/core/plugins/kernel/modules/lifecycle.js"
     },
     {
+      "id": "kernel/override-startup",
+      "path": "src/core/plugins/kernel/modules/override-startup.js"
+    },
+    {
       "id": "kernel/package-runtime",
       "path": "src/core/plugins/kernel/modules/package-runtime.js"
     },

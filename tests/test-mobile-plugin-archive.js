@@ -55,7 +55,7 @@ function fixture(bytes, opts = {}) {
     }
   };
   const files = hook('useNativeFileService', { useRef: () => ({ current: grants }), nativeHost, DocumentPicker, FileSystem })();
-  const window = { addEventListener() {} };
+  const window = { addEventListener() {}, DKDS_BUILTIN_PLUGINS: opts.builtins };
   const reply = (...args) => window.__DKDS_NATIVE_RESOLVE__(...args);
   const route = hook('useNativeRequestRouter', { nativeHost })(() => false, reply, files);
   if (!opts.web) window.ReactNativeWebView = { postMessage(data) {
@@ -77,7 +77,9 @@ function fixture(bytes, opts = {}) {
         };
         return {
           get(id) { operations.push('get'); return request(structuredClone(packages.get(id))); },
-          put(pkg) { operations.push('put'); return request(packages.set(pkg.manifest.id, structuredClone(pkg))); }
+          getAll() { operations.push('getAll'); return request(structuredClone([...packages.values()])); },
+          put(pkg) { operations.push('put'); return request(packages.set(pkg.manifest.id, structuredClone(pkg))); },
+          delete(id) { operations.push('delete'); return request(packages.delete(id)); }
         };
       } };
       return tx;
@@ -211,6 +213,70 @@ test('Pending JSON and STORE confirmations never overwrite a different same-ID r
       assert.deepEqual(f.packages.get(id).files, minimal.files);
     }
   }
+});
+
+test('Android rollback tries only the last confirmed same-ID override, not an intermediate draft', async () => {
+  const id = minimal.manifest.id;
+  const version = v => ({ ...minimal, manifest: { ...minimal.manifest, version: v } });
+  const old = { ...version('1.2.0'), installedAt: 'confirmed' };
+  const baseline = { id, manifest: version('1.0.0').manifest };
+  const data = zip(Buffer.from(JSON.stringify(version('1.3.0'))));
+  const f = fixture(data, { builtins: [baseline] });
+  f.packages.set(id, old);
+  const selected = await f.select();
+  assert(selected.ok);
+  assert.equal(selected.installationKind,'override');
+  assert.equal(await f.api.pluginCancelInstall(selected.token),true);
+  assert.deepEqual(f.packages.get(id),old);
+  const accepted = await f.api.pluginInstallPackage((await f.select()).token);
+  assert.equal(accepted.requiresRestart,true);
+  assert.deepEqual(structuredClone(accepted.package.previousPackage),old);
+  assert.equal(Object.hasOwn(accepted.package,'androidOverrideTrial'),false);
+  const second = await f.api.pluginInstallGeneratedPackage({package:version('1.4.0')});
+  assert.equal(second.ok,true);
+  let scanned = await f.api.pluginOverrideList();
+  assert.deepEqual(structuredClone(scanned.trialIds),[id]);
+  assert.equal(scanned.packages[0].manifest.version,'1.4.0');
+  assert.equal(Object.hasOwn(scanned.packages[0],'androidOverrideTrial'),false);
+  assert.equal((await f.api.pluginSettleMobileOverride(id,'ignore')).ok,false);
+  assert.deepEqual(structuredClone(await f.api.pluginSettleMobileOverride(id,'restore')),{ok:true,package:old});
+  assert.deepEqual(f.packages.get(id),old);
+  assert.equal((await f.api.pluginSettleMobileOverride(id,'restore')).ok,false);
+
+  // No stable previous override: this recovery removes only the failed
+  // overlay, allowing cold startup to resume from the installed APK baseline.
+  f.packages.clear();
+  await f.api.pluginInstallPackage((await f.select()).token);
+  scanned = await f.api.pluginOverrideList();
+  assert.deepEqual(structuredClone(scanned.trialIds),[id]);
+  assert.deepEqual(structuredClone(await f.api.pluginSettleMobileOverride(id,'restore')),{ok:true,package:null});
+  assert(!f.packages.has(id));
+  await f.api.pluginInstallPackage((await f.select()).token);
+  await f.api.pluginOverrideList();
+  assert.equal((await f.api.pluginSettleMobileOverride(id,'keep')).ok,true);
+  assert.equal(f.packages.get(id).manifest.version,'1.3.0');
+  assert.equal(Object.hasOwn(f.packages.get(id),'androidOverrideTrial'),false);
+  assert.deepEqual(structuredClone((await f.api.pluginOverrideList()).trialIds),[]);
+});
+
+test('A stale Android WebView cannot confirm or roll back a more recent installed record', async () => {
+  const id = minimal.manifest.id;
+  const version = v => ({ ...minimal, manifest: { ...minimal.manifest, version: v } });
+  for(const decision of ['keep','restore']){
+    const f = fixture(zip(Buffer.from(JSON.stringify(version('1.2.0')))),{ builtins:[{id,manifest:minimal.manifest}] });
+    assert.equal((await f.api.pluginInstallPackage((await f.select()).token)).ok,true);
+    const scanned = await f.api.pluginOverrideList();
+    assert.deepEqual(structuredClone(scanned.trialIds),[id]);
+    const other = { ...version('1.4.0'), installedAt:'new' };
+    f.packages.set(id, other);
+    assert.equal((await f.api.pluginSettleMobileOverride(id,decision)).ok,false);
+    assert.deepEqual(f.transactions.at(-1),['packages','readwrite','get']);
+    assert.deepEqual(f.packages.get(id),other);
+  }
+  const web = fixture(archive,{web:true});
+  assert.equal((await web.api.pluginSettleMobileOverride(id,'restore')).ok,false);
+  assert.equal(web.transactions.length,0);
+  assert.equal(typeof web.window.DKDSPackageCheck.forPlugin(id).readPackage,'undefined');
 });
 
 test('Mobile picker and self-update share one per-ID owner until settlement; other IDs and Desktop remain independent', async t => {
