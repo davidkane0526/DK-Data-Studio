@@ -228,10 +228,6 @@ body.plugin-window-host{
 .dkds-analysis-workbench .schema-param-error{
   font-size:var(--plugin-font-meta);
 }
-.dkds-analysis-workbench .dkds-table th,
-.dkds-analysis-workbench .dkds-table td{
-  padding:7px 8px;
-}
 .dkds-analysis-workbench .dkds-plugin-header-actions,
 .dkds-analysis-workbench .analysis-control-card{
   gap:var(--plugin-action-gap);

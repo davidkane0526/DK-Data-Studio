@@ -19,6 +19,7 @@ const {AnalysisWorkbench}=require('../workbench/analysis');
 const {PluginWorkspace}=require('../workbench/plugin');
 const {PluginScope}=require('../scope/plugin-scope');
 const interfaceLayout=require('./interface-layout');
+const {installTableRows}=require('./table-rows');
 
 
   let declarativeTooltipRuntime=null;
@@ -50,6 +51,7 @@ const interfaceLayout=require('./interface-layout');
     host:{
       configure:configureHost,
       interfaceLayout,
+      tableRows:installTableRows(),
       zone:name=>hostState.zones.get(String(name))||null,
       snapshot:()=>({root:hostState.root,zones:Object.fromEntries([...hostState.zones].map(([k,v])=>[k,v])),activity:hostState.activity?.()||''})
     },

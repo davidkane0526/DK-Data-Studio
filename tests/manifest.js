@@ -1475,6 +1475,10 @@ module.exports = {
       "args": []
     },
     {
+      "file": "tests/test-interface-table-rows.js",
+      "args": []
+    },
+    {
       "file": "tests/test-statusbar-preferences.js",
       "args": []
     },
@@ -3542,6 +3546,10 @@ module.exports = {
     },
     {
       "file": "tests/test-interface-layout-preflight.js",
+      "args": []
+    },
+    {
+      "file": "tests/test-interface-table-rows.js",
       "args": []
     },
     {

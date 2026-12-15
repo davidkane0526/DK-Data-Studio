@@ -24,6 +24,11 @@ async function startApplication(){
     layout.classList.remove('hidden');
     layout.addEventListener('click',()=>preferences.open());
   }
+  const rowsButton=$('#tableRowsBtn'),tableRows=window.DKDSUI?.host?.tableRows;
+  if(rowsButton&&tableRows?.open){
+    rowsButton.classList.remove('hidden');
+    rowsButton.addEventListener('click',()=>tableRows.open());
+  }
   bindSuperWorkspaceControls();
   applySuperWorkspace(window.DKDSPlugins?.workspace?.super?.());
   syncAnalysisPageViewport();

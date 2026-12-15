@@ -356,7 +356,13 @@ body.dkds-modern-ui .dkds-plot-legend-item:hover{
 .dkds-table-wrap{min-width:0;overflow:auto}
 .dkds-table{width:100%;font-size:var(--plugin-font-meta,11px);font-variant-numeric:tabular-nums}
 .dkds-table th{font-weight:650}
-.dkds-table th,.dkds-table td{padding:7px 8px}
+/* Semantic tables keep their original 7px body spacing unless a user
+   explicitly selected a managed-table row preference. */
+:root[data-dkds-table-rows] .dkds-table.dkds-managed-table table{--dkds-semantic-row-pad:initial}
+:root[data-dkds-table-rows] .dkds-table.dkds-managed-table>tbody{--dkds-semantic-row-pad:var(--dkds-table-cell-padding-block)}
+.dkds-analysis-workbench .dkds-table th,
+.dkds-analysis-workbench .dkds-table td,
+.dkds-table th,.dkds-table td{padding:var(--dkds-semantic-row-pad,7px) 8px}
 .dkds-overlay{position:fixed;inset:0;z-index:920;display:flex;align-items:center;justify-content:center;padding:24px}
 .dkds-overlay[data-dkds-overlay-stack="foreground"]{z-index:1600}
 

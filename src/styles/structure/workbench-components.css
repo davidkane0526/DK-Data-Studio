@@ -97,6 +97,14 @@
   --dkds-table-cell-padding-block:4px;
   --dkds-table-cell-padding-inline:7px;
 }
+/* Keep header metrics, font and column padding. Freeze the plugin slot
+   before applying a tbody preference so nested opt-out tables inherit their
+   original spacing, not that of a managed ancestor. */
+:root[data-dkds-table-rows] .dkds-managed-table{--dkds-table-original-block:var(--dkds-table-cell-padding-block);}
+:root[data-dkds-table-rows] .dkds-managed-table table:not(.dkds-managed-table){--dkds-table-cell-padding-block:var(--dkds-table-original-block);}
+:root[data-dkds-table-rows="compact"] .dkds-managed-table>tbody{--dkds-table-cell-padding-block:4px;}
+:root[data-dkds-table-rows="standard"] .dkds-managed-table>tbody{--dkds-table-cell-padding-block:6px;}
+:root[data-dkds-table-rows="spacious"] .dkds-managed-table>tbody{--dkds-table-cell-padding-block:8px;}
 .dkds-managed-table thead th{
   position:sticky;top:0;z-index:3;
   padding-block:var(--dkds-table-head-padding-block);

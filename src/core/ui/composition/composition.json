@@ -226,6 +226,10 @@
       "path": "src/core/ui/modules/host/interface-layout.js"
     },
     {
+      "id": "ui/host/table-rows",
+      "path": "src/core/ui/modules/host/table-rows.js"
+    },
+    {
       "id": "ui/host/api",
       "path": "src/core/ui/modules/host/api.js"
     },
