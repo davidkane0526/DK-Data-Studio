@@ -106,6 +106,7 @@ These opt-in developer commands do not change the default package or installatio
 ```text
 package-archive <schema1-file> <new-store-file> <id> <version> <apiVersion> <bytes> <sha256>
 inspect-archive <store-file> <id> <version> <apiVersion> <bytes> <sha256>
+verify-pair <schema1-file> <store-file> <id> <version> <apiVersion> <json-bytes> <json-sha256> <zip-bytes> <zip-sha256>
 ```
 
 Each command checks the input identity, byte count and externally expected SHA-256.
@@ -124,7 +125,27 @@ general ZIPs, Deflate, and undeclared executable scripts are not supported.
 The SDK README lists byte and file limits. The inventory does not authorize
 running code. Confirm the publisher and check host compatibility separately.
 
+### Verify two delivery formats
+
+Use `verify-pair` with separate expected sizes and hashes from the reviewed
+build, not values learned from the downloads under test. On success, check
+exit 0 and `sourceParity:true`; the report records `json.packageFormat:1`,
+`archive.packageFormat:2`, their individual byte counts, SHA-256 hashes and
+`digestCompared:true` for each. `files` covers plugin assets only. A mismatch
+between two valid inputs reports a manifest field or asset path on stderr
+and exits 2 without a JSON report. Do not publish the pair on failure.
+
+The comparison uses the original schema-1 declarations, **before** host
+normalization. For example, an omitted `styles` and an explicit `styles:[]`
+are distinct. Generated ZIP `plugin.json` and `integrity.json` are container
+metadata, not extra plugin assets. The ZIP's schema-1 projection need not
+recreate JSON whitespace or object key order. Retain the original JSON bytes
+and their own pin for legacy delivery and rollback.
+
 ### Migration boundary
+
+- Verify each format in a separate disposable profile of a host that supports it. Check the installed ID, version and active instance after restart. Check declared `requiresCore` against the host and exercise the actual registered capabilities; matching declarations grant no permissions.
+- Keep the previous known-good package and project backup. For an external update, exercise an activation failure and verify the previous package, commands and project state after restart. For a bundled override, install a strictly newer compatible version, restart, remove the override and verify the bundled version after another restart. These are host tests, not steps performed by the CLI.
 
 - Keep existing JSON writers and transfer hashes. The ZIP produced by SDK **export** distributes developer tools, not an installable plugin. Legacy `inspect` refuses ZIP input; a filename, SDK number or Plugin API version never negotiates a new package format.
 - A new delivery path must first demonstrate the same manifest identity, script order, task/window and platform assets, source checks and one active plugin per ID in the existing Kernel. Equal inventory rows alone cannot prove that.

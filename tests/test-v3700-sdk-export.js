@@ -113,7 +113,7 @@ console.log('v3.70.0 SDK export PASS: Plugin Manager exports one current complet
       const result=spawnSync(process.execPath,[cli,...args],{cwd:temp,encoding:'utf8',timeout:20000});
       assert.strictEqual(result.status,expected,String(result.error||result.stderr||args[0]));
       if(expected!==0)assert.strictEqual(result.stdout,'');
-      return result.stdout;
+      return expected===0?result.stdout:result.stderr;
     };
     const example=args=>{
       assert(entries.get('sdk/README.md').toString('utf8').includes(['node',cli,...args].join(' ')));
@@ -154,6 +154,64 @@ console.log('v3.70.0 SDK export PASS: Plugin Manager exports one current complet
     assert.deepStrictEqual(fs.readdirSync(temp).sort(),[legacy,store,'sdk']);
     assert(original.equals(fs.readFileSync(path.join(temp,legacy))));
     assert(archive.equals(fs.readFileSync(path.join(temp,store))));
+
+    // Two individually pinned packages can share every file hash and still
+    // disagree on their original declarations. Test the standalone CLI, not
+    // a host-normalized comparison, and leave both published inputs untouched.
+    const pair=['verify-pair',legacy,store,...before,...after.slice(-2)];
+    const report=JSON.parse(example(pair));
+    assert.deepStrictEqual(report,{sourceParity:true,id:input.id,version:input.version,apiVersion:input.apiVersion,
+      json:{packageFormat:1,bytes:original.length,sha256:before[4],digestCompared:true},
+      archive:{packageFormat:2,bytes:archive.length,sha256:after[4],digestCompared:true},files:input.files});
+    assert(codec.readPackage(original,{...input,packageFormat:1}).schema1Bytes().equals(original));
+    const projection=codec.readPackage(archive,inspected).schema1Bytes();
+    assert.deepStrictEqual(JSON.parse(projection),JSON.parse(original));
+    run(pair.slice(0,-1),2);
+    run([...pair,'--force'],2);
+    for(const [i,value] of ['other.plugin','1.1.1','1.20.0','05284','0'.repeat(64),'5558','0'.repeat(64)].entries()){
+      const wrong=pair.slice();wrong[i+3]=value;run(wrong,2);
+    }
+    run(['verify-pair',store,legacy,...after,...before.slice(-2)],2);
+    run(['verify-pair',legacy,legacy,...before,...before.slice(-2)],2);
+
+    const filePins=data=>[String(data.length),createHash('sha256').update(data).digest('hex')];
+    const fixture=(left,right,location)=>{
+      const a=Buffer.from(JSON.stringify(left)),b=Buffer.from(JSON.stringify(right));
+      const zip=codec.writeFormat2(b,{...input,packageFormat:1,bytes:b.length,sha256:filePins(b)[1]});
+      const paths=['left.dkplugin','right.dkplugin'];
+      for(const [i,file] of paths.entries())fs.writeFileSync(path.join(temp,file),i?zip:a);
+      const args=['verify-pair',...paths,...identity,...filePins(a),...filePins(zip)];
+      if(location){
+        const error=run(args,2);
+        assert(error.includes('Source parity mismatch: '+location),error);
+        assert(!error.includes('private-fixture'));
+      }else assert.strictEqual(JSON.parse(run(args)).sourceParity,true);
+    };
+    // Object key order and JSON whitespace do not affect source parity.
+    const fresh=()=>JSON.parse(original);
+    const left=fresh(),right=fresh();
+    right.manifest=Object.fromEntries(Object.entries(right.manifest).reverse());
+    fixture(left,right);
+    for(const [key,value] of [['capabilities',['private-fixture']],['styles',[]],
+      ['window',{...left.manifest.window,dependencies:[]}],['requiresCore',left.manifest.requiresCore.slice(1)]]){
+      const changed=fresh();changed.manifest[key]=value;
+      fixture(changed,right,'manifest.'+key);
+    }
+    const reordered=fresh();
+    reordered.files['setup.js']='// private-fixture\n';
+    reordered.manifest.scripts.unshift('setup.js');
+    const reversed=JSON.parse(JSON.stringify(reordered));
+    reversed.manifest.scripts.reverse();
+    fixture(reordered,reversed,'manifest.scripts');
+    const edited=fresh();edited.files['plugin.js']+='\n// private-fixture';
+    fixture(left,edited,'files["plugin.js"]');
+    const minimal=fresh();delete minimal.files['README.md'];
+    fixture(minimal,minimal);
+    fixture(left,minimal,'files["README.md"]');
+    fixture(minimal,left,'files["README.md"]');
+    assert.deepStrictEqual(fs.readdirSync(temp).sort(),[legacy,store,'left.dkplugin','right.dkplugin','sdk']);
+    assert(original.equals(fs.readFileSync(path.join(temp,legacy))));
+    assert(archive.equals(fs.readFileSync(path.join(temp,store))));
   }finally{fs.rmSync(temp,{recursive:true,force:true});}
 }
-console.log('Extracted SDK archive CLI PASS: independent pins, unchanged JSON, shared writer and Desktop projection.');
+console.log('Extracted SDK archive CLI PASS: independent pins, JSON/STORE source parity, unchanged JSON, shared writer and Desktop projection.');
