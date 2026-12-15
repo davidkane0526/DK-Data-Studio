@@ -96,30 +96,14 @@ const row=tools.get(text(id));if(!row)throw new Error(`Studio kernel tool not fo
     }
     return artifactPreview(artifacts.get(id),max);
   }
-  function plotTracesFromArtifacts({artifactIds:ids=[],traces,x,ys=[]}){
-    if(!Array.isArray(ys)||!Array.isArray(ids))throw new Error('Expected ID and Y column lists.');
-    const select=x!==undefined||ys.length;
-    if(Array.isArray(traces)&&traces.length){
-      if(select)throw new Error('Specify traces or columns.');
-      return traces;
-    }
-    const store=requireHost('artifacts')(),out=[];
-    const line=(name,x=[],y=[])=>out.push({name,x:[...x],y:[...y],type:'scatter',mode:'lines'});
-    let table=false;
-    for(const id of ids){
-      const a=store.get(id),name=a?.name||id;
-      if(select&&!a)throw new Error('Missing column source.');
-      if(a?.kind==='data.table'){
-        table=true;
-        const cols=a.columns,resolve=k=>resolveColumn(cols,k,true);
-        const axis=x===undefined?cols[0]:resolve(x),want=new Set(ys.map(resolve));
-        if(want.has(axis))throw new Error('X and Y columns overlap.');
-        for(const c of cols)if(c!==axis&&(!want.size||want.has(c)))line(name+' · '+(c.name||c.key),axis.values,c.values);
-      }else if(['data.series','data.sweep','data.transform'].includes(a?.kind))line(name,a.x,a.y);
-      else if(a?.kind==='result.matrix')out.push(clone({name,x:a.x,y:a.y,z:a.z,type:'heatmap'}));
-    }
-    if(select&&!table)throw new Error('Columns require a table.');
-    return out;
+  function plotRequest(args){
+    let store;
+    return window.DKDSScientificDisplay.projectPlot(args,(id,grouped)=>{
+      store??=requireHost('artifacts')();
+      const artifact=store.get(id);
+      const input=grouped&&artifact?{artifactId:id,artifactRevision:store.artifactRevision(id),fingerprint:store.fingerprint(id)}:null;
+      return {artifact,input};
+    },resolveColumn,window.DKDSData?.rowId);
   }
   function artifactStats(artifact){
     if(!artifact)return null;
@@ -285,7 +269,13 @@ const row=tools.get(text(id));if(!row)throw new Error(`Studio kernel tool not fo
   }});
 
   register({id:'plot.inspect',domain:'plot',title:'Inspect rendered plots',description:'Read D3 plot traces/layout currently rendered by Studio so an Agent can reason about visible data graphics.',readOnly:true,inputSchema:jsonSchemaObject({limit:{type:'integer',minimum:1,maximum:50}}),handler:args=>requireHost('plotInspect')(args)});
-  register({id:'plot.render',domain:'plot',title:'Render plot',description:'D3: unique x/ys by key, name or ID. For groups use traces instead.',destructive:false,inputSchema:jsonSchemaObject({title:{type:'string'},artifactIds:{type:'array',items:{type:'string'}},x:{type:'string'},ys:{type:'array',items:{type:'string'}},traces:{type:'array',items:{type:'object'}},layout:{type:'object'} }),handler:args=>requireHost('plotRender')({...args,traces:plotTracesFromArtifacts(args)})});
+  register({id:'plot.render',domain:'plot',title:'Render plot',description:'D3: x/ys by unique key, name or ID. Group one table by groupBy with explicit x and ys. Optional revision and styles by typed group + y. Or supply traces.',
+    inputSchema:jsonSchemaObject({title:{type:'string'},artifactIds:{type:'array',items:{type:'string'}},x:{type:'string'},ys:{type:'array',items:{type:'string'}},
+      groupBy:{type:'string'},artifactRevision:{type:'integer',minimum:1},groupStyles:{type:'array',maxItems:64,items:jsonSchemaObject({
+        group:{type:['string','number','boolean','null']},y:{type:'string'},color:{type:'string',pattern:'^#[0-9a-fA-F]{6}$'},
+        width:{type:'number',minimum:0.5,maximum:8},dash:{type:'string',enum:['solid','dot','dash','dashdot','longdash','longdashdot']}
+      },['group','y'])},traces:{type:'array',items:{type:'object'}},layout:{type:'object'}}),
+    handler:args=>requireHost('plotRender')(plotRequest(args))});
   register({id:'plot.close',domain:'plot',title:'Close AI plot',description:'Close the Core-owned AI Plot surface.',inputSchema:jsonSchemaObject(),handler:()=>requireHost('plotClose')()});
 
   register({id:'sdk.authoring.describe',domain:'sdk',title:'Describe SDK authoring reference',description:'Describe the packaged machine-readable SDK/Plugin API authoring corpus available to AI Agent and MCP.',readOnly:true,pluginAuthoring:true,inputSchema:jsonSchemaObject(),handler:async()=>(await sdkReference()).describe()});

@@ -91,6 +91,55 @@ Agent/MCP code should operate on Canonical Artifacts and typed registries, not l
 - Current figures are inspected through `plot.inspect`; new figures are rendered by the Core D3 renderer through `plot.render`.
 - Generated reports, CSV/JSON, source, and binary outputs use native filesystem save tools.
 
+### Native grouped plot from one table
+
+Call `plot.render` (`dkds_plot_render` in MCP) after previewing the table.
+Send the Artifact ID, not a copied array of points. For example, with a
+catalog row for `orders:clean` at revision 2:
+
+```json
+{
+  "title": "Unit price by store",
+  "artifactIds": ["orders:clean"],
+  "artifactRevision": 2,
+  "x": "day",
+  "ys": ["price"],
+  "groupBy": "store",
+  "groupStyles": [
+    {"group": "02", "y": "price", "color": "#106493", "width": 3},
+    {"group": "01", "y": "price", "color": "#b04e22", "dash": "dash"}
+  ],
+  "layout": {"xaxis": {"title": "Day", "range": [0, 8]}, "yaxis": {"range": [0, 32]}}
+}
+```
+
+- Grouping requires exactly one nonempty table, distinct X, Y and grouping
+  columns and no explicit `traces`. Use a unique key, name or ID; for
+  duplicate names use distinct IDs. Pass the catalog revision to reject a
+  stale selection. `artifactRevision` and `groupStyles` are grouped-only.
+  Existing ungrouped table defaults and explicit traces are unchanged.
+- The order is first group occurrence, then table column order (duplicate
+  Y references collapse). Each series keeps input row order, including
+  missing-value gaps. String codes like `"01"`, numeric `1`, booleans,
+  empty strings, and missing groups (`null`) are distinct. Use that same
+  typed value plus a selected Y in each style; do not use a trace index.
+  Specify at least one of six-digit hex color, width 0.5–8 or dash
+  (`solid`, `dot`, `dash`, `dashdot`, `longdash`, `longdashdot`).
+- A grouped plot accepts finite numeric or decimal-text axes and blanks.
+  Linear and positive log axes use the existing D3 layout convention
+  (log ranges are base-10 exponents). Titles default to column names and
+  units. Overriding labels does not convert units. Styles, ranges and
+  axis titles can be changed by reissuing the selection. A maximum of
+  64 series and 65,536 row × Y pairs is enforced before drawing. Filter
+  or split larger selections explicitly; no silent truncation.
+- `plot.inspect` exposes per-series `rowIds`, stable `seriesId` and
+  `meta` with input ID/revision/fingerprint, X/Y/group column identities,
+  typed group value, row count and valid-pair count. Inspection is a
+  preview (first 240 array entries); use the source Artifact for full
+  data. This view does not publish a new Artifact, modify history or
+  persist the plot in the project. A bad selection does not replace the
+  current figure.
+
 ### Table derivation and source identity
 
 Read the input ID and `artifactRevision` from `data.artifacts.list`. Pass both

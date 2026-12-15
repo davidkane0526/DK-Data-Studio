@@ -85,6 +85,121 @@
     for(const trace of traces||[]){const analysis=analyzeTrace(trace),extent=analysis?.[extentKey]||[],positive=analysis?.[positiveKey]||[];if(extent.length>=2){lo=Math.min(lo,Number(extent[0]));hi=Math.max(hi,Number(extent[1]));count+=Number(analysis?.n)||0;}if(positive.length>=2){plo=Math.min(plo,Number(positive[0]));phi=Math.max(phi,Number(positive[1]));}}
     return Object.freeze({__dkdsAxisSummary:true,extent:Object.freeze(Number.isFinite(lo)?[lo,hi]:[]),positiveExtent:Object.freeze(Number.isFinite(plo)?[plo,phi]:[]),count});
   }
+  // Pure projection, not a renderer. The Kernel owns Store access and exact reference resolution.
+  function projectPlot(args,read,resolveColumn,rowId){
+    const {artifactIds:ids=[],traces,x,ys=[],groupBy,groupStyles,artifactRevision}=args;
+    if(!Array.isArray(ys)||!Array.isArray(ids))throw new Error('Expected ID and Y column lists.');
+    const select=x!==undefined||ys.length;
+    if(groupBy!==undefined||groupStyles!==undefined||artifactRevision!==undefined){
+      if(ids.length!==1||typeof ids[0]!=='string'||!ids[0].trim()||!ys.length||traces!==undefined||
+        ![x,groupBy,...ys].every(ref=>typeof ref==='string'&&ref.trim())){
+        throw new Error('Grouped columns require one table, x, ys, groupBy and no traces.');
+      }
+      const {artifact,input}=read(ids[0],true);
+      if(artifact?.kind!=='data.table')throw new Error('Grouped columns require a table.');
+      if(artifactRevision!==undefined&&artifactRevision!==input.artifactRevision)throw new Error('Table revision changed; refresh the catalog.');
+      return groupedPlot(args,artifact,input,ref=>resolveColumn(artifact.columns,ref,true),rowId);
+    }
+    if(Array.isArray(traces)&&traces.length){
+      if(select)throw new Error('Specify traces or columns.');
+      return args;
+    }
+    const out=[];
+    const line=(name,x=[],y=[])=>out.push({name,x:[...x],y:[...y],type:'scatter',mode:'lines'});
+    let table=false;
+    for(const id of ids){
+      const {artifact:a}=read(id),name=a?.name||id;
+      if(select&&!a)throw new Error('Missing column source.');
+      if(a?.kind==='data.table'){
+        table=true;
+        const cols=a.columns,resolve=k=>resolveColumn(cols,k,true);
+        const axis=x===undefined?cols[0]:resolve(x),want=new Set(ys.map(resolve));
+        if(want.has(axis))throw new Error('X and Y columns overlap.');
+        for(const c of cols)if(c!==axis&&(!want.size||want.has(c)))line(name+' · '+(c.name||c.key),axis.values,c.values);
+      }else if(['data.series','data.sweep','data.transform'].includes(a?.kind))line(name,a.x,a.y);
+      else if(a?.kind==='result.matrix')out.push({name,x:[...a.x],y:[...a.y],z:a.z.map(row=>[...row]),type:'heatmap'});
+    }
+    if(select&&!table)throw new Error('Columns require a table.');
+    return {...args,traces:out};
+  }
+  const columnInfo=({id,key,name,unit,dtype})=>({id,key,name,unit,dtype});
+  const columnTitle=({name,key,unit})=>{
+    const label=name||key;
+    return !unit||label.endsWith('['+unit+']')||label.endsWith('('+unit+')')?label:label+' ['+unit+']';
+  };
+  const record=value=>value!==null&&typeof value==='object'&&!Array.isArray(value);
+  function plotAxis(axis={},title){
+    const range=axis?.range,type=axis?.type??'linear';
+    if(!record(axis)||!['linear','log'].includes(type)||
+      (range!==undefined&&(!Array.isArray(range)||range.length!==2||!range.every(Number.isFinite)||
+        range[0]===range[1]||type==='log'&&range.some(value=>!(10**value>0&&Number.isFinite(10**value)))))){
+      throw new Error('Use a numeric axis and two distinct finite range endpoints.');
+    }
+    return {title,...axis};
+  }
+  function axisNumber(value,axis){
+    if(value==null||Number.isNaN(value)||typeof value==='string'&&!value.trim())return NaN;
+    const n=typeof value==='string'&&/^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/.test(value.trim())?Number(value):value;
+    if(!Number.isFinite(n)||axis.type==='log'&&n<=0)throw new Error('Invalid numeric column value for the selected axis.');
+    return n;
+  }
+  function lineStyles(styles,groups,resolve,selected){
+    const result=new Map();
+    if(!Array.isArray(styles)||styles.length>64)throw new Error('Expected up to 64 group styles.');
+    for(const style of styles){
+      if(!record(style)||Object.keys(style).some(key=>!['group','y','color','width','dash'].includes(key))||
+        !groups.has(style.group)||typeof style.y!=='string')throw new Error('Unknown group style or Y column.');
+      const {group,y,...line}=style,column=resolve(y),targets=result.get(group)||new Map();
+      if(!selected.has(column)||targets.has(column)||!Object.keys(line).length||
+        line.color!==undefined&&(typeof line.color!=='string'||!/^#[0-9a-f]{6}$/i.test(line.color))||
+        line.width!==undefined&&(!Number.isFinite(line.width)||line.width<0.5||line.width>8)||
+        line.dash!==undefined&&!['solid','dot','dash','dashdot','longdash','longdashdot'].includes(line.dash)){
+        throw new Error('Duplicate or invalid group style.');
+      }
+      targets.set(column,line);result.set(group,targets);
+    }
+    return result;
+  }
+  function groupedPlot(args,table,input,resolve,rowId){
+    const x=resolve(args.x),by=resolve(args.groupBy),selected=new Set(args.ys.map(resolve));
+    const ys=table.columns.filter(c=>selected.has(c)),{layout={}}=args;
+    if(x===by||selected.has(x)||selected.has(by)||new Set(table.columns.map(c=>c.id)).size!==table.columns.length){
+      throw new Error('Grouped column identities must be distinct.');
+    }
+    if(!record(layout)||!table.rowCount||table.rowCount*ys.length>65536)throw new Error('Expected a layout object and 1–65536 grouped points.');
+    const xaxis=plotAxis(layout.xaxis,columnTitle(x));
+    const sameUnit=ys.every(c=>c.unit===ys[0].unit);
+    const yaxis=plotAxis(layout.yaxis,ys.length===1?columnTitle(ys[0]):sameUnit&&ys[0].unit?'['+ys[0].unit+']':'');
+    // A Map preserves first appearance and distinguishes text codes, numbers, booleans and missing cells.
+    const groups=new Map();
+    for(let i=0;i<table.rowCount;i++){
+      const raw=by.values[i],key=raw==null||Number.isNaN(raw)?null:raw;
+      if(key!==null&&typeof key!=='string'&&typeof key!=='boolean'&&!Number.isFinite(key))throw new Error('Invalid grouping column value.');
+      if(!groups.has(key)){
+        if((groups.size+1)*ys.length>64)throw new Error('More than 64 grouped series; filter the table first.');
+        groups.set(key,[]);
+      }
+      groups.get(key).push(i);
+    }
+    const styles=lineStyles(args.groupStyles===undefined?[]:args.groupStyles,groups,resolve,selected),traces=[];
+    for(const [groupValue,indices] of groups){
+      const xs=indices.map(i=>axisNumber(x.values[i],xaxis)),rowIds=indices.map(i=>rowId(table,i));
+      const groupName=groupValue===null?'(missing)':JSON.stringify(groupValue);
+      for(const y of ys){
+        const values=indices.map(i=>axisNumber(y.values[i],yaxis));
+        const validCount=values.reduce((n,value,i)=>n+Number(Number.isFinite(value)&&Number.isFinite(xs[i])),0);
+        const seriesId='table:'+JSON.stringify([table.id,x.id,by.id,y.id,groupValue]);
+        const title=columnTitle(y),duplicate=ys.some(c=>c!==y&&columnTitle(c)===title);
+        const name=title+(duplicate?' ('+y.id+')':'')+' · '+columnTitle(by)+'='+groupName;
+        const line=styles.get(groupValue)?.get(y);
+        traces.push({name,legendlabel:name.replace(/[\\/]/g,'∕'),seriesId,artifactId:table.id,rowIds,
+          x:xs,y:values,type:'scatter',mode:indices.length<=128||validCount<indices.length?'lines+markers':'lines',
+          ...(line?{line}:{}),meta:{input,seriesId,x:columnInfo(x),y:columnInfo(y),groupBy:columnInfo(by),groupValue,rowCount:indices.length,validCount}});
+      }
+    }
+    if(!traces.some(t=>t.meta.validCount))throw new Error('No finite X/Y pairs in selected columns.');
+    return {...args,traces,layout:{...layout,xaxis,yaxis}};
+  }
   function clearAnalysis(trace){if(trace&&typeof trace==='object')analysisCache.delete(trace);}
-  window.DKDSScientificDisplay=Object.freeze({VERSION,stableSeriesId,seriesKey,sourceRowId,displayBudget,analyzeTrace,axisSummary,sampleTrace,normalizeViewportRange,clearAnalysis});
+  window.DKDSScientificDisplay=Object.freeze({VERSION,stableSeriesId,seriesKey,sourceRowId,displayBudget,analyzeTrace,axisSummary,sampleTrace,normalizeViewportRange,clearAnalysis,projectPlot});
 })();
