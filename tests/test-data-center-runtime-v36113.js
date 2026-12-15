@@ -190,6 +190,17 @@ const views={pageHtml:()=>'',attach:()=>presentationStub};
     strict.equal(output,['price',...values.map(v=>Number.isNaN(v)?'""':String(v))].join('\n'));
     strict.deepEqual(Array.from(readTable(output).columns[0].values),values);
   }
+  // A single empty text cell is also a record. It must survive export even
+  // without a numeric declaration, including the last (or only) record.
+  const plain=text=>importer.run({text}).artifacts[0];
+  for(const csv of ['code\n""','code\n""\n""\n""','code\nNaN\n01\n0\n""',
+    'code\n""\n"一\r\n二"\n""\n"A, ""quoted"""\n""']){
+    const source=plain(csv),out=await exportTable(source.columns);
+    strict.equal(out,csv);
+    const reopened=plain(out);
+    strict.deepEqual(reopened.rowIds,source.rowIds);
+    strict.deepEqual(reopened.columns,source.columns);
+  }
   const typed=model.COLUMN_BUFFER_DTYPES.map(dtype=>({key:dtype,dtype,values:[NaN,0]}));
   strict.equal(await exportTable(typed),[typed.map(c=>c.key).join(','),typed.map(()=>'').join(','),typed.map(()=>'0').join(',')].join('\n'));
   strict.equal(await exportTable([{key:'n',dtype:'number',values:[Infinity,-Infinity,'NaN']},
