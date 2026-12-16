@@ -68,11 +68,13 @@
 
 .dkds-analysis-nav.host-presented{display:none;}
 @media(max-width:1000px){
+  /* Intrinsic dock content must not consume the entire stacked viewport. */
+  .dkds-plugin-canvas-frame[data-primary-scroll="contained"]{--dkds-stacked-primary-min:min(100%,260px);}
   .dkds-plugin-canvas-frame,.dkds-plugin-canvas-frame.has-canvas-left,.dkds-plugin-canvas-frame.has-canvas-right,.dkds-plugin-canvas-frame.has-canvas-left.has-canvas-right{
-    grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr) auto auto;grid-template-areas:"cleft" "center" "cright" "cbottom";overflow:auto
+    grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(var(--dkds-stacked-primary-min,0px),1fr) auto auto;grid-template-areas:"cleft" "center" "cright" "cbottom";overflow:auto
   }
   .dkds-plugin-canvas-left,.dkds-plugin-canvas-right,.dkds-plugin-canvas-bottom{width:100%;max-width:none;padding:0}
-  .dkds-plugin-canvas-left-resizer,.dkds-plugin-canvas-right-resizer,.dkds-plugin-canvas-bottom-resizer{display:none}
+  .dkds-plugin-canvas-left-resizer.active,.dkds-plugin-canvas-right-resizer.active,.dkds-plugin-canvas-bottom-resizer.active{display:none}
   .dkds-plugin-canvas-center{overflow:visible}
 }
 

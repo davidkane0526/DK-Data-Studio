@@ -22,6 +22,17 @@ assert(ui.includes("['contained','auto','safe'].includes(String(spec.primaryScro
 assert(css.includes('.dkds-plugin-canvas-frame[data-primary-scroll="auto"] .dkds-plugin-canvas-center{overflow:auto'),'Auto PRIMARY workspaces must own a real scroll viewport.');
 assert(css.includes('.dkds-plugin-canvas-frame[data-primary-scroll="contained"] .dkds-plugin-canvas-center')&&/\.dkds-plugin-canvas-frame\[data-primary-scroll="safe"\] \.dkds-plugin-canvas-center\s*\{[^}]*overflow:hidden[^}]*min-height:0[^}]*align-items:stretch/.test(css),'Contained and safe scientific canvases must remain bounded interaction surfaces.');
 assert(css.includes('.dkds-plugin-canvas-frame[data-primary-scroll="safe"] .dkds-analysis-primary-host'),'Safe PRIMARY must expose a Host-owned fallback scroll viewport for third-party content.');
+// Stacked docks must leave a bounded row for PRIMARY, including after
+// collapsing the bottom dock or closing the right inspector.
+const stacked=read('src/styles/structure/plugin-workspace.css').split('@media(max-width:1000px){')[1].split('\n}')[0];
+assert(/\[data-primary-scroll="contained"\]\s*\{[^}]*--dkds-stacked-primary-min:min\(100%,[1-9]\d*px\)/.test(stacked)&&
+  stacked.includes('grid-template-rows:auto minmax(var(--dkds-stacked-primary-min,0px),1fr) auto auto'),
+  'Contained PRIMARY must reserve space before the three auto-sized dock rows.');
+const docks=read('src/styles/structure/workbench-components.css');
+for(const state of ['', '.canvas-bottom-collapsed-only']){
+  assert(docks.includes('@media (width > 1000px){\n  .dkds-plugin-canvas-frame.has-canvas-bottom'+state+'{'),
+    'Desktop split rows must not override stacked dock geometry: '+state);
+}
 const terUnits=read('src/plugins/ter-analysis/unit-presentation.js');
 assert(terUnits.includes("primaryScroll:'auto'"),'ter-analysis Unit production presentation must use the scrollable PRIMARY contract.');
 const pulseViews=read('src/plugins/pulse-analysis/unit-presentation.js');
