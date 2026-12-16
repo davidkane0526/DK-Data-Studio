@@ -1,3 +1,8 @@
+# 3.72.45 — Command groups start where DKTS's do
+
+- The desktop title bar's brand block (icon, product name, version) now has a fixed width. Before, it was as wide as its text, so "DK Data Studio" and the v3.72.x version pushed the 导入/保存/导出 group and everything after it about 6px right of where DK Test Studio puts them. The divider and the first command group now sit at the same position in both products; a slightly longer name or version only uses the space before the divider.
+- No changes to project files, data formats, scientific calculations or plugins.
+
 # 3.72.44 — Hot UI styles stay in their layers
 
 - A verified hot UI bundle (component appearance, native client shell, connectivity panels) is now applied inside the same cascade layer as the file it replaces. Before this fix it was injected outside every layer, so on any install that had applied a hot bundle the theme's component appearance overrode Unit and plugin page styles: pill tabs instead of underline tabs, remove row buttons not painted red, and filled navigation selection and hover.
