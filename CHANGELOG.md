@@ -1,3 +1,8 @@
+# 3.72.44 — Hot UI styles stay in their layers
+
+- A verified hot UI bundle (component appearance, native client shell, connectivity panels) is now applied inside the same cascade layer as the file it replaces. Before this fix it was injected outside every layer, so on any install that had applied a hot bundle the theme's component appearance overrode Unit and plugin page styles: pill tabs instead of underline tabs, remove row buttons not painted red, and filled navigation selection and hover.
+- Desktop and Android use the same fix. No changes to project files, data formats, scientific calculations or plugins.
+
 # 3.72.43 — ZIP packages for every plugin
 
 - All plugin families use standard ZIP (STORE) bytes with the existing .dkplugin name. Desktop and Android import, SDK and Python authoring, plugin export and LAN publishing now share the same format. Installed desktop records convert once in place.

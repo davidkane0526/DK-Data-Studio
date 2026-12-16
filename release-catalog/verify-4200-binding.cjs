@@ -38,7 +38,8 @@ function descriptor(data,expected){
 async function verify({commit,zipSha256,catalog,fetcher}){
  if(!/^[a-f0-9]{40}$/.test(String(commit||''))||!sha(zipSha256))
   throw Error('Expected a reviewed DKTS commit and ZIP SHA-256.');
- if(require('../package.json').version!==minimumCore)throw Error('Use the prepared V'+minimumCore+' full host.');
+ const hostAtLeast=(a,b)=>{const x=a.split('.').map(Number),y=b.split('.').map(Number);for(let i=0;i<3;i++)if(x[i]!==y[i])return x[i]>y[i];return true;};
+ if(!hostAtLeast(String(require('../package.json').version||'0.0.0'),minimumCore))throw Error('Use the prepared V'+minimumCore+' full host.');
  externalUpgrades(catalog,appId);
  const row=catalog.upgrades.find(candidate=>candidate.id===id&&candidate.from===from&&candidate.appId===appId);
  if(!row||row.minimumCore!==minimumCore||row.apiVersion!==apiVersion||
