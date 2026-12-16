@@ -1,3 +1,8 @@
+# 3.72.41 — Desktop overflow commands open their workspace views
+
+- Activating a command from More now opens the same view as its toolbar button. Keyboard activation also works without a second key check on the resulting click.
+- In Resonance Analysis, Gate Analysis, Peak Spacing and Physical Mechanism can be opened from More. No changes to scientific calculations, export formats or layout.
+
 # 3.72.40 — Main-line identity after 3.72.39
 
 - Version bump only: no code change. Main has moved well past the 3.72.39 release (Data Center fixes, STORE plugin packages, optional status and table-row-spacing settings, scientific marker drag fixes, resonance group caption and mobile drawer wrapping), so a pinned main build can now be told apart from the 3.72.39 release by its version.
