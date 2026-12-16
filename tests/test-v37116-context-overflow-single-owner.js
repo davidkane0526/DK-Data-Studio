@@ -30,8 +30,14 @@ class Classes{
 }
 const storage={children:[],classList:new Classes('hidden')};
 const trigger={attrs:{},classList:new Classes(),setAttribute(k,v){this.attrs[k]=String(v);},getBoundingClientRect(){return {right:300,bottom:42};}};
-let invoked=0;
-const command={id:'cmd-a',textContent:'检查',title:'',disabled:false,dataset:{pluginSection:'analysis'},classList:new Classes('plugin-toolbar-btn'),matches(sel){return sel.includes('.plugin-toolbar-btn');},click(){invoked++;}};
+// Overflow forwards activation through the hidden button's native click():
+// a zero-detail click with no key must still reach the real input adapter.
+const {DesktopMouseKeyboardAdapter}=require('../src/core/ui/modules/interaction/adapters');
+const {types}=require('../src/core/ui/modules/interaction/intent');
+const intents=[];
+const adapter=new DesktopMouseKeyboardAdapter({dispatch:intent=>intents.push(intent)});
+const binding={intent:types.SURFACE,payload:{activityId:'alpha',id:'detail'}};
+const command={id:'cmd-a',textContent:'检查',title:'',disabled:false,dataset:{pluginSection:'analysis'},classList:new Classes('plugin-toolbar-btn'),matches(sel){return sel.includes('.plugin-toolbar-btn');},click(){adapter.dispatch(binding,{type:'click',detail:0});}};
 storage.children=[command];
 const oldDocument=global.document,oldWindow=global.window;
 global.document={
@@ -52,6 +58,15 @@ toolbar.openContextOverflowPopup(trigger,storage);
 assert.strictEqual(opened,1,'Overflow trigger must create exactly one visible ContextMenu.');
 assert(storage.classList.contains('hidden'),'Opening a ContextMenu must not reveal the membership storage layer.');
 assert.strictEqual(trigger.attrs['aria-expanded'],'true');
+context.state.contextOverflowPopup.items[0].onInvoke();
+assert.strictEqual(intents.length,1,'Forwarded activation must reach the workspace exactly once.');
+assert.strictEqual(intents[0].type,types.SURFACE);
+assert.deepStrictEqual(intents[0].payload,binding.payload);
+assert.strictEqual(adapter.fromBinding(binding,{type:'click',detail:1}).modality,'pointer');
+for(const type of ['keydown','keyup']){
+  assert.strictEqual(adapter.fromBinding(binding,{type,key:'Escape'}),null);
+  for(const key of ['Enter',' ','Spacebar'])assert.strictEqual(adapter.fromBinding(binding,{type,key}).modality,'keyboard');
+}
 toolbar.openContextOverflowPopup(trigger,storage);
 assert.strictEqual(disposed,1,'Second trigger invocation must dispose the existing visible menu.');
 assert.strictEqual(context.state.contextOverflowPopup,null,'Closing must release the transient menu owner.');

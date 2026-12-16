@@ -10,8 +10,11 @@ class DesktopMouseKeyboardAdapter {
   fromBinding(binding={},event=null){
     const type=text(binding.intent||binding.type).trim();
     if(!type)return null;
-    const keyboard=event?.type==='keydown'||event?.type==='keyup'||(event?.type==='click'&&Number(event?.detail)===0);
-    if(keyboard&&!['Enter',' ','Spacebar'].includes(text(event?.key)))return null;
+    // Keyboard activation and overflow button.click() both produce a click
+    // with detail 0 and no key. Only raw key events need an activation key.
+    const keyEvent=event?.type==='keydown'||event?.type==='keyup';
+    if(keyEvent&&!['Enter',' ','Spacebar'].includes(text(event.key)))return null;
+    const keyboard=keyEvent||(event?.type==='click'&&Number(event.detail)===0);
     return Intent.create(type,binding.payload||{}, {
       source:'desktop',
       modality:keyboard?'keyboard':'pointer'
