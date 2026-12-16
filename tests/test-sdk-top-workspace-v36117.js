@@ -18,7 +18,7 @@ const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'dkds-top-sdk-'));
 try{
   const output=path.join(tmp,'vth.dkplugin');
   execFileSync(process.execPath,[cli,'package',path.join(root,'examples','transfer-vth-lab'),output],{stdio:'pipe'});
-  const pkg=normalizePluginPackage(JSON.parse(fs.readFileSync(output,'utf8')));
+  const pkg=normalizePluginPackage(require('../desktop/plugin-package-reader').readPluginPackageFile(output));
   const windowSpec=normalizeExternalPluginWindow(pkg);
   assert(pkg.manifest.workspace?.role==='top','Vth package must declare workspace.role=top.');
   assert(pkg.manifest.workspace.activity==='transfer-vth-lab','Vth TOP activity must stay stable.');

@@ -77,18 +77,20 @@ const reject=(bytes,re)=>assert.throws(()=>inspectPackageBytes(bytes),re);
   const folder=fs.mkdtempSync(path.join(os.tmpdir(),'dkds-sdk-inventory-'));
   try{
     const file=path.join(folder,'sample.data');
-    fs.writeFileSync(file,bytes);
-    const report=execFileSync(process.execPath,[cli,'inspect',file,expected.sha256],{encoding:'utf8'});
-    assert.deepEqual(JSON.parse(report),inventory);
-    assert.deepEqual(fs.readFileSync(file),bytes);
+    const archive=require('../tools/sdk/plugin-package-codec').writePackage(fixture);
+    fs.writeFileSync(file,archive);
+    const digest=await sha256Hex(archive);
+    const report=execFileSync(process.execPath,[cli,'inspect',file,digest],{encoding:'utf8'});
+    assert.deepEqual(JSON.parse(report),{...inventory,format:'zip-store',packageFormat:2,bytes:archive.length,sha256:digest});
+    assert.deepEqual(fs.readFileSync(file),archive);
     assert.deepEqual(fs.readdirSync(folder),['sample.data']);
     const badDigest=spawnSync(process.execPath,[cli,'inspect',file,'0'.repeat(64)],{encoding:'utf8'});
     assert.equal(badDigest.status,2);
-    assert.match(badDigest.stderr,/SHA-256 mismatch/);
+    assert.match(badDigest.stderr,/digest mismatch/);
     const sdkZip=path.join(root,'src/generated/dkds-sdk-export.zip');
     const denied=spawnSync(process.execPath,[cli,'inspect',sdkZip],{encoding:'utf8'});
     assert.equal(denied.status,2);
-    assert.match(denied.stderr,/ZIP inspection is not enabled/);
+    assert.match(denied.stderr,/STORE|ZIP|prototype/i);
   }finally{fs.rmSync(folder,{force:true,recursive:true});}
-  console.log('SDK JSON inventory PASS: byte identity, text hashes, both host normalizers, read-only CLI; ZIP disabled.');
+  console.log('SDK ZIP inventory PASS: byte identity, text hashes, both host normalizers, read-only CLI.');
 })().catch(err=>{console.error(err);process.exitCode=1;});

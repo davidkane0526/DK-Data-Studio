@@ -107,6 +107,30 @@ function fixture(bytes, opts = {}) {
   return { select, api: window.electronAPI, recovery: window.DKDSMobilePackageRecoveryHost, window, reads, calls, packages, transactions, pickerOptions, grants };
 }
 
+test('Android pinned ZIP verification and normalized re-export work with and without native crypto', async () => {
+  for (const noSubtle of [false,true]) {
+    const f=fixture(archive,{noSubtle});
+    const {id,version,apiVersion}=minimal.manifest;
+    const api=f.window.DKDSPackageCheck.forPlugin(id);
+    const pin={id,version,apiVersion,packageFormat:2,bytes:archive.length,sha256:createHash('sha256').update(archive).digest('hex')};
+    // A host-owned Uint8Array from the actual renderer bridge.
+    const input=await f.window.DKDSMobilePluginArchive.writePackage(minimal);
+    assert.deepEqual(Buffer.from(input),archive);
+    const pkg=await api.readPackage(input,pin);
+    assert.deepEqual(structuredClone(pkg),minimal);
+    await assert.rejects(api.readPackage(input,{...pin,sha256:'0'.repeat(64)}));
+    await assert.rejects(api.readPackage(input,{...pin,packageFormat:1}));
+    assert((await f.api.pluginInstallGeneratedPackage({package:pkg})).ok);
+    const installed=f.packages.get(id);
+    const exported=await f.window.DKDSMobilePluginArchive.writePackage(installed);
+    // Installed hosts materialize omitted defaults (enabled/scripts/styles).
+    const reopened=await f.window.DKDSMobilePluginArchive.normalizeStore(exported);
+    assert.deepEqual(structuredClone(reopened.manifest),installed.manifest);
+    assert.deepEqual(structuredClone(reopened.files),minimal.files);
+    assert.deepEqual(Buffer.from(exported),require('../desktop/plugin-package-reader').writePluginPackage(installed));
+  }
+});
+
 test('Android PDF reference picker neither copies, returns a URI, nor grants a content read', async () => {
   const f=fixture(Buffer.from('synthetic PDF bytes'),{name:'paper.pdf',uri:'content://private/synthetic-document'});
   assert.deepEqual(structuredClone(await f.api.pickPdfReference()),{name:'paper.pdf',size:19});
@@ -130,8 +154,10 @@ test('Web/preview cannot select a package; native picker cancellation grants not
   assert.equal(cancelled.reads.length, 0);
 });
 
-test('BOM JSON, plain JSON and STORE share the mobile validator and confirmation gate', async () => {
-  for (const data of [legacy, Buffer.concat([Buffer.from([239,187,191]), legacy]), archive]) {
+test('Android accepts ZIP only and applies the confirmation gate', async () => {
+  for (const data of [legacy, Buffer.concat([Buffer.from([239,187,191]), legacy])])
+    assert.equal((await fixture(data).select()).ok, false);
+  for (const data of [archive]) {
     const f = fixture(data, { noSubtle: data === archive });
     const chosen = await f.select();
     assert(chosen.ok, chosen.error?.message);
@@ -155,7 +181,7 @@ test('Known and unknown sizes are bounded, contiguous and must reach physical EO
   for (const size of [limit, 0]) {
     const f = fixture(exact, { size });
     const chosen = await f.select();
-    assert(chosen.ok, chosen.error?.message);
+    assert.equal(chosen.ok, false); // exact-length non-ZIP reached EOF but is not installable
     assert.equal(f.reads.length, 21);
     assert(f.reads.every((r, i) => r.offset === i * chunk && r.length === (i === 20 ? 1 : chunk)));
   }
@@ -183,7 +209,7 @@ test('Interrupted, extra, short, unsupported and damaged input never stage an in
 });
 
 test('Expo adapter only accepts bounded picker cache copies, never a fallback after SAF errors', async () => {
-  for (const bytes of [legacy, archive]) {
+  for (const bytes of [archive]) {
     const f = fixture(bytes, { expo: true });
     const chosen = await f.select();
     assert(chosen.ok, chosen.error?.message);
@@ -196,11 +222,11 @@ test('Expo adapter only accepts bounded picker cache copies, never a fallback af
   }
 });
 
-test('Pending JSON and STORE confirmations never overwrite a different same-ID record', async () => {
+test('Pending ZIP confirmations never overwrite a different same-ID record', async () => {
   const id = minimal.manifest.id;
   const old = { ...minimal, installedAt: 'before' };
   const newer = { ...old, manifest: { ...old.manifest, version: '2.0.0' } };
-  for (const data of [legacy, archive]) {
+  for (const data of [archive]) {
     for (const [before, latest] of [
       [undefined, newer], [old, undefined], [old, newer], [old, { ...old, installedAt: 'after' }],
       [old, { ...old, files: { 'plugin.js': '/* new bytes; same metadata */' } }]
@@ -339,10 +365,8 @@ test('Non-canonical legacy update labels preserve recovery without claiming a st
   const id=minimal.manifest.id;
   for(const version of ['1.2.0-old suffix','01.2.0','100000000.2.0']){
     const draft={...minimal,manifest:{...minimal.manifest,version}};
-    const f=fixture(Buffer.from(JSON.stringify(draft)),{builtins:[{id,manifest:minimal.manifest}]});
-    const selected=await f.select();
-    assert(selected.ok,selected.error?.message);
-    assert((await f.api.pluginInstallPackage(selected.token)).ok);
+    const f=fixture(archive,{builtins:[{id,manifest:minimal.manifest}]});
+    assert((await f.api.pluginInstallGeneratedPackage({package:draft})).ok);
     await f.api.pluginOverrideList();
     assert((await f.api.pluginSettleMobileOverride(id,'restore')).ok);
     assert(!f.packages.has(id));

@@ -14,6 +14,7 @@ const generated=[
   'mobile/assets/adaptive-icon.png'
 ];
 const generatedDirectories=[
+  'src/generated/plugins',
   'sdk/python/__pycache__',
   'examples/declarative-python-reference/__pycache__'
 ];

@@ -387,60 +387,17 @@ Install the resulting `.dkplugin` from DK Data Studio's Plugin Manager.
 
 If a package uses the same stable ID as a bundled plugin, it is accepted only as a **strictly newer package that satisfies the current contract exactly**. The user package is stored separately and activates on restart. Removing that installed update makes the bundled package active again; this is package installation state, not an API/version compatibility path. Invalid or non-current packages are rejected rather than translated or loaded through another runtime.
 
-### Optional archive packaging (Node.js 18+)
+### Plugin ZIP packaging (Node.js 18+)
 
-`package` still writes schema-1 JSON and `inspect` still reads **only JSON**.
-For a target host that explicitly supports the text-only ZIP STORE profile,
-convert a previously reviewed JSON package to a **new** file. Never replace
-the JSON needed by older clients. `package-archive` and `inspect-archive`
-each require five input checks,
-in order: `id version apiVersion bytes sha256`. Use the exact byte count and
-64 hex digits from a separately trusted build record for that input, not a
-digest supplied by an unknown package. A hash is not a publisher signature.
-
-Run these four commands from the root of a fresh SDK export. Only the first
-executes the trusted bundled template in the validation harness; the archive
-commands never load plugin code. The pins below apply only to these exact
-example bytes, including line endings.
+All plugin files use canonical ZIP32 STORE with the `.dkplugin` suffix. Run from the SDK export root:
 
 ```sh
-node sdk/tools/dkds-plugin.js package sdk/templates/tool-plugin example-v1.dkplugin
-node sdk/tools/dkds-plugin.js package-archive example-v1.dkplugin example-v2.dkplugin com.example.tool-workspace 1.1.0 1.19.0 5284 d0d1f1178dd6fa344d168d60dd6c377ebda076bb4ca87533d9d828b4398e2e47
-node sdk/tools/dkds-plugin.js inspect-archive example-v2.dkplugin com.example.tool-workspace 1.1.0 1.19.0 5559 64b9beee507be1c0ae6da960497587929ad951977a15a2d52ed9d2daa0b28933
-node sdk/tools/dkds-plugin.js verify-pair example-v1.dkplugin example-v2.dkplugin com.example.tool-workspace 1.1.0 1.19.0 5284 d0d1f1178dd6fa344d168d60dd6c377ebda076bb4ca87533d9d828b4398e2e47 5559 64b9beee507be1c0ae6da960497587929ad951977a15a2d52ed9d2daa0b28933
+node sdk/tools/dkds-plugin.js package sdk/templates/tool-plugin example.dkplugin
+node sdk/tools/dkds-plugin.js inspect example.dkplugin
+node sdk/tools/dkds-plugin.js inspect-archive example.dkplugin com.example.tool-workspace 1.1.0 1.19.0 5559 64b9beee507be1c0ae6da960497587929ad951977a15a2d52ed9d2daa0b28933
 ```
 
-The first two JSON reports describe the **archive**. `package-archive` verifies the JSON
-input, reads back its generated archive in memory, then creates an output
-without overwriting any existing file. Its output hash is new
-(`digestCompared:false`). `inspect-archive` independently checks the ZIP
-pin (`digestCompared:true`) without writing or extracting files.
-The second package should be 5,559 bytes with the same two source hashes
-as the JSON input. Neither command installs a plugin or changes its ID,
-API version or update channel.
-
-Before distributing both formats, run `verify-pair` with the JSON path first,
-the STORE path second, one shared ID/version/API, then **two independent
-byte-count and SHA-256 pairs** (JSON first). It reads both inputs without
-executing or installing them. Exit 0 produces a JSON report with
-`sourceParity:true`, the common identity, `json` and `archive` pin evidence
-and a shared `files` inventory. It compares the entire declared manifest
-(including script order, dependencies and capabilities), the set of asset
-paths and every decoded source string. Manifest key order and JSON formatting
-can differ; missing fields, explicit defaults and source line endings cannot
-be interchanged. Exit 2 means stop: inspect stderr, correct the source or
-pins, and rebuild from the same reviewed input. No success report is emitted.
-
-This is source parity, **not** publisher authentication or proof of activation.
-Do not grant permissions based on a matching pair. Follow the host checks
-in [Package & Migration](../docs/PLUGIN_PACKAGES.md#migration-boundary).
-
-Only canonical STORE archives are accepted, not general ZIPs. The profile
-uses `plugin.json`, `integrity.json` and up to 64 declared or auxiliary
-UTF-8 text assets (JS, CSS, Markdown, JSON or TXT; portable ASCII paths).
-Each asset is limited to 4 MiB, all assets to 8 MiB; both the input and
-the schema-1 projection must fit 10 MiB. Keep JSON for other hosts or
-unsupported assets. See the package guide in a full export for details.
+Use the last command with the ID, version, API version, byte count and SHA-256 of your own trusted build. The example pins describe the exact bundled template. The ZIP contains plugin.json, integrity.json and UTF-8 sources. The schema-1 object is for internal APIs only. Do not publish JSON plugin files or a second compatibility package.
 
 ## Public contract
 

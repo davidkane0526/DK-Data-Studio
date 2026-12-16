@@ -59,7 +59,7 @@ try{
 
   const pkgPath=path.join(temp,'typed-chain.dkplugin'),buildPath=path.join(temp,'build.json');
   run(py,[importer,'build',source,'--function-id','workflow:multi-action','--package',pkgPath,'--report',buildPath,...roots.flatMap(id=>['--root-id',id])]);
-  const built=JSON.parse(fs.readFileSync(buildPath,'utf8')),pkg=JSON.parse(fs.readFileSync(pkgPath,'utf8'));
+  const built=JSON.parse(fs.readFileSync(buildPath,'utf8')),pkg=require('../desktop/plugin-package-reader').readPluginPackageFile(pkgPath);
   require('../desktop/plugin-package').normalizePluginPackage(pkg,{allowBuiltinId:false});
   assert.strictEqual(built.source.stageCount,4);assert.strictEqual(pkg.manifest.tasks.length,4);
   assert(pkg.manifest.requiresCore.includes('data.artifacts')&&pkg.manifest.requiresCore.includes('data.model')&&pkg.manifest.requiresCore.includes('data.sources'));

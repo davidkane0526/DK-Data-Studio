@@ -4,7 +4,7 @@
 
 DK Data Studio supports installable plugins on Desktop and Android so a new algorithm or scientific workflow does not require rebuilding the application.
 
-The default `.dkplugin` is text-only schema-1 JSON. An explicit [archive workflow](#optional-zip-store-profile) can package the same text for a compatible host; do not rely on the extension to identify the bytes.
+Every plugin is a ZIP32 STORE archive with a **.dkplugin** suffix. The manifest and integrity index are JSON **inside** the ZIP. A bare JSON file is not an installable package. The same bytes work on Windows and Android.
 
 ```text
 DK Data Studio desktop
@@ -18,77 +18,21 @@ commands / activities / UI / detectors / workflows / charts
 
 This mechanism is intentionally separate from built-in plugins. External plugins **cannot** use the reserved `builtin.*` namespace and cannot overwrite a built-in plugin.
 
-## Updating a legacy external package
+## Updating an existing installation
 
-After installing a **full compatible host**, enable the original plugin and open
-**Plugin Manager → Check for updates** on its card. This fallback is only shown
-when the active external package matches a reviewed release entry and supplies
-no card actions. Save the project, finish all work and disconnect first. Review
-the version, publisher host and SHA-256 in the trust prompt; cancel leaves the
-package unchanged. Accepting replaces the same ID without uninstalling. Restart
-the application and verify the version. Subsequent checks use the new plugin’s
-own control and channel. This is not a background upgrade or an app update.
+Desktop converts already installed records to ZIP on their first successful load. No separate converter, reinstall, or manual import of the previous format is required. Android keeps its private installation records in IndexedDB and accepts only ZIP as the distribution format.
 
-An entry marked `hold` is **information only**: the check shows why installation
-is blocked and leaves the package in place. It does not download, authorize,
-execute a command or write files. Even an empty current workspace cannot prove
-all saved projects are compatible. Only `available` entries may ask to install.
-Show the reviewed, plain-text migration notice before confirmation.
+For an external 4200 installed before the ZIP cutover, update to DKDS 3.72.43, disconnect the instrument and open **Plugin Manager → 4200 → Check for updates**. The host offers 0.8.206 to versions 0.8.106 through 0.8.205, even if their own update command cannot read ZIP. The new plugin then checks the ZIP channel directly. Project data and the existing native sampling schedule are not packaging inputs.
 
-The release-only `release-catalog/plugin-upgrades.json` ships fixed, product-scoped
-transitions. Each one must pin the installed schema/manifest/files fingerprint
-(normalizing omitted `window.scripts` to `[]`), exact target JSON bytes, SHA-256,
-plugin/API versions, minimum Core and a guarded command domain. Keep the pinned
-target available independent of the rolling feed. Legacy commands consume JSON
-text only: no ZIP reconstruction or format fallback. A supported native host
-also checks for a changed installation in its final transaction; a renderer-only
-refresh cannot add this capability to an old desktop preload. An unsupported
-host, unverifiable installation, unknown or busy state, network/integrity error,
-or changed source must stop the operation, never select another package.
-Do not redirect an old channel to packages its clients cannot load.
-
-### DKDS 3.72.42 release gate for the old 4200 package
-
-The recovery entry applies to the exact installed **0.8.106** external package.
-The reviewed target is **0.8.205**, not 0.8.201 or 0.8.204. The program update
-does not install the plugin or redirect the older channel. The compatible
-plugin retains supported old native fixed/list schedules and compliance
-choices, and allows edits without converting timing mode. Unverifiable
-older plans can be inspected and exported but cannot run as-is.
-
-Before enabling the target, verify the official DKTS Pages run, its exact
-reviewed commit, and the JSON/STORE digests produced by the checked artifact
-build. Use the existing signing workflows for both DKDS native hosts. Use those values, **not digests copied from
-the same live update index**, to verify the public readback:
+Check the reviewed release binding after publishing the plugin and before distributing the host:
 
 ```sh
-node release-catalog/verify-4200-binding.cjs "$REVIEWED_DKTS_COMMIT" "$APPROVED_205_JSON_SHA256" "$APPROVED_205_ZIP_SHA256" > ../dkds-4200-catalog.checked.json
+node release-catalog/verify-4200-binding.cjs "$REVIEWED_DKTS_COMMIT" "$APPROVED_ZIP_SHA256"
 ```
-
-The tool is read-only; it emits a complete candidate catalog only after a
-bounded HTTPS readback of the frozen source, exact 0.8.205 JSON and STORE,
-and matching live update indices before/after both reads. It validates the
-target with the same parser as the desktop host, requires the origin to allow
-renderer downloads, and refuses any other release or previously bound digest.
-After reviewing success and the patch, apply the emitted catalog to
-`release-catalog/plugin-upgrades.json` for a **full-host** release. Keep the
-source and target archives immutable. Do not modify signing, updater feeds or
-the compatibility channel and do not bind an unsigned local test identity.
-
-For both Windows and Android, save or export an existing project and make a
-backup of the old plugin, install the full app using its signed update channel,
-enable the external plugin, then use **Plugin Manager → Check for updates**.
-The program update does not automatically install the plugin. Its installer
-requires a local confirmation, the original package identity, and an idle,
-disconnected source. After installing, restart and verify a saved legacy
-project offline before reconnecting hardware. A project overwritten by
-a different release cannot have its original schedule reconstructed by this
-host bridge; use the original project backup. Test the existing updater and
-both native hosts before claiming delivery.
 
 ## Package format
 
-Schema version 1 (shape only; placeholder file contents):
+The archive contains plugin.json (packageFormat 2 and the manifest), integrity.json (SHA-256 hashes and lengths) and individual sources. The following is the **in-memory** schema-1 projection used by the kernel, not an installable file:
 
 ```json
 {
@@ -151,73 +95,19 @@ The distributable SDK contains the manifest schema, API declarations, validator/
 
 The folder must contain `plugin.json` and its declared source/style files.
 
-## Read-only SDK inventory (JSON schema 1)
-
-Use **inspect** on an existing package before considering any trusted-source validation. It reads one bounded regular file, never follows package paths, never runs entry code, and writes no files. By contrast, the SDK's **validate** and **package** commands evaluate the plugin entry in a development harness: use them only on source you trust.
+## Inspect a ZIP without activating the plugin
 
 ```sh
 node sdk/tools/dkds-plugin.js inspect my-plugin.dkplugin
 node sdk/tools/dkds-plugin.js inspect my-plugin.dkplugin "$EXPECTED_SHA256"
+node sdk/tools/dkds-plugin.js inspect-archive my-plugin.dkplugin "$ID" "$VERSION" "$API_VERSION" "$BYTES" "$EXPECTED_SHA256"
 ```
 
-The JSON report contains `format`, `schema`, `id`, `version`, `apiVersion`, exact input `bytes` and `sha256`, `digestCompared`, and sorted `files` rows (`path`, `bytes`, `sha256`). Without an independent expected digest, `digestCompared` is false. Mismatches fail rather than returning a positive report. The SDK module `require('./sdk/package-inventory').inspectPackageBytes(bytes, expected)` accepts a Uint8Array and an optional expected record: `sha256` required when supplied, with optional exact `bytes`, `id`, `version`, and `apiVersion`.
-
-The outer hash covers **all** bytes including metadata and JSON whitespace. File rows hash the UTF-8 text values after JSON decoding, without newline normalization. They do not include the manifest or establish load order. A matching hash is not a signature, proof of trust, API review or permission to install.
-
-This opt-in SDK profile requires UTF-8 JSON without BOM, numeric schema 1, the current SDK identity fields and a map of text files. It limits input to 10 MiB, 64 files, 4 Mi UTF-16 code units per file and 8 Mi total. Metadata depth is limited to 64 and structural items (open containers and commas) to 16,384. Only canonical relative NFC names up to 220 code units and JS/CSS/Markdown/JSON/TXT assets are inventoried. Duplicate JSON keys, case collisions, missing referenced assets and undeclared JS files fail inspection. The inventory is intentionally narrower than some historic JSON readers. It does not replace host manifest, capability, dependency or source checks.
-
-### Optional ZIP STORE profile
-
-See [the runnable standalone example](../sdk/README.md#optional-archive-packaging-nodejs-18).
-These opt-in developer commands do not change the default package or installation paths:
-
-```text
-package-archive <schema1-file> <new-store-file> <id> <version> <apiVersion> <bytes> <sha256>
-inspect-archive <store-file> <id> <version> <apiVersion> <bytes> <sha256>
-verify-pair <schema1-file> <store-file> <id> <version> <apiVersion> <json-bytes> <json-sha256> <zip-bytes> <zip-sha256>
-```
-
-Each command checks the input identity, byte count and externally expected SHA-256.
-Do not pass the JSON pin for its ZIP. The JSON input must be a source package
-(`schema`, `manifest`, `files`), not a host's installed record with extra fields.
-There is no folder extraction, source execution, installation or fallback to a
-different format. Use a new output path. On any error discard incomplete output.
-
-The canonical ZIP32 profile uses UTF-8 names, fixed timestamps, sorted entries,
-STORE (no compression) and no extra fields. `plugin.json` (up to 256 KiB)
-contains `packageFormat: 2` and the single manifest. The final inventory is
-`integrity.json` (up to 64 KiB) with byte sizes and SHA-256 of the descriptor
-and assets, excluding itself. Both names are reserved. Use only portable,
-relative ASCII paths with no duplicate or case-colliding names. Binary data,
-general ZIPs, Deflate, and undeclared executable scripts are not supported.
-The SDK README lists byte and file limits. The inventory does not authorize
-running code. Confirm the publisher and check host compatibility separately.
-
-### Verify two delivery formats
-
-Use `verify-pair` with separate expected sizes and hashes from the reviewed
-build, not values learned from the downloads under test. On success, check
-exit 0 and `sourceParity:true`; the report records `json.packageFormat:1`,
-`archive.packageFormat:2`, their individual byte counts, SHA-256 hashes and
-`digestCompared:true` for each. `files` covers plugin assets only. A mismatch
-between two valid inputs reports a manifest field or asset path on stderr
-and exits 2 without a JSON report. Do not publish the pair on failure.
-
-The comparison uses the original schema-1 declarations, **before** host
-normalization. For example, an omitted `styles` and an explicit `styles:[]`
-are distinct. Generated ZIP `plugin.json` and `integrity.json` are container
-metadata, not extra plugin assets. The ZIP's schema-1 projection need not
-recreate JSON whitespace or object key order. Retain the original JSON bytes
-and their own pin for legacy delivery and rollback.
+The file SHA-256 and byte count cover the actual archive, not the in-memory object. Inventory paths, sizes and SHA-256 cover the individual UTF-8 sources. The canonical ZIP has sorted paths, fixed dates, method STORE, and no extra fields. There may be up to 64 source files with portable ASCII names (.js, .css, .md, .txt, .json), each up to 4 MiB and together up to 8 MiB. The descriptor and integrity index are limited to 256 KiB and 64 KiB respectively. The archive and kernel projection must each fit 10 MiB.
 
 ### Migration boundary
 
-- Verify each format in a separate disposable profile of a host that supports it. Check the installed ID, version and active instance after restart. Check declared `requiresCore` against the host and exercise the actual registered capabilities; matching declarations grant no permissions.
-- Keep the previous known-good package and project backup. For an external update, exercise an activation failure and verify the previous package, commands and project state after restart. For a bundled override, install a strictly newer compatible version, restart, remove the override and verify the bundled version after another restart. These are host tests, not steps performed by the CLI.
-
-- Keep existing JSON writers and transfer hashes. The ZIP produced by SDK **export** distributes developer tools, not an installable plugin. Legacy `inspect` refuses ZIP input; a filename, SDK number or Plugin API version never negotiates a new package format.
-- A new delivery path must first demonstrate the same manifest identity, script order, task/window and platform assets, source checks and one active plugin per ID in the existing Kernel. Equal inventory rows alone cannot prove that.
-- Before changing any default: test local import, generated object validation, LAN, same-ID updates, restart-pending overrides and recovery on each supported host. Include activation failures, interrupted writes, offline restart and preserved project data. Keep JSON delivery for existing hosts until compatibility is verified.
+Use the same bytes for manual install, self-update, LAN distribution and exports. The host API accepts an in-memory model for generating plugins. A plugin self-update reads ZIP bytes via ctx.packages.readPackage(bytes, pin), where the pin contains id, version, apiVersion, bytes, sha256 and packageFormat: 2. Pass the returned model to ctx.packages.install. SDK export ZIPs contain the development tools, not an installable plugin.
 
 ## Install / update / uninstall
 
@@ -322,7 +212,7 @@ This is not a cryptographically signed marketplace system.
 
 ## Web and Android
 
-LAN Web remains a non-installing client. Android/React Native is a distinct native host. Builds with the bounded dual reader accept either JSON or this text-only STORE profile through the user-selected document picker, up to 10 MiB. Keep JSON for older hosts and unverified update paths. The package is validated and stored in the application's private IndexedDB storage, then loaded by the same Core plugin kernel; there is no Android source conversion step.
+LAN Web exports the built-in plugin ZIPs but does not install code. Android selects ZIP packages through the native picker and saves ZIP exports through the native save dialog. The internal IndexedDB record is not a second download format.
 
 Algorithm/data/workbench packages using documented Plugin API contracts are portable. `ctx.ui.actions` is projected into the native action sheet, and PluginWorkspace PRIMARY/PRIME/SUB plus true-TOP window contracts are mapped to Android routes/layout. Direct Electron/Node access, private desktop DOM coupling and mouse-only controls are not portable and must be replaced with Core host/platform/input services.
 

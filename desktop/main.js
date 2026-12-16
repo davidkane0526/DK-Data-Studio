@@ -12,7 +12,7 @@ const path = require('path');
 const APP_ROOT = path.resolve(__dirname, '..');
 const crypto = require('crypto');
 const { validPluginId } = require('./plugin-package');
-const { readPluginPackageFile } = require('./plugin-package-reader');
+const { readPluginPackageFile, writePluginPackage } = require('./plugin-package-reader');
 const SmbService = require('../services/smb-service');
 const { McpServer } = require('../services/mcp-server');
 const { createAppearanceRuntime } = require('./main-modules/appearance-runtime');
@@ -438,7 +438,7 @@ app.whenReady().then(() => {
   ipcMain.handle('plugins:selectPackage', async () => {
     sweepPendingPluginInstalls();let manifest=null;
     try{
-      const result=await dialog.showOpenDialog({title:'选择 DK Data Studio 插件',properties:['openFile'],filters:[{name:'DK Data Studio Plugin',extensions:['dkplugin']},{name:'JSON',extensions:['json']}]});
+      const result=await dialog.showOpenDialog({title:'选择 DK Data Studio 插件',properties:['openFile'],filters:[{name:'DK Data Studio Plugin (ZIP)',extensions:['dkplugin','zip']}]});
       if(result.canceled||!result.filePaths.length)return {ok:true,canceled:true};
       const raw=readPluginPackageFile(result.filePaths[0]);manifest=raw?.manifest||null;const plan=pluginInstallPlan(raw);manifest=plan.manifest;
       const token=crypto.randomUUID();pendingPluginInstalls.set(token,{...plan,createdAt:Date.now()});
@@ -479,7 +479,7 @@ app.whenReady().then(() => {
       const options={title:`导出插件 · ${pkg.manifest.name||pluginId}`,defaultPath:path.join(app.getPath('downloads'),defaultName),filters:[{name:'DK Data Studio Plugin',extensions:['dkplugin']}]};
       return parent?dialog.showSaveDialog(parent,options):dialog.showSaveDialog(options);
     },{blockedValue:null});
-    if(!result||result.canceled||!result.filePath)return null;fs.writeFileSync(result.filePath,JSON.stringify(pkg,null,2)+'\n','utf8');return {id:pluginId,name:pkg.manifest.name||pluginId,version:pkg.manifest.version||'',path:result.filePath};
+    if(!result||result.canceled||!result.filePath)return null;fs.writeFileSync(result.filePath,writePluginPackage(pkg));return {id:pluginId,name:pkg.manifest.name||pluginId,version:pkg.manifest.version||'',path:result.filePath};
   });
   sdkExportRuntime.install(ipcMain);
   pluginAuthoringRuntime.installIpc(ipcMain);

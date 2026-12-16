@@ -43,19 +43,23 @@ try {
     return host.pluginInstallPlan(readPluginPackageFile(selected));
   }
 
-  // A pre-existing archive is not silently discarded or rewritten by startup.
+  // Installed archives survive startup. JSON is no longer an import format.
   fs.writeFileSync(installed, v2);
   const scan = host.readInstalledExternalPlugins();
-  assert.equal(scan.errors.length, 1);
-  assert.equal(scan.packages.length, 0);
-  assert.equal(runtime().currentPluginPackage(id), null);
+  assert.equal(scan.errors.length, 0);
+  assert.equal(scan.packages.length, 1);
+  assert.equal(runtime().currentPluginPackage(id).manifest.version, '1.1.0');
   assert.deepEqual(fs.readFileSync(installed), v2);
   fs.unlinkSync(installed);
-
-  const legacy = select(v1);
-  assert.deepEqual(legacy.pkg, normalizePluginPackage(sample));
-  assert.equal(legacy.exists, false);
-  host.commitPluginInstall(legacy);
+  assert.throws(() => select(v1));
+  const first = select(pack(sample));
+  assert.deepEqual(first.pkg, normalizePluginPackage(sample));
+  assert.equal(first.exists, false);
+  host.commitPluginInstall(first);
+  assert.equal(fs.readFileSync(installed).readUInt32LE(0), 0x04034b50);
+  fs.writeFileSync(installed, v1);
+  assert.equal(runtime().currentPluginPackage(id).manifest.version, '1.0.0');
+  assert.equal(fs.readFileSync(installed).readUInt32LE(0), 0x04034b50);
   const previousBytes = fs.readFileSync(installed);
   const plan = select(v2);
   assert.equal(plan.exists, true);
@@ -106,9 +110,9 @@ try {
   }
   const implicitPersistence = structuredClone(windowPkg);
   delete implicitPersistence.manifest.window.persistence;
-  assert.throws(() => select(pack(implicitPersistence)), /清单或文件/);
+  assert.equal(select(pack(implicitPersistence)).manifest.window.persistence, 'project');
   assert.equal(runtime().currentPluginPackage(id).manifest.version, '1.0.0');
-  console.log('Desktop: JSON and canonical STORE selection, scan, same-ID replacement and recovery passed.');
+  console.log('Desktop: ZIP-only selection, installed conversion, scan, same-ID replacement and recovery passed.');
 } finally {
   fs.rmSync(tmp, { recursive: true, force: true });
 }

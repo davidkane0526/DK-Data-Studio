@@ -104,7 +104,7 @@ if (Test-Path -LiteralPath $resolved -PathType Container) {
 $health = Ensure-UpdateServer $ServerBaseUrl $projectRoot
 $publishUri = $ServerBaseUrl.TrimEnd('/') + '/api/plugins/publish'
 Write-Host "Publishing plugin package: $packagePath" -ForegroundColor Cyan
-$response = Invoke-RestMethod -Method Put -Uri $publishUri -InFile $packagePath -ContentType 'application/json; charset=utf-8' -TimeoutSec 30
+$response = Invoke-RestMethod -Method Put -Uri $publishUri -InFile $packagePath -ContentType 'application/zip' -TimeoutSec 30
 if (-not $response.ok) { throw 'Plugin publish failed.' }
 Write-Host ("Published {0} v{1}" -f $response.plugin.id,$response.plugin.version) -ForegroundColor Green
 Write-Host ("SHA256: {0}" -f $response.plugin.sha256) -ForegroundColor DarkGray

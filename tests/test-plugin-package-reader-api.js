@@ -33,10 +33,11 @@ function fixture(options = {}) {
   return { api: window.DKDSPackageCheck.forPlugin(id), reads, installs };
 }
 
-test('Desktop: JSON and STORE round-trip with exact source, order and identity; no implicit install', async () => {
+test('Desktop: ZIP-only round-trip with exact source, order and identity; no implicit install', async () => {
   const { api, reads, installs } = fixture();
   assert.equal(typeof api.readPackage, 'function');
-  for (const [input, format] of [[json, 1], [zip, 2]]) {
+  await assert.rejects(api.readPackage(json, expected(json, 1)));
+  for (const [input, format] of [[zip, 2]]) {
     const data = Buffer.concat([Buffer.alloc(3), input, Buffer.alloc(3)]).subarray(3, input.length + 3);
     const pin = expected(input, format);
     const task = api.readPackage(data, pin);
@@ -48,7 +49,7 @@ test('Desktop: JSON and STORE round-trip with exact source, order and identity; 
     result.files['plugin.js'] = 'changed';
     assert.deepEqual(await api.readPackage(input, expected(input)), multiple);
   }
-  assert.equal(reads.length, 4);
+  assert.equal(reads.length, 2);
   assert.equal(installs.length, 0);
   assert.throws(() => api.install({ manifest: { id: 'another.plugin' } }));
   assert.equal(installs.length, 0);
@@ -80,7 +81,7 @@ test('a pin is mandatory; reject wrong identity, digest, format and bounds witho
   assert.equal(installs.length, 0);
 });
 
-test('hosts without the byte capability keep their existing JSON installation API', () => {
+test('the in-memory installation API is independent of package byte access', () => {
   for (const options of [{ isElectronApp: false }, { pluginReadPackage: undefined }, { isWebClient: true }]) {
     const { api } = fixture(options);
     assert.equal(typeof api.readPackage, 'undefined');

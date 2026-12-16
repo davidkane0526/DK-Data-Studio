@@ -428,7 +428,7 @@
   "内置更新":"Built-in update",
   "错误":"Error",
   "刷新插件目录":"Refresh plugin list",
-  "安装 .dkplugin 本地插件包":"Install a .dkplugin package",
+  "安装 ZIP 插件包（.dkplugin）":"Install a ZIP plugin package (.dkplugin)",
   "当前运行环境不允许安装可执行插件包":"Executable plugin packages cannot be installed here",
   "打开桌面端插件目录":"Open the desktop plugin folder",
   "本地插件加载警告：":"Local plugin load warning:",

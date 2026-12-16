@@ -700,19 +700,45 @@ def build_package(path:str|Path,function_id:str,selected_root_ids:list[str]|None
     report={"schema":REPORT_SCHEMA,"source":{"name":model["name"],"kind":model["kind"],"functionId":fn.id,"function":fn.name},"blueprint":blueprint,"package":{"id":package["manifest"]["id"],"name":package["manifest"]["name"],"version":package["manifest"]["version"],"files":sorted(package["files"])},"sourceExecuted":False,"pythonRuntimeRequiredByPlugin":False}
     return package,report
 
+def _write_plugin_zip(path: Path, package: dict) -> None:
+    """Canonical ZIP32 STORE, identical to the browser/Node plugin writer."""
+    import hashlib
+    import zipfile
+
+    class Utf8Entry(zipfile.ZipInfo):
+        def _encodeFilenameFlags(self):
+            return self.filename.encode("utf-8"), self.flag_bits | 0x800
+
+    def metadata(value):
+        return (json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False) + "\n").encode("utf-8")
+
+    files = {name: source.encode("utf-8") for name, source in package["files"].items()}
+    files["plugin.json"] = metadata({"packageFormat": 2, "manifest": package["manifest"]})
+    entries = [{"path": name, "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+               for name, data in sorted(files.items())]
+    files["integrity.json"] = metadata({"algorithm": "sha256", "files": entries})
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_STORED) as archive:
+        for name, data in sorted(files.items()):
+            info = Utf8Entry(name)
+            info.create_system = 0
+            archive.writestr(info, data)
+            info.external_attr = 0  # zipfile otherwise adds Unix mode bits.
+
+
 def main(argv:Iterable[str]|None=None)->int:
     parser=argparse.ArgumentParser(description="Static Python/Jupyter source import for DK Data Studio")
     sub=parser.add_subparsers(dest="command",required=True)
     analyze_cmd=sub.add_parser("analyze",help="produce Source Model, signatures, compatibility and blueprints")
     analyze_cmd.add_argument("source",type=Path);analyze_cmd.add_argument("--output",type=Path,required=True);analyze_cmd.add_argument("--root-id",action="append",default=None)
-    build_cmd=sub.add_parser("build",help="build one selected portable function into a .dkplugin JSON package")
+    build_cmd=sub.add_parser("build",help="build one selected portable function into a .dkplugin ZIP package")
     build_cmd.add_argument("source",type=Path);build_cmd.add_argument("--function-id",required=True);build_cmd.add_argument("--package",type=Path,required=True);build_cmd.add_argument("--report",type=Path,required=True);build_cmd.add_argument("--root-id",action="append",default=None)
     args=parser.parse_args(list(argv) if argv is not None else None)
     try:
         if args.command=="analyze":
             _json_write(args.output,analyze(args.source,args.root_id));print(f"DKDS source import analyzed: {args.source} -> {args.output}");return 0
         package,report=build_package(args.source,args.function_id,args.root_id)
-        _json_write(args.package,package);_json_write(args.report,report)
+        _write_plugin_zip(args.package,package);_json_write(args.report,report)
         print(f"DKDS source import built: {report['package']['id']}@{report['package']['version']} -> {args.package}");return 0
     except (OSError,ValueError,json.JSONDecodeError,SpecError,PortableTaskError) as exc:
         print(f"DKDS source import error: {exc}",file=sys.stderr);return 2

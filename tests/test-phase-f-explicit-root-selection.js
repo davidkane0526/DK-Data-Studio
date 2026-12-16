@@ -70,7 +70,7 @@ try{
   const built=JSON.parse(fs.readFileSync(buildReport,'utf8'));
   assert.strictEqual(built.source.selectionMode,'explicit');
   assert.deepStrictEqual(built.source.selectedRootIds,['root:metric'],'Build must consume the same explicit roots as preview analysis.');
-  const pkg=JSON.parse(fs.readFileSync(pkgPath,'utf8'));
+  const pkg=require('../desktop/plugin-package-reader').readPluginPackageFile(pkgPath);
   require('../desktop/plugin-package').normalizePluginPackage(pkg,{allowBuiltinId:false});
   assert(!Object.keys(pkg.files).some(name=>/\.(?:py|ipynb|pyc)$/i.test(name)));
 

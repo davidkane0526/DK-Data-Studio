@@ -13,10 +13,6 @@ function mobilePluginArchive(root) {
     'store-core.mjs': [
       "import { zipEntry, zipEnd } from './zip-records.mjs';",
       "import { capturePinned, MAX_INPUT_BYTES } from './bounded-input.mjs';"
-    ],
-    'pinned-profile.mjs': [
-      "import { MAX_INPUT_BYTES } from './bounded-input.mjs';",
-      "import { packageView, readStoreSync, jsonSource } from './store-core.mjs';"
     ]
   };
   const modules = Object.entries(graph).map(([file, expected]) => {
@@ -34,7 +30,16 @@ if (!window.ReactNativeWebView?.postMessage) return;
 ${modules.join('\n')}
 const schema = freeze(${JSON.stringify(schema)});
 Object.defineProperty(window, 'DKDSMobilePluginArchive', { value: Object.freeze({
-  maxBytes: MAX_INPUT_BYTES, packageFormat,
+  maxBytes: MAX_INPUT_BYTES,
+  writePackage: pkg => writeStore(pkg, schema, window.DKDSPackageCheck.sha256Hex),
+  async readPackage(bytes, pin) {
+    if (pin.packageFormat !== undefined && pin.packageFormat !== 2) throw Error('Package format mismatch.');
+    const view = await inspectStoreForHost(bytes, pin, {
+      schema, sha256Hex: window.DKDSPackageCheck.sha256Hex,
+      normalize: window.DKDSMobilePluginPackage.normalize
+    });
+    return JSON.parse(decode(view.schema1Bytes()));
+  },
   normalizeStore: bytes => normalizeSelectedStore(bytes, {
     schema, sha256Hex: window.DKDSPackageCheck?.sha256Hex,
     normalize: window.DKDSMobilePluginPackage?.normalize

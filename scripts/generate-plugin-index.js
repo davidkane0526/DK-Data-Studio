@@ -22,11 +22,11 @@ function externalUpgrades(
   if(schema!==1||!Array.isArray(upgrades))throw Error('Invalid external upgrade catalog');
   for(const row of upgrades){
     const key=row.appId+'/'+row.id+'@'+row.from;
-    if(seen.has(key)||Object.keys(row).sort().join()!=='apiVersion,appId,availability,bytes,domain,from,id,idle,installedSha256,minimumCore,notice,sha256,url,version'||
+    if(seen.has(key)||Object.keys(row).sort().join()!=='apiVersion,appId,availability,bytes,domain,from,id,idle,minimumCore,notice,packageFormat,sha256,url,version'||
        !['hold','available'].includes(row.availability)||typeof row.notice!=='string'||
        !row.notice||row.notice!==row.notice.trim()||row.notice.length>320||/[<>\u0000-\u001f\u007f]/.test(row.notice)||
        !id(row.appId)||!id(row.id)||row.id.startsWith('builtin.')||!id(row.domain)||row.domain.includes('.')||
-       ![row.from,row.version,row.apiVersion,row.minimumCore].every(version)||!digest(row.installedSha256)||!digest(row.sha256)||
+       ![row.from,row.version,row.apiVersion,row.minimumCore].every(version)||row.packageFormat!==2||!digest(row.sha256)||
        !Number.isSafeInteger(row.bytes)||row.bytes<1||row.bytes>10*1024*1024||
        typeof row.url!=='string'||!/^https:\/\/[a-z0-9.-]+(?:\/[a-z0-9_-]+)*\/[\w-][\w.-]*\.dkplugin$/i.test(row.url)||
        !row.idle||typeof row.idle!=='object'||Array.isArray(row.idle)||!Object.keys(row.idle).length||
@@ -97,6 +97,21 @@ function writePluginIndex(){
   const built=buildPluginIndexSource();
   fs.mkdirSync(path.dirname(outPath),{recursive:true});
   fs.writeFileSync(outPath, built.source, 'utf8');
+  // A file-backed export works offline in the Android WebView and LAN Web UI.
+  const {createPluginPackageRuntime}=require('../desktop/main-modules/plugin-package-runtime');
+  const {writePluginPackage}=require('../desktop/plugin-package-reader');
+  const runtime=createPluginPackageRuntime({app:{getAppPath:()=>root}});
+  const output=path.join(path.dirname(outPath),'plugins');
+  fs.mkdirSync(output,{recursive:true});
+  const current=new Set();
+  for(const {id} of built.plugins){
+    const name=id+'.dkplugin';
+    fs.writeFileSync(path.join(output,name),writePluginPackage(runtime.readBuiltinPluginPackage(id)));
+    current.add(name);
+  }
+  for(const name of fs.readdirSync(output)){
+    if(name.endsWith('.dkplugin')&&!current.has(name))fs.unlinkSync(path.join(output,name));
+  }
   console.log(`Generated ${path.relative(root, outPath)} with ${built.plugins.length} plugin entries for app ${built.meta.appVersion}.`);
   return built;
 }

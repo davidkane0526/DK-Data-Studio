@@ -4,6 +4,7 @@ const fs=require('fs');
 const path=require('path');
 const crypto=require('crypto');
 const {isDeepStrictEqual}=require('node:util');
+const {readPluginPackageBytes,writePluginPackage}=require('../plugin-package-reader');
 const {normalizePluginPackage,pluginPackageFileName,validPluginId,referencedPluginAssets}=require('../plugin-package');
 const AlgorithmPackageCatalog=require('../algorithm-package-catalog');
 const PluginOverridePolicy=require('../plugin-override-policy');
@@ -29,13 +30,28 @@ function createPluginPackageRuntime({app,BrowserWindow}){
     const tmp=`${target}.tmp-${crypto.randomUUID()}`;
     const file=fs.openSync(tmp,'wx');
     try{
-      try{fs.writeFileSync(file,JSON.stringify(pkg,null,2)+'\n','utf8');}
+      try{fs.writeFileSync(file,writePluginPackage(pkg));
+        if(pkg.installedAt){const stamp=new Date(pkg.installedAt);fs.futimesSync(file,stamp,stamp);}}
       finally{fs.closeSync(file);}
       fs.renameSync(tmp,target);
     }catch(err){
       try{fs.rmSync(tmp,{force:true});}catch(cleanup){err.cleanupError=cleanup;}
       throw err;
     }
+  }
+
+  function readInstalledPackage(file) {
+    const bytes=fs.readFileSync(file);
+    // Installed records from a previous host are converted only after the
+    // normal installation checks. File pickers, URLs, LAN and SDK take ZIP.
+    if(bytes[0]===0x7b)return {model:JSON.parse(bytes.toString('utf8')),migrate:true};
+    const model=readPluginPackageBytes(bytes);
+    return {model:{...model,installedAt:fs.statSync(file).mtime.toISOString()}};
+  }
+  function adoptInstalledPackage(file,pkg,migrate){
+    if(!migrate)return pkg;
+    atomicWritePluginPackage(file,pkg);
+    return readInstalledPackage(file).model;
   }
 
   function readBuiltinPluginManifests(){
@@ -76,14 +92,14 @@ function createPluginPackageRuntime({app,BrowserWindow}){
     for(const name of fs.readdirSync(dir).filter(n=>n.toLowerCase().endsWith('.dkplugin')).sort()){
       const filePath=path.join(dir,name);let parsed=null,id='';
       try{
-        parsed=JSON.parse(fs.readFileSync(filePath,'utf8'));id=String(parsed?.manifest?.id||'').trim();
+        const entry=readInstalledPackage(filePath);parsed=entry.model;id=String(parsed?.manifest?.id||'').trim();
         if(RETIRED_BUILTIN_PLUGIN_IDS.has(id)){
           fs.rmSync(filePath,{force:true});removed.push({file:name,id,reason:'retired-dkds-builtin-migrated-to-dkts'});continue;
         }
         if(id&&isBundledPluginId(id)){
           fs.rmSync(filePath,{force:true});removed.push({file:name,id,reason:'bundled-id-must-use-current-override-directory'});continue;
         }
-        const pkg=normalizePluginPackage(parsed,{allowBuiltinId:false});packages.push({...pkg,installedPath:filePath});
+        const pkg=normalizePluginPackage(parsed,{allowBuiltinId:false});packages.push({...adoptInstalledPackage(filePath,pkg,entry.migrate),installedPath:filePath});
       }catch(err){errors.push({file:name,...(id?{id}:{}),error:err?.message||String(err)});}
     }
     return {packages,errors,removed,directory:dir};
@@ -93,8 +109,8 @@ function createPluginPackageRuntime({app,BrowserWindow}){
   function readInstalledPluginOverrides(){
     const dir=ensurePluginOverrideDirectory(),packages=[],errors=[],removed=[];
     for(const name of fs.readdirSync(dir).filter(n=>n.toLowerCase().endsWith('.dkplugin')).sort()){
-      const filePath=path.join(dir,name);let id='';try{
-        const raw=JSON.parse(fs.readFileSync(filePath,'utf8'));id=String(raw?.manifest?.id||'').trim();if(RETIRED_BUILTIN_PLUGIN_IDS.has(id)){fs.rmSync(filePath,{force:true});removed.push({file:name,id,reason:'retired-dkds-builtin-migrated-to-dkts'});continue;}const bundled=id?bundledManifest(id):null;
+      const filePath=path.join(dir,name);let id=name.replace(/\.dkplugin$/i,'');try{
+        const {model:raw,migrate}=readInstalledPackage(filePath);id=String(raw?.manifest?.id||'').trim();if(RETIRED_BUILTIN_PLUGIN_IDS.has(id)){fs.rmSync(filePath,{force:true});removed.push({file:name,id,reason:'retired-dkds-builtin-migrated-to-dkts'});continue;}const bundled=id?bundledManifest(id):null;
         let pkg;try{pkg=normalizePluginPackage(raw,{allowBuiltinId:true});}
         catch(err){
           if(bundled&&retiredContractPackageError(err)){fs.rmSync(filePath,{force:true});removed.push({file:name,id,reason:'non-current-contract'});continue;}
@@ -103,7 +119,7 @@ function createPluginPackageRuntime({app,BrowserWindow}){
         id=String(pkg.manifest.id||'');
         if(!bundled){fs.rmSync(filePath,{force:true});removed.push({file:name,id,reason:'override-target-not-bundled'});continue;}
         if(!PluginOverridePolicy.isNewerVersion(pkg.manifest.version,bundled.version)){fs.rmSync(filePath,{force:true});removed.push({file:name,id,reason:'override-not-newer-than-bundled'});continue;}
-        packages.push({...pkg,installedPath:filePath});
+        packages.push({...adoptInstalledPackage(filePath,pkg,migrate),installedPath:filePath});
       }catch(err){errors.push({file:name,...(id?{id}:{}),error:err?.message||String(err)});}
     }
     return {packages,errors,removed,directory:dir};
@@ -172,7 +188,7 @@ function createPluginPackageRuntime({app,BrowserWindow}){
   async function installLanPluginPackage(buffer,metadata={}){
     const raw=Buffer.isBuffer(buffer)?buffer:Buffer.from(buffer||'');if(!raw.length)throw new Error('LAN plugin package is empty.');
     const sha256=crypto.createHash('sha256').update(raw).digest('hex');if(metadata.sha256&&String(metadata.sha256).toLowerCase()!==sha256)throw new Error('LAN plugin package SHA256 mismatch.');
-    const parsed=JSON.parse(raw.toString('utf8')),id=String(parsed?.manifest?.id||'');if(metadata.id&&String(metadata.id)!==id)throw new Error(`LAN plugin id mismatch: ${id} != ${metadata.id}`);
+    const parsed=readPluginPackageBytes(raw),id=String(parsed?.manifest?.id||'');if(metadata.id&&String(metadata.id)!==id)throw new Error(`LAN plugin id mismatch: ${id} != ${metadata.id}`);
     const isBuiltin=isBundledPluginId(id),pkg=normalizePluginPackage(parsed,{allowBuiltinId:isBuiltin});assertPluginDependencies(pkg.manifest,'LAN update');
     const state=readPluginLanState();if(state[id]?.sha256===sha256)return {installed:false,skipped:true,id,version:pkg.manifest.version,sha256};
     let target,kind;

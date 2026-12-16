@@ -12,7 +12,7 @@ const {serializeProject, restoreProject, resetProjectSlices, statusBar}=require(
 const {runInstall, restorePluginProjectState, activateDefinition, deactivate, pluginTypeForManifest, pluginStateRow, listPluginStates, setPluginEnabled, setPluginPrewarm, reloadPlugin, resetPluginPreferences}=require('./lifecycle');
 const {pluginHostView,resetPluginHostView}=require('./host-facade');
 const {addStyle}=require('./pages/panels');
-const upgrades=require('./package-upgrade').create({active,externalPackages,commandGet,runCommand,reserveUiCommand,validateGeneratedPluginPackage});
+const upgrades=require('./package-upgrade').create({active,externalPackages,commandGet,runCommand,reserveUiCommand,validateGeneratedPluginPackage,installGeneratedPluginPackage});
 const overrides=require('./override-startup').create({loadOverridePackage,loadBundledRow});
 
 const RETIRED_PLUGIN_IDS=new Set(['com.dkds.keithley-4200']);

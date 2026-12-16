@@ -59,7 +59,7 @@ params = cf(linear, raw["x"], raw["y"], p0=[0.5, 0.5])[0]
   const buildReport=path.join(temp,'build.json');
   run=spawnSync(py.cmd,[...py.prefix,importer,'build',source,'--function-id','workflow:table-transform','--package',packagePath,'--report',buildReport],{cwd:root,encoding:'utf8',env:pythonEnv});
   assert.strictEqual(run.status,0,run.stderr||run.stdout);
-  const pkg=JSON.parse(fs.readFileSync(packagePath,'utf8'));
+  const pkg=require('../desktop/plugin-package-reader').readPluginPackageFile(packagePath);
   const taskEntry=pkg.manifest.tasks[0].entry;
   const taskJs=pkg.files[taskEntry];
   assert(taskJs.includes('curveFit')&&taskJs.includes('solveLinear'),'curve_fit must compile into bounded Core Task solver helpers.');

@@ -42,11 +42,11 @@ export function checkProfile(manifest, schema) {
       typeof manifest.version !== 'string' || !new RegExp(p.version.pattern).test(manifest.version) ||
       manifest.apiVersion !== p.apiVersion.const || !p.pluginType.enum.includes(manifest.pluginType) ||
       !Array.isArray(manifest.requiresCore) || typeof manifest.entry !== 'string' ||
-      manifest.id.startsWith('builtin.') || !new RegExp(p.entry.pattern).test(manifest.entry) ||
+      !new RegExp(p.entry.pattern).test(manifest.entry) ||
       Object.keys(manifest).some(key => !Object.hasOwn(p, key)) ||
       manifest.requiresCore.some(key => !p.requiresCore.items.enum.includes(key)) ||
       new Set(manifest.requiresCore).size !== manifest.requiresCore.length) {
-    throw Error('Unsupported prototype manifest.');
+    throw Error('Unsupported plugin manifest.');
   }
 }
 
@@ -181,6 +181,47 @@ function checkReferences(m, files) {
   if (3 + cost(m) + Object.keys(files).length > 16384) throw Error('Projection metadata exceeds budget.');
 }
 
+// One writer for SDK, desktop, Android and Web. Only manifest + source files
+// are portable. Installed timestamps and other host state stay on the host.
+export function writeStore({ manifest, files }, schema, digest) {
+  if (manifest.requiresCore === undefined) manifest = { ...manifest, requiresCore: [] };
+  const entries = [{ name: DESCRIPTOR, data: descriptor(manifest) }];
+  checkProfile(manifest, schema);
+  checkReferences(manifest, files);
+  for (const [name, source] of Object.entries(files)) {
+    if (typeof source !== 'string' || /[\ud800-\udfff]/u.test(source)) throw Error('Expected well-formed plugin text.');
+    const data = text.encode(source);
+    checkEntry(name, data.length, true);
+    entries.push({ name, data });
+  }
+  entries.sort(compare);
+  const sums = entries.map(({ data }) => digest(data));
+  function finish(hashes) {
+    const rows = entries.map((entry, i) => inventoryRow(entry, hashes[i]));
+    entries.push({ name: INTEGRITY, data: integrity(rows) });
+    checkIndex(entries);
+    const body = [], directory = [];
+    let offset = 0;
+    for (const { name, data } of entries.sort(compare)) {
+      const { local, central } = zipEntry(text.encode(name), data, data.length, 0, offset);
+      body.push(local, data);
+      directory.push(central);
+      offset += local.length + data.length;
+    }
+    const size = directory.reduce((n, part) => n + part.length, 0);
+    const end = zipEnd(entries.length, size, offset);
+    if (offset + size + end.length > MAX_INPUT_BYTES) throw Error('Plugin ZIP exceeds the package budget.');
+    const output = new Uint8Array(offset + size + end.length);
+    let position = 0;
+    for (const part of [...body, ...directory, end]) {
+      output.set(part, position);
+      position += part.length;
+    }
+    return output;
+  }
+  return sums.some(sum => typeof sum?.then === 'function') ? Promise.all(sums).then(finish) : finish(sums);
+}
+
 // Hold only the immutable projection, never the archive, digest adapter or
 // an open session. Even a host-specific byte conversion receives a copy.
 export function packageView(pkg, files, pin, format, legacy, convert = value => value) {
@@ -284,6 +325,7 @@ export function matchesHost(view, host) {
   const window = host?.manifest?.window;
   if (record(m.window) && record(window)) {
     effective.window = { ...m.window };
+    if (!Object.hasOwn(m.window, 'persistence') && window.persistence === 'project') effective.window.persistence = 'project';
     if (!Object.hasOwn(m.window, 'runtime') && Object.hasOwn(window, 'runtime')) effective.window.runtime = undefined;
     if (!Object.hasOwn(m.window, 'scripts') && Object.hasOwn(window, 'scripts')) effective.window.scripts = [];
   }

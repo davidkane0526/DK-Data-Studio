@@ -44,5 +44,5 @@ for (const rel of referenced) {
 const pkg = normalizePluginPackage({ schema:1, manifest, files }, { allowBuiltinId:builtinId && allowBuiltin });
 const output = path.resolve(positional[1] || `${manifest.id}-${manifest.version}.dkplugin`);
 fs.mkdirSync(path.dirname(output),{recursive:true});
-fs.writeFileSync(output, JSON.stringify(pkg, null, 2) + '\n', 'utf8');
+fs.writeFileSync(output, require('../desktop/plugin-package-reader').writePluginPackage(pkg));
 console.log(`Created ${builtinId ? 'built-in update' : 'external'} plugin package: ${output}`);

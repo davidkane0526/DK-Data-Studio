@@ -49,7 +49,7 @@ try{
   const pkgPath=path.join(temp,'out-of-order.dkplugin'),buildReport=path.join(temp,'out-of-order-build.json');
   let run=spawnSync(py.cmd,[...py.prefix,importer,'build',ordered.source,'--function-id','workflow:table-transform','--package',pkgPath,'--report',buildReport],{cwd:root,encoding:'utf8',env:pythonEnv});
   assert.strictEqual(run.status,0,run.stderr||run.stdout);
-  const pkg=JSON.parse(fs.readFileSync(pkgPath,'utf8'));
+  const pkg=require('../desktop/plugin-package-reader').readPluginPackageFile(pkgPath);
   require('../desktop/plugin-package').normalizePluginPackage(pkg,{allowBuiltinId:false});
   assert(!Object.keys(pkg.files).some(name=>/\.(?:py|ipynb|pyc)$/i.test(name)),'Multi-cell DAG packaging must remain authoring-only Python.');
 

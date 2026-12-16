@@ -30,7 +30,7 @@ try{
     const dir=path.join(detached,'templates',name),out=path.join(temp,`${name}.dkplugin`);
     cp.execFileSync(process.execPath,[cli,'validate',dir],{stdio:'pipe'});
     cp.execFileSync(process.execPath,[cli,'package',dir,out],{stdio:'pipe'});
-    const raw=JSON.parse(fs.readFileSync(out,'utf8'));
+    const raw=require('../desktop/plugin-package-reader').readPluginPackageFile(out);
     assert.equal(raw.manifest.apiVersion,'1.19.0',`${name} must target Plugin API 1.19`);
     if(name==='tool-plugin'){
       const pkg=normalizePluginPackage(raw,{allowBuiltinId:false});
@@ -47,7 +47,7 @@ try{
   const topTaskDir=path.join(root,'tests','fixtures','external-top-task-plugin'),topTaskOut=path.join(temp,'external-top-task.dkplugin');
   cp.execFileSync(process.execPath,[cli,'validate',topTaskDir],{stdio:'pipe'});
   cp.execFileSync(process.execPath,[cli,'package',topTaskDir,topTaskOut],{stdio:'pipe'});
-  const topTaskPkg=normalizePluginPackage(JSON.parse(fs.readFileSync(topTaskOut,'utf8')),{allowBuiltinId:false});
+  const topTaskPkg=normalizePluginPackage(require('../desktop/plugin-package-reader').readPluginPackageFile(topTaskOut),{allowBuiltinId:false});
   const topTaskWindow=normalizeExternalPluginWindow(topTaskPkg);
   assert.equal(topTaskPkg.manifest.workspace?.role,'top','SDK TOP+Task smoke package must preserve TOP role.');
   assert.deepStrictEqual(topTaskPkg.manifest.tasks,[{id:'fixture-task',entry:'task-entry.js',imports:['task-import.js']}],'SDK TOP+Task smoke package must preserve task entry/import declarations.');

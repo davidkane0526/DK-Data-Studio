@@ -7,6 +7,7 @@ const crypto = require('crypto');
 const { WebSocketServer, WebSocket } = require('ws');
 
 const ROOT = path.resolve(__dirname);
+const sdkRoot = fs.existsSync(path.join(ROOT,'sdk')) ? path.join(ROOT,'sdk') : path.resolve(ROOT,'../../sdk');
 const config = JSON.parse(fs.readFileSync(path.join(ROOT, 'config.json'), 'utf8'));
 const storageDir = path.resolve(ROOT, config.storageDir || './storage');
 const releaseDir = path.join(storageDir, 'releases');
@@ -79,7 +80,7 @@ function writeCurrentPlugins(next) {
   fs.renameSync(temp,currentPluginsPath);
 }
 
-function pluginList(){return Object.values(currentPlugins).sort((a,b)=>String(a.id).localeCompare(String(b.id)));}
+function pluginList(){return Object.values(currentPlugins).filter(row=>row?.packageFormat===2).sort((a,b)=>String(a.id).localeCompare(String(b.id)));}
 function validPluginId(value){return /^[a-z0-9][a-z0-9._-]{0,119}$/i.test(String(value||''));}
 function readBufferBody(req,limit=12*1024*1024){
   return new Promise((resolve,reject)=>{
@@ -291,11 +292,11 @@ function servePlugin(req,res,pathname) {
   const match=pathname.match(/^\/plugins\/([^/]+)\/([a-f0-9]{64})\.dkplugin$/i);
   if(!match)return false;
   const id=decodeURIComponent(match[1]);const sha=match[2].toLowerCase();
-  if(!validPluginId(id)){sendJson(res,404,{error:'plugin_not_found'});return true;}
+  if(!validPluginId(id)||currentPlugins[id]?.packageFormat!==2||currentPlugins[id].sha256!==sha){sendJson(res,404,{error:'plugin_not_found'});return true;}
   const filePath=path.join(pluginDir,id,`${sha}.dkplugin`);
   if(!fs.existsSync(filePath)||!fs.statSync(filePath).isFile()){sendJson(res,404,{error:'plugin_not_found'});return true;}
   const stat=fs.statSync(filePath);
-  res.writeHead(200,{'Content-Type':'application/json; charset=utf-8','Content-Length':stat.size,'Cache-Control':'public, max-age=31536000, immutable','X-Content-Type-Options':'nosniff'});
+  res.writeHead(200,{'Content-Type':'application/zip','Content-Length':stat.size,'Cache-Control':'public, max-age=31536000, immutable','X-Content-Type-Options':'nosniff'});
   if(req.method==='HEAD')res.end();else fs.createReadStream(filePath).pipe(res);
   return true;
 }
@@ -312,7 +313,10 @@ async function handleLocalPublish(req, res, url) {
   if (pathname === '/api/plugins/publish' && req.method === 'PUT') {
     try{
       const raw=await readBufferBody(req);
-      const parsed=JSON.parse(raw.toString('utf8'));
+      const {readStoreSync}=await import(require('node:url').pathToFileURL(path.join(sdkRoot,'format2/store-core.mjs')).href);
+      const hash=data=>crypto.createHash('sha256').update(data).digest('hex');
+      const view=readStoreSync(raw,{bytes:raw.length,sha256:hash(raw)},require(path.join(sdkRoot,'plugin-manifest.schema.json')),hash);
+      const parsed=JSON.parse(new TextDecoder().decode(view.schema1Bytes()));
       const manifest=parsed?.manifest||{};
       const id=String(manifest.id||'').trim();
       const name=String(manifest.name||id).trim();
@@ -326,7 +330,7 @@ async function handleLocalPublish(req, res, url) {
       if(!fs.existsSync(target)){
         const temp=`${target}.tmp-${process.pid}-${Date.now()}`;fs.writeFileSync(temp,raw);fs.renameSync(temp,target);
       }
-      const plugin={id,name,version,sha256,publishedAt:new Date().toISOString(),revision:`${version}+${sha256.slice(0,12)}`,url:`/plugins/${encodeURIComponent(id)}/${sha256}.dkplugin`};
+      const plugin={id,name,version,sha256,packageFormat:2,bytes:raw.length,publishedAt:new Date().toISOString(),revision:`${version}+${sha256.slice(0,12)}`,url:`/plugins/${encodeURIComponent(id)}/${sha256}.dkplugin`};
       currentPlugins={...currentPlugins,[id]:plugin};writeCurrentPlugins(currentPlugins);
       log(`[plugin-publish] ${id} v${version} ${sha256.slice(0,12)}`);
       broadcast({type:'plugin-release',schema:1,serverId,plugin});

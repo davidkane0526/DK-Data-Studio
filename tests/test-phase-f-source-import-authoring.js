@@ -36,7 +36,7 @@ try{
   const pkgPath=path.join(temp,'generated.dkplugin'),buildReport=path.join(temp,'build.json');
   run=spawnSync(py.cmd,[...py.prefix,importer,'build',source,'--function-id',good.id,'--package',pkgPath,'--report',buildReport],{cwd:root,encoding:'utf8',env:pythonEnv});
   assert.strictEqual(run.status,0,run.stderr||run.stdout);
-  const pkg=JSON.parse(fs.readFileSync(pkgPath,'utf8'));
+  const pkg=require('../desktop/plugin-package-reader').readPluginPackageFile(pkgPath);
   assert.strictEqual(pkg.schema,1);
   assert.strictEqual(pkg.manifest.apiVersion,'1.19.0');
   assert(pkg.manifest.tasks?.length===1&&pkg.manifest.requiresCore.includes('execution.tasks'));
@@ -85,7 +85,7 @@ try{
   const notebookPackage=path.join(temp,'notebook.dkplugin'),notebookBuild=path.join(temp,'notebook-build.json');
   run=spawnSync(py.cmd,[...py.prefix,importer,'build',notebook,'--function-id','workflow:table-transform','--package',notebookPackage,'--report',notebookBuild],{cwd:root,encoding:'utf8',env:pythonEnv});
   assert.strictEqual(run.status,0,run.stderr||run.stdout);
-  const hostPkg=JSON.parse(fs.readFileSync(notebookPackage,'utf8'));
+  const hostPkg=require('../desktop/plugin-package-reader').readPluginPackageFile(notebookPackage);
   const hostPlugin=hostPkg.files['plugin.js'];
   const hostTask=hostPkg.files[hostPkg.manifest.tasks[0].entry];
   assert(hostPkg.manifest.requiresCore.includes('io')&&hostPkg.manifest.requiresCore.includes('ui.scientific-plot'),'Mapped Host effects must declare canonical IO/ScientificPlot dependencies.');

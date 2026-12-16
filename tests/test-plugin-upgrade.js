@@ -8,7 +8,7 @@ const {minimal}=require('../tools/sdk/format2-lab/examples');
 const {create}=require('../src/core/plugins/kernel/modules/package-upgrade');
 const {commandGet,registerCommand,runCommand,reserveUiCommand}=require('../src/core/plugins/kernel/modules/commands/toolbar');
 const {createPluginPackageRuntime}=require('../desktop/main-modules/plugin-package-runtime');
-const {readPinnedPluginPackage}=require('../desktop/plugin-package-reader');
+const {readPinnedPluginPackage,writePluginPackage}=require('../desktop/plugin-package-reader');
 const {normalizePluginPackage}=require('../desktop/plugin-package');
 const packageCheck=require('../src/core/plugins/package-check-runtime');
 const {id,apiVersion,version:from}=minimal.manifest,version='1.0.1';
@@ -24,9 +24,9 @@ async function exercise(options={},check){
   const {schema,manifest,files}=source;
   const active=new Map([[id,{}]]),externalPackages=new Map([[id,source]]);
   const target={...next,manifest:{...next.manifest,...options.manifest}};
-  const bytes=Buffer.from(JSON.stringify(target));
+  const bytes=writePluginPackage(target);
   const row={id,from,version,apiVersion,appId:'org.example.host',minimumCore:'3.72.41',domain:'sample',
-    installedSha256:sha(JSON.stringify({schema,manifest,files})),idle:{connection:'disconnected',shutdownUnknown:false,run:null},
+    packageFormat:2,idle:{connection:'disconnected',shutdownUnknown:false,run:null},
     availability:'available',notice:'Review saved plans before reconnecting.',
     bytes:bytes.length,sha256:sha(bytes),url:'https://example.invalid/snapshot.dkplugin',...options.pin};
   const plugin={...manifest,enabled:true,active:true,source:'external'};
@@ -44,18 +44,17 @@ async function exercise(options={},check){
     log.checks++;
     return {...row.idle,...options.status?.(log.checks)};
   },false);
-  register(installName,async(args,ctx)=>{
-    assert.equal(ctx.source,'ui');
-    assert.deepEqual(args,{packageText:bytes.toString(),sha256:row.sha256});
-    const pkg=JSON.parse(args.packageText);
+  register(installName,()=>assert.fail('ZIP must not go through a legacy file-text command'),true);
+  const installGeneratedPluginPackage=async pkg=>{
+    assert.deepEqual(pkg,target);
     assert.equal(upgrade.pendingFor(pkg),true);
     await options.installing?.(context);
     const {expectedPrevious}=await upgrade.beforeCommit(pkg,normalizePluginPackage(pkg));
     assert.deepEqual(expectedPrevious,source);
     await assert.rejects(upgrade.beforeCommit(pkg,normalizePluginPackage(pkg)),/已变更/);
     log.installs++;plugin.version=version;
-    return {ok:true,id,installedVersion:version};
-  },true);
+    return {id,version};
+  };
   try{
     global.window={
       DKDSProduct:{appId:row.appId},DKDS_EXTERNAL_UPGRADES:[row],DKDS_BUILTIN_PLUGIN_INDEX_META:{appVersion:'3.72.41'},
@@ -84,7 +83,7 @@ async function exercise(options={},check){
       return options.response?options.response(bytes):new Response(bytes);
     };
     const lookup=name=>options.describe?options.describe(commandGet(name)):commandGet(name);
-    upgrade=create({active,externalPackages,runCommand,reserveUiCommand,commandGet:lookup,
+    upgrade=create({active,externalPackages,runCommand,reserveUiCommand,commandGet:lookup,installGeneratedPluginPackage,
       validateGeneratedPluginPackage:window.electronAPI.pluginValidateGeneratedPackage});
     const invoke=()=>upgrade.action(plugin).onInvoke();
     Object.assign(context,{upgrade,invoke});
@@ -125,7 +124,7 @@ test('Only enabled external source identity without a product / version mismatch
 });
 
 test('Desktop / native-only bridge: consent, exact source and target, one-shot guard',async()=>{
-  for(const host of [{},{isElectronApp:false,isNativeClient:true,pluginReadPackage:undefined}]){
+  for(const host of [{},{isElectronApp:false,isNativeClient:true}]){
     await exercise({host,installing:async({upgrade})=>{
       await assert.rejects(upgrade.beforeCommit({...next,files:{}},normalizePluginPackage(next)),/已变更/);
       await assert.rejects(upgrade.beforeCommit(next,{...normalizePluginPackage(next),files:{}}),/已变更/);
@@ -157,7 +156,7 @@ test('Cancel, overlap, stale source, missing capabilities, unsafe states or malf
   for(const host of [{pluginInstallSupportsSnapshot:false},{pluginRestorePackage:undefined},{isElectronApp:false}])await reject({host});
   for(const change of [{pluginId:'other'},{pluginVersion:'0'},{replayable:true},{domain:'other'},{inputSchema:{}}])
     await reject({describe:cmd=>cmd.id===installName?{...cmd,...change}:cmd});
-  await reject({pin:{installedSha256:'0'.repeat(64)}});
+  await reject({pin:{sha256:'0'.repeat(64)}},0,1);
   await reject({pin:{minimumCore:'4.0.0'}});
   for(const state of [{connection:'connected'},{run:{}},{run:undefined},{shutdownUnknown:true},{shutdownUnknown:undefined}]){
     await reject({status:()=>state});
@@ -171,7 +170,7 @@ test('Cancel, overlap, stale source, missing capabilities, unsafe states or malf
   await reject({plan:{installationKind:'override'}},0,1);
   await reject({plan:{previousVersion:version}},0,1);
   await reject({invalid:true},0,1);
-  for(const manifest of [{id:'org.example.other'},{version:from},{apiVersion:'1.0.0'},{pluginDependencies:[{id:'missing'}]}])
+  for(const manifest of [{id:'org.example.other'},{version:from},{pluginDependencies:[{id:'missing'}]}])
     await reject({manifest},0,1);
   await reject({confirm:({active})=>{active.set(id,{});return true;}},1,1);
   await reject({stored:s=>({...s,installedAt:'reinstalled'})},1,1);
@@ -237,10 +236,11 @@ test('Reviewed notices are required, bounded and text-only; invalid catalog cann
   const {externalUpgrades}=require('../scripts/generate-plugin-index');
   const {upgrades}=require('../release-catalog/plugin-upgrades.json');
   const pin=upgrades.find(r=>r.id==='com.dkts.keithley-4200'&&r.from==='0.8.106');
-  assert.equal(pin.minimumCore,'3.72.42');
-  assert.ok(!upgrades.some(r=>r.id===pin.id&&r.from===pin.from&&r.availability==='available'&&r.version!=='0.8.205'));
+  assert.equal(pin.minimumCore,'3.72.43');
+  assert.equal(pin.packageFormat,2);
+  assert.ok(!upgrades.some(r=>r.id===pin.id&&r.from===pin.from&&r.availability==='available'&&r.version!=='0.8.206'));
   if(pin.availability==='hold')assert.match(pin.notice,/超限.*停止.*继续.*固定偏置.*按段.*首读.*点数.*另存.*导出.*离线.*连接/);
-  else assert.match(pin.notice,/保留.*另存.*导出.*离线.*连接/);
+  else assert.match(pin.notice,/ZIP.*保留.*离线.*连接/);
   const validate=p=>externalUpgrades({schema:1,upgrades:[p]},p.appId);
   for(const change of [{availability:'auto'},{availability:undefined},{notice:''},{notice:' x '},
     {notice:null},{notice:'a'.repeat(321)},{notice:'<img>'},{notice:'line\nbreak'},{onInvoke:'ignored'}])

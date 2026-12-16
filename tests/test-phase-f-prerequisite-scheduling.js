@@ -49,7 +49,7 @@ async function main(){
     }
     const packagePath=path.join(temp,'generated.dkplugin'),reportPath=path.join(temp,'build.json');
     invoke(cmd,prefix,['build',source,'--function-id','workflow:multi-action','--package',packagePath,'--report',reportPath,...selectors]);
-    const pkg=JSON.parse(fs.readFileSync(packagePath,'utf8'));
+    const pkg=require('../desktop/plugin-package-reader').readPluginPackageFile(packagePath);
     require('../desktop/plugin-package').normalizePluginPackage(pkg,{allowBuiltinId:false});
     const js=pkg.files['plugin.js'];
     assert(js.includes('/* DKDS stage scheduler begin */'));

@@ -208,7 +208,8 @@ async function validate(folder){
 async function pack(folder,output){
   folder=path.resolve(folder);const {manifest,files}=await validate(folder);const payload={schema:contract.packageSchema,manifest,files:{}};
   for(const rel of files)payload.files[rel]=fs.readFileSync(path.join(folder,rel),'utf8');
-  const out=path.resolve(output||`${manifest.id}-${manifest.version}.dkplugin`);fs.mkdirSync(path.dirname(out),{recursive:true});fs.writeFileSync(out,JSON.stringify(payload,null,2)+'\n','utf8');return out;
+  const out=path.resolve(output||`${manifest.id}-${manifest.version}.dkplugin`);fs.mkdirSync(path.dirname(out),{recursive:true});const {writePackage}=await import('../format2/plugin-package-codec.mjs');
+  fs.writeFileSync(out,writePackage(payload));return out;
 }
 function readBoundedPackage(file){
   const initial=fs.lstatSync(file);
@@ -228,8 +229,13 @@ function readBoundedPackage(file){
     return buffer.subarray(0,offset);
   }finally{fs.closeSync(fd);}
 }
-function inspectFile(file,expectedDigest){
-  return inspectPackageBytes(readBoundedPackage(file),expectedDigest===undefined?undefined:{sha256:expectedDigest});
+async function inspectFile(file,expectedDigest){
+  const bytes=readBoundedPackage(file);
+  const sha256=expectedDigest===undefined?require('node:crypto').createHash('sha256').update(bytes).digest('hex'):expectedDigest;
+  const {readPackage}=await import('../format2/plugin-package-codec.mjs');
+  const view=readPackage(bytes,{bytes:bytes.length,sha256,packageFormat:2});
+  const info=inspectPackageBytes(view.schema1Bytes());
+  return {...info,format:'zip-store',packageFormat:2,bytes:bytes.length,sha256:view.sha256,digestCompared:expectedDigest!==undefined};
 }
 
 async function packagePin([id,version,apiVersion,count,sha256]){
@@ -238,68 +244,24 @@ async function packagePin([id,version,apiVersion,count,sha256]){
   return snapshotPin({id,version,apiVersion,bytes:Number(count),sha256});
 }
 
-// Diagnostics only, after the shared source comparator has rejected the pair.
-// Never print plugin code, arbitrary metadata values or unrecognized field names.
-function parityLocation(source,store){
-  const {isDeepStrictEqual}=require('node:util');
-  for(const field of currentManifestFields){
-    if(!isDeepStrictEqual(source.manifest[field],store.manifest[field]))return 'manifest.'+field;
-  }
-  const paths=new Set(store.files.map(row=>row.path));
-  for(const [name,text] of Object.entries(source.files)){
-    if(!paths.delete(name)||text!==store.readText(name))return 'files['+JSON.stringify(name)+']';
-  }
-  return paths.size?'files['+JSON.stringify(paths.values().next().value)+']':'manifest';
-}
-
-async function verifyPair(args){
-  if(args.length!==9||args.some(arg=>!arg.trim()||arg.startsWith('--')))throw Error(
-    'usage: dkds-plugin.js verify-pair <schema1-file> <store-file> <id> <version> <apiVersion> <json-bytes> <json-sha256> <zip-bytes> <zip-sha256>');
-  const [legacy,archive,id,version,apiVersion,jsonBytes,jsonDigest,zipBytes,zipDigest]=args;
-  const jsonPin=await packagePin([id,version,apiVersion,jsonBytes,jsonDigest]);
-  const zipPin=await packagePin([id,version,apiVersion,zipBytes,zipDigest]);
+async function inspectArchive(args){
+  if(args.length!==6)throw Error('usage: dkds-plugin.js inspect-archive <file> <id> <version> <apiVersion> <bytes> <sha256>');
+  const file=args.shift(),pin=await packagePin(args);
   const {readPackage}=await import('../format2/plugin-package-codec.mjs');
-  const {matchesSource}=await import('../format2/store-core.mjs');
-  const json=readPackage(readBoundedPackage(legacy),{...jsonPin,packageFormat:1});
-  const store=readPackage(readBoundedPackage(archive),{...zipPin,packageFormat:2});
-  // Compare original declarations, not host defaults or generated ZIP metadata.
-  const source={schema:1,manifest:json.manifest,
-    files:Object.fromEntries(json.files.map(({path})=>[path,json.readText(path)]))};
-  if(!matchesSource(store,source))throw Error('Source parity mismatch: '+parityLocation(source,store));
-  const evidence=({packageFormat,bytes,sha256})=>({packageFormat,bytes,sha256,digestCompared:true});
-  return {sourceParity:true,id,version,apiVersion,json:evidence(json),archive:evidence(store),files:store.files};
-}
-
-// Opt in explicitly. Never reinterpret a rejected STORE as JSON, auto-convert
-// a legacy request or run source validation on a package being inspected.
-async function archive(command,args){
-  const writing=command==='package-archive';
-  if(args.length!==(writing?7:6))throw Error('usage: dkds-plugin.js '+command+
-    (writing?' <schema1-file> <new-store-file>':' <store-file>')+' <id> <version> <apiVersion> <bytes> <sha256>');
-  const file=args.shift(),out=writing?args.shift():null;
-  const pin=await packagePin(args);
-  const {readPackage,writeFormat2}=await import('../format2/plugin-package-codec.mjs');
-  const input=readBoundedPackage(file);
-  const bytes=writing?writeFormat2(input,{...pin,packageFormat:1}):input;
-  // A self-check of the newly generated bytes is NOT an independent digest.
-  const expected=writing?{...pin,bytes:bytes.length,
-    sha256:require('node:crypto').createHash('sha256').update(bytes).digest('hex')}:pin;
-  const view=readPackage(bytes,{...expected,packageFormat:2});
-  if(writing)fs.writeFileSync(out,bytes,{flag:'wx'});
-  return {format:'zip-store',packageFormat:view.packageFormat,id:view.manifest.id,
+  const view=readPackage(readBoundedPackage(file),{...pin,packageFormat:2});
+  return {format:'zip-store',packageFormat:2,id:view.manifest.id,
     version:view.manifest.version,apiVersion:view.manifest.apiVersion,bytes:view.bytes,
-    sha256:view.sha256,digestCompared:!writing,files:view.files};
+    sha256:view.sha256,digestCompared:true,files:view.files};
 }
 const [command,folder,output]=process.argv.slice(2);
 (async()=>{
   try{
-    if(command==='verify-pair')console.log(JSON.stringify(await verifyPair(process.argv.slice(3)),null,2));
-    else if(command==='package-archive'||command==='inspect-archive')console.log(JSON.stringify(await archive(command,process.argv.slice(3)),null,2));
-    else if(command==='inspect'&&folder&&process.argv.length<=5)console.log(JSON.stringify(inspectFile(folder,output),null,2));
+    if(command==='inspect-archive')console.log(JSON.stringify(await inspectArchive(process.argv.slice(3)),null,2));
+    else if(command==='inspect'&&folder&&process.argv.length<=5)console.log(JSON.stringify(await inspectFile(folder,output),null,2));
     else if(command==='validate'&&folder){const result=await validate(folder);console.log(`DKDS SDK validation OK: ${result.manifest.id}@${result.manifest.version}`);}
     else if(command==='test-runtime'&&folder){const result=await validate(folder);console.log(`DKDS SDK runtime contract OK: ${result.manifest.id}@${result.manifest.version}`);}
     else if(command==='test-layout'&&folder){const result=await validate(folder);const layout=runLayoutHarness();if(layout.skipped)throw new Error(layout.issues.join('; '));if(!layout.ok)throw new Error(`layout harness failed: ${layout.issues.join('; ')}`);console.log(`DKDS SDK layout harness OK: ${result.manifest.id}@${result.manifest.version} (${layout.cases} canonical cases)`);}
     else if(command==='package'&&folder){console.log(`Created DKDS plugin package: ${await pack(folder,output)}`);}
-    else die('usage: dkds-plugin.js inspect <file> [expected-sha256] | validate <plugin-folder> | test-runtime <plugin-folder> | test-layout <plugin-folder> | package <plugin-folder> [output.dkplugin] | package-archive | inspect-archive | verify-pair');
+    else die('usage: dkds-plugin.js inspect <file> [expected-sha256] | validate <plugin-folder> | test-runtime <plugin-folder> | test-layout <plugin-folder> | package <plugin-folder> [output.dkplugin] | inspect-archive');
   }catch(e){die(e.message);}
 })();

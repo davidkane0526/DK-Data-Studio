@@ -42,7 +42,7 @@ result = delta.dropna()
   const packagePath=path.join(temp,'workflow.dkplugin'),buildReport=path.join(temp,'build.json');
   run=spawnSync(py.cmd,[...py.prefix,importer,'build',source,'--function-id','workflow:table-transform','--package',packagePath,'--report',buildReport],{cwd:root,encoding:'utf8',env:pythonEnv});
   assert.strictEqual(run.status,0,run.stderr||run.stdout);
-  const pkg=JSON.parse(fs.readFileSync(packagePath,'utf8'));
+  const pkg=require('../desktop/plugin-package-reader').readPluginPackageFile(packagePath);
   const report=JSON.parse(fs.readFileSync(buildReport,'utf8'));
   assert.strictEqual(report.source.candidateKind,'table-transform-workflow');
   assert.strictEqual(pkg.schema,1);
@@ -83,7 +83,7 @@ c = pd.concat([a,b], ignore_index=True)
   const multiPackage=path.join(temp,'multi.dkplugin'),multiBuild=path.join(temp,'multi-build.json');
   run=spawnSync(py.cmd,[...py.prefix,importer,'build',multi,'--function-id','workflow:table-transform','--package',multiPackage,'--report',multiBuild],{cwd:root,encoding:'utf8',env:pythonEnv});
   assert.strictEqual(run.status,0,run.stderr||run.stdout);
-  const multiPkg=JSON.parse(fs.readFileSync(multiPackage,'utf8'));
+  const multiPkg=require('../desktop/plugin-package-reader').readPluginPackageFile(multiPackage);
   const multiJs=multiPkg.files['plugin.js'];
   assert(multiJs.includes('setOptions(options,{value:preferred,preserve:true})'),'Generated source picker must update options only through the public Field Unit handle.');
   assert(/__dkdsFieldSource_a=String\([^;\n]*source_a\.control\?\.value\|\|''\);/.test(multiJs)&&/__dkdsFieldSource_b=String\([^;\n]*source_b\.control\?\.value\|\|''\);/.test(multiJs),'Each artifact-table binding must read its own explicit source Field through the generated Unit handle.');

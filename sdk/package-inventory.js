@@ -22,7 +22,7 @@ function declaredAssets(manifest){
 // JSON.parse discards duplicate names. Count structural tokens and check keys
 // outside quoted values first; leave all JSON grammar to the built-in parser.
 function readEnvelope(bytes){
-  if(bytes[0]===0x50&&bytes[1]===0x4b)throw Error('ZIP inspection is not enabled. Use the JSON schema-1 channel.');
+  if(bytes[0]===0x50&&bytes[1]===0x4b)throw Error('Expected an internal source model. Use SDK inspect to read a ZIP file.');
   let text;
   try{text=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes);}
   catch{throw Error('Expected UTF-8 package bytes.');}

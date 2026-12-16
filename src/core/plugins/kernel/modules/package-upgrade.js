@@ -1,8 +1,8 @@
 'use strict';
 
-// Only a reviewed, app-shipped migration can supply a missing card action.
+// An app-shipped ZIP replaces older external versions that cannot fetch it themselves.
 // There is no online catalog, dynamic command name or implicit channel change.
-function create({active,externalPackages,commandGet,runCommand,reserveUiCommand,validateGeneratedPluginPackage}){
+function create({active,externalPackages,commandGet,runCommand,reserveUiCommand,validateGeneratedPluginPackage,installGeneratedPluginPackage}){
   const pending=new Map();
   const changed=()=>Error('插件已变更，请关闭插件窗口，重启应用后重新检查。');
   const unsupported=()=>Error('当前宿主不支持此升级。请先更新完整应用，再从插件管理中检查更新。');
@@ -11,7 +11,8 @@ function create({active,externalPackages,commandGet,runCommand,reserveUiCommand,
   function match(plugin){
     if(!plugin?.active||!plugin.enabled||plugin.source!=='external'||window.electronAPI?.isWebClient)return;
     return window.DKDS_EXTERNAL_UPGRADES?.find(row=>row.appId===window.DKDSProduct?.appId&&
-      row.id===plugin.id&&row.from===plugin.version&&row.apiVersion===plugin.apiVersion);
+      row.id===plugin.id&&row.apiVersion===plugin.apiVersion&&row.packageFormat===2&&
+      !window.DKDSPackageCheck.newerVersion(row.from,plugin.version)&&window.DKDSPackageCheck.newerVersion(row.version,plugin.version));
   }
   // Desktop normalizes omitted window.scripts to []; the mobile store preserves omission.
   async function fingerprint({schema,manifest,files}){
@@ -19,7 +20,7 @@ function create({active,externalPackages,commandGet,runCommand,reserveUiCommand,
     const bytes=new TextEncoder().encode(JSON.stringify({schema,manifest:normalized,files}));
     return window.DKDSPackageCheck.sha256Hex(bytes);
   }
-  function checkCapabilities(row){
+  function checkCapabilities(row,from){
     const host=window.electronAPI,api=window.DKDSPackageCheck,version=window.DKDS_BUILTIN_PLUGIN_INDEX_META?.appVersion;
     if(!host?.pluginInstallSupportsSnapshot||host.isWebClient||!(host.isElectronApp||host.isNativeClient)||
        !api?.newerVersion||!api?.sha256Hex||!api?.forPlugin||!window.DKDSUI?.dialogs?.confirm||
@@ -29,19 +30,18 @@ function create({active,externalPackages,commandGet,runCommand,reserveUiCommand,
        !window.DKDSPluginContract?.validateManifest||typeof fetch!=='function')throw unsupported();
     const owned=(name,destructive)=>{
       const cmd=commandGet(row.domain+'.'+name);
-      if(!cmd||cmd.pluginId!==row.id||cmd.pluginVersion!==row.from||cmd.domain!==row.domain||
+      if(!cmd||cmd.pluginId!==row.id||cmd.pluginVersion!==from||cmd.domain!==row.domain||
          cmd.destructive!==destructive||cmd.replayable!==false||cmd.inputSchema?.type!=='object')throw unsupported();
       return cmd.inputSchema.properties;
     };
     owned('status',false);
-    const fields=owned('plugin_install',true);
-    if(fields?.packageText?.type!=='string'||fields?.sha256?.type!=='string')throw unsupported();
+    owned('plugin_install',true);
   }
   async function ready(ticket){
     const {row,instance,source}=ticket;
     function check(){
       if(active.get(row.id)!==instance||externalPackages.get(row.id)!==source||match(current(row.id))!==row)throw changed();
-      checkCapabilities(row);
+      checkCapabilities(row,ticket.from);
     }
     check();
     const state=await runCommand(row.domain+'.status',{},{source:'ui'});
@@ -72,9 +72,9 @@ function create({active,externalPackages,commandGet,runCommand,reserveUiCommand,
     }finally{clearTimeout(timeout);}
   }
   async function migrate(row){
-    const {id,from,version,apiVersion}=row;
+    const {id,version,apiVersion}=row,from=current(id)?.version;
     if(pending.has(id))throw Error('正在检查此插件，请稍候。');
-    const ticket={row,instance:active.get(id),source:externalPackages.get(id)};
+    const ticket={row,from,instance:active.get(id),source:externalPackages.get(id)};
     pending.set(id,ticket);
     try{
       // A held transition has no install path. Never infer eligibility from an
@@ -87,18 +87,15 @@ function create({active,externalPackages,commandGet,runCommand,reserveUiCommand,
           subtitle:'v'+from+' → v'+version,message,meta:[{label:'插件 ID',value:id}]});
         return {blocked:true,version};
       }
-      checkCapabilities(row);
+      checkCapabilities(row,ticket.from);
       ticket.reservation=reserveUiCommand(row.domain+'.plugin_install');
-      if(!ticket.instance||!ticket.source||await fingerprint(ticket.source)!==row.installedSha256)
-        throw Error('当前插件不是已验证的原版，无法直接升级。请先导出备份，再使用「安装插件」选择可信的同 ID 新包。');
+      if(!ticket.instance||!ticket.source||ticket.source.manifest?.version!==from)throw changed();
+      ticket.sourceDigest=await fingerprint(ticket.source);
       await ready(ticket);
       const bytes=await download(row);
-      const packageText=new TextDecoder('utf-8',{fatal:true}).decode(bytes);
-      // The source plugin's guarded installer accepts only exact JSON text.
-      // Do not extract/re-encode a ZIP or retry another format after any failure.
       const read=window.DKDSPackageCheck.forPlugin(id).readPackage;
-      if(window.electronAPI.isElectronApp&&!read)throw unsupported();
-      const pkg=read?await read(bytes,{...row,packageFormat:1}):JSON.parse(packageText);
+      if(!read)throw unsupported();
+      const pkg=await read(bytes,row);
       const m=pkg?.manifest;
       if(pkg?.schema!==1||m?.id!==id||m.version!==version||m.apiVersion!==apiVersion)throw invalid();
       if(!window.DKDSPluginContract.validateManifest(m).ok||
@@ -117,9 +114,11 @@ function create({active,externalPackages,commandGet,runCommand,reserveUiCommand,
       await ready(ticket);
       ticket.approved=JSON.stringify(pkg);
       ticket.normalized=JSON.stringify(plan.package||pkg);
-      const result=await ticket.reservation.run({packageText,sha256:row.sha256});
+      // Install the same verified in-memory model on both platforms. Older
+      // plugin commands only accepted file text and cannot consume ZIP bytes.
+      const result=await installGeneratedPluginPackage(pkg);
       const after=current(id);
-      if(!result?.ok||result.id!==id||result.installedVersion!==version||after?.source!=='external'||
+      if(result?.id!==id||result.version!==version||after?.source!=='external'||
          !after.active||after.version!==version)throw Error('未确认新版本已载入。请重启应用并核对插件版本。');
       return after;
     }finally{ticket.reservation?.release();pending.delete(id);}
@@ -132,7 +131,7 @@ function create({active,externalPackages,commandGet,runCommand,reserveUiCommand,
     ticket.consumed=true;
     const previous=(await window.electronAPI.pluginExternalList())?.packages?.filter(row=>row.manifest?.id===id);
     if(previous?.length!==1||previous[0].installedAt!==ticket.source.installedAt||
-       await fingerprint(previous[0])!==ticket.row.installedSha256)throw changed();
+       await fingerprint(previous[0])!==ticket.sourceDigest)throw changed();
     await ready(ticket);
     return {expectedPrevious:previous[0]};
   }

@@ -119,7 +119,7 @@ async function expectAbort(promise,label){
     const cli=path.join(root,'sdk','tools','dkds-plugin.js'),out=path.join(temp,'top-task.dkplugin');
     cp.execFileSync(process.execPath,[cli,'validate',fixtureDir],{stdio:'pipe'});
     cp.execFileSync(process.execPath,[cli,'package',fixtureDir,out],{stdio:'pipe'});
-    pkg=normalizePluginPackage(JSON.parse(fs.readFileSync(out,'utf8')),{allowBuiltinId:false});
+    pkg=normalizePluginPackage(require('../desktop/plugin-package-reader').readPluginPackageFile(out),{allowBuiltinId:false});
   }finally{fs.rmSync(temp,{recursive:true,force:true});}
   assert.equal(pkg.manifest.workspace?.role,'top','Fixture must remain a real TOP package.');
   assert(pkg.manifest.requiresCore.includes('execution.tasks'),'Fixture must require Core Task Runner.');

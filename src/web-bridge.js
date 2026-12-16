@@ -162,7 +162,7 @@
   async function selectedPluginBytes(assets,limit){
     const tokens=assets.map(asset=>asset?.token).filter(Boolean);
     const changed=()=>new Error('插件包读取不完整或大小已改变，请重新选择。');
-    const tooLarge=()=>new Error('插件包不能超过 10 MiB（包括 JSON 和 ZIP）。');
+    const tooLarge=()=>new Error('ZIP 插件包不能超过 10 MiB。');
     const checkSize=size=>{
       if(!Number.isSafeInteger(size)||size<0)throw changed();
       if(size>limit)throw tooLarge();
@@ -668,6 +668,34 @@
       };
     },
 
+    ...(nativeBridge?{
+      pluginReadPackage:(bytes,pin)=>window.DKDSMobilePluginArchive.readPackage(bytes,pin)
+    }:{}),
+    pluginExportPackage:async id=>{
+      const source='core.plugin-manager.export-package';
+      const intent=nativeBridge?nativeUserIntent?.consume?.('export',{source}):null;
+      if(nativeBridge&&!intent)return null;
+      const installed=nativeBridge?appliedMobilePackage(await mobilePluginGet(id)):null;
+      const manifest=installed?.manifest||bundledRow(id)?.manifest;
+      if(!manifest)throw Error('未找到插件：'+id);
+      let bytes;
+      if(installed)bytes=await window.DKDSMobilePluginArchive.writePackage(installed);
+      else{
+        const url=new URL('generated/plugins/'+encodeURIComponent(id)+'.dkplugin',window.location.href);
+        const response=await fetch(url,{cache:'no-store'});
+        if(!response.ok)throw Error('插件导出资源读取失败：'+id);
+        bytes=new Uint8Array(await response.arrayBuffer());
+      }
+      const name=id+'-'+manifest.version+'.dkplugin';
+      if(nativeBridge){
+        let binary='';
+        for(let i=0;i<bytes.length;i+=0x8000)binary+=String.fromCharCode(...bytes.subarray(i,i+0x8000));
+        const uri=await nativeCall('saveBase64',{name,base64:btoa(binary),mimeType:'application/zip',source,nativeIntent:intent});
+        return uri?{id,name,version:manifest.version,uri}:null;
+      }
+      downloadBlob(new Blob([bytes],{type:'application/zip'}),name);
+      return {id,name,version:manifest.version};
+    },
     pluginInstallSupportsSnapshot: !!nativeBridge,
     pluginExternalList: async()=>{
       if(!nativeBridge)return {packages:[],errors:[],unsupported:true};
@@ -731,12 +759,10 @@
         const archive=window.DKDSMobilePluginArchive;
         if(!archive)throw new Error('当前客户端缺少插件包读取组件，请更新 Android 客户端。');
         const assets=await nativeCall('openFiles',{multiple:false,selection:'plugin',
-          type:['application/json','text/plain','application/octet-stream','application/zip','application/x-zip-compressed']});
+          type:['application/octet-stream','application/zip','application/x-zip-compressed']});
         if(!assets?.length)return {canceled:true};
         const bytes=await selectedPluginBytes(assets,archive.maxBytes);
-        const pkg=archive.packageFormat(bytes)===2
-          ? await archive.normalizeStore(bytes)
-          : window.DKDSMobilePluginPackage?.normalize(decodeBytes(bytes,'utf-8').text);
+        const pkg=await archive.normalizeStore(bytes);
         if(!pkg)throw new Error('Mobile plugin package validator is unavailable.');
         assertCurrentExternalPluginId(pkg.manifest.id);
         const previous=await mobilePluginGet(pkg.manifest.id),token=`plugin-${uuid()}`,bundled=bundledRow(pkg.manifest.id);

@@ -895,7 +895,7 @@
         },
         {
           "file": "src/plugins/connectivity-center/plugin.js",
-          "line": 237,
+          "line": 269,
           "kind": "property",
           "raw": "disabled",
           "state": "enabled",
@@ -903,7 +903,7 @@
         },
         {
           "file": "src/plugins/connectivity-center/plugin.js",
-          "line": 247,
+          "line": 291,
           "kind": "property",
           "raw": "disabled",
           "state": "enabled",
@@ -954,7 +954,7 @@
         },
         {
           "file": "src/plugins/connectivity-center/plugin.js",
-          "line": 249,
+          "line": 297,
           "kind": "class",
           "raw": "hidden",
           "state": "visible",
@@ -1046,12 +1046,12 @@
       "keyboard": [
         {
           "file": "src/plugins/connectivity-center/plugin.js",
-          "line": 251,
+          "line": 299,
           "key": "Enter"
         },
         {
           "file": "src/plugins/connectivity-center/plugin.js",
-          "line": 251,
+          "line": 299,
           "key": "Enter"
         }
       ],

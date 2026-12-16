@@ -3,10 +3,9 @@
   "upgrades": [
     {
       "appId": "com.dk.datastudio",
-      "minimumCore": "3.72.42",
+      "minimumCore": "3.72.43",
       "id": "com.dkts.keithley-4200",
       "from": "0.8.106",
-      "installedSha256": "77a6f2dc172315f0b8b1806f98580cccf2d0a6675878d2a7427c74dda72d66d2",
       "domain": "dkts",
       "idle": {
         "connection": "disconnected",
@@ -14,12 +13,13 @@
         "run": null
       },
       "apiVersion": "1.19.0",
-      "version": "0.8.205",
-      "url": "https://davidkane0526.github.io/DK-Test-Studio/plugin-2/DKTS-4200A-native-v0.8.205.dkplugin",
-      "bytes": 1526069,
-      "sha256": "490c7360c162e6fa6be2f3fe6d7ce0fbf379021097b45ddbc2f3ca9ab74e8496",
+      "version": "0.8.206",
+      "url": "https://davidkane0526.github.io/DK-Test-Studio/plugin-2/DKTS-4200A-native-v0.8.206.dkplugin",
+      "bytes": 1502122,
+      "sha256": "59187efc28be8d90a0fdb83e053be6679bc57db8782d7a287c4c9c46dc06fc83",
       "availability": "available",
-      "notice": "此版本保留支持的旧原生采样时序和超限保护。请先另存现有工程并导出旧插件。升级后先离线核对设置与方案，再连接仪器；无法验证的旧方案不会直接执行。"
+      "notice": "本次更新统一使用 ZIP 插件包。保留原生采样时序和超限保护。请先保存工程，升级后离线核对设置与方案，再连接仪器。",
+      "packageFormat": 2
     }
   ]
 }

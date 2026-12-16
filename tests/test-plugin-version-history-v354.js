@@ -53,7 +53,7 @@ function setup(t, bundled = false) {
   const target = original.target;
   const chosen = path.join(dir, 'selected.dkplugin');
   const candidate = sample('1.2.0');
-  fs.writeFileSync(chosen, JSON.stringify(candidate));
+  fs.writeFileSync(chosen, require('../desktop/plugin-package-reader').writePluginPackage(candidate));
   const handlers = {};
   const ipcMain = { handle: (name, fn) => { handlers[name] = fn; } };
   // Register the shipped Desktop handlers with only a temporary picker/profile.

@@ -105,9 +105,8 @@ console.log('v3.70.0 SDK export PASS: Plugin Manager exports one current complet
       fs.mkdirSync(path.dirname(dest),{recursive:true});
       fs.writeFileSync(dest,data);
     }
-    const cli='sdk/tools/dkds-plugin.js',legacy='example-v1.dkplugin',store='example-v2.dkplugin';
+    const cli='sdk/tools/dkds-plugin.js',store='example.dkplugin';
     const identity=['com.example.tool-workspace','1.1.0','1.19.0'];
-    const before=[...identity,'5284','d0d1f1178dd6fa344d168d60dd6c377ebda076bb4ca87533d9d828b4398e2e47'];
     const after=[...identity,'5559','64b9beee507be1c0ae6da960497587929ad951977a15a2d52ed9d2daa0b28933'];
     const run=(args,expected=0)=>{
       const result=spawnSync(process.execPath,[cli,...args],{cwd:temp,encoding:'utf8',timeout:20000});
@@ -119,102 +118,41 @@ console.log('v3.70.0 SDK export PASS: Plugin Manager exports one current complet
       assert(entries.get('sdk/README.md').toString('utf8').includes(['node',cli,...args].join(' ')));
       return run(args);
     };
-    example(['package','sdk/templates/tool-plugin',legacy]);
-    const input=JSON.parse(run(['inspect',legacy,before[4]]));
-    const converted=JSON.parse(example(['package-archive',legacy,store,...before]));
+    example(['package','sdk/templates/tool-plugin',store]);
+    const input=JSON.parse(example(['inspect',store]));
     const inspected=JSON.parse(example(['inspect-archive',store,...after]));
-    assert.strictEqual(converted.digestCompared,false);
+    assert.strictEqual(input.digestCompared,false);
     assert.strictEqual(inspected.digestCompared,true);
     assert.strictEqual(inspected.packageFormat,2);
     assert.strictEqual(inspected.sha256,after[4]);
-    assert.deepStrictEqual(inspected,{...converted,digestCompared:true});
     assert.deepStrictEqual(inspected.files,input.files);
-
-    // The synchronous checkout writer is also used by downstream packaging.
     const codec=require('../tools/sdk/plugin-package-codec');
     const {readPluginPackageFile}=require('../desktop/plugin-package-reader');
-    const original=fs.readFileSync(path.join(temp,legacy));
     const archive=fs.readFileSync(path.join(temp,store));
-    assert(archive.equals(codec.writeFormat2(original,{...input,packageFormat:1})));
-    assert.deepStrictEqual(readPluginPackageFile(path.join(temp,store)),readPluginPackageFile(path.join(temp,legacy)));
+    const model=readPluginPackageFile(path.join(temp,store));
+    assert(archive.equals(codec.writePackage(model)));
     assert.deepStrictEqual(codec.readPackage(archive,inspected).files,input.files);
-
-    // Wrong format, stale pins, missing arguments and overwrites stay closed.
-    run(['inspect',store],2);
-    run(['inspect-archive',legacy,...before],2);
+    const projected=JSON.parse(codec.readPackage(archive,inspected).schema1Bytes());
+    assert.deepStrictEqual(projected,model);
+    assert.strictEqual(archive.readUInt32LE(0),0x04034b50);
     run(['inspect-archive',store,...after.slice(0,-1)],2);
-    run(['inspect-archive',store,...after.slice(0,-1),'0'.repeat(64)],2);
-    run(['package-archive',store,'unwanted.dkplugin',...after],2);
-    run(['package-archive',legacy,store,...before],2);
-    run(['package-archive',legacy,legacy,...before],2);
     for(const [index,value] of ['different.plugin','1.1.1','1.20.0','5285','0'.repeat(64)].entries()){
-      const wrong=before.slice();wrong[index]=value;
-      run(['package-archive',legacy,'unwanted.dkplugin',...wrong],2);
+      const wrong=after.slice();wrong[index]=value;
+      run(['inspect-archive',store,...wrong],2);
     }
-    assert.deepStrictEqual(fs.readdirSync(temp).sort(),[legacy,store,'sdk']);
-    assert(original.equals(fs.readFileSync(path.join(temp,legacy))));
-    assert(archive.equals(fs.readFileSync(path.join(temp,store))));
-
-    // Two individually pinned packages can share every file hash and still
-    // disagree on their original declarations. Test the standalone CLI, not
-    // a host-normalized comparison, and leave both published inputs untouched.
-    const pair=['verify-pair',legacy,store,...before,...after.slice(-2)];
-    const report=JSON.parse(example(pair));
-    assert.deepStrictEqual(report,{sourceParity:true,id:input.id,version:input.version,apiVersion:input.apiVersion,
-      json:{packageFormat:1,bytes:original.length,sha256:before[4],digestCompared:true},
-      archive:{packageFormat:2,bytes:archive.length,sha256:after[4],digestCompared:true},files:input.files});
-    assert(codec.readPackage(original,{...input,packageFormat:1}).schema1Bytes().equals(original));
-    const projection=codec.readPackage(archive,inspected).schema1Bytes();
-    assert.deepStrictEqual(JSON.parse(projection),JSON.parse(original));
-    run(pair.slice(0,-1),2);
-    run([...pair,'--force'],2);
-    for(const [i,value] of ['other.plugin','1.1.1','1.20.0','05284','0'.repeat(64),'5558','0'.repeat(64)].entries()){
-      const wrong=pair.slice();wrong[i+3]=value;run(wrong,2);
+    const invalid=path.join(temp,'invalid.dkplugin');
+    for(const data of [Buffer.from(JSON.stringify(model)),archive.subarray(0,-1),Buffer.alloc(15)]){
+      fs.writeFileSync(invalid,data);
+      run(['inspect','invalid.dkplugin'],2);
+      assert.throws(()=>readPluginPackageFile(invalid));
     }
-    run(['verify-pair',store,legacy,...after,...before.slice(-2)],2);
-    run(['verify-pair',legacy,legacy,...before,...before.slice(-2)],2);
-
-    const filePins=data=>[String(data.length),createHash('sha256').update(data).digest('hex')];
-    const fixture=(left,right,location)=>{
-      const a=Buffer.from(JSON.stringify(left)),b=Buffer.from(JSON.stringify(right));
-      const zip=codec.writeFormat2(b,{...input,packageFormat:1,bytes:b.length,sha256:filePins(b)[1]});
-      const paths=['left.dkplugin','right.dkplugin'];
-      for(const [i,file] of paths.entries())fs.writeFileSync(path.join(temp,file),i?zip:a);
-      const args=['verify-pair',...paths,...identity,...filePins(a),...filePins(zip)];
-      if(location){
-        const error=run(args,2);
-        assert(error.includes('Source parity mismatch: '+location),error);
-        assert(!error.includes('private-fixture'));
-      }else assert.strictEqual(JSON.parse(run(args)).sourceParity,true);
-    };
-    // Object key order and JSON whitespace do not affect source parity.
-    const fresh=()=>JSON.parse(original);
-    const left=fresh(),right=fresh();
-    right.manifest=Object.fromEntries(Object.entries(right.manifest).reverse());
-    fixture(left,right);
-    for(const [key,value] of [['capabilities',['private-fixture']],['styles',[]],
-      ['window',{...left.manifest.window,dependencies:[]}],['requiresCore',left.manifest.requiresCore.slice(1)]]){
-      const changed=fresh();changed.manifest[key]=value;
-      fixture(changed,right,'manifest.'+key);
-    }
-    const reordered=fresh();
-    reordered.files['setup.js']='// private-fixture\n';
-    reordered.manifest.scripts.unshift('setup.js');
-    const reversed=JSON.parse(JSON.stringify(reordered));
-    reversed.manifest.scripts.reverse();
-    fixture(reordered,reversed,'manifest.scripts');
-    const edited=fresh();edited.files['plugin.js']+='\n// private-fixture';
-    fixture(left,edited,'files["plugin.js"]');
-    const minimal=fresh();delete minimal.files['README.md'];
-    fixture(minimal,minimal);
-    fixture(left,minimal,'files["README.md"]');
-    fixture(minimal,left,'files["README.md"]');
-    assert.deepStrictEqual(fs.readdirSync(temp).sort(),[legacy,store,'left.dkplugin','right.dkplugin','sdk']);
-    assert(original.equals(fs.readFileSync(path.join(temp,legacy))));
+    run(['package-archive',store,'unwanted.dkplugin',...after],2);
+    run(['verify-pair',store,store],2);
+    assert.deepStrictEqual(fs.readdirSync(temp).sort(),[store,'invalid.dkplugin','sdk']);
     assert(archive.equals(fs.readFileSync(path.join(temp,store))));
   }finally{fs.rmSync(temp,{recursive:true,force:true});}
 }
-console.log('Extracted SDK archive CLI PASS: independent pins, JSON/STORE source parity, unchanged JSON, shared writer and Desktop projection.');
+console.log('Extracted SDK archive CLI PASS: independent ZIP pins, shared writer, Desktop projection and rejection of bare JSON.');
 
 async function checkExportIdentity(){
   const vm=require('node:vm');

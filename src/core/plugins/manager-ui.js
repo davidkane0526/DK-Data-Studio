@@ -131,9 +131,9 @@
   function pluginManagerActions(plugin){
     const rows=window.DKDSPlugins?.registry?.list?.('ui.pluginManagerActions')||[];
     const own=rows.filter(row=>row.pluginId===plugin.id&&typeof row.value?.onInvoke==='function').map(row=>({...row.value,id:String(row.id),label:String(row.value.label||row.id),title:String(row.value.title||'')}));
-    if(own.length)return own;
     const upgrade=window.DKDSPlugins?.manager?.upgradeAction?.(plugin);
-    return upgrade?[{...upgrade,hostUpgrade:true}]:[];
+    if(!upgrade)return own;
+    return [{...upgrade,hostUpgrade:true},...own.filter(row=>!/(^|[.:/])check-update$/.test(row.id))];
   }
   function contributionKindLabel(kind){
     const map={
@@ -301,7 +301,7 @@
     const resetScroll=options.scroll==='top';
     const all=window.DKDSPlugins?.manager?.list?.()||[];
     const installSupported=!!window.DKDSPlugins?.external?.available?.();
-    const installBtn=$('#pluginManagerInstallBtn');if(installBtn){installBtn.disabled=!installSupported;installBtn.dataset.dkdsTooltip=installSupported?'安装 .dkplugin 本地插件包':'当前运行环境不允许安装可执行插件包';}
+    const installBtn=$('#pluginManagerInstallBtn');if(installBtn){installBtn.disabled=!installSupported;installBtn.dataset.dkdsTooltip=installSupported?'安装 ZIP 插件包（.dkplugin）':'当前运行环境不允许安装可执行插件包';}
     const folderSupported=window.DKDSPlugins?.external?.folderAvailable?.()===true;
     const folderBtn=$('#pluginManagerOpenFolderBtn');if(folderBtn){folderBtn.hidden=!folderSupported;folderBtn.disabled=!folderSupported;folderBtn.dataset.dkdsTooltip=folderSupported?'打开桌面端插件目录':'';}
     const externalErrors=window.DKDSPlugins?.external?.errors?.()||[];

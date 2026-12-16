@@ -82,7 +82,7 @@ last = grid[-1]
   const buildReport=path.join(temp,'build.json');
   run=spawnSync(py.cmd,[...py.prefix,importer,'build',source,'--function-id','workflow:table-transform','--package',packagePath,'--report',buildReport],{cwd:root,encoding:'utf8',env:pythonEnv});
   assert.strictEqual(run.status,0,run.stderr||run.stdout);
-  const pkg=JSON.parse(fs.readFileSync(packagePath,'utf8'));
+  const pkg=require('../desktop/plugin-package-reader').readPluginPackageFile(packagePath);
   const taskEntry=pkg.manifest.tasks[0].entry;
   const taskJs=pkg.files[taskEntry];
   assert(taskJs.includes("kind:'array.vector'")&&taskJs.includes('arrayBinary')&&taskJs.includes('arrayReduce'),'Generated Core Task must own bounded Array values and math.');
@@ -149,7 +149,7 @@ c = a + b
   const mismatchBuild=path.join(temp,'mismatch-build.json');
   run=spawnSync(py.cmd,[...py.prefix,importer,'build',mismatch,'--function-id','workflow:table-transform','--package',mismatchPackage,'--report',mismatchBuild],{cwd:root,encoding:'utf8',env:pythonEnv});
   assert.strictEqual(run.status,0,run.stderr||run.stdout);
-  const mismatchPkg=JSON.parse(fs.readFileSync(mismatchPackage,'utf8'));
+  const mismatchPkg=require('../desktop/plugin-package-reader').readPluginPackageFile(mismatchPackage);
   const mismatchContext={self:{}};vm.createContext(mismatchContext);
   vm.runInContext(mismatchPkg.files[mismatchPkg.manifest.tasks[0].entry],mismatchContext);
   await assert.rejects(

@@ -159,7 +159,7 @@ function createPluginAuthoringRuntime({app,appRoot,dialog,nativeSaveRuntime,nati
     const packagePath=path.join(row.workDir,'generated.dkplugin');
     const reportPath=path.join(row.workDir,'build.json');
     runPython(['build',row.sourcePath,'--function-id',selected,'--package',packagePath,'--report',reportPath,...rootArgs(rootIds)],{timeout:45000});
-    const raw=JSON.parse(fs.readFileSync(packagePath,'utf8'));
+    const raw=require('../plugin-package-reader').readPluginPackageFile(packagePath);
     const plan=pluginInstallPlan(raw);
     const buildReport=JSON.parse(fs.readFileSync(reportPath,'utf8'));
     row.package=plan.pkg;
@@ -225,7 +225,7 @@ function createPluginAuthoringRuntime({app,appRoot,dialog,nativeSaveRuntime,nati
         return parent?dialog.showSaveDialog(parent,options):dialog.showSaveDialog(options);
       },{blockedValue:null});
       if(!result||result.canceled||!result.filePath)return null;
-      fs.writeFileSync(result.filePath,JSON.stringify(row.package,null,2)+'\n','utf8');
+      fs.writeFileSync(result.filePath,require('../plugin-package-reader').writePluginPackage(row.package));
       return {path:result.filePath,name:path.basename(result.filePath),id:manifest.id,version:manifest.version};
     });
   }

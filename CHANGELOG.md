@@ -1,3 +1,9 @@
+# 3.72.43 — ZIP packages for every plugin
+
+- All plugin families use standard ZIP (STORE) bytes with the existing .dkplugin name. Desktop and Android import, SDK and Python authoring, plugin export and LAN publishing now share the same format. Installed desktop records convert once in place.
+- Plugin Manager can update external 4200 versions 0.8.106 through 0.8.205 directly to the ZIP release. Windows and Android share the same package check and installation path. Web exports the bundled ZIP without installing code.
+- No changes to project files, data formats, scientific calculations or plugin presentation.
+
 # 3.72.42 — Update entry for the original external 4200 plugin
 
 - On Windows and Android, the full DKDS app can offer **Check for updates** on the original external 4200 plugin's card. The verified upgrade is from **0.8.106 to 0.8.205**. A changed installation or a different package does not use this route.

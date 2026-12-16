@@ -1,15 +1,14 @@
 'use strict';
 
-// Manual Desktop ingestion only. Never interpret pre-existing, unconfirmed
-// archives in the installed-plugin directory as an installation request.
+// Shared desktop ZIP reader and writer for picker, updates, storage and export.
 const fs = require('node:fs');
 const { createHash } = require('node:crypto');
 const { normalizePluginPackage } = require('./plugin-package');
 const schema = require('../sdk/plugin-manifest.schema.json');
 const { inspectPackageBytes } = require('../sdk/package-inventory');
-const { readPackageView, packageFormat } = require('../sdk/format2/pinned-profile.mjs');
+const { readPackageView } = require('../sdk/format2/pinned-profile.mjs');
 const { MAX_INPUT_BYTES, snapshotPin } = require('../sdk/format2/bounded-input.mjs');
-const { readStoreSync, matchesHost } = require('../sdk/format2/store-core.mjs');
+const { readStoreSync, writeStore, matchesHost } = require('../sdk/format2/store-core.mjs');
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
 
 function readSelection(file) {
@@ -36,38 +35,34 @@ function readSelection(file) {
   }
 }
 
-function readPluginPackageFile(file) {
-  const bytes = readSelection(file);
-  if (packageFormat(bytes) === 1) {
-    // Legacy JSON follows the original install plan, including override rules.
-    return JSON.parse(bytes.toString('utf8'));
-  }
+function writePluginPackage(pkg) {
+  return Buffer.from(writeStore(pkg, schema, digest));
+}
 
-  // A locally measured digest identifies this snapshot, NOT its publisher.
-  // The normal trust confirmation, dependency checks and transaction remain.
-  let view;
-  try {
-    view = readStoreSync(bytes, { bytes: bytes.length, sha256: digest(bytes) }, schema, digest);
-  } catch {
-    throw Error('无法校验插件包。请选择完整的 DKDS ZIP（STORE 格式）或原 JSON 插件包。');
-  }
+function readPluginPackageFile(file) {
+  return readPluginPackageBytes(readSelection(file));
+}
+
+function readPluginPackageBytes(bytes) {
+  const view = readStoreSync(bytes, { bytes: bytes.length, sha256: digest(bytes) }, schema, digest);
   return projectForDesktop(view);
 }
 
 // A pure read-only preload capability, not a picker, install token or grant.
 // Return a detached wire object, never a closure or a view of host storage.
 function readPinnedPluginPackage(bytes, expected) {
-  const pin = { ...snapshotPin(expected), packageFormat: expected.packageFormat };
+  if (expected.packageFormat !== undefined && expected.packageFormat !== 2) throw Error('Package format mismatch.');
+  const pin = { ...snapshotPin(expected), packageFormat: 2 };
   return projectForDesktop(readPackageView(bytes, pin, { schema, digest, inventory: inspectPackageBytes }));
 }
 
 function projectForDesktop(view) {
   const raw = JSON.parse(new TextDecoder().decode(view.schema1Bytes()));
-  const normalized = normalizePluginPackage(raw);
+  const normalized = normalizePluginPackage(raw, { allowBuiltinId: true });
   if (view.packageFormat === 2 && !matchesHost(view, normalized)) {
     throw Error('插件包清单或文件与桌面宿主解析结果不一致。');
   }
   return raw;
 }
 
-module.exports = Object.freeze({ readPluginPackageFile, readPinnedPluginPackage });
+module.exports = Object.freeze({ readPluginPackageFile, readPluginPackageBytes, readPinnedPluginPackage, writePluginPackage });

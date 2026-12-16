@@ -67,7 +67,7 @@ row_means = raw.mean(axis=1, numeric_only=True)
   const buildReport=path.join(temp,'build.json');
   run=spawnSync(py.cmd,[...py.prefix,importer,'build',source,'--function-id','workflow:table-transform','--package',packagePath,'--report',buildReport],{cwd:root,encoding:'utf8',env:pythonEnv});
   assert.strictEqual(run.status,0,run.stderr||run.stdout);
-  const pkg=JSON.parse(fs.readFileSync(packagePath,'utf8'));
+  const pkg=require('../desktop/plugin-package-reader').readPluginPackageFile(packagePath);
   const taskEntry=pkg.manifest.tasks[0].entry;
   const taskJs=pkg.files[taskEntry];
   const pluginJs=pkg.files['plugin.js'];

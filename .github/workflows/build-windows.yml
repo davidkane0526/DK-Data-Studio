@@ -247,6 +247,14 @@ jobs:
           New-Item -ItemType Directory -Path $serverStage -Force | Out-Null
           Copy-Item -LiteralPath 'services\update-server\server.js' -Destination $serverStage
           Copy-Item -LiteralPath 'services\update-server\config.json' -Destination $serverStage
+          # Keep the standalone LAN publisher on the same ZIP codec as the app.
+          $serverSdk = Join-Path $serverStage 'sdk'
+          $serverCodec = Join-Path $serverSdk 'format2'
+          New-Item -ItemType Directory -Path $serverCodec -Force | Out-Null
+          Copy-Item -LiteralPath 'sdk\plugin-manifest.schema.json' -Destination $serverSdk
+          foreach ($name in @('bounded-input.mjs', 'zip-records.mjs', 'store-core.mjs')) {
+            Copy-Item -LiteralPath (Join-Path 'sdk\format2' $name) -Destination $serverCodec
+          }
           $serverNodeModules = Join-Path $serverStage 'node_modules'
           New-Item -ItemType Directory -Path $serverNodeModules -Force | Out-Null
           if (-not (Test-Path -LiteralPath 'node_modules\ws\package.json' -PathType Leaf)) {

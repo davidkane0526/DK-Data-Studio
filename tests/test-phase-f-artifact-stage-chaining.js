@@ -44,7 +44,7 @@ try{
   const pkgPath=path.join(temp,'chain.dkplugin'),buildPath=path.join(temp,'build.json');
   run=spawnSync(py.cmd,[...py.prefix,importer,'build',source,'--function-id','workflow:multi-action','--package',pkgPath,'--report',buildPath],{cwd:root,encoding:'utf8',env:pythonEnv});
   assert.strictEqual(run.status,0,run.stderr||run.stdout);
-  const pkg=JSON.parse(fs.readFileSync(pkgPath,'utf8'));
+  const pkg=require('../desktop/plugin-package-reader').readPluginPackageFile(pkgPath);
   require('../desktop/plugin-package').normalizePluginPackage(pkg,{allowBuiltinId:false});
   assert.strictEqual(pkg.manifest.tasks.length,2);
   const firstTask=pkg.manifest.tasks.find(row=>row.id===first.taskId),secondTask=pkg.manifest.tasks.find(row=>row.id===second.taskId);
