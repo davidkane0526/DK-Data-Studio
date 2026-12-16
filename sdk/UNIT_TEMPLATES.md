@@ -18,7 +18,7 @@ SDK 1.51 does **not** migrate current native plugins. Their source and existing 
 This is intended for dynamic catalogs such as scoped DataSource choices. It does not create a new SourcePicker Unit and does not change Field geometry, responsive ownership, or the 41-Unit catalog.
 
 
-### Content-width row — opt-in `content-row` Layout variant (draft, not released)
+### Content-width row — opt-in `content-row` Layout variant (since DKDS 3.72.48)
 
 `units.layout.create(host, { variant: 'content-row', widthPolicy })` arranges its element children on one row whose column widths follow their content and the real width the row was given. It is opt-in: no existing recipe, default or plugin changes.
 

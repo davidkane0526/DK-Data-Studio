@@ -1,3 +1,8 @@
+# 3.72.48 — Content-width row Layout variant
+
+- New opt-in Layout variant `content-row` (`units.layout.create(host, { variant: 'content-row', widthPolicy })`). Each child declares a minimum, natural and maximum width (in px, ch, em or `content`) plus grow and shrink weights. The row measures its real width, keeps everything on one line while the minimums fit, and otherwise falls back to fewer aligned columns or one scrolling row, as the plugin declares. Width is recomputed on resize, font load, theme and language change. See sdk/UNIT_TEMPLATES.md.
+- Nothing uses it yet: no existing recipe, default or plugin changes, and the resonance workbench visual baseline (38 cases) is pixel-identical to 3.72.47. No changes to project files, data formats or scientific calculations.
+
 # 3.72.47 — DKTS hot UI plugin sheets take effect
 
 - DK Test Studio's fast UI update also carries its 4200 plugin page sheet (ui-shell.css). Since 3.72.44 that sheet was folded into the previous theme part, its Unit shorthand selectors were left unexpanded, and its rules never matched, so a DKTS UI-only fix to the 4200 page would not show once DKTS moved onto 3.72.44 or later. A plugin sheet in a hot bundle now goes to the plugin layer (the page layer for *-page.css), is expanded exactly like the installed copy, and stays after the plugin's own sheet so it replaces it.
