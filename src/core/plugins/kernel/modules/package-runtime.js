@@ -6,12 +6,13 @@ const {assertId}=require('./registry');
 const {eventOn,eventEmit,activityRows,activePluginId,invokeEditAction,supportsEditAction,editActionAvailable,editHistoryState,notifyEditHistory}=require('./events/history');
 const {renderActivityBar, refreshActivityVisibility, setActiveActivity, chooseFallbackActivity}=require('./activity/shell');
 const {bindShellOnce}=require('./shortcuts/menu');
-const {runCommand,commandList,commandGet,commandHistory,replayCommand}=require('./commands/toolbar');
+const {runCommand,reserveUiCommand,commandList,commandGet,commandHistory,replayCommand}=require('./commands/toolbar');
 const {listContributions, listProvidersWithCapabilities}=require('./contributions/typed');
 const {serializeProject, restoreProject, resetProjectSlices, statusBar}=require('./project/status');
 const {runInstall, restorePluginProjectState, activateDefinition, deactivate, pluginTypeForManifest, pluginStateRow, listPluginStates, setPluginEnabled, setPluginPrewarm, reloadPlugin, resetPluginPreferences}=require('./lifecycle');
 const {pluginHostView,resetPluginHostView}=require('./host-facade');
 const {addStyle}=require('./pages/panels');
+const upgrades=require('./package-upgrade').create({active,externalPackages,commandGet,runCommand,reserveUiCommand,validateGeneratedPluginPackage});
 const overrides=require('./override-startup').create({loadOverridePackage,loadBundledRow});
 
 const RETIRED_PLUGIN_IDS=new Set(['com.dkds.keithley-4200']);
@@ -434,7 +435,8 @@ purgeRetiredPluginPreferences();
     if(!window.electronAPI?.pluginInstallGeneratedPackage)throw new Error('当前运行环境不支持安装生成插件。');
     const validated=await validateGeneratedPluginPackage(pkg);
     return runInstall((validated.package||pkg)?.manifest?.id,null,async()=>{
-      const committed=await window.electronAPI.pluginInstallGeneratedPackage({package:validated.package||pkg,source:'studio-kernel'});
+      const guard=upgrades.pendingFor(pkg)?await upgrades.beforeCommit(pkg,validated.package||pkg):{};
+      const committed=await window.electronAPI.pluginInstallGeneratedPackage({package:validated.package||pkg,source:'studio-kernel',...guard});
       if(!committed?.ok)throw pluginInstallRendererError(committed?.error,'生成插件安装失败。');
       const installedPackage=committed.package;
       if(committed.requiresRestart||installedPackage?.requiresRestart||committed.installationKind==='override'||installedPackage?.installationKind==='override')return stagedOverrideState(installedPackage,'内置插件生成更新已安装');
@@ -672,6 +674,7 @@ purgeRetiredPluginPreferences();
     },
     manager: {
       list:listPluginStates,
+      upgradeAction:upgrades.action,
       refresh:options=>completeDeferredPlugins({includeExternal:true,reason:'plugin-manager-refresh',...(options||{})}),
       get:id=>{ const def=definitionById(id); return def?pluginStateRow(def):null; },
       setEnabled:setPluginEnabled,

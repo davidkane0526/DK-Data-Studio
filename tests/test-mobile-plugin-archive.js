@@ -427,3 +427,23 @@ test('Mobile picker and self-update share one per-ID owner until settlement; oth
   finally { desktop.release(); }
   await third;
 });
+
+test('External card update: same-version replacement invalidates consent; approved snapshot uses one transaction', async () => {
+  const f=fixture(legacy), id=minimal.manifest.id;
+  const source={...minimal,installedAt:'original'};
+  const next={...minimal,manifest:{...minimal.manifest,version:'1.0.1'}};
+  f.packages.set(id,source);
+  assert.equal(f.api.pluginInstallSupportsSnapshot,true);
+  const expectedPrevious=(await f.api.pluginExternalList()).packages[0];
+  f.packages.set(id,{...source,files:{'plugin.js':'/* changed */'}});
+  const blocked=await f.api.pluginInstallGeneratedPackage({package:next,expectedPrevious});
+  assert.equal(blocked.ok,false);
+  assert.equal(f.packages.get(id).files['plugin.js'],'/* changed */');
+  f.packages.set(id,{...source,installedAt:'reinstalled'});
+  assert.equal((await f.api.pluginInstallGeneratedPackage({package:next,expectedPrevious})).ok,false);
+  assert.equal(f.packages.get(id).installedAt,'reinstalled');
+  f.packages.set(id,source);
+  assert.equal((await f.api.pluginInstallGeneratedPackage({package:next,expectedPrevious})).ok,true);
+  assert.deepEqual(f.transactions.at(-1),['packages','readwrite','get','put']);
+  assert.equal(f.packages.get(id).manifest.version,'1.0.1');
+});

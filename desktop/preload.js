@@ -151,6 +151,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     return () => ipcRenderer.removeListener('capabilities:invokeRequest', handler);
   },
   respondCapabilityInvoke: payload => ipcRenderer.send('capabilities:invokeResponse', payload),
+  pluginInstallSupportsSnapshot: true,
   pluginExternalList: () => ipcRenderer.invoke('plugins:listExternal'),
   pluginOverrideList: () => ipcRenderer.invoke('plugins:listOverrides'),
   pluginReadPackage: (bytes, pin) => require('./plugin-package-reader').readPinnedPluginPackage(bytes, pin),

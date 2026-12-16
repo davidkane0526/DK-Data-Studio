@@ -92,6 +92,10 @@
       "path": "src/core/plugins/kernel/modules/override-startup.js"
     },
     {
+      "id": "kernel/package-upgrade",
+      "path": "src/core/plugins/kernel/modules/package-upgrade.js"
+    },
+    {
       "id": "kernel/package-runtime",
       "path": "src/core/plugins/kernel/modules/package-runtime.js"
     },

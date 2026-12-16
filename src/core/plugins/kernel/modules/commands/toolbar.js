@@ -80,12 +80,38 @@ const {reflowContextToolbar}=require('../shell/context-toolbar');
     if(source.includes('action')||source.includes('toolbar')||source.includes('button'))return 'ui';
     return 'ui';
   }
+  // Private, one-use reservations keep another UI/MCP call (even with the
+  // same target bytes) from consuming an approval during an async update.
+  // A reservation never queues a request and is discarded on cancel/failure.
+  const reservations=new Map(),inFlight=new Map();
+  const busy=()=>Error('该操作正在进行，请稍后重试。');
+  function reserveUiCommand(id){
+    const cmd=getRegistry('commands').get(id);
+    if(!cmd||inFlight.has(id)||reservations.has(id))throw busy();
+    const token=Object.freeze({source:'ui'});
+    reservations.set(id,token);
+    let used=false;
+    return {
+      run(args){
+        if(used||reservations.get(id)!==token||getRegistry('commands').get(id)!==cmd)throw busy();
+        used=true;
+        return runCommand(id,args,token);
+      },
+      release(){if(reservations.get(id)===token)reservations.delete(id);}
+    };
+  }
   async function runCommand(id, args={}, context={}) {
+    if(reservations.has(id)&&reservations.get(id)!==context)throw busy();
     const cmd = getRegistry('commands').get(id);
     if (!cmd) throw new Error(`Command not found: ${id}`);
     const source=inferCommandSource(args,context);
     if(source!=='ui'&&!domainCommands.describe(cmd))throw new Error(`Command is not exposed as a validated domain command: ${id}`);
-    return await domainCommands.execute(cmd,args,{...context,source});
+    inFlight.set(id,(inFlight.get(id)||0)+1);
+    try{return await domainCommands.execute(cmd,args,{...context,source});}
+    finally{
+      const count=inFlight.get(id)-1;
+      if(count)inFlight.set(id,count);else inFlight.delete(id);
+    }
   }
   function commandList(){return [...getRegistry('commands').values()].map(row=>domainCommands.describe(row)).filter(Boolean).sort((a,b)=>a.domain.localeCompare(b.domain)||a.id.localeCompare(b.id));}
   function commandGet(id){const row=getRegistry('commands').get(String(id||''));return row?domainCommands.describe(row):null;}
@@ -93,4 +119,4 @@ const {reflowContextToolbar}=require('../shell/context-toolbar');
   function replayCommand(executionId,options={}){return domainCommands.replay(executionId,options);}
 
 
-module.exports=Object.freeze({toolbarHost, createToolbarButton, registerCommand, runCommand, commandList, commandGet, commandHistory, replayCommand, registerContribution});
+module.exports=Object.freeze({toolbarHost, createToolbarButton, registerCommand, runCommand, reserveUiCommand, commandList, commandGet, commandHistory, replayCommand, registerContribution});

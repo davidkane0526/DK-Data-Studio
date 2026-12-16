@@ -9,7 +9,7 @@ const HOT_UPDATE_FILES=new Set([
   'src/styles/theme/component-appearance.css'
 ]);
 const RUNTIME_PREFIXES=['desktop/','mobile/','src/','sdk/','assets/','services/','config/','scripts/','tools/sdk/'];
-const RUNTIME_ROOT_FILES=new Set(['package.json','package-lock.json','main.js','preload.js','plugin-package.js']);
+const RUNTIME_ROOT_FILES=new Set(['package.json','package-lock.json','release-catalog/plugin-upgrades.json','main.js','preload.js','plugin-package.js']);
 function requiresFullAppVersionBump(paths){
   return paths.some(file=>{
     const value=String(file||'').replaceAll('\\','/');

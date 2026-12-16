@@ -460,7 +460,7 @@ app.whenReady().then(() => {
     catch(err){return {ok:false,error:installPlanError(err,manifest,'PLUGIN_PACKAGE_INVALID','生成插件包无效')};}
   });
   ipcMain.handle('plugins:installGeneratedPackage', async (_event, payload={}) => {
-    let manifest=null;try{const raw=payload?.package||payload,serialized=JSON.stringify(raw||{});if(Buffer.byteLength(serialized,'utf8')>10*1024*1024)throw new Error('插件包超过 10 MB 限制。');manifest=raw?.manifest||null;const plan=pluginInstallPlan(raw);manifest=plan.manifest;const installed=commitPluginInstall(plan,{generatedBy:String(payload?.source||'studio-kernel')});return {ok:true,package:installed,installationKind:plan.installationKind,requiresRestart:plan.requiresRestart};}
+    let manifest=null;try{const raw=payload?.package||payload,serialized=JSON.stringify(raw||{});if(Buffer.byteLength(serialized,'utf8')>10*1024*1024)throw new Error('插件包超过 10 MB 限制。');manifest=raw?.manifest||null;const plan=pluginInstallPlan(raw);manifest=plan.manifest;const installed=commitPluginInstall(plan,{generatedBy:String(payload?.source||'studio-kernel'),expectedPrevious:payload?.expectedPrevious});return {ok:true,package:installed,installationKind:plan.installationKind,requiresRestart:plan.requiresRestart};}
     catch(err){return {ok:false,error:installPlanError(err,manifest,'PLUGIN_GENERATED_INSTALL_FAILED','生成插件安装失败')};}
   });
   ipcMain.handle('plugins:algorithmCatalog', async (_event, ref) => algorithmPackageCatalog(ref||{}));

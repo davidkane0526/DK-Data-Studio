@@ -130,7 +130,10 @@
   // {label, title, onInvoke}) — for example "Check for updates".
   function pluginManagerActions(plugin){
     const rows=window.DKDSPlugins?.registry?.list?.('ui.pluginManagerActions')||[];
-    return rows.filter(row=>row.pluginId===plugin.id&&typeof row.value?.onInvoke==='function').map(row=>({...row.value,id:String(row.id),label:String(row.value.label||row.id),title:String(row.value.title||'')}));
+    const own=rows.filter(row=>row.pluginId===plugin.id&&typeof row.value?.onInvoke==='function').map(row=>({...row.value,id:String(row.id),label:String(row.value.label||row.id),title:String(row.value.title||'')}));
+    if(own.length)return own;
+    const upgrade=window.DKDSPlugins?.manager?.upgradeAction?.(plugin);
+    return upgrade?[{...upgrade,hostUpgrade:true}]:[];
   }
   function contributionKindLabel(kind){
     const map={
@@ -486,6 +489,17 @@
       card.querySelectorAll('.plugin-own-action-btn').forEach(button=>{button.onclick=async()=>{
         const action=pluginManagerActions(plugin).find(row=>row.id===button.dataset.pluginAction);
         if(!action||state.busy.has(plugin.id))return;
+        if(action.hostUpgrade){
+          state.busy.add(plugin.id);renderList({anchorPluginId:plugin.id});
+          state.host?.setStatus?.('正在检查插件更新…');
+          try{
+            const updated=await action.onInvoke();
+            if(updated?.blocked)state.host?.setStatus?.(display.name+' v'+updated.version+' 暂缓安装，已保留当前版本。');
+            else state.host?.setStatus?.(updated?display.name+' 已更新到 v'+updated.version+'。请重启应用后继续使用。':'已取消插件更新。');
+          }catch(err){await showPluginInstallFailure(err);}
+          finally{state.busy.delete(plugin.id);renderList({anchorPluginId:plugin.id});}
+          return;
+        }
         try{await action.onInvoke();}
         catch(err){state.host?.setStatus?.(`${display.name}：${action.label}失败：${err.message}`);}
       };});

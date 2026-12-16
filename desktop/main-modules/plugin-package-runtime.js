@@ -142,12 +142,14 @@ function createPluginPackageRuntime({app,BrowserWindow}){
     }
     const previousPackage=installedExternalPackage(id);return {pkg,manifest,installationKind:'external',requiresRestart:false,target:path.join(ensureExternalPluginDirectory(),pluginPackageFileName(id)),exists:!!previousPackage,previousPackage,previousVersion:String(previousPackage?.manifest?.version||''),bundledVersion:''};
   }
-  function commitPluginInstall(plan,{generatedBy='',confirmedPlan=null}={}){
+  function commitPluginInstall(plan,{generatedBy='',confirmedPlan=null,expectedPrevious}={}){
     const {pkg,target,previousPackage,installationKind,requiresRestart}=plan||{};if(!pkg?.manifest?.id||!target)throw new Error('无效的插件安装计划。');
     // The user's confirmation covers the package that was actually shown,
     // not a different version or replacement installed while the dialog was open.
-    if(confirmedPlan&&(confirmedPlan.target!==target||confirmedPlan.previousVersion!==plan.previousVersion||
-        !isDeepStrictEqual(confirmedPlan.previousPackage,previousPackage))){
+    const staleExternal=expectedPrevious!==undefined&&(installationKind!=='external'||!previousPackage||
+      !isDeepStrictEqual(normalizePluginPackage(expectedPrevious),normalizePluginPackage(previousPackage)));
+    if(staleExternal||(confirmedPlan&&(confirmedPlan.target!==target||confirmedPlan.previousVersion!==plan.previousVersion||
+        !isDeepStrictEqual(confirmedPlan.previousPackage,previousPackage)))){
       throw Object.assign(new Error('等待确认时插件已变更，请重新选择插件包并确认当前版本。'),{
         code:'PLUGIN_INSTALL_STATE_CHANGED',title:'插件版本已变更'
       });

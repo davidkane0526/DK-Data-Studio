@@ -1,3 +1,9 @@
+# 3.72.42 — Update entry for the original external 4200 plugin
+
+- On Windows and Android, the full DKDS app can offer **Check for updates** on the original external 4200 plugin's card. The verified upgrade is from **0.8.106 to 0.8.205**. A changed installation or a different package does not use this route.
+- The app update does not replace the plugin automatically. Save or export the project and the old package, finish any work, disconnect, and confirm the plugin update on its card. Restart DKDS and check the saved project offline before reconnecting the instrument.
+- The compatible 4200 release preserves supported native fixed/list timing and compliance choices, and lets those old timing settings be edited without converting their mode. Legacy settings that cannot be validated still open for review and export, but cannot be run as-is. Newer plugins keep their own updater; the frozen old channel is unchanged.
+
 # 3.72.41 — Desktop overflow commands open their workspace views
 
 - Activating a command from More now opens the same view as its toolbar button. Keyboard activation also works without a second key check on the resulting click.

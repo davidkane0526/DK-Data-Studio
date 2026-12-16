@@ -7,6 +7,9 @@ assert.equal(requiresFullAppVersionBump([...css,'README_CN.md','tests/example.te
   'documentation, tests and workflow changes do not force a native app version bump');
 assert.equal(requiresFullAppVersionBump(['src/app/modules/floating-docks.js']),true);
 assert.equal(requiresFullAppVersionBump(['mobile/src/components/UpdateDialog.tsx']),true);
+assert.equal(requiresFullAppVersionBump(['release-catalog/plugin-upgrades.json']),true,'runtime catalog is embedded in full-app assets, not CSS hot updates');
+assert.equal(requiresFullAppVersionBump(['release-catalog/verify-4200-binding.cjs']),false,'release verification script is not embedded');
+assert.throws(()=>validateUpdateScope({changedPaths:['release-catalog/plugin-upgrades.json'],baseVersion:'3.72.42',currentVersion:'3.72.42'}),{code:'FULL_APP_VERSION_BUMP_REQUIRED'});
 assert.equal(requiresFullAppVersionBump(['src/styles/other-panel.css']),true,
   'CSS outside the signed hot-update allowlist requires a full app version bump');
 assert.equal(compareVersions('3.72.0','3.71.145'),1);

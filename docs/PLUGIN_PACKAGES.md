@@ -18,6 +18,74 @@ commands / activities / UI / detectors / workflows / charts
 
 This mechanism is intentionally separate from built-in plugins. External plugins **cannot** use the reserved `builtin.*` namespace and cannot overwrite a built-in plugin.
 
+## Updating a legacy external package
+
+After installing a **full compatible host**, enable the original plugin and open
+**Plugin Manager → Check for updates** on its card. This fallback is only shown
+when the active external package matches a reviewed release entry and supplies
+no card actions. Save the project, finish all work and disconnect first. Review
+the version, publisher host and SHA-256 in the trust prompt; cancel leaves the
+package unchanged. Accepting replaces the same ID without uninstalling. Restart
+the application and verify the version. Subsequent checks use the new plugin’s
+own control and channel. This is not a background upgrade or an app update.
+
+An entry marked `hold` is **information only**: the check shows why installation
+is blocked and leaves the package in place. It does not download, authorize,
+execute a command or write files. Even an empty current workspace cannot prove
+all saved projects are compatible. Only `available` entries may ask to install.
+Show the reviewed, plain-text migration notice before confirmation.
+
+The release-only `release-catalog/plugin-upgrades.json` ships fixed, product-scoped
+transitions. Each one must pin the installed schema/manifest/files fingerprint
+(normalizing omitted `window.scripts` to `[]`), exact target JSON bytes, SHA-256,
+plugin/API versions, minimum Core and a guarded command domain. Keep the pinned
+target available independent of the rolling feed. Legacy commands consume JSON
+text only: no ZIP reconstruction or format fallback. A supported native host
+also checks for a changed installation in its final transaction; a renderer-only
+refresh cannot add this capability to an old desktop preload. An unsupported
+host, unverifiable installation, unknown or busy state, network/integrity error,
+or changed source must stop the operation, never select another package.
+Do not redirect an old channel to packages its clients cannot load.
+
+### DKDS 3.72.42 release gate for the old 4200 package
+
+The recovery entry applies to the exact installed **0.8.106** external package.
+The reviewed target is **0.8.205**, not 0.8.201 or 0.8.204. The program update
+does not install the plugin or redirect the older channel. The compatible
+plugin retains supported old native fixed/list schedules and compliance
+choices, and allows edits without converting timing mode. Unverifiable
+older plans can be inspected and exported but cannot run as-is.
+
+Before enabling the target, verify the official DKTS Pages run, its exact
+reviewed commit, and the JSON/STORE digests produced by the checked artifact
+build. Use the existing signing workflows for both DKDS native hosts. Use those values, **not digests copied from
+the same live update index**, to verify the public readback:
+
+```sh
+node release-catalog/verify-4200-binding.cjs "$REVIEWED_DKTS_COMMIT" "$APPROVED_205_JSON_SHA256" "$APPROVED_205_ZIP_SHA256" > ../dkds-4200-catalog.checked.json
+```
+
+The tool is read-only; it emits a complete candidate catalog only after a
+bounded HTTPS readback of the frozen source, exact 0.8.205 JSON and STORE,
+and matching live update indices before/after both reads. It validates the
+target with the same parser as the desktop host, requires the origin to allow
+renderer downloads, and refuses any other release or previously bound digest.
+After reviewing success and the patch, apply the emitted catalog to
+`release-catalog/plugin-upgrades.json` for a **full-host** release. Keep the
+source and target archives immutable. Do not modify signing, updater feeds or
+the compatibility channel and do not bind an unsigned local test identity.
+
+For both Windows and Android, save or export an existing project and make a
+backup of the old plugin, install the full app using its signed update channel,
+enable the external plugin, then use **Plugin Manager → Check for updates**.
+The program update does not automatically install the plugin. Its installer
+requires a local confirmation, the original package identity, and an idle,
+disconnected source. After installing, restart and verify a saved legacy
+project offline before reconnecting hardware. A project overwritten by
+a different release cannot have its original schedule reconstructed by this
+host bridge; use the original project backup. Test the existing updater and
+both native hosts before claiming delivery.
+
 ## Package format
 
 Schema version 1 (shape only; placeholder file contents):

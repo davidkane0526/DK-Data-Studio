@@ -668,6 +668,7 @@
       };
     },
 
+    pluginInstallSupportsSnapshot: !!nativeBridge,
     pluginExternalList: async()=>{
       if(!nativeBridge)return {packages:[],errors:[],unsupported:true};
       try{return {packages:(await mobilePluginList()).filter(pkg=>!bundledRow(pkg?.manifest?.id)).map(appliedMobilePackage).filter(Boolean),errors:[],unsupported:false};}
@@ -776,6 +777,7 @@
         if(!pkg)throw new Error('Mobile plugin package validator is unavailable.');
         assertCurrentExternalPluginId(pkg.manifest.id);
         const previous=await mobilePluginGet(pkg.manifest.id),bundled=bundledRow(pkg.manifest.id);
+        if(bundled&&payload.expectedPrevious!==undefined)throw Error('当前插件不再是外部插件，请重新检查。');
         if(bundled){const effective=effectiveVersion(bundled,previous);if(!newerVersion(pkg.manifest.version,effective))throw new Error(`内置插件更新版本必须高于当前有效版本 ${effective}`);}
         const installed={...pkg,installedAt:new Date().toISOString(),generatedBy:String(payload?.source||'studio-kernel')};
         if(bundled){
@@ -784,7 +786,11 @@
             throw Error('插件已在另一窗口更新，请重新检查版本。');
           return {ok:true,installationKind:'override',requiresRestart:true,package:{...installed,installationKind:'override',requiresRestart:true,previousPackage:appliedMobilePackage(previous)}};
         }
-        await mobilePluginPut(installed);
+        if(payload.expectedPrevious!==undefined){
+          if(!sameInstalledRecord(appliedMobilePackage(previous),payload.expectedPrevious)||
+             !await compareAndStoreMobilePlugin(pkg.manifest.id,previous,installed))
+            throw Error('等待确认时插件已变更，请重新检查。');
+        }else await mobilePluginPut(installed);
         return {ok:true,package:{...installed,previousPackage:previous||null}};
       }catch(err){return {ok:false,error:{title:'生成插件安装失败',message:String(err?.message||err),code:'mobile-generated-install-failed'}};}
     },
