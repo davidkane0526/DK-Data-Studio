@@ -99,6 +99,10 @@ jobs:
             "https://api.github.com/repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" \
             -d "{\"state\":\"pending\",\"context\":\"dkds/android-build\",\"description\":\"run=$GITHUB_RUN_ID\",\"target_url\":\"https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID\"}"
 
+      # The Data Center runtime contract loads the desktop/web D3 bundle from the repository root.
+      - name: Install host runtime dependencies for Android contract tests
+        run: npm install --omit=dev --ignore-scripts --no-package-lock --no-audit --no-fund
+
       - name: Verify mobile presentation and generic host contracts
         shell: bash
         run: |
@@ -288,23 +292,13 @@ jobs:
 
           TAG_SHA="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq '.object.sha')"
           if [ "$TAG_SHA" != "$GITHUB_SHA" ]; then
-            gh api --method PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/$TAG" -f "sha=$GITHUB_SHA" -F force=true >/dev/null
+            echo "::notice::Preserving $TAG at $TAG_SHA; only the separate Android update will be published."
+            exit 0
           fi
-          gh release edit "$TAG" --target "$GITHUB_SHA"
 
           RELEASE_APK="$RUNNER_TEMP/DK-Data-Studio-Android-arm64.apk"
           cp mobile-dist/DK-Data-Studio-arm64-v8a-release.apk "$RELEASE_APK"
           gh release upload "$TAG" "$RELEASE_APK" --clobber
-
-          while IFS= read -r ASSET; do
-            case "$ASSET" in
-              DK-Data-Studio-Windows-Portable.exe|DK-Data-Studio-Android-arm64.apk)
-                ;;
-              *)
-                gh release delete-asset "$TAG" "$ASSET" --yes
-                ;;
-            esac
-          done < <(gh release view "$TAG" --json assets --jq '.assets[].name')
 
       - name: Publish Android build result
         if: always()
