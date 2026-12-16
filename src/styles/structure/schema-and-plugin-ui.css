@@ -357,15 +357,20 @@ button.wide{margin-top:6px;min-height:30px;padding-top:4px;padding-bottom:4px;}
   -webkit-app-region:drag;
 }
 .topbar-primary .brand{
+  /* Fixed brand slot: the first command group starts at the same x for every
+     product name and version text. Longer text uses the trailing padding. */
+  --dkds-shell-brand-content:201px;
+  --dkds-shell-brand-padding-end:14px;
   text-overflow:ellipsis;
   flex:0 0 auto;
+  width:calc(var(--dkds-shell-brand-content) + var(--dkds-shell-brand-padding-end) + 1px);
   max-width:none;
   min-width:150px;
   display:flex;
   align-items:center;
   gap:7px;
   overflow:visible;
-  padding-right:14px;
+  padding-right:var(--dkds-shell-brand-padding-end);
   margin-right:1px;
 
   font-size:14px;
@@ -415,12 +420,12 @@ button.wide{margin-top:6px;min-height:30px;padding-top:4px;padding-bottom:4px;}
 .analysis-page-header>button,.analysis-page-header .plugin-manager-header-actions button{min-height:34px;padding:5px 11px;}
 
 @media(max-width:1450px){
-  .topbar-primary .brand{min-width:126px;padding-right:10px}
+  .topbar-primary .brand{min-width:126px;--dkds-shell-brand-padding-end:10px}
   .file-command-group .toolbar-btn{min-width:auto}
 }
 @media(max-width:1160px){
   .topbar-primary{gap:5px;padding-left:8px;padding-right:8px}
-  .topbar-primary .brand{display:flex;min-width:42px;padding-right:8px}
+  .topbar-primary .brand{display:flex;min-width:42px;padding-right:8px;width:auto}
   .brand-full{display:none}
 }
 @media(max-width:820px){
