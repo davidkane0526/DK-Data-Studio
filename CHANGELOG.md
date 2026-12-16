@@ -1,3 +1,8 @@
+# 3.72.46 — Brand slot matches DKTS V0.3.102
+
+- The fixed brand block from 3.72.45 was sized to DK Test Studio V0.3.101. V0.3.102's version text is slightly wider, which moved DKTS's divider and command groups about 3 device pixels right. The slot now matches V0.3.102, so 导入/保存/导出 and everything after it start at the same position as in DKTS V0.3.102.
+- No changes to project files, data formats, scientific calculations or plugins.
+
 # 3.72.45 — Command groups start where DKTS's do
 
 - The desktop title bar's brand block (icon, product name, version) now has a fixed width. Before, it was as wide as its text, so "DK Data Studio" and the v3.72.x version pushed the 导入/保存/导出 group and everything after it about 6px right of where DK Test Studio puts them. The divider and the first command group now sit at the same position in both products; a slightly longer name or version only uses the space before the divider.
