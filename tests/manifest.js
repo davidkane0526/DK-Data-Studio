@@ -28,6 +28,10 @@ module.exports = {
       "args": []
     },
     {
+      "file": "tests/test-dkds-ui-hot-layering.js",
+      "args": []
+    },
+    {
       "file": "tests/test-mobile-tcp-gateway.js",
       "args": []
     },
@@ -2246,6 +2250,7 @@ module.exports = {
     { "file": "tests/test-v3724-core-ui-services.js", "args": [] },
     { "file": "tests/test-dkds-android-update-versioning.js", "args": [] },
     { "file": "tests/test-dkds-ui-hot-release-order.js", "args": [] },
+    { "file": "tests/test-dkds-ui-hot-layering.js", "args": [] },
     { "file": "tests/test-dkds-update-scope.js", "args": [] },
     {
       "file": "tests/test-phase-f-live-scientific-plot-binding.js",
