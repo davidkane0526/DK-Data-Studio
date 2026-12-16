@@ -146,6 +146,10 @@
       "path": "src/core/ui/modules/composition/unit-geometry-constraints.js"
     },
     {
+      "id": "ui/composition/unit-content-width",
+      "path": "src/core/ui/modules/composition/unit-content-width.js"
+    },
+    {
       "id": "ui/composition/unit-template-layout-spec",
       "path": "src/core/ui/modules/composition/unit-template-layout-spec.js"
     },

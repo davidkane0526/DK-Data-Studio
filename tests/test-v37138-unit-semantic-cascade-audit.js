@@ -11,7 +11,8 @@ assert(atLeast(pkg.version,'3.71.38'),'v3.71.38+ source required.');
 
 const report=cascade.audit();
 assert.strictEqual(report.ok,true,cascade.format(report));
-assert.strictEqual(report.layoutRecipes,73,'Layout recipe census changed; review shorthand-family coverage.');
+// 74: the opt-in content-row recipe (gap and overflow families reviewed; the Unit writes row-gap/column-gap and overflow-x only).
+assert.strictEqual(report.layoutRecipes,74,'Layout recipe census changed; review shorthand-family coverage.');
 assert.strictEqual(report.shorthandSensitiveRecipes.length,58,'Shorthand-sensitive Layout recipe census changed; review CSSOM family coverage.');
 assert.strictEqual(report.broadButtonGeometryViolations.length,0,'A generic tag-based button geometry rule can reach canonical Field proxy buttons.');
 

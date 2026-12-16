@@ -78,6 +78,10 @@ const LAYOUT_RECIPES=Object.freeze({
   'resistance-card':Object.freeze({display:'grid',gridTemplateRows:'auto auto auto minmax(320px,1fr)',minWidth:0,minHeight:0,height:'auto'}),
   'portable-resistance-card':Object.freeze({display:'grid',gridTemplateRows:'auto auto auto minmax(0,1fr)',minWidth:0,minHeight:0}),
   'card-title-row':Object.freeze({display:'flex',alignItems:'center',justifyContent:'space-between',gapPx:8,padding:'5px 8px 5px 10px',minHeightPx:38,minWidth:0,boxSizing:'border-box'}),
+  // Opt-in content-width row (spec §5.2). Tracks are computed per real width by
+  // unit-content-width.js from the plugin's declared widthPolicy; nothing changes
+  // for any existing recipe or plugin that does not ask for it.
+  'content-row':Object.freeze({display:'grid',alignItems:'end',columnGapPx:8,rowGapPx:6,minWidth:0}),
   'empty-centered':Object.freeze({display:'flex',alignItems:'center',justifyContent:'center',paddingPx:20,minHeightPx:150,minWidth:0})
 });
 

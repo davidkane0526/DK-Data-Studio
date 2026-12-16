@@ -61,7 +61,8 @@ assert(/^2\.12\.(?:[5-9]|\d{2,})$/.test(pulse.version),'Pulse Analysis version m
 const {UNIT_TEMPLATE_SPEC_VERSION,UNIT_CATALOG,LAYOUT_RECIPES}=require('../src/core/ui/modules/composition/unit-template-spec');
 assert.strictEqual(UNIT_TEMPLATE_SPEC_VERSION,'2.5.38','This closure must reuse the current Unit contract rather than rev the catalog for a Pulse-specific fix.');
 assert.strictEqual(Object.keys(UNIT_CATALOG).length,41,'No Pulse-specific Unit may be added.');
-assert.strictEqual(Object.keys(LAYOUT_RECIPES).length,73,'The accepted Layout recipe catalog must stay at 73.');
+// 74 = the 73 accepted recipes plus the generic opt-in content-row (not Pulse-specific).
+assert.strictEqual(Object.keys(LAYOUT_RECIPES).length,74,'The accepted Layout recipe catalog must stay at 74.');
 
 const unit=read('src/plugins/pulse-analysis/unit-presentation.js');
 const shadow=read('examples/sdk151-unit-pulse-shadow/plugin.js');

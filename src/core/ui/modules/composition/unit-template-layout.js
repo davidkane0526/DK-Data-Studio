@@ -5,6 +5,7 @@ const {parentFor,appendResolvedMany,addClasses,resolveElement,markUnitRole}=requ
 const {LAYOUT_RECIPES}=require('./unit-template-spec');
 const {ACCEPTED_LAYOUT_GEOMETRY_VALUES,ACCEPTED_LAYOUT_BREAKPOINTS}=require('./unit-template-geometry-values');
 const {publishUnitGeometryConstraint}=require('./unit-geometry-constraints');
+const {allocateContentRow,singleRowMinimum,tracksFor}=require('./unit-content-width');
 
 const OWNER='core.unit-template.layout';
 const SOURCE='src/core/ui/modules/composition/unit-template-layout.js';
@@ -55,6 +56,44 @@ function applyActiveStyle(node,active={},variant){
   }
 }
 
+
+// widthPolicy for the content-row variant.  Every bound is a number of CSS px,
+// a font-relative length ('6ch', '4em'), or 'content' (measured max-content of
+// that child).  Gaps come from the same accepted set as the static recipes.
+const CONTENT_ROW_GAPS=Object.freeze([0,4,5,6,7,8,9,10,12,14]);
+const CONTENT_ROW_BOUND=/^(?:content|\d+(?:\.\d+)?(?:px|ch|em)?)$/;
+function contentRowPolicy(raw){
+  if(!raw||typeof raw!=='object'||!Array.isArray(raw.items)||!raw.items.length)throw new Error('UNIT_LAYOUT_WIDTH_POLICY_REQUIRED: content-row needs widthPolicy.items');
+  if(raw.items.length>24)throw new Error('UNIT_LAYOUT_WIDTH_POLICY_INVALID: at most 24 items');
+  const bound=(value,label)=>{
+    if(value===undefined||value===null)return undefined;
+    const text=String(value).trim();
+    if(!CONTENT_ROW_BOUND.test(text))throw new Error(`UNIT_LAYOUT_WIDTH_POLICY_INVALID: ${label}:${text}`);
+    return text;
+  };
+  const gap=(value,label,fallback)=>{const n=value===undefined?fallback:Number(value);if(!CONTENT_ROW_GAPS.includes(n))throw new Error(`UNIT_LAYOUT_WIDTH_POLICY_INVALID: ${label}:${value}`);return n;};
+  const items=raw.items.map((item,index)=>Object.freeze({
+    key:String(item?.key??index),min:bound(item?.min,`items[${index}].min`),preferred:bound(item?.preferred,`items[${index}].preferred`),
+    max:item?.max==='none'?'none':bound(item?.max,`items[${index}].max`),grow:Number(item?.grow)||0,shrink:Number(item?.shrink)||0,fixed:item?.fixed===true
+  }));
+  const overflow=raw.overflow??'reflow-or-scroll';
+  if(!['reflow','scroll','reflow-or-scroll'].includes(overflow))throw new Error(`UNIT_LAYOUT_WIDTH_POLICY_INVALID: overflow:${overflow}`);
+  const stages=raw.stages===undefined?undefined:raw.stages;
+  if(stages!==undefined&&(!Array.isArray(stages)||stages.some(n=>!Number.isInteger(n)||n<2||n>24)))throw new Error('UNIT_LAYOUT_WIDTH_POLICY_INVALID: stages');
+  return Object.freeze({items,overflow,stages,gap:gap(raw.gap,'gap',8),rowGap:gap(raw.rowGap,'rowGap',6),reserved:bound(raw.reserved,'reserved')});
+}
+// Resolve one bound to px against the real node.  'content' is measured from
+// the child laid out at max-content, which the caller arranges in one batch.
+function resolveBound(text,node,natural){
+  if(text===undefined)return undefined;
+  if(text==='none')return 'none';
+  if(text==='content')return natural;
+  const m=String(text).match(/^(\d+(?:\.\d+)?)(px|ch|em)?$/);if(!m)return undefined;
+  const n=Number(m[1]),unit=m[2]||'px';
+  if(unit==='px')return n;
+  const cs=globalThis.getComputedStyle?.(node),fs=parseFloat(cs?.fontSize)||14;
+  return unit==='em'?n*fs:n*fs*0.55; // ch: CJK-safe estimate from font size; 'content' is exact.
+}
 const ACCEPTED_BREAKPOINT_SET=new Set(ACCEPTED_LAYOUT_BREAKPOINTS.map(Number));
 function acceptedGeometry(spec={},label='layout geometry'){
   const out={};
@@ -146,6 +185,7 @@ class LayoutUnitRuntime extends FoundationUnitRuntime {
     else{delete node.dataset.dkdsUnitInlinePreferredMin;delete node.dataset.dkdsUnitInlineConstraint;}
     const measure=()=>responsiveTarget||node;
     const releaseInlineConstraint=preferredMin>0?publishUnitGeometryConstraint(node,'inline','layout-density',()=>Object.freeze({kind:'avoid-last-resort',minInlinePx:preferredMin,target:measure(),priority:'density',variant})):null;
+    if(variant==='content-row')return this.bindContentRow(node,parent,spec,recipe,measure,releaseInlineConstraint);
     const apply=()=>{
       const target=measure(),width=Math.max(0,Number(target?.clientWidth)||Number(node.clientWidth)||Number(parent?.clientWidth)||0);
       const active={...normalizedStyle(responsiveRecipe(recipe,width)),...geometry};
@@ -154,6 +194,54 @@ class LayoutUnitRuntime extends FoundationUnitRuntime {
     };
     node.__dkdsUnitLayoutReflow=apply;
     apply();let ro=null;const hasResponsive=(Array.isArray(recipe.responsive)&&recipe.responsive.length)||responsiveGeometry.length;if(hasResponsive&&globalThis.ResizeObserver){ro=new ResizeObserver(apply);const observed=new Set([node,responsiveTarget,parent].filter(row=>row&&row.nodeType===1));for(const row of observed)ro.observe(row);}this.scope.track(()=>{try{ro?.disconnect?.();}catch{}releaseInlineConstraint?.();for(const property of ALL_PROPERTIES)remove(node,property);delete node.__dkdsUnitLayoutReflow;delete node.dataset.dkdsUnitInlinePreferredMin;delete node.dataset.dkdsUnitInlineConstraint;});return node;
+  }
+  bindContentRow(node,parent,spec,recipe,measure,releaseDensity){
+    const policy=contentRowPolicy(spec.widthPolicy);
+    node.dataset.dkdsUnitContentWidth='pending';
+    const needsNatural=policy.items.some(item=>[item.min,item.preferred,item.max].includes('content'));
+    let lastItems=null,lastWidth=-1;
+    const resolveItems=()=>{
+      const children=[...node.children].filter(child=>child.nodeType===1);
+      let natural=[];
+      if(needsNatural){
+        // One batched measurement at max-content, then the real tracks below.
+        set(node,'grid-template-columns',`repeat(${children.length||1},max-content)`);
+        natural=children.map(child=>Math.ceil(child.getBoundingClientRect().width));
+      }
+      return policy.items.map((item,index)=>({
+        key:item.key,grow:item.grow,shrink:item.shrink,fixed:item.fixed,
+        min:resolveBound(item.min,children[index]||node,natural[index]),
+        preferred:resolveBound(item.preferred,children[index]||node,natural[index]),
+        max:resolveBound(item.max,children[index]||node,natural[index])
+      }));
+    };
+    const options=()=>({gap:policy.gap,rowGap:policy.rowGap,overflow:policy.overflow,stages:policy.stages,reserved:resolveBound(policy.reserved,node,0)||0});
+    const release=publishUnitGeometryConstraint(node,'inline','layout-content-row',()=>Object.freeze({kind:'single-row-first',minInlinePx:lastItems?singleRowMinimum(lastItems,options()):0,target:measure(),priority:'density',variant:'content-row'}));
+    const apply=(force=false)=>{
+      const target=measure(),width=Math.max(0,Number(target?.clientWidth)||Number(node.clientWidth)||Number(parent?.clientWidth)||0);
+      if(!force&&width===lastWidth&&lastItems)return;
+      lastWidth=width;lastItems=resolveItems();
+      const result=allocateContentRow(width,lastItems,options());
+      const active={...normalizedStyle(recipe),'column-gap':`${policy.gap}px`,'row-gap':`${policy.rowGap}px`};
+      const tracks=tracksFor(result);
+      if(tracks)active['grid-template-columns']=tracks;
+      else active['grid-template-columns']=`repeat(${lastItems.length},minmax(0,auto))`;
+      if(result.mode==='scroll')active['overflow-x']='auto';
+      applyActiveStyle(node,active,'content-row');
+      node.dataset.dkdsUnitContentWidth=result.mode;node.dataset.dkdsUnitLayoutResponsive=String(width||0);
+    };
+    node.__dkdsUnitLayoutReflow=()=>apply(true);
+    apply(true);
+    let ro=null;
+    if(globalThis.ResizeObserver){ro=new ResizeObserver(()=>apply());for(const row of new Set([node,measure(),parent].filter(row=>row&&row.nodeType===1)))ro.observe(row);}
+    // Fonts, language and theme change natural widths without a resize.
+    const refresh=()=>apply(true);
+    const events=['dkds:theme-changed'];
+    for(const name of events)globalThis.addEventListener?.(name,refresh);
+    const stopLanguage=globalThis.DKDSLanguage?.subscribe?.(()=>refresh());
+    globalThis.document?.fonts?.addEventListener?.('loadingdone',refresh);
+    this.scope.track(()=>{try{ro?.disconnect?.();}catch{}release?.();releaseDensity?.();try{stopLanguage?.();}catch{}for(const name of events)globalThis.removeEventListener?.(name,refresh);globalThis.document?.fonts?.removeEventListener?.('loadingdone',refresh);for(const property of ALL_PROPERTIES)remove(node,property);delete node.__dkdsUnitLayoutReflow;delete node.dataset.dkdsUnitContentWidth;});
+    return node;
   }
   createLayout(host,spec={}){
     const variant=String(spec.variant||'stack'),recipe=LAYOUT_RECIPES[variant];
@@ -164,4 +252,4 @@ class LayoutUnitRuntime extends FoundationUnitRuntime {
     const node=target?.nodeType===1?target:globalThis.document?.querySelector?.(String(target||''));if(!node)throw new Error('UnitTemplate layout.apply target not found.');const variant=String(spec.variant||'stack'),recipe=LAYOUT_RECIPES[variant];if(!recipe)throw new Error(`UNIT_TEMPLATE_UNKNOWN_VARIANT: layout:${variant}`);node.dataset.dkdsUnitLayoutDecorator='true';return this.bindLayout(node,node.parentElement||node.parentNode,spec,variant,recipe);
   }
 }
-module.exports=Object.freeze({LayoutUnitRuntime,LAYOUT_RECIPES,ACCEPTED_LAYOUT_GEOMETRY_VALUES,ACCEPTED_LAYOUT_BREAKPOINTS,lastResortMaxWidth,isLastResortGeometry});
+module.exports=Object.freeze({LayoutUnitRuntime,contentRowPolicy,LAYOUT_RECIPES,ACCEPTED_LAYOUT_GEOMETRY_VALUES,ACCEPTED_LAYOUT_BREAKPOINTS,lastResortMaxWidth,isLastResortGeometry});

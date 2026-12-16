@@ -18,6 +18,34 @@ SDK 1.51 does **not** migrate current native plugins. Their source and existing 
 This is intended for dynamic catalogs such as scoped DataSource choices. It does not create a new SourcePicker Unit and does not change Field geometry, responsive ownership, or the 41-Unit catalog.
 
 
+### Content-width row — opt-in `content-row` Layout variant (draft, not released)
+
+`units.layout.create(host, { variant: 'content-row', widthPolicy })` arranges its element children on one row whose column widths follow their content and the real width the row was given. It is opt-in: no existing recipe, default or plugin changes.
+
+```js
+const row = units.layout.create(host, {
+  variant: 'content-row',
+  widthPolicy: {
+    gap: 8,                       // accepted gaps: 0,4,5,6,7,8,9,10,12,14
+    overflow: 'reflow-or-scroll', // or 'reflow' (down to one column) or 'scroll' (always one row)
+    stages: [2],                  // optional column counts to try, largest first, when one row cannot fit
+    items: [                      // one entry per child, in order
+      { key: 'type',    min: 'content', preferred: 'content', max: 'content' },
+      { key: 'ref',     min: 'content', preferred: 'content', max: 'content' },
+      { key: 'refV',    min: '6ch', preferred: 'content', max: 120, grow: 1, shrink: 1 },
+      { key: 'outputs', min: 'content', preferred: 'content', max: 'none', grow: 3 }
+    ]
+  }
+});
+```
+
+- `min` is the minimum readable width, `preferred` the natural width, `max` the widest useful width. `grow` shares spare space; a higher `shrink` gives way first. `fixed: true` keeps `preferred`.
+- The Layout Unit measures its real inline size, lays items out at `preferred`, shrinks toward `min` by `shrink`, then grows by `grow` up to `max`. If the minimums still do not fit it uses the declared fallback: fewer aligned columns (`stages`), or one scrolling row.
+- An unknown or zero width keeps the base layout; it never jumps to the narrowest fallback.
+- The Unit writes only container properties (`grid-template-columns`, gaps, `overflow-x`). Children keep their own Unit geometry. Plugin CSS must not also write `grid-template-columns` on the same node.
+- Width is recomputed on resize, font load, theme and language change. The row publishes its single-row minimum as an inline geometry constraint to the Presenter.
+- `data-dkds-unit-content-width` on the row reads `base`, `single-row`, `reflow` or `scroll`.
+
 ## Architecture
 
 

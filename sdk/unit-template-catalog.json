@@ -1345,6 +1345,13 @@
       "minWidth": 0,
       "boxSizing": "border-box"
     },
+    "content-row": {
+      "display": "grid",
+      "alignItems": "end",
+      "columnGapPx": 8,
+      "rowGapPx": 6,
+      "minWidth": 0
+    },
     "empty-centered": {
       "display": "flex",
       "alignItems": "center",
@@ -1641,6 +1648,7 @@
         "resistance-card",
         "portable-resistance-card",
         "card-title-row",
+        "content-row",
         "empty-centered",
         "grid",
         "accepted-main-area",
