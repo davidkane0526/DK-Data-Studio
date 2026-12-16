@@ -1,3 +1,8 @@
+# 3.72.47 — DKTS hot UI plugin sheets take effect
+
+- DK Test Studio's fast UI update also carries its 4200 plugin page sheet (ui-shell.css). Since 3.72.44 that sheet was folded into the previous theme part, its Unit shorthand selectors were left unexpanded, and its rules never matched, so a DKTS UI-only fix to the 4200 page would not show once DKTS moved onto 3.72.44 or later. A plugin sheet in a hot bundle now goes to the plugin layer (the page layer for *-page.css), is expanded exactly like the installed copy, and stays after the plugin's own sheet so it replaces it.
+- DKDS's own hot styles are placed as before. No changes to project files, data formats, scientific calculations or plugins.
+
 # 3.72.46 — Brand slot matches DKTS V0.3.102
 
 - The fixed brand block from 3.72.45 was sized to DK Test Studio V0.3.101. V0.3.102's version text is slightly wider, which moved DKTS's divider and command groups about 3 device pixels right. The slot now matches V0.3.102, so 导入/保存/导出 and everything after it start at the same position as in DKTS V0.3.102.
