@@ -8,7 +8,7 @@ assert(at>0,'spacious desktop shell section must exist');
 const rule=css.slice(at).match(/\.topbar-primary \.brand\{([^}]*)\}/);
 assert(rule,'spacious .topbar-primary .brand rule must exist');
 const body=rule[1];
-assert(/--dkds-shell-brand-content:201px;/.test(body),'brand content slot stays 201px (DKTS V0.3.101 brand width on Windows)');
+assert(/--dkds-shell-brand-content:203.6px;/.test(body),'brand content slot stays 203.6px (DKTS V0.3.102 brand width on Windows)');
 assert(/width:calc\(var\(--dkds-shell-brand-content\) \+ var\(--dkds-shell-brand-padding-end\) \+ 1px\);/.test(body),'brand width is the fixed slot plus trailing padding and divider');
 assert(/flex:0 0 auto;/.test(body),'brand keeps flex-basis auto so compact layouts can set width');
 assert(/padding-right:var\(--dkds-shell-brand-padding-end\);/.test(body),'trailing padding comes from the token');

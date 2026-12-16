@@ -359,7 +359,7 @@ button.wide{margin-top:6px;min-height:30px;padding-top:4px;padding-bottom:4px;}
 .topbar-primary .brand{
   /* Fixed brand slot: the first command group starts at the same x for every
      product name and version text. Longer text uses the trailing padding. */
-  --dkds-shell-brand-content:201px;
+  --dkds-shell-brand-content:203.6px;
   --dkds-shell-brand-padding-end:14px;
   text-overflow:ellipsis;
   flex:0 0 auto;
