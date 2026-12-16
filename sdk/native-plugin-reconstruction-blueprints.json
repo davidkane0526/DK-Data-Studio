@@ -3830,7 +3830,7 @@
           "role": "plot-tooltip"
         },
         {
-          "match": "respar-(?:floating-panel|inspector-panel|group-panel|floating-header|floating-body|group-context)",
+          "match": "respar-(?:floating-panel|inspector-panel|group-panel|floating-header|floating-body|group-context|group-title)",
           "unit": "portable",
           "variant": "floating",
           "mechanism": "unit+accepted-geometry",

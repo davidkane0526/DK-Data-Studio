@@ -56,6 +56,8 @@
 #resonanceDedicatedPage .reswin-group-card.dkds-portable-view.is-docked{min-height:300px}
 
 #resonanceDedicatedPage .respar-group-context{margin-left:6px}
+/* The group header is one 32px line: at narrow widths the context line is cut with an ellipsis instead of wrapping onto a second line that spills out of the header. */
+#resonanceDedicatedPage .respar-group-title{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 
 #resonanceDedicatedPage .reswin-group-card.dkds-portable-view.is-global-floating{min-width:380px;min-height:300px;resize:none}
 

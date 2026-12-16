@@ -115,7 +115,7 @@
   function buildGroup(ctx){
     const dom=ctx.ui.dom,units=ctx.ui.unitTemplates;
     const panel=layout(units,null,{className:'respar-floating-panel respar-group-panel hidden',id:'resparGroupPanel'});
-    const header=units.header.create(panel,{tagName:'div',kind:'portable',variant:'portable',className:'respar-floating-header dkds-portable-header dkds-surface-header',title:'组图面板',actionsTagName:'div',actionsClassName:'dkds-integrated-action-group',integratedActions:false});if(header.title)header.title.className='';
+    const header=units.header.create(panel,{tagName:'div',kind:'portable',variant:'portable',className:'respar-floating-header dkds-portable-header dkds-surface-header',title:'组图面板',actionsTagName:'div',actionsClassName:'dkds-integrated-action-group',integratedActions:false});if(header.title)header.title.className='respar-group-title';
     const context=dom.create('small',{textContent:''});context.id='reswinGroupContext';context.className='respar-group-context';header.title.appendChild(context);
     const menuHost=layout(units,header.actions,{tagName:'span'});menuHost.dataset.resparGroupColsMenuHost='';
     const collapse=directAction(units,header.actions,{id:'resparGroupCollapse',label:'−'});collapse.dataset.resparCollapse='group';collapse.setAttribute('aria-label','缩小');

@@ -40,6 +40,10 @@ module.exports = {
       "args": []
     },
     {
+      "file": "tests/test-dkds-si-tick-format.js",
+      "args": []
+    },
+    {
       "file": "tests/test-mobile-tcp-gateway.js",
       "args": []
     },
@@ -2261,6 +2265,7 @@ module.exports = {
     { "file": "tests/test-dkds-ui-hot-layering.js", "args": [] },
     { "file": "tests/test-dkds-brand-slot.js", "args": [] },
     { "file": "tests/test-dkds-unit-content-width.js", "args": [] },
+    { "file": "tests/test-dkds-si-tick-format.js", "args": [] },
     { "file": "tests/test-dkds-update-scope.js", "args": [] },
     {
       "file": "tests/test-phase-f-live-scientific-plot-binding.js",

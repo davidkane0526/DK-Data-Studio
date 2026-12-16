@@ -186,7 +186,7 @@ const NATIVE_PLUGIN_GEOMETRY_BLUEPRINTS=Object.freeze({
     entry('respar-main-svg','scientificPlot','curve',{role:'main-plot'}),
     entry('respar-status-row|respar-summary|respar-export-row','status','accepted-summary',{role:'status-summary'}),
     entry('respar-hover-tip','popover','status',{role:'plot-tooltip'}),
-    entry('respar-(?:floating-panel|inspector-panel|group-panel|floating-header|floating-body|group-context)','portable','floating',{role:'portable-panel'}),
+    entry('respar-(?:floating-panel|inspector-panel|group-panel|floating-header|floating-body|group-context|group-title)','portable','floating',{role:'portable-panel'}),
     entry('respar-inspect-controls','layout','stack',{role:'inspector-controls'}),
     entry('reswin-kv|respar-inspector-kv','layout','key-value-standard',{role:'inspector-values'}),
     entry('respar-inline-actions','toolbar','ordinary',{role:'inspector-actions'}),

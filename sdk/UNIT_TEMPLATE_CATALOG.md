@@ -2225,7 +2225,7 @@ Every geometry-bearing rule in the frozen native plugin CSS must map to a public
 - `respar-main-svg` → `scientificPlot` / `curve` (role=`main-plot`, mechanism=`unit+accepted-geometry`)
 - `respar-status-row|respar-summary|respar-export-row` → `status` / `accepted-summary` (role=`status-summary`, mechanism=`unit+accepted-geometry`)
 - `respar-hover-tip` → `popover` / `status` (role=`plot-tooltip`, mechanism=`unit+accepted-geometry`)
-- `respar-(?:floating-panel|inspector-panel|group-panel|floating-header|floating-body|group-context)` → `portable` / `floating` (role=`portable-panel`, mechanism=`unit+accepted-geometry`)
+- `respar-(?:floating-panel|inspector-panel|group-panel|floating-header|floating-body|group-context|group-title)` → `portable` / `floating` (role=`portable-panel`, mechanism=`unit+accepted-geometry`)
 - `respar-inspect-controls` → `layout` / `stack` (role=`inspector-controls`, mechanism=`recipe+accepted-geometry`)
 - `reswin-kv|respar-inspector-kv` → `layout` / `key-value-standard` (role=`inspector-values`, mechanism=`recipe+accepted-geometry`)
 - `respar-inline-actions` → `toolbar` / `ordinary` (role=`inspector-actions`, mechanism=`unit+accepted-geometry`)

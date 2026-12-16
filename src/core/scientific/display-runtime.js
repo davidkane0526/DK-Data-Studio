@@ -201,5 +201,15 @@
     return {...args,traces,layout:{...layout,xaxis,yaxis}};
   }
   function clearAnalysis(trace){if(trace&&typeof trace==='object')analysisCache.delete(trace);}
-  window.DKDSScientificDisplay=Object.freeze({VERSION,stableSeriesId,seriesKey,sourceRowId,displayBudget,analyzeTrace,axisSummary,sampleTrace,normalizeViewportRange,clearAnalysis,projectPlot});
+  // Default linear ticks keep d3's labels. Only when those labels get long (tiny or huge values such as
+  // 0.000000004) the axis switches to SI prefixes with one shared prefix and step-based decimals (4n, 150p),
+  // as a Plotly-style layout would show them, so the labels fit the plot margin.
+  const SI_PREFIX={'-15':'f','-12':'p','-9':'n','-6':'μ','-3':'m','3':'k','6':'M','9':'G','12':'T'};
+  function siTickFormat(scale,generator){const explicit=generator.tickValues?.(),args=generator.tickArguments?.()||[],values=(explicit||scale?.ticks?.(...args)||[]).map(Number).filter(Number.isFinite);if(!values.length||typeof scale?.tickFormat!=='function')return null;
+    const base=scale.tickFormat(...args),longest=Math.max(...values.map(value=>String(base(value)).length));if(longest<=8)return null;
+    const maxAbs=Math.max(...values.map(Math.abs));if(!(maxAbs>0))return null;const exp=Math.max(-15,Math.min(12,Math.floor(Math.log10(maxAbs)/3)*3));if(!exp)return null;const factor=10**exp,prefix=SI_PREFIX[String(exp)]||`e${exp}`;
+    const sorted=[...new Set(values)].sort((a,b)=>a-b);let step=Infinity;for(let i=1;i<sorted.length;i+=1)step=Math.min(step,sorted[i]-sorted[i-1]);if(!Number.isFinite(step)||step<=0)step=maxAbs;
+    const decimals=Math.max(0,Math.min(4,Math.ceil(-Math.log10(step/factor)-1e-9)));
+    return value=>{const n=Number(value)/factor;if(!Number.isFinite(n))return String(value??'');const text=n.toFixed(decimals);if(Number(text)===0)return '0';return (text.startsWith('-')?'\u2212'+text.slice(1):text)+prefix;};}
+  window.DKDSScientificDisplay=Object.freeze({VERSION,stableSeriesId,seriesKey,sourceRowId,displayBudget,analyzeTrace,axisSummary,sampleTrace,normalizeViewportRange,clearAnalysis,projectPlot,siTickFormat});
 })();

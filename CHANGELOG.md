@@ -1,3 +1,9 @@
+# 3.72.49 — Readable small-value axes, one-line resonance group header
+
+- Scientific plots: when d3's default tick labels get long (values below about 1e-3 or very large, such as 0.000000004), a linear axis now uses one shared SI prefix with step-based decimals (4n, 150p, 7p), as a Plotly-style layout would. The labels no longer overflow the plot margin and get cut off. Ordinary labels (0.4, 0.045, -2) are unchanged; an explicit `tickformat`, `ticktext` or `exponentformat: 'none'` is respected.
+- Resonance workbench: the group panel header stays on one 32px line. At narrow widths the context text ("主图可见数据 …") ends with an ellipsis instead of wrapping onto a second line that ran into the curve inspector above.
+- Visual baseline: compared with 3.72.48 only the group plots, the inspector curve and gate plots' y-axis labels and the 390-wide group header change. No changes to project files, data formats or scientific calculations.
+
 # 3.72.48 — Content-width row Layout variant
 
 - New opt-in Layout variant `content-row` (`units.layout.create(host, { variant: 'content-row', widthPolicy })`). Each child declares a minimum, natural and maximum width (in px, ch, em or `content`) plus grow and shrink weights. The row measures its real width, keeps everything on one line while the minimums fit, and otherwise falls back to fewer aligned columns or one scrolling row, as the plugin declares. Width is recomputed on resize, font load, theme and language change. See sdk/UNIT_TEMPLATES.md.
