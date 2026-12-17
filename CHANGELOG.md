@@ -1,3 +1,10 @@
+# 3.72.50 — Phone-width page headers, Vth legend names, clean TER parameters
+
+- Plugin page headers on phone widths (below 720px): the title and 关闭窗口 share the first line and the action buttons get a full second line. Before, titles such as 数据中心 or Vth 工作台 broke after every one or two characters and buttons like 运行工作流, 分析勾选 and 计算 TER were cut down to an icon. Wider windows are unchanged.
+- Transfer Vth lab: the plot legend shows each curve's name instead of its internal id (data:table:…), and the fit line is labelled 拟合线 (Fit line in English).
+- TER analysis: auto-detected parameters are shown with up to 12 significant digits (step 0.005 V instead of 0.004999999999999893 V) in the inputs, the summary and the status line. The stored values are unchanged; editing a field still applies the typed value.
+- Visual baseline: the resonance workbench (38 cases) is pixel-identical to 3.72.49; across the other plugins only these three changes differ. No changes to project files, data formats or scientific calculations.
+
 # 3.72.49 — Readable small-value axes, one-line resonance group header
 
 - Scientific plots: when d3's default tick labels get long (values below about 1e-3 or very large, such as 0.000000004), a linear axis now uses one shared SI prefix with step-based decimals (4n, 150p, 7p), as a Plotly-style layout would. The labels no longer overflow the plot margin and get cut off. Ordinary labels (0.4, 0.045, -2) are unchanged; an explicit `tickformat`, `ticktext` or `exponentformat: 'none'` is respected.

@@ -142,7 +142,8 @@ assert(!/resonance-display-grid[^{]*\{[^}]*grid-template-columns/s.test(resonanc
 
 const presentationWiring=new Set(['plugin.js','plugin.json','feature-runtime.js','super-layout.js','shared-views.js','plugin.css','unit-presentation.js']);
 const terStable=digest('src/plugins/ter-analysis',{include:rel=>!presentationWiring.has(rel)});
-assert.deepStrictEqual(terStable,{count:9,sha256:'c8962a20c585fa16c41d00e472720ad7636b969ec1355c154607f1e78f8fb77e'},'TER production Unit cutover may change presentation/wiring only; domain service, controller, tasks and selection runtime remain byte-frozen.');
+// 3.72.50: analysis-service.js formats displayed TER parameters to 12 significant digits; stored values stay exact (spec §5.4).
+assert.deepStrictEqual(terStable,{count:9,sha256:'adf20e5dc1d144a875c478a587d4acacf4fa56f4325f0b588bd3cd4cb36e308a'},'TER production Unit cutover may change presentation/wiring only; domain service, controller, tasks and selection runtime remain byte-frozen.');
 assert(!fs.existsSync('src/plugins/ter-analysis/shared-views.js')&&fs.existsSync('src/plugins/ter-analysis/plugin.css'),'Legacy TER DOM template stays deleted, while accepted geometry-only plugin.css is retained for source parity.');
 const manifest=JSON.parse(fs.readFileSync('src/plugins/ter-analysis/plugin.json','utf8'));
 assert.deepStrictEqual(manifest.styles,['plugin.css'],'TER source-parity cutover must load its accepted geometry-only stylesheet.');

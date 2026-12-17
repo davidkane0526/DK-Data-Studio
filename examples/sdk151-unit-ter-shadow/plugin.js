@@ -11,7 +11,7 @@
     let syncLiveState=()=>null;
     const command=async(id,nativeMethod,payload={})=>{record(id,{nativeMethod,...payload,providerAvailable:!!nativeProvider(),liveDomain:!!liveDomain});if(!liveDomain)return null;try{const result=await liveDomain.invoke(id,payload);await syncLiveState();return result;}catch(error){ctx.status.set(`TER Unit shadow live action 失败：${error.message}`);return null;}};
     const applyGeometry=(target,geometry,responsiveGeometry=[])=>units.layout.apply(target,{variant:'identity',geometry,responsiveGeometry});
-    const formatInput=value=>value===null||value===undefined||!Number.isFinite(Number(value))?'':String(value);
+    const formatInput=value=>value===null||value===undefined||!Number.isFinite(Number(value))?'':String(Number(Number(value).toPrecision(12)));
     const parameterControls=new Map(),displayControls=new Map(),plotSurfaces=new Map();
     let onlyVisibleControl=null,algorithmControl=null,transformForm=null,resistanceSelection=null,liveOff=()=>{};
 
@@ -108,7 +108,7 @@
       setSurface('ter-shadow-max-vd-arg',[{x:maxVd.map(d=>d.vds),y:maxVd.map(d=>d.vgAtMax),mode:'lines+markers'}],{xaxis:{title:'Vd (V)'},yaxis:{title:'Vg @ TER_Max–Vd (V)'}});
     };
     const renderSummary=result=>{
-      const texts=result?[`Vg 数：${result.vgs?.length||0}`,`Vds 点：${result.targets?.length||0}`,`缺失 TER：${result.missing}`,`Vds：${result.used?.vmin} ~ ${result.used?.vmax} V`,`step=${result.used?.vstep} V`,`tolerance=${result.used?.tolerance} V`,`current floor=${result.used?.currentFloor} A`,`算法：${result.algorithm?.algorithmId||shadowState.algorithmRef?.id||'ter.high-low-ratio'}@${result.algorithm?.algorithmVersion||shadowState.algorithmRef?.version||'1.0.0'}`]:['尚未计算 TER_max'];
+      const texts=result?[`Vg 数：${result.vgs?.length||0}`,`Vds 点：${result.targets?.length||0}`,`缺失 TER：${result.missing}`,`Vds：${formatInput(result.used?.vmin)} ~ ${formatInput(result.used?.vmax)} V`,`step=${formatInput(result.used?.vstep)} V`,`tolerance=${formatInput(result.used?.tolerance)} V`,`current floor=${formatInput(result.used?.currentFloor)} A`,`算法：${result.algorithm?.algorithmId||shadowState.algorithmRef?.id||'ter.high-low-ratio'}@${result.algorithm?.algorithmVersion||shadowState.algorithmRef?.version||'1.0.0'}`]:['尚未计算 TER_max'];
       liveSummary.element.replaceChildren();for(const text of texts)units.chip.create(liveSummary.element,{variant:'quiet',text});return texts;
     };
     const syncSelection=selection=>{if(!resistanceSelection)return '';const focus=selection?.focus||selection?.items?.at?.(-1)||null;let text='尚未选择 TER 数据点；当前显示全部栅压下的正扫/反扫 R–V 曲线。';if(focus){const ref=focus.ref||{};text=`当前联动：${ref.vg!==undefined?` Vg=${ref.vg} V，`:''}${ref.vd!==undefined?`Vds=${ref.vd} V，`:''}${focus.id||focus.type||'TER 数据点'}`;}resistanceSelection.textContent=text;return text;};

@@ -117,6 +117,19 @@
   min-height:56px;
   height:auto;
   padding:8px 10px;
+  flex-wrap:wrap;
+  row-gap:6px;
+  column-gap:8px;
+}
+.dkds-size-compact .analysis-page-header>.dkds-plugin-header-actions{
+  order:2;
+  flex:1 1 100%;
+  max-width:100%;
+  margin-left:0;
+}
+.dkds-size-compact .analysis-page-header>.analysis-page-close{
+  order:1;
+  margin-left:auto;
 }
 .dkds-size-compact .analysis-page-body{
   padding:0;

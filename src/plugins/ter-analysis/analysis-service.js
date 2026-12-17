@@ -125,10 +125,12 @@
         return cloneSerializable(transform);
       }
 
+      function fmtNum(value){return value===null||value===undefined||!Number.isFinite(Number(value))?'':String(Number(Number(value).toPrecision(12)));}
       function setInput(id,value){
         const el=$('#'+id);if(!el)return;
-        el.value=value===null||value===undefined||!Number.isFinite(Number(value))?'':String(value);
+        el.value=fmtNum(value);
       }
+      function readNum(id,current){const el=$('#'+id);if(!el)return current;return el.value===fmtNum(current)&&finite(current)?Number(current):numOrNull(el.value);}
       function syncTerAlgorithmControl(){
         const select=$('#terAlgorithmSelect');if(!select)return;
         const rows=listTerAlgorithms(),resolved=resolveTerAlgorithm(terAlgorithmRef),api=algorithmApi(),diagnostic=api?.diagnose?.(terAlgorithmRef,{category:'ter-analysis'});
@@ -146,7 +148,7 @@
         syncTerAlgorithmControl();
       }
       function readInputs(){
-        const read=(id,current)=>{const el=$('#'+id);return el?numOrNull(el.value):current;};
+        const read=readNum;
         const visibleControl=$('#terOnlyFullyVisible');
         settings={
           vmin:read('terVmin',settings.vmin),vmax:read('terVmax',settings.vmax),vstep:read('terVstep',settings.vstep),
@@ -165,11 +167,11 @@
       function readDisplay(){
         display={
           colorscale:$('#terColorScale')?.value||'Viridis',
-          zmin:numOrNull($('#terColorMin')?.value),
-          zmax:numOrNull($('#terColorMax')?.value),
-          colorDtick:numOrNull($('#terColorTick')?.value),
-          xDtick:numOrNull($('#terXTick')?.value),
-          yDtick:numOrNull($('#terYTick')?.value)
+          zmin:readNum('terColorMin',display.zmin),
+          zmax:readNum('terColorMax',display.zmax),
+          colorDtick:readNum('terColorTick',display.colorDtick),
+          xDtick:readNum('terXTick',display.xDtick),
+          yDtick:readNum('terYTick',display.yDtick)
         };
         for(const key of ['colorDtick','xDtick','yDtick'])if(!(display[key]>0))display[key]=null;
         if(finite(display.zmin)&&finite(display.zmax)&&display.zmax<=display.zmin){
@@ -184,7 +186,7 @@
           settings.vmin=d.vmin;settings.vmax=d.vmax;settings.vstep=d.vstep;
           settings.tolerance=d.vstep/20;settings.currentFloor=settings.currentFloor||1e-15;
           syncInputs();scheduleSnapshot();
-          setStatus(`TER 参数已自动检测：Vds ${d.vmin} ~ ${d.vmax} V，step=${d.vstep} V。`);
+          setStatus(`TER 参数已自动检测：Vds ${fmtNum(d.vmin)} ~ ${fmtNum(d.vmax)} V，step=${fmtNum(d.vstep)} V。`);
           return true;
         }catch(err){setStatus(`TER 参数检测失败：${err.message}`);return false;}
       }
@@ -207,8 +209,8 @@
         const r=result;
         if($('#terSummary'))dom.html($('#terSummary'),[
           `Vg 数：${r.vgs.length}`,`Vds 点：${r.targets.length}`,`缺失 TER：${r.missing}`,
-          `Vds：${r.used.vmin} ~ ${r.used.vmax} V`,`step=${r.used.vstep} V`,
-          `tolerance=${r.used.tolerance} V`,`current floor=${r.used.currentFloor} A`,
+          `Vds：${fmtNum(r.used.vmin)} ~ ${fmtNum(r.used.vmax)} V`,`step=${fmtNum(r.used.vstep)} V`,
+          `tolerance=${fmtNum(r.used.tolerance)} V`,`current floor=${fmtNum(r.used.currentFloor)} A`,
           `算法：${r.algorithm?.algorithmId||terAlgorithmRef.id}@${r.algorithm?.algorithmVersion||terAlgorithmRef.version}`
         ].map(t=>`<span class="dkds-summary-chip dkds-chip quiet">${t}</span>`).join(''));
         const maxVg=r.terMaxByVg||[],maxVd=r.terMaxByVd||[];

@@ -5979,7 +5979,7 @@
         "states": [
           {
             "file": "src/plugins/ter-analysis/analysis-service.js",
-            "line": 138,
+            "line": 140,
             "kind": "property",
             "raw": "disabled",
             "state": "enabled",
@@ -5987,7 +5987,7 @@
           },
           {
             "file": "src/plugins/ter-analysis/analysis-service.js",
-            "line": 138,
+            "line": 140,
             "kind": "property",
             "raw": "disabled",
             "state": "enabled",
@@ -5995,7 +5995,7 @@
           },
           {
             "file": "src/plugins/ter-analysis/analysis-service.js",
-            "line": 138,
+            "line": 140,
             "kind": "property",
             "raw": "disabled",
             "state": "enabled",
@@ -6003,7 +6003,7 @@
           },
           {
             "file": "src/plugins/ter-analysis/analysis-service.js",
-            "line": 145,
+            "line": 147,
             "kind": "property",
             "raw": "checked",
             "state": "checked",
@@ -6011,7 +6011,7 @@
           },
           {
             "file": "src/plugins/ter-analysis/analysis-service.js",
-            "line": 138,
+            "line": 140,
             "kind": "class",
             "raw": "hidden",
             "state": "visible",

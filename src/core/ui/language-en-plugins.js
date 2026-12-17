@@ -489,6 +489,7 @@
   "Vth 默认分析参数已保存；当前工程与界面保持不变，新建或重置工程后生效。":"Vth defaults saved; the current project is unchanged, new or reset projects use them.",
   "示例 · 双向转移曲线":"Example · two-way transfer curve",
   "Vth 工作台已同步 § 条已分配转移曲线":"Vth workbench synced § assigned transfer curves",
+  "拟合线":"Fit line",
   "当前 Vth 工作台没有已分配数据；请使用顶部“导入数据”。":"No data assigned to the Vth workbench; use \"Import\" at the top.",
   "已载入 Vth 示例双向转移曲线":"Vth example curve loaded",
   "§ 组工程数据":"§ project data sets",
