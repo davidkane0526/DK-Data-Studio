@@ -127,13 +127,18 @@ async function run(browser){
     const viewportSnapshot=()=>page.evaluate(()=>[innerWidth,innerHeight,visualViewport.width,visualViewport.height,visualViewport.scale]);
     const gaps=()=>[nativeGap(styles.pluginButtonGroup),nativeGap(styles.pluginMeasureLayer),
       nativeGap(styles.nativeStatusItems),nativeGap(styles.nativeStatusMeasureLayer)];
-    const open=async(name='interface-density')=>{
+    const open=async(category)=>{
       const tab=await until(()=>app.root.findAllByType('Pressable').find(p=>p.props.accessibilityRole==='tab'),'native project tab');
       tab.props.onPress();
-      const label=name==='interface-density'?'界面管理 · 缩放与密度':'界面管理 · 状态栏';
-      const button=await until(()=>app.root.findAllByType('Text').find(n=>n.children.join('')===label),'native '+label);
-      button.parent.props.onPress();
-      await page.waitForSelector('.dkds-settings-overlay[data-dkds-profile]');
+      const button=await until(()=>app.root.findAllByType('Pressable').find(n=>n.props.accessibilityLabel==='界面管理'),'native interface hub');
+      assert.equal(app.root.findAllByType('Pressable').filter(n=>n.props.accessibilityLabel==='界面管理').length,1);
+      button.props.onPress();
+      await page.waitForSelector('[data-interface-hub=overview]');
+      if(category){
+        await page.locator('[data-interface-hub-advanced]>summary').tap();
+        await page.locator('[data-interface-category='+category+']').tap();
+        await page.waitForSelector('.dkds-settings-overlay:not([hidden]):not([data-interface-hub])');
+      }
     };
     await page.exposeFunction('androidPost',data=>{
       const row=JSON.parse(data);
@@ -153,7 +158,7 @@ async function run(browser){
       assert.equal(ready.primary,true);
       await until(()=>main().parent.parent.props.shell.ready,'rendered native shell');
     };
-    const overlay=page.locator('.dkds-settings-overlay[data-dkds-profile]');
+    const overlay=page.locator('.dkds-settings-overlay[data-dkds-profile]:not([hidden])');
     const button=action=>overlay.locator('[data-action="'+action+'"]');
     const density=overlay.locator('[data-setting-id="density"]');
     const percent=overlay.locator('[data-setting-id="percent"]');
@@ -176,7 +181,19 @@ async function run(browser){
     };
     const storage=()=>page.evaluate(()=>Object.fromEntries(Object.entries(localStorage)
       .filter(([k])=>k.includes('@core/interface.')).map(([k,v])=>[k.split('.').at(-1),JSON.parse(v)])));
-    const close=async action=>{await button(action).tap();await overlay.waitFor({state:'hidden'});};
+    const close=async(action,{keepHub=false}={})=>{
+      const actual=await overlay.elementHandle();
+      const advanced=await actual.evaluate(node=>!node.hasAttribute('data-interface-hub')&&!!document.querySelector('[data-interface-hub=overview]'));
+      await button(action).tap();
+      await page.waitForFunction(node=>!node.isConnected,actual);
+      if(advanced){
+        const hub=page.locator('[data-interface-hub=overview]:not([hidden])');
+        await hub.waitFor({state:'visible'});
+        if(keepHub)return;
+        await hub.locator('[data-action=cancel]').tap();
+      }
+      await overlay.waitFor({state:'hidden'});
+    };
     await launch();
     assert.equal(await page.evaluate(()=>window.DKDSUI.host.interfaceAppearance.supportsScale),true);
     await settled('default');
@@ -192,6 +209,51 @@ async function run(browser){
     await page.waitForFunction(()=>DKDSMobileHost.snapshot().projects.length===2);
     const before=await project();
     assert.equal(before.projects.find(p=>p.active).dirty,false);
+    if(process.env.DKDS_HUB_TEST==='1'){
+      const hub=page.locator('[data-interface-hub=overview]');
+      await open();
+      const constraints=()=>hub.locator('.dkds-settings-body').evaluate(el=>[el.clientWidth,el.scrollWidth]);
+      const width=await constraints();
+      assert.ok(width[1]-width[0]<=1,JSON.stringify(width));
+      assert.equal(await hub.locator('[data-interface-search]:visible').count(),0);
+      assert.equal(await hub.locator('[data-interface-category]:visible').count(),0);
+      assert.deepEqual(await hub.locator('[data-setting-preset]').allTextContents(),['80%','90%','100%','110%','125%','150%']);
+      const presetRows=await hub.locator('[data-setting-preset]').evaluateAll(nodes=>{
+        const counts=new Map();
+        for(const node of nodes){const y=Math.round(node.getBoundingClientRect().top);counts.set(y,(counts.get(y)||0)+1);}
+        return [...counts.values()];
+      });
+      assert.deepEqual(presetRows,physical.width<=420?[3,3]:[6]);
+      if(process.env.OUTPUT)await hub.locator('.dkds-settings-dialog').screenshot({path:path.join(process.env.OUTPUT,'interface-hub-'+physical.width+'.png')});
+      await density.selectOption('compact');await settled('compact');
+      const details=hub.locator('[data-interface-hub-advanced]>summary');
+      await details.tap();
+      const advancedWidth=await constraints();
+      assert.ok(advancedWidth[1]-advancedWidth[0]<=1,JSON.stringify(advancedWidth));
+      if(process.env.OUTPUT)await hub.locator('.dkds-settings-dialog').screenshot({path:path.join(process.env.OUTPUT,'interface-advanced-'+physical.width+'.png')});
+      await hub.locator('[data-interface-category=navigation]').tap();
+      assert.equal(await hub.evaluate(node=>node.inert),true);
+      await overlay.getByRole('button',{name:'返回界面管理'}).waitFor();
+      await page.keyboard.press('Escape');
+      await hub.waitFor({state:'visible'});
+      assert.equal(await density.inputValue(),'compact');
+      assert.equal(await page.evaluate(()=>document.activeElement.dataset.interfaceCategory),'navigation');
+      assert.deepEqual(await storage(),{});
+      await close('apply');await settled('compact');
+      assert.equal((await storage()).mobileAppearance.density,'compact');
+      await open();await density.selectOption('spacious');await settled('spacious');
+      await close('cancel');await settled('compact');
+      await open();await details.tap();await hub.locator('[data-interface-reset]').tap();
+      await close('cancel',{keepHub:true});await settled('compact');
+      await hub.locator('[data-interface-reset]').tap();
+      await close('apply');await settled('default');
+      assert.deepEqual(await storage(),{});
+      assert.deepEqual(await project(),before);
+      assert.deepEqual(notices,[]);assert.deepEqual(errors,[]);
+      console.log('Mobile interface hub PASS',JSON.stringify({width,advancedWidth,profile:before.viewport,
+        nativeDrawerEntries:1,presetRows,focusReturned:true,previewSavedOnlyOnApply:true,resetPreservedProject:true,realBridge:true,nativePrimitives:'test renderer'}));
+      return;
+    }
     await page.evaluate(async()=>{
       const chart=document.createElement('div');
       chart.style.cssText='position:fixed;bottom:0;left:0;width:188px;height:124px;pointer-events:none';
@@ -451,7 +513,7 @@ async function run(browser){
     await close('apply');
     await settled('default');
     assert.deepEqual(await storage(),{});
-    await open('status-layout');
+    await open('status');
     const statusWidth=await overlay.locator('.dkds-settings-body').evaluate(node=>[node.clientWidth,node.scrollWidth]);
     assert.ok(statusWidth[1]-statusWidth[0]<=1,JSON.stringify(statusWidth));
     const fields=await overlay.locator('[data-setting-id]').evaluateAll(nodes=>nodes.map(n=>n.dataset.settingId));
@@ -463,17 +525,17 @@ async function run(browser){
     await close('cancel');
     assert.equal(await showsStatus(),true);
     assert.deepEqual(await storage(),{});
-    await open('status-layout');
+    await open('status');
     await overlay.locator('[data-setting-id="'+item+'"]').uncheck();
     await close('apply');
     assert.equal(await showsStatus(),false);
     assert((await storage()).statusBar);
-    await open('status-layout');
+    await open('status');
     await button('reset').tap();
     await close('apply');
     assert.equal(await showsStatus(),true);
     assert.deepEqual(await storage(),{});
-    if(process.env.DKDS_LAYOUT_TEST)await require('./mobile-workspace-layout.cjs')({app,page,until,close,button,overlay,project,main,storage});
+    if(process.env.DKDS_LAYOUT_TEST)await require('./mobile-workspace-layout.cjs')({app,page,until,open,close,button,overlay,project,main,storage});
     assert.deepEqual(notices,[]);
     assert.deepEqual(errors,[]);
     assert.ok(acks.every(ack=>ack.stages>=1));

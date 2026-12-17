@@ -29,7 +29,7 @@ html[data-dkds-host="mobile"].react-native-client [data-dkds-profile] .dkds-sett
   }
 }
 @media (max-width:340px){
-  html[data-dkds-host="mobile"].react-native-client [data-dkds-profile] .dkds-settings-body :has(>[data-setting-preset]){
+  html[data-dkds-host="mobile"].react-native-client [data-dkds-profile] .dkds-settings-body :has(>[data-setting-preset]):not([data-interface-hub-presets]){
     display:grid;grid-template-columns:repeat(3,minmax(0,1fr));min-width:0;
   }
   html[data-dkds-host="mobile"].react-native-client [data-dkds-profile] .dkds-settings-dialog>footer{

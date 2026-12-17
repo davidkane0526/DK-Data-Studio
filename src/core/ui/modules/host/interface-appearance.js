@@ -86,7 +86,7 @@ function installInterfaceAppearance(tableRows,register){
   const ready=bridge.request('register',read()).catch(error=>({primary:false,error}));
   let primary=false;
   ready.then(result=>{primary=result.primary;});
-  function open(){
+  function open(dialogOptions={}){
     if(!primary)return null;
     if(store.dialog?.isConnected)return store.dialog;
     const en=window.DKDSLanguage?.current?.()==='en',initial=read(),limits=preflight().limits;
@@ -126,15 +126,16 @@ function installInterfaceAppearance(tableRows,register){
         (en?'Scale is fixed at 100% on this device.':'当前设备的缩放固定为 100%。');
     }
     const fields=[{id:'density',label:en?'Control density':'控件密度',type:'select',options,
-      description:mobile?'':(en?'An explicit table row spacing takes priority.':'已单独设置的表格行距优先。')}];
+      description:mobile||dialogOptions.title?'':(en?'An explicit table row spacing takes priority.':'已单独设置的表格行距优先。')}];
     if(scale)fields.unshift({id:'percent',label:en?'UI scale (%)':'界面缩放 (%)',type:'number',min:80,max:150,step:1,
       presets:limits.presets.map(v=>({value:Math.round(v*100),label:Math.round(v*100)+'%'}))});
-    return store.open({form:{
+    return store.open({...dialogOptions,form:{
       profile:true,transfer,values:formValues(initial),defaults:formValues(normal),fields,
       async preview(draft){
         try{
           const next=profile(draft);
           await project(next);
+          if(same(next,initial))return '';
           return en?'Preview only. Apply to save.':'正在预览，点击应用后保存。';
         }catch(error){throw new Error(describeError(error,en));}
       },

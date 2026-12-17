@@ -61,7 +61,7 @@ async function launch(){
   await main.loadFile(path.join(root,'src/index.html'));
   await delay(800);
   await run(main,'DKDSUI.host.interfaceAppearance.ready');
-  await waitFor('!document.getElementById("interfaceAppearanceBtn").classList.contains("hidden")');
+  await waitFor('!document.getElementById("interfaceIndexBtn").classList.contains("hidden")');
 }
 async function openAux(id,prewarm){
   aux.createOrFocusAuxiliaryWindow(main,{activityId:id,projectTabId:'fixture',project:{version:1,name:'Fixture',plugins:{},datasets:[]},
@@ -78,8 +78,8 @@ async function openAux(id,prewarm){
 const click=selector=>run(main,`document.querySelector(${JSON.stringify(selector)}).click()`);
 async function open(){
   await click('#manageMenuBtn');
-  await waitFor('document.getElementById("interfaceAppearanceBtn").getClientRects().length');
-  await click('#interfaceAppearanceBtn');
+  await waitFor('document.getElementById("interfaceIndexBtn").getClientRects().length');
+  await click('#interfaceIndexBtn');
   await waitFor('!!document.querySelector("[data-setting-id=percent]")');
 }
 app.whenReady().then(launch).then(check).then(()=>app.exit(0)).catch(error=>{
@@ -167,7 +167,14 @@ async function settled(percent,density='default'){
 }
 const storage=()=>run(main,`Object.keys(localStorage).filter(k=>k.endsWith('.@core/interface.desktopAppearance')).map(k=>JSON.parse(localStorage.getItem(k)))`);
 const finish=async action=>{
-  await click('.dkds-settings-overlay [data-action="'+action+'"]');
+  const target='.dkds-settings-overlay:not([hidden])';
+  const inAdvanced=await run(main,`(()=>{window.__closingInterface=document.querySelector('${target}');return !window.__closingInterface?.hasAttribute('data-interface-hub')&&!!document.querySelector('[data-interface-hub=overview]');})()`);
+  await click(target+' [data-action="'+action+'"]');
+  await waitFor('!window.__closingInterface?.isConnected');
+  if(inAdvanced){
+    await waitFor('!!document.querySelector("[data-interface-hub=overview]:not([hidden]) [data-action=cancel]")');
+    await click('[data-interface-hub=overview] [data-action=cancel]');
+  }
   await waitFor('!document.querySelector(".dkds-settings-overlay")');
 };
 async function checkTouch(){
@@ -310,7 +317,7 @@ async function check(){
   await open();await setField('percent',125);await settled(125,'compact');
   const loaded=new Promise(resolve=>main.webContents.once('did-finish-load',resolve));
   main.webContents.reload();await loaded;
-  await waitFor('!document.getElementById("interfaceAppearanceBtn").classList.contains("hidden")');
+  await waitFor('!document.getElementById("interfaceIndexBtn").classList.contains("hidden")');
   await settled(113,'compact');assert.deepEqual(await storage(),saved);
   await open();await click('.dkds-settings-overlay [data-action="reset"]');
   await settled(100);assert.deepEqual(await storage(),saved);

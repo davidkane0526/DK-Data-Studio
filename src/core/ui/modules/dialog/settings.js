@@ -65,7 +65,7 @@ const {hostState, esc, resolveElement, isTypingTarget, cleanupCall}=require('../
     overlay.addEventListener('keydown',event=>{
       event.stopPropagation(); // do not also undo, navigate or deselect the project
       if(event.key!=='Tab')return;
-      const items=[...dialog.querySelectorAll('button:enabled,input:enabled,select:enabled')]
+      const items=[...dialog.querySelectorAll('button:enabled,input:enabled,select:enabled,textarea:enabled,summary')]
         .filter(node=>node.tabIndex>=0&&node.getClientRects().length);
       const first=items[0],last=items.at(-1);
       if(first&&event.target===(event.shiftKey?first:last)){
@@ -163,13 +163,15 @@ const {hostState, esc, resolveElement, isTypingTarget, cleanupCall}=require('../
       input.dataset.settingId=String(field.id||'');return input;
     }
     controlValue(field,input){const type=String(field?.type||'text');if(type==='boolean'||type==='checkbox')return !!input.checked;if(type==='number'){const n=Number(input.value);return Number.isFinite(n)?n:(field.default??this.spec.defaults?.[field.id]??null);}return String(input.value??'');}
-    close(){
-      const opener=this.dialog?.__dkdsReturnFocus;
-      this.dialog?.remove?.();this.dialog=null;
-      if(opener?.isConnected)opener.focus?.({preventScroll:true});
+    close(reason='close'){
+      const overlay=this.dialog,opener=overlay?.__dkdsReturnFocus;
+      this.dialog=null;overlay?.remove?.();
+      if(opener?.isConnected&&!opener.closest?.('[inert]'))opener.focus?.({preventScroll:true});
+      overlay?.dispatchEvent?.(new CustomEvent('dkds:settings-closed',{detail:{reason}}));
     }
     open(options={}){
-      this.close();const overlay=document.createElement('div');overlay.className='dkds-settings-overlay dkds-overlay';overlay.dataset.dkdsOverlayStack='foreground';overlay.innerHTML=`<section class="dkds-settings-dialog dkds-dialog-shell" role="dialog" aria-modal="true"><header><div><strong>${esc(options.title||this.spec.title||'插件设置')}</strong>${this.spec.description?`<span>${esc(this.spec.description)}</span>`:''}</div><button type="button" class="dkds-panel-close-button" data-action="close" aria-label="关闭">×</button></header><div class="dkds-settings-body"></div><footer><button type="button" data-action="reset">恢复默认</button><span></span><button type="button" data-action="cancel">取消</button><button type="button" class="primary" data-action="apply">应用</button></footer></section>`;globalThis.DKDSMaterialSurface?.apply?.(overlay.querySelector('.dkds-settings-dialog'),'elevated');
+      this.close('replace');const description=options.description??this.spec.description;
+      const overlay=document.createElement('div');overlay.className='dkds-settings-overlay dkds-overlay';overlay.dataset.dkdsOverlayStack='foreground';overlay.innerHTML=`<section class="dkds-settings-dialog dkds-dialog-shell" role="dialog" aria-modal="true"><header><div><strong>${esc(options.title||this.spec.title||'插件设置')}</strong>${description?`<span>${esc(description)}</span>`:''}</div><button type="button" class="dkds-panel-close-button" data-action="close" aria-label="关闭">×</button></header><div class="dkds-settings-body"></div><footer><button type="button" data-action="reset">恢复默认</button><span></span><button type="button" data-action="cancel">取消</button><button type="button" class="primary" data-action="apply">应用</button></footer></section>`;globalThis.DKDSMaterialSurface?.apply?.(overlay.querySelector('.dkds-settings-dialog'),'elevated');
       document.body.appendChild(overlay);this.dialog=overlay;const body=overlay.querySelector('.dkds-settings-body'),controls=new Map(),form=options.form,current=form?.values||this.get();
       for(const field of form?.fields||this.spec.fields||[]){if(!field?.id)continue;const row=document.createElement('label');row.className=`dkds-settings-field ${String(field.type||'text')==='boolean'||String(field.type||'text')==='checkbox'?'is-check':''}`;const text=document.createElement('span');text.className='dkds-settings-label';text.textContent=String(field.label||field.id);const input=this.createControl(field,current[field.id]);controls.set(String(field.id),{field,input});if(String(field.type||'')==='boolean'||String(field.type||'')==='checkbox'){row.append(input,text);}else{row.append(text,input);}if(field.description){const help=document.createElement('small');help.textContent=String(field.description);row.appendChild(help);}body.appendChild(row);}
       const collect=()=>{
@@ -216,13 +218,13 @@ const {hostState, esc, resolveElement, isTypingTarget, cleanupCall}=require('../
       }
       const resetProfile=form?.transfer&&window.DKDSComponents?
         profileActions({body,transfer:form.transfer,controls,collect,updatePreview,feedback}):null;
-      const complete=operation=>{
-        if(!operation?.then){this.close();return;}
+      const complete=(operation,reason)=>{
+        if(!operation?.then){this.close(reason);return;}
         busy=true;revision++;
         overlay.setAttribute('aria-busy','true');
         const items=[...overlay.querySelectorAll('button:enabled,input:enabled,select:enabled')];
         for(const item of items)item.disabled=true;
-        operation.then(()=>this.close(),err=>{
+        operation.then(()=>this.close(reason),err=>{
           busy=false;overlay.removeAttribute('aria-busy');
           preview?.removeAttribute('aria-busy');
           for(const item of items)item.disabled=false;
@@ -231,7 +233,7 @@ const {hostState, esc, resolveElement, isTypingTarget, cleanupCall}=require('../
       };
       const finish=action=>{
         if(busy)return;
-        if(action!=='apply'&&action!=='reset'){complete(form?.cancel?.());return;}
+        if(action!=='apply'&&action!=='reset'){complete(form?.cancel?.(),action);return;}
         const reset=action==='reset';
         let next;
         if(form){
@@ -239,7 +241,7 @@ const {hostState, esc, resolveElement, isTypingTarget, cleanupCall}=require('../
           // until Apply. Cancel never overwrites the last saved settings.
           feedback();
           if(!reset){
-            try{complete(form.submit(collect(),resetDraft));}
+            try{complete(form.submit(collect(),resetDraft),action);}
             catch(err){feedback(String(err?.message||'无法保存设置。'),true);}
             return;
           }
@@ -255,7 +257,7 @@ const {hostState, esc, resolveElement, isTypingTarget, cleanupCall}=require('../
         const detail=reset?{surface:this,reset:true}:{surface:this};
         try{this.spec.onApply?.(next,detail);}catch(err){console.warn('[DKDS settings apply]',err);}
         try{options.onApply?.(next,detail);}catch{}
-        if(!reset)this.close();
+        if(!reset)this.close(action);
       };
       overlay.addEventListener('click',event=>{const action=event.target?.closest?.('[data-action]')?.dataset?.action;if(action)finish(action);else if(event.target===overlay)finish('cancel');});overlay.addEventListener('keydown',event=>{if(event.key==='Escape'){event.preventDefault();finish('cancel');}});Promise.resolve().then(()=>overlay.querySelector('select,input,button')?.focus?.());return overlay;
     }

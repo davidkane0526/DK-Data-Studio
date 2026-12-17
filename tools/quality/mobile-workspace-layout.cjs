@@ -2,25 +2,16 @@
 // Shared hook for mobile-interface-appearance.cjs. Uses the actual React
 // drawer, native command bridge and staged WebView, not direct host calls.
 const assert=require('node:assert/strict');
-module.exports=async function test({app,page,until,close,button,overlay,project,main,storage}){
+module.exports=async function test({app,page,until,open,close,button,overlay,project,main,storage}){
   const nativeText=text=>app.root.findAllByType('Text').find(n=>n.children.join('')===text);
   const pressable=name=>app.root.findAllByType('Pressable').find(n=>n.props.accessibilityLabel===name);
-  const open=async label=>{
-    const tab=await until(()=>app.root.findAllByType('Pressable').find(p=>p.props.accessibilityRole==='tab'),'native project tab');
-    tab.props.onPress();
-    const entry=await until(()=>nativeText(label),'native '+label);
-    entry.parent.props.onPress();
-    await overlay.waitFor({state:'visible'});
-    const widths=await overlay.locator('.dkds-settings-body').evaluate(n=>[n.clientWidth,n.scrollWidth]);
-    assert.ok(widths[1]-widths[0]<=1,label+' '+JSON.stringify(widths));
-  };
   const field=key=>overlay.locator('[data-setting-id="'+key+'"]');
   const set=async(key,value)=>{
     const input=field(key);
     if(!await input.isVisible())await input.locator('xpath=ancestor::details/summary').tap();
     await input.selectOption(value);
   };
-  const nav=()=>open('导航与工具栏'),workspace=()=>open('工作区布局');
+  const nav=()=>open('navigation'),workspace=()=>open('workspace');
   const before=await project(),saved=await storage();
   const shell=()=>main().parent.parent.props.shell;
   const ter='activity/builtin.ter-analysis/ter/:mode';
@@ -46,14 +37,15 @@ module.exports=async function test({app,page,until,close,button,overlay,project,
   expand.parent.parent.parent.props.onPress();
   await until(()=>nativeText('TER分析'),'retained workspace');
   dismiss();
-  const index=()=>open('界面管理 · 搜索与恢复');
-  await index();await field('query').fill('固定');
+  const index=()=>open(),advanced=()=>overlay.locator('[data-interface-hub-advanced]>summary').tap();
+  const restore=async()=>{await index();await advanced();await overlay.locator('[data-interface-reset]').tap();};
+  await index();await advanced();await overlay.locator('[data-interface-search]').fill('固定');
   assert.equal(await overlay.locator('[data-interface-category]:visible').count(),1);
   await overlay.locator('[data-interface-category=navigation]').tap();
   assert.equal(await field(ter).inputValue(),'overflow');await close('cancel');
-  await index();await overlay.locator('[data-interface-reset]').tap();await close('cancel');
+  await restore();await close('cancel');
   assert.equal(shell().activities[0].id,'pulse');
-  await index();await overlay.locator('[data-interface-reset]').tap();await close('apply');
+  await restore();await close('apply');
   await until(()=>shell().activities[0].id==='resonance','activity reset');
   await workspace();await set('profile','focus');
   await field('name').fill('移动布局');assert.equal(await field('columns').inputValue(),'1');

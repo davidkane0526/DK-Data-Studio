@@ -1,3 +1,8 @@
+# 3.72.62
+
+- Consolidate Interface Settings into one desktop menu and Android drawer entry. Scale and density are available immediately; navigation, workspace layouts, status bar, table spacing and preference transfer are grouped under Advanced.
+- Keep appearance preview live while visiting an advanced editor, preserve saved workspaces and project data, and provide a clear way back. Narrow screens show scale presets in two rows of three.
+
 # 3.72.61
 
 - Expose the optional `ui.unit-templates.presentation` package requirement without changing Unit defaults.

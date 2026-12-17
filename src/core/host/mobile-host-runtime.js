@@ -198,8 +198,10 @@
         if(!(await appearance?.ready)?.primary||!appearance.open())throw new Error('无法同步显示设置，请重新打开软件。');
         return true;
       },
-      'system.interfaceIndex':()=>{
-        if(!window.DKDSUI?.host?.interfaceIndex?.open())throw new Error('界面设置服务不可用。');
+      'system.interfaceIndex':async()=>{
+        const host=window.DKDSUI?.host;
+        await host?.interfaceAppearance?.ready;
+        if(!host?.interfaceIndex?.open())throw new Error('界面设置服务不可用。');
         return true;
       },
       'system.interfaceNavigation':()=>{

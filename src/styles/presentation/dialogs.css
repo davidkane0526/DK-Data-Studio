@@ -35,3 +35,8 @@ body.dkds-modern-ui .menu-anchor[data-menu-align="left"]>.command-menu{left:0;ri
 .command-menu kbd{border:0;background:transparent;color:var(--text-tertiary)}
 .dkds-tooltip-key{color:var(--text-secondary)}
 .plugin-export-context{color:var(--dkui-text-soft);border-bottom:1px solid var(--dkui-divider);background:var(--dkui-surface-soft)}
+
+[data-interface-hub-advanced],[data-interface-hub-tools]{border-block-start:1px solid var(--divider-subtle,transparent)}
+[data-interface-hub-common]>p,[data-interface-hub-options]>.dkds-interface-option>small{color:var(--text-secondary)}
+[data-interface-hub-presets]{border-radius:6px;background:var(--surface-secondary)}
+[data-interface-hub-presets]>[aria-pressed="true"]{background:var(--accent-soft);color:var(--accent-primary)}

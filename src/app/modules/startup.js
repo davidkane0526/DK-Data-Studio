@@ -19,39 +19,14 @@ async function startApplication(){
     configureAutomationTests();runtime?.open?.();
   },true);
   await initializePluginArchitecture();
-  const appearanceButton=$('#interfaceAppearanceBtn'),appearance=window.DKDSUI?.host?.interfaceAppearance;
-  if(appearanceButton&&appearance?.open&&globalThis.__DKDS_HOST_KIND__==='desktop'){
-    appearance.ready.then(result=>{
-      if(result.error)throw result.error;
-      if(!result.primary)return;
-      appearanceButton.classList.remove('hidden');
-      appearanceButton.addEventListener('click',()=>appearance.open());
-    }).catch(()=>setStatus('无法同步显示设置，请重新打开软件。'));
-  }
-  const directory=$('#interfaceIndexBtn');
-  if(directory&&window.DKDSUI?.host?.interfaceIndex&&['desktop','web'].includes(globalThis.__DKDS_HOST_KIND__)){
-    directory.classList.remove('hidden');
-    directory.addEventListener('click',()=>window.DKDSUI.host.interfaceIndex.open());
-  }
-  const workspaces=$('#workspaceProfilesBtn');
-  if(workspaces&&window.DKDSUI?.host?.workspaceProfiles&&['desktop','web'].includes(globalThis.__DKDS_HOST_KIND__)){
-    workspaces.classList.remove('hidden');
-    workspaces.addEventListener('click',()=>window.DKDSUI.host.workspaceProfiles.open());
-  }
-  const navigation=$('#interfaceNavigationBtn');
-  if(navigation&&window.DKDSUI?.host?.navigation&&['desktop','web'].includes(globalThis.__DKDS_HOST_KIND__)){
-    navigation.classList.remove('hidden');
-    navigation.addEventListener('click',()=>window.DKDSUI.host.navigation.open());
-  }
-  const layout=$('#statusLayoutBtn'),preferences=window.DKDSPlugins?.statusBar?.preferences;
-  if(layout&&preferences?.open&&['desktop','web'].includes(globalThis.__DKDS_HOST_KIND__)){
-    layout.classList.remove('hidden');
-    layout.addEventListener('click',()=>preferences.open());
-  }
-  const rowsButton=$('#tableRowsBtn'),tableRows=window.DKDSUI?.host?.tableRows;
-  if(rowsButton&&tableRows?.open){
-    rowsButton.classList.remove('hidden');
-    rowsButton.addEventListener('click',()=>tableRows.open());
+  const interfaceButton=$('#interfaceIndexBtn'),interfaceHost=window.DKDSUI?.host;
+  if(interfaceButton&&interfaceHost?.interfaceIndex&&['desktop','web'].includes(globalThis.__DKDS_HOST_KIND__)){
+    interfaceButton.classList.remove('hidden');
+    interfaceButton.addEventListener('click',async()=>{
+      const appearance=await interfaceHost.interfaceAppearance?.ready;
+      interfaceHost.interfaceIndex.open();
+      if(appearance?.error)setStatus('无法同步显示设置，请重新打开软件。');
+    });
   }
   bindSuperWorkspaceControls();
   applySuperWorkspace(window.DKDSPlugins?.workspace?.super?.());

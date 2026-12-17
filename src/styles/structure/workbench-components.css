@@ -168,6 +168,27 @@ body.dkds-table-resizing *{cursor:col-resize;}
 .dkds-settings-field small{grid-column:1/-1;font-size:var(--ui-font-tiny,10px);line-height:1.45;}
 .dkds-settings-dialog>footer{--dkds-settings-footer-action-height:31px;--dkds-settings-footer-action-padding-block:6px;--dkds-settings-footer-action-padding-inline:10px;display:grid;grid-template-columns:auto 1fr auto auto;gap:8px;padding:11px 16px;}.dkds-settings-dialog>footer button{height:var(--dkds-settings-footer-action-height);min-height:var(--dkds-settings-footer-action-height);padding-block:var(--dkds-settings-footer-action-padding-block);padding-inline:var(--dkds-settings-footer-action-padding-inline);}
 
+/* The interface hub groups the existing settings controls, not the workspaces. */
+[data-interface-hub="dialog"]>header strong{font-size:var(--ui-font-headline,16px)}
+[data-interface-hub-common],[data-interface-hub-content]{display:grid;gap:10px;min-inline-size:0}
+[data-interface-hub-common]>h2{font-size:var(--ui-font-size,13px);line-height:1.4;margin:0}
+[data-interface-hub-common]>p,[data-interface-hub-content]>p{margin:0;line-height:1.5}
+[data-interface-hub-common]>.dkds-settings-field{grid-template-columns:minmax(104px,1fr) minmax(100px,160px)}
+[data-interface-hub-presets]{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:var(--plugin-action-gap,6px)}
+[data-interface-hub-presets]>[data-setting-preset]{min-inline-size:0;min-block-size:var(--dkds-touch-target,30px);justify-content:center}
+[data-interface-hub-preview]:empty{display:none}
+[data-interface-hub-advanced]>summary{cursor:pointer;line-height:1.5;font-weight:650;padding-block:9px}
+[data-interface-hub-content]{padding-block:3px 7px}
+[data-interface-hub-options]{display:grid;gap:2px}
+[data-interface-hub-options]>.dkds-interface-option{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 10px;text-align:start;padding:8px;min-block-size:var(--dkds-touch-target,30px);white-space:normal}
+[data-interface-hub-options]>.dkds-interface-option>strong,[data-interface-hub-options]>.dkds-interface-option>small{grid-column:1}
+[data-interface-hub-options]>.dkds-interface-option::after{content:'›';grid-area:1/2/span 2;align-self:center}
+[data-interface-hub-tools]{display:grid;gap:6px;justify-items:start;padding-block-start:7px}
+@media (max-width:420px){
+  [data-interface-hub="dialog"]>.dkds-settings-body{padding-inline:12px}
+  [data-interface-hub-presets]{grid-template-columns:repeat(3,minmax(0,1fr))}
+}
+
 /* Core-owned per-workbench data import action (Plugin API 1.19). */
 .dkds-core-workbench-import-slot{margin-left:auto;display:flex;align-items:center;gap:6px;min-width:0;}
 .dkds-core-workbench-import-slot+.dkds-plugin-header-actions{margin-left:6px;}

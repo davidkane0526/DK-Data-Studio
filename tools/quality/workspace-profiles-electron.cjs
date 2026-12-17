@@ -4,7 +4,8 @@
 const assert=require('node:assert/strict');
 module.exports=async function profiles({main,run,waitFor,click,finish,delay,errors,ipcMain,pageFixture}){
   const js=expression=>run(main,expression);
-  const selector=id=>'[data-setting-id="'+id+'"]';
+  const visible='[data-dkds-profile]:not([hidden])';
+  const selector=id=>visible+' [data-setting-id="'+id+'"]';
   const data='activity/builtin.resonance-workbench/resonance/:mode';
   const ter='activity/builtin.ter-analysis/ter/:mode',pulse='activity/builtin.pulse-analysis/pulse/';
   const prefix='surface/builtin.resonance-workbench/resonance/';
@@ -17,14 +18,21 @@ module.exports=async function profiles({main,run,waitFor,click,finish,delay,erro
     for(const name of ['input','change'])input.dispatchEvent(new Event(name,{bubbles:true}));
   })()`);
   const val=id=>js(`document.querySelector(${JSON.stringify(selector(id))}).value`);
-  const entry=async id=>{
+  const index=async()=>{
     await click('#manageMenuBtn');
-    await waitFor('document.getElementById("'+id+'").getClientRects().length');
-    await click('#'+id);
-    await waitFor('document.querySelector("[data-dkds-profile] [data-setting-id]")!==null');
+    await waitFor('document.getElementById("interfaceIndexBtn").getClientRects().length');
+    assert.equal(await js('[...document.querySelectorAll("#manageMenu>button")].filter(n=>n.textContent.trim().startsWith("界面管理")).length'),1);
+    await click('#interfaceIndexBtn');
+    await waitFor('!!document.querySelector("[data-interface-hub=overview] [data-setting-id=percent]")');
   };
-  const nav=()=>entry('interfaceNavigationBtn'),layout=()=>entry('workspaceProfilesBtn');
-  const reset=()=>click('[data-dkds-profile] [data-action=reset]');
+  const advanced=()=>click('[data-interface-hub-advanced]>summary');
+  const entry=async category=>{
+    await index();await advanced();
+    await click('[data-interface-category='+category+']');
+    await waitFor('!!document.querySelector("[data-dkds-profile]:not([hidden]):not([data-interface-hub]) [data-setting-id]")');
+  };
+  const nav=()=>entry('navigation'),layout=()=>entry('workspace');
+  const reset=()=>click('[data-dkds-profile]:not([hidden]) [data-action=reset]');
   const read=()=>js(`(()=>{
     const grid=document.querySelector('#reswinGroupGrid').__dkdsGridController;
     const frame=grid.container.closest('.dkds-plugin-canvas-frame')||document.querySelector('[data-plugin-workspace-owner="builtin.resonance-workbench"] .dkds-plugin-canvas-frame');
@@ -36,10 +44,10 @@ module.exports=async function profiles({main,run,waitFor,click,finish,delay,erro
       toolbar:[...document.querySelectorAll('#pluginToolbarAnalysis .plugin-toolbar-btn:not(.plugin-activity-hidden)')].map(b=>b.textContent),
       project:DKDSPresentation.model.project().items};
   })()`);
-  const error=()=>waitFor('!!document.querySelector("[data-dkds-profile] [role=alert]")');
+  const error=()=>waitFor('!!document.querySelector("[data-dkds-profile]:not([hidden]) [role=alert]")');
   const importDraft=async data=>{
     await js(`(()=>{
-      const input=document.querySelector('[data-dkds-profile] input[type=file]');
+      const input=document.querySelector('[data-dkds-profile]:not([hidden]) input[type=file]');
       const files=new DataTransfer();files.items.add(new File([${JSON.stringify(JSON.stringify(data))}],'layout.json'));
       input.files=files.files;input.dispatchEvent(new Event('change',{bubbles:true}));
     })()`);await delay(45);
@@ -58,7 +66,7 @@ module.exports=async function profiles({main,run,waitFor,click,finish,delay,erro
       main.webContents.sendInputEvent({type,x,y,button:'left',clickCount:1});await delay(45);
     }
     await delay(140);
-    if(!exported)console.log('Export diagnostics',await js('document.querySelector("[data-dkds-profile] .dkds-settings-body").innerText.slice(0,260)'),x,y,await js('document.elementFromPoint('+x+','+y+').outerHTML.slice(0,155)'));
+    if(!exported)console.log('Export diagnostics',await js('document.querySelector("[data-dkds-profile]:not([hidden]) .dkds-settings-body").innerText.slice(0,260)'),x,y,await js('document.elementFromPoint('+x+','+y+').outerHTML.slice(0,155)'));
     assert.ok(exported,'Missing layout export');return exported;
   };
   await waitFor('!DKDSPlugins.startupState().deferredPending');
@@ -104,7 +112,7 @@ module.exports=async function profiles({main,run,waitFor,click,finish,delay,erro
   await click('[data-profile-action=undo]');assert.equal(await val(left),'0');
   await importDraft(file2);await set('name','测试方案');
   await js(`window.savedSet=Storage.prototype.setItem;Storage.prototype.setItem=function(k,v){if(k.includes('Workspace/'))throw new Error('quota');return savedSet.call(this,k,v);};true`);
-  await click('[data-dkds-profile] [data-action=apply]');await error();
+  await click('[data-dkds-profile]:not([hidden]) [data-action=apply]');await error();
   await js('Storage.prototype.setItem=window.savedSet;true');assert.deepEqual(await read(),after);
   await finish('apply');await delay(260);
   const assertLayout=state=>{
@@ -126,23 +134,23 @@ module.exports=async function profiles({main,run,waitFor,click,finish,delay,erro
   await waitFor('window.DKDSPlugins&&!DKDSPlugins.startupState().deferredPending&&!!document.querySelector("#reswinGroupGrid")');
   await delay(420);
   const restored=await read();assertLayout(restored);assert.deepEqual(restored.ids,after.ids);assert.deepEqual(restored.toolbar,after.toolbar);
-  const index=()=>entry('interfaceIndexBtn');
-  const restoreAll=()=>click('[data-interface-reset]');
-  await index();await set('query','停靠');
+  const restoreAll=async()=>{await advanced();await click('[data-interface-reset]');};
+  await index();await advanced();
+  await js("(()=>{const search=document.querySelector('[data-interface-search]');search.value='停靠';search.dispatchEvent(new Event('input',{bubbles:true}));})()");
   assert.equal(await js("document.querySelectorAll('[data-interface-category]:not([hidden])').length"),1);
   await click('[data-interface-category=workspace]');assert.equal(await val('profile'),'current');await finish('cancel');
-  await entry('tableRowsBtn');await set('mode','spacious');await finish('apply');
-  await entry('statusLayoutBtn');
-  const statusField=await js(`document.querySelector('[data-setting-id$=":visible"]').dataset.settingId`);
+  await entry('table');await set('mode','spacious');await finish('apply');
+  await entry('status');
+  const statusField=await js(`document.querySelector('[data-dkds-profile]:not([hidden]) [data-setting-id$=":visible"]').dataset.settingId`);
   await set(statusField,false);await finish('apply');
-  await entry('interfaceAppearanceBtn');await set('percent',110);await set('density','compact');await finish('apply');
+  await index();await set('percent',110);await set('density','compact');await finish('apply');
   const globals=()=>js("Object.fromEntries(Object.entries(localStorage).filter(([k])=>k.includes('@core/interface.')&&!k.includes('Workspace/')))");
   const custom=await globals();
   assert.equal(Object.keys(custom).length,4);assert.ok(Math.abs(main.webContents.getZoomFactor()-1.10)<.001);
   await index();await restoreAll();await finish('cancel');assert.deepEqual(await globals(),custom);
   await index();await restoreAll();
   await js(`window.savedRemove=Storage.prototype.removeItem;Storage.prototype.removeItem=function(k){if(k.endsWith('.statusBar'))throw new Error('denied');return savedRemove.call(this,k);};true`);
-  await click('[data-dkds-profile] [data-action=apply]');await error();
+  await click('[data-dkds-profile]:not([hidden]) [data-action=apply]');await error();
   await js('Storage.prototype.removeItem=window.savedRemove;true');assert.deepEqual(await globals(),custom);
   assert.ok(Math.abs(main.webContents.getZoomFactor()-1.10)<.001);
   await finish('apply');await delay(260);assert.deepEqual(await globals(),{});

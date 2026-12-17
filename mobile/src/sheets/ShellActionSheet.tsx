@@ -119,29 +119,11 @@ function ProjectDrawer({ density, shell, palette, onAction, onClose, onVersionPr
               <ProjectRow key={project.id} project={project} palette={palette} onSwitch={() => run('project-switch', { id: project.id })} onDelete={() => run('project-close', { id: project.id }, true)} />
             ))}
             {!(shell.projects || []).length ? <Text style={[shellStyles.emptyText, { color: palette.textSoft }]}>当前没有项目标签。</Text> : null}
-            {density && shell.ready ? (
-              <Pressable accessibilityRole="button" onPress={() => run('interface-index')} style={[shellStyles.projectQuickButton, { backgroundColor: palette.surfaceSoft, borderColor: palette.controlBorder }]}>
-                <Text style={[shellStyles.projectQuickButtonText, { color: palette.text }]}>界面管理 · 搜索与恢复</Text>
-              </Pressable>
-            ) : null}
-            {density && shell.ready ? (
-              <View style={shellStyles.projectQuickActions}>
-                <Pressable accessibilityRole="button" onPress={() => run('interface-navigation')} style={[shellStyles.projectQuickButton, { backgroundColor: palette.surfaceSoft, borderColor: palette.controlBorder }]}>
-                  <Text style={[shellStyles.projectQuickButtonText, { color: palette.text }]}>导航与工具栏</Text>
-                </Pressable>
-                <Pressable accessibilityRole="button" onPress={() => run('workspace-profiles')} style={[shellStyles.projectQuickButton, { backgroundColor: palette.surfaceSoft, borderColor: palette.controlBorder }]}>
-                  <Text style={[shellStyles.projectQuickButtonText, { color: palette.text }]}>工作区布局</Text>
-                </Pressable>
-              </View>
-            ) : null}
           </ScrollView>
           {density && shell.ready ? (
             <View style={shellStyles.projectQuickActions}>
-              <Pressable accessibilityRole="button" onPress={() => run('interface-density')} style={[shellStyles.projectQuickButton, { backgroundColor: palette.surfaceSoft, borderColor: palette.controlBorder }]}>
-                <Text style={[shellStyles.projectQuickButtonText, { color: palette.text }]}>界面管理 · 缩放与密度</Text>
-              </Pressable>
-              <Pressable accessibilityRole="button" onPress={() => run('status-layout')} style={[shellStyles.projectQuickButton, { backgroundColor: palette.surfaceSoft, borderColor: palette.controlBorder }]}>
-                <Text style={[shellStyles.projectQuickButtonText, { color: palette.text }]}>界面管理 · 状态栏</Text>
+              <Pressable accessibilityRole="button" accessibilityLabel="界面管理" onPress={() => run('interface-index')} style={[shellStyles.projectQuickButton, { backgroundColor: palette.surfaceSoft, borderColor: palette.controlBorder }]}>
+                <Text style={[shellStyles.projectQuickButtonText, { color: palette.text }]}>界面管理</Text>
               </Pressable>
             </View>
           ) : null}

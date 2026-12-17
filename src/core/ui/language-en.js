@@ -3,6 +3,7 @@
  // English of Core, the built-in plugins and the Android shell, first half. "§" stands for a value.
  window.DKDSLanguage.register('core',{
   "更多状态":"More status items",
+  "界面管理…":"Interface settings…",
   "界面管理 · 缩放与密度":"Interface · Scale & density",
   "预览同步到主窗口和独立窗口。应用后保存在本机，不写入项目。":"Preview across all app windows. Apply to save on this device, not in the project.",
   "无法同步显示设置，请重新打开软件。":"Display settings could not be synchronized. Reopen the application.",
