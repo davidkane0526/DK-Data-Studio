@@ -1,6 +1,7 @@
 'use strict';
 const {resolveElement,element,parentFor,appendResolvedMany,assignDataset,addClasses,markUnitRole,hasUnitRole}=require('./unit-template-common');
 const {publishUnitGeometryConstraint,notifyUnitGeometryConstraint}=require('./unit-geometry-constraints');
+const {fieldWidthPolicy}=require('./unit-content-width');
 const StyleGate=require('ui/style-ownership-gate');
 const UNIT_DISPLAY_OWNER='core.unit-template.display';
 const UNIT_DISPLAY_SOURCE='src/core/ui/modules/composition/unit-template-foundation.js';
@@ -141,8 +142,9 @@ class FoundationUnitRuntime {
     return Object.freeze({element:bar,tabs:component});
   }
   createField(host,spec={}){
+    if(spec.controlOnly===true&&(spec.widthPolicy||spec.density))throw new Error('UNIT_FIELD_WIDTH_POLICY_INVALID: controlOnly field has no wrapper');
     const parent=element(host,'field host'),variant=String(spec.variant||spec.layout||spec.kind||'input'),analysisControl=variant==='analysis-control',controlOnly=spec.controlOnly===true,wrap=controlOnly?null:document.createElement(analysisControl?'label':'div');
-    if(wrap){if(!analysisControl)wrap.className='dkds-field';addClasses(wrap,spec.className);wrap.dataset.dkdsUnitTemplate='field-v2';wrap.dataset.dkdsUnitVariant=variant;if(spec.layout==='integrated')wrap.dataset.dkdsFieldLayout='integrated';if(spec.size==='content')wrap.dataset.dkdsFieldSize='content';assignDataset(wrap,spec.dataset);}
+    if(wrap){if(!analysisControl)wrap.className='dkds-field';addClasses(wrap,spec.className);wrap.dataset.dkdsUnitTemplate='field-v2';wrap.dataset.dkdsUnitVariant=variant;if(spec.layout==='integrated')wrap.dataset.dkdsFieldLayout='integrated';if(spec.size==='content'||spec.widthPolicy)wrap.dataset.dkdsFieldSize='content';if(spec.density!==undefined){if(spec.density!=='compact')throw new Error(`UNIT_FIELD_DENSITY_INVALID: ${spec.density}`);wrap.dataset.dkdsFieldDensity='compact';}if(spec.widthPolicy){if(spec.kind==='textarea'||analysisControl)throw new Error(`UNIT_FIELD_WIDTH_POLICY_INVALID: ${analysisControl?variant:'textarea'}`);const width=fieldWidthPolicy(spec.widthPolicy);if(width.min)displaySet(wrap,'--dkds-field-content-min-width',width.min);if(width.max){displaySet(wrap,'--dkds-field-content-max-width',width.max);wrap.dataset.dkdsFieldWidthMax='';}}assignDataset(wrap,spec.dataset);}
     let label=null,labelRow=null,unit=null;if(!controlOnly&&spec.label!==false){
       if(analysisControl){wrap.append(document.createTextNode(String(spec.label||'')));label=wrap;}
       else{labelRow=document.createElement('span');labelRow.className='dkds-field-label-row';label=document.createElement('label');label.className='dkds-field-label';label.textContent=String(spec.label||'');labelRow.appendChild(label);if(spec.unit!==undefined&&spec.unit!==null&&String(spec.unit).trim()!==''){unit=document.createElement('span');unit.className='dkds-field-unit';unit.textContent=String(spec.unit);labelRow.appendChild(unit);}wrap.appendChild(labelRow);}

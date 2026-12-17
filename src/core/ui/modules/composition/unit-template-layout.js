@@ -240,7 +240,11 @@ class LayoutUnitRuntime extends FoundationUnitRuntime {
     for(const name of events)globalThis.addEventListener?.(name,refresh);
     const stopLanguage=globalThis.DKDSLanguage?.subscribe?.(()=>refresh());
     globalThis.document?.fonts?.addEventListener?.('loadingdone',refresh);
-    this.scope.track(()=>{try{ro?.disconnect?.();}catch{}release?.();releaseDensity?.();try{stopLanguage?.();}catch{}for(const name of events)globalThis.removeEventListener?.(name,refresh);globalThis.document?.fonts?.removeEventListener?.('loadingdone',refresh);for(const property of ALL_PROPERTIES)remove(node,property);delete node.__dkdsUnitLayoutReflow;delete node.dataset.dkdsUnitContentWidth;});
+    // Children added after create, and content-sized children being edited, change natural widths too.
+    let queued=false,mo=null;const soon=()=>{if(queued)return;queued=true;(globalThis.requestAnimationFrame||setTimeout)(()=>{queued=false;if(node.isConnected)apply(true);});};
+    if(globalThis.MutationObserver){mo=new MutationObserver(soon);mo.observe(node,{childList:true});}
+    if(needsNatural){node.addEventListener('input',soon);node.addEventListener('change',soon);}
+    this.scope.track(()=>{try{ro?.disconnect?.();}catch{}try{mo?.disconnect?.();}catch{}node.removeEventListener('input',soon);node.removeEventListener('change',soon);release?.();releaseDensity?.();try{stopLanguage?.();}catch{}for(const name of events)globalThis.removeEventListener?.(name,refresh);globalThis.document?.fonts?.removeEventListener?.('loadingdone',refresh);for(const property of ALL_PROPERTIES)remove(node,property);delete node.__dkdsUnitLayoutReflow;delete node.dataset.dkdsUnitContentWidth;});
     return node;
   }
   createLayout(host,spec={}){

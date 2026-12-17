@@ -6,7 +6,7 @@ const root=path.resolve(__dirname,'..'),read=file=>fs.readFileSync(path.join(roo
 const foundation=read('src/core/ui/modules/composition/unit-template-foundation.js');
 assert.match(foundation,/display=spec\.kind==='display',tag=display\?'div'/);
 assert.match(foundation,/control\.dataset\.dkdsFieldDisplay='true'/);
-assert.match(foundation,/if\(spec\.size==='content'\)wrap\.dataset\.dkdsFieldSize='content'/);
+assert.match(foundation,/if\(spec\.size==='content'\|\|spec\.widthPolicy\)wrap\.dataset\.dkdsFieldSize='content'/);
 assert.match(foundation,/control\.className='dkds-field-control'/,'a display field is a field control, painted like one');
 assert.match(read('src/core/ui/modules/composition/unit-template-spec.js'),/'textarea','display'/);
 const css=read('src/styles/structure/sdk-semantic-surfaces.css');

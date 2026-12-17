@@ -916,7 +916,7 @@ Legacy plugin-private geometry variables are migration evidence only. Unit Templ
 - Responsive: Labels and optional unit annotations remain compact above the control; controls preserve minimum hit geometry and use parent Layout density rather than forcing a single-column field.
 - Accessibility: Label must associate with control when provided. Validation state remains semantic.
 - Invariants: Field control paint and focus ring are Core-owned.
-- Extension points: label, unit, value, options, validation, events
+- Extension points: label, unit, value, options, validation, events, widthPolicy (content width, min/max bounds), density (compact)
 - Forbidden: private radius/focus paint, below-minimum control height
 
 ### check

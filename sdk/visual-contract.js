@@ -10,6 +10,8 @@ const HEADER_CONTROL_SELECTOR=/(?:header|head|heading|toolbar|actions?|tabs?)[^,
 const HEADER_GEOMETRY_PROPS=/^(?:height|min-height|max-height|padding(?:-.+)?|border-radius|font(?:-.+)?|line-height|box-shadow|transform)$/i;
 const BUTTON_GEOMETRY_PROPS=/^(?:width|min-width|max-width|height|min-height|max-height|padding(?:-.+)?|border-radius|font(?:-.+)?|line-height|box-shadow|transform)$/i;
 const FIELD_GEOMETRY_PROPS=CONTROL_GEOMETRY_PROPS;
+// Spec §3.5 WARNING: a plugin sizing a raw control's width can use the public Field widthPolicy.
+const CONTROL_WIDTH_PROPS=/^(?:width|min-width|max-width|inline-size|min-inline-size|max-inline-size)$/i;
 const INTEGRATED_CHROME_SELECTOR=/(?:\.dkds-scientific-nav-tools|\.dkds-integrated-action-group)/i;
 const INTEGRATED_CHROME_GEOMETRY_PROPS=/^(?:gap|row-gap|column-gap|padding(?:-.+)?|margin(?:-.+)?|overflow|border-radius|box-shadow|height|min-height|max-height)$/i;
 const CORE_ALIAS_CLASSES=Object.freeze({
@@ -83,7 +85,7 @@ function selectorUsesAlias(selector,set){
 }
 
 function inspectPluginCss(css,{path='plugin.css',aliases=null}={}){
-  const issues=[];
+  const issues=[],warnings=[];
   for(const block of ruleBlocks(css)){
     const selector=block.selector;
     for(const row of block.declarations){
@@ -94,10 +96,13 @@ function inspectPluginCss(css,{path='plugin.css',aliases=null}={}){
       if(selectorUsesAlias(selector,aliases?.header)&&HEADER_GEOMETRY_PROPS.test(row.prop))issues.push({code:'PLUGIN_ALIASES_CORE_HEADER_GEOMETRY',path,selector,property:row.prop,value:row.value,message:`${path}: ${selector} aliases a Core header and may not redefine ${row.prop}.`});
       if(selectorUsesAlias(selector,aliases?.action)&&BUTTON_GEOMETRY_PROPS.test(row.prop))issues.push({code:'PLUGIN_ALIASES_CORE_ACTION_GEOMETRY',path,selector,property:row.prop,value:row.value,message:`${path}: ${selector} aliases a Core action and may not redefine ${row.prop}.`});
       if(selectorUsesAlias(selector,aliases?.field)&&FIELD_GEOMETRY_PROPS.test(row.prop))issues.push({code:'PLUGIN_ALIASES_CORE_FIELD_GEOMETRY',path,selector,property:row.prop,value:row.value,message:`${path}: ${selector} aliases a Core field and may not redefine ${row.prop}.`});
+      if(RAW_CONTROL_SELECTOR.test(selector)&&CONTROL_WIDTH_PROPS.test(row.prop))warnings.push({severity:'WARNING',code:'PLUGIN_SIZES_CONTROL_WIDTH',path,selector,property:row.prop,value:row.value,message:`${path}: ${selector} sizes a control (${row.prop}); the public Field widthPolicy {min,max} can own it. Kept if there is a reason; never auto-rewritten.`});
       if(INTEGRATED_CHROME_SELECTOR.test(selector)&&INTEGRATED_CHROME_GEOMETRY_PROPS.test(row.prop))issues.push({code:'PLUGIN_RESTYLES_INTEGRATED_CHROME',path,selector,property:row.prop,value:row.value,message:`${path}: integrated/scientific floating chrome is one Core-owned silhouette; plugins may not redefine ${row.prop}.`});
     }
   }
-  return {ok:issues.length===0,issues};
+  // issues are ERROR (blocking); warnings never change ok.
+  for(const row of issues)row.severity='ERROR';
+  return {ok:issues.length===0,issues,warnings};
 }
 
 // Keep the accepted renderer catalog authoritative. This is an authoring
@@ -151,6 +156,7 @@ function inspectMountedUnitStyles({root,sheets,trace}={}){
   const identify=el=>({element:el.id||el.getAttribute('class')||el.tagName,unit:el.dataset?.dkdsUnitTemplate,variant:el.dataset?.dkdsUnitVariant});
   for(const el of [root,...root.querySelectorAll('*')]){
     if(el.dataset?.dkdsUnitTemplate)coverage.units++;
+    if(el.dataset?.dkdsUnitTemplate==='field-v2'&&(el.dataset.dkdsFieldSize==='content'||el.dataset.dkdsFieldDensity))report('INFO','UNIT_DECLARED_FIELD_TUNING',{...identify(el),size:el.dataset.dkdsFieldSize||'',density:el.dataset.dkdsFieldDensity||'',max:el.dataset.dkdsFieldWidthMax!==undefined});
     if(el.dataset?.dkdsUnitLayoutGeometry==='accepted'||el.dataset?.dkdsUnitLayoutResponsiveGeometry==='accepted'){
       coverage.custom++;
       report('WARNING','UNIT_REVIEW_CUSTOM_GEOMETRY',identify(el));

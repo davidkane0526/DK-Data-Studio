@@ -323,8 +323,9 @@ body.dkds-modern-ui .dkds-plot-legend-item:hover{
   max-height:var(--dkds-field-control-min-height,var(--plugin-control-height,32px));
 }
 /* size 'content': the field is as wide as what its control shows (its intrinsic width); a layout that
-   stretches the field still stretches the control. */
+   stretches the field still stretches the control. widthPolicy.max caps it only where a max is declared. */
 .dkds-field[data-dkds-field-size="content"]>.dkds-field-control{field-sizing:content;min-width:var(--dkds-field-content-min-width,4em)}
+.dkds-field[data-dkds-field-size="content"][data-dkds-field-width-max]>.dkds-field-control{max-width:var(--dkds-field-content-max-width)}
 [data-dkds-unit-template="action-v2"][data-dkds-unit-control-height="field"]{
   box-sizing:border-box;
   height:var(--dkds-field-control-min-height,var(--plugin-control-height,32px));

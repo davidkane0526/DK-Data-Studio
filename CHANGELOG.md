@@ -1,3 +1,10 @@
+# 3.72.52 — Content-width Field and compact density (Unit stage 1)
+
+- Field Unit: new opt-in `widthPolicy: { mode: 'content', min, max }` (px, ch or em) sizes an input to its content inside the given bounds, and `density: 'compact'` gives the 28px compact field already used by Parts. Invalid values throw `UNIT_FIELD_WIDTH_POLICY_INVALID` or `UNIT_FIELD_DENSITY_INVALID`; textarea and analysis controls reject widthPolicy. A compact scientific row is `content-row` + compact Field + widthPolicy, so no new Layout variant was added. See sdk/UNIT_TEMPLATES.md.
+- `content-row` now recomputes widths when children are added or a content-width field is edited.
+- Plugin static check: style issues are marked ERROR; a raw control width rule in plugin CSS is now a WARNING (PLUGIN_SIZES_CONTROL_WIDTH) that does not fail validation. The mounted audit lists declared Field tuning as INFO.
+- Nothing uses the new options yet. Other plugins (36 cases) and the resonance workbench (38 cases) are pixel-identical to 3.72.51. No changes to project files, data formats or scientific calculations.
+
 # 3.72.51 — Interface preferences, project-aware AI and operation providers
 
 - Coordinate display scale, density and status preferences while keeping data and export dimensions separate.

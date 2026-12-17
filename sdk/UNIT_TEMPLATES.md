@@ -43,8 +43,28 @@ const row = units.layout.create(host, {
 - The Layout Unit measures its real inline size, lays items out at `preferred`, shrinks toward `min` by `shrink`, then grows by `grow` up to `max`. If the minimums still do not fit it uses the declared fallback: fewer aligned columns (`stages`), or one scrolling row.
 - An unknown or zero width keeps the base layout; it never jumps to the narrowest fallback.
 - The Unit writes only container properties (`grid-template-columns`, gaps, `overflow-x`). Children keep their own Unit geometry. Plugin CSS must not also write `grid-template-columns` on the same node.
-- Width is recomputed on resize, font load, theme and language change. The row publishes its single-row minimum as an inline geometry constraint to the Presenter.
+- Width is recomputed on resize, font load, theme and language change, when children are added or removed, and while a content-sized child is being edited. The row publishes its single-row minimum as an inline geometry constraint to the Presenter.
 - `data-dkds-unit-content-width` on the row reads `base`, `single-row`, `reflow` or `scroll`.
+
+### Content-width Field and compact density — opt-in Field options
+
+`units.field.create(host, { ..., widthPolicy, density })` adds two opt-in options to the existing Field. A Field without them is unchanged.
+
+```js
+units.field.create(row, {
+  label: 'Vg', unit: 'V', inputType: 'text', value: '0.5',
+  widthPolicy: { mode: 'content', min: '6ch', max: '14ch' }, // control as wide as its value, between 6ch and 14ch
+  density: 'compact'                                         // the 28 px parameter-row height
+});
+```
+
+- `widthPolicy` implies `size: 'content'` (CSS `field-sizing: content`). `min` and `max` are CSS px (a bare number) or `ch` / `em` lengths. `mode` is `'content'`, the only mode. Without `min` the existing 4em floor applies; without `max` there is no cap.
+- Sharing space with neighbours (`grow`, `shrink`, `preferred`) is the row's job: declare it on the Layout `content-row` `widthPolicy.items`. A Field `widthPolicy` with those keys is an invalid schema and throws `UNIT_FIELD_WIDTH_POLICY_INVALID`, as does a textarea, an `analysis-control` Field, a `controlOnly` Field or a `min` larger than `max` in the same unit.
+- `density: 'compact'` gives the control the same 28 px height, 3 px block padding and 6 px inline padding as the Parts compact field (`data-dkds-fields="compact"` + `createCompactField`). It is the only accepted value; any other throws `UNIT_FIELD_DENSITY_INVALID`.
+- Bounds are written as CSS custom properties through StyleGate; the plugin writes no width or height on the control.
+- SDK grading (spec §3.5): the mounted audit reports a Field with these options as `INFO UNIT_DECLARED_FIELD_TUNING`; plugin CSS that writes the same custom properties on that Field is an `ERROR UNIT_CSS_DUAL_WRITER`. The static check keeps its blocking issues as `ERROR` and adds `WARNING PLUGIN_SIZES_CONTROL_WIDTH` where plugin CSS sets a raw control's width; a warning never changes `ok` and is never fixed by rewriting the UI automatically.
+
+A compact scientific parameter row is the two together, with no new variant: a `content-row` Layout whose children are `density: 'compact'` Fields with a content `widthPolicy`. `content-row` already aligns control edges (`align-items: end`), so fields with and without a unit annotation line up.
 
 ## Architecture
 

@@ -644,7 +644,7 @@ input.dkds-numeric-active{
  text-overflow:ellipsis;
  max-inline-size:100%
 }
-[data-dkds-fields="compact"] .dkds-compact-field{
+:is([data-dkds-fields="compact"] .dkds-compact-field,.dkds-field[data-dkds-field-density="compact"]){
  min-width:0;gap:3px;--dkds-field-control-min-height:28px;--dkds-field-control-padding-block:3px;
  --dkds-field-control-padding-inline:6px
 }

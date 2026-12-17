@@ -2914,7 +2914,9 @@
         "value",
         "options",
         "validation",
-        "events"
+        "events",
+        "widthPolicy (content width, min/max bounds)",
+        "density (compact)"
       ],
       "forbidden": [
         "private radius/focus paint",

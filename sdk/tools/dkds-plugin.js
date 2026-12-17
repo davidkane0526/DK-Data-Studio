@@ -126,6 +126,7 @@ async function validate(folder){
     for(const row of visualStyleRows){
       const ownership=inspectPluginCss(row.content,{path:row.name,aliases:visualAliases});
       for(const issue of ownership.issues)errors.push(`${issue.code}: ${issue.message}`);
+      for(const warning of ownership.warnings||[])console.warn(`DKDS SDK WARNING: ${warning.code}: ${warning.message}`);
       const visualIssues=ThemeCoverageContract.auditCss(row.content,{pluginId:m.id,source:row.name});
       for(const issue of visualIssues)console.warn(`DKDS SDK THEME COVERAGE WARNING: ${row.name} ${issue.selector} ${issue.property}: ${issue.value} (${issue.reason})`);
     }

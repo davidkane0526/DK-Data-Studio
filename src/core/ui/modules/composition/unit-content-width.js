@@ -144,4 +144,27 @@ function tracksFor(result){
   return result.widths.map(w=>`${w}px`).join(' ');
 }
 
-module.exports=Object.freeze({allocateContentRow,singleRowMinimum,tracksFor,normalizeItem,normalizeOptions,OVERFLOW_POLICIES});
+// widthPolicy for a Field (opt-in).  The control is as wide as what it shows
+// (CSS field-sizing:content), held between min and max.  Bounds are CSS px
+// (bare numbers) or font-relative lengths ('6ch', '4em').  Sharing space with
+// neighbours (grow/shrink/preferred) belongs to the Layout content-row policy.
+const FIELD_WIDTH_BOUND=/^\d+(?:\.\d+)?(?:px|ch|em)?$/;
+const FIELD_WIDTH_KEYS=Object.freeze(['mode','min','max']);
+function fieldWidthPolicy(raw){
+  if(!raw||typeof raw!=='object'||Array.isArray(raw))throw new Error('UNIT_FIELD_WIDTH_POLICY_INVALID: object required');
+  for(const key of Object.keys(raw))if(!FIELD_WIDTH_KEYS.includes(key))throw new Error(`UNIT_FIELD_WIDTH_POLICY_INVALID: ${key}${['grow','shrink','preferred'].includes(key)?' belongs to Layout content-row widthPolicy.items':''}`);
+  const mode=raw.mode===undefined?'content':raw.mode;
+  if(mode!=='content')throw new Error(`UNIT_FIELD_WIDTH_POLICY_INVALID: mode:${mode}`);
+  const length=(value,label)=>{
+    if(value===undefined||value===null)return undefined;
+    const text=String(value).trim();
+    if(!FIELD_WIDTH_BOUND.test(text)||parseFloat(text)>LIMIT_PX)throw new Error(`UNIT_FIELD_WIDTH_POLICY_INVALID: ${label}:${text}`);
+    return /\d$/.test(text)?text+'px':text;
+  };
+  const min=length(raw.min,'min'),max=length(raw.max,'max');
+  const unitOf=text=>text.replace(/^[\d.]+/,'');
+  if(min&&max&&unitOf(min)===unitOf(max)&&parseFloat(min)>parseFloat(max))throw new Error(`UNIT_FIELD_WIDTH_POLICY_INVALID: min:${min}>max:${max}`);
+  return Object.freeze({mode,min,max});
+}
+
+module.exports=Object.freeze({allocateContentRow,singleRowMinimum,tracksFor,normalizeItem,normalizeOptions,fieldWidthPolicy,OVERFLOW_POLICIES});
