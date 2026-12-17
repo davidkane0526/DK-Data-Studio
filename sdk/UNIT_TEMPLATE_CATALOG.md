@@ -1375,7 +1375,7 @@ Legacy plugin-private geometry variables are migration evidence only. Unit Templ
 - Responsive: Core constrains to screen, tracks an optional anchor/point and dismisses on outside interaction when enabled.
 - Accessibility: Close control is named when present.
 - Invariants: Popover must not masquerade as PortableView. Core owns final viewport-clamped coordinates.
-- Extension points: content, header, anchor, point, placement
+- Extension points: content, header, anchor, point, placement, bodyGeometry (accepted Layout geometry for the body)
 - Forbidden: portable chrome, plugin-owned left/top positioning, offscreen positioning
 
 ### status

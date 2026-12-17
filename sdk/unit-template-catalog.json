@@ -3521,7 +3521,8 @@
         "header",
         "anchor",
         "point",
-        "placement"
+        "placement",
+        "bodyGeometry (accepted Layout geometry for the body)"
       ],
       "forbidden": [
         "portable chrome",

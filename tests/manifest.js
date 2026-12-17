@@ -44,6 +44,10 @@ module.exports = {
       "args": []
     },
     {
+      "file": "tests/test-dkds-unit-popover-body-geometry.js",
+      "args": []
+    },
+    {
       "file": "tests/test-dkds-si-tick-format.js",
       "args": []
     },
@@ -2283,6 +2287,7 @@ module.exports = {
     { "file": "tests/test-dkds-brand-slot.js", "args": [] },
     { "file": "tests/test-dkds-unit-content-width.js", "args": [] },
     { "file": "tests/test-dkds-unit-field-width.js", "args": [] },
+    { "file": "tests/test-dkds-unit-popover-body-geometry.js", "args": [] },
     { "file": "tests/test-dkds-si-tick-format.js", "args": [] },
     { "file": "tests/test-dkds-update-scope.js", "args": [] },
     {

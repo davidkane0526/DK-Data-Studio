@@ -1,3 +1,8 @@
+# 3.72.53 — Popover body geometry (Unit stage 2)
+
+- Popover Unit: new opt-in `bodyGeometry` and `bodyResponsiveGeometry` on `popover.create`. Core applies them to the popover body through the `identity` Layout variant, with the accepted Layout property, value and breakpoint vocabulary, before the first position pass, and marks the body `data-dkds-unit-popover-body-geometry="core"`. A popover with `header:false` rejects them (`UNIT_POPOVER_BODY_GEOMETRY_REQUIRES_HEADER`). See sdk/UNIT_TEMPLATES.md.
+- Nothing changes for a popover that does not pass the new keys. No changes to project files, data formats or scientific calculations.
+
 # 3.72.52 — Content-width Field and compact density (Unit stage 1)
 
 - Field Unit: new opt-in `widthPolicy: { mode: 'content', min, max }` (px, ch or em) sizes an input to its content inside the given bounds, and `density: 'compact'` gives the 28px compact field already used by Parts. Invalid values throw `UNIT_FIELD_WIDTH_POLICY_INVALID` or `UNIT_FIELD_DENSITY_INVALID`; textarea and analysis controls reject widthPolicy. A compact scientific row is `content-row` + compact Field + widthPolicy, so no new Layout variant was added. See sdk/UNIT_TEMPLATES.md.
