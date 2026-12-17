@@ -21,6 +21,25 @@ assert(!contract.validateManifest({id:'test.contract-110',pluginType:'extension'
 assert(!contract.validateManifest({id:'test.contract-19',pluginType:'extension',apiVersion:'1.9.0',entry:'plugin.js',requiresCore:['io']}).ok,'Legacy Plugin API 1.9 must be rejected by the 1.19 host.');
 assert(!contract.validateManifest({id:'test.contract-invalid-core',pluginType:'extension',apiVersion:'1.19.0',entry:'plugin.js',requiresCore:['private.magic']}).ok,'Unknown private infrastructure requirements must be rejected.');
 
+const unitManifest={id:'test.full-unit-presentation',pluginType:'extension',apiVersion:'1.19.0',
+  entry:'plugin.js',requiresCore:['ui.unit-templates','ui.unit-templates.presentation'],
+  platformPresentation:{desktop:{mode:'shared'},mobile:{mode:'adaptive'}}};
+const noOp=()=>{};
+const methods={
+  field:['presentation','controlInlineSize','containerFit','shellLayout','columnLabels','selectFit'],
+  panel:['bodyBox','bodyRowFlow','fillColumn'],layout:['treeChrome','fieldGrid','rowActionChrome'],
+  header:['panelChrome','railChrome'],list:['leadingIcon'],action:['listEntry','presentation'],
+  tabs:['chrome'],plotView:['legendChrome'],popover:['chrome']
+};
+const full=Object.fromEntries(Object.entries(methods).map(([part,keys])=>[part,Object.fromEntries(keys.map(k=>[k,noOp]))]));
+assert(contract.validateManifest(unitManifest).ok);
+assert(contract.assertApi({ui:{unitTemplates:full}},unitManifest));
+assert.throws(()=>contract.assertApi({ui:{unitTemplates:{}}},unitManifest),/Missing Core plugin requirements: ui\.unit-templates\.presentation/);
+for(const [part,keys] of Object.entries(methods))for(const key of keys){
+  const degraded={...full,[part]:{...full[part],[key]:undefined}};
+  assert.throws(()=>contract.assertApi({ui:{unitTemplates:degraded}},unitManifest),/ui\.unit-templates\.presentation/);
+}
+
 for(const dir of fs.readdirSync(path.join(root,'src/plugins'))){
   if(dir.startsWith('_'))continue;
   const manifestPath=path.join(root,'src/plugins',dir,'plugin.json');

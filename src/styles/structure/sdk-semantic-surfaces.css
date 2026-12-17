@@ -306,6 +306,14 @@ body.dkds-modern-ui .dkds-plot-legend-item:hover{
 .dkds-action-row{flex-wrap:wrap}
 .dkds-field{display:grid;gap:4px;min-width:0;font-size:var(--plugin-font-label,12px)}
 .dkds-field-label-row{display:flex;align-items:baseline;justify-content:space-between;gap:6px;min-width:0}
+/* Opt-in semantic table-row labels; sizes refer to the nearest inline-size query container, never the window. */
+[data-dkds-field-column-labels] > .dkds-field > .dkds-field-label-row{position:absolute;inline-size:1px;block-size:1px;overflow:hidden;clip-path:inset(50%)}
+@container (max-width:300px){[data-dkds-field-column-labels="300"] > .dkds-field > .dkds-field-label-row{position:static;inline-size:auto;block-size:auto;overflow:visible;clip-path:none}}
+@container (max-width:330px){[data-dkds-field-column-labels="330"] > .dkds-field > .dkds-field-label-row{position:static;inline-size:auto;block-size:auto;overflow:visible;clip-path:none}}
+@container (max-width:420px){[data-dkds-field-column-labels="420"] > .dkds-field > .dkds-field-label-row{position:static;inline-size:auto;block-size:auto;overflow:visible;clip-path:none}}
+@container dkds-field-label-table (max-width:300px){[data-dkds-field-column-labels="table-300"] > .dkds-field > .dkds-field-label-row{position:static;inline-size:auto;block-size:auto;overflow:visible;clip-path:none}}
+@container dkds-field-label-table (max-width:330px){[data-dkds-field-column-labels="table-330"] > .dkds-field > .dkds-field-label-row{position:static;inline-size:auto;block-size:auto;overflow:visible;clip-path:none}}
+@container dkds-field-label-table (max-width:420px){[data-dkds-field-column-labels="table-420"] > .dkds-field > .dkds-field-label-row{position:static;inline-size:auto;block-size:auto;overflow:visible;clip-path:none}}
 .dkds-field>label,.dkds-field-label{font-size:var(--plugin-font-label,12px)}
 .dkds-field-label{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dkds-field-unit{flex:0 0 auto;font-size:var(--plugin-font-label,12px);line-height:1.2}
@@ -447,3 +455,44 @@ body.dkds-modern-ui .dkds-plot-legend-item:hover{
 .dkds-surface-actions :where(button,select,.dkds-select-proxy){min-height:var(--dkds-header-action-height,30px);height:var(--dkds-header-action-height,30px);white-space:nowrap}
 .dkds-surface-actions :where(button){display:inline-flex;align-items:center;justify-content:center;min-width:0;padding:0 8px;line-height:1.1}
 .dkds-surface-actions :where(select,.dkds-select-proxy){width:auto;min-width:112px;max-width:190px;padding-top:0;padding-bottom:0}
+
+/* Both aliases are additional names on an existing size container. Use
+   native width queries to preserve the true content box, including fractions. */
+@container dkds-field-fit-editor (max-width:440px){
+ .dkds-field[data-dkds-field-container-fit="accessory-440"]{
+  inline-size:auto;flex:0 1 var(--dkds-field-container-basis)
+ }
+}
+@container dkds-field-fit-table (max-width:330px){
+ [data-dkds-field-container-fit~="table-330"]>.dkds-field .dkds-field-control{inline-size:100%;max-inline-size:none}
+}
+@container dkds-field-fit-editor (min-width:600px){
+ [data-dkds-field-container-fit~="editor-600"]>.dkds-field .dkds-field-control{width:100%;max-inline-size:none;min-inline-size:0}
+}
+
+/* Opt-in layouts. Unit owners write only their own slots. The aliases identify
+   existing inline-size query containers rather than adding nested containment. */
+.dkds-field:is([data-dkds-field-shell-layout~="inline-label"],[data-dkds-field-shell-layout~="inline-label-row"]){
+  grid-template-columns:auto minmax(var(--dkds-field-shell-control-min),1fr);align-items:center
+}
+.dkds-field[data-dkds-field-shell-layout~="inline-label-row"]{grid-template-rows:auto;grid-auto-flow:column}
+.dkds-field[data-dkds-field-shell-layout~="flex"]{flex:var(--dkds-field-shell-flex)}
+[data-dkds-unit-panel-body="true"][data-dkds-panel-body-row-flow]{
+  display:flex;flex-wrap:wrap;gap:var(--dkds-panel-body-row-gap)
+}
+[data-dkds-layout-field-grid]{
+  grid-template-columns:repeat(auto-fit,minmax(min(100%,var(--dkds-layout-field-grid-min)),1fr))
+}
+@container dkds-unit-editor-flow (min-width:560px){
+ .dkds-field[data-dkds-field-shell-layout~="wide-560"]{flex:var(--dkds-field-shell-wide-flex)}
+ [data-dkds-unit-panel-body="true"][data-dkds-panel-body-row-flow~="wide-560"]{
+  flex-wrap:nowrap;gap:var(--dkds-panel-body-row-wide-gap)
+ }
+}
+@container dkds-unit-editor-flow (min-width:670px){
+ .dkds-field[data-dkds-field-shell-layout~="wide-670"]{flex:var(--dkds-field-shell-wide-flex)}
+}
+@container dkds-unit-field-grid-editor (min-width:850px){
+ [data-dkds-layout-field-grid~="four-or-five-850"]:has(>:nth-child(4)){grid-template-columns:repeat(4,minmax(0,1fr))}
+ [data-dkds-layout-field-grid~="four-or-five-850"]:has(>:nth-child(5)){grid-template-columns:repeat(5,minmax(0,1fr))}
+}

@@ -150,6 +150,34 @@
       "path": "src/core/ui/modules/composition/unit-content-width.js"
     },
     {
+      "id": "ui/composition/unit-field-inline-size",
+      "path": "src/core/ui/modules/composition/unit-field-inline-size.js"
+    },
+    {
+      "id": "ui/composition/unit-control-chrome",
+      "path": "src/core/ui/modules/composition/unit-control-chrome.js"
+    },
+    {
+      "id": "ui/composition/unit-field-presentation",
+      "path": "src/core/ui/modules/composition/unit-field-presentation.js"
+    },
+    {
+      "id": "ui/composition/unit-field-container-fit",
+      "path": "src/core/ui/modules/composition/unit-field-container-fit.js"
+    },
+    {
+      "id": "ui/composition/unit-editor-flow",
+      "path": "src/core/ui/modules/composition/unit-editor-flow.js"
+    },
+    {
+      "id": "ui/composition/unit-panel-chrome",
+      "path": "src/core/ui/modules/composition/unit-panel-chrome.js"
+    },
+    {
+      "id": "ui/composition/unit-navigation-chrome",
+      "path": "src/core/ui/modules/composition/unit-navigation-chrome.js"
+    },
+    {
       "id": "ui/composition/unit-template-layout-spec",
       "path": "src/core/ui/modules/composition/unit-template-layout-spec.js"
     },

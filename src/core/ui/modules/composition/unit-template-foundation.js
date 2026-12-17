@@ -2,6 +2,7 @@
 const {resolveElement,element,parentFor,appendResolvedMany,assignDataset,addClasses,markUnitRole,hasUnitRole}=require('./unit-template-common');
 const {publishUnitGeometryConstraint,notifyUnitGeometryConstraint}=require('./unit-geometry-constraints');
 const {fieldWidthPolicy}=require('./unit-content-width');
+const {registerFieldControl}=require('./unit-field-inline-size');
 const StyleGate=require('ui/style-ownership-gate');
 const UNIT_DISPLAY_OWNER='core.unit-template.display';
 const UNIT_DISPLAY_SOURCE='src/core/ui/modules/composition/unit-template-foundation.js';
@@ -141,6 +142,15 @@ class FoundationUnitRuntime {
     this.scope.track(()=>{try{resize?.disconnect?.();}catch{}try{mutation?.disconnect?.();}catch{}releaseInline?.();if(bar.dataset?.dkdsUnitInlineConstraint==='tabs-content-min')delete bar.dataset.dkdsUnitInlineConstraint;});
     return Object.freeze({element:bar,tabs:component});
   }
+  // An opt-in row of standard Fields uses a shared header while wide. Retain each associated
+  // label in the accessibility tree and reveal it in a stacked row at the exact container width.
+  setFieldColumnLabels(host,spec){
+    const row=element(host,'column-label row');
+    if(spec===null){row.removeAttribute('data-dkds-field-column-labels');return row;}
+    if(!spec||Object.keys(spec).some(key=>key!=='revealAtOrBelowPx'&&key!=='scope')||![300,330,420].includes(spec.revealAtOrBelowPx)||!(spec.scope===undefined||['nearest','table'].includes(spec.scope)))throw new Error('UNIT_FIELD_COLUMN_LABEL_POLICY_INVALID');
+    const key=(spec.scope==='table'?'table-':'')+spec.revealAtOrBelowPx;
+    row.setAttribute('data-dkds-field-column-labels',key);return row;
+  }
   createField(host,spec={}){
     if(spec.controlOnly===true&&(spec.widthPolicy||spec.density))throw new Error('UNIT_FIELD_WIDTH_POLICY_INVALID: controlOnly field has no wrapper');
     const parent=element(host,'field host'),variant=String(spec.variant||spec.layout||spec.kind||'input'),analysisControl=variant==='analysis-control',controlOnly=spec.controlOnly===true,wrap=controlOnly?null:document.createElement(analysisControl?'label':'div');
@@ -154,7 +164,7 @@ class FoundationUnitRuntime {
     const display=spec.kind==='display',tag=display?'div':spec.kind==='select'?'select':spec.kind==='textarea'?'textarea':'input',control=document.createElement(tag);
     if(display){control.dataset.dkdsFieldDisplay='true';control.setAttribute('role','group');if(spec.content)appendResolvedMany(control,spec.content);else control.textContent=String(spec.value??'');}
     if(spec.label!==false&&!controlOnly){const controlId=String(spec.id||`dkds-unit-field-${Math.random().toString(36).slice(2,9)}`);control.id=controlId;if(analysisControl)wrap.htmlFor=controlId;else if(label&&display){label.id=controlId+'-label';control.setAttribute('aria-labelledby',label.id);}else if(label)label.htmlFor=controlId;}
-    if(!analysisControl)control.className='dkds-field-control';addClasses(control,spec.controlClassName);if(tag==='input')control.type=spec.inputType||'text';
+    if(!analysisControl){control.className='dkds-field-control';registerFieldControl(this,control);}addClasses(control,spec.controlClassName);if(tag==='input')control.type=spec.inputType||'text';
     for(const key of ['id','name','placeholder','min','max','step','autocomplete','inputMode'])if(spec[key]!==undefined&&spec[key]!==null)control.setAttribute(key==='inputMode'?'inputmode':key,String(spec[key]));
     for(const key of ['disabled','required','multiple','readOnly'])if(spec[key]!==undefined)control[key]=!!spec[key];
     const setOptions=(items=[],update={})=>{if(tag!=='select')throw new Error('UNIT_FIELD_OPTIONS_REQUIRE_SELECT');const previous=String(control.value??''),explicit=Object.prototype.hasOwnProperty.call(update||{},'value'),wanted=explicit?String(update.value??''):(update?.preserve===false?'':previous),nodes=[];for(const item of items||[]){const row=item&&typeof item==='object'?item:{value:item,label:item},option=document.createElement('option');option.value=String(row.value??'');option.textContent=String(row.label??row.value??'');option.disabled=!!row.disabled;if(row.selected)option.selected=true;nodes.push(option);}control.replaceChildren(...nodes);if(wanted&&nodes.some(option=>option.value===wanted&&!option.disabled))control.value=wanted;return String(control.value??'');};

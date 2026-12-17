@@ -101,6 +101,7 @@
           "ui.group-plots",
           "ui.group-area",
           "ui.unit-templates",
+          "ui.unit-templates.presentation",
           "ui.tooltips",
           "ui.design-system",
           "ui.plot-views",

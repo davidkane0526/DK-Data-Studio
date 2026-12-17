@@ -663,3 +663,44 @@ input.dkds-numeric-active{
 button:where(:not(.dkds-field-control))[data-dkds-row-button="remove"]:not(:disabled,[aria-disabled="true"]){
  cursor:pointer
 }
+
+/* Fit defaults do not replace the owning Header or Panel structure. */
+[data-dkds-unit-panel-body="true"][data-dkds-panel-fill-column]{flex:1}
+select.dkds-field-control[data-dkds-field-select-fit="bounded"]{max-width:100%}
+/* Table-specific grid placement remains in the caller's domain layer. */
+[data-dkds-row-action-chrome="cluster"]{align-self:end;justify-content:end;min-block-size:28px}
+[data-dkds-row-action-chrome="cell"]:has(>button:disabled){opacity:.4}
+
+/* Opt-in base geometry. Host/domain refinements in the following layers keep
+   their precedence, e.g. a grid body which becomes a row in a named container. */
+[data-dkds-unit-panel-body="true"][data-dkds-panel-body-box~="insets"]{padding:var(--dkds-panel-body-insets)}
+[data-dkds-unit-panel-body="true"][data-dkds-panel-body-box~="gap"]{gap:var(--dkds-panel-body-gap)}
+[data-dkds-unit-panel-body="true"][data-dkds-panel-body-box~="grid"]{display:grid}
+[data-dkds-unit-panel-body="true"][data-dkds-panel-body-box~="two-columns"]{grid-template-columns:repeat(2,minmax(0,1fr))}
+[data-dkds-unit-panel-body="true"][data-dkds-panel-body-box~="local-scroll"]{position:relative;overflow:auto}
+[data-dkds-unit-header-meta-placement="inline"][data-dkds-panel-header-meta-gap]{margin-inline-start:var(--dkds-panel-inline-meta-gap)}
+@media(max-width:620px){
+ .dkds-surface-header[data-dkds-panel-header-chrome~="viewport-620"]{flex-wrap:wrap}
+}
+
+/* Opt-in Field geometry. Workbench placement and state are still the caller's. */
+.dkds-field[data-dkds-field-presentation~="shared-rows"]{
+ display:grid;grid-row:1/span 2;grid-template-rows:subgrid;align-self:stretch;grid-auto-columns:minmax(0,1fr)
+}
+.dkds-field[data-dkds-field-presentation~="shared-rows"]>.dkds-field-label-row{align-self:end}
+@media(max-width:620px){
+ .dkds-field[data-dkds-field-presentation~="shared-rows"]{grid-row:auto;grid-template-rows:auto auto}
+}
+.dkds-field[data-dkds-field-presentation~="inline-size"]{inline-size:var(--dkds-field-presentation-inline-size)}
+.dkds-field[data-dkds-field-presentation~="min-width"]{min-width:var(--dkds-field-presentation-min-width)}
+.dkds-field[data-dkds-field-presentation~="leading-inset"]{
+ position:relative;align-items:center;grid-template-columns:minmax(0,1fr);max-width:none;inline-size:100%
+}
+.dkds-field[data-dkds-field-presentation~="leading-inset"]>.dkds-field-label-row{
+ position:absolute;inset-inline-start:0;inset-block:0;margin:0;margin-block:auto;
+ block-size:var(--dkds-field-presentation-inset-block);padding-inline:var(--dkds-field-presentation-inset-padding);
+ z-index:1;pointer-events:none
+}
+.dkds-field[data-dkds-field-presentation~="leading-inset"]>.dkds-field-control{
+ grid-row:1;grid-column:1/-1;text-indent:var(--dkds-field-presentation-inset-indent)
+}

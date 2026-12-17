@@ -463,6 +463,11 @@ export type DKDSUnitToolbarVariant='ordinary'|'header'|'floating'|'segmented'|'a
 export type DKDSUnitActionVariant='primary'|'secondary'|'quiet'|'destructive'|'selected'|'active';
 export type DKDSUnitActionRowVariant='wrap'|'nowrap';
 export type DKDSUnitTabsVariant='standard'|'compact';
+export type DKDSUnitTreeChrome='rail'|'panel'|'viewport'|'scroll-tree'|'folding-tree';
+export interface DKDSUnitTabsChrome { minHeightPx?:number;focusUnderlineOffsetPx?:number }
+export interface DKDSUnitTabsHandle { readonly element:HTMLElement; readonly tabs:HTMLElement|null }
+export type DKDSUnitActionPresentation='choice-start'|'choice-center'|'stretch'|'shrink'|'center-text'|'compact-row';
+export interface DKDSUnitActionHandle { readonly element:HTMLElement; readonly button?:HTMLButtonElement; readonly actionGroup:any; readonly id:string }
 export type DKDSUnitFieldVariant='input'|'select'|'textarea'|'integrated'|'analysis-control';
 export type DKDSUnitCheckVariant='checkbox'|'radio'|'analysis-check';
 export type DKDSUnitChipVariant='quiet'|'selected'|'danger'|'info';
@@ -471,6 +476,12 @@ export type DKDSUnitMessageVariant='user'|'assistant'|'error';
 export type DKDSUnitSummaryVariant='row'|'strip';
 export type DKDSUnitDividerVariant='horizontal'|'vertical';
 export type DKDSUnitEmptyStateVariant='standard';
+export interface DKDSUnitFieldPresentation {
+  label?:{visibility?:'viewport-below-621'|'container-below-621';marginBottomPx?:number;resetMargin?:true;fixedChildren?:true;fillAfterLabel?:true};
+  readonlyAppearance?:'muted-plain';sharedRows?:'two-stack-through-620';
+  inlineSizePx?:number;minWidthPx?:number;controlWidth?:'native-unbounded'|'native-fill';contentTrack?:'last-fills';
+  leadingInset?:{blockPx:number;paddingPx:[number,number];textIndentPx:number};
+}
 export type DKDSUnitListVariant='plain'|'selectable'|'compact';
 export type DKDSUnitComponentTreeVariant='schema';
 export type DKDSUnitParameterFormVariant='standard'|'compact'|'auto-fit';
@@ -483,6 +494,7 @@ export type DKDSUnitDialogVariant='standard'|'confirm'|'settings';
 export type DKDSUnitMenuVariant='context'|'dropdown'|'command';
 export type DKDSUnitPopoverVariant='status'|'service'|'picker';
 export type DKDSUnitStatusVariant='compact'|'text'|'dot'|'row'|'accepted-summary';
+export interface DKDSUnitPopoverHandle {readonly element:HTMLElement;readonly header:any;readonly body:HTMLElement;readonly close:()=>void;readonly reposition:(patch?:Partial<DKDSUnitPopoverSpec>)=>HTMLElement}
 export type DKDSUnitPortableVariant='docked'|'floating'|'global'|'sticky';
 export type DKDSUnitProviderVariant='data'|'algorithm'|'theme'|'foundation';
 export interface DKDSUnitWorkspacePrimaryEndInsetSpec { /** Unit-owned by default; use content only when the PRIMARY content root already owns the accepted right/end inset. */ mode?:'unit'|'content'; /** Unit-owned inset in px. Omitted => 12; accepted range 8..32. Ignored for content-owned mode. */ px?:number }
@@ -514,6 +526,12 @@ export interface DKDSUnitHeaderSpec { tagName?:string;kind?:'panel'|'plot'|'port
 export interface DKDSUnitToolbarSpec { variant?:DKDSUnitToolbarVariant;activity?:string;actions?:any[];content?:Element|string|Array<Element|string>;className?:string }
 export interface DKDSUnitActionRowSpec { variant?:DKDSUnitActionRowVariant;activity?:string;actions?:any[];content?:Element|string|Array<Element|string>;className?:string }
 export interface DKDSUnitFieldHandle { readonly element:HTMLElement; readonly label:HTMLElement|null; readonly labelRow?:HTMLElement|null; readonly unit?:HTMLElement|null; readonly control:HTMLInputElement|HTMLSelectElement|HTMLTextAreaElement; readonly hint?:HTMLElement|null; setOptions(options?:any[],update?:{value?:any;preserve?:boolean}):string }
+/** Optional geometry of the control's logical inline axis; does not enable content sizing. */
+export interface DKDSUnitFieldControlInlineSize {fill?:true;minPx?:number;maxPx?:number|null;capAtParent?:true}
+/** Optional native query rules; the caller preserves the active size containers and domain layout. */
+export type DKDSUnitFieldContainerFit=
+ |{kind:'accessory';maxEditorWidthPx:440;basisPx:number}
+ |({kind:'table-row'}&({maxTableWidthPx:330;minEditorWidthPx?:600}|{maxTableWidthPx?:330;minEditorWidthPx:600}));
 export interface DKDSUnitFieldSpec { variant?:DKDSUnitFieldVariant;kind?:'input'|'select'|'textarea';layout?:'integrated';controlOnly?:boolean;label?:string|false;unit?:string;value?:any;options?:any[];hint?:string;inputType?:string;id?:string;name?:string;placeholder?:string;min?:number|string;max?:number|string;step?:number|string;autocomplete?:string;inputMode?:string;disabled?:boolean;required?:boolean;multiple?:boolean;readOnly?:boolean;className?:string;controlClassName?:string;dataset?:Record<string,any>;controlDataset?:Record<string,any>;attributes?:Record<string,any>;onInput?:(event:any)=>void;onChange?:(event:any)=>void;onFocus?:(event:any)=>void;onBlur?:(event:any)=>void }
 export interface DKDSUnitCheckSpec { variant?:DKDSUnitCheckVariant;kind?:DKDSUnitCheckVariant;label?:string;checked?:boolean;disabled?:boolean;name?:string;value?:any;className?:string;dataset?:Record<string,any>;onChange?:(event:any)=>void }
 export interface DKDSUnitChipSpec { variant?:DKDSUnitChipVariant;text?:string;label?:string;tagName?:string;className?:string;interactive?:boolean;disabled?:boolean;onInvoke?:(detail:{event:any;chip:HTMLElement;spec:DKDSUnitChipSpec})=>void }
@@ -530,6 +548,7 @@ export interface DKDSUnitLegendSpec { variant?:DKDSUnitLegendVariant;content?:El
 export interface DKDSUnitStatusSpec { variant?:DKDSUnitStatusVariant;text?:string;state?:string;content?:Element|string|Array<Element|string>;className?:string;dataset?:Record<string,any> }
 export interface DKDSUnitFloatingChromeSpec extends Omit<DKDSUnitToolbarSpec,'variant'> { variant?:DKDSUnitFloatingChromeVariant }
 export interface DKDSUnitSplitHandleSpec { variant?:'horizontal'|'vertical';axis?:'horizontal'|'vertical';className?:string }
+export interface DKDSUnitPopoverChrome { stack?:'foreground-picker';fixedHeader?:true;compactBody?:true }
 export type DKDSUnitPopoverPlacement='point'|'bottom-start'|'bottom-end'|'top-start'|'top-end'|'right-start'|'left-start';
 export interface DKDSUnitPopoverPoint { x?:number;y?:number;clientX?:number;clientY?:number }
 export interface DKDSUnitPopoverSpec { variant?:DKDSUnitPopoverVariant;tagName?:string;title?:string;meta?:string|(()=>string);actions?:any[];content?:Element|string|Array<Element|string>;header?:boolean;close?:boolean;dismissOnOutside?:boolean;className?:string;bodyClassName?:string;/** Opt-in (3.72.53): Core applies this accepted Layout geometry to the popover body before positioning. Requires a header. */bodyGeometry?:DKDSUnitLayoutGeometry;bodyResponsiveGeometry?:readonly DKDSUnitLayoutResponsiveGeometry[];role?:'dialog'|'group'|'status';ariaLabel?:string;anchor?:Element|string;point?:DKDSUnitPopoverPoint;placement?:DKDSUnitPopoverPlacement;offset?:number;onClose?:()=>void }
@@ -613,27 +632,47 @@ export interface DKDSUnitGeometryOwnershipPolicy {
 }
 export interface DKDSUnitResponsiveDensityPrinciple { readonly id:'compact-first-single-last-v1'; readonly rule:string; readonly unknownWidth:'preserve-base'; readonly singleColumnMaxWidthPx:number; readonly maxColumnDropPerBreakpoint:number; readonly pluginMayTune:readonly string[]; readonly coreLocked:readonly string[] }
 export type DKDSUnitResponsiveDensityMode='presenter-projected'|'host-fill'|'overflow-aware'|'parent-sized'|'normal-flow'|'responsive-density-owner'|'inline-preserving'|'fixed-hit'|'wrap-declared'|'parent-grid'|'inline-control'|'intrinsic'|'flow'|'bounded-flow'|'wrap-or-scroll'|'centered-flow'|'scroll-owner'|'schema-owned'|'auto-fit-density'|'horizontal-overflow'|'presenter-and-fill'|'parent-resize'|'adaptive-columns'|'parent-canvas'|'bounded-overlay'|'intrinsic-hit'|'bounded-reflow'|'viewport-bounded'|'overflow-priority'|'dock-or-float'|'nonvisual';
+export interface DKDSUnitFieldShellLayout {
+  inlineLabel?:{controlMinPx?:number;singleRow?:boolean};
+  track?:{basisPx:number;grow?:number}&({atOrAbovePx?:never;expanded?:never}|{atOrAbovePx:560|670;expanded:{basisPx:number;grow?:number}});
+}
+export type DKDSUnitPanelBodyRowFlow={gapPx:number}&({atOrAbovePx?:never;expandedGapPx?:never}|{atOrAbovePx:560;expandedGapPx?:number});
+export interface DKDSUnitEditorFieldGrid {minCellPx:number;wide?:{atOrAbovePx:850;columns:'four-or-five'}}
+export interface DKDSUnitPanelHeaderChrome {
+  minHeightPx?:number; minBlockSizePx?:number; height?:number|'auto';
+  paddingPx?:number|readonly [number,number]|readonly [number,number,number]; paddingBlockPx?:number;
+  gapPx?:number; wrap?:'always'|'viewport-620'; inlineMetaGapPx?:number;
+}
+export interface DKDSUnitPanelBodyBox {
+  paddingPx?:number|readonly [number,number]|readonly [number,number,number];
+  gapPx?:number|readonly [number,number]; grid?:'auto'|2; scroll?:'local';
+}
 export interface DKDSUnitTemplateRuntime {
   readonly version:'2.5.38'; readonly catalog:Readonly<Record<DKDSUnitTemplateId,any>>; readonly responsiveDensityPrinciple:DKDSUnitResponsiveDensityPrinciple; readonly responsiveDensityAudit:Readonly<Record<DKDSUnitTemplateId,DKDSUnitResponsiveDensityMode>>; readonly geometryOwnershipPolicy:DKDSUnitGeometryOwnershipPolicy; readonly contracts:Readonly<Record<DKDSUnitTemplateId,DKDSUnitTemplateContract>>; readonly metrics:DKDSUnitTemplateMetricCatalog; readonly metricProvenance:Readonly<Record<string,DKDSUnitTemplateMetricProvenance>>; readonly presets:Readonly<Record<string,DKDSUnitPresetDefinition>>; readonly layoutRecipes:Readonly<Partial<Record<DKDSUnitLayoutVariant,Readonly<Record<string,unknown>>>>>; readonly serviceCatalog:Readonly<Record<string,DKDSCoreServiceDescriptor>>; readonly formalServiceMethods:Readonly<Record<string,DKDSFormalCoreServiceMethodDescriptor>>; readonly visualServiceMigrations:Readonly<Record<string,DKDSUnitTemplateId>>; readonly chromePolicies:Readonly<Record<string,DKDSUnitChromePolicy>>; readonly structuralPrimitivePolicies:Readonly<Record<string,DKDSUnitStructuralPrimitivePolicy>>; readonly presentationRolePolicies:Readonly<Record<string,DKDSPresentationUnitPolicy>>; readonly stateSpecVersion:'1.0.0'; readonly stateChannels:Readonly<Record<DKDSUnitStateChannel,DKDSUnitStateChannelDescriptor>>; readonly statePolicies:Readonly<Record<string,DKDSUnitStatePolicy>>; readonly accessibilityPolicies:Readonly<Record<string,DKDSUnitAccessibilityPolicy>>; readonly accessibilityAttributes:Readonly<Record<string,string>>; readonly accessibilityRoles:readonly string[]; readonly accessibilityTabIndex:readonly (-1|0)[]; readonly keyboardKeys:readonly string[]; readonly layoutGeometryValues:Readonly<Record<string,readonly string[]>>; readonly layoutBreakpoints:readonly DKDSUnitLayoutBreakpoint[];
   readonly interactions:Readonly<{policy:'scientific-standard-v1';mandatory:readonly any[]}>;
   readonly workspace:{create(root:Element|string,spec?:DKDSUnitWorkspaceSpec):DKDSPluginWorkspace;compose(root:Element|string,spec?:DKDSUnitWorkspaceSpec&{primary?:any;primes?:any[];subs?:any[]}):DKDSPluginWorkspace};
   readonly surface:{create(host:Element|string,spec?:DKDSUnitSurfaceSpec):HTMLElement;detached(spec?:any):HTMLElement};
-  readonly panel:{create(host:Element|string,spec?:DKDSUnitPanelSpec):DKDSUnitPanelHandle;detached(spec?:any):DKDSUnitPanelHandle};
+  readonly panel:{create(host:Element|string,spec?:DKDSUnitPanelSpec):DKDSUnitPanelHandle;detached(spec?:any):DKDSUnitPanelHandle;bodyRowFlow?(body:Element|string,spec:DKDSUnitPanelBodyRowFlow|null):HTMLElement;bodyBox?(body:Element|string,spec:DKDSUnitPanelBodyBox|null):HTMLElement;fillColumn?(body:Element|string,enabled:true|null):HTMLElement};
   readonly page:{create(host:Element|string,spec?:DKDSUnitPageSpec):Readonly<{element:HTMLElement}>};
   readonly pageHeader:{create(host:Element|string,spec?:{tagName?:string;variant?:DKDSUnitPageHeaderVariant;title?:string;subtitle?:string;actions?:any[];activity?:string;content?:Element|string|Array<Element|string>;close?:boolean;closeLabel?:string;closeTitle?:string;onClose?:(context:any)=>void;className?:string;dataset?:Record<string,any>}):Readonly<{element:HTMLElement;title:HTMLElement;subtitle:HTMLElement|null;actions:HTMLElement;actionGroup:any;close:HTMLButtonElement|null}>};
   readonly section:{create(host:Element|string,spec?:DKDSUnitSectionSpec):Readonly<{element:HTMLElement;header:any;body:HTMLElement}>};
-  readonly header:{create(host:Element|string,spec?:DKDSUnitHeaderSpec):DKDSUnitHeaderHandle};
+  readonly header:{create(host:Element|string,spec?:DKDSUnitHeaderSpec):DKDSUnitHeaderHandle;panelChrome?(header:DKDSUnitHeaderHandle,spec:DKDSUnitPanelHeaderChrome|null):DKDSUnitHeaderHandle;railChrome?(header:DKDSUnitHeaderHandle,enabled:true|null):DKDSUnitHeaderHandle};
   readonly toolbar:{create(host:Element|string,spec?:DKDSUnitToolbarSpec):DKDSUnitToolbarHandle;contribute(spec?:any):any};
-  readonly action:{create(host:Element|string,spec:{id?:string;label?:string|(()=>string);icon?:string;variant?:DKDSUnitActionVariant;enabled?:boolean|(()=>boolean);visible?:boolean|(()=>boolean);onInvoke?:(context:any)=>any;handler?:(context:any)=>any;menu?:boolean;items?:any[]|((context:any)=>any[]);activity?:string;integrated?:boolean;direct?:boolean;title?:string;nativeSave?:string;nativeCopy?:string;className?:string}):Readonly<{element:HTMLElement;button?:HTMLButtonElement;actionGroup:any;id:string}>};
+  readonly action:{create(host:Element|string,spec:{id?:string;label?:string|(()=>string);icon?:string;variant?:DKDSUnitActionVariant;enabled?:boolean|(()=>boolean);visible?:boolean|(()=>boolean);onInvoke?:(context:any)=>any;handler?:(context:any)=>any;menu?:boolean;items?:any[]|((context:any)=>any[]);activity?:string;integrated?:boolean;direct?:boolean;title?:string;nativeSave?:string;nativeCopy?:string;className?:string}):DKDSUnitActionHandle;listEntry?(action:DKDSUnitActionHandle,mode:'single-line'|null):DKDSUnitActionHandle;presentation?(action:DKDSUnitActionHandle,preset:DKDSUnitActionPresentation|null):DKDSUnitActionHandle};
   readonly actionRow:{create(host:Element|string,spec?:DKDSUnitActionRowSpec):DKDSUnitToolbarHandle};
-  readonly tabs:{create(host:Element|string,spec?:any):Readonly<{element:HTMLElement;tabs:any}>};
-  readonly field:{create(host:Element|string,spec?:DKDSUnitFieldSpec):DKDSUnitFieldHandle};
+  readonly tabs:{create(host:Element|string,spec?:any):DKDSUnitTabsHandle;chrome?(handle:DKDSUnitTabsHandle,spec:DKDSUnitTabsChrome|null):DKDSUnitTabsHandle};
+  readonly field:{create(host:Element|string,spec?:DKDSUnitFieldSpec):DKDSUnitFieldHandle;
+    columnLabels?(row:Element|string,spec:{revealAtOrBelowPx:300|330|420;scope?:'nearest'|'table'}|null):HTMLElement;
+    controlInlineSize?(field:DKDSUnitFieldHandle,spec:DKDSUnitFieldControlInlineSize|null):DKDSUnitFieldHandle;
+    containerFit?(target:Element|string,spec:DKDSUnitFieldContainerFit|null):HTMLElement;
+    shellLayout?(target:Element|string,spec:DKDSUnitFieldShellLayout|null):HTMLElement;
+    presentation?(field:DKDSUnitFieldHandle,spec:DKDSUnitFieldPresentation|null):DKDSUnitFieldHandle;selectFit?(field:DKDSUnitFieldHandle,policy:'bounded'|'unbounded'|null):DKDSUnitFieldHandle};
   readonly check:{create(host:Element|string,spec?:DKDSUnitCheckSpec):Readonly<{element:HTMLElement;input:HTMLInputElement;label:HTMLElement}>};
   readonly chip:{create(host:Element|string,spec?:DKDSUnitChipSpec):HTMLElement}; readonly note:{create(host:Element|string,spec?:DKDSUnitNoteSpec):HTMLElement};
   readonly message:{create(host:Element|string,spec?:DKDSUnitMessageSpec):Readonly<{element:HTMLElement;meta:HTMLElement|null}>}; readonly summary:{create(host:Element|string,spec?:DKDSUnitSummarySpec):Readonly<{element:HTMLElement}>};
   readonly divider:{create(host:Element|string,spec?:DKDSUnitDividerSpec):HTMLElement}; readonly emptyState:{create(host:Element|string,spec?:DKDSUnitEmptyStateSpec):Readonly<{element:HTMLElement}>};
   readonly metric:{create(host:Element|string,spec?:any):Readonly<{element:HTMLElement;label:HTMLElement;value:HTMLElement}>};
-  readonly list:{create(host:Element|string,spec?:DKDSUnitListSpec):DKDSUnitListHandle;item(host:Element|string,spec?:DKDSUnitListItemSpec):HTMLElement};
+  readonly list:{create(host:Element|string,spec?:DKDSUnitListSpec):DKDSUnitListHandle;item(host:Element|string,spec?:DKDSUnitListItemSpec):HTMLElement;leadingIcon?(item:Element|string,mode:'mask-16'|null):HTMLElement};
   readonly componentTree:{mount(host:Element|string,spec?:any,context?:DKDSUnitComponentTreeContext):any};
   readonly parameterForm:{mount(host:Element|string,schema?:any,options?:DKDSUnitParameterFormOptions):any};
   readonly legend:{create(host:Element|string,spec?:DKDSUnitLegendSpec):HTMLElement}; readonly status:{create(host:Element|string,spec?:DKDSUnitStatusSpec):HTMLElement;contribute(spec?:any):any};
@@ -641,12 +680,12 @@ export interface DKDSUnitTemplateRuntime {
   readonly splitPane:{create(host:Element|string,spec:DKDSUnitSplitPaneSpec):DKDSUnitSplitPaneHandle;adopt(spec:DKDSUnitSplitPaneSpec):DKDSUnitSplitPaneHandle};
   readonly movableWindow:{create(host:Element|string|null,spec:DKDSUnitMovableWindowSpec):DKDSUnitMovableWindowHandle;adopt(target:Element|string,spec:DKDSUnitMovableWindowSpec):DKDSUnitMovableWindowHandle};
   readonly meter:{create(host:Element|string,spec?:DKDSUnitMeterSpec):DKDSUnitMeterHandle;adopt(target:Element|string,spec?:DKDSUnitMeterSpec):DKDSUnitMeterHandle};
-  readonly layout:{create(host:Element|string|null,spec?:DKDSUnitLayoutSpec):HTMLElement;apply(target:Element|string,spec?:DKDSUnitLayoutSpec):HTMLElement;readonly recipes:Readonly<Partial<Record<DKDSUnitLayoutVariant,Readonly<Record<string,unknown>>>>>;readonly geometryValues:Readonly<Record<string,readonly string[]>>;readonly breakpoints:readonly DKDSUnitLayoutBreakpoint[]};
+  readonly layout:{create(host:Element|string|null,spec?:DKDSUnitLayoutSpec):HTMLElement;apply(target:Element|string,spec?:DKDSUnitLayoutSpec):HTMLElement;readonly recipes:Readonly<Partial<Record<DKDSUnitLayoutVariant,Readonly<Record<string,unknown>>>>>;readonly geometryValues:Readonly<Record<string,readonly string[]>>;readonly breakpoints:readonly DKDSUnitLayoutBreakpoint[];fieldGrid?(group:Element|string,spec:DKDSUnitEditorFieldGrid|null):HTMLElement;treeChrome?(target:Element|string,mode:DKDSUnitTreeChrome|null):HTMLElement;rowActionChrome?(target:Element|string,part:'cluster'|'cell'|null):HTMLElement};
   readonly dialog:{open(spec?:any):any;confirm(spec?:any):any;prompt(spec?:any):any}; readonly menu:{create(spec?:any):any;open(spec?:any):any;contribute(spec?:any):any};
-  readonly popover:{create(host:Element|string|null,spec?:DKDSUnitPopoverSpec):Readonly<{element:HTMLElement;header:any;body:HTMLElement;close:()=>void;reposition:(patch?:Partial<DKDSUnitPopoverSpec>)=>HTMLElement}>;detached(spec?:DKDSUnitPopoverSpec):Readonly<{element:HTMLElement;header:any;body:HTMLElement;close:()=>void;reposition:(patch?:Partial<DKDSUnitPopoverSpec>)=>HTMLElement}>};
+  readonly popover:{create(host:Element|string|null,spec?:DKDSUnitPopoverSpec):DKDSUnitPopoverHandle;detached(spec?:DKDSUnitPopoverSpec):DKDSUnitPopoverHandle;chrome?(popover:DKDSUnitPopoverHandle,spec:DKDSUnitPopoverChrome|null):DKDSUnitPopoverHandle};
   readonly portable:{create(id:string,node:Element|string,spec?:any):any;get(id:string):any};
   readonly prime:{build(spec:DKDSUnitPrimeSpec):DKDSPluginWorkspacePrimeSpec;register(workbench:DKDSPluginWorkspace,spec:DKDSUnitPrimeSpec):any};
-  readonly plotView:{create(id:string,host:Element|string,spec:DKDSStrictPlotViewSpec):DKDSPlotView;adopt(id:string,card:Element|string,spec:DKDSStrictPlotViewSpec):DKDSPlotView};
+  readonly plotView:{create(id:string,host:Element|string,spec:DKDSStrictPlotViewSpec):DKDSPlotView;adopt(id:string,card:Element|string,spec:DKDSStrictPlotViewSpec):DKDSPlotView;legendChrome?(view:DKDSPlotView,preset:'fixed-items'|null):DKDSPlotView};
   readonly plotGroup:{create(host:Element|string,spec?:DKDSUnitPlotGroupSpec):DKDSUnitPlotGroupController;buildPrime(spec:DKDSUnitPlotGroupPrimeSpec):DKDSPluginWorkspacePrimeSpec;registerPrime(workbench:DKDSPluginWorkspace,spec:DKDSUnitPlotGroupPrimeSpec):any;densities:Readonly<Record<DKDSUnitTemplateGroupDensity,Readonly<{id:DKDSUnitTemplateGroupDensity;gap:number;source:string}>>>};
   readonly scientificPlot:{create(target:any,spec?:DKDSUnitScientificPlotSpec):DKDSUnitScientificPlotHandle;policy:'scientific-standard-v1'};
   readonly table:{mount(id:string,container:any,spec?:DKDSUnitTableSpec):DKDSTableSurface|null;bind(id:string,table:any,spec?:DKDSUnitTableSpec):DKDSTableSurface|null};

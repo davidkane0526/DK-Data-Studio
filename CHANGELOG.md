@@ -1,3 +1,36 @@
+# 3.72.61
+
+- Expose the optional `ui.unit-templates.presentation` package requirement without changing Unit defaults.
+- Local Unit candidate: make existing PlotView legend, picker, Action and row-pair chrome opt-ins; keep device/domain layout and scientific data unchanged.
+
+# 3.72.60
+
+- Opt-in Field label, native width and inset presentation without changing values, events, or default Field style.
+
+# 3.72.59
+
+- Opt-in navigation, template action and tab chrome for Core Units without changing the default Units.
+
+# 3.72.58 — Opt-in Panel titlebar and body box (local candidate)
+
+Use the canonical Header and Panel part handles for explicit visual layout without changing their defaults.
+
+# 3.72.57 — Named editor-local Field and Panel flow (local candidate)
+
+Opt-in Field shell tracks, Panel body row flow and Layout field tracks use existing size containers. Existing units keep their defaults.
+
+# 3.72.56 — Container-native sizing for standard Field rows
+
+Opt-in only. Named CSS containers can place a narrow header accessory or size table inputs without moving the plugin panel, control, or data.
+
+# 3.72.55 — Optional logical sizing for Field controls
+
+Field controls can fill their allocated inline track or declare bounds without changing intrinsic sizing. Default fields and persisted data are unchanged.
+
+# 3.72.54 — Responsive column labels for Field rows
+
+Opt-in only. No change to default field presentation, scientific results or saved data.
+
 # 3.72.53 — Popover body geometry (Unit stage 2)
 
 - Popover Unit: new opt-in `bodyGeometry` and `bodyResponsiveGeometry` on `popover.create`. Core applies them to the popover body through the `identity` Layout variant, with the accepted Layout property, value and breakpoint vocabulary, before the first position pass, and marks the body `data-dkds-unit-popover-body-geometry="core"`. A popover with `header:false` rejects them (`UNIT_POPOVER_BODY_GEOMETRY_REQUIRES_HEADER`). See sdk/UNIT_TEMPLATES.md.

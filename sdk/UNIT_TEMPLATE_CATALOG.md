@@ -772,7 +772,7 @@ Legacy plugin-private geometry variables are migration evidence only. Unit Templ
 - Responsive: Header/body seam and clipping remain stable when docked/floating. sizing=content gives the Material shell a dedicated intrinsic body so normal-flow content cannot paint beyond the shell when the panel is a flex item; sizing=fill makes the shell a column fill-container and the dedicated body consumes the remaining assigned height.
 - Accessibility: Header precedes panel body when present.
 - Invariants: Header is complete canonical chrome or absent. sizing=content keeps Material ownership on the shell and geometry/content ownership in a dedicated body. sizing=fill makes both the Material shell and dedicated body participate in one continuous fill chain without plugin height repair.
-- Extension points: content, header content declaration, sizing=content|fill
+- Extension points: content, header content declaration, sizing=content|fill, bodyRowFlow
 - Forbidden: partial visual header, private radius/seam paint, plugin CSS used to repair panel/content containment
 
 ### section
@@ -808,7 +808,7 @@ Legacy plugin-private geometry variables are migration evidence only. Unit Templ
 - Responsive: Published recipes own primary grid/flex structure. Width 0/unknown preserves the base recipe rather than greedily selecting the narrowest responsive state. Optional accepted geometry parameters and responsive conditions are validated against the frozen native-plugin value vocabulary and are still written only by Core StyleGate.
 - Accessibility: Layout container adds no fake semantics. Responsive reflow preserves DOM and focus order.
 - Invariants: Only published variants may be used. Core is the only geometry owner for a Unit layout recipe. Geometry parameters must use accepted values. Responsive breakpoints must use accepted breakpoints. Existing plugin-private container names/custom properties never enter the public contract.
-- Extension points: published recipe, accepted geometry parameters, accepted responsive geometry, child ordering, recursive Unit composition
+- Extension points: published recipe, accepted geometry parameters, accepted responsive geometry, fieldGrid, child ordering, recursive Unit composition
 - Forbidden: unpublished layout variant, duplicating Core grid geometry, arbitrary unaccepted geometry values, plugin-owned style writes, plugin IDs or domain names in Core recipes
 
 ### header
@@ -916,7 +916,7 @@ Legacy plugin-private geometry variables are migration evidence only. Unit Templ
 - Responsive: Labels and optional unit annotations remain compact above the control; controls preserve minimum hit geometry and use parent Layout density rather than forcing a single-column field.
 - Accessibility: Label must associate with control when provided. Validation state remains semantic.
 - Invariants: Field control paint and focus ring are Core-owned.
-- Extension points: label, unit, value, options, validation, events, widthPolicy (content width, min/max bounds), density (compact)
+- Extension points: label, unit, value, options, validation, events, widthPolicy (content width, min/max bounds), density (compact), columnLabels (responsive table rows), controlInlineSize (logical fill and bounds), containerFit (named responsive Field tracks), shellLayout
 - Forbidden: private radius/focus paint, below-minimum control height
 
 ### check

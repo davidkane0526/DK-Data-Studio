@@ -44,6 +44,38 @@ module.exports = {
       "args": []
     },
     {
+      "file": "tests/test-dkds-unit-field-column-labels.js",
+      "args": []
+    },
+    {
+      "file": "tests/test-dkds-unit-field-inline-size.js",
+      "args": []
+    },
+    {
+      "file": "tests/test-dkds-unit-field-container-fit.js",
+      "args": []
+    },
+    {
+      "file": "tests/test-dkds-unit-editor-flow.js",
+      "args": []
+    },
+    {
+      "file": "tests/test-dkds-unit-panel-chrome.js",
+      "args": []
+    },
+    {
+      "file": "tests/test-dkds-unit-navigation-chrome.js",
+      "args": []
+    },
+    {
+      "file": "tests/test-dkds-unit-field-presentation.js",
+      "args": []
+    },
+    {
+      "file": "tests/test-dkds-unit-control-chrome.js",
+      "args": []
+    },
+    {
       "file": "tests/test-dkds-unit-popover-body-geometry.js",
       "args": []
     },
@@ -2287,6 +2319,14 @@ module.exports = {
     { "file": "tests/test-dkds-brand-slot.js", "args": [] },
     { "file": "tests/test-dkds-unit-content-width.js", "args": [] },
     { "file": "tests/test-dkds-unit-field-width.js", "args": [] },
+    { "file": "tests/test-dkds-unit-field-column-labels.js", "args": [] },
+    { "file": "tests/test-dkds-unit-field-inline-size.js", "args": [] },
+    { "file": "tests/test-dkds-unit-field-container-fit.js", "args": [] },
+    { "file": "tests/test-dkds-unit-editor-flow.js", "args": [] },
+    { "file": "tests/test-dkds-unit-panel-chrome.js", "args": [] },
+    { "file": "tests/test-dkds-unit-navigation-chrome.js", "args": [] },
+    { "file": "tests/test-dkds-unit-field-presentation.js", "args": [] },
+    { "file": "tests/test-dkds-unit-control-chrome.js", "args": [] },
     { "file": "tests/test-dkds-unit-popover-body-geometry.js", "args": [] },
     { "file": "tests/test-dkds-si-tick-format.js", "args": [] },
     { "file": "tests/test-dkds-update-scope.js", "args": [] },

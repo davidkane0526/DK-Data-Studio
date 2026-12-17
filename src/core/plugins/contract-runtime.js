@@ -7,6 +7,17 @@
     'requiresCore','capabilities','workspace','window','data','algorithmProvider','algorithmCategories','algorithmProvides',
     'pluginDependencies','scripts','styles','platformPresentation','tasks'
   ]));
+  // A package may opt into the complete public presentation surface rather than
+  // silently substituting private CSS. An older host rejects the unknown name
+  // at manifest ingestion, while this host also checks the scoped API actually exists.
+  const PRESENTATION_METHODS=Object.freeze([
+    ['field','presentation'],['field','controlInlineSize'],['field','containerFit'],['field','shellLayout'],
+    ['field','columnLabels'],['field','selectFit'],['panel','bodyBox'],['panel','bodyRowFlow'],['panel','fillColumn'],
+    ['layout','treeChrome'],['layout','fieldGrid'],['layout','rowActionChrome'],['header','panelChrome'],['header','railChrome'],
+    ['list','leadingIcon'],['action','listEntry'],['action','presentation'],['tabs','chrome'],
+    ['plotView','legendChrome'],['popover','chrome']
+  ].map(Object.freeze));
+  const hasUnitPresentation=api=>PRESENTATION_METHODS.every(([part,method])=>typeof api?.ui?.unitTemplates?.[part]?.[method]==='function');
   const REQUIREMENTS=Object.freeze({
     'runtime':api=>!!api?.runtime,
     'events':api=>!!api?.events,
@@ -51,6 +62,7 @@
     'ui.group-plots':api=>!!api?.ui?.groupPlots,
     'ui.group-area':api=>!!api?.ui?.groupArea,
     'ui.unit-templates':api=>!!api?.ui?.unitTemplates,
+    'ui.unit-templates.presentation':hasUnitPresentation,
     'ui.tooltips':api=>!!api?.ui?.tooltips,
     'ui.design-system':api=>!!api?.ui?.designSystem,
     'ui.plot-views':api=>!!api?.ui?.plotViews,

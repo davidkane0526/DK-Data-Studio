@@ -2706,7 +2706,8 @@
       "extensionPoints": [
         "content",
         "header content declaration",
-        "sizing=content|fill"
+        "sizing=content|fill",
+        "bodyRowFlow"
       ],
       "forbidden": [
         "partial visual header",
@@ -2762,6 +2763,7 @@
         "published recipe",
         "accepted geometry parameters",
         "accepted responsive geometry",
+        "fieldGrid",
         "child ordering",
         "recursive Unit composition"
       ],
@@ -2916,7 +2918,11 @@
         "validation",
         "events",
         "widthPolicy (content width, min/max bounds)",
-        "density (compact)"
+        "density (compact)",
+        "columnLabels (responsive table rows)",
+        "controlInlineSize (logical fill and bounds)",
+        "containerFit (named responsive Field tracks)",
+        "shellLayout"
       ],
       "forbidden": [
         "private radius/focus paint",

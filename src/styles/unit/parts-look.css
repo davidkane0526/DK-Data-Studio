@@ -81,3 +81,93 @@
  margin-inline-start:4px;
  padding-inline-end:4px
 }
+
+/* A Panel Header only uses the slots explicitly selected by its caller.
+   Leave the shared header geometry and other Units unmarked by default. */
+.dkds-surface-header[data-dkds-panel-header-chrome~="min-height"]{min-height:var(--dkds-panel-header-min-height)}
+.dkds-surface-header[data-dkds-panel-header-chrome~="min-block"]{min-block-size:var(--dkds-panel-header-min-block)}
+.dkds-surface-header[data-dkds-panel-header-chrome~="height"]{height:var(--dkds-panel-header-height)}
+.dkds-surface-header[data-dkds-panel-header-chrome~="insets"]{padding:var(--dkds-panel-header-insets)}
+.dkds-surface-header[data-dkds-panel-header-chrome~="block-inset"]{padding-block:var(--dkds-panel-header-block-inset)}
+.dkds-surface-header[data-dkds-panel-header-chrome~="gap"]{gap:var(--dkds-panel-header-gap)}
+.dkds-surface-header[data-dkds-panel-header-chrome~="always"]{flex-wrap:wrap}
+
+/* Opt-in navigation chrome on the stable Tree, Header, List, Action and Tabs anatomy.
+   A layout that never opts in keeps its existing geometry, theme and keyboard behavior. */
+:is([data-dkds-tree-chrome="scroll-tree"],[data-dkds-tree-chrome="folding-tree"]) :is(.dkds-tree-branch,.dkds-tree-groups,.dkds-tree-group,.dkds-tree-leaves),
+[data-dkds-tree-chrome="scroll-tree"]{flex:0 0 auto}
+:is([data-dkds-tree-chrome="scroll-tree"],[data-dkds-tree-chrome="folding-tree"]) :is(.dkds-tree-group,.dkds-tree-leaves){
+ display:flex;flex-direction:column;min-height:max-content
+}
+[data-dkds-tree-chrome="folding-tree"] .dkds-tree-leaves[hidden]{display:none}
+
+[data-dkds-nav-rail="true"][data-dkds-tree-chrome="rail"] :is(.dkds-tree-more,.dkds-tree-view,.dkds-tree-run),
+[data-dkds-nav-rail="true"] [data-dkds-tree-chrome="panel"] .dkds-list-item-content,
+[data-dkds-nav-rail="true"] [data-dkds-nav-rail-header] :is(.dkds-surface-title,.dkds-surface-heading-stack,.dkds-meta){display:none}
+[data-dkds-nav-rail="true"] [data-dkds-nav-rail-header] .dkds-surface-actions{grid-area:1/1}
+[data-dkds-nav-rail="true"][data-dkds-tree-chrome="rail"] .dkds-list-item-leading:not(.dkds-grouped-check){margin:0}
+[data-dkds-nav-rail="true"][data-dkds-tree-chrome="rail"] :is([data-dkds-tree-chrome="viewport"],.dkds-tree,.dkds-tree-branch,.dkds-tree-groups,.dkds-tree-leaves,.dkds-tree-row,.dkds-tree-row>.dkds-list){
+ inline-size:100%
+}
+[data-dkds-nav-rail="true"] [data-dkds-tree-chrome="panel"] :is([data-dkds-tree-chrome="viewport"],.dkds-tree){overflow-x:hidden}
+
+.dkds-list-item-leading[data-dkds-list-leading-icon="mask-16"]{
+ display:inline-block;content:'';flex:0 0 16px;height:16px;min-width:16px;vertical-align:middle;
+ background-color:currentColor;-webkit-mask:var(--dkds-unit-icon) center/16px 16px no-repeat;mask:var(--dkds-unit-icon) center/16px 16px no-repeat
+}
+[data-dkds-action-list-entry="single-line"]{
+ width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:start;justify-content:flex-start
+}
+[data-dkds-tabs-chrome~="min-height"]{min-height:var(--dkds-tabs-chrome-min-height)}
+[data-dkds-tabs-chrome~="focus-underline"] [role="tab"]:focus-visible{
+ text-decoration:underline;text-underline-offset:var(--dkds-tabs-chrome-underline-offset)
+}
+
+/* Layout still supplies the real container. These policies only select the Field label presentation. */
+@container (min-width:621px){
+ .dkds-field[data-dkds-field-presentation~="container-below-621"]>.dkds-field-label-row{display:none}
+}
+@media (min-width:621px){
+ .dkds-field[data-dkds-field-presentation~="viewport-below-621"]>.dkds-field-label-row{display:none}
+}
+.dkds-field[data-dkds-field-presentation~="label-reset"]>.dkds-field-label-row{margin:0}
+.dkds-field[data-dkds-field-presentation~="label-bottom"]>.dkds-field-label-row{margin-bottom:var(--dkds-field-presentation-label-bottom)}
+.dkds-field[data-dkds-field-presentation~="label-fixed-children"]>.dkds-field-label-row>*{flex:none}
+.dkds-field[data-dkds-field-presentation~="label-spacer"]>.dkds-field-label-row>.dkds-field-label{margin-inline-end:auto}
+input.dkds-field-control[readonly][data-dkds-field-presentation~="readonly-muted"],
+[data-dkds-field-presentation~="readonly-muted"]>input.dkds-field-control[readonly]{
+ --dkui-component-field-surface:transparent;
+ --dkui-component-field-text:var(--dkui-text-muted,#6b7a90);
+ cursor:default
+}
+
+/* These opt-in slots replace the ordinary width caps and the earlier tracks
+   of their containing row. Untagged Fields retain the stock theme and flow. */
+[data-dkds-field-presentation~="native-unbounded"]>.dkds-field-control{max-width:none}
+[data-dkds-field-presentation~="native-fill"]>.dkds-field-control{width:100%;min-width:0;max-width:none}
+.dkds-field[data-dkds-field-presentation~="last-fills"]{flex:0 0 auto}
+.dkds-field[data-dkds-field-presentation~="last-fills"]:last-child{flex:1 0 auto}
+
+
+/* Optional chrome: never resize the inner scientific renderer, select a value,
+   add a button or change native focus/disabled semantics. */
+[data-dkds-unit-panel-body="true"][data-dkds-panel-fill-column]{
+ display:flex;flex-direction:column;min-height:0;overflow:visible
+}
+[data-dkds-plot-legend-chrome="fixed-items"] .dkds-plot-legend-item{flex:none}
+.dkds-fixed-popover[data-dkds-popover-chrome~="foreground-picker"]{z-index:2147483000}
+.dkds-fixed-popover[data-dkds-popover-chrome~="fixed-header"]>.dkds-fixed-popover-header{flex:none}
+.dkds-fixed-popover[data-dkds-popover-chrome~="compact-body"]>[data-dkds-unit-popover-body]{padding:6px}
+
+select.dkds-field-control[data-dkds-field-select-fit]{width:auto;min-width:0;field-sizing:content}
+select.dkds-field-control[data-dkds-field-select-fit="unbounded"]{max-width:none}
+
+button[data-dkds-action-presentation^="choice-"]{inline-size:100%}
+button[data-dkds-action-presentation="choice-start"]{justify-content:flex-start;text-align:start}
+button[data-dkds-action-presentation="choice-center"]{justify-content:center;text-align:center}
+:is(button[data-dkds-action-presentation="stretch"],[data-dkds-action-presentation="stretch"]>button){width:100%}
+:is(button[data-dkds-action-presentation="shrink"],[data-dkds-action-presentation="shrink"]>button){min-width:0}
+:is(button[data-dkds-action-presentation="center-text"],[data-dkds-action-presentation="center-text"]>button){text-align:center}
+button[data-dkds-action-presentation="compact-row"]{
+ display:inline-grid;text-align:center;--dkds-field-control-min-height:28px
+}

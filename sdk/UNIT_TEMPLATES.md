@@ -636,3 +636,98 @@ ctx.ui.unitTemplates.layout.apply(existingUnit,{
 
 This layer exists for 1:1 reconstruction of accepted native-plugin geometry while keeping Core/StyleGate as the only style writer. It is not an escape hatch for arbitrary CSS.
 
+
+### Shared column labels in responsive field rows
+Call `units.field.columnLabels(row, {revealAtOrBelowPx: 330})` on a row with ordinary Field children inside an inline-size query container. The default scope is the nearest inline-size query container. For nested panes, include the public container name dkds-field-label-table on the intended inline-size container and pass scope:"table"; other container names on that element may be retained. Supported exact, inclusive CSS-pixel boundaries are 300, 330 and 420. The renderer clips the labels while a shared column header is visible; it never removes the labels or changes names, values, or focus. At or below the declared width it reveals individual labels. Unmarked rows and nested fields are unaffected. Call `units.field.columnLabels(row, null)` to restore defaults. The caller owns the column header and row layout.
+
+### Fit a control in its allocated inline track
+
+Use `units.field.controlInlineSize(field, {fill:true, minPx:0, maxPx:null})` to fill a track without a minimum or maximum size. To bound a control but keep its original sizing mode, pass (for example) `{minPx:136, maxPx:210, capAtParent:true}` without `fill`. A numeric limit is in CSS pixels (0–4096); `maxPx:null` explicitly clears the inline-axis maximum. `capAtParent:true` caps a numeric maximum at the containing block's available inline size. Omitted keys do not change the default for their slot; calling again replaces the prior policy, and `null` restores the default for all slots previously requested. Unlike `widthPolicy`, this does not enable intrinsic content sizing or change density.
+
+Pass the Field result from the same Unit runtime (ordinary fields, including `controlOnly`; not `analysis-control`). Core's Style Gate writes only the specified logical properties. Horizontal writing uses width in both text directions; vertical writing uses height. The Field wrapper's assigned grid track, block size, field label, value, focus and other controls are unaffected. Use the API instead of styling the same axis in plugin CSS.
+
+### Fit standard Fields to named editor and table tracks
+
+Use optional `units.field.containerFit(target, spec)` to size Fields without changing the plugin's panel layout. Add `dkds-field-fit-editor` or `dkds-field-fit-table` as an additional name on the intended existing size container; retain its other names. The browser reads the actual container **content-box width**, not the window's width or a rounded JS width.
+
+- `{kind:'accessory',maxEditorWidthPx:440,basisPx:118}` on a standard Field wrapper makes it a shrinkable accessory at or below a 440 CSS px named editor. It uses an automatic inline size with the supplied flex basis without changing its margins. Outside the condition its existing layout stays intact.
+- `{kind:'table-row',maxTableWidthPx:330,minEditorWidthPx:600}` on an ordinary table row sizes controls inside its direct Field children. Use either or both conditions. At or below 330 CSS px in the named table, controls receive full inline size and no inline maximum. At or above 600 CSS px in the named editor, controls receive full physical width, no inline maximum and a zero inline minimum. The named conditions are independent and inclusive; the editor rule takes precedence for overlapping sizes, as with normal source order. A nearer anonymous size container does not replace the matching named container.
+
+No control or label changes identity, and no data, panel grid or observer is created. Call with `null` to clear the mode and its own tokens.
+
+### 2.5.38 optional editor-local Field and Panel flow
+
+- `units.field.shellLayout(field.element, {inlineLabel:{controlMinPx:0}, track:{basisPx:58}})` opts a Field into inline label/control grid and/or a flex track. Omit either part to leave it unchanged. `singleRow:true` explicitly enables a one-row grid flowing by column. A track has shrink 1 and grow 1 by default; supply `atOrAbovePx:560|670` and `expanded:{basisPx,grow?}` for a second state. The Field's labels, native inputs, content-sizing policy and values are unchanged.
+- `units.panel.bodyRowFlow(panel.body, {gapPx:5,atOrAbovePx:560,expandedGapPx:8})` makes the separate Panel body a wrapping flex row. At or above 560px it stays on one line with the expanded gap. Omit the expanded state for a wrapping-only row. The Panel shell, header, alignment and existing body sizing are unchanged.
+- Use the additional name `dkds-unit-editor-flow` on the intended **existing** inline-size container for either expanded state. The browser reads the fractional physical content-box width, not a rounded JS width or the window. Other container names may remain. Do not compete for these geometry slots with plugin CSS or an inline Layout write.
+- `units.layout.fieldGrid(group,{minCellPx:88,wide:{atOrAbovePx:850,columns:'four-or-five'}})` chooses tracks for an `identity` Layout whose existing display is grid. It auto-fits on the ordinary path. In the existing inline-size container named `dkds-unit-field-grid-editor` at or above 850px, it uses four equal tracks with four direct children or five with at least five. All direct element children count, in their existing order; it adds no measurement loop, wrapper or equal-row-height rule.
+- These methods are optional on older hosts. Pass `null` to clear only this method's layout. The caller retains domain arrangement, overflow, sizing of other parts and gap policy outside the selected slots.
+
+### 2.5.38 optional Panel titlebar and body boxes
+
+- `units.header.panelChrome(header,{minHeightPx:40,paddingPx:[6,10],wrap:'viewport-620'})` is for a standard surface Header handle. Use `height:35` for exact physical height or `height:'auto'` for intrinsic content. Choose physical `minHeightPx` or logical `minBlockSizePx`; choose `paddingPx` or `paddingBlockPx`, not both. `wrap:'always'` may be paired with a `gapPx`; `wrap:'viewport-620'` wraps at an inclusive CSS viewport width of 620px and keeps the theme gap. `inlineMetaGapPx` addresses only the existing **inline** meta part, not trailing metadata or the heading wrapper.
+- `units.panel.bodyBox(panel.body,{grid:2,gapPx:[8,12],paddingPx:[8,10]})` lays out a separate Panel body. Use `grid:'auto'` to leave track definitions to downstream units, or `grid:2` for two equal min-size-safe tracks. A lone `gapPx` applies to the body's current display. `scroll:'local'` makes only the body a positioned local scrollport; the titlebar, content order and scroll state are not replaced.
+- Padding and gap use bounded pixel numbers or CSS-order tuples: padding `[block,inline]` or `[start,inline,end]`; gap `[row,column]`. These low-ownership body defaults deliberately leave a subsequently authored domain layout above them. Existing sizing, paint, actions, guards and semantics stay untouched.
+- These are additive optional methods. `null` releases only the method's slots, and a plugin should not add competing inline styles for the same slot. Older hosts may keep their established geometry at the original precedence, gated by method availability.
+
+### Opt in to Tree / Navigation chrome
+
+Compose the same existing Tree parts from `ctx.ui.parts.createTree({units})`. Opt in at each participating Layout using `units.layout.treeChrome(layout, role)`: `rail` is the root that owns the existing `data-dkds-nav-rail` state, `panel` groups navigation content, and `viewport` is its inner scrolling Layout. Pass each Tree root `scroll-tree` for nonshrinking scroll content, or `folding-tree` to have the Tree honor its leaves' native `hidden` state while keeping the original flow. Set `units.header.railChrome(header, true)` on the associated navigation-only Header with an action host. The options style existing parts; they add no DOM, traversal, handlers or new collapse state. Callers continue to own selection, labels, routing, scroll position, disclosure state, and any domain surfaces.
+
+- `units.list.leadingIcon(item, 'mask-16')` draws the existing leading slot using `--dkds-unit-icon` and `currentColor`. Supply the SVG/token in the caller; the option does not affect grouped checkboxes or create a new slot.
+- `units.action.listEntry(action, 'single-line')` fills the assigned width, keeps its full accessible command name, and shows a single start-aligned, ellipsized line for a direct Action button.
+- `units.tabs.chrome(tabs, {minHeightPx:37, focusUnderlineOffsetPx:4})` sets only the supplied slots (0–128px height, 0–16px underline offset). Underline appears only on focus-visible. No behavior or dimensions of default Tabs change.
+- Pass `null` to remove the individual opt-in. Existing themes, components and scopes are not opted in automatically. An older Core may not expose these methods; check the specific method before using it.
+
+### Field presentation without changing control state
+
+`units.field.presentation(field, options)` is opt-in on a canonical Field handle. It styles that existing wrapper, control, and label; it never changes values, ARIA associations, focus, events, the `readonly` or `disabled` attributes. Pass `null` to remove only this policy. Use a single options object to combine independent slots.
+
+- `label.visibility`: `viewport-below-621` (hide at viewport ≥621 CSS px), or `container-below-621` (hide at the nearest query container ≥621 CSS px). The latter uses a native CSS container condition, does not round sizes, and an absent container leaves the label in stock flow. For visually hidden (not collapsed) copies of table headings, continue to use `field.columnLabels()`.
+- `label.marginBottomPx` (0–48), `resetMargin`, `fixedChildren` and `fillAfterLabel` control the attached label row; choices do not manufacture a label. `readonlyAppearance:'muted-plain'` styles an existing **input** only while it is readonly; it does not disable it.
+- `sharedRows:'two-stack-through-620'` aligns a Field with the first two shared rows of its parent grid and lets it stack naturally in the original auto rows below or at 620 CSS px. The parent supplies the domain grid.
+- `inlineSizePx` is a logical shell size; `minWidthPx` is a physical shell floor (both 0–512). `controlWidth:'native-unbounded'|'native-fill'` provides physical width for a native input/select inside the Field without changing content-size policy. For logical control sizing use `field.controlInlineSize()`. `contentTrack:'last-fills'` keeps a Field's intrinsic flex width, allocating remaining space only when it is the last sibling.
+- `leadingInset:{blockPx,paddingPx:[start,end],textIndentPx}` keeps the already associated Field label over the logical leading edge, centered vertically without capturing pointer input; the control's text is inset in its own direction. Numeric options are CSS px. The caller supplies the label, selection, resources, tab order and any domain paint.
+
+### Optional PlotView, picker and Action chrome (3.72.61)
+
+Feature-detect each optional method independently. These methods mark existing
+Units; none creates controls, changes their value or command, or assigns a
+measurement, plot axis or series. Passing `null` clears that Unit's opt-in.
+
+- `units.panel.fillColumn(panel.body, true)`: a fillable column with no minimum
+  height or clipping on the body itself. Nested content may own its own
+  scrollport. `units.plotView.legendChrome(view, 'fixed-items')` opts only that
+  view's current content into nonshrinkable legend items; after replacing the
+  view's content host, apply the policy to the view again.
+- `units.field.selectFit(field, 'bounded')` keeps a native select at content
+  width, with the container as its default cap. An owning Header can retain
+  its own width cap. `'unbounded'` clears the cap. An explicit
+  inline selected-label minimum remains intact on WebViews that lack
+  `field-sizing`; that fallback is a caller decision.
+- `units.popover.chrome(popover, {stack:'foreground-picker'})` keeps an
+  explicitly promoted picker above other floating chrome. Ordinary pickers
+  retain their existing stack; avoid promotion unless the picker needs it.
+  `{fixedHeader:true}` prevents the header alone from shrinking in a column
+  with a separately scrollable body. Positioning, dismissal and behavior remain
+  the existing Popover contract. Use `{compactBody:true}` for a 6px inset on
+  the separate body or standard `bodyGeometry` when supplying its own insets.
+- `units.action.presentation(action, preset)` may fill a direct choice with
+  inline-start or centered contents (`choice-start`, `choice-center`), fill a
+  physical width (`stretch`), release a minimum (`shrink`), or center text
+  (`center-text`). `compact-row` is for an existing direct add/remove row
+  button only, with its original glyph, native disabled state and events intact.
+  `units.layout.rowActionChrome(layout, 'cluster'|'cell')` supplies the compact
+  pair alignment and a dimmed disabled cell. The caller still places the pair
+  in its own table and decides when add/remove is enabled.
+
+
+### Requiring the complete presentation API
+
+A plug-in that does not support old Core styles may declare
+`"ui.unit-templates.presentation"` in `requiresCore` in both manifests,
+alongside `"ui.unit-templates"`. Starting with DKDS 3.72.61, the host validates
+that the entire public optional presentation surface is available to the
+plug-in scope before activation. An older host rejects the unknown requirement
+before installation; the plug-in never starts with reduced layout behavior.
+This requirement does not modify any Unit default or widen a styling policy.
