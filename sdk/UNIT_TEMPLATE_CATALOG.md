@@ -1534,7 +1534,7 @@ This census is generated from frozen native plugin source and is migration evide
 |---|---:|---:|---:|---:|
 | `_template` | 0 | 0 | 0 | 0 |
 | `aurora-pop-theme` | 0 | 0 | 0 | 0 |
-| `connectivity-center` | 19 | 2 | 9 | 2 |
+| `connectivity-center` | 28 | 7 | 14 | 4 |
 | `data-center` | 20 | 2 | 1 | 1 |
 | `flexible-import` | 0 | 0 | 0 | 0 |
 | `pulse-analysis` | 8 | 0 | 0 | 0 |
@@ -2030,7 +2030,7 @@ This census is generated directly from the frozen native plugin source. It is re
 |---|---:|---:|---:|---:|---:|
 | `_template` | 0 | 0 | 0 | 0 | 0 |
 | `aurora-pop-theme` | 0 | 0 | 0 | 0 | 0 |
-| `connectivity-center` | 27 | 15 | 5 | 2 | 0 |
+| `connectivity-center` | 43 | 20 | 6 | 4 | 2 |
 | `data-center` | 3 | 0 | 0 | 0 | 0 |
 | `flexible-import` | 0 | 0 | 0 | 0 | 0 |
 | `pulse-analysis` | 0 | 0 | 0 | 1 | 0 |
@@ -2055,7 +2055,7 @@ Every geometry-bearing rule in the frozen native plugin CSS must map to a public
 
 | Native plugin | Geometry mappings |
 |---|---:|
-| `connectivity-center` | 43 |
+| `connectivity-center` | 52 |
 | `data-center` | 41 |
 | `pulse-analysis` | 43 |
 | `resonance-workbench` | 52 |
@@ -2099,6 +2099,15 @@ Every geometry-bearing rule in the frozen native plugin CSS must map to a public
 - `dkai-chat-dot` → `status` / `dot` (role=`assistant-state`, mechanism=`unit+accepted-geometry`)
 - `dkai-messages` → `layout` / `scroll-stack` (role=`message-scroll`, mechanism=`recipe+accepted-geometry`)
 - `dkai-msg(?:-meta)?` → `message` / `assistant` (role=`message`, mechanism=`unit+accepted-geometry`)
+- `dkai-reply` → `message` / `assistant` (role=`formatted-reply`, mechanism=`unit+accepted-geometry`)
+- `dkai-document-panel` → `layout` / `settings-window` (role=`document-settings`, mechanism=`recipe+accepted-geometry`)
+- `dkai-doc-(?:body|preview|advanced)` → `layout` / `scroll-pane` (role=`document-scope`, mechanism=`recipe+accepted-geometry`)
+- `dkai-doc-feedback` → `layout` / `row-between` (role=`document-feedback`, mechanism=`recipe+accepted-geometry`)
+- `dkai-doc-(?:page|select)` → `field` / `integrated` (role=`document-selection`, mechanism=`unit+accepted-geometry`)
+- `dkai-chat-model` → `status` / `compact` (role=`assistant-recipient`, mechanism=`unit+accepted-geometry`)
+- `dkai-pdf-row` → `layout` / `row-between` (role=`attachment-row`, mechanism=`recipe+accepted-geometry`)
+- `dkai-pdf-file` → `chip` / `quiet` (role=`attachment-file`, mechanism=`unit+accepted-geometry`)
+- `dkai-pdf-status` → `status` / `compact` (role=`attachment-recipient`, mechanism=`unit+accepted-geometry`)
 - `dkai-refbar` → `layout` / `wrap-strip` (role=`reference-strip`, mechanism=`recipe+accepted-geometry`)
 - `dkai-ref$` → `chip` / `quiet` (role=`reference`, mechanism=`unit+accepted-geometry`)
 - `dkai-compose$` → `surface` / `base` (role=`compose-surface`, mechanism=`unit+accepted-geometry`)

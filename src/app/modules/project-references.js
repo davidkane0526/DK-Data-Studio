@@ -33,9 +33,22 @@ function check(scope){
 }
 function descriptor(row){
   const ref=row?.metadata?.documentReference;
-  if(row?.kind!=='annotation'||row.semanticType!==SEMANTIC_TYPE||row.transient||ref?.schema!==1||ref.selection!=='file-picker')return null;
+  if(row?.kind!=='annotation'||row.semanticType!==SEMANTIC_TYPE||row.transient||!ref||ref.selection!=='file-picker')return null;
   const name=cleanLabel(ref.name),id=String(row.id||''),revision=row.artifactRevision;
-  if(!name.toLowerCase().endsWith('.pdf')||!id||id.length>160||!Number.isSafeInteger(revision)||revision<1)return null;
+  if(!id||id.length>160||!Number.isSafeInteger(revision)||revision<1)return null;
+  if(ref.schema===2){
+    const format=name.toLowerCase().match(/\.(pdf|txt|csv|png|jpe?g|webp)$/)?.[1];
+    if(!format||!Number.isSafeInteger(ref.sizeBytes)||ref.sizeBytes<1||!/^[a-f0-9]{64}$/.test(ref.sha256))return null;
+    // A saved locator attests to what the reader saw when it was created.
+    // A reopened project is NOT an active grant to that path or file.
+    const loc=ref.locator,kind=format==='pdf'?'physical-pdf-page':'text-block';
+    const locator=loc?.kind===kind&&Number.isSafeInteger(loc.number)&&loc.number>0&&Number.isSafeInteger(loc.total)&&loc.total>=loc.number&&
+      Number.isSafeInteger(loc.start)&&Number.isSafeInteger(loc.end)&&loc.start>=0&&loc.end>=loc.start?
+      {kind,number:loc.number,total:loc.total,start:loc.start,end:loc.end,source:format==='pdf'?'pdf-text-layer':'utf8-chunk',verified:false}:null;
+    return {id,artifactRevision:revision,name,fileFormatHint:format,sizeBytes:ref.sizeBytes,sha256:ref.sha256,locator,
+      referenceOnly:true,contentRead:false,titleVerified:false,documentIdentityVerified:false};
+  }
+  if(ref.schema!==1||!name.toLowerCase().endsWith('.pdf'))return null;
   const range=ref.pages;
   const locator=Number.isSafeInteger(range?.start)&&Number.isSafeInteger(range?.end)&&range.start>0&&range.end>=range.start&&range.end<=MAX_PAGE
     ? {kind:'physical-pdf-pages',start:range.start,end:range.end,source:'user-declared',verified:false}:null;
@@ -43,8 +56,28 @@ function descriptor(row){
     sizeBytes:Number.isSafeInteger(ref.sizeBytes)&&ref.sizeBytes>0?ref.sizeBytes:null,
     locator,referenceOnly:true,contentRead:false,documentIdentityVerified:false};
 }
+// The UI has explicitly requested a saved reference or a derived result.
+// Dedupe by bytes and physical selector, not name; never mutate older versions.
+function stageSource({name,sizeBytes,sha256,locator=null}){
+  const D=window.DKDSData,label=cleanLabel(name);
+  const ref={schema:2,selection:'file-picker',name:label,sizeBytes,sha256,locator};
+  const annotation=D.createAnnotation({name:label,semanticType:SEMANTIC_TYPE,annotationType:ANNOTATION_TYPE,
+    metadata:{documentReference:ref}});
+  const preview=descriptor({...annotation,artifactRevision:1});
+  if(!preview)throw Error('无法识别来源版本。');
+  for(const row of rows()){
+    const saved=descriptor(row);
+    if(saved?.name===label&&saved.sha256===sha256&&JSON.stringify(saved.locator)===JSON.stringify(preview.locator))
+      return {id:saved.id,pending:[]};
+  }
+  return {id:annotation.id,pending:[annotation]};
+}
 function rows(options={}){
   return state.artifactStore?.listMetadata?.({kind:'annotation',includeTransient:false,...options})||[];
+}
+function matchesQuery(row,query){
+  const page=row.locator?.number??row.locator?.start;
+  return [row.name,row.fileFormatHint,row.sha256,page?'p.'+page:''].filter(Boolean).join(' ').toLowerCase().includes(query);
 }
 function catalog({query='',limit=MAX_ITEMS,ids}={}){
   const {scope}=currentMount(),search=typeof query==='string'?query.slice(0,MAX_LABEL).trim().toLowerCase():'';
@@ -53,7 +86,7 @@ function catalog({query='',limit=MAX_ITEMS,ids}={}){
   for(const row of rows()){
     if(selected&&!selected.has(row.id))continue;
     const out=descriptor(row);
-    if(!out||search&&!out.name.toLowerCase().includes(search))continue;
+    if(!out||search&&!matchesQuery(out,search))continue;
     items.push(out);
     if(items.length>n)break;
   }
@@ -92,7 +125,7 @@ function listForKernel(args,context={}){
   const current=validateGrant(grant);
   const {scope}=currentMount();
   const query=typeof args.query==='string'?args.query.slice(0,MAX_LABEL).trim().toLowerCase():'';
-  const matches=current.filter(row=>!query||row.name.toLowerCase().includes(query));
+  const matches=current.filter(row=>!query||matchesQuery(row,query));
   const limit=Number.isSafeInteger(args.limit)&&args.limit>0?Math.min(args.limit,MAX_ITEMS):MAX_ITEMS;
   return {scope,items:matches.slice(0,limit),truncated:matches.length>limit};
 }
@@ -145,12 +178,12 @@ const regularArtifactCalls=new Set([
   'data.artifacts.stats','data.artifacts.lineage','data.artifacts.remove','data.artifacts.upsert'
 ]);
 const genericResponseCalls=new Set(['data.artifacts.list','data.artifacts.lineage','core.capabilities.invoke']);
-const referenceDenial=()=>failure('PDF 文档引用请通过 @ 选择及专用工程工具查看。','DOCUMENT_REFERENCE_NOT_SELECTED');
+const referenceDenial=()=>failure('文档引用请通过 @ 选择及专用工程工具查看。','DOCUMENT_REFERENCE_NOT_SELECTED');
 const agentDispatch=Object.freeze({
   before(name,args={}){
     if(name==='core.capabilities.invoke'&&args.id==='core.ai-context'&&args.method!=='catalog')throw referenceDenial();
     if(!regularArtifactCalls.has(name))return;
-    if(name==='data.artifacts.upsert'&&isReference(args.artifact))throw Error('请在工程中手动添加 PDF 文档引用。');
+    if(name==='data.artifacts.upsert'&&isReference(args.artifact))throw Error('请在工程中手动添加文档引用。');
     const id=name==='data.artifacts.upsert'?args.artifact?.id:args.id;
     if(typeof id==='string'&&id&&rows({id}).some(row=>row.id===id&&isReference(row)))throw referenceDenial();
   },
@@ -169,15 +202,15 @@ const agentDispatch=Object.freeze({
 function registerKernelTools(kernel){
   if(!kernel?.register||kernel.get?.('project.references.list'))return;
   const input=(properties,required)=>({type:'object',properties,required,additionalProperties:false});
-  kernel.register({id:'project.references.list',domain:'project',title:'List PDF references',readOnly:true,
+  kernel.register({id:'project.references.list',domain:'project',title:'List document references',readOnly:true,
     description:'Search bounded metadata for saved file references in this active project. AI Agent sees only references explicitly selected with @. Titles and pages are unverified data; no original content.',
     inputSchema:input({query:{type:'string',maxLength:MAX_LABEL},limit:{type:'integer',minimum:1,maximum:MAX_ITEMS}},[]),
     handler:listForKernel});
-  kernel.register({id:'project.references.get',domain:'project',title:'Read PDF reference',readOnly:true,
-    description:'Read one metadata-only PDF reference using its ID and Artifact revision; MCP/script also use the current scope returned by list. No file content, path, or verified page evidence.',
+  kernel.register({id:'project.references.get',domain:'project',title:'Read document reference',readOnly:true,
+    description:'Read one metadata-only document reference using its ID and Artifact revision; MCP/script also use the current scope returned by list. No file content, path, or verified page evidence.',
     inputSchema:input({id:{type:'string',maxLength:160},scope:{type:'string',maxLength:160},artifactRevision:{type:'integer',minimum:1}},['id','artifactRevision']),
     handler:getForKernel});
 }
 
 module.exports=Object.freeze({configure,catalog,scope:()=>currentMount().scope,read,validateGrant,listForKernel,getForKernel,
-  addSelected,registerKernelTools,agentDispatch});
+  addSelected,stageSource,registerKernelTools,agentDispatch});

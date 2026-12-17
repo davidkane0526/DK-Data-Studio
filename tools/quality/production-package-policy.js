@@ -77,7 +77,7 @@ function validate(){
   console.log('Production payload policy PASS: '+removed.length+' build-only files, '+bytes+' raw bytes excluded from each platform.');
   return {files:removed.length,bytes};
 }
-const COMMON_REQUIRED=['src/index.html','src/generated/runtime/app.js','src/generated/runtime/ui-infrastructure.js','src/generated/runtime/plugin-kernel.js','src/generated/plugin-index.js','src/generated/sdk-authoring-reference.js','src/generated/dkds-sdk-export.zip','assets/dkds-icon.png','assets/dkds-mark.svg'];
+const COMMON_REQUIRED=['src/index.html','src/generated/document-reader/reader.js','src/generated/document-reader/LICENSE','src/generated/document-reader/CMap.LICENSE','src/generated/runtime/app.js','src/generated/runtime/ui-infrastructure.js','src/generated/runtime/plugin-kernel.js','src/generated/plugin-index.js','src/generated/sdk-authoring-reference.js','src/generated/dkds-sdk-export.zip','assets/dkds-icon.png','assets/dkds-mark.svg'];
 function verifyInventory(rows,platform){
   const mapPath=rel=>platform==='android'?(rel.startsWith('src/')?'assets/dkds/'+rel.slice(4):'assets/dkds/'+rel):rel;
   const names=new Set(rows.map(row=>normalize(row.path)));

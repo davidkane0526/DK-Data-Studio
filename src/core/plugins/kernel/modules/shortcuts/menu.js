@@ -2,6 +2,7 @@
 const {state, commandMenuPortals}=require('../context');
 const {closeContextOverflowPopup,openContextOverflowPopup,reflowContextToolbar}=require('../shell/context-toolbar');
 const {listContributions}=require('../contributions/typed');
+const {renderActivityBar}=require('../activity/shell');
 const {pluginHostView}=require('../host-facade');
 const StyleGate=globalThis.DKDSStyleGate;
 if(!StyleGate)throw new Error('DKDSStyleGate must initialize before plugin command menus.');
@@ -182,6 +183,9 @@ const menuRemove=(el,prop)=>StyleGate.remove(el,prop,{owner:STYLE_OWNER,componen
       closeOtherCommandMenus();
       closeContextOverflowPopup();
     },true);
+    globalThis.addEventListener?.('dkds:interface-navigation-changed',()=>{
+      closeContextOverflowPopup();renderActivityBar();reflowContextToolbar();
+    });
     globalThis.addEventListener?.('dkds:context-toolbar-changed',()=>reflowContextToolbar());
     globalThis.addEventListener?.('dkds:theme-profile-changed',()=>{
       if(commandMenuPortalEnabled())return;

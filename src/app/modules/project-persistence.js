@@ -34,10 +34,11 @@ function makeProject(){
   return {
     format:'dk-data-studio-project',
     schemaVersion:3,
-    version:unchanged?tab.savedProject.version:'3.72.50',
+    version:unchanged?tab.savedProject.version:'3.72.51',
     dataModel:dataModel,
     plugins:window.DKDSPlugins?.project?.serialize?.(activeProjectTab()?.pluginState||{})||activeProjectTab()?.pluginState||{},
-    host:{...(tab?.savedProject?.host||{}),...(tab?.projectId?{projectId:tab.projectId}:{})}
+    host:{...(tab?.savedProject?.host||{}),...(tab?.projectId?{projectId:tab.projectId}:{}),
+      ...(tab?.aiWorkspace?{aiWorkspace:JSON.parse(JSON.stringify(tab.aiWorkspace))}:{})}
   };
 }
 
@@ -132,6 +133,7 @@ function loadProjectIntoActive(pr,path){
     if(window.DKDSRecovery?.validProjectId?.(id)&&!state.projectTabs.some(other=>other!==artifactTab&&other.projectId===id))
       artifactTab.projectId=id;
     artifactTab.artifactStore=state.artifactStore;
+    delete artifactTab.aiWorkspace;
     artifactTab.savedProject=JSON.parse(JSON.stringify(pr));
   }
   // Project Compatibility Gateway guarantees a canonical Schema v3 payload

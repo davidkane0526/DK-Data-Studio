@@ -764,6 +764,17 @@ export interface DKDSDomainCommandMeta {
 }
 export interface DKDSCommandRegistrationMeta { domain?:string; version?:string; title?:string; description?:string; destructive?:boolean; inputSchema?:any; domainCommand?:false|DKDSDomainCommandMeta }
 export interface DKDSCommandDescriptor { id:string; pluginId:string; pluginVersion:string; domain:string; title:string; description:string; version:string; replayable:boolean; destructive:boolean; inputSchema:any }
+/** Optional capability metadata; no second invocation or authorization route. */
+export type DKDSOperationRole = 'identity'|'session'|'schema'|'validate'|'preview'|'plan'|'start'|'status'|'stop'|'result'|'error'|'event'|'other';
+export interface DKDSOperationReference { id:string; role:DKDSOperationRole; metadata?:Record<string,unknown> }
+export interface DKDSOperationProvider<T extends DKDSOperationReference=DKDSOperationReference> {
+  schema:1; operations:readonly T[]; metadata?:Record<string,unknown>;
+}
+export interface DKDSOperationIssue { code:string; path:string; reason:string; suggestion:string; canExecute:false }
+export interface DKDSOperationFailure extends DKDSOperationIssue { providerId:string; commandId:string; role:DKDSOperationRole }
+export type DKDSOperationDescriptor = DKDSOperationReference & (
+  {available:true} & Pick<DKDSCommandDescriptor,'title'|'description'|'version'|'inputSchema'|'destructive'|'replayable'> |
+  {available:false;error:DKDSOperationIssue});
 export interface DKDSCommandsRuntime {
   register(id:string,handler:(payload?:any,execution?:{executionId:string;source:string})=>any,meta?:DKDSCommandRegistrationMeta):any;
   run(id:string,payload?:any):Promise<any>; get(id:string):DKDSCommandDescriptor|null; list():DKDSCommandDescriptor[];

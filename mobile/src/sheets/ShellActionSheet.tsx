@@ -4,9 +4,12 @@ import type { NativeStatusOverflowRow, RendererShellState, ShellHistoryBranch, S
 import { navigableSurfaces, surfaceDetail, surfaceRequestId } from '../model/shell-model';
 import { AiStage } from '../ai/AiStage';
 import type { Palette } from '../theme/palette';
-import { shellStyles } from '../styles/shell-styles';
+import { interfaceGaps, type InterfaceDensity } from '../host/useInterfaceDensity';
+import { useShellStyles } from '../styles/shell-styles';
+import { useInterfaceScale } from '../styles/interface-metrics';
 
 export type SheetProps = {
+  density?: InterfaceDensity;
   shell: RendererShellState;
   palette: Palette;
   onAction: (action: string, payload?: unknown) => void;
@@ -35,6 +38,7 @@ function SheetAction({
   onPress: () => void;
   primary?: boolean;
 }) {
+  const shellStyles = useShellStyles();
   return (
     <Pressable
       accessibilityRole="button"
@@ -62,6 +66,7 @@ function ProjectRow({ project, palette, onSwitch, onDelete }: {
   onSwitch: () => void;
   onDelete: () => void;
 }) {
+  const shellStyles = useShellStyles();
   return (
     <Pressable
       accessibilityRole="button"
@@ -84,7 +89,9 @@ function ProjectRow({ project, palette, onSwitch, onDelete }: {
   );
 }
 
-function ProjectDrawer({ shell, palette, onAction, onClose, onVersionPress, installedAppVersion, updateAvailable }: Pick<SheetProps, 'shell' | 'palette' | 'onAction' | 'onClose' | 'onVersionPress' | 'installedAppVersion' | 'updateAvailable'>) {
+function ProjectDrawer({ density, shell, palette, onAction, onClose, onVersionPress, installedAppVersion, updateAvailable }: Pick<SheetProps, 'density' | 'shell' | 'palette' | 'onAction' | 'onClose' | 'onVersionPress' | 'installedAppVersion' | 'updateAvailable'>) {
+  const shellStyles = useShellStyles();
+  const scale = useInterfaceScale();
   const run = (action: string, payload?: unknown, close = true) => { if (close) onClose(); onAction(action, payload); };
   const slide = React.useRef(new Animated.Value(-380)).current;
   React.useEffect(() => {
@@ -112,12 +119,37 @@ function ProjectDrawer({ shell, palette, onAction, onClose, onVersionPress, inst
               <ProjectRow key={project.id} project={project} palette={palette} onSwitch={() => run('project-switch', { id: project.id })} onDelete={() => run('project-close', { id: project.id }, true)} />
             ))}
             {!(shell.projects || []).length ? <Text style={[shellStyles.emptyText, { color: palette.textSoft }]}>当前没有项目标签。</Text> : null}
+            {density && shell.ready ? (
+              <Pressable accessibilityRole="button" onPress={() => run('interface-index')} style={[shellStyles.projectQuickButton, { backgroundColor: palette.surfaceSoft, borderColor: palette.controlBorder }]}>
+                <Text style={[shellStyles.projectQuickButtonText, { color: palette.text }]}>界面管理 · 搜索与恢复</Text>
+              </Pressable>
+            ) : null}
+            {density && shell.ready ? (
+              <View style={shellStyles.projectQuickActions}>
+                <Pressable accessibilityRole="button" onPress={() => run('interface-navigation')} style={[shellStyles.projectQuickButton, { backgroundColor: palette.surfaceSoft, borderColor: palette.controlBorder }]}>
+                  <Text style={[shellStyles.projectQuickButtonText, { color: palette.text }]}>导航与工具栏</Text>
+                </Pressable>
+                <Pressable accessibilityRole="button" onPress={() => run('workspace-profiles')} style={[shellStyles.projectQuickButton, { backgroundColor: palette.surfaceSoft, borderColor: palette.controlBorder }]}>
+                  <Text style={[shellStyles.projectQuickButtonText, { color: palette.text }]}>工作区布局</Text>
+                </Pressable>
+              </View>
+            ) : null}
           </ScrollView>
+          {density && shell.ready ? (
+            <View style={shellStyles.projectQuickActions}>
+              <Pressable accessibilityRole="button" onPress={() => run('interface-density')} style={[shellStyles.projectQuickButton, { backgroundColor: palette.surfaceSoft, borderColor: palette.controlBorder }]}>
+                <Text style={[shellStyles.projectQuickButtonText, { color: palette.text }]}>界面管理 · 缩放与密度</Text>
+              </Pressable>
+              <Pressable accessibilityRole="button" onPress={() => run('status-layout')} style={[shellStyles.projectQuickButton, { backgroundColor: palette.surfaceSoft, borderColor: palette.controlBorder }]}>
+                <Text style={[shellStyles.projectQuickButtonText, { color: palette.text }]}>界面管理 · 状态栏</Text>
+              </Pressable>
+            </View>
+          ) : null}
           <Pressable accessibilityRole="button" accessibilityLabel="软件版本，检查更新" onPress={() => { onClose(); onVersionPress?.(); }}
             style={({ pressed }) => [shellStyles.projectDrawerVersion, pressed && shellStyles.pressed]}>
             <View style={{ alignSelf: 'center' }}>
-              <Text style={{ color: palette.textSoft, fontSize: 11 }}>DK Data Studio V{installedAppVersion || shell.appVersion || '—'}</Text>
-              {updateAvailable ? <View accessibilityLabel="有程序更新" style={{ position: 'absolute', top: -2, right: -8, width: 7, height: 7, borderRadius: 4, backgroundColor: '#22c55e' }} /> : null}
+              <Text style={{ color: palette.textSoft, fontSize: 11 * scale }}>DK Data Studio V{installedAppVersion || shell.appVersion || '—'}</Text>
+              {updateAvailable ? <View accessibilityLabel="有程序更新" style={{ position: 'absolute', top: -2 * scale, right: -8 * scale, width: 7 * scale, height: 7 * scale, borderRadius: 4 * scale, backgroundColor: '#22c55e' }} /> : null}
             </View>
           </Pressable>
         </Animated.View>
@@ -127,8 +159,12 @@ function ProjectDrawer({ shell, palette, onAction, onClose, onVersionPress, inst
   );
 }
 
-export function ShellActionSheet({ visible, shell, palette, onAction, onSheet, pluginOverflowKeys = [], statusOverflowItems = [], onClose, onVersionPress, installedAppVersion, updateAvailable }: SheetProps) {
-  if (visible === 'projects') return <ProjectDrawer shell={shell} palette={palette} onAction={onAction} onClose={onClose} onVersionPress={onVersionPress} installedAppVersion={installedAppVersion} updateAvailable={updateAvailable} />;
+export function ShellActionSheet({ density, visible, shell, palette, onAction, onSheet, pluginOverflowKeys = [], statusOverflowItems = [], onClose, onVersionPress, installedAppVersion, updateAvailable }: SheetProps) {
+  const shellStyles = useShellStyles();
+  const scale = useInterfaceScale();
+  const [expanded, setExpanded] = React.useState(false);
+  React.useEffect(() => { if (visible !== 'activities') setExpanded(false); }, [visible]);
+  if (visible === 'projects') return <ProjectDrawer density={density} shell={shell} palette={palette} onAction={onAction} onClose={onClose} onVersionPress={onVersionPress} installedAppVersion={installedAppVersion} updateAvailable={updateAvailable} />;
   const run = (action: string, payload?: unknown) => {
     onClose();
     onAction(action, payload);
@@ -168,19 +204,22 @@ export function ShellActionSheet({ visible, shell, palette, onAction, onSheet, p
               <Text style={[shellStyles.closeButtonText, { color: palette.textSoft }]}>×</Text>
             </Pressable>
           </View>
-          <ScrollView contentContainerStyle={shellStyles.sheetBody} showsVerticalScrollIndicator={false}>
+          <ScrollView contentContainerStyle={[shellStyles.sheetBody, { gap: interfaceGaps(density).sheet * scale }]} showsVerticalScrollIndicator={false}>
             {visible === 'activities' ? (
               analysisActivities.length ? <>
-                {analysisActivities.map(activity => (
+                {analysisActivities.filter(activity => expanded || activity.interfacePlacement !== 'overflow').map(activity => (
                   <SheetAction
                     key={activity.id}
-                    glyph={activity.icon || (activity.isSuper ? '◆' : '◇')}
-                    label={activity.label || activity.id}
-                    detail={activity.isSuper ? '默认插件工作区' : activity.pluginId}
+                    glyph={activity.interfaceCaption === 'text' ? '' : activity.icon || (activity.isSuper ? '◆' : '◇')}
+                    label={activity.interfaceCaption === 'icon' && activity.icon ? activity.icon : activity.label || activity.id}
+                    detail={activity.interfaceCaption === 'icon' && activity.icon ? activity.label : activity.isSuper ? '默认插件工作区' : activity.pluginId}
                     palette={palette}
                     onPress={() => run('activity', { id: activity.id })}
                   />
                 ))}
+                {analysisActivities.some(activity => activity.interfacePlacement === 'overflow') ? (
+                  <SheetAction label={expanded ? '收起' : '更多工作区'} glyph={expanded ? '−' : '+'} palette={palette} onPress={() => setExpanded(value => !value)} />
+                ) : null}
               </> : (
                 <Text style={[shellStyles.emptyText, { color: palette.textSoft }]}>当前没有额外的插件分析工作区。</Text>
               )

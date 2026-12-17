@@ -31,7 +31,56 @@
     try{window.dispatchEvent(new CustomEvent('dkds:capabilities-changed',{detail:payload}));}catch{}
   }
 
-  function descriptorOf(row) {
+  // Operation providers are a public index of existing Domain Commands, never an
+  // executor or a second source of schemas, authorization, or session state.
+  const operationRoles = new Set(['identity','session','schema','validate','preview','plan','start','status','stop','result','error','event','other']);
+  function operationDeclaration(spec) {
+    if (spec?.schema !== 1 || !Array.isArray(spec.operations) || !spec.operations.length)
+      throw new TypeError('operationProvider requires schema:1 and a non-empty operations array.');
+    const ids = new Set();
+    const operations = spec.operations.map((entry, index) => {
+      const {id, role, metadata} = entry || {};
+      if (typeof id !== 'string' || !/^[a-z0-9][a-z0-9._-]*$/i.test(id) || ids.has(id) || !operationRoles.has(role))
+        throw new TypeError(`operationProvider.operations[${index}] requires a unique command id and a supported role.`);
+      ids.add(id);
+      return {id, role, ...(metadata === undefined ? {} : {metadata:safeMeta(metadata)})};
+    });
+    return {schema:1, operations, ...(spec.metadata === undefined ? {} : {metadata:safeMeta(spec.metadata)})};
+  }
+
+  function operationDescriptor(owner, operation) {
+    const command = window.DKDSPlugins?.commands?.get?.(operation.id);
+    if (!command || command.pluginId !== owner) {
+      return {...operation, available:false, error:{
+        code:'OPERATION_UNAVAILABLE', path:'$.id', reason:'No matching validated command for this provider.',
+        suggestion:'Refresh the provider after plugin activation and inspect its registered commands.', canExecute:false
+      }};
+    }
+    // Use the current Domain Command descriptor, not a copy supplied by a
+    // provider. Discovery never runs a handler or obtains an execution grant.
+    const {title, description, version, inputSchema, destructive, replayable} = command;
+    return {...operation, available:true, title, description, version, inputSchema, destructive, replayable};
+  }
+
+  function operationFailure(owner, commandId, error) {
+    for (const row of local.values()) {
+      if (row.owner !== owner) continue;
+      const operation = row.metadata.operationProvider?.operations.find(item => item.id === commandId);
+      if (!operation) continue;
+      const code = String(error?.code || 'OPERATION_FAILED');
+      return {providerId:row.id, commandId, role:operation.role, code, canExecute:false,
+        path:String(error?.path || '$'), reason:String(error?.reason || error?.message || error),
+        suggestion:String(error?.suggestion || (code === 'COMMAND_ARGUMENT_INVALID'
+          ? 'Check the field against the current command input schema.'
+          : 'Inspect the current session and status before retrying.'))};
+    }
+    return null;
+  }
+
+  function descriptorOf(row, expand=true) {
+    const metadata = safeMeta(row.metadata);
+    if (expand && metadata.operationProvider)
+      metadata.operationProvider.operations = metadata.operationProvider.operations.map(entry => operationDescriptor(row.owner, entry));
     return Object.freeze({
       schema:SCHEMA,
       id:row.id,
@@ -40,7 +89,7 @@
       title:row.title,
       version:row.version,
       methods:normalizedMethods([...row.methods.keys()]),
-      metadata:Object.freeze(safeMeta(row.metadata)),
+      metadata:Object.freeze(metadata),
       tags:normalizedTags(row.tags),
       priority:Number(row.priority)||0,
       remote:row.remote !== false,
@@ -55,13 +104,16 @@
     const sourceMethods = spec.methods && typeof spec.methods === 'object' ? spec.methods : {};
     for (const [name, fn] of Object.entries(sourceMethods)) if (typeof fn === 'function') methods.set(String(name), fn);
     if (typeof spec.invoke === 'function' && !methods.has('invoke')) methods.set('invoke', spec.invoke);
+    const metadata = safeMeta(spec.metadata || {});
+    if (spec.metadata?.operationProvider !== undefined)
+      metadata.operationProvider = operationDeclaration(spec.metadata.operationProvider);
     const row = {
       id:key,
       kind:normalizedKind(spec.kind),
       owner:String(owner || spec.owner || ''),
       title:String(spec.title || spec.name || key),
       version:String(spec.version || '1.0.0'),
-      metadata:safeMeta(spec.metadata || {}),
+      metadata,
       tags:normalizedTags(spec.tags),
       priority:Number(spec.priority)||0,
       methods,
@@ -136,6 +188,7 @@
     if(q.remote!==undefined&&!!row.remote!==!!q.remote)return false;
     if(q.id&&row.id!==String(q.id))return false;
     if(q.method&&!row.methods.includes(String(q.method)))return false;
+    if(q.operationProvider && row.metadata.operationProvider?.schema !== 1)return false;
     const tags=(Array.isArray(q.tags)?q.tags:q.tag?[q.tag]:[]).map(String);
     if(tags.length&&!tags.every(tag=>row.tags.includes(tag)))return false;
     if(typeof q.filter==='function')return !!q.filter(row);
@@ -145,7 +198,13 @@
   function list(kind='') {
     const query=typeof kind==='string'?{kind}:kind||{};
     const rows = [];
-    for (const row of local.values()) {const d=descriptorOf(row);if(matchesQuery(d,query))rows.push(d);}
+    for (const row of local.values()) {
+      // An unrelated kind/owner lookup does not need to resolve live schemas.
+      if (query.kind && row.kind !== normalizedKind(query.kind)) continue;
+      if (query.owner && row.owner !== String(query.owner)) continue;
+      const d=descriptorOf(row);
+      if(matchesQuery(d,query))rows.push(d);
+    }
     for (const row of remote.values()) if (!local.has(row.id) && matchesQuery(row,query)) rows.push(row);
     return rows.sort((a,b)=>(Number(b.priority)||0)-(Number(a.priority)||0)||a.kind.localeCompare(b.kind)||a.title.localeCompare(b.title)||a.id.localeCompare(b.id));
   }
@@ -175,7 +234,7 @@
   function localProxy(id) {
     const key=normalizedId(id);
     const row=local.get(key);if(!row)return null;
-    const descriptor=descriptorOf(row);
+    const descriptor=descriptorOf(row,false);
     return new Proxy({...descriptor},{
       get(target,prop){
         if(prop in target)return target[prop];
@@ -203,7 +262,7 @@
   window.DKDSCapabilities = Object.freeze({
     version:VERSION,schema:SCHEMA,
     register, unregister, removeOwner, snapshot, importRemote, get, list, invoke, proxy, localProxy,
-    require:requireCapability, subscribe,
+    require:requireCapability, subscribe, operationFailure,
     revision:()=>revision,
     remoteRevision:()=>remoteRevision
   });

@@ -155,6 +155,9 @@ body.dkds-table-resizing *{cursor:col-resize;}
   --dkds-settings-field-padding-inline:8px;
   display:grid;grid-template-columns:minmax(150px,.8fr) minmax(180px,1fr);gap:6px 12px;align-items:center;
 }
+[data-dkds-profile] [data-interface-section]>summary{cursor:pointer;min-height:var(--dkds-touch-target,32px);line-height:1.5;padding-block:6px;font-size:var(--ui-font-size);font-weight:650;}
+[data-dkds-profile] [data-interface-section]>.dkds-settings-field{margin-block:6px;}
+[data-dkds-profile] input[type="search"]{inline-size:100%;min-inline-size:0;}
 .dkds-settings-field.is-check{grid-template-columns:auto minmax(0,1fr);justify-content:start;}
 .dkds-settings-label{font-size:11px;font-weight:650;}
 .dkds-settings-field select,.dkds-settings-field input[type="text"],.dkds-settings-field input[type="number"]{

@@ -64,12 +64,16 @@ function preflight(input=defaults){
     // A counterfactual viewport budget, not a resize. The dimensions are CSS
     // pixels already. Never divide by DPR or fold a pinch gesture into them.
     const percent=Math.round(draft.uiScale*100);
-    const width=Math.floor(current.width*100/percent),height=Math.floor(current.height*100/percent);
+    const applied=Number(globalThis.document?.documentElement?.dataset?.dkdsInterfaceScale)||1;
+    const width=Math.floor(current.width*applied*100/percent),height=Math.floor(current.height*applied*100/percent);
     if(width>0&&height>0)estimate=freeze({width,height,...classify(width,height)});
   }
-  return freeze({mode:'preflight-only',current,draft,applicationDefaults:defaults,controls,limits,
+  const live=globalThis.window?.DKDSUI?.host?.interfaceAppearance;
+  const enabled=live?.canEdit?freeze({uiScale:live.supportsScale,density:true,apply:true}):controls;
+  return freeze({mode:'preflight-only',current,draft,applicationDefaults:defaults,controls:enabled,limits,
     estimate,unitExamples:densityExamples[draft.density],
-    scaleBlockers:blockers[current.host],densityBlockers:freeze(['incomplete-unit-coverage','no-live-reflow-contract'])});
+    scaleBlockers:enabled.uiScale?freeze([]):blockers[current.host],
+    densityBlockers:enabled.density?freeze([]):freeze(['no-live-reflow-contract'])});
 }
 
 // A measurement of the current full viewport, not permission to capture a
@@ -89,8 +93,8 @@ function captureHealth(frame){
   return freeze({comparable:true,pixelsPerCssX:x,pixelsPerCssY:y});
 }
 
-// Drafts are local to one preview. Until a host supports an atomic live switch
-// across involved renderers, no settings surface, persistence or Apply exists.
+// Diagnostic drafts always stay local. The live controls are owned by
+// interfaceAppearance and only exist on a coordinated host.
 function begin(){
   let draft=defaults,closed=false;
   const preview=(input=draft)=>{

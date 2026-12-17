@@ -206,11 +206,20 @@
     if(quoted)throw new Error('CSV quoted field has no closing quote.');
     return window.d3.csvParseRows(raw,readRow);
   }
-  function tableCsv(table,{columns=null,rows=null}={}){
+  function tableCsv(table,{columns=null,rows=null,includeUnits=false,lossless=false}={}){
     const cols=(columns||table?.columns||[]).map(c=>typeof c==='string'?{key:c,name:c}:c);
     const n=rows==null?Number(table?.rowCount||Math.max(0,...cols.map(c=>c.values?.length||0))):Number(rows);
-    const out=[cols.map(c=>escCsv(c.name||c.key||'column')).join(',')];
-    for(let i=0;i<n;i++)out.push(cols.map(c=>escCsv(c.values?.[i]??'')).join(','));
+    const out=[cols.map(c=>{
+      const name=c.name||c.key||'column';
+      return escCsv(includeUnits&&c.unit&&!name.endsWith('['+c.unit+']')&&!name.endsWith('('+c.unit+')')?name+' ['+c.unit+']':name);
+    }).join(',')];
+    for(let i=0;i<n;i++)out.push(cols.map(c=>{
+      const value=c.values?.[i];
+      if(!lossless)return escCsv(value??'');
+      // Match the data-center CSV contract, including blank single-column rows.
+      const field=value==null||Number.isNaN(value)?'':Object.is(value,-0)?'-0':value;
+      return cols.length===1&&field===''?'""':escCsv(field);
+    }).join(','));
     return out.join('\n');
   }
   async function saveCsv(content,defaultName='export.csv'){

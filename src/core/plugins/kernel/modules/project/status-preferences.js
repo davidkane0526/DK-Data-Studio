@@ -212,7 +212,8 @@ function createStatusPreferences(){
     return write(next);
   }
   function open(){
-    if(!['desktop','web'].includes(globalThis.__DKDS_HOST_KIND__))return null;
+    const host=globalThis.__DKDS_HOST_KIND__;
+    if(host!=='desktop'&&host!=='web'&&!(host==='mobile'&&window.DKDSUI?.host?.interfaceAppearance?.canEdit===true))return null;
     const store=settings();
     if(!store)return null;
     return store.open({form:editor(read(),commit)});

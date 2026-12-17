@@ -699,17 +699,200 @@ class DkdsNativeHostModule(private val context: ReactApplicationContext) : React
   @ReactMethod fun agentGetSecret(key: String, promise: Promise) {
     try { promise.resolve(getSecret(key)) } catch(e:Throwable){ promise.reject("E_AGENT_SECRET",e) }
   }
+  private class PdfRequest {
+    @Volatile var cancelled=false
+    @Volatile var connection: HttpURLConnection?=null
+  }
+  private val pdfRequests=ConcurrentHashMap<String,PdfRequest>()
+  // At most one bounded, ephemeral binary buffer per active upload. No file
+  // path, giant Base64 JSON document, or automatic cross-origin redirect.
+  private class ProviderUpload(size:Int) {
+    val bytes=ByteArray(size)
+    var offset=0
+    var expiry:Runnable?=null
+  }
+  private val providerStages=ConcurrentHashMap<String,ProviderUpload>()
+  private val providerHandler=Handler(Looper.getMainLooper())
+  private fun releaseStage(id:String):ProviderUpload? {
+    val row=providerStages.remove(id)
+    row?.expiry?.let { providerHandler.removeCallbacks(it) }
+    return row
+  }
+  private fun providerChunk(id:String, data:JSONObject):String {
+    val size=data.getInt("size")
+    val offset=data.getInt("offset")
+    val encoded=data.getString("base64")
+    require(size in 1..49999999 && encoded.length in 1..524288)
+    if(offset==0) require(providerStages.putIfAbsent(id,ProviderUpload(size))==null)
+    val row=providerStages[id] ?: throw IllegalStateException("Upload expired")
+    synchronized(row) {
+      val part=Base64.decode(encoded,Base64.NO_WRAP)
+      require(row.bytes.size==size && offset==row.offset && part.isNotEmpty() && offset+part.size<=size)
+      part.copyInto(row.bytes,offset)
+      row.offset+=part.size
+      row.expiry?.let { providerHandler.removeCallbacks(it) }
+      val timer=Runnable { providerStages.remove(id,row) }
+      row.expiry=timer
+      providerHandler.postDelayed(timer,120000)
+      return JSONObject().put("offset",row.offset).toString()
+    }
+  }
+  private fun writeProviderUpload(c:HttpURLConnection,id:String,data:JSONObject){
+    val row=releaseStage(id) ?: throw IllegalStateException("Missing upload")
+    require(row.offset==row.bytes.size)
+    val ext=data.getString("extension")
+    val mime=mapOf("pdf" to "application/pdf","png" to "image/png","jpg" to "image/jpeg","webp" to "image/webp","csv" to "text/csv","txt" to "text/plain")[ext] ?: throw IllegalArgumentException("Unsupported file")
+    val boundary="DKDS"+UUID.randomUUID().toString()
+    fun field(key:String,value:String)="--"+boundary+"\\r\\nContent-Disposition: form-data; name=\\""+key+"\\"\\r\\n\\r\\n"+value+"\\r\\n"
+    val head=(field("purpose","user_data")+field("expires_after[anchor]","created_at")+field("expires_after[seconds]","3600")+
+      "--"+boundary+"\\r\\nContent-Disposition: form-data; name=\\"file\\"; filename=\\"document."+ext+"\\"\\r\\nContent-Type: "+mime+"\\r\\n\\r\\n").toByteArray(StandardCharsets.UTF_8)
+    val end=("\\r\\n--"+boundary+"--\\r\\n").toByteArray(StandardCharsets.UTF_8)
+    c.setRequestProperty("Content-Type","multipart/form-data; boundary="+boundary)
+    c.setFixedLengthStreamingMode(head.size+row.bytes.size+end.size)
+    c.outputStream.use{ it.write(head);it.write(row.bytes);it.write(end) }
+  }
+  private fun readProviderEvents(input:InputStream,id:String):String {
+    var result:String?=null
+    var count=0
+    val data=StringBuilder()
+    fun dispatch(){
+      val json=data.toString().trim();data.setLength(0)
+      if(json.isEmpty()||json=="[DONE]")return
+      val event=JSONObject(json)
+      val type=event.getString("type")
+      when(type) {
+        "response.failed","response.incomplete","response.completed","response.cancelled" -> result=event.getJSONObject("response").toString()
+        "error" -> throw IllegalStateException("Provider stream failed")
+        "response.created","response.in_progress","response.output_text.delta" -> {
+          val payload=WritableNativeMap().apply {
+            putString("requestId",id);putString("type",type);putString("delta",event.optString("delta",""))
+            putString("responseId",event.optJSONObject("response")?.optString("id","") ?: "")
+          }
+          val envelope=WritableNativeMap().apply { putString("event","agentEvent");putMap("payload",payload) }
+          context.getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter::class.java).emit("DkdsNativeHostEvent",envelope)
+        }
+      }
+    }
+    input.bufferedReader(StandardCharsets.UTF_8).useLines { lines ->
+      lines.forEach { line ->
+        count+=line.length
+        require(count<=32*1024*1024)
+        if(line.isEmpty()) dispatch()
+        else if(line.startsWith("data:")) data.append(line.substring(5).trimStart()).append('\\n')
+      }
+    }
+    dispatch()
+    return result ?: throw IllegalStateException("Provider stream did not finish")
+  }
+  private fun providerBody(connection:HttpURLConnection,operation:String,stream:Boolean,id:String):String {
+    if(stream)return readProviderEvents(connection.inputStream,id)
+    val binary=operation=="download"
+    val limit=if(binary)16*1024*1024 else 8*1024*1024
+    val body=ByteArrayOutputStream()
+    val bytes=ByteArray(32768)
+    connection.inputStream.use { input ->
+      while(true){
+        val n=input.read(bytes)
+        if(n<0)break
+        require(body.size()+n<=limit)
+        body.write(bytes,0,n)
+      }
+    }
+    if(!binary)return body.toString("UTF-8")
+    return JSONObject().put("size",body.size()).put("base64",Base64.encodeToString(body.toByteArray(),Base64.NO_WRAP)).toString()
+  }
+  @ReactMethod fun agentProviderRequest(payload:String,promise:Promise){
+    thread(name="dkds-agent-provider",isDaemon=true) {
+      var active:HttpURLConnection?=null
+      var registered:String?=null
+      try{
+        val data=JSONObject(payload)
+        val id=data.getString("requestId")
+        require(Regex("pdf-[a-fA-F0-9-]{36}").matches(id))
+        val operation=data.getString("operation")
+        fun reference(field:String):String {
+          val value=data.getString(field)
+          require(Regex("[a-zA-Z0-9_-]{1,180}").matches(value))
+          return value
+        }
+        fun resolve(status:Int,body:String){
+          promise.resolve(WritableNativeMap().apply { putBoolean("ok",status in 200..299);putInt("status",status);putString("bodyJson",body) })
+        }
+        if(operation=="stage"){
+          resolve(200,providerChunk(id,data))
+          return@thread
+        }
+        val pending=PdfRequest()
+        require(pdfRequests.putIfAbsent(id,pending)==null)
+        registered=id
+        val path=when(operation){
+          "respond" -> "/responses"
+          "upload" -> "/files"
+          "retrieve" -> "/responses/"+reference("responseId")+"?include%5B%5D=code_interpreter_call.outputs"
+          "cancel" -> "/responses/"+reference("responseId")+"/cancel"
+          "download" -> "/containers/"+reference("containerId")+"/files/"+reference("fileId")+"/content"
+          else -> throw IllegalArgumentException("Unknown operation")
+        }
+        val key=getSecret("openai")
+        require(key.isNotBlank())
+        val connection=(URL("https://api.openai.com/v1"+path).openConnection() as HttpURLConnection).apply{
+          instanceFollowRedirects=false
+          requestMethod=if(operation=="retrieve"||operation=="download")"GET" else "POST"
+          doOutput=requestMethod=="POST"
+          connectTimeout=120000; readTimeout=120000
+          setRequestProperty("Authorization","Bearer "+key)
+        }
+        active=connection;pending.connection=connection
+        if(pending.cancelled)throw IllegalStateException("Cancelled")
+        if(operation=="upload")writeProviderUpload(connection,id,data)
+        else if(connection.doOutput){
+          val bytes=if(operation=="cancel")ByteArray(0) else data.getJSONObject("body").toString().toByteArray(StandardCharsets.UTF_8)
+          connection.setRequestProperty("Content-Type","application/json")
+          connection.setFixedLengthStreamingMode(bytes.size)
+          connection.outputStream.use { it.write(bytes) }
+        }
+        val status=connection.responseCode
+        val stream=operation=="respond" && data.optJSONObject("body")?.optBoolean("stream",false)==true
+        val body=if(status in 200..299) providerBody(connection,operation,stream,id) else "null"
+        pdfRequests.remove(id);registered=null
+        resolve(status,body)
+      } catch(e:Throwable){ promise.reject("E_AGENT_PROVIDER",e) }
+      finally{registered?.let{ pdfRequests.remove(it);releaseStage(it) }; active?.disconnect()}
+    }
+  }
+  @ReactMethod fun agentCancelPdf(requestId: String, promise: Promise) {
+    val pending=pdfRequests[requestId]
+    if(pending!=null) {
+      pending.cancelled=true
+      pending.connection?.disconnect()
+    }
+    val staged=releaseStage(requestId)
+    promise.resolve(pending!=null||staged!=null)
+  }
+  @ReactMethod fun agentPdfHttpJson(requestId: String, endpoint: String, headersJson: String, bodyJson: String, timeoutMs: Double, promise: Promise) {
+    val pending=PdfRequest()
+    if(requestId.isBlank() || pdfRequests.putIfAbsent(requestId,pending)!=null){ promise.reject("E_AGENT_PDF","Invalid PDF request"); return }
+    postAgentJson(endpoint,headersJson,bodyJson,timeoutMs,promise,requestId,pending)
+  }
   @ReactMethod fun agentHttpJson(endpoint: String, headersJson: String, bodyJson: String, timeoutMs: Double, promise: Promise) {
+    postAgentJson(endpoint,headersJson,bodyJson,timeoutMs,promise,null,null)
+  }
+  private fun postAgentJson(endpoint: String, headersJson: String, bodyJson: String, timeoutMs: Double, promise: Promise, requestId: String?, pending: PdfRequest?) {
     thread(name="dkds-agent-http",isDaemon=true) {
+      var active: HttpURLConnection?=null
       try {
         val url=URL(endpoint); if(url.protocol!="https" && url.protocol!="http") throw IllegalArgumentException("AI Endpoint 必须使用 http/https。")
         val connection=(url.openConnection() as HttpURLConnection).apply { requestMethod="POST"; connectTimeout=timeoutMs.toInt().coerceIn(3000,120000); readTimeout=timeoutMs.toInt().coerceIn(3000,120000); doOutput=true; setRequestProperty("Content-Type","application/json; charset=utf-8"); setRequestProperty("Accept","application/json") }
+        active=connection
+        if(pending!=null){ connection.instanceFollowRedirects=false; pending.connection=connection }
         val headers=JSONObject(headersJson.ifBlank{"{}"}); val keys=headers.keys(); while(keys.hasNext()){ val key=keys.next(); connection.setRequestProperty(key,headers.optString(key,"")) }
-        val bytes=bodyJson.toByteArray(StandardCharsets.UTF_8); connection.outputStream.use{it.write(bytes)}
+        val bytes=bodyJson.toByteArray(StandardCharsets.UTF_8)
+        if(pending!=null){ if(pending.cancelled) throw IllegalStateException("Cancelled"); connection.setFixedLengthStreamingMode(bytes.size) }
+        connection.outputStream.use{it.write(bytes)}
         val status=connection.responseCode; val stream=if(status in 200..399) connection.inputStream else connection.errorStream; val response=stream?.bufferedReader(StandardCharsets.UTF_8)?.use{it.readText()} ?: ""
         promise.resolve(WritableNativeMap().apply { putBoolean("ok",status in 200..299); putInt("status",status); putString("statusText",connection.responseMessage ?: ""); putString("bodyJson",response.ifBlank{"null"}) })
-        connection.disconnect()
       } catch(e:Throwable){ promise.reject("E_AGENT_HTTP",e) }
+      finally{ if(requestId!=null)pdfRequests.remove(requestId); active?.disconnect() }
     }
   }
 

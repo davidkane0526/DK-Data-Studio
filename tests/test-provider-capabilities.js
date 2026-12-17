@@ -22,7 +22,7 @@ const all=['text','toolCalling',...unsupported];
   assert(tool.readOnly&&!tool.destructive&&!tool.network&&!tool.filesystem);
   assert.equal(K.list({readOnly:true}).filter(t=>t.id===id).length,1);
   assert.equal((await agentCall()).status,'unavailable','A missing adapter must not be treated as a configured service.');
-  load('services/connectivity-runtime');load('services/mcp-runtime');
+  load('services/agent-provider');load('services/connectivity-runtime');load('services/mcp-runtime');
   const {agent}=ctx.DKDSConnectivity;
   ctx.DKDSConnectivity.configure({snapshot(){touched.push('snapshot');throw new Error('No project access');}});
   const presets=plain(agent.presets()),catalog=plain(await agentCall());
@@ -40,14 +40,24 @@ const all=['text','toolCalling',...unsupported];
     assert.equal(result.serviceStatus,'unverified');assert.equal(result.scope,'local-adapter');
     assert.equal(result.features.text,'implemented');assert.equal(result.features.toolCalling,'implemented');
     assert.deepEqual(result.unsupported,[]);
-    assert.deepEqual(result.limits,{maxUploadBytes:null,cost:null,usage:null});
-    for(const key of unsupported){
+    const directPdf=['openai','anthropic'].includes(preset.id);
+    const missing=preset.id==='openai'?[]:unsupported.filter(key=>!directPdf||!['pdfInput','imageInput'].includes(key));
+    assert.equal(result.limits.maxUploadBytes,preset.id==='openai'?49999999:directPdf?24000000:null);
+    assert.equal(result.limits.maxImageBytes,preset.id==='openai'?49999999:directPdf?7500000:null);
+    assert.equal(result.limits.maxDownloadBytes,preset.id==='openai'?16*1024*1024:null);
+    for(const key of ['cost','usage','remainingQuota'])assert.equal(result.limits[key],null);
+    for(const key of all.filter(key=>!missing.includes(key)))assert.equal(result.features[key],'implemented');
+    if(directPdf){
+      assert.equal(result.features.pdfInput,'implemented');
+      assert.equal((await agentCall({presetId:preset.id,requires:['pdfInput']})).status,'unverified');
+    }
+    for(const key of missing){
       assert.equal(result.features[key],'unsupported');
       const checked=plain(await agentCall({presetId:preset.id,requires:['text',key]}));
       assert.equal(checked.status,'unsupported');assert.deepEqual(checked.unsupported,[key]);
     }
     const allResult=plain(await agentCall({presetId:preset.id,requires:all}));
-    assert.deepEqual(allResult.unsupported,unsupported);
+    assert.deepEqual(allResult.unsupported,missing);
     for(const value of [catalog,result,allResult])assert(!/endpoint|models|credential|token|secret|https?:|apiKey|projectId/.test(JSON.stringify(value)));
   }
   const dispatch=(method,params)=>ctx.DKDSMcpRuntime.handle(JSON.stringify({jsonrpc:'2.0',id:1,method,params}));
@@ -75,8 +85,8 @@ const all=['text','toolCalling',...unsupported];
   await assert.rejects(agentCall({presetId:'custom',file:marker}),/unknown argument/);
   assert.equal(agent.capabilities({presetId:'custom',payload:marker}).status,'invalid-request');
   const snapshot=agent.capabilities({presetId:'openai'});
-  snapshot.features.codeExecution='implemented';snapshot.limits.maxUploadBytes=1;
-  assert.equal((await agentCall({presetId:'openai',requires:['codeExecution']})).status,'unsupported');
+  snapshot.features.codeExecution='unsupported';snapshot.limits.maxUploadBytes=1;
+  assert.equal((await agentCall({presetId:'openai',requires:['codeExecution']})).status,'unverified');
   assert.deepEqual(plain(agent.presets()),presets);
   ctx.DKDSCapabilities={localProxy:()=>({scopeMatches:()=>false,tools:()=>[]})};
   await assert.rejects(K.call(id,args,{source:'ai-agent',projectToken:'stale'}),/工程上下文/);

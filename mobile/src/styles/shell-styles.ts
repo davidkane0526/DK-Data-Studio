@@ -1,4 +1,5 @@
 import { StyleSheet } from 'react-native';
+import { useScaledStyles } from './interface-metrics';
 
 export const NATIVE_STATUS_BAR_HEIGHT = 23;
 export const STATUS_POPOVER_GAP = 8;
@@ -12,11 +13,14 @@ export const shellStyles = StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
   unifiedHeaderRow: { height: 32, flexDirection: 'row', alignItems: 'center', gap: 5 },
+  narrowHeaderRow: { flexDirection: 'row', justifyContent: 'space-between', gap: 5 },
+  narrowGlobalScroller: { flexGrow: 0, flexShrink: 1, maxWidth: '76%' },
+  narrowProjectTab: { maxWidth: 80 },
   projectTabGroup: { flexDirection: 'row', alignItems: 'center', gap: 4, flexShrink: 0 },
   globalButtonGroup: { flexDirection: 'row', alignItems: 'center', gap: 4, flexShrink: 0 },
   pluginPackingArea: { flex: 1, minWidth: 30, height: 32, position: 'relative', overflow: 'hidden', justifyContent: 'center' },
-  pluginButtonGroup: { flexDirection: 'row', alignItems: 'center', gap: 5, minWidth: 0 },
-  pluginMeasureLayer: { position: 'absolute', left: 0, top: 1, flexDirection: 'row', alignItems: 'center', gap: 5, opacity: 0 },
+  pluginButtonGroup: { flexDirection: 'row', alignItems: 'center', minWidth: 0 },
+  pluginMeasureLayer: { position: 'absolute', left: 0, top: 1, flexDirection: 'row', alignItems: 'center', opacity: 0 },
   headerDivider: { width: StyleSheet.hairlineWidth, height: 20, marginHorizontal: 1 },
   projectTab: { minWidth: 46, maxWidth: 114, height: 30, borderRadius: 8, borderWidth: StyleSheet.hairlineWidth, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 3, paddingHorizontal: 9, flexShrink: 1 },
   projectTabText: { fontSize: 12, fontWeight: '700' },
@@ -45,7 +49,7 @@ export const shellStyles = StyleSheet.create({
   nativeStatusBar: { height: NATIVE_STATUS_BAR_HEIGHT, borderTopWidth: StyleSheet.hairlineWidth, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 10, gap: 11, position: 'relative', overflow: 'hidden' },
   nativeStatusMessageScroller: { flex: 1, minWidth: 92 },
   nativeStatusMessage: { fontSize: 10, lineHeight: 14, fontWeight: '400', paddingRight: 14 },
-  nativeStatusItems: { flexDirection: 'row', flexShrink: 0, alignItems: 'center', justifyContent: 'flex-end', gap: 14, paddingLeft: 8 },
+  nativeStatusItems: { flexDirection: 'row', flexShrink: 0, alignItems: 'center', justifyContent: 'flex-end', paddingLeft: 8 },
   nativeStatusItem: { height: 20, flexDirection: 'row', alignItems: 'center', gap: 4 },
   nativeStatusIcon: { width: 12, textAlign: 'center', fontSize: 8.5, lineHeight: 12, fontWeight: '400' },
   nativeStatusLabel: { fontSize: 9.3, lineHeight: 13, fontWeight: '400' },
@@ -74,7 +78,7 @@ export const shellStyles = StyleSheet.create({
   statusGlyphAiCore: { position:'absolute', left:5, top:5, width:2, height:2, borderRadius:1 },
   statusGlyphWeb: { position:'absolute', left:1.4, top:1.4, width:9.2, height:9.2, borderWidth:.8, borderRadius:5 },
   statusGlyphWebLine: { position:'absolute', left:2.4, top:5.6, width:7.2, height:.8, borderRadius:.4 },
-  nativeStatusMeasureLayer: { position: 'absolute', right: 10, top: 1, height: 20, flexDirection: 'row', alignItems: 'center', gap: 14, opacity: 0 },
+  nativeStatusMeasureLayer: { position: 'absolute', right: 10, top: 1, height: 20, flexDirection: 'row', alignItems: 'center', opacity: 0 },
   pressed: { opacity: .82, transform: [{ scale: .985 }] },
   modalRoot: { flex: 1, justifyContent: 'flex-end' },
   sheet: { maxHeight: '78%', borderTopLeftRadius: 22, borderTopRightRadius: 22, borderWidth: StyleSheet.hairlineWidth, paddingBottom: 10 },
@@ -84,7 +88,7 @@ export const shellStyles = StyleSheet.create({
   sheetSubtitle: { fontSize: 10, marginTop: 3, maxWidth: 290 },
   closeButton: { marginLeft: 'auto', width: 38, height: 38, alignItems: 'center', justifyContent: 'center' },
   closeButtonText: { fontSize: 25, fontWeight: '300' },
-  sheetBody: { paddingHorizontal: 12, paddingBottom: 12, gap: 7 },
+  sheetBody: { paddingHorizontal: 12, paddingBottom: 12 },
   sheetAction: { minHeight: 58, borderWidth: StyleSheet.hairlineWidth, borderRadius: 13, paddingHorizontal: 11, paddingVertical: 8, flexDirection: 'row', alignItems: 'center' },
   sheetActionGlyph: { width: 38, height: 38, borderRadius: 11, alignItems: 'center', justifyContent: 'center' },
   sheetActionGlyphText: { fontSize: 17, fontWeight: '700' },
@@ -119,3 +123,5 @@ export const shellStyles = StyleSheet.create({
   projectDrawerDetail: { fontSize: 9, marginTop: 3 },
 
 });
+
+export const useShellStyles = () => useScaledStyles(shellStyles);

@@ -570,7 +570,7 @@
   function restoreStore(data){ return createStore(safeArray(data?.artifacts)); }
 
   window.DKDSData={
-    ARTIFACT_VERSION,STORE_VERSION,COLUMN_BUFFER_VERSION,COLUMN_RANGE_VERSION,MAX_COLUMN_RANGE_VALUES,COLUMN_BUFFER_DTYPES,nowIso,deepClone,hashString,makeId,stableId,
+    ARTIFACT_VERSION,STORE_VERSION,COLUMN_BUFFER_VERSION,COLUMN_RANGE_VERSION,MAX_COLUMN_RANGE_VALUES,COLUMN_BUFFER_DTYPES,validateColumnBufferValues,nowIso,deepClone,hashString,makeId,stableId,
     provenanceStep,normalizeLineage,fingerprintArtifact,createTable,createSeries,createSweep,createTransform,createMatrix,createEventSeries,createPeakSet,
     createFitResult,createAnalysisResult,createAnnotation,createImageData,isArtifact,validateArtifact,
     column,columnValues,seriesId,rowId,rows,withProvenance,derive,summarize,

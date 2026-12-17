@@ -21,6 +21,7 @@ export function useNativeRequestRouter(
   handleHostProtocolMessage: (req: HostResponse) => boolean,
   resolveWeb: (id: string | undefined, ok: boolean, value: unknown) => void,
   files: FileService,
+  projectInterface: (value: unknown) => Promise<unknown>,
 ) {
   return useCallback(async (event: WebViewMessageEvent) => {
     let req: NativeRequest & HostResponse;
@@ -29,6 +30,7 @@ export function useNativeRequestRouter(
     if (handleHostProtocolMessage(req)) return;
 
     try {
+      if (req.type === 'interfacePresentation') { resolveWeb(req.id, true, await projectInterface(req.payload)); return; }
       if (req.type === 'ready') { resolveWeb(req.id, true, true); return; }
       if (req.type === 'openFiles') { resolveWeb(req.id, true, await files.openFiles(req)); return; }
       if (req.type === 'pickPdfReference') { resolveWeb(req.id, true, await files.pickPdfReference()); return; }
@@ -68,9 +70,22 @@ export function useNativeRequestRouter(
       }
       if (req.type === 'agentGetSecret') { resolveWeb(req.id, true, await nativeHost?.agentGetSecret?.(String(req.payload?.key || 'default')) || ''); return; }
       if (req.type === 'agentSetSecret') { resolveWeb(req.id, true, await nativeHost?.agentSetSecret?.(String(req.payload?.key || 'default'), String(req.payload?.value || '')) || false); return; }
-      if (req.type === 'agentHttpJson') {
+      if (req.type === 'agentProviderRequest') {
+        if (!nativeHost?.agentProviderRequest) throw new Error('请更新安卓客户端以使用云端服务。');
+        const raw = await nativeHost.agentProviderRequest(JSON.stringify(req.payload || {}));
+        resolveWeb(req.id, true, { ok: raw.ok, status: raw.status, body: JSON.parse(raw.bodyJson) });
+        return;
+      }
+      if (req.type === 'agentCancelPdf') {
+        resolveWeb(req.id, true, await nativeHost?.agentCancelPdf?.(String(req.payload?.requestId || '')) ?? false);
+        return;
+      }
+      if (req.type === 'agentHttpJson' || req.type === 'agentPdfHttpJson') {
         const payload = req.payload || {};
-        const raw = await nativeHost?.agentHttpJson?.(String(payload.endpoint || ''), JSON.stringify(payload.headers || {}), JSON.stringify(payload.body ?? null), Number(payload.timeoutMs || 45000));
+        const args = [String(payload.endpoint || ''), JSON.stringify(payload.headers || {}), JSON.stringify(payload.body ?? null), Number(payload.timeoutMs || 45000)] as const;
+        const pdf = req.type === 'agentPdfHttpJson';
+        if (pdf && !nativeHost?.agentPdfHttpJson) throw new Error('请更新安卓客户端以发送 PDF。');
+        const raw = pdf ? await nativeHost?.agentPdfHttpJson?.(String(payload.requestId || ''), ...args) : await nativeHost?.agentHttpJson?.(...args);
         const normalized = raw && typeof raw === 'object' && typeof raw.bodyJson === 'string'
           ? { ...raw, body: (() => { try { return JSON.parse(raw.bodyJson); } catch { return raw.bodyJson; } })() }
           : raw;
@@ -135,5 +150,5 @@ export function useNativeRequestRouter(
     } catch (error: any) {
       resolveWeb(req.id, false, error?.message || String(error));
     }
-  }, [files, handleHostProtocolMessage, resolveWeb]);
+  }, [files, handleHostProtocolMessage, resolveWeb, projectInterface]);
 }

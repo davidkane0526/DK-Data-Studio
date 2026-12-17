@@ -193,6 +193,27 @@
       'project.undo':configured.undo,
       'project.redo':configured.redo,
       'system.plugins':configured.openPluginManager,
+      'system.interfaceDensity':async()=>{
+        const appearance=window.DKDSUI?.host?.interfaceAppearance;
+        if(!(await appearance?.ready)?.primary||!appearance.open())throw new Error('无法同步显示设置，请重新打开软件。');
+        return true;
+      },
+      'system.interfaceIndex':()=>{
+        if(!window.DKDSUI?.host?.interfaceIndex?.open())throw new Error('界面设置服务不可用。');
+        return true;
+      },
+      'system.interfaceNavigation':()=>{
+        if(!window.DKDSUI?.host?.navigation?.open())throw new Error('界面设置服务不可用。');
+        return true;
+      },
+      'system.workspaceProfiles':()=>{
+        if(!window.DKDSUI?.host?.workspaceProfiles?.open())throw new Error('当前工作区还没有可调整的布局。');
+        return true;
+      },
+      'system.statusLayout':()=>{
+        if(!window.DKDSPlugins?.statusBar?.preferences?.open())throw new Error('界面设置服务不可用。');
+        return true;
+      },
       'theme.toggle':()=>window.DKDSTheme?.toggle?.(),
       lifecycle:()=>window.dispatchEvent(new CustomEvent('dkds:native-lifecycle',{detail:{state:text(payload.state||'unknown')}}))
     };
@@ -256,7 +277,10 @@
   async function status(payload={}){
     const pluginId=text(payload.pluginId),id=text(payload.id);
     if(!pluginId||!id)throw new Error('Missing mobile status item.');
-    const ok=window.DKDSPlugins?.statusBar?.invoke?.(pluginId,id,{anchorRect:payload.anchor||null,source:'presentation-status'});
+    const anchor=payload.anchor?.space==='window-dp'
+      ? window.DKDSMobileInterfaceViewport?.toLocal(payload.anchor)
+      : payload.anchor;
+    const ok=window.DKDSPlugins?.statusBar?.invoke?.(pluginId,id,{anchorRect:anchor||null,source:'presentation-status'});
     if(ok!==true)throw new Error(`Status item unavailable or passive: ${pluginId}/${id}`);
     publish();return {pluginId,id};
   }

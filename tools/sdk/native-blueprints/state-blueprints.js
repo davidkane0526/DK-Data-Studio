@@ -37,9 +37,10 @@ const NATIVE_PLUGIN_STATE_BLUEPRINTS=Object.freeze({
       'visible'
     ],
     'roles': [
-      'dialog'
+      'dialog',
+      'status'
     ],
-    'tabIndex': [],
+    'tabIndex': [0],
     'aria': [
       'aria-label',
       'aria-modal'
@@ -48,10 +49,10 @@ const NATIVE_PLUGIN_STATE_BLUEPRINTS=Object.freeze({
       'Enter'
     ],
     'counts': {
-      'states': 19,
-      'roles': 2,
-      'a11y': 9,
-      'keyboard': 2,
+      'states': 28,
+      'roles': 7,
+      'a11y': 14,
+      'keyboard': 4,
       'unmapped': 0
     }
   },

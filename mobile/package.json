@@ -1,6 +1,6 @@
 {
   "name": "dk-data-studio-mobile",
-  "version": "3.72.50",
+  "version": "3.72.51",
   "private": true,
   "main": "index.ts",
   "scripts": {
@@ -27,6 +27,7 @@
     "expo-document-picker": "~57.0.1"
   },
   "devDependencies": {
+    "pdfjs-dist": "6.5.438",
     "@types/react": "~19.2.2",
     "typescript": "~6.0.3"
   }

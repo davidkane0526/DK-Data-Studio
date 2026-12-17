@@ -1,6 +1,6 @@
 {
   "name": "dk-data-studio",
-  "version": "3.72.50",
+  "version": "3.72.51",
   "description": "Plugin-oriented interactive scientific data analysis studio",
   "main": "desktop/main.js",
   "author": {
@@ -102,6 +102,7 @@
     "qrcode": "^1.5.4"
   },
   "devDependencies": {
+    "pdfjs-dist": "6.5.438",
     "electron": "^43.4.0"
   },
   "build": {

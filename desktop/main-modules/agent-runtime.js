@@ -2,6 +2,7 @@
 
 const fs=require('fs');
 const path=require('path');
+const {createProviderTransport}=require('./agent-provider-transport');
 
 function createAgentRuntime({app,safeStorage}){
   function agentSecretsPath(){return path.join(app.getPath('userData'),'agent-secrets.json');}
@@ -19,20 +20,29 @@ function createAgentRuntime({app,safeStorage}){
     if(!safeStorage.isEncryptionAvailable())return '';
     try{return safeStorage.decryptString(Buffer.from(row.encrypted,'base64'));}catch{return '';}
   }
-  async function agentHttpJson(payload={}){
+  const provider=createProviderTransport({loadKey:loadAgentSecret});
+  const pdfRequests=new Map();
+  function agentCancelPdf(id){
+    const request=pdfRequests.get(id);
+    request?.abort();
+    return provider.cancel(id)||!!request;
+  }
+  async function agentHttpJson(payload={},pdfId=null){
     const endpoint=String(payload.endpoint||'').trim();
     let url;try{url=new URL(endpoint);}catch{throw new Error('AI Endpoint 无效。');}
     if(!['https:','http:'].includes(url.protocol))throw new Error('AI Endpoint 只允许 HTTP/HTTPS。');
+    if(pdfId!==null&&(!/^pdf-[a-f0-9-]{36}$/i.test(pdfId)||pdfRequests.has(pdfId)))throw Error('PDF request id invalid.');
     const timeoutMs=Math.max(1000,Math.min(120000,Number(payload.timeoutMs)||60000));
     const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),timeoutMs);
+    if(pdfId)pdfRequests.set(pdfId,controller);
     try{
-      const response=await fetch(url,{method:String(payload.method||'POST').toUpperCase(),headers:{'content-type':'application/json',...(payload.headers||{})},body:payload.body==null?undefined:JSON.stringify(payload.body),signal:controller.signal});
+      const response=await fetch(url,{redirect:pdfId?'manual':'follow',method:String(payload.method||'POST').toUpperCase(),headers:{'content-type':'application/json',...(payload.headers||{})},body:payload.body==null?undefined:JSON.stringify(payload.body),signal:controller.signal});
       const text=await response.text();if(text.length>8*1024*1024)throw new Error('AI 响应超过 8 MiB 限制。');
       let body=null;try{body=text?JSON.parse(text):null;}catch{body={text};}
       return {ok:response.ok,status:response.status,statusText:response.statusText,body};
-    }catch(error){if(error?.name==='AbortError')throw new Error('AI 请求超时。');throw error;}finally{clearTimeout(timer);}
+    }catch(error){if(error?.name==='AbortError')throw new Error('AI 请求超时。');throw error;}finally{clearTimeout(timer);if(pdfId)pdfRequests.delete(pdfId);}
   }
-  return Object.freeze({agentSecretsPath,readAgentSecrets,writeAgentSecrets,storeAgentSecret,loadAgentSecret,agentHttpJson});
+  return Object.freeze({agentSecretsPath,readAgentSecrets,writeAgentSecrets,storeAgentSecret,loadAgentSecret,agentHttpJson,agentCancelPdf,agentProviderRequest:provider.request});
 }
 
 module.exports={createAgentRuntime};

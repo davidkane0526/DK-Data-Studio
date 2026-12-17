@@ -16,6 +16,8 @@ import { AiStage, aiMessage, aiShell } from './src/ai/AiStage';
 import { RendererWorkspace } from './src/components/RendererWorkspace';
 import { UpdateDialog } from './src/components/UpdateDialog';
 import { EMPTY_SHELL, nativeHost } from './src/host/protocol';
+import { useInterfaceDensity } from './src/host/useInterfaceDensity';
+import { InterfaceScaleContext } from './src/styles/interface-metrics';
 import { useHostBridge } from './src/host/useHostBridge';
 import { useMobileSystemLifecycle } from './src/host/useMobileSystemLifecycle';
 import { useNativeFileService } from './src/host/useNativeFileService';
@@ -82,7 +84,11 @@ export default function App() {
   const webService = useWebServiceController();
   const openWebService = useCallback(() => host.hostRequest('status', { pluginId: 'builtin.status-monitor', id: 'lan-web' }).then(() => undefined), [host.hostRequest]);
   const sendAction = useShellActions(shell, host.hostRequest, openWebService);
-  const onMessage = useNativeRequestRouter(host.handleHostProtocolMessage, host.resolveWeb, files);
+  const publishInterface = useCallback((frame: unknown) => {
+    host.webRef.current?.postMessage(JSON.stringify({ __dkdsNativeEvent: true, event: 'interfaceViewport', payload: frame }));
+  }, [host.webRef]);
+  const { density, scale, request: projectInterface, onViewportLayout, refresh: refreshInterface } = useInterfaceDensity(publishInterface, sheet || (updateVisible ? 'update' : ''));
+  const onMessage = useNativeRequestRouter(host.handleHostProtocolMessage, host.resolveWeb, files, projectInterface);
 
   useMobileSystemLifecycle({
     sheet,
@@ -91,6 +97,7 @@ export default function App() {
     sendAction,
     publishLifecycle: host.publishLifecycle,
     refreshWebService: webService.refresh,
+    refreshInterface,
     clearLifecycleTimers: host.clearLifecycleTimers,
   });
 
@@ -102,6 +109,7 @@ export default function App() {
       palette={palette}
       onMessage={event => { if (!aiMessage(event)) void onMessage(event); }}
       hostRequest={host.hostRequest}
+      onViewportLayout={onViewportLayout}
       markRendererLoading={host.markRendererLoading}
       resetHostBridge={host.resetHostBridge}
       resetNativeFiles={files.resetNativeFiles}
@@ -109,15 +117,17 @@ export default function App() {
   );
 
   return (
+    <InterfaceScaleContext.Provider value={scale}>
     <SafeAreaProvider>
       <SafeAreaView style={[styles.root, { backgroundColor: palette.background }]} edges={['top', 'left', 'right']}>
         <StatusBar hidden style={shell.theme === 'dark' ? 'light' : 'dark'} />
         <NavigationBar hidden style={shell.theme === 'dark' ? 'dark' : 'light'} />
-        <NativeHeader shell={shell} palette={palette} onAction={sendAction} onSheet={setSheet} onOverflowChange={setPluginOverflowKeys} />
+        <NativeHeader density={density} shell={shell} palette={palette} onAction={sendAction} onSheet={setSheet} onOverflowChange={setPluginOverflowKeys} />
         {webView}
-        <NativeStatusBar shell={shell} palette={palette} onAction={sendAction} onSheet={setSheet} onOverflowChange={setStatusOverflowItems} webService={webService.state} />
+        <NativeStatusBar density={density} shell={shell} palette={palette} onAction={sendAction} onSheet={setSheet} onOverflowChange={setStatusOverflowItems} webService={webService.state} />
         <UpdateDialog visible={updateVisible} version={installedAppVersion||shell.appVersion||'3.72.13'} palette={palette} onClose={dismissUpdate} onUiCss={applyVerifiedUiCss} />
         <ShellActionSheet
+          density={density}
           visible={sheet}
           shell={shell}
           palette={palette}
@@ -133,6 +143,7 @@ export default function App() {
       </SafeAreaView>
       <AiStage root />
     </SafeAreaProvider>
+    </InterfaceScaleContext.Provider>
   );
 }
 

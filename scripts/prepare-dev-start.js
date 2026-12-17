@@ -15,6 +15,7 @@ function run(script){
 }
 
 let built=0;
+require('../tools/generate-document-reader').buildReader(root,path.join(root,'src'));
 // A clean source archive deliberately omits generated runtime. An overlay update
 // can also leave generated files from the previous source snapshot on disk.
 // Reusing merely-existing files is therefore unsafe: the renderer may combine a

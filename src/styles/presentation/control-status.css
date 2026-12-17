@@ -25,7 +25,9 @@ body.dkds-modern-ui #statusBar.statusbar{
   --dkds-statusbar-padding-right:14px;
 }
 body.dkds-modern-ui .statusbar-command-cluster{
-  flex:0 0 auto;
+  flex:0 1 auto;
+  overflow-x:auto;
+  scrollbar-width:none;
   min-width:0;
   height:20px;
   display:flex;

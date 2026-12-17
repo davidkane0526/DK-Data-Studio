@@ -19,6 +19,9 @@ info.expiresAt=new Date(info.expiresAtMs).toISOString();
 fs.writeFileSync(outPath,JSON.stringify(info,null,2)+'\n','utf8');
 console.log(`Build preparation complete: ${durationDays}-day packaged metadata ${info.builtAt} -> ${info.expiresAt}.`);
 
+// A derived desktop host may package its own application directly after this
+// step. Build offline reader assets for every host, not just our installer.
+require('../tools/generate-document-reader').buildReader(root,path.join(root,'src'));
 if(process.argv.includes('--windows-package')){
   require('../tools/quality/production-package-policy').validate();
   // Packaging is intentionally not a normal desktop development dependency.

@@ -12,7 +12,7 @@ function savedMode(value){
     typeof value.mode==='string'&&Object.hasOwn(padding,value.mode)?value.mode:'default';
 }
 
-function installTableRows(){
+function installTableRows(register){
   if(!['desktop','web'].includes(globalThis.__DKDS_HOST_KIND__))return null;
   const root=document.documentElement;
   const registry=new SettingsRegistry({owner:'@core/interface'});
@@ -21,8 +21,11 @@ function installTableRows(){
     description:'只调整数据中心等桌面表格的数据行。字号、列宽和导出内容不变。',
     requirePersistence:true,replaceOnSave:true
   });
+  register?.(store);
+  let inherited='default',explicit='default';
   function project(value){
-    const mode=savedMode(value);
+    explicit=savedMode(value);
+    const mode=explicit==='default'?inherited:explicit;
     if(mode==='default')delete root.dataset.dkdsTableRows;
     else root.dataset.dkdsTableRows=mode;
   }
@@ -54,6 +57,12 @@ function installTableRows(){
       }
     }});
   }
-  return Object.freeze({open});
+  function inherit(mode){
+    inherited=mode==='compact'||mode==='spacious'?mode:'default';
+    if(explicit!=='default')return;
+    if(inherited==='default')delete root.dataset.dkdsTableRows;
+    else root.dataset.dkdsTableRows=inherited;
+  }
+  return Object.freeze({open,inherit});
 }
 module.exports=Object.freeze({installTableRows});

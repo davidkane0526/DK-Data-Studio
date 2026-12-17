@@ -59,7 +59,9 @@
   const box=node?.getBoundingClientRect?.();
   if(!box||box.width<2||box.height<2||getComputedStyle(node).visibility==='hidden')return null;
   const x=box.left+box.width/2,y=box.top+box.height/2;
-  return x<0||y<0||x>innerWidth||y>innerHeight?null:{x,y};
+  const view=window.DKDSMobileInterfaceViewport?.visual?.();
+  const left=view?.offsetLeft||0,top=view?.offsetTop||0, right=left+(view?.width||innerWidth),bottom=top+(view?.height||innerHeight);
+  return x<left||y<top||x>right||y>bottom?null:{x,y};
  }
  function find(attributes,values){
   for(const raw of values){
@@ -186,7 +188,8 @@
    if(t===1){const done=travel.done;travel=null;done();}
   }
   trail=trail.filter(item=>now-item.now<TRAIL_MS);
-  const ratio=Math.min(1.5,devicePixelRatio||1),w=Math.round(innerWidth*ratio),h=Math.round(innerHeight*ratio);
+  const ratio=stage?Math.min(2,(devicePixelRatio||1)*(window.DKDSMobileInterfaceViewport?.visual?.()?.scale||1)):
+    Math.min(1.5,devicePixelRatio||1),w=Math.round(innerWidth*ratio),h=Math.round(innerHeight*ratio);
   if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h;}
   pen.setTransform(ratio,0,0,ratio,0,0);pen.clearRect(0,0,innerWidth,innerHeight);
   for(const leg of new Set(trail.map(item=>item.leg))){
@@ -217,7 +220,7 @@
    const n=++sequence,done=()=>{clearTimeout(limit);waiting.delete(n);resolve();};
    const limit=setTimeout(done,MAX_TRAVEL_MS+PAUSE_MS+250);
    waiting.set(n,done);
-   send({kind:'move',n,key,x:spot?.x,y:spot?.y,width:innerWidth});
+   send({kind:'move',n,key,x:spot?.x,y:spot?.y,viewport:window.DKDSMobileInterfaceViewport?.visual?.(),width:innerWidth});
   });
  }
 

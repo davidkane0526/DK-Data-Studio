@@ -535,6 +535,15 @@ const analysis=ctx.modules.require('analysis');
 
 `modules` is packaging/internal composition; `services` is runtime service discovery; `capabilities` is cross-plugin/cross-renderer callable behavior.
 
+### Operation provider discovery
+
+An optional `metadata.operationProvider` on `ctx.capabilities.register` maps
+operation roles to the plugin’s own validated Domain Commands. Discover with
+`ctx.capabilities.list({operationProvider:true})` or Kernel `core.capabilities.list`.
+A resolved schema is not an execution grant. See
+[Domain Commands](../sdk/DOMAIN_COMMANDS.md#optional-operation-providers-schema-1)
+for the contract, error format and a non-device example.
+
 ### Runtime service lifecycle control
 
 `ctx.services.require('runtime')` exposes host runtime diagnostics and, on Desktop, explicit teardown of hidden reusable plugin windows. Hiding a reusable TOP is a warm-cache operation: managed scientific plots remain mounted so reopening does not deliberately regenerate them. Use `releaseActivityWindow(...)` only when the user explicitly chooses to reclaim a hidden renderer's process memory. The host only releases hidden child windows owned by the requesting main renderer; visible or foreign windows fail closed.

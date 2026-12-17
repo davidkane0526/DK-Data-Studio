@@ -35,7 +35,7 @@ function contextOverflowItems(container){
   for(const button of buttons){
     const activity=button.matches?.('.activity-tab[data-dkds-context-overflow-activity="1"]'),section=activity?'primary-activity':String(button.dataset.pluginSection||'');
     if(items.length&&((activity&&lastKind!=='activity')||(!activity&&lastKind==='activity')||(section&&lastSection&&section!==lastSection)))items.push({type:'separator'});
-    items.push({id:button.id||button.dataset.activityId||`overflow-${items.length}`,label:String(button.textContent||button.title||'功能').trim(),enabled:()=>!button.disabled,onInvoke:()=>button.click()});
+    items.push({id:button.id||button.dataset.activityId||`overflow-${items.length}`,label:String(button.getAttribute?.('aria-label')||button.textContent||button.title||'功能').trim(),enabled:()=>!button.disabled,onInvoke:()=>button.click()});
     if(section)lastSection=section;lastKind=activity?'activity':'command';
   }
   return items;
@@ -75,8 +75,8 @@ function reflowContextToolbar(){
   for(const child of [...overflow.querySelectorAll(':scope > .plugin-toolbar-btn')])toolbar.appendChild(child);
   if(primary)for(const child of [...overflow.querySelectorAll(':scope > .activity-tab[data-dkds-context-overflow-activity="1"]')]){delete child.dataset.dkdsContextOverflowActivity;primary.appendChild(child);}
 
-  const sort=host=>{const rows=[...host.children].filter(el=>el.matches?.('.plugin-toolbar-btn,.plugin-main-tool-btn,.plugin-menu-item'));rows.sort((a,b)=>(Number(a.dataset.pluginOrder)||100)-(Number(b.dataset.pluginOrder)||100)||String(a.id||'').localeCompare(String(b.id||'')));for(const item of rows)host.appendChild(item);};
-  const sortPrimary=()=>{if(!primary)return;const rows=[...primary.querySelectorAll(':scope > .activity-tab')].sort((a,b)=>(Number(a.dataset.activityOrder)||100)-(Number(b.dataset.activityOrder)||100)||String(a.dataset.activityId||'').localeCompare(String(b.dataset.activityId||'')));for(const item of rows)primary.appendChild(item);};
+  const sort=host=>{const rows=[...host.children].filter(el=>el.matches?.('.plugin-toolbar-btn,.plugin-main-tool-btn,.plugin-menu-item'));rows.sort((a,b)=>Number(b.dataset.interfacePinned==='1')-Number(a.dataset.interfacePinned==='1')||(Number(a.dataset.pluginOrder)||100)-(Number(b.dataset.pluginOrder)||100)||String(a.id||'').localeCompare(String(b.id||'')));for(const item of rows)host.appendChild(item);};
+  const sortPrimary=()=>{if(!primary)return;const rows=[...primary.querySelectorAll(':scope > .activity-tab')].sort((a,b)=>Number(b.dataset.interfacePinned==='1')-Number(a.dataset.interfacePinned==='1')||(Number(a.dataset.activityOrder)||100)-(Number(b.dataset.activityOrder)||100)||String(a.dataset.activityId||'').localeCompare(String(b.dataset.activityId||'')));for(const item of rows)primary.appendChild(item);};
   sort(toolbar);sortPrimary();markToolbarSections(toolbar);
   // #contextOverflowMenu is storage only. The visible popup is owned by Core ContextMenu.
   // Keeping the storage container visible produced a second menu layer and made the
@@ -84,19 +84,22 @@ function reflowContextToolbar(){
   overflow.classList.add('hidden');overflowBtn.classList.add('hidden');
   const px=value=>Number.parseFloat(value)||0,outerWidth=button=>{const rect=button.getBoundingClientRect(),style=getComputedStyle(button);return Math.ceil(rect.width+px(style.marginLeft)+px(style.marginRight));};
   const visible=[...toolbar.querySelectorAll(':scope > .plugin-toolbar-btn')].filter(b=>!b.classList.contains('plugin-activity-hidden'));
-  if(visible.length){
+  const folded=visible.filter(b=>b.dataset.interfaceMore==='1');
+  for(const button of folded)overflow.appendChild(button);
+  const candidates=visible.filter(b=>b.dataset.interfaceMore!=='1');
+  if(candidates.length){
     const rowStyle=getComputedStyle(row),toolbarStyle=getComputedStyle(toolbar);
     const available=Math.max(0,row.clientWidth-px(rowStyle.paddingLeft)-px(rowStyle.paddingRight));
     const gap=px(toolbarStyle.columnGap||toolbarStyle.gap);
-    const widths=new Map(visible.map(button=>[button,outerWidth(button)]));
-    const total=visible.reduce((sum,button)=>sum+(widths.get(button)||0),0)+Math.max(0,visible.length-1)*gap;
-    if(total>available){
+    const widths=new Map(candidates.map(button=>[button,outerWidth(button)]));
+    const total=candidates.reduce((sum,button)=>sum+(widths.get(button)||0),0)+Math.max(0,candidates.length-1)*gap;
+    if(total>available||folded.length){
       overflowBtn.classList.remove('hidden');
       const rowGap=px(rowStyle.columnGap||rowStyle.gap),overflowWidth=outerWidth(overflowBtn),target=Math.max(0,available-overflowWidth-rowGap);
-      const ranked=visible.slice().sort((a,b)=>(Number(b.dataset.pluginPriority)||0)-(Number(a.dataset.pluginPriority)||0)||(Number(a.dataset.pluginOrder)||100)-(Number(b.dataset.pluginOrder)||100));
+      const ranked=candidates.slice().sort((a,b)=>(Number(b.dataset.pluginPriority)||0)-(Number(a.dataset.pluginPriority)||0)||(Number(a.dataset.pluginOrder)||100)-(Number(b.dataset.pluginOrder)||100));
       const keep=new Set();let used=0;
       for(const button of ranked){const width=widths.get(button)||0,next=used+(keep.size?gap:0)+width;if(next<=target){keep.add(button);used=next;}}
-      for(const button of visible)if(!keep.has(button))overflow.appendChild(button);
+      for(const button of candidates)if(!keep.has(button))overflow.appendChild(button);
     }
   }
 
@@ -113,7 +116,7 @@ function reflowContextToolbar(){
     const buttons=[...primary.querySelectorAll(':scope > .activity-tab')],activeId=String(buttons.find(button=>button.classList.contains('active'))?.dataset?.activityId||'');
     const candidates=buttons.slice().sort((a,b)=>{
       const aa=String(a.dataset.activityId||'')===activeId?1:0,bb=String(b.dataset.activityId||'')===activeId?1:0;
-      return aa-bb||(Number(b.dataset.activityOrder)||100)-(Number(a.dataset.activityOrder)||100);
+      return aa-bb||Number(a.dataset.interfacePinned==='1')-Number(b.dataset.interfacePinned==='1')||(Number(b.dataset.activityOrder)||100)-(Number(a.dataset.activityOrder)||100);
     });
     for(const button of candidates){if(!primaryClipped())break;button.dataset.dkdsContextOverflowActivity='1';overflow.appendChild(button);}
   }

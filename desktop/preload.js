@@ -14,6 +14,18 @@ const withSaveIntent=(kind,payload={})=>{
 
 contextBridge.exposeInMainWorld('electronAPI', {
   isElectronApp: true,
+  interfaceLayout: Object.freeze({
+    request:(action,value)=>ipcRenderer.invoke('interface:layout',action,value),
+    listen:callback=>{
+      const receive=async (_event,id,message)=>{
+        let ok=false;
+        try{ok=await callback(message)===true;}
+        finally{ipcRenderer.send('interface:ack',id,ok);}
+      };
+      ipcRenderer.on('interface:project',receive);
+      return ()=>ipcRenderer.removeListener('interface:project',receive);
+    }
+  }),
   openCsvFiles: () => ipcRenderer.invoke('files:openCsv'),
   openDataFiles: () => ipcRenderer.invoke('files:openData'),
   pickPdfReference: () => ipcRenderer.invoke('files:pickPdfReference'),
@@ -33,6 +45,14 @@ contextBridge.exposeInMainWorld('electronAPI', {
   tcpClose: payload => ipcRenderer.invoke('tcp:close', payload || {}),
   agentGetSecret: key => ipcRenderer.invoke('agent:getSecret', key),
   agentSetSecret: payload => ipcRenderer.invoke('agent:setSecret', payload || {}),
+  agentPdfHttpJson: payload => ipcRenderer.invoke('agent:pdfHttpJson', payload || {}),
+  agentProviderRequest: payload => ipcRenderer.invoke('agent:providerRequest',payload||{}),
+  onAgentEvent: callback => {
+    const handler=(_event,payload)=>callback(payload||{});
+    ipcRenderer.on('agent:providerEvent',handler);
+    return ()=>ipcRenderer.removeListener('agent:providerEvent',handler);
+  },
+  agentCancelPdf: id => ipcRenderer.invoke('agent:cancelPdf', id),
   agentHttpJson: payload => ipcRenderer.invoke('agent:httpJson', payload || {}),
   mcpGetStatus: () => ipcRenderer.invoke('mcp:getStatus'),
   mcpStart: payload => ipcRenderer.invoke('mcp:start', payload || {}),

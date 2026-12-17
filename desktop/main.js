@@ -70,7 +70,7 @@ const {
   currentPluginPackage,pluginInstallPlan,commitPluginInstall,restoreInstalledPackage,installLanPluginPackage
 }=pluginPackageRuntime;
 const {enforcePackagedExpiry}=createPackagedExpiryRuntime({app,appRoot:APP_ROOT});
-const {storeAgentSecret,loadAgentSecret,agentHttpJson}=createAgentRuntime({app,safeStorage});
+const {storeAgentSecret,loadAgentSecret,agentHttpJson,agentCancelPdf,agentProviderRequest}=createAgentRuntime({app,safeStorage});
 
 
 function resolveConfiguredPluginWindow(activityId) {
@@ -158,6 +158,7 @@ function createWindow() {
 }
 
 app.whenReady().then(() => {
+  require('./main-modules/interface-layout-runtime').installInterfaceLayout({ipcMain,primary:()=>primaryWindow,auxiliaryBootstrap,BrowserWindow});
   nativeSaveRuntime.installRendererDownloadGuard();
   enforcePackagedExpiry();
   const persistedAppearance=readPersistedAppearanceTheme();
@@ -511,6 +512,11 @@ app.whenReady().then(() => {
 
   ipcMain.handle('agent:getSecret', async (_event,key) => loadAgentSecret(key));
   ipcMain.handle('agent:setSecret', async (_event,payload={}) => storeAgentSecret(payload.key,payload.value));
+  ipcMain.handle('agent:pdfHttpJson', (_event,payload={}) => agentHttpJson(payload,String(payload.requestId||'')));
+  ipcMain.handle('agent:providerRequest', (event,payload={})=>agentProviderRequest(payload,update=>{
+    if(!event.sender.isDestroyed())event.sender.send('agent:providerEvent',update);
+  }));
+  ipcMain.handle('agent:cancelPdf', (_event,id) => agentCancelPdf(id));
   ipcMain.handle('agent:httpJson', async (_event,payload={}) => agentHttpJson(payload));
 
   ipcMain.handle('mcp:getStatus', async () => mcpServer?.status?.()||{running:false,port:8766,url:'',localUrl:'',lanUrl:'',tokenHeader:'x-dkds-token',protocolVersion:'2025-06-18'});

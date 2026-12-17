@@ -19,7 +19,12 @@ const {AnalysisWorkbench}=require('../workbench/analysis');
 const {PluginWorkspace}=require('../workbench/plugin');
 const {PluginScope}=require('../scope/plugin-scope');
 const interfaceLayout=require('./interface-layout');
+const {installInterfaceIndex}=require('./interface-index');
+const {installWorkspaceProfiles}=require('./workspace-profiles');
+const {installNavigation}=require('./interface-navigation');
+const {installStatusOverflow}=require('./status-overflow');
 const {installTableRows}=require('./table-rows');
+const {installInterfaceAppearance}=require('./interface-appearance');
 
 
   let declarativeTooltipRuntime=null;
@@ -33,6 +38,7 @@ const {installTableRows}=require('./table-rows');
       for(const [name,target] of Object.entries(options.zones)){const el=resolveElement(target);if(el)hostState.zones.set(name,el);}
     }
     if(!hostState.zones.has('overlay')&&hostState.root)hostState.zones.set('overlay',hostState.root);
+    installStatusOverflow();
     if(!declarativeTooltipRuntime)declarativeTooltipRuntime=new DeclarativeTooltipRuntime();
     return api.host.snapshot();
   }
@@ -46,12 +52,18 @@ const {installTableRows}=require('./table-rows');
     return scope;
   }
 
+  const directory=installInterfaceIndex();
+  const tableRows=installTableRows(directory.register);
   const api={
     version:VERSION,
     host:{
       configure:configureHost,
       interfaceLayout,
-      tableRows:installTableRows(),
+      interfaceIndex:Object.freeze({open:directory.open}),
+      navigation:installNavigation(directory.register),
+      workspaceProfiles:installWorkspaceProfiles(),
+      tableRows:tableRows&&Object.freeze({open:tableRows.open}),
+      interfaceAppearance:installInterfaceAppearance(tableRows,directory.register),
       zone:name=>hostState.zones.get(String(name))||null,
       snapshot:()=>({root:hostState.root,zones:Object.fromEntries([...hostState.zones].map(([k,v])=>[k,v])),activity:hostState.activity?.()||''})
     },

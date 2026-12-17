@@ -130,7 +130,7 @@ reusing it; a later edit makes the old report historical, not live.
 Plugins can feature-detect `ctx.data.model.statistics`
 and use `summaryRows(table, keys)` or `fromStore(ctx.data.artifacts, {id})`.
 
-### Native grouped plot from one table
+### Native plot from one table
 
 Call `plot.render` (`dkds_plot_render` in MCP) after previewing the table.
 Send the Artifact ID, not a copied array of points. For example, with a
@@ -139,6 +139,7 @@ catalog row for `orders:clean` at revision 2:
 ```json
 {
   "title": "Unit price by store",
+  "remember": true,
   "artifactIds": ["orders:clean"],
   "artifactRevision": 2,
   "x": "day",
@@ -155,8 +156,9 @@ catalog row for `orders:clean` at revision 2:
 - Grouping requires exactly one nonempty table, distinct X, Y and grouping
   columns and no explicit `traces`. Use a unique key, name or ID; for
   duplicate names use distinct IDs. Pass the catalog revision to reject a
-  stale selection. `artifactRevision` and `groupStyles` are grouped-only.
-  Existing ungrouped table defaults and explicit traces are unchanged.
+  stale selection. Omit both `groupBy` and `groupStyles` to plot pinned X/Y
+  columns without grouping. Existing unpinned defaults and explicit traces
+  are unchanged.
 - The order is first group occurrence, then table column order (duplicate
   Y references collapse). Each series keeps input row order, including
   missing-value gaps. String codes like `"01"`, numeric `1`, booleans,
@@ -175,9 +177,20 @@ catalog row for `orders:clean` at revision 2:
   `meta` with input ID/revision/fingerprint, X/Y/group column identities,
   typed group value, row count and valid-pair count. Inspection is a
   preview (first 240 array entries); use the source Artifact for full
-  data. This view does not publish a new Artifact, modify history or
-  persist the plot in the project. A bad selection does not replace the
-  current figure.
+  data. A bad selection does not replace the current figure.
+- By default plots are temporary. With `remember:true` and a pinned table,
+  a successful render also creates one undoable `plot.table-recipe`
+  annotation. It records field identities, source ID/revision/fingerprint,
+  chart title, group styles and axis titles/types/ranges, not the underlying
+  arrays. Save the project to keep the recipe. Chart settings are not an image
+  and are not automatically exported.
+- After reopening a project use `data.artifacts.list` with
+  `{"kind":"annotation"}`. Pass the recipe's current `id` and
+  `artifactRevision` to `plot.reopen` to redraw the original data. If that
+  data changed, or to redraw a new result, also provide the selected table's
+  `targetId` and `targetRevision`. Column identity, units, data types and
+  groups must resolve. To revise the styling, issue a fresh `plot.render`:
+  each remembered variant keeps the previous recipe intact.
 
 ### Table derivation and source identity
 
@@ -211,12 +224,52 @@ Derived tables retain source row identities and declared units, not the
 imported-source flag. `lineage.metadata.input` and the new provenance steps'
 `environment.input` identify the source by `artifactId`, `artifactRevision`
 and the store's non-cryptographic `fingerprint`. Formula units must be
-provided by the caller; they are not inferred. See
-`tests/test-kernel-clean-lineage.js` for the offline CSV → plot and save request
-fixture. Its importer binding and plot/save hosts are test doubles, not
-evidence of a shipping general-purpose import UI, actual file writes,
-rendered graphs or cloud execution. The CSV contains column labels and
-values; restore the project Artifact for units and provenance.
+provided by the caller; they are not inferred. Pass `summaryOnly:true` to
+return a result ID, input reference, revision, fingerprint and row count
+instead of echoing all computed cells through the model. Preview coverage
+is explicit; a preview is not an export. AI tool calculations are local,
+not evidence of the provider executing code.
+
+### Reuse, edit and export
+
+With a current numeric `qty` and `sales` table, for example, ask the AI
+panel: “Drop incomplete orders and zero quantities. Make a new price table,
+draw day vs. unit price by store, remember the chart and export all rows.”
+The corresponding `data.clean.table` call might be:
+
+```json
+{
+  "id":"orders:raw", "artifactRevision":1, "summaryOnly":true,
+  "name":"Unit prices", "dropNonFinite":["qty","sales"],
+  "filterFormula":"[qty]>0", "sortBy":[{"column":"day"}],
+  "deriveColumns":[{"name":"price","formula":"[sales]/[qty]","unit":"SGD/item"}]
+}
+```
+
+- Use the new table's ID and revision, **not** the original table's, for
+  `data.derived.edit`. For example,
+  `"changes":[{"row":1,"column":"price","value":15.25}]` edits the second
+  row by column key or ID. Use `null` for a numeric blank. A batch is one
+  history step or none. Cell edits do not recalculate dependent formulas.
+- `data.clean.replay` takes the saved result's `id` and `artifactRevision`
+  and the intended input's `sourceId` and `sourceRevision`. It reapplies
+  cleaning and formulas to matching column keys, types and units. It creates
+  a fresh table, never repeats later cell edits, exports or file writes.
+  Redraw it with `plot.reopen` as above.
+- `data.artifacts.export-csv` takes the table's `id`, `artifactRevision`
+  and optionally `fingerprint` and `defaultName`. Confirm **导出 CSV** in
+  Studio. It serializes the entire table locally with units in headers and
+  the stored numbers, not formatted ticks. A browser acknowledges a download;
+  a cancelled save is not a completed export. Save the project separately
+  to retain data types, provenance and chart recipes.
+
+The offline unit cases live in `tests/test-kernel-clean-lineage.js` and
+`tests/test-kernel-plot-columns.js`. After `npm run check`, optional
+`node tests/helpers/ai-table-roundtrip.cjs` uses Playwright with Chromium
+(`CHROME` may point to a local executable). It loads a synthetic CSV using
+the table-csv DataFlow importer, exercises the AI panel with a mock provider,
+compares the actual CSV download, reloads the project and redraws the stored
+chart. No network, live provider, instrument or desktop installation is needed.
 
 ## 7. Host boundary
 

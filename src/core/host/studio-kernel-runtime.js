@@ -11,6 +11,8 @@
   const requireHost=name=>{const fn=host?.[name];if(typeof fn!=='function')throw new Error(`Studio kernel host method unavailable: ${name}`);return fn;};
   const sdkReference=async()=>{const ref=window.DKDSSdkAuthoringReference||await window.DKDSOptionalRuntime?.ensureSdkAuthoringReference?.();if(!ref)throw new Error('SDK Authoring Reference is unavailable.');return ref;};
 
+  const str=()=>({type:'string'});
+  const revision={type:'integer',minimum:1},summaryOnly={type:'boolean'};
   function register(spec={}){
     const id=text(spec.id);if(!id)throw new Error('Kernel tool id is required.');
     if(tools.has(id))throw new Error(`Kernel tool already registered: ${id}`);
@@ -40,7 +42,9 @@
   const workflowOwner=Symbol();
   async function call(id,args={},context={}){
     const name=text(id),source=String(context?.source||''),automated=automationSource(source);
-    if(source==='ai-agent'&&context.projectToken&&workflowProxy()?.scopeMatches?.(context.projectToken)!==true)
+    // Re-check after AI presence delays, including hosts without a workflow plugin.
+    if(source==='ai-agent'&&(context.current&&!context.current()||
+      context.projectToken&&workflowProxy()?.scopeMatches?.(context.projectToken)!==true))
       throw Object.assign(new Error('工程上下文已切换。请返回原工程后重新继续 AI 对话。'),name==='workflow.run'?{name:'AbortError',code:'WORKFLOW_PROJECT_CHANGED'}:{});
     if(name==='workflow.run'&&!context[workflowOwner]){
       // Bind before UI delays. Standalone hosts need a stable Store.
@@ -63,6 +67,9 @@ const row=tools.get(text(id));if(!row)throw new Error(`Studio kernel tool not fo
     // Deny before errors can echo argument names. Validate direct plots too.
     if(row.handler===denyRead)return row.handler();
     if(automated||name==='plot.render')checkArguments(row,args||{});
+    if(source==='ai-agent'&&name==='data.artifacts.upsert'&&args.artifact?.id&&
+      host.artifacts?.().listMetadata?.({id:args.artifact.id})?.some(a=>a.id===args.artifact.id&&a.metadata?.importedSource))
+      throw new Error('Keep the original table. Use data.clean.table with a new output.');
     const refs=source==='ai-agent'?host.projectReferenceAgent:null;
     refs?.before(name,args);
     const value=await row.handler(clone(args)||{},context||{},row);
@@ -91,7 +98,8 @@ const row=tools.get(text(id));if(!row)throw new Error(`Studio kernel tool not fo
     if(metadata?.kind==='data.table'){
       const columns=artifacts.columnMetadata?.(id)||metadata.columns||[],ranges=columns.map(column=>artifacts.readColumnRange?.(id,column.id,{start:0,limit:max}));
       const rows=[];for(let index=0;index<Math.min(max,Number(metadata.rowCount)||0);index++){const row={};for(let c=0;c<columns.length;c++)row[columns[c].key]=ranges[c]?.values?.[index]??null;rows.push(row);}
-      return {id:metadata.id,kind:metadata.kind,name:metadata.name,semanticType:metadata.semanticType||'',rowCount:metadata.rowCount,columns:columns.map(column=>({key:column.key,name:column.name,unit:column.unit||'',role:column.role||'',dtype:column.dtype||'',bufferRevision:Number(column.bufferRevision)||0,tags:window.DKDSData?.columnDataTags?.(column)||[]})),rows,truncated:Number(metadata.rowCount||0)>rows.length,artifactRevision:metadata.artifactRevision};
+      return {id:metadata.id,kind:metadata.kind,name:metadata.name,semanticType:metadata.semanticType||'',rowCount:metadata.rowCount,columns:columns.map(column=>({key:column.key,name:column.name,unit:column.unit||'',role:column.role||'',dtype:column.dtype||'',bufferRevision:Number(column.bufferRevision)||0,tags:window.DKDSData?.columnDataTags?.(column)||[]})),rows,truncated:Number(metadata.rowCount||0)>rows.length,
+        coverage:{start:0,count:rows.length,sampling:'head'},artifactRevision:metadata.artifactRevision,fingerprint:artifacts.fingerprint?.(id)};
     }
     return artifactPreview(artifacts.get(id),max);
   }
@@ -176,7 +184,7 @@ const row=tools.get(text(id));if(!row)throw new Error(`Studio kernel tool not fo
     }
     return out;
   }
-  function deriveTable(args,clean){
+  function deriveTable(args,clean,context){
     const store=requireHost('artifacts')(),artifactRevision=store.artifactRevision(args.id);
     if(args.artifactRevision!==undefined&&args.artifactRevision!==artifactRevision)throw new Error('Artifact revision changed: '+args.id);
     if(clean&&text(args.outputId)){
@@ -193,10 +201,15 @@ const row=tools.get(text(id));if(!row)throw new Error(`Studio kernel tool not fo
     const out=clean?cleanTable(table,args):formulaTable(table,args,'core.kernel.formula').table;
     Object.assign(out.metadata,{agentGenerated:true,importedSource:false,derivedFrom:table.id});
     out.lineage.metadata.input=input;
+    const {source,provider='',model='',runId=''}=context;
     for(const step of out.provenance.slice(table.provenance.length)){
+      if(step.type==='clean')step.environment.columns=table.columns.map(({key,unit,dtype})=>({key,unit,dtype}));
+      if(source==='ai-agent')step.environment.agent={provider,model,runId,execution:'local'};
       step.inputs=[table.id];step.outputs=[out.id];step.environment.input=input;
     }
-    return requireHost('artifactUpsert')(out,clean?args.label||'AI 清洗 · '+table.name:'AI 公式列 · '+args.name);
+    const saved=requireHost('artifactUpsert')(out,clean?args.label||'AI 清洗 · '+table.name:'AI 公式列 · '+args.name);
+    return args.summaryOnly?{id:out.id,name:out.name,rowCount:out.rowCount,input,
+      artifactRevision:store.artifactRevision(out.id),fingerprint:store.fingerprint(out.id)}:saved;
   }
 
   register({id:'kernel.describe',domain:'kernel',title:'Describe kernel',description:'Describe the full Studio kernel interface shared by AI Agent and MCP.',readOnly:true,inputSchema:jsonSchemaObject(),handler:()=>describe()});
@@ -205,7 +218,7 @@ const row=tools.get(text(id));if(!row)throw new Error(`Studio kernel tool not fo
     description:'Offline adapter preflight. Omit arguments to list preset IDs and feature names. Pass presetId and requires to check local wiring, never service availability or authorization.',
     inputSchema:jsonSchemaObject({presetId:{type:'string'},requires:{type:'array',items:{type:'string'}}}),
     handler:args=>window.DKDSConnectivity?.agent?.capabilities?.(args)??{status:'unavailable',scope:'local-adapter',serviceStatus:'unverified'}});
-  register({id:'core.capabilities.list',domain:'core',title:'List Core capabilities',description:'List all registered local and plugin capabilities, including methods exposed by plugins.',readOnly:true,inputSchema:jsonSchemaObject({kind:{type:'string'},owner:{type:'string'},method:{type:'string'}}),handler:args=>window.DKDSCapabilities?.list?.(args)||[]});
+  register({id:'core.capabilities.list',domain:'core',title:'List Core capabilities',description:'List registered capabilities. Use operationProvider:true to discover operation roles and live command schemas. Discovery is not permission to run.',readOnly:true,inputSchema:jsonSchemaObject({kind:{type:'string'},owner:{type:'string'},method:{type:'string'},operationProvider:{type:'boolean'}}),handler:args=>window.DKDSCapabilities?.list?.(args)||[]});
   register({id:'core.capabilities.get',domain:'core',title:'Get Core capability',description:'Inspect one Core/plugin capability descriptor.',readOnly:true,inputSchema:jsonSchemaObject({id:{type:'string'}},['id']),handler:args=>window.DKDSCapabilities?.get?.(args.id)||null});
   register({id:'core.capabilities.invoke',domain:'core',title:'Invoke Core capability',description:'Deep generic bridge into any registered Core or plugin capability method. This is the broadest stable kernel escape hatch.',inputSchema:jsonSchemaObject({id:{type:'string'},method:{type:'string'},args:{type:'array'}},['id','method']),handler:args=>window.DKDSCapabilities?.invoke?.(args.id,args.method,...(Array.isArray(args.args)?args.args:[]))});
 
@@ -235,22 +248,22 @@ const row=tools.get(text(id));if(!row)throw new Error(`Studio kernel tool not fo
   register({id:'history.undo',domain:'history',title:'Undo',description:'Undo the latest Studio operation.',inputSchema:jsonSchemaObject(),handler:()=>requireHost('historyUndo')()});
   register({id:'history.redo',domain:'history',title:'Redo',description:'Redo the latest Studio operation.',inputSchema:jsonSchemaObject(),handler:()=>requireHost('historyRedo')()});
 
-  register({id:'data.artifacts.list',domain:'data',title:'List data artifacts',description:'List metadata-only canonical Artifact descriptors without copying numeric payload arrays or full provenance steps.',readOnly:true,inputSchema:jsonSchemaObject({kind:{type:'string'},includeTransient:{type:'boolean'},parent:{type:'string'}}),handler:args=>requireHost('artifacts')().listMetadata?.(args)||[]});
-  register({id:'data.artifacts.get',domain:'data',title:'Get data artifact',description:'Read a complete canonical data artifact. Prefer metadata, preview or bounded column ranges for large data.',readOnly:true,inputSchema:jsonSchemaObject({id:{type:'string'}},['id']),handler:args=>requireHost('artifacts')().get(args.id)});
-  register({id:'data.artifacts.columns',domain:'data',title:'List table columns',description:'Enumerate lightweight DataTable column metadata without copying column values.',readOnly:true,inputSchema:jsonSchemaObject({id:{type:'string'}},['id']),handler:args=>requireHost('artifacts')().columnMetadata?.(args.id)||null});
-  register({id:'data.artifacts.column-range',domain:'data',title:'Read column range',description:'Read an explicit bounded DataTable column slice. limit is required and capped by Core at 65536 values.',readOnly:true,inputSchema:jsonSchemaObject({id:{type:'string'},column:{oneOf:[{type:'string'},{type:'integer',minimum:0}]},start:{type:'integer',minimum:0},limit:{type:'integer',minimum:1,maximum:65536}},['id','column','limit']),handler:args=>requireHost('artifacts')().readColumnRange?.(args.id,args.column,{start:args.start??0,limit:args.limit})||null});
-  register({id:'data.artifacts.preview',domain:'data',title:'Preview data artifact',description:'Read bounded rows/points/matrix values for AI analysis without truncating project storage. DataTable preview uses bounded column ranges.',readOnly:true,inputSchema:jsonSchemaObject({id:{type:'string'},limit:{type:'integer',minimum:1,maximum:500}},['id']),handler:args=>artifactPreviewFromStore(requireHost('artifacts')(),args.id,args.limit)});
+  register({id:'data.artifacts.list',domain:'data',title:'List data artifacts',description:'List metadata-only canonical Artifact descriptors without copying numeric payload arrays or full provenance steps.',readOnly:true,inputSchema:jsonSchemaObject({kind:str(),includeTransient:{type:'boolean'},parent:str()}),handler:args=>requireHost('artifacts')().listMetadata?.(args)||[]});
+  register({id:'data.artifacts.get',domain:'data',title:'Get data artifact',description:'Read a complete canonical data artifact. Prefer metadata, preview or bounded column ranges for large data.',readOnly:true,inputSchema:jsonSchemaObject({id:str()},['id']),handler:args=>requireHost('artifacts')().get(args.id)});
+  register({id:'data.artifacts.columns',domain:'data',title:'List table columns',description:'Enumerate lightweight DataTable column metadata without copying column values.',readOnly:true,inputSchema:jsonSchemaObject({id:str()},['id']),handler:args=>requireHost('artifacts')().columnMetadata?.(args.id)||null});
+  register({id:'data.artifacts.column-range',domain:'data',title:'Read column range',description:'Read an explicit bounded DataTable column slice. limit is required and capped by Core at 65536 values.',readOnly:true,inputSchema:jsonSchemaObject({id:str(),column:{oneOf:[str(),{type:'integer',minimum:0}]},start:{type:'integer',minimum:0},limit:{type:'integer',minimum:1,maximum:65536}},['id','column','limit']),handler:args=>requireHost('artifacts')().readColumnRange?.(args.id,args.column,{start:args.start??0,limit:args.limit})||null});
+  register({id:'data.artifacts.preview',domain:'data',title:'Preview data artifact',description:'Read bounded rows/points/matrix values for AI analysis without truncating project storage. DataTable preview uses bounded column ranges.',readOnly:true,inputSchema:jsonSchemaObject({id:str(),limit:{type:'integer',minimum:1,maximum:500}},['id']),handler:args=>artifactPreviewFromStore(requireHost('artifacts')(),args.id,args.limit)});
   register({id:'data.artifacts.stats',domain:'data',title:'Data statistics',
     description:'Summarize all stored table rows, curve points or matrix cells. Distinguishes missing, non-numeric and non-finite values, and counts parsed decimal text. Pin artifactRevision and fingerprint from input to reject changed data.',
-    readOnly:true,inputSchema:jsonSchemaObject({id:{type:'string'},artifactRevision:{type:'integer',minimum:1},fingerprint:{type:'string'}},['id']),
+    readOnly:true,inputSchema:jsonSchemaObject({id:str(),artifactRevision:revision,fingerprint:str()},['id']),
     handler:args=>window.DKDSData.statistics.fromStore(requireHost('artifacts')(),args)});
-  register({id:'data.artifacts.lineage',domain:'data',title:'Data lineage',description:'Read artifact parents, children, ancestors and descendants.',readOnly:true,inputSchema:jsonSchemaObject({id:{type:'string'}},['id']),handler:args=>requireHost('artifacts')().lineage(args.id)});
-  register({id:'data.artifacts.upsert',domain:'data',title:'Upsert data artifact',description:'Create or replace a canonical Studio artifact and record project history.',destructive:true,inputSchema:jsonSchemaObject({artifact:{type:'object'},label:{type:'string'}},['artifact']),handler:args=>requireHost('artifactUpsert')(args.artifact,args.label||'AI 修改数据对象')});
-  register({id:'data.artifacts.remove',domain:'data',title:'Remove data artifact',description:'Remove an artifact and record undo/redo history.',destructive:true,inputSchema:jsonSchemaObject({id:{type:'string'},label:{type:'string'}},['id']),handler:args=>requireHost('artifactRemove')(args.id,args.label||'AI 删除数据对象')});
-  register({id:'data.flows.list',domain:'data',title:'List data-flow providers',description:'List plugin/Core importers, exporters, transformers or analyzers registered in the shared DataFlow runtime.',readOnly:true,inputSchema:jsonSchemaObject({kind:{type:'string',enum:['importer','exporter','transformer','analyzer']},owner:{type:'string'},inputKind:{type:'string'},outputKind:{type:'string'}},['kind']),handler:args=>(window.DKDSDataFlow?.list?.(args.kind,args)||[]).map(row=>({id:row.id,kind:row.kind,owner:row.owner,version:row.version,title:row.title,inputKinds:[...(row.inputKinds||[])],outputKinds:[...(row.outputKinds||[])],extensions:[...(row.extensions||[])],parameterSchema:clone(row.parameterSchema),metadata:clone(row.metadata)}))});
-  register({id:'data.flows.run',domain:'data',title:'Run data-flow provider',description:'Run a registered importer, exporter, transformer or analyzer. This exposes plugin-provided data pipelines directly to AI/MCP.',destructive:true,inputSchema:jsonSchemaObject({kind:{type:'string',enum:['importer','exporter','transformer','analyzer']},id:{type:'string'},payload:{},context:{type:'object'}},['kind','id']),handler:args=>window.DKDSDataFlow?.run?.(args.kind,args.id,clone(args.payload),{source:'studio-kernel',...(args.context||{})})});
-  register({id:'data.clean.table',domain:'data',title:'Clean table',description:'Create a derived cleaned table: select/rename columns, drop non-finite rows, filter by formula, deduplicate, sort and derive formula columns.',destructive:true,inputSchema:jsonSchemaObject({id:{type:'string'},artifactRevision:{type:'integer',minimum:1},outputId:{type:'string'},name:{type:'string'},selectColumns:{type:'array',items:{type:'string'}},renameColumns:{type:'object'},dropNonFinite:{description:'True checks all selected numeric dtype columns after renaming; false skips this step. An array selects columns by key, name or ID. Keep finite numbers or unambiguous decimal/scientific text without converting cells.',oneOf:[{type:'boolean'},{type:'array',items:{type:'string'}}]},filterFormula:{type:'string'},deduplicateBy:{type:'array',items:{type:'string'}},sortBy:{type:'array',items:{type:'object',properties:{column:{type:'string'},direction:{type:'string',enum:['asc','desc']}},required:['column']}},deriveColumns:{type:'array',items:{type:'object'}}},['id']),handler:args=>deriveTable(args,true)});
-  register({id:'data.formula.derive',domain:'data',title:'Derive formula column',description:'Derive one numeric column with the Studio formula engine and publish a new table artifact.',destructive:true,inputSchema:jsonSchemaObject({id:{type:'string'},artifactRevision:{type:'integer',minimum:1},name:{type:'string'},key:{type:'string'},formula:{type:'string'},unit:{type:'string'},role:{type:'string'},replace:{type:'boolean'}},['id','name','formula']),handler:args=>deriveTable(args,false)});
+  register({id:'data.artifacts.lineage',domain:'data',title:'Data lineage',description:'Read artifact parents, children, ancestors and descendants.',readOnly:true,inputSchema:jsonSchemaObject({id:str()},['id']),handler:args=>requireHost('artifacts')().lineage(args.id)});
+  register({id:'data.artifacts.upsert',domain:'data',title:'Upsert data artifact',description:'Create or replace a canonical Studio artifact and record project history.',destructive:true,inputSchema:jsonSchemaObject({artifact:{type:'object'},label:str()},['artifact']),handler:args=>requireHost('artifactUpsert')(args.artifact,args.label||'AI 修改数据对象')});
+  register({id:'data.artifacts.remove',domain:'data',title:'Remove data artifact',description:'Remove an artifact and record undo/redo history.',destructive:true,inputSchema:jsonSchemaObject({id:str(),label:str()},['id']),handler:args=>requireHost('artifactRemove')(args.id,args.label||'AI 删除数据对象')});
+  register({id:'data.flows.list',domain:'data',title:'List data-flow providers',description:'List plugin/Core importers, exporters, transformers or analyzers registered in the shared DataFlow runtime.',readOnly:true,inputSchema:jsonSchemaObject({kind:{type:'string',enum:['importer','exporter','transformer','analyzer']},owner:str(),inputKind:str(),outputKind:str()},['kind']),handler:args=>(window.DKDSDataFlow?.list?.(args.kind,args)||[]).map(row=>({id:row.id,kind:row.kind,owner:row.owner,version:row.version,title:row.title,inputKinds:[...(row.inputKinds||[])],outputKinds:[...(row.outputKinds||[])],extensions:[...(row.extensions||[])],parameterSchema:clone(row.parameterSchema),metadata:clone(row.metadata)}))});
+  register({id:'data.flows.run',domain:'data',title:'Run data-flow provider',description:'Run a registered importer, exporter, transformer or analyzer. This exposes plugin-provided data pipelines directly to AI/MCP.',destructive:true,inputSchema:jsonSchemaObject({kind:{type:'string',enum:['importer','exporter','transformer','analyzer']},id:str(),payload:{},context:{type:'object'}},['kind','id']),handler:args=>window.DKDSDataFlow?.run?.(args.kind,args.id,clone(args.payload),{source:'studio-kernel',...(args.context||{})})});
+  register({id:'data.clean.table',domain:'data',title:'Clean table',description:'Clean a table into a new Artifact. Use [column] in formulas. summaryOnly:true returns an ID and revision without row data. Reuse via data.clean.replay.',destructive:true,inputSchema:jsonSchemaObject({id:str(),artifactRevision:revision,summaryOnly,outputId:str(),name:str(),selectColumns:{type:'array',items:str()},renameColumns:{type:'object'},dropNonFinite:{description:'True checks all selected numeric dtype columns after renaming; false skips this step. An array selects columns by key, name or ID. Keep finite numbers or unambiguous decimal/scientific text without converting cells.',oneOf:[{type:'boolean'},{type:'array',items:str()}]},filterFormula:str(),deduplicateBy:{type:'array',items:str()},sortBy:{type:'array',items:{type:'object',properties:{column:str(),direction:{type:'string',enum:['asc','desc']}},required:['column']}},deriveColumns:{type:'array',items:jsonSchemaObject({name:str(),key:str(),formula:str(),unit:str(),role:str(),replace:{type:'boolean'}},['name','formula'])}},['id']),handler:(args,ctx)=>deriveTable(args,true,ctx)});
+  register({id:'data.formula.derive',domain:'data',title:'Derive formula column',description:'Derive one numeric column with the Studio formula engine and publish a new table artifact.',destructive:true,inputSchema:jsonSchemaObject({id:str(),artifactRevision:revision,summaryOnly,name:str(),key:str(),formula:str(),unit:str(),role:str(),replace:{type:'boolean'}},['id','name','formula']),handler:(args,ctx)=>deriveTable(args,false,ctx)});
 
   register({id:'transform.list',domain:'transform',title:'List scientific transforms',description:'List canonical scientific transforms and their semantic output types.',readOnly:true,inputSchema:jsonSchemaObject(),handler:()=>window.DKDSScientificTransforms?.list?.()||[]});
   register({id:'transform.run.curve',domain:'transform',title:'Run curve transform',description:'Run a canonical scientific transform on a curve/sweep artifact and optionally publish the result.',inputSchema:jsonSchemaObject({transformId:{type:'string'},artifactId:{type:'string'},parameters:{type:'object'},publish:{type:'boolean'},outputId:{type:'string'},name:{type:'string'}},['transformId','artifactId']),handler:args=>{const input=requireHost('artifacts')().get(args.artifactId);if(!input)throw new Error(`Artifact not found: ${args.artifactId}`);const value=window.DKDSScientificTransforms?.runCurve?.(args.transformId,input,{parameters:args.parameters||{}});if(args.publish===false)return value;const row=window.DKDSScientificTransforms?.resolve?.(args.transformId);const x=(value?.points||[]).map(p=>p.v),y=(value?.points||[]).map(p=>p.y);const artifact=window.DKDSData?.createTransform?.({id:text(args.outputId)||window.DKDSData.makeId(`transform-${args.transformId}`),name:text(args.name)||`${input.name||input.id} · ${value?.label||args.transformId}`,semanticType:value?.semanticType||row?.outputType||'',x,y,xName:input.xName||'X',yName:value?.label||row?.title||args.transformId,xUnit:input.xUnit||'',yUnit:value?.unit||row?.unit||'',transform:args.transformId,parameters:clone(args.parameters||{}),lineage:{parents:[input.id],relation:'transform'}});return requireHost('artifactUpsert')(artifact,`AI 变换 · ${value?.label||args.transformId}`);}});
@@ -271,13 +284,13 @@ const row=tools.get(text(id));if(!row)throw new Error(`Studio kernel tool not fo
   }});
 
   register({id:'plot.inspect',domain:'plot',title:'Inspect rendered plots',description:'Read D3 plot traces/layout currently rendered by Studio so an Agent can reason about visible data graphics.',readOnly:true,inputSchema:jsonSchemaObject({limit:{type:'integer',minimum:1,maximum:50}}),handler:args=>requireHost('plotInspect')(args)});
-  register({id:'plot.render',domain:'plot',title:'Render plot',description:'D3: x/ys by unique key, name or ID. Group one table by groupBy with explicit x and ys. Optional revision and styles by typed group + y. Or supply traces.',
-    inputSchema:jsonSchemaObject({title:{type:'string'},artifactIds:{type:'array',items:{type:'string'}},x:{type:'string'},ys:{type:'array',items:{type:'string'}},
-      groupBy:{type:'string'},artifactRevision:{type:'integer',minimum:1},groupStyles:{type:'array',maxItems:64,items:jsonSchemaObject({
-        group:{type:['string','number','boolean','null']},y:{type:'string'},color:{type:'string',pattern:'^#[0-9a-fA-F]{6}$'},
+  register({id:'plot.render',domain:'plot',title:'Render plot',description:'D3: x/ys by unique key, name or ID. Group one table by groupBy with explicit x and ys. Styles by typed group + y. remember:true + artifactRevision saves a recipe for plot.reopen. Or supply traces.',
+    inputSchema:jsonSchemaObject({title:str(),artifactIds:{type:'array',items:str()},x:str(),ys:{type:'array',items:str()},
+      groupBy:str(),artifactRevision:revision,remember:{type:'boolean'},groupStyles:{type:'array',maxItems:64,items:jsonSchemaObject({
+        group:{type:['string','number','boolean','null']},y:str(),color:{type:'string',pattern:'^#[0-9a-fA-F]{6}$'},
         width:{type:'number',minimum:0.5,maximum:8},dash:{type:'string',enum:['solid','dot','dash','dashdot','longdash','longdashdot']}
       },['group','y'])},traces:{type:'array',items:{type:'object'}},layout:{type:'object'}}),
-    handler:args=>requireHost('plotRender')(plotRequest(args))});
+    handler:(args,ctx)=>requireHost('plotRender')(plotRequest(args),ctx)});
   register({id:'plot.close',domain:'plot',title:'Close AI plot',description:'Close the Core-owned AI Plot surface.',inputSchema:jsonSchemaObject(),handler:()=>requireHost('plotClose')()});
 
   register({id:'sdk.authoring.describe',domain:'sdk',title:'Describe SDK authoring reference',description:'Describe the packaged machine-readable SDK/Plugin API authoring corpus available to AI Agent and MCP.',readOnly:true,pluginAuthoring:true,inputSchema:jsonSchemaObject(),handler:async()=>(await sdkReference()).describe()});
@@ -307,7 +320,6 @@ const row=tools.get(text(id));if(!row)throw new Error(`Studio kernel tool not fo
   register({id:'plugin.uninstall',domain:'plugin',title:'Remove installed plugin layer',description:'Remove an external plugin package or a managed bundled-plugin override.',destructive:true,pluginAuthoring:true,filesystem:true,inputSchema:jsonSchemaObject({id:{type:'string'}},['id']),handler:args=>requireHost('pluginUninstall')(args.id)});
 
   function denyRead(){throw Object.assign(new Error(this.description),{code:'FILE_GRANT_PENDING',state:'pending'});}
-  const str=()=>({type:'string'});
   const fileTool=spec=>register({...spec,domain:'filesystem',filesystem:true});
   fileTool({id:'filesystem.provider.select',title:'Select provider folder',description:'Select a native/SAF DocumentsProvider directory.',inputSchema:jsonSchemaObject(),handler:()=>requireHost('files')().openDirectory()});
   fileTool({id:'filesystem.provider.list',title:'List provider folder',description:'Browse a selected filesystem/DocumentsProvider directory.',readOnly:true,inputSchema:jsonSchemaObject({uri:str(),root:str(),relativePath:str()}),handler:args=>requireHost('files')().listDirectory(args)});

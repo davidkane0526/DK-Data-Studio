@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 import { nativeHost } from '../host/protocol';
 import { AiStage } from '../ai/AiStage';
+import { useInterfaceScale, useScaledStyles } from '../styles/interface-metrics';
 import type { Palette } from '../theme/palette';
 
 type UpdateState = { status:string; version?:string; installedVersion?:string; progress?:number; error?:string };
@@ -13,6 +14,7 @@ const label:Record<string,string> = {
   updated:'已应用',error:'检查失败',unsupported:'不支持'
 };
 export function UpdateDialog({ visible,version,palette,autoPrompt=false,onClose,onUiCss }:Props){
+  const scale=useInterfaceScale(), styles=useScaledStyles(updateStyles);
   const [native,setNative] = useState<UpdateState>({status:'idle'});
   const [ui,setUi] = useState<UiState>({status:'idle'});
   const lastUiTag = useRef('');
@@ -56,7 +58,7 @@ export function UpdateDialog({ visible,version,palette,autoPrompt=false,onClose,
   const button=(title:string,action:()=>void,primary=false)=>(
     <Pressable accessibilityRole="button" onPress={action}
       style={[styles.button,{borderColor:primary?palette.accent:palette.divider,backgroundColor:primary?palette.accentSoft:palette.surfaceSoft}]}>
-      <Text style={{color:palette.text,fontSize:12}}>{title}</Text>
+      <Text style={{color:palette.text,fontSize:12*scale}}>{title}</Text>
     </Pressable>
   );
   return <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose} statusBarTranslucent>
@@ -65,7 +67,7 @@ export function UpdateDialog({ visible,version,palette,autoPrompt=false,onClose,
         <View style={styles.row}>
           <Text style={[styles.title,{color:palette.text}]}>{autoPrompt?'发现更新':'软件更新'}</Text>
           <Pressable accessibilityRole="button" accessibilityLabel="关闭更新弹窗" onPress={onClose}>
-            <Text style={{color:palette.text,fontSize:22}}>×</Text>
+            <Text style={{color:palette.text,fontSize:22*scale}}>×</Text>
           </Pressable>
         </View>
         <View style={styles.columns}>
@@ -92,7 +94,7 @@ export function UpdateDialog({ visible,version,palette,autoPrompt=false,onClose,
     <AiStage />
   </Modal>;
 }
-const styles=StyleSheet.create({
+const updateStyles=StyleSheet.create({
   shade:{flex:1,backgroundColor:'rgba(0,0,0,.42)',justifyContent:'center',paddingHorizontal:18},
   card:{width:'100%',maxWidth:490,alignSelf:'center',borderWidth:1,borderRadius:12,padding:14,gap:12},
   row:{flexDirection:'row',alignItems:'center',justifyContent:'space-between',gap:8},

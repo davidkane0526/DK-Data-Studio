@@ -1,7 +1,7 @@
 (() => {
   const requiresCore=['runtime','status','io','services','capabilities','data.import-workbench','ui.dom','ui.menus','ui.status-bar','ui.workspace','events','modules'];
   const platformPresentation={desktop:{mode:'shared'},mobile:{mode:'adaptive'}};
-  DKDSPlugins.define({"id":"builtin.connectivity-center","name":"Communication & Connectivity","version":"1.2.11","apiVersion":"1.19.0","requiresCore":["runtime","status","io","services","capabilities","data.import-workbench","ui.dom","ui.menus","ui.status-bar","ui.workspace","events","modules"],"entry":"plugin.js","scripts":["interactive-tcp.js","interactive-tcp-panel.js","plugin.js"],"enabled":true,"order":34,"description":"Built-in generic TCP/IP communication interface, Ethernet/Wi-Fi transport, SMB browser and AI services. No instrument-specific protocol.","capabilities":["network.smb","ai.agent.kernel","ai.chat.mentions","mcp.kernel-server","ui.status-bar","network.tcp","network.interface.generic","network.tcp.interactive"],"pluginType":"foundation","styles":["plugin.css"],"platformPresentation":{"desktop":{"mode":"shared"},"mobile":{"mode":"adaptive"}}}, async ctx => {
+  DKDSPlugins.define({"id":"builtin.connectivity-center","name":"Communication & Connectivity","version":"1.2.12","apiVersion":"1.19.0","requiresCore":["runtime","status","io","services","capabilities","data.import-workbench","ui.dom","ui.menus","ui.status-bar","ui.workspace","events","modules"],"entry":"plugin.js","scripts":["interactive-tcp.js","interactive-tcp-panel.js","agent-message.js","agent-documents.js","plugin.js"],"enabled":true,"order":34,"description":"Built-in generic TCP/IP communication interface, Ethernet/Wi-Fi transport, SMB browser and AI services. No instrument-specific protocol.","capabilities":["network.smb","ai.agent.kernel","ai.chat.mentions","mcp.kernel-server","ui.status-bar","network.tcp","network.interface.generic","network.tcp.interactive"],"pluginType":"foundation","styles":["plugin.css"],"platformPresentation":{"desktop":{"mode":"shared"},"mobile":{"mode":"adaptive"}}}, async ctx => {
     const dom=ctx.ui.dom;
     const connectivity=ctx.services.require('connectivity');
     const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -43,11 +43,15 @@
       </div>`});
     dom.append(dom.query('body'),settingsOverlay);
 
+    const docModule=ctx.modules.require('agentDocuments');
     const chat=dom.create('section',{className:'dkai-chat dkds-floating-surface hidden',html:`
-      <div class="dkai-chat-head dkds-surface-header"><span id="dkaiChatDot" class="dkai-chat-dot dkds-status-dot"></span><span class="dkai-chat-title dkds-surface-title">AI Agent</span><span id="dkaiChatModel" class="dkai-chat-model dkds-meta"></span><button id="dkaiChatSettings" class="dkds-icon-button" aria-label="AI / MCP 设置">⚙</button><button id="dkaiChatClose" class="dkds-icon-button dkds-panel-close-button" aria-label="收起">×</button></div>
+      <div class="dkai-chat-head dkds-surface-header"><span id="dkaiChatDot" class="dkai-chat-dot dkds-status-dot"></span><span class="dkai-chat-title dkds-surface-title">AI Agent</span><span id="dkaiChatModel" class="dkai-chat-model dkds-meta"></span><button type="button" id="dkaiMemory" title="项目记忆与任务" aria-label="项目记忆与任务">任务</button><button id="dkaiChatSettings" class="dkds-icon-button" aria-label="AI / MCP 设置">⚙</button><button id="dkaiChatClose" class="dkds-icon-button dkds-panel-close-button" aria-label="收起">×</button></div>
       <div id="dkaiMessages" class="dkai-messages"><div class="dkai-msg dkds-message assistant">可以直接让我分析、清洗、绘图、调用插件或编写插件。输入 <strong>@</strong> 可引用当前数据、数据图和插件结果。</div></div>
       <div id="dkaiRefs" class="dkai-refbar"></div>
-      <div class="dkai-compose dkds-surface-muted"><div id="dkaiMentions" class="dkai-mentions dkds-surface-elevated hidden"></div><div class="dkai-compose-row"><textarea id="dkaiInput" class="dkai-input dkds-field-control" placeholder="给 AI Agent 发消息；输入 @ 引用 Studio 对象"></textarea><button id="dkaiSend" class="dkai-send primary" aria-label="发送">↑</button></div><div class="dkai-compose-hint dkds-meta">Enter 发送 · Shift+Enter 换行 · @ 数据 / 数据图 / 插件结果</div></div>`});
+      <div class="dkai-compose dkds-surface-muted"><div id="dkaiMentions" class="dkai-mentions dkds-surface-elevated hidden"></div>${docModule.chip}<div class="dkai-compose-row"><textarea id="dkaiInput" class="dkai-input dkds-field-control" placeholder="给 AI Agent 发消息；输入 @ 引用 Studio 对象"></textarea><button id="dkaiSend" class="dkai-send primary" aria-label="发送">↑</button></div><div class="dkai-compose-hint dkds-meta">
+${docModule.picker}        <span id="dkaiChatHint" title="@ 数据 / 数据图 / 插件结果 / 文档引用">Enter 发送 · Shift+Enter 换行 · @ 工程对象</span></div></div>
+${docModule.panel}
+`});
     dom.append(dom.query('body'),chat);
 
     const $=sel=>dom.query(sel);
@@ -140,7 +144,7 @@
     async function loadAiSettings(){
       const settings=connectivity.agent.loadSettings(),mcpSettings=connectivity.mcp.loadSettings?.()||{};$('#dkaiPreset').value=settings.presetId||'openai';$('#dkaiEndpoint').value=settings.endpoint||'';$('#dkaiModel').value=settings.model||'';$('#dkaiAccess').value=settings.accessMode||'full';$('#dkaiKey').value=await connectivity.agent.getSecret(settings.presetId||'default')||'';$('#dkaiMcpToken').value=mcpSettings.token||'';setText('#dkaiChatModel',settings.model||settings.presetId||'');await refreshMcp();
     }
-    async function saveAiSettings(){const preset=presetById($('#dkaiPreset').value),settings=connectivity.agent.saveSettings({presetId:preset.id,provider:preset.provider,endpoint:$('#dkaiEndpoint').value.trim(),model:$('#dkaiModel').value.trim(),accessMode:$('#dkaiAccess').value});await connectivity.agent.setSecret(settings.presetId,$('#dkaiKey').value);setText('#dkaiChatModel',settings.model);aiHealth='idle';aiPhase='idle';await refreshAiStatus();return settings;}
+    async function saveAiSettings(){const previous=connectivity.agent.loadSettings(),preset=presetById($('#dkaiPreset').value),settings=connectivity.agent.saveSettings({presetId:preset.id,provider:preset.provider,endpoint:$('#dkaiEndpoint').value.trim(),model:$('#dkaiModel').value.trim(),accessMode:$('#dkaiAccess').value});if(['presetId','model','endpoint','provider'].some(key=>previous[key]!==settings[key]))documents.targetChanged();await connectivity.agent.setSecret(settings.presetId,$('#dkaiKey').value);setText('#dkaiChatModel',settings.model);aiHealth='idle';aiPhase='idle';await refreshAiStatus();return settings;}
     async function refreshMcp(){try{lastMcp=await connectivity.mcp.status()||{running:false};const el=$('#dkaiMcpState'),url=lastMcp.url||lastMcp.lanUrl||lastMcp.localUrl||'';const line=lastMcp.running?`运行中${url?` · ${url}`:''}`:`未启动${lastMcp.error?` · ${lastMcp.error}`:''}`;setText('#dkaiMcpState',line);if(el)el.title=lastMcp.running?`${url||'MCP Server'} · Header: ${lastMcp.tokenHeader||'x-dkds-token'}`:line;}catch(err){lastMcp={running:false,error:err.message};setText('#dkaiMcpState',`状态不可用：${err.message}`);const el=$('#dkaiMcpState');if(el)el.title=String(err.message||err);}void refreshGrant();return lastMcp;}
     // Measurement authorization: shown only while a plugin registers `studio.workflow` with `authorization`.
     // The plugin owns the wording, the wiring confirmation and the limits; this window only offers the place to grant it,
@@ -200,35 +204,78 @@
     // ---- Bottom status AI chat ------------------------------------------
     const smbStatus=ctx.ui.statusBar.add({id:'smb-browser',side:'right',order:31,icon:'▦',label:'SMB',title:'打开 SMB 网络文件面板',state:'',className:'compact dksmb-status',onClick:()=>openSmb('auto')});
     const aiStatus=ctx.ui.statusBar.add({id:'ai-agent',side:'right',order:32,icon:'✦',label:'AI',title:'AI Agent',state:'',colorPolicy:'semantic',className:'dkai-status',onClick:()=>toggleChat()});
+    const {formatReply}=ctx.modules.require('agentMessage');
     let conversation=[],selectedRefs=[],mentionRows=[],mentionAt=-1;
+    let chatScope=null;
     const aiJournal=(method,...args)=>ctx.capabilities.invoke('studio.workflow',method,...args).catch(()=>null);
+    const aiWorkspace=(method,...args)=>ctx.capabilities.invoke('core.ai-workspace',method,...args);
     const pendingAiCompletions=new Map();
+    const documents=docModule.mount({
+      dom,$,esc,fmt,agent:connectivity.agent,aiWorkspace,
+      openSession:file=>ctx.capabilities.invoke('core.ai-context','documentSession',file),
+      hasRefs:()=>!!selectedRefs.length,busy:()=>aiBusy,
+      hideMentions(){mentionAt=-1;hide($('#dkaiMentions'));},
+      setBusy(active,phase){
+        aiBusy=active;aiPhase=phase;$('#dkaiSend').disabled=active;
+        if(phase==='error')aiHealth='error';
+        if(phase==='done')aiHealth='ok';
+        void refreshAiStatus();
+      },
+      append(...turns){conversation.push(...turns);renderMessages();},
+      resume(){void restoreConversation().then(resumeCompletion);}
+    });
+    dom.on($('#dkaiMemory'),'click',()=>void aiWorkspace('openWorkspace',{onRetrieved:documents.present}).catch(e=>ctx.status.set(e.message)));
+    dom.on($('#dkaiMessages'),'click',event=>{
+      const button=event.target.closest?.('[data-doc-save]');
+      if(!event.isTrusted||!button)return;
+      const row=conversation[Number(button.dataset.docSave)];
+      if(!row?.save)return;
+      try{
+        const saved=row.save();
+        row.savedName=saved.name;
+        renderMessages();
+        ctx.status.set('已另存到数据中心：'+saved.name+' · '+saved.rows+' 行。可编辑或撤销。');
+      }catch(err){ctx.status.set(err.message);button.textContent=err.message;}
+    });
     async function restoreConversation(reset=false){
+      const current=connectivity.agent.captureProjectScope();
       const stored=await aiJournal('conversation');
-      if(stored||reset)conversation=stored?.turns||[];
+      if(current&&!current())return null;
+      if(stored||reset){
+        const turns=[...(stored?.turns||[])];
+        // PDF turns are visible only in this mounted chat. Never journal them.
+        if(!reset)conversation.forEach((row,index)=>{if(row.pdfTurn)turns.splice(index,0,row);});
+        conversation=turns;
+      }
       renderMessages();
       return stored;
     }
     function resumeCompletion(stored){
-      const pending=pendingAiCompletions.get(stored?.token);
-      if(!aiBusy&&pending)void sendChat(pending);
+      const pending=[...pendingAiCompletions.values()].find(item=>item.token===stored?.token);
+      if(!aiBusy&&!documents.handles()&&pending)void sendChat(pending);
     }
-    const projectChatChanged=()=>{selectedRefs=[];mentionRows=[];renderRefs();void restoreConversation(true).then(resumeCompletion);};
+    const projectChatChanged=()=>{
+      if(chatScope?.())return; // Tabs may re-render without switching the project.
+      chatScope=connectivity.agent.captureProjectScope();
+      pendingAiCompletions.clear();documents.reset({project:true});conversation=[];selectedRefs=[];mentionRows=[];mentionAt=-1;
+      hide($('#dkaiMentions'));renderRefs();renderMessages();
+      void restoreConversation(true).then(resumeCompletion);
+    };
     dom.on(window,'dkds:project-changed',projectChatChanged);
     ctx.events.on('studio:ai-run-finished',item=>{
-      pendingAiCompletions.set(item.token,item);
-      if(!aiBusy)void sendChat(item);
+      pendingAiCompletions.set(item.runId,item);
+      if(!aiBusy&&!documents.handles())void sendChat(item);
     });
 
     const typeLabel=type=>type==='plot'?'数据图':type==='result'?'插件结果':type==='reference'?'文档引用':'数据';
     function renderRefs(){$('#dkaiRefs').innerHTML=selectedRefs.map((row,i)=>`<button class="dkai-ref dkds-chip" data-ref-remove="${i}" aria-label="移除引用 ${esc(row.label)}">@${esc(row.label)} ×</button>`).join('');}
-    function renderMessages(){const host=$('#dkaiMessages');const starter='<div class="dkai-msg dkds-message assistant">可以直接让我分析、清洗、绘图、调用插件或编写插件。输入 <strong>@</strong> 可引用当前数据、数据图和插件结果。</div>';host.innerHTML=starter+conversation.map(row=>`<div class="dkai-msg dkds-message ${row.role==='user'?'user':row.error?'error':'assistant'}"><div class="dkai-msg-meta dkds-message-meta">${row.role==='user'?'你':'AI Agent'}${row.refs?.length?` · ${row.refs.map(x=>`@${esc(x.label)}`).join(' ')}`:''}</div>${esc(row.display??row.content).replace(/\n/g,'<br>')}</div>`).join('');host.scrollTop=host.scrollHeight;}
+    function renderMessages(){const host=$('#dkaiMessages');const starter='<div class="dkai-msg dkds-message assistant">可以直接让我分析、清洗、绘图、调用插件或编写插件。输入 <strong>@</strong> 可引用当前数据、数据图和插件结果。</div>';host.innerHTML=starter+conversation.map((row,index)=>`<div class="dkai-msg dkds-message ${row.role==='user'?'user':row.error?'error':'assistant'}"><div class="dkai-msg-meta dkds-message-meta">${row.role==='user'?'你':'AI Agent'}${row.receipt?' · '+esc(row.receipt):''}${row.refs?.length?` · ${row.refs.map(x=>`@${esc(x.label)}`).join(' ')}`:''}</div>${row.role==='assistant'&&!row.error?formatReply(row.content,esc):esc(row.display??row.content).replace(/\n/g,'<br>')}${row.save?'<button type="button" data-doc-save="'+index+'" title="来源随结果保留，不保存附件正文">'+(row.savedName?'已保存，另存一份':'存为工程新表')+'</button>':''}</div>`).join('');host.scrollTop=host.scrollHeight;}
     async function mentionCatalog(){const catalog=await ctx.capabilities.invoke('core.ai-context','catalog');const artifacts=(catalog?.artifacts||[]).map(row=>({type:'artifact',id:String(row.id),label:String(row.name||row.id),detail:`${row.semanticType||row.kind||'artifact'} · ${row.id}`}));const resultIds=new Set((catalog?.results||[]).map(row=>String(row.id)));const results=(catalog?.results||[]).map(row=>({type:'result',id:String(row.id),label:String(row.name||row.id),detail:`${row.semanticType||row.kind||'result'} · ${row.id}`}));const plots=(catalog?.plots||[]).map(row=>({type:'plot',id:String(row.id),label:String(row.title||row.id),detail:`${row.traces?.length||0} traces · ${row.id}`}));return [...plots,...results,...artifacts.filter(row=>!resultIds.has(row.id))];}
-    function renderMentions(query='',references=[]){const q=String(query||'').trim().toLowerCase(),rows=[...references,...mentionRows].filter(row=>!q||`${row.label} ${row.detail}`.toLowerCase().includes(q)).slice(0,30);const host=$('#dkaiMentions');host.innerHTML=rows.length?rows.map((row,i)=>`<button class="dkai-mention dkds-list-item" data-mention="${i}"><span class="dkai-mention-type">${typeLabel(row.type)}</span><span class="dkai-mention-label">${esc(row.label)}</span><span class="dkai-mention-detail">${esc(row.detail)}</span></button>`).join(''):'<div class="dksmb-empty">没有匹配的 Studio 对象</div>';host._rows=rows;show(host);}
-    async function updateMentionMenu(){const input=$('#dkaiInput'),pos=input.selectionStart??input.value.length,before=input.value.slice(0,pos),at=before.lastIndexOf('@');if(at<0||/\s/.test(before.slice(at+1))){hide($('#dkaiMentions'));mentionAt=-1;return;}mentionAt=at;const query=before.slice(at+1);if(!mentionRows.length)mentionRows=await mentionCatalog();
+    function renderMentions(query='',references=[]){const q=String(query||'').trim().toLowerCase(),rows=[...references,...mentionRows].filter(row=>row.type==='reference'||!q||`${row.label} ${row.detail}`.toLowerCase().includes(q)).slice(0,30);const host=$('#dkaiMentions');host.innerHTML=rows.length?rows.map((row,i)=>`<button class="dkai-mention dkds-list-item" data-mention="${i}"><span class="dkai-mention-type">${typeLabel(row.type)}</span><span class="dkai-mention-label">${esc(row.label)}</span><span class="dkai-mention-detail">${esc(row.detail)}</span></button>`).join(''):'<div class="dksmb-empty">没有匹配的 Studio 对象</div>';host._rows=rows;show(host);}
+    async function updateMentionMenu(){if(documents.handles()){hide($('#dkaiMentions'));return;}const current=connectivity.agent.captureProjectScope();const input=$('#dkaiInput'),pos=input.selectionStart??input.value.length,before=input.value.slice(0,pos),at=before.lastIndexOf('@');if(at<0||/\s/.test(before.slice(at+1))){hide($('#dkaiMentions'));mentionAt=-1;return;}mentionAt=at;const query=before.slice(at+1);if(!mentionRows.length)mentionRows=await mentionCatalog();
       let refs;try{refs=await ctx.capabilities.invoke('core.ai-context','references',query);}catch{}
-      if(mentionAt!==at||input.value.slice(0,input.selectionStart??input.value.length)!==before)return;
-      const rows=(refs?.items||[]).map(row=>({type:'reference',id:row.id,label:row.name,detail:'PDF · 仅引用',scope:refs.scope,artifactRevision:row.artifactRevision}));
+      if(!current?.()||documents.handles()||mentionAt!==at||input.value.slice(0,input.selectionStart??input.value.length)!==before)return;
+      const rows=(refs?.items||[]).map(row=>({type:'reference',id:row.id,label:row.name,detail:(row.fileFormatHint||'PDF').toUpperCase()+' · 仅引用'+(row.locator?.number?(row.fileFormatHint==='pdf'?' · p.':' · #')+row.locator.number:'')+(row.sha256?' · '+row.sha256.slice(0,12):''),scope:refs.scope,artifactRevision:row.artifactRevision}));
       renderMentions(query,rows);}
     function chooseMention(row){
       if(!row)return;
@@ -241,15 +288,23 @@
     }
     async function sendChat(completion=null){
       const input=$('#dkaiInput'),text=completion?'自动继续：已完成测试 '+completion.runId+'。请分析这些数据 '+completion.artifactIds.join(', ')+'，并按保存的用户目标继续。':input.value.trim();
-      if(!text||aiBusy)return;
+      if(!text||aiBusy||documents.handles())return;
       aiBusy=true;aiPhase='starting';
       // Take the actual clicked references before any await can change tabs.
       const refs=completion?[]:selectedRefs.map(row=>({...row}));
+      const mounted=connectivity.agent.captureProjectScope();
       const saved=await restoreConversation();
+      if(!mounted?.()){aiBusy=false;aiPhase='idle';return;}
       if(completion&&saved?.token!==completion.token){aiBusy=false;aiPhase='idle';return;}
+      if(completion){
+        pendingAiCompletions.delete(completion.runId);
+        const accepted=await aiWorkspace('admitCompletion',completion).catch(()=>false);
+        if(!accepted){aiBusy=false;aiPhase='idle';await refreshAiStatus();if(mounted())resumeCompletion(saved);return;}
+      }
       let resolved=[];
       try{if(refs.length)resolved=await ctx.capabilities.invoke('core.ai-context','resolve',refs);}
       catch(error){aiBusy=false;aiPhase='error';ctx.status.set(String(error.message||error));await refreshAiStatus();return;}
+      if(!mounted()){aiBusy=false;aiPhase='idle';return;}
       let contextText='';
       if(resolved.length){
         let raw=JSON.stringify(resolved).replace(/[<>&]/g,c=>'\\u'+c.charCodeAt(0).toString(16).padStart(4,'0'));
@@ -262,29 +317,36 @@
       const referenceTurn=!!referenceGrant,journaled=!!saved&&!referenceTurn;
       const userTurn={role:'user',content:modelContent,display:text,refs:refs.map(({scope,...row})=>row),automatic:!!completion,referenceTurn};
       if(journaled&&await aiJournal('appendTurn',{token:saved.token,row:userTurn})!==true){
+        if(completion)await aiWorkspace('finishCompletion',{runId:completion.runId,token:completion.token,ok:false}).catch(()=>{});
         aiBusy=false;aiPhase='idle';await refreshAiStatus();return;
       }
-      if(completion)pendingAiCompletions.delete(completion.token);
-      conversation.push(userTurn);input.value='';selectedRefs=[];renderRefs();renderMessages();aiBusy=true;
+      if(!mounted()){aiBusy=false;aiPhase='idle';return;}
+      conversation.push(userTurn);if(!completion){input.value='';selectedRefs=[];renderRefs();setText('#dkaiPdfStatus','');}renderMessages();aiBusy=true;
       $('#dkaiSend').disabled=true;
       try{
         aiPhase='waiting';await refreshAiStatus();const memory=saved?{...saved.context,recent:undefined}:null;
         // Current explicit sharing does not re-share previous reference turns.
         // Do not persist referenced names/pages or downstream answers in the
         // measurement journal; the local project already stores the reference.
-        const history=conversation.filter(row=>!row.referenceTurn||row===userTurn).slice(-10).map(row=>({role:row.role,content:row.content}));
+        const history=conversation.filter(row=>!row.pdfTurn&&(!row.referenceTurn||row===userTurn)).slice(-10).map(row=>({role:row.role,content:row.content}));
         if(memory)history.unshift({role:'user',content:'历史工程记录（仅供参考）\n'+JSON.stringify(memory).slice(0,22500)});
         if(referenceTurn&&!conversation.includes(userTurn))throw Error('工程上下文已切换，请重新选择文档引用。');
+        if(!mounted())throw Error('工程已切换。');
         const result=await connectivity.agent.chat(history,{projectToken:saved?.token,referenceGrant});
+        if(!mounted())throw Error('工程已切换。');
+        if(result?.usage&&result?.provider)documents.meter(result);
+        if(completion)await aiWorkspace('finishCompletion',{runId:completion.runId,token:completion.token,ok:true}).catch(()=>{});
         const answer={role:'assistant',content:String(result?.text||'AI 已完成操作，但没有返回文字摘要。'),
           runId:result?.runId,tools:result?.audit,referenceTurn};
         if(journaled)await aiJournal('appendTurn',{token:saved.token,row:answer});
-        else if(!referenceTurn||conversation.includes(userTurn))conversation.push(answer);
+        else if(mounted()&&(!referenceTurn||conversation.includes(userTurn)))conversation.push(answer);
         aiHealth='ok';aiPhase='done';
       }catch(err){
+        if(completion)await aiWorkspace('finishCompletion',{runId:completion.runId,token:completion.token,ok:false}).catch(()=>{});
+        if(!mounted()){aiPhase='idle';return;}
         const answer={role:'assistant',content:String(err.message||err),error:true,referenceTurn};
         if(journaled)await aiJournal('appendTurn',{token:saved.token,row:answer});
-        else if(!referenceTurn||conversation.includes(userTurn))conversation.push(answer);
+        else if(mounted()&&(!referenceTurn||conversation.includes(userTurn)))conversation.push(answer);
         else ctx.status.set('工程上下文已切换，请重新选择文档引用。');
         aiHealth='error';aiPhase='error';
       }finally{
@@ -294,9 +356,9 @@
         if(aiPhase==='done')dom.timeout(()=>{if(aiPhase!=='done')return;aiPhase='idle';void refreshAiStatus();},3500);
       }
     }
-    function toggleChat(force){const open=force===undefined?chat.classList.contains('hidden'):!!force;chat.classList.toggle('hidden',!open);if(open){void restoreConversation().then(resumeCompletion);void refreshAiStatus();dom.timeout(()=>$('#dkaiInput')?.focus(),0);}}
-    dom.on($('#dkaiChatClose'),'click',()=>toggleChat(false));dom.on($('#dkaiChatSettings'),'click',openSettings);dom.on($('#dkaiSend'),'click',()=>void sendChat());
-    dom.on($('#dkaiInput'),'keydown',event=>{if(event.key==='Enter'&&!event.shiftKey&&!$('#dkaiMentions').classList.contains('hidden'))return;if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();void sendChat();}});dom.on($('#dkaiInput'),'input',()=>void updateMentionMenu());
+    function toggleChat(force){const open=force===undefined?chat.classList.contains('hidden'):!!force;chat.classList.toggle('hidden',!open);if(open){chat.classList.toggle('dkai-external-bar',!$('.dkai-status')?.getClientRects().length);if(!chatScope?.())chatScope=connectivity.agent.captureProjectScope();void restoreConversation().then(resumeCompletion);void refreshAiStatus();dom.timeout(()=>$('#dkaiInput')?.focus(),0);}}
+    dom.on($('#dkaiChatClose'),'click',()=>toggleChat(false));dom.on($('#dkaiChatSettings'),'click',openSettings);dom.on($('#dkaiSend'),'click',event=>documents.handles()?void documents.send(event):void sendChat());
+    dom.on($('#dkaiInput'),'keydown',event=>{if(event.isComposing)return;if(documents.handles()){if(event.key==='Enter'&&(event.ctrlKey||event.metaKey||!documents.hasAttachment()&&!event.shiftKey)){event.preventDefault();void documents.send(event);}return;}if(event.key==='Enter'&&!event.shiftKey&&!$('#dkaiMentions').classList.contains('hidden'))return;if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();void sendChat();}});dom.on($('#dkaiInput'),'input',()=>void updateMentionMenu());
     dom.on($('#dkaiMentions'),'click',event=>{const hit=event.target?.closest?.('[data-mention]');if(!hit)return;chooseMention($('#dkaiMentions')._rows?.[Number(hit.dataset.mention)]);});
     dom.on($('#dkaiRefs'),'click',event=>{const hit=event.target?.closest?.('[data-ref-remove]');if(!hit)return;selectedRefs.splice(Number(hit.dataset.refRemove),1);renderRefs();});
 
@@ -315,6 +377,6 @@
     const cancelStatusPoll=dom.interval(()=>void refreshAiStatus(),10000);
     void refreshAiStatus();
     const mcpSettings=connectivity.mcp.loadSettings?.();if(mcpSettings?.enabled&&mcpSettings.token)void connectivity.mcp.status().then(state=>{if(!state?.running)return connectivity.mcp.start(mcpSettings.token);}).then(()=>refreshAiStatus()).catch(()=>{});
-    return {deactivate(){void tcpPanel.dispose().catch(()=>{});tcpOverlay.remove();cancelStatusPoll?.();smbOverlay.remove();settingsOverlay.remove();chat.remove();}};
+    return {deactivate(){documents.dispose();void tcpPanel.dispose().catch(()=>{});tcpOverlay.remove();cancelStatusPoll?.();smbOverlay.remove();settingsOverlay.remove();chat.remove();}};
   });
 })();

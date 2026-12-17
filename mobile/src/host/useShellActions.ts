@@ -42,6 +42,11 @@ export function useShellActions(shell: RendererShellState, hostRequest: HostRequ
       else if (action === 'project-close') await hostRequest('command', { id: 'project.close', projectId: payload?.id });
       else if (action === 'history-undo') await hostRequest('command', { id: 'project.undo' });
       else if (action === 'history-redo') await hostRequest('command', { id: 'project.redo' });
+      else if (action === 'interface-density') await hostRequest('command', { id: 'system.interfaceDensity' });
+      else if (action === 'interface-index') await hostRequest('command', { id: 'system.interfaceIndex' });
+      else if (action === 'interface-navigation') await hostRequest('command', { id: 'system.interfaceNavigation' });
+      else if (action === 'workspace-profiles') await hostRequest('command', { id: 'system.workspaceProfiles' });
+      else if (action === 'status-layout') await hostRequest('command', { id: 'system.statusLayout' });
       else if (action === 'plugins') await hostRequest('command', { id: 'system.plugins' });
       else if (action === 'web-service' || action === 'web-open') await openWebService();
       else if (action === 'theme-toggle') await hostRequest('command', { id: 'theme.toggle' });

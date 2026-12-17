@@ -1,6 +1,7 @@
 'use strict';
 const {$, state, status}=require('./context');
 const {createOwner}=require('./style-gate');
+const {openDocumentSession}=require('./document-session');
 const style=createOwner('app.dedicated-plugin-windows','runtime-dedicated-window');
 const {copyTextToClipboard, hideLanWebPanel, pushArtifactDeltaToActivityWindows, setStatus, showLanWebPanel, snapshotArtifactRows}=require('./foundation');
 let deps=null;
@@ -77,7 +78,7 @@ function lightweightActivityProject(tab,pluginId='',options={}){
   return {
     format:'dk-data-studio-project',
     schemaVersion:3,
-    version:'3.72.50',
+    version:'3.72.51',
     // Live dedicated windows hydrate scientific data from artifactSnapshot / owner
     // capability. Duplicating the entire Artifact Store into project.dataModel on
     // every open is unnecessary synchronous work on the user's click path.
@@ -333,7 +334,7 @@ async function initializePluginArchitecture(){
     }catch(error){unavailableIndicators.add('memory');throw error;}
   }
   window.DKDSPlugins.configure({
-    appVersion:'3.72.50',
+    appVersion:'3.72.51',
     isAuxiliaryWindow:false,
     // Layout authority for audited bundled indicators only. This is host
     // policy, not project state or a permission granted to an override.
@@ -380,7 +381,7 @@ async function initializePluginArchitecture(){
   // Platform presentation state is owned by Core registries and app state, not by
   // the desktop DOM. Desktop and mobile presenters consume this same model.
   window.DKDSPresentation?.configure?.({
-    appVersion:'3.72.50',
+    appVersion:'3.72.51',
     projectSnapshot:()=>{
       const active=activeProjectTab();
       const projects=(state.projectTabs||[]).map(tab=>({id:String(tab.id),title:String(tab.title||'未命名项目'),active:tab.id===state.activeProjectTabId,dirty:!!tab.dirty}));
@@ -421,6 +422,8 @@ async function initializePluginArchitecture(){
     throw new Error(`Unsupported Studio Core control: ${method}`);
   };
   window.DKDSConnectivity?.configure?.({snapshot:connectivitySnapshot,invoke:connectivityInvoke,
+    projectId:()=>activeProjectTab()?.projectId,
+    captureProjectScope:()=>deps.projectTabs.captureProjectScope(),
     validateReferenceGrant:grant=>deps.references.validateGrant(grant)});
 
   const kernelArtifactApi=()=>artifactHostApi();
@@ -432,6 +435,8 @@ async function initializePluginArchitecture(){
     projectHistoryHostApi().commitArtifactMutation({label,before,after});
     return api.get(artifact.id);
   };
+  const tableTools=require('./ai-table-tools');
+  tableTools.register(window.DKDSKernel,kernelArtifactApi,kernelArtifactUpsert,()=>deps.projectTabs.captureProjectScope());
   const kernelArtifactRemove=(id,label='AI 删除数据对象')=>{
     const api=kernelArtifactApi(),previous=api.get(id);if(!previous)return false;
     projectHistoryHostApi().commitArtifactMutation({label,before:{upserts:[window.DKDSData.deepClone(previous)],removedIds:[]},after:{upserts:[],removedIds:[String(id)]}});return true;
@@ -454,7 +459,35 @@ async function initializePluginArchitecture(){
     style.patch(panel.querySelector('.dkds-kernel-plot'),{height:'calc(100% - 42px)','min-height':'0'},{component:'kernel-plot-host'});
     document.body.appendChild(panel);panel.querySelector('.panel-close').onclick=()=>panel.classList.add('hidden');makeFloating(panel);return panel;
   };
-  const kernelPlotRender=async args=>{const traces=Array.isArray(args?.traces)?window.DKDSData.deepClone(args.traces):[];if(!traces.length)throw new Error('No plottable traces were supplied.');const panel=kernelPlotPanel();panel.classList.remove('hidden');panel.querySelector('.drag-handle strong').textContent=String(args?.title||'AI Plot');const target=panel.querySelector('.dkds-kernel-plot');const layout={autosize:true,margin:{l:64,r:24,t:34,b:54},showlegend:true,hovermode:'closest',...(args?.layout||{})};await window.DKDSCharts.react(target,traces,layout,{responsive:true,displayModeBar:true,scrollZoom:true,doubleClick:'reset'});return {ok:true,id:panel.id,traceCount:traces.length};};
+  let plotOwner;
+  function clearStalePlot(){
+    if(!plotOwner||plotOwner())return;
+    const panel=document.getElementById('dkdsKernelPlotPanel'),target=panel?.querySelector('.dkds-kernel-plot');
+    panel?.classList.add('hidden');
+    if(target){
+      window.DKDSCharts.purge(target);
+      delete target.dataset.dkdsChartRenderer;
+    }
+    plotOwner=null;
+  }
+  window.addEventListener('dkds:project-changed',clearStalePlot);
+  const kernelPlotRender=async (args,context)=>{
+    const traces=Array.isArray(args?.traces)?window.DKDSData.deepClone(args.traces):[];
+    if(!traces.length)throw new Error('No plottable traces were supplied.');
+    const current=deps.projectTabs.captureProjectScope();
+    const save=args.remember===true?tableTools.stagePlot(args,kernelArtifactApi(),kernelArtifactUpsert,context):null;
+    const panel=kernelPlotPanel(),target=panel.querySelector('.dkds-kernel-plot');
+    plotOwner=current;
+    panel.classList.remove('hidden');
+    panel.querySelector('.drag-handle strong').textContent=String(args?.title||'AI Plot');
+    const layout={autosize:true,margin:{l:64,r:24,t:34,b:54},showlegend:true,hovermode:'closest',...(args?.layout||{})};
+    await window.DKDSCharts.react(target,traces,layout,{responsive:true,displayModeBar:true,scrollZoom:true,doubleClick:'reset'});
+    if(!current()||plotOwner!==current){
+      if(!plotOwner){window.DKDSCharts.purge(target);delete target.dataset.dkdsChartRenderer;}
+      throw Error('The project or plot changed during rendering.');
+    }
+    return {ok:true,id:panel.id,traceCount:traces.length,...(save?{savedPlot:save()}:{})};
+  };
   const kernelRuntimeStatus=async()=>({host:await window.electronAPI?.getRuntimeStatus?.(),charts:window.DKDSCharts?.runtimeState?.()||null,performance:window.DKDSPerformance?.snapshot?.()||null,plugins:window.DKDSPlugins?.diagnostics?.()||null,kernel:window.DKDSKernel?.describe?.()||null});
   deps.references.registerKernelTools(window.DKDSKernel);
   window.DKDSKernel?.configure?.({
@@ -482,6 +515,7 @@ async function initializePluginArchitecture(){
     kind:'service',title:'Project Edit History',version:'1.0.0',remote:true,
     methods:projectHistoryHostApi()
   });
+  require('./ai-workspace').install(deps);
   window.DKDSCapabilities?.register?.('core','core.project-loader',{
     kind:'service',title:'Project Loader',version:'1.0.0',remote:false,
     methods:{
@@ -495,6 +529,7 @@ async function initializePluginArchitecture(){
   window.DKDSCapabilities?.register?.('core','core.ai-context',{
     kind:'service',title:'AI Mention Context',version:'1.0.0',remote:false,
     methods:{
+      documentSession:file=>openDocumentSession({file,store:state.artifactStore,artifacts:deps.artifacts,references:deps.references}),
       referenceScope:()=>deps.references.scope(),
       references:query=>deps.references.catalog({query}),
       catalog:async()=>{

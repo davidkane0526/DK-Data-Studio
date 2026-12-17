@@ -175,6 +175,14 @@ class GroupAreaController extends GridController {
     this.apply();
   }
   get kind(){return 'group-area';}
+  preferredColumns(width){
+    // Host defaults are subordinate to plugin/user choices. Keep the
+    // responsive solver, rendered plot set and Unit metrics unchanged.
+    const activity=this.container.closest?.('[data-dkds-workspace-activity]')?.dataset?.dkdsWorkspaceActivity;
+    const count=globalThis.window?.DKDSUI?.host?.workspaceProfiles?.columns?.(this.scope?.owner,activity);
+    if(count&&this.preferenceFor()===null)return Math.min(count,this.maxColumns);
+    return super.preferredColumns(width);
+  }
   px(value){const n=Number.parseFloat(String(value??''));return Number.isFinite(n)&&n>=0?n:0;}
   visibleChildren(){return this.directChildren().filter(node=>!node.hidden&&!node.classList?.contains('hidden')&&!node.classList?.contains('dkds-prime-hidden'));}
   childBlockConstraint(node){

@@ -13,11 +13,14 @@ const version=String(pkg.version||'0.0.0').split('.').map(Number);
 assert(version[0]>3||(version[0]===3&&(version[1]>67||(version[1]===67&&version[2]>=21))),'Pre-Mobile repository hygiene requires application 3.67.21 or newer.');
 
 assert.deepEqual(Object.keys(pkg.dependencies||{}).sort(),['d3','electron-updater','qrcode','ws'].sort(),'Desktop direct runtime dependencies must remain the audited minimal set.');
-assert.deepEqual(Object.keys(pkg.devDependencies||{}).sort(),['electron'].sort(),'Desktop ordinary development dependencies must remain runtime-focused; packaging-only electron-builder is on-demand.');
+assert.deepEqual(Object.keys(pkg.devDependencies||{}).sort(),['electron','pdfjs-dist'].sort(),'Desktop ordinary development dependencies must remain runtime-focused; packaging-only electron-builder is on-demand.');
 assert.deepEqual(Object.keys(mobile.dependencies||{}).sort(),[
   'd3','expo','expo-clipboard','expo-document-picker','expo-file-system','expo-navigation-bar','expo-sharing','expo-status-bar','react','react-native','react-native-safe-area-context','react-native-webview'
 ].sort(),'Mobile direct runtime dependencies must remain the audited minimal set; retired duplicate UI dependencies such as expo-blur must not remain after Core Material cutover.');
-assert.deepEqual(Object.keys(mobile.devDependencies||{}).sort(),['@types/react','typescript'].sort(),'Mobile direct development dependencies must remain the audited minimal set.');
+assert.deepEqual(Object.keys(mobile.devDependencies||{}).sort(),['@types/react','typescript','pdfjs-dist'].sort(),'Mobile direct development dependencies must remain the audited minimal set.');
+
+assert.equal(pkg.devDependencies['pdfjs-dist'],'6.5.438','The offline desktop reader must be pinned to the audited PDF.js build.');
+assert.equal(mobile.devDependencies['pdfjs-dist'],pkg.devDependencies['pdfjs-dist'],'Both offline readers must ship the same PDF.js build.');
 
 const packager=read('tools/windows/package-clean-project.ps1');
 for(const token of ['src\\generated','mobile\\assets\\web','assets\\dkds-icon.png','mobile\\assets\\icon.png','mobile\\assets\\adaptive-icon.png']){

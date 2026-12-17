@@ -66,12 +66,14 @@
     return {id:c.id,key:c.key,name:c.name,unit:c.unit||'',role:c.role||'',dtype:c.dtype||'',stats:numeric(values)};
   }
 
+  const curves=new Set(['data.series','data.sweep','data.transform']);
+  const supports=kind=>kind==='data.table'||kind==='result.matrix'||curves.has(kind);
   function artifact(a,readColumn=c=>c.values){
     if(!a)return null;
     const base={id:a.id,kind:a.kind,name:a.name};
     if(a.kind==='data.table')return {...base,rowCount:a.rowCount,
       columns:a.columns.map((c,i)=>tableColumn(c,readColumn(c,i)))};
-    if(['data.series','data.sweep','data.transform'].includes(a.kind))return {...base,
+    if(curves.has(a.kind))return {...base,
       xUnit:a.xUnit||'',yUnit:a.yUnit||'',x:numeric(a.x||[]),y:numeric(a.y||[])};
     if(a.kind==='result.matrix'){
       function* cells(){for(const row of a.z||[])yield* row;}
@@ -136,5 +138,5 @@
     return rows;
   }
 
-  D.statistics=Object.freeze({numeric,isFiniteCell:cell=>typeof numericCell(cell)==='number',artifact:a=>artifact(a),fromStore,source,summaryRows});
+  D.statistics=Object.freeze({supports,numeric,isFiniteCell:cell=>typeof numericCell(cell)==='number',artifact:a=>artifact(a),fromStore,source,summaryRows});
 })();

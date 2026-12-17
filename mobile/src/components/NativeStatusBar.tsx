@@ -1,16 +1,20 @@
 import React from 'react';
-import { LayoutChangeEvent, NativeSyntheticEvent, NativeTouchEvent, Pressable, ScrollView, Text, View } from 'react-native';
+import { LayoutChangeEvent, Pressable, ScrollView, Text, View } from 'react-native';
 import type { NativeStatusOverflowRow, NativeWebServiceState, RendererShellState, ShellSheet } from '../model/shell-types';
 import { packPriorityControls, type WidthMap } from '../model/overflow-layout';
 import { aiTarget } from '../ai/AiStage';
 import type { Palette } from '../theme/palette';
-import { shellStyles } from '../styles/shell-styles';
+import { interfaceGaps, type InterfaceDensity } from '../host/useInterfaceDensity';
+import { useShellStyles } from '../styles/shell-styles';
+import { useInterfaceScale } from '../styles/interface-metrics';
+import { measureNative, type NativeMeasurable } from '../host/interface-coordinates';
 
 type StatusRow = NativeStatusOverflowRow & { side?: 'left' | 'right' };
 
 const statusKey = (row: StatusRow) => `${row.pluginId || ''}:${row.id}:${row.label}`.toLowerCase();
 
 function StatusHistoryGlyph({ color }: { color: string }) {
+  const shellStyles = useShellStyles();
   return (
     <View style={shellStyles.statusHistoryGlyphCanvas} pointerEvents="none">
       <View style={[shellStyles.statusHistoryGlyphRing, { borderColor: color }]} />
@@ -23,6 +27,7 @@ function StatusHistoryGlyph({ color }: { color: string }) {
 
 
 function StatusSemanticGlyph({ row, color }: { row: StatusRow; color: string }) {
+  const shellStyles = useShellStyles();
   const key = statusKey(row);
   if (row.synthetic === 'history' || /history|历史/.test(key)) return <StatusHistoryGlyph color={color} />;
   if (/smb/.test(key)) return <View style={shellStyles.statusGlyphCanvas} pointerEvents="none"><View style={[shellStyles.statusGlyphGridA,{borderColor:color}]}/><View style={[shellStyles.statusGlyphGridB,{borderColor:color}]}/><View style={[shellStyles.statusGlyphGridC,{borderColor:color}]}/><View style={[shellStyles.statusGlyphGridD,{borderColor:color}]}/></View>;
@@ -38,6 +43,7 @@ function StatusSemanticGlyph({ row, color }: { row: StatusRow; color: string }) 
 }
 
 function StatusMoreGlyph({ color }: { color: string }) {
+  const shellStyles = useShellStyles();
   return (
     <View style={shellStyles.moreGlyphCanvas} pointerEvents="none">
       <View style={[shellStyles.moreGlyphDot, { backgroundColor: color }]} />
@@ -64,12 +70,12 @@ const preservationPriority = (row: StatusRow) => {
   return 0;
 };
 
-const STATUS_GAP = 14;
 const OVERFLOW_WIDTH = 24;
 const MIN_TICKER_WIDTH = 92;
 const fallbackStatusWidth = (row: StatusRow) => Math.max(30, 12 + (row.icon ? 13 : 0) + String(row.label || '').length * 8.8);
 
 function StatusTicker({ text, color }: { text: string; color: string }) {
+  const shellStyles = useShellStyles();
   const ref = React.useRef<ScrollView>(null);
   const [viewportWidth, setViewportWidth] = React.useState(0);
   const [contentWidth, setContentWidth] = React.useState(0);
@@ -101,7 +107,8 @@ function StatusTicker({ text, color }: { text: string; color: string }) {
   );
 }
 
-export function NativeStatusBar({ shell, palette, onAction, onSheet, onOverflowChange, webService }: {
+export function NativeStatusBar({ density, shell, palette, onAction, onSheet, onOverflowChange, webService }: {
+  density?: InterfaceDensity;
   shell: RendererShellState;
   palette: Palette;
   onAction: (action: string, payload?: unknown) => void;
@@ -109,6 +116,10 @@ export function NativeStatusBar({ shell, palette, onAction, onSheet, onOverflowC
   onOverflowChange?: (rows: NativeStatusOverflowRow[]) => void;
   webService?: NativeWebServiceState;
 }) {
+  const shellStyles = useShellStyles();
+  const scale = useInterfaceScale();
+  const gap = interfaceGaps(density).status * scale;
+  const rowNodes = React.useRef(new Map<string, NativeMeasurable>());
   const allRows: StatusRow[] = (shell.statusItems || [])
     .filter(item => !item.activityId || item.activityId === shell.activityId)
     .map(item => ({ ...item, key: `${item.pluginId}:${item.id}`, label: item.pluginId === 'builtin.connectivity-center' && item.id === 'ai-agent' ? 'AI' : item.label }));
@@ -123,15 +134,15 @@ export function NativeStatusBar({ shell, palette, onAction, onSheet, onOverflowC
   const [barWidth, setBarWidth] = React.useState(0);
   const [rowWidths, setRowWidths] = React.useState<WidthMap>({});
   const rowByKey = React.useMemo(() => new Map(rows.map(row => [row.key, row])), [rows]);
-  const actionBudget = Math.max(0, barWidth - MIN_TICKER_WIDTH - 31);
+  const actionBudget = Math.max(0, barWidth - (MIN_TICKER_WIDTH + 31) * scale);
   const packed = React.useMemo(() => packPriorityControls({
     rows: rows.map((row, index) => ({ key: row.key, priority: preservationPriority(row), index })),
     widths: rowWidths,
     available: actionBudget,
-    gap: STATUS_GAP,
-    overflowWidth: OVERFLOW_WIDTH,
-    fallbackWidth: key => fallbackStatusWidth(rowByKey.get(key) || { key, id: key, label: key }),
-  }), [actionBudget, rowByKey, rowWidths, rows]);
+    gap,
+    overflowWidth: OVERFLOW_WIDTH * scale,
+    fallbackWidth: key => scale * fallbackStatusWidth(rowByKey.get(key) || { key, id: key, label: key }),
+  }), [actionBudget, rowByKey, rowWidths, rows, gap, scale]);
   const visibleSet = React.useMemo(() => new Set(packed.visibleKeys), [packed.visibleKeys]);
   const hiddenSet = React.useMemo(() => new Set(packed.hiddenKeys), [packed.hiddenKeys]);
   const visible = rows.filter(row => visibleSet.has(row.key));
@@ -155,10 +166,11 @@ export function NativeStatusBar({ shell, palette, onAction, onSheet, onOverflowC
     onOverflowChange?.(hidden);
   }, [hidden, onOverflowChange, overflowSignature]);
 
-  const pressRow = (row: StatusRow, event: NativeSyntheticEvent<NativeTouchEvent>) => {
+  const pressRow = async (row: StatusRow) => {
     if (row.synthetic === 'web-service') { onAction('web-service'); return; }
     if (row.synthetic === 'history') { onSheet('history'); return; }
-    onAction('status-item', { pluginId: row.pluginId, id: row.id, anchor: { x: event.nativeEvent.pageX, y: event.nativeEvent.pageY } });
+    const box = await measureNative(rowNodes.current.get(row.key));
+    onAction('status-item', { pluginId: row.pluginId, id: row.id, anchor: box ? { space: 'window-dp', ...box } : undefined });
   };
   const measureRow = (key: string, event: LayoutChangeEvent) => {
     const width = Math.ceil(event.nativeEvent.layout.width * 10) / 10;
@@ -173,11 +185,15 @@ export function NativeStatusBar({ shell, palette, onAction, onSheet, onOverflowC
     return palette.accent;
   };
   const renderRow = (item: StatusRow, measuring = false) => (
-    <Pressable ref={aiTarget(measuring ? null : `status:${item.key}`.toLowerCase())}
+    <Pressable ref={measuring ? undefined : node => {
+      aiTarget(`status:${item.key}`.toLowerCase())?.(node);
+      if (node) rowNodes.current.set(item.key, node as NativeMeasurable);
+      else rowNodes.current.delete(item.key);
+    }}
       key={`${measuring ? 'measure:' : ''}${item.key}`}
       disabled={measuring || item.disabled || item.clickable === false}
       onLayout={measuring ? event => measureRow(item.key, event) : undefined}
-      onPress={measuring ? undefined : event => pressRow(item, event)}
+      onPress={measuring ? undefined : () => void pressRow(item)}
       style={shellStyles.nativeStatusItem}>
       <StatusSemanticGlyph row={item} color={stateColor(item)} />
       <Text style={[shellStyles.nativeStatusLabel, { color: item.state === 'error' ? '#c95a55' : dark ? '#ffffff' : palette.textSoft }]} numberOfLines={1}>{item.label}</Text>
@@ -189,7 +205,7 @@ export function NativeStatusBar({ shell, palette, onAction, onSheet, onOverflowC
       style={[shellStyles.nativeStatusBar, { backgroundColor: palette.surface, borderTopColor: palette.divider }]}
       onLayout={event => setBarWidth(event.nativeEvent.layout.width)}>
       <StatusTicker text={tickerText} color={dark ? '#ffffff' : palette.textSoft} />
-      <View style={shellStyles.nativeStatusItems}>
+      <View style={[shellStyles.nativeStatusItems, { gap }]}>
         {visible.map(item => renderRow(item))}
         {hidden.length ? (
           <Pressable ref={aiTarget('header:status-more')} accessibilityRole="button" accessibilityLabel="更多状态项目" onPress={() => onSheet('status-overflow')} style={shellStyles.nativeStatusOverflow}>
@@ -197,7 +213,7 @@ export function NativeStatusBar({ shell, palette, onAction, onSheet, onOverflowC
           </Pressable>
         ) : null}
       </View>
-      <View style={shellStyles.nativeStatusMeasureLayer} pointerEvents="none" accessibilityElementsHidden>
+      <View style={[shellStyles.nativeStatusMeasureLayer, { gap }]} pointerEvents="none" accessibilityElementsHidden>
         {rows.map(item => renderRow(item, true))}
       </View>
     </View>

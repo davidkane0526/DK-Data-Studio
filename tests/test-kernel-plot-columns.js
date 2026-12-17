@@ -60,6 +60,15 @@ const mcp=async args=>{
   ]}));
   put('raw',['02','01','02','02','01'],[5,9,null,3,8],['a','z','e','h','q']);
   const input={artifactId:'raw',artifactRevision:store.artifactRevision('raw'),fingerprint:store.fingerprint('raw')};
+  const pinned={artifactIds:['raw'],x:'day',ys:['sales'],artifactRevision:input.artifactRevision};
+  const plain=await render(pinned);
+  assert.equal(plain.length,1);assert.deepEqual(plain[0].meta.input,input);
+  assert.equal(plain[0].meta.groupBy,undefined);assert.equal(plain[0].name,'Sales [SGD]');
+  assert.deepEqual(plain[0].rowIds,['a','z','e','h','q']);
+  assert.equal(renders.at(-1).layout.xaxis.title,'Day [d]');
+  assert.equal(renders.at(-1).layout.yaxis.title,'Sales [SGD]');
+  await assert.rejects(mcp({...pinned,artifactRevision:input.artifactRevision+1}),/revision/);
+  await assert.rejects(render({traces:explicit,remember:true}),/revision/);
   const query={artifactIds:['raw'],x:'day',ys:['s','Sales'],groupBy:'Store',artifactRevision:input.artifactRevision,
     groupStyles:[{group:'01',y:'sales',color:'#1256aa',dash:'dash',width:2}],layout:{xaxis:{range:[0,6]}}};
   const before=structuredClone(store.get('raw')),grouped=await render(query),request=renders.at(-1);

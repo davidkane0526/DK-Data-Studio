@@ -46,8 +46,11 @@ assert(read('src/plugins/connectivity-center/plugin.js').includes("ctx.ui.layout
 const assets=json('mobile/runtime-assets.json');
 assert.deepEqual(assets.apkAssets,[
   'assets/dkds/mobile.css',
+  'assets/dkds/generated/document-reader/reader.js',
   'assets/dkds/web-bridge.js',
   'assets/dkds/core/host/mobile-host-runtime.js',
+  'assets/dkds/core/host/mobile-interface-layout.js',
+  'assets/dkds/core/host/mobile-interface-viewport.js',
   'assets/dkds/core/host/mobile-plugin-package.js',
   'assets/dkds/core/host/mobile-plugin-archive.js'
 ]);

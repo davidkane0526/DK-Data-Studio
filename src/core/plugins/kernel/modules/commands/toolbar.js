@@ -48,10 +48,11 @@ const {reflowContextToolbar}=require('../shell/context-toolbar');
       }
     });
 
+    const release=window.DKDSUI?.host?.navigation?.register?.(button,spec);
     const siblings = [...mount.querySelectorAll('.plugin-toolbar-btn')];
     const before = siblings.find(el => Number(el.dataset.pluginOrder || 100) > Number(spec.order || 100));
     mount.insertBefore(button, before || null);
-    addCleanup(pluginId, () => button.remove());
+    addCleanup(pluginId, () => {release?.();button.remove();});
     refreshActivityVisibility();
     queueMicrotask(reflowContextToolbar);
     return button;
@@ -108,7 +109,13 @@ const {reflowContextToolbar}=require('../shell/context-toolbar');
     if(source!=='ui'&&!domainCommands.describe(cmd))throw new Error(`Command is not exposed as a validated domain command: ${id}`);
     inFlight.set(id,(inFlight.get(id)||0)+1);
     try{return await domainCommands.execute(cmd,args,{...context,source});}
-    finally{
+    catch(error){
+      const failure=globalThis.window?.DKDSCapabilities?.operationFailure?.(cmd.pluginId,id,error);
+      if(!failure)throw error;
+      const reported=error instanceof Error && Object.isExtensible(error)?error:new Error(failure.reason,{cause:error});
+      reported.operationFailure=failure;
+      throw reported;
+    }finally{
       const count=inFlight.get(id)-1;
       if(count)inFlight.set(id,count);else inFlight.delete(id);
     }

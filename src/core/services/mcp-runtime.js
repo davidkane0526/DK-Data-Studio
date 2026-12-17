@@ -1,6 +1,6 @@
 (() => {
   let configured={};
-  const VERSION='3.72.50';
+  const VERSION='3.72.51';
   const PROTOCOLS=new Set(['2025-06-18','2025-11-25']);
   const result=(id,value)=>({jsonrpc:'2.0',id,result:value});
   const error=(id,code,message,data)=>({jsonrpc:'2.0',id,error:{code,message,...(data===undefined?{}:{data})}});
@@ -64,6 +64,7 @@
       catch(err){
         const cancelled=err?.name==='AbortError'&&['WORKFLOW_PROJECT_CHANGED','WORKFLOW_ABORTED','WORKFLOW_OUTPUT_CHANGED'].includes(err.code);
         return result(id,{content:[{type:'text',text:String(err?.message||err)}],isError:true,
+          ...(err?.operationFailure?{structuredContent:err.operationFailure}:{}),
           ...(cancelled?{structuredContent:{state:'cancelled',code:err.code}}:{}),
           ...(err?.code==='FILE_GRANT_PENDING'?{structuredContent:{state:'pending',code:err.code}}:{})});
       }

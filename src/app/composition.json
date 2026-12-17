@@ -27,6 +27,10 @@
       "path": "src/app/modules/import-workbench.js"
     },
     {
+      "id": "app/ai-table-tools",
+      "path": "src/app/modules/ai-table-tools.js"
+    },
+    {
       "id": "app/data-artifact-host",
       "path": "src/app/modules/data-artifact-host.js"
     },
@@ -37,6 +41,14 @@
     {
       "id": "app/scientific-panels-export",
       "path": "src/app/modules/scientific-panels-export.js"
+    },
+    {
+      "id": "app/document-reader",
+      "path": "src/app/modules/document-reader.js"
+    },
+    {
+      "id": "app/document-session",
+      "path": "src/app/modules/document-session.js"
     },
     {
       "id": "app/project-references",
@@ -61,6 +73,18 @@
     {
       "id": "app/startup",
       "path": "src/app/modules/startup.js"
+    },
+    {
+      "id": "app/ai-workspace-tasks",
+      "path": "src/app/modules/ai-workspace-tasks.js"
+    },
+    {
+      "id": "app/ai-workspace-ui",
+      "path": "src/app/modules/ai-workspace-ui.js"
+    },
+    {
+      "id": "app/ai-workspace",
+      "path": "src/app/modules/ai-workspace.js"
     },
     {
       "id": "app/runtime",

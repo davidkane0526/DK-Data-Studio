@@ -463,9 +463,12 @@
         "visible"
       ],
       "roles": [
-        "dialog"
+        "dialog",
+        "status"
       ],
-      "tabIndex": [],
+      "tabIndex": [
+        0
+      ],
       "aria": [
         "aria-label",
         "aria-modal"
@@ -474,10 +477,10 @@
         "Enter"
       ],
       "counts": {
-        "states": 19,
-        "roles": 2,
-        "a11y": 9,
-        "keyboard": 2,
+        "states": 28,
+        "roles": 7,
+        "a11y": 14,
+        "keyboard": 4,
         "unmapped": 0
       }
     },
@@ -804,6 +807,71 @@
     "connectivity-center": {
       "states": [
         {
+          "file": "src/plugins/connectivity-center/agent-documents.js",
+          "line": 88,
+          "kind": "property",
+          "raw": "checked",
+          "state": "checked",
+          "property": "checked"
+        },
+        {
+          "file": "src/plugins/connectivity-center/agent-documents.js",
+          "line": 101,
+          "kind": "property",
+          "raw": "disabled",
+          "state": "enabled",
+          "property": "disabled"
+        },
+        {
+          "file": "src/plugins/connectivity-center/agent-documents.js",
+          "line": 119,
+          "kind": "property",
+          "raw": "disabled",
+          "state": "enabled",
+          "property": "disabled"
+        },
+        {
+          "file": "src/plugins/connectivity-center/agent-documents.js",
+          "line": 170,
+          "kind": "property",
+          "raw": "disabled",
+          "state": "enabled",
+          "property": "disabled"
+        },
+        {
+          "file": "src/plugins/connectivity-center/agent-documents.js",
+          "line": 216,
+          "kind": "property",
+          "raw": "checked",
+          "state": "checked",
+          "property": "checked"
+        },
+        {
+          "file": "src/plugins/connectivity-center/agent-documents.js",
+          "line": 253,
+          "kind": "property",
+          "raw": "disabled",
+          "state": "enabled",
+          "property": "disabled"
+        },
+        {
+          "file": "src/plugins/connectivity-center/agent-documents.js",
+          "line": 276,
+          "kind": "property",
+          "raw": "disabled",
+          "state": "enabled",
+          "property": "disabled"
+        },
+        {
+          "file": "src/plugins/connectivity-center/agent-documents.js",
+          "line": 54,
+          "kind": "class",
+          "raw": "hidden",
+          "state": "visible",
+          "className": "hidden",
+          "legacy": false
+        },
+        {
           "file": "src/plugins/connectivity-center/interactive-tcp-panel.js",
           "line": 13,
           "kind": "property",
@@ -847,7 +915,7 @@
         },
         {
           "file": "src/plugins/connectivity-center/plugin.js",
-          "line": 59,
+          "line": 63,
           "kind": "property",
           "raw": "disabled",
           "state": "enabled",
@@ -855,7 +923,7 @@
         },
         {
           "file": "src/plugins/connectivity-center/plugin.js",
-          "line": 59,
+          "line": 63,
           "kind": "property",
           "raw": "disabled",
           "state": "enabled",
@@ -863,7 +931,7 @@
         },
         {
           "file": "src/plugins/connectivity-center/plugin.js",
-          "line": 75,
+          "line": 79,
           "kind": "property",
           "raw": "checked",
           "state": "checked",
@@ -871,7 +939,7 @@
         },
         {
           "file": "src/plugins/connectivity-center/plugin.js",
-          "line": 92,
+          "line": 96,
           "kind": "property",
           "raw": "disabled",
           "state": "enabled",
@@ -879,7 +947,7 @@
         },
         {
           "file": "src/plugins/connectivity-center/plugin.js",
-          "line": 170,
+          "line": 174,
           "kind": "property",
           "raw": "disabled",
           "state": "enabled",
@@ -887,7 +955,7 @@
         },
         {
           "file": "src/plugins/connectivity-center/plugin.js",
-          "line": 171,
+          "line": 175,
           "kind": "property",
           "raw": "disabled",
           "state": "enabled",
@@ -895,7 +963,7 @@
         },
         {
           "file": "src/plugins/connectivity-center/plugin.js",
-          "line": 269,
+          "line": 219,
           "kind": "property",
           "raw": "disabled",
           "state": "enabled",
@@ -903,7 +971,7 @@
         },
         {
           "file": "src/plugins/connectivity-center/plugin.js",
-          "line": 291,
+          "line": 325,
           "kind": "property",
           "raw": "disabled",
           "state": "enabled",
@@ -911,7 +979,15 @@
         },
         {
           "file": "src/plugins/connectivity-center/plugin.js",
-          "line": 59,
+          "line": 353,
+          "kind": "property",
+          "raw": "disabled",
+          "state": "enabled",
+          "property": "disabled"
+        },
+        {
+          "file": "src/plugins/connectivity-center/plugin.js",
+          "line": 63,
           "kind": "dataset",
           "raw": "busy",
           "state": "busy",
@@ -919,7 +995,7 @@
         },
         {
           "file": "src/plugins/connectivity-center/plugin.js",
-          "line": 59,
+          "line": 63,
           "kind": "dataset",
           "raw": "busy",
           "state": "busy",
@@ -927,7 +1003,7 @@
         },
         {
           "file": "src/plugins/connectivity-center/plugin.js",
-          "line": 57,
+          "line": 61,
           "kind": "class",
           "raw": "hidden",
           "state": "visible",
@@ -936,7 +1012,7 @@
         },
         {
           "file": "src/plugins/connectivity-center/plugin.js",
-          "line": 58,
+          "line": 62,
           "kind": "class",
           "raw": "hidden",
           "state": "visible",
@@ -945,7 +1021,7 @@
         },
         {
           "file": "src/plugins/connectivity-center/plugin.js",
-          "line": 162,
+          "line": 166,
           "kind": "class",
           "raw": "hidden",
           "state": "visible",
@@ -954,7 +1030,7 @@
         },
         {
           "file": "src/plugins/connectivity-center/plugin.js",
-          "line": 297,
+          "line": 359,
           "kind": "class",
           "raw": "hidden",
           "state": "visible",
@@ -963,6 +1039,41 @@
         }
       ],
       "roles": [
+        {
+          "file": "src/plugins/connectivity-center/agent-documents.js",
+          "line": 21,
+          "name": "tabindex",
+          "value": "0",
+          "kind": "static-attribute"
+        },
+        {
+          "file": "src/plugins/connectivity-center/agent-documents.js",
+          "line": 34,
+          "name": "tabindex",
+          "value": "0",
+          "kind": "static-attribute"
+        },
+        {
+          "file": "src/plugins/connectivity-center/agent-documents.js",
+          "line": 39,
+          "name": "role",
+          "value": "status",
+          "kind": "static-attribute"
+        },
+        {
+          "file": "src/plugins/connectivity-center/agent-documents.js",
+          "line": 47,
+          "name": "role",
+          "value": "status",
+          "kind": "static-attribute"
+        },
+        {
+          "file": "src/plugins/connectivity-center/agent-message.js",
+          "line": 68,
+          "name": "tabindex",
+          "value": "0",
+          "kind": "static-attribute"
+        },
         {
           "file": "src/plugins/connectivity-center/plugin.js",
           "line": 16,
@@ -979,6 +1090,34 @@
         }
       ],
       "a11y": [
+        {
+          "file": "src/plugins/connectivity-center/agent-documents.js",
+          "line": 102,
+          "name": "aria-label",
+          "value": "发送所选内容和问题",
+          "kind": "dynamic-aria"
+        },
+        {
+          "file": "src/plugins/connectivity-center/agent-documents.js",
+          "line": 121,
+          "name": "aria-label",
+          "value": "发送",
+          "kind": "dynamic-aria"
+        },
+        {
+          "file": "src/plugins/connectivity-center/agent-documents.js",
+          "line": 3,
+          "name": "aria-label",
+          "value": "文档和数据范围",
+          "kind": "static-aria"
+        },
+        {
+          "file": "src/plugins/connectivity-center/agent-documents.js",
+          "line": 17,
+          "name": "aria-label",
+          "value": "查找文字",
+          "kind": "static-aria"
+        },
         {
           "file": "src/plugins/connectivity-center/plugin.js",
           "line": 16,
@@ -1016,28 +1155,35 @@
         },
         {
           "file": "src/plugins/connectivity-center/plugin.js",
-          "line": 47,
+          "line": 48,
+          "name": "aria-label",
+          "value": "项目记忆与任务",
+          "kind": "static-aria"
+        },
+        {
+          "file": "src/plugins/connectivity-center/plugin.js",
+          "line": 48,
           "name": "aria-label",
           "value": "AI / MCP 设置",
           "kind": "static-aria"
         },
         {
           "file": "src/plugins/connectivity-center/plugin.js",
-          "line": 47,
+          "line": 48,
           "name": "aria-label",
           "value": "收起",
           "kind": "static-aria"
         },
         {
           "file": "src/plugins/connectivity-center/plugin.js",
-          "line": 50,
+          "line": 51,
           "name": "aria-label",
           "value": "发送",
           "kind": "static-aria"
         },
         {
           "file": "src/plugins/connectivity-center/plugin.js",
-          "line": 224,
+          "line": 271,
           "name": "aria-label",
           "value": "移除引用 ${esc(row.label)}",
           "kind": "static-aria"
@@ -1045,21 +1191,31 @@
       ],
       "keyboard": [
         {
-          "file": "src/plugins/connectivity-center/plugin.js",
-          "line": 299,
+          "file": "src/plugins/connectivity-center/agent-documents.js",
+          "line": 282,
           "key": "Enter"
         },
         {
           "file": "src/plugins/connectivity-center/plugin.js",
-          "line": 299,
+          "line": 361,
+          "key": "Enter"
+        },
+        {
+          "file": "src/plugins/connectivity-center/plugin.js",
+          "line": 361,
+          "key": "Enter"
+        },
+        {
+          "file": "src/plugins/connectivity-center/plugin.js",
+          "line": 361,
           "key": "Enter"
         }
       ],
       "counts": {
-        "states": 19,
-        "roles": 2,
-        "a11y": 9,
-        "keyboard": 2,
+        "states": 28,
+        "roles": 7,
+        "a11y": 14,
+        "keyboard": 4,
         "unmapped": 0
       }
     },

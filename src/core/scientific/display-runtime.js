@@ -90,15 +90,17 @@
     const {artifactIds:ids=[],traces,x,ys=[],groupBy,groupStyles,artifactRevision}=args;
     if(!Array.isArray(ys)||!Array.isArray(ids))throw new Error('Expected ID and Y column lists.');
     const select=x!==undefined||ys.length;
+    if(args.remember===true&&artifactRevision===undefined)throw new Error('Saving a plot needs a pinned table revision.');
     if(groupBy!==undefined||groupStyles!==undefined||artifactRevision!==undefined){
+      const refs=groupBy===undefined?[x,...ys]:[x,groupBy,...ys];
       if(ids.length!==1||typeof ids[0]!=='string'||!ids[0].trim()||!ys.length||traces!==undefined||
-        ![x,groupBy,...ys].every(ref=>typeof ref==='string'&&ref.trim())){
-        throw new Error('Grouped columns require one table, x, ys, groupBy and no traces.');
+        groupBy===undefined&&groupStyles!==undefined||!refs.every(ref=>typeof ref==='string'&&ref.trim())){
+        throw new Error('Use one table, x and ys without traces. Only grouped plots accept groupStyles.');
       }
       const {artifact,input}=read(ids[0],true);
       if(artifact?.kind!=='data.table')throw new Error('Grouped columns require a table.');
       if(artifactRevision!==undefined&&artifactRevision!==input.artifactRevision)throw new Error('Table revision changed; refresh the catalog.');
-      return groupedPlot(args,artifact,input,ref=>resolveColumn(artifact.columns,ref,true),rowId);
+      return tablePlot(args,artifact,input,ref=>resolveColumn(artifact.columns,ref,true),rowId);
     }
     if(Array.isArray(traces)&&traces.length){
       if(select)throw new Error('Specify traces or columns.');
@@ -160,8 +162,8 @@
     }
     return result;
   }
-  function groupedPlot(args,table,input,resolve,rowId){
-    const x=resolve(args.x),by=resolve(args.groupBy),selected=new Set(args.ys.map(resolve));
+  function tablePlot(args,table,input,resolve,rowId){
+    const x=resolve(args.x),by=args.groupBy===undefined?null:resolve(args.groupBy),selected=new Set(args.ys.map(resolve));
     const ys=table.columns.filter(c=>selected.has(c)),{layout={}}=args;
     if(x===by||selected.has(x)||selected.has(by)||new Set(table.columns.map(c=>c.id)).size!==table.columns.length){
       throw new Error('Grouped column identities must be distinct.');
@@ -173,7 +175,7 @@
     // A Map preserves first appearance and distinguishes text codes, numbers, booleans and missing cells.
     const groups=new Map();
     for(let i=0;i<table.rowCount;i++){
-      const raw=by.values[i],key=raw==null||Number.isNaN(raw)?null:raw;
+      const raw=by?.values[i],key=raw==null||Number.isNaN(raw)?null:raw;
       if(key!==null&&typeof key!=='string'&&typeof key!=='boolean'&&!Number.isFinite(key))throw new Error('Invalid grouping column value.');
       if(!groups.has(key)){
         if((groups.size+1)*ys.length>64)throw new Error('More than 64 grouped series; filter the table first.');
@@ -188,13 +190,13 @@
       for(const y of ys){
         const values=indices.map(i=>axisNumber(y.values[i],yaxis));
         const validCount=values.reduce((n,value,i)=>n+Number(Number.isFinite(value)&&Number.isFinite(xs[i])),0);
-        const seriesId='table:'+JSON.stringify([table.id,x.id,by.id,y.id,groupValue]);
+        const seriesId='table:'+JSON.stringify([table.id,x.id,by?.id||null,y.id,groupValue]);
         const title=columnTitle(y),duplicate=ys.some(c=>c!==y&&columnTitle(c)===title);
-        const name=title+(duplicate?' ('+y.id+')':'')+' · '+columnTitle(by)+'='+groupName;
+        const name=title+(duplicate?' ('+y.id+')':'')+(by?' · '+columnTitle(by)+'='+groupName:'');
         const line=styles.get(groupValue)?.get(y);
         traces.push({name,legendlabel:name.replace(/[\\/]/g,'∕'),seriesId,artifactId:table.id,rowIds,
           x:xs,y:values,type:'scatter',mode:indices.length<=128||validCount<indices.length?'lines+markers':'lines',
-          ...(line?{line}:{}),meta:{input,seriesId,x:columnInfo(x),y:columnInfo(y),groupBy:columnInfo(by),groupValue,rowCount:indices.length,validCount}});
+          ...(line?{line}:{}),meta:{input,seriesId,x:columnInfo(x),y:columnInfo(y),...(by?{groupBy:columnInfo(by),groupValue}:{}),rowCount:indices.length,validCount}});
       }
     }
     if(!traces.some(t=>t.meta.validCount))throw new Error('No finite X/Y pairs in selected columns.');

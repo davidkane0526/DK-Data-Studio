@@ -1,7 +1,8 @@
 import React, { useCallback, useState } from 'react';
-import { ActivityIndicator, Linking, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Linking, Pressable, StyleSheet, Text, View, type LayoutChangeEvent } from 'react-native';
 import { WebView } from 'react-native-webview';
 import type { WebViewMessageEvent } from 'react-native-webview';
+import { useScaledStyles } from '../styles/interface-metrics';
 import { AI_NATIVE_FLAG, aiReset, aiWorkspace } from '../ai/AiStage';
 import type { Palette } from '../theme/palette';
 import type { RendererShellState } from '../model/shell-types';
@@ -16,11 +17,13 @@ export function RendererWorkspace(props: {
   palette: Palette;
   onMessage: (event: WebViewMessageEvent) => void;
   hostRequest: HostRequest;
+  onViewportLayout: (event: LayoutChangeEvent) => void;
   markRendererLoading: () => void;
   resetHostBridge: () => void;
   resetNativeFiles: () => void;
 }) {
-  const { webRef, shell, setShell, palette, onMessage, hostRequest, markRendererLoading, resetHostBridge, resetNativeFiles } = props;
+  const { webRef, shell, setShell, palette, onMessage, hostRequest, onViewportLayout, markRendererLoading, resetHostBridge, resetNativeFiles } = props;
+  const styles = useScaledStyles(workspaceStyles);
   const [loadError, setLoadError] = useState('');
   const [rendererKey, setRendererKey] = useState(0);
 
@@ -33,7 +36,7 @@ export function RendererWorkspace(props: {
   }, [resetHostBridge, resetNativeFiles, setShell]);
 
   return (
-    <View ref={aiWorkspace} collapsable={false} style={styles.webContainer}>
+    <View ref={aiWorkspace} collapsable={false} onLayout={onViewportLayout} style={styles.webContainer}>
       <WebView
         key={rendererKey}
         ref={webRef}
@@ -52,6 +55,8 @@ export function RendererWorkspace(props: {
         pullToRefreshEnabled={false}
         overScrollMode="never"
         textZoom={100}
+        scalesPageToFit
+        setBuiltInZoomControls={false}
         cacheEnabled
         onMessage={onMessage}
         injectedJavaScriptBeforeContentLoaded={AI_NATIVE_FLAG}
@@ -103,7 +108,7 @@ export function RendererWorkspace(props: {
   );
 }
 
-const styles = StyleSheet.create({
+const workspaceStyles = StyleSheet.create({
   webContainer: { flex: 1, position: 'relative', overflow: 'hidden' },
   web: { flex: 1 },
   loadingOverlay: { ...StyleSheet.absoluteFill, alignItems: 'center', justifyContent: 'center', padding: 24 },

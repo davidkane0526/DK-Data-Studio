@@ -7,32 +7,35 @@ const clone=value=>{
 const text=value=>String(value??'').trim();
 const finite=value=>Number.isFinite(Number(value));
 
+function invalidArgument(path, reason) {
+  return Object.assign(new Error(`${path} ${reason}`), {code:'COMMAND_ARGUMENT_INVALID',path});
+}
 function validate(schema,value,path='$'){
   if(!schema||typeof schema!=='object')return value;
-  if(Array.isArray(schema.enum)&&!schema.enum.some(item=>Object.is(item,value)))throw new Error(`${path} must be one of: ${schema.enum.join(', ')}`);
+  if(Array.isArray(schema.enum)&&!schema.enum.some(item=>Object.is(item,value)))throw invalidArgument(path,`must be one of: ${schema.enum.join(', ')}`);
   const type=text(schema.type);
   if(type==='object'){
-    if(!value||typeof value!=='object'||Array.isArray(value))throw new Error(`${path} must be an object`);
+    if(!value||typeof value!=='object'||Array.isArray(value))throw invalidArgument(path,`must be an object`);
     const props=schema.properties&&typeof schema.properties==='object'?schema.properties:{};
-    for(const key of Array.isArray(schema.required)?schema.required:[])if(!(key in value))throw new Error(`${path}.${key} is required`);
-    if(schema.additionalProperties===false)for(const key of Object.keys(value))if(!(key in props))throw new Error(`${path}.${key} is not allowed`);
+    for(const key of Array.isArray(schema.required)?schema.required:[])if(!(key in value))throw invalidArgument(`${path}.${key}`,`is required`);
+    if(schema.additionalProperties===false)for(const key of Object.keys(value))if(!(key in props))throw invalidArgument(`${path}.${key}`,`is not allowed`);
     for(const [key,sub] of Object.entries(props))if(key in value)validate(sub,value[key],`${path}.${key}`);
   }else if(type==='array'){
-    if(!Array.isArray(value))throw new Error(`${path} must be an array`);
-    if(finite(schema.minItems)&&value.length<Number(schema.minItems))throw new Error(`${path} must contain at least ${schema.minItems} items`);
-    if(finite(schema.maxItems)&&value.length>Number(schema.maxItems))throw new Error(`${path} must contain at most ${schema.maxItems} items`);
+    if(!Array.isArray(value))throw invalidArgument(path,`must be an array`);
+    if(finite(schema.minItems)&&value.length<Number(schema.minItems))throw invalidArgument(path,`must contain at least ${schema.minItems} items`);
+    if(finite(schema.maxItems)&&value.length>Number(schema.maxItems))throw invalidArgument(path,`must contain at most ${schema.maxItems} items`);
     if(schema.items)for(let i=0;i<value.length;i++)validate(schema.items,value[i],`${path}[${i}]`);
   }else if(type==='string'){
-    if(typeof value!=='string')throw new Error(`${path} must be a string`);
+    if(typeof value!=='string')throw invalidArgument(path,`must be a string`);
   }else if(type==='number'){
-    if(typeof value!=='number'||!Number.isFinite(value))throw new Error(`${path} must be a finite number`);
-    if(finite(schema.minimum)&&value<Number(schema.minimum))throw new Error(`${path} must be >= ${schema.minimum}`);
-    if(finite(schema.maximum)&&value>Number(schema.maximum))throw new Error(`${path} must be <= ${schema.maximum}`);
+    if(typeof value!=='number'||!Number.isFinite(value))throw invalidArgument(path,`must be a finite number`);
+    if(finite(schema.minimum)&&value<Number(schema.minimum))throw invalidArgument(path,`must be >= ${schema.minimum}`);
+    if(finite(schema.maximum)&&value>Number(schema.maximum))throw invalidArgument(path,`must be <= ${schema.maximum}`);
   }else if(type==='integer'){
-    if(!Number.isInteger(value))throw new Error(`${path} must be an integer`);
-    if(finite(schema.minimum)&&value<Number(schema.minimum))throw new Error(`${path} must be >= ${schema.minimum}`);
-    if(finite(schema.maximum)&&value>Number(schema.maximum))throw new Error(`${path} must be <= ${schema.maximum}`);
-  }else if(type==='boolean'&&typeof value!=='boolean')throw new Error(`${path} must be a boolean`);
+    if(!Number.isInteger(value))throw invalidArgument(path,`must be an integer`);
+    if(finite(schema.minimum)&&value<Number(schema.minimum))throw invalidArgument(path,`must be >= ${schema.minimum}`);
+    if(finite(schema.maximum)&&value>Number(schema.maximum))throw invalidArgument(path,`must be <= ${schema.maximum}`);
+  }else if(type==='boolean'&&typeof value!=='boolean')throw invalidArgument(path,`must be a boolean`);
   return value;
 }
 

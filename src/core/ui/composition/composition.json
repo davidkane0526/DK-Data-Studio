@@ -226,12 +226,32 @@
       "path": "src/core/ui/modules/presentation/mobile-web-surface.js"
     },
     {
+      "id": "ui/host/interface-index",
+      "path": "src/core/ui/modules/host/interface-index.js"
+    },
+    {
+      "id": "ui/host/workspace-profiles",
+      "path": "src/core/ui/modules/host/workspace-profiles.js"
+    },
+    {
+      "id": "ui/host/interface-navigation",
+      "path": "src/core/ui/modules/host/interface-navigation.js"
+    },
+    {
       "id": "ui/host/interface-layout",
       "path": "src/core/ui/modules/host/interface-layout.js"
     },
     {
       "id": "ui/host/table-rows",
       "path": "src/core/ui/modules/host/table-rows.js"
+    },
+    {
+      "id": "ui/host/interface-appearance",
+      "path": "src/core/ui/modules/host/interface-appearance.js"
+    },
+    {
+      "id": "ui/host/status-overflow",
+      "path": "src/core/ui/modules/host/status-overflow.js"
     },
     {
       "id": "ui/host/api",

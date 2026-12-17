@@ -807,6 +807,7 @@ module.exports = {
       "file": "tests/test-v36888-phase-e-reference-selection.js",
       "args": []
     },
+    { "file": "tests/test-operation-provider.js", "args": [] },
     {
       "file": "tests/test-v36887-domain-command-path.js",
       "args": []
@@ -863,6 +864,8 @@ module.exports = {
     { "file": "tests/test-kernel-plot-columns.js", "args": [] },
     { "file": "tests/test-kernel-provider-read-pending.js", "args": [] },
     { "file": "tests/test-project-document-references.js", "args": [] },
+    { "file": "tests/test-document-session.js", "args": [] },
+    { "file": "tests/test-ai-workspace.js", "args": [] },
     {
       "file": "tests/test-v36878-kernel-bounded-artifact-access.js",
       "args": []
@@ -1453,6 +1456,8 @@ module.exports = {
       "args": []
     },
     { "file": "tests/test-provider-capabilities.js", "args": [] },
+    { "file": "tests/test-agent-pdf-chat.js", "args": [] },
+    { "file": "tests/test-agent-provider-operations.js", "args": [] },
     {
       "file": "tests/test-v36147-connectivity-kernel.js",
       "args": []
@@ -1491,6 +1496,14 @@ module.exports = {
     },
     {
       "file": "tests/test-interface-layout-preflight.js",
+      "args": []
+    },
+    {
+      "file": "tests/test-interface-appearance.js",
+      "args": []
+    },
+    {
+      "file": "tests/test-interface-customization.js",
       "args": []
     },
     {
@@ -2935,6 +2948,7 @@ module.exports = {
       "file": "tests/test-v36888-phase-e-reference-selection.js",
       "args": []
     },
+    { "file": "tests/test-operation-provider.js", "args": [] },
     {
       "file": "tests/test-v36887-domain-command-path.js",
       "args": []
@@ -2991,6 +3005,8 @@ module.exports = {
     { "file": "tests/test-kernel-plot-columns.js", "args": [] },
     { "file": "tests/test-kernel-provider-read-pending.js", "args": [] },
     { "file": "tests/test-project-document-references.js", "args": [] },
+    { "file": "tests/test-document-session.js", "args": [] },
+    { "file": "tests/test-ai-workspace.js", "args": [] },
     {
       "file": "tests/test-v36878-kernel-bounded-artifact-access.js",
       "args": []
@@ -3528,6 +3544,8 @@ module.exports = {
       "args": []
     },
     { "file": "tests/test-provider-capabilities.js", "args": [] },
+    { "file": "tests/test-agent-pdf-chat.js", "args": [] },
+    { "file": "tests/test-agent-provider-operations.js", "args": [] },
     {
       "file": "tests/test-v36147-connectivity-kernel.js",
       "args": []
@@ -3570,6 +3588,14 @@ module.exports = {
     },
     {
       "file": "tests/test-interface-layout-preflight.js",
+      "args": []
+    },
+    {
+      "file": "tests/test-interface-appearance.js",
+      "args": []
+    },
+    {
+      "file": "tests/test-interface-customization.js",
       "args": []
     },
     {
@@ -4591,6 +4617,7 @@ module.exports = {
       "file": "tests/test-v36888-phase-e-reference-selection.js",
       "args": []
     },
+    { "file": "tests/test-operation-provider.js", "args": [] },
     {
       "file": "tests/test-v36887-domain-command-path.js",
       "args": []

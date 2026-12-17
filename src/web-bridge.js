@@ -397,6 +397,8 @@
   window.electronAPI = {
     isWebClient:!nativeBridge,
     isNativeClient:!!nativeBridge,
+    ...(nativeBridge&&mobileHost&&window.DKDSMobileInterfaceLayout?
+      {interfaceLayout:window.DKDSMobileInterfaceLayout(nativeCall)}:{}),
     // R-20261208-007: Android saves screenshots natively; recording uses the system recorder.
     ...(nativeBridge?{
       pickCaptureDirectory:async()=>{
@@ -445,6 +447,21 @@
     tcpClose: async payload=>nativeBridge?nativeCall('tcpClose',payload||{}):lanTcpCall('close',payload||{}).then(()=>true),
     agentGetSecret: async key=>nativeBridge?nativeCall('agentGetSecret',{key:String(key||'default')}):'',
     agentSetSecret: async payload=>nativeBridge?nativeCall('agentSetSecret',payload||{}):false,
+    ...(nativeBridge?{
+      agentPdfHttpJson:payload=>nativeCall('agentPdfHttpJson',payload,125000),
+      agentProviderRequest:async payload=>{
+        try{return await nativeCall('agentProviderRequest',payload,125000);}
+        catch(error){
+          if(payload?.requestId)void nativeCall('agentCancelPdf',{requestId:payload.requestId}).catch(()=>{});
+          throw error;
+        }
+      },
+      onAgentEvent:callback=>{
+        const handler=event=>{if(event.detail?.event==='agentEvent')callback(event.detail.payload||{});};
+        window.addEventListener('dkds:native-event',handler);return()=>window.removeEventListener('dkds:native-event',handler);
+      },
+      agentCancelPdf:requestId=>nativeCall('agentCancelPdf',{requestId})
+    }:{}),
     agentHttpJson: async payload=>nativeBridge?nativeCall('agentHttpJson',payload||{}):(()=>{throw new Error('AI Host transport is unavailable in plain web mode.');})(),
     mcpGetStatus: async()=>nativeBridge?nativeCall('mcpStatus',{}):({running:false}),
     mcpStart: async payload=>nativeBridge?nativeCall('mcpStart',payload||{}):({running:false}),

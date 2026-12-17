@@ -827,7 +827,11 @@ function validate(){
   requireText(chromeGeometryR7R,'height:var(--dkds-header-action-height,26px)','HARD-67: desktop header actions must consume the canonical hit-height slot.');
   forbidRegex(chromeGeometryR7R,/\.dkds-(?:portable-icon-action|panel-close-button|portable-placement-trigger|plot-view-action)\{[^}]*--dkds-header-action-height\s*:/s,'HARD-67: action leaf subtypes must inherit the context hit-height slot instead of shadowing it.');
   forbidRegex(semanticSurfacesR7R,/\.dkds-portable-history-action\{[^}]*--dkds-header-action-height\s*:/s,'HARD-67: portable history action must inherit the context hit-height slot.');
-  requireText(read('src/styles/platform/touch.css'),'--dkds-scientific-nav-item-height:28px','HARD-67: Desktop host geometry must publish the readable 28px scientific floating item-height slot without changing the frozen shared scientific structure.');
+  // The shared SDK fallback is 28px, not the desktop override. Check the
+  // actual owner of each slot (see test-v371121-desktop-density-pulse-routing).
+  requireRegex(semanticSurfacesR7R,/\.dkds-scientific-nav-tools\s*\{[^}]*--dkds-scientific-nav-item-height\s*:\s*28px\s*;/,'HARD-67: shared scientific geometry must retain the 28px fallback.');
+  requireRegex(read('src/styles/platform/touch.css'),/html\[data-dkds-host="desktop"\]\s+\.dkds-scientific-nav-tools\s*\{[^}]*--dkds-scientific-nav-item-height\s*:\s*25\.2px\s*;/,'HARD-67: desktop scientific controls must retain the accepted 25.2px compact slot.');
+  requireRegex(read('src/styles/platform/native-client-shell.css'),/html\[data-dkds-host="mobile"\]\.react-native-client\s+\.dkds-scientific-nav-tools\s*\{[^}]*--dkds-scientific-nav-item-height\s*:\s*20\.4px\s*;/,'HARD-67: native scientific controls must retain the independent 20.4px mobile slot.');
   requireText(semanticSurfacesR7R,'--dkds-header-action-height:var(--dkds-scientific-nav-item-height)','HARD-67: scientific floating buttons must reuse the shared header-action hit-height owner.');
   forbidRegex(workbenchComponentsR7R,/\.dkds-scientific-nav-tools\s+button\{[^}]*(?:height|min-height|padding)\s*:/s,'HARD-67: Workbench Components must not re-own scientific floating button geometry.');
 

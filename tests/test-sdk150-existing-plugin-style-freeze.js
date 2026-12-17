@@ -7,13 +7,14 @@ const EXPECTED_NON_MIGRATING_BLOBS=Object.freeze({
   "aurora-pop-theme/plugin.js":"0a680b914e15303b515fc5e290b89fc3efde66c0",
   "aurora-pop-theme/plugin.json":"0ecbbd1123e46490f45e88da0679b4f38e64be43",
   "aurora-pop-theme/README.md":"f74e5d6a4d6df03a868130fc8c11900ecc250dd0",
+  // §10 AI chat: document scope, task and provider controls. Other plugin baselines stay frozen.
+  "connectivity-center/agent-documents.js":"fbadebf37da5a49a7c982931adb44baa8f937f29",
+  "connectivity-center/agent-message.js":"bffc6993f17b7974dd362f234223756521a78bf6",
   "connectivity-center/interactive-tcp.js":"b28424c1f806525c2a9b1c22e5e84e8cb438df9f",
   "connectivity-center/interactive-tcp-panel.js":"45ed2c473b69cdb0535856d8945fe022fe25ac5d",
-  "connectivity-center/plugin.css":"69a19b3cbb0fcbe7acb6bb18403b569cb6e847af",
-  // §10.4/10.5: explicit PDF-reference picker integration in AI chat only.
-  // Default chat/settings markup and every style, manifest and other plugin remain frozen.
-  "connectivity-center/plugin.js":"043904ccde0a6bac7864baff0ea0208714eaa884",
-  "connectivity-center/plugin.json":"04f2095fc8559710703b413e9870229df0dd27d7",
+  "connectivity-center/plugin.css":"ed5f0656782a4a7409db74bdebec32f54df41c05",
+  "connectivity-center/plugin.js":"1df0f4eb86871e01f43a30a71ce0c225adaf622b",
+  "connectivity-center/plugin.json":"cb9cf30c72435dc7103aff4e1e7e5163aef1d903",
   "flexible-import/plugin.js":"61018d5ff02369c88d51fb173c2f9fdd6516a7c2",
   "flexible-import/plugin.json":"d128231eb1658a28131e38b4124878aaf7d0024e",
   "flexible-import/README.md":"b9d55ca9df6569d4643d7b39e29008e20f75b023",

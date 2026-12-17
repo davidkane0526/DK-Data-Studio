@@ -6,11 +6,12 @@ import { WebView } from 'react-native-webview';
 import type { WebViewMessageEvent } from 'react-native-webview';
 import type { RendererShellState } from '../model/shell-types';
 import { AI_STAGE_HTML } from './aiStageHtml';
+import { cssToWindow, measureNative, validViewport, windowToCss, type CssViewport, type NativeMeasurable, type Point } from '../host/interface-coordinates';
 
-type Measurable = { measureInWindow: (done: (x: number, y: number, width: number, height: number) => void) => void };
-type Box = { x: number; y: number; width: number; height: number };
-type Stage = { view: () => Measurable | null; run: (script: string) => void; light: (on: boolean) => void };
-type Move = { n: number; key?: string; x?: number; y?: number; width?: number };
+type Measurable = NativeMeasurable;
+type Stage = { view: () => Measurable | null; run: (script: string) => void; light: (on: boolean) => void;
+  project: (scale: number, recheck?: boolean) => Promise<void>; viewport: () => CssViewport | null; root: boolean };
+type Move = { n: number; key?: string; x?: number; y?: number; width?: number; viewport?: CssViewport };
 
 const targets = new Map<string, Measurable>();
 const targetRefs = new Map<string, (node: unknown) => void>();
@@ -41,17 +42,40 @@ export const aiShell = (state: RendererShellState, webRef: React.RefObject<WebVi
 const top = (): Stage | undefined => stages[stages.length - 1];
 const command = (stage: Stage | undefined, name: string, ...args: unknown[]) =>
   stage?.run(`window.DKDSAiStage&&window.DKDSAiStage.${name}(${args.map(value => JSON.stringify(value ?? null)).join(',')});true;`);
+export const aiWorkspaceBox = () => measureNative(workspace);
 const arrived = (n: number) => main?.current?.injectJavaScript(`window.DKDSAiPresence&&window.DKDSAiPresence.arrived&&window.DKDSAiPresence.arrived(${Number(n) || 0});true;`);
 
-// A view that just left the screen may never answer, so do not wait for it.
-const measure = (node: Measurable | null | undefined) => new Promise<Box | null>(resolve => {
-  if (!node) { resolve(null); return; }
-  const limit = setTimeout(() => resolve(null), 120);
-  node.measureInWindow((x, y, width, height) => {
-    clearTimeout(limit);
-    resolve(width > 1 && height > 1 ? { x, y, width, height } : null);
-  });
-});
+const pause = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
+let interfaceScale = 1, projectRevision = 0;
+// Modal WebViews can appear or leave while a common profile is being applied.
+export async function aiProjectInterface(scale: number) {
+  interfaceScale = scale;
+  const revision = ++projectRevision, end = Date.now() + 2450;
+  do {
+    if (revision !== projectRevision) throw new Error('INTERFACE_REQUEST_REPLACED');
+    const active = [...stages];
+    if (active.some(item => item.root)) {
+      const outcomes = await Promise.allSettled(active.map(item => item.project(scale, true)));
+      if (outcomes.some((item, index) => item.status === 'rejected' && stages.includes(active[index]))) {
+        throw new Error('INTERFACE_ZOOM_NOT_APPLIED');
+      }
+      if (stages.every(item => active.includes(item)) && stages.some(item => item.root)) {
+        if (revision !== projectRevision) throw new Error('INTERFACE_REQUEST_REPLACED');
+        return stages.length;
+      }
+    }
+    await pause(24);
+  } while (Date.now() < end);
+  throw new Error('INTERFACE_WINDOW_NOT_READY');
+}
+
+async function stagePoint(stage: Stage, spot: Point): Promise<Point | null> {
+  // A new modal can already be visible but still waiting for its viewport
+  // acknowledgment. Never draw a native DP point as if it were a CSS point.
+  try { await stage.project(interfaceScale); } catch { return null; }
+  const box = await measureNative(stage.view()), view = stage.viewport();
+  return stage === top() && box && validViewport(view) ? windowToCss(spot, view, box) : null;
+}
 
 const TOOL_BUTTONS: Record<string, string> = {
   'project.new': 'header:new', 'project.switch': 'header:projects', 'project.open': 'header:projects', 'project.save': 'header:projects',
@@ -91,24 +115,28 @@ async function move(request: Move) {
   const stage = top();
   let spot: { x: number; y: number } | null = null;
   if (typeof request.x === 'number' && typeof request.y === 'number') {
-    const box = await measure(workspace);
-    const scale = box && request.width ? box.width / request.width : 1;
-    if (box) spot = { x: box.x + request.x * scale, y: box.y + request.y * scale };
+    const box = await aiWorkspaceBox();
+    if (box) {
+      const view = request.viewport;
+      const scale = request.width ? box.width / request.width : 1;
+      spot = validViewport(view) ? cssToWindow({ x: request.x, y: request.y }, view, box) :
+        { x: box.x + request.x * scale, y: box.y + request.y * scale };
+    }
   } else if (request.key) {
-    const box = await measure(nativeButton(request.key));
+    const box = await measureNative(nativeButton(request.key));
     if (box) spot = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
   }
-  const origin = stage && spot ? await measure(stage.view()) : null;
-  if (!stage || !spot || !origin || !lit || stage !== top()) { arrived(request.n); return; }
+  const point = stage && spot ? await stagePoint(stage, spot) : null;
+  if (!stage || !spot || !point || !lit || stage !== top()) { arrived(request.n); return; }
   last = spot;
-  command(stage, 'move', { x: spot.x - origin.x, y: spot.y - origin.y }, request.n);
+  command(stage, 'move', point, request.n);
 }
 
 async function light(stage: Stage) {
-  stage.light(true);
-  const origin = last ? await measure(stage.view()) : null;
+  const point = last ? await stagePoint(stage, last) : null;
   if (!lit || stage !== top()) return;
-  command(stage, 'on', last && origin ? { x: last.x - origin.x, y: last.y - origin.y } : null);
+  stage.light(true);
+  command(stage, 'on', point);
 }
 function setLit(on: boolean) {
   lit = on;
@@ -137,10 +165,10 @@ export function aiToolUrl(url: string) {
   if (toolTimer) clearTimeout(toolTimer);
   toolTimer = setTimeout(toolEnd, 60000);
   chain = chain.then(async () => {
-    const stage = top(), origin = stage ? await measure(stage.view()) : null;
-    if (!stage || !origin || !lit) return;
+    const stage = top(), point = stage ? await stagePoint(stage, spot) : null;
+    if (!stage || !point || !lit) return;
     last = spot;
-    command(stage, 'move', { x: spot.x - origin.x, y: spot.y - origin.y }, 0);
+    command(stage, 'move', point, 0);
   }).catch(() => undefined);
 }
 
@@ -163,10 +191,41 @@ export function AiStage({ root = false }: { root?: boolean }) {
   const stage = React.useRef<Stage | null>(null);
   const timer = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const [shown, setShown] = React.useState(false);
+  const viewport = React.useRef<CssViewport | null>(null);
+  const revision = React.useRef(0);
+  const pending = React.useRef<{ id: number; key: string; promise: Promise<void>; finish: (next: CssViewport | null) => void } | null>(null);
+  const settled = React.useRef('');
+  const project = React.useCallback(async (scale: number, recheck = false) => {
+    const box = await measureNative(view.current);
+    if (!box || !web.current) throw new Error('INTERFACE_WINDOW_NOT_READY');
+    const key = [scale, box.width, box.height].join('/');
+    if (pending.current?.key === key) return pending.current.promise;
+    if (pending.current) pending.current.finish(null);
+    else if (!recheck && settled.current === key) return;
+    const id = ++revision.current;
+    let finish!: (next: CssViewport | null) => void;
+    const promise = new Promise<void>((resolve, reject) => {
+      const limit = setTimeout(() => finish(null), 1850);
+      finish = next => {
+        clearTimeout(limit);
+        if (pending.current?.id === id) pending.current = null;
+        if (!validViewport(next)) { reject(new Error('INTERFACE_ZOOM_NOT_APPLIED')); return; }
+        viewport.current = next;
+        settled.current = key;
+        resolve();
+      };
+    });
+    pending.current = { id, key, promise, finish };
+    web.current.injectJavaScript(`(async()=>{let view=null;try{view=(await window.DKDSMobileInterfaceViewport.settle(${scale},${JSON.stringify(box)})).view}catch{}window.ReactNativeWebView.postMessage(JSON.stringify({kind:'layout',id:${id},view}));})();true;`);
+    return promise;
+  }, []);
   const [version, setVersion] = React.useState(0);
 
   const leave = React.useCallback(() => {
     if (timer.current) clearTimeout(timer.current);
+    pending.current?.finish(null);
+    settled.current = '';
+    viewport.current = null;
     const at = stage.current ? stages.indexOf(stage.current) : -1;
     if (at < 0) return;
     stages.splice(at, 1);
@@ -185,7 +244,7 @@ export function AiStage({ root = false }: { root?: boolean }) {
     if (stage.current) return;
     const below = top();
     const mine: Stage = {
-      view: () => view.current,
+      root, project, viewport: () => viewport.current, view: () => view.current,
       run: script => web.current?.injectJavaScript(script),
       light: on => {
         if (timer.current) clearTimeout(timer.current);
@@ -195,20 +254,23 @@ export function AiStage({ root = false }: { root?: boolean }) {
     };
     stage.current = mine;
     stages.push(mine);
+    const ready = project(interfaceScale).catch(() => undefined);
     if (!lit) return;
     // An open sheet covers the layer below it. Only the top one draws.
     if (below) { command(below, 'off'); below.light(false); }
-    void light(mine);
+    void ready.then(() => { if (stages.includes(mine) && lit) return light(mine); });
   };
   const onMessage = (event: WebViewMessageEvent) => {
     try {
       const row = JSON.parse(event.nativeEvent.data);
       if (row.kind === 'stage') join();
       else if (row.kind === 'arrived') arrived(row.n);
+      else if (row.kind === 'layout' && pending.current?.id === row.id) pending.current?.finish(row.view);
     } catch { /* not ours */ }
   };
   return (
     <View ref={view} collapsable={false} pointerEvents="none" importantForAccessibility="no-hide-descendants"
+      onLayout={() => { void stage.current?.project(interfaceScale).catch(() => undefined); }}
       style={[styles.stage, { opacity: shown ? 1 : 0 }]}>
       <WebView
         key={version}
@@ -223,6 +285,8 @@ export function AiStage({ root = false }: { root?: boolean }) {
         focusable={false}
         overScrollMode="never"
         textZoom={100}
+        scalesPageToFit
+        setBuiltInZoomControls={false}
         onMessage={onMessage}
         onRenderProcessGone={() => { leave(); setVersion(value => value + 1); }}
       />

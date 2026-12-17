@@ -11,6 +11,36 @@ html[data-dkds-host="mobile"].react-native-client{
   --dkds-generic-field-min-height:36px;
   --dkds-mobile-scrollbar-size:3px;
 }
+/* The desktop two-column field needs 342 px before body padding. Native
+   profiles reflow labels rather than scrolling the menu out of reach. */
+html[data-dkds-host="mobile"].react-native-client [data-dkds-profile] .dkds-settings-body{
+  grid-template-columns:minmax(0,1fr);
+  overflow-wrap:anywhere;
+}
+html[data-dkds-host="mobile"].react-native-client [data-dkds-profile] .dkds-settings-field{
+  --dkds-settings-field-height:var(--dkds-touch-target,44px);
+}
+html[data-dkds-host="mobile"].react-native-client [data-dkds-profile] .dkds-settings-dialog>footer{
+  --dkds-settings-footer-action-height:var(--dkds-touch-target,44px);
+}
+@media (max-width:440px){
+  html[data-dkds-host="mobile"].react-native-client [data-dkds-profile] .dkds-settings-field:not(.is-check){
+    grid-template-columns:minmax(0,1fr);
+  }
+}
+@media (max-width:340px){
+  html[data-dkds-host="mobile"].react-native-client [data-dkds-profile] .dkds-settings-body :has(>[data-setting-preset]){
+    display:grid;grid-template-columns:repeat(3,minmax(0,1fr));min-width:0;
+  }
+  html[data-dkds-host="mobile"].react-native-client [data-dkds-profile] .dkds-settings-dialog>footer{
+    grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;padding-inline:10px;
+  }
+  html[data-dkds-host="mobile"].react-native-client [data-dkds-profile] .dkds-settings-dialog>footer>span{display:none}
+}
+@media (max-height:420px){
+  html[data-dkds-host="mobile"].react-native-client .dkds-settings-overlay[data-dkds-profile]{padding:8px}
+  html[data-dkds-host="mobile"].react-native-client [data-dkds-profile] .dkds-settings-dialog{max-height:calc(100dvh - 16px)}
+}
 /* Mobile WebView scrollbar geometry is a platform contract shared by every
    plugin. Theme/material layers continue to own paint; this block owns only
    thickness and the thumb's geometry so a theme border cannot visually make

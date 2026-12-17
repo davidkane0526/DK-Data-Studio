@@ -76,9 +76,15 @@ class DesktopPresentationShell {
       button.setAttribute('aria-pressed',item.active?'true':'false');
     }
     button.setAttribute('aria-label',text(item.label||item.activityId));
+    if(item.interfacePlacement==='pin')button.dataset.interfacePinned='1';
     const toolIconName=tool?item.toolMenuIconName:'';
-    const icon=item.icon&&!toolIconName?`<span class="activity-icon" aria-hidden="true">${text(item.icon)}</span>`:'';
+    const showIcon=tool||item.interfaceCaption!=='text';
+    const icon=showIcon&&item.icon&&!toolIconName?`<span class="activity-icon" aria-hidden="true">${text(item.icon)}</span>`:'';
     button.innerHTML=`${icon}<span class="activity-label">${text(item.label||item.activityId)}</span>`;
+    if(!tool&&item.interfaceCaption==='icon'&&icon){
+      button.querySelector('.activity-label').remove();
+      button.dataset.dkdsTooltip=text(item.label||item.activityId);
+    }
     if(toolIconName){
       const toolIcon=document.createElement('span');
       toolIcon.dataset.dkdsCommandIcon=toolIconName;
@@ -90,6 +96,9 @@ class DesktopPresentationShell {
   surfaceButton(item,activityId){
     const button=document.createElement('button');button.type='button';button.className='toolbar-btn plugin-toolbar-btn dkds-presentation-command';
     button.dataset.dkdsPresentationSurface='1';button.dataset.dkdsPresentationSurfaceId=text(item.surfaceId||item.id||'surface');button.dataset.pluginActivity=text(activityId);button.dataset.pluginId=text(item.pluginId||'core.presentation');button.dataset.pluginSection='presentation-surfaces';button.dataset.pluginPriority=String(Number(item.priority)||0);button.dataset.pluginOrder=String(Math.max(1,110-(Number(item.priority)||0)));
+    if(item.interfaceOrder)button.dataset.pluginOrder=String(item.interfaceOrder);
+    if(item.interfacePlacement==='pin'){button.dataset.pluginPriority='100000';button.dataset.interfacePinned='1';}
+    if(item.interfacePlacement==='overflow')button.dataset.interfaceMore='1';
     button.dataset.dkdsComponentIdentity='toolbarAction';button.dataset.dkdsComponentIdentityOwner='core-presentation-shell';button.dataset.dkdsComponentVariant=item.active?'active':'quiet';button.dataset.dkdsComponentVariantOwner='core-presentation-shell';
     const label=text(item.label||item.surfaceId);button.dataset.dkdsPresentationCompact=[...label].length<=3?'true':'false';button.textContent=label;button.setAttribute('aria-label',label);button.setAttribute('aria-pressed',item.active?'true':'false');button.classList.toggle('active',!!item.active);this.bindSurfaceButton(button,{...item,activityId});return button;
   }

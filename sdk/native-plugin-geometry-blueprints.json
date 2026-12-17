@@ -241,6 +241,69 @@
         "role": "message"
       },
       {
+        "match": "dkai-reply",
+        "unit": "message",
+        "variant": "assistant",
+        "mechanism": "unit+accepted-geometry",
+        "role": "formatted-reply"
+      },
+      {
+        "match": "dkai-document-panel",
+        "unit": "layout",
+        "variant": "settings-window",
+        "mechanism": "recipe+accepted-geometry",
+        "role": "document-settings"
+      },
+      {
+        "match": "dkai-doc-(?:body|preview|advanced)",
+        "unit": "layout",
+        "variant": "scroll-pane",
+        "mechanism": "recipe+accepted-geometry",
+        "role": "document-scope"
+      },
+      {
+        "match": "dkai-doc-feedback",
+        "unit": "layout",
+        "variant": "row-between",
+        "mechanism": "recipe+accepted-geometry",
+        "role": "document-feedback"
+      },
+      {
+        "match": "dkai-doc-(?:page|select)",
+        "unit": "field",
+        "variant": "integrated",
+        "mechanism": "unit+accepted-geometry",
+        "role": "document-selection"
+      },
+      {
+        "match": "dkai-chat-model",
+        "unit": "status",
+        "variant": "compact",
+        "mechanism": "unit+accepted-geometry",
+        "role": "assistant-recipient"
+      },
+      {
+        "match": "dkai-pdf-row",
+        "unit": "layout",
+        "variant": "row-between",
+        "mechanism": "recipe+accepted-geometry",
+        "role": "attachment-row"
+      },
+      {
+        "match": "dkai-pdf-file",
+        "unit": "chip",
+        "variant": "quiet",
+        "mechanism": "unit+accepted-geometry",
+        "role": "attachment-file"
+      },
+      {
+        "match": "dkai-pdf-status",
+        "unit": "status",
+        "variant": "compact",
+        "mechanism": "unit+accepted-geometry",
+        "role": "attachment-recipient"
+      },
+      {
         "match": "dkai-refbar",
         "unit": "layout",
         "variant": "wrap-strip",

@@ -2,12 +2,14 @@
 const {model,roles}=require('./model');
 
 const text=value=>String(value??'');
+const navigationPreferences=()=>globalThis.window?.DKDSUI?.host?.navigation;
 
 function desktopNavigationItem(workspace,slot,activeId,context={}){
   const auxiliary=!!context.isAuxiliaryWindow;
   const opensWindow=!auxiliary&&!workspace.isSuper&&(workspace.role==='top'||workspace.openMode==='window');
   return Object.freeze({
     id:workspace.activityId,activityId:workspace.activityId,pluginId:workspace.pluginId,label:workspace.label,contextLabel:workspace.contextLabel,icon:workspace.icon,
+    ...(workspace.interfacePlacement?{interfacePlacement:workspace.interfacePlacement,interfaceCaption:workspace.interfaceCaption}:{}),
     description:workspace.description,order:workspace.order,slot,active:workspace.activityId===activeId,isSuper:workspace.isSuper,workspaceRole:workspace.role,pluginType:workspace.pluginType,
     toolMenuIconName:workspace.toolMenuIconName,
     activation:opensWindow?'window':'embedded'
@@ -15,15 +17,17 @@ function desktopNavigationItem(workspace,slot,activeId,context={}){
 }
 function desktopNavigation(workspaces,activeId,context={}){
   const auxiliary=!!context.isAuxiliaryWindow,primary=[],secondary=[],tools=[],system=[];
-  for(const workspace of workspaces){
+  for(const raw of workspaces){
+    const workspace=navigationPreferences()?.activity?.(raw)||raw;
     if(workspace.system||workspace.navigation==='system'){system.push(desktopNavigationItem(workspace,'system',activeId,context));continue;}
     if(workspace.navigation==='hidden')continue;
     const isTool=!auxiliary&&workspace.pluginType==='tool'&&workspace.role==='top'&&!workspace.isSuper;
-    if(isTool){tools.push(desktopNavigationItem(workspace,'tools',activeId,context));continue;}
+    if(workspace.interfacePlacement==='pin'){primary.push(desktopNavigationItem(workspace,'primary',activeId,context));continue;}
+    if(isTool||workspace.interfacePlacement==='overflow'){tools.push(desktopNavigationItem(workspace,'tools',activeId,context));continue;}
     const slot=workspace.primaryNavigation?'primary':'secondary';
     (slot==='primary'?primary:secondary).push(desktopNavigationItem(workspace,slot,activeId,context));
   }
-  const order=(a,b)=>a.order-b.order||a.label.localeCompare(b.label)||a.activityId.localeCompare(b.activityId);
+  const order=(a,b)=>Number(b.interfacePlacement==='pin')-Number(a.interfacePlacement==='pin')||a.order-b.order||a.label.localeCompare(b.label)||a.activityId.localeCompare(b.activityId);
   primary.sort(order);secondary.sort(order);tools.sort(order);system.sort(order);
   return Object.freeze({primary:Object.freeze(primary),secondary:Object.freeze(secondary),tools:Object.freeze(tools),system:Object.freeze(system)});
 }
@@ -35,7 +39,7 @@ function desktopSurfaceItem(surface){
 }
 function desktopWorkspaceSurfaces(workspace){
   if(!workspace)return Object.freeze([]);
-  const rows=(workspace.surfaces||[]).filter(surface=>text(surface?.kind)!=='primary'&&surface?.embedded!==true).map(desktopSurfaceItem);
+  const rows=(workspace.surfaces||[]).filter(surface=>text(surface?.kind)!=='primary'&&surface?.embedded!==true).map(surface=>desktopSurfaceItem(navigationPreferences()?.surface?.(workspace,surface)||surface));
   rows.sort((a,b)=>b.priority-a.priority||String(a.section).localeCompare(String(b.section))||String(a.label).localeCompare(String(b.label))||a.surfaceId.localeCompare(b.surfaceId));
   return Object.freeze(rows);
 }
@@ -91,13 +95,21 @@ class MobilePresenter {
       const surfaces=row.surfaces.map(surface=>mobileSurface(surface,layout,route,row.activityId,openSurfaces[row.activityId]||[],primaryRole));
       return Object.freeze({...row,surfaces:Object.freeze(surfaces),primary:surfaces.find(surface=>surface.kind==='primary')||row.primary,primes:Object.freeze(surfaces.filter(surface=>surface.kind==='prime')),subs:Object.freeze(surfaces.filter(surface=>surface.kind==='sub'))});
     };
+    const manager=navigationPreferences();
     const workspaces=Object.freeze(core.workspaces.map(remapWorkspace)),active=workspaces.find(row=>row.activityId===activityId)||null;
+    const activityRows=workspaces.map(row=>manager?.activity?.(row)||row);
+    if(activityRows.some(row=>row.interfacePlacement)){
+      const rank=row=>row.interfacePlacement==='pin'?0:row.interfacePlacement==='overflow'?2:1;
+      activityRows.sort((a,b)=>rank(a)-rank(b)||a.order-b.order);
+    }
+    const surfaces=active?.surfaces?.map(row=>manager?.surface?.(active,row)||row)||[];
+    const actions=active?.actions?.map(row=>manager?.action?.(active,row)||row)||[];
     return Object.freeze({
       schema:'dkds.mobile-presentation.v1',platform:'mobile',presentationModel:core.schema,protocol:Number(context.protocol)||3,revision:core.revision,ready:core.project.ready,
       appVersion:core.appVersion,projectTitle:core.project.title,projects:core.project.items,activityId,activityLabel:core.activity.label,status:core.status.message,history:core.history,
       theme:core.theme.id,themeTokens:core.theme.tokens,themeContractVersion:core.theme.contractVersion,themeMaterial:core.theme.material,themeAppearance:core.theme.appearance,
       themeComponents:core.theme.components,themeConsumption:core.theme.consumption,themeScientific:core.theme.scientific,
-      route:core.route,layout,workspaces,activities:workspaces,surfaces:active?.surfaces||Object.freeze([]),actions:active?.actions||Object.freeze([]),statusItems:core.status.items,
+      route:core.route,layout,workspaces,activities:Object.freeze(activityRows),surfaces:Object.freeze(surfaces),actions:Object.freeze(actions),statusItems:core.status.items,
       canGoBack:!!context.canGoBack,orientation:layout.orientation
     });
   }

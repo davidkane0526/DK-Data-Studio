@@ -7,6 +7,7 @@
   "软件管理 ▾":"Software ▾",
   "插件管理":"Plugin manager",
   "状态项已变更，请重新打开设置。":"Status items have changed. Reopen the settings.",
+  "界面管理 · 控件密度":"Interface · Density",
   "界面管理 · 状态栏":"Interface · Status bar",
   "界面管理 · 桌面表格行距":"Interface · Desktop table rows",
   "只调整数据中心等桌面表格的数据行。字号、列宽和导出内容不变。":"Only data rows in desktop tables such as Data Center change. Text size, column widths and exports stay the same.",

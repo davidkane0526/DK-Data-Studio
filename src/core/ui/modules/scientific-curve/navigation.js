@@ -33,17 +33,27 @@ function applyScientificCurveNavigation(ScientificCurveSurface){
       if(!(hostRect.width>0&&hostRect.height>0&&toolRect.width>0&&toolRect.height>0))return false;
       const point=avoidObstacles?this.navigationSafePosition(x,y,hostRect,toolRect):this.navigationClampedPosition(x,y,hostRect,toolRect),nx=point.x,ny=point.y;
       navSet(tools,'left',`${Math.round(nx)}px`);navSet(tools,'top',`${Math.round(ny)}px`);navSet(tools,'right','auto');navSet(tools,'bottom','auto');if(moved)tools.dataset.moved='1';else delete tools.dataset.moved;
+      // Keep the first automatic placement or the last explicit drag. A temporary
+      // clamp while the viewport is smaller must not become the new anchor.
+      if(persist||(!moved&&!this.navPreferredPosition))this.navPreferredPosition={x:nx,y:ny,moved};
       if(persist){const key=this.navigationToolsStorageKey();if(key)writeJson(key,{x:nx,y:ny});}
       return true;
     }
     restoreNavigationToolsPosition(){
       const key=this.navigationToolsStorageKey();if(!key)return false;const saved=readJson(key,null);
       if(!saved||!Number.isFinite(Number(saved.x))||!Number.isFinite(Number(saved.y)))return false;
-      requestAnimationFrame(()=>this.setNavigationToolsPosition(Number(saved.x),Number(saved.y)));return true;
+      this.navPreferredPosition={x:Number(saved.x),y:Number(saved.y),moved:true};
+      requestAnimationFrame(()=>this.clampNavigationTools());return true;
     }
     resetNavigationToolsPosition(){
       const tools=this.navTools;if(!tools)return false;const key=this.navigationToolsStorageKey();if(key)try{localStorage.removeItem(key);}catch{}
-      for(const prop of ['left','top','right','bottom'])navRemove(tools,prop);delete tools.dataset.moved;return true;
+      this.clearNavigationToolsProjection();this.scheduleNavigationCollisionCheck();return true;
+    }
+    clearNavigationToolsProjection(){
+      const tools=this.navTools;
+      this.navPreferredPosition=null;
+      for(const prop of ['left','top','right','bottom'])navRemove(tools,prop);
+      delete tools.dataset.moved;
     }
     navigationToolObstacleSelectors(){
       return ['.dkds-plot-legend','[data-dkds-legend]','[data-dkds-floating-chrome]','.dkds-plot-view-head'];
@@ -74,16 +84,16 @@ function applyScientificCurveNavigation(ScientificCurveSurface){
       const overlap=(x,y)=>{const candidate={left:host.left+x,top:host.top+y,right:host.left+x+tr.width,bottom:host.top+y+tr.height};let area=0;for(const row of obstacles){const r=row.rect,w=Math.max(0,Math.min(candidate.right,r.right)-Math.max(candidate.left,r.left)),h=Math.max(0,Math.min(candidate.bottom,r.bottom)-Math.max(candidate.top,r.top));area+=w*h;}return area;};
       const defaultPos={x:Math.max(pad,host.width-tr.width-pad),y:pad};
       const currentX=Number.parseFloat(tools.style.left),currentY=Number.parseFloat(tools.style.top),current={x:Number.isFinite(currentX)?currentX:defaultPos.x,y:Number.isFinite(currentY)?currentY:defaultPos.y};
-      if(overlap(current.x,current.y)<=0){if(!userMoved&&Number.isFinite(currentX)&&overlap(defaultPos.x,defaultPos.y)<=0)this.resetNavigationToolsPosition();return false;}
+      if(overlap(current.x,current.y)<=0){if(!userMoved&&Number.isFinite(currentX)&&overlap(defaultPos.x,defaultPos.y)<=0)this.clearNavigationToolsProjection();return false;}
       const rightX=Math.max(pad,host.width-tr.width-pad),leftX=Math.max(pad,Number(margin.left)||pad),bottomY=Math.max(pad,host.height-tr.height-Math.max(pad,Number(margin.bottom)||0)-pad),topY=Math.max(pad,Number(margin.top)>tr.height?Math.min(pad,Number(margin.top)-tr.height-pad):pad),candidates=[defaultPos,{x:rightX,y:bottomY},{x:leftX,y:topY},{x:leftX,y:bottomY}];
       for(const row of obstacles){const below=Math.max(pad,row.rect.bottom-host.top+6),above=Math.max(pad,row.rect.top-host.top-tr.height-6);candidates.push({x:rightX,y:below},{x:leftX,y:below},{x:rightX,y:above},{x:leftX,y:above});}
       const unique=[];const seen=new Set();for(const c of candidates){const x=Math.min(Math.max(pad,c.x),Math.max(pad,host.width-tr.width-pad)),y=Math.min(Math.max(pad,c.y),Math.max(pad,host.height-tr.height-pad)),key=`${Math.round(x)}:${Math.round(y)}`;if(!seen.has(key)){seen.add(key);unique.push({x,y});}}
-      unique.sort((a,b)=>overlap(a.x,a.y)-overlap(b.x,b.y)||Math.hypot(a.x-current.x,a.y-current.y)-Math.hypot(b.x-current.x,b.y-current.y));const best=unique[0];if(!best)return false;return this.setNavigationToolsPosition(best.x,best.y,{persist:userMoved,moved:userMoved});
+      unique.sort((a,b)=>overlap(a.x,a.y)-overlap(b.x,b.y)||Math.hypot(a.x-current.x,a.y-current.y)-Math.hypot(b.x-current.x,b.y-current.y));const best=unique[0];if(!best)return false;return this.setNavigationToolsPosition(best.x,best.y,{moved:userMoved});
     }
     clampNavigationTools(){
-      const tools=this.navTools;if(!tools)return false;
-      const x=Number.parseFloat(tools.style.left),y=Number.parseFloat(tools.style.top);if(!Number.isFinite(x)||!Number.isFinite(y))return false;
-      return this.setNavigationToolsPosition(x,y,{persist:false,moved:tools.dataset.moved==='1'});
+      const tools=this.navTools,anchor=this.navPreferredPosition;
+      if(!tools||!anchor||tools.classList.contains('is-dragging'))return false;
+      return this.setNavigationToolsPosition(anchor.x,anchor.y,{moved:anchor.moved});
     }
     installNavigationTools(){
       if(this.spec.navigationTools===false||this.navTools)return;

@@ -23,6 +23,7 @@ mobile-dist/
 src/generated/runtime/app.js
 src/generated/runtime/ui-infrastructure.js
 src/generated/runtime/plugin-kernel.js
+src/generated/document-reader/
 src/generated/plugin-index.js
 src/generated/plugins/
 src/generated/sdk-authoring-reference.js

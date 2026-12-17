@@ -1,4 +1,6 @@
-export type ShellActivity = {
+export type Placement = { interfacePlacement?: 'auto' | 'pin' | 'overflow'; interfaceOrder?: number; interfaceLabel?: string };
+export type ShellActivity = Placement & {
+  interfaceCaption?: 'auto' | 'text' | 'icon' | 'both';
   id: string;
   label: string;
   icon?: string;
@@ -11,7 +13,7 @@ export type ShellActivity = {
   subs?: { id: string; label: string; role: 'sub' }[];
 };
 
-export type ShellSurface = {
+export type ShellSurface = Placement & {
   id: string;
   surfaceId?: string;
   label: string;
@@ -52,7 +54,7 @@ export type RendererShellState = {
   route?: { kind?: string; activityId?: string; pluginId?: string; pageId?: string; surfaceId?: string; role?: string; region?: string };
   layout?: { profile?: 'compact' | 'wide' | 'expanded' | string; orientation?: 'portrait' | 'landscape' | string; viewport?: { width?: number; height?: number } };
   surfaces?: ShellSurface[];
-  actions?: { id: string; label: string; icon?: string; enabled?: boolean; active?: boolean; variant?: string; menu?: boolean; items?: { id: string; label: string; icon?: string; enabled?: boolean }[] }[];
+  actions?: (Placement & { id: string; label: string; icon?: string; enabled?: boolean; active?: boolean; variant?: string; menu?: boolean; items?: { id: string; label: string; icon?: string; enabled?: boolean }[] })[];
   statusItems?: { pluginId: string; id: string; label: string; icon?: string; side?: 'left' | 'right'; state?: string; disabled?: boolean; clickable?: boolean; title?: string; activityId?: string }[];
 };
 

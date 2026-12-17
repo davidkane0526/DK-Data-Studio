@@ -1,3 +1,10 @@
+# 3.72.51 — Interface preferences, project-aware AI and operation providers
+
+- Coordinate display scale, density and status preferences while keeping data and export dimensions separate.
+- Select files and project columns directly in chat. Save editable, traceable outputs and resume supported AI workflows without overwriting source tables.
+- Package the offline PDF reader, worker and CMaps in desktop, derived previews and mobile assets.
+- Discover optional operation providers from the existing Capability and Domain Command registries. Report actionable field errors through the same kernel, AI and MCP routes.
+
 # 3.72.50 — Phone-width page headers, Vth legend names, clean TER parameters
 
 - Plugin page headers on phone widths (below 720px): the title and 关闭窗口 share the first line and the action buttons get a full second line. Before, titles such as 数据中心 or Vth 工作台 broke after every one or two characters and buttons like 运行工作流, 分析勾选 and 计算 TER were cut down to an icon. Wider windows are unchanged.

@@ -78,7 +78,7 @@
 .statusbar-persistent,.statusbar-separator{flex:0 0 auto;min-width:0;white-space:nowrap}
 .statusbar-persistent{overflow:hidden;text-overflow:ellipsis;max-width:min(34vw,440px)}
 .statusbar-message{
-  flex:1 1 auto;
+  flex:1 1 60px;
   min-width:60px;
   overflow:hidden;
   text-overflow:ellipsis;

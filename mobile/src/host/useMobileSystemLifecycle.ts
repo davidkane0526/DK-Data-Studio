@@ -13,9 +13,10 @@ export function useMobileSystemLifecycle(options: {
   sendAction: SendAction;
   publishLifecycle: (state: AppStateStatus) => void;
   refreshWebService: () => Promise<any>;
+  refreshInterface: () => void;
   clearLifecycleTimers: () => void;
 }) {
-  const { sheet, setSheet, shellReady, sendAction, publishLifecycle, refreshWebService, clearLifecycleTimers } = options;
+  const { sheet, setSheet, shellReady, sendAction, publishLifecycle, refreshWebService, refreshInterface, clearLifecycleTimers } = options;
 
   useEffect(() => {
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
@@ -38,6 +39,7 @@ export function useMobileSystemLifecycle(options: {
       if (state === 'active') {
         NavigationBar.setHidden(true);
         void refreshWebService();
+        refreshInterface();
       }
       publishLifecycle(state);
     });
@@ -45,5 +47,5 @@ export function useMobileSystemLifecycle(options: {
       subscription.remove();
       clearLifecycleTimers();
     };
-  }, [clearLifecycleTimers, publishLifecycle, refreshWebService]);
+  }, [clearLifecycleTimers, publishLifecycle, refreshWebService, refreshInterface]);
 }

@@ -14,7 +14,7 @@ function build(){
   const html='<!doctype html><html><head><meta charset="utf-8">'+
     '<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">'+
     '<style>html,body{margin:0;height:100%;overflow:hidden;background:transparent}\n'+css.slice(start,end)+'</style></head>'+
-    '<body><script>window.DKDSAiStageMode=true;'+gate+'</script><script>'+read('src/core/host/ai-presence.js')+'</script></body></html>';
+    '<body><script>window.DKDSAiStageMode=true;'+gate+'</script><script>'+read('src/core/host/mobile-interface-viewport.js')+'</script><script>'+read('src/core/host/ai-presence.js')+'</script></body></html>';
   return 'export const AI_STAGE_HTML = '+JSON.stringify(html)+';\n';
 }
 if(require.main===module){fs.writeFileSync(target,build());console.log('AI light page generated.');}

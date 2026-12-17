@@ -31,7 +31,8 @@ async function main(){
     'Shared project-tab geometry must remain unchanged while Desktop only overrides bounded geometry slots.'
   );
   assert(
-    nativeShell.includes('html[data-dkds-host="mobile"].react-native-client .project-tabs-bar{display:none}'),
+    // Native chrome groups tabs, header and status in a single hide rule.
+    /html\[data-dkds-host="mobile"\]\.react-native-client \.project-tabs-bar\s*(?:,[^{}]+)?\{\s*display\s*:\s*none\s*;?\s*\}/.test(nativeShell),
     'Native Mobile project-tab policy must remain independent from the Desktop density change.'
   );
 

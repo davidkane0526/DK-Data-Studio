@@ -36,11 +36,14 @@ const {hostState, esc, resolveElement, isTypingTarget, cleanupCall}=require('../
         const cleanup=[];let settled=false;
         const close=value=>{if(settled)return;settled=true;for(const fn of cleanup.splice(0))cleanupCall(fn);this.overlays.delete(overlay);overlay.remove();try{if(previous?.isConnected&&typeof previous.focus==='function')previous.focus();}catch{}resolve(options.input?{action:value,value:String(inputNode?.value??'')}:value);};
         overlay.__dkdsClose=close;this.overlays.add(overlay);
-        for(const action of actions){const kind=String(action.kind||'secondary');const variant=kind==='danger'?'destructive':(kind==='primary'?'primary':'secondary');const button=document.createElement('button');button.type='button';button.className=`dkds-dialog-action ${kind}`;button.dataset.dkdsComponentIdentity='toolbarAction';button.dataset.dkdsComponentIdentityOwner='core-dialog';button.dataset.dkdsComponentVariant=variant;button.dataset.dkdsComponentVariantOwner='core-dialog';button.dataset.dialogAction=String(action.id||'ok');button.textContent=String(action.label||action.id||'确定');if(action.autofocus)button.autofocus=true;button.addEventListener('click',()=>close(action.id||'ok'));footer.appendChild(button);}
+        for(const action of actions){const kind=String(action.kind||'secondary');const variant=kind==='danger'?'destructive':(kind==='primary'?'primary':'secondary');const button=document.createElement('button');button.type='button';button.className=`dkds-dialog-action ${kind}`;button.dataset.dkdsComponentIdentity='toolbarAction';button.dataset.dkdsComponentIdentityOwner='core-dialog';button.dataset.dkdsComponentVariant=variant;button.dataset.dkdsComponentVariantOwner='core-dialog';button.dataset.dialogAction=String(action.id||'ok');
+          if(action.nativeSave==='export')button.dataset.dkdsNativeSave='export';
+          button.textContent=String(action.label||action.id||'确定');if(action.autofocus)button.autofocus=true;button.addEventListener('click',()=>close(action.id||'ok'));footer.appendChild(button);}
         dialog.append(header,body,footer);globalThis.DKDSMaterialSurface?.apply?.(dialog,'elevated');overlay.appendChild(dialog);document.body.appendChild(overlay);
         const closeButton=header.querySelector('.dkds-dialog-close');if(closeButton)closeButton.addEventListener('click',()=>close(options.cancelAction||'dismiss'));
         const onPointer=event=>{if(options.dismissOnBackdrop===true&&event.target===overlay)close(options.cancelAction||'dismiss');};overlay.addEventListener('pointerdown',onPointer);cleanup.push(()=>overlay.removeEventListener('pointerdown',onPointer));
-        const onKey=event=>{if(event.key==='Escape'&&options.dismissible!==false){event.preventDefault();close(options.cancelAction||'dismiss');return;}if(event.key==='Enter'&&!isTypingTarget(event.target)){const target=footer.querySelector(`[data-dialog-action="${String(options.defaultAction||'')}"]`)||footer.querySelector('.primary');if(target){event.preventDefault();target.click();}}};document.addEventListener('keydown',onKey,true);cleanup.push(()=>document.removeEventListener('keydown',onKey,true));
+        const onKey=event=>{if(event.key==='Escape'&&options.dismissible!==false){event.preventDefault();close(options.cancelAction||'dismiss');return;}if(event.key==='Enter'&&!isTypingTarget(event.target)){const target=footer.querySelector(`[data-dialog-action="${String(options.defaultAction||'')}"]`)||footer.querySelector('.primary');if(target?.dataset.dkdsNativeSave)return; // Let the focused button receive a trusted keyboard activation.
+          if(target){event.preventDefault();target.click();}}};document.addEventListener('keydown',onKey,true);cleanup.push(()=>document.removeEventListener('keydown',onKey,true));
         const focusTarget=footer.querySelector('[autofocus]')||footer.querySelector('.primary')||footer.querySelector('button')||closeButton;try{focusTarget?.focus?.();}catch{}
       });
     }
@@ -174,8 +177,23 @@ const {hostState, esc, resolveElement, isTypingTarget, cleanupCall}=require('../
         for(const [id,row] of controls)patch[id]=this.controlValue(row.field,row.input);
         return patch;
       };
-      let resetDraft=false,preview=null,error=null;
-      const updatePreview=()=>{if(preview)preview.textContent=form.preview(collect());};
+      let resetDraft=false,preview=null,error=null,busy=false,revision=0;
+      const updatePreview=()=>{
+        if(!preview||busy)return;
+        const id=++revision;
+        const show=(text,failed=false)=>{
+          if(id!==revision||!preview.isConnected)return;
+          preview.removeAttribute('aria-busy');
+          preview.setAttribute('role',failed?'alert':'status');
+          preview.textContent=text;
+        };
+        const value=form.preview(collect());
+        if(value?.then){
+          preview.setAttribute('aria-busy','true');
+          value.then(text=>show(text),err=>show(err.message,true));
+        }
+        else show(value);
+      };
       if(form?.preview){
         preview=document.createElement('small');preview.setAttribute('aria-live','polite');
         body.prepend(preview);body.addEventListener('input',updatePreview);body.addEventListener('change',updatePreview);updatePreview();
@@ -189,10 +207,31 @@ const {hostState, esc, resolveElement, isTypingTarget, cleanupCall}=require('../
         error.scrollIntoView?.({block:'nearest'});
       };
       if(form?.profile)scopeProfile(overlay);
+      for(const {field,input} of controls.values()){
+        if(!field.presets?.length||!window.DKDSComponents)continue;
+        const {action,actionGroup}=window.DKDSComponents;
+        const actions=field.presets.map(row=>action({label:row.label,dataset:{settingPreset:row.value},
+          onClick:()=>{input.value=String(row.value);input.dispatchEvent(new Event('input',{bubbles:true}));}}));
+        input.closest('label').after(actionGroup({wrap:true,actions}));
+      }
       const resetProfile=form?.transfer&&window.DKDSComponents?
         profileActions({body,transfer:form.transfer,controls,collect,updatePreview,feedback}):null;
+      const complete=operation=>{
+        if(!operation?.then){this.close();return;}
+        busy=true;revision++;
+        overlay.setAttribute('aria-busy','true');
+        const items=[...overlay.querySelectorAll('button:enabled,input:enabled,select:enabled')];
+        for(const item of items)item.disabled=true;
+        operation.then(()=>this.close(),err=>{
+          busy=false;overlay.removeAttribute('aria-busy');
+          preview?.removeAttribute('aria-busy');
+          for(const item of items)item.disabled=false;
+          feedback(err.message,true);
+        });
+      };
       const finish=action=>{
-        if(action!=='apply'&&action!=='reset'){this.close();return;}
+        if(busy)return;
+        if(action!=='apply'&&action!=='reset'){complete(form?.cancel?.());return;}
         const reset=action==='reset';
         let next;
         if(form){
@@ -200,7 +239,7 @@ const {hostState, esc, resolveElement, isTypingTarget, cleanupCall}=require('../
           // until Apply. Cancel never overwrites the last saved settings.
           feedback();
           if(!reset){
-            try{form.submit(collect(),resetDraft);this.close();}
+            try{complete(form.submit(collect(),resetDraft));}
             catch(err){feedback(String(err?.message||'无法保存设置。'),true);}
             return;
           }

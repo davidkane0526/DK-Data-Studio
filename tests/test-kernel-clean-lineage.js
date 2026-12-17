@@ -167,5 +167,66 @@ flows.register('fixture','importer','orders-csv',{async run(file){
   const preserved=await call('data.clean.table',{id:localized.id,dropNonFinite:true});
   assert.deepEqual(plain(preserved.columns[0].values),localeCells);
 
+  // Production app tools share the exact same store and history in this
+  // fixture, including a rejected late edit and a real MCP call.
+  const tableTools=require('../src/app/modules/ai-table-tools');
+  const upsert=artifact=>{api.upsert(artifact);return api.get(artifact.id);};
+  tableTools.register(K,()=>api,upsert,()=>()=>true);
+  const agent=(method,payload)=>K.call(method,payload,{source:'ai-agent',provider:'fixture',model:'offline',runId:'test-1'});
+  const ref=id=>({id,artifactRevision:api.artifactRevision(id)});
+  const inputNow=ref(id);
+  // A plain Studio chat has no measurement plugin or projectToken.
+  // Switching tabs during the pointer animation must prevent publication.
+  let mounted=true;
+  ctx.DKDSAiPresence={run:(name,args,readOnly,execute)=>{mounted=false;return execute();}};
+  await assert.rejects(K.call('data.clean.table',{...inputNow,outputId:'late-table'},
+    {source:'ai-agent',current:()=>mounted}),/工程上下文已切换/);
+  assert.equal(api.get('late-table'),null);
+  delete ctx.DKDSAiPresence;
+  const summary=await agent('data.clean.table',{...inputNow,...options,outputId:'new:price',summaryOnly:true});
+  assert.equal(summary.rowCount,2);assert.equal(summary.columns,undefined);
+  assert.equal(summary.fingerprint,api.fingerprint(summary.id));assert.equal(summary.input.fingerprint,api.fingerprint(id));
+  assert.deepEqual(plain(api.get(summary.id).provenance.at(-1).environment.agent),
+    {provider:'fixture',model:'offline',runId:'test-1',execution:'local'});
+  const change={row:1,column:'price',value:15.999999999999998};
+  const apply=(target,changes)=>agent('data.derived.edit',{...target,changes});
+  const receipt=ref(summary.id),untouched=api.fingerprint(id),same=api.fingerprint(summary.id);
+  await assert.rejects(apply(inputNow,[change]),/AI-derived/);
+  await assert.rejects(agent('data.artifacts.upsert',{artifact:{...api.get(id),name:'replace'}}),/original/);
+  for(const bad of [{...change,row:2},{...change,row:-1},{...change,column:'unknown'},
+      {...change,value:'5.5'},{...change,value:Infinity},change]){
+    await assert.rejects(apply(receipt,[change,bad]));
+    assert.equal(api.fingerprint(summary.id),same,'A rejected batch must be atomic.');
+  }
+  const changedCell=await apply(receipt,[change]);
+  assert.equal(changedCell.changed,1);assert.equal(api.get(summary.id).columns.at(-2).values[1],change.value);
+  assert.equal((await apply(ref(summary.id),[change])).changed,0);
+  await assert.rejects(apply(receipt,[change]),/revision/);
+  await assert.rejects(agent('data.artifacts.export-csv',receipt),/revision/);
+  await assert.rejects(agent('data.artifacts.export-csv',{...ref(summary.id),fingerprint:'old'}),/fingerprint/);
+  const repeat={...ref(summary.id),sourceId:id,sourceRevision:inputNow.artifactRevision};
+  const rerun=await rpc(K.get('data.clean.replay').mcpName,repeat);
+  assert.notEqual(rerun.id,summary.id);assert.deepEqual(plain(api.get(rerun.id).columns.at(-2).values),[30,15]);
+  assert.equal(api.fingerprint(id),untouched);
+  await assert.rejects(agent('data.clean.replay',{...repeat,sourceRevision:inputNow.artifactRevision+1}),/revision/);
+  const wrongUnit=api.get(id);wrongUnit.id='new:other-unit';wrongUnit.columns.at(-1).unit='USD';api.add(wrongUnit);
+  await assert.rejects(agent('data.clean.replay',{...repeat,sourceId:wrongUnit.id,sourceRevision:api.artifactRevision(wrongUnit.id)}),/units/);
+  const empty=D.createTable({id:'blank-test',columns:[{key:'signal',unit:'V',values:[-0,NaN,1.23456789012345,NaN]}]});
+  const encoded=ctx.DKDSIO.csv.table(empty,{includeUnits:true,lossless:true});
+  assert.equal(encoded,'signal [V]\n-0\n""\n1.23456789012345\n""');
+  const status=D.createTable({columns:[{key:'note',dtype:'string',values:[' A ','a,b','"','一\n二','']}]});
+  assert.equal(ctx.DKDSIO.csv.table(status,{lossless:true}),'note\n A \n"a,b"\n""""\n"一\n二"\n""');
+  // No writes on a failed native intent. The host never receives a preview
+  // or an implicit .csv.csv name, and the model never receives a local path.
+  const exports=[];
+  ctx.DKDSUI={dialogs:{show:async spec=>{assert.equal(spec.actions[1].nativeSave,'export');return 'export';}}};
+  ctx.electronAPI.saveText=request=>{exports.push(request);return exports.length===1?false:'/fake-home/renamed.csv';};
+  const saveAll=()=>agent('data.artifacts.export-csv',{...ref(summary.id),defaultName:'day.csv.csv'});
+  const cancelled=await saveAll();assert.equal(cancelled.saved,false);
+  const confirmed=await saveAll();assert.equal(confirmed.saved,true);
+  assert(!JSON.stringify(confirmed).includes('fake-home'));
+  assert.equal(exports[0].defaultName,'day.csv');assert(exports[0].content.endsWith('15.999999999999998,1500'));
+  assert.equal(api.fingerprint(id),untouched);
+
   console.log('Kernel data: synthetic CSV → revision-bound table → plot + CSV save requests → project round trip / undo / redo PASS.');
 })().catch(error=>{console.error(error);process.exit(1);});

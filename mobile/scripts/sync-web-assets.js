@@ -48,6 +48,7 @@ fs.mkdirSync(out, { recursive: true });
 policy.validate();
 const includeRuntimeAsset = file => !policy.excluded(path.relative(repoRoot, file));
 fs.cpSync(source, out, { recursive: true, filter: includeRuntimeAsset });
+require(path.join(repoRoot,'tools','generate-document-reader.js')).buildReader(mobileRoot,out);
 const sharedAssets = path.join(repoRoot, 'assets');
 if (fs.existsSync(sharedAssets)) fs.cpSync(sharedAssets, path.join(out, 'assets'), { recursive: true, filter: includeRuntimeAsset });
 
