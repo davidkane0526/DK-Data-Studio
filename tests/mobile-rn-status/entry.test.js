@@ -1,7 +1,7 @@
 /* Optional renderer-level acceptance. Uses the actual Android RN Pressability, PanResponder
    and hooks; native view mounting is emulated by the official RN Jest preset. */
 const React=require('react'), {act,create}=require('react-test-renderer');
-const {AccessibilityInfo}=require('react-native');
+const {StyleSheet}=require('react-native');
 const {NativeStatusBar}=require('../../mobile/src/components/NativeStatusBar');
 const {useShellActions}=require('../../mobile/src/host/useShellActions');
 const {paletteFor}=require('../../mobile/src/theme/palette');
@@ -48,7 +48,7 @@ function build(protectedAction=false){
   };
   return{tree,id,layoutBar,click,calls,sheets,state,tuple};
 }
-beforeEach(()=>{jest.useFakeTimers();jest.spyOn(AccessibilityInfo,'isReduceMotionEnabled').mockResolvedValue(true);});
+beforeEach(()=>{jest.useFakeTimers();});
 afterEach(()=>{jest.restoreAllMocks();jest.useRealTimers();});
 test('short tap, hold suppression, ×/✓, dragging real responder, published order and all-hidden recovery',async()=>{
   const c=build();c.layoutBar(900);
@@ -58,6 +58,14 @@ test('short tap, hold suppression, ×/✓, dragging real responder, published or
   expect(c.calls).toEqual([{method:'status',data:expect.objectContaining({pluginId:'p',id:'a'})}]);c.calls.length=0;
   c.click(c.id('status-item:p/a'),550); await act(async()=>{});
   expect(c.id('status-edit-inline')).toBeTruthy();expect(c.calls).toHaveLength(0);
+  const chipTransform=key=>{
+    const face=c.id('status-edit-chip:'+key).findAll(n=>typeof n.type==='string').find(n=>StyleSheet.flatten(n.props.style)?.borderColor);
+    expect(face).toBeDefined();return StyleSheet.flatten(face.props.style).transform;
+  };
+  for(const delay of [0,200,650]){
+    act(()=>jest.advanceTimersByTime(delay));
+    for(const k of keys)expect(chipTransform(k)).toBeUndefined();
+  }
   expect(c.id('status-edit-toggle:p/c').props.accessibilityLabel).toBe('在底栏显示：p/c');
   c.click(c.id('status-edit-toggle:p/a'),50);await act(async()=>{});
   expect(c.calls.at(-1)).toEqual({method:'command',data:{id:'system.statusDirectEdit',change:{kind:'visibility',key:'p/a',visible:false}}});
@@ -68,7 +76,10 @@ test('short tap, hold suppression, ×/✓, dragging real responder, published or
   expect(d.onStartShouldSetResponder(touch(200,200,1))).toBe(true);
   act(()=>d.onResponderGrant(touch(200,200,1)));
   act(()=>d.onResponderMove(touch(40,200,2)));
+  expect(chipTransform('p/c')).toEqual([{translateX:-160},{translateY:0}]);
+  expect(chipTransform('p/a')).toBeUndefined();
   act(()=>d.onResponderRelease(touch(40,40,3)));await act(async()=>{});
+  expect(chipTransform('p/c')).toBeUndefined();
   expect(c.calls.at(-1)).toEqual({method:'command',data:{id:'system.statusDirectEdit',change:{kind:'move',key:'p/c',target:'p/a',after:false}}});
   const done=()=>c.tuple().all.find(n=>n.props.accessibilityLabel==='完成编辑'&&n.props.onResponderGrant);
   c.click(done(),50);await act(async()=>{});

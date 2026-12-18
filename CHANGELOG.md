@@ -1,3 +1,7 @@
+# 3.72.70
+
+- Keep desktop and Android status-bar buttons still in edit mode. Visibility badges, drag reordering, the desktop context menu and saved layouts are unchanged.
+
 # 3.72.69
 
 - Long-press the bottom status bar to hide, restore, or drag optional controls in place. On desktop, the status-bar context menu lists the same controls and supports drag sorting and keyboard reordering. Both entry points use existing local status preferences. Warnings and required controls stay available.

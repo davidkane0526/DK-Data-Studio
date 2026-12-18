@@ -36,8 +36,14 @@ async function verify(p,touch){
   assert.equal(await inline.locator('[data-status-key]').count(),full.length);
   assert.equal(await inline.locator('.status-direct-done').evaluate(n=>getComputedStyle(n).whiteSpace),'nowrap');
   assert.equal(await row(inline,theme).locator('.status-direct-badge').innerText(),'×');
-  if(touch)assert.equal(await row(inline,theme).locator('.status-direct-face').evaluate(x=>getComputedStyle(x).animationName),'none');
-  else assert.equal(await row(inline,theme).locator('.status-direct-face').evaluate(x=>getComputedStyle(x).animationName),'dkds-status-jiggle');
+  // Visibility badges are the edit cue: no idle animation or rotation, even
+  // on devices that allow motion, for either visible or hidden chips.
+  for(const reducedMotion of ['no-preference','reduce']){
+    await p.emulateMedia({reducedMotion});
+    const faces=await inline.locator('.status-direct-face').evaluateAll(nodes=>nodes.map(n=>[
+      getComputedStyle(n).animationName,getComputedStyle(n).transform,n.getAnimations().length]));
+    assert(faces.length>=7);for(const face of faces)assert.deepEqual(face,['none','none',0]);
+  }
   await row(inline,lang).locator('.status-direct-badge').click();assert.equal(await visible(lang),false);
   assert.equal(await row(inline,lang).locator('.status-direct-badge').innerText(),'✓');await capture(bar,'inline');
   await drag(row(inline,ai),row(inline,theme));assert.equal((await order())[0],ai);assert.equal(await visible(ai),true,'drag does not toggle');

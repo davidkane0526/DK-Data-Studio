@@ -1,5 +1,5 @@
 import React from 'react';
-import { AccessibilityInfo, Animated, Easing, PanResponder, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { PanResponder, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import type { StatusLayoutChange, StatusLayoutItem } from '../model/shell-types';
 import { dropChange, stepChange, type ChipBox } from '../model/status-edit';
 import { useScaledStyles } from '../styles/interface-metrics';
@@ -8,27 +8,8 @@ import type { Palette } from '../theme/palette';
 type Props = {rows: StatusLayoutItem[]; palette: Palette; onChange: (change: StatusLayoutChange) => void; onDone: () => void};
 type Drag = {key:string; dx:number; dy:number; target?:string};
 
-function useWiggle() {
-  const angle=React.useRef(new Animated.Value(0)).current;
-  // Start stationary until the system preference arrives; don't flash motion for reduced motion users.
-  const [reduced,setReduced]=React.useState(true);
-  React.useEffect(()=>{
-    let mounted=true, changed=false;
-    const sub=AccessibilityInfo.addEventListener('reduceMotionChanged',v=>{ changed=true; setReduced(v); });
-    void AccessibilityInfo.isReduceMotionEnabled().then(v=>{if(mounted&&!changed)setReduced(v);}).catch(()=>{});
-    return ()=>{mounted=false; sub.remove();};
-  },[]);
-  React.useEffect(()=>{
-    if(reduced){angle.setValue(0);return;}
-    const next=(toValue:number,duration:number)=>Animated.timing(angle,{toValue,duration,easing:Easing.inOut(Easing.sin),useNativeDriver:true,isInteraction:false});
-    const loop=Animated.loop(Animated.sequence([next(1,95),next(-1,190),next(0,95)]));
-    loop.start(); return ()=>{loop.stop(); angle.setValue(0);};
-  },[reduced,angle]);
-  return angle;
-}
-
-type ChipProps=Props & {row:StatusLayoutItem; angle:Animated.Value; index:number; drag:Drag|null; setDrag:(value:Drag|null)=>void; boxes:Map<string,ChipBox>};
-function Chip({row,rows,palette,onChange,angle,index,drag,setDrag,boxes}:ChipProps) {
+type ChipProps=Props & {row:StatusLayoutItem; drag:Drag|null; setDrag:(value:Drag|null)=>void; boxes:Map<string,ChipBox>};
+function Chip({row,rows,palette,onChange,drag,setDrag,boxes}:ChipProps) {
   const styles=useScaledStyles(base);
   // Keep a responder stable through changing labels, state publications and drag frames.
   const latest=React.useRef({row,rows,onChange,boxes,setDrag});
@@ -44,12 +25,11 @@ function Chip({row,rows,palette,onChange,angle,index,drag,setDrag,boxes}:ChipPro
     onPanResponderTerminate:()=>latest.current.setDrag(null),
   }),[row.key,setDrag]);
   const mine=drag?.key===row.key;
-  const rotation=angle.interpolate({inputRange:[-1,1],outputRange:index%2?['-1.25deg','1.25deg']:['1.25deg','-1.25deg']});
   const step=(direction:-1|1)=>{const change=stepChange(rows,row.key,direction);if(change)onChange(change);};
   const name=row.name || row.label;
   return <View testID={'status-edit-chip:'+row.key} onLayout={e=>boxes.set(row.key,e.nativeEvent.layout)} style={[styles.slot,mine&&styles.raised]}>
-    <Animated.View style={[styles.chip,{backgroundColor:row.visible?palette.surfaceSoft:palette.surface,borderColor:drag?.target===row.key?palette.accent:palette.controlBorder,
-      transform:[{translateX:mine?drag!.dx:0},{translateY:mine?drag!.dy:0},{rotate:mine?'0deg':rotation}]}]}>
+    <View style={[styles.chip,{backgroundColor:row.visible?palette.surfaceSoft:palette.surface,borderColor:drag?.target===row.key?palette.accent:palette.controlBorder},
+      mine&&{transform:[{translateX:drag!.dx},{translateY:drag!.dy}]}]}>
       <View testID={'status-edit-drag:'+row.key} style={styles.grip} {...responder.panHandlers}
         accessible focusable={row.canMove} accessibilityRole={row.canMove?'adjustable':'text'} accessibilityLabel={name}
         accessibilityHint={row.canMove?'拖动以排序，或使用前移和后移操作':undefined}
@@ -60,13 +40,13 @@ function Chip({row,rows,palette,onChange,angle,index,drag,setDrag,boxes}:ChipPro
       {row.canHide && <Pressable testID={'status-edit-toggle:'+row.key} accessibilityRole="button"
         accessibilityLabel={(row.visible?'从底栏隐藏：':'在底栏显示：')+name} onPress={()=>onChange({kind:'visibility',key:row.key,visible:!row.visible})}
         style={styles.badge}><Text style={[styles.badgeText,{color:row.visible?palette.textSoft:palette.accent}]}>{row.visible?'×':'✓'}</Text></Pressable>}
-    </Animated.View>
+    </View>
   </View>;
 }
 
 /** Inline replacement for the editable part of the native bottom chrome, not a settings route or modal. */
 export function StatusBarEditor(props:Props) {
-  const {rows,palette,onDone}=props, angle=useWiggle(), styles=useScaledStyles(base), window=useWindowDimensions();
+  const {rows,palette,onDone}=props, styles=useScaledStyles(base), window=useWindowDimensions();
   const [drag,setDrag]=React.useState<Drag|null>(null);
   const boxes=React.useRef(new Map<string,ChipBox>()).current;
   const editable=rows.filter(r=>r.canHide||r.canMove);
@@ -78,8 +58,8 @@ export function StatusBarEditor(props:Props) {
     <View style={styles.head}><Text numberOfLines={2} style={[styles.hint,{color:palette.textSoft}]}>拖动排序 · × 隐藏 · ✓ 显示</Text>
       <Pressable accessibilityRole="button" accessibilityLabel="完成编辑" onPress={onDone} style={styles.done}><Text style={[styles.doneText,{color:palette.accent}]}>完成</Text></Pressable></View>
     <ScrollView style={styles.scroll} scrollEnabled={!drag} keyboardShouldPersistTaps="handled">
-      <View style={styles.grid}>{editable.map((row,index)=><Chip key={row.key} {...props} rows={editable}
-        row={row} index={index} angle={angle} drag={drag} setDrag={setDrag} boxes={boxes}/>)}</View>
+      <View style={styles.grid}>{editable.map(row=><Chip key={row.key} {...props} rows={editable}
+        row={row} drag={drag} setDrag={setDrag} boxes={boxes}/>)}</View>
     </ScrollView>
   </View>;
 }
