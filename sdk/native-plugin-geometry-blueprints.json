@@ -262,6 +262,13 @@
         "role": "document-scope"
       },
       {
+        "match": "dkai-doc-image",
+        "unit": "surface",
+        "variant": "base",
+        "mechanism": "unit+accepted-geometry",
+        "role": "selected-page-image-preview"
+      },
+      {
         "match": "dkai-doc-feedback",
         "unit": "layout",
         "variant": "row-between",

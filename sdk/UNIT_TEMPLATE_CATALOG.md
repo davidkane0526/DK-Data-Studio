@@ -2055,7 +2055,7 @@ Every geometry-bearing rule in the frozen native plugin CSS must map to a public
 
 | Native plugin | Geometry mappings |
 |---|---:|
-| `connectivity-center` | 52 |
+| `connectivity-center` | 53 |
 | `data-center` | 41 |
 | `pulse-analysis` | 43 |
 | `resonance-workbench` | 52 |
@@ -2102,6 +2102,7 @@ Every geometry-bearing rule in the frozen native plugin CSS must map to a public
 - `dkai-reply` → `message` / `assistant` (role=`formatted-reply`, mechanism=`unit+accepted-geometry`)
 - `dkai-document-panel` → `layout` / `settings-window` (role=`document-settings`, mechanism=`recipe+accepted-geometry`)
 - `dkai-doc-(?:body|preview|advanced)` → `layout` / `scroll-pane` (role=`document-scope`, mechanism=`recipe+accepted-geometry`)
+- `dkai-doc-image` → `surface` / `base` (role=`selected-page-image-preview`, mechanism=`unit+accepted-geometry`)
 - `dkai-doc-feedback` → `layout` / `row-between` (role=`document-feedback`, mechanism=`recipe+accepted-geometry`)
 - `dkai-doc-(?:page|select)` → `field` / `integrated` (role=`document-selection`, mechanism=`unit+accepted-geometry`)
 - `dkai-chat-model` → `status` / `compact` (role=`assistant-recipient`, mechanism=`unit+accepted-geometry`)

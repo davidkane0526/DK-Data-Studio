@@ -66,6 +66,7 @@ const NATIVE_PLUGIN_GEOMETRY_BLUEPRINTS=Object.freeze({
     entry('dkai-reply','message','assistant',{role:'formatted-reply'}),
     entry('dkai-document-panel','layout','settings-window',{role:'document-settings'}),
     entry('dkai-doc-(?:body|preview|advanced)','layout','scroll-pane',{role:'document-scope'}),
+    entry('dkai-doc-image','surface','base',{role:'selected-page-image-preview'}),
     entry('dkai-doc-feedback','layout','row-between',{role:'document-feedback'}),
     entry('dkai-doc-(?:page|select)','field','integrated',{role:'document-selection'}),
     entry('dkai-chat-model','status','compact',{role:'assistant-recipient'}),

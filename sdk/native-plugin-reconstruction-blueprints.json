@@ -645,6 +645,13 @@
           "role": "document-scope"
         },
         {
+          "match": "dkai-doc-image",
+          "unit": "surface",
+          "variant": "base",
+          "mechanism": "unit+accepted-geometry",
+          "role": "selected-page-image-preview"
+        },
+        {
           "match": "dkai-doc-feedback",
           "unit": "layout",
           "variant": "row-between",
@@ -814,7 +821,7 @@
           "Enter"
         ],
         "counts": {
-          "states": 28,
+          "states": 34,
           "roles": 7,
           "a11y": 14,
           "keyboard": 4,
