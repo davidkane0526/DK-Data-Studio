@@ -200,13 +200,17 @@ function createTcpRuntime(options={}){
     const idleTimeoutMs=boundedInt(payload.idleTimeoutMs,120,20,10000);
     const maxBytes=boundedInt(payload.maxBytes,65536,1,8*1024*1024);
     const framed=isFramed(payload,write);
+    // Opt-in only. This is returned to this already-owned request, never logged
+    // or advertised as a good response. Normal TCP callers keep throwing.
+    const diagnostics=framed&&payload.captureRejectedFrame==='kxci-prefix-v1';
+    const prefixLimit=64*1024;
     if(write.length>1024*1024)throw new Error('TCP write exceeds the 1 MiB safety limit.');
 
     row.busy=true;
     return await new Promise((resolve,reject)=>{
       const socket=row.socket;
       const chunks=[];
-      let total=0,done=false,idleTimer=null,readTimer=null;
+      let total=0,done=false,wrote=false,idleTimer=null,readTimer=null;
       const cleanup=()=>{
         if(readTimer)clearTimeout(readTimer);
         if(idleTimer)clearTimeout(idleTimer);
@@ -221,11 +225,23 @@ function createTcpRuntime(options={}){
         const bytes=Buffer.concat(chunks,total);
         resolve({base64:bytes.toString('base64'),bytesRead:bytes.length});
       };
-      const finishError=error=>{
+      const finishError=(error,excess)=>{
         if(done)return;
         done=true;cleanup();
         closeSession(row.id);
-        reject(error instanceof Error?error:new Error(String(error||'TCP exchange failed.')));
+        const fault=error instanceof Error?error:new Error(String(error||'TCP exchange failed.'));
+        if(!diagnostics){reject(fault);return;}
+        const bytesRead=total+(excess?.length||0),parts=[];
+        let left=Math.min(prefixLimit,maxBytes);
+        for(const bytes of excess?[...chunks,excess]:chunks){
+          if(left<=0)break;
+          const part=bytes.subarray(0,left);parts.push(part);left-=part.length;
+        }
+        const prefix=Buffer.concat(parts);
+        // No success base64/bytesRead fields at the top level: this cannot be parsed
+        // as an instrument response or used to keep a poisoned socket alive.
+        resolve({rejectedFrame:{kind:'dkds.tcp.rejected-frame.v1',error:fault.message,
+          wrote,bytesRead,prefixBytes:prefix.length,truncated:prefix.length<bytesRead,base64:prefix.toString('base64')}});
       };
       const armIdle=()=>{
         if(idleTimer)clearTimeout(idleTimer);
@@ -236,7 +252,7 @@ function createTcpRuntime(options={}){
         const data=Buffer.from(chunk);
         if(total+data.length>maxBytes){
           closeSession(row.id);
-          finishError(new Error('TCP response exceeded '+maxBytes+' bytes; session closed.'));
+          finishError(new Error('TCP response exceeded '+maxBytes+' bytes; session closed.'),data);
           return;
         }
         chunks.push(data);total+=data.length;
@@ -254,7 +270,7 @@ function createTcpRuntime(options={}){
       socket.on('data',onData);
       socket.once('error',onError);
       socket.once('close',onClose);
-      socket.write(write,error=>{if(error)finishError(error);});
+      socket.write(write,error=>{if(error)finishError(error);else wrote=true;});
     });
   }
 
