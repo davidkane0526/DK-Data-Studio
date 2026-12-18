@@ -7,8 +7,8 @@ const EXPECTED_NON_MIGRATING_BLOBS=Object.freeze({
   "aurora-pop-theme/plugin.js":"0a680b914e15303b515fc5e290b89fc3efde66c0",
   "aurora-pop-theme/plugin.json":"0ecbbd1123e46490f45e88da0679b4f38e64be43",
   "aurora-pop-theme/README.md":"f74e5d6a4d6df03a868130fc8c11900ecc250dd0",
-  // §10 AI chat: document scope, task and provider controls. Other plugin baselines stay frozen.
-  "connectivity-center/agent-documents.js":"fbadebf37da5a49a7c982931adb44baa8f937f29",
+  // §10/I5: persist background submission intent before sending and settle it by receipt. Only agent-documents.js changes here.
+  "connectivity-center/agent-documents.js":"ae12742d45f4cc896f1bd7e2bcd880630dbb52f9",
   "connectivity-center/agent-message.js":"bffc6993f17b7974dd362f234223756521a78bf6",
   "connectivity-center/interactive-tcp.js":"b28424c1f806525c2a9b1c22e5e84e8cb438df9f",
   "connectivity-center/interactive-tcp-panel.js":"45ed2c473b69cdb0535856d8945fe022fe25ac5d",

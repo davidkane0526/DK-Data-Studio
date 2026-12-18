@@ -182,6 +182,7 @@ function create(deps,w=window){
     display.open(session,typeof onRetrieved==='function'?onRetrieved:null);return true;
   }
   const methods={openWorkspace,scope:()=>mount().token,
+    beginResponse:args=>mount().tasks.beginResponse(args),
     trackResponse:args=>mount().tasks.trackResponse(args),
     admitCompletion:item=>mount().tasks.admitCompletion(item),
     finishCompletion:item=>mount().tasks.finishCompletion(item)};

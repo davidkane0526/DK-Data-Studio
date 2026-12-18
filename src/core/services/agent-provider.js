@@ -365,6 +365,10 @@
         const headers=claude?{'x-api-key':key,'anthropic-version':'2023-06-01'}:{Authorization:'Bearer '+key};
         notify({type:'request.start',size:info?.size||0,route:responses?'responses':claude?'messages':'chat'});
         await session.validate();
+        if(opts.background&&opts.beforeBackgroundSubmit){
+          await opts.beforeBackgroundSubmit();
+          await session.validate();
+        }
         const data=await request(requestId,responses?{operation:'respond',body}:{endpoint,headers,body,timeoutMs:120000},responses);
         const result=finish(data,opts,responses);
         if(uploaded)result.uploaded=uploaded;

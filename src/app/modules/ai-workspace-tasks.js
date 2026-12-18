@@ -183,7 +183,7 @@ function create(session){
     const t=get(id),request=inFlight.get(id);
     if(t.type!=='response'||!request)return;
     request.abort();inFlight.delete(id);
-    return transition(t,'interrupted','本次查询已停止，请按原 ID 确认云端状态。');
+    return transition(t,terminal.has(t.status)?t.status:'interrupted','本次查询已停止，请按原 ID 确认云端状态。');
   }
   function remove(id){
     const t=get(id);
@@ -191,14 +191,26 @@ function create(session){
     model.tasks=model.tasks.filter(item=>item.id!==id);
     return save(true);
   }
-  async function trackResponse({token,resume,status}){
+  // Commit the intent before a non-idempotent POST. An unconfirmed receipt
+  // can be inspected locally, never reconstructed by guessing an ID or retrying.
+  async function beginResponse({token}){
+    await ready();ensure();
+    if(token!==session.token)throw interrupted();
+    const t=add('response','云端后台响应',{limits:{getRetries:1,postRetries:0},recovery:'receipt-unknown'});
+    await transition(t,'requires-user','尚未确认云端是否接收；没有回执不会自动重发。');
+    return brief(t);
+  }
+  async function trackResponse({token,resume,status,attemptId}){
     await ready();ensure();
     if(token!==session.token)throw interrupted();
     const ref=responseRef(resume,projectId);
     let t=model.tasks.find(row=>row.type==='response'&&row.resume?.responseId===ref.responseId);
     if(t)return brief(t);
-    t=add('response','云端后台响应',{resume:ref,externalRunId:ref.responseId,
-      limits:{getRetries:1,postRetries:0},recovery:'retrieve-by-id'});
+    if(attemptId){
+      t=get(attemptId);
+      if(t.type!=='response'||t.recovery!=='receipt-unknown'||t.resume)throw Error('不是本次待确认的提交记录。');
+    }else t=add('response','云端后台响应',{limits:{getRetries:1,postRetries:0}});
+    Object.assign(t,{resume:ref,externalRunId:ref.responseId,recovery:'retrieve-by-id'});
     await transition(t,responses.get(status)||'requires-user','服务状态：'+(responses.has(status)?status:'未知'));
     return brief(t);
   }
@@ -207,8 +219,11 @@ function create(session){
     if(t.type!=='response'||inFlight.has(id)||!['retrieve','cancel'].includes(action))throw Error('无法执行该操作。');
     if(action==='cancel'&&terminal.has(t.status))throw Error('服务任务已结束。');
     const ref=responseRef(t.resume,projectId),cancel=action==='cancel',op=request(t);
+    const confirmed=terminal.has(t.status)?t.status:null;
+    // A reread fetches the result body; it must not reopen a terminal run.
+    const progress=(status,step)=>confirmed?Promise.resolve():transition(t,status,step);
     try{
-      await transition(t,'validating','核对项目与服务');
+      await progress('validating','核对项目与服务');
       let result;
       for(let attempt=0;attempt<(cancel?1:2);attempt++){
         op.guard();
@@ -217,7 +232,7 @@ function create(session){
         const abort=()=>handle.cancel();
         op.signal.addEventListener('abort',abort,{once:true});
         try{
-          await transition(t,'running',cancel?'向服务申请取消':attempt?'网络异常，重查一次':'按原 ID 查询');
+          await progress('running',cancel?'向服务申请取消':attempt?'网络异常，重查一次':'按原 ID 查询');
           op.guard();
           result=await (cancel?handle.cancelRemote(ref):handle.retrieve(ref));break;
         }catch(error){
@@ -227,13 +242,14 @@ function create(session){
       }
       op.guard();
       if(result?.responseId!==ref.responseId||!responses.has(result.status))throw Error('响应和原任务不匹配。');
+      if(confirmed&&responses.get(result.status)!==confirmed)throw Error('收到过时或不一致的服务终态。');
       await transition(t,responses.get(result.status),'服务状态：'+result.status);
       op.guard();
       // This text belongs to a single view, never to the project/checkpoint.
       return {status:t.status,text:String(result.text||''),result};
     }catch(error){
       if(op.signal.aborted)return null;
-      if(current())await transition(t,'requires-user','请核对服务状态',
+      if(current())await transition(t,confirmed||'requires-user',confirmed?'保留已确认终态；此次查询未确认':'请核对服务状态',
         cancel?'取消结果未知，请先按原 ID 查询。':'查询失败。检查网络、授权、服务配置或响应有效期后重查。');
       throw Error('未确认服务状态，不会自动重新提交。');
     }finally{op.release();}
@@ -285,6 +301,6 @@ function create(session){
     }
   }
   return {submit,stop,stopQuery,resume:(id,oneStep=false)=>schedule(get(id),oneStep),get,remove,
-    trackResponse,remote,admitCompletion,finishCompletion,interrupt,idle:()=>queue};
+    beginResponse,trackResponse,remote,admitCompletion,finishCompletion,interrupt,idle:()=>queue};
 }
 module.exports=Object.freeze({create,reference,TEMPLATE});

@@ -164,6 +164,19 @@ function loadProjectIntoActive(pr,path){
 
 function openProjectPayload(r){
   if(!r?.project)return false;
+  // A saved AI workspace contains project-bound tasks/response handles. Never
+  // mount that journal under a synthesized ID when its original is still open.
+  const sameId=r.project.host?.projectId,record=r.project.host?.aiWorkspace;
+  if((record?.tasks?.length||record?.notes?.length)&&window.DKDSRecovery?.validProjectId?.(sameId)){
+    const open=state.projectTabs.find(t=>t.projectId===sameId);
+    if(open){
+      if(JSON.stringify(open.savedProject)!==JSON.stringify(r.project))
+        throw Error('此工程的另一份记录已打开。请先保存并关闭原标签，再打开所选版本；不会复制云端任务。');
+      deps.projectTabs.switchProjectTab(open.id);
+      setStatus('已转到打开的工程；保留当前修改与已有任务。');
+      return true;
+    }
+  }
   const path=String(r.path||'remote://dk-data-project.dkds.json');
   captureActiveProjectTab();
   const tab=blankProjectTab(projectBaseName(path));

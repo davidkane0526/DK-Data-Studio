@@ -219,3 +219,53 @@ test('Stopping a local wait never masquerades as verified service cancellation o
   assert.equal(await pending,null);assert.equal(aborts,1);assert.equal(s.tasks.get(id).status,'interrupted');
   assert(!JSON.stringify(s.model).includes('late answer'));
 });
+
+test('I5: no receipt persists across restart without retry or invented ID; an accepted receipt promotes the same task',async()=>{
+ const x=fixture(),s=await x.load(),api=x.service.methods,params={token:s.token};
+ await assert.rejects(api.beginResponse({token:'old'}));
+ const {id}=await api.beginResponse(params),t=s.tasks.get(id);
+ assert.equal(t.status,'requires-user');assert.equal(t.recovery,'receipt-unknown');assert(!t.resume&&!t.externalRunId);
+ assert.equal(t.limits.postRetries,0);
+ const reboot=fixture(x.db),restored=await reboot.load();assert.equal(restored.tasks.get(id).recovery,'receipt-unknown');
+ await assert.rejects(restored.tasks.remote(id));assert.equal(reboot.calls.length,0);
+ const ref={provider:'openai',model:'offline',baseUrl:'https://api.openai.com/v1',background:true,projectId:s.model.projectId,responseId:'resp_syn'};
+ const accepted=await api.trackResponse({...params,attemptId:id,resume:ref,status:'queued'});
+ assert.equal(accepted.id,id);assert.equal(t.externalRunId,'resp_syn');assert.equal(t.status,'waiting');
+ assert.equal((await api.trackResponse({...params,attemptId:id,resume:ref,status:'queued'})).id,id);assert.equal(s.model.tasks.length,1);
+});
+test('I5: a terminal cloud job cannot regress after a stale response, an offline reread or a lost cancel',async()=>{
+ const x=fixture(),s=await x.load();
+ const resume={provider:'openai',model:'offline',baseUrl:'https://api.openai.com/v1',projectId:s.model.projectId,responseId:'resp_final',background:true};
+ const item=await x.service.methods.trackResponse({token:s.token,resume,status:'completed'});
+ let polls=0,mode='queued';
+ x.win.DKDSConnectivity={agent:{prepareDocument:()=>({retrieve:async()=>{
+  polls++;if(mode==='offline')throw Error('Network timeout');return {responseId:'resp_final',status:mode,text:'unrecorded'};
+ }})}};
+ for(const status of ['queued','offline']){
+  mode=status;await assert.rejects(s.tasks.remote(item.id));assert.equal(s.tasks.get(item.id).status,'completed');
+ }
+ assert.equal(polls,3);await assert.rejects(s.tasks.remote(item.id,'cancel'));
+ const reboot=await fixture(x.db).load();assert.equal(reboot.tasks.get(item.id).status,'completed');
+});
+test('I5: keep partial data across project switch, two simultaneous completion signals, expired/exhausted grants, offline and cancel',async()=>{
+ const x=fixture(),a=await x.load(),source=x.current(),scope='fixtureScope',journal={runs:[]};
+ let analysis=0;
+ const grant={active:true,remaining:1,expiresAt:Date.now()+60000};
+ x.workflow({context:()=>journal,scopeMatches:id=>id===scope,authorization:()=>grant});
+ const admit=(s,id)=>s.tasks.admitCompletion({token:scope,runId:id,artifactIds:['A']});
+ const append=id=>journal.runs.push({id,state:'completed',artifactIds:['A']});
+ append('run1');const allowed=await Promise.all([admit(a,'run1'),admit(a,'run1')]);
+ for(const ok of allowed)if(ok)analysis++;assert.deepEqual(allowed,[true,false]);
+ assert(a.tasks.finishCompletion({token:scope,runId:'run1',ok:true}));assert(!a.tasks.finishCompletion({token:scope,runId:'run1',ok:true}));
+ const {id}=await a.submit({ids:['A','B','C'],oneStep:true});await a.tasks.idle();
+ const snapshot=structuredClone(a.tasks.get(id).outputs);assert.equal(snapshot.length,1);
+ x.switchTo(x.project('b'));assert.equal((await x.load()).model.tasks.length,0);x.switchTo(source);const back=await x.load();
+ for(const scenario of ['expired','offline','exhausted']){
+  grant.expiresAt=Date.now()+(scenario==='expired'?-1:60000);x.win.navigator.onLine=scenario!=='offline';grant.remaining=scenario==='exhausted'?0:1;
+  append(scenario);assert(!await admit(back,scenario));assert(!await admit(back,scenario));
+  assert.equal(back.model.tasks.find(t=>t.externalRunId===scenario).status,'requires-user');
+ }
+ back.tasks.stop(id);await back.tasks.idle();assert.equal(back.tasks.get(id).status,'cancelled');assert.deepEqual(back.tasks.get(id).outputs,snapshot);
+ const reboot=await fixture(x.db).load();assert.deepEqual(reboot.tasks.get(id).outputs,snapshot);assert.equal(analysis,1);
+ assert.deepEqual(x.calls.map(c=>c[0]),['data.artifacts.stats']);
+});

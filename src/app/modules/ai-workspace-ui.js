@@ -194,7 +194,8 @@ function open(s,onRetrieved=null){
         await s.submit({goal:t.goal,columns:t.template?.columns,ids:t.inputs.map(i=>i.id)});change('tasks');
       },'repeat'));
     }
-    if(t.type==='response'){
+    if(t.type==='response'&&!t.resume)row.append(text('没有收到云端任务编号。可能已提交，不会自动重发，也无法查询或远程取消。'));
+    if(t.type==='response'&&t.resume){
       row.append(text('云端 ID：'+t.externalRunId));
       if(busy)controls.append(button('停止等待',()=>s.tasks.stopQuery(t.id),'stop-query'));
       if(!busy)controls.append(button('查询结果',async()=>{

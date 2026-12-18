@@ -317,16 +317,23 @@
         const transfer=await session.transfer({selection,excerpt});
         if(!active())return;
         transfer.verify();
-        let result;
-        const options={...opts,validate:()=>transfer.verify(),onResult:row=>{if(active()){result=row;opts.onResult?.(row);}},
+        let result,attemptId;
+        const options={...opts,validate:()=>transfer.verify(),
+          beforeBackgroundSubmit:taskScope?async()=>{
+            if(!active())throw Error('工程已切换，尚未提交。');
+            attemptId=(await aiWorkspace('beginResponse',{token:taskScope})).id;
+          }:null,
+          onResult:async row=>{
+            if(!active())return;
+            result=row;
+            if(taskScope&&row.resume?.background)
+              await aiWorkspace('trackResponse',{token:taskScope,resume:row.resume,status:row.status,attemptId});
+            if(active())opts.onResult?.(row);
+          },
           onEvent:ev=>{if(active())opts.onEvent?.(ev);}};
         const prompt=promptFor(text,transfer,history);
         const content=await handle.send(prompt,options);
         if(!active())return;
-        if(taskScope&&result?.resume?.background){
-          await aiWorkspace('trackResponse',{token:taskScope,resume:result.resume,status:result.status});
-          if(!active())return;
-        }
         const {presetId,model}=agent.loadSettings();
         const evidence={provider:result?.provider||presetId,model:result?.actualModel||result?.model||model,responseId:result?.responseId,
           receivedAt:result?.receivedAt||new Date().toISOString(),compute:result?.compute,coverage:result?.coverage};
