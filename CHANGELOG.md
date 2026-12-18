@@ -1,3 +1,9 @@
+# 3.72.67
+
+- Record background AI submissions before sending them. If the initial response is lost, the project now shows that the request may have reached the provider; it does not submit it again. Delayed or failed status checks no longer turn a completed or cancelled task back into a running one.
+- Reopening a project with the same saved AI tasks returns to its existing tab without losing edits. To open a conflicting saved revision, the app explains how to close the current copy first. Ordinary copies without an AI journal still open independently.
+- Add reproducible offline checks for a business CSV from import to editable derived data and native chart export, and for interrupted AI tasks recovered in a fresh browser. These checks do not use a live model or instrument.
+
 # 3.72.66
 
 - An explicitly opted-in framed desktop TCP request can receive a bounded diagnostic receipt after a rejected response. It includes the failure reason and at most 64 KiB of the observed prefix; the failed session closes, and ordinary TCP calls keep their previous behavior.
