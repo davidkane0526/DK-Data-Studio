@@ -19,8 +19,26 @@ async function importFiles(){
   openImportWorkbench();
 }
 
+// Deliberately build replay closures here, outside the transaction frame:
+// neither a source column snapshot nor the outgoing plugin event is history.
+function columnHistoryEntry(tab,projectId,change,label){
+  const replay=forward=>{
+    if(!tab||activeProjectTab()!==tab||tab.projectId!==projectId)return false;
+    const store=state.artifactStore;
+    if(!store?.replayColumnChange(change,forward))return false;
+    if(state.artifactStore===store&&activeProjectTab()===tab){
+      const delta={upserts:[store.get(change.artifactId)],removedIds:[]};
+      publishOwnerArtifactDelta(store,delta,forward?'history-column-transaction-redo':'history-column-transaction-undo');
+    }
+    return true;
+  };
+  return {label,metadata:{kind:'artifact',operation:'column-transaction',artifactId:change.artifactId,columnId:change.columnId},
+    undo:()=>replay(false),redo:()=>replay(true)};
+}
+
 function artifactHostApi(){
   const emit=payload=>{
+    const store=state.artifactStore;
     window.DKDSPlugins?.events?.emit?.('data:artifacts-changed',payload);
     const collect=(entry,out={upserts:[],removedIds:[]})=>{
       if(!entry)return out;
@@ -30,17 +48,19 @@ function artifactHostApi(){
       else if(entry.type==='clear')out.removedIds.push(...(entry.ids||[]).map(String));
       return out;
     };
+    if(state.artifactStore!==store)return;
     const delta=collect(payload);pushArtifactDeltaToActivityWindows(delta,`artifact-${String(payload?.type||'change')}`);
   };
   const transactColumn=(buffer,mutate,options={})=>{
-    const artifactId=String(buffer?.owner?.artifactId||''),columnId=String(buffer?.owner?.columnId||''),columnKey=String(buffer?.owner?.columnKey||'');
-    const before=state.artifactStore?.get?.(artifactId),result=state.artifactStore?.transactColumn?.(buffer,mutate,options);
+    const store=state.artifactStore,tab=activeProjectTab(),projectId=tab?.projectId;
+    const captured=options?.history===false?null:{};
+    const result=store?.transactColumn?.(buffer,mutate,options,captured);
     if(!result?.changed)return result;
-    const after=state.artifactStore.get(artifactId);emit({type:'upsert',artifact:after,columnTransaction:true});
-    if(options?.history!==false&&before&&after){
-      const label=String(options?.label||`修改数据列 · ${columnKey||columnId}`);
-      recordProjectHistory({label,metadata:{kind:'artifact',operation:'column-transaction',artifactId,columnId},undo:()=>applyArtifactHistoryPatch({upserts:[before],removedIds:[]},'history-column-transaction-undo'),redo:()=>applyArtifactHistoryPatch({upserts:[after],removedIds:[]},'history-column-transaction-redo')});
+    if(captured?.change&&tab?.projectId===projectId&&tab?.artifactStore===store){
+      const label=String(options?.label||`修改数据列 · ${buffer.owner.columnKey||buffer.owner.columnId}`);
+      recordProjectHistory(columnHistoryEntry(tab,projectId,captured.change,label),tab);
     }
+    if(state.artifactStore===store&&activeProjectTab()===tab)emit({type:'upsert',artifact:store.get(result.artifactId),columnTransaction:true});
     return result;
   };
   const api={
@@ -57,6 +77,9 @@ function artifactHostApi(){
 
 function commitOwnerArtifactMutation(beforeRows,type='project-history'){
   const store=state.artifactStore,delta=diffArtifactRows(beforeRows,snapshotArtifactRows());
+  return publishOwnerArtifactDelta(store,delta,type);
+}
+function publishOwnerArtifactDelta(store,delta,type){
   if(delta.upserts.length||delta.removedIds.length){
     window.DKDSPlugins?.events?.emit?.('data:artifacts-changed',{type,artifactDelta:delta,artifacts:snapshotArtifactRows()});
     // The event can synchronously activate another project. Never broadcast

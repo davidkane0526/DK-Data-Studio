@@ -914,6 +914,7 @@ module.exports = {
       "file": "tests/test-v36878-column-access-benchmark.js",
       "args": []
     },
+    { "file": "tests/test-project-memory-savepoints.js", "args": [] },
     {
       "file": "tests/test-v36877-column-buffer-host-history.js",
       "args": []
@@ -3065,6 +3066,7 @@ module.exports = {
       "file": "tests/test-v36878-column-access-benchmark.js",
       "args": []
     },
+    { "file": "tests/test-project-memory-savepoints.js", "args": [] },
     {
       "file": "tests/test-v36877-column-buffer-host-history.js",
       "args": []

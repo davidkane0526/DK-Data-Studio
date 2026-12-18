@@ -56,23 +56,52 @@ function projectFingerprint(project){
   let text='';try{text=window.DKDSProjectFormat?.serializeProject?.(project)||JSON.stringify(project||{});}catch{text=JSON.stringify(project||{});}
   let hash=2166136261;for(let i=0;i<text.length;i++){hash^=text.charCodeAt(i);hash=Math.imul(hash,16777619);}return `${text.length}:${(hash>>>0).toString(16)}`;
 }
-function markProjectClean(tab,project=null){if(!tab)return;const snapshot=project||(tab.id===state.activeProjectTabId?makeProject():null);if(snapshot)tab.lastSavedFingerprint=projectFingerprint(snapshot);tab.dirty=false;tab.autosavedAt=Date.now();}
-async function refreshProjectDirty(tab=activeProjectTab()){
-  if(!tab||tab.id!==state.activeProjectTabId)return false;
-  const fingerprint=projectFingerprint(makeProject());
-  if(tab.lastSavedFingerprint===null){tab.lastSavedFingerprint=fingerprint;return false;}
-  const changed=tab.dirty!==(fingerprint!==tab.lastSavedFingerprint);
-  tab.dirty=fingerprint!==tab.lastSavedFingerprint;
-  return changed;
+function captureProjectCheckpoint(tab,project=null,saved=!!tab?.savedProject){
+  const active=tab===activeProjectTab(),store=active?state.artifactStore:tab?.artifactStore;
+  if(!tab||!store?.capturePersistedData||!deps?.projects?.projectSections)return null;
+  const {plugins,host}=project||deps.projects.projectSections(tab,active);
+  return {data:store.capturePersistedData(saved),sections:JSON.stringify([plugins,host])};
 }
+function matchesProjectCheckpoint(tab,checkpoint){
+  const active=tab===activeProjectTab(),store=active?state.artifactStore:tab?.artifactStore;
+  if(!store?.matchesPersistedData?.(checkpoint.data))return false;
+  // Plugin slices can change without any Store transaction (including in place).
+  // Run their registered serializers; compare their actual state, not just a flag.
+  const {plugins,host}=deps.projects.projectSections(tab,active);
+  return checkpoint.sections===JSON.stringify([plugins,host]);
+}
+function markProjectClean(tab,project=null,checkpoint=null){
+  if(!tab)return;
+  tab.savedCheckpoint=checkpoint||captureProjectCheckpoint(tab,project);
+  if(tab.savedCheckpoint){tab.dirty=!matchesProjectCheckpoint(tab,tab.savedCheckpoint);}
+  else{
+    const snapshot=project||(tab===activeProjectTab()?makeProject():null);
+    if(snapshot)tab.lastSavedFingerprint=projectFingerprint(snapshot);
+    tab.dirty=false;
+  }
+  tab.autosavedAt=Date.now();
+}
+function refreshActiveDirtyNow(tab){
+  if(!tab||tab!==activeProjectTab())return false;
+  const before=tab.dirty;
+  if(tab.savedCheckpoint)tab.dirty=!matchesProjectCheckpoint(tab,tab.savedCheckpoint);
+  else if(tab.lastSavedFingerprint===null&&!tab.dirty&&(tab.savedCheckpoint=captureProjectCheckpoint(tab)))return false;
+  else{
+    const fingerprint=projectFingerprint(makeProject());
+    if(tab.lastSavedFingerprint===null){if(!tab.dirty)tab.lastSavedFingerprint=fingerprint;return false;}
+    tab.dirty=fingerprint!==tab.lastSavedFingerprint;
+  }
+  return before!==tab.dirty;
+}
+async function refreshProjectDirty(tab=activeProjectTab()){return refreshActiveDirtyNow(tab);}
 function scheduleProjectDirtyCheck(tab=activeProjectTab()){
   if(!tab)return;const old=projectDirtyTimers.get(tab.id);if(old)clearTimeout(old);
   const timer=setTimeout(()=>{projectDirtyTimers.delete(tab.id);void refreshProjectDirty(tab).then(changed=>{if(changed)renderProjectTabs();});},1800);
   projectDirtyTimers.set(tab.id,timer);
 }
 function notifySystemHistory(reason='change',detail={}){try{window.dispatchEvent(new CustomEvent('dkds:history-changed',{detail:{scope:'project',reason,at:Date.now(),...detail}}));}catch{}}
-function recordProjectHistory(entry){
-  const tab=activeProjectTab(),ok=activeProjectHistory()?.record?.(entry)||false;
+function recordProjectHistory(entry,tab=activeProjectTab()){
+  const history=tab===activeProjectTab()?activeProjectHistory():tab?.history,ok=history?.record?.(entry)||false;
   if(ok){
     if(tab)tab.dirty=true;
     scheduleProjectDirtyCheck(tab);
@@ -124,7 +153,8 @@ function mountProjectTab(t){
     mode:t.mainView?.mode||'select'
   };
   if(window.DKDSPlugins?.project?.restore)window.DKDSPlugins.project.restore(t.pluginState||{});
-  setTimeout(()=>{if(t.id===state.activeProjectTabId&&t.lastSavedFingerprint===null&&!t.dirty){try{t.lastSavedFingerprint=projectFingerprint(makeProject());}catch{}}},0);
+  if(!t.savedCheckpoint&&t.lastSavedFingerprint===null&&!t.dirty)t.savedCheckpoint=captureProjectCheckpoint(t);
+  if(!t.savedCheckpoint)setTimeout(()=>{if(t===activeProjectTab()&&t.lastSavedFingerprint===null&&!t.dirty){try{t.lastSavedFingerprint=projectFingerprint(makeProject());}catch{}}},0);
 }
 
 function createProjectTab(title=null,activate=true){
@@ -159,7 +189,7 @@ function switchProjectTab(id){
 
 async function closeProjectTab(id){
   let t=state.projectTabs.find(q=>q.id===id);if(!t)return false;
-  if(t.id===state.activeProjectTabId){captureActiveProjectTab();const project=makeProject(),fp=projectFingerprint(project);if(t.lastSavedFingerprint!==null&&fp!==t.lastSavedFingerprint)t.dirty=true;}
+  if(t===activeProjectTab()){captureActiveProjectTab();refreshActiveDirtyNow(t);}
   const pendingBeforePrompt=projectDirtyTimers.get(t.id);if(pendingBeforePrompt){clearTimeout(pendingBeforePrompt);projectDirtyTimers.delete(t.id);}
   const hasContent=!!((t.artifactStore?.size?.()||0)||t.dirty||t.projectPath);
   let action='delete';
@@ -173,7 +203,11 @@ async function closeProjectTab(id){
   if(action==='save'){
     if(t.id!==state.activeProjectTabId)switchProjectTab(t.id);
     const saved=await saveProject({mode:t.projectPath?'current':undefined});if(!saved)return false;
-    t=activeProjectTab()||t;
+    // A completed write is not permission to close another tab or discard
+    // edits made after the bytes were captured.
+    if(activeProjectTab()!==t||!state.projectTabs.includes(t))return false;
+    refreshActiveDirtyNow(t);
+    if(t.dirty)return false;
   }
   const pending=projectDirtyTimers.get(t.id);if(pending){clearTimeout(pending);projectDirtyTimers.delete(t.id);}
   window.electronAPI?.disposeProjectActivityWindows?.(id);
@@ -220,4 +254,4 @@ function renderProjectTabs(){
   window.dispatchEvent(new CustomEvent('dkds:project-changed',{detail:{id:active?.id||'',title:active?.title||''}}));
 }
 
-module.exports=Object.freeze({configure, blankProjectTab, activeProjectTab, restoreProjectIdentity, activeProjectHistory, projectHistorySnapshot, projectFingerprint, markProjectClean, refreshProjectDirty, scheduleProjectDirtyCheck, notifySystemHistory, recordProjectHistory, undoProjectHistory, redoProjectHistory, captureActiveProjectTab, captureProjectScope, mountProjectTab, createProjectTab, switchProjectTab, closeProjectTab, renderProjectTabs, projectDirtyTimers});
+module.exports=Object.freeze({configure, blankProjectTab, activeProjectTab, restoreProjectIdentity, activeProjectHistory, projectHistorySnapshot, projectFingerprint, captureProjectCheckpoint, markProjectClean, refreshProjectDirty, scheduleProjectDirtyCheck, notifySystemHistory, recordProjectHistory, undoProjectHistory, redoProjectHistory, captureActiveProjectTab, captureProjectScope, mountProjectTab, createProjectTab, switchProjectTab, closeProjectTab, renderProjectTabs, projectDirtyTimers});

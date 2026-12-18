@@ -28,17 +28,25 @@ function preserveSavedMetadata(dataModel, saved){
     return old&&JSON.stringify(comparableProjectData(old))===JSON.stringify(comparableProjectData(row))?JSON.parse(JSON.stringify(old)):row;
   })};
 }
+// The dirty checker reads only the actual project slices, never instrument data.
+function projectSections(tab=activeProjectTab(),active=tab===activeProjectTab()){
+  const base=tab?.pluginState||{};
+  return {plugins:active?(window.DKDSPlugins?.project?.serialize?.(base)||base):base,
+    host:{...(tab?.savedProject?.host||{}),...(tab?.projectId?{projectId:tab.projectId}:{}),
+      ...(tab?.aiWorkspace?{aiWorkspace:JSON.parse(JSON.stringify(tab.aiWorkspace))}:{})}};
+}
 function makeProject(){
   const tab=activeProjectTab(),dataModel=preserveSavedMetadata(window.DKDSData.serializeStore(state.artifactStore,{includeTransient:false}),tab?.savedProject);
   const unchanged=tab?.savedProject&&JSON.stringify(comparableProjectData(dataModel))===JSON.stringify(comparableProjectData(tab.savedProject.dataModel));
+  // Capture the exact plugin/AI bytes before a native chooser can yield.
+  const sections=JSON.parse(JSON.stringify(projectSections(tab)));
   return {
     format:'dk-data-studio-project',
     schemaVersion:3,
     version:unchanged?tab.savedProject.version:'3.72.62',
     dataModel:dataModel,
-    plugins:window.DKDSPlugins?.project?.serialize?.(activeProjectTab()?.pluginState||{})||activeProjectTab()?.pluginState||{},
-    host:{...(tab?.savedProject?.host||{}),...(tab?.projectId?{projectId:tab.projectId}:{}),
-      ...(tab?.aiWorkspace?{aiWorkspace:JSON.parse(JSON.stringify(tab.aiWorkspace))}:{})}
+    plugins:sections.plugins,
+    host:{...sections.host}
   };
 }
 
@@ -101,6 +109,9 @@ async function saveProject(options={}){
     {...project,host:{...project.host}}:project;
   if(comparable!==project)delete comparable.host.projectId;
   if(mode==='current'&&state.projectPath&&tab?.savedProject&&JSON.stringify(comparable)===JSON.stringify(tab.savedProject)){setStatus('工程内容未变化，无需写入。');return state.projectPath;}
+  // Pair the saved bytes with their actual data revision before a file chooser
+  // or async write gives further edits (or another tab) a chance to run.
+  const checkpoint=deps.projectTabs.captureProjectCheckpoint?.(tab,project,true);
   const saved=await window.electronAPI.saveProject({
     mode,
     path:state.projectPath,
@@ -112,7 +123,7 @@ async function saveProject(options={}){
     // A native file chooser can outlive a tab switch. Only update the tab that supplied the bytes.
     if(tab){tab.projectPath=saved;tab.title=projectBaseName(saved);tab.savedProject=JSON.parse(JSON.stringify(project));}
     if(activeProjectTab()===tab){state.projectPath=saved;captureActiveProjectTab();}
-    markProjectClean(tab,project);
+    markProjectClean(tab,project,checkpoint);
     if(activeProjectTab()===tab)deps.projectTabs.scheduleProjectDirtyCheck?.(tab);
     renderProjectTabs();
     const verb=mode==='saveAs'?'工程已另存为':'工程已保存';
@@ -196,4 +207,4 @@ async function openProject(){
   }
 }
 
-module.exports=Object.freeze({configure, makeProject, chooseProjectSaveMode, saveProject, loadProjectIntoActive, openProjectPayload, openProjectBase64, openProject, projectSaveChoicePromise});
+module.exports=Object.freeze({configure, projectSections, makeProject, chooseProjectSaveMode, saveProject, loadProjectIntoActive, openProjectPayload, openProjectBase64, openProject, projectSaveChoicePromise});

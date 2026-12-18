@@ -438,6 +438,34 @@
     const out=deepClone(artifact);out.lineage=normalizeLineage(out.lineage||{parents:out.parents||out.parentId});return out;
   }
 
+  // Save points hold immutable Store-owned row references, not materialized tables.
+  // This also lets a restored/replaced Store compare against the same tab's save point.
+  const persistedCheckpoints=new WeakMap();
+  function equalPersistedValue(left,right,saved=false,provenance=false){
+    if(Object.is(left,right))return true;
+    if(!left||!right||typeof left!=='object'||typeof right!=='object')return false;
+    const a=Array.isArray(left)||isTypedSequence(left),b=Array.isArray(right)||isTypedSequence(right);
+    if(a||b){
+      if(!a||!b||left.length!==right.length)return false;
+      for(let i=0;i<left.length;i++)if(!equalPersistedValue(left[i],right[i],saved,provenance))return false;
+      return true;
+    }
+    const kind=Object.prototype.toString.call(left);
+    if(kind!==Object.prototype.toString.call(right))return false;
+    if(kind!=='[object Object]'){
+      // Structured-cloned metadata can include dates and other JSON-serializable
+      // values; empty enumerable keys alone do not establish equality.
+      try{return JSON.stringify(left)===JSON.stringify(right);}catch{return false;}
+    }
+    // Existing saved projects preserve regenerated timestamps and provenance IDs;
+    // apply exactly the same equivalence as project persistence.
+    const comparable=k=>!saved||!(k==='createdAt'||k==='updatedAt'||(provenance&&(k==='id'||k==='timestamp')));
+    const keys=Object.keys(left).filter(comparable);
+    if(keys.length!==Object.keys(right).filter(comparable).length)return false;
+    for(const key of keys)if(!Object.prototype.hasOwnProperty.call(right,key)||!equalPersistedValue(left[key],right[key],saved,key==='provenance'))return false;
+    return true;
+  }
+
   function createStore(initial=[]){
     const map=new Map();
     const listeners=new Set();
@@ -450,6 +478,8 @@
       if(!Ctor)return source.slice();
       for(let index=0;index<source.length;index++)if(typeof source[index]!=='number')return source.slice();
       if(kind!=='number'&&kind!=='float64'){try{validateColumnBufferValues(kind,source);}catch{return source.slice();}}
+      // Integer backings otherwise silently turn a missing value or -0 into +0.
+      if(COLUMN_BUFFER_RANGES[kind]&&source.some(v=>Number.isNaN(v)||Object.is(v,-0)))return source.slice();
       return new Ctor(source);
     }
     function createColumnBacking(column){return createNumericBacking(column?.values,column?.dtype);}
@@ -476,7 +506,7 @@
     function updateBufferRevisions(previous,next,stamp,knownChanged=null){const artifactId=String(next?.id||previous?.id||''),ids=knownChanged?Array.from(knownChanged,String):unrestrictedBufferIds(previous,next);for(const columnId of ids)bufferRevisions.set(bufferRevisionKey(artifactId,columnId),stamp);return ids;}
     function updateLineageEdges(id,previousParents=[],nextParents=[]){const child=String(id||''),before=new Set(safeArray(previousParents).map(String).filter(Boolean)),after=new Set(safeArray(nextParents).map(String).filter(Boolean));if(!child)return;for(const parent of before)if(!after.has(parent)){const children=childrenIndex.get(parent);children?.delete(child);if(children&&!children.size)childrenIndex.delete(parent);}for(const parent of after)if(!before.has(parent)){if(!childrenIndex.has(parent))childrenIndex.set(parent,new Set());childrenIndex.get(parent).add(child);}}
     function commitArtifact(hydrated,previous,type,extra={},knownChanged=null){map.set(hydrated.id,createStoreArtifact(hydrated));const stamp=bumpRevision(hydrated.id,hydrated.kind,previous?.kind);updateBufferRevisions(previous,hydrated,stamp,knownChanged);updateLineageEdges(hydrated.id,previous?.lineage?.parents,hydrated.lineage?.parents);emit(type,hydrated,extra);return stamp;}
-    function emit(type,artifact,extra={}){const event={type,artifact:artifact?materializeStoreArtifact(artifact):null,...extra};if(batchDepth){batchEvents.push(event);return;}for(const fn of listeners){try{fn(event);}catch(err){console.error(err);}}}
+    function emit(type,artifact,extra={}){if(!batchDepth&&!listeners.size)return;const event={type,artifact:artifact?materializeStoreArtifact(artifact):null,...extra};if(batchDepth){batchEvents.push(event);return;}for(const fn of listeners){try{fn(event);}catch(err){console.error(err);}}}
     function begin(){batchDepth++;return()=>endBatch();}
     function endBatch(){if(batchDepth>0)batchDepth--;if(!batchDepth&&batchEvents.length){const events=batchEvents.splice(0);for(const fn of listeners){try{fn({type:'batch',events});}catch(err){console.error(err);}}}}
     function lineage(id){const root=String(id||''),ancestors=[],descendants=[],seenUp=new Set(),seenDown=new Set(),up=[...(map.get(root)?.lineage?.parents||[])],down=[...(childrenIndex.get(root)||[])];while(up.length){const cur=up.shift();if(!cur||seenUp.has(cur))continue;seenUp.add(cur);const row=map.get(cur);if(row){ancestors.push(materializeStoreArtifact(row));up.push(...(row.lineage?.parents||[]));}}while(down.length){const cur=down.shift();if(!cur||seenDown.has(cur))continue;seenDown.add(cur);const row=map.get(cur);if(row){descendants.push(materializeStoreArtifact(row));down.push(...(childrenIndex.get(cur)||[]));}}return {id:root,artifact:map.has(root)?materializeStoreArtifact(map.get(root)):null,parents:(map.get(root)?.lineage?.parents||[]).map(id=>map.get(id)?materializeStoreArtifact(map.get(id)):null).filter(Boolean),children:[...(childrenIndex.get(root)||[])].map(id=>map.get(id)?materializeStoreArtifact(map.get(id)):null).filter(Boolean),ancestors,descendants};}
@@ -508,8 +538,58 @@
       const totalLength=Number(column.length??column.values?.length??0)||0,start=Math.min(startRaw,totalLength),end=Math.min(totalLength,start+limit),dtype=String(column.dtype||'number'),owner=Object.freeze({artifactId:String(artifact.id),columnId:String(column.id),columnKey:String(column.key)}),slice=isTypedSequence(column.values)?Array.from(column.values.subarray(start,end)):column.values.slice(start,end).map(value=>value&&typeof value==='object'?deepClone(value):value),values=Object.freeze(slice);
       return Object.freeze({version:COLUMN_RANGE_VERSION,owner,dtype,start,end,length:values.length,totalLength,artifactRevision:artifactRevisions.get(String(artifact.id))||0,bufferRevision:bufferRevisions.get(bufferRevisionKey(artifact.id,column.id))||0,values});
     }
+    // Only the changed column gets new backing. Unedited opaque Store-owned
+    // buffers, metadata and lineage can be shared; public reads are still detached.
+    function commitColumn(artifact,selected,values,updatedAt){
+      const next={...artifact,updatedAt,columns:artifact.columns.map(col=>col===selected?{...col,values:createNumericBacking(values,col.dtype)}:col)};
+      map.set(next.id,next);
+      const stamp=bumpRevision(next.id,next.kind);
+      updateBufferRevisions(artifact,next,stamp,[selected.id]);
+      emit('upsert',next);
+      return stamp;
+    }
+    // A contiguous edit needs no index buffer; sparse edits name only changed cells.
+    function columnChange(artifact,selected,draft,start,end,count,updatedAt){
+      const before=new Float64Array(count),after=new Float64Array(count);
+      const indices=end-start+1===count?null:new Uint32Array(count);
+      for(let i=start,j=0;i<=end;i++)if(!Object.is(selected.values[i],draft[i])){
+        if(indices)indices[j]=i;before[j]=selected.values[i];after[j++]=draft[i];
+      }
+      return {artifactId:artifact.id,columnId:selected.id,dtype:selected.dtype,length:draft.length,
+        beforeTime:artifact.updatedAt,afterTime:updatedAt,start,indices,before,after};
+    }
+    function replayColumnChange(change,forward){
+      const artifact=map.get(change.artifactId),selected=artifact?.columns?.find(col=>col.id===change.columnId);
+      if(!selected||selected.dtype!==change.dtype||selected.values.length!==change.length)return false;
+      const from=forward?change.before:change.after,to=forward?change.after:change.before;
+      // If a newer, unrecorded edit touched the same cells, never clobber it.
+      for(let j=0;j<from.length;j++)if(!Object.is(selected.values[change.indices?change.indices[j]:change.start+j],from[j]))return false;
+      const draft=sequenceArray(selected.values);
+      for(let j=0;j<to.length;j++)draft[change.indices?change.indices[j]:change.start+j]=to[j];
+      const expectedTime=forward?change.beforeTime:change.afterTime;
+      commitColumn(artifact,selected,draft,artifact.updatedAt===expectedTime?(forward?change.afterTime:change.beforeTime):nowIso());
+      return true;
+    }
+    function capturePersistedData(saved=false){
+      const token=Object.freeze({}),rows=[];
+      for(const row of map.values())if(!row.transient)rows.push(row);
+      persistedCheckpoints.set(token,{rows,saved,checked:new WeakMap([[api,{revision,equal:true}]])});
+      return token;
+    }
+    function matchesPersistedData(token){
+      const previous=persistedCheckpoints.get(token);
+      if(!previous)return false;
+      const checked=previous.checked.get(api);
+      if(checked?.revision===revision)return checked.equal;
+      let i=0,equal=true;
+      for(const row of map.values())if(!row.transient&&!equalPersistedValue(row,previous.rows[i++],previous.saved)){equal=false;break;}
+      equal=equal&&i===previous.rows.length;
+      previous.checked.set(api,{revision,equal});
+      return equal;
+    }
     const api={
       version:STORE_VERSION,
+      capturePersistedData,matchesPersistedData,replayColumnChange,
       add(artifact,{replace=false}={}){
         const hydrated=rehydrateArtifact(artifact);const v=validateArtifact(hydrated);if(!v.ok)throw new Error(v.errors.join(' '));
         const previous=map.get(hydrated.id),existed=!!previous;if(existed&&!replace)throw new Error(`Artifact already exists: ${hydrated.id}`);
@@ -537,7 +617,7 @@
       columnMetadata(id){const artifact=map.get(String(id));if(!artifact||artifact.kind!=='data.table')return null;return Object.freeze(artifact.columns.map(selected=>columnMetadataSnapshot(artifact,selected)));},
       readColumnRange(id,ref,options={}){const artifact=map.get(String(id));if(!artifact||artifact.kind!=='data.table')return null;const selected=column(artifact,ref);return selected?createColumnRangeSnapshot(artifact,selected,options):null;},
       columnBuffer(id,ref){const artifact=map.get(String(id));if(!artifact||artifact.kind!=='data.table')return null;const selected=column(artifact,ref);return selected?createColumnBufferSnapshot(artifact,selected):null;},
-      transactColumn(buffer,mutate,options={}){
+      transactColumn(buffer,mutate,options={},capture=null){
         const ownership=buffer&&typeof buffer==='object'?bufferSnapshots.get(buffer):null;
         if(!ownership)throw new Error('Column Buffer owner does not belong to this Artifact Store.');
         if(typeof mutate!=='function')throw new TypeError('Column Buffer transaction requires a synchronous mutator.');
@@ -551,10 +631,16 @@
         if(outcome&&typeof outcome.then==='function'){Promise.resolve(outcome).catch(()=>{});throw new TypeError('Column Buffer transaction mutator must be synchronous.');}
         if(draft.length!==selected.values.length)throw new RangeError('Column Buffer transaction cannot change column length.');
         validateColumnBufferValues(dtype,draft);
-        const changed=draft.some((value,index)=>!Object.is(value,selected.values[index]));
-        if(!changed)return {changed:false,artifactId:ownership.artifactId,columnId:ownership.columnId,artifactRevision:currentRevision,bufferRevision:currentBufferRevision,buffer};
-        const next=materializeStoreArtifact(artifact),nextColumn=next.columns.find(item=>String(item?.id)===ownership.columnId);
-        nextColumn.values=draft;nextColumn.length=draft.length;next.updatedAt=nowIso();const v=validateArtifact(next);if(!v.ok)throw new Error(v.errors.join(' '));commitArtifact(next,artifact,'upsert',{},[ownership.columnId]);
+        // The mutator can synchronously invoke other Store operations. Preserve
+        // unrelated edits and never commit over a replaced owner/backing.
+        const current=map.get(ownership.artifactId);
+        if(!current||current.columns?.find(col=>col.id===selected.id)!==selected)throw new Error('Column Buffer snapshot is stale after mutation.');
+        let start=-1,end=-1,count=0;
+        for(let i=0;i<draft.length;i++)if(!Object.is(draft[i],selected.values[i])){if(!count)start=i;end=i;count++;}
+        if(!count)return {changed:false,artifactId:ownership.artifactId,columnId:ownership.columnId,artifactRevision:currentRevision,bufferRevision:currentBufferRevision,buffer};
+        const updatedAt=nowIso();
+        if(capture)capture.change=columnChange(current,selected,draft,start,end,count,updatedAt);
+        commitColumn(current,selected,draft,updatedAt);
         const nextBuffer=api.columnBuffer(ownership.artifactId,ownership.columnId);
         return {changed:true,artifactId:ownership.artifactId,columnId:ownership.columnId,artifactRevision:nextBuffer.artifactRevision,bufferRevision:nextBuffer.bufferRevision,buffer:nextBuffer,label:String(options?.label||'')};
       }
