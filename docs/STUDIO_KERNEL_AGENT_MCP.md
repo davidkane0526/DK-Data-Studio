@@ -71,12 +71,11 @@ Complex plugin generation follows this loop:
 2. Search the packaged reference with `sdk.authoring.search`.
 3. Read exact contracts/types/templates with `sdk.authoring.read`.
 4. Inspect live `core.capabilities.list` and `data.flows.list` because installed plugins may extend the runtime beyond the static SDK.
-5. Generate a complete JSON package object. The response's `minimalPackage` is a schema-1 extension example, not an install request. Its top-level fields are `schema`, `manifest` and `files`; `files[manifest.entry]` contains the entry source as text. Generate the inline manifest from the same object. `packageFormat.required` lists manifest fields, not top-level keys.
-6. Call `plugin.package.validate` with `{package: minimalPackage}` (or your completed package). Validation neither authenticates the author nor grants approval to execute code.
-7. Call `plugin.package.install` only if the source is trusted, validation succeeds and installation is authorized.
-8. Check whether a restart is required. Verify activation through `plugin.list`, `core.capabilities.list`, activities/surfaces, or plugin diagnostics.
+5. Build the in-memory model. The contract returns a complete, working `minimalPackage`: `{schema: 1, manifest, files}`. Its entry registers a harmless `ping` capability. The manifest inside the entry must match the outer manifest. `packageFormat.required` lists **manifest** fields; `requiredPackage` lists the three **model** fields.
+6. **To test a generated model in Studio:** pass `{package: minimalPackage}` to `plugin.package.validate`. This checks the model; it does not install or run it. For an authorized local install, pass that same object to `plugin.package.install`, follow the returned restart status and check `plugin.list` / `core.capabilities.list`.
+7. **To deliver a plugin file:** use the [runnable ZIP quickstart](PLUGIN_PACKAGES.md#five-minute-zip-example). Save the source manifest as `plugin.json` and its files as source files, then run the official SDK packager. Do **not** rename the JSON model to `.dkplugin`: the Plugin Manager and update readers take ZIP bytes. A ZIP's own `plugin.json` and `integrity.json` are written by the packager, not by the caller.
 
-Use `sdk.authoring.describe` and `sdk.authoring.read` on `sdk/contract.json` for the bundled versions. Read `sdk/plugin-manifest.schema.json` and `docs/PLUGIN_PACKAGES.md` for the current envelope and manifest rules. The reference also contains TypeScript API definitions, UI/workspace/data-model guides and official plugin templates.
+Use `sdk.authoring.describe` for bundled versions. Use `sdk.authoring.read` on `docs/PLUGIN_PACKAGES.md` for the exact commands, `sdk/templates/algorithm-provider/plugin.js` for an executable source example, or `sdk/plugin-manifest.schema.json` for the manifest fields. The reference also contains TypeScript definitions, UI/workspace/data-model guides and the other official templates.
 
 ## 5. MCP resources
 

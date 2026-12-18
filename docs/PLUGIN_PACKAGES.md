@@ -70,6 +70,28 @@ Limits and Plugin API 1.19 layout safety are enforced before installation:
 - API 1.16 workspace CSS cannot own Core shell selectors/viewport geometry or silently clip semantic UI; the same rules are checked by the standalone SDK and again by the application installer.
 - SDK packages target Plugin API `1.19.0`; packages declaring any other Plugin API version are rejected before activation.
 
+## Five-minute ZIP example
+
+Start in the root of an **extracted SDK export** (or the DKDS repository) with Node.js 18+. The [complete algorithm template](../sdk/templates/algorithm-provider/plugin.js) registers `example.scale-y` through the public `ctx.analysis.algorithms` API. For example, scaling Y = [2, -3] by 2 returns [4, -6] without changing the input. It is an algorithm, not a new window.
+
+```sh
+node sdk/tools/dkds-plugin.js validate sdk/templates/algorithm-provider
+node sdk/tools/dkds-plugin.js package sdk/templates/algorithm-provider scale-y.dkplugin
+node sdk/tools/dkds-plugin.js inspect scale-y.dkplugin
+```
+
+The first command checks the [source manifest](../sdk/templates/algorithm-provider/plugin.json) and entry; the last checks the actual ZIP. Expect `packageFormat: 2`, ID `com.example.algorithm-provider` and the inventory of sources. Inspecting doesn't install the plugin or authenticate its publisher. To try it, choose **Plugin Manager → Install Plugin**, select **scale-y.dkplugin** and confirm the displayed ID/version; follow any restart prompt. For an update, keep the ID, raise the version in both the source manifest and entry declaration, and package again.
+
+**Starting with an Agent/MCP model instead?** The `minimalPackage` returned by [`plugin.authoring.contract`](STUDIO_KERNEL_AGENT_MCP.md#4-autonomous-plugin-authoring) already contains this other, two-file example in full: save `minimalPackage.manifest` as JSON in a new folder's `plugin.json`, and save the **unquoted text** in `minimalPackage.files["plugin.js"]` as its sibling `plugin.js`. For a folder named `ping-src`, run:
+
+```sh
+node sdk/tools/dkds-plugin.js validate ping-src
+node sdk/tools/dkds-plugin.js package ping-src ping.dkplugin
+node sdk/tools/dkds-plugin.js inspect ping.dkplugin
+```
+
+The resulting plugin has ID `ai.generated.example`. Only the ZIP is distributable. The in-memory object remains a valid input to the kernel tools; it is not a second file format. Both starting points use the same SDK validator, packager and installed-host readers.
+
 ## Build a package
 
 A complete external detector template is in:
