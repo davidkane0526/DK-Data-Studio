@@ -1,3 +1,8 @@
+# 3.72.63
+
+- Reduce memory use when editing table cells: undo and redo retain changed values rather than complete table copies.
+- Avoid serializing unchanged project data when checking the unsaved state; preserve undo-to-save-point behavior and edits during an asynchronous save.
+
 # 3.72.62
 
 - Consolidate Interface Settings into one desktop menu and Android drawer entry. Scale and density are available immediately; navigation, workspace layouts, status bar, table spacing and preference transfer are grouped under Advanced.
