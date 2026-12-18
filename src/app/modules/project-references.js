@@ -42,9 +42,17 @@ function descriptor(row){
     // A saved locator attests to what the reader saw when it was created.
     // A reopened project is NOT an active grant to that path or file.
     const loc=ref.locator,kind=format==='pdf'?'physical-pdf-page':'text-block';
-    const locator=loc?.kind===kind&&Number.isSafeInteger(loc.number)&&loc.number>0&&Number.isSafeInteger(loc.total)&&loc.total>=loc.number&&
-      Number.isSafeInteger(loc.start)&&Number.isSafeInteger(loc.end)&&loc.start>=0&&loc.end>=loc.start?
-      {kind,number:loc.number,total:loc.total,start:loc.start,end:loc.end,source:format==='pdf'?'pdf-text-layer':'utf8-chunk',verified:false}:null;
+    let locator=null;
+    if(loc?.kind===kind&&Number.isSafeInteger(loc.number)&&loc.number>0&&Number.isSafeInteger(loc.total)&&loc.total>=loc.number){
+      const page={kind,number:loc.number,total:loc.total};
+      if(format==='pdf'&&loc.source==='pdf-page-image'){
+        const {width,height,bytes,sha256}=loc.image||{};
+        if([width,height,bytes].every(n=>Number.isSafeInteger(n)&&n>0)&&/^[a-f0-9]{64}$/.test(sha256))
+          locator={...page,source:'pdf-page-image',image:{width,height,bytes,sha256},verified:false};
+      }else if(Number.isSafeInteger(loc.start)&&Number.isSafeInteger(loc.end)&&loc.start>=0&&loc.end>=loc.start){
+        locator={...page,start:loc.start,end:loc.end,source:format==='pdf'?'pdf-text-layer':'utf8-chunk',verified:false};
+      }
+    }
     return {id,artifactRevision:revision,name,fileFormatHint:format,sizeBytes:ref.sizeBytes,sha256:ref.sha256,locator,
       referenceOnly:true,contentRead:false,titleVerified:false,documentIdentityVerified:false};
   }

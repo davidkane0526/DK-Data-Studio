@@ -36,6 +36,7 @@
 .dkai-chat .dkai-doc-select{min-width:0;width:100%}
 .dkai-chat .dkai-doc-preview{min-width:0;max-height:240px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;margin:0}
 .dkai-chat .dkai-doc-preview:not(:empty){padding:8px}
+.dkai-chat .dkai-doc-image{max-width:100%;max-height:240px;object-fit:contain;justify-self:start}
 .dkai-chat .dkai-doc-advanced{min-width:0;max-height:240px;overflow:auto;overflow-wrap:anywhere}
 .dkai-chat .dkai-chat-model{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .dkai-chat .dkai-msg-meta{overflow-wrap:anywhere}

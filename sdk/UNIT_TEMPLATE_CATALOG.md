@@ -1534,7 +1534,7 @@ This census is generated from frozen native plugin source and is migration evide
 |---|---:|---:|---:|---:|
 | `_template` | 0 | 0 | 0 | 0 |
 | `aurora-pop-theme` | 0 | 0 | 0 | 0 |
-| `connectivity-center` | 28 | 7 | 14 | 4 |
+| `connectivity-center` | 34 | 7 | 14 | 4 |
 | `data-center` | 20 | 2 | 1 | 1 |
 | `flexible-import` | 0 | 0 | 0 | 0 |
 | `pulse-analysis` | 8 | 0 | 0 | 0 |
@@ -2030,7 +2030,7 @@ This census is generated directly from the frozen native plugin source. It is re
 |---|---:|---:|---:|---:|---:|
 | `_template` | 0 | 0 | 0 | 0 | 0 |
 | `aurora-pop-theme` | 0 | 0 | 0 | 0 | 0 |
-| `connectivity-center` | 43 | 20 | 6 | 4 | 2 |
+| `connectivity-center` | 45 | 20 | 6 | 4 | 2 |
 | `data-center` | 3 | 0 | 0 | 0 | 0 |
 | `flexible-import` | 0 | 0 | 0 | 0 | 0 |
 | `pulse-analysis` | 0 | 0 | 0 | 1 | 0 |

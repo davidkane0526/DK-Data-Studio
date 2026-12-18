@@ -20,6 +20,11 @@
         <span id="dkaiDocEvidence" class="dkds-meta"></span>
         <pre id="dkaiDocText" class="dkai-doc-preview dkds-surface-muted" tabindex="0"></pre>
         <button type="button" id="dkaiUsePage" disabled>仅发上面这段文字，不发原件</button>
+        <div id="dkaiImageControls" class="dkai-line hidden">
+          <button type="button" id="dkaiReadImage">预览此页图片</button>
+          <button type="button" id="dkaiUseImage" disabled>仅发这页图片</button>
+        </div>
+        <img id="dkaiPageImage" class="dkai-doc-image hidden" alt="本机生成的当前物理页图片预览">
       </div>
       <div class="dkai-field">
         <label for="dkaiDataSelect">附带工程数据（可选）</label>
@@ -57,7 +62,8 @@
     const on=(selector,event,fn)=>dom.on($(selector),event,fn);
     const click=(selector,fn)=>on(selector,'click',e=>{if(e.isTrusted)fn(e);});
     const initialHint=$('#dkaiChatHint').textContent;
-    let previous,draftChanged=false,pendingPicker,attachment,request,reading=0,view,searchTerm='',tables=[],prior,excerpt,selection;
+    const pageImage=part=>part?.source==='pdf-page-image';
+    let previous,draftChanged=false,pendingPicker,attachment,request,reading=0,view,imageView,previewUrl,searchTerm='',tables=[],prior,excerpt,selection;
     const answers=new Map();
     const advanced=agent.renderAdvancedControls?.($('#dkaiAdvanced'),{
       saveResult:async file=>{
@@ -75,11 +81,12 @@
       return item===attachment&&item.current()&&item.target===targetKey();
     }
     function readPositions(part){
-      return (part.source==='pdf-text-layer'?'PDF 物理页 ':'UTF-8 文本块 ')+part.number+'/'+part.total+
+      return (part.source==='utf8-chunk'?'UTF-8 文本块 ':'PDF 物理页 ')+part.number+'/'+part.total+
         (part.totalChunks>1?' · 字符 '+(part.start+1)+'–'+part.end:'');
     }
     function contextLabel(){
-      const parts=[excerpt?readPositions(excerpt)+'（仅文字层）':attachment?.raw?'完整原件':'未选文字'];
+      const parts=[excerpt?readPositions(excerpt)+(pageImage(excerpt)?' · PNG '+excerpt.image.width+'×'+excerpt.image.height+
+        ' · '+fmt(excerpt.image.bytes):'（仅文字）'):attachment?.raw?'完整原件':'未选文档范围'];
       if(selection)parts.push(selection.columns.length+' 列 · '+selection.first+'–'+selection.last+' 行');
       return parts.join(' + ');
     }
@@ -101,8 +108,26 @@
       $('#dkaiUploadPdf').disabled=true;
       $('#dkaiSend').setAttribute('aria-label','发送所选内容和问题');
     }
+    function clearImagePreview(){
+      if(previewUrl)URL.revokeObjectURL(previewUrl);
+      previewUrl=null;imageView=null;
+      $('#dkaiPageImage').removeAttribute('src');
+      $('#dkaiUseImage').disabled=true;
+      show('#dkaiPageImage',false);
+    }
+    function showImage(part){
+      clearImagePreview();
+      previewUrl=URL.createObjectURL(part.file);
+      imageView=part;
+      $('#dkaiPageImage').src=previewUrl;
+      show('#dkaiPageImage',true);
+      $('#dkaiUseImage').disabled=false;
+      message('#dkaiDocEvidence',readPositions(part)+' · 本机预览 PNG '+part.image.width+'×'+part.image.height+
+        ' · '+fmt(part.image.bytes)+' · PDF SHA-256 '+part.sha256.slice(0,12));
+    }
     function hideDrawer(){
       reading++;previous=null;draftChanged=false;
+      clearImagePreview();
       show('#dkaiDocumentPanel',false);
     }
     function reset({project=false,note=''}={}){
@@ -149,7 +174,7 @@
         if(!current()||pendingPicker!==current||target!==targetKey()){session.close();return;}
         attachment={file,current,session,target,label,raw,readable,textLabel:readable&&raw?agent.prepareDocument().label:label};
         hideMentions();scopeChanged();$('#dkaiInput').focus();
-        if(!raw){openDrawer();feedback('当前接口不能直接发送此原件，请选择一段文字。');}
+        if(!raw){openDrawer();feedback('当前接口不能直接发送此原件，请选择支持的文档范围。');}
       }catch(error){if(current()&&pendingPicker===current)status(error.message);}
       finally{if(pendingPicker===current)pendingPicker=null;}
     });
@@ -167,6 +192,9 @@
       const isPdf=/\.pdf$/i.test(attachment.file.name);
       message('#dkaiLocator',isPdf?'PDF 物理页':'文本块');
       show('#dkaiReadable',attachment.readable);
+      show('#dkaiImageControls',isPdf);
+      if(pageImage(excerpt))showImage(excerpt);
+      if(excerpt)$('#dkaiPage').value=String(excerpt.number);
       $('#dkaiOriginal').disabled=!attachment.raw;
       tables=attachment.session.tables();
       $('#dkaiDataSelect').innerHTML='<option value="">不附带工程数据</option>'+tables.map((row,index)=>
@@ -218,8 +246,8 @@
       hideDrawer();describe();
     });
     click('#dkaiApplyDoc',()=>{
-      if(draftChanged){feedback('请明确选择「仅发上面这段文字」或「使用原件」。');return;}
-      if(!attachment?.raw&&!excerpt){feedback('选择文件中的一段文字后才能发送。');return;}
+      if(draftChanged){feedback('请选择仅发预览的文字或图片，或者明确选择「使用原件」。');return;}
+      if(!attachment?.raw&&!excerpt){feedback('请选择当前接口支持的文档范围。');return;}
       if(chooseData(true)){hideDrawer();describe();}
     });
     on('#dkaiDataSelect','change',()=>{
@@ -238,6 +266,8 @@
     });
     click('#dkaiOriginal',()=>{
       if(!attachment?.raw)return;
+      reading++;clearImagePreview();
+      message('#dkaiDocEvidence','');
       draftChanged=false;excerpt=null;scopeChanged();feedback('将发送完整原件。');
     });
     async function read(action){
@@ -250,6 +280,7 @@
       const more=action==='more'&&searchTerm===term&&view?.match!==undefined;
       const start=more?view.number:1,offset=more?view.start+view.match+Math.max(1,term.length):0;
       draftChanged=true;
+      view=null;clearImagePreview();
       $('#dkaiUsePage').disabled=true;
       feedback('正在本机读取，不上传…');message('#dkaiDocText','');message('#dkaiDocEvidence','');
       try{
@@ -274,7 +305,8 @@
         }else {body.textContent=part.text;body.scrollTop=0;}
         const empty=!part.text.trim();
         $('#dkaiUsePage').disabled=empty;
-        feedback(empty?'本页没有可提取文字，未进行 OCR。只有选择原件才能发送图片。':'仅预览。要排除其他页，请点「仅发上面这段文字」。');
+        feedback(empty?(part.source==='pdf-text-layer'?'本页没有可提取文字，未进行 OCR。可预览此页图片。':'这段没有可发送的文字。'):
+          '仅预览。要排除其他页，请点「仅发上面这段文字」。');
       }catch(error){if(valid())feedback(error.message);}
     }
     for(const [id,action] of [['ReadPage','read'],['PrevPage','prev'],['NextPage','next'],['Find','find'],['More','more']])
@@ -284,9 +316,42 @@
       if(!view?.text.trim())return;
       draftChanged=false;excerpt=view;scopeChanged();feedback('只会发送：'+contextLabel()+'。');
     });
+    // A typed page number is not permission to transmit that page. Require
+    // a successful preview, explicit selection, Apply and the usual Send.
+    on('#dkaiPage','input',()=>{
+      reading++;view=null;clearImagePreview();
+      draftChanged=true;$('#dkaiUsePage').disabled=true;
+      message('#dkaiDocText','');message('#dkaiDocEvidence','');
+      feedback('先在本机预览要发送的页。');
+    });
+    click('#dkaiReadImage',async()=>{
+      const item=attachment;
+      if(!item||!stillHere(item)||!item.file.name.toLowerCase().endsWith('.pdf'))return;
+      const key=++reading, valid=()=>key===reading&&stillHere(item);
+      const button=$('#dkaiReadImage'),number=Number($('#dkaiPage').value);
+      draftChanged=true;view=null;clearImagePreview();
+      button.disabled=true;$('#dkaiUsePage').disabled=true;
+      message('#dkaiDocText','');message('#dkaiDocEvidence','');
+      feedback('正在本机生成这页图片，不上传…');
+      try{
+        const part=await item.session.reader.renderImage(number);
+        if(!valid())return;
+        showImage(part);
+        feedback('预览的 PNG 就是将发送的内容。不会发送 PDF 或其他页。');
+      }catch(error){if(valid())feedback(error.message);}
+      finally{button.disabled=false;}
+    });
+    click('#dkaiUseImage',()=>{
+      if(!imageView)return;
+      try{agent.prepareAttachment(imageView.file);}
+      catch{feedback('当前接口不能发送图片，未发送文件。');return;}
+      draftChanged=false;excerpt=imageView;scopeChanged();feedback('只会发送：'+contextLabel()+'。');
+    });
     function promptFor(question,transfer,history){
       const parts=[];
-      if(excerpt)parts.push({source:readPositions(excerpt),evidence:excerpt.source,text:excerpt.text});
+      if(pageImage(excerpt))parts.push({source:readPositions(excerpt),evidence:'pdf-page-image',
+        pdfSha256:transfer.document.sha256,pngSha256:excerpt.image.sha256});
+      else if(excerpt)parts.push({source:readPositions(excerpt),evidence:excerpt.source,text:excerpt.text});
       if(transfer.context)parts.push({source:'显式选择的工程表范围',data:transfer.context});
       if(history)parts.push({source:'上一轮问答，回答属于模型推断',...history});
       if(!parts.length)return question;
@@ -299,12 +364,13 @@
       if(!text){input.focus();status('请先输入问题。');return;}
       if(hasRefs()){status('请先移除 @ 引用，或退出独立文档和云端模式。');return;}
       if(item&&!stillHere(item)){targetChanged();return;}
-      if(item&&!excerpt&&!item.raw){openDrawer();feedback('请选择要发送的一段文字。');return;}
+      if(item&&!excerpt&&!item.raw){openDrawer();feedback('请选择当前接口支持的文档范围。');return;}
       const history=prior&&$('#dkaiFollow').checked?prior:null;
       const current=agent.captureProjectScope();
       const opts=advanced?.options()||{};
       let handle;
-      try{handle=item&&!excerpt?agent.prepareAttachment(item.file):agent.prepareDocument();}
+      const file=pageImage(excerpt)?excerpt.file:item&&!excerpt?item.file:null;
+      try{handle=file?agent.prepareAttachment(file):agent.prepareDocument();}
       catch(err){status(err.message);return;}
       const token=request={handle},active=()=>request===token&&current()&&handle.current()&&(!item||stillHere(item));
       setBusy(true,'waiting');
@@ -341,7 +407,8 @@
         if(evidence.responseId)answers.set(evidence.responseId,{transfer,evidence,queued});
         const context=item?contextLabel():'仅本次问题';
         const receipt=context+' · '+handle.label+(history?' · 含上轮问答':'')+(transfer.table?' · 数据校验 '+transfer.table.fingerprint:'');
-        const source=excerpt?readPositions(excerpt)+' · 仅文字层已提取':'模型所述来源与页码未经本机核验';
+        const source=excerpt?readPositions(excerpt)+' · '+(pageImage(excerpt)?'本机生成选页 PNG':excerpt.source==='pdf-text-layer'?'仅文字层已提取':'本机文本'):
+          '模型所述来源与页码未经本机核验';
         append({role:'user',display:(item?item.file.name+' · ':'')+text,pdfTurn:true,receipt},
           {role:'assistant',content,pdfTurn:true,receipt:queued?'云端处理中':source+(evidence.compute?.verified?' · 有服务商执行记录':' · AI 生成，非实测'),
             save:queued?null:()=>transfer.saveResult({...evidence,text:result?.structured?result.text:content})});

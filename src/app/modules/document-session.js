@@ -136,8 +136,9 @@ function openDocumentSession({file,store,artifacts,references}){
     const sha256=await reader.revision();
     guard();
     if(excerpt&&(!reader.owns(excerpt)||excerpt.sha256!==sha256))throw Error('所选内容与本地文档版本不一致。');
-    const locator=excerpt?{kind:excerpt.source==='pdf-text-layer'?'physical-pdf-page':'text-block',number:excerpt.number,
-      total:excerpt.total,start:excerpt.start,end:excerpt.end,source:excerpt.source}:null;
+    const locator=excerpt?{kind:excerpt.source==='utf8-chunk'?'text-block':'physical-pdf-page',number:excerpt.number,
+      total:excerpt.total,source:excerpt.source,
+      ...(excerpt.source==='pdf-page-image'?{image:excerpt.image}:{start:excerpt.start,end:excerpt.end})}:null;
     return {name:cleanName(file.name),sizeBytes:file.size,sha256,locator};
   }
   async function remember(excerpt){

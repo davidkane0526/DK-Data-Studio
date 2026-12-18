@@ -328,7 +328,25 @@
         },
         {
           "file": "src/plugins/connectivity-center/agent-documents.js",
-          "line": 32,
+          "line": 24,
+          "tag": "button",
+          "id": "dkaiReadImage",
+          "type": "button",
+          "className": "",
+          "label": "预览此页图片"
+        },
+        {
+          "file": "src/plugins/connectivity-center/agent-documents.js",
+          "line": 25,
+          "tag": "button",
+          "id": "dkaiUseImage",
+          "type": "button",
+          "className": "",
+          "label": "仅发这页图片"
+        },
+        {
+          "file": "src/plugins/connectivity-center/agent-documents.js",
+          "line": 37,
           "tag": "button",
           "id": "dkaiPreview",
           "type": "button",
@@ -337,7 +355,7 @@
         },
         {
           "file": "src/plugins/connectivity-center/agent-documents.js",
-          "line": 40,
+          "line": 45,
           "tag": "button",
           "id": "dkaiApplyDoc",
           "type": "button",
@@ -346,7 +364,7 @@
         },
         {
           "file": "src/plugins/connectivity-center/agent-documents.js",
-          "line": 46,
+          "line": 51,
           "tag": "button",
           "id": "dkaiScope",
           "type": "button",
@@ -355,7 +373,7 @@
         },
         {
           "file": "src/plugins/connectivity-center/agent-documents.js",
-          "line": 46,
+          "line": 51,
           "tag": "button",
           "id": "dkaiRemovePdf",
           "type": "button",
@@ -364,7 +382,7 @@
         },
         {
           "file": "src/plugins/connectivity-center/agent-documents.js",
-          "line": 49,
+          "line": 54,
           "tag": "button",
           "id": "dkaiUploadPdf",
           "type": "button",
@@ -654,7 +672,7 @@
         },
         {
           "file": "src/plugins/connectivity-center/agent-documents.js",
-          "line": 30,
+          "line": 35,
           "tag": "input",
           "id": "dkaiDataFrom",
           "type": "number",
@@ -663,7 +681,7 @@
         },
         {
           "file": "src/plugins/connectivity-center/agent-documents.js",
-          "line": 31,
+          "line": 36,
           "tag": "input",
           "id": "dkaiDataTo",
           "type": "number",
@@ -672,7 +690,7 @@
         },
         {
           "file": "src/plugins/connectivity-center/agent-documents.js",
-          "line": 48,
+          "line": 53,
           "tag": "input",
           "id": "dkaiPdfFile",
           "type": "file",
@@ -791,7 +809,7 @@
       "selects": [
         {
           "file": "src/plugins/connectivity-center/agent-documents.js",
-          "line": 26,
+          "line": 31,
           "tag": "select",
           "id": "dkaiDataSelect",
           "type": "",
@@ -876,7 +894,7 @@
       "tables": [
         {
           "file": "src/plugins/connectivity-center/agent-documents.js",
-          "line": 206,
+          "line": 234,
           "tag": "table",
           "id": "",
           "type": "",
@@ -904,7 +922,7 @@
       "checks": [
         {
           "file": "src/plugins/connectivity-center/agent-documents.js",
-          "line": 45,
+          "line": 50,
           "tag": "input",
           "id": "dkaiFollow",
           "type": "checkbox",
@@ -913,7 +931,7 @@
         },
         {
           "file": "src/plugins/connectivity-center/agent-documents.js",
-          "line": 189,
+          "line": 217,
           "tag": "input",
           "id": "",
           "type": "checkbox",
@@ -940,7 +958,7 @@
         }
       ],
       "counts": {
-        "buttons": 43,
+        "buttons": 45,
         "inputs": 17,
         "selects": 6,
         "textareas": 3,

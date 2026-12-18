@@ -906,7 +906,25 @@
           },
           {
             "file": "src/plugins/connectivity-center/agent-documents.js",
-            "line": 32,
+            "line": 24,
+            "tag": "button",
+            "id": "dkaiReadImage",
+            "type": "button",
+            "className": "",
+            "label": "预览此页图片"
+          },
+          {
+            "file": "src/plugins/connectivity-center/agent-documents.js",
+            "line": 25,
+            "tag": "button",
+            "id": "dkaiUseImage",
+            "type": "button",
+            "className": "",
+            "label": "仅发这页图片"
+          },
+          {
+            "file": "src/plugins/connectivity-center/agent-documents.js",
+            "line": 37,
             "tag": "button",
             "id": "dkaiPreview",
             "type": "button",
@@ -915,7 +933,7 @@
           },
           {
             "file": "src/plugins/connectivity-center/agent-documents.js",
-            "line": 40,
+            "line": 45,
             "tag": "button",
             "id": "dkaiApplyDoc",
             "type": "button",
@@ -924,7 +942,7 @@
           },
           {
             "file": "src/plugins/connectivity-center/agent-documents.js",
-            "line": 46,
+            "line": 51,
             "tag": "button",
             "id": "dkaiScope",
             "type": "button",
@@ -933,7 +951,7 @@
           },
           {
             "file": "src/plugins/connectivity-center/agent-documents.js",
-            "line": 46,
+            "line": 51,
             "tag": "button",
             "id": "dkaiRemovePdf",
             "type": "button",
@@ -942,7 +960,7 @@
           },
           {
             "file": "src/plugins/connectivity-center/agent-documents.js",
-            "line": 49,
+            "line": 54,
             "tag": "button",
             "id": "dkaiUploadPdf",
             "type": "button",
@@ -1232,7 +1250,7 @@
           },
           {
             "file": "src/plugins/connectivity-center/agent-documents.js",
-            "line": 30,
+            "line": 35,
             "tag": "input",
             "id": "dkaiDataFrom",
             "type": "number",
@@ -1241,7 +1259,7 @@
           },
           {
             "file": "src/plugins/connectivity-center/agent-documents.js",
-            "line": 31,
+            "line": 36,
             "tag": "input",
             "id": "dkaiDataTo",
             "type": "number",
@@ -1250,7 +1268,7 @@
           },
           {
             "file": "src/plugins/connectivity-center/agent-documents.js",
-            "line": 48,
+            "line": 53,
             "tag": "input",
             "id": "dkaiPdfFile",
             "type": "file",
@@ -1369,7 +1387,7 @@
         "selects": [
           {
             "file": "src/plugins/connectivity-center/agent-documents.js",
-            "line": 26,
+            "line": 31,
             "tag": "select",
             "id": "dkaiDataSelect",
             "type": "",
@@ -1454,7 +1472,7 @@
         "tables": [
           {
             "file": "src/plugins/connectivity-center/agent-documents.js",
-            "line": 206,
+            "line": 234,
             "tag": "table",
             "id": "",
             "type": "",
@@ -1482,7 +1500,7 @@
         "checks": [
           {
             "file": "src/plugins/connectivity-center/agent-documents.js",
-            "line": 45,
+            "line": 50,
             "tag": "input",
             "id": "dkaiFollow",
             "type": "checkbox",
@@ -1491,7 +1509,7 @@
           },
           {
             "file": "src/plugins/connectivity-center/agent-documents.js",
-            "line": 189,
+            "line": 217,
             "tag": "input",
             "id": "",
             "type": "checkbox",
@@ -1518,7 +1536,7 @@
           }
         ],
         "counts": {
-          "buttons": 43,
+          "buttons": 45,
           "inputs": 17,
           "selects": 6,
           "textareas": 3,
@@ -1531,7 +1549,7 @@
         "states": [
           {
             "file": "src/plugins/connectivity-center/agent-documents.js",
-            "line": 88,
+            "line": 95,
             "kind": "property",
             "raw": "checked",
             "state": "checked",
@@ -1539,7 +1557,7 @@
           },
           {
             "file": "src/plugins/connectivity-center/agent-documents.js",
-            "line": 101,
+            "line": 108,
             "kind": "property",
             "raw": "disabled",
             "state": "enabled",
@@ -1547,7 +1565,7 @@
           },
           {
             "file": "src/plugins/connectivity-center/agent-documents.js",
-            "line": 119,
+            "line": 115,
             "kind": "property",
             "raw": "disabled",
             "state": "enabled",
@@ -1555,7 +1573,7 @@
           },
           {
             "file": "src/plugins/connectivity-center/agent-documents.js",
-            "line": 170,
+            "line": 124,
             "kind": "property",
             "raw": "disabled",
             "state": "enabled",
@@ -1563,7 +1581,23 @@
           },
           {
             "file": "src/plugins/connectivity-center/agent-documents.js",
-            "line": 216,
+            "line": 144,
+            "kind": "property",
+            "raw": "disabled",
+            "state": "enabled",
+            "property": "disabled"
+          },
+          {
+            "file": "src/plugins/connectivity-center/agent-documents.js",
+            "line": 198,
+            "kind": "property",
+            "raw": "disabled",
+            "state": "enabled",
+            "property": "disabled"
+          },
+          {
+            "file": "src/plugins/connectivity-center/agent-documents.js",
+            "line": 244,
             "kind": "property",
             "raw": "checked",
             "state": "checked",
@@ -1571,7 +1605,7 @@
           },
           {
             "file": "src/plugins/connectivity-center/agent-documents.js",
-            "line": 253,
+            "line": 284,
             "kind": "property",
             "raw": "disabled",
             "state": "enabled",
@@ -1579,7 +1613,7 @@
           },
           {
             "file": "src/plugins/connectivity-center/agent-documents.js",
-            "line": 276,
+            "line": 307,
             "kind": "property",
             "raw": "disabled",
             "state": "enabled",
@@ -1587,7 +1621,39 @@
           },
           {
             "file": "src/plugins/connectivity-center/agent-documents.js",
-            "line": 54,
+            "line": 323,
+            "kind": "property",
+            "raw": "disabled",
+            "state": "enabled",
+            "property": "disabled"
+          },
+          {
+            "file": "src/plugins/connectivity-center/agent-documents.js",
+            "line": 333,
+            "kind": "property",
+            "raw": "disabled",
+            "state": "enabled",
+            "property": "disabled"
+          },
+          {
+            "file": "src/plugins/connectivity-center/agent-documents.js",
+            "line": 333,
+            "kind": "property",
+            "raw": "disabled",
+            "state": "enabled",
+            "property": "disabled"
+          },
+          {
+            "file": "src/plugins/connectivity-center/agent-documents.js",
+            "line": 342,
+            "kind": "property",
+            "raw": "disabled",
+            "state": "enabled",
+            "property": "disabled"
+          },
+          {
+            "file": "src/plugins/connectivity-center/agent-documents.js",
+            "line": 59,
             "kind": "class",
             "raw": "hidden",
             "state": "visible",
@@ -1771,21 +1837,21 @@
           },
           {
             "file": "src/plugins/connectivity-center/agent-documents.js",
-            "line": 34,
+            "line": 39,
             "name": "tabindex",
             "value": "0",
             "kind": "static-attribute"
           },
           {
             "file": "src/plugins/connectivity-center/agent-documents.js",
-            "line": 39,
+            "line": 44,
             "name": "role",
             "value": "status",
             "kind": "static-attribute"
           },
           {
             "file": "src/plugins/connectivity-center/agent-documents.js",
-            "line": 47,
+            "line": 52,
             "name": "role",
             "value": "status",
             "kind": "static-attribute"
@@ -1815,14 +1881,14 @@
         "a11y": [
           {
             "file": "src/plugins/connectivity-center/agent-documents.js",
-            "line": 102,
+            "line": 109,
             "name": "aria-label",
             "value": "发送所选内容和问题",
             "kind": "dynamic-aria"
           },
           {
             "file": "src/plugins/connectivity-center/agent-documents.js",
-            "line": 121,
+            "line": 146,
             "name": "aria-label",
             "value": "发送",
             "kind": "dynamic-aria"
@@ -1915,7 +1981,7 @@
         "keyboard": [
           {
             "file": "src/plugins/connectivity-center/agent-documents.js",
-            "line": 282,
+            "line": 314,
             "key": "Enter"
           },
           {
@@ -1935,7 +2001,7 @@
           }
         ],
         "counts": {
-          "states": 28,
+          "states": 34,
           "roles": 7,
           "a11y": 14,
           "keyboard": 4,
