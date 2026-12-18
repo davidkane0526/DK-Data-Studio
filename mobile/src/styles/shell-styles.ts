@@ -47,6 +47,8 @@ export const shellStyles = StyleSheet.create({
   headerParameterButton: { height: 30, minWidth: 42, maxWidth: 92, borderRadius: 8, borderWidth: StyleSheet.hairlineWidth, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 9 },
   headerParameterText: { fontSize: 10.2, fontWeight: '700' },
   nativeStatusBar: { height: NATIVE_STATUS_BAR_HEIGHT, borderTopWidth: StyleSheet.hairlineWidth, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 10, gap: 11, position: 'relative', overflow: 'hidden' },
+  nativeStatusTickerHit: { alignSelf:'stretch' },
+  nativeStatusTickerContents: { flex:1, justifyContent:'center' },
   nativeStatusMessageScroller: { flex: 1, minWidth: 92 },
   nativeStatusMessage: { fontSize: 10, lineHeight: 14, fontWeight: '400', paddingRight: 14 },
   nativeStatusItems: { flexDirection: 'row', flexShrink: 0, alignItems: 'center', justifyContent: 'flex-end', paddingLeft: 8 },

@@ -1,5 +1,6 @@
 module.exports = {
   "test": [
+    { "file": "tests/test-mobile-status-direct-edit.js", "args": [] },
     { "file": "tests/test-ai-visible-controls.js", "args": [] },
     { "file": "tests/test-ai-window-direct-actions.js", "args": [] },
     { "file": "tests/test-tcp-rejected-evidence.js", "args": [] },
@@ -2312,6 +2313,7 @@ module.exports = {
     }
   ],
   "check": [
+    { "file": "tests/test-mobile-status-direct-edit.js", "args": [] },
     { "file": "tests/test-ai-visible-controls.js", "args": [] },
     { "file": "tests/test-ai-window-direct-actions.js", "args": [] },
     { "file": "tests/test-tcp-rejected-evidence.js", "args": [] },
@@ -4499,6 +4501,7 @@ module.exports = {
     }
   ],
   "mobile": [
+    { "file": "tests/test-mobile-status-direct-edit.js", "args": [] },
     {
       "file": "tests/test-v371112-production-unit-cutover-closure.js",
       "args": []

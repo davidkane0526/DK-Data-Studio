@@ -32,6 +32,15 @@ export type ShellHistoryBranch = {
   future?: { id?: string; label: string; createdAt?: number; updatedAt?: number }[];
 };
 
+// Projected by Core (including user-hidden rows); native UI owns no preference store.
+export type StatusLayoutItem = {
+  key: string; name: string; label: string; visible: boolean; side: 'left' | 'right';
+  order: number; canHide: boolean; canMove: boolean;
+};
+export type StatusLayoutChange =
+  | { kind: 'visibility'; key: string; visible: boolean }
+  | { kind: 'move'; key: string; target: string; after: boolean };
+
 export type RendererShellState = {
   ready: boolean;
   appVersion?: string;
@@ -55,7 +64,8 @@ export type RendererShellState = {
   layout?: { profile?: 'compact' | 'wide' | 'expanded' | string; orientation?: 'portrait' | 'landscape' | string; viewport?: { width?: number; height?: number } };
   surfaces?: ShellSurface[];
   actions?: (Placement & { id: string; label: string; icon?: string; enabled?: boolean; active?: boolean; variant?: string; menu?: boolean; items?: { id: string; label: string; icon?: string; enabled?: boolean }[] })[];
-  statusItems?: { pluginId: string; id: string; label: string; icon?: string; side?: 'left' | 'right'; state?: string; disabled?: boolean; clickable?: boolean; title?: string; activityId?: string }[];
+  statusLayout?: StatusLayoutItem[];
+  statusItems?: { pluginId: string; id: string; label: string; order?: number; icon?: string; side?: 'left' | 'right'; state?: string; disabled?: boolean; clickable?: boolean; title?: string; activityId?: string }[];
 };
 
 

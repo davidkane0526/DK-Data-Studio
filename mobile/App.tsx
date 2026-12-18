@@ -32,6 +32,7 @@ export default function App() {
   const [updateAvailable,setUpdateAvailable]=useState(false);
   const [installedAppVersion,setInstalledAppVersion]=useState('');
   const startupUpdateChecked=useRef(false);
+  const [statusEditing,setStatusEditing]=useState(false);
   const [sheet, setSheet] = useState<ShellSheet>(null);
   const [pluginOverflowKeys, setPluginOverflowKeys] = useState<string[]>([]);
   const [statusOverflowItems, setStatusOverflowItems] = useState<NativeStatusOverflowRow[]>([]);
@@ -90,7 +91,10 @@ export default function App() {
   const { density, scale, request: projectInterface, onViewportLayout, refresh: refreshInterface } = useInterfaceDensity(publishInterface, sheet || (updateVisible ? 'update' : ''));
   const onMessage = useNativeRequestRouter(host.handleHostProtocolMessage, host.resolveWeb, files, projectInterface);
 
+  useEffect(()=>{ if (sheet || updateVisible || !shell.ready) setStatusEditing(false); },[sheet,updateVisible,shell.ready]);
   useMobileSystemLifecycle({
+    statusEditing,
+    setStatusEditing,
     sheet,
     setSheet,
     shellReady: shell.ready,
@@ -124,7 +128,7 @@ export default function App() {
         <NavigationBar hidden style={shell.theme === 'dark' ? 'dark' : 'light'} />
         <NativeHeader density={density} shell={shell} palette={palette} onAction={sendAction} onSheet={setSheet} onOverflowChange={setPluginOverflowKeys} />
         {webView}
-        <NativeStatusBar density={density} shell={shell} palette={palette} onAction={sendAction} onSheet={setSheet} onOverflowChange={setStatusOverflowItems} webService={webService.state} />
+        <NativeStatusBar editing={statusEditing} setEditing={setStatusEditing} density={density} shell={shell} palette={palette} onAction={sendAction} onSheet={setSheet} onOverflowChange={setStatusOverflowItems} webService={webService.state} />
         <UpdateDialog visible={updateVisible} version={installedAppVersion||shell.appVersion||'3.72.13'} palette={palette} onClose={dismissUpdate} onUiCss={applyVerifiedUiCss} />
         <ShellActionSheet
           density={density}

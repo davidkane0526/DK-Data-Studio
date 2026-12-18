@@ -191,3 +191,9 @@ html[data-dkds-host="mobile"].react-native-client .dkds-plot-view-title.is-overf
  .dkds-ai-ring{display:none}
 }
 /* End of AI light */
+
+@keyframes dkds-status-jiggle{from{transform:rotate(-1.6deg)}to{transform:rotate(1.6deg)}}
+@media (prefers-reduced-motion:no-preference){
+  .status-direct-chip[data-movable="true"]:not([data-dragging]) .status-direct-face{animation:dkds-status-jiggle .18s ease-in-out infinite alternate}
+  .status-direct-chip:nth-child(even) .status-direct-face{animation-direction:alternate-reverse}
+}

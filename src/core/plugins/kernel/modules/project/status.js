@@ -59,6 +59,8 @@ const {pluginHostView}=require('../host-facade');
       clickHandler=typeof current.onClick==='function'?current.onClick:null;
       button.dataset.pluginOrder=String(Number(current.order)||100);
       button.dataset.state=String(current.state||'');
+      if(policy&&!runtime.hidden&&allowedFields(policy,runtime).some(field=>field==='visible'||field==='order'))button.dataset.dkdsStatusEditable='true';
+      else delete button.dataset.dkdsStatusEditable;
       button.dataset.colorPolicy=String(current.colorPolicy||'theme').toLowerCase()==='semantic'?'semantic':'theme';
       button.className=`plugin-status-item quiet ${current.className||''} ${clickHandler?'':'passive'}`.trim();
       const iconOnly=!!current.iconName&&!current.label;
@@ -106,9 +108,10 @@ const {pluginHostView}=require('../host-facade');
       [statusModel]:{
         key,
         presented:()=>({...current}),
+        defaults:()=>({visible:true,side:runtime.side==='left'?'left':'right',order:Number(runtime.order)||100}),
         describe:()=>({
           key,pluginId,id,name:policy?.name||String(runtime.label||runtime.title||id),nameEn:policy?.nameEn||'',
-          allowed:[...allowedFields(policy,runtime)],available:!runtime.hidden,
+          managed:!!policy,label:String(runtime.label||''),allowed:[...allowedFields(policy,runtime)],available:!runtime.hidden,
           visible:!current.hidden,side:current.side,order:current.order,disabled:!!current.disabled
         }),
         refresh:next=>{

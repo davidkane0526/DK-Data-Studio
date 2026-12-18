@@ -1,6 +1,8 @@
 import React from 'react';
 import { LayoutChangeEvent, Pressable, ScrollView, Text, View } from 'react-native';
 import type { NativeStatusOverflowRow, NativeWebServiceState, RendererShellState, ShellSheet } from '../model/shell-types';
+import { StatusBarEditor } from './StatusBarEditor';
+import { layoutKey, projectNativeRows, editRows, type NativeBarRow } from '../model/status-edit';
 import { packPriorityControls, type WidthMap } from '../model/overflow-layout';
 import { aiTarget } from '../ai/AiStage';
 import type { Palette } from '../theme/palette';
@@ -9,7 +11,7 @@ import { useShellStyles } from '../styles/shell-styles';
 import { useInterfaceScale } from '../styles/interface-metrics';
 import { measureNative, type NativeMeasurable } from '../host/interface-coordinates';
 
-type StatusRow = NativeStatusOverflowRow & { side?: 'left' | 'right' };
+type StatusRow = NativeBarRow;
 
 const statusKey = (row: StatusRow) => `${row.pluginId || ''}:${row.id}:${row.label}`.toLowerCase();
 
@@ -107,7 +109,7 @@ function StatusTicker({ text, color }: { text: string; color: string }) {
   );
 }
 
-export function NativeStatusBar({ density, shell, palette, onAction, onSheet, onOverflowChange, webService }: {
+export function NativeStatusBar({ density, shell, palette, onAction, onSheet, onOverflowChange, webService, editing, setEditing }: {
   density?: InterfaceDensity;
   shell: RendererShellState;
   palette: Palette;
@@ -115,6 +117,8 @@ export function NativeStatusBar({ density, shell, palette, onAction, onSheet, on
   onSheet: (sheet: Exclude<ShellSheet, null>) => void;
   onOverflowChange?: (rows: NativeStatusOverflowRow[]) => void;
   webService?: NativeWebServiceState;
+  editing: boolean;
+  setEditing: (value:boolean)=>void;
 }) {
   const shellStyles = useShellStyles();
   const scale = useInterfaceScale();
@@ -123,14 +127,19 @@ export function NativeStatusBar({ density, shell, palette, onAction, onSheet, on
   const allRows: StatusRow[] = (shell.statusItems || [])
     .filter(item => !item.activityId || item.activityId === shell.activityId)
     .map(item => ({ ...item, key: `${item.pluginId}:${item.id}`, label: item.pluginId === 'builtin.connectivity-center' && item.id === 'ai-agent' ? 'AI' : item.label }));
+  const layout = editRows(shell.statusLayout || [], !!webService?.error);
+  const startEdit = () => { if (shell.ready && layout.some(item=>item.canHide||item.canMove)) setEditing(true); };
+  const editable=new Set(layout.filter(item=>item.canHide||item.canMove).map(item=>item.key));
   const leftRows = allRows.filter(item => item.side === 'left');
-  const rows = allRows.filter(item => item.side !== 'left');
-  rows.push({ key: 'native:history', id: 'history', label: '历史', state: '', clickable: true, synthetic: 'history', title: '操作历史' });
-  if (webService) rows.push({
+  const actions = allRows.filter(item => item.side !== 'left' && !(webService && item.pluginId==='builtin.status-monitor' && item.id==='lan-web'));
+  actions.push({ key: 'native:history', id: 'history', label: '历史', state: '', clickable: true, synthetic: 'history', title: '操作历史' });
+  if (webService) actions.push({
     key: 'native:web-service', id: 'lan-web', label: webService.error ? '网页服务 异常' : webService.running ? '网页服务 已开启' : '网页服务 已关闭',
     icon: '●', state: webService.error ? 'error' : webService.running ? 'running' : 'stopped', clickable: true, synthetic: 'web-service', title: '局域网网页服务',
   });
 
+  // Leave every fixed/urgent normal action accessible during inline editing.
+  const rows = projectNativeRows(actions,layout).filter(row=>!editing || !editable.has(layoutKey(row)));
   const [barWidth, setBarWidth] = React.useState(0);
   const [rowWidths, setRowWidths] = React.useState<WidthMap>({});
   const rowByKey = React.useMemo(() => new Map(rows.map(row => [row.key, row])), [rows]);
@@ -191,24 +200,37 @@ export function NativeStatusBar({ density, shell, palette, onAction, onSheet, on
       else rowNodes.current.delete(item.key);
     }}
       key={`${measuring ? 'measure:' : ''}${item.key}`}
-      disabled={measuring || item.disabled || item.clickable === false}
+      testID={measuring?undefined:'status-item:'+layoutKey(item)}
+      accessibilityRole={item.clickable===false?'text':'button'}
+      accessibilityLabel={item.title||item.label}
+      disabled={measuring}
+      accessibilityState={{disabled:!!item.disabled||item.clickable===false}}
+      onLongPress={measuring || !editable.has(layoutKey(item)) ? undefined : startEdit} delayLongPress={480}
       onLayout={measuring ? event => measureRow(item.key, event) : undefined}
-      onPress={measuring ? undefined : () => void pressRow(item)}
+      onPress={measuring || item.disabled || item.clickable===false ? undefined : () => void pressRow(item)}
       style={shellStyles.nativeStatusItem}>
       <StatusSemanticGlyph row={item} color={stateColor(item)} />
       <Text style={[shellStyles.nativeStatusLabel, { color: item.state === 'error' ? '#c95a55' : dark ? '#ffffff' : palette.textSoft }]} numberOfLines={1}>{item.label}</Text>
     </Pressable>
   );
 
-  return (
-    <View
+  return (<>
+    {editing && <StatusBarEditor rows={layout} palette={palette}
+      onChange={change=>onAction('status-direct-edit',change)} onDone={()=>setEditing(false)} />}
+    <Pressable accessible={false} onLongPress={startEdit} delayLongPress={480}
       style={[shellStyles.nativeStatusBar, { backgroundColor: palette.surface, borderTopColor: palette.divider }]}
       onLayout={event => setBarWidth(event.nativeEvent.layout.width)}>
-      <StatusTicker text={tickerText} color={dark ? '#ffffff' : palette.textSoft} />
+      <Pressable testID="status-edit-entry" accessibilityRole="button" accessibilityLabel="编辑底部状态栏"
+        accessibilityHint="长按编辑按钮" onLongPress={startEdit} delayLongPress={480}
+        accessibilityActions={[{name:'activate'},{name:'longpress'}]}
+        onAccessibilityAction={e=>{if(['activate','longpress'].includes(e.nativeEvent.actionName))startEdit();}}
+        style={[shellStyles.nativeStatusMessageScroller,shellStyles.nativeStatusTickerHit]}>
+        <View pointerEvents="none" style={shellStyles.nativeStatusTickerContents}><StatusTicker text={tickerText} color={dark ? '#ffffff' : palette.textSoft} /></View>
+      </Pressable>
       <View style={[shellStyles.nativeStatusItems, { gap }]}>
         {visible.map(item => renderRow(item))}
         {hidden.length ? (
-          <Pressable ref={aiTarget('header:status-more')} accessibilityRole="button" accessibilityLabel="更多状态项目" onPress={() => onSheet('status-overflow')} style={shellStyles.nativeStatusOverflow}>
+          <Pressable ref={aiTarget('header:status-more')} accessibilityRole="button" accessibilityLabel="更多状态项目" onLongPress={startEdit} delayLongPress={480} onPress={() => onSheet('status-overflow')} style={shellStyles.nativeStatusOverflow}>
             <StatusMoreGlyph color={dark ? '#ffffff' : palette.textSoft} />
           </Pressable>
         ) : null}
@@ -216,6 +238,6 @@ export function NativeStatusBar({ density, shell, palette, onAction, onSheet, on
       <View style={[shellStyles.nativeStatusMeasureLayer, { gap }]} pointerEvents="none" accessibilityElementsHidden>
         {rows.map(item => renderRow(item, true))}
       </View>
-    </View>
-  );
+    </Pressable>
+  </>);
 }

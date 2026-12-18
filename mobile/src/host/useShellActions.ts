@@ -46,6 +46,7 @@ export function useShellActions(shell: RendererShellState, hostRequest: HostRequ
       else if (action === 'interface-index') await hostRequest('command', { id: 'system.interfaceIndex' });
       else if (action === 'interface-navigation') await hostRequest('command', { id: 'system.interfaceNavigation' });
       else if (action === 'workspace-profiles') await hostRequest('command', { id: 'system.workspaceProfiles' });
+      else if (action === 'status-direct-edit') await hostRequest('command', { id: 'system.statusDirectEdit', change: payload });
       else if (action === 'status-layout') await hostRequest('command', { id: 'system.statusLayout' });
       else if (action === 'plugins') await hostRequest('command', { id: 'system.plugins' });
       else if (action === 'web-service' || action === 'web-open') await openWebService();

@@ -278,6 +278,10 @@
       "path": "src/core/ui/modules/host/interface-appearance.js"
     },
     {
+      "id": "ui/host/status-direct-edit",
+      "path": "src/core/ui/modules/host/status-direct-edit.js"
+    },
+    {
       "id": "ui/host/status-overflow",
       "path": "src/core/ui/modules/host/status-overflow.js"
     },

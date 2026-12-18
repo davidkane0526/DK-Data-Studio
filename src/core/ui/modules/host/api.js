@@ -22,6 +22,7 @@ const interfaceLayout=require('./interface-layout');
 const {installInterfaceIndex}=require('./interface-index');
 const {installWorkspaceProfiles}=require('./workspace-profiles');
 const {installNavigation}=require('./interface-navigation');
+const {installStatusDirectEdit}=require('./status-direct-edit');
 const {installStatusOverflow}=require('./status-overflow');
 const {installTableRows}=require('./table-rows');
 const {installInterfaceAppearance}=require('./interface-appearance');
@@ -39,6 +40,7 @@ const {installInterfaceAppearance}=require('./interface-appearance');
     }
     if(!hostState.zones.has('overlay')&&hostState.root)hostState.zones.set('overlay',hostState.root);
     installStatusOverflow();
+    installStatusDirectEdit();
     if(!declarativeTooltipRuntime)declarativeTooltipRuntime=new DeclarativeTooltipRuntime();
     return api.host.snapshot();
   }

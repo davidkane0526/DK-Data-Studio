@@ -2,6 +2,14 @@
  'use strict';
  // English of the DKDS analysis plugins, until each plugin registers its own table.
  window.DKDSLanguage.register('plugins',{
+  "脉冲与采样处理":"Pulse and sampling",
+  "三路 Vd/Vs/Vg 脉冲序列生成、拼接、预览，以及按脉冲时间轴对工程测量数据进行分段稳态平均和读写电流提取。":"Makes, joins and previews Vd/Vs/Vg pulse sequences; averages measured data in steady segments of the pulse time line and extracts read/write currents.",
+  "参数“§”必须是数字。":"\"§\" must be a number.",
+  "读取时间和脉冲时间不能为负数。":"Read time and pulse time cannot be negative.",
+  "读取时间和脉冲时间不能同时为 0。":"Read time and pulse time cannot both be 0.",
+  "周期只能为 0.25、0.5，或大于等于 1 的整数。":"The cycle must be 0.25, 0.5 or a whole number of at least 1.",
+  "脉冲电压上限和步长不能同时为 0。":"Pulse limit and step cannot both be 0.",
+  "拉伸系数不能为 0。":"The stretch factor cannot be 0.",
   "曲线检查器":"Curve inspector",
   "未记录":"Not recorded",
   "按周期点数":"By points per cycle",

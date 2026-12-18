@@ -212,6 +212,11 @@
         if(!window.DKDSUI?.host?.workspaceProfiles?.open())throw new Error('当前工作区还没有可调整的布局。');
         return true;
       },
+      'system.statusDirectEdit':()=>{
+        const service=window.DKDSPlugins?.statusBar?.preferences;
+        if(!service?.edit)throw new Error('状态栏不可用。');
+        return service.edit(payload.change);
+      },
       'system.statusLayout':()=>{
         if(!window.DKDSPlugins?.statusBar?.preferences?.open())throw new Error('界面设置服务不可用。');
         return true;

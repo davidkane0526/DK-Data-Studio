@@ -343,3 +343,22 @@ button.plugin-status-item{cursor:pointer;}
 
 /* Lightweight floating-panel chrome: these are window affordances, not primary
    content buttons. */
+
+/* In-place customization only. Required/active controls stay mounted and usable. */
+#statusBar[data-status-editing]{
+  --dkds-statusbar-height:auto;
+  white-space:normal;flex-wrap:wrap;
+}
+[data-status-editing] [data-dkds-status-editable]{display:none}
+[data-status-editing] .statusbar-command-cluster:not(:has(.plugin-status-item:not(.hidden):not([data-dkds-status-editable]))){display:none}
+.status-direct-editor{display:flex;align-items:center;gap:5px;min-width:0;flex:1 1 auto;padding-block:3px}
+.status-direct-list{display:flex;flex:1 1 auto;min-width:0;flex-wrap:wrap;gap:4px;max-height:36vh;overflow-y:auto}
+.status-direct-chip,.status-direct-done,.status-direct-menu-item{touch-action:none;user-select:none}
+.status-direct-chip{display:inline-flex;align-items:stretch;padding:0}
+.status-direct-done{flex:0 0 auto;white-space:nowrap}
+.status-direct-face,.status-direct-done{display:inline-flex;align-items:center;justify-content:center;gap:4px;min-height:24px;padding:2px 6px}
+.status-direct-grip{margin-inline-start:auto}
+.status-direct-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:23ch}
+@media (pointer:coarse){
+  .status-direct-face,.status-direct-done{min-height:36px;padding-inline:9px}
+}

@@ -1,3 +1,7 @@
+# 3.72.69
+
+- Long-press the bottom status bar to hide, restore, or drag optional controls in place. On desktop, the status-bar context menu lists the same controls and supports drag sorting and keyboard reordering. Both entry points use existing local status preferences. Warnings and required controls stay available.
+
 # 3.72.68
 
 - Preview one explicitly selected physical PDF page as a PNG on the device, including image-only scans. On a compatible interface, sending the confirmed selection attaches only the previewed image, never the whole PDF. Keep the page number and source fingerprints with any saved derived result.

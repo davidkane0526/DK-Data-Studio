@@ -7,6 +7,8 @@ import type { AppStateStatus } from 'react-native';
 type SendAction = (action: string, payload?: any) => Promise<void>;
 
 export function useMobileSystemLifecycle(options: {
+  statusEditing: boolean;
+  setStatusEditing: (value:boolean)=>void;
   sheet: ShellSheet;
   setSheet: React.Dispatch<React.SetStateAction<ShellSheet>>;
   shellReady: boolean;
@@ -16,7 +18,7 @@ export function useMobileSystemLifecycle(options: {
   refreshInterface: () => void;
   clearLifecycleTimers: () => void;
 }) {
-  const { sheet, setSheet, shellReady, sendAction, publishLifecycle, refreshWebService, refreshInterface, clearLifecycleTimers } = options;
+  const { statusEditing, setStatusEditing, sheet, setSheet, shellReady, sendAction, publishLifecycle, refreshWebService, refreshInterface, clearLifecycleTimers } = options;
 
   useEffect(() => {
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
@@ -24,6 +26,7 @@ export function useMobileSystemLifecycle(options: {
         setSheet(null);
         return true;
       }
+      if (statusEditing) { setStatusEditing(false); return true; }
       if (shellReady) {
         void sendAction('back');
         return true;
@@ -31,7 +34,7 @@ export function useMobileSystemLifecycle(options: {
       return false;
     });
     return () => subscription.remove();
-  }, [sendAction, setSheet, sheet, shellReady]);
+  }, [sendAction, setSheet, sheet, shellReady, statusEditing, setStatusEditing]);
 
   useEffect(() => {
     NavigationBar.setHidden(true);

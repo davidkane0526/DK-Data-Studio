@@ -6,31 +6,47 @@ const {definitionById}=require('../bootstrap');
 // The registration is the authority. Runtime patches can temporarily make an
 // indicator mandatory, but cannot grant themselves editable options.
 const statusModel=Symbol('status model');
+const {directRows,editDirect}=require('./status-direct');
 const options=['visible','side','order'];
+// Built-in shortcuts are opt-in UI, never execution controls. Only the verified
+// bundled definition may claim a catalog entry (never a same-ID override).
+const indicator=(name,nameEn,extraStates=[])=>({role:'indicator',name,nameEn,visible:true,side:true,order:true,extraStates});
+const bundledStatus=Object.freeze({
+  'builtin.status-monitor':{version:'1.3.9',entry:'plugins/status-monitor/plugin.js',items:{
+    theme:indicator('主题','Theme'),language:indicator('语言','Language'),memory:indicator('内存','Memory'),
+    devtools:indicator('开发者工具','DevTools'),'lan-web':indicator('网页服务','Web service',['running','stopped'])
+  }},
+  'builtin.connectivity-center':{version:'1.2.12',entry:'plugins/connectivity-center/plugin.js',items:{
+    'communication-tcp':indicator('通信','Communication'),'smb-browser':indicator('SMB','SMB'),'ai-agent':indicator('AI','AI',['mcp'])
+  }}
+});
 const ordinaryStates=new Set(['','ok','info','ready','done']);
 const fullId=/^[a-z0-9][a-z0-9._-]{0,127}\/[a-z0-9][a-z0-9._-]{0,127}$/i;
 const empty=()=>({schema:1,items:{}});
 function policyFor(spec,key,definition){
   const [pluginId,id]=key.split('/');
-  let declaration=spec.management,unavailable=null;
+  if(key==='core.mobile/history')return null;
+  let declaration=spec.management,unavailable=null,extraStates=[];
   const host=state.host?.statusIndicators;
-  if(host&&Object.hasOwn(host,pluginId)){
-    const rule=host[pluginId];
+  const builtin=Object.hasOwn(bundledStatus,pluginId)?bundledStatus[pluginId]:null;
+  const rule=host&&Object.hasOwn(host,pluginId)?host[pluginId]:builtin;
+  if(rule){
+    const items=rule.items||builtin?.items||{};
     if(!bundledDefinitions.has(definition)||definition!==definitionById(pluginId)||
        definition.packageSource!=='builtin'||definition.manifest?.version!==rule.version||
-       definition.sourceIdentity!==rule.entry||!Object.hasOwn(rule.items,id))return null;
-    declaration=rule.items[id];
+       definition.sourceIdentity!==rule.entry||!Object.hasOwn(items,id))return null;
+    declaration=items[id];extraStates=declaration.extraStates||[];
     const gate=rule.unavailableIndicators;
     if(gate instanceof Set)unavailable=()=>gate.has(id);
   }
   if(!fullId.test(key)||spec.mandatory||spec.presentationOnly||
       declaration?.role!=='indicator'||typeof declaration.name!=='string'||!declaration.name.trim())return null;
   const allowed=options.filter(field=>declaration[field]===true);
-  return allowed.length?Object.freeze({name:declaration.name.trim(),nameEn:typeof declaration.nameEn==='string'?declaration.nameEn.trim():'',unavailable,allowed:Object.freeze(allowed)}):null;
+  return allowed.length?Object.freeze({name:declaration.name.trim(),nameEn:typeof declaration.nameEn==='string'?declaration.nameEn.trim():'',unavailable,extraStates,allowed:Object.freeze(allowed)}):null;
 }
 function allowedFields(policy,current){
   if(!policy||policy.unavailable?.()||(current.management&&current.management.role!=='indicator')||current.disabled||current.mandatory||current.presentationOnly||
-      !ordinaryStates.has(String(current.state??'').trim().toLowerCase()))return [];
+      !(ordinaryStates.has(String(current.state??'').trim().toLowerCase())||policy.extraStates.includes(String(current.state??'').trim().toLowerCase())))return [];
   // The native mobile left group is a text ticker: never move actions or
   // icon-only indicators there. A stored side remains dormant on that host.
   const host=globalThis.__DKDS_HOST_KIND__;
@@ -69,8 +85,18 @@ function checked(value){
   return copy;
 }
 function models(){
-  return listContributions('ui.statusItems').map(row=>row.value?.[statusModel]).filter(Boolean);
+  const rows=listContributions('ui.statusItems').map(row=>row.value?.[statusModel]).filter(Boolean);
+  if(globalThis.__DKDS_HOST_KIND__==='mobile')rows.push(nativeHistory);
+  return rows;
 }
+// Native history is shell chrome, not a plugin command. It participates in the
+// same profile and mutations without inventing a second native preference store.
+const nativeHistory={key:'core.mobile/history',defaults:()=>({visible:true,side:'right',order:90}),refresh(){},describe(){
+  const {visible=true,order=90}=preferences.read().items[this.key]||{};
+  return {key:this.key,pluginId:'core.mobile',id:'history',name:'历史',nameEn:'History',label:'',managed:true,
+    allowed:['visible','order'],available:true,visible,side:'right',order,disabled:false};
+}};
+function listDirect(){return directRows(models().map(model=>model.describe()),window.DKDSLanguage?.current?.()==='en');}
 // Project the current registry into an ephemeral SettingsSurface form.
 // Only the schema-checked status profile is ever persisted, never controls,
 // translated labels, application data or plugin callbacks.
@@ -79,13 +105,12 @@ function editor(saved,commit){
   const fields=[],values={},defaults={},rows=[];
   const left=en?'Left':'左侧',right=en?'Right':'右侧';
   const labels={visible:en?'Show':'显示',side:en?'Group':'分组',order:en?'Order':'顺序'};
-  for(const {value} of listContributions('ui.statusItems')){
-    const row=value?.[statusModel]?.describe();
+  for(const model of models()){
+    const row=model.describe();
     if(!row?.available||!row.allowed.length)continue;
-    const owner=value.value;
-    const start={visible:true,side:owner.side==='left'?'left':'right',order:Number(owner.order)||100};
+    const start=model.defaults();
     const name=en?row.nameEn||row.name:row.name;
-    rows.push({row,name,start,model:value[statusModel]});
+    rows.push({row,name,start,model});
     for(const prop of row.allowed){
       const id=row.key+':'+prop;
       defaults[id]=start[prop];
@@ -171,15 +196,17 @@ function createStatusPreferences(){
       // '@' is not a valid plugin ID prefix: plugin settings cannot alias this owner.
       const registry=new window.DKDSUI.SettingsRegistry({owner:'@core/interface'});
       surface=registry.define('statusBar',{title:'界面管理 · 状态栏',description:'仅调整可选状态项。恢复默认后，点击应用才会保存。',requirePersistence:true,replaceOnSave:true});
-      surface.subscribe(()=>{
+      const refresh=()=>{
         const {items}=read();
         for(const model of models())model.refresh(items[model.key]);
-      });
+      };
+      surface.subscribe(refresh);
+      window.addEventListener('storage',e=>{if(e.key===surface.storageKey()||e.key===null)refresh();});
     }
     return surface;
   }
   function read(){
-    const raw=settings()?.get();
+    const raw=settings()?.read();
     if(!raw||!Object.keys(raw).length)return empty();
     try{return checked(raw);}catch{return empty();} // malformed local data never hides a status
   }
@@ -218,7 +245,7 @@ function createStatusPreferences(){
     if(!store)return null;
     return store.open({form:editor(read(),commit)});
   }
-  return Object.freeze({list,read,apply:profile=>commit(profile),reset,open});
+  return Object.freeze({list,read,apply:profile=>commit(profile),reset,open,directRows:listDirect,edit:change=>{editDirect(listDirect(),change,commit);return listDirect();}});
 }
 const preferences=createStatusPreferences();
 module.exports=Object.freeze({statusModel,policyFor,allowedFields,resolveStatus,preferences});

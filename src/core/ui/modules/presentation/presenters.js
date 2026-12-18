@@ -109,6 +109,7 @@ class MobilePresenter {
       appVersion:core.appVersion,projectTitle:core.project.title,projects:core.project.items,activityId,activityLabel:core.activity.label,status:core.status.message,history:core.history,
       theme:core.theme.id,themeTokens:core.theme.tokens,themeContractVersion:core.theme.contractVersion,themeMaterial:core.theme.material,themeAppearance:core.theme.appearance,
       themeComponents:core.theme.components,themeConsumption:core.theme.consumption,themeScientific:core.theme.scientific,
+      statusLayout:window.DKDSPlugins?.statusBar?.preferences?.directRows?.()||[],
       route:core.route,layout,workspaces,activities:Object.freeze(activityRows),surfaces:Object.freeze(surfaces),actions:Object.freeze(actions),statusItems:core.status.items,
       canGoBack:!!context.canGoBack,orientation:layout.orientation
     });

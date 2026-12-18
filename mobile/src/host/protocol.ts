@@ -115,6 +115,7 @@ export function shellState(value: unknown): RendererShellState {
     activities: Array.isArray(row.activities) ? row.activities : [],
     surfaces: Array.isArray(row.surfaces) ? row.surfaces : [],
     actions: Array.isArray(row.actions) ? row.actions : [],
+    statusLayout: Array.isArray(row.statusLayout) ? row.statusLayout : [],
     statusItems: Array.isArray(row.statusItems) ? row.statusItems : [],
   };
 }

@@ -154,6 +154,27 @@ async function main(){
   global.__DKDS_HOST_KIND__='desktop';a.update({label:'Desktop'});
   assert.equal(displayed('desktop').side,'left');assert.equal(left.children[0],a.element);
   assert.equal(left.children[1],b.element);
+  // A third-party side-only indicator has no button in the inline editor.
+  // Its original control must therefore remain visible like every locked action.
+  const sideOnly=controller('sample.sideonly',{management:{role:'indicator',name:'Side only',side:true}});
+  assert.equal(sideOnly.element.dataset.dkdsStatusEditable,undefined);
+  assert.deepEqual(p.list().find(r=>r.pluginId==='sample.sideonly').allowed,['side']);
+  sideOnly.remove();
+  // Direct edits consume exactly the same local profile and leave services running.
+  const oldProfile=p.read(),noStop=stops;
+  const direct=()=>p.directRows().find(r=>r.key===key);
+  assert.equal(direct().canHide,true);assert.equal(direct().side,'left');
+  p.edit({kind:'visibility',key,visible:false});assert.equal(direct().visible,false);
+  a.update({state:'error'});assert.equal(direct().canHide,false);assert.equal(direct().visible,true);
+  assert.throws(()=>p.edit({kind:'visibility',key,visible:false}));assert.equal(stops,noStop);
+  a.update({state:'ok'});assert.equal(direct().visible,false);
+  p.edit({kind:'visibility',key,visible:true});assert.deepEqual(p.read(),oldProfile);
+  assert.throws(()=>p.edit({kind:'move',key,target:'sample.stop/item',after:true}));
+  const nativeKey='core.mobile/history';
+  assert(!p.directRows().some(r=>r.key===nativeKey));
+  global.__DKDS_HOST_KIND__='mobile';p.edit({kind:'visibility',key:nativeKey,visible:false});
+  assert.equal(p.directRows().find(r=>r.key===nativeKey).visible,false);
+  p.reset(nativeKey);global.__DKDS_HOST_KIND__='desktop';
   // Atomic import: refuse mixed profiles, owner IDs, actions, project fields and unknown versions.
   const count=writes,unchanged=storage.get(storageKey);
   for(const bad of [

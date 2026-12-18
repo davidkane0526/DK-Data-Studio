@@ -117,3 +117,16 @@ body.dkds-modern-ui #statusBar.statusbar .plugin-status-item[data-color-policy="
 body.dkds-modern-ui #statusBar.statusbar .plugin-status-item[data-color-policy="semantic"][data-state="error"],
 body.dkds-modern-ui #statusBar.statusbar .plugin-status-item[data-color-policy="semantic"][data-state="danger"]{--status-accent:var(--dkui-danger)}
 body.dkds-modern-ui #statusBar.statusbar .plugin-status-item[data-color-policy="semantic"][data-state="stopped"]{--status-accent:var(--dkui-muted,var(--dkui-text-soft))}
+
+.status-direct-chip{border:0;background:transparent;color:inherit;font:inherit}
+.status-direct-face,.status-direct-done{border:1px solid var(--dkui-divider);border-radius:6px;background:var(--dkui-surface);color:var(--dkui-text);font:inherit}
+.status-direct-chip[data-shown="false"] .status-direct-face{border-style:dashed;color:var(--dkui-text-soft)}
+.status-direct-badge{font-weight:700}
+.status-direct-chip[data-shown="false"] .status-direct-badge{color:var(--dkui-accent)}
+.status-direct-grip{color:var(--dkui-text-soft)}
+[data-dkds-status-editor] [data-movable="true"]{cursor:grab}
+[data-dkds-status-editor] [data-dragging="true"]{cursor:grabbing;opacity:.65}
+.status-direct-chip[data-drop="before"]{box-shadow:-3px 0 var(--dkui-accent)}
+.status-direct-chip[data-drop="after"]{box-shadow:3px 0 var(--dkui-accent)}
+.status-direct-menu-item[data-drop="before"]{box-shadow:0 -2px var(--dkui-accent)}
+.status-direct-menu-item[data-drop="after"]{box-shadow:0 2px var(--dkui-accent)}

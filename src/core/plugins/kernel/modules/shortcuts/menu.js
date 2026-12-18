@@ -16,7 +16,7 @@ const menuRemove=(el,prop)=>StyleGate.remove(el,prop,{owner:STYLE_OWNER,componen
     return ['input','textarea','select'].includes(tag)||!!target.isContentEditable;
   }
   function dispatchPluginShortcut(event){
-    if(!event||event.defaultPrevented||event.target?.closest?.('.dkds-settings-overlay[data-dkds-profile]'))return false;
+    if(!event||event.defaultPrevented||(event.target?.closest?.('.dkds-settings-overlay[data-dkds-profile]')||event.target?.closest?.('[data-dkds-status-editor]')))return false;
     const rows=listContributions('ui.shortcuts')
       .filter(row=>!row.value?.activity||row.value.activity===state.activeActivityId)
       .sort((a,b)=>(Number(b.value?.priority)||0)-(Number(a.value?.priority)||0)||(Number(a.value?.order)||100)-(Number(b.value?.order)||100));
