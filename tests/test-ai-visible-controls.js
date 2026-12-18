@@ -12,7 +12,8 @@ assert.equal(row.inputSchema.additionalProperties,false);assert.equal(row.inputS
 assert.equal(c.DKDSMcpRuntime.tools().filter(t=>t.name===row.mcpName).length,1);
 assert.equal(c.DKDSKernel.list({domain:'ui'}).some(t=>/coordinate.*click|click.*coordinate|click_at/i.test(t.id)),false);
 const mobile=require('../tools/mobile/generate-ai-stage');
-assert.equal(read(mobile.target),mobile.build(),'Android must ship the same visual owner as the page');
+// Git for Windows checks this tracked TypeScript wrapper out with CRLF.
+assert.ok(read(mobile.target).replace(/\r\n/g,'\n')===mobile.build(),'Android must ship the same visual owner as the page');
 const hit=[];
 c.DKDSAiPresence={run:(id,_args,readOnly,run,source)=>{hit.push([id,readOnly,source]);return run();}};
 (async()=>{
