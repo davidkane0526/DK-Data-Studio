@@ -135,7 +135,10 @@ html[data-dkds-host="mobile"].react-native-client .dkds-plot-view-title.is-overf
  opacity:0;transition:opacity 650ms ease;--dkds-ai-depth:clamp(34px,7vmin,76px);
  --dkds-ai-colours:rgb(37 99 235),rgb(34 211 238),rgb(59 130 246),rgb(129 92 246),rgb(217 92 214),rgb(59 130 246),rgb(37 99 235)
 }
-.dkds-ai-presence[hidden]{display:none}
+.dkds-ai-status{position:absolute;inset-block-end:8px;inset-inline-end:8px;max-inline-size:calc(100% - 16px);box-sizing:border-box;
+ padding:3px 8px;border-radius:4px;font:12px/1.5 system-ui,sans-serif;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+ background:rgb(24 31 49/.92);color:white}
+.dkds-ai-status:empty,.dkds-ai-presence[hidden]{display:none}
 .dkds-ai-presence[data-on="true"]{opacity:1;transition-duration:320ms}
 .dkds-ai-edge{position:absolute;overflow:hidden;animation:dkds-ai-breathe 2.8s ease-in-out infinite alternate}
 .dkds-ai-edge>i{position:absolute;display:block;will-change:transform}

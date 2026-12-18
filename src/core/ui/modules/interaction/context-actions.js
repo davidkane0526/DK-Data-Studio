@@ -45,6 +45,8 @@ const menuRemove=(el,property)=>StyleGate.remove(el,property,{owner:CONTEXT_MENU
         if(item.type==='separator'){const sep=document.createElement('div');sep.className='dkds-context-separator';el.appendChild(sep);continue;}
         const b=document.createElement('button');b.type='button';b.className='dkds-context-item';b.dataset.dkdsComponentIdentity='menuItem';b.dataset.dkdsComponentIdentityOwner='core-context-menu';if(String(role)==='listbox')b.setAttribute('role','option');else b.setAttribute('role','menuitem');b.disabled=typeof item.enabled==='function'?!item.enabled(context):item.enabled===false;
         b.dataset.value=String(item.id??'');
+        // Only menu items belonging to an actual registered action are invocable AI targets.
+        if(context.action?.id&&item.id){b.dataset.dkdsMenuAction=String(context.action.id);b.dataset.itemId=String(item.id);}
         if(item.nativeSave)b.dataset.dkdsNativeSave=String(item.nativeSave==='project'?'project':'export');
         if(item.nativeCopy)b.dataset.dkdsNativeCopy='clipboard';
         if(item.selected===true)b.setAttribute('aria-selected','true');

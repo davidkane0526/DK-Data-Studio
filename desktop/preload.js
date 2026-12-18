@@ -54,6 +54,13 @@ contextBridge.exposeInMainWorld('electronAPI', {
   },
   agentCancelPdf: id => ipcRenderer.invoke('agent:cancelPdf', id),
   agentHttpJson: payload => ipcRenderer.invoke('agent:httpJson', payload || {}),
+  aiControlWindows:{
+    inspect:args=>ipcRenderer.invoke('ai-controls:inspect-focused',args||{}),
+    listen:callback=>{const h=(_event,payload)=>callback(payload);ipcRenderer.on('ai-controls:request',h);return ()=>ipcRenderer.removeListener('ai-controls:request',h);},
+    reply:(id,snapshot)=>ipcRenderer.send('ai-controls:reply',{id,snapshot}),
+    announce:({id,source,phase,operationId,related})=>ipcRenderer.send('ai-controls:activity',{id,source,phase,operationId,...(phase==='related'?{related}: {})}),
+    onActivity:callback=>{const h=(_event,payload)=>callback(payload);ipcRenderer.on('ai-controls:activity',h);return ()=>ipcRenderer.removeListener('ai-controls:activity',h);}
+  },
   mcpGetStatus: () => ipcRenderer.invoke('mcp:getStatus'),
   mcpStart: payload => ipcRenderer.invoke('mcp:start', payload || {}),
   mcpStop: () => ipcRenderer.invoke('mcp:stop'),

@@ -389,26 +389,38 @@ async function run(browser){
     tab.props.onPress();
     const modal=await until(()=>stages.length>previousStages&&stages.at(-1)?.page,'modal stage page');
     await modal.waitForFunction(s=>Math.abs(visualViewport.scale-s)<.012,high/100,{timeout:4600});
+    const beforeMotion=moves.length;
+    const covered=await page.evaluate(async()=>{
+      const tree=await DKDSKernel.call('ui.controls.tree',{semantic:'qaZoomAction'},{source:'mcp'});
+      await DKDSAiPresence.run('ui.action.invoke',{id:'qaZoomAction'},false,()=>true);
+      return {frame:tree.frame.foreground,nodes:tree.nodes,phase:DKDSAiPresence.recent().at(-1).mode};
+    });
+    assert.deepEqual(covered,{frame:'native-sheet',nodes:[],phase:'background'});
+    assert.equal(moves.length,beforeMotion,'do not point through a native modal');
+    app.root.findAllByType('Pressable').find(node=>node.props.accessibilityLabel==='关闭项目管理').props.onPress();
+    await pause(100);
+    const nativeTree=await page.evaluate(()=>DKDSKernel.call('ui.controls.tree',{semantic:'header:new'},{source:'mcp'}));
+    assert.equal(nativeTree.native.foreground,'workspace');assert.equal(nativeTree.native.space,'android-window-dp');
+    assert.ok(nativeTree.native.nodes.some(n=>n.ref==='header:new'&&n.point&&n.bounds.width>0));
     await page.evaluate(()=>DKDSAiPresence.run('ui.action.invoke',{id:'qaZoomAction'},false,()=>true));
-    const motion=await until(()=>moves.at(-1),'AI light movement');
-    assert.equal(motion.index,stages.length-1);
+    const motion=await until(()=>moves.length>beforeMotion&&moves.at(-1),'AI light movement on the visible workspace');
+    assert.equal(motion.index,0);
     const point=JSON.parse(motion.script.match(/\.move\((\{[^}]+\}),/)[1]);
     const expected=await page.evaluate(()=>{
       const r=qaZoom.target.getBoundingClientRect(),v=visualViewport;
       return {x:(r.left+r.width/2-v.offsetLeft)*innerWidth/v.width,
         y:(r.top+r.height/2-v.offsetTop)*innerHeight/v.height+40};
     });
-    const modalDims=await modal.evaluate(()=>[visualViewport.width,visualViewport.height,visualViewport.scale]);
+    const modalDims=await stages[0].page.evaluate(()=>[visualViewport.width,visualViewport.height,visualViewport.scale]);
     const pointDp=[point.x*physical.width/modalDims[0],point.y*(physical.height+64)/modalDims[1]];
     assert.ok(Math.abs(pointDp[0]-expected.x*physical.width/w1)<2&&Math.abs(pointDp[1]-(expected.y-40)*physical.height/h1-40)<2,
       JSON.stringify({point,pointDp,expected}));
     rn.link({url:'ai-light://tap?x='+Math.round(116*dpr)+'&y='+Math.round(92*dpr)});
-    const pixelMove=await until(()=>moves.length>1&&moves.at(-1),'physical-pixel indicator');
+    const pixelMove=await until(()=>moves.length>beforeMotion+1&&moves.at(-1),'physical-pixel indicator');
     const pixelPoint=JSON.parse(pixelMove.script.match(/\.move\((\{[^}]+\}),/)[1]);
     const restoredDp=[pixelPoint.x*physical.width/modalDims[0],pixelPoint.y*(physical.height+64)/modalDims[1]];
     assert.ok(Math.abs(restoredDp[0]-116)<.7&&Math.abs(restoredDp[1]-92)<.7,JSON.stringify({dpr,pixelPoint,restoredDp}));
     rn.link({url:'ai-light://end'});
-    app.root.findAllByType('Pressable').find(node=>node.props.accessibilityLabel==='关闭项目管理').props.onPress();
     await pause(100);
     await page.evaluate(()=>{qaZoom.mover.dispose();qaZoom.tooltip.dispose();qaZoom.scope.dispose();qaZoom.pad.remove();});
     // Native screenshot requests retain the original physical-window contract.

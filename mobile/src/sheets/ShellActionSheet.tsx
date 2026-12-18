@@ -2,7 +2,7 @@ import React from 'react';
 import { Animated, Easing, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import type { NativeStatusOverflowRow, RendererShellState, ShellHistoryBranch, ShellSheet } from '../model/shell-types';
 import { navigableSurfaces, surfaceDetail, surfaceRequestId } from '../model/shell-model';
-import { AiStage } from '../ai/AiStage';
+import { AiStage, aiMenuItem, aiSheetViewport, aiTarget } from '../ai/AiStage';
 import type { Palette } from '../theme/palette';
 import { interfaceGaps, type InterfaceDensity } from '../host/useInterfaceDensity';
 import { useShellStyles } from '../styles/shell-styles';
@@ -24,6 +24,7 @@ export type SheetProps = {
 };
 
 function SheetAction({
+  target,
   label,
   detail,
   glyph,
@@ -31,6 +32,7 @@ function SheetAction({
   onPress,
   primary = false,
 }: {
+  target?: string;
   label: string;
   detail?: string;
   glyph: string;
@@ -40,7 +42,7 @@ function SheetAction({
 }) {
   const shellStyles = useShellStyles();
   return (
-    <Pressable
+    <Pressable ref={aiTarget(target ? 'sheet:' + target : null)}
       accessibilityRole="button"
       onPress={onPress}
       style={({ pressed }) => [
@@ -186,12 +188,12 @@ export function ShellActionSheet({ density, visible, shell, palette, onAction, o
               <Text style={[shellStyles.closeButtonText, { color: palette.textSoft }]}>×</Text>
             </Pressable>
           </View>
-          <ScrollView contentContainerStyle={[shellStyles.sheetBody, { gap: interfaceGaps(density).sheet * scale }]} showsVerticalScrollIndicator={false}>
+          <ScrollView ref={aiSheetViewport} contentContainerStyle={[shellStyles.sheetBody, { gap: interfaceGaps(density).sheet * scale }]} showsVerticalScrollIndicator={false}>
             {visible === 'activities' ? (
               analysisActivities.length ? <>
                 {analysisActivities.filter(activity => expanded || activity.interfacePlacement !== 'overflow').map(activity => (
                   <SheetAction
-                    key={activity.id}
+                    key={activity.id} target={`activity:${activity.id}`}
                     glyph={activity.interfaceCaption === 'text' ? '' : activity.icon || (activity.isSuper ? '◆' : '◇')}
                     label={activity.interfaceCaption === 'icon' && activity.icon ? activity.icon : activity.label || activity.id}
                     detail={activity.interfaceCaption === 'icon' && activity.icon ? activity.label : activity.isSuper ? '默认插件工作区' : activity.pluginId}
@@ -208,14 +210,14 @@ export function ShellActionSheet({ density, visible, shell, palette, onAction, o
             ) : visible === 'actions' ? (
               overflowActions.length || overflowSurfaces.length ? <>
                 {overflowSurfaces.map(surface => (
-                  <SheetAction key={`surface:${surface.id}`} glyph={surface.active ? '●' : '○'} label={surface.label} detail={surfaceDetail(surface)} palette={palette} onPress={() => run('surface', { id: surfaceRequestId(surface) })} />
+                  <SheetAction key={`surface:${surface.id}`} target={`surface:${surfaceRequestId(surface)}`} glyph={surface.active ? '●' : '○'} label={surface.label} detail={surfaceDetail(surface)} palette={palette} onPress={() => run('surface', { id: surfaceRequestId(surface) })} />
                 ))}
                 {overflowActions.map(action => action.menu ? (
                   <View key={action.id} style={shellStyles.actionMenuGroup}>
                     <Text style={[shellStyles.surfaceHeading, { color: palette.textSoft }]}>{action.label}</Text>
                     {(action.items || []).map(item => (
                       <SheetAction
-                        key={`${action.id}:${item.id}`}
+                        key={`${action.id}:${item.id}`} target={aiMenuItem(action.id, item.id)}
                         glyph={item.icon || '›'}
                         label={item.label || item.id}
                         detail={item.enabled === false ? '当前不可用' : action.label}
@@ -226,7 +228,7 @@ export function ShellActionSheet({ density, visible, shell, palette, onAction, o
                   </View>
                 ) : (
                   <SheetAction
-                    key={action.id}
+                    key={action.id} target={`action:${action.id}`}
                     glyph={action.icon || (action.active ? '●' : '○')}
                     label={action.label || action.id}
                     detail={action.enabled === false ? '当前不可用' : shell.activityLabel}

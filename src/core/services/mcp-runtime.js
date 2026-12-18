@@ -37,7 +37,7 @@
   }
   async function readResource(uri){
     const K=kernel();if(!K)throw new Error('Studio Kernel Runtime is unavailable.');
-    if(uri==='dkds://kernel')return K.describe();
+    if(uri==='dkds://kernel')return K.call('kernel.describe',{}, {source:'mcp-resource'});
     if(uri==='dkds://project')return K.call('project.snapshot',{}, {source:'mcp-resource'});
     if(uri==='dkds://artifacts')return K.call('data.artifacts.list',{includeTransient:true},{source:'mcp-resource'});
     if(uri==='dkds://capabilities')return K.call('core.capabilities.list',{}, {source:'mcp-resource'});
@@ -54,7 +54,7 @@
     const id=req?.id??null;if(req?.jsonrpc!=='2.0'||typeof req?.method!=='string')return error(id,-32600,'Invalid Request');
     if(req.method==='initialize'){
       const requested=String(req.params?.protocolVersion||'');if(!requested)return error(id,-32602,'initialize requires params.protocolVersion');if(!PROTOCOLS.has(requested))return error(id,-32019,`Unsupported protocol version: ${requested}`);
-      return result(id,{protocolVersion:requested,capabilities:{tools:{listChanged:true},resources:{subscribe:false,listChanged:true}},serverInfo:{name:'DK Data Studio',version:VERSION},instructions:'This server exposes the full DK Data Studio capability kernel. Inspect kernel/tools and project/artifacts before mutating data. Use plugin tools to author and install .dkplugin packages when requested.'+(kernel()?.guide?.()||'')});
+      return result(id,{protocolVersion:requested,capabilities:{tools:{listChanged:true},resources:{subscribe:false,listChanged:true}},serverInfo:{name:'DK Data Studio',version:VERSION},instructions:'This server exposes the full DK Data Studio capability kernel. Inspect kernel/tools and project/artifacts before mutating data. Use dkds_ui_controls_tree for the current visible UI; choose actions by semantic ID, not cached coordinates. Use plugin tools to author and install .dkplugin packages when requested.'+(kernel()?.guide?.()||'')});
     }
     if(protocolHeader&&!PROTOCOLS.has(protocolHeader))return error(id,-32019,`Unsupported MCP-Protocol-Version: ${protocolHeader}`);
     if(req.method==='ping')return result(id,{});

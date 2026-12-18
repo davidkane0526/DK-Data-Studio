@@ -11,16 +11,21 @@ import { cssToWindow, measureNative, validViewport, windowToCss, type CssViewpor
 type Measurable = NativeMeasurable;
 type Stage = { view: () => Measurable | null; run: (script: string) => void; light: (on: boolean) => void;
   project: (scale: number, recheck?: boolean) => Promise<void>; viewport: () => CssViewport | null; root: boolean };
-type Move = { n: number; key?: string; x?: number; y?: number; width?: number; viewport?: CssViewport };
+type Move = { n: number; press?: boolean; key?: string; x?: number; y?: number; width?: number; viewport?: CssViewport };
 
 const targets = new Map<string, Measurable>();
 const targetRefs = new Map<string, (node: unknown) => void>();
+let sheetViewport: Measurable | null = null;
+export const aiSheetViewport = (node: unknown) => { sheetViewport = node as Measurable | null; };
+export const aiMenuItem = (action: string, item: string) => 'item:' + encodeURIComponent(action) + '/' + encodeURIComponent(item);
 const stages: Stage[] = [];
 let workspace: Measurable | null = null;
 let shell: RendererShellState | null = null;
 let main: React.RefObject<WebView | null> | null = null;
 let lit = false;
 let pageLit = false;
+let latestStatus: { text: string; phase: string } | null = null;
+const painted = new Map<number, unknown>();
 let last: { x: number; y: number } | null = null;
 let chain: Promise<void> = Promise.resolve();
 
@@ -31,7 +36,7 @@ export function aiTarget(key: string | null) {
   if (!key) return undefined;
   let ref = targetRefs.get(key);
   if (!ref) {
-    ref = node => { if (node) targets.set(key, node as Measurable); else targets.delete(key); };
+    ref = node => { if (node) targets.set(key, node as Measurable); else { targets.delete(key); targetRefs.delete(key); } };
     targetRefs.set(key, ref);
   }
   return ref;
@@ -43,7 +48,10 @@ const top = (): Stage | undefined => stages[stages.length - 1];
 const command = (stage: Stage | undefined, name: string, ...args: unknown[]) =>
   stage?.run(`window.DKDSAiStage&&window.DKDSAiStage.${name}(${args.map(value => JSON.stringify(value ?? null)).join(',')});true;`);
 export const aiWorkspaceBox = () => measureNative(workspace);
-const arrived = (n: number) => main?.current?.injectJavaScript(`window.DKDSAiPresence&&window.DKDSAiPresence.arrived&&window.DKDSAiPresence.arrived(${Number(n) || 0});true;`);
+const arrived = (n: number, value: unknown = null) => {
+  if (!Number.isInteger(n) || n < 1) return;
+  main?.current?.injectJavaScript(`window.DKDSAiPresence&&window.DKDSAiPresence.arrived&&window.DKDSAiPresence.arrived(${n},${JSON.stringify(value)});true;`);
+};
 
 const pause = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
 let interfaceScale = 1, projectRevision = 0;
@@ -77,59 +85,65 @@ async function stagePoint(stage: Stage, spot: Point): Promise<Point | null> {
   return stage === top() && box && validViewport(view) ? windowToCss(spot, view, box) : null;
 }
 
-const TOOL_BUTTONS: Record<string, string> = {
-  'project.new': 'header:new', 'project.switch': 'header:projects', 'project.open': 'header:projects', 'project.save': 'header:projects',
-  'history.undo': 'header:undo', 'history.redo': 'header:redo',
-};
-const TOOL_STATUS: [RegExp, RegExp][] = [
-  [/\.(stop|abort)(\.|$)/, /run-status/],
-  [/^smb\./, /smb/],
-  [/^theme\./, /theme/],
-];
-
-function nativeButton(key: string): Measurable | undefined {
-  const at = key.indexOf(':'), kind = key.slice(0, at), id = key.slice(at + 1);
-  if (kind === 'activity') {
-    const row = shell?.activities.find(item => item.id === id);
-    if (!row) return undefined;
-    return targets.get(row.system ? 'header:data' : row.isSuper ? 'header:home' : 'header:activities');
+// Only measured, mounted native controls have geometry. A folded action is
+// not the More button. Never substitute another control or a status indicator.
+function exactKey(key: string) {
+  if (key.startsWith('surface:')) {
+    const id = key.slice(8), row = shell?.surfaces?.find(r => r.id === id || r.surfaceId === id);
+    if (row) return 'surface:' + (row.surfaceId || row.id);
   }
-  if (kind === 'surface' || kind === 'action') {
-    const surface = kind === 'surface' ? shell?.surfaces?.find(item => item.id === id || item.surfaceId === id) : undefined;
-    const found = targets.get(surface ? `surface:${surface.surfaceId || surface.id}` : `${kind}:${id}`);
-    if (found) return found;
-    // Not on the bar: a folded button is behind "more".
-    const folded = surface
-      ? surface.kind !== 'primary' && surface.role !== 'data-control' && surface.presentation?.region !== 'main'
-      : shell?.actions?.some(item => item.id === id && item.enabled !== false);
-    return folded ? targets.get('header:more') : undefined;
-  }
-  if (TOOL_BUTTONS[id]) return targets.get(TOOL_BUTTONS[id]);
-  const status = TOOL_STATUS.find(([tool]) => tool.test(id))?.[1];
-  if (!status) return undefined;
-  for (const [name, node] of targets) if (name.startsWith('status:') && status.test(name)) return node;
-  return shell?.statusItems?.some(item => status.test(`${item.pluginId}:${item.id}`.toLowerCase())) ? targets.get('header:status-more') : undefined;
+  return key;
+}
+async function nativeTree(filter: string, limit: number) {
+  const stage = top(), space = 'android-window-dp' as const;
+  if (!stage) return { space, foreground:'unknown', status: 'unmounted', nodes: [] };
+  const bounds = await measureNative(stage.view());
+  if (!bounds) return { space, foreground:stage.root?'workspace':'native-sheet', status: 'unmeasured', nodes: [] };
+  const clip = stage.root ? bounds : await measureNative(sheetViewport);
+  if (!clip) return { space, foreground:'native-sheet', status: 'unmeasured-sheet', nodes: [] };
+  const keys = [...targets.keys()].filter(k => k.startsWith('sheet:') === !stage.root).filter(k => {
+    const id = k.replace(/^sheet:/, ''); return !filter || id === filter || id.slice(id.indexOf(':') + 1) === filter;
+  });
+  const found = await Promise.all(keys.slice(0, limit).map(async key => {
+    const node = targets.get(key), box = await measureNative(node);
+    if (!box || targets.get(key) !== node) return null;
+    const point = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    if ([bounds, clip].some(b => point.x < b.x || point.y < b.y || point.x >= b.x + b.width || point.y >= b.y + b.height)) return null;
+    const semantic = key.replace(/^sheet:/, ''), id = semantic.slice(semantic.indexOf(':') + 1);
+    const menu = semantic.startsWith('item:') ? id.split('/').map(decodeURIComponent) : null;
+    const item = menu ? shell?.actions?.find(r=>r.id===menu[0])?.items?.find(i=>i.id===menu[1]) :
+      semantic.startsWith('activity:') ? shell?.activities?.find(r=>r.id===id) :
+      semantic.startsWith('action:') ? shell?.actions?.find(r => r.id === id) :
+      semantic.startsWith('surface:') ? shell?.surfaces?.find(r => (r.surfaceId || r.id) === id) : undefined;
+    return { ref: key, semantic, parentRef: !stage.root ? 'native:sheet' : key.startsWith('status:') ? 'native:status' : 'native:header',
+      role: 'button', name: item?.label || key, state: { disabled: !!(item && 'enabled' in item && item.enabled === false) },
+      bounds: box, point, visibility: 'measured' };
+  }));
+  if (stage !== top()) return { space, foreground:'unknown', status: 'surface-changed', nodes: [] };
+  return { space, foreground:stage.root?'workspace':'native-sheet', status: stage.root ? 'mounted-shell-controls' : 'mounted-sheet-controls', scope: 'current-android-window', capturedAt: new Date().toISOString(), bounds,
+    nodes: found.filter((v): v is NonNullable<typeof v> => v !== null), parents: stage.root ? ['native:header', 'native:status'] : ['native:sheet'], truncated: keys.length > limit };
 }
 
 async function move(request: Move) {
   const stage = top();
+  if (!stage || (!stage.root && typeof request.x === 'number')) { arrived(request.n); return; } // a native sheet obscures WebView controls
+  let marker: unknown = true;
   let spot: { x: number; y: number } | null = null;
   if (typeof request.x === 'number' && typeof request.y === 'number') {
     const box = await aiWorkspaceBox();
     if (box) {
       const view = request.viewport;
-      const scale = request.width ? box.width / request.width : 1;
-      spot = validViewport(view) ? cssToWindow({ x: request.x, y: request.y }, view, box) :
-        { x: box.x + request.x * scale, y: box.y + request.y * scale };
+      if (validViewport(view)) spot = cssToWindow({ x: request.x, y: request.y }, view, box);
     }
   } else if (request.key) {
-    const box = await measureNative(nativeButton(request.key));
-    if (box) spot = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    const row = (await nativeTree(exactKey(request.key), 1)).nodes[0];
+    if (row && !row.state.disabled) { spot = row.point; marker = { ...row, space: 'android-window-dp' }; }
   }
   const point = stage && spot ? await stagePoint(stage, spot) : null;
   if (!stage || !spot || !point || !lit || stage !== top()) { arrived(request.n); return; }
   last = spot;
-  command(stage, 'move', point, request.n);
+  if (request.n) { painted.set(request.n, marker); setTimeout(() => painted.delete(request.n), 1200); }
+  command(stage, 'move', point, request.n, request.press !== false);
 }
 
 async function light(stage: Stage) {
@@ -137,11 +151,12 @@ async function light(stage: Stage) {
   if (!lit || stage !== top()) return;
   stage.light(true);
   command(stage, 'on', point);
+  if (latestStatus) command(stage, 'status', latestStatus.text, latestStatus.phase);
 }
 function setLit(on: boolean) {
   lit = on;
   if (on) { const stage = top(); if (stage) void light(stage); return; }
-  last = null;
+  last = null; latestStatus = null; painted.clear();
   for (const stage of stages) { command(stage, 'off'); stage.light(false); }
 }
 export const aiReset = () => { pageLit = false; if (lit) setLit(false); };
@@ -180,6 +195,12 @@ export function aiMessage(event: WebViewMessageEvent) {
     const row = JSON.parse(text);
     if (row.kind === 'on') { pageLit = true; setLit(true); }
     else if (row.kind === 'off') { pageLit = false; if (!toolTimer) setLit(false); }
+    else if (row.kind === 'tree') void nativeTree(String(row.semantic || ''), Math.min(300, Math.max(1, Number(row.limit) || 100))).then(tree => arrived(row.n, tree), () => arrived(row.n));
+    else if (row.kind === 'status') {
+      latestStatus = { text: String(row.text || '').slice(0,160), phase: String(row.phase || '').slice(0,16) };
+      command(top(), 'status', latestStatus.text, latestStatus.phase);
+    }
+    else if (row.kind === 'clear-point') { last = null; command(top(), 'clearPoint'); }
     else if (row.kind === 'move') chain = chain.then(() => move(row)).catch(() => arrived(row.n));
   } catch (error) { console.warn('AI light:', error); }
   return true;
@@ -264,7 +285,7 @@ export function AiStage({ root = false }: { root?: boolean }) {
     try {
       const row = JSON.parse(event.nativeEvent.data);
       if (row.kind === 'stage') join();
-      else if (row.kind === 'arrived') arrived(row.n);
+      else if (row.kind === 'arrived') { arrived(row.n, row.ok !== false && painted.get(row.n) || null); painted.delete(row.n); }
       else if (row.kind === 'layout' && pending.current?.id === row.id) pending.current?.finish(row.view);
     } catch { /* not ours */ }
   };

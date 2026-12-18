@@ -492,6 +492,7 @@ async function initializePluginArchitecture(){
   deps.references.registerKernelTools(window.DKDSKernel);
   window.DKDSKernel?.configure?.({
     captureWorkflowScope:deps.artifacts.captureWorkflowScope,
+    aiWindowScope:()=>{const t=activeProjectTab();return t?{tab:t.id,project:t.projectId}:null;},
     projectReferenceAgent:deps.references.agentDispatch,
     projectSnapshot:connectivitySnapshot,
     projectList:()=> (state.projectTabs||[]).map(tab=>({id:String(tab.id),title:String(tab.title||'未命名项目'),active:tab.id===state.activeProjectTabId,dirty:!!tab.dirty})),

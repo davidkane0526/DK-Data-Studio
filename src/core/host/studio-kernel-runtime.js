@@ -36,18 +36,17 @@
   const GUARDED=['core.capabilities.invoke','plugin.uninstall','runtime.automation.run'];
   const automationAllows=(id,args)=>!workflowProxy()||!(GUARDED.includes(id)||id==='plugin.enable'&&args?.enabled===false);
   const guide=()=>workflowProxy()?.guide?.()||'';
-  const automationSource=source=>['ai-agent','mcp'].includes(source);
+  const automationSource=source=>['ai-agent','mcp','mcp-resource'].includes(source);
   function list(query={}){const q=typeof query==='string'?{domain:query}:query||{};return [...tools.values(),...workflowTools()].filter(row=>(!q.domain||row.domain===q.domain)&&(!q.readOnly||row.readOnly)&&(!q.id||row.id===q.id)).map(descriptor).sort((a,b)=>a.domain.localeCompare(b.domain)||a.id.localeCompare(b.id));}
   function get(id){const row=tools.get(text(id))||workflowTools().find(item=>item.id===id);return row?descriptor(row):null;}
   const workflowOwner=Symbol();
   async function call(id,args={},context={}){
     const name=text(id),source=String(context?.source||''),automated=automationSource(source);
-    // Re-check after AI presence delays, including hosts without a workflow plugin.
-    if(source==='ai-agent'&&(context.current&&!context.current()||
+    const current=()=>{if(source==='ai-agent'&&(context.current&&!context.current()||
       context.projectToken&&workflowProxy()?.scopeMatches?.(context.projectToken)!==true))
-      throw Object.assign(new Error('工程上下文已切换。请返回原工程后重新继续 AI 对话。'),name==='workflow.run'?{name:'AbortError',code:'WORKFLOW_PROJECT_CHANGED'}:{});
+      throw Object.assign(new Error('工程上下文已切换。请返回原工程后重新继续 AI 对话。'),name==='workflow.run'?{name:'AbortError',code:'WORKFLOW_PROJECT_CHANGED'}:{});};
     if(name==='workflow.run'&&!context[workflowOwner]){
-      // Bind before UI delays. Standalone hosts need a stable Store.
+      // Bind before animation.
       const owner=host,scope=owner.captureWorkflowScope?.(),store=scope?null:owner.artifacts?.();
       const current=()=>owner===host&&(scope?scope.current():!owner.projectList&&store&&owner.artifacts()===store);
       context={...context,[workflowOwner]:{...scope,current}};
@@ -55,8 +54,9 @@
     const commandId=name==='commands.run'?String(args.id||''):name;
     if(automated&&!context.aiPresence&&window.DKDSAiPresence){
       const row=workflowTools().find(item=>item.id===commandId)||tools.get(commandId);
-      return window.DKDSAiPresence.run(name,args||{},row?.readOnly===true,()=>call(id,args,{...context,aiPresence:true}));
+      return window.DKDSAiPresence.run(name,args||{},row?.readOnly===true,()=>call(id,args,{...context,aiPresence:true}),source,current,()=>host.aiWindowScope?.());
     }
+    current();
     if(workflowTools().some(item=>item.id===commandId)){
       const payload=name==='commands.run'?args.payload:args;
       return window.DKDSPlugins.commands.run(commandId,clone(payload)||{}, {source:automated?'studio-'+source:source||'script'});
@@ -231,6 +231,7 @@ const row=tools.get(text(id));if(!row)throw new Error(`Studio kernel tool not fo
 
   register({id:'ui.activities.list',domain:'ui',title:'List activities',description:'List registered Studio activities/workspaces and the active activity.',readOnly:true,inputSchema:jsonSchemaObject(),handler:()=>({active:String(window.DKDSPlugins?.activities?.active?.()||''),items:window.DKDSPlugins?.activities?.list?.()||[]})});
   register({id:'ui.activity.activate',domain:'ui',title:'Activate activity',description:'Activate a Studio activity/workspace by id.',inputSchema:jsonSchemaObject({id:{type:'string'}},['id']),handler:args=>window.DKDSPlugins?.activities?.activateEmbedded?.(args.id,{invoke:true})});
+  window.DKDSAIControls?.registerKernel(register);
   register({id:'ui.actions.list',domain:'ui',title:'List UI actions',description:'List Core/SDK actions exposed by the active or requested activity.',readOnly:true,inputSchema:jsonSchemaObject({activityId:{type:'string'}}),handler:args=>window.DKDSUI?.actions?.list?.(args.activityId||window.DKDSPlugins?.activities?.active?.()||'')||[]});
   register({id:'ui.action.invoke',domain:'ui',title:'Invoke UI action',description:'Invoke a registered Core/SDK action or action item.',inputSchema:jsonSchemaObject({activityId:{type:'string'},id:{type:'string'},itemId:{type:'string'}},['id']),handler:args=>window.DKDSUI?.actions?.invoke?.(args.activityId||window.DKDSPlugins?.activities?.active?.()||'',args.id,args.itemId||'')});
   register({id:'ui.surfaces.list',domain:'ui',title:'List UI surfaces',description:'List navigation/surface actions for the active or requested activity.',readOnly:true,inputSchema:jsonSchemaObject({activityId:{type:'string'}}),handler:args=>window.DKDSUI?.workspaces?.actions?.(args.activityId||window.DKDSPlugins?.activities?.active?.()||'')||[]});

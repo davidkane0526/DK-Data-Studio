@@ -76,7 +76,7 @@
         <div class="global-commandbar" aria-label="全局命令">
           <div class="toolbar-group file-command-group dkds-segmented-command-group" role="group" aria-label="文件操作">
             <button id="openBtn" class="toolbar-btn" type="button" aria-label="导入">导入</button>
-            <button id="saveProjectBtn" class="toolbar-btn" type="button" aria-label="保存" data-dkds-native-save="project">保存</button>
+            <button id="saveProjectBtn" data-dkds-kernel-action="project.save" class="toolbar-btn" type="button" aria-label="保存" data-dkds-native-save="project">保存</button>
             <div class="menu-anchor" data-menu-align="left">
               <button id="exportMenuBtn" class="toolbar-btn menu-trigger" type="button" data-menu-target="exportMenu" aria-haspopup="true" aria-expanded="false">导出</button>
               <div id="exportMenu" class="command-menu hidden">
@@ -87,8 +87,8 @@
           <div class="menu-anchor compact-menu-anchor">
             <button id="editMenuBtn" class="toolbar-btn menu-trigger" type="button" data-menu-target="editMenu" aria-haspopup="true" aria-expanded="false">编辑 ▾</button>
             <div id="editMenu" class="command-menu hidden">
-              <button id="undoBtn" type="button"><span>撤销操作</span><kbd>Ctrl+Z</kbd></button>
-              <button id="redoBtn" type="button"><span>重做操作</span><kbd>Ctrl+Y</kbd></button>
+              <button id="undoBtn" data-dkds-kernel-action="history.undo" type="button"><span>撤销操作</span><kbd>Ctrl+Z</kbd></button>
+              <button id="redoBtn" data-dkds-kernel-action="history.redo" type="button"><span>重做操作</span><kbd>Ctrl+Y</kbd></button>
               <button id="deselectBtn" type="button"><span>退出选中</span><kbd>Esc</kbd></button>
             </div>
           </div>
@@ -146,7 +146,7 @@
     </header>
     <div class="project-tabs-bar">
       <div id="projectTabs" class="project-tabs" role="tablist" aria-label="项目"></div>
-      <button id="newProjectTabBtn" class="new-project-tab dkds-mini-action" data-dkds-tooltip="新建独立项目标签页 · Ctrl+N" aria-label="新建项目"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3.25v9.5M3.25 8h9.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button>
+      <button id="newProjectTabBtn" data-dkds-kernel-action="project.new" class="new-project-tab dkds-mini-action" data-dkds-tooltip="新建独立项目标签页 · Ctrl+N" aria-label="新建项目"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3.25v9.5M3.25 8h9.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button>
     </div>
 
 
@@ -731,6 +731,7 @@
   <script src="generated/runtime/plugin-kernel.js"></script>
   <script src="core/host/mobile-host-runtime.js"></script>
   <script src="core/host/optional-runtime-loader.js"></script>
+  <script src="core/host/ai-control-geometry.js"></script>
   <script src="core/host/ai-presence.js"></script>
   <script src="core/host/studio-kernel-runtime.js"></script>
   <script src="core/services/agent-provider.js"></script>

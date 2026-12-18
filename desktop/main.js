@@ -165,6 +165,7 @@ app.whenReady().then(() => {
   if(persistedAppearance)applyNativeAppearance(persistedAppearance,{persist:false,broadcast:false});
   else try{nativeTheme.themeSource='system';}catch{}
   Menu.setApplicationMenu(null);
+  require('./main-modules/ai-window-observer').installElectron(()=>primaryWindow,auxiliaryBootstrap);
   installScreenCaptureIpc({app,ipcMain,BrowserWindow,desktopCapturer:require('electron').desktopCapturer,session,webContents:require('electron').webContents,dialog});
 
   ipcMain.handle('windows:openActivity', async (event, payload) => {
