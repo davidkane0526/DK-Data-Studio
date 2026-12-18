@@ -56,5 +56,6 @@ async function checkAuthoringExample(){
     assert.deepStrictEqual(JSON.parse(JSON.stringify(result.manifest)),sample.manifest);
     assert.strictEqual(result.files[sample.manifest.entry],source);
   }
+  await require('./helpers/sdk-authoring-zip.cjs')(sample,ref);
 }
 (async()=>{const desc=await K.call('sdk.authoring.describe',{});await checkAuthoringExample();assert(sdkAtLeast(desc.sdkVersion,'1.49.0'));const templates=await M.handle(JSON.stringify({jsonrpc:'2.0',id:1,method:'resources/templates/list'}),'2025-06-18');assert(templates.result.resourceTemplates.some(row=>row.uriTemplate==='dkds://sdk/file/{path}'),'MCP must publish SDK resource template.');console.log('v3.61.54 kernel AI/MCP, SMB file-manager and @-context contracts passed.');})().catch(error=>{console.error(error);process.exitCode=1;});
