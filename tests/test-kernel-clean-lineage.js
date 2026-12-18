@@ -4,7 +4,7 @@
 // paths. Capture plot and CSV save requests at the host boundary, not a screenshot or a saved file.
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
 const ctx={console,structuredClone};ctx.window=ctx;ctx.globalThis=ctx;vm.createContext(ctx);
-for(const file of ['src/science/common.js','src/science/import.js','src/core/data/model.js','src/core/data/statistics.js','src/core/data/flow-runtime.js',
+for(const file of ['src/science/common.js','src/science/import.js','src/core/data/edit-memory.js','src/core/data/model.js','src/core/data/statistics.js','src/core/data/flow-runtime.js',
   'src/core/data/formula-engine.js','src/core/project/history.js','src/core/host/io-runtime.js','src/core/scientific/display-runtime.js','src/core/host/studio-kernel-runtime.js','src/core/services/mcp-runtime.js']){
   vm.runInContext(fs.readFileSync(path.resolve(__dirname,'..',file),'utf8'),ctx,{filename:file});
 }

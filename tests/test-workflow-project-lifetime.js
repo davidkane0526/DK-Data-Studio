@@ -5,7 +5,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
 const read=file=>fs.readFileSync(path.resolve(__dirname,'..',file),'utf8');
 const c={structuredClone,console,dispatchEvent(){},confirm:()=>true};
 c.window=c;c.globalThis=c;vm.createContext(c);
-for(const file of ['data/model','project/history','workflow/engine','host/studio-kernel-runtime','services/mcp-runtime']){
+for(const file of ['data/edit-memory','data/model','project/history','workflow/engine','host/studio-kernel-runtime','services/mcp-runtime']){
   const name='src/core/'+file+'.js';vm.runInContext(read(name),c,{filename:name});
 }
 global.DKDSStyleGate={KINDS:{RUNTIME_INLINE:'runtime-inline',CONFIG_TOKEN:'config-token'},set(){},remove(){},setToken(){}};
