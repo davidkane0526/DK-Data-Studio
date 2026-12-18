@@ -1,3 +1,7 @@
+# 3.72.66
+
+- An explicitly opted-in framed desktop TCP request can receive a bounded diagnostic receipt after a rejected response. It includes the failure reason and at most 64 KiB of the observed prefix; the failed session closes, and ordinary TCP calls keep their previous behavior.
+
 # 3.72.65
 
 - Route opted-in presentation actions to the measured dedicated plugin window rather than its owner window. Both Agent and MCP use the same registered action, and show the pointer trail and edge lighting in the window that actually executes it.
