@@ -1,3 +1,8 @@
+# 3.72.64
+
+- Give the built-in Agent and MCP a shared, read-only control tree with measured renderer geometry.
+- Show the mouse trail and animated edge light for confirmed AI control targets, and label background operations separately. Android and separate plugin windows display feedback in their own coordinate space.
+
 # 3.72.63
 
 - Reduce memory use when editing table cells: undo and redo retain changed values rather than complete table copies.
