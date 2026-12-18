@@ -8,7 +8,7 @@ const EXPECTED_NON_MIGRATING_BLOBS=Object.freeze({
   "aurora-pop-theme/plugin.json":"0ecbbd1123e46490f45e88da0679b4f38e64be43",
   "aurora-pop-theme/README.md":"f74e5d6a4d6df03a868130fc8c11900ecc250dd0",
   // G3: accept only the verified explicit single-page PNG workflow and its bounded preview geometry. All other plugin assets remain frozen.
-  "connectivity-center/agent-documents.js":"77a7d1f2436b6c5c08136f808222f17d8bbf3cf9",
+  "connectivity-center/agent-documents.js":"ea53314cdfb16c8d79a1023c190e7711e40d13ac",
   "connectivity-center/agent-message.js":"bffc6993f17b7974dd362f234223756521a78bf6",
   "connectivity-center/interactive-tcp.js":"b28424c1f806525c2a9b1c22e5e84e8cb438df9f",
   "connectivity-center/interactive-tcp-panel.js":"45ed2c473b69cdb0535856d8945fe022fe25ac5d",
