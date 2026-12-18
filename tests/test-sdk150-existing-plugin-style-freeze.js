@@ -7,12 +7,12 @@ const EXPECTED_NON_MIGRATING_BLOBS=Object.freeze({
   "aurora-pop-theme/plugin.js":"0a680b914e15303b515fc5e290b89fc3efde66c0",
   "aurora-pop-theme/plugin.json":"0ecbbd1123e46490f45e88da0679b4f38e64be43",
   "aurora-pop-theme/README.md":"f74e5d6a4d6df03a868130fc8c11900ecc250dd0",
-  // §10/I5: persist background submission intent before sending and settle it by receipt. Only agent-documents.js changes here.
-  "connectivity-center/agent-documents.js":"ae12742d45f4cc896f1bd7e2bcd880630dbb52f9",
+  // G3: accept only the verified explicit single-page PNG workflow and its bounded preview geometry. All other plugin assets remain frozen.
+  "connectivity-center/agent-documents.js":"77a7d1f2436b6c5c08136f808222f17d8bbf3cf9",
   "connectivity-center/agent-message.js":"bffc6993f17b7974dd362f234223756521a78bf6",
   "connectivity-center/interactive-tcp.js":"b28424c1f806525c2a9b1c22e5e84e8cb438df9f",
   "connectivity-center/interactive-tcp-panel.js":"45ed2c473b69cdb0535856d8945fe022fe25ac5d",
-  "connectivity-center/plugin.css":"ed5f0656782a4a7409db74bdebec32f54df41c05",
+  "connectivity-center/plugin.css":"05ec2bc6128a6a338c97fa22ded6736da18d217e",
   "connectivity-center/plugin.js":"1df0f4eb86871e01f43a30a71ce0c225adaf622b",
   "connectivity-center/plugin.json":"cb9cf30c72435dc7103aff4e1e7e5163aef1d903",
   "flexible-import/plugin.js":"61018d5ff02369c88d51fb173c2f9fdd6516a7c2",
