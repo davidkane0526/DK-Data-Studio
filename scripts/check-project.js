@@ -38,6 +38,7 @@ const required = [
   'src/generated/runtime/plugin-kernel.js',
   'src/core/plugins/manager-ui.js',
   'src/core/host/platform.js',
+  'src/core/data/edit-memory.js',
   'src/core/data/model.js',
   'src/core/data/formula-engine.js',
   'src/core/data/parameter-schema.js',

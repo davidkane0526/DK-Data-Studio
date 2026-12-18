@@ -438,33 +438,7 @@
     const out=deepClone(artifact);out.lineage=normalizeLineage(out.lineage||{parents:out.parents||out.parentId});return out;
   }
 
-  // Save points hold immutable Store-owned row references, not materialized tables.
-  // This also lets a restored/replaced Store compare against the same tab's save point.
-  const persistedCheckpoints=new WeakMap();
-  function equalPersistedValue(left,right,saved=false,provenance=false){
-    if(Object.is(left,right))return true;
-    if(!left||!right||typeof left!=='object'||typeof right!=='object')return false;
-    const a=Array.isArray(left)||isTypedSequence(left),b=Array.isArray(right)||isTypedSequence(right);
-    if(a||b){
-      if(!a||!b||left.length!==right.length)return false;
-      for(let i=0;i<left.length;i++)if(!equalPersistedValue(left[i],right[i],saved,provenance))return false;
-      return true;
-    }
-    const kind=Object.prototype.toString.call(left);
-    if(kind!==Object.prototype.toString.call(right))return false;
-    if(kind!=='[object Object]'){
-      // Structured-cloned metadata can include dates and other JSON-serializable
-      // values; empty enumerable keys alone do not establish equality.
-      try{return JSON.stringify(left)===JSON.stringify(right);}catch{return false;}
-    }
-    // Existing saved projects preserve regenerated timestamps and provenance IDs;
-    // apply exactly the same equivalence as project persistence.
-    const comparable=k=>!saved||!(k==='createdAt'||k==='updatedAt'||(provenance&&(k==='id'||k==='timestamp')));
-    const keys=Object.keys(left).filter(comparable);
-    if(keys.length!==Object.keys(right).filter(comparable).length)return false;
-    for(const key of keys)if(!Object.prototype.hasOwnProperty.call(right,key)||!equalPersistedValue(left[key],right[key],saved,key==='provenance'))return false;
-    return true;
-  }
+  const editMemory=window.DKDSDataEditMemory;
 
   function createStore(initial=[]){
     const map=new Map();
@@ -548,48 +522,11 @@
       emit('upsert',next);
       return stamp;
     }
-    // A contiguous edit needs no index buffer; sparse edits name only changed cells.
-    function columnChange(artifact,selected,draft,start,end,count,updatedAt){
-      const before=new Float64Array(count),after=new Float64Array(count);
-      const indices=end-start+1===count?null:new Uint32Array(count);
-      for(let i=start,j=0;i<=end;i++)if(!Object.is(selected.values[i],draft[i])){
-        if(indices)indices[j]=i;before[j]=selected.values[i];after[j++]=draft[i];
-      }
-      return {artifactId:artifact.id,columnId:selected.id,dtype:selected.dtype,length:draft.length,
-        beforeTime:artifact.updatedAt,afterTime:updatedAt,start,indices,before,after};
-    }
-    function replayColumnChange(change,forward){
-      const artifact=map.get(change.artifactId),selected=artifact?.columns?.find(col=>col.id===change.columnId);
-      if(!selected||selected.dtype!==change.dtype||selected.values.length!==change.length)return false;
-      const from=forward?change.before:change.after,to=forward?change.after:change.before;
-      // If a newer, unrecorded edit touched the same cells, never clobber it.
-      for(let j=0;j<from.length;j++)if(!Object.is(selected.values[change.indices?change.indices[j]:change.start+j],from[j]))return false;
-      const draft=sequenceArray(selected.values);
-      for(let j=0;j<to.length;j++)draft[change.indices?change.indices[j]:change.start+j]=to[j];
-      const expectedTime=forward?change.beforeTime:change.afterTime;
-      commitColumn(artifact,selected,draft,artifact.updatedAt===expectedTime?(forward?change.afterTime:change.beforeTime):nowIso());
-      return true;
-    }
-    function capturePersistedData(saved=false){
-      const token=Object.freeze({}),rows=[];
-      for(const row of map.values())if(!row.transient)rows.push(row);
-      persistedCheckpoints.set(token,{rows,saved,checked:new WeakMap([[api,{revision,equal:true}]])});
-      return token;
-    }
-    function matchesPersistedData(token){
-      const previous=persistedCheckpoints.get(token);
-      if(!previous)return false;
-      const checked=previous.checked.get(api);
-      if(checked?.revision===revision)return checked.equal;
-      let i=0,equal=true;
-      for(const row of map.values())if(!row.transient&&!equalPersistedValue(row,previous.rows[i++],previous.saved)){equal=false;break;}
-      equal=equal&&i===previous.rows.length;
-      previous.checked.set(api,{revision,equal});
-      return equal;
-    }
     const api={
       version:STORE_VERSION,
-      capturePersistedData,matchesPersistedData,replayColumnChange,
+      capturePersistedData(saved=false){return editMemory.capturePersistedData(api,map.values(),revision,saved);},
+      matchesPersistedData(token){return editMemory.matchesPersistedData(api,map.values(),revision,token);},
+      replayColumnChange(change,forward){return editMemory.replayColumnChange(map.get(change.artifactId),change,forward,commitColumn,nowIso);},
       add(artifact,{replace=false}={}){
         const hydrated=rehydrateArtifact(artifact);const v=validateArtifact(hydrated);if(!v.ok)throw new Error(v.errors.join(' '));
         const previous=map.get(hydrated.id),existed=!!previous;if(existed&&!replace)throw new Error(`Artifact already exists: ${hydrated.id}`);
@@ -639,7 +576,7 @@
         for(let i=0;i<draft.length;i++)if(!Object.is(draft[i],selected.values[i])){if(!count)start=i;end=i;count++;}
         if(!count)return {changed:false,artifactId:ownership.artifactId,columnId:ownership.columnId,artifactRevision:currentRevision,bufferRevision:currentBufferRevision,buffer};
         const updatedAt=nowIso();
-        if(capture)capture.change=columnChange(current,selected,draft,start,end,count,updatedAt);
+        if(capture)capture.change=editMemory.columnChange(current,selected,draft,start,end,count,updatedAt);
         commitColumn(current,selected,draft,updatedAt);
         const nextBuffer=api.columnBuffer(ownership.artifactId,ownership.columnId);
         return {changed:true,artifactId:ownership.artifactId,columnId:ownership.columnId,artifactRevision:nextBuffer.artifactRevision,bufferRevision:nextBuffer.bufferRevision,buffer:nextBuffer,label:String(options?.label||'')};
