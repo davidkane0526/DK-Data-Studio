@@ -351,14 +351,34 @@ button.plugin-status-item{cursor:pointer;}
 }
 [data-status-editing] [data-dkds-status-editable]{display:none}
 [data-status-editing] .statusbar-command-cluster:not(:has(.plugin-status-item:not(.hidden):not([data-dkds-status-editable]))){display:none}
-.status-direct-editor{display:flex;align-items:center;gap:5px;min-width:0;flex:1 1 auto;padding-block:3px}
-.status-direct-list{display:flex;flex:1 1 auto;min-width:0;flex-wrap:wrap;gap:4px;max-height:36vh;overflow-y:auto}
-.status-direct-chip,.status-direct-done,.status-direct-menu-item{touch-action:none;user-select:none}
-.status-direct-chip{display:inline-flex;align-items:stretch;padding:0}
-.status-direct-done{flex:0 0 auto;white-space:nowrap}
-.status-direct-face,.status-direct-done{display:inline-flex;align-items:center;justify-content:center;gap:4px;min-height:24px;padding:2px 6px}
-.status-direct-grip{margin-inline-start:auto}
+/* Keep native-size status glyphs and one action rhythm, not a grid of pills.
+   Menu geometry is available before ContextMenu measures and clamps its anchor. */
+.status-direct-editor{display:flex;align-items:center;gap:8px;min-width:0;flex:1 1 auto}
+.status-direct-list{display:flex;justify-content:flex-end;align-items:center;flex:1 1 auto;min-width:0;flex-wrap:wrap;gap:0 2px;max-height:36vh;overflow-y:auto;padding:2px 1px}
+.status-direct-chip,.status-direct-done,.status-direct-menu-item{touch-action:none;user-select:none;position:relative}
+.status-direct-list>.status-direct-chip,.status-direct-editor>.status-direct-done{display:inline-flex;align-items:center;justify-content:center;min-width:24px;min-height:24px;padding:0 2px;line-height:1;white-space:nowrap}
+.status-direct-list>.status-direct-chip{font-size:10px}
+.status-direct-editor>.status-direct-done{flex:0 0 auto;padding-inline:8px}
+.status-direct-face{display:inline-flex;align-items:center;gap:3px}
+.status-direct-face .status-direct-badge{display:inline-grid;place-content:center;min-width:9px;margin-inline-start:1px}
 .status-direct-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:23ch}
+.dkds-context-menu[data-owner="core.status-direct-edit"]{padding:4px;gap:0}
+.dkds-context-menu[data-owner="core.status-direct-edit"]>.dkds-context-item{min-height:28px;padding:2px 8px;display:grid;grid-template-columns:14px minmax(0,1fr) 8px;align-items:center;gap:6px;text-align:start}
+.status-direct-menu-item>.status-direct-badge{justify-self:center}
+.status-direct-menu-item>.status-direct-grip{justify-self:end;display:block;width:6px;height:10px}
+@media (min-width:601px){
+  /* Keep the existing right edge anchored. Done uses space on the left rather
+     than moving every status action away from the pointer which opened it.
+     Keyboard order intentionally finishes at Done after traversing the items. */
+  .status-direct-editor{justify-content:flex-end}
+  .status-direct-list{flex:0 1 auto}
+  .status-direct-editor>.status-direct-done{order:-1}
+}
+@media (max-width:600px){
+  .status-direct-editor{flex:1 1 100%;gap:4px}
+  .status-direct-list{justify-content:flex-start}
+}
 @media (pointer:coarse){
-  .status-direct-face,.status-direct-done{min-height:36px;padding-inline:9px}
+  .status-direct-list>.status-direct-chip,.status-direct-editor>.status-direct-done,.dkds-context-menu[data-owner="core.status-direct-edit"]>.dkds-context-item{min-height:44px}
+  .status-direct-list>.status-direct-chip,.status-direct-editor>.status-direct-done{min-width:44px;padding-inline:6px}
 }

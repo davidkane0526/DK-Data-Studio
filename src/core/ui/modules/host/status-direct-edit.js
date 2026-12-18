@@ -42,7 +42,7 @@ function installStatusDirectEdit(){
     if(!inline)node.setAttribute('role','menuitemcheckbox');
     node.setAttribute('aria-disabled',String(!row.canMove&&!row.canHide));
     const label=inline?(row.label||row.name):row.name;
-    const mark=inline?(row.visible?'×':'✓'):(row.visible?'☑':'☐');
+    const mark=inline?(row.visible?'×':'✓'):(row.visible?'✓':'');
     const verb=row.visible?t('隐藏','Hide'):t('显示','Show');
     node.setAttribute('aria-label',row.canHide?(verb+' '+row.name):row.name);
     node.title=[row.canHide?verb+' '+row.name:row.name,row.canMove?hint():''].filter(Boolean).join(' · ');
@@ -52,8 +52,10 @@ function installStatusDirectEdit(){
   }
   function initRow(node,row){
     const a=make('span','status-direct-name'),b=make('span','status-direct-badge'),grip=make('span','status-direct-grip');
-    grip.textContent='⠿';grip.setAttribute('aria-hidden','true');b.setAttribute('aria-hidden','true');
+    grip.setAttribute('aria-hidden','true');b.setAttribute('aria-hidden','true');
     node.type='button';
+    // Visibility is a checkbox value, not the visual active-command variant.
+    node.dataset.dkdsActionTone='quiet';
     if(mode==='inline'){
       const face=make('span','status-direct-face');
       const original=[...bar.querySelectorAll('.statusbar-plugin-zone .plugin-status-item')].find(el=>el.dataset.pluginId+'/'+el.dataset.pluginStatusId===row.key);
@@ -113,7 +115,7 @@ function installStatusDirectEdit(){
   function openMenu(x,y){
     close();prior=document.activeElement;dismissAllContextMenus();const all=rows();if(!all.length)return;
     mode='menu';
-    host=popup.open({x,y,minWidth:160,maxHeight:Math.max(100,window.innerHeight-16),items:all.map(r=>({id:r.key,label:r.name,icon:r.visible?'☑':'☐',shortcut:'⠿',closeOnInvoke:false}))});
+    host=popup.open({x,y,minWidth:176,maxHeight:Math.max(100,window.innerHeight-16),items:all.map(r=>({id:r.key,label:r.name,icon:r.visible?'✓':'',shortcut:'',closeOnInvoke:false}))});
     if(!host){cleanup();return;}
     host.dataset.dkdsStatusEditor='';host.setAttribute('aria-label',t('自定义底部状态栏','Customize status bar'));list=host;
     [...host.querySelectorAll('button')].forEach((n,i)=>{n.classList.add('status-direct-menu-item');initRow(n,all[i]);});

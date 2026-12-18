@@ -1,3 +1,7 @@
+# 3.72.71
+
+- Keep the long-press editor on the status bar itself: ordinary compact text and icons with × to hide and ✓ to restore. Desktop checkbox menus now have a single surface, aligned labels and quiet drag handles. The native Android editor also removes chip backgrounds. Saved layouts, gestures and protected controls are unchanged.
+
 # 3.72.70
 
 - Keep desktop and Android status-bar buttons still in edit mode. Visibility badges, drag reordering, the desktop context menu and saved layouts are unchanged.

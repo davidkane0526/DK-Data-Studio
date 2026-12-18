@@ -6,7 +6,7 @@ import { useScaledStyles } from '../styles/interface-metrics';
 import type { Palette } from '../theme/palette';
 
 type Props = {rows: StatusLayoutItem[]; palette: Palette; onChange: (change: StatusLayoutChange) => void; onDone: () => void};
-type Drag = {key:string; dx:number; dy:number; target?:string};
+type Drag = {key:string; dx:number; dy:number; target?:string; after?:boolean};
 
 type ChipProps=Props & {row:StatusLayoutItem; drag:Drag|null; setDrag:(value:Drag|null)=>void; boxes:Map<string,ChipBox>};
 function Chip({row,rows,palette,onChange,drag,setDrag,boxes}:ChipProps) {
@@ -18,7 +18,7 @@ function Chip({row,rows,palette,onChange,drag,setDrag,boxes}:ChipProps) {
     onStartShouldSetPanResponder:()=>latest.current.row.canMove,
     onPanResponderGrant:()=>{setDrag({key:row.key,dx:0,dy:0});},
     onPanResponderMove:(_,g)=>{const c=latest.current, hit=dropChange(c.rows,c.boxes,c.row.key,g.dx,g.dy);
-      c.setDrag({key:c.row.key,dx:g.dx,dy:g.dy,target:hit?.target});},
+      c.setDrag({key:c.row.key,dx:g.dx,dy:g.dy,target:hit?.target,after:hit?.after});},
     onPanResponderRelease:(_,g)=>{const c=latest.current, hit=dropChange(c.rows,c.boxes,c.row.key,g.dx,g.dy);
       c.setDrag(null); if(hit)c.onChange(hit);},
     onPanResponderTerminationRequest:()=>false,
@@ -28,7 +28,7 @@ function Chip({row,rows,palette,onChange,drag,setDrag,boxes}:ChipProps) {
   const step=(direction:-1|1)=>{const change=stepChange(rows,row.key,direction);if(change)onChange(change);};
   const name=row.name || row.label;
   return <View testID={'status-edit-chip:'+row.key} onLayout={e=>boxes.set(row.key,e.nativeEvent.layout)} style={[styles.slot,mine&&styles.raised]}>
-    <View style={[styles.chip,{backgroundColor:row.visible?palette.surfaceSoft:palette.surface,borderColor:drag?.target===row.key?palette.accent:palette.controlBorder},
+    <View testID={'status-edit-face:'+row.key} style={[styles.chip,
       mine&&{transform:[{translateX:drag!.dx},{translateY:drag!.dy}]}]}>
       <View testID={'status-edit-drag:'+row.key} style={styles.grip} {...responder.panHandlers}
         accessible focusable={row.canMove} accessibilityRole={row.canMove?'adjustable':'text'} accessibilityLabel={name}
@@ -39,8 +39,9 @@ function Chip({row,rows,palette,onChange,drag,setDrag,boxes}:ChipProps) {
       </View>
       {row.canHide && <Pressable testID={'status-edit-toggle:'+row.key} accessibilityRole="button"
         accessibilityLabel={(row.visible?'从底栏隐藏：':'在底栏显示：')+name} onPress={()=>onChange({kind:'visibility',key:row.key,visible:!row.visible})}
-        style={styles.badge}><Text style={[styles.badgeText,{color:row.visible?palette.textSoft:palette.accent}]}>{row.visible?'×':'✓'}</Text></Pressable>}
+        style={styles.badge}><Text style={[styles.badgeText,{color:row.visible?palette.textSoft:palette.text}]}>{row.visible?'×':'✓'}</Text></Pressable>}
     </View>
+    {drag?.target===row.key&&<View testID={'status-edit-drop:'+row.key} pointerEvents="none" accessible={false} style={[styles.dropLine,drag.after?styles.trailing:styles.leading,{backgroundColor:palette.accent}]}/>}
   </View>;
 }
 
@@ -66,10 +67,11 @@ export function StatusBarEditor(props:Props) {
 
 const base=StyleSheet.create({
   editor:{borderTopWidth:StyleSheet.hairlineWidth,paddingHorizontal:10,paddingBottom:3,flexShrink:1},
-  head:{flexDirection:'row',alignItems:'center',justifyContent:'space-between',minHeight:36,gap:8},
+  head:{flexDirection:'row',alignItems:'center',justifyContent:'space-between',minHeight:44,gap:8},
   hint:{flexShrink:1,fontSize:12},done:{alignSelf:'stretch',justifyContent:'center',paddingHorizontal:8},doneText:{fontSize:13,fontWeight:'600'},
-  scroll:{flexGrow:0},grid:{flexDirection:'row',flexWrap:'wrap',gap:6,paddingVertical:4,paddingHorizontal:2},
-  slot:{position:'relative',maxWidth:'100%'},raised:{zIndex:2},chip:{flexDirection:'row',alignItems:'center',maxWidth:'100%',borderWidth:StyleSheet.hairlineWidth,borderRadius:8},
-  grip:{flexShrink:1,minWidth:34,minHeight:40,justifyContent:'center',paddingLeft:8,paddingRight:2},label:{fontSize:12},
-  badge:{minWidth:34,minHeight:40,alignItems:'center',justifyContent:'center'},badgeText:{fontSize:18,lineHeight:22},
+  scroll:{flexGrow:0},grid:{flexDirection:'row',flexWrap:'wrap',columnGap:4,rowGap:0,paddingVertical:1,paddingHorizontal:2},
+  slot:{position:'relative',maxWidth:'100%'},raised:{zIndex:2},chip:{flexDirection:'row',alignItems:'center',maxWidth:'100%'},
+  dropLine:{position:'absolute',top:7,bottom:7,width:2,borderRadius:1},leading:{left:0},trailing:{right:0},
+  grip:{flexShrink:1,minWidth:44,minHeight:44,justifyContent:'center',paddingLeft:8,paddingRight:2},label:{fontSize:12},
+  badge:{minWidth:44,minHeight:44,alignItems:'center',justifyContent:'center'},badgeText:{fontSize:14,lineHeight:18},
 });

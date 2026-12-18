@@ -59,8 +59,11 @@ test('short tap, hold suppression, ×/✓, dragging real responder, published or
   c.click(c.id('status-item:p/a'),550); await act(async()=>{});
   expect(c.id('status-edit-inline')).toBeTruthy();expect(c.calls).toHaveLength(0);
   const chipTransform=key=>{
-    const face=c.id('status-edit-chip:'+key).findAll(n=>typeof n.type==='string').find(n=>StyleSheet.flatten(n.props.style)?.borderColor);
-    expect(face).toBeDefined();return StyleSheet.flatten(face.props.style).transform;
+    const face=c.id('status-edit-face:'+key);
+    expect(face).toBeDefined();
+    const style=StyleSheet.flatten(face.props.style);
+    expect(style.backgroundColor).toBeUndefined();expect(style.borderWidth||0).toBe(0);
+    return style.transform;
   };
   for(const delay of [0,200,650]){
     act(()=>jest.advanceTimersByTime(delay));
@@ -78,8 +81,9 @@ test('short tap, hold suppression, ×/✓, dragging real responder, published or
   act(()=>d.onResponderMove(touch(40,200,2)));
   expect(chipTransform('p/c')).toEqual([{translateX:-160},{translateY:0}]);
   expect(chipTransform('p/a')).toBeUndefined();
+  expect(StyleSheet.flatten(c.id('status-edit-drop:p/a').props.style).left).toBe(0);
   act(()=>d.onResponderRelease(touch(40,40,3)));await act(async()=>{});
-  expect(chipTransform('p/c')).toBeUndefined();
+  expect(chipTransform('p/c')).toBeUndefined();expect(c.id('status-edit-drop:p/a')).toBeUndefined();
   expect(c.calls.at(-1)).toEqual({method:'command',data:{id:'system.statusDirectEdit',change:{kind:'move',key:'p/c',target:'p/a',after:false}}});
   const done=()=>c.tuple().all.find(n=>n.props.accessibilityLabel==='完成编辑'&&n.props.onResponderGrant);
   c.click(done(),50);await act(async()=>{});

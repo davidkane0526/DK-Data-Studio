@@ -327,6 +327,28 @@ body.dkds-modern-ui [data-dkds-component-identity="menuItem"]:hover:not(:disable
 body.dkds-modern-ui [data-dkds-component-identity="menuItem"]:is(.active,[aria-pressed="true"]){background:var(--dkds-ca-menu-surface-active);color:var(--dkds-ca-menu-text-active);border-color:var(--dkds-ca-menu-border-active);box-shadow:var(--dkds-ca-menu-shadow-active)}
 body.dkds-modern-ui [data-dkds-component-identity="menuItem"]:is(.selected,[aria-selected="true"],[aria-checked="true"]){background:var(--dkds-ca-menu-surface-selected);color:var(--dkds-ca-menu-text-selected);border-color:var(--dkds-ca-menu-border-active);box-shadow:var(--dkds-ca-menu-shadow-selected)}
 
+/* A status editor checkbox means “shown on the bar”, not “selected command”.
+   Give these two local roles resting/hover tokens of their own; the component
+   system still owns interaction paint and focus. No shared menu is changed. */
+body.dkds-modern-ui .status-direct-editor [data-dkds-component-identity="toolbarAction"]{
+  --dkds-ca-action-surface:var(--dkds-edit-feedback,transparent);--dkds-ca-action-surface-hover:var(--dkds-edit-feedback,transparent);
+  --dkds-ca-action-surface-active:var(--dkds-edit-feedback,transparent);--dkds-ca-action-surface-selected:var(--dkds-edit-feedback,transparent);
+  --dkds-ca-action-text:var(--dkui-text);--dkds-ca-action-text-active:var(--dkds-ca-action-text);--dkds-ca-action-text-selected:var(--dkds-ca-action-text);
+  --dkds-ca-action-border:transparent;--dkds-ca-action-border-hover:transparent;--dkds-ca-action-border-active:transparent;
+  --dkds-ca-action-shadow:none;--dkds-ca-action-shadow-hover:none;--dkds-ca-action-shadow-active:none;--dkds-ca-action-shadow-selected:none;
+  border-radius:3px
+}
+body.dkds-modern-ui .dkds-context-menu[data-owner="core.status-direct-edit"]>[data-dkds-component-identity="menuItem"]{
+  --dkds-ca-menu-surface:var(--dkds-edit-feedback,transparent);--dkds-ca-menu-surface-hover:var(--dkds-edit-feedback,transparent);
+  --dkds-ca-menu-surface-active:var(--dkds-edit-feedback,transparent);--dkds-ca-menu-surface-selected:var(--dkds-edit-feedback,transparent);
+  --dkds-ca-menu-text:var(--dkui-role-popover-text,var(--dkui-text));--dkds-ca-menu-text-active:var(--dkds-ca-menu-text);--dkds-ca-menu-text-selected:var(--dkds-ca-menu-text);
+  --dkds-ca-menu-border:transparent;--dkds-ca-menu-border-active:transparent;--dkds-ca-menu-border-hover:transparent;
+  --dkds-ca-menu-shadow:none;--dkds-ca-menu-shadow-hover:none;--dkds-ca-menu-shadow-active:none;--dkds-ca-menu-shadow-selected:none;
+  border-radius:3px
+}
+[data-dkds-status-editor] button:is(:hover,:focus-visible){--dkds-edit-feedback:color-mix(in srgb,currentColor 8%,transparent)}
+body.dkds-modern-ui [data-dkds-status-editor] button:focus-visible{outline:1px solid currentColor;outline-offset:-2px}
+
 /* Scientific legends are compact labels/chips, not menu buttons. This rule is
    intentionally in Component Appearance (after generic MenuItem paint) so a
    later component rule cannot reintroduce the heavy border/shadow that the

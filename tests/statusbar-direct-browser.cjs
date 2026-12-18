@@ -24,9 +24,21 @@ async function verify(p,touch){
     fs.mkdirSync(dir,{recursive:true});
     await loc.screenshot({path:path.join(dir,(touch?'touch-':'desktop-')+p.viewportSize().width+'-'+name+'.png')});
   }
+  // Aurora was the theme where the old selected/active treatments overwhelmed
+  // the small controls. Exercise both checked and hidden on its real palettes.
+  const aurora=await p.evaluate(()=>window.DKDSTheme.listProfiles().find(x=>/aurora/.test(x.id))?.id);
+  assert(aurora);await p.evaluate(id=>window.DKDSTheme.setProfile(id),aurora);
+  async function plainRest(group,where){
+    await p.mouse.move(24,24);
+    const checks=await group.locator('[data-status-key]').evaluateAll(ns=>ns.filter(n=>!n.matches(':hover,:focus-visible')).map(n=>{const s=getComputedStyle(n);return [s.backgroundColor,s.borderColor,s.boxShadow]}));
+    assert(checks.length>4,where);
+    for(const c of checks)assert.deepEqual(c,['rgba(0, 0, 0, 0)','rgba(0, 0, 0, 0)','none'],where);
+  }
   const full=await order();assert(full.length>=7);assert(full.includes(ai)&&full.includes(memory));
   const appProject=()=>p.evaluate(()=>window.DKDSPlugins.host?.getActiveProjectTab?.()?.id||window.DKDSUI?.presentation?.model?.snapshot?.()?.project?.activeId||'');
   const originalProject=await appProject();
+  const restingHeight=(await bar.boundingBox()).height;
+  const resting=await bar.locator('[data-plugin-status-id]').evaluateAll(nodes=>Object.fromEntries(nodes.filter(n=>n.getBoundingClientRect().width>0).map(n=>[n.dataset.pluginId+'/'+n.dataset.pluginStatusId,n.getBoundingClientRect().left])));
   if(touch){
     await p.emulateMedia({reducedMotion:'reduce'});const r=await bar.boundingBox();await hold({x:r.x+5,y:r.y+r.height/2});
   }else{
@@ -34,6 +46,12 @@ async function verify(p,touch){
     await hold(await center(bar.locator('[data-plugin-status-id="theme"]')));assert(!await p.locator('#dkdsThemePanel').isVisible(),'long press must not invoke theme');
   }
   assert.equal(await inline.locator('[data-status-key]').count(),full.length);
+  if(!touch){
+    assert.equal((await bar.boundingBox()).height,restingHeight,'desktop edit must not raise the normal bar');
+    for(const [key,x] of Object.entries(resting)){
+      const slot=await row(inline,key).boundingBox();if(slot)assert(Math.abs(slot.x-x)<28,'unchanged right-side anchor: '+key);
+    }
+  }
   assert.equal(await inline.locator('.status-direct-done').evaluate(n=>getComputedStyle(n).whiteSpace),'nowrap');
   assert.equal(await row(inline,theme).locator('.status-direct-badge').innerText(),'×');
   // Visibility badges are the edit cue: no idle animation or rotation, even
@@ -46,9 +64,15 @@ async function verify(p,touch){
   }
   await row(inline,lang).locator('.status-direct-badge').click();assert.equal(await visible(lang),false);
   assert.equal(await row(inline,lang).locator('.status-direct-badge').innerText(),'✓');await capture(bar,'inline');
+  for(const mode of ['light','dark']){await p.evaluate(m=>window.DKDSTheme.set(m),mode);await plainRest(inline,'flat status editor / '+mode);}
   await drag(row(inline,ai),row(inline,theme));assert.equal((await order())[0],ai);assert.equal(await visible(ai),true,'drag does not toggle');
   await inline.locator('.status-direct-done').click();assert(!await bar.locator('[data-plugin-status-id="language"]').isVisible());
-  await menu();await capture(pop,'menu');assert.equal(await row(pop,lang).getAttribute('aria-checked'),'false');await row(pop,lang).click();assert.equal(await visible(lang),true);assert(await pop.isVisible());
+  await menu();await capture(pop,'menu');
+  for(const mode of ['light','dark']){await p.evaluate(m=>window.DKDSTheme.set(m),mode);await plainRest(pop,'flat checkbox menu / '+mode);}
+  assert.equal(await row(pop,lang).locator('.status-direct-badge').innerText(),'');
+  assert.equal(await row(pop,theme).locator('.status-direct-badge').innerText(),'✓');
+  const mh=await row(pop,theme).boundingBox();assert(touch?mh.height>=44:mh.height<=30);
+  assert.equal(await row(pop,lang).getAttribute('aria-checked'),'false');await row(pop,lang).click();assert.equal(await visible(lang),true);assert(await pop.isVisible());
   await drag(row(pop,ai),row(pop,memory));assert((await order()).indexOf(ai)>(await order()).indexOf(memory));assert(await pop.isVisible());
   await row(pop,lang).focus();await p.keyboard.press('Alt+ArrowDown');assert((await order()).indexOf(lang)>(await order()).indexOf(memory));
   await p.keyboard.press('Escape');assert(!await pop.isVisible());
