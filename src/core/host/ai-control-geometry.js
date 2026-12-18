@@ -147,6 +147,8 @@
      if(seen++<offset)continue;
      if(nodes.length===limit){more=true;break;}
      const p=parent(e),r={...identity(e),parentRef:p?ref(p):null,state:state(e),...geo};
+     const local=fr.kind==='plugin-window'?window.DKDSAIWindowActions?.describe?.(e):null;
+     if(local&&geo.point&&!r.state.disabled)r.invoke={...local,windowId:fr.id,controlRef:r.ref};
      nodes.push(r);rowsOnPage.add(r.ref);
      for(let a=p;a&&!parents.has(ref(a));a=parent(a)){const b=parent(a);parents.set(ref(a),{...identity(a),parentRef:b?ref(b):null});}
    }

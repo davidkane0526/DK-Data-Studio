@@ -206,6 +206,7 @@
     throw err;
   });
 
+  // Configure title from bootstrap even if the plugin later fails to activate.
   function configure(bootstrap={}){
     const spec=bootstrap.pluginWindow||bootstrap;
     const title=spec.title||bootstrap.activityId||'插件',version=spec.version||'',projectTitle=bootstrap.title||bootstrap.project?.projectName||'';

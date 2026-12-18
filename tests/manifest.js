@@ -1,6 +1,7 @@
 module.exports = {
   "test": [
     { "file": "tests/test-ai-visible-controls.js", "args": [] },
+    { "file": "tests/test-ai-window-direct-actions.js", "args": [] },
     { "file": "tests/test-recovery-index.js", "args": [] },
     { "file": "tests/test-project-identity.js", "args": [] },
     { "file": "tests/test-product-profile.js", "args": [] },
@@ -2311,6 +2312,7 @@ module.exports = {
   ],
   "check": [
     { "file": "tests/test-ai-visible-controls.js", "args": [] },
+    { "file": "tests/test-ai-window-direct-actions.js", "args": [] },
     { "file": "tests/test-product-profile.js", "args": [] },
     { "file": "tests/test-recovery-index.js", "args": [] },
     { "file": "tests/test-project-identity.js", "args": [] },

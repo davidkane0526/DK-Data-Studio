@@ -839,8 +839,6 @@
       if (!bootstrap?.pluginWindow) throw new Error('当前插件没有独立窗口定义。');
 
       project = ensureProjectShape(bootstrap.project);
-      // Configure the Core-owned title immediately after bootstrap resolution.
-      // Plugin activation failures must never erase or delay the host titlebar.
       DKDSPluginWindowChrome?.configure?.(bootstrap);
       await measure('window-chrome-ready',()=>window.DKDSPluginWindowChrome?.ready?.()||true);
       DKDSPluginWindowDockLayout?.install?.();
@@ -848,7 +846,8 @@
       window.DKDSPluginWindowLifecycle?.install?.({
         isProjectHydrated:()=>projectHydrated,reconcileOwnerArtifacts:reconcileOwnerArtifactStore,
         projectTabId:()=>bootstrap?.projectTabId,applyOwnerArtifactDelta,pushSnapshot,buildSnapshotPayload,
-        onRoleSnapshot:()=>{roleTransitionSnapshotTaken=true;},isReady:()=>ready
+        onRoleSnapshot:()=>{roleTransitionSnapshotTaken=true;},isReady:()=>ready,
+        actionScope:()=>ready&&activityOpened&&!roleTransitionSnapshotTaken&&[bootstrap,project]
       });
 
       await loadTargetPlugin();

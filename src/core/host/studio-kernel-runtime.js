@@ -52,7 +52,7 @@
       context={...context,[workflowOwner]:{...scope,current}};
     }
     const commandId=name==='commands.run'?String(args.id||''):name;
-    if(automated&&!context.aiPresence&&window.DKDSAiPresence){
+    if(automated&&!context.aiPresence&&window.DKDSAiPresence&&!window.DKDSAIWindowActions?.routes(name,args)){
       const row=workflowTools().find(item=>item.id===commandId)||tools.get(commandId);
       return window.DKDSAiPresence.run(name,args||{},row?.readOnly===true,()=>call(id,args,{...context,aiPresence:true}),source,current,()=>host.aiWindowScope?.());
     }
@@ -64,7 +64,6 @@
     if(automated&&!automationAllows(name,args))
       throw new Error('测量插件运行时，AI 不能使用此功能。请使用测量插件提供的工具。');
 const row=tools.get(text(id));if(!row)throw new Error(`Studio kernel tool not found: ${id}`);
-    // Deny before errors can echo argument names. Validate direct plots too.
     if(row.handler===denyRead)return row.handler();
     if(automated||name==='plot.render')checkArguments(row,args||{});
     if(source==='ai-agent'&&name==='data.artifacts.upsert'&&args.artifact?.id&&
@@ -233,7 +232,9 @@ const row=tools.get(text(id));if(!row)throw new Error(`Studio kernel tool not fo
   register({id:'ui.activity.activate',domain:'ui',title:'Activate activity',description:'Activate a Studio activity/workspace by id.',inputSchema:jsonSchemaObject({id:{type:'string'}},['id']),handler:args=>window.DKDSPlugins?.activities?.activateEmbedded?.(args.id,{invoke:true})});
   window.DKDSAIControls?.registerKernel(register);
   register({id:'ui.actions.list',domain:'ui',title:'List UI actions',description:'List Core/SDK actions exposed by the active or requested activity.',readOnly:true,inputSchema:jsonSchemaObject({activityId:{type:'string'}}),handler:args=>window.DKDSUI?.actions?.list?.(args.activityId||window.DKDSPlugins?.activities?.active?.()||'')||[]});
-  register({id:'ui.action.invoke',domain:'ui',title:'Invoke UI action',description:'Invoke a registered Core/SDK action or action item.',inputSchema:jsonSchemaObject({activityId:{type:'string'},id:{type:'string'},itemId:{type:'string'}},['id']),handler:args=>window.DKDSUI?.actions?.invoke?.(args.activityId||window.DKDSPlugins?.activities?.active?.()||'',args.id,args.itemId||'')});
+  const action={id:'ui.action.invoke',inputSchema:jsonSchemaObject({activityId:str(),id:str(),itemId:str()},['id']),
+    handler:a=>window.DKDSUI?.actions?.invoke?.(a.activityId||window.DKDSPlugins?.activities?.active?.()||'',a.id,a.itemId||'')};
+  register(window.DKDSAIWindowActions?.tool(action,jsonSchemaObject,()=>host)||action);
   register({id:'ui.surfaces.list',domain:'ui',title:'List UI surfaces',description:'List navigation/surface actions for the active or requested activity.',readOnly:true,inputSchema:jsonSchemaObject({activityId:{type:'string'}}),handler:args=>window.DKDSUI?.workspaces?.actions?.(args.activityId||window.DKDSPlugins?.activities?.active?.()||'')||[]});
   register({id:'ui.surface.invoke',domain:'ui',title:'Invoke UI surface',description:'Open or switch a registered Core/SDK surface.',inputSchema:jsonSchemaObject({activityId:{type:'string'},id:{type:'string'}},['id']),handler:args=>window.DKDSUI?.workspaces?.invoke?.(args.activityId||window.DKDSPlugins?.activities?.active?.()||'',args.id)});
 

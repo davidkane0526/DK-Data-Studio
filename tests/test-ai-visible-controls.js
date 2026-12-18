@@ -5,7 +5,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('nod
 const read=name=>fs.readFileSync(name,'utf8');
 const c={console,structuredClone,setTimeout,clearTimeout,performance,URLSearchParams};
 c.window=c;vm.createContext(c);
-for(const file of ['src/core/host/ai-control-geometry.js','src/core/host/studio-kernel-runtime.js','src/core/services/mcp-runtime.js'])vm.runInContext(read(file),c);
+for(const file of ['src/core/host/ai-window-actions.js','src/core/host/ai-control-geometry.js','src/core/host/studio-kernel-runtime.js','src/core/services/mcp-runtime.js'])vm.runInContext(read(file),c);
 const row=c.DKDSKernel.get('ui.controls.tree');
 assert.ok(row?.readOnly);assert.equal(row.domain,'ui');assert.equal(row.mcpName,'dkds_ui_controls_tree');
 assert.equal(row.inputSchema.additionalProperties,false);assert.equal(row.inputSchema.properties.limit.maximum,300);

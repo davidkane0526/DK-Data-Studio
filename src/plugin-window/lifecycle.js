@@ -42,9 +42,10 @@
     pushSnapshot=()=>{},
     buildSnapshotPayload=()=>null,
     onRoleSnapshot=()=>{},
-    isReady=()=>false
+    isReady=()=>false,actionScope=()=>null
   }={}){
     if(!electronAPI)return false;
+    window.DKDSAIPluginWindowObserver?.configure?.(actionScope);
     const reconcileOnFocus=()=>{if(isProjectHydrated())void reconcileOwnerArtifacts({reason:'window-focus'});};
     window.addEventListener('focus',reconcileOnFocus,{passive:true});
     document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')reconcileOnFocus();},{passive:true});

@@ -256,9 +256,9 @@
  }
  const outcome=(v,ui)=>['pending','awaiting-user'].includes(v?.state)?'pending':
    ['cancelled','aborted','canceled'].includes(v?.state)?'cancelled':ui&&v===false||v?.ok===false||v?.success===false||v?.isError===true||['failed','error','rejected'].includes(v?.state)?'error':'done';
- async function run(id,args={},readOnly,work,source='ai-agent',preflight=null,windowScope=null){
+ async function run(id,args={},readOnly,work,source='ai-agent',preflight=null,windowScope=null,resolveTarget=null){
   const ui=UI_TOOLS.has(id),command=id==='commands.run'?args.id:id;
-  const op={operationId:++runs,id:boundedName(command),source:source==='mcp-resource'?'mcp-resource':source==='mcp'?'mcp':'ai-agent',
+  const op={operationId:++runs,id:boundedName(resolveTarget&&args.id||command),source:source==='mcp-resource'?'mcp-resource':source==='mcp'?'mcp':'ai-agent',
     mode:readOnly?'background':ui?'ui':'background',target:null};
   activeRuns.set(op.operationId,op);active++;
   try{
@@ -281,8 +281,8 @@
      const urgent=[id,args.id,args.itemId].some(v=>STOP.test(String(v||'')));
      if(hint?.steps&&!urgent)await walk(op,hint);
      else {
-      const hit=controls()?.target(id,args,hint),key=ui&&shell()&&(!args.activityId||args.activityId===window.DKDSPlugins?.activities?.active?.())?nativeKey(id,args):'';
-      if(hit){const task=indicate(op,hit,hint?.press!==false);if(!urgent)await task;}
+      const hit=resolveTarget?resolveTarget():controls()?.target(id,args,hint),key=ui&&shell()&&(!args.activityId||args.activityId===window.DKDSPlugins?.activities?.active?.())?nativeKey(id,args):'';
+      if(hit){const task=indicate(op,hit,hit.press!==false&&hint?.press!==false);if(!urgent)await task;}
       else if(key&&!urgent){const result=await reachShell(null,key,true);
        if(result&&typeof result==='object')emit(op,'target',{mode:'ui',target:result});
        else background(op,'no-measured-native-control');}
