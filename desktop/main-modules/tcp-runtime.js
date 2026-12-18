@@ -202,7 +202,7 @@ function createTcpRuntime(options={}){
     const framed=isFramed(payload,write);
     // Opt-in only. This is returned to this already-owned request, never logged
     // or advertised as a good response. Normal TCP callers keep throwing.
-    const diagnostics=framed&&payload.captureRejectedFrame==='kxci-prefix-v1';
+    const diagnostics=framed&&payload.captureRejectedFrame==='rejected-prefix-v1';
     const prefixLimit=64*1024;
     if(write.length>1024*1024)throw new Error('TCP write exceeds the 1 MiB safety limit.');
 

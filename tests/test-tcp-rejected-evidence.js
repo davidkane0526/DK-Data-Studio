@@ -20,7 +20,7 @@ test('only the opted-in framed request receives the rejected prefix, after its o
  const open=()=>tcp.open({host:'127.0.0.1',port:server.address().port});
  const exchange=(s,command,optIn=true,maxBytes=8192,framed=true)=>tcp.exchange({
   sessionId:s.sessionId,base64:Buffer.from(command).toString('base64'),readTimeoutMs:250,idleTimeoutMs:25,maxBytes,
-  ...(framed?{responseTerminator:'nul'}:{}),...(optIn?{captureRejectedFrame:'kxci-prefix-v1'}:{})});
+  ...(framed?{responseTerminator:'nul'}:{}),...(optIn?{captureRejectedFrame:'rejected-prefix-v1'}:{})});
  try{
   const a=await open(),b=await open();
   const expected=Buffer.from([65,0,255,66]);
