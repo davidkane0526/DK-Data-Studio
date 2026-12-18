@@ -1,3 +1,8 @@
+# 3.72.65
+
+- Route opted-in presentation actions to the measured dedicated plugin window rather than its owner window. Both Agent and MCP use the same registered action, and show the pointer trail and edge lighting in the window that actually executes it.
+- Recheck the live control, focused window and exact project before applying an action. Existing plugins without a window action declaration still load and keep their manual UI. Scientific data, device commands and measurement authorization are unchanged.
+
 # 3.72.64
 
 - Give the built-in Agent and MCP a shared, read-only control tree with measured renderer geometry.
