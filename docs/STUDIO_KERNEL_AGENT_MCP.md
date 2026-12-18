@@ -1,6 +1,6 @@
 # Studio Kernel / AI Agent / MCP Architecture
 
-Version: DK Data Studio 3.61.51
+Use `sdk.authoring.describe` for the running host and bundled SDK versions. For this SDK's contract, see [`sdk/contract.json`](../sdk/contract.json); a standalone SDK export records its build identity in `SDK_MANIFEST.json`.
 
 ## 1. One kernel, two clients
 
@@ -29,7 +29,7 @@ Verification: `node tests/test-ai-visible-controls.js` checks registration and t
 
 ## 2. Capability domains
 
-The 3.61.51 kernel exposes these domains:
+Common kernel domains include:
 
 - `kernel`: discovery and generic kernel execution.
 - `core`: live Core/plugin Capability Registry discovery and invocation.

@@ -1,3 +1,8 @@
+# 3.72.68
+
+- Preview one explicitly selected physical PDF page as a PNG on the device, including image-only scans. On a compatible interface, sending the confirmed selection attaches only the previewed image, never the whole PDF. Keep the page number and source fingerprints with any saved derived result.
+- Point SDK authors to the running host's version for package compatibility checks.
+
 # 3.72.67
 
 - Record background AI submissions before sending them. If the initial response is lost, the project now shows that the request may have reached the provider; it does not submit it again. Delayed or failed status checks no longer turn a completed or cancelled task back into a running one.
