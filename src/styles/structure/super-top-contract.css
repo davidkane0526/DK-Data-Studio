@@ -208,6 +208,7 @@ button.plugin-status-item{cursor:pointer;}
 
 /* Plugin prewarm preference and stable manager viewport. */
 .plugin-card-switches{display:flex;flex-direction:column;align-items:flex-end;gap:6px;justify-self:end;}
+.plugin-card-switches>label{min-block-size:var(--dkds-touch-target,30px);min-inline-size:var(--dkds-touch-target,30px);}
 .plugin-prewarm-switch{display:flex;align-items:center;gap:5px;font-size:var(--ui-font-tiny,10px);cursor:pointer;user-select:none;}
 .plugin-prewarm-switch input{position:absolute;pointer-events:none;}
 .plugin-prewarm-box{width:13px;height:13px;display:grid;place-items:center;box-sizing:border-box;}

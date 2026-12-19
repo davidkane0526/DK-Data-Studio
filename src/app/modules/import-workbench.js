@@ -361,11 +361,13 @@ const publishCapabilitySnapshot=(...args)=>deps.windows.publishCapabilitySnapsho
     else if(mod&&key==='i'){event.preventDefault();invertImportChecked();}
   }
 
+  let fileListScope=null;
   function renderImportFileList(){
     const host=$('#importFileList');
     if(!host)return;
-    host.innerHTML='';
-    for(const item of state.importDraft.files){
+    const focusPath=host.contains(document.activeElement)?document.activeElement.value:null;
+    host.replaceChildren();
+    for(const [index,item] of state.importDraft.files.entries()){
       const el=document.createElement('div');
       el.className=`import-file-item ${item.path===state.importDraft.activePath?'active':''} ${item.error?'error':''}`;
       const ins=item.inspection;
@@ -373,8 +375,7 @@ const publishCapabilitySnapshot=(...args)=>deps.windows.publishCapabilitySnapsho
       const layout=ins&&provider?.id==='flexible-text'?importResolvedLayout(item):'';
       el.innerHTML=`
         <div class="import-file-top">
-          <input type="checkbox" ${item.checked?'checked':''}>
-          <div class="import-file-name" title="${escapeHtml(item.path)}">${escapeHtml(item.name)}</div>
+          <div id="import-file-name-${index}" class="import-file-name" title="${escapeHtml(item.path)}">${escapeHtml(item.name)}</div>
         </div>
         <div class="import-file-meta">
           ${item.loading?'读取中…':
@@ -382,7 +383,13 @@ const publishCapabilitySnapshot=(...args)=>deps.windows.publishCapabilitySnapsho
             item.error?escapeHtml(item.error):
             `${humanFileSize(item.size)} · ${escapeHtml(item.detectedEncoding||item.settings.encoding)} · ${ins?.headers?.length||0} 列 · ${ins?.rowCount||0} 行${item.previewOnly?'（预览样本）':''} · ${escapeHtml(provider?.name||provider?.id||'导入器')}${layout?` · ${escapeHtml(importLayoutName(layout))}`:''}`}
         </div>`;
-      el.querySelector('input').onclick=e=>{
+      fileListScope??=window.DKDSUI.createScope('@core/import-files',{root:host});
+      const top=el.querySelector('.import-file-top'),name=top.firstElementChild;
+      const check=fileListScope.unitTemplates.check.create(top,{className:'import-file-check',checked:item.checked,value:item.path});
+      check.input.setAttribute('aria-labelledby',name.id);check.label.hidden=true;
+      top.prepend(check.element); // Filename and metadata remain independent preview-only row targets.
+      check.element.onclick=e=>e.stopPropagation();
+      check.input.onclick=e=>{
         e.stopPropagation();
         const next=!!e.target.checked;
         if(e.shiftKey&&state.importDraft.selectionAnchorPath)setImportCheckedRange(state.importDraft.selectionAnchorPath,item.path,next);
@@ -400,6 +407,7 @@ const publishCapabilitySnapshot=(...args)=>deps.windows.publishCapabilitySnapsho
         renderImportWorkbench();
       };
       host.appendChild(el);
+      if(focusPath===item.path)check.input.focus({preventScroll:true});
     }
   }
 

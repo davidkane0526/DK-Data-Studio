@@ -590,7 +590,7 @@
 
   function baseHost() {
     return {
-      appVersion:'3.72.75',
+      appVersion:'3.72.76',
       isAuxiliaryWindow:true,
       isWebClient:false,
       renderActivityNavigation:()=>window.DKDSDesktopPresentationShell?.renderNavigation?.({isAuxiliaryWindow:true}),

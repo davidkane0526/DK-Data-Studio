@@ -361,8 +361,8 @@ button.success{font-weight:700;}
   margin-bottom:5px;
   cursor:pointer;
 }
-.import-file-top{display:flex;gap:6px;align-items:flex-start;}
-.import-file-top input{margin-top:2px;}
+.import-file-top{display:flex;gap:6px;align-items:center;}
+.import-file-check{flex-shrink:0;justify-content:center;min-inline-size:max(32px,var(--dkds-touch-target,30px));min-block-size:max(32px,var(--dkds-touch-target,30px));cursor:pointer;}
 .import-file-name{
   min-width:0;
   font-size:var(--ui-font-size);
@@ -372,7 +372,7 @@ button.success{font-weight:700;}
   white-space:nowrap;
 }
 .import-file-meta{
-  margin:4px 0 0 21px;
+  margin:4px 0 0 calc(max(32px,var(--dkds-touch-target,30px)) + 6px);
   font-size:var(--ui-font-small);
   line-height:1.45;
 }

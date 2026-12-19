@@ -1,3 +1,9 @@
+# 3.72.76
+
+- Restore alignment declared by the shared Layout recipes when CSS shorthand and longhand declarations interact. Scientific rendering and plugin-owned layouts retain their own settings.
+- Use standard, named selection controls in import, keep focus through updates, and improve control names and target sizes across the host project tabs and plugin manager.
+- Require real-renderer tests for Layout, import controls, and host control accessibility.
+
 # 3.72.75
 
 - Keep the native disclosure target at standard control height even with compact system fonts. Retains the AI cloud options and Project Memory and Tasks UI improvements from 3.72.74.

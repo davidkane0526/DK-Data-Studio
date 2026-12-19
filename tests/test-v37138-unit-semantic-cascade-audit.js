@@ -11,16 +11,17 @@ assert(atLeast(pkg.version,'3.71.38'),'v3.71.38+ source required.');
 
 const report=cascade.audit();
 assert.strictEqual(report.ok,true,cascade.format(report));
-// 74: the opt-in content-row recipe (gap and overflow families reviewed; the Unit writes row-gap/column-gap and overflow-x only).
+// Count every family in base and responsive declarations, including place-items/align-items.
 assert.strictEqual(report.layoutRecipes,74,'Layout recipe census changed; review shorthand-family coverage.');
-assert.strictEqual(report.shorthandSensitiveRecipes.length,58,'Shorthand-sensitive Layout recipe census changed; review CSSOM family coverage.');
+assert.strictEqual(report.shorthandSensitiveRecipes.length,65,'Shorthand-sensitive Layout recipe census changed; review CSSOM family coverage.');
+assert(report.shorthandSensitiveRecipes.some(row=>row.id==='primary-flow'&&row.families.includes('place-items')),'Responsive alignment is a shorthand-family dependency.');
 assert.strictEqual(report.broadButtonGeometryViolations.length,0,'A generic tag-based button geometry rule can reach canonical Field proxy buttons.');
 
 const byPlugin=Object.fromEntries(report.pluginExposure.map(row=>[row.plugin,row]));
 assert.deepStrictEqual(Object.fromEntries(Object.entries(byPlugin).map(([id,row])=>[id,[row.layoutMounts,row.shorthandSensitiveMounts.length]])),{
-  'data-center':[15,2],
+  'data-center':[15,4],
   'pulse-analysis':[18,10],
-  'pulse-sampler-tool':[15,9],
+  'pulse-sampler-tool':[15,10],
   'resonance-workbench':[43,2],
   'ter-analysis':[5,0],
   'transfer-vth-lab':[6,5]

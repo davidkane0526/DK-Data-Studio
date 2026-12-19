@@ -3,13 +3,20 @@
 // engine. No Playwright, downloaded browser, user profile, transferred file or native bridge.
 const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),{spawnSync}=require('node:child_process');
 const root=path.resolve(__dirname,'../..'),origin='https://host-unit.invalid';
-const tests=['test-agent-cloud-unit-mount.js','test-ai-memory-task-unit-mount.js','test-disclosure-native-marker.js'];
+const tests=['test-agent-cloud-unit-mount.js','test-ai-memory-task-unit-mount.js','test-disclosure-native-marker.js','test-layout-alignment-mount.js','test-host-control-conformance.js','test-host-surface-control-names.js'];
 function run(file){
   const test=path.basename(file);
   if(!tests.includes(test))throw Error('Unknown host Unit test: '+test);
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'dkds-host-unit-'));
   try{
-    const flags=process.platform==='linux'&&!process.env.DISPLAY?['--ozone-platform=headless','--no-sandbox','--disable-dev-shm-usage']:[];
+    let flags=[];
+    if(process.platform==='linux'&&!process.env.DISPLAY){
+      flags=['--ozone-platform=headless','--no-sandbox'];
+      // CI often mounts a very small /dev/shm. Prefer a healthy shared-memory
+      // mount, not a cache/tmp volume that may already hold build artifacts.
+      let available=0;try{const x=fs.statfsSync('/dev/shm');available=x.bavail*x.bsize;}catch{}
+      if(available<=64*1024*1024)flags.push('--disable-dev-shm-usage');
+    }
     const env={...process.env,DKDS_HOST_UNIT_CASE:test,DKDS_HOST_UNIT_DIR:dir};
     delete env.ELECTRON_RUN_AS_NODE;
     const child=spawnSync(require('electron'),[...flags,'--disable-gpu','--disable-background-networking',__filename],{cwd:root,env,encoding:'utf8',timeout:90000,maxBuffer:1024*1024,windowsHide:true});
@@ -39,6 +46,23 @@ if(process.type==='browser'&&process.versions.electron&&process.env.DKDS_HOST_UN
       win=new BrowserWindow({show:false,useContentSize:true,width:1280,height:800,webPreferences:{sandbox:true,contextIsolation:true,nodeIntegration:false,backgroundThrottling:false,offscreen:true}});
       const evaluate=(fn,arg)=>win.webContents.executeJavaScript('('+String(fn)+')('+JSON.stringify(arg)+')');
       const size=async(w,h)=>{win.setContentSize(w,h);await evaluate(async({w,h})=>{for(let i=0;i<100;i++){if(innerWidth===w&&innerHeight===h)return;await new Promise(r=>setTimeout(r,10));}throw Error('Viewport did not reach '+w+'x'+h+'; got '+innerWidth+'x'+innerHeight);},{w,h});};
+      const axNames=async selector=>{
+        const debug=win.webContents.debugger;if(!debug.isAttached())debug.attach('1.3');
+        await debug.sendCommand('Accessibility.enable');
+        const {root:doc}=await debug.sendCommand('DOM.getDocument',{depth:0});
+        const {nodeIds}=await debug.sendCommand('DOM.querySelectorAll',{nodeId:doc.nodeId,selector});
+        const names=[];
+        for(const nodeId of nodeIds){
+          const {nodes}=await debug.sendCommand('Accessibility.getPartialAXTree',{nodeId,fetchRelatives:false});
+          names.push(nodes[0]?.ignored?null:(nodes[0]?.name?.value??null));
+        }
+        return names;
+      };
+      const coarse=async enabled=>{
+        const debug=win.webContents.debugger;if(!debug.isAttached())debug.attach('1.3');
+        await debug.sendCommand('Emulation.setTouchEmulationEnabled',enabled?{enabled:true,maxTouchPoints:1}:{enabled:false});
+        await evaluate(()=>window.DKDSPlatform.refresh().pointer);
+      };
       const tap=async(x,y)=>{
         const debug=win.webContents.debugger;
         if(!debug.isAttached())debug.attach('1.3');
@@ -58,7 +82,7 @@ if(process.type==='browser'&&process.versions.electron&&process.env.DKDS_HOST_UN
       };
       await win.loadURL(origin+'/src/index.html');
       await evaluate(async()=>{for(let i=0;i<400;i++){if(window.DKDSUI?.createScope&&document.querySelector('#dkaiAdvanced details')&&window.DKDSConnectivity?.agent)return;await new Promise(r=>setTimeout(r,25));}throw Error('Production host/plugin mount missing');});
-      await require(path.resolve(root,'tests',test))({evaluate,size,tap,press});
+      await require(path.resolve(root,'tests',test))({evaluate,size,tap,press,axNames,coarse});
     }catch(e){console.error(e.stack||e);rc=1;}
     finally{if(win&&!win.isDestroyed())win.destroy();app.exit(rc);}
   }).catch(e=>{console.error(e);app.exit(1);});

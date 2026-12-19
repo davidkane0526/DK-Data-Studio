@@ -23,11 +23,7 @@ function open(s,onRetrieved=null){
     rowScope?.dispose();rowScope=null;viewScope?.dispose();
     viewScope=createScope('view');drawing=viewScope.unitTemplates;
   }
-  // identity-flex preserves explicit alignment in this Core; row-wrap's
-  // shorthand cleanup can erase align-items in Chromium. No private CSS.
-  const line=(...nodes)=>drawing.layout.create(null,{variant:'identity',geometry:{
-    display:'flex',flexWrap:'wrap',alignItems:'center',gap:'7px',minWidth:'0'
-  },content:nodes});
+  const line=(...nodes)=>drawing.layout.create(null,{variant:'row-wrap',content:nodes});
   const temp=()=>el('div');
   const text=value=>el('p','dkds-dialog-message',value);
   const field=(label,spec={})=>drawing.field.create(temp(),{label,...spec});

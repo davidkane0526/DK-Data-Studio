@@ -13,7 +13,8 @@ const SHORTHAND_KEYS=Object.freeze({
   margin:['margin','marginPx'],
   inset:['inset'],
   overflow:['overflow'],
-  gap:['gap','gapPx']
+  gap:['gap','gapPx'],
+  'place-items':['placeItems','alignItems','place-items','align-items']
 });
 const BOX_GEOMETRY=new Set(['height','min-height','max-height','padding','padding-top','padding-right','padding-bottom','padding-left','padding-block','padding-inline','line-height']);
 const ACTION_CONTEXT_HINT=/(?:action|toolbar|menu|header|stepper|nav|tab|footer|card-actions|range-|theme-gallery|plugin-card|scientific-nav|integrated|portable|plot-view|filter|switch|key-card|section-title|preset|scan-global|import-|layout-controls|plot-tools)/i;
@@ -21,12 +22,12 @@ const read=rel=>fs.readFileSync(path.join(ROOT,rel),'utf8');
 const lineOf=(text,offset)=>1+(text.slice(0,Math.max(0,offset)).match(/\n/g)||[]).length;
 function familiesInRecipe(recipe={}){
   const out=[];
-  for(const [family,keys] of Object.entries(SHORTHAND_KEYS))if(keys.some(key=>recipe[key]!==undefined))out.push(family);
+  for(const [family,keys] of Object.entries(SHORTHAND_KEYS))if([recipe,...(recipe.responsive||[])].some(patch=>keys.some(key=>patch[key]!==undefined)))out.push(family);
   return out;
 }
 function sourceExplicitFamilies(source=''){
   const out=[];
-  for(const family of Object.keys(SHORTHAND_KEYS))if(new RegExp(`\\b${family}\\s*:`).test(source))out.push(family);
+  for(const [family,keys] of Object.entries(SHORTHAND_KEYS))if(keys.some(key=>new RegExp(`\\b${key}['"]?\\s*:`).test(source)))out.push(family);
   return out;
 }
 function pluginLayoutExposure(){
@@ -90,7 +91,8 @@ function audit(){
     "margin:Object.freeze(['margin-top','margin-right','margin-bottom','margin-left'])",
     "inset:Object.freeze(['top','right','bottom','left'])",
     "overflow:Object.freeze(['overflow-x','overflow-y'])",
-    "gap:Object.freeze(['row-gap','column-gap'])"
+    "gap:Object.freeze(['row-gap','column-gap'])",
+    "'place-items':Object.freeze(['align-items','justify-items'])"
   ];
   for(const token of familyTokens)if(!layoutSource.includes(token))failures.push(`missing-layout-shorthand-family:${token.split(':')[0]}`);
   if(!layoutSource.includes('for(const property of members)remove(node,property);\n      set(node,shorthand,active[shorthand]);'))failures.push('unsafe-layout-shorthand-write-order');

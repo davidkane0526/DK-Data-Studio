@@ -39,7 +39,7 @@
     return (window.DKDSTheme?.listProfiles?.()||[]).filter(row=>String(row?.owner||'')===id);
   }
 
-  function themeProfileControls(plugin){
+  function themeProfileControls(plugin,titleId){
     if(pluginTypeMeta(plugin).id!=='theme')return '';
     if(!plugin.active)return '<div class="plugin-theme-profile-block is-disabled"><strong>主题配置</strong><span>启用插件后可选择主题。</span></div>';
     const profiles=themeProfilesFor(plugin.id),current=String(window.DKDSTheme?.profile?.()||'builtin.default'),coverage=window.DKDSTheme?.coverage?.()?.summary||null;
@@ -47,7 +47,7 @@
     const selected=profiles.some(row=>row.id===current)?current:profiles[0].id;
     const options=profiles.map(row=>`<option value="${escapeHtml(row.id)}" ${row.id===selected?'selected':''}>${escapeHtml(row.label||row.id)}${row.id===current?' · 当前':''}</option>`).join('');
     const coverageText=coverage?` · Coverage ${coverage.managed}/${coverage.areas}${coverage.pluginIssues?` · 警告 ${coverage.pluginIssues}`:''}`:'';
-    return `<div class="plugin-theme-profile-block"><div><strong>主题配置</strong><span>${profiles.length} 个 Profile · ${current.startsWith(plugin.id+':')?'当前由此插件提供':'当前未使用'}${coverageText}</span></div><div class="plugin-theme-profile-actions"><select class="plugin-theme-profile-select">${options}</select><button class="plugin-theme-activate-btn" type="button" ${selected===current?'disabled':''}>${selected===current?'当前主题':'应用主题'}</button><button class="plugin-theme-settings-btn" type="button" ${profiles.find(row=>row.id===selected)?.settings?'':'disabled'}>参数</button><button class="plugin-theme-gallery-btn" type="button">主题测试</button></div></div>`;
+    return `<div class="plugin-theme-profile-block"><div><strong id="${titleId}-theme">主题配置</strong><span>${profiles.length} 个 Profile · ${current.startsWith(plugin.id+':')?'当前由此插件提供':'当前未使用'}${coverageText}</span></div><div class="plugin-theme-profile-actions"><select class="plugin-theme-profile-select" aria-labelledby="${titleId}-theme ${titleId}">${options}</select><button class="plugin-theme-activate-btn" type="button" ${selected===current?'disabled':''}>${selected===current?'当前主题':'应用主题'}</button><button class="plugin-theme-settings-btn" type="button" ${profiles.find(row=>row.id===selected)?.settings?'':'disabled'}>参数</button><button class="plugin-theme-gallery-btn" type="button">主题测试</button></div></div>`;
   }
 
   function algorithmVersionControls(plugin){
@@ -329,10 +329,10 @@
       section.innerHTML=`<div class="plugin-manager-section-head"><div><strong>${escapeHtml(group.label)}</strong><span>${escapeHtml(group.description)}</span></div><span class="plugin-manager-section-count" data-dkds-component-identity="chip">${group.rows.length}</span></div><div class="plugin-manager-section-list"></div>`;
       list.appendChild(section);groupHosts.set(group.id,section.querySelector('.plugin-manager-section-list'));
     }
-    for(const plugin of plugins){
+    for(const [index,plugin] of plugins.entries()){
       const busy=state.busy.has(plugin.id);
       const status=statusMeta(plugin);
-      const display=displayMeta(plugin);
+      const display=displayMeta(plugin),titleId='plugin-manager-title-'+index;
       const card=document.createElement('article');
       card.className=`plugin-manager-card status-${status.className}`;
       card.dataset.pluginId=plugin.id;
@@ -345,11 +345,11 @@
       card.innerHTML=`
         <div class="plugin-card-head">
           ${plugin.workspaceRole==='top'&&!plugin.systemLocked
-            ? `<button class="plugin-card-icon plugin-super-selector ${plugin.isSuper?'selected':''}" type="button" aria-pressed="${plugin.isSuper?'true':'false'}" data-dkds-tooltip="${plugin.isSuper?'当前主界面（SUPER）':'设为主界面（SUPER）'}" ${(!plugin.active||busy||!plugin.topContractReady)?'disabled':''}>${escapeHtml(plugin.workspaceIcon||'⌂')}<span class="plugin-super-home-mark">⌂</span></button>`
+            ? `<button id="${titleId}-super" aria-label="${plugin.isSuper?'当前主界面（SUPER）':'设为主界面（SUPER）'}" aria-labelledby="${titleId}-super ${titleId}" class="plugin-card-icon plugin-super-selector ${plugin.isSuper?'selected':''}" type="button" aria-pressed="${plugin.isSuper?'true':'false'}" data-dkds-tooltip="${plugin.isSuper?'当前主界面（SUPER）':'设为主界面（SUPER）'}" ${(!plugin.active||busy||!plugin.topContractReady)?'disabled':''}>${escapeHtml(plugin.workspaceIcon||'⌂')}<span class="plugin-super-home-mark">⌂</span></button>`
             : `<div class="plugin-card-icon" aria-hidden="true">${escapeHtml(plugin.icon||plugin.workspaceIcon||'⬡')}</div>`}
           <div class="plugin-card-title-wrap">
             <div class="plugin-card-title-line">
-              <h3>${escapeHtml(display.name)}</h3>
+              <h3 id="${titleId}">${escapeHtml(display.name)}</h3>
               <span class="plugin-type-badge type-${escapeHtml(typeMeta.id)}" data-dkds-component-identity="chip">${escapeHtml(typeMeta.label)}</span>
               <span class="plugin-status-badge" data-dkds-component-identity="chip"${status.tone?` data-status="${status.tone}"`:``}>${status.label}</span>
               ${plugin.systemLocked?`<span class="plugin-role-badge system" data-dkds-component-identity="chip">系统</span>`:(plugin.workspaceRole==='top'?`<span class="plugin-role-badge top" data-dkds-component-identity="chip">TOP</span>`:'')}
@@ -373,7 +373,7 @@
         <div class="plugin-card-body">
           <p class="plugin-card-description">${escapeHtml(display.description)}</p>
           <div class="plugin-capability-row">${caps||'<span class="plugin-capability-chip muted" data-dkds-component-identity="chip">未声明能力</span>'}</div>
-          ${themeProfileControls(plugin)}
+          ${themeProfileControls(plugin,titleId)}
           ${plugin.error?`<div class="plugin-error-box"><strong>错误：</strong>${escapeHtml(plugin.error)}</div>`:''}
         </div>
         <div class="plugin-card-footer">

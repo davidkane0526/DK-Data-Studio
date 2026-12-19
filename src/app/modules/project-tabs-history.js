@@ -231,11 +231,12 @@ function renderProjectTabs(){
     const el=document.createElement('div');
     el.className=`project-tab${selected?' selected':''}`;
     el.dataset.tabId=t.id;
-    el.setAttribute('role','tab');
+    const titleId='project-tab-name-'+host.childElementCount,closeId=titleId+'-close';
+    el.setAttribute('role','tab');el.setAttribute('aria-labelledby',titleId);
     el.setAttribute('aria-selected',selected?'true':'false');
     el.tabIndex=selected?0:-1;
     el.title=t.projectPath||t.title;
-    el.innerHTML=`<span class="project-tab-title">${escapeHtml(t.title)}</span><button class="project-tab-close quiet" title="关闭项目">×</button>`;
+    el.innerHTML=`<span id="${titleId}" class="project-tab-title">${escapeHtml(t.title)}</span><button id="${closeId}" class="project-tab-close quiet" title="关闭项目" aria-label="关闭项目" aria-labelledby="${closeId} ${titleId}">×</button>`;
     el.onclick=e=>{
       if(e.target.closest('.project-tab-close'))return;
       switchProjectTab(t.id);

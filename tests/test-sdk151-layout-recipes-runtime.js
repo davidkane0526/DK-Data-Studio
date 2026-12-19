@@ -84,15 +84,15 @@ runtime.applyLayout(adaptive,{variant:'identity',geometry:{display:'grid',alignI
 ]});
 const reflow=observers.at(-1).cb;
 for(const [width,align,justify] of [
-  [900,undefined,undefined],[720,'flex-start',undefined],[500,'center','center'],
-  [720,'flex-start',undefined],[900,undefined,undefined],[500,'center','center']
+  [900,'end',undefined],[720,'flex-start',undefined],[500,'center','center'],
+  [720,'flex-start',undefined],[900,'end',undefined],[500,'center','center']
 ]){
   adaptive.clientWidth=width;reflow();
   assert.deepStrictEqual(alignment(adaptive),[align,justify],'responsive alignment at '+width);
 }
 const implicit=alignmentTarget();
 runtime.applyLayout(implicit,{variant:'row'});
-assert.deepStrictEqual(alignment(implicit),[undefined,undefined],'legacy recipe still defers to stylesheet alignment');
+assert.deepStrictEqual(alignment(implicit),['center',undefined],'a named recipe owns its declared alignment');
 assert.throws(()=>runtime.applyLayout(alignmentTarget(),{variant:'identity',geometry:{display:'flex',alignItems:'safe center'}}),/UNIT_LAYOUT_GEOMETRY_VALUE_FORBIDDEN/);
 
 for(const fn of cleanups.reverse())fn();
