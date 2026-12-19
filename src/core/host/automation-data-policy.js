@@ -16,5 +16,15 @@
     if(createsNewOnly.has(name))return !String(args?.outputId??'').trim();
     return Boolean(tool?.readOnly===true||nonMutatingActions.has(name));
   }
-  window.DKDSAutomationDataPolicy=Object.freeze({allows});
+  const active=proxy=>window.DKDSProduct?.protectExistingData===true||proxy?.protectExistingData?.()===true;
+  function reject(message='不能用 AI 覆盖、删除已有数据或绕过数据保护。可读取或保存为新结果。'){
+    throw Object.assign(new Error(message),{code:'EXISTING_DATA_PROTECTED'});
+  }
+  function check(proxy,name,args,tool,domainTool){
+    if(active(proxy)&&!allows(name,args,tool,domainTool))reject();
+  }
+  function beforePublish(proxy,store,id){
+    if(active(proxy)&&store.get(id))reject('结果 ID 已存在，不能覆盖旧数据。');
+  }
+  window.DKDSAutomationDataPolicy=Object.freeze({allows,check,beforePublish});
 })();

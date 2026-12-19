@@ -1,3 +1,8 @@
+# 3.72.83
+
+- Publish the existing-data protection contract for derived products and workflow providers. Shared Agent/MCP policy permits reading and creating new results, not replacing or deleting existing data. No OS commands are added.
+- Correct release metadata after the 3.72.82 Windows source check rejected its missing changelog heading; never replace assets from a prior build.
+
 # 3.72.81
 
 - Keep the capture-window restoration with its existing shared accessibility contract and synchronized SDK inventory. Supersedes the Android-only 3.72.80 rollout without replacing prior assets.
