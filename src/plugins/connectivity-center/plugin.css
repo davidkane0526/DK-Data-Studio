@@ -37,6 +37,14 @@
 .dkai-chat .dkai-doc-preview{min-width:0;max-height:240px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;margin:0}
 .dkai-chat .dkai-doc-preview:not(:empty){padding:8px}
 .dkai-chat .dkai-doc-image{max-width:100%;max-height:240px;object-fit:contain;justify-self:start}
-.dkai-chat .dkai-doc-advanced{min-width:0;max-height:240px;overflow:auto;overflow-wrap:anywhere}
+/* Leave room for the fixed popover header, query box and Send row when the
+   visual viewport shrinks. Only the open options area scrolls on short screens. */
+.dkai-chat .dkai-doc-advanced{min-width:0;max-height:clamp(180px,42dvh,340px);overflow:auto;overflow-wrap:anywhere}
+/* The popup grid gives its composer the remaining height. At keyboard or
+   landscape heights, only its scrollable options may shrink; keep Send intact. */
+@media(max-height:420px){
+  .dkai-chat .dkai-compose{display:flex;flex-direction:column;min-height:0}
+  .dkai-chat .dkai-compose>:not(.dkai-doc-advanced){flex:none}
+}
 .dkai-chat .dkai-chat-model{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .dkai-chat .dkai-msg-meta{overflow-wrap:anywhere}

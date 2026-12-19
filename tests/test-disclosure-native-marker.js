@@ -1,0 +1,30 @@
+'use strict';
+const assert=require('node:assert/strict');
+const {run}=require('./helpers/host-unit-renderer.cjs');
+module.exports=async page=>{
+  const start=await page.evaluate(()=>{
+    const host=document.createElement('div');document.body.append(host);
+    host.id='fixture-disclosure-host';
+    host.style='position:fixed;z-index:99999;top:160px;left:40px;width:290px';
+    const scope=DKDSUI.createScope('fixture.disclosure',{root:host});
+    const unit=scope.unitTemplates.section.create(host,{variant:'disclosure',title:'Disclosure',onToggle:({open})=>window.fixtureDisclosureToggled=open});
+    unit.body.textContent='Disclosure body';
+    const direct=document.createElement('details');direct.className='respar-advanced';
+    direct.dataset.dkdsUnitTemplate='section-v2';direct.dataset.dkdsUnitVariant='disclosure';
+    const plain=document.createElement('summary');plain.textContent='Resonance-style manual disclosure';direct.append(plain);host.append(direct);
+    const ordinary=document.createElement('div');ordinary.className='dkds-surface-header';host.append(ordinary);
+    const marker=s=>{const r=document.createRange();r.selectNodeContents(s);const box=s.getBoundingClientRect(),t=r.getBoundingClientRect();return {h:box.height,inset:Math.round(t.left-box.left-parseFloat(getComputedStyle(s).paddingLeft)),display:getComputedStyle(s).display};};
+    unit.header.focus();
+    window.keyFixture=[];unit.header.addEventListener('keydown',e=>keyFixture.push([e.key,e.isTrusted,e.defaultPrevented]));
+    return {open:unit.element.open,focused:document.activeElement===unit.header,bodyHidden:unit.body.checkVisibility({contentVisibilityAuto:true})===false||!unit.element.open,canonical:marker(unit.header),manual:marker(plain),ordinary:getComputedStyle(ordinary).display};
+  });
+  assert(start.focused&&!start.open&&start.bodyHidden);
+  assert.equal(start.ordinary,'flex');assert.equal(start.manual.display,'list-item');assert(start.manual.inset>4);
+  assert.equal(start.canonical.display,'list-item','Factory summary must render the browser disclosure marker');
+  assert(start.canonical.inset>=10&&start.canonical.h>=30,JSON.stringify(start));
+  const snap=async()=>page.evaluate(async()=>{await new Promise(r=>setTimeout(r,60));const d=document.querySelector('#fixture-disclosure-host details');return {keys:window.keyFixture,open:d.open,event:window.fixtureDisclosureToggled,body:d.querySelector('div').checkVisibility({contentVisibilityAuto:true})};});
+  await page.press('Enter'); assert.deepEqual(await snap(),{keys:[['Enter',true,false]],open:true,event:true,body:true});
+  await page.press('Space'); assert.equal((await snap()).open,false);
+  console.log('Disclosure marker present; Enter opens, Space closes, and manual Resonance and ordinary headers retain their prior layouts.');
+};
+if(require.main===module)run(__filename);

@@ -9,24 +9,36 @@
       if(label!=null)node.textContent=label;
       parent.append(node);return node;
     };
-    const details=el('details',container),summary=el('summary',details,'云端选项'),inputs=el('div',details);
-    const option=(key,title)=>{
-      const label=el('label',inputs),field=el('input',label);
-      field.type='checkbox';field.name=key;
-      el('span',label,title+' ');return field;
+    // This is host UI mounted inside the Agent popup. Use the same public Unit
+    // runtime as workspaces, scoped to this single mount and released with it.
+    const scope=window.DKDSUI.createScope('core.agent-provider-controls',{root:container});
+    const units=scope.unitTemplates;
+    const disclosure=(host,title)=>units.section.create(host,{variant:'disclosure',title});
+    const outer=disclosure(container,'云端选项'),details=outer.element,summary=outer.header;
+    const body=units.layout.create(outer.body,{variant:'stack-compact',geometry:{padding:'3px 7px',gap:'2px'}});
+    // Native hidden wrappers deliberately have no Layout geometry: an inline
+    // display:grid on the same node would override the HTML hidden attribute.
+    const inputs=el('div',body),fields=units.layout.create(inputs,{variant:'stack-compact'});
+    const choices=units.layout.create(fields,{variant:'action-grid-2',geometry:{gap:'0px'}});
+    const option=(key,title,host=choices)=>{
+      const item=units.check.create(host,{name:key,label:title});
+      // Check is an inline primitive. In a settings row, enlarge its actual
+      // label, not an inert surrounding box; keep checkbox semantics native.
+      units.layout.apply(item.element,{variant:'identity',geometry:{minHeight:'34px'}});
+      return item.input;
     };
     const compute=option('compute','云端计算'),schema=option('schema','结构化表格'),
-      stream=option('stream','流式显示'),background=option('background','后台任务（服务端保存）'),
-      follow=option('resume','接着上次云端结果');
-    const label=el('label',inputs,'输出上限 '),tokens=el('select',label);
-    [1024,4096,8192,16384].forEach(n=>{
-      const opt=el('option',tokens,n+' tokens');opt.value=String(n);
-    });
-    tokens.value='4096';
-    const note=el('div',details),status=el('div',details),results=el('div',details),logs=el('details',details);
+      stream=option('stream','流式显示'),background=option('background','后台任务（服务端保存）');
+    const followSlot=el('div',choices),follow=option('resume','接着上次云端结果',followSlot);
+    const quota=units.field.create(fields,{kind:'select',label:'输出上限',value:'4096',
+      options:[1024,4096,8192,16384].map(n=>({label:n+' tokens',value:String(n)}))});
+    units.field.shellLayout(quota.element,{inlineLabel:{controlMinPx:0,singleRow:true}});
+    const tokens=quota.control;
+    const feedback=el('div',body),policy=units.note.create(feedback,{variant:'normal'});
+    const recipientNote=el('strong',policy),note=el('div',policy);
+    const status=units.note.create(feedback,{variant:'meta'}),results=el('div',feedback);
     status.setAttribute('role','status');
-    el('summary',logs,'本次会话传输记录');
-    const entries=el('ol',logs);
+    const log=disclosure(body,'本次会话传输记录'),logs=log.element,entries=el('ol',log.body);
     let active=true,generation=0,last=null,pending=null,delta='',available=false;
     const trace=value=>{
       const time=new Date().toLocaleTimeString();
@@ -38,9 +50,10 @@
       try{recipient=window.DKDSAgentProvider.target(deps);}catch{}
       available=recipient?.presetId==='openai'&&recipient.official&&!!window.electronAPI?.agentProviderRequest;
       inputs.hidden=!available;
-      if(!available)note.textContent='云端选项需 OpenAI 官方接口及新版桌面或安卓客户端。其他模型仍可使用已接入的能力。';
-      else note.textContent=recipient.label+' · 仅发送已选资料和本次问题。独立上传的文件 1 小时后过期。计算和后台服务可能另计费，余额未知。';
-      follow.parentElement.hidden=!last?.resume||last.status!=='completed';
+      recipientNote.textContent=available?'服务商：'+recipient.label:'云端选项在此不可用';
+      note.textContent=available?'仅发送已选资料和本次问题。独立上传的文件 1 小时后过期。计算和后台服务可能另计费，余额未知。'
+        :'这些选项需要 OpenAI 官方接口和新版桌面或安卓客户端。其他模型仍可使用已接入的能力。';
+      followSlot.hidden=!last?.resume||last.status!=='completed';
     }
     function reset(){
       generation++;pending?.cancel();pending=null;last=null;delta='';
@@ -49,8 +62,7 @@
       details.open=false;logs.open=false;summary.textContent='云端选项';controls();
     }
     function action(parent,title,fn,save=false){
-      const button=el('button',parent,title);button.type='button';
-      if(save)button.dataset.dkdsNativeSave='export';
+      const {button}=units.action.create(parent,{direct:true,label:title,nativeSave:save?'export':undefined});
       button.addEventListener('click',async event=>{
         if(!event.isTrusted||button.disabled)return;
         const id=generation;
@@ -116,9 +128,9 @@
       summary.textContent='云端选项 · '+(files.length?files.length+' 个文件':state==='completed'?'查看用量':state);
       trace(status.textContent+(responseId?' · '+responseId:''));
       if(compute?.calls?.length){
-        const proof=el('details',results);
-        el('summary',proof,'查看云端计算记录');
-        const area=el('textarea',proof);area.readOnly=true;area.rows=5;
+        const proof=disclosure(results,'查看云端计算记录');
+        const area=units.field.create(proof.body,{kind:'textarea',label:'执行记录',readOnly:true}).control;
+        area.rows=5;
         area.value=compute.calls.map(call=>[call.id,call.status,call.code,...call.outputs.map(x=>x.logs||x.type)].join('\n')).join('\n\n');
       }
       if(files.length){details.open=true;el('div',results,'云端容器闲置后可能过期，请及时下载。');files.forEach(item=>showFile(item,result));}
@@ -157,7 +169,7 @@
     background.addEventListener('change',()=>{if(background.checked)stream.checked=false;});
     details.addEventListener('toggle',()=>{if(details.open)controls();});
     reset();
-    return Object.freeze({options,reset,present,dispose(){active=false;generation++;pending?.cancel();pending=null;last=null;details.remove();}});
+    return Object.freeze({options,reset,present,dispose(){active=false;generation++;pending?.cancel();pending=null;last=null;scope.dispose();details.remove();}});
   }
   window.DKDSAgentProviderControls=Object.freeze({mount});
 })();

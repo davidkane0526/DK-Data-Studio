@@ -1,3 +1,9 @@
+# 3.72.74
+
+- Use the shared UI Units for Agent cloud options and the Project Memory and Tasks dialog. Keep labels and fields together on narrow screens and leave the composer usable when the viewport is short.
+- Restore the native disclosure marker and keep keyboard focus in the foreground dialog. Existing permission defaults, memory and task storage, and provider behavior are unchanged.
+- Add mandatory tests for the two mounted host panels in the actual renderer on desktop and mobile layouts.
+
 # 3.72.73
 
 - Reorder interface-manager workspaces and toolbar entries by dragging their existing labels, without adding handles. Touch scrolling and regular expansion still work; hold briefly to drag a row.

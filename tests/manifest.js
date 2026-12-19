@@ -1,5 +1,8 @@
 module.exports = {
   "test": [
+    { "file": "tests/test-agent-cloud-unit-mount.js", "args": [] },
+    { "file": "tests/test-ai-memory-task-unit-mount.js", "args": [] },
+    { "file": "tests/test-disclosure-native-marker.js", "args": [] },
     { "file": "tests/test-mobile-status-direct-edit.js", "args": [] },
     { "file": "tests/test-ai-visible-controls.js", "args": [] },
     { "file": "tests/test-ai-window-direct-actions.js", "args": [] },
@@ -2313,6 +2316,9 @@ module.exports = {
     }
   ],
   "check": [
+    { "file": "tests/test-agent-cloud-unit-mount.js", "args": [] },
+    { "file": "tests/test-ai-memory-task-unit-mount.js", "args": [] },
+    { "file": "tests/test-disclosure-native-marker.js", "args": [] },
     { "file": "tests/test-mobile-status-direct-edit.js", "args": [] },
     { "file": "tests/test-ai-visible-controls.js", "args": [] },
     { "file": "tests/test-ai-window-direct-actions.js", "args": [] },

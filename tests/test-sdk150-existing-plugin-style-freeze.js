@@ -12,7 +12,8 @@ const EXPECTED_NON_MIGRATING_BLOBS=Object.freeze({
   "connectivity-center/agent-message.js":"bffc6993f17b7974dd362f234223756521a78bf6",
   "connectivity-center/interactive-tcp.js":"b28424c1f806525c2a9b1c22e5e84e8cb438df9f",
   "connectivity-center/interactive-tcp-panel.js":"45ed2c473b69cdb0535856d8945fe022fe25ac5d",
-  "connectivity-center/plugin.css":"05ec2bc6128a6a338c97fa22ded6736da18d217e",
+  // Agent composer: only its options scroll cap follows the pre-existing public viewport recipe.
+  "connectivity-center/plugin.css":"7e48c0cc77aff4b0476854a149f3e019b88304bd",
   "connectivity-center/plugin.js":"1df0f4eb86871e01f43a30a71ce0c225adaf622b",
   "connectivity-center/plugin.json":"cb9cf30c72435dc7103aff4e1e7e5163aef1d903",
   "flexible-import/plugin.js":"61018d5ff02369c88d51fb173c2f9fdd6516a7c2",
