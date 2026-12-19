@@ -94,7 +94,8 @@ html[data-dkds-host="mobile"].react-native-client .dkds-analysis-workbench{width
 html[data-dkds-host="mobile"].react-native-client .dkds-analysis-header,
 html[data-dkds-host="mobile"].react-native-client .dkds-analysis-nav{display:none}
 
-html[data-dkds-host="mobile"].react-native-client button,
+/* Keep native scrolling except on explicit sortable grips, which own vertical drags. */
+html[data-dkds-host="mobile"].react-native-client button:not([data-sort-handle]),
 html[data-dkds-host="mobile"].react-native-client input,
 html[data-dkds-host="mobile"].react-native-client select{touch-action:manipulation}
 /* Mobile component projection keeps Core action groups dense and content-sized.

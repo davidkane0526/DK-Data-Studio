@@ -265,3 +265,20 @@ body.dkds-table-resizing *{cursor:col-resize;}
 /* Consolidated geometry from former secondary owners. */
 .dkds-context-menu{position:fixed;z-index:3900;min-width:180px;max-width:min(320px,calc(100vw - 12px));padding:5px;display:grid;gap:2px;}
 .dkds-context-menu.dkds-select-popup{max-width:min(460px,calc(100vw - 12px));overscroll-behavior:contain;}
+
+/* Navigation and toolbar placement are separate saved ordering domains. */
+[data-profile-transfer]{display:flex;flex-wrap:wrap;align-items:center;gap:var(--plugin-action-gap,6px);min-inline-size:0;justify-self:start}
+[data-navigation-sort]{display:grid;grid-template-columns:minmax(0,1fr);min-inline-size:0}
+[data-navigation-sort]>h3{margin:0;padding:6px 0;font-size:var(--ui-font-tiny,11px);font-weight:650}
+.dkds-sort-nav-row{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start;column-gap:4px;min-inline-size:0}
+.dkds-sort-nav-row>[data-interface-section]{min-inline-size:0}
+[data-navigation-sort] .dkds-sort-nav-row summary{padding-inline:2px;overflow-wrap:anywhere}
+[data-navigation-placement]:not(:empty){margin-inline-start:8px;font-size:var(--ui-font-tiny,10px);font-weight:500}
+[data-navigation-sort][hidden],.dkds-sort-nav-row[hidden]{display:none}
+@media(max-width:520px){
+  [data-navigation-sort] .dkds-settings-field{grid-template-columns:minmax(72px, .8fr) minmax(96px,1fr)}
+  .dkds-settings-body:has([data-navigation-sort]){grid-template-columns:minmax(0,1fr)}
+}
+@media(pointer:coarse){
+  [data-profile-transfer]{--dkds-action-regular-height:max(40px,var(--dkds-touch-target,40px))}
+}

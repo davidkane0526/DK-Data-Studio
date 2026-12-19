@@ -10,6 +10,7 @@ const {ChartSurface, PlotViewRegistry}=require('../plot-view/chart');
 const {ViewHost}=require('../workbench/view-host');
 const {GridController,GroupAreaController}=require('../grid/controller');
 const {SettingsRegistry}=require('../dialog/settings');
+const {bindSortable}=require('../interaction/sortable');
 const {globalTableSurfaceRegistry}=require('../table/surfaces');
 const {TooltipService, GroupPlot}=require('../tooltip/group-plot');
 const {ScientificCurveSurface}=require('../scientific-curve/surface');
@@ -30,7 +31,9 @@ const {createUnitTemplateRuntime}=require('../composition/unit-templates');
         const group=new ActionGroup(this.owner,container,spec);this.actionGroups.add(group);
         this.track(()=>this.actionGroups.delete(group));return this.trackObject(group);
       }};
-      this.interactions={bind:(target,spec)=>this.trackObject(new InteractionBinding(this.owner,target,spec))};
+      const sortables=new Set();this.track(()=>{for(const binding of sortables)binding.dispose();sortables.clear();});
+      this.interactions={bind:(target,spec)=>this.trackObject(new InteractionBinding(this.owner,target,spec)),
+        sortable:(target,spec)=>{const b=bindSortable(target,spec);sortables.add(b);return {dispose:()=>{b.dispose();sortables.delete(b);}};}};
       this.menus={create:spec=>this.trackObject(new ContextMenu(this.owner,spec)),open:(spec={})=>{const menu=this.trackObject(new ContextMenu(this.owner,spec));menu.open(spec);return menu;}};
       this.entities=window.DKDSEntities?.createScope?.(this.owner)||null;
       this.series=new SeriesRegistry(this.owner);this.legendGroups=new Map();this.layoutSolver=new ActiveLayoutSolver(this);this.tooltipService=new TooltipService(this);this.cleanups.push(()=>this.tooltipService.dispose());

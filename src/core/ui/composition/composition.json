@@ -78,6 +78,10 @@
       "path": "src/core/ui/modules/controls/select-popup.js"
     },
     {
+      "id": "ui/interaction/sortable",
+      "path": "src/core/ui/modules/interaction/sortable.js"
+    },
+    {
       "id": "ui/interaction/behavior",
       "path": "src/core/ui/modules/interaction/behavior.js"
     },
@@ -260,6 +264,10 @@
     {
       "id": "ui/host/workspace-profiles",
       "path": "src/core/ui/modules/host/workspace-profiles.js"
+    },
+    {
+      "id": "ui/host/navigation-sorter",
+      "path": "src/core/ui/modules/host/navigation-sorter.js"
     },
     {
       "id": "ui/host/interface-navigation",

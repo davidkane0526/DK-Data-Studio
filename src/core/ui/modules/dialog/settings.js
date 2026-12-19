@@ -77,14 +77,14 @@ const {hostState, esc, resolveElement, isTypingTarget, cleanupCall}=require('../
   // Optional profile transfer for a structured host form. An import is a
   // validated field patch, never a call to set/reset or a project import.
   function profileActions({body,transfer,controls,collect,updatePreview,feedback}){
-    const {action,actionGroup}=window.DKDSComponents;
+    const {action}=window.DKDSComponents;
     const picker=document.createElement('input');
     picker.type='file';picker.accept='.json,application/json';picker.hidden=true;
     let revision=0,previous=null;
     const read=input=>input.type==='checkbox'?input.checked:input.value;
     const fill=(input,value)=>{if(input.type==='checkbox')input.checked=value;else input.value=value;};
-    const load=action({label:'导入布局',dataset:{profileAction:'import'},onClick:()=>picker.click()});
-    const save=action({label:'导出布局',dataset:{profileAction:'export'},nativeSave:'export',onClick:async()=>{
+    const load=action({label:'导入布局',variant:'quiet',dataset:{profileAction:'import'},onClick:()=>picker.click()});
+    const save=action({label:'导出布局',variant:'quiet',dataset:{profileAction:'export'},nativeSave:'export',onClick:async()=>{
       const started=++revision;
       let content;
       try{content=transfer.encode(collect());}
@@ -95,7 +95,7 @@ const {hostState, esc, resolveElement, isTypingTarget, cleanupCall}=require('../
         if(started===revision&&body.isConnected)feedback(saved?'布局已导出。':'未导出布局。');
       }catch{if(started===revision&&body.isConnected)feedback('无法导出布局，请检查文件权限。',true);}
     }});
-    const undo=action({label:'撤销导入',dataset:{profileAction:'undo'},disabled:true,onClick:()=>{
+    const undo=action({label:'撤销导入',variant:'quiet',dataset:{profileAction:'undo'},disabled:true,onClick:()=>{
       if(!previous)return;
       // Do not overwrite manual edits made after the import.
       for(const {input,before,imported} of previous)if(read(input)===imported)fill(input,before);
@@ -124,7 +124,11 @@ const {hostState, esc, resolveElement, isTypingTarget, cleanupCall}=require('../
     });
     // A slow read may not overwrite newer edits, a reset or another import.
     body.addEventListener('input',e=>{if(e.target!==picker)revision++;});
-    body.prepend(actionGroup({wrap:true,actions:[load,save,undo]}),picker);
+    // A standalone wrapping layout, not a full-width shared toolbar skin.
+    // Keep all three semantic actions at the canonical regular hit height.
+    const group=document.createElement('div');group.dataset.profileTransfer='';group.dataset.dkdsActionDensity='regular';
+    group.setAttribute('role','group');group.setAttribute('aria-label','布局导入与导出');group.append(load,save,undo);
+    body.prepend(group,picker);
     return reset;
   }
 
@@ -173,7 +177,7 @@ const {hostState, esc, resolveElement, isTypingTarget, cleanupCall}=require('../
       this.close('replace');const description=options.description??this.spec.description;
       const overlay=document.createElement('div');overlay.className='dkds-settings-overlay dkds-overlay';overlay.dataset.dkdsOverlayStack='foreground';overlay.innerHTML=`<section class="dkds-settings-dialog dkds-dialog-shell" role="dialog" aria-modal="true"><header><div><strong>${esc(options.title||this.spec.title||'插件设置')}</strong>${description?`<span>${esc(description)}</span>`:''}</div><button type="button" class="dkds-panel-close-button" data-action="close" aria-label="关闭">×</button></header><div class="dkds-settings-body"></div><footer><button type="button" data-action="reset">恢复默认</button><span></span><button type="button" data-action="cancel">取消</button><button type="button" class="primary" data-action="apply">应用</button></footer></section>`;globalThis.DKDSMaterialSurface?.apply?.(overlay.querySelector('.dkds-settings-dialog'),'elevated');
       document.body.appendChild(overlay);this.dialog=overlay;const body=overlay.querySelector('.dkds-settings-body'),controls=new Map(),form=options.form,current=form?.values||this.get();
-      for(const field of form?.fields||this.spec.fields||[]){if(!field?.id)continue;const row=document.createElement('label');row.className=`dkds-settings-field ${String(field.type||'text')==='boolean'||String(field.type||'text')==='checkbox'?'is-check':''}`;const text=document.createElement('span');text.className='dkds-settings-label';text.textContent=String(field.label||field.id);const input=this.createControl(field,current[field.id]);controls.set(String(field.id),{field,input});if(String(field.type||'')==='boolean'||String(field.type||'')==='checkbox'){row.append(input,text);}else{row.append(text,input);}if(field.description){const help=document.createElement('small');help.textContent=String(field.description);row.appendChild(help);}body.appendChild(row);}
+      for(const field of form?.fields||this.spec.fields||[]){if(!field?.id)continue;const row=document.createElement('label');row.className=`dkds-settings-field ${String(field.type||'text')==='boolean'||String(field.type||'text')==='checkbox'?'is-check':''}`;const text=document.createElement('span');text.className='dkds-settings-label';text.textContent=String(field.label||field.id);const input=this.createControl(field,current[field.id]);controls.set(String(field.id),{field,input});if(field.hidden){input.type='hidden';body.appendChild(input);continue;}if(String(field.type||'')==='boolean'||String(field.type||'')==='checkbox'){row.append(input,text);}else{row.append(text,input);}if(field.description){const help=document.createElement('small');help.textContent=String(field.description);row.appendChild(help);}body.appendChild(row);}
       const collect=()=>{
         const patch={};
         for(const [id,row] of controls)patch[id]=this.controlValue(row.field,row.input);

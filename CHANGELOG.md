@@ -1,3 +1,8 @@
+# 3.72.72
+
+- Drag to reorder workspaces and toolbar entries within their placement groups, including filtered views. Changes remain drafts until Apply; layout import, export and undo retain their existing format. Transfer actions now have normal-height individual targets.
+- A shared sortable interaction gives desktop and touch rows a translucent drag label, multi-selection count, insertion line, edge scrolling, short drop motion and a motion-reduced alternative. Status-bar edit mode keeps its existing resting appearance. Plugins can request the new `ui.sortable` capability.
+
 # 3.72.71
 
 - Keep the long-press editor on the status bar itself: ordinary compact text and icons with × to hide and ✓ to restore. Desktop checkbox menus now have a single surface, aligned labels and quiet drag handles. The native Android editor also removes chip backgrounds. Saved layouts, gestures and protected controls are unchanged.

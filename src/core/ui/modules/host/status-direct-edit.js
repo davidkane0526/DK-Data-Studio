@@ -1,5 +1,6 @@
 'use strict';
 const {ContextMenu,dismissAllContextMenus}=require('../interaction/context-actions');
+const {bindSortable}=require('../interaction/sortable');
 const installed=new WeakSet();
 const en=()=>window.DKDSLanguage?.current?.()==='en';
 const t=(zh,english)=>en()?english:zh;
@@ -11,19 +12,13 @@ function installStatusDirectEdit(){
   if(!bar||installed.has(bar))return;installed.add(bar);bar.tabIndex=0;
   const prefs=()=>window.DKDSPlugins?.statusBar?.preferences;
   const rows=()=>prefs()?.directRows?.()||[];
-  let host=null,list=null,mode='',press=null,drag=null,prior=null,unsubscribe=null,suppress=false,signature='';
+  let host=null,list=null,mode='',press=null,sortable=null,prior=null,unsubscribe=null,suppress=false,signature='';
   const popup=new ContextMenu('core.status-direct-edit',{onClose:()=>cleanup()});
   const btn=()=>[...list?.querySelectorAll('[data-status-key]')||[]];
   const find=key=>btn().find(node=>node.dataset.statusKey===key);
   function cancelPress(){if(press)clearTimeout(press.timer);press=null;}
-  function cancelDrag(){
-    if(!drag)return;
-    const {node,id}=drag;drag=null;
-    if(node.hasPointerCapture?.(id))node.releasePointerCapture(id);
-    btn().forEach(el=>{delete el.dataset.drop;delete el.dataset.dragging;});
-  }
   function cleanup(restore=false){
-    cancelPress();cancelDrag();unsubscribe?.();unsubscribe=null;
+    cancelPress();sortable?.dispose();sortable=null;unsubscribe?.();unsubscribe=null;
     if(mode==='inline')host?.remove();
     bar.removeAttribute('data-status-editing');host=null;list=null;mode='';signature='';
     if(restore)(prior?.isConnected&&!prior.closest?.('.hidden')?prior:bar)?.focus?.({preventScroll:true});
@@ -38,6 +33,7 @@ function installStatusDirectEdit(){
     const inline=mode==='inline';
     node.dataset.statusKey=row.key;node.dataset.shown=String(row.visible);
     node.dataset.movable=String(row.canMove);node.dataset.mutable=String(row.canHide);
+    node.toggleAttribute('data-sort-handle',row.canMove);
     node.setAttribute(inline?'aria-pressed':'aria-checked',String(row.visible));
     if(!inline)node.setAttribute('role','menuitemcheckbox');
     node.setAttribute('aria-disabled',String(!row.canMove&&!row.canHide));
@@ -72,7 +68,7 @@ function installStatusDirectEdit(){
     // still be identified as locked.
     const all=rows().filter(row=>mode!=='inline'||row.canMove||row.canHide);
     const next=JSON.stringify(all.map(r=>[r.key,r.canMove,r.canHide,r.visible,r.side,r.order]));
-    if(drag&&next!==signature)cancelDrag();
+    if(next!==signature&&sortable?.active)sortable.cancel();
     if(next!==signature){
       const focus=keyOf(document.activeElement),scroll=list.scrollTop;
       const kept=new Map(btn().map(n=>[n.dataset.statusKey,n]));
@@ -93,9 +89,12 @@ function installStatusDirectEdit(){
   function bind(){
     unsubscribe=window.DKDSPlugins?.events?.on?.('status:changed',render)||null;
     list.addEventListener('click',event=>{const key=keyOf(event.target);if(!key)return;event.preventDefault();event.stopPropagation();toggle(key);},true);
-    list.addEventListener('pointerdown',event=>{
-      const node=event.target.closest?.('[data-status-key]');if(!node||event.button!==0||event.isPrimary===false||node.dataset.movable!=='true')return;
-      drag={id:event.pointerId,node,source:node.dataset.statusKey,x:event.clientX,y:event.clientY,active:false,target:null,after:false};
+    sortable=bindSortable(list,{
+      axis:mode==='menu'?'y':'x',
+      items:()=>{const byKey=new Map(rows().map(r=>[r.key,r]));return btn().filter(n=>n.dataset.movable==='true').map(element=>{
+        const r=byKey.get(element.dataset.statusKey);return {id:r.key,label:r.name,side:r.side,changeSide:r.canChangeSide,element};});},
+      placementChanged:(source,target,_after,changed)=>source.side===target.side?changed:source.changeSide,
+      onMove:({ids,targetId,after})=>change({kind:'move',key:ids[0],target:targetId,after})
     });
     list.addEventListener('keydown',event=>{
       const key=keyOf(event.target);if(!key||!event.altKey||!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(event.key))return;
@@ -130,27 +129,16 @@ function installStatusDirectEdit(){
   },true);
   window.addEventListener('pointerdown',event=>{
     suppress=false;
-    if(event.isPrimary===false){cancelPress();cancelDrag();return;}
+    if(event.isPrimary===false){cancelPress();sortable?.cancel();return;}
     if(mode==='inline'&&!bar.contains(event.target))close();
   },true);
   window.addEventListener('pointermove',event=>{
     if(press?.id===event.pointerId&&Math.hypot(event.clientX-press.x,event.clientY-press.y)>8)cancelPress();
-    const d=drag;if(!d||d.id!==event.pointerId)return;
-    if(!d.active&&Math.hypot(event.clientX-d.x,event.clientY-d.y)<5)return;
-    if(!d.active){d.active=true;d.node.dataset.dragging='true';d.node.setPointerCapture?.(d.id);}
-    const element=document.elementFromPoint(event.clientX,event.clientY)?.closest?.('[data-status-key]');
-    const target=list?.contains(element)&&element.dataset.movable==='true'&&element!==d.node?element:null;
-    btn().forEach(n=>delete n.dataset.drop);d.target=null;if(!target)return;
-    const rect=target.getBoundingClientRect(),p=mode==='menu'?(event.clientY-rect.top)/rect.height:(event.clientX-rect.left)/rect.width;
-    d.after=p>.59||(p>=.41&&btn().indexOf(target)>btn().indexOf(d.node));d.target=target.dataset.statusKey;
-    target.dataset.drop=d.after?'after':'before';
   },true);
   window.addEventListener('pointerup',event=>{
-    if(press?.id===event.pointerId)cancelPress();const d=drag;if(!d||d.id!==event.pointerId)return;
-    cancelDrag();if(!d.active)return;suppress=true;
-    if(d.target)change({kind:'move',key:d.source,target:d.target,after:d.after});
+    if(press?.id===event.pointerId)cancelPress();
   },true);
-  window.addEventListener('pointercancel',()=>{cancelPress();cancelDrag();},true);
+  window.addEventListener('pointercancel',cancelPress,true);
   window.addEventListener('blur',()=>{cancelPress();if(mode)close();});
   window.addEventListener('click',event=>{if(suppress&&event.detail!==0){suppress=false;event.preventDefault();event.stopImmediatePropagation();}},true);
   bar.addEventListener('contextmenu',event=>{
@@ -164,7 +152,7 @@ function installStatusDirectEdit(){
     }
   });
   window.addEventListener('keydown',event=>{
-    if(mode&&event.key==='Escape'){event.preventDefault();event.stopImmediatePropagation();close(true);}
+    if(mode&&event.key==='Escape'){event.preventDefault();event.stopImmediatePropagation();if(sortable?.active)sortable.cancel();else close(true);}
   },true);
 }
 module.exports=Object.freeze({installStatusDirectEdit});

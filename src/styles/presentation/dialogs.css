@@ -40,3 +40,22 @@ body.dkds-modern-ui .menu-anchor[data-menu-align="left"]>.command-menu{left:0;ri
 [data-interface-hub-common]>p,[data-interface-hub-options]>.dkds-interface-option>small{color:var(--text-secondary)}
 [data-interface-hub-presets]{border-radius:6px;background:var(--surface-secondary)}
 [data-interface-hub-presets]>[aria-pressed="true"]{background:var(--accent-soft);color:var(--accent-primary)}
+
+/* Quiet grip + Explorer-like label proxy. No animations, tilting or outlines
+   in the ordinary resting state; theme colors also apply to overlay portals. */
+button.dkds-sort-grip,body.dkds-modern-ui button.dkds-sort-grip{color:var(--dkui-text-soft,var(--ui-text-secondary));background:transparent;border:0;border-radius:4px;box-shadow:none}
+button.dkds-sort-grip::before,.dkds-sort-ghost::before{background:radial-gradient(circle at 1px 1px,currentColor 1px,transparent 1.15px) 0 0 / 4px 4px}
+body.dkds-modern-ui button.dkds-sort-grip:hover{color:var(--dkui-text);background:var(--dkui-control-hover)}
+button.dkds-sort-grip:focus-visible{outline:2px solid var(--dkui-focus-ring,var(--ui-accent));outline-offset:-2px}
+[data-sort-source=true]{opacity:.55}
+.dkds-sort-ghost{border:1px solid var(--dkui-divider);border-radius:5px;background:var(--dkui-role-popover-surface,var(--dkui-surface));color:var(--dkui-text);box-shadow:var(--dkui-shadow-1,0 2px 6px #0003);opacity:.86}
+.dkds-sort-ghost>b{border-radius:3px;background:var(--dkui-selection-surface);color:var(--dkui-selection-text)}
+.dkds-sort-insert{background:var(--ui-accent,var(--dkui-accent));border-radius:1px}
+[data-navigation-sort]>h3,[data-navigation-placement]{color:var(--dkui-text-soft,var(--ui-text-secondary))}
+[data-navigation-sort]>.dkds-sort-nav-row+.dkds-sort-nav-row{border-block-start:1px solid var(--dkui-divider)}
+@media(forced-colors:active){
+  .dkds-sort-ghost,.dkds-sort-insert,button.dkds-sort-grip::before,.dkds-sort-ghost::before{forced-color-adjust:none}
+  .dkds-sort-ghost{color:CanvasText;background:Canvas;border-color:CanvasText;opacity:1}
+  .dkds-sort-insert{background:Highlight}
+  button.dkds-sort-grip::before{color:ButtonText}
+}

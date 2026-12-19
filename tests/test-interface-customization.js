@@ -41,3 +41,14 @@ assert.equal(preset('default',rows).size,0);
 assert.equal(preset('current',rows).dock,'left');
 assert.deepEqual(rows.values,{size:240,fold:false,dock:'left'});
 console.log('Interface customization PASS: stable typed contributions, mandatory routes, strict layout schema, scoped presets.');
+
+const {movedOrder}=require('../src/core/ui/modules/interaction/sortable');
+const order=['a','b','c','d','e'];
+assert.deepEqual(movedOrder(order,['d','b'],'e',true),['a','c','e','b','d']);
+assert.strictEqual(movedOrder(order,['b','d'],'d',false),order);
+assert.strictEqual(movedOrder(order,['b'],'a',true),order);
+assert.strictEqual(movedOrder(order,['unmounted'],'a',true),order);
+const {inspectPluginSource}=require('../sdk/source-contract');
+const source='ctx.ui.interactions.sortable(root,spec)';
+assert.equal(inspectPluginSource(source,{requiresCore:['ui.interaction']}).ok,false);
+assert.equal(inspectPluginSource(source,{requiresCore:['ui.interaction','ui.sortable']}).ok,true);

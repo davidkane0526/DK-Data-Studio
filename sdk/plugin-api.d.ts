@@ -52,6 +52,19 @@ export interface DKDSSelectionReferences {
   row(artifactId:string,rowId:string,options?:{seriesId?:string;artifactRevision?:number;extra?:Record<string,unknown>}):DKDSSelectionReference;
   range(sourceRef:DKDSSelectionReference,bounds:Record<string,unknown>,options?:{artifactRevision?:number}):DKDSSelectionReference;
 }
+export interface DKDSSortableItem {
+  id:string; element:HTMLElement; label:string; group?:string;
+}
+export interface DKDSPointerInteractions {
+  bind(target:HTMLElement,spec:any):any;
+  /** `ui.sortable` in both manifests. A gesture never commits until validated drop. */
+  sortable(target:HTMLElement,spec:{
+    items:()=>readonly DKDSSortableItem[]; axis?:'x'|'y'; canMove?:()=>boolean;
+    selectedIds?:(id:string)=>readonly string[]; canStart?:(event:PointerEvent,item:DKDSSortableItem)=>boolean;
+    onMove:(move:{ids:string[];targetId:string;after:boolean})=>void;
+  }):{dispose():void};
+}
+
 export interface DKDSInteractionTransaction {
   readonly schema:'dkds.interaction-transaction.v1'; readonly transactionId:string; readonly projectId:string; readonly linkGroup:string;
   readonly originOwner:string; readonly originScopeId:string; readonly originRuntimeId:string;
@@ -901,7 +914,7 @@ export interface DKDSPluginContext {
   readonly ui:{
     parts:DKDSUIPartsRuntime|null;
     dom:DKDSDomRuntime; components:{mount(container:any,spec:any,context?:any):any;escape(value:any):string;action(spec:any):HTMLButtonElement|null;actionGroup(spec:any):HTMLElement|null;tabs(spec:any):HTMLElement|null;surfaceHeader(spec:any):HTMLElement|null;field(spec:any):HTMLElement|null;hydrate(root?:any):any};
-    scientificPlot:DKDSScientificPlotRuntime; sections:DKDSScientificSectionRuntime; plotGroups:DKDSPlotGroupRuntime; scientificWorkbench:DKDSScientificWorkbenchRuntime; unitTemplates:DKDSUnitTemplateRuntime; series:DKDSSeriesRegistry; legends:{group(id?:string,spec?:any):DKDSLegendGroup;get(id:string):DKDSLegendGroup|null}; groupPlots:{create(container:Element|string,spec?:any):DKDSGroupPlot}; groupArea:DKDSGroupAreaRuntime; tooltips:DKDSTooltipRuntime; plotViews:DKDSPlotViewRuntime; tables:DKDSTableRuntime; settings:DKDSSettingsRuntime; dialogs:DKDSDialogRuntime; selection:DKDSSelectionRuntime; interaction:DKDSInteractionRuntime; interactions:any; interactionBehaviors:DKDSInteractionBehaviorRuntime; contextMenus:any;
+    scientificPlot:DKDSScientificPlotRuntime; sections:DKDSScientificSectionRuntime; plotGroups:DKDSPlotGroupRuntime; scientificWorkbench:DKDSScientificWorkbenchRuntime; unitTemplates:DKDSUnitTemplateRuntime; series:DKDSSeriesRegistry; legends:{group(id?:string,spec?:any):DKDSLegendGroup;get(id:string):DKDSLegendGroup|null}; groupPlots:{create(container:Element|string,spec?:any):DKDSGroupPlot}; groupArea:DKDSGroupAreaRuntime; tooltips:DKDSTooltipRuntime; plotViews:DKDSPlotViewRuntime; tables:DKDSTableRuntime; settings:DKDSSettingsRuntime; dialogs:DKDSDialogRuntime; selection:DKDSSelectionRuntime; interaction:DKDSInteractionRuntime; interactions:DKDSPointerInteractions; interactionBehaviors:DKDSInteractionBehaviorRuntime; contextMenus:any;
     /** Canonical runtime facade for manifest requirement `ui.workspace` / capability label `ui.plugin-workspace`. There is intentionally no `ctx.ui.pluginWorkspace`. */
     workspaceSurface:DKDSPluginWorkspaceRuntime & {compose(root:any,spec?:DKDSPluginWorkspaceCreateSpec):DKDSPluginWorkspace;roles:Readonly<{PRIMARY:'primary';PRIME:'prime';SUB:'sub'}>;}; grid:DKDSGridRuntime; portable:any; layout:{split(spec:DKDSSplitSpec):DKDSSplitController;move(spec:DKDSMovableSurfaceSpec):DKDSMovableSurface;solve(spec:Parameters<DKDSActiveLayoutSolver['solve']>[0]):ReturnType<DKDSActiveLayoutSolver['solve']>;[key:string]:any}; actions:any;
     activities:{add(spec:DKDSActivitySpec):any;activate(id:string):any;active():string};

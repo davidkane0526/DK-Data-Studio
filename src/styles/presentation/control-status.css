@@ -128,12 +128,4 @@ body.dkds-modern-ui #statusBar.statusbar .plugin-status-item[data-color-policy="
 .status-direct-menu-item .status-direct-badge{font-weight:600}
 .status-direct-grip{color:var(--dkui-text-soft);opacity:.68;background:radial-gradient(circle at 1px 1px,currentColor 1px,transparent 1.15px) 0 0 / 4px 4px}
 [data-dkds-status-editor] [data-movable="true"]{cursor:grab}
-[data-dkds-status-editor] [data-dragging="true"]{cursor:grabbing;opacity:.65}
 [data-dkds-status-editor] [data-movable="false"] .status-direct-grip{visibility:hidden}
-[data-dkds-status-editor] [data-drop]::after{content:"";position:absolute;pointer-events:none;background:var(--dkui-accent);border-radius:1px}
-.status-direct-chip[data-drop]::after{inset-block:3px;width:2px}
-.status-direct-chip[data-drop="before"]::after{inset-inline-start:0}
-.status-direct-chip[data-drop="after"]::after{inset-inline-end:0}
-.status-direct-menu-item[data-drop]::after{inset-inline:4px;height:2px}
-.status-direct-menu-item[data-drop="before"]::after{inset-block-start:0}
-.status-direct-menu-item[data-drop="after"]::after{inset-block-end:0}

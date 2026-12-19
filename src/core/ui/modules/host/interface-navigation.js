@@ -1,5 +1,6 @@
 'use strict';
 const {SettingsRegistry}=require('../dialog/settings');
+const {navigationSorter}=require('./navigation-sorter');
 
 // Preferences address contributions, never their transient DOM positions,
 // translated labels, currently visible siblings, or activation callbacks.
@@ -153,19 +154,20 @@ function installNavigation(registerStore){
     store.spec.title=en?'Interface · Navigation & toolbar':'界面管理 · 导航与工具栏';
     store.spec.description=mobile?(en?'Pin to prioritize. More keeps the command in the sheet.':'固定项优先，收纳项仍可在菜单中使用。'):
       (en?'Hidden tabs stay in Tools; hidden buttons stay in More.':'收纳的工作区在「工具」中打开，收纳的按钮在「更多功能」中使用。');
+    store.spec.description+=en?' Drag within a section and placement, or use Alt+↑/↓.':' 在同一区域和显示位置内拖动，也可用 Alt+↑/↓。';
     const modeLabel=en?['Automatic','Pin first','Move to menu']:['默认显示','优先固定','收纳到菜单'];
     const captionsLabel=en?['Default','Text','Icon','Icon & text']:['默认','仅文字','仅图标','图标和文字'];
     const options=(ids,labels)=>ids.map((value,i)=>({value,label:labels[i]}));
     const set=(dest,row,value)=>{for(const prop of ['mode','order','caption'])dest[row.id+':'+prop]=value[prop];};
     const get=(draft,row)=>Object.fromEntries(['mode','order','caption'].map(p=>[p,draft[row.id+':'+p]??row.initial[p]]));
     for(const row of rows.values()){
-      const group={title:(row.area==='activity'?(en?'Workspace':'工作区'):(en?'Toolbar':'工具栏'))+' · '+row.label,ids:[]};
+      const group={id:row.id,label:row.label,area:row.area,title:(row.area==='activity'?(en?'Workspace':'工作区'):(en?'Toolbar':'工具栏'))+' · '+row.label,ids:[]};
       const add=(name,label,attrs)=>{
         const id=row.id+':'+name;
         group.ids.push(id);fields.push({id,label,...attrs});
       };
       add('mode',en?'Position':'显示位置',{type:'select',options:options(row.allowMore?modes:modes.slice(0,2),modeLabel)});
-      add('order',en?'Order (lower first)':'顺序（小号在前）',{type:'number',min:1,max:9999,step:1});
+      add('order','',{type:'number',hidden:true});
       if(row.icon)add('caption',en?'Button label':'显示方式',{type:'select',options:options(captions,captionsLabel)});
       groups.push(group);
       const old=start.items[row.id]||row.initial;
@@ -190,8 +192,10 @@ function installNavigation(registerStore){
         }
         return out;
       }};
+    let editor=null;
     const overlay=store.open({form:{profile:true,transfer,fields,values,defaults,
       preview(draft){
+        editor?.sync();
         const sorted=area=>[...rows.values()].filter(row=>row.area===area)
           .map(row=>({...row,...get(draft,row)})).filter(r=>r.mode!=='overflow')
           .sort((a,b)=>Number(b.mode==='pin')-Number(a.mode==='pin')||a.order-b.order)
@@ -206,7 +210,7 @@ function installNavigation(registerStore){
         for(const [id,item] of Object.entries(patch.items))next.items[id]=guarded(live.get(id),item);
         if(Object.keys(next.items).length)store.set(checked(next));else store.reset();
       }}});
-    organize(overlay,groups,en);
+    editor=navigationSorter(overlay,groups,organize(overlay,groups,en),en);
     return overlay;
   }
   return Object.freeze({open,register,activity,surface,action});

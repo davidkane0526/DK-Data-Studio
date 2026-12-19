@@ -111,6 +111,7 @@
           "ui.actions",
           "ui.selection",
           "ui.interaction",
+          "ui.sortable",
           "ui.interaction-behavior",
           "ui.menus",
           "ui.context-menus",

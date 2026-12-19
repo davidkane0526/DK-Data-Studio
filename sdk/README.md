@@ -746,3 +746,17 @@ workbench.registerPrime({
   sizing: 'fill', chrome: false, defaultPlacement: 'left', placements: ['left']
 });
 ```
+
+### Draggable ordered rows
+Use `ctx.ui.interactions.sortable(container,spec)` and declare `ui.sortable` in both manifests.
+Return current visible descriptors `{id, element, label, group}` from `items()`; IDs are stable
+model keys, groups define hard drop boundaries. Provide a named, focusable
+`<button type="button" class="dkds-sort-grip" data-sort-handle>` for each draggable row.
+Optional `selectedIds(id)` returns a selection (the grabbed row alone if outside it).
+`canMove()` can veto changes during execution. Optional `canStart(event,item)` allows
+a safe label as an extra start region; never use it for commands, checkboxes, or form fields.
+`onMove({ids,targetId,after})` receives one validated drop in visible model order; the caller
+updates its draft or model synchronously, retaining hidden and unrelated entries. Alt+Up/Down
+moves from the handle. Escape/pointer cancel discards the gesture. Call `.dispose()` before
+replacing the container. Core owns the pointer ghost, count, insertion mark, edge scrolling,
+and motion preference; do not clone or restyle a second drag overlay in a plugin.

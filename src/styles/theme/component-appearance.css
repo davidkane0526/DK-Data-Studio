@@ -200,6 +200,13 @@ body.dkds-modern-ui [data-dkds-component-identity="toolbarAction"][data-dkds-com
   --dkds-ca-action-shadow-active:var(--dkui-component-toolbar-action-variant-destructive-shadow-active,0 0 0 2px color-mix(in srgb,var(--dkui-danger) 14%,transparent));
   --dkds-ca-action-shadow-selected:var(--dkui-component-toolbar-action-variant-destructive-shadow-selected,var(--dkds-ca-action-shadow-active))
 }
+/* File-transfer actions sit directly in the settings body. A restrained
+   control edge makes each hit target legible without a tinted toolbar pill. */
+body.dkds-modern-ui [data-profile-transfer] > [data-dkds-component-identity="toolbarAction"]{
+  --dkds-ca-action-surface:var(--dkui-control-bg,transparent);
+  --dkds-ca-action-border:var(--dkui-divider);
+  --dkds-ca-action-shadow:none;
+}
 body.dkds-modern-ui [data-dkds-component-identity="toolbarAction"]:hover:not(:disabled){background:var(--dkds-ca-action-surface-hover);border-color:var(--dkds-ca-action-border-hover);box-shadow:var(--dkds-ca-action-shadow-hover)}
 body.dkds-modern-ui [data-dkds-component-identity="toolbarAction"]:is(.active,[aria-pressed="true"]){background:var(--dkds-ca-action-surface-active);color:var(--dkds-ca-action-text-active);border-color:var(--dkds-ca-action-border-active);box-shadow:var(--dkds-ca-action-shadow-active)}
 body.dkds-modern-ui [data-dkds-component-identity="toolbarAction"]:is(.selected,[aria-selected="true"]){background:var(--dkds-ca-action-surface-selected);color:var(--dkds-ca-action-text-selected);border-color:var(--dkds-ca-action-border-active);box-shadow:var(--dkds-ca-action-shadow-selected)}
