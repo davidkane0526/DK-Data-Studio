@@ -36,11 +36,11 @@ const EXPECTED_NON_MIGRATING_BLOBS=Object.freeze({
   "standard-transport-algorithms/plugin.js":"33ec00d2c2906c7e2bb18fc828c02b9632dfb08b",
   "standard-transport-algorithms/plugin.json":"98e6cb5e7fac747f4dd25a34039b56ec2c3614ff",
   "standard-transport-algorithms/transport-task.js":"bef97a02028af5e9dffd764fdb4403aab30e9f7a",
-  // Screen capture 1.1.3: allow only the verified restore interaction and its manifest/readme.
-  "screen-capture/plugin.js":"48c962b6747cce5a2231afa3b95ece7306edc8c7",
+  // Tauri preview: capture and status adapters honor host availability; no style, plug-in identity or capture behavior changes on existing hosts.
+  "screen-capture/plugin.js":"089a6f7d12501428fd3208d5cdcbec06ad552611",
   "screen-capture/plugin.json":"0ded7b4d9f47e62eb6ed81ea795c5d9d7bd5f651",
   "screen-capture/README.md":"66162e1d9703d6e5ef10b907566b568b54d9c768",
-  "status-monitor/plugin.js":"21c7e5f86db15362c7df778970ca3630ce269784",
+  "status-monitor/plugin.js":"9df8fa773fc234051db11fb2f4439ab7491696b6",
   "status-monitor/plugin.json":"01e2a661e4808c95e051094d076193632feaddf4",
   "status-monitor/theme-layout.js":"ffc71cd7445cfdbc32457035f2f96fddd8052625",
   "thin-glass-theme/plugin.js":"8465ddb48d7e062b598489f1a5d4eec493b0b34d",

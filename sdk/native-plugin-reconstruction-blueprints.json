@@ -5517,7 +5517,7 @@
         "states": [
           {
             "file": "src/plugins/screen-capture/plugin.js",
-            "line": 142,
+            "line": 143,
             "kind": "aria",
             "raw": "aria-expanded",
             "state": "expanded",
@@ -5525,7 +5525,7 @@
           },
           {
             "file": "src/plugins/screen-capture/plugin.js",
-            "line": 151,
+            "line": 152,
             "kind": "aria",
             "raw": "aria-expanded",
             "state": "expanded",
@@ -5534,7 +5534,7 @@
           },
           {
             "file": "src/plugins/screen-capture/plugin.js",
-            "line": 13,
+            "line": 14,
             "kind": "class",
             "raw": "hidden",
             "state": "visible",
@@ -5543,7 +5543,7 @@
           },
           {
             "file": "src/plugins/screen-capture/plugin.js",
-            "line": 139,
+            "line": 140,
             "kind": "class",
             "raw": "hidden",
             "state": "visible",
@@ -5555,13 +5555,13 @@
         "a11y": [
           {
             "file": "src/plugins/screen-capture/plugin.js",
-            "line": 141,
+            "line": 142,
             "name": "aria-label",
             "kind": "dynamic-aria"
           },
           {
             "file": "src/plugins/screen-capture/plugin.js",
-            "line": 149,
+            "line": 150,
             "name": "aria-label",
             "value": "缩小窗口",
             "kind": "dynamic-aria"
@@ -5984,7 +5984,7 @@
           },
           {
             "file": "src/plugins/status-monitor/plugin.js",
-            "line": 193,
+            "line": 194,
             "kind": "property",
             "raw": "disabled",
             "state": "enabled",
@@ -5992,7 +5992,7 @@
           },
           {
             "file": "src/plugins/status-monitor/plugin.js",
-            "line": 193,
+            "line": 194,
             "kind": "property",
             "raw": "disabled",
             "state": "enabled",
@@ -6123,7 +6123,7 @@
         "keyboard": [
           {
             "file": "src/plugins/status-monitor/plugin.js",
-            "line": 202,
+            "line": 203,
             "key": "Escape"
           }
         ],

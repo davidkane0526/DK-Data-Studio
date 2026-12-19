@@ -14,6 +14,8 @@
 
 - 复制表格或诊断文字走本机剪贴板写入，仍需要显式点击现有的复制操作；失败不会退回网页剪贴板。仅支持写文本，不读取或监视系统剪贴板。
 
+- 插件管理器的「导出SDK」走原生保存对话框，只提供编译时核验的当前 SDK ZIP，不读取任意路径，不覆盖同名文件。
+
 ## 在 Windows 构建
 
 装好 Rust、MSVC Build Tools（Desktop development with C++）和 WebView2。Node.js 22 以上。

@@ -1,24 +1,51 @@
 'use strict';
 const {test}=require('node:test'),assert=require('node:assert/strict');
 const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
-function fixture({tauri=true,fail=false}={}){
-  const calls=[],listeners={},fallback=[];
+const {createHash}=require('node:crypto');
+const sdkVersion=require('../sdk/contract.json').sdkVersion;
+const sdkName=`DKDS-SDK-${sdkVersion}.zip`;
+const sdkButtonId='pluginManagerExportSdkBtn';
+
+function fixture({tauri=true,fail=false,missingSdkBridge=false,sdkResult={name:sdkName,sdkVersion}}={}){
+  const calls=[],listeners={},fallback=[],statuses=[],controls=new Map();
   const window={electronAPI:{saveText:o=>{fallback.push(o);return 'web://old.csv';},
-    saveBase64:o=>{fallback.push(o);return 'web://old.png';}}};
+    saveBase64:o=>{fallback.push(o);return 'web://old.png';},
+    exportSdkBundle:()=>{fallback.push('sdk');return {name:sdkName,sdkVersion};}}};
   if(tauri){
     window.DKDSTauriProjectHost={};
-    window.__TAURI__={core:{invoke:async(name,args)=>{calls.push({name,args});if(fail)throw Error('destination already exists');return 'C:/tmp/result';}}};
+    window.__TAURI__={core:{invoke:async(name,args)=>{
+      calls.push({name,args});
+      if(fail)throw Error('destination already exists');
+      return name==='sdk_export'?sdkResult:'C:/tmp/result';
+    }}};
   }
-  const document={addEventListener:(type,callback)=>{listeners[type]=callback;}};
+  function control(id){
+    if(!controls.has(id))controls.set(id,{
+      id,tagName:'BUTTON',dataset:{dkdsNativeSave:'export'},disabled:false,getAttribute:()=>null,
+      closest(selector){return selector==='[data-dkds-native-save]'?this:null;}
+    });
+    return controls.get(id);
+  }
+  const document={
+    addEventListener:(type,callback)=>{listeners[type]=callback;},
+    querySelector:selector=>selector==='#pluginManagerList'?null:control(selector.slice(1))
+  };
   const context=vm.createContext({window,document,console});
-  for(const f of ['native-user-intent','tauri-export-host','io-runtime']){
-    vm.runInContext(fs.readFileSync(path.join(__dirname,'../src/core/host/',f+'.js'),'utf8'),context,{filename:f});
-    if(f==='native-user-intent')window.DKDSNativeUserIntent=context.DKDSNativeUserIntent;
+  function load(rel){
+    vm.runInContext(fs.readFileSync(path.join(__dirname,'../src/',rel+'.js'),'utf8'),context,{filename:rel});
   }
-  const click=(trusted=true)=>listeners.click?.({type:'click',isTrusted:trusted,target:{closest(selector){
-    return selector==='[data-dkds-native-save]'?{dataset:{dkdsNativeSave:'export'},getAttribute:()=>null}:null;
-  }}});
-  return {io:window.DKDSIO,calls,fallback,click};
+  load('core/host/native-user-intent');
+  window.DKDSNativeUserIntent=context.DKDSNativeUserIntent;
+  if(!missingSdkBridge)load('core/host/tauri-export-host');
+  load('core/host/io-runtime');
+  load('core/plugins/manager-ui');
+  window.DKDSPluginManagerUI.configure({setStatus:value=>statuses.push(value)});
+  const click=(trusted=true,target=control('another-export'),currentTarget=target)=>{
+    const event={type:'click',isTrusted:trusted,target,currentTarget};
+    listeners.click?.(event);
+    return event;
+  };
+  return {io:window.DKDSIO,calls,fallback,statuses,click,sdkButton:control(sdkButtonId)};
 }
 test('Tauri CSV reaches the native chooser only after a trusted, single-use export action',async()=>{
   const {io,calls,fallback,click}=fixture();
@@ -46,4 +73,50 @@ test('the existing non-Tauri host follows its original bridge',async()=>{
   assert.equal(await io.csv.save('a,b','result.csv'),'web://old.csv');
   assert.deepEqual(calls,[]);
   assert.equal(fallback.length,1);
+});
+
+test('the existing SDK export button calls a no-payload native command only on its own trusted click',async()=>{
+  const {io,calls,fallback,click,sdkButton,statuses}=fixture();
+  assert.equal(await sdkButton.onclick(click(false,sdkButton)),false);
+  assert.equal(await sdkButton.onclick(click(true)),false);
+  assert.equal(await sdkButton.onclick(click(true,undefined,sdkButton)),false);
+  const pending=sdkButton.onclick(click(true,sdkButton));
+  assert.equal(sdkButton.disabled,true);
+  assert.equal(await pending,true);
+  assert.equal(sdkButton.disabled,false);
+  assert.deepEqual(calls,[{name:'sdk_export',args:undefined}]);
+  assert.equal(await io.csv.save('a,b','result.csv'),false);
+  assert.deepEqual(fallback,[]);
+  assert.equal(statuses.at(-1),`SDK ${sdkVersion} 已导出：${sdkName}`);
+});
+test('Tauri SDK cancellation, native failure and a missing native bridge never download through Web',async()=>{
+  for(const [options,lastStatus,nativeCalls] of [
+    [{sdkResult:null},'已取消导出 SDK。',1],
+    [{fail:true},'导出 SDK 失败：destination already exists',1],
+    [{missingSdkBridge:true},'导出 SDK 失败：当前平台没有提供 SDK 导出能力。',0]
+  ]){
+    const {calls,fallback,click,sdkButton,statuses}=fixture(options);
+    assert.equal(await sdkButton.onclick(click(true,sdkButton)),false);
+    assert.equal(sdkButton.disabled,false);
+    assert.equal(statuses.at(-1),lastStatus);
+    assert.equal(calls.length,nativeCalls);
+    assert.deepEqual(fallback,[]);
+  }
+});
+test('the existing SDK export button still uses the existing non-Tauri implementation',async()=>{
+  const {calls,fallback,sdkButton,statuses}=fixture({tauri:false});
+  assert.equal(await sdkButton.onclick(),true);
+  assert.deepEqual(fallback,['sdk']);
+  assert.deepEqual(calls,[]);
+  assert.equal(statuses.at(-1),`SDK ${sdkVersion} 已导出：${sdkName}`);
+});
+
+test('Tauri seals the canonical SDK ZIP without making it a renderer download',()=>{
+  const dist=path.join(__dirname,'../dist');
+  const zip=fs.readFileSync(path.join(__dirname,'../src/generated/dkds-sdk-export.zip'));
+  assert.equal(
+    fs.readFileSync(path.join(dist,'tauri-sdk-export.sha256'),'utf8').trim(),
+    createHash('sha256').update(zip).digest('hex')
+  );
+  assert.equal(fs.existsSync(path.join(dist,'tauri-web/src/generated/dkds-sdk-export.zip')),false);
 });

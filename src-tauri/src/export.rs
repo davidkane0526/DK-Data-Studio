@@ -36,7 +36,7 @@ fn export_body(request: &ExportRequest) -> Result<(String, Vec<u8>)> {
     Ok((ext, payload))
 }
 
-fn persist_new(path: &Path, ext: &str, payload: &[u8]) -> Result<String> {
+pub(crate) fn persist_new(path: &Path, ext: &str, payload: &[u8]) -> Result<String> {
     if path.extension().and_then(|s| s.to_str()).is_none_or(|s| !s.eq_ignore_ascii_case(ext)) {
         return Err("The selected export must keep the requested file extension.".into());
     }

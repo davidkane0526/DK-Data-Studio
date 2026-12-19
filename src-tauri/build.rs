@@ -1,8 +1,33 @@
+use sha2::{Digest, Sha256};
+use std::{env, fs, path::PathBuf};
+
+fn prepare_embedded_sdk() {
+    let root = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("..");
+    let archive = root.join("src/generated/dkds-sdk-export.zip");
+    let seal = root.join("dist/tauri-sdk-export.sha256");
+    for path in [&archive, &seal] {
+        println!("cargo:rerun-if-changed={}", path.display());
+    }
+    let max_bytes = 16 * 1024 * 1024;
+    let size = fs::metadata(&archive).expect("stage the DKDS SDK ZIP before building Tauri").len();
+    assert!((30..=max_bytes).contains(&size), "invalid SDK ZIP size");
+    let bytes = fs::read(&archive).expect("read the generated DKDS SDK ZIP");
+    let expected = fs::read_to_string(&seal).expect("run prepare-tauri-desktop.cjs to seal the SDK ZIP");
+    assert!(
+        bytes.starts_with(b"PK\x03\x04") && format!("{:x}", Sha256::digest(&bytes)) == expected.trim(),
+        "DKDS SDK ZIP differs from the staged archive; rerun prepare-tauri-desktop.cjs"
+    );
+    // Compile the verified bytes, never re-open a renderer or installed path.
+    let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
+    fs::write(out.join("dkds-sdk-export.zip"), bytes).expect("embed the verified SDK ZIP");
+}
+
 fn main() {
+    prepare_embedded_sdk();
     tauri_build::try_build(
         tauri_build::Attributes::new().app_manifest(
             tauri_build::AppManifest::new().commands(&[
-                "project_open", "project_save", "project_close_response", "export_save", "clipboard_write_text", "data_pick_files", "data_read_open",
+                "project_open", "project_save", "project_close_response", "export_save", "sdk_export", "clipboard_write_text", "data_pick_files", "data_read_open",
                 "data_read_chunk", "data_read_close", "data_release_pick",
             ]),
         ),
