@@ -1,7 +1,7 @@
 'use strict';
 const {$, state}=require('./context');
 const {initializeLanWebUi, setStatus}=require('./foundation');
-const {blankProjectTab, mountProjectTab, renderProjectTabs, switchProjectTab}=require('./project-tabs-history');
+const {blankProjectTab, mountProjectTab, renderProjectTabs, switchProjectTab, prepareApplicationClose}=require('./project-tabs-history');
 const {openImportWorkbench}=require('./import-workbench');
 const {applySuperWorkspace, bindSuperWorkspaceControls, renderAll, syncAnalysisPageViewport, updateMainModeButtons}=require('./workspace-super-shell');
 const {saveProject}=require('./project-persistence');
@@ -58,6 +58,7 @@ async function startApplication(){
   });
   prewarmDedicatedPluginWindows();
   window.DKDSPlugins?.events?.emit?.('app:ready',{state,auxiliary:false});
+  window.DKDSTauriCloseHost?.install(prepareApplicationClose);
 }
 startApplication().catch(err=>{
   console.error('[DKDS startup]',err);

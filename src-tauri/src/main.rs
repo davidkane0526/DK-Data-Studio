@@ -1,5 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod close_guard;
+mod close_ipc;
 mod data_read;
 mod data_read_ipc;
 mod project;
@@ -71,14 +73,28 @@ fn main() {
         .manage(Projects::default())
         .manage(DataReads::default())
         .manage(DataPickerBusy::default())
-        .on_window_event(|window, event| {
-            if matches!(event, tauri::WindowEvent::Destroyed) {
-                window.state::<DataReads>().release_owner(window.label());
+        .manage(close_ipc::PendingWindowClose::default())
+        .on_page_load(|webview, payload| {
+            if webview.label() == "main" && matches!(payload.event(), tauri::webview::PageLoadEvent::Started) {
+                webview.state::<close_ipc::PendingWindowClose>().invalidate();
             }
+        })
+        .on_window_event(|window, event| match event {
+            tauri::WindowEvent::CloseRequested { api, .. } if window.label() == "main" => {
+                api.prevent_close();
+                close_ipc::request(window);
+            }
+            tauri::WindowEvent::Destroyed => {
+                window.state::<DataReads>().release_owner(window.label());
+                if window.label() == "main" {
+                    window.state::<close_ipc::PendingWindowClose>().invalidate();
+                }
+            }
+            _ => {}
         })
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
-            project_open, project_save, export::export_save,
+            project_open, project_save, close_ipc::project_close_response, export::export_save,
             data_read_ipc::data_pick_files, data_read_ipc::data_read_open, data_read_ipc::data_read_chunk,
             data_read_ipc::data_read_close, data_read_ipc::data_release_pick,
         ])

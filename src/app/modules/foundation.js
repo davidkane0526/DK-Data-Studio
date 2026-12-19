@@ -305,7 +305,7 @@ async function loadLanWebSettings(){
 }
 
 async function initializeLanWebUi(){
-  if(!window.electronAPI?.lanWebGetStatus)return;
+  if(window.DKDSPlatform?.isTauriPreview?.()||!window.electronAPI?.lanWebGetStatus)return;
   try{
     await loadLanWebSettings();
     renderLanWebStatus(await window.electronAPI.lanWebGetStatus());
@@ -373,7 +373,7 @@ function presentMobileLanService(panel){
 }
 
 async function showLanWebPanel(){
-  if(window.electronAPI?.isWebClient)return false;
+  if(window.DKDSPlatform?.isTauriPreview?.()||window.electronAPI?.isWebClient)return false;
   const panel=$('#lanWebPanel');
   if(!panel)return false;
   presentMobileLanService(panel);

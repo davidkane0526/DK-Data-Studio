@@ -245,9 +245,13 @@
     for(let i=0;i<bytes.length;i+=32768)binary+=String.fromCharCode(...bytes.subarray(i,i+32768));
     await saveBase64({defaultName:name,base64:btoa(binary),mimeType:blob.type||'application/octet-stream',source:'core.io.capture'});
   }
-  const displayUnavailable=()=>navigator.mediaDevices?.getDisplayMedia?'':'当前环境不支持屏幕采集';
+  // This native preview does not have an own-window capture source.
+  const captureHostRestriction=()=>window.DKDSPlatform?.isTauriPreview?.()
+    ?'Tauri 预览暂不支持窗口截屏和录屏。':'';
+  const displayUnavailable=()=>captureHostRestriction()||(navigator.mediaDevices?.getDisplayMedia?'':'当前环境不支持屏幕采集');
   const captureDirectories=new WeakMap();
   async function chooseCaptureDirectory(){
+    const blocked=captureHostRestriction();if(blocked)throw new Error(blocked);
     const native=typeof bridge().pickCaptureDirectory==='function';
     if(!native&&typeof window.showDirectoryPicker!=='function')throw new Error('当前环境不支持选择采集文件夹。');
     const target=native?await bridge().pickCaptureDirectory():await window.showDirectoryPicker({mode:'readwrite'});
@@ -278,6 +282,8 @@
     return {path:`${handle.name}/${fileName}`};
   }
   function captureSupport(){
+    const blocked=captureHostRestriction();
+    if(blocked)return {screenshot:blocked,recording:blocked,directory:false,hostUnavailable:true};
     return {
       screenshot:typeof bridge().captureScreenshot==='function'?'':displayUnavailable(),
       recording:bridge().recordingUnsupported||displayUnavailable()||
@@ -291,6 +297,7 @@
     return navigator.mediaDevices.getDisplayMedia({video:{frameRate:{ideal:frameRate,max:frameRate}},audio:false,preferCurrentTab:true,selfBrowserSurface:'include'});
   }
   async function screenshot({prefix='',directory}={}){
+    const blocked=captureHostRestriction();if(blocked)throw new Error(blocked);
     const target=captureDirectory(directory);
     const cleaned=String(prefix).replace(/[^\p{L}\p{N} ._-]/gu,'_').replace(/^[^\p{L}\p{N}]+/u,'').slice(0,40).trimEnd();
     const name=`${cleaned||'截屏'}-${stamp()}.png`;

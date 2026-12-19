@@ -21,7 +21,7 @@ jobs:
         run: |
           npm install --ignore-scripts --no-package-lock --no-audit --no-fund
           node scripts/prepare-tauri-desktop.cjs
-          node --test tests/tauri-project-host.test.cjs tests/tauri-data-host.test.cjs tests/tauri-export-host.test.cjs
+          node --test tests/tauri-project-host.test.cjs tests/tauri-data-host.test.cjs tests/tauri-export-host.test.cjs tests/tauri-close-host.test.cjs
       - name: Test and compile the production Rust host
         run: |
           rustup toolchain install stable --profile minimal
@@ -40,11 +40,23 @@ jobs:
               if ($process.MainWindowTitle -like "*Tauri preview*") { $window = $true; break }
             }
             if (-not $window) { throw "The expected native Tauri window did not open." }
+
+            # A visible window can precede Core readiness. Retried native closes
+            # must then exit normally; a force stop never passes this gate.
+            $requested = $false
+            for ($i = 0; $i -lt 30 -and -not $process.HasExited; $i++) {
+              $process.Refresh()
+              if ($process.CloseMainWindow()) { $requested = $true }
+              if ($process.WaitForExit(500)) { break }
+            }
+            if (-not $requested -or -not $process.HasExited -or $process.ExitCode -ne 0) {
+              throw "The clean native Tauri window did not exit normally after CloseMainWindow."
+            }
           } finally {
             if (-not $process.HasExited) {
-              [void]$process.CloseMainWindow()
-              if (-not $process.WaitForExit(8000)) { Stop-Process -Id $process.Id }
+              Stop-Process -InputObject $process -Force -ErrorAction SilentlyContinue
             }
+            $process.Dispose()
           }
       - uses: actions/upload-artifact@v4
         with:

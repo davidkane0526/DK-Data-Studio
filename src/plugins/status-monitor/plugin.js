@@ -150,7 +150,7 @@
       onClick:async()=>{try{if(window.DKDSPluginDevTools?.toggle){window.DKDSPluginDevTools.toggle();devToolsItem.update({state:'ok',title:'打开 Plugin DevTools；Chromium 可从面板内进入'});return;}const state=await runtimeService.toggleDevTools?.();devToolsItem.update({state:state?.open?'ok':'info',title:state?.open?'关闭当前窗口 DevTools':'打开当前窗口 DevTools'});}catch(err){ctx.status.set(`DevTool：${err?.message||err}`);}}
     });
 
-    const lanItem=ctx.ui.statusBar.add({
+    const lanItem=lanService.available===false?null:ctx.ui.statusBar.add({
       id:'lan-web',side:'right',order:30,icon:'●',colorPolicy:'semantic',
       label:ctx.runtime.isWebClient?'网页版 已连接':'网页版 检查中',state:ctx.runtime.isWebClient?'running':'checking',
       title:'局域网网页版状态；点击打开/恢复面板',
@@ -167,12 +167,12 @@
       const m=status.memory||{};
       const used=primaryMemoryBytes(status,m);
       const desktop=String(status.runtime||'')==='desktop';
-      memoryItem.update({label:`内存 ${formatBytes(used)}`,state:'',title:desktop?`应用私有内存 ${formatBytes(used)}；工作集包含共享页，不直接跨进程相加。点击查看 ${Number(status.processCount)||0} 个组件 / 进程明细`:`运行时内存近似值 ${formatBytes(used)}；点击查看组件明细`});
+      memoryItem.update({label:`内存 ${formatBytes(used)}`,state:'',title:desktop?`应用私有内存 ${formatBytes(used)}；工作集包含共享页，不直接跨进程相加。点击查看 ${Number(status.processCount)||0} 个组件 / 进程明细`:status.runtime==='tauri'?`Tauri 预览；WebView JS 堆近似值 ${formatBytes(used)}，不含原生进程`:`运行时内存近似值 ${formatBytes(used)}；点击查看组件明细`});
       if(!panel.classList.contains('hidden'))renderMemoryPanel();
       if(!ctx.runtime.isWebClient&&typeof runtimeService.getDevToolsState==='function')void Promise.resolve(runtimeService.getDevToolsState()).then(state=>devToolsItem.update({hidden:state?.available===false,state:'',title:state?.open?'关闭当前窗口 DevTools':'打开当前窗口 DevTools'})).catch(()=>{});
     }
     function applyLan(status){
-      if(stopped)return;
+      if(stopped||!lanItem)return;
       if(ctx.runtime.isWebClient){lanStatus={running:true,webClient:true,pairedClients:1,urls:[location.origin]};lanItem.update({label:'网页版 已连接',state:'running',title:`当前网页版：${location.origin}`});return;}
       if(!status)return;
       lanStatus=status;
@@ -185,6 +185,7 @@
       catch(err){memoryItem.update({label:'内存 —',state:'',title:`无法读取内存状态：${err?.message||err}`});}
     }
     async function refreshLan(){
+      if(!lanItem)return;
       if(ctx.runtime.isWebClient){applyLan();return;}
       try{const status=await lanService.getStatus?.();if(status)applyLan(status);}
       catch(err){lanItem.update({label:'网页版 状态未知',state:'checking',title:`无法读取局域网网页版状态：${err?.message||err}`});}
@@ -207,7 +208,7 @@
     ctx.ui.dom.on(ctx.ui.dom.query('#dkdsMemoryPanelClose',panel),'click',hideMemoryPanel);
     ctx.ui.dom.on(ctx.ui.dom.root(),'pointerdown',onOutsidePointer,true);
     ctx.ui.dom.on(ctx.ui.dom.root(),'keydown',onKeyDown,true);
-    ctx.events.on('lanweb:status',applyLan);
+    if(lanItem)ctx.events.on('lanweb:status',applyLan);
     applyTheme();
     await Promise.all([refreshRuntime(),refreshLan()]);
     const stopPolling=ctx.ui.dom.interval(()=>{void refreshRuntime();void refreshLan();},1500);

@@ -6,6 +6,7 @@ const {hostState, esc, resolveElement, isTypingTarget, cleanupCall}=require('../
     toneIcon(tone){return ({error:'!',warning:'!',success:'✓',info:'i'})[String(tone||'info')]||'i';}
     closeAll(){for(const overlay of [...this.overlays])overlay.__dkdsClose?.('dismiss');}
     show(spec={}){
+      if(spec.signal?.aborted)return Promise.resolve(spec.cancelAction||'dismiss');
       if(typeof document==='undefined'||!document.body)return Promise.resolve(spec.defaultAction||'dismiss');
       const options={tone:'info',title:'提示',message:'',detail:'',meta:[],actions:[{id:'ok',label:'知道了',kind:'primary'}],dismissible:true,...spec};
       const actions=Array.isArray(options.actions)&&options.actions.length?options.actions:[{id:'ok',label:'知道了',kind:'primary'}];
@@ -36,6 +37,12 @@ const {hostState, esc, resolveElement, isTypingTarget, cleanupCall}=require('../
         const cleanup=[];let settled=false;
         const close=value=>{if(settled)return;settled=true;for(const fn of cleanup.splice(0))cleanupCall(fn);this.overlays.delete(overlay);overlay.remove();try{if(previous?.isConnected&&typeof previous.focus==='function')previous.focus();}catch{}resolve(options.input?{action:value,value:String(inputNode?.value??'')}:value);};
         overlay.__dkdsClose=close;this.overlays.add(overlay);
+        if(options.signal){
+          const abort=()=>close(options.cancelAction||'dismiss');
+          options.signal.addEventListener('abort',abort,{once:true});
+          cleanup.push(()=>options.signal.removeEventListener('abort',abort));
+          if(options.signal.aborted){abort();return;}
+        }
         for(const action of actions){const kind=String(action.kind||'secondary');const variant=kind==='danger'?'destructive':(kind==='primary'?'primary':'secondary');const button=document.createElement('button');button.type='button';button.className=`dkds-dialog-action ${kind}`;button.dataset.dkdsComponentIdentity='toolbarAction';button.dataset.dkdsComponentIdentityOwner='core-dialog';button.dataset.dkdsComponentVariant=variant;button.dataset.dkdsComponentVariantOwner='core-dialog';button.dataset.dialogAction=String(action.id||'ok');
           if(action.nativeSave==='export')button.dataset.dkdsNativeSave='export';
           button.textContent=String(action.label||action.id||'确定');if(action.autofocus)button.autofocus=true;button.addEventListener('click',()=>close(action.id||'ok'));footer.appendChild(button);}

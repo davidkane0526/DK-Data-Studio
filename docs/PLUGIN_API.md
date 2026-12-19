@@ -759,7 +759,7 @@ cross-owner settings capability through `ctx`.
 
 ### Screen capture
 
-Declare `io` to use `ctx.io.capture`. Call `support()` for screenshot and recording availability. Those fields are empty when available and contain a host message otherwise. The `directory` flag reports whether the host supports choosing a destination. Call `chooseDirectory()` from a user action and pass its returned handle as `directory` in the capture options. Canceling the picker returns `null` on native hosts or rejects with `AbortError` on the web.
+Declare `io` to use `ctx.io.capture`. Call `support()` for screenshot and recording availability. Those fields are empty when available and contain a host message otherwise. The `directory` flag reports whether the host supports choosing a destination. Call `chooseDirectory()` from a user action and pass its returned handle as `directory` in the capture options. Canceling the picker returns `null` on native hosts or rejects with `AbortError` on the web. If the optional `hostUnavailable: true` is present, this host intentionally has no window capture surface; do not offer the capture action.
 
 - `screenshot({prefix?, directory?})` saves a PNG and resolves to `{path, downloaded?}`.
 - `startRecording(onEnd, {frameRate?, videoBitsPerSecond?, directory?})` defaults to 30 fps and 4 Mbps. Start from a user action so browsers can display the source picker. It resolves to `false` when a recording is starting, active, or saving. The optional callback receives `(result, error)` when the recording ends, including when a browser ends screen sharing.

@@ -4,6 +4,7 @@
   DKDSPlugins.define(manifest, ctx => {
     if(ctx.runtime.isAuxiliaryWindow)return;
     const capture=ctx.io.capture;
+    if(capture.support().hostUnavailable)return;
     const units=ctx.ui.unitTemplates;
     let prefix='',frameRate=30,bitRate=4,directory=null;
     let panel=null,move=null,cancelTick=null;

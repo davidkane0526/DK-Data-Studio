@@ -326,9 +326,20 @@ async function initializePluginArchitecture(){
   // empty status code. Protect it on the service signal, never a title,
   // until fresh data is available. Preserve the original failure contract.
   const unavailableIndicators=new Set();
+  const tauriPreview=window.DKDSPlatform?.isTauriPreview?.()===true;
+  const getLanWebStatus=()=>tauriPreview?null:state.lanWebStatusState||window.electronAPI?.lanWebGetStatus?.();
+  async function getRuntimeStatus(){
+    const status=await window.electronAPI?.getRuntimeStatus?.();
+    if(!tauriPreview)return status;
+    // WebView JS heap is not application process memory.
+    const {jsHeapUsedBytes=0,jsHeapLimitBytes=0}=status?.memory||{};
+    return {runtime:'tauri',preview:true,platform:status?.platform||'',processCount:null,
+      memory:{jsHeapUsedBytes,jsHeapLimitBytes},
+      components:jsHeapUsedBytes>0?[{id:'tauri:webview',type:'renderer',label:'WebView JS 堆',jsHeapUsedBytes}]:[]};
+  }
   async function readMonitorStatus(){
     try{
-      const result=await window.electronAPI?.getRuntimeStatus?.();
+      const result=await getRuntimeStatus();
       if(result)unavailableIndicators.delete('memory');
       return result;
     }catch(error){unavailableIndicators.add('memory');throw error;}
@@ -343,8 +354,8 @@ async function initializePluginArchitecture(){
     },
     isWebClient:!!window.electronAPI?.isWebClient,
     renderActivityNavigation:()=>window.DKDSDesktopPresentationShell?.renderNavigation?.({isAuxiliaryWindow:false}),
-    getRuntimeStatus:()=>window.electronAPI?.getRuntimeStatus?.(),
-    getLanWebStatus:()=>state.lanWebStatusState||window.electronAPI?.lanWebGetStatus?.(),
+    getRuntimeStatus,
+    getLanWebStatus,
     openLanWebPanel:showLanWebPanel,
     hideLanWebPanel,
     openActivityWindow:openPluginActivityWindow,
@@ -368,7 +379,7 @@ async function initializePluginArchitecture(){
     saveChartImage,
     makeFloating,
     artifacts:artifactHostApi(),
-    services:{runtime:Object.freeze({getStatus:readMonitorStatus,getDevToolsState:()=>window.electronAPI?.getDevToolsState?.(),toggleDevTools:()=>window.electronAPI?.toggleDevTools?.(),releaseActivityWindow:payload=>window.electronAPI?.releaseActivityWindow?.(payload||{})}),lanWeb:Object.freeze({getStatus:()=>state.lanWebStatusState||window.electronAPI?.lanWebGetStatus?.(),openPanel:showLanWebPanel,hidePanel:hideLanWebPanel}),connectivity:window.DKDSConnectivity,tcp:Object.freeze({supportsRelay:!!window.electronAPI?.isElectronApp,
+    services:{runtime:Object.freeze({getStatus:readMonitorStatus,getDevToolsState:()=>window.electronAPI?.getDevToolsState?.(),toggleDevTools:()=>window.electronAPI?.toggleDevTools?.(),releaseActivityWindow:payload=>window.electronAPI?.releaseActivityWindow?.(payload||{})}),lanWeb:Object.freeze({available:!tauriPreview,getStatus:getLanWebStatus,openPanel:showLanWebPanel,hidePanel:hideLanWebPanel}),connectivity:window.DKDSConnectivity,tcp:Object.freeze({supportsRelay:!!window.electronAPI?.isElectronApp,
       open:payload=>{const fn=window.electronAPI?.tcpOpen;if(typeof fn!=='function')return Promise.reject(new Error('TCP Host service unavailable.'));return fn(payload||{});},
       exchange:payload=>{const fn=window.electronAPI?.tcpExchange;if(typeof fn!=='function')return Promise.reject(new Error('TCP Host service unavailable.'));return fn(payload||{});},
       close:payload=>{const fn=window.electronAPI?.tcpClose;return typeof fn==='function'?fn(payload||{}):Promise.resolve(false);}
@@ -485,7 +496,7 @@ async function initializePluginArchitecture(){
     }
     return {ok:true,id:panel.id,traceCount:traces.length,...(save?{savedPlot:save()}:{})};
   };
-  const kernelRuntimeStatus=async()=>({host:await window.electronAPI?.getRuntimeStatus?.(),charts:window.DKDSCharts?.runtimeState?.()||null,performance:window.DKDSPerformance?.snapshot?.()||null,plugins:window.DKDSPlugins?.diagnostics?.()||null,kernel:window.DKDSKernel?.describe?.()||null});
+  const kernelRuntimeStatus=async()=>({host:await getRuntimeStatus(),charts:window.DKDSCharts?.runtimeState?.()||null,performance:window.DKDSPerformance?.snapshot?.()||null,plugins:window.DKDSPlugins?.diagnostics?.()||null,kernel:window.DKDSKernel?.describe?.()||null});
   deps.references.registerKernelTools(window.DKDSKernel);
   window.DKDSKernel?.configure?.({
     captureWorkflowScope:deps.artifacts.captureWorkflowScope,

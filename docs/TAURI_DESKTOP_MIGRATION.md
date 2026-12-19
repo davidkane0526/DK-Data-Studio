@@ -7,7 +7,7 @@
 - 用 Tauri 2 / WebView2 启动同一套 DKDS 页面、插件索引和 SDK，不重写科学逻辑或界面。
 - 先将主窗口的工程打开、保存和另存为移到 Rust。仍由共享格式解码器处理历史工程和字符编码；保存仍用 DKDS 工程 schema 3。Tauri 不冒充 Electron，也不暴露 Shell、网络命令或通用文件 IPC。
 - 原位保存仅允许由本会话选择或保存过的项目路径，检测外部改写后拒绝，保存前保留旧数据独立快照，再以同目录临时文件替换。另存为不覆盖已有文件。预览版仅处理 `.dkds.json`，单文件上限 128 MiB。
-- 在导入下拉菜单使用「打开 DKDS 工程…」，工程保存仍走原按钮。「导入数据/项目」可用 Rust 的本机文件选择器读取数据；数据权限不等于工程写权限。预览只用副本测试；尚未迁移 Electron 的退出联锁和完整恢复策略。
+- 在导入下拉菜单使用「打开 DKDS 工程…」，工程保存仍走原按钮。「导入数据/项目」可用 Rust 的本机文件选择器读取数据；数据权限不等于工程写权限。预览只用副本测试；关闭检查覆盖所有工程标签；有未保存修改时提供取消和显式放弃，超时或插件拒绝时保持窗口打开。尚未迁移 Electron 的完整恢复策略。
 - 数据读取由原生选择器授权：每次读取绑定当前窗口和临时令牌，按块读取，文件大小或修改时间变化就中止。工程只保存不含授权令牌或绝对路径的来源标识。
 
 - CSV、文本、SVG 和常见图片等导出走主窗口的系统保存对话框。仍需用户触发导出动作；取消、导出失败和已有同名文件不会回退到浏览器下载或覆盖原件。预览导出上限 64 MiB。
@@ -19,7 +19,7 @@
 ```powershell
 npm install --ignore-scripts --no-package-lock
 node scripts/prepare-tauri-desktop.cjs
-node --test tests/tauri-project-host.test.cjs tests/tauri-data-host.test.cjs tests/tauri-export-host.test.cjs
+node --test tests/tauri-project-host.test.cjs tests/tauri-data-host.test.cjs tests/tauri-export-host.test.cjs tests/tauri-close-host.test.cjs
 cargo test --manifest-path src-tauri/Cargo.toml
 cargo build --release --manifest-path src-tauri/Cargo.toml --features custom-protocol
 .\src-tauri\target\release\dkds-tauri-desktop.exe

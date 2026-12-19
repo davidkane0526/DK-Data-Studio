@@ -9,7 +9,10 @@
       const root=document.documentElement;
       const query=new URLSearchParams(location.search);
       const mobile=!!window.ReactNativeWebView?.postMessage||query.has('reactNative');
-      const host=mobile?'mobile':(window.electronAPI||window.__TAURI__?.core?.invoke?'desktop':'web');
+      const tauriDesktop=typeof window.__TAURI__?.core?.invoke==='function'&&
+        ((location.hostname==='localhost'&&location.protocol==='tauri:')||
+          (location.hostname==='tauri.localhost'&&['http:','https:'].includes(location.protocol)));
+      const host=mobile?'mobile':(window.electronAPI||tauriDesktop?'desktop':'web');
       root.dataset.dkdsHost=host;
       root.classList.toggle('react-native-client',host==='mobile');
       try{Object.defineProperty(window,'__DKDS_HOST_KIND__',{value:host,writable:false,configurable:false,enumerable:false});}
@@ -672,6 +675,7 @@
   <script src="project-importers/compatibility-gateway.js"></script>
   <script src="core/host/tauri-project-host.js"></script>
   <script src="core/host/tauri-data-host.js"></script>
+  <script src="core/host/tauri-close-host.js"></script>
   <script src="core/host/mobile-plugin-package.js"></script>
   <script src="core/host/native-user-intent.js"></script>
   <script src="core/host/tauri-export-host.js"></script>

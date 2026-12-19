@@ -21,7 +21,7 @@ const hostBootstrap=index.indexOf('root.dataset.dkdsHost=host');
 const coreCss=index.indexOf('href="core.css"');
 const mobileCss=index.indexOf('href="mobile.css"');
 assert(hostBootstrap>=0&&hostBootstrap<coreCss&&hostBootstrap<mobileCss,'Host identity must be fixed before Core/Mobile CSS loads.');
-for(const token of ["mobile?'mobile':(window.electronAPI?'desktop':'web')","root.classList.toggle('react-native-client',host==='mobile')","writable:false","configurable:false","id=\"dkdsMobileStyle\"","media=\"not all\"","window.__DKDS_HOST_KIND__==='mobile'"]){
+for(const token of ["mobile?'mobile':(window.electronAPI||tauriDesktop?'desktop':'web')","root.classList.toggle('react-native-client',host==='mobile')","writable:false","configurable:false","id=\"dkdsMobileStyle\"","media=\"not all\"","window.__DKDS_HOST_KIND__==='mobile'"]){
   assert(index.includes(token),`Host bootstrap missing immutable platform identity token: ${token}`);
 }
 

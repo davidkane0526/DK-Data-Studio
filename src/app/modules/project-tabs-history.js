@@ -187,6 +187,51 @@ function switchProjectTab(id){
   setTimeout(()=>prewarmDedicatedPluginWindows(),0);
 }
 
+// Native window exit is different from deleting individual project tabs.
+// Read persisted checkpoints, not the debounced/visible dirty badge. Capture
+// all open tabs and keep a final recheck for edits made during any prompt.
+async function prepareApplicationClose(signal){
+  const scope=captureProjectScope(),tabs=state.projectTabs.slice();
+  if(signal.aborted||!tabs.length||!scope())return null;
+  const currentPath=tab=>tab===activeProjectTab()?state.projectPath:tab.projectPath;
+  const rows=tabs.map(tab=>({
+    tab,id:tab.id,projectId:tab.projectId,path:currentPath(tab),store:tab.artifactStore,
+    savedCheckpoint:tab.savedCheckpoint,checkpoint:captureProjectCheckpoint(tab,null,false),
+  }));
+  if(rows.some(row=>!row.checkpoint))return null;
+  const stillCurrent=()=>!signal.aborted&&scope()&&state.projectTabs.length===rows.length&&rows.every((row,i)=>{
+    const {tab,id,projectId,path,store,savedCheckpoint,checkpoint}=row;
+    return state.projectTabs[i]===tab&&tab.id===id&&tab.projectId===projectId&&
+      currentPath(tab)===path&&tab.artifactStore===store&&tab.savedCheckpoint===savedCheckpoint&&
+      matchesProjectCheckpoint(tab,checkpoint);
+  });
+  const dirty=rows.filter(({tab,savedCheckpoint})=>!savedCheckpoint||!matchesProjectCheckpoint(tab,savedCheckpoint));
+  if(dirty.length){
+    const dialogs=window.DKDSUI?.dialogs;
+    if(typeof dialogs?.show!=='function')return null;
+    const action=await dialogs.show({tone:'warning',title:'退出 DK Data Studio？',
+      message:`有 ${dirty.length} 个项目有未保存的修改。选择取消后可以继续保存。`,
+      meta:dirty.slice(0,4).map(({tab},i)=>({label:`项目 ${i+1}`,value:String(tab.title||'未命名项目').slice(0,120)})),
+      actions:[{id:'cancel',label:'取消',kind:'secondary',autofocus:true},{id:'discard',label:'不保存退出',kind:'danger'}],
+      defaultAction:'cancel',cancelAction:'cancel',signal});
+    if(action!=='discard')return null;
+  }
+  if(!stillCurrent())return null;
+
+  // Use the existing Core/plugin quit protocol. A registered veto, rejected
+  // wait, or pending check cannot authorize closing the native window.
+  const checks=[];
+  let dispatching=true;
+  const event=new CustomEvent('dkds:prepare-to-close',{cancelable:true,detail:{
+    signal,
+    waitUntil(value){if(dispatching)checks.push(Promise.resolve(value));}
+  }});
+  let permitted;
+  try{permitted=window.dispatchEvent(event);}finally{dispatching=false;}
+  const results=await Promise.all(checks);
+  return permitted&&results.every(value=>value===true)&&stillCurrent()?stillCurrent:null;
+}
+
 async function closeProjectTab(id){
   let t=state.projectTabs.find(q=>q.id===id);if(!t)return false;
   if(t===activeProjectTab()){captureActiveProjectTab();refreshActiveDirtyNow(t);}
@@ -255,4 +300,4 @@ function renderProjectTabs(){
   window.dispatchEvent(new CustomEvent('dkds:project-changed',{detail:{id:active?.id||'',title:active?.title||''}}));
 }
 
-module.exports=Object.freeze({configure, blankProjectTab, activeProjectTab, restoreProjectIdentity, activeProjectHistory, projectHistorySnapshot, projectFingerprint, captureProjectCheckpoint, markProjectClean, refreshProjectDirty, scheduleProjectDirtyCheck, notifySystemHistory, recordProjectHistory, undoProjectHistory, redoProjectHistory, captureActiveProjectTab, captureProjectScope, mountProjectTab, createProjectTab, switchProjectTab, closeProjectTab, renderProjectTabs, projectDirtyTimers});
+module.exports=Object.freeze({configure, blankProjectTab, activeProjectTab, restoreProjectIdentity, activeProjectHistory, projectHistorySnapshot, projectFingerprint, captureProjectCheckpoint, markProjectClean, refreshProjectDirty, scheduleProjectDirtyCheck, notifySystemHistory, recordProjectHistory, undoProjectHistory, redoProjectHistory, captureActiveProjectTab, captureProjectScope, mountProjectTab, createProjectTab, switchProjectTab, prepareApplicationClose, closeProjectTab, renderProjectTabs, projectDirtyTimers});

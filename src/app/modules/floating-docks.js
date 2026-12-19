@@ -56,6 +56,19 @@ document.querySelectorAll('.panel-close').forEach(b=>b.onclick=()=>{
 });
 
 // Controls
+const tauriPreview=window.DKDSPlatform?.isTauriPreview?.()===true;
+if(tauriPreview){
+  // The desktop preview has no native LAN server or updater yet.
+  for(const id of ['#updateBtn','#lanWebBtn']){
+    const button=$(id);if(button){button.classList.add('hidden');button.disabled=true;}
+  }
+  const badge=$('#appVersionBtn'),version=badge?.querySelector('.version');
+  if(version)version.textContent+=' · Tauri 预览';
+  if(badge){
+    badge.disabled=true;badge.removeAttribute('aria-controls');delete badge.dataset.dkdsUpdate;
+    badge.title='Tauri 预览，暂不提供应用内更新。';
+  }
+}
 $('#openBtn').onclick=()=>openImportWorkbench(); $('#saveProjectBtn').onclick=saveProject;
 const dataCenterSystemBtn=$('#dataCenterSystemBtn');if(dataCenterSystemBtn)dataCenterSystemBtn.onclick=()=>openPluginActivityWindow('data-center');
 $('#importChooseFilesBtn').onclick=addImportFiles;
@@ -140,13 +153,14 @@ $('#importYNoneBtn').onclick=()=>{
 };
 
 $('#lanWebBtn').onclick=async()=>{
-  if(window.electronAPI?.isWebClient)return;
+  if(tauriPreview||window.electronAPI?.isWebClient)return;
   const panel=$('#lanWebPanel');
   if(panel.classList.contains('hidden'))await showLanWebPanel();
   else hideLanWebPanel({announce:false});
 };
 $('#lanWebMinimizeBtn').onclick=()=>hideLanWebPanel();
 $('#lanWebApplyBtn').onclick=async()=>{
+  if(tauriPreview)return;
   const status=await window.electronAPI.lanWebSetSettings({
     enabled:$('#lanWebEnabled').checked,
     noKey:$('#lanWebNoKey').checked,
@@ -172,15 +186,18 @@ $('#lanWebNoKey').onchange=()=>{
     : '应用设置后启用 4 位 Key；二维码可自动携带 Key 完成配对。';
 };
 $('#lanWebStopBtn').onclick=async()=>{
+  if(tauriPreview)return;
   const status=await window.electronAPI.lanWebStop();
   $('#lanWebEnabled').checked=false;
   renderLanWebStatus(status);
 };
 $('#lanWebOpenBtn').onclick=async()=>{
+  if(tauriPreview)return;
   await window.electronAPI.lanWebOpen?.();
   renderLanWebStatus(await window.electronAPI.lanWebGetStatus());
 };
 $('#lanWebNewKeyBtn').onclick=async()=>{
+  if(tauriPreview)return;
   renderLanWebStatus(await window.electronAPI.lanWebRegenerateKey());
 };
 $('#lanWebCopyBaseUrlBtn').onclick=()=>{
@@ -196,6 +213,7 @@ $('#lanWebRefreshQrBtn').onclick=()=>{
 };
 
 async function checkUiHotUpdate(){
+  if(tauriPreview)return {status:'unsupported'};
   const label=$('#uiHotStatus');if(label)label.textContent='正在检查界面更新…';
   try{
     const info=await window.electronAPI?.uiHotCheck?.()||{status:'unsupported'};
@@ -229,11 +247,13 @@ async function displayOnlineUpdate(result={}){
   if(version){if(state==='available'||state==='ready')version.dataset.dkdsUpdate='available';else if(state!=='downloading'&&state!=='verifying'&&state!=='checking')delete version.dataset.dkdsUpdate;}
 }
 async function checkOnlineUpdate(){
+  if(tauriPreview)return {status:'unsupported'};
   await displayOnlineUpdate({status:'checking'});
   try{const info=await window.electronAPI?.onlineUpdateCheck?.()||{status:'unsupported'};await displayOnlineUpdate(info);return info;}
   catch(error){await displayOnlineUpdate({status:'error',error:String(error.message||error)});return {status:'error'};}
 }
 async function openUpdatePanel({check=false}={}){
+  if(tauriPreview)return;
   const panel=$('#updatePanel');
   panel.classList.remove('hidden');
   globalThis.DKDSMaterialSurface?.apply?.(panel,'elevated');
@@ -246,16 +266,17 @@ let startupUpdateChecked=false;
 async function checkUpdatesOnStartup(){
   // One silent check per window launch. It never opens the update panel: a
   // program update only lights the dot on the version number.
-  if(startupUpdateChecked||!window.electronAPI?.onlineUpdateCheck)return;
+  if(tauriPreview||startupUpdateChecked||!window.electronAPI?.onlineUpdateCheck)return;
   startupUpdateChecked=true;
   await Promise.allSettled([checkOnlineUpdate(),checkUiHotUpdate()]);
 }
-setTimeout(()=>{void checkUpdatesOnStartup();},2000);
+if(!tauriPreview)setTimeout(()=>{void checkUpdatesOnStartup();},2000);
 $('#updateBtn').onclick=()=>void openUpdatePanel({check:false});
 $('#appVersionBtn')?.addEventListener('click',()=>void openUpdatePanel({check:true}));
 $('#onlineUpdateCheckBtn')?.addEventListener('click',()=>void checkOnlineUpdate());
 $('#uiHotCheckBtn')?.addEventListener('click',()=>void checkUiHotUpdate());
 $('#onlineUpdateInstallBtn')?.addEventListener('click',async()=>{
+  if(tauriPreview)return;
   const saved=await saveProject();
   if(!saved&&!state.projectPath&&!window.confirm('当前项目尚未保存。仍然继续安装更新？'))return;
   const button=$('#onlineUpdateInstallBtn'),check=$('#onlineUpdateCheckBtn');button.disabled=true;if(check)check.disabled=true;

@@ -3,5 +3,5 @@
   "identifier": "main-project",
   "description": "Main bundled window only. Project and data file access is owned by the native pickers.",
   "windows": ["main"],
-  "permissions": ["allow-project-open", "allow-project-save", "allow-export-save", "allow-data-pick-files", "allow-data-read-open", "allow-data-read-chunk", "allow-data-read-close", "allow-data-release-pick"]
+  "permissions": ["allow-project-open", "allow-project-save", "allow-project-close-response", "allow-export-save", "allow-data-pick-files", "allow-data-read-open", "allow-data-read-chunk", "allow-data-read-close", "allow-data-release-pick"]
 }

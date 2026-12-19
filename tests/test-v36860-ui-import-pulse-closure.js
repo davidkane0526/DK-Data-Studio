@@ -30,12 +30,13 @@ assert(aiCss.includes('text-overflow:ellipsis;white-space:nowrap')&&aiCss.includ
 // 3. Import dialog: default filter shows projects and data, JSON content is auto-classified, and JSON data has an actual provider.
 const desktop=read('desktop/main.js');
 const workbench=read('src/app/modules/import-workbench.js');
+const hostFiles=read('src/app/modules/import-host-files.js');
 const web=read('src/web-bridge.js');
 const flex=read('src/plugins/flexible-import/plugin.js');
 const filterBlock=(desktop.match(/title: '选择数据 \/ 项目文件'[\s\S]*?filters: \[([\s\S]*?)\]\n\s*\}/)||[])[1]||'';
 assert(filterBlock.indexOf("name: '项目 / 数据（自动识别）'")>=0,'Desktop import must default to the combined project/data filter.');
 assert(filterBlock.indexOf("'json'")>=0&&filterBlock.indexOf("name: '项目 / 数据（自动识别）'")<filterBlock.indexOf("name: 'Data / Text'"),'JSON/project matching must be available in the first default filter.');
-assert(workbench.includes("if(name.endsWith('.json'))")&&workbench.includes('DKDSProjectFormat?.isProjectLike?.(raw)'),'JSON must be classified by content before data import.');
+assert(workbench.includes('return importHostFiles.openFilesAuto(options,')&&hostFiles.includes("if(name.endsWith('.json'))")&&hostFiles.includes('DKDSProjectFormat?.isProjectLike?.(raw)'),'JSON must be classified by content before data import.');
 assert(web.includes("accept:'.json,.csv,.txt,.dat,.tsv,.asc,.xy,.iv,.prn,.out,.log,application/json,text/*'"),'Web file picker must expose JSON alongside text data.');
 assert(flex.includes("extensions:['json','csv','txt','dat','tsv','asc','xy','iv','prn','out','log']"),'Flexible importer must actually advertise every desktop data extension including non-project JSON.');
 assert(flex.includes("['data','rows','records','points','values']")&&flex.includes("sourceContainer:normalized.jsonTabular?'json-tabular':'text'"),'Non-project JSON must have real tabular normalization/provenance, not be treated as arbitrary delimited text.');

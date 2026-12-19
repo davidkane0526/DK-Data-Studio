@@ -1,0 +1,187 @@
+'use strict';
+const {test}=require('node:test'),assert=require('node:assert/strict');
+const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
+const read=p=>fs.readFileSync(path.join(__dirname,'..',p),'utf8');
+const token=n=>n.toString(16).padStart(32,'0');
+const flush=()=>new Promise(resolve=>setImmediate(resolve));
+
+function fixture({protocol='http:',hostname='tauri.localhost',pathname='/src/index.html',ready=true}={}){
+  let time=0,nextTimer=0;
+  const timers=new Map(),calls=[],prompts=[];
+  const clock={
+    setTimeout(fn,ms=0){const key=++nextTimer;timers.set(key,{fn,at:time+ms});return key;},
+    clearTimeout(key){timers.delete(key);},
+    advance(ms){
+      const until=time+ms;
+      for(;;){
+        const next=[...timers].filter(([,row])=>row.at<=until).sort((a,b)=>a[1].at-b[1].at)[0];
+        if(!next)break;
+        const [key,{fn,at}]=next;time=at;timers.delete(key);fn();
+      }
+      time=until;
+    }
+  };
+  const win=Object.assign(new EventTarget(),{
+    location:{protocol,hostname,pathname},
+    __TAURI__:{core:{async invoke(name,args){calls.push({name,token:args.token,allow:args.allow});}}},
+    DKDSUI:{dialogs:{show:(spec)=>new Promise(resolve=>prompts.push({spec,resolve}))}},
+  });
+  let liveSlices={};
+  win.DKDSPlugins={project:{serialize:()=>liveSlices,restore:value=>{liveSlices=structuredClone(value);}}};
+  const context=vm.createContext({window:win,structuredClone,CustomEvent,AbortController,performance:{now:()=>time},
+    setTimeout:clock.setTimeout,clearTimeout:clock.clearTimeout});
+  for(const file of ['src/core/data/edit-memory.js','src/core/data/model.js','src/core/project/history.js','src/core/project/format.js','src/core/host/tauri-close-host.js'])
+    vm.runInContext(read(file),context,{filename:file});
+  const D=win.DKDSData,state={projectTabs:[],projectTabSeq:0,mainView:{}};
+  const foundation={setStatus(){},projectBaseName:value=>value};
+  function load(file){
+    const module={exports:{}};
+    const loadDependency=id=>{
+      if(id==='./context')return {state,$:()=>null};
+      if(id==='./foundation')return foundation;
+      throw Error('Unexpected Core module dependency: '+id);
+    };
+    vm.runInContext('(function(require,module){'+read(file)+'\n})',context,{filename:file})(loadDependency,module);
+    return module.exports;
+  }
+  const tabs=load('src/app/modules/project-tabs-history.js'),projects=load('src/app/modules/project-persistence.js');
+  const deps={projectTabs:tabs,projects,
+    workspace:{clearMainView(){},refreshOpenAnalysisPage(){},renderAll(){},scheduleMainPlotRelayout(){}},
+    windows:{prewarmDedicatedPluginWindows(){}}};
+  tabs.configure(deps);projects.configure(deps);
+  const table=value=>D.createTable({id:'data:sample',columns:[{key:'x',values:[value]}]});
+  function add(title,value){
+    const t=tabs.blankProjectTab(title);
+    t.projectId='project:'+title;
+    t.artifactStore.add(table(value));
+    state.projectTabs.push(t);
+    tabs.switchProjectTab(t.id);
+    return t;
+  }
+  if(ready&&win.DKDSTauriCloseHost)assert.equal(win.DKDSTauriCloseHost.install(tabs.prepareApplicationClose),true);
+  return {win,clock,calls,prompts,state,tabs,add,table,slices:()=>liveSlices,
+    request:(n,ms=100)=>win.DKDSTauriCloseHost.request(token(n),ms),
+    expected:(n,allow)=>({name:'project_close_response',token:token(n),allow})};
+}
+
+test('bridge is local-main-only and cannot authorize an unready or unmounted owner',async()=>{
+  for(const origin of [{hostname:'example.invalid'},{hostname:'localhost'},{pathname:'/elsewhere.html'}]){
+    assert.equal(fixture(origin).win.DKDSTauriCloseHost,undefined);
+  }
+  const f=fixture({protocol:'tauri:',hostname:'localhost',ready:false});
+  await f.request(1);
+  assert.deepEqual(f.calls,[f.expected(1,false)]);
+  assert.equal(f.win.DKDSTauriCloseHost.install(f.tabs.prepareApplicationClose),true);
+  assert.equal(f.win.DKDSTauriCloseHost.install(()=>()=>true),false);
+  await f.request(2);
+  assert.deepEqual(f.calls,[f.expected(1,false),f.expected(2,false)]);
+});
+
+test('saved checkpoints clear stale dirty badges and include live data on every project tab',async()=>{
+  const f=fixture(),older=f.add('inactive',1),current=f.add('active',2);
+  current.dirty=true; // A stale UI marker must not cause an exit prompt.
+  await f.request(1);
+  assert.equal(f.prompts.length,0);
+  assert.deepEqual(f.calls,[f.expected(1,true)]);
+
+  older.artifactStore.upsert(f.table(12));
+  assert.equal(older.dirty,false); // An inactive tab can change before a UI badge updates.
+  const close=f.request(2);await flush();
+  assert.equal(f.prompts.length,1);
+  const {spec,resolve}=f.prompts[0];
+  assert.equal(spec.meta[0].value,'inactive');
+  assert.equal(spec.defaultAction,'cancel');
+  assert(spec.actions.some(action=>action.id==='cancel'&&action.autofocus));
+  resolve('cancel');
+  await close;
+  assert.equal(f.state.projectTabs[0],older);
+  assert.equal(older.artifactStore.get('data:sample').columns[0].values[0],12);
+  assert.deepEqual(f.calls,[f.expected(1,true),f.expected(2,false)]);
+});
+
+test('live plugin edits participate in the same saved checkpoint and discard must be explicit',async()=>{
+  const f=fixture(),active=f.add('active',1);
+  f.slices().module={points:[1,2]}; // Not an Artifact Store transaction.
+  active.dirty=false;
+  const pending=f.request(7);await flush();
+  assert.equal(f.prompts[0].spec.meta[0].value,'active');
+  f.prompts[0].resolve('discard');
+  await pending;
+  assert.deepEqual(f.calls,[f.expected(7,true)]);
+  assert.equal(f.state.projectTabs.length,1,'Guard approval does not delete tabs or write project files.');
+});
+
+test('any edit during confirmation or a tab switch away and back invalidates consent',async()=>{
+  for(const change of ['artifact','slice','activation','new tab']){
+    const f=fixture(),older=f.add('inactive',1),current=f.add('active',2);
+    current.artifactStore.upsert(f.table(3));
+    const pending=f.request(3);await flush();
+    assert.equal(f.prompts.length,1);
+    if(change==='artifact')older.artifactStore.upsert(f.table(4));
+    if(change==='slice')f.slices().module={update:true};
+    if(change==='activation'){f.tabs.switchProjectTab(older.id);f.tabs.switchProjectTab(current.id);}
+    if(change==='new tab')f.add('new',5);
+    f.prompts[0].resolve('discard');
+    await pending;
+    assert.deepEqual(f.calls,[f.expected(3,false)],change);
+  }
+});
+
+test('existing close-event veto, rejected promise and later writes all fail closed',async()=>{
+  for(const kind of ['veto','preventDefault','rejection','late edit']){
+    const f=fixture(),tab=f.add('untitled',1);
+    let release;
+    f.win.addEventListener('dkds:prepare-to-close',ev=>{
+      if(kind==='preventDefault'){ev.preventDefault();return;}
+      if(kind==='veto')ev.detail.waitUntil(false);
+      if(kind==='rejection')ev.detail.waitUntil(Promise.reject(Error('synthetic')));
+      if(kind==='late edit')ev.detail.waitUntil(new Promise(resolve=>{release=resolve;}));
+    });
+    const pending=f.request(4);
+    if(kind==='late edit'){await flush();tab.artifactStore.upsert(f.table(2));release(true);}
+    await pending;
+    assert.deepEqual(f.calls,[f.expected(4,false)],kind);
+  }
+});
+
+test('repeated attempts, expiry and a late modal response cannot close a later window request',async()=>{
+  const f=fixture(),tab=f.add('edited',1);
+  tab.artifactStore.upsert(f.table(2));
+  const first=f.request(1,20);await flush();
+  await f.request(1,20); // Missing repeated close must not stack another prompt.
+  assert.equal(f.prompts.length,1);
+  f.clock.advance(20);await first;
+  assert.equal(f.prompts[0].spec.signal.aborted,true);
+  const second=f.request(2,20);await flush();
+  f.prompts[0].resolve('discard');
+  await flush();
+  assert.deepEqual(f.calls,[f.expected(1,false)]);
+  f.prompts[1].resolve('discard');
+  await second;
+  assert.deepEqual(f.calls,[f.expected(1,false),f.expected(2,true)]);
+});
+
+test('an unresponsive existing quit participant is bounded by the renderer deadline',async()=>{
+  const f=fixture();f.add('clean',1);
+  f.win.addEventListener('dkds:prepare-to-close',ev=>ev.detail.waitUntil(new Promise(()=>{})));
+  const first=f.request(5,20);
+  await flush();
+  assert.deepEqual(f.calls,[]);
+  f.clock.advance(20);
+  await first;
+  assert.deepEqual(f.calls,[f.expected(5,false)]);
+});
+
+test('only native main close requests use scoped IPC, not a general-purpose window permission',()=>{
+  const capabilities=JSON.parse(read('src-tauri/capabilities/main-project.json'));
+  assert.deepEqual(capabilities.windows,['main']);
+  assert.equal(capabilities.remote,undefined);
+  assert(capabilities.permissions.includes('allow-project-close-response'));
+  assert(!capabilities.permissions.some(value=>/core:.*(?:window|event)/.test(value)));
+  const main=read('src-tauri/src/main.rs'),ipc=read('src-tauri/src/close_ipc.rs');
+  assert.match(main,/CloseRequested \{ api, \.\. \} if window\.label\(\) == "main" => \{\s*api\.prevent_close\(\);\s*close_ipc::request\(window\)/);
+  assert.match(main,/PageLoadEvent::Started[\s\S]*PendingWindowClose>\(\)\.invalidate\(\)/);
+  assert.match(ipc,/project_close_response[\s\S]*local_main\(&window\)\?[\s\S]*run_on_main_thread[\s\S]*local_main\(&target\)[\s\S]*gate\.reply\(&token, allow, Instant::now\(\)\)[\s\S]*if close \{[\s\S]*target\.destroy\(\)/);
+  assert.match(read('src/index.html'),/core\/host\/tauri-close-host\.js/);
+  assert.match(read('src/app/modules/startup.js'),/DKDSTauriCloseHost\?\.install\(prepareApplicationClose\)/);
+});

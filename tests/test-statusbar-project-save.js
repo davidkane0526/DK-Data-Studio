@@ -49,7 +49,7 @@ assert(bridge.includes('Plain HTTP LAN pages cannot normally use File System Acc
 
 assert(html.includes('id="lanWebMinimizeBtn"'),'LAN web panel needs an explicit minimize-to-status-bar control.');
 assert(app.includes('function hideLanWebPanel')&&app.includes('function showLanWebPanel'),'LAN panel must have reusable hide/restore lifecycle helpers.');
-assert(app.includes('lanWeb:Object.freeze({getStatus:')&&app.includes('openPanel:showLanWebPanel'),'plugins must restore the LAN panel through the generic Core Service Registry.');
+assert(app.includes('lanWeb:Object.freeze({available:')&&app.includes('getStatus:')&&app.includes('openPanel:showLanWebPanel'),'plugins must restore the LAN panel through the generic Core Service Registry.');
 assert(app.includes("events?.emit?.('lanweb:status',status)"),'LAN state changes must be broadcast to status plugins.');
 
 assert(main.includes("ipcMain.handle('system:getRuntimeStatus'"),'desktop runtime metrics IPC missing.');

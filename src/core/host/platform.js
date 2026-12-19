@@ -89,6 +89,7 @@
       listeners.add(fn);
       return () => listeners.delete(fn);
     },
+    isTauriPreview: () => profile.runtime === 'tauri',
     isCompact: () => profile.size === 'compact',
     isTouch: () => profile.touch
   };
