@@ -133,15 +133,16 @@ const {pluginHostView}=require('../host-facade');
     map.set(key, hooks || {});
     return addCleanup(pluginId, () => map.delete(key));
   }
-  function serializeProject(base={}) {
+  function serializeProject(base={}, {onlyPlugin,strict=false}={}) {
     let out = {};
-    try { out = JSON.parse(JSON.stringify(base || {})); } catch { out = {}; }
+    try { out = JSON.parse(JSON.stringify(base || {})); } catch (error) { if(strict)throw error;out={}; }
     for (const [pluginId, slices] of projectSlices) {
+      if(onlyPlugin&&pluginId!==onlyPlugin)continue;
       const pluginData = {};
       for (const [key, hooks] of slices) {
         if (typeof hooks.serialize !== 'function') continue;
         try { pluginData[key] = hooks.serialize(); }
-        catch (err) { console.error(`[DKDS plugin project serialize:${pluginId}/${key}]`, err); }
+        catch (err) { if(strict)throw err;console.error(`[DKDS plugin project serialize:${pluginId}/${key}]`, err); }
       }
       if (Object.keys(pluginData).length) out[pluginId] = pluginData;
     }

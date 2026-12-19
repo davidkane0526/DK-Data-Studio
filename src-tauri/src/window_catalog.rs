@@ -80,6 +80,10 @@ impl WindowCatalog {
         Ok(Self(result))
     }
 
+    pub(crate) fn spec(&self, activity: &str) -> Option<&Value> {
+        self.0.get(activity).map(|entry| &entry.1)
+    }
+
     fn summaries(&self) -> Vec<WindowSummary> {
         self.0.values().map(|entry| entry.0.clone()).collect()
     }

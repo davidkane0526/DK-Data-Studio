@@ -2,6 +2,7 @@
 const {$, state, status}=require('./context');
 const {createOwner}=require('./style-gate');
 const {openDocumentSession}=require('./document-session');
+const {createTransfer}=require('./tauri-activity-project');
 const style=createOwner('app.dedicated-plugin-windows','runtime-dedicated-window');
 const {copyTextToClipboard, hideLanWebPanel, pushArtifactDeltaToActivityWindows, setStatus, showLanWebPanel, snapshotArtifactRows}=require('./foundation');
 let deps=null;
@@ -88,9 +89,56 @@ function lightweightActivityProject(tab,pluginId='',options={}){
   };
 }
 
+async function openTauriActivityWindow(host,tab,activityId){
+  const stillCurrent=deps.projectTabs.captureProjectScope();
+  const spec=(await host.listPluginWindows()).find(row=>row.activity===activityId);
+  if(!stillCurrent())return false;
+  if(!spec||spec.persistence!=='project')return window.DKDSPlugins?.activities?.set?.(activityId,{forceEmbedded:true})??false;
+  captureActiveProjectTab();
+  const {pluginId}=spec,{projectId,artifactStore}=tab;
+  const projectApi=window.DKDSPlugins.project;
+  const readPluginState=()=>tab===activeProjectTab()
+    ?projectApi.serialize(tab.pluginState,{onlyPlugin:pluginId,strict:true})?.[pluginId]
+    :tab.pluginState?.[pluginId];
+  const project=lightweightActivityProject(tab,pluginId);
+  const baseline=readPluginState();
+  if(baseline!==undefined)project.plugins[pluginId]=cloneAuxSnapshot(baseline);
+  const stillBound=()=>state.projectTabs.includes(tab)&&tab.projectId===projectId&&tab.artifactStore===artifactStore;
+  const apply=createTransfer({
+    tab,store:artifactStore,pluginId,activityId,baseline:project.plugins[pluginId],stillBound,
+    readPluginState,
+    model:window.DKDSData,
+    commitPluginState:(pluginState,previous)=>{
+      const next={...tab.pluginState,[pluginId]:pluginState};
+      if(tab===activeProjectTab()){
+        try{projectApi.restorePlugin(pluginId,next,{strict:true});}
+        catch(error){
+          projectApi.restorePlugin(pluginId,{...tab.pluginState,[pluginId]:previous});
+          throw error;
+        }
+      }
+      tab.pluginState=next;
+    },
+    changed:rows=>{
+      tab.dirty=true;
+      deps.projectTabs.renderProjectTabs?.();
+      if(rows.length&&tab===activeProjectTab())window.DKDSPlugins?.events?.emit?.('data:artifacts-changed',{
+        type:'merge',pluginId,activityId,artifactDelta:{upserts:rows,removedIds:[]}
+      });
+    }
+  });
+  return host.connect({
+    activityId,projectTabId:tab.id,title:tab.title,project,
+    artifactSnapshot:spec.artifactHydration==='live'?snapshotArtifactRows():null,
+    artifactRevision:Number(artifactStore.revision?.()||0)
+  },apply,setStatus);
+}
+
 async function openPluginActivityWindow(activityId){
   const tab=activeProjectTab();
   if(!tab)return false;
+  const native=window.DKDSTauriActivityHost;
+  if(native?.experimentalEnabled)return openTauriActivityWindow(native,tab,activityId);
   if(!window.electronAPI?.openActivityWindow){
     // On web hosts, an unqualified TOP activation calls this opener again.
     return window.DKDSPlugins?.activities?.set?.(activityId,{forceEmbedded:true})??false;

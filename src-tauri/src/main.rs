@@ -9,6 +9,8 @@ mod project;
 mod export;
 mod sdk_export;
 mod window_catalog;
+mod activity_session;
+mod activity_windows;
 
 use base64::{engine::general_purpose::STANDARD, Engine};
 use data_read::DataReads;
@@ -75,6 +77,7 @@ fn main() {
     let windows = window_catalog::WindowCatalog::bundled().expect("validate the bundled TOP catalog");
     tauri::Builder::default()
         .manage(windows)
+        .manage(activity_windows::ActivityWindows::default())
         .manage(Projects::default())
         .manage(DataReads::default())
         .manage(DataPickerBusy::default())
@@ -89,7 +92,12 @@ fn main() {
                 api.prevent_close();
                 close_ipc::request(window);
             }
+            tauri::WindowEvent::CloseRequested { api, .. } if window.label().starts_with(activity_session::LABEL_PREFIX) => {
+                api.prevent_close();
+                activity_windows::on_native_close(window);
+            }
             tauri::WindowEvent::Destroyed => {
+                window.state::<activity_windows::ActivityWindows>().forget(window.label());
                 window.state::<DataReads>().release_owner(window.label());
                 if window.label() == "main" {
                     window.state::<close_ipc::PendingWindowClose>().invalidate();
@@ -104,6 +112,10 @@ fn main() {
             data_read_ipc::data_pick_files, data_read_ipc::data_read_open, data_read_ipc::data_read_chunk,
             data_read_ipc::data_read_close, data_read_ipc::data_release_pick,
             window_catalog::activity_window_catalog,
+            activity_windows::activity_window_open, activity_windows::activity_window_bootstrap,
+            activity_windows::activity_window_ready, activity_windows::activity_window_failed,
+            activity_windows::activity_window_control, activity_windows::activity_window_submit_snapshot,
+            activity_windows::activity_window_take_snapshot, activity_windows::activity_window_ack_snapshot,
         ])
         .run(tauri::generate_context!())
         .expect("launch native DKDS Tauri preview");

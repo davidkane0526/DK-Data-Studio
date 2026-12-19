@@ -33,6 +33,10 @@ fn request_renderer(main: &WebviewWindow) {
     if local_main(main).is_err() {
         return;
     }
+    if main.state::<crate::activity_windows::ActivityWindows>().busy() {
+        let _ = main.eval("void window.DKDSTauriActivityHost?.blockMainClose?.()");
+        return;
+    }
     let mut bytes = [0u8; 16];
     if getrandom::fill(&mut bytes).is_err() {
         return;
@@ -69,7 +73,7 @@ pub async fn project_close_response(window: WebviewWindow, token: String, allow:
     let target = window.clone();
     window.run_on_main_thread(move || {
         let state = target.state::<PendingWindowClose>();
-        if local_main(&target).is_err() {
+        if local_main(&target).is_err() || target.state::<crate::activity_windows::ActivityWindows>().busy() {
             if let Ok(mut gate) = state.0.lock() {
                 gate.cancel(&token);
             }

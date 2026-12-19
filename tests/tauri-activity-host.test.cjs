@@ -1,0 +1,109 @@
+'use strict';
+const assert=require('node:assert/strict'),{test}=require('node:test');
+const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
+const {createTransfer}=require('../src/app/modules/tauri-activity-project');
+const modelWindow={};
+for(const name of ['edit-memory','model'])vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../src/core/data',name+'.js'),'utf8'),{window:modelWindow});
+const model=modelWindow.DKDSData;
+const source=fs.readFileSync(path.join(__dirname,'../src/core/host/tauri-activity-host.js'),'utf8');
+const json=data=>JSON.parse(JSON.stringify(data));
+function fixture(page,invoke,{enabled=false,hostname='tauri.localhost'}={}){
+  const document={documentElement:{dataset:{dkdsTauriTop:enabled?'enabled':''}},body:{inert:false}},queue=[];
+  const window={location:{protocol:'http:',hostname,pathname:page},__TAURI__:{core:{invoke}}};
+  vm.runInNewContext(source,{window,document,setTimeout:fn=>queue.push(fn)});
+  return {window,document,host:window.DKDSTauriActivityHost,poll:()=>queue.shift()()};
+}
+
+test('native TOP bridge is local and default-off in the owner',async()=>{
+  const calls=[],invoke=name=>calls.push(name);
+  assert.equal(fixture('/src/index.html',invoke,{hostname:'example.org'}).host,undefined);
+  assert.equal(fixture('/wrong.html',invoke).host,undefined);
+  const {window,host}=fixture('/src/index.html',invoke);
+  assert.equal(window.electronAPI,undefined);
+  assert.equal(await host.connect({projectTabId:'p'},()=>true),false);
+  assert.deepEqual(calls,[]);
+});
+
+test('opened project stays locked until owner acknowledges final state; retry is idempotent',async()=>{
+  const sent=[],snapshot={projectTabId:'tab-a'},draft=[];
+  const states=[{state:'pending',token:'t1',snapshot},{state:'pending',token:'t1',snapshot},{state:'closed'}];
+  let ack=0;
+  const {host,poll}=fixture('/src/index.html',async(name,payload)=>{
+    sent.push(json([name,payload]));
+    if(name==='activity_window_open')return {label:'top-example',reused:false};
+    if(name==='activity_window_take_snapshot')return states.shift();
+    if(name==='activity_window_ack_snapshot'&&!ack++)throw new Error('fixture lost reply');
+  },{enabled:true});
+  const opening=host.connect(snapshot,row=>{draft.push(row);return true;});
+  assert.equal(host.hasTab('tab-a'),true);
+  await opening;
+  await poll();await poll();
+  assert.equal(host.hasSessions(),true);
+  assert.deepEqual(draft,[snapshot]);
+  assert.deepEqual(sent.filter(row=>row[0]==='activity_window_ack_snapshot').map(row=>row[1]),
+    [{label:'top-example',token:'t1',applied:true},{label:'top-example',token:'t1',applied:true}]);
+  await poll();
+  assert.equal(host.hasSessions(),false);
+});
+
+test('child export sends only final plugin slice and new persistent artifacts',async()=>{
+  const reports=[],calls=[];
+  const {host,document}=fixture('/src/plugin-window/index.html',async(name,payload)=>{
+    calls.push(json([name,payload]));
+    if(name==='activity_window_bootstrap')return {artifactSnapshot:[{id:'saved'}]};
+  });
+  await host.getActivityWindowBootstrap();
+  await host.markActivityWindowReady();
+  let snapshot;
+  host.configureClose(()=>snapshot,value=>reports.push(value));
+  const data=host.protectArtifacts({publish:row=>row.id,remove:id=>id});
+  assert.throws(()=>data.publish({id:'saved'}),/已有工程数据/);
+  assert.throws(()=>data.remove('saved'),/已有工程数据/);
+  assert.equal(data.publish({id:'new'}),'new');
+  snapshot={pluginState:{x:1},project:{host:{secret:'not sent'}},artifactDelta:{upserts:[{id:'saved'}],removedIds:[]},final:true};
+  assert.equal(await host.requestClose(),false);
+  assert.equal(document.body.inert,false);
+  assert.deepEqual(calls.at(-1),['activity_window_control',{action:'cancel-close'}]);
+  snapshot={...snapshot,artifactDelta:{upserts:[{id:'new'},{id:'transient',transient:true}],removedIds:['discarded-child-draft']}};
+  assert.equal(await host.requestClose(),true);
+  assert.equal(document.body.inert,true);
+  assert.throws(()=>data.publish({id:'later'}),/正在提交/);
+  assert.deepEqual(calls.at(-1),['activity_window_submit_snapshot',{snapshot:{
+    pluginState:{x:1},artifactDelta:{upserts:[{id:'new'}],removedIds:[]},final:true
+  }}]);
+  host.rejectClose();
+  assert.equal(document.body.inert,false);
+  assert.equal(reports.length,2);
+});
+
+function transferFixture(){
+  const row=(id)=>model.createSeries({id,x:[0,1],y:[2,NaN]});
+  const store=model.createStore([row('existing')]),tab={id:'tab-a'};
+  let current={value:'base'},live=true,changes=0;
+  const transfer=createTransfer({tab,store,pluginId:'plug',activityId:'act',baseline:current,
+    stillBound:()=>live,readPluginState:()=>current,model,commitPluginState:next=>{current=next;},changed:()=>changes++});
+  const make=(overrides={})=>({projectTabId:'tab-a',activityId:'act',pluginId:'plug',persistence:'project',
+    final:true,pluginState:{value:'draft'},artifactDelta:{upserts:[row('new')],removedIds:[]},...overrides});
+  return {row,store,make,transfer,get:()=>({current,changes}),set:value=>{current=value;},unbind:()=>{live=false;}};
+}
+
+test('owner rejects foreign scope, conflicting plugin edits, overwrite and deletion before applying any artifact',()=>{
+  const f=transferFixture();
+  assert.throws(()=>f.transfer(f.make({projectTabId:'other'})),/不属于/);
+  assert.throws(()=>f.transfer(f.make({artifactDelta:{upserts:[f.row('new'),f.row('existing')],removedIds:[]}})),/数据标识/);
+  assert.throws(()=>f.transfer(f.make({artifactDelta:{upserts:[],removedIds:['existing']}})),/不能删除/);
+  f.set({value:'owner'});
+  assert.throws(()=>f.transfer(f.make()),/都修改/);
+  assert.equal(f.store.has('new'),false);
+  f.unbind();
+  assert.throws(()=>f.transfer(f.make()),/已更换/);
+});
+
+test('owner prevalidates complete final draft and appends without data corruption',()=>{
+  const f=transferFixture();
+  assert.equal(f.transfer(json(f.make())),true);
+  assert.deepEqual(f.get(),{current:{value:'draft'},changes:1});
+  assert.equal(f.store.size(),2);
+  assert.equal(Number.isNaN(f.store.get('new').y[1]),true);
+  assert.equal(Number.isNaN(f.store.get('existing').y[1]),true);
+});

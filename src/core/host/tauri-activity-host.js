@@ -1,0 +1,133 @@
+(() => {
+  'use strict';
+  const win=window,{hostname,protocol,pathname}=win.location;
+  const invoke=win.__TAURI__?.core?.invoke;
+  const main=pathname==='/src/index.html',child=pathname==='/src/plugin-window/index.html';
+  if(typeof invoke!=='function'||(!main&&!child)||
+     !((hostname==='localhost'&&protocol==='tauri:')||
+       (hostname==='tauri.localhost'&&['http:','https:'].includes(protocol))))return;
+
+  const host=main?ownerHost():childHost();
+  Object.defineProperty(win,'DKDSTauriActivityHost',{value:Object.freeze(host)});
+
+  function ownerHost(){
+    const sessions=new Map(),opening=new Set();
+    const experimentalEnabled=document.documentElement.dataset.dkdsTauriTop==='enabled';
+    let report=null;
+    const hasTab=id=>opening.has(id)||[...sessions.values()].some(row=>row.tabId===id);
+    async function connect(request,apply,status){
+      if(!experimentalEnabled)return false;
+      report=status;
+      const tabId=request.projectTabId;
+      opening.add(tabId);
+      try{
+        const response=await invoke('activity_window_open',{request});
+        const label=response?.label;
+        if(typeof label!=='string'||!label)throw new Error('独立窗口没有返回有效的会话标识。');
+        if(sessions.has(label))return response;
+        const row={tabId,processed:null,timer:null};
+        sessions.set(label,row);
+        const schedule=()=>{row.timer=setTimeout(poll,350);};
+        async function poll(){
+          try{
+            const next=await invoke('activity_window_take_snapshot',{label});
+            if(next?.state==='closed'){sessions.delete(label);return;}
+            if(next?.state==='pending'&&typeof next?.token==='string'&&next.token){
+              if(row.processed?.token!==next.token){
+                let applied=false;
+                try{applied=apply(next.snapshot)===true;}
+                catch(err){status?.(`独立窗口的改动未同步：${err?.message||err}`);}
+                row.processed={token:next.token,applied};
+              }
+              await invoke('activity_window_ack_snapshot',{label,...row.processed});
+            }
+          }catch(err){
+            if(!row.lastError){row.lastError=true;status?.(`独立窗口同步暂不可用：${err?.message||err}`);}
+          }
+          if(sessions.has(label))schedule();
+        }
+        schedule();
+        return response;
+      }finally{opening.delete(tabId);}
+    }
+    return {
+      main:true,experimentalEnabled,hasTab,hasSessions:()=>opening.size>0||sessions.size>0,connect,
+      blockMainClose:()=>report?.('请先关闭独立窗口，让改动同步回主工程。'),
+      listPluginWindows:()=>invoke('activity_window_catalog')
+    };
+  }
+
+  function childHost(){
+    let capture=null,report=null,pending=false,ready=false,protectedIds=new Set();
+    const content=()=>document.getElementById?.('app');
+    if(document.readyState==='loading'){
+      document.addEventListener?.('DOMContentLoaded',()=>{if(!ready&&content())content().inert=true;},{once:true});
+    }else if(content())content().inert=true;
+    const control=action=>invoke('activity_window_control',{action});
+    function configureClose(snapshot,onError){
+      if(capture||typeof snapshot!=='function')return false;
+      capture=snapshot;report=onError;return true;
+    }
+    function rejectClose(message='主窗口未接收改动。独立窗口保持打开。'){
+      pending=false;
+      if(document.body)document.body.inert=false;
+      report?.(message);
+    }
+    async function requestClose(){
+      if(pending||!capture||!ready)return false;
+      pending=true;
+      if(document.body)document.body.inert=true;
+      try{
+        const result=capture();
+        if(!result||result.final!==true)throw new Error('未能捕获插件改动。');
+        const delta=result.artifactDelta;
+        if(delta&&(!Array.isArray(delta.upserts)||!Array.isArray(delta.removedIds)||
+            delta.removedIds.some(id=>protectedIds.has(id))||delta.upserts.some(row=>protectedIds.has(row?.id))))
+          throw new Error('独立窗口不允许覆盖或删除主工程的数据。');
+        await invoke('activity_window_submit_snapshot',{snapshot:{
+          pluginState:result.pluginState??null,
+          artifactDelta:delta?{upserts:delta.upserts.filter(row=>row?.transient!==true),removedIds:[]}:null,
+          final:true
+        }});
+        return true;
+      }catch(err){
+        await control('cancel-close').catch(()=>{});
+        rejectClose(err?.message||'保存独立窗口失败。');
+        return false;
+      }
+    }
+    function protectArtifacts(api){
+      const allow=id=>{
+        if(pending)throw new Error('正在提交独立窗口改动，请稍候。');
+        if(protectedIds.has(id))throw new Error('请在主窗口修改已有工程数据。');
+      };
+      return Object.assign({},api,{
+        add(row,options){allow(row?.id);return api.add(row,options);},
+        upsert(row){allow(row?.id);return api.upsert(row);},
+        publish(row,options){allow(row?.id);return api.publish(row,options);},
+        transactColumn(buffer,...args){allow(buffer?.owner?.artifactId);return api.transactColumn(buffer,...args);},
+        remove(id){allow(id);return api.remove(id);},
+        clear(){if(pending||protectedIds.size)throw new Error('独立窗口不能清空主工程。');return api.clear();},
+        batch(fn){return api.batch(batch=>fn?.(protectArtifacts(batch)));},
+      });
+    }
+    return {
+      child:true,configureClose,requestClose,rejectClose,protectArtifacts,
+      async getActivityWindowBootstrap(){
+        const bootstrap=await invoke('activity_window_bootstrap');
+        protectedIds=new Set((bootstrap?.artifactSnapshot||[]).filter(row=>row?.id).map(row=>row.id));
+        return bootstrap;
+      },
+      async markActivityWindowReady(){
+        await invoke('activity_window_ready');
+        ready=true;
+        if(content())content().inert=false;
+        if(document.body?.dataset)document.body.dataset.dkdsNativeTopReady='true';
+      },
+      markActivityWindowFailed:()=>invoke('activity_window_failed'),
+      getCurrentWindowState:()=>control('state'),minimizeCurrentWindow:()=>control('minimize'),
+      toggleMaximizeCurrentWindow:()=>control('maximize'),closeCurrentWindow:()=>control('close'),
+      startDragging:()=>control('drag')
+    };
+  }
+})();

@@ -39,7 +39,7 @@ try{
   ]){
     const html=path.join(temp,entry),dir=path.dirname(html);
     let count=0;
-    const markup=fs.readFileSync(html,'utf8')
+    let markup=fs.readFileSync(html,'utf8')
       // The Electron entry has its own meta CSP. The packaged Tauri host supplies
       // its CSP to both pages; do not copy the Electron exceptions to its entry.
       .replace(/<meta\s+http-equiv="Content-Security-Policy"[^>]*>/gi,'')
@@ -56,6 +56,8 @@ try{
       if(!local.startsWith(temp+path.sep)||!fs.existsSync(local)||!fs.statSync(local).isFile())
         throw Error('Missing/invalid staged entry asset: '+entry+' → '+ref);
     }
+    if(entry==='src/index.html'&&process.env.DKDS_TAURI_TOP_PREVIEW==='1')
+      markup=markup.replace(/<html\b/i,'<html data-dkds-tauri-top="enabled"');
     fs.writeFileSync(html,markup,'utf8');
   }
   for(const name of ['src/generated/runtime/app.js','src/generated/plugin-index.js','src/core/host/tauri-project-host.js','src/core/host/tauri-data-host.js','src/core/host/tauri-close-host.js','src/core/host/tauri-export-host.js','src/core/host/tauri-clipboard-host.js'])

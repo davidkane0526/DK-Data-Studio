@@ -67,6 +67,10 @@
       "path": "src/app/modules/floating-docks.js"
     },
     {
+      "id": "app/tauri-activity-project",
+      "path": "src/app/modules/tauri-activity-project.js"
+    },
+    {
       "id": "app/dedicated-plugin-windows",
       "path": "src/app/modules/dedicated-plugin-windows.js"
     },

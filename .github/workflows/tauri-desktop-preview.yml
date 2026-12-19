@@ -21,7 +21,7 @@ jobs:
         run: |
           npm install --ignore-scripts --no-package-lock --no-audit --no-fund
           node scripts/prepare-tauri-desktop.cjs
-          node --test tests/tauri-project-host.test.cjs tests/tauri-data-host.test.cjs tests/tauri-export-host.test.cjs tests/tauri-close-host.test.cjs tests/tauri-clipboard-host.test.cjs tests/tauri-window-catalog-host.test.cjs
+          node --test tests/tauri-project-host.test.cjs tests/tauri-data-host.test.cjs tests/tauri-export-host.test.cjs tests/tauri-close-host.test.cjs tests/tauri-clipboard-host.test.cjs tests/tauri-window-catalog-host.test.cjs tests/tauri-activity-host.test.cjs
       - name: Test and compile the production Rust host
         run: |
           rustup toolchain install stable --profile minimal
@@ -58,6 +58,13 @@ jobs:
             }
             $process.Dispose()
           }
+      - name: Build and exercise experimental TOP windows
+        env:
+          DKDS_TAURI_TOP_PREVIEW: '1'
+        run: |
+          node scripts/prepare-tauri-desktop.cjs
+          cargo +stable build --release --manifest-path src-tauri/Cargo.toml --features custom-protocol,experimental-top
+          node scripts/smoke-tauri-top-windows.cjs
       - uses: actions/upload-artifact@v4
         with:
           name: DKDS-Tauri-Windows-branch-preview

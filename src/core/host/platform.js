@@ -23,7 +23,7 @@
     const {size,orientation}=classifyViewport(w,h);
 
     return {
-      runtime: window.DKDSTauriProjectHost ? 'tauri' : webClient ? 'web' : 'electron',
+      runtime: window.DKDSTauriProjectHost || window.DKDSTauriActivityHost?.child ? 'tauri' : webClient ? 'web' : 'electron',
       android,
       standalone,
       width: w,

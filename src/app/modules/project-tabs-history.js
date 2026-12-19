@@ -192,6 +192,8 @@ function switchProjectTab(id){
 // all open tabs and keep a final recheck for edits made during any prompt.
 async function prepareApplicationClose(signal){
   const scope=captureProjectScope(),tabs=state.projectTabs.slice();
+  const native=window.DKDSTauriActivityHost;
+  if(native?.hasSessions?.()){setStatus('请先关闭独立窗口，让改动同步回主工程。');return null;}
   if(signal.aborted||!tabs.length||!scope())return null;
   const currentPath=tab=>tab===activeProjectTab()?state.projectPath:tab.projectPath;
   const rows=tabs.map(tab=>({
@@ -199,7 +201,7 @@ async function prepareApplicationClose(signal){
     savedCheckpoint:tab.savedCheckpoint,checkpoint:captureProjectCheckpoint(tab,null,false),
   }));
   if(rows.some(row=>!row.checkpoint))return null;
-  const stillCurrent=()=>!signal.aborted&&scope()&&state.projectTabs.length===rows.length&&rows.every((row,i)=>{
+  const stillCurrent=()=>!native?.hasSessions?.()&&!signal.aborted&&scope()&&state.projectTabs.length===rows.length&&rows.every((row,i)=>{
     const {tab,id,projectId,path,store,savedCheckpoint,checkpoint}=row;
     return state.projectTabs[i]===tab&&tab.id===id&&tab.projectId===projectId&&
       currentPath(tab)===path&&tab.artifactStore===store&&tab.savedCheckpoint===savedCheckpoint&&
@@ -234,6 +236,11 @@ async function prepareApplicationClose(signal){
 
 async function closeProjectTab(id){
   let t=state.projectTabs.find(q=>q.id===id);if(!t)return false;
+  const canClose=()=>{
+    if(!window.DKDSTauriActivityHost?.hasTab?.(id))return true;
+    setStatus('请先关闭此工程的独立窗口，让改动同步。');return false;
+  };
+  if(!canClose())return false;
   if(t===activeProjectTab()){captureActiveProjectTab();refreshActiveDirtyNow(t);}
   const pendingBeforePrompt=projectDirtyTimers.get(t.id);if(pendingBeforePrompt){clearTimeout(pendingBeforePrompt);projectDirtyTimers.delete(t.id);}
   const hasContent=!!((t.artifactStore?.size?.()||0)||t.dirty||t.projectPath);
@@ -244,7 +251,7 @@ async function closeProjectTab(id){
       :[{id:'cancel',label:'取消'},{id:'delete',label:'删除标签',kind:'danger',autofocus:true}];
     action=await window.DKDSUI.dialogs.show({tone:t.dirty?'warning':'info',title:'删除项目标签？',subtitle:t.title,message:t.dirty?'当前项目还有未保存修改。建议先保存，再删除项目标签。':hasContent?'项目已保存或没有检测到未保存修改。删除标签不会删除磁盘上的工程文件。':'当前项目为空。确认删除此标签？',actions,defaultAction:t.dirty?'save':'delete',cancelAction:'cancel'});
   }else if(!window.confirm(`删除“${t.title}”项目标签？${t.dirty?' 当前有未保存修改。':''}`))action='cancel';
-  if(action==='cancel'||action==='dismiss'){scheduleProjectDirtyCheck(t);return false;}
+  if(action==='cancel'||action==='dismiss'||!state.projectTabs.includes(t)||!canClose()){scheduleProjectDirtyCheck(t);return false;}
   if(action==='save'){
     if(t.id!==state.activeProjectTabId)switchProjectTab(t.id);
     const saved=await saveProject({mode:t.projectPath?'current':undefined});if(!saved)return false;
@@ -254,6 +261,7 @@ async function closeProjectTab(id){
     refreshActiveDirtyNow(t);
     if(t.dirty)return false;
   }
+  if(!canClose())return false;
   const pending=projectDirtyTimers.get(t.id);if(pending){clearTimeout(pending);projectDirtyTimers.delete(t.id);}
   window.electronAPI?.disposeProjectActivityWindows?.(id);
   // Plugins drop what they keep for a project closed without saving (local recovery copies).

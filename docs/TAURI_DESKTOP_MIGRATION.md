@@ -16,12 +16,12 @@
 
 - 插件管理器的「导出SDK」走原生保存对话框，只提供编译时核验的当前 SDK ZIP，不读取任意路径，不覆盖同名文件。
 
-## 独立窗口迁移边界
+## 独立窗口预览
 
-- 打包时校验现有主窗口和插件窗口的资源入口，统一使用 Tauri 的 CSP。仅打包资源不代表已开放独立窗口。
-- Rust 读取编译时嵌入的内置 TOP 契约，沿用 Core 的清单解析器；主窗口只可读取活动摘要。没有向插件窗口开放任何原生命令。
-- 独立窗口沿用现有 Core 的窗口声明和项目标识，沿用插件页面，不重写界面。不将主窗口的工程、文件读取、导出或剪贴板权限自动授予插件窗口。
-- 接入后应验证同一项目下重复打开、切换项目、子窗口关闭，以及主窗退出时的子窗口数据回传。只有窗口同步与保存链路完整，才在预览版显示入口；预热、设备透传和安装来源的支持另行验收。
+- 沿用现有内置 TOP 工作区和窗口配置。默认构建不开放实验入口；专用 Windows 分支构建同时启用前端开关和 Rust 功能。分支 CI 用实际 WebView2 验证插件窗口打开、重复打开、修改状态、关闭与重开，再上传 EXE。
+- 每次可开一个内置插件独立窗口。绑定到打开时的项目标签；首次打开读取该项目的快照，重复打开只聚焦现有窗口。暂不实时同步主窗的后续新数据，也不支持插件预热和外部 ZIP 插件窗口。
+- 关闭时只允许把本插件的状态和新增结果交回原项目。已有结果不由子窗口覆盖或删除。如主窗与子窗改了同一插件状态、原项目被替换或超出传输上限，窗口保持打开并提示，不静默覆盖。主程序退出前先关闭并同步子窗口。
+- 子窗口没有主窗的项目文件、数据文件、系统剪贴板或原生网络权限；需要这些功能请回到主窗口。没有移植 Electron 的所有独立窗口功能。
 
 ## 在 Windows 构建
 
@@ -30,11 +30,13 @@
 ```powershell
 npm install --ignore-scripts --no-package-lock
 node scripts/prepare-tauri-desktop.cjs
-node --test tests/tauri-project-host.test.cjs tests/tauri-data-host.test.cjs tests/tauri-export-host.test.cjs tests/tauri-close-host.test.cjs tests/tauri-clipboard-host.test.cjs tests/tauri-window-catalog-host.test.cjs
+node --test tests/tauri-project-host.test.cjs tests/tauri-data-host.test.cjs tests/tauri-export-host.test.cjs tests/tauri-close-host.test.cjs tests/tauri-clipboard-host.test.cjs tests/tauri-window-catalog-host.test.cjs tests/tauri-activity-host.test.cjs
 cargo test --manifest-path src-tauri/Cargo.toml
 cargo build --release --manifest-path src-tauri/Cargo.toml --features custom-protocol
 .\src-tauri\target\release\dkds-tauri-desktop.exe
 ```
+
+要本地启用此独立窗口实验，先设置 `$env:DKDS_TAURI_TOP_PREVIEW = "1"`，重新运行打包，再用 `--features custom-protocol,experimental-top` 构建。
 
 分支 CI 只上传内测 EXE 到 Actions（无签名、无安装器、不触碰线上）；不覆盖正式版。
 

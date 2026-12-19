@@ -1,4 +1,5 @@
 (() => {
+  const T=window.DKDSTauriActivityHost;
   const STARTUP_PROFILE_VERSION='1.1.0';
   const startupStartedAt=performance.now();
   const startupProfile={version:STARTUP_PROFILE_VERSION,startedAt:0,totalMs:0,phases:[],dependencies:[],scripts:[]};
@@ -364,7 +365,7 @@
       for(const entry of payload.events||payload.changes||[])recordArtifactChange(entry);
       return;
     }
-    if((type==='add'||type==='upsert')&&payload.artifact?.id){
+    if((type==='add'||type==='upsert'||(T&&type==='publish'))&&payload.artifact?.id){
       artifactRemovals.delete(String(payload.artifact.id));
       artifactUpserts.set(String(payload.artifact.id),clone(payload.artifact));
     }else if(type==='remove'&&payload.id){
@@ -431,8 +432,7 @@
       }
     });
     if(changed){
-      // Owner-originated changes are already canonical in the main project. Do
-      // not record them as local plugin-window deltas or echo them back.
+      // Never echo owner-originated changes back.
       window.DKDSPlugins?.events?.emit?.('data:artifacts-changed',{
         type:'owner-sync',
         reason:String(payload?.reason||'owner-artifact-change'),
@@ -443,7 +443,7 @@
     return changed;
   }
 
-  const artifactsApi = {
+  const artifactOperations = {
     list: options => artifactStore?.list?.(options) || [],listMetadata:options=>artifactStore?.listMetadata?.(options)||[],
     revision: kind => artifactStore?.revision?.(kind) || 0,
     artifactRevision: id => artifactStore?.artifactRevision?.(id) || 0,
@@ -492,6 +492,8 @@
 
   };
 
+  const artifactsApi=T?.protectArtifacts(artifactOperations)||artifactOperations;
+
   function openAnalysisPage(id) {
     const target = String(id || '');
     document.querySelectorAll('.analysis-page').forEach(page => {
@@ -508,11 +510,8 @@
   }
 
   function closeAnalysisPage() {
-    // Reusable TOP close means hide, not unload. Flush only the target plugin slice;
-    // artifacts already travel through the live delta channel and must not be replayed
-    // during hide because that wakes unrelated scientific consumers.
     pushSnapshot(false,{includeArtifacts:false,includeProject:false,reason:'hide'});
-    return window.electronAPI?.closeCurrentWindow?.();
+    return (window.electronAPI||T)?.closeCurrentWindow?.();
   }
 
   async function copyTextToClipboard(text, label='文本') {
@@ -533,23 +532,27 @@
     try {
       project.plugins = window.DKDSPlugins?.project?.serialize?.(project.plugins || {}) || project.plugins || {};
     } catch (err) {
+      if(T)throw err;
       console.warn('[DKDS plugin window] plugin serialization failed', err);
     }
     if (artifactStore && window.DKDSData?.serializeStore) {
       project.dataModel = window.DKDSData.serializeStore(artifactStore, {includeTransient:false});
     }
     try { pluginRuntime?.syncProject?.(project); }
-    catch (err) { console.warn('[DKDS plugin window] runtime sync failed', err); }
+    catch (err) { if(T)throw err;console.warn('[DKDS window sync]',err); }
     return project;
   }
 
   function syncPluginStateFromWindow() {
     if (!project || typeof project !== 'object') project = {};
     project.plugins=project.plugins&&typeof project.plugins==='object'?project.plugins:{};
-    try { project.plugins = window.DKDSPlugins?.project?.serialize?.(project.plugins) || project.plugins; }
-    catch (err) { console.warn('[DKDS plugin window] plugin serialization failed', err); }
+    try {
+      if(T)project.plugins=window.DKDSPlugins.project.serialize(project.plugins,{onlyPlugin:bootstrap.pluginWindow.pluginId,strict:true});
+      else project.plugins=window.DKDSPlugins?.project?.serialize?.(project.plugins)||project.plugins;
+    }
+    catch (err) { if(T)throw err;console.warn('[DKDS window serialization]',err); }
     try { pluginRuntime?.syncProject?.(project); }
-    catch (err) { console.warn('[DKDS plugin window] runtime sync failed', err); }
+    catch (err) { if(T)throw err;console.warn('[DKDS window sync]',err); }
     return project;
   }
 
@@ -615,7 +618,7 @@
       makeFloating:()=>{},
       artifacts:artifactsApi,
       panels:{},
-      services:{runtime:Object.freeze({getStatus:()=>window.electronAPI?.getRuntimeStatus?.(),getDevToolsState:()=>window.electronAPI?.getDevToolsState?.(),toggleDevTools:()=>window.electronAPI?.toggleDevTools?.(),releaseActivityWindow:payload=>window.electronAPI?.releaseActivityWindow?.(payload||{})}),tcp:Object.freeze({supportsRelay:true,open:p=>window.electronAPI.tcpOpen(p||{}),exchange:p=>window.electronAPI.tcpExchange(p||{}),close:p=>window.electronAPI.tcpClose(p||{})})}
+      services:{runtime:Object.freeze({getStatus:()=>window.electronAPI?.getRuntimeStatus?.(),getDevToolsState:()=>window.electronAPI?.getDevToolsState?.(),toggleDevTools:()=>window.electronAPI?.toggleDevTools?.(),releaseActivityWindow:payload=>window.electronAPI?.releaseActivityWindow?.(payload||{})}),tcp:Object.freeze({supportsRelay:!T,open:p=>window.electronAPI.tcpOpen(p||{}),exchange:p=>window.electronAPI.tcpExchange(p||{}),close:p=>window.electronAPI.tcpClose(p||{})})}
     };
   }
 
@@ -787,7 +790,7 @@
       startupProfile.algorithmProviders.unshift({pluginId:self.pluginId,version:self.version,categories:[...categories],source:self.source||spec.source||'builtin',local:true});
     }
     startupProfile.chartRuntime=window.DKDSCharts?.runtimeState?.()||null;
-    window.electronAPI?.markActivityWindowReady?.({startupProfile});
+    if(T)await T.markActivityWindowReady();else window.electronAPI?.markActivityWindowReady?.({startupProfile});
     scheduleDeclaredChartWarmup();
   }
 
@@ -834,7 +837,7 @@
         console.error('[DKDS plugin window project replace]',err);
         setStatus(`项目同步失败：${err.message}`);
       });
-      bootstrap = await measure('bootstrap',()=>window.electronAPI?.getActivityWindowBootstrap?.());
+      bootstrap = await measure('bootstrap',()=>(window.electronAPI||T)?.getActivityWindowBootstrap?.());
       if (!bootstrap?.project) throw new Error('没有收到主窗口项目快照。');
       if (!bootstrap?.pluginWindow) throw new Error('当前插件没有独立窗口定义。');
 
@@ -850,6 +853,7 @@
         actionScope:()=>ready&&activityOpened&&!roleTransitionSnapshotTaken&&[bootstrap,project]
       });
 
+      T?.configureClose(()=>buildSnapshotPayload(true,{includeProject:false}),setStatus);
       await loadTargetPlugin();
       updates.start();
     } catch (err) {fail(err);}
@@ -864,6 +868,7 @@
       startupProfile.dependencyCount=startupProfile.dependencies.length;
       startupProfile.scriptCount=startupProfile.scripts.length;
       startupProfile.chartRuntime=window.DKDSCharts?.runtimeState?.()||null;
+      if(T)void Promise.resolve(T.markActivityWindowFailed()).catch(()=>{});
       window.electronAPI?.markActivityWindowFailed?.({
         activityId:String(bootstrap?.activityId||''),
         pluginId:String(bootstrap?.pluginWindow?.pluginId||''),

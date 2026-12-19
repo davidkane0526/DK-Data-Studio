@@ -21,3 +21,4 @@ getrandom = "0.3"
 
 [features]
 custom-protocol = ["tauri/custom-protocol"]
+experimental-top = []

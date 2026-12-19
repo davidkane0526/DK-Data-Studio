@@ -175,7 +175,7 @@
   }
 
   async function bindWindowControls(){
-    const api=window.electronAPI;
+    const api=window.electronAPI||window.DKDSTauriActivityHost;
     const required=['minimizeCurrentWindow','toggleMaximizeCurrentWindow','closeCurrentWindow','getCurrentWindowState'];
     if(!api||required.some(name=>typeof api[name]!=='function'))throw new Error('独立插件窗口缺少 Core 窗口控制 IPC。');
     const min=$('#pluginWindowMinimizeBtn'),max=$('#pluginWindowMaximizeBtn'),close=$('#pluginWindowCloseBtn'),bar=$('#pluginWindowTitlebar');
@@ -188,6 +188,11 @@
     min.addEventListener('click',event=>{event.stopPropagation();void invokeControl('minimize',()=>api.minimizeCurrentWindow());});
     max.addEventListener('click',event=>{event.stopPropagation();void invokeControl('maximize',async()=>{const state=await api.toggleMaximizeCurrentWindow();renderMaximized(state?.maximized);return state;});});
     close.addEventListener('click',event=>{event.stopPropagation();void invokeControl('close',()=>api.closeCurrentWindow());});
+    if(api.startDragging)bar.addEventListener('pointerdown',event=>{
+      if(!event.isTrusted||event.button!==0||event.detail>1||
+         event.target.closest?.('button,input,select,textarea,a,[role="button"],.plugin-window-action-zone'))return;
+      void invokeControl('drag',()=>api.startDragging());
+    });
     bar.addEventListener('dblclick',event=>{
       if(event.target.closest?.('button,input,select,textarea,a,[role="button"],.plugin-window-action-zone'))return;
       void invokeControl('titlebar-double-click',async()=>{const state=await api.toggleMaximizeCurrentWindow();renderMaximized(state?.maximized);return state;});

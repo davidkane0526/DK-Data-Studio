@@ -8,7 +8,7 @@ const {noteActivation}=require('./package-scope');
 let deps=null;
 function configure(next){deps=next;return module.exports;}
 
-  function restorePluginProjectState(pluginId, data={}) {
+  function restorePluginProjectState(pluginId, data={}, {strict=false}={}) {
     const slices = projectSlices.get(pluginId);
     if (!slices) return;
     const pluginData = data?.[pluginId] || {};
@@ -23,7 +23,7 @@ function configure(next){deps=next;return module.exports;}
         }
         if (typeof hooks.restore === 'function') hooks.restore(pluginData?.[key], { pluginData });
       }
-      catch (err) { console.error(`[DKDS plugin project restore:${pluginId}/${key}]`, err); }
+      catch (err) { if(strict)throw err;console.error(`[DKDS plugin project restore:${pluginId}/${key}]`, err); }
     }
   }
 

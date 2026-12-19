@@ -34,7 +34,7 @@
   }
 
   function install({
-    electronAPI=window.electronAPI,
+    electronAPI=window.electronAPI||window.DKDSTauriActivityHost,
     isProjectHydrated=()=>false,
     reconcileOwnerArtifacts=()=>{},
     projectTabId=()=>'',

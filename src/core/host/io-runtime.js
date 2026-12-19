@@ -164,6 +164,7 @@
   async function writeClipboardText(text){
     const value=String(text??'');
     if(window.DKDSTauriProjectHost)return window.DKDSTauriClipboardHost?.writeText(value)??false;
+    if(window.DKDSTauriActivityHost?.child)return false;
     if(typeof host?.copyTextToClipboard==='function')return host.copyTextToClipboard(value);
     const nativeCopy=bridge()?.copyText;
     if(typeof nativeCopy==='function')return nativeCopy.call(bridge(),value);
