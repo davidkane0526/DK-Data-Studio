@@ -22,13 +22,24 @@ fn prepare_embedded_sdk() {
     fs::write(out.join("dkds-sdk-export.zip"), bytes).expect("embed the verified SDK ZIP");
 }
 
+fn prepare_builtin_windows() {
+    let root = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("..");
+    let catalog = root.join("dist/tauri-builtin-windows.json");
+    println!("cargo:rerun-if-changed={}", catalog.display());
+    let size = fs::metadata(&catalog).expect("stage the DKDS built-in TOP window catalog").len();
+    assert!((3..=4 * 1024 * 1024).contains(&size), "invalid TOP catalog size");
+    let out = PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("tauri-builtin-windows.json");
+    fs::copy(catalog, out).expect("embed the built-in TOP catalog");
+}
+
 fn main() {
     prepare_embedded_sdk();
+    prepare_builtin_windows();
     tauri_build::try_build(
         tauri_build::Attributes::new().app_manifest(
             tauri_build::AppManifest::new().commands(&[
                 "project_open", "project_save", "project_close_response", "export_save", "sdk_export", "clipboard_write_text", "data_pick_files", "data_read_open",
-                "data_read_chunk", "data_read_close", "data_release_pick",
+                "data_read_chunk", "data_read_close", "data_release_pick", "activity_window_catalog",
             ]),
         ),
     )

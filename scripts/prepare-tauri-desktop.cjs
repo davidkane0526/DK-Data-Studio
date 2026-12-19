@@ -2,6 +2,7 @@
 // Tauri serves only staged renderer assets, not repository files or user files.
 const fs=require('node:fs'),path=require('node:path'),{spawnSync}=require('node:child_process');
 const {createHash}=require('node:crypto');
+const {stageBuiltinWindowCatalog}=require('./tauri-window-catalog.cjs');
 const root=path.resolve(__dirname,'..'),dist=path.join(root,'dist'),out=path.join(dist,'tauri-web');
 if(fs.existsSync(dist)&&fs.lstatSync(dist).isSymbolicLink())throw Error('Refusing a symbolic-link build directory.');
 if(fs.existsSync(out)&&fs.lstatSync(out).isSymbolicLink())throw Error('Refusing a symbolic-link renderer output.');
@@ -30,25 +31,36 @@ try{
     fs.copyFileSync(path.join(root,'sdk',name),path.join(sdk,name));
   const vendor=path.join(temp,'node_modules/d3/dist');fs.mkdirSync(vendor,{recursive:true});
   fs.copyFileSync(path.join(root,'node_modules/d3/dist/d3.min.js'),path.join(vendor,'d3.min.js'));
-  // Keep scripts external under the preview's restrictive CSP.
-  const html=path.join(temp,'src/index.html');let count=0;
-  const head=fs.readFileSync(html,'utf8').replace(/<script>([\s\S]*?)<\/script>/g,(_,source)=>{
-    const name='tauri-bootstrap-'+(++count)+'.js';
-    fs.writeFileSync(path.join(temp,'src',name),source,'utf8');
-    return '<script src="'+name+'"></script>';
-  });
-  if(!count||!head.includes('core/host/tauri-project-host.js'))throw Error('Tauri staging could not locate the renderer host bootstrap.');
-  // Fail packaging if the bundled entry refers to a missing local script/style/icon.
-  // Native window startup alone cannot detect a renderer that degraded after a 404.
-  for(const [,ref] of head.matchAll(/<(?:script|link)\b[^>]*?\b(?:src|href)="([^"]+)"/gi)){
-    if(/^(?:[a-z][a-z\d+.-]*:|\/\/|#)/i.test(ref))continue;
-    const local=path.resolve(path.dirname(html),ref.split(/[?#]/,1)[0]);
-    if(!local.startsWith(temp+path.sep)||!fs.existsSync(local)||!fs.statSync(local).isFile())
-      throw Error('Missing/invalid staged entry asset: '+ref);
+  // Check both bundled renderer entry points. The plugin-window entry is not
+  // activated by staging; its native bootstrap and command ACL are separate.
+  for(const [entry,requiredScript] of [
+    ['src/index.html','core/host/tauri-project-host.js'],
+    ['src/plugin-window/index.html','./runtime.js']
+  ]){
+    const html=path.join(temp,entry),dir=path.dirname(html);
+    let count=0;
+    const markup=fs.readFileSync(html,'utf8')
+      // The Electron entry has its own meta CSP. The packaged Tauri host supplies
+      // its CSP to both pages; do not copy the Electron exceptions to its entry.
+      .replace(/<meta\s+http-equiv="Content-Security-Policy"[^>]*>/gi,'')
+      .replace(/<script>([\s\S]*?)<\/script>/g,(_,source)=>{
+        const name='tauri-bootstrap-'+(++count)+'.js';
+        fs.writeFileSync(path.join(dir,name),source,'utf8');
+        return '<script src="'+name+'"></script>';
+      });
+    if(!count||!markup.includes('src="'+requiredScript+'"'))
+      throw Error('Tauri staging could not locate the renderer bootstrap: '+entry);
+    for(const [,ref] of markup.matchAll(/<(?:script|link)\b[^>]*?\b(?:src|href)="([^"]+)"/gi)){
+      if(/^(?:[a-z][a-z\d+.-]*:|\/\/|#)/i.test(ref))continue;
+      const local=path.resolve(dir,ref.split(/[?#]/,1)[0]);
+      if(!local.startsWith(temp+path.sep)||!fs.existsSync(local)||!fs.statSync(local).isFile())
+        throw Error('Missing/invalid staged entry asset: '+entry+' → '+ref);
+    }
+    fs.writeFileSync(html,markup,'utf8');
   }
-  fs.writeFileSync(html,head,'utf8');
   for(const name of ['src/generated/runtime/app.js','src/generated/plugin-index.js','src/core/host/tauri-project-host.js','src/core/host/tauri-data-host.js','src/core/host/tauri-close-host.js','src/core/host/tauri-export-host.js','src/core/host/tauri-clipboard-host.js'])
     if(!fs.statSync(path.join(temp,name)).isFile())throw Error('Missing staged renderer '+name);
+  stageBuiltinWindowCatalog(root,temp,dist);
   const seal=path.join(temp,'tauri-sdk-export.sha256');
   fs.writeFileSync(seal,sdkDigest+'\n',{flag:'wx'});
   fs.renameSync(seal,path.join(dist,'tauri-sdk-export.sha256'));

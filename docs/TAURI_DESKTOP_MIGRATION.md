@@ -16,6 +16,13 @@
 
 - 插件管理器的「导出SDK」走原生保存对话框，只提供编译时核验的当前 SDK ZIP，不读取任意路径，不覆盖同名文件。
 
+## 独立窗口迁移边界
+
+- 打包时校验现有主窗口和插件窗口的资源入口，统一使用 Tauri 的 CSP。仅打包资源不代表已开放独立窗口。
+- Rust 读取编译时嵌入的内置 TOP 契约，沿用 Core 的清单解析器；主窗口只可读取活动摘要。没有向插件窗口开放任何原生命令。
+- 独立窗口沿用现有 Core 的窗口声明和项目标识，沿用插件页面，不重写界面。不将主窗口的工程、文件读取、导出或剪贴板权限自动授予插件窗口。
+- 接入后应验证同一项目下重复打开、切换项目、子窗口关闭，以及主窗退出时的子窗口数据回传。只有窗口同步与保存链路完整，才在预览版显示入口；预热、设备透传和安装来源的支持另行验收。
+
 ## 在 Windows 构建
 
 装好 Rust、MSVC Build Tools（Desktop development with C++）和 WebView2。Node.js 22 以上。
@@ -23,7 +30,7 @@
 ```powershell
 npm install --ignore-scripts --no-package-lock
 node scripts/prepare-tauri-desktop.cjs
-node --test tests/tauri-project-host.test.cjs tests/tauri-data-host.test.cjs tests/tauri-export-host.test.cjs tests/tauri-close-host.test.cjs
+node --test tests/tauri-project-host.test.cjs tests/tauri-data-host.test.cjs tests/tauri-export-host.test.cjs tests/tauri-close-host.test.cjs tests/tauri-clipboard-host.test.cjs tests/tauri-window-catalog-host.test.cjs
 cargo test --manifest-path src-tauri/Cargo.toml
 cargo build --release --manifest-path src-tauri/Cargo.toml --features custom-protocol
 .\src-tauri\target\release\dkds-tauri-desktop.exe

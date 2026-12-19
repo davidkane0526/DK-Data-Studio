@@ -8,6 +8,7 @@ mod data_read_ipc;
 mod project;
 mod export;
 mod sdk_export;
+mod window_catalog;
 
 use base64::{engine::general_purpose::STANDARD, Engine};
 use data_read::DataReads;
@@ -71,7 +72,9 @@ async fn project_save(app: AppHandle, window: WebviewWindow, files: State<'_, Pr
 }
 
 fn main() {
+    let windows = window_catalog::WindowCatalog::bundled().expect("validate the bundled TOP catalog");
     tauri::Builder::default()
+        .manage(windows)
         .manage(Projects::default())
         .manage(DataReads::default())
         .manage(DataPickerBusy::default())
@@ -100,6 +103,7 @@ fn main() {
             project_open, project_save, close_ipc::project_close_response, export::export_save, sdk_export::sdk_export, clipboard::clipboard_write_text,
             data_read_ipc::data_pick_files, data_read_ipc::data_read_open, data_read_ipc::data_read_chunk,
             data_read_ipc::data_read_close, data_read_ipc::data_release_pick,
+            window_catalog::activity_window_catalog,
         ])
         .run(tauri::generate_context!())
         .expect("launch native DKDS Tauri preview");
