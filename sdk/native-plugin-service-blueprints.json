@@ -258,6 +258,10 @@
       "kind": "lifecycle-helper",
       "rule": "Scoped event cleanup remains Core lifecycle infrastructure."
     },
+    "dom.observe": {
+      "kind": "lifecycle-helper",
+      "rule": "Observe size or mutation of an owned host with scoped cleanup; this is a notification service, not a layout or paint owner."
+    },
     "dom.frame": {
       "kind": "lifecycle-helper",
       "rule": "Frame scheduling is nonvisual lifecycle infrastructure."

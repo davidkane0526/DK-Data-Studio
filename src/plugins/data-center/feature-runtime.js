@@ -77,8 +77,7 @@
     })||null;
     if(!presentation?.workbench)throw new Error('Data Center Unit presentation did not provide PluginWorkspace.');
     const workbench=presentation.workbench,artifactListUnit=presentation.artifactListUnit||null,artifactListEl=artifactListUnit?.element||presentation.artifactList||$('#dcArtifactList');
-    const chartQuery=selector=>({'#dcChart':presentation?.chart,'#dcChartProvider':presentation?.provider,'#dcChartParams':presentation?.chartParams}[selector]||$(selector));
-    const chartRuntime=chartRuntimeModule.create(ctx,{controller,query:chartQuery,getState:()=>state,renewChartHost:()=>presentation.renewChartHost(),currentOutputArtifact,page:()=>page,onStateChange:reason=>domain?.notify?.(reason),mountParameterForm:(host,schema,options)=>presentation.mountParameterForm(host,schema,options)});
+    const chartRuntime=chartRuntimeModule.create(ctx,{controller,presentation,query:$,getState:()=>state,renewChartHost:()=>presentation.renewChartHost(),currentOutputArtifact,page:()=>page,onStateChange:reason=>domain?.notify?.(reason),mountParameterForm:(host,schema,options)=>presentation.mountParameterForm(host,schema,options)});
 
     ctx.ui.topWorkspace.register({
       id:'data-center',activity:'data-center',label:'数据中心',icon:'▦',
@@ -93,7 +92,7 @@
       const hasActiveArtifact=()=>!!activeMeta();
       const menuRows=[
         ['dc-export-table-csv','当前数据表 · CSV',10,()=>exportActiveTableCsv(),hasActiveTable],
-        ['dc-export-chart-png','数据中心图形预览 · PNG',30,()=>{const save=()=>ctx.ui.scientificPlot.saveImage(presentation?.chart||'dcChart','data_center_chart','png');return chartRuntime.hasPreview()?save():chartRuntime.canPrepare()?chartRuntime.readyForExport().then(ok=>ok&&save()):false;},()=>hasActiveTable()&&(chartRuntime.hasPreview()||chartRuntime.canPrepare())],
+        ['dc-export-chart-png','数据中心图形预览 · PNG',30,chartRuntime.exportPng,()=>hasActiveTable()&&(chartRuntime.hasPreview()||chartRuntime.canPrepare())],
         ['dc-copy-provenance','当前数据对象 · 复制来源链 JSON',50,()=>ctx.io.clipboard.writeText(JSON.stringify(activeArtifact()?.provenance||[],null,2)),hasActiveArtifact]
       ];
       for(const [id,label,order,onClick,availability] of menuRows)ctx.ui.menus.add({id,menu:'export',label,activity:'data-center',order,onClick,availability,nativeCopy:id==='dc-copy-provenance'?'clipboard':undefined});

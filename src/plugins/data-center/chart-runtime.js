@@ -1,7 +1,13 @@
 (() => {
   function create(ctx,spec={}){
-    const D=ctx.data.model,controller=spec.controller,query=spec.query,currentOutputArtifact=spec.currentOutputArtifact,getState=spec.getState,page=spec.page;
-    if(!D||typeof query!=='function'||typeof currentOutputArtifact!=='function'||typeof getState!=='function')throw new Error('Data Center chart runtime requires model/query/artifact/state adapters.');
+    const D=ctx.data.model,controller=spec.controller,lookup=spec.query,presentation=spec.presentation,currentOutputArtifact=spec.currentOutputArtifact,getState=spec.getState,page=spec.page;
+    if(!D||typeof lookup!=='function'||typeof currentOutputArtifact!=='function'||typeof getState!=='function')throw new Error('Data Center chart runtime requires model/query/artifact/state adapters.');
+    // A movable PlotView can leave the owning activity's DOM subtree. Its
+    // canonical host (which may be renewed) and controls travel together.
+    const query=selector=>({
+      '#dcChart':presentation?.chart,'#dcChartProvider':presentation?.provider,
+      '#dcChartParams':presentation?.chartParams
+    }[selector]||lookup(selector));
     const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
     const chartSchema={fields:[{id:'x',type:'column',label:'X 列',required:true},{id:'ys',type:'columns',label:'Y 列',required:true},{id:'mode',type:'select',label:'绘图模式',default:'lines+markers',options:[{value:'lines',label:'折线'},{value:'markers',label:'散点'},{value:'lines+markers',label:'折线 + 点'}]},{id:'showLegend',type:'boolean',label:'显示图例',default:true}]};
     ctx.charts.register('xy-line',{name:'XY 多序列图',description:'通用 DataTable X/Y 折线或散点图。',inputKinds:['data.table'],parameterSchema:chartSchema,render({container,artifact,parameters}){
@@ -93,12 +99,17 @@
     }
     // An explicit export is not an automatic preview. A dirty plot must be made
     // current for the requesting export, even if its page is not active.
+    const hasPreview=()=>previewReady&&!dirty;
     async function readyForExport(){return dirty?render({silent:false}):previewReady;}
+    function exportPng(){
+      const save=()=>ctx.ui.scientificPlot.saveImage(query('#dcChart')||'dcChart','data_center_chart','png');
+      return hasPreview()?save():dirty?readyForExport().then(ok=>ok&&save()):false;
+    }
     function resize(){if(parked){reveal();return;}try{ctx.ui.scientificPlot.resize(query('#dcChart'));}catch{}}
     function setProvider(value){const state=getState();state.chart.provider=String(value??'');const select=query('#dcChartProvider');if(select)select.value=state.chart.provider;renderParams();spec.onStateChange?.('chart-provider');schedule('domain-provider-change');return true;}
     function setParameters(value){const state=getState();state.chart.parameters=D.deepClone(value||{});panel?.setValue?.(state.chart.parameters);spec.onStateChange?.('chart-parameters');schedule('domain-parameter-change');return true;}
     function dispose(){disposed=true;dirty=false;parked=false;unwatch?.();unwatch=null;watched=null;draws={pending:0};previewReady=false;renderRevision+=1;panel?.destroy?.();panel=null;try{ctx.ui.scientificPlot.get?.(query('#dcChart'))?.dispose?.();}catch{}}
-    return Object.freeze({providers,resetProject,hasPreview:()=>previewReady&&!dirty,canPrepare:()=>dirty,readyForExport,reveal,renderControls,renderParams,render,schedule,resize,setProvider,setParameters,dispose});
+    return Object.freeze({providers,resetProject,hasPreview,canPrepare:()=>dirty,readyForExport,exportPng,reveal,renderControls,renderParams,render,schedule,resize,setProvider,setParameters,dispose});
   }
   window.DKDSPluginModules.define('builtin.data-center','chart-runtime',Object.freeze({create}));
 })();

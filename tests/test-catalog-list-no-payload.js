@@ -14,6 +14,8 @@ store.add(create('default',{dataType:'science.transport.iv'}));
 store.add(create('assigned',{dataAssignments:['4200','x'],excluded:true,importerId:'other',acquisition:{runId:'metadata',sequenceIndex:9,parentSequenceIndex:2,provenance:'import-batch'}},{transient:true}));
 store.add(create('none',{dataAssignments:[]}));
 store.add(unknown);
+store.add(D.createTable({id:'empty-source',metadata:{importedSource:true,dataAssignments:['4200']},columns:[{key:'x',values:[]},{key:'y1',values:[]},{key:'y2',values:[]}]}));
+store.add(D.createTable({id:'two-signal-source',metadata:{importedSource:true,dataAssignments:['4200']},columns:[{key:'x',values:[0,1]},{key:'y1',values:[2,3]},{key:'y2',values:[NaN,9]}]}));
 store.add(D.createSeries({id:'series',x:[1,2,3],y:[9,8,7],metadata:{importedSource:true,dataAssignments:['4200']}}));
 const fakeRequire=id=>id==='./context'?{state,$:()=>null}:id==='./foundation'?{}:require(id),mod={exports:{}};
 vm.runInNewContext(fs.readFileSync(hostPath,'utf8'),{require:fakeRequire,module:mod,window,console},{filename:hostPath});
@@ -22,7 +24,7 @@ state.artifactStore={...store,list:(...args)=>{counts.list++;return store.list(.
 const simple=x=>JSON.parse(JSON.stringify(x));
 const rows=simple(adapter.list({consumer:'4200'}));assert.strictEqual(counts.list,0,'a source descriptor must not clone any full tables or unrelated native data');
 assert.strictEqual(counts.catalog,1);assert.deepStrictEqual(counts.gets,[]);
-assert.deepStrictEqual(rows.map(row=>[row.artifactId,row.points,row.excluded]),[['default',3,false],['assigned',3,true],['series',3,false]]);
+assert.deepStrictEqual(rows.map(row=>[row.artifactId,row.points,row.excluded]),[['default',3,false],['assigned',3,true],['empty-source',0,false],['two-signal-source',2,false],['series',3,false]]);
 assert.deepStrictEqual(rows[1],{
  path:'assigned-path',name:'Measurement assigned',sourcePath:'assigned.csv',sourceName:'source assigned',vg:4.2,points:3,excluded:true,assignments:['4200','x'],
  semanticType:'',kind:'data.table',importerId:'other',artifactId:'assigned',
@@ -32,7 +34,7 @@ assert.strictEqual(rows[0].semanticType,'science.transport.iv');
 const independent=adapter.list({pluginId:'4200'});independent[1].assignments.push('unexpected');independent[1].acquisition.runId='tampered';
 assert.deepStrictEqual(simple(adapter.list({consumer:'4200'})),rows,'each result is detached and safe to edit');
 assert.deepStrictEqual(counts.gets,[]);
-const all=simple(adapter.list());assert.deepStrictEqual(all.map(row=>[row.artifactId,row.points]),[['default',3],['assigned',3],['none',3],['ext-artifact',17],['series',3]]);
+const all=simple(adapter.list());assert.deepStrictEqual(all.map(row=>[row.artifactId,row.points]),[['default',3],['assigned',3],['none',3],['ext-artifact',17],['empty-source',0],['two-signal-source',2],['series',3]]);
 assert.deepStrictEqual(counts.gets,['ext-artifact'],'an unusual supported by legacy metadata uses only that object, not all data');
 const top=simple(adapter.list({consumer:'ext'}));assert.deepStrictEqual(top.map(row=>row.artifactId),['default','ext-artifact']);
 state.artifactStore={...state.artifactStore,listMetadata:undefined};

@@ -1,3 +1,8 @@
+# 3.72.79
+
+- Preserve scientific plot discontinuities, defer hidden chart previews, and make source-list reads independent of table size.
+- Place catalog count awareness at the data-model boundary, document the existing scoped observer in the SDK, and keep image export owned by the chart runtime. Supersedes the incomplete 3.72.78 build; no installer or release assets are overwritten.
+
 # 3.72.78
 
 - Scientific curves can start a new segment at a retained source point without joining missing samples or creating another legend entry.

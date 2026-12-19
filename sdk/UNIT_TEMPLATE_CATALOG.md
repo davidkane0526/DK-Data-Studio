@@ -2358,6 +2358,7 @@ Every direct native call that is not a Unit migration must appear here. This clo
 | `dom.append` | `domain-content-helper` | May attach domain content into Unit slots; not a layout/paint owner. |
 | `dom.html` | `domain-content-helper` | May render domain-specific inner content; canonical UI anatomy may not be bypassed. |
 | `dom.on` | `lifecycle-helper` | Scoped event cleanup remains Core lifecycle infrastructure. |
+| `dom.observe` | `lifecycle-helper` | Observe size or mutation of an owned host with scoped cleanup; this is a notification service, not a layout or paint owner. |
 | `dom.frame` | `lifecycle-helper` | Frame scheduling is nonvisual lifecycle infrastructure. |
 | `dom.timeout` | `lifecycle-helper` | Timer lifecycle is nonvisual infrastructure. |
 | `dom.interval` | `lifecycle-helper` | Timer lifecycle is nonvisual infrastructure. |

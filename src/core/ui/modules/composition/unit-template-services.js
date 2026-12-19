@@ -59,6 +59,7 @@ const FORMAL_CORE_SERVICE_METHODS=Object.freeze({
   'dom.append':Object.freeze({kind:'domain-content-helper',rule:'May attach domain content into Unit slots; not a layout/paint owner.'}),
   'dom.html':Object.freeze({kind:'domain-content-helper',rule:'May render domain-specific inner content; canonical UI anatomy may not be bypassed.'}),
   'dom.on':Object.freeze({kind:'lifecycle-helper',rule:'Scoped event cleanup remains Core lifecycle infrastructure.'}),
+  'dom.observe':Object.freeze({kind:'lifecycle-helper',rule:'Observe size or mutation of an owned host with scoped cleanup; this is a notification service, not a layout or paint owner.'}),
   'dom.frame':Object.freeze({kind:'lifecycle-helper',rule:'Frame scheduling is nonvisual lifecycle infrastructure.'}),
   'dom.timeout':Object.freeze({kind:'lifecycle-helper',rule:'Timer lifecycle is nonvisual infrastructure.'}),
   'dom.interval':Object.freeze({kind:'lifecycle-helper',rule:'Timer lifecycle is nonvisual infrastructure.'})

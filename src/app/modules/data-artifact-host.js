@@ -191,7 +191,6 @@ function dataSourceHostApi(){
   const sourceArtifacts=()=> (state.artifactStore?.list?.({includeTransient:true})||[]).filter(a=>a?.metadata?.importedSource===true);
   const acquisitionFor=artifact=>window.DKDSData?.acquisitionMetadata?.(artifact)||{};
   const descriptor=(artifact,acquisition=acquisitionFor(artifact))=>{return {path:String(artifact?.metadata?.seriesPath||artifact.id),name:String(artifact.name||artifact.id),sourcePath:String(artifact?.source?.path||''),sourceName:String(artifact?.source?.name||artifact.name||''),vg:Number.isFinite(Number(artifact?.metadata?.vg))?Number(artifact.metadata.vg):null,points:Number(artifact?.rowCount||artifact?.length)||0,excluded:artifact?.metadata?.excluded===true,assignments:assignmentsFor(artifact),semanticType:String(artifact?.semanticType||artifact?.metadata?.dataType||''),kind:String(artifact.kind||''),importerId:String(artifact?.metadata?.importerId||''),artifactId:String(artifact.id),...(Object.keys(acquisition).length?{acquisition}:{})};};
-  const knownCatalogKinds=new Set(['data.table','data.series','data.sweep','data.transform']);
   function list(options={}){
     const consumer=options?.consumer||options?.pluginId,store=state.artifactStore;
     // A source descriptor does not own data rows. Reuse the store's detached
@@ -199,10 +198,11 @@ function dataSourceHostApi(){
     const catalog=store?.listMetadata?.({includeTransient:true});
     if(!Array.isArray(catalog))return sourceArtifacts().filter(a=>matchesConsumer(a,consumer)).map(artifact=>descriptor(artifact));
     return catalog.filter(a=>a?.metadata?.importedSource===true&&matchesConsumer(a,consumer)).map(row=>{
-      // Standard table/series metadata includes the exact count and acquisition.
-      // Nonstandard imported kinds may keep a private rowCount or length; read
-      // only that visible record to preserve their existing public descriptor.
-      return knownCatalogKinds.has(row.kind)?descriptor(row,{...row.acquisition}):descriptor(store.get?.(row.id)||row);
+      // The data model owns count metadata; the host need not know which kinds
+      // carry it. Zero is a real count. If no count is supplied, read only
+      // this visible object to preserve kinds with a private count.
+      const counted=Object.hasOwn(row,'rowCount')||Object.hasOwn(row,'length');
+      return counted?descriptor(row,{...row.acquisition}):descriptor(store.get?.(row.id)||row);
     });
   }
   const acquisitionOrder=(options={})=>{
