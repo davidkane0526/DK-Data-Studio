@@ -532,10 +532,10 @@
     if(button)button.disabled=true;
     state.host?.setStatus?.('正在导出当前 SDK…');
     try{
-      const exporter=window.DKDSTauriProjectHost
-        ? window.DKDSTauriExportHost?.exportSdkBundle : window.electronAPI?.exportSdkBundle;
+      const tauri=!!window.DKDSTauriProjectHost;
+      const exporter=tauri?window.DKDSTauriExportHost?.exportSdkBundle:window.electronAPI?.exportSdkBundle;
       if(typeof exporter!=='function')throw new Error('当前平台没有提供 SDK 导出能力。');
-      const result=await exporter(event);
+      const result=tauri?await exporter(event):await exporter();
       if(!result){state.host?.setStatus?.('已取消导出 SDK。');return false;}
       const version=String(result.sdkVersion||'').trim();
       state.host?.setStatus?.(`SDK${version?` ${version}`:''} 已导出${result.name?`：${result.name}`:'。'}`);

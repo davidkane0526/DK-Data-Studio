@@ -10,7 +10,7 @@ function fixture({tauri=true,fail=false,missingSdkBridge=false,sdkResult={name:s
   const calls=[],listeners={},fallback=[],statuses=[],controls=new Map();
   const window={electronAPI:{saveText:o=>{fallback.push(o);return 'web://old.csv';},
     saveBase64:o=>{fallback.push(o);return 'web://old.png';},
-    exportSdkBundle:()=>{fallback.push('sdk');return {name:sdkName,sdkVersion};}}};
+    exportSdkBundle:(...args)=>{assert.deepEqual(args,[]);fallback.push('sdk');return {name:sdkName,sdkVersion};}}};
   if(tauri){
     window.DKDSTauriProjectHost={};
     window.__TAURI__={core:{invoke:async(name,args)=>{
@@ -104,8 +104,8 @@ test('Tauri SDK cancellation, native failure and a missing native bridge never d
   }
 });
 test('the existing SDK export button still uses the existing non-Tauri implementation',async()=>{
-  const {calls,fallback,sdkButton,statuses}=fixture({tauri:false});
-  assert.equal(await sdkButton.onclick(),true);
+  const {calls,fallback,click,sdkButton,statuses}=fixture({tauri:false});
+  assert.equal(await sdkButton.onclick(click(true,sdkButton)),true);
   assert.deepEqual(fallback,['sdk']);
   assert.deepEqual(calls,[]);
   assert.equal(statuses.at(-1),`SDK ${sdkVersion} 已导出：${sdkName}`);
