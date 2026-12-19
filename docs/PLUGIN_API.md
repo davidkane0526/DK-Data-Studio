@@ -125,7 +125,9 @@ The exact list is machine-readable through `DKDSPluginContract.requirements` and
 - visualization: `charts`, `charts.providers`;
 - UI: `ui.dom`, `ui.components`, `ui.workspace`, `ui.scientific-plot`, `ui.plot-views`, `ui.actions`, `ui.selection`, `ui.interaction`, `ui.menus`, `ui.context-menus`, `ui.activities`, `ui.top-workspace`, `ui.toolbar`, `ui.status-bar`, `ui.shortcuts`, `ui.pages`, `ui.styles`, `ui.theme`, `ui.portable`, `ui.edit`, `ui.table`, `ui.settings`, `ui.dialogs`.
 
-Activation fails before plugin code runs if a declared Core requirement is unavailable.
+Activation fails before plugin code runs if a declared Core requirement is unavailable. For
+`ctx.ui.interactions.sortable()`, declare `ui.sortable`; its optional
+`rowSurface:true` mode additionally requires `ui.sortable.row-surface`.
 
 ## 5. IO and data flow
 

@@ -269,15 +269,16 @@
   min-height:29px;
 }
 
-/* Pointer sorting is scoped to explicit handles; scrolling/selecting a normal
-   touch row remains native. The ghost and insertion marker never receive input. */
+/* Explicit handles own all pointer movement. Direct row surfaces leave touch
+   scrolling native unless held. The ghost and insertion mark never take input. */
+[data-sort-surface]{user-select:none;-webkit-touch-callout:none}
 button.dkds-sort-grip{display:inline-grid;place-items:center;inline-size:28px;min-inline-size:28px;block-size:28px;min-block-size:28px;padding:0;line-height:1;cursor:grab;user-select:none;touch-action:none}
 button.dkds-sort-grip::before{content:'';display:block;inline-size:6px;block-size:10px;pointer-events:none}
 button.dkds-sort-grip:active{cursor:grabbing}
 .dkds-sort-ghost,.dkds-sort-insert{box-sizing:border-box;position:fixed;top:0;left:0;z-index:2147483600;pointer-events:none;user-select:none}
 .dkds-sort-ghost{display:flex;align-items:center;gap:8px;max-inline-size:min(224px,64vw);padding:5px 9px;font-size:var(--ui-font-size,12px);line-height:1.3;white-space:nowrap}
 .dkds-sort-ghost>span{min-inline-size:0;overflow:hidden;text-overflow:ellipsis}
-.dkds-sort-ghost::before{content:'';display:block;flex:none;width:6px;height:10px}
+.dkds-sort-ghost:not([data-sort-surface-proxy])::before{content:'';display:block;flex:none;width:6px;height:10px}
 .dkds-sort-ghost>b{padding-inline:5px;line-height:16px;font-size:10px}
 .dkds-sort-insert[data-axis=y]{height:2px}
 .dkds-sort-insert[data-axis=x]{width:2px}

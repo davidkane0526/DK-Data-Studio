@@ -73,6 +73,7 @@
     'ui.selection':api=>!!api?.ui?.selection,
     'ui.interaction':api=>!!api?.ui?.interaction,
     'ui.sortable':api=>typeof api?.ui?.interactions?.sortable==='function',
+    'ui.sortable.row-surface':api=>typeof api?.ui?.interactions?.sortable==='function',
     'ui.interaction-behavior':api=>!!api?.ui?.interactionBehaviors,
     'ui.menus':api=>!!api?.ui?.menus,
     'ui.context-menus':api=>!!api?.ui?.contextMenus,

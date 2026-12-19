@@ -112,6 +112,7 @@
           "ui.selection",
           "ui.interaction",
           "ui.sortable",
+          "ui.sortable.row-surface",
           "ui.interaction-behavior",
           "ui.menus",
           "ui.context-menus",

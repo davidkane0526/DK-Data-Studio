@@ -1,3 +1,8 @@
+# 3.72.73
+
+- Reorder interface-manager workspaces and toolbar entries by dragging their existing labels, without adding handles. Touch scrolling and regular expansion still work; hold briefly to drag a row.
+- Plugins can request the icon-free row-surface mode of the existing sortable interaction. Status-bar editing and its right-click menu are unchanged.
+
 # 3.72.72
 
 - Drag to reorder workspaces and toolbar entries within their placement groups, including filtered views. Changes remain drafts until Apply; layout import, export and undo retain their existing format. Transfer actions now have normal-height individual targets.

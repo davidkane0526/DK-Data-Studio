@@ -18,10 +18,9 @@ function navigationSorter(overlay,groups,inputs,en){
     const label=document.createElement('span'),badge=document.createElement('small');
     label.textContent=g.label;badge.dataset.navigationPlacement='';
     summary.replaceChildren(label,badge);
-    const handle=document.createElement('button');handle.type='button';handle.className='dkds-sort-grip';handle.dataset.sortHandle='';
-    handle.setAttribute('aria-label',(en?'Reorder ':'拖动排序：')+g.label);
-    handle.title=en?'Drag to reorder · Alt+↑ / ↓':'拖动排序 · Alt+↑ / ↓';handle.setAttribute('aria-keyshortcuts','Alt+ArrowUp Alt+ArrowDown');
-    element.append(detail,handle);section.append(element);
+    summary.dataset.sortSurface='';
+    summary.setAttribute('aria-keyshortcuts','Alt+ArrowUp Alt+ArrowDown');
+    element.append(detail);section.append(element);
     return {id:g.id,label:g.label,area:g.area,element,detail,badge,section,index,
       mode:inputs.get(g.id+':mode'),order:inputs.get(g.id+':order')};
   });
@@ -53,9 +52,9 @@ function navigationSorter(overlay,groups,inputs,en){
   }
   const groupOf=r=>r.area+'/'+r.mode.value;
   const binding=bindSortable(body,{
+    rowSurface:true,
     items:()=>sorted().filter(r=>!r.element.hidden).map(r=>({id:r.id,label:r.label,group:groupOf(r),element:r.element})),
     canMove:()=>!overlay.hasAttribute('aria-busy'),
-    canStart:(event,r)=>event.pointerType!=='touch'&&event.target.closest?.('summary')===r.element.querySelector('summary'),
     onMove({ids,targetId,after}){
       const source=records.find(r=>r.id===ids[0]);if(!source)return;
       const cohort=sorted().filter(r=>groupOf(r)===groupOf(source)),shown=cohort.filter(r=>!r.element.hidden);

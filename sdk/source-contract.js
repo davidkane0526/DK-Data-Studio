@@ -206,6 +206,10 @@ function inspectPluginSource(source,{apiVersion='1.19.0',requiresCore=[]}={}){
   if(sortable&&!declared.has('ui.sortable'))issues.push({code:'MISSING_CORE_REQUIREMENT',severity:'error',path:'ctx.ui.interactions.sortable',
     name:'interactions.sortable',requirement:'ui.sortable',...lineColumn(source,sortable.index),
     message:'ctx.ui.interactions.sortable requires ui.sortable in both manifests.'});
+  const rowSurface=sortable&&/\browSurface\s*:\s*true\b/.exec(codeOnly(source));
+  if(rowSurface&&!declared.has('ui.sortable.row-surface'))issues.push({code:'MISSING_CORE_REQUIREMENT',severity:'error',path:'ctx.ui.interactions.sortable',
+    name:'interactions.sortable',requirement:'ui.sortable.row-surface',...lineColumn(source,rowSurface.index),
+    message:'rowSurface:true requires ui.sortable.row-surface in both manifests.'});
   return {ok:issues.length===0,apiVersion:String(apiVersion||''),issues,usages};
 }
 

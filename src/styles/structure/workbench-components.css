@@ -270,7 +270,7 @@ body.dkds-table-resizing *{cursor:col-resize;}
 [data-profile-transfer]{display:flex;flex-wrap:wrap;align-items:center;gap:var(--plugin-action-gap,6px);min-inline-size:0;justify-self:start}
 [data-navigation-sort]{display:grid;grid-template-columns:minmax(0,1fr);min-inline-size:0}
 [data-navigation-sort]>h3{margin:0;padding:6px 0;font-size:var(--ui-font-tiny,11px);font-weight:650}
-.dkds-sort-nav-row{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start;column-gap:4px;min-inline-size:0}
+.dkds-sort-nav-row{min-inline-size:0}
 .dkds-sort-nav-row>[data-interface-section]{min-inline-size:0}
 [data-navigation-sort] .dkds-sort-nav-row summary{padding-inline:2px;overflow-wrap:anywhere}
 [data-navigation-placement]:not(:empty){margin-inline-start:8px;font-size:var(--ui-font-tiny,10px);font-weight:500}

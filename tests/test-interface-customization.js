@@ -52,3 +52,7 @@ const {inspectPluginSource}=require('../sdk/source-contract');
 const source='ctx.ui.interactions.sortable(root,spec)';
 assert.equal(inspectPluginSource(source,{requiresCore:['ui.interaction']}).ok,false);
 assert.equal(inspectPluginSource(source,{requiresCore:['ui.interaction','ui.sortable']}).ok,true);
+const direct='ctx.ui.interactions.sortable(root,{ rowSurface: true, items, onMove })';
+const original=['ui.interaction','ui.sortable'],requirements=[...original,'ui.sortable.row-surface'];
+assert.equal(inspectPluginSource(direct,{requiresCore:original}).issues[0].requirement,requirements.at(-1));
+assert.equal(inspectPluginSource(direct,{requiresCore:requirements}).ok,true);

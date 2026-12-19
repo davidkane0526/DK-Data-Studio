@@ -9,12 +9,15 @@ function movedOrder(order,ids,targetId,after){
   rest.splice(index,0,...block);
   return rest.every((id,i)=>id===order[i])?order:rest;
 }
-const HANDLE='[data-sort-handle]';
+const HANDLE='[data-sort-handle]',SURFACE='[data-sort-surface]';
+const CONTROL='button,input,textarea,select,a,label,summary,[contenteditable]:not([contenteditable="false"]),[role="button"],[role="checkbox"],[role="switch"]';
+const TOUCH_HOLD=300,MOVE_SLOP=7;
 function bindSortable(root,spec={}){
   const StyleGate=require('ui/style-ownership-gate');
   const geometry=(el,slot,value)=>StyleGate.set(el,slot,value,{owner:'core.ui.sortable',scope:'runtime-sort-proxy',source:'src/core/ui/modules/interaction/sortable.js'});
   const doc=root.ownerDocument,win=doc.defaultView;
-  const axis=spec.axis==='x'?'x':'y',horizontal=axis==='x';
+  const axis=spec.axis==='x'?'x':'y',horizontal=axis==='x',rowSurface=spec.rowSurface===true;
+  const keyboardSelector=rowSurface?HANDLE+','+SURFACE:HANDLE;
   const rows=()=>Array.from(spec.items()||[]).filter(r=>r?.element?.isConnected&&root.contains(r.element)&&!r.element.hidden);
   const ready=()=>root.isConnected&&spec.canMove?.()!==false;
   const sameGroup=(a,b)=>(a.group??'')===(b.group??'');
@@ -37,6 +40,7 @@ function bindSortable(root,spec={}){
     d.marked=d.list.filter(r=>d.ids.includes(r.id)).map(r=>r.element);
     d.marked.forEach(n=>n.dataset.sortSource='true');
     d.ghost=doc.createElement('div');d.ghost.className='dkds-sort-ghost';d.ghost.setAttribute('aria-hidden','true');
+    if(d.surface)d.ghost.dataset.sortSurfaceProxy='';
     const title=doc.createElement('span');title.textContent=String(d.source.label??d.source.id);d.ghost.append(title);
     if(d.ids.length>1){const count=doc.createElement('b');count.textContent=String(d.ids.length);d.ghost.append(count);}
     d.line=doc.createElement('div');d.line.className='dkds-sort-insert';d.line.dataset.axis=axis;d.line.hidden=true;d.line.setAttribute('aria-hidden','true');
@@ -49,7 +53,7 @@ function bindSortable(root,spec={}){
   }
   function stop(){
     if(!drag)return;const d=drag;drag=null;
-    if(frame)win.cancelAnimationFrame(frame);frame=0;d.listeners?.abort();
+    if(frame)win.cancelAnimationFrame(frame);frame=0;d.listeners?.abort();win.clearTimeout(d.hold);
     try{if(root.hasPointerCapture(d.pid))root.releasePointerCapture(d.pid);}catch{}
     d.marked?.forEach(n=>delete n.dataset.sortSource);
     d.ghost?.remove();d.line?.remove();
@@ -126,7 +130,7 @@ function bindSortable(root,spec={}){
       animations.add(a);a.onfinish=a.oncancel=()=>animations.delete(a);
     }
     if(keyboard&&moved){
-      const focus=moved.element.matches(HANDLE)?moved.element:moved.element.querySelector(HANDLE);
+      const focus=moved.focusElement||(moved.element.matches(keyboardSelector)?moved.element:moved.element.querySelector(keyboardSelector));
       focus?.focus({preventScroll:true});focus?.scrollIntoView({block:'nearest',inline:'nearest'});
     }
     announce(english()?'Moved '+ids.length+' to position '+(next.indexOf(source.id)+1):'已移动 '+ids.length+' 项，当前位置 '+(next.indexOf(source.id)+1));
@@ -134,14 +138,29 @@ function bindSortable(root,spec={}){
   function begin(e){
     if(disposed||e.button!==0||e.isPrimary===false||drag||!ready())return;
     const list=rows(),source=from(e.target,list);if(!source)return;
-    const h=e.target.closest?.(HANDLE);
-    if(!(h&&source.element.contains(h))&&!spec.canStart?.(e,source))return;
-    if(h?.disabled)return;
-    const d=drag={pid:e.pointerId,x:e.clientX,y:e.clientY,ox:e.clientX,oy:e.clientY,list,source,listeners:new win.AbortController()};
+    const h=e.target.closest?.(HANDLE),s=rowSurface&&e.target.closest?.(SURFACE);
+    const handle=h&&source.element.contains(h),surface=!handle&&s&&source.element.contains(s);
+    if(handle){if(h.disabled)return;}
+    else if(surface){
+      // The marked surface may itself be the existing button/summary. A
+      // different interactive descendant still owns its own full gesture.
+      const control=e.target.closest?.(CONTROL);
+      if(s.disabled||(control&&control!==s&&s.contains(control))||spec.canStart?.(e,source)===false)return;
+      if(!list.some(r=>r!==source&&sameGroup(r,source)))return;
+    }else if(rowSurface||!spec.canStart?.(e,source))return;
+    const hold=surface&&e.pointerType==='touch';
+    const d=drag={pid:e.pointerId,x:e.clientX,y:e.clientY,ox:e.clientX,oy:e.clientY,list,source,surface,hold,listeners:new win.AbortController()};
     const observe=(target,name,fn)=>target.addEventListener(name,fn,{capture:true,signal:d.listeners.signal});
+    if(hold)d.hold=win.setTimeout(()=>{
+      if(d!==drag)return;
+      if(!ready()||!source.element.isConnected){stop();return;}
+      spawn();schedule();
+    },TOUCH_HOLD);
+    observe(win,'contextmenu',event=>{if(d.hold&&d.active){event.preventDefault();event.stopImmediatePropagation();}});
     observe(win,'pointermove',m=>{
       if(d!==drag||m.pointerId!==d.pid)return;d.x=m.clientX;d.y=m.clientY;
-      if(!d.active){if(Math.hypot(d.x-d.ox,d.y-d.oy)<(m.pointerType==='touch'?7:5))return;
+      if(!d.active){if(Math.hypot(d.x-d.ox,d.y-d.oy)<(m.pointerType==='touch'?MOVE_SLOP:5))return;
+        if(d.hold){stop();return;} // a normal swipe remains a native scroll
         if(!ready()||!source.element.isConnected){stop();return;}spawn();}
       m.preventDefault();schedule();
     });
@@ -155,16 +174,22 @@ function bindSortable(root,spec={}){
     observe(win,'keydown',k=>{if(k.key==='Escape'&&d.active){k.preventDefault();k.stopImmediatePropagation();cancel();}});
   }
   function key(e){
-    if(drag||!ready()||!e.altKey||e.ctrlKey||e.metaKey||e.shiftKey||!e.target.closest?.(HANDLE))return;
+    if(drag||!ready()||!e.altKey||e.ctrlKey||e.metaKey||e.shiftKey)return;
     const direction=horizontal?['ArrowLeft','ArrowRight']:['ArrowUp','ArrowDown'];
     if(!direction.includes(e.key))return;
     const list=rows(),source=from(e.target,list);if(!source)return;
+    if(e.target!==source.focusElement&&!e.target.matches?.(keyboardSelector))return;
     const ids=selected(source,list),peers=list.filter(r=>sameGroup(r,source)),forward=e.key===direction[1];
     const sequence=forward?peers:peers.slice().reverse(),edge=sequence.findLastIndex(r=>ids.includes(r.id));
     const target=sequence[edge+1];e.preventDefault();e.stopPropagation();
     if(target)commit(source,ids,target.id,forward,true);
   }
+  // Touch Events keep the start target even after pointer capture. Register
+  // before touch starts so the browser can cancel a pan only after the hold;
+  // changing touch-action after pointerdown would take effect next gesture.
+  const preventHeldPan=e=>{if(drag?.hold&&drag.active&&e.cancelable)e.preventDefault();};
+  if(rowSurface)root.addEventListener('touchmove',preventHeldPan,{capture:true,passive:false});
   root.addEventListener('pointerdown',begin);root.addEventListener('keydown',key);
-  return {get active(){return !!drag?.active;},cancel(){if(drag?.active)guardClick(drag);stop();},dispose(){if(disposed)return;disposed=true;stop();root.removeEventListener('pointerdown',begin);root.removeEventListener('keydown',key);live?.remove();motion?.removeEventListener?.('change',motionChanged);stopAnimations();}};
+  return {get active(){return !!drag?.active;},cancel(){if(drag?.active)guardClick(drag);stop();},dispose(){if(disposed)return;disposed=true;stop();root.removeEventListener('pointerdown',begin);root.removeEventListener('touchmove',preventHeldPan,true);root.removeEventListener('keydown',key);live?.remove();motion?.removeEventListener?.('change',motionChanged);stopAnimations();}};
 }
 module.exports=Object.freeze({bindSortable,movedOrder});

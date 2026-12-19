@@ -53,13 +53,15 @@ export interface DKDSSelectionReferences {
   range(sourceRef:DKDSSelectionReference,bounds:Record<string,unknown>,options?:{artifactRevision?:number}):DKDSSelectionReference;
 }
 export interface DKDSSortableItem {
-  id:string; element:HTMLElement; label:string; group?:string;
+  id:string; element:HTMLElement; label:string; group?:string; focusElement?:HTMLElement;
 }
 export interface DKDSPointerInteractions {
   bind(target:HTMLElement,spec:any):any;
   /** `ui.sortable` in both manifests. A gesture never commits until validated drop. */
   sortable(target:HTMLElement,spec:{
     items:()=>readonly DKDSSortableItem[]; axis?:'x'|'y'; canMove?:()=>boolean;
+    /** Also requires ui.sortable.row-surface in both manifests. */
+    rowSurface?:true;
     selectedIds?:(id:string)=>readonly string[]; canStart?:(event:PointerEvent,item:DKDSSortableItem)=>boolean;
     onMove:(move:{ids:string[];targetId:string;after:boolean})=>void;
   }):{dispose():void};
