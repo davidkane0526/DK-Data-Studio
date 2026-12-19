@@ -1,3 +1,7 @@
+# 3.72.75
+
+- Keep the native disclosure target at standard control height even with compact system fonts. Retains the AI cloud options and Project Memory and Tasks UI improvements from 3.72.74.
+
 # 3.72.74
 
 - Use the shared UI Units for Agent cloud options and the Project Memory and Tasks dialog. Keep labels and fields together on narrow screens and leave the composer usable when the viewport is short.

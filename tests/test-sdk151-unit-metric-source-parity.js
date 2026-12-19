@@ -30,7 +30,7 @@ assert.deepStrictEqual({min:BASE_METRICS.pageHeader.pageMinHeightPx,pb:BASE_METR
 // regular Header metrics without suppressing the native disclosure marker.
 has('src/styles/structure/sdk-semantic-surfaces.css','.dkds-surface-header{ box-sizing:border-box; min-width:0; padding:7px var(--dkds-visual-pad-x); }','surface header box and padding');
 has('src/styles/structure/sdk-semantic-surfaces.css','.dkds-surface-header:where(:not([data-dkds-unit-template="section-v2"][data-dkds-unit-variant="disclosure"]>summary)){ display:flex; align-items:center; gap:var(--dkds-visual-gap); }','regular surface header layout');
-has('src/styles/structure/sdk-semantic-surfaces.css','[data-dkds-unit-template="section-v2"][data-dkds-unit-variant="disclosure"]>summary.dkds-surface-header{ display:list-item; list-style-position:inside; cursor:pointer; }','native disclosure header layout');
+has('src/styles/structure/sdk-semantic-surfaces.css','[data-dkds-unit-template="section-v2"][data-dkds-unit-variant="disclosure"]>summary.dkds-surface-header{ display:list-item; min-block-size:var(--ui-control-h); align-content:center; list-style-position:inside; cursor:pointer; }','native disclosure header layout');
 has('src/styles/structure/metrics.css','--dkds-visual-gap:8px;','visual gap token');
 has('src/styles/structure/metrics.css','--dkds-visual-pad-x:10px;','visual horizontal inset token');
 has('src/styles/structure/super-top-contract.css','.dkds-action-button{min-width:30px;padding:0 10px;display:inline-flex;align-items:center;justify-content:center;gap:6px;white-space:nowrap;word-break:keep-all;overflow-wrap:normal;}','action geometry + atomic text');

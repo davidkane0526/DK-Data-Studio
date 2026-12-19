@@ -287,6 +287,8 @@ body.dkds-modern-ui .dkds-plot-legend-item:hover{
 /* Preserve the native marker and its built-in open/closed rendering. */
 [data-dkds-unit-template="section-v2"][data-dkds-unit-variant="disclosure"]>summary.dkds-surface-header{
   display:list-item;
+  min-block-size:var(--ui-control-h);
+  align-content:center;
   list-style-position:inside;
   cursor:pointer;
 }
