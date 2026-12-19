@@ -1,6 +1,6 @@
 (() => {
   const title='截屏和录屏';
-  const manifest={"id":"builtin.screen-capture","name":"截屏和录屏","version":"1.1.2","apiVersion":"1.19.0","entry":"plugin.js","enabled":true,"order":380,"description":"通过框架采集当前窗口，并设置保存文件夹、文件名前缀、录制帧率和画质。","pluginType":"extension","requiresCore":["runtime","io","status","ui.dom","ui.menus","ui.status-bar","ui.unit-templates"],"capabilities":["ui.status-bar","ui.unit-templates"],"platformPresentation":{"desktop":{"mode":"adaptive"},"mobile":{"mode":"adaptive"}}};
+  const manifest={"id":"builtin.screen-capture","name":"截屏和录屏","version":"1.1.3","apiVersion":"1.19.0","entry":"plugin.js","enabled":true,"order":380,"description":"通过框架采集当前窗口，并设置保存文件夹、文件名前缀、录制帧率和画质。","pluginType":"extension","requiresCore":["runtime","io","status","ui.dom","ui.menus","ui.status-bar","ui.unit-templates"],"capabilities":["ui.status-bar","ui.unit-templates"],"platformPresentation":{"desktop":{"mode":"adaptive"},"mobile":{"mode":"adaptive"}}};
   DKDSPlugins.define(manifest, ctx => {
     if(ctx.runtime.isAuxiliaryWindow)return;
     const capture=ctx.io.capture;
@@ -124,30 +124,34 @@
 
     function open(event){
       if(starting||ownsRecording||screenshotPending)return;
-      if(panel){showPanel(true);return;}
+      if(panel){showPanel(true);panel.setCollapsed(false);return;}
       const bounds=event.currentTarget.getBoundingClientRect();
       let collapsed=false;
-      panel=units.popover.detached({
+      const popover=units.popover.detached({
         variant:'picker',title,point:{x:bounds.left,y:bounds.bottom+4},actionHost:true,dismissOnOutside:false,
         onClose(){move?.dispose();move=null;panel=null;}
       });
-      move=units.movableWindow.adopt(panel.element,{id:'capture-window',handle:panel.header.element,persist:false});
+      move=units.movableWindow.adopt(popover.element,{id:'capture-window',handle:popover.header.element,persist:false});
       const minimizeIcon=ctx.ui.dom.create('span',{attrs:{'data-dkds-command-icon':'minimize','aria-hidden':'true'}});
-      const {button:minimize}=units.action.create(panel.header.actionHost,{
-        id:'screen-capture-minimize',variant:'quiet',direct:true,label:'',onInvoke:()=>{
-          collapsed=!collapsed;
-          panel.body.classList.toggle('hidden',collapsed);
-          minimizeIcon.dataset.dkdsCommandIcon=collapsed?'expand':'minimize';
-          const label=collapsed?'展开窗口':'缩小窗口';
-          minimize.setAttribute('aria-label',label);
-          minimize.setAttribute('aria-expanded',String(!collapsed));
-          move.clamp();
-        }
+      function setCollapsed(next){
+        if(collapsed===next)return;
+        collapsed=next;
+        popover.body.classList.toggle('hidden',collapsed);
+        minimizeIcon.dataset.dkdsCommandIcon=collapsed?'expand':'minimize';
+        minimize.setAttribute('aria-label',collapsed?'展开窗口':'缩小窗口');
+        minimize.setAttribute('aria-expanded',String(!collapsed));
+        move.clamp();
+      }
+      const {button:minimize}=units.action.create(popover.header.actionHost,{
+        id:'screen-capture-minimize',variant:'quiet',direct:true,label:'',onInvoke:()=>setCollapsed(!collapsed)
       });
       ctx.ui.dom.append(minimize,minimizeIcon);
+      popover.body.id='dkds-screen-capture-settings';
+      minimize.setAttribute('aria-controls',popover.body.id);
       minimize.setAttribute('aria-label','缩小窗口');
       minimize.setAttribute('data-dkds-tooltip-from-label','');
       minimize.setAttribute('aria-expanded','true');
+      panel=Object.freeze({...popover,setCollapsed});
       const body=units.layout.create(panel.body,{variant:'scroll-stack',geometry:{
         width:'calc(100vw - 16px)',maxWidth:'320px',maxHeight:'calc(100vh - 105px)',boxSizing:'border-box'
       }});

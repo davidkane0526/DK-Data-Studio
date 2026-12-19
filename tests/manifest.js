@@ -1,5 +1,6 @@
 module.exports = {
   "test": [
+    { "file": "tests/test-screen-capture-window-restore.js", "args": [] },
     { "file": "tests/test-agent-cloud-unit-mount.js", "args": [] },
     { "file": "tests/test-ai-memory-task-unit-mount.js", "args": [] },
     { "file": "tests/test-disclosure-native-marker.js", "args": [] },
@@ -2323,6 +2324,7 @@ module.exports = {
     }
   ],
   "check": [
+    { "file": "tests/test-screen-capture-window-restore.js", "args": [] },
     { "file": "tests/test-agent-cloud-unit-mount.js", "args": [] },
     { "file": "tests/test-ai-memory-task-unit-mount.js", "args": [] },
     { "file": "tests/test-disclosure-native-marker.js", "args": [] },

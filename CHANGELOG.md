@@ -1,3 +1,7 @@
+# 3.72.80
+
+- Reopen the existing screen capture and recording window in its expanded state from the Tools menu. Preserve capture settings, header controls, and recording behavior.
+
 # 3.72.79
 
 - Preserve scientific plot discontinuities, defer hidden chart previews, and make source-list reads independent of table size.

@@ -36,10 +36,10 @@ const EXPECTED_NON_MIGRATING_BLOBS=Object.freeze({
   "standard-transport-algorithms/plugin.js":"33ec00d2c2906c7e2bb18fc828c02b9632dfb08b",
   "standard-transport-algorithms/plugin.json":"98e6cb5e7fac747f4dd25a34039b56ec2c3614ff",
   "standard-transport-algorithms/transport-task.js":"bef97a02028af5e9dffd764fdb4403aab30e9f7a",
-  // R-20261208-024/025: language icon and the dedicated screen capture plugin.
-  "screen-capture/plugin.js":"b4f44a06b0a9e9955c105e39fadc3e99f0dfdb82",
-  "screen-capture/plugin.json":"7b00f650c9116d7a26154f34679f9b5f18e43474",
-  "screen-capture/README.md":"661b15b505ac8db38f0349deb01dfcab0c903c8b",
+  // Screen capture 1.1.3: allow only the verified restore interaction and its manifest/readme.
+  "screen-capture/plugin.js":"b9848c3127fef50857cde7a78cafc24e16baec8b",
+  "screen-capture/plugin.json":"0ded7b4d9f47e62eb6ed81ea795c5d9d7bd5f651",
+  "screen-capture/README.md":"66162e1d9703d6e5ef10b907566b568b54d9c768",
   "status-monitor/plugin.js":"21c7e5f86db15362c7df778970ca3630ce269784",
   "status-monitor/plugin.json":"01e2a661e4808c95e051094d076193632feaddf4",
   "status-monitor/theme-layout.js":"ffc71cd7445cfdbc32457035f2f96fddd8052625",
