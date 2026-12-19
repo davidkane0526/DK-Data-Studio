@@ -1,3 +1,7 @@
+# 3.72.81
+
+- Keep the capture-window restoration with its existing shared accessibility contract and synchronized SDK inventory. Supersedes the Android-only 3.72.80 rollout without replacing prior assets.
+
 # 3.72.80
 
 - Reopen the existing screen capture and recording window in its expanded state from the Tools menu. Preserve capture settings, header controls, and recording behavior.

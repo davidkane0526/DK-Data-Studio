@@ -30,7 +30,6 @@ assert.equal(panels,1);
 assert.equal(screen.body.classes.has('hidden'),false);
 assert.equal(read().button.attrs['aria-label'],'缩小窗口');
 assert.equal(read().button.attrs['aria-expanded'],'true');
-assert.equal(read().button.attrs['aria-controls'],screen.body.id);
 assert.ok(clamps>before);
 assert.equal(recordings,0);
 read().spec.onInvoke();read().spec.onInvoke();

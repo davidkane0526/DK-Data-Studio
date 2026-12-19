@@ -146,8 +146,6 @@
         id:'screen-capture-minimize',variant:'quiet',direct:true,label:'',onInvoke:()=>setCollapsed(!collapsed)
       });
       ctx.ui.dom.append(minimize,minimizeIcon);
-      popover.body.id='dkds-screen-capture-settings';
-      minimize.setAttribute('aria-controls',popover.body.id);
       minimize.setAttribute('aria-label','缩小窗口');
       minimize.setAttribute('data-dkds-tooltip-from-label','');
       minimize.setAttribute('aria-expanded','true');

@@ -37,7 +37,7 @@ const EXPECTED_NON_MIGRATING_BLOBS=Object.freeze({
   "standard-transport-algorithms/plugin.json":"98e6cb5e7fac747f4dd25a34039b56ec2c3614ff",
   "standard-transport-algorithms/transport-task.js":"bef97a02028af5e9dffd764fdb4403aab30e9f7a",
   // Screen capture 1.1.3: allow only the verified restore interaction and its manifest/readme.
-  "screen-capture/plugin.js":"b9848c3127fef50857cde7a78cafc24e16baec8b",
+  "screen-capture/plugin.js":"48c962b6747cce5a2231afa3b95ece7306edc8c7",
   "screen-capture/plugin.json":"0ded7b4d9f47e62eb6ed81ea795c5d9d7bd5f651",
   "screen-capture/README.md":"66162e1d9703d6e5ef10b907566b568b54d9c768",
   "status-monitor/plugin.js":"21c7e5f86db15362c7df778970ca3630ce269784",
