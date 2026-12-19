@@ -1,0 +1,53 @@
+name: DKDS Tauri desktop branch preview
+on:
+  push:
+    branches: [feat/tauri-rust-desktop]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    if: github.ref == 'refs/heads/feat/tauri-rust-desktop'
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Stage and test the existing renderer
+        run: |
+          npm install --ignore-scripts --no-package-lock --no-audit --no-fund
+          node scripts/prepare-tauri-desktop.cjs
+          node --test tests/tauri-project-host.test.cjs
+      - name: Test and compile the production Rust host
+        run: |
+          rustup toolchain install stable --profile minimal
+          cargo +stable test --manifest-path src-tauri/Cargo.toml
+          cargo +stable build --release --manifest-path src-tauri/Cargo.toml --features custom-protocol
+      - name: Smoke-test the Windows preview window
+        shell: pwsh
+        run: |
+          $process = Start-Process -PassThru -FilePath "src-tauri/target/release/dkds-tauri-desktop.exe"
+          try {
+            $window = $false
+            for ($i = 0; $i -lt 30; $i++) {
+              Start-Sleep -Seconds 1
+              $process.Refresh()
+              if ($process.HasExited) { throw "Tauri window exited before start: $($process.ExitCode)" }
+              if ($process.MainWindowTitle -like "*Tauri preview*") { $window = $true; break }
+            }
+            if (-not $window) { throw "The expected native Tauri window did not open." }
+          } finally {
+            if (-not $process.HasExited) {
+              [void]$process.CloseMainWindow()
+              if (-not $process.WaitForExit(8000)) { Stop-Process -Id $process.Id }
+            }
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DKDS-Tauri-Windows-branch-preview
+          path: src-tauri/target/release/dkds-tauri-desktop.exe
+          if-no-files-found: error

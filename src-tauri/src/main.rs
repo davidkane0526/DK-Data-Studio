@@ -1,0 +1,71 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod project;
+
+use base64::{engine::general_purpose::STANDARD, Engine};
+use project::Projects;
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+use tauri::{AppHandle, Manager, State, WebviewWindow};
+use tauri_plugin_dialog::DialogExt;
+
+#[derive(Serialize)]
+struct ProjectBytes {
+    path: String,
+    base64: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct SaveRequest {
+    mode: String,
+    path: Option<PathBuf>,
+    default_name: String,
+    content: String,
+}
+
+fn local_main(window: &WebviewWindow) -> Result<(), String> {
+    let url = window.url().map_err(|e| e.to_string())?;
+    let local = matches!((url.scheme(), url.host_str()), ("tauri", Some("localhost")) | ("http" | "https", Some("tauri.localhost")));
+    if window.label() != "main" || !local || url.path() != "/src/index.html" {
+        return Err("Project access is limited to the bundled main window.".into());
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn project_open(app: AppHandle, window: WebviewWindow, files: State<'_, Projects>) -> Result<Option<ProjectBytes>, String> {
+    local_main(&window)?;
+    let picked = app.dialog().file().add_filter("DK Data Studio project", &["json"]).blocking_pick_file();
+    let Some(picked) = picked else { return Ok(None); };
+    let (path, bytes) = files.open(&picked.into_path().map_err(|e| e.to_string())?)?;
+    Ok(Some(ProjectBytes { path: path.to_string_lossy().into(), base64: STANDARD.encode(bytes) }))
+}
+
+#[tauri::command]
+async fn project_save(app: AppHandle, window: WebviewWindow, files: State<'_, Projects>, request: SaveRequest) -> Result<Option<String>, String> {
+    local_main(&window)?;
+    if !matches!(request.mode.as_str(), "current" | "saveAs") {
+        return Err("Unknown project save mode.".into());
+    }
+    let direct = request.mode == "current" && request.path.is_some();
+    let path = if let Some(path) = request.path.filter(|_| direct) {
+        path
+    } else {
+        let safe = request.default_name.chars().map(|c| if c.is_control() || r#"\/:*?"<>|"#.contains(c) { '_' } else { c }).take(128).collect::<String>();
+        let Some(picked) = app.dialog().file().set_file_name(safe).add_filter("DK Data Studio project", &["json"]).blocking_save_file() else { return Ok(None); };
+        picked.into_path().map_err(|e| e.to_string())?
+    };
+    let recovery = app.path().app_local_data_dir().map_err(|e| e.to_string())?.join("project-recovery");
+    let saved = files.save(&path, direct, request.content.as_bytes(), &recovery)?;
+    Ok(Some(saved.to_string_lossy().into()))
+}
+
+fn main() {
+    tauri::Builder::default()
+        .manage(Projects::default())
+        .plugin(tauri_plugin_dialog::init())
+        .invoke_handler(tauri::generate_handler![project_open, project_save])
+        .run(tauri::generate_context!())
+        .expect("launch native DKDS Tauri preview");
+}

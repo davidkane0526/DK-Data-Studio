@@ -9,7 +9,7 @@
       const root=document.documentElement;
       const query=new URLSearchParams(location.search);
       const mobile=!!window.ReactNativeWebView?.postMessage||query.has('reactNative');
-      const host=mobile?'mobile':(window.electronAPI?'desktop':'web');
+      const host=mobile?'mobile':(window.electronAPI||window.__TAURI__?.core?.invoke?'desktop':'web');
       root.dataset.dkdsHost=host;
       root.classList.toggle('react-native-client',host==='mobile');
       try{Object.defineProperty(window,'__DKDS_HOST_KIND__',{value:host,writable:false,configurable:false,enumerable:false});}
@@ -270,6 +270,7 @@
               <div class="menu-anchor import-source-anchor" data-menu-align="right">
                 <button id="importSourceBtn" class="dkds-action-button primary menu-trigger import-source-trigger dkds-split-action-caret" type="button" data-menu-target="importSourceMenu" aria-label="选择导入来源" aria-haspopup="true" aria-expanded="false">▾</button>
                 <div id="importSourceMenu" class="command-menu hidden">
+                  <button id="tauriOpenProjectBtn" type="button" class="hidden">打开 DKDS 工程…</button>
                   <button id="importDocumentReferenceBtn" type="button" class="hidden">添加 PDF 文档引用…</button>
                   <div data-plugin-menu="import-data"></div>
                 </div>
@@ -669,6 +670,7 @@
   <script src="../node_modules/d3/dist/d3.min.js"></script>
   <script src="core/project/format.js"></script>
   <script src="project-importers/compatibility-gateway.js"></script>
+  <script src="core/host/tauri-project-host.js"></script>
   <script src="core/host/mobile-plugin-package.js"></script>
   <script src="core/host/native-user-intent.js"></script>
   <script src="core/host/mobile-interface-viewport.js"></script>

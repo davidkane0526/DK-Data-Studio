@@ -1,0 +1,32 @@
+# DKDS 桌面宿主迁移：Tauri / Rust
+
+独立分支 `feat/tauri-rust-desktop`。这不是正式版，也不是 Electron 全量平替。现有 Web、Android、DKTS 和签名更新不变。
+
+## 当前分支做什么
+
+- 用 Tauri 2 / WebView2 启动同一套 DKDS 页面、插件索引和 SDK，不重写科学逻辑或界面。
+- 先将主窗口的工程打开、保存和另存为移到 Rust。仍由共享格式解码器处理历史工程和字符编码；保存仍用 DKDS 工程 schema 3。Tauri 不冒充 Electron，也不暴露 Shell、网络命令或通用文件 IPC。
+- 原位保存仅允许由本会话选择或保存过的项目路径，检测外部改写后拒绝，保存前保留旧数据独立快照，再以同目录临时文件替换。另存为不覆盖已有文件。预览版仅处理 `.dkds.json`，单文件上限 128 MiB。
+- 在导入下拉菜单使用「打开 DKDS 工程…」，工程保存仍走原按钮。预览只用副本测试；未迁移 Electron 的退出联锁、完整恢复策略及数据文件原生读取。
+
+## 在 Windows 构建
+
+装好 Rust、MSVC Build Tools（Desktop development with C++）和 WebView2。Node.js 22 以上。
+
+```powershell
+npm install --ignore-scripts --no-package-lock
+node scripts/prepare-tauri-desktop.cjs
+node --test tests/tauri-project-host.test.cjs
+cargo test --manifest-path src-tauri/Cargo.toml
+cargo build --release --manifest-path src-tauri/Cargo.toml --features custom-protocol
+.\src-tauri\target\release\dkds-tauri-desktop.exe
+```
+
+分支 CI 只上传内测 EXE 到 Actions（无签名、无安装器、不触碰线上）；不覆盖正式版。
+
+## 停用 Electron 之前的验收顺序
+
+1. Windows 真机开同版本和旧项目副本：大表、中文路径、编码、历史迁移、保存后重开、外部改写冲突、异常关闭。
+2. 原生 CSV/文本分块 I/O、导出和剪贴板、SDK 插件 ZIP 安装与隔离窗口，使用现有 Core API，不添加产品专用旁路。
+3. 迁移 MCP、凭证、局域网和仪器 TCP；先验证回包/取消/重复请求和接线安全，不连接真机作为开发默认。
+4. 迁移录屏等 Windows 专有功能及签名安装、自动更新；做新旧工程、现有插件和旧用户设置的迁移验证，再决定何时切换。

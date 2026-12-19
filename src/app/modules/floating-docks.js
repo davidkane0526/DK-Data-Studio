@@ -59,6 +59,11 @@ document.querySelectorAll('.panel-close').forEach(b=>b.onclick=()=>{
 $('#openBtn').onclick=()=>openImportWorkbench(); $('#saveProjectBtn').onclick=saveProject;
 const dataCenterSystemBtn=$('#dataCenterSystemBtn');if(dataCenterSystemBtn)dataCenterSystemBtn.onclick=()=>openPluginActivityWindow('data-center');
 $('#importChooseFilesBtn').onclick=addImportFiles;
+const tauriOpen=$('#tauriOpenProjectBtn');
+if(tauriOpen&&window.DKDSTauriProjectHost){
+  tauriOpen.classList.remove('hidden');
+  tauriOpen.onclick=async()=>{if(await deps.projects.openProject())closeImportWorkbench();};
+}
 const addDocumentReference=$('#importDocumentReferenceBtn');
 if(addDocumentReference&&typeof window.electronAPI?.pickPdfReference==='function'){
   addDocumentReference.classList.remove('hidden');

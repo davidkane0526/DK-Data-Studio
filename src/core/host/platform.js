@@ -23,7 +23,7 @@
     const {size,orientation}=classifyViewport(w,h);
 
     return {
-      runtime: webClient ? 'web' : 'electron',
+      runtime: window.DKDSTauriProjectHost ? 'tauri' : webClient ? 'web' : 'electron',
       android,
       standalone,
       width: w,
@@ -52,7 +52,7 @@
       'dkds-size-compact','dkds-size-medium','dkds-size-large',
       'dkds-pointer-coarse','dkds-pointer-fine',
       'dkds-orientation-portrait','dkds-orientation-landscape',
-      'dkds-runtime-web','dkds-runtime-electron',
+      'dkds-runtime-web','dkds-runtime-electron','dkds-runtime-tauri',
       'dkds-platform-android'
     ]) root.classList.remove(c);
 

@@ -35,3 +35,7 @@ mobile/assets/adaptive-icon.png
 # Python authoring/generator caches.
 __pycache__/
 *.py[cod]
+
+# Isolated Tauri preview build products.
+src-tauri/target/
+src-tauri/gen/

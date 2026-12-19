@@ -2,6 +2,7 @@
 const {$, state}=require('./context');
 const {diffArtifactRows, projectBaseName, pushArtifactDeltaToActivityWindows, setStatus, snapshotArtifactRows}=require('./foundation');
 let deps=null;
+const projectHost=()=>window.DKDSTauriProjectHost||window.electronAPI;
 function configure(next){deps=next;return module.exports;}
 const activeProjectHistory=(...args)=>deps.projectTabs.activeProjectHistory(...args);
 const activeProjectTab=(...args)=>deps.projectTabs.activeProjectTab(...args);
@@ -63,7 +64,7 @@ function chooseProjectSaveMode(){
   const projectName=$('#projectSaveChoiceProjectName');
   const currentName=state.projectPath?projectBaseName(state.projectPath):'';
   if(projectName){projectName.textContent=currentName||'未命名项目';projectName.title=currentName||'尚未保存到项目文件';}
-  if(window.electronAPI?.isWebClient){
+  if(projectHost()?.isWebClient){
     hint.textContent=currentName
       ? `当前工程：${currentName}。网页版工程内容与桌面版一致；浏览器允许原位写入时会直接覆盖，否则保存当前会下载同名工程文件。`
       : '网页版工程内容与桌面版一致；首次保存会选择文件位置，普通 HTTP 局域网页在浏览器限制下可能改为下载工程文件。';
@@ -112,7 +113,7 @@ async function saveProject(options={}){
   // Pair the saved bytes with their actual data revision before a file chooser
   // or async write gives further edits (or another tab) a chance to run.
   const checkpoint=deps.projectTabs.captureProjectCheckpoint?.(tab,project,true);
-  const saved=await window.electronAPI.saveProject({
+  const saved=await projectHost().saveProject({
     mode,
     path:state.projectPath,
     defaultName:state.projectPath?`${projectBaseName(state.projectPath)}.dkds.json`:'dk_data_project.dkds.json',
@@ -127,7 +128,7 @@ async function saveProject(options={}){
     if(activeProjectTab()===tab)deps.projectTabs.scheduleProjectDirtyCheck?.(tab);
     renderProjectTabs();
     const verb=mode==='saveAs'?'工程已另存为':'工程已保存';
-    const browserDownload=window.electronAPI?.isWebClient&&String(saved).startsWith('web://');
+    const browserDownload=projectHost()?.isWebClient&&String(saved).startsWith('web://');
     setStatus(`${verb}：${saved}${browserDownload?'（浏览器下载模式）':''}`);
     return saved;
   }
@@ -211,7 +212,7 @@ async function showProjectOpenFailure(err){
 
 async function openProject(){
   try{
-    const r=await window.electronAPI.openProject();
+    const r=await projectHost().openProject();
     if(!r)return false;
     return openProjectPayload(r);
   }catch(err){
