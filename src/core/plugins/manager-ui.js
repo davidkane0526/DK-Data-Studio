@@ -550,7 +550,8 @@
   async function copyDiagnostics(){
     const text=JSON.stringify(window.DKDSPlugins?.diagnostics?.()||{},null,2);
     try{
-      if(window.electronAPI?.copyText)await window.electronAPI.copyText(text);
+      if(window.DKDSTauriProjectHost){if(!await window.DKDSIO.clipboard.writeText(text))throw Error('剪贴板未写入。');}
+      else if(window.electronAPI?.copyText)await window.electronAPI.copyText(text);
       else await navigator.clipboard.writeText(text);
       state.host?.setStatus?.('插件诊断信息已复制到剪贴板。');
     }catch(err){

@@ -357,7 +357,7 @@
     const folder=$('#automationTestFolderBtn');if(folder)folder.disabled=!window.electronAPI?.diagnosticsOpenFolder;
   }
 
-  async function copyLatest(){if(!state.latest)return false;const text=JSON.stringify(state.latest,null,2);await (window.electronAPI?.copyText?.(text)||navigator.clipboard.writeText(text));state.host?.setStatus?.('自动化测试日志已复制。');return true;}
+  async function copyLatest(){if(!state.latest)return false;const text=JSON.stringify(state.latest,null,2);const ok=await (window.DKDSTauriProjectHost?window.DKDSIO.clipboard.writeText(text):(window.electronAPI?.copyText?.(text)||navigator.clipboard.writeText(text)));if(ok===false)return false;state.host?.setStatus?.('自动化测试日志已复制。');return true;}
   async function openFolder(){if(!window.electronAPI?.diagnosticsOpenFolder)return false;await window.electronAPI.diagnosticsOpenFolder();return true;}
   function open(){state.host?.openAnalysisPage?.('automationTestPage');render();}
 

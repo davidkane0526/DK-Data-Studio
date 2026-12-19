@@ -401,7 +401,7 @@ function escapeHtml(s){ return String(s ?? '').replace(/[&<>"']/g,c=>({'&':'&amp
 function csvCell(v){ const s=String(v??''); return /[",\n]/.test(s)?`"${s.replace(/"/g,'""')}"`:s; }
 function safeName(s){ return String(s).replace(/[\\/:*?"<>|]/g,'_'); }
 async function copyTextToClipboard(text,label='数据'){
-  const ok=await window.electronAPI.copyText(String(text??''));
+  const ok=await (window.DKDSTauriProjectHost?window.DKDSIO.clipboard.writeText(text):window.electronAPI.copyText(String(text??'')));
   if(ok)setStatus(`${label}已复制到剪贴板。`);
   return ok;
 }

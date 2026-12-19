@@ -34,7 +34,7 @@ try{
       throw Error('Missing/invalid staged entry asset: '+ref);
   }
   fs.writeFileSync(html,head,'utf8');
-  for(const name of ['src/generated/runtime/app.js','src/generated/plugin-index.js','src/core/host/tauri-project-host.js','src/core/host/tauri-data-host.js','src/core/host/tauri-close-host.js','src/core/host/tauri-export-host.js'])
+  for(const name of ['src/generated/runtime/app.js','src/generated/plugin-index.js','src/core/host/tauri-project-host.js','src/core/host/tauri-data-host.js','src/core/host/tauri-close-host.js','src/core/host/tauri-export-host.js','src/core/host/tauri-clipboard-host.js'])
     if(!fs.statSync(path.join(temp,name)).isFile())throw Error('Missing staged renderer '+name);
   fs.rmSync(out,{recursive:true,force:true});
   fs.renameSync(temp,out);

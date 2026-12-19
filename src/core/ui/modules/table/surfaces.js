@@ -150,6 +150,9 @@ const {selectionReferences}=require('../selection/data-interaction');
     }
     async copyText(text){
       const value=String(text??'');
+      if(window.DKDSTauriProjectHost){
+        try{const ok=await window.DKDSIO.clipboard.writeText(value);if(ok)hostState.status?.('已复制表格内容。');return !!ok;}catch{return false;}
+      }
       try{if(window.electronAPI?.copyText){const ok=await window.electronAPI.copyText(value);if(ok)hostState.status?.('已复制表格内容。');return !!ok;}}catch{}
       try{if(navigator.clipboard?.writeText){await navigator.clipboard.writeText(value);hostState.status?.('已复制表格内容。');return true;}}catch{}
       try{const area=document.createElement('textarea');area.value=value;tableSet(area,'position','fixed','core.table-clipboard-probe');tableSet(area,'left','-10000px','core.table-clipboard-probe');tableSet(area,'top','-10000px','core.table-clipboard-probe');document.body.appendChild(area);area.select();const ok=document.execCommand?.('copy')!==false;area.remove();if(ok)hostState.status?.('已复制表格内容。');return ok;}catch{return false;}
