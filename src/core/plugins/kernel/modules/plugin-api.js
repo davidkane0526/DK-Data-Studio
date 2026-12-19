@@ -172,7 +172,8 @@ const {packagesFor}=require('./package-scope');
       runtime: Object.freeze({
         appVersion:String(state.host?.appVersion||''),
         isAuxiliaryWindow:!!state.host?.isAuxiliaryWindow,
-        isWebClient:!!state.host?.isWebClient
+        isWebClient:!!state.host?.isWebClient,
+        supportsExistingDataProtection:typeof window.DKDSAutomationDataPolicy?.allows==='function'
       }),
       status: Object.freeze({set:text=>state.host?.setStatus?.(String(text??''))}),
       events: {

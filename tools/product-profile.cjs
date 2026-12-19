@@ -33,7 +33,10 @@ function validate(input){
  if(!Array.isArray(events)||events.length>8||new Set(events).size!==events.length||events.includes('dkds:prepare-to-close'))
   throw Error('Invalid product profile: olderCloseEvents');
  const olderCloseEvents=Object.freeze(events.map(s=>text(s,/^[a-zA-Z][a-zA-Z0-9_.-]*:prepare-to-close$/,'olderCloseEvents')));
- return Object.freeze({schema,name,appId,defaultWorkspace,olderCloseEvents,update:channel(input.update)});
+ if(input.protectExistingData!==undefined&&typeof input.protectExistingData!=='boolean')
+  throw Error('Invalid product profile: protectExistingData');
+ return Object.freeze({schema,name,appId,defaultWorkspace,olderCloseEvents,update:channel(input.update),
+  ...(input.protectExistingData===true?{protectExistingData:true}:{})});
 }
 function install(profile){
  Object.freeze(profile.olderCloseEvents);

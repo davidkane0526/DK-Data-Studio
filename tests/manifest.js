@@ -1679,6 +1679,10 @@ module.exports = {
       "args": []
     },
     {
+      "file": "tests/test-automation-existing-data-guard.js",
+      "args": []
+    },
+    {
       "file": "tests/test-automation-test-center-v345.js",
       "args": []
     },
@@ -3794,6 +3798,10 @@ module.exports = {
     },
     {
       "file": "tests/test-data-type-selection-v345.js",
+      "args": []
+    },
+    {
+      "file": "tests/test-automation-existing-data-guard.js",
       "args": []
     },
     {

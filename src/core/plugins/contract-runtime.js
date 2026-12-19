@@ -20,6 +20,7 @@
   const hasUnitPresentation=api=>PRESENTATION_METHODS.every(([part,method])=>typeof api?.ui?.unitTemplates?.[part]?.[method]==='function');
   const REQUIREMENTS=Object.freeze({
     'runtime':api=>!!api?.runtime,
+    'runtime.automation-data-protection':api=>api?.runtime?.supportsExistingDataProtection===true,
     'events':api=>!!api?.events,
     'status':api=>!!api?.status,
     'io':api=>!!api?.io,

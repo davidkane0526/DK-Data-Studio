@@ -61,6 +61,7 @@
       "items": {
         "enum": [
           "runtime",
+          "runtime.automation-data-protection",
           "events",
           "status",
           "io",

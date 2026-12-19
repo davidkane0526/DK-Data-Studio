@@ -28,6 +28,8 @@
   }
   function descriptor(row){return {id:row.id,mcpName:row.mcpName,domain:row.domain,title:row.title,description:row.description,version:row.version,readOnly:row.readOnly,destructive:row.destructive,network:row.network,filesystem:row.filesystem,pluginAuthoring:row.pluginAuthoring,inputSchema:clone(row.inputSchema)};}
   const workflowProxy=()=>window.DKDSCapabilities?.localProxy?.('studio.workflow');
+  // A derived product may enforce this boundary even while the workflow provider is inactive.
+  const protectsExistingData=()=>window.DKDSProduct?.protectExistingData===true||workflowProxy()?.protectExistingData?.()===true;
   const workflowTools=()=>(workflowProxy()?.tools?.()||[]).map(tool=>({
     ...tool,domain:'studio',title:tool.id,mcpName:tool.id.replaceAll('.','_'),destructive:!tool.readOnly
   }));
@@ -52,6 +54,10 @@
       context={...context,[workflowOwner]:{...scope,current}};
     }
     const commandId=name==='commands.run'?String(args.id||''):name;
+    const protect=automated&&protectsExistingData();
+    if(protect&&!window.DKDSAutomationDataPolicy?.allows(name,args,tools.get(name),workflowTools().find(item=>item.id===commandId)))
+      throw Object.assign(new Error('不能用 AI 覆盖、删除已有数据或绕过数据保护。可读取或保存为新结果。'),{code:'EXISTING_DATA_PROTECTED'});
+
     if(automated&&!context.aiPresence&&window.DKDSAiPresence&&!window.DKDSAIWindowActions?.routes(name,args)){
       const row=workflowTools().find(item=>item.id===commandId)||tools.get(commandId);
       return window.DKDSAiPresence.run(name,args||{},row?.readOnly===true,()=>call(id,args,{...context,aiPresence:true}),source,current,()=>host.aiWindowScope?.());
@@ -206,6 +212,8 @@ const row=tools.get(text(id));if(!row)throw new Error(`Studio kernel tool not fo
       if(source==='ai-agent')step.environment.agent={provider,model,runId,execution:'local'};
       step.inputs=[table.id];step.outputs=[out.id];step.environment.input=input;
     }
+    if(automationSource(context?.source)&&protectsExistingData()&&store.get(out.id))
+      throw Object.assign(new Error('结果 ID 已存在，不能覆盖旧数据。'),{code:'EXISTING_DATA_PROTECTED'});
     const saved=requireHost('artifactUpsert')(out,clean?args.label||'AI 清洗 · '+table.name:'AI 公式列 · '+args.name);
     return args.summaryOnly?{id:out.id,name:out.name,rowCount:out.rowCount,input,
       artifactRevision:store.artifactRevision(out.id),fingerprint:store.fingerprint(out.id)}:saved;

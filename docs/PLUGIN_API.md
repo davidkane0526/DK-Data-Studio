@@ -826,3 +826,7 @@ workbench.registerPrime({
   sizing: 'fill', chrome: false, defaultPlacement: 'left', placements: ['left']
 });
 ```
+
+### Protect existing data from automation
+
+`runtime.automation-data-protection` requires the shared Studio Kernel policy for Agent and MCP calls. A derived product can enable the policy through its build-time profile (`protectExistingData: true`), including while the workflow provider is unavailable. A workflow provider may also opt in with `studio.workflow.protectExistingData()`. The kernel allows bounded read tools, new project setup, audited workflow operations whose descriptors attest `preservesExistingData: true`, and creation of new derived results. It rejects unaudited dispatch, existing data replacement/removal, generic file or plugin writes, replay, and broad UI or capability invocation. Manual app operations are unchanged. This is a Studio boundary, not an operating-system sandbox.
