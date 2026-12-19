@@ -26,7 +26,21 @@
     upsert(input,options={}){
       const next=normEntity(input,options.owner);const previous=this.rows.get(next.id);
       if(previous){next.owner=String(input?.owner||previous.owner||next.owner);next.type=String(input?.type||input?.kind||previous.type||next.type);next.label=String(input?.label||input?.name||previous.label||next.label);next.parents=input?.parents||input?.parentId||input?.parent?next.parents:previous.parents.slice();next.ref=input?.ref===undefined?clone(previous.ref):next.ref;next.value=input?.value===undefined?clone(previous.value):next.value;next.metadata={...(previous.metadata||{}),...(next.metadata||{})};next.provenance=Array.isArray(input?.provenance)?next.provenance:clone(previous.provenance||[]);next.state={...(previous.state||{}),...(input?.state||{})};for(const key of flagNames)if(input?.[key]!==undefined)next.state[key]=key==='visible'?input[key]!==false:!!input[key];if(sameEntity(previous,next))return this.get(previous.id);next.revision=(previous.revision||0)+1;}
-      this.rows.set(next.id,next);this.rebuildRelations();this.emit({type:previous?'upsert':'add',entity:this.get(next.id)});return this.get(next.id);
+      this.rows.set(next.id,next);
+      // A newly inserted row is last in registry order. Append just its edges:
+      // rebuilding every existing edge for each new record makes N inserts quadratic.
+      if(!previous){
+        for(const parent of next.parents){
+          let siblings=this.children.get(parent);
+          if(!siblings)this.children.set(parent,siblings=new Set());
+          siblings.add(next.id);
+        }
+      }else if(previous.parents.length!==next.parents.length||previous.parents.some((parent,index)=>parent!==next.parents[index])){
+        // Reparenting an older row must retain registry order among its new siblings.
+        // Rebuild in that relatively rare case; a label, state or value update cannot change edges.
+        this.rebuildRelations();
+      }
+      this.emit({type:previous?'upsert':'add',entity:this.get(next.id)});return this.get(next.id);
     }
     ensure(input,options={}){const id=normId(input?.id||input?.key||input);return id&&this.rows.has(id)?this.get(id):this.upsert(input,options);}
     get(id){const row=this.rows.get(normId(id));return row?clone(row):null;}

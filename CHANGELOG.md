@@ -1,3 +1,9 @@
+# 3.72.78
+
+- Scientific curves can start a new segment at a retained source point without joining missing samples or creating another legend entry.
+- Skip automatic Data Center chart work while its view is hidden. The latest preview appears when visible; explicit export and point selection are preserved.
+- Opening the source catalog no longer clones every data table. Bulk insertion updates new entity relationships without rebuilding the existing graph for each point.
+
 # 3.72.77
 
 - Keep the 3.72.76 Layout and accessibility fixes. Harden the Windows packaged-shutdown release gate: account for child processes in an isolated Job Object and fail within an explicit deadline without touching unrelated processes.

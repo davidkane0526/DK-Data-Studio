@@ -3,7 +3,7 @@
 // engine. No Playwright, downloaded browser, user profile, transferred file or native bridge.
 const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),{spawnSync}=require('node:child_process');
 const root=path.resolve(__dirname,'../..'),origin='https://host-unit.invalid';
-const tests=['test-agent-cloud-unit-mount.js','test-ai-memory-task-unit-mount.js','test-disclosure-native-marker.js','test-layout-alignment-mount.js','test-host-control-conformance.js','test-host-surface-control-names.js'];
+const tests=['test-agent-cloud-unit-mount.js','test-ai-memory-task-unit-mount.js','test-disclosure-native-marker.js','test-layout-alignment-mount.js','test-host-control-conformance.js','test-host-surface-control-names.js','test-scientific-curve-breaks-mount.js'];
 function run(file){
   const test=path.basename(file);
   if(!tests.includes(test))throw Error('Unknown host Unit test: '+test);

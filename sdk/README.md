@@ -765,3 +765,7 @@ moves from the existing focusable surface or handle. Set `focusElement` on the d
 if the row's existing keyboard target differs. Escape/pointer cancel discards the gesture. Call `.dispose()` before
 replacing the container. Core owns the pointer ghost, count, insertion mark, edge scrolling,
 and motion preference; do not clone or restyle a second drag overlay in a plugin.
+
+### Discontinuous scientific curves
+
+For a Unit-owned curve plot, keep a single series and set `breakBefore: true` on the first finite raw point following each gap. Add `ui.scientific-plot.break-before` to `requiresCore` in both manifests. Lines and their hit targets break there; the post-gap sample keeps its marker and hover record. This flag is not a synthetic row or a separate legend series.

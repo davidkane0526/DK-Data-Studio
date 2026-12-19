@@ -11,6 +11,24 @@ function selectionPresentation(selection,attribute,value,component='scientific-m
 
 const {bindMarkerInput,projectedMarkerSubject,resolveMarkerHit}=require('./marker-input');
 
+// A break starts a subpath *at* a real sample; it does not delete that sample or
+// create a synthetic one. Keep D3's defined predicate (e.g. non-displayable log
+// values), path serialization, marker indices and the single curve/legend identity.
+function scientificLinePath(points,line){
+  // No allocation on the common unbroken path. The null token is private to
+  // D3's defined predicate; it is never bound to the DOM, exported, or picked.
+  let separated=null;
+  for(let i=1;i<points.length;i++){
+    const p=points[i];
+    if(p.raw?.breakBefore===true){
+      if(!separated)separated=points.slice(0,i);
+      separated.push(null);
+    }
+    if(separated)separated.push(p);
+  }
+  return line(separated||points);
+}
+
 function applyScientificCurveRender(ScientificCurveSurface){
   class ScientificCurveRenderMixin {
     render(reason='render'){
@@ -54,14 +72,15 @@ function applyScientificCurveRender(ScientificCurveSurface){
       if(!colorScale){colorScale=this.spec.colorScale?.({d3,extent,curves,values})||d3.scaleSequential(d3.interpolateTurbo).domain(extent);this.colorScaleState={key:colorScaleKey,scale:colorScale};this.spec.onColorScale?.(colorScale,{curves,extent,values});}
       const colorById=new Map(curves.map((curve,index)=>[String(curve.id),curve.color||(this.finite(curve.colorValue)?colorScale(Number(curve.colorValue)):this.categoricalColor(index))]));this.renderLegend({...legendMetrics,entries:this.legendEntries(allCurves)},allCurves);
       for(const curve of curves)this.ensureEntity(curve?.entityId||curve?.id);const selectedCurveIds=this.selectedCurveIds(),selectedCurveId=[...selectedCurveIds][0]||'',hasCurveSelection=selectedCurveIds.size>0,selectionVisuals=this.selectionVisuals(),dataLayer=svg.append('g').attr('clip-path',`url(#${clipId})`);
-      const lineFor=scale=>d3.line().defined(p=>this.finite(p.x)&&this.yDisplayable(p.y)).x(p=>x(p.x)).y(p=>scale(this.yDisplayValue(p.y))),lines=new Map([[y,lineFor(y)],...(y2?[[y2,lineFor(y2)]]:[])]);
+      const lineFor=scale=>d3.line().defined(p=>p!==null&&this.finite(p.x)&&this.yDisplayable(p.y)).x(p=>x(p.x)).y(p=>scale(this.yDisplayValue(p.y))),lines=new Map([[y,lineFor(y)],...(y2?[[y2,lineFor(y2)]]:[])]);
       const marked=curves.filter(curve=>curve.pointMarks),markRadius=marked.length?this.pointMarkRadius(marked.map(curve=>normalized.get(String(curve.id))||[]),x,y,innerW,innerH):0;
       for(const curve of curves){
         const curveY=yFor(curve),line=lines.get(curveY),points=normalized.get(String(curve.id))||[],active=selectedCurveIds.has(String(curve.id)),color=colorById.get(String(curve.id))||this.categoricalColor(0),dash=curve.dash??(Number(curve.direction)<0?'7 4':null);
         const opacity=curve.opacity??(hasCurveSelection?(active?Number(selectionVisuals.curveActiveOpacity):Number(selectionVisuals.curveInactiveOpacity)):.74),strokeWidth=curve.strokeWidth??(hasCurveSelection?(active?Number(selectionVisuals.curveActiveWidth):Number(selectionVisuals.curveInactiveWidth)):1.25);
-        dataLayer.append('path').datum(points).attr('class',`dkds-scientific-curve ${hasCurveSelection?(active?'is-focused':'is-dimmed'):''}`).attr('d',line).call(selectionPaint,'stroke',color).call(selectionPaint,'stroke-width',strokeWidth).call(selectionPaint,'stroke-dasharray',dash).call(selectionPaint,'opacity',opacity);
+        const path=scientificLinePath(points,line);
+        dataLayer.append('path').datum(points).attr('class',`dkds-scientific-curve ${hasCurveSelection?(active?'is-focused':'is-dimmed'):''}`).attr('d',path).call(selectionPaint,'stroke',color).call(selectionPaint,'stroke-width',strokeWidth).call(selectionPaint,'stroke-dasharray',dash).call(selectionPaint,'opacity',opacity);
         if(curve.pointMarks&&markRadius)dataLayer.append('path').attr('class','dkds-scientific-point-marks').attr('d',this.pointMarksPath(points,x,curveY,margin.left-markRadius,margin.top-markRadius,margin.left+innerW+markRadius,margin.top+innerH+markRadius)).call(selectionPresentation,'pointer-events','none').call(selectionPaint,'fill','none').call(selectionPaint,'stroke',color).call(selectionPaint,'stroke-width',markRadius*2).call(selectionPaint,'stroke-linecap','round').call(selectionPaint,'opacity',hasCurveSelection&&!active?opacity:.95);
-        dataLayer.append('path').datum(points).attr('class','dkds-scientific-curve-hit').attr('d',line)
+        dataLayer.append('path').datum(points).attr('class','dkds-scientific-curve-hit').attr('d',path)
           .on('click',(event)=>{event.stopPropagation();this.legendSelectedId=String(curve?.id||'');this.renderLegend({...legendMetrics,entries:this.legendEntries(allCurves)},allCurves);const [px]=d3.pointer(event,node),xValue=x.invert(px),index=this.nearestIndex(points,xValue),point=points[index],payload={curve,x:xValue,index:Number(point?.sourceIndex??index),point:point?.raw||point,event,surface:this,source:'curve-hit'};const decision=this.routeInteraction('click','curve',event,payload,{targetId:curve?.id});if(decision.handled)return;if(decision.intent==='select'){payload.additive=decision.binding?.selectionMode==='additive';if(this.spec.onCurveSelect)this.spec.onCurveSelect(payload);else if(this.spec.selectionTarget==='point')this.selectPoint(curve,point,index,{source:this.spec.source||'scientific-curve-point',additive:payload.additive});else this.selectEntity(curve?.entityId||curve?.id,{source:this.spec.source||'scientific-curve',additive:payload.additive,value:curve?.source||curve});}else if(decision.intent==='activate')this.spec.onCurveDoubleClick?.(payload);else if(decision.intent==='command'&&this.spec.onCurveModifiedClick)this.spec.onCurveModifiedClick(payload);})
           .on('dblclick',event=>{event.preventDefault();event.stopPropagation();const payload={curve,event,surface:this,source:'curve-hit'};const decision=this.routeInteraction('double-click','curve',event,payload,{targetId:curve?.id});if(decision.handled)return;if(decision.intent==='activate'){if(this.spec.onCurveDoubleClick)this.spec.onCurveDoubleClick(payload);else this.selectEntity(curve?.entityId||curve?.id,{source:this.spec.source||'scientific-curve-double',value:curve?.source||curve});}});
       }

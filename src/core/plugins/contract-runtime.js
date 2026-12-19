@@ -57,6 +57,7 @@
     'ui.components':api=>!!api?.ui?.components,
     'ui.workspace':api=>!!api?.ui?.workspaceSurface,
     'ui.scientific-plot':api=>!!api?.ui?.scientificPlot,
+    'ui.scientific-plot.break-before':api=>api?.ui?.scientificPlot?.supportsPointBreaks===true,
     'ui.series':api=>!!api?.ui?.series,
     'ui.legend-groups':api=>!!api?.ui?.legends,
     'ui.group-plots':api=>!!api?.ui?.groupPlots,

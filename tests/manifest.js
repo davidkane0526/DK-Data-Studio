@@ -6,6 +6,9 @@ module.exports = {
     { "file": "tests/test-layout-alignment-mount.js", "args": [] },
     { "file": "tests/test-host-control-conformance.js", "args": [] },
     { "file": "tests/test-host-surface-control-names.js", "args": [] },
+    { "file": "tests/test-scientific-curve-breaks-mount.js", "args": [] },
+    { "file": "tests/data-center-preview-visibility.test.cjs", "args": [] },
+    { "file": "tests/entity-relation-index.test.cjs", "args": [] },
     { "file": "tests/test-mobile-status-direct-edit.js", "args": [] },
     { "file": "tests/test-ai-visible-controls.js", "args": [] },
     { "file": "tests/test-ai-window-direct-actions.js", "args": [] },
@@ -1625,6 +1628,7 @@ module.exports = {
       "file": "tests/test-data-source-lifecycle-v3582.js",
       "args": []
     },
+    { "file": "tests/test-catalog-list-no-payload.js", "args": [] },
     {
       "file": "tests/test-performance-cache-v347.js",
       "args": []
@@ -2325,6 +2329,9 @@ module.exports = {
     { "file": "tests/test-layout-alignment-mount.js", "args": [] },
     { "file": "tests/test-host-control-conformance.js", "args": [] },
     { "file": "tests/test-host-surface-control-names.js", "args": [] },
+    { "file": "tests/test-scientific-curve-breaks-mount.js", "args": [] },
+    { "file": "tests/data-center-preview-visibility.test.cjs", "args": [] },
+    { "file": "tests/entity-relation-index.test.cjs", "args": [] },
     { "file": "tests/test-mobile-status-direct-edit.js", "args": [] },
     { "file": "tests/test-ai-visible-controls.js", "args": [] },
     { "file": "tests/test-ai-window-direct-actions.js", "args": [] },
@@ -3738,6 +3745,7 @@ module.exports = {
       "file": "tests/test-data-source-lifecycle-v3582.js",
       "args": []
     },
+    { "file": "tests/test-catalog-list-no-payload.js", "args": [] },
     {
       "file": "tests/test-performance-cache-v347.js",
       "args": []

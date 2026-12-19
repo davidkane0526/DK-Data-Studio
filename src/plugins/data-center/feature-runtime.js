@@ -77,7 +77,8 @@
     })||null;
     if(!presentation?.workbench)throw new Error('Data Center Unit presentation did not provide PluginWorkspace.');
     const workbench=presentation.workbench,artifactListUnit=presentation.artifactListUnit||null,artifactListEl=artifactListUnit?.element||presentation.artifactList||$('#dcArtifactList');
-    const chartRuntime=chartRuntimeModule.create(ctx,{controller,query:$,getState:()=>state,renewChartHost:()=>presentation.renewChartHost(),currentOutputArtifact,page:()=>page,onStateChange:reason=>domain?.notify?.(reason),mountParameterForm:(host,schema,options)=>presentation.mountParameterForm(host,schema,options)});
+    const chartQuery=selector=>({'#dcChart':presentation?.chart,'#dcChartProvider':presentation?.provider,'#dcChartParams':presentation?.chartParams}[selector]||$(selector));
+    const chartRuntime=chartRuntimeModule.create(ctx,{controller,query:chartQuery,getState:()=>state,renewChartHost:()=>presentation.renewChartHost(),currentOutputArtifact,page:()=>page,onStateChange:reason=>domain?.notify?.(reason),mountParameterForm:(host,schema,options)=>presentation.mountParameterForm(host,schema,options)});
 
     ctx.ui.topWorkspace.register({
       id:'data-center',activity:'data-center',label:'数据中心',icon:'▦',
@@ -92,7 +93,7 @@
       const hasActiveArtifact=()=>!!activeMeta();
       const menuRows=[
         ['dc-export-table-csv','当前数据表 · CSV',10,()=>exportActiveTableCsv(),hasActiveTable],
-        ['dc-export-chart-png','数据中心图形预览 · PNG',30,()=>chartRuntime.hasPreview()&&ctx.ui.scientificPlot.saveImage('dcChart','data_center_chart','png'),()=>hasActiveTable()&&chartRuntime.hasPreview()],
+        ['dc-export-chart-png','数据中心图形预览 · PNG',30,()=>{const save=()=>ctx.ui.scientificPlot.saveImage(presentation?.chart||'dcChart','data_center_chart','png');return chartRuntime.hasPreview()?save():chartRuntime.canPrepare()?chartRuntime.readyForExport().then(ok=>ok&&save()):false;},()=>hasActiveTable()&&(chartRuntime.hasPreview()||chartRuntime.canPrepare())],
         ['dc-copy-provenance','当前数据对象 · 复制来源链 JSON',50,()=>ctx.io.clipboard.writeText(JSON.stringify(activeArtifact()?.provenance||[],null,2)),hasActiveArtifact]
       ];
       for(const [id,label,order,onClick,availability] of menuRows)ctx.ui.menus.add({id,menu:'export',label,activity:'data-center',order,onClick,availability,nativeCopy:id==='dc-copy-provenance'?'clipboard':undefined});
@@ -323,7 +324,7 @@
     dom.on($('#dcCopyProvenance'),'click',()=>ctx.io.clipboard.writeText(JSON.stringify(activeArtifact()?.provenance||[],null,2)));
     dom.delegate($('#dcFormulaRefs'),'click','.dc-ref-chip',(_event,button)=>{const host=$('#dcFormulaParams'),ta=dom.query('[data-param-id="formula"] textarea',host);if(!ta)return;const token=/\s/.test(button.dataset.ref)?`[${button.dataset.ref}]`:button.dataset.ref;ta.setRangeText(token,ta.selectionStart,ta.selectionEnd,'end');ta.dispatchEvent(new Event('input',{bubbles:true}));});
     dom.delegate($('#dcWorkflowSteps'),'click','[data-act]',(_event,button)=>{const card=button.closest('.dc-step-card'),index=Number(card?.dataset?.stepIndex),act=button.dataset.act;if(!Number.isInteger(index)||index<0||index>=state.steps.length)return;if(act==='up'&&index){[state.steps[index-1],state.steps[index]]=[state.steps[index],state.steps[index-1]];renderSteps();}else if(act==='down'&&index<state.steps.length-1){[state.steps[index+1],state.steps[index]]=[state.steps[index],state.steps[index+1]];renderSteps();}else if(act==='remove'){state.steps.splice(index,1);renderSteps();}});
-    ctx.events.on('data:artifacts-changed',()=>{invalidateArtifactCaches();renderAllUi();});ctx.events.on('layout:resize',()=>{dom.frame(()=>chartRuntime.resize());});
+    ctx.events.on('data:artifacts-changed',()=>{invalidateArtifactCaches();renderAllUi();});ctx.events.on('layout:resize',()=>{dom.frame(()=>chartRuntime.resize());});ctx.events.on('activity:changed',()=>{dom.frame(()=>chartRuntime.reveal());});
 
     // Project restoration replaces the Store value. Neither a tab id nor an
     // artifact revision distinguishes reopening the same project or A → B → A.

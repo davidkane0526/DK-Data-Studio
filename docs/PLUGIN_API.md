@@ -129,6 +129,13 @@ Activation fails before plugin code runs if a declared Core requirement is unava
 `ctx.ui.interactions.sortable()`, declare `ui.sortable`; its optional
 `rowSurface:true` mode additionally requires `ui.sortable.row-surface`.
 
+Scientific curve plots may start a new line subpath at a finite sample by setting
+`breakBefore: true` on that point. Declare `ui.scientific-plot.break-before` in
+both manifests. This applies to `ctx.ui.scientificPlot.create` and Unit-owned
+curve plots, not delegated trace/scalar renderers. The sample keeps its marker,
+hover data and curve identity; no line or hit stroke spans the gap. Missing or
+false flags retain the original continuous path, including its normal log rules.
+
 ## 5. IO and data flow
 
 Use `ctx.io` for filesystem/clipboard/export work. Do not call Electron directly.

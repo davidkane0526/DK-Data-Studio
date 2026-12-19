@@ -190,8 +190,21 @@ function dataSourceHostApi(){
   const sameStringSet=(a,b)=>{const left=[...new Set((a||[]).map(String))].sort(),right=[...new Set((b||[]).map(String))].sort();return left.length===right.length&&left.every((value,index)=>value===right[index]);};
   const sourceArtifacts=()=> (state.artifactStore?.list?.({includeTransient:true})||[]).filter(a=>a?.metadata?.importedSource===true);
   const acquisitionFor=artifact=>window.DKDSData?.acquisitionMetadata?.(artifact)||{};
-  const descriptor=artifact=>{const acquisition=acquisitionFor(artifact);return {path:String(artifact?.metadata?.seriesPath||artifact.id),name:String(artifact.name||artifact.id),sourcePath:String(artifact?.source?.path||''),sourceName:String(artifact?.source?.name||artifact.name||''),vg:Number.isFinite(Number(artifact?.metadata?.vg))?Number(artifact.metadata.vg):null,points:Number(artifact?.rowCount||artifact?.length)||0,excluded:artifact?.metadata?.excluded===true,assignments:assignmentsFor(artifact),semanticType:String(artifact?.semanticType||artifact?.metadata?.dataType||''),kind:String(artifact.kind||''),importerId:String(artifact?.metadata?.importerId||''),artifactId:String(artifact.id),...(Object.keys(acquisition).length?{acquisition}:{})};};
-  const list=(options={})=>sourceArtifacts().map(descriptor).filter(row=>matchesConsumer({metadata:{dataAssignments:row.assignments}},options?.consumer||options?.pluginId));
+  const descriptor=(artifact,acquisition=acquisitionFor(artifact))=>{return {path:String(artifact?.metadata?.seriesPath||artifact.id),name:String(artifact.name||artifact.id),sourcePath:String(artifact?.source?.path||''),sourceName:String(artifact?.source?.name||artifact.name||''),vg:Number.isFinite(Number(artifact?.metadata?.vg))?Number(artifact.metadata.vg):null,points:Number(artifact?.rowCount||artifact?.length)||0,excluded:artifact?.metadata?.excluded===true,assignments:assignmentsFor(artifact),semanticType:String(artifact?.semanticType||artifact?.metadata?.dataType||''),kind:String(artifact.kind||''),importerId:String(artifact?.metadata?.importerId||''),artifactId:String(artifact.id),...(Object.keys(acquisition).length?{acquisition}:{})};};
+  const knownCatalogKinds=new Set(['data.table','data.series','data.sweep','data.transform']);
+  function list(options={}){
+    const consumer=options?.consumer||options?.pluginId,store=state.artifactStore;
+    // A source descriptor does not own data rows. Reuse the store's detached
+    // metadata snapshot, not list() which materializes every Artifact's payload.
+    const catalog=store?.listMetadata?.({includeTransient:true});
+    if(!Array.isArray(catalog))return sourceArtifacts().filter(a=>matchesConsumer(a,consumer)).map(artifact=>descriptor(artifact));
+    return catalog.filter(a=>a?.metadata?.importedSource===true&&matchesConsumer(a,consumer)).map(row=>{
+      // Standard table/series metadata includes the exact count and acquisition.
+      // Nonstandard imported kinds may keep a private rowCount or length; read
+      // only that visible record to preserve their existing public descriptor.
+      return knownCatalogKinds.has(row.kind)?descriptor(row,{...row.acquisition}):descriptor(store.get?.(row.id)||row);
+    });
+  }
   const acquisitionOrder=(options={})=>{
     const requested=Array.isArray(options?.artifactIds)?new Set(options.artifactIds.map(String).filter(Boolean)):null;
     const rows=sourceArtifacts().filter(artifact=>!requested||requested.has(String(artifact.id))).map(artifact=>{

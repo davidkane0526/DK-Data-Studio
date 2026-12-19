@@ -96,6 +96,7 @@
           "ui.components",
           "ui.workspace",
           "ui.scientific-plot",
+          "ui.scientific-plot.break-before",
           "ui.series",
           "ui.legend-groups",
           "ui.group-plots",

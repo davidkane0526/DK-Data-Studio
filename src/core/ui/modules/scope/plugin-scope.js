@@ -74,6 +74,7 @@ const {createUnitTemplateRuntime}=require('../composition/unit-templates');
       this.pluginWorkspace={create:createPluginWorkspace};
       this.scientificRenderer=window.DKDSScientificPlot?.createScope?.(this.owner)||null;if(this.scientificRenderer)this.cleanups.push(()=>this.scientificRenderer.dispose?.());
       this.scientificPlot={
+        supportsPointBreaks:true,
         create:(target,spec={})=>{const surface=new ScientificCurveSurface(this,target,spec);this.scientificCurves.add(surface);this.cleanups.push(()=>{this.scientificCurves.delete(surface);surface.dispose?.();});return surface;},
         createRenderer:(target,spec={})=>this.scientificRenderer?.create?.(target,spec)||null,
         attach:(target,spec={})=>this.scientificRenderer?.attach?.(target,spec)||null,
