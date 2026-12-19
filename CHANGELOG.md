@@ -1,3 +1,7 @@
+# 3.72.77
+
+- Keep the 3.72.76 Layout and accessibility fixes. Harden the Windows packaged-shutdown release gate: account for child processes in an isolated Job Object and fail within an explicit deadline without touching unrelated processes.
+
 # 3.72.76
 
 - Restore alignment declared by the shared Layout recipes when CSS shorthand and longhand declarations interact. Scientific rendering and plugin-owned layouts retain their own settings.

@@ -3,8 +3,47 @@
 const assert=require('assert');
 const fs=require('fs');
 const path=require('path');
+const vm=require('node:vm');
 const root=path.resolve(__dirname,'..');
 const read=rel=>fs.readFileSync(path.join(root,rel),'utf8');
+
+async function assertRendererSmoke(source,{preloadFlag,getter,active}){
+  const nodes=new Map(), scheduled=[];
+  const document={documentElement:{dataset:{}}};
+  let closes=0;
+  const electronAPI={
+    shutdownSmokeMode:preloadFlag,
+    minimizeCurrentWindow(){},
+    toggleMaximizeCurrentWindow(){},
+    closeCurrentWindow(){closes++;},
+    getCurrentWindowState(){return {maximized:false};}
+  };
+  if(getter)electronAPI.getShutdownSmokeMode=getter;
+  const module={exports:{}};
+  vm.runInNewContext(source,{
+    module,
+    document,
+    window:{electronAPI},
+    require:id=>{
+      assert.strictEqual(id,'./context');
+      return {$:selector=>{
+        if(!nodes.has(selector))nodes.set(selector,{
+          classList:{remove(){}},setAttribute(){},removeAttribute(){}
+        });
+        return nodes.get(selector);
+      }};
+    },
+    setTimeout(fn,delay){scheduled.push({fn,delay});}
+  });
+  assert.strictEqual(await module.exports.initializeWindowChrome(),true);
+  assert.strictEqual(document.documentElement.dataset.dkdsShutdownSmokeMode,active?'active':undefined);
+  assert.deepStrictEqual(scheduled.map(x=>x.delay),active?[1500]:[]);
+  assert.strictEqual(closes,0);
+  for(const task of scheduled)task.fn();
+  assert.strictEqual(closes,active?1:0,'Smoke must take the exact closeCurrentWindow command, not close by PID.');
+  nodes.get('#windowCloseBtn').onclick();
+  assert.strictEqual(closes,active?2:1,'The real titlebar button must share that renderer command.');
+}
 
 async function main(){
   const css=read('src/styles/structure/schema-and-plugin-ui.css');
@@ -62,6 +101,7 @@ async function main(){
   const discoverySource=read('desktop/lan-discovery-service.js');
   const workflowSource=read('.github/workflows/build-windows.yml');
   const packagedShutdownScript=read('tools/windows/test-packaged-shutdown.ps1');
+  const packagedShutdownProbe=read('tools/windows/PackagedShutdownProbe.cs');
   const preloadSource=read('desktop/preload.js');
   const chromeSource=read('src/app/modules/window-chrome.js');
   assert(
@@ -107,18 +147,27 @@ async function main(){
 
   assert(
     preloadSource.includes("shutdownSmokeMode: process.env.DKDS_WINDOW_COMMAND_CLOSE_SMOKE === '1'") &&
-    chromeSource.includes("if(api.shutdownSmokeMode)setTimeout(()=>void api.closeCurrentWindow(),1500);") &&
+    desktopMain.includes("process.env.DKDS_WINDOW_COMMAND_CLOSE_SMOKE === '1'") &&
     packagedShutdownScript.includes("DKDS_WINDOW_COMMAND_CLOSE_SMOKE = '1'"),
     'Windows CI must drive the exact renderer closeCurrentWindow titlebar path through an inherited smoke environment.'
   );
+  await assertRendererSmoke(chromeSource,{preloadFlag:true,active:true});
+  await assertRendererSmoke(chromeSource,{preloadFlag:false,getter:async()=>true,active:true});
+  await assertRendererSmoke(chromeSource,{preloadFlag:true,getter:async()=>false,active:false});
+  await assertRendererSmoke(chromeSource,{preloadFlag:true,getter:async()=>{throw Error('Fixture IPC unavailable');},active:true});
+  await assertRendererSmoke(chromeSource,{preloadFlag:false,active:false});
   assert(
     workflowSource.includes('Verify packaged Desktop process tree exits') &&
-    workflowSource.includes('test-packaged-shutdown.ps1') &&
+    (workflowSource.match(/test-packaged-shutdown\.ps1' -ExecutablePath/g)||[]).length===3 &&
     workflowSource.includes('-CommandCloseSmoke') &&
-    packagedShutdownScript.includes('CloseMainWindow()') &&
-    packagedShutdownScript.includes('CommandCloseSmoke') &&
-    packagedShutdownScript.includes('Residual process tree after normal main-window close:'),
-    'Windows CI must exercise the packaged EXE normal-close path and fail on any residual process tree.'
+    packagedShutdownScript.includes('.RequestClose($window)') &&
+    packagedShutdownProbe.includes('PostMessageW(expected.Handle, WmClose') &&
+    packagedShutdownProbe.includes('start != expected.CreationTime') &&
+    packagedShutdownProbe.includes('IsProcessInJob(process, Job(), out contained) && contained') &&
+    packagedShutdownScript.includes('if (-not $probe.WaitForEmpty($ExitTimeoutSeconds * 1000))') &&
+    packagedShutdownScript.includes('Residual owned application processes after main-window close:') &&
+    packagedShutdownScript.indexOf('WaitForEmpty(')<packagedShutdownScript.indexOf('$probe.Dispose()'),
+    'Windows CI must use the owned application window, measure natural tree exit, and fail on residual processes before isolated cleanup.'
   );
 
   const {createShutdownRuntime}=require('../desktop/main-modules/shutdown-runtime');
@@ -144,14 +193,17 @@ async function main(){
   });
 
   const shutdown=runtime.requestQuit('test-close');
-  await Promise.resolve();
+  assert.strictEqual(runtime.requestQuit('duplicate-close'),shutdown,'Duplicate close must share the same preflight and shutdown.');
+  // The close guard awaits the workspace response before starting the owned drains.
+  await new Promise(resolve=>setImmediate(resolve));
   assert(runtime.isShuttingDown(),'Shutdown coordinator must enter one shared in-flight lifecycle.');
   assert.strictEqual(pending.size,0,'Pending host requests must be cleared during shutdown.');
   assert(rejected,'Pending host requests must be rejected during shutdown.');
   assert.strictEqual(exitCount,0,'Electron must not exit before asynchronous services drain.');
 
+  assert(typeof lanResolve==='function'&&typeof mcpResolve==='function','Both asynchronous drains must actually start.');
   lanResolve();
-  await Promise.resolve();
+  await new Promise(resolve=>setImmediate(resolve));
   assert.strictEqual(exitCount,0,'Electron must still wait while another service is draining.');
   mcpResolve();
   await shutdown;
@@ -182,4 +234,9 @@ async function main(){
   console.log('v3.71.120 Desktop renderer-titlebar + packaged process-tree shutdown PASS');
 }
 
-main().catch(error=>{console.error(error);process.exitCode=1;});
+// Unref'd service deadlines alone do not hold the Node process open. Keep
+// a referenced watchdog so every asynchronous assertion must run or fail.
+let watchdog;
+Promise.race([main(),new Promise((_,reject)=>{
+  watchdog=setTimeout(()=>reject(new Error('Shutdown regression did not reach all assertions.')),4000);
+})]).catch(error=>{console.error(error);process.exitCode=1;}).finally(()=>clearTimeout(watchdog));
