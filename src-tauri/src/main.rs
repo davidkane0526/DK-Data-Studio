@@ -1,8 +1,12 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod data_read;
+mod data_read_ipc;
 mod project;
 
 use base64::{engine::general_purpose::STANDARD, Engine};
+use data_read::DataReads;
+use data_read_ipc::DataPickerBusy;
 use project::Projects;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -64,8 +68,19 @@ async fn project_save(app: AppHandle, window: WebviewWindow, files: State<'_, Pr
 fn main() {
     tauri::Builder::default()
         .manage(Projects::default())
+        .manage(DataReads::default())
+        .manage(DataPickerBusy::default())
+        .on_window_event(|window, event| {
+            if matches!(event, tauri::WindowEvent::Destroyed) {
+                window.state::<DataReads>().release_owner(window.label());
+            }
+        })
         .plugin(tauri_plugin_dialog::init())
-        .invoke_handler(tauri::generate_handler![project_open, project_save])
+        .invoke_handler(tauri::generate_handler![
+            project_open, project_save,
+            data_read_ipc::data_pick_files, data_read_ipc::data_read_open, data_read_ipc::data_read_chunk,
+            data_read_ipc::data_read_close, data_read_ipc::data_release_pick,
+        ])
         .run(tauri::generate_context!())
         .expect("launch native DKDS Tauri preview");
 }

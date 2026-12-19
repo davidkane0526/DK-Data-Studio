@@ -5,6 +5,7 @@
   const ownerScopes = new Map();
   let host = {};
   const bridge = () => window.electronAPI || {};
+  const dataBridge = () => window.DKDSTauriDataHost || bridge();
   const escCsv = value => {
     const text=String(value ?? '');
     return /[",\n\r]/.test(text) ? `"${text.replace(/"/g,'""')}"` : text;
@@ -35,9 +36,12 @@
     });
   }
   async function openDataFiles(options={}){
-    const fn=bridge()?.openDataFiles;
+    const api=dataBridge(),fn=api?.openDataFiles;
     if(typeof fn!=='function')throw new Error('Data-file picker is unavailable in this host.');
-    return fn(options);
+    return fn.call(api,options);
+  }
+  async function releaseSelectedDataFile(path){
+    return (await window.DKDSTauriDataHost?.releaseDataFile?.(path))??false;
   }
   const DATA_READ_CHUNK_BYTES=256*1024;
   const DATA_READ_DESKTOP_IN_FLIGHT=2;
@@ -75,7 +79,7 @@
     catch{return 'gb18030';}
   }
   async function readDataChunks(options={}){
-    const api=bridge(),open=api?.openDataRead,read=api?.readDataChunk,close=api?.closeDataRead;
+    const api=dataBridge(),open=api?.openDataRead,read=api?.readDataChunk,close=api?.closeDataRead;
     if(typeof open!=='function'||typeof read!=='function'||typeof close!=='function')throw new Error('Bounded data-read bridge is unavailable in this host.');
     const path=String(options.path||'').trim();if(!path)throw new Error('Data read path is required.');
     const signal=options.signal||null,onChunk=typeof options.onChunk==='function'?options.onChunk:null;
@@ -423,5 +427,5 @@
   }
   function disposeOwner(owner){ownerScopes.delete(String(owner||''));}
 
-  window.DKDSIO=Object.freeze({VERSION,configure,createScope,disposeOwner,saveText,saveBase64,openDataFiles,readDataText,readDataTextPreview,readDataTextChunks,readDataLines,readDataChunks,dataReadPolicy,clipboard:Object.freeze({writeText:writeClipboardText}),svg:Object.freeze({serialize:svgText,save:saveSvg,savePng:saveSvgPng}),csv:Object.freeze({cell:escCsv,table:tableCsv,parseRows,save:saveCsv}),names:Object.freeze({safe:safeName}),capture});
+  window.DKDSIO=Object.freeze({VERSION,configure,createScope,disposeOwner,saveText,saveBase64,openDataFiles,releaseSelectedDataFile,readDataText,readDataTextPreview,readDataTextChunks,readDataLines,readDataChunks,dataReadPolicy,clipboard:Object.freeze({writeText:writeClipboardText}),svg:Object.freeze({serialize:svgText,save:saveSvg,savePng:saveSvgPng}),csv:Object.freeze({cell:escCsv,table:tableCsv,parseRows,save:saveCsv}),names:Object.freeze({safe:safeName}),capture});
 })();

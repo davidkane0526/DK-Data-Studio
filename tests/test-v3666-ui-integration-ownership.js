@@ -20,6 +20,7 @@ const unitLayoutSpec=read('src/core/ui/modules/composition/unit-template-layout-
 const resonance=read('src/plugins/resonance-workbench/unit-presentation.js');
 const docks=read('src/app/modules/floating-docks.js');
 const importWorkbench=read('src/app/modules/import-workbench.js');
+const importFiles=read('src/app/modules/import-host-files.js');
 const activityShell=read('src/core/plugins/kernel/modules/activity/shell.js');
 const visualStaticAudit=read('tools/quality/visual-invariants.js');
 const aurora=read('src/plugins/aurora-pop-theme/plugin.js');
@@ -66,8 +67,8 @@ assert(importHeader.includes('id="importChooseFilesBtn"')&&importHeader.includes
 assert(!html.includes('id="openProjectBtn"')&&!html.includes('projectSourceMenu'),'Separate Read Project command must stay removed.');
 assert(html.indexOf('id="openBtn"')<html.indexOf('id="saveProjectBtn"')&&html.indexOf('id="saveProjectBtn"')<html.indexOf('id="exportMenuBtn"'),'File commands must remain ordered Import / Save / Export.');
 assert(docks.includes("$('#openBtn').onclick=()=>openImportWorkbench()")&&docks.includes("$('#importChooseFilesBtn').onclick=addImportFiles"),'Top Import must open the workbench and local import must start from inside it.');
-assert(importWorkbench.includes('return openFilesAuto({keepWorkbench:true});')&&importWorkbench.includes('DKDSProjectFormat?.isProjectLike?.(raw)'),'Workbench-local import must retain automatic project/data classification without resetting workbench routing.');
-assert(importWorkbench.includes('async function openFilesAuto(options={})')&&importWorkbench.includes('DKDSProjectFormat?.isProjectLike?.(raw)'),'Core import must classify project JSON versus ordinary data.');
+assert(importWorkbench.includes('return openFilesAuto({keepWorkbench:true});')&&importFiles.includes('DKDSProjectFormat?.isProjectLike?.(raw)'),'Workbench-local import must retain automatic project/data classification without resetting workbench routing.');
+assert(importWorkbench.includes('return importHostFiles.openFilesAuto(options,')&&importFiles.includes('async function openFilesAuto(options={},')&&importFiles.includes('DKDSProjectFormat?.isProjectLike?.(raw)'),'Core import must classify project JSON versus ordinary data.');
 assert(activityShell.includes("trigger.textContent='导出'")&&activityShell.includes("setAttribute('aria-label','导出')"),'Export presentation refresh must preserve the shortened label.');
 assert(connectivity.includes("menu:'import-data',label:'SMB 网络文件…'")&&connectivity.includes("onClick:()=>openSmb('auto')")&&!connectivity.includes("menu:'open-project'"),'SMB must be one auto-classifying source rather than a separate project task.');
 

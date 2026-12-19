@@ -1,6 +1,7 @@
 'use strict';
 const {$, state}=require('./context');
 const importStream=require('./import-stream-runtime');
+const importHostFiles=require('./import-host-files');
 const {availableImportProviders, chooseImportProvider, diffArtifactRows, escapeHtml, flexibleImportProvider, importActiveItem, importProvider, importScope, providerForImportItem, pushArtifactDeltaToActivityWindows, setStatus, snapshotArtifactRows}=require('./foundation');
 let deps=null;
 function configure(next){deps=next;return module.exports;}
@@ -123,6 +124,10 @@ const publishCapabilitySnapshot=(...args)=>deps.windows.publishCapabilitySnapsho
     if(!metas.length)return false;
     for(const meta of metas){
       let item=state.importDraft.files.find(f=>f.path===meta.path);
+      if(item&&window.DKDSTauriDataHost?.ownsPath(meta.path)){
+        // A new native selection may point to a newer revision of the same source.
+        Object.assign(item,meta,{text:'',loadedEncodingRequest:'',loadedFullEncodingRequest:'',inspection:null});
+      }
       if(!item){
         const provider=chooseImportProvider(meta,ensureImportTargets());
         item={
@@ -148,33 +153,8 @@ const publishCapabilitySnapshot=(...args)=>deps.windows.publishCapabilitySnapsho
     return openFilesAuto({keepWorkbench:true});
   }
 
-  async function openFilesAuto(options={}){
-    if(state.importDraft.fileDialogOpen)return;
-    state.importDraft.fileDialogOpen=true;
-    let metas=[];
-    try{metas=await window.electronAPI.openDataFiles();}
-    finally{state.importDraft.fileDialogOpen=false;}
-    if(!metas?.length)return false;
-    const data=[];let openedProjects=0;
-    for(const meta of metas){
-      const name=String(meta?.name||'').toLowerCase();
-      let handled=false;
-      if(name.endsWith('.json')){
-        try{
-          const row=await window.DKDSIO.readDataText({path:meta.path,encoding:'auto'});
-          const raw=JSON.parse(String(row?.text||''));
-          if(window.DKDSProjectFormat?.isProjectLike?.(raw)){
-            const project=window.DKDSProjectFormat.parseProjectText(String(row.text||''));
-            openProjectPayload({project,path:meta.path});openedProjects++;handled=true;
-          }
-        }catch(err){console.debug('[DKDS auto file classify]',meta?.name,err?.message||err);}
-      }
-      if(!handled)data.push(meta);
-    }
-    if(data.length){if(!options?.keepWorkbench)openImportWorkbench();await stageImportMetas(data);}
-    else if(openedProjects&&options?.keepWorkbench)closeImportWorkbench();
-    if(openedProjects&&data.length)setStatus(`已自动识别并打开 ${openedProjects} 个工程，其余 ${data.length} 个文件进入数据导入工作台。`);
-    return true;
+  function openFilesAuto(options={}){
+    return importHostFiles.openFilesAuto(options,{state,setStatus,stageImportMetas,openImportWorkbench,closeImportWorkbench,openProjectPayload});
   }
 
   async function openDirectoryAuto(){
@@ -848,6 +828,8 @@ const publishCapabilitySnapshot=(...args)=>deps.windows.publishCapabilitySnapsho
       state.artifactStore?.batch?.(api=>{for(const id of [...removeIds].reverse())api.remove?.(id);for(const row of artifactRows)api.upsert?.(row.artifact);});
       const importDelta=diffArtifactRows(beforeArtifactRows);window.DKDSPlugins?.events?.emit?.('data:artifacts-changed',{type:'import',artifactDelta:importDelta,artifacts:state.artifactStore?.list?.({includeTransient:true})||[]});pushArtifactDeltaToActivityWindows(importDelta,'import');void publishCapabilitySnapshot();
       if(artifactRows.some(row=>String(row.artifact?.semanticType||'')==='science.transport.iv'))clearMainView(false);renderAll();refreshOpenAnalysisPage();captureActiveProjectTab();
+      if(window.DKDSTauriDataHost)for(const {path} of state.importDraft.files)
+        void window.DKDSIO.releaseSelectedDataFile(path).catch(()=>{});
       state.importDraft.files=[];state.importDraft.activePath=null;state.importDraft.targets=null;state.importDraft.scope=null;state.importDraft.selectionAnchorPath=null;state.importDraft.columnFieldFilter='';closeImportWorkbench();setStatus(`导入完成：${reports.join('；')}。`);
     }catch(err){
       const aborted=err?.name==='AbortError'||controller.signal.aborted;

@@ -79,6 +79,8 @@ $('#importFileList')?.addEventListener('keydown',handleImportListShortcut);
 $('#importRemoveBtn').onclick=()=>{
   const active=importActiveItem();
   if(!active)return;
+  if(window.DKDSTauriDataHost?.ownsPath(active.path))
+    void window.DKDSIO.releaseSelectedDataFile(active.path).catch(()=>{});
   state.importDraft.files=state.importDraft.files.filter(f=>f.path!==active.path);
   if(state.importDraft.selectionAnchorPath===active.path)state.importDraft.selectionAnchorPath=null;
   state.importDraft.activePath=state.importDraft.files[0]?.path||null;

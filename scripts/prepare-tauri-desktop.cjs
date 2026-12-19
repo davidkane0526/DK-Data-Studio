@@ -21,7 +21,7 @@ try{
   });
   if(!count||!head.includes('core/host/tauri-project-host.js'))throw Error('Tauri staging could not locate the renderer host bootstrap.');
   fs.writeFileSync(html,head,'utf8');
-  for(const name of ['src/generated/runtime/app.js','src/generated/plugin-index.js','src/core/host/tauri-project-host.js'])
+  for(const name of ['src/generated/runtime/app.js','src/generated/plugin-index.js','src/core/host/tauri-project-host.js','src/core/host/tauri-data-host.js'])
     if(!fs.statSync(path.join(temp,name)).isFile())throw Error('Missing staged renderer '+name);
   fs.rmSync(out,{recursive:true,force:true});
   fs.renameSync(temp,out);

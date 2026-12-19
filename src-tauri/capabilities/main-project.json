@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "main-project",
-  "description": "Main bundled window only. The OS picker and previously accepted project files are owned by the native host.",
+  "description": "Main bundled window only. Project and data file access is owned by the native pickers.",
   "windows": ["main"],
-  "permissions": ["allow-project-open", "allow-project-save"]
+  "permissions": ["allow-project-open", "allow-project-save", "allow-data-pick-files", "allow-data-read-open", "allow-data-read-chunk", "allow-data-read-close", "allow-data-release-pick"]
 }
