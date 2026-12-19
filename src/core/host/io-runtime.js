@@ -19,7 +19,8 @@
     return fn.bind(bridge());
   }
   async function saveText(options={}){
-    return requireMethod('saveText')({
+    const save=window.DKDSTauriExportHost?.saveText||requireMethod('saveText');
+    return save({
       defaultName:safeName(options.defaultName||'export.txt','export.txt'),
       content:String(options.content??''),
       filters:Array.isArray(options.filters)?options.filters:undefined,
@@ -27,7 +28,8 @@
     });
   }
   async function saveBase64(options={}){
-    return requireMethod('saveBase64')({
+    const save=window.DKDSTauriExportHost?.saveBase64||requireMethod('saveBase64');
+    return save({
       defaultName:safeName(options.defaultName||'export.bin','export.bin'),
       base64:String(options.base64||''),
       mimeType:String(options.mimeType||'application/octet-stream'),

@@ -10,6 +10,8 @@
 - 在导入下拉菜单使用「打开 DKDS 工程…」，工程保存仍走原按钮。「导入数据/项目」可用 Rust 的本机文件选择器读取数据；数据权限不等于工程写权限。预览只用副本测试；尚未迁移 Electron 的退出联锁和完整恢复策略。
 - 数据读取由原生选择器授权：每次读取绑定当前窗口和临时令牌，按块读取，文件大小或修改时间变化就中止。工程只保存不含授权令牌或绝对路径的来源标识。
 
+- CSV、文本、SVG 和常见图片等导出走主窗口的系统保存对话框。仍需用户触发导出动作；取消、导出失败和已有同名文件不会回退到浏览器下载或覆盖原件。预览导出上限 64 MiB。
+
 ## 在 Windows 构建
 
 装好 Rust、MSVC Build Tools（Desktop development with C++）和 WebView2。Node.js 22 以上。
@@ -17,7 +19,7 @@
 ```powershell
 npm install --ignore-scripts --no-package-lock
 node scripts/prepare-tauri-desktop.cjs
-node --test tests/tauri-project-host.test.cjs
+node --test tests/tauri-project-host.test.cjs tests/tauri-data-host.test.cjs tests/tauri-export-host.test.cjs
 cargo test --manifest-path src-tauri/Cargo.toml
 cargo build --release --manifest-path src-tauri/Cargo.toml --features custom-protocol
 .\src-tauri\target\release\dkds-tauri-desktop.exe
@@ -28,6 +30,6 @@ cargo build --release --manifest-path src-tauri/Cargo.toml --features custom-pro
 ## 停用 Electron 之前的验收顺序
 
 1. Windows 真机开同版本和旧项目副本：大表、中文路径、编码、历史迁移、保存后重开、外部改写冲突、异常关闭。
-2. 验证 CSV/文本原生分块读取和 Electron→Tauri 的来源识别；迁移导出和剪贴板、SDK 插件 ZIP 安装与隔离窗口，使用现有 Core API，不添加产品专用旁路。
+2. 验证 CSV/文本原生分块读取和 Electron→Tauri 的来源识别；验证常见导出格式，迁移剪贴板、SDK 插件 ZIP 安装与隔离窗口，使用现有 Core API，不添加产品专用旁路。
 3. 迁移 MCP、凭证、局域网和仪器 TCP；先验证回包/取消/重复请求和接线安全，不连接真机作为开发默认。
 4. 迁移录屏等 Windows 专有功能及签名安装、自动更新；做新旧工程、现有插件和旧用户设置的迁移验证，再决定何时切换。

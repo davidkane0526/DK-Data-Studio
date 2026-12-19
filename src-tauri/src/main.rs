@@ -3,6 +3,7 @@
 mod data_read;
 mod data_read_ipc;
 mod project;
+mod export;
 
 use base64::{engine::general_purpose::STANDARD, Engine};
 use data_read::DataReads;
@@ -40,7 +41,7 @@ fn local_main(window: &WebviewWindow) -> Result<(), String> {
 #[tauri::command]
 async fn project_open(app: AppHandle, window: WebviewWindow, files: State<'_, Projects>) -> Result<Option<ProjectBytes>, String> {
     local_main(&window)?;
-    let picked = app.dialog().file().add_filter("DK Data Studio project", &["json"]).blocking_pick_file();
+    let picked = app.dialog().file().set_parent(&window).add_filter("DK Data Studio project", &["json"]).blocking_pick_file();
     let Some(picked) = picked else { return Ok(None); };
     let (path, bytes) = files.open(&picked.into_path().map_err(|e| e.to_string())?)?;
     Ok(Some(ProjectBytes { path: path.to_string_lossy().into(), base64: STANDARD.encode(bytes) }))
@@ -57,7 +58,7 @@ async fn project_save(app: AppHandle, window: WebviewWindow, files: State<'_, Pr
         path
     } else {
         let safe = request.default_name.chars().map(|c| if c.is_control() || r#"\/:*?"<>|"#.contains(c) { '_' } else { c }).take(128).collect::<String>();
-        let Some(picked) = app.dialog().file().set_file_name(safe).add_filter("DK Data Studio project", &["json"]).blocking_save_file() else { return Ok(None); };
+        let Some(picked) = app.dialog().file().set_parent(&window).set_file_name(safe).add_filter("DK Data Studio project", &["json"]).blocking_save_file() else { return Ok(None); };
         picked.into_path().map_err(|e| e.to_string())?
     };
     let recovery = app.path().app_local_data_dir().map_err(|e| e.to_string())?.join("project-recovery");
@@ -77,7 +78,7 @@ fn main() {
         })
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
-            project_open, project_save,
+            project_open, project_save, export::export_save,
             data_read_ipc::data_pick_files, data_read_ipc::data_read_open, data_read_ipc::data_read_chunk,
             data_read_ipc::data_read_close, data_read_ipc::data_release_pick,
         ])
