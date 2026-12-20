@@ -20,6 +20,7 @@ pub struct Exchange {
     pub idle_timeout_ms:Option<u64>,
     pub max_bytes:Option<usize>,
     pub response_terminator:Option<String>,
+    #[serde(default)] pub no_reply:bool,
     pub capture_rejected_frame:Option<String>,
 }
 
@@ -65,6 +66,7 @@ impl TcpRuntime {
         }
     }
     pub fn exchange(&self,scope:&str,args:Exchange)->Result<Value,String>{
+        if args.no_reply{return Err("This TCP host requires a response for exchanges.".into());}
         let row=self.session(scope,&args.session_id)?;
         let mut io=row.io.try_lock().map_err(|_|"TCP session already has an active exchange.")?;
         if args.base64.len()>(MAX_WRITE+2)/3*4{return Err("TCP write exceeds the 1 MiB safety limit.".into());}
@@ -168,7 +170,12 @@ mod tests{
         assert_eq!(opened["localAddress"],"127.0.0.1");
         assert_eq!(opened["routeStrategy"],"explicit-local-address");
         assert!(broker.exchange("different",request(id,b"BAD\0",Some("nul"),false)).is_err());
-        let identity=broker.exchange("desktop",request(id,b"*IDN?\0",Some("nul"),false)).unwrap();
+        let mut unsupported=request(id,b"BAD\0",Some("nul"),false);
+        unsupported.no_reply=true;
+        assert!(broker.exchange("desktop",unsupported).unwrap_err().contains("requires a response"));
+        let explicit_reply=serde_json::from_value(json!({"sessionId":id,"base64":STANDARD.encode(b"*IDN?\0"),
+            "responseTerminator":"nul","readTimeoutMs":500,"maxBytes":64,"noReply":false})).unwrap();
+        let identity=broker.exchange("desktop",explicit_reply).unwrap();
         assert_eq!(STANDARD.decode(identity["base64"].as_str().unwrap()).unwrap(),b"KI4200A,test,V1.0\0");
         let plain=broker.exchange("desktop",request(id,b"PLAIN",None,false)).unwrap();
         assert_eq!(STANDARD.decode(plain["base64"].as_str().unwrap()).unwrap(),b"ordinary");

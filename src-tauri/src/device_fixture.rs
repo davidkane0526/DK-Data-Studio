@@ -35,8 +35,23 @@ mod native {
     use std::{io::{Read,Write},net::{Ipv4Addr,SocketAddr,TcpListener},sync::{Arc,atomic::{AtomicU64,Ordering}},thread,time::Duration};
     use tauri::Manager;
 
+    // Fixed, read-only KXCI inventory transcript. No measurement/output
+    // command is accepted; module data is synthetic and deterministic.
+    const INVENTORY: &[(&[u8], &[u8])] = &[
+        (b"*OPT?",b"SMUPA1,\"\",PMU1RPM1\0"),
+        (b"SP",b"0\0"),
+        (b"UL",b"ACK\0"),
+        (b"EX SystemUtil instrumentinfo(,4096,)",b"slotno:1,name:SMU1,model:KI4201,serialno:SMU0001,caldate:Jan 01, 2025,caldue:Jan 01, 2026,\r\nslotno:3,name:PMU1,model:KIPMU4225,serialno:PMU0001,\0"),
+        (b"EX SystemUtil remotemoduleinfo(,4096,)",b"slotno:1,name:PA1,model:KI4200,serialno:PA0001,\r\nslotno:3,name:RPM1-1,model:KIRPM4225,serialno:RPM0001\0"),
+        (b"EX SystemUtil systeminfo(,2048,)",b"serialno:TEST1498,swver:4200A-852-1.0,platformver:4200A-300-1,clariusver:V1.14\0"),
+        (b"SP",b"0\0"),
+        (b"DE",b"ACK\0"),
+        (b"SP",b"0\0"),
+        (b":ERROR:LAST:GET",b"ACK\0"),
+    ];
+
     #[derive(Default)]
-    struct IdentityStats { queries:AtomicU64, rejected:AtomicU64 }
+    struct IdentityStats { queries:AtomicU64, rejected:AtomicU64, inventories:AtomicU64 }
 
     pub struct Fixture {
         peer:SocketAddr,
@@ -46,7 +61,7 @@ mod native {
     }
     impl Fixture {
         pub fn peer(&self)->SocketAddr{self.peer}
-        pub fn start(identity_only:bool)->Result<Self,Box<dyn std::error::Error>>{
+        pub fn start(shadow:bool)->Result<Self,Box<dyn std::error::Error>>{
             let listener=TcpListener::bind((Ipv4Addr::LOCALHOST,0))?;
             let peer=listener.local_addr()?;
             let stats=Arc::new(IdentityStats::default());
@@ -60,20 +75,28 @@ mod native {
                     let _=socket.set_write_timeout(Some(Duration::from_millis(650)));
                     let _=socket.set_nodelay(true);
                     let mut command=Vec::new();
+                    let mut step=0; let mut identified=false;
                     let mut byte=[0];
                     while socket.read_exact(&mut byte).is_ok() {
                         if byte[0]!=0 {
-                            if command.len()>=16 {stats.rejected.fetch_add(1,Ordering::Relaxed);break;}
+                            if command.len()>=(if shadow {64} else {16}) {stats.rejected.fetch_add(1,Ordering::Relaxed);break;}
                             command.push(byte[0]);continue;
                         }
-                        if identity_only && command.as_slice()!=b"*IDN?" {
-                            stats.rejected.fetch_add(1,Ordering::Relaxed);
-                            break;
-                        }
-                        let reply:&[u8]=match command.as_slice(){
+                        let reply:&[u8]=if shadow && command.as_slice()!=b"*IDN?" {
+                            let (expected,response)=INVENTORY[step];
+                            if !identified || command.as_slice()!=expected {
+                                stats.rejected.fetch_add(1,Ordering::Relaxed);
+                                break;
+                            }
+                            step+=1;
+                            if step==INVENTORY.len(){step=0;stats.inventories.fetch_add(1,Ordering::Relaxed);}
+                            response
+                        } else {match command.as_slice(){
                             #[cfg(feature="top-ci")]
                             b"IDENTIFY"=>b"DKDS-SIM\0",
                             b"*IDN?"=>{
+                                if shadow&&step!=0 {stats.rejected.fetch_add(1,Ordering::Relaxed);break;}
+                                identified=true;
                                 stats.queries.fetch_add(1,Ordering::Relaxed);
                                 b"KEITHLEY INSTRUMENTS,MODEL 4200A-SCS,TEST1498,V1.14\r\n\0"
                             },
@@ -86,7 +109,8 @@ mod native {
                             #[cfg(feature="top-ci")]
                             b"DROP"=>{let _=socket.write_all(b"partial");break;},
                             _=>break,
-                        };
+                        }};
+
                         command.clear();
                         if socket.write_all(reply).is_err(){break;}
                     }
@@ -134,7 +158,7 @@ mod native {
             let generation=||request.generation.ok_or("device session generation is required");
             match request.action {
                 Action::IdentityEndpoint=>Ok(json!({"endpoint":f.peer.to_string()})),
-                Action::IdentityStats=>Ok(json!({"queries":f.stats.queries.load(Ordering::Relaxed),"rejected":f.stats.rejected.load(Ordering::Relaxed)})),
+                Action::IdentityStats=>Ok(json!({"queries":f.stats.queries.load(Ordering::Relaxed),"rejected":f.stats.rejected.load(Ordering::Relaxed),"inventories":f.stats.inventories.load(Ordering::Relaxed)})),
                 #[cfg(feature="top-ci")]
                 Action::Open=>Ok(json!({"generation":d.open(&owner,f.peer)?})),
                 #[cfg(feature="top-ci")]

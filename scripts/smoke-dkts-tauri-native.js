@@ -112,6 +112,44 @@
       await delay(50);
     }while(performance.now()<readyBy);
     assert(pending===null,'Offline workspace still blocked: '+pending);
+    const toolbar=()=>document.querySelector('#dkts-workspace-connect');
+    const dialogAction=id=>document.querySelector(`.dkds-dialog [data-dialog-action="${id}"]`);
+    (await waitFor('DKTS connect toolbar enabled',()=>toolbar()&&!toolbar().disabled&&toolbar())).click();
+    (await waitFor('advanced connection settings button',()=>dialogAction('advanced'))).click();
+    const portSetting=await waitFor('KXCI port field',()=>document.querySelector('.dkds-settings-dialog [data-setting-id="port"]'));
+    portSetting.value=String(port);
+    portSetting.closest('.dkds-settings-dialog').querySelector('[data-action="apply"]').click();
+    (await waitFor('DKTS toolbar available after settings',()=>toolbar()&&!toolbar().disabled&&toolbar())).click();
+    const address=await waitFor('normal connect address field',()=>document.querySelector('.dkds-dialog .dkds-dialog-field input'));
+    address.value=host;
+    dialogAction('connect').click();
+    let hardware;
+    const inventoryDeadline=performance.now()+12000;
+    do{
+      hardware=await ask('hardware_capabilities');
+      if(hardware.available&&hardware.inventoryChecked)break;
+      const status=document.querySelector('#statusBarMessage,#statusBar')?.textContent?.trim()||'';
+      assert(!/连接失败|connection failed/i.test(status),'Normal DKTS connection: '+status);
+      await delay(50);
+    }while(performance.now()<inventoryDeadline);
+    assert(hardware?.available&&hardware.inventoryChecked&&hardware.canExecute===false&&
+      hardware.modules.some(row=>row.family==='SMU'&&row.identityVerified)&&
+      hardware.modules.some(row=>row.family==='PMU'&&row.identityVerified)&&
+      hardware.ports.some(row=>row.id==='PMU1-1'&&row.hasRpm===true)&&
+      hardware.ports.some(row=>row.id==='PMU1-2'&&row.hasRpm===false),
+    'Normal Connect did not expose verified SMU/PMU and differentiated RPM ports; '+(hardware?.reason||'no status'));
+    const inventoryStats=await fixture('identityStats');
+    assert(inventoryStats.inventories===1&&inventoryStats.queries>=4&&inventoryStats.rejected===0,
+      'Rust loopback did not observe a complete read-only module scan');
+    (await waitFor('connected toolbar enabled',()=>toolbar()&&!toolbar().disabled&&toolbar())).click();
+    (await waitFor('DKTS connected dialog',()=>dialogAction('disconnect'))).click();
+    for(let i=0;i<145;i++){
+      const disconnected=(await ask('status')).connection==='disconnected';
+      if(disconnected)break;
+      if(i===144)throw Error('Normal DKTS Disconnect did not clear the session');
+      await delay(50);
+    }
+    const offlineBaseline=await fixture('identityStats');
     const project=await list();
     const device=await ask('device_create',{...cursor(project),templateId:'dc',name:'Offline shadow'});
     const routineId=device.routineId;
@@ -168,8 +206,8 @@
     assert((await routine('list',{tabId:(await list()).tabId})).length===0,'A persisted project restarted simulation on open');
     await inspectStatus();
     const finalStats=await fixture('identityStats');
-    assert(finalStats.queries===3&&finalStats.rejected===0,'The offline workflow unexpectedly used the native TCP simulator');
-    await invoke('top_fixture_report',{passed:true,message:'PASS native DKTS WebView2: isolated host, visible FS-Pro/4200A workspace, no physical output, AI/MCP Core guard preserved original data.\nPASS DKTS offline mixed workflow: '+estimate.totalPoints+' synthetic points; one archive; matching native Save As and reopen.\n'+liveIdentityEvidence});
+    assert(finalStats.queries===offlineBaseline.queries&&finalStats.inventories===offlineBaseline.inventories&&finalStats.rejected===0,'The offline workflow unexpectedly used the native TCP simulator');
+    await invoke('top_fixture_report',{passed:true,message:'PASS native DKTS WebView2: isolated host, visible FS-Pro/4200A workspace, no physical output, AI/MCP Core guard preserved original data.\nPASS DKTS offline mixed workflow: '+estimate.totalPoints+' synthetic points; one archive; matching native Save As and reopen.\n'+liveIdentityEvidence+'\nPASS DKTS Connect toolbar over Rust TCP: verified SMU/PMU inventory, RPM channel mapping and disconnect.'});
   }catch(error){
     await invoke('top_fixture_report',{passed:false,message:String(error?.stack||error)});
   }

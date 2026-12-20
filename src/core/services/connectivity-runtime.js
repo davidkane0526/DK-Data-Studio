@@ -38,9 +38,9 @@
   function api(name,...args){const fn=(agentHost()?.[name]||window.DKDSTauriMcpHost?.[name]||window.DKDSTauriSmbHost?.[name]||window.electronAPI?.[name]);if(typeof fn!=='function')throw new Error(`Host capability unavailable: ${name}`);return fn(...args);}
   const files=Object.freeze({openDirectory:()=>api('openDataDirectory'),listDirectory:payload=>api('listDataDirectory',payload||{}),register:payload=>api('registerDataDocument',payload||{}),saveText:payload=>api('saveText',payload||{}),saveBase64:payload=>api('saveBase64',payload||{})});
   const tcp=Object.freeze({
-    open:params=>api('tcpOpen',params||{}),
-    exchange:params=>api('tcpExchange',params||{}),
-    close:params=>api('tcpClose',params||{})
+    open:params=>window.DKDSTauriTcpHost?window.DKDSTauriTcpHost.open(params||{}):api('tcpOpen',params||{}),
+    exchange:params=>window.DKDSTauriTcpHost?window.DKDSTauriTcpHost.exchange(params||{}):api('tcpExchange',params||{}),
+    close:params=>window.DKDSTauriTcpHost?window.DKDSTauriTcpHost.close(params||{}):api('tcpClose',params||{})
   });
   const smb=Object.freeze({nativePicker:!!window.DKDSTauriSmbHost,pickFolder:()=>api('smbPickFolder'),discover:()=>api('smbDiscover'),listShares:connection=>api('smbListShares',normalizeConnection(connection)),list:(connection,path='')=>api('smbList',{connection:normalizeConnection(connection),path:String(path||'')}),read:(connection,paths)=>api('smbRead',{connection:normalizeConnection(connection),paths:Array.isArray(paths)?paths:[]})});
   function loadMcpSettings(){try{return {enabled:false,token:'',...JSON.parse(localStorage.getItem(mcpSettingsKey)||'{}')};}catch{return {enabled:false,token:''};}}
