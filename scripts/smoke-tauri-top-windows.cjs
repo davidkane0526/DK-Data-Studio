@@ -2,7 +2,7 @@
 // Start only the CI fixture binary. It self-tests via the native host, emits
 // its failing assertion to the console and exits; no debugger is involved.
 const {spawnSync}=require('node:child_process');
-const {mkdtempSync,rmSync,readdirSync,readFileSync}=require('node:fs');
+const {mkdtempSync,mkdirSync,rmSync,readdirSync,readFileSync}=require('node:fs');
 const {tmpdir}=require('node:os');
 const {join,resolve}=require('node:path');
 const compat=require('./tauri-project-compat-fixture.cjs');
@@ -16,11 +16,14 @@ try{
   // The same binary and runner for the two conditions. A fresh WebView
   // profile is not equivalent to an OS reboot; label this distinction.
   for(let pair=1;pair<=3;pair++){
-    const webview=join(profile,'boot-'+pair);
+    const sampleRoot=join(profile,'sample-'+pair);
+    const webview=join(sampleRoot,'webview');
+    const sampleQa=join(sampleRoot,'native-zip-fixture');
+    mkdirSync(sampleQa,{recursive:true});
     for(const condition of ['new-profile','relaunch']){
       const child=spawnSync(app,[],{
         env:{...process.env,WEBVIEW2_USER_DATA_FOLDER:webview,
-          DKDS_TOP_QA_DIR:join(qa,'boot-'+pair),DKDS_TOP_QA_PHASE:'startup-profile'},
+          DKDS_TOP_QA_DIR:sampleQa,DKDS_TOP_QA_PHASE:'startup-profile'},
         stdio:['ignore','pipe','pipe'],encoding:'utf8',timeout:40000
       });
       if(child.error)throw child.error;
