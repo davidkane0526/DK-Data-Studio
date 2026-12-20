@@ -17,6 +17,8 @@ mod main_window_chrome;
 mod data_read;
 mod data_read_ipc;
 mod project;
+#[cfg(feature = "top-ci")]
+mod project_compat_fixture;
 mod export;
 mod sdk_export;
 mod window_catalog;
@@ -73,6 +75,12 @@ fn local_main(window: &WebviewWindow) -> Result<(), String> {
 #[tauri::command]
 async fn project_open(app: AppHandle, window: WebviewWindow, files: State<'_, Projects>) -> Result<Option<ProjectBytes>, String> {
     local_main(&window)?;
+    #[cfg(feature = "top-ci")]
+    if project_compat_fixture::enabled() {
+        let picked = app.state::<project_compat_fixture::CompatPicker>().open()?;
+        let (path, bytes) = files.open(&picked)?;
+        return Ok(Some(ProjectBytes { path: path.to_string_lossy().into(), base64: STANDARD.encode(bytes) }));
+    }
     let picked = app.dialog().file().set_parent(&window).add_filter("DK Data Studio project", &["json"]).blocking_pick_file();
     let Some(picked) = picked else { return Ok(None); };
     let (path, bytes) = files.open(&picked.into_path().map_err(|e| e.to_string())?)?;
@@ -90,8 +98,14 @@ async fn project_save(app: AppHandle, window: WebviewWindow, files: State<'_, Pr
         path
     } else {
         let safe = request.default_name.chars().map(|c| if c.is_control() || r#"\/:*?"<>|"#.contains(c) { '_' } else { c }).take(128).collect::<String>();
-        let Some(picked) = app.dialog().file().set_parent(&window).set_file_name(safe).add_filter("DK Data Studio project", &["json"]).blocking_save_file() else { return Ok(None); };
-        picked.into_path().map_err(|e| e.to_string())?
+        #[cfg(feature = "top-ci")]
+        let fixture_path = project_compat_fixture::enabled().then(project_compat_fixture::CompatPicker::save).transpose()?;
+        #[cfg(not(feature = "top-ci"))]
+        let fixture_path: Option<PathBuf> = None;
+        if let Some(path) = fixture_path { path } else {
+            let Some(picked) = app.dialog().file().set_parent(&window).set_file_name(safe).add_filter("DK Data Studio project", &["json"]).blocking_save_file() else { return Ok(None); };
+            picked.into_path().map_err(|e| e.to_string())?
+        }
     };
     let recovery = app.path().app_local_data_dir().map_err(|e| e.to_string())?.join("project-recovery");
     let saved = files.save(&path, direct, request.content.as_bytes(), &recovery)?;
@@ -117,6 +131,7 @@ fn main() {
             {
                 plugin_stage_ipc::seed_ci_zip(app.handle())?;
                 app.manage(device_fixture::Fixture::start()?);
+                app.manage(project_compat_fixture::CompatPicker::default());
             }
             Ok(())
         })

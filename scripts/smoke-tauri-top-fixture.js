@@ -94,6 +94,45 @@
     if((await mcp.status()).running)throw Error('MCP restarted after explicit stop');
     return '';
   }
+  async function testProjectCompat(){
+    const kit=window.DKDSKernel;
+    const kernel=(id,args={})=>kit.call(id,args,{source:'user'});
+    const files=()=>kernel('data.artifacts.list',{kind:'data.table'});
+    const select=id=>document.querySelector(id);
+    const open=async(name)=>{
+      select('#openBtn').click();
+      (await waitFor('native open-project button',()=>select('#tauriOpenProjectBtn:not(.hidden)'))).click();
+      await waitFor('project tab '+name,()=>select('#projectTabs .project-tab.selected')?.textContent?.includes(name));
+    };
+    await waitFor('existing external ZIP for migrated workspace',()=>window.DKDSPlugins.manager.get(ext)?.active&&window.__dkdsTopFixtureRead);
+    await open('历史采集-样品');
+    const inventory=await files();
+    const iv=inventory.find(row=>row.semanticType==='science.transport.iv'),pulse=inventory.find(row=>row.semanticType==='science.pulse.trace');
+    const large=iv&&await kernel('data.artifacts.get',{id:iv.id});
+    const pulses=pulse&&await kernel('data.artifacts.get',{id:pulse.id});
+    if(large?.rowCount!==65536||pulses?.rowCount!==256||window.__dkdsTopFixtureRead().value!==17)
+      throw Error('wrong historical data or external ZIP project settings');
+    if(large.columns.find(c=>c.key==='sourceLine')?.values[65535]!==131087)
+      throw Error('historical row identity changed before save');
+    const projectTabId=select('#projectTabs .project-tab.selected').dataset.tabId;
+    const {generation}=await device('open',{projectTabId});
+    try{
+      const sample=await device('read',{projectTabId,generation});
+      if(sample.value!==41)throw Error('unexpected simulator value');
+      const artifact=window.DKDSData.createSeries({id:'qa-acquisition-replay',name:'采集回放（模拟）',x:[0],y:[sample.value],
+        lineage:{parents:[iv.id],role:'analysis',producer:'native-compat-fixture',operation:'replay'}});
+      await kernel('data.artifacts.upsert',{artifact,label:'保存一行模拟采集结果'});
+    }finally{await device('close',{projectTabId,generation});}
+    select('#saveProjectBtn').click();
+    (await waitFor('native project Save As',()=>!select('#projectSaveChoiceDialog')?.classList.contains('hidden')&&select('#projectSaveAsBtn'))).click();
+    await waitFor('saved project tab uses the new path',()=>select('#projectTabs .project-tab.selected')?.textContent?.includes('迁移-回放'));
+    await open('迁移-回放');
+    await waitFor('reopened copy is a distinct project tab',()=>select('#projectTabs .project-tab.selected')?.dataset.tabId!==projectTabId);
+    const reopened=await kernel('data.artifacts.get',{id:'qa-acquisition-replay'});
+    const original=await kernel('data.artifacts.get',{id:iv.id});
+    if(reopened?.y?.[0]!==41||original?.rowCount!==65536||window.__dkdsTopFixtureRead().value!==17)
+      throw Error('saved copy did not reopen with original data, ZIP configuration and replayed sample');
+  }
   const field=()=>[...document.querySelectorAll('label')].find(el=>el.textContent?.trim()==='脉冲电压上限')?.control;
   try{
     if(main){
@@ -101,6 +140,11 @@
         window.DKDSTauriActivityHost?.experimentalEnabled &&
         window.DKDSPlugins?.activities?.list?.().some(row=>row.id===activity));
       const phase=globalThis.__dkdsNativeZipQaPhase;
+      if(phase==='project-compat'){
+        await testProjectCompat();
+        await invoke('top_fixture_report',{passed:true,message:'Native WebView2 project migration: opened old project, replayed one sample, saved new copy and reopened through the original UI.'});
+        return;
+      }
       if(phase==='install'){
         const chrome=await waitFor('original custom chrome visible',()=>{
           const bar=document.querySelector('#windowCommandbar');

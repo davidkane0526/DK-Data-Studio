@@ -34,8 +34,8 @@ fn digest(bytes: &[u8]) -> Fingerprint {
 
 fn check_name(path: &Path) -> Result<()> {
     let file = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
-    if !file.to_ascii_lowercase().ends_with(".dkds.json") {
-        return Err("Expected a .dkds.json project path.".into());
+    if !file.to_ascii_lowercase().ends_with(".json") {
+        return Err("Expected a JSON project path.".into());
     }
     Ok(())
 }
@@ -121,6 +121,25 @@ mod tests {
         assert_eq!(backups.len(), 1);
         assert_eq!(fs::read(backups[0].as_ref().unwrap().path()).unwrap(), fixture(1));
     }
+    #[test]
+    fn historical_plain_json_names_are_openable_without_rewriting() {
+        let tmp = tempfile::tempdir().unwrap();
+        let old = tmp.path().join("历史采集.JSON");
+        let copy = tmp.path().join("迁移副本.dkds.json");
+        let recovery = tmp.path().join("recovery");
+        let historical = br#"{"version":"3.26","datasets":[]}"#;
+        fs::write(&old, historical).unwrap();
+        let state = Projects::default();
+        assert_eq!(state.open(&old).unwrap().1, historical);
+        state.save(&copy, false, &fixture(1), &recovery).unwrap();
+        assert_eq!(fs::read(&old).unwrap(), historical);
+        assert_eq!(state.open(&copy).unwrap().1, fixture(1));
+        // An intentional in-place save is supported like Electron, with backup.
+        state.save(&old, true, &fixture(2), &recovery).unwrap();
+        assert_eq!(fs::read(&old).unwrap(), fixture(2));
+        assert_eq!(fs::read(fs::read_dir(&recovery).unwrap().next().unwrap().unwrap().path()).unwrap(), historical);
+    }
+
     #[test]
     fn no_untracked_write_no_clobber_and_external_conflict() {
         let tmp = tempfile::tempdir().unwrap();

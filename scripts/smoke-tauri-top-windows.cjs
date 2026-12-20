@@ -5,18 +5,27 @@ const {spawnSync}=require('node:child_process');
 const {mkdtempSync,rmSync}=require('node:fs');
 const {tmpdir}=require('node:os');
 const {join,resolve}=require('node:path');
+const compat=require('./tauri-project-compat-fixture.cjs');
 if(process.platform!=='win32')throw Error('The native TOP gate runs only on Windows.');
 const runnerTemp=process.env.GITHUB_ACTIONS==='true'&&process.env.RUNNER_TEMP;
 const profile=mkdtempSync(join(runnerTemp||tmpdir(),'dkds-top-qa-'));
 let testFailed=false;
 try{
   const app=resolve('src-tauri/target/release/dkds-tauri-desktop.exe');
-  for(const phase of ['install','restore','upgrade','updated','uninstall','removed','mcp-close']){
-    const child=spawnSync(app,[],{env:{...process.env,WEBVIEW2_USER_DATA_FOLDER:profile,DKDS_TOP_QA_DIR:join(profile,'native-zip-fixture'),DKDS_TOP_QA_PHASE:phase},stdio:['ignore','pipe','pipe'],encoding:'utf8',timeout:115000});
+  const qa=join(profile,'native-zip-fixture'),compatDir=join(qa,'project-compat');
+  compat.prepare(compatDir);
+  for(const phase of ['install','restore','upgrade','updated','uninstall','removed','mcp-close','project-compat']){
+    const child=spawnSync(app,[],{env:{...process.env,WEBVIEW2_USER_DATA_FOLDER:profile,DKDS_TOP_QA_DIR:qa,DKDS_TOP_QA_PHASE:phase},stdio:['ignore','pipe','pipe'],encoding:'utf8',timeout:115000});
   if(child.stdout)process.stdout.write(child.stdout);
   if(child.stderr)process.stderr.write(child.stderr);
   if(child.error)throw child.error;
   if(child.status!==0)throw Error('Native TOP test exited: '+(child.status??child.signal));
+  if(phase==='project-compat'){
+    if(!child.stdout?.includes('Native WebView2 project migration: opened old project, replayed one sample, saved new copy and reopened through the original UI.'))
+      throw Error('Windows project migration UI did not complete.');
+    compat.compare(compatDir);
+    continue;
+  }
   if(phase==='mcp-close'){
     if(!child.stdout?.includes('Native MCP active: cancel kept the service; accepting the scratch-project close prompt.')||
        !child.stdout?.includes('Native MCP close: project guard authorized shutdown and listener was retired.'))
