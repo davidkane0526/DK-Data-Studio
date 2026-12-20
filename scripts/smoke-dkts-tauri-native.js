@@ -56,6 +56,20 @@
     const cursor=({tabId,revision})=>({tabId,revision});
     const routine=(action,args)=>ask('offline_routine_'+action,args);
     const list=()=>ask('device_list');
+    // A visible first frame and a readable project cursor are not proof
+    // that asynchronous IndexedDB recovery has finished. Only poll the
+    // read-only status. Never retry an edit or bypass a recovery failure.
+    let pending;
+    const readyBy=performance.now()+15000;
+    do{
+      const state=await ask('status');
+      assert(Object.hasOwn(state,'workspaceEditBlocker'),'Missing DKTS workspace readiness contract');
+      pending=state.workspaceEditBlocker;
+      if(pending===null)break;
+      assert(pending==='RECOVERY_LOADING','Offline workspace edit blocked: '+pending);
+      await delay(50);
+    }while(performance.now()<readyBy);
+    assert(pending===null,'Offline workspace still blocked: '+pending);
     const project=await list();
     const device=await ask('device_create',{...cursor(project),templateId:'dc',name:'Offline shadow'});
     const routineId=device.routineId;
