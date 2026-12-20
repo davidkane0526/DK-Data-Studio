@@ -168,7 +168,7 @@ pub fn seed_ci_zip(app:&AppHandle) -> Result<(),Box<dyn std::error::Error>> {
             if meta.version!="1.1.0" {return Err("expected removal of updated package".into());}
             state.removal(&dir,id,&known,Some(&meta.sha256))?;
         }
-        "restore" | "updated" | "removed" => (),
+        "restore" | "updated" | "removed" | "mcp-close" => (),
         _ => return Err("invalid native ZIP fixture phase".into()),
     }
     Ok(())

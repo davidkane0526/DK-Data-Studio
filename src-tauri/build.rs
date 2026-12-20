@@ -46,7 +46,7 @@ fn main() {
     tauri_build::try_build(
         tauri_build::Attributes::new().app_manifest(
             tauri_build::AppManifest::new().commands(&[
-                "mcp_bind", "mcp_status", "mcp_start", "mcp_stop", "mcp_claim", "mcp_respond", "mcp_fixture_probe",
+                "mcp_bind", "mcp_next", "mcp_status", "mcp_start", "mcp_stop", "mcp_claim", "mcp_respond", "mcp_fixture_probe",
                 "agent_secret_status", "agent_secret_save", "agent_request", "agent_cancel",
                 "project_open", "project_save", "project_close_response", "main_window_chrome", "export_save", "sdk_export", "clipboard_write_text", "data_pick_files", "data_read_open",
                 "data_read_chunk", "data_read_close", "data_release_pick", "activity_window_catalog", "activity_window_open",

@@ -81,6 +81,9 @@ pub async fn project_close_response(window: WebviewWindow, token: String, allow:
         }
         let close = state.0.lock().map(|mut gate| gate.reply(&token, allow, Instant::now())).unwrap_or(false);
         if close {
+            // The renderer has approved this one close. Retire MCP pending
+            // requests before destroying WebView2, not while asking consent.
+            target.state::<crate::mcp_host::McpHost>().invalidate();
             // Reentering Window::close would emit a second CloseRequested.
             if let Err(error) = target.destroy() {
                 eprintln!("[DKDS Tauri close] {error}");

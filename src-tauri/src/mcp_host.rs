@@ -14,7 +14,7 @@ use std::{
     time::Duration,
 };
 use tokio::{
-    sync::{oneshot, Semaphore},
+    sync::{mpsc, oneshot, watch, Semaphore},
     task::JoinHandle,
 };
 
@@ -26,6 +26,30 @@ pub struct Delivery {
     id: String,
     #[serde(flatten)]
     parcel: Parcel,
+}
+// This state must never own a Webview, AppHandle or Tauri Channel. A
+// Channel's destructor evaluates JavaScript, including during native window
+// teardown. A bounded mailbox contains only data and Tokio primitives.
+struct Inbox {
+    read: tokio::sync::Mutex<mpsc::Receiver<Delivery>>,
+    closed: watch::Sender<bool>,
+}
+impl Inbox {
+    async fn next(&self) -> Result<Option<Delivery>, String> {
+        let mut closed = self.closed.subscribe();
+        if *closed.borrow() {
+            return Ok(None);
+        }
+        let mut read = self
+            .read
+            .try_lock()
+            .map_err(|_| "已有 MCP 消息接收请求。")?;
+        tokio::select! {
+            biased;
+            _ = closed.changed() => Ok(None),
+            result = tokio::time::timeout(Duration::from_secs(15), read.recv()) => Ok(result.unwrap_or(None)),
+        }
+    }
 }
 struct Pending {
     claimed: bool,
@@ -137,6 +161,7 @@ impl Drop for Active {
 #[derive(Default)]
 struct Main {
     attach: Option<Sender>,
+    inbox: Option<Arc<Inbox>>,
     active: Option<Active>,
     revision: u64,
 }
@@ -165,7 +190,14 @@ fn unavailable() -> String {
 }
 
 impl McpHost {
-    pub fn attach(&self, sender: Sender) -> Result<(), String> {
+    pub fn attach(&self) -> Result<(), String> {
+        let (write, read) = mpsc::channel(MAX_PENDING);
+        let (closed, _) = watch::channel(false);
+        let sender: Sender = Arc::new(move |request| {
+            write
+                .try_send(request)
+                .map_err(|_| "Studio MCP 接收队列不可用。".into())
+        });
         let mut state = self.state.lock().map_err(|_| unavailable())?;
         // A reload explicitly invalidates the listener before the next attach.
         if state.active.is_some() {
@@ -173,7 +205,24 @@ impl McpHost {
         }
         state.revision = state.revision.wrapping_add(1);
         state.attach = Some(sender);
+        if let Some(old) = state.inbox.replace(Arc::new(Inbox {
+            read: tokio::sync::Mutex::new(read),
+            closed,
+        })) {
+            old.closed.send_replace(true);
+        }
         Ok(())
+    }
+
+    pub async fn next(&self) -> Result<Option<Delivery>, String> {
+        let inbox = self
+            .state
+            .lock()
+            .map_err(|_| unavailable())?
+            .inbox
+            .clone()
+            .ok_or_else(unavailable)?;
+        inbox.next().await
     }
 
     pub fn status(&self, path: &Path, error: Option<String>) -> Result<Status, String> {
@@ -297,6 +346,9 @@ impl McpHost {
         if let Ok(mut state) = self.state.lock() {
             state.revision = state.revision.wrapping_add(1);
             state.attach = None;
+            if let Some(inbox) = state.inbox.take() {
+                inbox.closed.send_replace(true);
+            }
             state.active.take();
         }
     }
@@ -321,6 +373,26 @@ impl McpHost {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[tokio::test]
+    async fn window_invalidation_wakes_pending_receiver_and_rebinds_cleanly() {
+        let host = Arc::new(McpHost::default());
+        host.attach().unwrap();
+        let inbox = host.state.lock().unwrap().inbox.clone().unwrap();
+        let read = inbox.clone();
+        let task = tokio::spawn(async move { read.next().await });
+        tokio::task::yield_now().await;
+        host.invalidate();
+        let reply = tokio::time::timeout(Duration::from_millis(200), task)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        assert!(reply.is_none());
+        host.attach().unwrap();
+        let new = host.state.lock().unwrap().inbox.clone().unwrap();
+        assert!(!Arc::ptr_eq(&new, &inbox));
+    }
 
     #[tokio::test]
     async fn channel_ticket_requires_single_claim_and_only_live_generation_can_reply() {

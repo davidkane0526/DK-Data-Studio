@@ -101,6 +101,12 @@
         window.DKDSTauriActivityHost?.experimentalEnabled &&
         window.DKDSPlugins?.activities?.list?.().some(row=>row.id===activity));
       const phase=globalThis.__dkdsNativeZipQaPhase;
+      if(phase==='mcp-close'){
+        await window.DKDSConnectivity.mcp.start('dkds-local-fixture');
+        await invoke('mcp_fixture_probe',{probe:'note-close'});
+        document.querySelector('#windowCloseBtn').click();
+        return;
+      }
       if(phase==='install'){
         const chrome=await waitFor('original custom chrome visible',()=>{
           const bar=document.querySelector('#windowCommandbar');
@@ -133,6 +139,7 @@
         if(!cancel)throw Error('unsaved close cancellation is not available');
         cancel.click();
         await waitFor('cancel leaves the dirty project open',()=>!discard()&&voltage()===7.25);
+        if(!(await window.DKDSConnectivity.mcp.status()).running)throw Error('cancelled window close stopped active MCP');
         await testAgent();
         chromeProof+=' Native chrome: custom frame, maximize, restore and protected cancel passed. Native AI: bound credential, JSON, redirect rejection, SSE and cancellation passed.';
       }

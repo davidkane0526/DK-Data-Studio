@@ -11,12 +11,17 @@ const profile=mkdtempSync(join(runnerTemp||tmpdir(),'dkds-top-qa-'));
 let testFailed=false;
 try{
   const app=resolve('src-tauri/target/release/dkds-tauri-desktop.exe');
-  for(const phase of ['install','restore','upgrade','updated','uninstall','removed']){
+  for(const phase of ['install','restore','upgrade','updated','uninstall','removed','mcp-close']){
     const child=spawnSync(app,[],{env:{...process.env,WEBVIEW2_USER_DATA_FOLDER:profile,DKDS_TOP_QA_DIR:join(profile,'native-zip-fixture'),DKDS_TOP_QA_PHASE:phase},stdio:['ignore','pipe','pipe'],encoding:'utf8',timeout:115000});
   if(child.stdout)process.stdout.write(child.stdout);
   if(child.stderr)process.stderr.write(child.stderr);
   if(child.error)throw child.error;
   if(child.status!==0)throw Error('Native TOP test exited: '+(child.status??child.signal));
+  if(phase==='mcp-close'){
+    if(!child.stdout?.includes('Native MCP active: testing the protected clean window close.'))throw Error('Native MCP active close was not exercised.');
+    console.log('PASS native MCP active window close');
+    continue;
+  }
   if(!child.stdout?.includes('Native TOP: open, reuse, scoped IPC, parameter edit, acknowledgment and reopen passed.'))
     throw Error('Windows test process exited without a completed native TOP result.');
   if(!child.stdout?.includes('Native ZIP lifecycle: '+phase))

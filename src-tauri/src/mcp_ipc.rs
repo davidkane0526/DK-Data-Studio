@@ -3,8 +3,8 @@ use crate::{
     mcp_http,
 };
 use serde_json::{json, Value};
-use std::{path::PathBuf, sync::Arc};
-use tauri::{ipc::Channel, AppHandle, Manager, State, WebviewWindow};
+use std::path::PathBuf;
+use tauri::{AppHandle, Manager, State, WebviewWindow};
 
 fn config_path(app: &AppHandle, window: &WebviewWindow) -> Result<PathBuf, String> {
     crate::local_main(window)?;
@@ -28,15 +28,19 @@ pub async fn mcp_bind(
     app: AppHandle,
     window: WebviewWindow,
     host: State<'_, McpHost>,
-    channel: Channel<Delivery>,
 ) -> Result<Status, String> {
     let path = config_path(&app, &window)?;
-    host.attach(Arc::new(move |request| {
-        channel
-            .send(request)
-            .map_err(|_| "Studio MCP Core 尚未就绪。".into())
-    }))?;
+    host.attach()?;
     host.restore(&path).await
+}
+
+#[tauri::command]
+pub async fn mcp_next(
+    window: WebviewWindow,
+    host: State<'_, McpHost>,
+) -> Result<Option<Delivery>, String> {
+    crate::local_main(&window)?;
+    host.next().await
 }
 
 #[tauri::command]
@@ -107,6 +111,10 @@ pub async fn mcp_fixture_probe(
     let status = host.status(&path, None)?;
     if !status.running {
         return Err("Native MCP fixture not running.".into());
+    }
+    if probe == "note-close" {
+        println!("Native MCP active: testing the protected clean window close.");
+        return Ok(Value::Null);
     }
     let url = format!("http://127.0.0.1:{}{}", status.port, mcp_http::PATH);
     let client = reqwest::Client::builder()

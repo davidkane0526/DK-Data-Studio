@@ -50,7 +50,8 @@ jobs:
               if ($process.WaitForExit(500)) { break }
             }
             if (-not $requested -or -not $process.HasExited -or $process.ExitCode -ne 0) {
-              throw "The clean native Tauri window did not exit normally after CloseMainWindow."
+              $exit = if ($process.HasExited) { $process.ExitCode } else { "still-running" }
+              throw "The clean native Tauri window did not exit normally after CloseMainWindow (requested=$requested, exit=$exit)."
             }
           } finally {
             if (-not $process.HasExited) {

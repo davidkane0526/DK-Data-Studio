@@ -45,7 +45,7 @@ Windows 预览使用 DPAPI 保存密钥，绑定输入的完整服务地址，�
 
 ## MCP 本机接口
 
-原 AI / MCP 面板仍能启动和停止 MCP。Rust 服务默认关闭，启用后监听 `127.0.0.1:8766/mcp`，仍使用 `x-dkds-token` 与原来的 Streamable HTTP JSON 返回方式，保留 `2025-06-18`、`2025-11-25` 协议。工具和资源由同一个 Studio Kernel 提供，不复制或放宽项目权限，也不新增电脑、终端或设备操作入口。子窗口没有 MCP 的 IPC 权限。
+原 AI / MCP 面板仍能启动和停止 MCP。Rust 服务默认关闭，启用后监听 `127.0.0.1:8766/mcp`，仍使用 `x-dkds-token` 与原来的 Streamable HTTP JSON 返回方式，保留 `2025-06-18`、`2025-11-25` 协议。工具和资源由同一个 Studio Kernel 提供，不复制或放宽项目权限，也不新增电脑、终端或设备操作入口。子窗口没有 MCP 的 IPC 权限；主窗口只在用户确认关闭后撤销 MCP 会话。取消关闭不停止服务。
 
 Token 和启用状态由 Windows DPAPI 保存；已有 Token 时可留空再启动。服务绑定回环、检查 Host/Origin、校验 Token，不发布局域网地址。此预览不保留 Electron 自动发布 LAN 地址的行为；异机 MCP 接入还需要单独设计和验收，不等同于此功能。Electron 配置不自动导入。
 

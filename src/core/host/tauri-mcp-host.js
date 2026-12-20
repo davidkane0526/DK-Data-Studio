@@ -1,25 +1,37 @@
 (() => {
   'use strict';
-  const win=window,{invoke,Channel}=win.__TAURI__?.core||{},{protocol,hostname,pathname}=win.location;
-  if(typeof invoke!=='function'||typeof Channel!=='function'||!/Windows/i.test(win.navigator?.userAgent||'')||
+  const win=window,{invoke}=win.__TAURI__?.core||{},{protocol,hostname,pathname}=win.location;
+  if(typeof invoke!=='function'||!/Windows/i.test(win.navigator?.userAgent||'')||
      pathname!=='/src/index.html'||!((protocol==='tauri:'&&hostname==='localhost')||
      (['http:','https:'].includes(protocol)&&hostname==='tauri.localhost')))return;
 
-  let ready,handler,attachError;
+  let ready,handler,attachError,pump,enabled=false;
+  async function handle(payload){
+    try{
+      if(!handler||!await invoke('mcp_claim',{id:payload.id}))return;
+      await handler(payload);
+    }catch{
+      await invoke('mcp_respond',{id:payload.id,value:null}).catch(()=>{});
+    }
+  }
+  function receive(running){
+    enabled=running;
+    if(!enabled||pump)return;
+    pump=(async()=>{
+      while(enabled){
+        const payload=await invoke('mcp_next');
+        if(payload)void handle(payload);
+        else if(enabled)await new Promise(resolve=>setTimeout(resolve,100));
+      }
+    })().catch(error=>{enabled=false;attachError=String(error?.message||error);}).finally(()=>{pump=null;});
+  }
   Object.defineProperty(win,'DKDSTauriMcpHost',{value:Object.freeze({
     onMcpRequest(callback){
       handler=callback;
       if(!ready){
-        const channel=new Channel(async payload=>{
-          try{
-            if(!handler||!await invoke('mcp_claim',{id:payload.id}))return;
-            await handler(payload);
-          }catch{
-            await invoke('mcp_respond',{id:payload.id,value:null}).catch(()=>{});
-          }
-        });
-        ready=invoke('mcp_bind',{channel}).then(state=>{
+        ready=invoke('mcp_bind').then(state=>{
           attachError=state?.error||null;
+          receive(!!state?.running);
           return state;
         }).catch(error=>{attachError=String(error?.message||error);throw error;});
         void ready.catch(()=>{});
@@ -29,18 +41,20 @@
     async mcpGetStatus(){
       if(ready)await ready.catch(()=>{});
       const state=await invoke('mcp_status');
-      return attachError&&!state.running?{...state,error:attachError}:state;
+      return attachError?{...state,error:attachError}:state;
     },
     async mcpStart({token}={}){
       if(!ready)throw Error('Studio MCP Core 尚未就绪。');
       await ready;
       const state=await invoke('mcp_start',{token:token||''});
       attachError=null;
+      receive(!!state.running);
       return state;
     },
     async mcpStop(){
       if(ready)await ready.catch(()=>{});
       const state=await invoke('mcp_stop');
+      receive(false);
       attachError=null;
       return state;
     },
