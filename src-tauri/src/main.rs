@@ -174,6 +174,12 @@ fn main() {
             #[cfg(feature = "top-ci")]
             {
                 plugin_stage_ipc::seed_ci_zip(app.handle())?;
+                if std::env::var("DKDS_TOP_QA_PHASE").as_deref() == Ok("shell-parity") {
+                    let main = app.get_webview_window("main").ok_or("Missing main comparison window")?;
+                    let initial = main.inner_size()?;
+                    println!("DKDS_SHELL_INITIAL {}x{} @ {}", initial.width, initial.height, main.scale_factor()?);
+                    main.set_size(tauri::LogicalSize::new(1200.0, 760.0))?;
+                }
                 app.manage(device_fixture::Fixture::start()?);
                 app.manage(project_compat_fixture::CompatPicker::default());
             }

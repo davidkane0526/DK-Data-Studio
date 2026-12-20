@@ -62,8 +62,9 @@ if(tauriPreview){
   for(const id of window.DKDSTauriLanWebHost?['#updateBtn']:['#updateBtn','#lanWebBtn']){
     const button=$(id);if(button){button.classList.add('hidden');button.disabled=true;}
   }
-  const badge=$('#appVersionBtn'),version=badge?.querySelector('.version');
-  if(version)version.textContent+=' · Tauri 预览';
+  // Keep the title bar geometry identical. The tooltip and native window
+  // name still distinguish the unsigned preview from the release channel.
+  const badge=$('#appVersionBtn');
   if(badge){
     badge.disabled=true;badge.removeAttribute('aria-controls');delete badge.dataset.dkdsUpdate;
     badge.title='Tauri 预览，暂不提供应用内更新。';

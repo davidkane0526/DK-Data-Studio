@@ -18,7 +18,7 @@ app.on('browser-window-created',(_,win)=>{
   win.webContents.once('did-finish-load',async()=>{
     try{
       const defaults={content:win.getContentSize(),minimum:win.getMinimumSize()};
-      win.setContentSize(1380,860);
+      win.setContentSize(1200,760);
       win.webContents.setZoomFactor(1);
       const samples=[];
       for(const stage of ['shell','manage']){

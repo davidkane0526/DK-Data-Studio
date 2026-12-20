@@ -23,9 +23,10 @@ function run(binary,args,env,cwd){
 }
 run(electron,[path.resolve('scripts/electron-shell-parity-entry.cjs')],
   {DKDS_PARITY_BASELINE:baseline,DKDS_PARITY_OUTPUT:out,DKDS_VISUAL_CLOSURE:'0'},baseline);
-const line=run(rust,[],{DKDS_TOP_QA_PHASE:'shell-parity',DKDS_TOP_QA_DIR:qa,
+const tauriLog=run(rust,[],{DKDS_TOP_QA_PHASE:'shell-parity',DKDS_TOP_QA_DIR:qa,
   WEBVIEW2_USER_DATA_FOLDER:path.join(scratch,'webview')},process.cwd())
-  .split(/\r?\n/).find(s=>s.startsWith('DKDS_SHELL_PARITY '));
+  .split(/\r?\n/);
+const line=tauriLog.find(s=>s.startsWith('DKDS_SHELL_PARITY '));
 assert.ok(line,'No report from real WebView2.');
 const e=JSON.parse(fs.readFileSync(path.join(out,'electron.json'),'utf8'));
 const t=JSON.parse(line.slice('DKDS_SHELL_PARITY '.length));
@@ -57,10 +58,18 @@ for(const [i,stage] of ['shell','manage'].entries()){
   fs.copyFileSync(source,path.join(out,name),fs.constants.COPYFILE_EXCL);
 }
 const config=JSON.parse(fs.readFileSync('src-tauri/tauri.conf.json','utf8')).app.windows.find(w=>w.label==='main');
-diff('defaults','native window','initialSize',e.defaults.content,[config.width,config.height]);
+const declaredSource=fs.readFileSync(path.join(baseline,'desktop/main.js'),'utf8');
+const dimensions=/function createWindow\(\)\s*\{\s*const win = new BrowserWindow\(\{\s*width: (\d+),\s*height: (\d+),\s*minWidth: (\d+),\s*minHeight: (\d+),/.exec(declaredSource);
+assert.ok(dimensions,'Cannot identify the pinned Electron width/height contract.');
+const [w,h,minW,minH]=dimensions.slice(1).map(Number);
+assert.deepEqual([config.width,config.height,config.minWidth,config.minHeight],[w,h,minW,minH],
+  'Native window size contract differs from the pinned main version.');
+const observedInitial={electron:e.defaults.content,tauri:tauriLog.find(s=>s.startsWith('DKDS_SHELL_INITIAL '))||null};
+assert.ok(observedInitial.tauri,'Missing observed Tauri launch dimensions.');
+
 diff('defaults','native window','minimumSize',e.defaults.minimum,[config.minWidth,config.minHeight]);
 fs.writeFileSync(path.join(out,'comparison.json'),JSON.stringify({
   baseline:actual,candidate:process.env.GITHUB_SHA,scope:'renderer shell and management menu',
-  sameCaptureConditions:!findings.some(f=>f.control==='capture'),findings,electron:e.samples,tauri:t.samples
+  sameCaptureConditions:!findings.some(f=>f.control==='capture'),declaredWindow:[w,h,minW,minH],observedInitial,findings,electron:e.samples,tauri:t.samples
 },null,2),{flag:'wx'});
 console.log(`CAPTURED native DKDS Electron and WebView2 shell, ${findings.length} reported differences (not a parity pass).`);

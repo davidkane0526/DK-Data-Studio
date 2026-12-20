@@ -11,7 +11,7 @@
   "app": {
     "withGlobalTauri": true,
     "windows": [
-      { "label": "main", "title": "DK Data Studio (Tauri preview)", "url": "src/index.html", "width": 1380, "height": 860, "minWidth": 820, "minHeight": 560, "dragDropEnabled": false, "visible": false, "decorations": false }
+      { "label": "main", "title": "DK Data Studio (Tauri preview)", "url": "src/index.html", "width": 1680, "height": 1040, "minWidth": 1200, "minHeight": 760, "dragDropEnabled": false, "visible": false, "decorations": false }
     ],
     "security": {
       "capabilities": ["main-project", "dedicated-activity"],

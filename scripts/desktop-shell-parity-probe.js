@@ -21,9 +21,18 @@
     throw Error('Desktop visual fixture timed out: '+label);
   }
   await until(()=>document.querySelector('#projectTabs .project-tab.selected')&&read(el('close')).visible,'project and custom controls');
+  // Startup intentionally paints before deferred bundled workspaces finish.
+  // Measure both hosts after the same activation milestone, not at first paint.
+  await until(()=>window.DKDSPlugins?.startupState?.().deferredPending===false,'deferred startup completion');
+  const pluginState=window.DKDSPlugins.startupState();
+  if(!pluginState.active.includes('builtin.connectivity-center'))
+    throw Error('Connectivity failed to activate: '+JSON.stringify(pluginState.errors));
+  await until(()=>innerWidth===1200&&innerHeight===760,'1200x760 comparison viewport');
   if(stage==='manage'){
     el('manage').click();
     await until(()=>read(el('manageMenu')).visible,'software management menu');
+    if(!/TCP\/IP/.test(el('manageMenu').innerText)||!el('manageMenu').innerText.includes('AI Agent / MCP'))
+      throw Error('Connectivity commands missing from the management menu.');
   }else if(stage!=='shell')throw Error('Unknown desktop visual fixture stage.');
   await document.fonts.ready;
   await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
