@@ -1,4 +1,4 @@
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+#![cfg_attr(all(not(debug_assertions), not(feature = "top-ci")), windows_subsystem = "windows")]
 
 mod clipboard;
 mod close_guard;
@@ -73,6 +73,16 @@ async fn project_save(app: AppHandle, window: WebviewWindow, files: State<'_, Pr
     Ok(Some(saved.to_string_lossy().into()))
 }
 
+// This command is inert in any distributable build.
+#[tauri::command]
+async fn top_fixture_report(app: AppHandle, window: WebviewWindow, passed: bool, message: String) -> Result<(), String> {
+    local_main(&window)?;
+    if !cfg!(feature = "top-ci") { return Err("Native test fixture disabled".into()); }
+    if passed { println!("{message}"); } else { eprintln!("{message}"); }
+    app.exit(if passed { 0 } else { 1 });
+    Ok(())
+}
+
 fn main() {
     let windows = window_catalog::WindowCatalog::bundled().expect("validate the bundled TOP catalog");
     tauri::Builder::default()
@@ -85,6 +95,13 @@ fn main() {
         .on_page_load(|webview, payload| {
             if webview.label() == "main" && matches!(payload.event(), tauri::webview::PageLoadEvent::Started) {
                 webview.state::<close_ipc::PendingWindowClose>().invalidate();
+            }
+            #[cfg(feature = "top-ci")]
+            if matches!(payload.event(), tauri::webview::PageLoadEvent::Finished)
+                && ((webview.label() == "main" && payload.url().path() == "/src/index.html")
+                    || (webview.label().starts_with(activity_session::LABEL_PREFIX)
+                        && payload.url().path().strip_prefix('/') == Some(activity_session::PAGE))) {
+                webview.eval(include_str!("../../scripts/smoke-tauri-top-fixture.js")).expect("launch local native QA fixture");
             }
         })
         .on_window_event(|window, event| match event {
@@ -111,7 +128,7 @@ fn main() {
             project_open, project_save, close_ipc::project_close_response, export::export_save, sdk_export::sdk_export, clipboard::clipboard_write_text,
             data_read_ipc::data_pick_files, data_read_ipc::data_read_open, data_read_ipc::data_read_chunk,
             data_read_ipc::data_read_close, data_read_ipc::data_release_pick,
-            window_catalog::activity_window_catalog,
+            window_catalog::activity_window_catalog, top_fixture_report,
             activity_windows::activity_window_open, activity_windows::activity_window_bootstrap,
             activity_windows::activity_window_ready, activity_windows::activity_window_failed,
             activity_windows::activity_window_control, activity_windows::activity_window_submit_snapshot,

@@ -63,8 +63,10 @@ jobs:
           DKDS_TAURI_TOP_PREVIEW: '1'
         run: |
           node scripts/prepare-tauri-desktop.cjs
-          cargo +stable build --release --manifest-path src-tauri/Cargo.toml --features custom-protocol,experimental-top
+          cargo +stable build --release --manifest-path src-tauri/Cargo.toml --features custom-protocol,top-ci
           node scripts/smoke-tauri-top-windows.cjs
+      - name: Build preview without the QA fixture
+        run: cargo +stable build --release --manifest-path src-tauri/Cargo.toml --features custom-protocol,experimental-top
       - uses: actions/upload-artifact@v4
         with:
           name: DKDS-Tauri-Windows-branch-preview

@@ -42,7 +42,7 @@ fn main() {
                 "data_read_chunk", "data_read_close", "data_release_pick", "activity_window_catalog", "activity_window_open",
                 "activity_window_bootstrap", "activity_window_ready", "activity_window_failed",
                 "activity_window_control", "activity_window_submit_snapshot",
-                "activity_window_take_snapshot", "activity_window_ack_snapshot",
+                "activity_window_take_snapshot", "activity_window_ack_snapshot", "top_fixture_report",
             ]),
         ),
     )
