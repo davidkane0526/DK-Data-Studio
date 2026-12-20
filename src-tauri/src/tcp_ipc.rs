@@ -15,9 +15,9 @@ fn scope(window:&WebviewWindow)->Result<String,String>{
 pub async fn tcp_open(window:WebviewWindow,request:Open)->Result<Value,String>{
     let scope=scope(&window)?;
     let app=window.app_handle().clone();
-    #[cfg(feature="top-ci")]
+    #[cfg(any(feature="top-ci",feature="dkts-shadow-ci"))]
     let fixture=Some(app.state::<crate::device_fixture::Fixture>().peer());
-    #[cfg(not(feature="top-ci"))]
+    #[cfg(not(any(feature="top-ci",feature="dkts-shadow-ci")))]
     let fixture=None;
     tauri::async_runtime::spawn_blocking(move||app.state::<TcpRuntime>().open(scope,request,fixture))
         .await.map_err(|_|"TCP connection worker failed.".to_owned())?

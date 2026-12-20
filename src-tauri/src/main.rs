@@ -180,9 +180,10 @@ fn main() {
                     println!("DKDS_SHELL_INITIAL {}x{} @ {}", initial.width, initial.height, main.scale_factor()?);
                     main.set_size(tauri::LogicalSize::new(1200.0, 760.0))?;
                 }
-                app.manage(device_fixture::Fixture::start()?);
                 app.manage(project_compat_fixture::CompatPicker::default());
             }
+            #[cfg(any(feature="top-ci",feature="dkts-shadow-ci"))]
+            app.manage(device_fixture::Fixture::start(cfg!(feature="dkts-shadow-ci"))?);
             Ok(())
         })
         .manage(agent_transport::AgentTransport::new().expect("initialize AI network transport"))
