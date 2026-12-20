@@ -1,9 +1,9 @@
 // Windows-only, same-window feedback while Wry initializes WebView2.
 // Wry pumps the current thread during the COM wait, so this thread timer can
 // paint a native child in the existing hidden frame without a second window.
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use windows::{
-    core::{w, BOOL},
+    core::{w, BOOL, PCWSTR},
     Win32::{
         Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM},
         Graphics::Gdi::{GetStockObject, UpdateWindow, DEFAULT_GUI_FONT},
@@ -25,15 +25,35 @@ use windows::{
 
 const WAIT_MS: u32 = 500;
 const SUBCLASS: usize = 0x444b_4453;
-const TITLE: &str = "DK Data Studio (Tauri preview)";
+struct CoverText {
+    window_title: Vec<u16>,
+    caption: Vec<u16>,
+}
 thread_local! {
+    static TEXT: RefCell<Option<CoverText>> = const { RefCell::new(None) };
     static TIMER: Cell<usize> = const { Cell::new(0) };
     static OWNER: Cell<HWND> = const { Cell::new(HWND(std::ptr::null_mut())) };
     static COVER: Cell<HWND> = const { Cell::new(HWND(std::ptr::null_mut())) };
 }
 
-pub fn arm() {
+pub fn arm(window_title: &str, product_name: &str) {
     // Invoked only on the same UI thread that owns the main window.
+    let title: Vec<_> = window_title.encode_utf16().collect();
+    if title.is_empty() || title.len() >= 192 || title.contains(&0) {
+        return;
+    }
+    let caption = format!("{product_name}  |  正在启动…")
+        .encode_utf16()
+        .filter(|unit| *unit != 0)
+        .take(191)
+        .chain(std::iter::once(0))
+        .collect();
+    TEXT.with(|text| {
+        text.replace(Some(CoverText {
+            window_title: title,
+            caption,
+        }))
+    });
     let timer = unsafe { SetTimer(None, 0, WAIT_MS, Some(on_timer)) };
     TIMER.set(timer);
 }
@@ -67,14 +87,15 @@ pub fn handoff() {
 }
 
 unsafe extern "system" fn match_main(hwnd: HWND, data: LPARAM) -> BOOL {
-    let mut title = [0u16; 64];
+    let mut title = [0u16; 192];
     let count = unsafe { GetWindowTextW(hwnd, &mut title) };
-    if count <= 0
-        || title[..count as usize]
-            .iter()
-            .copied()
-            .ne(TITLE.encode_utf16())
-    {
+    let matches = count > 0
+        && TEXT.with(|text| {
+            text.borrow().as_ref().is_some_and(|configured| {
+                configured.window_title.as_slice() == &title[..count as usize]
+            })
+        });
+    if !matches {
         return BOOL(1);
     }
     // State is stack-owned by the synchronous EnumThreadWindows call.
@@ -143,11 +164,14 @@ unsafe extern "system" fn on_timer(_: HWND, _: u32, id: usize, _: u32) {
     if unsafe { GetClientRect(hwnd, &mut rect) }.is_err() || rect.right <= 0 || rect.bottom <= 0 {
         return;
     }
+    let Some(caption) = TEXT.with(|text| text.borrow().as_ref().map(|v| v.caption.clone())) else {
+        return;
+    };
     let child = unsafe {
         CreateWindowExW(
             WINDOW_EX_STYLE(0),
             w!("STATIC"),
-            w!("DK Data Studio  |  正在启动…"),
+            PCWSTR(caption.as_ptr()),
             WS_CHILD | WS_VISIBLE | WINDOW_STYLE(SS_CENTER.0 | SS_CENTERIMAGE.0),
             0,
             0,

@@ -257,7 +257,9 @@ fn main() {
     let app = builder.build(context).expect("build native DKDS Tauri preview");
     startup_trace::mark("tauri-builder-returned");
     #[cfg(windows)]
-    startup_cover::arm();
+    if let Some(main) = app.config().app.windows.iter().find(|row|row.label=="main") {
+        startup_cover::arm(&main.title, &app.package_info().name);
+    }
     app.run(|_, _| {});
     #[cfg(windows)]
     startup_cover::handoff();

@@ -3,9 +3,11 @@
 // No package install, runtime eval, local file access, or external service.
 const fs=require('node:fs'),path=require('node:path');
 module.exports=function stageQr(root,destination){
-  const allowed=['qrcode','dijkstrajs'].map(name=>path.join(root,'node_modules',name)+path.sep);
+  const allowed=['qrcode','dijkstrajs'].map(name=>fs.realpathSync(path.join(root,'node_modules',name))+path.sep);
   const files=[],ids=new Map();
   function add(file){
+    if(!path.isAbsolute(file))throw Error('Non-browser QR dependency: '+file);
+    file=fs.realpathSync(file);
     if(!allowed.some(prefix=>file.startsWith(prefix)))throw Error('Non-browser QR dependency: '+file);
     if(ids.has(file))return ids.get(file);
     const id=files.length;ids.set(file,id);files.push(null);
