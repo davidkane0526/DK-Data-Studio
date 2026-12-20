@@ -330,7 +330,15 @@ async fn route(
             if key.len() == 4 {
                 pair_response(&pair, key, false)
             } else {
-                reply(StatusCode::OK, "text/html; charset=utf-8", PAIR_PAGE)
+                let mut page = reply(StatusCode::OK, "text/html; charset=utf-8", PAIR_PAGE);
+                // Chromium sends Origin: null on a form navigation from a
+                // no-referrer document. Keep the real origin for our
+                // same-origin form, while still suppressing external referrers.
+                page.headers_mut().insert(
+                    "Referrer-Policy",
+                    header::HeaderValue::from_static("same-origin"),
+                );
+                page
             }
         }
         (&Method::POST, "/api/pair") => {
@@ -463,6 +471,29 @@ mod tests {
             .await
             .starts_with("HTTP/1.1 303"));
         let key = app.status().0;
+        let form_page = test_get(port, "/", "", &host).await;
+        assert!(form_page.contains("referrer-policy: same-origin"));
+        {
+            use tokio::io::{AsyncReadExt, AsyncWriteExt};
+            let mut socket = tokio::net::TcpStream::connect((Ipv4Addr::LOCALHOST, port))
+                .await
+                .unwrap();
+            let body = format!("key={key}");
+            let post = format!("POST /api/pair HTTP/1.1\r\nHost: {host}\r\nOrigin: http://{host}\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+            socket.write_all(post.as_bytes()).await.unwrap();
+            let mut form_result = String::new();
+            tokio::time::timeout(
+                Duration::from_secs(2),
+                socket.read_to_string(&mut form_result),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+            assert!(
+                form_result.starts_with("HTTP/1.1 303")
+                    && form_result.contains("set-cookie: dkds_pair=")
+            );
+        }
         let paired = test_get(port, &format!("/?key={key}"), "", &host).await;
         assert!(paired.starts_with("HTTP/1.1 303"));
         let token = paired
