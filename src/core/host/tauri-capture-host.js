@@ -26,21 +26,26 @@
     try{paint(first);}finally{first.close();}
     const rate=Math.max(1,Math.min(8,frameRate));
     const stream=canvas.captureStream(rate);
-    let stopped=false,paused=false,timer;
+    let stopped=false,paused=false,timer,inFlight=null;
     const schedule=delay=>{timer=win.setTimeout(pump,delay);};
     async function pump(){
       if(stopped)return;
       if(paused){schedule(125);return;}
       const before=win.performance.now();
+      inFlight=bitmap();
       try{
-        const image=await bitmap();
+        const image=await inFlight;
         try{if(!stopped&&!paused)paint(image);}finally{image.close();}
       }catch(error){if(!stopped&&!paused){onFailure(error);return;}}
+      finally{inFlight=null;}
       if(!stopped)schedule(Math.max(0,1000/rate-(win.performance.now()-before)));
     }
     schedule(1000/rate);
-    return {stream,pause:value=>{paused=value;},close:()=>{
+    return {stream,pause:value=>{paused=value;},close:async()=>{
       stopped=true;win.clearTimeout(timer);stream.getTracks().forEach(track=>track.stop());
+      // The native single-flight permit is released only when CapturePreview
+      // returns. Do not let the next recording run ahead of this frame.
+      await inFlight?.catch(()=>{});
     }};
   }
   async function saveRecording({name,blob,directoryId}){

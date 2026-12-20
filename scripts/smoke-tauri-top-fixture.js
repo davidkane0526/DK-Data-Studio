@@ -220,7 +220,7 @@
           const conflict=await host.saveRecording({name,blob});
           if(!conflict?.path?.endsWith('-2.webm')||conflict.path===recording.path)throw Error('recording overwrote original');
         }finally{
-          source.close();
+          await source.close();
           if(source.stream.getTracks().some(track=>track.readyState!=='ended'))throw Error('recording retained a capture track');
         }
 

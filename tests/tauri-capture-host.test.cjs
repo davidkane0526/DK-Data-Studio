@@ -2,13 +2,13 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
 const root=path.join(__dirname,'..');
 const read=file=>fs.readFileSync(path.join(root,file),'utf8');
-function load(pathname='/src/index.html',recording=false){
+function load(pathname='/src/index.html',recording=false,options={}){
   const calls=[],window={
     location:{hostname:'tauri.localhost',protocol:'http:',pathname},
     navigator:{userAgent:'Windows NT 10.0'},DKDSPlatform:{isTauriPreview:()=>true},
     __TAURI__:{core:{invoke:async(cmd,args)=>{
       calls.push({cmd,args});
-      if(cmd==='capture_recording_frame')return Uint8Array.from([137,80,78,71]).buffer;
+      if(cmd==='capture_recording_frame')return options.onFrame?options.onFrame():Uint8Array.from([137,80,78,71]).buffer;
       if(cmd==='capture_save_recording')return {path:'C:/test/recording.webm'};
       if(cmd==='capture_pick_directory')return {id:'opaque-dir',name:'Pictures'};
       return {path:'C:/test/screenshot.png'};
@@ -27,6 +27,7 @@ function load(pathname='/src/index.html',recording=false){
     createImageBitmap:async()=>({width:1680,height:1000,close(){}}),
     document:{createElement:()=>({getContext:()=>({fillRect(){},drawImage(){}}),
       captureStream:()=>({getTracks:()=>[track],getVideoTracks:()=>[track]})})}});
+  Object.assign(window,options.window);
   const ctx=vm.createContext({window,navigator:{},Blob,Uint8Array,MediaRecorder,
     requestAnimationFrame:callback=>queueMicrotask(callback)});
   for(const file of ['src/core/host/tauri-capture-host.js','src/core/host/io-runtime.js'])vm.runInContext(read(file),ctx);
@@ -67,6 +68,33 @@ test('Tauri recording uses only own-window frames, opaque folder and existing co
   assert.equal(await capture.startRecording(null,{frameRate:8}),true);
   assert.equal(await capture.stopRecording({discard:true}),null);
   assert.equal(calls.filter(row=>row.cmd==='capture_save_recording').length,1);
+});
+test('a stopped recording drains an in-flight frame before allowing another capture',async()=>{
+  let resolveFrame,frameCount=0,timerId=0;
+  const waitingFrame=new Promise(resolve=>{resolveFrame=resolve;});
+  const timers=new Map();
+  const bytes=Uint8Array.from([137,80,78,71]).buffer;
+  const {capture,calls}=load('/src/index.html',true,{
+    onFrame:()=>++frameCount===2?waitingFrame:bytes,
+    window:{setTimeout:callback=>{timers.set(++timerId,callback);return timerId;},clearTimeout:id=>timers.delete(id)}
+  });
+  assert.equal(await capture.startRecording(null,{frameRate:8}),true);
+  const pump=timers.get(1);
+  timers.delete(1);
+  void pump();
+  assert.equal(frameCount,2);
+  let stopped=false;
+  const end=capture.stopRecording({discard:true}).then(result=>{stopped=true;return result;});
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(stopped,false);
+  assert.equal(capture.recording().state,'aborting');
+  assert.equal(await capture.startRecording(null,{frameRate:8}),false);
+  resolveFrame(bytes);
+  assert.equal(await end,null);
+  assert.equal(await capture.startRecording(null,{frameRate:8}),true);
+  assert.equal(await capture.stopRecording({discard:true}),null);
+  assert.equal(calls.filter(row=>row.cmd==='capture_recording_frame').length,3);
+  assert.equal(calls.filter(row=>row.cmd==='capture_save_recording').length,0);
 });
 test('independent and untrusted origins have no Tauri screenshot capability',()=>{
   const {window,capture}=load('/src/plugin-window/index.html');

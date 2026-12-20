@@ -353,7 +353,7 @@
       beginRecording(stream,videoBitsPerSecond,target,onEnd,native,source);
       return true;
     }catch(error){
-      source?.close();
+      await source?.close();
       stream?.getTracks().forEach(track=>track.stop());
       throw error;
     }finally{
@@ -379,9 +379,9 @@
     session.done=new Promise((resolve,reject)=>{
       recorder.onstop=resolve;
       recorder.onerror=event=>reject(event.error||new Error('当前环境不支持录屏'));
-    }).finally(()=>{
+    }).finally(async()=>{
       if(session.limitTimer!==null)window.clearTimeout(session.limitTimer);
-      source?.close();
+      await source?.close();
       stream.getTracks().forEach(track=>track.stop());
     }).then(()=>{
       if(session.tooLarge)throw new Error('录屏超过 16 MiB，请降低画质或缩短录制。');
