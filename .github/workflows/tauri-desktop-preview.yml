@@ -34,8 +34,46 @@ jobs:
           using System;
           using System.Runtime.InteropServices;
           public static class DkdsNativeFrame {
-            [DllImport("user32.dll", EntryPoint="GetWindowLongW")]
-            public static extern uint Style(IntPtr hwnd, int index);
+            [StructLayout(LayoutKind.Sequential)]
+            public struct Bounds { public int Left, Top, Right, Bottom; }
+            [StructLayout(LayoutKind.Sequential)]
+            public struct Point { public int X, Y; }
+            [DllImport("user32.dll")]
+            public static extern bool GetWindowRect(IntPtr hwnd, out Bounds rect);
+            [DllImport("user32.dll")]
+            public static extern bool GetClientRect(IntPtr hwnd, out Bounds rect);
+            [DllImport("user32.dll")]
+            public static extern bool ClientToScreen(IntPtr hwnd, ref Point point);
+            [DllImport("user32.dll")]
+            public static extern uint GetDpiForWindow(IntPtr hwnd);
+            [DllImport("user32.dll")]
+            public static extern int GetSystemMetricsForDpi(int index, uint dpi);
+            [DllImport("user32.dll")]
+            public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
+            public static string Inspect(IntPtr hwnd) {
+              IntPtr previous = SetThreadDpiAwarenessContext(new IntPtr(-4));
+              try {
+                Bounds outer, client;
+                Point origin = new Point();
+                uint dpi = GetDpiForWindow(hwnd);
+                if (previous == IntPtr.Zero || dpi == 0 || !GetWindowRect(hwnd, out outer) ||
+                    !GetClientRect(hwnd, out client) || !ClientToScreen(hwnd, ref origin))
+                  throw new InvalidOperationException("Could not measure the first visible client rectangle.");
+                int top = origin.Y - outer.Top;
+                int bottom = outer.Bottom - (origin.Y + client.Bottom);
+                int title = GetSystemMetricsForDpi(4, dpi); // SM_CYCAPTION
+                if (title <= 0 || client.Right <= 0 || client.Bottom <= 0)
+                  throw new InvalidOperationException("Invalid first visible client rectangle.");
+                string sizes = String.Format("top={0}px, bottom={1}px, system caption={2}px at {3} DPI", top, bottom, title, dpi);
+                // Tao retains WS_CAPTION even when it suppresses non-client
+                // title layout via WM_NCCALCSIZE. Measure the extra top inset.
+                if (top - bottom >= (title + 1) / 2)
+                  throw new InvalidOperationException("System titlebar inset on first visible frame: " + sizes);
+                return sizes;
+              } finally {
+                if (previous != IntPtr.Zero) SetThreadDpiAwarenessContext(previous);
+              }
+            }
           }
           '@
           $elapsed = [System.Diagnostics.Stopwatch]::StartNew()
@@ -46,11 +84,8 @@ jobs:
               $process.Refresh()
               if ($process.HasExited) { throw "Tauri window exited before start: $($process.ExitCode)" }
               if ($process.MainWindowHandle -ne [IntPtr]::Zero -and $process.MainWindowTitle -like "*Tauri preview*") {
-                # GWL_STYLE / WS_CAPTION. Catch the very first visible HWND,
-                # not the renderer's eventual decoration state.
-                $style = [DkdsNativeFrame]::Style($process.MainWindowHandle, -16)
-                if (($style -band 0x00C00000) -eq 0x00C00000) { throw "Windows drew a system titlebar on the first visible frame." }
-                Write-Output "PASS first visible Windows frame has no OS caption ($($elapsed.ElapsedMilliseconds) ms from process launch)."
+                $frame = [DkdsNativeFrame]::Inspect($process.MainWindowHandle)
+                Write-Output "PASS first visible Windows frame has no OS caption ($($elapsed.ElapsedMilliseconds) ms from process launch; $frame)."
                 $window = $true
                 break
               }
