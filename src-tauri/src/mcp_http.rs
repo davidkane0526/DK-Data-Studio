@@ -13,7 +13,7 @@ use serde_json::{json, Value};
 use std::{
     convert::Infallible,
     future::Future,
-    net::{Ipv4Addr, SocketAddr},
+    net::{IpAddr, Ipv4Addr, SocketAddr},
     sync::Arc,
     time::Duration,
 };
@@ -57,8 +57,13 @@ pub async fn bind(port: u16) -> Result<TcpListener, String> {
         })
 }
 
-pub async fn serve<F, Fut>(listener: TcpListener, address: SocketAddr, token: Arc<str>, dispatch: F)
-where
+pub async fn serve<F, Fut>(
+    listener: TcpListener,
+    address: SocketAddr,
+    token: Arc<str>,
+    remote: Option<Arc<str>>,
+    dispatch: F,
+) where
     F: Fn(Parcel) -> Fut + Send + Sync + Clone + 'static,
     Fut: Future<Output = Result<Value, String>> + Send + 'static,
 {
@@ -75,10 +80,11 @@ where
                 let Ok(slot) = slots.clone().try_acquire_owned() else { continue; };
                 let token = token.clone();
                 let dispatch = dispatch.clone();
+                let remote = remote.clone();
                 tasks.spawn(async move {
                     let _slot = slot;
                     let service = service_fn(move |request|{
-                        route(request, address.port(), token.clone(), dispatch.clone())
+                        route(request, address.port(), token.clone(), remote.clone(), dispatch.clone())
                     });
                     // Single request per connection. With the bounded header and body
                     // timeouts a slow loopback client cannot indefinitely hold idle slots.
@@ -111,6 +117,90 @@ fn origin_valid(headers: &HeaderMap, port: u16) -> bool {
         || header(headers, "origin")
             .and_then(|origin| origin.strip_prefix("http://"))
             .is_some_and(|value| owned_authority(value, port))
+}
+
+// The caller enables one explicit Tailscale Serve HTTPS endpoint per session.
+pub fn private_host(value: &str) -> Result<String, String> {
+    let value = value.trim();
+    let bad = || {
+        "请输入 Tailscale Serve 的 HTTPS 地址，例如 https://computer.network.ts.net/mcp。"
+            .to_owned()
+    };
+    let rest = value.strip_prefix("https://").ok_or_else(bad)?;
+    let host = rest
+        .strip_suffix(PATH)
+        .or_else(|| rest.strip_suffix('/'))
+        .unwrap_or(rest);
+    let host = host.to_ascii_lowercase();
+    let labels: Vec<_> = host.split('.').collect();
+    if host.len() > 253
+        || labels.len() != 4
+        || labels[2..] != ["ts", "net"]
+        || labels.iter().any(|part| {
+            part.is_empty()
+                || part.len() > 63
+                || part.starts_with('-')
+                || part.ends_with('-')
+                || !part
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        })
+    {
+        return Err(bad());
+    }
+    Ok(host)
+}
+
+fn private_authority(value: &str, host: &str) -> bool {
+    value
+        .strip_suffix(":443")
+        .unwrap_or(value)
+        .eq_ignore_ascii_case(host)
+}
+
+fn tailnet_peer(value: &str) -> bool {
+    match value.parse::<IpAddr>() {
+        // 100.64.0.0/10 and fd7a:115c:a1e0::/48 are Tailscale's node ranges.
+        Ok(IpAddr::V4(ip)) => {
+            let p = ip.octets();
+            p[0] == 100 && (64..128).contains(&p[1])
+        }
+        Ok(IpAddr::V6(ip)) => ip.segments()[..3] == [0xfd7a, 0x115c, 0xa1e0],
+        Err(_) => false,
+    }
+}
+
+fn request_authority(parts: &hyper::http::request::Parts, port: u16, remote: Option<&str>) -> bool {
+    let h = &parts.headers;
+    let Some(host) = header(h, "host") else {
+        return false;
+    };
+    // A proxy marker on the local route is never valid. In particular a
+    // loopback proxy may not turn on remote access when the UI is local-only.
+    let forwarded = h.keys().any(|key| {
+        let name = key.as_str().replace('_', "-");
+        name.starts_with("x-forwarded-") || name.starts_with("tailscale-") || name == "forwarded"
+    });
+    let uri_authority = parts.uri.authority().map(|a| a.as_str());
+    if !forwarded {
+        return owned_authority(host, port)
+            && origin_valid(h, port)
+            && uri_authority.is_none_or(|value| owned_authority(value, port));
+    }
+    let Some(remote) = remote else {
+        return false;
+    };
+    (owned_authority(host, port) || private_authority(host, remote))
+        && uri_authority.is_none_or(|value| private_authority(value, remote) || owned_authority(value, port))
+        && header(h, "x-forwarded-host").is_some_and(|value| private_authority(value, remote))
+        && header(h, "x-forwarded-proto") == Some("https")
+        && header(h, "x-forwarded-for").is_some_and(tailnet_peer)
+        // Serve removes client-supplied identity headers. Require a Tailnet
+        // identity and explicitly deny Funnel. Accept neither browser origins
+        // nor inferred identity for anonymous/tagged clients.
+        && header(h, "tailscale-user-login").is_some_and(|v| !v.trim().is_empty())
+        && !h.contains_key("origin")
+        && !h.keys().any(|name| name.as_str().replace('_', "-") == "tailscale-funnel-request")
 }
 
 pub fn validate_token(value: &str) -> Result<&str, String> {
@@ -162,6 +252,7 @@ async fn route<F, Fut>(
     request: Request<Incoming>,
     port: u16,
     token: Arc<str>,
+    remote: Option<Arc<str>>,
     dispatch: F,
 ) -> Result<Response<Full<Bytes>>, Infallible>
 where
@@ -169,17 +260,11 @@ where
     Fut: Future<Output = Result<Value, String>>,
 {
     let (parts, body) = request.into_parts();
-    let res = if !header(&parts.headers, "host").is_some_and(|value| owned_authority(value, port))
-        || !origin_valid(&parts.headers, port)
-        || parts
-            .uri
-            .authority()
-            .is_some_and(|a| !owned_authority(a.as_str(), port))
-    {
+    let res = if !request_authority(&parts, port, remote.as_deref()) {
         error(
             StatusCode::FORBIDDEN,
             -32001,
-            "Host or Origin is not the local MCP endpoint",
+            "Host or Origin is not an enabled MCP endpoint",
         )
     } else if parts.uri.path() != PATH {
         error(StatusCode::NOT_FOUND, -32601, "MCP endpoint not found")
@@ -276,7 +361,7 @@ mod tests {
         assert!(addr.ip().is_loopback());
         let calls = Arc::new(AtomicUsize::new(0));
         let cloned = calls.clone();
-        let task = tokio::spawn(serve(listener, addr, "test-mcp".into(), move |p| {
+        let task = tokio::spawn(serve(listener, addr, "test-mcp".into(), None, move |p| {
             let cloned = cloned.clone();
             async move {
                 cloned.fetch_add(1, Ordering::Relaxed);
@@ -348,11 +433,183 @@ mod tests {
         assert!(authorized().send().await.is_err());
     }
 
+    #[test]
+    fn private_endpoint_parsing_does_not_allow_arbitrary_urls() {
+        assert_eq!(
+            private_host("https://Node.Network.ts.net/mcp").unwrap(),
+            "node.network.ts.net"
+        );
+        assert!(private_host("https://node.network.ts.net").is_ok());
+        for bad in [
+            "http://node.net.ts.net/mcp",
+            "https://node.net.ts.net.evil/mcp",
+            "https://node.net.ts.net@attacker.invalid",
+            "https://node.net.ts.net/mcp?token=bad",
+            "https://node.net.ts.net:8443/mcp",
+            "https://node.net.ts.net/elsewhere",
+            "https://100.100.2.3/mcp",
+            "https://node.net.ts.net/#mcp",
+        ] {
+            assert!(private_host(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[tokio::test]
+    async fn tailnet_https_is_opt_in_and_still_requires_token() {
+        for enabled in [false, true] {
+            let listener = bind(0).await.unwrap();
+            let addr = listener.local_addr().unwrap();
+            assert!(addr.ip().is_loopback());
+            let remote = enabled.then(|| Arc::<str>::from("node.network.ts.net"));
+            let task = tokio::spawn(serve(
+                listener,
+                addr,
+                "test-token".into(),
+                remote,
+                |_| async { Ok(json!({"ok":true})) },
+            ));
+            let client = reqwest::Client::builder().no_proxy().build().unwrap();
+            let body = r#"{"jsonrpc":"2.0","method":"ping","id":7}"#;
+            let local = || {
+                client
+                    .post(format!("http://{addr}/mcp"))
+                    .header(TOKEN, "test-token")
+                    .body(body)
+            };
+            assert_eq!(local().send().await.unwrap().status(), 200);
+            assert_eq!(
+                local()
+                    .header("host", "node.network.ts.net")
+                    .send()
+                    .await
+                    .unwrap()
+                    .status(),
+                403
+            );
+            let request = |token, scheme, host, peer, login: Option<&str>| {
+                let request = client
+                    .post(format!("http://{addr}/mcp"))
+                    .header(TOKEN, token)
+                    .header("host", "node.network.ts.net")
+                    .header("x-forwarded-host", host)
+                    .header("x-forwarded-proto", scheme)
+                    .header("x-forwarded-for", peer)
+                    .body(body);
+                if let Some(login) = login {
+                    request.header("Tailscale-User-Login", login)
+                } else {
+                    request
+                }
+            };
+            let auth = || {
+                request(
+                    "test-token",
+                    "https",
+                    "node.network.ts.net",
+                    "100.64.0.42",
+                    Some("owner@example.invalid"),
+                )
+            };
+            assert_eq!(
+                auth().send().await.unwrap().status().as_u16(),
+                if enabled { 200 } else { 403 }
+            );
+            assert_eq!(
+                auth()
+                    .header("tailscale-funnel-request", "?1")
+                    .send()
+                    .await
+                    .unwrap()
+                    .status(),
+                403
+            );
+            assert_eq!(
+                auth()
+                    .header("origin", "https://node.network.ts.net")
+                    .send()
+                    .await
+                    .unwrap()
+                    .status(),
+                403
+            );
+            assert_eq!(
+                auth()
+                    .header("x-forwarded-proto", "https")
+                    .send()
+                    .await
+                    .unwrap()
+                    .status(),
+                403
+            );
+            for (scheme, host, peer, login) in [
+                (
+                    "http",
+                    "node.network.ts.net",
+                    "100.64.0.42",
+                    Some("owner@example.invalid"),
+                ),
+                (
+                    "https",
+                    "other.network.ts.net",
+                    "100.64.0.42",
+                    Some("owner@example.invalid"),
+                ),
+                (
+                    "https",
+                    "node.network.ts.net",
+                    "127.0.0.1",
+                    Some("owner@example.invalid"),
+                ),
+                ("https", "node.network.ts.net", "100.64.0.42", None),
+            ] {
+                assert_eq!(
+                    request("test-token", scheme, host, peer, login)
+                        .send()
+                        .await
+                        .unwrap()
+                        .status(),
+                    403
+                );
+            }
+            if enabled {
+                assert_eq!(
+                    request(
+                        "wrong",
+                        "https",
+                        "node.network.ts.net",
+                        "100.64.0.42",
+                        Some("owner@example.invalid")
+                    )
+                    .send()
+                    .await
+                    .unwrap()
+                    .status(),
+                    401
+                );
+                assert_eq!(
+                    request(
+                        "test-token",
+                        "https",
+                        "node.network.ts.net:443",
+                        "fd7a:115c:a1e0::42",
+                        Some("owner@example.invalid")
+                    )
+                    .send()
+                    .await
+                    .unwrap()
+                    .status(),
+                    200
+                );
+            }
+            task.abort();
+        }
+    }
+
     #[tokio::test]
     async fn oversized_request_is_not_dispatched() {
         let listener = bind(0).await.unwrap();
         let addr = listener.local_addr().unwrap();
-        let task = tokio::spawn(serve(listener, addr, "t".into(), |_| async {
+        let task = tokio::spawn(serve(listener, addr, "t".into(), None, |_| async {
             panic!("oversized payload reached the Core")
         }));
         let client = reqwest::Client::builder().no_proxy().build().unwrap();

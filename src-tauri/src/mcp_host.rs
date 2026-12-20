@@ -149,6 +149,7 @@ impl Bridge {
 struct Active {
     port: u16,
     token: Arc<str>,
+    remote: Option<Arc<str>>,
     bridge: Arc<Bridge>,
     server: JoinHandle<()>,
 }
@@ -179,6 +180,7 @@ pub struct Status {
     url: String,
     local_url: String,
     lan_url: String,
+    remote_url: Option<String>,
     token_header: &'static str,
     protocol_version: &'static str,
     has_token: bool,
@@ -238,6 +240,9 @@ impl McpHost {
             url: url.clone(),
             local_url: url,
             lan_url: String::new(),
+            remote_url: active
+                .and_then(|a| a.remote.as_ref())
+                .map(|host| format!("https://{host}{}", mcp_http::PATH)),
             token_header: mcp_http::TOKEN,
             protocol_version: mcp_http::VERSION,
             has_token: active.is_some() || path.is_file(),
@@ -249,7 +254,7 @@ impl McpHost {
         let _lock = self.serial.lock().await;
         match Config::load(path) {
             Ok(config) if config.enabled => {
-                let error = self.launch(path, config).await.err();
+                let error = self.launch(path, config, None).await.err();
                 self.status(path, error)
             }
             Ok(_) => self.status(path, None),
@@ -257,7 +262,12 @@ impl McpHost {
         }
     }
 
-    pub async fn start(&self, path: &Path, token: &str) -> Result<Status, String> {
+    pub async fn start(
+        &self,
+        path: &Path,
+        token: &str,
+        remote_url: Option<&str>,
+    ) -> Result<Status, String> {
         let _lock = self.serial.lock().await;
         let token = if token.is_empty() {
             Config::load(path)?.token
@@ -265,27 +275,42 @@ impl McpHost {
             token.into()
         };
         let token = mcp_http::validate_token(&token)?.to_owned();
+        let remote = remote_url
+            .map(mcp_http::private_host)
+            .transpose()?
+            .map(Arc::<str>::from);
+        if remote.is_some() && token.len() < 32 {
+            return Err("跨电脑 MCP 需要至少 32 个字符的随机 Token。".into());
+        }
         self.launch(
             path,
             Config {
                 enabled: true,
                 token,
             },
+            remote,
         )
         .await?;
         self.status(path, None)
     }
 
-    async fn launch(&self, path: &Path, config: Config) -> Result<(), String> {
+    async fn launch(
+        &self,
+        path: &Path,
+        config: Config,
+        remote: Option<Arc<str>>,
+    ) -> Result<(), String> {
         let (sender, revision) = {
             let mut state = self.state.lock().map_err(|_| unavailable())?;
             if let Some(active) = &state.active {
                 if active.server.is_finished() {
                     state.active.take();
-                } else if mcp_http::token_eq(&active.token, &config.token) {
+                } else if mcp_http::token_eq(&active.token, &config.token)
+                    && active.remote == remote
+                {
                     return Ok(());
                 } else {
-                    return Err("请先停止 MCP 服务，再更换 Token。".into());
+                    return Err("请先停止 MCP 服务，再更换 Token 或跨电脑模式。".into());
                 }
             }
             (
@@ -311,6 +336,7 @@ impl McpHost {
             listener,
             address,
             token.clone(),
+            remote.clone(),
             move |parcel| {
                 let dispatch = dispatch.clone();
                 async move { dispatch.dispatch(parcel).await }
@@ -319,6 +345,7 @@ impl McpHost {
         state.active = Some(Active {
             port: address.port(),
             token,
+            remote,
             bridge,
             server,
         });

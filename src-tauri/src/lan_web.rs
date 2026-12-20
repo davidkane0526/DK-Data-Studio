@@ -1,0 +1,491 @@
+// Static browser edition only. No desktop IPC, credentials, project files, or
+// filesystem reads are exposed by this listener.
+use http_body_util::{BodyExt, Full, Limited};
+use hyper::{
+    body::{Bytes, Incoming},
+    header,
+    server::conn::http1,
+    service::service_fn,
+    Method, Request, Response, StatusCode,
+};
+use hyper_util::rt::{TokioIo, TokioTimer};
+use std::{
+    collections::HashSet,
+    convert::Infallible,
+    net::{Ipv4Addr, SocketAddr},
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
+use subtle::ConstantTimeEq;
+use tokio::{
+    net::TcpListener,
+    task::{JoinHandle, JoinSet},
+};
+
+const MAX_CLIENTS: usize = 48;
+const PAIR_BUDGET: u16 = 24;
+const PAIR_WINDOW: Duration = Duration::from_secs(60);
+
+pub type Assets = Arc<dyn Fn(&str) -> Option<(Vec<u8>, String)> + Send + Sync>;
+type Reply = Response<Full<Bytes>>;
+
+pub struct Service {
+    pub address: Ipv4Addr,
+    pub port: u16,
+    pub open_access: bool,
+    pair: Arc<Mutex<Pair>>,
+    task: Option<JoinHandle<()>>,
+}
+struct Pair {
+    key: String,
+    sessions: HashSet<String>,
+    attempts: u16,
+    window: Instant,
+}
+impl Pair {
+    fn new() -> Result<Self, String> {
+        let mut random = [0; 4];
+        getrandom::fill(&mut random).map_err(|_| "无法生成网页版配对 Key。")?;
+        Ok(Self {
+            key: format!("{:04}", u32::from_le_bytes(random) % 10000),
+            sessions: HashSet::new(),
+            attempts: 0,
+            window: Instant::now(),
+        })
+    }
+    fn start_session(&mut self, key: &str) -> Result<String, StatusCode> {
+        if self.window.elapsed() >= PAIR_WINDOW {
+            self.window = Instant::now();
+            self.attempts = 0;
+        }
+        if self.attempts >= PAIR_BUDGET {
+            return Err(StatusCode::TOO_MANY_REQUESTS);
+        }
+        if key.len() != 4 || !bool::from(key.as_bytes().ct_eq(self.key.as_bytes())) {
+            self.attempts += 1;
+            return Err(StatusCode::FORBIDDEN);
+        }
+        if self.sessions.len() >= MAX_CLIENTS {
+            return Err(StatusCode::TOO_MANY_REQUESTS);
+        }
+        let mut random = [0u8; 24];
+        getrandom::fill(&mut random).map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+        let token: String = random.iter().map(|n| format!("{n:02x}")).collect();
+        self.sessions.insert(token.clone());
+        Ok(token)
+    }
+}
+impl Drop for Service {
+    fn drop(&mut self) {
+        if let Some(task) = self.task.take() {
+            task.abort();
+        }
+    }
+}
+
+pub fn allows_address(ip: Ipv4Addr) -> bool {
+    ip == Ipv4Addr::LOCALHOST || ip.is_private()
+}
+
+impl Service {
+    pub async fn start(
+        address: Ipv4Addr,
+        port: u16,
+        open_access: bool,
+        assets: Assets,
+    ) -> Result<Self, String> {
+        if !allows_address(address) || (port != 0 && port < 1024) {
+            return Err("请选择本机回环或局域网 IPv4 地址及有效端口。".into());
+        }
+        let listener = TcpListener::bind((address, port))
+            .await
+            .map_err(|e| format!("无法启动网页版：{e}"))?;
+        let port = listener.local_addr().map_err(|e| e.to_string())?.port();
+        let pair = Arc::new(Mutex::new(Pair::new()?));
+        let state = Arc::clone(&pair);
+        let host = Arc::new(format!("{address}:{port}"));
+        let task = tokio::spawn(async move {
+            let mut clients = JoinSet::new();
+            loop {
+                tokio::select! {
+                    _ = clients.join_next(), if !clients.is_empty() => {}
+                    incoming = listener.accept() => {
+                        let Ok((socket, peer)) = incoming else { break; };
+                        if clients.len() >= MAX_CLIENTS || !matches!(peer, SocketAddr::V4(p) if p.ip().is_private() || p.ip().is_loopback()) {
+                            continue;
+                        }
+                        let pair = Arc::clone(&state);
+                        let assets = Arc::clone(&assets);
+                        let host = Arc::clone(&host);
+                        clients.spawn(async move {
+                            let service = service_fn(move |request| route(request, Arc::clone(&pair), Arc::clone(&host), open_access, Arc::clone(&assets)));
+                            let result = http1::Builder::new().timer(TokioTimer::new())
+                                .header_read_timeout(Duration::from_secs(4)).max_headers(24).max_buf_size(16 * 1024)
+                                .serve_connection(TokioIo::new(socket), service);
+                            let _ = tokio::time::timeout(Duration::from_secs(15), result).await;
+                        });
+                    }
+                }
+            }
+        });
+        Ok(Self {
+            address,
+            port,
+            open_access,
+            pair,
+            task: Some(task),
+        })
+    }
+    pub async fn shutdown(mut self) {
+        if let Some(task) = self.task.take() {
+            task.abort();
+            let _ = task.await;
+        }
+    }
+    pub fn status(&self) -> (String, usize) {
+        self.pair
+            .lock()
+            .map(|p| {
+                (
+                    if self.open_access {
+                        String::new()
+                    } else {
+                        p.key.clone()
+                    },
+                    p.sessions.len(),
+                )
+            })
+            .unwrap_or_default()
+    }
+    pub fn rotate(&self) -> Result<(), String> {
+        let mut lock = self.pair.lock().map_err(|_| "配对状态不可用。")?;
+        let mut next = Pair::new()?;
+        // A fresh Key must invalidate yesterday's QR even in the rare repeat.
+        if next.key == lock.key {
+            next.key = format!(
+                "{:04}",
+                (next.key.parse::<u32>().unwrap_or_default() + 1) % 10000
+            );
+        }
+        *lock = next;
+        Ok(())
+    }
+}
+
+fn asset_key(path: &str) -> Option<String> {
+    if path == "/app/" {
+        return Some("src/index.html".into());
+    }
+    let key = if let Some(rel) = path.strip_prefix("/app/") {
+        if rel.starts_with("core/host/tauri-")
+            || rel.starts_with("plugin-window/")
+            || rel.starts_with("generated/dkds-sdk-")
+        {
+            return None;
+        }
+        format!("src/{rel}")
+    } else if path.starts_with("/assets/")
+        || matches!(
+            path,
+            "/node_modules/d3/dist/d3.min.js"
+                | "/sdk/platform-presentation-contract.js"
+                | "/sdk/theme-contract.js"
+                | "/sdk/theme-coverage-contract.js"
+        )
+    {
+        path[1..].to_owned()
+    } else {
+        return None;
+    };
+    if key.len() > 240
+        || !key.split('/').all(|part| {
+            !part.is_empty()
+                && part != "."
+                && part != ".."
+                && part
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+        })
+    {
+        return None;
+    }
+    match key.rsplit_once('.').map(|(_, ext)| ext) {
+        Some(
+            "html" | "js" | "css" | "json" | "svg" | "png" | "jpg" | "jpeg" | "webp" | "ico"
+            | "woff" | "woff2" | "ttf" | "wasm" | "dkplugin",
+        ) => Some(key),
+        _ => None,
+    }
+}
+
+fn reply(status: StatusCode, mime: &str, bytes: impl Into<Bytes>) -> Reply {
+    Response::builder().status(status).header(header::CONTENT_TYPE, mime)
+        .header(header::CACHE_CONTROL,"no-store").header("X-Content-Type-Options","nosniff")
+        .header("Referrer-Policy","no-referrer").header("X-Frame-Options","DENY")
+        .header("Content-Security-Policy","default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; font-src 'self'; worker-src 'self' blob:; object-src 'none'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'")
+        .body(Full::new(bytes.into())).expect("constant response headers")
+}
+fn plain(status: StatusCode, text: &'static str) -> Reply {
+    reply(status, "text/plain; charset=utf-8", text)
+}
+fn redirect(path: &'static str) -> Reply {
+    let mut r = plain(StatusCode::SEE_OTHER, "");
+    r.headers_mut()
+        .insert(header::LOCATION, header::HeaderValue::from_static(path));
+    r
+}
+fn session(request: &Request<Incoming>) -> Option<String> {
+    request
+        .headers()
+        .get(header::COOKIE)?
+        .to_str()
+        .ok()?
+        .split(';')
+        .find_map(|p| p.trim().strip_prefix("dkds_pair="))
+        .filter(|p| p.len() == 48 && p.bytes().all(|c| c.is_ascii_hexdigit()))
+        .map(str::to_owned)
+}
+fn pair_response(pair: &Mutex<Pair>, key: &str, json: bool) -> Reply {
+    let result = pair
+        .lock()
+        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)
+        .and_then(|mut p| p.start_session(key));
+    match result {
+        Ok(token) => {
+            let mut r = if json {
+                reply(StatusCode::OK, "application/json", r#"{"ok":true}"#)
+            } else {
+                redirect("/app/")
+            };
+            if let Ok(cookie) = header::HeaderValue::from_str(&format!(
+                "dkds_pair={token}; HttpOnly; SameSite=Strict; Path=/"
+            )) {
+                r.headers_mut().insert(header::SET_COOKIE, cookie);
+            }
+            r
+        }
+        Err(code) => plain(
+            code,
+            if code == StatusCode::TOO_MANY_REQUESTS {
+                "配对请求过多，请稍后重试。"
+            } else {
+                "配对 Key 不正确。"
+            },
+        ),
+    }
+}
+const PAIR_PAGE: &str = r#"<!doctype html><html lang="zh-CN"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>DK Data Studio · 局域网</title>
+<style>body{font:16px system-ui;margin:0;min-height:100vh;display:grid;place-items:center;background:#f3f6fc;color:#15233a}
+main{width:min(360px,80vw);padding:28px;background:white;border:1px solid #d9e0eb;border-radius:14px}
+h1{font-size:22px}p{font-size:14px}input,button{font:inherit;padding:9px;margin:4px}</style>
+<main><h1>DK Data Studio</h1><p>输入桌面端显示的 4 位 Key。</p><form method="post" action="/api/pair">
+<input name="key" aria-label="配对 Key" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" size="8" required autofocus>
+<button>进入网页版</button></form><p>工程和分析独立运行在当前浏览器，不连接桌面数据。</p></main>"#;
+
+async fn route(
+    request: Request<Incoming>,
+    pair: Arc<Mutex<Pair>>,
+    authority: Arc<String>,
+    open_access: bool,
+    assets: Assets,
+) -> Result<Reply, Infallible> {
+    let host = request
+        .headers()
+        .get(header::HOST)
+        .and_then(|v| v.to_str().ok());
+    let origin = request
+        .headers()
+        .get(header::ORIGIN)
+        .and_then(|v| v.to_str().ok());
+    if host != Some(authority.as_str())
+        || origin.is_some_and(|o| o.strip_prefix("http://") != Some(authority.as_str()))
+    {
+        return Ok(plain(StatusCode::FORBIDDEN, "无效的访问地址。"));
+    }
+    let token = session(&request);
+    let authorized = open_access
+        || token
+            .as_ref()
+            .is_some_and(|t| pair.lock().is_ok_and(|p| p.sessions.contains(t)));
+    let method = request.method().clone();
+    let path = request.uri().path();
+    let r = match (&method, path) {
+        (&Method::GET, "/health") => reply(
+            StatusCode::OK,
+            "application/json",
+            if open_access {
+                r#"{"ok":true,"noKey":true}"#
+            } else {
+                r#"{"ok":true,"noKey":false}"#
+            },
+        ),
+        (&Method::GET, "/" | "/pair") if authorized => redirect("/app/"),
+        (&Method::GET, "/" | "/pair") => {
+            let key = request
+                .uri()
+                .query()
+                .and_then(|q| q.strip_prefix("key="))
+                .unwrap_or("");
+            if key.len() == 4 {
+                pair_response(&pair, key, false)
+            } else {
+                reply(StatusCode::OK, "text/html; charset=utf-8", PAIR_PAGE)
+            }
+        }
+        (&Method::POST, "/api/pair") => {
+            let json = request
+                .headers()
+                .get(header::CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok())
+                .is_some_and(|v| v.starts_with("application/json"));
+            if open_access {
+                redirect("/app/")
+            } else {
+                match Limited::new(request.into_body(), 128).collect().await {
+                    Ok(collected) => {
+                        let bytes = collected.to_bytes();
+                        let key = if json {
+                            serde_json::from_slice::<serde_json::Value>(&bytes)
+                                .ok()
+                                .and_then(|j| j["key"].as_str().map(str::to_owned))
+                        } else {
+                            std::str::from_utf8(&bytes)
+                                .ok()
+                                .and_then(|s| s.strip_prefix("key="))
+                                .map(str::to_owned)
+                        };
+                        pair_response(&pair, key.as_deref().unwrap_or(""), json)
+                    }
+                    Err(_) => plain(StatusCode::PAYLOAD_TOO_LARGE, "配对请求过大。"),
+                }
+            }
+        }
+        (&Method::POST, "/api/logout") => {
+            if let (Some(token), Ok(mut p)) = (token, pair.lock()) {
+                p.sessions.remove(&token);
+            }
+            let mut res = reply(StatusCode::OK, "application/json", r#"{"ok":true}"#);
+            res.headers_mut().insert(
+                header::SET_COOKIE,
+                header::HeaderValue::from_static(
+                    "dkds_pair=; Max-Age=0; HttpOnly; SameSite=Strict; Path=/",
+                ),
+            );
+            res
+        }
+        (&Method::GET, "/app") => redirect(if authorized { "/app/" } else { "/" }),
+        (&Method::GET, _) if !authorized => redirect("/"),
+        (&Method::GET, _) => asset_key(path)
+            .and_then(|key| assets(&key))
+            .map(|(bytes, mime)| reply(StatusCode::OK, &mime, bytes))
+            .unwrap_or_else(|| plain(StatusCode::NOT_FOUND, "Not found")),
+        _ => plain(StatusCode::NOT_FOUND, "Not found"),
+    };
+    Ok(r)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn allowed_asset_roots_and_exact_segments_only() {
+        assert_eq!(asset_key("/app/"), Some("src/index.html".into()));
+        assert_eq!(asset_key("/app/core.css"), Some("src/core.css".into()));
+        for rejected in [
+            "/app/../../private.json",
+            "/app/%2e%2e/project.json",
+            "/app/a\\b.js",
+            "/app/core/host/tauri-data-host.js",
+            "/app/generated/dkds-sdk-export.zip",
+            "/app/plugin-window/index.html",
+            "/node_modules/other/index.js",
+        ] {
+            assert_eq!(asset_key(rejected), None);
+        }
+        assert!(!allows_address(Ipv4Addr::UNSPECIFIED));
+        assert!(!allows_address(Ipv4Addr::new(1, 1, 1, 1)));
+    }
+    #[test]
+    fn pair_burst_is_bounded_and_tokens_rotate() {
+        let mut p = Pair::new().unwrap();
+        let key = p.key.clone();
+        let t = p.start_session(&key).unwrap();
+        assert!(p.sessions.contains(&t));
+        for _ in 0..PAIR_BUDGET {
+            assert_eq!(p.start_session("bad"), Err(StatusCode::FORBIDDEN));
+        }
+        assert_eq!(p.start_session(&key), Err(StatusCode::TOO_MANY_REQUESTS));
+    }
+    async fn test_get(port: u16, path: &str, extra: &str, host: &str) -> String {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let mut socket = tokio::net::TcpStream::connect((Ipv4Addr::LOCALHOST, port))
+            .await
+            .unwrap();
+        socket
+            .write_all(
+                format!("GET {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n{extra}\r\n")
+                    .as_bytes(),
+            )
+            .await
+            .unwrap();
+        let mut result = String::new();
+        tokio::time::timeout(Duration::from_secs(2), socket.read_to_string(&mut result))
+            .await
+            .unwrap()
+            .unwrap();
+        result
+    }
+    #[tokio::test]
+    async fn loopback_pair_serves_only_packaged_assets_and_stops() {
+        let assets: Assets = Arc::new(|key| {
+            (key == "src/index.html").then(|| {
+                (
+                    b"DKDS browser fixture".to_vec(),
+                    "text/html; charset=utf-8".into(),
+                )
+            })
+        });
+        let app = Service::start(Ipv4Addr::LOCALHOST, 0, false, assets)
+            .await
+            .unwrap();
+        let host = format!("127.0.0.1:{}", app.port);
+        let port = app.port;
+        assert!(test_get(port, "/app/", "", "unrelated.example")
+            .await
+            .starts_with("HTTP/1.1 403"));
+        assert!(
+            test_get(port, "/", "Origin: http://unrelated.example\r\n", &host)
+                .await
+                .starts_with("HTTP/1.1 403")
+        );
+        assert!(test_get(port, "/app/", "", &host)
+            .await
+            .starts_with("HTTP/1.1 303"));
+        let key = app.status().0;
+        let paired = test_get(port, &format!("/?key={key}"), "", &host).await;
+        assert!(paired.starts_with("HTTP/1.1 303"));
+        let token = paired
+            .lines()
+            .find_map(|s| s.strip_prefix("set-cookie: "))
+            .unwrap()
+            .split(';')
+            .next()
+            .unwrap();
+        let header = format!("Cookie: {token}\r\n");
+        let browser = test_get(port, "/app/", &header, &host).await;
+        assert!(browser.starts_with("HTTP/1.1 200") && browser.contains("DKDS browser fixture"));
+        assert!(test_get(port, "/app/%2e%2e/config.json", &header, &host)
+            .await
+            .starts_with("HTTP/1.1 404"));
+        app.rotate().unwrap();
+        assert_ne!(app.status().0, key);
+        assert!(test_get(port, "/app/", &header, &host)
+            .await
+            .starts_with("HTTP/1.1 303"));
+        app.shutdown().await;
+        assert!(tokio::net::TcpStream::connect((Ipv4Addr::LOCALHOST, port))
+            .await
+            .is_err());
+    }
+}

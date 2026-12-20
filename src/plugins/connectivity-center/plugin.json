@@ -24,6 +24,7 @@
     "agent-message.js",
     "agent-documents.js",
     "agent-settings.js",
+    "smb-panel.js",
     "plugin.js"
   ],
   "enabled": true,

@@ -81,12 +81,30 @@
       const project=(await probe('resource')).body.result?.contents?.[0];
       if(project?.uri!=='dkds://project'||!JSON.parse(project.text))throw Error('project resources did not come from the original Core');
       await mustReject(mcp.start('different-fixture-token'),'an active MCP token was silently replaced');
-      return ' Native MCP: loopback, authentication, protocol, tool and resource roundtrips passed.';
+      if((await probe('remote-kernel')).status!==403)throw Error('remote MCP accepted while local-only');
+      const remoteUrl='https://node.network.ts.net/mcp',remoteToken='native-ci-fixture-token-remote-long-01234';
+      await mustReject(mcp.start('dkds-local-fixture',{remoteUrl}),'active local service changed to remote without stopping');
+      await mcp.stop();
+      await mustReject(mcp.start('short',{remoteUrl}),'remote service accepted a short token');
+      const remote=await mcp.start(remoteToken,{remoteUrl});
+      if(remote.remoteUrl!==remoteUrl||!remote.localUrl.startsWith('http://127.0.0.1:')||remote.lanUrl)
+        throw Error('wrong remote endpoint or nonloopback listener');
+      for(const [name,expected] of [['remote-wrong-token',401],['remote-http',403],['remote-funnel',403],['remote-no-identity',403]]){
+        if((await probe(name)).status!==expected)throw Error('native Serve boundary mismatch: '+name);
+      }
+      const viaServe=await probe('remote-kernel');
+      if(viaServe.status!==200||viaServe.body?.result?.isError!==false)
+        throw Error('opt-in Tailnet HTTPS fixture did not reach the original Core');
+      // Leave remote mode active in this process, proving the next launch
+      // loads the credential and local listener but not the remote opt-in.
+      return ' Native MCP: loopback, authentication, protocol, tool and resource roundtrips passed. Native MCP private Serve: opt-in, HTTPS and Tailnet identity enforced; same Core roundtrip passed.';
     }
     if(phase==='restore'){
       const restored=await mcp.status();
-      if(!restored.running||!restored.hasToken||(await probe('initialize')).status!==200)
-        throw Error('encrypted MCP state did not restore after restart');
+      if(!restored.running||!restored.hasToken||restored.remoteUrl||(await probe('initialize-after-remote')).status!==200)
+        throw Error('encrypted local MCP state did not restore without remote access');
+      if((await probe('remote-kernel')).status!==403)
+        throw Error('remote MCP access was carried over to a new process');
       if((await mcp.stop()).running)throw Error('native MCP port still reported running');
       await mustReject(probe('initialize'),'stopped server still accepted a probe');
       return ' Native MCP restart: stored token restored and stop took effect.';
@@ -160,6 +178,20 @@
         return;
       }
       if(phase==='install'){
+        const lan=window.DKDSTauriLanWebHost;
+        const initial=await lan?.lanWebGetStatus();
+        if(!initial||initial.running||!initial.interfaces?.includes('127.0.0.1'))throw Error('Native LAN service must default to off.');
+        await mustReject(lan.lanWebSetSettings({enabled:true,noKey:false,port:45911,address:'0.0.0.0'}),'Native LAN allowed a wildcard bind.');
+        const local=await lan.lanWebSetSettings({enabled:true,noKey:false,port:45911,address:'127.0.0.1'});
+        if(!local.running||local.urls?.[0]!=='http://127.0.0.1:45911/'||!/^\d{4}$/.test(local.key))throw Error('Native LAN did not start on the selected address.');
+        try{
+          const qr=await lan.lanWebMakeQr({text:local.urls[0]+'?key='+local.key});
+          if(!qr.startsWith('data:image/png'))throw Error('Native LAN QR renderer did not generate an image.');
+          if((await lan.lanWebRegenerateKey()).key===local.key)throw Error('Native LAN pairing Key did not rotate.');
+        }finally{
+          if((await lan.lanWebStop()).running)throw Error('Native LAN service failed to stop.');
+        }
+        globalThis.__dkdsNativeLanProof=' Native LAN browser service: selected bind, QR, rotation and stop passed.';
         const chrome=await waitFor('original custom chrome visible',()=>{
           const bar=document.querySelector('#windowCommandbar');
           return bar?.classList.contains('hidden')===false ? bar : null;
@@ -283,7 +315,7 @@
         await waitFor('cancel leaves the dirty project open',()=>!discard()&&voltage()===7.25);
         if(!(await window.DKDSConnectivity.mcp.status()).running)throw Error('cancelled window close stopped active MCP');
         await testAgent();
-        chromeProof+=(globalThis.__dkdsNativeChromeProof||'')+' Native chrome: custom frame, maximize, restore and protected cancel passed. Native AI: bound credential, JSON, redirect rejection, SSE and cancellation passed.';
+        chromeProof+=(globalThis.__dkdsNativeChromeProof||'')+(globalThis.__dkdsNativeLanProof||'')+' Native chrome: custom frame, maximize, restore and protected cancel passed. Native AI: bound credential, JSON, redirect rejection, SSE and cancellation passed.';
       }
       const id='org.dkds.fixture.nativezip';
       if(phase==='removed'){

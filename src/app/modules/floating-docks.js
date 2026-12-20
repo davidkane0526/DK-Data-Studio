@@ -2,7 +2,7 @@
 const {$, state, status}=require('./context');
 const {createOwner}=require('./style-gate');
 const style=createOwner('app.floating-docks','runtime-floating-docks');
-const {copyTextToClipboard, ensureFloatingPanelVisible, floatingSafeBounds, hideLanWebPanel, importActiveItem, importProvider, lanWebShareUrl, loadLanWebSettings, normalizeLanWebBaseUrl, renderLanWebQr, renderLanWebStatus, setStatus, showLanWebPanel}=require('./foundation');
+const {copyTextToClipboard, ensureFloatingPanelVisible, floatingSafeBounds, hideLanWebPanel, importActiveItem, importProvider, lanWebApi, lanWebShareUrl, loadLanWebSettings, normalizeLanWebBaseUrl, renderLanWebQr, renderLanWebStatus, setStatus, showLanWebPanel}=require('./foundation');
 let deps=null;
 function configure(next){deps=next;return module.exports;}
 const activeProjectTab=(...args)=>deps.projectTabs.activeProjectTab(...args);
@@ -58,8 +58,8 @@ document.querySelectorAll('.panel-close').forEach(b=>b.onclick=()=>{
 // Controls
 const tauriPreview=window.DKDSPlatform?.isTauriPreview?.()===true;
 if(tauriPreview){
-  // The desktop preview has no native LAN server or updater yet.
-  for(const id of ['#updateBtn','#lanWebBtn']){
+  // The desktop preview has no native updater yet.
+  for(const id of window.DKDSTauriLanWebHost?['#updateBtn']:['#updateBtn','#lanWebBtn']){
     const button=$(id);if(button){button.classList.add('hidden');button.disabled=true;}
   }
   const badge=$('#appVersionBtn'),version=badge?.querySelector('.version');
@@ -153,21 +153,23 @@ $('#importYNoneBtn').onclick=()=>{
 };
 
 $('#lanWebBtn').onclick=async()=>{
-  if(tauriPreview||window.electronAPI?.isWebClient)return;
+  if(!lanWebApi()?.lanWebGetStatus||window.electronAPI?.isWebClient)return;
   const panel=$('#lanWebPanel');
   if(panel.classList.contains('hidden'))await showLanWebPanel();
   else hideLanWebPanel({announce:false});
 };
 $('#lanWebMinimizeBtn').onclick=()=>hideLanWebPanel();
 $('#lanWebApplyBtn').onclick=async()=>{
-  if(tauriPreview)return;
-  const status=await window.electronAPI.lanWebSetSettings({
-    enabled:$('#lanWebEnabled').checked,
-    noKey:$('#lanWebNoKey').checked,
-    port:Number($('#lanWebPort').value)||45910
-  });
-  renderLanWebStatus(status);
-  await loadLanWebSettings();
+  const api=lanWebApi();
+  if(!api?.lanWebSetSettings)return;
+  try{
+    const options={enabled:$('#lanWebEnabled').checked,noKey:$('#lanWebNoKey').checked,port:Number($('#lanWebPort').value)||45910};
+    if(window.DKDSTauriLanWebHost)options.address=$('#lanWebBindAddress').value;
+    const status=await api.lanWebSetSettings(options);
+    renderLanWebStatus(status);
+    if(window.DKDSTauriLanWebHost&&status?.error){setStatus(status.error);return;}
+    await loadLanWebSettings();
+  }catch(error){setStatus(`局域网网页版启动失败：${error?.message||error}`);}
 };
 $('#lanWebEnabled').onchange=()=>{};
 const stepLanWebPort=delta=>{
@@ -186,8 +188,8 @@ $('#lanWebNoKey').onchange=()=>{
     : '应用设置后启用 4 位 Key；二维码可自动携带 Key 完成配对。';
 };
 $('#lanWebStopBtn').onclick=async()=>{
-  if(tauriPreview)return;
-  const status=await window.electronAPI.lanWebStop();
+  if(!lanWebApi()?.lanWebStop)return;
+  const status=await lanWebApi().lanWebStop();
   $('#lanWebEnabled').checked=false;
   renderLanWebStatus(status);
 };
@@ -197,8 +199,8 @@ $('#lanWebOpenBtn').onclick=async()=>{
   renderLanWebStatus(await window.electronAPI.lanWebGetStatus());
 };
 $('#lanWebNewKeyBtn').onclick=async()=>{
-  if(tauriPreview)return;
-  renderLanWebStatus(await window.electronAPI.lanWebRegenerateKey());
+  if(!lanWebApi()?.lanWebRegenerateKey)return;
+  renderLanWebStatus(await lanWebApi().lanWebRegenerateKey());
 };
 $('#lanWebCopyBaseUrlBtn').onclick=()=>{
   const url=normalizeLanWebBaseUrl(state.lanWebSelectedBaseUrl);

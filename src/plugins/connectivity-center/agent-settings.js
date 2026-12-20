@@ -1,6 +1,9 @@
 (() => {
   'use strict';
+  const privateMcpMarkup=`<div id="dkaiMcpPrivate" class="dkai-field dkds-field hidden"><label for="dkaiMcpPrivateUrl">跨电脑（Tailscale Serve HTTPS，可选）</label><input id="dkaiMcpPrivateUrl" type="url" maxlength="270" autocomplete="off" placeholder="https://computer.network.ts.net/mcp"><span class="dkai-help dkds-note">留空则仅限本机。请先在本机配置 Tailscale Serve（不用 Funnel）转发至 127.0.0.1:8766，再填写 HTTPS 地址。跨电脑模式需随机 Token（至少 32 字符），重启后恢复本机模式。</span></div>`;
   function mount({$,dom,setText,setBusy,connectivity,presetById,fillPreset,targetChanged,refreshMcp,refreshAiStatus,resetHealth}){
+    if(connectivity.mcp.privateServe)$('#dkaiMcpPrivate').classList.remove('hidden');
+    const refreshPrivateMcp=state=>{const field=$('#dkaiMcpPrivateUrl');if(!field)return;field.disabled=!!state.running;if(state.running)field.value=state.remoteUrl||'';};
     const nativeCredentials=!!connectivity.agent.nativeCredentials;
     async function refreshNativeCredential(){
       if(!nativeCredentials)return;
@@ -37,7 +40,7 @@
         await refreshNativeCredential();await refreshAiStatus();setText('#dkaiAgentState','已清除 API Key');
       }).catch(err=>setText('#dkaiAgentState',err.message)));
     }
-    return Object.freeze({load:loadAiSettings,save:saveAiSettings});
+    return Object.freeze({refreshPrivateMcp,load:loadAiSettings,save:saveAiSettings});
   }
-  window.DKDSPluginModules.define('builtin.connectivity-center','agentSettings',Object.freeze({mount}),{replace:true});
+  window.DKDSPluginModules.define('builtin.connectivity-center','agentSettings',Object.freeze({mount,privateMcpMarkup}),{replace:true});
 })();

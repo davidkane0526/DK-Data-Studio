@@ -3,6 +3,7 @@ const {$, state, status}=require('./context');
 const {createOwner}=require('./style-gate');
 const style=createOwner('app.foundation','runtime-app-foundation');
 let deps=null;
+const lanWebApi=()=>window.DKDSTauriLanWebHost||window.electronAPI;
 function configure(next){deps=next;return module.exports;}
 const activeProjectTab=(...args)=>deps.projectTabs.activeProjectTab(...args);
 const dataConsumerTargets=(...args)=>deps.imports.dataConsumerTargets(...args);
@@ -210,7 +211,7 @@ async function renderLanWebQr(status=state.lanWebStatusState){
   img.classList.add('hidden');
 
   try{
-    const dataUrl=await window.electronAPI.lanWebMakeQr({text:shareUrl});
+    const dataUrl=await lanWebApi().lanWebMakeQr({text:shareUrl});
     if(token!==lanWebQrRenderToken)return;
     if(!dataUrl)throw new Error('QR renderer unavailable');
     img.src=dataUrl;
@@ -296,21 +297,34 @@ function renderLanWebStatus(status){
 }
 
 async function loadLanWebSettings(){
-  if(!window.electronAPI?.lanWebGetSettings)return;
-  const s=await window.electronAPI.lanWebGetSettings();
+  const api=lanWebApi();
+  if(!api?.lanWebGetSettings)return;
+  const s=await api.lanWebGetSettings();
   if(!s)return;
   $('#lanWebEnabled').checked=!!s.enabled;
   $('#lanWebNoKey').checked=!!s.noKey;
   $('#lanWebPort').value=Number(s.port)||45910;
+  if(window.DKDSTauriLanWebHost){
+    const selector=$('#lanWebBindAddress'),previous=s.bindAddress||selector.value;
+    $('#lanWebBindRow')?.classList.remove('hidden');
+    const hint=$('#lanWebEnabledHint');if(hint)hint.textContent='每次启动软件后手动开启。';
+    selector.replaceChildren(...(s.interfaces||[]).map(address=>{
+      const option=document.createElement('option');option.value=address;
+      option.textContent=address==='127.0.0.1'?'127.0.0.1（仅本机）':address;
+      return option;
+    }));
+    if(previous&&(s.interfaces||[]).includes(previous))selector.value=previous;
+    else if((s.interfaces||[]).includes('127.0.0.1'))selector.value='127.0.0.1';
+  }
 }
 
 async function initializeLanWebUi(){
-  if(window.DKDSPlatform?.isTauriPreview?.()||!window.electronAPI?.lanWebGetStatus)return;
+  if(!lanWebApi()?.lanWebGetStatus)return;
   try{
     await loadLanWebSettings();
-    renderLanWebStatus(await window.electronAPI.lanWebGetStatus());
+    renderLanWebStatus(await lanWebApi().lanWebGetStatus());
   }catch{}
-  window.electronAPI.onLanWebStatus?.(status=>renderLanWebStatus(status));
+  lanWebApi()?.onLanWebStatus?.(status=>renderLanWebStatus(status));
 }
 
 function floatingSafeBounds(panel){
@@ -373,7 +387,7 @@ function presentMobileLanService(panel){
 }
 
 async function showLanWebPanel(){
-  if(window.DKDSPlatform?.isTauriPreview?.()||window.electronAPI?.isWebClient)return false;
+  if(!lanWebApi()?.lanWebGetStatus||window.electronAPI?.isWebClient)return false;
   const panel=$('#lanWebPanel');
   if(!panel)return false;
   presentMobileLanService(panel);
@@ -384,7 +398,7 @@ async function showLanWebPanel(){
   requestAnimationFrame(()=>ensureFloatingPanelVisible(panel,{preferCenter:panel.dataset.dkdsUserMoved!=='1'}));
   try{
     await loadLanWebSettings();
-    renderLanWebStatus(await window.electronAPI.lanWebGetStatus());
+    renderLanWebStatus(await lanWebApi().lanWebGetStatus());
   }catch(err){setStatus(`读取局域网网页版状态失败：${err?.message||err}`);}
   return true;
 }
@@ -415,4 +429,4 @@ function projectBaseName(path){
   return raw.replace(/\.dkds\.json$/i,'').replace(/\.json$/i,'')||'项目';
 }
 
-module.exports=Object.freeze({configure, importActiveItem, importProviders, importScope, importAcceptedTypes, availableImportProviders, importProvider, flexibleImportProvider, fileExtension, chooseImportProvider, providerForImportItem, setStatus, pushArtifactDeltaToActivityWindows, snapshotArtifactRows, diffArtifactRows, formatBytes, formatUpdateTime, normalizeLanWebBaseUrl, lanWebShareUrl, chooseDefaultLanWebUrl, renderLanWebQr, renderLanWebStatus, loadLanWebSettings, initializeLanWebUi, floatingSafeBounds, ensureFloatingPanelVisible, showLanWebPanel, hideLanWebPanel, escapeHtml, csvCell, safeName, copyTextToClipboard, projectBaseName, lanWebQrRenderToken});
+module.exports=Object.freeze({configure, lanWebApi, importActiveItem, importProviders, importScope, importAcceptedTypes, availableImportProviders, importProvider, flexibleImportProvider, fileExtension, chooseImportProvider, providerForImportItem, setStatus, pushArtifactDeltaToActivityWindows, snapshotArtifactRows, diffArtifactRows, formatBytes, formatUpdateTime, normalizeLanWebBaseUrl, lanWebShareUrl, chooseDefaultLanWebUrl, renderLanWebQr, renderLanWebStatus, loadLanWebSettings, initializeLanWebUi, floatingSafeBounds, ensureFloatingPanelVisible, showLanWebPanel, hideLanWebPanel, escapeHtml, csvCell, safeName, copyTextToClipboard, projectBaseName, lanWebQrRenderToken});

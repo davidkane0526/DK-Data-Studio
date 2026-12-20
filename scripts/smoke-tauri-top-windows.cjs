@@ -93,6 +93,8 @@ try{
     throw Error('Windows provider transport test is missing.');
   if(phase==='install'&&!child.stdout?.includes('Native MCP: loopback, authentication, protocol, tool and resource roundtrips passed.'))
     throw Error('Windows MCP protocol and Core test is missing.');
+  if(phase==='install'&&!child.stdout?.includes('Native MCP private Serve: opt-in, HTTPS and Tailnet identity enforced; same Core roundtrip passed.'))
+    throw Error('Windows private MCP Serve-compatible HTTP and Core test is missing.');
   if(phase==='restore'&&!child.stdout?.includes('Native MCP restart: stored token restored and stop took effect.'))
     throw Error('Windows MCP persisted lifecycle test is missing.');
   console.log('PASS native ZIP: '+phase);

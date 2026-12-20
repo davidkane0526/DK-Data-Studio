@@ -52,3 +52,17 @@ test('native bridge claims each request before routing to the existing kernel, n
   await turn();
   assert.deepEqual(writes,[]);
 });
+
+test('the existing connectivity API forwards a private URL only on explicit start',async()=>{
+  const {window,calls,writes,deliver}=bind();
+  window.DKDSMcpRuntime.configure({kernel:{list:()=>[]}});
+  const mcp=window.DKDSConnectivity.mcp;
+  const remoteUrl='https://node.network.ts.net/mcp';
+  assert.equal(mcp.privateServe,true);
+  await mcp.start('0123456789ab0123456789ab0123456789ab',{remoteUrl});
+  assert.equal(calls.find(([name])=>name==='mcp_start')[1].remoteUrl,remoteUrl);
+  assert.equal(Object.hasOwn(calls.find(([name])=>name==='mcp_bind')[1]||{},'remoteUrl'),false);
+  await mcp.stop();
+  deliver(null);
+  assert.deepEqual(writes,[]);
+});

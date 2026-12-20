@@ -3,6 +3,7 @@
 const fs=require('node:fs'),path=require('node:path'),{spawnSync}=require('node:child_process');
 const {createHash}=require('node:crypto');
 const {stageBuiltinWindowCatalog}=require('./tauri-window-catalog.cjs');
+const stageLanQr=require('./stage-tauri-lan-qr.cjs');
 const root=path.resolve(__dirname,'..'),dist=path.join(root,'dist'),out=path.join(dist,'tauri-web');
 if(fs.existsSync(dist)&&fs.lstatSync(dist).isSymbolicLink())throw Error('Refusing a symbolic-link build directory.');
 if(fs.existsSync(out)&&fs.lstatSync(out).isSymbolicLink())throw Error('Refusing a symbolic-link renderer output.');
@@ -31,6 +32,7 @@ try{
     fs.copyFileSync(path.join(root,'sdk',name),path.join(sdk,name));
   const vendor=path.join(temp,'node_modules/d3/dist');fs.mkdirSync(vendor,{recursive:true});
   fs.copyFileSync(path.join(root,'node_modules/d3/dist/d3.min.js'),path.join(vendor,'d3.min.js'));
+  stageLanQr(root,path.join(temp,'src/core/host/tauri-lan-qr.js'));
   // Check both bundled renderer entry points. The plugin-window entry is not
   // activated by staging; its native bootstrap and command ACL are separate.
   for(const [entry,requiredScript] of [
@@ -62,7 +64,7 @@ try{
       const coldAssets=['../node_modules/d3/dist/d3.min.js','generated/runtime/ui-infrastructure.js',
         'generated/runtime/plugin-kernel.js','generated/runtime/app.js'];
       const hints=coldAssets.map(name=>'<link rel="preload" as="script" href="'+name+'" />').join('\n');
-      markup=markup.replace('</head>',hints+'\n</head>');
+      markup=markup.replace('</head>',hints+'\n</head>').replace('<script src="core/host/tauri-lan-web-host.js"></script>','<script src="core/host/tauri-lan-qr.js"></script>\n  $&');
     }
     if(entry==='src/index.html'&&process.env.DKDS_TAURI_TOP_PREVIEW==='1')
       markup=markup.replace(/<html\b/i,'<html data-dkds-tauri-top="enabled"');

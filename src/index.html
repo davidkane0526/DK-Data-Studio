@@ -549,7 +549,7 @@
               <label class="lan-web-switch-row">
                 <span>
                   <strong>开启局域网网页版</strong>
-                  <small>保存设置后，下次启动软件继续保持</small>
+                  <small id="lanWebEnabledHint">保存设置后，下次启动软件继续保持</small>
                 </span>
                 <input id="lanWebEnabled" type="checkbox">
               </label>
@@ -562,6 +562,10 @@
                 <input id="lanWebNoKey" type="checkbox">
               </label>
 
+              <label id="lanWebBindRow" class="lan-web-switch-row hidden">
+                <span><strong>监听地址</strong><small>仅在这个本机地址开启，不共享桌面工程</small></span>
+                <select id="lanWebBindAddress" aria-label="监听地址"></select>
+              </label>
               <div class="lan-web-port-row">
                 <div>
                   <strong>服务端口</strong>
@@ -674,6 +678,7 @@
   <script src="../node_modules/d3/dist/d3.min.js"></script>
   <script src="core/project/format.js"></script>
   <script src="project-importers/compatibility-gateway.js"></script>
+  <script src="core/host/tauri-lan-web-host.js"></script>
   <script src="core/host/tauri-project-host.js"></script>
   <script src="core/host/tauri-plugin-stage-host.js"></script>
   <script src="core/host/tauri-activity-host.js"></script>
@@ -687,6 +692,7 @@
   <script src="core/host/tauri-export-host.js"></script>
   <script src="core/host/tauri-clipboard-host.js"></script>
   <script src="core/host/tauri-capture-host.js"></script>
+  <script src="core/host/tauri-smb-host.js"></script>
   <script src="core/host/mobile-interface-viewport.js"></script>
   <script src="core/host/mobile-interface-layout.js"></script>
   <script src="web-bridge.js"></script>

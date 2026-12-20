@@ -8,11 +8,15 @@ mod agent_stream;
 mod agent_transport;
 mod mcp_config;
 mod mcp_host;
+mod lan_web;
+mod lan_web_ipc;
 mod mcp_http;
 mod mcp_ipc;
 mod clipboard;
 mod screenshot_file;
 mod screenshot_ipc;
+mod smb_files;
+mod smb_files_ipc;
 mod close_guard;
 mod close_ipc;
 mod main_window_chrome;
@@ -148,8 +152,10 @@ fn main() {
         })
         .manage(agent_transport::AgentTransport::new().expect("initialize AI network transport"))
         .manage(mcp_host::McpHost::default())
+        .manage(lan_web_ipc::LanWeb::default())
         .manage(main_window_chrome::StartupChrome::new(launched))
         .manage(screenshot_ipc::CaptureState::default())
+        .manage(smb_files_ipc::SmbFiles::default())
         .manage(windows)
         .manage(plugin_install::InstalledPlugins::default())
         .register_uri_scheme_protocol("dkds-plugin", |context,request| {
@@ -189,6 +195,7 @@ fn main() {
                 webview.state::<agent_transport::AgentTransport>().close_all();
                 webview.state::<mcp_host::McpHost>().invalidate();
                 webview.state::<screenshot_ipc::CaptureState>().reset();
+                webview.state::<smb_files_ipc::SmbFiles>().reset();
             }
             #[cfg(feature = "top-ci")]
             if matches!(payload.event(), tauri::webview::PageLoadEvent::Finished)
@@ -221,6 +228,7 @@ fn main() {
                     window.state::<tcp_runtime::TcpRuntime>().close_all();
                     window.state::<agent_transport::AgentTransport>().close_all();
                     window.state::<mcp_host::McpHost>().invalidate();
+                    window.state::<lan_web_ipc::LanWeb>().retire();
                 }
             }
             _ => {}
@@ -228,8 +236,10 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .invoke_handler(tauri::generate_handler![
+            lan_web_ipc::lan_web_service,
             mcp_ipc::mcp_bind, mcp_ipc::mcp_next, mcp_ipc::mcp_status, mcp_ipc::mcp_start, mcp_ipc::mcp_stop, mcp_ipc::mcp_claim, mcp_ipc::mcp_respond, mcp_ipc::mcp_fixture_probe,
             agent_ipc::agent_secret_status, agent_ipc::agent_secret_save, agent_ipc::agent_request, agent_ipc::agent_cancel,
+            smb_files_ipc::smb_pick_folder, smb_files_ipc::smb_list_folder, smb_files_ipc::smb_read_files,
             screenshot_ipc::capture_pick_directory, screenshot_ipc::capture_screenshot,
             screenshot_ipc::capture_recording_frame, screenshot_ipc::capture_save_recording,
             project_open, project_save, close_ipc::project_close_response, main_window_chrome::main_window_chrome, export::export_save, sdk_export::sdk_export, clipboard::clipboard_write_text,

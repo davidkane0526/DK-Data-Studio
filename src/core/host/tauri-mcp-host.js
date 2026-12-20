@@ -43,10 +43,10 @@
       const state=await invoke('mcp_status');
       return attachError?{...state,error:attachError}:state;
     },
-    async mcpStart({token}={}){
+    async mcpStart({token,remoteUrl}={}){
       if(!ready)throw Error('Studio MCP Core 尚未就绪。');
       await ready;
-      const state=await invoke('mcp_start',{token:token||''});
+      const state=await invoke('mcp_start',{token:token||'',...(remoteUrl?{remoteUrl}:{})});
       attachError=null;
       receive(!!state.running);
       return state;

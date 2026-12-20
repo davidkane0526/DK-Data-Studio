@@ -4,9 +4,9 @@ use crate::{
 };
 use serde_json::{json, Value};
 use std::path::PathBuf;
-use tauri::{AppHandle, State, WebviewWindow};
 #[cfg(not(feature = "top-ci"))]
 use tauri::Manager;
+use tauri::{AppHandle, State, WebviewWindow};
 
 fn config_path(app: &AppHandle, window: &WebviewWindow) -> Result<PathBuf, String> {
     crate::local_main(window)?;
@@ -60,8 +60,10 @@ pub async fn mcp_start(
     window: WebviewWindow,
     host: State<'_, McpHost>,
     token: String,
+    remote_url: Option<String>,
 ) -> Result<Status, String> {
-    host.start(&config_path(&app, &window)?, &token).await
+    host.start(&config_path(&app, &window)?, &token, remote_url.as_deref())
+        .await
 }
 
 #[tauri::command]
@@ -128,8 +130,17 @@ pub async fn mcp_fixture_probe(
     let mut token = "dkds-local-fixture";
     let mut origin = None;
     let mut version = "2025-11-25";
+    let remote = probe.starts_with("remote-");
+    const REMOTE_TOKEN: &str = "native-ci-fixture-token-remote-long-01234";
+    if remote || probe == "initialize-after-remote" {
+        token = if probe == "remote-wrong-token" {
+            "invalid"
+        } else {
+            REMOTE_TOKEN
+        };
+    }
     let body = match probe.as_str() {
-        "initialize" | "unauthorized" | "origin" | "bad-version" => {
+        "initialize" | "initialize-after-remote" | "unauthorized" | "origin" | "bad-version" => {
             if probe == "unauthorized" {
                 token = "invalid";
             }
@@ -143,7 +154,8 @@ pub async fn mcp_fixture_probe(
         }
         "notify" => json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
         "tools" => json!({"jsonrpc":"2.0","id":4,"method":"tools/list"}),
-        "kernel" => {
+        "kernel" | "remote-kernel" | "remote-wrong-token" | "remote-http" | "remote-funnel"
+        | "remote-no-identity" => {
             json!({"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"kernel_call","arguments":{"tool":"kernel.describe"}}})
         }
         "resource" => {
@@ -156,6 +168,26 @@ pub async fn mcp_fixture_probe(
         .header(mcp_http::TOKEN, token)
         .header("mcp-protocol-version", version)
         .json(&body);
+    if remote {
+        request = request
+            .header("host", "node.network.ts.net")
+            .header("x-forwarded-host", "node.network.ts.net")
+            .header(
+                "x-forwarded-proto",
+                if probe == "remote-http" {
+                    "http"
+                } else {
+                    "https"
+                },
+            )
+            .header("x-forwarded-for", "100.64.1.7");
+        if probe != "remote-no-identity" {
+            request = request.header("tailscale-user-login", "owner@example.invalid");
+        }
+        if probe == "remote-funnel" {
+            request = request.header("tailscale-funnel-request", "?1");
+        }
+    }
     if let Some(origin) = origin {
         request = request.header("origin", origin);
     }
