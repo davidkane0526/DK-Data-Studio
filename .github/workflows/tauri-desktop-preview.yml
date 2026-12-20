@@ -114,7 +114,8 @@ jobs:
                   }
                   if ($process.MainWindowHandle -ne [IntPtr]::Zero -and $process.MainWindowTitle -like "*Tauri preview*") {
                     $observedMs = $elapsed.ElapsedMilliseconds
-                    $frame = [DkdsNativeFrame]::Inspect($process.MainWindowHandle)
+                    $firstVisibleHandle = $process.MainWindowHandle
+                    $frame = [DkdsNativeFrame]::Inspect($firstVisibleHandle)
                     Write-Output "PASS first visible Windows frame has no OS caption ($observedMs ms from Start-Process call; $frame)."
                     $window = $true
                     break
@@ -145,6 +146,23 @@ jobs:
                   if (-not $stages.ContainsKey($stage)) { throw "Production startup trace is missing $stage." }
                 }
                 if ($stages["custom-frame-shown"] -gt $stages["workspace-ready"]) { throw "Production frame showed after workspace readiness." }
+                $process.Refresh()
+                if ($process.MainWindowHandle -ne $firstVisibleHandle) {
+                  throw "Starting DKDS changed the visible native main window."
+                }
+                $null = [DkdsNativeFrame]::Inspect($process.MainWindowHandle)
+                if ($stages.ContainsKey("native-cover-shown")) {
+                  if (-not $stages.ContainsKey("native-cover-cleared") -or
+                      $stages["native-cover-shown"] -ge $stages["native-cover-cleared"] -or
+                      $stages["native-cover-cleared"] -gt $stages["custom-frame-shown"]) {
+                    throw "Starting feedback did not hand off to the original custom chrome."
+                  }
+                  Write-Output "PASS native startup feedback handed off in the same HWND ($profileCase)."
+                } elseif ($null -ne $firstHwndMs -and ($entryUtcMs - $launchUtcMs + $stages["host-setup"] - $firstHwndMs) -ge 1000) {
+                  throw "A slow WebView2 initialization left the native window hidden without startup feedback."
+                } else {
+                  Write-Output "PASS fast startup did not show a placeholder ($profileCase)."
+                }
                 $timeline = [ordered]@{
                   profileCase = $profileCase
                   launchCallToProcessCreatedMs = $processCreatedUtcMs - $launchUtcMs

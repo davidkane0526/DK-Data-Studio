@@ -97,12 +97,20 @@ fn show_first_frame(window: &WebviewWindow, custom: bool) -> Result<(), String> 
     if frame.mode != FirstFrame::Pending {
         return Ok(());
     }
+    #[cfg(windows)]
+    if !custom && crate::startup_cover::is_visible() {
+        // Do not replace an already-visible startup cover with a system titlebar.
+        // A late renderer can still complete the normal handoff.
+        return Ok(());
+    }
     if window.is_decorated().map_err(|e| e.to_string())? == custom {
         window.set_decorations(!custom).map_err(|e| e.to_string())?;
     }
     window.show().map_err(|e| e.to_string())?;
     frame.mode.select(custom);
     frame.shown_ms = Some(state.started.elapsed().as_millis() as u64);
+    #[cfg(windows)]
+    crate::startup_cover::handoff();
     crate::startup_trace::mark(if custom { "custom-frame-shown" } else { "fallback-frame-shown" });
     Ok(())
 }

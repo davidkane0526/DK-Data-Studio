@@ -17,6 +17,8 @@ mod close_guard;
 mod close_ipc;
 mod main_window_chrome;
 mod startup_trace;
+#[cfg(windows)]
+mod startup_cover;
 mod data_read;
 mod data_read_ipc;
 mod project;
@@ -132,6 +134,8 @@ fn main() {
     let builder = tauri::Builder::default()
         .setup(|app| {
             startup_trace::mark("host-setup");
+            #[cfg(windows)]
+            startup_cover::cancel_timer();
             agent_ipc::start_expiry(app.handle().clone());
             main_window_chrome::watch_startup(app.handle().clone());
             #[cfg(feature = "top-ci")]
@@ -241,5 +245,9 @@ fn main() {
     startup_trace::mark("before-tauri-run");
     let app = builder.build(context).expect("build native DKDS Tauri preview");
     startup_trace::mark("tauri-builder-returned");
+    #[cfg(windows)]
+    startup_cover::arm();
     app.run(|_, _| {});
+    #[cfg(windows)]
+    startup_cover::handoff();
 }
