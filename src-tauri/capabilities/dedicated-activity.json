@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "dedicated-activity",
-  "description": "Scoped TOP child windows can control only themselves and submit a final snapshot. Test-only simulator calls are disabled in the preview executable.",
+  "description": "Scoped TOP child windows can control themselves, read their owner’s new data, and submit a final snapshot. Test-only simulator calls are disabled in the preview executable.",
   "windows": ["dkds-top-*"],
-  "permissions": ["allow-activity-window-bootstrap", "allow-activity-window-ready", "allow-activity-window-failed", "allow-activity-window-control", "allow-activity-window-submit-snapshot", "allow-device-fixture", "allow-tcp-open", "allow-tcp-exchange", "allow-tcp-close"]
+  "permissions": ["allow-activity-window-bootstrap", "allow-activity-window-ready", "allow-activity-window-failed", "allow-activity-window-control", "allow-activity-window-submit-snapshot", "allow-activity-window-pull-owner-artifact", "allow-device-fixture", "allow-tcp-open", "allow-tcp-exchange", "allow-tcp-close"]
 }

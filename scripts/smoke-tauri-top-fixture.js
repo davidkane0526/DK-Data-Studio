@@ -166,13 +166,18 @@
       await call('data.artifacts.upsert',{artifact:seed(primary,'QA source IV',[1,3,5])});
       query('#dataCenterSystemBtn').click();
       await waitFor('Data Center separate window initial data',()=>events.has('dc-top-hydrated')&&window.DKDSTauriActivityHost.hasSessions());
+      await mustReject(invoke('activity_window_pull_owner_artifact',{applied:0}),'Main unexpectedly has permission to pull child owner data');
       channel.postMessage({type:'dc-top-derive'});
       const resultId=await waitFor('child produced a local draft before owner adds data',()=>events.get('dc-top-result'));
       if(await get(resultId))throw Error('TOP result was not local before the owner append');
       await call('data.artifacts.upsert',{artifact:seed(second,'QA later IV',[21,22,23])});
       await call('project.new',{title:'QA separate tab'});
       if(query('#projectTabs .project-tab.selected')?.dataset.tabId===owner)throw Error('Owner tab did not switch');
-      await waitFor('open Data Center displayed owner addition and preserved its local draft',()=>events.has('dc-top-owner-sync'));
+      await waitFor('open Data Center displayed owner addition and preserved its local draft',()=>{
+        const status=query('#statusBarMessage,#statusBar')?.textContent?.trim();
+        if(status?.includes('独立窗口同步暂不可用'))throw Error('Owner could not send its data: '+status);
+        return events.has('dc-top-owner-sync');
+      });
       if(await get(resultId))throw Error('TOP result leaked into the active unrelated tab before close');
       if((await list()).length!==0)throw Error('Unrelated tab received owner data');
       channel.postMessage({type:'dc-top-close'});
@@ -194,6 +199,9 @@
       return document.body?.dataset.dkdsNativeTopReady==='true'&&d?.projectHydrated&&d?.activityOpened&&
         d.activeActivityId==='data-center'&&d.visiblePagePluginId==='builtin.data-center'&&d.topWorkspaceRegistered;
     });
+    await mustReject(invoke('activity_window_push_owner_artifact',{
+      label:'dkds-top-invalid-fixture',sequence:1,artifact:{id:'must-not-be-added'}
+    }),'Child unexpectedly has permission to push owner data');
     const info=window.DKDSPluginWindowDiagnostics.snapshot();
     if(info.dataTableCount===3&&info.totalTableRows===9&&info.renderedArtifactRows===3&&
        query('[data-artifact-id="'+second+'"]')){
@@ -216,9 +224,18 @@
     if(!out?.id||out.id===primary||out.id===second||
       !equal(out.columns?.find(c=>c.name==='TwiceVd')?.values,[0,2,4]))throw Error('Data Center formula result incomplete');
     channel.postMessage({type:'dc-top-result',message:out.id});
+    try{
+      await waitFor('child store receives owner artifact',()=>{
+        const status=query('#statusBarMessage,#statusBar')?.textContent?.trim();
+        if(status?.includes('主窗口新增的数据未同步'))throw Error('Child could not load owner data: '+status);
+        return window.DKDSPluginWindowDiagnostics.snapshot().dataTableCount===3;
+      });
+    }catch(error){
+      const {dataTableCount,renderedArtifactRows}=window.DKDSPluginWindowDiagnostics.snapshot();
+      throw Error(error.message+' (store tables='+dataTableCount+', visible rows='+renderedArtifactRows+')');
+    }
     const laterItem=await waitFor('owner addition appears without reopening',()=>query('[data-artifact-id="'+second+'"]'));
-    const after=window.DKDSPluginWindowDiagnostics.snapshot();
-    if(after.dataTableCount!==3||!query('[data-artifact-id="'+out.id+'"]'))
+    if(!query('[data-artifact-id="'+out.id+'"]'))
       throw Error('Owner sync did not preserve the local draft');
     laterItem.click();
     await waitFor('owner table preview renders',()=>query('#dcActiveName')?.textContent==='QA later IV'&&

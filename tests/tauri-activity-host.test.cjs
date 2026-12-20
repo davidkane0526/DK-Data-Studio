@@ -176,3 +176,17 @@ test('live child keeps a colliding draft, retries without acknowledging it, and 
   await poll();
   assert.deepEqual(seen,[0,0,0,1]);
 });
+
+test('native owner send and child receive are explicitly registered with non-overlapping window permissions',()=>{
+  const read=file=>fs.readFileSync(path.join(__dirname,'../src-tauri',file),'utf8');
+  const owner=JSON.parse(read('capabilities/main-project.json')),child=JSON.parse(read('capabilities/dedicated-activity.json'));
+  const build=read('build.rs'),handlers=read('src/main.rs');
+  for(const [verb,allowed,forbidden] of [['push',owner,child],['pull',child,owner]]){
+    const name='activity_window_'+verb+'_owner_artifact';
+    assert.ok(build.includes('"'+name+'"'),name+' missing from app manifest');
+    assert.ok(handlers.includes('activity_windows::'+name),name+' missing from native handlers');
+    const grant='allow-'+name.replaceAll('_','-');
+    assert.ok(allowed.permissions.includes(grant),grant+' missing on intended window');
+    assert.ok(!forbidden.permissions.includes(grant),grant+' granted to wrong window');
+  }
+});
