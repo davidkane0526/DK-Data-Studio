@@ -10,6 +10,7 @@
   function bindCaption(caption,render){
     if(bound||!caption||typeof render!=='function')return;
     bound=true;
+    caption.dataset.dkdsTauriChrome='true';
     let candidate=null,poll=0,revision=0;
     const runToggle=async()=>{
       const seq=++revision;

@@ -22,7 +22,7 @@ function setup(options={}){
     clearTimeout:id=>timers.delete(id),
     ...options.window,
   };
-  const caption={addEventListener:(e,fn)=>handlers.set(e,fn),style:{getPropertyValue:()=>noDrag?'no-drag':''}};
+  const caption={dataset:{},addEventListener:(e,fn)=>handlers.set(e,fn),style:{getPropertyValue:()=>noDrag?'no-drag':''}};
   const bar={closest:()=>caption,classList:{remove:()=>{hidden=false;}}};
   const minimize={},close={},maximize={setAttribute(key,value){this[key]=value;},removeAttribute(){}};
   const lookup={'#windowCommandbar':bar,'#windowMinimizeBtn':minimize,'#windowMaximizeBtn':maximize,'#windowCloseBtn':close};
