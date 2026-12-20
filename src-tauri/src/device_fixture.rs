@@ -30,6 +30,7 @@ pub use native::Fixture;
 mod native {
     use super::*;
     use serde_json::json;
+    #[cfg(feature="top-ci")]
     use crate::device_transport::DeviceTransport;
     use std::{io::{Read,Write},net::{Ipv4Addr,SocketAddr,TcpListener},sync::{Arc,atomic::{AtomicU64,Ordering}},thread,time::Duration};
     use tauri::Manager;
@@ -37,7 +38,12 @@ mod native {
     #[derive(Default)]
     struct IdentityStats { queries:AtomicU64, rejected:AtomicU64 }
 
-    pub struct Fixture {peer:SocketAddr,device:DeviceTransport,stats:Arc<IdentityStats>}
+    pub struct Fixture {
+        peer:SocketAddr,
+        #[cfg(feature="top-ci")]
+        device:DeviceTransport,
+        stats:Arc<IdentityStats>,
+    }
     impl Fixture {
         pub fn peer(&self)->SocketAddr{self.peer}
         pub fn start(identity_only:bool)->Result<Self,Box<dyn std::error::Error>>{
@@ -65,14 +71,19 @@ mod native {
                             break;
                         }
                         let reply:&[u8]=match command.as_slice(){
+                            #[cfg(feature="top-ci")]
                             b"IDENTIFY"=>b"DKDS-SIM\0",
                             b"*IDN?"=>{
                                 stats.queries.fetch_add(1,Ordering::Relaxed);
                                 b"KEITHLEY INSTRUMENTS,MODEL 4200A-SCS,TEST1498,V1.14\r\n\0"
                             },
+                            #[cfg(feature="top-ci")]
                             b"READ"=>b"41\0",
+                            #[cfg(feature="top-ci")]
                             b"PLAIN"=>b"plain fixture reply",
+                            #[cfg(feature="top-ci")]
                             b"DIRTY"=>b"41\0extra",
+                            #[cfg(feature="top-ci")]
                             b"DROP"=>{let _=socket.write_all(b"partial");break;},
                             _=>break,
                         };
@@ -82,7 +93,12 @@ mod native {
                     });
                 }
             })?;
-            Ok(Self{peer,device:DeviceTransport::default(),stats})
+            Ok(Self{
+                peer,
+                #[cfg(feature="top-ci")]
+                device:DeviceTransport::default(),
+                stats,
+            })
         }
     }
 
@@ -107,23 +123,35 @@ mod native {
             #[cfg(not(feature="top-ci"))]
             return Err("Only the main window may query the DKTS simulator fixture.".into());
         };
+        #[cfg(not(feature="top-ci"))]
+        let _=(owner,request.generation);
         let app=window.app_handle().clone();
         tauri::async_runtime::spawn_blocking(move||{
             let f=app.state::<Fixture>();
+            #[cfg(feature="top-ci")]
             let d=&f.device;
+            #[cfg(feature="top-ci")]
             let generation=||request.generation.ok_or("device session generation is required");
             match request.action {
                 Action::IdentityEndpoint=>Ok(json!({"endpoint":f.peer.to_string()})),
                 Action::IdentityStats=>Ok(json!({"queries":f.stats.queries.load(Ordering::Relaxed),"rejected":f.stats.rejected.load(Ordering::Relaxed)})),
+                #[cfg(feature="top-ci")]
                 Action::Open=>Ok(json!({"generation":d.open(&owner,f.peer)?})),
+                #[cfg(feature="top-ci")]
                 Action::State=>Ok(json!({"generation":d.current(&owner)?})),
+                #[cfg(feature="top-ci")]
                 Action::Identify=>Ok(json!({"identity":d.exchange(&owner,generation()?,b"IDENTIFY\0")?})),
+                #[cfg(feature="top-ci")]
                 Action::Read=>{
                     let value=d.exchange(&owner,generation()?,b"READ\0")?.parse::<i32>().map_err(|_|"invalid simulator sample")?;
                     Ok(json!({"value":value}))
                 }
+                #[cfg(feature="top-ci")]
                 Action::DropLink=>Ok(json!({"unexpected":d.exchange(&owner,generation()?,b"DROP\0")?})),
+                #[cfg(feature="top-ci")]
                 Action::Close=>Ok(json!({"closed":d.close(&owner,generation()?)?})),
+                #[cfg(not(feature="top-ci"))]
+                _=>Err("The DKTS shadow has no general simulator operations.".into()),
             }
         }).await.map_err(|_|"simulator worker failed".to_owned())?
     }
