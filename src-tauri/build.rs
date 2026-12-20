@@ -48,7 +48,7 @@ fn main() {
             tauri_build::AppManifest::new().commands(&[
                 "mcp_bind", "mcp_next", "mcp_status", "mcp_start", "mcp_stop", "mcp_claim", "mcp_respond", "mcp_fixture_probe",
                 "agent_secret_status", "agent_secret_save", "agent_request", "agent_cancel",
-                "capture_pick_directory", "capture_screenshot",
+                "capture_pick_directory", "capture_screenshot", "capture_recording_frame", "capture_save_recording",
                 "project_open", "project_save", "project_close_response", "main_window_chrome", "export_save", "sdk_export", "clipboard_write_text", "data_pick_files", "data_read_open",
                 "data_read_chunk", "data_read_close", "data_release_pick", "activity_window_catalog", "activity_window_open",
                 "activity_window_bootstrap", "activity_window_ready", "activity_window_failed",

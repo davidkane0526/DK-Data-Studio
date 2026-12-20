@@ -63,6 +63,17 @@ try{
     if(!child.stdout?.includes('Native window PNG captured without overwrite.'))
       throw Error('Windows own-window capture proof is missing.');
     const dir=join(qa,'screenshots'),names=readdirSync(dir).filter(name=>name.endsWith('.png'));
+    if(!child.stdout?.includes('Native own-window WebM recorded, paused, resumed, discarded and saved without overwrite.'))
+      throw Error('Windows own-window recording proof is missing.');
+    const videos=readdirSync(dir).filter(name=>name.endsWith('.webm'));
+    if(videos.length!==2||!videos.some(name=>name.endsWith('-2.webm')))
+      throw Error('Windows recording count or no-clobber check failed.');
+    for(const name of videos){
+      const movie=readFileSync(join(dir,name));
+      if(movie.length<512||movie.subarray(0,4).toString('hex')!=='1a45dfa3')
+        throw Error('Windows recording did not produce a real WebM file.');
+    }
+
     if(names.length!==2||!names.some(name=>name.endsWith('-2.png')))throw Error('Windows screenshot collision test did not preserve both files.');
     for(const name of names){
       const bytes=readFileSync(join(dir,name));

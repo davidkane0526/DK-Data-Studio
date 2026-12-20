@@ -178,13 +178,53 @@
         if(!Number.isFinite(timing.firstShownMs)||!Number.isFinite(timing.workspaceMs)||timing.firstShownMs>timing.workspaceMs)
           throw Error('startup timings do not show a custom first frame before workspace readiness');
         const capture=window.DKDSIO?.capture,cap=capture?.support?.();
-        if(!cap||cap.screenshot||!cap.recording)throw Error('own-window screenshot support or recording guard mismatch');
+        if(!cap||cap.screenshot||cap.recording)throw Error('own-window screenshot or recording support missing');
         const one=await capture.screenshot({prefix:'QA-窗口'});
         if(!one?.path?.endsWith('.png'))throw Error('WebView2 did not produce a PNG screenshot');
         await mustReject(invoke('capture_screenshot',{name:'QA-invalid.png',directoryId:'invalid-folder-grant'}),'screenshot accepted an unapproved directory');
         const again=await invoke('capture_screenshot',{name:one.path.split(/[\\/]/).pop()});
         if(!again?.path||again.path===one.path)throw Error('screenshot overwrote existing PNG');
-        globalThis.__dkdsNativeChromeProof=' Startup visible '+timing.firstShownMs+' ms; workspace '+timing.workspaceMs+' ms. Native window PNG captured without overwrite.';
+        if(!await capture.startRecording(null,{frameRate:8,videoBitsPerSecond:2000000}))throw Error('native own-window recording did not start');
+        await pause(850);
+        if(!capture.pauseRecording()||capture.recording()?.state!=='paused')throw Error('recording pause failed');
+        await pause(150);
+        if(!capture.resumeRecording()||capture.recording()?.state!=='recording')throw Error('recording resume failed');
+        await pause(500);
+        const recording=await capture.stopRecording();
+        if(!recording?.path?.endsWith('.webm'))throw Error('WebView2 did not produce a WebM recording');
+        if(!await capture.startRecording(null,{frameRate:8,videoBitsPerSecond:2000000}))throw Error('second recording did not start');
+        await pause(400);
+        if(await capture.stopRecording({discard:true})!==null)throw Error('discarded recording was saved');
+        if(capture.recording()!==null)throw Error('recording state was not cleaned after discard');
+        // Encode another genuine own-window video, then use its valid bytes
+        // to exercise native no-clobber and stale folder grants directly.
+        const host=window.DKDSTauriCaptureHost;
+        let sourceFailure;
+        const source=await host.recordingSource(8,error=>{sourceFailure=error;});
+        try{
+          const recorder=new MediaRecorder(source.stream,{mimeType:host.recordingType(),videoBitsPerSecond:2000000});
+          const parts=[];
+          const finished=new Promise((resolve,reject)=>{
+            recorder.ondataavailable=event=>{if(event.data.size)parts.push(event.data);};
+            recorder.onstop=resolve;recorder.onerror=event=>reject(event.error);
+          });
+          recorder.start();
+          await pause(600);
+          recorder.stop();
+          await finished;
+          if(sourceFailure)throw sourceFailure;
+          const blob=new Blob(parts,{type:host.recordingType()});
+          if(blob.size<512)throw Error('native current-window stream returned no frames');
+          const name=recording.path.split(/[\\/]/).pop();
+          await mustReject(host.saveRecording({name,blob,directoryId:'stale-recording-folder'}),'recording accepted an unapproved directory');
+          const conflict=await host.saveRecording({name,blob});
+          if(!conflict?.path?.endsWith('-2.webm')||conflict.path===recording.path)throw Error('recording overwrote original');
+        }finally{
+          source.close();
+          if(source.stream.getTracks().some(track=>track.readyState!=='ended'))throw Error('recording retained a capture track');
+        }
+
+        globalThis.__dkdsNativeChromeProof=' Startup visible '+timing.firstShownMs+' ms; workspace '+timing.workspaceMs+' ms. Native window PNG captured without overwrite. Native own-window WebM recorded, paused, resumed, discarded and saved without overwrite.';
 
         const button=document.querySelector('#windowMaximizeBtn');
         button.click();

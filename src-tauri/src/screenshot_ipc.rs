@@ -98,6 +98,38 @@ pub async fn capture_screenshot(
     directory_id: Option<String>,
 ) -> Result<Shot, String> {
     local_main(&window)?;
+    let root = capture_root(&app, &capture, directory_id)?;
+    let bytes = capture_frame(window, &capture).await?;
+    tauri::async_runtime::spawn_blocking(move || {
+        screenshot_file::save_png(&root, &name, &bytes).map(|path| Shot {
+            path: path.to_string_lossy().into_owned(),
+        })
+    })
+    .await
+    .map_err(|_| "截屏保存任务未完成。")?
+}
+
+fn capture_root(
+    app: &AppHandle,
+    capture: &CaptureState,
+    directory_id: Option<String>,
+) -> Result<PathBuf, String> {
+    if let Some(id) = directory_id {
+        capture
+            .folder
+            .lock()
+            .map_err(|_| "文件夹授权不可用。")?
+            .as_ref()
+            .filter(|(known, _)| *known == id)
+            .map(|(_, path)| path.clone())
+            .ok_or_else(|| "请重新选择采集保存文件夹。".into())
+    } else {
+        default_root(app)
+    }
+}
+
+async fn capture_frame(window: WebviewWindow, capture: &CaptureState) -> Result<Vec<u8>, String> {
+    local_main(&window)?;
     if !window.is_visible().map_err(|e| e.to_string())?
         || window.is_minimized().map_err(|e| e.to_string())?
     {
@@ -114,31 +146,48 @@ pub async fn capture_screenshot(
         return Err("正在截取窗口。".into());
     }
     let _busy = Capturing(&capture.busy);
-    let root = if let Some(id) = directory_id {
-        capture
-            .folder
-            .lock()
-            .map_err(|_| "文件夹授权不可用。")?
-            .as_ref()
-            .filter(|(known, _)| *known == id)
-            .map(|(_, path)| path.clone())
-            .ok_or("请重新选择截屏文件夹。")?
-    } else {
-        default_root(&app)?
-    };
     let page = capture.page.load(Ordering::Acquire);
     let bytes = own_webview_png(window.clone()).await?;
     local_main(&window)?;
     if capture.page.load(Ordering::Acquire) != page {
-        return Err("窗口已切换，未保存截屏。".into());
+        return Err("窗口已切换，未采集画面。".into());
     }
+    Ok(bytes)
+}
+
+#[tauri::command]
+pub async fn capture_recording_frame(
+    window: WebviewWindow,
+    capture: State<'_, CaptureState>,
+) -> Result<tauri::ipc::Response, String> {
+    capture_frame(window, &capture)
+        .await
+        .map(tauri::ipc::Response::new)
+}
+
+#[tauri::command]
+pub async fn capture_save_recording(
+    app: AppHandle,
+    window: WebviewWindow,
+    capture: State<'_, CaptureState>,
+    name: String,
+    directory_id: Option<String>,
+    base64: String,
+) -> Result<Shot, String> {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    local_main(&window)?;
+    if !cfg!(windows) || base64.len() > screenshot_file::MAX_WEBM.div_ceil(3) * 4 {
+        return Err("录屏文件超过大小限制或系统不受支持。".into());
+    }
+    let root = capture_root(&app, &capture, directory_id)?;
     tauri::async_runtime::spawn_blocking(move || {
-        screenshot_file::save_png(&root, &name, &bytes).map(|path| Shot {
+        let bytes = STANDARD.decode(base64).map_err(|_| "录屏数据格式无效。")?;
+        screenshot_file::save_webm(&root, &name, &bytes).map(|path| Shot {
             path: path.to_string_lossy().into_owned(),
         })
     })
     .await
-    .map_err(|_| "截屏保存任务未完成。")?
+    .map_err(|_| "录屏保存任务未完成。")?
 }
 
 #[cfg(windows)]

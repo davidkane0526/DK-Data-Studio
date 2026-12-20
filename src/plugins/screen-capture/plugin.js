@@ -167,11 +167,13 @@
       });
       if(support.screenshot)units.note.create(shot.body,{variant:'meta',text:support.screenshot});
 
+      const frameRates=support.recordingFrameRates||[15,30,60];
+      if(!frameRates.includes(frameRate))frameRate=frameRates.at(-1);
       const recording=units.panel.create(body,{title:'录屏'});
       units.layout.apply(recording.body,{variant:'stack',geometry:{padding:'10px',gap:'8px'}});
       units.field.create(recording.body,{
         id:'screenCaptureFrameRate',label:'帧率',kind:'select',value:String(frameRate),disabled:!!support.recording,
-        options:[15,30,60].map(value=>({value:String(value),label:`${value} fps`})),
+        options:frameRates.map(value=>({value:String(value),label:`${value} fps`})),
         onChange:event=>{frameRate=Number(event.target.value);}
       });
       units.field.create(recording.body,{
@@ -182,7 +184,7 @@
       units.action.create(recording.body,{
         id:'screen-capture-recording',variant:'primary',direct:true,label:'开始录屏',enabled:!support.recording,onInvoke:startRecording
       });
-      if(support.recording)units.note.create(recording.body,{variant:'meta',text:support.recording});
+      if(support.recording||support.recordingInfo)units.note.create(recording.body,{variant:'meta',text:support.recording||support.recordingInfo});
       const destination=units.panel.create(body,{title:'保存位置'});
       units.layout.apply(destination.body,{variant:'stack',geometry:{padding:'10px',gap:'8px'}});
       buildDirectoryControls(destination.body,support);

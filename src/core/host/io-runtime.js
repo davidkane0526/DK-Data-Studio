@@ -251,7 +251,7 @@
   // Never fall back to arbitrary screen/desktop capture in the native preview.
   const captureHostRestriction=()=>window.DKDSPlatform?.isTauriPreview?.()&&!window.DKDSTauriCaptureHost
     ?'Tauri 预览暂不支持窗口截屏和录屏。':'';
-  const displayUnavailable=()=>captureBridge().recordingUnsupported||captureHostRestriction()||(navigator.mediaDevices?.getDisplayMedia?'':'当前环境不支持屏幕采集');
+  const displayUnavailable=()=>captureBridge().recordingUnsupported||captureHostRestriction()||(captureBridge().recordingSource||navigator.mediaDevices?.getDisplayMedia?'':'当前环境不支持屏幕采集');
   const captureDirectories=new WeakMap();
   async function chooseCaptureDirectory(){
     const blocked=captureHostRestriction();if(blocked)throw new Error(blocked);
@@ -291,6 +291,7 @@
       screenshot:typeof captureBridge().captureScreenshot==='function'?'':displayUnavailable(),
       recording:displayUnavailable()||
         (typeof window.MediaRecorder==='function'?'':'当前环境不支持录屏'),
+      recordingFrameRates:captureBridge().recordingFrameRates,recordingInfo:captureBridge().recordingInfo,
       directory:typeof captureBridge().pickCaptureDirectory==='function'||typeof window.showDirectoryPicker==='function'
     };
   }
@@ -325,6 +326,7 @@
     const blob=new Blob(session.chunks,{type:session.type||'video/webm'});
     const name=`录屏-${session.stamp}.${/mp4/.test(session.type)?'mp4':'webm'}`;
     if(!blob.size)throw new Error('录屏没有画面');
+    if(typeof session.native?.saveRecording==='function')return session.native.saveRecording({name,blob,directoryId:session.target.id});
     if(typeof bridge().saveRecording==='function')return bridge().saveRecording({name,bytes:new Uint8Array(await blob.arrayBuffer()),directoryId:session.target.id});
     return saveCaptureBlob(blob,name,session.target.handle);
   }
@@ -337,13 +339,21 @@
     if(!Number.isInteger(videoBitsPerSecond)||videoBitsPerSecond<1||videoBitsPerSecond>20000000)throw new RangeError('Invalid video bit rate.');
     const target=captureDirectory(directory);
     starting=true;
-    let stream;
+    let stream,source;
+    const native=captureBridge().recordingSource?captureBridge():null;
     try{
-      stream=await displayStream(frameRate);
-      await frames(2);
-      beginRecording(stream,videoBitsPerSecond,target,onEnd);
+      if(native){
+        await frames(2);
+        source=await native.recordingSource(frameRate,()=>{if(active?.source===source)void stopRecording().catch(()=>{});});
+        stream=source.stream;
+      }else{
+        stream=await displayStream(frameRate);
+        await frames(2);
+      }
+      beginRecording(stream,videoBitsPerSecond,target,onEnd,native,source);
       return true;
     }catch(error){
+      source?.close();
       stream?.getTracks().forEach(track=>track.stop());
       throw error;
     }finally{
@@ -351,20 +361,32 @@
     }
   }
   const clock=()=>window.performance?.now?.()??Date.now();
-  function beginRecording(stream,videoBitsPerSecond,target,onEnd){
-    const type=recordingType();
+  function beginRecording(stream,videoBitsPerSecond,target,onEnd,native,source){
+    const type=native?native.recordingType():recordingType();
     const recorder=new MediaRecorder(stream,type?{mimeType:type,videoBitsPerSecond}:{videoBitsPerSecond});
     const session={
-      recorder,target,type:type||recorder.mimeType,chunks:[],stamp:stamp(),startedAt:Date.now(),
+      recorder,target,native,source,bytes:0,limitTimer:null,type:type||recorder.mimeType,chunks:[],stamp:stamp(),startedAt:Date.now(),
       startTime:clock(),pausedAt:null,pausedDuration:0,finishTime:null,discard:false
     };
-    recorder.ondataavailable=event=>{if(event.data?.size&&!session.discard)session.chunks.push(event.data);};
+    recorder.ondataavailable=event=>{
+      if(!event.data?.size||session.discard||session.tooLarge)return;
+      session.bytes+=event.data.size;
+      if(native&&session.bytes>16*1024*1024){
+        session.tooLarge=true;session.chunks.length=0;void stopRecording().catch(()=>{});return;
+      }
+      session.chunks.push(event.data);
+    };
     session.done=new Promise((resolve,reject)=>{
       recorder.onstop=resolve;
       recorder.onerror=event=>reject(event.error||new Error('当前环境不支持录屏'));
     }).finally(()=>{
+      if(session.limitTimer!==null)window.clearTimeout(session.limitTimer);
+      source?.close();
       stream.getTracks().forEach(track=>track.stop());
-    }).then(()=>session.discard?null:save(session)).finally(()=>{
+    }).then(()=>{
+      if(session.tooLarge)throw new Error('录屏超过 16 MiB，请降低画质或缩短录制。');
+      return session.discard?null:save(session);
+    }).finally(()=>{
       if(active===session)active=null;
     });
     session.done.then(result=>onEnd?.(result,null),error=>onEnd?.(null,error)).catch(console.error);
@@ -373,16 +395,19 @@
     });
     recorder.start(1000);
     active=session;
+    if(native)session.limitTimer=window.setTimeout(()=>{if(active===session)void stopRecording().catch(()=>{});},30000);
   }
   function pauseRecording(){
     if(!active||active.finishTime!==null||active.pausedAt!==null)return false;
     active.recorder.pause();
+    active.source?.pause(true);
     active.pausedAt=clock();
     return true;
   }
   function resumeRecording(){
     if(!active||active.finishTime!==null||active.pausedAt===null)return false;
     active.recorder.resume();
+    active.source?.pause(false);
     active.pausedDuration+=clock()-active.pausedAt;
     active.pausedAt=null;
     return true;
@@ -393,6 +418,7 @@
       session.finishTime=clock();
       session.discard=discard;
       if(discard)session.chunks.length=0;
+      session.source?.pause(true);
       session.recorder.stop();
     }
     return session.done;

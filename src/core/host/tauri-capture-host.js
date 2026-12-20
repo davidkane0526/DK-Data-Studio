@@ -4,9 +4,58 @@
   if(typeof invoke!=='function'||!/Windows/i.test(win.navigator?.userAgent||'')||
      pathname!=='/src/index.html'||!((protocol==='tauri:'&&hostname==='localhost')||
      (['http:','https:'].includes(protocol)&&hostname==='tauri.localhost')))return;
+  const types=['video/webm;codecs=vp8','video/webm'];
+  const type=()=>types.find(value=>win.MediaRecorder?.isTypeSupported?.(value))||'';
+  async function recordingSource(frameRate,onFailure){
+    // CapturePreview is asynchronous and only sees DKDS's own WebView pixels.
+    // A fixed-size canvas keeps the video valid through window resizing.
+    const bitmap=async()=>win.createImageBitmap(new Blob([await invoke('capture_recording_frame')],{type:'image/png'}));
+    const first=await bitmap();
+    const canvas=win.document.createElement('canvas');
+    const ratio=Math.min(1,1280/first.width,720/first.height);
+    canvas.width=Math.max(2,Math.floor(first.width*ratio/2)*2);
+    canvas.height=Math.max(2,Math.floor(first.height*ratio/2)*2);
+    const context=canvas.getContext('2d',{alpha:false});
+    function paint(image){
+      const scale=Math.min(canvas.width/image.width,canvas.height/image.height);
+      const w=image.width*scale,h=image.height*scale;
+      context.fillStyle='#000';
+      context.fillRect(0,0,canvas.width,canvas.height);
+      context.drawImage(image,(canvas.width-w)/2,(canvas.height-h)/2,w,h);
+    }
+    try{paint(first);}finally{first.close();}
+    const rate=Math.max(1,Math.min(8,frameRate));
+    const stream=canvas.captureStream(rate);
+    let stopped=false,paused=false,timer;
+    const schedule=delay=>{timer=win.setTimeout(pump,delay);};
+    async function pump(){
+      if(stopped)return;
+      if(paused){schedule(125);return;}
+      const before=win.performance.now();
+      try{
+        const image=await bitmap();
+        try{if(!stopped&&!paused)paint(image);}finally{image.close();}
+      }catch(error){if(!stopped&&!paused){onFailure(error);return;}}
+      if(!stopped)schedule(Math.max(0,1000/rate-(win.performance.now()-before)));
+    }
+    schedule(1000/rate);
+    return {stream,pause:value=>{paused=value;},close:()=>{
+      stopped=true;win.clearTimeout(timer);stream.getTracks().forEach(track=>track.stop());
+    }};
+  }
+  async function saveRecording({name,blob,directoryId}){
+    const bytes=new Uint8Array(await blob.arrayBuffer());let binary='';
+    for(let i=0;i<bytes.length;i+=32768)binary+=String.fromCharCode(...bytes.subarray(i,i+32768));
+    return invoke('capture_save_recording',{name,base64:win.btoa(binary),directoryId});
+  }
   Object.defineProperty(win,'DKDSTauriCaptureHost',{value:Object.freeze({
     pickCaptureDirectory:()=>invoke('capture_pick_directory'),
     captureScreenshot:({name,directoryId})=>invoke('capture_screenshot',{name,directoryId}),
-    recordingUnsupported:'Tauri 预览暂不支持录屏。'
+    recordingType:type,
+    recordingInfo:'仅录制当前 DKDS 窗口（不含声音），最长 30 秒。',
+    recordingFrameRates:Object.freeze([4,8]),
+    recordingUnsupported:type()&&typeof win.document?.createElement('canvas').captureStream==='function'&&typeof win.createImageBitmap==='function'
+      ?'':'当前 WebView2 不支持录屏编码。',
+    recordingSource,saveRecording
   })});
 })();

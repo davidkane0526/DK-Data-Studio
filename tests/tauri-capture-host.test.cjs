@@ -2,19 +2,35 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
 const root=path.join(__dirname,'..');
 const read=file=>fs.readFileSync(path.join(root,file),'utf8');
-function load(pathname='/src/index.html'){
+function load(pathname='/src/index.html',recording=false){
   const calls=[],window={
     location:{hostname:'tauri.localhost',protocol:'http:',pathname},
     navigator:{userAgent:'Windows NT 10.0'},DKDSPlatform:{isTauriPreview:()=>true},
     __TAURI__:{core:{invoke:async(cmd,args)=>{
       calls.push({cmd,args});
+      if(cmd==='capture_recording_frame')return Uint8Array.from([137,80,78,71]).buffer;
+      if(cmd==='capture_save_recording')return {path:'C:/test/recording.webm'};
       if(cmd==='capture_pick_directory')return {id:'opaque-dir',name:'Pictures'};
       return {path:'C:/test/screenshot.png'};
     }}}
   };
-  const ctx=vm.createContext({window,navigator:{},requestAnimationFrame:callback=>queueMicrotask(callback)});
+  class MediaRecorder {
+    constructor(){this.state='inactive';}
+    static isTypeSupported(type){return type==='video/webm;codecs=vp8';}
+    start(){this.state='recording';}
+    pause(){this.state='paused';}
+    resume(){this.state='recording';}
+    stop(){this.state='inactive';this.ondataavailable({data:new Blob([Uint8Array.from([26,69,223,163])])});this.onstop();}
+  }
+  const track={stops:0,stop(){this.stops++;},addEventListener(){}};
+  if(recording)Object.assign(window,{MediaRecorder,btoa,performance,setTimeout,clearTimeout,
+    createImageBitmap:async()=>({width:1680,height:1000,close(){}}),
+    document:{createElement:()=>({getContext:()=>({fillRect(){},drawImage(){}}),
+      captureStream:()=>({getTracks:()=>[track],getVideoTracks:()=>[track]})})}});
+  const ctx=vm.createContext({window,navigator:{},Blob,Uint8Array,MediaRecorder,
+    requestAnimationFrame:callback=>queueMicrotask(callback)});
   for(const file of ['src/core/host/tauri-capture-host.js','src/core/host/io-runtime.js'])vm.runInContext(read(file),ctx);
-  return {window,calls,capture:window.DKDSIO.capture};
+  return {window,calls,capture:window.DKDSIO.capture,track};
 }
 test('the original capture surface uses a scoped native screenshot, not desktop recording or browser picker',async()=>{
   const {calls,capture}=load();
@@ -32,10 +48,30 @@ test('the original capture surface uses a scoped native screenshot, not desktop 
   await assert.rejects(capture.startRecording(()=>{}),/不支持录屏/);
   assert.equal(calls.length,2);
 });
+test('Tauri recording uses only own-window frames, opaque folder and existing controls',async()=>{
+  const {capture,calls,track}=load('/src/index.html',true);
+  const support=capture.support();
+  assert.equal(support.recording,'');
+  assert.deepEqual(Array.from(support.recordingFrameRates),[4,8]);
+  const directory=await capture.chooseDirectory();
+  assert.equal(await capture.startRecording(null,{directory,frameRate:8}),true);
+  assert.equal(capture.recording().state,'recording');
+  assert.equal(capture.pauseRecording(),true);
+  assert.equal(capture.recording().state,'paused');
+  assert.equal(capture.resumeRecording(),true);
+  assert.equal((await capture.stopRecording()).path,'C:/test/recording.webm');
+  assert.ok(track.stops>0);
+  assert.deepEqual(calls.map(row=>row.cmd),['capture_pick_directory','capture_recording_frame','capture_save_recording']);
+  assert.equal(calls.at(-1).args.directoryId,'opaque-dir');
+  assert.match(calls.at(-1).args.name,/^录屏-.*\.webm$/);
+  assert.equal(await capture.startRecording(null,{frameRate:8}),true);
+  assert.equal(await capture.stopRecording({discard:true}),null);
+  assert.equal(calls.filter(row=>row.cmd==='capture_save_recording').length,1);
+});
 test('independent and untrusted origins have no Tauri screenshot capability',()=>{
   const {window,capture}=load('/src/plugin-window/index.html');
   assert.equal(window.DKDSTauriCaptureHost,undefined);
   assert.equal(capture.support().hostUnavailable,true);
   const caps=JSON.parse(read('src-tauri/capabilities/dedicated-activity.json'));
-  assert.ok(!caps.permissions.includes('allow-capture-screenshot'));
+  for(const command of ['screenshot','recording-frame','save-recording'])assert.ok(!caps.permissions.includes('allow-capture-'+command));
 });
