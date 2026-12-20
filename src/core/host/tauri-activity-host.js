@@ -113,6 +113,7 @@
     }
     return {
       child:true,configureClose,requestClose,rejectClose,protectArtifacts,
+      serializeProject: (base,pluginId)=>win.DKDSPlugins.project.serialize(base,{onlyPlugin:pluginId,strict:true}),
       async getActivityWindowBootstrap(){
         const bootstrap=await invoke('activity_window_bootstrap');
         protectedIds=new Set((bootstrap?.artifactSnapshot||[]).filter(row=>row?.id).map(row=>row.id));

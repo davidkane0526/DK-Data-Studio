@@ -301,7 +301,12 @@
     const resetScroll=options.scroll==='top';
     const all=window.DKDSPlugins?.manager?.list?.()||[];
     const installSupported=!!window.DKDSPlugins?.external?.available?.();
-    const installBtn=$('#pluginManagerInstallBtn');if(installBtn){installBtn.disabled=!installSupported;installBtn.dataset.dkdsTooltip=installSupported?'安装 ZIP 插件包（.dkplugin）':'当前运行环境不允许安装可执行插件包';}
+    const installBtn=$('#pluginManagerInstallBtn');if(installBtn){
+      const stage=!!window.DKDSTauriPluginStageHost;
+      installBtn.disabled=!installSupported&&!stage;
+      if(stage){installBtn.textContent='暂存 ZIP';installBtn.dataset.dkdsTooltip='验证并暂存 ZIP 插件包，不启用插件';}
+      else installBtn.dataset.dkdsTooltip=installSupported?'安装 ZIP 插件包（.dkplugin）':'当前运行环境不允许安装可执行插件包';
+    }
     const folderSupported=window.DKDSPlugins?.external?.folderAvailable?.()===true;
     const folderBtn=$('#pluginManagerOpenFolderBtn');if(folderBtn){folderBtn.hidden=!folderSupported;folderBtn.disabled=!folderSupported;folderBtn.dataset.dkdsTooltip=folderSupported?'打开桌面端插件目录':'';}
     const externalErrors=window.DKDSPlugins?.external?.errors?.()||[];
@@ -606,8 +611,13 @@
     $('#pluginManagerFilter').onchange=e=>{state.filter=e.target.value||'all';renderList({scroll:'top'});};
     $('#pluginManagerTypeFilter').onchange=e=>{state.typeFilter=e.target.value||'all';renderList({scroll:'top'});};
     window.DKDSPluginAuthoringUI?.configure?.({host:state.host,refresh:refreshManager});
-    $('#pluginManagerInstallBtn').onclick=async()=>{
+    $('#pluginManagerInstallBtn').onclick=async event=>{
       try{
+        if(window.DKDSTauriPluginStageHost){
+          const saved=await window.DKDSTauriPluginStageHost.choose(event);
+          if(saved)state.host?.setStatus?.(`已验证并暂存 ${saved.name} v${saved.version}，未启用。`);
+          return;
+        }
         const installed=await window.DKDSPlugins.external.install();
         if(installed){
           const type=pluginTypeMeta(installed).id;

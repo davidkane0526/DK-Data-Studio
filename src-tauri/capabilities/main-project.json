@@ -3,5 +3,5 @@
   "identifier": "main-project",
   "description": "Main bundled window only. Project and data file access is owned by the native pickers.",
   "windows": ["main"],
-  "permissions": ["allow-activity-window-catalog", "allow-top-fixture-report", "allow-activity-window-open", "allow-activity-window-take-snapshot", "allow-activity-window-ack-snapshot", "allow-project-open", "allow-project-save", "allow-project-close-response", "allow-export-save", "allow-sdk-export", "allow-clipboard-write-text", "allow-data-pick-files", "allow-data-read-open", "allow-data-read-chunk", "allow-data-read-close", "allow-data-release-pick"]
+  "permissions": ["allow-activity-window-catalog", "allow-plugin-zip-stage", "allow-top-fixture-report", "allow-activity-window-open", "allow-activity-window-take-snapshot", "allow-activity-window-ack-snapshot", "allow-project-open", "allow-project-save", "allow-project-close-response", "allow-export-save", "allow-sdk-export", "allow-clipboard-write-text", "allow-data-pick-files", "allow-data-read-open", "allow-data-read-chunk", "allow-data-read-close", "allow-data-release-pick"]
 }

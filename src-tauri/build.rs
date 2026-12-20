@@ -30,6 +30,10 @@ fn prepare_builtin_windows() {
     assert!((3..=4 * 1024 * 1024).contains(&size), "invalid TOP catalog size");
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("tauri-builtin-windows.json");
     fs::copy(catalog, out).expect("embed the built-in TOP catalog");
+    let plugin_ids = root.join("dist/tauri-builtin-plugin-ids.txt");
+    println!("cargo:rerun-if-changed={}", plugin_ids.display());
+    let out = PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("tauri-builtin-plugin-ids.txt");
+    fs::copy(plugin_ids, out).expect("embed the bundled plugin ID registry");
 }
 
 fn main() {
@@ -42,7 +46,7 @@ fn main() {
                 "data_read_chunk", "data_read_close", "data_release_pick", "activity_window_catalog", "activity_window_open",
                 "activity_window_bootstrap", "activity_window_ready", "activity_window_failed",
                 "activity_window_control", "activity_window_submit_snapshot",
-                "activity_window_take_snapshot", "activity_window_ack_snapshot", "top_fixture_report",
+                "activity_window_take_snapshot", "activity_window_ack_snapshot", "top_fixture_report", "plugin_zip_stage",
             ]),
         ),
     )

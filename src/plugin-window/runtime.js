@@ -533,13 +533,13 @@
       project.plugins = window.DKDSPlugins?.project?.serialize?.(project.plugins || {}) || project.plugins || {};
     } catch (err) {
       if(T)throw err;
-      console.warn('[DKDS plugin window] plugin serialization failed', err);
+      console.warn('[DKDS serialize]',err);
     }
     if (artifactStore && window.DKDSData?.serializeStore) {
       project.dataModel = window.DKDSData.serializeStore(artifactStore, {includeTransient:false});
     }
     try { pluginRuntime?.syncProject?.(project); }
-    catch (err) { if(T)throw err;console.warn('[DKDS window sync]',err); }
+    catch (err) { if(T)throw err;console.warn('[DKDS sync]',err); }
     return project;
   }
 
@@ -547,12 +547,12 @@
     if (!project || typeof project !== 'object') project = {};
     project.plugins=project.plugins&&typeof project.plugins==='object'?project.plugins:{};
     try {
-      if(T)project.plugins=window.DKDSPlugins.project.serialize(project.plugins,{onlyPlugin:bootstrap.pluginWindow.pluginId,strict:true});
+      if(T)project.plugins=T.serializeProject(project.plugins,bootstrap.pluginWindow.pluginId);
       else project.plugins=window.DKDSPlugins?.project?.serialize?.(project.plugins)||project.plugins;
     }
-    catch (err) { if(T)throw err;console.warn('[DKDS window serialization]',err); }
+    catch (err) { if(T)throw err;console.warn('[DKDS serialize]',err); }
     try { pluginRuntime?.syncProject?.(project); }
-    catch (err) { if(T)throw err;console.warn('[DKDS window sync]',err); }
+    catch (err) { if(T)throw err;console.warn('[DKDS sync]',err); }
     return project;
   }
 

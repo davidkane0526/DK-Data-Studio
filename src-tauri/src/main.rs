@@ -11,6 +11,9 @@ mod sdk_export;
 mod window_catalog;
 mod activity_session;
 mod activity_windows;
+mod plugin_stage;
+mod plugin_stage_ipc;
+mod plugin_zip;
 
 use base64::{engine::general_purpose::STANDARD, Engine};
 use data_read::DataReads;
@@ -87,6 +90,7 @@ fn main() {
     let windows = window_catalog::WindowCatalog::bundled().expect("validate the bundled TOP catalog");
     tauri::Builder::default()
         .manage(windows)
+        .manage(plugin_stage_ipc::PackagePickerBusy::default())
         .manage(activity_windows::ActivityWindows::default())
         .manage(Projects::default())
         .manage(DataReads::default())
@@ -128,7 +132,7 @@ fn main() {
             project_open, project_save, close_ipc::project_close_response, export::export_save, sdk_export::sdk_export, clipboard::clipboard_write_text,
             data_read_ipc::data_pick_files, data_read_ipc::data_read_open, data_read_ipc::data_read_chunk,
             data_read_ipc::data_read_close, data_read_ipc::data_release_pick,
-            window_catalog::activity_window_catalog, top_fixture_report,
+            window_catalog::activity_window_catalog, top_fixture_report, plugin_stage_ipc::plugin_zip_stage,
             activity_windows::activity_window_open, activity_windows::activity_window_bootstrap,
             activity_windows::activity_window_ready, activity_windows::activity_window_failed,
             activity_windows::activity_window_control, activity_windows::activity_window_submit_snapshot,

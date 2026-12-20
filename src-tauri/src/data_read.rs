@@ -159,6 +159,10 @@ fn ordinary(meta: &Metadata) -> bool {
 
 fn open_picked(path: &Path) -> Result<(Pinned, PathBuf)> {
     let (name, cap) = validate_name(path)?;
+    open_local_bounded(path, name, cap)
+}
+
+fn open_local_bounded(path: &Path, name: String, cap: u64) -> Result<(Pinned, PathBuf)> {
     if !path.is_absolute() || path.components().any(|c| c == Component::ParentDir) {
         return Err(ONLY_LOCAL.into());
     }
@@ -211,6 +215,23 @@ fn open_picked(path: &Path) -> Result<(Pinned, PathBuf)> {
         return Err(CHANGED.into());
     }
     Ok((Pinned { file: Mutex::new(file), name, size: meta.len(), modified }, identity))
+}
+
+// Dedicated plugin pickers can use the same local, single-handle validation
+// without giving the renderer a file capability or adding plugin ZIPs to the
+// data-import file types.
+pub(crate) fn read_local_bounded(path: &Path, max_bytes: u64) -> Result<Vec<u8>> {
+    let name = path.file_name().and_then(|n| n.to_str()).ok_or(ONLY_LOCAL)?;
+    let (pinned, _) = open_local_bounded(path, name.to_owned(), max_bytes)?;
+    let mut file = pinned.file.lock().map_err(|_| CHANGED.to_string())?;
+    pinned.unchanged(&file)?;
+    let mut data = Vec::with_capacity(pinned.size as usize);
+    (&mut *file).take(max_bytes + 1).read_to_end(&mut data).map_err(|_| CHANGED.to_string())?;
+    pinned.unchanged(&file)?;
+    if data.len() as u64 != pinned.size || data.len() as u64 > max_bytes {
+        return Err(CHANGED.into());
+    }
+    Ok(data)
 }
 
 impl Pinned {

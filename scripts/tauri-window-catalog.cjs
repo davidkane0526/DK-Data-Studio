@@ -28,6 +28,15 @@ function stageBuiltinWindowCatalog(root,renderer,buildDir){
     checkModule(spec);
     for(const row of [...(spec.algorithmProviders||[]),...(spec.themeProviders||[])])checkModule(row);
   }
+  const builtinDir=path.join(root,'src/plugins');
+  const builtinIds=fs.readdirSync(builtinDir,{withFileTypes:true}).filter(row=>row.isDirectory()&&!row.name.startsWith('_'))
+    .map(row=>path.join(builtinDir,row.name,'plugin.json')).filter(file=>fs.existsSync(file))
+    .map(file=>JSON.parse(fs.readFileSync(file,'utf8')).id.toLowerCase()).sort();
+  if(!builtinIds.length||builtinIds.some(id=>!/^[a-z0-9][a-z0-9._-]*$/.test(id))||new Set(builtinIds).size!==builtinIds.length)
+    throw Error('Invalid bundled plugin ID registry.');
+  const builtinFile=path.join(renderer,'tauri-builtin-plugin-ids.txt');
+  fs.writeFileSync(builtinFile,builtinIds.join('\n')+'\n',{flag:'wx'});
+  fs.renameSync(builtinFile,path.join(buildDir,'tauri-builtin-plugin-ids.txt'));
   // Move native build input outside frontendDist. A renderer cannot fetch or
   // replace this catalog at runtime.
   const temporary=path.join(renderer,'tauri-builtin-windows.json');
