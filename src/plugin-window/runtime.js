@@ -615,7 +615,7 @@
       makeFloating:()=>{},
       artifacts:artifactsApi,
       panels:{},
-      services:{runtime:Object.freeze({getStatus:()=>window.electronAPI?.getRuntimeStatus?.(),getDevToolsState:()=>window.electronAPI?.getDevToolsState?.(),toggleDevTools:()=>window.electronAPI?.toggleDevTools?.(),releaseActivityWindow:payload=>window.electronAPI?.releaseActivityWindow?.(payload||{})}),tcp:Object.freeze({supportsRelay:!T,open:p=>window.electronAPI.tcpOpen(p||{}),exchange:p=>window.electronAPI.tcpExchange(p||{}),close:p=>window.electronAPI.tcpClose(p||{})})}
+      services:{runtime:Object.freeze({getStatus:()=>window.electronAPI?.getRuntimeStatus?.(),getDevToolsState:()=>window.electronAPI?.getDevToolsState?.(),toggleDevTools:()=>window.electronAPI?.toggleDevTools?.(),releaseActivityWindow:payload=>window.electronAPI?.releaseActivityWindow?.(payload||{})}),tcp:window.DKDSTauriTcpHost||Object.freeze({supportsRelay:!T,open:p=>window.electronAPI.tcpOpen(p||{}),exchange:p=>window.electronAPI.tcpExchange(p||{}),close:p=>window.electronAPI.tcpClose(p||{})})}
     };
   }
 

@@ -1,0 +1,42 @@
+use crate::{tcp_routes::Open,tcp_runtime::{Exchange,TcpRuntime},local_main};
+use serde::Deserialize;
+use serde_json::Value;
+use tauri::{Manager,WebviewWindow};
+
+fn scope(window:&WebviewWindow)->Result<String,String>{
+    if !cfg!(windows){return Err("Native TCP is currently available on Windows.".into());}
+    if window.label()=="main"{local_main(window)?;}else{crate::activity_windows::validate_tcp_child(window)?;}
+    // Capability IDs are random and issued by this one host process. Main and
+    // its live dedicated workspace use the same existing TCP broker.
+    Ok("desktop".into())
+}
+
+#[tauri::command]
+pub async fn tcp_open(window:WebviewWindow,request:Open)->Result<Value,String>{
+    let scope=scope(&window)?;
+    let app=window.app_handle().clone();
+    #[cfg(feature="top-ci")]
+    let fixture=Some(app.state::<crate::device_fixture::Fixture>().peer());
+    #[cfg(not(feature="top-ci"))]
+    let fixture=None;
+    tauri::async_runtime::spawn_blocking(move||app.state::<TcpRuntime>().open(scope,request,fixture))
+        .await.map_err(|_|"TCP connection worker failed.".to_owned())?
+}
+
+#[tauri::command]
+pub async fn tcp_exchange(window:WebviewWindow,request:Exchange)->Result<Value,String>{
+    let scope=scope(&window)?;
+    let app=window.app_handle().clone();
+    tauri::async_runtime::spawn_blocking(move||app.state::<TcpRuntime>().exchange(&scope,request))
+        .await.map_err(|_|"TCP exchange worker failed.".to_owned())?
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all="camelCase",deny_unknown_fields)]
+pub struct Close{session_id:String}
+
+#[tauri::command]
+pub async fn tcp_close(window:WebviewWindow,request:Close)->Result<bool,String>{
+    let scope=scope(&window)?;
+    window.state::<TcpRuntime>().close(&scope,&request.session_id)
+}

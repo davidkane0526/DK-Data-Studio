@@ -18,6 +18,8 @@ base64 = "0.22"
 sha2 = "0.10"
 tempfile = "3"
 semver = "1"
+network-interface = "2"
+socket2 = "0.6"
 getrandom = "0.3"
 
 [features]

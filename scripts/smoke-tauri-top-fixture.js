@@ -82,12 +82,24 @@
         if(window.__dkdsTopFixtureRead().prior!==31)throw Error('original project data not seeded');
         const ownerTab=()=>document.querySelector('#projectTabs .project-tab');
         const endpoint=(await device('identityEndpoint',{projectTabId:ownerTab().dataset.tabId})).endpoint;
-        const identity=await invoke('device_identify',{request:{endpoint}});
-        if(identity?.model!=='4200A-SCS'||identity?.serial!=='TEST1498'||identity?.firmware!=='V1.14'||identity?.endpoint!==endpoint)
-          throw Error('KXCI read-only identity reply was not correctly classified');
-        await mustReject(invoke('device_identify',{request:{endpoint,raw:'OUTPUT'}}),'renderer can supply arbitrary instrument bytes');
-        await mustReject(invoke('device_identify',{request:{endpoint:'192.168.91.16'}}),'the test build accepted a non-fixture endpoint');
-        chromeProof+=' Native KXCI: fixed read-only identity query, typed result, endpoint restriction and no raw commands passed.';
+        const tcp=window.__dkdsTopTcp();
+        if(!tcp?.supportsRelay)throw Error('original TCP service is not registered');
+        const [endpointHost,endpointPort]=endpoint.split(':');
+        const tcpConfig={host:endpointHost,port:Number(endpointPort),localAddress:'127.0.0.1',connectTimeoutMs:2000};
+        await mustReject(tcp.open({host:'192.168.91.16',port:1225}),'QA service tried an external endpoint');
+        const session=(await tcp.open(tcpConfig)).sessionId;
+        const exchange=(frame,options={})=>tcp.exchange({sessionId:session,base64:btoa(frame+'\0'),responseTerminator:'nul',...options});
+        const identity=await exchange('*IDN?');
+        if(!atob(identity.base64).includes('MODEL 4200A-SCS,TEST1498,V1.14')||atob(identity.base64).at(-1)!=='\0')
+          throw Error('existing TCP API did not preserve the KXCI response frame');
+        const plain=await exchange('PLAIN',{responseTerminator:null,idleTimeoutMs:20});
+        if(atob(plain.base64)!=='plain fixture reply')throw Error('ordinary idle-framed TCP difference');
+        const rejected=await exchange('DIRTY',{captureRejectedFrame:'rejected-prefix-v1'});
+        if(rejected.base64!==undefined||atob(rejected.rejectedFrame?.base64||'')!=='41\0extra')
+          throw Error('malformed instrument frame did not stay diagnostic-only');
+        await mustReject(exchange('READ'),'malformed TCP stream was not closed');
+        const shared=(await tcp.open(tcpConfig)).sessionId;
+        if(shared===session)throw Error('reconnect reused an old TCP handle');
         const projectTabId=ownerTab().dataset.tabId;
         const first=(await device('open',{projectTabId})).generation;
         if((await device('identify',{projectTabId,generation:first})).identity!=='DKDS-SIM')
@@ -107,7 +119,7 @@
         const otherId=document.querySelector('#projectTabs .project-tab.selected').dataset.tabId;
         if(otherId===projectTabId)throw Error('project never switched');
         await mustReject(device('open',{projectTabId:otherId}),'another project stole the device session');
-        channel.postMessage({type:'external-go',message:{scriptBase:pkg.scriptBase,generation,otherId}});
+        channel.postMessage({type:'external-go',message:{scriptBase:pkg.scriptBase,generation,otherId,shared}});
         await waitFor('external TOP handback complete',()=>events.has('external-edited')&&!window.DKDSTauriActivityHost.hasSessions());
         const other=window.__dkdsTopFixtureRead();
         if(other.value!==1||other.prior!==undefined||other.result!==undefined)throw Error('external TOP wrote to another project');
@@ -122,6 +134,9 @@
           throw Error('closing a workbench changed its original shared device session');
         if(!(await device('close',{projectTabId,generation})).closed)throw Error('device close failed');
         await mustReject(device('read',{projectTabId,generation}),'disconnected simulator issued a sample');
+        const same=await tcp.exchange({sessionId:shared,base64:btoa('READ\0'),responseTerminator:'nul'});
+        if(atob(same.base64)!=='41\0'||!await tcp.close({sessionId:shared}))throw Error('parent lost the shared TCP session');
+        chromeProof+=' Native TCP parity: existing service, adapter binding, ordinary and NUL frames, diagnostics and cross-window session passed.';
         chromeProof+=' Native external TOP: scoped scripts, project isolation, parameter and append-only result passed.';
         chromeProof+=' Native device: loopback reconnect, one project session across windows, stale rejection and result handback passed.';
       }
@@ -134,7 +149,7 @@
           [plugin,ext].includes(window.DKDSPluginWindowDiagnostics?.snapshot()?.visiblePagePluginId);
       });
       const granted=await invoke('activity_window_catalog').then(()=>true,()=>false);
-      await mustReject(invoke('device_identify',{request:{endpoint:'127.0.0.1:1'}}),'child accessed the main-only identity command');
+      await mustReject(invoke('tcp_exchange',{request:{sessionId:'bogus',base64:''}}),'child received a non-existent TCP session');
       if(granted||await invoke('main_window_chrome',{action:'state'}).then(()=>true,()=>false)||
          await invoke('plugin_zip_uninstall',{id:'org.dkds.fixture.nativezip'}).then(()=>true,()=>false))
         throw Error('child unexpectedly received main-only permissions');
@@ -146,10 +161,12 @@
           channel.postMessage({type:'external-reopened'});
         }else{
           channel.postMessage({type:'external-started'});
-          const {scriptBase:mainScriptBase,generation,otherId}=await waitFor('bound owner has switched tabs',()=>events.get('external-go'));
+          const {scriptBase:mainScriptBase,generation,otherId,shared}=await waitFor('bound owner has switched tabs',()=>events.get('external-go'));
           if((await device('state')).generation!==generation)throw Error('child cannot reuse its original device session');
           await mustReject(device('state',{projectTabId:otherId}),'child can claim a different project device');
           await mustReject(device('open'),'child opened a device socket');
+          const observed=await window.__dkdsTopTcp().exchange({sessionId:shared,base64:btoa('READ\0'),responseTerminator:'nul'});
+          if(atob(observed.base64)!=='41\0')throw Error('existing child TCP service did not use the same session');
           const sample=await device('read',{generation});
           if(sample.value!==41)throw Error('native simulator sample did not reach child');
           await new Promise((resolve,reject)=>{

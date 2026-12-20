@@ -43,6 +43,7 @@ mod native {
             thread::Builder::new().name("dkds-device-simulator".into()).spawn(move||{
                 for accepted in listener.incoming(){
                     let Ok(mut socket)=accepted else {continue;};
+                    thread::spawn(move||{
                     let _=socket.set_read_timeout(Some(Duration::from_secs(30)));
                     let _=socket.set_write_timeout(Some(Duration::from_millis(650)));
                     let _=socket.set_nodelay(true);
@@ -57,12 +58,15 @@ mod native {
                             b"IDENTIFY"=>b"DKDS-SIM\0",
                             b"*IDN?"=>b"KEITHLEY INSTRUMENTS,MODEL 4200A-SCS,TEST1498,V1.14\r\n\0",
                             b"READ"=>b"41\0",
+                            b"PLAIN"=>b"plain fixture reply",
+                            b"DIRTY"=>b"41\0extra",
                             b"DROP"=>{let _=socket.write_all(b"partial");break;},
                             _=>break,
                         };
                         command.clear();
                         if socket.write_all(reply).is_err(){break;}
                     }
+                    });
                 }
             })?;
             Ok(Self{peer,device:DeviceTransport::default()})

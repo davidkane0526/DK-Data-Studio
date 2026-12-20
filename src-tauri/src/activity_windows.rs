@@ -53,6 +53,13 @@ fn local_child(window: &WebviewWindow) -> Result<(), String> {
     Ok(())
 }
 
+pub fn validate_tcp_child(window:&WebviewWindow)->Result<(),String>{
+    local_child(window)?;
+    let windows=window.state::<ActivityWindows>();
+    let mut slot=windows.lock()?;
+    child_session(window.label(),&mut slot).map(|_|())
+}
+
 fn child_session<'a>(label: &str, slot: &'a mut Option<Session>) -> Result<&'a mut Session, String> {
     slot.as_mut().filter(|s| s.label == label)
         .ok_or_else(|| "Unknown or stale native dedicated window".into())

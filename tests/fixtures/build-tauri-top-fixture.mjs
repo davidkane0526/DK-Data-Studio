@@ -40,6 +40,7 @@ const source=`DKDSPlugins.define(${JSON.stringify(manifest)},async ctx=>{
   main.append(form);
   workbench.compose({primary:{id:'main',label:'主界面',presentationRole:'scientific-primary',scroll:'safe',titlePolicy:'host-only',mainNode:main},primes:[],subs:[]});
   ctx.ui.topWorkspace.register({id:act,activity:act,label:'Fixture Native TOP',icon:'◇',layout:{mode:'native',root:{selector:'#fixtureNativeTopPage .dkds-plugin-workspace'},primary:{id:'main',role:'analysis-primary',presentationRole:'scientific-primary',priority:100,collapsible:false},prime:[],sub:[]}});
+  globalThis.__dkdsTopTcp=()=>ctx.services.require('tcp');
   globalThis.__dkdsTopFixtureRead=()=>({value, prior:ctx.data.artifacts.get('external-top-prior')?.y?.[0], result:ctx.data.artifacts.get('external-top-result')?.y?.[0]});
   return {deactivate(){workbench.dispose?.();}};
 });
