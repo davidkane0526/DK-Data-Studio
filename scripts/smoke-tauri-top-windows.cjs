@@ -27,6 +27,8 @@ try{
     throw Error('Windows external TOP transfer test is missing.');
   if(phase==='install'&&!child.stdout?.includes('Native device: loopback reconnect, one project session across windows, stale rejection and result handback passed.'))
     throw Error('Windows simulator transport test is missing.');
+  if(phase==='install'&&!child.stdout?.includes('Native KXCI: fixed read-only identity query, typed result, endpoint restriction and no raw commands passed.'))
+    throw Error('Windows read-only KXCI identity test is missing.');
   console.log('PASS native ZIP: '+phase);
   }
 }catch(error){

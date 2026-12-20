@@ -10,7 +10,7 @@ pub struct Request { action:Action, project_tab_id:Option<String>, generation:Op
 
 #[derive(Deserialize)]
 #[serde(rename_all="camelCase")]
-enum Action { Open, State, Identify, Read, DropLink, Close }
+enum Action { Open, State, Identify, Read, DropLink, Close, IdentityEndpoint }
 
 #[tauri::command]
 pub async fn device_fixture(window:WebviewWindow,request:Request)->Result<Value,String>{
@@ -36,6 +36,7 @@ mod native {
 
     pub struct Fixture {peer:SocketAddr,device:DeviceTransport}
     impl Fixture {
+        pub fn peer(&self)->SocketAddr{self.peer}
         pub fn start()->Result<Self,Box<dyn std::error::Error>>{
             let listener=TcpListener::bind((Ipv4Addr::LOCALHOST,0))?;
             let peer=listener.local_addr()?;
@@ -54,6 +55,7 @@ mod native {
                         }
                         let reply:&[u8]=match command.as_slice(){
                             b"IDENTIFY"=>b"DKDS-SIM\0",
+                            b"*IDN?"=>b"KEITHLEY INSTRUMENTS,MODEL 4200A-SCS,TEST1498,V1.14\r\n\0",
                             b"READ"=>b"41\0",
                             b"DROP"=>{let _=socket.write_all(b"partial");break;},
                             _=>break,
@@ -73,7 +75,7 @@ mod native {
             request.project_tab_id.ok_or("simulator requires an explicit owner project")?
         }else{
             if request.project_tab_id.is_some(){return Err("child cannot choose a simulator project".into());}
-            if matches!(request.action,Action::Open|Action::Close|Action::DropLink|Action::Identify) {
+            if matches!(request.action,Action::Open|Action::Close|Action::DropLink|Action::Identify|Action::IdentityEndpoint) {
                 return Err("child can only read from an already-connected simulated device".into());
             }
             activity_windows::fixture_device_owner(&window)?
@@ -84,6 +86,7 @@ mod native {
             let d=&f.device;
             let generation=||request.generation.ok_or("device session generation is required");
             match request.action {
+                Action::IdentityEndpoint=>Ok(json!({"endpoint":f.peer.to_string()})),
                 Action::Open=>Ok(json!({"generation":d.open(&owner,f.peer)?})),
                 Action::State=>Ok(json!({"generation":d.current(&owner)?})),
                 Action::Identify=>Ok(json!({"identity":d.exchange(&owner,generation()?,b"IDENTIFY\0")?})),

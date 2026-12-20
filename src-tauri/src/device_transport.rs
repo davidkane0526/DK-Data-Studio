@@ -3,21 +3,29 @@
 use std::{
     io::{self, Read, Write},
     net::{Shutdown, SocketAddr, TcpStream},
-    sync::{Mutex, MutexGuard, TryLockError},
     time::{Duration, Instant},
 };
 
+#[cfg(any(test,feature="top-ci"))]
+use std::sync::{Mutex,MutexGuard,TryLockError};
+
 const MAX_FRAME: usize=4096;
+#[cfg(any(test,feature="top-ci"))]
 const DEADLINE: Duration=Duration::from_millis(650);
 
-pub struct FramedTcp(TcpStream);
+pub struct FramedTcp(TcpStream,Duration);
 
 impl FramedTcp {
+    #[cfg(any(test,feature="top-ci"))]
     pub fn connect(peer: SocketAddr) -> Result<Self,String> {
-        let stream=TcpStream::connect_timeout(&peer,DEADLINE).map_err(|e|e.to_string())?;
+        Self::connect_with_budget(peer,DEADLINE)
+    }
+
+    pub fn connect_with_budget(peer:SocketAddr,budget:Duration)->Result<Self,String>{
+        let stream=TcpStream::connect_timeout(&peer,budget).map_err(|e|e.to_string())?;
         stream.set_nodelay(true).map_err(|e|e.to_string())?;
-        stream.set_write_timeout(Some(DEADLINE)).map_err(|e|e.to_string())?;
-        Ok(Self(stream))
+        stream.set_write_timeout(Some(budget)).map_err(|e|e.to_string())?;
+        Ok(Self(stream,budget))
     }
 
     pub fn call(&mut self, request: &[u8]) -> Result<String,String> {
@@ -26,7 +34,7 @@ impl FramedTcp {
             return Err("invalid device request frame".into());
         }
         self.0.write_all(request).map_err(|e|e.to_string())?;
-        let deadline=Instant::now()+DEADLINE;
+        let deadline=Instant::now()+self.1;
         let mut response=Vec::new();
         let mut chunk=[0u8;512];
         loop {
@@ -60,12 +68,16 @@ impl Drop for FramedTcp {
     fn drop(&mut self) {let _=self.0.shutdown(Shutdown::Both);}
 }
 
+#[cfg(any(test,feature="top-ci"))]
 struct Session {owner:String,id:u64,io:FramedTcp}
+#[cfg(any(test,feature="top-ci"))]
 #[derive(Default)]
 struct Slot {next:u64,session:Option<Session>}
 
+#[cfg(any(test,feature="top-ci"))]
 #[derive(Default)]
 pub struct DeviceTransport(Mutex<Slot>);
+#[cfg(any(test,feature="top-ci"))]
 impl DeviceTransport {
     fn available(&self)->Result<MutexGuard<'_,Slot>,String> {
         self.0.try_lock().map_err(|fault|match fault {

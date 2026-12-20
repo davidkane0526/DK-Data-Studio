@@ -14,8 +14,9 @@ mod activity_session;
 mod activity_windows;
 mod external_activity;
 mod device_fixture;
-#[cfg(any(test,feature="top-ci"))]
 mod device_transport;
+mod kxci_identity;
+mod kxci_identity_ipc;
 mod plugin_stage;
 mod plugin_stage_ipc;
 mod plugin_zip;
@@ -133,6 +134,7 @@ fn main() {
         .manage(Projects::default())
         .manage(DataReads::default())
         .manage(DataPickerBusy::default())
+        .manage(kxci_identity_ipc::IdentityProbe::default())
         .manage(close_ipc::PendingWindowClose::default())
         .on_page_load(|webview, payload| {
             if webview.label() == "main" && matches!(payload.event(), tauri::webview::PageLoadEvent::Started) {
@@ -178,7 +180,7 @@ fn main() {
             activity_windows::activity_window_open, activity_windows::activity_window_bootstrap,
             activity_windows::activity_window_ready, activity_windows::activity_window_failed,
             activity_windows::activity_window_control, activity_windows::activity_window_submit_snapshot,
-            activity_windows::activity_window_take_snapshot, activity_windows::activity_window_ack_snapshot, device_fixture::device_fixture,
+            activity_windows::activity_window_take_snapshot, activity_windows::activity_window_ack_snapshot, device_fixture::device_fixture, kxci_identity_ipc::device_identify,
         ])
         .run(tauri::generate_context!())
         .expect("launch native DKDS Tauri preview");

@@ -81,6 +81,13 @@
         document.querySelector('#fixtureTopSeed').click();
         if(window.__dkdsTopFixtureRead().prior!==31)throw Error('original project data not seeded');
         const ownerTab=()=>document.querySelector('#projectTabs .project-tab');
+        const endpoint=(await device('identityEndpoint',{projectTabId:ownerTab().dataset.tabId})).endpoint;
+        const identity=await invoke('device_identify',{request:{endpoint}});
+        if(identity?.model!=='4200A-SCS'||identity?.serial!=='TEST1498'||identity?.firmware!=='V1.14'||identity?.endpoint!==endpoint)
+          throw Error('KXCI read-only identity reply was not correctly classified');
+        await mustReject(invoke('device_identify',{request:{endpoint,raw:'OUTPUT'}}),'renderer can supply arbitrary instrument bytes');
+        await mustReject(invoke('device_identify',{request:{endpoint:'192.168.91.16'}}),'the test build accepted a non-fixture endpoint');
+        chromeProof+=' Native KXCI: fixed read-only identity query, typed result, endpoint restriction and no raw commands passed.';
         const projectTabId=ownerTab().dataset.tabId;
         const first=(await device('open',{projectTabId})).generation;
         if((await device('identify',{projectTabId,generation:first})).identity!=='DKDS-SIM')
@@ -127,6 +134,7 @@
           [plugin,ext].includes(window.DKDSPluginWindowDiagnostics?.snapshot()?.visiblePagePluginId);
       });
       const granted=await invoke('activity_window_catalog').then(()=>true,()=>false);
+      await mustReject(invoke('device_identify',{request:{endpoint:'127.0.0.1:1'}}),'child accessed the main-only identity command');
       if(granted||await invoke('main_window_chrome',{action:'state'}).then(()=>true,()=>false)||
          await invoke('plugin_zip_uninstall',{id:'org.dkds.fixture.nativezip'}).then(()=>true,()=>false))
         throw Error('child unexpectedly received main-only permissions');
