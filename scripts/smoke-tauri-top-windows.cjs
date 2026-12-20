@@ -36,12 +36,17 @@ try{
     }
   }
   compat.prepare(compatDir);
-  for(const phase of ['install','restore','upgrade','updated','uninstall','removed','mcp-close','project-compat']){
+  for(const phase of ['install','restore','upgrade','updated','uninstall','removed','mcp-close','project-compat','data-center-top']){
     const child=spawnSync(app,[],{env:{...process.env,WEBVIEW2_USER_DATA_FOLDER:profile,DKDS_TOP_QA_DIR:qa,DKDS_TOP_QA_PHASE:phase},stdio:['ignore','pipe','pipe'],encoding:'utf8',timeout:115000});
   if(child.stdout)process.stdout.write(child.stdout);
   if(child.stderr)process.stderr.write(child.stderr);
   if(child.error)throw child.error;
   if(child.status!==0)throw Error('Native TOP test exited: '+(child.status??child.signal));
+  if(phase==='data-center-top'){
+    if(!child.stdout?.includes('PASS native Data Center TOP: source hydration, derived table handback to original tab and fresh reopen.'))
+      throw Error('Data Center independent window evidence is missing.');
+    continue;
+  }
   if(phase==='project-compat'){
     if(!child.stdout?.includes('Native WebView2 project migration: opened old project, replayed one sample, saved new copy and reopened through the original UI.'))
       throw Error('Windows project migration UI did not complete.');

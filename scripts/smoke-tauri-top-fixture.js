@@ -151,8 +151,82 @@
     if(reopened?.y?.[0]!==41||original?.rowCount!==65536||window.__dkdsTopFixtureRead().value!==17)
       throw Error('saved copy did not reopen with original data, ZIP configuration and replayed sample');
   }
+  async function testDataCenterTop(phaseMain){
+    const primary='qa-dc-top-original',second='qa-dc-top-owner-later';
+    const query=selector=>document.querySelector(selector);
+    const seed=(id,name,values)=>window.DKDSData.createTable({id,name,semanticType:'science.transport.iv',metadata:{synthetic:true},
+      columns:[{id:'Vd',key:'Vd',name:'Vd',unit:'V',role:'x',values:[0,1,2]},
+        {id:'Id',key:'Id',name:'Id',unit:'A',role:'y',values}]});
+    const equal=(left,right)=>JSON.stringify(left)===JSON.stringify(right);
+    if(phaseMain){
+      const h=window.DKDSKernel,call=(id,args={})=>h.call(id,args,{source:'view'});
+      const get=id=>call('data.artifacts.get',{id});
+      const list=()=>call('data.artifacts.list',{kind:'data.table'});
+      const owner=await waitFor('owner project',()=>query('#projectTabs .project-tab.selected')?.dataset.tabId);
+      await call('data.artifacts.upsert',{artifact:seed(primary,'QA source IV',[1,3,5])});
+      query('#dataCenterSystemBtn').click();
+      await waitFor('Data Center separate window initial data',()=>events.has('dc-top-hydrated')&&window.DKDSTauriActivityHost.hasSessions());
+      await call('data.artifacts.upsert',{artifact:seed(second,'QA later IV',[21,22,23])});
+      await call('project.new',{title:'QA separate tab'});
+      if(query('#projectTabs .project-tab.selected')?.dataset.tabId===owner)throw Error('Owner tab did not switch');
+      channel.postMessage({type:'dc-top-derive'});
+      const resultId=await waitFor('child produced derived table',()=>events.get('dc-top-result'));
+      if(await get(resultId))throw Error('TOP result leaked into the active unrelated tab before close');
+      if((await list()).length!==0)throw Error('Unrelated tab received owner data');
+      channel.postMessage({type:'dc-top-close'});
+      await waitFor('TOP close acknowledged',()=>!window.DKDSTauriActivityHost.hasSessions());
+      if((await list()).length!==0)throw Error('Unrelated tab received a TOP result after close');
+      await call('project.switch',{id:owner});
+      const original=await get(primary),later=await get(second),derived=await get(resultId);
+      if(!equal(original?.columns?.[1]?.values,[1,3,5])||!equal(later?.columns?.[1]?.values,[21,22,23])||
+        !equal(derived?.columns?.find(c=>c.name==='TwiceVd')?.values,[0,2,4])||(await list()).length!==3)
+        throw Error('TOP handback did not preserve the original tab and exactly one derived table');
+      query('#dataCenterSystemBtn').click();
+      await waitFor('reopened TOP hydrated all three tables',()=>events.has('dc-top-reopened')&&!window.DKDSTauriActivityHost.hasSessions());
+      return;
+    }
+    await waitFor('Data Center native project hydration',()=>{
+      if(document.body?.dataset.dkdsPluginStartup==='error')
+        throw Error(query('#pluginWindowErrorText')?.textContent||'Data Center failed to open');
+      const d=window.DKDSPluginWindowDiagnostics?.snapshot?.();
+      return document.body?.dataset.dkdsNativeTopReady==='true'&&d?.projectHydrated&&d?.activityOpened&&
+        d.activeActivityId==='data-center'&&d.visiblePagePluginId==='builtin.data-center'&&d.topWorkspaceRegistered;
+    });
+    const info=window.DKDSPluginWindowDiagnostics.snapshot();
+    if(info.dataTableCount===3&&info.totalTableRows===9&&info.renderedArtifactRows===3&&
+       query('[data-artifact-id="'+second+'"]')){
+      channel.postMessage({type:'dc-top-reopened'});
+      query('#pluginWindowCloseBtn').click();
+      return;
+    }
+    if(info.dataTableCount!==1||info.totalTableRows!==3||info.renderedArtifactRows!==1)
+      throw Error('Initial Data Center artifact inventory mismatch: '+JSON.stringify({tables:info.dataTableCount,rows:info.totalTableRows,rendered:info.renderedArtifactRows}));
+    const item=await waitFor('visible source IV row',()=>query('[data-artifact-id="'+primary+'"]'));
+    item.click();
+    await waitFor('source table preview',()=>query('#dcActiveName')?.textContent==='QA source IV'&&
+      query('#dcTablePreview tbody')?.rows.length===3);
+    if(!query('#dcTablePreview tbody')?.innerText.includes('5'))throw Error('TOP did not render the source values');
+    channel.postMessage({type:'dc-top-hydrated'});
+    await waitFor('owner has changed tabs',()=>events.has('dc-top-derive'));
+    const out=await window.DKDSPlugins.commands.run('builtin.data-center.derive-column',{
+      artifactId:primary,parameters:{name:'TwiceVd',formula:'[Vd] * 2',unit:'V',role:'derived',replace:false}
+    },{source:'view'});
+    if(!out?.id||out.id===primary||out.id===second||
+      !equal(out.columns?.find(c=>c.name==='TwiceVd')?.values,[0,2,4]))throw Error('Data Center formula result incomplete');
+    channel.postMessage({type:'dc-top-result',message:out.id});
+    await waitFor('owner confirmed no handback before close',()=>events.has('dc-top-close'));
+    query('#pluginWindowCloseBtn').click();
+  }
   const field=()=>[...document.querySelectorAll('label')].find(el=>el.textContent?.trim()==='脉冲电压上限')?.control;
   try{
+    if(globalThis.__dkdsNativeZipQaPhase==='data-center-top'){
+      if(main)await waitFor('Data Center owner project ready',()=>window.DKDSKernel&&
+        window.DKDSTauriActivityHost?.experimentalEnabled&&document.querySelector('#projectTabs .project-tab.selected')&&
+        window.DKDSPlugins?.activities?.list?.().some(row=>row.id==='data-center'));
+      await testDataCenterTop(main);
+      if(main)await invoke('top_fixture_report',{passed:true,message:'PASS native Data Center TOP: source hydration, derived table handback to original tab and fresh reopen.'});
+      return;
+    }
     if(main){
       await waitFor('main project ready',()=>document.querySelector('#projectTabs .project-tab') &&
         window.DKDSTauriActivityHost?.experimentalEnabled &&
