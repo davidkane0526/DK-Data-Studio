@@ -487,7 +487,7 @@ function resolvePluginWindow(appPath, activityId, externalPackages=[], overrideP
 }
 
 module.exports = {
-  ALLOWED_WINDOW_DEPENDENCIES,
+  ALLOWED_WINDOW_DEPENDENCIES, CORE_REQUIREMENT_WINDOW_DEPENDENCIES,
   WINDOW_PERSISTENCE_MODES,
   WINDOW_ARTIFACT_HYDRATION_MODES,
   normalizeAlgorithmCategories,

@@ -3,6 +3,7 @@
 (async()=>{
   'use strict';
   const activity='pulse-sampler-tool', plugin='com.dkds.tools.pulse-sampler';
+  const ext='org.dkds.fixture.nativetop',extActivity='fixture-native-top';
   const main=location.pathname==='/src/index.html';
   const channel=new BroadcastChannel('dkds-native-top-ci');
   const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
@@ -73,18 +74,67 @@
           return row?.active===true && row.version===expected;
         });
       }
+      if(phase==='install'){
+        await waitFor('external TOP package active',()=>window.DKDSPlugins.manager.get(ext)?.active&&window.__dkdsTopFixtureRead);
+        document.querySelector('#fixtureTopSeed').click();
+        if(window.__dkdsTopFixtureRead().prior!==31)throw Error('original project data not seeded');
+        const ownerTab=()=>document.querySelector('#projectTabs .project-tab');
+        if(await window.DKDSPlugins.activities.set(extActivity)!=='window')throw Error('external TOP did not open as a native window');
+        await waitFor('external TOP is open and isolated',()=>events.has('external-started'));
+        const pkg=(await invoke('plugin_zip_list')).packages.find(p=>p.manifest.id===ext);
+        document.querySelector('#newProjectTabBtn').click();
+        await waitFor('second project active',()=>document.querySelectorAll('#projectTabs .project-tab').length===2&&
+          window.__dkdsTopFixtureRead().prior===undefined);
+        channel.postMessage({type:'external-go',message:pkg.scriptBase});
+        await waitFor('external TOP handback complete',()=>events.has('external-edited')&&!window.DKDSTauriActivityHost.hasSessions());
+        const other=window.__dkdsTopFixtureRead();
+        if(other.value!==1||other.prior!==undefined||other.result!==undefined)throw Error('external TOP wrote to another project');
+        ownerTab().click();
+        await waitFor('original project gets only its new result',()=>{
+          const row=window.__dkdsTopFixtureRead();
+          return row.value===9&&row.prior===31&&row.result===41;
+        });
+        if(await window.DKDSPlugins.activities.set(extActivity)!=='window')throw Error('external TOP reopen failed');
+        await waitFor('external TOP reopened with persisted parameter',()=>events.has('external-reopened')&&!window.DKDSTauriActivityHost.hasSessions());
+        chromeProof+=' Native external TOP: scoped scripts, project isolation, parameter and append-only result passed.';
+      }
       await invoke('top_fixture_report',{passed:true,message:'Native TOP: open, reuse, scoped IPC, parameter edit, acknowledgment and reopen passed. Native ZIP lifecycle: '+phase+chromeProof});
     }else{
       await waitFor('native plug-in ready',()=>{
         if(document.body?.dataset.dkdsPluginStartup==='error')
           throw Error(document.querySelector('#pluginWindowErrorText')?.textContent||'plug-in startup failed');
         return document.body?.dataset.dkdsNativeTopReady==='true' &&
-          window.DKDSPluginWindowDiagnostics?.snapshot()?.visiblePagePluginId===plugin;
+          [plugin,ext].includes(window.DKDSPluginWindowDiagnostics?.snapshot()?.visiblePagePluginId);
       });
       const granted=await invoke('activity_window_catalog').then(()=>true,()=>false);
       if(granted||await invoke('main_window_chrome',{action:'state'}).then(()=>true,()=>false)||
          await invoke('plugin_zip_uninstall',{id:'org.dkds.fixture.nativezip'}).then(()=>true,()=>false))
         throw Error('child unexpectedly received main-only permissions');
+      if(document.body.dataset.pluginId===ext){
+        const read=window.__dkdsTopFixtureRead;
+        const field=document.querySelector('#fixtureTopValue');
+        if(!field||read().prior!==31)throw Error('external TOP cannot see its own project');
+        if(read().value===9&&read().result===41){
+          channel.postMessage({type:'external-reopened'});
+        }else{
+          channel.postMessage({type:'external-started'});
+          const mainScriptBase=await waitFor('bound owner has switched tabs',()=>events.get('external-go'));
+          await new Promise((resolve,reject)=>{
+            const tag=document.createElement('script');
+            tag.crossOrigin='anonymous';tag.src=mainScriptBase+'support.js';
+            tag.onerror=()=>{tag.remove();resolve();};
+            tag.onload=()=>reject(Error('external child accessed the main window script grant'));
+            document.head.append(tag);
+          });
+          field.value='9';field.dispatchEvent(new Event('change',{bubbles:true}));
+          document.querySelector('#fixtureTopAppend').click();
+          if(document.querySelector('#fixtureTopProtection').textContent!=='2'||read().result!==41||read().prior!==31)
+            throw Error('original artifact protection or new result failed');
+          channel.postMessage({type:'external-edited'});
+        }
+        document.querySelector('#pluginWindowCloseBtn').click();
+        return;
+      }
       if(voltage()===7.25){
         channel.postMessage({type:'reopened'});
       }else{

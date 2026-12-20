@@ -30,6 +30,10 @@ fn prepare_builtin_windows() {
     assert!((3..=4 * 1024 * 1024).contains(&size), "invalid TOP catalog size");
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("tauri-builtin-windows.json");
     fs::copy(catalog, out).expect("embed the built-in TOP catalog");
+    let deps = root.join("dist/tauri-top-dependencies.json");
+    println!("cargo:rerun-if-changed={}", deps.display());
+    fs::copy(&deps,env::var_os("OUT_DIR").map(PathBuf::from).unwrap().join("tauri-top-dependencies.json"))
+        .expect("embed TOP dependency policy");
     let plugin_ids = root.join("dist/tauri-builtin-plugin-ids.txt");
     println!("cargo:rerun-if-changed={}", plugin_ids.display());
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("tauri-builtin-plugin-ids.txt");

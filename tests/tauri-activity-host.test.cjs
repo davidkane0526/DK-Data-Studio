@@ -107,3 +107,20 @@ test('owner prevalidates complete final draft and appends without data corruptio
   assert.equal(Number.isNaN(f.store.get('new').y[1]),true);
   assert.equal(Number.isNaN(f.store.get('existing').y[1]),true);
 });
+
+test('the child can load only a safe URL from its native ZIP script base',async()=>{
+  const f=fixture('/src/plugin-window/index.html',async()=>{});
+  const added=[];
+  f.window.addEventListener=f.window.removeEventListener=()=>{};
+  f.document.createElement=()=>({remove(){}});
+  f.document.head={appendChild(script){added.push(script);script.onload();}};
+  const base='http://dkds-plugin.localhost/'+'c'.repeat(48)+'/';
+  assert.equal(await f.host.loadPackageScript(base,'scripts/support.js'),'scripts/support.js');
+  assert.equal(added[0].crossOrigin,'anonymous');
+  assert.equal(added[0].src,base+'scripts/support.js');
+  assert.equal(added[0].textContent,undefined);
+  assert.throws(()=>f.host.loadPackageScript(base,'../plugin.js'),/无效/);
+  assert.throws(()=>f.host.loadPackageScript(base,'script.png'),/无效/);
+  assert.throws(()=>f.host.loadPackageScript('https://tauri.localhost/', 'plugin.js'),/无效/);
+  assert.equal(fixture('/src/index.html',async()=>{}).host.loadPackageScript,undefined);
+});

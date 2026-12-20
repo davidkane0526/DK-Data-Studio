@@ -16,6 +16,11 @@ impl ActivityWindows {
         self.0.lock().map_err(|_| "Dedicated window state is unavailable".into())
     }
 
+    pub fn script(&self,label:&str,path:&str)->Option<String>{
+        let sessions=self.lock().ok()?;
+        sessions.as_ref().filter(|session|session.label==label)?.script(path)
+    }
+
     pub fn busy(&self) -> bool {
         self.lock().map(|guard| guard.is_some()).unwrap_or(true)
     }
@@ -57,13 +62,13 @@ fn child_session<'a>(label: &str, slot: &'a mut Option<Session>) -> Result<&'a m
 pub async fn activity_window_open(
     app: AppHandle, window: WebviewWindow, request: OpenRequest,
     catalog: State<'_, WindowCatalog>, windows: State<'_, ActivityWindows>,
+    installed: State<'_, crate::plugin_install::InstalledPlugins>,
 ) -> Result<Value, String> {
     local_main(&window)?;
     if !cfg!(feature = "experimental-top") {
         return Err("Native TOP windows are not enabled in this build".into());
     }
-    let spec = catalog.spec(request.activity_id()).ok_or("Activity is not in the built-in TOP catalog")?;
-    let label = {
+    let (label,spec) = {
         let mut slot = windows.lock()?;
         if let Some(session) = slot.as_ref() {
             if !session.corresponds_to(&request) {
@@ -80,8 +85,18 @@ pub async fn activity_window_open(
             return Ok(json!({"label":label,"reused":true}));
         }
         let label = format!("{LABEL_PREFIX}{}", token()?);
-        *slot = Some(Session::new(label.clone(), request, spec.clone())?);
-        label
+        let (spec, external)=if let Some(builtin)=catalog.spec(request.activity_id()){
+            (builtin.clone(),None)
+        } else {
+            let grant=format!("{}{}",token()?,&token()?[..16]);
+            let scope=installed.external_activity(request.activity_id(),grant)
+                .ok_or("Activity has no supported, unambiguous installed TOP window")?;
+            (scope.spec.clone(),Some(scope))
+        };
+        let mut session=Session::new(label.clone(),request,spec.clone())?;
+        session.attach_external(external);
+        *slot = Some(session);
+        (label,spec)
     };
     let dimension = |key: &str| spec[key].as_u64().unwrap_or(0) as f64;
     let first_navigation = AtomicBool::new(true);

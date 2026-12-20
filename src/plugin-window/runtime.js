@@ -154,13 +154,12 @@
     setStatus(`启动失败：${message}`);
   }
 
-  function loadScript(src) {
-    return new Promise((resolve, reject) => {
-      const script = document.createElement('script');
-      script.src = src;
-      script.async = false;
-      script.onload = () => resolve(src);
-      script.onerror = () => reject(new Error(`无法加载插件窗口脚本：${src}`));
+  function loadScript(src){
+    return new Promise((resolve,reject)=>{
+      const script=document.createElement('script');
+      script.src=src;script.async=false;
+      script.onload=()=>resolve(src);
+      script.onerror=()=>reject(Error('无法加载插件窗口脚本：'+src));
       document.head.appendChild(script);
     });
   }
@@ -280,7 +279,6 @@
     if(!remote?.list||!artifactStore)return false;
     const store=artifactStore,local=store.revision();
     const scope={projectTabId:bootstrap.projectTabId,projectId:bootstrap.project.host?.projectId};
-    // proxy.revision is metadata.
     const read=()=>cap.invoke(remote.id,'revision',scope);
     const pull=(async()=>{
       try{
@@ -432,7 +430,6 @@
       }
     });
     if(changed){
-      // Never echo owner-originated changes back.
       window.DKDSPlugins?.events?.emit?.('data:artifacts-changed',{
         type:'owner-sync',
         reason:String(payload?.reason||'owner-artifact-change'),
@@ -666,7 +663,8 @@
     const loadedTargetScripts=new Set();
     const loadTargetScript=async(file,kind='support')=>measure(file,async()=>{
       if(loadedTargetScripts.has(file))return;
-      if(packagedSource)await loadInlineScript(externalPackageFile(spec,file),`${spec.pluginId}/${file}`);
+      if(T&&packagedSource)await T.loadPackageScript(spec.scriptBase,file);
+      else if(packagedSource)await loadInlineScript(externalPackageFile(spec,file),`${spec.pluginId}/${file}`);
       else await loadScript(pluginUrl(file));
       loadedTargetScripts.add(file);
     },startupProfile.scripts,{kind});

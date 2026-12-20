@@ -12,6 +12,7 @@ mod sdk_export;
 mod window_catalog;
 mod activity_session;
 mod activity_windows;
+mod external_activity;
 mod plugin_stage;
 mod plugin_stage_ipc;
 mod plugin_zip;
@@ -105,8 +106,12 @@ fn main() {
             use tauri::http::{header,Method,Response,StatusCode};
             let script = if request.method() == Method::GET && request.uri().query().is_none()
                 && request.headers().get(header::ORIGIN).and_then(|value| value.to_str().ok()) == Some("http://tauri.localhost") {
-                context.app_handle().state::<plugin_install::InstalledPlugins>()
-                    .script(context.webview_label(),request.uri().path())
+                let label=context.webview_label();
+                if label=="main" {
+                    context.app_handle().state::<plugin_install::InstalledPlugins>().script(label,request.uri().path())
+                } else {
+                    context.app_handle().state::<activity_windows::ActivityWindows>().script(label,request.uri().path())
+                }
             } else { None };
             let (status,mime,bytes) = match script {
                 Some(script) => (StatusCode::OK,"application/javascript; charset=utf-8",script.into_bytes()),

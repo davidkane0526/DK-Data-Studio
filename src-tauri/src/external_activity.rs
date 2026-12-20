@@ -1,0 +1,149 @@
+// A ZIP's dedicated window gets one read-only script grant derived from the
+// immutable approved package. Never accept a renderer-supplied window spec.
+use serde_json::{json, Value};
+use std::collections::BTreeMap;
+
+pub const ORIGIN: &str = "http://dkds-plugin.localhost/";
+
+pub struct ExternalActivity {
+    pub spec: Value,
+    scripts: BTreeMap<String,String>,
+    token: String,
+}
+
+fn add_script(files: &BTreeMap<String,String>, selected: &mut BTreeMap<String,String>, name: &str, capture:bool) -> Option<()> {
+    if !name.ends_with(".js") { return None; }
+    let value=files.get(name)?;
+    if capture {selected.insert(name.to_owned(),value.clone());}
+    Some(())
+}
+
+fn names(value: &Value) -> Option<Vec<String>> {
+    if value.is_null() { return Some(vec![]); }
+    value.as_array()?.iter().map(|item|item.as_str().map(str::to_owned)).collect()
+}
+
+fn dimensions(window: &Value) -> Option<(u64,u64,u64,u64)> {
+    let get = |key:&str, default:u64| if window[key].is_null() {Some(default)} else {window[key].as_u64()};
+    let (w,h,x,y)=(get("width",1280)?,get("height",820)?,get("minWidth",820)?,get("minHeight",560)?);
+    ((320..=4096).contains(&w) && (240..=4096).contains(&h) && (320..=w).contains(&x) && (240..=h).contains(&y)).then_some((w,h,x,y))
+}
+
+fn dependencies(manifest: &Value) -> Option<Vec<String>> {
+    let (allowed,implied):(Vec<String>,BTreeMap<String,Vec<String>>)=serde_json::from_str(
+        include_str!(concat!(env!("OUT_DIR"),"/tauri-top-dependencies.json"))).ok()?;
+    let mut deps=names(&manifest["window"]["dependencies"])?;
+    if !deps.iter().all(|dep|allowed.contains(dep)) {return None;}
+    for req in names(&manifest["requiresCore"])? {
+        if let Some(required)=implied.get(&req) {
+            for dep in required {
+                if !deps.contains(dep) {deps.push(dep.clone());}
+            }
+        }
+    }
+    Some(deps)
+}
+
+pub fn manifest_activity(manifest:&Value)->Option<&str> {
+    let w=&manifest["window"];
+    let id=w["activity"].as_str()?;
+    if !crate::plugin_stage::wire_id(id) || !matches!(w["persistence"].as_str().unwrap_or("project"),"project") ||
+        manifest["algorithmProvider"].as_bool()==Some(true) ||
+        manifest["tasks"].as_array().is_some_and(|rows|!rows.is_empty()) ||
+        !names(&manifest["algorithmCategories"])?.is_empty() ||
+        manifest["pluginDependencies"].as_array().is_some_and(|rows|!rows.is_empty()) {
+        return None;
+    }
+    Some(id)
+}
+
+impl ExternalActivity {
+    pub fn make(manifest:&Value,files:&BTreeMap<String,String>, token:String)->Option<Self>{
+        let capture=!token.is_empty();
+        let activity=manifest_activity(manifest)?;
+        let id=manifest["id"].as_str()?;
+        let version=manifest["version"].as_str()?;
+        let entry=manifest["entry"].as_str()?;
+        let w=&manifest["window"];
+        let (width,height,min_width,min_height)=dimensions(w)?;
+        let desktop=&manifest["platformPresentation"]["desktop"];
+        let mut package=names(&manifest["scripts"])?;
+        if !package.iter().any(|s|s==entry) {package.push(entry.to_owned());}
+        let support=names(&w["scripts"])?;
+        let platform=names(&desktop["scripts"])?;
+        let runtime=w["runtime"].as_str().unwrap_or("");
+        let mut scripts=BTreeMap::new();
+        for name in package.iter().chain(&support).chain(&platform) {add_script(files,&mut scripts,name,capture)?;}
+        if !runtime.is_empty(){add_script(files,&mut scripts,runtime,capture)?;}
+        let styles=names(&manifest["styles"])?;
+        let platform_styles=names(&desktop["styles"])?;
+        let mut css=BTreeMap::new();
+        for name in styles.iter().chain(&platform_styles){
+            if !name.ends_with(".css"){return None;}
+            let value=files.get(name)?;
+            if capture {css.insert(name.clone(),value.clone());}
+        }
+        let hydration=match w["artifactHydration"].as_str(){
+            Some("project")=> "project", Some("live")=>"live", Some(_)=>return None,
+            None if manifest["pluginType"]=="workbench" && manifest["data"]["accepts"].as_array().is_some_and(|a|!a.is_empty())=>"live",
+            None=>"project"
+        };
+        let title=w["title"].as_str().or(manifest["name"].as_str()).unwrap_or(activity);
+        let spec=json!({
+            "source":"external","mode":"dedicated","activity":activity,"pluginId":id,
+            "entry":entry,"version":version,"revision":version,"title":title,
+            "artifactHydration":hydration,"persistence":"project","prewarm":false,"reuse":true,
+            "dependencies":dependencies(manifest)?,"width":width,"height":height,
+            "minWidth":min_width,"minHeight":min_height,"runtime":runtime,
+            "scripts":support,"packageScripts":package,"platformScripts":platform,
+            "styles":styles,"platformStyles":platform_styles,"packageFiles":css,
+            "platformPresentationMode":desktop["mode"].as_str().unwrap_or("shared"),
+            "packageManifest":manifest,"scriptBase":format!("{ORIGIN}{token}/")
+        });
+        Some(Self{spec,scripts,token})
+    }
+
+    pub fn script(&self,path:&str)->Option<String>{
+        let (token,name)=path.strip_prefix('/')?.split_once('/')?;
+        if self.token.is_empty() || token!=self.token {return None;}
+        self.scripts.get(name).cloned()
+    }
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::plugin_stage;
+    use base64::{Engine,engine::general_purpose::STANDARD};
+    use std::collections::BTreeSet;
+
+    #[test]
+    fn derives_grant_from_approved_zip_without_returning_script_source_in_the_bootstrap(){
+        let bytes=STANDARD.decode(include_str!("../../tests/fixtures/tauri-format2-top-sample.b64").trim()).unwrap();
+        let candidate=plugin_stage::verify(bytes,&BTreeSet::new()).unwrap();
+        let p=candidate.files().unwrap();
+        let token="c".repeat(48);
+        let w=ExternalActivity::make(&p.manifest,&p.files,token.clone()).unwrap();
+        assert_eq!(w.spec["artifactHydration"],"live");
+        assert!(w.spec["dependencies"].as_array().unwrap().contains(&json!("data-model")));
+        assert_eq!(w.spec["packageScripts"],json!(["support.js","plugin.js"]));
+        assert!(w.spec["packageFiles"]["plugin.js"].is_null());
+        assert!(w.spec["packageFiles"]["fixture.css"].is_string());
+        assert!(w.script(&format!("/{token}/support.js")).is_some());
+        assert!(w.script(&format!("/{token}/opaque.txt")).is_none());
+        assert!(w.script(&format!("/{token}/../support.js")).is_none());
+        assert!(w.script("/main-owner-token/support.js").is_none());
+        let no_grant=ExternalActivity::make(&p.manifest,&p.files,String::new()).unwrap();
+        assert!(no_grant.script("//support.js").is_none());
+        let mut unsupported=p.manifest.clone();
+        for (key,value) in [
+            ("dependencies",json!(["shell"])), ("activity",json!("../other")),
+            ("persistence",json!("memory")), ("width",json!(5000))
+        ] {
+            unsupported["window"]=p.manifest["window"].clone();
+            unsupported["window"][key]=value;
+            assert!(ExternalActivity::make(&unsupported,&p.files,"t".into()).is_none(),"{key}");
+        }
+    }
+}

@@ -153,6 +153,8 @@ pub fn seed_ci_zip(app:&AppHandle) -> Result<(),Box<dyn std::error::Error>> {
         "install" => {
             let c=fixture(include_str!("../../tests/fixtures/tauri-format2-active-sample.b64"))?;
             state.install(&dir,c,&known,&Plan::New)?;
+            let top=fixture(include_str!("../../tests/fixtures/tauri-format2-top-sample.b64"))?;
+            state.install(&dir,top,&known,&Plan::New)?;
         }
         "upgrade" => {
             let c=fixture(include_str!("../../tests/fixtures/tauri-format2-update-sample.b64"))?;

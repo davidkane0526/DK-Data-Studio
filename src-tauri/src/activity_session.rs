@@ -52,6 +52,7 @@ pub enum CloseAction {
 
 pub struct Session {
     pub label: String,
+    external: Option<crate::external_activity::ExternalActivity>,
     activity_id: String,
     tab_id: String,
     plugin_id: String,
@@ -106,6 +107,7 @@ impl Session {
         limit_json(&bootstrap, BOOTSTRAP_LIMIT)?;
         Ok(Self {
             label,
+            external:None,
             activity_id: request.activity_id,
             tab_id: request.project_tab_id,
             plugin_id,
@@ -114,6 +116,15 @@ impl Session {
             phase: Phase::Loading,
             pending: None,
         })
+    }
+
+    pub fn attach_external(&mut self, external: Option<crate::external_activity::ExternalActivity>) {
+        self.external=external;
+    }
+
+    pub fn script(&self,path:&str)->Option<String>{
+        if self.phase!=Phase::Loading {return None;}
+        self.external.as_ref()?.script(path)
     }
 
     pub fn corresponds_to(&self, request: &OpenRequest) -> bool {
@@ -130,6 +141,7 @@ impl Session {
         self.phase = if ok { Phase::Ready } else { Phase::Failed };
         // Do not keep a second full copy of the owner project's artifacts.
         self.bootstrap = Value::Null;
+        self.external = None;
         true
     }
 

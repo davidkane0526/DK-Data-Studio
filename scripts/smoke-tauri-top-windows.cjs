@@ -23,6 +23,8 @@ try{
     throw Error('Native ZIP '+phase+' did not load and activate.');
   if(phase==='install'&&!child.stdout?.includes('Native chrome: custom frame, maximize, restore and protected cancel passed.'))
     throw Error('Windows custom titlebar parity test is missing.');
+  if(phase==='install'&&!child.stdout?.includes('Native external TOP: scoped scripts, project isolation, parameter and append-only result passed.'))
+    throw Error('Windows external TOP transfer test is missing.');
   console.log('PASS native ZIP: '+phase);
   }
 }catch(error){

@@ -90,9 +90,23 @@ impl WindowCatalog {
 }
 
 #[tauri::command]
-pub async fn activity_window_catalog(window: WebviewWindow, catalog: State<'_, WindowCatalog>) -> Result<Vec<WindowSummary>, String> {
+pub async fn activity_window_catalog(
+    window: WebviewWindow, catalog: State<'_, WindowCatalog>,
+    installed: State<'_, crate::plugin_install::InstalledPlugins>,
+) -> Result<Vec<WindowSummary>, String> {
     crate::local_main(&window)?;
-    Ok(catalog.summaries())
+    let mut rows=catalog.summaries();
+    if cfg!(all(windows,feature="experimental-top")) {
+        let mut seen=std::collections::BTreeSet::new();
+        for activity in installed.external_window_ids() {
+            if catalog.spec(&activity).is_some() || !seen.insert(activity.clone()) {continue;}
+            let Some(scope)=installed.external_activity(&activity,String::new()) else {continue;};
+            let row=ManifestRow::deserialize(&scope.spec).map_err(|_| "Invalid external TOP description")?;
+            rows.push(WindowSummary {activity,plugin_id:row.plugin_id,artifact_hydration:row.artifact_hydration,
+                persistence:row.persistence});
+        }
+    }
+    Ok(rows)
 }
 
 #[cfg(test)]

@@ -10,7 +10,7 @@ use tempfile::Builder;
 
 const LIMIT: usize = 16;
 const STORE: &str = "plugin-installed";
-pub const ORIGIN: &str = "http://dkds-plugin.localhost/";
+pub use crate::external_activity::ORIGIN;
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -66,6 +66,20 @@ impl InstalledPlugins {
         let session = self.0.lock().ok()?;
         let p = session.rows.values().find(|p| p.token == token && p.declared.contains(name))?;
         p.package.files.get(name).cloned()
+    }
+
+    pub fn external_activity(&self, activity:&str, token:String) -> Option<crate::external_activity::ExternalActivity> {
+        let session=self.lock().ok()?;
+        let mut matches=session.rows.values().filter(|row|
+            crate::external_activity::manifest_activity(&row.package.manifest)==Some(activity));
+        let row=matches.next()?;
+        if matches.next().is_some(){return None;}
+        crate::external_activity::ExternalActivity::make(&row.package.manifest,&row.package.files,token)
+    }
+
+    pub fn external_window_ids(&self) -> Vec<String> {
+        self.lock().map(|session|session.rows.values().filter_map(|row|
+            crate::external_activity::manifest_activity(&row.package.manifest).map(str::to_owned)).collect()).unwrap_or_default()
     }
 
     pub fn list(&self, app_dir: &Path, builtins: &BTreeSet<String>) -> Result<Catalog, String> {

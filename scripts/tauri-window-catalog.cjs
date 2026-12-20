@@ -1,6 +1,6 @@
 'use strict';
 const fs=require('node:fs'),path=require('node:path');
-const {listBuiltinPluginWindows}=require('../desktop/plugin-window-manager');
+const {listBuiltinPluginWindows,ALLOWED_WINDOW_DEPENDENCIES,CORE_REQUIREMENT_WINDOW_DEPENDENCIES}=require('../desktop/plugin-window-manager');
 
 function stageBuiltinWindowCatalog(root,renderer,buildDir){
   // Existing manifest resolver supplies canonical TOP contracts. No default
@@ -39,6 +39,7 @@ function stageBuiltinWindowCatalog(root,renderer,buildDir){
   fs.renameSync(builtinFile,path.join(buildDir,'tauri-builtin-plugin-ids.txt'));
   // Move native build input outside frontendDist. A renderer cannot fetch or
   // replace this catalog at runtime.
+  fs.writeFileSync(path.join(buildDir,'tauri-top-dependencies.json'),JSON.stringify([[...ALLOWED_WINDOW_DEPENDENCIES],CORE_REQUIREMENT_WINDOW_DEPENDENCIES]));
   const temporary=path.join(renderer,'tauri-builtin-windows.json');
   fs.writeFileSync(temporary,JSON.stringify(specs)+'\n',{flag:'wx'});
   fs.renameSync(temporary,path.join(buildDir,'tauri-builtin-windows.json'));

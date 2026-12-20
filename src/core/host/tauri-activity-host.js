@@ -64,6 +64,27 @@
       document.addEventListener?.('DOMContentLoaded',()=>{if(!ready&&content())content().inert=true;},{once:true});
     }else if(content())content().inert=true;
     const control=action=>invoke('activity_window_control',{action});
+    function loadPackageScript(base,file){
+      if(!/^http:\/\/dkds-plugin\.localhost\/[a-f0-9]{48}\/$/.test(base)||
+         typeof file!=='string'||!file.endsWith('.js')||
+         file.split('/').some(part=>!(/^[A-Za-z0-9_-][A-Za-z0-9_.-]*$/).test(part)||part.endsWith('.')))
+        throw Error('无效的独立窗口脚本来源。');
+      const url=base+file.split('/').map(encodeURIComponent).join('/');
+      return new Promise((resolve,reject)=>{
+        const script=document.createElement('script');
+        script.async=false;script.crossOrigin='anonymous';script.src=url;
+        let failure=null;
+        const onError=event=>{if(event.filename===url)failure=event.error||Error(event.message);};
+        const done=error=>{
+          win.removeEventListener('error',onError);script.remove();
+          if(error)reject(error);else resolve(file);
+        };
+        script.onload=()=>done(failure);
+        script.onerror=()=>done(Error('无法加载独立窗口插件脚本：'+file));
+        win.addEventListener('error',onError);
+        try{document.head.appendChild(script);}catch(error){done(error);}
+      });
+    }
     function configureClose(snapshot,onError){
       if(capture||typeof snapshot!=='function')return false;
       capture=snapshot;report=onError;return true;
@@ -112,7 +133,7 @@
       });
     }
     return {
-      child:true,configureClose,requestClose,rejectClose,protectArtifacts,
+      child:true,configureClose,requestClose,rejectClose,protectArtifacts,loadPackageScript,
       serializeProject: (base,pluginId)=>win.DKDSPlugins.project.serialize(base,{onlyPlugin:pluginId,strict:true}),
       async getActivityWindowBootstrap(){
         const bootstrap=await invoke('activity_window_bootstrap');
