@@ -241,6 +241,15 @@ fn main() {
                     || (webview.label().starts_with(activity_session::LABEL_PREFIX)
                         && payload.url().path().strip_prefix('/') == Some(activity_session::PAGE))) {
                 let phase=std::env::var("DKDS_TOP_QA_PHASE").expect("native ZIP QA phase");
+                if phase == "shell-parity" {
+                    if webview.label()=="main" {
+                        webview.eval(format!("globalThis.__dkdsNativeShellProbe={};\n{}",
+                            include_str!("../../scripts/desktop-shell-parity-probe.js"),
+                            include_str!("../../scripts/smoke-tauri-shell-parity.js")))
+                            .expect("launch isolated shell parity fixture");
+                    }
+                    return;
+                }
                 let agent_fixture = webview.state::<agent_transport::AgentTransport>().fixture.base.clone();
                 webview.eval(format!("globalThis.__dkdsNativeZipQaPhase={};globalThis.__dkdsNativeAiFixture={};\n{}",
                     serde_json::to_string(&phase).expect("encode QA phase"),
