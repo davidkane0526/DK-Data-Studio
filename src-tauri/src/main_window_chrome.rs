@@ -56,7 +56,10 @@ impl StartupChrome {
 
     pub fn mark_document_start(&self) {
         if let Ok(mut frame) = self.frame.lock() {
-            frame.document_ms.get_or_insert_with(|| self.started.elapsed().as_millis() as u64);
+            if frame.document_ms.is_none() {
+                frame.document_ms = Some(self.started.elapsed().as_millis() as u64);
+                crate::startup_trace::mark("entry-navigation");
+            }
         }
     }
 }
@@ -100,6 +103,7 @@ fn show_first_frame(window: &WebviewWindow, custom: bool) -> Result<(), String> 
     window.show().map_err(|e| e.to_string())?;
     frame.mode.select(custom);
     frame.shown_ms = Some(state.started.elapsed().as_millis() as u64);
+    crate::startup_trace::mark(if custom { "custom-frame-shown" } else { "fallback-frame-shown" });
     Ok(())
 }
 
@@ -147,9 +151,10 @@ pub async fn main_window_chrome(
                 .frame
                 .lock()
                 .map_err(|_| "Workspace timing is unavailable.")?;
-            frame
-                .workspace_ms
-                .get_or_insert_with(|| state.started.elapsed().as_millis() as u64);
+            if frame.workspace_ms.is_none() {
+                frame.workspace_ms = Some(state.started.elapsed().as_millis() as u64);
+                crate::startup_trace::mark("workspace-ready");
+            }
             return Ok(None);
         }
         Action::Minimize => {

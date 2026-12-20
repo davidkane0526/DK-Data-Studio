@@ -16,6 +16,7 @@ mod screenshot_ipc;
 mod close_guard;
 mod close_ipc;
 mod main_window_chrome;
+mod startup_trace;
 mod data_read;
 mod data_read_ipc;
 mod project;
@@ -126,9 +127,11 @@ async fn top_fixture_report(app: AppHandle, window: WebviewWindow, passed: bool,
 
 fn main() {
     let launched = std::time::Instant::now();
+    startup_trace::start(launched);
     let windows = window_catalog::WindowCatalog::bundled().expect("validate the bundled TOP catalog");
-    tauri::Builder::default()
+    let builder = tauri::Builder::default()
         .setup(|app| {
+            startup_trace::mark("host-setup");
             agent_ipc::start_expiry(app.handle().clone());
             main_window_chrome::watch_startup(app.handle().clone());
             #[cfg(feature = "top-ci")]
@@ -233,7 +236,9 @@ fn main() {
             activity_windows::activity_window_ready, activity_windows::activity_window_failed,
             activity_windows::activity_window_control, activity_windows::activity_window_submit_snapshot,
             activity_windows::activity_window_take_snapshot, activity_windows::activity_window_ack_snapshot, device_fixture::device_fixture, tcp_ipc::tcp_open, tcp_ipc::tcp_exchange, tcp_ipc::tcp_close,
-        ])
-        .run(tauri::generate_context!())
+        ]);
+    let context = tauri::generate_context!();
+    startup_trace::mark("before-tauri-run");
+    builder.run(context)
         .expect("launch native DKDS Tauri preview");
 }

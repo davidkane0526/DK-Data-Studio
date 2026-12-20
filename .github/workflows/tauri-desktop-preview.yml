@@ -76,22 +76,58 @@ jobs:
             }
           }
           '@
+          $launchUtcMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
           $elapsed = [System.Diagnostics.Stopwatch]::StartNew()
-          $process = Start-Process -PassThru -FilePath "src-tauri/target/release/dkds-tauri-desktop.exe"
+          $process = Start-Process -PassThru -FilePath "src-tauri/target/release/dkds-tauri-desktop.exe" -ArgumentList "--diagnose-startup"
           try {
+            $returnedMs = $elapsed.ElapsedMilliseconds
+            $processCreatedUtcMs = ([DateTimeOffset]$process.StartTime).ToUnixTimeMilliseconds()
+            $traceFile = Join-Path ([IO.Path]::GetTempPath()) "dkds-startup-$($process.Id).tsv"
             $window = $false
             while ($elapsed.Elapsed.TotalSeconds -lt 30) {
               $process.Refresh()
               if ($process.HasExited) { throw "Tauri window exited before start: $($process.ExitCode)" }
               if ($process.MainWindowHandle -ne [IntPtr]::Zero -and $process.MainWindowTitle -like "*Tauri preview*") {
+                $observedMs = $elapsed.ElapsedMilliseconds
                 $frame = [DkdsNativeFrame]::Inspect($process.MainWindowHandle)
-                Write-Output "PASS first visible Windows frame has no OS caption ($($elapsed.ElapsedMilliseconds) ms from process launch; $frame)."
+                Write-Output "PASS first visible Windows frame has no OS caption ($observedMs ms from Start-Process call; $frame)."
                 $window = $true
                 break
               }
               Start-Sleep -Milliseconds 25
             }
             if (-not $window) { throw "The expected native Tauri window did not open." }
+
+            # Use the same executable and launch method as the regular smoke
+            # test. The opt-in trace distinguishes main entry from launcher delay
+            # and actual show from the time PowerShell first polls the HWND.
+            $stages = @{}
+            $entryUtcMs = $null
+            while ($elapsed.Elapsed.TotalSeconds -lt 28) {
+              if (Test-Path -LiteralPath $traceFile) {
+                foreach ($line in Get-Content -LiteralPath $traceFile) {
+                  $fields = $line -split "`t"
+                  if ($fields.Count -eq 3 -and $fields[1] -match '^\d+$' -and $fields[2] -match '^\d+$') {
+                    $stages[$fields[0]] = [long]$fields[1]
+                    $entryUtcMs = [long]$fields[2]
+                  }
+                }
+                if ($stages.ContainsKey("workspace-ready")) { break }
+              }
+              Start-Sleep -Milliseconds 25
+            }
+            foreach ($stage in @("rust-entry", "before-tauri-run", "host-setup", "entry-navigation", "custom-frame-shown", "workspace-ready")) {
+              if (-not $stages.ContainsKey($stage)) { throw "Production startup trace is missing $stage." }
+            }
+            if ($stages["custom-frame-shown"] -gt $stages["workspace-ready"]) { throw "Production frame showed after workspace readiness." }
+            $timeline = [ordered]@{
+              launchCallToProcessCreatedMs = $processCreatedUtcMs - $launchUtcMs
+              launchCallToRustEntryMs = $entryUtcMs - $launchUtcMs
+              startProcessReturnMs = $returnedMs
+              launchCallToObservedFrameMs = $observedMs
+              rustStagesMs = $stages
+            }
+            Write-Output ("Production startup timeline " + ($timeline | ConvertTo-Json -Compress))
 
             # A visible window can precede Core readiness. Retried native closes
             # must then exit normally; a force stop never passes this gate.
@@ -110,6 +146,7 @@ jobs:
               Stop-Process -InputObject $process -Force -ErrorAction SilentlyContinue
             }
             $process.Dispose()
+            if ($traceFile) { Remove-Item -LiteralPath $traceFile -Force -ErrorAction SilentlyContinue }
           }
       - name: Build and exercise experimental TOP windows
         env:
