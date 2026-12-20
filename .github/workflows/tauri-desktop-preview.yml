@@ -38,6 +38,16 @@ jobs:
             public struct Bounds { public int Left, Top, Right, Bottom; }
             [StructLayout(LayoutKind.Sequential)]
             public struct Point { public int X, Y; }
+            [DllImport("user32.dll", EntryPoint="FindWindowW", CharSet=CharSet.Unicode, ExactSpelling=true)]
+            private static extern IntPtr FindWindow(string className, string title);
+            [DllImport("user32.dll")]
+            private static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint ownerPid);
+            public static bool HasMainHwnd(uint targetPid) {
+              // FindWindow checks top-level windows even before they are visible.
+              IntPtr hwnd = FindWindow(null, "DK Data Studio (Tauri preview)");
+              uint ownerPid;
+              return hwnd != IntPtr.Zero && GetWindowThreadProcessId(hwnd, out ownerPid) != 0 && ownerPid == targetPid;
+            }
             [DllImport("user32.dll")]
             public static extern bool GetWindowRect(IntPtr hwnd, out Bounds rect);
             [DllImport("user32.dll")]
@@ -84,9 +94,13 @@ jobs:
             $processCreatedUtcMs = ([DateTimeOffset]$process.StartTime).ToUnixTimeMilliseconds()
             $traceFile = Join-Path ([IO.Path]::GetTempPath()) "dkds-startup-$($process.Id).tsv"
             $window = $false
+            $firstHwndMs = $null
             while ($elapsed.Elapsed.TotalSeconds -lt 30) {
               $process.Refresh()
               if ($process.HasExited) { throw "Tauri window exited before start: $($process.ExitCode)" }
+              if ($null -eq $firstHwndMs -and [DkdsNativeFrame]::HasMainHwnd([uint32]$process.Id)) {
+                $firstHwndMs = $elapsed.ElapsedMilliseconds
+              }
               if ($process.MainWindowHandle -ne [IntPtr]::Zero -and $process.MainWindowTitle -like "*Tauri preview*") {
                 $observedMs = $elapsed.ElapsedMilliseconds
                 $frame = [DkdsNativeFrame]::Inspect($process.MainWindowHandle)
@@ -116,7 +130,7 @@ jobs:
               }
               Start-Sleep -Milliseconds 25
             }
-            foreach ($stage in @("rust-entry", "before-tauri-run", "host-setup", "entry-navigation", "custom-frame-shown", "workspace-ready")) {
+            foreach ($stage in @("rust-entry", "before-tauri-run", "tauri-builder-returned", "host-setup", "entry-navigation", "custom-frame-shown", "workspace-ready")) {
               if (-not $stages.ContainsKey($stage)) { throw "Production startup trace is missing $stage." }
             }
             if ($stages["custom-frame-shown"] -gt $stages["workspace-ready"]) { throw "Production frame showed after workspace readiness." }
@@ -124,6 +138,7 @@ jobs:
               launchCallToProcessCreatedMs = $processCreatedUtcMs - $launchUtcMs
               launchCallToRustEntryMs = $entryUtcMs - $launchUtcMs
               startProcessReturnMs = $returnedMs
+              launchCallToFirstHwndMs = $firstHwndMs
               launchCallToObservedFrameMs = $observedMs
               rustStagesMs = $stages
             }

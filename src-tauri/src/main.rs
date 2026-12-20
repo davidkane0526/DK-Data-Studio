@@ -239,6 +239,7 @@ fn main() {
         ]);
     let context = tauri::generate_context!();
     startup_trace::mark("before-tauri-run");
-    builder.run(context)
-        .expect("launch native DKDS Tauri preview");
+    let app = builder.build(context).expect("build native DKDS Tauri preview");
+    startup_trace::mark("tauri-builder-returned");
+    app.run(|_, _| {});
 }
