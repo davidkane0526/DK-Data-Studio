@@ -48,7 +48,7 @@
     function controls(){
       let recipient;
       try{recipient=window.DKDSAgentProvider.target(deps);}catch{}
-      available=recipient?.presetId==='openai'&&recipient.official&&!!window.electronAPI?.agentProviderRequest;
+      available=recipient?.presetId==='openai'&&recipient.official&&!!(window.DKDSTauriAgentHost||window.electronAPI)?.agentProviderRequest;
       inputs.hidden=!available;
       recipientNote.textContent=available?'服务商：'+recipient.label:'云端选项在此不可用';
       note.textContent=available?'仅发送已选资料和本次问题。独立上传的文件 1 小时后过期。计算和后台服务可能另计费，余额未知。'

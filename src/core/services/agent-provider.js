@@ -215,6 +215,7 @@
     const info=file?describe(file,recipient,deps.presets):null,scope=deps.captureProjectScope(),projectId=deps.projectId?.();
     if(!scope?.())throw Error('请先打开工程，再选择文件。');
     const advancedAllowed=presetId==='openai'&&recipient.official;
+    const native=window.DKDSTauriAgentHost,bridge=native||window.electronAPI;
     let cancelled=false,used=false,activeId=null;
     function check(){
       if(cancelled||!scope()||deps.projectId?.()!==projectId)throw Error('已取消请求或已切换工程。');
@@ -225,7 +226,7 @@
     function current(){try{check();return true;}catch{return false;}}
     function cancel(){
       cancelled=true;
-      if(activeId)void Promise.resolve(window.electronAPI?.agentCancelPdf?.(activeId)).catch(()=>{});
+      if(activeId)void Promise.resolve(bridge?.agentCancelPdf?.(activeId)).catch(()=>{});
     }
     function checkBinding(item){
       const row=fileBindings.get(item);
@@ -239,19 +240,20 @@
     }
     function guardAdvanced(){
       if(!advancedAllowed)throw Error('此操作仅适配 OpenAI 官方接口，未向其他地址发送。');
-      if(!window.electronAPI?.agentProviderRequest||window.electronAPI.isWebClient)
+      if(!bridge?.agentProviderRequest||bridge.isWebClient)
         throw Error('请更新桌面或安卓客户端以使用云端操作。');
     }
     async function run(advanced,opts,operation){
       check();
       if(advanced)guardAdvanced();
-      else if(!window.electronAPI?.agentPdfHttpJson||window.electronAPI.isWebClient)
+      else if(!bridge?.agentPdfHttpJson||bridge.isWebClient)
         throw Error('请在支持文档传输的桌面或安卓客户端中发送。');
       if(used)throw Error('请求已使用，请重新发起。');
       used=true;
-      const key=await deps.api('agentGetSecret',presetId);
+      const key=native?null:await deps.api('agentGetSecret',presetId);
+      const authorized=native?await native.hasSecret(presetId,endpoint):!!key;
       check();
-      if(!key)throw Error('请先在 AI 设置中保存 API Key。');
+      if(!authorized)throw Error('请先在 AI 设置中保存 API Key。');
       const requestId='pdf-'+crypto.randomUUID();
       activeId=requestId;
       const notify=event=>{
@@ -260,8 +262,8 @@
       let unsubscribe;
       try{
         if(opts.stream){
-          if(typeof window.electronAPI?.onAgentEvent!=='function')throw Error('请更新客户端以使用流式事件。');
-          unsubscribe=window.electronAPI.onAgentEvent(event=>{
+          if(typeof bridge?.onAgentEvent!=='function')throw Error('请更新客户端以使用流式事件。');
+          unsubscribe=bridge.onAgentEvent(event=>{
             if(activeId===requestId&&event.requestId===requestId)notify(event);
           });
         }
@@ -312,7 +314,7 @@
         notify({type:'upload.completed',...uploaded});
         return uploaded;
       }finally{
-        if(staged)await Promise.resolve(window.electronAPI.agentCancelPdf?.(requestId)).catch(()=>{});
+        if(staged)await Promise.resolve(bridge?.agentCancelPdf?.(requestId)).catch(()=>{});
       }
     }
     function finish(body,opts,responses){
@@ -369,7 +371,7 @@
           await opts.beforeBackgroundSubmit();
           await session.validate();
         }
-        const data=await request(requestId,responses?{operation:'respond',body}:{endpoint,headers,body,timeoutMs:120000},responses);
+        const data=await request(requestId,responses?{operation:'respond',body}:{endpoint,...(native?{preset:presetId}:{headers}),body,timeoutMs:120000},responses);
         const result=finish(data,opts,responses);
         if(uploaded)result.uploaded=uploaded;
         if(preview){

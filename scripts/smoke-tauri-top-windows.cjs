@@ -29,6 +29,8 @@ try{
     throw Error('Windows simulator transport test is missing.');
   if(phase==='install'&&!child.stdout?.includes('Native TCP parity: existing service, adapter binding, ordinary and NUL frames, diagnostics and cross-window session passed.'))
     throw Error('Windows TCP compatibility test is missing.');
+  if(phase==='install'&&!child.stdout?.includes('Native AI: bound credential, JSON, redirect rejection, SSE and cancellation passed.'))
+    throw Error('Windows provider transport test is missing.');
   console.log('PASS native ZIP: '+phase);
   }
 }catch(error){

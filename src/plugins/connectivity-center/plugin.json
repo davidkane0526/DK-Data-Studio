@@ -23,6 +23,7 @@
     "interactive-tcp-panel.js",
     "agent-message.js",
     "agent-documents.js",
+    "agent-settings.js",
     "plugin.js"
   ],
   "enabled": true,

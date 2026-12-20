@@ -23,6 +23,43 @@
     }
     throw Error(label+' timed out');
   }
+  async function testAgent(){
+    const host=window.DKDSTauriAgentHost,agent=window.DKDSConnectivity.agent,prior=agent.loadSettings();
+    if(!host||!agent.nativeCredentials)throw Error('Tauri AI service is not wired');
+    const key='fixture-only-key',official='https://api.openai.com/v1/chat/completions';
+    const base=globalThis.__dkdsNativeAiFixture,endpoint=base+'/chat/completions',redirect=base+'/redirect';
+    const test={presetId:'custom',endpoint,model:'fixture-model',provider:'openai-compatible'};
+    const req=(requestId,input)=>host.agentProviderRequest({operation:'respond',requestId,body:{model:'fixture-model',stream:true,input}});
+    const id=()=> 'pdf-'+crypto.randomUUID();
+    try{
+      await host.setSecret('custom',endpoint,key);
+      if(!await host.hasSecret('custom',endpoint)||await host.hasSecret('custom',redirect)||await agent.getSecret('custom'))
+        throw Error('credential binding or secret status failed');
+      if(!await agent.test(test))throw Error('existing Core test did not reach the Rust provider');
+      await host.setSecret('custom',redirect,key);
+      const refused=await host.agentHttpJson({preset:'custom',endpoint:redirect,body:{model:'fixture-model'}});
+      if(refused.status!==307||refused.ok)throw Error('provider redirect was followed');
+      await host.setSecret('openai',official,key);
+      const events=[];
+      const off=host.onAgentEvent(event=>events.push(event));
+      try{
+        const streamId=id(),result=await req(streamId,'standard');
+        if(!result.ok||result.body.id!=='resp_fixture'||!events.some(e=>e.requestId===streamId&&e.delta==='中文'))
+          throw Error('Windows WebView2 missed the real SSE channel events');
+        const cancelId=id(),pending=req(cancelId,'stall').then(()=>'',error=>String(error));
+        await waitFor('AI stream began before cancellation',()=>events.some(e=>e.requestId===cancelId));
+        const start=performance.now();
+        if(!await host.agentCancelPdf(cancelId))throw Error('active stream was not cancelled');
+        const reason=await Promise.race([pending,pause(2000).then(()=>null)]);
+        if(!reason?.includes('已取消')||performance.now()-start>=2000)throw Error('stream did not stop promptly');
+        if(!(await req(id(),'standard')).ok)throw Error('cancellation blocked a subsequent stream');
+      }finally{off();}
+    }finally{
+      await host.setSecret('custom','', '');
+      await host.setSecret('openai','', '');
+      agent.saveSettings(prior);
+    }
+  }
   const field=()=>[...document.querySelectorAll('label')].find(el=>el.textContent?.trim()==='脉冲电压上限')?.control;
   try{
     if(main){
@@ -62,7 +99,8 @@
         if(!cancel)throw Error('unsaved close cancellation is not available');
         cancel.click();
         await waitFor('cancel leaves the dirty project open',()=>!discard()&&voltage()===7.25);
-        chromeProof=' Native chrome: custom frame, maximize, restore and protected cancel passed.';
+        await testAgent();
+        chromeProof=' Native chrome: custom frame, maximize, restore and protected cancel passed. Native AI: bound credential, JSON, redirect rejection, SSE and cancellation passed.';
       }
       const id='org.dkds.fixture.nativezip';
       if(phase==='removed'){
@@ -148,6 +186,7 @@
         return document.body?.dataset.dkdsNativeTopReady==='true' &&
           [plugin,ext].includes(window.DKDSPluginWindowDiagnostics?.snapshot()?.visiblePagePluginId);
       });
+      await mustReject(invoke('agent_secret_status',{preset:'openai',endpoint:'https://api.openai.com/v1/chat/completions'}),'child accessed main AI credentials');
       const granted=await invoke('activity_window_catalog').then(()=>true,()=>false);
       await mustReject(invoke('tcp_exchange',{request:{sessionId:'bogus',base64:''}}),'child received a non-existent TCP session');
       if(granted||await invoke('main_window_chrome',{action:'state'}).then(()=>true,()=>false)||

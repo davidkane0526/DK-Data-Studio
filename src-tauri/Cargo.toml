@@ -21,6 +21,11 @@ semver = "1"
 network-interface = "2"
 socket2 = "0.6"
 getrandom = "0.3"
+reqwest = { version = "0.12", default-features = false, features = ["native-tls", "json", "multipart"] }
+tokio = { version = "1", features = ["macros", "sync", "time", "rt"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security_Cryptography"] }
 
 [features]
 custom-protocol = ["tauri/custom-protocol"]

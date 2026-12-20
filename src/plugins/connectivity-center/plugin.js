@@ -35,7 +35,7 @@
             <div class="dkai-field dkds-field"><label>Provider</label><select id="dkaiPreset"></select></div><div class="dkai-field dkds-field"><label>模型</label><input id="dkaiModel" placeholder="model id"></div>
             <div class="dkai-field dkds-field full"><label>Endpoint</label><input id="dkaiEndpoint" placeholder="https://.../chat/completions"></div>
             <div class="dkai-field dkds-field"><label>API Key</label><input id="dkaiKey" type="password" autocomplete="off" placeholder="保存在系统安全存储"></div><div class="dkai-field dkds-field"><label>权限</label><select id="dkaiAccess"><option value="full">完整内核（推荐）</option><option value="read-only">只读分析</option></select></div>
-          </div><div class="dkai-actions dkds-toolbar"><button id="dkaiSave" class="primary">保存</button><button id="dkaiTest">测试连接</button><span id="dkaiAgentState" class="dkai-statusline dkds-chip quiet" title="未测试">未测试</span></div></section>
+          </div><div class="dkai-actions dkds-toolbar"><button id="dkaiSave" class="primary">保存</button><button id="dkaiTest">测试连接</button><button id="dkaiClearKey" class="hidden" type="button">清除 Key</button><span id="dkaiAgentState" class="dkai-statusline dkds-chip quiet" title="未测试">未测试</span></div></section>
           <section class="dkai-section"><div class="dkai-section-title">MCP Server</div><div class="dkai-line"><input id="dkaiMcpToken" class="dkai-row-grow" autocomplete="off" aria-label="访问 Token" placeholder="访问 Token（任意非空）"><div class="dkai-actions dkds-toolbar"><button id="dkaiMcpStart" class="primary">启动 MCP</button><button id="dkaiMcpStop">停止</button><button id="dkaiMcpCopy" data-dkds-native-copy="clipboard">复制地址</button><span id="dkaiMcpState" class="dkai-mcp-state dkai-statusline dkds-chip quiet" title="检查中…">检查中…</span></div></div>
             <div id="dkaiGrant" class="dkai-section hidden"><div id="dkaiGrantTitle" class="dkai-section-title">测量授权</div><div class="dkai-line"><label class="dkai-inline-field" for="dkaiGrantRuns">次数<select id="dkaiGrantRuns"></select></label><label class="dkai-inline-field" for="dkaiGrantMinutes">分钟<select id="dkaiGrantMinutes"></select></label><div class="dkai-actions dkds-toolbar"><button id="dkaiGrantStart" class="primary">授权</button><button id="dkaiGrantStop">结束授权</button><span id="dkaiGrantState" class="dkai-statusline dkds-chip quiet" title="未授权">未授权</span></div></div></div></section>
           <section class="dkai-section dkai-help dkds-note">AI Agent 与 MCP 共用 Studio Kernel Registry。完整模式可以读取/清洗数据、分析与绘制数据图、运行算法与 Workflow、访问文件/SMB、编写/验证/安装插件。Token 仅要求非空且不超过 256 字符，没有人为的最小位数限制。</section>
@@ -141,10 +141,10 @@ ${docModule.panel}
     $('#dkaiPreset').innerHTML=presets.map(row=>`<option value="${esc(row.id)}">${esc(row.label)}</option>`).join('');
     function presetById(id){return presets.find(row=>row.id===id)||presets[0];}
     function fillPreset(id,{overwrite=true}={}){const row=presetById(id);if(!row)return;if(overwrite||!$('#dkaiEndpoint').value)$('#dkaiEndpoint').value=row.endpoint||'';if(overwrite||!$('#dkaiModel').value)$('#dkaiModel').value=row.models?.[0]||'';}
-    async function loadAiSettings(){
-      const settings=connectivity.agent.loadSettings(),mcpSettings=connectivity.mcp.loadSettings?.()||{};$('#dkaiPreset').value=settings.presetId||'openai';$('#dkaiEndpoint').value=settings.endpoint||'';$('#dkaiModel').value=settings.model||'';$('#dkaiAccess').value=settings.accessMode||'full';$('#dkaiKey').value=await connectivity.agent.getSecret(settings.presetId||'default')||'';$('#dkaiMcpToken').value=mcpSettings.token||'';setText('#dkaiChatModel',settings.model||settings.presetId||'');await refreshMcp();
-    }
-    async function saveAiSettings(){const previous=connectivity.agent.loadSettings(),preset=presetById($('#dkaiPreset').value),settings=connectivity.agent.saveSettings({presetId:preset.id,provider:preset.provider,endpoint:$('#dkaiEndpoint').value.trim(),model:$('#dkaiModel').value.trim(),accessMode:$('#dkaiAccess').value});if(['presetId','model','endpoint','provider'].some(key=>previous[key]!==settings[key]))documents.targetChanged();await connectivity.agent.setSecret(settings.presetId,$('#dkaiKey').value);setText('#dkaiChatModel',settings.model);aiHealth='idle';aiPhase='idle';await refreshAiStatus();return settings;}
+    const {load:loadAiSettings,save:saveAiSettings}=ctx.modules.require('agentSettings').mount({
+      $,dom,setText,setBusy,connectivity,presetById,fillPreset,targetChanged:()=>documents.targetChanged(),refreshMcp,refreshAiStatus,
+      resetHealth:()=>{aiHealth='idle';aiPhase='idle';}
+    });
     async function refreshMcp(){try{lastMcp=await connectivity.mcp.status()||{running:false};const el=$('#dkaiMcpState'),url=lastMcp.url||lastMcp.lanUrl||lastMcp.localUrl||'';const line=lastMcp.running?`运行中${url?` · ${url}`:''}`:`未启动${lastMcp.error?` · ${lastMcp.error}`:''}`;setText('#dkaiMcpState',line);if(el)el.title=lastMcp.running?`${url||'MCP Server'} · Header: ${lastMcp.tokenHeader||'x-dkds-token'}`:line;}catch(err){lastMcp={running:false,error:err.message};setText('#dkaiMcpState',`状态不可用：${err.message}`);const el=$('#dkaiMcpState');if(el)el.title=String(err.message||err);}void refreshGrant();return lastMcp;}
     // Measurement authorization: shown only while a plugin registers `studio.workflow` with `authorization`.
     // The plugin owns the wording, the wiring confirmation and the limits; this window only offers the place to grant it,
@@ -176,7 +176,7 @@ ${docModule.panel}
       return info;
     }
     async function refreshAiStatus(){
-      const settings=connectivity.agent.loadSettings();let hasKey=false;try{hasKey=!!(await connectivity.agent.getSecret(settings.presetId||'default'));}catch{}await refreshMcp();
+      const settings=connectivity.agent.loadSettings();let hasKey=false;try{hasKey=!!(await (connectivity.agent.hasSecret?.(settings.presetId||'default',settings.endpoint)??connectivity.agent.getSecret(settings.presetId||'default')));}catch{}await refreshMcp();
       const configured=!!(settings.endpoint&&settings.model&&hasKey);
       const state=aiPhase==='starting'?'starting':aiPhase==='waiting'?'waiting':aiPhase==='done'?'done':aiHealth==='error'||aiPhase==='error'?'error':lastMcp.running?'mcp':configured?'ready':'';
       const label=lastMcp.running&&!['starting','waiting','done','error'].includes(state)?'AI · MCP':'AI';
@@ -186,7 +186,6 @@ ${docModule.panel}
     function openSettings(){show(settingsOverlay);dom.frame(()=>settingsMove.clamp({persist:false}));void loadAiSettings().catch(err=>ctx.status.set(`AI 设置读取失败：${err.message}`));}
     function closeSettings(){hide(settingsOverlay);}
     dom.on($('#dkaiSettingsClose'),'click',closeSettings);dom.on(settingsOverlay,'click',event=>{if(event.target===settingsOverlay)closeSettings();});
-    dom.on($('#dkaiPreset'),'change',()=>fillPreset($('#dkaiPreset').value));
     dom.on($('#dkaiSave'),'click',()=>setBusy('#dkaiSave',async()=>{await saveAiSettings();setText('#dkaiAgentState','已保存');ctx.status.set('AI Agent 设置已保存。');}).catch(err=>{aiHealth='error';setText('#dkaiAgentState',err.message);void refreshAiStatus();}));
     dom.on($('#dkaiTest'),'click',()=>setBusy('#dkaiTest',async()=>{const settings=await saveAiSettings();setText('#dkaiAgentState','测试中…');await connectivity.agent.test(settings);aiHealth='ok';setText('#dkaiAgentState','连接正常');await refreshAiStatus();}).catch(err=>{aiHealth='error';setText('#dkaiAgentState',`失败：${err.message}`);void refreshAiStatus();}));
     dom.on($('#dkaiMcpStart'),'click',()=>setBusy('#dkaiMcpStart',async()=>{const token=$('#dkaiMcpToken').value.trim();await connectivity.mcp.start(token);await refreshMcp();await refreshAiStatus();}).catch(err=>setText('#dkaiMcpState',`启动失败：${err.message}`)));

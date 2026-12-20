@@ -1,5 +1,11 @@
 #![cfg_attr(all(not(debug_assertions), not(feature = "top-ci")), windows_subsystem = "windows")]
 
+mod agent_ipc;
+#[cfg(any(test, feature = "top-ci"))]
+mod agent_fixture;
+mod agent_secret;
+mod agent_stream;
+mod agent_transport;
 mod clipboard;
 mod close_guard;
 mod close_ipc;
@@ -102,15 +108,15 @@ fn main() {
     let windows = window_catalog::WindowCatalog::bundled().expect("validate the bundled TOP catalog");
     tauri::Builder::default()
         .setup(|app| {
+            agent_ipc::start_expiry(app.handle().clone());
             #[cfg(feature = "top-ci")]
             {
                 plugin_stage_ipc::seed_ci_zip(app.handle())?;
                 app.manage(device_fixture::Fixture::start()?);
             }
-            #[cfg(not(feature = "top-ci"))]
-            let _ = app;
             Ok(())
         })
+        .manage(agent_transport::AgentTransport::new().expect("initialize AI network transport"))
         .manage(windows)
         .manage(plugin_install::InstalledPlugins::default())
         .register_uri_scheme_protocol("dkds-plugin", |context,request| {
@@ -144,6 +150,7 @@ fn main() {
             if webview.label() == "main" && matches!(payload.event(), tauri::webview::PageLoadEvent::Started) {
                 webview.state::<close_ipc::PendingWindowClose>().invalidate();
                 webview.state::<tcp_runtime::TcpRuntime>().close_all();
+                webview.state::<agent_transport::AgentTransport>().close_all();
             }
             #[cfg(feature = "top-ci")]
             if matches!(payload.event(), tauri::webview::PageLoadEvent::Finished)
@@ -151,8 +158,11 @@ fn main() {
                     || (webview.label().starts_with(activity_session::LABEL_PREFIX)
                         && payload.url().path().strip_prefix('/') == Some(activity_session::PAGE))) {
                 let phase=std::env::var("DKDS_TOP_QA_PHASE").expect("native ZIP QA phase");
-                webview.eval(format!("globalThis.__dkdsNativeZipQaPhase={};\n{}",
-                    serde_json::to_string(&phase).expect("encode QA phase"),include_str!("../../scripts/smoke-tauri-top-fixture.js")))
+                let agent_fixture = webview.state::<agent_transport::AgentTransport>().fixture.base.clone();
+                webview.eval(format!("globalThis.__dkdsNativeZipQaPhase={};globalThis.__dkdsNativeAiFixture={};\n{}",
+                    serde_json::to_string(&phase).expect("encode QA phase"),
+                    serde_json::to_string(&agent_fixture).expect("encode local AI fixture"),
+                    include_str!("../../scripts/smoke-tauri-top-fixture.js")))
                     .expect("launch local native QA fixture");
             }
         })
@@ -171,6 +181,7 @@ fn main() {
                 if window.label() == "main" {
                     window.state::<close_ipc::PendingWindowClose>().invalidate();
                     window.state::<tcp_runtime::TcpRuntime>().close_all();
+                    window.state::<agent_transport::AgentTransport>().close_all();
                 }
             }
             _ => {}
@@ -178,6 +189,7 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .invoke_handler(tauri::generate_handler![
+            agent_ipc::agent_secret_status, agent_ipc::agent_secret_save, agent_ipc::agent_request, agent_ipc::agent_cancel,
             project_open, project_save, close_ipc::project_close_response, main_window_chrome::main_window_chrome, export::export_save, sdk_export::sdk_export, clipboard::clipboard_write_text,
             data_read_ipc::data_pick_files, data_read_ipc::data_read_open, data_read_ipc::data_read_chunk,
             data_read_ipc::data_read_close, data_read_ipc::data_release_pick,

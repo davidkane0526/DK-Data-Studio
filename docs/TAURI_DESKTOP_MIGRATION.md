@@ -23,19 +23,25 @@
 - 沿用现有内置 TOP 工作区和窗口配置。默认构建不开放实验入口；专用 Windows 分支构建同时启用前端开关和 Rust 功能。分支 CI 用实际 WebView2 验证插件窗口打开、重复打开、修改状态、关闭与重开，再上传 EXE。
 - 每次可开一个插件独立窗口。绑定到打开时的项目标签；首次打开读取该项目的快照，重复打开只聚焦现有窗口。暂不实时同步主窗的后续新数据，也不支持插件预热。已批准安装的外部 ZIP 可声明独立窗口，限定项目持久化、唯一工作区 ID、无其他插件依赖、无额外任务或算法提供者；其声明脚本只在关联子窗口启动期间可读，不使用内联 JavaScript。
 - 关闭时只允许把本插件的状态和新增结果交回原项目。已有结果不由子窗口覆盖或删除。如主窗与子窗改了同一插件状态、原项目被替换或超出传输上限，窗口保持打开并提示，不静默覆盖。主程序退出前先关闭并同步子窗口。
-- 子窗口没有主窗的项目文件、数据文件、系统剪贴板或原生网络权限；需要这些功能请回到主窗口。没有移植 Electron 的所有独立窗口功能。
+- 子窗口没有主窗的项目文件、通用数据文件、系统剪贴板、HTTP 或 AI 权限；现有插件 TCP 契约仍按窗口约束提供设备会话。主窗专用权限不下放；需要这些功能请回到主窗口。没有移植 Electron 的所有独立窗口功能。
 
 ## ZIP 外部插件首装
 
 插件管理器的「安装 ZIP」使用原生选择器与一次原生确认。仅支持 SDK 1.19 Format 2 ZIP，新插件按原包原子写入此预览版专属目录。重启检查 ID、内容摘要与 SDK 清单，任何不匹配的包不加载。旧预览已经暂存的包不会自动执行；如需安装，重新选择原 ZIP 并确认。
 
-插件脚本只从原生受限资源源加载，不使用 inline、eval、blob 或通用文件路径。仅主窗口可以加载当前已验证的包声明的脚本；子窗口无此权限。外部 ZIP 可从“安装 / 更新 ZIP”选择更高 SemVer 版本，也可在插件卡片上卸载。两者均由 Windows 对话框确认、下次启动生效，无需热替换或强制退出，旧 ZIP、插件设置及工程数据均保留。不能覆盖或卸载内置插件。
+插件脚本只从原生受限资源源加载，不使用 inline、eval、blob 或通用文件路径。主窗口可加载已验证包声明的脚本；子窗口只有所属包的启动授权，不拿主窗授权或通用脚本加载器。外部 ZIP 可从“安装 / 更新 ZIP”选择更高 SemVer 版本，也可在插件卡片上卸载。两者均由 Windows 对话框确认、下次启动生效，无需热替换或强制退出，旧 ZIP、插件设置及工程数据均保留。不能覆盖或卸载内置插件。
 
 ## 设备通信验收范围
 
 Rust 已有第一版带帧界限和总超时的 TCP 会话，Windows 自动验收的测试二进制只连接其启动的本机回环模拟器。只允许原工程建立会话；测试工作区的独立窗口复用该会话，不自己连接，也不能更换项目。半包断线会关闭旧会话；重连后拒绝旧会话号，不重发旧请求。测试读数经独立窗口追加到原工程，不覆盖已有数据。
 
 Windows Tauri 沿用 Electron 插件的 `ctx.services.require('tcp')` 和 `open / exchange / close` 接口，原设备连接、测量和解析逻辑仍由插件持有。不增加“只读识别”菜单或额外确认。Rust 支持 OS 路由、Wi-Fi/以太网/指定网卡、显式源 IPv4、NUL 帧和普通 TCP 静默窗口、残帧诊断、超时关闭与共享会话。可下载预览不包含模拟器。自动验收使用原 TCP 服务接口但固定在本机模拟设备；真实设备、真实网卡组合、长时测量尚需实测，Electron/DKTS 正式版未改。
+
+## AI 请求和凭证
+
+沿用原 AI 面板和内核：日常聊天仍按原来的 OpenAI 兼容 / Anthropic JSON 契约，云端选项保留 OpenAI 官方 Responses、SSE、文档传输、后台任务查询和取消接口。Rust 不接管或扩大 AI 工具权限；原工程上下文、工具审计和数据保护仍由 Core 处理。取消本地流会断开连接，不等于远端后台任务已取消；远端仍走原有云端取消操作。
+
+Windows 预览使用 DPAPI 保存密钥，绑定输入的完整服务地址，拒绝凭证重定向，不把已保存密钥回填到网页。更换地址后要对新地址保存密钥，不能移用旧地址的密钥；正式版 Electron 凭证尚未迁移。自动验收通过本机模拟服务，不调用付费接口。MCP、旧用户设置迁移及真实云端验收仍是切换项。
 
 ## 在 Windows 构建
 
@@ -45,8 +51,8 @@ Windows Tauri 沿用 Electron 插件的 `ctx.services.require('tcp')` 和 `open 
 npm install --ignore-scripts --no-package-lock
 node scripts/prepare-tauri-desktop.cjs
 node --test tests/tauri-project-host.test.cjs tests/tauri-data-host.test.cjs tests/tauri-export-host.test.cjs tests/tauri-close-host.test.cjs tests/tauri-clipboard-host.test.cjs tests/tauri-window-catalog-host.test.cjs tests/tauri-activity-host.test.cjs
-cargo test --manifest-path src-tauri/Cargo.toml
-cargo build --release --manifest-path src-tauri/Cargo.toml --features custom-protocol
+cargo test --locked --manifest-path src-tauri/Cargo.toml
+cargo build --locked --release --manifest-path src-tauri/Cargo.toml --features custom-protocol
 .\src-tauri\target\release\dkds-tauri-desktop.exe
 ```
 

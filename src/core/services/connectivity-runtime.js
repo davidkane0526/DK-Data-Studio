@@ -32,7 +32,10 @@
   function saveSettings(value){const next={...loadSettings(),...(value||{})};next.accessMode=next.accessMode==='read-only'?'read-only':'full';next.maxToolRounds=Math.max(1,Math.min(24,Number(next.maxToolRounds)||12));localStorage.setItem(settingsKey,JSON.stringify(next));return next;}
   function snapshot(){return typeof core.snapshot==='function'?core.snapshot():window.DKDSMobileHost?.snapshot?.()||{};}
   function normalizeConnection(connection={}){return {server:text(connection.server),share:text(connection.share),username:String(connection.username||''),password:String(connection.password||''),domain:String(connection.domain||'')};}
-  function api(name,...args){const fn=window.electronAPI?.[name];if(typeof fn!=='function')throw new Error(`Host capability unavailable: ${name}`);return fn(...args);}
+  const agentHost=()=>window.DKDSTauriAgentHost;
+  const getSecret=preset=>agentHost()?null:api('agentGetSecret',preset);
+  const hasSecret=(preset,endpoint)=>agentHost()?agentHost().hasSecret(preset,endpoint):Promise.resolve(getSecret(preset)).then(Boolean);
+  function api(name,...args){const fn=(agentHost()?.[name]||window.electronAPI?.[name]);if(typeof fn!=='function')throw new Error(`Host capability unavailable: ${name}`);return fn(...args);}
   const files=Object.freeze({openDirectory:()=>api('openDataDirectory'),listDirectory:payload=>api('listDataDirectory',payload||{}),register:payload=>api('registerDataDocument',payload||{}),saveText:payload=>api('saveText',payload||{}),saveBase64:payload=>api('saveBase64',payload||{})});
   const tcp=Object.freeze({
     open:params=>api('tcpOpen',params||{}),
@@ -108,7 +111,8 @@
       core.validateReferenceGrant(settings.referenceGrant);
     }
     const headers=settings.provider==='anthropic'?{'x-api-key':key,'anthropic-version':'2023-06-01'}:{Authorization:`Bearer ${key}`};
-    const response=await api('agentHttpJson',{endpoint:settings.endpoint,headers,body,timeoutMs:120000});
+    const request={endpoint:settings.endpoint,body,timeoutMs:120000};
+    const response=await api('agentHttpJson',agentHost()?{...request,preset:settings.presetId||'default'}:{...request,headers});
     ensureChat(settings);
     return response;
   }
@@ -146,9 +150,10 @@
     const {projectToken,referenceGrant,...preferences}=override;
     const settings={...saveSettings(preferences),projectToken,referenceGrant,current:core.captureProjectScope?.()};
     ensureChat(settings);
-    const key=await api('agentGetSecret',settings.presetId||'default');
+    const key=await getSecret(settings.presetId||'default');
+    const authorized=agentHost()?await hasSecret(settings.presetId||'default',settings.endpoint):!!key;
     ensureChat(settings);
-    if(!key)throw new Error('请先保存 AI API Key。');
+    if(!authorized)throw new Error('请先保存 AI API Key。');
     if(!text(settings.endpoint)||!text(settings.model))throw new Error('请设置 AI Endpoint 与模型。');
     const history=normalizeChatMessages(messages);
     if(!history.length)throw new Error('请输入要交给 AI Agent 的内容。');
@@ -162,8 +167,8 @@
     }catch(err){appendAudit({runId,event:'finish',ok:false,error:String(err?.message||err)});throw err;}
   }
   async function run(instruction,override={}){return chat([{role:'user',content:String(instruction||'')}],override);}
-  async function test(settingsOverride={}){const settings=saveSettings(settingsOverride),key=await api('agentGetSecret',settings.presetId||'default');if(!key)throw new Error('请先保存 AI API Key。');const body=settings.provider==='anthropic'?{model:settings.model,max_tokens:16,messages:[{role:'user',content:'Reply with OK.'}]}:{model:settings.model,messages:[{role:'user',content:'Reply with OK.'}],...(settings.presetId==='openai'?{max_completion_tokens:128}:{max_tokens:8})};const response=await http(settings,key,body);if(!response?.ok)throw new Error(`连接失败：HTTP ${response?.status||0}`);return true;}
+  async function test(settingsOverride={}){const settings=saveSettings(settingsOverride),key=await getSecret(settings.presetId||'default');if(!(agentHost()?await hasSecret(settings.presetId||'default',settings.endpoint):key))throw new Error('请先保存 AI API Key。');const body=settings.provider==='anthropic'?{model:settings.model,max_tokens:16,messages:[{role:'user',content:'Reply with OK.'}]}:{model:settings.model,messages:[{role:'user',content:'Reply with OK.'}],...(settings.presetId==='openai'?{max_completion_tokens:128}:{max_tokens:8})};const response=await http(settings,key,body);if(!response?.ok)throw new Error(`连接失败：HTTP ${response?.status||0}`);return true;}
 
-  const agent=Object.freeze({capabilities,preparePdf,prepareAttachment,prepareDocument,renderAdvancedControls,captureProjectScope:()=>core.captureProjectScope?.(),presets:()=>presets.map(row=>({...row,models:[...row.models]})),loadSettings,saveSettings,getSecret:key=>api('agentGetSecret',key),setSecret:(key,value)=>api('agentSetSecret',{key,value}),test,chat,run,context:snapshot,tools:()=>availableTools(loadSettings()),audit:()=>loadAudit()});
+  const agent=Object.freeze({capabilities,preparePdf,prepareAttachment,prepareDocument,renderAdvancedControls,captureProjectScope:()=>core.captureProjectScope?.(),presets:()=>presets.map(row=>({...row,models:[...row.models]})),loadSettings,saveSettings,getSecret,hasSecret,nativeCredentials:!!agentHost(),setSecret:(key,value,endpoint)=>agentHost()?agentHost().setSecret(key,endpoint,value):api('agentSetSecret',{key,value}),test,chat,run,context:snapshot,tools:()=>availableTools(loadSettings()),audit:()=>loadAudit()});
   window.DKDSConnectivity=Object.freeze({configure(next={}){core={...core,...next};},files,smb,tcp,agent,mcp});
 })();
