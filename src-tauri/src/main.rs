@@ -14,6 +14,7 @@ mod activity_windows;
 mod plugin_stage;
 mod plugin_stage_ipc;
 mod plugin_zip;
+mod plugin_install;
 
 use base64::{engine::general_purpose::STANDARD, Engine};
 use data_read::DataReads;
@@ -89,7 +90,31 @@ async fn top_fixture_report(app: AppHandle, window: WebviewWindow, passed: bool,
 fn main() {
     let windows = window_catalog::WindowCatalog::bundled().expect("validate the bundled TOP catalog");
     tauri::Builder::default()
+        .setup(|app| {
+            #[cfg(feature = "top-ci")]
+            plugin_stage_ipc::seed_ci_zip(app.handle())?;
+            #[cfg(not(feature = "top-ci"))]
+            let _ = app;
+            Ok(())
+        })
         .manage(windows)
+        .manage(plugin_install::InstalledPlugins::default())
+        .register_uri_scheme_protocol("dkds-plugin", |context,request| {
+            use tauri::http::{header,Method,Response,StatusCode};
+            let script = if request.method() == Method::GET && request.uri().query().is_none()
+                && request.headers().get(header::ORIGIN).and_then(|value| value.to_str().ok()) == Some("http://tauri.localhost") {
+                context.app_handle().state::<plugin_install::InstalledPlugins>()
+                    .script(context.webview_label(),request.uri().path())
+            } else { None };
+            let (status,mime,bytes) = match script {
+                Some(script) => (StatusCode::OK,"application/javascript; charset=utf-8",script.into_bytes()),
+                None => (StatusCode::NOT_FOUND,"text/plain; charset=utf-8",Vec::new()),
+            };
+            Response::builder().status(status)
+                .header(header::CONTENT_TYPE,mime).header("X-Content-Type-Options","nosniff")
+                .header(header::ACCESS_CONTROL_ALLOW_ORIGIN,"http://tauri.localhost")
+                .header(header::CACHE_CONTROL,"no-store").body(bytes).expect("build plugin response")
+        })
         .manage(plugin_stage_ipc::PackagePickerBusy::default())
         .manage(activity_windows::ActivityWindows::default())
         .manage(Projects::default())
@@ -133,6 +158,7 @@ fn main() {
             data_read_ipc::data_pick_files, data_read_ipc::data_read_open, data_read_ipc::data_read_chunk,
             data_read_ipc::data_read_close, data_read_ipc::data_release_pick,
             window_catalog::activity_window_catalog, top_fixture_report, plugin_stage_ipc::plugin_zip_stage,
+            plugin_stage_ipc::plugin_zip_install, plugin_stage_ipc::plugin_zip_list,
             activity_windows::activity_window_open, activity_windows::activity_window_bootstrap,
             activity_windows::activity_window_ready, activity_windows::activity_window_failed,
             activity_windows::activity_window_control, activity_windows::activity_window_submit_snapshot,

@@ -275,9 +275,10 @@ purgeRetiredPluginPreferences();
     return definition;
   }
 
-  async function loadPackagedPlugin(pkg,source='external'){
+  async function loadPackagedPlugin(pkg,source='external',native=null){
     const manifest=pkg?.manifest||{};
     assertId(manifest.id);
+    if(native)native.preflight(pkg,generatedBuiltinRows().map(startupRowId),RETIRED_PLUGIN_IDS);
     if(definitionById(manifest.id))throw new Error(`Plugin id already loaded: ${manifest.id}`);
     const beforeIds=new Set(definitions.map(d=>d.manifest.id));
     try{
@@ -286,7 +287,8 @@ purgeRetiredPluginPreferences();
       for(const file of [...sharedScripts,...(assets.platformScripts||[])]){
         const scriptContent=pkg?.files?.[file];
         if(typeof scriptContent!=='string')throw new Error(`External plugin script missing: ${file}`);
-        await loadInlinePluginScript(scriptContent,`${manifest.id}/${file}`,source);
+        if(native)await native.loadScript(pkg,file);
+        else await loadInlinePluginScript(scriptContent,`${manifest.id}/${file}`,source);
       }
       const created=definitions.filter(d=>!beforeIds.has(d.manifest.id));
       const unexpected=created.filter(d=>d.manifest.id!==manifest.id);
@@ -330,9 +332,10 @@ purgeRetiredPluginPreferences();
   async function loadExternalEntries(){
     if(state.externalLoadingPromise)return state.externalLoadingPromise;
     state.externalLoadingPromise=(async()=>{
-      if(!window.electronAPI?.pluginExternalList||window.electronAPI?.isWebClient)return [];
+      const native=window.DKDSTauriPluginStageHost;
+      if(!native&&(!window.electronAPI?.pluginExternalList||window.electronAPI?.isWebClient))return [];
       let result;
-      try{result=await window.electronAPI.pluginExternalList();}
+      try{result=native?await native.list():await window.electronAPI.pluginExternalList();}
       catch(err){externalLoadErrors.push({file:'<external directory>',error:err.message});return [];}
       for(const row of result?.errors||[])externalLoadErrors.push(row);
       const loaded=[];
@@ -342,7 +345,7 @@ purgeRetiredPluginPreferences();
           try{await window.electronAPI?.pluginUninstall?.(id);}catch(err){externalLoadErrors.push({file:id,error:`Failed to purge retired plugin: ${err.message}`});}
           continue;
         }
-        try{const def=await loadExternalPackage(pkg);loaded.push(def.manifest.id);}
+        try{const def=native?await loadPackagedPlugin(pkg,'external',native):await loadExternalPackage(pkg);loaded.push(def.manifest.id);}
         catch(err){externalLoadErrors.push({file:id||'<package>',error:err.message});console.error('[DKDS external plugin]',err);}
       }
       return loaded;
@@ -395,7 +398,9 @@ purgeRetiredPluginPreferences();
     const row=payload&&typeof payload==='object'?payload:{message:String(payload||fallback)},error=new Error(String(row.message||fallback)),plugin=row.plugin||null,versionContext=row.versionContext||null;
     error.dkdsDialog={tone:'error',title:String(row.title||'插件安装失败'),message:String(row.message||fallback),meta:[plugin?.name?{label:'插件',value:`${plugin.name}${plugin.version?` v${plugin.version}`:''}`}:null,plugin?.id?{label:'插件 ID',value:plugin.id}:null,versionContext?.currentVersion?{label:'当前有效版本',value:versionContext.currentVersion}:null,versionContext?.bundledVersion?{label:'内置基线版本',value:versionContext.bundledVersion}:null].filter(Boolean),detail:String(row.code||''),detailLabel:'技术详情'};return error;
   }
-  async function installExternalPlugin(){
+  async function installExternalPlugin(event){
+    const native=window.DKDSTauriPluginStageHost;
+    if(native)return native.finishInstall(event,{loadExternalEntries,externalPackages,definitionById,loadPackagedPlugin,isDefinitionEnabled,activateDefinition,active,disabled,chooseFallbackActivity,eventEmit,listPluginStates,pluginStateRow});
     if(!window.electronAPI?.pluginSelectPackage||!window.electronAPI?.pluginInstallPackage||window.electronAPI?.isWebClient)throw new Error('当前运行环境不支持安装可执行插件。');
     const selection=await window.electronAPI.pluginSelectPackage();
     if(selection?.canceled)return null;
@@ -660,7 +665,7 @@ purgeRetiredPluginPreferences();
     startupState:startupStateSnapshot,
     deactivate,
     external: {
-      available:()=>!!window.electronAPI?.pluginSelectPackage&&!!window.electronAPI?.pluginInstallPackage&&!window.electronAPI?.isWebClient,
+      available:()=>!!window.DKDSTauriPluginStageHost||!!window.electronAPI?.pluginSelectPackage&&!!window.electronAPI?.pluginInstallPackage&&!window.electronAPI?.isWebClient,
       folderAvailable:()=>!!window.electronAPI?.pluginOpenFolder&&!window.electronAPI?.isWebClient&&!window.electronAPI?.isNativeClient,
       install:installExternalPlugin,
       validatePackage:validateGeneratedPluginPackage,

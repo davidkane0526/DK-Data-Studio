@@ -33,7 +33,8 @@
       if(await open()!=='window')throw Error('native reopen was rejected');
       await waitFor('reopen and second acknowledged close',()=>events.has('reopened') &&
         !window.DKDSTauriActivityHost.hasSessions());
-      await invoke('top_fixture_report',{passed:true,message:'Native TOP: open, reuse, scoped IPC, parameter edit, acknowledgment and reopen passed.'});
+      await waitFor('native installed ZIP startup activation',()=>window.DKDSPlugins.manager.get('org.dkds.fixture.nativezip')?.active===true);
+      await invoke('top_fixture_report',{passed:true,message:'Native TOP: open, reuse, scoped IPC, parameter edit, acknowledgment and reopen passed. Native ZIP: installed module loaded and activated via its local source.'});
     }else{
       await waitFor('native plug-in ready',()=>{
         if(document.body?.dataset.dkdsPluginStartup==='error')

@@ -7,8 +7,12 @@ const source=fs.readFileSync(path.join(root,'src/core/host/tauri-plugin-stage-ho
 function fixture(main,result){
   const calls=[];
   const window={...(main?{DKDSTauriProjectHost:{}}:{}),__TAURI__:{core:{invoke(...args){calls.push(args);return Promise.resolve(result);}}}};
-  vm.runInNewContext(source,{window});
-  return {host:window.DKDSTauriPluginStageHost,calls};
+  const added=[];
+  window.addEventListener=window.removeEventListener=()=>{};
+  window.DKDSPluginContract={validateManifest:()=>({ok:true})};
+  const document={createElement:()=>({dataset:{},remove(){}}),head:{appendChild(script){added.push(script);script.onload();}}};
+  vm.runInNewContext(source,{window,document});
+  return {host:window.DKDSTauriPluginStageHost,calls,added};
 }
 const click={type:'click',currentTarget:{id:'pluginManagerInstallBtn'},isTrusted:true};
 
@@ -19,7 +23,7 @@ test('a real plugin-manager button asks only for the native picker, not a path o
   const selected={id:'com.example.test',version:'1.0.0',assets:1};
   const {host,calls}=fixture(true,selected);
   assert.equal(await host.choose(click),selected);
-  assert.deepEqual(calls,[['plugin_zip_stage']]);
+  assert.deepEqual(calls,[['plugin_zip_install']]);
 });
 test('cancel and synthetic requests do not start another path or install executable code',async()=>{
   const {host,calls}=fixture(true,null);
@@ -27,5 +31,25 @@ test('cancel and synthetic requests do not start another path or install executa
   assert.equal(await host.choose({...click,currentTarget:{id:'other'}}),null);
   assert.deepEqual(calls,[]);
   assert.equal(await host.choose(click),null);
-  assert.deepEqual(calls,[['plugin_zip_stage']]);
+  assert.deepEqual(calls,[['plugin_zip_install']]);
+});
+
+
+test('startup lists only native-installed packages, and loads only scripts addressed by the native scheme',async()=>{
+  const {host,calls,added}=fixture(true,{packages:[],errors:[]});
+  assert.deepEqual(await host.list(),{packages:[],errors:[]});
+  assert.deepEqual(calls,[['plugin_zip_list']]);
+  const scriptBase='http://dkds-plugin.localhost/'+ 'a'.repeat(48)+'/';
+  const pkg={manifest:{id:'org.example.plugin'},files:{'entry.js':'never inline'},scriptBase};
+  assert.doesNotThrow(()=>host.preflight(pkg,[],new Set()));
+  assert.throws(()=>host.preflight({...pkg,scriptBase:'http://example.com/'},[],new Set()));
+  assert.throws(()=>host.preflight(pkg,['ORG.EXAMPLE.PLUGIN'],new Set()));
+  assert.throws(()=>host.loadScript(pkg,'../entry.js'));
+  assert.throws(()=>host.loadScript(pkg,'else.js'));
+  assert.equal(added.length,0);
+  await host.loadScript(pkg,'entry.js');
+  assert.equal(added.length,1);
+  assert.equal(added[0].src,scriptBase+'entry.js');
+  assert.equal(added[0].crossOrigin,'anonymous');
+  assert.equal(added[0].textContent,undefined);
 });

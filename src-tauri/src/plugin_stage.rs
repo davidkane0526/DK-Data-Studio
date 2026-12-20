@@ -26,9 +26,11 @@ pub struct Candidate {
 
 impl Candidate {
     pub fn summary(&self) -> &PackageSummary { &self.summary }
+    pub fn files(&self) -> Result<plugin_zip::PluginZip, String> { plugin_zip::read(&self.bytes) }
+    pub fn bytes(&self) -> &[u8] { &self.bytes }
 }
 
-fn wire_id(id: &str) -> bool {
+pub(crate) fn wire_id(id: &str) -> bool {
     let mut chars = id.bytes();
     id.len() <= 96 && chars.next().is_some_and(|b| b.is_ascii_alphanumeric())
         && chars.all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
@@ -48,6 +50,10 @@ pub fn prepare(path: &Path, bundled_ids: &BTreeSet<String>) -> Result<Candidate,
         return Err("请选择 SDK Format 2 的 ZIP 插件包（.dkplugin 或 .zip）。".into());
     }
     let bytes = read_local_bounded(path, CAP)?;
+    verify(bytes,bundled_ids)
+}
+
+pub fn verify(bytes: Vec<u8>, bundled_ids: &BTreeSet<String>) -> Result<Candidate, String> {
     let pkg = plugin_zip::read(&bytes)?;
     let m = &pkg.manifest;
     let id = text_field(m, "id")?;
@@ -63,7 +69,7 @@ pub fn prepare(path: &Path, bundled_ids: &BTreeSet<String>) -> Result<Candidate,
     Ok(Candidate { summary, bytes })
 }
 
-fn ordinary_dir(path: &Path) -> Result<(), String> {
+pub(crate) fn ordinary_dir(path: &Path) -> Result<(), String> {
     let metadata = fs::symlink_metadata(path).map_err(|err| err.to_string())?;
     #[cfg(windows)]
     {

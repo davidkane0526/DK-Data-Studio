@@ -2,13 +2,59 @@
   'use strict';
   const win=window,invoke=win.__TAURI__?.core?.invoke;
   if(!win.DKDSTauriProjectHost||typeof invoke!=='function')return;
-  const bridge=Object.freeze({
-    async choose(event){
-      // Rust also requires a real native file choice and confirmation. This
-      // check prevents an ordinary renderer action from opening those dialogs.
-      if(event?.type!=='click'||event.isTrusted!==true||event.currentTarget?.id!=='pluginManagerInstallBtn')return null;
-      return invoke('plugin_zip_stage');
-    }
-  });
+  const basePattern=/^http:\/\/dkds-plugin\.localhost\/[a-f0-9]{48}\/$/;
+  const segment=/^[A-Za-z0-9_-][A-Za-z0-9_.-]*$/;
+  function preflight(pkg,bundled,retired){
+    const manifest=pkg?.manifest,id=String(manifest?.id||'');
+    if(!segment.test(id)||id.endsWith('.')||id.toLowerCase().startsWith('builtin.')||bundled.some(x=>String(x).toLowerCase()===id.toLowerCase())||retired.has(id))throw Error('此 ZIP 不能替换内置插件。');
+    if(!basePattern.test(pkg?.scriptBase)||!pkg.files||typeof pkg.files!=='object'||Array.isArray(pkg.files))throw Error('无效的原生插件资源。');
+    const result=win.DKDSPluginContract?.validateManifest(manifest);
+    if(!result?.ok)throw Error(result?.errors?.join(' ')||'插件声明校验不可用。');
+  }
+  function loadScript(pkg,file){
+    if(!basePattern.test(pkg?.scriptBase)||typeof file!=='string'||!file.endsWith('.js')||file.split('/').some(p=>!segment.test(p)||p.endsWith('.'))||!Object.hasOwn(pkg.files,file)||typeof pkg.files[file]!=='string')throw Error('插件脚本不在原生 ZIP 中。');
+    const source=pkg.scriptBase+file.split('/').map(encodeURIComponent).join('/');
+    return new Promise((resolve,reject)=>{
+      const script=document.createElement('script');
+      script.async=false;
+      script.crossOrigin='anonymous';
+      script.src=source;
+      script.dataset.dkdsExternalPlugin=file;
+      script.dataset.dkdsPackageSource='external';
+      let failure=null;
+      const onRuntimeError=event=>{if(event.filename===source)failure=event.error||Error(event.message);};
+      const done=error=>{
+        win.removeEventListener('error',onRuntimeError);
+        script.remove();
+        if(error)reject(error);else resolve(file);
+      };
+      script.onload=()=>done(failure);
+      script.onerror=()=>done(Error(`原生插件脚本未载入：${file}`));
+      win.addEventListener('error',onRuntimeError);
+      try{document.head.appendChild(script);}catch(error){done(error);}
+    });
+  }
+  async function choose(event){
+    if(event?.type!=='click'||event.isTrusted!==true||event.currentTarget?.id!=='pluginManagerInstallBtn')return null;
+    return invoke('plugin_zip_install');
+  }
+  async function finishInstall(event,core){
+    const pkg=await choose(event);
+    if(!pkg)return null;
+    const id=pkg.manifest?.id;
+    try{
+      await core.loadExternalEntries();
+      const def=core.externalPackages.has(id)?core.definitionById(id):await core.loadPackagedPlugin(pkg,'external',bridge);
+      if(!def)throw Error('插件未注册。');
+      if(core.isDefinitionEnabled(def)&&!core.active.has(id)){
+        await core.activateDefinition(def,{restoreCurrentProject:true});
+        if(!core.active.has(id))throw Error(core.disabled.get(id)||'插件未启用。');
+      }
+      core.chooseFallbackActivity();
+      core.eventEmit('plugin:manager-changed',{plugins:core.listPluginStates()});
+      return core.pluginStateRow(def);
+    }catch(error){throw Error(`ZIP 已保存，但未能载入：${error.message||error}`);}
+  }
+  const bridge=Object.freeze({choose,finishInstall,preflight,loadScript,list:()=>invoke('plugin_zip_list')});
   Object.defineProperty(win,'DKDSTauriPluginStageHost',{value:bridge});
 })();

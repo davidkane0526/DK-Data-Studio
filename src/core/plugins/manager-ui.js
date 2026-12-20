@@ -304,7 +304,7 @@
     const installBtn=$('#pluginManagerInstallBtn');if(installBtn){
       const stage=!!window.DKDSTauriPluginStageHost;
       installBtn.disabled=!installSupported&&!stage;
-      if(stage){installBtn.textContent='暂存 ZIP';installBtn.dataset.dkdsTooltip='验证并暂存 ZIP 插件包，不启用插件';}
+      if(stage){installBtn.textContent='安装 ZIP';installBtn.dataset.dkdsTooltip='安装经确认的本地 ZIP 插件';}
       else installBtn.dataset.dkdsTooltip=installSupported?'安装 ZIP 插件包（.dkplugin）':'当前运行环境不允许安装可执行插件包';
     }
     const folderSupported=window.DKDSPlugins?.external?.folderAvailable?.()===true;
@@ -393,7 +393,7 @@
             <button class="plugin-details-btn" type="button">详情</button>
             <button class="plugin-export-btn" type="button" data-dkds-native-save="export" ${busy?'disabled':''}>导出</button>
             <button class="plugin-reload-btn" type="button" ${(!plugin.enabled||busy)?'disabled':''}>${busy?'处理中…':actionLabel}</button>
-            ${(plugin.source==='external'||plugin.source==='override')?`<button class="plugin-uninstall-btn danger-soft" type="button" ${busy?'disabled':''}>${plugin.source==='override'?'恢复内置版本':'卸载'}</button>`:''}
+            ${(!window.DKDSTauriPluginStageHost&&(plugin.source==='external'||plugin.source==='override'))?`<button class="plugin-uninstall-btn danger-soft" type="button" ${busy?'disabled':''}>${plugin.source==='override'?'恢复内置版本':'卸载'}</button>`:''}
           </div>
         </div>
         <div class="plugin-card-details hidden">
@@ -613,12 +613,8 @@
     window.DKDSPluginAuthoringUI?.configure?.({host:state.host,refresh:refreshManager});
     $('#pluginManagerInstallBtn').onclick=async event=>{
       try{
-        if(window.DKDSTauriPluginStageHost){
-          const saved=await window.DKDSTauriPluginStageHost.choose(event);
-          if(saved)state.host?.setStatus?.(`已验证并暂存 ${saved.name} v${saved.version}，未启用。`);
-          return;
-        }
-        const installed=await window.DKDSPlugins.external.install();
+        const external=window.DKDSPlugins.external;
+        const installed=window.DKDSTauriPluginStageHost?await external.install(event):await external.install();
         if(installed){
           const type=pluginTypeMeta(installed).id;
           state.query='';state.filter='all';state.typeFilter=type;
@@ -626,7 +622,7 @@
           const filter=$('#pluginManagerFilter');if(filter)filter.value='all';
           const typeFilter=$('#pluginManagerTypeFilter');if(typeFilter)typeFilter.value=type;
           if(installed.requiresRestart)state.host?.setStatus?.(`插件 ${displayMeta(installed).name} v${installed.pendingVersion||'?'} 更新层已安装；重启后启用。`);
-          else{state.host?.setStatus?.(`插件 ${displayMeta(installed).name} 已安装为“${pluginTypeMeta(installed).label}”并载入。`);window.DKDSPlugins?.activities?.refresh?.();}
+          else{state.host?.setStatus?.(`插件 ${displayMeta(installed).name} 已安装${installed.enabled===false?'，当前未启用':'并载入'}。`);window.DKDSPlugins?.activities?.refresh?.();}
         }
       }catch(err){await showPluginInstallFailure(err);}
       renderList();

@@ -11,13 +11,18 @@ const profile=mkdtempSync(join(runnerTemp||tmpdir(),'dkds-top-qa-'));
 let testFailed=false;
 try{
   const app=resolve('src-tauri/target/release/dkds-tauri-desktop.exe');
-  const child=spawnSync(app,[],{env:{...process.env,WEBVIEW2_USER_DATA_FOLDER:profile},stdio:['ignore','pipe','pipe'],encoding:'utf8',timeout:115000});
+  for(const phase of ['install','restore']){
+    const child=spawnSync(app,[],{env:{...process.env,WEBVIEW2_USER_DATA_FOLDER:profile,DKDS_TOP_QA_DIR:join(profile,'native-zip-fixture'),DKDS_TOP_QA_PHASE:phase},stdio:['ignore','pipe','pipe'],encoding:'utf8',timeout:115000});
   if(child.stdout)process.stdout.write(child.stdout);
   if(child.stderr)process.stderr.write(child.stderr);
   if(child.error)throw child.error;
   if(child.status!==0)throw Error('Native TOP test exited: '+(child.status??child.signal));
   if(!child.stdout?.includes('Native TOP: open, reuse, scoped IPC, parameter edit, acknowledgment and reopen passed.'))
     throw Error('Windows test process exited without a completed native TOP result.');
+  if(!child.stdout?.includes('Native ZIP: installed module loaded and activated via its local source.'))
+    throw Error('Native ZIP '+phase+' did not load and activate.');
+  console.log('PASS native ZIP: '+phase);
+  }
 }catch(error){
   testFailed=true;
   throw error;
