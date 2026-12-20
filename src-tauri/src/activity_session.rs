@@ -140,6 +140,10 @@ impl Session {
         (self.phase==Phase::Ready&&self.plugin_id=="org.dkds.fixture.nativetop").then_some(self.tab_id.as_str())
     }
 
+    pub fn can_reopen(&self) -> bool {
+        matches!(self.phase, Phase::Loading | Phase::Ready)
+    }
+
     pub fn corresponds_to(&self, request: &OpenRequest) -> bool {
         self.activity_id == request.activity_id() && self.tab_id == request.project_tab_id()
     }
@@ -305,6 +309,20 @@ mod tests {
         assert_eq!(s.take()["ownerArtifactAck"], 1);
         assert_eq!(s.take()["canSendOwnerArtifact"], true);
         assert!(s.push_owner_artifact(1, artifact).is_err());
+    }
+
+    #[test]
+    fn a_closing_session_is_never_a_reuse_target() {
+        let mut s=sample();
+        assert!(s.can_reopen());
+        assert!(s.start_result(true));
+        assert!(s.can_reopen());
+        assert_eq!(s.close(Instant::now()),CloseAction::Capture);
+        assert!(!s.can_reopen());
+        s.submit("final-token".into(),output(false)).unwrap();
+        assert!(!s.can_reopen());
+        assert!(s.ack("final-token",true).unwrap());
+        assert!(!s.can_reopen());
     }
 
     #[test]

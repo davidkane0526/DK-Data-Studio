@@ -163,6 +163,7 @@
       const get=id=>call('data.artifacts.get',{id});
       const list=()=>call('data.artifacts.list',{kind:'data.table'});
       const owner=await waitFor('owner project',()=>query('#projectTabs .project-tab.selected')?.dataset.tabId);
+      const originalVoltage=voltage();
       await call('data.artifacts.upsert',{artifact:seed(primary,'QA source IV',[1,3,5])});
       query('#dataCenterSystemBtn').click();
       await waitFor('Data Center separate window initial data',()=>events.has('dc-top-hydrated')&&window.DKDSTauriActivityHost.hasSessions());
@@ -172,7 +173,14 @@
       if(await get(resultId))throw Error('TOP result was not local before the owner append');
       await call('data.artifacts.upsert',{artifact:seed(second,'QA later IV',[21,22,23])});
       await call('project.new',{title:'QA separate tab'});
-      if(query('#projectTabs .project-tab.selected')?.dataset.tabId===owner)throw Error('Owner tab did not switch');
+      const sibling=query('#projectTabs .project-tab.selected')?.dataset.tabId;
+      if(!sibling||sibling===owner)throw Error('Owner tab did not switch');
+      const openPulse=()=>window.DKDSPlugins.activities.set(activity);
+      const both=await Promise.all([openPulse(),openPulse()]);
+      if(both.some(result=>result!=='window'))throw Error('Could not open and reuse a second independent workspace');
+      await waitFor('distinct second TOP has a local draft',()=>events.has('multi-pulse-edited')&&
+        window.DKDSTauriActivityHost.hasTab(owner)&&window.DKDSTauriActivityHost.hasTab(sibling));
+      if(voltage()===7.25)throw Error('Second window shared its draft before closing');
       await waitFor('open Data Center displayed owner addition and preserved its local draft',()=>{
         const status=query('#statusBarMessage,#statusBar')?.textContent?.trim();
         if(status?.includes('独立窗口同步暂不可用'))throw Error('Owner could not send its data: '+status);
@@ -181,8 +189,16 @@
       if(await get(resultId))throw Error('TOP result leaked into the active unrelated tab before close');
       if((await list()).length!==0)throw Error('Unrelated tab received owner data');
       channel.postMessage({type:'dc-top-close'});
-      await waitFor('TOP close acknowledged',()=>!window.DKDSTauriActivityHost.hasSessions());
-      if((await list()).length!==0)throw Error('Unrelated tab received a TOP result after close');
+      await waitFor('Data Center close acknowledged without closing its sibling',()=>!window.DKDSTauriActivityHost.hasTab(owner)&&
+        window.DKDSTauriActivityHost.hasTab(sibling));
+      if((await list()).length!==0||voltage()===7.25)throw Error('First TOP close affected its sibling project or draft');
+      await call('project.switch',{id:owner});
+      if(voltage()!==originalVoltage)throw Error('Sibling parameters leaked to the original project');
+      channel.postMessage({type:'multi-pulse-close'});
+      await waitFor('second workspace closed',()=>!window.DKDSTauriActivityHost.hasSessions());
+      if(voltage()!==originalVoltage)throw Error('Second TOP wrote into the active but unrelated tab');
+      await call('project.switch',{id:sibling});
+      if(voltage()!==7.25||(await list()).length!==0)throw Error('Second TOP changes did not return exclusively to their owning tab');
       await call('project.switch',{id:owner});
       const original=await get(primary),later=await get(second),derived=await get(resultId);
       if(!equal(original?.columns?.[1]?.values,[1,3,5])||!equal(later?.columns?.[1]?.values,[21,22,23])||
@@ -250,8 +266,29 @@
       if(main)await waitFor('Data Center owner project ready',()=>window.DKDSKernel&&
         window.DKDSTauriActivityHost?.experimentalEnabled&&document.querySelector('#projectTabs .project-tab.selected')&&
         window.DKDSPlugins?.activities?.list?.().some(row=>row.id==='data-center'));
+      if(!main){
+        const active=await waitFor('native TOP activity identification',()=>{
+          if(document.body?.dataset.dkdsPluginStartup==='error')throw Error(document.querySelector('#pluginWindowErrorText')?.textContent);
+          const info=window.DKDSPluginWindowDiagnostics?.snapshot?.();
+          return document.body?.dataset.dkdsNativeTopReady==='true'&&info?.activityOpened&&info.activeActivityId;
+        });
+        if(active===activity){
+          await waitFor('second TOP parameter editor',()=>{
+            if(field())return field();
+            document.querySelector('button[aria-label="参数"]')?.click();
+            return field();
+          });
+          field().value='7.25';field().dispatchEvent(new Event('change',{bubbles:true}));
+          await waitFor('second TOP pre-close draft state',()=>voltage()===7.25);
+          channel.postMessage({type:'multi-pulse-edited'});
+          await waitFor('first window finished its own handback',()=>events.has('multi-pulse-close'));
+          if(voltage()!==7.25)throw Error('Second TOP lost its draft after its sibling closed');
+          document.querySelector('#pluginWindowCloseBtn').click();
+          return;
+        }
+      }
       await testDataCenterTop(main);
-      if(main)await invoke('top_fixture_report',{passed:true,message:'PASS native Data Center TOP: live owner append, preserved local draft, original tab handback and fresh reopen.'});
+      if(main)await invoke('top_fixture_report',{passed:true,message:'PASS native Data Center TOP: live owner append, preserved local draft, original tab handback and fresh reopen.\nPASS native DKDS multi-TOP: two simultaneous workspaces, reuse, independent draft handback and close.'});
       return;
     }
     if(main){

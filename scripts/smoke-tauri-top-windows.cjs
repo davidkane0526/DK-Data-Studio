@@ -45,6 +45,8 @@ try{
   if(phase==='data-center-top'){
     if(!child.stdout?.includes('PASS native Data Center TOP: live owner append, preserved local draft, original tab handback and fresh reopen.'))
       throw Error('Data Center independent window evidence is missing.');
+    if(!child.stdout?.includes('PASS native DKDS multi-TOP: two simultaneous workspaces, reuse, independent draft handback and close.'))
+      throw Error('Concurrent native TOP evidence is missing.');
     continue;
   }
   if(phase==='project-compat'){

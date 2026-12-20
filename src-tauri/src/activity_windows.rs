@@ -4,30 +4,33 @@ use crate::{
     window_catalog::WindowCatalog,
 };
 use serde_json::{json, Value};
-use std::{sync::{Mutex, MutexGuard, atomic::{AtomicBool, Ordering}}, time::Instant};
+use std::{collections::BTreeMap,sync::{Mutex, MutexGuard, atomic::{AtomicBool, Ordering}}, time::Instant};
 use tauri::{AppHandle, Manager, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder, Window};
 use tauri::webview::NewWindowResponse;
 
 #[derive(Default)]
-pub struct ActivityWindows(Mutex<Option<Session>>);
+pub struct ActivityWindows(Mutex<BTreeMap<String, Session>>);
+
+// Keep WebView2 processes and pending snapshots bounded in this preview.
+const MAX_WINDOWS: usize = 8;
 
 impl ActivityWindows {
-    fn lock(&self) -> Result<MutexGuard<'_, Option<Session>>, String> {
+    fn lock(&self) -> Result<MutexGuard<'_, BTreeMap<String, Session>>, String> {
         self.0.lock().map_err(|_| "Dedicated window state is unavailable".into())
     }
 
     pub fn script(&self,label:&str,path:&str)->Option<String>{
         let sessions=self.lock().ok()?;
-        sessions.as_ref().filter(|session|session.label==label)?.script(path)
+        sessions.get(label)?.script(path)
     }
 
     pub fn busy(&self) -> bool {
-        self.lock().map(|guard| guard.is_some()).unwrap_or(true)
+        self.lock().map(|guard| !guard.is_empty()).unwrap_or(true)
     }
 
     pub fn forget(&self, label: &str) {
         if let Ok(mut slot) = self.lock() {
-            if slot.as_ref().is_some_and(|session| session.label == label) { *slot = None; }
+            slot.remove(label);
         }
     }
 }
@@ -60,8 +63,8 @@ pub fn validate_tcp_child(window:&WebviewWindow)->Result<(),String>{
     child_session(window.label(),&mut slot).map(|_|())
 }
 
-fn child_session<'a>(label: &str, slot: &'a mut Option<Session>) -> Result<&'a mut Session, String> {
-    slot.as_mut().filter(|s| s.label == label)
+fn child_session<'a>(label: &str, slot: &'a mut BTreeMap<String, Session>) -> Result<&'a mut Session, String> {
+    slot.get_mut(label)
         .ok_or_else(|| "Unknown or stale native dedicated window".into())
 }
 
@@ -86,9 +89,9 @@ pub async fn activity_window_open(
     }
     let (label,spec) = {
         let mut slot = windows.lock()?;
-        if let Some(session) = slot.as_ref() {
-            if !session.corresponds_to(&request) {
-                return Err("请先关闭当前独立窗口并同步项目，再打开另一个窗口。".into());
+        if let Some(session) = slot.values().find(|session| session.corresponds_to(&request)) {
+            if !session.can_reopen() {
+                return Err("该独立窗口正在关闭或启动失败，请先关闭后再打开。".into());
             }
             let label = session.label.clone();
             drop(slot);
@@ -100,7 +103,13 @@ pub async fn activity_window_open(
             }
             return Ok(json!({"label":label,"reused":true}));
         }
+        if slot.len() >= MAX_WINDOWS {
+            return Err(format!("最多可同时打开 {MAX_WINDOWS} 个独立窗口，请先关闭一个。"));
+        }
         let label = format!("{LABEL_PREFIX}{}", token()?);
+        if slot.contains_key(&label) {
+            return Err("无法分配独立窗口标识，请重试。".into());
+        }
         let (spec, external)=if let Some(builtin)=catalog.spec(request.activity_id()){
             (builtin.clone(),None)
         } else {
@@ -111,7 +120,7 @@ pub async fn activity_window_open(
         };
         let mut session=Session::new(label.clone(),request,spec.clone())?;
         session.attach_external(external);
-        *slot = Some(session);
+        slot.insert(label.clone(), session);
         (label,spec)
     };
     let dimension = |key: &str| spec[key].as_u64().unwrap_or(0) as f64;
@@ -223,7 +232,7 @@ pub async fn activity_window_submit_snapshot(window: WebviewWindow, windows: Sta
 pub async fn activity_window_take_snapshot(window: WebviewWindow, windows: State<'_, ActivityWindows>, label: String) -> Result<Value, String> {
     local_main(&window)?;
     let slot = windows.lock()?;
-    Ok(slot.as_ref().filter(|s| s.label == label).map(Session::take).unwrap_or_else(|| json!({"state":"closed"})))
+    Ok(slot.get(&label).map(Session::take).unwrap_or_else(|| json!({"state":"closed"})))
 }
 
 #[tauri::command]

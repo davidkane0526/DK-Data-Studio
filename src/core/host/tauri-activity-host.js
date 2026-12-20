@@ -11,7 +11,7 @@
   Object.defineProperty(win,'DKDSTauriActivityHost',{value:Object.freeze(host)});
 
   function ownerHost(){
-    const sessions=new Map(),opening=new Set();
+    const sessions=new Map(),opening=new Map();
     const experimentalEnabled=document.documentElement.dataset.dkdsTauriTop==='enabled';
     let report=null;
     const hasTab=id=>opening.has(id)||[...sessions.values()].some(row=>row.tabId===id);
@@ -19,12 +19,14 @@
       if(!experimentalEnabled)return false;
       report=status;
       const tabId=request.projectTabId;
-      opening.add(tabId);
+      opening.set(tabId,(opening.get(tabId)||0)+1);
       try{
         const response=await invoke('activity_window_open',{request});
         const label=response?.label;
         if(typeof label!=='string'||!label)throw new Error('独立窗口没有返回有效的会话标识。');
-        if(sessions.has(label))return response;
+        // A reuse request can resolve before the first native open. Only
+        // that first request owns its project baseline and final callback.
+        if(response.reused===true||sessions.has(label))return response;
         const row={tabId,processed:null,timer:null};
         const known=new Set((request.artifactSnapshot||[]).map(record=>record.id));
         let sent=null,seenRevision=request.artifactRevision;
@@ -61,7 +63,11 @@
         }
         schedule();
         return response;
-      }finally{opening.delete(tabId);}
+      }finally{
+        const remaining=(opening.get(tabId)||1)-1;
+        if(remaining>0)opening.set(tabId,remaining);
+        else opening.delete(tabId);
+      }
     }
     return {
       main:true,experimentalEnabled,hasTab,hasSessions:()=>opening.size>0||sessions.size>0,connect,

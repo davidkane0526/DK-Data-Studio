@@ -190,3 +190,30 @@ test('native owner send and child receive are explicitly registered with non-ove
     assert.ok(!forbidden.permissions.includes(grant),grant+' granted to wrong window');
   }
 });
+
+test('parallel TOP slots remain locked separately and reuse cannot steal the original transfer',async()=>{
+  const resumes=[],states=new Map(),changes=[];
+  const {host,poll}=fixture('/src/index.html',async (name,payload)=>{
+    if(name==='activity_window_open')return new Promise(resolve=>resumes.push(resolve));
+    if(name==='activity_window_take_snapshot')return states.get(payload.label)||{state:'open'};
+    if(name==='activity_window_ack_snapshot')return;
+  },{enabled:true});
+  const a=host.connect({projectTabId:'tab-A'},change=>{changes.push(['A',change]);return true;});
+  const duplicate=host.connect({projectTabId:'tab-A'},()=>{throw Error('duplicate stole first transfer');});
+  const b=host.connect({projectTabId:'tab-B'},change=>{changes.push(['B',change]);return true;});
+  resumes[1]({label:'child-A',reused:true});await duplicate;
+  assert.equal(host.hasTab('tab-A'),true);
+  resumes[2]({label:'child-B',reused:false});await b;
+  resumes[0]({label:'child-A',reused:false});await a;
+  assert.equal(host.hasTab('tab-A'),true);
+  assert.equal(host.hasTab('tab-B'),true);
+  states.set('child-B',{state:'pending',token:'draft-B',snapshot:'draft only B'});
+  states.set('child-A',{state:'pending',token:'draft-A',snapshot:'draft only A'});
+  await poll();await poll();
+  assert.deepEqual(changes,[['B','draft only B'],['A','draft only A']]);
+  states.set('child-A',{state:'closed'});
+  await poll();await poll();
+  assert.equal(host.hasTab('tab-A'),false);
+  assert.equal(host.hasTab('tab-B'),true);
+  assert.equal(host.hasSessions(),true);
+});
