@@ -38,7 +38,80 @@
     await h.call('data.artifacts.upsert',{artifact:data([43,44])},{source:'view'});
     const ownerCopy=await h.call('data.artifacts.get',{id:'dkts-shadow-existing'},{source:'view'});
     assert(ownerCopy?.y?.[0]===43,'The ordinary owner edit should still work.');
-    await invoke('top_fixture_report',{passed:true,message:'PASS native DKTS WebView2: isolated host, visible FS-Pro/4200A workspace, no physical output, AI/MCP Core guard preserved original data.'});
+    const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+    async function waitFor(label,check){
+      for(let i=0;i<150;i++){const value=check();if(value)return value;await delay(50);}
+      throw Error('Timed out: '+label);
+    }
+    const view=(id,args={})=>h.call(id,args,{source:'view'});
+    let rpcId=0;
+    async function ask(name,args={}){
+      const {result,error}=await window.DKDSMcpRuntime.handle(JSON.stringify({
+        jsonrpc:'2.0',id:++rpcId,method:'tools/call',
+        params:{name:'dkts_'+name,arguments:args}
+      }));
+      if(error||!result||result.isError)throw Error(name+': '+(error?.message||result?.content?.[0]?.text||'no result'));
+      return result.structuredContent;
+    }
+    const cursor=({tabId,revision})=>({tabId,revision});
+    const routine=(action,args)=>ask('offline_routine_'+action,args);
+    const list=()=>ask('device_list');
+    const project=await list();
+    const device=await ask('device_create',{...cursor(project),templateId:'dc',name:'Offline shadow'});
+    const routineId=device.routineId;
+    assert(routineId,'Offline fixture has no routine');
+    await ask('page_create',{...cursor(await list()),routineId,templateId:'time'});
+    const request={...cursor(await list()),routineId};
+    const estimate=await ask('offline_routine_estimate',request);
+    assert(estimate.compiled&&!estimate.instrumentCompiled&&!estimate.canExecute&&estimate.totalPoints>0,
+      'Mixed synthetic plan was missing or represented as real instrument execution');
+    const start=await routine('begin',{...request,requestId:'native-shadow-offline',seed:17,scenario:'quality'});
+    const ref={tabId:start.basis.tabId,simulationId:start.simulationId};
+    let status;
+    for(let i=0;i<150;i++){
+      status=await routine('status',ref);
+      if(status.state!=='running')break;
+      await delay(40);
+    }
+    assert(status?.state==='completed'&&status.processed===estimate.totalPoints,'Mixed synthetic pages did not complete');
+    const collision='dkts:offline:'+ref.simulationId;
+    await view('data.artifacts.upsert',{artifact:window.DKDSData.createSeries({
+      id:collision,name:'existing synthetic collision',x:[0],y:[139]
+    })});
+    let collisionBlocked=false;
+    try{await routine('archive',ref);}catch(error){collisionBlocked=/不覆盖原数据/.test(error.message);}
+    assert(collisionBlocked&&(await view('data.artifacts.get',{id:collision}))?.y?.[0]===139,
+      'Offline archive did not reject an existing artifact ID');
+    await view('data.artifacts.remove',{id:collision});
+    const archived=await routine('archive',ref),id=archived.resultArtifactId;
+    assert(id&&id===(await routine('archive',ref)).resultArtifactId,'Offline archive was not idempotent');
+    const record=await view('data.artifacts.get',{id});
+    assert(record?.kind==='result.analysis'&&record.metadata.synthetic===true&&record.metadata.rawInstrumentResponse===false&&
+      record.tables?.[0]?.rows?.length===estimate.totalPoints,'Offline results were mislabeled or incomplete');
+    const inspectStatus=async()=>{
+      const state=await ask('status');
+      assert(!state.run&&state.connection==='disconnected'&&!state.authorization.active,
+        'Offline replay connected to an instrument or changed authorization');
+    };
+    await inspectStatus();
+    const selected=()=>document.querySelector('#projectTabs .project-tab.selected');
+    const originalTab=selected()?.dataset.tabId;
+    const base='dkts-offline-replay';
+    document.querySelector('#saveProjectBtn').click();
+    (await waitFor('native Save As',()=>!document.querySelector('#projectSaveChoiceDialog')?.classList.contains('hidden')&&
+      document.querySelector('#projectSaveAsBtn'))).click();
+    await waitFor('native output basename',()=>selected()?.textContent.includes(base));
+    document.querySelector('#openBtn').click();
+    (await waitFor('native open picker',()=>document.querySelector('#tauriOpenProjectBtn:not(.hidden)'))).click();
+    await waitFor('reopened synthetic snapshot',()=>selected()?.dataset.tabId!==originalTab&&selected()?.textContent.includes(base));
+    const reopened=await view('data.artifacts.get',{id});
+    assert(JSON.stringify(reopened?.tables)===JSON.stringify(record.tables)&&
+      JSON.stringify(reopened?.payload)===JSON.stringify(record.payload),'Serialized offline samples or settings changed');
+    const reopenedPrior=await view('data.artifacts.get',{id:'dkts-shadow-existing'});
+    assert(reopenedPrior?.y?.[0]===43&&reopenedPrior?.y?.[1]===44,'Earlier project data did not survive the round trip');
+    assert((await routine('list',{tabId:(await list()).tabId})).length===0,'A persisted project restarted simulation on open');
+    await inspectStatus();
+    await invoke('top_fixture_report',{passed:true,message:'PASS native DKTS WebView2: isolated host, visible FS-Pro/4200A workspace, no physical output, AI/MCP Core guard preserved original data.\nPASS DKTS offline mixed workflow: '+estimate.totalPoints+' synthetic points; one archive; matching native Save As and reopen.'});
   }catch(error){
     await invoke('top_fixture_report',{passed:false,message:String(error?.stack||error)});
   }

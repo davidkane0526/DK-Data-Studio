@@ -81,12 +81,32 @@ fn local_main(window: &WebviewWindow) -> Result<(), String> {
     Ok(())
 }
 
+// Only the isolated test executable can choose this single disposable file.
+#[cfg(feature = "dkts-shadow-ci")]
+fn dkts_shadow_project_path(app: &AppHandle, window: &WebviewWindow) -> Result<Option<PathBuf>, String> {
+    if app.config().identifier != "studio.dk.test.tauripreview"
+        || !window.title().is_ok_and(|title| title == "DK Test Studio (Tauri preview)") {
+        return Ok(None);
+    }
+    let root = std::env::var_os("DKTS_SHADOW_PROJECT_DIR")
+        .map(PathBuf::from).ok_or("Missing disposable DKTS shadow project directory.")?;
+    if !root.is_absolute() || !root.is_dir() {
+        return Err("DKTS shadow project directory must be absolute and pre-created.".into());
+    }
+    Ok(Some(root.join("dkts-offline-replay.dkds.json")))
+}
+
 #[tauri::command]
 async fn project_open(app: AppHandle, window: WebviewWindow, files: State<'_, Projects>) -> Result<Option<ProjectBytes>, String> {
     local_main(&window)?;
     #[cfg(feature = "top-ci")]
     if project_compat_fixture::enabled() {
         let picked = app.state::<project_compat_fixture::CompatPicker>().open()?;
+        let (path, bytes) = files.open(&picked)?;
+        return Ok(Some(ProjectBytes { path: path.to_string_lossy().into(), base64: STANDARD.encode(bytes) }));
+    }
+    #[cfg(feature = "dkts-shadow-ci")]
+    if let Some(picked) = dkts_shadow_project_path(&app, &window)? {
         let (path, bytes) = files.open(&picked)?;
         return Ok(Some(ProjectBytes { path: path.to_string_lossy().into(), base64: STANDARD.encode(bytes) }));
     }
@@ -111,6 +131,11 @@ async fn project_save(app: AppHandle, window: WebviewWindow, files: State<'_, Pr
         let fixture_path = project_compat_fixture::enabled().then(project_compat_fixture::CompatPicker::save).transpose()?;
         #[cfg(not(feature = "top-ci"))]
         let fixture_path: Option<PathBuf> = None;
+        #[cfg(feature = "dkts-shadow-ci")]
+        let fixture_path = match fixture_path {
+            Some(path) => Some(path),
+            None => dkts_shadow_project_path(&app, &window)?,
+        };
         if let Some(path) = fixture_path { path } else {
             let Some(picked) = app.dialog().file().set_parent(&window).set_file_name(safe).add_filter("DK Data Studio project", &["json"]).blocking_save_file() else { return Ok(None); };
             picked.into_path().map_err(|e| e.to_string())?
