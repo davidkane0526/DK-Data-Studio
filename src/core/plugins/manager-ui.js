@@ -304,7 +304,7 @@
     const installBtn=$('#pluginManagerInstallBtn');if(installBtn){
       const stage=!!window.DKDSTauriPluginStageHost;
       installBtn.disabled=!installSupported&&!stage;
-      if(stage){installBtn.textContent='安装 ZIP';installBtn.dataset.dkdsTooltip='安装经确认的本地 ZIP 插件';}
+      if(stage){installBtn.textContent='安装 / 更新 ZIP';installBtn.dataset.dkdsTooltip='安装或更新外部 ZIP 插件';}
       else installBtn.dataset.dkdsTooltip=installSupported?'安装 ZIP 插件包（.dkplugin）':'当前运行环境不允许安装可执行插件包';
     }
     const folderSupported=window.DKDSPlugins?.external?.folderAvailable?.()===true;
@@ -393,7 +393,7 @@
             <button class="plugin-details-btn" type="button">详情</button>
             <button class="plugin-export-btn" type="button" data-dkds-native-save="export" ${busy?'disabled':''}>导出</button>
             <button class="plugin-reload-btn" type="button" ${(!plugin.enabled||busy)?'disabled':''}>${busy?'处理中…':actionLabel}</button>
-            ${(!window.DKDSTauriPluginStageHost&&(plugin.source==='external'||plugin.source==='override'))?`<button class="plugin-uninstall-btn danger-soft" type="button" ${busy?'disabled':''}>${plugin.source==='override'?'恢复内置版本':'卸载'}</button>`:''}
+            ${(plugin.source==='external'||(!window.DKDSTauriPluginStageHost&&plugin.source==='override'))?`<button class="plugin-uninstall-btn danger-soft" type="button" ${busy?'disabled':''}>${plugin.source==='override'?'恢复内置版本':'卸载'}</button>`:''}
           </div>
         </div>
         <div class="plugin-card-details hidden">
@@ -482,7 +482,16 @@
       card.querySelectorAll('.plugin-algorithm-preference').forEach(select=>{select.onchange=()=>{try{const category=select.dataset.algCategory||'',id=select.dataset.algId||'',version=select.value||'';if(version)window.DKDSScientificAlgorithms.setPreferred({category,id,version});else window.DKDSScientificAlgorithms.clearPreferred(category,id);state.host?.setStatus?.(`${id} 的新分析默认版本已${version?`设为 v${version}`:'恢复为自动解析'}；已锁定工程不会改变。`);renderList({anchorPluginId:plugin.id});}catch(err){state.host?.setStatus?.(`算法默认版本修改失败：${err.message}`);renderList({anchorPluginId:plugin.id});}};});
 
       const uninstall=card.querySelector('.plugin-uninstall-btn');
-      if(uninstall)uninstall.onclick=async()=>{
+      if(uninstall)uninstall.onclick=async event=>{
+        const native=window.DKDSTauriPluginStageHost;
+        if(native){
+          state.busy.add(plugin.id);
+          try{
+            if(await native.uninstall(event,plugin.id))state.host?.setStatus?.(`已安排卸载 ${display.name}，重启后生效，工程数据保留。`);
+          }catch(err){state.host?.setStatus?.(`卸载插件失败：${err.message||err}`);}
+          finally{state.busy.delete(plugin.id);renderList({anchorPluginId:plugin.id});}
+          return;
+        }
         const restoring=plugin.source==='override';
         const confirmed=await window.DKDSUI?.dialogs?.confirm?.({tone:'warning',title:restoring?'恢复发行版内置版本':'卸载本地插件',message:restoring?`移除 ${display.name} 的本地更新层？当前窗口仍运行 v${plugin.version||'?'}，重启 DK Data Studio 后恢复发行版内置基线。`:`卸载 ${display.name}？工程中已保存的插件数据不会删除，重新安装同 ID 插件后仍可恢复。`,meta:[{label:'插件 ID',value:plugin.id},{label:'当前版本',value:`v${plugin.version||'?'}`}],cancelLabel:'取消',confirmLabel:restoring?'恢复内置版本':'卸载插件',destructive:!restoring});if(!confirmed)return;
         state.busy.add(plugin.id);renderList({anchorPluginId:plugin.id});
@@ -616,6 +625,11 @@
         const external=window.DKDSPlugins.external;
         const installed=window.DKDSTauriPluginStageHost?await external.install(event):await external.install();
         if(installed){
+          if(installed.requiresRestart&&installed.installationKind==='external'){
+            state.host?.setStatus?.(`已保存外部插件 v${installed.pendingVersion}，重启后生效。`);
+            renderList();
+            return;
+          }
           const type=pluginTypeMeta(installed).id;
           state.query='';state.filter='all';state.typeFilter=type;
           const search=$('#pluginManagerSearch');if(search)search.value='';

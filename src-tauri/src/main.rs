@@ -15,6 +15,7 @@ mod plugin_stage;
 mod plugin_stage_ipc;
 mod plugin_zip;
 mod plugin_install;
+mod plugin_revision;
 
 use base64::{engine::general_purpose::STANDARD, Engine};
 use data_read::DataReads;
@@ -130,7 +131,10 @@ fn main() {
                 && ((webview.label() == "main" && payload.url().path() == "/src/index.html")
                     || (webview.label().starts_with(activity_session::LABEL_PREFIX)
                         && payload.url().path().strip_prefix('/') == Some(activity_session::PAGE))) {
-                webview.eval(include_str!("../../scripts/smoke-tauri-top-fixture.js")).expect("launch local native QA fixture");
+                let phase=std::env::var("DKDS_TOP_QA_PHASE").expect("native ZIP QA phase");
+                webview.eval(format!("globalThis.__dkdsNativeZipQaPhase={};\n{}",
+                    serde_json::to_string(&phase).expect("encode QA phase"),include_str!("../../scripts/smoke-tauri-top-fixture.js")))
+                    .expect("launch local native QA fixture");
             }
         })
         .on_window_event(|window, event| match event {
@@ -158,7 +162,7 @@ fn main() {
             data_read_ipc::data_pick_files, data_read_ipc::data_read_open, data_read_ipc::data_read_chunk,
             data_read_ipc::data_read_close, data_read_ipc::data_release_pick,
             window_catalog::activity_window_catalog, top_fixture_report, plugin_stage_ipc::plugin_zip_stage,
-            plugin_stage_ipc::plugin_zip_install, plugin_stage_ipc::plugin_zip_list,
+            plugin_stage_ipc::plugin_zip_install, plugin_stage_ipc::plugin_zip_list, plugin_stage_ipc::plugin_zip_uninstall,
             activity_windows::activity_window_open, activity_windows::activity_window_bootstrap,
             activity_windows::activity_window_ready, activity_windows::activity_window_failed,
             activity_windows::activity_window_control, activity_windows::activity_window_submit_snapshot,

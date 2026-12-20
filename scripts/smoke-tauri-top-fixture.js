@@ -33,8 +33,19 @@
       if(await open()!=='window')throw Error('native reopen was rejected');
       await waitFor('reopen and second acknowledged close',()=>events.has('reopened') &&
         !window.DKDSTauriActivityHost.hasSessions());
-      await waitFor('native installed ZIP startup activation',()=>window.DKDSPlugins.manager.get('org.dkds.fixture.nativezip')?.active===true);
-      await invoke('top_fixture_report',{passed:true,message:'Native TOP: open, reuse, scoped IPC, parameter edit, acknowledgment and reopen passed. Native ZIP: installed module loaded and activated via its local source.'});
+      const phase=globalThis.__dkdsNativeZipQaPhase,id='org.dkds.fixture.nativezip';
+      if(phase==='removed'){
+        await window.DKDSPlugins.manager.refresh();
+        if((await invoke('plugin_zip_list')).packages.some(p=>p.manifest.id===id)||window.DKDSPlugins.manager.get(id))
+          throw Error('removed plugin returned after restart');
+      }else{
+        const expected=['updated','uninstall'].includes(phase)?'1.1.0':'1.0.0';
+        await waitFor('native installed ZIP startup activation '+expected,()=>{
+          const row=window.DKDSPlugins.manager.get(id);
+          return row?.active===true && row.version===expected;
+        });
+      }
+      await invoke('top_fixture_report',{passed:true,message:'Native TOP: open, reuse, scoped IPC, parameter edit, acknowledgment and reopen passed. Native ZIP lifecycle: '+phase});
     }else{
       await waitFor('native plug-in ready',()=>{
         if(document.body?.dataset.dkdsPluginStartup==='error')
@@ -43,7 +54,8 @@
           window.DKDSPluginWindowDiagnostics?.snapshot()?.visiblePagePluginId===plugin;
       });
       const granted=await invoke('activity_window_catalog').then(()=>true,()=>false);
-      if(granted)throw Error('child unexpectedly received main-only permissions');
+      if(granted||await invoke('plugin_zip_uninstall',{id:'org.dkds.fixture.nativezip'}).then(()=>true,()=>false))
+        throw Error('child unexpectedly received main-only permissions');
       if(voltage()===7.25){
         channel.postMessage({type:'reopened'});
       }else{

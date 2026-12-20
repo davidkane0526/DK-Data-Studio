@@ -1,4 +1,4 @@
-use crate::{local_main, plugin_stage::{self, PackageSummary}};
+use crate::{local_main, plugin_install::{InstalledPlugins, InstallResult, Plan}, plugin_stage::{self, PackageSummary}};
 use std::{collections::BTreeSet, sync::atomic::{AtomicBool, Ordering}};
 use tauri::{AppHandle, Manager, State, WebviewWindow};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
@@ -47,7 +47,7 @@ pub async fn plugin_zip_stage(
 #[tauri::command]
 pub async fn plugin_zip_install(
     app: AppHandle, window: WebviewWindow, picker: State<'_, PackagePickerBusy>,
-) -> Result<Option<crate::plugin_install::Package>, String> {
+) -> Result<Option<InstallResult>, String> {
     local_main(&window)?;
     if !cfg!(windows) { return Err("插件 ZIP 安装目前仅在 Windows Tauri 预览开放。".into()); }
     let flag = &picker.inner().0;
@@ -63,17 +63,59 @@ pub async fn plugin_zip_install(
     let candidate=tauri::async_runtime::spawn_blocking(move || plugin_stage::prepare(&path,&candidates_for))
         .await.map_err(|_| "检查插件 ZIP 时出错。".to_owned())??;
     local_main(&window)?;
+    let dir=installed_dir(&app)?;
+    let planning_app=app.clone();
+    let (candidate, plan)=tauri::async_runtime::spawn_blocking(move || {
+        let plan=planning_app.state::<InstalledPlugins>().plan(&dir,&candidate,&builtins)?;
+        Ok::<_,String>((candidate,plan))
+    }).await.map_err(|_| "读取当前插件版本时出错。".to_owned())??;
+    local_main(&window)?;
     let info=candidate.summary();
-    let message=format!("{} v{}\n插件 ID：{}\nAPI：{}\n\n安装会在 DKDS 中执行插件 JavaScript，也会在后续启动时恢复。只安装信任的插件。",
-        info.name,info.version,info.id,info.api_version);
-    if !app.dialog().message(message).title("安装插件 ZIP").parent(&window)
+    let (title,change)=match &plan {
+        Plan::New => ("安装插件 ZIP","安装后立即尝试加载。".to_owned()),
+        Plan::Update(current) => ("更新插件 ZIP",format!("从 v{} 更新到 v{}。当前窗口仍使用旧版本，重启后启用新版本。旧包和工程数据保留。",current.version,info.version)),
+        Plan::Reinstall => ("重新安装插件 ZIP","重启后恢复此插件；工程数据不变。".to_owned()),
+    };
+    let message=format!("{} v{}\n插件 ID：{}\nAPI：{}\n\n{} ZIP 包含可执行 JavaScript，只使用信任的插件。",
+        info.name,info.version,info.id,info.api_version,change);
+    if !app.dialog().message(message).title(title).parent(&window)
         .kind(MessageDialogKind::Warning).buttons(MessageDialogButtons::OkCancel).blocking_show() {
         return Ok(None);
     }
     local_main(&window)?;
     let dir=installed_dir(&app)?;
-    tauri::async_runtime::spawn_blocking(move || app.state::<crate::plugin_install::InstalledPlugins>().install(&dir,candidate,&builtins))
-        .await.map_err(|_| "安装插件 ZIP 时出错。".to_owned())?.map(Some)
+    tauri::async_runtime::spawn_blocking(move || {
+        let builtins=BUNDLED_IDS.lines().map(String::from).collect();
+        app.state::<InstalledPlugins>().install(&dir,candidate,&builtins,&plan)
+    }).await.map_err(|_| "安装插件 ZIP 时出错。".to_owned())?.map(Some)
+}
+
+#[tauri::command]
+pub async fn plugin_zip_uninstall(
+    app: AppHandle, window: WebviewWindow, picker: State<'_, PackagePickerBusy>, id:String,
+) -> Result<bool,String> {
+    local_main(&window)?;
+    if !cfg!(windows) { return Err("插件卸载目前仅在 Windows Tauri 预览开放。".into()); }
+    let flag=&picker.inner().0;
+    if flag.swap(true,Ordering::AcqRel) { return Err("另一个插件操作正在等待确认。".into()); }
+    let _guard=Guard(flag);
+    let app_read=app.clone();
+    let dir=installed_dir(&app)?;
+    let (summary,id)=tauri::async_runtime::spawn_blocking(move || {
+        let builtins=BUNDLED_IDS.lines().map(String::from).collect();
+        let summary=app_read.state::<InstalledPlugins>().removal(&dir,&id,&builtins,None)?;
+        Ok::<_,String>((summary,id))
+    }).await.map_err(|_| "无法读取要卸载的插件。".to_owned())??;
+    local_main(&window)?;
+    let message=format!("卸载 {} v{}？\n\n插件将从下次启动起停止加载。保留原 ZIP、插件设置及所有工程数据。",summary.name,summary.version);
+    if !app.dialog().message(message).title("卸载本地插件").parent(&window)
+        .kind(MessageDialogKind::Warning).buttons(MessageDialogButtons::OkCancel).blocking_show() { return Ok(false); }
+    local_main(&window)?;
+    let dir=installed_dir(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let builtins=BUNDLED_IDS.lines().map(String::from).collect();
+        app.state::<InstalledPlugins>().removal(&dir,&id,&builtins,Some(&summary.sha256)).map(|_|true)
+    }).await.map_err(|_| "卸载插件时出错。".to_owned())?
 }
 
 #[tauri::command]
@@ -104,11 +146,28 @@ fn installed_dir(app: &AppHandle) -> Result<std::path::PathBuf,String> {
 pub fn seed_ci_zip(app:&AppHandle) -> Result<(),Box<dyn std::error::Error>> {
     use base64::{engine::general_purpose::STANDARD, Engine};
     let dir=installed_dir(app)?;
-    if std::env::var("DKDS_TOP_QA_PHASE")?.as_str()=="install" {
-        let q=include_str!("../../tests/fixtures/tauri-format2-active-sample.b64");
-        let known=BUNDLED_IDS.lines().map(String::from).collect::<BTreeSet<_>>();
-        let c=plugin_stage::verify(STANDARD.decode(q.trim())?,&known)?;
-        app.state::<crate::plugin_install::InstalledPlugins>().install(&dir,c,&known)?;
+    let known=BUNDLED_IDS.lines().map(String::from).collect::<BTreeSet<_>>();
+    let state=app.state::<InstalledPlugins>();
+    let fixture=|q:&str|plugin_stage::verify(STANDARD.decode(q.trim()).map_err(|e|e.to_string())?,&known);
+    match std::env::var("DKDS_TOP_QA_PHASE")?.as_str() {
+        "install" => {
+            let c=fixture(include_str!("../../tests/fixtures/tauri-format2-active-sample.b64"))?;
+            state.install(&dir,c,&known,&Plan::New)?;
+        }
+        "upgrade" => {
+            let c=fixture(include_str!("../../tests/fixtures/tauri-format2-update-sample.b64"))?;
+            let plan=state.plan(&dir,&c,&known)?;
+            if !matches!(plan,Plan::Update(_)) {return Err("expected upgrade at next startup".into());}
+            state.install(&dir,c,&known,&plan)?;
+        }
+        "uninstall" => {
+            let id="org.dkds.fixture.nativezip";
+            let meta=state.removal(&dir,id,&known,None)?;
+            if meta.version!="1.1.0" {return Err("expected removal of updated package".into());}
+            state.removal(&dir,id,&known,Some(&meta.sha256))?;
+        }
+        "restore" | "updated" | "removed" => (),
+        _ => return Err("invalid native ZIP fixture phase".into()),
     }
     Ok(())
 }

@@ -1,5 +1,5 @@
 // Installed, user-confirmed ZIPs are separate from earlier staging receipts.
-use crate::{data_read::read_local_bounded, plugin_stage::{self, Candidate}, plugin_zip::MAX_INPUT_BYTES};
+use crate::{plugin_revision, plugin_stage::{self, Candidate, PackageSummary}};
 use serde::Serialize;
 use serde_json::Value;
 use std::{
@@ -20,22 +20,40 @@ pub struct Package {
     pub script_base: String,
 }
 
-#[derive(Serialize, Default)]
+#[derive(Clone, Serialize, Default)]
 pub struct Catalog {
     pub packages: Vec<Package>,
     pub errors: Vec<EntryError>,
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 pub struct EntryError { file: String, error: String }
+
+#[derive(Serialize)]
+#[serde(untagged)]
+pub enum InstallResult { Immediate(Package), Pending(Pending) }
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Pending { pub pending_version: String, pub restart_required: bool }
+
+pub enum Plan { New, Update(PackageSummary), Reinstall }
+
+impl Plan {
+    fn revision(&self) -> &str {
+        match self { Self::New => "", Self::Update(p) => &p.sha256, Self::Reinstall => "removed" }
+    }
+}
 
 struct Loaded { token: String, declared: BTreeSet<String>, package: Package }
 
 #[derive(Default)]
-pub struct InstalledPlugins(Mutex<BTreeMap<String, Loaded>>);
+struct Session { rows: BTreeMap<String, Loaded>, errors: Option<Vec<EntryError>> }
+#[derive(Default)]
+pub struct InstalledPlugins(Mutex<Session>);
 
 impl InstalledPlugins {
-    fn lock(&self) -> Result<MutexGuard<'_, BTreeMap<String, Loaded>>, String> {
+    fn lock(&self) -> Result<MutexGuard<'_, Session>, String> {
         self.0.lock().map_err(|_| "插件加载状态不可用。".into())
     }
 
@@ -45,47 +63,105 @@ impl InstalledPlugins {
         if name.is_empty() || !name.ends_with(".js") || !name.bytes().all(
             |b| b.is_ascii_alphanumeric() || matches!(b, b'/' | b'.' | b'-' | b'_'),
         ) { return None; }
-        let rows = self.0.lock().ok()?;
-        let p = rows.values().find(|p| p.token == token && p.declared.contains(name))?;
+        let session = self.0.lock().ok()?;
+        let p = session.rows.values().find(|p| p.token == token && p.declared.contains(name))?;
         p.package.files.get(name).cloned()
     }
 
     pub fn list(&self, app_dir: &Path, builtins: &BTreeSet<String>) -> Result<Catalog, String> {
-        let mut rows = self.lock()?;
-        let (candidates, mut errors) = scan(app_dir, builtins)?;
-        let usable = candidates.iter().map(|p| p.summary().id.to_ascii_lowercase()).collect::<BTreeSet<_>>();
-        let mut packages = Vec::new();
-        let mut retained = BTreeSet::new();
-        for c in candidates {
-            let id = c.summary().id.to_ascii_lowercase();
-            let result = (|| {
-                let loaded = checked(&c,builtins,&usable)?;
-                // Refreshes of identical packages keep the same script URL.
-                Ok::<_,String>(rows.entry(id.clone()).or_insert(loaded).package.clone())
-            })();
-            match result {
-                Ok(pkg) => {retained.insert(id); packages.push(pkg);}
-                Err(error) => errors.push(EntryError { file:id,error }),
+        let mut session = self.lock()?;
+        if session.errors.is_none() {
+            let (candidates, mut errors) = scan(app_dir, builtins)?;
+            let usable = candidates.iter().map(|p| p.summary().id.to_ascii_lowercase()).collect::<BTreeSet<_>>();
+            for c in candidates {
+                let id = c.summary().id.to_ascii_lowercase();
+                match checked(&c,builtins,&usable) {
+                    Ok(loaded) => { session.rows.insert(id,loaded); }
+                    Err(error) => errors.push(EntryError { file:id,error }),
+                }
             }
+            session.errors = Some(errors);
         }
-        rows.retain(|id,_| retained.contains(id));
-        Ok(Catalog { packages, errors })
+        Ok(Catalog { packages:session.rows.values().map(|p|p.package.clone()).collect(),
+            errors:session.errors.clone().unwrap_or_default() })
     }
 
-    pub fn install(&self, app_dir: &Path, candidate: Candidate, builtins: &BTreeSet<String>) -> Result<Package, String> {
-        let mut rows = self.lock()?;
+    pub fn plan(&self, app_dir: &Path, candidate: &Candidate, builtins: &BTreeSet<String>) -> Result<Plan, String> {
+        let _rows = self.lock()?;
+        let root = create_store(app_dir)?;
+        let _lock = plugin_revision::lock(&root)?;
+        plan(&root,candidate,builtins)
+    }
+
+    pub fn install(&self, app_dir: &Path, candidate: Candidate, builtins: &BTreeSet<String>, approved: &Plan) -> Result<InstallResult, String> {
+        self.list(app_dir,builtins)?;
+        let mut session = self.lock()?;
+        let root = create_store(app_dir)?;
+        let _lock = plugin_revision::lock(&root)?;
+        let actual = plan(&root,&candidate,builtins)?;
+        if actual.revision() != approved.revision() { return Err("插件已变化，请重新选择 ZIP。".into()); }
         let (known, _) = scan(app_dir,builtins)?;
-        if known.len() >= LIMIT { return Err("预览最多安装 16 个外部插件。".into()); }
+        if !matches!(&actual, Plan::Update(_)) && known.len() >= LIMIT { return Err("预览最多安装 16 个外部插件。".into()); }
         let ids = known.iter().map(|c|c.summary().id.to_ascii_lowercase()).collect();
         let prepared = checked(&candidate,builtins,&ids)?;
         let id = candidate.summary().id.to_ascii_lowercase();
-        if rows.contains_key(&id) { return Err("此预览不替换已有插件。".into()); }
-        let root = create_store(app_dir)?;
-        persist(&root, &candidate)?;
+        match actual {
+            Plan::New => persist(&root, &candidate)?,
+            Plan::Update(_) | Plan::Reinstall => {
+                plugin_revision::select(&root.join(id),Some(&candidate),builtins)?;
+                return Ok(InstallResult::Pending(Pending {pending_version:candidate.summary().version.clone(),restart_required:true}));
+            }
+        }
         let package = prepared.package.clone();
-        rows.insert(id,prepared);
-        Ok(package)
+        session.rows.insert(id,prepared);
+        Ok(InstallResult::Immediate(package))
     }
+
+    pub fn removal(&self, app_dir: &Path, id: &str, builtins: &BTreeSet<String>, expected: Option<&str>) -> Result<PackageSummary, String> {
+        if !plugin_stage::wire_id(id) { return Err("无效的插件 ID。".into()); }
+        self.list(app_dir,builtins)?;
+        let _rows = self.lock()?;
+        let root = create_store(app_dir)?;
+        let _lock = plugin_revision::lock(&root)?;
+        let absolute = root.join(id.to_ascii_lowercase());
+        let target = plugin_revision::read(&absolute,id,builtins)?.ok_or("插件已安排卸载。")?;
+        if target.summary().id != id { return Err("插件 ID 大小写与已安装版本不一致。".into()); }
+        let (known, _) = scan(app_dir,builtins)?;
+        for c in known.iter().filter(|c| c.summary().id != id) {
+            if c.files()?.manifest["pluginDependencies"].as_array().is_some_and(|deps|
+                deps.iter().any(|dep|dep["id"].as_str().is_some_and(|d| d.eq_ignore_ascii_case(id)))) {
+                return Err(format!("请先卸载依赖此插件的 {}。",c.summary().name));
+            }
+        }
+        if let Some(expected) = expected {
+            if expected != target.summary().sha256 { return Err("插件已变化，请重新确认卸载。".into()); }
+            plugin_revision::select(&absolute,None,builtins)?;
+        }
+        Ok(target.summary().clone())
+    }
+}
+
+fn plan(root: &Path, candidate: &Candidate, builtins: &BTreeSet<String>) -> Result<Plan,String> {
+    let summary = candidate.summary();
+    let dir = root.join(summary.id.to_ascii_lowercase());
+    match fs::symlink_metadata(&dir) {
+        Err(e) if e.kind()==std::io::ErrorKind::NotFound => return Ok(Plan::New),
+        Err(e) => return Err(e.to_string()),
+        Ok(_) => (),
+    }
+    let Some(current) = plugin_revision::read(&dir,&summary.id,builtins)? else {
+        if plugin_revision::original(&dir,&summary.id,builtins)?.summary().id != summary.id {
+            return Err("插件 ID 大小写必须与原安装完全一致。".into());
+        }
+        return Ok(Plan::Reinstall);
+    };
+    let previous = current.summary();
+    if previous.id != summary.id { return Err("更新 ZIP 的插件 ID 大小写必须完全一致。".into()); }
+    let parse = |s: &str| semver::Version::parse(s).map_err(|_| "更新要求新旧 ZIP 都使用有效的 SemVer 版本号。".to_owned());
+    if !parse(&summary.version)?.cmp_precedence(&parse(&previous.version)?).is_gt() {
+        return Err(format!("更新版本必须高于已安装版本 v{}。",previous.version));
+    }
+    Ok(Plan::Update(previous.clone()))
 }
 
 fn create_store(app_dir: &Path) -> Result<PathBuf,String> {
@@ -139,20 +215,9 @@ fn scan(app_dir: &Path,builtins: &BTreeSet<String>) -> Result<(Vec<Candidate>,Ve
         let Some(id)=dir.file_name().to_str().map(str::to_owned) else { continue; };
         if !plugin_stage::wire_id(&id) || id!=id.to_ascii_lowercase() { continue; }
         if candidates.len()>=LIMIT {return Err("本地已安装插件超过预览数量限制。".into());}
-        let read=(|| {
-            plugin_stage::ordinary_dir(&dir.path())?;
-            let mut children=fs::read_dir(dir.path()).map_err(|e|e.to_string())?;
-            let f=children.next().ok_or("已安装插件目录为空。")?.map_err(|e|e.to_string())?;
-            if children.next().is_some() { return Err("已安装插件目录内容异常。".into()); }
-            let bytes=read_local_bounded(&f.path(),MAX_INPUT_BYTES as u64)?;
-            let c=plugin_stage::verify(bytes,builtins)?;
-            if c.summary().id.to_ascii_lowercase()!=id || f.file_name()!=std::ffi::OsString::from(format!("{}.dkplugin",c.summary().sha256)) {
-                return Err("本地插件与安装时的 ID 或摘要不一致。".into());
-            }
-            Ok(c)
-        })();
-        match read {
-            Ok(c)=>candidates.push(c),
+        match plugin_revision::read(&dir.path(),&id,builtins) {
+            Ok(Some(c))=>candidates.push(c),
+            Ok(None)=>(),
             Err(error)=>errors.push(EntryError{file:id,error}),
         }
     }
@@ -196,8 +261,8 @@ mod tests {
         let bytes=STANDARD.decode(include_str!("../../tests/fixtures/tauri-format2-sample.b64").trim()).unwrap();
         let store=InstalledPlugins::default();
         let make=||plugin_stage::verify(bytes.clone(),&known).unwrap();
-        let p=store.install(&root,make(),&known).unwrap();
-        assert!(store.install(&root,make(),&known).is_err());
+        let InstallResult::Immediate(p)=store.install(&root,make(),&known,&Plan::New).unwrap() else { panic!("expected first install"); };
+        assert!(store.install(&root,make(),&known,&Plan::New).is_err());
         let entry=p.manifest["entry"].as_str().unwrap();
         let path=format!("/{}{}",p.script_base.strip_prefix(ORIGIN).unwrap(),entry);
         assert!(store.script("main",&path).is_some());
@@ -210,4 +275,43 @@ mod tests {
         assert_ne!(p2.script_base,p.script_base);
         assert!(fresh.script("main",&path).is_none());
     }
+    #[test]
+    fn update_uninstall_and_reinstall_switch_only_the_next_session() {
+        let app=tempfile::tempdir().unwrap();
+        let root=fs::canonicalize(app.path()).unwrap();
+        let known=BTreeSet::new();
+        let read=|data:&str|plugin_stage::verify(STANDARD.decode(data.trim()).unwrap(),&known).unwrap();
+        let old=||read(include_str!("../../tests/fixtures/tauri-format2-active-sample.b64"));
+        let new=||read(include_str!("../../tests/fixtures/tauri-format2-update-sample.b64"));
+        let id=old().summary().id.clone();
+        let version=|store:&InstalledPlugins|store.list(&root,&known).unwrap().packages
+            .first().map(|p|p.manifest["version"].as_str().unwrap().to_owned());
+        let original=||root.join(STORE).join(&id).join(format!("{}.dkplugin",old().summary().sha256));
+        let unrelated=root.join("project-data");
+        fs::write(&unrelated,b"keep project data").unwrap();
+        let store=InstalledPlugins::default();
+        store.install(&root,old(),&known,&Plan::New).unwrap();
+        let approval=store.plan(&root,&new(),&known).unwrap();
+        assert!(store.install(&root,new(),&known,&Plan::New).is_err());
+        assert!(matches!(store.install(&root,new(),&known,&approval).unwrap(),InstallResult::Pending(_)));
+        assert!(store.plan(&root,&old(),&known).is_err());
+        assert!(store.plan(&root,&new(),&known).is_err());
+        assert_eq!(version(&store).as_deref(),Some("1.0.0"));
+        let restart=InstalledPlugins::default();
+        assert_eq!(version(&restart).as_deref(),Some("1.1.0"));
+        assert!(restart.removal(&root,&id,&known,Some(&old().summary().sha256)).is_err());
+        let current=restart.removal(&root,&id,&known,None).unwrap();
+        restart.removal(&root,&id,&known,Some(&current.sha256)).unwrap();
+        assert_eq!(version(&restart).as_deref(),Some("1.1.0"));
+        let after=InstalledPlugins::default();
+        assert!(version(&after).is_none());
+        assert_eq!(fs::read(original()).unwrap(),old().bytes());
+        assert_eq!(fs::read(unrelated).unwrap(),b"keep project data");
+        let approval=after.plan(&root,&old(),&known).unwrap();
+        assert!(matches!(approval,Plan::Reinstall));
+        assert!(matches!(after.install(&root,old(),&known,&approval).unwrap(),InstallResult::Pending(_)));
+        assert!(version(&after).is_none());
+        assert_eq!(version(&InstalledPlugins::default()).as_deref(),Some("1.0.0"));
+    }
+
 }

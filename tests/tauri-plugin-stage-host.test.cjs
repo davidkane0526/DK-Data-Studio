@@ -53,3 +53,24 @@ test('startup lists only native-installed packages, and loads only scripts addre
   assert.equal(added[0].crossOrigin,'anonymous');
   assert.equal(added[0].textContent,undefined);
 });
+
+test('update pending does not load or activate new scripts in the existing renderer',async()=>{
+  const {host,calls}=fixture(true,{restartRequired:true,pendingVersion:'1.1.0'});
+  const row=await host.finishInstall(click,{loadExternalEntries(){assert.fail('loaded before restart');}});
+  assert.equal(row.installationKind,'external');
+  assert.equal(row.requiresRestart,true);
+  assert.equal(row.pendingVersion,'1.1.0');
+  assert.deepEqual(calls,[['plugin_zip_install']]);
+});
+
+test('native uninstall accepts a trusted manager click and sends the ID only',async()=>{
+  const {host,calls}=fixture(true,true);
+  const remove={type:'click',isTrusted:true,currentTarget:{classList:{contains:s=>s==='plugin-uninstall-btn'}}};
+  assert.equal(await host.uninstall({...remove,isTrusted:false},'org.example'),false);
+  assert.equal(await host.uninstall(remove,'../path'),false);
+  assert.equal(await host.uninstall(click,'org.example'),false);
+  assert.deepEqual(calls,[]);
+  assert.equal(await host.uninstall(remove,'org.example'),true);
+  assert.equal(calls[0][0],'plugin_zip_uninstall');
+  assert.equal(JSON.stringify(calls[0][1]),'{"id":"org.example"}');
+});

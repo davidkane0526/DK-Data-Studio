@@ -38,9 +38,15 @@
     if(event?.type!=='click'||event.isTrusted!==true||event.currentTarget?.id!=='pluginManagerInstallBtn')return null;
     return invoke('plugin_zip_install');
   }
+  async function uninstall(event,id){
+    if(event?.type!=='click'||event.isTrusted!==true||!event.currentTarget?.classList?.contains('plugin-uninstall-btn')||
+       typeof id!=='string'||!segment.test(id)||id.endsWith('.'))return false;
+    return invoke('plugin_zip_uninstall',{id});
+  }
   async function finishInstall(event,core){
     const pkg=await choose(event);
     if(!pkg)return null;
+    if(pkg.restartRequired===true)return {pendingVersion:pkg.pendingVersion,requiresRestart:true,installationKind:'external'};
     const id=pkg.manifest?.id;
     try{
       await core.loadExternalEntries();
@@ -55,6 +61,6 @@
       return core.pluginStateRow(def);
     }catch(error){throw Error(`ZIP 已保存，但未能载入：${error.message||error}`);}
   }
-  const bridge=Object.freeze({choose,finishInstall,preflight,loadScript,list:()=>invoke('plugin_zip_list')});
+  const bridge=Object.freeze({choose,finishInstall,uninstall,preflight,loadScript,list:()=>invoke('plugin_zip_list')});
   Object.defineProperty(win,'DKDSTauriPluginStageHost',{value:bridge});
 })();
