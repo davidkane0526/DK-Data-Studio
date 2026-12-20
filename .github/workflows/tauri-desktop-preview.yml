@@ -21,7 +21,7 @@ jobs:
         run: |
           npm install --ignore-scripts --no-package-lock --no-audit --no-fund
           node scripts/prepare-tauri-desktop.cjs
-          node --test tests/tauri-project-host.test.cjs tests/tauri-data-host.test.cjs tests/tauri-export-host.test.cjs tests/tauri-close-host.test.cjs tests/tauri-clipboard-host.test.cjs tests/tauri-window-catalog-host.test.cjs tests/tauri-activity-host.test.cjs tests/tauri-plugin-stage-host.test.cjs tests/tauri-main-window-chrome.test.cjs tests/tauri-tcp-host.test.cjs tests/tauri-agent-host.test.cjs tests/tauri-mcp-host.test.cjs
+          node --test tests/tauri-project-host.test.cjs tests/tauri-data-host.test.cjs tests/tauri-export-host.test.cjs tests/tauri-close-host.test.cjs tests/tauri-clipboard-host.test.cjs tests/tauri-window-catalog-host.test.cjs tests/tauri-activity-host.test.cjs tests/tauri-plugin-stage-host.test.cjs tests/tauri-main-window-chrome.test.cjs tests/tauri-tcp-host.test.cjs tests/tauri-agent-host.test.cjs tests/tauri-mcp-host.test.cjs tests/tauri-capture-host.test.cjs
       - name: Test and compile the production Rust host
         run: |
           rustup toolchain install stable --profile minimal
@@ -30,14 +30,31 @@ jobs:
       - name: Smoke-test the Windows preview window
         shell: pwsh
         run: |
+          Add-Type -TypeDefinition @'
+          using System;
+          using System.Runtime.InteropServices;
+          public static class DkdsNativeFrame {
+            [DllImport("user32.dll", EntryPoint="GetWindowLongW")]
+            public static extern uint Style(IntPtr hwnd, int index);
+          }
+          '@
+          $elapsed = [System.Diagnostics.Stopwatch]::StartNew()
           $process = Start-Process -PassThru -FilePath "src-tauri/target/release/dkds-tauri-desktop.exe"
           try {
             $window = $false
-            for ($i = 0; $i -lt 30; $i++) {
-              Start-Sleep -Seconds 1
+            while ($elapsed.Elapsed.TotalSeconds -lt 30) {
               $process.Refresh()
               if ($process.HasExited) { throw "Tauri window exited before start: $($process.ExitCode)" }
-              if ($process.MainWindowTitle -like "*Tauri preview*") { $window = $true; break }
+              if ($process.MainWindowHandle -ne [IntPtr]::Zero -and $process.MainWindowTitle -like "*Tauri preview*") {
+                # GWL_STYLE / WS_CAPTION. Catch the very first visible HWND,
+                # not the renderer's eventual decoration state.
+                $style = [DkdsNativeFrame]::Style($process.MainWindowHandle, -16)
+                if (($style -band 0x00C00000) -eq 0x00C00000) { throw "Windows drew a system titlebar on the first visible frame." }
+                Write-Output "PASS first visible Windows frame has no OS caption ($($elapsed.ElapsedMilliseconds) ms from process launch)."
+                $window = $true
+                break
+              }
+              Start-Sleep -Milliseconds 25
             }
             if (-not $window) { throw "The expected native Tauri window did not open." }
 

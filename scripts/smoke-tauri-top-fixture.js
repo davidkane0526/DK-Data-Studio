@@ -153,6 +153,25 @@
         if(!chrome)throw Error('the original command bar is missing');
         const snapshot=await invoke('main_window_chrome',{action:'state'});
         if(snapshot.decorated!==false||snapshot.maximized!==false)throw Error('initial native custom chrome state mismatch');
+        let timing;
+        await waitFor('startup UI ready',()=>window.DKDSKernel&&selectReady());
+        function selectReady(){return !!document.querySelector('#projectTabs .project-tab.selected');}
+        for(let i=0;i<20;i++){
+          timing=await invoke('main_window_chrome',{action:'state'});
+          if(Number.isFinite(timing.workspaceMs))break;
+          await pause(100);
+        }
+        if(!Number.isFinite(timing.firstShownMs)||!Number.isFinite(timing.workspaceMs)||timing.firstShownMs>timing.workspaceMs)
+          throw Error('startup timings do not show a custom first frame before workspace readiness');
+        const capture=window.DKDSIO?.capture,cap=capture?.support?.();
+        if(!cap||cap.screenshot||!cap.recording)throw Error('own-window screenshot support or recording guard mismatch');
+        const one=await capture.screenshot({prefix:'QA-窗口'});
+        if(!one?.path?.endsWith('.png'))throw Error('WebView2 did not produce a PNG screenshot');
+        await mustReject(invoke('capture_screenshot',{name:'QA-invalid.png',directoryId:'invalid-folder-grant'}),'screenshot accepted an unapproved directory');
+        const again=await invoke('capture_screenshot',{name:one.path.split(/[\\/]/).pop()});
+        if(!again?.path||again.path===one.path)throw Error('screenshot overwrote existing PNG');
+        globalThis.__dkdsNativeChromeProof=' Startup visible '+timing.firstShownMs+' ms; workspace '+timing.workspaceMs+' ms. Native window PNG captured without overwrite.';
+
         const button=document.querySelector('#windowMaximizeBtn');
         button.click();
         await waitFor('window maximize control',()=>button.getAttribute('aria-label')==='还原窗口');
@@ -210,7 +229,7 @@
         await waitFor('cancel leaves the dirty project open',()=>!discard()&&voltage()===7.25);
         if(!(await window.DKDSConnectivity.mcp.status()).running)throw Error('cancelled window close stopped active MCP');
         await testAgent();
-        chromeProof+=' Native chrome: custom frame, maximize, restore and protected cancel passed. Native AI: bound credential, JSON, redirect rejection, SSE and cancellation passed.';
+        chromeProof+=(globalThis.__dkdsNativeChromeProof||'')+' Native chrome: custom frame, maximize, restore and protected cancel passed. Native AI: bound credential, JSON, redirect rejection, SSE and cancellation passed.';
       }
       const id='org.dkds.fixture.nativezip';
       if(phase==='removed'){

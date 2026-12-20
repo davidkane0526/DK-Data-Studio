@@ -59,6 +59,7 @@ async function startApplication(){
   prewarmDedicatedPluginWindows();
   window.DKDSPlugins?.events?.emit?.('app:ready',{state,auxiliary:false});
   window.DKDSTauriCloseHost?.install(prepareApplicationClose);
+  void window.DKDSTauriMainWindowChrome?.workspaceReady?.().catch(()=>{});
 }
 startApplication().catch(err=>{
   console.error('[DKDS startup]',err);

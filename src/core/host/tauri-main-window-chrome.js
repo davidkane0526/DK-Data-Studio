@@ -52,8 +52,32 @@
     win.addEventListener('resize',refresh);
     return runToggle;
   }
+  let mounted;
+  function mount(doc){
+    if(mounted)return mounted;
+    const bar=doc?.querySelector?.('#windowCommandbar'),caption=bar?.closest('.topbar-primary');
+    const minimize=doc?.querySelector?.('#windowMinimizeBtn'),maximize=doc?.querySelector?.('#windowMaximizeBtn'),close=doc?.querySelector?.('#windowCloseBtn');
+    if(!caption||!minimize||!maximize||!close)return Promise.resolve(false);
+    const render=active=>{
+      maximize.textContent=active?'❐':'□';
+      maximize.setAttribute('aria-label',active?'还原窗口':'最大化窗口');
+      maximize.removeAttribute('title');
+    };
+    const toggle=bindCaption(caption,render);
+    minimize.onclick=()=>void command('minimize').catch(()=>{});
+    maximize.onclick=()=>void toggle?.().catch(()=>{});
+    close.onclick=()=>void command('close').catch(()=>{});
+    bar.classList.remove('hidden');
+    mounted=command('enable').then(chrome=>{
+      if(chrome?.decorated!==false){bar.classList.add('hidden');return false;}
+      render(chrome.maximized);
+      return true;
+    }).catch(()=>{bar.classList.add('hidden');return false;});
+    return mounted;
+  }
   Object.defineProperty(win,'DKDSTauriMainWindowChrome',{value:Object.freeze({
     enable:()=>command('enable'),state:()=>command('state'),minimize:()=>command('minimize'),
-    close:()=>command('close'),bindCaption
+    close:()=>command('close'),bindCaption,mount,workspaceReady:()=>command('workspaceReady')
   })});
+  if(!win.electronAPI?.minimizeCurrentWindow&&win.document)void mount(win.document);
 })();

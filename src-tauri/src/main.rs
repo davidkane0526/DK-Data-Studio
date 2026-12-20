@@ -11,6 +11,8 @@ mod mcp_host;
 mod mcp_http;
 mod mcp_ipc;
 mod clipboard;
+mod screenshot_file;
+mod screenshot_ipc;
 mod close_guard;
 mod close_ipc;
 mod main_window_chrome;
@@ -123,10 +125,12 @@ async fn top_fixture_report(app: AppHandle, window: WebviewWindow, passed: bool,
 }
 
 fn main() {
+    let launched = std::time::Instant::now();
     let windows = window_catalog::WindowCatalog::bundled().expect("validate the bundled TOP catalog");
     tauri::Builder::default()
         .setup(|app| {
             agent_ipc::start_expiry(app.handle().clone());
+            main_window_chrome::watch_startup(app.handle().clone());
             #[cfg(feature = "top-ci")]
             {
                 plugin_stage_ipc::seed_ci_zip(app.handle())?;
@@ -137,6 +141,8 @@ fn main() {
         })
         .manage(agent_transport::AgentTransport::new().expect("initialize AI network transport"))
         .manage(mcp_host::McpHost::default())
+        .manage(main_window_chrome::StartupChrome::new(launched))
+        .manage(screenshot_ipc::CaptureState::default())
         .manage(windows)
         .manage(plugin_install::InstalledPlugins::default())
         .register_uri_scheme_protocol("dkds-plugin", |context,request| {
@@ -172,6 +178,7 @@ fn main() {
                 webview.state::<tcp_runtime::TcpRuntime>().close_all();
                 webview.state::<agent_transport::AgentTransport>().close_all();
                 webview.state::<mcp_host::McpHost>().invalidate();
+                webview.state::<screenshot_ipc::CaptureState>().reset();
             }
             #[cfg(feature = "top-ci")]
             if matches!(payload.event(), tauri::webview::PageLoadEvent::Finished)
@@ -213,6 +220,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             mcp_ipc::mcp_bind, mcp_ipc::mcp_next, mcp_ipc::mcp_status, mcp_ipc::mcp_start, mcp_ipc::mcp_stop, mcp_ipc::mcp_claim, mcp_ipc::mcp_respond, mcp_ipc::mcp_fixture_probe,
             agent_ipc::agent_secret_status, agent_ipc::agent_secret_save, agent_ipc::agent_request, agent_ipc::agent_cancel,
+            screenshot_ipc::capture_pick_directory, screenshot_ipc::capture_screenshot,
             project_open, project_save, close_ipc::project_close_response, main_window_chrome::main_window_chrome, export::export_save, sdk_export::sdk_export, clipboard::clipboard_write_text,
             data_read_ipc::data_pick_files, data_read_ipc::data_read_open, data_read_ipc::data_read_chunk,
             data_read_ipc::data_read_close, data_read_ipc::data_release_pick,

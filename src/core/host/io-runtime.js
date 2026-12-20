@@ -247,16 +247,17 @@
     for(let i=0;i<bytes.length;i+=32768)binary+=String.fromCharCode(...bytes.subarray(i,i+32768));
     await saveBase64({defaultName:name,base64:btoa(binary),mimeType:blob.type||'application/octet-stream',source:'core.io.capture'});
   }
-  // This native preview does not have an own-window capture source.
-  const captureHostRestriction=()=>window.DKDSPlatform?.isTauriPreview?.()
+  const captureBridge=()=>window.DKDSTauriCaptureHost||bridge();
+  // Never fall back to arbitrary screen/desktop capture in the native preview.
+  const captureHostRestriction=()=>window.DKDSPlatform?.isTauriPreview?.()&&!window.DKDSTauriCaptureHost
     ?'Tauri 预览暂不支持窗口截屏和录屏。':'';
-  const displayUnavailable=()=>captureHostRestriction()||(navigator.mediaDevices?.getDisplayMedia?'':'当前环境不支持屏幕采集');
+  const displayUnavailable=()=>captureBridge().recordingUnsupported||captureHostRestriction()||(navigator.mediaDevices?.getDisplayMedia?'':'当前环境不支持屏幕采集');
   const captureDirectories=new WeakMap();
   async function chooseCaptureDirectory(){
     const blocked=captureHostRestriction();if(blocked)throw new Error(blocked);
-    const native=typeof bridge().pickCaptureDirectory==='function';
+    const native=typeof captureBridge().pickCaptureDirectory==='function';
     if(!native&&typeof window.showDirectoryPicker!=='function')throw new Error('当前环境不支持选择采集文件夹。');
-    const target=native?await bridge().pickCaptureDirectory():await window.showDirectoryPicker({mode:'readwrite'});
+    const target=native?await captureBridge().pickCaptureDirectory():await window.showDirectoryPicker({mode:'readwrite'});
     if(!target)return null;
     const directory=Object.freeze({name:target.name});
     captureDirectories.set(directory,native?{id:target.id}:{handle:target});
@@ -287,10 +288,10 @@
     const blocked=captureHostRestriction();
     if(blocked)return {screenshot:blocked,recording:blocked,directory:false,hostUnavailable:true};
     return {
-      screenshot:typeof bridge().captureScreenshot==='function'?'':displayUnavailable(),
-      recording:bridge().recordingUnsupported||displayUnavailable()||
+      screenshot:typeof captureBridge().captureScreenshot==='function'?'':displayUnavailable(),
+      recording:displayUnavailable()||
         (typeof window.MediaRecorder==='function'?'':'当前环境不支持录屏'),
-      directory:typeof bridge().pickCaptureDirectory==='function'||typeof window.showDirectoryPicker==='function'
+      directory:typeof captureBridge().pickCaptureDirectory==='function'||typeof window.showDirectoryPicker==='function'
     };
   }
   async function displayStream(frameRate=30){
@@ -303,9 +304,9 @@
     const target=captureDirectory(directory);
     const cleaned=String(prefix).replace(/[^\p{L}\p{N} ._-]/gu,'_').replace(/^[^\p{L}\p{N}]+/u,'').slice(0,40).trimEnd();
     const name=`${cleaned||'截屏'}-${stamp()}.png`;
-    if(typeof bridge().captureScreenshot==='function'){
+    if(typeof captureBridge().captureScreenshot==='function'){
       await frames(2);
-      return bridge().captureScreenshot({name,directoryId:target.id});
+      return captureBridge().captureScreenshot({name,directoryId:target.id});
     }
     const stream=await displayStream();
     try{

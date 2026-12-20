@@ -56,6 +56,14 @@ try{
       if(!local.startsWith(temp+path.sep)||!fs.existsSync(local)||!fs.statSync(local).isFile())
         throw Error('Missing/invalid staged entry asset: '+entry+' → '+ref);
     }
+    if(entry==='src/index.html'){
+      // Hint the heaviest required assets without changing classic-script order
+      // or pulling optional plugin modules into the startup path.
+      const coldAssets=['../node_modules/d3/dist/d3.min.js','generated/runtime/ui-infrastructure.js',
+        'generated/runtime/plugin-kernel.js','generated/runtime/app.js'];
+      const hints=coldAssets.map(name=>'<link rel="preload" as="script" href="'+name+'" />').join('\n');
+      markup=markup.replace('</head>',hints+'\n</head>');
+    }
     if(entry==='src/index.html'&&process.env.DKDS_TAURI_TOP_PREVIEW==='1')
       markup=markup.replace(/<html\b/i,'<html data-dkds-tauri-top="enabled"');
     fs.writeFileSync(html,markup,'utf8');

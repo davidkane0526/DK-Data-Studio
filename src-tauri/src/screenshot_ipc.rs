@@ -1,0 +1,216 @@
+use crate::{local_main, screenshot_file};
+use serde::Serialize;
+use std::{
+    path::PathBuf,
+    sync::{
+        atomic::{AtomicBool, AtomicU64, Ordering},
+        Mutex,
+    },
+};
+use tauri::{AppHandle, Manager, State, WebviewWindow};
+use tauri_plugin_dialog::DialogExt;
+
+#[derive(Default)]
+pub struct CaptureState {
+    folder: Mutex<Option<(String, PathBuf)>>,
+    busy: AtomicBool,
+    page: AtomicU64,
+}
+impl CaptureState {
+    pub fn reset(&self) {
+        self.page.fetch_add(1, Ordering::AcqRel);
+        if let Ok(mut folder) = self.folder.lock() {
+            *folder = None;
+        }
+    }
+}
+struct Capturing<'a>(&'a AtomicBool);
+impl Drop for Capturing<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+#[derive(Serialize)]
+pub struct Folder {
+    id: String,
+    name: String,
+}
+#[derive(Serialize)]
+pub struct Shot {
+    path: String,
+}
+
+#[tauri::command]
+pub async fn capture_pick_directory(
+    app: AppHandle,
+    window: WebviewWindow,
+    capture: State<'_, CaptureState>,
+) -> Result<Option<Folder>, String> {
+    local_main(&window)?;
+    if !cfg!(windows) {
+        return Err("此预览仅支持 Windows 窗口截屏。".into());
+    }
+    let page = capture.page.load(Ordering::Acquire);
+    let Some(folder) = app
+        .dialog()
+        .file()
+        .set_parent(&window)
+        .blocking_pick_folder()
+    else {
+        return Ok(None);
+    };
+    let folder = folder
+        .into_path()
+        .map_err(|e| e.to_string())?
+        .canonicalize()
+        .map_err(|_| "无法读取所选文件夹。")?;
+    if capture.page.load(Ordering::Acquire) != page {
+        return Err("窗口已切换，请重新选择截屏文件夹。".into());
+    }
+    if !folder.is_dir() {
+        return Err("所选位置不是文件夹。".into());
+    }
+    let mut seed = [0u8; 16];
+    getrandom::fill(&mut seed).map_err(|_| "无法生成文件夹授权。")?;
+    let id: String = seed.iter().map(|b| format!("{b:02x}")).collect();
+    let name = folder.to_string_lossy().into_owned();
+    *capture.folder.lock().map_err(|_| "文件夹授权不可用。")? = Some((id.clone(), folder));
+    Ok(Some(Folder { id, name }))
+}
+
+fn default_root(app: &AppHandle) -> Result<PathBuf, String> {
+    #[cfg(feature = "top-ci")]
+    if let Some(path) = std::env::var_os("DKDS_TOP_QA_DIR") {
+        return Ok(PathBuf::from(path).join("screenshots"));
+    }
+    app.path()
+        .picture_dir()
+        .map(|path| path.join("DK Data Studio"))
+        .map_err(|_| "无法读取系统图片目录。".into())
+}
+
+#[tauri::command]
+pub async fn capture_screenshot(
+    app: AppHandle,
+    window: WebviewWindow,
+    capture: State<'_, CaptureState>,
+    name: String,
+    directory_id: Option<String>,
+) -> Result<Shot, String> {
+    local_main(&window)?;
+    if !window.is_visible().map_err(|e| e.to_string())?
+        || window.is_minimized().map_err(|e| e.to_string())?
+    {
+        return Err("请先还原 DKDS 主窗口。".into());
+    }
+    let size = window.inner_size().map_err(|e| e.to_string())?;
+    if size.width == 0
+        || size.height == 0
+        || size.width as u64 * size.height as u64 > screenshot_file::MAX_PIXELS
+    {
+        return Err("窗口分辨率超出截屏限制。".into());
+    }
+    if capture.busy.swap(true, Ordering::AcqRel) {
+        return Err("正在截取窗口。".into());
+    }
+    let _busy = Capturing(&capture.busy);
+    let root = if let Some(id) = directory_id {
+        capture
+            .folder
+            .lock()
+            .map_err(|_| "文件夹授权不可用。")?
+            .as_ref()
+            .filter(|(known, _)| *known == id)
+            .map(|(_, path)| path.clone())
+            .ok_or("请重新选择截屏文件夹。")?
+    } else {
+        default_root(&app)?
+    };
+    let page = capture.page.load(Ordering::Acquire);
+    let bytes = own_webview_png(window.clone()).await?;
+    local_main(&window)?;
+    if capture.page.load(Ordering::Acquire) != page {
+        return Err("窗口已切换，未保存截屏。".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        screenshot_file::save_png(&root, &name, &bytes).map(|path| Shot {
+            path: path.to_string_lossy().into_owned(),
+        })
+    })
+    .await
+    .map_err(|_| "截屏保存任务未完成。")?
+}
+
+#[cfg(windows)]
+async fn own_webview_png(window: WebviewWindow) -> Result<Vec<u8>, String> {
+    use tokio::sync::oneshot;
+    use webview2_com::{
+        CapturePreviewCompletedHandler,
+        Microsoft::Web::WebView2::Win32::COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG,
+    };
+    use windows::Win32::{
+        Foundation::HGLOBAL,
+        System::Com::{
+            StructuredStorage::CreateStreamOnHGlobal, STATFLAG_NONAME, STATSTG, STREAM_SEEK_SET,
+        },
+    };
+    let (complete, wait) = oneshot::channel();
+    window
+        .with_webview(move |webview| {
+            // Use only this window's WebView2 instance: no screen, other process,
+            // device-picker or remote target. COM objects stay on its UI thread.
+            let begin = || -> windows::core::Result<()> {
+                let core = unsafe { webview.controller().CoreWebView2()? };
+                let stream = unsafe { CreateStreamOnHGlobal(HGLOBAL::default(), true)? };
+                let copy = stream.clone();
+                let handler = CapturePreviewCompletedHandler::create(Box::new(move |result| {
+                    let pixels = (|| -> Result<Vec<u8>, String> {
+                        result.map_err(|_| "WebView2 截屏未完成。")?;
+                        unsafe {
+                            let mut stat = STATSTG::default();
+                            copy.Stat(&mut stat, STATFLAG_NONAME)
+                                .map_err(|_| "无法读取截屏大小。")?;
+                            let count =
+                                usize::try_from(stat.cbSize).map_err(|_| "截屏数据超过限制。")?;
+                            if count == 0 || count > screenshot_file::MAX_PNG {
+                                return Err("截屏无内容或超过大小限制。".into());
+                            }
+                            copy.Seek(0, STREAM_SEEK_SET, None)
+                                .map_err(|_| "无法读取截屏。")?;
+                            let mut bytes = vec![0u8; count];
+                            let mut got = 0u32;
+                            copy.Read(bytes.as_mut_ptr().cast(), count as u32, Some(&mut got))
+                                .ok()
+                                .map_err(|_| "无法读取截屏。")?;
+                            if got as usize != count {
+                                return Err("截屏数据不完整。".into());
+                            }
+                            Ok(bytes)
+                        }
+                    })();
+                    let _ = complete.send(pixels);
+                    Ok(())
+                }));
+                unsafe {
+                    core.CapturePreview(
+                        COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG,
+                        &stream,
+                        &handler,
+                    )?;
+                }
+                Ok(())
+            };
+            if let Err(error) = begin() {
+                eprintln!("[DKDS capture] {error}");
+            }
+        })
+        .map_err(|_| "无法访问当前窗口。")?;
+    tokio::time::timeout(std::time::Duration::from_secs(8), wait)
+        .await
+        .map_err(|_| "WebView2 截屏超时。")?
+        .map_err(|_| "WebView2 截屏未启动。")?
+}
+#[cfg(not(windows))]
+async fn own_webview_png(_window: WebviewWindow) -> Result<Vec<u8>, String> {
+    Err("此预览仅支持 Windows 窗口截屏。".into())
+}

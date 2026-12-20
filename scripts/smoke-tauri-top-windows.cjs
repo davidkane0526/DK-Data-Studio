@@ -2,7 +2,7 @@
 // Start only the CI fixture binary. It self-tests via the native host, emits
 // its failing assertion to the console and exits; no debugger is involved.
 const {spawnSync}=require('node:child_process');
-const {mkdtempSync,rmSync}=require('node:fs');
+const {mkdtempSync,rmSync,readdirSync,readFileSync}=require('node:fs');
 const {tmpdir}=require('node:os');
 const {join,resolve}=require('node:path');
 const compat=require('./tauri-project-compat-fixture.cjs');
@@ -37,6 +37,17 @@ try{
     throw Error('Windows test process exited without a completed native TOP result.');
   if(!child.stdout?.includes('Native ZIP lifecycle: '+phase))
     throw Error('Native ZIP '+phase+' did not load and activate.');
+  if(phase==='install'){
+    if(!child.stdout?.includes('Native window PNG captured without overwrite.'))
+      throw Error('Windows own-window capture proof is missing.');
+    const dir=join(qa,'screenshots'),names=readdirSync(dir).filter(name=>name.endsWith('.png'));
+    if(names.length!==2||!names.some(name=>name.endsWith('-2.png')))throw Error('Windows screenshot collision test did not preserve both files.');
+    for(const name of names){
+      const bytes=readFileSync(join(dir,name));
+      if(bytes.subarray(0,8).toString('hex')!=='89504e470d0a1a0a'||bytes.readUInt32BE(16)<320||bytes.readUInt32BE(20)<200)
+        throw Error('Windows capture is not a real DKDS-window PNG.');
+    }
+  }
   if(phase==='install'&&!child.stdout?.includes('Native chrome: custom frame, maximize, restore and protected cancel passed.'))
     throw Error('Windows custom titlebar parity test is missing.');
   if(phase==='install'&&!child.stdout?.includes('Native external TOP: scoped scripts, project isolation, parameter and append-only result passed.'))
