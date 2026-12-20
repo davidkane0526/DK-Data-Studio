@@ -7,18 +7,30 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::HashSet,
     net::{IpAddr, Ipv4Addr},
-    sync::Arc,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
 };
 use tauri::{AppHandle, Manager, State, WebviewWindow};
 
 #[derive(Default)]
 pub struct LanWeb {
-    service: tokio::sync::Mutex<Option<Service>>,
+    service: Arc<tokio::sync::Mutex<Option<Service>>>,
+    retired: AtomicBool,
 }
 impl LanWeb {
     pub fn retire(&self) {
+        self.retired.store(true, Ordering::Release);
         if let Ok(mut active) = self.service.try_lock() {
             active.take();
+        } else {
+            let service = Arc::clone(&self.service);
+            tauri::async_runtime::spawn(async move {
+                if let Some(active) = service.lock().await.take() {
+                    active.shutdown().await;
+                }
+            });
         }
     }
 }
@@ -103,6 +115,9 @@ pub async fn lan_web_service(
     local_main(&window)?;
     let mut active = lan.service.lock().await;
     local_main(&window)?;
+    if lan.retired.load(Ordering::Acquire) {
+        return Err("主窗口已关闭。".into());
+    }
     let addresses = interfaces();
     let mut error = String::new();
     match request {
@@ -134,7 +149,11 @@ pub async fn lan_web_service(
                     .parse::<Ipv4Addr>()
                     .map_err(|_| "无效的 IPv4 地址。")?;
                 match Service::start(ip, port, no_key, assets(&app)).await {
-                    Ok(s) if local_main(&window).is_ok() => *active = Some(s),
+                    Ok(s)
+                        if !lan.retired.load(Ordering::Acquire) && local_main(&window).is_ok() =>
+                    {
+                        *active = Some(s)
+                    }
                     Ok(s) => {
                         s.shutdown().await;
                         return Err("主窗口已关闭。".into());

@@ -387,7 +387,7 @@ function presentMobileLanService(panel){
 }
 
 async function showLanWebPanel(){
-  if(!lanWebApi()?.lanWebGetStatus||window.electronAPI?.isWebClient)return false;
+  if(!lanWebApi()?.lanWebGetStatus||(!window.DKDSTauriLanWebHost&&window.electronAPI?.isWebClient))return false;
   const panel=$('#lanWebPanel');
   if(!panel)return false;
   presentMobileLanService(panel);

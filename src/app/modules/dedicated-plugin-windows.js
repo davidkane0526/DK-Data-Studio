@@ -400,7 +400,7 @@ async function initializePluginArchitecture(){
     statusIndicators:{
       'builtin.status-monitor':{version:'1.3.9',entry:'plugins/status-monitor/plugin.js',unavailableIndicators}
     },
-    isWebClient:!!window.electronAPI?.isWebClient,
+    isWebClient:!tauriPreview&&!!window.electronAPI?.isWebClient,
     renderActivityNavigation:()=>window.DKDSDesktopPresentationShell?.renderNavigation?.({isAuxiliaryWindow:false}),
     getRuntimeStatus,
     getLanWebStatus,

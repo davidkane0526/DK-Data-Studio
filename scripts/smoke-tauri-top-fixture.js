@@ -179,6 +179,10 @@
       }
       if(phase==='install'){
         const lan=window.DKDSTauriLanWebHost;
+        const lanPanel=document.querySelector('#lanWebPanel');
+        if(lanPanel?.classList.contains('hidden'))document.querySelector('#lanWebBtn')?.click();
+        await waitFor('existing LAN UI in Tauri',()=>lanPanel&&!lanPanel.classList.contains('hidden')&&document.querySelector('#lanWebBindAddress')?.options.length);
+        document.querySelector('#lanWebMinimizeBtn')?.click();
         const initial=await lan?.lanWebGetStatus();
         if(!initial||initial.running||!initial.interfaces?.includes('127.0.0.1'))throw Error('Native LAN service must default to off.');
         await mustReject(lan.lanWebSetSettings({enabled:true,noKey:false,port:45911,address:'0.0.0.0'}),'Native LAN allowed a wildcard bind.');

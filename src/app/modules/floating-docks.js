@@ -153,7 +153,7 @@ $('#importYNoneBtn').onclick=()=>{
 };
 
 $('#lanWebBtn').onclick=async()=>{
-  if(!lanWebApi()?.lanWebGetStatus||window.electronAPI?.isWebClient)return;
+  if(!lanWebApi()?.lanWebGetStatus||(!window.DKDSTauriLanWebHost&&window.electronAPI?.isWebClient))return;
   const panel=$('#lanWebPanel');
   if(panel.classList.contains('hidden'))await showLanWebPanel();
   else hideLanWebPanel({announce:false});
