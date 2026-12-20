@@ -32,7 +32,7 @@ const source=`DKDSPlugins.define(${JSON.stringify(manifest)},async ctx=>{
     try{ctx.data.artifacts.remove('external-top-prior');}catch{protection++;}
     try{ctx.data.artifacts.upsert(row('external-top-prior',-1));}catch{protection++;}
     el.textContent=String(protection);
-    if(protection===2)ctx.data.artifacts.add(row('external-top-result',41));
+    if(protection===2)ctx.data.artifacts.add(row('external-top-result',Number(result.dataset.fixtureReading??41)));
   };
   field.onchange=()=>{value=Number(field.value);ctx.project.capture();};
   function sync(){field.value=String(value);}

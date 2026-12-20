@@ -10,6 +10,8 @@
   const events=new Map();
   channel.onmessage=({data})=>{if(data?.type)events.set(data.type,data.message||true);};
   const invoke=(command,args)=>window.__TAURI__.core.invoke(command,args);
+  const device=(action,options={})=>invoke('device_fixture',{request:{action,...options}});
+  async function mustReject(task,text){if(await task.then(()=>true,()=>false))throw Error(text);}
   const voltage=()=>window.DKDSPlugins?.project?.serialize?.({})?.[plugin]?.[activity]?.channels?.Vd?.params?.voltageMax;
   async function waitFor(label, read){
     const deadline=Date.now()+25000;
@@ -79,13 +81,26 @@
         document.querySelector('#fixtureTopSeed').click();
         if(window.__dkdsTopFixtureRead().prior!==31)throw Error('original project data not seeded');
         const ownerTab=()=>document.querySelector('#projectTabs .project-tab');
+        const projectTabId=ownerTab().dataset.tabId;
+        const first=(await device('open',{projectTabId})).generation;
+        if((await device('identify',{projectTabId,generation:first})).identity!=='DKDS-SIM')
+          throw Error('original project did not connect to the built-in simulator');
+        if((await device('open',{projectTabId})).generation!==first)throw Error('same owner opened a duplicate device session');
+        await mustReject(device('dropLink',{projectTabId,generation:first}),'half reply was accepted as a complete sample');
+        if((await device('state',{projectTabId})).generation!==null)throw Error('failed socket is still present');
+        const generation=(await device('open',{projectTabId})).generation;
+        if(first===generation)throw Error('reconnect reused stale device session');
+        await mustReject(device('read',{projectTabId,generation:first}),'old device generation accepted after reconnect');
         if(await window.DKDSPlugins.activities.set(extActivity)!=='window')throw Error('external TOP did not open as a native window');
         await waitFor('external TOP is open and isolated',()=>events.has('external-started'));
         const pkg=(await invoke('plugin_zip_list')).packages.find(p=>p.manifest.id===ext);
         document.querySelector('#newProjectTabBtn').click();
         await waitFor('second project active',()=>document.querySelectorAll('#projectTabs .project-tab').length===2&&
           window.__dkdsTopFixtureRead().prior===undefined);
-        channel.postMessage({type:'external-go',message:pkg.scriptBase});
+        const otherId=document.querySelector('#projectTabs .project-tab.selected').dataset.tabId;
+        if(otherId===projectTabId)throw Error('project never switched');
+        await mustReject(device('open',{projectTabId:otherId}),'another project stole the device session');
+        channel.postMessage({type:'external-go',message:{scriptBase:pkg.scriptBase,generation,otherId}});
         await waitFor('external TOP handback complete',()=>events.has('external-edited')&&!window.DKDSTauriActivityHost.hasSessions());
         const other=window.__dkdsTopFixtureRead();
         if(other.value!==1||other.prior!==undefined||other.result!==undefined)throw Error('external TOP wrote to another project');
@@ -96,7 +111,12 @@
         });
         if(await window.DKDSPlugins.activities.set(extActivity)!=='window')throw Error('external TOP reopen failed');
         await waitFor('external TOP reopened with persisted parameter',()=>events.has('external-reopened')&&!window.DKDSTauriActivityHost.hasSessions());
+        if((await device('state',{projectTabId})).generation!==generation||(await device('read',{projectTabId,generation})).value!==41)
+          throw Error('closing a workbench changed its original shared device session');
+        if(!(await device('close',{projectTabId,generation})).closed)throw Error('device close failed');
+        await mustReject(device('read',{projectTabId,generation}),'disconnected simulator issued a sample');
         chromeProof+=' Native external TOP: scoped scripts, project isolation, parameter and append-only result passed.';
+        chromeProof+=' Native device: loopback reconnect, one project session across windows, stale rejection and result handback passed.';
       }
       await invoke('top_fixture_report',{passed:true,message:'Native TOP: open, reuse, scoped IPC, parameter edit, acknowledgment and reopen passed. Native ZIP lifecycle: '+phase+chromeProof});
     }else{
@@ -118,7 +138,12 @@
           channel.postMessage({type:'external-reopened'});
         }else{
           channel.postMessage({type:'external-started'});
-          const mainScriptBase=await waitFor('bound owner has switched tabs',()=>events.get('external-go'));
+          const {scriptBase:mainScriptBase,generation,otherId}=await waitFor('bound owner has switched tabs',()=>events.get('external-go'));
+          if((await device('state')).generation!==generation)throw Error('child cannot reuse its original device session');
+          await mustReject(device('state',{projectTabId:otherId}),'child can claim a different project device');
+          await mustReject(device('open'),'child opened a device socket');
+          const sample=await device('read',{generation});
+          if(sample.value!==41)throw Error('native simulator sample did not reach child');
           await new Promise((resolve,reject)=>{
             const tag=document.createElement('script');
             tag.crossOrigin='anonymous';tag.src=mainScriptBase+'support.js';
@@ -127,7 +152,9 @@
             document.head.append(tag);
           });
           field.value='9';field.dispatchEvent(new Event('change',{bubbles:true}));
-          document.querySelector('#fixtureTopAppend').click();
+          const append=document.querySelector('#fixtureTopAppend');
+          append.dataset.fixtureReading=sample.value;
+          append.click();
           if(document.querySelector('#fixtureTopProtection').textContent!=='2'||read().result!==41||read().prior!==31)
             throw Error('original artifact protection or new result failed');
           channel.postMessage({type:'external-edited'});
@@ -135,6 +162,7 @@
         document.querySelector('#pluginWindowCloseBtn').click();
         return;
       }
+      await mustReject(device('state'),'another independent window accessed the simulator');
       if(voltage()===7.25){
         channel.postMessage({type:'reopened'});
       }else{

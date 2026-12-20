@@ -58,6 +58,15 @@ fn child_session<'a>(label: &str, slot: &'a mut Option<Session>) -> Result<&'a m
         .ok_or_else(|| "Unknown or stale native dedicated window".into())
 }
 
+#[cfg(feature="top-ci")]
+pub fn fixture_device_owner(window:&WebviewWindow)->Result<String,String>{
+    local_child(window)?;
+    let windows=window.state::<ActivityWindows>();
+    let mut slot=windows.lock()?;
+    child_session(window.label(),&mut slot)?.fixture_device_owner().map(str::to_owned)
+        .ok_or_else(||"not the active simulator workspace".into())
+}
+
 #[tauri::command]
 pub async fn activity_window_open(
     app: AppHandle, window: WebviewWindow, request: OpenRequest,

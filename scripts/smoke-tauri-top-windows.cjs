@@ -25,6 +25,8 @@ try{
     throw Error('Windows custom titlebar parity test is missing.');
   if(phase==='install'&&!child.stdout?.includes('Native external TOP: scoped scripts, project isolation, parameter and append-only result passed.'))
     throw Error('Windows external TOP transfer test is missing.');
+  if(phase==='install'&&!child.stdout?.includes('Native device: loopback reconnect, one project session across windows, stale rejection and result handback passed.'))
+    throw Error('Windows simulator transport test is missing.');
   console.log('PASS native ZIP: '+phase);
   }
 }catch(error){

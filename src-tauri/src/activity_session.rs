@@ -127,6 +127,11 @@ impl Session {
         self.external.as_ref()?.script(path)
     }
 
+    #[cfg(feature="top-ci")]
+    pub fn fixture_device_owner(&self)->Option<&str>{
+        (self.phase==Phase::Ready&&self.plugin_id=="org.dkds.fixture.nativetop").then_some(self.tab_id.as_str())
+    }
+
     pub fn corresponds_to(&self, request: &OpenRequest) -> bool {
         self.activity_id == request.activity_id() && self.tab_id == request.project_tab_id()
     }

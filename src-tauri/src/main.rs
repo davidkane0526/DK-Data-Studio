@@ -13,6 +13,9 @@ mod window_catalog;
 mod activity_session;
 mod activity_windows;
 mod external_activity;
+mod device_fixture;
+#[cfg(any(test,feature="top-ci"))]
+mod device_transport;
 mod plugin_stage;
 mod plugin_stage_ipc;
 mod plugin_zip;
@@ -95,7 +98,10 @@ fn main() {
     tauri::Builder::default()
         .setup(|app| {
             #[cfg(feature = "top-ci")]
-            plugin_stage_ipc::seed_ci_zip(app.handle())?;
+            {
+                plugin_stage_ipc::seed_ci_zip(app.handle())?;
+                app.manage(device_fixture::Fixture::start()?);
+            }
             #[cfg(not(feature = "top-ci"))]
             let _ = app;
             Ok(())
@@ -172,7 +178,7 @@ fn main() {
             activity_windows::activity_window_open, activity_windows::activity_window_bootstrap,
             activity_windows::activity_window_ready, activity_windows::activity_window_failed,
             activity_windows::activity_window_control, activity_windows::activity_window_submit_snapshot,
-            activity_windows::activity_window_take_snapshot, activity_windows::activity_window_ack_snapshot,
+            activity_windows::activity_window_take_snapshot, activity_windows::activity_window_ack_snapshot, device_fixture::device_fixture,
         ])
         .run(tauri::generate_context!())
         .expect("launch native DKDS Tauri preview");
