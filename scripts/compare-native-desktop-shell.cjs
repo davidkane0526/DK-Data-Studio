@@ -41,7 +41,7 @@ function img(name,file){
   assert.ok(format[0]>=800&&format[1]>=550,name+' has unexpected dimensions.');
   return format;
 }
-for(const [i,stage] of ['shell','manage'].entries()){
+for(const [i,stage] of ['shell','manage','data-center','workbench'].entries()){
   const a=e.samples[i],b=t.samples[i];
   assert.equal(a.stage,stage);assert.equal(b.stage,stage);
   for(const control of ['caption','brand','projectTabs','save','minimize','maximize','close','status','dataCenter']){
@@ -49,6 +49,15 @@ for(const [i,stage] of ['shell','manage'].entries()){
   }
   assert.equal(a.controls.manageMenu.visible,stage==='manage');
   assert.equal(b.controls.manageMenu.visible,stage==='manage');
+  if(stage==='data-center'){
+    for(const key of ['dataBody','sample','table','workflowBody'])
+      assert.ok(a.controls[key].visible&&b.controls[key].visible,'Data Center anchor missing: '+key);
+    assert.equal(a.controls.selected.label,'Synthetic IV');
+    assert.equal(b.controls.selected.label,'Synthetic IV');
+  }
+  if(stage==='workbench')
+    assert.ok(a.controls.analysis.visible&&b.controls.analysis.visible,'Embedded resonance workbench missing.');
+
   for(const key of ['viewport','dpr','lang','darkSystem'])diff(stage,'capture',key,a[key],b[key]);
   for(const key of new Set([...Object.keys(a.controls),...Object.keys(b.controls)]))
     for(const prop of ['visible','label','box','color','background','disabled'])
@@ -69,7 +78,7 @@ assert.ok(observedInitial.tauri,'Missing observed Tauri launch dimensions.');
 
 diff('defaults','native window','minimumSize',e.defaults.minimum,[config.minWidth,config.minHeight]);
 fs.writeFileSync(path.join(out,'comparison.json'),JSON.stringify({
-  baseline:actual,candidate:process.env.GITHUB_SHA,scope:'renderer shell and management menu',
+  baseline:actual,candidate:process.env.GITHUB_SHA,scope:'shell, management menu, embedded Data Center and embedded resonance workbench',
   sameCaptureConditions:!findings.some(f=>f.control==='capture'),declaredWindow:[w,h,minW,minH],observedInitial,findings,electron:e.samples,tauri:t.samples
 },null,2),{flag:'wx'});
 console.log(`CAPTURED native DKDS Electron and WebView2 shell, ${findings.length} reported differences (not a parity pass).`);

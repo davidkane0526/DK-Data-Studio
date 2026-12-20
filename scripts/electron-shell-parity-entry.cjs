@@ -21,7 +21,7 @@ app.on('browser-window-created',(_,win)=>{
       win.setContentSize(1200,760);
       win.webContents.setZoomFactor(1);
       const samples=[];
-      for(const stage of ['shell','manage']){
+      for(const stage of ['shell','manage','data-center','workbench']){
         samples.push(await win.webContents.executeJavaScript(source+'('+JSON.stringify(stage)+')'));
         const image=await win.webContents.capturePage();
         if(image.isEmpty())throw Error('Electron captured an empty surface.');

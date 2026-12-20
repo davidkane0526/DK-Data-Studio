@@ -3,7 +3,7 @@
   const invoke=(command,args)=>window.__TAURI__.core.invoke(command,args);
   try{
     const samples=[];
-    for(const stage of ['shell','manage']){
+    for(const stage of ['shell','manage','data-center','workbench']){
       samples.push(await globalThis.__dkdsNativeShellProbe(stage));
       const shot=await invoke('capture_screenshot',{name:'tauri-'+stage+'.png'});
       if(!shot?.path?.endsWith('.png'))throw Error('Missing native capture for '+stage);

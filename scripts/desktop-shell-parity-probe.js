@@ -4,7 +4,11 @@
     caption:'.topbar',brand:'.topbar .brand',projectTabs:'#projectTabs',save:'#saveProjectBtn',
     minimize:'#windowMinimizeBtn',maximize:'#windowMaximizeBtn',close:'#windowCloseBtn',
     workspace:'#primaryActivityBar',dataCenter:'#dataCenterSystemBtn',status:'#statusBar',
-    manage:'#manageMenuBtn',manageMenu:'#manageMenu',pluginManager:'#pluginManagerBtn'
+    manage:'#manageMenuBtn',manageMenu:'#manageMenu',pluginManager:'#pluginManagerBtn',
+    dataBody:'.data-center-body',artifacts:'#dcArtifactList',sample:'.dc-artifact-item[data-artifact-id="parity-iv"]',
+    selected:'#dcActiveName',table:'#dcTablePreview',formula:'#dcFormulaTab',workflow:'#dcWorkflowTab',
+    workflowBody:'#dcWorkflowPane',provenance:'#dcProvenanceTab',
+    analysis:'#resonanceDedicatedPage .resonance-parity-host',analysisPanel:'#resonanceDedicatedPage .respar-inspector-section'
   };
   const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
   const el=name=>document.querySelector(selectors[name]);
@@ -33,6 +37,34 @@
     await until(()=>read(el('manageMenu')).visible,'software management menu');
     if(!/TCP\/IP/.test(el('manageMenu').innerText)||!el('manageMenu').innerText.includes('AI Agent / MCP'))
       throw Error('Connectivity commands missing from the management menu.');
+  }else if(stage==='data-center'||stage==='workbench'){
+    if(read(el('manageMenu')).visible)el('manage').click();
+    const call=(id,args={})=>window.DKDSKernel.call(id,args,{source:'view'});
+    const id='parity-iv',name='Synthetic IV';
+    if(stage==='data-center'){
+      const values=[[-2,-1,0,1,2],[-4,-2,0,2,4]];
+      await call('data.artifacts.upsert',{artifact:window.DKDSData.createTable({
+        id,name,semanticType:'science.transport.iv',metadata:{synthetic:true},
+        columns:[{id:'vd',name:'Vd',unit:'V',role:'x',values:values[0]},
+          {id:'id',name:'Id',unit:'A',role:'y',values:values[1]}]
+      })});
+      await call('ui.activity.activate',{id:'data-center'});
+      await until(()=>read(el('dataBody')).visible&&read(el('sample')).visible,'embedded Data Center synthetic row');
+      el('sample').click();
+      await until(()=>el('selected')?.textContent===name&&
+        el('table')?.querySelectorAll('tbody tr').length===5,'data-center table preview');
+      const cells=Array.from(el('table').querySelectorAll('tbody tr')).map(row=>row.innerText.trim().split(/\s+/));
+      if(JSON.stringify(cells)!==JSON.stringify(values[0].map((value,i)=>[i+1,value,values[1][i]].map(String))))
+        throw Error('Synthetic Data Center displayed different values: '+JSON.stringify(cells));
+      el('workflow').click();
+      await until(()=>read(el('workflowBody')).visible,'workflow tab');
+    }else{
+      await call('ui.activity.activate',{id:'resonance'});
+      await until(()=>read(el('analysis')).visible&&!read(el('dataBody')).visible,'embedded resonance workbench');
+      const stored=await call('data.artifacts.get',{id});
+      if(stored?.rowCount!==5||stored?.columns?.[1]?.values?.[4]!==4)
+        throw Error('Changing workbench mutated the synthetic project artifact.');
+    }
   }else if(stage!=='shell')throw Error('Unknown desktop visual fixture stage.');
   await document.fonts.ready;
   await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
