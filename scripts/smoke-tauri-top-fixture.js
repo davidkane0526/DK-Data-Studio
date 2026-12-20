@@ -101,12 +101,6 @@
         window.DKDSTauriActivityHost?.experimentalEnabled &&
         window.DKDSPlugins?.activities?.list?.().some(row=>row.id===activity));
       const phase=globalThis.__dkdsNativeZipQaPhase;
-      if(phase==='mcp-close'){
-        await window.DKDSConnectivity.mcp.start('dkds-local-fixture');
-        await invoke('mcp_fixture_probe',{probe:'note-close'});
-        document.querySelector('#windowCloseBtn').click();
-        return;
-      }
       if(phase==='install'){
         const chrome=await waitFor('original custom chrome visible',()=>{
           const bar=document.querySelector('#windowCommandbar');
@@ -130,6 +124,37 @@
       if(await open()!=='window')throw Error('native reopen was rejected');
       await waitFor('reopen and second acknowledged close',()=>events.has('reopened') &&
         !window.DKDSTauriActivityHost.hasSessions());
+      if(phase==='mcp-close'){
+        // The scratch project was actually edited above. Exercise the real
+        // unsaved-data prompts, rather than silently waiting for them.
+        const mcp=window.DKDSConnectivity.mcp;
+        const command=()=>invoke('main_window_chrome',{action:'close'});
+        const dialog=()=>document.querySelector('.dkds-dialog[aria-modal="true"]:has(button[data-dialog-action="discard"])');
+        const probe=name=>invoke('mcp_fixture_probe',{probe:name});
+        await mcp.start('dkds-local-fixture');
+        if((await probe('initialize')).status!==200)throw Error('MCP is not responsive before protected close');
+        await command();
+        const first=await waitFor('active MCP unsaved close prompt',dialog);
+        first.querySelector('button[data-dialog-action="cancel"]').click();
+        await waitFor('active MCP cancel preserves dirty project',()=>!dialog()&&voltage()===7.25);
+        if((await probe('initialize')).status!==200)throw Error('MCP stopped after cancelling protected close');
+        // Cancelled UI may hide just before native IPC invalidates the old
+        // request. Retry the native close, but do not skip the fresh prompt.
+        let second,next=0;
+        const until=Date.now()+12000;
+        while(Date.now()<until&&!second){
+          if(Date.now()>=next){await command();next=Date.now()+500;}
+          await pause(100);
+          second=dialog();
+        }
+        if(!second)throw Error('MCP-active repeat close did not display the unsaved prompt');
+        await probe('note-close');
+        second.querySelector('button[data-dialog-action="discard"]').click();
+        // This timer exists only in the disposable QA binary. If it fires,
+        // reporting failure exits nonzero and cannot be counted as a pass.
+        setTimeout(()=>void invoke('top_fixture_report',{passed:false,message:'MCP-active native window did not exit after accepting the scratch-project prompt.'}),12000);
+        return;
+      }
       let chromeProof=await testMcp(phase);
       if(phase==='install'){
         const discard=()=>document.querySelector('.dkds-dialog[aria-modal="true"] button[data-dialog-action="discard"]');

@@ -18,7 +18,9 @@ try{
   if(child.error)throw child.error;
   if(child.status!==0)throw Error('Native TOP test exited: '+(child.status??child.signal));
   if(phase==='mcp-close'){
-    if(!child.stdout?.includes('Native MCP active: testing the protected clean window close.'))throw Error('Native MCP active close was not exercised.');
+    if(!child.stdout?.includes('Native MCP active: cancel kept the service; accepting the scratch-project close prompt.')||
+       !child.stdout?.includes('Native MCP close: project guard authorized shutdown and listener was retired.'))
+      throw Error('Native MCP active close did not complete through the normal project guard.');
     console.log('PASS native MCP active window close');
     continue;
   }

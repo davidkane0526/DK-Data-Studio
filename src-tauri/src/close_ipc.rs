@@ -84,6 +84,10 @@ pub async fn project_close_response(window: WebviewWindow, token: String, allow:
             // The renderer has approved this one close. Retire MCP pending
             // requests before destroying WebView2, not while asking consent.
             target.state::<crate::mcp_host::McpHost>().invalidate();
+            #[cfg(feature = "top-ci")]
+            if std::env::var("DKDS_TOP_QA_PHASE").as_deref() == Ok("mcp-close") {
+                println!("Native MCP close: project guard authorized shutdown and listener was retired.");
+            }
             // Reentering Window::close would emit a second CloseRequested.
             if let Err(error) = target.destroy() {
                 eprintln!("[DKDS Tauri close] {error}");

@@ -4,7 +4,9 @@ use crate::{
 };
 use serde_json::{json, Value};
 use std::path::PathBuf;
-use tauri::{AppHandle, Manager, State, WebviewWindow};
+use tauri::{AppHandle, State, WebviewWindow};
+#[cfg(not(feature = "top-ci"))]
+use tauri::Manager;
 
 fn config_path(app: &AppHandle, window: &WebviewWindow) -> Result<PathBuf, String> {
     crate::local_main(window)?;
@@ -113,7 +115,7 @@ pub async fn mcp_fixture_probe(
         return Err("Native MCP fixture not running.".into());
     }
     if probe == "note-close" {
-        println!("Native MCP active: testing the protected clean window close.");
+        println!("Native MCP active: cancel kept the service; accepting the scratch-project close prompt.");
         return Ok(Value::Null);
     }
     let url = format!("http://127.0.0.1:{}{}", status.port, mcp_http::PATH);
