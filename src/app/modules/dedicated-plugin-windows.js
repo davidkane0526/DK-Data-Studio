@@ -127,11 +127,19 @@ async function openTauriActivityWindow(host,tab,activityId){
       });
     }
   });
+  const live=spec.artifactHydration==='live';
+  const readAppendedArtifact=live?(known,seenRevision)=>{
+    if(!stillBound())throw new Error('原工程已更换，停止向独立窗口同步数据。');
+    const revision=artifactStore.revision();
+    if(revision===seenRevision)return null;
+    const candidate=artifactStore.listMetadata({includeTransient:false}).find(row=>!known.has(row.id));
+    return {revision,artifact:candidate?artifactStore.get(candidate.id):null};
+  }:null;
   return host.connect({
     activityId,projectTabId:tab.id,title:tab.title,project,
-    artifactSnapshot:spec.artifactHydration==='live'?snapshotArtifactRows():null,
+    artifactSnapshot:live?artifactStore.list({includeTransient:true}):null,
     artifactRevision:Number(artifactStore.revision?.()||0)
-  },apply,setStatus);
+  },apply,setStatus,readAppendedArtifact);
 }
 
 async function openPluginActivityWindow(activityId){

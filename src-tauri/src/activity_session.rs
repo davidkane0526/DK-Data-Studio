@@ -60,6 +60,9 @@ pub struct Session {
     bootstrap: Value,
     phase: Phase,
     pending: Option<(String, Value)>,
+    live_owner_artifacts: bool,
+    owner_ack: u64,
+    owner_pending: Option<(u64, Value)>,
 }
 
 fn bounded_project_key(value: &str) -> bool {
@@ -94,6 +97,8 @@ impl Session {
             return Err("Invalid dedicated project bootstrap".into());
         }
         let persistence = spec["persistence"].as_str().unwrap_or("project").to_owned();
+        let live_owner_artifacts = persistence == "project" && spec["artifactHydration"] == "live"
+            && request.artifact_snapshot.is_some();
         let bootstrap = json!({
             "activityId": request.activity_id,
             "projectTabId": request.project_tab_id,
@@ -115,6 +120,9 @@ impl Session {
             bootstrap,
             phase: Phase::Loading,
             pending: None,
+            live_owner_artifacts,
+            owner_ack: 0,
+            owner_pending: None,
         })
     }
 
@@ -194,11 +202,38 @@ impl Session {
         Ok(())
     }
 
+    pub fn push_owner_artifact(&mut self, sequence: u64, artifact: Value) -> Result<(), String> {
+        if self.phase != Phase::Ready || !self.live_owner_artifacts || self.owner_pending.is_some()
+            || sequence == 0 || self.owner_ack.checked_add(1) != Some(sequence)
+            || artifact["transient"] == true
+            || !artifact["id"].as_str().is_some_and(|id| !id.is_empty() && id.len() <= 1024 && !id.chars().any(char::is_control))
+        {
+            return Err("Owner artifact was not accepted for this dedicated window".into());
+        }
+        limit_json(&artifact, TRANSFER_LIMIT)?;
+        self.owner_pending = Some((sequence, artifact));
+        Ok(())
+    }
+
+    pub fn pull_owner_artifact(&mut self, applied: u64) -> Result<Value, String> {
+        if !self.live_owner_artifacts || self.phase != Phase::Ready { return Ok(Value::Null); }
+        if self.owner_pending.as_ref().is_some_and(|(sequence, _)| *sequence == applied) {
+            self.owner_ack = applied;
+            self.owner_pending = None;
+        } else if applied != self.owner_ack {
+            return Err("Stale or mismatched owner artifact acknowledgment".into());
+        }
+        Ok(self.owner_pending.as_ref().map(|(sequence, artifact)| json!({
+            "sequence":sequence, "artifact":artifact
+        })).unwrap_or(Value::Null))
+    }
+
     pub fn take(&self) -> Value {
         if let Some((token, snapshot)) = &self.pending {
             return json!({ "state":"pending", "token":token, "snapshot":snapshot });
         }
-        json!({ "state":"open" })
+        let can_send = self.live_owner_artifacts && self.phase == Phase::Ready && self.owner_pending.is_none();
+        json!({ "state":"open", "canSendOwnerArtifact":can_send, "ownerArtifactAck":self.owner_ack })
     }
 
     pub fn ack(&mut self, token: &str, applied: bool) -> Result<bool, String> {
@@ -245,6 +280,31 @@ mod tests {
         assert!(serde_json::from_value::<FinalSnapshot>(json!({
             "pluginState": {}, "artifactDelta": null, "final":true
         })).is_ok());
+    }
+
+    #[test]
+    fn owner_delivery_is_bounded_to_live_ready_sessions_and_requires_matching_ack() {
+        let mut s = sample();
+        assert!(!s.take()["canSendOwnerArtifact"].as_bool().unwrap());
+        s.live_owner_artifacts = true;
+        let artifact = json!({"id":"owner-2","kind":"data.table"});
+        assert!(s.push_owner_artifact(1, artifact.clone()).is_err());
+        assert!(s.start_result(true));
+        assert!(s.push_owner_artifact(2, artifact.clone()).is_err());
+        assert!(s.push_owner_artifact(1, json!({"id":"draft","transient":true})).is_err());
+        s.push_owner_artifact(1, artifact.clone()).unwrap();
+        assert_eq!(s.take()["canSendOwnerArtifact"], false);
+        assert!(s.push_owner_artifact(2, artifact.clone()).is_err());
+        assert!(s.pull_owner_artifact(2).is_err());
+        assert_eq!(s.pull_owner_artifact(0).unwrap()["artifact"], artifact);
+        assert_eq!(s.pull_owner_artifact(0).unwrap()["sequence"], 1);
+        assert_eq!(s.close(Instant::now()), CloseAction::Capture);
+        assert!(s.pull_owner_artifact(1).unwrap().is_null());
+        s.cancel_capture();
+        assert!(s.pull_owner_artifact(1).unwrap().is_null());
+        assert_eq!(s.take()["ownerArtifactAck"], 1);
+        assert_eq!(s.take()["canSendOwnerArtifact"], true);
+        assert!(s.push_owner_artifact(1, artifact).is_err());
     }
 
     #[test]

@@ -43,7 +43,7 @@ try{
   if(child.error)throw child.error;
   if(child.status!==0)throw Error('Native TOP test exited: '+(child.status??child.signal));
   if(phase==='data-center-top'){
-    if(!child.stdout?.includes('PASS native Data Center TOP: source hydration, derived table handback to original tab and fresh reopen.'))
+    if(!child.stdout?.includes('PASS native Data Center TOP: live owner append, preserved local draft, original tab handback and fresh reopen.'))
       throw Error('Data Center independent window evidence is missing.');
     continue;
   }

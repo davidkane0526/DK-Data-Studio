@@ -124,3 +124,55 @@ test('the child can load only a safe URL from its native ZIP script base',async(
   assert.throws(()=>f.host.loadPackageScript('https://tauri.localhost/', 'plugin.js'),/无效/);
   assert.equal(fixture('/src/index.html',async()=>{}).host.loadPackageScript,undefined);
 });
+
+test('live owner waits for child acknowledgement, never resends acknowledged data, and reads its bound source',async()=>{
+  const delivered=[];
+  let native={state:'open',ownerArtifactAck:0,canSendOwnerArtifact:true};
+  let revision=4,source=[{id:'original'}];
+  const {host,poll}=fixture('/src/index.html',async(name,args)=>{
+    if(name==='activity_window_open')return {label:'native'};
+    if(name==='activity_window_take_snapshot')return native;
+    if(name==='activity_window_push_owner_artifact'){
+      delivered.push(json(args));
+      native={...native,canSendOwnerArtifact:false};
+      throw new Error('Simulated lost push response, after native accepted it');
+    }
+  },{enabled:true});
+  await host.connect({projectTabId:'bound',artifactRevision:4,artifactSnapshot:source.slice()},
+    ()=>false,()=>{},(known,seen)=>revision===seen?null:{revision,artifact:source.find(row=>!known.has(row.id))});
+  await poll();assert.equal(delivered.length,0);
+  revision++;source=[...source,{id:'owner-added'}];
+  await poll();await poll();
+  assert.deepEqual(delivered,[{label:'native',sequence:1,artifact:{id:'owner-added'}}]);
+  native={...native,ownerArtifactAck:1,canSendOwnerArtifact:true};
+  await poll();await poll();
+  assert.equal(delivered.length,1);
+});
+
+test('live child keeps a colliding draft, retries without acknowledging it, and protects accepted data',async()=>{
+  const seen=[],reports=[];
+  const local=new Map([['child-local',7],['later',99]]);
+  let response={sequence:1,artifact:{id:'later',value:4}};
+  const {host,poll}=fixture('/src/plugin-window/index.html',async(name,args)=>{
+    if(name==='activity_window_bootstrap')return {artifactSnapshot:[{id:'original'}]};
+    if(name==='activity_window_pull_owner_artifact'){seen.push(args.applied);return response;}
+  });
+  host.configureClose(()=>({final:true}),message=>reports.push(message));
+  await host.getActivityWindowBootstrap();
+  await host.markActivityWindowReady(row=>{
+    if(local.has(row.id))throw new Error('same ID');
+    local.set(row.id,row.value);
+  });
+  const api=host.protectArtifacts({remove:id=>local.delete(id)});
+  await poll();await poll();
+  assert.equal(local.get('later'),99);
+  assert.equal(reports.length,1);
+  assert.equal(api.remove('later'),true);
+  await poll();
+  assert.equal(local.get('later'),4);
+  assert.equal(local.get('child-local'),7);
+  assert.throws(()=>api.remove('later'),/已有工程数据/);
+  response=null;
+  await poll();
+  assert.deepEqual(seen,[0,0,0,1]);
+});

@@ -15,7 +15,7 @@
     const experimentalEnabled=document.documentElement.dataset.dkdsTauriTop==='enabled';
     let report=null;
     const hasTab=id=>opening.has(id)||[...sessions.values()].some(row=>row.tabId===id);
-    async function connect(request,apply,status){
+    async function connect(request,apply,status,readAppendedArtifact){
       if(!experimentalEnabled)return false;
       report=status;
       const tabId=request.projectTabId;
@@ -26,12 +26,25 @@
         if(typeof label!=='string'||!label)throw new Error('独立窗口没有返回有效的会话标识。');
         if(sessions.has(label))return response;
         const row={tabId,processed:null,timer:null};
+        const known=new Set((request.artifactSnapshot||[]).map(record=>record.id));
+        let sent=null,seenRevision=request.artifactRevision;
         sessions.set(label,row);
         const schedule=()=>{row.timer=setTimeout(poll,350);};
         async function poll(){
           try{
             const next=await invoke('activity_window_take_snapshot',{label});
             if(next?.state==='closed'){sessions.delete(label);return;}
+            if(next?.state==='open'&&readAppendedArtifact){
+              if(sent&&next.ownerArtifactAck===sent.sequence){known.add(sent.id);sent=null;}
+              if(next.canSendOwnerArtifact===true){
+                const update=readAppendedArtifact(known,seenRevision);
+                if(update?.artifact){
+                  const artifact=update.artifact,sequence=next.ownerArtifactAck+1;
+                  sent={sequence,id:artifact.id};
+                  await invoke('activity_window_push_owner_artifact',{label,sequence,artifact});
+                }else if(update)seenRevision=update.revision;
+              }
+            }
             if(next?.state==='pending'&&typeof next?.token==='string'&&next.token){
               if(row.processed?.token!==next.token){
                 let applied=false;
@@ -94,6 +107,28 @@
       if(document.body)document.body.inert=false;
       report?.(message);
     }
+    function startOwnerArtifactSync(applyOwnerArtifact){
+      let applied=0,reportedError=false;
+      const schedule=()=>setTimeout(poll,350);
+      async function poll(){
+        try{
+          if(pending)return;
+          const update=await invoke('activity_window_pull_owner_artifact',{applied});
+          if(!update||pending)return;
+          const {sequence,artifact}=update;
+          if(sequence!==applied+1||!artifact?.id||protectedIds.has(artifact.id))
+            throw new Error('独立窗口收到重复或无效的数据。');
+          protectedIds.add(artifact.id);
+          try{applyOwnerArtifact(artifact);}
+          catch(error){protectedIds.delete(artifact.id);throw error;}
+          applied=sequence;
+          reportedError=false;
+        }catch(error){
+          if(!reportedError){reportedError=true;report?.(`主窗口新增的数据未同步：${error?.message||error}`);}
+        }finally{schedule();}
+      }
+      schedule();
+    }
     async function requestClose(){
       if(pending||!capture||!ready)return false;
       pending=true;
@@ -140,11 +175,12 @@
         protectedIds=new Set((bootstrap?.artifactSnapshot||[]).filter(row=>row?.id).map(row=>row.id));
         return bootstrap;
       },
-      async markActivityWindowReady(){
+      async markActivityWindowReady(applyOwnerArtifact){
         await invoke('activity_window_ready');
         ready=true;
         if(content())content().inert=false;
         if(document.body?.dataset)document.body.dataset.dkdsNativeTopReady='true';
+        if(typeof applyOwnerArtifact==='function')startOwnerArtifactSync(applyOwnerArtifact);
       },
       markActivityWindowFailed:()=>invoke('activity_window_failed'),
       getCurrentWindowState:()=>control('state'),minimizeCurrentWindow:()=>control('minimize'),

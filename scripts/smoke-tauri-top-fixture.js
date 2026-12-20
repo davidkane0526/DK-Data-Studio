@@ -166,11 +166,13 @@
       await call('data.artifacts.upsert',{artifact:seed(primary,'QA source IV',[1,3,5])});
       query('#dataCenterSystemBtn').click();
       await waitFor('Data Center separate window initial data',()=>events.has('dc-top-hydrated')&&window.DKDSTauriActivityHost.hasSessions());
+      channel.postMessage({type:'dc-top-derive'});
+      const resultId=await waitFor('child produced a local draft before owner adds data',()=>events.get('dc-top-result'));
+      if(await get(resultId))throw Error('TOP result was not local before the owner append');
       await call('data.artifacts.upsert',{artifact:seed(second,'QA later IV',[21,22,23])});
       await call('project.new',{title:'QA separate tab'});
       if(query('#projectTabs .project-tab.selected')?.dataset.tabId===owner)throw Error('Owner tab did not switch');
-      channel.postMessage({type:'dc-top-derive'});
-      const resultId=await waitFor('child produced derived table',()=>events.get('dc-top-result'));
+      await waitFor('open Data Center displayed owner addition and preserved its local draft',()=>events.has('dc-top-owner-sync'));
       if(await get(resultId))throw Error('TOP result leaked into the active unrelated tab before close');
       if((await list()).length!==0)throw Error('Unrelated tab received owner data');
       channel.postMessage({type:'dc-top-close'});
@@ -207,13 +209,21 @@
       query('#dcTablePreview tbody')?.rows.length===3);
     if(!query('#dcTablePreview tbody')?.innerText.includes('5'))throw Error('TOP did not render the source values');
     channel.postMessage({type:'dc-top-hydrated'});
-    await waitFor('owner has changed tabs',()=>events.has('dc-top-derive'));
+    await waitFor('owner requested draft before append',()=>events.has('dc-top-derive'));
     const out=await window.DKDSPlugins.commands.run('builtin.data-center.derive-column',{
       artifactId:primary,parameters:{name:'TwiceVd',formula:'[Vd] * 2',unit:'V',role:'derived',replace:false}
     },{source:'view'});
     if(!out?.id||out.id===primary||out.id===second||
       !equal(out.columns?.find(c=>c.name==='TwiceVd')?.values,[0,2,4]))throw Error('Data Center formula result incomplete');
     channel.postMessage({type:'dc-top-result',message:out.id});
+    const laterItem=await waitFor('owner addition appears without reopening',()=>query('[data-artifact-id="'+second+'"]'));
+    const after=window.DKDSPluginWindowDiagnostics.snapshot();
+    if(after.dataTableCount!==3||!query('[data-artifact-id="'+out.id+'"]'))
+      throw Error('Owner sync did not preserve the local draft');
+    laterItem.click();
+    await waitFor('owner table preview renders',()=>query('#dcActiveName')?.textContent==='QA later IV'&&
+      query('#dcTablePreview tbody')?.rows.length===3&&query('#dcTablePreview tbody')?.innerText.includes('23'));
+    channel.postMessage({type:'dc-top-owner-sync'});
     await waitFor('owner confirmed no handback before close',()=>events.has('dc-top-close'));
     query('#pluginWindowCloseBtn').click();
   }
@@ -224,7 +234,7 @@
         window.DKDSTauriActivityHost?.experimentalEnabled&&document.querySelector('#projectTabs .project-tab.selected')&&
         window.DKDSPlugins?.activities?.list?.().some(row=>row.id==='data-center'));
       await testDataCenterTop(main);
-      if(main)await invoke('top_fixture_report',{passed:true,message:'PASS native Data Center TOP: source hydration, derived table handback to original tab and fresh reopen.'});
+      if(main)await invoke('top_fixture_report',{passed:true,message:'PASS native Data Center TOP: live owner append, preserved local draft, original tab handback and fresh reopen.'});
       return;
     }
     if(main){

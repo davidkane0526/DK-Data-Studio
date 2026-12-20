@@ -413,6 +413,17 @@
     scheduleSnapshot();
   }
 
+  function appendTauriOwnerArtifact(artifact){
+    if(!projectHydrated||!artifactStore)throw new Error('工程尚未打开。');
+    if(artifactStore.has(artifact.id))throw new Error('已有同名标识的本地结果，未覆盖。');
+    artifactStore.add(artifact);
+    // Do not treat imported owner data as a child edit or return it on close.
+    try{window.DKDSPlugins?.events?.emit?.('data:artifacts-changed',{
+      type:'owner-sync',reason:'native-owner-add',artifactDelta:{upserts:[artifact],removedIds:[]}
+    });}
+    catch(error){console.warn('[DKDS owner artifact refresh]',error);}
+  }
+
   function applyOwnerArtifactDelta(payload={}) {
     if (!projectHydrated || !artifactStore) return false;
     const delta=payload?.artifactDelta&&typeof payload.artifactDelta==='object'?payload.artifactDelta:null;
@@ -788,7 +799,8 @@
       startupProfile.algorithmProviders.unshift({pluginId:self.pluginId,version:self.version,categories:[...categories],source:self.source||spec.source||'builtin',local:true});
     }
     startupProfile.chartRuntime=window.DKDSCharts?.runtimeState?.()||null;
-    if(T)await T.markActivityWindowReady();else window.electronAPI?.markActivityWindowReady?.({startupProfile});
+    if(T)await T.markActivityWindowReady(spec.artifactHydration==='live'?appendTauriOwnerArtifact:null);
+    else window.electronAPI?.markActivityWindowReady?.({startupProfile});
     scheduleDeclaredChartWarmup();
   }
 

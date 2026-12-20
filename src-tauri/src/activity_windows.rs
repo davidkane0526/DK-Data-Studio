@@ -227,6 +227,24 @@ pub async fn activity_window_take_snapshot(window: WebviewWindow, windows: State
 }
 
 #[tauri::command]
+pub async fn activity_window_push_owner_artifact(
+    window: WebviewWindow, windows: State<'_, ActivityWindows>, label: String, sequence: u64, artifact: Value,
+) -> Result<(), String> {
+    local_main(&window)?;
+    let mut slot = windows.lock()?;
+    child_session(&label, &mut slot)?.push_owner_artifact(sequence, artifact)
+}
+
+#[tauri::command]
+pub async fn activity_window_pull_owner_artifact(
+    window: WebviewWindow, windows: State<'_, ActivityWindows>, applied: u64,
+) -> Result<Value, String> {
+    local_child(&window)?;
+    let mut slot = windows.lock()?;
+    child_session(window.label(), &mut slot)?.pull_owner_artifact(applied)
+}
+
+#[tauri::command]
 pub async fn activity_window_ack_snapshot(
     app: AppHandle, window: WebviewWindow, windows: State<'_, ActivityWindows>,
     label: String, token: String, applied: bool,
