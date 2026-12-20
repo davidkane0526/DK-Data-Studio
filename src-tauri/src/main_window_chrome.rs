@@ -33,6 +33,7 @@ impl FirstFrame {
 }
 struct StartupFrame {
     mode: FirstFrame,
+    document_ms: Option<u64>,
     shown_ms: Option<u64>,
     workspace_ms: Option<u64>,
 }
@@ -46,9 +47,16 @@ impl StartupChrome {
             started,
             frame: Mutex::new(StartupFrame {
                 mode: FirstFrame::Pending,
+                document_ms: None,
                 shown_ms: None,
                 workspace_ms: None,
             }),
+        }
+    }
+
+    pub fn mark_document_start(&self) {
+        if let Ok(mut frame) = self.frame.lock() {
+            frame.document_ms.get_or_insert_with(|| self.started.elapsed().as_millis() as u64);
         }
     }
 }
@@ -70,6 +78,7 @@ pub enum Action {
 pub struct ChromeState {
     maximized: bool,
     decorated: bool,
+    document_ms: Option<u64>,
     first_shown_ms: Option<u64>,
     workspace_ms: Option<u64>,
 }
@@ -163,17 +172,18 @@ pub async fn main_window_chrome(
             return Ok(None);
         }
     }
-    let (first_shown_ms, workspace_ms) = {
+    let (document_ms, first_shown_ms, workspace_ms) = {
         let state = window.state::<StartupChrome>();
         let frame = state
             .frame
             .lock()
             .map_err(|_| "Window timing is unavailable.")?;
-        (frame.shown_ms, frame.workspace_ms)
+        (frame.document_ms, frame.shown_ms, frame.workspace_ms)
     };
     Ok(Some(ChromeState {
         maximized: window.is_maximized().map_err(err)?,
         decorated: window.is_decorated().map_err(err)?,
+        document_ms,
         first_shown_ms,
         workspace_ms,
     }))

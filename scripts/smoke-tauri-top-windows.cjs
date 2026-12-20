@@ -13,6 +13,25 @@ let testFailed=false;
 try{
   const app=resolve('src-tauri/target/release/dkds-tauri-desktop.exe');
   const qa=join(profile,'native-zip-fixture'),compatDir=join(qa,'project-compat');
+  // The same binary and runner for the two conditions. A fresh WebView
+  // profile is not equivalent to an OS reboot; label this distinction.
+  for(let pair=1;pair<=3;pair++){
+    const webview=join(profile,'boot-'+pair);
+    for(const condition of ['new-profile','relaunch']){
+      const child=spawnSync(app,[],{
+        env:{...process.env,WEBVIEW2_USER_DATA_FOLDER:webview,
+          DKDS_TOP_QA_DIR:join(qa,'boot-'+pair),DKDS_TOP_QA_PHASE:'startup-profile'},
+        stdio:['ignore','pipe','pipe'],encoding:'utf8',timeout:40000
+      });
+      if(child.error)throw child.error;
+      if(child.status!==0)throw Error('Native startup profile failed: '+(child.stderr||child.stdout));
+      const line=child.stdout?.split(/\r?\n/).find(row=>row.startsWith('DKDS_STARTUP '));
+      if(!line)throw Error('Missing startup sample: '+condition);
+      const {documentMs,firstShownMs,workspaceMs}=JSON.parse(line.slice('DKDS_STARTUP '.length));
+      console.log('Native startup sample '+JSON.stringify({condition,pair,hostToNavigationMs:documentMs,
+        navigationToWindowMs:firstShownMs-documentMs,windowToWorkspaceMs:workspaceMs-firstShownMs,firstShownMs,workspaceMs}));
+    }
+  }
   compat.prepare(compatDir);
   for(const phase of ['install','restore','upgrade','updated','uninstall','removed','mcp-close','project-compat']){
     const child=spawnSync(app,[],{env:{...process.env,WEBVIEW2_USER_DATA_FOLDER:profile,DKDS_TOP_QA_DIR:qa,DKDS_TOP_QA_PHASE:phase},stdio:['ignore','pipe','pipe'],encoding:'utf8',timeout:115000});

@@ -174,6 +174,9 @@ fn main() {
         .manage(close_ipc::PendingWindowClose::default())
         .on_page_load(|webview, payload| {
             if webview.label() == "main" && matches!(payload.event(), tauri::webview::PageLoadEvent::Started) {
+                if payload.url().path() == "/src/index.html" {
+                    webview.state::<main_window_chrome::StartupChrome>().mark_document_start();
+                }
                 webview.state::<close_ipc::PendingWindowClose>().invalidate();
                 webview.state::<tcp_runtime::TcpRuntime>().close_all();
                 webview.state::<agent_transport::AgentTransport>().close_all();

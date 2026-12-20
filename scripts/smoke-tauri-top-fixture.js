@@ -140,6 +140,20 @@
         window.DKDSTauriActivityHost?.experimentalEnabled &&
         window.DKDSPlugins?.activities?.list?.().some(row=>row.id===activity));
       const phase=globalThis.__dkdsNativeZipQaPhase;
+      if(phase==='startup-profile'){
+        let sample;
+        for(let i=0;i<30;i++){
+          sample=await invoke('main_window_chrome',{action:'state'});
+          if(Number.isFinite(sample.workspaceMs))break;
+          await pause(100);
+        }
+        const {documentMs,firstShownMs,workspaceMs,decorated}=sample;
+        if(decorated!==false||![documentMs,firstShownMs,workspaceMs].every(Number.isSafeInteger)||
+          documentMs<0||firstShownMs<documentMs||workspaceMs<firstShownMs)
+          throw Error('Missing or out-of-order native startup milestones');
+        await invoke('top_fixture_report',{passed:true,message:'DKDS_STARTUP '+JSON.stringify({documentMs,firstShownMs,workspaceMs})});
+        return;
+      }
       if(phase==='project-compat'){
         await testProjectCompat();
         await invoke('top_fixture_report',{passed:true,message:'Native WebView2 project migration: opened old project, replayed one sample, saved new copy and reopened through the original UI.'});
