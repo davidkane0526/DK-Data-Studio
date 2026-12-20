@@ -211,3 +211,16 @@ jobs:
           name: DKDS-Tauri-Windows-branch-preview
           path: src-tauri/target/release/dkds-tauri-desktop.exe
           if-no-files-found: error
+      - name: Package and rehearse the isolated Windows preview installer
+        shell: pwsh
+        run: |
+          npx --yes --package @tauri-apps/cli@2.12.1 tauri bundle --ci --no-sign --no-binary-patching --features custom-protocol,experimental-top --bundles nsis --config src-tauri/tauri.preview-installer.json
+          if ($LASTEXITCODE -ne 0) { throw "Tauri installer bundling failed." }
+          $installers = @(Get-ChildItem "src-tauri/target/release/bundle/nsis/*-setup.exe" -File)
+          if ($installers.Count -ne 1) { throw "Expected one isolated preview installer." }
+          & ./scripts/smoke-tauri-preview-installer.ps1 -Installer $installers[0].FullName
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DKDS-Tauri-Windows-unsigned-branch-installer
+          path: src-tauri/target/release/bundle/nsis/*-setup.exe
+          if-no-files-found: error

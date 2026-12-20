@@ -1,0 +1,67 @@
+param([Parameter(Mandatory=$true)][string]$Installer)
+$ErrorActionPreference = "Stop"
+
+# Deliberately processes only the unsigned Tauri branch preview on the hosted
+# CI runner. Never install or remove an existing user or Electron installation.
+if ($env:GITHUB_ACTIONS -ne "true" -or -not $env:RUNNER_TEMP) {
+  throw "This preview installer smoke test only runs on a hosted CI runner."
+}
+$inputFile = (Resolve-Path -LiteralPath $Installer).Path
+if (-not [IO.Path]::GetFileName($inputFile).EndsWith("-setup.exe")) {
+  throw "Expected the generated Tauri preview NSIS installer."
+}
+$root = Join-Path $env:RUNNER_TEMP ("dkds-preview-install-" + [Guid]::NewGuid())
+$install = Join-Path $root "app"
+$probe = Join-Path $root "projects"
+if ($install -match '\s') { throw "Use a CI temp path without spaces for the NSIS /D= argument." }
+$null = New-Item -ItemType Directory -Path $probe
+$original = Join-Path $probe "untouched-project.json"
+[IO.File]::WriteAllText($original, '{"test":"independent synthetic user project"}')
+$hash = (Get-FileHash -LiteralPath $original -Algorithm SHA256).Hash
+
+$installed = $null
+$trace = $null
+$sameProfile = [Environment]::GetEnvironmentVariable("WEBVIEW2_USER_DATA_FOLDER","Process")
+try {
+  $setup = Start-Process -FilePath $inputFile -ArgumentList @("/S","/D=$install") -Wait -PassThru
+  if ($setup.ExitCode -ne 0) { throw "Preview setup exited $($setup.ExitCode)." }
+  $exe = Join-Path $install "dkds-tauri-desktop.exe"
+  $uninstall = Join-Path $install "uninstall.exe"
+  if (-not (Test-Path -LiteralPath $exe -PathType Leaf) -or -not (Test-Path -LiteralPath $uninstall -PathType Leaf)) {
+    throw "Preview installer did not write its executable and uninstaller to the CI scratch install directory."
+  }
+
+  [Environment]::SetEnvironmentVariable("WEBVIEW2_USER_DATA_FOLDER",(Join-Path $root "webview"),"Process")
+  $installed = Start-Process -FilePath $exe -ArgumentList "--diagnose-startup" -PassThru
+  $trace = Join-Path ([IO.Path]::GetTempPath()) "dkds-startup-$($installed.Id).tsv"
+  $deadline = [DateTime]::UtcNow.AddSeconds(40)
+  $ready = $false
+  while ([DateTime]::UtcNow -lt $deadline) {
+    $installed.Refresh()
+    if ($installed.HasExited) { throw "Installed preview exited before workspace readiness." }
+    if ($installed.MainWindowHandle -ne [IntPtr]::Zero -and (Test-Path -LiteralPath $trace)) {
+      $ready = [bool](Select-String -LiteralPath $trace -Pattern "^workspace-ready`t" -Quiet)
+      if ($ready) { break }
+    }
+    Start-Sleep -Milliseconds 75
+  }
+  if (-not $ready) { throw "Installed preview never reached workspace readiness." }
+  if (-not $installed.CloseMainWindow() -or -not $installed.WaitForExit(8000) -or $installed.ExitCode -ne 0) {
+    throw "Installed preview did not honor normal window close."
+  }
+
+  $remove = Start-Process -FilePath $uninstall -ArgumentList "/S" -WorkingDirectory $root -PassThru -Wait
+  if ($remove.ExitCode -ne 0) { throw "Preview uninstaller exited $($remove.ExitCode)." }
+  if (Test-Path -LiteralPath $exe -PathType Leaf) { throw "Preview executable remains after uninstall." }
+  if ($hash -ne (Get-FileHash -LiteralPath $original -Algorithm SHA256).Hash) {
+    throw "Preview install/uninstall touched the independent project sentinel."
+  }
+  Write-Output "PASS installed Tauri preview opened its workspace, closed normally, and uninstalled without touching external project data."
+} finally {
+  [Environment]::SetEnvironmentVariable("WEBVIEW2_USER_DATA_FOLDER",$sameProfile,"Process")
+  if ($installed) {
+    if (-not $installed.HasExited) { Stop-Process -InputObject $installed -Force -ErrorAction SilentlyContinue }
+    $installed.Dispose()
+  }
+  if ($trace) { Remove-Item -LiteralPath $trace -Force -ErrorAction SilentlyContinue }
+}
