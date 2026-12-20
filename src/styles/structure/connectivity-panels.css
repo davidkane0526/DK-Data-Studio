@@ -1,6 +1,6 @@
 /* Core connectivity surfaces: LAN/Web service panel and sharing controls. */
-.web-client #lanWebBtn,
-.web-client #lanWebPanel,
+html.web-client:not([data-dkds-host="desktop"]) #lanWebBtn,
+html.web-client:not([data-dkds-host="desktop"]) #lanWebPanel,
 .web-client #updateBtn{
   display:none;
 }
