@@ -1,4 +1,4 @@
-#![cfg_attr(all(not(debug_assertions), not(feature = "top-ci")), windows_subsystem = "windows")]
+#![cfg_attr(all(not(debug_assertions), not(any(feature = "top-ci",feature = "dkts-shadow-ci"))), windows_subsystem = "windows")]
 
 mod agent_ipc;
 #[cfg(any(test, feature = "top-ci"))]
@@ -125,7 +125,11 @@ async fn project_save(app: AppHandle, window: WebviewWindow, files: State<'_, Pr
 #[tauri::command]
 async fn top_fixture_report(app: AppHandle, window: WebviewWindow, passed: bool, message: String) -> Result<(), String> {
     local_main(&window)?;
-    if !cfg!(feature = "top-ci") { return Err("Native test fixture disabled".into()); }
+    if !cfg!(feature = "top-ci")
+        && !(cfg!(feature = "dkts-shadow-ci") && app.config().identifier == "studio.dk.test.tauripreview"
+            && window.title().is_ok_and(|title|title=="DK Test Studio (Tauri preview)")) {
+        return Err("Native test fixture disabled".into());
+    }
     if passed { println!("{message}"); } else { eprintln!("{message}"); }
     app.exit(if passed { 0 } else { 1 });
     Ok(())
@@ -196,6 +200,15 @@ fn main() {
                 webview.state::<mcp_host::McpHost>().invalidate();
                 webview.state::<screenshot_ipc::CaptureState>().reset();
                 webview.state::<smb_files_ipc::SmbFiles>().reset();
+            }
+            #[cfg(all(windows,feature = "dkts-shadow-ci"))]
+            if matches!(payload.event(),tauri::webview::PageLoadEvent::Finished)
+                && webview.label()=="main" && webview.app_handle().config().identifier=="studio.dk.test.tauripreview"
+                && payload.url().path()=="/src/index.html"
+                && matches!((payload.url().scheme(),payload.url().host_str()),
+                    ("tauri",Some("localhost")) | ("http" | "https", Some("tauri.localhost"))) {
+                webview.eval(include_str!("../../scripts/smoke-dkts-tauri-native.js"))
+                    .expect("launch isolated DKTS native shadow fixture");
             }
             #[cfg(feature = "top-ci")]
             if matches!(payload.event(), tauri::webview::PageLoadEvent::Finished)
