@@ -21,6 +21,8 @@ try{
     throw Error('Windows test process exited without a completed native TOP result.');
   if(!child.stdout?.includes('Native ZIP lifecycle: '+phase))
     throw Error('Native ZIP '+phase+' did not load and activate.');
+  if(phase==='install'&&!child.stdout?.includes('Native chrome: custom frame, maximize, restore and protected cancel passed.'))
+    throw Error('Windows custom titlebar parity test is missing.');
   console.log('PASS native ZIP: '+phase);
   }
 }catch(error){

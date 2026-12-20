@@ -26,6 +26,23 @@
       await waitFor('main project ready',()=>document.querySelector('#projectTabs .project-tab') &&
         window.DKDSTauriActivityHost?.experimentalEnabled &&
         window.DKDSPlugins?.activities?.list?.().some(row=>row.id===activity));
+      const phase=globalThis.__dkdsNativeZipQaPhase;
+      if(phase==='install'){
+        const chrome=await waitFor('original custom chrome visible',()=>{
+          const bar=document.querySelector('#windowCommandbar');
+          return bar?.classList.contains('hidden')===false ? bar : null;
+        });
+        if(!chrome)throw Error('the original command bar is missing');
+        const snapshot=await invoke('main_window_chrome',{action:'state'});
+        if(snapshot.decorated!==false||snapshot.maximized!==false)throw Error('initial native custom chrome state mismatch');
+        const button=document.querySelector('#windowMaximizeBtn');
+        button.click();
+        await waitFor('window maximize control',()=>button.getAttribute('aria-label')==='还原窗口');
+        if(!(await invoke('main_window_chrome',{action:'state'})).maximized)throw Error('native window did not maximize');
+        button.click();
+        await waitFor('window restore control',()=>button.getAttribute('aria-label')==='最大化窗口');
+        if((await invoke('main_window_chrome',{action:'state'})).maximized)throw Error('native window did not restore');
+      }
       const open=()=>window.DKDSPlugins.activities.set(activity);
       if(await open()!=='window'||await open()!=='window')throw Error('native activity open or reuse was rejected');
       await waitFor('edited child and acknowledged close',()=>events.has('edited') &&
@@ -33,7 +50,18 @@
       if(await open()!=='window')throw Error('native reopen was rejected');
       await waitFor('reopen and second acknowledged close',()=>events.has('reopened') &&
         !window.DKDSTauriActivityHost.hasSessions());
-      const phase=globalThis.__dkdsNativeZipQaPhase,id='org.dkds.fixture.nativezip';
+      let chromeProof='';
+      if(phase==='install'){
+        const discard=()=>document.querySelector('.dkds-dialog[aria-modal="true"] button[data-dialog-action="discard"]');
+        document.querySelector('#windowCloseBtn').click();
+        await waitFor('self-drawn close requests protected project exit',discard);
+        const cancel=discard()?.closest('.dkds-dialog')?.querySelector('button[data-dialog-action="cancel"]');
+        if(!cancel)throw Error('unsaved close cancellation is not available');
+        cancel.click();
+        await waitFor('cancel leaves the dirty project open',()=>!discard()&&voltage()===7.25);
+        chromeProof=' Native chrome: custom frame, maximize, restore and protected cancel passed.';
+      }
+      const id='org.dkds.fixture.nativezip';
       if(phase==='removed'){
         await window.DKDSPlugins.manager.refresh();
         if((await invoke('plugin_zip_list')).packages.some(p=>p.manifest.id===id)||window.DKDSPlugins.manager.get(id))
@@ -45,7 +73,7 @@
           return row?.active===true && row.version===expected;
         });
       }
-      await invoke('top_fixture_report',{passed:true,message:'Native TOP: open, reuse, scoped IPC, parameter edit, acknowledgment and reopen passed. Native ZIP lifecycle: '+phase});
+      await invoke('top_fixture_report',{passed:true,message:'Native TOP: open, reuse, scoped IPC, parameter edit, acknowledgment and reopen passed. Native ZIP lifecycle: '+phase+chromeProof});
     }else{
       await waitFor('native plug-in ready',()=>{
         if(document.body?.dataset.dkdsPluginStartup==='error')
@@ -54,7 +82,8 @@
           window.DKDSPluginWindowDiagnostics?.snapshot()?.visiblePagePluginId===plugin;
       });
       const granted=await invoke('activity_window_catalog').then(()=>true,()=>false);
-      if(granted||await invoke('plugin_zip_uninstall',{id:'org.dkds.fixture.nativezip'}).then(()=>true,()=>false))
+      if(granted||await invoke('main_window_chrome',{action:'state'}).then(()=>true,()=>false)||
+         await invoke('plugin_zip_uninstall',{id:'org.dkds.fixture.nativezip'}).then(()=>true,()=>false))
         throw Error('child unexpectedly received main-only permissions');
       if(voltage()===7.25){
         channel.postMessage({type:'reopened'});

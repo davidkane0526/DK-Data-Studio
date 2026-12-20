@@ -3,6 +3,7 @@
 mod clipboard;
 mod close_guard;
 mod close_ipc;
+mod main_window_chrome;
 mod data_read;
 mod data_read_ipc;
 mod project;
@@ -158,7 +159,7 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .invoke_handler(tauri::generate_handler![
-            project_open, project_save, close_ipc::project_close_response, export::export_save, sdk_export::sdk_export, clipboard::clipboard_write_text,
+            project_open, project_save, close_ipc::project_close_response, main_window_chrome::main_window_chrome, export::export_save, sdk_export::sdk_export, clipboard::clipboard_write_text,
             data_read_ipc::data_pick_files, data_read_ipc::data_read_open, data_read_ipc::data_read_chunk,
             data_read_ipc::data_read_close, data_read_ipc::data_release_pick,
             window_catalog::activity_window_catalog, top_fixture_report, plugin_stage_ipc::plugin_zip_stage,

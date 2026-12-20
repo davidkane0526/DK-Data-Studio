@@ -14,6 +14,21 @@ function renderMaximizedState(maximized){
 async function initializeWindowChrome(){
   const api=window.electronAPI;
   const bar=$('#windowCommandbar');
+  const native=window.DKDSTauriMainWindowChrome;
+  if(native&&bar&&!api?.minimizeCurrentWindow){
+    const caption=bar.closest('.topbar-primary');
+    const minimize=$('#windowMinimizeBtn'),maximize=$('#windowMaximizeBtn'),close=$('#windowCloseBtn');
+    if(!caption||!minimize||!maximize||!close)return false;
+    const chrome=await native.enable().catch(()=>null);
+    if(!chrome||chrome.decorated!==false)return false;
+    const toggle=native.bindCaption(caption,renderMaximizedState);
+    minimize.onclick=()=>void native.minimize().catch(()=>{});
+    maximize.onclick=()=>void toggle?.().catch(()=>{});
+    close.onclick=()=>void native.close().catch(()=>{});
+    renderMaximizedState(chrome.maximized);
+    bar.classList.remove('hidden');
+    return true;
+  }
   if(!bar||!api?.minimizeCurrentWindow||!api?.toggleMaximizeCurrentWindow||!api?.closeCurrentWindow)return false;
   bar.classList.remove('hidden');
   $('#windowMinimizeBtn').onclick=()=>void api.minimizeCurrentWindow();
