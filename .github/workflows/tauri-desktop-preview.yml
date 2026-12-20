@@ -90,9 +90,10 @@ jobs:
           # Never alter or delete the app default profile. Isolated runs share
           # only a directory under RUNNER_TEMP for their own first/relaunch pair.
           $profileOverrideBefore = [Environment]::GetEnvironmentVariable("WEBVIEW2_USER_DATA_FOLDER", "Process")
+          Write-Output ("Inherited override present: " + (-not [string]::IsNullOrEmpty($profileOverrideBefore)))
           $sandboxProfile = Join-Path $env:RUNNER_TEMP ("dkds-boot-" + [Guid]::NewGuid())
           try {
-            foreach ($profileCase in @("default-first", "isolated-first", "default-relaunch", "isolated-relaunch")) {
+            foreach ($profileCase in @("isolated-first", "default-first", "isolated-relaunch", "default-relaunch")) {
               $profileOverride = $profileOverrideBefore
               if ($profileCase.StartsWith("isolated-")) { $profileOverride = $sandboxProfile }
               [Environment]::SetEnvironmentVariable("WEBVIEW2_USER_DATA_FOLDER", $profileOverride, "Process")
