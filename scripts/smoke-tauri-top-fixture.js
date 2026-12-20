@@ -60,6 +60,40 @@
       agent.saveSettings(prior);
     }
   }
+  async function testMcp(phase){
+    const mcp=window.DKDSConnectivity?.mcp,probe=name=>invoke('mcp_fixture_probe',{probe:name});
+    if(!mcp?.nativeCredentials)throw Error('native MCP is not attached to the existing connectivity service');
+    if(phase==='install'){
+      const idle=await mcp.status();
+      if(idle.running||idle.hasToken)throw Error('fresh MCP profile must be off with no credential');
+      const status=await mcp.start('dkds-local-fixture');
+      if(!status.running||!status.hasToken||status.lanUrl||!status.localUrl.startsWith('http://127.0.0.1:')||
+        JSON.stringify(status).includes('dkds-local-fixture'))throw Error('MCP status or binding differs');
+      const init=await probe('initialize');
+      if(init.status!==200||init.body?.result?.protocolVersion!=='2025-11-25')throw Error('native MCP did not negotiate protocol version');
+      for(const [name,expected] of [['unauthorized',401],['origin',403],['bad-version',400],['notify',202]]){
+        if((await probe(name)).status!==expected)throw Error('native MCP HTTP result mismatch: '+name);
+      }
+      const tools=(await probe('tools')).body.result?.tools;
+      if(!tools?.some(row=>row.name==='kernel_call'))throw Error('native MCP did not expose the original tool registry');
+      const call=(await probe('kernel')).body.result;
+      if(call?.isError!==false||!call.structuredContent)throw Error('native MCP did not invoke the original Core');
+      const project=(await probe('resource')).body.result?.contents?.[0];
+      if(project?.uri!=='dkds://project'||!JSON.parse(project.text))throw Error('project resources did not come from the original Core');
+      await mustReject(mcp.start('different-fixture-token'),'an active MCP token was silently replaced');
+      return ' Native MCP: loopback, authentication, protocol, tool and resource roundtrips passed.';
+    }
+    if(phase==='restore'){
+      const restored=await mcp.status();
+      if(!restored.running||!restored.hasToken||(await probe('initialize')).status!==200)
+        throw Error('encrypted MCP state did not restore after restart');
+      if((await mcp.stop()).running)throw Error('native MCP port still reported running');
+      await mustReject(probe('initialize'),'stopped server still accepted a probe');
+      return ' Native MCP restart: stored token restored and stop took effect.';
+    }
+    if((await mcp.status()).running)throw Error('MCP restarted after explicit stop');
+    return '';
+  }
   const field=()=>[...document.querySelectorAll('label')].find(el=>el.textContent?.trim()==='脉冲电压上限')?.control;
   try{
     if(main){
@@ -90,7 +124,7 @@
       if(await open()!=='window')throw Error('native reopen was rejected');
       await waitFor('reopen and second acknowledged close',()=>events.has('reopened') &&
         !window.DKDSTauriActivityHost.hasSessions());
-      let chromeProof='';
+      let chromeProof=await testMcp(phase);
       if(phase==='install'){
         const discard=()=>document.querySelector('.dkds-dialog[aria-modal="true"] button[data-dialog-action="discard"]');
         document.querySelector('#windowCloseBtn').click();
@@ -100,7 +134,7 @@
         cancel.click();
         await waitFor('cancel leaves the dirty project open',()=>!discard()&&voltage()===7.25);
         await testAgent();
-        chromeProof=' Native chrome: custom frame, maximize, restore and protected cancel passed. Native AI: bound credential, JSON, redirect rejection, SSE and cancellation passed.';
+        chromeProof+=' Native chrome: custom frame, maximize, restore and protected cancel passed. Native AI: bound credential, JSON, redirect rejection, SSE and cancellation passed.';
       }
       const id='org.dkds.fixture.nativezip';
       if(phase==='removed'){
@@ -186,6 +220,7 @@
         return document.body?.dataset.dkdsNativeTopReady==='true' &&
           [plugin,ext].includes(window.DKDSPluginWindowDiagnostics?.snapshot()?.visiblePagePluginId);
       });
+      await mustReject(invoke('mcp_status'),'child accessed main MCP service');
       await mustReject(invoke('agent_secret_status',{preset:'openai',endpoint:'https://api.openai.com/v1/chat/completions'}),'child accessed main AI credentials');
       const granted=await invoke('activity_window_catalog').then(()=>true,()=>false);
       await mustReject(invoke('tcp_exchange',{request:{sessionId:'bogus',base64:''}}),'child received a non-existent TCP session');

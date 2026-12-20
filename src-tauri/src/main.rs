@@ -6,6 +6,10 @@ mod agent_fixture;
 mod agent_secret;
 mod agent_stream;
 mod agent_transport;
+mod mcp_config;
+mod mcp_host;
+mod mcp_http;
+mod mcp_ipc;
 mod clipboard;
 mod close_guard;
 mod close_ipc;
@@ -117,6 +121,7 @@ fn main() {
             Ok(())
         })
         .manage(agent_transport::AgentTransport::new().expect("initialize AI network transport"))
+        .manage(mcp_host::McpHost::default())
         .manage(windows)
         .manage(plugin_install::InstalledPlugins::default())
         .register_uri_scheme_protocol("dkds-plugin", |context,request| {
@@ -151,6 +156,7 @@ fn main() {
                 webview.state::<close_ipc::PendingWindowClose>().invalidate();
                 webview.state::<tcp_runtime::TcpRuntime>().close_all();
                 webview.state::<agent_transport::AgentTransport>().close_all();
+                webview.state::<mcp_host::McpHost>().invalidate();
             }
             #[cfg(feature = "top-ci")]
             if matches!(payload.event(), tauri::webview::PageLoadEvent::Finished)
@@ -182,6 +188,7 @@ fn main() {
                     window.state::<close_ipc::PendingWindowClose>().invalidate();
                     window.state::<tcp_runtime::TcpRuntime>().close_all();
                     window.state::<agent_transport::AgentTransport>().close_all();
+                    window.state::<mcp_host::McpHost>().invalidate();
                 }
             }
             _ => {}
@@ -189,6 +196,7 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .invoke_handler(tauri::generate_handler![
+            mcp_ipc::mcp_bind, mcp_ipc::mcp_status, mcp_ipc::mcp_start, mcp_ipc::mcp_stop, mcp_ipc::mcp_claim, mcp_ipc::mcp_respond, mcp_ipc::mcp_fixture_probe,
             agent_ipc::agent_secret_status, agent_ipc::agent_secret_save, agent_ipc::agent_request, agent_ipc::agent_cancel,
             project_open, project_save, close_ipc::project_close_response, main_window_chrome::main_window_chrome, export::export_save, sdk_export::sdk_export, clipboard::clipboard_write_text,
             data_read_ipc::data_pick_files, data_read_ipc::data_read_open, data_read_ipc::data_read_chunk,

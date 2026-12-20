@@ -1,0 +1,48 @@
+'use strict';
+const assert=require('node:assert/strict'),test=require('node:test'),vm=require('node:vm'),fs=require('node:fs'),path=require('node:path');
+const read=name=>fs.readFileSync(path.join(__dirname,'..','src',name),'utf8');
+function bind(location={protocol:'http:',hostname:'tauri.localhost',pathname:'/src/index.html'}){
+  const calls=[],writes=[],toolCalls=[];
+  let events,claim=true;
+  class Channel{constructor(callback){this.onmessage=callback;}}
+  const invoke=async(name,args)=>{
+    calls.push([name,args]);
+    if(name==='mcp_bind'){events=args.channel;return {running:false};}
+    if(name==='mcp_claim')return claim;
+    if(name==='mcp_start')return {running:true,hasToken:true};
+    if(name==='mcp_stop')return {running:false,hasToken:true};
+    return {};
+  };
+  const window={__TAURI__:{core:{invoke,Channel}},navigator:{userAgent:'Windows'},location};
+  const ctx=vm.createContext({window,TextEncoder,structuredClone,localStorage:{getItem:()=>null,setItem:(...args)=>writes.push(args)}});
+  for(const name of ['core/host/tauri-mcp-host.js','core/services/connectivity-runtime.js','core/services/mcp-runtime.js'])vm.runInContext(read(name),ctx);
+  return {window,calls,writes,toolCalls,events:()=>events,revoke:()=>{claim=false;}};
+}
+test('MCP Tauri bridge is only in the bundled main window',()=>{
+  for(const location of [
+    {protocol:'http:',hostname:'tauri.localhost',pathname:'/src/plugin-window/index.html'},
+    {protocol:'https:',hostname:'outside.test',pathname:'/src/index.html'},
+  ])assert.equal(bind(location).window.DKDSTauriMcpHost,undefined);
+});
+test('native bridge claims each request before routing to the existing kernel, never stores the token in renderer',async()=>{
+  const {window,calls,writes,toolCalls,events,revoke}=bind();
+  const runtime=window.DKDSMcpRuntime;
+  const kernel={list:()=>[],call:(...args)=>{toolCalls.push(args);return {ok:true};}};
+  runtime.configure({kernel});
+  runtime.configure({kernel});
+  assert.equal(calls.filter(x=>x[0]==='mcp_bind').length,1);
+  const body=JSON.stringify({jsonrpc:'2.0',id:91,method:'tools/call',params:{name:'kernel_call',arguments:{tool:'kernel.describe'}}});
+  await events().onmessage({id:'native-ticket',body,protocolVersion:'2025-11-25'});
+  assert.equal(toolCalls.length,1);
+  assert.equal(toolCalls[0][0],'kernel.describe');
+  assert.equal(toolCalls[0][2].source,'mcp');
+  assert.equal(calls.at(-1)[1].value.id,91);
+  revoke();
+  await events().onmessage({id:'stale-ticket',body});
+  assert.equal(toolCalls.length,1);
+  const mcp=window.DKDSConnectivity.mcp;
+  assert.equal((await mcp.start('opaque-key')).running,true);
+  assert.equal((await mcp.start('')).running,true);
+  assert.equal((await mcp.stop()).running,false);
+  assert.deepEqual(writes,[]);
+});

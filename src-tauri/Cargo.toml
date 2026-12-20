@@ -22,7 +22,11 @@ network-interface = "2"
 socket2 = "0.6"
 getrandom = "0.3"
 reqwest = { version = "0.12", default-features = false, features = ["native-tls", "json", "multipart"] }
-tokio = { version = "1", features = ["macros", "sync", "time", "rt"] }
+tokio = { version = "1", features = ["macros", "sync", "time", "rt", "net", "io-util"] }
+hyper = { version = "1", features = ["server", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+http-body-util = "0.1"
+subtle = "2.6"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security_Cryptography"] }

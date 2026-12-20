@@ -79,7 +79,7 @@ pub fn save(root: &Path, preset: &str, url: &str, key: &str) -> Result<(), Strin
 }
 
 #[cfg(windows)]
-fn protect(bytes: &[u8], encrypt: bool) -> Result<Vec<u8>, String> {
+pub(crate) fn protect(bytes: &[u8], encrypt: bool) -> Result<Vec<u8>, String> {
     use std::{ptr, slice};
     use windows_sys::Win32::{
         Foundation::LocalFree,
@@ -133,7 +133,7 @@ fn protect(bytes: &[u8], encrypt: bool) -> Result<Vec<u8>, String> {
 }
 
 #[cfg(not(windows))]
-fn protect(_bytes: &[u8], _encrypt: bool) -> Result<Vec<u8>, String> {
+pub(crate) fn protect(_bytes: &[u8], _encrypt: bool) -> Result<Vec<u8>, String> {
     Err("当前预览仅支持 Windows 系统安全存储。".into())
 }
 

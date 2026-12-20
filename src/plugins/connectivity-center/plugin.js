@@ -145,7 +145,7 @@ ${docModule.panel}
       $,dom,setText,setBusy,connectivity,presetById,fillPreset,targetChanged:()=>documents.targetChanged(),refreshMcp,refreshAiStatus,
       resetHealth:()=>{aiHealth='idle';aiPhase='idle';}
     });
-    async function refreshMcp(){try{lastMcp=await connectivity.mcp.status()||{running:false};const el=$('#dkaiMcpState'),url=lastMcp.url||lastMcp.lanUrl||lastMcp.localUrl||'';const line=lastMcp.running?`运行中${url?` · ${url}`:''}`:`未启动${lastMcp.error?` · ${lastMcp.error}`:''}`;setText('#dkaiMcpState',line);if(el)el.title=lastMcp.running?`${url||'MCP Server'} · Header: ${lastMcp.tokenHeader||'x-dkds-token'}`:line;}catch(err){lastMcp={running:false,error:err.message};setText('#dkaiMcpState',`状态不可用：${err.message}`);const el=$('#dkaiMcpState');if(el)el.title=String(err.message||err);}void refreshGrant();return lastMcp;}
+    async function refreshMcp(){try{lastMcp=await connectivity.mcp.status()||{running:false};const field=$('#dkaiMcpToken');if(connectivity.mcp.nativeCredentials&&field)field.placeholder=lastMcp.hasToken?'已保存，留空使用':'MCP Token';const el=$('#dkaiMcpState'),url=lastMcp.url||lastMcp.lanUrl||lastMcp.localUrl||'';const line=lastMcp.running?`运行中${url?` · ${url}`:''}`:`未启动${lastMcp.error?` · ${lastMcp.error}`:''}`;setText('#dkaiMcpState',line);if(el)el.title=lastMcp.running?`${url||'MCP Server'} · Header: ${lastMcp.tokenHeader||'x-dkds-token'}`:line;}catch(err){lastMcp={running:false,error:err.message};setText('#dkaiMcpState',`状态不可用：${err.message}`);const el=$('#dkaiMcpState');if(el)el.title=String(err.message||err);}void refreshGrant();return lastMcp;}
     // Measurement authorization: shown only while a plugin registers `studio.workflow` with `authorization`.
     // The plugin owns the wording, the wiring confirmation and the limits; this window only offers the place to grant it,
     // so AI and MCP can never grant themselves: capability calls are closed to automation while a workflow is present.
@@ -188,7 +188,7 @@ ${docModule.panel}
     dom.on($('#dkaiSettingsClose'),'click',closeSettings);dom.on(settingsOverlay,'click',event=>{if(event.target===settingsOverlay)closeSettings();});
     dom.on($('#dkaiSave'),'click',()=>setBusy('#dkaiSave',async()=>{await saveAiSettings();setText('#dkaiAgentState','已保存');ctx.status.set('AI Agent 设置已保存。');}).catch(err=>{aiHealth='error';setText('#dkaiAgentState',err.message);void refreshAiStatus();}));
     dom.on($('#dkaiTest'),'click',()=>setBusy('#dkaiTest',async()=>{const settings=await saveAiSettings();setText('#dkaiAgentState','测试中…');await connectivity.agent.test(settings);aiHealth='ok';setText('#dkaiAgentState','连接正常');await refreshAiStatus();}).catch(err=>{aiHealth='error';setText('#dkaiAgentState',`失败：${err.message}`);void refreshAiStatus();}));
-    dom.on($('#dkaiMcpStart'),'click',()=>setBusy('#dkaiMcpStart',async()=>{const token=$('#dkaiMcpToken').value.trim();await connectivity.mcp.start(token);await refreshMcp();await refreshAiStatus();}).catch(err=>setText('#dkaiMcpState',`启动失败：${err.message}`)));
+    dom.on($('#dkaiMcpStart'),'click',()=>setBusy('#dkaiMcpStart',async()=>{const token=$('#dkaiMcpToken').value.trim();await connectivity.mcp.start(token);if(connectivity.mcp.nativeCredentials)$('#dkaiMcpToken').value='';await refreshMcp();await refreshAiStatus();}).catch(err=>setText('#dkaiMcpState',`启动失败：${err.message}`)));
     dom.on($('#dkaiMcpStop'),'click',()=>setBusy('#dkaiMcpStop',async()=>{await connectivity.mcp.stop();await refreshMcp();await refreshAiStatus();}).catch(err=>setText('#dkaiMcpState',`停止失败：${err.message}`)));
     const grantNumber=sel=>{const value=String($(sel)?.value||'').trim();return value?Number(value):null;};
     dom.on($('#dkaiGrantStart'),'click',()=>void setBusy('#dkaiGrantStart',()=>
@@ -375,7 +375,7 @@ ${docModule.panel}
     const tcpStatusItem=ctx.ui.statusBar.add({id:'communication-tcp',side:'right',order:29,icon:'⇄',label:'通信',title:'内置 TCP/IP 通信接口',state:'',className:'compact dktcp-status',onClick:openTcp});
     const cancelStatusPoll=dom.interval(()=>void refreshAiStatus(),10000);
     void refreshAiStatus();
-    const mcpSettings=connectivity.mcp.loadSettings?.();if(mcpSettings?.enabled&&mcpSettings.token)void connectivity.mcp.status().then(state=>{if(!state?.running)return connectivity.mcp.start(mcpSettings.token);}).then(()=>refreshAiStatus()).catch(()=>{});
+    const mcpSettings=connectivity.mcp.loadSettings?.();if(!connectivity.mcp.nativeCredentials&&mcpSettings?.enabled&&mcpSettings.token)void connectivity.mcp.status().then(state=>{if(!state?.running)return connectivity.mcp.start(mcpSettings.token);}).then(()=>refreshAiStatus()).catch(()=>{});
     return {deactivate(){documents.dispose();void tcpPanel.dispose().catch(()=>{});tcpOverlay.remove();cancelStatusPoll?.();smbOverlay.remove();settingsOverlay.remove();chat.remove();}};
   });
 })();

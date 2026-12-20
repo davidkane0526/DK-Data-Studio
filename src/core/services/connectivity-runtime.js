@@ -35,7 +35,7 @@
   const agentHost=()=>window.DKDSTauriAgentHost;
   const getSecret=preset=>agentHost()?null:api('agentGetSecret',preset);
   const hasSecret=(preset,endpoint)=>agentHost()?agentHost().hasSecret(preset,endpoint):Promise.resolve(getSecret(preset)).then(Boolean);
-  function api(name,...args){const fn=(agentHost()?.[name]||window.electronAPI?.[name]);if(typeof fn!=='function')throw new Error(`Host capability unavailable: ${name}`);return fn(...args);}
+  function api(name,...args){const fn=(agentHost()?.[name]||window.DKDSTauriMcpHost?.[name]||window.electronAPI?.[name]);if(typeof fn!=='function')throw new Error(`Host capability unavailable: ${name}`);return fn(...args);}
   const files=Object.freeze({openDirectory:()=>api('openDataDirectory'),listDirectory:payload=>api('listDataDirectory',payload||{}),register:payload=>api('registerDataDocument',payload||{}),saveText:payload=>api('saveText',payload||{}),saveBase64:payload=>api('saveBase64',payload||{})});
   const tcp=Object.freeze({
     open:params=>api('tcpOpen',params||{}),
@@ -46,9 +46,10 @@
   function loadMcpSettings(){try{return {enabled:false,token:'',...JSON.parse(localStorage.getItem(mcpSettingsKey)||'{}')};}catch{return {enabled:false,token:''};}}
   function saveMcpSettings(value={}){const current=loadMcpSettings(),token=String(value.token??current.token??'').replace(/[\r\n]/g,'');const next={...current,...value,token,enabled:!!value.enabled};localStorage.setItem(mcpSettingsKey,JSON.stringify(next));return next;}
   const mcp=Object.freeze({
+    nativeCredentials:!!window.DKDSTauriMcpHost,
     status:()=>api('mcpGetStatus'),
-    start:async token=>{const clean=String(token??loadMcpSettings().token??'').trim();if(!clean)throw new Error('MCP Token 不能为空。');if(clean.length>256)throw new Error('MCP Token 不能超过 256 个字符。');const result=await api('mcpStart',{token:clean});saveMcpSettings({token:clean,enabled:true});return result;},
-    stop:async()=>{const result=await api('mcpStop');saveMcpSettings({enabled:false});return result;},
+    start:async token=>{if(window.DKDSTauriMcpHost)return api('mcpStart',{token:String(token??'')});const clean=String(token??loadMcpSettings().token??'').trim();if(!clean)throw new Error('MCP Token 不能为空。');if(clean.length>256)throw new Error('MCP Token 不能超过 256 个字符。');const result=await api('mcpStart',{token:clean});saveMcpSettings({token:clean,enabled:true});return result;},
+    stop:async()=>{const result=await api('mcpStop');if(!window.DKDSTauriMcpHost)saveMcpSettings({enabled:false});return result;},
     loadSettings:loadMcpSettings,saveSettings:saveMcpSettings
   });
 

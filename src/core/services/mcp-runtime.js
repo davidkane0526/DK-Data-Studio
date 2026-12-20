@@ -78,10 +78,11 @@
     if(req.method.startsWith('notifications/'))return null;
     return error(id,-32601,`Method not found: ${req.method}`);
   }
+  const host=()=>window.DKDSTauriMcpHost||window.electronAPI;
   async function receive(payload={}){
-    try{const value=await handle(payload.body,payload.protocolVersion||'');if(value==null)return window.electronAPI?.mcpRespond?.({id:payload.id,ok:true,value:{jsonrpc:'2.0',id:null,result:{}}});return window.electronAPI?.mcpRespond?.({id:payload.id,ok:true,value});}
-    catch(err){return window.electronAPI?.mcpRespond?.({id:payload.id,ok:false,error:String(err?.message||err)});}
+    try{const value=await handle(payload.body,payload.protocolVersion||'');if(value==null)return host()?.mcpRespond?.({id:payload.id,ok:true,value:{jsonrpc:'2.0',id:null,result:{}}});return host()?.mcpRespond?.({id:payload.id,ok:true,value});}
+    catch(err){return host()?.mcpRespond?.({id:payload.id,ok:false,error:String(err?.message||err)});}
   }
-  let off=null;function bind(){off?.();off=typeof window.electronAPI?.onMcpRequest==='function'?window.electronAPI.onMcpRequest(receive):null;}
+  let off=null;function bind(){off?.();off=typeof host()?.onMcpRequest==='function'?host().onMcpRequest(receive):null;}
   window.DKDSMcpRuntime=Object.freeze({configure(next={}){configured={...configured,...next};bind();},handle,describe,tools:()=>toolRows().map(row=>({...row,inputSchema:clone(row.inputSchema)})),resources:()=>resourceRows().map(clone),resourceTemplates:()=>resourceTemplates().map(clone)});
 })();

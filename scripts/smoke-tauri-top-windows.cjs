@@ -31,6 +31,10 @@ try{
     throw Error('Windows TCP compatibility test is missing.');
   if(phase==='install'&&!child.stdout?.includes('Native AI: bound credential, JSON, redirect rejection, SSE and cancellation passed.'))
     throw Error('Windows provider transport test is missing.');
+  if(phase==='install'&&!child.stdout?.includes('Native MCP: loopback, authentication, protocol, tool and resource roundtrips passed.'))
+    throw Error('Windows MCP protocol and Core test is missing.');
+  if(phase==='restore'&&!child.stdout?.includes('Native MCP restart: stored token restored and stop took effect.'))
+    throw Error('Windows MCP persisted lifecycle test is missing.');
   console.log('PASS native ZIP: '+phase);
   }
 }catch(error){

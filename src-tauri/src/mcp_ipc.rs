@@ -1,0 +1,160 @@
+use crate::{
+    mcp_host::{Delivery, McpHost, Status},
+    mcp_http,
+};
+use serde_json::{json, Value};
+use std::{path::PathBuf, sync::Arc};
+use tauri::{ipc::Channel, AppHandle, Manager, State, WebviewWindow};
+
+fn config_path(app: &AppHandle, window: &WebviewWindow) -> Result<PathBuf, String> {
+    crate::local_main(window)?;
+    #[cfg(feature = "top-ci")]
+    {
+        let _ = app;
+        return std::env::var_os("DKDS_TOP_QA_DIR")
+            .map(PathBuf::from)
+            .map(|p| p.join("studio-mcp.dpapi"))
+            .ok_or_else(|| "Missing native MCP fixture profile.".into());
+    }
+    #[cfg(not(feature = "top-ci"))]
+    app.path()
+        .app_local_data_dir()
+        .map(|p| p.join("studio-mcp.dpapi"))
+        .map_err(|_| "MCP 凭证目录不可用。".into())
+}
+
+#[tauri::command]
+pub async fn mcp_bind(
+    app: AppHandle,
+    window: WebviewWindow,
+    host: State<'_, McpHost>,
+    channel: Channel<Delivery>,
+) -> Result<Status, String> {
+    let path = config_path(&app, &window)?;
+    host.attach(Arc::new(move |request| {
+        channel
+            .send(request)
+            .map_err(|_| "Studio MCP Core 尚未就绪。".into())
+    }))?;
+    host.restore(&path).await
+}
+
+#[tauri::command]
+pub async fn mcp_status(
+    app: AppHandle,
+    window: WebviewWindow,
+    host: State<'_, McpHost>,
+) -> Result<Status, String> {
+    host.status(&config_path(&app, &window)?, None)
+}
+
+#[tauri::command]
+pub async fn mcp_start(
+    app: AppHandle,
+    window: WebviewWindow,
+    host: State<'_, McpHost>,
+    token: String,
+) -> Result<Status, String> {
+    host.start(&config_path(&app, &window)?, &token).await
+}
+
+#[tauri::command]
+pub async fn mcp_stop(
+    app: AppHandle,
+    window: WebviewWindow,
+    host: State<'_, McpHost>,
+) -> Result<Status, String> {
+    host.stop(&config_path(&app, &window)?).await
+}
+
+#[tauri::command]
+pub async fn mcp_claim(
+    window: WebviewWindow,
+    host: State<'_, McpHost>,
+    id: String,
+) -> Result<bool, String> {
+    crate::local_main(&window)?;
+    Ok(host.claim(&id))
+}
+
+#[tauri::command]
+pub async fn mcp_respond(
+    window: WebviewWindow,
+    host: State<'_, McpHost>,
+    id: String,
+    value: Option<Value>,
+) -> Result<bool, String> {
+    crate::local_main(&window)?;
+    let reply = value
+        .filter(|value| value.to_string().len() <= mcp_http::MAX_BYTES)
+        .ok_or_else(|| "Studio MCP Core 响应失败或超过 16 MiB。".into());
+    Ok(host.respond(&id, reply))
+}
+
+// Real HTTP roundtrip from the Windows test binary, no facility for outgoing
+// generic requests. The distributable binary cannot use it.
+#[tauri::command]
+pub async fn mcp_fixture_probe(
+    app: AppHandle,
+    window: WebviewWindow,
+    host: State<'_, McpHost>,
+    probe: String,
+) -> Result<Value, String> {
+    let path = config_path(&app, &window)?;
+    if !cfg!(feature = "top-ci") {
+        return Err("Native test fixture disabled.".into());
+    }
+    let status = host.status(&path, None)?;
+    if !status.running {
+        return Err("Native MCP fixture not running.".into());
+    }
+    let url = format!("http://127.0.0.1:{}{}", status.port, mcp_http::PATH);
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(std::time::Duration::from_secs(8))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let mut token = "dkds-local-fixture";
+    let mut origin = None;
+    let mut version = "2025-11-25";
+    let body = match probe.as_str() {
+        "initialize" | "unauthorized" | "origin" | "bad-version" => {
+            if probe == "unauthorized" {
+                token = "invalid";
+            }
+            if probe == "origin" {
+                origin = Some("http://foreign.invalid");
+            }
+            if probe == "bad-version" {
+                version = "2000-01-01";
+            }
+            json!({"jsonrpc":"2.0","id":3,"method":"initialize","params":{"protocolVersion":"2025-11-25"}})
+        }
+        "notify" => json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
+        "tools" => json!({"jsonrpc":"2.0","id":4,"method":"tools/list"}),
+        "kernel" => {
+            json!({"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"kernel_call","arguments":{"tool":"kernel.describe"}}})
+        }
+        "resource" => {
+            json!({"jsonrpc":"2.0","id":6,"method":"resources/read","params":{"uri":"dkds://project"}})
+        }
+        _ => return Err("Unknown native MCP fixture probe.".into()),
+    };
+    let mut request = client
+        .post(url)
+        .header(mcp_http::TOKEN, token)
+        .header("mcp-protocol-version", version)
+        .json(&body);
+    if let Some(origin) = origin {
+        request = request.header("origin", origin);
+    }
+    let response = request.send().await.map_err(|e| e.to_string())?;
+    let status = response.status().as_u16();
+    let body = if status == 202 {
+        Value::Null
+    } else {
+        response.json::<Value>().await.map_err(|e| e.to_string())?
+    };
+    Ok(json!({"status":status,"body":body}))
+}
