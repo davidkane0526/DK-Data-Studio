@@ -163,6 +163,37 @@ jobs:
                 } else {
                   Write-Output "PASS fast startup did not show a placeholder ($profileCase)."
                 }
+                $phaseDeltas = [ordered]@{
+                  rustEntryToBeforeRunMs = $stages["before-tauri-run"] - $stages["rust-entry"]
+                  beforeRunToBuilderReturnedMs = $stages["tauri-builder-returned"] - $stages["before-tauri-run"]
+                  builderReturnedToHostSetupMs = $stages["host-setup"] - $stages["tauri-builder-returned"]
+                  hostSetupToEntryNavigationMs = $stages["entry-navigation"] - $stages["host-setup"]
+                  entryNavigationToCustomFrameMs = $stages["custom-frame-shown"] - $stages["entry-navigation"]
+                  customFrameToWorkspaceReadyMs = $stages["workspace-ready"] - $stages["custom-frame-shown"]
+                }
+                # Sample only after the readiness measurement. A direct child
+                # might be absent, reused or already gone; this is not a trace
+                # of WebView2 initialization or proof of the source of a delay.
+                $webView2Sample = [ordered]@{
+                  status = "unavailable"
+                  sampledAfterWorkspaceReady = $true
+                  directChildren = @()
+                }
+                try {
+                  $filter = "ParentProcessId = $($process.Id) AND Name = 'msedgewebview2.exe'"
+                  $webView2Sample.directChildren = @(Get-CimInstance -Namespace root/cimv2 -ClassName Win32_Process -Filter $filter -Property ProcessId,CreationDate -OperationTimeoutSec 3 -ErrorAction Stop | ForEach-Object {
+                    if ($null -ne $_.CreationDate) {
+                      $createdUtcMs = ([DateTimeOffset]$_.CreationDate).ToUnixTimeMilliseconds()
+                      if ($createdUtcMs -ge $processCreatedUtcMs) {
+                        [ordered]@{ pid = $_.ProcessId; launchCallToCreatedMs = $createdUtcMs - $launchUtcMs }
+                      }
+                    }
+                  })
+                  $webView2Sample.status = if ($webView2Sample.directChildren.Count) { "observed" } else { "no-direct-child-observed" }
+                } catch {
+                  # Optional evidence must not fail acceptance or log WMI paths.
+                  $webView2Sample.directChildren = @()
+                }
                 $timeline = [ordered]@{
                   profileCase = $profileCase
                   launchCallToProcessCreatedMs = $processCreatedUtcMs - $launchUtcMs
@@ -171,8 +202,10 @@ jobs:
                   launchCallToFirstHwndMs = $firstHwndMs
                   launchCallToObservedFrameMs = $observedMs
                   rustStagesMs = $stages
+                  rustPhaseDeltasMs = $phaseDeltas
+                  webView2DirectChildSample = $webView2Sample
                 }
-                Write-Output ("Production startup timeline " + ($timeline | ConvertTo-Json -Compress))
+                Write-Output ("Production startup timeline " + ($timeline | ConvertTo-Json -Compress -Depth 5))
 
                 # A visible window can precede Core readiness. Retried native closes
                 # must then exit normally; a force stop never passes this gate.
