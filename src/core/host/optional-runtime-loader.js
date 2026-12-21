@@ -32,6 +32,7 @@
     await ensureThemeTooling();
     await loadScript('diagnostics/automation-smoke-cases.js');
     await loadScript('diagnostics/automation-visual-cases.js');
+    if(window.DKDSTauriProjectHost)await loadScript('core/host/tauri-diagnostics-host.js');
     await loadScript('diagnostics/automation-test-runtime.js');
     if(!window.DKDSAutomationTests)throw new Error('Automation runtime is unavailable.');
     return window.DKDSAutomationTests;

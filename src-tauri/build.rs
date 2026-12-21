@@ -86,7 +86,7 @@ fn main() {
     tauri_build::try_build(
         tauri_build::Attributes::new().app_manifest(
             tauri_build::AppManifest::new().commands(&[
-                "lan_web_service", "mcp_bind", "mcp_next", "mcp_status", "mcp_start", "mcp_stop", "mcp_claim", "mcp_respond", "mcp_fixture_probe",
+                "lan_web_service", "diagnostics_save_report", "diagnostics_open_folder", "mcp_bind", "mcp_next", "mcp_status", "mcp_start", "mcp_stop", "mcp_claim", "mcp_respond", "mcp_fixture_probe",
                 "agent_secret_status", "agent_secret_save", "agent_request", "agent_cancel",
                 "smb_pick_folder", "smb_list_folder", "smb_read_files",
                 "capture_pick_directory", "capture_screenshot", "capture_recording_frame", "capture_save_recording",

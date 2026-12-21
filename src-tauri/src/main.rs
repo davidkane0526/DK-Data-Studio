@@ -47,6 +47,9 @@ mod plugin_stage_ipc;
 mod plugin_zip;
 mod plugin_install;
 mod plugin_export;
+mod diagnostics;
+#[cfg(windows)]
+mod windows_folder;
 mod plugin_revision;
 
 use base64::{engine::general_purpose::STANDARD, Engine};
@@ -292,6 +295,7 @@ fn main() {
         .plugin(tauri_plugin_clipboard_manager::init())
         .invoke_handler(tauri::generate_handler![
             lan_web_ipc::lan_web_service,
+            diagnostics::diagnostics_save_report, diagnostics::diagnostics_open_folder,
             mcp_ipc::mcp_bind, mcp_ipc::mcp_next, mcp_ipc::mcp_status, mcp_ipc::mcp_start, mcp_ipc::mcp_stop, mcp_ipc::mcp_claim, mcp_ipc::mcp_respond, mcp_ipc::mcp_fixture_probe,
             agent_ipc::agent_secret_status, agent_ipc::agent_secret_save, agent_ipc::agent_request, agent_ipc::agent_cancel,
             smb_files_ipc::smb_pick_folder, smb_files_ipc::smb_list_folder, smb_files_ipc::smb_read_files,

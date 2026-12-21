@@ -70,7 +70,7 @@
     state.running=true;state.results=[];state.reportPath='';state.coverage={};render();
     const startedAt=new Date().toISOString();const errorStart=state.consoleEvents.length;
     let environment={};
-    try{environment=await (window.electronAPI?.diagnosticsGetEnvironment?.()||window.electronAPI?.getRuntimeStatus?.()||Promise.resolve({runtime:'unknown'}));}catch(err){environment={runtime:'unknown',error:sanitizeText(err.message)};}
+    try{environment=await (window.electronAPI?.diagnosticsGetEnvironment?.()||(window.DKDSTauriDiagnosticsHost?Promise.resolve({runtime:'tauri'}):window.electronAPI?.getRuntimeStatus?.())||Promise.resolve({runtime:'unknown'}));}catch(err){environment={runtime:'unknown',error:sanitizeText(err.message)};}
 
     await runCase('runtime.package-mode','Packaged build identity','Environment',async()=>({runtime:environment.runtime||'unknown',isPackaged:environment.isPackaged===true,appVersion:environment.appVersion||''}),{skip:environment.runtime==='desktop'&&environment.isPackaged===false,skipReason:'当前是 Electron 开发/源码运行形态；Core 测试仍会继续，但安装包/portable 的最终资源布局尚未被本次日志覆盖。'});
     await runCase('runtime.core','Core Runtime','Core',async()=>{
@@ -329,7 +329,9 @@
     const report={schema:1,kind:'dkds.automation-test-report',runnerVersion:VERSION,appVersion:document.querySelector('.version')?.textContent?.replace(/^v/,'')||'',startedAt,finishedAt,counts,environment,results:clone(state.results),runtimeErrors:clone(runtimeErrors),coverage:{topRenderers:{discovered:tops.length,tested:testedTopCount,passed:passedTopCount,failed:Math.max(0,tops.length-passedTopCount),activities:tops.map(row=>({pluginId:row.pluginId,activityId:row.activityId,isSuper:row.isSuper,hadWindow:row.hadWindow})),outcomes:topOutcomes},scientificPlotControllers:[...(window.DKDSScientificPlot?.CONTROLLERS||[])],scientificReactive:clone(state.results.find(row=>row.id==='reactive.contract')?.data||null),scientificPipeline:clone(state.results.find(row=>row.id==='pipeline.contract')?.data||null),scientificTransforms:clone(state.results.find(row=>row.id==='transforms.registry')?.data||null),scientificScalarField:clone(state.results.find(row=>row.id==='scalar-field.shared')?.data||null),scientificAlgorithms:clone(state.results.find(row=>row.id==='algorithms.registry')?.data||null),scientificAlgorithmVersionManagement:clone(state.results.find(row=>row.id==='algorithms.version-management')?.data||null),scientificAlgorithmPackageCatalog:clone(state.results.find(row=>row.id==='algorithms.package-catalog')?.data||null),scientificTransportAlgorithms:clone(state.results.find(row=>row.id==='algorithms.transport-ter')?.data||null),performance:{runtime:performanceSnapshot,topReadyMs,topReadyAverageMs:topReadyMs.length?topReadyMs.reduce((sum,value)=>sum+value,0)/topReadyMs.length:null,topStartupProfiles:clone(state.results.find(row=>row.id==='top.startup-profile')?.data?.profiles||[]),topD3SingleBackend:clone(state.results.find(row=>row.id==='top.d3-single-backend')?.data?.profiles||[]),topAlgorithmProviders:clone(state.results.find(row=>row.id==='top.algorithm-providers')?.data?.profiles||[]),memoryTrend,resourceLifecycle:clone(state.results.find(row=>row.id==='performance.resources')?.data||null)}},plugins:{apiVersion:pluginDiag.apiVersion,plugins:(pluginDiag.plugins||[]).map(row=>({id:row.id,name:row.name,version:row.version,status:row.status,enabled:row.enabled,active:row.active,workspaceRole:row.workspaceRole,workspaceActivity:row.workspaceActivity,topContractReady:row.topContractReady,isSuper:row.isSuper,hasWindow:row.hasWindow,algorithmProvider:row.algorithmProvider===true,algorithmCategories:Array.isArray(row.algorithmCategories)?row.algorithmCategories.slice():[]})),externalErrors:pluginDiag.external?.errors||[],overrideErrors:pluginDiag.overrides?.errors||[]},dataTypes:{count:window.DKDSUI?.dataTypes?.list?.().length||0,validation:window.DKDSUI?.dataTypes?.validate?.()||null}};
     state.latest=report;
     try{
-      if(window.electronAPI?.diagnosticsWriteAutomationReport){
+      if(window.DKDSTauriDiagnosticsHost){
+        const saved=await window.DKDSTauriDiagnosticsHost.saveReport(report);state.reportPath=saved?.name||'';report.saved=saved||null;
+      }else if(window.electronAPI?.diagnosticsWriteAutomationReport){
         const saved=await window.electronAPI.diagnosticsWriteAutomationReport(report);state.reportPath=saved?.path||'';report.saved=saved||null;
       }else if(window.electronAPI?.saveText){
         const name=`dkds-automation-${report.appVersion||'runtime'}-${finishedAt.replace(/[:.]/g,'-')}.json`;
@@ -352,13 +354,19 @@
     renderResults();
     const run=$('#automationTestRunBtn');if(run){run.disabled=state.running;run.textContent=state.running?'正在运行…':'运行全部自动化测试';}
     const summary=$('#automationTestSummary');if(summary){const c=state.latest?.counts;summary.textContent=state.running?'正在执行真实运行时检查，包括已启用 TOP 的独立窗口启动。':c?`最近结果：${c.pass} 通过 · ${c.fail} 失败 · ${c.skip} 跳过 · 共 ${c.total} 项`:'测试不会读取或导出当前工程中的实验数据。';}
-    const path=$('#automationTestLogPath');if(path)path.textContent=state.reportPath?`日志已自动保存：${sanitizeText(state.reportPath)}`:(state.latest?'日志已生成。浏览器 / Android 模式下由系统保存对话框接管。':'');
+    const path=$('#automationTestLogPath');if(path)path.textContent=state.reportPath?`日志已自动保存：${sanitizeText(state.reportPath)}`:(state.latest?.saveError?`日志保存失败：${state.latest.saveError}`:(state.latest?'日志已生成。浏览器 / Android 模式下由系统保存对话框接管。':''));
     const copy=$('#automationTestCopyBtn');if(copy)copy.disabled=!state.latest;
-    const folder=$('#automationTestFolderBtn');if(folder)folder.disabled=!window.electronAPI?.diagnosticsOpenFolder;
+    const folder=$('#automationTestFolderBtn');if(folder)folder.disabled=!window.DKDSTauriDiagnosticsHost&&!window.electronAPI?.diagnosticsOpenFolder;
   }
 
   async function copyLatest(){if(!state.latest)return false;const text=JSON.stringify(state.latest,null,2);const ok=await (window.DKDSTauriProjectHost?window.DKDSIO.clipboard.writeText(text):(window.electronAPI?.copyText?.(text)||navigator.clipboard.writeText(text)));if(ok===false)return false;state.host?.setStatus?.('自动化测试日志已复制。');return true;}
-  async function openFolder(){if(!window.electronAPI?.diagnosticsOpenFolder)return false;await window.electronAPI.diagnosticsOpenFolder();return true;}
+  async function openFolder(event){
+    try{
+      if(window.DKDSTauriDiagnosticsHost)return await window.DKDSTauriDiagnosticsHost.openFolder(event);
+      if(!window.electronAPI?.diagnosticsOpenFolder)return false;
+      await window.electronAPI.diagnosticsOpenFolder();return true;
+    }catch(err){state.host?.setStatus?.(`打开日志目录失败：${sanitizeText(err?.message||err)}`);return false;}
+  }
   function open(){state.host?.openAnalysisPage?.('automationTestPage');render();}
 
   function bind(){
@@ -366,7 +374,7 @@
     $('#automationTestBtn')?.addEventListener('click',open);
     $('#automationTestRunBtn')?.addEventListener('click',()=>void runAll());
     $('#automationTestCopyBtn')?.addEventListener('click',()=>void copyLatest());
-    $('#automationTestFolderBtn')?.addEventListener('click',()=>void openFolder());
+    $('#automationTestFolderBtn')?.addEventListener('click',event=>void openFolder(event));
   }
   function configure(host={}){state.host=host||{};bind();render();return api;}
 
