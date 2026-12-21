@@ -388,13 +388,47 @@
         await mustReject(invoke('capture_screenshot',{name:'QA-invalid.png',directoryId:'invalid-folder-grant'}),'screenshot accepted an unapproved directory');
         const again=await invoke('capture_screenshot',{name:one.path.split(/[\\/]/).pop()});
         if(!again?.path||again.path===one.path)throw Error('screenshot overwrote existing PNG');
-        if(!await capture.startRecording(null,{frameRate:8,videoBitsPerSecond:2000000}))throw Error('native own-window recording did not start');
-        await pause(850);
-        if(!capture.pauseRecording()||capture.recording()?.state!=='paused')throw Error('recording pause failed');
-        await pause(150);
-        if(!capture.resumeRecording()||capture.recording()?.state!=='recording')throw Error('recording resume failed');
-        await pause(500);
-        const recording=await capture.stopRecording();
+        // Tee only synthetic CI recording bytes for native playback.
+        const RealRecorder=window.MediaRecorder,clipParts=[];
+        let clipBytes=0,recording;
+        window.MediaRecorder=class extends RealRecorder{
+          constructor(...args){
+            super(...args);
+            this.addEventListener('dataavailable',({data})=>{
+              clipBytes+=data.size;
+              if(clipBytes<=16*1024*1024&&data.size)clipParts.push(data);
+            });
+          }
+        };
+        try{
+          if(!await capture.startRecording(null,{frameRate:8,videoBitsPerSecond:2000000}))throw Error('native own-window recording did not start');
+          await pause(30500);
+          if((capture.recording()?.elapsedMs||0)<30000)throw Error('native long recording stopped before 30 seconds');
+          if(!capture.pauseRecording()||capture.recording()?.state!=='paused')throw Error('recording pause failed');
+          await pause(150);
+          if(!capture.resumeRecording()||capture.recording()?.state!=='recording')throw Error('recording resume failed');
+          await pause(750);
+          recording=await capture.stopRecording();
+        }finally{window.MediaRecorder=RealRecorder;}
+        if(!clipParts.length||clipBytes>16*1024*1024)throw Error('Windows playback test could not collect video');
+        const clipBlob=new Blob(clipParts,{type:'video/webm'});
+        const clipSHA=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await clipBlob.arrayBuffer())),byte=>byte.toString(16).padStart(2,'0')).join('');
+        const clipURL=URL.createObjectURL(clipBlob);
+        const decoder=document.createElement('video');
+        decoder.muted=true;
+        decoder.src=clipURL;
+        try{
+          decoder.playbackRate=8;
+          void decoder.play().catch(()=>{});
+          await waitFor('native long recording playback',()=>{
+            if(decoder.error)throw Error('Windows could not decode the recorded WebM');
+            return decoder.ended;
+          });
+          if(decoder.currentTime<30||!decoder.videoWidth||decoder.getVideoPlaybackQuality().totalVideoFrames<25)
+            throw Error('Windows decoded an incomplete recording');
+        }finally{
+          decoder.pause();decoder.removeAttribute('src');decoder.load();URL.revokeObjectURL(clipURL);
+        }
         if(!recording?.path?.endsWith('.webm'))throw Error('WebView2 did not produce a WebM recording');
         if(!await capture.startRecording(null,{frameRate:8,videoBitsPerSecond:2000000}))throw Error('second recording did not start');
         await pause(400);
@@ -420,15 +454,19 @@
           const blob=new Blob(parts,{type:host.recordingType()});
           if(blob.size<512)throw Error('native current-window stream returned no frames');
           const name=recording.path.split(/[\\/]/).pop();
-          await mustReject(host.saveRecording({name,blob,directoryId:'stale-recording-folder'}),'recording accepted an unapproved directory');
-          const conflict=await host.saveRecording({name,blob});
+          await mustReject(host.beginRecordingFile(name,'stale-recording-folder'),'recording accepted an unapproved directory');
+          const sink=await host.beginRecordingFile(name);
+          await mustReject(host.beginRecordingFile(name),'recording accepted a second active storage session');
+          await mustReject(invoke('capture_recording_session',{request:{action:'abort',id:'0'.repeat(32)}}),'recording accepted a forged session');
+          await sink.push(blob);
+          const conflict=await sink.finish();
           if(!conflict?.path?.endsWith('-2.webm')||conflict.path===recording.path)throw Error('recording overwrote original');
         }finally{
           await source.close();
           if(source.stream.getTracks().some(track=>track.readyState!=='ended'))throw Error('recording retained a capture track');
         }
 
-        globalThis.__dkdsNativeChromeProof=' Startup visible '+timing.firstShownMs+' ms; workspace '+timing.workspaceMs+' ms. Native window PNG captured without overwrite. Native own-window WebM recorded, paused, resumed, discarded and saved without overwrite.';
+        globalThis.__dkdsNativeChromeProof=' Startup visible '+timing.firstShownMs+' ms; workspace '+timing.workspaceMs+' ms. Native window PNG captured without overwrite. Native own-window WebM played beyond 30 seconds; pause, resume, discard and no-clobber passed. Played clip SHA-256 '+clipSHA+'.';
 
         const button=document.querySelector('#windowMaximizeBtn');
         button.click();

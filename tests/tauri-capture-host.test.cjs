@@ -9,7 +9,12 @@ function load(pathname='/src/index.html',recording=false,options={}){
     __TAURI__:{core:{invoke:async(cmd,args)=>{
       calls.push({cmd,args});
       if(cmd==='capture_recording_frame')return options.onFrame?options.onFrame():Uint8Array.from([137,80,78,71]).buffer;
-      if(cmd==='capture_save_recording')return {path:'C:/test/recording.webm'};
+      if(cmd==='capture_recording_session'){
+        if(options.onRequest)await options.onRequest(args.request);
+        if(args.request.action==='begin')return {id:'session'};
+        if(args.request.action==='finish')return {path:'C:/test/recording.webm'};
+        return true;
+      }
       if(cmd==='capture_pick_directory')return options.cancelFolder?null:{id:'opaque-dir',name:'Picked'};
       return {path:'C:/test/screenshot.png'};
     }}}
@@ -62,12 +67,16 @@ test('Tauri recording uses only own-window frames, opaque folder and existing co
   assert.equal(capture.resumeRecording(),true);
   assert.equal((await capture.stopRecording()).path,'C:/test/recording.webm');
   assert.ok(track.stops>0);
-  assert.deepEqual(calls.map(row=>row.cmd),['capture_pick_directory','capture_recording_frame','capture_save_recording']);
-  assert.equal(calls.at(-1).args.directoryId,'opaque-dir');
-  assert.match(calls.at(-1).args.name,/^录屏-.*\.webm$/);
+  const requests=calls.filter(row=>row.cmd==='capture_recording_session').map(row=>row.args.request);
+  assert.deepEqual(requests.map(row=>row.action),['begin','append','finish']);
+  assert.equal(requests[0].directoryId,'opaque-dir');
+  assert.match(requests[0].name,/^录屏-.*\.webm$/);
+  assert.equal(requests[1].sequence,0);
+  assert.equal(requests[2].count,1);
   assert.equal(await capture.startRecording(null,{frameRate:8}),true);
   assert.equal(await capture.stopRecording({discard:true}),null);
-  assert.equal(calls.filter(row=>row.cmd==='capture_save_recording').length,1);
+  assert.equal(calls.filter(row=>row.args?.request?.action==='finish').length,1);
+  assert.equal(calls.at(-1).args.request.action,'abort');
 });
 test('a stopped recording drains an in-flight frame before allowing another capture',async()=>{
   let resolveFrame,frameCount=0,timerId=0;
@@ -94,7 +103,6 @@ test('a stopped recording drains an in-flight frame before allowing another capt
   assert.equal(await capture.startRecording(null,{frameRate:8}),true);
   assert.equal(await capture.stopRecording({discard:true}),null);
   assert.equal(calls.filter(row=>row.cmd==='capture_recording_frame').length,3);
-  assert.equal(calls.filter(row=>row.cmd==='capture_save_recording').length,0);
 });
 test('cancelling the folder chooser leaves recording on its native default',async()=>{
   const {capture,calls}=load('/src/index.html',true,{cancelFolder:true});
@@ -102,14 +110,36 @@ test('cancelling the folder chooser leaves recording on its native default',asyn
   assert.equal(folder,null);
   assert.equal(await capture.startRecording(null,{directory:folder,frameRate:8}),true);
   assert.equal((await capture.stopRecording()).path,'C:/test/recording.webm');
-  const save=calls.find(row=>row.cmd==='capture_save_recording');
+  const save=calls.find(row=>row.args?.request?.action==='begin');
   assert.ok(save);
-  assert.equal(save.args.directoryId,undefined);
+  assert.equal(save.args.request.directoryId,undefined);
+});
+test('recording sink caps pending bytes, waits for the ordered chunk queue and finishes once',async()=>{
+  let release;
+  const wait=new Promise(resolve=>{release=resolve;});
+  const {window,calls}=load('/src/index.html',true,{onRequest:async req=>{
+    if(req.action==='append'&&req.sequence===0)await wait;
+  }});
+  const sink=await window.DKDSTauriCaptureHost.beginRecordingFile('clip.webm');
+  const first=sink.push(new Blob([new Uint8Array(3*1024*1024)]));
+  const second=sink.push(new Blob([new Uint8Array(4*1024*1024)]));
+  await assert.rejects(sink.push(new Blob([new Uint8Array(2*1024*1024)])),/写盘跟不上/);
+  const done=sink.finish();
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.ok(!calls.some(row=>row.args.request.action==='finish'));
+  release();
+  await Promise.all([first,second,done]);
+  const rows=calls.map(row=>row.args.request);
+  assert.deepEqual(rows.map(row=>row.action),['begin','append','append','append','append','finish']);
+  assert.deepEqual(rows.slice(1,-1).map(row=>row.sequence),[0,1,2,3]);
+  assert.ok(rows.slice(1,-1).every(row=>Buffer.from(row.base64,'base64').length<=2*1024*1024));
+  assert.equal(rows.at(-1).count,4);
+  await assert.rejects(sink.finish(),/已结束/);
 });
 test('independent and untrusted origins have no Tauri screenshot capability',()=>{
   const {window,capture}=load('/src/plugin-window/index.html');
   assert.equal(window.DKDSTauriCaptureHost,undefined);
   assert.equal(capture.support().hostUnavailable,true);
   const caps=JSON.parse(read('src-tauri/capabilities/dedicated-activity.json'));
-  for(const command of ['screenshot','recording-frame','save-recording'])assert.ok(!caps.permissions.includes('allow-capture-'+command));
+  for(const command of ['screenshot','recording-frame','save-recording','recording-session'])assert.ok(!caps.permissions.includes('allow-capture-'+command));
 });

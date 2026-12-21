@@ -48,19 +48,54 @@
       await inFlight?.catch(()=>{});
     }};
   }
-  async function saveRecording({name,blob,directoryId}){
+  async function encode(blob){
     const bytes=new Uint8Array(await blob.arrayBuffer());let binary='';
     for(let i=0;i<bytes.length;i+=32768)binary+=String.fromCharCode(...bytes.subarray(i,i+32768));
-    return invoke('capture_save_recording',{name,base64:win.btoa(binary),directoryId});
+    return win.btoa(binary);
+  }
+  async function beginRecordingFile(name,directoryId){
+    const rpc=request=>invoke('capture_recording_session',{request});
+    const {id}=await rpc({action:'begin',name,directoryId});
+    let queue=Promise.resolve(),queued=0,sequence=0,error=null,closed=false,aborting=false;
+    return {
+      push(blob){
+        if(closed||error)return Promise.reject(error||new Error('录屏会话已结束。'));
+        if(queued+blob.size>8*1024*1024)return Promise.reject(new Error('写盘跟不上录屏速度，请降低画质。'));
+        queued+=blob.size;
+        const write=queue.then(async()=>{
+          if(error)throw error;
+          for(let start=0;start<blob.size&&!aborting;start+=2*1024*1024){
+            const base64=await encode(blob.slice(start,start+2*1024*1024));
+            if(aborting)break;
+            await rpc({action:'append',id,sequence,base64});
+            sequence++;
+          }
+        }).finally(()=>{queued-=blob.size;});
+        queue=write.catch(reason=>{error=reason;});
+        return write;
+      },
+      async finish(discard=false){
+        if(closed)throw new Error('录屏会话已结束。');
+        closed=true;aborting=discard;
+        await queue;
+        if(discard||error){
+          await rpc({action:'abort',id}).catch(()=>{});
+          if(!discard)throw error;
+          return null;
+        }
+        try{return await rpc({action:'finish',id,count:sequence});}
+        catch(reason){await rpc({action:'abort',id}).catch(()=>{});throw reason;}
+      }
+    };
   }
   Object.defineProperty(win,'DKDSTauriCaptureHost',{value:Object.freeze({
     pickCaptureDirectory:()=>invoke('capture_pick_directory'),
     captureScreenshot:({name,directoryId})=>invoke('capture_screenshot',{name,directoryId}),
     recordingType:type,
-    recordingInfo:'仅录制当前 DKDS 窗口（不含声音），最长 30 秒。',
+    recordingInfo:'仅录制当前 DKDS 窗口（不含声音），最长 4 分 30 秒。',
     recordingFrameRates:Object.freeze([4,8]),
     recordingUnsupported:type()&&typeof win.document?.createElement('canvas').captureStream==='function'&&typeof win.createImageBitmap==='function'
       ?'':'当前 WebView2 不支持录屏编码。',
-    recordingSource,saveRecording
+    recordingSource,beginRecordingFile
   })});
 })();

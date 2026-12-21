@@ -334,7 +334,6 @@
     const blob=new Blob(session.chunks,{type:session.type||'video/webm'});
     const name=`录屏-${session.stamp}.${/mp4/.test(session.type)?'mp4':'webm'}`;
     if(!blob.size)throw new Error('录屏没有画面');
-    if(typeof session.native?.saveRecording==='function')return session.native.saveRecording({name,blob,directoryId:session.target.id});
     if(typeof bridge().saveRecording==='function')return bridge().saveRecording({name,bytes:new Uint8Array(await blob.arrayBuffer()),directoryId:session.target.id});
     return saveCaptureBlob(blob,name,session.target.handle);
   }
@@ -347,21 +346,23 @@
     if(!Number.isInteger(videoBitsPerSecond)||videoBitsPerSecond<1||videoBitsPerSecond>20000000)throw new RangeError('Invalid video bit rate.');
     const target=captureDirectory(directory);
     starting=true;
-    let stream,source;
+    let stream,source,sink;
     const native=captureBridge().recordingSource?captureBridge():null;
     try{
       if(native){
         await frames(2);
         source=await native.recordingSource(frameRate,()=>{if(active?.source===source)void stopRecording().catch(()=>{});});
         stream=source.stream;
+        sink=await native.beginRecordingFile(`录屏-${stamp()}.webm`,target.id);
       }else{
         stream=await displayStream(frameRate);
         await frames(2);
       }
-      beginRecording(stream,videoBitsPerSecond,target,onEnd,native,source);
+      beginRecording(stream,videoBitsPerSecond,target,onEnd,native,source,sink);
       return true;
     }catch(error){
       await source?.close();
+      await sink?.finish(true).catch(()=>{});
       stream?.getTracks().forEach(track=>track.stop());
       throw error;
     }finally{
@@ -369,20 +370,21 @@
     }
   }
   const clock=()=>window.performance?.now?.()??Date.now();
-  function beginRecording(stream,videoBitsPerSecond,target,onEnd,native,source){
+  function beginRecording(stream,videoBitsPerSecond,target,onEnd,native,source,sink){
     const type=native?native.recordingType():recordingType();
     const recorder=new MediaRecorder(stream,type?{mimeType:type,videoBitsPerSecond}:{videoBitsPerSecond});
     const session={
-      recorder,target,native,source,bytes:0,limitTimer:null,type:type||recorder.mimeType,chunks:[],stamp:stamp(),startedAt:Date.now(),
+      recorder,target,native,source,writeError:null,limitTimer:null,type:type||recorder.mimeType,chunks:[],stamp:stamp(),startedAt:Date.now(),
       startTime:clock(),pausedAt:null,pausedDuration:0,finishTime:null,discard:false
     };
     recorder.ondataavailable=event=>{
-      if(!event.data?.size||session.discard||session.tooLarge)return;
-      session.bytes+=event.data.size;
-      if(native&&session.bytes>16*1024*1024){
-        session.tooLarge=true;session.chunks.length=0;void stopRecording().catch(()=>{});return;
-      }
-      session.chunks.push(event.data);
+      if(!event.data?.size||session.discard||session.writeError)return;
+      if(sink){
+        void sink.push(event.data).catch(error=>{
+          session.writeError=error;
+          if(active===session)void stopRecording().catch(()=>{});
+        });
+      }else session.chunks.push(event.data);
     };
     session.done=new Promise((resolve,reject)=>{
       recorder.onstop=resolve;
@@ -391,9 +393,16 @@
       if(session.limitTimer!==null)window.clearTimeout(session.limitTimer);
       await source?.close();
       stream.getTracks().forEach(track=>track.stop());
-    }).then(()=>{
-      if(session.tooLarge)throw new Error('录屏超过 16 MiB，请降低画质或缩短录制。');
+    }).then(async()=>{
+      if(sink){
+        const result=await sink.finish(session.discard||!!session.writeError);
+        if(session.writeError&&!session.discard)throw session.writeError;
+        return result;
+      }
       return session.discard?null:save(session);
+    },async error=>{
+      await sink?.finish(true).catch(()=>{});
+      throw error;
     }).finally(()=>{
       if(active===session)active=null;
     });
@@ -403,7 +412,7 @@
     });
     recorder.start(1000);
     active=session;
-    if(native)session.limitTimer=window.setTimeout(()=>{if(active===session)void stopRecording().catch(()=>{});},30000);
+    if(native)session.limitTimer=window.setTimeout(()=>{if(active===session)void stopRecording().catch(()=>{});},270000);
   }
   function pauseRecording(){
     if(!active||active.finishTime!==null||active.pausedAt!==null)return false;

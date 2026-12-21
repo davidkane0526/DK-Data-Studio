@@ -1,6 +1,7 @@
 'use strict';
 // Start only the CI fixture binary. It self-tests via the native host, emits
 // its failing assertion to the console and exits; no debugger is involved.
+const {createHash}=require('node:crypto');
 const {spawnSync}=require('node:child_process');
 const {mkdtempSync,mkdirSync,rmSync,readdirSync,readFileSync}=require('node:fs');
 const {tmpdir}=require('node:os');
@@ -70,17 +71,22 @@ try{
     if(!child.stdout?.includes('Native window PNG captured without overwrite.'))
       throw Error('Windows own-window capture proof is missing.');
     const dir=join(qa,'screenshots'),names=readdirSync(dir).filter(name=>name.endsWith('.png'));
-    if(!child.stdout?.includes('Native own-window WebM recorded, paused, resumed, discarded and saved without overwrite.'))
+    if(!child.stdout?.includes('Native own-window WebM played beyond 30 seconds; pause, resume, discard and no-clobber passed.'))
       throw Error('Windows own-window recording proof is missing.');
     const videoDir=join(qa,'recordings'),videos=readdirSync(videoDir).filter(name=>name.endsWith('.webm'));
+    if(readdirSync(videoDir).some(name=>name.endsWith('.partial')))throw Error('A recording retained its temporary file.');
     if(readdirSync(dir).some(name=>name.endsWith('.webm'))||readdirSync(videoDir).some(name=>name.endsWith('.png')))
       throw Error('Default destinations mixed screenshots and recordings.');
     if(videos.length!==2||!videos.some(name=>name.endsWith('-2.webm')))
       throw Error('Windows recording count or no-clobber check failed.');
+    const played=child.stdout.match(/Played clip SHA-256 ([a-f0-9]{64})\./)?.[1];
+    if(!played)throw Error('Windows playback verification digest missing.');
     for(const name of videos){
       const movie=readFileSync(join(videoDir,name));
       if(movie.length<512||movie.subarray(0,4).toString('hex')!=='1a45dfa3')
         throw Error('Windows recording did not produce a real WebM file.');
+      if(!name.endsWith('-2.webm')&&createHash('sha256').update(movie).digest('hex')!==played)
+        throw Error('Saved file differs from the WebM that Windows played.');
     }
 
     if(names.length!==2||!names.some(name=>name.endsWith('-2.png')))throw Error('Windows screenshot collision test did not preserve both files.');

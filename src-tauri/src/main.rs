@@ -283,6 +283,7 @@ fn main() {
                 window.state::<activity_windows::ActivityWindows>().forget(window.label());
                 window.state::<DataReads>().release_owner(window.label());
                 if window.label() == "main" {
+                    window.state::<screenshot_ipc::CaptureState>().reset();
                     window.state::<close_ipc::PendingWindowClose>().invalidate();
                     window.state::<tcp_runtime::TcpRuntime>().close_all();
                     window.state::<agent_transport::AgentTransport>().close_all();
@@ -301,7 +302,7 @@ fn main() {
             agent_ipc::agent_secret_status, agent_ipc::agent_secret_save, agent_ipc::agent_request, agent_ipc::agent_cancel,
             smb_files_ipc::smb_pick_folder, smb_files_ipc::smb_list_folder, smb_files_ipc::smb_read_files,
             screenshot_ipc::capture_pick_directory, screenshot_ipc::capture_screenshot,
-            screenshot_ipc::capture_recording_frame, screenshot_ipc::capture_save_recording,
+            screenshot_ipc::capture_recording_frame, screenshot_ipc::capture_recording_session,
             project_open, project_save, close_ipc::project_close_response, main_window_chrome::main_window_chrome, export::export_save, sdk_export::sdk_export, clipboard::clipboard_write_text,
             data_read_ipc::data_pick_files, data_read_ipc::data_pick_pdf_reference, data_read_ipc::data_read_open, data_read_ipc::data_read_chunk,
             data_read_ipc::data_read_close, data_read_ipc::data_release_pick,

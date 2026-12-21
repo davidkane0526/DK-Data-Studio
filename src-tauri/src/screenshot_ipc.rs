@@ -1,5 +1,5 @@
 use crate::{local_main, screenshot_file};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::{
     path::PathBuf,
     sync::{
@@ -15,12 +15,16 @@ pub struct CaptureState {
     folder: Mutex<Option<(String, PathBuf)>>,
     busy: AtomicBool,
     page: AtomicU64,
+    recording: Mutex<Option<RecordingOwner>>,
 }
 impl CaptureState {
     pub fn reset(&self) {
-        self.page.fetch_add(1, Ordering::AcqRel);
-        if let Ok(mut folder) = self.folder.lock() {
-            *folder = None;
+        if let Ok(mut recording) = self.recording.lock() {
+            self.page.fetch_add(1, Ordering::AcqRel);
+            recording.take();
+            if let Ok(mut folder) = self.folder.lock() {
+                *folder = None;
+            }
         }
     }
 }
@@ -179,29 +183,133 @@ pub async fn capture_recording_frame(
         .map(tauri::ipc::Response::new)
 }
 
+struct RecordingOwner {
+    id: String,
+    page: u64,
+    file: screenshot_file::RecordingFile,
+}
+
+#[derive(Deserialize)]
+#[serde(
+    tag = "action",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum RecordingRequest {
+    Begin {
+        name: String,
+        directory_id: Option<String>,
+    },
+    Append {
+        id: String,
+        sequence: u32,
+        base64: String,
+    },
+    Finish {
+        id: String,
+        count: u32,
+    },
+    Abort {
+        id: String,
+    },
+}
+
+#[derive(Serialize)]
+#[serde(untagged)]
+pub enum RecordingReply {
+    Begun { id: String },
+    Saved(Shot),
+    Acknowledged(bool),
+}
+
 #[tauri::command]
-pub async fn capture_save_recording(
+pub async fn capture_recording_session(
     app: AppHandle,
     window: WebviewWindow,
-    capture: State<'_, CaptureState>,
-    name: String,
-    directory_id: Option<String>,
-    base64: String,
-) -> Result<Shot, String> {
+    request: RecordingRequest,
+) -> Result<RecordingReply, String> {
     use base64::{engine::general_purpose::STANDARD, Engine};
     local_main(&window)?;
-    if !cfg!(windows) || base64.len() > screenshot_file::MAX_WEBM.div_ceil(3) * 4 {
-        return Err("录屏文件超过大小限制或系统不受支持。".into());
+    if !cfg!(windows) {
+        return Err("此预览仅支持 Windows 窗口录屏。".into());
     }
-    let root = capture_root(&app, &capture, directory_id, CaptureDestination::Recording)?;
+    let page = app.state::<CaptureState>().page.load(Ordering::Acquire);
     tauri::async_runtime::spawn_blocking(move || {
-        let bytes = STANDARD.decode(base64).map_err(|_| "录屏数据格式无效。")?;
-        screenshot_file::save_webm(&root, &name, &bytes).map(|path| Shot {
-            path: path.to_string_lossy().into_owned(),
-        })
+        let capture = app.state::<CaptureState>();
+        let mut slot = capture.recording.lock().map_err(|_| "录屏会话不可用。")?;
+        if capture.page.load(Ordering::Acquire) != page {
+            return Err("窗口已切换，录屏会话已结束。".into());
+        }
+        if slot.as_ref().is_some_and(|owner| owner.file.expired()) {
+            slot.take();
+        }
+        let id = match request {
+            RecordingRequest::Begin { name, directory_id } => {
+                if slot.is_some() {
+                    return Err("已有窗口录屏会话。".into());
+                }
+                let root =
+                    capture_root(&app, &capture, directory_id, CaptureDestination::Recording)?;
+                let mut nonce = [0u8; 16];
+                getrandom::fill(&mut nonce).map_err(|_| "无法创建录屏会话。")?;
+                let id: String = nonce.iter().map(|b| format!("{b:02x}")).collect();
+                let file = screenshot_file::RecordingFile::start(root, name)?;
+                *slot = Some(RecordingOwner {
+                    id: id.clone(),
+                    page,
+                    file,
+                });
+                let expiry_id = id.clone();
+                let expiry_app = app.clone();
+                tauri::async_runtime::spawn(async move {
+                    tokio::time::sleep(screenshot_file::RECORDING_MAX_AGE).await;
+                    let capture = expiry_app.state::<CaptureState>();
+                    if let Ok(mut slot) = capture.recording.lock() {
+                        if slot
+                            .as_ref()
+                            .is_some_and(|r| r.id == expiry_id && r.page == page)
+                        {
+                            slot.take();
+                        }
+                    };
+                });
+                return Ok(RecordingReply::Begun { id });
+            }
+            RecordingRequest::Append { ref id, .. }
+            | RecordingRequest::Finish { ref id, .. }
+            | RecordingRequest::Abort { ref id } => id,
+        };
+        if id.len() != 32 || !slot.as_ref().is_some_and(|r| r.id == *id && r.page == page) {
+            return Err("录屏会话无效或已结束。".into());
+        }
+        match request {
+            RecordingRequest::Append {
+                sequence, base64, ..
+            } => {
+                if base64.len() > screenshot_file::RECORDING_MAX_CHUNK.div_ceil(3) * 4 {
+                    return Err("单个录屏分段超过限制。".into());
+                }
+                let bytes = STANDARD.decode(base64).map_err(|_| "录屏分段格式无效。")?;
+                slot.as_mut().unwrap().file.append(sequence, &bytes)?;
+                Ok(RecordingReply::Acknowledged(true))
+            }
+            RecordingRequest::Finish { count, .. } => {
+                slot.take().unwrap().file.finish(count).map(|path| {
+                    RecordingReply::Saved(Shot {
+                        path: path.to_string_lossy().into_owned(),
+                    })
+                })
+            }
+            RecordingRequest::Abort { .. } => {
+                slot.take();
+                Ok(RecordingReply::Acknowledged(true))
+            }
+            RecordingRequest::Begin { .. } => unreachable!(),
+        }
     })
     .await
-    .map_err(|_| "录屏保存任务未完成。")?
+    .map_err(|_| "录屏存储任务未完成。")?
 }
 
 #[cfg(windows)]
