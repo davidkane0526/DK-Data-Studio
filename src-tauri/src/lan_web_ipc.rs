@@ -229,3 +229,66 @@ pub async fn lan_web_service(
         error,
     })
 }
+
+#[cfg(all(test, windows))]
+mod native_browser_open_proof {
+    use super::*;
+    use std::{sync::Mutex, time::Duration};
+
+    #[tokio::test(flavor = "current_thread")]
+    #[ignore = "opens the default browser only on a disposable GitHub-hosted Windows runner"]
+    async fn receives_browser_navigation() {
+        assert_eq!(std::env::var("GITHUB_ACTIONS").as_deref(), Ok("true"));
+        assert_eq!(
+            std::env::var("RUNNER_ENVIRONMENT").as_deref(),
+            Ok("github-hosted")
+        );
+        assert_eq!(
+            std::env::var("DKDS_TAURI_LAN_NATIVE_OPEN_PROOF").as_deref(),
+            Ok("1")
+        );
+
+        let mut random = [0u8; 16];
+        getrandom::fill(&mut random).expect("fixture nonce");
+        let token: String = random.iter().map(|byte| format!("{byte:02x}")).collect();
+        let witness = format!("native-open-{token}.svg");
+        let witness_asset = format!("src/{witness}");
+        let landing = format!(
+            "<!doctype html><meta charset=utf-8><title>DKDS LAN Open proof</title><img src=\"{witness}\">"
+        );
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let pending = Mutex::new(Some(tx));
+        let assets: Assets = Arc::new(move |key| match key {
+            "src/index.html" => Some((landing.as_bytes().to_vec(), "text/html".into())),
+            _ if key == witness_asset => {
+                if let Some(tx) = pending.lock().expect("fixture witness mutex").take() {
+                    let _ = tx.send(());
+                }
+                Some((
+                    b"<svg xmlns='http://www.w3.org/2000/svg' width='1' height='1'/>".to_vec(),
+                    "image/svg+xml".into(),
+                ))
+            }
+            _ => None,
+        });
+        // A random-port loopback server with only two inert fixture assets.
+        // Root redirects to /app/, and the nonce is published only within its HTML.
+        let service = Service::start(Ipv4Addr::LOCALHOST, 0, true, assets)
+            .await
+            .expect("start isolated LAN fixture");
+        let url = service.browser_url().expect("active owned loopback URL");
+        assert_eq!(url, format!("http://127.0.0.1:{}/", service.port));
+        let opened = tokio::task::spawn_blocking(move || open_browser(&url));
+        let observed = tokio::time::timeout(Duration::from_secs(35), async {
+            opened.await.expect("native opener task")?;
+            rx.await
+                .map_err(|_| "browser did not fetch the navigation witness".to_owned())
+        })
+        .await;
+        service.shutdown().await;
+        observed
+            .expect("default browser did not request the exact fixture GET within 35 seconds")
+            .expect("default browser open or witness failed");
+        println!("PASS Windows native LAN browser opener: exact fixture asset GET observed");
+    }
+}
