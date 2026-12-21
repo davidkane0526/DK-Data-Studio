@@ -473,6 +473,41 @@ impl AuthoringSession {
     }
 }
 
+// Independent real-Worker fixture; not a stand-in for consent. The only
+// source is this fixed local arithmetic sample, with no external file input.
+#[cfg(all(windows, feature = "top-ci"))]
+pub(crate) fn worker_fixture_archive(resource_dir: &Path) -> Result<Vec<u8>, &'static str> {
+    const SYNTHETIC: &[u8] = b"raise RuntimeError('AUTHORING_WORKER_ORIGINAL_MUST_NEVER_RUN')\ndef twice(value: float=1.0) -> dict:\n    return {'result': value*2}\n";
+    let interpreter = installed_python(resource_dir)?;
+    let picked = PickedSource {
+        name: "authored_worker.py".into(),
+        bytes: SYNTHETIC.into(),
+    };
+    let session = AuthoringSession::analyze(&interpreter, picked)?;
+    let candidate = session
+        .analysis
+        .pointer("/sourceModel/functions/0/id")
+        .and_then(serde_json::Value::as_str)
+        .ok_or("Synthetic authoring fixture did not declare its function.")?;
+    let bytes = session.build(candidate)?;
+    let package = crate::plugin_zip::read(&bytes)
+        .map_err(|_| "Synthetic authoring ZIP validation failed.")?;
+    if package.manifest["id"] != "generated.authored_worker.twice"
+        || package
+            .manifest
+            .pointer("/tasks/0/id")
+            .and_then(serde_json::Value::as_str)
+            != Some("run-twice")
+        || package
+            .files
+            .values()
+            .any(|file| file.contains("AUTHORING_WORKER_ORIGINAL_MUST_NEVER_RUN"))
+    {
+        return Err("Synthetic authoring fixture identity or marker mismatch.");
+    }
+    Ok(bytes)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

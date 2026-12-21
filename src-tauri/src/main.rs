@@ -275,6 +275,15 @@ fn main() {
                     || (webview.label().starts_with(activity_session::LABEL_PREFIX)
                         && payload.url().path().strip_prefix('/') == Some(activity_session::PAGE))) {
                 let phase=std::env::var("DKDS_TOP_QA_PHASE").expect("native ZIP QA phase");
+                if cfg!(windows) && matches!(phase.as_str(), "authoring-worker-seed" | "authoring-worker-reopen") {
+                    if webview.label() == "main" {
+                        let reopened = phase == "authoring-worker-reopen";
+                        webview.eval(format!("window.__DKDS_AUTHORING_WORKER_REOPEN__={reopened};\n{}",
+                            include_str!("../../scripts/smoke-tauri-authoring-worker.js")))
+                            .expect("launch isolated authored Worker fixture");
+                    }
+                    return;
+                }
                 if phase == "shell-parity" {
                     if webview.label()=="main" {
                         webview.eval(format!("globalThis.__dkdsNativeShellProbe={};\n{}",

@@ -73,3 +73,44 @@ jobs:
               $process.Dispose()
             }
           }
+      - name: Run the authored plugin through the original native registry Worker and reopen
+        shell: pwsh
+        run: |
+          # This separately tests real registration/Worker dispatch from a
+          # preseeded disposable registry. It is not a native consent test.
+          $root = Join-Path $env:RUNNER_TEMP ('dkds-native-authoring-worker-' + [Guid]::NewGuid())
+          $exeDir = Join-Path $root 'app'
+          $env:DKDS_TOP_QA_DIR = Join-Path $root 'native-zip-fixture'
+          $env:APPDATA = Join-Path $root 'roaming'
+          $env:LOCALAPPDATA = Join-Path $root 'local'
+          $env:WEBVIEW2_USER_DATA_FOLDER = Join-Path $root 'webview'
+          New-Item -ItemType Directory -Path @($exeDir, $env:DKDS_TOP_QA_DIR, $env:APPDATA, $env:LOCALAPPDATA, $env:WEBVIEW2_USER_DATA_FOLDER) | Out-Null
+          $exe = Join-Path $exeDir 'dkds-tauri-desktop.exe'
+          Copy-Item -LiteralPath src-tauri/target/debug/dkds-tauri-desktop.exe -Destination $exe
+          Copy-Item -LiteralPath (Join-Path $env:DKDS_TOP_CI_PYTHON_RESOURCE_ROOT 'dkds-python-embed') -Destination $exeDir -Recurse
+          $registry = Join-Path $env:DKDS_TOP_QA_DIR 'plugin-installed/generated.authored_worker.twice'
+          $seedHash = $null
+          foreach ($case in @('seed', 'reopen')) {
+            $env:DKDS_TOP_QA_PHASE = "authoring-worker-$case"
+            $output = Join-Path $root "$case.out"
+            $errors = Join-Path $root "$case.err"
+            $process = Start-Process -FilePath $exe -PassThru -RedirectStandardOutput $output -RedirectStandardError $errors
+            try {
+              if (-not $process.WaitForExit(60000)) { throw "Native authored Worker fixture timed out ($case)." }
+              $logs = Get-Content -LiteralPath $output
+              $logs | Select-String '^PASS native authored plugin registry Worker' | ForEach-Object { $_.Line }
+              $expected = if ($case -eq 'seed') { 'first load from the generated package' } else { 'reopened from the persisted package' }
+              if ($process.ExitCode -ne 0 -or -not ($logs -match ('^PASS native authored plugin registry Worker.*' + $expected))) {
+                Get-Content -LiteralPath $errors -Tail 12 | ForEach-Object { $_.Substring(0, [Math]::Min(600, $_.Length)) }
+                throw "Native authored Worker fixture did not complete ($case)."
+              }
+              $packages = @(Get-ChildItem -LiteralPath $registry -File -Filter '*.dkplugin')
+              if ($packages.Count -ne 1) { throw 'Authored fixture must persist exactly one ZIP.' }
+              $hash = (Get-FileHash -LiteralPath $packages[0].FullName -Algorithm SHA256).Hash
+              if ($null -eq $seedHash) { $seedHash = $hash }
+              elseif ($hash -cne $seedHash) { throw 'Reopening changed the persisted authored package.' }
+            } finally {
+              if (-not $process.HasExited) { $process.Kill(); $process.WaitForExit() }
+              $process.Dispose()
+            }
+          }

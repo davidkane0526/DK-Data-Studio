@@ -44,3 +44,16 @@ test('real WebView2 proof isolates each top-ci app profile and exact native ZIP 
     assert(workflow.indexOf(`$env:${env} = Join-Path $caseRoot`)>=caseLoop);
   }
 });
+
+test('unpublished Worker fixture reopens the same generated package without claiming consent',()=>{
+  const workflow=read('.github/workflows/tauri-python-authoring-proof.yml');
+  const worker=workflow.slice(workflow.indexOf('- name: Run the authored plugin'));
+  const smoke=read('scripts/smoke-tauri-authoring-worker.js');
+  assert.match(worker,/'seed', 'reopen'/);
+  assert.match(worker,/does not|not a native consent test/);
+  assert.match(worker,/\$hash -cne \$seedHash/);
+  assert.match(smoke,/registry\.refresh\(\)/);
+  assert.match(smoke,/DKDSTasks\.submit\(plugin,task,\{value:4\}/);
+  assert.match(smoke,/result\?\.result!==8/);
+  assert.match(smoke,/dialogs not exercised/);
+});

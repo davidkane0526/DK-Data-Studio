@@ -202,6 +202,19 @@ pub fn seed_ci_zip(app:&AppHandle) -> Result<(),Box<dyn std::error::Error>> {
             if meta.version!="1.1.0" {return Err("expected removal of updated package".into());}
             state.removal(&dir,id,&known,Some(&meta.sha256))?;
         }
+        #[cfg(windows)]
+        "authoring-worker-seed" => {
+            let resources=app.path().resource_dir()?;
+            let bytes=crate::plugin_authoring_source::worker_fixture_archive(&resources)?;
+            let candidate=plugin_stage::verify(bytes,&known)?;
+            let plan=state.plan(&dir,&candidate,&known)?;
+            if !matches!(plan,Plan::New) { return Err("Synthetic Worker fixture requires a fresh QA profile".into()); }
+            // Disposable registry fixture only: exercises reload/dispatch, not
+            // the product's real native install confirmation.
+            state.install(&dir,candidate,&known,&plan)?;
+        }
+        #[cfg(windows)]
+        "authoring-worker-reopen" => (),
         "restore" | "updated" | "removed" | "mcp-close" | "project-compat" | "startup-profile" | "shell-parity" | "data-center-top" | "status-profile-apply" | "status-profile-reopen" | "authoring-resource" => (),
         _ => return Err("invalid native ZIP fixture phase".into()),
     }
