@@ -217,3 +217,28 @@ test('parallel TOP slots remain locked separately and reuse cannot steal the ori
   assert.equal(host.hasTab('tab-B'),true);
   assert.equal(host.hasSessions(),true);
 });
+
+test('tab capture and restore detach plugin slices that reuse mutable model objects',()=>{
+  const modelChannels={Vd:{params:{voltageMax:4.5}}};
+  const first={id:'a',pluginState:{},mainView:{},dirty:true},second={id:'b',pluginState:{},mainView:{},dirty:true};
+  const state={projectTabs:[first,second],activeProjectTabId:'a',artifactStore:{},mainView:{}};
+  const window={DKDSData:{createStore:()=>({})},DKDSPlugins:{project:{
+    serialize:()=>({pulse:{channels:modelChannels}}),
+    restore:next=>{if(next.pulse){modelChannels.Vd=next.pulse.channels.Vd;modelChannels.Vd.params.voltageMax=9;}}
+  }}};
+  const module={exports:{}};
+  function requireLocal(name){if(name==='./context')return {state};if(name==='./foundation')return {};throw Error(name);}
+  const code=fs.readFileSync(path.join(__dirname,'../src/app/modules/project-tabs-history.js'),'utf8');
+  vm.runInNewContext(code,{module,window,require:requireLocal,structuredClone,setTimeout:()=>0,clearTimeout:()=>{}});
+  module.exports.captureActiveProjectTab();
+  modelChannels.Vd.params.voltageMax=5.5;
+  assert.equal(first.pluginState.pulse.channels.Vd.params.voltageMax,4.5);
+  state.activeProjectTabId='b';
+  module.exports.captureActiveProjectTab();
+  assert.equal(second.pluginState.pulse.channels.Vd.params.voltageMax,5.5);
+  state.activeProjectTabId='a';
+  module.exports.mountProjectTab(first);
+  assert.equal(modelChannels.Vd.params.voltageMax,9);
+  assert.equal(first.pluginState.pulse.channels.Vd.params.voltageMax,4.5);
+  assert.equal(second.pluginState.pulse.channels.Vd.params.voltageMax,5.5);
+});

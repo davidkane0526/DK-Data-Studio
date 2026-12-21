@@ -163,7 +163,19 @@
       const get=id=>call('data.artifacts.get',{id});
       const list=()=>call('data.artifacts.list',{kind:'data.table'});
       const owner=await waitFor('owner project',()=>query('#projectTabs .project-tab.selected')?.dataset.tabId);
-      const originalVoltage=voltage();
+      const seedPulse=async(expected)=>{
+        await waitFor('Pulse project slice activated before setting a baseline',()=>Number.isFinite(voltage()));
+        const api=window.DKDSPlugins.project,project=structuredClone(api.serialize({},{onlyPlugin:plugin,strict:true}));
+        project[plugin][activity].channels.Vd.params.voltageMax=expected;
+        api.restorePlugin(plugin,project,{strict:true});
+        if(voltage()!==expected)throw Error('Pulse fixture baseline failed: expected '+expected+', got '+String(voltage()));
+      };
+      const originalVoltage=4.5,siblingVoltage=5.5;
+      const checkPulse=(expected,where)=>{
+        const actual=voltage();
+        if(actual!==expected)throw Error(where+': expected pulse '+expected+', got '+String(actual));
+      };
+      await seedPulse(originalVoltage);
       await call('data.artifacts.upsert',{artifact:seed(primary,'QA source IV',[1,3,5])});
       query('#dataCenterSystemBtn').click();
       await waitFor('Data Center separate window initial data',()=>events.has('dc-top-hydrated')&&window.DKDSTauriActivityHost.hasSessions());
@@ -175,12 +187,13 @@
       await call('project.new',{title:'QA separate tab'});
       const sibling=query('#projectTabs .project-tab.selected')?.dataset.tabId;
       if(!sibling||sibling===owner)throw Error('Owner tab did not switch');
+      await seedPulse(siblingVoltage);
       const openPulse=()=>window.DKDSPlugins.activities.set(activity);
       const both=await Promise.all([openPulse(),openPulse()]);
       if(both.some(result=>result!=='window'))throw Error('Could not open and reuse a second independent workspace');
       await waitFor('distinct second TOP has a local draft',()=>events.has('multi-pulse-edited')&&
         window.DKDSTauriActivityHost.hasTab(owner)&&window.DKDSTauriActivityHost.hasTab(sibling));
-      if(voltage()===7.25)throw Error('Second window shared its draft before closing');
+      checkPulse(siblingVoltage,'Second window exposed its draft before closing');
       await waitFor('open Data Center displayed owner addition and preserved its local draft',()=>{
         const status=query('#statusBarMessage,#statusBar')?.textContent?.trim();
         if(status?.includes('独立窗口同步暂不可用'))throw Error('Owner could not send its data: '+status);
@@ -191,14 +204,16 @@
       channel.postMessage({type:'dc-top-close'});
       await waitFor('Data Center close acknowledged without closing its sibling',()=>!window.DKDSTauriActivityHost.hasTab(owner)&&
         window.DKDSTauriActivityHost.hasTab(sibling));
-      if((await list()).length!==0||voltage()===7.25)throw Error('First TOP close affected its sibling project or draft');
+      if((await list()).length!==0)throw Error('First TOP close affected its sibling artifacts');
+      checkPulse(siblingVoltage,'First TOP close changed the sibling pulse settings');
       await call('project.switch',{id:owner});
-      if(voltage()!==originalVoltage)throw Error('Sibling parameters leaked to the original project');
+      checkPulse(originalVoltage,'Switch back to original project while second TOP is still open');
       channel.postMessage({type:'multi-pulse-close'});
       await waitFor('second workspace closed',()=>!window.DKDSTauriActivityHost.hasSessions());
-      if(voltage()!==originalVoltage)throw Error('Second TOP wrote into the active but unrelated tab');
+      checkPulse(originalVoltage,'Second TOP closed while original project was active');
       await call('project.switch',{id:sibling});
-      if(voltage()!==7.25||(await list()).length!==0)throw Error('Second TOP changes did not return exclusively to their owning tab');
+      checkPulse(7.25,'Second TOP result did not return to its owning tab');
+      if((await list()).length!==0)throw Error('Second project received artifacts from the original project');
       await call('project.switch',{id:owner});
       const original=await get(primary),later=await get(second),derived=await get(resultId);
       if(!equal(original?.columns?.[1]?.values,[1,3,5])||!equal(later?.columns?.[1]?.values,[21,22,23])||
@@ -273,6 +288,7 @@
           return document.body?.dataset.dkdsNativeTopReady==='true'&&info?.activityOpened&&info.activeActivityId;
         });
         if(active===activity){
+          if(voltage()!==5.5)throw Error('Pulse TOP opened with wrong owning tab baseline: '+String(voltage()));
           await waitFor('second TOP parameter editor',()=>{
             if(field())return field();
             document.querySelector('button[aria-label="参数"]')?.click();

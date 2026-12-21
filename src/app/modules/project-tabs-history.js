@@ -112,13 +112,20 @@ function recordProjectHistory(entry,tab=activeProjectTab()){
 async function undoProjectHistory(){const history=activeProjectHistory();if(!history?.canUndo?.())return false;const label=history.snapshot?.().undoLabel||'项目修改';const ok=await history.undo();if(ok){const tab=activeProjectTab();if(tab)tab.dirty=true;scheduleProjectDirtyCheck(tab);notifySystemHistory('undo',{label});setStatus(`已撤销：${label}`);}return ok;}
 async function redoProjectHistory(){const history=activeProjectHistory();if(!history?.canRedo?.())return false;const label=history.snapshot?.().redoLabel||'项目修改';const ok=await history.redo();if(ok){const tab=activeProjectTab();if(tab)tab.dirty=true;scheduleProjectDirtyCheck(tab);notifySystemHistory('redo',{label});setStatus(`已重做：${label}`);}return ok;}
 
+function clonePluginTabState(value){
+  try{return structuredClone(value);}
+  catch{return JSON.parse(JSON.stringify(value));}
+}
+
 function captureActiveProjectTab(){
   const t=activeProjectTab();
   if(!t)return;
   t.artifactStore=state.artifactStore;
   t.importDraft=state.importDraft;
   t.projectPath=state.projectPath;
-  t.pluginState=window.DKDSPlugins?.project?.serialize?.(t.pluginState||{})||t.pluginState||{};
+  // A plugin's serializer may return references to its live model. A tab
+  // must retain an independent snapshot when the next tab restores that model.
+  t.pluginState=clonePluginTabState(window.DKDSPlugins?.project?.serialize?.(t.pluginState||{})||t.pluginState||{});
   t.mainView={...state.mainView,
     xDomain:state.mainView.xDomain?state.mainView.xDomain.slice():null,
     yDomain:state.mainView.yDomain?state.mainView.yDomain.slice():null};
@@ -152,7 +159,7 @@ function mountProjectTab(t){
     yDomain:t.mainView?.yDomain?t.mainView.yDomain.slice():null,
     mode:t.mainView?.mode||'select'
   };
-  if(window.DKDSPlugins?.project?.restore)window.DKDSPlugins.project.restore(t.pluginState||{});
+  if(window.DKDSPlugins?.project?.restore)window.DKDSPlugins.project.restore(clonePluginTabState(t.pluginState||{}));
   if(!t.savedCheckpoint&&t.lastSavedFingerprint===null&&!t.dirty)t.savedCheckpoint=captureProjectCheckpoint(t);
   if(!t.savedCheckpoint)setTimeout(()=>{if(t===activeProjectTab()&&t.lastSavedFingerprint===null&&!t.dirty){try{t.lastSavedFingerprint=projectFingerprint(makeProject());}catch{}}},0);
 }
