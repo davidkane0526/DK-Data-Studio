@@ -74,3 +74,15 @@ test('native uninstall accepts a trusted manager click and sends the ID only',as
   assert.equal(calls[0][0],'plugin_zip_uninstall');
   assert.equal(JSON.stringify(calls[0][1]),'{"id":"org.example"}');
 });
+
+test('browsing requires a real manager click and sends no path, URL or shell command',async()=>{
+  const {host,calls}=fixture(true,true);
+  const event={type:'click',isTrusted:true,currentTarget:{id:'pluginManagerOpenFolderBtn'}};
+  assert.equal(await host.openFolder({...event,isTrusted:false}),false);
+  assert.equal(await host.openFolder(click),false);
+  assert.deepEqual(calls,[]);
+  assert.equal(await host.openFolder(event),true);
+  assert.deepEqual(calls,[['plugin_zip_open_folder']]);
+  const dedicated=JSON.parse(fs.readFileSync(path.join(root,'src-tauri/capabilities/dedicated-activity.json')));
+  assert(!dedicated.permissions.includes('allow-plugin-zip-open-folder'));
+});

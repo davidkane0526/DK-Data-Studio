@@ -641,7 +641,7 @@
       }catch(err){await showPluginInstallFailure(err);}
       renderList();
     };
-    $('#pluginManagerOpenFolderBtn').onclick=async()=>{try{const opened=await window.DKDSPlugins.external.openFolder();if(opened===false)state.host?.setStatus?.('当前平台没有可直接浏览的插件目录；请使用“安装插件”选择 .dkplugin 文件。');}catch(err){state.host?.setStatus?.(`打开插件目录失败：${err.message}`);}};
+    $('#pluginManagerOpenFolderBtn').onclick=async event=>{try{const opened=await window.DKDSPlugins.external.openFolder(event);if(opened===false)state.host?.setStatus?.('当前平台没有可直接浏览的插件目录；请使用“安装插件”选择 .dkplugin 文件。');}catch(err){state.host?.setStatus?.(`打开插件目录失败：${err.message}`);}};
     $('#pluginManagerExportSdkBtn').onclick=exportSdk;
     $('#pluginManagerDiagnosticsBtn').onclick=copyDiagnostics;
     $('#pluginManagerResetBtn').onclick=async()=>{

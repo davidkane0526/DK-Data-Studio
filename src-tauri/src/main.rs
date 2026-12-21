@@ -300,7 +300,7 @@ fn main() {
             data_read_ipc::data_pick_files, data_read_ipc::data_pick_pdf_reference, data_read_ipc::data_read_open, data_read_ipc::data_read_chunk,
             data_read_ipc::data_read_close, data_read_ipc::data_release_pick,
             window_catalog::activity_window_catalog, top_fixture_report, plugin_stage_ipc::plugin_zip_stage,
-            plugin_stage_ipc::plugin_zip_install, plugin_stage_ipc::plugin_zip_list, plugin_stage_ipc::plugin_zip_uninstall,
+            plugin_stage_ipc::plugin_zip_install, plugin_stage_ipc::plugin_zip_list, plugin_stage_ipc::plugin_zip_uninstall, plugin_stage_ipc::plugin_zip_open_folder,
             activity_windows::activity_window_open, activity_windows::activity_window_bootstrap,
             activity_windows::activity_window_ready, activity_windows::activity_window_failed,
             activity_windows::activity_window_control, activity_windows::activity_window_submit_snapshot,

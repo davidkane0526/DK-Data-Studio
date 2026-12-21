@@ -666,13 +666,13 @@ purgeRetiredPluginPreferences();
     deactivate,
     external: {
       available:()=>!!window.DKDSTauriPluginStageHost||!!window.electronAPI?.pluginSelectPackage&&!!window.electronAPI?.pluginInstallPackage&&!window.electronAPI?.isWebClient,
-      folderAvailable:()=>!!window.electronAPI?.pluginOpenFolder&&!window.electronAPI?.isWebClient&&!window.electronAPI?.isNativeClient,
+      folderAvailable:()=>typeof window.DKDSTauriPluginStageHost?.openFolder==='function'||!!window.electronAPI?.pluginOpenFolder&&!window.electronAPI?.isWebClient&&!window.electronAPI?.isNativeClient,
       install:installExternalPlugin,
       validatePackage:validateGeneratedPluginPackage,
       installPackage:installGeneratedPluginPackage,
       uninstall:uninstallExternalPlugin,
       algorithmCatalog:ref=>window.electronAPI?.pluginAlgorithmCatalog?.(ref)||Promise.resolve({requested:ref,count:0,candidates:[]}),
-      openFolder:()=>window.electronAPI?.pluginOpenFolder?.(),
+      openFolder:event=>window.DKDSTauriPluginStageHost?.openFolder?.(event)??window.electronAPI?.pluginOpenFolder?.(),
       export:id=>window.electronAPI?.pluginExportPackage?.(id),
       installed:()=>[...externalPackages.keys()],
       errors:()=>[...overrideLoadErrors.map(row=>({...row,source:'override'})),...externalLoadErrors.map(row=>({...row,source:'external'}))]

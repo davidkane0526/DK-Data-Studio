@@ -178,7 +178,7 @@ fn plan(root: &Path, candidate: &Candidate, builtins: &BTreeSet<String>) -> Resu
     Ok(Plan::Update(previous.clone()))
 }
 
-fn create_store(app_dir: &Path) -> Result<PathBuf,String> {
+pub(crate) fn create_store(app_dir: &Path) -> Result<PathBuf,String> {
     fs::create_dir_all(app_dir).map_err(|e|e.to_string())?;
     plugin_stage::ordinary_dir(app_dir)?;
     let root=app_dir.join(STORE);
@@ -289,6 +289,32 @@ mod tests {
         assert_ne!(p2.script_base,p.script_base);
         assert!(fresh.script("main",&path).is_none());
     }
+    #[test]
+    fn browse_directory_is_only_the_zip_store_and_never_replaces_other_paths() {
+        let app=tempfile::tempdir().unwrap();
+        let base=fs::canonicalize(app.path()).unwrap();
+        let project=base.join("project.dkds.json");
+        fs::write(&project,b"preserve raw data").unwrap();
+        let folder=create_store(&base).unwrap();
+        assert_eq!(folder,base.join(STORE));
+        assert_eq!(create_store(&base).unwrap(),folder);
+        assert!(fs::read_dir(&folder).unwrap().next().is_none());
+        assert_eq!(fs::read(project).unwrap(),b"preserve raw data");
+        fs::remove_dir(&folder).unwrap();
+        fs::write(&folder,b"do not clobber").unwrap();
+        assert!(create_store(&base).is_err());
+        assert_eq!(fs::read(folder).unwrap(),b"do not clobber");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn browsing_does_not_resolve_a_plugin_store_symlink() {
+        let app=tempfile::tempdir().unwrap();
+        let other=tempfile::tempdir().unwrap();
+        std::os::unix::fs::symlink(other.path(),app.path().join(STORE)).unwrap();
+        assert!(create_store(app.path()).is_err());
+    }
+
     #[test]
     fn update_uninstall_and_reinstall_switch_only_the_next_session() {
         let app=tempfile::tempdir().unwrap();
