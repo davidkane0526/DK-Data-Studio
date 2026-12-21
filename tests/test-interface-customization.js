@@ -3,6 +3,13 @@ const assert=require('node:assert/strict');
 global.window={addEventListener(){},dispatchEvent(){}};
 const {checked,navigationOf,installNavigation}=require('../src/core/ui/modules/host/interface-navigation');
 const {checked:layout,preset}=require('../src/core/ui/modules/host/workspace-profiles');
+const {decodeTableRows}=require('../src/core/ui/modules/host/table-rows');
+for(const mode of ['default','compact','standard','spacious'])
+  assert.deepEqual(decodeTableRows('\ufeff'+JSON.stringify({schema:1,mode})),{mode});
+for(const value of [null,{},[],{schema:2,mode:'compact'},{schema:1,mode:'large'},
+  {schema:1,mode:'spacious',extra:1},{schema:1,mode:2},{schema:1,mode:'__proto__'}])
+  assert.throws(()=>decodeTableRows(JSON.stringify(value)),/表格行距配置/);
+
 const primary={pluginId:'fixture.workbench',activityId:'inspect',order:10,label:'Inspect',isSuper:true,
   surfaces:[{surfaceId:'main',kind:'primary'},{surfaceId:'params',kind:'prime',role:'data-control'},
     {surfaceId:'chart',kind:'prime',priority:40,label:'Chart'},{surfaceId:'inline',embedded:true}],

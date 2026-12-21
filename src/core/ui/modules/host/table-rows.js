@@ -12,6 +12,16 @@ function savedMode(value){
     typeof value.mode==='string'&&Object.hasOwn(padding,value.mode)?value.mode:'default';
 }
 
+function decodeTableRows(text){
+  const value=JSON.parse(text.replace(/^\uFEFF/,''));
+  if(value?.schema!==1||!Object.hasOwn(value,'schema')||!Object.hasOwn(value,'mode')||
+    Object.keys(value).length!==2||typeof value.mode!=='string'||
+    (value.mode!=='default'&&!Object.hasOwn(padding,value.mode))){
+    throw new Error('表格行距配置格式或取值无效。');
+  }
+  return {mode:value.mode};
+}
+
 function installTableRows(register){
   if(!['desktop','web'].includes(globalThis.__DKDS_HOST_KIND__))return null;
   const root=document.documentElement;
@@ -44,6 +54,11 @@ function installTableRows(register){
     const options=['default',...Object.keys(padding)].map((value,i)=>({value,label:labels[i]}));
     return store.open({form:{
       profile:true,values:{mode:initial},defaults:{mode:'default'},
+      // Same two-field schema as the original Electron preference. Explicit
+      // selection only; importing previews a draft, Apply persists locally.
+      transfer:{defaultName:'dkds-table-spacing.json',maxBytes:4096,
+        encode:({mode})=>JSON.stringify({schema:1,mode}),
+        decode:decodeTableRows},
       fields:[{id:'mode',type:'select',label:en?'Table row spacing':'表格行距',options}],
       preview({mode}){
         if(!Object.hasOwn(padding,mode))return en?'Keep each table’s original spacing.':'保留每张表原来的行距。';
@@ -65,4 +80,4 @@ function installTableRows(register){
   }
   return Object.freeze({open,inherit});
 }
-module.exports=Object.freeze({installTableRows});
+module.exports=Object.freeze({installTableRows,decodeTableRows});

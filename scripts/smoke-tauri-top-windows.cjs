@@ -45,6 +45,8 @@ try{
   if(child.status!==0)throw Error('Native TOP test exited: '+(child.status??child.signal));
   if(phase==='status-profile-apply'||phase==='status-profile-reopen'){
     const expected=phase==='status-profile-reopen'?'imported preference persisted across process restart.':'shared-format fixture rejected wrong schema, Cancel preserved state and Apply saved.';
+    const tableMarker=phase==='status-profile-reopen'?'Table spacing transfer persisted.':'Table spacing transfer rejected extras and stayed draft until Apply.';
+    if(!child.stdout?.includes(tableMarker))throw Error('Native table spacing import and persistence proof is missing.');
     if(!child.stdout?.includes('PASS native status preferences: '+expected))throw Error('Native status preference acceptance evidence missing.');
     continue;
   }

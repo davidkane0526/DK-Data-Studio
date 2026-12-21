@@ -23,6 +23,45 @@
     }
     throw Error(label+' timed out');
   }
+  async function testTableRowsPreference(reopen){
+    const table=window.DKDSUI?.host?.tableRows,root=document.documentElement;
+    const dialog=table?.open();
+    const input=overlay=>overlay.querySelector('[data-setting-id="mode"]');
+    const picked=async(overlay,doc)=>{
+      const file=overlay.querySelector('input[type=file][accept*="json"]');
+      if(!file)throw Error('Table spacing transfer not available');
+      const transfer=new DataTransfer();
+      transfer.items.add(new File([JSON.stringify(doc)],'dkds-table-spacing.json',{type:'application/json'}));
+      file.files=transfer.files;
+      file.dispatchEvent(new Event('change',{bubbles:true}));
+    };
+    const close=async(overlay,action)=>{
+      overlay.querySelector('[data-action="'+action+'"]').click();
+      await waitFor('table spacing '+action,()=>!overlay.isConnected);
+    };
+    if(!dialog||!input(dialog))throw Error('Table spacing settings not available');
+    if(reopen){
+      if(input(dialog).value!=='spacious'||root.dataset.dkdsTableRows!=='spacious')
+        throw Error('Applied table spacing did not survive a process restart');
+      await close(dialog,'cancel');
+      return;
+    }
+    const initial=input(dialog).value,rendered=root.dataset.dkdsTableRows;
+    if(initial==='spacious')throw Error('The fixture requires a fresh table spacing preference');
+    await picked(dialog,{schema:1,mode:'spacious',extra:'must reject'});
+    await waitFor('invalid table spacing feedback',()=>dialog.textContent.includes('表格行距配置格式或取值无效'));
+    if(input(dialog).value!==initial)throw Error('Invalid table setting altered draft');
+    await picked(dialog,{schema:1,mode:'spacious'});
+    await waitFor('table spacing draft',()=>input(dialog).value==='spacious');
+    if(root.dataset.dkdsTableRows!==rendered)throw Error('Import touched running table before Apply');
+    await close(dialog,'cancel');
+    const apply=table.open();
+    if(input(apply).value!==initial||root.dataset.dkdsTableRows!==rendered)throw Error('Cancelled import was persisted');
+    await picked(apply,{schema:1,mode:'spacious'});
+    await waitFor('table spacing apply draft',()=>input(apply).value==='spacious');
+    await close(apply,'apply');
+    if(root.dataset.dkdsTableRows!=='spacious')throw Error('Table spacing Apply did not update original app UI');
+  }
   async function testStatusProfile(reopen){
     const prefs=window.DKDSPlugins?.statusBar?.preferences;
     if(!prefs)throw Error('Status preference service unavailable');
@@ -376,10 +415,11 @@
       if(phase==='status-profile-apply'||phase==='status-profile-reopen'){
         await window.DKDSPlugins.ensureReady({reason:'native-status-profile-parity'});
         const reopened=phase==='status-profile-reopen';
+        await testTableRowsPreference(reopened);
         await testStatusProfile(reopened);
         await invoke('top_fixture_report',{passed:true,message:reopened?
-          'PASS native status preferences: imported preference persisted across process restart.' :
-          'PASS native status preferences: shared-format fixture rejected wrong schema, Cancel preserved state and Apply saved.'});
+          'PASS native status preferences: imported preference persisted across process restart. Table spacing transfer persisted.' :
+          'PASS native status preferences: shared-format fixture rejected wrong schema, Cancel preserved state and Apply saved. Table spacing transfer rejected extras and stayed draft until Apply.'});
         return;
       }
       if(phase==='project-compat'){
