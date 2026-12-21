@@ -8,6 +8,40 @@
   const transparent=value=>value==='transparent'||value==='rgba(0, 0, 0, 0)'||value==='rgba(0,0,0,0)';
   const versionAtLeast=(value,minimum)=>{const a=String(value||'').split('.').map(Number),b=String(minimum||'').split('.').map(Number);for(let i=0;i<3;i++){const x=Number.isFinite(a[i])?a[i]:0,y=Number.isFinite(b[i])?b[i]:0;if(x!==y)return x>y;}return true;};
 
+  function transferVthNavigationSmoke(){
+    const transferState=window.DKDSPlugins?.manager?.get?.('com.dkds.transfer-vth-lab');
+    if(!transferState?.active)return false;
+    const activityId='transfer-vth-lab';
+    const activity=(window.DKDSPlugins?.activities?.list?.()||[]).find(row=>row?.id===activityId);
+    assert(activity?.primary===true,'Transfer Vth active contribution must remain primary.');
+    const selector=`.activity-tab[data-activity-id="${activityId}"]`;
+    const direct=[...document.querySelectorAll(`#primaryActivityBar > ${selector}`)];
+    const stored=[...document.querySelectorAll(`#contextOverflowMenu > ${selector}`)];
+    assert(direct.length+stored.length===1,'Transfer Vth must have exactly one primary activity button (direct or overflow).');
+    if(direct.length){
+      assert(visible(direct[0])&&!direct[0].disabled,'Transfer Vth primary activity button is hidden or disabled.');
+      return true;
+    }
+
+    const source=stored[0],trigger=document.getElementById('contextOverflowBtn');
+    assert(source.dataset.dkdsContextOverflowActivity==='1'&&!source.disabled,'Transfer Vth is not a usable primary overflow member.');
+    assert(visible(trigger)&&!trigger.disabled,'Transfer Vth overflow trigger is hidden or disabled.');
+    const alreadyOpen=trigger.getAttribute('aria-expanded')==='true';
+    if(!alreadyOpen)trigger.click();
+    try{
+      assert(trigger.getAttribute('aria-expanded')==='true','Transfer Vth overflow trigger did not open.');
+      if(window.DKDSUI?.ContextMenu){
+        const items=[...document.querySelectorAll(`.dkds-context-menu[data-owner="core.shell"][role="menu"] [role="menuitem"]`)].filter(item=>item.dataset.value===(source.id||activityId)&&visible(item));
+        assert(!visible(source)&&items.length===1&&!items[0].disabled,'Transfer Vth must have exactly one usable item in the visible Core overflow menu.');
+      }else{
+        assert(visible(source),'Transfer Vth fallback overflow source is hidden.');
+      }
+    }finally{
+      if(!alreadyOpen&&trigger.getAttribute('aria-expanded')==='true')trigger.click();
+    }
+    return true;
+  }
+
   async function visualGeometryClosureSmoke(){
     await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
 
@@ -106,10 +140,7 @@
     const mainPlot=document.getElementById('resparMainPlotWrap');
     if(visible(mainPlot)){const style=getComputedStyle(mainPlot);assert(style.outlineStyle==='none'||parseFloat(style.outlineWidth||'0')===0,`Main scientific plot must not own a focus outline/frame: ${style.outline}`);for(const side of ['Top','Right','Bottom','Left'])assert(close(parseFloat(style[`border${side}Width`]||'0'),0,.1),`Main scientific plot must not own a decorative ${side.toLowerCase()} edge: ${style[`border${side}Width`]}`);mainPlotEdgeChecked=true;}
 
-    let transferVthNavigationChecked=false;
-    const transferState=window.DKDSPlugins?.manager?.get?.('com.dkds.transfer-vth-lab')||null;
-    const transferActivity=(window.DKDSPlugins?.activities?.list?.()||[]).find(row=>row?.id==='transfer-vth-lab')||null;
-    if(transferState?.active&&transferActivity){assert(transferActivity.primary===true,'Transfer Vth active contribution must remain primary.');const button=document.querySelector('#primaryActivityBar [data-activity-id="transfer-vth-lab"]');assert(visible(button),'Transfer Vth is active and primary but its Desktop activity button is missing/hidden.');transferVthNavigationChecked=true;}
+    const transferVthNavigationChecked=transferVthNavigationSmoke();
 
     return {rightSlotChecked,topbarActions:topbarActions.length,shellGroups:shellGroups.length,segmentedCommandParity:true,presentationCommands:presentationCommands.length,groupedContextChecked,standaloneContextChecked,materialRoleCompositionChecked,workspaceModalChecked,plotToolsChecked:visible(plotTools),legendChecked:visible(legend),scientificNavigation:{curve:!!curveNav,chart:!!chartNav,parityChecked:!!(curveNav&&chartNav)},portableHeaderActions:portableButtons.length,closeButtons:closeButtons.length,statusItems:statusItems.length,auroraHeaderGradientChecked,workspaceGridChecked,themePickerChecked:!!themePanel,trendLegends:trendLegends.length,selectedProjectTabChecked,mainPlotEdgeChecked,transferVthNavigationChecked};
   }
@@ -149,5 +180,5 @@
     return {before,after,delta};
   }
 
-  window.DKDSAutomationVisualCases=Object.freeze({visualGeometryClosureSmoke,themeRuntimePerformanceSmoke});
+  window.DKDSAutomationVisualCases=Object.freeze({visualGeometryClosureSmoke,themeRuntimePerformanceSmoke,transferVthNavigationSmoke});
 })();
