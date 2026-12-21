@@ -1,0 +1,37 @@
+name: DKDS Windows Python authoring proof (unpublished)
+on:
+  workflow_dispatch:
+  push:
+    branches: [feat/tauri-rust-desktop]
+
+permissions:
+  contents: read
+
+jobs:
+  authoring-proof:
+    if: github.ref == 'refs/heads/feat/tauri-rust-desktop' && (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[python-authoring-proof-once]'))
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Stage the exact offline PSF resource for the fixture
+        shell: pwsh
+        run: |
+          $dest = Join-Path $env:RUNNER_TEMP ('dkds-authoring-proof-' + [Guid]::NewGuid())
+          ./scripts/fixtures/tauri-python-authoring/stage-official-python.ps1 -Destination $dest -EnvironmentFile $env:GITHUB_ENV
+      - name: Prepare the existing renderer for native Cargo tests
+        shell: pwsh
+        run: |
+          npm install --ignore-scripts --no-package-lock --no-audit --no-fund
+          node scripts/prepare-tauri-desktop.cjs
+      - name: Run real native Analyze, Build, ZIP and Export acceptance
+        shell: pwsh
+        run: |
+          rustup toolchain install stable --profile minimal
+          cargo +stable test --locked --manifest-path src-tauri/Cargo.toml --features top-ci plugin_authoring_source::tests::windows_pinned_resource_authoring_export_acceptance -- --ignored --nocapture --exact 2>&1 | Tee-Object -Variable result
+          if ($LASTEXITCODE -ne 0 -or -not ($result -match '^PASS native Windows Python/Jupyter authoring:')) { throw 'Native authoring fixture did not complete.' }

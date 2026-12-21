@@ -1,6 +1,9 @@
 #![cfg_attr(all(not(debug_assertions), not(any(feature = "top-ci",feature = "dkts-shadow-ci"))), windows_subsystem = "windows")]
 
 mod agent_ipc;
+// Compiled by the host test suite until the fixed authoring runtime is wired.
+#[cfg(test)]
+mod plugin_authoring_source;
 #[cfg(any(test, feature = "top-ci"))]
 mod agent_fixture;
 mod agent_secret;

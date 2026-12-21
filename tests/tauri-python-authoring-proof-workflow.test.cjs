@@ -1,0 +1,34 @@
+'use strict';
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const path=require('node:path');
+const test=require('node:test');
+const read=name=>fs.readFileSync(path.resolve(__dirname,'..',name),'utf8');
+
+test('proof is a read-only, exact-branch, opt-in Windows job with no publishing or updater step',()=>{
+  const workflow=read('.github/workflows/tauri-python-authoring-proof.yml');
+  assert.match(workflow,/permissions:\s*contents: read/);
+  assert.match(workflow,/github\.ref == 'refs\/heads\/feat\/tauri-rust-desktop' && \(github\.event_name == 'workflow_dispatch' \|\| contains\(github\.event\.head_commit\.message, '\[python-authoring-proof-once\]'\)\)/);
+  assert.match(workflow,/runs-on: windows-latest/);
+  assert.match(workflow,/cargo \+stable test --locked .* --features top-ci plugin_authoring_source::tests::windows_pinned_resource_authoring_export_acceptance -- --ignored --nocapture --exact/);
+  assert.match(workflow,/PASS native Windows Python\/Jupyter authoring/);
+  assert.doesNotMatch(workflow,/upload-artifact|create-release|secrets\.|signing|tauri build|gh release/i);
+});
+
+test('proof verifies the exact PSF archive before flat no-clobber extraction and passes inventory pin',()=>{
+  const stage=read('scripts/fixtures/tauri-python-authoring/stage-official-python.ps1');
+  assert.deepEqual(stage.match(/https?:\/\/[^'\s]+/g),['https://www.python.org/ftp/python/3.14.11/python-3.14.11-embed-amd64.zip']);
+  assert.match(stage,/\$expectedArchive = '[a-f0-9]{64}'/);
+  assert.match(stage,/AllowAutoRedirect = \$false/);
+  assert.match(stage,/\$count -gt \$maxCompressed/);
+  const verify=stage.indexOf('Hash.ToLowerInvariant() -cne $expectedArchive');
+  const parse=stage.indexOf('[IO.Compression.ZipFile]::OpenRead');
+  const validate=stage.indexOf('$entries.ContainsKey($name)');
+  const extract=stage.indexOf('$outputStream = [IO.File]::Open');
+  assert(verify>=0&&verify<parse&&parse<validate&&validate<extract);
+  assert.match(stage,/\$total -gt \$maxTotal/);
+  assert.match(stage,/\$length -gt \$entry\.Length/);
+  assert.match(stage,/\$destinationFile, \[IO\.FileMode\]::CreateNew/);
+  assert.match(stage,/'LICENSE.txt'/);
+  assert.match(stage,/DKDS_TOP_CI_PYTHON_INVENTORY_SHA256=\$inventoryHash/);
+});
