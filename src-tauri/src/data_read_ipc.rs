@@ -88,6 +88,84 @@ pub async fn data_pick_files(
     Ok(selected.into_iter().map(Into::into).collect())
 }
 
+#[derive(Debug, Serialize)]
+pub struct PdfReference {
+    name: String,
+    size: u64,
+}
+
+fn pdf_reference_metadata(path: &Path) -> Result<Option<PdfReference>> {
+    if !path.extension().and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("pdf"))
+    {
+        return Ok(None);
+    }
+    let stat = match std::fs::metadata(path) {
+        Ok(stat) if stat.is_file() => stat,
+        Ok(_) => return Ok(None),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err("无法读取所选 PDF 的文件元数据。".into()),
+    };
+    let Some(name) = path.file_name() else { return Ok(None); };
+    Ok(Some(PdfReference { name: name.to_string_lossy().into_owned(), size: stat.len() }))
+}
+
+#[tauri::command]
+pub async fn data_pick_pdf_reference(
+    app: AppHandle,
+    window: WebviewWindow,
+    busy: State<'_, DataPickerBusy>,
+) -> Result<Option<PdfReference>> {
+    local_data(&window)?;
+    let flag = &busy.inner().0;
+    if flag.swap(true, Ordering::AcqRel) {
+        return Err("数据文件选择窗口已经打开。".into());
+    }
+    let _guard = PickerGuard(flag);
+    let picked = app.dialog().file()
+        .set_parent(&window)
+        .set_title("选择 PDF 文档引用")
+        .add_filter("PDF", &["pdf"])
+        .blocking_pick_file();
+    let Some(picked) = picked else { return Ok(None); };
+    local_data(&window)?;
+    let path = picked.into_path().map_err(|_| "无法使用所选文件位置。".to_string())?;
+    let selected = tauri::async_runtime::spawn_blocking(move || pdf_reference_metadata(&path))
+        .await.map_err(|_| "无法读取所选 PDF 的文件元数据。".to_string())??;
+    local_data(&window)?;
+    Ok(selected)
+}
+
+#[cfg(test)]
+mod pdf_reference_tests {
+    use super::pdf_reference_metadata;
+    use std::{fs, io};
+
+    #[test]
+    fn selected_pdf_returns_only_metadata_without_parsing_contents() -> io::Result<()> {
+        let root = std::env::temp_dir().join(format!("dkds-pdf-reference-{}", std::process::id()));
+        fs::create_dir(&root)?;
+        let result = (|| {
+            let path = root.join("测量.PDF");
+            fs::write(&path, b"not even PDF bytes")?;
+            let value = pdf_reference_metadata(&path).unwrap().unwrap();
+            assert_eq!(serde_json::to_value(value).unwrap(), serde_json::json!({
+                "name":"测量.PDF", "size":18
+            }));
+            assert!(pdf_reference_metadata(&root.join("missing.pdf")).unwrap().is_none());
+            let folder = root.join("folder.pdf");
+            fs::create_dir(&folder)?;
+            assert!(pdf_reference_metadata(&folder).unwrap().is_none());
+            let wrong_type = root.join("wrong.txt");
+            fs::write(&wrong_type, b"%PDF")?;
+            assert!(pdf_reference_metadata(&wrong_type).unwrap().is_none());
+            Ok(())
+        })();
+        let _ = fs::remove_dir_all(root);
+        result
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GrantRequest { grant: String }

@@ -7,7 +7,9 @@ const {webcrypto}=require('node:crypto');
 
 const modelSource=fs.readFileSync('src/core/data/model.js','utf8');
 const refsSource=fs.readFileSync('src/app/modules/project-references.js','utf8');
-function fixture(){
+const ioSource=fs.readFileSync('src/core/host/io-runtime.js','utf8');
+const nativeSource=fs.readFileSync('src/core/host/tauri-data-host.js','utf8');
+function fixture({tauri=false}={}){
   const effects=[],window={},state={};let token={},activeModel;
   let pick=()=>({name:'C:\\synthetic\\not-exported\\demo.pdf',size:1254,uri:'content://private/source',path:'/private/hidden.pdf',text:'never record me'});
   let prompt=()=>'4–6';
@@ -30,6 +32,17 @@ function fixture(){
   function mount(store=D.createStore()){state.artifactStore=store;token={};return store;}
   activeModel=mount();
   window.electronAPI={pickPdfReference:()=>pick()};
+  if(tauri){
+    window.location=new URL('http://tauri.localhost/src/index.html');
+    window.__TAURI__={core:{invoke(command,...args){
+      assert.equal(command,'data_pick_pdf_reference');
+      assert.deepEqual(args,[]);
+      return pick();
+    }}};
+    window.electronAPI.pickPdfReference=()=>{throw Error('Tauri must use its native picker.');};
+    vm.runInContext(nativeSource,context);
+  }
+  vm.runInContext(ioSource,context);
   window.DKDSUI={dialogs:{prompt:()=>prompt()}};
   vm.runInContext(refsSource,context);
   mod.exports.configure({projectTabs:{captureProjectScope:scope},artifacts});
@@ -114,4 +127,35 @@ test('Cancel, invalid pages, and wrong file types never write; automatic reads r
   x.mount();
   x.mount(old);
   assert.throws(()=>x.refs.getForKernel(one,context),{code:'DOCUMENT_REFERENCE_SCOPE_CHANGED'});
+});
+
+test('Tauri PDF references use the native picker on the main page and never persist extra fields',async()=>{
+  const x=fixture({tauri:true});
+  assert.equal(x.refs.catalog().items.length,0);
+  x.usePicker(()=>null);
+  assert.equal(await x.refs.addSelected(),false);
+  x.usePicker(()=>({name:'C:/private/unsafe.pdf',size:123}));
+  assert.equal(await x.refs.addSelected(),false);
+  x.usePicker(()=>({name:'测量.PDF',size:123,path:'C:/private/not-persisted.pdf',grant:'secret-path-grant'}));
+  assert.equal(await x.refs.addSelected(),true);
+  const saved=x.D.serializeStore(x.state.artifactStore);
+  const persisted=JSON.stringify(saved);
+  assert(!persisted.includes('private')&&!persisted.includes('secret-path-grant'));
+  x.mount(x.D.restoreStore(saved));
+  const [ref]=x.refs.catalog().items;
+  assert.equal(ref.name,'测量.PDF');
+  assert.equal(ref.sizeBytes,123);
+  assert.equal(ref.locator.start,4);
+  assert.equal(ref.locator.end,6);
+  assert.equal(ref.contentRead,false);
+});
+
+test('The Tauri data picker is not installed in child documents or on remote pages',()=>{
+  for(const url of ['http://tauri.localhost/src/plugin-window.html','https://example.test/src/index.html']){
+    const window={location:new URL(url),__TAURI__:{core:{invoke(){throw Error('unexpected IPC');}}}};
+    vm.runInNewContext(nativeSource,{window});
+    vm.runInNewContext(ioSource,{window});
+    assert.equal(window.DKDSTauriDataHost,undefined);
+    assert.equal(window.DKDSIO.canPickPdfReference(),false);
+  }
 });

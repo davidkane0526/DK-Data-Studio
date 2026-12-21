@@ -147,14 +147,14 @@ function getForKernel(args,context={}){
 
 async function addSelected(){
   if(choosing)return false;
-  const canPick=typeof window.electronAPI?.pickPdfReference==='function',dialogs=window.DKDSUI?.dialogs;
+  const canPick=window.DKDSIO?.canPickPdfReference(),dialogs=window.DKDSUI?.dialogs;
   if(!canPick||!dialogs?.prompt)return false;
   choosing=true;
   try{
     const owner=deps.artifacts.captureWorkflowScope();
     const guard=()=>{if(!owner.current())throw failure('工程已切换，未添加文档引用。','DOCUMENT_REFERENCE_SCOPE_CHANGED');};
     guard();
-    const file=await window.electronAPI.pickPdfReference();
+    const file=await window.DKDSIO.pickPdfReference();
     guard();
     if(!file)return false;
     const name=cleanLabel(file.name);

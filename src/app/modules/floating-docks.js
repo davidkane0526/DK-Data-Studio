@@ -79,7 +79,7 @@ if(tauriOpen&&window.DKDSTauriProjectHost){
   tauriOpen.onclick=async()=>{if(await deps.projects.openProject())closeImportWorkbench();};
 }
 const addDocumentReference=$('#importDocumentReferenceBtn');
-if(addDocumentReference&&typeof window.electronAPI?.pickPdfReference==='function'){
+if(addDocumentReference&&window.DKDSIO?.canPickPdfReference()){
   addDocumentReference.classList.remove('hidden');
   addDocumentReference.onclick=()=>void deps.references.addSelected();
 }

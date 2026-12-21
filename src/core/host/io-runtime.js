@@ -37,6 +37,14 @@
       source:String(options.source||'core.io.saveBase64')
     });
   }
+  // Deliberately not part of the scoped Plugin API: only the app's own
+  // explicit document-reference action may launch this system picker.
+  const canPickPdfReference=()=>typeof dataBridge()?.pickPdfReference==='function';
+  async function pickPdfReference(){
+    const api=dataBridge();
+    if(typeof api?.pickPdfReference!=='function')throw Error('PDF document reference picker is unavailable in this host.');
+    return api.pickPdfReference();
+  }
   async function openDataFiles(options={}){
     const api=dataBridge(),fn=api?.openDataFiles;
     if(typeof fn!=='function')throw new Error('Data-file picker is unavailable in this host.');
@@ -465,5 +473,5 @@
   }
   function disposeOwner(owner){ownerScopes.delete(String(owner||''));}
 
-  window.DKDSIO=Object.freeze({VERSION,configure,createScope,disposeOwner,saveText,saveBase64,openDataFiles,releaseSelectedDataFile,readDataText,readDataTextPreview,readDataTextChunks,readDataLines,readDataChunks,dataReadPolicy,clipboard:Object.freeze({writeText:writeClipboardText}),svg:Object.freeze({serialize:svgText,save:saveSvg,savePng:saveSvgPng}),csv:Object.freeze({cell:escCsv,table:tableCsv,parseRows,save:saveCsv}),names:Object.freeze({safe:safeName}),capture});
+  window.DKDSIO=Object.freeze({VERSION,configure,createScope,disposeOwner,saveText,saveBase64,openDataFiles,canPickPdfReference,pickPdfReference,releaseSelectedDataFile,readDataText,readDataTextPreview,readDataTextChunks,readDataLines,readDataChunks,dataReadPolicy,clipboard:Object.freeze({writeText:writeClipboardText}),svg:Object.freeze({serialize:svgText,save:saveSvg,savePng:saveSvgPng}),csv:Object.freeze({cell:escCsv,table:tableCsv,parseRows,save:saveCsv}),names:Object.freeze({safe:safeName}),capture});
 })();
