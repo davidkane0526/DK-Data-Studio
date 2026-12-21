@@ -73,6 +73,21 @@ $profileCases = if ($Order -eq "default-first") {
 }
 $runnerImage = "$env:ImageOS/$env:ImageVersion"
 Write-Output ("Startup order experiment: order=$Order; image=$runnerImage")
+function Read-StartupTrace([string]$TraceFile, [hashtable]$Stages) {
+  $entryUtcMs = $null
+  if ($TraceFile -and (Test-Path -LiteralPath $TraceFile)) {
+    foreach ($line in Get-Content -LiteralPath $TraceFile) {
+      $fields = $line -split "`t"
+      if ($fields.Count -eq 3 -and $allowedTraceStages -contains $fields[0] -and $fields[1] -match '^\d+$' -and $fields[2] -match '^\d+$') {
+        $Stages[$fields[0]] = [long]$fields[1]
+        $entryUtcMs = [long]$fields[2]
+      }
+    }
+  }
+  return $entryUtcMs
+}
+$requiredStages = @("rust-entry", "before-tauri-run", "tauri-builder-returned", "host-setup", "entry-navigation", "custom-frame-shown", "workspace-ready")
+$allowedTraceStages = $requiredStages + @("native-cover-shown", "native-cover-cleared")
 try {
   foreach ($profileCase in $profileCases) {
     $profileOverride = $profileOverrideBefore
@@ -81,12 +96,18 @@ try {
     $launchUtcMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
     $elapsed = [System.Diagnostics.Stopwatch]::StartNew()
     $process = Start-Process -PassThru -FilePath "src-tauri/target/release/dkds-tauri-desktop.exe" -ArgumentList "--diagnose-startup"
+    $stages = @{}
+    $entryUtcMs = $null
+    $observedMs = $null
+    $traceFile = $null
+    $firstHwndMs = $null
+    $failurePhase = "process-start"
     try {
       $returnedMs = $elapsed.ElapsedMilliseconds
       $processCreatedUtcMs = ([DateTimeOffset]$process.StartTime).ToUnixTimeMilliseconds()
       $traceFile = Join-Path ([IO.Path]::GetTempPath()) "dkds-startup-$($process.Id).tsv"
       $window = $false
-      $firstHwndMs = $null
+      $failurePhase = "first-visible-frame"
       while ($elapsed.Elapsed.TotalSeconds -lt 30) {
         $process.Refresh()
         if ($process.HasExited) { throw "Tauri window exited before start: $($process.ExitCode)" }
@@ -108,24 +129,16 @@ try {
       # Use the same executable and launch method as the regular smoke
       # test. The opt-in trace distinguishes main entry from launcher delay
       # and actual show from the time PowerShell first polls the HWND.
-      $stages = @{}
-      $entryUtcMs = $null
+      $failurePhase = "trace-readiness"
       while ($elapsed.Elapsed.TotalSeconds -lt 28) {
-        if (Test-Path -LiteralPath $traceFile) {
-          foreach ($line in Get-Content -LiteralPath $traceFile) {
-            $fields = $line -split "`t"
-            if ($fields.Count -eq 3 -and $fields[1] -match '^\d+$' -and $fields[2] -match '^\d+$') {
-              $stages[$fields[0]] = [long]$fields[1]
-              $entryUtcMs = [long]$fields[2]
-            }
-          }
-          if ($stages.ContainsKey("workspace-ready")) { break }
-        }
+        $entryUtcMs = Read-StartupTrace $traceFile $stages
+        if ($stages.ContainsKey("workspace-ready")) { break }
         Start-Sleep -Milliseconds 25
       }
-      foreach ($stage in @("rust-entry", "before-tauri-run", "tauri-builder-returned", "host-setup", "entry-navigation", "custom-frame-shown", "workspace-ready")) {
+      foreach ($stage in $requiredStages) {
         if (-not $stages.ContainsKey($stage)) { throw "Production startup trace is missing $stage." }
       }
+      $failurePhase = "frame-acceptance"
       if ($stages["custom-frame-shown"] -gt $stages["workspace-ready"]) { throw "Production frame showed after workspace readiness." }
       $process.Refresh()
       if ($process.MainWindowHandle -ne $firstVisibleHandle) {
@@ -191,6 +204,7 @@ try {
 
       # A visible window can precede Core readiness. Retried native closes
       # must then exit normally; a force stop never passes this gate.
+      $failurePhase = "clean-close"
       $requested = $false
       for ($i = 0; $i -lt 30 -and -not $process.HasExited; $i++) {
         $process.Refresh()
@@ -215,6 +229,24 @@ try {
           }
         }
       }
+    } catch {
+      # Late samples are evidence only and cannot make this case pass.
+      $failure = $_
+      try { $null = Read-StartupTrace $traceFile $stages } catch {}
+      $partial = [ordered]@{
+        profileCase = $profileCase
+        startupOrder = $Order
+        status = "failed"
+        complete = $false
+        failurePhase = $failurePhase
+        elapsedMs = $elapsed.ElapsedMilliseconds
+        launchCallToFirstHwndMs = $firstHwndMs
+        launchCallToObservedFrameMs = $observedMs
+        rustStagesMs = $stages
+        missingAtSample = @($requiredStages | Where-Object { -not $stages.ContainsKey($_) })
+      }
+      Write-Output ("Production startup partial timeline " + ($partial | ConvertTo-Json -Compress -Depth 5))
+      throw $failure
     } finally {
       if (-not $process.HasExited) {
         Stop-Process -InputObject $process -Force -ErrorAction SilentlyContinue

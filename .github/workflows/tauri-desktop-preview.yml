@@ -17,6 +17,7 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 25
     outputs:
+      startup-exe-artifact-id: ${{ steps.startup-exe-upload.outputs.artifact-id }}
       startup-exe-sha256: ${{ steps.startup-exe.outputs.sha256 }}
     steps:
       - uses: actions/checkout@v4
@@ -43,6 +44,7 @@ jobs:
           $hash = (Get-FileHash -Algorithm SHA256 src-tauri/target/release/dkds-tauri-desktop.exe).Hash
           "sha256=$hash" >> $env:GITHUB_OUTPUT
       - uses: actions/upload-artifact@v4
+        id: startup-exe-upload
         if: ((github.event_name == 'workflow_dispatch' && inputs.startup_order_experiment) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[startup-ab-once]')))
         with:
           name: DKDS-Tauri-startup-experiment-exe
@@ -80,7 +82,7 @@ jobs:
           path: src-tauri/target/release/bundle/nsis/*-setup.exe
           if-no-files-found: error
   startup-order-experiment:
-    if: github.ref == 'refs/heads/feat/tauri-rust-desktop' && ((github.event_name == 'workflow_dispatch' && inputs.startup_order_experiment) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[startup-ab-once]')))
+    if: always() && !cancelled() && needs.windows.outputs.startup-exe-sha256 != '' && needs.windows.outputs.startup-exe-artifact-id != '' && github.ref == 'refs/heads/feat/tauri-rust-desktop' && ((github.event_name == 'workflow_dispatch' && inputs.startup_order_experiment) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[startup-ab-once]')))
     needs: windows
     runs-on: windows-latest
     timeout-minutes: 8
@@ -103,6 +105,6 @@ jobs:
         shell: pwsh
         run: |
           $actual = (Get-FileHash -Algorithm SHA256 src-tauri/target/release/dkds-tauri-desktop.exe).Hash
-          if ($actual -cne $env:EXPECTED_STARTUP_SHA256) { throw "Startup experiment executable SHA256 mismatch." }
+          if ($env:EXPECTED_STARTUP_SHA256 -notmatch '^[0-9A-Fa-f]{64}$' -or $actual -cne $env:EXPECTED_STARTUP_SHA256) { throw "Startup experiment executable SHA256 mismatch." }
           Write-Output "Startup experiment executable SHA256: $actual"
           ./scripts/smoke-tauri-startup.ps1 -Order $env:STARTUP_ORDER -WaitForObservedChildren
