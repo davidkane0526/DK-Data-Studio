@@ -4,6 +4,10 @@ node "$PSScriptRoot/stage.cjs" $fixture
 if ($LASTEXITCODE -ne 0) { throw "Could not stage startup control." }
 rustup toolchain install stable --profile minimal
 if ($LASTEXITCODE -ne 0) { throw "Could not initialize the stable Rust toolchain." }
+rustc +stable --edition=2021 --test "$PSScriptRoot/control_page.rs" -o "$fixture/control-page-test.exe"
+if ($LASTEXITCODE -ne 0) { throw "Control page URL tests did not compile." }
+& "$fixture/control-page-test.exe"
+if ($LASTEXITCODE -ne 0) { throw "Control page URL tests failed." }
 cargo +stable build --locked --release --manifest-path "$fixture/Cargo.toml" --target-dir "$fixture/target" --features custom-protocol
 if ($LASTEXITCODE -ne 0) { throw "Startup control compilation failed." }
 
@@ -14,6 +18,7 @@ $process = $null
 $trace = $null
 $stages = @{}
 $required = @("rust-entry", "before-tauri-run", "tauri-builder-returned", "host-setup", "control-page-ready")
+$traceStages = $required + @("control-event-loop-ready", "control-page-started", "control-other-page-started", "control-other-page-finished")
 try {
   [Environment]::SetEnvironmentVariable("WEBVIEW2_USER_DATA_FOLDER", "$fixture/webview-profile", "Process")
   $elapsed = [Diagnostics.Stopwatch]::StartNew()
@@ -24,7 +29,7 @@ try {
     if (Test-Path -LiteralPath $trace) {
       foreach ($line in Get-Content -LiteralPath $trace) {
         $fields = $line -split "`t"
-        if ($fields.Count -eq 3 -and $required -contains $fields[0] -and $fields[1] -match '^\d+$') {
+        if ($fields.Count -eq 3 -and $traceStages -contains $fields[0] -and $fields[1] -match '^\d+$') {
           $stages[$fields[0]] = [long]$fields[1]
         }
       }

@@ -14,7 +14,7 @@ const output=join(dest,'empty-web');mkdirSync(output);
 writeFileSync(join(output,'index.html'),'<!doctype html><html lang="en"><meta charset="utf-8"><title>Startup control</title></html>\n');
 for(const file of ['Cargo.toml','Cargo.lock'])copyFileSync(join(source,file),join(dest,file));
 copyFileSync(join(source,'src','startup_trace.rs'),join(src,'startup_trace.rs'));
-copyFileSync(join(fixture,'main.rs'),join(src,'main.rs'));
+for(const file of ['main.rs','control_page.rs'])copyFileSync(join(fixture,file),join(src,file));
 for(const icon of ['dkds-icon.ico','dkds-icon-source.png'])copyFileSync(join(repo,'assets',icon),join(assetDir,icon));
 writeFileSync(join(dest,'build.rs'),'fn main() { tauri_build::build() }\n');
 const production=JSON.parse(readFileSync(join(source,'tauri.conf.json'),'utf8'));
