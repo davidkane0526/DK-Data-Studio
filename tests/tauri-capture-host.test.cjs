@@ -10,7 +10,7 @@ function load(pathname='/src/index.html',recording=false,options={}){
       calls.push({cmd,args});
       if(cmd==='capture_recording_frame')return options.onFrame?options.onFrame():Uint8Array.from([137,80,78,71]).buffer;
       if(cmd==='capture_save_recording')return {path:'C:/test/recording.webm'};
-      if(cmd==='capture_pick_directory')return {id:'opaque-dir',name:'Pictures'};
+      if(cmd==='capture_pick_directory')return options.cancelFolder?null:{id:'opaque-dir',name:'Picked'};
       return {path:'C:/test/screenshot.png'};
     }}}
   };
@@ -95,6 +95,16 @@ test('a stopped recording drains an in-flight frame before allowing another capt
   assert.equal(await capture.stopRecording({discard:true}),null);
   assert.equal(calls.filter(row=>row.cmd==='capture_recording_frame').length,3);
   assert.equal(calls.filter(row=>row.cmd==='capture_save_recording').length,0);
+});
+test('cancelling the folder chooser leaves recording on its native default',async()=>{
+  const {capture,calls}=load('/src/index.html',true,{cancelFolder:true});
+  const folder=await capture.chooseDirectory();
+  assert.equal(folder,null);
+  assert.equal(await capture.startRecording(null,{directory:folder,frameRate:8}),true);
+  assert.equal((await capture.stopRecording()).path,'C:/test/recording.webm');
+  const save=calls.find(row=>row.cmd==='capture_save_recording');
+  assert.ok(save);
+  assert.equal(save.args.directoryId,undefined);
 });
 test('independent and untrusted origins have no Tauri screenshot capability',()=>{
   const {window,capture}=load('/src/plugin-window/index.html');

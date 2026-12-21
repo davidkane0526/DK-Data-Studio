@@ -78,15 +78,28 @@ pub async fn capture_pick_directory(
     Ok(Some(Folder { id, name }))
 }
 
-fn default_root(app: &AppHandle) -> Result<PathBuf, String> {
+#[derive(Clone, Copy)]
+enum CaptureDestination {
+    Screenshot,
+    Recording,
+}
+
+fn default_root(app: &AppHandle, destination: CaptureDestination) -> Result<PathBuf, String> {
     #[cfg(feature = "top-ci")]
     if let Some(path) = std::env::var_os("DKDS_TOP_QA_DIR") {
-        return Ok(PathBuf::from(path).join("screenshots"));
+        let folder = match destination {
+            CaptureDestination::Screenshot => "screenshots",
+            CaptureDestination::Recording => "recordings",
+        };
+        return Ok(PathBuf::from(path).join(folder));
     }
-    app.path()
-        .picture_dir()
+    let (directory, error) = match destination {
+        CaptureDestination::Screenshot => (app.path().picture_dir(), "无法读取系统图片目录。"),
+        CaptureDestination::Recording => (app.path().video_dir(), "无法读取系统视频目录。"),
+    };
+    directory
         .map(|path| path.join("DK Data Studio"))
-        .map_err(|_| "无法读取系统图片目录。".into())
+        .map_err(|_| error.into())
 }
 
 #[tauri::command]
@@ -98,7 +111,7 @@ pub async fn capture_screenshot(
     directory_id: Option<String>,
 ) -> Result<Shot, String> {
     local_main(&window)?;
-    let root = capture_root(&app, &capture, directory_id)?;
+    let root = capture_root(&app, &capture, directory_id, CaptureDestination::Screenshot)?;
     let bytes = capture_frame(window, &capture).await?;
     tauri::async_runtime::spawn_blocking(move || {
         screenshot_file::save_png(&root, &name, &bytes).map(|path| Shot {
@@ -113,6 +126,7 @@ fn capture_root(
     app: &AppHandle,
     capture: &CaptureState,
     directory_id: Option<String>,
+    destination: CaptureDestination,
 ) -> Result<PathBuf, String> {
     if let Some(id) = directory_id {
         capture
@@ -124,7 +138,7 @@ fn capture_root(
             .map(|(_, path)| path.clone())
             .ok_or_else(|| "请重新选择采集保存文件夹。".into())
     } else {
-        default_root(app)
+        default_root(app, destination)
     }
 }
 
@@ -179,7 +193,7 @@ pub async fn capture_save_recording(
     if !cfg!(windows) || base64.len() > screenshot_file::MAX_WEBM.div_ceil(3) * 4 {
         return Err("录屏文件超过大小限制或系统不受支持。".into());
     }
-    let root = capture_root(&app, &capture, directory_id)?;
+    let root = capture_root(&app, &capture, directory_id, CaptureDestination::Recording)?;
     tauri::async_runtime::spawn_blocking(move || {
         let bytes = STANDARD.decode(base64).map_err(|_| "录屏数据格式无效。")?;
         screenshot_file::save_webm(&root, &name, &bytes).map(|path| Shot {

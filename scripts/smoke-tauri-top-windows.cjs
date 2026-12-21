@@ -72,11 +72,13 @@ try{
     const dir=join(qa,'screenshots'),names=readdirSync(dir).filter(name=>name.endsWith('.png'));
     if(!child.stdout?.includes('Native own-window WebM recorded, paused, resumed, discarded and saved without overwrite.'))
       throw Error('Windows own-window recording proof is missing.');
-    const videos=readdirSync(dir).filter(name=>name.endsWith('.webm'));
+    const videoDir=join(qa,'recordings'),videos=readdirSync(videoDir).filter(name=>name.endsWith('.webm'));
+    if(readdirSync(dir).some(name=>name.endsWith('.webm'))||readdirSync(videoDir).some(name=>name.endsWith('.png')))
+      throw Error('Default destinations mixed screenshots and recordings.');
     if(videos.length!==2||!videos.some(name=>name.endsWith('-2.webm')))
       throw Error('Windows recording count or no-clobber check failed.');
     for(const name of videos){
-      const movie=readFileSync(join(dir,name));
+      const movie=readFileSync(join(videoDir,name));
       if(movie.length<512||movie.subarray(0,4).toString('hex')!=='1a45dfa3')
         throw Error('Windows recording did not produce a real WebM file.');
     }
