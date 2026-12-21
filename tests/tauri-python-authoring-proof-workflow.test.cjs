@@ -32,3 +32,15 @@ test('proof verifies the exact PSF archive before flat no-clobber extraction and
   assert.match(stage,/'LICENSE.txt'/);
   assert.match(stage,/DKDS_TOP_CI_PYTHON_INVENTORY_SHA256=\$inventoryHash/);
 });
+
+test('real WebView2 proof isolates each top-ci app profile and exact native ZIP fixture leaf',()=>{
+  const workflow=read('.github/workflows/tauri-python-authoring-proof.yml');
+  const caseLoop=workflow.indexOf("foreach ($case in @('absent', 'present'))");
+  const qa=workflow.indexOf("$env:DKDS_TOP_QA_DIR = Join-Path $caseRoot 'native-zip-fixture'");
+  const created=workflow.indexOf('New-Item -ItemType Directory -Path @($env:DKDS_TOP_QA_DIR');
+  const launch=workflow.indexOf('Start-Process -FilePath $exe');
+  assert(caseLoop>=0&&caseLoop<qa&&qa<created&&created<launch);
+  for(const env of ['APPDATA','LOCALAPPDATA','WEBVIEW2_USER_DATA_FOLDER']){
+    assert(workflow.indexOf(`$env:${env} = Join-Path $caseRoot`)>=caseLoop);
+  }
+});

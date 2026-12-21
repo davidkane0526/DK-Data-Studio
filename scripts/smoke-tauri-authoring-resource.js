@@ -7,14 +7,18 @@
     let button;
     while(performance.now()<limit){
       button=document.querySelector('#pluginManagerAuthorPythonBtn');
-      if(window.DKDSPlugins?.manager&&button&&typeof window.DKDSTauriPluginAuthoringHost?.preflight==='function')break;
+      if(window.DKDSPlugins?.manager&&button&&typeof window.DKDSTauriPluginAuthoringHost?.preflight==='function'
+        &&typeof document.querySelector('#pluginManagerBtn')?.onclick==='function')break;
       await new Promise(resolve=>setTimeout(resolve,100));
     }
     if(!button||!window.DKDSPluginAuthoringUI)throw Error('Original Plugin Manager authoring surface unavailable');
-    // Force the same binding as the real Plugin Manager configure operation.
+    document.querySelector('#pluginManagerBtn').click();
     await window.DKDSPluginAuthoringUI.configure();
+    await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+    const page=document.querySelector('#pluginManagerPage');
+    if(!page||page.classList.contains('hidden')||!page.getClientRects().length)throw Error('Original Plugin Manager did not open');
     const status=await window.DKDSTauriPluginAuthoringHost.preflight();
-    if(status.available!==expected||status.resourceVerified!==expected||button.hidden===expected){
+    if(status.available!==expected||status.resourceVerified!==expected||button.hidden===expected||Boolean(button.getClientRects().length)!==expected){
       throw Error('Authoring resource preflight and original CTA did not agree');
     }
     if(expected&&typeof button.onclick!=='function')throw Error('Verified resource did not bind original CTA');

@@ -45,10 +45,14 @@ jobs:
           $exe = Join-Path $exeDir 'dkds-tauri-desktop.exe'
           Copy-Item -LiteralPath src-tauri/target/debug/dkds-tauri-desktop.exe -Destination $exe
           $env:DKDS_TOP_QA_PHASE = 'authoring-resource'
-          $env:APPDATA = Join-Path $root 'roaming'
-          $env:LOCALAPPDATA = Join-Path $root 'local'
-          $env:WEBVIEW2_USER_DATA_FOLDER = Join-Path $root 'webview'
           foreach ($case in @('absent', 'present')) {
+            $caseRoot = Join-Path $root $case
+            # top-ci also uses this exact absolute leaf for plugin/AI fixture state.
+            $env:DKDS_TOP_QA_DIR = Join-Path $caseRoot 'native-zip-fixture'
+            $env:APPDATA = Join-Path $caseRoot 'roaming'
+            $env:LOCALAPPDATA = Join-Path $caseRoot 'local'
+            $env:WEBVIEW2_USER_DATA_FOLDER = Join-Path $caseRoot 'webview'
+            New-Item -ItemType Directory -Path @($env:DKDS_TOP_QA_DIR, $env:APPDATA, $env:LOCALAPPDATA, $env:WEBVIEW2_USER_DATA_FOLDER) | Out-Null
             if ($case -eq 'present') {
               # Tauri resource_dir on Windows is the running executable's parent.
               Copy-Item -LiteralPath (Join-Path $env:DKDS_TOP_CI_PYTHON_RESOURCE_ROOT 'dkds-python-embed') -Destination $exeDir -Recurse
