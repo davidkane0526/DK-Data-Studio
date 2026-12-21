@@ -8,7 +8,7 @@ const read=name=>fs.readFileSync(path.resolve(__dirname,'..',name),'utf8');
 test('proof is a read-only, exact-branch, opt-in Windows job with no publishing or updater step',()=>{
   const workflow=read('.github/workflows/tauri-python-authoring-proof.yml');
   assert.match(workflow,/permissions:\s*contents: read/);
-  assert.match(workflow,/github\.ref == 'refs\/heads\/feat\/tauri-rust-desktop' && \(github\.event_name == 'workflow_dispatch' \|\| contains\(github\.event\.head_commit\.message, '\[python-authoring-proof-once\]'\) \|\| contains\(github\.event\.head_commit\.message, '\[python-authoring-installer-once\]'\)\)/);
+  assert.match(workflow,/github\.ref == 'refs\/heads\/feat\/tauri-rust-desktop' && \(github\.event_name == 'workflow_dispatch' \|\| contains\(github\.event\.head_commit\.message, '\[python-authoring-proof-once\]'\) \|\| contains\(github\.event\.head_commit\.message, '\[python-authoring-installer-once\]'\) \|\| contains\(github\.event\.head_commit\.message, '\[python-authoring-picker-once\]'\)\)/);
   assert.match(workflow,/runs-on: windows-latest/);
   assert.match(workflow,/cargo \+stable test --locked .* --features top-ci plugin_authoring_source::tests::windows_pinned_resource_authoring_export_acceptance -- --ignored --nocapture --exact/);
   assert.match(workflow,/PASS native Windows Python\/Jupyter authoring/);
@@ -108,4 +108,31 @@ test('unsigned proof waits for NSIS-owned file deletion and checks the project s
   assert.match(cleanup,/changed the independent synthetic project sentinel/);
   assert.match(cleanup,/left an empty resource directory/);
   assert.doesNotMatch(cleanup,/Remove-Item/);
+});
+
+test('UIA discovery observes the exact owned modal and allows only explicit source Cancel',()=>{
+  const probe=read('scripts/fixtures/tauri-python-authoring/discover-owned-dialog.ps1');
+  assert.match(probe,/RUNNER_ENVIRONMENT -ne 'github-hosted'/);
+  assert.match(probe,/ValidateSet\('source','install'\)/);
+  assert.match(probe,/ProcessIdProperty,\$AppProcessId/);
+  assert.match(probe,/GetWindow\(\$handle,4\) -eq \$main/);
+  assert.match(probe,/AddSeconds\(15\)/);
+  assert.match(probe,/\$i -lt 160/);
+  assert.match(probe,/\$CancelSource -and \$ExpectedDialog -ne 'source'/);
+  assert.match(probe,/\$c\.AutomationId -ceq '2'/);
+  assert.doesNotMatch(probe,/SendKeys|SendInput|\.SetValue\(|\.CloseMainWindow\(/);
+});
+
+test('opt-in source picker driver keeps the trusted CTA and never enters a file or accepts install',()=>{
+  const workflow=read('.github/workflows/tauri-python-authoring-proof.yml');
+  const driver=read('scripts/fixtures/tauri-python-authoring/prove-native-source-picker.ps1');
+  const app=read('src-tauri/src/main.rs');
+  assert.match(workflow,/native_source_picker:[\s\S]*?default: false/);
+  assert.match(workflow,/Observe and cancel the optional actual native source picker \(no upload\)\s*timeout-minutes: 3/);
+  assert.match(driver,/从 Python \/ Jupyter 创建/);
+  assert.match(driver,/\$invoke\.Invoke\(\)/);
+  assert.match(driver,/-ExpectedDialog source -CancelSource/);
+  assert.match(driver,/no file selected and no install consent tested/);
+  assert.doesNotMatch(driver,/SendKeys|SendInput|\.SetValue\(|plugin_authoring_install/);
+  assert.match(app,/#\[cfg\(all\(windows, feature = "top-ci"\)\)\][\s\S]*?"--authoring-resource-proof-picker"/);
 });

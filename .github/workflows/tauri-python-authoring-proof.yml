@@ -2,6 +2,10 @@ name: DKDS Windows Python authoring proof (unpublished)
 on:
   workflow_dispatch:
     inputs:
+      native_source_picker:
+        description: Observe and cancel the real source picker through scoped UIA
+        type: boolean
+        default: false
       preview_installer:
         description: Build and exercise the isolated unsigned authoring installer
         type: boolean
@@ -14,7 +18,7 @@ permissions:
 
 jobs:
   authoring-proof:
-    if: github.ref == 'refs/heads/feat/tauri-rust-desktop' && (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[python-authoring-proof-once]') || contains(github.event.head_commit.message, '[python-authoring-installer-once]'))
+    if: github.ref == 'refs/heads/feat/tauri-rust-desktop' && (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[python-authoring-proof-once]') || contains(github.event.head_commit.message, '[python-authoring-installer-once]') || contains(github.event.head_commit.message, '[python-authoring-picker-once]'))
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
@@ -127,3 +131,8 @@ jobs:
         if: ${{ !cancelled() && steps.native-window-build.outcome == 'success' && ((github.event_name == 'workflow_dispatch' && inputs.preview_installer) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[python-authoring-installer-once]'))) }}
         shell: pwsh
         run: ./scripts/fixtures/tauri-python-authoring/prove-preview-installer.ps1
+      - name: Observe and cancel the optional actual native source picker (no upload)
+        timeout-minutes: 3
+        if: ${{ !cancelled() && steps.native-window-build.outcome == 'success' && ((github.event_name == 'workflow_dispatch' && inputs.native_source_picker) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[python-authoring-picker-once]'))) }}
+        shell: pwsh
+        run: ./scripts/fixtures/tauri-python-authoring/prove-native-source-picker.ps1

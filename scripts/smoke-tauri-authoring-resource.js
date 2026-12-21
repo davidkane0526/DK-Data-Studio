@@ -38,6 +38,8 @@
     }
     if(expected&&typeof button.onclick!=='function')throw Error('Verified resource did not bind original CTA');
     if(!expected&&button.onclick!==null)throw Error('Missing resource left an active CTA');
+    // In picker mode the exact accessible CTA remains for the hosted UIA driver.
+    if(window.__DKDS_AUTHORING_FIXTURE_OPEN_PICKER__===true)return;
     await invoke('top_fixture_report',{passed:true,message:`PASS native WebView2 authoring CTA (${expected?'verified resource visible':'resource omitted hidden'})`});
   } catch(error){
     await invoke('top_fixture_report',{passed:false,message:String(error?.message||error).slice(0,300)});

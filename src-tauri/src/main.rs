@@ -249,12 +249,13 @@ fn main() {
                     ("tauri", Some("localhost")) | ("http" | "https", Some("tauri.localhost")))
             {
                 let proof = std::env::args().find_map(|arg| match arg.as_str() {
-                    "--authoring-resource-proof-present" => Some(true),
+                    "--authoring-resource-proof-present" | "--authoring-resource-proof-picker" => Some(true),
                     "--authoring-resource-proof-absent" => Some(false),
                     _ => None,
                 });
                 if let Some(expected) = proof {
-                    let prefix = format!("window.__DKDS_EXPECT_AUTHORING_FIXTURE_RESOURCE__={expected};");
+                    let picker = std::env::args().any(|arg| arg == "--authoring-resource-proof-picker");
+                    let prefix = format!("window.__DKDS_EXPECT_AUTHORING_FIXTURE_RESOURCE__={expected};window.__DKDS_AUTHORING_FIXTURE_OPEN_PICKER__={picker};");
                     webview.eval(prefix + include_str!("../../scripts/smoke-tauri-authoring-resource.js"))
                         .expect("launch isolated authoring resource fixture");
                     return;
