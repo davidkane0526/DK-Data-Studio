@@ -75,6 +75,10 @@
       action.dispatchEvent(new MouseEvent('click',{bubbles:true}));
       await new Promise(resolve=>requestAnimationFrame(resolve));
       if(read(panel).visible)throw Error('Preview menu activation opened the unavailable updater.');
+      // The synthetic event can dismiss Manage even when no updater opens.
+      // Restore the same visible state as Electron before taking the comparison snapshot.
+      if(!read(el('manageMenu')).visible)el('manage').click();
+      await until(()=>read(el('manageMenu')).visible,'software management menu after updater guard');
       updater='preview-unavailable';
     }else{
       if(!read(action).visible||action.disabled)throw Error('Electron software update action is not available.');
