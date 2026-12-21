@@ -134,7 +134,7 @@ pub fn watch_startup(app: AppHandle) {
 pub async fn main_window_chrome(
     window: WebviewWindow,
     action: Action,
-    startup_timings: Option<[Option<u64>; 11]>,
+    startup_timings: Option<[Option<u64>; 13]>,
 ) -> Result<Option<ChromeState>, String> {
     local_main(&window)?;
     if !cfg!(windows) {

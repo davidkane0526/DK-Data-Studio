@@ -202,13 +202,18 @@ purgeRetiredPluginPreferences();
     })().finally(()=>{deferredActivationPromise=null;});
     return deferredActivationPromise;
   }
-  async function activateStartup(){
+  async function activateStartup(notePhase){
     if(state.host?.isAuxiliaryWindow)return window.DKDSPlugins.activateAll();
+    const observe=phase=>{
+      if(typeof notePhase!=='function')return;
+      try{notePhase(phase);}catch{} // Diagnostics must never gate plugin startup.
+    };
     const ordered=activationOrder(),critical=startupCriticalIds();
     for(const def of ordered){
       if(!isDefinitionEnabled(def)||active.has(def.manifest.id))continue;
       if(critical.has(def.manifest.id))await overrides.activate(def,{restoreCurrentProject:false});
     }
+    observe('critical-activation-end');
     const preferredId=startupPreferredSuperId||String(readSuperPreference?.()||'').trim()||startupSuperId();
     // SUPER identity is deterministic. If the selected/default SUPER does not
     // finish loading, keep that identity selected and show the neutral empty
@@ -216,6 +221,7 @@ purgeRetiredPluginPreferences();
     // workspace behind the user's back makes startup state unpredictable and
     // can hide the real plugin fault.
     await initializeSuperSelection({preferredId,persistFallback:true});
+    observe('super-selection-end');
     const pendingIds=[...deferredBuiltinRows.map(row=>String(row?.id||row?.manifest?.id||'')).filter(Boolean),...ordered.filter(def=>isDefinitionEnabled(def)&&!active.has(def.manifest.id)).map(def=>def.manifest.id)];
     eventEmit('plugins:startup-ready',{active:[...active.keys()],deferred:[...new Set(pendingIds)]});
     eventEmit('plugin:manager-changed',{plugins:listPluginStates()});

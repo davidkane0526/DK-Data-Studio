@@ -664,8 +664,11 @@ async function initializePluginArchitecture(mark){
   }
   const activated=visualClosure
     ?await window.DKDSPlugins.activateAll()
-    :await (window.DKDSPlugins.activateStartup?.()||window.DKDSPlugins.activateAll());
-  mark?.(5);
+    :await (window.DKDSPlugins.activateStartup?.(mark?(phase)=>{
+      if(phase==='critical-activation-end')mark(5);
+      else if(phase==='super-selection-end')mark(6);
+    }:undefined)||window.DKDSPlugins.activateAll());
+  mark?.(7);
   console.info('[DKDS plugins] activated',activated);
   // Initial capabilities describe the first-paint Core/SUPER set. Once staged
   // plugins finish loading, republish exactly once so LAN/Mobile consumers see
@@ -675,7 +678,7 @@ async function initializePluginArchitecture(mark){
     offReady=window.DKDSPlugins.events?.on?.('plugins:ready',()=>{offReady?.();void publishCapabilitySnapshot();});
   }
   await publishCapabilitySnapshot();
-  mark?.(6);
+  mark?.(8);
   if(visualClosure&&window.electronAPI?.diagnosticsCompleteVisualClosure){
     setTimeout(async()=>{
       try{

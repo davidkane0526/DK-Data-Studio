@@ -97,7 +97,7 @@ $requiredStages = @("rust-entry", "before-tauri-run", "tauri-builder-returned", 
 $allowedTraceStages = $requiredStages + @("native-cover-shown", "native-cover-cleared")
 # External stages are omitted when the optional startup external scan was skipped.
 # The vector is flushed on workspace-ready, so a failed startup can have no renderer markers.
-$expectedWebStages = @("web-js-entry", "web-builtin-start", "web-builtin-end", "web-external-start", "web-external-end", "web-activation-end", "web-snapshot-end", "web-project-mounted", "web-first-render-start", "web-first-render-end", "web-workspace-ready")
+$expectedWebStages = @("web-js-entry", "web-builtin-start", "web-builtin-end", "web-external-start", "web-external-end", "web-critical-activation-end", "web-super-selection-end", "web-activation-end", "web-snapshot-end", "web-project-mounted", "web-first-render-start", "web-first-render-end", "web-workspace-ready")
 try {
   foreach ($profileCase in $profileCases) {
     $profileOverride = $profileOverrideBefore

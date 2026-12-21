@@ -83,8 +83,31 @@ test('Electron keeps its existing control API even if an adapter is present',asy
 
 test('workspace readiness carries one bounded startup vector on the existing IPC',async()=>{
   const x=setup();
-  const timings=[100,120,140,null,null,160,180,200,220,240,260];
+  const timings=[100,120,140,null,null,150,155,160,180,200,220,240,260];
   await x.window.DKDSTauriMainWindowChrome.workspaceReady(timings);
   assert.deepEqual(x.calls,[['main_window_chrome','workspaceReady']]);
   assert.equal(x.payloads[0].startupTimings,timings);
+});
+
+test('startup phase probes observe critical registration and SUPER without gating either',async()=>{
+  const source=fs.readFileSync(path.join(root,'src/core/plugins/kernel/modules/package-runtime.js'),'utf8');
+  const slice=source.slice(source.indexOf('  async function activateStartup('),source.indexOf('  function loadInlinePluginScript('));
+  const def=id=>({manifest:{id}});
+  const ordered=[def('already-ready'),def('core-a'),def('deferred'),def('core-b')];
+  const active=new Map([['already-ready',{}]]),trace=[];
+  const startup=vm.runInNewContext(slice+'\nactivateStartup',{
+    state:{host:{},externalLoadingPromise:null},active,
+    activationOrder:()=>ordered,startupCriticalIds:()=>new Set(['already-ready','core-a','core-b']),
+    isDefinitionEnabled:()=>true,overrides:{activate:async d=>{trace.push(d.manifest.id);active.set(d.manifest.id,{});}},
+    startupPreferredSuperId:'saved-super',
+    initializeSuperSelection:async ({preferredId,persistFallback})=>trace.push(`select:${preferredId}:${persistFallback}`),
+    deferredBuiltinRows:[def('deferred')],eventEmit:event=>trace.push(event),
+    listPluginStates:()=>[],scheduleAfterFirstPaint:()=>trace.push('schedule-deferred'),
+  });
+  const enabled=await startup(phase=>{trace.push(phase);throw new Error('diagnostic failure');});
+  assert.deepEqual(Array.from(enabled),['already-ready','core-a','core-b']);
+  assert.deepEqual(trace,[
+    'core-a','core-b','critical-activation-end','select:saved-super:true','super-selection-end',
+    'plugins:startup-ready','plugin:manager-changed','schedule-deferred',
+  ]);
 });

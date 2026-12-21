@@ -38,11 +38,11 @@ assert(!violation.ok&&violation.issues.some(row=>row.code==='PLUGIN_RESTYLES_INT
 for(const text of [sdkReadme,themeDocs])assert(text.includes('one silhouette')||text.includes('one fused silhouette'),
   'SDK authoring docs must state the integrated floating chrome hard rule.');
 
-assert(packageRuntime.includes('async function activateStartup()')&&packageRuntime.includes('scheduleAfterFirstPaint')&&packageRuntime.includes("eventEmit('plugins:startup-ready'"),
+assert(/async function activateStartup\(/.test(packageRuntime)&&packageRuntime.includes('scheduleAfterFirstPaint')&&packageRuntime.includes("eventEmit('plugins:startup-ready'"),
   'Main renderer startup must support first-paint activation staging.');
 assert(packageRuntime.includes('builtinStartupCriticalIds')&&packageRuntime.includes('deferredBuiltinRows')&&packageRuntime.includes('async function loadDeferredEntries'),
   'Cold start must stage non-critical built-in entry scripts as well as activation.');
-assert(appRuntime.includes('loadBuiltinEntries(undefined,{startupOnly:!visualClosure})')&&appRuntime.includes('startupRequiresExternal')&&appRuntime.includes('window.DKDSPlugins.activateStartup?.()'),
+assert(appRuntime.includes('loadBuiltinEntries(undefined,{startupOnly:!visualClosure})')&&appRuntime.includes('startupRequiresExternal')&&appRuntime.includes('window.DKDSPlugins.activateStartup?.('),
   'Normal startup must load only critical built-ins before first paint while preserving an external SUPER preference.');
 assert(appRuntime.includes('visualClosure')&&appRuntime.includes('window.DKDSPlugins.activateAll()'),
   'Deterministic visual closure must keep full synchronous plugin loading/activation.');

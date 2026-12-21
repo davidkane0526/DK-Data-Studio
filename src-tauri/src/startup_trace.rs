@@ -45,14 +45,15 @@ pub fn mark(stage: &'static str) {
 
 // Renderer timestamps use performance.now() (document-relative), not Rust's
 // process-relative clock. Fixed labels and bounded numeric values only.
-const WEB_PHASES: [&str; 11] = [
+const WEB_PHASES: [&str; 13] = [
     "web-js-entry", "web-builtin-start", "web-builtin-end",
-    "web-external-start", "web-external-end", "web-activation-end",
+    "web-external-start", "web-external-end", "web-critical-activation-end",
+    "web-super-selection-end", "web-activation-end",
     "web-snapshot-end", "web-project-mounted", "web-first-render-start",
     "web-first-render-end", "web-workspace-ready",
 ];
 
-pub fn mark_web_phases(timings: [Option<u64>; 11]) {
+pub fn mark_web_phases(timings: [Option<u64>; 13]) {
     let Some(trace) = TRACE.get() else { return; };
     if let Ok(mut file) = trace.file.lock() {
         let mut previous = 0;
