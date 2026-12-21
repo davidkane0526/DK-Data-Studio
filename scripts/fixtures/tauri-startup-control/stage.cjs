@@ -15,7 +15,7 @@ writeFileSync(join(output,'index.html'),'<!doctype html><html lang="en"><meta ch
 for(const file of ['Cargo.toml','Cargo.lock'])copyFileSync(join(source,file),join(dest,file));
 copyFileSync(join(source,'src','startup_trace.rs'),join(src,'startup_trace.rs'));
 copyFileSync(join(fixture,'main.rs'),join(src,'main.rs'));
-for(const icon of ['dkds-icon.ico','dkds-icon.png'])copyFileSync(join(repo,'assets',icon),join(assetDir,icon));
+for(const icon of ['dkds-icon.ico','dkds-icon-source.png'])copyFileSync(join(repo,'assets',icon),join(assetDir,icon));
 writeFileSync(join(dest,'build.rs'),'fn main() { tauri_build::build() }\n');
 const production=JSON.parse(readFileSync(join(source,'tauri.conf.json'),'utf8'));
 writeFileSync(join(dest,'tauri.conf.json'),JSON.stringify({
@@ -24,5 +24,5 @@ writeFileSync(join(dest,'tauri.conf.json'),JSON.stringify({
   version:production.version,
   build:{frontendDist:'empty-web'},
   app:{windows:[{...production.app.windows.find(row=>row.label==='main'),title:'DKDS Startup Control',url:'index.html'}],security:{capabilities:[],csp:"default-src 'none'"}},
-  bundle:{active:false,icon:['assets/dkds-icon.ico','assets/dkds-icon.png']}
+  bundle:{active:false,icon:['assets/dkds-icon.ico','assets/dkds-icon-source.png']}
 },null,2)+'\n');

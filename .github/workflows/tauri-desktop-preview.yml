@@ -125,4 +125,7 @@ jobs:
           node-version: '22'
       - name: Stage, compile and verify the minimal startup control
         shell: pwsh
-        run: ./scripts/fixtures/tauri-startup-control/smoke-windows.ps1
+        run: |
+          node --test scripts/fixtures/tauri-startup-control/stage.test.cjs
+          if ($LASTEXITCODE -ne 0) { throw "Startup control clean-source staging test failed." }
+          ./scripts/fixtures/tauri-startup-control/smoke-windows.ps1
