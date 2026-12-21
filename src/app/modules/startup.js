@@ -8,6 +8,12 @@ const {saveProject}=require('./project-persistence');
 const {applyActivityProjectSnapshot, configureAutomationTests, initializePluginArchitecture, prewarmDedicatedPluginWindows}=require('./dedicated-plugin-windows');
 const {initializeWindowChrome}=require('./window-chrome');
 async function startApplication(){
+  // Collect only a small, per-startup vector for the existing native readiness
+  // IPC. The native diagnostic opt-in alone controls writing the measurements.
+  const chrome=window.DKDSTauriMainWindowChrome;
+  const timings=chrome?Array(11).fill(null):null;
+  const mark=timings?(stage)=>{timings[stage]=Math.round(performance.now());}:undefined;
+  mark?.(0); // JS application entry, not the start of document loading.
   void initializeWindowChrome();
   const visualClosure=new URLSearchParams(window.location.search).get('dkdsAutomation')==='visual-closure';
   if(visualClosure)await window.DKDSOptionalRuntime?.ensureAutomationRuntime?.();
@@ -18,7 +24,7 @@ async function startApplication(){
     const runtime=await window.DKDSOptionalRuntime?.ensureAutomationRuntime?.();
     configureAutomationTests();runtime?.open?.();
   },true);
-  await initializePluginArchitecture();
+  await initializePluginArchitecture(mark);
   const interfaceButton=$('#interfaceIndexBtn'),interfaceHost=window.DKDSUI?.host;
   if(interfaceButton&&interfaceHost?.interfaceIndex&&['desktop','web'].includes(globalThis.__DKDS_HOST_KIND__)){
     interfaceButton.classList.remove('hidden');
@@ -36,6 +42,7 @@ async function startApplication(){
   state.projectTabs.push(initialTab);
   state.activeProjectTabId=initialTab.id;
   mountProjectTab(initialTab);
+  mark?.(7);
   window.electronAPI?.onOwnerProjectSaveRequest?.(payload=>{applyActivityProjectSnapshot(payload);saveProject();});
   window.electronAPI?.onOwnerImportWorkbenchRequest?.(payload=>{
     const tabId=String(payload?.projectTabId||'');
@@ -51,7 +58,9 @@ async function startApplication(){
   });
   renderProjectTabs();
   updateMainModeButtons();
+  mark?.(8);
   renderAll();
+  mark?.(9);
   initializeLanWebUi();
   window.electronAPI?.onPluginLanUpdate?.(info=>{
     setStatus(`插件 ${info?.name||info?.id||''} v${info?.version||'?'} 已通过局域网接收；重启软件后启用新版本。`);
@@ -59,7 +68,8 @@ async function startApplication(){
   prewarmDedicatedPluginWindows();
   window.DKDSPlugins?.events?.emit?.('app:ready',{state,auxiliary:false});
   window.DKDSTauriCloseHost?.install(prepareApplicationClose);
-  void window.DKDSTauriMainWindowChrome?.workspaceReady?.().catch(()=>{});
+  mark?.(10);
+  void chrome?.workspaceReady?.(timings).catch(()=>{});
 }
 startApplication().catch(err=>{
   console.error('[DKDS startup]',err);

@@ -37,12 +37,17 @@ try{
     }
   }
   compat.prepare(compatDir);
-  for(const phase of ['install','restore','upgrade','updated','uninstall','removed','mcp-close','project-compat','data-center-top']){
+  for(const phase of ['install','restore','upgrade','updated','uninstall','removed','mcp-close','project-compat','data-center-top','status-profile-apply','status-profile-reopen']){
     const child=spawnSync(app,[],{env:{...process.env,WEBVIEW2_USER_DATA_FOLDER:profile,DKDS_TOP_QA_DIR:qa,DKDS_TOP_QA_PHASE:phase},stdio:['ignore','pipe','pipe'],encoding:'utf8',timeout:115000});
   if(child.stdout)process.stdout.write(child.stdout);
   if(child.stderr)process.stderr.write(child.stderr);
   if(child.error)throw child.error;
   if(child.status!==0)throw Error('Native TOP test exited: '+(child.status??child.signal));
+  if(phase==='status-profile-apply'||phase==='status-profile-reopen'){
+    const expected=phase==='status-profile-reopen'?'imported preference persisted across process restart.':'shared-format fixture rejected wrong schema, Cancel preserved state and Apply saved.';
+    if(!child.stdout?.includes('PASS native status preferences: '+expected))throw Error('Native status preference acceptance evidence missing.');
+    continue;
+  }
   if(phase==='data-center-top'){
     if(!child.stdout?.includes('PASS native Data Center TOP: live owner append, preserved local draft, original tab handback and fresh reopen.'))
       throw Error('Data Center independent window evidence is missing.');

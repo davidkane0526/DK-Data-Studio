@@ -23,6 +23,53 @@
     }
     throw Error(label+' timed out');
   }
+  async function testStatusProfile(reopen){
+    const prefs=window.DKDSPlugins?.statusBar?.preferences;
+    if(!prefs)throw Error('Status preference service unavailable');
+    const key='builtin.status-monitor/theme',order=4319;
+    const current=await waitFor('optional theme indicator',()=>prefs.list().find(row=>row.key===key&&row.available&&row.allowed.includes('order')));
+    const inputFor=overlay=>[...overlay.querySelectorAll('[data-setting-id]')].find(input=>input.dataset.settingId===key+':order');
+    const close=async(overlay,action)=>{
+      overlay.querySelector('[data-action="'+action+'"]').click();
+      await waitFor('status preference dialog '+action,()=>!overlay.isConnected);
+    };
+    function sendJson(overlay,value){
+      const picker=overlay.querySelector('input[type=file][accept*="json"]');
+      if(!picker)throw Error('Status preference JSON picker missing');
+      const files=new DataTransfer();
+      files.items.add(new File([JSON.stringify(value)],'dkds-status-bar.json',{type:'application/json'}));
+      picker.files=files.files;
+      picker.dispatchEvent(new Event('change',{bubbles:true}));
+    }
+    if(reopen){
+      const dialog=prefs.open();
+      if(!dialog||prefs.read().items[key]?.order!==order||Number(inputFor(dialog)?.value)!==order)
+        throw Error('Native status preference value did not survive process restart');
+      await close(dialog,'cancel');
+      prefs.reset(key);
+      return;
+    }
+    if(current.order===order||prefs.read().items[key])throw Error('Status preference acceptance needs a fresh disposable profile');
+    const baseline=JSON.stringify(prefs.read());
+    const target={schema:1,items:{[key]:{order}}};
+    const checkDraft=async overlay=>{
+      sendJson(overlay,target);
+      await waitFor('status preference draft import',()=>Number(inputFor(overlay)?.value)===order);
+      if(JSON.stringify(prefs.read())!==baseline)throw Error('Import changed status preferences before Apply');
+    };
+    const first=prefs.open();
+    if(!first)throw Error('Could not open status preferences');
+    sendJson(first,{...target,schema:99});
+    await waitFor('status preference rejection',()=>[...first.querySelectorAll('[role="alert"],[role="status"]')].some(node=>node.textContent.includes('格式或版本不支持')));
+    if(Number(inputFor(first)?.value)===order||JSON.stringify(prefs.read())!==baseline)throw Error('Wrong schema affected state');
+    await checkDraft(first);
+    await close(first,'cancel');
+    if(JSON.stringify(prefs.read())!==baseline)throw Error('Cancel persisted a status preference');
+    const second=prefs.open();
+    await checkDraft(second);
+    await close(second,'apply');
+    if(prefs.read().items[key]?.order!==order)throw Error('Apply did not persist the imported status preference');
+  }
   async function testAgent(){
     const host=window.DKDSTauriAgentHost,agent=window.DKDSConnectivity.agent,prior=agent.loadSettings();
     if(!host||!agent.nativeCredentials)throw Error('Tauri AI service is not wired');
@@ -324,6 +371,15 @@
           documentMs<0||firstShownMs<documentMs||workspaceMs<firstShownMs)
           throw Error('Missing or out-of-order native startup milestones');
         await invoke('top_fixture_report',{passed:true,message:'DKDS_STARTUP '+JSON.stringify({documentMs,firstShownMs,workspaceMs})});
+        return;
+      }
+      if(phase==='status-profile-apply'||phase==='status-profile-reopen'){
+        await window.DKDSPlugins.ensureReady({reason:'native-status-profile-parity'});
+        const reopened=phase==='status-profile-reopen';
+        await testStatusProfile(reopened);
+        await invoke('top_fixture_report',{passed:true,message:reopened?
+          'PASS native status preferences: imported preference persisted across process restart.' :
+          'PASS native status preferences: shared-format fixture rejected wrong schema, Cancel preserved state and Apply saved.'});
         return;
       }
       if(phase==='project-compat'){

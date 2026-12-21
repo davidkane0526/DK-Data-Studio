@@ -76,14 +76,18 @@ $profileCases = if ($SingleIsolated) {
 }
 $runnerImage = "$env:ImageOS/$env:ImageVersion"
 Write-Output ("Startup order experiment: order=$Order; image=$runnerImage")
-function Read-StartupTrace([string]$TraceFile, [hashtable]$Stages) {
+function Read-StartupTrace([string]$TraceFile, [hashtable]$Stages, [hashtable]$WebStages) {
   $entryUtcMs = $null
   if ($TraceFile -and (Test-Path -LiteralPath $TraceFile)) {
     foreach ($line in Get-Content -LiteralPath $TraceFile) {
       $fields = $line -split "`t"
-      if ($fields.Count -eq 3 -and $allowedTraceStages -contains $fields[0] -and $fields[1] -match '^\d+$' -and $fields[2] -match '^\d+$') {
-        $Stages[$fields[0]] = [long]$fields[1]
-        $entryUtcMs = [long]$fields[2]
+      if ($fields.Count -eq 3 -and $fields[1] -match '^\d+$' -and $fields[2] -match '^\d+$') {
+        if ($allowedTraceStages -contains $fields[0]) {
+          $Stages[$fields[0]] = [long]$fields[1]
+          $entryUtcMs = [long]$fields[2]
+        } elseif ($expectedWebStages -contains $fields[0]) {
+          $WebStages[$fields[0]] = [long]$fields[1]
+        }
       }
     }
   }
@@ -91,6 +95,9 @@ function Read-StartupTrace([string]$TraceFile, [hashtable]$Stages) {
 }
 $requiredStages = @("rust-entry", "before-tauri-run", "tauri-builder-returned", "host-setup", "entry-navigation", "custom-frame-shown", "workspace-ready")
 $allowedTraceStages = $requiredStages + @("native-cover-shown", "native-cover-cleared")
+# External stages are omitted when the optional startup external scan was skipped.
+# The vector is flushed on workspace-ready, so a failed startup can have no renderer markers.
+$expectedWebStages = @("web-js-entry", "web-builtin-start", "web-builtin-end", "web-external-start", "web-external-end", "web-activation-end", "web-snapshot-end", "web-project-mounted", "web-first-render-start", "web-first-render-end", "web-workspace-ready")
 try {
   foreach ($profileCase in $profileCases) {
     $profileOverride = $profileOverrideBefore
@@ -100,6 +107,7 @@ try {
     $elapsed = [System.Diagnostics.Stopwatch]::StartNew()
     $process = Start-Process -PassThru -FilePath "src-tauri/target/release/dkds-tauri-desktop.exe" -ArgumentList "--diagnose-startup"
     $stages = @{}
+    $webStages = @{}
     $entryUtcMs = $null
     $observedMs = $null
     $traceFile = $null
@@ -134,7 +142,7 @@ try {
       # and actual show from the time PowerShell first polls the HWND.
       $failurePhase = "trace-readiness"
       while ($elapsed.Elapsed.TotalSeconds -lt 28) {
-        $entryUtcMs = Read-StartupTrace $traceFile $stages
+        $entryUtcMs = Read-StartupTrace $traceFile $stages $webStages
         if ($stages.ContainsKey("workspace-ready")) { break }
         Start-Sleep -Milliseconds 25
       }
@@ -200,6 +208,8 @@ try {
         launchCallToFirstHwndMs = $firstHwndMs
         launchCallToObservedFrameMs = $observedMs
         rustStagesMs = $stages
+        webStagesSinceNavigationMs = $webStages
+        webStagesNotObserved = @($expectedWebStages | Where-Object { -not $webStages.ContainsKey($_) })
         rustPhaseDeltasMs = $phaseDeltas
         webView2DirectChildSample = $webView2Sample
       }
@@ -235,7 +245,7 @@ try {
     } catch {
       # Late samples are evidence only and cannot make this case pass.
       $failure = $_
-      try { $null = Read-StartupTrace $traceFile $stages } catch {}
+      try { $null = Read-StartupTrace $traceFile $stages $webStages } catch {}
       $partial = [ordered]@{
         profileCase = $profileCase
         startupOrder = $Order
@@ -246,6 +256,8 @@ try {
         launchCallToFirstHwndMs = $firstHwndMs
         launchCallToObservedFrameMs = $observedMs
         rustStagesMs = $stages
+        webStagesSinceNavigationMs = $webStages
+        webStagesNotObserved = @($expectedWebStages | Where-Object { -not $webStages.ContainsKey($_) })
         missingAtSample = @($requiredStages | Where-Object { -not $stages.ContainsKey($_) })
       }
       Write-Output ("Production startup partial timeline " + ($partial | ConvertTo-Json -Compress -Depth 5))

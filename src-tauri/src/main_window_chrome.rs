@@ -134,6 +134,7 @@ pub fn watch_startup(app: AppHandle) {
 pub async fn main_window_chrome(
     window: WebviewWindow,
     action: Action,
+    startup_timings: Option<[Option<u64>; 11]>,
 ) -> Result<Option<ChromeState>, String> {
     local_main(&window)?;
     if !cfg!(windows) {
@@ -161,6 +162,9 @@ pub async fn main_window_chrome(
                 .map_err(|_| "Workspace timing is unavailable.")?;
             if frame.workspace_ms.is_none() {
                 frame.workspace_ms = Some(state.started.elapsed().as_millis() as u64);
+                if let Some(timings) = startup_timings {
+                    crate::startup_trace::mark_web_phases(timings);
+                }
                 crate::startup_trace::mark("workspace-ready");
             }
             return Ok(None);

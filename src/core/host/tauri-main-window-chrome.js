@@ -77,7 +77,7 @@
   }
   Object.defineProperty(win,'DKDSTauriMainWindowChrome',{value:Object.freeze({
     enable:()=>command('enable'),state:()=>command('state'),minimize:()=>command('minimize'),
-    close:()=>command('close'),bindCaption,mount,workspaceReady:()=>command('workspaceReady')
+    close:()=>command('close'),bindCaption,mount,workspaceReady:startupTimings=>invoke('main_window_chrome',{action:'workspaceReady',startupTimings})
   })});
   if(!win.electronAPI?.minimizeCurrentWindow&&win.document)void mount(win.document);
 })();

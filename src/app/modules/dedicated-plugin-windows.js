@@ -366,7 +366,7 @@ function configureAutomationTests(){
   return window.DKDSAutomationTests?.configure?.({openAnalysisPage,closeAnalysisPage,syncAnalysisPageViewport,setStatus});
 }
 
-async function initializePluginArchitecture(){
+async function initializePluginArchitecture(mark){
   if(!window.DKDSPlugins)return;
 
   window.DKDSUI?.host?.configure?.({
@@ -651,14 +651,21 @@ async function initializePluginArchitecture(){
   configureAutomationTests();
 
   const visualClosure=new URLSearchParams(window.location.search).get('dkdsAutomation')==='visual-closure';
+  mark?.(1);
   await window.DKDSPlugins.loadBuiltinEntries(undefined,{startupOnly:!visualClosure});
+  mark?.(2);
   // A selected external Theme provider or SUPER must be available before Core
   // resolves first-frame visual/presentation state. Built-in profiles avoid this
   // scan entirely; remaining external packages stay deferred until after paint.
-  if(visualClosure||window.DKDSPlugins.startupRequiresExternal?.())await window.DKDSPlugins.loadExternalEntries?.();
+  if(visualClosure||window.DKDSPlugins.startupRequiresExternal?.()){
+    mark?.(3);
+    await window.DKDSPlugins.loadExternalEntries?.();
+    mark?.(4);
+  }
   const activated=visualClosure
     ?await window.DKDSPlugins.activateAll()
     :await (window.DKDSPlugins.activateStartup?.()||window.DKDSPlugins.activateAll());
+  mark?.(5);
   console.info('[DKDS plugins] activated',activated);
   // Initial capabilities describe the first-paint Core/SUPER set. Once staged
   // plugins finish loading, republish exactly once so LAN/Mobile consumers see
@@ -668,6 +675,7 @@ async function initializePluginArchitecture(){
     offReady=window.DKDSPlugins.events?.on?.('plugins:ready',()=>{offReady?.();void publishCapabilitySnapshot();});
   }
   await publishCapabilitySnapshot();
+  mark?.(6);
   if(visualClosure&&window.electronAPI?.diagnosticsCompleteVisualClosure){
     setTimeout(async()=>{
       try{
