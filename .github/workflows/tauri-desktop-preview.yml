@@ -8,6 +8,10 @@ on:
         description: Compare startup order on two fresh Windows runners
         type: boolean
         default: false
+      startup_control_smoke:
+        description: Build and smoke-test the isolated minimal WebView2 control
+        type: boolean
+        default: false
 # The tagged feature-branch commit runs the one-off experiment without making it a default push cost.
 permissions:
   contents: read
@@ -108,3 +112,17 @@ jobs:
           if ($env:EXPECTED_STARTUP_SHA256 -notmatch '^[0-9A-Fa-f]{64}$' -or $actual -cne $env:EXPECTED_STARTUP_SHA256) { throw "Startup experiment executable SHA256 mismatch." }
           Write-Output "Startup experiment executable SHA256: $actual"
           ./scripts/smoke-tauri-startup.ps1 -Order $env:STARTUP_ORDER -WaitForObservedChildren
+  startup-control-smoke:
+    if: github.ref == 'refs/heads/feat/tauri-rust-desktop' && ((github.event_name == 'workflow_dispatch' && inputs.startup_control_smoke) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[startup-control-once]')))
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Stage, compile and verify the minimal startup control
+        shell: pwsh
+        run: ./scripts/fixtures/tauri-startup-control/smoke-windows.ps1
