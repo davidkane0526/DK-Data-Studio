@@ -104,6 +104,10 @@
       "path": "src/core/plugins/kernel/modules/algorithm-package-host.js"
     },
     {
+      "id": "kernel/package-install-error",
+      "path": "src/core/plugins/kernel/modules/package-install-error.js"
+    },
+    {
       "id": "kernel/package-runtime",
       "path": "src/core/plugins/kernel/modules/package-runtime.js"
     },
