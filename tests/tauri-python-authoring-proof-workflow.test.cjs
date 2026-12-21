@@ -8,7 +8,7 @@ const read=name=>fs.readFileSync(path.resolve(__dirname,'..',name),'utf8');
 test('proof is a read-only, exact-branch, opt-in Windows job with no publishing or updater step',()=>{
   const workflow=read('.github/workflows/tauri-python-authoring-proof.yml');
   assert.match(workflow,/permissions:\s*contents: read/);
-  assert.match(workflow,/github\.ref == 'refs\/heads\/feat\/tauri-rust-desktop' && \(github\.event_name == 'workflow_dispatch' \|\| contains\(github\.event\.head_commit\.message, '\[python-authoring-proof-once\]'\)\)/);
+  assert.match(workflow,/github\.ref == 'refs\/heads\/feat\/tauri-rust-desktop' && \(github\.event_name == 'workflow_dispatch' \|\| contains\(github\.event\.head_commit\.message, '\[python-authoring-proof-once\]'\) \|\| contains\(github\.event\.head_commit\.message, '\[python-authoring-installer-once\]'\)\)/);
   assert.match(workflow,/runs-on: windows-latest/);
   assert.match(workflow,/cargo \+stable test --locked .* --features top-ci plugin_authoring_source::tests::windows_pinned_resource_authoring_export_acceptance -- --ignored --nocapture --exact/);
   assert.match(workflow,/PASS native Windows Python\/Jupyter authoring/);
@@ -69,4 +69,27 @@ test('visible CTA proof waits for the original desktop route and Worker reports 
   assert.match(smoke,/visible\(button\)!==expected/);
   assert.match(workflow,/if: \$\{\{ !cancelled\(\) && steps\.native-window-build\.outcome == 'success' \}\}/);
   assert.doesNotMatch(workflow,/continue-on-error/);
+});
+
+test('optional unsigned installer checks exact fixed resources before bundle and actual isolated launch',()=>{
+  const workflow=read('.github/workflows/tauri-python-authoring-proof.yml');
+  const proof=read('scripts/fixtures/tauri-python-authoring/prove-preview-installer.ps1');
+  assert.match(workflow,/preview_installer:[\s\S]*?default: false/);
+  assert.match(workflow,/inputs\.preview_installer\) \|\| .*?\[python-authoring-installer-once\]/);
+  assert.match(proof,/RUNNER_ENVIRONMENT -ne 'github-hosted'/);
+  assert.match(proof,/identifier = 'com\.dk\.datastudio\.authoringinstallerproof'/);
+  assert.match(proof,/\$resources\[\$sourceFile\] = "dkds-python-embed\/\$name"/);
+  assert.match(proof,/python-3\.14\.11-embed-amd64\.inventory\.json/);
+  assert.match(proof,/\$expected\.Contains\('LICENSE\.txt'\)/);
+  assert.match(proof,/createUpdaterArtifacts = \$false/);
+  assert.match(proof,/--no-sign --no-binary-patching/);
+  const staged=proof.indexOf('Assert-ResourceInventory $staged');
+  const build=proof.indexOf('cargo +stable build');
+  const install=proof.indexOf('Wait-ProofProcess $installers[0].FullName');
+  const installed=proof.indexOf('Assert-ResourceInventory $resource');
+  const launch=proof.indexOf('Wait-ProofProcess $exe');
+  assert(staged>=0&&staged<build&&build<install&&install<installed&&installed<launch);
+  assert.match(proof,/authoring-resource-proof-present/);
+  assert.match(proof,/Wait-ProofProcess \$uninstall/);
+  assert.doesNotMatch(proof,/Write-Output .*\bHash\b|upload-artifact|gh release/i);
 });

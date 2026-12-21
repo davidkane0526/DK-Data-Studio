@@ -1,6 +1,11 @@
 name: DKDS Windows Python authoring proof (unpublished)
 on:
   workflow_dispatch:
+    inputs:
+      preview_installer:
+        description: Build and exercise the isolated unsigned authoring installer
+        type: boolean
+        default: false
   push:
     branches: [feat/tauri-rust-desktop]
 
@@ -9,9 +14,9 @@ permissions:
 
 jobs:
   authoring-proof:
-    if: github.ref == 'refs/heads/feat/tauri-rust-desktop' && (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[python-authoring-proof-once]'))
+    if: github.ref == 'refs/heads/feat/tauri-rust-desktop' && (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[python-authoring-proof-once]') || contains(github.event.head_commit.message, '[python-authoring-installer-once]'))
     runs-on: windows-latest
-    timeout-minutes: 25
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
         with:
@@ -118,3 +123,7 @@ jobs:
               $process.Dispose()
             }
           }
+      - name: Exercise the optional unsigned authoring preview installer (no upload)
+        if: ${{ !cancelled() && steps.native-window-build.outcome == 'success' && ((github.event_name == 'workflow_dispatch' && inputs.preview_installer) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[python-authoring-installer-once]'))) }}
+        shell: pwsh
+        run: ./scripts/fixtures/tauri-python-authoring/prove-preview-installer.ps1
