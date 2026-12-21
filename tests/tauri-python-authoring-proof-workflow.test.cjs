@@ -57,3 +57,16 @@ test('unpublished Worker fixture reopens the same generated package without clai
   assert.match(smoke,/result\?\.result!==8/);
   assert.match(smoke,/dialogs not exercised/);
 });
+
+test('visible CTA proof waits for the original desktop route and Worker reports independently',()=>{
+  const smoke=read('scripts/smoke-tauri-authoring-resource.js');
+  const workflow=read('.github/workflows/tauri-python-authoring-proof.yml');
+  const settled=smoke.indexOf('deferredPending===false');
+  const openMenu=smoke.indexOf("el('#manageMenuBtn').click()");
+  const openManager=smoke.indexOf("el('#pluginManagerBtn').click()");
+  const visibleManager=smoke.indexOf("visible(el('#pluginManagerPage'))");
+  assert(settled>=0&&settled<openMenu&&openMenu<openManager&&openManager<visibleManager);
+  assert.match(smoke,/visible\(button\)!==expected/);
+  assert.match(workflow,/if: \$\{\{ !cancelled\(\) && steps\.native-window-build\.outcome == 'success' \}\}/);
+  assert.doesNotMatch(workflow,/continue-on-error/);
+});

@@ -35,10 +35,13 @@ jobs:
           rustup toolchain install stable --profile minimal
           cargo +stable test --locked --manifest-path src-tauri/Cargo.toml --features top-ci plugin_authoring_source::tests::windows_pinned_resource_authoring_export_acceptance -- --ignored --nocapture --exact 2>&1 | Tee-Object -Variable result
           if ($LASTEXITCODE -ne 0 -or -not ($result -match '^PASS native Windows Python/Jupyter authoring:')) { throw 'Native authoring fixture did not complete.' }
+      - name: Compile the isolated native window proof executable
+        id: native-window-build
+        shell: pwsh
+        run: cargo +stable build --locked --manifest-path src-tauri/Cargo.toml --features custom-protocol,top-ci
       - name: Verify the original Plugin Manager button at the real native resource root
         shell: pwsh
         run: |
-          cargo +stable build --locked --manifest-path src-tauri/Cargo.toml --features custom-protocol,top-ci
           $root = Join-Path $env:RUNNER_TEMP ('dkds-native-authoring-window-' + [Guid]::NewGuid())
           $exeDir = Join-Path $root 'app'
           New-Item -ItemType Directory -Path $exeDir | Out-Null
@@ -74,6 +77,7 @@ jobs:
             }
           }
       - name: Run the authored plugin through the original native registry Worker and reopen
+        if: ${{ !cancelled() && steps.native-window-build.outcome == 'success' }}
         shell: pwsh
         run: |
           # This separately tests real registration/Worker dispatch from a
