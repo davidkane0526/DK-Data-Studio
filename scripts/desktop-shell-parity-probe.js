@@ -5,6 +5,7 @@
     minimize:'#windowMinimizeBtn',maximize:'#windowMaximizeBtn',close:'#windowCloseBtn',
     workspace:'#primaryActivityBar',dataCenter:'#dataCenterSystemBtn',status:'#statusBar',
     manage:'#manageMenuBtn',manageMenu:'#manageMenu',pluginManager:'#pluginManagerBtn',
+    update:'#updateBtn',version:'#appVersionBtn',updatePanel:'#updatePanel',
     dataBody:'.data-center-body',artifacts:'#dcArtifactList',sample:'.dc-artifact-item[data-artifact-id="parity-iv"]',
     selected:'#dcActiveName',table:'#dcTablePreview',formula:'#dcFormulaTab',workflow:'#dcWorkflowTab',
     workflowBody:'#dcWorkflowPane',provenance:'#dcProvenanceTab',
@@ -32,11 +33,48 @@
   if(!pluginState.active.includes('builtin.connectivity-center'))
     throw Error('Connectivity failed to activate: '+JSON.stringify(pluginState.errors));
   await until(()=>innerWidth===1200&&innerHeight===760,'1200x760 comparison viewport');
+  const tauri=window.DKDSPlatform?.isTauriPreview?.()===true;
+  let updater=null;
+  if(stage==='shell'){
+    const version=el('version'),panel=el('updatePanel');
+    if(!read(version).visible||!panel||read(panel).visible)
+      throw Error('Version badge missing or updater opened itself at startup.');
+    if(tauri){
+      if(!version.disabled||version.hasAttribute('aria-controls')||version.dataset.dkdsUpdate||
+        !/暂不提供应用内更新|update.*unavailable|no in-app updates/i.test(version.title||''))
+        throw Error('Tauri version badge advertises an updater not present in this preview.');
+      version.focus();
+      if(document.activeElement===version)throw Error('Disabled preview version badge took focus.');
+      version.click();
+      // Exercise the handler too; disabling a button alone does not guard a dispatched event.
+      version.dispatchEvent(new MouseEvent('click',{bubbles:true}));
+      await new Promise(resolve=>requestAnimationFrame(resolve));
+      if(read(panel).visible)throw Error('Preview version activation opened the updater.');
+      updater='preview-unavailable';
+    }else{
+      if(version.disabled)throw Error('Stable Electron version badge cannot open its updater.');
+      updater='electron-entry-enabled';
+    }
+  }
   if(stage==='manage'){
     el('manage').click();
     await until(()=>read(el('manageMenu')).visible,'software management menu');
     if(!/TCP\/IP/.test(el('manageMenu').innerText)||!el('manageMenu').innerText.includes('AI Agent / MCP'))
       throw Error('Connectivity commands missing from the management menu.');
+    const action=el('update'),panel=el('updatePanel');
+    if(!action)throw Error('Software update control missing from the shared shell.');
+    if(tauri){
+      if(read(action).visible||!action.disabled)throw Error('Tauri advertises the unavailable updater in the management menu.');
+      action.focus();
+      if(document.activeElement===action)throw Error('Hidden preview update action took focus.');
+      action.dispatchEvent(new MouseEvent('click',{bubbles:true}));
+      await new Promise(resolve=>requestAnimationFrame(resolve));
+      if(read(panel).visible)throw Error('Preview menu activation opened the unavailable updater.');
+      updater='preview-unavailable';
+    }else{
+      if(!read(action).visible||action.disabled)throw Error('Electron software update action is not available.');
+      updater='electron-entry-enabled';
+    }
   }else if(stage==='data-center'||stage==='workbench'){
     if(read(el('manageMenu')).visible)el('manage').click();
     const call=(id,args={})=>window.DKDSKernel.call(id,args,{source:'view'});
@@ -69,6 +107,6 @@
   await document.fonts.ready;
   await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
   return {stage,viewport:[innerWidth,innerHeight],dpr:devicePixelRatio,lang:document.documentElement.lang,
-    darkSystem:matchMedia('(prefers-color-scheme: dark)').matches,
+    updater,darkSystem:matchMedia('(prefers-color-scheme: dark)').matches,
     controls:Object.fromEntries(Object.entries(selectors).map(([name,sel])=>[name,read(document.querySelector(sel))]))};
 })
