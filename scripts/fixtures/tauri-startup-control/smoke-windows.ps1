@@ -1,17 +1,23 @@
+param([string]$PrebuiltExe)
 $ErrorActionPreference = "Stop"
 $fixture = Join-Path $env:RUNNER_TEMP ("dkds-startup-control-" + [Guid]::NewGuid())
-node "$PSScriptRoot/stage.cjs" $fixture
-if ($LASTEXITCODE -ne 0) { throw "Could not stage startup control." }
-rustup toolchain install stable --profile minimal
-if ($LASTEXITCODE -ne 0) { throw "Could not initialize the stable Rust toolchain." }
-rustc +stable --edition=2021 --test "$PSScriptRoot/control_page.rs" -o "$fixture/control-page-test.exe"
-if ($LASTEXITCODE -ne 0) { throw "Control page URL tests did not compile." }
-& "$fixture/control-page-test.exe"
-if ($LASTEXITCODE -ne 0) { throw "Control page URL tests failed." }
-cargo +stable build --locked --release --manifest-path "$fixture/Cargo.toml" --target-dir "$fixture/target" --features custom-protocol
-if ($LASTEXITCODE -ne 0) { throw "Startup control compilation failed." }
+if ($PrebuiltExe) {
+  $exe = (Resolve-Path -LiteralPath $PrebuiltExe).Path
+  $null = New-Item -ItemType Directory -Path $fixture
+} else {
+  node "$PSScriptRoot/stage.cjs" $fixture
+  if ($LASTEXITCODE -ne 0) { throw "Could not stage startup control." }
+  rustup toolchain install stable --profile minimal
+  if ($LASTEXITCODE -ne 0) { throw "Could not initialize the stable Rust toolchain." }
+  rustc +stable --edition=2021 --test "$PSScriptRoot/control_page.rs" -o "$fixture/control-page-test.exe"
+  if ($LASTEXITCODE -ne 0) { throw "Control page URL tests did not compile." }
+  & "$fixture/control-page-test.exe"
+  if ($LASTEXITCODE -ne 0) { throw "Control page URL tests failed." }
+  cargo +stable build --locked --release --manifest-path "$fixture/Cargo.toml" --target-dir "$fixture/target" --features custom-protocol
+  if ($LASTEXITCODE -ne 0) { throw "Startup control compilation failed." }
 
-$exe = "$fixture/target/release/dkds-tauri-desktop.exe"
+  $exe = "$fixture/target/release/dkds-tauri-desktop.exe"
+}
 $sha256 = (Get-FileHash -Algorithm SHA256 -LiteralPath $exe).Hash
 $before = [Environment]::GetEnvironmentVariable("WEBVIEW2_USER_DATA_FOLDER", "Process")
 $process = $null
@@ -58,8 +64,10 @@ try {
 } finally {
   if ($null -ne $process) {
     if (-not $process.HasExited) { Stop-Process -InputObject $process -Force -ErrorAction SilentlyContinue }
+    $stopped = $process.WaitForExit(3000)
     $process.Dispose()
   }
   if ($trace) { Remove-Item -LiteralPath $trace -Force -ErrorAction SilentlyContinue }
   [Environment]::SetEnvironmentVariable("WEBVIEW2_USER_DATA_FOLDER", $before, "Process")
+  if ($null -ne $process -and -not $stopped) { throw "The owned startup control did not exit during cleanup." }
 }

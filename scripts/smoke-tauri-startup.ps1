@@ -1,6 +1,7 @@
 param(
   [ValidateSet("isolated-first", "default-first")] [string]$Order = "isolated-first",
-  [switch]$WaitForObservedChildren
+  [switch]$WaitForObservedChildren,
+  [switch]$SingleIsolated
 )
 $ErrorActionPreference = "Stop"
 
@@ -66,7 +67,9 @@ public static class DkdsNativeFrame {
 $profileOverrideBefore = [Environment]::GetEnvironmentVariable("WEBVIEW2_USER_DATA_FOLDER", "Process")
 Write-Output ("Inherited override present: " + (-not [string]::IsNullOrEmpty($profileOverrideBefore)))
 $sandboxProfile = Join-Path $env:RUNNER_TEMP ("dkds-boot-" + [Guid]::NewGuid())
-$profileCases = if ($Order -eq "default-first") {
+$profileCases = if ($SingleIsolated) {
+  @("isolated-first")
+} elseif ($Order -eq "default-first") {
   @("default-first", "isolated-first", "default-relaunch", "isolated-relaunch")
 } else {
   @("isolated-first", "default-first", "isolated-relaunch", "default-relaunch")
