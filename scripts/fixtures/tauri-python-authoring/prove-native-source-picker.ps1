@@ -18,7 +18,9 @@ $exe = Join-Path $app 'dkds-tauri-desktop.exe'
 Copy-Item -LiteralPath src-tauri/target/debug/dkds-tauri-desktop.exe -Destination $exe
 Copy-Item -LiteralPath (Join-Path $env:DKDS_TOP_CI_PYTHON_RESOURCE_ROOT 'dkds-python-embed') -Destination $app -Recurse
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
-$process = Start-Process -FilePath $exe -ArgumentList '--authoring-resource-proof-picker' -PassThru
+$stdout = Join-Path $root 'picker-app.out'
+$stderr = Join-Path $root 'picker-app.err'
+$process = Start-Process -FilePath $exe -ArgumentList '--authoring-resource-proof-picker' -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
 try {
   $desk = [Windows.Automation.AutomationElement]::RootElement
   $mainMatch = [Windows.Automation.AndCondition]::new(
@@ -61,6 +63,20 @@ try {
     if ($zips.Count) { throw 'Cancel unexpectedly left an installed plugin.' }
   }
   Write-Output 'PASS original native authoring source picker opened and canceled; no file selected and no install consent tested.'
+} catch {
+  $proof = @(Get-Content -LiteralPath @($stdout,$stderr) -ErrorAction SilentlyContinue |
+    Where-Object { $_ -cmatch '^AUTHORING_PICKER_PROOF (ipc-enter|before-dialog|dialog-returned-selection|dialog-returned-cancel|untrusted-dom-click)$' })
+  $proof | Write-Output
+  if ($proof -contains 'AUTHORING_PICKER_PROOF untrusted-dom-click') {
+    Write-Output 'Picker diagnosis: UIA delivered an untrusted DOM event; production gate rejected it.'
+  } elseif ($proof -contains 'AUTHORING_PICKER_PROOF before-dialog') {
+    Write-Output 'Picker diagnosis: native IPC reached the real blocking dialog; verify hosted UIA observation.'
+  } elseif ($proof -contains 'AUTHORING_PICKER_PROOF ipc-enter') {
+    Write-Output 'Picker diagnosis: native IPC entered but did not reach the OS chooser.'
+  } else {
+    Write-Output 'Picker diagnosis: no native IPC or renderer untrusted-click marker was observed.'
+  }
+  throw
 } finally {
   if (-not $process.HasExited) {
     $null = $process.CloseMainWindow()

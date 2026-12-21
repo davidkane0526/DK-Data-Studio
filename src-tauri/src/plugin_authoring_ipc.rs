@@ -118,6 +118,15 @@ pub(crate) async fn plugin_authoring_preflight(
     Ok(json!({"available":ready,"resourceVerified":ready}))
 }
 
+fn picker_proof_trace(stage: &str) {
+    #[cfg(all(windows, feature = "top-ci"))]
+    if std::env::args().any(|arg| arg == "--authoring-resource-proof-picker") {
+        println!("AUTHORING_PICKER_PROOF {stage}");
+    }
+    #[cfg(not(all(windows, feature = "top-ci")))]
+    let _ = stage;
+}
+
 #[tauri::command]
 pub(crate) async fn plugin_authoring_select_source(
     app: AppHandle,
@@ -125,11 +134,13 @@ pub(crate) async fn plugin_authoring_select_source(
     host: State<'_, AuthoringHost>,
 ) -> Result<Value, String> {
     local_main(&window)?;
+    picker_proof_trace("ipc-enter");
     let _busy = host.begin()?;
     let epoch = host.store()?.epoch;
     let verify_app = app.clone();
     let interpreter = blocking(move || python(&verify_app)).await?;
     local_main(&window)?;
+    picker_proof_trace("before-dialog");
     let picker = app
         .dialog()
         .file()
@@ -137,6 +148,11 @@ pub(crate) async fn plugin_authoring_select_source(
         .set_title("选择 Python / Jupyter 源码")
         .add_filter("Python / Jupyter", &["py", "ipynb"])
         .blocking_pick_file();
+    picker_proof_trace(if picker.is_some() {
+        "dialog-returned-selection"
+    } else {
+        "dialog-returned-cancel"
+    });
     let Some(picked) = picker else {
         return Ok(json!({"canceled":true}));
     };

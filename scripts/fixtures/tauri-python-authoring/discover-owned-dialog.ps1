@@ -112,6 +112,14 @@ public static class DkdsProofOwnedDialog {
     }
     Start-Sleep -Milliseconds 150
   } while ([DateTime]::UtcNow -lt $deadline)
+  # Diagnostic counts only; keep the exact owner/title test unchanged.
+  $appCondition = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ProcessIdProperty,$AppProcessId)
+  $appWindows = @($rootElement.FindAll([Windows.Automation.TreeScope]::Children,$appCondition))
+  $sameAppOwnedCount = @($appWindows | Where-Object {
+    $h=[IntPtr]$_.Current.NativeWindowHandle
+    $main -ne [IntPtr]::Zero -and $h -ne $main -and [DkdsProofOwnedDialog]::GetWindow($h,4) -eq $main
+  }).Count
+  Write-Output "Picker UIA observation: preview root observed=$($main -ne [IntPtr]::Zero); same-process top-level count=$($appWindows.Count); directly owned count=$sameAppOwnedCount."
   throw 'The exact same-process, main-window-owned authoring modal was not observable through UIA.'
 } finally {
   $process.Dispose()
