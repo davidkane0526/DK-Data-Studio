@@ -82,7 +82,7 @@ impl InstalledPlugins {
             crate::external_activity::manifest_activity(&row.package.manifest).map(str::to_owned)).collect()).unwrap_or_default()
     }
 
-    pub fn list(&self, app_dir: &Path, builtins: &BTreeSet<String>) -> Result<Catalog, String> {
+    fn catalog_session(&self, app_dir: &Path, builtins: &BTreeSet<String>) -> Result<MutexGuard<'_,Session>,String> {
         let mut session = self.lock()?;
         if session.errors.is_none() {
             let (candidates, mut errors) = scan(app_dir, builtins)?;
@@ -96,6 +96,16 @@ impl InstalledPlugins {
             }
             session.errors = Some(errors);
         }
+        Ok(session)
+    }
+
+    pub fn manifests(&self, app_dir:&Path, builtins:&BTreeSet<String>) -> Result<Vec<Value>,String> {
+        let session=self.catalog_session(app_dir,builtins)?;
+        Ok(session.rows.values().map(|p|p.package.manifest.clone()).collect())
+    }
+
+    pub fn list(&self, app_dir: &Path, builtins: &BTreeSet<String>) -> Result<Catalog, String> {
+        let session=self.catalog_session(app_dir,builtins)?;
         Ok(Catalog { packages:session.rows.values().map(|p|p.package.clone()).collect(),
             errors:session.errors.clone().unwrap_or_default() })
     }

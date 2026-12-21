@@ -100,3 +100,23 @@ test('plugin export passes only the visible card ID after a trusted click',async
   const dedicated=JSON.parse(fs.readFileSync(path.join(root,'src-tauri/capabilities/dedicated-activity.json')));
   assert(!dedicated.permissions.includes('allow-plugin-zip-export'));
 });
+
+test('Tauri locates exact algorithm versions by querying native manifest-only inventory',async()=>{
+  const catalog=require('../desktop/algorithm-package-catalog');
+  const manifest=(id,dependencies=[])=>({id,name:id,version:'1.0.0',algorithmProvides:[
+    {category:'peak',id:'measurement',version:'1.0.0',title:'Measure'}
+  ],pluginDependencies:dependencies.map(id=>({id}))});
+  const packages=[
+    {source:'builtin',current:true,installed:true,manifest:manifest('builtin.peak')},
+    {source:'external',current:true,installed:true,manifest:manifest('local.active',['builtin.peak'])},
+    {source:'external',current:true,installed:true,manifest:manifest('local.unready',['missing.provider'])}
+  ];
+  const calls=[],window={DKDSTauriProjectHost:{},DKDSAlgorithmPackageCatalog:catalog,__TAURI__:{core:{invoke(...args){calls.push(args);return packages;}}}};
+  vm.runInNewContext(source,{window,document:{}});
+  const host=window.DKDSTauriPluginStageHost,ref='peak/measurement@1.0.0';
+  const result=await host.algorithmCatalog(ref);
+  assert.deepEqual(JSON.parse(JSON.stringify(result)),catalog.catalog(packages,ref,new Set(packages.map(row=>row.manifest.id))));
+  assert.deepEqual(result.candidates.map(row=>[row.pluginId,row.ready]),[['local.active',true],['builtin.peak',true],['local.unready',false]]);
+  assert.equal((await host.algorithmCatalog({category:'peak',algorithmId:'measurement',algorithmVersion:'9.9.9'})).count,0);
+  assert.deepEqual(calls,[['plugin_algorithm_manifest_catalog'],['plugin_algorithm_manifest_catalog']]);
+});

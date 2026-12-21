@@ -1,4 +1,5 @@
 'use strict';
+const locateAlgorithmPackage=require('./algorithm-package-host');
 const {state, active}=require('./context');
 const {API_VERSION, isDefinitionEnabled, definitionById, defaultPluginIcon, workspaceMeta}=require('./bootstrap');
 const {registerTopWorkspace}=require('./workspace/top');
@@ -11,7 +12,7 @@ const {registerTypedContribution, listContributions, registerProviderCapability,
 const {statusRegistrar, registerProjectSlice, projectApi}=require('./project/status');
 const {addStyle, addPage, addPanel, addPanelToggle}=require('./pages/panels');
 const {deactivate, setPluginEnabled, reloadPlugin}=require('./lifecycle');
-const {replaceExternalPluginPackage}=require('./package-runtime');
+const {replaceExternalPluginPackage,loadExternalEntries}=require('./package-runtime');
 const {requirePluginType}=require('./manifest');
 const {pluginHostView}=require('./host-facade');
 const {packagesFor}=require('./package-scope');
@@ -152,12 +153,12 @@ const {packagesFor}=require('./package-scope');
     const algorithmVersions=(ref,query={})=>{const wanted=window.DKDSScientificAlgorithms?.normalizeRef?.(ref,query)||{id:String(ref?.id||ref||''),version:'',category:String(query.category||ref?.category||'')};return algorithmList({category:wanted.category,id:wanted.id,owner:query.owner});};
     const diagnoseAlgorithm=(ref,query={})=>{const wanted=window.DKDSScientificAlgorithms?.normalizeRef?.(ref,query)||{id:String(ref?.id||ref||''),version:'',category:String(query.category||ref?.category||'')};const family=algorithmVersions(wanted,query),exact=wanted.version?family.find(row=>row.version===wanted.version):null,resolved=algorithmResolve(wanted,query);let status='available';if(wanted.version&&!exact)status=family.length?'missing-version':'missing-algorithm';else if(!wanted.version&&!resolved)status='missing-algorithm';return Object.freeze({status,available:status==='available',requested:Object.freeze({...wanted}),resolved:resolved?Object.freeze({category:resolved.category,id:resolved.id,version:resolved.version,owner:resolved.owner}):null,preferredVersion:wanted.category&&wanted.id?window.DKDSScientificAlgorithms?.preferred?.(wanted.category,wanted.id)||'':'',alternatives:Object.freeze(family.map(row=>Object.freeze({category:row.category,id:row.id,version:row.version,owner:row.owner,title:row.title,default:row.default})))});};
     const lockAlgorithm=(ref,query={})=>{const wanted=window.DKDSScientificAlgorithms?.normalizeRef?.(ref,query)||{id:String(ref?.id||ref||''),version:'',category:String(query.category||ref?.category||'')};if(wanted.version)return Object.freeze({category:wanted.category,id:wanted.id,version:wanted.version});const row=algorithmResolve(wanted,query);return Object.freeze({category:row?.category||wanted.category,id:row?.id||wanted.id,version:row?.version||''});};
-    const locateAlgorithmPackage=async(ref)=>{if(!window.electronAPI?.pluginAlgorithmCatalog||window.electronAPI?.isWebClient)return {requested:window.DKDSScientificAlgorithms?.normalizeRef?.(ref)||ref,count:0,candidates:[]};return await window.electronAPI.pluginAlgorithmCatalog(ref);};
     const recoverAlgorithmPackage=async(ref,candidate=null)=>{
       const catalog=await locateAlgorithmPackage(ref),choice=candidate||catalog?.candidates?.find?.(row=>row.ready&&row.recoverable);if(!choice)throw new Error('未找到满足当前合同的算法 Provider 包。');
       const pluginId=String(choice.pluginId||'');
       {
         let def=definitionById(pluginId);
+        if(!def&&choice.source==='external'&&window.DKDSTauriPluginStageHost){await loadExternalEntries();def=definitionById(pluginId);}
         if(!def&&choice.source==='external'&&window.electronAPI?.pluginExternalList){const result=await window.electronAPI.pluginExternalList();const pkg=(result?.packages||[]).find(row=>String(row?.manifest?.id||'')===pluginId);if(pkg)await replaceExternalPluginPackage(pkg,{statusPrefix:'已恢复算法 Provider'});def=definitionById(pluginId);}
         if(!def)throw new Error(`算法 Provider 未载入：${pluginId}`);
         if(!isDefinitionEnabled(def))await setPluginEnabled(pluginId,true);else await reloadPlugin(pluginId);

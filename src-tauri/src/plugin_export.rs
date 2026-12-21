@@ -4,7 +4,7 @@ use std::{borrow::Cow, collections::BTreeSet, path::Path, sync::atomic::{AtomicB
 use tauri::{AppHandle, Manager, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 
-const BUILTINS: &[(&str,usize,usize)] = include!(concat!(env!("OUT_DIR"), "/tauri-builtin-plugin-export.rs"));
+pub(crate) const BUILTINS: &[(&str,usize,usize)] = include!(concat!(env!("OUT_DIR"), "/tauri-builtin-plugin-export.rs"));
 const ARCHIVE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/tauri-builtin-plugin-export.bin"));
 static PICKER_OPEN: AtomicBool = AtomicBool::new(false);
 
@@ -40,11 +40,20 @@ impl ExportPackage {
     }
 }
 
-fn builtin(id:&str) -> Result<Option<ExportPackage>,String> {
+fn builtin_zip(id:&str) -> Result<Option<(&'static [u8],plugin_zip::PluginZip)>,String> {
     let Some((_,start,end))=BUILTINS.iter().find(|(name,_,_)|*name==id) else { return Ok(None); };
     let bytes=ARCHIVE.get(*start..*end).ok_or("内置插件 ZIP 位置无效。")?;
     let decoded=plugin_zip::read(bytes)?;
     if decoded.manifest["id"].as_str()!=Some(id) { return Err("内置插件 ZIP 身份不符。".into()); }
+    Ok(Some((bytes,decoded)))
+}
+
+pub(crate) fn builtin_manifest(id:&str) -> Result<serde_json::Value,String> {
+    builtin_zip(id)?.map(|(_,decoded)|decoded.manifest).ok_or_else(||"找不到内置插件。".into())
+}
+
+fn builtin(id:&str) -> Result<Option<ExportPackage>,String> {
+    let Some((bytes,decoded))=builtin_zip(id)? else { return Ok(None); };
     let version=decoded.manifest["version"].as_str().filter(|s|!s.is_empty()).ok_or("内置插件版本无效。")?;
     Ok(Some(ExportPackage { id:id.into(), version:version.into(), bytes:Cow::Borrowed(bytes) }))
 }

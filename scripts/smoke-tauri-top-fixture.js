@@ -327,8 +327,16 @@
         return;
       }
       if(phase==='project-compat'){
+        const find=window.DKDSPlugins?.external?.algorithmCatalog;
+        if(typeof find!=='function')throw Error('Native algorithm package catalog unavailable');
+        const peak=await find('peak-metrics/baseline-fwhm-v1@1.0.0');
+        const ter=await find({category:'ter-analysis',algorithmId:'ter.high-low-ratio',algorithmVersion:'1.0.0'});
+        const missing=await find('peak-metrics/baseline-fwhm-v1@9.9.9');
+        if(!peak.candidates?.some(row=>row.ready&&row.source==='builtin'&&row.pluginId==='builtin.resonance-detector-robust')||
+           !ter.candidates?.some(row=>row.ready&&row.source==='builtin'&&row.pluginId==='builtin.standard-transport-algorithms')||
+           missing.count!==0)throw Error('Native algorithm catalog differs from exact version/dependency contract');
         await testProjectCompat();
-        await invoke('top_fixture_report',{passed:true,message:'Native WebView2 project migration: opened old project, replayed one sample, saved new copy and reopened through the original UI.'});
+        await invoke('top_fixture_report',{passed:true,message:'Native WebView2 project migration: opened old project, replayed one sample, saved new copy and reopened through the original UI. PASS native algorithm catalog: bundled peak and TER exact versions; missing version rejected.'});
         return;
       }
       if(phase==='install'){

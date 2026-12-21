@@ -1,4 +1,5 @@
 'use strict';
+const locateAlgorithmPackage=require('./algorithm-package-host');
 const {state, definitions, bundledDefinitions, active, disabled, registries, externalPackages, overridePackages, overrideLoadErrors, externalLoadErrors, builtinLoadErrors, removeDefinition}=require('./context');
 const {preferenceStorageKey, prewarmPreferenceStorageKey, superPreferenceStorageKey, API_VERSION, readPreferences, preferenceFor, isDefinitionEnabled, setPreference, clearPreference, clearPrewarmPreference, definitionById, topWorkspaceRows, superState, readSuperPreference, isSuperEligibleDefinition}=require('./bootstrap');
 const {setSuperPlugin, initializeSuperSelection}=require('./workspace/top');
@@ -671,7 +672,7 @@ purgeRetiredPluginPreferences();
       validatePackage:validateGeneratedPluginPackage,
       installPackage:installGeneratedPluginPackage,
       uninstall:uninstallExternalPlugin,
-      algorithmCatalog:ref=>window.electronAPI?.pluginAlgorithmCatalog?.(ref)||Promise.resolve({requested:ref,count:0,candidates:[]}),
+      algorithmCatalog:locateAlgorithmPackage,
       openFolder:event=>window.DKDSTauriPluginStageHost?.openFolder?.(event)??window.electronAPI?.pluginOpenFolder?.(),
       export:(id,event)=>window.DKDSTauriPluginStageHost?.exportZip?.(event,id)??window.electronAPI?.pluginExportPackage?.(id),
       installed:()=>[...externalPackages.keys()],

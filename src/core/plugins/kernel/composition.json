@@ -100,6 +100,10 @@
       "path": "src/core/plugins/kernel/modules/package-upgrade.js"
     },
     {
+      "id": "kernel/algorithm-package-host",
+      "path": "src/core/plugins/kernel/modules/algorithm-package-host.js"
+    },
+    {
       "id": "kernel/package-runtime",
       "path": "src/core/plugins/kernel/modules/package-runtime.js"
     },

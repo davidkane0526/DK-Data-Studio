@@ -262,14 +262,15 @@
 
 
   async function scientificAlgorithmPackageCatalogSmoke(){
-    assert(window.electronAPI?.pluginAlgorithmCatalog,'Algorithm Package Catalog bridge unavailable.');
-    const peak=await window.electronAPI.pluginAlgorithmCatalog({category:'peak-metrics',id:'baseline-fwhm-v1',version:'1.0.0'});
+    const catalog=window.DKDSPlugins?.external?.algorithmCatalog;
+    assert(typeof catalog==='function','Algorithm Package Catalog bridge unavailable.');
+    const peak=await catalog({category:'peak-metrics',id:'baseline-fwhm-v1',version:'1.0.0'});
     const peakCandidate=(peak?.candidates||[]).find(row=>row.source==='builtin'&&row.pluginId==='builtin.resonance-detector-robust'&&row.algorithm?.version==='1.0.0');
     assert(peakCandidate,'Catalog did not index the built-in FWHM Algorithm Provider.');assert(peakCandidate.ready,'Built-in FWHM package is not ready because current plugin dependencies are missing.');
-    const ter=await window.electronAPI.pluginAlgorithmCatalog({category:'ter-analysis',id:'ter.high-low-ratio',version:'1.0.0'});
+    const ter=await catalog({category:'ter-analysis',id:'ter.high-low-ratio',version:'1.0.0'});
     const terCandidate=(ter?.candidates||[]).find(row=>row.source==='builtin'&&row.pluginId==='builtin.standard-transport-algorithms'&&row.algorithm?.version==='1.0.0');
     assert(terCandidate,'Catalog did not index the built-in TER Algorithm Provider.');assert(terCandidate.ready,'Built-in transport package is not ready because current plugin dependencies are missing.');
-    const missing=await window.electronAPI.pluginAlgorithmCatalog({category:'peak-metrics',id:'baseline-fwhm-v1',version:'9.9.9'});assert((missing?.candidates||[]).length===0,'Catalog incorrectly matched an unavailable exact algorithm version.');
+    const missing=await catalog({category:'peak-metrics',id:'baseline-fwhm-v1',version:'9.9.9'});assert((missing?.candidates||[]).length===0,'Catalog incorrectly matched an unavailable exact algorithm version.');
     return {catalogVersion:peak.version,peakPackage:{pluginId:peakCandidate.pluginId,packageVersion:peakCandidate.packageVersion,source:peakCandidate.source,ready:peakCandidate.ready,algorithm:peakCandidate.algorithm},terPackage:{pluginId:terCandidate.pluginId,packageVersion:terCandidate.packageVersion,source:terCandidate.source,ready:terCandidate.ready,algorithm:terCandidate.algorithm},missingCandidates:missing?.count||0};
   }
 

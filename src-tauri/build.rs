@@ -95,7 +95,7 @@ fn main() {
                 "activity_window_bootstrap", "activity_window_ready", "activity_window_failed",
                 "activity_window_control", "activity_window_submit_snapshot",
                 "activity_window_push_owner_artifact", "activity_window_pull_owner_artifact",
-                "activity_window_take_snapshot", "activity_window_ack_snapshot", "top_fixture_report", "device_fixture", "tcp_open", "tcp_exchange", "tcp_close", "plugin_zip_stage", "plugin_zip_install", "plugin_zip_list", "plugin_zip_uninstall", "plugin_zip_open_folder", "plugin_zip_export",
+                "activity_window_take_snapshot", "activity_window_ack_snapshot", "top_fixture_report", "device_fixture", "tcp_open", "tcp_exchange", "tcp_close", "plugin_zip_stage", "plugin_zip_install", "plugin_zip_list", "plugin_zip_uninstall", "plugin_zip_open_folder", "plugin_zip_export", "plugin_algorithm_manifest_catalog",
             ]),
         ),
     )
