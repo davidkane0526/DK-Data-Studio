@@ -1,0 +1,282 @@
+use crate::{
+    local_main,
+    plugin_authoring_source::{self as source, AuthoringSession, TrustedPython},
+    plugin_install::InstallResult,
+    plugin_stage, plugin_stage_ipc,
+};
+use serde_json::{json, Value};
+use std::{
+    collections::BTreeSet,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
+    },
+    time::{Duration, Instant},
+};
+use tauri::{AppHandle, Manager, State, WebviewWindow};
+use tauri_plugin_dialog::DialogExt;
+
+const ERROR: &str = "Python 插件生成会话已失效，请重新选择源码。";
+#[derive(Default)]
+pub(crate) struct AuthoringHost {
+    state: Arc<Mutex<Store>>,
+    busy: AtomicBool,
+}
+
+#[derive(Default)]
+struct Store {
+    epoch: u64,
+    lease: Option<Lease>,
+}
+struct Lease {
+    token: String,
+    until: Instant,
+    analysis: Arc<AuthoringSession>,
+    archive: Option<Arc<Vec<u8>>>,
+}
+struct Busy<'a>(&'a AtomicBool);
+impl Drop for Busy<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+impl AuthoringHost {
+    pub(crate) fn invalidate(&self) {
+        if let Ok(mut store) = self.state.lock() {
+            store.epoch = store.epoch.wrapping_add(1);
+            store.lease = None;
+        }
+    }
+    fn begin(&self) -> Result<Busy<'_>, String> {
+        if self.busy.swap(true, Ordering::AcqRel) {
+            return Err("另一个插件生成操作正在进行。".into());
+        }
+        Ok(Busy(&self.busy))
+    }
+    fn store(&self) -> Result<std::sync::MutexGuard<'_, Store>, String> {
+        self.state.lock().map_err(|_| ERROR.into())
+    }
+}
+impl Store {
+    fn check(&mut self, token: &str) -> Result<&Lease, String> {
+        if self
+            .lease
+            .as_ref()
+            .is_some_and(|row| row.until <= Instant::now())
+        {
+            self.lease = None;
+        }
+        self.lease
+            .as_ref()
+            .filter(|row| token.len() == 48 && row.token == token)
+            .ok_or_else(|| ERROR.into())
+    }
+    fn save(&mut self, epoch: u64, lease: Lease) -> Result<(), String> {
+        if self.epoch != epoch || lease.until <= Instant::now() {
+            return Err(ERROR.into());
+        }
+        self.lease = Some(lease);
+        Ok(())
+    }
+}
+
+fn python(app: &AppHandle) -> Result<TrustedPython, String> {
+    if !cfg!(windows) {
+        return Err("此宿主未提供离线 Python 编译资源。".into());
+    }
+    let root = app
+        .path()
+        .resource_dir()
+        .map_err(|_| "无法定位随应用安装的资源。")?;
+    source::installed_python(&root).map_err(str::to_owned)
+}
+
+fn builtins() -> BTreeSet<String> {
+    include_str!(concat!(env!("OUT_DIR"), "/tauri-builtin-plugin-ids.txt"))
+        .lines()
+        .map(str::to_owned)
+        .collect()
+}
+
+async fn blocking<T: Send + 'static>(
+    f: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(f)
+        .await
+        .map_err(|_| "本地插件生成操作未完成。".to_owned())?
+}
+
+#[tauri::command]
+pub(crate) async fn plugin_authoring_preflight(
+    app: AppHandle,
+    window: WebviewWindow,
+) -> Result<Value, String> {
+    local_main(&window)?;
+    let copy = app.clone();
+    let ready = blocking(move || Ok(python(&copy).is_ok())).await?;
+    local_main(&window)?;
+    Ok(json!({"available":ready,"resourceVerified":ready}))
+}
+
+#[tauri::command]
+pub(crate) async fn plugin_authoring_select_source(
+    app: AppHandle,
+    window: WebviewWindow,
+    host: State<'_, AuthoringHost>,
+) -> Result<Value, String> {
+    local_main(&window)?;
+    let _busy = host.begin()?;
+    let epoch = host.store()?.epoch;
+    let verify_app = app.clone();
+    let interpreter = blocking(move || python(&verify_app)).await?;
+    local_main(&window)?;
+    let picker = app
+        .dialog()
+        .file()
+        .set_parent(&window)
+        .set_title("选择 Python / Jupyter 源码")
+        .add_filter("Python / Jupyter", &["py", "ipynb"])
+        .blocking_pick_file();
+    let Some(picked) = picker else {
+        return Ok(json!({"canceled":true}));
+    };
+    local_main(&window)?;
+    if host.store()?.epoch != epoch {
+        return Err(ERROR.into());
+    }
+    let file = picked.into_path().map_err(|_| "请选择本地源码文件。")?;
+    let (name, session) = blocking(move || {
+        let input = source::snapshot_picked_source(&file)
+            .map_err(|_| "源码必须是本地普通 .py / .ipynb 文件，最大 4 MiB。".to_owned())?;
+        let name = input.name.clone();
+        let session = AuthoringSession::analyze(&interpreter, input).map_err(str::to_owned)?;
+        Ok((name, session))
+    })
+    .await?;
+    local_main(&window)?;
+    let mut entropy = [0_u8; 24];
+    getrandom::fill(&mut entropy).map_err(|_| "无法建立源码会话。")?;
+    let token: String = entropy.iter().map(|n| format!("{n:02x}")).collect();
+    let result = json!({"ok":true,"token":token,"name":name,"python":{"version":"3.14.11"},"report":session.analysis});
+    host.store()?.save(
+        epoch,
+        Lease {
+            token,
+            until: session.expires,
+            analysis: Arc::new(session),
+            archive: None,
+        },
+    )?;
+    Ok(result)
+}
+
+#[tauri::command]
+pub(crate) async fn plugin_authoring_build(
+    window: WebviewWindow,
+    host: State<'_, AuthoringHost>,
+    token: String,
+    function_id: String,
+) -> Result<Value, String> {
+    local_main(&window)?;
+    let _busy = host.begin()?;
+    let (epoch, until, session) = {
+        let mut store = host.store()?;
+        let epoch = store.epoch;
+        store.check(&token)?;
+        let lease = store.lease.as_mut().ok_or_else(|| ERROR.to_owned())?;
+        // Invalidate the previous artifact before attempting another build.
+        lease.archive = None;
+        (epoch, lease.until, Arc::clone(&lease.analysis))
+    };
+    let (bytes, manifest) = blocking(move || {
+        let bytes = session.build(&function_id).map_err(str::to_owned)?;
+        let candidate = plugin_stage::verify(bytes, &builtins())?;
+        let manifest = candidate.files()?.manifest;
+        Ok((Arc::new(candidate.into_bytes()), manifest))
+    })
+    .await?;
+    local_main(&window)?;
+    let mut store = host.store()?;
+    if store.epoch != epoch || Instant::now() >= until {
+        return Err(ERROR.into());
+    }
+    store.check(&token)?;
+    store
+        .lease
+        .as_mut()
+        .ok_or_else(|| ERROR.to_owned())?
+        .archive = Some(bytes);
+    Ok(json!({"ok":true,"manifest":manifest}))
+}
+
+fn archive(host: &AuthoringHost, token: &str) -> Result<(u64, Instant, Arc<Vec<u8>>), String> {
+    let mut store = host.store()?;
+    let epoch = store.epoch;
+    let lease = store.check(token)?;
+    let bytes = lease.archive.as_ref().ok_or_else(|| ERROR.to_owned())?;
+    Ok((epoch, lease.until, Arc::clone(bytes)))
+}
+
+#[tauri::command]
+pub(crate) async fn plugin_authoring_export(
+    app: AppHandle,
+    window: WebviewWindow,
+    host: State<'_, AuthoringHost>,
+    token: String,
+) -> Result<Option<Value>, String> {
+    local_main(&window)?;
+    let _busy = host.begin()?;
+    let (epoch, until, bytes) = archive(&host, &token)?;
+    let path = app
+        .dialog()
+        .file()
+        .set_parent(&window)
+        .set_title("导出生成的 DKDS 插件")
+        .set_file_name("generated.dkplugin")
+        .add_filter("DKDS 插件 ZIP", &["dkplugin"])
+        .blocking_save_file();
+    let Some(path) = path else {
+        return Ok(None);
+    };
+    local_main(&window)?;
+    let path = path.into_path().map_err(|_| "请选择本地保存位置。")?;
+    let name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .filter(|name| !name.contains(':') && !name.chars().any(char::is_control))
+        .ok_or("请选择普通的插件文件名。")?
+        .to_owned();
+    let state = Arc::clone(&host.state);
+    blocking(move || {
+        let store = state.lock().map_err(|_| ERROR.to_owned())?;
+        if store.epoch != epoch || Instant::now() >= until {
+            return Err(ERROR.into());
+        }
+        crate::export::persist_new(&path, "dkplugin", bytes.as_ref())?;
+        Ok(Some(json!({"name":name})))
+    })
+    .await
+}
+
+#[tauri::command]
+pub(crate) async fn plugin_authoring_install(
+    app: AppHandle,
+    window: WebviewWindow,
+    host: State<'_, AuthoringHost>,
+    token: String,
+) -> Result<Option<InstallResult>, String> {
+    local_main(&window)?;
+    let _busy = host.begin()?;
+    let (epoch, until, bytes) = archive(&host, &token)?;
+    let candidate =
+        blocking(move || plugin_stage::verify(bytes.as_ref().clone(), &builtins())).await?;
+    let state = Arc::clone(&host.state);
+    plugin_stage_ipc::install_reviewed(app, window, candidate, builtins(), move || {
+        let store = state.lock().map_err(|_| ERROR.to_owned())?;
+        if store.epoch != epoch || Instant::now() >= until {
+            return Err(ERROR.into());
+        }
+        Ok(())
+    })
+    .await
+}

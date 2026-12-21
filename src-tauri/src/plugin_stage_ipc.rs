@@ -63,13 +63,25 @@ pub async fn plugin_zip_install(
     let candidate=tauri::async_runtime::spawn_blocking(move || plugin_stage::prepare(&path,&candidates_for))
         .await.map_err(|_| "检查插件 ZIP 时出错。".to_owned())??;
     local_main(&window)?;
+    install_reviewed(app, window, candidate, builtins, || Ok(())).await
+}
+
+pub(crate) async fn install_reviewed<F>(
+    app: AppHandle, window: WebviewWindow, candidate: plugin_stage::Candidate,
+    builtins: BTreeSet<String>, still_current: F,
+) -> Result<Option<InstallResult>, String>
+where F: Fn() -> Result<(),String> + Send + Sync + 'static {
+    local_main(&window)?;
+    still_current()?;
     let dir=installed_dir(&app)?;
     let planning_app=app.clone();
+    let builtins_for_plan=builtins.clone();
     let (candidate, plan)=tauri::async_runtime::spawn_blocking(move || {
-        let plan=planning_app.state::<InstalledPlugins>().plan(&dir,&candidate,&builtins)?;
+        let plan=planning_app.state::<InstalledPlugins>().plan(&dir,&candidate,&builtins_for_plan)?;
         Ok::<_,String>((candidate,plan))
     }).await.map_err(|_| "读取当前插件版本时出错。".to_owned())??;
     local_main(&window)?;
+    still_current()?;
     let info=candidate.summary();
     let (title,change)=match &plan {
         Plan::New => ("安装插件 ZIP","安装后立即尝试加载。".to_owned()),
@@ -85,7 +97,7 @@ pub async fn plugin_zip_install(
     local_main(&window)?;
     let dir=installed_dir(&app)?;
     tauri::async_runtime::spawn_blocking(move || {
-        let builtins=BUNDLED_IDS.lines().map(String::from).collect();
+        still_current()?;
         app.state::<InstalledPlugins>().install(&dir,candidate,&builtins,&plan)
     }).await.map_err(|_| "安装插件 ZIP 时出错。".to_owned())?.map(Some)
 }
@@ -190,7 +202,7 @@ pub fn seed_ci_zip(app:&AppHandle) -> Result<(),Box<dyn std::error::Error>> {
             if meta.version!="1.1.0" {return Err("expected removal of updated package".into());}
             state.removal(&dir,id,&known,Some(&meta.sha256))?;
         }
-        "restore" | "updated" | "removed" | "mcp-close" | "project-compat" | "startup-profile" | "shell-parity" | "data-center-top" => (),
+        "restore" | "updated" | "removed" | "mcp-close" | "project-compat" | "startup-profile" | "shell-parity" | "data-center-top" | "status-profile-apply" | "status-profile-reopen" | "authoring-resource" => (),
         _ => return Err("invalid native ZIP fixture phase".into()),
     }
     Ok(())

@@ -36,8 +36,8 @@ const SDK_SOURCES: [(&str, &[u8]); 6] = [
 ];
 
 #[derive(Debug)]
-struct PickedSource {
-    name: String,
+pub(crate) struct PickedSource {
+    pub(crate) name: String,
     bytes: Box<[u8]>,
 }
 
@@ -62,7 +62,7 @@ fn invalid() -> io::Error {
 
 // Call only with a file returned by the native picker. Once this returns,
 // analyze and build must consume these same bytes, never reopen the selection.
-fn snapshot_picked_source(path: &Path) -> io::Result<PickedSource> {
+pub(crate) fn snapshot_picked_source(path: &Path) -> io::Result<PickedSource> {
     let name = path
         .file_name()
         .and_then(|name| name.to_str())
@@ -122,7 +122,7 @@ fn read_bounded(reader: impl Read) -> io::Result<Box<[u8]>> {
 // Private injection point: a future host adapter must obtain this path from a
 // vetted bundled or administrator-provisioned resource, never from the renderer.
 #[derive(Clone)]
-struct TrustedPython(std::path::PathBuf);
+pub(crate) struct TrustedPython(std::path::PathBuf);
 
 // Build supplies an inventory from the vetted, pinned Windows embeddable
 // archive. Do not derive it from the installed directory at runtime.
@@ -230,6 +230,37 @@ impl PythonResource<'_> {
     }
 }
 
+/// Checked-in inventory derived only after verifying the published PSF archive
+/// SHA256 52b9775fe08eb7344068fb2ea161482cd78fdccbbe921603271cd60aaaec5964.
+/// The resource directory must be supplied by the native install at build time.
+pub(crate) fn installed_python(root: &Path) -> Result<TrustedPython, &'static str> {
+    use serde::Deserialize;
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Inventory {
+        schema: u32,
+        dll: String,
+        files: Vec<(String, [u8; 32])>,
+    }
+    static PIN: std::sync::LazyLock<Inventory> = std::sync::LazyLock::new(|| {
+        serde_json::from_str(include_str!("python-3.14.11-embed-amd64.inventory.json"))
+            .expect("audited Python artifact inventory")
+    });
+    if PIN.schema != 1 {
+        return Err("Invalid bundled Python inventory.");
+    }
+    let files = PIN
+        .files
+        .iter()
+        .map(|(name, hash)| (name.as_str(), *hash))
+        .collect::<Vec<_>>();
+    PythonResource {
+        dll: &PIN.dll,
+        files: &files,
+    }
+    .resolve_installed(root)
+}
+
 impl TrustedPython {
     fn from_vetted_path(path: &Path) -> Result<Self, &'static str> {
         if !path.is_absolute() || !fs::symlink_metadata(path).is_ok_and(|meta| regular(&meta)) {
@@ -292,12 +323,12 @@ impl TrustedPython {
     }
 }
 
-struct AuthoringSession {
+pub(crate) struct AuthoringSession {
     interpreter: TrustedPython,
     work: tempfile::TempDir,
     source: std::path::PathBuf,
-    analysis: serde_json::Value,
-    expires: std::time::Instant,
+    pub(crate) analysis: serde_json::Value,
+    pub(crate) expires: std::time::Instant,
 }
 
 fn create_payload(path: &Path, bytes: &[u8]) -> io::Result<()> {
@@ -328,7 +359,10 @@ fn read_output(path: &Path, limit: usize) -> Result<Vec<u8>, &'static str> {
 }
 
 impl AuthoringSession {
-    fn analyze(interpreter: &TrustedPython, input: PickedSource) -> Result<Self, &'static str> {
+    pub(crate) fn analyze(
+        interpreter: &TrustedPython,
+        input: PickedSource,
+    ) -> Result<Self, &'static str> {
         use std::ffi::OsStr;
         use std::time::{Duration, Instant};
         const RESOURCE_ERROR: &str = "Cannot prepare the private compiler workspace.";
@@ -367,7 +401,7 @@ impl AuthoringSession {
         })
     }
 
-    fn build(self, function: &str) -> Result<Vec<u8>, &'static str> {
+    pub(crate) fn build(&self, function: &str) -> Result<Vec<u8>, &'static str> {
         use std::ffi::OsStr;
         if std::time::Instant::now() >= self.expires {
             return Err("Authoring session expired.");
@@ -394,8 +428,12 @@ impl AuthoringSession {
         {
             return Err("Select a supported function from this analysis.");
         }
-        let archive = self.work.path().join("generated.dkplugin");
-        let report = self.work.path().join("build.json");
+        let build = tempfile::Builder::new()
+            .prefix("build-")
+            .tempdir_in(self.work.path())
+            .map_err(|_| "Cannot prepare the private build workspace.")?;
+        let archive = build.path().join("generated.dkplugin");
+        let report = build.path().join("build.json");
         let sdk = self.work.path().join("sdk");
         self.interpreter.run(
             &sdk,
@@ -552,6 +590,7 @@ mod tests {
         let first = analyze();
         let first_dir = first.work.path().to_owned();
         assert!(first.build("--bogus").is_err());
+        drop(first);
         assert!(!first_dir.exists());
         let mut expired = analyze();
         expired.expires = std::time::Instant::now();
@@ -570,6 +609,8 @@ mod tests {
         let work = session.work.path().to_owned();
         fs::write(&source, b"invalid changed original").unwrap();
         let package = session.build(&id).unwrap();
+        assert_eq!(session.build(&id).unwrap(), package);
+        drop(session);
         assert!(!work.exists());
         let zip = crate::plugin_zip::read(&package).unwrap();
         let task = zip
@@ -674,9 +715,11 @@ mod tests {
             dll: &inventory.dll,
             files: &expected,
         };
-        let interpreter = resource
+        resource
             .resolve_installed(Path::new(&root))
             .expect("verify reviewed offline embedded resource");
+        let interpreter = installed_python(Path::new(&root))
+            .expect("verify production embedded inventory against official resource");
         let workspace = TestDir::new();
 
         const SOURCE: &str = "raise RuntimeError('SOURCE_MUST_NOT_EXECUTE')\ndef twice(value: float=1.0) -> dict:\n    return {'result': value*2}\n";

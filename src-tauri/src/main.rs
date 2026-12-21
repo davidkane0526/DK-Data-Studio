@@ -1,9 +1,8 @@
 #![cfg_attr(all(not(debug_assertions), not(any(feature = "top-ci",feature = "dkts-shadow-ci"))), windows_subsystem = "windows")]
 
 mod agent_ipc;
-// Compiled by the host test suite until the fixed authoring runtime is wired.
-#[cfg(test)]
 mod plugin_authoring_source;
+mod plugin_authoring_ipc;
 #[cfg(any(test, feature = "top-ci"))]
 mod agent_fixture;
 mod agent_secret;
@@ -202,6 +201,7 @@ fn main() {
         .manage(smb_files_ipc::SmbFiles::default())
         .manage(windows)
         .manage(plugin_install::InstalledPlugins::default())
+        .manage(plugin_authoring_ipc::AuthoringHost::default())
         .register_uri_scheme_protocol("dkds-plugin", |context,request| {
             use tauri::http::{header,Method,Response,StatusCode};
             let script = if request.method() == Method::GET && request.uri().query().is_none()
@@ -235,11 +235,30 @@ fn main() {
                     webview.state::<main_window_chrome::StartupChrome>().mark_document_start();
                 }
                 webview.state::<close_ipc::PendingWindowClose>().invalidate();
+                webview.state::<plugin_authoring_ipc::AuthoringHost>().invalidate();
                 webview.state::<tcp_runtime::TcpRuntime>().close_all();
                 webview.state::<agent_transport::AgentTransport>().close_all();
                 webview.state::<mcp_host::McpHost>().invalidate();
                 webview.state::<screenshot_ipc::CaptureState>().reset();
                 webview.state::<smb_files_ipc::SmbFiles>().reset();
+            }
+            #[cfg(all(windows, feature = "top-ci"))]
+            if matches!(payload.event(), tauri::webview::PageLoadEvent::Finished)
+                && webview.label() == "main" && payload.url().path() == "/src/index.html"
+                && matches!((payload.url().scheme(), payload.url().host_str()),
+                    ("tauri", Some("localhost")) | ("http" | "https", Some("tauri.localhost")))
+            {
+                let proof = std::env::args().find_map(|arg| match arg.as_str() {
+                    "--authoring-resource-proof-present" => Some(true),
+                    "--authoring-resource-proof-absent" => Some(false),
+                    _ => None,
+                });
+                if let Some(expected) = proof {
+                    let prefix = format!("window.__DKDS_EXPECT_AUTHORING_FIXTURE_RESOURCE__={expected};");
+                    webview.eval(prefix + include_str!("../../scripts/smoke-tauri-authoring-resource.js"))
+                        .expect("launch isolated authoring resource fixture");
+                    return;
+                }
             }
             #[cfg(all(windows,feature = "dkts-shadow-ci"))]
             if matches!(payload.event(),tauri::webview::PageLoadEvent::Finished)
@@ -309,6 +328,8 @@ fn main() {
             project_open, project_save, close_ipc::project_close_response, main_window_chrome::main_window_chrome, export::export_save, sdk_export::sdk_export, clipboard::clipboard_write_text,
             data_read_ipc::data_pick_files, data_read_ipc::data_pick_pdf_reference, data_read_ipc::data_read_open, data_read_ipc::data_read_chunk,
             data_read_ipc::data_read_close, data_read_ipc::data_release_pick,
+            plugin_authoring_ipc::plugin_authoring_preflight, plugin_authoring_ipc::plugin_authoring_select_source,
+            plugin_authoring_ipc::plugin_authoring_build, plugin_authoring_ipc::plugin_authoring_export, plugin_authoring_ipc::plugin_authoring_install,
             window_catalog::activity_window_catalog, top_fixture_report, plugin_stage_ipc::plugin_zip_stage,
             plugin_stage_ipc::plugin_zip_install, plugin_stage_ipc::plugin_zip_list, plugin_stage_ipc::plugin_zip_uninstall, plugin_stage_ipc::plugin_zip_open_folder, plugin_export::plugin_zip_export, algorithm_catalog::plugin_algorithm_manifest_catalog,
             activity_windows::activity_window_open, activity_windows::activity_window_bootstrap,

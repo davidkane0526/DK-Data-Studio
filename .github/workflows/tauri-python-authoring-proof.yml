@@ -35,3 +35,37 @@ jobs:
           rustup toolchain install stable --profile minimal
           cargo +stable test --locked --manifest-path src-tauri/Cargo.toml --features top-ci plugin_authoring_source::tests::windows_pinned_resource_authoring_export_acceptance -- --ignored --nocapture --exact 2>&1 | Tee-Object -Variable result
           if ($LASTEXITCODE -ne 0 -or -not ($result -match '^PASS native Windows Python/Jupyter authoring:')) { throw 'Native authoring fixture did not complete.' }
+      - name: Verify the original Plugin Manager button at the real native resource root
+        shell: pwsh
+        run: |
+          cargo +stable build --locked --manifest-path src-tauri/Cargo.toml --features custom-protocol,top-ci
+          $root = Join-Path $env:RUNNER_TEMP ('dkds-native-authoring-window-' + [Guid]::NewGuid())
+          $exeDir = Join-Path $root 'app'
+          New-Item -ItemType Directory -Path $exeDir | Out-Null
+          $exe = Join-Path $exeDir 'dkds-tauri-desktop.exe'
+          Copy-Item -LiteralPath src-tauri/target/debug/dkds-tauri-desktop.exe -Destination $exe
+          $env:DKDS_TOP_QA_PHASE = 'authoring-resource'
+          $env:APPDATA = Join-Path $root 'roaming'
+          $env:LOCALAPPDATA = Join-Path $root 'local'
+          $env:WEBVIEW2_USER_DATA_FOLDER = Join-Path $root 'webview'
+          foreach ($case in @('absent', 'present')) {
+            if ($case -eq 'present') {
+              # Tauri resource_dir on Windows is the running executable's parent.
+              Copy-Item -LiteralPath (Join-Path $env:DKDS_TOP_CI_PYTHON_RESOURCE_ROOT 'dkds-python-embed') -Destination $exeDir -Recurse
+            }
+            $output = Join-Path $root "$case.out"
+            $errors = Join-Path $root "$case.err"
+            $process = Start-Process -FilePath $exe -ArgumentList "--authoring-resource-proof-$case" -PassThru -RedirectStandardOutput $output -RedirectStandardError $errors
+            try {
+              if (-not $process.WaitForExit(60000)) { throw "Native CTA fixture timed out ($case)." }
+              $logs = Get-Content -LiteralPath $output
+              $logs | Write-Output
+              if ($process.ExitCode -ne 0 -or -not ($logs -match '^PASS native WebView2 authoring CTA')) {
+                Get-Content -LiteralPath $errors | Write-Output
+                throw "Native CTA fixture did not complete ($case)."
+              }
+            } finally {
+              if (-not $process.HasExited) { $process.Kill(); $process.WaitForExit() }
+              $process.Dispose()
+            }
+          }

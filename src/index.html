@@ -218,7 +218,7 @@
             </select>
           </label>
           <button id="pluginManagerInstallBtn" class="primary">安装插件</button>
-          <button id="pluginManagerAuthorPythonBtn" type="button">从 Python / Jupyter 创建</button>
+          <button id="pluginManagerAuthorPythonBtn" type="button" hidden>从 Python / Jupyter 创建</button>
           <button id="pluginManagerOpenFolderBtn">插件目录</button>
         </div>
         <div id="pluginManagerNote" class="plugin-manager-note">
@@ -682,6 +682,7 @@
   <script src="core/host/tauri-project-host.js"></script>
   <script src="core/plugins/algorithm-package-catalog.js"></script>
   <script src="core/host/tauri-plugin-stage-host.js"></script>
+  <script src="core/host/tauri-plugin-authoring-host.js"></script>
   <script src="core/host/tauri-activity-host.js"></script>
   <script src="core/host/tauri-data-host.js"></script>
   <script src="core/host/tauri-close-host.js"></script>
