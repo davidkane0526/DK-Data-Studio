@@ -86,3 +86,17 @@ test('browsing requires a real manager click and sends no path, URL or shell com
   const dedicated=JSON.parse(fs.readFileSync(path.join(root,'src-tauri/capabilities/dedicated-activity.json')));
   assert(!dedicated.permissions.includes('allow-plugin-zip-open-folder'));
 });
+
+test('plugin export passes only the visible card ID after a trusted click',async()=>{
+  const {host,calls}=fixture(true,{id:'builtin.demo',version:'2.1.0'});
+  const event={type:'click',isTrusted:true,currentTarget:{classList:{contains:s=>s==='plugin-export-btn'}}};
+  assert.equal(await host.exportZip({...event,isTrusted:false},'builtin.demo'),null);
+  assert.equal(await host.exportZip(event,'../../project.dkplugin'),null);
+  assert.equal(await host.exportZip(click,'builtin.demo'),null);
+  assert.deepEqual(calls,[]);
+  assert.equal((await host.exportZip(event,'builtin.demo')).version,'2.1.0');
+  assert.equal(calls[0][0],'plugin_zip_export');
+  assert.equal(JSON.stringify(calls[0][1]),'{"id":"builtin.demo"}');
+  const dedicated=JSON.parse(fs.readFileSync(path.join(root,'src-tauri/capabilities/dedicated-activity.json')));
+  assert(!dedicated.permissions.includes('allow-plugin-zip-export'));
+});

@@ -38,6 +38,11 @@
     if(event?.type!=='click'||event.isTrusted!==true||event.currentTarget?.id!=='pluginManagerInstallBtn')return null;
     return invoke('plugin_zip_install');
   }
+  async function exportZip(event,id){
+    if(event?.type!=='click'||event.isTrusted!==true||!event.currentTarget?.classList?.contains('plugin-export-btn')||
+       typeof id!=='string'||!segment.test(id)||id.endsWith('.')||id.length>96)return null;
+    return invoke('plugin_zip_export',{id});
+  }
   async function openFolder(event){
     if(event?.type!=='click'||event.isTrusted!==true||event.currentTarget?.id!=='pluginManagerOpenFolderBtn')return false;
     return (await invoke('plugin_zip_open_folder'))===true;
@@ -65,6 +70,6 @@
       return core.pluginStateRow(def);
     }catch(error){throw Error(`ZIP 已保存，但未能载入：${error.message||error}`);}
   }
-  const bridge=Object.freeze({choose,finishInstall,uninstall,openFolder,preflight,loadScript,list:()=>invoke('plugin_zip_list')});
+  const bridge=Object.freeze({choose,finishInstall,uninstall,openFolder,exportZip,preflight,loadScript,list:()=>invoke('plugin_zip_list')});
   Object.defineProperty(win,'DKDSTauriPluginStageHost',{value:bridge});
 })();

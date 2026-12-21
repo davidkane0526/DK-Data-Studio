@@ -673,7 +673,7 @@ purgeRetiredPluginPreferences();
       uninstall:uninstallExternalPlugin,
       algorithmCatalog:ref=>window.electronAPI?.pluginAlgorithmCatalog?.(ref)||Promise.resolve({requested:ref,count:0,candidates:[]}),
       openFolder:event=>window.DKDSTauriPluginStageHost?.openFolder?.(event)??window.electronAPI?.pluginOpenFolder?.(),
-      export:id=>window.electronAPI?.pluginExportPackage?.(id),
+      export:(id,event)=>window.DKDSTauriPluginStageHost?.exportZip?.(event,id)??window.electronAPI?.pluginExportPackage?.(id),
       installed:()=>[...externalPackages.keys()],
       errors:()=>[...overrideLoadErrors.map(row=>({...row,source:'override'})),...externalLoadErrors.map(row=>({...row,source:'external'}))]
     },

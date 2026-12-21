@@ -454,9 +454,14 @@
         }
       };
 
-      card.querySelector('.plugin-export-btn').onclick=async()=>{
-        if(state.busy.has(plugin.id))return;state.busy.add(plugin.id);renderList({anchorPluginId:plugin.id});
-        try{const result=await window.DKDSPlugins.external.export(plugin.id);if(result)state.host?.setStatus?.(`插件 ${display.name} v${result.version||plugin.version||'?'} 已导出。`);}
+      card.querySelector('.plugin-export-btn').onclick=async event=>{
+        if(state.busy.has(plugin.id))return;state.busy.add(plugin.id);
+        try{
+          const pending=window.DKDSPlugins.external.export(plugin.id,event);
+          renderList({anchorPluginId:plugin.id});
+          const result=await pending;
+          if(result)state.host?.setStatus?.(`插件 ${display.name} v${result.version||plugin.version||'?'} 已导出。`);
+        }
         catch(err){state.host?.setStatus?.(`导出插件失败：${err.message}`);}
         finally{state.busy.delete(plugin.id);renderList({anchorPluginId:plugin.id});}
       };

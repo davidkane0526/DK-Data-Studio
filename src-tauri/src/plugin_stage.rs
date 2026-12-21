@@ -28,6 +28,7 @@ impl Candidate {
     pub fn summary(&self) -> &PackageSummary { &self.summary }
     pub fn files(&self) -> Result<plugin_zip::PluginZip, String> { plugin_zip::read(&self.bytes) }
     pub fn bytes(&self) -> &[u8] { &self.bytes }
+    pub fn into_bytes(self) -> Vec<u8> { self.bytes }
 }
 
 pub(crate) fn wire_id(id: &str) -> bool {

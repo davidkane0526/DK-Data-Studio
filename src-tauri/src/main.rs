@@ -46,6 +46,7 @@ mod plugin_stage;
 mod plugin_stage_ipc;
 mod plugin_zip;
 mod plugin_install;
+mod plugin_export;
 mod plugin_revision;
 
 use base64::{engine::general_purpose::STANDARD, Engine};
@@ -300,7 +301,7 @@ fn main() {
             data_read_ipc::data_pick_files, data_read_ipc::data_pick_pdf_reference, data_read_ipc::data_read_open, data_read_ipc::data_read_chunk,
             data_read_ipc::data_read_close, data_read_ipc::data_release_pick,
             window_catalog::activity_window_catalog, top_fixture_report, plugin_stage_ipc::plugin_zip_stage,
-            plugin_stage_ipc::plugin_zip_install, plugin_stage_ipc::plugin_zip_list, plugin_stage_ipc::plugin_zip_uninstall, plugin_stage_ipc::plugin_zip_open_folder,
+            plugin_stage_ipc::plugin_zip_install, plugin_stage_ipc::plugin_zip_list, plugin_stage_ipc::plugin_zip_uninstall, plugin_stage_ipc::plugin_zip_open_folder, plugin_export::plugin_zip_export,
             activity_windows::activity_window_open, activity_windows::activity_window_bootstrap,
             activity_windows::activity_window_ready, activity_windows::activity_window_failed,
             activity_windows::activity_window_control, activity_windows::activity_window_submit_snapshot,

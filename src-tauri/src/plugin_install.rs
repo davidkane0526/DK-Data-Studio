@@ -45,7 +45,7 @@ impl Plan {
     }
 }
 
-struct Loaded { token: String, declared: BTreeSet<String>, package: Package }
+struct Loaded { token: String, digest: String, declared: BTreeSet<String>, package: Package }
 
 #[derive(Default)]
 struct Session { rows: BTreeMap<String, Loaded>, errors: Option<Vec<EntryError>> }
@@ -98,6 +98,23 @@ impl InstalledPlugins {
         }
         Ok(Catalog { packages:session.rows.values().map(|p|p.package.clone()).collect(),
             errors:session.errors.clone().unwrap_or_default() })
+    }
+
+    // Match the version actually shown in this running session, not a
+    // next-launch selector that an update/uninstall may have changed.
+    pub fn export_loaded(&self, app_dir: &Path, id: &str, builtins: &BTreeSet<String>) -> Result<Candidate,String> {
+        if !plugin_stage::wire_id(id) { return Err("无效的插件 ID。".into()); }
+        let digest={
+            let session=self.lock()?;
+            let loaded=session.rows.get(&id.to_ascii_lowercase())
+                .filter(|row|row.package.manifest["id"].as_str()==Some(id))
+                .ok_or("找不到本次启动已加载的插件包。")?;
+            loaded.digest.clone()
+        };
+        let root=app_dir.join(STORE);
+        plugin_stage::ordinary_dir(app_dir)?;
+        plugin_stage::ordinary_dir(&root)?;
+        plugin_revision::locked_revision(&root.join(id.to_ascii_lowercase()),id,&digest,builtins)
     }
 
     pub fn plan(&self, app_dir: &Path, candidate: &Candidate, builtins: &BTreeSet<String>) -> Result<Plan, String> {
@@ -259,7 +276,7 @@ fn checked(c:&Candidate,builtins:&BTreeSet<String>,installed:&BTreeSet<String>) 
     getrandom::fill(&mut random).map_err(|_| "不能建立插件脚本会话。".to_string())?;
     let token=random.iter().map(|b|format!("{b:02x}")).collect::<String>();
     let script_base=format!("{ORIGIN}{token}/");
-    Ok(Loaded { token, declared, package: Package {manifest,files:view.files,script_base} })
+    Ok(Loaded { token, digest:c.summary().sha256.clone(), declared, package: Package {manifest,files:view.files,script_base} })
 }
 
 #[cfg(test)]
@@ -331,6 +348,8 @@ mod tests {
         fs::write(&unrelated,b"keep project data").unwrap();
         let store=InstalledPlugins::default();
         store.install(&root,old(),&known,&Plan::New).unwrap();
+        assert_eq!(store.export_loaded(&root,&id,&known).unwrap().bytes(),old().bytes());
+        assert!(store.export_loaded(&root,"../private",&known).is_err());
         let approval=store.plan(&root,&new(),&known).unwrap();
         assert!(store.install(&root,new(),&known,&Plan::New).is_err());
         assert!(matches!(store.install(&root,new(),&known,&approval).unwrap(),InstallResult::Pending(_)));
@@ -345,6 +364,8 @@ mod tests {
         assert_eq!(version(&restart).as_deref(),Some("1.1.0"));
         let after=InstalledPlugins::default();
         assert!(version(&after).is_none());
+        assert!(after.export_loaded(&root,&id,&known).is_err());
+        assert_eq!(restart.export_loaded(&root,&id,&known).unwrap().bytes(),new().bytes());
         assert_eq!(fs::read(original()).unwrap(),old().bytes());
         assert_eq!(fs::read(unrelated).unwrap(),b"keep project data");
         let approval=after.plan(&root,&old(),&known).unwrap();

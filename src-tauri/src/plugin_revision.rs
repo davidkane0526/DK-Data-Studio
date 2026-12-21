@@ -79,6 +79,24 @@ pub fn original(dir: &Path, id: &str, builtins: &BTreeSet<String>) -> Result<Can
     verified(&original.ok_or("找不到原始插件 ZIP。")?, id, builtins)
 }
 
+// A running session can export its immutable revision even while another
+// revision (or uninstall) is queued. Do not follow the next-start selector.
+pub fn locked_revision(dir: &Path, id: &str, sha: &str, builtins: &BTreeSet<String>) -> Result<Candidate,String> {
+    if !digest(sha) { return Err("插件存档摘要无效。".into()); }
+    plugin_stage::ordinary_dir(dir)?;
+    let name=format!("{sha}.dkplugin");
+    let original=dir.join(&name);
+    let candidate=if exists(&original)? {
+        verified(&original,id,builtins)?
+    } else {
+        let revisions=dir.join(REVISIONS);
+        plugin_stage::ordinary_dir(&revisions)?;
+        verified(&revisions.join(name),id,builtins)?
+    };
+    if candidate.summary().id!=id { return Err("插件 ID 与已加载版本不一致。".into()); }
+    Ok(candidate)
+}
+
 fn stage(dir: &Path, bytes: &[u8]) -> Result<NamedTempFile, String> {
     let mut t = NamedTempFile::new_in(dir).map_err(|e| e.to_string())?;
     t.write_all(bytes).and_then(|_| t.as_file().sync_all()).map_err(|e| e.to_string())?;

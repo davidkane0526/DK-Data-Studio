@@ -3,6 +3,7 @@
 const fs=require('node:fs'),path=require('node:path'),{spawnSync}=require('node:child_process');
 const {createHash}=require('node:crypto');
 const {stageBuiltinWindowCatalog}=require('./tauri-window-catalog.cjs');
+const {stageBuiltinPluginExports}=require('./tauri-plugin-export.cjs');
 const stageLanQr=require('./stage-tauri-lan-qr.cjs');
 const root=path.resolve(__dirname,'..'),dist=path.join(root,'dist'),out=path.join(dist,'tauri-web');
 if(fs.existsSync(dist)&&fs.lstatSync(dist).isSymbolicLink())throw Error('Refusing a symbolic-link build directory.');
@@ -73,6 +74,7 @@ try{
   for(const name of ['src/generated/runtime/app.js','src/generated/plugin-index.js','src/core/host/tauri-project-host.js','src/core/host/tauri-data-host.js','src/core/host/tauri-close-host.js','src/core/host/tauri-main-window-chrome.js','src/core/host/tauri-export-host.js','src/core/host/tauri-clipboard-host.js'])
     if(!fs.statSync(path.join(temp,name)).isFile())throw Error('Missing staged renderer '+name);
   stageBuiltinWindowCatalog(root,temp,dist);
+  stageBuiltinPluginExports(root,temp,dist);
   const seal=path.join(temp,'tauri-sdk-export.sha256');
   fs.writeFileSync(seal,sdkDigest+'\n',{flag:'wx'});
   fs.renameSync(seal,path.join(dist,'tauri-sdk-export.sha256'));

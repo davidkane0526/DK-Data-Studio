@@ -40,9 +40,49 @@ fn prepare_builtin_windows() {
     fs::copy(plugin_ids, out).expect("embed the bundled plugin ID registry");
 }
 
+fn prepare_builtin_plugin_exports() {
+    let dist = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("../dist");
+    let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
+    let archive = dist.join("tauri-builtin-plugin-export.bin");
+    let catalog = dist.join("tauri-builtin-plugin-export.tsv");
+    let registry = dist.join("tauri-builtin-plugin-ids.txt");
+    for path in [&archive,&catalog,&registry] {
+        println!("cargo:rerun-if-changed={}",path.display());
+    }
+    let size = fs::metadata(&archive).expect("stage the bundled plugin exports").len();
+    assert!((30..=64*1024*1024).contains(&size),"invalid bundled plugin export size");
+    let bytes=fs::read(&archive).expect("read bundled plugin exports");
+    let known=fs::read_to_string(registry).expect("read bundled plugin IDs");
+    let known=known.lines().collect::<std::collections::BTreeSet<_>>();
+    let mut seen=std::collections::BTreeSet::new();
+    let mut offset=0_usize;
+    let mut entries=String::from("&[\n");
+    for row in fs::read_to_string(catalog).expect("read bundled plugin export index").lines() {
+        let fields=row.split('\t').collect::<Vec<_>>();
+        assert_eq!(fields.len(),3,"malformed bundled plugin export index");
+        let id=fields[0];
+        let lower=id.to_ascii_lowercase();
+        assert!(known.contains(lower.as_str())&&seen.insert(lower)
+            &&id.bytes().all(|b| b.is_ascii_alphanumeric()||b"._-".contains(&b)),"unknown bundled plugin export ID");
+        let length=fields[1].parse::<usize>().expect("invalid bundled plugin export size");
+        assert!((30..=10*1024*1024).contains(&length),"invalid bundled plugin export range");
+        let end=offset+length;
+        let package=bytes.get(offset..end).expect("missing bundled plugin export bytes");
+        assert!(package.starts_with(b"PK\x03\x04")&&format!("{:x}",Sha256::digest(package))==fields[2],
+            "bundled plugin export SHA mismatch");
+        entries.push_str(&format!("    ({id:?}, {offset}, {end}),\n"));
+        offset=end;
+    }
+    assert!(offset==bytes.len()&&seen.len()==known.len(),"bundled plugin export inventory mismatch");
+    entries.push_str("]\n");
+    fs::write(out.join("tauri-builtin-plugin-export.rs"),entries).expect("write bundled plugin export index");
+    fs::write(out.join("tauri-builtin-plugin-export.bin"),bytes).expect("embed bundled plugin exports");
+}
+
 fn main() {
     prepare_embedded_sdk();
     prepare_builtin_windows();
+    prepare_builtin_plugin_exports();
     tauri_build::try_build(
         tauri_build::Attributes::new().app_manifest(
             tauri_build::AppManifest::new().commands(&[
@@ -55,7 +95,7 @@ fn main() {
                 "activity_window_bootstrap", "activity_window_ready", "activity_window_failed",
                 "activity_window_control", "activity_window_submit_snapshot",
                 "activity_window_push_owner_artifact", "activity_window_pull_owner_artifact",
-                "activity_window_take_snapshot", "activity_window_ack_snapshot", "top_fixture_report", "device_fixture", "tcp_open", "tcp_exchange", "tcp_close", "plugin_zip_stage", "plugin_zip_install", "plugin_zip_list", "plugin_zip_uninstall", "plugin_zip_open_folder",
+                "activity_window_take_snapshot", "activity_window_ack_snapshot", "top_fixture_report", "device_fixture", "tcp_open", "tcp_exchange", "tcp_close", "plugin_zip_stage", "plugin_zip_install", "plugin_zip_list", "plugin_zip_uninstall", "plugin_zip_open_folder", "plugin_zip_export",
             ]),
         ),
     )

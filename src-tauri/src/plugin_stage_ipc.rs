@@ -176,7 +176,7 @@ fn open_plugin_directory(store: &std::path::Path) -> Result<(),String> {
     Ok(())
 }
 
-fn installed_dir(app: &AppHandle) -> Result<std::path::PathBuf,String> {
+pub(crate) fn installed_dir(app: &AppHandle) -> Result<std::path::PathBuf,String> {
     #[cfg(feature = "top-ci")]
     {
         let _ = app;
