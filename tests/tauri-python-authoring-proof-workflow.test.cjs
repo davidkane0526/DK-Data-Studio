@@ -148,3 +148,10 @@ test('native picker Cancel requires exact title, class and Rust-owned bounded Wi
   assert.match(probe,/if \(link && root\) found\.Add\(h\)/);
   assert.match(probe,/\$stillOwned\.Count -ne 1 -or \$stillOwned\[0\] -ne \$dialogHandle/);
 });
+
+test('Win32 window enumeration uses a native Winapi BOOL callback rather than generic Func',()=>{
+  const probe=read('scripts/fixtures/tauri-python-authoring/discover-owned-dialog.ps1');
+  assert.match(probe,/\[UnmanagedFunctionPointer\(CallingConvention\.Winapi\)\][\s\S]*?\[return: MarshalAs\(UnmanagedType\.Bool\)\]\s*delegate bool EnumWindowsProc\(IntPtr hwnd, IntPtr lParam\)/);
+  assert.match(probe,/\[return: MarshalAs\(UnmanagedType\.Bool\)\]\s*static extern bool EnumWindows\(EnumWindowsProc callback, IntPtr arg\)/);
+  assert.doesNotMatch(probe,/EnumWindows\(Func</);
+});
