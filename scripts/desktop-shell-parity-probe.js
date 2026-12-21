@@ -40,9 +40,14 @@
     if(!read(version).visible||!panel||read(panel).visible)
       throw Error('Version badge missing or updater opened itself at startup.');
     if(tauri){
-      if(!version.disabled||version.hasAttribute('aria-controls')||version.dataset.dkdsUpdate||
-        !/暂不提供应用内更新|update.*unavailable|no in-app updates/i.test(version.title||''))
-        throw Error('Tauri version badge advertises an updater not present in this preview.');
+      const description=version.getAttribute('aria-description')||'';
+      const tip=version.querySelector('.version')?.dataset.dkdsTooltip||'';
+      const check={disabled:version.disabled,noControls:!version.hasAttribute('aria-controls'),
+        noUpdateBadge:!version.dataset.dkdsUpdate,noNativeTooltip:!version.hasAttribute('title'),
+        accessibleCopy:/暂不提供应用内更新|update.*unavailable|no in-app updates/i.test(description),
+        sameTooltip:tip.length>0&&tip===description};
+      if(!Object.values(check).every(Boolean))
+        throw Error('Tauri preview updater eligibility: '+JSON.stringify(check));
       version.focus();
       if(document.activeElement===version)throw Error('Disabled preview version badge took focus.');
       version.click();

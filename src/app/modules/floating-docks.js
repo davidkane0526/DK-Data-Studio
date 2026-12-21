@@ -66,8 +66,14 @@ if(tauriPreview){
   // name still distinguish the unsigned preview from the release channel.
   const badge=$('#appVersionBtn');
   if(badge){
+    const unavailable='Tauri 预览，暂不提供应用内更新。';
     badge.disabled=true;badge.removeAttribute('aria-controls');delete badge.dataset.dkdsUpdate;
-    badge.title='Tauri 预览，暂不提供应用内更新。';
+    badge.removeAttribute('title');
+    // The platform tooltip normalizer strips title. Keep the version's text
+    // and give the existing Core tooltip service an explicit hover target.
+    badge.setAttribute('aria-description',unavailable);
+    const versionText=badge.querySelector('.version');
+    if(versionText)versionText.dataset.dkdsTooltip=unavailable;
   }
 }
 $('#openBtn').onclick=()=>openImportWorkbench(); $('#saveProjectBtn').onclick=saveProject;
