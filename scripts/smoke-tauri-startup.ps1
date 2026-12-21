@@ -94,7 +94,14 @@ function Read-StartupTrace([string]$TraceFile, [hashtable]$Stages, [hashtable]$W
   return $entryUtcMs
 }
 $requiredStages = @("rust-entry", "before-tauri-run", "tauri-builder-returned", "host-setup", "entry-navigation", "custom-frame-shown", "workspace-ready")
-$allowedTraceStages = $requiredStages + @("native-cover-shown", "native-cover-cleared")
+$closeTraceStages = @(
+  "close-request", "close-request-origin-denied", "close-request-activity-busy",
+  "close-token-unavailable", "close-request-armed", "close-request-eval-failed",
+  "close-request-eval-queued", "close-response-ipc", "close-response-main",
+  "close-response-context-denied", "close-response-not-authorized", "close-authorized",
+  "close-destroy-requested", "close-destroy-failed", "close-destroy-returned"
+)
+$allowedTraceStages = $requiredStages + @("native-cover-shown", "native-cover-cleared") + $closeTraceStages
 # External stages are omitted when the optional startup external scan was skipped.
 # The vector is flushed on workspace-ready, so a failed startup can have no renderer markers.
 $expectedWebStages = @("web-js-entry", "web-builtin-start", "web-builtin-end", "web-external-start", "web-external-end", "web-critical-activation-end", "web-super-selection-end", "web-activation-end", "web-snapshot-end", "web-project-mounted", "web-first-render-start", "web-first-render-end", "web-workspace-ready")
@@ -228,6 +235,12 @@ try {
         $exit = if ($process.HasExited) { $process.ExitCode } else { "still-running" }
         throw "The clean native Tauri window did not exit normally after CloseMainWindow (requested=$requested, exit=$exit)."
       }
+      $null = Read-StartupTrace $traceFile $stages $webStages
+      $closeStages = [ordered]@{}
+      foreach ($stage in $closeTraceStages) {
+        if ($stages.ContainsKey($stage)) { $closeStages[$stage] = $stages[$stage] }
+      }
+      Write-Output ("Production native close trace " + ($closeStages | ConvertTo-Json -Compress))
       if ($WaitForObservedChildren) {
         foreach ($child in $webView2Sample.directChildren) {
           try {
