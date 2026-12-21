@@ -136,3 +136,15 @@ test('opt-in source picker driver keeps the trusted CTA and never enters a file 
   assert.doesNotMatch(driver,/SendKeys|SendInput|\.SetValue\(|plugin_authoring_install/);
   assert.match(app,/#\[cfg\(all\(windows, feature = "top-ci"\)\)\][\s\S]*?"--authoring-resource-proof-picker"/);
 });
+
+test('native picker Cancel requires exact title, class and Rust-owned bounded Win32 ancestry',()=>{
+  const probe=read('scripts/fixtures/tauri-python-authoring/discover-owned-dialog.ps1');
+  const ipc=read('src-tauri/src/plugin_authoring_ipc.rs');
+  assert.match(ipc,/feature = "top-ci"[\s\S]*?window\.hwnd\(\)[\s\S]*?AUTHORING_PICKER_OWNER/);
+  assert.match(probe,/depth<8/);
+  assert.match(probe,/h=GetWindow\(h,4\)/);
+  assert.match(probe,/GetAncestor\(h,3\)==owner/);
+  assert.match(probe,/cls\.ToString\(\)=="#32770"/);
+  assert.match(probe,/if \(link && root\) found\.Add\(h\)/);
+  assert.match(probe,/\$stillOwned\.Count -ne 1 -or \$stillOwned\[0\] -ne \$dialogHandle/);
+});

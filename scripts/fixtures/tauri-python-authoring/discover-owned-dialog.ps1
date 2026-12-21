@@ -30,6 +30,45 @@ using System.Runtime.InteropServices;
 public static class DkdsProofOwnedDialog {
   [DllImport("user32.dll")] public static extern IntPtr GetWindow(IntPtr h, uint command);
   [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr h, uint command);
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+  [DllImport("user32.dll")] static extern bool EnumWindows(Func<IntPtr,IntPtr,bool> callback, IntPtr arg);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetWindowText(IntPtr h,System.Text.StringBuilder text,int count);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr h,System.Text.StringBuilder text,int count);
+  static bool Own(IntPtr h,uint pid) {
+    uint observed;
+    return h != IntPtr.Zero && GetWindowThreadProcessId(h,out observed) != 0 && observed == pid;
+  }
+  static bool Linked(IntPtr h,IntPtr owner,uint pid) {
+    for (int depth=0; depth<8; depth++) {
+      h=GetWindow(h,4);
+      if (!Own(h,pid)) return false;
+      if (h==owner) return true;
+    }
+    return false;
+  }
+  public static IntPtr[] ExactSource(uint pid,IntPtr owner,out int[] counts) {
+    int same=0, titled=0, linked=0, rooted=0;
+    var found = new System.Collections.Generic.List<IntPtr>();
+    if (Own(owner,pid) && GetAncestor(owner,2)==owner) {
+      EnumWindows((h,_) => {
+        if (h==owner || !Own(h,pid) || !IsWindowVisible(h)) return true;
+        same++;
+        bool link=Linked(h,owner,pid), root=GetAncestor(h,3)==owner;
+        if (link) linked++;
+        if (root) rooted++;
+        var title=new System.Text.StringBuilder(256); var cls=new System.Text.StringBuilder(64);
+        GetWindowText(h,title,title.Capacity); GetClassName(h,cls,cls.Capacity);
+        if (title.ToString()=="选择 Python / Jupyter 源码" && cls.ToString()=="#32770") {
+          titled++;
+          if (link && root) found.Add(h);
+        }
+        return true;
+      },IntPtr.Zero);
+    }
+    counts=new int[]{same,titled,linked,rooted};
+    return found.ToArray();
+  }
 }
 '@
   $title = if ($ExpectedDialog -eq 'source') { '选择 Python / Jupyter 源码' } else { '安装插件 ZIP' }
@@ -41,6 +80,10 @@ public static class DkdsProofOwnedDialog {
     [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ProcessIdProperty,$AppProcessId),
     [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty,'DK Data Studio (Tauri preview)'))
   $deadline = [DateTime]::UtcNow.AddSeconds(15)
+  $proofLog = Join-Path ([IO.Directory]::GetParent([IO.Path]::GetDirectoryName($path)).FullName) 'picker-app.out'
+  $nativeCounts = [int[]]::new(4)
+  $nativeOwner = [IntPtr]::Zero
+  $nativeProviderMissing = $false
   do {
     $process.Refresh()
     if ($process.HasExited) { throw 'The isolated preview exited before the owned dialog appeared.' }
@@ -56,6 +99,24 @@ public static class DkdsProofOwnedDialog {
         [DkdsProofOwnedDialog]::GetWindow($handle,4) -eq $main -and # GW_OWNER
         [DkdsProofOwnedDialog]::IsWindowVisible($handle)
     })
+    if ($ExpectedDialog -eq 'source') {
+      $modalMatches = @()
+      $markers = @(Get-Content -LiteralPath $proofLog -ErrorAction SilentlyContinue |
+        Where-Object { $_ -cmatch '^AUTHORING_PICKER_OWNER [1-9][0-9]{0,17}$' })
+      if ($markers.Count -gt 1) { throw 'More than one native picker owner was recorded.' }
+      if ($markers.Count -eq 1) {
+        $nativeOwner = [IntPtr]([long]($markers[0] -replace '^AUTHORING_PICKER_OWNER ',''))
+        $native = @([DkdsProofOwnedDialog]::ExactSource([uint32]$AppProcessId,$nativeOwner,[ref]$nativeCounts))
+        if ($native.Count -gt 1) { throw 'Native picker HWND was ambiguous.' }
+        if ($native.Count -eq 1) {
+          try {
+            $fromHandle = [Windows.Automation.AutomationElement]::FromHandle($native[0])
+            if ($fromHandle.Current.ProcessId -eq $AppProcessId) { $modalMatches = @($fromHandle) }
+          } catch {}
+          if (-not $modalMatches.Count) { $nativeProviderMissing = $true }
+        }
+      }
+    }
     if ($modalMatches.Count -gt 1) { throw 'More than one same-process owned modal matched the expected title.' }
     if ($modalMatches.Count -eq 1) {
       $seen = @()
@@ -95,7 +156,8 @@ public static class DkdsProofOwnedDialog {
         if (-not $cancelControls[0].TryGetCurrentPattern([Windows.Automation.InvokePattern]::Pattern,[ref]$cancelInvoke)) {
           throw 'Native source picker Cancel has no Invoke pattern.'
         }
-        if ([DkdsProofOwnedDialog]::GetWindow($dialogHandle,4) -ne $main -or
+        $stillOwned = @([DkdsProofOwnedDialog]::ExactSource([uint32]$AppProcessId,$nativeOwner,[ref]$nativeCounts))
+        if ($stillOwned.Count -ne 1 -or $stillOwned[0] -ne $dialogHandle -or
             -not [DkdsProofOwnedDialog]::IsWindowVisible($dialogHandle) -or
             $cancelControls[0].Current.ProcessId -ne $AppProcessId -or $cancelControls[0].Current.IsOffscreen) {
           throw 'Owned native source Cancel became unavailable.'
@@ -120,6 +182,7 @@ public static class DkdsProofOwnedDialog {
     $main -ne [IntPtr]::Zero -and $h -ne $main -and [DkdsProofOwnedDialog]::GetWindow($h,4) -eq $main
   }).Count
   Write-Output "Picker UIA observation: preview root observed=$($main -ne [IntPtr]::Zero); same-process top-level count=$($appWindows.Count); directly owned count=$sameAppOwnedCount."
+  Write-Output "Picker Win32 observation: native owner recorded=$($nativeOwner -ne [IntPtr]::Zero); same-PID visible count=$($nativeCounts[0]); exact title/class count=$($nativeCounts[1]); owner-chain linked count=$($nativeCounts[2]); root-owned count=$($nativeCounts[3]); UIA provider unavailable=$nativeProviderMissing."
   throw 'The exact same-process, main-window-owned authoring modal was not observable through UIA.'
 } finally {
   $process.Dispose()

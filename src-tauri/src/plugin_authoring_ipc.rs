@@ -140,6 +140,12 @@ pub(crate) async fn plugin_authoring_select_source(
     let verify_app = app.clone();
     let interpreter = blocking(move || python(&verify_app)).await?;
     local_main(&window)?;
+    #[cfg(all(windows, feature = "top-ci"))]
+    if std::env::args().any(|arg| arg == "--authoring-resource-proof-picker") {
+        if let Ok(owner) = window.hwnd() {
+            println!("AUTHORING_PICKER_OWNER {}", owner.0 as usize);
+        }
+    }
     picker_proof_trace("before-dialog");
     let picker = app
         .dialog()
