@@ -88,6 +88,16 @@ pub fn allows_address(ip: Ipv4Addr) -> bool {
 }
 
 impl Service {
+    pub(crate) fn browser_url(&self) -> Result<String, String> {
+        if !self.task.as_ref().is_some_and(|task| !task.is_finished())
+            || !allows_address(self.address)
+            || self.port < 1024
+        {
+            return Err("局域网网页服务未运行。".into());
+        }
+        Ok(format!("http://{}:{}/", self.address, self.port))
+    }
+
     pub async fn start(
         address: Ipv4Addr,
         port: u16,
@@ -458,6 +468,7 @@ mod tests {
             .await
             .unwrap();
         let host = format!("127.0.0.1:{}", app.port);
+        assert_eq!(app.browser_url().unwrap(), format!("http://{host}/"));
         let port = app.port;
         assert!(test_get(port, "/app/", "", "unrelated.example")
             .await

@@ -51,12 +51,14 @@ pub enum Request {
     },
     Stop,
     Rotate,
+    Open,
 }
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Status {
     running: bool,
     enabled: bool,
+    can_open_browser: bool,
     no_key: bool,
     port: u16,
     key: String,
@@ -105,6 +107,42 @@ fn assets(app: &AppHandle) -> Assets {
         Some((bytes, asset.mime_type().to_owned()))
     })
 }
+#[cfg(windows)]
+fn open_browser(url: &str) -> Result<(), String> {
+    use windows::{
+        core::{w, PCWSTR},
+        Win32::{
+            System::Com::{
+                CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE,
+            },
+            UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL},
+        },
+    };
+    // A single internally derived HTTP URL, not a shell command or an IPC argument.
+    let url: Vec<u16> = url.encode_utf16().chain(std::iter::once(0)).collect();
+    unsafe {
+        CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE)
+            .ok()
+            .map_err(|_| "无法初始化 Windows 浏览器打开操作。".to_owned())?;
+        let result = ShellExecuteW(
+            None,
+            w!("open"),
+            PCWSTR(url.as_ptr()),
+            PCWSTR::null(),
+            PCWSTR::null(),
+            SW_SHOWNORMAL,
+        );
+        CoUninitialize();
+        if result.0 as isize <= 32 {
+            return Err("Windows 未能打开默认浏览器。".into());
+        }
+    }
+    Ok(())
+}
+#[cfg(not(windows))]
+fn open_browser(_url: &str) -> Result<(), String> {
+    Err("当前桌面平台尚不支持打开默认浏览器。".into())
+}
 #[tauri::command]
 pub async fn lan_web_service(
     app: AppHandle,
@@ -122,6 +160,13 @@ pub async fn lan_web_service(
     let mut error = String::new();
     match request {
         Request::Status => (),
+        Request::Open => {
+            let url = active
+                .as_ref()
+                .ok_or("局域网网页服务未启动。")?
+                .browser_url()?;
+            open_browser(&url)?;
+        }
         Request::Stop => {
             if let Some(old) = active.take() {
                 old.shutdown().await;
@@ -167,6 +212,7 @@ pub async fn lan_web_service(
     Ok(Status {
         running: active.is_some(),
         enabled: active.is_some(),
+        can_open_browser: cfg!(windows),
         no_key: active.as_ref().is_some_and(|s| s.open_access),
         port: active.as_ref().map(|s| s.port).unwrap_or(45910),
         key,

@@ -8,6 +8,10 @@
     lanWebGetStatus:()=>call('status'),lanWebGetSettings:()=>call('status'),
     lanWebSetSettings:({enabled,noKey,port,address})=>call('apply',{enabled,noKey,port,address}),
     lanWebStop:()=>call('stop'),lanWebRegenerateKey:()=>call('rotate'),
+    lanWebOpen:event=>{
+      if(!(event instanceof Event)||event.isTrusted!==true||event.currentTarget!==document.getElementById('lanWebOpenBtn'))return;
+      return call('open');
+    },
     lanWebMakeQr:({text})=>w.DKDSTauriLanQr?.toDataURL(text,{margin:2,width:240,errorCorrectionLevel:'M'})
   })});
 })();

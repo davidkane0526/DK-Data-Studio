@@ -1,0 +1,28 @@
+'use strict';
+const fs=require('node:fs'),vm=require('node:vm');
+const test=require('node:test'),assert=require('node:assert/strict');
+const read=name=>fs.readFileSync(require('node:path').join(__dirname,'..',name),'utf8');
+function host(location){
+ class Event { constructor(isTrusted,currentTarget){Object.assign(this,{isTrusted,currentTarget});} }
+ const calls=[],button={},window={location,__TAURI__:{core:{invoke:(...args)=>calls.push(args)}}};
+ vm.runInNewContext(read('src/core/host/tauri-lan-web-host.js'),{window,Event,document:{getElementById:()=>button}});
+ return {api:window.DKDSTauriLanWebHost,calls,button,Event};
+}
+test('LAN Open accepts only the trusted main-page button and sends no URL, key, or options',()=>{
+ const f=host({protocol:'https:',hostname:'tauri.localhost',pathname:'/src/index.html'});
+ f.api.lanWebOpen();
+ f.api.lanWebOpen({isTrusted:false,currentTarget:f.button});
+ f.api.lanWebOpen({isTrusted:true,currentTarget:f.button});
+ f.api.lanWebOpen(new f.Event(true,{}));
+ assert.equal(f.calls.length,0);
+ f.api.lanWebOpen(Object.assign(new f.Event(true,f.button),{url:'https://public.example/',key:'1234'}));
+ assert.equal(JSON.stringify(f.calls),JSON.stringify([['lan_web_service',{request:{operation:'open'}}]]));
+ for(const loc of [{protocol:'https:',hostname:'tauri.localhost',pathname:'/src/plugin-window/index.html'},
+  {protocol:'http:',hostname:'127.0.0.1',pathname:'/src/index.html'}])assert.equal(host(loc).api,undefined);
+});
+test('Windows browser launcher is private and resolves only the active service',()=>{
+ const ipc=read('src-tauri/src/lan_web_ipc.rs'),surface=read('src/app/modules/foundation.js');
+ assert.match(ipc,/Request::Open => \{\s*let url = active\s*\.as_ref\(\)\s*\.ok_or\([^\n]+\)\?\s*\.browser_url\(\)\?;/);
+ assert.match(ipc,/ShellExecuteW\(\s*None,\s*w!\("open"\),\s*PCWSTR\(url.as_ptr\(\)\),\s*PCWSTR::null\(\),\s*PCWSTR::null\(\),/);
+ assert.match(surface,/toggle\('hidden',!localOnly&&status.canOpenBrowser!==true\)/);
+});

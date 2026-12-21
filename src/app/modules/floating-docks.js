@@ -194,10 +194,18 @@ $('#lanWebStopBtn').onclick=async()=>{
   $('#lanWebEnabled').checked=false;
   renderLanWebStatus(status);
 };
-$('#lanWebOpenBtn').onclick=async()=>{
-  if(tauriPreview)return;
-  await window.electronAPI.lanWebOpen?.();
-  renderLanWebStatus(await window.electronAPI.lanWebGetStatus());
+$('#lanWebOpenBtn').onclick=async(event)=>{
+  const api=lanWebApi();
+  if(!api?.lanWebOpen)return;
+  try{
+    if(window.DKDSTauriLanWebHost){
+      const status=await api.lanWebOpen(event);
+      if(status)renderLanWebStatus(status);
+    }else if(!tauriPreview){
+      await api.lanWebOpen();
+      renderLanWebStatus(await api.lanWebGetStatus());
+    }
+  }catch(error){setStatus(error?.message||String(error));}
 };
 $('#lanWebNewKeyBtn').onclick=async()=>{
   if(!lanWebApi()?.lanWebRegenerateKey)return;

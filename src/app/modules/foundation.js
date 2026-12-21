@@ -288,7 +288,7 @@ function renderLanWebStatus(status){
   }
 
   $('#lanWebStopBtn').disabled=!running;
-  $('#lanWebOpenBtn').classList.toggle('hidden',!localOnly);
+  $('#lanWebOpenBtn').classList.toggle('hidden',!localOnly&&status.canOpenBrowser!==true);
   $('#lanWebOpenBtn').disabled=!running;
   $('#lanWebNewKeyBtn').disabled=!!status.noKey||!running;
   $('#lanWebApplyBtn').textContent=running?'应用并刷新':'应用并启动';
