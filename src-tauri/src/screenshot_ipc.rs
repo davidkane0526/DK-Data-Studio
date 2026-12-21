@@ -89,6 +89,7 @@ enum CaptureDestination {
 }
 
 fn default_root(app: &AppHandle, destination: CaptureDestination) -> Result<PathBuf, String> {
+    let product = screenshot_file::capture_product_folder(&app.config().identifier)?;
     #[cfg(feature = "top-ci")]
     if let Some(path) = std::env::var_os("DKDS_TOP_QA_DIR") {
         let folder = match destination {
@@ -102,7 +103,7 @@ fn default_root(app: &AppHandle, destination: CaptureDestination) -> Result<Path
         CaptureDestination::Recording => (app.path().video_dir(), "无法读取系统视频目录。"),
     };
     directory
-        .map(|path| path.join("DK Data Studio"))
+        .map(|path| path.join(product))
         .map_err(|_| error.into())
 }
 

@@ -8,6 +8,16 @@ use std::{
 pub const MAX_PNG: usize = 32 * 1024 * 1024;
 pub const MAX_PIXELS: u64 = 34_000_000;
 
+// The native build's bundled identifier is authoritative. Never use
+// productName/title from UI or arbitrary metadata as a folder segment.
+pub(crate) fn capture_product_folder(identifier: &str) -> Result<&'static str, String> {
+    match identifier {
+        "com.dk.datastudio.tauripreview" => Ok("DK Data Studio"),
+        "studio.dk.test.tauripreview" => Ok("DK Test Studio"),
+        _ => Err("当前桌面版本没有配置默认采集目录。".into()),
+    }
+}
+
 pub fn save_png(root: &Path, name: &str, bytes: &[u8]) -> Result<PathBuf, String> {
     validate_png(bytes)?;
     save_capture(root, name, ".png", bytes)
@@ -220,6 +230,35 @@ mod tests {
         let mut payload = b"\x1a\x45\xdf\xa3\x87\x42\x82\x84webm".to_vec();
         payload.resize(32, 42);
         payload
+    }
+
+    #[test]
+    fn capture_defaults_use_only_known_native_product_identifiers() {
+        let base = tempfile::tempdir().unwrap();
+        let defaults = [
+            ("com.dk.datastudio.tauripreview", "DK Data Studio"),
+            ("studio.dk.test.tauripreview", "DK Test Studio"),
+        ];
+        for (app, product) in defaults {
+            for directory in ["Pictures", "Videos"] {
+                let path = base
+                    .path()
+                    .join(directory)
+                    .join(capture_product_folder(app).unwrap());
+                assert_eq!(path, base.path().join(directory).join(product));
+                assert!(!path.exists());
+            }
+        }
+        for unsupported in [
+            "DK Test Studio",
+            "studio.dk.test",
+            "../Videos",
+            "",
+            "studio.dk.test.tauripreview/extra",
+        ] {
+            assert!(capture_product_folder(unsupported).is_err());
+        }
+        assert_eq!(fs::read_dir(base.path()).unwrap().count(), 0);
     }
 
     #[test]
