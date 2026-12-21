@@ -335,8 +335,14 @@
         if(!peak.candidates?.some(row=>row.ready&&row.source==='builtin'&&row.pluginId==='builtin.resonance-detector-robust')||
            !ter.candidates?.some(row=>row.ready&&row.source==='builtin'&&row.pluginId==='builtin.standard-transport-algorithms')||
            missing.count!==0)throw Error('Native algorithm catalog differs from exact version/dependency contract');
+        await window.DKDSPlugins.ensureReady({reason:'native-diagnostics-parity'});
+        await window.DKDSOptionalRuntime.ensureAutomationRuntime();
+        const cases=window.DKDSAutomationSmokeCases;
+        const resonance=await cases.scientificAlgorithmRegistrySmoke();
+        const transport=await cases.scientificTransportAlgorithmProvidersSmoke();
+        if(!(resonance.peakCount>0)||!(resonance.fwhm>0)||transport.terShape[0]!==2)throw Error('Native diagnostic algorithms did not return expected completed results.');
         await testProjectCompat();
-        await invoke('top_fixture_report',{passed:true,message:'Native WebView2 project migration: opened old project, replayed one sample, saved new copy and reopened through the original UI. PASS native algorithm catalog: bundled peak and TER exact versions; missing version rejected.'});
+        await invoke('top_fixture_report',{passed:true,message:'Native WebView2 project migration: opened old project, replayed one sample, saved new copy and reopened through the original UI. PASS native algorithm catalog: bundled peak and TER exact versions; missing version rejected. PASS native async scientific diagnostics: resonance peaks/FWHM and TER matrix checks completed.'});
         return;
       }
       if(phase==='install'){

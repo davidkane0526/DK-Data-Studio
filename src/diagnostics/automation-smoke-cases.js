@@ -228,15 +228,15 @@
     return {version:P.VERSION,owner:'core.scientific-plot',traceType:spec.traces[0].type,diverging:spec.traces[0].zmid===0};
   }
 
-  function scientificAlgorithmRegistrySmoke(){
+  async function scientificAlgorithmRegistrySmoke(){
     const A=window.DKDSScientificAlgorithms,S=window.DKDSScience;assert(A?.list&&A?.resolve&&A?.run,'Scientific Algorithm Registry unavailable.');
     const detectors=A.list({category:'peak-detector'}),metrics=A.list({category:'peak-metrics'});
     const detector=detectors.find(row=>row.id==='robust-ricker-v1'&&row.version==='1.0.0');const metric=metrics.find(row=>row.id==='baseline-fwhm-v1'&&row.version==='1.0.0');
     assert(detector,'Versioned robust peak-detector algorithm plugin is unavailable.');assert(metric,'Versioned FWHM/peak-metrics algorithm plugin is unavailable.');
     const points=[];for(let k=0;k<=160;k++){const v=-.8+k*.01;const baseline=(2e-9+0.7e-9*v);const peak=9e-9*Math.exp(-0.5*((v-.18)/.075)**2);points.push({v,i:baseline+peak});}
     const sweep={id:'automation:algorithm-sweep',datasetPath:'automation',datasetName:'automation',vg:0,direction:1,step:.01,points};
-    const peaks=A.run({id:'robust-ricker-v1',version:'1.0.0',category:'peak-detector'},sweep,{parameters:S.preset?.('balanced')||{}});assert(Array.isArray(peaks)&&peaks.length>=1,'Algorithm plugin peak detector did not return a peak.');
-    const chosen=peaks.slice().sort((a,b)=>Math.abs(a.v-.18)-Math.abs(b.v-.18))[0];const m=A.run({id:'baseline-fwhm-v1',version:'1.0.0',category:'peak-metrics'},{peak:chosen,sweep},{parameters:{}});assert(Number.isFinite(Number(m?.fwhm))&&m.fwhm>0,'Algorithm plugin FWHM provider returned an invalid width.');
+    const peaks=await A.run({id:'robust-ricker-v1',version:'1.0.0',category:'peak-detector'},sweep,{parameters:S.preset?.('balanced')||{}});assert(Array.isArray(peaks)&&peaks.length>=1,'Algorithm plugin peak detector did not return a peak.');
+    const chosen=peaks.slice().sort((a,b)=>Math.abs(a.v-.18)-Math.abs(b.v-.18))[0];const m=await A.run({id:'baseline-fwhm-v1',version:'1.0.0',category:'peak-metrics'},{peak:chosen,sweep},{parameters:{}});assert(Number.isFinite(Number(m?.fwhm))&&m.fwhm>0,'Algorithm plugin FWHM provider returned an invalid width.');
     const owner='core.automation-algorithm-versioning';try{A.register(owner,'version-probe',{category:'automation',version:'1.0.0',run:()=>1});A.register(owner,'version-probe',{category:'automation',version:'2.0.0',default:true,run:()=>2});assert(A.resolve('version-probe',{category:'automation'})?.version==='2.0.0','Algorithm resolver did not choose the configured default version.');assert(A.resolve('version-probe@1.0.0',{category:'automation'})?.version==='1.0.0','Algorithm resolver could not lock an exact historical version.');}finally{A.removeOwner(owner);}
     return {version:A.VERSION,registered:A.list().length,detector:`${detector.id}@${detector.version}`,metric:`${metric.id}@${metric.version}`,peakCount:peaks.length,fwhm:m.fwhm,provenance:A.provenance({id:metric.id,version:metric.version,category:metric.category})};
   }
@@ -274,7 +274,7 @@
     return {catalogVersion:peak.version,peakPackage:{pluginId:peakCandidate.pluginId,packageVersion:peakCandidate.packageVersion,source:peakCandidate.source,ready:peakCandidate.ready,algorithm:peakCandidate.algorithm},terPackage:{pluginId:terCandidate.pluginId,packageVersion:terCandidate.packageVersion,source:terCandidate.source,ready:terCandidate.ready,algorithm:terCandidate.algorithm},missingCandidates:missing?.count||0};
   }
 
-  function scientificTransportAlgorithmProvidersSmoke(){
+  async function scientificTransportAlgorithmProvidersSmoke(){
     const A=window.DKDSScientificAlgorithms,T=window.DKDSScientificTransforms,D=window.DKDSData;
     assert(A?.list&&A?.run&&T?.runCurve&&T?.runScalarField,'Transport Algorithm Provider runtime unavailable.');
     const owner='builtin.standard-transport-algorithms';
@@ -297,7 +297,7 @@
     const toPoints=sweep=>(sweep?.x||[]).map((v,index)=>({v:Number(v),i:Number(sweep?.y?.[index]),index}));
     const toDataset=(name,vg,up,down)=>({name,path:name,vg,points:[...toPoints(up),...toPoints(down)].map((point,index)=>({...point,index}))});
     const datasets=[toDataset('automation-ter-0',0,up0,down0),toDataset('automation-ter-1',1,up1,down1)];
-    const ter=A.run({category:'ter-analysis',id:'ter.high-low-ratio',version:'1.0.0'},datasets,{parameters:{vmin:-.2,vmax:.2,vstep:.1,tolerance:.03,currentFloor:1e-15}});
+    const ter=await A.run({category:'ter-analysis',id:'ter.high-low-ratio',version:'1.0.0'},datasets,{parameters:{vmin:-.2,vmax:.2,vstep:.1,tolerance:.03,currentFloor:1e-15}});
     assert(Array.isArray(ter?.matrix)&&ter.matrix.length===2,'TER Algorithm Provider returned an invalid matrix.');
     return {owner,registered:providerRows.length,transforms:transformIds.length,curveAlgorithm:curve.algorithm,fieldAlgorithm:field.algorithm,terAlgorithm:A.provenance({category:'ter-analysis',id:'ter.high-low-ratio',version:'1.0.0'}),fieldShape:[field.vgs?.length||0,field.targets?.length||0],terShape:[ter.vgs?.length||0,ter.targets?.length||0]};
   }
