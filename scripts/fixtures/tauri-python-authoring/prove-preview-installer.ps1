@@ -121,9 +121,34 @@ try {
     throw 'The installed preview did not verify and open the authoring entry.'
   }
   $null = Wait-ProofProcess $uninstall @('/S') 120 'uninstall'
-  if ((Test-Path -LiteralPath $exe) -or (Test-Path -LiteralPath $resource) -or
-      (Get-FileHash -LiteralPath $sentinel -Algorithm SHA256).Hash -cne $sentinelHash) {
-    throw 'Uninstall did not clean the preview resources or touched the synthetic project.'
+  # NSIS may launch a temporary uninstall child. The pinned template
+  # deletes each resource file and allows empty directory removal at reboot.
+  # Inspect actual installed files for a bounded period; do not remove them.
+  $deadline = [DateTime]::UtcNow.AddSeconds(20)
+  do {
+    $exeRemains = Test-Path -LiteralPath $exe
+    $uninstallerRemains = Test-Path -LiteralPath $uninstall
+    $remaining = @($inventory.files | Where-Object {
+      Test-Path -LiteralPath (Join-Path $resource ([string]$_[0]))
+    })
+    $nonempty = (Test-Path -LiteralPath $resource -PathType Container) -and
+      @(Get-ChildItem -LiteralPath $resource -Force).Count -gt 0
+    if (-not ($exeRemains -or $uninstallerRemains -or $remaining.Count -or $nonempty)) { break }
+    Start-Sleep -Milliseconds 200
+  } while ([DateTime]::UtcNow -lt $deadline)
+
+  if (-not (Test-Path -LiteralPath $sentinel -PathType Leaf)) {
+    throw 'Uninstall removed the independent synthetic project sentinel.'
+  }
+  if ((Get-FileHash -LiteralPath $sentinel -Algorithm SHA256).Hash -cne $sentinelHash) {
+    throw 'Uninstall changed the independent synthetic project sentinel.'
+  }
+  if ($exeRemains) { throw 'Preview executable remains after bounded uninstall wait.' }
+  if ($uninstallerRemains) { throw 'Preview uninstaller remains after bounded uninstall wait.' }
+  if ($remaining.Count) { throw "Uninstall left $($remaining.Count) pinned compiler resource files." }
+  if ($nonempty) { throw 'Uninstall left unexpected entries in the compiler resource folder.' }
+  if (Test-Path -LiteralPath $resource -PathType Container) {
+    Write-Output 'Compiler files removed; NSIS left an empty resource directory.'
   }
   Write-Output 'PASS unsigned installer: exact offline compiler inventory, actual installed Plugin Manager, uninstall and external-project preservation.'
 } finally {

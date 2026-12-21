@@ -93,3 +93,19 @@ test('optional unsigned installer checks exact fixed resources before bundle and
   assert.match(proof,/Wait-ProofProcess \$uninstall/);
   assert.doesNotMatch(proof,/Write-Output .*\bHash\b|upload-artifact|gh release/i);
 });
+
+test('unsigned proof waits for NSIS-owned file deletion and checks the project separately',()=>{
+  const proof=read('scripts/fixtures/tauri-python-authoring/prove-preview-installer.ps1');
+  const start=proof.indexOf("Wait-ProofProcess $uninstall @('/S')");
+  const end=proof.indexOf('PASS unsigned installer',start);
+  const cleanup=proof.slice(start,end);
+  assert.match(cleanup,/AddSeconds\(20\)/);
+  assert.match(cleanup,/Test-Path -LiteralPath \$exe/);
+  assert.match(cleanup,/Test-Path -LiteralPath \$uninstall/);
+  assert.match(cleanup,/\$inventory\.files \| Where-Object/);
+  assert.match(cleanup,/Get-ChildItem -LiteralPath \$resource -Force/);
+  assert.match(cleanup,/removed the independent synthetic project sentinel/);
+  assert.match(cleanup,/changed the independent synthetic project sentinel/);
+  assert.match(cleanup,/left an empty resource directory/);
+  assert.doesNotMatch(cleanup,/Remove-Item/);
+});
