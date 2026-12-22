@@ -299,9 +299,31 @@ public static class JsNativeProof {
     }finally{SetThreadDpiAwarenessContext(old);}
   }
   // New-plugin installation uses the product's real native OkCancel dialog.
-  // UI Automation's AutomationId is not necessarily the Win32 IDOK.
+  // Actual hosted proof exposed two owned Buttons without standard IDOK/IDCANCEL IDs.
   static readonly string[] InstallConsentTitle={"安装插件 ZIP"};
   static readonly string[] InstallConsentOk={"OK","&OK","确定","确定(O)","确定(&O)"};
+  static readonly string[] InstallConsentCancel={"Cancel","&Cancel","取消","取消(C)","取消(&C)"};
+  static string InstallConsentButtonKind(IntPtr h){
+    string label=ReadExactControlText(h,128);
+    if(Array.IndexOf(InstallConsentOk,label)>=0)return "ok";
+    if(Array.IndexOf(InstallConsentCancel,label)>=0)return "cancel";
+    return "other";
+  }
+  static IntPtr[] RequireInstallConsentButtons(IntPtr dialog){
+    IntPtr ok=IntPtr.Zero,cancel=IntPtr.Zero;
+    int count=0;
+    foreach(var h in Children(dialog)){
+      if(Text(h,true)!="Button")continue;
+      count++;
+      string kind=InstallConsentButtonKind(h);
+      if(kind=="ok"&&ok==IntPtr.Zero)ok=h;
+      else if(kind=="cancel"&&cancel==IntPtr.Zero)cancel=h;
+      else throw new InvalidOperationException("Unexpected native install consent button.");
+    }
+    if(count!=2||ok==IntPtr.Zero||cancel==IntPtr.Zero||ok==cancel)
+      throw new InvalidOperationException("Exact native install consent pair is not available.");
+    return new[]{ok,cancel};
+  }
   static void RequireInstallConsentRoot(IntPtr owner,uint pid,IntPtr dialog){
     if(Pid(owner)!=pid||Pid(dialog)!=pid||!IsWindowVisible(owner)||
        Text(owner,false)!="DK Data Studio (Tauri preview)"||
@@ -319,7 +341,7 @@ public static class JsNativeProof {
       int id=GetDlgCtrlID(h);
       string code=id==1?"1":id==2?"2":"other";
       string kind="unavailable";
-      try{kind=Array.IndexOf(InstallConsentOk,ReadExactControlText(h,128))>=0?"ok":"other";}
+      try{kind=InstallConsentButtonKind(h);}
       catch(InvalidOperationException){}
       rows.Add("Button:"+code+":"+kind);
     }
@@ -330,7 +352,8 @@ public static class JsNativeProof {
     if(old==IntPtr.Zero)throw new InvalidOperationException("Physical DPI mapping unavailable.");
     try{
       RequireInstallConsentRoot(owner,pid,dialog);
-      var button=RequireChooserButton(dialog,InstallConsentOk);
+      var buttons=RequireInstallConsentButtons(dialog);
+      var button=buttons[0];
       RECT r;
       if(!GetWindowRect(button,out r)||r.right-r.left<3||r.bottom-r.top<3)
         throw new InvalidOperationException("Native install consent action is not visible.");
@@ -338,7 +361,8 @@ public static class JsNativeProof {
       if(WindowFromPoint(p)!=button||!SetCursorPos(p.x,p.y))
         throw new InvalidOperationException("Native install consent action hit changed.");
       RequireInstallConsentRoot(owner,pid,dialog);
-      if(RequireChooserButton(dialog,InstallConsentOk)!=button||!OwnedChild(dialog,button)||
+      var fresh=RequireInstallConsentButtons(dialog);
+      if(fresh[0]!=button||fresh[1]!=buttons[1]||!OwnedChild(dialog,button)||
          !IsForeground(dialog)||WindowFromPoint(p)!=button)
         throw new InvalidOperationException("Native install consent changed before confirmation.");
       if(SendInput(2,new[]{new INPUT{mouse=new MOUSE{flags=2}},new INPUT{mouse=new MOUSE{flags=4}}},Marshal.SizeOf<INPUT>())!=2)

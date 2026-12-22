@@ -117,18 +117,25 @@ test('native install clicks the original stage-aware manager CTA label and fresh
  assert.match(renderer,/clicks\[2\]\[0\]!=='pluginManagerInstallBtn'\|\|clicks\[2\]\[1\]!==true/);
 });
 
-test('reviewed install consent uses only the original native OkCancel IDOK button',()=>{
+test('reviewed install consent uses only the original exact native OkCancel button pair',()=>{
  const stage=read('src-tauri/src/plugin_stage_ipc.rs');
  assert.match(stage,/Plan::New => \("安装插件 ZIP"/);
  assert.match(stage,/\.title\(title\)\.parent\(&window\)[\s\S]*MessageDialogButtons::OkCancel\)\.blocking_show/);
  const proof=script.slice(script.indexOf('static readonly string[] InstallConsentTitle'),script.indexOf('public static IntPtr[] Dialogs('));
  assert.match(proof,/InstallConsentTitle=\{"安装插件 ZIP"\}/);
  assert.match(proof,/InstallConsentOk=\{"OK","&OK","确定","确定\(O\)","确定\(&O\)"\}/);
+ assert.match(proof,/InstallConsentCancel=\{"Cancel","&Cancel","取消","取消\(C\)","取消\(&C\)"\}/);
+ const pair=proof.slice(proof.indexOf('static IntPtr[] RequireInstallConsentButtons('),proof.indexOf('static void RequireInstallConsentRoot('));
+ assert.match(pair,/kind=="ok"&&ok==IntPtr.Zero/);
+ assert.match(pair,/kind=="cancel"&&cancel==IntPtr.Zero/);
+ assert.match(pair,/else throw new InvalidOperationException\("Unexpected native install consent button."\)/);
+ assert.match(pair,/count!=2\|\|ok==IntPtr.Zero\|\|cancel==IntPtr.Zero\|\|ok==cancel/);
+ assert.doesNotMatch(pair,/GetDlgCtrlID/);
  assert.match(proof,/Pid\(owner\)!=pid\|\|Pid\(dialog\)!=pid/);
  assert.match(proof,/dialogs\.Length!=1\|\|dialogs\[0\]!=dialog/);
- assert.match(proof,/RequireChooserButton\(dialog,InstallConsentOk\)/);
+ assert.match(proof,/var buttons=RequireInstallConsentButtons\(dialog\);\s*var button=buttons\[0\]/);
  assert.match(script,/GetDlgCtrlID\(h\)==1&&Text\(h,true\)=="Button"/);
- assert.match(proof,/RequireChooserButton\(dialog,InstallConsentOk\)!=button[\s\S]*WindowFromPoint\(p\)!=button[\s\S]*SendInput\(2,/);
+ assert.match(proof,/var fresh=RequireInstallConsentButtons\(dialog\);\s*if\(fresh\[0\]!=button\|\|fresh\[1\]!=buttons\[1\][\s\S]*WindowFromPoint\(p\)!=button[\s\S]*SendInput\(2,/);
  assert.doesNotMatch(proof,/SetForegroundWindow|BM_CLICK|InvokePattern/);
  assert.match(script,/Generated JS[\s\S]*generated\\\.js\\\.fixture[\s\S]*Plugin persisted before reviewed confirmation[\s\S]*ConfirmReviewedInstall/);
 });
