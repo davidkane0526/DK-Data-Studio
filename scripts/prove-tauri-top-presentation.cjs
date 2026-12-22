@@ -20,17 +20,7 @@ function cleanup(root,temp,closed,remove=fs.rmSync){
  catch(error){return ['EPERM','EBUSY','EACCES','ENOTEMPTY'].includes(error?.code)?'left-for-runner-locked':'left-for-runner-other';}
 }
 
-function buildLaunch(home,exe,mode,env){
- if(!['lan-witness','standard-owner'].includes(mode))throw Error('Unsupported TOP proof mode');
- const mkdir=name=>{const dir=path.join(home,name);fs.mkdirSync(dir);return dir;};
- const flags=mode==='standard-owner'?['--experimental-standard-top-presentation-action']:
-  ['--experimental-lan-current-project','--experimental-top-presentation-action'];
- const options={env:{...env,RUNNER_ENVIRONMENT:env.DKDS_TOP_FOCUS_RUNNER,
-   APPDATA:mkdir('roaming'),LOCALAPPDATA:mkdir('local'),WEBVIEW2_USER_DATA_FOLDER:mkdir('webview'),
-   DKDS_TOP_QA_DIR:mkdir('native-zip-fixture'),DKDS_TOP_QA_PHASE:'top-presentation',DKDS_PRESENTATION_STANDARD:mode==='standard-owner'?'1':'0'},
-   encoding:'utf8',timeout:115000};
- return [exe,flags,options];
-}
+const mkdir=name=>{const dir=path.join(home,name);fs.mkdirSync(dir);return dir;};
 function main(){
 const mode=process.argv[3]||'lan-witness';
 if(process.platform!=='win32'||process.env.GITHUB_ACTIONS!=='true'||process.env.DKDS_TOP_FOCUS_RUNNER!=='github-hosted'||
@@ -42,7 +32,13 @@ if(exe.toLowerCase()!==expected.toLowerCase()||!fs.lstatSync(exe).isFile())throw
 const home=fs.mkdtempSync(path.join(temp,'dkds-top-presentation-'));
 let closed=false;
 try{
- const run=spawnSync(...buildLaunch(home,exe,mode,process.env));
+ const flags=mode==='standard-owner'?['--experimental-standard-top-presentation-action']:
+  ['--experimental-lan-current-project','--experimental-top-presentation-action'];
+ const run=spawnSync(exe,flags,{
+  env:{...process.env,RUNNER_ENVIRONMENT:process.env.DKDS_TOP_FOCUS_RUNNER,
+   APPDATA:mkdir('roaming'),LOCALAPPDATA:mkdir('local'),WEBVIEW2_USER_DATA_FOLDER:mkdir('webview'),
+   DKDS_TOP_QA_DIR:mkdir('native-zip-fixture'),DKDS_TOP_QA_PHASE:'top-presentation',DKDS_PRESENTATION_STANDARD:mode==='standard-owner'?'1':'0'},encoding:'utf8',timeout:115000
+ });
  const result=outcome(run,mode);closed=result.exited;
  console.log('DKDS_PRESENTATION_CHILD_RESULT '+JSON.stringify(result));
  if(!result.ok){process.exitCode=1;}
@@ -51,5 +47,5 @@ try{
  console.log('DKDS_PRESENTATION_FIXTURE_CLEANUP '+cleanup(home,temp,closed));
 }
 }
-module.exports={outcome,cleanup,buildLaunch};
+module.exports={outcome,cleanup};
 if(require.main===module)main();

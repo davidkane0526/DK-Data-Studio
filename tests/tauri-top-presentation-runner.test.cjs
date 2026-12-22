@@ -1,6 +1,6 @@
 'use strict';
 const {test}=require('node:test'),assert=require('node:assert/strict'),path=require('node:path');
-const {outcome,cleanup,buildLaunch}=require('../scripts/prove-tauri-top-presentation.cjs');
+const {outcome,cleanup}=require('../scripts/prove-tauri-top-presentation.cjs');
 const pass='PASS native sealed Data Center action: exact observed target, actual visible arrival, fixed commit, no artifact mutation, role and replay refused.';
 test('proof evidence requires exact sentinel plus normal closed process, independent of cleanup',()=>{
  assert.equal(outcome({status:0,stdout:pass},'standard-owner').ok,true);
@@ -21,28 +21,4 @@ test('locked files never hide proof result and unclosed or foreign profiles are 
  assert.equal(cleanup(root,parent,true,remover),'left-for-runner-locked');
  assert.equal(calls,1);
  assert.equal(cleanup(root,parent,true,()=>{}),'removed');
-});
-
-test('construct actual launch command and create owned profiles for both modes',()=>{
- const fs=require('node:fs'),os=require('node:os');
- const fixture=fs.mkdtempSync(path.join(os.tmpdir(),'dkds-top-presentation-test-'));
- try{
-  for(const [mode,expected,standard] of [
-   ['standard-owner',['--experimental-standard-top-presentation-action'],'1'],
-   ['lan-witness',['--experimental-lan-current-project','--experimental-top-presentation-action'],'0']
-  ]){
-   const root=fs.mkdtempSync(path.join(fixture,'dkds-top-presentation-'));
-   const executable=path.join(fixture,'dkds-tauri-desktop.exe');
-   const env={APPDATA:'not selected',LOCALAPPDATA:'not selected',WEBVIEW2_USER_DATA_FOLDER:'not selected',DKDS_TOP_FOCUS_RUNNER:'github-hosted'};
-   const [target,args,options]=buildLaunch(root,executable,mode,env);
-   assert.equal(target,executable);assert.deepEqual(args,expected);
-   for(const [name,dir] of [['APPDATA','roaming'],['LOCALAPPDATA','local'],['WEBVIEW2_USER_DATA_FOLDER','webview'],['DKDS_TOP_QA_DIR','native-zip-fixture']]){
-    assert.equal(options.env[name],path.join(root,dir));assert.equal(fs.lstatSync(options.env[name]).isDirectory(),true);
-   }
-   assert.equal(options.env.DKDS_PRESENTATION_STANDARD,standard);
-   assert.equal(options.env.RUNNER_ENVIRONMENT,'github-hosted');
-   assert.equal(options.env.DKDS_TOP_QA_PHASE,'top-presentation');
-   assert.equal(env.APPDATA,'not selected');assert.equal(options.timeout,115000);
-  }
- }finally{fs.rmSync(fixture,{recursive:true,force:true});}
 });

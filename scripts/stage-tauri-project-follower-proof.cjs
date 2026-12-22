@@ -179,22 +179,11 @@ fn launch_fixture_edge_for_follower(app: &AppHandle, url: &str) -> Result<(), St
   .replace(grant,grant+'\n                crate::startup_trace::mark("fixture-follower-grant-approved");')+proof;
 }
 function instrumentMain(rust){
- const newline=rust.includes('\r\n')?'\r\n':'\n';
  const module='mod lan_project_native;';
- // Anchor through the next attributed statement so a new branch cannot
- // accidentally be separated from its if by our hosted-only witness.
- const seam=[
-  '            #[cfg(windows)]',
-  '            if lan_project_native::selected() { lan_project_native::start(app.handle())?; }',
-  '            else if activity_standard_owner::selected() { activity_standard_owner::start(app.handle())?; }',
-  '            #[cfg(feature = "top-ci")]',
- ].join(newline);
- const replacement=seam.split(newline);
- replacement.splice(3,0,'            #[cfg(windows)]','            lan_hosted_follower_witness::start(app.handle())?;');
- if(rust.split(module).length!==2||rust.split(seam).length!==2||rust.includes('lan_hosted_follower_witness'))
-  throw Error('Unique actual main/native owner source seams required');
- return rust.replace(module,[module,'#[cfg(windows)]','mod lan_hosted_follower_witness;'].join(newline))
-   .replace(seam,replacement.join(newline));
+ const setup='            if lan_project_native::selected() { lan_project_native::start(app.handle())?; }';
+ if(rust.split(module).length!==2||rust.split(setup).length!==2)throw Error('Unique actual main/native owner source seams required');
+ return rust.replace(module,module+'\n#[cfg(windows)]\nmod lan_hosted_follower_witness;')
+   .replace(setup,setup+'\n            #[cfg(windows)]\n            lan_hosted_follower_witness::start(app.handle())?;');
 }
 function instrumentOwner(rust){
  const marker='pub(crate) struct NativeProjectOwner(';
