@@ -36,6 +36,15 @@ fn source_key(path: &Path) -> String {
     format!("{:x}", Sha256::digest(stable.as_bytes()))
 }
 
+// Folder imports must preserve the same stable provenance on both desktop
+// hosts. Electron canonicalizes a drive path without Windows' verbatim prefix;
+// keep historical single-file keys unchanged.
+fn folder_source_key(path:&Path)->String{
+    let raw=path.to_string_lossy();
+    let stable=if cfg!(windows){raw.strip_prefix(r"\\?\").unwrap_or(&raw).to_lowercase()}else{raw.into_owned()};
+    format!("{:x}",Sha256::digest(stable.as_bytes()))
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PickerItem {
@@ -113,7 +122,7 @@ pub async fn data_pick_folder(app:AppHandle,window:WebviewWindow,data:State<'_,D
     local_data(&window)?;
     let path=picked.into_path().map_err(|_|"请选择本地数据文件夹。".to_string())?;
     let data=data.inner().clone();let owner=window.label().to_owned();
-    let selected={let data=data.clone();let owner=owner.clone();tauri::async_runtime::spawn_blocking(move||data.accept_folder(&owner,path,token()?,source_key)).await.map_err(|_|"无法登记数据文件夹。")??};
+    let selected={let data=data.clone();let owner=owner.clone();tauri::async_runtime::spawn_blocking(move||data.accept_folder(&owner,path,token()?,folder_source_key)).await.map_err(|_|"无法登记数据文件夹。")??};
     if let Err(error)=local_data(&window){let _=data.release_folder(&owner,&selected.grant);return Err(error);}
     Ok(Some(FolderSelection{grant:selected.grant,total:selected.total,skipped:selected.skipped}))
 }
@@ -270,4 +279,18 @@ pub async fn data_read_close(window: WebviewWindow, data: State<'_, DataReads>, 
 pub async fn data_release_pick(window: WebviewWindow, data: State<'_, DataReads>, request: GrantRequest) -> Result<bool> {
     local_data(&window)?;
     data.release_pick(window.label(), &request.grant)
+}
+
+#[cfg(all(test,windows))]
+mod folder_source_key_tests{
+ use super::*;
+ #[test]
+ fn folder_drive_key_matches_electron_without_changing_single_file_keys(){
+  let ordinary=Path::new(r"D:\data\row.csv");
+  let verbatim=Path::new(r"\\?\D:\DATA\ROW.CSV");
+  let expected="adfc1730966bacf877f8cd1effc1b3b7339eceaeccbe446041e571892fa3bf91";
+  assert_eq!(folder_source_key(ordinary),expected);
+  assert_eq!(folder_source_key(verbatim),expected);
+  assert_ne!(source_key(ordinary),source_key(verbatim));
+ }
 }
