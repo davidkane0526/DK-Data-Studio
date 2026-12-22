@@ -22,6 +22,27 @@ if(mode==='prepare'){
  const artifact=path.join(dir,api.installerName(version));
  fs.copyFileSync(source,artifact,fs.constants.COPYFILE_EXCL);
  cli(['signer','sign','--app-version',version,artifact],{TAURI_SIGNING_PRIVATE_KEY_PATH:privateKey,TAURI_SIGNING_PRIVATE_KEY_PASSWORD:'dkds-disposable-release-proof'});
- api.index({releaseVersion:version,publicKeyFile,artifact,signatureFile:artifact+'.sig',publishedAt:'2026-12-22T00:00:00Z'});
- console.log('PASS actual release recipe: pinned updater config, versioned NSIS, disposable-key verification.');
+ const signatureFile=artifact+'.sig';
+ const index=api.index({releaseVersion:version,publicKeyFile,artifact,signatureFile,publishedAt:'2026-12-22T00:00:00Z'});
+ const sourceCommit=process.env.GITHUB_SHA;
+ if(!/^[a-f0-9]{40}$/.test(sourceCommit||''))throw Error('Expected exact disposable hosted checkout.');
+ const indexPath=path.join(dir,'proof-index.json'),baseline=path.join(dir,'DKDS-Tauri-UI-baseline.json');
+ fs.writeFileSync(indexPath,JSON.stringify(index),{flag:'wx'});
+ (async()=>{
+   const row=await require('./dkds-provenance.cjs').generate({sourceCommit,staged:path.join(dir,'staged-ui-baseline'),
+     buildFloor:0,indexPath,installerPath:artifact,installerSigPath:signatureFile});
+   fs.writeFileSync(baseline,JSON.stringify(row),{flag:'wx'});
+   cli(['signer','sign',baseline],{TAURI_SIGNING_PRIVATE_KEY_PATH:privateKey,TAURI_SIGNING_PRIVATE_KEY_PASSWORD:'dkds-disposable-release-proof'});
+   const verifyEnv={...process.env};
+   for(const k of ['GH_TOKEN','GITHUB_TOKEN','TAURI_SIGNING_PRIVATE_KEY','TAURI_SIGNING_PRIVATE_KEY_PATH','TAURI_SIGNING_PRIVATE_KEY_PASSWORD'])delete verifyEnv[k];
+   const run=args=>require('node:child_process').execFileSync('cargo',['+stable','run','--locked','--quiet','--manifest-path',
+     path.join(__dirname,'fixtures/tauri-preview-update-verifier/Cargo.toml'),'--',...args],{stdio:'pipe',env:verifyEnv});
+   const fingerprint=require('node:crypto').createHash('sha256').update(fs.readFileSync(publicKeyFile,'utf8').trim()).digest('hex');
+   const evidence=await require('./verify-dkds-provenance.cjs').verify({baseline,signature:baseline+'.sig',pubkey:publicKeyFile,
+     publicKeySha256:fingerprint,index:indexPath,installer:artifact,installerSig:signatureFile,
+     installerVerifier:run,detachedVerifier:run,output:path.join(dir,'verified-css-baseline')});
+   if(evidence.sourceCommit!==sourceCommit||evidence.buildFloor!==0)throw Error('Wrong baseline source identity');
+   console.log('PASS actual release recipe: pinned updater config, versioned NSIS, disposable-key verification.');
+   console.log('PASS actual signed UI baseline bound to installer bytes and exact staged CSS.');
+ })().catch(error=>{console.error(error.message);process.exitCode=1;});
 }else throw Error('Expected prepare or sign.');

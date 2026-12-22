@@ -11,6 +11,16 @@ fn decode(file: &str) -> Result<String, Box<dyn std::error::Error>> {
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<_> = env::args().skip(1).collect();
+    if args.len() == 4 && args[0] == "--baseline-signature" {
+        let key = PublicKey::decode(&decode(&args[1])?)?;
+        let signature = Signature::decode(&decode(&args[3])?)?;
+        let metadata = fs::metadata(&args[2])?;
+        if !metadata.is_file() || metadata.len() == 0 || metadata.len() > 2 * 1024 * 1024 {
+            return Err("invalid UI baseline envelope size".into());
+        }
+        key.verify(&fs::read(&args[2])?, &signature, false)?;
+        return Ok(());
+    }
     if args.len() != 4 {
         return Err("expected public key, signature, installer, version".into());
     }

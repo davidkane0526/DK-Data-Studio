@@ -1,4 +1,4 @@
-param([Parameter(Mandatory=$true)][string]$Overlay)
+param([Parameter(Mandatory=$true)][string]$Overlay, [string]$UiBaselineSnapshot)
 $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or -not $env:RUNNER_TEMP) { throw 'Hosted CI preview build only.' }
 $overlayPath = (Resolve-Path -LiteralPath $Overlay).Path
@@ -15,10 +15,18 @@ try {
   $env:DKDS_TAURI_TOP_PREVIEW = '1'
   node scripts/prepare-tauri-desktop.cjs
   if ($LASTEXITCODE -ne 0) { throw 'Preview renderer staging failed.' }
+  if ($UiBaselineSnapshot) {
+    node scripts/dkds-provenance.cjs snapshot dist/tauri-web package.json $UiBaselineSnapshot
+    if ($LASTEXITCODE -ne 0) { throw 'Could not capture staged UI baseline before compilation.' }
+  }
   cargo +stable build --locked --release --manifest-path src-tauri/Cargo.toml --features custom-protocol,experimental-top,preview-updater
   if ($LASTEXITCODE -ne 0) { throw 'Preview host build failed.' }
   npx --offline --yes --package @tauri-apps/cli@2.12.1 tauri bundle --ci --no-sign --no-binary-patching --features custom-protocol,experimental-top,preview-updater --bundles nsis --config $overlayPath
   if ($LASTEXITCODE -ne 0) { throw 'Preview NSIS bundling failed.' }
+  if ($UiBaselineSnapshot) {
+    node scripts/dkds-provenance.cjs snapshot dist/tauri-web package.json $UiBaselineSnapshot
+    if ($LASTEXITCODE -ne 0) { throw 'Staged UI baseline changed while building installer.' }
+  }
 } finally {
   $env:TAURI_CONFIG = $oldConfig
   $env:DKDS_TAURI_TOP_PREVIEW = $oldTop

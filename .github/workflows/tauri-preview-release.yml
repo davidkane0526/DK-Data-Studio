@@ -42,7 +42,7 @@ jobs:
           $version = node scripts/tauri-preview-release.cjs version
           if ($LASTEXITCODE -ne 0) { throw "Invalid release request." }
           # Tauri config pins the separate product, install identity, endpoint and public key.
-          ./scripts/build-tauri-preview-release.ps1 -Overlay "$env:RUNNER_TEMP/preview-overlay.json"
+          ./scripts/build-tauri-preview-release.ps1 -Overlay "$env:RUNNER_TEMP/preview-overlay.json" -UiBaselineSnapshot "$env:RUNNER_TEMP/dkds-staged-ui-baseline"
           if ($LASTEXITCODE -ne 0) { throw "Signed preview build failed." }
           $installers = @(Get-ChildItem "src-tauri/target/release/bundle/nsis/*-setup.exe" -File)
           if ($installers.Count -ne 1) { throw "Expected one preview installer." }
@@ -75,6 +75,23 @@ jobs:
           $sign = & npx --offline --yes --package @tauri-apps/cli@2.12.1 tauri signer sign --app-version $version $file 2>&1
           if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath "$file.sig")) { throw "Tauri updater signing failed." }
           # Never print signer stdout/stderr or private key data.
+      - name: Bind exact staged UI baseline to the signed installer (no private key)
+        shell: pwsh
+        env:
+          DKDS_TAURI_UPDATER_PUBLIC_KEY_SHA256: ${{ vars.DKDS_TAURI_UPDATER_PUBLIC_KEY_SHA256 }}
+        run: |
+          node scripts/tauri-preview-release.cjs baseline "$env:RUNNER_TEMP/dkds-signed-preview" "$env:RUNNER_TEMP/dkds-staged-ui-baseline"
+          if ($LASTEXITCODE -ne 0) { throw "Could not bind UI baseline to verified installer." }
+      - name: Sign exact UI baseline with dedicated secret
+        shell: pwsh
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.DKDS_TAURI_UPDATER_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.DKDS_TAURI_UPDATER_PRIVATE_KEY_PASSWORD }}
+        run: |
+          if (-not $env:TAURI_SIGNING_PRIVATE_KEY -or -not $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD) { throw "Dedicated Tauri signing secrets missing." }
+          $file = Join-Path $env:RUNNER_TEMP "dkds-signed-preview/DKDS-Tauri-UI-baseline.json"
+          $sign = & npx --offline --yes --package @tauri-apps/cli@2.12.1 tauri signer sign $file 2>&1
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath "$file.sig")) { throw "UI baseline signing failed." }
       - uses: actions/upload-artifact@v4
         with:
           name: dkds-signed-tauri-preview
@@ -149,7 +166,7 @@ jobs:
           npx --yes --package @tauri-apps/cli@2.12.1 tauri --version
           node scripts/prove-tauri-preview-release-build.cjs prepare "$env:RUNNER_TEMP/disposable-tauri-release-proof"
           if ($LASTEXITCODE -ne 0) { throw "Disposable preview config failed." }
-          ./scripts/build-tauri-preview-release.ps1 -Overlay "$env:RUNNER_TEMP/disposable-tauri-release-proof/overlay.json"
+          ./scripts/build-tauri-preview-release.ps1 -Overlay "$env:RUNNER_TEMP/disposable-tauri-release-proof/overlay.json" -UiBaselineSnapshot "$env:RUNNER_TEMP/disposable-tauri-release-proof/staged-ui-baseline"
           if ($LASTEXITCODE -ne 0) { throw "Disposable preview build failed." }
       - name: Rehearse exact installer startup / uninstall and versioned signature
         shell: pwsh

@@ -26,3 +26,11 @@ test('disposable and protected releases share the locked native build and bundle
  assert.match(build,/tauri bundle --ci --no-sign --no-binary-patching .*--config \$overlayPath/);
  assert.doesNotMatch(workflow,/tauri build --ci/);
 });
+test('only explicitly known pre-baseline Tauri releases can recover without both signed UI assets',()=>{
+ const {verifiedBaselinePair}=require('../scripts/tauri-preview-release.cjs');
+ const baseline='DKDS-Tauri-UI-baseline.json';
+ for(const version of ['0.1.1','0.1.2','0.1.3'])assert.deepEqual(verifiedBaselinePair([],version),[]);
+ assert.throws(()=>verifiedBaselinePair([],'0.1.4'),/incomplete/);
+ assert.throws(()=>verifiedBaselinePair([{name:baseline}],'0.1.3'),/incomplete/);
+ assert.deepEqual(verifiedBaselinePair([{name:baseline},{name:baseline+'.sig'}],'0.1.4'),[baseline,baseline+'.sig']);
+});
