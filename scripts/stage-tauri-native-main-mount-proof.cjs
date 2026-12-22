@@ -41,7 +41,20 @@ function instrumentRuntime(runtime){
 function captureProjectScope(){`);
  });
  return replaceInFactory(text,'app/floating-docks',replaceOnce=>{
-  replaceOnce('setTimeout(()=>{void checkUpdatesOnStartup();},2000);','/* isolated mount proof: no automatic update network */');
+  replaceOnce('setTimeout(()=>{void checkUpdatesOnStartup();},2000);',`/* Fixture-only status request: check=false; no network or updater action. */
+void (async()=>{
+ const host=window.DKDSTauriPreviewUpdateHost;
+ let snapshot={state:'missing-bridge'};
+ if(typeof host?.status==='function'){
+  try{
+   const result=await host.status();
+   const version=String(result?.version??'');
+   snapshot={state:result?.status==='unsupported'?'unsupported':'unexpected',
+    enabled:result?.enabled===true,version:version.length<=24&&/^[0-9.]+$/.test(version)?version:''};
+  }catch{snapshot={state:'status-error'};}
+ }
+ Object.defineProperty(window,'__dkdsUpdaterStatusWitness',{value:Object.freeze(snapshot)});
+})();`);
  });
 }
 function stage(){

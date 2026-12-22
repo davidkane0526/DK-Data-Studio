@@ -170,6 +170,55 @@ fn one_mount(window: &WebviewWindow, frame: &Arc<Mutex<Frame>>, id: u64) -> serd
         std::thread::sleep(Duration::from_millis(25));
     }
 }
+// Closed set of UI observations. No UI event, update check, install or caller JS.
+const UPDATER_DOM: &str = r#"(() => {
+    if (location.href !== 'http://tauri.localhost/src/index.html' || window.top !== window)
+        return null;
+    const read = id => {
+        const all = document.querySelectorAll('#' + id);
+        if (all.length !== 1) return null;
+        const node = all[0];
+        const style = getComputedStyle(node), r = node.getBoundingClientRect();
+        const candidate = node.textContent.trim().slice(0, 32);
+        const label = /^(v[0-9.]+|软件更新|Software Update|检查|Check|下载并安装|Download and Install)$/.test(candidate)
+            ? candidate : null;
+        return {visible:r.width>0 && r.height>0 && style.visibility!=='hidden' && style.display!=='none',
+            enabled:node instanceof HTMLButtonElement ? !node.disabled : null,label};
+    };
+    const host = window.DKDSTauriPreviewUpdateHost;
+    const status = window.__dkdsUpdaterStatusWitness;
+    if (!status) return null;
+    return {bridge:['status','check','download','install'].every(k=>typeof host?.[k]==='function'),status,
+        badge:read('appVersionBtn'),menu:read('updateBtn'),dock:read('updatePanel'),
+        check:read('onlineUpdateCheckBtn'),install:read('onlineUpdateInstallBtn')};
+})()"#;
+fn verify_updater_dom(
+    window: &WebviewWindow,
+    frame: &Arc<Mutex<Frame>>,
+    id: u64,
+    expected_native_version: &str,
+) {
+    let deadline = Instant::now() + Duration::from_secs(8);
+    let value = loop {
+        let v = query(window, frame, id, UPDATER_DOM);
+        if v.is_object() {
+            break v;
+        }
+        assert!(Instant::now() < deadline, "Updater DOM/status witness not available");
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    assert_eq!(value["bridge"], true);
+    assert_eq!(value["status"]["state"], "unsupported");
+    assert_eq!(value["status"]["version"], expected_native_version);
+    assert_eq!(value["status"]["enabled"], false);
+    assert_eq!(value["badge"]["visible"], true);
+    assert_eq!(value["badge"]["enabled"], false);
+    assert!(value["badge"]["label"].as_str().is_some_and(|label| label.starts_with('v')));
+    for key in ["menu", "dock", "check", "install"] {
+        assert_eq!(value[key]["visible"], false, "visible updater control in unsigned fixture");
+    }
+    println!("PASS native updater DOM witness (unsupported fixture, no updates): {value}");
+}
 pub(crate) fn selected() -> bool {
     std::env::var("GITHUB_ACTIONS").as_deref() == Ok("true")
         && std::env::var("RUNNER_ENVIRONMENT").as_deref() == Ok("github-hosted")
@@ -270,6 +319,7 @@ pub(crate) fn start(app: &AppHandle) -> tauri::Result<()> {
             let first = frame.lock().unwrap().trusted.unwrap();
             println!("Fixture native first completion id={first}");
             let first_mount = one_mount(&window, &frame, first);
+            verify_updater_dom(&window, &frame, first, &exit.package_info().version.to_string());
             let a = first_mount["tabId"].as_str().unwrap();
             let transitions = query(
                 &window,

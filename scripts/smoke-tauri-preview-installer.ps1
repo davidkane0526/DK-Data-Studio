@@ -1,4 +1,4 @@
-param([Parameter(Mandatory=$true)][string]$Installer, [string]$ExpectedUpdaterVersion = '', [switch]$DiscoverInstalledUpdater)
+param([Parameter(Mandatory=$true)][string]$Installer, [string]$ExpectedUpdaterVersion = '', [switch]$DiscoverInstalledUpdater, [ValidateSet('none','tree')][string]$ProviderTrial)
 $ErrorActionPreference = "Stop"
 
 # Deliberately processes only the unsigned Tauri branch preview on the hosted
@@ -58,15 +58,29 @@ try {
     if (-not (Select-String -LiteralPath $trace -Pattern "^$label`t" -Quiet)) { throw "Installed preview did not initialize the dedicated updater at the expected app version." }
     Write-Output "PASS native updater configured at installed application version $ExpectedUpdaterVersion."
   }
+  if ($ProviderTrial -and (-not $DiscoverInstalledUpdater -or $ExpectedUpdaterVersion -ne '0.1.5')) {
+    throw 'Provider trial requires the pinned signed hosted 0.1.5 discovery lane.'
+  }
   $discoveryError = $null
+  $beforeProvider = [Diagnostics.Stopwatch]::StartNew()
   if ($DiscoverInstalledUpdater) {
     if ($ExpectedUpdaterVersion -notin @('0.1.3','0.1.5') -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'Not the pinned hosted proof.' }
+    if ($ProviderTrial -ne 'none') {
     try { & (Join-Path $PSScriptRoot 'inspect-installed-tauri-updater-uia.ps1') -OwnedProcess $installed -ExpectedExe $exe -ExpectedVersion $ExpectedUpdaterVersion }
     catch {
       $discoveryError = $_
       $summary = ($_.Exception.Message -replace '[\r\n]', ' ')
       if ($summary.Length -gt 230) { $summary = $summary.Substring(0,230) }
       Write-Warning ('Owned updater UIA discovery failed: ' + $summary)
+    }
+    }
+    if ($ProviderTrial) {
+      Write-Output "Provider trial mode=$ProviderTrial inspectionMs=$($beforeProvider.ElapsedMilliseconds)."
+      if ($beforeProvider.ElapsedMilliseconds -ge 20000) {
+        throw 'Provider inspection exceeded the common 20 s close-request boundary; not a comparable run.'
+      }
+      while ($beforeProvider.ElapsedMilliseconds -lt 20000) { Start-Sleep -Milliseconds 25 }
+      Write-Output "Provider trial mode=$ProviderTrial closeRequestMs=$($beforeProvider.ElapsedMilliseconds)."
     }
   }
   if ($DiscoverInstalledUpdater) {
