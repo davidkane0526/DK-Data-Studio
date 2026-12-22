@@ -10,12 +10,14 @@ const AlgorithmPackageCatalog=require('../algorithm-package-catalog');
 const PluginOverridePolicy=require('../plugin-override-policy');
 const PluginSdkContract=require('../../sdk/contract.json');
 const PlatformPresentation=require('../../sdk/platform-presentation-contract');
+const {wirePluginResourceRuntime}=require('./plugin-resource-runtime');
 
 // Retired host-owned instrument plugin. DK Test Studio now owns this capability
 // under com.dkts.keithley-4200; never revive the old DKDS bundle identity.
 const RETIRED_BUILTIN_PLUGIN_IDS=new Set(['com.dkds.keithley-4200']);
 
-function createPluginPackageRuntime({app,BrowserWindow}){
+function createPluginPackageRuntime({app,BrowserWindow,ipcMain}){
+  const resources=ipcMain?wirePluginResourceRuntime({app,ipcMain,getPackage:currentPluginPackage}):null;
   function externalPluginDirectory(){return path.join(app.getPath('userData'),'plugins');}
   function ensureExternalPluginDirectory(){const dir=externalPluginDirectory();fs.mkdirSync(dir,{recursive:true});return dir;}
   function pluginOverrideDirectory(){return path.join(app.getPath('userData'),'plugin-overrides');}
@@ -171,7 +173,7 @@ function createPluginPackageRuntime({app,BrowserWindow}){
         code:'PLUGIN_INSTALL_STATE_CHANGED',title:'插件版本已变更'
       });
     }
-    const installed={...pkg,installedAt:new Date().toISOString(),...(generatedBy?{generatedBy:String(generatedBy)}:{})};atomicWritePluginPackage(target,installed);return {...installed,installedPath:target,previousPackage,installationKind,requiresRestart:!!requiresRestart};
+    const installed={...pkg,installedAt:new Date().toISOString(),...(generatedBy?{generatedBy:String(generatedBy)}:{})};atomicWritePluginPackage(target,installed);resources?.committed(installed.manifest.id);return {...installed,installedPath:target,previousPackage,installationKind,requiresRestart:!!requiresRestart};
   }
   function restoreInstalledPackage(id,pkg=null){
     const pluginId=String(id||pkg?.manifest?.id||'');if(!validPluginId(pluginId))throw new Error('无效的插件恢复 ID。');
@@ -200,7 +202,7 @@ function createPluginPackageRuntime({app,BrowserWindow}){
     }else{
       const existing=readInstalledExternalPlugins().packages.find(row=>row.manifest.id===id);if(!existing)return {installed:false,ignored:true,id,version:pkg.manifest.version,reason:'external-plugin-not-installed'};target=existing.installedPath;kind='external-update';
     }
-    const installed={...pkg,installedAt:new Date().toISOString()};atomicWritePluginPackage(target,installed);state[id]={sha256,version:installed.manifest.version,revision:metadata.revision||metadata.publishedAt||installed.installedAt,installedAt:installed.installedAt,kind};writePluginLanState(state);
+    const installed={...pkg,installedAt:new Date().toISOString()};atomicWritePluginPackage(target,installed);state[id]={sha256,version:installed.manifest.version,revision:metadata.revision||metadata.publishedAt||installed.installedAt,installedAt:installed.installedAt,kind};writePluginLanState(state);resources?.committed(id);
     const event={id,name:installed.manifest.name,version:installed.manifest.version,kind,sha256,requiresRestart:true};for(const win of BrowserWindow.getAllWindows())if(!win.isDestroyed())win.webContents.send('plugins:lanUpdate',event);return {installed:true,...event};
   }
 

@@ -1,6 +1,6 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),os=require('node:os'),crypto=require('node:crypto'),{EventEmitter}=require('node:events');
-const {verifyBundle,pinnedDownload,stageRecipe,runFixedInstaller,createPluginResourceRuntime,localKult}=require('../desktop/main-modules/plugin-resource-runtime');
+const {verifyBundle,pinnedDownload,stageRecipe,runFixedInstaller,createPluginResourceRuntime,wirePluginResourceRuntime,localKult}=require('../desktop/main-modules/plugin-resource-runtime');
 const hash=b=>crypto.createHash('sha256').update(b).digest('hex');
 function fixture(){const text='int sample(void){return 0;}';const file={name:'Sample.c',bytes:Buffer.byteLength(text),sha256:hash(text),text};const data={schema:1,pluginId:'fixture',recipe:'fixture-v1',revision:'1',libraries:[{name:'Fixture',modules:['Sample']}],files:[file]};const raw=Buffer.from(JSON.stringify(data));return{raw,recipe:{id:data.recipe,pluginId:data.pluginId,revision:data.revision,bytes:raw.length,sha256:hash(raw),url:'https://example.invalid/fixed.json',libraries:data.libraries,files:[{name:file.name,bytes:file.bytes,sha256:file.sha256}]}}}
 test('typed resource is verified against host digest, identity and exact members',()=>{const {raw,recipe}=fixture();assert.deepEqual(verifyBundle(raw,recipe),raw);assert.throws(()=>verifyBundle(Buffer.concat([raw,Buffer.from(' ')]),recipe));const altered=JSON.parse(raw);altered.files[0].name='../escape.c';const bytes=Buffer.from(JSON.stringify(altered));assert.throws(()=>verifyBundle(bytes,{...recipe,bytes:bytes.length,sha256:hash(bytes)}),/member/);});
@@ -18,4 +18,15 @@ test('actual hosted Windows background launcher returns not-local without touchi
  const {recipes}=require('../sdk/plugin-resource-recipes.json'),recipe=recipes[0],file=process.env.DKDS_KULT_RESOURCE_FIXTURE;
  const raw=fs.readFileSync(file);const root=fs.mkdtempSync(path.join(os.tmpdir(),'dkds-resource-windows-'));
  try{const stage=stageRecipe(path.join(root,'plugin-resources',recipe.id),recipe,raw,fs.readFileSync(path.join(__dirname,'../sdk/plugin-resource-kult.ps1')));assert.equal(await runFixedInstaller(stage,recipe),'not-local');}finally{fs.rmSync(root,{recursive:true,force:true});}
+});
+
+test('host lifecycle starts the background resource runtime only after readiness and after matching commits',async()=>{
+ const handlers={},events={};let ready;const calls=[];
+ const app={getPath:()=>os.tmpdir(),whenReady:()=>new Promise(r=>ready=r),on:(name,f)=>events[name]=f};
+ const ipcMain={handle:(name,f)=>handlers[name]=f};
+ const runtime=wirePluginResourceRuntime({app,ipcMain,getPackage:()=>null,createRuntime:()=>({start:()=>calls.push('start'),stop:()=>calls.push('stop'),check:async()=>calls.push('check'),status:()=>['state']})});
+ runtime.committed('com.dkts.keithley-4200');assert.deepEqual(calls,[]);
+ ready();await Promise.resolve();assert.deepEqual(calls,['start']);
+ runtime.committed('unrelated');runtime.committed('com.dkts.keithley-4200');assert.deepEqual(calls,['start','check']);assert.deepEqual(await handlers['plugins:resourceStatus'](),['state']);
+ events['will-quit']();runtime.committed('com.dkts.keithley-4200');assert.deepEqual(calls,['start','check','stop']);
 });

@@ -17,7 +17,6 @@ const SmbService = require('../services/smb-service');
 const { McpServer } = require('../services/mcp-server');
 const { createAppearanceRuntime } = require('./main-modules/appearance-runtime');
 const { createPluginPackageRuntime } = require('./main-modules/plugin-package-runtime');
-const {createPluginResourceRuntime}=require('./main-modules/plugin-resource-runtime');
 const { createPackagedExpiryRuntime } = require('./main-modules/packaged-expiry');
 const { createAgentRuntime } = require('./main-modules/agent-runtime');
 const { installTcpIpc } = require('./main-modules/tcp-ipc');
@@ -62,7 +61,7 @@ function getProjectFileSafety(){
 
 const appearanceRuntime=createAppearanceRuntime({app,BrowserWindow,nativeTheme});
 const {readPersistedAppearanceTheme,nativeWindowBackground,applyNativeAppearance}=appearanceRuntime;
-const pluginPackageRuntime=createPluginPackageRuntime({app,BrowserWindow});
+const pluginPackageRuntime=createPluginPackageRuntime({app,BrowserWindow,ipcMain});
 const {
   PLUGIN_API_VERSION,pendingPluginInstalls,
   ensureExternalPluginDirectory,pluginInstallErrorPayload,sweepPendingPluginInstalls,
@@ -70,7 +69,6 @@ const {
   readInstalledPluginOverrides,installedPluginOverridePackages,
   currentPluginPackage,pluginInstallPlan,commitPluginInstall,restoreInstalledPackage,installLanPluginPackage
 }=pluginPackageRuntime;
-const pluginResources=createPluginResourceRuntime({userData:app.getPath('userData'),getPackage:currentPluginPackage});
 const {enforcePackagedExpiry}=createPackagedExpiryRuntime({app,appRoot:APP_ROOT});
 const {storeAgentSecret,loadAgentSecret,agentHttpJson,agentCancelPdf,agentProviderRequest}=createAgentRuntime({app,safeStorage});
 
@@ -436,7 +434,6 @@ app.whenReady().then(() => {
     return lanUpdater?.installNow() || false;
   });
 
-  ipcMain.handle('plugins:resourceStatus', async () => pluginResources.status());
   ipcMain.handle('plugins:listExternal', async () => readInstalledExternalPlugins());
   ipcMain.handle('plugins:listOverrides', async () => {const result=readInstalledPluginOverrides();return {...result,packages:(result.packages||[]).map(pkg=>({...pkg,effective:true})),shadowed:[]};});
   const installPlanError=(err,manifest=null,fallbackCode='PLUGIN_PACKAGE_INVALID',fallbackTitle='无法读取插件包')=>pluginInstallErrorPayload(err,{code:String(err?.code||fallbackCode),title:String(err?.title||fallbackTitle),manifest});
@@ -455,7 +452,7 @@ app.whenReady().then(() => {
     sweepPendingPluginInstalls();const key=String(token||''),pending=pendingPluginInstalls.get(key);
     if(!pending)return {ok:false,error:pluginInstallErrorPayload('安装会话已失效，请重新选择插件包。',{code:'PLUGIN_INSTALL_SESSION_EXPIRED',title:'安装会话已失效'})};
     pendingPluginInstalls.delete(key);const manifest=pending.pkg.manifest;
-    try{const plan=pluginInstallPlan(pending.pkg),installed=commitPluginInstall(plan,{confirmedPlan:pending});void pluginResources.check();return {ok:true,package:installed,installationKind:plan.installationKind,requiresRestart:plan.requiresRestart};}
+    try{const plan=pluginInstallPlan(pending.pkg),installed=commitPluginInstall(plan,{confirmedPlan:pending});return {ok:true,package:installed,installationKind:plan.installationKind,requiresRestart:plan.requiresRestart};}
     catch(err){
       return {ok:false,error:installPlanError(err,manifest,'PLUGIN_INSTALL_FAILED','插件安装失败')};
     }
@@ -465,7 +462,7 @@ app.whenReady().then(() => {
     catch(err){return {ok:false,error:installPlanError(err,manifest,'PLUGIN_PACKAGE_INVALID','生成插件包无效')};}
   });
   ipcMain.handle('plugins:installGeneratedPackage', async (_event, payload={}) => {
-    let manifest=null;try{const raw=payload?.package||payload,serialized=JSON.stringify(raw||{});if(Buffer.byteLength(serialized,'utf8')>10*1024*1024)throw new Error('插件包超过 10 MB 限制。');manifest=raw?.manifest||null;const plan=pluginInstallPlan(raw);manifest=plan.manifest;const installed=commitPluginInstall(plan,{generatedBy:String(payload?.source||'studio-kernel'),expectedPrevious:payload?.expectedPrevious});void pluginResources.check();return {ok:true,package:installed,installationKind:plan.installationKind,requiresRestart:plan.requiresRestart};}
+    let manifest=null;try{const raw=payload?.package||payload,serialized=JSON.stringify(raw||{});if(Buffer.byteLength(serialized,'utf8')>10*1024*1024)throw new Error('插件包超过 10 MB 限制。');manifest=raw?.manifest||null;const plan=pluginInstallPlan(raw);manifest=plan.manifest;const installed=commitPluginInstall(plan,{generatedBy:String(payload?.source||'studio-kernel'),expectedPrevious:payload?.expectedPrevious});return {ok:true,package:installed,installationKind:plan.installationKind,requiresRestart:plan.requiresRestart};}
     catch(err){return {ok:false,error:installPlanError(err,manifest,'PLUGIN_GENERATED_INSTALL_FAILED','生成插件安装失败')};}
   });
   ipcMain.handle('plugins:algorithmCatalog', async (_event, ref) => algorithmPackageCatalog(ref||{}));
@@ -800,7 +797,6 @@ app.whenReady().then(() => {
   if (lanWebServer.getSettings().enabled) lanWebServer.start(false).catch(err => console.error('LAN web server:', err));
 
   createWindow();
-  pluginResources.start();
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });
@@ -811,4 +807,3 @@ app.on('window-all-closed', () => {
 });
 
 app.on('before-quit', event => shutdownRuntime.beforeQuit(event));
-app.on('will-quit',()=>pluginResources.stop());

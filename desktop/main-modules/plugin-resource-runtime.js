@@ -91,4 +91,15 @@ function createPluginResourceRuntime({userData,getPackage,platform=process.platf
  }
  return Object.freeze({check,start(){if(timer)return;closed=false;initial=setTimeout(()=>void check(),5000);initial.unref?.();timer=setInterval(()=>void check(),60000);timer.unref?.();},stop(){closed=true;clearTimeout(initial);clearInterval(timer);initial=null;timer=null;},status:()=>Array.from(status.values()),busy:()=>busy});
 }
-module.exports={createPluginResourceRuntime,verifyBundle,pinnedDownload,stageRecipe,runFixedInstaller,localKult};
+function wirePluginResourceRuntime({app,ipcMain,getPackage,createRuntime=createPluginResourceRuntime}){
+ const runtime=createRuntime({userData:app.getPath('userData'),getPackage});
+ let started=false,closed=false;
+ ipcMain.handle('plugins:resourceStatus',async()=>runtime.status());
+ app.whenReady().then(()=>{if(!closed){started=true;runtime.start();}});
+ app.on('will-quit',()=>{closed=true;started=false;runtime.stop();});
+ return Object.freeze({committed(id){
+  // Resource work is independent from the already successful package transaction.
+  if(started&&!closed&&recipes.some(recipe=>recipe.pluginId===id))void runtime.check().catch(()=>{});
+ }});
+}
+module.exports={createPluginResourceRuntime,wirePluginResourceRuntime,verifyBundle,pinnedDownload,stageRecipe,runFixedInstaller,localKult};
