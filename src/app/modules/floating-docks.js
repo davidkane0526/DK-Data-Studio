@@ -103,6 +103,11 @@ if(tauriPreview){
 $('#openBtn').onclick=()=>openImportWorkbench(); $('#saveProjectBtn').onclick=saveProject;
 const dataCenterSystemBtn=$('#dataCenterSystemBtn');if(dataCenterSystemBtn)dataCenterSystemBtn.onclick=()=>openPluginActivityWindow('data-center');
 $('#importChooseFilesBtn').onclick=addImportFiles;
+const chooseFolder=$('#importChooseFolderBtn');
+if(chooseFolder&&window.DKDSIO?.canOpenDataFolder?.()){
+  chooseFolder.classList.remove('hidden');
+  chooseFolder.onclick=()=>void deps.imports.openDirectoryAuto();
+}
 const tauriOpen=$('#tauriOpenProjectBtn');
 if(tauriOpen&&window.DKDSTauriProjectHost){
   tauriOpen.classList.remove('hidden');
@@ -123,7 +128,7 @@ $('#importFileList')?.addEventListener('keydown',handleImportListShortcut);
 $('#importRemoveBtn').onclick=()=>{
   const active=importActiveItem();
   if(!active)return;
-  if(window.DKDSTauriDataHost?.ownsPath(active.path))
+  if(active.directoryLazy||window.DKDSTauriDataHost?.ownsPath(active.path))
     void window.DKDSIO.releaseSelectedDataFile(active.path).catch(()=>{});
   state.importDraft.files=state.importDraft.files.filter(f=>f.path!==active.path);
   if(state.importDraft.selectionAnchorPath===active.path)state.importDraft.selectionAnchorPath=null;

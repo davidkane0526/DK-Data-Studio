@@ -2,6 +2,7 @@
  'use strict';
  // English of Core, the built-in plugins and the Android shell, first half. "§" stands for a value.
  window.DKDSLanguage.register('core',{
+  "选择文件夹…":"Choose folder…",
   "更多状态":"More status items",
   "界面管理…":"Interface settings…",
   "界面管理 · 缩放与密度":"Interface · Scale & density",

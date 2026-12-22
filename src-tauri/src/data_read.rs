@@ -16,6 +16,10 @@ const MAX_JSON_BYTES: u64 = 32 * 1024 * 1024;
 const PICKS_PER_DIALOG: usize = 32;
 const LIVE_PICKS: usize = 64;
 const LIVE_READS: usize = 16;
+const LIVE_FOLDERS: usize = 4;
+const MAX_FOLDER_FILES: usize = 1024;
+const MAX_FOLDER_SCAN: usize = 16384;
+pub const FOLDER_PAGE: usize = 32;
 const EXPIRED: &str = "数据文件选择或读取会话已失效，请重新选择文件。";
 const CHANGED: &str = "所选数据文件已改变，请重新选择后再导入。";
 const ONLY_LOCAL: &str = "此预览仅支持本地普通数据文件，不读取链接、网络磁盘或虚拟文件。";
@@ -32,23 +36,32 @@ struct Pick {
     owner: String,
     touched: Instant,
     file: Arc<Pinned>,
+    folder: Option<String>,
 }
 
 struct ReadLease {
     owner: String,
     pick: String,
     touched: Instant,
+    folder: Option<String>,
 }
+
+#[derive(Clone)]
+struct FolderEntry {name:String,size:u64,modified:SystemTime,source_key:String}
+struct FolderPick {owner:String,touched:Instant,root:PathBuf,entries:Vec<FolderEntry>}
 
 #[derive(Default)]
 struct Registry {
     picks: HashMap<String, Pick>,
     reads: HashMap<String, ReadLease>,
+    folders: HashMap<String, FolderPick>,
 }
 
 impl Registry {
     fn expire(&mut self, now: Instant) {
-        self.picks.retain(|_, pick| now.duration_since(pick.touched) < IDLE);
+        self.folders.retain(|_, folder| now.duration_since(folder.touched)<IDLE);
+        self.picks.retain(|_, pick| now.duration_since(pick.touched) < IDLE &&
+            pick.folder.as_ref().is_none_or(|id|self.folders.contains_key(id)));
         self.reads.retain(|_, read| {
             self.picks.contains_key(&read.pick) && now.duration_since(read.touched) < IDLE
         });
@@ -64,6 +77,10 @@ pub struct PickerFile {
     pub name: String,
     pub size: u64,
 }
+
+pub struct FolderSelection {pub grant:String,pub total:usize,pub skipped:usize}
+pub struct FolderItem {pub index:usize,pub source_key:String,pub name:String,pub size:u64}
+pub struct FolderPage {pub offset:usize,pub total:usize,pub next_offset:Option<usize>,pub rows:Vec<FolderItem>}
 
 pub struct OpenRead {
     pub token: String,
@@ -155,6 +172,27 @@ fn ordinary(meta: &Metadata) -> bool {
         }
     }
     !meta.file_type().is_symlink()
+}
+
+fn same_local_path(a:&Path,b:&Path)->bool{
+    #[cfg(windows)]
+    {let a=a.to_string_lossy();let b=b.to_string_lossy();
+     let plain=|x:&str|x.strip_prefix(r"\\?\").unwrap_or(x).to_lowercase();plain(&a)==plain(&b)}
+    #[cfg(not(windows))]
+    {a==b}
+}
+fn folder_root(path:&Path)->Result<PathBuf>{
+    if !path.is_absolute()||path.components().any(|c|c==Component::ParentDir){return Err(ONLY_LOCAL.into());}
+    #[cfg(windows)] check_local_drive(path)?;
+    let ancestors:Vec<_>=path.ancestors().collect();
+    for parent in ancestors.into_iter().rev(){
+        let meta=fs::symlink_metadata(parent).map_err(|_|ONLY_LOCAL.to_string())?;
+        if !meta.is_dir()||!ordinary(&meta){return Err(ONLY_LOCAL.into());}
+    }
+    let exact=fs::canonicalize(path).map_err(|_|ONLY_LOCAL.to_string())?;
+    #[cfg(windows)] check_local_drive(&exact)?;
+    if !same_local_path(path,&exact){return Err(ONLY_LOCAL.into());}
+    Ok(exact)
 }
 
 fn open_picked(path: &Path) -> Result<(Pinned, PathBuf)> {
@@ -283,16 +321,90 @@ impl DataReads {
         if rows.picks.len() + staged.len() > LIVE_PICKS {
             return Err("已打开的数据文件过多。请移除不再使用的数据文件后重试。".into());
         }
-        if ids.iter().any(|id| rows.picks.contains_key(id) || rows.reads.contains_key(id)) {
+        if ids.iter().any(|id| rows.picks.contains_key(id) || rows.reads.contains_key(id) || rows.folders.contains_key(id)) {
             return Err("无法建立数据文件选择许可。".into());
         }
         let now = Instant::now();
         Ok(staged.into_iter().map(|(source_key, grant, file)| {
             let name = file.name.clone();
             let size = file.size;
-            rows.picks.insert(grant.clone(), Pick { owner: owner.into(), touched: now, file: Arc::new(file) });
+            rows.picks.insert(grant.clone(), Pick { owner: owner.into(), touched: now, file: Arc::new(file),folder:None });
             PickerFile { grant, source_key, name, size }
         }).collect())
+    }
+
+    // The directory path originates only from a native picker. Snapshot
+    // immediate metadata, never pin hundreds of handles or recursively walk.
+    pub fn accept_folder(&self,owner:&str,path:PathBuf,grant:String,source_key:impl Fn(&Path)->String)->Result<FolderSelection>{
+        if !valid_token(&grant){return Err(EXPIRED.into());}
+        let root=folder_root(&path)?;
+        let mut entries=Vec::new();let mut skipped=0usize;
+        for (index,row) in fs::read_dir(&root).map_err(|_|ONLY_LOCAL.to_string())?.enumerate(){
+            if index>=MAX_FOLDER_SCAN{return Err("文件夹条目过多，请选择较小的文件夹。".into());}
+            let Ok(row)=row else{skipped+=1;continue;};
+            let path=row.path();
+            let Ok((name,cap))=validate_name(&path) else{skipped+=1;continue;};
+            let Ok(meta)=fs::symlink_metadata(&path) else{skipped+=1;continue;};
+            if !meta.is_file()||!ordinary(&meta)||meta.len()>cap||path.parent()!=Some(root.as_path()){
+                skipped+=1;continue;
+            }
+            let Ok(modified)=meta.modified() else{skipped+=1;continue;};
+            if entries.len()>=MAX_FOLDER_FILES{return Err("每个数据文件夹最多 1024 个可导入文件，请选择较小的文件夹。".into());}
+            entries.push(FolderEntry{name,size:meta.len(),modified,source_key:source_key(&path)});
+        }
+        entries.sort_by(|a,b|a.name.to_lowercase().cmp(&b.name.to_lowercase()).then_with(||a.name.cmp(&b.name)));
+        if !same_local_path(&folder_root(&root)?,&root){return Err(CHANGED.into());}
+        let mut rows=self.current()?;
+        if rows.folders.len()>=LIVE_FOLDERS||rows.folders.contains_key(&grant)||rows.picks.contains_key(&grant)||rows.reads.contains_key(&grant){
+            return Err("打开的数据文件夹过多，请移除不再使用的文件夹。".into());
+        }
+        let total=entries.len();
+        rows.folders.insert(grant.clone(),FolderPick{owner:owner.into(),touched:Instant::now(),root,entries});
+        Ok(FolderSelection{grant,total,skipped})
+    }
+    pub fn folder_page(&self,owner:&str,grant:&str,offset:usize,limit:usize)->Result<FolderPage>{
+        if !valid_token(grant)||limit==0||limit>FOLDER_PAGE{return Err(EXPIRED.into());}
+        let mut rows=self.current()?;
+        let folder=rows.folders.get_mut(grant).filter(|f|f.owner==owner).ok_or(EXPIRED)?;
+        let total=folder.entries.len();
+        if offset>total{return Err("无效的文件夹分页。".into());}
+        let end=total.min(offset.saturating_add(limit));
+        let entries=folder.entries[offset..end].iter().enumerate().map(|(i,v)|FolderItem{index:offset+i,source_key:v.source_key.clone(),name:v.name.clone(),size:v.size}).collect();
+        folder.touched=Instant::now();
+        Ok(FolderPage{offset,total,next_offset:(end<total).then_some(end),rows:entries})
+    }
+    pub fn open_folder_entry(&self,owner:&str,grant:&str,index:usize,pick_token:String,read_token:String)->Result<OpenRead>{
+        if !valid_token(grant)||!valid_token(&pick_token)||!valid_token(&read_token)||pick_token==read_token{return Err(EXPIRED.into());}
+        let (root,entry)={
+            let mut rows=self.current()?;
+            let folder=rows.folders.get_mut(grant).filter(|f|f.owner==owner).ok_or(EXPIRED)?;
+            let entry=folder.entries.get(index).ok_or(EXPIRED)?.clone();
+            folder.touched=Instant::now();
+            (folder.root.clone(),entry)
+        };
+        let path=root.join(&entry.name);
+        if !same_local_path(&folder_root(&root)?,&root)||path.parent()!=Some(root.as_path()){return Err(CHANGED.into());}
+        let (file,identity)=open_picked(&path)?;
+        if !identity.parent().is_some_and(|p|same_local_path(p,&root))||!same_local_path(&path,&identity)||file.size!=entry.size||file.modified!=entry.modified{
+            return Err(CHANGED.into());
+        }
+        let mut rows=self.current()?;
+        if !rows.folders.get(grant).is_some_and(|f|f.owner==owner&&same_local_path(&f.root,&root)){return Err(EXPIRED.into());}
+        if rows.reads.len()>=LIVE_READS||rows.picks.len()>=LIVE_PICKS||
+            [&pick_token,&read_token].iter().any(|id|rows.reads.contains_key(*id)||rows.picks.contains_key(*id)||rows.folders.contains_key(*id)){
+            return Err("同时读取的数据文件过多，请稍后重试。".into());
+        }
+        let now=Instant::now();let name=file.name.clone();let size=file.size;
+        rows.picks.insert(pick_token.clone(),Pick{owner:owner.into(),touched:now,file:Arc::new(file),folder:Some(grant.into())});
+        rows.reads.insert(read_token.clone(),ReadLease{owner:owner.into(),pick:pick_token,touched:now,folder:Some(grant.into())});
+        Ok(OpenRead{token:read_token,name,size})
+    }
+    pub fn release_folder(&self,owner:&str,grant:&str)->Result<bool>{
+        let mut rows=self.current()?;
+        if !valid_token(grant)||!rows.folders.get(grant).is_some_and(|f|f.owner==owner){return Ok(false);}
+        rows.folders.remove(grant);rows.picks.retain(|_,p|p.folder.as_deref()!=Some(grant));
+        rows.reads.retain(|_,r|r.folder.as_deref()!=Some(grant));
+        Ok(true)
     }
 
     pub fn open(&self, owner: &str, grant: &str, token: String) -> Result<OpenRead> {
@@ -300,7 +412,7 @@ impl DataReads {
             return Err(EXPIRED.into());
         }
         let mut rows = self.current()?;
-        if rows.reads.len() >= LIVE_READS || rows.reads.contains_key(&token) || rows.picks.contains_key(&token) {
+        if rows.reads.len() >= LIVE_READS || rows.reads.contains_key(&token) || rows.picks.contains_key(&token) || rows.folders.contains_key(&token) {
             return Err("同时读取的数据文件过多，请稍后重试。".into());
         }
         let now = Instant::now();
@@ -312,7 +424,7 @@ impl DataReads {
         pick.touched = now;
         let name = pick.file.name.clone();
         let size = pick.file.size;
-        rows.reads.insert(token.clone(), ReadLease { owner: owner.into(), pick: grant.into(), touched: now });
+        rows.reads.insert(token.clone(), ReadLease { owner: owner.into(), pick: grant.into(), touched: now,folder:None });
         Ok(OpenRead { token, name, size })
     }
 
@@ -329,6 +441,8 @@ impl DataReads {
             let lease = rows.reads.get_mut(token).filter(|r| r.owner == owner).ok_or(EXPIRED)?;
             lease.touched = now;
             let grant = lease.pick.clone();
+            let folder=lease.folder.clone();
+            if let Some(folder)=folder{rows.folders.get_mut(&folder).filter(|f|f.owner==owner).ok_or(EXPIRED)?.touched=now;}
             let pick = rows.picks.get_mut(&grant).filter(|p| p.owner == owner).ok_or(EXPIRED)?;
             pick.touched = now;
             Arc::clone(&pick.file)
@@ -354,8 +468,8 @@ impl DataReads {
 
     pub fn close(&self, owner: &str, token: &str) -> Result<bool> {
         let mut rows = self.current()?;
-        Ok(valid_token(token) && rows.reads.get(token).is_some_and(|r| r.owner == owner)
-            && rows.reads.remove(token).is_some())
+        if !valid_token(token)||!rows.reads.get(token).is_some_and(|r|r.owner==owner){return Ok(false);}
+        if let Some(lease)=rows.reads.remove(token){if lease.folder.is_some(){rows.picks.remove(&lease.pick);}Ok(true)}else{Ok(false)}
     }
 
     pub fn release_pick(&self, owner: &str, grant: &str) -> Result<bool> {
@@ -372,6 +486,7 @@ impl DataReads {
         if let Ok(mut rows) = self.0.lock() {
             rows.picks.retain(|_, p| p.owner != owner);
             rows.reads.retain(|_, r| r.owner != owner);
+            rows.folders.retain(|_, f|f.owner!=owner);
         }
     }
 }
@@ -406,6 +521,37 @@ mod tests {
     }
     impl Drop for Fixture {
         fn drop(&mut self) { let _ = fs::remove_dir_all(&self.0); }
+    }
+
+    #[test]
+    fn folder_snapshot_is_paged_lazy_owned_and_revocable() {
+        let t=Fixture::new();let data=DataReads::default();
+        for i in 0..70 {t.put(&format!("row-{i:02}.csv"),b"x,y\n1,2\n");}
+        t.put("ignored.pdf",b"not data");t.put("project.dkds.json",b"{}");
+        fs::create_dir(t.0.join("nested")).unwrap();
+        #[cfg(unix)] std::os::unix::fs::symlink(t.0.join("row-00.csv"),t.0.join("link.csv")).unwrap();
+        let chosen=data.accept_folder("main",t.0.clone(),token().unwrap(),fixture_key).unwrap();
+        assert_eq!(chosen.total,70);assert!(chosen.skipped>=3);
+        assert!(data.0.lock().unwrap().picks.is_empty());
+        assert!(data.folder_page("other",&chosen.grant,0,32).is_err());
+        assert!(data.folder_page("main",&chosen.grant,0,33).is_err());
+        let first=data.folder_page("main",&chosen.grant,0,32).unwrap();
+        assert_eq!(first.next_offset,Some(32));assert_eq!(first.rows[0].name,"row-00.csv");
+        assert_eq!(data.folder_page("main",&chosen.grant,32,32).unwrap().rows[0].index,32);
+        let tail=data.folder_page("main",&chosen.grant,64,32).unwrap();
+        assert_eq!(tail.rows.len(),6);assert_eq!(tail.next_offset,None);
+        assert!(data.open_folder_entry("other",&chosen.grant,0,token().unwrap(),token().unwrap()).is_err());
+        let opened=data.open_folder_entry("main",&chosen.grant,0,token().unwrap(),token().unwrap()).unwrap();
+        assert_eq!(data.read("main",&opened.token,0,CHUNK_BYTES).unwrap().bytes,b"x,y\n1,2\n");
+        assert!(data.close("main",&opened.token).unwrap());assert!(data.0.lock().unwrap().picks.is_empty());
+        t.put("row-01.csv",b"changed size");
+        assert!(data.open_folder_entry("main",&chosen.grant,1,token().unwrap(),token().unwrap()).is_err());
+        let opened=data.open_folder_entry("main",&chosen.grant,2,token().unwrap(),token().unwrap()).unwrap();
+        assert!(!data.release_folder("other",&chosen.grant).unwrap());
+        assert!(data.release_folder("main",&chosen.grant).unwrap());
+        assert!(data.read("main",&opened.token,0,1).is_err());
+        assert!(data.0.lock().unwrap().picks.is_empty());
+        assert_eq!(fs::read(t.0.join("row-02.csv")).unwrap(),b"x,y\n1,2\n");
     }
 
     #[test]

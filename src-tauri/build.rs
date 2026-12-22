@@ -140,7 +140,7 @@ fn main() {
                 "agent_secret_status", "agent_secret_save", "agent_request", "agent_cancel",
                 "smb_pick_folder", "smb_list_folder", "smb_read_files",
                 "capture_pick_directory", "capture_screenshot", "capture_recording_frame", "capture_recording_session",
-                "project_open", "project_save", "project_close_response", "main_window_chrome", "export_save", "sdk_export", "clipboard_write_text", "data_pick_files", "data_pick_pdf_reference", "data_read_open",
+                "project_open", "project_save", "project_close_response", "main_window_chrome", "export_save", "sdk_export", "clipboard_write_text", "data_pick_files", "data_pick_folder", "data_folder_page", "data_folder_read_open", "data_release_folder", "data_pick_pdf_reference", "data_read_open",
                 "data_read_chunk", "data_read_close", "data_release_pick", "activity_window_catalog", "activity_window_open",
                 "activity_window_bootstrap", "activity_window_ready", "activity_window_failed",
                 "activity_controls_inspect", "activity_controls_take", "activity_controls_reply",

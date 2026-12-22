@@ -88,6 +88,54 @@ pub async fn data_pick_files(
     Ok(selected.into_iter().map(Into::into).collect())
 }
 
+#[derive(Serialize)]
+pub struct FolderSelection {grant:String,total:usize,skipped:usize}
+#[derive(Serialize)]
+#[serde(rename_all="camelCase")]
+pub struct FolderItem {index:usize,source_key:String,name:String,size:u64}
+#[derive(Serialize)]
+#[serde(rename_all="camelCase")]
+pub struct FolderPage {offset:usize,total:usize,next_offset:Option<usize>,rows:Vec<FolderItem>}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FolderPageRequest {grant:String,offset:usize,limit:usize}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FolderEntryRequest {grant:String,index:usize}
+
+#[tauri::command]
+pub async fn data_pick_folder(app:AppHandle,window:WebviewWindow,data:State<'_,DataReads>,busy:State<'_,DataPickerBusy>)->Result<Option<FolderSelection>>{
+    local_data(&window)?;
+    let flag=&busy.inner().0;
+    if flag.swap(true,Ordering::AcqRel){return Err("数据文件选择窗口已经打开。".into());}
+    let _guard=PickerGuard(flag);
+    let Some(picked)=app.dialog().file().set_parent(&window).set_title("选择本地数据文件夹").blocking_pick_folder()else{return Ok(None);};
+    local_data(&window)?;
+    let path=picked.into_path().map_err(|_|"请选择本地数据文件夹。".to_string())?;
+    let data=data.inner().clone();let owner=window.label().to_owned();
+    let selected={let data=data.clone();let owner=owner.clone();tauri::async_runtime::spawn_blocking(move||data.accept_folder(&owner,path,token()?,source_key)).await.map_err(|_|"无法登记数据文件夹。")??};
+    if let Err(error)=local_data(&window){let _=data.release_folder(&owner,&selected.grant);return Err(error);}
+    Ok(Some(FolderSelection{grant:selected.grant,total:selected.total,skipped:selected.skipped}))
+}
+#[tauri::command]
+pub async fn data_folder_page(window:WebviewWindow,data:State<'_,DataReads>,request:FolderPageRequest)->Result<FolderPage>{
+    local_data(&window)?;
+    let page=data.folder_page(window.label(),&request.grant,request.offset,request.limit)?;
+    Ok(FolderPage{offset:page.offset,total:page.total,next_offset:page.next_offset,rows:page.rows.into_iter().map(|x|FolderItem{index:x.index,source_key:x.source_key,name:x.name,size:x.size}).collect()})
+}
+#[tauri::command]
+pub async fn data_folder_read_open(window:WebviewWindow,data:State<'_,DataReads>,request:FolderEntryRequest)->Result<DataSession>{
+    local_data(&window)?;
+    let owner=window.label().to_owned();let data=data.inner().clone();
+    let row=tauri::async_runtime::spawn_blocking(move||data.open_folder_entry(&owner,&request.grant,request.index,token()?,token()?)).await.map_err(|_|"无法打开文件夹中的数据文件。")??;
+    Ok(DataSession{token:row.token,name:row.name,size:row.size,max_chunk_bytes:CHUNK_BYTES})
+}
+#[tauri::command]
+pub async fn data_release_folder(window:WebviewWindow,data:State<'_,DataReads>,request:GrantRequest)->Result<bool>{
+    local_data(&window)?;
+    data.release_folder(window.label(),&request.grant)
+}
+
 #[derive(Debug, Serialize)]
 pub struct PdfReference {
     name: String,

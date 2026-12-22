@@ -19,6 +19,12 @@
         !Number.isSafeInteger(row.size)||row.size<0)throw Error('无效的 PDF 文档引用。');
       return Object.freeze({name:row.name,size:row.size});
     },
+    pickDataFolder:()=>invoke('data_pick_folder'),
+    folderPage:request=>invoke('data_folder_page',{request}),
+    folderReadOpen:request=>invoke('data_folder_read_open',{request}),
+    folderReadChunk:request=>invoke('data_read_chunk',{request}),
+    folderReadClose:request=>invoke('data_read_close',{request}),
+    releaseDataFolder:request=>invoke('data_release_folder',{request}),
     async openDataFiles(){
       const picked=await invoke('data_pick_files');
       if(!Array.isArray(picked)||picked.length>32)throw Error('无效的数据文件选择结果。');

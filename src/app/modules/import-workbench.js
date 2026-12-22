@@ -60,17 +60,19 @@ const publishCapabilitySnapshot=(...args)=>deps.windows.publishCapabilitySnapsho
     }[d]||d;
   }
 
-  async function readImportItemText(item,force=false,{full=false}={}){
+  async function readImportItemText(item,force=false,{full=false,quiet=false}={}){
     if(!item)return;
+    const draft=state.importDraft;
     const requested=item.settings?.encoding||'auto';
     const alreadyFull=item.loadedFullEncodingRequest===requested&&!item.previewOnly;
     if(!force&&item.text&&item.loadedEncodingRequest===requested&&(!full||alreadyFull))return;
     item.loading=true;
     item.error='';
-    renderImportFileList();
+    if(!quiet)renderImportFileList();
     try{
       const io=window.DKDSIO;if(!io)throw new Error('Core bounded I/O runtime is unavailable.');
       const result=full?await io.readDataText({path:item.path,encoding:requested}):await io.readDataTextPreview({path:item.path,encoding:requested,maxBytes:384*1024});
+      if(item.directoryLazy&&state.importDraft!==draft){item.loading=false;return;}
       item.text=result.text;
       item.detectedEncoding=result.encoding;
       item.loadedEncodingRequest=requested;
@@ -79,6 +81,9 @@ const publishCapabilitySnapshot=(...args)=>deps.windows.publishCapabilitySnapsho
       item.loadedFullEncodingRequest=!result.truncated?requested:'';
       item.size=result.size;
       item.loading=false;
+      if(item.directoryLazy&&!result.truncated&&String(item.name||'').toLowerCase().endsWith('.json')){
+        try{if(window.DKDSProjectFormat?.isProjectLike?.(JSON.parse(item.text))){item.error='DKDS 工程请使用「打开 DKDS 工程…」。';item.inspection=null;return;}}catch{}
+      }
       recomputeImportItem(item,!item.mappingTouched);
     }catch(err){
       item.loading=false;
@@ -94,7 +99,7 @@ const publishCapabilitySnapshot=(...args)=>deps.windows.publishCapabilitySnapsho
       if(!provider?.inspect)throw new Error(`导入器 ${item?.importerId||'(unknown)'} 不支持预览。`);
       item.importerId=provider.id;
       item.inspection=provider.inspect({
-        name:item.name,path:item.path,text:item.text,encoding:item.detectedEncoding
+        name:item.name,path:item.sourcePath||item.path,text:item.text,encoding:item.detectedEncoding
       },item.settings);
       item.error='';
 
@@ -122,8 +127,17 @@ const publishCapabilitySnapshot=(...args)=>deps.windows.publishCapabilitySnapsho
   async function stageImportMetas(metas=[]){
     metas=(Array.isArray(metas)?metas:[]).filter(meta=>meta?.path);
     if(!metas.length)return false;
+    const draft=state.importDraft;
     for(const meta of metas){
-      let item=state.importDraft.files.find(f=>f.path===meta.path);
+      let item=draft.files.find(f=>f.path===meta.path||(meta.directoryLazy&&f.directoryLazy&&f.sourcePath===meta.sourcePath));
+      if(item&&meta.directoryLazy){
+        const old=item.path;
+        if(old!==meta.path){void window.DKDSIO.releaseSelectedDataFile(old).catch(()=>{});
+          if(draft.activePath===old)draft.activePath=meta.path;
+          if(draft.selectionAnchorPath===old)draft.selectionAnchorPath=meta.path;
+        }
+        Object.assign(item,meta,{text:'',loadedEncodingRequest:'',loadedFullEncodingRequest:'',inspection:null,error:'',loading:false});
+      }
       if(item&&window.DKDSTauriDataHost?.ownsPath(meta.path)){
         // A new native selection may point to a newer revision of the same source.
         Object.assign(item,meta,{text:'',loadedEncodingRequest:'',loadedFullEncodingRequest:'',inspection:null});
@@ -135,18 +149,25 @@ const publishCapabilitySnapshot=(...args)=>deps.windows.publishCapabilitySnapsho
           importerId:provider?.id||'',settings:provider?.defaultOptions?.()||{},inspection:null,
           mappingTouched:false,loading:false,error:''
         };
-        state.importDraft.files.push(item);
+        draft.files.push(item);
       }
     }
-    if(!state.importDraft.activePath)state.importDraft.activePath=metas[0].path;
+    if(!draft.activePath)draft.activePath=metas[0].path;
     renderImportWorkbench();
     // Read sequentially to keep the UI responsive for many instrument files.
     for(const meta of metas){
-      const item=state.importDraft.files.find(f=>f.path===meta.path);
-      await readImportItemText(item);
+      if(state.importDraft!==draft)return false;
+      const item=draft.files.find(f=>f.path===meta.path);
+      if(!item?.directoryLazy||item.path===draft.activePath)await readImportItemText(item);
     }
-    renderImportWorkbench();
+    if(state.importDraft===draft)renderImportWorkbench();
     return true;
+  }
+
+  function loadDirectoryPreview(item){
+    if(!item?.directoryLazy||item.loading||item.inspection||item.error)return;
+    const draft=state.importDraft;
+    void readImportItemText(item).then(()=>{if(state.importDraft===draft&&draft.files.includes(item))renderImportWorkbench();});
   }
 
   async function addImportFiles(){
@@ -158,7 +179,25 @@ const publishCapabilitySnapshot=(...args)=>deps.windows.publishCapabilitySnapsho
   }
 
   async function openDirectoryAuto(){
-    const tree=await window.electronAPI.openDataDirectory?.();
+    if(window.DKDSIO?.canOpenDataFolder?.()){
+      const draft=state.importDraft,store=state.artifactStore,scope=deps.projectTabs.captureProjectScope();
+      if(draft.fileDialogOpen)return false;
+      draft.fileDialogOpen=true;
+      try{
+        const result=await window.DKDSIO.openDataFolder();
+        if(!scope()||state.importDraft!==draft||state.artifactStore!==store){
+          for(const file of result.files)void window.DKDSIO.releaseSelectedDataFile(file.path).catch(()=>{});
+          return false;
+        }
+        if(!result.files.length){setStatus('所选文件夹中没有可读取文件。');return false;}
+        openImportWorkbench();
+        await stageImportMetas(result.files);
+        if(result.skipped)setStatus(`已跳过 ${result.skipped} 个不支持的条目；工程请单独打开。`);
+        return true;
+      }catch(error){setStatus(error?.message||String(error));return false;}
+      finally{draft.fileDialogOpen=false;}
+    }
+    const tree=await window.electronAPI?.openDataDirectory?.();
     if(!tree?.uri)return false;
     const listed=await window.electronAPI.listDataDirectory?.({uri:tree.uri,relativePath:''});
     const files=(Array.isArray(listed?.entries)?listed.entries:Array.isArray(listed)?listed:[]).filter(row=>row&&!row.directory);
@@ -361,7 +400,7 @@ const publishCapabilitySnapshot=(...args)=>deps.windows.publishCapabilitySnapsho
           ${item.loading?'读取中…':
             item.streaming?`流式导入 ${Math.max(0,Math.min(100,Number(item.importProgress)||0)).toFixed(0)}% · ${humanFileSize(item.size)}`:
             item.error?escapeHtml(item.error):
-            `${humanFileSize(item.size)} · ${escapeHtml(item.detectedEncoding||item.settings.encoding)} · ${ins?.headers?.length||0} 列 · ${ins?.rowCount||0} 行${item.previewOnly?'（预览样本）':''} · ${escapeHtml(provider?.name||provider?.id||'导入器')}${layout?` · ${escapeHtml(importLayoutName(layout))}`:''}`}
+            `${humanFileSize(item.size)} · ${escapeHtml(item.detectedEncoding||item.settings.encoding)} · ${ins?.headers?.length||0} 列 · ${ins?.rowCount||0} 行${item.previewOnly?'（预览样本）':''}${item.directoryLazy&&!ins?' · 待预览':''} · ${escapeHtml(provider?.name||provider?.id||'导入器')}${layout?` · ${escapeHtml(importLayoutName(layout))}`:''}`}
         </div>`;
       fileListScope??=window.DKDSUI.createScope('@core/import-files',{root:host});
       const top=el.querySelector('.import-file-top'),name=top.firstElementChild;
@@ -376,7 +415,7 @@ const publishCapabilitySnapshot=(...args)=>deps.windows.publishCapabilitySnapsho
         else item.checked=next;
         state.importDraft.selectionAnchorPath=item.path;
         state.importDraft.activePath=item.path;
-        renderImportWorkbench();
+        renderImportWorkbench();loadDirectoryPreview(item);
       };
       el.onclick=e=>{
         const additive=!!(e.ctrlKey||e.metaKey),range=!!e.shiftKey;
@@ -384,7 +423,7 @@ const publishCapabilitySnapshot=(...args)=>deps.windows.publishCapabilitySnapsho
         if(range&&state.importDraft.selectionAnchorPath)setImportCheckedRange(state.importDraft.selectionAnchorPath,item.path,true);
         else if(additive)item.checked=!item.checked;
         if(!range)state.importDraft.selectionAnchorPath=item.path;
-        renderImportWorkbench();
+        renderImportWorkbench();loadDirectoryPreview(item);
       };
       host.appendChild(el);
       if(focusPath===item.path)check.input.focus({preventScroll:true});
@@ -656,9 +695,10 @@ const publishCapabilitySnapshot=(...args)=>deps.windows.publishCapabilitySnapsho
 
   function renderImportGlobalSummary(){
     const checked=state.importDraft.files.filter(f=>f.checked);
-    let objects=0,errors=0;
+    let objects=0,errors=0,pending=0;
     const providerNames=new Set();
     for(const item of checked){
+      if(item.directoryLazy&&!item.inspection&&!item.error){pending++;continue;}
       if(item.error||!item.inspection){errors++;continue;}
       const provider=providerForImportItem(item);providerNames.add(provider?.name||provider?.id||'导入器');
       if(provider?.id==='flexible-text'){
@@ -672,8 +712,8 @@ const publishCapabilitySnapshot=(...args)=>deps.windows.publishCapabilitySnapsho
     }
     const parserText=providerNames.size?` · ${[...providerNames].join(' / ')}`:'';
     $('#importGlobalSummary').textContent=
-      `${checked.length}/${state.importDraft.files.length} 个文件已勾选 · 预计生成 ${objects} 个数据对象${parserText}${errors?` · ${errors} 个文件需检查`:''}`;
-    $('#importCommitBtn').disabled=!checked.length||checked.every(f=>f.error||!f.inspection);
+      `${checked.length}/${state.importDraft.files.length} 个文件已勾选 · 预计生成 ${objects} 个数据对象${parserText}${pending?` · ${pending} 个文件待预览`:''}${errors?` · ${errors} 个文件需检查`:''}`;
+    $('#importCommitBtn').disabled=!checked.length||checked.every(f=>f.error||(!f.inspection&&!f.directoryLazy));
   }
 
   function renderImportWorkbench(){
@@ -780,11 +820,15 @@ const publishCapabilitySnapshot=(...args)=>deps.windows.publishCapabilitySnapsho
       item.importerTouched=true;
       item.settings=JSON.parse(JSON.stringify(template));
       item.mappingTouched=current.mappingTouched;
+      if(item.directoryLazy){
+        Object.assign(item,{text:'',loadedEncodingRequest:'',loadedFullEncodingRequest:'',inspection:null,error:'',loading:false});
+        continue;
+      }
       await readImportItemText(item,true);
       recomputeImportItem(item,false);
     }
     renderImportWorkbench();
-    setStatus('已将当前解析器和导入设置应用到全部待导入文件；每个文件重新生成了预览。');
+    setStatus('已将当前解析器和导入设置应用到全部待导入文件；文件夹条目按需重新预览。');
   }
 
   async function resetCurrentImportAuto(){
@@ -799,8 +843,11 @@ const publishCapabilitySnapshot=(...args)=>deps.windows.publishCapabilitySnapsho
   }
 
   async function commitImportWorkbench(){
-    const selected=state.importDraft.files.filter(f=>f.checked);if(!selected.length)return;
-    $('#importCommitBtn').disabled=true;state.importDraft.loading=true;
+    const draft=state.importDraft,store=state.artifactStore;
+    const scope=deps.projectTabs.captureProjectScope();
+    const bound=()=>scope()&&state.importDraft===draft&&state.artifactStore===store;
+    const selected=draft.files.filter(f=>f.checked);if(!selected.length)return;
+    $('#importCommitBtn').disabled=true;draft.loading=true;
     const controller=importStream.begin();
     try{
       const beforeArtifactRows=snapshotArtifactRows(),artifactRows=[],reports=[];
@@ -808,19 +855,30 @@ const publishCapabilitySnapshot=(...args)=>deps.windows.publishCapabilitySnapsho
       const assignmentUnion=(previous=[])=>{const prior=(Array.isArray(previous)?previous:[]).map(String).filter(Boolean);return prior.includes('*')?['*']:[...new Set([...prior,...requestedAssignments])];};
       const priorArtifacts=state.artifactStore?.list?.({includeTransient:true})||[];
       const priorArtifactAssignments=(sourcePath,importerId,seriesPath='')=>{const rows=priorArtifacts.filter(a=>a?.metadata?.importedSource===true&&String(a?.source?.path||'')===String(sourcePath)&&String(a?.metadata?.importerId||'')===String(importerId)&&(seriesPath?String(a?.metadata?.seriesPath||a.id)===String(seriesPath):true));const out=new Set();for(const a of rows)for(const id of (Array.isArray(a?.metadata?.dataAssignments)?a.metadata.dataAssignments:[]))out.add(String(id));return [...out];};
-      let batchSequenceIndex=0;
+      let batchSequenceIndex=0,skippedLazy=0,lastFolderRender=0;
       for(const item of selected){
-        if(controller.signal.aborted)throw new DOMException('Import aborted.','AbortError');
+        if(controller.signal.aborted||!bound())throw new DOMException('Import aborted.','AbortError');
+        if(item.directoryLazy){
+          const json=String(item.name||'').toLowerCase().endsWith('.json');
+          if(!item.inspection||(json&&item.previewOnly))await readImportItemText(item,false,{full:json,quiet:true});
+          if(!bound())throw new DOMException('Import aborted.','AbortError');
+          if(item.error||!item.inspection){skippedLazy++;continue;}
+        }
         const provider=providerForImportItem(item);if(!provider)continue;
         if(typeof provider.parseArtifacts!=='function'&&typeof provider.createStreamParser!=='function')throw new Error(`导入器 ${provider.name||provider.id} 未实现 canonical parseArtifacts/createStreamParser 契约。`);
-        const result=await importStream.parseItem({item,provider,signal:controller.signal,render:renderImportFileList,readFull:()=>readImportItemText(item,false,{full:true})}),rows=Array.isArray(result?.artifacts)?result.artifacts:[];
+        const renderProgress=()=>{if(!bound())return;if(!item.directoryLazy||Date.now()-lastFolderRender>220){lastFolderRender=Date.now();renderImportFileList();}};
+        const result=await importStream.parseItem({item,provider,signal:controller.signal,render:renderProgress,readFull:()=>readImportItemText(item,false,{full:true,quiet:!!item.directoryLazy})}),rows=Array.isArray(result?.artifacts)?result.artifacts:[];
+        if(!bound())throw new DOMException('Import aborted.','AbortError');
+        const sourcePath=item.sourcePath||item.path;
         for(const raw of rows){
-          if(!window.DKDSData?.isArtifact?.(raw))continue;const artifact=window.DKDSData.deepClone(raw),seriesPath=String(artifact?.metadata?.seriesPath||artifact.id),specific=priorArtifactAssignments(item.path,provider.id,seriesPath),previous=specific.length?specific:priorArtifactAssignments(item.path,provider.id),acquisition=importStream.acquisitionMetadata(artifact,item,batchSequenceIndex);
+          if(!window.DKDSData?.isArtifact?.(raw))continue;const artifact=window.DKDSData.deepClone(raw),seriesPath=String(artifact?.metadata?.seriesPath||artifact.id),specific=priorArtifactAssignments(sourcePath,provider.id,seriesPath),previous=specific.length?specific:priorArtifactAssignments(sourcePath,provider.id),acquisition=importStream.acquisitionMetadata(artifact,item,batchSequenceIndex);
           artifact.transient=false;artifact.metadata={...(artifact.metadata||{}),importedSource:true,importerId:provider.id,dataAssignments:assignmentUnion(previous),acquisition};
-          artifact.source={...(artifact.source||{}),path:String(artifact?.source?.path||item.path),name:String(artifact?.source?.name||item.name),encoding:String(artifact?.source?.encoding||item.detectedEncoding||'auto')};artifactRows.push({artifact,sourcePath:item.path,providerId:provider.id});batchSequenceIndex++;
+          artifact.source={...(artifact.source||{}),path:String(artifact?.source?.path||sourcePath),name:String(artifact?.source?.name||item.name),encoding:String(artifact?.source?.encoding||item.detectedEncoding||'auto')};artifactRows.push({artifact,sourcePath,providerId:provider.id});batchSequenceIndex++;
         }
+        if(item.directoryLazy&&item.path!==draft.activePath){item.text='';item.inspection=null;item.loadedEncodingRequest='';item.loadedFullEncodingRequest='';}
         if(rows.length)reports.push(`${item.name}: ${rows.length} 个 ${provider.name||provider.id} 数据对象`);
       }
+      if(!bound()||controller.signal.aborted)throw new DOMException('Import aborted.','AbortError');
       if(!artifactRows.length){setStatus('没有生成可导入的数据。请检查解析器、跳行、编码或分隔符设置。');return;}
       const nextKeys=new Set(artifactRows.map(row=>String(row.artifact.id))),importedPairs=new Set(artifactRows.map(row=>`${row.providerId}\n${row.sourcePath}`));
       const stale=(state.artifactStore?.list?.({includeTransient:true})||[]).filter(a=>a?.metadata?.importedSource===true&&importedPairs.has(`${String(a?.metadata?.importerId||'')}\n${String(a?.source?.path||'')}`)&&!nextKeys.has(String(a.id))),removeIds=new Set();
@@ -828,9 +886,8 @@ const publishCapabilitySnapshot=(...args)=>deps.windows.publishCapabilitySnapsho
       state.artifactStore?.batch?.(api=>{for(const id of [...removeIds].reverse())api.remove?.(id);for(const row of artifactRows)api.upsert?.(row.artifact);});
       const importDelta=diffArtifactRows(beforeArtifactRows);window.DKDSPlugins?.events?.emit?.('data:artifacts-changed',{type:'import',artifactDelta:importDelta,artifacts:state.artifactStore?.list?.({includeTransient:true})||[]});pushArtifactDeltaToActivityWindows(importDelta,'import');void publishCapabilitySnapshot();
       if(artifactRows.some(row=>String(row.artifact?.semanticType||'')==='science.transport.iv'))clearMainView(false);renderAll();refreshOpenAnalysisPage();captureActiveProjectTab();
-      if(window.DKDSTauriDataHost)for(const {path} of state.importDraft.files)
-        void window.DKDSIO.releaseSelectedDataFile(path).catch(()=>{});
-      state.importDraft.files=[];state.importDraft.activePath=null;state.importDraft.targets=null;state.importDraft.scope=null;state.importDraft.selectionAnchorPath=null;state.importDraft.columnFieldFilter='';closeImportWorkbench();setStatus(`导入完成：${reports.join('；')}。`);
+      for(const item of draft.files)if(window.DKDSTauriDataHost||item.directoryLazy)void window.DKDSIO.releaseSelectedDataFile(item.path).catch(()=>{});
+      state.importDraft.files=[];state.importDraft.activePath=null;state.importDraft.targets=null;state.importDraft.scope=null;state.importDraft.selectionAnchorPath=null;state.importDraft.columnFieldFilter='';closeImportWorkbench();setStatus(`导入完成：${reports.join('；')}。${skippedLazy?` 已跳过 ${skippedLazy} 个无法导入的文件。`:''}`);
     }catch(err){
       const aborted=err?.name==='AbortError'||controller.signal.aborted;
       if(!aborted)console.error(err);
@@ -838,7 +895,7 @@ const publishCapabilitySnapshot=(...args)=>deps.windows.publishCapabilitySnapsho
     }finally{
       importStream.finish(controller);
       for(const item of selected){item.streaming=false;item.importProgress=0;}
-      state.importDraft.loading=false;$('#importCommitBtn').disabled=false;renderImportFileList();
+      draft.loading=false;if(bound()){$('#importCommitBtn').disabled=false;renderImportFileList();}
     }
   }
 
