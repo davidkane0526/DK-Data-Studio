@@ -1,0 +1,44 @@
+name: Electron native folder batch import (unpublished)
+on:
+  push:
+    branches: [feat/tauri-rust-desktop]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  proof:
+    if: github.repository == 'davidkane0526/DK-Data-Studio' && github.ref == 'refs/heads/feat/tauri-rust-desktop' && (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[electron-folder-proof]'))
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          path: fixture
+      - uses: actions/checkout@v4
+        with:
+          ref: f476389ce53a2f287282f1a77cfb0e4cecf0ba67
+          persist-credentials: false
+          path: folder-electron-app
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Build disposable Electron owner and prove actual folder picker
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          if (!$IsWindows -or $env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted') { throw 'Disposable Windows runner only.' }
+          if (Test-Path -LiteralPath 'C:\S4200') { throw 'No KULT or instrument tooling in this proof.' }
+          $app = Join-Path $env:GITHUB_WORKSPACE 'folder-electron-app'
+          $stage = Join-Path $env:GITHUB_WORKSPACE 'fixture/scripts/stage-electron-folder-proof.cjs'
+          $proof = Join-Path $env:GITHUB_WORKSPACE 'fixture/scripts/electron-folder-native-proof.ps1'
+          Push-Location $app
+          try {
+            npm install --no-package-lock --no-audit --no-fund
+            node --test tests/data-folder-grants.test.cjs tests/folder-io-runtime.test.cjs
+            node $stage
+            node scripts/prepare-dev-start.js
+            npm run styles:build
+            pwsh -NoProfile -File $proof -ExePath (Join-Path $app 'node_modules/electron/dist/electron.exe') -AppPath $app
+          } finally { Pop-Location }
