@@ -4,6 +4,15 @@ use serde::Deserialize;
 
 pub(crate) const TARGET: &str = "http://tauri.localhost/src/index.html";
 
+// The released Windows preview already builds with experimental-top to
+// support dedicated windows. Standard presentation needs no launch-time
+// opt-in after native attestation; it is unavailable in builds without TOP,
+// and the independently selected LAN route keeps its separate opt-in.
+#[cfg(any(windows, test))]
+fn standard_selected(top_enabled: bool, lan_selected: bool) -> bool {
+    top_enabled && !lan_selected
+}
+
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct Document {
     navigation: u64,
@@ -89,9 +98,7 @@ mod native {
     thread_local!{static OBSERVER:RefCell<Option<Observer>>=const{RefCell::new(None)};}
 
     pub(crate) fn selected()->bool {
-        cfg!(feature="experimental-top")
-            && std::env::args_os().any(|arg|arg=="--experimental-standard-top-presentation-action")
-            && !crate::lan_project_native::selected()
+        standard_selected(cfg!(feature="experimental-top"), crate::lan_project_native::selected())
     }
     fn clear(nav:&Arc<Mutex<Navigation>>){
         if let Ok(mut slot)=nav.lock(){slot.clear();}
@@ -197,6 +204,13 @@ mod native {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn normal_top_build_uses_standard_owner_without_broadening_other_routes(){
+        assert!(standard_selected(true,false));
+        assert!(!standard_selected(true,true));
+        assert!(!standard_selected(false,false));
+        assert!(!standard_selected(false,true));
+    }
     #[test]
     fn later_navigation_cannot_take_an_older_completion_or_generation(){
         let mut nav=Navigation::default();

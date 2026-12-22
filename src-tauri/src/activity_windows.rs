@@ -409,7 +409,8 @@ fn presentation_selected() -> bool {
     { false }
 }
 
-// Standard observer mode has no independently attested mount generation yet.
+// Only StandardAttested has a usable native mount generation. The
+// read-only Standard fallback must never acquire a presentation lease.
 fn presentation_scope(owner: &ObservationMain, project: &str, tab: &str, child: &str,
     epoch: u64, activity: &str) -> Option<crate::activity_presentation_action::Scope> {
     if !presentation_selected(){return None;}

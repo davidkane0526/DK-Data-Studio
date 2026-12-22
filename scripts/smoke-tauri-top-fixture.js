@@ -395,7 +395,9 @@
        location.href!=='http://tauri.localhost/src/index.html?dkdsNativeOwner=1')
        throw Error('Expected exact native-attested owner mode without unintended LAN intake.');
     const kernel=await waitFor('actual presentation owner',()=>window.DKDSTauriActivityHost?.experimentalEnabled&&document.querySelector('#dataCenterSystemBtn')&&window.DKDSKernel);
-    const call=(id,args)=>kernel.call(id,args,{source:'view'});
+    // Exercise the same Core authorization and argument validation as MCP,
+    // not the local-view bypass, for every attempted semantic action.
+    const call=(id,args)=>kernel.call(id,args,{source:id==='ui.action.invoke'?'mcp':'view'});
     const list=()=>call('data.artifacts.list',{kind:'data.table'});
     const prior=JSON.stringify(await list());
     presentationFixtureStage='main-acl';
@@ -408,6 +410,11 @@
     const focus=await invoke('top_fixture_report',{passed:false,message:'',focusRole:'data-center'});
     if(!focus?.foreground||!focus?.documentFocus)throw Error('Owned native focus was not established.');
     presentationFixtureStage='observe';
+    // Even in the normal Standard route, guessing a known action and child
+    // reference cannot authorize it before the native-scoped observation.
+    const guessed=await call('ui.action.invoke',{id:'data-center.selection.multi',itemId:'enable',
+      activityId:'data-center',windowId:'renderer-tauri-read-only-observation',controlRef:'c1'});
+    if(guessed?.ok===true)throw Error('Presentation action executed without a fresh observation.');
     const observed=await (async()=>{
       for(let i=0;i<8;i++){
         const row=await call('ui.controls.tree',{renderer:'focused',semantic:'data-center.selection.multi',limit:2});

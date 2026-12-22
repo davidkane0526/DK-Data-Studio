@@ -23,7 +23,8 @@ function cleanup(root,temp,closed,remove=fs.rmSync){
 function buildLaunch(home,exe,mode,env){
  if(!['lan-witness','standard-owner'].includes(mode))throw Error('Unsupported TOP proof mode');
  const mkdir=name=>{const dir=path.join(home,name);fs.mkdirSync(dir);return dir;};
- const flags=mode==='standard-owner'?['--experimental-standard-top-presentation-action']:
+ // Exercise the normal packaged Standard path: no command-line action opt-in.
+ const flags=mode==='standard-owner'?[]:
   ['--experimental-lan-current-project','--experimental-top-presentation-action'];
  const options={env:{...env,RUNNER_ENVIRONMENT:env.DKDS_TOP_FOCUS_RUNNER,
    APPDATA:mkdir('roaming'),LOCALAPPDATA:mkdir('local'),WEBVIEW2_USER_DATA_FOLDER:mkdir('webview'),

@@ -23,12 +23,12 @@ test('locked files never hide proof result and unclosed or foreign profiles are 
  assert.equal(cleanup(root,parent,true,()=>{}),'removed');
 });
 
-test('construct actual launch command and create owned profiles for both modes',()=>{
+test('construct actual launch command, no flags for Standard, and owned profiles for both modes',()=>{
  const fs=require('node:fs'),os=require('node:os');
  const fixture=fs.mkdtempSync(path.join(os.tmpdir(),'dkds-top-presentation-test-'));
  try{
   for(const [mode,expected,standard] of [
-   ['standard-owner',['--experimental-standard-top-presentation-action'],'1'],
+   ['standard-owner',[],'1'],
    ['lan-witness',['--experimental-lan-current-project','--experimental-top-presentation-action'],'0']
   ]){
    const root=fs.mkdtempSync(path.join(fixture,'dkds-top-presentation-'));
@@ -45,4 +45,25 @@ test('construct actual launch command and create owned profiles for both modes',
    assert.equal(env.APPDATA,'not selected');assert.equal(options.timeout,115000);
   }
  }finally{fs.rmSync(fixture,{recursive:true,force:true});}
+});
+
+test('the native fixture exercises automated source; protected products still deny generic UI actions',()=>{
+ const vm=require('node:vm'),fs=require('node:fs');
+ const read=rel=>fs.readFileSync(path.resolve(__dirname,'..',rel),'utf8');
+ const fixture=read('scripts/smoke-tauri-top-fixture.js');
+ assert.match(fixture,/source:id==='ui\.action\.invoke'\?'mcp':'view'/);
+ const policySource=read('src/core/host/automation-data-policy.js');
+ const window={DKDSProduct:{protectExistingData:true}};
+ vm.runInNewContext(policySource,{window});
+ const policy=window.DKDSAutomationDataPolicy,descriptor={id:'ui.action.invoke',readOnly:false};
+ for(const action of [
+  {id:'data-center.selection.multi',itemId:'enable',activityId:'data-center',controlRef:'c1',windowId:'renderer-tauri-read-only-observation'},
+  {id:'data.artifacts.remove',itemId:'delete'},
+  {id:'other.presentation',itemId:'open'}
+ ]){
+  assert.throws(()=>policy.check(null,descriptor.id,action,descriptor),err=>err.code==='EXISTING_DATA_PROTECTED');
+ }
+ assert.doesNotThrow(()=>policy.check(null,'ui.controls.tree',{}, {readOnly:true}));
+ window.DKDSProduct.protectExistingData=false;
+ assert.doesNotThrow(()=>policy.check(null,descriptor.id,{},descriptor));
 });
