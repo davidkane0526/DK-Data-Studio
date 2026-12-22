@@ -27,7 +27,8 @@
     floatingChrome:{surface:'role.floating.surface',surfaceHover:'surfaceHover',surfaceActive:'activeSurface',surfaceSelected:'selectionSurface',text:'role.floating.text',textSoft:'muted',textActive:'activeText',textSelected:'selectionText',border:'role.floating.border',borderHover:'controlBorder',borderActive:'selectionBorder',indicator:'accentAlt',shadow:'var(--dkui-shadow-1)',shadowHover:'var(--dkui-shadow-1)',shadowActive:'var(--dkui-shadow-1)',shadowSelected:'var(--dkui-shadow-1)',radius:'var(--dkui-radius)'},
     field:{surface:'controlBg',surfaceHover:'controlHover',surfaceActive:'controlBg',surfaceSelected:'controlBg',text:'text',textSoft:'muted',textActive:'text',textSelected:'text',border:'controlBorder',borderHover:'controlBorderHover',borderActive:'accent',indicator:'focus',...DEPTH_FALLBACK}
   });
-  const kebab=value=>String(value||'').replace(/[A-Z]/g,m=>`-${m.toLowerCase()}`);
+  const kebabCache=new Map();
+  const kebab=value=>{const text=String(value||'');if(kebabCache.has(text))return kebabCache.get(text);const css=text.replace(/[A-Z]/g,m=>`-${m.toLowerCase()}`);if(kebabCache.size<256)kebabCache.set(text,css);return css;};
   const cssVar=(component,slot)=>`--dkui-component-${kebab(component)}-${kebab(slot)}`;
   const variantCssVar=(component,variant,slot)=>`--dkui-component-${kebab(component)}-variant-${kebab(variant)}-${kebab(slot)}`;
   const fallbackValue=(component,slot)=>{
@@ -63,17 +64,32 @@
     const variantRow=variantDelta(baseRow,row,variant);
     return {profile,baseRow,row,variantRow,context,role,materialContext};
   }
-  function clearElementVars(target,id){
+  // Only reconcile tokens owned by this runtime. A freshly cloned node may
+  // already contain old inline component tokens, so inspect those once; never
+  // enumerate all possible component×variant×slot names per assignment.
+  const appliedTokens=new WeakMap(),ownedTokenNames=new Set();
+  for(const component of Object.keys(COMPONENTS))for(const slot of SLOT_KEYS){
+    ownedTokenNames.add(cssVar(component,slot));
+    for(const variant of VARIANTS)ownedTokenNames.add(variantCssVar(component,variant,slot));
+  }
+  function reconcileElementVars(target,desired){
     if(!target?.style)return;
-    for(const slot of SLOT_KEYS){removeAppearanceToken(target,cssVar(id,slot));for(const variant of VARIANTS)removeAppearanceToken(target,variantCssVar(id,variant,slot));}
+    const tracked=appliedTokens.get(target);
+    const previous=tracked||new Set(Array.from({length:target.style.length},(_,i)=>target.style.item(i)).filter(token=>ownedTokenNames.has(token)));
+    for(const token of previous)if(!desired.has(token)&&target.style.getPropertyValue(token)!=='')removeAppearanceToken(target,token);
+    for(const [token,value] of desired){
+      if(!tracked||!tracked.has(token)||target.style.getPropertyValue(token).trim()!==value.trim())appearanceToken(target,token,value);
+    }
+    appliedTokens.set(target,new Set(desired.keys()));
   }
   const setData=(target,key,value)=>{const next=String(value??'');if(String(target?.dataset?.[key]??'')===next)return false;target.dataset[key]=next;return true;};
   const clearData=(target,key)=>{if(!target?.dataset||target.dataset[key]===undefined)return false;delete target.dataset[key];return true;};
   function applyElement(target){
-    const match=Semantic.resolveComponent(target);if(!match||match.target!==target)return false;
-    const id=match.id,variant=Semantic.variantOf(target,id),resolved=themeResolved(target,id,variant);clearElementVars(target,id);
-    for(const slot of SLOT_KEYS){const value=resolved.baseRow?.[slot];if(value!==undefined&&value!=='')appearanceToken(target,cssVar(id,slot),String(value));}
-    if(variant)for(const slot of SLOT_KEYS){const value=resolved.variantRow?.[slot];if(value!==undefined&&value!=='')appearanceToken(target,variantCssVar(id,variant,slot),String(value));}
+    const match=Semantic.resolveComponent(target);if(!match||match.target!==target){if(appliedTokens.has(target))reconcileElementVars(target,new Map());return false;}
+    const id=match.id,variant=Semantic.variantOf(target,id),resolved=themeResolved(target,id,variant),desired=new Map();
+    for(const slot of SLOT_KEYS){const value=resolved.baseRow?.[slot];if(value!==undefined&&value!=='')desired.set(cssVar(id,slot),String(value));}
+    if(variant)for(const slot of SLOT_KEYS){const value=resolved.variantRow?.[slot];if(value!==undefined&&value!=='')desired.set(variantCssVar(id,variant,slot),String(value));}
+    reconcileElementVars(target,desired);
     setData(target,'dkdsComponentContext',resolved.context||'standalone');setData(target,'dkdsComponentContextOwner','core-runtime');
     if(resolved.role)setData(target,'dkdsComponentMaterialRole',resolved.role);else clearData(target,'dkdsComponentMaterialRole');
     if(resolved.materialContext)setData(target,'dkdsComponentMaterialContext',resolved.materialContext);else clearData(target,'dkdsComponentMaterialContext');

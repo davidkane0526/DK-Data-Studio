@@ -5,10 +5,15 @@
     typeFilter:'all',
     query:'',
     busy:new Set(),
-    bound:false
+    bound:false,
+    dirty:true,
+    pendingTop:false,
+    renderFrame:false,
+    settleGeneration:0
   };
 
   const $ = selector => document.querySelector(selector);
+  const managerVisible=()=>{const page=$('#pluginManagerPage');return !!page&&!page.classList.contains('hidden');};
 
 
   function escapeHtml(value) {
@@ -182,9 +187,11 @@
   }
 
   function scheduleViewportRepair(){
+    if(!managerVisible())return;
     requestAnimationFrame(()=>{
+      if(!managerVisible())return;
       state.host?.syncAnalysisPageViewport?.();
-      requestAnimationFrame(()=>{state.host?.syncAnalysisPageViewport?.();clampManagerScroll(pluginManagerScroller());});
+      requestAnimationFrame(()=>{if(managerVisible()){state.host?.syncAnalysisPageViewport?.();clampManagerScroll(pluginManagerScroller());}});
     });
   }
 
@@ -238,10 +245,11 @@
 
   function settleManagerAtTop(frames=12){
     const scroller=pluginManagerScroller();
-    if(!scroller)return;
+    if(!scroller||!managerVisible())return;
+    const generation=++state.settleGeneration;
     let remaining=Math.max(1,Number(frames)||1);
     const step=()=>{
-      if(!scroller.isConnected)return;
+      if(generation!==state.settleGeneration||!scroller.isConnected||!managerVisible())return;
       resetManagerScrollChain();
       state.host?.syncAnalysisPageViewport?.();
       if(--remaining>0)requestAnimationFrame(step);
@@ -253,6 +261,7 @@
     if(!snapshot?.scroller)return;
     const apply=()=>{
       const scroller=snapshot.scroller;
+      if(!managerVisible()||!scroller.isConnected)return;
       if(top){
         scroller.scrollTop=0;
       }else{
@@ -294,11 +303,14 @@
 
 
   function renderList(options={}) {
+    if(options.scroll==='top')state.pendingTop=true;
+    if(!managerVisible()){state.dirty=true;return;}
     const list=$('#pluginManagerList');
     if(!list)return;
     const anchorPluginId=String(options.anchorPluginId||'');
     const scrollSnapshot=captureManagerScroll(anchorPluginId);
-    const resetScroll=options.scroll==='top';
+    const resetScroll=state.pendingTop;
+    state.dirty=false;state.pendingTop=false;
     const all=window.DKDSPlugins?.manager?.list?.()||[];
     const installSupported=!!window.DKDSPlugins?.external?.available?.();
     const installBtn=$('#pluginManagerInstallBtn');if(installBtn){
@@ -318,7 +330,7 @@
     if(note&&typeof readResourceStatus==='function'){
       const base=note.innerHTML;
       Promise.resolve().then(()=>readResourceStatus()).then(rows=>{
-        if(note.innerHTML!==base||!Array.isArray(rows))return;
+        if(!managerVisible()||note.innerHTML!==base||!Array.isArray(rows))return;
         const labels={'installed':'已安装','waiting-idle':'等待关闭 KXCI / Clarius','not-local':'需在仪器 Windows 上安装','downloading':'下载中','installing':'后台安装中','failed':'安装失败','unavailable':'资源不可用'};
         const visible=rows.filter(r=>r?.pluginId==='com.dkts.keithley-4200'&&labels[r.state]);
         if(visible.length)note.innerHTML=base+'<br><strong>4200A KULT 资源：</strong>'+visible.map(r=>escapeHtml(labels[r.state])).join('；');
@@ -601,7 +613,6 @@
       await (window.DKDSPlugins?.manager?.refresh?.()||window.DKDSPlugins?.ensureReady?.({includeExternal:true,reason:'plugin-manager-refresh'}));
       window.DKDSPlugins?.activities?.refresh?.();
       renderList({scroll:'top'});
-      settleManagerAtTop();
       if(!silent){
         const count=window.DKDSPlugins?.manager?.list?.().length||0;
         state.host?.setStatus?.(`插件目录已刷新：${count} 个当前合同插件。`);
@@ -621,7 +632,6 @@
     const scroller=pluginManagerScroller();
     if(scroller)scroller.scrollTop=0;
     renderList({scroll:'top'});
-    settleManagerAtTop();
     // Opening the manager is also an explicit request to inspect the complete
     // plugin catalog. Finish any background staging without blocking the panel.
     void refreshManager({silent:true});
@@ -675,19 +685,27 @@
     // deterministic than preserving a stale card anchor across a lifecycle
     // transition and fixes the large blank lower viewport seen after disabling
     // or closing a plugin.
-    const renderAfterLifecycleChange=()=>{
-      const page=$('#pluginManagerPage');
-      if(page&&!page.classList.contains('hidden')){
-        resetManagerScrollChain();
-        state.host?.openAnalysisPage?.('pluginManagerPage');
-      }
-      renderList({scroll:'top'});
-      settleManagerAtTop();
+    // Hidden manager pages only mark their catalogue dirty. The first real
+    // open repaints current data; rapid visible lifecycle events coalesce to
+    // one frame. A delayed frame must never reset another page's viewport.
+    const queueManagerPaint=(top=false)=>{
+      state.dirty=true;if(top)state.pendingTop=true;
+      if(!managerVisible()||state.renderFrame)return;
+      state.renderFrame=true;
+      requestAnimationFrame(()=>{
+        try{
+          if(!managerVisible()||!state.dirty)return;
+          if(state.pendingTop)resetManagerScrollChain();
+          renderList({scroll:state.pendingTop?'top':undefined});
+        }finally{state.renderFrame=false;}
+      });
     };
+    const renderAfterLifecycleChange=()=>{queueManagerPaint(true);};
     window.DKDSPlugins?.events?.on?.('plugin:manager-changed',renderAfterLifecycleChange);
     window.DKDSPlugins?.events?.on?.('plugin:state-changed',renderAfterLifecycleChange);
     window.DKDSPlugins?.events?.on?.('plugins:ready',renderAfterLifecycleChange);
-    window.addEventListener?.('dkds:theme-profile-changed',()=>{const page=$('#pluginManagerPage');if(page&&!page.classList.contains('hidden'))renderList();});
+    window.DKDSPlugins?.events?.on?.('analysis:opened',event=>{if(event?.id==='pluginManagerPage')queueManagerPaint();});
+    window.addEventListener?.('dkds:theme-profile-changed',()=>queueManagerPaint());
   }
 
   window.DKDSPluginManagerUI={
