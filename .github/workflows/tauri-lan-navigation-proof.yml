@@ -1,0 +1,31 @@
+name: DKDS Windows WebView2 navigation witness (unpublished)
+on:
+  push:
+    branches: [feat/tauri-rust-desktop]
+permissions:
+  contents: read
+jobs:
+  observe:
+    if: github.repository == 'davidkane0526/DK-Data-Studio' && contains(github.event.head_commit.message, '[lan-navigation-witness-proof]')
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install Rust and compile exact COM fixture
+        shell: pwsh
+        run: |
+          rustup toolchain install stable --profile minimal
+          if ($LASTEXITCODE -ne 0) { throw 'Rust setup failed.' }
+          cargo +stable test --locked --manifest-path tests/fixtures/webview2-navigation-proof/Cargo.toml -- --nocapture
+          if ($LASTEXITCODE -ne 0) { throw 'Native navigation state tests failed.' }
+      - name: Observe real native NavigationIds on disposable loopback
+        shell: pwsh
+        env:
+          DKDS_NATIVE_NAV_PROOF: '1'
+        run: |
+          $env:DKDS_NAV_PROFILE = Join-Path $env:RUNNER_TEMP ("dkds-nav-" + [Guid]::NewGuid().ToString("N"))
+          if (Test-Path $env:DKDS_NAV_PROFILE) { throw 'Unexpected existing profile.' }
+          cargo +stable test --locked --manifest-path tests/fixtures/webview2-navigation-proof/Cargo.toml real_navigation_ids_and_reload -- --ignored --nocapture
+          if ($LASTEXITCODE -ne 0) { throw 'Real WebView2 navigation witness did not pass.' }
