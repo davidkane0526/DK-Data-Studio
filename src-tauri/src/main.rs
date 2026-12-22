@@ -12,6 +12,8 @@ mod mcp_config;
 mod mcp_host;
 mod lan_web;
 mod lan_project_owner;
+#[cfg(test)]
+mod lan_project_snapshot;
 mod lan_web_ipc;
 mod mcp_http;
 mod mcp_ipc;

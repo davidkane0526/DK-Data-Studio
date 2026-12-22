@@ -56,3 +56,21 @@ test('wide tables explicitly report omitted numeric columns and never read more 
   assert.equal(p.rows({artifactId:'wide',revision:wide.revision,start:0,limit:1}).values[0].length,32);
   assert.equal(f.reads.length,32);
 });
+
+test('explicit workflow descriptor owner projects only names, page type and stable IDs',()=>{
+ const f=fixture();let rows=[{id:'flow',name:'Flow',secret:'private',pages:[{id:'test',name:'Measurement',testType:'Pulse',settings:{credential:'private'}}]}];
+ const reader=()=>rows;f.replace({readWorkflowDescriptors:reader});const p=f.make();
+ assert.deepEqual(p.catalog().workflows,[{id:'flow',name:'Flow',pages:[{id:'test',name:'Measurement',testType:'Pulse'}]}]);
+ assert.doesNotMatch(JSON.stringify(p.catalog()),/private|credential/);
+ rows=[{id:'flow',pages:[{id:'test',testType:'Pulse'},{id:'test',testType:'DC'}]}];
+ assert.throws(()=>p.catalog(),/workflow page/);
+ f.replace({readWorkflowDescriptors:()=>[]});assert.throws(()=>p.catalog(),/expired/);
+});
+
+test('descriptor labels never coerce arbitrary objects or accept sparse arrays and C1 controls',()=>{
+ const f=fixture();let coerced=false,rows=[{id:'flow',name:{toString(){coerced=true;return 'private'}},pages:[]}];
+ f.replace({readWorkflowDescriptors:()=>rows});const p=f.make();assert.throws(()=>p.catalog(),/Invalid desktop workflow/);assert.equal(coerced,false);
+ rows=Array(1);assert.throws(()=>p.catalog(),/Invalid desktop workflow/);
+ rows=[{id:'flow',pages:[{id:'page',testType:'\u0085'}]}];assert.throws(()=>p.catalog(),/workflow page/);
+ rows=[{id:'flow',name:'name\u0085',pages:[{id:'page',testType:'Pulse'}]}];assert.equal(p.catalog().workflows[0].name,'name ');
+});
