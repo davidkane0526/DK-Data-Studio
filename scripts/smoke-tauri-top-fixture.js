@@ -13,8 +13,8 @@
   const device=(action,options={})=>invoke('device_fixture',{request:{action,...options}});
   async function mustReject(task,text){if(await task.then(()=>true,()=>false))throw Error(text);}
   const voltage=()=>window.DKDSPlugins?.project?.serialize?.({})?.[plugin]?.[activity]?.channels?.Vd?.params?.voltageMax;
-  async function waitFor(label, read){
-    const deadline=Date.now()+25000;
+  async function waitFor(label, read, timeout=25000){
+    const deadline=Date.now()+timeout;
     while(Date.now()<deadline){
       if(events.has('failed'))throw Error(String(events.get('failed')));
       const result=read();
@@ -361,8 +361,118 @@
     await waitFor('owner confirmed no handback before close',()=>events.has('dc-top-close'));
     query('#pluginWindowCloseBtn').click();
   }
+  async function testFocusedTopObservation(){
+    const dc='data-center', known='data-center.selection.multi', pulse=activity;
+    const query=selector=>document.querySelector(selector);
+    if(!main){
+      const child=await waitFor('observation child ready',()=>{
+        const info=window.DKDSPluginWindowDiagnostics?.snapshot?.();
+        return document.body?.dataset.dkdsNativeTopReady==='true'&&info?.activityOpened&&info.activeActivityId;
+      });
+      if(![dc,pulse].includes(child))throw Error('Unexpected observation fixture child');
+      if(await window.DKDSTauriActivityHost.observationEligible!==true)throw Error('Bundled Ready child not admitted');
+      await mustReject(invoke('activity_controls_inspect',{projectId:'scratch',tabId:'scratch',args:{limit:2}}),
+        'Dedicated child received main-only inspect permission');
+      if(child===dc){
+        const control=await waitFor('Data Center real multi-select button',()=>query('#dcMultiSelectBtn'));
+        if(control.getAttribute('aria-pressed')!=='false')throw Error('Unexpected multi-select baseline');
+        // An admitted reload destroys this closure, so only the original
+        // document can report that its exact DOM node survived.
+        channel.postMessage({type:'observation-ready-'+child});
+        await waitFor('request actual child reload',()=>events.has('observation-reload'),55000);
+        window.location.reload();
+        await pause(850);
+        if(!control.isConnected||control!==query('#dcMultiSelectBtn')||control.getAttribute('aria-pressed')!=='false'){
+          throw Error('Reload replaced the original control or observation changed its state');
+        }
+        channel.postMessage({type:'observation-reload-blocked'});
+      }else channel.postMessage({type:'observation-ready-'+child});
+      await waitFor('close observed child',()=>events.has('observation-close-'+child),55000);
+      if(child===dc&&query('#dcMultiSelectBtn')?.getAttribute('aria-pressed')!=='false'){
+        throw Error('Observation invoked the data-centre action');
+      }
+      query('#pluginWindowCloseBtn').click();
+      return;
+    }
+    const host=window.DKDSTauriActivityHost;
+    const kernel=await waitFor('observation owner ready',()=>host?.experimentalEnabled&&
+      query('#projectTabs .project-tab.selected')&&window.DKDSPlugins?.activities?.list?.().some(row=>row.id===dc)&&window.DKDSKernel);
+    const call=(id,args={})=>kernel.call(id,args,{source:'view'});
+    const tab=()=>query('#projectTabs .project-tab.selected')?.dataset.tabId;
+    const inspect=semantic=>call('ui.controls.tree',{renderer:'focused',semantic,limit:2,includeOffscreen:true});
+    async function actual(label,read,accept){
+      let last;
+      for(let i=0;i<8;i++){
+        if(events.has('failed'))throw Error(String(events.get('failed')));
+        last=await read();
+        if(accept(last))return last;
+        await pause(170);
+      }
+      throw Error(label+' missing; state='+String(last?.state||last?.selection)+' reason='+String(last?.reason||'none')+
+        ' frame='+String(last?.frame?.activity||last?.frame?.kind||'none')+' nodes='+String(last?.nodes?.length||0));
+    }
+    const observed=(r,owner,key,names)=>r?.selection==='focused'&&r.frame?.id==='renderer-tauri-read-only-observation'&&
+      r.frame.kind==='plugin-window'&&r.frame.activity===owner&&r.nodes?.length===1&&r.nodes[0].role==='button'&&
+      /^c[1-9][0-9]{0,11}$/.test(r.nodes[0].ref)&&r.nodes[0].semantic?.staticControl===key&&names.includes(r.nodes[0].name);
+    const readDataCenter=()=>actual('Focused Data Center semantic',()=>inspect(known),
+      r=>observed(r,dc,known,['多选','Multi-select']));
+    const unavailable=(r,reason)=>r?.selection==='focused'&&r.state==='unavailable'&&r.reason===reason&&r.frame===null&&r.nodes?.length===0;
+    const checkReadOnly=r=>{
+      for(const n of [...r.nodes,...(r.ancestors||[])]){
+        for(const field of ['invoke','windowId','controlRef','value','itemId'])if(Object.hasOwn(n,field))
+          throw Error('Read-only observation returned '+field);
+        for(const field of Object.keys(n.semantic||{}))if(field!=='staticControl')throw Error('Non-static semantic field escaped');
+      }
+    };
+    await mustReject(invoke('activity_controls_take'),'Main received child-only take permission');
+    await mustReject(invoke('activity_controls_reply',{ticket:'not-a-live-ticket',snapshot:{}}),'Main received child-only reply permission');
+    const owner=tab();
+    const openDc=()=>query('#dataCenterSystemBtn').click();
+    openDc();
+    await waitFor('first TOP Ready',()=>events.has('observation-ready-'+dc)&&host.hasTab(owner));
+    const first=await readDataCenter();
+    checkReadOnly(first);
+    // Independent sibling on the other scratch tab; all focus transitions are
+    // caused by opening/reopening/closing actual native windows, never a test setter.
+    await call('project.new',{title:'TOP observation sibling'});
+    const sibling=tab();
+    if(!sibling||sibling===owner)throw Error('Second project scope did not become active');
+    if(await window.DKDSPlugins.activities.set(pulse)!=='window')throw Error('Second TOP did not open');
+    await waitFor('sibling TOP Ready',()=>events.has('observation-ready-'+pulse)&&host.hasTab(sibling));
+    const second=await actual('Focused sibling semantic',()=>inspect('window.close'),
+      r=>observed(r,pulse,'window.close',['关闭窗口','Close window']));
+    checkReadOnly(second);
+    await actual('No Data Center semantic on sibling',()=>inspect(known),
+      r=>unavailable(r,'unknown-static-semantic-filter'));
+    await call('project.switch',{id:owner});
+    await actual('Focused sibling refused outside its project scope',()=>inspect('window.close'),
+      r=>unavailable(r,'focused-window-not-bundled-or-project-changed'));
+    openDc(); // Existing window reuse requests real OS focus.
+    const focusedAgain=await readDataCenter();
+    if(focusedAgain.nodes[0].ref!==first.nodes[0].ref)throw Error('Window reuse replaced the observed data-centre node');
+    channel.postMessage({type:'observation-reload'});
+    await waitFor('reload attempt left admitted child document alive',()=>events.has('observation-reload-blocked'));
+    const afterReload=await readDataCenter();
+    if(afterReload.nodes[0].ref!==first.nodes[0].ref)throw Error('Blocked reload replaced the observed node');
+    channel.postMessage({type:'observation-close-'+dc});
+    await waitFor('original TOP destroyed, sibling still owned',()=>!host.hasTab(owner)&&host.hasTab(sibling));
+    await call('project.switch',{id:sibling});
+    if(await window.DKDSPlugins.activities.set(pulse)!=='window')throw Error('Sibling did not regain native focus');
+    await actual('Sibling observed after original close',()=>inspect('window.close'),
+      r=>observed(r,pulse,'window.close',['关闭窗口','Close window']));
+    channel.postMessage({type:'observation-close-'+pulse});
+    await waitFor('all observation children destroyed',()=>!host.hasSessions());
+    await actual('Normal focused main after child destruction',()=>inspect(known),
+      r=>r?.selection==='current'&&r.frame?.kind!=='plugin-window'&&r.nodes?.length===0);
+    await invoke('top_fixture_report',{passed:true,message:'PASS native focused TOP observation: owned focus, static semantics, read-only, sibling scope isolation, blocked reload, destruction and main fallback.'});
+  }
+
   const field=()=>[...document.querySelectorAll('label')].find(el=>el.textContent?.trim()==='脉冲电压上限')?.control;
   try{
+    if(globalThis.__dkdsNativeZipQaPhase==='top-observation'){
+      await testFocusedTopObservation();
+      return;
+    }
     if(globalThis.__dkdsNativeZipQaPhase==='data-center-top'){
       if(main)await waitFor('Data Center owner project ready',()=>window.DKDSKernel&&
         window.DKDSTauriActivityHost?.experimentalEnabled&&document.querySelector('#projectTabs .project-tab.selected')&&

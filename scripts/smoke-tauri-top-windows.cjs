@@ -37,7 +37,7 @@ try{
     }
   }
   compat.prepare(compatDir);
-  for(const phase of ['install','restore','upgrade','updated','uninstall','removed','mcp-close','project-compat','data-center-top','status-profile-apply','status-profile-reopen']){
+  for(const phase of ['install','restore','upgrade','updated','uninstall','removed','mcp-close','project-compat','data-center-top','top-observation','status-profile-apply','status-profile-reopen']){
     const child=spawnSync(app,[],{env:{...process.env,WEBVIEW2_USER_DATA_FOLDER:profile,DKDS_TOP_QA_DIR:qa,DKDS_TOP_QA_PHASE:phase},stdio:['ignore','pipe','pipe'],encoding:'utf8',timeout:115000});
   if(child.stdout)process.stdout.write(child.stdout);
   if(child.stderr)process.stderr.write(child.stderr);
@@ -48,6 +48,11 @@ try{
     const tableMarker=phase==='status-profile-reopen'?'Table spacing transfer persisted.':'Table spacing transfer rejected extras and stayed draft until Apply.';
     if(!child.stdout?.includes(tableMarker))throw Error('Native table spacing import and persistence proof is missing.');
     if(!child.stdout?.includes('PASS native status preferences: '+expected))throw Error('Native status preference acceptance evidence missing.');
+    continue;
+  }
+  if(phase==='top-observation'){
+    if(!child.stdout?.includes('PASS native focused TOP observation: owned focus, static semantics, read-only, sibling scope isolation, blocked reload, destruction and main fallback.'))
+      throw Error('Native focused TOP observation evidence is missing.');
     continue;
   }
   if(phase==='data-center-top'){
