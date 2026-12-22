@@ -309,6 +309,24 @@ fn focused_observation_window(app: &AppHandle) -> Option<WebviewWindow> {
     }
     focused
 }
+#[cfg(all(windows, feature = "top-ci"))]
+pub(crate) fn focus_fixture_window(app: &AppHandle, role: &str) -> Option<WebviewWindow> {
+    if role=="main" {
+        let window=app.get_webview_window("main")?;
+        local_main(&window).ok()?;
+        return Some(window);
+    }
+    if !matches!(role,"data-center"|"pulse-sampler-tool"){return None;}
+    let windows=app.state::<ActivityWindows>();
+    let slot=windows.lock().ok()?;
+    let mut ready=slot.values().filter(|s|
+        s.observation_identity().is_some_and(|(_,_,activity)|activity==role));
+    let found=ready.next()?.label.clone();
+    if ready.next().is_some(){return None;}
+    drop(slot);
+    let window=app.get_webview_window(&found)?;
+    observation_child(&window).then_some(window)
+}
 fn observation_child(window: &WebviewWindow) -> bool {
     local_child(window).is_ok() && window.url().ok().is_some_and(|url| {
         url.fragment().is_none() && url.port().is_none() && url.username().is_empty() && url.password().is_none()

@@ -44,7 +44,7 @@ windows = { version = "0.62", features = ["Win32_Graphics_Gdi", "Win32_System_Co
 companion-loopback = ["dep:rustls","dep:rcgen","dep:tokio-rustls"]
 custom-protocol = ["tauri/custom-protocol"]
 experimental-top = []
-top-ci = ["experimental-top"]
+top-ci = ["experimental-top", "windows/Win32_UI_Input_KeyboardAndMouse"]
 dkts-shadow-ci = ["experimental-top"]
 
 preview-updater = ["dep:tauri-plugin-updater", "dep:updater-http", "dep:minisign-verify"]

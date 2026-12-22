@@ -16,6 +16,8 @@ mod lan_project_companion;
 mod lan_project_companion_transport;
 #[cfg(all(windows, feature = "top-ci"))]
 mod lan_main_mount_proof;
+#[cfg(all(windows, feature = "top-ci"))]
+mod top_observation_focus_proof;
 mod lan_project_owner;
 mod lan_project_snapshot;
 mod lan_committed_mirror;
@@ -182,16 +184,24 @@ async fn project_save(app: AppHandle, window: WebviewWindow, files: State<'_, Pr
 
 // This command is inert in any distributable build.
 #[tauri::command]
-async fn top_fixture_report(app: AppHandle, window: WebviewWindow, passed: bool, message: String) -> Result<(), String> {
+async fn top_fixture_report(app: AppHandle, window: WebviewWindow, passed: bool, message: String, focus_role: Option<String>) -> Result<serde_json::Value, String> {
     local_main(&window)?;
     if !cfg!(feature = "top-ci")
         && !(cfg!(feature = "dkts-shadow-ci") && app.config().identifier == "studio.dk.test.tauripreview"
             && window.title().is_ok_and(|title|title=="DK Test Studio (Tauri preview)")) {
         return Err("Native test fixture disabled".into());
     }
+    if let Some(role)=focus_role {
+        #[cfg(all(windows,feature="top-ci"))]
+        if !passed && message.is_empty() {
+            return top_observation_focus_proof::run(&app,&role).await;
+        }
+        let _=role;
+        return Err("Native focus fixture disabled".into());
+    }
     if passed { println!("{message}"); } else { eprintln!("{message}"); }
     app.exit(if passed { 0 } else { 1 });
-    Ok(())
+    Ok(serde_json::Value::Null)
 }
 
 fn main() {

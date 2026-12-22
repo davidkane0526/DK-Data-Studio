@@ -400,6 +400,10 @@
     const call=(id,args={})=>kernel.call(id,args,{source:'view'});
     const tab=()=>query('#projectTabs .project-tab.selected')?.dataset.tabId;
     const inspect=semantic=>call('ui.controls.tree',{renderer:'focused',semantic,limit:2,includeOffscreen:true});
+    const focusProof=async role=>{
+      const status=await invoke('top_fixture_report',{passed:false,message:'',focusRole:role});
+      if(!status?.foreground||!status?.documentFocus)throw Error('Native focus witness did not complete for '+role);
+    };
     async function actual(label,read,accept){
       let last;
       for(let i=0;i<8;i++){
@@ -430,15 +434,17 @@
     const openDc=()=>query('#dataCenterSystemBtn').click();
     openDc();
     await waitFor('first TOP Ready',()=>events.has('observation-ready-'+dc)&&host.hasTab(owner));
+    await focusProof(dc);
     const first=await readDataCenter();
     checkReadOnly(first);
-    // Independent sibling on the other scratch tab; all focus transitions are
-    // caused by opening/reopening/closing actual native windows, never a test setter.
+    // Independent sibling on the other scratch tab. The fixture only drives
+    // an ordinary, verified native click on each actual owned neutral caption.
     await call('project.new',{title:'TOP observation sibling'});
     const sibling=tab();
     if(!sibling||sibling===owner)throw Error('Second project scope did not become active');
     if(await window.DKDSPlugins.activities.set(pulse)!=='window')throw Error('Second TOP did not open');
     await waitFor('sibling TOP Ready',()=>events.has('observation-ready-'+pulse)&&host.hasTab(sibling));
+    await focusProof(pulse);
     const second=await actual('Focused sibling semantic',()=>inspect('window.close'),
       r=>observed(r,pulse,'window.close',['关闭窗口','Close window']));
     checkReadOnly(second);
@@ -447,7 +453,10 @@
     await call('project.switch',{id:owner});
     await actual('Focused sibling refused outside its project scope',()=>inspect('window.close'),
       r=>unavailable(r,'focused-window-not-bundled-or-project-changed'));
-    openDc(); // Existing window reuse requests real OS focus.
+    // Await the established activity-open promise before looking at native
+    // z-order; HTMLElement.click() would discard the reuse acknowledgement.
+    if(await window.DKDSPlugins.activities.set(dc)!=='window')throw Error('Data Center reuse did not acknowledge a native window');
+    await focusProof(dc);
     const focusedAgain=await readDataCenter();
     if(focusedAgain.nodes[0].ref!==first.nodes[0].ref)throw Error('Window reuse replaced the observed data-centre node');
     channel.postMessage({type:'observation-reload'});
@@ -458,10 +467,12 @@
     await waitFor('original TOP destroyed, sibling still owned',()=>!host.hasTab(owner)&&host.hasTab(sibling));
     await call('project.switch',{id:sibling});
     if(await window.DKDSPlugins.activities.set(pulse)!=='window')throw Error('Sibling did not regain native focus');
+    await focusProof(pulse);
     await actual('Sibling observed after original close',()=>inspect('window.close'),
       r=>observed(r,pulse,'window.close',['关闭窗口','Close window']));
     channel.postMessage({type:'observation-close-'+pulse});
     await waitFor('all observation children destroyed',()=>!host.hasSessions());
+    await focusProof('main');
     await actual('Normal focused main after child destruction',()=>inspect(known),
       r=>r?.selection==='current'&&r.frame?.kind!=='plugin-window'&&r.nodes?.length===0);
     await invoke('top_fixture_report',{passed:true,message:'PASS native focused TOP observation: owned focus, static semantics, read-only, sibling scope isolation, blocked reload, destruction and main fallback.'});
