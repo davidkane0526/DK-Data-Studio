@@ -1,6 +1,9 @@
 //! Dormant native companion transport; exact localhost only. No UI/IPC entry
 //! point, public listener, browser endpoint, MCP, persistence, or project writes.
+#[path = "lan_project_companion_private.rs"]
+mod private;
 use crate::lan_project_companion::{ProjectReadLease, PAGE_CAP};
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use rcgen::{
     BasicConstraints, CertificateParams, ExtendedKeyUsagePurpose, IsCa, KeyPair, KeyUsagePurpose,
 };
@@ -43,6 +46,89 @@ pub(crate) struct Invitation {
     peer: SocketAddrV4,
     anchor: CertificateDer<'static>,
     grant: [u8; 32],
+}
+const INVITE_PREFIX: &str = "DKDS-COMPANION-1.";
+const MAX_ANCHOR: usize = 4096;
+const WIRE_FIXED: usize = 4 + 2 + 2 + 32;
+const MAX_CODE: usize = INVITE_PREFIX.len() + (MAX_ANCHOR + WIRE_FIXED).div_ceil(3) * 4;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DialScope {
+    Loopback,
+    PrivateLan,
+}
+impl DialScope {
+    fn allows(self, peer: SocketAddrV4) -> bool {
+        peer.port() != 0
+            && match self {
+                Self::Loopback => peer.ip() == &Ipv4Addr::LOCALHOST,
+                Self::PrivateLan => private::private_address(*peer.ip()),
+            }
+    }
+}
+impl Invitation {
+    /// Full out-of-band trust anchor + single-use grant, never a URL. Copy or
+    /// display only after an explicit user action; no automatic clipboard.
+    pub(crate) fn to_pairing_code(&self) -> Result<String> {
+        if !(DialScope::Loopback.allows(self.peer) || DialScope::PrivateLan.allows(self.peer))
+            || self.anchor.is_empty()
+            || self.anchor.len() > MAX_ANCHOR
+        {
+            return Err(err("invalid invitation").into());
+        }
+        let mut raw = Vec::with_capacity(WIRE_FIXED + self.anchor.len());
+        raw.extend_from_slice(&self.peer.ip().octets());
+        raw.extend_from_slice(&self.peer.port().to_be_bytes());
+        raw.extend_from_slice(&(self.anchor.len() as u16).to_be_bytes());
+        raw.extend_from_slice(&self.anchor);
+        raw.extend_from_slice(&self.grant);
+        Ok(format!("{INVITE_PREFIX}{}", URL_SAFE_NO_PAD.encode(raw)))
+    }
+    fn parse_pairing_code(code: &str) -> Result<Self> {
+        if code.len() > MAX_CODE {
+            return Err(err("invalid invitation").into());
+        }
+        let encoded = code
+            .strip_prefix(INVITE_PREFIX)
+            .ok_or_else(|| err("invalid invitation"))?;
+        let raw = URL_SAFE_NO_PAD
+            .decode(encoded)
+            .map_err(|_| err("invalid invitation"))?;
+        if URL_SAFE_NO_PAD.encode(&raw) != encoded || raw.len() <= WIRE_FIXED {
+            return Err(err("invalid invitation").into());
+        }
+        let ip = Ipv4Addr::new(raw[0], raw[1], raw[2], raw[3]);
+        let peer = SocketAddrV4::new(ip, u16::from_be_bytes([raw[4], raw[5]]));
+        let n = u16::from_be_bytes([raw[6], raw[7]]) as usize;
+        if !(DialScope::Loopback.allows(peer) || DialScope::PrivateLan.allows(peer))
+            || n == 0
+            || n > MAX_ANCHOR
+            || raw.len() != WIRE_FIXED + n
+        {
+            return Err(err("invalid invitation").into());
+        }
+        let anchor = CertificateDer::from(raw[8..8 + n].to_vec());
+        // Validate trust-anchor DER now; the initial network peer cannot replace it.
+        let mut roots = RootCertStore::empty();
+        roots
+            .add(anchor.clone())
+            .map_err(|_| err("invalid invitation"))?;
+        let grant = raw[8 + n..].try_into()?;
+        Ok(Self {
+            peer,
+            anchor,
+            grant,
+        })
+    }
+    #[cfg(windows)]
+    fn fingerprint(&self) -> String {
+        use sha2::{Digest, Sha256};
+        let hash = Sha256::digest(&self.anchor);
+        hash.iter()
+            .map(|byte| format!("{byte:02X}"))
+            .collect::<Vec<String>>()
+            .join(":")
+    }
 }
 fn tls_config() -> Result<(CertificateDer<'static>, Arc<ServerConfig>)> {
     let mut root_params = CertificateParams::new(Vec::<String>::new())?;
@@ -408,19 +494,49 @@ async fn serve(tcp: TcpStream, cfg: Arc<ServerConfig>, control: Arc<Control>) ->
     }
 }
 
+type ReceiverCheck = Arc<
+    dyn Fn() -> std::pin::Pin<Box<dyn std::future::Future<Output = bool> + Send>> + Send + Sync,
+>;
+#[derive(Clone)]
+struct ReceiverGate(ReceiverCheck);
+impl ReceiverGate {
+    async fn check(&self, end: Instant) -> Result<()> {
+        if Instant::now() >= end
+            || !timeout_at(end, async { (self.0)().await }).await?
+            || Instant::now() >= end
+        {
+            return Err(err("receiving window or tab changed").into());
+        }
+        Ok(())
+    }
+}
+#[cfg(windows)]
+const RECEIVER_PROMPT: Duration = Duration::from_secs(60);
+
 pub(crate) struct ClientSession {
     peer: SocketAddrV4,
     anchor: CertificateDer<'static>,
     credential: [u8; 32],
+    scope: DialScope,
+    receiver: Option<ReceiverGate>,
 }
-pub(crate) struct Client(Option<Peer>);
+pub(crate) struct Client(Option<Peer>, Option<ReceiverGate>);
 
+#[cfg(test)]
 async fn connect(
     peer: SocketAddrV4,
     anchor: &CertificateDer<'static>,
     end: Instant,
 ) -> Result<Peer> {
-    if peer.ip() != &Ipv4Addr::LOCALHOST || peer.port() == 0 || anchor.len() > 4096 {
+    connect_scoped(peer, anchor, end, DialScope::Loopback).await
+}
+async fn connect_scoped(
+    peer: SocketAddrV4,
+    anchor: &CertificateDer<'static>,
+    end: Instant,
+    scope: DialScope,
+) -> Result<Peer> {
+    if !scope.allows(peer) || anchor.len() > MAX_ANCHOR {
         return Err(err("invalid local invitation").into());
     }
     let mut roots = RootCertStore::empty();
@@ -453,32 +569,138 @@ async fn authorize(tls: &mut Peer, mode: u8, secret: &[u8; 32], end: Instant) ->
     Ok(())
 }
 impl ClientSession {
+    #[cfg(test)]
     pub(crate) async fn pair(invite: Invitation) -> Result<(Self, Client)> {
-        let end = Instant::now() + HANDSHAKE;
-        let mut tls = connect(invite.peer, &invite.anchor, end).await?;
+        Self::pair_scoped(
+            invite,
+            DialScope::Loopback,
+            None,
+            Instant::now() + HANDSHAKE,
+        )
+        .await
+    }
+    async fn pair_scoped(
+        invite: Invitation,
+        scope: DialScope,
+        receiver: Option<ReceiverGate>,
+        deadline: Instant,
+    ) -> Result<(Self, Client)> {
+        let end = (Instant::now() + HANDSHAKE).min(deadline);
+        if let Some(gate) = &receiver {
+            gate.check(end).await?;
+        }
+        let mut tls = connect_scoped(invite.peer, &invite.anchor, end, scope).await?;
+        if let Some(gate) = &receiver {
+            gate.check(end).await?;
+        }
         authorize(&mut tls, PAIR, &invite.grant, end).await?;
         let mut key = [0; 32];
         timeout_at(end, tls.read_exact(&mut key)).await??;
+        if let Some(gate) = &receiver {
+            gate.check(end).await?;
+        }
         timeout_at(end, tls.write_all(&key)).await??;
         if timeout_at(end, tls.read_u8()).await?? != 1 {
             return Err(err("pair receipt denied").into());
+        }
+        if let Some(gate) = &receiver {
+            gate.check(end).await?;
         }
         Ok((
             Self {
                 peer: invite.peer,
                 anchor: invite.anchor,
                 credential: key,
+                scope,
+                receiver: receiver.clone(),
             },
-            Client(Some(tls)),
+            Client(Some(tls), receiver),
         ))
     }
     pub(crate) async fn reconnect(&self) -> Result<Client> {
         let end = Instant::now() + HANDSHAKE;
-        let mut tls = connect(self.peer, &self.anchor, end).await?;
+        if let Some(gate) = &self.receiver {
+            gate.check(end).await?;
+        }
+        let mut tls = connect_scoped(self.peer, &self.anchor, end, self.scope).await?;
+        if let Some(gate) = &self.receiver {
+            gate.check(end).await?;
+        }
         authorize(&mut tls, RESUME, &self.credential, end).await?;
-        Ok(Client(Some(tls)))
+        if let Some(gate) = &self.receiver {
+            gate.check(end).await?;
+        }
+        Ok(Client(Some(tls), self.receiver.clone()))
     }
 }
+
+/// Receiver has no accept/IPC operation and doesn't use the sender's interface
+/// selection or subnet test. It authenticates just the exact invited endpoint.
+#[cfg(windows)]
+pub(crate) async fn pair_imported_code(
+    app: &tauri::AppHandle,
+    code: &str,
+) -> Result<Option<(ClientSession, Client)>> {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
+    static MODAL: AtomicBool = AtomicBool::new(false);
+    struct Modal;
+    impl Drop for Modal {
+        fn drop(&mut self) {
+            MODAL.store(false, Ordering::Release);
+        }
+    }
+
+    let scope_witness = Arc::new(
+        crate::lan_project_native::ReceiverScope::capture(app)
+            .await
+            .ok_or_else(|| err("receiving main document is not ready"))?,
+    );
+    let invite = Invitation::parse_pairing_code(code)?;
+    let scope = if DialScope::Loopback.allows(invite.peer) {
+        DialScope::Loopback
+    } else {
+        DialScope::PrivateLan
+    };
+    let prompt=format!("连接 DKDS 客户端共享端 {}，只读查看它明确共享的当前工程？\n请核对分享方提供的指纹：\n{}\n请只使用分享方直接提供的配对码。授权有效期内可凭本次配对凭据重连；切换本机当前工程或关闭窗口后不会继续连接。",invite.peer,invite.fingerprint());
+    let end = Instant::now() + RECEIVER_PROMPT;
+    if MODAL
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .is_err()
+    {
+        return Err(err("receiver confirmation already open").into());
+    }
+    let modal = Modal;
+    let witness = scope_witness.clone();
+    let gate = ReceiverGate(Arc::new(move || {
+        let witness = witness.clone();
+        Box::pin(async move { witness.current().await })
+    }));
+    gate.check(end).await?;
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    app.dialog()
+        .message(prompt)
+        .title("连接只读工程共享")
+        .parent(scope_witness.window())
+        .buttons(MessageDialogButtons::OkCancel)
+        .show(move |ok| {
+            let _ = tx.send((ok, modal));
+        });
+    // A native dialog cannot always be dismissed programmatically. Its late
+    // acknowledgement is discarded; the modal slot stays occupied until it
+    // closes so timeout cannot stack prompts or start a delayed connection.
+    let Ok(Ok((ok, _modal))) = timeout_at(end, rx).await else {
+        return Ok(None);
+    };
+    if !ok {
+        return Ok(None);
+    }
+    gate.check(end).await?;
+    ClientSession::pair_scoped(invite, scope, Some(gate), end)
+        .await
+        .map(Some)
+}
+
 impl Client {
     pub(crate) async fn read(&mut self, projection: &[u8]) -> Result<Option<Vec<u8>>> {
         if projection.is_empty() || projection.len() > MAX_QUERY {
@@ -486,11 +708,17 @@ impl Client {
         }
         let mut tls = self.0.take().ok_or_else(|| err("reconnect required"))?;
         let end = Instant::now() + FRAME;
+        if let Some(gate) = &self.1 {
+            gate.check(end).await?;
+        }
         let len = (projection.len() as u16).to_be_bytes();
         timeout_at(end, tls.write_all(&[READ, len[0], len[1]])).await??;
         timeout_at(end, tls.write_all(projection)).await??;
         let status = timeout_at(end, tls.read_u8()).await??;
         if status == 0 {
+            if let Some(gate) = &self.1 {
+                gate.check(end).await?;
+            }
             self.0 = Some(tls);
             return Ok(None);
         }
@@ -503,6 +731,9 @@ impl Client {
         }
         let mut output = vec![0; n];
         timeout_at(end, tls.read_exact(&mut output)).await??;
+        if let Some(gate) = &self.1 {
+            gate.check(end).await?;
+        }
         self.0 = Some(tls);
         Ok(Some(output))
     }
@@ -643,6 +874,8 @@ mod tests {
             peer: session.peer,
             anchor: session.anchor.clone(),
             credential: [0; 32],
+            scope: DialScope::Loopback,
+            receiver: None,
         };
         assert!(wrong.reconnect().await.is_err());
         let mut c = session.reconnect().await?;
@@ -677,6 +910,8 @@ mod tests {
             peer: invite.peer,
             anchor: invite.anchor.clone(),
             credential: key,
+            scope: DialScope::Loopback,
+            receiver: None,
         };
         assert!(provisional.reconnect().await.is_err());
         drop(tls);
@@ -801,6 +1036,156 @@ mod tests {
         assert_eq!(timeout_at(end, raw.read_u8()).await??, 1);
         assert!(timeout_at(end, raw.read_u32()).await?? > 0);
         assert!(timeout_at(end, raw.read_u8()).await?.is_err());
+        assert_eq!(hits.load(Ordering::SeqCst), 1);
+        Ok(())
+    }
+    #[tokio::test]
+    async fn actual_receiver_imports_out_of_band_code_and_keeps_exact_session_scope() -> Result<()>
+    {
+        let (lease, _retire, hits, _attestation) = fixture();
+        let (_host, invite) =
+            Bound::localhost()?.finish(lease, Instant::now() + Duration::from_secs(3))?;
+        let code = invite.to_pairing_code()?;
+        let imported = Invitation::parse_pairing_code(&code)?;
+        assert_eq!(imported.peer, invite.peer);
+        assert_eq!(imported.anchor.as_ref(), invite.anchor.as_ref());
+        assert!(bool::from(imported.grant.ct_eq(&invite.grant)));
+        let (paired, mut connected) = ClientSession::pair(imported).await?;
+        assert!(connected.read(ROUTE).await?.is_some());
+        drop(connected);
+        assert!(paired.reconnect().await?.read(ROUTE).await?.is_some());
+        assert_eq!(hits.load(Ordering::SeqCst), 2);
+        Ok(())
+    }
+    #[test]
+    fn invitation_rejects_noncanonical_untrusted_or_outside_endpoints() -> Result<()> {
+        let (anchor, _) = tls_config()?;
+        let private = Invitation {
+            peer: "192.168.2.17:49190".parse()?,
+            anchor,
+            grant: [7; 32],
+        };
+        let text = private.to_pairing_code()?;
+        let parsed = Invitation::parse_pairing_code(&text)?;
+        assert!(DialScope::PrivateLan.allows(parsed.peer));
+        assert!(!DialScope::Loopback.allows(parsed.peer));
+        for invalid in [
+            format!("{text}="),
+            format!(" {text}"),
+            format!(
+                "{text}
+"
+            ),
+            format!("https://{text}"),
+            format!("{INVITE_PREFIX}{}", "A".repeat(MAX_CODE)),
+        ] {
+            assert!(Invitation::parse_pairing_code(&invalid).is_err());
+        }
+        let wire = URL_SAFE_NO_PAD.decode(text.strip_prefix(INVITE_PREFIX).unwrap())?;
+        for ip in [
+            [0, 0, 0, 0],
+            [8, 8, 8, 8],
+            [100, 64, 0, 1],
+            [127, 0, 0, 2],
+            [169, 254, 1, 1],
+            [224, 0, 0, 1],
+        ] {
+            let mut raw = wire.clone();
+            raw[..4].copy_from_slice(&ip);
+            assert!(Invitation::parse_pairing_code(&format!(
+                "{INVITE_PREFIX}{}",
+                URL_SAFE_NO_PAD.encode(&raw)
+            ))
+            .is_err());
+        }
+        let mut invalid_der = wire;
+        invalid_der[8] = 0xff;
+        assert!(Invitation::parse_pairing_code(&format!(
+            "{INVITE_PREFIX}{}",
+            URL_SAFE_NO_PAD.encode(&invalid_der)
+        ))
+        .is_err());
+        Ok(())
+    }
+    #[tokio::test]
+    async fn stale_or_expired_receiver_does_not_even_open_a_socket() -> Result<()> {
+        let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
+        let SocketAddr::V4(peer) = listener.local_addr()? else {
+            unreachable!()
+        };
+        let (anchor, _) = tls_config()?;
+        for expired in [false, true] {
+            let gate = ReceiverGate(Arc::new(move || Box::pin(async move { expired })));
+            let invite = Invitation {
+                peer,
+                anchor: anchor.clone(),
+                grant: [7; 32],
+            };
+            let deadline = if expired {
+                Instant::now()
+            } else {
+                Instant::now() + HANDSHAKE
+            };
+            assert!(
+                ClientSession::pair_scoped(invite, DialScope::Loopback, Some(gate), deadline)
+                    .await
+                    .is_err()
+            );
+        }
+        assert!(timeout_at(
+            Instant::now() + Duration::from_millis(35),
+            listener.accept()
+        )
+        .await
+        .is_err());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn receiver_rechecks_after_tls_without_spending_the_grant_or_sending_resume_on_switch(
+    ) -> Result<()> {
+        let (lease, _retire, hits, _attestation) = fixture();
+        let (_host, invite) =
+            Bound::localhost()?.finish(lease, Instant::now() + Duration::from_secs(3))?;
+        let counter = Arc::new(AtomicUsize::new(0));
+        let probe = counter.clone();
+        let gate = ReceiverGate(Arc::new(move || {
+            let ok = probe.fetch_add(1, Ordering::SeqCst) == 0;
+            Box::pin(async move { ok })
+        }));
+        let first = Invitation {
+            peer: invite.peer,
+            anchor: invite.anchor.clone(),
+            grant: invite.grant,
+        };
+        assert!(ClientSession::pair_scoped(
+            first,
+            DialScope::Loopback,
+            Some(gate),
+            Instant::now() + HANDSHAKE
+        )
+        .await
+        .is_err());
+        assert_eq!(counter.load(Ordering::SeqCst), 2); // valid before TCP; wrong owner after TLS
+        assert_eq!(hits.load(Ordering::SeqCst), 0);
+        // Grant remains valid, proving no request consumed it after the TLS handshake.
+        let identity = Arc::new(AtomicBool::new(true));
+        let this = identity.clone();
+        let gate = ReceiverGate(Arc::new(move || {
+            let ok = this.load(Ordering::SeqCst);
+            Box::pin(async move { ok })
+        }));
+        let (session, mut client) = ClientSession::pair_scoped(
+            invite,
+            DialScope::Loopback,
+            Some(gate),
+            Instant::now() + HANDSHAKE,
+        )
+        .await?;
+        assert!(client.read(ROUTE).await?.is_some());
+        identity.store(false, Ordering::SeqCst);
+        assert!(client.read(ROUTE).await.is_err());
+        assert!(session.reconnect().await.is_err());
         assert_eq!(hits.load(Ordering::SeqCst), 1);
         Ok(())
     }

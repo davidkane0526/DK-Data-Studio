@@ -313,6 +313,68 @@ pub(crate) async fn observation_owner(
         .then_some(ObservationOwner(document, scope))
 }
 
+/// Native receiver scope, not a host share grant. Capture only from the
+/// application's owned main window. Pairing must never make a tab/project or
+/// renderer origin authoritative by accepting a caller-supplied identifier.
+#[cfg(feature = "companion-loopback")]
+pub(crate) struct ReceiverScope {
+    window: WebviewWindow,
+    hwnd: isize,
+    state: Shared,
+    snapshot: ObservationOwner,
+}
+#[cfg(feature = "companion-loopback")]
+impl ReceiverScope {
+    pub(crate) async fn capture(app: &AppHandle) -> Option<Self> {
+        if !selected() {
+            return None;
+        }
+        let window = app.get_webview_window("main")?;
+        if window.url().ok()?.as_str() != TARGET {
+            return None;
+        }
+        let hwnd = window.hwnd().ok()?.0 as isize;
+        if hwnd == 0 {
+            return None;
+        }
+        let state = app.try_state::<NativeProjectOwner>()?.inner().0.clone();
+        let (doc, scope) = read_attested_scope(&window, &state, Duration::from_millis(350))
+            .await
+            .ok()?;
+        if scope.project_id.is_empty() || scope.tab_id.is_empty() || scope.mount == 0 {
+            return None;
+        }
+        let witness = Self {
+            window,
+            hwnd,
+            state,
+            snapshot: ObservationOwner(doc, scope),
+        };
+        witness.same_main().then_some(witness)
+    }
+    pub(crate) fn window(&self) -> &WebviewWindow {
+        &self.window
+    }
+    fn same_main(&self) -> bool {
+        let Some(main) = self.window.app_handle().get_webview_window("main") else {
+            return false;
+        };
+        main.hwnd().ok().map(|h| h.0 as isize) == Some(self.hwnd)
+            && main.url().ok().is_some_and(|u| u.as_str() == TARGET)
+            && self
+                .state
+                .lock()
+                .is_ok_and(|s| s.document.as_ref() == Some(&self.snapshot.0))
+    }
+    pub(crate) async fn current(&self) -> bool {
+        self.same_main()
+            && read_attested_scope(&self.window, &self.state, Duration::from_millis(350))
+                .await
+                .is_ok_and(|(doc, scope)| ObservationOwner(doc, scope) == self.snapshot)
+            && self.same_main()
+    }
+}
+
 async fn observe(
     window: &WebviewWindow,
     state: &Shared,
