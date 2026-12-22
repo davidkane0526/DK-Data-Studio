@@ -298,6 +298,53 @@ public static class JsNativeProof {
         throw new InvalidOperationException("Native chooser click was incomplete.");
     }finally{SetThreadDpiAwarenessContext(old);}
   }
+  // New-plugin installation uses the product's real native OkCancel dialog.
+  // UI Automation's AutomationId is not necessarily the Win32 IDOK.
+  static readonly string[] InstallConsentTitle={"安装插件 ZIP"};
+  static readonly string[] InstallConsentOk={"OK","&OK","确定","确定(O)","确定(&O)"};
+  static void RequireInstallConsentRoot(IntPtr owner,uint pid,IntPtr dialog){
+    if(Pid(owner)!=pid||Pid(dialog)!=pid||!IsWindowVisible(owner)||
+       Text(owner,false)!="DK Data Studio (Tauri preview)"||
+       !Dialog(dialog,owner,InstallConsentTitle)||!IsForeground(dialog))
+      throw new InvalidOperationException("Owned new-plugin consent dialog changed.");
+    var dialogs=Dialogs(owner,InstallConsentTitle);
+    if(dialogs.Length!=1||dialogs[0]!=dialog)throw new InvalidOperationException("Ambiguous new-plugin consent dialog.");
+  }
+  public static string[] InstallConsentProbe(IntPtr owner,uint pid,IntPtr dialog){
+    RequireInstallConsentRoot(owner,pid,dialog);
+    var rows=new List<string>();
+    foreach(var h in Children(dialog)){
+      if(rows.Count>=16)break;
+      if(Text(h,true)!="Button")continue;
+      int id=GetDlgCtrlID(h);
+      string code=id==1?"1":id==2?"2":"other";
+      string kind="unavailable";
+      try{kind=Array.IndexOf(InstallConsentOk,ReadExactControlText(h,128))>=0?"ok":"other";}
+      catch(InvalidOperationException){}
+      rows.Add("Button:"+code+":"+kind);
+    }
+    return rows.ToArray();
+  }
+  public static void ConfirmReviewedInstall(IntPtr owner,uint pid,IntPtr dialog){
+    var old=SetThreadDpiAwarenessContext(new IntPtr(-4));
+    if(old==IntPtr.Zero)throw new InvalidOperationException("Physical DPI mapping unavailable.");
+    try{
+      RequireInstallConsentRoot(owner,pid,dialog);
+      var button=RequireChooserButton(dialog,InstallConsentOk);
+      RECT r;
+      if(!GetWindowRect(button,out r)||r.right-r.left<3||r.bottom-r.top<3)
+        throw new InvalidOperationException("Native install consent action is not visible.");
+      var p=new POINT{x=r.left+(r.right-r.left)/2,y=r.top+(r.bottom-r.top)/2};
+      if(WindowFromPoint(p)!=button||!SetCursorPos(p.x,p.y))
+        throw new InvalidOperationException("Native install consent action hit changed.");
+      RequireInstallConsentRoot(owner,pid,dialog);
+      if(RequireChooserButton(dialog,InstallConsentOk)!=button||!OwnedChild(dialog,button)||
+         !IsForeground(dialog)||WindowFromPoint(p)!=button)
+        throw new InvalidOperationException("Native install consent changed before confirmation.");
+      if(SendInput(2,new[]{new INPUT{mouse=new MOUSE{flags=2}},new INPUT{mouse=new MOUSE{flags=4}}},Marshal.SizeOf<INPUT>())!=2)
+        throw new InvalidOperationException("Native install consent click was incomplete.");
+    }finally{SetThreadDpiAwarenessContext(old);}
+  }
   public static IntPtr[] Dialogs(IntPtr owner,string[] titles){
     var r=new List<IntPtr>();EnumWindows((h,_)=>{if(Dialog(h,owner,titles))r.Add(h);return true;},IntPtr.Zero);return r.ToArray();
   }
@@ -325,6 +372,7 @@ $stderr=Join-Path $root 'app.err'
 $process=Start-Process -FilePath $exe -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
 $script:phase='startup'
 $script:chooserProbe=''
+$script:consentProbe=''
 function Alive {
   $process.Refresh()
   if($process.HasExited){throw "Fixture exited before $script:phase."}
@@ -595,7 +643,10 @@ try {
     throw 'Native consent did not identify the exact synthetic plugin.'
   }
   if(Test-Path -LiteralPath $registry){throw 'Plugin persisted before reviewed confirmation.'}
-  InvokeDialogButton $main $dialog $titles $true @('OK','确定','确定(O)')
+  if((FindDialog $main $titles $true) -ne $dialog){throw 'Reviewed native install dialog changed.'}
+  $script:consentProbe=(@([JsNativeProof]::InstallConsentProbe($main,[uint32]$process.Id,$dialog)) -join ',')
+  [JsNativeProof]::ConfirmReviewedInstall($main,[uint32]$process.Id,$dialog)
+  $script:consentProbe=''
   $script:phase='original registry activation and native install bytes'
   if(-not $process.WaitForExit(45000)){throw 'Original registry activation proof timed out.'}
   $process.Refresh()
@@ -607,6 +658,7 @@ try {
 } catch {
   Write-Output "Native JS authoring fixture failed at $script:phase."
   if($script:chooserProbe){Write-Output ("Native chooser evidence: "+$script:chooserProbe)}
+  if($script:consentProbe){Write-Output ("Native install consent evidence: "+$script:consentProbe)}
   if($script:phase -ceq 'canonical exported archive'){
     $owned=@([JsNativeProof]::Dialogs($main,@('导出 JS 插件草稿')) | Where-Object {[JsNativeProof]::Pid($_) -eq $process.Id})
     Write-Output ('Native export evidence: '+(ConvertTo-Json -Compress -InputObject ([ordered]@{

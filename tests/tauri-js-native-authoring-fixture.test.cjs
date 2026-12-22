@@ -44,7 +44,7 @@ test('native chooser writes only fixture paths and confirms via exact foreground
  assert.match(script,/\$value -cne \('\x22'\+\$manifestFile\+'\x22 \x22'\+\$sourceFile\+'\x22'\)/);
  assert.match(script,/\$value -cne \$target -or \(Test-Path -LiteralPath \$target\)/);
  assert.match(script,/\$value -cne \$target -or -not \(ExactArchive \$target\)/);
- assert.match(script,/InvokeDialogButton \$main \$dialog \$titles \$true @\('OK','确定','确定\(O\)'\)/);
+ assert.match(script,/\[JsNativeProof\]::ConfirmReviewedInstall\(\$main,\[uint32\]\$process\.Id,\$dialog\)/);
 });
 
 test('Save As alias is restricted to the exact custom dialog and native combo item',()=>{
@@ -115,4 +115,20 @@ test('native install clicks the original stage-aware manager CTA label and fresh
  assert.match(click,/\$button=\$fresh[\s\S]*\$r=\$button\.Current\.BoundingRectangle[\s\S]*\[JsNativeProof\]::Click/);
  const renderer=read('scripts/smoke-tauri-js-authoring-native.js');
  assert.match(renderer,/clicks\[2\]\[0\]!=='pluginManagerInstallBtn'\|\|clicks\[2\]\[1\]!==true/);
+});
+
+test('reviewed install consent uses only the original native OkCancel IDOK button',()=>{
+ const stage=read('src-tauri/src/plugin_stage_ipc.rs');
+ assert.match(stage,/Plan::New => \("安装插件 ZIP"/);
+ assert.match(stage,/\.title\(title\)\.parent\(&window\)[\s\S]*MessageDialogButtons::OkCancel\)\.blocking_show/);
+ const proof=script.slice(script.indexOf('static readonly string[] InstallConsentTitle'),script.indexOf('public static IntPtr[] Dialogs('));
+ assert.match(proof,/InstallConsentTitle=\{"安装插件 ZIP"\}/);
+ assert.match(proof,/InstallConsentOk=\{"OK","&OK","确定","确定\(O\)","确定\(&O\)"\}/);
+ assert.match(proof,/Pid\(owner\)!=pid\|\|Pid\(dialog\)!=pid/);
+ assert.match(proof,/dialogs\.Length!=1\|\|dialogs\[0\]!=dialog/);
+ assert.match(proof,/RequireChooserButton\(dialog,InstallConsentOk\)/);
+ assert.match(script,/GetDlgCtrlID\(h\)==1&&Text\(h,true\)=="Button"/);
+ assert.match(proof,/RequireChooserButton\(dialog,InstallConsentOk\)!=button[\s\S]*WindowFromPoint\(p\)!=button[\s\S]*SendInput\(2,/);
+ assert.doesNotMatch(proof,/SetForegroundWindow|BM_CLICK|InvokePattern/);
+ assert.match(script,/Generated JS[\s\S]*generated\\\.js\\\.fixture[\s\S]*Plugin persisted before reviewed confirmation[\s\S]*ConfirmReviewedInstall/);
 });
