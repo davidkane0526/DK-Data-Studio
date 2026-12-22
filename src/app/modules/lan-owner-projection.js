@@ -41,6 +41,15 @@ function createOwnerProjection({readScope,store,current,settings}){
  if(!scope||!id(scope.projectId)||!id(scope.tabId)||!int(scope.mount)||scope.mount<1||!current())return null;
  const still=()=>{const now=readScope();return current()&&now?.projectId===scope.projectId&&now?.tabId===scope.tabId&&now?.mount===scope.mount;};
  return Object.freeze({
+  watchCommittedTables(notify){
+   if(!still()||typeof notify!=='function'||typeof store.onReadOnlyTableCommits!=='function')return null;
+   const stop=store.onReadOnlyTableCommits(batch=>{
+    // A change notification is only a resync hint. It is never sufficient
+    // to attest a page release across the native transport boundary.
+    if(still())notify(batch);
+   });
+   return stop;
+  },
   catalog(){
    if(!still())return null;
    const headers=store.listReadOnlyTableHeaders({limit:MAX_TABLES+1}),flows=workflows(settings());

@@ -94,7 +94,7 @@ mod tests {
     }
 
     async fn start(open: bool, f: Option<Arc<Fixture>>) -> Service {
-        Service::start_inner(Ipv4Addr::LOCALHOST, 0, open, Arc::new(|_| None), f)
+        Service::start_inner(Ipv4Addr::LOCALHOST, 0, open, Arc::new(|_| None), None, f)
             .await
             .unwrap()
     }

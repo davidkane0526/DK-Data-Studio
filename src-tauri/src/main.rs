@@ -16,6 +16,8 @@ mod lan_main_mount_proof;
 mod lan_project_owner;
 #[cfg(any(windows, test))]
 mod lan_project_snapshot;
+#[cfg(test)]
+mod lan_committed_mirror;
 #[cfg(any(windows, test))]
 mod lan_project_transport;
 #[cfg(windows)]

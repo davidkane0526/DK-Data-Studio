@@ -443,6 +443,31 @@
   function createStore(initial=[]){
     const map=new Map();
     const listeners=new Set();
+    // Private owner feed: only store commit IDs/stamps. Do not use onChange
+    // here, which materializes all array values, metadata and opaque journals.
+    const tableCommitListeners=new Set(),tableCommits=new Map();
+    let commitFlush=false,commitOverflow=false;
+    function noteTableCommit(previous,next,stamp){
+      if(!tableCommitListeners.size)return;
+      const table=a=>a?.kind==='data.table'&&a.transient!==true;
+      if(!table(previous)&&!table(next))return;
+      const id=String(next?.id||previous?.id);
+      if(!commitOverflow){
+        if(tableCommits.size>=512&&!tableCommits.has(id)){tableCommits.clear();commitOverflow=true;}
+        else tableCommits.set(id,Object.freeze({id,revision:stamp,removed:!table(next)}));
+      }
+      if(commitFlush)return;
+      commitFlush=true;
+      queueMicrotask(()=>{
+        commitFlush=false;
+        const reset=commitOverflow,changes=Object.freeze(reset?[]:[...tableCommits.values()]);
+        tableCommits.clear();commitOverflow=false;
+        if(!reset&&!changes.length)return;
+        for(const receiver of [...tableCommitListeners]){
+          try{receiver({reset,changes});}catch(err){console.error(err);}
+        }
+      });
+    }
     const childrenIndex=new Map();
     let batchDepth=0,batchEvents=[],revision=0;
     const kindRevisions=new Map(),artifactRevisions=new Map(),bufferRevisions=new Map(),bufferSnapshots=new WeakMap();
@@ -479,7 +504,7 @@
     function unrestrictedBufferIds(previous,next){const ids=new Set();if(previous?.kind==='data.table')for(const item of safeArray(previous.columns))ids.add(String(item.id));if(next?.kind==='data.table')for(const item of safeArray(next.columns))ids.add(String(item.id));return [...ids];}
     function updateBufferRevisions(previous,next,stamp,knownChanged=null){const artifactId=String(next?.id||previous?.id||''),ids=knownChanged?Array.from(knownChanged,String):unrestrictedBufferIds(previous,next);for(const columnId of ids)bufferRevisions.set(bufferRevisionKey(artifactId,columnId),stamp);return ids;}
     function updateLineageEdges(id,previousParents=[],nextParents=[]){const child=String(id||''),before=new Set(safeArray(previousParents).map(String).filter(Boolean)),after=new Set(safeArray(nextParents).map(String).filter(Boolean));if(!child)return;for(const parent of before)if(!after.has(parent)){const children=childrenIndex.get(parent);children?.delete(child);if(children&&!children.size)childrenIndex.delete(parent);}for(const parent of after)if(!before.has(parent)){if(!childrenIndex.has(parent))childrenIndex.set(parent,new Set());childrenIndex.get(parent).add(child);}}
-    function commitArtifact(hydrated,previous,type,extra={},knownChanged=null){map.set(hydrated.id,createStoreArtifact(hydrated));const stamp=bumpRevision(hydrated.id,hydrated.kind,previous?.kind);updateBufferRevisions(previous,hydrated,stamp,knownChanged);updateLineageEdges(hydrated.id,previous?.lineage?.parents,hydrated.lineage?.parents);emit(type,hydrated,extra);return stamp;}
+    function commitArtifact(hydrated,previous,type,extra={},knownChanged=null){map.set(hydrated.id,createStoreArtifact(hydrated));const stamp=bumpRevision(hydrated.id,hydrated.kind,previous?.kind);updateBufferRevisions(previous,hydrated,stamp,knownChanged);updateLineageEdges(hydrated.id,previous?.lineage?.parents,hydrated.lineage?.parents);noteTableCommit(previous,hydrated,stamp);emit(type,hydrated,extra);return stamp;}
     function emit(type,artifact,extra={}){if(!batchDepth&&!listeners.size)return;const event={type,artifact:artifact?materializeStoreArtifact(artifact):null,...extra};if(batchDepth){batchEvents.push(event);return;}for(const fn of listeners){try{fn(event);}catch(err){console.error(err);}}}
     function begin(){batchDepth++;return()=>endBatch();}
     function endBatch(){if(batchDepth>0)batchDepth--;if(!batchDepth&&batchEvents.length){const events=batchEvents.splice(0);for(const fn of listeners){try{fn({type:'batch',events});}catch(err){console.error(err);}}}}
@@ -519,6 +544,7 @@
       map.set(next.id,next);
       const stamp=bumpRevision(next.id,next.kind);
       updateBufferRevisions(artifact,next,stamp,[selected.id]);
+      noteTableCommit(artifact,next,stamp);
       emit('upsert',next);
       return stamp;
     }
@@ -555,8 +581,17 @@
       parents(id){return (map.get(String(id))?.lineage?.parents||[]).map(key=>map.get(key)?materializeStoreArtifact(map.get(key)):null).filter(Boolean);},
       children(id){return [...(childrenIndex.get(String(id))||[])].map(key=>map.get(key)?materializeStoreArtifact(map.get(key)):null).filter(Boolean);},
       lineage,
-      remove(id){const key=String(id),a=map.get(key),ok=map.delete(key);if(ok){const stamp=bumpRevision(key,a?.kind);updateBufferRevisions(a,null,stamp);updateLineageEdges(key,a?.lineage?.parents,[]);emit('remove',a);}return ok;},
-      clear({includeTransient=true}={}){const removed=[];for(const [id,a] of [...map])if(includeTransient||!a.transient){map.delete(id);removed.push(a);}if(removed.length){revision+=1;for(const a of removed){const id=String(a?.id||''),key=String(a?.kind||'');if(id)artifactRevisions.set(id,revision);if(key)kindRevisions.set(key,(kindRevisions.get(key)||0)+1);updateBufferRevisions(a,null,revision);updateLineageEdges(id,a?.lineage?.parents,[]);}}if(removed.length){if(removed.length===1)emit('remove',removed[0]);else emit('clear',null,{ids:removed.map(a=>a.id)});}},
+      remove(id){const key=String(id),a=map.get(key),ok=map.delete(key);if(ok){const stamp=bumpRevision(key,a?.kind);updateBufferRevisions(a,null,stamp);updateLineageEdges(key,a?.lineage?.parents,[]);noteTableCommit(a,null,stamp);emit('remove',a);}return ok;},
+      clear({includeTransient=true}={}){const removed=[];for(const [id,a] of [...map])if(includeTransient||!a.transient){map.delete(id);removed.push(a);}if(removed.length){revision+=1;for(const a of removed){const id=String(a?.id||''),key=String(a?.kind||'');if(id)artifactRevisions.set(id,revision);if(key)kindRevisions.set(key,(kindRevisions.get(key)||0)+1);updateBufferRevisions(a,null,revision);updateLineageEdges(id,a?.lineage?.parents,[]);noteTableCommit(a,null,revision);}}if(removed.length){if(removed.length===1)emit('remove',removed[0]);else emit('clear',null,{ids:removed.map(a=>a.id)});}},
+      onReadOnlyTableCommits(fn){
+        if(typeof fn!=='function')throw new TypeError('Committed table listener required.');
+        tableCommitListeners.add(fn);
+        return ()=>{
+          const removed=tableCommitListeners.delete(fn);
+          if(!tableCommitListeners.size){tableCommits.clear();commitOverflow=false;}
+          return removed;
+        };
+      },
       onChange(fn){listeners.add(fn);return()=>listeners.delete(fn);},
       size(){return map.size;},
       revision:kind=>{const key=String(kind||'');return key?(kindRevisions.get(key)||0):revision;},

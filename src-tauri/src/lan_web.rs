@@ -22,6 +22,9 @@ use tokio::{
     task::{JoinHandle, JoinSet},
 };
 
+#[path = "lan_web_current_project.rs"]
+mod current_project;
+
 const MAX_CLIENTS: usize = 48;
 const PAIR_BUDGET: u16 = 24;
 const PAIR_WINDOW: Duration = Duration::from_secs(60);
@@ -34,6 +37,7 @@ pub struct Service {
     pub port: u16,
     pub open_access: bool,
     pair: Arc<Mutex<Pair>>,
+    current_project: Option<Arc<current_project::CurrentProject>>,
     task: Option<JoinHandle<()>>,
 }
 struct Pair {
@@ -104,7 +108,7 @@ impl Service {
         open_access: bool,
         assets: Assets,
     ) -> Result<Self, String> {
-        Self::start_inner(address, port, open_access, assets, #[cfg(test)] None).await
+        Self::start_inner(address, port, open_access, assets, None, #[cfg(test)] None).await
     }
 
     async fn start_inner(
@@ -112,6 +116,7 @@ impl Service {
         port: u16,
         open_access: bool,
         assets: Assets,
+        current_project: Option<Arc<current_project::CurrentProject>>,
         #[cfg(test)] project_fixture: Option<Arc<project_fixture::Fixture>>,
     ) -> Result<Self, String> {
         if !allows_address(address) || (port != 0 && port < 1024) {
@@ -124,6 +129,7 @@ impl Service {
         let pair = Arc::new(Mutex::new(Pair::new()?));
         let state = Arc::clone(&pair);
         let host = Arc::new(format!("{address}:{port}"));
+        let current_project_route = current_project.clone();
         let task = tokio::spawn(async move {
             let mut clients = JoinSet::new();
             loop {
@@ -137,11 +143,13 @@ impl Service {
                         let pair = Arc::clone(&state);
                         let assets = Arc::clone(&assets);
                         let host = Arc::clone(&host);
+                        let current_project = current_project_route.clone();
                         #[cfg(test)]
                         let project_fixture = project_fixture.clone();
                         clients.spawn(async move {
                             let service = service_fn(move |request| route(
                                 request, Arc::clone(&pair), Arc::clone(&host), open_access, Arc::clone(&assets),
+                                address, current_project.clone(),
                                 #[cfg(test)]
                                 project_fixture.clone(),
                             ));
@@ -159,6 +167,7 @@ impl Service {
             port,
             open_access,
             pair,
+            current_project,
             task: Some(task),
         })
     }
@@ -194,6 +203,7 @@ impl Service {
             );
         }
         *lock = next;
+        if let Some(project) = &self.current_project { project.revoke(); }
         Ok(())
     }
 }
@@ -315,6 +325,8 @@ async fn route(
     authority: Arc<String>,
     open_access: bool,
     assets: Assets,
+    address: Ipv4Addr,
+    current_project: Option<Arc<current_project::CurrentProject>>,
     #[cfg(test)] project_fixture: Option<Arc<project_fixture::Fixture>>,
 ) -> Result<Reply, Infallible> {
     let host = request
@@ -336,6 +348,9 @@ async fn route(
         if matches!(request.uri().path(), "/api/desktop-project" | "/api/desktop-project/rows") {
             return Ok(fixture.handle(&request, &pair, token.as_deref(), open_access).await);
         }
+    }
+    if let Some(project) = current_project.filter(|_| current_project::project_path(request.uri().path())) {
+        return Ok(project.handle(&request, &pair, open_access, address, token.as_deref()).await);
     }
     let authorized = open_access
         || token

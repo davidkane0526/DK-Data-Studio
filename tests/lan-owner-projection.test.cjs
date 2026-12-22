@@ -1,7 +1,7 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
 const {createOwnerProjection}=require('../src/app/modules/lan-owner-projection');
-const window={};vm.runInNewContext(fs.readFileSync(require.resolve('../src/core/data/model.js'),'utf8'),{window});
+const window={};vm.runInNewContext(fs.readFileSync(require.resolve('../src/core/data/model.js'),'utf8'),{window,queueMicrotask});
 const serial=value=>JSON.parse(JSON.stringify(value));
 test('reads real Store metadata and bounds selected numeric history, denies late scopes',()=>{
  const data=window.DKDSData,store=data.createStore();
@@ -52,4 +52,28 @@ test('private key alias cannot impersonate public exact ID; duplicate IDs are ne
  assert.deepEqual(serial(provider.catalog().tables),[]);
  assert.equal(provider.range({...range,revision}),null);
  assert.equal(store.readColumnRangeByExactId('measurement','real',{...range,revision}),null);
+});
+
+test('actual unsaved Store coalesces commit metadata without materializing unrelated rows',async()=>{
+ const data=window.DKDSData,store=data.createStore(),observed=[];
+ const table=(v)=>data.createTable({id:'iv',columns:[{id:'v',key:'V',values:[v,v+1]}]});
+ let generation=1;
+ const owner=createOwnerProjection({store,readScope:()=>({projectId:'unsaved',tabId:'A',mount:generation}),current:()=>true,settings:()=>null});
+ const unsubscribe=owner.watchCommittedTables(event=>observed.push(serial(event)));
+ store.upsert(table(1));
+ store.upsert(table(3));
+ store.upsert(data.createTable({id:'transient',transient:true,columns:[{key:'I',values:[5]}]}));
+ await new Promise(queueMicrotask);
+ assert.deepEqual(observed,[{reset:false,changes:[{id:'iv',revision:2,removed:false}]}]);
+ assert.deepEqual(serial(owner.range({artifactId:'iv',revision:2,start:0,limit:2}).values),[[3],[4]]);
+ store.remove('iv');
+ await new Promise(queueMicrotask);
+ assert.deepEqual(observed[1],{reset:false,changes:[{id:'iv',revision:4,removed:true}]});
+ assert.equal(owner.range({artifactId:'iv',revision:2,start:0,limit:1}),null);
+ generation=2;
+ store.upsert(table(9));
+ await new Promise(queueMicrotask);
+ assert.equal(observed.length,2);
+ assert.equal(owner.catalog(),null);
+ unsubscribe();
 });
