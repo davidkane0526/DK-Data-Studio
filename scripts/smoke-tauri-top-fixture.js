@@ -527,10 +527,22 @@
       r=>observed(r,dc,known,['多选','Multi-select']));
     const unavailable=(r,reason)=>r?.selection==='focused'&&r.state==='unavailable'&&r.reason===reason&&r.frame===null&&r.nodes?.length===0;
     const checkReadOnly=r=>{
+      if(Object.hasOwn(r,'presentationLease'))throw Error('Private presentation lease escaped');
       for(const n of [...r.nodes,...(r.ancestors||[])]){
-        for(const field of ['invoke','windowId','controlRef','value','itemId'])if(Object.hasOwn(n,field))
+        for(const field of ['windowId','controlRef','value','itemId'])if(Object.hasOwn(n,field))
           throw Error('Read-only observation returned '+field);
         for(const field of Object.keys(n.semantic||{}))if(field!=='staticControl')throw Error('Non-static semantic field escaped');
+        // The production owner may now advertise exactly the sealed, idempotent
+        // Data Center modes; this observation test must never invoke them.
+        if(Object.hasOwn(n,'invoke')){
+          const a=n.invoke;
+          const exact=r.frame?.activity===dc&&r.nodes.includes(n)&&n.semantic?.staticControl===known&&n.role==='button'&&
+            a?.tool==='ui.action.invoke'&&a.id===known&&a.activityId===dc&&a.windowId===r.frame.id&&a.controlRef===n.ref&&
+            JSON.stringify(a.items?.map(row=>row.id))===JSON.stringify(['enable','disable'])&&
+            Object.keys(a).sort().join(',')==='activityId,controlRef,id,items,tool,windowId'&&
+            a.items.every(row=>Object.keys(row).sort().join(',')==='id,label');
+          if(!exact)throw Error('Observation advertised a non-sealed action');
+        }
       }
     };
     await mustReject(invoke('activity_controls_take'),'Main received child-only take permission');
