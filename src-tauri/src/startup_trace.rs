@@ -45,6 +45,13 @@ pub fn mark_preview_updater(version: &semver::Version) {
     if TRACE.get().is_some() { write_mark(&format!("preview-updater-enabled-v{}.{}.{}", version.major, version.minor, version.patch)); }
 }
 
+#[cfg(all(windows, feature = "top-ci"))]
+pub fn mark_geometry(phase: &str, dpi: u32, rects: [i32; 8]) {
+    if !matches!(phase, "before-cover" | "before-frame" | "after-frame") { return; }
+    let [l,t,r,b, wl,wt,wr,wb] = rects;
+    write_mark(&format!("geometry {phase} {dpi} {l} {t} {r} {b} {wl} {wt} {wr} {wb}"));
+}
+
 fn write_mark(stage: &str) {
     let Some(trace) = TRACE.get() else { return; };
     let elapsed_ms = trace.entry.elapsed().as_millis();

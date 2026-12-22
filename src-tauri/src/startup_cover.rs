@@ -215,6 +215,7 @@ unsafe extern "system" fn on_timer(_: HWND, _: u32, id: usize, _: u32) {
     if unsafe { IsWindowVisible(hwnd) }.as_bool() {
         return;
     }
+    crate::initial_geometry::fit_hidden_main(hwnd);
     let mut rect = RECT::default();
     if unsafe { GetClientRect(hwnd, &mut rect) }.is_err() || rect.right <= 0 || rect.bottom <= 0 {
         return;
@@ -264,6 +265,7 @@ unsafe extern "system" fn on_timer(_: HWND, _: u32, id: usize, _: u32) {
             Some(WPARAM(font.0 as usize)),
             Some(LPARAM(1)),
         );
+        crate::initial_geometry::probe_main(hwnd, "before-cover");
         let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
         let _ = UpdateWindow(child);
     }

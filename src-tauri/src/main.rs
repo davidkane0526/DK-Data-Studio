@@ -37,6 +37,8 @@ mod startup_trace;
 #[cfg(windows)]
 mod startup_cover;
 #[cfg(windows)]
+mod initial_geometry;
+#[cfg(windows)]
 mod startup_visual;
 mod data_read;
 mod data_read_ipc;

@@ -106,7 +106,18 @@ fn show_first_frame(window: &WebviewWindow, custom: bool) -> Result<(), String> 
     if window.is_decorated().map_err(|e| e.to_string())? == custom {
         window.set_decorations(!custom).map_err(|e| e.to_string())?;
     }
+    #[cfg(windows)]
+    let startup_hwnd = window.hwnd().ok();
+    #[cfg(windows)]
+    if let Some(hwnd)=startup_hwnd {
+        crate::initial_geometry::fit_hidden_main(hwnd);
+        crate::initial_geometry::probe_main(hwnd,"before-frame");
+    }
     window.show().map_err(|e| e.to_string())?;
+    #[cfg(windows)]
+    if let Some(hwnd)=startup_hwnd {
+        crate::initial_geometry::probe_main(hwnd,"after-frame");
+    }
     frame.mode.select(custom);
     frame.shown_ms = Some(state.started.elapsed().as_millis() as u64);
     #[cfg(windows)]
