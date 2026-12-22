@@ -131,8 +131,20 @@ try{
       $v=$raw[$key]
       $proof[$key]=if(($v -is [long] -or $v -is [int]) -and $v -ge 100 -and $v -le 599){[int]$v}else{0}
     }
+    foreach($key in @('strictStage','limitedStage')){
+      $proof[$key]=Vetted $raw[$key] @('scm','open','creation','wait','exit-query','service-generation','matched') 'not-run'
+    }
+    foreach($key in @('strictError','limitedError')){
+      $v=$raw[$key]
+      $proof[$key]=if(($v -is [long] -or $v -is [int]) -and $v -ge 1 -and $v -le 65535){[int]$v}else{0}
+    }
+    $proof.limitedLiveness=Vetted $raw.limitedLiveness @('none','still-active','exited') 'not-run'
+    $proof.diagnosticResult=Vetted $raw.diagnosticResult @('transport-failed','http-observed') 'not-run'
+    $proof.diagnosticStatusPipe=($raw.diagnosticStatusPipe -is [bool] -and $raw.diagnosticStatusPipe)
+    $dv=$raw.diagnosticStatusCode
+    $proof.diagnosticStatusCode=if(($dv -is [long] -or $dv -is [int]) -and $dv -ge 100 -and $dv -le 599){[int]$dv}else{0}
     $passed=($raw.account -ceq 'standard' -and $raw.outcome -ceq 'local-read-pass' -and $proof.failure -ceq '' -and
-      $proof.serviceQuery -and $proof.processIdentity -and $proof.statusPipe -and $proof.servePipe -and $proof.unregistered -and
+      $proof.strictStage -ceq 'matched' -and $proof.serviceQuery -and $proof.processIdentity -and $proof.statusPipe -and $proof.servePipe -and $proof.unregistered -and
       $proof.statusCode -eq 200 -and $proof.serveCode -eq 200 -and $proof.exactVersion -and
       @('NeedsLogin','NoState') -ccontains $proof.backendState -and @('null','empty-object') -ccontains $proof.serveShape)
     $proof.outcome=if($passed){'local-read-pass'}else{'blocked'}

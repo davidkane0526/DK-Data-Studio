@@ -86,3 +86,14 @@ remaining. No production registration, permission changes or runtime enablement.
 (including loaded SYSTEM and .DEFAULT) and refuse Tailscale Software/Policies
 keys. Enumeration or read failure aborts. No hive is loaded and no policy
 values are read or changed.
+
+
+**v4:** Distinguish strict process open, creation timestamp, nonsignaled
+wait, and same running SCM service. On failure only, compare documented
+limited-query rights for process times/exit status, then try a separately
+labelled PID-matched status GET (never Serve config). Neither diagnostic
+can satisfy the acceptance gate. Windows defines SYNCHRONIZE as separate
+from limited query and requires it for process waits; GetProcessTimes
+and GetExitCodeProcess accept limited query. Exit code STILL_ACTIVE
+alone is not equivalent to a nonsignaled wait (an exited process can
+return 259). Use no changed Windows privileges or ACLs.

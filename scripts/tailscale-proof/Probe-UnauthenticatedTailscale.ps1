@@ -28,7 +28,7 @@ public static class DkdsTailscaleReadWitness {
     [DllImport("kernel32.dll", SetLastError=true)] static extern IntPtr OpenProcess(uint rights,bool inherit,uint pid);
     [DllImport("kernel32.dll", SetLastError=true)] static extern bool GetProcessTimes(IntPtr h,out long create,out long exit,out long kernel,out long user);
     [DllImport("kernel32.dll", SetLastError=true)] static extern bool GetNamedPipeServerProcessId(IntPtr p,out uint pid);
-    [DllImport("kernel32.dll")] static extern uint WaitForSingleObject(IntPtr h,uint ms);
+    [DllImport("kernel32.dll",SetLastError=true)] static extern uint WaitForSingleObject(IntPtr h,uint ms);
     [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
     public static uint ServicePid() {
         var scm=OpenSCManager(null,null,1); if(scm==IntPtr.Zero)return 0;
@@ -37,6 +37,7 @@ public static class DkdsTailscaleReadWitness {
         try {ServiceStatus s;uint n;return QueryServiceStatusEx(svc,0,out s,36,out n)&&s.state==4?s.pid:0;}
         finally{CloseServiceHandle(svc);}
     }
+    [DllImport("kernel32.dll",SetLastError=true)] static extern bool GetExitCodeProcess(IntPtr h,out uint code);
     public sealed class Generation : IDisposable {
         readonly IntPtr handle;
         public readonly uint Pid;
@@ -45,14 +46,39 @@ public static class DkdsTailscaleReadWitness {
             long a,b,c,d;
             return GetProcessTimes(h,out a,out b,out c,out d) ? a : 0;
         }
-        Generation(IntPtr h,uint pid) { handle=h; Pid=pid; created=Stamp(h); }
-        public static Generation Open(uint pid) {
-            if(pid==0)return null;
-            var h=OpenProcess(0x101000,false,pid);
-            if(h==IntPtr.Zero)return null;
-            var generation=new Generation(h,pid);
-            if(generation.Current())return generation;
-            generation.Dispose();return null;
+        Generation(IntPtr h,uint pid,long stamp) { handle=h; Pid=pid; created=stamp; }
+        public sealed class Assessment {
+            public string Stage="open", Liveness="none";
+            public int Error;
+            public Generation Held;
+        }
+        public static Assessment Open(uint pid, bool withWait) {
+            var r=new Assessment();
+            if(pid==0){r.Stage="scm";return r;}
+            var h=OpenProcess(withWait?0x101000u:0x1000u,false,pid);
+            if(h==IntPtr.Zero){r.Error=Marshal.GetLastWin32Error();return r;}
+            bool keep=false;
+            try {
+                long a,b,c,d;
+                if(!GetProcessTimes(h,out a,out b,out c,out d)){
+                    r.Error=Marshal.GetLastWin32Error();r.Stage="creation";return r;
+                }
+                if(a<=0){r.Stage="creation";return r;}
+                if (withWait) {
+                    uint status=WaitForSingleObject(h,0);
+                    if (status!=258) {r.Stage="wait";if(status==0xffffffff)r.Error=Marshal.GetLastWin32Error();return r;}
+                    r.Liveness="wait-timeout";
+                } else {
+                    uint code;
+                    if (!GetExitCodeProcess(h,out code)) {r.Error=Marshal.GetLastWin32Error();r.Stage="exit-query";return r;}
+                    r.Liveness=code==259?"still-active":"exited";
+                    if(code!=259){r.Stage="exit-query";return r;}
+                }
+                if(ServicePid()!=pid){r.Stage="service-generation";return r;}
+                r.Stage="matched";
+                if(withWait){r.Held=new Generation(h,pid,a);keep=true;}
+                return r;
+            } finally {if(!keep)CloseHandle(h);}
         }
         public bool Current() {
             return created>0 && Stamp(handle)==created &&
@@ -61,8 +87,12 @@ public static class DkdsTailscaleReadWitness {
         public void Dispose() {CloseHandle(handle);}
     }
     public sealed class Result {public int Code;public byte[] Body;public bool AttestedPipe;public bool HasEtag;public string Failure;}
-    public static async Task<Result> Get(Generation generation,string path,int cap) {
+    public static async Task<Result> Get(uint expectedPid,Generation generation,string path,int cap) {
         bool attested=false;
+        // Missing a production-strength generation permits only a labelled status
+        // diagnostic. It cannot read Serve config or contribute to a passing proof.
+        if(generation==null && path!="/localapi/v0/status?peers=false")
+            return new Result{Failure="diagnostic-only"};
         var h=new SocketsHttpHandler{UseProxy=false,AllowAutoRedirect=false};
         h.ConnectCallback=async (ctx,cancel)=>{
             var pipe=new NamedPipeClientStream(".",@"ProtectedPrefix\Administrators\Tailscale\tailscaled",
@@ -71,7 +101,7 @@ public static class DkdsTailscaleReadWitness {
                 await pipe.ConnectAsync(cancel);
                 uint server;
                 if(!GetNamedPipeServerProcessId(pipe.SafePipeHandle.DangerousGetHandle(),out server)||
-                    server!=generation.Pid||!generation.Current())throw new IOException("pipe-pid");
+                    server!=expectedPid||ServicePid()!=expectedPid||(generation!=null&&!generation.Current()))throw new IOException("pipe-pid");
                 attested=true;return pipe;
             } catch {pipe.Dispose();throw;}
         };
@@ -100,10 +130,21 @@ $result=[ordered]@{proof='local-unauthenticated-daemon-only';account='standard';
     unregistered=$false;exactVersion=$null;serveShape='unknown';outcome='blocked';failure='scm'}
 $generation=$null
 try {
- $generation=[DkdsTailscaleReadWitness+Generation]::Open($daemon)
+ $strict=[DkdsTailscaleReadWitness+Generation]::Open($daemon,$true)
+ $generation=$strict.Held
+ $result.strictStage=$strict.Stage; $result.strictError=$strict.Error
+ if($daemon -gt 0 -and $null -eq $generation){
+    $limited=[DkdsTailscaleReadWitness+Generation]::Open($daemon,$false)
+    $result.limitedStage=$limited.Stage; $result.limitedError=$limited.Error
+    $result.limitedLiveness=$limited.Liveness
+    $diagnostic=[DkdsTailscaleReadWitness]::Get($daemon,$null,'/localapi/v0/status?peers=false',1048576).GetAwaiter().GetResult()
+    $result.diagnosticStatusPipe=$diagnostic.AttestedPipe
+    $result.diagnosticStatusCode=$diagnostic.Code
+    $result.diagnosticResult=if($diagnostic.Failure){'transport-failed'}else{'http-observed'}
+ }
  if($null -ne $generation){
     $result.failure='status-http'
-    $status=[DkdsTailscaleReadWitness]::Get($generation,'/localapi/v0/status?peers=false',1048576).GetAwaiter().GetResult()
+    $status=[DkdsTailscaleReadWitness]::Get($daemon,$generation,'/localapi/v0/status?peers=false',1048576).GetAwaiter().GetResult()
     $result.statusPipe=$status.AttestedPipe; $result.statusCode=$status.Code
     if($status.Failure){$result.failure='status-transport'}
     if($status.AttestedPipe -and $status.Code -eq 200 -and $status.Body -and -not $status.Failure){
@@ -119,7 +160,7 @@ try {
         $s.Contains('CurrentTailnet') -and $null -eq $s.CurrentTailnet -and $hasNoNodeKey
       if($result.unregistered -and $result.exactVersion -and $generation.Current()){
         $result.failure='serve-http'
-        $serve=[DkdsTailscaleReadWitness]::Get($generation,'/localapi/v0/serve-config',262144).GetAwaiter().GetResult()
+        $serve=[DkdsTailscaleReadWitness]::Get($daemon,$generation,'/localapi/v0/serve-config',262144).GetAwaiter().GetResult()
         $result.servePipe=$serve.AttestedPipe; $result.serveCode=$serve.Code; $result.serveEtag=$serve.HasEtag
         if($serve.Failure){$result.failure='serve-transport'}
         if($serve.AttestedPipe -and $serve.Code -eq 200 -and $serve.Body -and -not $serve.Failure){
