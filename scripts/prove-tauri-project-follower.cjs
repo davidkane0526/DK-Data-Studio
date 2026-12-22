@@ -125,11 +125,51 @@ function native(pid,action,rect={}){
  const child=spawnSync('pwsh',args,{encoding:'utf8',timeout:20000});
  if(child.status!==0)throw Error('Owned native input '+action+' failed: '+String(child.stderr||child.error?.message||'').slice(-480));
 }
+const deskControls=Object.freeze({
+ '#manageMenuBtn':'manage','#lanWebBtn':'lan-panel','#lanWebApplyBtn':'apply','#lanWebSharePublicTablesBtn':'share-public',
+ '#lanWebStopCurrentBtn':'stop-current','#lanWebNewKeyBtn':'rotate',
+});
+function nativeMailbox(host,dir) {
+ let sequence=0, busy=false;
+ const retained=new Set();
+ return {async query(operation,control){
+   if(busy||++sequence>512||host.exitCode!==null)throw Error('Owned native witness is unavailable');
+   busy=true;
+   const req=path.join(dir,'req-'+sequence+'.json'),temp=req+'.new',res=path.join(dir,'res-'+sequence+'.json');
+   retained.add(req);retained.add(temp);retained.add(res);retained.add(res+'.new');
+   try{
+     fs.writeFileSync(temp,JSON.stringify(control?{operation,control}:{operation}),{flag:'wx'});
+     fs.renameSync(temp,req);
+     const result=await until(()=>{
+       if(host.exitCode!==null)throw Error('Actual native host exited during witness');
+       let f;try{f=fs.openSync(res,'r');}catch(e){if(e.code==='ENOENT')return null;throw Error('Could not open proof response');}
+       try{
+         const bytes=Buffer.alloc(4225),n=fs.readSync(f,bytes,0,bytes.length,0);
+         if(n===0||n>=bytes.length)throw Error('Invalid proof response size');
+         return JSON.parse(bytes.subarray(0,n).toString('utf8'));
+       }finally{fs.closeSync(f);}
+     },8000,'Owned native witness '+operation);
+     if(result?.pid!==host.pid||result?.sequence!==sequence)throw Error('Native witness process or ordinal mismatch');
+     if(result.error){
+       const valid=['not-attested','owner-replaced','profile-mismatch','no-core','wrong-source','stale-completion','script-failed',
+        'invalid-result','script-dispatch','webview-dispatch','webview-timeout','invalid-request'];
+       throw Error('Owned native witness '+operation+' rejected: '+(valid.includes(result.error)?result.error:'unknown'));
+     }
+     if(!Object.hasOwn(result,'value'))throw Error('Missing native witness payload');
+     return result.value;
+   }finally{
+     busy=false;
+     if(fs.existsSync(res))fs.unlinkSync(res);
+     for(const f of [req,temp,res,res+'.new'])if(!fs.existsSync(f))retained.delete(f);
+   }
+  },close(){
+   for(const f of retained)try{fs.unlinkSync(f);}catch{}
+  }};
+}
 async function click(c,pid,selector){
- const rect=await until(()=>c.value(`(()=>{const e=document.querySelector(${JSON.stringify(selector)});if(!e||e.disabled)return null;
- const r=e.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2;
- if(r.width<10||r.height<10||!e.contains(document.elementFromPoint(x,y)))return null;
- return {X:x,Y:y,Width:innerWidth,Height:innerHeight,Scale:devicePixelRatio};})()`),12000,'Visible owned control '+selector);
+ const control=deskControls[selector];
+ if(!control)throw Error('Only fixed proof controls may be clicked');
+ const rect=await until(()=>c.query('geometry',control),12000,'Visible owned control '+control);
  native(pid,'Click',rect);
 }
 function freshDir(r,name){const child=path.join(r,name);fs.mkdirSync(child,{recursive:false});return child;}
@@ -145,8 +185,8 @@ async function main(){
  const edgeExe=path.join(process.env['ProgramFiles(x86)'],'Microsoft','Edge','Application','msedge.exe');
  if(!fs.existsSync(edgeExe))throw Error('Windows Edge unavailable');
  // Do not inspect or change the default user's browser or any OS association.
- const edgeProfile=freshDir(root,'edge'),webviewProfile=freshDir(root,'wv2'),appRoam=freshDir(root,'roaming'),appLocal=freshDir(root,'local'),traceDir=freshDir(root,'trace');
- const wvDebug=await freePort(),edgeDebug=await freePort(),lan=await freePort();
+ const edgeProfile=freshDir(root,'edge'),webviewProfile=freshDir(root,'wv2'),appRoam=freshDir(root,'roaming'),appLocal=freshDir(root,'local'),traceDir=freshDir(root,'trace'),mailboxDir=freshDir(root,'mailbox');
+ const edgeDebug=await freePort(),lan=await freePort();
  let host,edge,owned,browser,view,viewKey='';
  try{
   edge=spawn(edgeExe,['--no-first-run','--no-default-browser-check','--disable-extensions','--remote-debugging-address=127.0.0.1',
@@ -156,53 +196,34 @@ async function main(){
   native(edge.pid,'VerifyDebugListener',{Port:edgeDebug,Profile:edgeProfile});
   browser=await session(blank);
   host=spawn(exe,['--experimental-lan-current-project','--experimental-lan-committed-mirror','--experimental-lan-project-index','--diagnose-startup'],{
-   stdio:['ignore','ignore','pipe'],windowsHide:false,env:{...process.env,APPDATA:appRoam,LOCALAPPDATA:appLocal,
+   stdio:'ignore',windowsHide:false,env:{...process.env,APPDATA:appRoam,LOCALAPPDATA:appLocal,
     TEMP:traceDir,TMP:traceDir,WEBVIEW2_USER_DATA_FOLDER:webviewProfile,DKDS_FIXTURE_EDGE_PROFILE:edgeProfile,
-    WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS:'--remote-debugging-address=127.0.0.1 --remote-debugging-port='+wvDebug}
+    DKDS_FIXTURE_NATIVE_MAILBOX:mailboxDir,DKDS_FIXTURE_LAN_PORT:String(lan),WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS:''}
   });
   const traceFile=path.join(traceDir,'dkds-startup-'+host.pid+'.tsv');
-  const browserOutput={debugListenerMentioned:false,nonDefaultProfileRequired:false};
-  host.stderr?.on('data',data=>{
-   const line=data.toString('utf8').slice(0,4096);
-   if(/DevTools listening/i.test(line))browserOutput.debugListenerMentioned=true;
-   if(/remote debugging requires a non-default data directory/i.test(line))browserOutput.nonDefaultProfileRequired=true;
-  });
-  let lastProbe='not-started',lastSummary=summarizeDescriptors([],wvDebug);
-  let debugOwnership=false;
+  let witnessReady=false;
   const diagnostics=()=>console.log('Native owner startup diagnostics '+JSON.stringify({
-   processExited:host.exitCode!==null,trace:readBoot(traceFile),cdp:lastProbe,
-   descriptors:lastSummary,browserOutput,debugOwnership
+   processExited:host.exitCode!==null,trace:readBoot(traceFile),nativeWitnessReady:witnessReady
   }));
   try{
-   const app=await until(async()=>{
+   await until(()=>{
      if(host.exitCode!==null)throw Error('Actual native host exited before owner attestation');
-     const inspected=await inspectTargets(wvDebug);
-     lastProbe=inspected.probe;
-     lastSummary=summarizeDescriptors(inspected.rows,wvDebug);
      const boot=readBoot(traceFile).times;
-     const rows=descriptorsToTargets(inspected.rows,wvDebug,true).filter(t=>t.url===APP_URL);
-     if(rows.length>1)throw Error('Ambiguous owned WebView');
      return ['native-project-owner-observer-installed','native-project-mirror-bootstrap-registered',
-       'native-project-owner-document-attested','workspace-ready'].every(key=>key in boot)?rows[0]:null;
-   },90000,'Attested opt-in owner document, workspace readiness and owned debug target');
-   native(host.pid,'VerifyDebugListener',{Port:wvDebug,Profile:webviewProfile});
-   debugOwnership=true;
-   owned=await session(app);
-   await until(()=>owned.value('window===window.top&&location.href==='+JSON.stringify(APP_URL)+
-     '&&!!window.__dkdsLanProofFixture&&document.readyState==="complete"'),15000,'Real Core Store fixture ready');
-   diagnostics();
-  }catch(error){
-   diagnostics();
-   throw error;
-  }
-  const sample=()=>owned.value('window.__dkdsLanProofFixture.snapshot()');
+       'native-project-owner-document-attested','workspace-ready'].every(key=>key in boot);
+   },90000,'Attested opt-in owner document and workspace readiness');
+   owned=nativeMailbox(host,mailboxDir);
+   await until(()=>owned.query('ready'),15000,'Real Core Store and exact native COM profile/document');
+   witnessReady=true;diagnostics();
+  }catch(error){diagnostics();throw error;}
+  const sample=()=>owned.query('snapshot');
   const seed=await sample();
   assert.ok(seed?.privateIntact&&seed.tables.length===9&&seed.last===8102,'Owned current Store seed incorrect');
   await click(owned,host.pid,'#manageMenuBtn');
   await click(owned,host.pid,'#lanWebBtn');
-  await until(()=>owned.value('window.__dkdsLanProofFixture.settings('+lan+')'),9000,'Configure disposable LAN controls');
+  await until(()=>owned.query('prepare-settings'),9000,'Configure disposable LAN controls');
   await click(owned,host.pid,'#lanWebApplyBtn');
-  const pairKey=await until(()=>owned.value('(()=>{const k=document.querySelector("#lanWebKey")?.textContent?.trim();return /^\\d{4}$/.test(k)?k:null;})()'),12000,'Real public pair code');
+  const pairKey=await until(()=>owned.query('pair-code'),12000,'Real public pair code');
   const base='http://127.0.0.1:'+lan;
   await browser.send('Page.navigate',{url:base+'/?key='+pairKey});
   await until(async()=>{const r=await browser.send('Network.getCookies',{urls:[base]});
@@ -213,7 +234,7 @@ async function main(){
   await sleep(500);
   assert.deepEqual(await sample(),seed,'Cancel changed the owner Store');
   assert.equal((await targets(edgeDebug)).some(t=>t.url.startsWith(base+'/desktop-project')),false,'Cancel must not launch follower');
-  assert.equal(await owned.value('document.getElementById("lanWebStopCurrentBtn").classList.contains("hidden")'),true);
+  assert.equal(await owned.query('sharing-stopped'),true);
   await click(owned,host.pid,'#lanWebSharePublicTablesBtn');
   native(host.pid,'ConfirmShare');
   const follower=async(exclude='')=>until(async()=>{const rows=(await targets(edgeDebug)).filter(t=>t.id!==exclude&&t.url.startsWith(base+'/desktop-project'));
@@ -247,7 +268,7 @@ async function main(){
   await until(()=>actualText('8102'),12000,'Historical numeric page two, real Core Store');
   assert.equal(await actualText('663919'),false,'Private table column must be omitted');
   assert.deepEqual(await sample(),seed,'Share or read changed the owner Store');
-  assert.equal(await owned.value('window.__dkdsLanProofFixture.advance()'),true);
+  assert.equal(await owned.query('advance-synthetic-store'),true);
   const advanced=await sample();
   assert.ok(advanced?.revision===seed.revision+2&&advanced?.privateIntact&&advanced?.last===987654&&advanced?.tables.length===10,
     'Only fixture-owned advance should cause two sanctioned commits');
@@ -290,8 +311,9 @@ async function main(){
   assert.equal(await view.value('document.querySelectorAll("input[type=text],textarea,[contenteditable=true]").length'),0,'Follower must not expose write controls');
   console.log('PASS actual Windows production host: native trusted Share, owned Cancel/OK, exact paired disposable Edge, real Core committed rows and revoke (OS default ShellExecute covered separately)');
  }finally{
-  viewKey='';for(const s of [view,browser,owned])s?.close();
+  viewKey='';for(const s of [view,browser])s?.close();
   for(const p of [host,edge])if(p?.pid&&p.exitCode===null)spawnSync('taskkill',['/pid',String(p.pid),'/t','/f'],{stdio:'ignore'});
+  owned?.close();
  }
 }
 if(require.main===module)main().catch(err=>{
@@ -299,4 +321,4 @@ if(require.main===module)main().catch(err=>{
  console.error(s.slice(0,700));process.exitCode=1;
 });
 
-module.exports={targetSocket,originClass,summarizeDescriptors,descriptorsToTargets,readBoot};
+module.exports={targetSocket,originClass,summarizeDescriptors,descriptorsToTargets,readBoot,nativeMailbox};

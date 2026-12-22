@@ -101,6 +101,25 @@ fn launch_fixture_edge_for_follower(app: &AppHandle, url: &str) -> Result<(), St
 `;
  return rust.replace(call,'}else if let Err(error)=launch_fixture_edge_for_follower(&app,&url) {')+proof;
 }
+function instrumentMain(rust){
+ const module='mod lan_project_native;';
+ const setup='            if lan_project_native::selected() { lan_project_native::start(app.handle())?; }';
+ if(rust.split(module).length!==2||rust.split(setup).length!==2)throw Error('Unique actual main/native owner source seams required');
+ return rust.replace(module,module+'\n#[cfg(windows)]\nmod lan_hosted_follower_witness;')
+   .replace(setup,setup+'\n            #[cfg(windows)]\n            lan_hosted_follower_witness::start(app.handle())?;');
+}
+function instrumentOwner(rust){
+ const marker='pub(crate) struct NativeProjectOwner(';
+ if(rust.split(marker).length!==2||rust.includes('hosted_fixture_document'))throw Error('Unique native owner witness seam required');
+ return rust+`
+pub(crate) fn hosted_fixture_document(app: &AppHandle) -> Option<Document> {
+    if app.config().identifier!="com.dk.datastudio.lanfollowerproof" || !project_wide_selected() {
+        return None;
+    }
+    app.state::<NativeProjectOwner>().inner().0.lock().ok()?.document.clone()
+}
+`;
+}
 function stage(){
  if(process.platform!=='win32'||process.env.GITHUB_ACTIONS!=='true'||process.env.RUNNER_ENVIRONMENT!=='github-hosted')throw Error('Hosted Windows only.');
  const overlay=path.resolve(process.argv[2]),f='dist/tauri-web/src/generated/runtime/app.js';
@@ -111,7 +130,15 @@ function stage(){
  fs.writeFileSync(overlay,JSON.stringify({identifier:APP_ID,app:{windows:newWindows}}),{flag:'wx'});
  fs.writeFileSync(f,instrument(fs.readFileSync(f,'utf8')));
  const launcher='src-tauri/src/lan_web_ipc.rs';
- fs.writeFileSync(launcher,instrumentLauncher(fs.readFileSync(launcher,'utf8')));
+ const mainRs='src-tauri/src/main.rs',owner='src-tauri/src/lan_project_native.rs';
+ const fixtureRust='src-tauri/src/lan_hosted_follower_witness.rs';
+ const patchedLauncher=instrumentLauncher(fs.readFileSync(launcher,'utf8'));
+ const patchedMain=instrumentMain(fs.readFileSync(mainRs,'utf8'));
+ const patchedOwner=instrumentOwner(fs.readFileSync(owner,'utf8'));
+ fs.copyFileSync(path.join(__dirname,'tauri-project-follower-native-witness.rs'),fixtureRust,fs.constants.COPYFILE_EXCL);
+ fs.writeFileSync(launcher,patchedLauncher);
+ fs.writeFileSync(mainRs,patchedMain);
+ fs.writeFileSync(owner,patchedOwner);
 }
 if(require.main===module)stage();
-module.exports={instrument,instrumentLauncher};
+module.exports={instrument,instrumentLauncher,instrumentMain,instrumentOwner};
