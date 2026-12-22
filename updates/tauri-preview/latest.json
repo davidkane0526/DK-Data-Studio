@@ -1,11 +1,11 @@
 {
-  "version": "0.1.13",
-  "pub_date": "2026-12-22T13:52:52Z",
-  "notes": "DKDS Tauri Preview 0.1.13",
+  "version": "0.1.14",
+  "pub_date": "2026-12-22T14:54:24Z",
+  "notes": "DKDS Tauri Preview 0.1.14",
   "platforms": {
     "windows-x86_64": {
-      "url": "https://github.com/davidkane0526/DK-Data-Studio/releases/download/dkds-tauri-preview-v0.1.13/DK-Data-Studio-Tauri-Preview-Setup-0.1.13-x64.exe",
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVSZXk0bjhJQ29pZkxYd1hYM01aWHJOTUxDL1VtVTBtOU1COWxraGZ3RlQzMFo4dW5EdDM2VmxkVlU2dkRPakNTVjJpQ1dicXh1enFNVTFWUytVM3BrTTI5bG5hTERQOFFFPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3OTQ3NTQ5CWZpbGU6REstRGF0YS1TdHVkaW8tVGF1cmktUHJldmlldy1TZXR1cC0wLjEuMTMteDY0LmV4ZQl2ZXJzaW9uOjAuMS4xMwo3R0h6Mk9RU1UzR2FvV1RBbDRXL3JBT05keTdmQlpxdnJUd0FDZVJ5bS95a0c1WEpKWDBSYXZMMUVMd042UU95NjRwMnRJaGRrdHhHWkcvZ2pLSElDUT09Cg=="
+      "url": "https://github.com/davidkane0526/DK-Data-Studio/releases/download/dkds-tauri-preview-v0.1.14/DK-Data-Studio-Tauri-Preview-Setup-0.1.14-x64.exe",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVSZXk0bjhJQ29pZkZkWWtoTm94US9hc0h1Rk5LU1g0UWwrajJ6dmlWZkFuOSs3azN6eDUzVWFRZkNUUEF5bk5XempLTlJsT3l2MkdUMCtqc0pUOUNVV2NoRDl4UHdRdWcwPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3OTUxMjM2CWZpbGU6REstRGF0YS1TdHVkaW8tVGF1cmktUHJldmlldy1TZXR1cC0wLjEuMTQteDY0LmV4ZQl2ZXJzaW9uOjAuMS4xNAowV2NVZndqVjkvOCt1aUVzNEFHczA3ZGxETHRaV0xaNlRPM1dBa1hkajZlaDV4Y1lCVkNSRDRFeHh6WkVUdUZEYlBQT095MmdCaWU4Y3Bsbm0zOVhCUT09Cg=="
     }
   }
 }
