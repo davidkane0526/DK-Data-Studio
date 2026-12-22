@@ -41,6 +41,12 @@ try {
     if ($installed.HasExited) { throw "Installed preview exited before workspace readiness." }
     if ($installed.MainWindowHandle -ne [IntPtr]::Zero -and (Test-Path -LiteralPath $trace)) {
       $ready = [bool](Select-String -LiteralPath $trace -Pattern "^workspace-ready`t" -Quiet)
+      if ($ready -and $DiscoverInstalledUpdater) {
+        $shown = [bool](Select-String -LiteralPath $trace -Pattern "^custom-frame-shown`t" -Quiet)
+        $cover = [bool](Select-String -LiteralPath $trace -Pattern "^native-cover-shown`t" -Quiet)
+        $clear = [bool](Select-String -LiteralPath $trace -Pattern "^native-cover-cleared`t" -Quiet)
+        $ready = $shown -and (-not $cover -or $clear)
+      }
       if ($ready) { break }
     }
     Start-Sleep -Milliseconds 75
@@ -95,6 +101,11 @@ try {
   if ($installed) {
     if (-not $installed.HasExited) { Stop-Process -InputObject $installed -Force -ErrorAction SilentlyContinue }
     $installed.Dispose()
+  }
+  if ($DiscoverInstalledUpdater -and $trace -and (Test-Path -LiteralPath $trace -PathType Leaf)) {
+    Get-Content -LiteralPath $trace -TotalCount 160 | Where-Object {
+      $_ -match '^(native-cover-(shown|cleared)|custom-frame-shown|fallback-frame-shown|workspace-ready|web-(project-mounted|workspace-ready|first-render-end)|close-request(-origin-denied|-activity-busy|-armed|-eval-failed|-eval-queued)?|close-token-unavailable|close-authorized|close-destroy-(requested|failed|returned)|close-response(-allowed|-denied|-ipc|-main|-context-denied|-not-authorized)?)[	][0-9]{1,9}[	][0-9]{1,16}$'
+    } | Select-Object -First 24 | ForEach-Object { Write-Output "fixture phase: $_" }
   }
   if ($trace) { Remove-Item -LiteralPath $trace -Force -ErrorAction SilentlyContinue }
 }

@@ -18,9 +18,17 @@ $queue = [System.Collections.Generic.Queue[System.Windows.Automation.AutomationE
 $queue.Enqueue($root)
 $matches = [System.Collections.Generic.List[object]]::new()
 $clock = [Diagnostics.Stopwatch]::StartNew()
+$hostCount = 0; $foreignCount = 0; $foreignVersionCandidate = 0
 for ($n = 0; $queue.Count -and $n -lt 900 -and $clock.Elapsed.TotalSeconds -lt 15; $n++) {
   $item = $queue.Dequeue()
   $props = $item.Current
+  if ($props.ProcessId -eq $OwnedProcess.Id) { $hostCount++ }
+  else {
+    $foreignCount++
+    if ($props.ControlType.ProgrammaticName -eq 'ControlType.Button') {
+      if ($props.AutomationId -eq 'appVersionBtn' -or $props.Name -eq 'v0.1.3') { $foreignVersionCandidate++ }
+    }
+  }
   if ($props.ProcessId -eq $OwnedProcess.Id -and
       ($props.AutomationId -in @('appVersionBtn','updateBtn','updatePanel') -or
        $props.Name -in @('v0.1.3','软件更新','Software Update'))) {
@@ -35,6 +43,7 @@ for ($n = 0; $queue.Count -and $n -lt 900 -and $clock.Elapsed.TotalSeconds -lt 1
 }
 $OwnedProcess.Refresh()
 if ($OwnedProcess.HasExited -or $OwnedProcess.MainWindowHandle -ne $hwnd) { throw 'Owned root changed during UIA inspection.' }
+Write-Output "UIA owned-root traversal: host=$hostCount foreign=$foreignCount foreignVersionCandidates=$foreignVersionCandidate pending=$($queue.Count)"
 $matches | Select-Object -First 12 | ConvertTo-Json -Compress | Write-Output
 $badge = @($matches | Where-Object { $_.Kind -eq 'ControlType.Button' -and $_.Visible -and $_.Enabled -and
   ($_.Id -eq 'appVersionBtn' -or $_.Name -eq 'v0.1.3') })
