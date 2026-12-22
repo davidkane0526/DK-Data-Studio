@@ -15,3 +15,14 @@ test('existing index must be the same channel and strictly older',()=>{
  assert.throws(()=>r.validatePrior(old,'0.1.0'));
  assert.throws(()=>r.validatePrior({...old,platforms:{'windows-x86_64':{url:'https://github.com/davidkane0526/DK-Test-Studio/releases/download/foreign.exe'}}},'0.1.2'));
 });
+test('disposable and protected releases share the locked native build and bundle recipe',()=>{
+ const fs=require('node:fs'),path=require('node:path');
+ const root=path.join(__dirname,'..');
+ const workflow=fs.readFileSync(path.join(root,'.github/workflows/tauri-preview-release.yml'),'utf8');
+ const build=fs.readFileSync(path.join(root,'scripts/build-tauri-preview-release.ps1'),'utf8');
+ assert.equal((workflow.match(/\.\/scripts\/build-tauri-preview-release\.ps1 -Overlay/g)||[]).length,2);
+ assert.match(build,/\$env:TAURI_CONFIG = \[IO.File\]::ReadAllText\(\$overlayPath\)/);
+ assert.match(build,/cargo \+stable build --locked --release .*--features custom-protocol,experimental-top,preview-updater/);
+ assert.match(build,/tauri bundle --ci --no-sign --no-binary-patching .*--config \$overlayPath/);
+ assert.doesNotMatch(workflow,/tauri build --ci/);
+});

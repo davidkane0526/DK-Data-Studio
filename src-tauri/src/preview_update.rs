@@ -581,6 +581,7 @@ pub use signed::{install_approved, DownloadStage};
 pub fn register_if_configured(app: &tauri::AppHandle) -> tauri::Result<()> {
     if signed::config(app).is_some() {
         app.plugin(tauri_plugin_updater::Builder::new().build())?;
+        crate::startup_trace::mark_preview_updater(&app.package_info().version);
     }
     Ok(())
 }

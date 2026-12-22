@@ -1,4 +1,4 @@
-param([Parameter(Mandatory=$true)][string]$Installer)
+param([Parameter(Mandatory=$true)][string]$Installer, [string]$ExpectedUpdaterVersion = '')
 $ErrorActionPreference = "Stop"
 
 # Deliberately processes only the unsigned Tauri branch preview on the hosted
@@ -46,6 +46,12 @@ try {
     Start-Sleep -Milliseconds 75
   }
   if (-not $ready) { throw "Installed preview never reached workspace readiness." }
+  if ($ExpectedUpdaterVersion) {
+    if ($ExpectedUpdaterVersion -notmatch '^(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})$') { throw "Invalid expected updater version." }
+    $label = [regex]::Escape("preview-updater-enabled-v$ExpectedUpdaterVersion")
+    if (-not (Select-String -LiteralPath $trace -Pattern "^$label`t" -Quiet)) { throw "Installed preview did not initialize the dedicated updater at the expected app version." }
+    Write-Output "PASS native updater configured at installed application version $ExpectedUpdaterVersion."
+  }
   if (-not $installed.CloseMainWindow() -or -not $installed.WaitForExit(8000) -or $installed.ExitCode -ne 0) {
     throw "Installed preview did not honor normal window close."
   }

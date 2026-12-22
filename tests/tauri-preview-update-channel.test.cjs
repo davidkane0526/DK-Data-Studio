@@ -22,3 +22,15 @@ test('without a valid public key no updater overlay or signed manifest can be st
   assert.throws(()=>api.overlay({releaseVersion:'0.1.1',publicKeyFile:key}),/public key/);
  }finally{fs.rmSync(dir,{recursive:true,force:true});}
 });
+
+test('shared public-key config embeds updater but does not sign or generate artifacts during bundling',()=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'dkds-channel-overlay-'));
+ try{
+  const key=path.join(dir,'key.pub');
+  // Envelope-only fixture, not a cryptographic key or proof.
+  fs.writeFileSync(key,Buffer.from('untrusted comment: minisign public key: fixture\nRWQfake').toString('base64'));
+  const cfg=api.overlay({releaseVersion:'0.1.1',publicKeyFile:key});
+  assert.equal(cfg.version,'0.1.1');assert.equal(cfg.bundle.createUpdaterArtifacts,false);
+  assert.equal(cfg.plugins.updater.requireSignedVersion,true);assert.deepEqual(cfg.plugins.updater.endpoints,[api.channel.index]);
+ }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});

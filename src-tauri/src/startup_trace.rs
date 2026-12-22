@@ -1,5 +1,5 @@
 // Opt-in local startup timing, independent of the WebView2 test fixture.
-// The trace contains only fixed stage names and clocks, never paths or data.
+// The trace contains only stage names, product version, and clocks, never paths or user data.
 use std::{
     fs::{File, OpenOptions},
     io::{self, Write},
@@ -36,6 +36,16 @@ pub fn start(entry: Instant) {
 }
 
 pub fn mark(stage: &'static str) {
+    write_mark(stage);
+}
+
+#[cfg(all(windows, target_arch = "x86_64", feature = "preview-updater"))]
+pub fn mark_preview_updater(version: &semver::Version) {
+    if !version.pre.is_empty() || !version.build.is_empty() { return; }
+    if TRACE.get().is_some() { write_mark(&format!("preview-updater-enabled-v{}.{}.{}", version.major, version.minor, version.patch)); }
+}
+
+fn write_mark(stage: &str) {
     let Some(trace) = TRACE.get() else { return; };
     let elapsed_ms = trace.entry.elapsed().as_millis();
     if let Ok(mut file) = trace.file.lock() {

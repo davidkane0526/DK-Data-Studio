@@ -28,7 +28,7 @@ function overlay({releaseVersion,publicKeyFile}){
   const pubkey=envelope(publicKeyFile);
   if(!/^untrusted comment: minisign public key: /i.test(Buffer.from(pubkey,'base64').toString('utf8')))
     throw Error('Expected a Tauri updater public key');
-  return {version:v,build:{features:['preview-updater']},bundle:{...preview.bundle,createUpdaterArtifacts:true},
+  return {version:v,build:{features:['preview-updater']},bundle:{...preview.bundle,createUpdaterArtifacts:false},
     plugins:{updater:{pubkey,endpoints:[channel.index],requireSignedVersion:true,windows:{installMode:'passive'}}}};
 }
 function installerName(v){return channel.installerPrefix+version(v)+'-x64.exe';}

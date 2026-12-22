@@ -42,7 +42,7 @@ jobs:
           $version = node scripts/tauri-preview-release.cjs version
           if ($LASTEXITCODE -ne 0) { throw "Invalid release request." }
           # Tauri config pins the separate product, install identity, endpoint and public key.
-          npx --yes --package @tauri-apps/cli@2.12.1 tauri build --ci --no-sign --bundles nsis --config "$env:RUNNER_TEMP/preview-overlay.json" --features experimental-top,preview-updater
+          ./scripts/build-tauri-preview-release.ps1 -Overlay "$env:RUNNER_TEMP/preview-overlay.json"
           if ($LASTEXITCODE -ne 0) { throw "Signed preview build failed." }
           $installers = @(Get-ChildItem "src-tauri/target/release/bundle/nsis/*-setup.exe" -File)
           if ($installers.Count -ne 1) { throw "Expected one preview installer." }
@@ -52,10 +52,14 @@ jobs:
           Copy-Item -LiteralPath $installers[0].FullName -Destination $file
       - name: Verify installer startup and uninstall on hosted runner
         shell: pwsh
+        env:
+          DKDS_TAURI_UPDATER_PUBLIC_KEY_SHA256: ${{ vars.DKDS_TAURI_UPDATER_PUBLIC_KEY_SHA256 }}
         run: |
           $installers = @(Get-ChildItem "src-tauri/target/release/bundle/nsis/*-setup.exe" -File)
           if ($installers.Count -ne 1) { throw "Expected one preview installer." }
-          ./scripts/smoke-tauri-preview-installer.ps1 -Installer $installers[0].FullName
+          $version = node scripts/tauri-preview-release.cjs version
+          if ($LASTEXITCODE -ne 0) { throw "Invalid release request." }
+          ./scripts/smoke-tauri-preview-installer.ps1 -Installer $installers[0].FullName -ExpectedUpdaterVersion $version
       - name: Sign exact tested installer using dedicated secret
         shell: pwsh
         env:
@@ -145,14 +149,14 @@ jobs:
           npx --yes --package @tauri-apps/cli@2.12.1 tauri --version
           node scripts/prove-tauri-preview-release-build.cjs prepare "$env:RUNNER_TEMP/disposable-tauri-release-proof"
           if ($LASTEXITCODE -ne 0) { throw "Disposable preview config failed." }
-          npx --offline --yes --package @tauri-apps/cli@2.12.1 tauri build --ci --no-sign --bundles nsis --config "$env:RUNNER_TEMP/disposable-tauri-release-proof/overlay.json" --features experimental-top,preview-updater
+          ./scripts/build-tauri-preview-release.ps1 -Overlay "$env:RUNNER_TEMP/disposable-tauri-release-proof/overlay.json"
           if ($LASTEXITCODE -ne 0) { throw "Disposable preview build failed." }
       - name: Rehearse exact installer startup / uninstall and versioned signature
         shell: pwsh
         run: |
           $installers = @(Get-ChildItem "src-tauri/target/release/bundle/nsis/*-setup.exe" -File)
           if ($installers.Count -ne 1) { throw "Expected one disposable preview installer." }
-          ./scripts/smoke-tauri-preview-installer.ps1 -Installer $installers[0].FullName
+          ./scripts/smoke-tauri-preview-installer.ps1 -Installer $installers[0].FullName -ExpectedUpdaterVersion 0.1.1
           node scripts/prove-tauri-preview-release-build.cjs sign "$env:RUNNER_TEMP/disposable-tauri-release-proof" $installers[0].FullName
           if ($LASTEXITCODE -ne 0) { throw "Disposable release signing proof failed." }
       - name: Remove disposable signer

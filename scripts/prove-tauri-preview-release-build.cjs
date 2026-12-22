@@ -15,7 +15,7 @@ function cli(args,env={}){
 if(mode==='prepare'){
  fs.mkdirSync(dir);
  cli(['signer','generate','--ci','-p','dkds-disposable-release-proof','-w',privateKey]);
- const overlay=api.overlay({releaseVersion:version,publicKeyFile});overlay.bundle.createUpdaterArtifacts=false;
+ const overlay=api.overlay({releaseVersion:version,publicKeyFile});
  fs.writeFileSync(path.join(dir,'overlay.json'),JSON.stringify(overlay,null,2),{flag:'wx'});
 }else if(mode==='sign'){
  if(!source)throw Error('Specify compiler-generated NSIS installer.');

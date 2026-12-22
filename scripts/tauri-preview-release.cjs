@@ -176,7 +176,6 @@ if(require.main===module){
    exactRuntime();const base=request(),cfg=channel.overlay(base);
    // Bundle an ordinary NSIS EXE with the embedded updater public key; sign its
    // exact bytes in a separate job step without exposing key material to builds.
-   cfg.bundle.createUpdaterArtifacts=false;
    fs.writeFileSync(arg,JSON.stringify(cfg,null,2)+'\n',{flag:'wx'});
    console.log(base.releaseVersion);
  }else if(command==='version'){exactRuntime();console.log(request().releaseVersion);}
