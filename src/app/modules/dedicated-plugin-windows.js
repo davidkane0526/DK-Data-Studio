@@ -139,7 +139,15 @@ async function openTauriActivityWindow(host,tab,activityId){
     activityId,projectTabId:tab.id,title:tab.title,project,
     artifactSnapshot:live?artifactStore.list({includeTransient:true}):null,
     artifactRevision:Number(artifactStore.revision?.()||0)
-  },apply,setStatus,readAppendedArtifact,()=>stillBound()?saveProject({tab,source:'core.project.top-save'}):null);
+  },apply,setStatus,readAppendedArtifact,()=>stillBound()?saveProject({tab,source:'core.project.top-save'}):null,request=>{
+    const scope=request?.scope;
+    if(!stillBound()||request?.projectTabId!==tab.id||request.activityId!==activityId||request.pluginId!==pluginId||
+       scope?.consumerId!==pluginId||!Array.isArray(scope.accepts))return false;
+    if(tab!==activeProjectTab())switchProjectTab(tab.id);
+    if(!stillBound()||tab!==activeProjectTab())return false;
+    openImportWorkbench({mode:'scoped',consumerId:pluginId,consumerLabel:scope.label,consumerIcon:scope.icon,accepts:scope.accepts,targets:[pluginId]});
+    return !!$('#importPanel')&&!$('#importPanel').classList.contains('hidden');
+  });
 }
 
 async function openPluginActivityWindow(activityId){

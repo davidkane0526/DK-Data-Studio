@@ -486,6 +486,7 @@ fn main() {
             activity_windows::activity_window_ready, activity_windows::activity_window_failed,
             activity_windows::activity_window_control, activity_windows::activity_window_submit_snapshot,
             activity_windows::activity_window_submit_checkpoint, activity_windows::activity_window_checkpoint_result, activity_windows::activity_window_ack_checkpoint,
+            activity_windows::activity_window_request_owner_import, activity_windows::activity_window_owner_import_result, activity_windows::activity_window_ack_owner_import,
             activity_windows::activity_window_push_owner_artifact, activity_windows::activity_window_pull_owner_artifact,
             activity_windows::activity_window_take_snapshot, activity_windows::activity_window_ack_snapshot, device_fixture::device_fixture, tcp_ipc::tcp_open, tcp_ipc::tcp_exchange, tcp_ipc::tcp_close,
         ]);
