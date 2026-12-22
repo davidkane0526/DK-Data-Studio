@@ -1,0 +1,46 @@
+## Stable Windows benchmark (test only)
+
+Benchmark workflow patch is additive to experimental source b08c1d6; binaries remain stable.
+
+Exact asset IDs, sizes and SHA-256 from [DKDS
+v3.72.85](https://github.com/davidkane0526/DK-Data-Studio/releases/tag/v3.72.85)
+and [DKTS v0.3.124/a540](https://github.com/davidkane0526/DK-Test-Studio/releases/tag/dkts-v0.3.124-a540).
+Setup and Portable are public official stable artifacts, not branch builds.
+Runtime reports Authenticode truthfully: official pinned digest is not a
+signature; invalid signature or differing pair provenance aborts. No
+secrets, antivirus changes, app bundle/source edits, signing or user data.
+
+Three A/B pairs per product, one pair per fresh hosted Windows 2025 guest.
+Orders Portable→Setup, Setup→Portable, Portable→Setup. Setup installation
+occurs first in each guest into an explicit isolated directory and is timed
+separately. Refuse auto-launch. Distinct TEMP/TMP/APPDATA/LOCALAPPDATA and
+explicit Chromium profile per timed launch. Parse the actual inner Electron
+argv with CommandLineToArgvW, require exactly one matching equals-form
+scratch profile argument and reject a mismatch before declaring a comparison.
+This does not assert that every Electron/Windows known-folder access was
+redirected. The entire guest is disposable; no uninstall or user-profile
+cleanup is claimed beyond runner teardown. These are cold process/profile
+runs, not a clean OS reboot or certified cache-cold comparison. Installation
+may warm its own bytes; the first sample may affect subsequent OS/scanner
+caching. No flush or AV switch.
+
+Metrics are launcher→verified Electron host creation/first observation→
+visible owned Chrome main HWND. A real owning process must be a descendant
+of the started launcher, with the expected basename and exact path beneath
+this sample's fresh extraction or Setup root; no Chromium role subprocess.
+Require a unique generation, Chrome_WidgetWin_1 not DWM-cloaked, minimum
+client area and two consecutive stable observations. Timestamp is first
+observation, not second. CIM/Win32 polling is not a high-resolution trace;
+workspace readiness is not measured. Hash the actual inner PE and app.asar
+after timing. Unmatched payloads compare distributed binaries, not just
+wrappers. Missing or ambiguous host/window fails the pair.
+
+Windows Defender flags describe guest context only. Delta combines extraction,
+I/O, AV, application and OS cache; no result attributes the difference to
+Defender. In a separate disposable diagnostic only, Microsoft
+[New-MpPerformanceRecording](https://learn.microsoft.com/en-us/powershell/module/defenderperformance/new-mpperformancerecording)
+and [Get-MpPerformanceReport](https://learn.microsoft.com/en-us/powershell/module/defenderperformance/get-mpperformancereport)
+can make attribution stronger, if the exact image supports timed recording.
+Filter to synthetic extraction path plus host span; do not upload raw ETL
+by default, do not disable or exclude AV, and don't mix profiled runs into
+the baseline. The workflow does not run that profiler.

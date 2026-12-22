@@ -1,0 +1,48 @@
+name: Stable Windows Portable startup proof
+on:
+  workflow_dispatch:
+  push:
+    branches: [feat/tauri-rust-desktop]
+    paths:
+      - '.github/workflows/windows-stable-portable-startup-proof.yml'
+      - 'scripts/windows-stable-startup/**'
+permissions:
+  contents: read
+jobs:
+  paired:
+    if: github.repository == 'davidkane0526/DK-Data-Studio' && github.ref == 'refs/heads/feat/tauri-rust-desktop' && (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[portable-startup-proof]'))
+    runs-on: windows-2025
+    timeout-minutes: 16
+    strategy:
+      fail-fast: false
+      matrix:
+        product: [DKDS, DKTS]
+        pair: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - id: bench
+        name: Measure exact stable Portable and installed Setup
+        shell: pwsh
+        run: ./scripts/windows-stable-startup/Measure-StableStartup.ps1 -Product '${{ matrix.product }}' -Pair '${{ matrix.pair }}' -DisposableRunner
+      - uses: actions/upload-artifact@v4
+        with:
+          name: stable-startup-${{ matrix.product }}-${{ matrix.pair }}
+          path: ${{ steps.bench.outputs.result }}
+          if-no-files-found: error
+          retention-days: 4
+  summary:
+    needs: paired
+    runs-on: windows-2025
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: stable-startup-*
+          path: stable-evidence
+      - shell: pwsh
+        run: ./scripts/windows-stable-startup/Summary-StableStartup.ps1 -Directory stable-evidence
