@@ -11,6 +11,8 @@ mod agent_stream;
 mod agent_transport;
 mod mcp_config;
 mod mcp_host;
+#[cfg(test)]
+mod mcp_peer_challenge;
 mod lan_web;
 mod lan_project_companion;
 #[cfg(all(feature = "companion-loopback", any(windows, test)))]
