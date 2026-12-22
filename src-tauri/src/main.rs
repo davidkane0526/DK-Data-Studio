@@ -31,6 +31,8 @@ mod main_window_chrome;
 mod startup_trace;
 #[cfg(windows)]
 mod startup_cover;
+#[cfg(windows)]
+mod startup_visual;
 mod data_read;
 mod data_read_ipc;
 mod project;

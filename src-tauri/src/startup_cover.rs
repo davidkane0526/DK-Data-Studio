@@ -1,7 +1,10 @@
 // Windows-only, same-window feedback while Wry initializes WebView2.
 // Wry pumps the current thread during the COM wait, so this thread timer can
 // paint a native child in the existing hidden frame without a second window.
-use std::cell::{Cell, RefCell};
+use std::{
+    cell::{Cell, RefCell},
+    time::Instant,
+};
 use windows::{
     core::{w, BOOL, PCWSTR},
     Win32::{
@@ -17,7 +20,8 @@ use windows::{
                 CreateWindowExW, DestroyWindow, EnumThreadWindows, GetClientRect, GetWindowTextW,
                 IsWindowVisible, KillTimer, SendMessageW, SetTimer, SetWindowPos, ShowWindow,
                 SWP_NOACTIVATE, SWP_NOZORDER, SW_SHOWNOACTIVATE, WINDOW_EX_STYLE, WINDOW_STYLE,
-                WM_NCDESTROY, WM_SETFONT, WM_SIZE, WS_CHILD, WS_VISIBLE,
+                WM_ERASEBKGND, WM_NCDESTROY, WM_PAINT, WM_SETFONT, WM_SIZE, WM_TIMER, WS_CHILD,
+                WS_VISIBLE,
             },
         },
     },
@@ -25,15 +29,20 @@ use windows::{
 
 const WAIT_MS: u32 = 500;
 const SUBCLASS: usize = 0x444b_4453;
+const PAINT_SUBCLASS: usize = 0x444b_4454;
+const FRAME_TIMER: usize = 0x444b;
+const FRAME_MS: u32 = 42;
 struct CoverText {
     window_title: Vec<u16>,
     caption: Vec<u16>,
+    product: String,
 }
 thread_local! {
     static TEXT: RefCell<Option<CoverText>> = const { RefCell::new(None) };
     static TIMER: Cell<usize> = const { Cell::new(0) };
     static OWNER: Cell<HWND> = const { Cell::new(HWND(std::ptr::null_mut())) };
     static COVER: Cell<HWND> = const { Cell::new(HWND(std::ptr::null_mut())) };
+    static ANIMATION: Cell<Option<Instant>> = const { Cell::new(None) };
 }
 
 pub fn arm(window_title: &str, product_name: &str) {
@@ -52,6 +61,11 @@ pub fn arm(window_title: &str, product_name: &str) {
         text.replace(Some(CoverText {
             window_title: title,
             caption,
+            product: product_name
+                .chars()
+                .filter(|c| !c.is_control())
+                .take(80)
+                .collect(),
         }))
     });
     let timer = unsafe { SetTimer(None, 0, WAIT_MS, Some(on_timer)) };
@@ -80,6 +94,7 @@ pub fn handoff() {
             let _ = RemoveWindowSubclass(owner, Some(resize_cover), SUBCLASS);
         }
         if !cover.is_invalid() {
+            let _ = KillTimer(Some(cover), FRAME_TIMER);
             let _ = DestroyWindow(cover);
             crate::startup_trace::mark("native-cover-cleared");
         }
@@ -141,6 +156,46 @@ unsafe extern "system" fn resize_cover(
     unsafe { DefSubclassProc(hwnd, message, wparam, lparam) }
 }
 
+unsafe extern "system" fn paint_cover(
+    hwnd: HWND,
+    message: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+    id: usize,
+    _: usize,
+) -> LRESULT {
+    match message {
+        WM_ERASEBKGND => return LRESULT(1),
+        WM_TIMER if wparam.0 == FRAME_TIMER => {
+            crate::startup_visual::invalidate_animation(hwnd);
+            return LRESULT(0);
+        }
+        WM_PAINT => {
+            let elapsed = ANIMATION
+                .get()
+                .map(|start| start.elapsed().as_secs_f64())
+                .unwrap_or(0.);
+            let painted = TEXT.with(|text| {
+                text.borrow()
+                    .as_ref()
+                    .is_some_and(|v| crate::startup_visual::paint(hwnd, &v.product, elapsed))
+            });
+            if painted {
+                return LRESULT(0);
+            }
+        }
+        WM_NCDESTROY => {
+            ANIMATION.set(None);
+            unsafe {
+                let _ = KillTimer(Some(hwnd), FRAME_TIMER);
+                let _ = RemoveWindowSubclass(hwnd, Some(paint_cover), id);
+            }
+        }
+        _ => {}
+    }
+    unsafe { DefSubclassProc(hwnd, message, wparam, lparam) }
+}
+
 unsafe extern "system" fn on_timer(_: HWND, _: u32, id: usize, _: u32) {
     if id == 0 || id != TIMER.get() {
         return;
@@ -194,6 +249,13 @@ unsafe extern "system" fn on_timer(_: HWND, _: u32, id: usize, _: u32) {
     }
     OWNER.set(hwnd);
     COVER.set(child);
+    // Retain STATIC as a fallback if custom painting cannot be installed.
+    if unsafe { SetWindowSubclass(child, Some(paint_cover), PAINT_SUBCLASS, 0) }.as_bool() {
+        ANIMATION.set(Some(Instant::now()));
+        unsafe {
+            let _ = SetTimer(Some(child), FRAME_TIMER, FRAME_MS, None);
+        }
+    }
     unsafe {
         let font = GetStockObject(DEFAULT_GUI_FONT);
         let _ = SendMessageW(
