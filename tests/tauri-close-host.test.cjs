@@ -39,6 +39,7 @@ function fixture({protocol='http:',hostname='tauri.localhost',pathname='/src/ind
     const loadDependency=id=>{
       if(id==='./context')return {state,$:()=>null};
       if(id==='./foundation')return foundation;
+      if(id==='./lan-owner-projection')return load('src/app/modules/lan-owner-projection.js');
       throw Error('Unexpected Core module dependency: '+id);
     };
     vm.runInContext('(function(require,module){'+read(file)+'\n})',context,{filename:file})(loadDependency,module);
@@ -185,4 +186,44 @@ test('only native main close requests use scoped IPC, not a general-purpose wind
   assert.match(ipc,/CloseIntent::Install \{ generation, version \}[\s\S]*install_approved\(&target, generation, &version\);\s*return;/);
   assert.match(read('src/index.html'),/core\/host\/tauri-close-host\.js/);
   assert.match(read('src/app/modules/startup.js'),/DKDSTauriCloseHost\?\.install\(prepareApplicationClose\)/);
+});
+
+test('trusted deferred defaults fill only missing checkpoint data and still detect later real edits',async()=>{
+  const f=fixture(),tab=f.add('initial',1),name='builtin.deferred';
+  const previous=tab.savedCheckpoint;
+  const record=f.tabs.captureDeferredPluginBaseline(tab,name);
+  f.slices()[name]={setting:1};
+  // Restoration can synchronously take the usual tab snapshot.
+  f.tabs.captureActiveProjectTab();
+  assert.equal(record({setting:1}),true);
+  assert.equal(tab.savedCheckpoint.data,previous.data);
+  assert.equal(f.tabs.captureDeferredPluginBaseline(tab,name),null);
+  f.clock.advance(20000);
+  await f.request(31);
+  assert.deepEqual(f.calls,[f.expected(31,true)]);
+  f.slices()[name].setting=2;
+  const pending=f.request(32);await flush();
+  assert.equal(f.prompts.length,1);
+  f.prompts[0].resolve('cancel');await pending;
+  assert.deepEqual(f.calls,[f.expected(31,true),f.expected(32,false)]);
+});
+
+test('deferred defaults never clear edits to another slice, data, or captured settings',async()=>{
+  for(const dirty of ['slice','data','other-value','remount']){
+    const f=fixture(),tab=f.add('initial',1),plugin='builtin.deferred';
+    const record=f.tabs.captureDeferredPluginBaseline(tab,plugin);
+    f.slices()[plugin]={setting:1};
+    if(dirty==='slice')f.slices().existing={edited:true};
+    if(dirty==='data')tab.artifactStore.upsert(f.table(31));
+    if(dirty==='other-value'){
+      f.slices()[plugin].setting=2;
+      f.tabs.captureActiveProjectTab();
+    }
+    if(dirty==='remount'){f.tabs.mountProjectTab(tab);f.slices()[plugin]={setting:9};}
+    assert.equal(record({setting:1}),dirty==='slice'||dirty==='data');
+    const pending=f.request(33);await flush();
+    assert.equal(f.prompts.length,1,dirty);
+    f.prompts[0].resolve('cancel');await pending;
+    assert.deepEqual(f.calls,[f.expected(33,false)]);
+  }
 });

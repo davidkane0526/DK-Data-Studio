@@ -420,6 +420,7 @@ async function initializePluginArchitecture(mark){
     openImportWorkbench:options=>openImportWorkbench(options||{}),
     makeProject:()=>makeProject(),
     getActiveProjectTab:()=>activeProjectTab(),
+    captureDeferredPluginBaseline:(tab,id)=>deps.projectTabs.captureDeferredPluginBaseline(tab,id),
     restoreProjectIdentity:(id,tabId)=>deps.projectTabs.restoreProjectIdentity(id,tabId),
     captureActiveProjectTab,
     setStatus,

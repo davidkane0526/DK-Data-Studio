@@ -175,11 +175,12 @@ purgeRetiredPluginPreferences();
       eventEmit('plugins:ready',{active:[...active.keys()],deferred:false,reason});
       return [...active.keys()];
     }
+    const freshBuiltinIds=new Set(reason==='post-first-paint'?deferredBuiltinRows.map(startupRowId):[]);
     deferredActivationPromise=(async()=>{
       await loadDeferredEntries({includeExternal});
       for(const def of activationOrder()){
         if(!isDefinitionEnabled(def)||active.has(def.manifest.id))continue;
-        await overrides.activate(def,{restoreCurrentProject:true});
+        await overrides.activate(def,{restoreCurrentProject:true,baselineDeferredDefault:freshBuiltinIds.has(def.manifest.id)});
       }
       const unresolved=missingBuiltinCatalogRows();
       // Never publish a partial first-party catalog as ready. A failed entry is

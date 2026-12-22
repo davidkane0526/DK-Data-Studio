@@ -70,6 +70,25 @@ function matchesProjectCheckpoint(tab,checkpoint){
   const {plugins,host}=deps.projects.projectSections(tab,active);
   return checkpoint.sections===JSON.stringify([plugins,host]);
 }
+// A trusted deferred built-in can fill exactly one previously absent
+// namespace after its synchronous default reset. Preserve the original data
+// token, host snapshot and every existing plugin slice; no markClean/save.
+function captureDeferredPluginBaseline(tab,id){
+  const checkpoint=tab?.savedCheckpoint;
+  if(!checkpoint||typeof id!=='string'||!id||tab!==activeProjectTab()||
+    Object.hasOwn(tab.pluginState||{},id))return null;
+  const current=captureProjectScope(),[plugins,host]=JSON.parse(checkpoint.sections);
+  if(!current()||Object.hasOwn(plugins,id))return null;
+  return defaults=>{
+    if(!current()||tab.savedCheckpoint!==checkpoint)return false;
+    // A default reset may synchronously capture the tab through normal
+    // layout render hooks. Accept that capture only if it is this same value.
+    if(Object.hasOwn(tab.pluginState||{},id)&&JSON.stringify(tab.pluginState[id])!==JSON.stringify(defaults))return false;
+    const sections=JSON.stringify([{...plugins,[id]:defaults},host]);
+    tab.savedCheckpoint={data:checkpoint.data,sections};
+    return true;
+  };
+}
 function markProjectClean(tab,project=null,checkpoint=null){
   if(!tab)return;
   tab.savedCheckpoint=checkpoint||captureProjectCheckpoint(tab,project);
@@ -364,4 +383,4 @@ function renderProjectTabs(){
   window.dispatchEvent(new CustomEvent('dkds:project-changed',{detail:{id:active?.id||'',title:active?.title||''}}));
 }
 
-module.exports=Object.freeze({configure, blankProjectTab, activeProjectTab, restoreProjectIdentity, activeProjectHistory, projectHistorySnapshot, projectFingerprint, captureProjectCheckpoint, markProjectClean, refreshProjectDirty, scheduleProjectDirtyCheck, notifySystemHistory, recordProjectHistory, undoProjectHistory, redoProjectHistory, captureActiveProjectTab, captureProjectScope, captureLanOwnerProjection, mountProjectTab, createProjectTab, switchProjectTab, prepareApplicationClose, closeProjectTab, renderProjectTabs, projectDirtyTimers});
+module.exports=Object.freeze({configure, blankProjectTab, activeProjectTab, restoreProjectIdentity, activeProjectHistory, projectHistorySnapshot, projectFingerprint, captureProjectCheckpoint, captureDeferredPluginBaseline, markProjectClean, refreshProjectDirty, scheduleProjectDirtyCheck, notifySystemHistory, recordProjectHistory, undoProjectHistory, redoProjectHistory, captureActiveProjectTab, captureProjectScope, captureLanOwnerProjection, mountProjectTab, createProjectTab, switchProjectTab, prepareApplicationClose, closeProjectTab, renderProjectTabs, projectDirtyTimers});

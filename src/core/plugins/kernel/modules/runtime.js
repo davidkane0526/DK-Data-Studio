@@ -12,7 +12,7 @@ if(!window.DKDSPlugins){
   const pages=require('./pages/panels');
   const pluginApi=require('./plugin-api');
   const lifecycle=require('./lifecycle');
-  lifecycle.configure({top,pluginApi});
+  lifecycle.configure({top,pluginApi,project});
   require('./package-runtime');
   void bootstrap;void events;void activity;void ui;void shortcuts;void commands;void typed;void project;void pages;
 }
