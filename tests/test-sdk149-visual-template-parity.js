@@ -11,7 +11,11 @@ assert(styleFiles.length>=36,'Authored style inventory must remain present; whol
 const nativeShell=read('src/styles/platform/native-client-shell.css'),nativeWorkspace=read('src/styles/platform/native-workspace-presentation.css');
 assert(nativeShell.includes('--dkds-mobile-scrollbar-size:3px')&&nativeShell.includes('.analysis-page .analysis-page-header{display:none}'),'Native Mobile shared shell invariants must remain explicit.');
 assert(nativeWorkspace.includes('overscroll-behavior-y:auto'),'Native Mobile vertical scroll chaining must remain explicit.');
-assert.strictEqual(treeDigest(walk('src/core/theme')),'b9195f8f4315861fe4caabbaca1980ad4cd6723412f5d92bf8d0fa34b1d390b6','SDK 1.49 migration changed the accepted 3.70.5 Core Theme snapshot.');
+// 3.72.86: reviewed Core-only live CSSOM handle reuse in snapshotTokens.
+// The public token map and values are unchanged; mounted layout tests cover
+// inline and stylesheet mutation without a revision. Keep the whole-tree freeze
+// on the new accepted implementation rather than silently excluding runtime.js.
+assert.strictEqual(treeDigest(walk('src/core/theme')),'aba047f90eb2b6263ac0fe9a305551799035977ce3698d73d8c01e27d5f61d6e','Core Theme differs from the accepted 3.72.86 performance baseline.');
 const terCss=read('src/plugins/ter-analysis/plugin.css');
 for(const token of ['min-width:118px;width:135px','min-width:105px;width:112px','width:min(860px,100%)','width:min(760px,100%)','grid-template-rows:auto auto auto minmax(320px,1fr)','min-height:38px'])assert(terCss.replace(/\s+/g,'').includes(token.replace(/\s+/g,'')),`TER accepted source-detail geometry missing: ${token}`);
 assert(!/(?:^|[;{}]\s*)(?:background(?:-color)?|color|border(?:-[\w-]+)?|box-shadow|text-shadow|font(?:-family|-size|-weight)?)\s*:/mi.test(terCss),'TER source-parity stylesheet may own geometry only, never visual paint.');
