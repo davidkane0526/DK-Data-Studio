@@ -503,6 +503,10 @@ mod native {
                 !std::path::Path::new(&profile).exists(),
                 "profile must not preexist"
             );
+            // Environment creation may not materialize the profile until its first
+            // controller. Reserve a fresh directory so both paths can be canonicalized
+            // before creating the controller, without trusting a pre-existing profile.
+            std::fs::create_dir(profile_path).expect("reserve disposable profile directory");
             unsafe {
                 CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().unwrap();
             }
