@@ -403,7 +403,7 @@ async fn observation_main(window: &WebviewWindow, project: &str, tab: &str) -> O
 }
 fn presentation_selected() -> bool {
     #[cfg(all(windows,feature="experimental-top"))]
-    { return crate::activity_standard_owner::selected() || crate::lan_project_native::production_selected() ||
+    { return crate::activity_standard_owner::selected() ||
         std::env::args_os().any(|arg|arg=="--experimental-top-presentation-action"); }
     #[cfg(not(all(windows,feature="experimental-top")))]
     { false }
@@ -417,9 +417,7 @@ fn presentation_scope(owner: &ObservationMain, project: &str, tab: &str, child: 
     #[cfg(windows)]
     if activity=="data-center" {
         let generation=match owner{
-            // Only the exact attested LAN owner may inherit the shipping TOP action.
-            ObservationMain::Lan(owner) if crate::lan_project_native::production_selected()
-                || std::env::args_os().any(|arg|arg=="--experimental-top-presentation-action")=>owner.presentation_generation(),
+            ObservationMain::Lan(owner) if std::env::args_os().any(|arg|arg=="--experimental-top-presentation-action")=>owner.presentation_generation(),
             ObservationMain::StandardAttested(owner) if crate::activity_standard_owner::selected()=>owner.presentation_generation(),
             _=>return None,
         };

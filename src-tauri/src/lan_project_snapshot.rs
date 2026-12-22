@@ -8,10 +8,6 @@ use std::{
 };
 
 const MAX_CATALOG_BYTES: usize = 256 * 1024;
-// The JS owner returns a canonical JSON string for this projection. Its
-// WebView2 JSON string envelope can escape each byte; the inner bound is
-// still exactly MAX_CATALOG_BYTES and no other projection gets this budget.
-pub(crate) const WORKFLOW_WEBVIEW_CAP: usize = MAX_CATALOG_BYTES * 6 + 2;
 const MAX_PAGE_BYTES: usize = 96 * 1024;
 const MAX_TABLES: usize = 512;
 const MAX_COLUMNS: usize = 32;
@@ -159,97 +155,44 @@ pub(crate) struct WorkflowIndex {
     next_offset: Option<u64>,
     rows: Vec<WorkflowIndexRow>,
 }
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum WorkflowWireFailure {
-    Envelope,
-    Schema,
-    Scope,
-    Cursor,
-    Rows,
-}
-impl WorkflowWireFailure {
-    pub(crate) fn phase(self) -> &'static str {
-        match self {
-            Self::Envelope => "workflow-native-envelope-rejected",
-            Self::Schema => "workflow-native-schema-rejected",
-            Self::Scope => "workflow-native-scope-rejected",
-            Self::Cursor => "workflow-native-cursor-rejected",
-            Self::Rows => "workflow-native-row-rejected",
-        }
-    }
-}
 impl WorkflowIndex {
-    // Native WebView2 gives exactly one JSON-encoded JS string. Don't
-    // coerce floats, accept direct objects, or parse repeatedly.
-    pub(crate) fn checked_webview(
-        envelope: &[u8],
-        project: &str,
-        offset: u64,
-        revision: Option<u64>,
-    ) -> Result<Self, WorkflowWireFailure> {
-        if envelope.len() > WORKFLOW_WEBVIEW_CAP {
-            return Err(WorkflowWireFailure::Envelope);
-        }
-        let json: String = serde_json::from_slice(envelope)
-            .map_err(|_| WorkflowWireFailure::Envelope)?;
-        Self::checked_reason(json.as_bytes(), project, offset, revision)
-    }
     pub(crate) fn checked(
         raw: &[u8],
         project: &str,
         offset: u64,
         revision: Option<u64>,
     ) -> Option<Self> {
-        Self::checked_reason(raw, project, offset, revision).ok()
-    }
-    fn checked_reason(
-        raw: &[u8],
-        project: &str,
-        offset: u64,
-        revision: Option<u64>,
-    ) -> Result<Self, WorkflowWireFailure> {
-        use WorkflowWireFailure::*;
-        if raw.len() > MAX_CATALOG_BYTES {
-            return Err(Schema);
+        if raw.len() > MAX_CATALOG_BYTES || offset > 0 && revision.is_none() {
+            return None;
         }
-        if offset > 0 && revision.is_none() {
-            return Err(Cursor);
-        }
-        let page: Self = serde_json::from_slice(raw).map_err(|_| Schema)?;
-        if page.project_id != project || !id(project) {
-            return Err(Scope);
-        }
-        let end = offset.checked_add(page.rows.len() as u64).ok_or(Cursor)?;
-        if page.offset != offset
-            || page.revision > u32::MAX as u64
-            || revision.is_some_and(|rev| rev != page.revision)
-            || page.total > 100_000
-            || page.omitted > MAX_SAFE
-            || end > page.total
-            || page.rows.len() > 32
-            || page.next_offset != (end < page.total).then_some(end)
-            || (end != page.total && page.rows.is_empty())
-        {
-            return Err(Cursor);
-        }
+        let page: Self = serde_json::from_slice(raw).ok()?;
+        let end = offset.checked_add(page.rows.len() as u64)?;
         let mut tests = HashSet::new();
-        if !page.rows.iter().all(|row| {
-            id(&row.workflow_id)
-                && label(&row.workflow_name, 120)
-                && row.test.as_ref().is_none_or(|test| {
-                    id(&test.id)
-                        && tests.insert(test.id.as_str())
-                        && label(&test.name, 120)
-                        && label(&test.test_type, 64)
-                        && !test.test_type.trim().is_empty()
-                })
-        }) {
-            return Err(Rows);
-        }
-        Ok(page)
+        (page.project_id == project
+            && id(project)
+            && page.offset == offset
+            && page.revision <= u32::MAX as u64
+            && revision.is_none_or(|rev| rev == page.revision)
+            && page.total <= 100_000
+            && page.omitted <= MAX_SAFE
+            && end <= page.total
+            && page.rows.len() <= 32
+            && page.next_offset == (end < page.total).then_some(end)
+            && (end == page.total || !page.rows.is_empty())
+            && page.rows.iter().all(|row| {
+                id(&row.workflow_id)
+                    && label(&row.workflow_name, 120)
+                    && row.test.as_ref().is_none_or(|test| {
+                        id(&test.id)
+                            && tests.insert(test.id.as_str())
+                            && label(&test.name, 120)
+                            && label(&test.test_type, 64)
+                            && !test.test_type.trim().is_empty()
+                    })
+            }))
+        .then_some(page)
     }
 }
-
 pub(crate) fn catalog_for_public_table(
     raw: &str,
     project: &str,
@@ -745,39 +688,4 @@ fn project_index_requires_exact_cursor_revision_and_explicit_omissions() {
     page["omittedTableCount"] = 7.into();
     page["tables"][0]["lifetime"] = serde_json::Value::Null;
     assert!(!valid(&page, 8, Some(8)));
-}
-
-#[cfg(test)]
-#[test]
-fn workflow_webview_envelope_keeps_full_uint32_and_strict_page_contract() {
-    use WorkflowWireFailure::*;
-    // Same stamp as the actual hosted 35-test fixture and JS-producer
-    // regression. A WebView2 object result may be serialized as a JSON
-    // double; canonical JSON from JS preserves the exact integer token.
-    let row = serde_json::json!({"workflowId":"f","workflowName":"Fixture workflow",
-        "test":{"id":"test-0","name":"Fixture test 0","testType":"smu-list-pulse"}});
-    let mut page = serde_json::json!({"projectId":"p","revision":4202990926u64,
-        "offset":0,"total":1,"omitted":0,"nextOffset":null,"rows":[row]});
-    let wire = |v: &serde_json::Value| serde_json::to_vec(&v.to_string()).unwrap();
-    let first = wire(&page);
-    assert!(WorkflowIndex::checked_webview(&first, "p", 0, None).is_ok());
-    assert!(WorkflowIndex::checked_webview(&first, "p", 0, Some(4202990926)).is_ok());
-    assert_eq!(WorkflowIndex::checked_webview(&first, "q", 0, None).err(), Some(Scope));
-    assert_eq!(WorkflowIndex::checked_webview(&first, "p", 0, Some(1)).err(), Some(Cursor));
-    assert_eq!(WorkflowIndex::checked_webview(&first, "p", 1, None).err(), Some(Cursor));
-    let direct = page.to_string();
-    assert_eq!(WorkflowIndex::checked_webview(direct.as_bytes(), "p", 0, None).err(), Some(Envelope));
-    let double_wrapped = serde_json::to_vec(&String::from_utf8(first).unwrap()).unwrap();
-    assert_eq!(WorkflowIndex::checked_webview(&double_wrapped, "p", 0, None).err(), Some(Schema));
-    let float = direct.replace("4202990926", "4202990926.0");
-    let float_wire = serde_json::to_vec(&float).unwrap();
-    assert_eq!(WorkflowIndex::checked_webview(&float_wire, "p", 0, None).err(), Some(Schema));
-    page["revision"] = (u32::MAX as u64 + 1).into();
-    assert_eq!(WorkflowIndex::checked_webview(&wire(&page), "p", 0, None).err(), Some(Cursor));
-    page["revision"] = 4202990926u64.into();
-    page["rows"][0]["test"]["testType"] = "".into();
-    assert_eq!(WorkflowIndex::checked_webview(&wire(&page), "p", 0, None).err(), Some(Rows));
-    assert_eq!(WorkflowIndex::checked_webview(&vec![b' '; WORKFLOW_WEBVIEW_CAP + 1], "p", 0, None).err(), Some(Envelope));
-    let oversized_inner = serde_json::to_vec(&" ".repeat(MAX_CATALOG_BYTES + 1)).unwrap();
-    assert_eq!(WorkflowIndex::checked_webview(&oversized_inner, "p", 0, None).err(), Some(Schema));
 }

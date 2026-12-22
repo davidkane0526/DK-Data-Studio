@@ -3,7 +3,6 @@
 mod agent_ipc;
 mod plugin_authoring_source;
 mod plugin_authoring_ipc;
-mod js_authoring_draft;
 #[cfg(any(test, feature = "top-ci"))]
 mod agent_fixture;
 mod agent_secret;
@@ -11,8 +10,6 @@ mod agent_stream;
 mod agent_transport;
 mod mcp_config;
 mod mcp_host;
-#[cfg(test)]
-mod mcp_peer_challenge;
 mod lan_web;
 mod lan_project_companion;
 #[cfg(all(feature = "companion-loopback", any(windows, test)))]
@@ -346,16 +343,6 @@ fn main() {
                         return;
                     }
                 }
-                // Hosted proof only: use the original UI and actual native input.
-                if std::env::var("DKDS_TOP_QA_PHASE").as_deref() == Ok("authoring-js-native")
-                    && std::env::var("GITHUB_ACTIONS").as_deref() == Ok("true")
-                    && std::env::var("RUNNER_ENVIRONMENT").as_deref() == Ok("github-hosted")
-                    && webview.app_handle().config().identifier == "com.dk.datastudio.tauripreview"
-                {
-                    webview.eval(include_str!("../../scripts/smoke-tauri-js-authoring-native.js"))
-                        .expect("launch isolated native JS authoring fixture");
-                    return;
-                }
                 let proof = std::env::args().find_map(|arg| match arg.as_str() {
                     "--authoring-resource-proof-present" | "--authoring-resource-proof-picker" => Some(true),
                     "--authoring-resource-proof-absent" => Some(false),
@@ -469,7 +456,6 @@ fn main() {
             data_read_ipc::data_pick_files, data_read_ipc::data_pick_pdf_reference, data_read_ipc::data_read_open, data_read_ipc::data_read_chunk,
             data_read_ipc::data_read_close, data_read_ipc::data_release_pick,
             plugin_authoring_ipc::plugin_authoring_preflight, plugin_authoring_ipc::plugin_authoring_select_source,
-            plugin_authoring_ipc::plugin_js_draft_stage, plugin_authoring_ipc::plugin_js_draft_export,
             plugin_authoring_ipc::plugin_authoring_build, plugin_authoring_ipc::plugin_authoring_export, plugin_authoring_ipc::plugin_authoring_install,
             window_catalog::activity_window_catalog, top_fixture_report, plugin_stage_ipc::plugin_zip_stage,
             official_dkts_plugin::official_dkts_plugin,
