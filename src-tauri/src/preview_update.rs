@@ -48,8 +48,13 @@ impl Status {
 #[cfg(all(windows, target_arch = "x86_64", feature = "preview-updater"))]
 mod signed {
     use super::*;
-    use tauri::AppHandle;
-    use tauri_plugin_updater::{Config, UpdaterExt};
+    use crate::preview_update_payload::{
+        installer_envelope, permitted_asset_redirect, EpochSlot, Payload, MAX_INSTALLER_BYTES,
+    };
+    use std::sync::Mutex;
+    use tauri::{AppHandle, Manager, WebviewWindow};
+    use tauri_plugin_updater::{Config, Update, UpdaterExt};
+    use tokio::sync::watch;
     // At most one network check across this process, even if a renderer retries.
     static CHECK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
@@ -98,17 +103,74 @@ mod signed {
         assert!(validate_config(ID, Some(&config)).is_none());
     }
 
-    pub async fn check(app: &AppHandle) -> Result<Option<String>, ()> {
-        let _check = CHECK.try_lock().map_err(|_| ())?;
+    // Only this native state may hold verified bytes; no path or bytes leave IPC.
+    struct Verified {
+        update: Update,
+        // Kept for the separate project-close and installation stage.
+        _bytes: Vec<u8>,
+    }
+    pub struct DownloadStage {
+        slot: Mutex<EpochSlot<Verified>>,
+        changed: watch::Sender<u64>,
+    }
+    impl Default for DownloadStage {
+        fn default() -> Self {
+            let (changed, _) = watch::channel(0);
+            Self {
+                slot: Mutex::new(EpochSlot::default()),
+                changed,
+            }
+        }
+    }
+    impl DownloadStage {
+        pub fn invalidate(&self) {
+            if let Ok(mut slot) = self.slot.lock() {
+                self.changed.send_replace(slot.invalidate());
+            }
+        }
+        pub fn document_finished(&self) {
+            if let Ok(mut slot) = self.slot.lock() {
+                slot.document_finished();
+            }
+        }
+        fn generation(&self) -> Option<u64> {
+            self.slot.lock().ok()?.generation()
+        }
+        fn status(&self) -> Option<String> {
+            self.slot
+                .lock()
+                .ok()?
+                .value()
+                .map(|v| v.update.version.clone())
+        }
+        fn begin(&self, expected: u64) -> Result<(u64, watch::Receiver<u64>), ()> {
+            let mut slot = self.slot.lock().map_err(|_| ())?;
+            // Release the prior package before acquiring another.
+            let generation = slot.begin(expected)?;
+            self.changed.send_replace(generation);
+            let rx = self.changed.subscribe();
+            Ok((generation, rx))
+        }
+        fn finish(&self, generation: u64, update: Update, bytes: Vec<u8>) -> Result<String, ()> {
+            let mut slot = self.slot.lock().map_err(|_| ())?;
+            let version = update.version.clone();
+            slot.finish(
+                generation,
+                Verified {
+                    update,
+                    _bytes: bytes,
+                },
+            )?;
+            Ok(version)
+        }
+    }
+
+    async fn lookup(app: &AppHandle) -> Result<Option<Update>, ()> {
         let rejected = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let invalid = rejected.clone();
         let updater = app
             .updater_builder()
             .target("windows-x86_64")
-            .timeout(std::time::Duration::from_secs(12))
-            // This endpoint is already a canonical raw GitHub URL: no redirects
-            // or arbitrary URLs can be supplied from the renderer.
-            .configure_client(|c| c.redirect(updater_http::redirect::Policy::none()))
             .version_comparator(move |current, release| {
                 let valid = asset_url(&release.version).is_some_and(|expected| {
                     release
@@ -125,13 +187,188 @@ mod signed {
             })
             .build()
             .map_err(|_| ())?;
-        let update = updater.check().await.map_err(|_| ())?;
+        // Fetch the fixed index ourselves with a hard body limit. Tauri's native
+        // restore_update parses the same manifest and enforces signed-version
+        // verification later, without a second unbounded network request.
+        let client = updater_http::Client::builder()
+            .timeout(std::time::Duration::from_secs(12))
+            .redirect(updater_http::redirect::Policy::none())
+            .build()
+            .map_err(|_| ())?;
+        let response = client.get(INDEX).send().await.map_err(|_| ())?;
+        if response.url().as_str() != INDEX {
+            return Err(());
+        }
+        if response.status() == updater_http::StatusCode::NO_CONTENT {
+            return Ok(None);
+        }
+        if response.status() != updater_http::StatusCode::OK {
+            return Err(());
+        }
+        let bytes = read_bounded(response, 64 * 1024).await?;
+        let raw = serde_json::from_slice(&bytes).map_err(|_| ())?;
+        let update = updater.restore_update(raw).map_err(|_| ())?;
         if rejected.load(std::sync::atomic::Ordering::Acquire) {
             return Err(());
         }
-        Ok(update.map(|u| u.version))
+        Ok(update)
+    }
+
+    pub async fn check(app: &AppHandle) -> Result<Option<String>, ()> {
+        let _check = CHECK.try_lock().map_err(|_| ())?;
+        Ok(lookup(app).await?.map(|u| u.version))
+    }
+
+    async fn read_bounded(
+        mut response: updater_http::Response,
+        limit: usize,
+    ) -> Result<Vec<u8>, ()> {
+        let mut payload = Payload::new(response.content_length(), limit)?;
+        while let Some(chunk) = response.chunk().await.map_err(|_| ())? {
+            payload.append(&chunk)?;
+        }
+        payload.finish()
+    }
+
+    // Local tests exercise the same real HTTP body streaming, but the production
+    // downloader cannot accept a local endpoint or renderer-provided URL.
+    #[cfg(test)]
+    async fn local_body(raw: &'static [u8], limit: usize) -> Result<Vec<u8>, ()> {
+        use std::{
+            io::{Read, Write},
+            net::TcpListener,
+            time::Duration,
+        };
+        let server = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let address = server.local_addr().unwrap();
+        server.set_nonblocking(true).unwrap();
+        let thread = std::thread::spawn(move || {
+            let deadline = std::time::Instant::now() + Duration::from_secs(4);
+            let mut stream = loop {
+                match server.accept() {
+                    Ok((stream, _)) => break stream,
+                    Err(e)
+                        if e.kind() == std::io::ErrorKind::WouldBlock
+                            && std::time::Instant::now() < deadline =>
+                    {
+                        std::thread::sleep(Duration::from_millis(10))
+                    }
+                    Err(_) => return,
+                }
+            };
+            stream.set_nonblocking(false).unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(3)))
+                .unwrap();
+            stream
+                .set_write_timeout(Some(Duration::from_secs(3)))
+                .unwrap();
+            let mut request = [0u8; 2048];
+            let _ = stream.read(&mut request);
+            let _ = stream.write_all(raw);
+        });
+        let result = async {
+            let client = updater_http::Client::builder()
+                .no_proxy()
+                .timeout(Duration::from_secs(3))
+                .build()
+                .map_err(|_| ())?;
+            let response = client
+                .get(format!("http://{address}/body"))
+                .send()
+                .await
+                .map_err(|_| ())?;
+            read_bounded(response, limit).await
+        }
+        .await;
+        thread.join().unwrap();
+        result
+    }
+
+    #[cfg(test)]
+    #[tokio::test]
+    async fn actual_chunked_and_truncated_http_bodies_are_bounded() {
+        const CHUNKED: &[u8] = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n3\r\nabc\r\n5\r\ndefgh\r\n0\r\n\r\n";
+        assert_eq!(local_body(CHUNKED, 8).await.unwrap(), b"abcdefgh");
+        assert!(local_body(CHUNKED, 7).await.is_err());
+        const TRUNCATED: &[u8] =
+            b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\nConnection: close\r\n\r\nabc";
+        assert!(local_body(TRUNCATED, 12).await.is_err());
+        assert!(local_body(TRUNCATED, 8).await.is_err());
+    }
+
+    async fn fetch_verified(update: &Update) -> Result<Vec<u8>, ()> {
+        let version = semver::Version::parse(&update.version).map_err(|_| ())?;
+        let expected = asset_url(&version).ok_or(())?;
+        if update.target != "windows-x86_64" || update.download_url.as_str() != expected {
+            return Err(());
+        }
+        let client = updater_http::Client::builder()
+            .timeout(std::time::Duration::from_secs(180))
+            .connect_timeout(std::time::Duration::from_secs(12))
+            .redirect(updater_http::redirect::Policy::custom(|attempt| {
+                if permitted_asset_redirect(attempt.url(), attempt.previous().len()) {
+                    attempt.follow()
+                } else {
+                    attempt.stop()
+                }
+            }))
+            .build()
+            .map_err(|_| ())?;
+        let response = client
+            .get(update.download_url.clone())
+            .send()
+            .await
+            .map_err(|_| ())?;
+        if response.status() != updater_http::StatusCode::OK
+            || !(response.url().as_str() == expected || permitted_asset_redirect(response.url(), 1))
+        {
+            return Err(());
+        }
+        let bytes = read_bounded(response, MAX_INSTALLER_BYTES).await?;
+        if !installer_envelope(&bytes) {
+            return Err(());
+        }
+        // Tauri verifies the immutable bytes against embedded key and required signed version.
+        // Do not expose the downloader/install API or trust the unsigned index alone.
+        update.verify(&bytes).map_err(|_| ())?;
+        Ok(bytes)
+    }
+
+    pub async fn download(
+        app: &AppHandle,
+        window: &WebviewWindow,
+        expected: u64,
+    ) -> Result<Option<String>, ()> {
+        let _check = CHECK.try_lock().map_err(|_| ())?;
+        let stage = app.try_state::<DownloadStage>().ok_or(())?;
+        let (generation, mut changed) = stage.begin(expected)?;
+        let acquire = async {
+            let Some(update) = lookup(app).await? else {
+                return Ok(None);
+            };
+            let bytes = fetch_verified(&update).await?;
+            // The context must still be the same native document after network awaits.
+            crate::local_main(window).map_err(|_| ())?;
+            stage.finish(generation, update, bytes).map(Some)
+        };
+        tokio::select! {
+            biased;
+            _ = changed.changed() => Err(()),
+            value = acquire => value,
+        }
+    }
+
+    pub fn document_generation(app: &AppHandle) -> Option<u64> {
+        app.try_state::<DownloadStage>()?.generation()
+    }
+    pub fn staged_version(app: &AppHandle) -> Option<String> {
+        app.try_state::<DownloadStage>()?.status()
     }
 }
+
+#[cfg(all(windows, target_arch = "x86_64", feature = "preview-updater"))]
+pub use signed::DownloadStage;
 
 // Missing or invalid configuration must not initialize the Tauri plugin:
 // its config deserializer otherwise fails before the unsigned app can start.
@@ -154,7 +391,10 @@ pub async fn preview_update_status(
     #[cfg(all(windows, target_arch = "x86_64", feature = "preview-updater"))]
     if signed::config(&app).is_some() {
         if !check {
-            return Ok(Status::new(true, "idle", version));
+            return Ok(match signed::staged_version(&app) {
+                Some(next) => Status::new(true, "verified", next),
+                None => Status::new(true, "idle", version),
+            });
         }
         return Ok(match signed::check(&app).await {
             Ok(Some(next)) => Status::new(true, "announced", next),
@@ -169,6 +409,33 @@ pub async fn preview_update_status(
     }
     // Keep both the normal unsigned preview and DKTS independent. No network request.
     let _ = (check, ID, INDEX);
+    Ok(Status::new(false, "unsupported", version))
+}
+
+/// Download and verify only. Installer launch is deliberately not part of this IPC.
+#[tauri::command]
+pub async fn preview_update_download(
+    app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
+) -> Result<Status, String> {
+    #[cfg(all(windows, target_arch = "x86_64", feature = "preview-updater"))]
+    let expected = signed::document_generation(&app);
+    crate::local_main(&window)?;
+    let version = app.package_info().version.to_string();
+    #[cfg(all(windows, target_arch = "x86_64", feature = "preview-updater"))]
+    if signed::config(&app).is_some() {
+        let expected = expected.ok_or("No live main document for preview update")?;
+        return Ok(match signed::download(&app, &window, expected).await {
+            Ok(Some(next)) => Status::new(true, "verified", next),
+            Ok(None) => Status::new(true, "current", version),
+            Err(()) => Status {
+                enabled: true,
+                status: "error",
+                version,
+                error: Some("Tauri preview download or signature verification failed"),
+            },
+        });
+    }
     Ok(Status::new(false, "unsupported", version))
 }
 

@@ -23,6 +23,8 @@ mod smb_files_ipc;
 mod close_guard;
 mod close_ipc;
 mod preview_update;
+#[cfg(any(test, all(windows, target_arch = "x86_64", feature = "preview-updater")))]
+mod preview_update_payload;
 mod main_window_chrome;
 mod startup_trace;
 #[cfg(windows)]
@@ -173,8 +175,10 @@ fn main() {
     let launched = std::time::Instant::now();
     startup_trace::start(launched);
     let windows = window_catalog::WindowCatalog::bundled().expect("validate the bundled TOP catalog");
-    let builder = tauri::Builder::default()
-        .setup(|app| {
+    let builder = tauri::Builder::default();
+    #[cfg(all(windows, target_arch = "x86_64", feature = "preview-updater"))]
+    let builder = builder.manage(preview_update::DownloadStage::default());
+    let builder = builder.setup(|app| {
             #[cfg(all(windows, target_arch = "x86_64", feature = "preview-updater"))]
             preview_update::register_if_configured(app.handle())?;
             startup_trace::mark("host-setup");
@@ -240,6 +244,8 @@ fn main() {
                 }
                 webview.state::<lan_web_ipc::LanWeb>().project_navigation_started();
                 webview.state::<close_ipc::PendingWindowClose>().invalidate();
+                #[cfg(all(windows, target_arch = "x86_64", feature = "preview-updater"))]
+                if let Some(stage) = webview.try_state::<preview_update::DownloadStage>() { stage.invalidate(); }
                 webview.state::<plugin_authoring_ipc::AuthoringHost>().invalidate();
                 webview.state::<tcp_runtime::TcpRuntime>().close_all();
                 webview.state::<agent_transport::AgentTransport>().close_all();
@@ -253,6 +259,8 @@ fn main() {
                     ("tauri", Some("localhost")) | ("http" | "https", Some("tauri.localhost")))
             {
                 webview.state::<lan_web_ipc::LanWeb>().project_navigation_finished();
+                #[cfg(all(windows, target_arch = "x86_64", feature = "preview-updater"))]
+                if let Some(stage) = webview.try_state::<preview_update::DownloadStage>() { stage.document_finished(); }
             }
             #[cfg(all(windows, feature = "top-ci"))]
             if matches!(payload.event(), tauri::webview::PageLoadEvent::Finished)
@@ -329,6 +337,8 @@ fn main() {
                 if window.label() == "main" {
                     window.state::<screenshot_ipc::CaptureState>().reset();
                     window.state::<close_ipc::PendingWindowClose>().invalidate();
+                    #[cfg(all(windows, target_arch = "x86_64", feature = "preview-updater"))]
+                    if let Some(stage) = window.try_state::<preview_update::DownloadStage>() { stage.invalidate(); }
                     window.state::<tcp_runtime::TcpRuntime>().close_all();
                     window.state::<agent_transport::AgentTransport>().close_all();
                     window.state::<mcp_host::McpHost>().invalidate();
@@ -340,7 +350,7 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .invoke_handler(tauri::generate_handler![
-            lan_web_ipc::lan_web_service, preview_update::preview_update_status,
+            lan_web_ipc::lan_web_service, preview_update::preview_update_status, preview_update::preview_update_download,
             diagnostics::diagnostics_save_report, diagnostics::diagnostics_open_folder,
             mcp_ipc::mcp_bind, mcp_ipc::mcp_next, mcp_ipc::mcp_status, mcp_ipc::mcp_start, mcp_ipc::mcp_stop, mcp_ipc::mcp_claim, mcp_ipc::mcp_respond, mcp_ipc::mcp_fixture_probe,
             agent_ipc::agent_secret_status, agent_ipc::agent_secret_save, agent_ipc::agent_request, agent_ipc::agent_cancel,
