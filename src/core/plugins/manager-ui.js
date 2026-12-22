@@ -314,6 +314,16 @@
     if(note)note.innerHTML=externalErrors.length
       ? `<strong>本地插件加载警告：</strong>${externalErrors.map(row=>`${escapeHtml(row.file)}：${escapeHtml(row.error)}`).join('<br>')}`
       : '发行版内置插件是可回退的基线；安装<strong>同 ID、版本更高</strong>的 <code>.dkplugin</code> 会建立本地更新层，重启后生效，并可随时恢复内置版本。普通外部插件仍可直接安装、更新与卸载。';
+    const readResourceStatus=window.electronAPI?.pluginResourceStatus||window.DKDSTauriPluginStageHost?.resourceStatus;
+    if(note&&typeof readResourceStatus==='function'){
+      const base=note.innerHTML;
+      Promise.resolve().then(()=>readResourceStatus()).then(rows=>{
+        if(note.innerHTML!==base||!Array.isArray(rows))return;
+        const labels={'installed':'已安装','waiting-idle':'等待关闭 KXCI / Clarius','not-local':'需在仪器 Windows 上安装','downloading':'下载中','installing':'后台安装中','failed':'安装失败','unavailable':'资源不可用'};
+        const visible=rows.filter(r=>r?.pluginId==='com.dkts.keithley-4200'&&labels[r.state]);
+        if(visible.length)note.innerHTML=base+'<br><strong>4200A KULT 资源：</strong>'+visible.map(r=>escapeHtml(labels[r.state])).join('；');
+      }).catch(()=>{});
+    }
     const plugins=filteredPlugins();
     renderSummary(all,plugins);
 

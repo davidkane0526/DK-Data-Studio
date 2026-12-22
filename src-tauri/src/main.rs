@@ -54,6 +54,7 @@ mod plugin_stage;
 mod plugin_stage_ipc;
 mod plugin_zip;
 mod plugin_install;
+mod plugin_resource;
 mod plugin_export;
 mod algorithm_catalog;
 mod diagnostics;
@@ -184,6 +185,7 @@ fn main() {
             #[cfg(all(windows, target_arch = "x86_64", feature = "preview-updater"))]
             preview_update::register_if_configured(app.handle())?;
             startup_trace::mark("host-setup");
+            plugin_resource::start(app.handle().clone());
             #[cfg(windows)]
             startup_cover::cancel_timer();
             agent_ipc::start_expiry(app.handle().clone());
@@ -211,6 +213,7 @@ fn main() {
         .manage(smb_files_ipc::SmbFiles::default())
         .manage(windows)
         .manage(plugin_install::InstalledPlugins::default())
+        .manage(plugin_resource::ResourceRuntime::default())
         .manage(plugin_authoring_ipc::AuthoringHost::default())
         .register_uri_scheme_protocol("dkds-plugin", |context,request| {
             use tauri::http::{header,Method,Response,StatusCode};
@@ -365,7 +368,7 @@ fn main() {
             plugin_authoring_ipc::plugin_authoring_preflight, plugin_authoring_ipc::plugin_authoring_select_source,
             plugin_authoring_ipc::plugin_authoring_build, plugin_authoring_ipc::plugin_authoring_export, plugin_authoring_ipc::plugin_authoring_install,
             window_catalog::activity_window_catalog, top_fixture_report, plugin_stage_ipc::plugin_zip_stage,
-            plugin_stage_ipc::plugin_zip_install, plugin_stage_ipc::plugin_zip_list, plugin_stage_ipc::plugin_zip_uninstall, plugin_stage_ipc::plugin_zip_open_folder, plugin_export::plugin_zip_export, algorithm_catalog::plugin_algorithm_manifest_catalog,
+            plugin_stage_ipc::plugin_zip_install, plugin_stage_ipc::plugin_zip_list, plugin_resource::plugin_resource_status, plugin_stage_ipc::plugin_zip_uninstall, plugin_stage_ipc::plugin_zip_open_folder, plugin_export::plugin_zip_export, algorithm_catalog::plugin_algorithm_manifest_catalog,
             activity_windows::activity_window_open, activity_windows::activity_window_bootstrap,
             activity_windows::activity_window_ready, activity_windows::activity_window_failed,
             activity_windows::activity_window_control, activity_windows::activity_window_submit_snapshot,

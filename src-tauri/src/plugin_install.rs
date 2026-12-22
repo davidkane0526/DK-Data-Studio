@@ -110,6 +110,13 @@ impl InstalledPlugins {
             errors:session.errors.clone().unwrap_or_default() })
     }
 
+    // Host-owned recipe lookup only, not a renderer command or general asset path.
+    pub(crate) fn resource_asset(&self, app_dir:&Path, builtins:&BTreeSet<String>, id:&str, asset:&str) -> Result<Option<Option<Vec<u8>>>,String> {
+        let session=self.catalog_session(app_dir,builtins)?;
+        Ok(session.rows.get(id).filter(|row|row.package.manifest["id"].as_str()==Some(id))
+            .map(|row|row.package.files.get(asset).map(|text|text.as_bytes().to_vec())))
+    }
+
     // Match the version actually shown in this running session, not a
     // next-launch selector that an update/uninstall may have changed.
     pub fn export_loaded(&self, app_dir: &Path, id: &str, builtins: &BTreeSet<String>) -> Result<Candidate,String> {

@@ -81,6 +81,6 @@
       return core.pluginStateRow(def);
     }catch(error){throw Error(`ZIP 已保存，但未能载入：${error.message||error}`);}
   }
-  const bridge=Object.freeze({choose,finishInstall,finishAuthoringInstall,uninstall,openFolder,exportZip,algorithmCatalog,preflight,loadScript,list:()=>invoke('plugin_zip_list')});
+  const bridge=Object.freeze({resourceStatus:()=>invoke('plugin_resource_status'),choose,finishInstall,finishAuthoringInstall,uninstall,openFolder,exportZip,algorithmCatalog,preflight,loadScript,list:()=>invoke('plugin_zip_list')});
   Object.defineProperty(win,'DKDSTauriPluginStageHost',{value:bridge});
 })();
