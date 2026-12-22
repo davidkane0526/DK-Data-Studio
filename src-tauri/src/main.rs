@@ -22,6 +22,7 @@ mod smb_files;
 mod smb_files_ipc;
 mod close_guard;
 mod close_ipc;
+mod preview_update;
 mod main_window_chrome;
 mod startup_trace;
 #[cfg(windows)]
@@ -174,6 +175,8 @@ fn main() {
     let windows = window_catalog::WindowCatalog::bundled().expect("validate the bundled TOP catalog");
     let builder = tauri::Builder::default()
         .setup(|app| {
+            #[cfg(all(windows, target_arch = "x86_64", feature = "preview-updater"))]
+            preview_update::register_if_configured(app.handle())?;
             startup_trace::mark("host-setup");
             #[cfg(windows)]
             startup_cover::cancel_timer();
@@ -337,7 +340,7 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .invoke_handler(tauri::generate_handler![
-            lan_web_ipc::lan_web_service,
+            lan_web_ipc::lan_web_service, preview_update::preview_update_status,
             diagnostics::diagnostics_save_report, diagnostics::diagnostics_open_folder,
             mcp_ipc::mcp_bind, mcp_ipc::mcp_next, mcp_ipc::mcp_status, mcp_ipc::mcp_start, mcp_ipc::mcp_stop, mcp_ipc::mcp_claim, mcp_ipc::mcp_respond, mcp_ipc::mcp_fixture_probe,
             agent_ipc::agent_secret_status, agent_ipc::agent_secret_save, agent_ipc::agent_request, agent_ipc::agent_cancel,

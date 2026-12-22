@@ -12,3 +12,17 @@ The canonical preview channel descriptor is `updates/tauri-preview/channel.json`
 - Once the release artifact is uploaded as a dedicated prerelease, generate the fully verified manifest from the immutable artifact with the matching public key. Publish the first/latest manifest only after the versioned asset is downloadable and verified; never replace a same-version artifact or silently switch the key. On signing failure or missing key, leave the prior working channel untouched. The manifest must not point to expiring GitHub Actions artifact links.
 
 See [Tauri updater](https://v2.tauri.app/plugin/updater/) and [GitHub prereleases](https://docs.github.com/en/repositories/releasing-projects-on-github/managing-releases-in-a-repository).
+
+### Native check integration
+
+The next native host slice adds the optional Windows x86-64 `preview-updater`
+feature pinned to Tauri updater 2.14.1. The generated signed build configuration
+selects this feature and still requires a real public key. No updater ACL is
+granted to either renderer. A single narrow bundled-main command
+`preview_update_status` checks application identity, embedded configuration,
+one fixed HTTPS index, strict certificate handling, newer numeric versions and
+the exact preview installer name/URL. A network response only announces an
+update; it is not signed installer proof. The ordinary preview / DKTS shadow
+returns unsupported and makes no network request. This does not yet enable an
+update panel, arbitrary downloads or installation. The tagged Windows workflow runs a parallel opt-in native build and
+unsigned startup smoke; no secrets are needed for that check.
