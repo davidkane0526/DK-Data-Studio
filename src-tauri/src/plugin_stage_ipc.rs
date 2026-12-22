@@ -215,7 +215,7 @@ pub fn seed_ci_zip(app:&AppHandle) -> Result<(),Box<dyn std::error::Error>> {
         }
         #[cfg(windows)]
         "authoring-worker-reopen" => (),
-        "restore" | "updated" | "removed" | "mcp-close" | "project-compat" | "startup-profile" | "shell-parity" | "data-center-top" | "status-profile-apply" | "status-profile-reopen" | "authoring-resource" | "native-ui-css-proof" => (),
+        "restore" | "updated" | "removed" | "mcp-close" | "project-compat" | "startup-profile" | "shell-parity" | "data-center-top" | "status-profile-apply" | "status-profile-reopen" | "authoring-resource" | "native-ui-css-proof" | "native-main-mount-proof" => (),
         _ => return Err("invalid native ZIP fixture phase".into()),
     }
     Ok(())

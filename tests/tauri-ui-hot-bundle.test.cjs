@@ -35,3 +35,13 @@ test('rejects symlink, oversized resource and invalid UTF-8',t=>{
   fs.unlinkSync(filename);fs.symlinkSync(path.join(options.stage,'package.json'),filename);
   assert.throws(()=>build(options),/Invalid staged/);
 });
+test('full installer snapshot captures the fourth actual DKTS sheet and checks it after build',t=>{
+  const options=staged(t,'dkts'),dest=path.join(options.stage,'snapshot');
+  const {snapshot}=require('../scripts/dkds-provenance.cjs');
+  snapshot(options.stage,path.join(options.stage,'package.json'),dest);
+  const sheet=PRODUCTS.dkts.files.at(-1);
+  assert.deepEqual(fs.readFileSync(path.join(dest,sheet)),fs.readFileSync(path.join(options.stage,sheet)));
+  snapshot(options.stage,path.join(options.stage,'package.json'),dest);
+  fs.appendFileSync(path.join(options.stage,sheet),'\n.changed{}');
+  assert.throws(()=>snapshot(options.stage,path.join(options.stage,'package.json'),dest),/changed/);
+});

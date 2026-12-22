@@ -31,7 +31,10 @@ async function generate({sourceCommit,staged,buildFloor,indexPath,installerPath,
   installer:{url,signatureSha256:sha(Buffer.from(sig)),...await digest(installerPath)},files};
 }
 function snapshot(staged,pkg,dest){
- const files=['package.json',...sheets];
+ const metadata=JSON.parse(fs.readFileSync(pkg,'utf8'));
+ const lab=metadata.name==='dk-test-studio-host'&&metadata.sdkExportIdentity?.appName==='DK Test Studio';
+ if(metadata.name!=='dk-data-studio'&&!lab)throw Error('Unexpected staged product for UI baseline');
+ const files=['package.json',...sheets,...(lab?['src/plugins/dkts-4200a/ui-shell.css']:[])];
  const read=name=>fs.readFileSync(name==='package.json'?pkg:path.join(staged,name));
  if(!fs.existsSync(dest)){
   fs.mkdirSync(dest);

@@ -1,0 +1,61 @@
+name: DKDS actual native Core mount witness (unpublished)
+on:
+  push:
+    branches: [feat/tauri-rust-desktop]
+permissions:
+  contents: read
+jobs:
+  observe:
+    if: github.repository == 'davidkane0526/DK-Data-Studio' && contains(github.event.head_commit.message, '[native-main-mount-proof]')
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Observe real main native NavigationId and Core mounts
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $root = Join-Path $env:RUNNER_TEMP ('dkds-main-mount-' + [Guid]::NewGuid().ToString('N'))
+          New-Item -ItemType Directory -Path $root | Out-Null
+          npm install --ignore-scripts --no-package-lock --no-audit --no-fund
+          node scripts/prepare-tauri-desktop.cjs
+          $overlay = Join-Path $root 'overlay.json'
+          node scripts/stage-tauri-native-main-mount-proof.cjs $overlay
+          $env:TAURI_CONFIG = Get-Content -LiteralPath $overlay -Raw
+          rustup toolchain install stable --profile minimal
+          cargo +stable build --locked --release --manifest-path src-tauri/Cargo.toml --features custom-protocol,top-ci --target-dir (Join-Path $root 'target')
+          $fixtureIdentity = 'com.dk.datastudio.mainmountfixture'
+          foreach ($known in @([Environment]::GetFolderPath('ApplicationData'), [Environment]::GetFolderPath('LocalApplicationData'))) {
+            if (-not $known -or -not [IO.Path]::IsPathFullyQualified($known)) { throw 'Missing Windows known data folder.' }
+            if (Test-Path -LiteralPath (Join-Path $known $fixtureIdentity)) { throw 'Refusing a previously existing native fixture profile.' }
+          }
+          $env:APPDATA = Join-Path $root 'roaming'
+          $env:LOCALAPPDATA = Join-Path $root 'local'
+          if (Test-Path -LiteralPath (Join-Path $env:APPDATA $fixtureIdentity)) { throw 'Unexpected fixture roaming profile.' }
+          if (Test-Path -LiteralPath (Join-Path $env:LOCALAPPDATA $fixtureIdentity)) { throw 'Unexpected fixture local profile.' }
+          $env:DKDS_TOP_QA_PHASE = 'native-main-mount-proof'
+          $env:DKDS_TOP_QA_DIR = Join-Path $root 'native-zip-fixture'
+          $env:WEBVIEW2_USER_DATA_FOLDER = Join-Path $root 'webview'
+          New-Item -ItemType Directory -Path $env:DKDS_TOP_QA_DIR,$env:WEBVIEW2_USER_DATA_FOLDER,$env:APPDATA,$env:LOCALAPPDATA | Out-Null
+          $exe = Join-Path $root 'target/release/dkds-tauri-desktop.exe'
+          $out = Join-Path $root 'main.out'
+          $err = Join-Path $root 'main.err'
+          $p = Start-Process -FilePath $exe -ArgumentList '--native-main-mount-proof' -PassThru -RedirectStandardOutput $out -RedirectStandardError $err
+          try {
+            if (-not $p.WaitForExit(60000)) { throw 'Native Core mount proof timed out.' }
+            $log = Get-Content -LiteralPath $out
+            $log | Write-Output
+            if ($p.ExitCode -ne 0 -or -not ($log -match '^PASS native main mount witness:')) {
+              Get-Content -LiteralPath $err | Write-Output
+              throw 'Native Core mount proof failed.'
+            }
+          } finally {
+            if (-not $p.HasExited) { $p.Kill(); $p.WaitForExit() }
+            $p.Dispose()
+          }

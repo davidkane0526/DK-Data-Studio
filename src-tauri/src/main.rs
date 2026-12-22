@@ -11,6 +11,8 @@ mod agent_transport;
 mod mcp_config;
 mod mcp_host;
 mod lan_web;
+#[cfg(all(windows, feature = "top-ci"))]
+mod lan_main_mount_proof;
 mod lan_project_owner;
 #[cfg(test)]
 mod lan_project_snapshot;
@@ -198,6 +200,11 @@ fn main() {
             #[cfg(feature = "top-ci")]
             {
                 plugin_stage_ipc::seed_ci_zip(app.handle())?;
+                #[cfg(windows)]
+                if lan_main_mount_proof::selected() {
+                    lan_main_mount_proof::start(app.handle())?;
+                }
+
                 if std::env::var("DKDS_TOP_QA_PHASE").as_deref() == Ok("shell-parity") {
                     let main = app.get_webview_window("main").ok_or("Missing main comparison window")?;
                     let initial = main.inner_size()?;
@@ -321,6 +328,9 @@ fn main() {
                     || (webview.label().starts_with(activity_session::LABEL_PREFIX)
                         && payload.url().path().strip_prefix('/') == Some(activity_session::PAGE))) {
                 let phase=std::env::var("DKDS_TOP_QA_PHASE").expect("native ZIP QA phase");
+                #[cfg(windows)]
+                if phase=="native-main-mount-proof" && lan_main_mount_proof::selected() { return; }
+
                 if cfg!(windows) && matches!(phase.as_str(), "authoring-worker-seed" | "authoring-worker-reopen") {
                     if webview.label() == "main" {
                         let reopened = phase == "authoring-worker-reopen";
