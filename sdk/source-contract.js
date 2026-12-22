@@ -123,8 +123,10 @@ function codeOnly(source){
   return out.join('');
 }
 
-function uiFacadeUsages(source){
-  const code=codeOnly(source),rows=[];
+function uiFacadeUsages(source){return uiFacadeUsagesInCode(source,codeOnly(source));}
+
+function uiFacadeUsagesInCode(source,code){
+  const rows=[];
   const seen=new Set();
   const record=(name,index,syntax)=>{
     name=String(name||'').trim();if(!name)return;
@@ -182,7 +184,8 @@ function usesThemeRegister(source){
 }
 
 function inspectPluginSource(source,{apiVersion='1.19.0',requiresCore=[]}={}){
-  const declared=new Set(Array.isArray(requiresCore)?requiresCore.map(String):[]),issues=[],usages=uiFacadeUsages(source);
+  const code=codeOnly(source);
+  const declared=new Set(Array.isArray(requiresCore)?requiresCore.map(String):[]),issues=[],usages=uiFacadeUsagesInCode(source,code);
   for(const usage of usages){
     const requirement=Object.prototype.hasOwnProperty.call(PUBLIC_UI_FACADES,usage.name)?PUBLIC_UI_FACADES[usage.name]:undefined;
     const location=lineColumn(source,usage.index);
@@ -202,11 +205,11 @@ function inspectPluginSource(source,{apiVersion='1.19.0',requiresCore=[]}={}){
       });
     }
   }
-  const sortable=/\bctx\s*\.\s*ui\s*\.\s*interactions\s*(?:\?\.)?\.?\s*sortable\s*\(/.exec(codeOnly(source));
+  const sortable=/\bctx\s*\.\s*ui\s*\.\s*interactions\s*(?:\?\.)?\.?\s*sortable\s*\(/.exec(code);
   if(sortable&&!declared.has('ui.sortable'))issues.push({code:'MISSING_CORE_REQUIREMENT',severity:'error',path:'ctx.ui.interactions.sortable',
     name:'interactions.sortable',requirement:'ui.sortable',...lineColumn(source,sortable.index),
     message:'ctx.ui.interactions.sortable requires ui.sortable in both manifests.'});
-  const rowSurface=sortable&&/\browSurface\s*:\s*true\b/.exec(codeOnly(source));
+  const rowSurface=sortable&&/\browSurface\s*:\s*true\b/.exec(code);
   if(rowSurface&&!declared.has('ui.sortable.row-surface'))issues.push({code:'MISSING_CORE_REQUIREMENT',severity:'error',path:'ctx.ui.interactions.sortable',
     name:'interactions.sortable',requirement:'ui.sortable.row-surface',...lineColumn(source,rowSurface.index),
     message:'rowSurface:true requires ui.sortable.row-surface in both manifests.'});

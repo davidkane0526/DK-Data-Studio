@@ -215,7 +215,7 @@ app.whenReady().then(() => {
     const activityId = String(payload?.activityId || '').trim();
     const spec = resolveConfiguredPluginWindow(activityId);
     if (!spec) return { skipped:true, reason:'not-dedicated' };
-    return createOrFocusAuxiliaryWindow(owner, { ...(payload || {}), prewarm:true });
+    return createOrFocusAuxiliaryWindow(owner, { ...(payload || {}), prewarm:true },spec);
   });
   ipcMain.handle('windows:getActivityBootstrap', async event => auxiliaryBootstrap.get(event.sender.id) || null);
   ipcMain.handle('capabilities:publishSnapshot', async (event, payload = {}) => {

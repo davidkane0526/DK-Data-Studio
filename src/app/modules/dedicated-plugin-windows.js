@@ -78,7 +78,7 @@ function lightweightActivityProject(tab,pluginId='',options={}){
   return {
     format:'dk-data-studio-project',
     schemaVersion:3,
-    version:'3.72.85',
+    version:'3.72.86',
     // Live dedicated windows hydrate scientific data from artifactSnapshot / owner
     // capability. Duplicating the entire Artifact Store into project.dataModel on
     // every open is unnecessary synchronous work on the user's click path.
@@ -133,10 +133,27 @@ async function openPluginActivityWindow(activityId){
 }
 
 let dedicatedPrewarmToken=0;
+let pendingPrewarm=null;
 
-async function prewarmDedicatedPluginWindows(){
-  if(!window.electronAPI?.prewarmActivityWindow||!window.electronAPI?.listPluginWindows)return;
-  const token=++dedicatedPrewarmToken;
+function prewarmDedicatedPluginWindows(){
+  if(!window.electronAPI?.prewarmActivityWindow||!window.electronAPI?.listPluginWindows)return Promise.resolve();
+  ++dedicatedPrewarmToken; // Invalidate old work at notification time, not at the end of the debounce.
+  if(!pendingPrewarm){
+    pendingPrewarm=new Promise(resolve=>{
+      const flush=async()=>{
+        const token=dedicatedPrewarmToken;
+        try{await performPrewarm(token);}
+        catch(err){console.warn('[DKDS prewarm:sync]',err);}
+        if(token!==dedicatedPrewarmToken)setTimeout(flush,12);
+        else {pendingPrewarm=null;resolve();}
+      };
+      setTimeout(flush,12);
+    });
+  }
+  return pendingPrewarm;
+}
+
+async function performPrewarm(token){
   let specs=[];
   try{specs=await window.electronAPI.listPluginWindows()||[];}
   catch(err){console.warn('[DKDS prewarm:list]',err);return;}
@@ -334,7 +351,7 @@ async function initializePluginArchitecture(){
     }catch(error){unavailableIndicators.add('memory');throw error;}
   }
   window.DKDSPlugins.configure({
-    appVersion:'3.72.85',
+    appVersion:'3.72.86',
     isAuxiliaryWindow:false,
     // Layout authority for audited bundled indicators only. This is host
     // policy, not project state or a permission granted to an override.
@@ -378,7 +395,7 @@ async function initializePluginArchitecture(){
   // Platform presentation state is owned by Core registries and app state, not by
   // the desktop DOM. Desktop and mobile presenters consume this same model.
   window.DKDSPresentation?.configure?.({
-    appVersion:'3.72.85',
+    appVersion:'3.72.86',
     projectSnapshot:()=>{
       const active=activeProjectTab();
       const projects=(state.projectTabs||[]).map(tab=>({id:String(tab.id),title:String(tab.title||'未命名项目'),active:tab.id===state.activeProjectTabId,dirty:!!tab.dirty}));
@@ -616,14 +633,15 @@ async function initializePluginArchitecture(){
   window.addEventListener('dkds:capabilities-changed',()=>{clearTimeout(capabilityPublishTimer);capabilityPublishTimer=setTimeout(()=>publishCapabilitySnapshot(),0);});
   window.DKDSPlugins.events.on('plugin:state-changed',()=>{
     syncAnalysisPageViewport();
-    setTimeout(()=>{publishCapabilitySnapshot();prewarmDedicatedPluginWindows();},0);
+    setTimeout(()=>publishCapabilitySnapshot(),0);
+    prewarmDedicatedPluginWindows();
   });
   window.DKDSPlugins.events.on('plugin:manager-changed',()=>{syncAnalysisPageViewport();setTimeout(()=>publishCapabilitySnapshot(),0);});
-  window.DKDSPlugins.events.on('plugin:prewarm-changed',()=>setTimeout(()=>prewarmDedicatedPluginWindows(),0));
+  window.DKDSPlugins.events.on('plugin:prewarm-changed',()=>prewarmDedicatedPluginWindows());
   window.DKDSPlugins.events.on('super:selection-changed',()=>{
     applySuperWorkspace(window.DKDSPlugins.workspace.super());
     syncAnalysisPageViewport();
-    setTimeout(()=>prewarmDedicatedPluginWindows(),0);
+    prewarmDedicatedPluginWindows();
   });
   window.DKDSPlugins.events.on('super:changed',()=>applySuperWorkspace(window.DKDSPlugins.workspace.super()));
 }

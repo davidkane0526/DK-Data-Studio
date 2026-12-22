@@ -4,12 +4,13 @@ const fs=require('fs');
 const path=require('path');
 const crypto=require('crypto');
 const {isDeepStrictEqual}=require('node:util');
-const {readPluginPackageBytes,writePluginPackage}=require('../plugin-package-reader');
+const {readPluginPackageBytes,readValidatedPluginPackageBytes,writePluginPackage}=require('../plugin-package-reader');
 const {normalizePluginPackage,pluginPackageFileName,validPluginId,referencedPluginAssets}=require('../plugin-package');
 const AlgorithmPackageCatalog=require('../algorithm-package-catalog');
 const PluginOverridePolicy=require('../plugin-override-policy');
 const PluginSdkContract=require('../../sdk/contract.json');
 const PlatformPresentation=require('../../sdk/platform-presentation-contract');
+const {MAX_INPUT_BYTES}=require('../../sdk/format2/bounded-input.mjs');
 const {wirePluginResourceRuntime}=require('./plugin-resource-runtime');
 
 // Retired host-owned instrument plugin. DK Test Studio now owns this capability
@@ -42,13 +43,65 @@ function createPluginPackageRuntime({app,BrowserWindow,ipcMain}){
     }
   }
 
+  const validated=new Map();
+  const CACHE_BYTES=32*1024*1024,CACHE_FILES=24;
+  // Legacy JSON can expand beyond a ZIP's byte limit through string escapes.
+  // Only old installed files use this bounded migration path.
+  const MAX_LEGACY_BYTES=64*1024*1024;
+  let cachedBytes=0;
+  function forgetPackage(file){
+    const row=validated.get(file);
+    if(row){cachedBytes-=row.size;validated.delete(file);}
+  }
+  function sameIdentity(a,b){
+    return ['dev','ino','size','mtimeNs','ctimeNs','birthtimeNs'].every(key=>a[key]===b[key]);
+  }
+  function freezeModel(value){
+    if(value&&typeof value==='object'&&!Object.isFrozen(value)){
+      for(const item of Object.values(value))freezeModel(item);
+      Object.freeze(value);
+    }
+    return value;
+  }
   function readInstalledPackage(file) {
-    const bytes=fs.readFileSync(file);
-    // Installed records from a previous host are converted only after the
-    // normal installation checks. File pickers, URLs, LAN and SDK take ZIP.
-    if(bytes[0]===0x7b)return {model:JSON.parse(bytes.toString('utf8')),migrate:true};
-    const model=readPluginPackageBytes(bytes);
-    return {model:{...model,installedAt:fs.statSync(file).mtime.toISOString()}};
+    try {
+      const first=fs.lstatSync(file,{bigint:true});
+      if(!first.isFile()||first.size===0n)throw Error('Installed plugin package is not a non-empty regular file.');
+      const flags=fs.constants.O_RDONLY|(fs.constants.O_NOFOLLOW||0)|(fs.constants.O_NONBLOCK||0);
+      const fd=fs.openSync(file,flags);
+      let bytes,stamp;
+      try{
+        const actual=fs.fstatSync(fd,{bigint:true}),prefix=Buffer.alloc(1);
+        if(!actual.isFile()||!sameIdentity(first,actual)||fs.readSync(fd,prefix,0,1,0)!==1)throw Error('Installed plugin package changed during read.');
+        const max=prefix[0]===0x7b?MAX_LEGACY_BYTES:MAX_INPUT_BYTES;
+        if(actual.size>BigInt(max))throw Error('Installed plugin package exceeds its byte limit.');
+        bytes=Buffer.alloc(Number(actual.size));bytes[0]=prefix[0];
+        let offset=1;
+        while(offset<bytes.length){
+          const n=fs.readSync(fd,bytes,offset,bytes.length-offset,offset);
+          if(!n)throw Error('Installed plugin package changed during read.');
+          offset+=n;
+        }
+        if(fs.readSync(fd,prefix,0,1,offset)||!sameIdentity(actual,fs.fstatSync(fd,{bigint:true}))||
+            !sameIdentity(actual,fs.lstatSync(file,{bigint:true})))throw Error('Installed plugin package changed during read.');
+        stamp=actual;
+      }finally{fs.closeSync(fd);}
+      if(bytes[0]===0x7b){
+        forgetPackage(file);
+        return {model:JSON.parse(bytes.toString('utf8')),migrate:true,normalized:false};
+      }
+      // Always hash the bytes we actually read. File metadata alone is never
+      // authority, including same-size edits with artificially restored times.
+      const digest=crypto.createHash('sha256').update(bytes).digest('hex');
+      const prior=validated.get(file);
+      forgetPackage(file);
+      const model=prior&&sameIdentity(prior.stamp,stamp)&&prior.digest===digest
+        ?prior.model:freezeModel(readValidatedPluginPackageBytes(bytes));
+      const size=bytes.length;
+      while(validated.size>=CACHE_FILES||cachedBytes+size>CACHE_BYTES)forgetPackage(validated.keys().next().value);
+      validated.set(file,{stamp,digest,model,size});cachedBytes+=size;
+      return {model:{...model,installedAt:new Date(Number(stamp.mtimeMs)).toISOString()},migrate:false,normalized:true};
+    }catch(error){forgetPackage(file);throw error;}
   }
   function adoptInstalledPackage(file,pkg,migrate){
     if(!migrate)return pkg;
@@ -102,7 +155,8 @@ function createPluginPackageRuntime({app,BrowserWindow,ipcMain}){
         if(id&&isBundledPluginId(id)){
           fs.rmSync(filePath,{force:true});removed.push({file:name,id,reason:'bundled-id-must-use-current-override-directory'});continue;
         }
-        const pkg=normalizePluginPackage(parsed,{allowBuiltinId:false});packages.push({...adoptInstalledPackage(filePath,pkg,entry.migrate),installedPath:filePath});
+        if(entry.normalized&&id.startsWith('builtin.'))throw Error('The builtin.* namespace is reserved for application plugins.');
+        const pkg=entry.normalized?parsed:normalizePluginPackage(parsed,{allowBuiltinId:false});packages.push({...adoptInstalledPackage(filePath,pkg,entry.migrate),installedPath:filePath});
       }catch(err){errors.push({file:name,...(id?{id}:{}),error:err?.message||String(err)});}
     }
     return {packages,errors,removed,directory:dir};
@@ -113,8 +167,8 @@ function createPluginPackageRuntime({app,BrowserWindow,ipcMain}){
     const dir=ensurePluginOverrideDirectory(),packages=[],errors=[],removed=[];
     for(const name of fs.readdirSync(dir).filter(n=>n.toLowerCase().endsWith('.dkplugin')).sort()){
       const filePath=path.join(dir,name);let id=name.replace(/\.dkplugin$/i,'');try{
-        const {model:raw,migrate}=readInstalledPackage(filePath);id=String(raw?.manifest?.id||'').trim();if(RETIRED_BUILTIN_PLUGIN_IDS.has(id)){fs.rmSync(filePath,{force:true});removed.push({file:name,id,reason:'retired-dkds-builtin-migrated-to-dkts'});continue;}const bundled=id?bundledManifest(id):null;
-        let pkg;try{pkg=normalizePluginPackage(raw,{allowBuiltinId:true});}
+        const {model:raw,migrate,normalized}=readInstalledPackage(filePath);id=String(raw?.manifest?.id||'').trim();if(RETIRED_BUILTIN_PLUGIN_IDS.has(id)){fs.rmSync(filePath,{force:true});removed.push({file:name,id,reason:'retired-dkds-builtin-migrated-to-dkts'});continue;}const bundled=id?bundledManifest(id):null;
+        let pkg;try{pkg=normalized?raw:normalizePluginPackage(raw,{allowBuiltinId:true});}
         catch(err){
           if(bundled&&retiredContractPackageError(err)){fs.rmSync(filePath,{force:true});removed.push({file:name,id,reason:'non-current-contract'});continue;}
           throw err;
@@ -132,8 +186,8 @@ function createPluginPackageRuntime({app,BrowserWindow,ipcMain}){
   function currentPluginPackage(id){
     const pluginId=String(id||''),overrideResult=readInstalledPluginOverrides(),overrideError=(overrideResult.errors||[]).find(row=>String(row?.id||'')===pluginId);
     if(overrideError)throw new Error(`Installed override failed current-contract validation for ${pluginId}: ${overrideError.error}`);
-    const override=(overrideResult.packages||[]).find(pkg=>String(pkg?.manifest?.id||'')===pluginId);if(override)return normalizePluginPackage(override,{allowBuiltinId:true});
-    const external=installedExternalPluginPackages().find(pkg=>String(pkg?.manifest?.id||'')===pluginId);if(external)return normalizePluginPackage(external,{allowBuiltinId:false});
+    const override=(overrideResult.packages||[]).find(pkg=>String(pkg?.manifest?.id||'')===pluginId);if(override)return override;
+    const external=installedExternalPluginPackages().find(pkg=>String(pkg?.manifest?.id||'')===pluginId);if(external)return external;
     return readBuiltinPluginPackage(pluginId);
   }
   function installedPluginIds(){return new Set([...readBuiltinPluginManifests().map(row=>String(row.manifest.id)),...installedPluginOverridePackages().map(row=>String(row.manifest.id)),...installedExternalPluginPackages().map(row=>String(row.manifest.id))]);}

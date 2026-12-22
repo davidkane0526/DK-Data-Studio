@@ -179,14 +179,15 @@ class LayoutUnitRuntime extends FoundationUnitRuntime {
     const measure=()=>responsiveTarget||node;
     const releaseInlineConstraint=preferredMin>0?publishUnitGeometryConstraint(node,'inline','layout-density',()=>Object.freeze({kind:'avoid-last-resort',minInlinePx:preferredMin,target:measure(),priority:'density',variant})):null;
     if(variant==='content-row')return this.bindContentRow(node,parent,spec,recipe,measure,releaseInlineConstraint);
+    const hasResponsive=Boolean((Array.isArray(recipe.responsive)&&recipe.responsive.length)||responsiveGeometry.length);
     const apply=()=>{
-      const target=measure(),width=Math.max(0,Number(target?.clientWidth)||Number(node.clientWidth)||Number(parent?.clientWidth)||0);
+      const target=hasResponsive?measure():null,width=hasResponsive?Math.max(0,Number(target?.clientWidth)||Number(node.clientWidth)||Number(parent?.clientWidth)||0):0;
       const active={...normalizedStyle(responsiveRecipe(recipe,width)),...geometry};
       for(const patch of activeResponsiveGeometry(responsiveGeometry,width))Object.assign(active,patch.geometry);
       applyActiveStyle(node,active);node.dataset.dkdsUnitLayoutResponsive=String(width||0);
     };
     node.__dkdsUnitLayoutReflow=apply;
-    apply();let ro=null;const hasResponsive=(Array.isArray(recipe.responsive)&&recipe.responsive.length)||responsiveGeometry.length;if(hasResponsive&&globalThis.ResizeObserver){ro=new ResizeObserver(apply);const observed=new Set([node,responsiveTarget,parent].filter(row=>row&&row.nodeType===1));for(const row of observed)ro.observe(row);}this.scope.track(()=>{try{ro?.disconnect?.();}catch{}releaseInlineConstraint?.();for(const property of ALL_PROPERTIES)remove(node,property);delete node.__dkdsUnitLayoutReflow;delete node.dataset.dkdsUnitInlinePreferredMin;delete node.dataset.dkdsUnitInlineConstraint;});return node;
+    apply();let ro=null;if(hasResponsive&&globalThis.ResizeObserver){ro=new ResizeObserver(apply);const observed=new Set([node,responsiveTarget,parent].filter(row=>row&&row.nodeType===1));for(const row of observed)ro.observe(row);}this.scope.track(()=>{try{ro?.disconnect?.();}catch{}releaseInlineConstraint?.();for(const property of ALL_PROPERTIES)remove(node,property);delete node.__dkdsUnitLayoutReflow;delete node.dataset.dkdsUnitInlinePreferredMin;delete node.dataset.dkdsUnitInlineConstraint;});return node;
   }
   bindContentRow(node,parent,spec,recipe,measure,releaseDensity){
     const policy=contentRowPolicy(spec.widthPolicy);

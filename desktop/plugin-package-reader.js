@@ -44,6 +44,16 @@ function readPluginPackageFile(file) {
 }
 
 function readPluginPackageBytes(bytes) {
+  return readDesktopPackage(bytes).raw;
+}
+
+// Installed ZIP readers need the exact canonical model already checked here,
+// not a second lexical audit of the same immutable decoded source strings.
+function readValidatedPluginPackageBytes(bytes) {
+  return readDesktopPackage(bytes).normalized;
+}
+
+function readDesktopPackage(bytes) {
   const view = readStoreSync(bytes, { bytes: bytes.length, sha256: digest(bytes) }, schema, digest);
   return projectForDesktop(view);
 }
@@ -53,7 +63,7 @@ function readPluginPackageBytes(bytes) {
 function readPinnedPluginPackage(bytes, expected) {
   if (expected.packageFormat !== undefined && expected.packageFormat !== 2) throw Error('Package format mismatch.');
   const pin = { ...snapshotPin(expected), packageFormat: 2 };
-  return projectForDesktop(readPackageView(bytes, pin, { schema, digest, inventory: inspectPackageBytes }));
+  return projectForDesktop(readPackageView(bytes, pin, { schema, digest, inventory: inspectPackageBytes })).raw;
 }
 
 function projectForDesktop(view) {
@@ -62,7 +72,7 @@ function projectForDesktop(view) {
   if (view.packageFormat === 2 && !matchesHost(view, normalized)) {
     throw Error('插件包清单或文件与桌面宿主解析结果不一致。');
   }
-  return raw;
+  return { raw, normalized };
 }
 
-module.exports = Object.freeze({ readPluginPackageFile, readPluginPackageBytes, readPinnedPluginPackage, writePluginPackage });
+module.exports = Object.freeze({ readPluginPackageFile, readPluginPackageBytes, readValidatedPluginPackageBytes, readPinnedPluginPackage, writePluginPackage });

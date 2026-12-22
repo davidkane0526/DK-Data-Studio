@@ -32,6 +32,14 @@ module.exports=async page=>{
         if(variant==='content-row')opts.widthPolicy={items:[{min:12,preferred:30}]};
         const node=layout.create(host,opts); rows.push({variant,recipe,node});
       }
+      // The static identity recipe must not trigger a synchronous layout
+      // read, while responsive and content-width recipes still measure.
+      let reads=0;const wd=Object.getOwnPropertyDescriptor(Element.prototype,'clientWidth');
+      if(!wd?.get)throw Error('Missing browser clientWidth getter');
+      Object.defineProperty(Element.prototype,'clientWidth',{...wd,get(){reads++;return wd.get.call(this);}});
+      try{layout.create(host,{variant:'identity',geometry:{display:'grid'}});}
+      finally{Object.defineProperty(Element.prototype,'clientWidth',wd);}
+      if(reads)throw Error('Static identity recipe measured width '+reads+' times');
       const adaptive=layout.create(host,{variant:'form-grid-2',responsiveTarget:host,
         geometry:{alignItems:'end'},responsiveGeometry:[
           {maxWidth:760,geometry:{display:'flex',alignItems:'flex-start'}},
@@ -79,5 +87,33 @@ module.exports=async page=>{
   assert(Math.abs(result.physical-10)<0.25,`12 px row child should center within 32 px sibling: ${result.physical}`);
   assert.deepEqual(result.dirty,[],'Disposal left inline alignment on a decorated element.');
   console.log(`Mounted Layout alignment PASS: ${result.recipes} recipes, ${result.declared} declared alignments, 1280/700/320/1280 responsive transition, geometry and disposal.`);
+  const startup=await page.evaluate(async()=>{
+    const root=document.documentElement,property='--dkui-text',original=root.style.getPropertyValue(property),priority=root.style.getPropertyPriority(property);
+    const tokens=()=>window.DKDSTheme.tokens().text;
+    const first=tokens(),revision=window.DKDSTheme.revision();
+    const style=document.createElement('style');document.head.append(style);
+    let inline,cssom,changed,restored;
+    try{
+      root.style.setProperty(property,'#123456');inline=tokens()==='#123456';
+      root.style.removeProperty(property);style.sheet.insertRule(':root{--dkui-text:#234567}',0);cssom=tokens()==='#234567';
+      style.sheet.deleteRule(0);style.sheet.insertRule(':root{--dkui-text:#345678}',0);changed=tokens()==='#345678';
+    }finally{style.remove();if(original)root.style.setProperty(property,original,priority);else root.style.removeProperty(property);}
+    restored=tokens()===first&&window.DKDSTheme.revision()===revision;
+    const manager=document.querySelector('#pluginManagerPage'),list=document.querySelector('#pluginManagerList');
+    if(!manager||!list)throw Error('Missing plugin manager');
+    manager.classList.add('hidden');let mutations=0;
+    const observer=new MutationObserver(rows=>{mutations+=rows.filter(r=>r.type==='childList').length;});observer.observe(list,{childList:true});
+    try{
+      window.DKDSPluginManagerUI.render();
+      for(let i=0;i<4;i++)window.DKDSPlugins.events.emit('plugin:manager-changed',{});
+      await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+    }finally{observer.disconnect();}
+    window.DKDSPluginManagerUI.open();
+    for(let i=0;i<100&&!list.querySelector('.plugin-manager-card');i++)await new Promise(r=>setTimeout(r,25));
+    return {inline,cssom,changed,restored,hiddenMutations:mutations,visibleCards:list.querySelectorAll('.plugin-manager-card').length};
+  });
+  assert.deepEqual([startup.inline,startup.cssom,startup.changed,startup.restored],[true,true,true,true],'Computed token handles must remain live at the same theme revision');
+  assert.equal(startup.hiddenMutations,0,'Hidden manager must not rebuild its catalogue');
+  assert.ok(startup.visibleCards>0,'Opening manager must populate its actual plugin catalogue');
 };
 if(require.main===module)run(__filename);

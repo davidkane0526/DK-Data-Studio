@@ -1,3 +1,9 @@
+# 3.72.86
+
+- Reuse fully validated installed plugin ZIPs in the Electron host, reduce repeated lexical scans and coalesce stale dedicated-window prewarm requests without weakening package validation.
+- Defer hidden plugin-manager rendering, reconcile only owned component appearance tokens, avoid static Layout measurements, and reuse live computed-style handles while keeping dynamic theme values current.
+- Preserve offline plugin exports, existing project data and responsive Unit geometry.
+
 # 3.72.85
 
 - Supersede the incomplete 3.72.84 build with the resource installer lifecycle in its dedicated host module, keeping package commits independent of resource status.

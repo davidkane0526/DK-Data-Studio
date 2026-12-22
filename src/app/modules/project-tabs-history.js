@@ -168,7 +168,7 @@ function createProjectTab(title=null,activate=true){
     renderAll();
   }
   renderProjectTabs();
-  if(activate)setTimeout(()=>prewarmDedicatedPluginWindows(),0);
+  if(activate)prewarmDedicatedPluginWindows();
   return t;
 }
 
@@ -184,7 +184,7 @@ function switchProjectTab(id){
   scheduleMainPlotRelayout();
   refreshOpenAnalysisPage();
   setStatus(`已切换到独立项目：${t.title}`);
-  setTimeout(()=>prewarmDedicatedPluginWindows(),0);
+  prewarmDedicatedPluginWindows();
 }
 
 async function closeProjectTab(id){

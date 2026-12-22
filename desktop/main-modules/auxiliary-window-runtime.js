@@ -371,7 +371,7 @@ function wrapAuxiliaryRoleSnapshot(bootstrap,snapshot={}) {
   };
 }
 
-function createOrFocusAuxiliaryWindow(ownerWindow, payload = {}) {
+function createOrFocusAuxiliaryWindow(ownerWindow, payload = {},resolvedPluginWindow) {
   const startupRequestedAtMs=Date.now();
   const activityId = String(payload.activityId || '').trim();
   const projectTabId = String(payload.projectTabId || '').trim();
@@ -381,7 +381,10 @@ function createOrFocusAuxiliaryWindow(ownerWindow, payload = {}) {
   if (!ownerWebContentsId) throw new Error('Main window is no longer available.');
 
   const resolveStartedAtMs=Date.now();
-  const pluginWindow = resolveConfiguredPluginWindow(activityId);
+  // Prewarm IPC already verified this exact activity in this synchronous turn.
+  // No renderer payload can provide the host-owned third argument.
+  const pluginWindow = resolvedPluginWindow?.activity===activityId
+    ?resolvedPluginWindow:resolveConfiguredPluginWindow(activityId);
   const resolveSpecMs=Date.now()-resolveStartedAtMs;
   const key = auxiliaryWindowKey(ownerWebContentsId, projectTabId, activityId, {reuse:pluginWindow?.reuse !== false});
   let previous = auxiliaryWindows.get(key);
