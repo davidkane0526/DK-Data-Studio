@@ -23,7 +23,9 @@ async function until(fn,ms,label){
 const bootStages=['rust-entry','before-tauri-run','tauri-builder-returned','host-setup',
  'native-project-owner-observer-installed','native-project-mirror-bootstrap-registered',
  'native-project-owner-document-attested','entry-navigation','web-js-entry','web-project-mounted',
- 'web-workspace-ready','workspace-ready','custom-frame-shown'];
+ 'web-workspace-ready','workspace-ready','custom-frame-shown',
+ 'fixture-follower-grant-approved','fixture-follower-launch-entered','fixture-follower-launch-refused',
+ 'fixture-follower-launch-validated','fixture-follower-edge-spawned'];
 function readBoot(traceFile){
  try{
   const f=fs.openSync(traceFile,'r');
@@ -94,6 +96,16 @@ async function inspectTargets(port){
 async function targets(port){
  return descriptorsToTargets((await inspectTargets(port)).rows,port);
 }
+function followerTarget(row,base,debugPort){
+ if(!row||typeof row.id!=='string'||!/^[A-Za-z0-9-]{1,128}$/.test(row.id)||row.type!=='page')return false;
+ if(targetSocket(row,debugPort)!=='ws://127.0.0.1:'+debugPort+'/devtools/page/'+row.id)return false;
+ try{
+  const u=new URL(row.url);
+  return u.origin===base&&u.pathname==='/desktop-project'&&!u.username&&!u.password&&!u.search&&
+   (!u.hash||/^#view=[a-f0-9]{48}&mode=project$/.test(u.hash));
+ }catch{return false;}
+}
+
 async function session(target){
  let id=0;
  const ws=new WebSocket(target.webSocketDebuggerUrl),pending=new Map();
@@ -190,11 +202,13 @@ async function main(){
  if(!fs.existsSync(edgeExe))throw Error('Windows Edge unavailable');
  // Do not inspect or change the default user's browser or any OS association.
  const edgeProfile=freshDir(root,'edge'),webviewProfile=freshDir(root,'wv2'),appRoam=freshDir(root,'roaming'),appLocal=freshDir(root,'local'),traceDir=freshDir(root,'trace'),mailboxDir=freshDir(root,'mailbox');
+ const edgeRoam=freshDir(root,'edge-roaming'),edgeLocal=freshDir(root,'edge-local'),edgeTemp=freshDir(root,'edge-temp');
+ const edgeEnv={...process.env,APPDATA:edgeRoam,LOCALAPPDATA:edgeLocal,TEMP:edgeTemp,TMP:edgeTemp};
  const edgeDebug=await freePort(),lan=await freePort();
  let host,edge,owned,browser,view,viewKey='';
  try{
   edge=spawn(edgeExe,['--no-first-run','--no-default-browser-check','--disable-extensions','--remote-debugging-address=127.0.0.1',
-   '--remote-debugging-port='+edgeDebug,'--user-data-dir='+edgeProfile,'about:blank'],{stdio:'ignore',windowsHide:false});
+   '--remote-debugging-port='+edgeDebug,'--user-data-dir='+edgeProfile,'about:blank'],{stdio:'ignore',windowsHide:false,env:edgeEnv});
   const blank=await until(async()=>{const rows=await targets(edgeDebug);return rows.find(t=>t.url==='about:blank');},
    18000,'Owned isolated Edge debug target');
   native(edge.pid,'VerifyDebugListener',{Port:edgeDebug,Profile:edgeProfile});
@@ -202,6 +216,7 @@ async function main(){
   host=spawn(exe,['--experimental-lan-current-project','--experimental-lan-committed-mirror','--experimental-lan-project-index','--diagnose-startup'],{
    stdio:'ignore',windowsHide:false,env:{...process.env,APPDATA:appRoam,LOCALAPPDATA:appLocal,
     TEMP:traceDir,TMP:traceDir,WEBVIEW2_USER_DATA_FOLDER:webviewProfile,DKDS_FIXTURE_EDGE_PROFILE:edgeProfile,
+    DKDS_FIXTURE_EDGE_ROAM:edgeRoam,DKDS_FIXTURE_EDGE_LOCAL:edgeLocal,DKDS_FIXTURE_EDGE_TEMP:edgeTemp,
     DKDS_FIXTURE_NATIVE_MAILBOX:mailboxDir,DKDS_FIXTURE_LAN_PORT:String(lan),WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS:''}
   });
   const traceFile=path.join(traceDir,'dkds-startup-'+host.pid+'.tsv');
@@ -241,9 +256,26 @@ async function main(){
   assert.equal(await owned.query('sharing-stopped'),true);
   await click(owned,host.pid,'#lanWebSharePublicTablesBtn');
   native(host.pid,'ConfirmShare');
-  const follower=async(exclude='')=>until(async()=>{const rows=(await targets(edgeDebug)).filter(t=>t.id!==exclude&&t.url.startsWith(base+'/desktop-project'));
-    if(rows.length>1)throw Error('Multiple follower browser targets');return rows[0];
-  },20000,'Real isolated Edge follower reached by hosted-only approved URL launcher');
+  const follower=async(exclude='')=>{
+   let observed=null;
+   try{
+    const found=await until(async()=>{
+     observed=await inspectTargets(edgeDebug);
+     const rows=descriptorsToTargets(observed.rows,edgeDebug).filter(t=>t.id!==exclude&&followerTarget(t,base,edgeDebug));
+     if(rows.length>1)throw Error('Multiple follower browser targets');
+     return rows[0];
+    },20000,'Real isolated Edge follower reached by hosted-only approved URL launcher');
+    native(edge.pid,'VerifyDebugListener',{Port:edgeDebug,Profile:edgeProfile});
+    return found;
+   }catch(error){
+    let sharingStopped=null;
+    try{sharingStopped=await owned.query('sharing-stopped');}catch{}
+    const probe=observed||{probe:'not-attempted',rows:[]};
+    console.error('Follower launch diagnostics '+JSON.stringify({trace:readBoot(traceFile),
+     edgeExited:edge.exitCode!==null,sharingStopped,probe:probe.probe,targets:summarizeDescriptors(probe.rows,edgeDebug)}));
+    throw error;
+   }
+  };
   const landing=await follower();
   view=await session(landing);
   await view.send('Network.enable');
@@ -325,4 +357,4 @@ if(require.main===module)main().catch(err=>{
  console.error(s.slice(0,700));process.exitCode=1;
 });
 
-module.exports={targetSocket,originClass,summarizeDescriptors,descriptorsToTargets,readBoot,nativeMailbox};
+module.exports={targetSocket,originClass,summarizeDescriptors,descriptorsToTargets,followerTarget,readBoot,nativeMailbox};

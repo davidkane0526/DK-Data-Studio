@@ -108,6 +108,10 @@
       "path": "src/core/plugins/kernel/modules/package-install-error.js"
     },
     {
+      "id": "kernel/bundled-script-preload",
+      "path": "src/core/plugins/kernel/modules/bundled-script-preload.js"
+    },
+    {
       "id": "kernel/package-runtime",
       "path": "src/core/plugins/kernel/modules/package-runtime.js"
     },

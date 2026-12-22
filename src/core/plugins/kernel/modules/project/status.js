@@ -169,6 +169,7 @@ const {pluginHostView}=require('../host-facade');
         registerSlice: (key, hooks) => registerProjectSlice(pluginId, key, hooks),
         current:()=>state.host?.getActiveProjectTab?.()||null,
         restoreIdentity:(id,tabId)=>state.host?.restoreProjectIdentity?.(id,tabId)===true,
+        withRestoredIdentity:(id,tabId,commit)=>state.host?.withRestoredProjectIdentity?.(id,tabId,commit)===true,
         create:()=>state.host?.makeProject?.()||{},
         capture:()=>state.host?.captureActiveProjectTab?.()
     };

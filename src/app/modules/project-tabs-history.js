@@ -45,6 +45,23 @@ function restoreProjectIdentity(projectId,tabId){
   return true;
 }
 
+// An automatic restore may change identity only in the same synchronous
+// transaction that appends and restores its fully validated payload.
+function withRestoredProjectIdentity(projectId,tabId,commit){
+  const tab=activeProjectTab();
+  if(!tab||typeof commit!=='function')return false;
+  const previousId=tab.projectId,previousRestored=tab.identityRestored;
+  if(!restoreProjectIdentity(projectId,tabId))return false;
+  try{
+    if(commit()!==true)throw Error('Recovery identity transaction did not commit');
+    return true;
+  }catch(error){
+    tab.projectId=previousId;
+    tab.identityRestored=previousRestored;
+    throw error;
+  }
+}
+
 function activeProjectHistory(){
   const tab=activeProjectTab();if(!tab)return null;
   if(!tab.history)tab.history=window.DKDSProjectHistory?.create?.({limit:80})||null;
@@ -383,4 +400,4 @@ function renderProjectTabs(){
   window.dispatchEvent(new CustomEvent('dkds:project-changed',{detail:{id:active?.id||'',title:active?.title||''}}));
 }
 
-module.exports=Object.freeze({configure, blankProjectTab, activeProjectTab, restoreProjectIdentity, activeProjectHistory, projectHistorySnapshot, projectFingerprint, captureProjectCheckpoint, captureDeferredPluginBaseline, markProjectClean, refreshProjectDirty, scheduleProjectDirtyCheck, notifySystemHistory, recordProjectHistory, undoProjectHistory, redoProjectHistory, captureActiveProjectTab, captureProjectScope, captureLanOwnerProjection, mountProjectTab, createProjectTab, switchProjectTab, prepareApplicationClose, closeProjectTab, renderProjectTabs, projectDirtyTimers});
+module.exports=Object.freeze({configure, blankProjectTab, activeProjectTab, restoreProjectIdentity, withRestoredProjectIdentity, activeProjectHistory, projectHistorySnapshot, projectFingerprint, captureProjectCheckpoint, captureDeferredPluginBaseline, markProjectClean, refreshProjectDirty, scheduleProjectDirtyCheck, notifySystemHistory, recordProjectHistory, undoProjectHistory, redoProjectHistory, captureActiveProjectTab, captureProjectScope, captureLanOwnerProjection, mountProjectTab, createProjectTab, switchProjectTab, prepareApplicationClose, closeProjectTab, renderProjectTabs, projectDirtyTimers});

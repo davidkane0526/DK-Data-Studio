@@ -79,7 +79,7 @@ function lightweightActivityProject(tab,pluginId='',options={}){
   return {
     format:'dk-data-studio-project',
     schemaVersion:3,
-    version:'3.72.83',
+    version:'3.72.87',
     // Live dedicated windows hydrate scientific data from artifactSnapshot / owner
     // capability. Duplicating the entire Artifact Store into project.dataModel on
     // every open is unnecessary synchronous work on the user's click path.
@@ -401,7 +401,7 @@ async function initializePluginArchitecture(mark){
     }catch(error){unavailableIndicators.add('memory');throw error;}
   }
   window.DKDSPlugins.configure({
-    appVersion:'3.72.83',
+    appVersion:'3.72.87',
     isAuxiliaryWindow:false,
     // Layout authority for audited bundled indicators only. This is host
     // policy, not project state or a permission granted to an override.
@@ -422,6 +422,7 @@ async function initializePluginArchitecture(mark){
     getActiveProjectTab:()=>activeProjectTab(),
     captureDeferredPluginBaseline:(tab,id)=>deps.projectTabs.captureDeferredPluginBaseline(tab,id),
     restoreProjectIdentity:(id,tabId)=>deps.projectTabs.restoreProjectIdentity(id,tabId),
+    withRestoredProjectIdentity:(id,tabId,commit)=>deps.projectTabs.withRestoredProjectIdentity(id,tabId,commit),
     captureActiveProjectTab,
     setStatus,
     renderAll,
@@ -446,7 +447,7 @@ async function initializePluginArchitecture(mark){
   // Platform presentation state is owned by Core registries and app state, not by
   // the desktop DOM. Desktop and mobile presenters consume this same model.
   window.DKDSPresentation?.configure?.({
-    appVersion:'3.72.83',
+    appVersion:'3.72.87',
     projectSnapshot:()=>{
       const active=activeProjectTab();
       const projects=(state.projectTabs||[]).map(tab=>({id:String(tab.id),title:String(tab.title||'未命名项目'),active:tab.id===state.activeProjectTabId,dirty:!!tab.dirty}));

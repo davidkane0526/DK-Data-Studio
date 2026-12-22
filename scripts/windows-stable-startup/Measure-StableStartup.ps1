@@ -1,6 +1,7 @@
 param(
   [Parameter(Mandatory)][ValidateSet('DKDS','DKTS')][string]$Product,
   [Parameter(Mandatory)][ValidateRange(1,3)][int]$Pair,
+  [Parameter(Mandatory)][string]$SignatureEvidence,
   [Parameter(Mandatory)][switch]$DisposableRunner
 )
 $ErrorActionPreference='Stop'
@@ -48,6 +49,37 @@ public static class VisibleElectronSurface {
       return seen==1;
     }finally{LocalFree(argv);}
   }
+  [StructLayout(LayoutKind.Sequential,CharSet=CharSet.Unicode)]
+  struct WinTrustFile {
+    public uint size;
+    [MarshalAs(UnmanagedType.LPWStr)] public string path;
+    public IntPtr file;
+    public IntPtr subject;
+  }
+  [StructLayout(LayoutKind.Sequential)]
+  struct WinTrustData {
+    public uint size; public IntPtr policy,client; public uint ui,revocation,choice;
+    public IntPtr file; public uint action; public IntPtr state,url;
+    public uint flags,context; public IntPtr signature;
+  }
+  [DllImport("wintrust.dll",ExactSpelling=true,PreserveSig=true)]
+  static extern int WinVerifyTrust(IntPtr hwnd,ref Guid policy,ref WinTrustData data);
+  public static bool IsOnlyUntrustedRoot(string path) {
+    WinTrustFile file=new WinTrustFile{size=(uint)Marshal.SizeOf(typeof(WinTrustFile)),path=path};
+    IntPtr ptr=Marshal.AllocHGlobal(Marshal.SizeOf(typeof(WinTrustFile)));
+    bool initialized=false;
+    try {
+      Marshal.StructureToPtr(file,ptr,false);
+      initialized=true;
+      var policy=new Guid("00AAC56B-CD44-11d0-8CC2-00C04FC295EE");
+      var data=new WinTrustData{size=(uint)Marshal.SizeOf(typeof(WinTrustData)),ui=2,choice=1,file=ptr,flags=0x1000};
+      // Generic Authenticode verification, silent/cache-only, no trust changes.
+      return unchecked((uint)WinVerifyTrust(new IntPtr(-1),ref policy,ref data))==0x800B0109;
+    } finally {
+      if(initialized)Marshal.DestroyStructure(ptr,typeof(WinTrustFile));
+      Marshal.FreeHGlobal(ptr);
+    }
+  }
   public class Item {public uint Pid;public long Hwnd;}
   public static Item[] Find(uint[] allowed) {
     var ids=new HashSet<uint>(allowed);var found=new List<Item>();
@@ -68,6 +100,30 @@ public static class VisibleElectronSurface {
 
 $releases=Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'stable-releases.json')|ConvertFrom-Json -AsHashtable
 $release=$releases[$Product]
+$leafPin='f994cce2843dfa53a5cf1b60eb5a0067960a412fde3d2a9008bab7bb08c66ed1'
+$leafThumb='1A4C0243E07E5F26E19E2ACACD2589A855D683B6'
+$evidenceFile=Get-Item -LiteralPath $SignatureEvidence
+if($evidenceFile.Length -le 0 -or $evidenceFile.Length -gt 16384){throw 'Independent verification evidence size invalid.'}
+$proof=Get-Content -Raw -LiteralPath $SignatureEvidence|ConvertFrom-Json -AsHashtable
+if($proof.schema -ne 1 -or $proof.repository -cne $env:GITHUB_REPOSITORY -or $proof.headSha -cne $env:GITHUB_SHA -or
+   $proof.runId -cne $env:GITHUB_RUN_ID -or $proof.runAttempt -cne $env:GITHUB_RUN_ATTEMPT -or @($proof.rows).Count -ne 4){
+    throw 'Independent signature verification evidence does not identify this exact workflow attempt.'
+}
+foreach($p in @('DKDS','DKTS')){
+    foreach($mode in @('portable','setup')){
+        $r=$releases[$p];$a=$r[$mode]
+        $rows=@($proof.rows | Where-Object {$_.product -ceq $p -and $_.mode -ceq $mode})
+        if($rows.Count -ne 1){throw 'Independent verification evidence has missing or duplicate asset evidence.'}
+        $pr=$rows[0]
+        if($pr.release -ne $r.release -or $pr.tag -cne $r.tag -or $pr.commit -cne $r.commit -or
+           $pr.id -ne $a.id -or $pr.name -cne $a.name -or $pr.size -ne $a.size -or $pr.sha256 -cne $a.sha -or
+           $pr.leafSha256 -cne $leafPin -or $pr.leafThumbprint -cne $leafThumb -or
+           $pr.authenticode -isnot [bool] -or !$pr.authenticode -or
+           $pr.trustedTimestamp -isnot [bool] -or !$pr.trustedTimestamp){
+            throw 'Independent verification evidence does not match the pinned official asset and publisher.'
+        }
+    }
+}
 $root=Join-Path $env:RUNNER_TEMP ("dk-start-bench-"+[Guid]::NewGuid().ToString('N'))
 if($root -match '\s'){throw 'The temporary NSIS target must not contain whitespace.'}
 New-Item -Path $root -ItemType Directory|Out-Null
@@ -101,9 +157,19 @@ function GetPin([string]$kind) {
         throw 'Official asset download size or SHA256 mismatch.'
     }
     $signed=Get-AuthenticodeSignature -LiteralPath $path
-    if($signed.Status -notin @('Valid','NotSigned')){throw 'Official asset has an invalid Authenticode signature.'}
-    $thumb=if($signed.SignerCertificate){$signed.SignerCertificate.Thumbprint}else{$null}
-    $signature[$kind]=@{status=[string]$signed.Status; thumbprint=$thumb}
+    if(!$signed.SignerCertificate){throw 'Missing Windows signature signer certificate.'}
+    $actualLeaf=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($signed.SignerCertificate.RawData)).ToLowerInvariant()
+    if($actualLeaf -cne $leafPin -or $signed.SignerCertificate.Thumbprint -cne $leafThumb){
+        throw 'Windows signature leaf does not match the independent pinned proof.'
+    }
+    switch([string]$signed.Status){
+        'Valid' {$signature[$kind]='Valid'}
+        'UnknownError' {
+            if(![VisibleElectronSurface]::IsOnlyUntrustedRoot($path)){throw 'Windows signature error was not exactly untrusted root.'}
+            $signature[$kind]='UnknownError/untrusted-root (independent verification passed)'
+        }
+        default {throw ('Windows signature status not allowed: '+$signed.Status)}
+    }
     return $path
 }
 function Set-Profile([string]$Profile) {
@@ -227,14 +293,6 @@ if($tagRef.ref -cne "refs/tags/$($release.tag)" -or $tagRef.object.type -cne 'co
 }
 $paths.portable=GetPin 'portable'
 $paths.setup=GetPin 'setup'
-if($signature.portable.status -cne $signature.setup.status -or
-   ($signature.portable.status -ceq 'Valid' -and $signature.portable.thumbprint -cne $signature.setup.thumbprint)){
-    throw 'Authenticode provenance differs between the two official assets.'
-}
-if($signature.portable.status -eq 'NotSigned'){
-    Write-Warning 'Both official assets verified by release identity and pinned SHA256; neither carries an Authenticode signature.'
-}
-
 $installEnv=Set-Profile (Join-Path $root 'installer-profile')
 try{
     $setupClock=[Diagnostics.Stopwatch]::StartNew()
@@ -263,7 +321,7 @@ $portable=@($measure|Where-Object mode -eq portable)[0]
 $setup=@($measure|Where-Object mode -eq setup)[0]
 $result=[ordered]@{
     product=$Product;version=$release.version;tag=$release.tag;pair=$Pair;order=$order;
-    setupInstallMs=$setupMs;authenticodeStatus=$signature.portable.status;defender=$defender;
+    setupInstallMs=$setupMs;authenticodeStatus=($signature.portable+" / "+$signature.setup);independentSignatureVerified=$true;defender=$defender;
     identicalHostExe=($portable.hostExeSha256 -ceq $setup.hostExeSha256);
     identicalApplicationAsar=($portable.appAsarSha256 -ceq $setup.appAsarSha256);
     portableExtraVisibleMs=[math]::Round($portable.launcherToVisibleMainMs-$setup.launcherToVisibleMainMs,1);

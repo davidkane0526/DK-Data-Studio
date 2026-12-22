@@ -14,6 +14,7 @@ const {serializeProject, restoreProject, resetProjectSlices, statusBar}=require(
 const {runInstall, restorePluginProjectState, activateDefinition, deactivate, pluginTypeForManifest, pluginStateRow, listPluginStates, setPluginEnabled, setPluginPrewarm, reloadPlugin, resetPluginPreferences}=require('./lifecycle');
 const {pluginHostView,resetPluginHostView}=require('./host-facade');
 const {addStyle}=require('./pages/panels');
+const {loadBundledScripts,isBundledPluginScript}=require('./bundled-script-preload');
 const upgrades=require('./package-upgrade').create({active,externalPackages,commandGet,runCommand,reserveUiCommand,validateGeneratedPluginPackage,installGeneratedPluginPackage});
 const overrides=require('./override-startup').create({loadOverridePackage,loadBundledRow});
 
@@ -475,50 +476,13 @@ purgeRetiredPluginPreferences();
     return {ok:true,id,requiresRestart:false};
   }
 
-  function pluginScriptUrl(src,{retry=0}={}) {
-    const raw=String(src||'');
-    try{
-      const url=new URL(raw,document.baseURI);
-      if(retry>0)url.searchParams.set('dkds_retry',`${retry}-${Date.now()}`);
-      return url.href;
-    }catch{return raw;}
-  }
-  const bundledScripts=new WeakSet();
-  function loadScriptOnce(src,{retry=0}={}) {
-    return new Promise((resolve, reject) => {
-      const script = document.createElement('script');
-      script.src = pluginScriptUrl(src,{retry});
-      script.async = false;
-      script.dataset.dkdsPluginEntry = src;
-      bundledScripts.add(script);
-      script.onload = () => resolve(src);
-      script.onerror = () => {script.remove?.();reject(new Error(`Failed to load plugin entry: ${src}`));};
-      document.head.appendChild(script);
-    });
-  }
-  async function loadScript(src) {
-    let firstError=null;
-    for(const [retry,delay] of [[0,0],[1,60],[2,180]]){
-      if(delay)await new Promise(resolve=>setTimeout(resolve,delay));
-      try{return await loadScriptOnce(src,{retry});}
-      catch(err){if(!firstError)firstError=err;}
-    }
-    const builtinPath=String(src||'').replace(/\\/g,'/').replace(/^\.\//,'');
-    if(/^plugins\/[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+\.js$/.test(builtinPath)&&window.electronAPI?.pluginReadBuiltinScript){
-      try{
-        const payload=await window.electronAPI.pluginReadBuiltinScript(builtinPath);
-        if(typeof payload?.text==='string')return await loadInlinePluginScript(payload.text,`builtin/${builtinPath}`);
-      }catch(err){console.error('[DKDS built-in plugin source fallback]',builtinPath,err);}
-    }
-    throw firstError||new Error(`Failed to load plugin entry: ${src}`);
-  }
-
   async function loadBundledRow(row){
     const id=String(row?.id||'');
     const platform=activePresentationPlatform();
     const scripts=Array.isArray(row?.scripts)&&row.scripts.length?row.scripts:[row.entry];
     const selectedPlatformScripts=platformRows(row,'platformScripts',platform);
-    for(const script of [...scripts,...selectedPlatformScripts])await loadScript(script);
+    const ordered=[...scripts,...selectedPlatformScripts];
+    await loadBundledScripts(document,row,ordered,loadInlinePluginScript);
     let definition=id?definitionById(id):null;
     // A local <script> can report load completion without leaving the expected
     // registration behind (the Windows 3.68.39 report exposed exactly that
@@ -639,7 +603,7 @@ purgeRetiredPluginPreferences();
       const declaredSource=String(document.currentScript?.dataset?.dkdsPackageSource||'builtin');
       const packageSource=['external','override'].includes(declaredSource)?declaredSource:'builtin';
       const definition={manifest:{apiVersion:API_VERSION,order:100,...manifest},activate,packageSource,sourceIdentity:currentPluginSource(manifest)};
-      if(bundledScripts.has(document.currentScript))bundledDefinitions.add(definition);
+      if(isBundledPluginScript(document.currentScript))bundledDefinitions.add(definition);
       definitions.push(definition);
     },
     configure(nextHost) {

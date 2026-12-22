@@ -8,9 +8,20 @@ and [DKTS v0.3.124/a540](https://github.com/davidkane0526/DK-Test-Studio/release
 Setup and Portable are public official pinned release artifacts, not branch builds.
 Both exact GitHub Releases are marked prerelease. Verify that status, non-draft
 status and the exact lightweight tag commit along with each pinned asset.
-Runtime reports Authenticode truthfully: official pinned digest is not a
-signature; invalid signature or differing pair provenance aborts. No
-secrets, antivirus changes, app bundle/source edits, signing or user data.
+A separate disposable Ubuntu job verifies each exact PE's Authenticode
+content digest/signature and trusted timestamp using the Ubuntu package
+osslsigncode and a temporary per-asset PEM containing only the independently
+pinned DK Studio publisher certificate. The TSA chain uses the separate
+Ubuntu CA bundle. Extracting embedded public certs does not establish signer
+identity: the verifier also enforces the exact actual signing leaf. The
+job uploads only bounded evidence rows tied to the same commit/run attempt.
+When retrying, rerun all jobs so the independent artifact belongs to the new attempt.
+The Windows job re-downloads and rehashes each PE and checks its actual
+leaf. It accepts Windows Valid, or PowerShell UnknownError only when the
+exact native WinVerifyTrust code is CERT_E_UNTRUSTEDROOT and the independent
+cryptographic evidence matched. Missing, changed, unsigned or other
+trust/status failures abort. There is no OS trust-store modification.
+No secrets, antivirus changes, app bundle/source edits, signing or user data.
 
 Three A/B pairs per product, one pair per fresh hosted Windows 2025 guest.
 Orders Portable→Setup, Setup→Portable, Portable→Setup. Setup installation

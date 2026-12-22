@@ -86,7 +86,7 @@
   // A one-time ownership link for legacy rows actually restored by this
   // workspace. Never claim a different project's record on artifact name alone.
   // Keep just references in the snapshot, not a second copy of the raw payload.
-  let restored=null;
+  let restored=null,recoveryGeneration=0;
   async function saveSnapshot({state,artifactIds,projectId}){
    if(!state||typeof state!=='object')throw Error('Recovery snapshot requires state');
    const receipt={schema,savedAt:now(),artifactIds:idList(artifactIds),...identity(projectId)};
@@ -96,6 +96,7 @@
     legacy=restored.legacy.filter(ref=>ref.artifactIds.some(id=>wanted.has(id)));
    }
    await storage.put('snapshot',{...receipt,state,...(legacy.length?{legacy}:{})});
+   recoveryGeneration++;
    if(receipt.projectId)restored={projectId:receipt.projectId,legacy};
    return receipt;
   }
@@ -105,6 +106,7 @@
     throw Error('Recovery publication requires run ID, artifact IDs and raw rows');
    const meta={schema,savedAt:now(),runId,kind:kind==='sequence'?'sequence':'run',artifactIds:ids,...identity(projectId)};
    const row={...meta,result};
+   recoveryGeneration++; // Also fence a failed nontransactional write attempt.
    if(storage.batch)await storage.batch([['run:'+runId,row],['meta:'+runId,meta]]);
    else{
     // A nontransactional adapter must never leave stale index metadata after a failed write.
@@ -155,6 +157,98 @@
     .map(({runId,savedAt,artifactIds})=>({runId,savedAt,artifactIds}))};
    return {savedAt:snapshot.savedAt,state:snapshot.state,artifactIds:[...wanted],...identity(snapshot.projectId),runs:restorable};
   }
+  // A deferred read makes no durable changes, including for old unindexed
+  // publications. Keep the snapshot's reference set private and bind it to
+  // the source snapshot even if the UI mutates its separate state copy.
+  async function loadDeferred(){
+   const saved=await storage.get('snapshot');
+   if(saved?.schema!==schema||!saved.state)return null;
+   const snapshot=clone(saved),generation=recoveryGeneration,identityText=JSON.stringify(snapshot);
+   const wanted=new Set(snapshot.artifactIds||[]),matches=references(snapshot,wanted);
+   let consumed=false;
+   const loadHistory=serial(async ({signal}={})=>{
+    if(consumed)throw Error('Recovery history loader has already been used');
+    consumed=true;
+    const cancelled=()=>{
+     if(signal?.aborted)throw Object.assign(Error('Recovery history load cancelled'),{name:'AbortError'});
+    };
+    const checkSnapshot=async()=>{
+     cancelled();
+     if(generation!==recoveryGeneration||JSON.stringify(await storage.get('snapshot'))!==identityText)
+      throw Error('Recovery snapshot changed; retry loading the workspace');
+     cancelled();
+    };
+    await checkSnapshot();
+    const selected=[],legacyBodies=new Map();
+    let reads=0;
+    const getBody=async id=>{
+     cancelled();
+     if(reads++>0&&reads%4===1){
+      await new Promise(resolve=>setTimeout(resolve,0));
+      cancelled();
+     }
+     const body=await storage.get('run:'+id);
+     cancelled();
+     return body;
+    };
+    if(wanted.size){
+     const keys=await storage.keys();
+     cancelled();
+     const active=new Set(keys.filter(k=>typeof k==='string'&&k.startsWith('run:')).map(k=>k.slice(4)));
+     const metas=keys.filter(k=>typeof k==='string'&&k.startsWith('meta:'));
+     const indexed=new Set();
+     const take=row=>{
+      if(row?.schema!==schema||typeof row.runId!=='string'||!Array.isArray(row.artifactIds))return;
+      if(indexed.has(row.runId))throw Error('Duplicate recovery publication index');
+      indexed.add(row.runId);
+      // A known referenced header whose raw body vanished is an error,
+      // not a legitimate empty history.
+      const h=header(row);
+      if(matches(h)){
+       if(!Number.isFinite(h.savedAt)||h.savedAt>snapshot.savedAt)
+        throw Error('Recovery publication changed after the snapshot');
+       selected.push(h);
+      }
+     };
+     if(storage.summaries&&typeof IDBKeyRange!=='undefined'){
+      for(const row of await storage.summaries()){cancelled();take(row);}
+     }else{
+      for(const key of metas){
+       cancelled();
+       const row=await storage.get(key);
+       if(row?.schema===schema&&'meta:'+row.runId!==key)throw Error('Recovery publication index changed');
+       take(row);
+      }
+     }
+     for(const id of active){
+      if(indexed.has(id))continue;
+      const row=await getBody(id);
+      if(row?.schema!==schema)continue;
+      if(row.runId!==id||!Array.isArray(row.artifactIds))throw Error('Recovery publication changed');
+      take(row);
+      if(matches(header(row)))legacyBodies.set(id,row);
+     }
+    }
+    const rows=[],covered=new Set();
+    for(const h of selected.sort((a,b)=>a.savedAt-b.savedAt)){
+     const row=legacyBodies.get(h.runId)??await getBody(h.runId);
+     cancelled();
+     if(row?.schema!==schema||row.runId!==h.runId||row.savedAt!==h.savedAt||row.projectId!==h.projectId||
+        row.kind!==h.kind||JSON.stringify(row.artifactIds)!==JSON.stringify(h.artifactIds)||!validResult(row.result))
+      throw Error('Recovery publication missing, changed or invalid; original data kept');
+     for(const id of h.artifactIds)covered.add(id);
+     rows.push(row);
+    }
+    if([...wanted].some(id=>!covered.has(id)))
+     throw Error('Recovery snapshot has unretained artifact references; original data kept');
+    await checkSnapshot();
+    restored={projectId:snapshot.projectId,legacy:selected.filter(h=>!h.projectId)
+     .map(({runId,savedAt,artifactIds})=>({runId,savedAt,artifactIds}))};
+    return rows;
+   });
+   return Object.freeze({savedAt:snapshot.savedAt,state:clone(snapshot.state),artifactIds:[...wanted],
+    ...identity(snapshot.projectId),loadHistory});
+  }
   // No raw bodies are read for pruning (apart from first-time legacy indexing).
   async function prune(){
    const snapshot=await storage.get('snapshot');
@@ -173,16 +267,18 @@
   // adapter's delete() directly may let an older save resurrect a closed tab.
   async function forgetSnapshot(){
    await storage.delete('snapshot');
+   recoveryGeneration++;
    restored=null;
   }
   async function clear(){
    const keys=await storage.keys();
    if(storage.batch)await storage.batch([],keys);
    else for(const key of keys)await storage.delete(key);
+   recoveryGeneration++;
    restored=null;
   }
   return Object.freeze({saveSnapshot:serial(saveSnapshot,true),savePublication:serial(savePublication,true),
-   load:serial(load),forgetSnapshot:serial(forgetSnapshot),prune:serial(prune),clear:serial(clear),runs:serial(runs),summaries:serial(summaries)});
+   load:serial(load),loadDeferred:serial(loadDeferred),forgetSnapshot:serial(forgetSnapshot),prune:serial(prune),clear:serial(clear),runs:serial(runs),summaries:serial(summaries)});
  }
  const api=Object.freeze({create,memoryStorage,indexedDbStorage,newProjectId,validProjectId});
  if(typeof module!=='undefined'&&module.exports)module.exports=api;

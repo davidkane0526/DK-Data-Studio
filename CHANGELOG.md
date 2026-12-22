@@ -1,3 +1,7 @@
+# 3.72.87
+
+- Tauri preview Core adopts the shared 3.72.87 recovery contract, transactional project identity, bounded ordered built-in prefetch, and previously verified appearance and ZIP startup optimizations. Desktop host parity remains a separate preview effort.
+
 # 3.72.83
 
 - Publish the existing-data protection contract for derived products and workflow providers. Shared Agent/MCP policy permits reading and creating new results, not replacing or deleting existing data. No OS commands are added.

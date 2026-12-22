@@ -706,6 +706,18 @@ module.exports = {
       "args": []
     },
     {
+      "file": "tests/test-recovery-deferred.js",
+      "args": []
+    },
+    {
+      "file": "tests/test-recovery-project-identity.js",
+      "args": []
+    },
+    {
+      "file": "tests/test-bundled-script-preload.js",
+      "args": []
+    },
+    {
       "file": "tests/test-sdk149-visual-template-parity.js",
       "args": []
     },
@@ -2875,6 +2887,18 @@ module.exports = {
     },
     {
       "file": "tests/test-current-contract-check-coverage.js",
+      "args": []
+    },
+    {
+      "file": "tests/test-recovery-deferred.js",
+      "args": []
+    },
+    {
+      "file": "tests/test-recovery-project-identity.js",
+      "args": []
+    },
+    {
+      "file": "tests/test-bundled-script-preload.js",
       "args": []
     },
     {

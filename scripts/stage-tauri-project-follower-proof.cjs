@@ -75,11 +75,16 @@ function instrument(runtime){
 // proof and is deliberately not asserted by this stronger auth/data fixture.
 function instrumentLauncher(rust) {
  const call='}else if let Err(error)=open_browser(&url) {';
- if(rust.split(call).length!==2)throw Error('Unique local follower launch seam required');
+ const grant='let mut url=service.approve_project(&session,read)?;';
+ if(rust.split(call).length!==2||rust.split(grant).length!==2)throw Error('Unique local follower launch seam required');
  const proof=`
 #[cfg(windows)]
 fn launch_fixture_edge_for_follower(app: &AppHandle, url: &str) -> Result<(), String> {
-    let denied = || "Disposable follower launcher refused input.".to_owned();
+    crate::startup_trace::mark("fixture-follower-launch-entered");
+    let denied = || {
+        crate::startup_trace::mark("fixture-follower-launch-refused");
+        "Disposable follower launcher refused input.".to_owned()
+    };
     if app.config().identifier != "com.dk.datastudio.lanfollowerproof"
         || std::env::var("GITHUB_ACTIONS").as_deref() != Ok("true")
         || std::env::var("RUNNER_ENVIRONMENT").as_deref() != Ok("github-hosted") { return Err(denied()); }
@@ -88,18 +93,38 @@ fn launch_fixture_edge_for_follower(app: &AppHandle, url: &str) -> Result<(), St
     let token=tail.strip_prefix("desktop-project#view=").and_then(|v|v.strip_suffix("&mode=project")).ok_or_else(denied)?;
     if port<49152||token.len()!=48||!token.bytes().all(|b|b.is_ascii_digit()||(b'a'..=b'f').contains(&b)){return Err(denied());}
     let root=std::fs::canonicalize(std::env::var_os("RUNNER_TEMP").ok_or_else(denied)?).map_err(|_|denied())?;
-    let profile=std::fs::canonicalize(std::env::var_os("DKDS_FIXTURE_EDGE_PROFILE").ok_or_else(denied)?).map_err(|_|denied())?;
-    if !profile.starts_with(&root)||profile==root||!profile.is_dir(){return Err(denied());}
+    if port.to_string()!=std::env::var("DKDS_FIXTURE_LAN_PORT").map_err(|_|denied())?{return Err(denied());}
+    let safe_dir=|variable:&str,leaf:&str| {
+        let raw=std::path::PathBuf::from(std::env::var_os(variable).ok_or_else(denied)?);
+        if !raw.is_absolute()||raw.file_name().and_then(|n|n.to_str())!=Some(leaf){return Err(denied());}
+        let exact=std::fs::canonicalize(&raw).map_err(|_|denied())?;
+        if !exact.starts_with(&root)||exact==root||!exact.is_dir(){return Err(denied());}
+        Ok((raw,exact))
+    };
+    let (profile,exact_profile)=safe_dir("DKDS_FIXTURE_EDGE_PROFILE","edge")?;
+    let (roam,exact_roam)=safe_dir("DKDS_FIXTURE_EDGE_ROAM","edge-roaming")?;
+    let (local,exact_local)=safe_dir("DKDS_FIXTURE_EDGE_LOCAL","edge-local")?;
+    let (temp,exact_temp)=safe_dir("DKDS_FIXTURE_EDGE_TEMP","edge-temp")?;
+    if [exact_roam,exact_local,exact_temp].iter().any(|row|row.parent()!=exact_profile.parent()){
+        return Err(denied());
+    }
     let edge=std::path::PathBuf::from(std::env::var_os("ProgramFiles(x86)").ok_or_else(denied)?)
         .join("Microsoft").join("Edge").join("Application").join("msedge.exe");
     if !edge.is_absolute()||!edge.is_file(){return Err(denied());}
     let mut profile_flag=std::ffi::OsString::from("--user-data-dir=");
+    // The canonical extended Windows path was checked for containment, not
+    // passed as argv: match the first browser's exact profile spelling.
     profile_flag.push(profile.as_os_str());
-    std::process::Command::new(edge).arg(profile_flag).arg("--new-tab").arg(url).spawn().map_err(|_|denied())?;
+    crate::startup_trace::mark("fixture-follower-launch-validated");
+    std::process::Command::new(edge).env("APPDATA",roam).env("LOCALAPPDATA",local)
+        .env("TEMP",&temp).env("TMP",temp).arg(profile_flag).arg("--new-tab").arg(url)
+        .spawn().map_err(|_|denied())?;
+    crate::startup_trace::mark("fixture-follower-edge-spawned");
     Ok(())
 }
 `;
- return rust.replace(call,'}else if let Err(error)=launch_fixture_edge_for_follower(&app,&url) {')+proof;
+ return rust.replace(call,'}else if let Err(error)=launch_fixture_edge_for_follower(&app,&url) {')
+  .replace(grant,grant+'\n                crate::startup_trace::mark("fixture-follower-grant-approved");')+proof;
 }
 function instrumentMain(rust){
  const module='mod lan_project_native;';
