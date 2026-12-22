@@ -167,13 +167,29 @@ pub(crate) fn start(app: &AppHandle) -> tauri::Result<()> {
     let window = app
         .get_webview_window("main")
         .expect("bundled fixture main");
-    assert!(app
+    let mut rows = app
         .config()
         .app
         .windows
         .iter()
-        .any(|row| row.label == "main"
-            && matches!(&row.url,tauri::WebviewUrl::External(url) if url.as_str()=="about:blank")));
+        .filter(|row| row.label == "main");
+    let main = rows.next().expect("configured fixture main");
+    let (kind, inert) = match &main.url {
+        // Pinned Tauri JSON deserializer classifies every non-HTTP(S)
+        // parsed URL as CustomProtocol, including literal about:blank.
+        tauri::WebviewUrl::CustomProtocol(url) => {
+            ("custom-protocol", url.as_str() == "about:blank")
+        }
+        tauri::WebviewUrl::External(_) => ("external", false),
+        tauri::WebviewUrl::App(_) => ("app", false),
+        _ => ("other", false),
+    };
+    let unique = rows.next().is_none();
+    println!("Fixture main config: label=main unique={unique} visible={} urlKind={kind} exactInertUrl={inert}",main.visible);
+    assert!(
+        unique && !main.visible && inert,
+        "expected one hidden main configured with literal about:blank"
+    );
     let exit = app.clone();
     window.with_webview(move |platform|{
         let result=std::panic::catch_unwind(std::panic::AssertUnwindSafe(||{
