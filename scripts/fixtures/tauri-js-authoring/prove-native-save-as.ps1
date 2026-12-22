@@ -570,19 +570,7 @@ try {
       doubleExtension=(Test-Path -LiteralPath ($target+'.dkplugin') -PathType Leaf)
     })))
     if(Test-Path -LiteralPath $stdout){
-      Get-Content -LiteralPath $stdout | Where-Object {$_ -cmatch '^JS_EXPORT_PROOF (dialog_requested|dialog_cancelled|dialog_accepted|not_local_path|name_expected|name_double_extension|name_other|path_unexpected|path_expected|lease_rejected|persist_failed|persist_succeeded)
-  # Only bounded fixed proof labels; not dialog paths or UI text.
-  if(Test-Path -LiteralPath $stderr){
-    Get-Content -LiteralPath $stderr -Tail 8 | Where-Object {$_ -cmatch '^(JS native proof phase timed out: [A-Za-z ]+|Unexpected draft or registry entry in fresh profile|Draft stage did not arise from the original trusted CTA, or activated a plugin|Export unexpectedly installed the plugin|Export CTA was not actually trusted|Install was not from original trusted CTA)$'}
-  }
-  throw
-} finally {
-  if(-not $process.HasExited){$null=$process.CloseMainWindow();if(-not $process.WaitForExit(5000)){$process.Kill();$process.WaitForExit()}}
-  $process.Dispose()
-  # Only the GUID fixture owned by this process, never a user installation.
-  Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
-}
-} | Select-Object -Last 12
+      Get-Content -LiteralPath $stdout | Where-Object {$_ -cmatch '^JS_EXPORT_PROOF (dialog_requested|dialog_cancelled|dialog_accepted|not_local_path|name_expected|name_double_extension|name_other|path_unexpected|path_expected|lease_rejected|persist_failed|persist_succeeded)$'} | Select-Object -Last 12
     }
   }
   # Only bounded fixed proof labels; not dialog paths or UI text.

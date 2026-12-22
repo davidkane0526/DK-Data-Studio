@@ -77,3 +77,10 @@ test('Save As timeout evidence is fixed, hosted-only, and does not accept a diff
  assert.match(script,/\^JS_EXPORT_PROOF \(/);
  assert.doesNotMatch(diagnostic,/println!\("\{path/);
 });
+
+test('native export failure parser has one intact marker filter and fixture cleanup',()=>{
+ assert.equal((script.match(/^} finally \{/gm)||[]).length,1);
+ assert.equal((script.match(/^  # Only bounded fixed proof labels;/gm)||[]).length,1);
+ assert.equal((script.match(/^  Remove-Item -LiteralPath \$root -Recurse -Force/gm)||[]).length,1);
+ assert.match(script,/^\s*Get-Content -LiteralPath \$stdout \| Where-Object \{\$_ -cmatch '\^JS_EXPORT_PROOF \(dialog_requested\|dialog_cancelled\|dialog_accepted\|not_local_path\|name_expected\|name_double_extension\|name_other\|path_unexpected\|path_expected\|lease_rejected\|persist_failed\|persist_succeeded\)\$'\} \| Select-Object -Last 12$/m);
+});

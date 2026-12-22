@@ -406,3 +406,6 @@ mod tests {
         assert_eq!(std::fs::read(&path).unwrap(), b"corrupt fixture");
     }
 }
+
+#[path = "mcp_peer_trust.rs"]
+mod trust;
