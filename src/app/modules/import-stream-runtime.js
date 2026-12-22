@@ -15,7 +15,7 @@ function acquisitionMetadata(artifact,item,sequenceIndex){
 }
 async function parseItem({item,provider,signal,render,readFull}){
   const requested=item.settings?.encoding||'auto';
-  const file={name:item.name,path:item.path,text:String(item.text||''),encoding:item.detectedEncoding||requested,size:Number(item.size)||0,...(item.acquisition?{acquisition:item.acquisition}:{})};
+  const file={name:item.name,path:item.sourcePath||item.path,text:String(item.text||''),encoding:item.detectedEncoding||requested,size:Number(item.size)||0,...(item.acquisition?{acquisition:item.acquisition}:{})};
   if(canStream(item,provider)){
     const parser=provider.createStreamParser(file,item.settings,item.inspection);
     if(parser&&typeof parser.pushLines==='function'&&typeof parser.finish==='function'){
@@ -32,7 +32,7 @@ async function parseItem({item,provider,signal,render,readFull}){
     }
   }
   await readFull();if(item.error)throw new Error(item.error);
-  const fullFile={name:item.name,path:item.path,text:item.text,encoding:item.detectedEncoding,size:Number(item.size)||0,...(item.acquisition?{acquisition:item.acquisition}:{})};
+  const fullFile={name:item.name,path:item.sourcePath||item.path,text:item.text,encoding:item.detectedEncoding,size:Number(item.size)||0,...(item.acquisition?{acquisition:item.acquisition}:{})};
   return Promise.resolve(provider.parseArtifacts(fullFile,item.settings));
 }
 module.exports=Object.freeze({begin,abort,finish,canStream,acquisitionMetadata,parseItem});

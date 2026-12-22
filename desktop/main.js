@@ -28,6 +28,7 @@ const { createSdkExportRuntime } = require('./main-modules/sdk-export-runtime');
 const { createPluginAuthoringRuntime } = require('./main-modules/plugin-authoring-runtime');
 const { createShutdownRuntime } = require('./main-modules/shutdown-runtime');
 const { installScreenCaptureIpc } = require('./main-modules/screen-capture-runtime');
+const {installFolderIpc}=require('./main-modules/data-folder-grants');
 
 const DKDSProjectFormat = require('../src/core/project/format');
 require('../src/project-importers/compatibility-gateway').register(DKDSProjectFormat);
@@ -579,6 +580,7 @@ app.whenReady().then(() => {
     });
   });
 
+  installFolderIpc({ipcMain,dialog,mainWindow:()=>primaryWindow});
   ipcMain.handle('files:openDataDirectory', async () => {
     const result=await dialog.showOpenDialog({title:'选择数据文件夹',properties:['openDirectory','createDirectory']});
     if(result.canceled||!result.filePaths.length)return null;

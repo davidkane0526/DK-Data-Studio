@@ -5,6 +5,52 @@
   const ownerScopes = new Map();
   let host = {};
   const bridge = () => window.electronAPI || {};
+  const dataBridge=bridge;
+  // Directory tokens stay private to Core. Stable display paths carry only
+  // a source digest/name, and resolve through the selected folder snapshot.
+  const folderRefs=new Map(),folderGroups=new Map();
+  const folderMethods=['pickDataFolder','folderPage','folderReadOpen','folderReadChunk','folderReadClose','releaseDataFolder'];
+  const canOpenDataFolder=()=>folderMethods.every(name=>typeof dataBridge()?.[name]==='function');
+  async function releaseFolderRef(path){
+    const ref=folderRefs.get(path);if(!ref)return false;
+    folderRefs.delete(path);
+    const group=folderGroups.get(ref.grant);group?.paths.delete(path);
+    if(group&&!group.paths.size){folderGroups.delete(ref.grant);await group.api.releaseDataFolder({grant:ref.grant});}
+    return true;
+  }
+  async function openDataFolder(){
+    if(!canOpenDataFolder())throw Error('本地文件夹选择在此平台不可用。');
+    const api=dataBridge(),selection=await api.pickDataFolder();
+    if(!selection)return {files:[],skipped:0};
+    const {grant,total,skipped}=selection;
+    if(typeof grant!=='string'||!/^[A-Za-z0-9_-]{32}$/.test(grant))throw Error('无效的数据文件夹许可。');
+    let accepted=false;
+    try{
+      if(folderGroups.has(grant)||!Number.isSafeInteger(total)||total<0||total>1024||!Number.isSafeInteger(skipped)||skipped<0||skipped>16384)throw Error('无效的数据文件夹结果。');
+      const entries=[],keys=new Set(),selectionId=window.crypto.randomUUID().replaceAll('-','');
+      for(let offset=0;offset<total;){
+        const page=await api.folderPage({grant,offset,limit:32});
+        if(page?.offset!==offset||page.total!==total||!Array.isArray(page.rows)||!page.rows.length||page.rows.length>32)throw Error('无效的文件夹分页。');
+        const end=offset+page.rows.length;
+        if(end>total||page.nextOffset!==(end<total?end:null))throw Error('无效的文件夹分页。');
+        for(const [i,row] of page.rows.entries()){
+          if(row.index!==offset+i||!/^[0-9a-f]{64}$/.test(row.sourceKey||'')||typeof row.name!=='string'||!row.name||row.name.length>255||
+             /[\\/\x00-\x1f\x7f]/.test(row.name)||!Number.isSafeInteger(row.size)||row.size<0||row.size>512*1024*1024||keys.has(row.sourceKey))throw Error('无效的文件夹条目。');
+          keys.add(row.sourceKey);
+          const sourcePath='dkds-folder-source://'+row.sourceKey+'/'+encodeURIComponent(row.name);
+          const path='dkds-folder-data://'+selectionId+'/'+row.sourceKey+'/'+encodeURIComponent(row.name);
+          entries.push({path,sourcePath,name:row.name,size:row.size,index:row.index,directoryLazy:true});
+        }
+        offset=end;
+      }
+      if(!entries.length)return {files:[],skipped};
+      for(const entry of entries)if(folderRefs.has(entry.path))await releaseFolderRef(entry.path).catch(()=>{});
+      folderGroups.set(grant,{api,paths:new Set(entries.map(row=>row.path))});
+      for(const entry of entries)folderRefs.set(entry.path,{api,grant,index:entry.index});
+      accepted=true;
+      return {files:entries.map(({path,sourcePath,name,size,directoryLazy})=>({path,sourcePath,name,size,directoryLazy})),skipped};
+    }finally{if(!accepted)await api.releaseDataFolder({grant}).catch(()=>{});}
+  }
   const escCsv = value => {
     const text=String(value ?? '');
     return /[",\n\r]/.test(text) ? `"${text.replace(/"/g,'""')}"` : text;
@@ -39,6 +85,7 @@
     if(typeof fn!=='function')throw new Error('Data-file picker is unavailable in this host.');
     return fn(options);
   }
+  async function releaseSelectedDataFile(path){return folderRefs.has(path)?releaseFolderRef(path):false;}
   const DATA_READ_CHUNK_BYTES=256*1024;
   const DATA_READ_DESKTOP_IN_FLIGHT=2;
   const DATA_READ_MOBILE_IN_FLIGHT=1;
@@ -75,12 +122,14 @@
     catch{return 'gb18030';}
   }
   async function readDataChunks(options={}){
-    const api=bridge(),open=api?.openDataRead,read=api?.readDataChunk,close=api?.closeDataRead;
-    if(typeof open!=='function'||typeof read!=='function'||typeof close!=='function')throw new Error('Bounded data-read bridge is unavailable in this host.');
     const path=String(options.path||'').trim();if(!path)throw new Error('Data read path is required.');
+    const folder=folderRefs.get(path),api=folder?.api||dataBridge();
+    if(path.startsWith('dkds-folder-source://')||(path.startsWith('dkds-folder-data://')&&!folder))throw new Error('数据文件夹选择已失效，请重新选择文件夹。');
+    const open=folder?api?.folderReadOpen:api?.openDataRead,read=folder?api?.folderReadChunk:api?.readDataChunk,close=folder?api?.folderReadClose:api?.closeDataRead;
+    if(typeof open!=='function'||typeof read!=='function'||typeof close!=='function')throw new Error('Bounded data-read bridge is unavailable in this host.');
     const signal=options.signal||null,onChunk=typeof options.onChunk==='function'?options.onChunk:null;
     assertNotAborted(signal);
-    const session=await open.call(api,{path});
+    const session=await open.call(api,folder?{grant:folder.grant,index:folder.index}:{path});
     const token=String(session?.token||'');if(!token)throw new Error('Host did not return a data-read token.');
     let totalSize=Math.max(0,Number(session?.size)||0);const knownSize=totalSize>0,policy=dataReadPolicy(),hostMax=Math.max(1,Number(session?.maxChunkBytes)||policy.chunkBytes);
     const chunkBytes=Math.max(1,Math.min(policy.chunkBytes,hostMax));
@@ -423,5 +472,5 @@
   }
   function disposeOwner(owner){ownerScopes.delete(String(owner||''));}
 
-  window.DKDSIO=Object.freeze({VERSION,configure,createScope,disposeOwner,saveText,saveBase64,openDataFiles,readDataText,readDataTextPreview,readDataTextChunks,readDataLines,readDataChunks,dataReadPolicy,clipboard:Object.freeze({writeText:writeClipboardText}),svg:Object.freeze({serialize:svgText,save:saveSvg,savePng:saveSvgPng}),csv:Object.freeze({cell:escCsv,table:tableCsv,parseRows,save:saveCsv}),names:Object.freeze({safe:safeName}),capture});
+  window.DKDSIO=Object.freeze({VERSION,configure,createScope,disposeOwner,saveText,saveBase64,openDataFiles,canOpenDataFolder,openDataFolder,releaseSelectedDataFile,readDataText,readDataTextPreview,readDataTextChunks,readDataLines,readDataChunks,dataReadPolicy,clipboard:Object.freeze({writeText:writeClipboardText}),svg:Object.freeze({serialize:svgText,save:saveSvg,savePng:saveSvgPng}),csv:Object.freeze({cell:escCsv,table:tableCsv,parseRows,save:saveCsv}),names:Object.freeze({safe:safeName}),capture});
 })();

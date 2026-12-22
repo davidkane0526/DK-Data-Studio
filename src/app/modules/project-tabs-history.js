@@ -252,6 +252,7 @@ async function closeProjectTab(id){
   if(state.projectTabs.length===1){
     const fresh=blankProjectTab('项目 1');fresh.id=t.id;state.projectTabs=[fresh];state.activeProjectTabId=fresh.id;mountProjectTab(fresh);renderProjectTabs();renderAll();announceClosed();return true;
   }
+  for(const item of t.importDraft?.files||[])if(item.directoryLazy)void window.DKDSIO?.releaseSelectedDataFile(item.path).catch(()=>{});
   const idx=state.projectTabs.findIndex(q=>q.id===id),wasActive=id===state.activeProjectTabId;state.projectTabs.splice(idx,1);
   if(wasActive){const next=state.projectTabs[Math.max(0,idx-1)]||state.projectTabs[0];state.activeProjectTabId=next.id;mountProjectTab(next);renderAll();scheduleMainPlotRelayout();}
   renderProjectTabs();announceClosed();return true;
