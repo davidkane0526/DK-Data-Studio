@@ -24,8 +24,8 @@ try {
   do {
     Start-Sleep -Milliseconds 200
     $lines=if(Test-Path -LiteralPath $trace){@(Get-Content -LiteralPath $trace)}else{@()}
-    if ($proc.HasExited -and -not ($lines -match '^geometry after-frame ')) { throw "DKDS exited before geometry verification." }
-  } while ([DateTime]::UtcNow -lt $deadline -and -not ($lines -match '^geometry after-frame '))
+    if ($proc.HasExited -and -not ($lines -match '^custom-frame-shown\s')) { throw "DKDS exited before geometry verification." }
+  } while ([DateTime]::UtcNow -lt $deadline -and -not ($lines -match '^custom-frame-shown\s'))
   $samples=@{}
   foreach($line in $lines) {
     if($line -match '^geometry (before-cover|before-frame|after-frame) (\d+) ((?:-?\d+ ){7}-?\d+)\s'){
@@ -37,10 +37,12 @@ try {
       $samples[$name]=($x -join ' ')
     }
   }
+  if(-not ($lines -match '^custom-frame-shown\s')){throw "Renderer custom frame not observed."}
   if(-not ($samples.ContainsKey('before-frame') -and $samples.ContainsKey('after-frame'))){throw "Missing genuine Windows first-frame measurements."}
   if($RequireCover -and (-not $samples.ContainsKey('before-cover') -or -not ($lines -match '^native-cover-shown\s'))){throw "Startup cover did not appear."}
   if($samples['before-frame'] -ne $samples['after-frame']){throw "Renderer first show changed initial geometry."}
   if(($lines -match '^native-cover-shown\s') -and (-not $samples.ContainsKey('before-cover') -or $samples['before-cover'] -ne $samples['before-frame'])){throw "Startup cover handoff changed geometry."}
+  if(($lines -match '^native-cover-shown\s') -and (-not ($lines -match '^native-cover-transparent-owner-hidden\s') -or -not ($lines -match '^native-cover-cleared\s'))){throw "Transparent startup cover or handoff not witnessed."}
   Write-Host "DKDS_GEOMETRY_NATIVE_OK cover=$($samples.ContainsKey('before-cover')) rect=$($samples['after-frame'])"
 }finally {
   if($proc -and -not $proc.HasExited){Stop-Process -Id $proc.Id -Force}

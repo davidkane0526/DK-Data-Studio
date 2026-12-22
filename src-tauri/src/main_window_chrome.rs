@@ -97,12 +97,8 @@ fn show_first_frame(window: &WebviewWindow, custom: bool) -> Result<(), String> 
     if frame.mode != FirstFrame::Pending {
         return Ok(());
     }
-    #[cfg(windows)]
-    if !custom && crate::startup_cover::is_visible() {
-        // Do not replace an already-visible startup cover with a system titlebar.
-        // A late renderer can still complete the normal handoff.
-        return Ok(());
-    }
+    // Only the existing watchdog can choose the system frame. A transparent
+    // splash never owns controls and cannot suppress failure recovery.
     if window.is_decorated().map_err(|e| e.to_string())? == custom {
         window.set_decorations(!custom).map_err(|e| e.to_string())?;
     }

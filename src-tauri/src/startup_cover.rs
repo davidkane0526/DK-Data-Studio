@@ -1,47 +1,42 @@
-// Windows-only, same-window feedback while Wry initializes WebView2.
-// Wry pumps the current thread during the COM wait, so this thread timer can
-// paint a native child in the existing hidden frame without a second window.
+// Windows-only startup feedback while Wry initializes WebView2.
+// The owner remains hidden: only this click-through layered popup is shown.
 use std::{
     cell::{Cell, RefCell},
     time::Instant,
 };
 use windows::{
-    core::{w, BOOL, PCWSTR},
+    core::{w, BOOL},
     Win32::{
-        Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM},
-        Graphics::Gdi::{GetStockObject, UpdateWindow, DEFAULT_GUI_FONT},
-        System::{
-            SystemServices::{SS_CENTER, SS_CENTERIMAGE},
-            Threading::GetCurrentThreadId,
-        },
+        Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM},
+        Graphics::Gdi::{InvalidateRect, UpdateWindow},
+        System::Threading::GetCurrentThreadId,
         UI::{
             Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
             WindowsAndMessaging::{
-                CreateWindowExW, DestroyWindow, EnumThreadWindows, GetClientRect, GetWindowTextW,
-                IsWindowVisible, KillTimer, SendMessageW, SetTimer, SetWindowPos, ShowWindow,
-                SWP_NOACTIVATE, SWP_NOZORDER, SW_SHOWNOACTIVATE, WINDOW_EX_STYLE, WINDOW_STYLE,
-                WM_ERASEBKGND, WM_NCDESTROY, WM_PAINT, WM_SETFONT, WM_SIZE, WM_TIMER, WS_CHILD,
-                WS_VISIBLE,
+                CreateWindowExW, DestroyWindow, EnumThreadWindows, GetLayeredWindowAttributes,
+                GetWindowLongPtrW, GetWindowRect, GetWindowTextW, IsWindowVisible, KillTimer,
+                SetLayeredWindowAttributes, SetTimer, ShowWindow, GWL_EXSTYLE, HTTRANSPARENT,
+                LAYERED_WINDOW_ATTRIBUTES_FLAGS, LWA_ALPHA, LWA_COLORKEY, SW_SHOWNOACTIVATE,
+                WM_ERASEBKGND, WM_NCDESTROY, WM_NCHITTEST, WM_PAINT, WM_TIMER, WS_EX_LAYERED,
+                WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT, WS_POPUP,
             },
         },
     },
 };
 
 const WAIT_MS: u32 = 500;
-const SUBCLASS: usize = 0x444b_4453;
 const PAINT_SUBCLASS: usize = 0x444b_4454;
 const FRAME_TIMER: usize = 0x444b;
 const FRAME_MS: u32 = 42;
 struct CoverText {
     window_title: Vec<u16>,
-    caption: Vec<u16>,
     product: String,
 }
 thread_local! {
     static TEXT: RefCell<Option<CoverText>> = const { RefCell::new(None) };
     static TIMER: Cell<usize> = const { Cell::new(0) };
-    static OWNER: Cell<HWND> = const { Cell::new(HWND(std::ptr::null_mut())) };
     static COVER: Cell<HWND> = const { Cell::new(HWND(std::ptr::null_mut())) };
+    static PAINTED: Cell<bool> = const { Cell::new(false) };
     static ANIMATION: Cell<Option<Instant>> = const { Cell::new(None) };
 }
 
@@ -51,16 +46,9 @@ pub fn arm(window_title: &str, product_name: &str) {
     if title.is_empty() || title.len() >= 192 || title.contains(&0) {
         return;
     }
-    let caption = format!("{product_name}  |  正在启动…")
-        .encode_utf16()
-        .filter(|unit| *unit != 0)
-        .take(191)
-        .chain(std::iter::once(0))
-        .collect();
     TEXT.with(|text| {
         text.replace(Some(CoverText {
             window_title: title,
-            caption,
             product: product_name
                 .chars()
                 .filter(|c| !c.is_control())
@@ -81,18 +69,15 @@ pub fn cancel_timer() {
     }
 }
 
-pub fn is_visible() -> bool {
+#[cfg(test)]
+fn is_visible() -> bool {
     !COVER.get().is_invalid()
 }
 
 pub fn handoff() {
     cancel_timer();
-    let owner = OWNER.replace(HWND::default());
     let cover = COVER.replace(HWND::default());
     unsafe {
-        if !owner.is_invalid() {
-            let _ = RemoveWindowSubclass(owner, Some(resize_cover), SUBCLASS);
-        }
         if !cover.is_invalid() {
             let _ = KillTimer(Some(cover), FRAME_TIMER);
             let _ = DestroyWindow(cover);
@@ -120,42 +105,6 @@ unsafe extern "system" fn match_main(hwnd: HWND, data: LPARAM) -> BOOL {
     BOOL(0)
 }
 
-unsafe extern "system" fn resize_cover(
-    hwnd: HWND,
-    message: u32,
-    wparam: WPARAM,
-    lparam: LPARAM,
-    id: usize,
-    _: usize,
-) -> LRESULT {
-    if message == WM_SIZE && hwnd == OWNER.get() {
-        let child = COVER.get();
-        let mut rect = RECT::default();
-        if !child.is_invalid() && unsafe { GetClientRect(hwnd, &mut rect) }.is_ok() {
-            unsafe {
-                let _ = SetWindowPos(
-                    child,
-                    None,
-                    0,
-                    0,
-                    rect.right,
-                    rect.bottom,
-                    SWP_NOACTIVATE | SWP_NOZORDER,
-                );
-            }
-        }
-    } else if message == WM_NCDESTROY {
-        if hwnd == OWNER.get() {
-            OWNER.set(HWND::default());
-            COVER.set(HWND::default());
-        }
-        unsafe {
-            let _ = RemoveWindowSubclass(hwnd, Some(resize_cover), id);
-        }
-    }
-    unsafe { DefSubclassProc(hwnd, message, wparam, lparam) }
-}
-
 unsafe extern "system" fn paint_cover(
     hwnd: HWND,
     message: u32,
@@ -166,6 +115,7 @@ unsafe extern "system" fn paint_cover(
 ) -> LRESULT {
     match message {
         WM_ERASEBKGND => return LRESULT(1),
+        WM_NCHITTEST => return LRESULT(HTTRANSPARENT as isize),
         WM_TIMER if wparam.0 == FRAME_TIMER => {
             crate::startup_visual::invalidate_animation(hwnd);
             return LRESULT(0);
@@ -181,10 +131,14 @@ unsafe extern "system" fn paint_cover(
                     .is_some_and(|v| crate::startup_visual::paint(hwnd, &v.product, elapsed))
             });
             if painted {
+                PAINTED.set(true);
                 return LRESULT(0);
             }
         }
         WM_NCDESTROY => {
+            if hwnd == COVER.get() {
+                COVER.set(HWND::default());
+            }
             ANIMATION.set(None);
             unsafe {
                 let _ = KillTimer(Some(hwnd), FRAME_TIMER);
@@ -217,57 +171,163 @@ unsafe extern "system" fn on_timer(_: HWND, _: u32, id: usize, _: u32) {
     }
     crate::initial_geometry::fit_hidden_main(hwnd);
     let mut rect = RECT::default();
-    if unsafe { GetClientRect(hwnd, &mut rect) }.is_err() || rect.right <= 0 || rect.bottom <= 0 {
+    if unsafe { GetWindowRect(hwnd, &mut rect) }.is_err()
+        || rect.right <= rect.left
+        || rect.bottom <= rect.top
+    {
         return;
     }
-    let Some(caption) = TEXT.with(|text| text.borrow().as_ref().map(|v| v.caption.clone())) else {
+    let Some(popup) = create_popup(hwnd, rect) else {
         return;
     };
-    let child = unsafe {
+    COVER.set(popup);
+    ANIMATION.set(Some(Instant::now()));
+    unsafe {
+        if SetTimer(Some(popup), FRAME_TIMER, FRAME_MS, None) == 0 {
+            // Paint one static frame using the same path; watchdog still recovers.
+            crate::startup_trace::mark("native-cover-frame-timer-unavailable");
+        }
+    }
+    crate::initial_geometry::probe_main(hwnd, "before-cover");
+    if !show_painted_popup(popup) {
+        handoff();
+        return;
+    }
+    if transparent_style(popup) && !unsafe { IsWindowVisible(hwnd) }.as_bool() {
+        crate::startup_trace::mark("native-cover-transparent-owner-hidden");
+    }
+    crate::startup_trace::mark("native-cover-shown");
+}
+
+fn create_popup(owner: HWND, rect: RECT) -> Option<HWND> {
+    let Ok(popup) = (unsafe {
         CreateWindowExW(
-            WINDOW_EX_STYLE(0),
+            WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
             w!("STATIC"),
-            PCWSTR(caption.as_ptr()),
-            WS_CHILD | WS_VISIBLE | WINDOW_STYLE(SS_CENTER.0 | SS_CENTERIMAGE.0),
-            0,
-            0,
-            rect.right,
-            rect.bottom,
-            Some(hwnd),
+            w!(""),
+            WS_POPUP,
+            rect.left,
+            rect.top,
+            rect.right - rect.left,
+            rect.bottom - rect.top,
+            Some(owner),
             None,
             None,
             None,
         )
+    }) else {
+        return None;
     };
-    let Ok(child) = child else {
-        return;
-    };
-    if !unsafe { SetWindowSubclass(hwnd, Some(resize_cover), SUBCLASS, 0) }.as_bool() {
-        unsafe {
-            let _ = DestroyWindow(child);
-        }
-        return;
+    if unsafe {
+        SetLayeredWindowAttributes(
+            popup,
+            crate::startup_visual::TRANSPARENT_KEY,
+            0,
+            LWA_ALPHA | LWA_COLORKEY,
+        )
     }
-    OWNER.set(hwnd);
-    COVER.set(child);
-    // Retain STATIC as a fallback if custom painting cannot be installed.
-    if unsafe { SetWindowSubclass(child, Some(paint_cover), PAINT_SUBCLASS, 0) }.as_bool() {
-        ANIMATION.set(Some(Instant::now()));
+    .is_err()
+        || !unsafe { SetWindowSubclass(popup, Some(paint_cover), PAINT_SUBCLASS, 0) }.as_bool()
+    {
         unsafe {
-            let _ = SetTimer(Some(child), FRAME_TIMER, FRAME_MS, None);
+            let _ = DestroyWindow(popup);
         }
+        return None;
     }
+    Some(popup)
+}
+
+fn show_painted_popup(popup: HWND) -> bool {
+    PAINTED.set(false);
     unsafe {
-        let font = GetStockObject(DEFAULT_GUI_FONT);
-        let _ = SendMessageW(
-            child,
-            WM_SETFONT,
-            Some(WPARAM(font.0 as usize)),
-            Some(LPARAM(1)),
-        );
-        crate::initial_geometry::probe_main(hwnd, "before-cover");
-        let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
-        let _ = UpdateWindow(child);
+        // The layered popup starts at alpha=0. Only expose it after its first
+        // real WM_PAINT populated the color-keyed surface.
+        let _ = ShowWindow(popup, SW_SHOWNOACTIVATE);
+        let _ = InvalidateRect(Some(popup), None, false);
+        let _ = UpdateWindow(popup);
+        IsWindowVisible(popup).as_bool()
+            && PAINTED.get()
+            && SetLayeredWindowAttributes(
+                popup,
+                crate::startup_visual::TRANSPARENT_KEY,
+                255,
+                LWA_COLORKEY,
+            )
+            .is_ok()
     }
-    crate::startup_trace::mark("native-cover-shown");
+}
+fn transparent_style(popup: HWND) -> bool {
+    let mut key = COLORREF::default();
+    let mut flags = LAYERED_WINDOW_ATTRIBUTES_FLAGS::default();
+    let ex_style = unsafe { GetWindowLongPtrW(popup, GWL_EXSTYLE) } as u32;
+    let required = (WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW).0;
+    ex_style & required == required
+        && unsafe { GetLayeredWindowAttributes(popup, Some(&mut key), None, Some(&mut flags)) }
+            .is_ok()
+        && key == crate::startup_visual::TRANSPARENT_KEY
+        && flags == LWA_COLORKEY
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn actual_windows_popup_is_layered_click_through_and_does_not_show_owner() {
+        let owner = unsafe {
+            CreateWindowExW(
+                WS_EX_TOOLWINDOW,
+                w!("STATIC"),
+                w!(""),
+                WS_POPUP,
+                0,
+                0,
+                200,
+                140,
+                None,
+                None,
+                None,
+                None,
+            )
+            .unwrap()
+        };
+        let popup = create_popup(
+            owner,
+            RECT {
+                left: 0,
+                top: 0,
+                right: 200,
+                bottom: 140,
+            },
+        )
+        .unwrap();
+        COVER.set(popup);
+        TEXT.with(|text| {
+            text.replace(Some(CoverText {
+                window_title: Vec::new(),
+                product: "DK Test Studio".to_owned(),
+            }))
+        });
+        assert!(show_painted_popup(popup));
+        assert!(transparent_style(popup));
+        unsafe {
+            assert!(IsWindowVisible(popup).as_bool());
+            assert!(!IsWindowVisible(owner).as_bool());
+            assert_eq!(
+                windows::Win32::UI::WindowsAndMessaging::SendMessageW(
+                    popup,
+                    WM_NCHITTEST,
+                    None,
+                    None
+                )
+                .0,
+                HTTRANSPARENT as isize
+            );
+        }
+        handoff();
+        assert!(!is_visible());
+        unsafe {
+            assert!(!windows::Win32::UI::WindowsAndMessaging::IsWindow(Some(popup)).as_bool());
+            let _ = DestroyWindow(owner);
+        }
+    }
 }

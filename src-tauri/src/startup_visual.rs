@@ -1,5 +1,5 @@
 // Native drawing only. The startup cover must never delay the real workspace,
-// launch a second window, load a font or artwork from the network, or imply a
+// load a font or artwork from the network, or imply a
 // measured loading percentage. All GDI objects are restored before release.
 use std::f64::consts::TAU;
 use windows::{
@@ -10,9 +10,9 @@ use windows::{
             BeginPaint, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreateFontW, CreatePen,
             CreateSolidBrush, DeleteDC, DeleteObject, DrawTextW, Ellipse, EndPaint, FillRect,
             InvalidateRect, Polyline, SelectObject, SetBkMode, SetTextColor, SetViewportOrgEx,
-            CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET, DEFAULT_PITCH, DT_CENTER,
-            DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER, HDC, OUT_DEFAULT_PRECIS, PAINTSTRUCT, PS_SOLID,
-            SRCCOPY, TRANSPARENT,
+            CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET, DEFAULT_PITCH, DT_CENTER, DT_NOPREFIX,
+            DT_SINGLELINE, DT_VCENTER, HDC, NONANTIALIASED_QUALITY, OUT_DEFAULT_PRECIS,
+            PAINTSTRUCT, PS_SOLID, SRCCOPY, TRANSPARENT,
         },
         UI::WindowsAndMessaging::GetClientRect,
     },
@@ -21,8 +21,8 @@ use windows::{
 const fn rgb(r: u8, g: u8, b: u8) -> COLORREF {
     COLORREF(r as u32 | ((g as u32) << 8) | ((b as u32) << 16))
 }
-const BACKGROUND: COLORREF = rgb(12, 18, 29);
-const GRID: COLORREF = rgb(19, 30, 44);
+// Reserved exclusively for the popup color key. No foreground ink uses it.
+pub(crate) const TRANSPARENT_KEY: COLORREF = rgb(255, 0, 255);
 const RING: COLORREF = rgb(37, 64, 83);
 const ACCENT: COLORREF = rgb(88, 218, 226);
 const SECONDARY: COLORREF = rgb(143, 169, 182);
@@ -138,7 +138,7 @@ unsafe fn label(
         DEFAULT_CHARSET,
         OUT_DEFAULT_PRECIS,
         CLIP_DEFAULT_PRECIS,
-        CLEARTYPE_QUALITY,
+        NONANTIALIASED_QUALITY,
         DEFAULT_PITCH.0 as u32,
         w!("Segoe UI"),
     );
@@ -148,6 +148,22 @@ unsafe fn label(
         Some(SelectObject(dc, font.into()))
     };
     let _ = SetBkMode(dc, TRANSPARENT);
+    let _ = SetTextColor(dc, color);
+    // A one-pixel dark keyline keeps the title readable on bright desktops.
+    // Non-antialiased GDI text avoids magenta blended fringes at key edges.
+    let mut shadow = RECT {
+        left: rect.left + 1,
+        top: rect.top + 1,
+        right: rect.right + 1,
+        bottom: rect.bottom + 1,
+    };
+    let _ = SetTextColor(dc, rgb(14, 26, 38));
+    let _ = DrawTextW(
+        dc,
+        &mut text,
+        &mut shadow,
+        DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
+    );
     let _ = SetTextColor(dc, color);
     let mut rect = rect;
     let _ = DrawTextW(
@@ -170,26 +186,9 @@ unsafe fn draw(dc: HDC, w: i32, h: i32, product: &str, elapsed: f64) {
             right: w,
             bottom: h,
         },
-        BACKGROUND,
+        TRANSPARENT_KEY,
     );
     let l = Layout::new(w, h);
-    // A single, low-contrast instrument grid; reuse one pen per frame.
-    // The middle remains readable without a filled rectangular splash card.
-    let step = l.n(48.).max(20);
-    let grid = CreatePen(PS_SOLID, 1, GRID);
-    if !grid.is_invalid() {
-        let old = SelectObject(dc, grid.into());
-        if !old.is_invalid() {
-            for x in (0..w).step_by(step as usize) {
-                let _ = Polyline(dc, &[POINT { x, y: 0 }, POINT { x, y: h }]);
-            }
-            for y in (0..h).step_by(step as usize) {
-                let _ = Polyline(dc, &[POINT { x: 0, y }, POINT { x: w, y }]);
-            }
-            let _ = SelectObject(dc, old);
-        }
-        let _ = DeleteObject(grid.into());
-    }
     for r in [48., 69., 88.] {
         stroke(dc, &circle_points(l, r, 0., TAU, 96), RING, 1);
     }
@@ -279,6 +278,7 @@ pub(crate) fn paint(hwnd: HWND, product: &str, elapsed: f64) -> bool {
     if dc.is_invalid() {
         return false;
     }
+    let mut painted = false;
     let mut rect = RECT::default();
     if unsafe { GetClientRect(hwnd, &mut rect) }.is_ok() {
         let w = rect.right - rect.left;
@@ -333,12 +333,13 @@ pub(crate) fn paint(hwnd: HWND, product: &str, elapsed: f64) -> bool {
                     draw(dc, w, h, product, elapsed)
                 }
             }
+            painted = true;
         }
     }
     unsafe {
         let _ = EndPaint(hwnd, &ps);
     }
-    true
+    painted
 }
 #[cfg(test)]
 mod tests {
@@ -425,6 +426,20 @@ mod tests {
             write_bmp(&root.join("dkds-startup-frame-a.bmp"), &a);
             write_bmp(&root.join("dkds-startup-frame-b.bmp"), &b);
         }
+    }
+    #[test]
+    fn frame_corners_and_majority_of_pixels_are_transparent_key() {
+        let data = frame(0.4);
+        let key = [255_u8, 0, 255];
+        for px in [0, 1199, 1200 * 759, 1200 * 760 - 1] {
+            assert_eq!(&data[px * 4..px * 4 + 3], &key);
+        }
+        assert!(
+            data.chunks_exact(4)
+                .filter(|pixel| pixel[..3] == key)
+                .count()
+                > 1200 * 760 * 97 / 100
+        );
     }
     #[test]
     fn geometry_stays_centered_and_sweep_wraps_without_a_hold() {

@@ -101,7 +101,7 @@ $closeTraceStages = @(
   "close-response-context-denied", "close-response-not-authorized", "close-authorized",
   "close-destroy-requested", "close-destroy-failed", "close-destroy-returned"
 )
-$allowedTraceStages = $requiredStages + @("native-cover-shown", "native-cover-cleared") + $closeTraceStages
+$allowedTraceStages = $requiredStages + @("native-cover-shown", "native-cover-cleared", "native-cover-transparent-owner-hidden") + $closeTraceStages
 # External stages are omitted when the optional startup external scan was skipped.
 # The vector is flushed on workspace-ready, so a failed startup can have no renderer markers.
 $expectedWebStages = @("web-js-entry", "web-builtin-start", "web-builtin-end", "web-external-start", "web-external-end", "web-critical-activation-end", "web-super-selection-end", "web-activation-end", "web-snapshot-end", "web-project-mounted", "web-first-render-start", "web-first-render-end", "web-workspace-ready")
@@ -164,12 +164,14 @@ try {
       }
       $null = [DkdsNativeFrame]::Inspect($process.MainWindowHandle)
       if ($stages.ContainsKey("native-cover-shown")) {
-        if (-not $stages.ContainsKey("native-cover-cleared") -or
+        if (-not $stages.ContainsKey("native-cover-transparent-owner-hidden") -or
+            $stages["native-cover-transparent-owner-hidden"] -gt $stages["native-cover-shown"] -or
+            -not $stages.ContainsKey("native-cover-cleared") -or
             $stages["native-cover-shown"] -ge $stages["native-cover-cleared"] -or
             $stages["native-cover-cleared"] -gt $stages["custom-frame-shown"]) {
           throw "Starting feedback did not hand off to the original custom chrome."
         }
-        Write-Output "PASS native startup feedback handed off in the same HWND ($profileCase)."
+        Write-Output "PASS transparent native startup feedback with hidden owner, followed by original main HWND ($profileCase)."
       } elseif ($null -ne $firstHwndMs -and ($entryUtcMs - $launchUtcMs + $stages["host-setup"] - $firstHwndMs) -ge 1000) {
         throw "A slow WebView2 initialization left the native window hidden without startup feedback."
       } else {
