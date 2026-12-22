@@ -143,6 +143,14 @@ function captureProjectScope(){
   return ()=>!!tab&&!!store&&activation===token&&activeProjectTab()===tab&&tab.projectId===id&&
     state.artifactStore===store&&tab.artifactStore===store;
 }
+// The opted-in native host reads only scope identity; no data, credentials,
+// plugin settings or write operation is installed on the browser global.
+if(window===window.top&&window.location?.href==='http://tauri.localhost/src/index.html?dkdsNativeOwner=1'){
+  Object.defineProperty(window,'__DKDSNativeProjectScope',{value:()=>{
+    const tab=activeProjectTab(),current=captureProjectScope();
+    return tab&&current()?{projectId:tab.projectId,tabId:tab.id,mount:ownerMount}:null;
+  }});
+}
 // Future native caller only. There is no global registration or share
 // activation. The captured closure denies calls across actual store remount.
 function captureLanOwnerProjection(){

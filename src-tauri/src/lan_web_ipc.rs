@@ -9,7 +9,7 @@ use std::{
     collections::HashSet,
     net::{IpAddr, Ipv4Addr},
     sync::{
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         Arc, Mutex,
     },
 };
@@ -19,6 +19,7 @@ use tauri::{AppHandle, Manager, State, WebviewWindow};
 pub struct LanWeb {
     service: Arc<tokio::sync::Mutex<Option<Service>>>,
     retired: AtomicBool,
+    project_pair_epoch: AtomicU64,
     project_owner: Mutex<ProjectOwner>,
 }
 impl LanWeb {
@@ -55,6 +56,7 @@ impl LanWeb {
         }
     }
     fn revoke_project_transport(&self) {
+        self.project_pair_epoch.fetch_add(1, Ordering::AcqRel);
         if let Ok(mut owner) = self.project_owner.lock() {
             owner.revoke_transport();
         }
@@ -94,6 +96,7 @@ pub enum Request {
     Stop,
     Rotate,
     Open,
+    PrepareCurrentProject,
 }
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -193,6 +196,23 @@ pub async fn lan_web_service(
     request: Request,
 ) -> Result<Status, String> {
     local_main(&window)?;
+    if matches!(&request, Request::PrepareCurrentProject) {
+        #[cfg(windows)]
+        {
+            let epoch = {
+                let active=lan.service.lock().await;
+                if !active.as_ref().is_some_and(|s| !s.open_access) {
+                    return Err("请先开启需要配对的局域网服务。".into());
+                }
+                lan.project_pair_epoch.load(Ordering::Acquire)
+            };
+            crate::lan_project_native::prepare(&app,&window,|| {
+                !lan.retired.load(Ordering::Acquire) && epoch==lan.project_pair_epoch.load(Ordering::Acquire)
+            }).await?;
+        }
+        #[cfg(not(windows))]
+        return Err("当前平台未支持准备当前项目共享。".into());
+    }
     let mut active = lan.service.lock().await;
     local_main(&window)?;
     if lan.retired.load(Ordering::Acquire) {
@@ -201,7 +221,7 @@ pub async fn lan_web_service(
     let addresses = interfaces();
     let mut error = String::new();
     match request {
-        Request::Status => (),
+        Request::Status | Request::PrepareCurrentProject => (),
         Request::Open => {
             let url = active
                 .as_ref()
@@ -211,12 +231,16 @@ pub async fn lan_web_service(
         }
         Request::Stop => {
             lan.revoke_project_transport();
+            #[cfg(windows)]
+            crate::lan_project_native::revoke(&app);
             if let Some(old) = active.take() {
                 old.shutdown().await;
             }
         }
         Request::Rotate => {
             lan.revoke_project_transport();
+            #[cfg(windows)]
+            crate::lan_project_native::revoke(&app);
             if let Some(s) = active.as_ref() {
                 s.rotate()?;
             }
@@ -231,6 +255,8 @@ pub async fn lan_web_service(
                 return Err("请选择当前电脑的局域网地址和有效端口。".into());
             }
             lan.revoke_project_transport();
+            #[cfg(windows)]
+            crate::lan_project_native::revoke(&app);
             if let Some(old) = active.take() {
                 old.shutdown().await;
             }

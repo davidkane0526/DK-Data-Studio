@@ -14,8 +14,12 @@ mod lan_web;
 #[cfg(all(windows, feature = "top-ci"))]
 mod lan_main_mount_proof;
 mod lan_project_owner;
-#[cfg(test)]
+#[cfg(any(windows, test))]
 mod lan_project_snapshot;
+#[cfg(any(windows, test))]
+mod lan_project_transport;
+#[cfg(windows)]
+mod lan_project_native;
 mod lan_web_ipc;
 mod mcp_http;
 mod mcp_ipc;
@@ -190,6 +194,8 @@ fn main() {
     let builder = tauri::Builder::default();
     #[cfg(all(windows, target_arch = "x86_64", feature = "preview-updater"))]
     let builder = builder.manage(preview_update::DownloadStage::default()).manage(ui_hot_ipc::UiHotState::default());
+    #[cfg(windows)]
+    let builder = builder.manage(lan_project_native::NativeProjectOwner::default());
     let builder = builder.setup(|app| {
             #[cfg(all(windows, target_arch = "x86_64", feature = "preview-updater"))]
             preview_update::register_if_configured(app.handle())?;
@@ -199,6 +205,8 @@ fn main() {
             startup_cover::cancel_timer();
             agent_ipc::start_expiry(app.handle().clone());
             main_window_chrome::watch_startup(app.handle().clone());
+            #[cfg(windows)]
+            if lan_project_native::selected() { lan_project_native::start(app.handle())?; }
             #[cfg(feature = "top-ci")]
             {
                 plugin_stage_ipc::seed_ci_zip(app.handle())?;
@@ -380,6 +388,8 @@ fn main() {
                     window.state::<agent_transport::AgentTransport>().close_all();
                     window.state::<mcp_host::McpHost>().invalidate();
                     window.state::<lan_web_ipc::LanWeb>().retire();
+                    #[cfg(windows)]
+                    if lan_project_native::selected() { lan_project_native::retire(window.app_handle()); }
                 }
             }
             _ => {}
@@ -409,6 +419,14 @@ fn main() {
             activity_windows::activity_window_take_snapshot, activity_windows::activity_window_ack_snapshot, device_fixture::device_fixture, tcp_ipc::tcp_open, tcp_ipc::tcp_exchange, tcp_ipc::tcp_close,
         ]);
     let context = tauri::generate_context!();
+    #[cfg(windows)]
+    let context = if lan_project_native::selected() {
+        let mut context = context;
+        let main = context.config_mut().app.windows.iter_mut()
+            .find(|row|row.label=="main").expect("main window config");
+        main.url = tauri::WebviewUrl::CustomProtocol("about:blank".parse().expect("inert URL"));
+        context
+    } else { context };
     startup_trace::mark("before-tauri-run");
     let app = builder.build(context).expect("build native DKDS Tauri preview");
     startup_trace::mark("tauri-builder-returned");
