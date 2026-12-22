@@ -157,12 +157,13 @@
      nodes,ancestors:[...parents.values()].filter(p=>!rowsOnPage.has(p.ref)),offset,nextOffset:more?offset+nodes.length:null,
      truncated:more||scanLimited,scanLimited,visited,coverage:'Mounted renderer controls only; other windows, nested documents and native views are separate coordinate spaces.'};
  }
- function registerKernel(register){
+ function registerKernel(register,getHost){
   register({id:'ui.controls.tree',domain:'ui',title:'Inspect visible control tree',description:'Get a fresh semantic control tree for this renderer with parent references, role, label, state, viewport CSS bounds and verified hit points. Other windows are not projected into it. Use registered UI actions, not coordinates, to execute. Re-read after changes.',readOnly:true,inputSchema:{type:'object',additionalProperties:false,properties:{limit:{type:'integer',minimum:1,maximum:300},offset:{type:'integer',minimum:0,maximum:50000},renderer:{type:'string',enum:['focused','current'],description:'Focused owned plugin window, or the current primary renderer. Defaults to focused on desktop.'},semantic:{type:'string',description:'Exact semantic or DOM key'},includeOffscreen:{type:'boolean'}}},handler:async(args,context)=>{
     if(args.renderer!==undefined&&!['focused','current'].includes(args.renderer))throw Error('Unknown renderer selection');
-    const inspect=window.electronAPI?.aiControlWindows?.inspect;
-    if(args.renderer!=='current'&&inspect){
-      const answer=await inspect({...args,source:context?.source});
+    const electron=window.electronAPI?.aiControlWindows?.inspect;
+    const tauri=window.DKDSTauriTopObservation?.inspect;
+    if(args.renderer!=='current'&&(electron||tauri)){
+      const answer=electron?await electron({...args,source:context?.source}):await tauri(args,getHost?.());
       if(answer?.state==='observed')return {...answer.snapshot,selection:'focused',executionOwner:'primary-kernel'};
       if(answer?.state!=='use-current')return {schema:'dkds.ui.controls.v1',selection:'focused',state:'unavailable',reason:answer?.reason||'no-verified-response',frame:null,nodes:[]};
     }

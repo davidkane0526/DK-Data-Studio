@@ -158,13 +158,14 @@ pub async fn activity_window_bootstrap(window: WebviewWindow, windows: State<'_,
 }
 
 #[tauri::command]
-pub async fn activity_window_ready(window: WebviewWindow, windows: State<'_, ActivityWindows>) -> Result<(), String> {
+pub async fn activity_window_ready(window: WebviewWindow, windows: State<'_, ActivityWindows>) -> Result<bool, String> {
     local_child(&window)?;
     let mut slot = windows.lock()?;
-    if !child_session(window.label(), &mut slot)?.start_result(true) {
+    let session=child_session(window.label(), &mut slot)?;
+    if !session.start_result(true) {
         return Err("Repeated dedicated window ready signal".into());
     }
-    Ok(())
+    Ok(session.observation_identity().is_some())
 }
 
 #[tauri::command]
@@ -294,4 +295,123 @@ mod tests {
             assert!(!local_child_url(&bad.parse().unwrap()));
         }
     }
+}
+
+// Focus is selected by the native host, never a renderer-provided HWND or label.
+use crate::activity_observation::{Args as ObservationArgs, Broker as ObservationBroker, Ticket as ObservationTicket, DEADLINE as OBSERVATION_DEADLINE};
+
+fn focused_observation_window(app: &AppHandle) -> Option<WebviewWindow> {
+    let mut focused = None;
+    for (_, window) in app.webview_windows() {
+        if !window.is_focused().ok()? { continue; }
+        if focused.is_some() || !window.is_visible().ok()? || window.is_minimized().ok()? { return None; }
+        focused = Some(window);
+    }
+    focused
+}
+fn observation_child(window: &WebviewWindow) -> bool {
+    local_child(window).is_ok() && window.url().ok().is_some_and(|url| {
+        url.fragment().is_none() && url.port().is_none() && url.username().is_empty() && url.password().is_none()
+    })
+}
+#[derive(PartialEq, Eq)]
+enum ObservationMain {
+    Standard,
+    #[cfg(windows)]
+    Lan(crate::lan_project_native::ObservationOwner),
+}
+async fn observation_main(window: &WebviewWindow, project: &str, tab: &str) -> Option<ObservationMain> {
+    local_main(window).ok()?;
+    let url = window.url().ok()?;
+    if url.fragment().is_some() || url.port().is_some() || !url.username().is_empty() || url.password().is_some() {
+        return None;
+    }
+    if url.query().is_none() { return Some(ObservationMain::Standard); }
+    #[cfg(windows)]
+    if url.as_str() == crate::lan_project_native::TARGET {
+        return crate::lan_project_native::observation_owner(window, project, tab).await.map(ObservationMain::Lan);
+    }
+    #[cfg(not(windows))]
+    let _ = (project, tab);
+    None
+}
+fn unavailable(reason: &str) -> Value {
+    json!({"state":"unavailable","reason":reason})
+}
+
+#[tauri::command]
+pub async fn activity_controls_inspect(
+    app: AppHandle, window: WebviewWindow, windows: State<'_, ActivityWindows>, broker: State<'_, ObservationBroker>,
+    project_id: String, tab_id: String, args: ObservationArgs,
+) -> Result<Value, String> {
+    if project_id.is_empty() || project_id.len()>128 || tab_id.is_empty() || tab_id.len()>128
+        || project_id.chars().chain(tab_id.chars()).any(char::is_control) { return Ok(unavailable("no-current-project")); }
+    let Some(epoch) = broker.epoch() else { return Ok(unavailable("observer-unavailable")); };
+    let Some(owner) = observation_main(&window, &project_id, &tab_id).await else {
+        return Ok(unavailable("no-verified-observation-owner"));
+    };
+    if broker.epoch()!=Some(epoch) { return Ok(unavailable("focus-or-window-changed")); }
+
+    let Some(target) = focused_observation_window(&app) else { return Ok(unavailable("no-focused-owned-window")); };
+    if target.label()==window.label() {
+        if broker.epoch()!=Some(epoch) { return Ok(unavailable("focus-or-window-changed")); }
+        return Ok(json!({"state":"use-current"}));
+    }
+    let label = target.label().to_owned();
+    if !observation_child(&target) { return Ok(unavailable("focused-window-not-owned")); }
+    {
+        let slot=windows.lock()?;
+        let Some((tab,project,activity))=slot.get(&label).and_then(Session::observation_identity) else {
+            return Ok(unavailable("focused-window-not-bundled-or-project-changed"));
+        };
+        if tab!=tab_id || project!=project_id { return Ok(unavailable("focused-window-not-bundled-or-project-changed")); }
+        if args.semantic.as_deref().is_some_and(|s| !s.is_empty() && crate::activity_observation_registry::lookup(activity,s).is_none()) {
+            return Ok(unavailable("unknown-static-semantic-filter"));
+        }
+    }
+    let id=token()?;
+    let ticket=ObservationTicket{id:id.clone(),args:args.bounded()};
+    let Some(receive)=broker.begin(epoch,label.clone(),ticket,Instant::now()) else { return Ok(unavailable("focus-changed-or-observer-busy")); };
+    let answer=tokio::time::timeout(OBSERVATION_DEADLINE,receive).await;
+    broker.cancel(&id);
+    let Ok(Ok(Some(snapshot)))=answer else { return Ok(unavailable("no-verified-response")); };
+    if broker.epoch()!=Some(epoch) ||
+        observation_main(&window, &project_id, &tab_id).await.as_ref()!=Some(&owner) ||
+        !focused_observation_window(&app).is_some_and(|w| w.label()==label && observation_child(&w)) {
+        return Ok(unavailable("focus-or-window-changed"));
+    }
+    {
+        let slot=windows.lock()?;
+        if !slot.get(&label).and_then(Session::observation_identity)
+            .is_some_and(|(tab,project,_)| tab==tab_id && project==project_id) { return Ok(unavailable("project-changed")); }
+    }
+    if broker.epoch()!=Some(epoch) { return Ok(unavailable("focus-or-window-changed")); }
+    Ok(json!({"state":"observed","snapshot":snapshot}))
+}
+
+#[tauri::command]
+pub async fn activity_controls_take(
+    window: WebviewWindow, windows: State<'_, ActivityWindows>, broker: State<'_, ObservationBroker>,
+) -> Result<Option<Value>,String> {
+    if !observation_child(&window) || !window.is_focused().unwrap_or(false) || !window.is_visible().unwrap_or(false) {
+        return Ok(None);
+    }
+    let slot=windows.lock()?;
+    let Some((_,_,activity))=slot.get(window.label()).and_then(Session::observation_identity) else { return Ok(None); };
+    Ok(broker.take(window.label(),Instant::now()).map(|ticket| {
+        json!({"id":ticket.id,"args":ticket.args,
+            "registry":crate::activity_observation_registry::entries(activity).collect::<Vec<_>>()})
+    }))
+}
+
+#[tauri::command]
+pub async fn activity_controls_reply(
+    window: WebviewWindow, windows: State<'_, ActivityWindows>, broker: State<'_, ObservationBroker>,
+    ticket: String, snapshot: Value,
+) -> Result<bool,String> {
+    if !observation_child(&window) || !window.is_focused().unwrap_or(false) || !window.is_visible().unwrap_or(false)
+        || ticket.len()!=32 || !ticket.bytes().all(|b| b.is_ascii_hexdigit()) { return Ok(false); }
+    let slot=windows.lock()?;
+    let Some((_,_,activity))=slot.get(window.label()).and_then(Session::observation_identity) else { return Ok(false); };
+    Ok(broker.reply(window.label(),&ticket,activity,snapshot,Instant::now()))
 }

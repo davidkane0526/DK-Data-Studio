@@ -236,7 +236,7 @@ const row=tools.get(text(id));if(!row)throw new Error(`Studio kernel tool not fo
 
   register({id:'ui.activities.list',domain:'ui',title:'List activities',description:'List registered Studio activities/workspaces and the active activity.',readOnly:true,inputSchema:jsonSchemaObject(),handler:()=>({active:String(window.DKDSPlugins?.activities?.active?.()||''),items:window.DKDSPlugins?.activities?.list?.()||[]})});
   register({id:'ui.activity.activate',domain:'ui',title:'Activate activity',description:'Activate a Studio activity/workspace by id.',inputSchema:jsonSchemaObject({id:{type:'string'}},['id']),handler:args=>window.DKDSPlugins?.activities?.activateEmbedded?.(args.id,{invoke:true})});
-  window.DKDSAIControls?.registerKernel(register);
+  window.DKDSAIControls?.registerKernel(register,()=>host);
   register({id:'ui.actions.list',domain:'ui',title:'List UI actions',description:'List Core/SDK actions exposed by the active or requested activity.',readOnly:true,inputSchema:jsonSchemaObject({activityId:{type:'string'}}),handler:args=>window.DKDSUI?.actions?.list?.(args.activityId||window.DKDSPlugins?.activities?.active?.()||'')||[]});
   const action={id:'ui.action.invoke',inputSchema:jsonSchemaObject({activityId:str(),id:str(),itemId:str()},['id']),
     handler:a=>window.DKDSUI?.actions?.invoke?.(a.activityId||window.DKDSPlugins?.activities?.active?.()||'',a.id,a.itemId||'')};

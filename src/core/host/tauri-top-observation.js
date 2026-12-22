@@ -1,0 +1,93 @@
+// Observation-only adapter for the current focused bundled native activity.
+// This never exposes or invokes a dedicated action capability.
+(()=>{
+ 'use strict';
+ const win=window,invoke=win.__TAURI__?.core?.invoke,{protocol,hostname,pathname,port,search,hash}=win.location;
+ const exactLanOwner=protocol==='http:'&&hostname==='tauri.localhost'&&pathname==='/src/index.html'&&search==='?dkdsNativeOwner=1';
+ if(win!==win.top||typeof invoke!=='function'||port||hash||(search&&!exactLanOwner)||
+    !((protocol==='tauri:'&&hostname==='localhost')||(['http:','https:'].includes(protocol)&&hostname==='tauri.localhost')))return;
+ if(pathname==='/src/index.html'){
+   const unavailable=reason=>({state:'unavailable',reason});
+   Object.defineProperty(win,'DKDSTauriTopObservation',{value:Object.freeze({
+     async inspect(args,host){
+       const current=host?.captureAiWindowScope?.(),scope=host?.aiWindowScope?.();
+       if(!current?.()||!scope?.tab||!scope.project)return unavailable('no-verified-project-scope');
+       try{
+         const result=await invoke('activity_controls_inspect',{projectId:scope.project,tabId:scope.tab,args:{
+           limit:args.limit??null,offset:args.offset??null,semantic:args.semantic??null,includeOffscreen:args.includeOffscreen===true
+         }});
+         const after=host?.aiWindowScope?.();
+         return current()&&after?.tab===scope.tab&&after?.project===scope.project?result:unavailable('project-scope-changed');
+       }catch{return unavailable('native-observer-unavailable');}
+     }
+   })});
+   return;
+ }
+ if(pathname!=='/src/plugin-window/index.html'||win.electronAPI?.aiControlWindows||!win.DKDSAIControls)return;
+ // No timer or observation IPC before positive native Ready admission.
+ let eligible=false,retired=false,busy=false,timer;
+ const active=()=>eligible&&!retired&&document.hasFocus()&&document.visibilityState==='visible';
+ const stop=()=>{clearTimeout(timer);timer=undefined;};
+ const again=ms=>{if(active()&&!busy&&timer===undefined)timer=setTimeout(poll,ms);};
+ const ref=v=>typeof v==='string'&&/^c[1-9][0-9]{0,11}$/.test(v);
+ const roles=new Set(['button','link','textbox','checkbox','radio','slider','spinbutton','combobox','switch','tab','menuitem',
+   'menuitemcheckbox','menuitemradio','summary','navigation','banner','contentinfo','main','aside','dialog','alertdialog',
+   'form','group','region','toolbar','tablist','menu','listbox','option','separator','section','header','footer','control']);
+ const row=(n,known,byDom)=>{
+   const role=roles.has(n.role)?n.role:'control';
+   // No DOM text, arbitrary accessibility label, item ID, semantic binding or user value crosses this seam.
+   const registered=byDom.get(n.semantic?.domId);
+   return {ref:n.ref,parentRef:known.has(n.parentRef)?n.parentRef:null,role,
+     staticKey:registered?.role===role?registered.semanticId:null};
+ };
+ async function poll(){
+   timer=undefined;
+   if(!active()||busy)return;
+   busy=true;
+   try{
+     const request=await invoke('activity_controls_take');
+     if(!active()||!request||typeof request.id!=='string')return;
+     if(!Array.isArray(request.registry)||request.registry.length>32)return;
+     if(request.registry.some(r=>typeof r?.domId!=='string'||!/^[A-Za-z][A-Za-z0-9_-]{0,63}$/.test(r.domId)))return;
+     const byDom=new Map(request.registry.map(r=>[r.domId,r]));
+     if(byDom.size!==request.registry.length)return;
+     const args=request.args;
+     const exact=args.semantic?request.registry.find(r=>r.semanticId===args.semantic):null;
+     if(args.semantic&&!exact)return;
+     const s=win.DKDSAIControls.snapshot({...args,semantic:exact?.domId||''});
+     if(!active())return;
+     const parents=s.ancestors.slice(0,160);
+     const members=[...s.nodes,...parents].map(n=>n.ref);
+     const known=new Set(members);
+     if(known.size!==members.length||!members.every(ref))return;
+     const nodeRows=s.nodes.map(n=>({...row(n,known,byDom),state:n.state,bounds:n.bounds,point:n.point,visibility:n.visibility}));
+     const ancestorRows=parents.map(n=>row(n,known,byDom));
+     const issuedKeys=new Set();
+     // Exact-ID queries can otherwise select the first of several duplicate DOM IDs.
+     // Check across the whole document (not only this page/filter) before returning any identity.
+     const uniqueLiveId=domId=>document.querySelectorAll('[id="'+domId+'"]').length===1;
+     if(exact&&!uniqueLiveId(exact.domId))return;
+     for(const n of [...s.nodes,...parents]){
+       const registered=byDom.get(n.semantic?.domId);
+       if(!registered)continue;
+       if(issuedKeys.has(registered.semanticId)||!uniqueLiveId(registered.domId))return;
+       issuedKeys.add(registered.semanticId);
+     }
+     const snapshot={schema:s.schema,locale:win.DKDSLanguage?.current?.()==='en'?'en':'zh-CN',frame:{kind:s.frame.kind,activity:s.frame.activity},
+       viewport:{offsetLeft:s.viewport.offsetLeft,offsetTop:s.viewport.offsetTop,width:s.viewport.width,height:s.viewport.height,
+         layoutWidth:s.viewport.layoutWidth,layoutHeight:s.viewport.layoutHeight,scale:s.viewport.scale,devicePixelRatio:s.viewport.devicePixelRatio,
+         scrollX:s.viewport.scrollX,scrollY:s.viewport.scrollY},
+       nodes:nodeRows,
+       ancestors:ancestorRows,nextOffset:s.nextOffset,truncated:s.truncated,
+       scanLimited:s.scanLimited};
+     await invoke('activity_controls_reply',{ticket:request.id,snapshot});
+   }catch{}finally{busy=false;again(360);}
+ }
+ win.addEventListener('focus',()=>again(0));
+ win.addEventListener('blur',stop);
+ document.addEventListener('visibilitychange',()=>{if(active())again(0);else stop();});
+ win.addEventListener('pagehide',()=>{retired=true;stop();},{once:true});
+ void win.DKDSTauriActivityHost?.observationEligible?.then(allowed=>{
+   if(allowed===true&&!retired){eligible=true;again(0);}
+ });
+})();

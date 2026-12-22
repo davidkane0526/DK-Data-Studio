@@ -55,6 +55,8 @@ pub struct Session {
     external: Option<crate::external_activity::ExternalActivity>,
     activity_id: String,
     tab_id: String,
+    observation_project: Option<String>,
+    observation_bundled: bool,
     plugin_id: String,
     persistence: String,
     bootstrap: Value,
@@ -99,6 +101,8 @@ impl Session {
         let persistence = spec["persistence"].as_str().unwrap_or("project").to_owned();
         let live_owner_artifacts = persistence == "project" && spec["artifactHydration"] == "live"
             && request.artifact_snapshot.is_some();
+        let observation_project = request.project["host"]["projectId"].as_str()
+            .filter(|p| bounded_project_key(p)).map(str::to_owned);
         let bootstrap = json!({
             "activityId": request.activity_id,
             "projectTabId": request.project_tab_id,
@@ -113,6 +117,8 @@ impl Session {
         Ok(Self {
             label,
             external:None,
+            observation_project,
+            observation_bundled: true,
             activity_id: request.activity_id,
             tab_id: request.project_tab_id,
             plugin_id,
@@ -127,6 +133,7 @@ impl Session {
     }
 
     pub fn attach_external(&mut self, external: Option<crate::external_activity::ExternalActivity>) {
+        self.observation_bundled = external.is_none();
         self.external=external;
     }
 
@@ -138,6 +145,11 @@ impl Session {
     #[cfg(feature="top-ci")]
     pub fn fixture_device_owner(&self)->Option<&str>{
         (self.phase==Phase::Ready&&self.plugin_id=="org.dkds.fixture.nativetop").then_some(self.tab_id.as_str())
+    }
+
+    pub fn observation_identity(&self) -> Option<(&str,&str,&str)> {
+        if self.phase != Phase::Ready || !self.observation_bundled { return None; }
+        Some((self.tab_id.as_str(),self.observation_project.as_deref()?,self.activity_id.as_str()))
     }
 
     pub fn can_reopen(&self) -> bool {

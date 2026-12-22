@@ -78,6 +78,8 @@
 
   function childHost(){
     let capture=null,report=null,pending=false,ready=false,protectedIds=new Set();
+    let resolveObservationEligible;
+    const observationEligible=new Promise(resolve=>{resolveObservationEligible=resolve;});
     const content=()=>document.getElementById?.('app');
     if(document.readyState==='loading'){
       document.addEventListener?.('DOMContentLoaded',()=>{if(!ready&&content())content().inert=true;},{once:true});
@@ -174,7 +176,7 @@
       });
     }
     return {
-      child:true,configureClose,requestClose,rejectClose,protectArtifacts,loadPackageScript,
+      child:true,observationEligible,configureClose,requestClose,rejectClose,protectArtifacts,loadPackageScript,
       serializeProject: (base,pluginId)=>win.DKDSPlugins.project.serialize(base,{onlyPlugin:pluginId,strict:true}),
       async getActivityWindowBootstrap(){
         const bootstrap=await invoke('activity_window_bootstrap');
@@ -182,13 +184,14 @@
         return bootstrap;
       },
       async markActivityWindowReady(applyOwnerArtifact){
-        await invoke('activity_window_ready');
+        const eligible=await invoke('activity_window_ready');
+        resolveObservationEligible(eligible===true);
         ready=true;
         if(content())content().inert=false;
         if(document.body?.dataset)document.body.dataset.dkdsNativeTopReady='true';
         if(typeof applyOwnerArtifact==='function')startOwnerArtifactSync(applyOwnerArtifact);
       },
-      markActivityWindowFailed:()=>invoke('activity_window_failed'),
+      markActivityWindowFailed:()=>{resolveObservationEligible(false);return invoke('activity_window_failed');},
       getCurrentWindowState:()=>control('state'),minimizeCurrentWindow:()=>control('minimize'),
       toggleMaximizeCurrentWindow:()=>control('maximize'),closeCurrentWindow:()=>control('close'),
       startDragging:()=>control('drag')

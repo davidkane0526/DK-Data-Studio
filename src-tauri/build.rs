@@ -136,6 +136,7 @@ fn main() {
                 "project_open", "project_save", "project_close_response", "main_window_chrome", "export_save", "sdk_export", "clipboard_write_text", "data_pick_files", "data_pick_pdf_reference", "data_read_open",
                 "data_read_chunk", "data_read_close", "data_release_pick", "activity_window_catalog", "activity_window_open",
                 "activity_window_bootstrap", "activity_window_ready", "activity_window_failed",
+                "activity_controls_inspect", "activity_controls_take", "activity_controls_reply",
                 "activity_window_control", "activity_window_submit_snapshot",
                 "activity_window_push_owner_artifact", "activity_window_pull_owner_artifact",
                 "activity_window_take_snapshot", "activity_window_ack_snapshot", "plugin_authoring_preflight", "plugin_authoring_select_source", "plugin_authoring_build", "plugin_authoring_export", "plugin_authoring_install", "top_fixture_report", "device_fixture", "tcp_open", "tcp_exchange", "tcp_close", "plugin_zip_stage", "plugin_zip_install", "plugin_zip_list", "plugin_resource_status", "plugin_zip_uninstall", "plugin_zip_open_folder", "plugin_zip_export", "plugin_algorithm_manifest_catalog",

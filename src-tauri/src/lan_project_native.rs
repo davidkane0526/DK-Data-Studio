@@ -20,7 +20,7 @@ use webview2_com::{
     NavigationCompletedEventHandler, NavigationStartingEventHandler,
 };
 use windows::core::{BOOL, PWSTR};
-const TARGET: &str = "http://tauri.localhost/src/index.html?dkdsNativeOwner=1";
+pub(crate) const TARGET: &str = "http://tauri.localhost/src/index.html?dkdsNativeOwner=1";
 const SCOPE_SCRIPT: &str = "window.__DKDSNativeProjectScope?.() ?? null";
 type Shared = Arc<Mutex<NativeState>>;
 thread_local! { static OBSERVER: RefCell<Option<Observer>> = const { RefCell::new(None) }; }
@@ -226,10 +226,11 @@ pub(crate) fn revoke(app: &AppHandle) {
     }
 }
 
-async fn observe(
+async fn read_attested_scope(
     window: &WebviewWindow,
     state: &Shared,
-) -> Result<(Document, Scope, Mount), String> {
+    timeout: Duration,
+) -> Result<(Document, Scope), String> {
     let initial = state
         .lock()
         .ok()
@@ -269,12 +270,40 @@ async fn observe(
             }
         })
         .map_err(|_| "无法检查当前项目")?;
-    let scope = tokio::time::timeout(Duration::from_secs(4), rx)
+    let scope = tokio::time::timeout(timeout, rx)
         .await
         .ok()
         .and_then(Result::ok)
         .flatten()
         .ok_or("当前项目未就绪")?;
+    if !state.lock().is_ok_and(|s| s.document.as_ref() == Some(&initial)) {
+        return Err("主窗口文档已变更".into());
+    }
+    Ok((initial, scope))
+}
+
+// Opaque document + mount witness only. No viewer, grant, project mutation,
+// or measurement payload is created when the TOP observer checks ownership.
+#[derive(PartialEq, Eq)]
+pub(crate) struct ObservationOwner(Document, Scope);
+
+pub(crate) async fn observation_owner(
+    window: &WebviewWindow, project: &str, tab: &str,
+) -> Option<ObservationOwner> {
+    if !selected() || window.label() != "main" || window.url().ok()?.as_str() != TARGET {
+        return None;
+    }
+    let state = window.app_handle().try_state::<NativeProjectOwner>()?.inner().0.clone();
+    let (document, scope) =
+        read_attested_scope(window, &state, Duration::from_millis(350)).await.ok()?;
+    (scope.project_id == project && scope.tab_id == tab).then_some(ObservationOwner(document, scope))
+}
+
+async fn observe(
+    window: &WebviewWindow,
+    state: &Shared,
+) -> Result<(Document, Scope, Mount), String> {
+    let (initial, scope) = read_attested_scope(window, state, Duration::from_secs(4)).await?;
     let mut s = state.lock().map_err(|_| "无法检查当前项目")?;
     if s.document.as_ref() != Some(&initial) {
         return Err("主窗口文档已变更".into());

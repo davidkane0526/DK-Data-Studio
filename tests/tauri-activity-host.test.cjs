@@ -227,7 +227,9 @@ test('tab capture and restore detach plugin slices that reuse mutable model obje
     restore:next=>{if(next.pulse){modelChannels.Vd=next.pulse.channels.Vd;modelChannels.Vd.params.voltageMax=9;}}
   }}};
   const module={exports:{}};
-  function requireLocal(name){if(name==='./context')return {state};if(name==='./foundation')return {};throw Error(name);}
+  function requireLocal(name){if(name==='./context')return {state};if(name==='./foundation')return {};
+    if(name==='./lan-owner-projection')return require('../src/app/modules/lan-owner-projection');
+    throw Error(name);}
   const code=fs.readFileSync(path.join(__dirname,'../src/app/modules/project-tabs-history.js'),'utf8');
   vm.runInNewContext(code,{module,window,require:requireLocal,structuredClone,setTimeout:()=>0,clearTimeout:()=>{}});
   module.exports.captureActiveProjectTab();

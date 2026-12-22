@@ -54,6 +54,8 @@ mod project_compat_fixture;
 mod export;
 mod sdk_export;
 mod window_catalog;
+mod activity_observation;
+mod activity_observation_registry;
 mod activity_session;
 mod activity_windows;
 mod external_activity;
@@ -261,12 +263,17 @@ fn main() {
         })
         .manage(plugin_stage_ipc::PackagePickerBusy::default())
         .manage(activity_windows::ActivityWindows::default())
+        .manage(activity_observation::Broker::default())
         .manage(Projects::default())
         .manage(DataReads::default())
         .manage(DataPickerBusy::default())
         .manage(tcp_runtime::TcpRuntime::default())
         .manage(close_ipc::PendingWindowClose::default())
         .on_page_load(|webview, payload| {
+            if matches!(payload.event(), tauri::webview::PageLoadEvent::Started)
+                && (webview.label()=="main" || webview.label().starts_with(activity_session::LABEL_PREFIX)) {
+                webview.state::<activity_observation::Broker>().invalidate();
+            }
             if webview.label() == "main" && matches!(payload.event(), tauri::webview::PageLoadEvent::Started) {
                 if payload.url().path() == "/src/index.html" {
                     webview.state::<main_window_chrome::StartupChrome>().mark_document_start();
@@ -370,15 +377,22 @@ fn main() {
             }
         })
         .on_window_event(|window, event| match event {
+            tauri::WindowEvent::Focused(_) if window.label()=="main" || window.label().starts_with(activity_session::LABEL_PREFIX) => {
+                window.state::<activity_observation::Broker>().invalidate();
+            }
             tauri::WindowEvent::CloseRequested { api, .. } if window.label() == "main" => {
                 api.prevent_close();
                 close_ipc::request(window);
             }
             tauri::WindowEvent::CloseRequested { api, .. } if window.label().starts_with(activity_session::LABEL_PREFIX) => {
                 api.prevent_close();
+                window.state::<activity_observation::Broker>().invalidate();
                 activity_windows::on_native_close(window);
             }
             tauri::WindowEvent::Destroyed => {
+                if window.label()=="main" || window.label().starts_with(activity_session::LABEL_PREFIX) {
+                    window.state::<activity_observation::Broker>().invalidate();
+                }
                 window.state::<activity_windows::ActivityWindows>().forget(window.label());
                 window.state::<DataReads>().release_owner(window.label());
                 if window.label() == "main" {
@@ -415,6 +429,8 @@ fn main() {
             window_catalog::activity_window_catalog, top_fixture_report, plugin_stage_ipc::plugin_zip_stage,
             plugin_stage_ipc::plugin_zip_install, plugin_stage_ipc::plugin_zip_list, plugin_resource::plugin_resource_status, plugin_stage_ipc::plugin_zip_uninstall, plugin_stage_ipc::plugin_zip_open_folder, plugin_export::plugin_zip_export, algorithm_catalog::plugin_algorithm_manifest_catalog,
             activity_windows::activity_window_open, activity_windows::activity_window_bootstrap,
+            activity_windows::activity_controls_inspect, activity_windows::activity_controls_take,
+            activity_windows::activity_controls_reply,
             activity_windows::activity_window_ready, activity_windows::activity_window_failed,
             activity_windows::activity_window_control, activity_windows::activity_window_submit_snapshot,
             activity_windows::activity_window_push_owner_artifact, activity_windows::activity_window_pull_owner_artifact,
