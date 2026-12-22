@@ -15,7 +15,7 @@
     const experimentalEnabled=document.documentElement.dataset.dkdsTauriTop==='enabled';
     let report=null;
     const hasTab=id=>opening.has(id)||[...sessions.values()].some(row=>row.tabId===id);
-    async function connect(request,apply,status,readAppendedArtifact){
+    async function connect(request,apply,status,readAppendedArtifact,saveOwner){
       if(!experimentalEnabled)return false;
       report=status;
       const tabId=request.projectTabId;
@@ -46,6 +46,20 @@
                   await invoke('activity_window_push_owner_artifact',{label,sequence,artifact});
                 }else if(update)seenRevision=update.revision;
               }
+            }
+            if(next?.state==='checkpoint'&&typeof next?.token==='string'&&next.token){
+              if(row.processed?.token!==next.token){
+                let applied=false,saved=false;
+                try{
+                  applied=apply(next.snapshot)===true;
+                  if(applied){
+                    for(const artifact of next.snapshot.artifactDelta?.upserts||[])known.add(artifact.id);
+                    if(next.snapshot.save===true) saved=!!(await saveOwner?.());
+                  }
+                }catch(err){status?.(`独立窗口的改动未同步或保存：${err?.message||err}`);}
+                row.processed={token:next.token,applied,saved};
+              }
+              await invoke('activity_window_ack_checkpoint',{label,...row.processed});
             }
             if(next?.state==='pending'&&typeof next?.token==='string'&&next.token){
               if(row.processed?.token!==next.token){
@@ -78,6 +92,9 @@
 
   function childHost(){
     let capture=null,report=null,pending=false,ready=false,protectedIds=new Set();
+    let checkpointCapture=null,checkpointAck=null,checkpointRunning=false,queued=false,queuedSave=false;
+    const lockedIds=new Set();
+    let lastCheckpointState,checkpointSequence=0,inFlight=null;
     let resolveObservationEligible;
     const observationEligible=new Promise(resolve=>{resolveObservationEligible=resolve;});
     const content=()=>document.getElementById?.('app');
@@ -109,6 +126,98 @@
     function configureClose(snapshot,onError){
       if(capture||typeof snapshot!=='function')return false;
       capture=snapshot;report=onError;return true;
+    }
+    function configureCheckpoint(makeSnapshot,acknowledge){
+      if(checkpointCapture||typeof makeSnapshot!=='function'||typeof acknowledge!=='function')return false;
+      checkpointCapture=makeSnapshot;checkpointAck=acknowledge;return true;
+    }
+    const pauseCheckpoint=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+    async function checkpointInvoke(command,args){
+      let failure;
+      for(let attempt=0;attempt<3;attempt++){
+        try{return await invoke(command,args);}
+        catch(err){failure=err;if(attempt<2)await pauseCheckpoint(200*(attempt+1));}
+      }
+      throw failure;
+    }
+    function releaseCheckpoint(flight){
+      for(const row of flight.rows)lockedIds.delete(row.id);
+      inFlight=null;
+    }
+    async function settleCheckpoint(flight){
+      const {token,sequence,snapshot,save}=flight;
+      if(!flight.submitted){
+        try{
+          const returned=await checkpointInvoke('activity_window_submit_checkpoint',{nonce:token,sequence,snapshot,save});
+          if(returned!==token)throw Error('独立窗口检查点标识不匹配。');
+          flight.submitted=true;
+        }catch(error){
+          // A lost submit response is not permission to send a new token.
+          // Probe only our exact session and existing nonce before deciding.
+          try{
+            flight.result=await checkpointInvoke('activity_window_checkpoint_result',{token,consume:false});
+            flight.submitted=true;
+          }catch(probeError){
+            if(String(probeError?.message||probeError).includes('Stale TOP checkpoint receipt')){
+              releaseCheckpoint(flight);throw error;
+            }
+            throw probeError;
+          }
+        }
+      }
+      const began=Date.now();let reported=false;
+      while(flight.result==null){
+        flight.result=await checkpointInvoke('activity_window_checkpoint_result',{token,consume:false});
+        if(flight.result==null){
+          if(!reported&&Date.now()-began>15000){reported=true;report?.('正在等待主窗口确认同步或保存。');}
+          await pauseCheckpoint(350);
+        }
+      }
+      if(!flight.result||typeof flight.result.applied!=='boolean'||typeof flight.result.saved!=='boolean'||typeof flight.result.closeRequested!=='boolean')throw Error('独立窗口检查点回执无效。');
+      if(!flight.handled){
+        if(flight.result.applied===true){
+          for(const row of flight.rows)protectedIds.add(row.id);
+          checkpointAck(flight.rows);
+          lastCheckpointState=flight.state;
+          if(save)report?.(flight.result.saved===true?'工程已保存。':'改动已同步，工程未写入文件。');
+        }else report?.('独立窗口的改动未同步，请检查主窗口。');
+        flight.handled=true;
+      }
+      const receipt=await checkpointInvoke('activity_window_checkpoint_result',{token,consume:true});
+      checkpointSequence=sequence;
+      releaseCheckpoint(flight);
+      return receipt;
+    }
+    async function resumeCheckpoint(){
+      if(!ready||pending||checkpointRunning||!checkpointCapture)return;
+      checkpointRunning=true;
+      try{
+        while((queued||inFlight)&&!pending){
+          if(!inFlight){
+            const save=queuedSave;queued=false;queuedSave=false;
+            const snapshot=checkpointCapture(save);
+            if(!snapshot)continue;
+            const rows=snapshot.artifactDelta?.upserts||[];
+            const state=JSON.stringify(snapshot.pluginState??null);
+            if(!save&&!rows.length&&state===lastCheckpointState)continue;
+            if(new Set(rows.map(row=>row?.id)).size!==rows.length||rows.some(row=>!row?.id||protectedIds.has(row.id)||lockedIds.has(row.id)))
+              throw Error('独立窗口不能覆盖主工程已存在的数据。');
+            const token=win.crypto.randomUUID().replaceAll('-','').toLowerCase();
+            for(const row of rows)lockedIds.add(row.id);
+            inFlight={token,sequence:checkpointSequence+1,rows,state,save,snapshot:{
+              pluginState:snapshot.pluginState??null,artifactDelta:{upserts:rows,removedIds:[]},final:false
+            },submitted:false,handled:false,result:null};
+          }
+          const receipt=await settleCheckpoint(inFlight);
+          if(receipt?.closeRequested===true){queued=false;queuedSave=false;await control('close');break;}
+        }
+      }catch(err){
+        report?.(inFlight?'同步确认暂不可用，保留原检查点；可再次按 Ctrl+S 或关闭窗口重试。':`独立窗口同步失败：${err?.message||err}`);
+      }finally{checkpointRunning=false;}
+    }
+    async function requestCheckpoint(save=false){
+      if(!(inFlight?.save&&save===true)){queued=true;queuedSave||=save===true;}
+      return resumeCheckpoint();
     }
     function rejectClose(message='主窗口未接收改动。独立窗口保持打开。'){
       pending=false;
@@ -163,7 +272,7 @@
     function protectArtifacts(api){
       const allow=id=>{
         if(pending)throw new Error('正在提交独立窗口改动，请稍候。');
-        if(protectedIds.has(id))throw new Error('请在主窗口修改已有工程数据。');
+        if(protectedIds.has(id)||lockedIds.has(id))throw new Error('请在主窗口修改已有工程数据。');
       };
       return Object.assign({},api,{
         add(row,options){allow(row?.id);return api.add(row,options);},
@@ -176,7 +285,7 @@
       });
     }
     return {
-      child:true,observationEligible,configureClose,requestClose,rejectClose,protectArtifacts,loadPackageScript,
+      child:true,observationEligible,configureClose,configureCheckpoint,requestCheckpoint,resumeCheckpoint,requestClose,rejectClose,protectArtifacts,loadPackageScript,
       serializeProject: (base,pluginId)=>win.DKDSPlugins.project.serialize(base,{onlyPlugin:pluginId,strict:true}),
       async getActivityWindowBootstrap(){
         const bootstrap=await invoke('activity_window_bootstrap');
@@ -190,6 +299,7 @@
         if(content())content().inert=false;
         if(document.body?.dataset)document.body.dataset.dkdsNativeTopReady='true';
         if(typeof applyOwnerArtifact==='function')startOwnerArtifactSync(applyOwnerArtifact);
+        if(queued)void requestCheckpoint();
       },
       markActivityWindowFailed:()=>{resolveObservationEligible(false);return invoke('activity_window_failed');},
       getCurrentWindowState:()=>control('state'),minimizeCurrentWindow:()=>control('minimize'),

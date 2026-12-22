@@ -36,8 +36,9 @@ function projectSections(tab=activeProjectTab(),active=tab===activeProjectTab())
     host:{...(tab?.savedProject?.host||{}),...(tab?.projectId?{projectId:tab.projectId}:{}),
       ...(tab?.aiWorkspace?{aiWorkspace:JSON.parse(JSON.stringify(tab.aiWorkspace))}:{})}};
 }
-function makeProject(){
-  const tab=activeProjectTab(),dataModel=preserveSavedMetadata(window.DKDSData.serializeStore(state.artifactStore,{includeTransient:false}),tab?.savedProject);
+function makeProject(tab=activeProjectTab()){
+  const store=tab===activeProjectTab()?state.artifactStore:tab?.artifactStore;
+  const dataModel=preserveSavedMetadata(window.DKDSData.serializeStore(store,{includeTransient:false}),tab?.savedProject);
   const unchanged=tab?.savedProject&&JSON.stringify(comparableProjectData(dataModel))===JSON.stringify(comparableProjectData(tab.savedProject.dataModel));
   // Capture the exact plugin/AI bytes before a native chooser can yield.
   const sections=JSON.parse(JSON.stringify(projectSections(tab)));
@@ -51,9 +52,9 @@ function makeProject(){
   };
 }
 
-let projectSaveChoicePromise=null;
-function chooseProjectSaveMode(){
-  if(projectSaveChoicePromise)return projectSaveChoicePromise;
+let projectSaveChoicePromise=null,projectSaveChoiceTab=null;
+function chooseProjectSaveMode(tab=activeProjectTab()){
+  if(projectSaveChoicePromise)return projectSaveChoiceTab===tab?projectSaveChoicePromise:Promise.resolve(null);
   const dialog=$('#projectSaveChoiceDialog');
   if(!dialog)return Promise.resolve('current');
   const currentBtn=$('#projectSaveCurrentBtn');
@@ -62,7 +63,8 @@ function chooseProjectSaveMode(){
   const closeBtn=$('#projectSaveCloseBtn');
   const hint=$('#projectSaveChoiceHint');
   const projectName=$('#projectSaveChoiceProjectName');
-  const currentName=state.projectPath?projectBaseName(state.projectPath):'';
+  const path=tab===activeProjectTab()?state.projectPath:tab?.projectPath;
+  const currentName=path?projectBaseName(path):'';
   if(projectName){projectName.textContent=currentName||'未命名项目';projectName.title=currentName||'尚未保存到项目文件';}
   if(projectHost()?.isWebClient){
     hint.textContent=currentName
@@ -74,13 +76,14 @@ function chooseProjectSaveMode(){
       : '当前工程尚未保存过。选择“保存当前”时会先要求选择保存位置。';
   }
   dialog.classList.remove('hidden');
+  projectSaveChoiceTab=tab;
   projectSaveChoicePromise=new Promise(resolve=>{
     let settled=false;
     const finish=mode=>{
       if(settled)return;settled=true;
       dialog.classList.add('hidden');
       window.removeEventListener('keydown',onKey,true);
-      projectSaveChoicePromise=null;
+      projectSaveChoicePromise=null;projectSaveChoiceTab=null;
       resolve(mode);
     };
     const onKey=e=>{
@@ -99,28 +102,35 @@ function chooseProjectSaveMode(){
 }
 
 async function saveProject(options={}){
-  const tab=activeProjectTab();
-  const mode=options.mode||await chooseProjectSaveMode();
-  if(activeProjectTab()!==tab)return null;
+  const tab=options.tab||activeProjectTab();
+  if(!tab||!state.projectTabs.includes(tab))return null;
+  // An explicit TOP-originated save must go through the visible normal chooser.
+  // Never fall back to writing current when that UI is missing.
+  if(options.tab&&!options.mode&&!$('#projectSaveChoiceDialog'))return null;
+  const identity=tab.projectId,store=tab===activeProjectTab()?state.artifactStore:tab.artifactStore;
+  const bound=()=>state.projectTabs.includes(tab)&&tab.projectId===identity&&
+    (tab===activeProjectTab()?state.artifactStore:tab.artifactStore)===store;
+  const mode=options.mode||await chooseProjectSaveMode(tab);
+  if(!bound()||(!options.tab&&activeProjectTab()!==tab))return null;
   if(!mode||mode==='cancel')return null;
-  const project=makeProject();
+  const project=makeProject(tab),path=tab===activeProjectTab()?state.projectPath:tab.projectPath;
   // A legacy file gets its ID only on an actual write. Merely opening it or
   // saving unchanged content must not rewrite it or create a spurious revision.
   const comparable=!tab?.savedProject?.host?.projectId&&project.host.projectId?
     {...project,host:{...project.host}}:project;
   if(comparable!==project)delete comparable.host.projectId;
-  if(mode==='current'&&state.projectPath&&tab?.savedProject&&JSON.stringify(comparable)===JSON.stringify(tab.savedProject)){setStatus('工程内容未变化，无需写入。');return state.projectPath;}
+  if(mode==='current'&&path&&tab?.savedProject&&JSON.stringify(comparable)===JSON.stringify(tab.savedProject)){setStatus('工程内容未变化，无需写入。');return path;}
   // Pair the saved bytes with their actual data revision before a file chooser
   // or async write gives further edits (or another tab) a chance to run.
   const checkpoint=deps.projectTabs.captureProjectCheckpoint?.(tab,project,true);
   const saved=await projectHost().saveProject({
     mode,
-    path:state.projectPath,
-    defaultName:state.projectPath?`${projectBaseName(state.projectPath)}.dkds.json`:'dk_data_project.dkds.json',
+    path,
+    defaultName:path?`${projectBaseName(path)}.dkds.json`:'dk_data_project.dkds.json',
     project,
     source:options.source||`core.project.${mode}`
   });
-  if(saved){
+  if(saved&&bound()){
     // A native file chooser can outlive a tab switch. Only update the tab that supplied the bytes.
     if(tab){tab.projectPath=saved;tab.title=projectBaseName(saved);tab.savedProject=JSON.parse(JSON.stringify(project));}
     if(activeProjectTab()===tab){state.projectPath=saved;captureActiveProjectTab();}

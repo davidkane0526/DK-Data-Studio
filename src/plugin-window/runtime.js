@@ -105,8 +105,8 @@
     const edit = window.DKDSPlugins?.edit;
     if ((event.ctrlKey || event.metaKey) && String(event.key || '').toLowerCase() === 's') {
       event.preventDefault();
-      const payload=buildSnapshotPayload(true);
-      if(window.electronAPI?.requestOwnerProjectSave)window.electronAPI.requestOwnerProjectSave(payload||{});
+      if(window.electronAPI?.requestOwnerProjectSave)window.electronAPI.requestOwnerProjectSave(buildSnapshotPayload(true)||{});
+      else if(T&&event.isTrusted===true)void T.requestCheckpoint(true);
       else pushSnapshot(true);
       return;
     }
@@ -585,7 +585,9 @@
   function pushSnapshot(final=false,options={}) {
     clearTimeout(snapshotTimer);
     snapshotTimer = null;
-    if (!bootstrap || bootstrap.prewarm === true || roleTransitionSnapshotTaken || !window.electronAPI?.pushActivityProjectSnapshot) return;
+    if (!bootstrap || bootstrap.prewarm === true || roleTransitionSnapshotTaken) return;
+    if(T){void T.requestCheckpoint(false);return;}
+    if(!window.electronAPI?.pushActivityProjectSnapshot)return;
     try {
       const payload=buildSnapshotPayload(final,options);
       if(payload)window.electronAPI.pushActivityProjectSnapshot(payload);
@@ -596,7 +598,7 @@
 
   function scheduleSnapshot() {
     clearTimeout(snapshotTimer);
-    snapshotTimer = setTimeout(() => pushSnapshot(false), 120);
+    snapshotTimer = setTimeout(() => pushSnapshot(false), T?350:120);
   }
 
   function baseHost() {
@@ -864,6 +866,17 @@
       });
 
       T?.configureClose(()=>buildSnapshotPayload(true,{includeProject:false}),setStatus);
+      T?.configureCheckpoint(save=>{
+        const snapshot=buildSnapshotPayload(false,{includeProject:false,includeArtifacts:false});
+        if(!snapshot)return null;
+        // DKTS finalized run tables have a deterministic run ID and finishedAt.
+        // Do not freeze a mutable in-flight table on a periodic checkpoint.
+        const rows=[...artifactUpserts.values()].filter(row=>row?.transient!==true&&(save||
+          (row.kind==='data.table'&&String(row.id||'').startsWith('dkts:kxci:')&&row.metadata?.dktsRun?.finishedAt)));
+        return {...snapshot,artifactDelta:{upserts:rows.map(clone),removedIds:[]}};
+      },rows=>{
+        for(const row of rows){artifactUpserts.delete(String(row.id));artifactRemovals.delete(String(row.id));}
+      });
       await loadTargetPlugin();
       updates.start();
     } catch (err) {fail(err);}

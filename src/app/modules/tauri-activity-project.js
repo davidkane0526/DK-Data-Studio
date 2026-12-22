@@ -7,10 +7,10 @@ function createTransfer({tab,store,pluginId,activityId,baseline,stillBound,readP
     if(!node||typeof node!=='object'||Array.isArray(node))return node;
     return Object.fromEntries(Object.keys(node).sort().map(name=>[name,node[name]]));
   });
-  const base=key(baseline);
+  let base=key(baseline);
   return snapshot=>{
     if(!stillBound()||snapshot?.projectTabId!==tab.id||snapshot.activityId!==activityId||
-       snapshot.pluginId!==pluginId||snapshot.persistence!=='project'||snapshot.final!==true)
+       snapshot.pluginId!==pluginId||snapshot.persistence!=='project'||typeof snapshot.final!=='boolean')
       throw new Error('原工程已更换，或独立窗口数据不属于该工程。');
     const proposed=snapshot.pluginState,current=readPluginState(),next=key(proposed),now=key(current);
     if(proposed!==null&&(typeof proposed!=='object'||Array.isArray(proposed)))
@@ -33,6 +33,9 @@ function createTransfer({tab,store,pluginId,activityId,baseline,stillBound,readP
     if(!stillBound())throw new Error('独立窗口对应的工程已经更换。');
     if(changePlugin)commitPluginState(structuredClone(proposed),current);
     if(rows.length)store.batch(()=>{for(const row of rows)store.add(draft.get(row.id));});
+    // Advance only to the child state actually accepted. A concurrent owner
+    // edit stays authoritative if the child provided its unchanged baseline.
+    if(proposed!==null&&(changePlugin||next===now))base=next;
     if(changePlugin||rows.length){
       try{changed(rows);}catch(error){console.error('[DKDS Tauri TOP repaint]',error);}
     }

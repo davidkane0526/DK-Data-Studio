@@ -230,6 +230,9 @@ fn start_close(window: WebviewWindow, windows: &ActivityWindows) {
         Ok(CloseAction::Capture) if local_child(&window).is_ok() => {
             let _ = window.eval("void window.DKDSTauriActivityHost?.requestClose?.()");
         }
+        Ok(CloseAction::Wait) if local_child(&window).is_ok() => {
+            let _ = window.eval("void window.DKDSTauriActivityHost?.resumeCheckpoint?.()");
+        }
         _ => {}
     }
 }
@@ -255,10 +258,58 @@ pub async fn activity_window_submit_snapshot(window: WebviewWindow, windows: Sta
 #[tauri::command]
 pub async fn activity_window_take_snapshot(window: WebviewWindow, windows: State<'_, ActivityWindows>, label: String) -> Result<Value, String> {
     local_main(&window)?;
-    let slot = windows.lock()?;
-    Ok(slot.get(&label).map(Session::take).unwrap_or_else(|| json!({"state":"closed"})))
+    let (next,focus) = {
+        let mut slot = windows.lock()?;
+        match slot.get_mut(&label) {
+            Some(session)=>(session.take(),session.take_checkpoint_focus()),
+            None=>(json!({"state":"closed"}),false),
+        }
+    };
+    #[cfg(windows)]
+    if focus && window.app_handle().get_webview_window(&label)
+        .is_some_and(|child| exact_checkpoint_foreground(&child)) {
+        // A one-shot explicit save may hand focus from the same owned child
+        // to its main window. Never raise a window over unrelated foreground.
+        let _=window.set_focus();
+    }
+    #[cfg(not(windows))]
+    let _=focus;
+    Ok(next)
 }
 
+#[cfg(windows)]
+fn exact_checkpoint_foreground(window:&WebviewWindow)->bool {
+    window.hwnd().ok().is_some_and(|h|crate::activity_focus::foreground().is_some_and(|f|f.is_exact(h.0 as usize)))
+}
+#[cfg(not(windows))]
+fn exact_checkpoint_foreground(_window:&WebviewWindow)->bool {false}
+
+#[tauri::command]
+pub async fn activity_window_submit_checkpoint(window: WebviewWindow, windows: State<'_, ActivityWindows>, sequence:u64, nonce:String, snapshot: FinalSnapshot, save: bool) -> Result<String,String> {
+    local_child(&window)?;
+    let replay={
+        let mut slot=windows.lock()?;
+        child_session(window.label(),&mut slot)?.checkpoint_replay(sequence,&nonce)
+    };
+    if save&&!replay&&!exact_checkpoint_foreground(&window){return Err("请在当前独立窗口按 Ctrl+S 保存工程。".into());}
+    let mut slot=windows.lock()?;
+    child_session(window.label(),&mut slot)?.submit_checkpoint(sequence,nonce.clone(),snapshot,save)?;
+    Ok(nonce)
+}
+#[tauri::command]
+pub async fn activity_window_checkpoint_result(window: WebviewWindow, windows: State<'_, ActivityWindows>, token: String, consume: bool) -> Result<Value,String> {
+    local_child(&window)?;
+    let mut slot=windows.lock()?;
+    child_session(window.label(),&mut slot)?.checkpoint_result(&token,consume)
+}
+#[tauri::command]
+pub async fn activity_window_ack_checkpoint(app: AppHandle, window: WebviewWindow, windows: State<'_, ActivityWindows>, label:String, token:String, applied:bool, saved:bool) -> Result<(),String> {
+    local_main(&window)?;
+    let child=app.get_webview_window(&label).ok_or("TOP window no longer exists")?;
+    local_child(&child)?;
+    let mut slot=windows.lock()?;
+    child_session(child.label(),&mut slot)?.ack_checkpoint(&token,applied,saved)
+}
 #[tauri::command]
 pub async fn activity_window_push_owner_artifact(
     window: WebviewWindow, windows: State<'_, ActivityWindows>, label: String, sequence: u64, artifact: Value,

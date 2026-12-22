@@ -139,7 +139,7 @@ async function openTauriActivityWindow(host,tab,activityId){
     activityId,projectTabId:tab.id,title:tab.title,project,
     artifactSnapshot:live?artifactStore.list({includeTransient:true}):null,
     artifactRevision:Number(artifactStore.revision?.()||0)
-  },apply,setStatus,readAppendedArtifact);
+  },apply,setStatus,readAppendedArtifact,()=>stillBound()?saveProject({tab,source:'core.project.top-save'}):null);
 }
 
 async function openPluginActivityWindow(activityId){

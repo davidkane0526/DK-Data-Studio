@@ -62,6 +62,12 @@ pub struct Session {
     bootstrap: Value,
     phase: Phase,
     pending: Option<(String, Value)>,
+    checkpoint: Option<(String, Value, [u8;32])>,
+    checkpoint_receipt: Option<(String, bool, bool, [u8;32])>,
+    last_checkpoint_receipt: Option<(String, bool, bool, bool, [u8;32], u64)>,
+    checkpoint_sequence: u64,
+    close_after_checkpoint: bool,
+    checkpoint_focus_pending: bool,
     live_owner_artifacts: bool,
     owner_ack: u64,
     owner_pending: Option<(u64, Value)>,
@@ -126,6 +132,12 @@ impl Session {
             bootstrap,
             phase: Phase::Loading,
             pending: None,
+            checkpoint: None,
+            checkpoint_receipt: None,
+            last_checkpoint_receipt: None,
+            checkpoint_sequence: 0,
+            close_after_checkpoint: false,
+            checkpoint_focus_pending: false,
             live_owner_artifacts,
             owner_ack: 0,
             owner_pending: None,
@@ -181,6 +193,10 @@ impl Session {
     }
 
     pub fn close(&mut self, now: Instant) -> CloseAction {
+        if self.checkpoint.is_some() || self.checkpoint_receipt.is_some() {
+            self.close_after_checkpoint = true;
+            return CloseAction::Wait;
+        }
         match self.phase {
             Phase::Failed | Phase::Loading => CloseAction::DestroyLoading,
             Phase::Ready => {
@@ -224,6 +240,81 @@ impl Session {
         Ok(())
     }
 
+    // A non-final checkpoint uses the same owner-bound snapshot shape and
+    // rejects destructive deltas. The receipt must be consumed before another
+    // checkpoint or a final close can proceed.
+    pub fn checkpoint_replay(&self, sequence:u64, nonce:&str)->bool {
+        self.checkpoint_sequence==sequence && (self.checkpoint.as_ref().is_some_and(|r|r.0==nonce)
+            || self.checkpoint_receipt.as_ref().is_some_and(|r|r.0==nonce)
+            || self.last_checkpoint_receipt.as_ref().is_some_and(|r|r.0==nonce&&r.5==sequence))
+    }
+    pub fn submit_checkpoint(&mut self, sequence:u64, token:String, snapshot: FinalSnapshot, save: bool) -> Result<(), String> {
+        use sha2::{Digest,Sha256};
+        if sequence==0 || token.len()!=32 || !token.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+            || self.phase != Phase::Ready || snapshot.final_ || self.persistence != "project"
+            || snapshot.artifact_delta.as_ref().is_some_and(|d| {
+                !d.is_object() || !d.get("upserts").is_some_and(Value::is_array)
+                    || !d.get("removedIds").is_some_and(|v| v.as_array().is_some_and(Vec::is_empty))
+            })
+        {
+            return Err("Invalid TOP checkpoint".into());
+        }
+        let payload = json!({
+            "projectTabId":self.tab_id, "activityId":self.activity_id, "pluginId":self.plugin_id,
+            "persistence":self.persistence, "pluginState":snapshot.plugin_state,
+            "artifactDelta":snapshot.artifact_delta, "final":false, "save":save
+        });
+        limit_json(&payload, TRANSFER_LIMIT)?;
+        let digest:[u8;32]=Sha256::digest(serde_json::to_vec(&payload).map_err(|_|"TOP checkpoint encoding failed")?).into();
+        if sequence==self.checkpoint_sequence {
+            let same=self.checkpoint.as_ref().is_some_and(|r|r.0==token&&r.2==digest)
+                || self.checkpoint_receipt.as_ref().is_some_and(|r|r.0==token&&r.3==digest)
+                || self.last_checkpoint_receipt.as_ref().is_some_and(|r|r.0==token&&r.4==digest&&r.5==sequence);
+            return if same {Ok(())}else{Err("Stale or changed TOP checkpoint".into())};
+        }
+        if self.checkpoint_sequence.checked_add(1)!=Some(sequence) || self.checkpoint.is_some() || self.checkpoint_receipt.is_some()
+            || self.last_checkpoint_receipt.as_ref().is_some_and(|r|r.0==token)
+        {return Err("Stale or concurrent TOP checkpoint".into());}
+        self.checkpoint_sequence=sequence;
+        self.checkpoint=Some((token,payload,digest));
+        self.checkpoint_focus_pending=save;
+        Ok(())
+    }
+    pub fn take_checkpoint_focus(&mut self)->bool {
+        std::mem::take(&mut self.checkpoint_focus_pending)
+    }
+    pub fn ack_checkpoint(&mut self, token: &str, applied: bool, saved: bool) -> Result<(), String> {
+        if self.checkpoint_receipt.as_ref().is_some_and(|r|r.0==token&&r.1==applied&&r.2==saved)
+            || self.last_checkpoint_receipt.as_ref().is_some_and(|r|r.0==token&&r.1==applied&&r.2==saved) {
+            return Ok(());
+        }
+        let (_,snapshot,digest)=self.checkpoint.as_ref().filter(|r|r.0==token)
+            .ok_or("Stale TOP checkpoint acknowledgment")?;
+        if saved && (!applied || snapshot["save"] != true) {
+            return Err("Invalid TOP save acknowledgment".into());
+        }
+        let digest=*digest;
+        self.checkpoint=None;
+        self.checkpoint_focus_pending=false;
+        self.checkpoint_receipt=Some((token.to_owned(),applied,saved,digest));
+        Ok(())
+    }
+    pub fn checkpoint_result(&mut self, token: &str, consume: bool) -> Result<Value, String> {
+        if self.checkpoint.as_ref().is_some_and(|r|r.0==token) {return Ok(Value::Null);}
+        if let Some((_,applied,saved,close,_,_))=self.last_checkpoint_receipt.as_ref().filter(|r|r.0==token){
+            return Ok(json!({"applied":applied,"saved":saved,"closeRequested":close}));
+        }
+        let (_,applied,saved,digest)=self.checkpoint_receipt.as_ref().filter(|r|r.0==token)
+            .ok_or("Stale TOP checkpoint receipt")?;
+        let out=json!({"applied":applied,"saved":saved,"closeRequested":self.close_after_checkpoint});
+        if consume {
+            self.last_checkpoint_receipt=Some((token.to_owned(),*applied,*saved,self.close_after_checkpoint,*digest,self.checkpoint_sequence));
+            self.checkpoint_receipt=None;
+            self.close_after_checkpoint=false;
+        }
+        Ok(out)
+    }
+
     pub fn push_owner_artifact(&mut self, sequence: u64, artifact: Value) -> Result<(), String> {
         if self.phase != Phase::Ready || !self.live_owner_artifacts || self.owner_pending.is_some()
             || sequence == 0 || self.owner_ack.checked_add(1) != Some(sequence)
@@ -254,7 +345,11 @@ impl Session {
         if let Some((token, snapshot)) = &self.pending {
             return json!({ "state":"pending", "token":token, "snapshot":snapshot });
         }
-        let can_send = self.live_owner_artifacts && self.phase == Phase::Ready && self.owner_pending.is_none();
+        if let Some((token,snapshot,_))=&self.checkpoint {
+            return json!({"state":"checkpoint","token":token,"snapshot":snapshot});
+        }
+        let can_send = self.live_owner_artifacts && self.phase == Phase::Ready && self.owner_pending.is_none()
+            && self.checkpoint_receipt.is_none();
         json!({ "state":"open", "canSendOwnerArtifact":can_send, "ownerArtifactAck":self.owner_ack })
     }
 
@@ -293,6 +388,46 @@ mod tests {
             artifact_delta: Some(json!({"upserts": [], "removedIds": if removed {vec!["previous"]} else {vec![]} })),
             final_: true,
         }
+    }
+    #[test]
+    fn non_final_checkpoint_binds_tab_ack_and_close_to_the_same_session() {
+        let mut a=sample();let mut b=sample();
+        let token="a".repeat(32);
+        assert!(a.start_result(true));assert!(b.start_result(true));
+        let output=||FinalSnapshot{final_:false,..output(false)};
+        a.submit_checkpoint(1,token.clone(),output(),true).unwrap();
+        a.submit_checkpoint(1,token.clone(),output(),true).unwrap();
+        assert!(a.submit_checkpoint(1,token.clone(),output(),false).is_err());
+        assert!(a.submit_checkpoint(2,"b".repeat(32),output(),true).is_err());
+        let taken=a.take();assert_eq!(taken["state"],"checkpoint");
+        assert_eq!(taken["snapshot"]["projectTabId"],"tab-1");
+        assert_eq!(taken["snapshot"]["save"],true);
+        assert!(a.take_checkpoint_focus());assert!(!a.take_checkpoint_focus());
+        assert!(b.ack_checkpoint(&token,true,true).is_err());
+        assert!(a.ack_checkpoint("bad",true,true).is_err());
+        assert_eq!(a.close(Instant::now()),CloseAction::Wait);
+        assert!(a.checkpoint_result(&token,false).unwrap().is_null());
+        a.ack_checkpoint(&token,true,true).unwrap();
+        assert_eq!(a.checkpoint_result(&token,false).unwrap()["saved"],true);
+        assert_eq!(a.close(Instant::now()),CloseAction::Wait);
+        assert_eq!(a.checkpoint_result(&token,true).unwrap()["closeRequested"],true);
+        assert_eq!(a.checkpoint_result(&token,true).unwrap()["closeRequested"],true);
+        a.submit_checkpoint(1,token.clone(),output(),true).unwrap();
+        assert!(a.submit_checkpoint(1,token,output(),false).is_err());
+        assert_eq!(a.close(Instant::now()),CloseAction::Capture);
+    }
+    #[test]
+    fn checkpoint_rejects_deletion_final_and_forged_save_ack() {
+        let mut a=sample();let token="a".repeat(32);assert!(a.start_result(true));
+        assert!(a.submit_checkpoint(1,token.clone(),FinalSnapshot{final_:false,..output(true)},false).is_err());
+        assert!(a.submit_checkpoint(1,token.clone(),output(false),false).is_err());
+        a.submit_checkpoint(1,token.clone(),FinalSnapshot{final_:false,..output(false)},false).unwrap();
+        assert!(a.ack_checkpoint(&token,true,true).is_err());
+        a.ack_checkpoint(&token,true,false).unwrap();
+        assert_eq!(a.checkpoint_result(&token,true).unwrap()["saved"],false);
+        assert_eq!(a.take()["state"],"open");
+        a.submit_checkpoint(2,"b".repeat(32),FinalSnapshot{final_:false,..output(false)},false).unwrap();
+        assert!(a.submit_checkpoint(1,token,FinalSnapshot{final_:false,..output(false)},false).is_err());
     }
     #[test]
     fn final_snapshot_cannot_supply_its_own_project_identity() {
