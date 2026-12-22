@@ -100,6 +100,15 @@ function createRuntimeHarness({externalPackage=null,auxiliary=false}={}){
   const openAnalysisPage=id=>{const page=elements.get(String(id));if(page)page.classList.remove('hidden');return !!page;};
   vm.runInContext(read('sdk/platform-presentation-contract.js'),context,{filename:'platform-presentation-contract.js'});
   vm.runInContext(read('src/core/plugins/contract-runtime.js'),context,{filename:'plugin-contract-runtime.js'});
+  if(auxiliary){
+    // Execute the exact canonical protection script promised by this desktop
+    // child document. Do not provide a fake capability or guard.
+    const html=read('src/plugin-window/index.html');
+    const policy='<script src="../core/host/automation-data-policy.js"></script>';
+    assert.equal(html.split(policy).length,2,'Dedicated TOP must declare the shared data-protection policy once.');
+    assert(html.indexOf(policy)<html.indexOf('<script defer src="./runtime.js"></script>'),'Data protection must be available before TOP startup.');
+    vm.runInContext(read('src/core/host/automation-data-policy.js'),context,{filename:'automation-data-policy.js'});
+  }
   vm.runInContext(read('src/core/execution/task-runtime.js'),context,{filename:'task-runtime.js'});
   vm.runInContext(read('src/generated/runtime/plugin-kernel.js'),context,{filename:'plugin-kernel.js'});
   context.DKDSPlugins.configure({appVersion:'3.70.2',isAuxiliaryWindow:auxiliary,isWebClient:false,getActiveProjectTab:()=>({pluginState:{}}),captureActiveProjectTab:()=>{},openAnalysisPage,setStatus:()=>{}});
@@ -162,6 +171,25 @@ async function expectAbort(promise,label){
 
   // Dedicated renderer: reproduce plugin-window packaged activation order.
   const dedicated=createRuntimeHarness({auxiliary:true});
+  // DKTS declares this Core requirement in its signed manifest. Exercise the
+  // actual generated Plugin API and runtime contract in the dedicated host.
+  let protectedRuntime;
+  const protectionId='com.dkds.fixture.top-protection';
+  dedicated.P.define({id:protectionId,name:'TOP protection fixture',version:'1.0.0',apiVersion:'1.19.0',
+    pluginType:'extension',entry:'plugin.js',requiresCore:['runtime.automation-data-protection']},
+    ctx=>{protectedRuntime=ctx.runtime;});
+  await dedicated.P.manager.enable(protectionId);
+  assert(dedicated.P.manager.get(protectionId)?.active,'Protected TOP contract must activate.');
+  assert.equal(protectedRuntime.isAuxiliaryWindow,true);
+  assert.equal(protectedRuntime.supportsExistingDataProtection,true);
+  // Emulate the branded DKTS product flag without replacing the real policy.
+  dedicated.context.DKDSProduct=Object.freeze({protectExistingData:true});
+  const guard=dedicated.context.DKDSAutomationDataPolicy;
+  const denied={code:'EXISTING_DATA_PROTECTED'};
+  assert.throws(()=>guard.check(null,'data.artifacts.remove',{id:'old'},{readOnly:false}),denied);
+  assert.throws(()=>guard.beforePublish(null,{get:id=>id==='old'?{}:null},'old'),denied);
+  assert.doesNotThrow(()=>guard.beforePublish(null,{get:()=>null},'new'));
+  assert.doesNotThrow(()=>guard.check(null,'data.read',{}, {readOnly:true}));
   for(const file of windowSpec.packageScripts||[windowSpec.entry]){
     const script=dedicated.document.createElement('script');script.dataset.dkdsExternalWindow=`${fixtureId}/${file}`;script.textContent=pkg.files[file];dedicated.document.head.appendChild(script);script.remove();
   }

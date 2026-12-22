@@ -1,6 +1,6 @@
 {
   "name": "dk-data-studio-mobile",
-  "version": "3.72.88",
+  "version": "3.72.89",
   "private": true,
   "main": "index.ts",
   "scripts": {

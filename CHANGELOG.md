@@ -1,3 +1,7 @@
+# 3.72.89
+
+- Load the canonical existing-data protection policy in dedicated desktop plugin windows so DKTS and other protected plugin contracts can activate.
+
 # 3.72.88
 
 - Simplify desktop status-bar customization: use the right-click menu for visibility and ordering; preserve web and mobile interactions.
