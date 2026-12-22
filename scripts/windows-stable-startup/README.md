@@ -5,7 +5,9 @@ Benchmark workflow patch is additive to experimental source b08c1d6; binaries re
 Exact asset IDs, sizes and SHA-256 from [DKDS
 v3.72.85](https://github.com/davidkane0526/DK-Data-Studio/releases/tag/v3.72.85)
 and [DKTS v0.3.124/a540](https://github.com/davidkane0526/DK-Test-Studio/releases/tag/dkts-v0.3.124-a540).
-Setup and Portable are public official stable artifacts, not branch builds.
+Setup and Portable are public official pinned release artifacts, not branch builds.
+Both exact GitHub Releases are marked prerelease. Verify that status, non-draft
+status and the exact lightweight tag commit along with each pinned asset.
 Runtime reports Authenticode truthfully: official pinned digest is not a
 signature; invalid signature or differing pair provenance aborts. No
 secrets, antivirus changes, app bundle/source edits, signing or user data.

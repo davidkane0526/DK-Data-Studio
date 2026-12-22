@@ -215,10 +215,15 @@ function Sample([string]$kind) {
         }
     }finally{Restore-Profile $original;Stop-Owned}
 }
-$metaUri="https://api.github.com/repos/davidkane0526/$($release.repo)/releases/$($release.release)"
-$meta=Invoke-RestMethod -Uri $metaUri -TimeoutSec 40 -Headers @{'Accept'='application/vnd.github+json';'X-GitHub-Api-Version'='2022-11-28'}
-if($meta.id -ne $release.release -or $meta.tag_name -cne $release.tag -or $meta.target_commitish -cne $release.commit -or $meta.draft -or $meta.prerelease){
-    throw 'Official stable release identity mismatch.'
+$api="https://api.github.com/repos/davidkane0526/$($release.repo)"
+$headers=@{'Accept'='application/vnd.github+json';'X-GitHub-Api-Version'='2022-11-28'}
+$meta=Invoke-RestMethod -Uri "$api/releases/$($release.release)" -TimeoutSec 40 -Headers $headers
+if($meta.id -ne $release.release -or $meta.tag_name -cne $release.tag -or $meta.target_commitish -cne $release.commit -or $meta.draft -isnot [bool] -or $meta.draft -ne $false -or $meta.prerelease -isnot [bool] -or $release.prerelease -isnot [bool] -or $meta.prerelease -ne $release.prerelease){
+    throw 'Official pinned release identity mismatch.'
+}
+$tagRef=Invoke-RestMethod -Uri "$api/git/ref/tags/$($release.tag)" -TimeoutSec 40 -Headers $headers
+if($tagRef.ref -cne "refs/tags/$($release.tag)" -or $tagRef.object.type -cne 'commit' -or $tagRef.object.sha -cne $release.commit){
+    throw 'Official pinned release tag commit mismatch.'
 }
 $paths.portable=GetPin 'portable'
 $paths.setup=GetPin 'setup'
