@@ -1,5 +1,5 @@
 // Installed, user-confirmed ZIPs are separate from earlier staging receipts.
-use crate::{plugin_revision, plugin_stage::{self, Candidate, PackageSummary}};
+use crate::{plugin_revision, plugin_stage::{self, Candidate, PackageSummary, VerifiedCatalogPackage}, plugin_zip::PluginZip};
 use serde::Serialize;
 use serde_json::Value;
 use std::{
@@ -86,10 +86,10 @@ impl InstalledPlugins {
         let mut session = self.lock()?;
         if session.errors.is_none() {
             let (candidates, mut errors) = scan(app_dir, builtins)?;
-            let usable = candidates.iter().map(|p| p.summary().id.to_ascii_lowercase()).collect::<BTreeSet<_>>();
+            let usable = candidates.iter().map(|p| p.summary.id.to_ascii_lowercase()).collect::<BTreeSet<_>>();
             for c in candidates {
-                let id = c.summary().id.to_ascii_lowercase();
-                match checked(&c,builtins,&usable) {
+                let id = c.summary.id.to_ascii_lowercase();
+                match checked(&c.summary,c.decoded,builtins,&usable) {
                     Ok(loaded) => { session.rows.insert(id,loaded); }
                     Err(error) => errors.push(EntryError { file:id,error }),
                 }
@@ -150,8 +150,8 @@ impl InstalledPlugins {
         if actual.revision() != approved.revision() { return Err("插件已变化，请重新选择 ZIP。".into()); }
         let (known, _) = scan(app_dir,builtins)?;
         if !matches!(&actual, Plan::Update(_)) && known.len() >= LIMIT { return Err("预览最多安装 16 个外部插件。".into()); }
-        let ids = known.iter().map(|c|c.summary().id.to_ascii_lowercase()).collect();
-        let prepared = checked(&candidate,builtins,&ids)?;
+        let ids = known.iter().map(|c|c.summary.id.to_ascii_lowercase()).collect();
+        let prepared = checked(candidate.summary(),candidate.files().clone(),builtins,&ids)?;
         let id = candidate.summary().id.to_ascii_lowercase();
         match actual {
             Plan::New => persist(&root, &candidate)?,
@@ -175,10 +175,10 @@ impl InstalledPlugins {
         let target = plugin_revision::read(&absolute,id,builtins)?.ok_or("插件已安排卸载。")?;
         if target.summary().id != id { return Err("插件 ID 大小写与已安装版本不一致。".into()); }
         let (known, _) = scan(app_dir,builtins)?;
-        for c in known.iter().filter(|c| c.summary().id != id) {
-            if c.files()?.manifest["pluginDependencies"].as_array().is_some_and(|deps|
+        for c in known.iter().filter(|c| c.summary.id != id) {
+            if c.decoded.manifest["pluginDependencies"].as_array().is_some_and(|deps|
                 deps.iter().any(|dep|dep["id"].as_str().is_some_and(|d| d.eq_ignore_ascii_case(id)))) {
-                return Err(format!("请先卸载依赖此插件的 {}。",c.summary().name));
+                return Err(format!("请先卸载依赖此插件的 {}。",c.summary.name));
             }
         }
         if let Some(expected) = expected {
@@ -244,7 +244,7 @@ fn persist(root: &Path, candidate: &Candidate) -> Result<(),String> {
     Ok(())
 }
 
-fn scan(app_dir: &Path,builtins: &BTreeSet<String>) -> Result<(Vec<Candidate>,Vec<EntryError>),String> {
+fn scan(app_dir: &Path,builtins: &BTreeSet<String>) -> Result<(Vec<VerifiedCatalogPackage>,Vec<EntryError>),String> {
     let root=app_dir.join(STORE);
     match fs::symlink_metadata(&root) {
         Err(e) if e.kind()==std::io::ErrorKind::NotFound => return Ok((vec![],vec![])),
@@ -264,7 +264,7 @@ fn scan(app_dir: &Path,builtins: &BTreeSet<String>) -> Result<(Vec<Candidate>,Ve
         if !plugin_stage::wire_id(&id) || id!=id.to_ascii_lowercase() { continue; }
         if candidates.len()>=LIMIT {return Err("本地已安装插件超过预览数量限制。".into());}
         match plugin_revision::read(&dir.path(),&id,builtins) {
-            Ok(Some(c))=>candidates.push(c),
+            Ok(Some(c))=>candidates.push(c.into_catalog()),
             Ok(None)=>(),
             Err(error)=>errors.push(EntryError{file:id,error}),
         }
@@ -272,8 +272,7 @@ fn scan(app_dir: &Path,builtins: &BTreeSet<String>) -> Result<(Vec<Candidate>,Ve
     Ok((candidates,errors))
 }
 
-fn checked(c:&Candidate,builtins:&BTreeSet<String>,installed:&BTreeSet<String>) -> Result<Loaded,String> {
-    let view=c.files()?;
+fn checked(summary:&PackageSummary,view:PluginZip,builtins:&BTreeSet<String>,installed:&BTreeSet<String>) -> Result<Loaded,String> {
     let manifest=view.manifest;
     if manifest["systemCritical"].as_bool()==Some(true) {
         return Err("外部插件不能声明为系统组件。".into());
@@ -281,7 +280,7 @@ fn checked(c:&Candidate,builtins:&BTreeSet<String>,installed:&BTreeSet<String>) 
     if manifest["pluginDependencies"].as_array().is_some_and(|deps|deps.iter().any(|dep|{
         dep["id"].as_str().is_none_or(|id| {
             let id=id.to_ascii_lowercase();
-            id==c.summary().id.to_ascii_lowercase() || (!builtins.contains(&id) && !installed.contains(&id))
+            id==summary.id.to_ascii_lowercase() || (!builtins.contains(&id) && !installed.contains(&id))
         })
     })) {return Err("缺少当前预览已安装的插件依赖。".into());}
     let mut declared=BTreeSet::new();
@@ -293,7 +292,7 @@ fn checked(c:&Candidate,builtins:&BTreeSet<String>,installed:&BTreeSet<String>) 
     getrandom::fill(&mut random).map_err(|_| "不能建立插件脚本会话。".to_string())?;
     let token=random.iter().map(|b|format!("{b:02x}")).collect::<String>();
     let script_base=format!("{ORIGIN}{token}/");
-    Ok(Loaded { token, digest:c.summary().sha256.clone(), declared, package: Package {manifest,files:view.files,script_base} })
+    Ok(Loaded { token, digest:summary.sha256.clone(), declared, package: Package {manifest,files:view.files,script_base} })
 }
 
 #[cfg(test)]
@@ -318,7 +317,15 @@ mod tests {
         assert!(store.script("main","/bad-token/entry.js").is_none());
         assert!(store.script("main",&format!("{path}?arbitrary")).is_none());
         let fresh=InstalledPlugins::default();
+        let before=crate::plugin_zip::test_read_count();
         let p2=fresh.list(&root,&known).unwrap().packages.remove(0);
+        assert_eq!(crate::plugin_zip::test_read_count()-before,1,"one verification per cold installed ZIP");
+        let fresh_path=format!("/{}{}",p2.script_base.strip_prefix(ORIGIN).unwrap(),entry);
+        for _ in 0..3 {
+            assert_eq!(fresh.list(&root,&known).unwrap().packages.len(),1);
+            assert!(fresh.script("main",&fresh_path).is_some());
+        }
+        assert_eq!(crate::plugin_zip::test_read_count()-before,1,"warm catalog and script lookups reuse verified data");
         assert_eq!(p2.manifest,p.manifest);
         assert_ne!(p2.script_base,p.script_base);
         assert!(fresh.script("main",&path).is_none());

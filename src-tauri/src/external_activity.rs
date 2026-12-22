@@ -122,7 +122,7 @@ mod tests {
     fn derives_grant_from_approved_zip_without_returning_script_source_in_the_bootstrap(){
         let bytes=STANDARD.decode(include_str!("../../tests/fixtures/tauri-format2-top-sample.b64").trim()).unwrap();
         let candidate=plugin_stage::verify(bytes,&BTreeSet::new()).unwrap();
-        let p=candidate.files().unwrap();
+        let p=candidate.files();
         let token="c".repeat(48);
         let w=ExternalActivity::make(&p.manifest,&p.files,token.clone()).unwrap();
         assert_eq!(w.spec["artifactHydration"],"live");

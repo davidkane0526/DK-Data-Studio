@@ -22,13 +22,23 @@ pub struct PackageSummary {
 pub struct Candidate {
     summary: PackageSummary,
     bytes: Vec<u8>,
+    decoded: plugin_zip::PluginZip,
+}
+
+pub(crate) struct VerifiedCatalogPackage {
+    pub(crate) summary: PackageSummary,
+    pub(crate) decoded: plugin_zip::PluginZip,
 }
 
 impl Candidate {
     pub fn summary(&self) -> &PackageSummary { &self.summary }
-    pub fn files(&self) -> Result<plugin_zip::PluginZip, String> { plugin_zip::read(&self.bytes) }
+    pub fn files(&self) -> &plugin_zip::PluginZip { &self.decoded }
     pub fn bytes(&self) -> &[u8] { &self.bytes }
     pub fn into_bytes(self) -> Vec<u8> { self.bytes }
+    // Catalog callers have no need to hold a second copy of the original ZIP.
+    pub(crate) fn into_catalog(self) -> VerifiedCatalogPackage {
+        VerifiedCatalogPackage { summary:self.summary, decoded:self.decoded }
+    }
 }
 
 pub(crate) fn wire_id(id: &str) -> bool {
@@ -67,7 +77,7 @@ pub fn verify(bytes: Vec<u8>, bundled_ids: &BTreeSet<String>) -> Result<Candidat
         api_version: text_field(m, "apiVersion")?.into(), assets: pkg.files.len(),
         sha256: format!("{:x}", Sha256::digest(&bytes)),
     };
-    Ok(Candidate { summary, bytes })
+    Ok(Candidate { summary, bytes, decoded:pkg })
 }
 
 pub(crate) fn ordinary_dir(path: &Path) -> Result<(), String> {
@@ -148,7 +158,8 @@ mod tests {
         let other = tempfile::tempdir().unwrap();
         std::os::unix::fs::symlink(other.path(), root.path().join("plugin-staging")).unwrap();
         let candidate = Candidate { summary: PackageSummary { id:"example.test".into(), name:"test".into(),
-            version:"1.0.0".into(), api_version:"1.19.0".into(), assets:1, sha256:"".into() }, bytes: vec![] };
+            version:"1.0.0".into(), api_version:"1.19.0".into(), assets:1, sha256:"".into() }, bytes: vec![],
+            decoded:plugin_zip::PluginZip{manifest:Value::Null,files:Default::default()} };
         assert!(commit(root.path(), candidate).is_err());
         assert!(other.path().read_dir().unwrap().next().is_none());
     }

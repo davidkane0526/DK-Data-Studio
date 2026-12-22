@@ -12,6 +12,7 @@ const MAX_TOTAL: usize = 8 * 1024 * 1024;
 const DESCRIPTOR: &str = "plugin.json";
 const INTEGRITY: &str = "integrity.json";
 
+#[derive(Clone)]
 pub struct PluginZip {
     pub manifest: Value,
     pub files: BTreeMap<String, String>,
@@ -324,7 +325,15 @@ fn metadata_cost(value: &Value) -> usize {
     }
 }
 
+#[cfg(test)]
+thread_local! { static READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
+
+#[cfg(test)]
+pub(crate) fn test_read_count() -> usize { READS.with(std::cell::Cell::get) }
+
 pub fn read(bytes: &[u8]) -> Result<PluginZip, String> {
+    #[cfg(test)]
+    READS.with(|count|count.set(count.get()+1));
     let entries = unpack(bytes)?;
     let file = |name| entries.iter().find(|e| e.name == name).map(|e| e.data).expect("checked entries");
     let inventory = entries.iter().filter(|e| e.name != INTEGRITY).map(|e| {

@@ -219,7 +219,7 @@ pub(crate) async fn plugin_authoring_build(
     let (bytes, manifest) = blocking(move || {
         let bytes = session.build(&function_id).map_err(str::to_owned)?;
         let candidate = plugin_stage::verify(bytes, &builtins())?;
-        let manifest = candidate.files()?.manifest;
+        let manifest = candidate.files().manifest.clone();
         Ok((Arc::new(candidate.into_bytes()), manifest))
     })
     .await?;
