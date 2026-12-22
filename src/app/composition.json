@@ -23,6 +23,10 @@
       "path": "src/app/modules/import-stream-runtime.js"
     },
     {
+      "id": "app/import-directory-runtime",
+      "path": "src/app/modules/import-directory-runtime.js"
+    },
+    {
       "id": "app/import-workbench",
       "path": "src/app/modules/import-workbench.js"
     },
