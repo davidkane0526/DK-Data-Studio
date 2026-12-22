@@ -1,0 +1,117 @@
+'use strict';
+const fs=require('node:fs'),path=require('node:path');
+const APP_ID='com.dk.datastudio.lanfollowerproof';
+const APP_URL='http://tauri.localhost/src/index.html?dkdsNativeOwner=1';
+function replaceInFactory(runtime,id,needle,replacement){
+ const rows=runtime.split('\n'),header='    '+JSON.stringify(id)+':function(module,exports,require){';
+ const matches=rows.flatMap((row,i)=>row.replace(/\r$/,'')===header?[i]:[]);
+ if(matches.length!==1)throw Error('Unique generated factory required: '+id);
+ const begin=matches[0]+1;
+ const end=rows.findIndex((row,i)=>i>=begin&&/^    \},?\r?$/.test(row));
+ if(end<begin||rows.slice(begin,end).some(row=>!row.startsWith('      ')))throw Error('Unexpected Core factory framing: '+id);
+ const source=rows.slice(begin,end).map(row=>row.slice(6).replace(/\r$/,''));
+ const at=source.flatMap((row,i)=>row===needle?[i]:[]);
+ if(at.length!==1)throw Error('Unique proof staging hook required: '+needle);
+ source.splice(at[0],1,...replacement.split('\n'));
+ rows.splice(begin,end-begin,...source.map(row=>'      '+row));
+ return rows.join('\n');
+}
+function instrument(runtime){
+ const mount='  mountProjectTab(initialTab);';
+ let result=replaceInFactory(runtime,'app/startup',mount,mount+`
+  if(window===window.top&&location.href===${JSON.stringify(APP_URL)}){
+    initialTab.title='Disposable LAN project';
+    initialTab.pluginState['com.dkts.keithley-4200']={settings:{
+      routines:[{id:'f',name:'Fixture workflow'}],
+      pages:Array.from({length:35},(_,i)=>({id:'test-'+i,routineId:'f',name:'Fixture test '+i,
+        template:i===34?'pmu-smu-hybrid':'smu-list-pulse'}))
+    }};
+    const store=state.artifactStore,D=window.DKDSData,rows=103;
+    const specimen=(i)=>D.createTable({id:'proof-iv-'+i,name:'Synthetic I-V '+i,semanticType:'science.transport.iv',
+      metadata:{importedSource:true,importerId:'flexible-text'},
+      lineage:{producer:'builtin.flexible-import',role:'source',operation:'import'},
+      columns:[
+        {id:'voltage',key:'Vd',unit:'V',role:'x',values:Array.from({length:rows},(_,n)=>i*1000+n)},
+        {id:'current',key:'Id',unit:'A',role:'y',values:Array.from({length:rows},(_,n)=>-(n+1))},
+        {id:'serial-private',key:'sourceLine',unit:'',role:'index',name:'Hidden sentinel',metadata:{visibility:'private'},values:Array.from({length:rows},()=>663919)}
+      ]});
+    for(let i=0;i<9;i++)store.upsert(specimen(i));
+    let advanced=false;
+    Object.defineProperty(window,'__dkdsLanProofFixture',{value:Object.freeze({
+      advance(){
+        if(advanced||state.artifactStore!==store)return false;
+        const buf=store.columnBuffer('proof-iv-8','voltage');
+        if(!store.transactColumn(buf,v=>{v[102]=987654;}).changed)return false;
+        store.upsert(specimen(9));advanced=true;return true;
+      },
+      snapshot(){
+        if(state.artifactStore!==store)return null;
+        const headers=store.listReadOnlyTableHeaders({limit:128}),tables=headers.filter(row=>row.id.startsWith('proof-iv-')).map(row=>({
+          id:row.id,revision:row.revision,lifetime:row.lifetime,count:row.rowCount,fingerprint:store.fingerprint(row.id)
+        }));
+        const target=tables.find(row=>row.id==='proof-iv-8');
+        const last=target?store.readColumnRangeByExactId(target.id,'voltage',{start:102,limit:1,revision:target.revision}):null;
+        const sentinel=target?store.readColumnRangeByExactId(target.id,'serial-private',{start:102,limit:1,revision:target.revision}):null;
+        return {revision:store.revision(),tables,last:last?.values?.[0],privateIntact:sentinel?.values?.[0]===663919};
+      },
+      settings(port){
+        if(!Number.isInteger(port)||port<49152||port>65535)return false;
+        const addr=document.getElementById('lanWebBindAddress');
+        if(![...addr.options].some(o=>o.value==='127.0.0.1'))return false;
+        addr.value='127.0.0.1';
+        document.getElementById('lanWebPort').value=String(port);
+        document.getElementById('lanWebEnabled').checked=true;
+        document.getElementById('lanWebNoKey').checked=false;
+        return true;
+      }
+    })});
+  }`);
+ result=replaceInFactory(result,'app/floating-docks','setTimeout(()=>{void checkUpdatesOnStartup();},2000);',
+  '/* Hosted fixture: do not poll production update services. */');
+ return result;
+}
+// Only the already-approved loopback URL is handed to a disposable
+// explicit Edge profile. Production ShellExecute has its own independent
+// proof and is deliberately not asserted by this stronger auth/data fixture.
+function instrumentLauncher(rust) {
+ const call='}else if let Err(error)=open_browser(&url) {';
+ if(rust.split(call).length!==2)throw Error('Unique local follower launch seam required');
+ const proof=`
+#[cfg(windows)]
+fn launch_fixture_edge_for_follower(app: &AppHandle, url: &str) -> Result<(), String> {
+    let denied = || "Disposable follower launcher refused input.".to_owned();
+    if app.config().identifier != "com.dk.datastudio.lanfollowerproof"
+        || std::env::var("GITHUB_ACTIONS").as_deref() != Ok("true")
+        || std::env::var("RUNNER_ENVIRONMENT").as_deref() != Ok("github-hosted") { return Err(denied()); }
+    let (port, tail)=url.strip_prefix("http://127.0.0.1:").and_then(|v|v.split_once('/')).ok_or_else(denied)?;
+    let port: u16=port.parse().map_err(|_|denied())?;
+    let token=tail.strip_prefix("desktop-project#view=").and_then(|v|v.strip_suffix("&mode=project")).ok_or_else(denied)?;
+    if port<49152||token.len()!=48||!token.bytes().all(|b|b.is_ascii_digit()||(b'a'..=b'f').contains(&b)){return Err(denied());}
+    let root=std::fs::canonicalize(std::env::var_os("RUNNER_TEMP").ok_or_else(denied)?).map_err(|_|denied())?;
+    let profile=std::fs::canonicalize(std::env::var_os("DKDS_FIXTURE_EDGE_PROFILE").ok_or_else(denied)?).map_err(|_|denied())?;
+    if !profile.starts_with(&root)||profile==root||!profile.is_dir(){return Err(denied());}
+    let edge=std::path::PathBuf::from(std::env::var_os("ProgramFiles(x86)").ok_or_else(denied)?)
+        .join("Microsoft").join("Edge").join("Application").join("msedge.exe");
+    if !edge.is_absolute()||!edge.is_file(){return Err(denied());}
+    let mut profile_flag=std::ffi::OsString::from("--user-data-dir=");
+    profile_flag.push(profile.as_os_str());
+    std::process::Command::new(edge).arg(profile_flag).arg("--new-tab").arg(url).spawn().map_err(|_|denied())?;
+    Ok(())
+}
+`;
+ return rust.replace(call,'}else if let Err(error)=launch_fixture_edge_for_follower(&app,&url) {')+proof;
+}
+function stage(){
+ if(process.platform!=='win32'||process.env.GITHUB_ACTIONS!=='true'||process.env.RUNNER_ENVIRONMENT!=='github-hosted')throw Error('Hosted Windows only.');
+ const overlay=path.resolve(process.argv[2]),f='dist/tauri-web/src/generated/runtime/app.js';
+ const conf=JSON.parse(fs.readFileSync('src-tauri/tauri.conf.json','utf8'));
+ const main=conf.app.windows.find(row=>row.label==='main');
+ if(main?.url!=='src/index.html'||main.visible!==false)throw Error('Unexpected main configuration');
+ const newWindows=conf.app.windows.map(row=>row===main?{...row,title:'DKDS Disposable LAN Witness'}:row);
+ fs.writeFileSync(overlay,JSON.stringify({identifier:APP_ID,app:{windows:newWindows}}),{flag:'wx'});
+ fs.writeFileSync(f,instrument(fs.readFileSync(f,'utf8')));
+ const launcher='src-tauri/src/lan_web_ipc.rs';
+ fs.writeFileSync(launcher,instrumentLauncher(fs.readFileSync(launcher,'utf8')));
+}
+if(require.main===module)stage();
+module.exports={instrument,instrumentLauncher};
