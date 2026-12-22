@@ -37,8 +37,29 @@ jobs:
           $env:DKDS_NAV_PROFILE = Join-Path $env:RUNNER_TEMP ("dkds-nav-" + [Guid]::NewGuid().ToString("N"))
           if (Test-Path $env:DKDS_NAV_PROFILE) { throw 'Unexpected existing Tauri profile.' }
           $log = Join-Path $env:RUNNER_TEMP ("dkds-nav-log-" + [Guid]::NewGuid().ToString("N") + ".txt")
-          cargo +stable run --locked --manifest-path tests/fixtures/webview2-navigation-proof/Cargo.toml --features tauri-observe-only --bin tauri-native-observe 2>&1 | Tee-Object -FilePath $log
-          if ($LASTEXITCODE -ne 0) { throw 'Real Tauri WebView2 fixture did not pass.' }
+          $manifest = 'tests/fixtures/webview2-navigation-proof/Cargo.toml'
+          $target = 'x86_64-pc-windows-msvc'
+          $buildRoot = Join-Path $env:RUNNER_TEMP 'dkds-native-nav-release'
+          rustc +stable -vV
+          cargo +stable build --locked --release --target $target --target-dir $buildRoot --manifest-path $manifest --features tauri-observe-only --bin tauri-native-observe
+          if ($LASTEXITCODE -ne 0) { throw 'Release-profile Tauri fixture did not compile.' }
+          $exe = Join-Path $buildRoot "$target/release/tauri-native-observe.exe"
+          $began = Get-Date
+          # Launch the executable directly, as the product smoke does.
+          # cargo run adds Rust/target directories to the loader search path.
+          & $exe 2>&1 | Tee-Object -FilePath $log
+          $status = $LASTEXITCODE
+          if ($status -ne 0) {
+            Write-Output ('Tauri fixture exited: 0x{0:X8}' -f $status)
+            $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+            if (Test-Path -LiteralPath $vswhere) {
+              $dumpbin = & $vswhere -latest -products '*' -find 'VC/Tools/MSVC/*/bin/Hostx64/x64/dumpbin.exe' | Select-Object -First 1
+              if ($dumpbin) { & $dumpbin /nologo /imports $exe }
+            }
+            Get-WinEvent -FilterHashtable @{LogName='Application'; StartTime=$began; Id=1000,1001} -ErrorAction SilentlyContinue |
+              Where-Object { $_.Message -match 'tauri-native-observe' } | Select-Object -First 4 | Format-List Id,Message
+            throw 'Real Tauri WebView2 fixture did not pass; inspect the exit status, import table and main-entry marker.'
+          }
           $lines = Get-Content -LiteralPath $log
           if (-not ($lines -match '^PASS real WebView2 identical-URL reload and overlap: distinct ids=') -or -not ($lines -contains 'PASS observer teardown revoked captured native witness.') -or -not ($lines -contains 'PASS Tauri with_webview STA mount, native observations and teardown')) {
             throw 'Missing actual Tauri native navigation and teardown evidence.'

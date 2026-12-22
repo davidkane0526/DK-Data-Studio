@@ -9,7 +9,7 @@ windows = {version="=0.62.2",features=["Win32_System_Com","Win32_UI_WindowsAndMe
 tauri = { version = "=2.13.1", features = ["test"], optional = true }
 
 [features]
-tauri-observe-only = ["dep:tauri"]
+tauri-observe-only = ["dep:tauri", "tauri/custom-protocol"]
 
 [[bin]]
 name = "tauri-native-observe"
