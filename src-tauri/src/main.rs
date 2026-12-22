@@ -81,6 +81,7 @@ mod plugin_zip;
 mod plugin_install;
 mod plugin_resource;
 mod plugin_export;
+mod official_dkts_plugin;
 mod algorithm_catalog;
 mod diagnostics;
 #[cfg(windows)]
@@ -216,6 +217,8 @@ fn main() {
     let builder = builder.manage(preview_update::DownloadStage::default()).manage(ui_hot_ipc::UiHotState::default());
     #[cfg(windows)]
     let builder = builder.manage(lan_project_native::NativeProjectOwner::default());
+    #[cfg(all(windows,target_arch="x86_64",feature="preview-updater"))]
+    let builder = builder.manage(official_dkts_plugin::State::default());
     let builder = builder.setup(|app| {
             #[cfg(all(windows, target_arch = "x86_64", feature = "preview-updater"))]
             preview_update::register_if_configured(app.handle())?;
@@ -265,7 +268,8 @@ fn main() {
                 && request.headers().get(header::ORIGIN).and_then(|value| value.to_str().ok()) == Some("http://tauri.localhost") {
                 let label=context.webview_label();
                 if label=="main" {
-                    context.app_handle().state::<plugin_install::InstalledPlugins>().script(label,request.uri().path())
+                    official_dkts_plugin::script(context.app_handle(),label,request.uri().path()).or_else(||
+                        context.app_handle().state::<plugin_install::InstalledPlugins>().script(label,request.uri().path()))
                 } else {
                     context.app_handle().state::<activity_windows::ActivityWindows>().script(label,request.uri().path())
                 }
@@ -446,6 +450,7 @@ fn main() {
             plugin_authoring_ipc::plugin_authoring_preflight, plugin_authoring_ipc::plugin_authoring_select_source,
             plugin_authoring_ipc::plugin_authoring_build, plugin_authoring_ipc::plugin_authoring_export, plugin_authoring_ipc::plugin_authoring_install,
             window_catalog::activity_window_catalog, top_fixture_report, plugin_stage_ipc::plugin_zip_stage,
+            official_dkts_plugin::official_dkts_plugin,
             plugin_stage_ipc::plugin_zip_install, plugin_stage_ipc::plugin_zip_list, plugin_resource::plugin_resource_status, plugin_stage_ipc::plugin_zip_uninstall, plugin_stage_ipc::plugin_zip_open_folder, plugin_export::plugin_zip_export, algorithm_catalog::plugin_algorithm_manifest_catalog,
             activity_windows::activity_window_open, activity_windows::activity_window_bootstrap,
             activity_windows::activity_controls_inspect, activity_windows::activity_controls_take,

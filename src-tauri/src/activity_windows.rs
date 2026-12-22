@@ -122,7 +122,14 @@ pub async fn activity_window_open(
             return Err("无法分配独立窗口标识，请重试。".into());
         }
         let (spec, external)=if let Some(builtin)=catalog.spec(request.activity_id()){
-            (builtin.clone(),None)
+            // The native grant uses the same in-process verified revision as
+            // main. An incompatible signed contract never falls back to old code.
+            let official=if builtin["pluginId"]=="com.dkts.keithley-4200"{
+                let grant=format!("{}{}",token()?,&token()?[..16]);
+                crate::official_dkts_plugin::activity(&app,builtin,grant)?
+            }else{None};
+            if let Some(official)=official{(official.spec.clone(),Some(official))}
+            else{(builtin.clone(),None)}
         } else {
             let grant=format!("{}{}",token()?,&token()?[..16]);
             let scope=installed.external_activity(request.activity_id(),grant)

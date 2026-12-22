@@ -2,10 +2,12 @@
 import argparse
 import base64
 import hashlib
+import http.client
 import json
 import os
 import re
 import subprocess
+import time
 import tempfile
 import urllib.error
 import urllib.parse
@@ -43,24 +45,68 @@ def checked_url(url):
 class OfficialRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         checked_url(newurl)
+        if req.get_header("Authorization") is not None:
+            reject("Authenticated release metadata unexpectedly redirected")
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
 OPENER = urllib.request.build_opener(OfficialRedirect())
 
 
-def get(url, accept):
+def metadata_request(url, token):
+    parsed = checked_url(url)
+    if (parsed.hostname != "api.github.com" or parsed.query or not re.fullmatch(
+        rf"/repos/{OWNER}/(?:DK-Data-Studio|DK-Test-Studio)/releases/[1-9][0-9]{{0,19}}", parsed.path
+    )):
+        reject("Invalid official release metadata target")
+    if not re.fullmatch(r"[A-Za-z0-9_.-]{8,256}", token):
+        reject("Read-only GitHub Actions token unavailable")
+    req = urllib.request.Request(url, headers={
+        "Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28",
+        "User-Agent": "DKDS-hosted-signature-proof/1",
+    })
+    # Exact official API metadata only. Never attach a token to an asset GET,
+    # repository navigation or a follow-up request caused by redirection.
+    req.add_unredirected_header("Authorization", "Bearer " + token)
+    return req
+
+
+def get(url, accept, stage, token=None):
     checked_url(url)
-    request = urllib.request.Request(url, headers={"Accept": accept, "User-Agent": "DKDS-hosted-signature-proof/1"})
-    response = OPENER.open(request, timeout=80)
-    checked_url(response.geturl())
-    return response
+    request = metadata_request(url, token) if token is not None else urllib.request.Request(
+        url, headers={"Accept": accept, "User-Agent": "DKDS-hosted-signature-proof/1"}
+    )
+    for attempt in range(3):
+        try:
+            response = OPENER.open(request, timeout=80)
+            checked_url(response.geturl())
+            return response
+        except urllib.error.HTTPError as error:
+            status = error.code
+            rate_limited = status == 429 or (
+                status == 403 and (error.headers.get("X-RateLimit-Remaining") == "0" or
+                                   error.headers.get("Retry-After") is not None)
+            )
+            retryable = rate_limited or status in (408, 500, 502, 503, 504)
+            error.close()
+            # Don't print response bodies, URLs (including transient CDN query
+            # strings), HTTP headers, or any token.
+            if not retryable or attempt == 2:
+                reject(f"{stage}: HTTP {status}" + (" (rate limited)" if rate_limited else ""))
+        except (urllib.error.URLError, TimeoutError):
+            if attempt == 2:
+                reject(f"{stage}: HTTPS connection unavailable")
+        time.sleep(2 * (attempt + 1))
+    raise AssertionError("retry loop escaped")
 
-
-def metadata(pin):
+def metadata(pin, token):
     url = f"https://api.github.com/repos/{OWNER}/{pin['repo']}/releases/{pin['release']}"
-    with get(url, "application/vnd.github+json") as stream:
-        data = stream.read(2 * 1024 * 1024 + 1)
+    stage = f"{pin['repo']} release metadata"
+    with get(url, "application/vnd.github+json", stage, token) as stream:
+        try:
+            data = stream.read(2 * 1024 * 1024 + 1)
+        except (OSError, http.client.HTTPException):
+            reject(f"{stage}: response interrupted")
     if len(data) > 2 * 1024 * 1024:
         reject("Official metadata exceeds cap")
     result = json.loads(data)
@@ -103,9 +149,27 @@ def verify_stream(stream, output, size, sha256):
         reject("Downloaded asset bytes do not match pin")
 
 
+def verifier_capabilities():
+    # Check the *installed* CLI supports the operations before blaming its
+    # options for an HTTP-stage failure. Ubuntu 24.04 2.8-2 returns 0 here.
+    help_text = tool(["osslsigncode", "--help"])
+    for option in (b"extract-signature", b"-CAfile", b"-TSA-CAfile", b"-require-leaf-hash"):
+        if option not in help_text:
+            reject("Installed osslsigncode lacks required Authenticode options")
+    print("AUTHENTICODE_CLI_CAPABILITIES_OK", flush=True)
+
+
 def tool(args):
     # All commands below verify or extract public certificate data, never PE execution.
-    run = subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, check=False, timeout=80)
+    try:
+        env = os.environ.copy()
+        env.pop("BENCHMARK_METADATA_TOKEN", None)
+        run = subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                             check=False, timeout=80, env=env)
+    except FileNotFoundError:
+        reject(f"{args[0]} is unavailable on PATH")
+    except subprocess.TimeoutExpired:
+        reject(f"{args[0]} {args[1]} timed out")
     if run.returncode != 0 or len(run.stdout) > 1024 * 1024:
         reject(f"{args[0]} {args[1]} verification step failed")
     return run.stdout
@@ -176,17 +240,25 @@ def main():
     pins = json.loads(args.manifest.read_text(encoding="utf-8"))
     if set(pins) != {"DKDS", "DKTS"}:
         reject("Unexpected product set")
+    verifier_capabilities()
+    token = os.environ.get("BENCHMARK_METADATA_TOKEN", "")
     rows = []
     for product in ("DKDS", "DKTS"):
         pin = pins[product]
-        m = metadata(pin)
+        m = metadata(pin, token)
+        print(f"PINNED_RELEASE_METADATA_OK {product}", flush=True)
         for mode in ("portable", "setup"):
             asset = pin[mode]
             with tempfile.TemporaryDirectory(prefix="dk-stable-signature-") as temp:
                 scratch = Path(temp)
                 path = scratch / "official.exe"
-                with get(asset_url(pin, m, asset), "application/octet-stream") as stream, path.open("xb") as output:
-                    verify_stream(stream, output, asset["size"], asset["sha"])
+                stage = f"{product} {mode} asset download"
+                with get(asset_url(pin, m, asset), "application/octet-stream", stage) as stream, path.open("xb") as output:
+                    try:
+                        verify_stream(stream, output, asset["size"], asset["sha"])
+                    except (OSError, http.client.HTTPException):
+                        reject(f"{stage}: response interrupted")
+                print(f"PINNED_ASSET_HASH_OK {product} {mode} {asset['id']}", flush=True)
                 verify_pe(path, scratch)
             rows.append({
                 "product": product, "mode": mode, "release": pin["release"], "tag": pin["tag"],

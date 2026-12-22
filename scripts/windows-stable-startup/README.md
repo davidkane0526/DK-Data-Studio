@@ -16,6 +16,11 @@ Ubuntu CA bundle. Extracting embedded public certs does not establish signer
 identity: the verifier also enforces the exact actual signing leaf. The
 job uploads only bounded evidence rows tied to the same commit/run attempt.
 When retrying, rerun all jobs so the independent artifact belongs to the new attempt.
+Ubuntu checks the installed verifier CLI first, then reports separately for
+metadata, pinned asset bytes, and cryptographic verification without raw
+URLs or credentials. Only the two exact GitHub API metadata calls carry
+the job's ephemeral contents-read token; it is never redirected or sent to
+release binary downloads.
 The Windows job re-downloads and rehashes each PE and checks its actual
 leaf. It accepts Windows Valid, or PowerShell UnknownError only when the
 exact native WinVerifyTrust code is CERT_E_UNTRUSTEDROOT and the independent

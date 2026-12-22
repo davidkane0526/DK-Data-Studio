@@ -1,0 +1,497 @@
+// Narrow official bundled DKTS self-update; unrelated ZIP readers remain external-only.
+use serde::Deserialize;
+use serde_json::Value;
+use tauri::{AppHandle,Manager,WebviewWindow};
+
+#[derive(Deserialize)]
+#[serde(tag="operation",rename_all="camelCase",deny_unknown_fields)]
+pub enum Request {
+    Check, List, Restore,
+    Install { version:String, sha256:String },
+    Settle { version:String, keep:bool },
+}
+
+#[tauri::command]
+pub async fn official_dkts_plugin(app:AppHandle,window:WebviewWindow,request:Request)->Result<Value,String>{
+    crate::local_main(&window)?;
+    #[cfg(all(windows,target_arch="x86_64",feature="preview-updater"))]
+    return signed::dispatch(app,window,request).await;
+    #[cfg(not(all(windows,target_arch="x86_64",feature="preview-updater")))]
+    { let _=(app,request); Err("此宿主未配置 DKTS 官方插件更新。".into()) }
+}
+
+#[cfg(all(windows,target_arch="x86_64",feature="preview-updater"))]
+pub use signed::State;
+
+#[cfg(all(windows,target_arch="x86_64",feature="preview-updater"))]
+pub fn script(app:&AppHandle,label:&str,path:&str)->Option<String>{
+    signed::script(app,label,path)
+}
+#[cfg(not(all(windows,target_arch="x86_64",feature="preview-updater")))]
+pub fn script(_: &AppHandle,_:&str,_:&str)->Option<String>{None}
+
+#[cfg(all(windows,target_arch="x86_64",feature="preview-updater"))]
+pub fn activity(app:&AppHandle,baseline:&Value,token:String)->Result<Option<crate::external_activity::ExternalActivity>,String>{
+    signed::activity(app,baseline,token)
+}
+#[cfg(not(all(windows,target_arch="x86_64",feature="preview-updater")))]
+pub fn activity(_: &AppHandle,_:&Value,_:String)->Result<Option<crate::external_activity::ExternalActivity>,String>{Ok(None)}
+
+#[cfg(all(windows,target_arch="x86_64",feature="preview-updater"))]
+mod signed {
+    use super::*;
+    use crate::{data_read::read_local_bounded,plugin_install::Package,plugin_stage::ordinary_dir,plugin_zip};
+    use base64::{engine::general_purpose::STANDARD,Engine};
+    use minisign_verify::{PublicKey,Signature};
+    use semver::Version;
+    use serde::Serialize;
+    use serde_json::json;
+    use sha2::{Digest,Sha256};
+    use std::{fs,io::{ErrorKind,Write},path::{Path,PathBuf},sync::Mutex,time::Duration};
+    use tauri_plugin_dialog::{DialogExt,MessageDialogButtons,MessageDialogKind};
+
+    const APP:&str="studio.dk.test.tauripreview";
+    const ID:&str="com.dkts.keithley-4200";
+    const ACTIVITY:&str="dkts-keithley-4200";
+    const API:&str="1.19.0";
+    const URL:&str="https://davidkane0526.github.io/DK-Test-Studio/plugin-2/";
+    const CHANNEL_INDEX:&str="latest-recovery.json";
+    const CHANNEL_SIG:&str="latest-recovery.json.sig";
+    const INDEX:usize=16*1024;
+    const SIGNATURE:usize=4096;
+    const MAX_RECORD:u64=30*1024*1024;
+    const FOLDER:&str="official-dkts-plugin-v1";
+    const STORE:&str="selected.json";
+
+    #[derive(Clone,Deserialize,Serialize)]
+    #[serde(rename_all="camelCase",deny_unknown_fields)]
+    struct Index {
+        schema:String,id:String,version:String,api_version:String,package_format:u8,bytes:usize,
+        sha256:String,file:String,url:String,commit:String,published_at:String,minimum_core_version:String,
+    }
+    #[derive(Deserialize,Serialize)]
+    #[serde(deny_unknown_fields)]
+    struct Record { index:String,signature:String,archive:String }
+    #[derive(Deserialize,Serialize)]
+    #[serde(deny_unknown_fields)]
+    struct Watermark { index:String,signature:String }
+    impl Watermark {
+        fn verify(&self,key:&str)->Result<Index,String>{
+            catalog(key,&decode(&self.index,INDEX)?,&self.signature)
+        }
+    }
+    #[derive(Default,Deserialize,Serialize)]
+    #[serde(deny_unknown_fields)]
+    struct Selection {
+        selected:Option<Record>,previous:Option<Record>,trial:bool,
+        #[serde(default)] watermark:Option<Watermark>,
+    }
+    struct HostVersion { plugin:Version,core:Version }
+    struct Loaded { package:Package, digest:String, trial:bool }
+    #[derive(Default)]
+    struct Session { checked:bool,loaded:Option<Loaded>,fallback:Option<&'static str> }
+    #[derive(Default)]
+    pub struct State { session:Mutex<Session>, mutation:tokio::sync::Mutex<()> }
+
+    fn version(text:&str)->Option<Version>{
+        if text.is_empty()||text.len()>26{return None;}
+        let v=Version::parse(text).ok()?;
+        (v.pre.is_empty()&&v.build.is_empty()&&v.major<100_000_000&&v.minor<100_000_000&&v.patch<100_000_000
+            &&v.to_string()==text).then_some(v)
+    }
+    fn hex(value:&str,len:usize)->bool{
+        value.len()==len&&value.bytes().all(|b|b.is_ascii_digit()||(b'a'..=b'f').contains(&b))
+    }
+    fn decode(raw:&str,max:usize)->Result<Vec<u8>,String>{
+        if raw.len()>(max+2)/3*4{return Err("官方插件签名或包超过大小限制。".into());}
+        let bytes=STANDARD.decode(raw).map_err(|_|"无效的官方插件编码。")?;
+        if bytes.len()>max{return Err("官方插件签名或包超过大小限制。".into());}
+        Ok(bytes)
+    }
+    fn parse_index(raw:&[u8])->Result<Index,String>{
+        if raw.is_empty()||raw.len()>INDEX{return Err("官方插件索引大小无效。".into());}
+        let row:Index=serde_json::from_slice(raw).map_err(|_|"官方插件索引格式不符。")?;
+        if row.schema!="dkts-plugin-channel-v1"||row.id!=ID||row.api_version!=API||row.package_format!=2||
+           version(&row.version).is_none()||version(&row.minimum_core_version).is_none()||!(1..=plugin_zip::MAX_INPUT_BYTES).contains(&row.bytes)||
+           !hex(&row.sha256,64)||!hex(&row.commit,40)||row.published_at.len()>40||
+           row.file!=format!("DKTS-4200A-native-v{}.dkplugin",row.version)||row.url!=format!("{URL}{}",row.file){
+            return Err("官方 DKTS 插件索引身份不符。".into());
+        }
+        Ok(row)
+    }
+    fn catalog(key:&str,raw:&[u8],signature:&str)->Result<Index,String>{
+        let key=String::from_utf8(decode(key,SIGNATURE)?).map_err(|_|"官方插件公钥格式不符。")?;
+        let sig=String::from_utf8(decode(signature,SIGNATURE)?).map_err(|_|"官方插件签名格式不符。")?;
+        let key=PublicKey::decode(&key).map_err(|_|"官方插件公钥格式不符。")?;
+        let sig=Signature::decode(&sig).map_err(|_|"官方插件签名格式不符。")?;
+        key.verify(raw,&sig,false).map_err(|_|"官方 DKTS 插件目录签名校验失败。")?;
+        parse_index(raw)
+    }
+    fn verify_zip(row:&Index,bytes:&[u8])->Result<plugin_zip::PluginZip,String>{
+        if bytes.len()!=row.bytes||format!("{:x}",Sha256::digest(bytes))!=row.sha256{
+            return Err("官方 DKTS 插件包大小或摘要不符。".into());
+        }
+        let pkg=plugin_zip::read(bytes)?;
+        let m=&pkg.manifest;
+        if m["id"]!=ID||m["version"]!=row.version||m["apiVersion"]!=API||
+           m["pluginType"]!="workbench"||m["workspace"]["activity"]!=ACTIVITY||m["window"]["activity"]!=ACTIVITY||
+           m["systemCritical"].as_bool()==Some(true){
+            return Err("官方 DKTS 插件包身份或工作区不符。".into());
+        }
+        Ok(pkg)
+    }
+    fn check_core(row:&Index,host:&HostVersion)->Result<(),String>{
+        if version(&row.minimum_core_version).is_none_or(|min|min>host.core){
+            return Err("此 DKTS 插件需要更新主程序后才能使用安全恢复。".into());
+        }
+        Ok(())
+    }
+    impl Record {
+        fn verify(&self,key:&str,floor:&HostVersion)->Result<(Index,plugin_zip::PluginZip),String>{
+            let row=catalog(key,&decode(&self.index,INDEX)?,&self.signature)?;
+            check_core(&row,floor)?;
+            if version(&row.version).is_none_or(|v|v<=floor.plugin){
+                return Err("插件版本不高于发行版内置版本。".into());
+            }
+            let bytes=decode(&self.archive,plugin_zip::MAX_INPUT_BYTES)?;
+            let zip=verify_zip(&row,&bytes)?;
+            Ok((row,zip))
+        }
+    }
+    fn read(base:&Path)->Result<Selection,String>{
+        let folder=base.join(FOLDER);
+        match fs::symlink_metadata(&folder){
+            Err(e) if e.kind()==ErrorKind::NotFound=>return Ok(Selection::default()),
+            Err(_)=>return Err("无法读取官方插件目录。".into()),
+            Ok(_)=>(),
+        }
+        ordinary_dir(base)?;ordinary_dir(&folder)?;
+        let file=folder.join(STORE);
+        match fs::symlink_metadata(&file){
+            Err(e) if e.kind()==ErrorKind::NotFound=>return Ok(Selection::default()),
+            Err(_)=>return Err("无法读取官方插件状态。".into()),
+            Ok(_)=>(),
+        }
+        serde_json::from_slice(&read_local_bounded(&file,MAX_RECORD)?).map_err(|_|"官方插件状态损坏。".into())
+    }
+    fn restore_builtin(base:&Path,key:&str,still_current:impl FnOnce()->Result<(),String>)->Result<(),String>{
+        let folder=initialise_dir(base)?;
+        let _lock=crate::plugin_revision::lock(&folder)?;
+        let watermark=read(base).ok().and_then(|row|row.watermark).filter(|row|row.verify(key).is_ok());
+        save_locked_checked(&folder,&Selection{selected:None,previous:None,trial:false,watermark},still_current)
+    }
+    fn save_locked(folder:&Path,selection:&Selection)->Result<(),String>{
+        save_locked_checked(folder,selection,||Ok(()))
+    }
+    fn save_locked_checked(folder:&Path,selection:&Selection,still_current:impl FnOnce()->Result<(),String>)->Result<(),String>{
+        let mut temp=tempfile::NamedTempFile::new_in(folder).map_err(|_|"不能暂存官方插件状态。")?;
+        serde_json::to_writer(temp.as_file_mut(),selection).map_err(|_|"不能写入官方插件状态。")?;
+        temp.flush().and_then(|_|temp.as_file().sync_all()).map_err(|_|"不能保存官方插件状态。")?;
+        still_current()?;
+        temp.persist(folder.join(STORE)).map_err(|_|"不能原子更换官方插件状态。")?;
+        Ok(())
+    }
+    fn build_loaded(row:Index,zip:plugin_zip::PluginZip,trial:bool)->Result<Loaded,String>{
+        let mut bytes=[0_u8;24];
+        getrandom::fill(&mut bytes).map_err(|_|"不能建立官方插件脚本授权。")?;
+        let token=bytes.iter().map(|b|format!("{b:02x}")).collect::<String>();
+        Ok(Loaded{digest:row.sha256,trial,package:Package{manifest:zip.manifest,files:zip.files,
+            script_base:format!("{}{token}/",crate::external_activity::ORIGIN)}})
+    }
+    fn configured(app:&AppHandle)->Result<(PathBuf,String,HostVersion),String>{
+        if app.config().identifier!=APP{return Err("仅 DKTS 官方宿主可更新此插件。".into());}
+        let key=crate::preview_update::ui_hot_key(app).ok_or("没有配置 DKTS 专用发布公钥。")?;
+        let mut seal=include_str!(concat!(env!("OUT_DIR"),"/tauri-dkts-plugin-version.txt")).lines();
+        let plugin=seal.next().and_then(version).ok_or("发行版插件版本无效。")?;
+        let core=seal.next().and_then(version).ok_or("发行版 Core 版本无效。")?;
+        if seal.next().is_some(){return Err("发行版宿主身份无效。".into());}
+        Ok((app.path().app_local_data_dir().map_err(|_|"不能打开本机插件目录。")?,key,HostVersion{plugin,core}))
+    }
+    fn compatible_top(app:&AppHandle,zip:&plugin_zip::PluginZip)->Result<(),String>{
+        let windows=app.state::<crate::window_catalog::WindowCatalog>();
+        let baseline=windows.spec(ACTIVITY).ok_or("发行版没有对应的 DKTS 独立窗口声明。")?;
+        if crate::external_activity::ExternalActivity::make_official_dkts(&zip.manifest,&zip.files,String::new(),baseline).is_none(){
+            return Err("官方插件需要新的独立窗口运行环境，请先更新完整 DKTS。".into());
+        }
+        Ok(())
+    }
+    fn verified_session(state:&State,base:&Path,key:&str,floor:&HostVersion,check_top:impl Fn(&plugin_zip::PluginZip)->Result<(),String>)->Result<Value,String>{
+        let mut s=state.session.lock().map_err(|_|"官方插件启动状态不可用。")?;
+        if !s.checked {
+            let pick=(||->Result<(),String>{
+                let record=read(base)?;
+                if let Some(current)=record.selected {
+                    match current.verify(key,floor).and_then(|(row,zip)|{check_top(&zip)?;Ok((row,zip))}){
+                        Ok((row,zip))=>s.loaded=Some(build_loaded(row,zip,record.trial)?),
+                        Err(_)=>{
+                            s.fallback=Some("官方插件更新无法验证，已恢复安全版本。");
+                            if let Some((row,zip))=record.previous.and_then(|r|r.verify(key,floor).ok()).filter(|(_,zip)|check_top(zip).is_ok()){
+                                s.loaded=Some(build_loaded(row,zip,false)?);
+                            }
+                        }
+                    }
+                }
+                Ok(())
+            })();
+            if pick.is_err(){s.fallback=Some("官方插件更新不可读，使用发行版内置版本。");}
+            s.checked=true;
+        }
+        Ok(json!({"packages":s.loaded.iter().map(|r|&r.package).collect::<Vec<_>>(),
+            "trialIds":if s.loaded.as_ref().is_some_and(|r|r.trial){vec![ID]}else{vec![]},
+            "fallback":s.fallback}))
+    }
+    fn route<'a>(package:&Package,path:&'a str)->Option<&'a str>{
+        let name=path.strip_prefix(package.script_base.strip_prefix(crate::external_activity::ORIGIN)?)?;
+        let declared=package.manifest["entry"].as_str()==Some(name)||
+            [&package.manifest["scripts"],&package.manifest["platformPresentation"]["desktop"]["scripts"]]
+                .iter().any(|rows|rows.as_array().is_some_and(|rows|rows.iter().any(|x|x.as_str()==Some(name))));
+        declared.then_some(name)
+    }
+    pub fn script(app:&AppHandle,label:&str,path:&str)->Option<String>{
+        if app.config().identifier!=APP||label!="main"{return None;}
+        let data=app.state::<State>();
+        let session=data.session.lock().ok()?;
+        let loaded=session.loaded.as_ref()?;
+        loaded.package.files.get(route(&loaded.package,path.strip_prefix('/')?)?).cloned()
+    }
+    pub fn activity(app:&AppHandle,baseline:&Value,token:String)->Result<Option<crate::external_activity::ExternalActivity>,String>{
+        if app.config().identifier!=APP||baseline["activity"]!=ACTIVITY||baseline["pluginId"]!=ID{return Ok(None);}
+        let state=app.state::<State>();
+        let session=state.session.lock().map_err(|_|"官方 DKTS 插件状态不可用。")?;
+        let Some(loaded)=session.loaded.as_ref() else {return Ok(None);};
+        if loaded.trial {return Err("DKTS 正在确认更新后的首次启动，确认完成后可打开独立窗口。".into());}
+        crate::external_activity::ExternalActivity::make_official_dkts(
+            &loaded.package.manifest,&loaded.package.files,token,baseline)
+            .map(Some).ok_or_else(||"官方 DKTS 更新的独立窗口声明不能加载。请使用主窗口或恢复发行版内置版本。".into())
+    }
+    async fn fetch(client:&reqwest::Client,url:&str,max:usize)->Result<Vec<u8>,String>{
+        let mut response=client.get(url).send().await.map_err(|_|"无法联系 DKTS 官方插件通道。")?;
+        if response.status()!=reqwest::StatusCode::OK||response.content_length().is_some_and(|n|n>max as u64){
+            return Err("官方插件通道响应无效。".into());
+        }
+        let mut out=Vec::new();
+        while let Some(chunk)=response.chunk().await.map_err(|_|"官方插件下载未完成。")?{
+            if chunk.len()>max-out.len(){return Err("官方插件通道响应超过大小限制。".into());}
+            out.extend_from_slice(&chunk);
+        }
+        Ok(out)
+    }
+    async fn latest(client:&reqwest::Client,key:&str)->Result<(Vec<u8>,String,Index),String>{
+        let raw=fetch(client,&format!("{URL}{CHANNEL_INDEX}"),INDEX).await?;
+        let sig=fetch(client,&format!("{URL}{CHANNEL_SIG}"),SIGNATURE).await?;
+        let sig=std::str::from_utf8(&sig).map_err(|_|"官方插件签名格式不符。")?.trim().to_owned();
+        let row=catalog(key,&raw,&sig)?;
+        Ok((raw,sig,row))
+    }
+    fn client()->Result<reqwest::Client,String>{
+        reqwest::Client::builder().https_only(true).redirect(reqwest::redirect::Policy::none())
+            .connect_timeout(Duration::from_secs(5)).timeout(Duration::from_secs(25)).build()
+            .map_err(|_|"不能连接官方插件通道。".into())
+    }
+    fn initialise_dir(base:&Path)->Result<PathBuf,String>{
+        fs::create_dir_all(base).map_err(|_|"不能创建本机插件目录。")?;
+        ordinary_dir(base)?;
+        let folder=base.join(FOLDER);
+        match fs::create_dir(&folder){
+            Ok(())=>(),Err(e) if e.kind()==ErrorKind::AlreadyExists=>(),
+            Err(_)=>return Err("不能创建官方插件目录。".into()),
+        }
+        ordinary_dir(&folder)?;
+        Ok(folder)
+    }
+    fn install(base:&Path,key:&str,floor:&HostVersion,row:&Index,record:Record,still_current:impl FnOnce()->Result<(),String>)->Result<Value,String>{
+        let folder=initialise_dir(base)?;
+        let _lock=crate::plugin_revision::lock(&folder)?;
+        let old=read(base)?;
+        let verified_current=old.selected.and_then(|r|r.verify(key,floor).ok().map(|(index,_)|(r,index)));
+        let verified_previous=old.previous.and_then(|r|r.verify(key,floor).ok().map(|(index,_)|(r,index)));
+        let current_floor=verified_current.as_ref().into_iter().chain(verified_previous.as_ref())
+            .filter_map(|(_,i)|version(&i.version)).max().unwrap_or_else(||floor.plugin.clone());
+        if let Some(seen)=old.watermark.as_ref().map(|r|r.verify(key)).transpose()? {
+            let trusted=version(&seen.version).ok_or("官方插件版本记录异常。")?;
+            let requested=version(&row.version).ok_or("官方插件版本无效。")?;
+            // Restoring the built-in does not erase the highest accepted signed
+            // identity. A fresh native approval may retry exactly that identity.
+            if requested<trusted||(requested==trusted&&row.sha256!=seen.sha256){
+                return Err("已拒绝过旧或被重新打包的官方插件版本。".into());
+            }
+        }
+        if version(&row.version).is_none_or(|v|v<=current_floor){
+            return Err(format!("插件版本必须高于当前有效版本：{} ≤ {}",row.version,current_floor));
+        }
+        let previous=if old.trial{verified_previous}else{verified_current.or(verified_previous)}.map(|(r,_)|r);
+        save_locked_checked(&folder,&Selection{selected:Some(record),previous,trial:true,watermark:old.watermark},still_current)?;
+        Ok(json!({"pendingVersion":row.version,"requiresRestart":true,"installationKind":"override"}))
+    }
+    fn settle(state:&State,base:&Path,key:&str,floor:&HostVersion,target:&str,keep:bool,check_top:impl Fn(&plugin_zip::PluginZip)->Result<(),String>)->Result<Value,String>{
+        let folder=initialise_dir(base)?;
+        let _guard=crate::plugin_revision::lock(&folder)?;
+        let mut live=state.session.lock().map_err(|_|"官方插件启动状态不可用。")?;
+        let Some(running)=live.loaded.as_ref().filter(|p|p.trial&&p.package.manifest["version"]==target) else{return Ok(json!({"ok":false}));};
+        let mut selected=read(base)?;
+        let matches=selected.selected.as_ref().and_then(|r|{
+            let index=decode(&r.index,INDEX).ok()?;
+            let item=catalog(key,&index,&r.signature).ok()?;
+            let bytes=decode(&r.archive,plugin_zip::MAX_INPUT_BYTES).ok()?;
+            (bytes.len()==item.bytes&&format!("{:x}",Sha256::digest(&bytes))==item.sha256
+                &&item.version==target&&item.sha256==running.digest).then_some(())
+        }).is_some();
+        if !matches||!selected.trial{return Ok(json!({"ok":false}));}
+        if keep{
+            let actual=selected.selected.as_ref().ok_or("找不到待确认官方插件。")?;
+            let target_version=version(target).ok_or("官方插件版本无效。")?;
+            let known=selected.watermark.as_ref().map(|w|w.verify(key)).transpose()?;
+            if known.as_ref().and_then(|row|version(&row.version)).is_none_or(|v|v<=target_version){
+                selected.watermark=Some(Watermark{index:actual.index.clone(),signature:actual.signature.clone()});
+            }
+            selected.trial=false;save_locked(&folder,&selected)?;
+            if let Some(running)=&mut live.loaded{running.trial=false;}
+            return Ok(json!({"ok":true}));
+        }
+        let recovered=selected.previous.take().and_then(|r|r.verify(key,floor).ok().map(|(i,z)|(r,i,z))).filter(|(_,_,zip)|check_top(zip).is_ok());
+        let (record,loaded)=match recovered{
+            Some((r,i,z))=>(Some(r),Some(build_loaded(i,z,false)?)),
+            None=>(None,None),
+        };
+        save_locked(&folder,&Selection{selected:record,previous:None,trial:false,watermark:selected.watermark})?;
+        live.loaded=loaded;live.checked=true;
+        Ok(json!({"ok":true,"package":live.loaded.as_ref().map(|r|&r.package)}))
+    }
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        fn fixture()->Value{
+            json!({"schema":"dkts-plugin-channel-v1","id":ID,"version":"0.8.259","apiVersion":API,
+                "packageFormat":2,"bytes":100,"sha256":"a".repeat(64),"commit":"b".repeat(40),
+                "file":"DKTS-4200A-native-v0.8.259.dkplugin",
+                "url":format!("{URL}DKTS-4200A-native-v0.8.259.dkplugin"),"publishedAt":"2026-12-22T10:45:05Z","minimumCoreVersion":"3.72.86"})
+        }
+        fn bytes(v:&Value)->Vec<u8>{serde_json::to_vec(v).unwrap()}
+        #[test]fn only_exact_official_catalog_and_plain_increasing_version_format(){
+            let row=fixture();
+            let parsed=parse_index(&bytes(&row)).unwrap();
+            assert_eq!(parsed.version,"0.8.259");
+            let mut host=HostVersion{plugin:version("0.8.258").unwrap(),core:version("3.72.85").unwrap()};
+            assert!(check_core(&parsed,&host).is_err());
+            host.core=version("3.72.86").unwrap();
+            assert!(check_core(&parsed,&host).is_ok());
+            for (key,value) in [
+                ("id",json!("builtin.attack")),("apiVersion",json!("1.20.0")),("version",json!("0.8.259-beta")),
+                ("url",json!("https://example.com/DKTS-4200A-native-v0.8.259.dkplugin")),
+                ("file",json!("../DKTS-4200A-native-v0.8.259.dkplugin")),("bytes",json!(plugin_zip::MAX_INPUT_BYTES+1)),
+                ("packageFormat",json!(1)),("extra",json!(true))
+            ]{let mut bad=row.clone();bad[key]=value;assert!(parse_index(&bytes(&bad)).is_err(),"{key}");}
+        }
+        #[test]fn stale_native_document_cannot_publish_a_prepared_update(){
+            let folder=tempfile::tempdir().unwrap();
+            save_locked(folder.path(),&Selection::default()).unwrap();
+            let old=fs::read(folder.path().join(STORE)).unwrap();
+            let pending=Selection { trial:true,..Selection::default() };
+            let result=save_locked_checked(folder.path(),&pending,||Err("stale".into()));
+            assert_eq!(result.unwrap_err(),"stale");
+            assert_eq!(fs::read(folder.path().join(STORE)).unwrap(),old);
+            assert_eq!(fs::read_dir(folder.path()).unwrap().count(),1);
+        }
+        #[test]fn format_or_sha_cannot_replace_signature_and_script_grant_is_declared_only(){
+            let row=fixture();
+            assert!(catalog("bad-key",&bytes(&row),"").is_err());
+            assert!(verify_zip(&parse_index(&bytes(&row)).unwrap(),&vec![0;100]).is_err());
+            let p=Package{manifest:json!({"entry":"plugin.js","scripts":["plugin.js","support.js"]}),
+                files:Default::default(),script_base:format!("{}{}/",crate::external_activity::ORIGIN,"a".repeat(48))};
+            assert_eq!(route(&p,&format!("{}/plugin.js","a".repeat(48))),Some("plugin.js"));
+            assert!(route(&p,&format!("{}/../plugin.js","a".repeat(48))).is_none());
+            assert!(route(&p,&format!("{}/opaque.js","a".repeat(48))).is_none());
+            assert!(route(&p,&format!("{}/plugin.js","b".repeat(48))).is_none());
+        }
+    }
+    fn native_document(app:&AppHandle,window:&WebviewWindow,expected:u64)->Result<(),String>{
+        crate::local_main(window)?;
+        let url=window.url().map_err(|_|"不能核对 DKTS 主窗口。")?;
+        if url.port().is_some()||!url.username().is_empty()||url.password().is_some()||
+           url.query().is_some()||url.fragment().is_some()||
+           crate::preview_update::host_document_generation(app)!=Some(expected){
+            return Err("DKTS 主窗口已变化，请重新检查插件更新。".into());
+        }
+        Ok(())
+    }
+    pub async fn dispatch(app:AppHandle,window:WebviewWindow,request:Request)->Result<Value,String>{
+        let generation=crate::preview_update::host_document_generation(&app).ok_or("没有可用的 DKTS 主窗口。")?;
+        native_document(&app,&window,generation)?;
+        let setup=app.clone();
+        let (base,key,floor)=tauri::async_runtime::spawn_blocking(move||configured(&setup)).await
+            .map_err(|_|"不能读取官方插件配置。")??;
+        native_document(&app,&window,generation)?;
+        match request {
+            Request::Check => {
+                let (_,_,row)=latest(&client()?,&key).await?;
+                check_core(&row,&floor)?;
+                let pending=tauri::async_runtime::spawn_blocking(move || {
+                    let state=read(&base).ok()?;
+                    if !state.trial{return None;}
+                    state.selected?.verify(&key,&floor).ok().map(|(index,_)|index.version)
+                }).await.map_err(|_|"不能读取待启用插件版本。")?;
+                let mut result=json!(row);
+                result["pendingVersion"]=json!(pending.unwrap_or_default());
+                Ok(result)
+            }
+            Request::List=>tauri::async_runtime::spawn_blocking(move||verified_session(&app.state::<State>(),&base,&key,&floor,|zip|compatible_top(&app,zip)))
+                .await.map_err(|_|"不能读取官方插件状态。")?,
+            Request::Install{version:expected_version,sha256}=>{
+                if version(&expected_version).is_none()||!hex(&sha256,64){return Err("缺少已确认的准确插件版本。".into());}
+                let http=client()?;
+                let (index,signature,row)=latest(&http,&key).await?;
+                native_document(&app,&window,generation)?;
+                check_core(&row,&floor)?;
+                if row.version!=expected_version||row.sha256!=sha256||version(&row.version).is_none_or(|v|v<=floor.plugin){
+                    return Err("官方插件目录已变更，请重新检查更新。".into());
+                }
+                let bytes=fetch(&http,&row.url,row.bytes).await?;
+                native_document(&app,&window,generation)?;
+                let host=app.clone();
+                let (row,record)=tauri::async_runtime::spawn_blocking(move||{
+                    compatible_top(&host,&verify_zip(&row,&bytes)?)?;
+                    Ok::<_,String>((row,Record{index:STANDARD.encode(index),signature,archive:STANDARD.encode(bytes)}))
+                }).await.map_err(|_|"不能校验官方插件更新。")??;
+                let gate=app.state::<State>();
+                let _serial=gate.mutation.lock().await;
+                native_document(&app,&window,generation)?;
+                let review=format!("已验证 DKTS 官方发布的插件 v{}。重启后生效，当前测量和工程不会改变。",row.version);
+                if !app.dialog().message(review).parent(&window).title("安装官方 DKTS 插件更新")
+                    .kind(MessageDialogKind::Info).buttons(MessageDialogButtons::OkCancel).blocking_show(){
+                    return Ok(json!({"cancelled":true}));
+                }
+                native_document(&app,&window,generation)?;
+                let host=app.clone();
+                tauri::async_runtime::spawn_blocking(move||{
+                    native_document(&host,&window,generation)?;
+                    install(&base,&key,&floor,&row,record,||native_document(&host,&window,generation))
+                }).await.map_err(|_|"不能保存官方插件更新。")?
+            }
+            Request::Settle{version,keep}=>{
+                let gate=app.state::<State>();
+                let _serial=gate.mutation.lock().await;
+                native_document(&app,&window,generation)?;
+                let native=app.clone();
+                tauri::async_runtime::spawn_blocking(move||{
+                    native_document(&native,&window,generation)?;
+                    settle(&native.state::<State>(),&base,&key,&floor,&version,keep,|zip|compatible_top(&native,zip))
+                })
+                    .await.map_err(|_|"不能确认官方插件启动结果。")?
+            }
+            Request::Restore=>{
+                if !app.dialog().message("重启后恢复发行版内置 DKTS 插件。工程和测量数据不变。")
+                    .parent(&window).title("恢复内置 DKTS 插件").kind(MessageDialogKind::Warning)
+                    .buttons(MessageDialogButtons::OkCancel).blocking_show(){return Ok(json!(false));}
+                native_document(&app,&window,generation)?;
+                let gate=app.state::<State>();
+                let _serial=gate.mutation.lock().await;
+                let native=app.clone();
+                tauri::async_runtime::spawn_blocking(move||{
+                    native_document(&native,&window,generation)?;
+                    restore_builtin(&base,&key,||native_document(&native,&window,generation)).map(|_|json!(true))
+                })
+                    .await.map_err(|_|"不能恢复发行版插件。")?
+            }
+        }
+    }
+}

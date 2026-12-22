@@ -7,7 +7,7 @@ const {activateDefinition}=require('./lifecycle');
 function create({loadOverridePackage,loadBundledRow}) {
   const packages=new Map(), errors=new Map(), trials=new Set(), rows=new Map();
   const loading=new Map(),activating=new Map(),recoveries=new Map(),recoveryFailed=new Set();
-  let trialHost;
+  let settleTrial;
 
   function once(jobs,id,run){
     if(jobs.has(id))return jobs.get(id);
@@ -16,19 +16,19 @@ function create({loadOverridePackage,loadBundledRow}) {
     return task;
   }
   async function scan(){
-    const host=window.electronAPI;
-    if(!host?.pluginOverrideList||host.isWebClient)return;
+    const host=window.electronAPI,native=window.DKDSTauriPluginStageHost?.officialDkts;
+    if(!native&&(!host?.pluginOverrideList||host.isWebClient))return;
     try{
-      const result=await host.pluginOverrideList();
+      const result=native?await native.list():await host.pluginOverrideList();
+      if(result?.fallback)overrideLoadErrors.push({file:'<official DKTS update>',error:result.fallback});
       for(const pkg of result?.packages||[])packages.set(String(pkg?.manifest?.id||''),pkg);
       for(const row of result?.errors||[]){
         overrideLoadErrors.push(row);
         if(row?.id)errors.set(String(row.id),row);
       }
-      if(host.isNativeClient&&typeof host.pluginSettleMobileOverride==='function'){
-        trialHost=host;
-        for(const id of result?.trialIds||[])if(packages.has(id)&&!errors.has(id))trials.add(id);
-      }
+      if(native)settleTrial=(_id,action,version)=>native.settle(version,action==='keep');
+      else if(host.isNativeClient&&typeof host.pluginSettleMobileOverride==='function')settleTrial=(id,action)=>host.pluginSettleMobileOverride(id,action);
+      if(settleTrial)for(const id of result?.trialIds||[])if(packages.has(id)&&!errors.has(id))trials.add(id);
     }catch(err){overrideLoadErrors.push({file:'<override directory>',error:err.message});}
   }
 
@@ -40,7 +40,7 @@ function create({loadOverridePackage,loadBundledRow}) {
     removeDefinition(id);
     overridePackages.delete(id);
     try{
-      const result=await trialHost.pluginSettleMobileOverride(id,'restore');
+      const result=await settleTrial(id,'restore',version);
       if(!result?.ok)throw Error('安装记录已改变，请重启后重试。');
       if(result.package){
         packages.set(id,result.package);
@@ -126,7 +126,7 @@ function create({loadOverridePackage,loadBundledRow}) {
     if(active.has(id)){
       trials.delete(id);
       try{
-        if(!((await trialHost.pluginSettleMobileOverride(id,'keep'))?.ok))throw Error('安装记录已改变。');
+        if(!((await settleTrial(id,'keep',definition.manifest.version))?.ok))throw Error('安装记录已改变。');
       }catch(err){overrideLoadErrors.push({file:id,error:`无法确认新的本地更新记录：${err.message}`});}
       return result;
     }

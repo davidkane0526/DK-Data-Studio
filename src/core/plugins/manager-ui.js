@@ -415,7 +415,7 @@
             <button class="plugin-details-btn" type="button">详情</button>
             <button class="plugin-export-btn" type="button" data-dkds-native-save="export" ${busy?'disabled':''}>导出</button>
             <button class="plugin-reload-btn" type="button" ${(!plugin.enabled||busy)?'disabled':''}>${busy?'处理中…':actionLabel}</button>
-            ${(plugin.source==='external'||(!window.DKDSTauriPluginStageHost&&plugin.source==='override'))?`<button class="plugin-uninstall-btn danger-soft" type="button" ${busy?'disabled':''}>${plugin.source==='override'?'恢复内置版本':'卸载'}</button>`:''}
+            ${(plugin.source==='external'||(plugin.source==='override'&&(!window.DKDSTauriPluginStageHost||window.DKDSTauriPluginStageHost.officialDkts)))?`<button class="plugin-uninstall-btn danger-soft" type="button" ${busy?'disabled':''}>${plugin.source==='override'?'恢复内置版本':'卸载'}</button>`:''}
           </div>
         </div>
         <div class="plugin-card-details hidden">

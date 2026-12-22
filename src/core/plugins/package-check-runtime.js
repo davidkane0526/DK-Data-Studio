@@ -48,7 +48,11 @@
  }
  // A plugin may install a new package of itself and of nothing else.
  function forPlugin(pluginId){
-  return Object.freeze({newerVersion,sha256Hex,...readerFor(pluginId),get install(){
+  return Object.freeze({newerVersion,sha256Hex,...readerFor(pluginId),get officialDktsUpdate(){
+   if(pluginId!=='com.dkts.keithley-4200')return null;
+   const native=window.DKDSTauriPluginStageHost?.officialDkts;
+   return native?Object.freeze({check:native.check,install:native.install}):null;
+  },get install(){
    const run=window.DKDSPlugins?.external?.installPackage;
    if(typeof run!=='function')return null;
    return (pkg,options)=>{

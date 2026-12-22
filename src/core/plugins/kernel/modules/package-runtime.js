@@ -288,7 +288,7 @@ purgeRetiredPluginPreferences();
   async function loadPackagedPlugin(pkg,source='external',native=null){
     const manifest=pkg?.manifest||{};
     assertId(manifest.id);
-    if(native)native.preflight(pkg,generatedBuiltinRows().map(startupRowId),RETIRED_PLUGIN_IDS);
+    if(native)native.preflight(pkg,generatedBuiltinRows().map(startupRowId),RETIRED_PLUGIN_IDS,source);
     if(definitionById(manifest.id))throw new Error(`Plugin id already loaded: ${manifest.id}`);
     const beforeIds=new Set(definitions.map(d=>d.manifest.id));
     try{
@@ -337,7 +337,7 @@ purgeRetiredPluginPreferences();
   }
 
   async function loadExternalPackage(pkg){return loadPackagedPlugin(pkg,'external');}
-  async function loadOverridePackage(pkg){return loadPackagedPlugin(pkg,'override');}
+  async function loadOverridePackage(pkg){return loadPackagedPlugin(pkg,'override',window.DKDSTauriPluginStageHost||null);}
 
   async function loadExternalEntries(){
     if(state.externalLoadingPromise)return state.externalLoadingPromise;

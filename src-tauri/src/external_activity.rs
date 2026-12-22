@@ -59,8 +59,25 @@ pub fn manifest_activity(manifest:&Value)->Option<&str> {
 
 impl ExternalActivity {
     pub fn make(manifest:&Value,files:&BTreeMap<String,String>, token:String)->Option<Self>{
+        Self::make_scope(manifest,files,token,None)
+    }
+
+    // Only the official signature-verified DKTS route calls this. A generic
+    // external ZIP remains forbidden from declaring task-backed TOP scopes.
+    pub(crate) fn make_official_dkts(manifest:&Value,files:&BTreeMap<String,String>,token:String,baseline:&Value)->Option<Self>{
+        const ID:&str="com.dkts.keithley-4200";
+        const ACTIVITY:&str="dkts-keithley-4200";
+        if manifest["id"]!=ID||manifest["window"]["activity"]!=ACTIVITY||manifest["window"]["persistence"]!="project"||
+            baseline["pluginId"]!=ID||baseline["activity"]!=ACTIVITY||baseline["source"]!="builtin"||
+            manifest["pluginDependencies"]!=baseline["packageManifest"]["pluginDependencies"]||
+            manifest["requiresCore"]!=baseline["packageManifest"]["requiresCore"]||
+            manifest["tasks"]!=baseline["packageManifest"]["tasks"] {return None;}
+        Self::make_scope(manifest,files,token,Some(baseline))
+    }
+
+    fn make_scope(manifest:&Value,files:&BTreeMap<String,String>,token:String,baseline:Option<&Value>)->Option<Self>{
         let capture=!token.is_empty();
-        let activity=manifest_activity(manifest)?;
+        let activity=if baseline.is_some(){manifest["window"]["activity"].as_str()?}else{manifest_activity(manifest)?};
         let id=manifest["id"].as_str()?;
         let version=manifest["version"].as_str()?;
         let entry=manifest["entry"].as_str()?;
@@ -88,9 +105,18 @@ impl ExternalActivity {
             None if manifest["pluginType"]=="workbench" && manifest["data"]["accepts"].as_array().is_some_and(|a|!a.is_empty())=>"live",
             None=>"project"
         };
+        // Only the exact bundled worker contract can use sealed Core worker
+        // sources. Worker JS comes from the new verified ZIP, not the old bundle.
+        if capture&&baseline.is_some(){
+            for task in manifest["tasks"].as_array()?{
+                let entry=task["entry"].as_str()?;
+                add_script(files,&mut css,entry,true)?;
+                for name in names(&task["imports"])? {add_script(files,&mut css,&name,true)?;}
+            }
+        }
         let title=w["title"].as_str().or(manifest["name"].as_str()).unwrap_or(activity);
-        let spec=json!({
-            "source":"external","mode":"dedicated","activity":activity,"pluginId":id,
+        let mut spec=json!({
+            "source":if baseline.is_some(){"override"}else{"external"},"mode":"dedicated","activity":activity,"pluginId":id,
             "entry":entry,"version":version,"revision":version,"title":title,
             "artifactHydration":hydration,"persistence":"project","prewarm":false,"reuse":true,
             "dependencies":dependencies(manifest)?,"width":width,"height":height,
@@ -100,6 +126,11 @@ impl ExternalActivity {
             "platformPresentationMode":desktop["mode"].as_str().unwrap_or("shared"),
             "packageManifest":manifest,"scriptBase":format!("{ORIGIN}{token}/")
         });
+        if let Some(baseline)=baseline{
+            for key in ["taskCoreSources","themeProviders","algorithmProviders"]{
+                if let Some(data)=baseline.get(key){spec[key]=data.clone();}
+            }
+        }
         Some(Self{spec,scripts,token})
     }
 

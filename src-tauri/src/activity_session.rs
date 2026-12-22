@@ -133,7 +133,8 @@ impl Session {
     }
 
     pub fn attach_external(&mut self, external: Option<crate::external_activity::ExternalActivity>) {
-        self.observation_bundled = external.is_none();
+        self.observation_bundled = external.as_ref().is_none_or(|scope|
+            scope.spec["source"]=="override"&&scope.spec["pluginId"]=="com.dkts.keithley-4200");
         self.external=external;
     }
 

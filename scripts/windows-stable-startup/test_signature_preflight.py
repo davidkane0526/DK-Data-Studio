@@ -2,6 +2,7 @@ import hashlib
 import importlib.util
 import io
 import unittest
+import urllib.error
 from pathlib import Path
 from unittest.mock import patch
 
@@ -19,6 +20,54 @@ class Preflight(unittest.TestCase):
                 s.checked_url(url)
         self.assertEqual(s.checked_url("https://release-assets.githubusercontent.com/a").hostname,
                          "release-assets.githubusercontent.com")
+
+    def test_metadata_token_only_authorized_for_exact_api_and_never_redirected(self):
+        token = "ghs_fake_fixture_token"
+        url = "https://api.github.com/repos/davidkane0526/DK-Data-Studio/releases/492256261"
+        req = s.metadata_request(url, token)
+        self.assertEqual(req.get_header("Authorization"), "Bearer " + token)
+        self.assertNotIn("Authorization", req.headers)
+        with self.assertRaises(s.Invalid):
+            s.metadata_request(url + "?format=other", token)
+        with self.assertRaises(s.Invalid):
+            s.metadata_request("https://github.com/davidkane0526/DK-Data-Studio/releases/492256261", token)
+        with self.assertRaises(s.Invalid):
+            s.OfficialRedirect().redirect_request(req, None, 302, "redirect", {},
+               "https://release-assets.githubusercontent.com/file")
+        anonymous = s.urllib.request.Request("https://github.com/assets")
+        forwarded = s.OfficialRedirect().redirect_request(anonymous, None, 302, "redirect", {},
+               "https://release-assets.githubusercontent.com/file")
+        self.assertIsNone(forwarded.get_header("Authorization"))
+
+    def test_sanitized_http_stage_and_bounded_retry_never_expose_signed_query(self):
+        secret_url = "https://release-assets.githubusercontent.com/file?sig=SECRET"
+        target = "https://github.com/asset"
+        sentinel = unittest.mock.Mock()
+        sentinel.geturl.return_value = secret_url
+        err = urllib.error.HTTPError(secret_url, 429, "not printed", {}, None)
+        with patch.object(s.OPENER, "open", side_effect=[err, sentinel]) as opened, patch.object(s.time,"sleep"):
+            self.assertIs(s.get(target, "application/octet-stream", "DKDS portable asset download"), sentinel)
+            self.assertEqual(opened.call_count, 2)
+            self.assertIsNone(opened.call_args[0][0].get_header("Authorization"))
+        not_found = urllib.error.HTTPError(secret_url, 404, "SECRET", {}, None)
+        with patch.object(s.OPENER, "open", side_effect=not_found) as opened:
+            with self.assertRaisesRegex(s.Invalid, r"^DKDS portable asset download: HTTP 404$"):
+                s.get(target, "application/octet-stream", "DKDS portable asset download")
+            self.assertEqual(opened.call_count,1)
+
+    def test_explicit_cli_capabilities_no_signature_weakening(self):
+        usage = b"extract-signature -CAfile -TSA-CAfile -require-leaf-hash"
+        with patch.object(s, "tool", return_value=usage), patch("builtins.print"):
+            s.verifier_capabilities()
+        with patch.object(s, "tool", return_value=b"extract-signature -CAfile"):
+            with self.assertRaisesRegex(s.Invalid, "lacks required Authenticode options"):
+                s.verifier_capabilities()
+
+    def test_token_is_not_passed_to_external_tools(self):
+        completed = unittest.mock.Mock(returncode=0, stdout=b"ok")
+        with patch.dict(s.os.environ, {"BENCHMARK_METADATA_TOKEN": "ghs_fixture_not_for_tools"}),                 patch.object(s.subprocess, "run", return_value=completed) as run:
+            self.assertEqual(s.tool(["osslsigncode", "--help"]), b"ok")
+            self.assertNotIn("BENCHMARK_METADATA_TOKEN", run.call_args.kwargs["env"])
 
     def test_exact_stream_digest_and_bound(self):
         original = b"synthetic payload"

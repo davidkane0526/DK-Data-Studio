@@ -46,6 +46,11 @@ fn prepare_builtin_plugin_exports() {
     let archive = dist.join("tauri-builtin-plugin-export.bin");
     let catalog = dist.join("tauri-builtin-plugin-export.tsv");
     let registry = dist.join("tauri-builtin-plugin-ids.txt");
+    let dkts = dist.join("tauri-dkts-plugin-version.txt");
+    println!("cargo:rerun-if-changed={}",dkts.display());
+    let version=fs::read_to_string(dkts).expect("stage the exact DKTS plugin identity");
+    assert!(version.len()<=54 && version.bytes().all(|b| b.is_ascii_digit()||b==b'.'||b==b'\n'),"invalid DKTS plugin version seal");
+    fs::write(out.join("tauri-dkts-plugin-version.txt"),version).expect("embed the bundled DKTS plugin floor");
     for path in [&archive,&catalog,&registry] {
         println!("cargo:rerun-if-changed={}",path.display());
     }
@@ -130,6 +135,7 @@ fn main() {
         tauri_build::Attributes::new().app_manifest(
             tauri_build::AppManifest::new().commands(&[
                 "appearance_get", "appearance_set",
+                "official_dkts_plugin",
                 "lan_web_service", "preview_update_status", "preview_update_download", "preview_update_request_install", "ui_hot_status", "ui_hot_check", "ui_hot_css", "diagnostics_save_report", "diagnostics_open_folder", "mcp_bind", "mcp_next", "mcp_status", "mcp_start", "mcp_stop", "mcp_claim", "mcp_respond", "mcp_fixture_probe",
                 "agent_secret_status", "agent_secret_save", "agent_request", "agent_cancel",
                 "smb_pick_folder", "smb_list_folder", "smb_read_files",

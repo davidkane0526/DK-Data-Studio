@@ -24,6 +24,10 @@ jobs:
           sudo apt-get install --yes --no-install-recommends osslsigncode
       - name: Verify pinned PE signatures and timestamp chains without launching
         shell: bash
+        env:
+          # Ephemeral workflow read token, used only on the exact GitHub API
+          # release metadata calls; binary downloads still anonymous.
+          BENCHMARK_METADATA_TOKEN: ${{ github.token }}
         run: |
           python3 -m unittest discover -s scripts/windows-stable-startup -p 'test_signature_preflight.py'
           python3 scripts/windows-stable-startup/Verify-StableAuthenticode.py \

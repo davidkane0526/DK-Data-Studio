@@ -4,9 +4,26 @@
   if(!win.DKDSTauriProjectHost||typeof invoke!=='function')return;
   const basePattern=/^http:\/\/dkds-plugin\.localhost\/[a-f0-9]{48}\/$/;
   const segment=/^[A-Za-z0-9_-][A-Za-z0-9_.-]*$/;
-  function preflight(pkg,bundled,retired){
+  const dkts='com.dkts.keithley-4200',officialPackages=new WeakSet();
+  const supportsDkts=()=>win.DKDS_BUILTIN_PLUGINS?.some(row=>(row?.id||row?.manifest?.id)===dkts)===true;
+  const officialInvoke=(operation,args={})=>invoke('official_dkts_plugin',{request:{operation,...args}});
+  function rememberOfficial(result){
+    if(!result||typeof result!=='object')throw Error('官方插件回复无效。');
+    for(const pkg of result.packages||[result.package].filter(Boolean)){
+      if(pkg?.manifest?.id!==dkts||!basePattern.test(pkg.scriptBase))throw Error('官方插件身份不符。');
+      officialPackages.add(pkg);
+    }
+    return result;
+  }
+  const officialDkts=Object.freeze({
+    check:()=>officialInvoke('check'),install:({version,sha256})=>officialInvoke('install',{version,sha256}),
+    list:async()=>rememberOfficial(await officialInvoke('list')),
+    settle:async(version,keep)=>rememberOfficial(await officialInvoke('settle',{version,keep}))
+  });
+  function preflight(pkg,bundled,retired,source="external"){
     const manifest=pkg?.manifest,id=String(manifest?.id||'');
-    if(!segment.test(id)||id.endsWith('.')||id.toLowerCase().startsWith('builtin.')||bundled.some(x=>String(x).toLowerCase()===id.toLowerCase())||retired.has(id))throw Error('此 ZIP 不能替换内置插件。');
+    if(!segment.test(id)||id.endsWith('.')||id.toLowerCase().startsWith('builtin.')||(bundled.some(x=>String(x).toLowerCase()===id.toLowerCase())&&
+       !(id===dkts&&source==='override'&&officialPackages.has(pkg)))||retired.has(id))throw Error('此 ZIP 不能替换内置插件。');
     if(!basePattern.test(pkg?.scriptBase)||!pkg.files||typeof pkg.files!=='object'||Array.isArray(pkg.files))throw Error('无效的原生插件资源。');
     const result=win.DKDSPluginContract?.validateManifest(manifest);
     if(!result?.ok)throw Error(result?.errors?.join(' ')||'插件声明校验不可用。');
@@ -20,7 +37,7 @@
       script.crossOrigin='anonymous';
       script.src=source;
       script.dataset.dkdsExternalPlugin=file;
-      script.dataset.dkdsPackageSource='external';
+      script.dataset.dkdsPackageSource=officialPackages.has(pkg)?'override':'external';
       let failure=null;
       const onRuntimeError=event=>{if(event.filename===source)failure=event.error||Error(event.message);};
       const done=error=>{
@@ -55,7 +72,7 @@
   async function uninstall(event,id){
     if(event?.type!=='click'||event.isTrusted!==true||!event.currentTarget?.classList?.contains('plugin-uninstall-btn')||
        typeof id!=='string'||!segment.test(id)||id.endsWith('.'))return false;
-    return invoke('plugin_zip_uninstall',{id});
+    return id===dkts&&supportsDkts()?officialInvoke('restore'):invoke('plugin_zip_uninstall',{id});
   }
   async function finishInstall(event,core){
     return finishPackageInstall(await choose(event),core);
@@ -81,6 +98,6 @@
       return core.pluginStateRow(def);
     }catch(error){throw Error(`ZIP 已保存，但未能载入：${error.message||error}`);}
   }
-  const bridge=Object.freeze({resourceStatus:()=>invoke('plugin_resource_status'),choose,finishInstall,finishAuthoringInstall,uninstall,openFolder,exportZip,algorithmCatalog,preflight,loadScript,list:()=>invoke('plugin_zip_list')});
+  const bridge=Object.freeze({get officialDkts(){return supportsDkts()?officialDkts:null;},resourceStatus:()=>invoke('plugin_resource_status'),choose,finishInstall,finishAuthoringInstall,uninstall,openFolder,exportZip,algorithmCatalog,preflight,loadScript,list:()=>invoke('plugin_zip_list')});
   Object.defineProperty(win,'DKDSTauriPluginStageHost',{value:bridge});
 })();
