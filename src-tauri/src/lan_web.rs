@@ -104,6 +104,16 @@ impl Service {
         open_access: bool,
         assets: Assets,
     ) -> Result<Self, String> {
+        Self::start_inner(address, port, open_access, assets, #[cfg(test)] None).await
+    }
+
+    async fn start_inner(
+        address: Ipv4Addr,
+        port: u16,
+        open_access: bool,
+        assets: Assets,
+        #[cfg(test)] project_fixture: Option<Arc<project_fixture::Fixture>>,
+    ) -> Result<Self, String> {
         if !allows_address(address) || (port != 0 && port < 1024) {
             return Err("请选择本机回环或局域网 IPv4 地址及有效端口。".into());
         }
@@ -127,8 +137,14 @@ impl Service {
                         let pair = Arc::clone(&state);
                         let assets = Arc::clone(&assets);
                         let host = Arc::clone(&host);
+                        #[cfg(test)]
+                        let project_fixture = project_fixture.clone();
                         clients.spawn(async move {
-                            let service = service_fn(move |request| route(request, Arc::clone(&pair), Arc::clone(&host), open_access, Arc::clone(&assets)));
+                            let service = service_fn(move |request| route(
+                                request, Arc::clone(&pair), Arc::clone(&host), open_access, Arc::clone(&assets),
+                                #[cfg(test)]
+                                project_fixture.clone(),
+                            ));
                             let result = http1::Builder::new().timer(TokioTimer::new())
                                 .header_read_timeout(Duration::from_secs(4)).max_headers(24).max_buf_size(16 * 1024)
                                 .serve_connection(TokioIo::new(socket), service);
@@ -299,6 +315,7 @@ async fn route(
     authority: Arc<String>,
     open_access: bool,
     assets: Assets,
+    #[cfg(test)] project_fixture: Option<Arc<project_fixture::Fixture>>,
 ) -> Result<Reply, Infallible> {
     let host = request
         .headers()
@@ -314,6 +331,12 @@ async fn route(
         return Ok(plain(StatusCode::FORBIDDEN, "无效的访问地址。"));
     }
     let token = session(&request);
+    #[cfg(test)]
+    if let Some(fixture) = project_fixture {
+        if matches!(request.uri().path(), "/api/desktop-project" | "/api/desktop-project/rows") {
+            return Ok(fixture.handle(&request, &pair, token.as_deref(), open_access).await);
+        }
+    }
     let authorized = open_access
         || token
             .as_ref()
@@ -404,6 +427,10 @@ async fn route(
 }
 
 #[cfg(test)]
+#[path = "lan_web_project_fixture.rs"]
+mod project_fixture;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     #[test]
@@ -435,7 +462,7 @@ mod tests {
         }
         assert_eq!(p.start_session(&key), Err(StatusCode::TOO_MANY_REQUESTS));
     }
-    async fn test_get(port: u16, path: &str, extra: &str, host: &str) -> String {
+    pub(super) async fn test_get(port: u16, path: &str, extra: &str, host: &str) -> String {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let mut socket = tokio::net::TcpStream::connect((Ipv4Addr::LOCALHOST, port))
             .await
