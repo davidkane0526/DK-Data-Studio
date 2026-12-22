@@ -1,6 +1,6 @@
 param(
  [Parameter(Mandatory)][int]$OwnerPid,
- [Parameter(Mandatory)][ValidateSet('Click','CancelShare','ConfirmShare','VerifyDebugListener')][string]$Action,
+ [Parameter(Mandatory)][ValidateSet('FocusOwner','Click','CancelShare','ConfirmShare','VerifyDebugListener')][string]$Action,
  [double]$X,[double]$Y,[double]$Width,[double]$Height,[double]$Scale,[int]$Port,[string]$Profile
 )
 $ErrorActionPreference='Stop'
@@ -39,6 +39,7 @@ using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Threading;
 public static class FollowerNativeInput {
   [StructLayout(LayoutKind.Sequential)] public struct RECT { public int L,T,R,B; }
   [StructLayout(LayoutKind.Sequential)] public struct POINT { public int X,Y; }
@@ -60,6 +61,8 @@ public static class FollowerNativeInput {
   [DllImport("user32.dll")] private static extern bool ClientToScreen(IntPtr h,ref POINT p);
   [DllImport("user32.dll")] private static extern IntPtr WindowFromPoint(POINT p);
   [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr h);
+  [DllImport("user32.dll")] private static extern bool BringWindowToTop(IntPtr h);
+  [DllImport("user32.dll")] private static extern uint GetDpiForWindow(IntPtr h);
   [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] private static extern bool SetCursorPos(int x,int y);
   [DllImport("user32.dll",SetLastError=true)] private static extern uint SendInput(uint n,INPUT[] input,int size);
@@ -83,29 +86,66 @@ public static class FollowerNativeInput {
     return found.ToArray();
   }
   private static void Require(bool pass,string reason){if(!pass)throw new InvalidOperationException(reason);}
-  private static void ClickPoint(IntPtr root,uint pid,POINT pt,IntPtr exactChild=default(IntPtr),IntPtr pane=default(IntPtr),IntPtr owner=default(IntPtr)){
-    Require(Owned(root,pid)&&IsWindowVisible(root),"Input root changed.");
-    SetForegroundWindow(root);
-    Require(GetForegroundWindow()==root&&GetAncestor(WindowFromPoint(pt),2)==root,"Input is not hitting foreground owned root.");
+  private static bool LiveRoot(IntPtr root,uint pid){
+    return Owned(root,pid)&&IsWindowVisible(root)&&IsWindowEnabled(root);
+  }
+  // Activation is asynchronous on Windows, and the owned Edge window can have
+  // just taken focus. Only request foreground for this exact disposable root.
+  // Never attach to another thread or change global foreground policy.
+  public static void FocusOwned(IntPtr root,uint pid){
+    for(var i=0;i<20;i++){
+      Require(LiveRoot(root,pid),"Input root changed.");
+      if(GetForegroundWindow()==root)return;
+      if(i%5==0){
+        if(i>0)BringWindowToTop(root);
+        SetForegroundWindow(root);
+      }
+      Thread.Sleep(100);
+    }
+    Require(LiveRoot(root,pid)&&GetForegroundWindow()==root,"Focus not acquired for exact owned root.");
+  }
+  private static bool OwnedHit(IntPtr root,uint pid,POINT pt){
+    return LiveRoot(root,pid)&&GetForegroundWindow()==root&&GetAncestor(WindowFromPoint(pt),2)==root;
+  }
+  private static void ClickPoint(IntPtr root,uint pid,POINT pt,IntPtr exactChild=default(IntPtr),IntPtr pane=default(IntPtr),IntPtr owner=default(IntPtr),Func<bool> stillMapped=null){
+    // Wait only for the exact existing native root's verified hit to settle;
+    // never send a retry or any click to a non-foreground/covered root.
+    for(var i=0;i<10&&!OwnedHit(root,pid,pt);i++){
+      Require(LiveRoot(root,pid)&&GetForegroundWindow()==root,"Foreground owned root lost before input.");
+      Thread.Sleep(50);
+    }
+    Require(OwnedHit(root,pid,pt),"Foreground owned root does not cover requested point.");
+    Require(stillMapped==null||stillMapped(),"Owned CSS location changed before input.");
     Require(SetCursorPos(pt.X,pt.Y),"Cursor move failed.");
     var hit=WindowFromPoint(pt);
-    Require(Owned(root,pid)&&GetForegroundWindow()==root&&GetAncestor(hit,2)==root,"Owned input root moved.");
+    Require(OwnedHit(root,pid,pt)&&(stillMapped==null||stillMapped()),"Owned input root or CSS location moved.");
     if(exactChild!=IntPtr.Zero)
       Require(Owned(owner,pid)&&GetWindow(root,4)==owner&&Caption(root,true)=="#32770"&&
         hit==exactChild&&ResolvePane(root,pid,pane)==exactChild,"Input did not hit the requested native button.");
     var inputs=new INPUT[]{new INPUT{mouse=new MOUSE{flags=2}},new INPUT{mouse=new MOUSE{flags=4}}};
     Require(SendInput(2,inputs,Marshal.SizeOf<INPUT>())==2,"Native input was not fully sent.");
   }
+  private static POINT MapCss(IntPtr root,double x,double y,double width,double height,double scale){
+    RECT r;Require(GetClientRect(root,out r),"No client rectangle.");
+    Require(scale>=0.8&&scale<=3&&x>=0&&x<width&&y>=0&&y<height,"Unsafe viewport bounds.");
+    Require(Math.Abs(GetDpiForWindow(root)/96.0-scale)<0.02&&
+      Math.Abs((r.R-r.L)-width*scale)<8&&Math.Abs((r.B-r.T)-height*scale)<8,"CSS viewport is not the exact native client/DPI.");
+    var p=new POINT{X=(int)Math.Round(x*scale),Y=(int)Math.Round(y*scale)};
+    Require(ClientToScreen(root,ref p),"DOM location not mapped to screen.");
+    return p;
+  }
   public static void ClickCss(IntPtr root,uint pid,double x,double y,double width,double height,double scale){
     var old=SetThreadDpiAwarenessContext(new IntPtr(-4));
     Require(old!=IntPtr.Zero,"Physical DPI mapping unavailable.");
     try {
-      RECT r;Require(GetClientRect(root,out r),"No client rectangle.");
-      Require(scale>=0.8&&scale<=3&&x>=0&&x<width&&y>=0&&y<height,"Unsafe viewport bounds.");
-      Require(Math.Abs((r.R-r.L)-width*scale)<8&&Math.Abs((r.B-r.T)-height*scale)<8,"CSS viewport is not the exact native client.");
-      var point=new POINT{X=(int)Math.Round(x*scale),Y=(int)Math.Round(y*scale)};
-      Require(ClientToScreen(root,ref point),"DOM location not mapped to screen.");
-      ClickPoint(root,pid,point);
+      // Geometry was freshly attested after explicit focus in the driver.
+      // A new foreground loss must fail closed, not reactivate on stale CSS.
+      Require(LiveRoot(root,pid)&&GetForegroundWindow()==root,"Foreground owned root changed after geometry.");
+      var point=MapCss(root,x,y,width,height,scale);
+      ClickPoint(root,pid,point,stillMapped:()=>{
+        var now=MapCss(root,x,y,width,height,scale);
+        return now.X==point.X&&now.Y==point.Y;
+      });
     }finally{SetThreadDpiAwarenessContext(old);}
   }
   private const int MaxDepth=5,MaxRows=32;
@@ -179,6 +219,9 @@ public static class FollowerNativeInput {
     try{
       var candidates=Roots(pid,"共享当前工程",root);
       Require(Owned(root,pid)&&candidates.Length==1&&candidates[0]==dialog,"Share confirmation changed.");
+      FocusOwned(dialog,pid);
+      candidates=Roots(pid,"共享当前工程",root);
+      Require(Owned(root,pid)&&candidates.Length==1&&candidates[0]==dialog,"Share confirmation changed after focus.");
       Require(okPane!=IntPtr.Zero&&cancelPane!=IntPtr.Zero&&okPane!=cancelPane,"Distinct owned UIA confirmation panes required.");
       var yes=ResolvePane(dialog,pid,okPane);
       var no=ResolvePane(dialog,pid,cancelPane);
@@ -199,6 +242,10 @@ public static class FollowerNativeInput {
 $roots=@([FollowerNativeInput]::Roots([uint32]$OwnerPid,'DKDS Disposable LAN Witness',[IntPtr]::Zero))
 if($roots.Count -ne 1){throw 'Expected exact fixture app root.'}
 $root=$roots[0]
+if($Action -eq 'FocusOwner'){
+ [FollowerNativeInput]::FocusOwned($root,[uint32]$OwnerPid)
+ exit 0
+}
 if($Action -eq 'Click'){
  [FollowerNativeInput]::ClickCss($root,[uint32]$OwnerPid,$X,$Y,$Width,$Height,$Scale)
  exit 0

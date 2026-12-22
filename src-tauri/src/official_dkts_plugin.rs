@@ -406,6 +406,27 @@ mod signed {
     #[cfg(test)]
     mod tests {
         use super::*;
+        #[test]fn native_owner_query_allows_only_the_selected_exact_bundled_route(){
+            let standard=tauri::Url::parse("http://tauri.localhost/src/index.html").unwrap();
+            let selected=tauri::Url::parse(crate::lan_project_native::TARGET).unwrap();
+            assert!(native_owner_query_allowed(&standard,false));
+            assert!(native_owner_query_allowed(&standard,true));
+            // Both compiled-default and explicit experimental selection use
+            // this native owner; an unselected marker is never sufficient.
+            assert!(native_owner_query_allowed(&selected,true));
+            assert!(!native_owner_query_allowed(&selected,false));
+            for raw in ["http://tauri.localhost/src/index.html?other=1",
+                "http://tauri.localhost/src/index.html?dkdsNativeOwner=1&other=1",
+                "http://tauri.localhost/src/index.html?dkdsNativeOwner=1#other",
+                "http://tauri.localhost:8080/src/index.html?dkdsNativeOwner=1",
+                "http://someone@tauri.localhost/src/index.html?dkdsNativeOwner=1",
+                "http://tauri.localhost/src/index.html?dkdsNativeOwner=1&dkdsNativeOwner=1",
+                "https://tauri.localhost/src/index.html?dkdsNativeOwner=1",
+                "http://tauri.localhost/src/plugin-window/index.html?dkdsNativeOwner=1"] {
+                assert!(!native_owner_query_allowed(&tauri::Url::parse(raw).unwrap(),true));
+            }
+        }
+
         fn fixture()->Value{
             json!({"schema":"dkts-plugin-channel-v1","id":ID,"version":"0.8.259","apiVersion":API,
                 "packageFormat":2,"bytes":100,"sha256":"a".repeat(64),"commit":"b".repeat(40),
@@ -473,11 +494,17 @@ mod signed {
             assert!(route(&p,&format!("{}/plugin.js","b".repeat(48))).is_none());
         }
     }
+    // The same bundled main document gains exactly one native-owner marker
+    // when the authenticated current-project route is selected. Do not admit
+    // arbitrary query parameters or an unselected owner.
+    fn native_owner_query_allowed(url:&tauri::Url,owner_selected:bool)->bool {
+        url.query().is_none() || (owner_selected && url.as_str()==crate::lan_project_native::TARGET)
+    }
     fn native_document(app:&AppHandle,window:&WebviewWindow,expected:u64)->Result<(),String>{
         crate::local_main(window)?;
         let url=window.url().map_err(|_|"不能核对 DKTS 主窗口。")?;
         if url.port().is_some()||!url.username().is_empty()||url.password().is_some()||
-           url.query().is_some()||url.fragment().is_some()||
+           !native_owner_query_allowed(&url,crate::lan_project_native::selected())||url.fragment().is_some()||
            crate::preview_update::host_document_generation(app)!=Some(expected){
             return Err("DKTS 主窗口已变化，请重新检查插件更新。".into());
         }

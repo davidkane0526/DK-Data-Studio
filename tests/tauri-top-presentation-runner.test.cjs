@@ -23,12 +23,13 @@ test('locked files never hide proof result and unclosed or foreign profiles are 
  assert.equal(cleanup(root,parent,true,()=>{}),'removed');
 });
 
-test('construct actual launch command, no flags for Standard, and owned profiles for both modes',()=>{
+test('construct actual launch command, no flags for both normal owners, and owned profiles for each mode',()=>{
  const fs=require('node:fs'),os=require('node:os');
  const fixture=fs.mkdtempSync(path.join(os.tmpdir(),'dkds-top-presentation-test-'));
  try{
   for(const [mode,expected,standard] of [
    ['standard-owner',[],'1'],
+   ['production-owner',[],'0'],
    ['lan-witness',['--experimental-lan-current-project','--experimental-top-presentation-action'],'0']
   ]){
    const root=fs.mkdtempSync(path.join(fixture,'dkds-top-presentation-'));

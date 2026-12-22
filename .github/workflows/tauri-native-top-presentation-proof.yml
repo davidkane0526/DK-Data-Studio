@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        owner_mode: [lan-witness, standard-owner]
+        owner_mode: [lan-witness, standard-owner, production-owner]
     runs-on: windows-latest
     timeout-minutes: 30
     env:
@@ -43,5 +43,7 @@ jobs:
           & $policyTests
           $target = Join-Path $env:RUNNER_TEMP 'dkds-top-presentation-target'
           if (Test-Path -LiteralPath $target) { throw 'Existing proof target.' }
-          cargo +stable build --locked --release --manifest-path src-tauri/Cargo.toml --features custom-protocol,experimental-top,top-ci --target-dir $target
+          $features = 'custom-protocol,experimental-top,top-ci'
+          if ($env:DKDS_PRESENTATION_OWNER_MODE -ceq 'production-owner') { $features += ',native-project-sharing' }
+          cargo +stable build --locked --release --manifest-path src-tauri/Cargo.toml --features $features --target-dir $target
           node scripts/prove-tauri-top-presentation.cjs (Join-Path $target 'release/dkds-tauri-desktop.exe') $env:DKDS_PRESENTATION_OWNER_MODE

@@ -2,6 +2,8 @@
 //! point, public listener, browser endpoint, MCP, persistence, or project writes.
 #[path = "lan_project_companion_private.rs"]
 mod private;
+#[cfg(windows)]
+pub(crate) use private::SelectedPrivateInterface;
 use crate::lan_project_companion::{ProjectReadLease, PAGE_CAP};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use rcgen::{
