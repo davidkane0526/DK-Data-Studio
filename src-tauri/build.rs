@@ -136,7 +136,7 @@ fn main() {
             tauri_build::AppManifest::new().commands(&[
                 "appearance_get", "appearance_set",
                 "official_dkts_plugin",
-                "lan_web_service", "preview_update_status", "preview_update_download", "preview_update_request_install", "ui_hot_status", "ui_hot_check", "ui_hot_css", "diagnostics_save_report", "diagnostics_open_folder", "mcp_bind", "mcp_next", "mcp_status", "mcp_start", "mcp_stop", "mcp_claim", "mcp_respond", "mcp_fixture_probe",
+                "lan_web_service", "preview_update_status", "preview_update_download", "preview_update_request_install", "ui_hot_status", "ui_hot_check", "ui_hot_css", "diagnostics_save_report", "diagnostics_open_folder", "mcp_bind", "mcp_next", "mcp_status", "mcp_start", "mcp_stop", "mcp_claim", "mcp_respond", "mcp_fixture_probe", "paired_peer",
                 "agent_secret_status", "agent_secret_save", "agent_request", "agent_cancel",
                 "smb_pick_folder", "smb_list_folder", "smb_read_files",
                 "capture_pick_directory", "capture_screenshot", "capture_recording_frame", "capture_recording_session",
@@ -145,7 +145,7 @@ fn main() {
                 "activity_window_bootstrap", "activity_window_ready", "activity_window_failed",
                 "activity_controls_inspect", "activity_controls_take", "activity_controls_reply",
                 "activity_presentation_enable", "activity_presentation_disable", "activity_presentation_take", "activity_presentation_reply",
-                "activity_window_control", "activity_window_submit_snapshot", "activity_window_submit_checkpoint", "activity_window_checkpoint_result", "activity_window_ack_checkpoint",
+                "activity_window_control", "activity_window_submit_snapshot", "activity_window_submit_checkpoint", "activity_window_checkpoint_result", "activity_window_ack_checkpoint", "activity_window_request_owner_import", "activity_window_owner_import_result", "activity_window_ack_owner_import",
                 "activity_window_push_owner_artifact", "activity_window_pull_owner_artifact",
                 "activity_window_take_snapshot", "activity_window_ack_snapshot", "plugin_authoring_preflight", "plugin_authoring_select_source", "plugin_js_draft_stage", "plugin_js_draft_export", "plugin_authoring_build", "plugin_authoring_export", "plugin_authoring_install", "top_fixture_report", "device_fixture", "tcp_open", "tcp_exchange", "tcp_close", "plugin_zip_stage", "plugin_zip_install", "plugin_zip_list", "plugin_resource_status", "plugin_zip_uninstall", "plugin_zip_open_folder", "plugin_zip_export", "plugin_algorithm_manifest_catalog",
             ]),

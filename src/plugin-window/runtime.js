@@ -610,6 +610,7 @@
       closeCurrentWindow:closeAnalysisPage,
       openActivityWindow:()=>false,
       openImportWorkbench:options=>{
+        if(T)return T.requestOwnerImport(options||{});
         if(!window.electronAPI?.requestOwnerImportWorkbench)return false;
         window.electronAPI.requestOwnerImportWorkbench({options:clone(options||{})});
         setStatus('已在主窗口打开数据导入工作台。');

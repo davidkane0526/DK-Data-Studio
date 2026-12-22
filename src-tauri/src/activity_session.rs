@@ -68,6 +68,12 @@ pub struct Session {
     checkpoint_sequence: u64,
     close_after_checkpoint: bool,
     checkpoint_focus_pending: bool,
+    owner_import_contract: Option<Value>,
+    import_sequence: u64,
+    owner_import: Option<(String,Value)>,
+    owner_import_receipt: Option<(String,bool)>,
+    owner_import_last: Option<(String,bool,bool,u64)>,
+    owner_import_focus_pending: bool,
     live_owner_artifacts: bool,
     owner_ack: u64,
     owner_pending: Option<(u64, Value)>,
@@ -92,6 +98,23 @@ fn limit_json(value: &Value, cap: usize) -> Result<(), String> {
     serde_json::to_writer(Counter(cap), value).map_err(|err| err.to_string())
 }
 
+// Derive the Core scoped import target only from the verified catalog. No
+// renderer file seeds, importer IDs, arbitrary targets or path capabilities.
+fn owner_import_contract(spec:&Value,plugin_id:&str)->Option<Value>{
+    let manifest=&spec["packageManifest"];
+    if manifest["id"].as_str()!=Some(plugin_id){return None;}
+    let kind=manifest["pluginType"].as_str()?;
+    let accepts=manifest["data"]["accepts"].as_array().cloned().unwrap_or_default();
+    if kind!="workbench" && !(kind=="tool"&&manifest["workspace"]["role"].as_str().is_some_and(|r|r.eq_ignore_ascii_case("top"))&&!accepts.is_empty()){
+        return None;
+    }
+    if accepts.len()>32||accepts.iter().any(|v|!v.as_str().is_some_and(|x|!x.is_empty()&&x.len()<=128&&!x.chars().any(char::is_control))){return None;}
+    let label=manifest["workspace"]["title"].as_str().or_else(||manifest["name"].as_str()).unwrap_or(plugin_id);
+    let icon=manifest["workspace"]["icon"].as_str().unwrap_or("◇");
+    if label.len()>256||label.chars().any(char::is_control)||icon.len()>32||icon.chars().any(char::is_control){return None;}
+    Some(json!({"consumerId":plugin_id,"label":label,"icon":icon,"accepts":accepts}))
+}
+
 impl Session {
     pub fn new(label: String, request: OpenRequest, spec: Value) -> Result<Self, String> {
         let plugin_id = spec["pluginId"].as_str().ok_or("Missing bundled plugin ID")?.to_owned();
@@ -105,6 +128,7 @@ impl Session {
             return Err("Invalid dedicated project bootstrap".into());
         }
         let persistence = spec["persistence"].as_str().unwrap_or("project").to_owned();
+        let owner_import_contract=owner_import_contract(&spec,&plugin_id);
         let live_owner_artifacts = persistence == "project" && spec["artifactHydration"] == "live"
             && request.artifact_snapshot.is_some();
         let observation_project = request.project["host"]["projectId"].as_str()
@@ -138,6 +162,12 @@ impl Session {
             checkpoint_sequence: 0,
             close_after_checkpoint: false,
             checkpoint_focus_pending: false,
+            owner_import_contract,
+            import_sequence: 0,
+            owner_import: None,
+            owner_import_receipt: None,
+            owner_import_last: None,
+            owner_import_focus_pending: false,
             live_owner_artifacts,
             owner_ack: 0,
             owner_pending: None,
@@ -200,7 +230,7 @@ impl Session {
     }
 
     pub fn close(&mut self, now: Instant) -> CloseAction {
-        if self.checkpoint.is_some() || self.checkpoint_receipt.is_some() {
+        if self.checkpoint.is_some() || self.checkpoint_receipt.is_some() || self.owner_import.is_some() || self.owner_import_receipt.is_some() {
             self.close_after_checkpoint = true;
             return CloseAction::Wait;
         }
@@ -279,7 +309,7 @@ impl Session {
                 || self.last_checkpoint_receipt.as_ref().is_some_and(|r|r.0==token&&r.4==digest&&r.5==sequence);
             return if same {Ok(())}else{Err("Stale or changed TOP checkpoint".into())};
         }
-        if self.checkpoint_sequence.checked_add(1)!=Some(sequence) || self.checkpoint.is_some() || self.checkpoint_receipt.is_some()
+        if self.checkpoint_sequence.checked_add(1)!=Some(sequence) || self.checkpoint.is_some() || self.checkpoint_receipt.is_some() || self.owner_import.is_some() || self.owner_import_receipt.is_some()
             || self.last_checkpoint_receipt.as_ref().is_some_and(|r|r.0==token)
         {return Err("Stale or concurrent TOP checkpoint".into());}
         self.checkpoint_sequence=sequence;
@@ -322,6 +352,52 @@ impl Session {
         Ok(out)
     }
 
+    pub fn owner_import_replay(&self, sequence:u64, nonce:&str)->bool{
+        self.import_sequence==sequence&&(self.owner_import.as_ref().is_some_and(|r|r.0==nonce)
+          ||self.owner_import_receipt.as_ref().is_some_and(|r|r.0==nonce)
+          ||self.owner_import_last.as_ref().is_some_and(|r|r.0==nonce&&r.3==sequence))
+    }
+    pub fn request_owner_import(&mut self,sequence:u64,nonce:String)->Result<(),String>{
+        if self.phase!=Phase::Ready||sequence==0||nonce.len()!=32||!nonce.bytes().all(|b|b.is_ascii_digit()||(b'a'..=b'f').contains(&b)){
+            return Err("Invalid TOP import action".into());
+        }
+        if self.owner_import_replay(sequence,&nonce){return Ok(());}
+        let scope=self.owner_import_contract.as_ref().ok_or("No scoped import action for this TOP contract")?;
+        if self.import_sequence.checked_add(1)!=Some(sequence)||self.owner_import.is_some()||self.owner_import_receipt.is_some()
+           ||self.checkpoint.is_some()||self.checkpoint_receipt.is_some()||self.owner_import_last.as_ref().is_some_and(|r|r.0==nonce){
+            return Err("Stale or concurrent TOP import action".into());
+        }
+        let request=json!({"projectTabId":self.tab_id,"activityId":self.activity_id,"pluginId":self.plugin_id,"scope":scope});
+        self.import_sequence=sequence;
+        self.owner_import=Some((nonce,request));
+        self.owner_import_focus_pending=true;
+        Ok(())
+    }
+    pub fn take_owner_import_focus(&mut self)->bool{std::mem::take(&mut self.owner_import_focus_pending)}
+    pub fn ack_owner_import(&mut self,token:&str,applied:bool)->Result<(),String>{
+        if self.owner_import_receipt.as_ref().is_some_and(|r|r.0==token&&r.1==applied)
+           ||self.owner_import_last.as_ref().is_some_and(|r|r.0==token&&r.1==applied){return Ok(());}
+        if self.owner_import.as_ref().is_none_or(|r|r.0!=token){return Err("Stale TOP import acknowledgment".into());}
+        self.owner_import=None;
+        self.owner_import_focus_pending=false;
+        self.owner_import_receipt=Some((token.to_owned(),applied));
+        Ok(())
+    }
+    pub fn owner_import_result(&mut self,token:&str,consume:bool)->Result<Value,String>{
+        if self.owner_import.as_ref().is_some_and(|r|r.0==token){return Ok(Value::Null);}
+        if let Some((_,applied,close,_))=self.owner_import_last.as_ref().filter(|r|r.0==token){
+            return Ok(json!({"applied":applied,"closeRequested":close}));
+        }
+        let (_,applied)=self.owner_import_receipt.as_ref().filter(|r|r.0==token).ok_or("Stale TOP import receipt")?;
+        let out=json!({"applied":applied,"closeRequested":self.close_after_checkpoint});
+        if consume {
+            self.owner_import_last=Some((token.to_owned(),*applied,self.close_after_checkpoint,self.import_sequence));
+            self.owner_import_receipt=None;
+            self.close_after_checkpoint=false;
+        }
+        Ok(out)
+    }
+
     pub fn push_owner_artifact(&mut self, sequence: u64, artifact: Value) -> Result<(), String> {
         if self.phase != Phase::Ready || !self.live_owner_artifacts || self.owner_pending.is_some()
             || sequence == 0 || self.owner_ack.checked_add(1) != Some(sequence)
@@ -352,11 +428,14 @@ impl Session {
         if let Some((token, snapshot)) = &self.pending {
             return json!({ "state":"pending", "token":token, "snapshot":snapshot });
         }
+        if let Some((token,request))=&self.owner_import {
+            return json!({"state":"owner-import","token":token,"request":request});
+        }
         if let Some((token,snapshot,_))=&self.checkpoint {
             return json!({"state":"checkpoint","token":token,"snapshot":snapshot});
         }
         let can_send = self.live_owner_artifacts && self.phase == Phase::Ready && self.owner_pending.is_none()
-            && self.checkpoint_receipt.is_none();
+            && self.checkpoint_receipt.is_none() && self.owner_import_receipt.is_none();
         json!({ "state":"open", "canSendOwnerArtifact":can_send, "ownerArtifactAck":self.owner_ack })
     }
 
@@ -447,6 +526,35 @@ mod tests {
         assert!(!s.manual_io_ready(true));
         assert_eq!(s.close(Instant::now()),CloseAction::Capture);
         assert!(!s.manual_io_ready(false));
+    }
+    #[test]
+    fn owner_import_is_catalog_scoped_and_receipt_defers_close() {
+        let mut a=sample();let mut b=sample();let token="f".repeat(32);
+        assert!(a.start_result(true));assert!(b.start_result(true));
+        assert!(a.request_owner_import(1,token.clone()).is_err());
+        a.owner_import_contract=owner_import_contract(&json!({"packageManifest":{
+            "id":"builtin.pulse","pluginType":"tool","workspace":{"role":"top","title":"Pulse","icon":"◇"},
+            "data":{"accepts":["data.table","science.transport.iv"]}
+        }}),"builtin.pulse");
+        a.request_owner_import(1,token.clone()).unwrap();
+        a.request_owner_import(1,token.clone()).unwrap();
+        let request=a.take();assert_eq!(request["state"],"owner-import");
+        assert_eq!(request["request"]["projectTabId"],"tab-1");
+        assert_eq!(request["request"]["scope"]["consumerId"],"builtin.pulse");
+        assert_eq!(request["request"]["scope"]["accepts"],json!(["data.table","science.transport.iv"]));
+        assert!(request["request"]["scope"].get("files").is_none());
+        assert!(a.take_owner_import_focus());assert!(!a.take_owner_import_focus());
+        assert!(b.ack_owner_import(&token,true).is_err());
+        assert!(a.ack_owner_import("bad",true).is_err());
+        assert_eq!(a.close(Instant::now()),CloseAction::Wait);
+        a.ack_owner_import(&token,true).unwrap();
+        assert_eq!(a.owner_import_result(&token,false).unwrap()["applied"],true);
+        assert_eq!(a.close(Instant::now()),CloseAction::Wait);
+        assert_eq!(a.owner_import_result(&token,true).unwrap()["closeRequested"],true);
+        assert_eq!(a.owner_import_result(&token,true).unwrap()["closeRequested"],true);
+        assert_eq!(a.close(Instant::now()),CloseAction::Capture);
+        assert!(owner_import_contract(&json!({"packageManifest":{"id":"other","pluginType":"workbench"}}),"builtin.pulse").is_none());
+        assert!(owner_import_contract(&json!({"packageManifest":{"id":"builtin.pulse","pluginType":"foundation"}}),"builtin.pulse").is_none());
     }
     #[test]
     fn final_snapshot_cannot_supply_its_own_project_identity() {

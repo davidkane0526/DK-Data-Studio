@@ -15,7 +15,7 @@
     const experimentalEnabled=document.documentElement.dataset.dkdsTauriTop==='enabled';
     let report=null;
     const hasTab=id=>opening.has(id)||[...sessions.values()].some(row=>row.tabId===id);
-    async function connect(request,apply,status,readAppendedArtifact,saveOwner){
+    async function connect(request,apply,status,readAppendedArtifact,saveOwner,openOwnerImport){
       if(!experimentalEnabled)return false;
       report=status;
       const tabId=request.projectTabId;
@@ -27,7 +27,7 @@
         // A reuse request can resolve before the first native open. Only
         // that first request owns its project baseline and final callback.
         if(response.reused===true||sessions.has(label))return response;
-        const row={tabId,processed:null,timer:null};
+        const row={tabId,processed:null,processedImport:null,timer:null};
         const known=new Set((request.artifactSnapshot||[]).map(record=>record.id));
         let sent=null,seenRevision=request.artifactRevision;
         sessions.set(label,row);
@@ -46,6 +46,15 @@
                   await invoke('activity_window_push_owner_artifact',{label,sequence,artifact});
                 }else if(update)seenRevision=update.revision;
               }
+            }
+            if(next?.state==='owner-import'&&typeof next?.token==='string'&&next.token){
+              if(row.processedImport?.token!==next.token){
+                let applied=false;
+                try{applied=await openOwnerImport?.(next.request)===true;}
+                catch(err){status?.(`无法打开原工程导入工作台：${err?.message||err}`);}
+                row.processedImport={token:next.token,applied};
+              }
+              await invoke('activity_window_ack_owner_import',{label,...row.processedImport});
             }
             if(next?.state==='checkpoint'&&typeof next?.token==='string'&&next.token){
               if(row.processed?.token!==next.token){
@@ -95,6 +104,11 @@
     let checkpointCapture=null,checkpointAck=null,checkpointRunning=false,queued=false,queuedSave=false;
     const lockedIds=new Set();
     let lastCheckpointState,checkpointSequence=0,inFlight=null;
+    let importGesture=0,importSequence=0,ownerImportFlight=null,ownerImportRunning=false;
+    document.addEventListener?.('click',event=>{
+      if(event.isTrusted!==true)return;
+      importGesture=event.target?.closest?.('[data-dkds-core-action="workbench-import"],[data-dkds-window-action-kind="core-import"][data-action-id="core-import-data"]')?Date.now():0;
+    },true);
     let resolveObservationEligible;
     const observationEligible=new Promise(resolve=>{resolveObservationEligible=resolve;});
     const content=()=>document.getElementById?.('app');
@@ -189,7 +203,7 @@
       return receipt;
     }
     async function resumeCheckpoint(){
-      if(!ready||pending||checkpointRunning||!checkpointCapture)return;
+      if(!ready||pending||checkpointRunning||ownerImportFlight||!checkpointCapture)return;
       checkpointRunning=true;
       try{
         while((queued||inFlight)&&!pending){
@@ -218,6 +232,52 @@
     async function requestCheckpoint(save=false){
       if(!(inFlight?.save&&save===true)){queued=true;queuedSave||=save===true;}
       return resumeCheckpoint();
+    }
+    async function resumeOwnerImport(){
+      if(!ready||pending||ownerImportRunning||!ownerImportFlight)return false;
+      ownerImportRunning=true;
+      const flight=ownerImportFlight,{token,sequence}=flight;
+      try{
+        if(!flight.submitted){
+          try{
+            if(await checkpointInvoke('activity_window_request_owner_import',{nonce:token,sequence})!==token)throw Error('导入请求标识不匹配。');
+            flight.submitted=true;
+          }catch(error){
+            try{flight.result=await checkpointInvoke('activity_window_owner_import_result',{token,consume:false});flight.submitted=true;}
+            catch(probeError){
+              if(String(probeError?.message||probeError).includes('Stale TOP import receipt')){ownerImportFlight=null;throw error;}
+              throw probeError;
+            }
+          }
+        }
+        while(flight.result==null){
+          flight.result=await checkpointInvoke('activity_window_owner_import_result',{token,consume:false});
+          if(flight.result==null)await pauseCheckpoint(350);
+        }
+        if(typeof flight.result.applied!=='boolean'||typeof flight.result.closeRequested!=='boolean')throw Error('导入请求回执无效。');
+        const receipt=await checkpointInvoke('activity_window_owner_import_result',{token,consume:true});
+        importSequence=sequence;ownerImportFlight=null;
+        report?.(receipt.applied?'已在主窗口打开数据导入工作台。':'原工程导入工作台未打开。');
+        if(receipt.closeRequested===true){queued=false;queuedSave=false;await control('close');}
+        else if(queued)void resumeCheckpoint();
+        return receipt.applied===true;
+      }catch(err){report?.(ownerImportFlight?'导入请求尚未确认，可再次点击导入或关闭窗口重试。':`导入请求失败：${err?.message||err}`);return false;}
+      finally{ownerImportRunning=false;}
+    }
+    async function requestOwnerImport(options={}){
+      const gesture=importGesture;importGesture=0;
+      if(!gesture||Date.now()-gesture>5000||options?.source!=='workbench-action'||!ready||pending)return false;
+      if(ownerImportFlight)return resumeOwnerImport();
+      // Let an already-submitted automatic checkpoint settle. Do not interrupt
+      // its receipt or start a parallel owner operation.
+      for(let i=0;i<25&&(inFlight||checkpointRunning);i++){
+        if(!checkpointRunning)void resumeCheckpoint();
+        await pauseCheckpoint(200);
+      }
+      if(inFlight||checkpointRunning||pending){report?.('原工程正在同步，请稍后点击导入。');return false;}
+      if(ownerImportFlight)return resumeOwnerImport();
+      ownerImportFlight={token:win.crypto.randomUUID().replaceAll('-','').toLowerCase(),sequence:importSequence+1,submitted:false,result:null};
+      return resumeOwnerImport();
     }
     function rejectClose(message='主窗口未接收改动。独立窗口保持打开。'){
       pending=false;
@@ -285,7 +345,7 @@
       });
     }
     return {
-      child:true,observationEligible,configureClose,configureCheckpoint,requestCheckpoint,resumeCheckpoint,requestClose,rejectClose,protectArtifacts,loadPackageScript,
+      child:true,observationEligible,configureClose,configureCheckpoint,requestCheckpoint,resumeCheckpoint,requestOwnerImport,resumeOwnerImport,requestClose,rejectClose,protectArtifacts,loadPackageScript,
       serializeProject: (base,pluginId)=>win.DKDSPlugins.project.serialize(base,{onlyPlugin:pluginId,strict:true}),
       async getActivityWindowBootstrap(){
         const bootstrap=await invoke('activity_window_bootstrap');

@@ -11,6 +11,9 @@ mod agent_stream;
 mod agent_transport;
 mod mcp_config;
 mod mcp_host;
+#[cfg(any(test,all(windows,feature="paired-peer")))]
+mod mcp_peer_challenge;
+mod mcp_peer_ipc;
 mod lan_web;
 mod lan_project_companion;
 #[cfg(all(feature = "companion-loopback", any(windows, test)))]
@@ -254,6 +257,7 @@ fn main() {
         })
         .manage(agent_transport::AgentTransport::new().expect("initialize AI network transport"))
         .manage(mcp_host::McpHost::default())
+        .manage(mcp_peer_ipc::PeerHost::default())
         .manage(lan_web_ipc::LanWeb::default())
         .manage(main_window_chrome::StartupChrome::new(launched))
         .manage(appearance_ipc::NativeAppearance::default())
@@ -311,6 +315,7 @@ fn main() {
                 webview.state::<tcp_runtime::TcpRuntime>().close_all();
                 webview.state::<agent_transport::AgentTransport>().close_all();
                 webview.state::<mcp_host::McpHost>().invalidate();
+                webview.state::<mcp_peer_ipc::PeerHost>().invalidate();
                 webview.state::<screenshot_ipc::CaptureState>().reset();
                 webview.state::<smb_files_ipc::SmbFiles>().reset();
             }
@@ -443,6 +448,7 @@ fn main() {
                     window.state::<tcp_runtime::TcpRuntime>().close_all();
                     window.state::<agent_transport::AgentTransport>().close_all();
                     window.state::<mcp_host::McpHost>().invalidate();
+                    window.state::<mcp_peer_ipc::PeerHost>().invalidate();
                     window.state::<lan_web_ipc::LanWeb>().retire();
                     #[cfg(windows)]
                     if lan_project_native::selected() { lan_project_native::retire(window.app_handle()); }
@@ -458,7 +464,7 @@ fn main() {
             lan_web_ipc::lan_web_service, preview_update::preview_update_status, preview_update::preview_update_download, preview_update::preview_update_request_install,
             ui_hot_ipc::ui_hot_status, ui_hot_ipc::ui_hot_check, ui_hot_ipc::ui_hot_css,
             diagnostics::diagnostics_save_report, diagnostics::diagnostics_open_folder,
-            mcp_ipc::mcp_bind, mcp_ipc::mcp_next, mcp_ipc::mcp_status, mcp_ipc::mcp_start, mcp_ipc::mcp_stop, mcp_ipc::mcp_claim, mcp_ipc::mcp_respond, mcp_ipc::mcp_fixture_probe,
+            mcp_ipc::mcp_bind, mcp_ipc::mcp_next, mcp_ipc::mcp_status, mcp_ipc::mcp_start, mcp_ipc::mcp_stop, mcp_ipc::mcp_claim, mcp_ipc::mcp_respond, mcp_ipc::mcp_fixture_probe, mcp_peer_ipc::paired_peer,
             agent_ipc::agent_secret_status, agent_ipc::agent_secret_save, agent_ipc::agent_request, agent_ipc::agent_cancel,
             smb_files_ipc::smb_pick_folder, smb_files_ipc::smb_list_folder, smb_files_ipc::smb_read_files,
             screenshot_ipc::capture_pick_directory, screenshot_ipc::capture_screenshot,
@@ -480,6 +486,7 @@ fn main() {
             activity_windows::activity_window_ready, activity_windows::activity_window_failed,
             activity_windows::activity_window_control, activity_windows::activity_window_submit_snapshot,
             activity_windows::activity_window_submit_checkpoint, activity_windows::activity_window_checkpoint_result, activity_windows::activity_window_ack_checkpoint,
+            activity_windows::activity_window_request_owner_import, activity_windows::activity_window_owner_import_result, activity_windows::activity_window_ack_owner_import,
             activity_windows::activity_window_push_owner_artifact, activity_windows::activity_window_pull_owner_artifact,
             activity_windows::activity_window_take_snapshot, activity_windows::activity_window_ack_snapshot, device_fixture::device_fixture, tcp_ipc::tcp_open, tcp_ipc::tcp_exchange, tcp_ipc::tcp_close,
         ]);
