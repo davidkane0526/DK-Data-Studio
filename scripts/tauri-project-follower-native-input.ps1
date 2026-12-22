@@ -50,6 +50,10 @@ public static class FollowerNativeInput {
   [DllImport("user32.dll")] private static extern IntPtr GetAncestor(IntPtr h,uint flags);
   [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr h,out uint pid);
   [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll")] private static extern bool IsWindowEnabled(IntPtr h);
+  [DllImport("user32.dll")] private static extern IntPtr GetDlgItem(IntPtr h,int id);
+  [DllImport("user32.dll")] private static extern int GetDlgCtrlID(IntPtr h);
+  [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr h,out RECT r);
   [DllImport("user32.dll",CharSet=CharSet.Unicode)] private static extern int GetWindowText(IntPtr h,StringBuilder s,int n);
   [DllImport("user32.dll",CharSet=CharSet.Unicode)] private static extern int GetClassName(IntPtr h,StringBuilder s,int n);
   [DllImport("user32.dll")] private static extern bool GetClientRect(IntPtr h,out RECT r);
@@ -79,12 +83,15 @@ public static class FollowerNativeInput {
     return found.ToArray();
   }
   private static void Require(bool pass,string reason){if(!pass)throw new InvalidOperationException(reason);}
-  private static void ClickPoint(IntPtr root,uint pid,POINT pt){
+  private static void ClickPoint(IntPtr root,uint pid,POINT pt,IntPtr exactChild=default(IntPtr),int childId=0){
     Require(Owned(root,pid)&&IsWindowVisible(root),"Input root changed.");
     SetForegroundWindow(root);
     Require(GetForegroundWindow()==root&&GetAncestor(WindowFromPoint(pt),2)==root,"Input is not hitting foreground owned root.");
     Require(SetCursorPos(pt.X,pt.Y),"Cursor move failed.");
-    Require(Owned(root,pid)&&GetForegroundWindow()==root&&GetAncestor(WindowFromPoint(pt),2)==root,"Owned input root moved.");
+    var hit=WindowFromPoint(pt);
+    Require(Owned(root,pid)&&GetForegroundWindow()==root&&GetAncestor(hit,2)==root,"Owned input root moved.");
+    if(exactChild!=IntPtr.Zero)
+      Require(hit==exactChild&&DialogButton(root,pid,childId)==exactChild,"Input did not hit the requested native button.");
     var inputs=new INPUT[]{new INPUT{mouse=new MOUSE{flags=2}},new INPUT{mouse=new MOUSE{flags=4}}};
     Require(SendInput(2,inputs,Marshal.SizeOf<INPUT>())==2,"Native input was not fully sent.");
   }
@@ -100,11 +107,32 @@ public static class FollowerNativeInput {
       ClickPoint(root,pid,point);
     }finally{SetThreadDpiAwarenessContext(old);}
   }
-  public static void ClickScreen(IntPtr root,uint pid,double x,double y){
+  private static IntPtr DialogButton(IntPtr dialog,uint pid,int id){
+    var button=GetDlgItem(dialog,id);
+    if(!Owned(button,pid)||GetAncestor(button,1)!=dialog||GetDlgCtrlID(button)!=id||
+       !String.Equals(Caption(button,true),"Button",StringComparison.OrdinalIgnoreCase)||
+       !IsWindowVisible(button)||!IsWindowEnabled(button))return IntPtr.Zero;
+    return button;
+  }
+  // Standard rfd TaskDialog common button IDs are invariant across display languages.
+  // Keep the real native click and revalidate the parent chain, never send a command or invoke a mock grant.
+  public static void ClickShareButton(IntPtr root,IntPtr dialog,uint pid,bool confirm){
     var old=SetThreadDpiAwarenessContext(new IntPtr(-4));
     Require(old!=IntPtr.Zero,"Physical DPI mapping unavailable.");
-    try{ClickPoint(root,pid,new POINT{X=(int)Math.Round(x),Y=(int)Math.Round(y)});}
-    finally{SetThreadDpiAwarenessContext(old);}
+    try{
+      var candidates=Roots(pid,"共享当前工程",root);
+      Require(Owned(root,pid)&&candidates.Length==1&&candidates[0]==dialog,"Share confirmation changed.");
+      // Require both expected controls on the exact modal; failure has no keyboard or coordinate fallback.
+      var yes=DialogButton(dialog,pid,1);
+      var no=DialogButton(dialog,pid,2);
+      Require(yes!=IntPtr.Zero&&no!=IntPtr.Zero&&yes!=no,
+        "Native share dialog standard buttons unavailable. OK="+(yes!=IntPtr.Zero)+" Cancel="+(no!=IntPtr.Zero));
+      var button=confirm?yes:no;
+      RECT area;
+      Require(GetWindowRect(button,out area)&&area.R-area.L>=12&&area.B-area.T>=10,"Unsafe native confirmation button bounds.");
+      var pt=new POINT{X=area.L+(area.R-area.L)/2,Y=area.T+(area.B-area.T)/2};
+      ClickPoint(dialog,pid,pt,button,confirm?1:2);
+    }finally{SetThreadDpiAwarenessContext(old);}
   }
 }
 '@
@@ -129,12 +157,4 @@ $items=$uia.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.W
 if($items.Count -gt 100){throw 'Unexpected confirmation hierarchy.'}
 $body=@($items | Where-Object { $_.Current.Name -like '*已识别公开科学数值表*' -and $_.Current.Name -like '*其他工程*' })
 if($body.Count -lt 1){throw 'Native dialog does not cover project-wide consent scope.'}
-$caption=if($Action -eq 'CancelShare'){@('Cancel','取消')}else{@('OK','确定')}
-$button=@($items | Where-Object {
- $_.Current.ProcessId -eq $OwnerPid -and $_.Current.ControlType -eq [System.Windows.Automation.ControlType]::Button -and
- $_.Current.Name -in $caption -and !$_.Current.IsOffscreen -and $_.Current.IsEnabled
-})
-if($button.Count -ne 1){throw 'Expected exactly one requested native confirmation button.'}
-$r=$button[0].Current.BoundingRectangle
-if($r.IsEmpty -or $r.Width -lt 12 -or $r.Height -lt 10){throw 'Unsafe confirmation button geometry.'}
-[FollowerNativeInput]::ClickScreen($dialog,[uint32]$OwnerPid,($r.Left+$r.Width/2),($r.Top+$r.Height/2))
+[FollowerNativeInput]::ClickShareButton($root,$dialog,[uint32]$OwnerPid,($Action -eq 'ConfirmShare'))
