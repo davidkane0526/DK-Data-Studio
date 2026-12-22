@@ -136,7 +136,7 @@ fn main() {
             tauri_build::AppManifest::new().commands(&[
                 "appearance_get", "appearance_set",
                 "official_dkts_plugin",
-                "lan_web_service", "preview_update_status", "preview_update_download", "preview_update_request_install", "ui_hot_status", "ui_hot_check", "ui_hot_css", "diagnostics_save_report", "diagnostics_open_folder", "mcp_bind", "mcp_next", "mcp_status", "mcp_start", "mcp_stop", "mcp_claim", "mcp_respond", "mcp_fixture_probe", "paired_peer",
+                "lan_web_service", "preview_update_status", "preview_update_download", "preview_update_request_install", "ui_hot_status", "ui_hot_check", "ui_hot_css", "diagnostics_save_report", "diagnostics_open_folder", "mcp_bind", "mcp_next", "mcp_status", "mcp_start", "mcp_stop", "mcp_claim", "mcp_respond", "mcp_fixture_probe",
                 "agent_secret_status", "agent_secret_save", "agent_request", "agent_cancel",
                 "smb_pick_folder", "smb_list_folder", "smb_read_files",
                 "capture_pick_directory", "capture_screenshot", "capture_recording_frame", "capture_recording_session",

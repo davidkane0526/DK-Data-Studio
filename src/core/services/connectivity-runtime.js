@@ -50,7 +50,6 @@
     privateServe:!!window.DKDSTauriMcpHost,
     status:()=>api('mcpGetStatus'),
     start:async(token,options={})=>{if(window.DKDSTauriMcpHost)return api('mcpStart',{token:String(token??''),remoteUrl:options.remoteUrl});const clean=String(token??loadMcpSettings().token??'').trim();if(!clean)throw new Error('MCP Token 不能为空。');if(clean.length>256)throw new Error('MCP Token 不能超过 256 个字符。');const result=await api('mcpStart',{token:clean});saveMcpSettings({token:clean,enabled:true});return result;},
-    pairedPeer:request=>window.DKDSTauriMcpHost?.pairedPeer?.(request)??Promise.resolve({supported:false}),
     stop:async()=>{const result=await api('mcpStop');if(!window.DKDSTauriMcpHost)saveMcpSettings({enabled:false});return result;},
     loadSettings:loadMcpSettings,saveSettings:saveMcpSettings
   });
