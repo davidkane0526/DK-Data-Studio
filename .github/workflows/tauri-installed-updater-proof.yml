@@ -9,13 +9,19 @@ jobs:
   discovery:
     if: contains(github.event.head_commit.message, '[tauri-installed-updater-proof]')
     runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        installed_version: ['0.1.3', '0.1.5']
     timeout-minutes: 9
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Verify pinned official releases, native frame readiness, UIA ownership and normal close phases
+      - name: Compare signed installed window geometry, owned UIA and normal close (no upgrade)
         shell: pwsh
+        env:
+          DKDS_PROOF_INSTALLED_VERSION: ${{ matrix.installed_version }}
         run: |
           $ErrorActionPreference = 'Stop'
           if ('${{ runner.environment }}' -ne 'github-hosted' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'Hosted Windows required.' }
@@ -34,13 +40,24 @@ jobs:
                 (Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash -ne $Sha) { throw 'Official pinned release bytes differ.' }
             return $target
           }
-          $prior = Fetch-Pinned ($base+'dkds-tauri-preview-v0.1.3/'+$v3) $v3 8968741 'a721849161c0aaff58fdd630e69c4da5d9f66870bb051e5cf8afed4424e7527b'
           $sig = Fetch-Pinned ($asset.url+'.sig') ($v5+'.sig') 464 '04e1d075bc6a65594554f52c068469ff9f32b37c2c26fc51949755618ee0cdd0'
           if ($asset.signature -cne (Get-Content -LiteralPath $sig -Raw).Trim()) { throw 'Active installer signature envelope mismatch.' }
-          $smokeInstaller = Join-Path $folder 'dkds-pinned-prior-setup.exe'
-          Copy-Item -LiteralPath $prior -Destination $smokeInstaller
-          if ((Get-Item -LiteralPath $smokeInstaller).Length -ne 8968741 -or
-              (Get-FileHash -LiteralPath $smokeInstaller -Algorithm SHA256).Hash -ne 'a721849161c0aaff58fdd630e69c4da5d9f66870bb051e5cf8afed4424e7527b') {
+          switch ($env:DKDS_PROOF_INSTALLED_VERSION) {
+            '0.1.3' {
+              $version = '0.1.3'; $name = $v3; $length = 8968741
+              $hash = 'a721849161c0aaff58fdd630e69c4da5d9f66870bb051e5cf8afed4424e7527b'
+            }
+            '0.1.5' {
+              $version = '0.1.5'; $name = $v5; $length = 9021176
+              $hash = '34fe8a42c174587e03062a88417a2cc07d5ffa724933b7584df33b284c3d5c53'
+            }
+            default { throw 'Unsupported pinned installed release.' }
+          }
+          $pinned = Fetch-Pinned ($base+'dkds-tauri-preview-v'+$version+'/'+$name) $name $length $hash
+          $smokeInstaller = Join-Path $folder 'dkds-pinned-comparison-setup.exe'
+          Copy-Item -LiteralPath $pinned -Destination $smokeInstaller
+          if ((Get-Item -LiteralPath $smokeInstaller).Length -ne $length -or
+              (Get-FileHash -LiteralPath $smokeInstaller -Algorithm SHA256).Hash -ne $hash) {
             throw 'Scratch installer alias byte identity differs.'
           }
-          & ./scripts/smoke-tauri-preview-installer.ps1 -Installer $smokeInstaller -ExpectedUpdaterVersion 0.1.3 -DiscoverInstalledUpdater
+          & ./scripts/smoke-tauri-preview-installer.ps1 -Installer $smokeInstaller -ExpectedUpdaterVersion $version -DiscoverInstalledUpdater

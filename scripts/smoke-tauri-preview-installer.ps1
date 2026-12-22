@@ -60,8 +60,8 @@ try {
   }
   $discoveryError = $null
   if ($DiscoverInstalledUpdater) {
-    if ($ExpectedUpdaterVersion -ne '0.1.3' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'Not the pinned hosted proof.' }
-    try { & (Join-Path $PSScriptRoot 'inspect-installed-tauri-updater-uia.ps1') -OwnedProcess $installed -ExpectedExe $exe }
+    if ($ExpectedUpdaterVersion -notin @('0.1.3','0.1.5') -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'Not the pinned hosted proof.' }
+    try { & (Join-Path $PSScriptRoot 'inspect-installed-tauri-updater-uia.ps1') -OwnedProcess $installed -ExpectedExe $exe -ExpectedVersion $ExpectedUpdaterVersion }
     catch {
       $discoveryError = $_
       $summary = ($_.Exception.Message -replace '[\r\n]', ' ')
