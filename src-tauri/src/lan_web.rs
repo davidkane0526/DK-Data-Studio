@@ -26,6 +26,10 @@ use tokio::{
 #[path = "lan_web_current_project.rs"]
 pub(crate) mod current_project;
 
+#[cfg(any(windows,test))]
+#[path="lan_web_tailnet.rs"]
+mod tailnet;
+
 const MAX_CLIENTS: usize = 48;
 const PAIR_BUDGET: u16 = 24;
 const PAIR_WINDOW: Duration = Duration::from_secs(60);
@@ -40,10 +44,13 @@ pub struct Service {
     pair: Arc<Mutex<Pair>>,
     current_project: Option<Arc<current_project::CurrentProject>>,
     task: Option<JoinHandle<()>>,
+    #[cfg(windows)]
+    remote: Option<Arc<crate::lan_project_tailnet::native_route::NativeAuthority>>,
 }
 struct Pair {
     key: String,
     sessions: HashSet<String>,
+    private_expiry: Option<Instant>,
     attempts: u16,
     window: Instant,
 }
@@ -54,10 +61,14 @@ impl Pair {
         Ok(Self {
             key: format!("{:04}", u32::from_le_bytes(random) % 10000),
             sessions: HashSet::new(),
+            private_expiry: None,
             attempts: 0,
             window: Instant::now(),
         })
     }
+    fn live(&self) -> bool {self.private_expiry.is_none_or(|deadline|Instant::now()<deadline)}
+    fn has_session(&self, session:&str)->bool {self.live()&&self.sessions.contains(session)}
+    fn session_count(&self)->usize {if self.live(){self.sessions.len()}else{0}}
     fn start_session(&mut self, key: &str) -> Result<String, StatusCode> {
         if self.window.elapsed() >= PAIR_WINDOW {
             self.window = Instant::now();
@@ -83,6 +94,8 @@ impl Pair {
 impl Drop for Service {
     fn drop(&mut self) {
         self.revoke_project();
+        #[cfg(windows)]
+        if let Some(authority)=&self.remote {authority.revoke();}
         if let Some(task) = self.task.take() {
             task.abort();
         }
@@ -100,6 +113,11 @@ impl Service {
             || self.port < 1024
         {
             return Err("局域网网页服务未运行。".into());
+        }
+        #[cfg(windows)]
+        if let Some(remote)=&self.remote {
+            if remote.is_revoked(){return Err("Tailscale 私有分享已停止。".into());}
+            return Ok(remote.pairing_url());
         }
         Ok(format!("http://{}:{}/", self.address, self.port))
     }
@@ -119,16 +137,24 @@ impl Service {
         Self::start_inner(address,port,open_access,assets,project,#[cfg(test)] None).await
     }
 
-    pub(crate) fn project_transport_available(&self)->bool { self.current_project.is_some() }
+    pub(crate) fn project_transport_available(&self)->bool {
+        self.current_project.is_some() && self.browser_url().is_ok()
+    }
+    pub(crate) fn is_private_https(&self)->bool {
+        #[cfg(windows)]
+        { self.remote.is_some() }
+        #[cfg(not(windows))]
+        { false }
+    }
 
     pub(crate) fn project_active(&self) -> bool {
-        self.current_project.as_ref().is_some_and(|p|p.active())
+        self.project_session().is_some() && self.current_project.as_ref().is_some_and(|p|p.active())
     }
 
     pub(crate) fn project_session(&self) -> Option<String> {
-        self.current_project.as_ref()?;
+        if !self.project_transport_available(){return None;}
         let pair=self.pair.lock().ok()?;
-        if pair.sessions.len()!=1{return None;}
+        if pair.session_count()!=1{return None;}
         pair.sessions.iter().next().cloned()
     }
 
@@ -204,10 +230,14 @@ impl Service {
             pair,
             current_project,
             task: Some(task),
+            #[cfg(windows)]
+            remote:None,
         })
     }
     pub async fn shutdown(mut self) {
         self.revoke_project();
+        #[cfg(windows)]
+        if let Some(authority)=&self.remote {authority.revoke();}
         if let Some(task) = self.task.take() {
             task.abort();
             let _ = task.await;
@@ -223,7 +253,7 @@ impl Service {
                     } else {
                         p.key.clone()
                     },
-                    p.sessions.len(),
+                    p.session_count(),
                 )
             })
             .unwrap_or_default()

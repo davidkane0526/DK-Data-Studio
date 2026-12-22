@@ -580,6 +580,14 @@
                 </div>
               </div>
 
+              <div id="lanWebPrivateRow" class="lan-web-switch-row hidden">
+                <div>
+                  <strong>跨电脑私有项目分享</strong>
+                  <small>使用已配置的 Tailscale 私有 HTTPS，不更改网络设置。</small>
+                </div>
+                <label>Tailnet 账号 <input id="lanWebPrivateLogin" type="text" autocomplete="off" maxlength="256"></label>
+              </div>
+
               <div class="lan-web-key-card">
                 <div>
                   <span>当前 4 位配对 Key</span>
@@ -591,6 +599,7 @@
 
               <div class="lan-web-actions">
                 <button id="lanWebApplyBtn" class="primary">应用设置</button>
+                <button id="lanWebStartPrivateBtn" type="button" class="hidden">开启私有分享</button>
                 <button id="lanWebOpenBtn" class="hidden">在浏览器打开</button>
                 <button id="lanWebShareCurrentBtn" type="button" class="hidden">共享当前工程</button>
                 <button id="lanWebSharePublicTablesBtn" type="button" class="hidden">共享全部公开数值表</button>

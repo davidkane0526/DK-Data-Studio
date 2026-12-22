@@ -237,17 +237,29 @@ $('#lanWebOpenBtn').onclick=async(event)=>{
     }
   }catch(error){setStatus(error?.message||String(error));}
 };
+const startPrivateBtn=$('#lanWebStartPrivateBtn');
+if(startPrivateBtn)startPrivateBtn.onclick=async event=>{
+  startPrivateBtn.disabled=true;
+  try{
+    const login=$('#lanWebPrivateLogin')?.value.trim()||'';
+    const result=await lanWebApi()?.lanWebStartPrivate?.(event,{port:Number($('#lanWebPort').value),login});
+    if(result)renderLanWebStatus(result);
+  }catch(error){setStatus(error?.message||String(error));}
+  finally{startPrivateBtn.disabled=false;}
+};
 const shareCurrentBtn=$('#lanWebShareCurrentBtn'),stopCurrentBtn=$('#lanWebStopCurrentBtn');
 if(shareCurrentBtn)shareCurrentBtn.onclick=async event=>{
   shareCurrentBtn.disabled=true;
-  try{const status=await lanWebApi()?.lanWebShareCurrent?.(event);if(status)renderLanWebStatus(status);}
+  try{const status=await lanWebApi()?.lanWebShareCurrent?.(event);
+    if(status){renderLanWebStatus(status);if(status.privateProjectLinkCopied)setStatus('私有项目链接已复制，请在已配对的电脑上打开。');}}
   catch(error){setStatus(error?.message||String(error));}
   finally{shareCurrentBtn.disabled=false;}
 };
 const sharePublicTablesBtn=$('#lanWebSharePublicTablesBtn');
 if(sharePublicTablesBtn)sharePublicTablesBtn.onclick=async event=>{
   sharePublicTablesBtn.disabled=true;
-  try{const status=await lanWebApi()?.lanWebSharePublicTables?.(event);if(status)renderLanWebStatus(status);}
+  try{const status=await lanWebApi()?.lanWebSharePublicTables?.(event);
+    if(status){renderLanWebStatus(status);if(status.privateProjectLinkCopied)setStatus('私有项目链接已复制，请在已配对的电脑上打开。');}}
   catch(error){setStatus(error?.message||String(error));}
   finally{sharePublicTablesBtn.disabled=false;}
 };

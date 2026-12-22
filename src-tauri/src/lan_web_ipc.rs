@@ -93,6 +93,7 @@ pub enum Request {
         port: u16,
         address: String,
     },
+    StartPrivateProjectTransport { port:u16, login:String },
     Stop,
     Rotate,
     Open,
@@ -111,6 +112,9 @@ pub struct Status {
     can_share_current_project: bool,
     can_share_public_project_tables: bool,
     sharing_current_project: bool,
+    private_project_transport: bool,
+    can_start_private_project_transport: bool,
+    private_project_link_copied: bool,
     no_key: bool,
     port: u16,
     key: String,
@@ -195,6 +199,23 @@ fn open_browser(url: &str) -> Result<(), String> {
 fn open_browser(_url: &str) -> Result<(), String> {
     Err("当前桌面平台尚不支持打开默认浏览器。".into())
 }
+#[cfg(windows)]
+fn reviewed_tailscale_build()->Option<&'static str>{
+    // Provided only by a reviewed package build after the exact Windows
+    // Tailscale binary passes daemon reads and HTTPS spoofing acceptance.
+    option_env!("DKDS_VERIFIED_TAILSCALE_WINDOWS_BUILD")
+      .filter(|v|!v.is_empty()&&v.len()<=128)
+}
+#[cfg(windows)]
+async fn approve_private_transport(app:&AppHandle, window:&WebviewWindow,login:&str)->bool{
+    use tauri_plugin_dialog::{DialogExt,MessageDialogButtons,MessageDialogKind};
+    let (tx,rx)=tokio::sync::oneshot::channel();
+    app.dialog().message(format!("允许 Tailnet 账号 {login} 通过已配置的 Tailscale 私有 HTTPS 配对，配对有效期最多 8 小时。配对后仍需在桌面端确认共享项目；单次项目共享有效期最多 2 小时。确认共享时，私有项目链接会复制到系统剪贴板；剪贴板历史或同步可能保留该链接。"))
+        .parent(window).title("开启私有项目分享").kind(MessageDialogKind::Info)
+        .buttons(MessageDialogButtons::YesNo).show(move |answer|{let _=tx.send(answer);});
+    rx.await.unwrap_or(false)
+}
+
 #[tauri::command]
 pub async fn lan_web_service(
     app: AppHandle,
@@ -203,6 +224,31 @@ pub async fn lan_web_service(
     request: Request,
 ) -> Result<Status, String> {
     local_main(&window)?;
+    let mut private_project_link_copied=false;
+    if let Request::StartPrivateProjectTransport{port,login}=&request {
+        #[cfg(not(windows))]
+        {let _=(port,login);return Err("只支持已核验的 Windows Tailscale 私有分享。".into());}
+        #[cfg(windows)]
+        {
+            let version=reviewed_tailscale_build().ok_or("此版本未启用经过核验的 Windows Tailscale 私有分享。")?;
+            if !crate::lan_project_native::mirror_selected()||*port<1024||login.is_empty()||login.len()>256||
+                !login.bytes().all(|b|b.is_ascii_graphic()&&b!=b','){
+                return Err("请启用项目镜像并填写有效的 Tailnet 账号和端口。".into());
+            }
+            let epoch=lan.project_pair_epoch.load(Ordering::Acquire);
+            if lan.service.lock().await.is_some(){return Err("请先停止当前网页服务。".into());}
+            if !approve_private_transport(&app,&window,login).await{return Err("未开启私有分享。".into());}
+            local_main(&window)?;
+            let service=Service::start_private(*port,login.clone(),version).await?;
+            let mut locked=lan.service.lock().await;
+            if locked.is_some()||lan.retired.load(Ordering::Acquire)||local_main(&window).is_err()||
+                  lan.project_pair_epoch.load(Ordering::Acquire)!=epoch {
+                service.shutdown().await;
+                return Err("本机分享状态已变更，请重试。".into());
+            }
+            *locked=Some(service);
+        }
+    }
     if matches!(&request, Request::PrepareCurrentProject) {
         #[cfg(windows)]
         {
@@ -239,7 +285,16 @@ pub async fn lan_web_service(
                 else {return Err("当前浏览器配对已变更。".into());};
                 let mut url=service.approve_project(&session,read)?;
                 if whole_project {url.push_str("&mode=project");}
-                if let Err(error)=open_browser(&url) {
+                if service.is_private_https(){
+                    // Copy for the already-paired device; do not start a second
+                    // session in the desktop host's browser.
+                    use tauri_plugin_clipboard_manager::ClipboardExt;
+                    if app.clipboard().write_text(url).is_err(){
+                        service.revoke_project();
+                        return Err("无法将私有项目链接复制到本机剪贴板。".into());
+                    }
+                    private_project_link_copied=true;
+                }else if let Err(error)=open_browser(&url) {
                     service.revoke_project();
                     return Err(error);
                 }
@@ -256,7 +311,7 @@ pub async fn lan_web_service(
     let addresses = interfaces();
     let mut error = String::new();
     match request {
-        Request::Status | Request::PrepareCurrentProject | Request::ShareCurrentProject | Request::SharePublicProjectTables => (),
+        Request::Status | Request::PrepareCurrentProject | Request::ShareCurrentProject | Request::SharePublicProjectTables | Request::StartPrivateProjectTransport{..} => (),
         Request::StopCurrentProject => {
             lan.revoke_project_transport();
             #[cfg(windows)]
@@ -264,10 +319,9 @@ pub async fn lan_web_service(
             if let Some(service)=active.as_ref(){service.revoke_project();}
         }
         Request::Open => {
-            let url = active
-                .as_ref()
-                .ok_or("局域网网页服务未启动。")?
-                .browser_url()?;
+            let service=active.as_ref().ok_or("局域网网页服务未启动。")?;
+            if service.is_private_https(){return Err("请在另一台已连接 Tailnet 的设备上配对。".into());}
+            let url=service.browser_url()?;
             open_browser(&url)?;
         }
         Request::Stop => {
@@ -331,9 +385,9 @@ pub async fn lan_web_service(
     }
     let (key, paired_clients) = active.as_ref().map(Service::status).unwrap_or_default();
     Ok(Status {
-        running: active.is_some(),
-        enabled: active.is_some(),
-        can_open_browser: cfg!(windows),
+        running: active.as_ref().is_some_and(|s|s.browser_url().is_ok()),
+        enabled: active.as_ref().is_some_and(|s|s.browser_url().is_ok()),
+        can_open_browser: cfg!(windows)&&!active.as_ref().is_some_and(Service::is_private_https),
         #[cfg(windows)]
         supports_current_project: crate::lan_project_native::mirror_selected(),
         #[cfg(not(windows))]
@@ -343,6 +397,12 @@ pub async fn lan_web_service(
         can_share_public_project_tables: crate::lan_project_native::project_wide_selected()&&active.as_ref().is_some_and(Service::project_transport_available),
         #[cfg(not(windows))]
         can_share_public_project_tables: false,
+        private_project_link_copied,
+        private_project_transport:active.as_ref().is_some_and(Service::is_private_https),
+        #[cfg(windows)]
+        can_start_private_project_transport:reviewed_tailscale_build().is_some()&&crate::lan_project_native::mirror_selected(),
+        #[cfg(not(windows))]
+        can_start_private_project_transport:false,
         sharing_current_project: active.as_ref().is_some_and(Service::project_active),
         no_key: active.as_ref().is_some_and(|s| s.open_access),
         port: active.as_ref().map(|s| s.port).unwrap_or(45910),
@@ -350,7 +410,7 @@ pub async fn lan_web_service(
         paired_clients,
         urls: active
             .as_ref()
-            .map(|s| vec![format!("http://{}:{}/", s.address, s.port)])
+            .and_then(|s|s.browser_url().ok()).map(|url|vec![url])
             .unwrap_or_default(),
         bind_address: active
             .as_ref()

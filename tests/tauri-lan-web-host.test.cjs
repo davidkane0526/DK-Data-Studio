@@ -22,7 +22,7 @@ test('LAN Open accepts only the trusted main-page button and sends no URL, key, 
 });
 test('Windows browser launcher is private and resolves only the active service',()=>{
  const ipc=read('src-tauri/src/lan_web_ipc.rs'),surface=read('src/app/modules/foundation.js');
- assert.match(ipc,/Request::Open => \{\s*let url = active\s*\.as_ref\(\)\s*\.ok_or\([^\n]+\)\?\s*\.browser_url\(\)\?;/);
+ assert.match(ipc,/Request::Open => \{\s*let service=active\.as_ref\(\)\.ok_or\([^\n]+\)\?;\s*if service\.is_private_https\(\)\{return Err\([^\n]+\);\}\s*let url=service\.browser_url\(\)\?;\s*open_browser\(&url\)\?;/);
  assert.match(ipc,/ShellExecuteW\(\s*None,\s*w!\("open"\),\s*PCWSTR\(url.as_ptr\(\)\),\s*PCWSTR::null\(\),\s*PCWSTR::null\(\),/);
  assert.match(surface,/toggle\('hidden',!localOnly&&status.canOpenBrowser!==true\)/);
 });

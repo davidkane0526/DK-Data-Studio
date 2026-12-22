@@ -163,7 +163,6 @@ fn projection(path: &str, query: Option<&str>) -> Option<Projection> {
 impl CurrentProject {
     // Native adapter must supply a confirmed specific existing pair session.
     // The independent view secret never equals the pair code or native grant.
-    // No caller in this candidate (including tests) can arm a real project.
     pub(super) fn approve(
         &self,
         pair: &Mutex<Pair>,
@@ -171,7 +170,7 @@ impl CurrentProject {
         provider: ProjectProvider,
     ) -> Option<String> {
         let pair = pair.lock().ok()?;
-        if !pair.sessions.contains(session) {
+        if !pair.has_session(session) {
             return None;
         }
         let mut bytes = [0u8; 24];
@@ -227,6 +226,18 @@ impl CurrentProject {
         address: Ipv4Addr,
         session: Option<&str>,
     ) -> Reply {
+        self.handle_checked(req,pair,open_access,address,session,async{Ok(())}).await
+    }
+
+    pub(super) async fn handle_checked(
+        &self,
+        req:&Request<Incoming>,
+        pair:&Mutex<Pair>,
+        open_access:bool,
+        address:Ipv4Addr,
+        session:Option<&str>,
+        revalidate:impl Future<Output=Result<(),Reply>>,
+    )->Reply{
         // Existing plain HTTP listener handles only loopback for private data.
         // Native LAN clients need an authenticated encrypted server first.
         let denied = || plain(StatusCode::FORBIDDEN, "");
@@ -248,7 +259,7 @@ impl CurrentProject {
         }
         let approval_now = || {
             let pair = pair.lock().ok()?;
-            if !pair.sessions.contains(session) {
+            if !pair.has_session(session) {
                 return None;
             }
             self.0
@@ -297,6 +308,9 @@ impl CurrentProject {
         if bytes.len() > cap {
             return plain(StatusCode::SERVICE_UNAVAILABLE, "");
         }
+        // Remote callers recheck OS-owned transport after the awaited read and
+        // serialization, then the independent grant below immediately before sending.
+        if let Err(failure)=revalidate.await {return failure;}
         if !approval_now().is_some_and(|current| Arc::ptr_eq(&current, &approval)) {
             return denied();
         }

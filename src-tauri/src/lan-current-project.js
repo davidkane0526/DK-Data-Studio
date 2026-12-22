@@ -19,14 +19,26 @@
     byId('prev').disabled=true;byId('next').disabled=true;byId('range').textContent='';shown=null;
   }
   function stop(message) {
-    stopped=true;view='';catalog=null;table=null;clear();clearTimeout(timer);panel(message);
+    stopped=true;view='';catalog=null;table=null;index=null;workflowPage=null;selection='';lastFlow='';clear();clearTimeout(timer);panel(message);
     byId('choose-table').replaceChildren();byId('table-index').hidden=true;
     byId('table-status').textContent='';
     byId('workflow-nav').hidden=true;
   }
   async function read(path) {
-    const r=await fetch(path,{headers:{'X-DKDS-Project-View':view},cache:'no-store',signal:AbortSignal.timeout(7000)});
-    if(r.status===403||r.status===404){stop('工程共享已停止或浏览器配对已失效。');return null;}
+    const privateHttps=location.protocol==='https:';
+    const fetchRead=()=>fetch(path,{headers:{'X-DKDS-Project-View':view},cache:'no-store',
+      signal:AbortSignal.timeout(privateHttps?15000:7000)});
+    let r=await fetchRead();
+    if(stopped)return null;
+    if(privateHttps&&r.status===503&&r.headers.get('Retry-After')==='1'){
+      await new Promise(resolve=>setTimeout(resolve,1000));
+      if(stopped)return null;
+      r=await fetchRead();
+    }
+    if(stopped)return null;
+    if(r.status===403||r.status===404||r.status===410){
+      stop('工程共享已停止或浏览器配对已失效。');return null;
+    }
     return r.ok?await r.json():null;
   }
   function renderFlows(workflows) {
@@ -134,9 +146,25 @@
   byId('tables-next').onclick=()=>{if(!busy&&index?.nextOffset!=null){offset=index.nextOffset;void sync();}};
   byId('prev').onclick=()=>{if(!busy&&table){start=Math.max(0,start-100);void sync();}};
   byId('next').onclick=()=>{if(!busy&&table&&start+100<table.rowCount){start+=100;void sync();}};
-  byId('leave').onclick=()=>{
-    stop('已退出当前工程。');
-    void fetch('/api/logout',{method:'POST',cache:'no-store'}).catch(()=>{});
+  byId('leave').onclick=async()=>{
+    const leave=byId('leave');
+    if(leave.disabled)return;
+    leave.disabled=true;
+    stop('本页已清空，正在确认退出…');
+    const send=()=>fetch('/api/logout',{method:'POST',credentials:'same-origin',cache:'no-store',
+      redirect:'error',signal:AbortSignal.timeout(8000)});
+    try{
+      let response=await send();
+      if(response.status===503&&response.headers.get('Retry-After')==='1'){
+        await new Promise(resolve=>setTimeout(resolve,1000));
+        response=await send();
+      }
+      if(response.status===200){panel('已退出当前工程。');return;}
+    }catch{}
+    // Allow a deliberate retry from the cleared page; never imply remote
+    // revocation succeeded after a timeout, disconnect or non-200 response.
+    leave.disabled=false;
+    panel('本页已清空；服务器未确认退出，请在桌面停止共享。');
   };
   if(view)void sync();else stop('请先在 DKDS 桌面端选择“共享当前工程”。');
 })();

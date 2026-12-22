@@ -21,6 +21,8 @@ mod lan_project_transport;
 #[cfg(windows)]
 mod lan_project_native;
 mod lan_web_ipc;
+#[cfg(any(windows,test))]
+mod lan_project_tailnet;
 mod mcp_http;
 mod mcp_ipc;
 mod clipboard;

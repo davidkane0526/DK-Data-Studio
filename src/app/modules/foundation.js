@@ -135,7 +135,7 @@ function normalizeLanWebBaseUrl(url){
 function lanWebShareUrl(status=state.lanWebStatusState){
   const base=normalizeLanWebBaseUrl(state.lanWebSelectedBaseUrl);
   if(!base||!status?.running)return '';
-  if(status.noKey||!status.key)return base;
+  if(status.privateProjectTransport||status.noKey||!status.key)return base;
   try{
     const u=new URL(base);
     u.searchParams.set('key',String(status.key));
@@ -287,6 +287,14 @@ function renderLanWebStatus(status){
     }
   }
 
+  const privateMode=!!status.privateProjectTransport;
+  const canStartPrivate=!!status.canStartPrivateProjectTransport&&!running&&!privateMode;
+  $('#lanWebPrivateRow')?.classList.toggle('hidden',!canStartPrivate);
+  $('#lanWebStartPrivateBtn')?.classList.toggle('hidden',!canStartPrivate);
+  if(privateMode){
+    $('#lanWebStatusText').textContent=status.error||'在另一台已连接 Tailnet 的电脑打开 HTTPS 地址，输入 4 位配对码。';
+    $('#lanWebKeyHint').textContent='私有 HTTPS 配对码不会写入链接或二维码。';
+  }
   $('#lanWebStopBtn').disabled=!running;
   $('#lanWebOpenBtn').classList.toggle('hidden',!localOnly&&status.canOpenBrowser!==true);
   $('#lanWebOpenBtn').disabled=!running;
@@ -295,6 +303,7 @@ function renderLanWebStatus(status){
   $('#lanWebStopCurrentBtn')?.classList.toggle('hidden',!status.sharingCurrentProject);
   $('#lanWebCurrentProjectHint')?.classList.toggle('hidden',!status.supportsCurrentProject||!!status.sharingCurrentProject);
   $('#lanWebNewKeyBtn').disabled=!!status.noKey||!running;
+  $('#lanWebApplyBtn').disabled=privateMode;
   $('#lanWebApplyBtn').textContent=running?'应用并刷新':'应用并启动';
   window.DKDSPlugins?.events?.emit?.('lanweb:status',status);
   void renderLanWebQr(status);

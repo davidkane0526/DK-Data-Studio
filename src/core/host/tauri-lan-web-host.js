@@ -7,6 +7,10 @@
   Object.defineProperty(w,'DKDSTauriLanWebHost',{value:Object.freeze({
     lanWebGetStatus:()=>call('status'),lanWebGetSettings:()=>call('status'),
     lanWebSetSettings:({enabled,noKey,port,address})=>call('apply',{enabled,noKey,port,address}),
+    lanWebStartPrivate:(event,{port,login})=>{
+      if(!(event instanceof Event)||event.isTrusted!==true||event.currentTarget!==document.getElementById('lanWebStartPrivateBtn'))return;
+      return call('startPrivateProjectTransport',{port,login});
+    },
     lanWebStop:()=>call('stop'),lanWebRegenerateKey:()=>call('rotate'),
     lanWebOpen:event=>{
       if(!(event instanceof Event)||event.isTrusted!==true||event.currentTarget!==document.getElementById('lanWebOpenBtn'))return;
