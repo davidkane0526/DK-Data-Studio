@@ -221,7 +221,7 @@ function verifiedBaselinePair(assets,version){
     throw Error('Published UI baseline pair is incomplete.');
  return pair;
 }
-module.exports={validateRequest,newer,validatePrior,verifiedBaselinePair};
+module.exports={validateRequest,newer,validatePrior,verifiedBaselinePair,github,branchHead,fetchPublic};
 if(require.main===module){
  const [command,arg,stage]=process.argv.slice(2);
  if(command==='overlay'){
