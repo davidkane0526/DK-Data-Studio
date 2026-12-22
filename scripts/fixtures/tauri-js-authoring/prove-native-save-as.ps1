@@ -114,13 +114,26 @@ public static class JsNativeProof {
       OwnedChild(dialog,host)&&Text(host,true)=="ComboBoxEx32"&&GetDlgCtrlID(host)==0x47c&&
       IsChild(host,combo)&&IsChild(combo,edit);
   }
+  // Save As has a distinct shell layout: Edit:1001 within ComboBox:0.
+  // The exact dialog title, same owner PID, immediate native relation and
+  // the combo's own item HWND must all agree; not a generic Edit fallback.
+  static bool IsSaveAsDialog(IntPtr dialog){return Text(dialog,false)=="导出 JS 插件草稿";}
+  static bool IsExactSaveAsFileName(IntPtr dialog,IntPtr edit){
+    if(!IsSaveAsDialog(dialog)||!IsNativeEdit(dialog,edit)||GetDlgCtrlID(edit)!=1001)return false;
+    var combo=GetAncestor(edit,1);
+    if(!OwnedChild(dialog,combo)||Text(combo,true)!="ComboBox"||GetDlgCtrlID(combo)!=0)return false;
+    var info=new COMBOBOXINFO{cbSize=(uint)Marshal.SizeOf<COMBOBOXINFO>()};
+    return IsChild(combo,edit)&&GetComboBoxInfo(combo,ref info)&&info.hwndCombo==combo&&info.hwndItem==edit;
+  }
   // WinSDK dlgs.h: edt1 (0x480) is the file-name edit; cmb13 (0x47c)
   // is the file-name combo. Confirm its exact native nested edit or use
   // GetComboBoxInfo, not generic Edit order or the file's UIA name.
-  public static IntPtr[] NativeFileNameEdits(IntPtr dialog){
+  public static IntPtr[] NativeFileNameEdits(IntPtr dialog,bool saveAs){
     var children=Children(dialog);
     var result=new HashSet<IntPtr>();
+    if(saveAs!=IsSaveAsDialog(dialog))throw new InvalidOperationException("Unexpected Save As chooser phase.");
     foreach(var h in children){
+      if(saveAs){if(IsExactSaveAsFileName(dialog,h))result.Add(h);continue;}
       int id=GetDlgCtrlID(h);
       string cls=Text(h,true);
       if((id==0x480&&IsNativeEdit(dialog,h))||IsExactNestedFileName(dialog,h))result.Add(h);
@@ -139,17 +152,29 @@ public static class JsNativeProof {
   }
   // Only numeric child IDs and fixed window-class categories are retained.
   // No HWND, PID, label text, user path or current value is logged.
+  static string ProbeControl(IntPtr h){
+    string cls=Text(h,true);
+    if(Array.IndexOf(new[]{"Edit","ComboBox","ComboBoxEx32","FileNameControlHost",
+      "DirectUIHWND","DUIViewWndClassName","Static","Button","CtrlNotifySink",
+      "SHELLDLL_DefView","ToolbarWindow32","SysListView32","SysTreeView32"},cls)<0)cls="other";
+    int id=GetDlgCtrlID(h);
+    if(id<0||id>65535)id=-1;
+    return cls+":"+id;
+  }
   public static string[] NativeFileNameProbe(IntPtr dialog){
     var result=new List<string>();
     foreach(var h in Children(dialog)){
       if(result.Count>=64)break;
-      string cls=Text(h,true);
-      if(Array.IndexOf(new[]{"Edit","ComboBox","ComboBoxEx32","FileNameControlHost",
-        "DirectUIHWND","DUIViewWndClassName","Static","Button","CtrlNotifySink",
-        "SHELLDLL_DefView","ToolbarWindow32","SysListView32","SysTreeView32"},cls)<0)cls="other";
-      int id=GetDlgCtrlID(h);
-      if(id<0||id>65535)id=-1;
-      result.Add(cls+":"+id);
+      var row=ProbeControl(h);
+      if(Text(h,true)=="Edit"&&GetDlgCtrlID(h)==1001){
+        var parent=GetAncestor(h,1);
+        for(int depth=0;depth<8&&OwnedChild(dialog,parent);depth++){
+          row+=">"+ProbeControl(parent);
+          parent=GetAncestor(parent,1);
+        }
+        row+=parent==dialog?">root":">unverified";
+      }
+      result.Add(row);
     }
     return result.ToArray();
   }
@@ -159,11 +184,11 @@ public static class JsNativeProof {
   }
   // Only the exact native filename control of an owned fixture dialog can
   // receive these bounded cross-process WM_SETTEXT / WM_GETTEXT messages.
-  static void RequireNativeFileName(IntPtr owner,uint ownerPid,IntPtr dialog,uint pid,string[] titles,IntPtr edit){
-    if(Pid(owner)!=ownerPid||!IsWindowVisible(owner)||Text(owner,false)!="DK Data Studio (Tauri preview)"||
+  static void RequireNativeFileName(IntPtr owner,uint ownerPid,IntPtr dialog,uint pid,string[] titles,IntPtr edit,bool saveAs){
+    if((saveAs&&(ownerPid!=pid||!IsSaveAsDialog(dialog)))||Pid(owner)!=ownerPid||!IsWindowVisible(owner)||Text(owner,false)!="DK Data Studio (Tauri preview)"||
       !Dialog(dialog,owner,titles)||Pid(dialog)!=pid||!IsForeground(dialog))
       throw new InvalidOperationException("Owned file dialog identity changed.");
-    var rows=NativeFileNameEdits(dialog);
+    var rows=NativeFileNameEdits(dialog,saveAs);
     int style=GetWindowLong(edit,-16);
     if(rows.Length!=1||rows[0]!=edit||!IsNativeEdit(dialog,edit)||
       (style&0x40000000)==0||(style&(0x20|0x800))!=0)
@@ -185,19 +210,19 @@ public static class JsNativeProof {
       throw new InvalidOperationException("Exact native chooser action is not available.");
     return matches[0];
   }
-  public static void ChooseNativeFileNames(IntPtr owner,uint ownerPid,IntPtr dialog,uint pid,string[] titles,IntPtr edit,string value,string[] labels){
+  public static void ChooseNativeFileNames(IntPtr owner,uint ownerPid,IntPtr dialog,uint pid,string[] titles,IntPtr edit,string value,string[] labels,bool saveAs){
     if(String.IsNullOrEmpty(value)||value.Length>2048||value.IndexOfAny(new[]{'\0','\r','\n'})>=0)
       throw new InvalidOperationException("Fixture file-name input rejected.");
     var old=SetThreadDpiAwarenessContext(new IntPtr(-4));
     if(old==IntPtr.Zero)throw new InvalidOperationException("Physical DPI mapping unavailable.");
     try{
-      RequireNativeFileName(owner,ownerPid,dialog,pid,titles,edit);
+      RequireNativeFileName(owner,ownerPid,dialog,pid,titles,edit,saveAs);
       var button=RequireChooserButton(dialog,labels);
-      RequireNativeFileName(owner,ownerPid,dialog,pid,titles,edit);
+      RequireNativeFileName(owner,ownerPid,dialog,pid,titles,edit,saveAs);
       UIntPtr result;
       if(SendEditSet(edit,0x000C,UIntPtr.Zero,value,0x23,1500,out result)==IntPtr.Zero||result==UIntPtr.Zero)
         throw new InvalidOperationException("Native filename input failed.");
-      RequireNativeFileName(owner,ownerPid,dialog,pid,titles,edit);
+      RequireNativeFileName(owner,ownerPid,dialog,pid,titles,edit,saveAs);
       if(ReadExactControlText(edit,2050)!=value)
         throw new InvalidOperationException("Native filename input readback mismatch.");
       if(RequireChooserButton(dialog,labels)!=button)
@@ -208,7 +233,7 @@ public static class JsNativeProof {
       var p=new POINT{x=r.left+(r.right-r.left)/2,y=r.top+(r.bottom-r.top)/2};
       if(WindowFromPoint(p)!=button||!SetCursorPos(p.x,p.y))
         throw new InvalidOperationException("Native chooser action hit changed.");
-      RequireNativeFileName(owner,ownerPid,dialog,pid,titles,edit);
+      RequireNativeFileName(owner,ownerPid,dialog,pid,titles,edit,saveAs);
       if(ReadExactControlText(edit,2050)!=value||RequireChooserButton(dialog,labels)!=button||
         !OwnedChild(dialog,button)||!IsForeground(dialog)||WindowFromPoint(p)!=button)
         throw new InvalidOperationException("Native chooser changed before confirmation.");
@@ -389,7 +414,9 @@ function ReadFileNameEdit([IntPtr]$main,[IntPtr]$dialog,[string[]]$titles,[bool]
   if((FindDialog $main $titles $sameProcess) -ne $dialog){throw 'Owned chooser changed before inspecting controls.'}
   $dialogPid=[JsNativeProof]::Pid($dialog)
   if(-not [JsNativeProof]::IsForeground($dialog)){return $null}
-  $nativeEdits=@([JsNativeProof]::NativeFileNameEdits($dialog))
+  $saveAs=$script:phase -ceq 'actual native Save As'
+  if($saveAs -and (-not $sameProcess -or $dialogPid -ne $process.Id -or $titles.Count -ne 1 -or $titles[0] -cne '导出 JS 插件草稿')){throw 'Unexpected Save As identity.'}
+  $nativeEdits=@([JsNativeProof]::NativeFileNameEdits($dialog,$saveAs))
   if($nativeEdits.Count -gt 1){throw 'Ambiguous native filename HWND.'}
   if($nativeEdits.Count -eq 1){
     $script:chooserProbe=ConvertTo-Json -Compress -InputObject ([ordered]@{nativeMatches=1;foreground=$true;route='exact-native-edit'})
@@ -411,6 +438,7 @@ function ReadFileNameEdit([IntPtr]$main,[IntPtr]$dialog,[string[]]$titles,[bool]
     edits=$edits.Count;ownedEdits=$ownedEdits.Count;matches=$candidates.Count;foreground=$foreground;patternReady=$patternReady;nativeMatches=$nativeEdits.Count
     native=@([JsNativeProof]::NativeFileNameProbe($dialog));rows=@($rows | Select-Object -First 32 | ForEach-Object {$_.Trace})
   })
+  if($saveAs){return $null} # The special Save As route never falls back to a UIA editor.
   if($candidates.Count -gt 1){throw 'Ambiguous owned native File name edit.'}
   if($candidates.Count -eq 1 -and $foreground -and $patternReady){return [pscustomobject]@{Native=[IntPtr]::Zero;Node=$candidates[0].Node}}
 }
@@ -444,7 +472,7 @@ function Choose([IntPtr]$main,[string[]]$titles,[bool]$sameProcess,[string]$valu
   AssertFixtureFileNames $value
   if($candidate.Native -ne [IntPtr]::Zero){
     if((FindDialog $main $titles $sameProcess) -ne $dialog){throw 'Owned chooser changed before native selection.'}
-    [JsNativeProof]::ChooseNativeFileNames($main,[uint32]$process.Id,$dialog,[JsNativeProof]::Pid($dialog),$titles,$candidate.Native,$value,$labels)
+    [JsNativeProof]::ChooseNativeFileNames($main,[uint32]$process.Id,$dialog,[JsNativeProof]::Pid($dialog),$titles,$candidate.Native,$value,$labels,($script:phase -ceq 'actual native Save As'))
     $script:chooserProbe=''
     return
   }

@@ -36,7 +36,7 @@ test('native filename alias is confined to the exact standard combo ancestry',()
 });
 test('native chooser writes only fixture paths and confirms via exact foreground button hit',()=>{
  const native=script.slice(script.indexOf('public static void ChooseNativeFileNames('),script.indexOf('public static IntPtr[] Dialogs('));
- assert.match(native,/RequireNativeFileName\(owner,ownerPid,dialog,pid,titles,edit\);[\s\S]*SendEditSet\(edit,0x000C,/);
+ assert.match(native,/RequireNativeFileName\(owner,ownerPid,dialog,pid,titles,edit,saveAs\);[\s\S]*SendEditSet\(edit,0x000C,/);
  assert.equal((native.match(/ReadExactControlText\(edit,2050\)!=value/g)||[]).length,2);
  assert.match(native,/RequireChooserButton\(dialog,labels\)!=button[\s\S]*WindowFromPoint\(p\)!=button[\s\S]*SendInput\(2,/);
  assert.doesNotMatch(native,/SetForegroundWindow|BM_CLICK/);
@@ -45,4 +45,19 @@ test('native chooser writes only fixture paths and confirms via exact foreground
  assert.match(script,/\$value -cne \$target -or \(Test-Path -LiteralPath \$target\)/);
  assert.match(script,/\$value -cne \$target -or -not \(ExactArchive \$target\)/);
  assert.match(script,/InvokeDialogButton \$main \$dialog \$titles \$true @\('OK','确定','确定\(O\)'\)/);
+});
+
+test('Save As alias is restricted to the exact custom dialog and native combo item',()=>{
+ const alias=script.slice(script.indexOf('static bool IsSaveAsDialog('),script.indexOf('// WinSDK dlgs.h: edt1'));
+ assert.match(alias,/Text\(dialog,false\)=="导出 JS 插件草稿"/);
+ assert.match(alias,/!IsSaveAsDialog\(dialog\)\|\|!IsNativeEdit\(dialog,edit\)\|\|GetDlgCtrlID\(edit\)!=1001/);
+ assert.match(alias,/var combo=GetAncestor\(edit,1\);[\s\S]*OwnedChild\(dialog,combo\)\|\|Text\(combo,true\)!="ComboBox"\|\|GetDlgCtrlID\(combo\)!=0/);
+ assert.match(alias,/IsChild\(combo,edit\)&&GetComboBoxInfo\(combo,ref info\)&&info\.hwndCombo==combo&&info\.hwndItem==edit/);
+ assert.match(script,/if\(saveAs!=IsSaveAsDialog\(dialog\)\)throw/);
+ assert.match(script,/if\(saveAs\)\{if\(IsExactSaveAsFileName\(dialog,h\)\)result\.Add\(h\);continue;\}/);
+ assert.match(script,/saveAs&&\(ownerPid!=pid\|\|!IsSaveAsDialog\(dialog\)\)/);
+ assert.match(script,/\$saveAs=\$script:phase -ceq 'actual native Save As'/);
+ assert.match(script,/\$saveAs -and \(-not \$sameProcess -or \$dialogPid -ne \$process.Id/);
+ assert.match(script,/if\(\$saveAs\)\{return \$null\}/);
+ assert.match(script,/row\+=">"\+ProbeControl\(parent\)/);
 });
