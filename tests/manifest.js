@@ -1,5 +1,8 @@
 module.exports = {
   "test": [
+    { "file": "tests/data-folder-grants.test.cjs", "args": [] },
+    { "file": "tests/folder-io-runtime.test.cjs", "args": [] },
+    { "file": "tests/folder-import-bundle.test.cjs", "args": [] },
     { "file": "tests/test-screen-capture-window-restore.js", "args": [] },
     { "file": "tests/test-agent-cloud-unit-mount.js", "args": [] },
     { "file": "tests/test-ai-memory-task-unit-mount.js", "args": [] },
@@ -2338,6 +2341,9 @@ module.exports = {
     }
   ],
   "check": [
+    { "file": "tests/data-folder-grants.test.cjs", "args": [] },
+    { "file": "tests/folder-io-runtime.test.cjs", "args": [] },
+    { "file": "tests/folder-import-bundle.test.cjs", "args": [] },
     { "file": "tests/test-screen-capture-window-restore.js", "args": [] },
     { "file": "tests/test-agent-cloud-unit-mount.js", "args": [] },
     { "file": "tests/test-ai-memory-task-unit-mount.js", "args": [] },
