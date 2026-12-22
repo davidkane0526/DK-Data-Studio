@@ -29,9 +29,9 @@
     const fieldFilter=control(units,filters,{id:'dcFieldFilter',kind:'select',className:'dc-field-filter',ariaLabel:'按实际列标题 / 数据字段筛选',options:[{value:'',label:'全部字段'}]});fieldFilter.title='按实际列标题 / 数据字段筛选';
     const selectionActions=units.layout.create(filterStack,{variant:'identity',className:'dc-selection-tools'});selectionActions.dataset.dkdsMobileWidthCritical='true';
     const multiSelectButton=directAction(units,selectionActions,{id:'dcMultiSelectBtn',label:'多选',activity:'data-center',
-      windowAutomation:{effect:'presentation',nativeTop:true,items:[{id:'enable',label:'启用多选'}]},
+      windowAutomation:{effect:'presentation',nativeTop:true,items:[{id:'enable',label:'启用多选'},{id:'disable',label:'停用多选'}]},
       onInvoke:({source,itemId})=>source==='window-semantic-action'
-        ? itemId==='enable'&&handlers.multiSelect?.(true)
+        ? ['enable','disable'].includes(itemId)&&handlers.multiSelect?.(itemId==='enable')
         : handlers.multiSelect?.()});
     multiSelectButton.setAttribute('aria-pressed','false');
     directAction(units,selectionActions,{id:'dcSelectAllBtn',label:'全选'});

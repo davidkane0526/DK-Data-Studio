@@ -9,7 +9,7 @@ function environment({allowed=true,electron=false,child=true}={}){
  const win=new EventTarget(),doc=new EventTarget(),clocks=new Map();
  let focused=true,count=1,ref='c1',x=12,hitWidth=20,called=0,scopeGen=1,counter=0,observer=null;
  const scope={project:'p',tab:'t',owner:'builtin.data-center',activity:'data-center'};
- let arrived=true;
+ let arrived=true,enabled=false;
  let node={id:'dcMultiSelectBtn'};
  win.DKDSAiPresence={run:async (id,args,background,work,source,preflight,mount,target,options)=>{
   assert.equal(id,'ui.action.invoke');assert.equal(background,false);assert.equal(options.requireArrival,true);
@@ -32,9 +32,9 @@ function environment({allowed=true,electron=false,child=true}={}){
  win.DKDSTauriActivityHost={child,observationEligible:Promise.resolve(allowed)};
  if(electron)win.electronAPI={aiControlWindows:{}};
  const api=win.DKDSAIWindowActions;
- const entry={id:'dcMultiSelectBtn',activity:'data-center',owner:'builtin.data-center',items:[{id:'enable'}],
-   invoke:item=>{assert.equal(item,'enable');called++;return true;}};
- return {api,scope,noArrival:()=>{arrived=false;},calls:()=>called,clocks,entry,
+ const entry={id:'dcMultiSelectBtn',activity:'data-center',owner:'builtin.data-center',items:[{id:'enable'},{id:'disable'}],
+   invoke:item=>{assert.ok(['enable','disable'].includes(item));called++;enabled=item==='enable';return true;}};
+ return {api,scope,noArrival:()=>{arrived=false;},calls:()=>called,enabled:()=>enabled,clocks,entry,
    bind:(patch={})=>api.bindNativeTop(node,{...entry,...patch}),
    seal:(patch={})=>{const captured=scopeGen;return api.prepareNativeTop({...exact,...patch},()=>scope,()=>captured===scopeGen);},
    focus:value=>{focused=value;win.dispatchEvent(new Event(value?'focus':'blur'));},
@@ -50,7 +50,7 @@ test('only the exact bundled native Unit is registered, and ordinary inspect doe
  const rejected=environment({allowed:false});
  assert.equal(rejected.bind(),true);await flush();assert.equal(rejected.seal(),null);
  const f=environment();
- for(const patch of [{owner:'other'},{activity:'ter'},{id:'dcApplyFormula'},{items:[{id:'toggle'}]}]){
+ for(const patch of [{owner:'other'},{activity:'ter'},{id:'dcApplyFormula'},{items:[{id:'toggle'}]},{items:[{id:'enable'}]},{items:[{id:'enable'},{id:'toggle'}]}]){
    assert.equal(f.bind(patch),false);
  }
  assert.equal(f.bind(),true);assert.equal(f.seal(),null);
@@ -93,7 +93,8 @@ test('manual and semantic routes declare the same Data Center presentation callb
  const unit=read('src/plugins/data-center/unit-presentation.js');
  const runtime=read('src/plugins/data-center/feature-runtime.js');
  assert.ok(unit.includes('windowAutomation:{effect:\'presentation\',nativeTop:true,items:[{id:\'enable\''));
- assert.match(unit,/itemId==='enable'&&handlers\.multiSelect\?\.\(true\)\s*:\s*handlers\.multiSelect\?\.\(\)/);
+ assert.match(unit,/\['enable','disable'\]\.includes\(itemId\)&&handlers\.multiSelect\?\.\(itemId==='enable'\)\s*:\s*handlers\.multiSelect\?\.\(\)/);
+ assert.match(unit,/id:'disable',label:'停用多选'/);
  assert.match(runtime,/multiSelect:setMultiSelectPresentation/);
  const handler=runtime.split('function setMultiSelectPresentation(next=!multiSelectMode){')[1].split("dom.on($('#dcSelectAllBtn')")[0];
  assert.match(handler,/if\(next===multiSelectMode\)return true/);
@@ -102,10 +103,10 @@ test('manual and semantic routes declare the same Data Center presentation callb
 
 test('live Unit route shares the handler, never registers native save/copy and preserves Electron',()=>{
  const button=new EventTarget(),routed=[],calls=[];
- const invoke=args=>{calls.push(args);return args.itemId==='enable';};
+ const invoke=args=>{calls.push(args);return ['enable','disable'].includes(args.itemId);};
  const renderer={DKDSAIWindowActions:{bindNativeTop:(node,route)=>routed.push(['top',node,route]),
   bind:(node,route)=>routed.push(['electron',node,route])}};
- const opts={activity:'data-center',onInvoke:invoke,windowAutomation:{effect:'presentation',nativeTop:true,items:[{id:'enable'}]}};
+ const opts={activity:'data-center',onInvoke:invoke,windowAutomation:{effect:'presentation',nativeTop:true,items:[{id:'enable'},{id:'disable'}]}};
  connectDirectAction(button,'dcMultiSelectBtn','builtin.data-center',opts,renderer);
  const click=new Event('click');
  button.dispatchEvent(click);
@@ -116,6 +117,8 @@ test('live Unit route shares the handler, never registers native save/copy and p
  assert.equal(calls[1].source,'window-semantic-action');
  assert.equal(calls[1].event,undefined);
  assert.equal(calls[1].action,opts);
+ assert.equal(routed[0][2].invoke('disable'),true);
+ assert.equal(calls[2].itemId,'disable');
  for(const field of ['nativeCopy','nativeSave']){
   connectDirectAction(new EventTarget(),'untouched','builtin.data-center',{...opts,[field]:true},renderer);
  }
@@ -161,4 +164,24 @@ test('failed arrival sends no prepared ACK or commit, and a hit change after nat
  const denied=await seal.present(async()=>{assert.equal(f.calls(),0);f.focus(false);return true;});
  assert.equal(denied.ok,false);
  assert.equal(f.calls(),0);
+});
+
+test('disable is idempotent, requires visible arrival and native commit, and cannot reuse a seal',async()=>{
+ const f=environment();assert.equal(f.bind(),true);await flush();
+ assert.equal(f.enabled(),false);
+ const enable=f.seal();assert.equal((await enable.present(async()=>true)).result.enabled,true);
+ assert.equal(f.enabled(),true);
+ for(let i=0;i<2;i++){
+  const disable=f.seal({itemId:'disable'});
+  assert.equal(disable.target().press,false);
+  assert.deepEqual(plain(await disable.present(async()=>true)),{ok:true,result:{enabled:false}});
+  assert.equal(f.enabled(),false);
+  assert.equal((await disable.present(async()=>true)).ok,false);
+ }
+ assert.equal(f.calls(),3);
+ const stale=f.seal({itemId:'disable'});f.remount();
+ assert.equal((await stale.present(async()=>true)).ok,false);assert.equal(f.calls(),3);
+ const notArrived=f.seal({itemId:'disable'});f.noArrival();
+ assert.equal((await notArrived.present(()=>assert.fail('native commit without arrival'))).ok,false);
+ assert.equal(f.calls(),3);
 });

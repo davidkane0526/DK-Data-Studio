@@ -1,7 +1,7 @@
 'use strict';
 const {test}=require('node:test'),assert=require('node:assert/strict'),path=require('node:path');
 const {outcome,cleanup,buildLaunch}=require('../scripts/prove-tauri-top-presentation.cjs');
-const pass='PASS native sealed Data Center action: exact observed target, actual visible arrival, fixed commit, no artifact mutation, role and replay refused.';
+const pass='PASS native sealed Data Center actions: exact observed target, actual visible arrival, enable/disable idempotent commit, no artifact mutation, role and replay refused.';
 test('proof evidence requires exact sentinel plus normal closed process, independent of cleanup',()=>{
  assert.equal(outcome({status:0,stdout:pass},'standard-owner').ok,true);
  assert.equal(outcome({status:2,stdout:pass},'standard-owner').ok,false);
@@ -59,6 +59,7 @@ test('the native fixture exercises automated source; protected products still de
  const policy=window.DKDSAutomationDataPolicy,descriptor={id:'ui.action.invoke',readOnly:false};
  for(const action of [
   {id:'data-center.selection.multi',itemId:'enable',activityId:'data-center',controlRef:'c1',windowId:'renderer-tauri-read-only-observation'},
+  {id:'data-center.selection.multi',itemId:'disable',activityId:'data-center',controlRef:'c1',windowId:'renderer-tauri-read-only-observation'},
   {id:'data.artifacts.remove',itemId:'delete'},
   {id:'other.presentation',itemId:'open'}
  ]){

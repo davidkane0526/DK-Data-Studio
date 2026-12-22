@@ -481,7 +481,7 @@ fn main() {
             activity_windows::activity_window_open, activity_windows::activity_window_bootstrap,
             activity_windows::activity_controls_inspect, activity_windows::activity_controls_take,
             activity_windows::activity_controls_reply,
-            activity_windows::activity_presentation_enable, activity_windows::activity_presentation_take,
+            activity_windows::activity_presentation_enable, activity_windows::activity_presentation_disable, activity_windows::activity_presentation_take,
             activity_windows::activity_presentation_reply,
             activity_windows::activity_window_ready, activity_windows::activity_window_failed,
             activity_windows::activity_window_control, activity_windows::activity_window_submit_snapshot,

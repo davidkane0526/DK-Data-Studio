@@ -1,4 +1,4 @@
-// Focused native observation plus one privately negotiated Data Center action.
+// Focused native observation plus privately negotiated Data Center selection modes.
 // No native witness, ticket, arbitrary UI target or coordinate is exposed to tools.
 (()=>{
  'use strict';
@@ -10,7 +10,8 @@
     !((protocol==='tauri:'&&hostname==='localhost')||(['http:','https:'].includes(protocol)&&hostname==='tauri.localhost')))return;
  if(pathname==='/src/index.html'){
    const unavailable=reason=>({state:'unavailable',reason});
-   const fixed='data-center.selection.multi',activity='data-center',item='enable';
+   const fixed='data-center.selection.multi',activity='data-center';
+   const items=Object.freeze([{id:'enable',label:'Enable multi-select'},{id:'disable',label:'Disable multi-select'}]);
    let negotiated=null,inspection=0;
    const anonymous=nonce=>typeof nonce==='string'&&/^[a-f0-9]{32}$/.test(nonce);
    const nodeRef=ref=>typeof ref==='string'&&/^c[1-9][0-9]{0,11}$/.test(ref);
@@ -35,7 +36,7 @@
            if(hits.length===1){
              const node=hits[0],windowId=snapshot.frame.id;
              negotiated={witness:presentationLease,ref:node.ref,windowId,scope:{tab:scope.tab,project:scope.project},current,expires:performance.now()+2800};
-             node.invoke={tool:'ui.action.invoke',id:fixed,activityId:activity,items:[{id:item,label:'Enable multi-select'}],windowId,controlRef:node.ref};
+             node.invoke={tool:'ui.action.invoke',id:fixed,activityId:activity,items:items.map(row=>({...row})),windowId,controlRef:node.ref};
            }
          }
          return {state:'observed',snapshot};
@@ -43,13 +44,14 @@
      },
      ...(canNegotiate?{async invoke(args,getScope){
        const deny=code=>({ok:false,code});
-       if(!negotiated||args?.id!==fixed||args?.activityId!==activity||args?.itemId!==item||
+       if(!negotiated||args?.id!==fixed||args?.activityId!==activity||!items.some(row=>row.id===args?.itemId)||
           args?.windowId!==negotiated?.windowId||args?.controlRef!==negotiated?.ref)return deny('WINDOW_ACTION_UNAVAILABLE');
-       const lease=negotiated;negotiated=null;
+       const lease=negotiated,item=args.itemId;negotiated=null;
        const same=getScope?.();
        if(performance.now()>lease.expires||!lease.current()||same?.tab!==lease.scope.tab||same?.project!==lease.scope.project)
          return deny('WINDOW_ACTION_PROJECT_CHANGED');
-       try{return await invoke('activity_presentation_enable',{projectId:same.project,tabId:same.tab,
+       const command=item==='enable'?'activity_presentation_enable':'activity_presentation_disable';
+       try{return await invoke(command,{projectId:same.project,tabId:same.tab,
          controlRef:lease.ref,witness:lease.witness});}
        catch{return deny('WINDOW_ACTION_OUTCOME_UNKNOWN');}
      }}:{})
@@ -76,7 +78,8 @@
  };
  async function present(request,stillFocused){
    const validTicket=t=>typeof t==='string'&&/^[a-f0-9]{32}$/.test(t);
-   if(request?.phase!=='prepare'||!validTicket(request.ticket)||!ref(request.controlRef))return;
+   if(request?.phase!=='prepare'||!validTicket(request.ticket)||!ref(request.controlRef)||
+      request.actionId!=='data-center.selection.multi'||!['enable','disable'].includes(request.itemId))return;
    const ticket=request.ticket,reply=(phase,ok)=>invoke('activity_presentation_reply',{ticket,phase,ok});
    const local=readWindowScope();
    const same=()=>{const current=readWindowScope();return stillFocused()&&Array.isArray(current)&&
@@ -87,7 +90,7 @@
      return {project:project.host?.projectId,tab:bootstrap.projectTabId,owner:bootstrap.pluginWindow?.pluginId,activity:bootstrap.activityId};
    };
    const seal=win.DKDSAIWindowActions?.prepareNativeTop?.({
-     actionId:'data-center.selection.multi',itemId:'enable',controlRef:request.controlRef
+     actionId:request.actionId,itemId:request.itemId,controlRef:request.controlRef
    },scope,same);
    if(!seal){await reply('prepared',false);return;}
    let prepared=false,commitTaken=false;

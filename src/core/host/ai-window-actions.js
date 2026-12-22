@@ -17,7 +17,7 @@
  // Independent, sealed native registry. An admitted child can match only the
  // exact bundled Unit callback below. No action is advertised or transported yet.
  const topButtons=new WeakMap(),topScope=Object.freeze({
-   activity:'data-center',owner:'builtin.data-center',id:'data-center.selection.multi',item:'enable',domId:'dcMultiSelectBtn'
+   activity:'data-center',owner:'builtin.data-center',id:'data-center.selection.multi',items:Object.freeze(['enable','disable']),domId:'dcMultiSelectBtn'
  });
  let focusEpoch=0,registered=false,admitted=false,retired=false;
  function trackNativeChild(){
@@ -35,17 +35,18 @@
  function bindNativeTop(button,{id,activity,owner,items,invoke}={}){
    if(window.DKDSTauriActivityHost?.child!==true||window.electronAPI?.aiControlWindows||
       owner!==topScope.owner||activity!==topScope.activity||id!==topScope.domId||
-      !Array.isArray(items)||items.length!==1||items[0]?.id!==topScope.item||typeof invoke!=='function'||topButtons.has(button))return false;
+      !Array.isArray(items)||items.length!==2||items[0]?.id!==topScope.items[0]||items[1]?.id!==topScope.items[1]||
+      typeof invoke!=='function'||topButtons.has(button))return false;
    trackNativeChild();
    topButtons.set(button,Object.freeze({invoke}));
    return true;
  }
  function prepareNativeTop(request,readScope,isCurrent){
    if(!admitted||!request||Object.keys(request).sort().join(',')!=='actionId,controlRef,itemId'||
-      request.actionId!==topScope.id||request.itemId!==topScope.item||
+      request.actionId!==topScope.id||!topScope.items.includes(request.itemId)||
       typeof request.controlRef!=='string'||!/^c[1-9][0-9]{0,11}$/.test(request.controlRef)||
       typeof readScope!=='function'||typeof isCurrent!=='function')return null;
-   const captured=readScope(),epoch=focusEpoch,controlRef=request.controlRef;
+   const captured=readScope(),epoch=focusEpoch,controlRef=request.controlRef,item=request.itemId;
    if(!captured?.project||!captured.tab||captured.owner!==topScope.owner||captured.activity!==topScope.activity)return null;
    const {project,tab,owner,activity}=captured;
    function live(){
@@ -90,12 +91,12 @@
      const presence=window.DKDSAiPresence;
      if(!presence?.run){cancel();return denied('WINDOW_ACTION_ARRIVAL_REQUIRED');}
      try{
-       return await presence.run('ui.action.invoke',{id:topScope.id,itemId:topScope.item},false,async()=>{
+       return await presence.run('ui.action.invoke',{id:topScope.id,itemId:item},false,async()=>{
          // Native's prepare ACK may only be emitted from this hook, after
          // local visible arrival. Native commit remains a distinct one-use phase.
          if(!target()||await awaitNativeCommit()!==true||!target())return denied('WINDOW_ACTION_TARGET_CHANGED');
          cancel();
-         return original.invoke(topScope.item)===true?{ok:true,result:{enabled:true}}:denied('WINDOW_ACTION_REJECTED');
+         return original.invoke(item)===true?{ok:true,result:{enabled:item==='enable'}}:denied('WINDOW_ACTION_REJECTED');
        },'ai-agent',null,null,target,{requireArrival:true});
      }finally{cancel();}
    }});

@@ -572,13 +572,14 @@ pub async fn activity_controls_reply(
 }
 
 // Host-internal partner to the attested observer. The typed commands below
-// can negotiate only this one presentation effect after private observation.
+// can negotiate only the two fixed selection modes after private observation.
 #[allow(dead_code)]
 async fn run_attested_data_center_presentation(
     owner: &WebviewWindow,
     scope: &crate::activity_presentation_action::Scope,
     observed_nonce: &str,
     control_ref: &str,
+    item_id: &'static str,
 ) -> Result<bool, &'static str> {
     use crate::activity_presentation_action::{Broker,Cancelled,MainAttempt};
     let app=owner.app_handle();
@@ -590,7 +591,7 @@ async fn run_attested_data_center_presentation(
     let ticket=token().map_err(|_|"presentation-token-unavailable")?;
     let started=Instant::now();
     let ready=state.prepare(scope,observed_nonce,ticket.clone(),
-        "data-center.selection.multi","enable",control_ref,started).ok_or("no-fresh-presentation-observation")?;
+        "data-center.selection.multi",item_id,control_ref,started).ok_or("no-fresh-presentation-observation")?;
     let mut attempt=MainAttempt::new(&state,scope,&ticket);
     let end=tokio::time::Instant::from_std(started+std::time::Duration::from_millis(3600));
     let cancelled=|retirement|match retirement{
@@ -637,14 +638,13 @@ async fn ack_attested_presentation(window:&WebviewWindow,ticket:&str,ready:bool)
     window.state::<crate::activity_presentation_action::Broker>().accept_prepared(&scope,window.label(),ticket,ready,Instant::now())
 }
 #[allow(dead_code)]
-async fn finish_attested_presentation(window:&WebviewWindow,ticket:&str,enabled:bool)->bool{
+async fn finish_attested_presentation(window:&WebviewWindow,ticket:&str,ok:bool)->bool{
     let Some(scope)=checked_presentation_child(window).await else{return false;};
-    window.state::<crate::activity_presentation_action::Broker>().finish(&scope,window.label(),ticket,enabled,Instant::now())
+    window.state::<crate::activity_presentation_action::Broker>().finish(&scope,window.label(),ticket,ok,Instant::now())
 }
 
-#[tauri::command]
-pub async fn activity_presentation_enable(window:WebviewWindow,project_id:String,tab_id:String,
-    witness:String,control_ref:String)->Result<Value,String>{
+async fn activity_presentation_set(window:WebviewWindow,project_id:String,tab_id:String,
+    witness:String,control_ref:String,enabled:bool)->Result<Value,String>{
     local_main(&window)?;
     if !presentation_selected()||project_id.len()>128||tab_id.len()>128||witness.len()!=32||control_ref.len()>13{
         return Ok(json!({"ok":false,"code":"WINDOW_ACTION_UNAVAILABLE"}));
@@ -652,11 +652,24 @@ pub async fn activity_presentation_enable(window:WebviewWindow,project_id:String
     let Some(scope)=live_presentation_scope(window.app_handle(),&project_id,&tab_id).await else {
         return Ok(json!({"ok":false,"code":"WINDOW_ACTION_PROJECT_CHANGED"}));
     };
-    Ok(match run_attested_data_center_presentation(&window,&scope,&witness,&control_ref).await{
-        Ok(true)=>json!({"ok":true,"result":{"enabled":true}}),
+    let item_id=if enabled {"enable"} else {"disable"};
+    Ok(match run_attested_data_center_presentation(&window,&scope,&witness,&control_ref,item_id).await{
+        Ok(true)=>json!({"ok":true,"result":{"enabled":enabled}}),
         Err("presentation-outcome-unknown")=>json!({"ok":false,"code":"WINDOW_ACTION_OUTCOME_UNKNOWN"}),
         _=>json!({"ok":false,"code":"WINDOW_ACTION_REJECTED"}),
     })
+}
+
+#[tauri::command]
+pub async fn activity_presentation_enable(window:WebviewWindow,project_id:String,tab_id:String,
+    witness:String,control_ref:String)->Result<Value,String>{
+    activity_presentation_set(window,project_id,tab_id,witness,control_ref,true).await
+}
+
+#[tauri::command]
+pub async fn activity_presentation_disable(window:WebviewWindow,project_id:String,tab_id:String,
+    witness:String,control_ref:String)->Result<Value,String>{
+    activity_presentation_set(window,project_id,tab_id,witness,control_ref,false).await
 }
 
 #[tauri::command]
@@ -664,7 +677,7 @@ pub async fn activity_presentation_take(window:WebviewWindow)->Result<Option<Val
     use crate::activity_presentation_action::Delivery;
     if !presentation_selected(){return Ok(None);}
     Ok(take_attested_presentation(&window).await.map(|delivery| match delivery {
-        Delivery::Prepare{ticket,target}=>json!({"phase":"prepare","ticket":ticket,"controlRef":target.control_ref}),
+        Delivery::Prepare{ticket,target}=>json!({"phase":"prepare","ticket":ticket,"controlRef":target.control_ref,"actionId":target.action_id,"itemId":target.item_id}),
         Delivery::Commit{ticket}=>json!({"phase":"commit","ticket":ticket}),
     }))
 }

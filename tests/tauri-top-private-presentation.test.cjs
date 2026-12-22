@@ -9,7 +9,7 @@ function main({mode='attested',nativeLease=true}={}){
     calls.push({method,args});
     if(method==='activity_controls_inspect')return JSON.parse(JSON.stringify({state:'observed',
       presentationLease:nativeLease?'a'.repeat(32):null,snapshot:{frame:{id:'renderer-tauri-read-only-observation',activity:'data-center'},nodes:[fixtureNode]}}));
-    return {ok:true,result:{enabled:true}};
+    return {ok:true,result:{enabled:method==='activity_presentation_enable'}};
   }}}});
  if(mode==='standard-attested')Object.defineProperty(win,'__DKDSStandardPresentationMount',{value:true});
  win.top=win;vm.runInNewContext(source,{window:win,performance});
@@ -25,6 +25,7 @@ test('exact registered attested action only; secret never returned and one-use a
  assert.equal(t.calls[1].method,'activity_presentation_enable');
  assert.equal(t.calls[1].args.witness,'a'.repeat(32));
  assert.equal((await t.api.invoke(action,read)).ok,false);
+ assert.equal((await t.api.invoke({...action,itemId:'disable'},read)).ok,false);
  assert.equal(t.calls.length,2);
 });
 test('standard observation, unnegotiated/native refusals and changed scope never produce or consume a tool grant',async()=>{
@@ -54,7 +55,7 @@ test('child rechecks local deadline after late native commit; late release canno
  window.__TAURI__={core:{invoke:async(command,args)=>{
   if(command==='activity_controls_take')return {id:'proof',registry:[],presentation:true,args:{}};
   if(command==='activity_controls_reply')return true;
-  if(command==='activity_presentation_take')return ++take===1?{phase:'prepare',ticket,controlRef:'c1'}:
+  if(command==='activity_presentation_take')return ++take===1?{phase:'prepare',ticket,controlRef:'c1',actionId:'data-center.selection.multi',itemId:'enable'}:
    (now=2600,{phase:'commit',ticket});
   if(command==='activity_presentation_reply'){replies.push([args.phase,args.ok]);return true;}
   assert.fail('unexpected command');
@@ -81,4 +82,20 @@ test('explicit Standard owner marker negotiates only a native-issued witness on 
  const unverified=await noProof.api.inspect({},noProof.host);
  assert.equal(unverified.snapshot.nodes[0].invoke,undefined);
  assert.equal((await noProof.api.invoke(action,read)).ok,false);
+});
+
+test('disable is advertised only on an attested fresh lease and routes through its fixed typed command',async()=>{
+ const t=main(),record=await t.api.inspect({},t.host);
+ const items=record.snapshot.nodes[0].invoke.items;
+ assert.deepEqual(JSON.parse(JSON.stringify(items.map(row=>row.id))),['enable','disable']);
+ const disable={...action,itemId:'disable'};
+ assert.equal((await t.api.invoke({...disable,controlRef:'c2'},read)).ok,false);
+ assert.equal((await t.api.invoke(disable,read)).result.enabled,false);
+ assert.equal(t.calls[1].method,'activity_presentation_disable');
+ assert.equal(t.calls[1].args.witness,'a'.repeat(32));
+ assert.equal((await t.api.invoke(action,read)).ok,false);
+ await t.api.inspect({},t.host);
+ t.retire();
+ assert.equal((await t.api.invoke(disable,read)).code,'WINDOW_ACTION_PROJECT_CHANGED');
+ assert.equal(t.calls.length,3);
 });

@@ -3,10 +3,10 @@
 const fs=require('node:fs'),path=require('node:path'),{spawnSync}=require('node:child_process');
 // Decide and emit the action result before profile disposal. A WebView that
 // still owns a file may keep this runner-only directory until VM disposal.
-const stages=new Set(['entry','main-attested','main-acl','child-admitted','focus','observe','invoke','receipt','replay','artifacts','close']);
+const stages=new Set(['entry','main-attested','main-acl','child-admitted','focus','observe','invoke','receipt','replay','disable','disable-receipt','idempotent-disable','idempotent-disable-receipt','artifacts','close']);
 function outcome(run,mode){
  const stdout=String(run?.stdout||''),stderr=String(run?.stderr||'');
- const accepted=stdout.split(/\r?\n/).some(line=>line==='PASS native sealed Data Center action: exact observed target, actual visible arrival, fixed commit, no artifact mutation, role and replay refused.');
+ const accepted=stdout.split(/\r?\n/).some(line=>line==='PASS native sealed Data Center actions: exact observed target, actual visible arrival, enable/disable idempotent commit, no artifact mutation, role and replay refused.');
  const reported=stderr.split(/\r?\n/).map(line=>/^DKDS_PRESENTATION_FAILED ([a-z-]+)$/.exec(line)?.[1]).find(stage=>stages.has(stage))||'none';
  const status=Number.isSafeInteger(run?.status)?run.status:null;
  const error=['ETIMEDOUT','ENOENT','EACCES','EPERM','ENOBUFS'].includes(run?.error?.code)?run.error.code:run?.error?'other':null;

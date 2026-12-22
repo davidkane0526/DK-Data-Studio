@@ -367,23 +367,26 @@
     if(!main){
       await waitFor('real Data Center child ready',()=>document.body.dataset.dkdsNativeTopReady==='true'&&button());
       if(button().getAttribute('aria-pressed')!=='false')throw Error('Unexpected Data Center baseline.');
-      await mustReject(invoke('activity_presentation_enable',{projectId:'other',tabId:'other',witness:'a'.repeat(32),controlRef:'c1'}),
-        'Child acquired main-only action request.');
-      let target=false,visual=false,finished=false;
+      for(const command of ['activity_presentation_enable','activity_presentation_disable']){
+        await mustReject(invoke(command,{projectId:'other',tabId:'other',witness:'a'.repeat(32),controlRef:'c1'}),
+          'Child acquired main-only action request.');
+      }
+      const expected=['true','false','false'],markers=['presentation-child-true-with-overlay','presentation-child-false-with-overlay','presentation-child-idempotent-false-with-overlay'];
+      const arrivals=new Set();let finished=0,failed=false;
       window.addEventListener('dkds:ai-operation',event=>{
         if(event.detail?.id!=='data-center.selection.multi')return;
-        if(event.detail.phase==='target'){target=true;}
+        if(event.detail.phase==='target')arrivals.add(event.detail.operationId);
         if(event.detail.phase==='done'){
           const css=node=>node?.getBoundingClientRect().width>0&&getComputedStyle(node).visibility==='visible';
-          visual=target&&css(document.querySelector('.dkds-ai-trail'))&&css(document.querySelector('.dkds-ai-status'))&&
+          const visual=arrivals.delete(event.detail.operationId)&&css(document.querySelector('.dkds-ai-trail'))&&css(document.querySelector('.dkds-ai-status'))&&
             !document.querySelector('.dkds-ai-point')?.hidden;
-          finished=true;
+          if(!visual||finished>=expected.length||button()?.getAttribute('aria-pressed')!==expected[finished]){failed=true;return;}
+          channel.postMessage({type:markers[finished++]});
         }
       });
       channel.postMessage({type:'presentation-child-ready'});
-      await waitFor('Data Center receives exact visible presentation action',()=>finished&&button()?.getAttribute('aria-pressed')==='true',25000);
-      if(!visual)throw Error('Actual child overlay/target arrival absent.');
-      channel.postMessage({type:'presentation-child-true-with-overlay'});
+      await waitFor('Data Center receives exact visible selection modes',()=>finished===expected.length||failed,45000);
+      if(failed)throw Error('Actual child overlay/target arrival or selection state absent.');
       await waitFor('fixture child close',()=>events.has('presentation-close'));
       document.querySelector('#pluginWindowCloseBtn').click();
       return;
@@ -415,15 +418,17 @@
     const guessed=await call('ui.action.invoke',{id:'data-center.selection.multi',itemId:'enable',
       activityId:'data-center',windowId:'renderer-tauri-read-only-observation',controlRef:'c1'});
     if(guessed?.ok===true)throw Error('Presentation action executed without a fresh observation.');
-    const observed=await (async()=>{
+    const observe=async()=>{
       for(let i=0;i<8;i++){
         const row=await call('ui.controls.tree',{renderer:'focused',semantic:'data-center.selection.multi',limit:2});
         if(row.nodes?.[0]?.invoke)return row;
         await pause(140);
       }
-      throw Error('Native owner did not negotiate the only allowed action.');
-    })();
-    const row=observed.nodes[0],desc=row.invoke;
+      throw Error('Native owner did not negotiate the allowed selection modes.');
+    };
+    const observed=await observe(),row=observed.nodes[0],desc=row.invoke;
+    if(JSON.stringify(desc.items.map(item=>item.id))!==JSON.stringify(['enable','disable']))
+      throw Error('Unexpected native selection item registry.');
     if(observed.presentationLease||row.state?.pressed!=='false'&&row.state?.pressed!==false)
       throw Error('Private lease exposed or observation unexpectedly changed Data Center state.');
     const action={id:desc.id,itemId:'enable',activityId:desc.activityId,windowId:desc.windowId,controlRef:desc.controlRef};
@@ -437,12 +442,29 @@
     presentationFixtureStage='replay';
     const replay=await call('ui.action.invoke',action);
     if(replay?.ok===true)throw Error('Single-use observation replay succeeded.');
+    if((await call('ui.action.invoke',{...action,itemId:'disable'}))?.ok===true)
+      throw Error('Consumed enable observation authorized disable.');
+    for(const [phase,marker,pressed] of [
+      ['disable','presentation-child-false-with-overlay',true],
+      ['idempotent-disable','presentation-child-idempotent-false-with-overlay',false]
+    ]){
+      presentationFixtureStage=phase;
+      const fresh=await observe(),control=fresh.nodes[0],target=control.invoke;
+      if(fresh.presentationLease||String(control.state?.pressed)!==String(pressed))
+        throw Error('Wrong observed multi-select state before disable.');
+      const request={id:target.id,itemId:'disable',activityId:target.activityId,windowId:target.windowId,controlRef:target.controlRef};
+      const disabled=await call('ui.action.invoke',request);
+      if(disabled?.ok!==true||disabled.result?.enabled!==false)throw Error('Real sealed disable failed: '+String(disabled?.code));
+      presentationFixtureStage=phase+'-receipt';
+      await waitFor('visible disabled state receipt',()=>events.has(marker));
+      if((await call('ui.action.invoke',request))?.ok===true)throw Error('Disable observation replay succeeded.');
+    }
     presentationFixtureStage='artifacts';
     if(JSON.stringify(await list())!==prior)throw Error('Presentation action altered project data.');
     presentationFixtureStage='close';
     channel.postMessage({type:'presentation-close'});
     await waitFor('close focused Data Center child',()=>!window.DKDSTauriActivityHost.hasSessions());
-    await invoke('top_fixture_report',{passed:true,message:'PASS native sealed Data Center action: exact observed target, actual visible arrival, fixed commit, no artifact mutation, role and replay refused.'});
+    await invoke('top_fixture_report',{passed:true,message:'PASS native sealed Data Center actions: exact observed target, actual visible arrival, enable/disable idempotent commit, no artifact mutation, role and replay refused.'});
   }
   async function testFocusedTopObservation(){
     const dc='data-center', known='data-center.selection.multi', pulse=activity;

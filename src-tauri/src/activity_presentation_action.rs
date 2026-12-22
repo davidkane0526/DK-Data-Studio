@@ -1,4 +1,4 @@
-// Native-only action handshake for the fixed Data Center presentation action.
+// Native-only action handshake for fixed Data Center presentation actions.
 // The adapter supplies exact attested main mount/child focus and single-use
 // native nonces. Neither observation JSON nor renderer coordinates grant access.
 use crate::activity_observation::VerifiedSnapshot;
@@ -12,6 +12,7 @@ const ACTIVITY: &str = "data-center";
 const OWNER: &str = "builtin.data-center";
 const ACTION: &str = "data-center.selection.multi";
 const ITEM: &str = "enable";
+const DISABLE: &str = "disable";
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct Scope {
@@ -180,8 +181,11 @@ impl Broker {
     pub fn prepare(&self, scope: &Scope, witnessed: &str, action_nonce: String,
         action_id: &str, item_id: &str, control_ref: &str, now: Instant)
         -> Option<oneshot::Receiver<bool>> {
+        let item_id = match item_id {
+            ITEM => ITEM, DISABLE => DISABLE, _ => return None,
+        };
         if !scope.valid() || !nonce_valid(witnessed) || !nonce_valid(&action_nonce) ||
-            witnessed == action_nonce || action_id != ACTION || item_id != ITEM {
+            witnessed == action_nonce || action_id != ACTION {
             return None;
         }
         let mut state = self.0.lock().ok()?;
@@ -190,7 +194,10 @@ impl Broker {
             o.nonce == witnessed && o.target.control_ref == control_ref) {
             return None;
         }
-        let observed = state.observation.take()?;
+        let mut observed = state.observation.take()?;
+        // The observed button advertises only the two fixed idempotent modes.
+        // Bind the chosen item once at native prepare; no child may replace it.
+        observed.target.item_id = item_id;
         let (send, receive) = oneshot::channel();
         state.active = Some(Active { nonce: action_nonce, scope: observed.scope, target: observed.target,
             expires: now + ACTION_TTL, phase: Phase::Waiting(send) });
@@ -257,7 +264,7 @@ impl Broker {
 
     // The action return is exactly one boolean; arbitrary values/data in a
     // renderer response are not part of this protocol. Lost receipts are unknown.
-    pub fn finish(&self, scope: &Scope, sender_label: &str, ticket: &str, enabled: bool, now: Instant) -> bool {
+    pub fn finish(&self, scope: &Scope, sender_label: &str, ticket: &str, ok: bool, now: Instant) -> bool {
         if !scope.valid() || scope.child != sender_label { return false; }
         let Ok(mut state) = self.0.lock() else { return false; };
         if !state.active.as_ref().is_some_and(|p|
@@ -265,7 +272,7 @@ impl Broker {
             return false;
         }
         let Some(Active { phase: Phase::CommitTaken(send), .. }) = state.active.take() else { return false; };
-        let _ = send.send(ChildReport(enabled));
+        let _ = send.send(ChildReport(ok));
         true
     }
 }
@@ -347,6 +354,36 @@ mod tests {
         assert_eq!(result.try_recv(),Ok(ChildReport(true)));
         assert!(b.commit(&s,RUN,now).is_none());
         assert!(b.prepare(&s,GRANT,RUN.into(),ACTION,ITEM,"c5",now).is_none());
+    }
+
+    #[test]
+    fn disable_is_fixed_and_bound_to_the_same_single_use_observation() {
+        let b=Broker::default(); let s=scope(); let now=Instant::now();
+        assert!(b.prepare(&s,GRANT,RUN.into(),ACTION,DISABLE,"c5",now).is_none());
+        observed(&b,&s,now);
+        for (action,item,control) in [(ACTION,DISABLE,"c6"),(ACTION,"toggle","c5"),("window.close",DISABLE,"c5")] {
+            assert!(b.prepare(&s,GRANT,RUN.into(),action,item,control,now).is_none());
+        }
+        let mut ack=b.prepare(&s,GRANT,RUN.into(),ACTION,DISABLE,"c5",now).unwrap();
+        assert!(b.prepare(&s,GRANT,"44444444444444444444444444444444".into(),ACTION,ITEM,"c5",now).is_none());
+        assert!(b.take(&s,"wrong-sibling",now).is_none());
+        assert_eq!(b.take(&s,&s.child,now),Some(Delivery::Prepare{ticket:RUN.into(),
+            target:Target{action_id:ACTION,item_id:DISABLE,control_ref:"c5".into()}}));
+        assert!(b.accept_prepared(&s,&s.child,RUN,true,now));
+        assert_eq!(ack.try_recv(),Ok(true));
+        let mut result=b.commit(&s,RUN,now).unwrap();
+        assert_eq!(b.take(&s,&s.child,now),Some(Delivery::Commit{ticket:RUN.into()}));
+        assert!(b.finish(&s,&s.child,RUN,true,now));
+        assert_eq!(result.try_recv(),Ok(ChildReport(true)));
+        assert!(b.prepare(&s,GRANT,RUN.into(),ACTION,ITEM,"c5",now).is_none());
+        observed(&b,&s,now);
+        assert!(b.prepare(&s,GRANT,RUN.into(),ACTION,DISABLE,"c5",now+OBSERVED_TTL).is_none());
+        observed(&b,&s,now);
+        let _pending=b.prepare(&s,GRANT,RUN.into(),ACTION,DISABLE,"c5",now).unwrap();
+        let changed=Scope{main_mount:s.main_mount+1,..s.clone()};
+        assert!(b.take(&changed,&s.child,now).is_none());
+        assert!(b.commit(&changed,RUN,now).is_none());
+        assert!(b.commit(&s,RUN,now).is_none());
     }
 
     #[test]
