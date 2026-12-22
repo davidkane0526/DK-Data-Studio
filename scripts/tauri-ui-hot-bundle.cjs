@@ -37,7 +37,7 @@ function build({stage,product,appVersion,coreVersion,buildId}){
   // package.json. The publisher must pass the currently released Tauri version,
   // not the Electron or package version. Validate staged product/Core here.
   if(product==='dkts'){
-    if(pkg.name!=='dk-test-studio'||pkg.sdkExportIdentity?.coreVersion!==coreVersion)
+    if(pkg.name!=='dk-test-studio-host'||pkg.sdkExportIdentity?.appName!=='DK Test Studio'||pkg.sdkExportIdentity?.coreVersion!==coreVersion)
       throw Error('DKTS staged product/Core version differs from requested target');
   }else if(pkg.name!=='dk-data-studio'||pkg.version!==coreVersion){
     throw Error('DKDS staged product/Core version differs from requested target');

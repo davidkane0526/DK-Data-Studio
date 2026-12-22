@@ -92,7 +92,7 @@ fn prepare_ui_hot_metadata() {
         .expect("valid staged package metadata");
     let (identity, core, plugin) = match pkg["name"].as_str() {
         Some("dk-data-studio") => ("com.dk.datastudio.tauripreview", pkg["version"].as_str(), None),
-        Some("dk-test-studio") => ("studio.dk.test.tauripreview", pkg["sdkExportIdentity"]["coreVersion"].as_str(),
+        Some("dk-test-studio-host") if pkg["sdkExportIdentity"]["appName"].as_str()==Some("DK Test Studio") => ("studio.dk.test.tauripreview", pkg["sdkExportIdentity"]["coreVersion"].as_str(),
             Some("src/plugins/dkts-4200a/ui-shell.css")),
         _ => panic!("Unexpected staged Tauri product"),
     };

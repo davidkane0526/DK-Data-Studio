@@ -5,7 +5,7 @@ function staged(t,product){
   const stage=fs.mkdtempSync(path.join(os.tmpdir(),'dkds-ui-envelope-'));
   t.after(()=>fs.rmSync(stage,{recursive:true,force:true}));
   const appVersion=product==='dkds'?'0.1.4':'0.3.127',coreVersion='3.72.83';
-  fs.writeFileSync(path.join(stage,'package.json'),JSON.stringify(product==='dkds'?{name:'dk-data-studio',version:coreVersion}:{name:'dk-test-studio',version:'0.3.124',sdkExportIdentity:{coreVersion}}));
+  fs.writeFileSync(path.join(stage,'package.json'),JSON.stringify(product==='dkds'?{name:'dk-data-studio',version:coreVersion}:{name:'dk-test-studio-host',version:'0.3.124',sdkExportIdentity:{appName:'DK Test Studio',coreVersion}}));
   for(const name of PRODUCTS[product].files){
     const p=path.join(stage,name);fs.mkdirSync(path.dirname(p),{recursive:true});fs.writeFileSync(p,'.x{color:red}\n');
   }
