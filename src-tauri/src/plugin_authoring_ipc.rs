@@ -1,5 +1,4 @@
 use crate::{
-    js_authoring_draft::{self as js, Ticket},
     local_main,
     plugin_authoring_source::{self as source, AuthoringSession, TrustedPython},
     plugin_install::InstallResult,
@@ -28,7 +27,6 @@ pub(crate) struct AuthoringHost {
 struct Store {
     epoch: u64,
     lease: Option<Lease>,
-    js_lease: Option<Ticket>,
 }
 struct Lease {
     token: String,
@@ -53,7 +51,6 @@ impl AuthoringHost {
         if let Ok(mut store) = self.state.lock() {
             store.epoch = store.epoch.wrapping_add(1);
             store.lease = None;
-            store.js_lease = None;
         }
     }
     fn begin(&self) -> Result<Busy<'_>, String> {
@@ -125,73 +122,6 @@ pub(crate) async fn plugin_authoring_preflight(
     let ready = blocking(move || Ok(python(&copy).is_ok())).await?;
     local_main(&window)?;
     Ok(json!({"available":ready,"resourceVerified":ready,"automaticTableWorkflow":ready}))
-}
-
-// A locally selected SDK draft supplies canonical ZIP bytes only. A successful
-// stage is inert: no install, project access or script evaluation is exposed.
-#[tauri::command]
-pub(crate) async fn plugin_js_draft_stage(
-    window: WebviewWindow,
-    host: State<'_, AuthoringHost>,
-    archive_base64: String,
-) -> Result<Value, String> {
-    use base64::{Engine, engine::general_purpose::STANDARD};
-    local_main(&window)?;
-    if !cfg!(windows) { return Err(js::INVALID.into()); }
-    let _busy = host.begin()?;
-    let epoch = {
-        let mut store = host.store()?;
-        store.js_lease = None;
-        store.epoch
-    };
-    if archive_base64.len() > ((js::MAX_ZIP + 2) / 3) * 4 { return Err(js::INVALID.into()); }
-    let candidate = blocking(move || {
-        let bytes = STANDARD.decode(archive_base64).map_err(|_| js::INVALID.to_owned())?;
-        js::checked_zip(bytes, &builtins())
-    }).await?;
-    local_main(&window)?;
-    let mut entropy = [0_u8; 24];
-    getrandom::fill(&mut entropy).map_err(|_| js::INVALID.to_owned())?;
-    let token: String = entropy.iter().map(|v| format!("{v:02x}")).collect();
-    let summary = candidate.summary().clone();
-    let mut store = host.store()?;
-    if store.epoch != epoch { return Err(js::INVALID.into()); }
-    store.js_lease = Some(Ticket::new(token.clone(), candidate));
-    Ok(json!({"token":token,"summary":summary}))
-}
-
-#[tauri::command]
-pub(crate) async fn plugin_js_draft_export(
-    app: AppHandle,
-    window: WebviewWindow,
-    host: State<'_, AuthoringHost>,
-    token: String,
-) -> Result<Option<Value>, String> {
-    local_main(&window)?;
-    if !cfg!(windows) { return Err(js::INVALID.into()); }
-    let _busy = host.begin()?;
-    let (epoch, until, candidate) = {
-        let mut store = host.store()?;
-        let epoch = store.epoch;
-        let (until, candidate) = Ticket::take(&mut store.js_lease, &token)?;
-        (epoch, until, candidate)
-    };
-    let filename = format!("{}.dkplugin",candidate.summary().id);
-    let picked = app.dialog().file().set_parent(&window).set_title("导出 JS 插件草稿")
-        .set_file_name(filename).add_filter("DKDS 插件 ZIP", &["dkplugin"]).blocking_save_file();
-    let Some(picked) = picked else { return Ok(None); };
-    local_main(&window)?;
-    let path = picked.into_path().map_err(|_| "请选择本地保存位置。")?;
-    let name = path.file_name().and_then(|name| name.to_str())
-        .filter(|name| !name.contains(':') && !name.chars().any(char::is_control))
-        .ok_or("请选择普通的插件文件名。")?.to_owned();
-    let state = Arc::clone(&host.state);
-    blocking(move || {
-        let store = state.lock().map_err(|_| js::INVALID.to_owned())?;
-        if store.epoch != epoch || Instant::now() >= until { return Err(js::INVALID.into()); }
-        crate::export::persist_new(&path, "dkplugin", candidate.bytes())?;
-        Ok(Some(json!({"name":name})))
-    }).await
 }
 
 fn picker_proof_trace(stage: &str) {

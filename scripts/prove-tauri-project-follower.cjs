@@ -26,7 +26,7 @@ const bootStages=['rust-entry','before-tauri-run','tauri-builder-returned','host
  'web-workspace-ready','workspace-ready','custom-frame-shown',
  'fixture-follower-grant-approved','fixture-follower-launch-entered','fixture-follower-launch-refused',
  'fixture-follower-launch-validated','fixture-follower-edge-spawned',
- 'workflow-native-busy','workflow-native-owner-rejected','workflow-native-command-entered','workflow-native-bridge-rejected','workflow-native-dispatch-stale','workflow-native-dispatch-unavailable','workflow-native-document-rejected','workflow-native-callback-error','workflow-native-callback-stale','workflow-native-result-too-large','workflow-native-result-null','workflow-native-result-present','workflow-native-dispatch-error','workflow-native-result-verified','workflow-native-parser-rejected','workflow-native-envelope-rejected','workflow-native-schema-rejected','workflow-native-scope-rejected','workflow-native-cursor-rejected','workflow-native-row-rejected','workflow-bridge-missing','workflow-projection-null','workflow-projection-exception'];
+ 'workflow-native-busy','workflow-native-owner-rejected','workflow-native-command-entered','workflow-native-bridge-rejected','workflow-native-dispatch-stale','workflow-native-dispatch-unavailable','workflow-native-document-rejected','workflow-native-callback-error','workflow-native-callback-stale','workflow-native-result-too-large','workflow-native-result-null','workflow-native-result-present','workflow-native-dispatch-error','workflow-native-result-verified','workflow-native-parser-rejected','workflow-bridge-missing','workflow-projection-null','workflow-projection-exception'];
 function readBoot(traceFile){
  try{
   const f=fs.openSync(traceFile,'r');
@@ -232,13 +232,8 @@ function nativeMailbox(host,dir) {
 async function click(c,pid,selector){
  const control=deskControls[selector];
  if(!control)throw Error('Only fixed proof controls may be clicked');
- try{
-  native(pid,'FocusOwner');
-  const rect=await until(()=>c.query('geometry',control),12000,'Visible owned control '+control);
-  native(pid,'Click',rect);
- }catch(error){
-  throw Error('Owned control '+control+': '+String(error.message).slice(0,650));
- }
+ const rect=await until(()=>c.query('geometry',control),12000,'Visible owned control '+control);
+ native(pid,'Click',rect);
 }
 function freshDir(r,name){const child=path.join(r,name);fs.mkdirSync(child,{recursive:false});return child;}
 async function main(){
@@ -259,6 +254,12 @@ async function main(){
  const edgeDebug=await freePort(),lan=await freePort();
  let host,edge,owned,browser,view,viewKey='';
  try{
+  edge=spawn(edgeExe,['--no-first-run','--no-default-browser-check','--disable-extensions','--remote-debugging-address=127.0.0.1',
+   '--remote-debugging-port='+edgeDebug,'--user-data-dir='+edgeProfile,'about:blank'],{stdio:'ignore',windowsHide:false,env:edgeEnv});
+  const blank=await until(async()=>{const rows=await targets(edgeDebug);return rows.find(t=>t.url==='about:blank');},
+   18000,'Owned isolated Edge debug target');
+  native(edge.pid,'VerifyDebugListener',{Port:edgeDebug,Profile:edgeProfile});
+  browser=await session(blank);
   host=spawn(exe,['--experimental-lan-current-project','--experimental-lan-committed-mirror','--experimental-lan-project-index','--diagnose-startup'],{
    stdio:'ignore',windowsHide:false,env:{...process.env,APPDATA:appRoam,LOCALAPPDATA:appLocal,
     TEMP:traceDir,TMP:traceDir,WEBVIEW2_USER_DATA_FOLDER:webviewProfile,DKDS_FIXTURE_EDGE_PROFILE:edgeProfile,
@@ -303,14 +304,6 @@ async function main(){
    console.error('Public pair diagnostics '+JSON.stringify({beforeEdgeNavigation:true,pairDiagnostic,loopback}));
    throw error;
   }
-  // The first trusted owner actions run before the competing owned Edge
-  // window exists. Launch the browser only after a real pair code exists.
-  edge=spawn(edgeExe,['--no-first-run','--no-default-browser-check','--disable-extensions','--remote-debugging-address=127.0.0.1',
-   '--remote-debugging-port='+edgeDebug,'--user-data-dir='+edgeProfile,'about:blank'],{stdio:'ignore',windowsHide:false,env:edgeEnv});
-  const blank=await until(async()=>{const rows=await targets(edgeDebug);return rows.find(t=>t.url==='about:blank');},
-   18000,'Owned isolated Edge debug target');
-  native(edge.pid,'VerifyDebugListener',{Port:edgeDebug,Profile:edgeProfile});
-  browser=await session(blank);
   await browser.send('Page.navigate',{url:base+'/?key='+pairKey});
   await until(async()=>{const r=await browser.send('Network.getCookies',{urls:[base]});
    return r.cookies.filter(c=>c.name==='dkds_pair'&&c.httpOnly&&c.domain==='127.0.0.1').length===1;
