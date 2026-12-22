@@ -53,14 +53,31 @@ class OfficialRedirect(urllib.request.HTTPRedirectHandler):
 OPENER = urllib.request.build_opener(OfficialRedirect())
 
 
-def metadata_request(url, token):
+MAX_BEARER = 8192
+
+
+def token_for_header(value):
+    # Opaque bearer value: no implementation-defined GitHub prefix, format
+    # or legacy width. Limit size and require printable ASCII without spaces
+    # so no value can inject HTTP header whitespace or line breaks.
+    return value if 0 < len(value) <= MAX_BEARER and all(
+        0x21 <= ord(char) <= 0x7e for char in value
+    ) else None
+
+
+def metadata_target(url):
     parsed = checked_url(url)
     if (parsed.hostname != "api.github.com" or parsed.query or not re.fullmatch(
         rf"/repos/{OWNER}/(?:DK-Data-Studio|DK-Test-Studio)/releases/[1-9][0-9]{{0,19}}", parsed.path
     )):
         reject("Invalid official release metadata target")
-    if not re.fullmatch(r"[A-Za-z0-9_.-]{8,256}", token):
-        reject("Read-only GitHub Actions token unavailable")
+
+
+def metadata_request(url, token):
+    metadata_target(url)
+    token = token_for_header(token)
+    if token is None:
+        reject("Metadata bearer is not safe for an HTTP header")
     req = urllib.request.Request(url, headers={
         "Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28",
         "User-Agent": "DKDS-hosted-signature-proof/1",
@@ -69,6 +86,12 @@ def metadata_request(url, token):
     # repository navigation or a follow-up request caused by redirection.
     req.add_unredirected_header("Authorization", "Bearer " + token)
     return req
+
+
+class HttpStage(Invalid):
+    def __init__(self, stage, status, rate_limited):
+        self.status = status
+        super().__init__(f"{stage}: HTTP {status}" + (" (rate limited)" if rate_limited else ""))
 
 
 def get(url, accept, stage, token=None):
@@ -92,7 +115,7 @@ def get(url, accept, stage, token=None):
             # Don't print response bodies, URLs (including transient CDN query
             # strings), HTTP headers, or any token.
             if not retryable or attempt == 2:
-                reject(f"{stage}: HTTP {status}" + (" (rate limited)" if rate_limited else ""))
+                raise HttpStage(stage, status, rate_limited) from None
         except (urllib.error.URLError, TimeoutError):
             if attempt == 2:
                 reject(f"{stage}: HTTPS connection unavailable")
@@ -102,7 +125,18 @@ def get(url, accept, stage, token=None):
 def metadata(pin, token):
     url = f"https://api.github.com/repos/{OWNER}/{pin['repo']}/releases/{pin['release']}"
     stage = f"{pin['repo']} release metadata"
-    with get(url, "application/vnd.github+json", stage, token) as stream:
+    metadata_target(url)
+    token = token_for_header(token)
+    try:
+        response = get(url, "application/vnd.github+json", stage, token)
+    except HttpStage as error:
+        if token is None or error.status not in (401, 403):
+            raise
+        # The target is public and unchanged. A public response is accepted
+        # only by the same exact release identity and asset SHA/size checks.
+        print(f"{stage}: credential refused; retrying the same public endpoint", flush=True)
+        response = get(url, "application/vnd.github+json", stage)
+    with response as stream:
         try:
             data = stream.read(2 * 1024 * 1024 + 1)
         except (OSError, http.client.HTTPException):

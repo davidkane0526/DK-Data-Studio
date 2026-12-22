@@ -39,6 +39,36 @@ class Preflight(unittest.TestCase):
                "https://release-assets.githubusercontent.com/file")
         self.assertIsNone(forwarded.get_header("Authorization"))
 
+    def test_opaque_extended_bearer_and_rejects_header_injection(self):
+        long_new_token = "ghs_" + "a" * 370 + ".tilde~+/opaque="
+        url = "https://api.github.com/repos/davidkane0526/DK-Data-Studio/releases/492256261"
+        self.assertEqual(s.metadata_request(url, long_new_token).get_header("Authorization"),
+                         "Bearer " + long_new_token)
+        for rejected in ("", "Bearer two", "broken\r\nInjected:", "tab\tinvalid", "非Ascii", "X" * 8193):
+            self.assertIsNone(s.token_for_header(rejected))
+            with self.assertRaises(s.Invalid):
+                s.metadata_request(url, rejected)
+
+    def test_metadata_fallback_reuses_same_pin_and_checks_exact_identity(self):
+        import json
+        pin = {"repo": "DK-Data-Studio", "release": 123, "tag": "vFixture", "commit": "fixed", "prerelease": True}
+        payload = {"id": 123, "tag_name": "vFixture", "target_commitish": "fixed", "prerelease": True,
+                   "draft": False, "assets": []}
+        body = lambda p: io.BytesIO(json.dumps(p).encode())
+        with patch.object(s, "get", side_effect=[s.HttpStage("test", 401, False), body(payload)]) as fetch, patch("builtins.print"):
+            self.assertEqual(s.metadata(pin, "opaque_valid"), payload)
+            self.assertEqual(fetch.call_args_list[0].args[0], fetch.call_args_list[1].args[0])
+            self.assertEqual(fetch.call_args_list[0].args[-1], "opaque_valid")
+            self.assertEqual(len(fetch.call_args_list[1].args), 3)
+        with patch.object(s, "get", return_value=body({**payload, "target_commitish": "different"})) as fetch:
+            with self.assertRaisesRegex(s.Invalid, "identity mismatch"):
+                s.metadata(pin, "wrong\r\n value")
+            self.assertIsNone(fetch.call_args.args[-1])
+        with patch.object(s, "get", side_effect=s.HttpStage("test", 404, False)) as fetch:
+            with self.assertRaises(s.HttpStage):
+                s.metadata(pin, "opaque_valid")
+            self.assertEqual(fetch.call_count, 1)
+
     def test_sanitized_http_stage_and_bounded_retry_never_expose_signed_query(self):
         secret_url = "https://release-assets.githubusercontent.com/file?sig=SECRET"
         target = "https://github.com/asset"
