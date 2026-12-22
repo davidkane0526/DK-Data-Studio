@@ -1,5 +1,6 @@
 use crate::{
     lan_web::{self, Assets, Service},
+    lan_project_owner::ProjectOwner,
     local_main,
 };
 use network_interface::{NetworkInterface, NetworkInterfaceConfig};
@@ -9,7 +10,7 @@ use std::{
     net::{IpAddr, Ipv4Addr},
     sync::{
         atomic::{AtomicBool, Ordering},
-        Arc,
+        Arc, Mutex,
     },
 };
 use tauri::{AppHandle, Manager, State, WebviewWindow};
@@ -18,10 +19,45 @@ use tauri::{AppHandle, Manager, State, WebviewWindow};
 pub struct LanWeb {
     service: Arc<tokio::sync::Mutex<Option<Service>>>,
     retired: AtomicBool,
+    project_owner: Mutex<ProjectOwner>,
 }
 impl LanWeb {
+    fn project_owner_enabled() -> bool {
+        std::env::var_os("DKDS_EXPERIMENTAL_LAN_CURRENT_PROJECT").as_deref()
+            == Some(std::ffi::OsStr::new("1"))
+    }
+    pub fn project_navigation_started(&self) {
+        if !Self::project_owner_enabled() {
+            return;
+        }
+        if let Ok(mut owner) = self.project_owner.lock() {
+            if !self.retired.load(Ordering::Acquire) {
+                owner.navigation_started();
+            }
+        }
+    }
+    pub fn project_navigation_finished(&self) {
+        // No challenge is handed to JS in this slice and there is no project
+        // route. Before delivering any challenge, the next opt-in bridge
+        // must bind it to the live document instance (including reloads).
+        if Self::project_owner_enabled() {
+            if let Ok(mut owner) = self.project_owner.lock() {
+                if !self.retired.load(Ordering::Acquire) {
+                    let _ = owner.navigation_finished();
+                }
+            }
+        }
+    }
+    fn revoke_project_transport(&self) {
+        if let Ok(mut owner) = self.project_owner.lock() {
+            owner.revoke_transport();
+        }
+    }
     pub fn retire(&self) {
         self.retired.store(true, Ordering::Release);
+        if let Ok(mut owner) = self.project_owner.lock() {
+            owner.destroyed();
+        }
         if let Ok(mut active) = self.service.try_lock() {
             active.take();
         } else {
@@ -168,11 +204,13 @@ pub async fn lan_web_service(
             open_browser(&url)?;
         }
         Request::Stop => {
+            lan.revoke_project_transport();
             if let Some(old) = active.take() {
                 old.shutdown().await;
             }
         }
         Request::Rotate => {
+            lan.revoke_project_transport();
             if let Some(s) = active.as_ref() {
                 s.rotate()?;
             }
@@ -186,6 +224,7 @@ pub async fn lan_web_service(
             if !(1024..=65535).contains(&port) || !addresses.contains(&address) {
                 return Err("请选择当前电脑的局域网地址和有效端口。".into());
             }
+            lan.revoke_project_transport();
             if let Some(old) = active.take() {
                 old.shutdown().await;
             }

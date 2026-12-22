@@ -11,6 +11,7 @@ mod agent_transport;
 mod mcp_config;
 mod mcp_host;
 mod lan_web;
+mod lan_project_owner;
 mod lan_web_ipc;
 mod mcp_http;
 mod mcp_ipc;
@@ -234,6 +235,7 @@ fn main() {
                 if payload.url().path() == "/src/index.html" {
                     webview.state::<main_window_chrome::StartupChrome>().mark_document_start();
                 }
+                webview.state::<lan_web_ipc::LanWeb>().project_navigation_started();
                 webview.state::<close_ipc::PendingWindowClose>().invalidate();
                 webview.state::<plugin_authoring_ipc::AuthoringHost>().invalidate();
                 webview.state::<tcp_runtime::TcpRuntime>().close_all();
@@ -241,6 +243,13 @@ fn main() {
                 webview.state::<mcp_host::McpHost>().invalidate();
                 webview.state::<screenshot_ipc::CaptureState>().reset();
                 webview.state::<smb_files_ipc::SmbFiles>().reset();
+            }
+            if matches!(payload.event(), tauri::webview::PageLoadEvent::Finished)
+                && webview.label() == "main" && payload.url().path() == "/src/index.html"
+                && matches!((payload.url().scheme(), payload.url().host_str()),
+                    ("tauri", Some("localhost")) | ("http" | "https", Some("tauri.localhost")))
+            {
+                webview.state::<lan_web_ipc::LanWeb>().project_navigation_finished();
             }
             #[cfg(all(windows, feature = "top-ci"))]
             if matches!(payload.event(), tauri::webview::PageLoadEvent::Finished)
