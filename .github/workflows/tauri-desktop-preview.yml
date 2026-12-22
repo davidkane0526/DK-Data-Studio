@@ -12,6 +12,10 @@ on:
         description: Build and smoke-test the isolated minimal WebView2 control
         type: boolean
         default: false
+      preview_update_channel_proof:
+        description: Verify the isolated preview installer with a disposable updater key
+        type: boolean
+        default: false
 # The tagged feature-branch commit runs the one-off experiment without making it a default push cost.
 permissions:
   contents: read
@@ -80,6 +84,18 @@ jobs:
           $installers = @(Get-ChildItem "src-tauri/target/release/bundle/nsis/*-setup.exe" -File)
           if ($installers.Count -ne 1) { throw "Expected one isolated preview installer." }
           & ./scripts/smoke-tauri-preview-installer.ps1 -Installer $installers[0].FullName
+      - name: Prove independent Tauri preview channel with disposable keys
+        if: ((github.event_name == 'workflow_dispatch' && inputs.preview_update_channel_proof) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[tauri-channel-proof]')))
+        env:
+          RUSTUP_TOOLCHAIN: stable
+        shell: pwsh
+        run: |
+          node --test tests/tauri-preview-update-channel.test.cjs
+          if ($LASTEXITCODE -ne 0) { throw "Tauri channel unit tests failed." }
+          $installers = @(Get-ChildItem "src-tauri/target/release/bundle/nsis/*-setup.exe" -File)
+          if ($installers.Count -ne 1) { throw "Expected one isolated preview installer." }
+          node scripts/prove-tauri-preview-update.cjs $installers[0].FullName
+          if ($LASTEXITCODE -ne 0) { throw "Tauri channel signature proof failed." }
       - uses: actions/upload-artifact@v4
         with:
           name: DKDS-Tauri-Windows-unsigned-branch-installer
