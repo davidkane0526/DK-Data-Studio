@@ -734,4 +734,4 @@ purgeRetiredPluginPreferences();
     emit:eventEmit
   });
 
-module.exports=Object.freeze({removeDefinition, loadInlinePluginScript, materializeTaskSources, applyPackage, loadPackagedPlugin, loadExternalPackage, loadOverridePackage, loadExternalEntries, replaceExternalPluginPackage, pluginInstallRendererError, installExternalPlugin, validateGeneratedPluginPackage, installGeneratedPluginPackage, uninstallExternalPlugin, loadScript, loadBuiltinEntries});
+module.exports=Object.freeze({removeDefinition, loadInlinePluginScript, materializeTaskSources, applyPackage, loadPackagedPlugin, loadExternalPackage, loadOverridePackage, loadExternalEntries, replaceExternalPluginPackage, pluginInstallRendererError, installExternalPlugin, validateGeneratedPluginPackage, installGeneratedPluginPackage, uninstallExternalPlugin, loadBuiltinEntries});
