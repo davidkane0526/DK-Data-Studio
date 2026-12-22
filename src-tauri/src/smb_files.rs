@@ -12,7 +12,7 @@ const MAX_BYTES: u64 = 24 * 1024 * 1024;
 const EXTENSIONS: &[&str] = &["csv", "tsv", "txt", "dat", "json", "png", "jpg", "jpeg"];
 type Result<T> = std::result::Result<T, String>;
 
-fn valid_part(part: &str) -> bool {
+pub(super) fn valid_part(part: &str) -> bool {
     !part.is_empty()
         && part != "."
         && part != ".."
@@ -67,8 +67,66 @@ fn verify_handle(_file: &fs::File, _root: &Path) -> Result<()> {
     Ok(())
 }
 
+// FILE_REMOTE_PROTOCOL_INFORMATION version 3 is Windows 8.1 and 4 is
+// Windows 10 or later (Microsoft ntifs.h contract). The Win32 header's
+// fixed-size protocol prefix is shared; accept only the documented versions.
+#[cfg(any(windows, test))]
+fn known_remote_protocol_version(version: u16) -> bool {
+    matches!(version, 1..=4)
+}
+
 #[cfg(windows)]
-fn hold_directory(path: &Path, root: &Path, guards: &mut Vec<fs::File>) -> Result<()> {
+fn reports_smb(info: &windows_sys::Win32::Storage::FileSystem::FILE_REMOTE_PROTOCOL_INFO) -> bool {
+    use windows_sys::Win32::Storage::InstallableFileSystems::WNNC_NET_LANMAN;
+    known_remote_protocol_version(info.StructureVersion)
+        && usize::from(info.StructureSize) == std::mem::size_of_val(info)
+        && info.Protocol == WNNC_NET_LANMAN
+}
+
+#[cfg(windows)]
+fn require_smb_protocol(file: &fs::File) -> Result<()> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FileRemoteProtocolInfo, GetFileInformationByHandleEx, FILE_REMOTE_PROTOCOL_INFO,
+    };
+    // WNet can return another network provider; this opened handle is the
+    // authority for whether the OS reports the actual protocol as SMB/LanMan.
+    let mut protocol = FILE_REMOTE_PROTOCOL_INFO::default();
+    let verified = unsafe {
+        GetFileInformationByHandleEx(
+            file.as_raw_handle(),
+            FileRemoteProtocolInfo,
+            (&mut protocol as *mut FILE_REMOTE_PROTOCOL_INFO).cast(),
+            std::mem::size_of::<FILE_REMOTE_PROTOCOL_INFO>() as u32,
+        )
+    };
+    // Test-only native evidence: numeric protocol metadata, never paths.
+    #[cfg(test)]
+    if verified == 0 {
+        eprintln!(
+            "SMB protocol query failed: win32={:?}",
+            std::io::Error::last_os_error().raw_os_error()
+        );
+    } else {
+        eprintln!(
+            "SMB protocol query: version={} size={} expected-size={} protocol=0x{:08x}",
+            protocol.StructureVersion, protocol.StructureSize,
+            std::mem::size_of::<FILE_REMOTE_PROTOCOL_INFO>(), protocol.Protocol
+        );
+    }
+    if verified == 0 || !reports_smb(&protocol) {
+        return Err("Windows 无法确认此位置使用 SMB。此处不支持其他网络协议。".into());
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn hold_directory(
+    path: &Path,
+    root: &Path,
+    guards: &mut Vec<fs::File>,
+    smb_only: bool,
+) -> Result<()> {
     use std::os::windows::fs::OpenOptionsExt;
     use windows_sys::Win32::Storage::FileSystem::{
         FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ, FILE_SHARE_WRITE,
@@ -84,18 +142,37 @@ fn hold_directory(path: &Path, root: &Path, guards: &mut Vec<fs::File>) -> Resul
         return Err("不跟随 SMB 链接或重解析点。".into());
     }
     verify_handle(&handle, root)?;
+    if smb_only {
+        require_smb_protocol(&handle)?;
+    }
     // Drop with the list/read operation, not after path validation.
     guards.push(handle);
     Ok(())
 }
 #[cfg(not(windows))]
-fn hold_directory(_path: &Path, _root: &Path, _guards: &mut Vec<fs::File>) -> Result<()> {
+fn hold_directory(
+    _path: &Path,
+    _root: &Path,
+    _guards: &mut Vec<fs::File>,
+    _smb_only: bool,
+) -> Result<()> {
     Ok(())
 }
 
 #[derive(Clone)]
-pub struct Share(PathBuf);
+pub struct Share(PathBuf, bool);
 impl Share {
+    #[cfg(windows)]
+    pub(super) fn root(&self) -> &Path {
+        &self.0
+    }
+
+    #[cfg(windows)]
+    pub(super) fn require_smb(mut self) -> Result<Self> {
+        hold_directory(&self.0, &self.0, &mut Vec::new(), true)?;
+        self.1 = true;
+        Ok(self)
+    }
     pub fn open(path: &Path) -> Result<Self> {
         let meta = fs::symlink_metadata(path).map_err(|_| "无法访问所选共享目录。")?;
         if !meta.is_dir() || !regular(&meta) {
@@ -103,6 +180,7 @@ impl Share {
         }
         Ok(Self(
             path.canonicalize().map_err(|_| "无法解析所选共享目录。")?,
+            false,
         ))
     }
     fn target(&self, relative: &str) -> Result<(PathBuf, Vec<fs::File>)> {
@@ -111,7 +189,7 @@ impl Share {
         }
         let mut path = self.0.clone();
         let mut guards = Vec::new();
-        hold_directory(&path, &self.0, &mut guards)?;
+        hold_directory(&path, &self.0, &mut guards, self.1)?;
         if relative.is_empty() {
             return Ok((path, guards));
         }
@@ -125,7 +203,7 @@ impl Share {
                 return Err("不跟随 SMB 链接或重解析点。".into());
             }
             if meta.is_dir() {
-                hold_directory(&path, &self.0, &mut guards)?;
+                hold_directory(&path, &self.0, &mut guards, self.1)?;
             }
         }
         let canonical = path.canonicalize().map_err(|_| "无法解析 SMB 路径。")?;
@@ -194,6 +272,10 @@ impl Share {
             }
             let file = fs::File::open(path).map_err(|_| "无法打开 SMB 文件。")?;
             verify_handle(&file, &self.0)?;
+            #[cfg(windows)]
+            if self.1 {
+                require_smb_protocol(&file)?;
+            }
             let mut bytes = Vec::new();
             file.take(MAX_BYTES - total + 1)
                 .read_to_end(&mut bytes)
@@ -226,6 +308,15 @@ pub struct RemoteFile {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn documented_remote_protocol_versions_only() {
+        for version in 1..=4 {
+            assert!(known_remote_protocol_version(version));
+        }
+        for version in [0, 5, u16::MAX] {
+            assert!(!known_remote_protocol_version(version));
+        }
+    }
     #[test]
     fn browse_and_read_only_supported_descendants() {
         let dir = tempfile::tempdir().unwrap();
@@ -261,5 +352,37 @@ mod tests {
         let share = Share::open(dir.path()).unwrap();
         assert!(share.list("").unwrap().is_empty());
         assert!(share.list("linked").is_err());
+    }
+}
+
+#[cfg(all(test, windows))]
+mod smb_protocol_tests {
+    use super::*;
+    use windows_sys::Win32::Storage::{
+        FileSystem::FILE_REMOTE_PROTOCOL_INFO, InstallableFileSystems::WNNC_NET_LANMAN,
+    };
+    #[test]
+    fn only_expected_remote_protocol_metadata_is_smb() {
+        let mut info = FILE_REMOTE_PROTOCOL_INFO::default();
+        assert!(!reports_smb(&info));
+        let size = std::mem::size_of_val(&info) as u16;
+        for version in 1..=4 {
+            info.StructureVersion = version;
+            info.StructureSize = size;
+            info.Protocol = WNNC_NET_LANMAN;
+            assert!(reports_smb(&info), "version {version}");
+            info.Protocol = 0x000B0000; // Other network provider.
+            assert!(!reports_smb(&info));
+            info.Protocol = WNNC_NET_LANMAN;
+            for invalid_size in [0, size - 1, size + 1] {
+                info.StructureSize = invalid_size;
+                assert!(!reports_smb(&info));
+            }
+        }
+        info.StructureSize = size;
+        for version in [0, 5, u16::MAX] {
+            info.StructureVersion = version;
+            assert!(!reports_smb(&info));
+        }
     }
 }

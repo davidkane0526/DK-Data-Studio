@@ -5,6 +5,7 @@ use crate::{
     lan_project_owner::VIEW_LIFETIME,
     lan_project_snapshot::{
         catalog_for_public_table, ApprovedTable, Catalog, ProjectIndexPage, WorkflowIndex,
+        WORKFLOW_WEBVIEW_CAP,
     },
     lan_project_transport::{Document, Mount, ProjectTransport},
 };
@@ -458,6 +459,11 @@ fn mark_workflow_phase(stage: &'static str) {
         "workflow-native-dispatch-error",
         "workflow-native-result-verified",
         "workflow-native-parser-rejected",
+        "workflow-native-envelope-rejected",
+        "workflow-native-schema-rejected",
+        "workflow-native-scope-rejected",
+        "workflow-native-cursor-rejected",
+        "workflow-native-row-rejected",
         "workflow-bridge-missing",
         "workflow-projection-null",
         "workflow-projection-exception",
@@ -498,12 +504,16 @@ async fn projection_read(
     // Only a native-created lowercase hexadecimal bootstrap key and JSON
     // selected by the typed broker can enter this fixed production expression.
     let script = if workflow {
-        // Keep the valid projection unchanged. Only fixed sentinels separate
-        // a missing closure, a null projection and a thrown renderer error.
+        // WebView2 marshals JS numbers through its own JSON value serializer.
+        // Do not let it choose a wire representation for the uint32 cursor
+        // fingerprint (in particular integers above the signed int32 range).
+        // Keep the typed JSON produced by the owner intact inside one JSON
+        // string envelope, which WebView2 returns as a quoted string.
         format!(r#"(()=>{{try{{
             const intake=window.__DKDSNativeIntakeRead;
             if(typeof intake!=='function')return "workflow-bridge-missing";
-            return intake.call(window,'{key}',{cmd}) ?? "workflow-projection-null";
+            const page=intake.call(window,'{key}',{cmd});
+            return page==null ? "workflow-projection-null" : JSON.stringify(page);
         }}catch{{return "workflow-projection-exception";}}}})()"#)
     } else {
         format!("window.__DKDSNativeIntakeRead?.('{key}',{cmd}) ?? null")
@@ -855,18 +865,23 @@ impl NativeViewer {
             }
             Projection::Workflows { offset, revision } => {
                 mark_workflow_phase("workflow-native-command-entered");
-                let Some(raw) = self.project_command(serde_json::json!({"kind":"project-workflows","cursor":{"offset":offset,"revision":revision}}), 256 * 1024).await else {
+                let Some(raw) = self.project_command(serde_json::json!({"kind":"project-workflows","cursor":{"offset":offset,"revision":revision}}), WORKFLOW_WEBVIEW_CAP).await else {
                     mark_workflow_phase("workflow-native-bridge-rejected");
                     return None;
                 };
-                let output = WorkflowIndex::checked(raw.as_bytes(), &self.scope.project_id, offset, revision)
-                    .map(ProjectOutput::Workflows);
-                mark_workflow_phase(if output.is_some() {
-                    "workflow-native-result-verified"
-                } else {
-                    "workflow-native-parser-rejected"
-                });
-                output
+                match WorkflowIndex::checked_webview(raw.as_bytes(), &self.scope.project_id, offset, revision) {
+                    Ok(page) => {
+                        mark_workflow_phase("workflow-native-result-verified");
+                        Some(ProjectOutput::Workflows(page))
+                    }
+                    Err(reason) => {
+                        // Only a fixed phase name, never the workflow JSON,
+                        // project ID, numeric cursor, or serde error text.
+                        mark_workflow_phase("workflow-native-parser-rejected");
+                        mark_workflow_phase(reason.phase());
+                        None
+                    }
+                }
             }
             Projection::Rows {
                 artifact_id,

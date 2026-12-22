@@ -26,7 +26,7 @@ const bootStages=['rust-entry','before-tauri-run','tauri-builder-returned','host
  'web-workspace-ready','workspace-ready','custom-frame-shown',
  'fixture-follower-grant-approved','fixture-follower-launch-entered','fixture-follower-launch-refused',
  'fixture-follower-launch-validated','fixture-follower-edge-spawned',
- 'workflow-native-busy','workflow-native-owner-rejected','workflow-native-command-entered','workflow-native-bridge-rejected','workflow-native-dispatch-stale','workflow-native-dispatch-unavailable','workflow-native-document-rejected','workflow-native-callback-error','workflow-native-callback-stale','workflow-native-result-too-large','workflow-native-result-null','workflow-native-result-present','workflow-native-dispatch-error','workflow-native-result-verified','workflow-native-parser-rejected','workflow-bridge-missing','workflow-projection-null','workflow-projection-exception'];
+ 'workflow-native-busy','workflow-native-owner-rejected','workflow-native-command-entered','workflow-native-bridge-rejected','workflow-native-dispatch-stale','workflow-native-dispatch-unavailable','workflow-native-document-rejected','workflow-native-callback-error','workflow-native-callback-stale','workflow-native-result-too-large','workflow-native-result-null','workflow-native-result-present','workflow-native-dispatch-error','workflow-native-result-verified','workflow-native-parser-rejected','workflow-native-envelope-rejected','workflow-native-schema-rejected','workflow-native-scope-rejected','workflow-native-cursor-rejected','workflow-native-row-rejected','workflow-bridge-missing','workflow-projection-null','workflow-projection-exception'];
 function readBoot(traceFile){
  try{
   const f=fs.openSync(traceFile,'r');

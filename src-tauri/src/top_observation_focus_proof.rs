@@ -1,5 +1,8 @@
 // Hosted top-ci only. No SetForegroundWindow, coordinates from IPC, arbitrary
 // script, process information outside this fixture, or production focus change.
+#[path = "top_observation_focus_policy.rs"]
+mod focus_policy;
+
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{mem::size_of, time::Duration};
@@ -287,12 +290,17 @@ fn exact_source(
 }
 
 pub(crate) async fn run(app: &AppHandle, role: &str) -> Result<Value, String> {
+    let phase = std::env::var("DKDS_TOP_QA_PHASE").ok();
+    let presentation_selected = cfg!(feature = "experimental-top")
+        && ((crate::lan_project_native::presentation_fixture_selected()
+            && crate::lan_project_native::selected())
+            || crate::activity_standard_owner::selected());
     if std::env::var("GITHUB_ACTIONS").as_deref() != Ok("true")
         || std::env::var("DKDS_TOP_FOCUS_RUNNER").as_deref() != Ok("github-hosted")
-        || std::env::var("DKDS_TOP_QA_PHASE").as_deref() != Ok("top-observation")
         || app.config().identifier != "com.dk.datastudio.tauripreview"
+        || !focus_policy::allowed(phase.as_deref(), role, presentation_selected)
     {
-        return Err("Hosted observation focus fixture only".into());
+        return Err("Hosted observation/presentation focus fixture only".into());
     }
     let target = crate::activity_windows::focus_fixture_window(app, role)
         .ok_or("No unique owned Ready caption target")?;

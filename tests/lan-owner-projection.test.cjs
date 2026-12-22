@@ -194,3 +194,38 @@ test('public workflow labels use bounded normalization and suppress recognizable
  assert.equal(page.rows[1].test.name,'正常显示的名称');
  assert.doesNotMatch(JSON.stringify(page),/Lab|caption|token=/);
 });
+
+test('native workflow script preserves the hosted fixture uint32 cursor as canonical JSON',()=>{
+ const settings={routines:[{id:'f',name:'Fixture workflow'}],
+  pages:Array.from({length:35},(_,i)=>({id:'test-'+i,routineId:'f',name:'Fixture test '+i,
+    template:i===34?'pmu-smu-hybrid':'smu-list-pulse'}))};
+ const owner=createOwnerProjection({store:window.DKDSData.createStore(),
+  readScope:()=>({projectId:'p',tabId:'t',mount:1}),current:()=>true,settings:()=>settings});
+ const rust=fs.readFileSync(require.resolve('../src-tauri/src/lan_project_native.rs'),'utf8');
+ const source=rust.split('let script = if workflow {')[1].split('} else {')[0];
+ const template=source.match(/format!\(r#"([\s\S]*?)"#\)/)?.[1];
+ assert.ok(template,'actual Rust WebView2 expression');
+ const run=(cursor,intake)=>{
+  const request={kind:'project-workflows',cursor,scope:{projectId:'p',tabId:'t',mount:1}};
+  const script=template.replaceAll('{{','{').replaceAll('}}','}')
+   .replace('{key}','fixture').replace('{cmd}',JSON.stringify(request));
+  return vm.runInNewContext(script,{window:{__DKDSNativeIntakeRead:intake}});
+ };
+ const intake=(key,request)=>{
+  assert.equal(key,'fixture');assert.equal(request.scope.projectId,'p');
+  return owner.workflowIndex(request.cursor);
+ };
+ const first=run({offset:0,revision:null},intake);
+ assert.equal(typeof first,'string');
+ const page=JSON.parse(first);
+ // Actual hosted 35-test fixture has a uint32 stamp that cannot pass
+ // through a serializer assuming the JS signed-int32 representation.
+ assert.equal(page.revision,4202990926);
+ assert.match(first,/"revision":4202990926,/);
+ assert.equal(page.rows.length,32);assert.equal(page.nextOffset,32);
+ const second=JSON.parse(run({offset:32,revision:page.revision},intake));
+ assert.equal(second.rows.length,3);assert.equal(second.rows[2].test.testType,'pmu-smu-hybrid');
+ assert.equal(run({offset:32,revision:page.revision+1},intake),'workflow-projection-null');
+ assert.equal(run({offset:0,revision:null},undefined),'workflow-bridge-missing');
+ assert.equal(run({offset:0,revision:null},()=>{throw Error('fixture');}),'workflow-projection-exception');
+});

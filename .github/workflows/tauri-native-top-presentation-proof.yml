@@ -38,6 +38,9 @@ jobs:
           node --test tests/tauri-top-observation.test.cjs tests/tauri-top-private-presentation.test.cjs tests/tauri-top-unit-actions.test.cjs tests/tauri-presentation-overlay.test.cjs tests/tauri-top-presentation-runner.test.cjs
           node scripts/prepare-tauri-desktop.cjs
           rustup toolchain install stable --profile minimal
+          $policyTests = Join-Path $env:RUNNER_TEMP 'dkds-top-focus-policy-tests.exe'
+          rustc +stable --test src-tauri/src/top_observation_focus_policy.rs -o $policyTests
+          & $policyTests
           $target = Join-Path $env:RUNNER_TEMP 'dkds-top-presentation-target'
           if (Test-Path -LiteralPath $target) { throw 'Existing proof target.' }
           cargo +stable build --locked --release --manifest-path src-tauri/Cargo.toml --features custom-protocol,experimental-top,top-ci --target-dir $target
