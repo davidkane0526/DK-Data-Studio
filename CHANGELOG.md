@@ -1,3 +1,7 @@
+# 3.72.88
+
+- Simplify desktop status-bar customization: use the right-click menu for visibility and ordering; preserve web and mobile interactions.
+
 # 3.72.87
 
 - Add optional two-stage recovery snapshot/history API with exact reference validation, cancellation and synchronous project-identity rollback. Preserve the original snapshot and raw data until a complete successful restore.

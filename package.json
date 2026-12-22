@@ -1,6 +1,6 @@
 {
   "name": "dk-data-studio",
-  "version": "3.72.87",
+  "version": "3.72.88",
   "description": "Plugin-oriented interactive scientific data analysis studio",
   "main": "desktop/main.js",
   "author": {
@@ -35,7 +35,7 @@
     "windows-network-discovery:test": "node tests/test-windows-network-discovery.js",
     "windows-tools:test": "node tests/test-windows-tooling.js",
     "super-workspace:test": "node tests/test-super-workspace.js",
-    "statusbar:test": "node tests/test-statusbar-project-save.js",
+    "statusbar:test": "node tests/test-statusbar-project-save.js && node tests/test-statusbar-desktop-entry.cjs",
     "project-format:test": "node tests/test-project-format.js",
     "ter:parity": "node tests/test-ter-python-reference.js",
     "resonance-architecture:test": "node tests/test-resonance-shared-architecture.js",
