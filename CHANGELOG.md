@@ -1,3 +1,8 @@
+# 3.72.87
+
+- Add optional two-stage recovery snapshot/history API with exact reference validation, cancellation and synchronous project-identity rollback. Preserve the original snapshot and raw data until a complete successful restore.
+- Prefetch only bounded verified built-in scripts without changing ordered execution, and account for pristine deferred built-in defaults in the clean-project checkpoint.
+
 # 3.72.86
 
 - Reuse fully validated installed plugin ZIPs in the Electron host, reduce repeated lexical scans and coalesce stale dedicated-window prewarm requests without weakening package validation.

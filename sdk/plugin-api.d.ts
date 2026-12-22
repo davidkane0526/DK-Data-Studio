@@ -861,6 +861,9 @@ export interface DKDSRecoveryWorkspace {
   saveSnapshot(snapshot:{state:object; artifactIds:string[]; projectId?:string}):Promise<DKDSRecoveryReceipt>;
   savePublication(run:{runId:string; kind?:string; result:unknown; artifactIds:string[]; projectId?:string}):Promise<DKDSRecoverySummary>;
   load():Promise<{savedAt:number; state:object; artifactIds:string[]; projectId?:string; runs:(DKDSRecoverySummary & {result:any})[]}|null>;
+  /** Optional additive API. Reads only the snapshot first. Call loadHistory once for all validated references. */
+  loadDeferred?():Promise<{savedAt:number; state:object; artifactIds:string[]; projectId?:string;
+    loadHistory(options?:{signal?:AbortSignal}):Promise<(DKDSRecoverySummary & {result:any})[]>}|null>;
   summaries():Promise<DKDSRecoverySummary[]>;
   runs():Promise<(DKDSRecoverySummary & {result:any})[]>;
   prune():Promise<number>;
@@ -888,7 +891,7 @@ export interface DKDSPluginContext {
   readonly commands:DKDSCommandsRuntime;
   readonly history:DKDSProjectHistoryRuntime;
   readonly recovery:DKDSRecoveryRuntime|null;
-  readonly project:{registerSlice(key:string,hooks:{serialize?():any;restore?(data:any,context?:{pluginData:Record<string,any>}):void;reset?(context?:{pluginData?:Record<string,any>;reason?:string}):void}):any;current():any;restoreIdentity(projectId:string,tabId:string):boolean;create():any;capture():void};
+  readonly project:{registerSlice(key:string,hooks:{serialize?():any;restore?(data:any,context?:{pluginData:Record<string,any>}):void;reset?(context?:{pluginData?:Record<string,any>;reason?:string}):void}):any;current():any;restoreIdentity(projectId:string,tabId:string):boolean;withRestoredIdentity?(projectId:string,tabId:string,commit:()=>true):boolean;create():any;capture():void};
   readonly workspace:{openPage(id:string):any;closeCurrentWindow():any;isAuxiliary():boolean};
   readonly io:any;
   readonly science:DKDSScienceRuntime;

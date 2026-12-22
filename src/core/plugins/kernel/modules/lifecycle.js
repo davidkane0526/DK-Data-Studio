@@ -10,7 +10,8 @@ function configure(next){deps=next;return module.exports;}
 
   function restorePluginProjectState(pluginId, data={}) {
     const slices = projectSlices.get(pluginId);
-    if (!slices) return;
+    if (!slices) return false;
+    let resetComplete=true;
     const pluginData = data?.[pluginId] || {};
     for (const [key, hooks] of slices) {
       const hasSlice = Object.prototype.hasOwnProperty.call(pluginData, key);
@@ -18,16 +19,18 @@ function configure(next){deps=next;return module.exports;}
         // Missing plugin slices represent fresh project state. Historical root
         // fields are migrated by project-format before reaching this layer.
         if (!hasSlice) {
-          hooks.reset?.({ pluginData, reason:'missing-project-slice' });
+          const reset=hooks.reset?.({ pluginData, reason:'missing-project-slice' });
+          if(typeof hooks.serialize==='function'&&(typeof hooks.reset!=='function'||typeof reset?.then==='function'))resetComplete=false;
           continue;
         }
         if (typeof hooks.restore === 'function') hooks.restore(pluginData?.[key], { pluginData });
       }
-      catch (err) { console.error(`[DKDS plugin project restore:${pluginId}/${key}]`, err); }
+      catch (err) { resetComplete=false;console.error(`[DKDS plugin project restore:${pluginId}/${key}]`, err); }
     }
+    return resetComplete;
   }
 
-  async function activateDefinition(definition, { restoreCurrentProject=true }={}) {
+  async function activateDefinition(definition, { restoreCurrentProject=true,baselineDeferredDefault=false }={}) {
     const { manifest } = definition;
     if (active.has(manifest.id)) return active.get(manifest.id)?.instance || null;
     if (String(manifest.apiVersion||'') !== '1.19.0') {
@@ -48,7 +51,17 @@ function configure(next){deps=next;return module.exports;}
       active.set(manifest.id, { manifest, instance: instance || null });
       if (restoreCurrentProject) {
         const tab = state.host?.getActiveProjectTab?.();
-        restorePluginProjectState(manifest.id, tab?.pluginState || {});
+        const snapshot=tab?.pluginState||{},id=manifest.id;
+        const record=baselineDeferredDefault&&definition.packageSource==='builtin'&&!Object.hasOwn(snapshot,id)
+          ?state.host?.captureDeferredPluginBaseline?.(tab,id):null;
+        if(restorePluginProjectState(id,snapshot)&&record){
+          try{
+            const defaults={};
+            for(const [key,hooks] of projectSlices.get(id)||[])
+              if(typeof hooks.serialize==='function')defaults[key]=hooks.serialize();
+            if(Object.keys(defaults).length)record(defaults);
+          }catch(err){console.warn('[DKDS deferred plugin baseline]',err);}
+        }
       }
       noteActivation(definition);
       eventEmit('plugin:activated', { id: manifest.id, manifest });

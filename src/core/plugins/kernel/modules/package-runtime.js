@@ -12,6 +12,7 @@ const {serializeProject, restoreProject, resetProjectSlices, statusBar}=require(
 const {runInstall, restorePluginProjectState, activateDefinition, deactivate, pluginTypeForManifest, pluginStateRow, listPluginStates, setPluginEnabled, setPluginPrewarm, reloadPlugin, resetPluginPreferences}=require('./lifecycle');
 const {pluginHostView,resetPluginHostView}=require('./host-facade');
 const {addStyle}=require('./pages/panels');
+const {warmBundledScriptWindow}=require('./bundled-script-preload');
 const upgrades=require('./package-upgrade').create({active,externalPackages,commandGet,runCommand,reserveUiCommand,validateGeneratedPluginPackage,installGeneratedPluginPackage});
 const overrides=require('./override-startup').create({loadOverridePackage,loadBundledRow});
 
@@ -173,11 +174,12 @@ purgeRetiredPluginPreferences();
       eventEmit('plugins:ready',{active:[...active.keys()],deferred:false,reason});
       return [...active.keys()];
     }
+    const freshBuiltinIds=new Set(reason==='post-first-paint'?deferredBuiltinRows.map(startupRowId):[]);
     deferredActivationPromise=(async()=>{
       await loadDeferredEntries({includeExternal});
       for(const def of activationOrder()){
         if(!isDefinitionEnabled(def)||active.has(def.manifest.id))continue;
-        await overrides.activate(def,{restoreCurrentProject:true});
+        await overrides.activate(def,{restoreCurrentProject:true,baselineDeferredDefault:freshBuiltinIds.has(def.manifest.id)});
       }
       const unresolved=missingBuiltinCatalogRows();
       // Never publish a partial first-party catalog as ready. A failed entry is
@@ -507,7 +509,14 @@ purgeRetiredPluginPreferences();
     const platform=activePresentationPlatform();
     const scripts=Array.isArray(row?.scripts)&&row.scripts.length?row.scripts:[row.entry];
     const selectedPlatformScripts=platformRows(row,'platformScripts',platform);
-    for(const script of [...scripts,...selectedPlatformScripts])await loadScript(script);
+    const ordered=[...scripts,...selectedPlatformScripts];
+    const warm=warmBundledScriptWindow(document,row,ordered);
+    try{
+      for(const [i,script] of ordered.entries()){
+        warm?.advance(i);
+        await loadScript(script);
+      }
+    }finally{warm?.dispose();}
     let definition=id?definitionById(id):null;
     // A local <script> can report load completion without leaving the expected
     // registration behind (the Windows 3.68.39 report exposed exactly that

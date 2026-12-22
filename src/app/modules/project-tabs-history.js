@@ -45,6 +45,23 @@ function restoreProjectIdentity(projectId,tabId){
   return true;
 }
 
+// An automatic restore may change identity only in the same synchronous
+// transaction that appends and restores its fully validated payload.
+function withRestoredProjectIdentity(projectId,tabId,commit){
+  const tab=activeProjectTab();
+  if(!tab||typeof commit!=='function')return false;
+  const previousId=tab.projectId,previousRestored=tab.identityRestored;
+  if(!restoreProjectIdentity(projectId,tabId))return false;
+  try{
+    if(commit()!==true)throw Error('Recovery identity transaction did not commit');
+    return true;
+  }catch(error){
+    tab.projectId=previousId;
+    tab.identityRestored=previousRestored;
+    throw error;
+  }
+}
+
 function activeProjectHistory(){
   const tab=activeProjectTab();if(!tab)return null;
   if(!tab.history)tab.history=window.DKDSProjectHistory?.create?.({limit:80})||null;
@@ -69,6 +86,25 @@ function matchesProjectCheckpoint(tab,checkpoint){
   // Run their registered serializers; compare their actual state, not just a flag.
   const {plugins,host}=deps.projects.projectSections(tab,active);
   return checkpoint.sections===JSON.stringify([plugins,host]);
+}
+// A trusted deferred built-in can fill exactly one previously absent
+// namespace after its synchronous default reset. Preserve the original data
+// token, host snapshot and every existing plugin slice; no markClean/save.
+function captureDeferredPluginBaseline(tab,id){
+  const checkpoint=tab?.savedCheckpoint;
+  if(!checkpoint||typeof id!=='string'||!id||tab!==activeProjectTab()||
+    Object.hasOwn(tab.pluginState||{},id))return null;
+  const current=captureProjectScope(),[plugins,host]=JSON.parse(checkpoint.sections);
+  if(!current()||Object.hasOwn(plugins,id))return null;
+  return defaults=>{
+    if(!current()||tab.savedCheckpoint!==checkpoint)return false;
+    // A default reset may synchronously capture the tab through normal
+    // layout render hooks. Accept that capture only if it is this same value.
+    if(Object.hasOwn(tab.pluginState||{},id)&&JSON.stringify(tab.pluginState[id])!==JSON.stringify(defaults))return false;
+    const sections=JSON.stringify([{...plugins,[id]:defaults},host]);
+    tab.savedCheckpoint={data:checkpoint.data,sections};
+    return true;
+  };
 }
 function markProjectClean(tab,project=null,checkpoint=null){
   if(!tab)return;
@@ -255,4 +291,4 @@ function renderProjectTabs(){
   window.dispatchEvent(new CustomEvent('dkds:project-changed',{detail:{id:active?.id||'',title:active?.title||''}}));
 }
 
-module.exports=Object.freeze({configure, blankProjectTab, activeProjectTab, restoreProjectIdentity, activeProjectHistory, projectHistorySnapshot, projectFingerprint, captureProjectCheckpoint, markProjectClean, refreshProjectDirty, scheduleProjectDirtyCheck, notifySystemHistory, recordProjectHistory, undoProjectHistory, redoProjectHistory, captureActiveProjectTab, captureProjectScope, mountProjectTab, createProjectTab, switchProjectTab, closeProjectTab, renderProjectTabs, projectDirtyTimers});
+module.exports=Object.freeze({configure, blankProjectTab, activeProjectTab, restoreProjectIdentity, withRestoredProjectIdentity, activeProjectHistory, projectHistorySnapshot, projectFingerprint, captureProjectCheckpoint, captureDeferredPluginBaseline, markProjectClean, refreshProjectDirty, scheduleProjectDirtyCheck, notifySystemHistory, recordProjectHistory, undoProjectHistory, redoProjectHistory, captureActiveProjectTab, captureProjectScope, mountProjectTab, createProjectTab, switchProjectTab, closeProjectTab, renderProjectTabs, projectDirtyTimers});
