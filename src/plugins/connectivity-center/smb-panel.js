@@ -55,7 +55,7 @@
       for(const id of ['dksmbDomain','dksmbUser','dksmbPassword','dksmbGuest','dksmbFavorite'])$('#'+id).classList.add('hidden');
       $('#dksmbGuest').closest('label')?.classList.add('hidden');
       setText('#dksmbShares','选取共享目录');
-      setText('#dksmbFootNote','在 Windows 窗口中输入 \\\\服务器\\共享，或使用“网络”位置。使用系统 SMB 登录。');
+      setText('#dksmbFootNote','在 Windows 窗口中输入 \\\\服务器\\共享，也可选择已连接的映射网络驱动器。使用系统 SMB 登录。');
     }
     let nativeFolder='';
     async function refreshShares(){
