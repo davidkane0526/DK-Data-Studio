@@ -7,7 +7,7 @@ use subtle::ConstantTimeEq;
 
 type Token = [u8; 24];
 const CONSENT_LIFETIME: Duration = Duration::from_secs(120);
-const VIEW_LIFETIME: Duration = Duration::from_secs(2 * 60 * 60);
+pub(crate) const VIEW_LIFETIME: Duration = Duration::from_secs(2 * 60 * 60);
 
 fn token() -> Option<Token> {
     let mut random = [0; 24];

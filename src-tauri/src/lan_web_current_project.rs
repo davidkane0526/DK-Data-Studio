@@ -105,7 +105,7 @@ pub(super) fn project_path(path: &str) -> bool {
             | "/api/desktop-project/workflows"
     )
 }
-fn projection(path: &str, query: Option<&str>) -> Option<Projection> {
+pub(crate) fn projection(path: &str, query: Option<&str>) -> Option<Projection> {
     if path == "/api/desktop-project" && query.is_none() {
         return Some(Projection::Catalog);
     }

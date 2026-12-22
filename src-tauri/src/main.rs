@@ -11,6 +11,9 @@ mod agent_transport;
 mod mcp_config;
 mod mcp_host;
 mod lan_web;
+mod lan_project_companion;
+#[cfg(all(feature = "companion-loopback", any(windows, test)))]
+mod lan_project_companion_transport;
 #[cfg(all(windows, feature = "top-ci"))]
 mod lan_main_mount_proof;
 mod lan_project_owner;

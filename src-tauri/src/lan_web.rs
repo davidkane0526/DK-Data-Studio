@@ -1,6 +1,6 @@
 // Static browser edition only. No desktop IPC, credentials, project files, or
 // filesystem reads are exposed by this listener.
-pub(crate) use current_project::{Projection, ProjectOutput, ProjectProvider};
+pub(crate) use current_project::{projection, Projection, ProjectOutput, ProjectProvider};
 use http_body_util::{BodyExt, Full, Limited};
 use hyper::{
     body::{Bytes, Incoming},

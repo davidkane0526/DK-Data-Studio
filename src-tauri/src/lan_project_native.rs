@@ -1,6 +1,8 @@
 // Opt-in Windows native ownership. No server route or project data export.
 use crate::{
     lan_committed_mirror::{CommittedMirror, Scope as MirrorScope},
+    lan_project_companion::{LoopbackWitness, ProjectReadLease, ViewerAudience, ViewerSlot},
+    lan_project_owner::VIEW_LIFETIME,
     lan_project_snapshot::{
         catalog_for_public_table, ApprovedTable, Catalog, ProjectIndexPage, WorkflowIndex,
     },
@@ -33,7 +35,7 @@ struct NativeState {
     document: Option<Document>,
     scope: Option<(Scope, Mount)>,
     bridge_key: Option<String>,
-    viewer: Option<[u8; 24]>,
+    viewer: ViewerSlot,
 }
 
 #[derive(Clone, PartialEq, Eq, Deserialize, Serialize)]
@@ -74,7 +76,7 @@ fn invalidate_event(state: &Shared) {
         s.owner.native_metadata_failed();
         s.scope = None;
         s.document = None;
-        s.viewer = None;
+        s.viewer.clear();
     }
 }
 
@@ -194,7 +196,7 @@ pub(crate) fn start(app: &AppHandle) -> tauri::Result<()> {
                 s.owner.destroyed();
                 s.scope = None;
                 s.document = None;
-        s.viewer = None;
+                s.viewer.clear();
             }
             eprintln!("Native current-project observer unavailable");
             // Recover the application UI without arming sharing.
@@ -214,7 +216,7 @@ pub(crate) fn retire(app: &AppHandle) {
         s.owner.destroyed();
         s.scope = None;
         s.document = None;
-        s.viewer = None;
+        s.viewer.clear();
     }
     OBSERVER.with(|slot| drop(slot.take()));
 }
@@ -222,7 +224,7 @@ pub(crate) fn revoke(app: &AppHandle) {
     let state = app.state::<NativeProjectOwner>();
     if let Ok(mut s) = state.inner().0.lock() {
         s.owner.revoke();
-        s.viewer = None;
+        s.viewer.clear();
     }
 }
 
@@ -276,7 +278,10 @@ async fn read_attested_scope(
         .and_then(Result::ok)
         .flatten()
         .ok_or("当前项目未就绪")?;
-    if !state.lock().is_ok_and(|s| s.document.as_ref() == Some(&initial)) {
+    if !state
+        .lock()
+        .is_ok_and(|s| s.document.as_ref() == Some(&initial))
+    {
         return Err("主窗口文档已变更".into());
     }
     Ok((initial, scope))
@@ -288,15 +293,24 @@ async fn read_attested_scope(
 pub(crate) struct ObservationOwner(Document, Scope);
 
 pub(crate) async fn observation_owner(
-    window: &WebviewWindow, project: &str, tab: &str,
+    window: &WebviewWindow,
+    project: &str,
+    tab: &str,
 ) -> Option<ObservationOwner> {
     if !selected() || window.label() != "main" || window.url().ok()?.as_str() != TARGET {
         return None;
     }
-    let state = window.app_handle().try_state::<NativeProjectOwner>()?.inner().0.clone();
-    let (document, scope) =
-        read_attested_scope(window, &state, Duration::from_millis(350)).await.ok()?;
-    (scope.project_id == project && scope.tab_id == tab).then_some(ObservationOwner(document, scope))
+    let state = window
+        .app_handle()
+        .try_state::<NativeProjectOwner>()?
+        .inner()
+        .0
+        .clone();
+    let (document, scope) = read_attested_scope(window, &state, Duration::from_millis(350))
+        .await
+        .ok()?;
+    (scope.project_id == project && scope.tab_id == tab)
+        .then_some(ObservationOwner(document, scope))
 }
 
 async fn observe(
@@ -318,12 +332,12 @@ async fn observe(
             .observe_mount(&initial, &scope.project_id, &scope.tab_id, scope.mount)
     else {
         s.owner.revoke();
+        s.viewer.clear();
         s.scope = None;
-
         return Err("当前项目已变更".into());
     };
 
-    s.viewer = None;
+    s.viewer.clear();
     s.scope = Some((scope.clone(), mount.clone()));
     Ok((initial, scope, mount))
 }
@@ -542,7 +556,7 @@ impl Drop for RehearsalGrant {
     fn drop(&mut self) {
         if let Some(state) = self.0.take() {
             let mut s = state.lock().unwrap_or_else(|err| err.into_inner());
-            s.viewer = None;
+            s.viewer.clear();
             s.owner.revoke();
         }
     }
@@ -556,14 +570,15 @@ struct NativeViewer {
     scope: Scope,
     mount: Mount,
     grant: [u8; 24],
+    audience: ViewerAudience,
     table: Option<ApprovedTable>,
     busy: tokio::sync::Mutex<()>,
 }
 impl Drop for NativeViewer {
     fn drop(&mut self) {
         if let Ok(mut s) = self.state.lock() {
-            if s.viewer == Some(self.grant) {
-                s.viewer = None;
+            if s.viewer.matches(self.grant, self.audience) {
+                s.viewer.clear();
                 s.owner.revoke();
             }
         }
@@ -572,7 +587,7 @@ impl Drop for NativeViewer {
 impl NativeViewer {
     fn leased(&self) -> bool {
         self.state.lock().is_ok_and(|s| {
-            s.viewer == Some(self.grant)
+            s.viewer.matches(self.grant, self.audience)
                 && s.owner
                     .approval_current(&self.mount, &self.grant, Instant::now())
                 && s.document.as_ref() == Some(&self.doc)
@@ -764,8 +779,8 @@ impl NativeViewer {
     }
     fn invalidate(&self) {
         if let Ok(mut s) = self.state.lock() {
-            if s.viewer == Some(self.grant) {
-                s.viewer = None;
+            if s.viewer.matches(self.grant, self.audience) {
+                s.viewer.clear();
                 s.owner.revoke();
             }
         }
@@ -800,6 +815,44 @@ pub(crate) async fn open_view(
     pairing_current: impl Fn() -> bool + Send + Sync,
     whole_project: bool,
 ) -> Result<Option<BrowserRead>, String> {
+    Ok(open_native_view(
+        app,
+        window,
+        pairing_current,
+        whole_project,
+        ViewerAudience::Browser,
+    )
+    .await?
+    .map(|(viewer, _, _)| viewer_provider(viewer)))
+}
+fn viewer_provider(viewer: Arc<NativeViewer>) -> BrowserRead {
+    let authority = viewer.clone();
+    BrowserRead {
+        read: Arc::new(move |input| {
+            let viewer = viewer.clone();
+            Box::pin(async move { viewer.read(input).await })
+        }),
+        live: Arc::new(move || authority.leased()),
+    }
+}
+async fn open_native_view(
+    app: &AppHandle,
+    window: &WebviewWindow,
+    pairing_current: impl Fn() -> bool + Send + Sync,
+    whole_project: bool,
+    audience: ViewerAudience,
+) -> Result<
+    Option<(
+        Arc<NativeViewer>,
+        Option<tokio::sync::watch::Receiver<bool>>,
+        Instant,
+    )>,
+    String,
+> {
+    if window.label() != "main" {
+        return Err("请在主窗口确认当前工程共享。".into());
+    }
+
     if !mirror_selected() || (whole_project && !project_wide_selected()) {
         return Err("本机当前工程共享未启用。".into());
     }
@@ -845,20 +898,26 @@ pub(crate) async fn open_view(
         if !pairing_current() {
             return Err("局域网配对已变更。".into());
         }
-        s.viewer = None;
+        s.viewer.clear();
         s.owner
             .begin_consent(&mount, Instant::now())
             .ok_or("项目范围已变更。")?
     };
     let mut rollback = RehearsalGrant(Some(state.clone()));
     let (tx, rx) = tokio::sync::oneshot::channel();
-    let message=match &table {
+    let (message, title) = if audience == ViewerAudience::Companion {
+        ("通过本机回环连接向另一个 DKDS 客户端共享当前工程的流程、测试类型和公开科学数值表？客户端只读。授权最长 2 小时，期间持有本次配对凭据的客户端可重新连接，无需重复确认。此凭据不等于 Windows 用户身份。一次性邀请仅应交给你认可的客户端。工程、窗口或连接地址变化，或停止共享时，授权立即撤销。此授权不能用于浏览器或 MCP。".to_owned(),
+         "授权 DKDS 客户端只读查看")
+    } else {
+        let message=match &table {
        Some(table)=>format!("向已配对的本机浏览器共享当前工程的流程、测试类型及数值表「{}」的现有 {} 行？浏览器只读。流程、测试类型或此表内的数值更新会同步；切换工程、替换表格或改变列结构及行数会停止共享。",table.display_name(),table.rows()),
        None=>"向已配对的本机浏览器共享当前工程的流程、测试类型，以及现有和以后提交的已识别公开科学数值表？浏览器只读，也会显示公开的流程、测试和表列名称；请确认这些名称可以共享。不会转发私有列、仪器原始命令、设置和凭据字段或其他工程。切换工程或断开配对即停止。".into(),
     };
+        (message, "共享当前工程")
+    };
     app.dialog()
         .message(message)
-        .title("共享当前工程")
+        .title(title)
         .parent(window)
         .buttons(MessageDialogButtons::OkCancel)
         .show(move |accepted| {
@@ -887,14 +946,15 @@ pub(crate) async fn open_view(
             return Err("确认期间，归档表已更换或范围已变更，未共享。".into());
         }
     }
-    let grant = {
+    let (grant, retired, approved_at) = {
         let mut s = state.lock().map_err(|_| "无法准备共享")?;
+        let approved_at = Instant::now();
         let grant = s
             .owner
-            .finish_consent(&mount, &ticket, pairing_current(), Instant::now())
+            .finish_consent(&mount, &ticket, pairing_current(), approved_at)
             .ok_or("项目或配对已变更。")?;
-        s.viewer = Some(grant);
-        grant
+        let retired = s.viewer.install(grant, audience);
+        (grant, retired, approved_at)
     };
     let viewer = Arc::new(NativeViewer {
         window: window.clone(),
@@ -903,18 +963,129 @@ pub(crate) async fn open_view(
         scope,
         mount,
         grant,
+        audience,
         table,
         busy: Default::default(),
     });
     rollback.0.take();
-    let authority = viewer.clone();
-    Ok(Some(BrowserRead {
-        read: Arc::new(move |input| {
-            let viewer = viewer.clone();
-            Box::pin(async move { viewer.read(input).await })
-        }),
-        live: Arc::new(move || authority.leased()),
-    }))
+    Ok(Some((viewer, retired, approved_at)))
+}
+
+fn stop_exact(state: &Shared, grant: [u8; 24], audience: ViewerAudience) {
+    if let Ok(mut s) = state.lock() {
+        if s.viewer.matches(grant, audience) {
+            s.viewer.clear();
+            s.owner.revoke();
+        }
+    }
+}
+
+/// Holds an opaque Core read lease; no capability ID or grants go to the
+/// renderer. A future transport owns this guard and cannot outlive it.
+pub(crate) struct CompanionProjectView {
+    lease: ProjectReadLease,
+    state: Shared,
+    grant: [u8; 24],
+    expiry: tokio::time::Instant,
+}
+impl CompanionProjectView {
+    pub(crate) fn expiry(&self) -> tokio::time::Instant {
+        self.expiry
+    }
+    pub(crate) fn lease(&self) -> &ProjectReadLease {
+        &self.lease
+    }
+    pub(crate) fn stop(&self) {
+        stop_exact(&self.state, self.grant, ViewerAudience::Companion);
+    }
+}
+impl Drop for CompanionProjectView {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+/// Explicit internal entry point, currently without any UI/IPC caller. Only
+/// a native exact loopback bind witness may reach the separate companion dialog.
+pub(crate) async fn open_companion_view(
+    app: &AppHandle,
+    window: &WebviewWindow,
+    address: tokio::sync::watch::Receiver<Option<std::net::SocketAddrV4>>,
+) -> Result<Option<CompanionProjectView>, String> {
+    let Some(mut witness) = LoopbackWitness::new(address) else {
+        return Err("本机连接已变化。".into());
+    };
+    let Some((viewer, Some(mut retired), approved_at)) = open_native_view(
+        app,
+        window,
+        || witness.current(),
+        true,
+        ViewerAudience::Companion,
+    )
+    .await?
+    else {
+        return Ok(None);
+    };
+    let state = viewer.state.clone();
+    let grant = viewer.grant;
+    let lease_address = witness.clone();
+    let mut provider = viewer_provider(viewer.clone());
+    let owner_live = provider.live;
+    provider.live = Arc::new(move || lease_address.current() && owner_live());
+    let expiry = tokio::time::Instant::from_std(approved_at + VIEW_LIFETIME);
+    let attested_viewer = viewer.clone();
+    let exact = Arc::new(move || {
+        let native = attested_viewer.clone();
+        Box::pin(async move {
+            let matching =
+                read_attested_scope(&native.window, &native.state, Duration::from_millis(350))
+                    .await
+                    .is_ok_and(|(doc, scope)| doc == native.doc && scope == native.scope);
+            if !matching {
+                native.invalidate();
+            }
+            matching && native.leased()
+        }) as std::pin::Pin<Box<dyn std::future::Future<Output = bool> + Send>>
+    });
+    let guard = CompanionProjectView {
+        lease: ProjectReadLease::from_native(provider, retired.clone()).with_attestation(exact),
+        state,
+        grant,
+        expiry,
+    };
+    if !witness.current() || !guard.lease().current() {
+        guard.stop();
+        return Err("本机连接或当前工程已变化。".into());
+    }
+    let weak = Arc::downgrade(&viewer);
+    tauri::async_runtime::spawn(async move {
+        let mut probe = tokio::time::interval(Duration::from_millis(750));
+        probe.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        loop {
+            tokio::select! {biased;
+                _=retired.wait_for(|flag|*flag)=>return,
+                _=witness.invalidated()=>break,
+                _=tokio::time::sleep_until(expiry)=>break,
+                _=probe.tick()=>{},
+            }
+            let Some(owner) = weak.upgrade() else { return };
+            let current = tokio::select! {biased;
+                _=retired.wait_for(|flag|*flag)=>return,
+                _=witness.invalidated()=>false,
+                _=tokio::time::sleep_until(expiry)=>false,
+                found=read_attested_scope(&owner.window,&owner.state,Duration::from_millis(350))=>
+                    found.is_ok_and(|(doc,scope)|doc==owner.doc && scope==owner.scope),
+            };
+            if !current || !owner.leased() {
+                owner.invalidate();
+                return;
+            }
+        }
+        if let Some(owner) = weak.upgrade() {
+            owner.invalidate();
+        }
+    });
+    Ok(Some(guard))
 }
 
 // Native parented dialog; no user-supplied scope, challenge, or grant. This
@@ -943,6 +1114,7 @@ pub(crate) async fn prepare(
             return Err("局域网配对已变更".into());
         }
 
+        s.viewer.clear();
         s.owner
             .begin_consent(&mount, Instant::now())
             .ok_or("无法准备共享")?
@@ -1044,5 +1216,29 @@ mod rehearsal_tests {
             .owner
             .catalog_from_owner(&mount, grant, body, now)
             .is_err());
+    }
+    #[tokio::test]
+    async fn native_document_invalidation_sends_active_retirement_to_only_its_viewer() {
+        let state = Shared::default();
+        let grant = [3; 24];
+        let mut retired = state
+            .lock()
+            .unwrap()
+            .viewer
+            .install(grant, ViewerAudience::Companion)
+            .unwrap();
+        invalidate_event(&state);
+        assert!(*retired.wait_for(|v| *v).await.unwrap());
+        state
+            .lock()
+            .unwrap()
+            .viewer
+            .install([4; 24], ViewerAudience::Browser);
+        stop_exact(&state, grant, ViewerAudience::Companion);
+        assert!(state
+            .lock()
+            .unwrap()
+            .viewer
+            .matches([4; 24], ViewerAudience::Browser));
     }
 }
