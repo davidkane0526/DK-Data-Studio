@@ -12,7 +12,6 @@ jobs:
     timeout-minutes: 30
     env:
       DKDS_TAURI_TOP_PREVIEW: '1'
-      DKDS_TOP_FOCUS_RUNNER: ${{ runner.environment }}
       ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
     steps:
       - uses: actions/checkout@v4
@@ -22,6 +21,8 @@ jobs:
         with:
           node-version: '24'
       - name: Prepare and test only the non-distributable native proof host
+        env:
+          DKDS_TOP_FOCUS_RUNNER: ${{ runner.environment }}
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
