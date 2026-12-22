@@ -8,7 +8,7 @@ jobs:
   observe:
     if: github.repository == 'davidkane0526/DK-Data-Studio' && contains(github.event.head_commit.message, '[lan-navigation-witness-proof]')
     runs-on: windows-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with:
@@ -29,3 +29,17 @@ jobs:
           if (Test-Path $env:DKDS_NAV_PROFILE) { throw 'Unexpected existing profile.' }
           cargo +stable test --locked --manifest-path tests/fixtures/webview2-navigation-proof/Cargo.toml real_navigation_ids_and_reload -- --ignored --nocapture
           if ($LASTEXITCODE -ne 0) { throw 'Real WebView2 navigation witness did not pass.' }
+      - name: Observe Tauri-owned WebView2 through with_webview
+        shell: pwsh
+        env:
+          DKDS_NATIVE_NAV_PROOF: '1'
+        run: |
+          $env:DKDS_NAV_PROFILE = Join-Path $env:RUNNER_TEMP ("dkds-nav-" + [Guid]::NewGuid().ToString("N"))
+          if (Test-Path $env:DKDS_NAV_PROFILE) { throw 'Unexpected existing Tauri profile.' }
+          $log = Join-Path $env:RUNNER_TEMP ("dkds-nav-log-" + [Guid]::NewGuid().ToString("N") + ".txt")
+          cargo +stable run --locked --manifest-path tests/fixtures/webview2-navigation-proof/Cargo.toml --features tauri-observe-only --bin tauri-native-observe 2>&1 | Tee-Object -FilePath $log
+          if ($LASTEXITCODE -ne 0) { throw 'Real Tauri WebView2 fixture did not pass.' }
+          $lines = Get-Content -LiteralPath $log
+          if (-not ($lines -match '^PASS real WebView2 identical-URL reload and overlap: distinct ids=') -or -not ($lines -contains 'PASS observer teardown revoked captured native witness.') -or -not ($lines -contains 'PASS Tauri with_webview STA mount, native observations and teardown')) {
+            throw 'Missing actual Tauri native navigation and teardown evidence.'
+          }

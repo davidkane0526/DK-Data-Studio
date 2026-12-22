@@ -258,8 +258,8 @@ mod native {
         }
     }
 
-    #[cfg(test)]
-    mod real_windows {
+    #[cfg(any(test, feature = "tauri-observe-only"))]
+    pub(super) mod real_windows {
         use super::*;
         use std::{
             io::{Read, Write},
@@ -459,9 +459,7 @@ mod native {
                 let _ = unsafe { self.0.Close() };
             }
         }
-        #[test]
-        #[ignore = "requires disposable Windows hosted runner with WebView2"]
-        fn real_navigation_ids_and_reload() {
+        fn reserve_profile() -> String {
             assert_eq!(std::env::var("DKDS_NATIVE_NAV_PROOF").as_deref(), Ok("1"));
             assert_eq!(std::env::var("GITHUB_ACTIONS").as_deref(), Ok("true"));
             assert_eq!(
@@ -498,7 +496,6 @@ mod native {
                     "unexpected WebView2 environment override: {key}"
                 );
             }
-            let requested_profile = profile.clone();
             assert!(
                 !std::path::Path::new(&profile).exists(),
                 "profile must not preexist"
@@ -507,6 +504,13 @@ mod native {
             // controller. Reserve a fresh directory so both paths can be canonicalized
             // before creating the controller, without trusting a pre-existing profile.
             std::fs::create_dir(profile_path).expect("reserve disposable profile directory");
+            profile
+        }
+        #[test]
+        #[ignore = "requires disposable Windows hosted runner with WebView2"]
+        fn real_navigation_ids_and_reload() {
+            let profile = reserve_profile();
+            let requested_profile = profile.clone();
             unsafe {
                 CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().unwrap();
             }
@@ -580,7 +584,15 @@ mod native {
             .unwrap();
             let controller = Controller(rx.recv().unwrap().unwrap());
             let core = unsafe { controller.0.CoreWebView2().unwrap() };
-            let observer = Observer::register(&core, server.url.clone()).unwrap();
+            exercise(&core, &server);
+        }
+        fn exercise(core: &ICoreWebView2, server: &LocalServer) {
+            assert_eq!(
+                server.count(),
+                0,
+                "fixture navigation must not precede observer mount"
+            );
+            let observer = Observer::register(core, server.url.clone()).unwrap();
             let navigate = || unsafe {
                 let url = CoTaskMemPWSTR::from(server.url.as_str());
                 core.Navigate(*url.as_ref().as_pcwstr()).unwrap();
@@ -684,5 +696,51 @@ mod native {
             assert!(!state.borrow().is_finished(ids[3]));
             println!("PASS observer teardown revoked captured native witness.");
         }
+        #[cfg(feature = "tauri-observe-only")]
+        pub(crate) fn tauri_observe_only() {
+            use tauri::{WebviewUrl, WebviewWindowBuilder};
+            use windows::Win32::System::Com::{
+                CoGetApartmentType, APTTYPE, APTTYPEQUALIFIER, APTTYPE_MAINSTA, APTTYPE_STA,
+            };
+            let profile = reserve_profile();
+            let server = LocalServer::new();
+            let app = tauri::Builder::<tauri::Wry>::default()
+                .setup(move |app| {
+                    let exact_url = server.url.clone();
+                    let window = WebviewWindowBuilder::new(app, "observe-only", WebviewUrl::External("about:blank".parse()?))
+                        .visible(false)
+                        .on_navigation(move |url| matches!(url.as_str(), "about:blank") || url.as_str()==exact_url)
+                        .data_directory(profile.clone().into())
+                        .build()?;
+                    let exit = app.handle().clone();
+                    window.with_webview(move |platform| {
+                        // This callback runs on the WebView2 STA. The native
+                        // fixture barrier occurs before the first loopback Navigate.
+                        let result=std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                            let (mut apt, mut qualifier) = (APTTYPE::default(), APTTYPEQUALIFIER::default());
+                            unsafe { CoGetApartmentType(&mut apt, &mut qualifier).unwrap(); }
+                            assert!(matches!(apt, APTTYPE_STA | APTTYPE_MAINSTA));
+                            let core = unsafe { platform.controller().CoreWebView2().unwrap() };
+                            let native_env = platform.environment();
+                            let mut actual = PWSTR::null();
+                            unsafe { native_env.cast::<ICoreWebView2Environment7>().unwrap().UserDataFolder(&mut actual).unwrap(); }
+                            assert_eq!(std::fs::canonicalize(CoTaskMemPWSTR::from(actual).to_string()).unwrap(),
+                                std::fs::canonicalize(&profile).unwrap());
+                            exercise(&core, &server);
+                            println!("PASS Tauri with_webview STA mount, native observations and teardown");
+                        }));
+                        exit.exit(if result.is_ok(){0}else{1});
+                    })?;
+                    Ok(())
+                })
+                .build(tauri::test::mock_context(tauri::test::noop_assets()))
+                .expect("build isolated native Tauri fixture");
+            app.run(|_, _| {});
+        }
     }
+}
+
+#[cfg(all(windows, feature = "tauri-observe-only"))]
+pub fn run_tauri_observe_only() {
+    native::real_windows::tauri_observe_only();
 }
