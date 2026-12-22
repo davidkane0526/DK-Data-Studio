@@ -162,6 +162,10 @@ if(window===window.top&&window.location?.href==='http://tauri.localhost/src/inde
       if(request.kind==='catalog')return owner?.catalog()??null;
       if(request.kind==='range')return owner?.range(request.range)??null;
       if(request.kind==='header')return owner?.tableHeader(request.artifactId)??null;
+      if(request.kind==='project-index')return owner?.committedIndexPage(request.cursor)??null;
+      if(request.kind==='project-workflows')return owner?.workflowIndex(request.cursor)??null;
+      if(request.kind==='project-header')return owner?.publicTableHeader(request.artifactId)??null;
+      if(request.kind==='project-range')return owner?.publicTableRange(request.range)??null;
       return null;
     }});
   }

@@ -1,7 +1,9 @@
 // Opt-in Windows native ownership. No server route or project data export.
 use crate::{
     lan_committed_mirror::{CommittedMirror, Scope as MirrorScope},
-    lan_project_snapshot::{ApprovedTable, Catalog},
+    lan_project_snapshot::{
+        catalog_for_public_table, ApprovedTable, Catalog, ProjectIndexPage, WorkflowIndex,
+    },
     lan_project_transport::{Document, Mount, ProjectTransport},
 };
 use serde::{Deserialize, Serialize};
@@ -64,6 +66,9 @@ pub(crate) fn mirror_selected() -> bool {
     selected() && std::env::args_os().any(|arg| arg == "--experimental-lan-committed-mirror")
 }
 
+pub(crate) fn project_wide_selected() -> bool {
+    mirror_selected() && std::env::args_os().any(|arg| arg == "--experimental-lan-project-index")
+}
 fn invalidate_event(state: &Shared) {
     if let Ok(mut s) = state.lock() {
         s.owner.native_metadata_failed();
@@ -522,7 +527,7 @@ struct NativeViewer {
     scope: Scope,
     mount: Mount,
     grant: [u8; 24],
-    table: ApprovedTable,
+    table: Option<ApprovedTable>,
     busy: tokio::sync::Mutex<()>,
 }
 impl Drop for NativeViewer {
@@ -554,6 +559,9 @@ impl NativeViewer {
         if !self.leased() {
             return None;
         }
+        let Some(table) = self.table.as_ref() else {
+            return self.read_project(input).await;
+        };
         match input {
             Projection::Catalog => {
                 let raw = projection_read(
@@ -567,14 +575,14 @@ impl NativeViewer {
                 .await
                 .ok()?;
                 let mut cat = Catalog::for_analysis(raw.as_bytes(), &self.scope.project_id)?;
-                if !cat.restrict_to(&self.table) {
+                if !cat.restrict_to(table) {
                     self.invalidate();
                     return None;
                 }
                 if !self.leased() {
                     return None;
                 }
-                let current = cat.exact_revision(self.table.id())?;
+                let current = cat.exact_revision(table.id())?;
                 let raw = serde_json::to_vec(&cat).ok()?;
                 self.state
                     .lock()
@@ -589,10 +597,11 @@ impl NativeViewer {
             }
             Projection::Rows {
                 artifact_id,
+                lifetime: None,
                 revision,
                 start,
                 limit,
-            } if artifact_id == self.table.id() => {
+            } if artifact_id == table.id() => {
                 if !self.current_revision(revision).await {
                     return None;
                 }
@@ -636,6 +645,94 @@ impl NativeViewer {
             _ => None,
         }
     }
+    async fn read_project(
+        &self,
+        input: crate::lan_web::Projection,
+    ) -> Option<crate::lan_web::ProjectOutput> {
+        use crate::lan_web::{ProjectOutput, Projection};
+        match input {
+            Projection::Index { offset, revision } => {
+                let raw=self.project_command(serde_json::json!({"kind":"project-index","cursor":{"offset":offset,"revision":revision}}),256*1024).await?;
+                ProjectIndexPage::checked(raw.as_bytes(), &self.scope.project_id, offset, revision)
+                    .map(ProjectOutput::Index)
+            }
+            Projection::Workflows { offset, revision } => {
+                let raw = self.project_command(serde_json::json!({"kind":"project-workflows","cursor":{"offset":offset,"revision":revision}}), 256 * 1024).await?;
+                WorkflowIndex::checked(raw.as_bytes(), &self.scope.project_id, offset, revision)
+                    .map(ProjectOutput::Workflows)
+            }
+            Projection::Rows {
+                artifact_id,
+                lifetime: Some(lifetime),
+                revision,
+                start,
+                limit,
+            } => {
+                let header = serde_json::json!({"kind":"project-header","artifactId":artifact_id});
+                let raw = self.project_command(header.clone(), 32 * 1024).await?;
+                let catalog = catalog_for_public_table(
+                    &raw,
+                    &self.scope.project_id,
+                    &artifact_id,
+                    lifetime,
+                    revision,
+                )?;
+                let (request, mut range) = {
+                    let mut s = self.state.lock().ok()?;
+                    s.owner
+                        .catalog_from_owner(&self.mount, self.grant, &catalog, Instant::now())
+                        .ok()?;
+                    s.owner
+                        .begin_read(
+                            &self.mount,
+                            &self.grant,
+                            &artifact_id,
+                            revision,
+                            start,
+                            limit as usize,
+                            Instant::now(),
+                        )
+                        .ok()?
+                };
+                range["lifetime"] = lifetime.into();
+                let page = self
+                    .project_command(
+                        serde_json::json!({"kind":"project-range","range":range}),
+                        96 * 1024,
+                    )
+                    .await?;
+                let checked = self
+                    .state
+                    .lock()
+                    .ok()?
+                    .owner
+                    .finish_read(&self.mount, request, page.as_bytes(), Instant::now())
+                    .ok()?;
+                let final_header = self.project_command(header, 32 * 1024).await?;
+                if catalog_for_public_table(
+                    &final_header,
+                    &self.scope.project_id,
+                    &artifact_id,
+                    lifetime,
+                    revision,
+                )? != catalog
+                {
+                    return None;
+                }
+                Some(ProjectOutput::Rows(serde_json::from_slice(&checked).ok()?))
+            }
+            _ => None,
+        }
+    }
+    async fn project_command(&self, cmd: serde_json::Value, cap: usize) -> Option<String> {
+        if !self.leased() {
+            return None;
+        }
+        let raw = projection_read(&self.window, &self.state, &self.doc, &self.scope, cmd, cap)
+            .await
+            .ok()?;
+        self.leased().then_some(raw)
+    }
     fn invalidate(&self) {
         if let Ok(mut s) = self.state.lock() {
             if s.viewer == Some(self.grant) {
@@ -646,31 +743,35 @@ impl NativeViewer {
     }
 
     async fn current_revision(&self, revision: u64) -> bool {
+        let Some(table) = self.table.as_ref() else {
+            return false;
+        };
         let raw = projection_read(
             &self.window,
             &self.state,
             &self.doc,
             &self.scope,
-            serde_json::json!({"kind":"header","artifactId":self.table.id()}),
+            serde_json::json!({"kind":"header","artifactId":table.id()}),
             32 * 1024,
         )
         .await;
         let Ok(raw) = raw else {
             return false;
         };
-        if !self.table.matches_header(&raw, None) {
+        if !table.matches_header(&raw, None) {
             self.invalidate();
             return false;
         }
-        self.table.matches_header(&raw, Some(revision)) && self.leased()
+        table.matches_header(&raw, Some(revision)) && self.leased()
     }
 }
 pub(crate) async fn open_view(
     app: &AppHandle,
     window: &WebviewWindow,
     pairing_current: impl Fn() -> bool + Send + Sync,
+    whole_project: bool,
 ) -> Result<Option<BrowserRead>, String> {
-    if !mirror_selected() {
+    if !mirror_selected() || (whole_project && !project_wide_selected()) {
         return Err("本机当前工程共享未启用。".into());
     }
     let host = app.state::<NativeProjectOwner>();
@@ -681,19 +782,34 @@ pub(crate) async fn open_view(
         .map_err(|_| "已有当前项目授权窗口")?;
     let state = host.inner().0.clone();
     let (doc, scope, mount) = observe(window, &state).await?;
-    let raw = projection_read(
-        window,
-        &state,
-        &doc,
-        &scope,
-        serde_json::json!({"kind":"catalog"}),
-        256 * 1024,
-    )
-    .await?;
-    let Some(table) = Catalog::for_analysis(raw.as_bytes(), &scope.project_id)
-        .and_then(|cat| cat.first_view_table())
-    else {
-        return Err("当前项目没有可共享的已提交数值表。".into());
+    let table = if whole_project {
+        let raw = projection_read(
+            window,
+            &state,
+            &doc,
+            &scope,
+            serde_json::json!({"kind":"project-index","cursor":{"offset":0}}),
+            256 * 1024,
+        )
+        .await?;
+        ProjectIndexPage::checked(raw.as_bytes(), &scope.project_id, 0, None)
+            .ok_or("当前公开数值表目录不可用。")?;
+        None
+    } else {
+        let raw = projection_read(
+            window,
+            &state,
+            &doc,
+            &scope,
+            serde_json::json!({"kind":"catalog"}),
+            256 * 1024,
+        )
+        .await?;
+        Some(
+            Catalog::for_analysis(raw.as_bytes(), &scope.project_id)
+                .and_then(|cat| cat.first_view_table())
+                .ok_or("当前项目没有可共享的已提交数值表。")?,
+        )
     };
     let ticket = {
         let mut s = state.lock().map_err(|_| "无法检查当前项目")?;
@@ -707,9 +823,18 @@ pub(crate) async fn open_view(
     };
     let mut rollback = RehearsalGrant(Some(state.clone()));
     let (tx, rx) = tokio::sync::oneshot::channel();
-    app.dialog().message(format!("向已配对的本机浏览器共享当前工程的流程、测试类型及数值表「{}」的现有 {} 行？浏览器只读。流程、测试类型或此表内的数值更新会同步；切换工程、替换表格或改变列结构及行数会停止共享。",table.display_name(),table.rows()))
-        .title("共享当前工程").parent(window).buttons(MessageDialogButtons::OkCancel)
-        .show(move |accepted|{let _=tx.send(accepted);});
+    let message=match &table {
+       Some(table)=>format!("向已配对的本机浏览器共享当前工程的流程、测试类型及数值表「{}」的现有 {} 行？浏览器只读。流程、测试类型或此表内的数值更新会同步；切换工程、替换表格或改变列结构及行数会停止共享。",table.display_name(),table.rows()),
+       None=>"向已配对的本机浏览器共享当前工程的流程、测试类型，以及现有和以后提交的已识别公开科学数值表？浏览器只读，也会显示公开的流程、测试和表列名称；请确认这些名称可以共享。不会转发私有列、仪器原始命令、设置和凭据字段或其他工程。切换工程或断开配对即停止。".into(),
+    };
+    app.dialog()
+        .message(message)
+        .title("共享当前工程")
+        .parent(window)
+        .buttons(MessageDialogButtons::OkCancel)
+        .show(move |accepted| {
+            let _ = tx.send(accepted);
+        });
     if !rx.await.unwrap_or(false) {
         return Ok(None);
     }
@@ -719,17 +844,19 @@ pub(crate) async fn open_view(
     {
         return Err("当前项目已变更，未共享。".into());
     }
-    let raw = projection_read(
-        window,
-        &state,
-        &doc,
-        &scope,
-        serde_json::json!({"kind":"header","artifactId":table.id()}),
-        32 * 1024,
-    )
-    .await?;
-    if !table.matches_header(&raw, None) {
-        return Err("确认期间，归档表已更换或范围已变更，未共享。".into());
+    if let Some(table) = &table {
+        let raw = projection_read(
+            window,
+            &state,
+            &doc,
+            &scope,
+            serde_json::json!({"kind":"header","artifactId":table.id()}),
+            32 * 1024,
+        )
+        .await?;
+        if !table.matches_header(&raw, None) {
+            return Err("确认期间，归档表已更换或范围已变更，未共享。".into());
+        }
     }
     let grant = {
         let mut s = state.lock().map_err(|_| "无法准备共享")?;

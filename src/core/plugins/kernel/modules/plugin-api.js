@@ -359,7 +359,7 @@ const {packagesFor}=require('./package-scope');
           transactColumn: (buffer, mutate, options={}) => state.host?.artifacts?.transactColumn?.(buffer,mutate,options),
           add: (artifact, options) => {const result=state.host?.artifacts?.add?.(artifact, options);infrastructureScope?.entities?.projectArtifact?.(artifact);return result;},
           upsert: artifact => {const result=state.host?.artifacts?.upsert?.(artifact);infrastructureScope?.entities?.projectArtifact?.(artifact);return result;},
-          publish: (artifact, options={}) => {const result=state.host?.artifacts?.publish?.(artifact, options) || state.host?.artifacts?.upsert?.(artifact);infrastructureScope?.entities?.projectArtifact?.(artifact);return result;},
+          publish: (artifact, options={}) => {const origin=pluginId==='com.dkts.keithley-4200'?'dkts-kxci-publish':null;const result=state.host?.artifacts?.publish?.(artifact, options, origin) || state.host?.artifacts?.upsert?.(artifact);infrastructureScope?.entities?.projectArtifact?.(artifact);return result;},
           batch: fn => state.host?.artifacts?.batch?.(batchApi=>fn?.(Object.freeze({...batchApi,projectArtifact:artifact=>infrastructureScope?.entities?.projectArtifact?.(artifact)}))) || fn?.(state.host?.artifacts),
           lineage: id => state.host?.artifacts?.lineage?.(id) || null,
           children: id => state.host?.artifacts?.children?.(id) || [],

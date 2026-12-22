@@ -41,6 +41,8 @@ struct Table {
     lifetime: Option<u64>,
     row_count: u64,
     omitted_column_count: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    classification: Option<String>,
     columns: Vec<Column>,
 }
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -65,6 +67,161 @@ pub(crate) struct Catalog {
     #[serde(default)]
     workflows: Vec<Workflow>,
 }
+// Typed catalog page for the separate project-wide mode. No route or native
+// production supplier may use it merely by enabling single-table consent.
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct ProjectIndexPage {
+    project_id: String,
+    revision: u64,
+    total: u64,
+    offset: u64,
+    next_offset: Option<u64>,
+    omitted_table_count: u64,
+    legacy_table_count: u64,
+    tables: Vec<Table>,
+}
+impl ProjectIndexPage {
+    pub(crate) fn checked(
+        raw: &[u8],
+        project: &str,
+        requested_offset: u64,
+        expected_revision: Option<u64>,
+    ) -> Option<Self> {
+        if raw.len() > MAX_CATALOG_BYTES || (requested_offset != 0 && expected_revision.is_none()) {
+            return None;
+        }
+        let page: Self = serde_json::from_slice(raw).ok()?;
+        let scanned = page
+            .omitted_table_count
+            .checked_add(page.tables.len() as u64)?;
+        let end = page.offset.checked_add(scanned)?;
+        if page.project_id != project
+            || !id(project)
+            || page.offset != requested_offset
+            || page.total > 100_000
+            || page.revision > MAX_SAFE
+            || scanned > 8
+            || end > page.total
+            || page.next_offset != (end < page.total).then_some(end)
+            || page.legacy_table_count
+                != page
+                    .tables
+                    .iter()
+                    .filter(|t| {
+                        matches!(
+                            t.classification.as_deref(),
+                            Some("dkts-legacy" | "legacy-iv")
+                        )
+                    })
+                    .count() as u64
+            || (scanned == 0 && end < page.total)
+            || expected_revision.is_some_and(|revision| revision != page.revision)
+            || page.tables.iter().any(|row| {
+                row.revision > page.revision
+                    || row.lifetime.is_none()
+                    || !matches!(
+                        row.classification.as_deref(),
+                        Some("dkts-committed" | "dkts-legacy" | "legacy-iv")
+                    )
+            })
+        {
+            return None;
+        }
+        let catalog = Catalog {
+            project_id: page.project_id.clone(),
+            tables: page.tables.clone(),
+            workflows: vec![],
+        };
+        catalog.validate(project).then_some(page)
+    }
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct WorkflowIndexRow {
+    workflow_id: String,
+    workflow_name: String,
+    test: Option<TestPage>,
+}
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct WorkflowIndex {
+    project_id: String,
+    revision: u64,
+    total: u64,
+    offset: u64,
+    omitted: u64,
+    next_offset: Option<u64>,
+    rows: Vec<WorkflowIndexRow>,
+}
+impl WorkflowIndex {
+    pub(crate) fn checked(
+        raw: &[u8],
+        project: &str,
+        offset: u64,
+        revision: Option<u64>,
+    ) -> Option<Self> {
+        if raw.len() > MAX_CATALOG_BYTES || offset > 0 && revision.is_none() {
+            return None;
+        }
+        let page: Self = serde_json::from_slice(raw).ok()?;
+        let end = offset.checked_add(page.rows.len() as u64)?;
+        let mut tests = HashSet::new();
+        (page.project_id == project
+            && id(project)
+            && page.offset == offset
+            && page.revision <= u32::MAX as u64
+            && revision.is_none_or(|rev| rev == page.revision)
+            && page.total <= 100_000
+            && page.omitted <= MAX_SAFE
+            && end <= page.total
+            && page.rows.len() <= 32
+            && page.next_offset == (end < page.total).then_some(end)
+            && (end == page.total || !page.rows.is_empty())
+            && page.rows.iter().all(|row| {
+                id(&row.workflow_id)
+                    && label(&row.workflow_name, 120)
+                    && row.test.as_ref().is_none_or(|test| {
+                        id(&test.id)
+                            && tests.insert(test.id.as_str())
+                            && label(&test.name, 120)
+                            && label(&test.test_type, 64)
+                            && !test.test_type.trim().is_empty()
+                    })
+            }))
+        .then_some(page)
+    }
+}
+pub(crate) fn catalog_for_public_table(
+    raw: &str,
+    project: &str,
+    artifact: &str,
+    lifetime: u64,
+    revision: u64,
+) -> Option<Vec<u8>> {
+    let table: Table = serde_json::from_str(raw).ok()?;
+    if table.id != artifact
+        || table.lifetime != Some(lifetime)
+        || table.revision != revision
+        || !matches!(
+            table.classification.as_deref(),
+            Some("dkts-committed" | "dkts-legacy" | "legacy-iv")
+        )
+    {
+        return None;
+    }
+    let catalog = Catalog {
+        project_id: project.into(),
+        tables: vec![table],
+        workflows: Vec::new(),
+    };
+    catalog
+        .validate(project)
+        .then(|| serde_json::to_vec(&catalog).ok())
+        .flatten()
+}
+
 // Explicit one-table approval. Neither a reused artifact ID nor a later
 // table revision can increase the initial rows or change the selected schema.
 #[derive(Clone)]
@@ -509,4 +666,26 @@ fn view_approval_rejects_same_id_resurrection_schema_or_scope_expansion() {
     assert!(!Catalog::for_analysis(replaced.to_string().as_bytes(), "p")
         .unwrap()
         .restrict_to(&view));
+}
+
+#[cfg(test)]
+#[test]
+fn project_index_requires_exact_cursor_revision_and_explicit_omissions() {
+    let mut page = serde_json::json!({
+      "projectId":"p","revision":8,"total":19,"offset":8,"nextOffset":16,
+      "omittedTableCount":7,"legacyTableCount":1,"tables":[{"id":"t","name":"T","revision":7,"lifetime":3,"classification":"legacy-iv",
+      "rowCount":2,"omittedColumnCount":0,"columns":[{"id":"v","name":"V","unit":"V"}]}]
+    });
+    let valid = |page: &serde_json::Value, offset, rev| {
+        ProjectIndexPage::checked(page.to_string().as_bytes(), "p", offset, rev).is_some()
+    };
+    assert!(valid(&page, 8, Some(8)));
+    assert!(!valid(&page, 8, Some(7)));
+    assert!(!valid(&page, 8, None));
+    assert!(!valid(&page, 0, Some(8)));
+    page["omittedTableCount"] = 8.into();
+    assert!(!valid(&page, 8, Some(8)));
+    page["omittedTableCount"] = 7.into();
+    page["tables"][0]["lifetime"] = serde_json::Value::Null;
+    assert!(!valid(&page, 8, Some(8)));
 }

@@ -291,6 +291,7 @@ function renderLanWebStatus(status){
   $('#lanWebOpenBtn').classList.toggle('hidden',!localOnly&&status.canOpenBrowser!==true);
   $('#lanWebOpenBtn').disabled=!running;
   $('#lanWebShareCurrentBtn')?.classList.toggle('hidden',!status.canShareCurrentProject||!!status.sharingCurrentProject);
+  $('#lanWebSharePublicTablesBtn')?.classList.toggle('hidden',!status.canSharePublicProjectTables||!!status.sharingCurrentProject);
   $('#lanWebStopCurrentBtn')?.classList.toggle('hidden',!status.sharingCurrentProject);
   $('#lanWebCurrentProjectHint')?.classList.toggle('hidden',!status.supportsCurrentProject||!!status.sharingCurrentProject);
   $('#lanWebNewKeyBtn').disabled=!!status.noKey||!running;

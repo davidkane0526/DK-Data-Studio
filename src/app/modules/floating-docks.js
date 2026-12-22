@@ -244,6 +244,13 @@ if(shareCurrentBtn)shareCurrentBtn.onclick=async event=>{
   catch(error){setStatus(error?.message||String(error));}
   finally{shareCurrentBtn.disabled=false;}
 };
+const sharePublicTablesBtn=$('#lanWebSharePublicTablesBtn');
+if(sharePublicTablesBtn)sharePublicTablesBtn.onclick=async event=>{
+  sharePublicTablesBtn.disabled=true;
+  try{const status=await lanWebApi()?.lanWebSharePublicTables?.(event);if(status)renderLanWebStatus(status);}
+  catch(error){setStatus(error?.message||String(error));}
+  finally{sharePublicTablesBtn.disabled=false;}
+};
 if(stopCurrentBtn)stopCurrentBtn.onclick=async()=>{
   try{const status=await lanWebApi()?.lanWebStopCurrent?.();if(status)renderLanWebStatus(status);}
   catch(error){setStatus(error?.message||String(error));}

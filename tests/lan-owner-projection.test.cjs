@@ -102,3 +102,95 @@ test('a committed table lifetime cannot be reused by a same-ID replacement, remo
  store.upsert(artifact(4));
  assert.ok(head().lifetime>replaced.lifetime);
 });
+
+test('project-wide candidate paginates actual committed table index without hidden data or missing slots',()=>{
+ const data=window.DKDSData,store=data.createStore();
+ const add=(i,options={})=>store.upsert(data.createTable({id:'table-'+i,semanticType:'science.transport.iv',...options,metadata:{importedSource:true,importerId:'flexible-text'},lineage:{producer:'builtin.flexible-import'},columns:[
+   {id:'v',key:options.private?'rawCommand':'Vd',unit:'V',role:'x',values:[i]}
+ ]}));
+ for(let i=0;i<19;i++)add(i,{private:i===2});
+ add(100,{transient:true});
+ let scope={projectId:'p',tabId:'t',mount:1};
+ const owner=createOwnerProjection({store,readScope:()=>scope,current:()=>true,settings:()=>({
+   routines:[{id:'r',name:'Procedure'}],pages:[{id:'page',routineId:'r',template:'pmu-smu-hybrid'}]})});
+ const first=owner.committedIndexPage();
+ assert.equal(first.total,19);assert.equal(first.nextOffset,8);assert.equal(first.omittedTableCount,1);
+ assert.equal(first.tables.length,7);assert.doesNotMatch(JSON.stringify(first),/rawCommand|table-2"|table-100|values/);
+ assert.equal(owner.workflowIndex().rows[0].test.testType,'pmu-smu-hybrid');
+ const second=owner.committedIndexPage({offset:first.nextOffset,revision:first.revision});
+ assert.equal(second.tables[0].id,'table-8');assert.equal(second.nextOffset,16);
+ const third=owner.committedIndexPage({offset:second.nextOffset,revision:first.revision});
+ assert.equal(third.tables.length,3);assert.equal(third.nextOffset,null);
+ add(20,{transient:true});
+ assert.equal(owner.committedIndexPage({offset:8,revision:first.revision}).tables[0].id,'table-8');
+ add(21);
+ assert.equal(owner.committedIndexPage({offset:8,revision:first.revision}),null);
+ assert.equal(owner.committedIndexPage({offset:8}),null);
+ scope={...scope,mount:2};
+ assert.equal(owner.committedIndexPage(),null);
+ assert.equal(owner.workflowIndex(),null);
+});
+
+test('future host-bound public signal and known legacy scientific channels retain values without raw protocol fields',()=>{
+ const data=window.DKDSData,store=data.createStore();
+ const make=(id)=>data.createTable({id,semanticType:'science.transport.iv',name:'label · settings secret',metadata:{
+   instrument:'KI4200A',instrumentSerial:'private 4200 id',rawInstrumentResponse:true,dktsRun:{provenance:'kxci-native-acquisition'},
+   acquisition:{provenance:'source',runId:'run-1'},dktsSettings:{password:'private string'}
+ },columns:[
+   {id:'custom',key:'sampleFlux',name:'Raw Flux 霍尔',unit:'Gy',role:'raw',metadata:{scientificOutput:{visibility:'public',kind:'measured'}},values:[-1,2]},
+   {id:'vg',key:'gateVoltageV',name:'Vg',unit:'V',role:'raw',values:[-8,0]},
+   {id:'rackId',key:'rackId',name:'Rack',unit:'',role:'group',metadata:{visibility:'private',scientificOutput:{visibility:'public',kind:'measured'}},values:[414,415]},
+   {id:'known-private',key:'gateCurrentA',name:'Ig',unit:'A',role:'y',metadata:{scientificOutput:{visibility:'private'}},values:[910,911]},
+   {id:'unknown-role',key:'unknownNumericSource',name:'Calibration',unit:'A',role:'measured',values:[115,116]},
+   {id:'s',key:'instrumentSerial',name:'Instrument serial',role:'measured',values:[333,444]},
+   {id:'cmd',key:'rawKxciResponse',role:'x',values:[999,999]}
+ ]});
+ store.upsert(make('legacy'));
+ store.publish(make('new'),{},'dkts-kxci-publish');
+ store.upsert(data.createTable({id:'unknown',semanticType:'science.measurement.table',columns:[{key:'Unknown',role:'measured',unit:'A',
+   metadata:{scientificOutput:{visibility:'public',kind:'measured'}},values:[7]}]}));
+ const withheld=make('private-table');withheld.metadata.visibility='private';store.publish(withheld,{},'dkts-kxci-publish');
+ const owner=createOwnerProjection({store,readScope:()=>({projectId:'p',tabId:'t',mount:1}),current:()=>true,settings:()=>null});
+ const page=owner.committedIndexPage();
+ assert.deepEqual(serial(page.tables.map(t=>[t.id,t.classification,t.columns.map(c=>c.id)])),[
+  ['legacy','dkts-legacy',['vg']],['new','dkts-committed',['custom','vg']]
+ ]);
+ assert.equal(page.omittedTableCount,2);assert.equal(page.legacyTableCount,1);
+ assert.doesNotMatch(JSON.stringify(page),/secret|serial|password|rawKxci|settings|rackId|known-private|unknown-role|private-table/);
+ const selected=owner.publicTableHeader('new');
+ assert.equal(selected.omittedColumnCount,5);
+ assert.equal(owner.publicTableHeader('private-table'),null);
+ assert.equal(owner.publicTableHeader('unknown'),null);
+ const cursor={artifactId:selected.id,lifetime:selected.lifetime,revision:selected.revision,start:0,limit:2};
+ assert.deepEqual(serial(owner.publicTableRange(cursor).values),[[-1,-8],[2,0]]);
+ store.upsert(make('new'));
+ assert.equal(owner.publicTableRange(cursor),null);
+});
+
+test('workflow index traverses more than legacy caps and invalidates stale cursor',()=>{
+ const data=window.DKDSData,store=data.createStore();let scope={projectId:'p',tabId:'t',mount:1};
+ const settings={routines:Array.from({length:130},(_,i)=>({id:'r-'+i,name:'Routine '+i})),
+   pages:Array.from({length:550},(_,i)=>({id:'p-'+i,routineId:'r-'+(i%130),template:'pmu-smu-hybrid'}))};
+ settings.pages.push({id:'p-1',kind:'time'});
+ const owner=createOwnerProjection({store,readScope:()=>scope,current:()=>true,settings:()=>settings});
+ let page=owner.workflowIndex(),offset=page.nextOffset,count=page.rows.length;
+ assert.equal(page.total,550);assert.equal(page.omitted,1);
+ const revision=page.revision;
+ while(offset!==null){page=owner.workflowIndex({offset,revision});assert.ok(page.rows.length<=32);count+=page.rows.length;offset=page.nextOffset;}
+ assert.equal(count,550);
+ settings.pages[543].template='smu-list-pulse';
+ assert.equal(owner.workflowIndex({offset:32,revision}),null);
+});
+
+test('public workflow labels use bounded normalization and suppress recognizable paths and credentials',()=>{
+ const data=window.DKDSData,store=data.createStore();
+ const owner=createOwnerProjection({store,readScope:()=>({projectId:'p',tabId:'t',mount:1}),current:()=>true,settings:()=>({
+   routines:[{id:'r',name:'C:\\Lab\\private'}],
+   pages:[{id:'test',routineId:'r',name:'token=not-a-caption',template:'smu-list-pulse'},
+    {id:'passed',routineId:'r',name:'正常显示的名称',template:'time'}]})});
+ const page=owner.workflowIndex();
+ assert.equal(page.rows[0].workflowName,'未命名流程');
+ assert.equal(page.rows[0].test.name,'未命名测试');
+ assert.equal(page.rows[1].test.name,'正常显示的名称');
+ assert.doesNotMatch(JSON.stringify(page),/Lab|caption|token=/);
+});

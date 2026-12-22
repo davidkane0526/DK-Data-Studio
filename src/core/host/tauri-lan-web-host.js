@@ -16,6 +16,10 @@
       if(!(event instanceof Event)||event.isTrusted!==true||event.currentTarget!==document.getElementById('lanWebShareCurrentBtn'))return;
       return call('shareCurrentProject');
     },
+    lanWebSharePublicTables:event=>{
+      if(!(event instanceof Event)||event.isTrusted!==true||event.currentTarget!==document.getElementById('lanWebSharePublicTablesBtn'))return;
+      return call('sharePublicProjectTables');
+    },
     lanWebStopCurrent:()=>call('stopCurrentProject'),
     lanWebMakeQr:({text})=>w.DKDSTauriLanQr?.toDataURL(text,{margin:2,width:240,errorCorrectionLevel:'M'})
   })});

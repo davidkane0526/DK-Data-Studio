@@ -20,12 +20,23 @@ pub(crate) type PendingReply = Pin<Box<dyn Future<Output = Option<ProjectOutput>
 pub(crate) enum ProjectOutput {
     Catalog(crate::lan_project_snapshot::Catalog),
     Rows(crate::lan_project_snapshot::Page),
+    Index(crate::lan_project_snapshot::ProjectIndexPage),
+    Workflows(crate::lan_project_snapshot::WorkflowIndex),
 }
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Projection {
     Catalog,
+    Index {
+        offset: u64,
+        revision: Option<u64>,
+    },
+    Workflows {
+        offset: u64,
+        revision: Option<u64>,
+    },
     Rows {
         artifact_id: String,
+        lifetime: Option<u64>,
         revision: u64,
         start: u64,
         limit: u8,
@@ -86,22 +97,53 @@ fn whole(v: &str) -> Option<u64> {
     v.parse::<u64>().ok().filter(|n| *n <= MAX_SAFE)
 }
 pub(super) fn project_path(path: &str) -> bool {
-    matches!(path, "/api/desktop-project" | "/api/desktop-project/rows")
+    matches!(
+        path,
+        "/api/desktop-project"
+            | "/api/desktop-project/rows"
+            | "/api/desktop-project/index"
+            | "/api/desktop-project/workflows"
+    )
 }
 fn projection(path: &str, query: Option<&str>) -> Option<Projection> {
     if path == "/api/desktop-project" && query.is_none() {
         return Some(Projection::Catalog);
     }
+    if matches!(
+        path,
+        "/api/desktop-project/index" | "/api/desktop-project/workflows"
+    ) {
+        let q = query.filter(|q| q.len() <= 65)?;
+        let (mut offset, mut revision) = (None, None);
+        for part in q.split('&') {
+            let (key, value) = part.split_once('=')?;
+            match key {
+                "offset" if offset.is_none() => offset = Some(whole(value)?),
+                "revision" if revision.is_none() => revision = Some(whole(value)?),
+                _ => return None,
+            }
+        }
+        let offset = offset?;
+        if offset > 100_000 || (offset != 0 && revision.is_none()) {
+            return None;
+        }
+        return Some(if path.ends_with("/index") {
+            Projection::Index { offset, revision }
+        } else {
+            Projection::Workflows { offset, revision }
+        });
+    }
     let query = query.filter(|q| !q.is_empty() && q.len() <= 640)?;
     if path != "/api/desktop-project/rows" {
         return None;
     }
-    let (mut id, mut revision, mut start, mut limit) = (None, None, None, None);
+    let (mut id, mut revision, mut start, mut limit, mut lifetime) = (None, None, None, None, None);
     for entry in query.split('&') {
         let (key, value) = entry.split_once('=')?;
         match key {
             "id" if id.is_none() => id = Some(decode(value)?),
             "revision" if revision.is_none() => revision = Some(whole(value)?),
+            "lifetime" if lifetime.is_none() => lifetime = Some(whole(value).filter(|id| *id > 0)?),
             "start" if start.is_none() => start = Some(whole(value)?),
             "limit" if limit.is_none() => {
                 limit = Some(whole(value).filter(|n| (1..=100).contains(n))? as u8)
@@ -111,6 +153,7 @@ fn projection(path: &str, query: Option<&str>) -> Option<Projection> {
     }
     Some(Projection::Rows {
         artifact_id: id?,
+        lifetime,
         revision: revision?,
         start: start?,
         limit: limit?,
@@ -224,10 +267,11 @@ impl CurrentProject {
         let Some(input) = projection(req.uri().path(), req.uri().query()) else {
             return plain(StatusCode::BAD_REQUEST, "");
         };
-        let catalog = matches!(&input, Projection::Catalog);
-        let cap = match input {
-            Projection::Catalog => 256 * 1024,
-            Projection::Rows { .. } => 96 * 1024,
+        let (shape, cap) = match input {
+            Projection::Catalog => (1, 256 * 1024),
+            Projection::Rows { .. } => (2, 96 * 1024),
+            Projection::Index { .. } => (3, 256 * 1024),
+            Projection::Workflows { .. } => (4, 256 * 1024),
         };
         let bytes =
             tokio::time::timeout(Duration::from_secs(6), (approval.provider.read)(input)).await;
@@ -237,7 +281,14 @@ impl CurrentProject {
         let Ok(Some(payload)) = bytes else {
             return plain(StatusCode::SERVICE_UNAVAILABLE, "");
         };
-        if catalog != matches!(payload, ProjectOutput::Catalog(_)) {
+        if shape
+            != match &payload {
+                ProjectOutput::Catalog(_) => 1,
+                ProjectOutput::Rows(_) => 2,
+                ProjectOutput::Index(_) => 3,
+                ProjectOutput::Workflows(_) => 4,
+            }
+        {
             return plain(StatusCode::SERVICE_UNAVAILABLE, "");
         }
         let Ok(bytes) = serde_json::to_vec(&payload) else {
@@ -267,6 +318,7 @@ mod tests {
             projection(path, Some("id=t%20%CE%A9&revision=7&start=100&limit=100")),
             Some(Projection::Rows {
                 artifact_id: "t Ω".into(),
+                lifetime: None,
                 revision: 7,
                 start: 100,
                 limit: 100
@@ -433,6 +485,7 @@ async fn follower_browser_fixture() {
                             revision,
                             start,
                             limit,
+                            ..
                         } if artifact_id == "iv" && revision == current => {
                             let values = (start..(start + u64::from(limit)).min(103))
                                 .map(|i| vec![current * 1000 + i])
@@ -455,5 +508,105 @@ async fn follower_browser_fixture() {
     tokio::time::sleep(Duration::from_secs(7)).await;
     revision.store(3, Ordering::Release); // same artifact ID, different lifetime
     tokio::time::sleep(Duration::from_secs(8)).await;
+    service.shutdown().await;
+}
+
+#[cfg(test)]
+#[tokio::test(flavor = "current_thread")]
+#[ignore = "separate synthetic project-wide browser proof"]
+async fn whole_project_browser_fixture() {
+    use super::Service;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    let tick = Arc::new(AtomicU64::new(1));
+    let service = Service::start_for_scope(Ipv4Addr::LOCALHOST, 0, false, Arc::new(|_| None))
+        .await
+        .unwrap();
+    println!(
+        "FIXTURE_PAIR http://127.0.0.1:{}/?key={}",
+        service.port,
+        service.status().0
+    );
+    let session = tokio::time::timeout(Duration::from_secs(20), async {
+        loop {
+            if let Some(session) = service.project_session() {
+                break session;
+            }
+            tokio::time::sleep(Duration::from_millis(30)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let provider = ProjectProvider {
+        live: Arc::new(|| true),
+        read: Arc::new({
+            let tick = tick.clone();
+            move |input| {
+                let generation = tick.load(Ordering::Acquire);
+                Box::pin(async move {
+                    let count = 9 + generation;
+                    match input {
+                        Projection::Index { offset, revision } => {
+                            if revision.is_some_and(|n| n != generation) {
+                                return None;
+                            }
+                            let end = (offset + 8).min(count);
+                            let tables=(offset..end).map(|i|serde_json::json!({
+                  "id":format!("t-{i}"),"name":format!("Measurement {i}"),"revision":generation,
+                  "lifetime":1,"rowCount":103,"classification":"legacy-iv","omittedColumnCount":1,
+                  "columns":[{"id":"v","name":"Measured raw flux","unit":"V"}]
+                })).collect::<Vec<_>>();
+                            let raw = serde_json::json!({"projectId":"wide","revision":generation,"offset":offset,"total":count,
+                  "nextOffset":(end<count).then_some(end),"omittedTableCount":0,"legacyTableCount":end-offset,"tables":tables});
+                            Some(ProjectOutput::Index(
+                                crate::lan_project_snapshot::ProjectIndexPage::checked(
+                                    raw.to_string().as_bytes(),
+                                    "wide",
+                                    offset,
+                                    revision,
+                                )?,
+                            ))
+                        }
+                        Projection::Workflows { offset, revision } => {
+                            let end = (offset + 32).min(35);
+                            let rows=(offset..end).map(|i|serde_json::json!({"workflowId":"w","workflowName":"Measurement workflow",
+                  "test":{"id":format!("test-{i}"),"name":format!("Test {i}"),"testType":"pmu-smu-hybrid"}})).collect::<Vec<_>>();
+                            let raw = serde_json::json!({"projectId":"wide","revision":1,"offset":offset,"total":35,
+                  "nextOffset":(end<35).then_some(end),"omitted":1,"rows":rows});
+                            Some(ProjectOutput::Workflows(
+                                crate::lan_project_snapshot::WorkflowIndex::checked(
+                                    raw.to_string().as_bytes(),
+                                    "wide",
+                                    offset,
+                                    revision,
+                                )?,
+                            ))
+                        }
+                        Projection::Rows {
+                            artifact_id,
+                            lifetime: Some(1),
+                            revision,
+                            start,
+                            limit,
+                        } if revision == generation => {
+                            let values = (start..(start + u64::from(limit)).min(103))
+                                .map(|i| vec![generation * 1000 + i])
+                                .collect::<Vec<_>>();
+                            Some(ProjectOutput::Rows(serde_json::from_value(serde_json::json!({"artifactId":artifact_id,"revision":revision,"start":start,"values":values})).ok()?))
+                        }
+                        _ => None,
+                    }
+                })
+            }
+        }),
+    };
+    println!(
+        "FIXTURE_VIEW {}&mode=project",
+        service.approve_project(&session, provider).unwrap()
+    );
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    tick.store(2, Ordering::Release);
+    tokio::time::sleep(Duration::from_secs(11)).await;
+    service.revoke_project();
+    tokio::time::sleep(Duration::from_secs(5)).await;
     service.shutdown().await;
 }

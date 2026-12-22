@@ -98,6 +98,7 @@ pub enum Request {
     Open,
     PrepareCurrentProject,
     ShareCurrentProject,
+    SharePublicProjectTables,
     StopCurrentProject,
 }
 #[derive(Serialize)]
@@ -108,6 +109,7 @@ pub struct Status {
     can_open_browser: bool,
     supports_current_project: bool,
     can_share_current_project: bool,
+    can_share_public_project_tables: bool,
     sharing_current_project: bool,
     no_key: bool,
     port: u16,
@@ -218,7 +220,9 @@ pub async fn lan_web_service(
         #[cfg(not(windows))]
         return Err("当前平台未支持准备当前项目共享。".into());
     }
-    if matches!(&request, Request::ShareCurrentProject) {
+    if matches!(&request, Request::ShareCurrentProject|Request::SharePublicProjectTables) {
+        #[cfg(windows)]
+        let whole_project=matches!(&request, Request::SharePublicProjectTables);
         #[cfg(windows)]
         {
             let (session, epoch)={
@@ -228,12 +232,13 @@ pub async fn lan_web_service(
                 (session,lan.project_pair_epoch.load(Ordering::Acquire))
             };
             let pairing_current=||!lan.retired.load(Ordering::Acquire)&&epoch==lan.project_pair_epoch.load(Ordering::Acquire);
-            if let Some(read)=crate::lan_project_native::open_view(&app,&window,pairing_current).await? {
+            if let Some(read)=crate::lan_project_native::open_view(&app,&window,pairing_current,whole_project).await? {
                 let locked=lan.service.lock().await;
                 local_main(&window)?;
                 let Some(service)=locked.as_ref().filter(|s|pairing_current()&&s.project_session().as_deref()==Some(&session))
                 else {return Err("当前浏览器配对已变更。".into());};
-                let url=service.approve_project(&session,read)?;
+                let mut url=service.approve_project(&session,read)?;
+                if whole_project {url.push_str("&mode=project");}
                 if let Err(error)=open_browser(&url) {
                     service.revoke_project();
                     return Err(error);
@@ -251,7 +256,7 @@ pub async fn lan_web_service(
     let addresses = interfaces();
     let mut error = String::new();
     match request {
-        Request::Status | Request::PrepareCurrentProject | Request::ShareCurrentProject => (),
+        Request::Status | Request::PrepareCurrentProject | Request::ShareCurrentProject | Request::SharePublicProjectTables => (),
         Request::StopCurrentProject => {
             lan.revoke_project_transport();
             #[cfg(windows)]
@@ -334,6 +339,10 @@ pub async fn lan_web_service(
         #[cfg(not(windows))]
         supports_current_project: false,
         can_share_current_project: active.as_ref().is_some_and(Service::project_transport_available),
+        #[cfg(windows)]
+        can_share_public_project_tables: crate::lan_project_native::project_wide_selected()&&active.as_ref().is_some_and(Service::project_transport_available),
+        #[cfg(not(windows))]
+        can_share_public_project_tables: false,
         sharing_current_project: active.as_ref().is_some_and(Service::project_active),
         no_key: active.as_ref().is_some_and(|s| s.open_access),
         port: active.as_ref().map(|s| s.port).unwrap_or(45910),

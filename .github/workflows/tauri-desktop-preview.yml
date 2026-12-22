@@ -102,7 +102,7 @@ jobs:
           New-Item -ItemType Directory -Path $profile | Out-Null
           $env:WEBVIEW2_USER_DATA_FOLDER = $profile
           $exe = (Resolve-Path 'src-tauri/target/release/dkds-tauri-desktop.exe').Path
-          $p = Start-Process -FilePath $exe -ArgumentList '--experimental-lan-current-project','--experimental-lan-committed-mirror','--diagnose-startup' -PassThru
+          $p = Start-Process -FilePath $exe -ArgumentList '--experimental-lan-current-project','--experimental-lan-committed-mirror','--experimental-lan-project-index','--diagnose-startup' -PassThru
           try {
             $trace = Join-Path ([IO.Path]::GetTempPath()) "dkds-startup-$($p.Id).tsv"
             $until = [DateTime]::UtcNow.AddSeconds(65)
