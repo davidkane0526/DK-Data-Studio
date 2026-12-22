@@ -57,6 +57,7 @@ try {
     $env:DKDS_SMB_PROOF_UNC=$unc
     $env:DKDS_SMB_PROOF_DRIVE=$drive
     try {
+        cargo +stable test --locked --manifest-path src-tauri/Cargo.toml --features custom-protocol smb_files::smb_protocol_tests -- --nocapture
         $evidence=@(cargo +stable test --locked --manifest-path src-tauri/Cargo.toml --features custom-protocol smb_files_ipc::tests::hosted_loopback_mapped_smb_proof -- --ignored --exact --nocapture)
         if ($evidence -cnotcontains 'PASS SMB loopback: Windows reported SMB/LanMan, mapped uppercase/lowercase import and ordinal folder isolation.') {
             throw 'Actual Windows loopback SMB evidence missing.'

@@ -83,6 +83,14 @@ fn reports_smb(info: &windows_sys::Win32::Storage::FileSystem::FILE_REMOTE_PROTO
         && info.Protocol == WNNC_NET_LANMAN
 }
 
+// The C structure is only DWORD-aligned, but Windows can impose a stricter
+// alignment on the output of FileRemoteProtocolInfo (misaligned buffers may
+// fail with ERROR_NOACCESS). Over-align only the storage; the API must still
+// receive the exact original structure size, not the padded wrapper size.
+#[cfg(windows)]
+#[repr(C, align(16))]
+struct RemoteProtocolBuffer(windows_sys::Win32::Storage::FileSystem::FILE_REMOTE_PROTOCOL_INFO);
+
 #[cfg(windows)]
 fn require_smb_protocol(file: &fs::File) -> Result<()> {
     use std::os::windows::io::AsRawHandle;
@@ -91,12 +99,18 @@ fn require_smb_protocol(file: &fs::File) -> Result<()> {
     };
     // WNet can return another network provider; this opened handle is the
     // authority for whether the OS reports the actual protocol as SMB/LanMan.
-    let mut protocol = FILE_REMOTE_PROTOCOL_INFO::default();
+    let mut storage = RemoteProtocolBuffer(FILE_REMOTE_PROTOCOL_INFO::default());
+    let protocol = &mut storage.0;
+    let buffer = protocol as *mut FILE_REMOTE_PROTOCOL_INFO;
+    let aligned = (buffer as usize) % std::mem::align_of::<RemoteProtocolBuffer>() == 0;
+    if !aligned {
+        return Err("Windows 无法安全查询 SMB 协议。".into());
+    }
     let verified = unsafe {
         GetFileInformationByHandleEx(
             file.as_raw_handle(),
             FileRemoteProtocolInfo,
-            (&mut protocol as *mut FILE_REMOTE_PROTOCOL_INFO).cast(),
+            buffer.cast(),
             std::mem::size_of::<FILE_REMOTE_PROTOCOL_INFO>() as u32,
         )
     };
@@ -104,8 +118,9 @@ fn require_smb_protocol(file: &fs::File) -> Result<()> {
     #[cfg(test)]
     if verified == 0 {
         eprintln!(
-            "SMB protocol query failed: win32={:?}",
-            std::io::Error::last_os_error().raw_os_error()
+            "SMB protocol query failed: win32={:?}, aligned={}",
+            std::io::Error::last_os_error().raw_os_error(),
+            aligned
         );
     } else {
         eprintln!(
@@ -114,7 +129,7 @@ fn require_smb_protocol(file: &fs::File) -> Result<()> {
             std::mem::size_of::<FILE_REMOTE_PROTOCOL_INFO>(), protocol.Protocol
         );
     }
-    if verified == 0 || !reports_smb(&protocol) {
+    if verified == 0 || !reports_smb(protocol) {
         return Err("Windows 无法确认此位置使用 SMB。此处不支持其他网络协议。".into());
     }
     Ok(())
@@ -361,6 +376,23 @@ mod smb_protocol_tests {
     use windows_sys::Win32::Storage::{
         FileSystem::FILE_REMOTE_PROTOCOL_INFO, InstallableFileSystems::WNNC_NET_LANMAN,
     };
+    #[test]
+    fn remote_protocol_output_is_overaligned_without_changing_win32_structure_size() {
+        use std::mem::{align_of, offset_of, size_of, size_of_val};
+        assert_eq!(align_of::<FILE_REMOTE_PROTOCOL_INFO>(), 4);
+        assert_eq!(align_of::<RemoteProtocolBuffer>(), 16);
+        assert_eq!(offset_of!(RemoteProtocolBuffer, 0), 0);
+        let mut buffers = [
+            RemoteProtocolBuffer(FILE_REMOTE_PROTOCOL_INFO::default()),
+            RemoteProtocolBuffer(FILE_REMOTE_PROTOCOL_INFO::default()),
+        ];
+        for storage in &mut buffers {
+            let protocol = &mut storage.0;
+            let ptr = protocol as *mut FILE_REMOTE_PROTOCOL_INFO;
+            assert_eq!(ptr as usize % 16, 0);
+            assert_eq!(size_of_val(protocol), size_of::<FILE_REMOTE_PROTOCOL_INFO>());
+        }
+    }
     #[test]
     fn only_expected_remote_protocol_metadata_is_smb() {
         let mut info = FILE_REMOTE_PROTOCOL_INFO::default();
