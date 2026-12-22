@@ -106,6 +106,52 @@ function followerTarget(row,base,debugPort){
  }catch{return false;}
 }
 
+// This expression returns only fixed classes, booleans and capped numeric counts.
+// Resource timing survives a CDP attach which follows the initial real navigation.
+function followerBootProbe(expectedOrigin,expectedWorkflow) {
+ return `(()=>{
+  const origin=${JSON.stringify(expectedOrigin)}, expected=${JSON.stringify(expectedWorkflow)};
+  const route=location.origin===origin&&location.pathname==='/desktop-project';
+  if(!route)return {route:false};
+  const paths={'/api/desktop-project':'catalog','/api/desktop-project/index':'index',
+   '/api/desktop-project/workflows':'workflows','/api/desktop-project/rows':'rows',
+   '/desktop-project-view.js':'script'};
+  const requests={};
+  for(const x of performance.getEntriesByType('resource').slice(-96)){
+   try{
+    const u=new URL(x.name);
+    if(u.origin!==origin||!Object.hasOwn(paths,u.pathname))continue;
+    const key=paths[u.pathname],code=x.responseStatus;
+    const status=Number.isInteger(code)&&code>=100&&code<=599?code:0;
+    requests[key]={count:Math.min((requests[key]?.count||0)+1,96),status};
+   }catch{}
+  }
+  const status=document.getElementById('status')?.textContent||'';
+  const statusClass=status.includes('请先在 DKDS')?'missing-launch-grant':
+   status.includes('已停止')?'revoked-or-unpaired':status.includes('已连接')?'connected':
+   status.includes('没有公开')?'no-public-tables':status.includes('正在重试')?'retry':
+   status.includes('正在重新核对')?'checking':status?'other':'absent';
+  const flow=document.getElementById('flows'),nav=document.getElementById('workflow-nav');
+  const items=flow?Array.from(flow.querySelectorAll('li')).slice(0,32):[];
+  return {route:true,ready:document.readyState,fragmentPresent:Boolean(location.hash),
+   documentStatus:performance.getEntriesByType('navigation')[0]?.responseStatus||0,
+   status:statusClass,workflowNavigation:Boolean(nav&&!nav.hidden),
+   workflowUnavailable:Boolean(flow?.querySelector('p')?.textContent.includes('流程目录暂时不可用')),
+   workflowRows:items.length,fixtureWorkflowPresent:items.some(row=>row.textContent===expected),
+   tableOptions:Math.min(document.getElementById('choose-table')?.options.length||0,128),requests};
+ })()`;
+}
+async function awaitFollowerWorkflow(view,base,expected,timeout,label,traceFile) {
+ const probe=followerBootProbe(base,expected);
+ let state=null;
+ try {
+  return await until(async()=>{state=await view.value(probe);return state?.fixtureWorkflowPresent;},timeout,label);
+ }catch(error){
+  console.error('Follower workflow diagnostics '+JSON.stringify({state,trace:readBoot(traceFile)}));
+  throw error;
+ }
+}
+
 async function session(target){
  let id=0;
  const ws=new WebSocket(target.webSocketDebuggerUrl),pending=new Map();
@@ -291,14 +337,14 @@ async function main(){
   };
   const landing=await follower();
   view=await session(landing);
-  await view.send('Network.enable');
   view.listeners.add(({method,params})=>{
    if(method!=='Network.requestWillBeSent'||!params?.request?.url?.startsWith(base+'/api/desktop-project'))return;
    const h=Object.entries(params.request.headers||{}).find(([k])=>k.toLowerCase()==='x-dkds-project-view')?.[1];
    if(/^[a-f0-9]{48}$/.test(h||''))viewKey=h;
   });
+  await view.send('Network.enable');
   const actualText=(s)=>view.value('document.body.innerText.includes('+JSON.stringify(s)+')');
-  await until(()=>actualText('Fixture test 0 · smu-list-pulse'),15000,'Actual Core DKTS workflow and type');
+  await awaitFollowerWorkflow(view,base,'Fixture test 0 · smu-list-pulse',15000,'Actual Core DKTS workflow and type',traceFile);
   assert.equal(await view.value('location.hash'),'', 'View secret must be removed from address');
   // Chromium-generated click sends trusted browser input to the browser viewer;
   // the desktop share and native consent above used verified Win32 input.
@@ -310,7 +356,7 @@ async function main(){
    await view.send('Input.dispatchMouseEvent',{type:'mouseReleased',button:'left',clickCount:1,...rect});
   }
   await browserClick('#workflows-next');
-  await until(()=>actualText('Fixture test 34 · pmu-smu-hybrid'),12000,'Second bounded workflow page');
+  await awaitFollowerWorkflow(view,base,'Fixture test 34 · pmu-smu-hybrid',12000,'Second bounded workflow page',traceFile);
   await browserClick('#tables-next');
   await until(()=>view.value('Array.from(document.querySelector("#choose-table").options).length===1&&document.querySelector("#choose-table option")?.textContent.includes("103 行（9）")'),12000,'Second committed table group');
   await browserClick('#next');
@@ -349,7 +395,7 @@ async function main(){
    const h=Object.entries(params.request.headers||{}).find(([k])=>k.toLowerCase()==='x-dkds-project-view')?.[1];
    if(/^[a-f0-9]{48}$/.test(h||''))renewedKey=h;
   });
-  await until(()=>actualText('Fixture test 0 · smu-list-pulse'),12000,'Fresh actual view before active Key rotation');
+  await awaitFollowerWorkflow(view,base,'Fixture test 0 · smu-list-pulse',12000,'Fresh actual view before active Key rotation',traceFile);
   await until(()=>renewedKey,12000,'Observe renewed browser grant in memory only');
   assert.ok(renewedKey!==viewKey,'Explicit re-share needs an independent view grant');
   await click(owned,host.pid,'#lanWebNewKeyBtn');
@@ -370,4 +416,4 @@ if(require.main===module)main().catch(err=>{
  console.error(s.slice(0,700));process.exitCode=1;
 });
 
-module.exports={targetSocket,originClass,summarizeDescriptors,descriptorsToTargets,followerTarget,readBoot,nativeMailbox};
+module.exports={targetSocket,originClass,summarizeDescriptors,descriptorsToTargets,followerTarget,readBoot,nativeMailbox,followerBootProbe};
