@@ -51,6 +51,7 @@ enum Request {
     Snapshot,
     PrepareSettings,
     PairCode,
+    PairDiagnostic,
     SharingStopped,
     AdvanceSyntheticStore,
     Geometry { control: Control },
@@ -61,11 +62,12 @@ impl Request {
             Self::Ready => "return !!window.__dkdsLanProofFixture&&document.readyState==='complete';".into(),
             Self::Snapshot => "return window.__dkdsLanProofFixture?.snapshot()??null;".into(),
             Self::PrepareSettings => format!("return window.__dkdsLanProofFixture?.settings({port})===true;"),
-            Self::PairCode => "const k=document.getElementById('lanWebKey')?.textContent?.trim();return /^\\d{4}$/.test(k)?k:null;".into(),
+            Self::PairDiagnostic => "return window.__dkdsLanPairProbe?.read()??null;".into(),
+            Self::PairCode => "const p=window.__dkdsLanPairProbe?.read();if(p?.apply!==\"bound\"||p.matched!==true)return null;const k=document.getElementById('lanWebKey')?.textContent?.trim();return /^\\d{4}$/.test(k)?k:null;".into(),
             Self::SharingStopped => "return document.getElementById('lanWebStopCurrentBtn')?.classList.contains('hidden')??null;".into(),
             Self::AdvanceSyntheticStore => "return window.__dkdsLanProofFixture?.advance()===true;".into(),
             Self::Geometry { control } => format!(
-                "const e=document.getElementById('{}');if(!e||e.disabled)return null;const r=e.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2;if(r.width<10||r.height<10||!e.contains(document.elementFromPoint(x,y)))return null;return {{X:x,Y:y,Width:innerWidth,Height:innerHeight,Scale:devicePixelRatio}};",
+                "const e=document.getElementById('{}');if(!e||e.disabled||e.id===\"lanWebApplyBtn\"&&!window.__dkdsLanPairProbe?.read().prepared)return null;const r=e.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2;if(r.width<10||r.height<10||!e.contains(document.elementFromPoint(x,y)))return null;return {{X:x,Y:y,Width:innerWidth,Height:innerHeight,Scale:devicePixelRatio}};",
                 control.id()
             ),
         };
@@ -98,6 +100,36 @@ struct Geometry {
     height: f64,
     scale: f64,
 }
+#[allow(dead_code)]
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PairDiagnostic {
+    panel: PanelState,
+    loads: u8,
+    ready: bool,
+    prepared: bool,
+    applies: u8,
+    matched: bool,
+    apply: ApplyState,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum PanelState {
+    Idle,
+    Loading,
+    Ready,
+    Failed,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum ApplyState {
+    Idle,
+    Pending,
+    Failed,
+    Stopped,
+    WrongBinding,
+    Bound,
+}
 fn validate(request: Request, json: &str) -> Option<Value> {
     if json.len() > MAX_BYTES {
         return None;
@@ -108,6 +140,11 @@ fn validate(request: Request, json: &str) -> Option<Value> {
             value.is_boolean()
         }
         Request::SharingStopped => value.is_null() || value.is_boolean(),
+        Request::PairDiagnostic => {
+            value.is_null()
+                || serde_json::from_value::<PairDiagnostic>(value.clone())
+                    .is_ok_and(|status| status.loads <= 32 && status.applies <= 32)
+        }
         Request::PairCode => {
             value.is_null()
                 || value
@@ -263,7 +300,9 @@ fn serve(window: WebviewWindow, dir: PathBuf, profile: PathBuf, port: u16) {
     let start = Instant::now();
     let mut pinned_document = None;
     for sequence in 1..=MAX_REQUESTS {
-        if start.elapsed() >= Duration::from_secs(600) { return; }
+        if start.elapsed() >= Duration::from_secs(600) {
+            return;
+        }
         let request = dir.join(format!("req-{sequence}.json"));
         while !request.exists() {
             if start.elapsed() >= Duration::from_secs(600) {
@@ -279,7 +318,9 @@ fn serve(window: WebviewWindow, dir: PathBuf, profile: PathBuf, port: u16) {
             Some(cmd) => execute(&window, profile.clone(), cmd, port, pinned_document.clone()),
             None => Err("invalid-request"),
         };
-        if start.elapsed() >= Duration::from_secs(600) { return; }
+        if start.elapsed() >= Duration::from_secs(600) {
+            return;
+        }
         let envelope = match reply {
             Ok((value, doc)) => {
                 pinned_document = Some(doc);
@@ -339,4 +380,24 @@ pub(crate) fn start(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
         .name("fixture-native-witness".into())
         .spawn(move || serve(window, dir, profile, port))?;
     Ok(())
+}
+
+#[cfg(test)]
+mod pair_witness_tests {
+    use super::*;
+
+    #[test]
+    fn pair_diagnostics_accept_only_bounded_redacted_known_states() {
+        let ok = r#"{"panel":"ready","loads":0,"ready":true,"prepared":true,"applies":1,"matched":true,"apply":"bound"}"#;
+        assert!(validate(Request::PairDiagnostic, ok).is_some());
+        for bad in [
+            ok.replace("\"bound\"", "\"unexpected\""),
+            ok.replace("\"loads\":0", "\"loads\":33"),
+            ok.replace("\"apply\"", "\"secret\":\"0123\",\"apply\""),
+        ] {
+            assert!(validate(Request::PairDiagnostic, &bad).is_none());
+        }
+        assert!(validate(Request::PairCode, "\"0123\"").is_some());
+        assert!(validate(Request::PairCode, "\"wrong\"").is_none());
+    }
 }

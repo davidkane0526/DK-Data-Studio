@@ -240,10 +240,23 @@ async function main(){
   assert.ok(seed?.privateIntact&&seed.tables.length===9&&seed.last===8102,'Owned current Store seed incorrect');
   await click(owned,host.pid,'#manageMenuBtn');
   await click(owned,host.pid,'#lanWebBtn');
-  await until(()=>owned.query('prepare-settings'),9000,'Configure disposable LAN controls');
-  await click(owned,host.pid,'#lanWebApplyBtn');
-  const pairKey=await until(()=>owned.query('pair-code'),12000,'Real public pair code');
   const base='http://127.0.0.1:'+lan;
+  let pairKey;
+  try{
+   await until(()=>owned.query('prepare-settings'),12000,'Settled real LAN panel and disposable controls');
+   await click(owned,host.pid,'#lanWebApplyBtn');
+   pairKey=await until(()=>owned.query('pair-code'),12000,'Real public pair code');
+  }catch(error){
+   let pairDiagnostic=null, loopback='unreachable';
+   try{pairDiagnostic=await owned.query('pair-diagnostic');}catch{}
+   try{
+    const response=await fetch(base+'/',{redirect:'manual',signal:AbortSignal.timeout(800)});
+    loopback=response.status===200?'http-200':response.status>=300&&response.status<400?'redirect':'other-http';
+    if(response.body)await response.body.cancel();
+   }catch{}
+   console.error('Public pair diagnostics '+JSON.stringify({beforeEdgeNavigation:true,pairDiagnostic,loopback}));
+   throw error;
+  }
   await browser.send('Page.navigate',{url:base+'/?key='+pairKey});
   await until(async()=>{const r=await browser.send('Network.getCookies',{urls:[base]});
    return r.cookies.filter(c=>c.name==='dkds_pair'&&c.httpOnly&&c.domain==='127.0.0.1').length===1;

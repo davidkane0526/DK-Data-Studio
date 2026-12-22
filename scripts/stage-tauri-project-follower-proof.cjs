@@ -16,6 +16,36 @@ function replaceInFactory(runtime,id,needle,replacement){
  rows.splice(begin,end-begin,...source.map(row=>'      '+row));
  return rows.join('\n');
 }
+// Hosted-only witness. It never polls privileged IPC, approves a share or
+// exposes a URL, pair secret, error text, network interface or project data.
+function pairProbe(){
+ let loads=0,panel='idle',expected=0,applies=0,matched=false,apply='idle';
+ const ready=()=>panel==='ready'&&loads===0;
+ return Object.freeze({
+  beginLoad(){loads++;},
+  endLoad(){loads=Math.max(0,loads-1);},
+  beginPanel(){panel='loading';expected=0;},
+  endPanel(ok){panel=ok?'ready':'failed';},
+  prepare(port){
+   if(!ready()||!Number.isInteger(port)||port<49152||port>65535)return false;
+   expected=port;return true;
+  },
+  beginApply(options){
+   applies++;
+   matched=expected!==0&&ready()&&options?.enabled===true&&options.noKey===false&&
+    options.port===expected&&options.address==='127.0.0.1';
+   apply='pending';
+  },
+  endApply(status){
+   apply=status?.error?'failed':!status?.running?'stopped':
+    !matched||status.port!==expected||status.bindAddress!=='127.0.0.1'||status.noKey!==false||
+    !/^\d{4}$/.test(status.key||'')?'wrong-binding':'bound';
+  },
+  errorApply(){apply='failed';},
+  read(){return {panel,loads:Math.min(loads,32),ready:ready(),prepared:expected!==0,
+    applies:Math.min(applies,32),matched,apply};}
+ });
+}
 function instrument(runtime){
  const mount='  mountProjectTab(initialTab);';
  let result=replaceInFactory(runtime,'app/startup',mount,mount+`
@@ -55,9 +85,10 @@ function instrument(runtime){
         return {revision:store.revision(),tables,last:last?.values?.[0],privateIntact:sentinel?.values?.[0]===663919};
       },
       settings(port){
-        if(!Number.isInteger(port)||port<49152||port>65535)return false;
+        const panel=document.getElementById('lanWebPanel');
+        if(!panel||panel.classList.contains('hidden')||!window.__dkdsLanPairProbe?.read().ready)return false;
         const addr=document.getElementById('lanWebBindAddress');
-        if(![...addr.options].some(o=>o.value==='127.0.0.1'))return false;
+        if(!addr||![...addr.options].some(o=>o.value==='127.0.0.1')||!window.__dkdsLanPairProbe.prepare(port))return false;
         addr.value='127.0.0.1';
         document.getElementById('lanWebPort').value=String(port);
         document.getElementById('lanWebEnabled').checked=true;
@@ -66,6 +97,27 @@ function instrument(runtime){
       }
     })});
   }`);
+ const load='async function loadLanWebSettings(){';
+ result=replaceInFactory(result,'app/foundation',load,[
+  'Object.defineProperty(window,"__dkdsLanPairProbe",{value:('+pairProbe.toString()+')()});',
+  'async function loadLanWebSettings(){',
+  '  window.__dkdsLanPairProbe.beginLoad();',
+  '  try{return await hostedProofLoadLanWebSettings();}',
+  '  finally{window.__dkdsLanPairProbe.endLoad();}',
+  '}',
+  'async function hostedProofLoadLanWebSettings(){'
+ ].join('\n'));
+ const show='async function showLanWebPanel(){';
+ result=replaceInFactory(result,'app/foundation',show,show+'\n  window.__dkdsLanPairProbe.beginPanel();');
+ const panelFailure='  }catch(err){setStatus(`读取局域网网页版状态失败：${err?.message||err}`);}';
+ result=replaceInFactory(result,'app/foundation',panelFailure,
+  '    window.__dkdsLanPairProbe.endPanel(true);\n'+panelFailure.replace('catch(err){','catch(err){window.__dkdsLanPairProbe.endPanel(false);'));
+ const apply='    const status=await api.lanWebSetSettings(options);';
+ result=replaceInFactory(result,'app/floating-docks',apply,
+  '    window.__dkdsLanPairProbe.beginApply(options);\n'+apply+'\n    window.__dkdsLanPairProbe.endApply(status);');
+ const applyFailure='  }catch(error){setStatus(`局域网网页版启动失败：${error?.message||error}`);}';
+ result=replaceInFactory(result,'app/floating-docks',applyFailure,
+  applyFailure.replace('catch(error){','catch(error){window.__dkdsLanPairProbe.errorApply();'));
  result=replaceInFactory(result,'app/floating-docks','setTimeout(()=>{void checkUpdatesOnStartup();},2000);',
   '/* Hosted fixture: do not poll production update services. */');
  return result;
@@ -166,4 +218,4 @@ function stage(){
  fs.writeFileSync(owner,patchedOwner);
 }
 if(require.main===module)stage();
-module.exports={instrument,instrumentLauncher,instrumentMain,instrumentOwner};
+module.exports={instrument,instrumentLauncher,instrumentMain,instrumentOwner,pairProbe};

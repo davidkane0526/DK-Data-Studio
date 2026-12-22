@@ -178,16 +178,48 @@ fn bundled(app: &AppHandle, r: &Recipe) -> Option<Option<Vec<u8>>> {
             .map(|asset| asset.bytes().to_vec()),
     )
 }
-fn active(app: &AppHandle, r: &Recipe) -> Result<Option<Option<Vec<u8>>>, String> {
+#[derive(PartialEq, Eq)]
+enum ResourceOrigin {
+    Official(String),
+    Legacy,
+}
+enum ActiveResource {
+    Absent,
+    Pending,
+    Selected { origin: ResourceOrigin, embedded: Option<Vec<u8>> },
+}
+fn select_legacy(asset: Option<Option<Vec<u8>>>) -> ActiveResource {
+    match asset {
+        Some(embedded) => ActiveResource::Selected { origin: ResourceOrigin::Legacy, embedded },
+        None => ActiveResource::Absent,
+    }
+}
+fn still_selected(original: &ResourceOrigin, r: &Recipe, current: ActiveResource) -> Result<bool, String> {
+    let ActiveResource::Selected { origin, embedded } = current else { return Ok(false); };
+    if &origin != original { return Ok(false); }
+    if let Some(bytes) = embedded { verify(&bytes, r)?; }
+    Ok(true)
+}
+fn active(app: &AppHandle, r: &Recipe) -> Result<ActiveResource, String> {
+    use crate::official_dkts_plugin::KultResource;
+    match crate::official_dkts_plugin::active_kult_resource(app)? {
+        KultResource::Pending => return Ok(ActiveResource::Pending),
+        KultResource::Bundled => return Ok(select_legacy(bundled(app, r))),
+        KultResource::Verified { revision, bytes } => return Ok(ActiveResource::Selected {
+            origin: ResourceOrigin::Official(revision), embedded: bytes,
+        }),
+        KultResource::OtherHost => (),
+    }
+
     let builtins = BUNDLED_IDS.lines().map(str::to_owned).collect();
     let dir = crate::plugin_stage_ipc::installed_dir(app)?;
     if let Some(resource) = app
         .state::<crate::plugin_install::InstalledPlugins>()
         .resource_asset(&dir, &builtins, &r.plugin_id, &r.asset)?
     {
-        return Ok(Some(resource));
+        return Ok(select_legacy(Some(resource)));
     }
-    Ok(bundled(app, r))
+    Ok(select_legacy(bundled(app, r)))
 }
 fn stage(root: &Path, r: &Recipe, raw: &[u8]) -> Result<(PathBuf, PathBuf, PathBuf), String> {
     verify(raw, r)?;
@@ -333,9 +365,13 @@ pub fn start(app: AppHandle) {
             if !state.complete.load(Ordering::Acquire) && !state.busy.swap(true, Ordering::AcqRel) {
                 let mut launched = false;
                 let result = async {
-                    let Some(embedded) = active(&app, &r)? else {
-                        state.set(&r, "not-installed", "");
-                        return Ok("not-installed");
+                    let (origin, embedded) = match active(&app, &r)? {
+                        ActiveResource::Selected { origin, embedded } => (origin, embedded),
+                        ActiveResource::Pending => return Ok("waiting-plugin"),
+                        ActiveResource::Absent => {
+                            state.set(&r, "not-installed", "");
+                            return Ok("not-installed");
+                        }
                     };
                     if !local_kult() {
                         state.set(
@@ -353,25 +389,36 @@ pub fn start(app: AppHandle) {
                         download(&r).await?
                     };
                     // Re-read the active plugin after download to avoid a stale/uninstalled package.
-                    let Some(current) = active(&app, &r)? else {
-                        return Ok("not-installed");
-                    };
-                    if let Some(raw) = current {
-                        verify(&raw, &r)?;
+                    if !still_selected(&origin, &r, active(&app, &r)?)? {
+                        return Ok("waiting-plugin");
                     }
                     let root = app
                         .path()
                         .app_local_data_dir()
                         .map_err(|_| "Application resource directory unavailable.")?;
-                    state.set(&r, "installing", "");
-                    launched = true;
                     let recipe = r.clone();
-                    tauri::async_runtime::spawn_blocking(move || {
-                        let (job, bundle, script) = stage(&root, &recipe, &bytes)?;
-                        launch(&job, &bundle, &script, &recipe)
+                    let read_app = app.clone();
+                    let (attempted, result) = tauri::async_runtime::spawn_blocking(move || {
+                        let prepare = || -> Result<Option<_>, String> {
+                            if !still_selected(&origin, &recipe, active(&read_app, &recipe)?)? {
+                                return Ok(None);
+                            }
+                            let paths = stage(&root, &recipe, &bytes)?;
+                            Ok(still_selected(&origin, &recipe, active(&read_app, &recipe)?)?.then_some(paths))
+                        };
+                        match prepare() {
+                            Ok(Some((job, bundle, script))) => {
+                                read_app.state::<ResourceRuntime>().set(&recipe, "installing", "");
+                                (true, launch(&job, &bundle, &script, &recipe))
+                            }
+                            Ok(None) => (false, Ok("waiting-plugin")),
+                            Err(error) => (false, Err(error)),
+                        }
                     })
                     .await
-                    .map_err(|_| "Resource worker failed.")?
+                    .map_err(|_| "Resource worker failed.")?;
+                    launched = attempted;
+                    result
                 }
                 .await;
                 match result {
@@ -452,5 +499,27 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let (job, bundle, script) = stage(root.path(), &r, &raw).unwrap();
         assert_eq!(launch(&job, &bundle, &script, &r).unwrap(), "not-local");
+    }
+}
+
+
+#[cfg(test)]
+mod active_resource_tests {
+    use super::*;
+    #[test]
+    fn active_selection_rejects_pending_and_replaced_revisions_and_invalid_embedded_bytes() {
+        let recipe = recipe().unwrap();
+        let pinned = ResourceOrigin::Official("first".into());
+        assert!(!still_selected(&pinned, &recipe, ActiveResource::Pending).unwrap());
+        assert!(!still_selected(&pinned, &recipe, select_legacy(Some(None))).unwrap());
+        assert!(!still_selected(&pinned, &recipe, ActiveResource::Selected {
+            origin: ResourceOrigin::Official("second".into()), embedded: None,
+        }).unwrap());
+        assert!(still_selected(&pinned, &recipe, ActiveResource::Selected {
+            origin: ResourceOrigin::Official("first".into()), embedded: None,
+        }).unwrap()); // Same missing asset may use the existing pinned download.
+        assert!(still_selected(&pinned, &recipe, ActiveResource::Selected {
+            origin: ResourceOrigin::Official("first".into()), embedded: Some(vec![1]),
+        }).is_err()); // Present invalid asset must not fall back.
     }
 }

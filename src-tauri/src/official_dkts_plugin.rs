@@ -37,6 +37,23 @@ pub fn activity(app:&AppHandle,baseline:&Value,token:String)->Result<Option<crat
 #[cfg(not(all(windows,target_arch="x86_64",feature="preview-updater")))]
 pub fn activity(_: &AppHandle,_:&Value,_:String)->Result<Option<crate::external_activity::ExternalActivity>,String>{Ok(None)}
 
+#[allow(dead_code)] // OtherHost is the only state on hosts without the native updater.
+pub(crate) enum KultResource {
+    OtherHost,
+    Pending,
+    Bundled,
+    Verified { revision: String, bytes: Option<Vec<u8>> },
+}
+
+#[cfg(all(windows,target_arch="x86_64",feature="preview-updater"))]
+pub(crate) fn active_kult_resource(app: &AppHandle) -> Result<KultResource,String> {
+    signed::active_kult_resource(app)
+}
+#[cfg(not(all(windows,target_arch="x86_64",feature="preview-updater")))]
+pub(crate) fn active_kult_resource(_: &AppHandle) -> Result<KultResource,String> {
+    Ok(KultResource::OtherHost)
+}
+
 #[cfg(all(windows,target_arch="x86_64",feature="preview-updater"))]
 mod signed {
     use super::*;
@@ -264,6 +281,35 @@ mod signed {
             &loaded.package.manifest,&loaded.package.files,token,baseline)
             .map(Some).ok_or_else(||"官方 DKTS 更新的独立窗口声明不能加载。请使用主窗口或恢复发行版内置版本。".into())
     }
+    pub(super) fn active_kult_resource(app: &AppHandle) -> Result<super::KultResource,String> {
+        if app.config().identifier != APP || crate::preview_update::ui_hot_key(app).is_none() {
+            return Ok(super::KultResource::OtherHost);
+        }
+        let state = app.state::<State>();
+        let session = state.session.lock().map_err(|_|"官方 DKTS 插件状态不可用。")?;
+        kult_resource(&session)
+    }
+
+    fn kult_resource(session: &Session) -> Result<super::KultResource,String> {
+        const ASSET: &str = "resources/kult-v1.json";
+        if !session.checked || session.loaded.as_ref().is_some_and(|loaded| loaded.trial) {
+            return Ok(super::KultResource::Pending);
+        }
+        let Some(loaded) = session.loaded.as_ref() else {
+            return Ok(super::KultResource::Bundled);
+        };
+        // The immutable package already passed its native signature, identity and
+        // archive checks. This function has no caller-controlled path or ZIP input.
+        let raw = loaded.package.files.get(ASSET);
+        if raw.is_some_and(|raw| raw.len() > 128 * 1024) {
+            return Err("官方 DKTS KULT 资源超出大小限制。".into());
+        }
+        Ok(super::KultResource::Verified {
+            revision: loaded.digest.clone(),
+            bytes: raw.map(|raw| raw.as_bytes().to_vec()),
+        })
+    }
+
     async fn fetch(client:&reqwest::Client,url:&str,max:usize)->Result<Vec<u8>,String>{
         let mut response=client.get(url).send().await.map_err(|_|"无法联系 DKTS 官方插件通道。")?;
         if response.status()!=reqwest::StatusCode::OK||response.content_length().is_some_and(|n|n>max as u64){
@@ -391,6 +437,29 @@ mod signed {
             assert_eq!(result.unwrap_err(),"stale");
             assert_eq!(fs::read(folder.path().join(STORE)).unwrap(),old);
             assert_eq!(fs::read_dir(folder.path()).unwrap().count(),1);
+        }
+        #[test]fn kult_uses_only_the_confirmed_running_revision_and_fixed_recipe_path(){
+            use super::super::KultResource;
+            let mut session = Session::default();
+            assert!(matches!(kult_resource(&session).unwrap(), KultResource::Pending));
+            session.checked=true;
+            assert!(matches!(kult_resource(&session).unwrap(), KultResource::Bundled));
+            session.loaded=Some(Loaded{
+                package:Package{manifest:json!({"id":ID,"version":"0.8.259"}),
+                    files:std::collections::BTreeMap::from([
+                        ("resources/kult-v1.json".into(),"active".into()),
+                        ("resources/other.json".into(),"wrong".into())
+                    ]),script_base:String::new()},
+                digest:"a".repeat(64),trial:true,
+            });
+            assert!(matches!(kult_resource(&session).unwrap(), KultResource::Pending));
+            session.loaded.as_mut().unwrap().trial=false;
+            assert!(matches!(kult_resource(&session).unwrap(), KultResource::Verified {revision,bytes:Some(raw)} if revision=="a".repeat(64) && raw==b"active"));
+            let current=session.loaded.as_mut().unwrap();
+            current.package.files.remove("resources/kult-v1.json");
+            assert!(matches!(kult_resource(&session).unwrap(), KultResource::Verified {bytes:None,..}));
+            session.loaded.as_mut().unwrap().package.files.insert("resources/kult-v1.json".into(),"x".repeat(128*1024+1));
+            assert!(kult_resource(&session).is_err());
         }
         #[test]fn format_or_sha_cannot_replace_signature_and_script_grant_is_declared_only(){
             let row=fixture();
