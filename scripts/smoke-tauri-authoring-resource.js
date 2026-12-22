@@ -31,7 +31,7 @@
     await until(()=>visible(el('#pluginManagerPage'))&&Boolean(el('#pluginManagerList')),'original Plugin Manager page');
     const button=el('#pluginManagerAuthorPythonBtn');
     if(!button)throw Error('Original Plugin Manager authoring surface unavailable');
-    await window.DKDSPluginAuthoringUI.configure();
+    if(expected)await until(()=>visible(button)&&typeof button.onclick==='function','authoring CTA after opening Plugin Manager');
     const status=await window.DKDSTauriPluginAuthoringHost.preflight();
     if(status.available!==expected||status.resourceVerified!==expected||button.hidden===expected||visible(button)!==expected){
       throw Error('Authoring resource preflight and original CTA did not agree');

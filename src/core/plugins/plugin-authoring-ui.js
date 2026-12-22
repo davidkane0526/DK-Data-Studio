@@ -19,9 +19,11 @@
     // or unverified operations or silently fall back to another runtime.
     if(native){
       if(!complete(native)||typeof native.preflight!=='function')return null;
-      try{const readiness=await native.preflight();if(readiness?.available!==true||readiness?.resourceVerified!==true)return null;}
-      catch{return null;}
-      return native;
+      try{
+        const readiness=await native.preflight();
+        if(readiness?.available!==true||readiness?.resourceVerified!==true)return null;
+        return Object.freeze({...native,automaticTableWorkflow:readiness.automaticTableWorkflow===true});
+      }catch{return null;}
     }
     return complete(window.electronAPI)?window.electronAPI:null;
   }
@@ -29,11 +31,14 @@
     const ticket=++generation;
     adapter=null;
     const button=$('#pluginManagerAuthorPythonBtn');
+    const status=$('#pluginManagerAuthoringStatus');
     if(button){button.hidden=true;button.onclick=null;}
+    if(status)status.hidden=true;
     const api=await chooseHost();
     if(ticket!==generation)return;
     adapter=api;
     if(button&&api){button.hidden=false;button.onclick=event=>void open(event);}
+    if(status&&window.DKDSTauriPluginAuthoringHost&&!api)status.hidden=false;
     if(!api)close();
   }
 
@@ -77,7 +82,7 @@
     const stagePreview=(preview.stages||[]).length?`<span>Actions：${esc((preview.stages||[]).map(row=>`${row.rootSymbol||row.rootId} → ${row.actionId}`).join('、'))}</span>`:'';
     const artifactEdges=(preview.stageDependencies||[]).filter(row=>row.mode==='artifact');
     const dependencyPreview=artifactEdges.length?`<span>Artifact 链：${esc(artifactEdges.map(row=>`${row.symbol||row.fromRootId} → ${(preview.stages||[]).find(stage=>stage.id===row.toStageId)?.rootSymbol||row.toRootId}`).join('、'))}</span>`:'';
-    const rootPicker=fn?.workflowCandidate&&rootCandidates.length?`<div class="plugin-manager-authoring-roots"><strong>Workflow Root</strong><div class="plugin-manager-authoring-root-options">${rootCandidates.map(row=>`<label><input data-authoring-root type="checkbox" value="${esc(row.id)}" ${selectedRootSet.has(row.id)?'checked':''}><span>${esc(row.symbol||row.id)} · ${esc(row.valueKind||'value')} · ${row.boundaryOnly?'Stage Boundary · ':''}${esc((row.reasons||[]).join(' + ')||'result')}</span></label>`).join('')}</div><div class="plugin-manager-authoring-root-actions"><button data-authoring-roots-apply type="button">应用 Root</button><button data-authoring-roots-auto type="button" ${workflowSlice.selectionMode==='all-observable'?'disabled':''}>恢复自动全部</button><span>${esc(String(selectedRootSet.size))} / ${esc(String(rootCandidates.length))} 个 Root</span></div></div>`:'';
+    const rootPicker=fn?.workflowCandidate&&typeof adapter?.pluginAuthoringSelectRoots==='function'&&rootCandidates.length?`<div class="plugin-manager-authoring-roots"><strong>Workflow Root</strong><div class="plugin-manager-authoring-root-options">${rootCandidates.map(row=>`<label><input data-authoring-root type="checkbox" value="${esc(row.id)}" ${selectedRootSet.has(row.id)?'checked':''}><span>${esc(row.symbol||row.id)} · ${esc(row.valueKind||'value')} · ${row.boundaryOnly?'Stage Boundary · ':''}${esc((row.reasons||[]).join(' + ')||'result')}</span></label>`).join('')}</div><div class="plugin-manager-authoring-root-actions"><button data-authoring-roots-apply type="button">应用 Root</button><button data-authoring-roots-auto type="button" ${workflowSlice.selectionMode==='all-observable'?'disabled':''}>恢复自动全部</button><span>${esc(String(selectedRootSet.size))} / ${esc(String(rootCandidates.length))} 个 Root</span></div></div>`:'';
     panel.innerHTML=`<div class="plugin-manager-authoring-head"><div><strong>Python / Jupyter 插件生成器</strong><span>${esc(state.name)} · Python ${esc(state.python?.version||'?')} · 静态解析，不执行源码</span></div><button data-authoring-close type="button">关闭</button></div>
       ${workflowSummary}\n      <div class="plugin-manager-authoring-grid"><section><label>候选函数<select data-authoring-function>${options||'<option>未发现顶层函数</option>'}</select></label><div class="plugin-manager-authoring-signature"><strong>${fn?.workflowCandidate?'候选':'签名'}</strong><code>${esc(fn?.workflowCandidate?(fn.name||'Workflow'):fn?`${fn.name}(${args})${fn.returnAnnotation?` -> ${fn.returnAnnotation}`:''}`:'—')}</code></div>${rootPicker}<div class="plugin-manager-authoring-diagnostics">${issues}</div></section>
       <section><strong>Declarative Blueprint 预览</strong><div class="plugin-manager-authoring-preview"><span>参数：${esc((preview.parameters||[]).map(row=>row.label).join('、')||'无')}</span><span>数据输入：${esc((preview.artifactInputs||preview.sourceInputs||[]).join('、')||'无')}</span><span>输出：${esc((preview.resultSymbols||[]).join('、')||outputs)}</span>${stagePreview}${dependencyPreview}<span>Unit-first：${preview.unitFirst?'是':'—'} · 私有 CSS：${preview.privateCss?'是':'否'}</span></div><details><summary>查看 Blueprint JSON</summary><pre>${esc(JSON.stringify(fn?.blueprint?.spec||{},null,2))}</pre></details></section></div>
@@ -98,8 +103,11 @@
     try{result=await (api.nativeInstallConsent?api.pluginAuthoringSelectSource(event):api.pluginAuthoringSelectSource());}catch{result={error:{message:'源码分析失败。'}};}
     if(ticket!==generation||result?.canceled)return;
     if(!result?.ok){state={error:result?.error?.message||'源码分析失败。'};render();host?.setStatus?.(state.error);return;}
+    const originalWorkflow=result.report?.sourceModel?.workflow;
+    const workflow=api.automaticTableWorkflow===true&&originalWorkflow?.blueprint?.candidateId==='workflow:table-transform'&&
+      originalWorkflow.blueprint.buildable===true?{...originalWorkflow,composition:null,compositionCandidate:null}:null;
     const report=typeof api.pluginAuthoringSelectRoots==='function'?result.report:
-      {...result.report,sourceModel:{...result.report?.sourceModel,workflow:null}};
+      {...result.report,sourceModel:{...result.report?.sourceModel,workflow}};
     const funcs=report?.sourceModel?.functions||[],workflowBlueprint=report?.sourceModel?.workflow?.blueprint||null;
     const preferred=funcs.find(row=>row.blueprint?.buildable)||((workflowBlueprint?.buildable)?{id:workflowBlueprint.candidateId}:null)||funcs[0]||(workflowBlueprint?{id:workflowBlueprint.candidateId}:null);
     state={token:result.token,name:result.name,python:result.python,report,functionId:preferred?.id||'',build:null};render();

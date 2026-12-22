@@ -11,8 +11,8 @@
       if(event?.type!=='click'||event.isTrusted!==true||event.currentTarget?.id!=='pluginManagerAuthorPythonBtn')return {canceled:true};
       try{return await invoke('plugin_authoring_select_source');}catch(error){return failed(error);}
     },
-    async pluginAuthoringBuild({token,functionId}={}){
-      if(!valid(token)||typeof functionId!=='string'||functionId.length>256)return failed('无效的插件生成会话。');
+    async pluginAuthoringBuild({token,functionId,rootIds=null}={}){
+      if(rootIds!==null||!valid(token)||typeof functionId!=='string'||functionId.length>256)return failed('无效的插件生成会话。');
       try{return await invoke('plugin_authoring_build',{token,functionId});}catch(error){return failed(error);}
     },
     async pluginAuthoringExport({token}={}){

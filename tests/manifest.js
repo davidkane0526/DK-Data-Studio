@@ -714,6 +714,10 @@ module.exports = {
       "args": []
     },
     {
+      "file": "tests/tauri-preview-python-resource.test.cjs",
+      "args": []
+    },
+    {
       "file": "tests/test-bundled-script-preload.js",
       "args": []
     },
@@ -2895,6 +2899,10 @@ module.exports = {
     },
     {
       "file": "tests/test-recovery-project-identity.js",
+      "args": []
+    },
+    {
+      "file": "tests/tauri-preview-python-resource.test.cjs",
       "args": []
     },
     {

@@ -121,7 +121,7 @@ pub(crate) async fn plugin_authoring_preflight(
     let copy = app.clone();
     let ready = blocking(move || Ok(python(&copy).is_ok())).await?;
     local_main(&window)?;
-    Ok(json!({"available":ready,"resourceVerified":ready}))
+    Ok(json!({"available":ready,"resourceVerified":ready,"automaticTableWorkflow":ready}))
 }
 
 fn picker_proof_trace(stage: &str) {
@@ -185,7 +185,7 @@ pub(crate) async fn plugin_authoring_select_source(
     let mut entropy = [0_u8; 24];
     getrandom::fill(&mut entropy).map_err(|_| "无法建立源码会话。")?;
     let token: String = entropy.iter().map(|n| format!("{n:02x}")).collect();
-    let result = json!({"ok":true,"token":token,"name":name,"python":{"version":"3.14.11"},"report":session.analysis});
+    let result = json!({"ok":true,"token":token,"name":name,"python":{"version":"3.14.11"},"report":session.public_analysis()});
     host.store()?.save(
         epoch,
         Lease {

@@ -1,4 +1,4 @@
-# CI fixture only. No installed runtime or renderer calls this script.
+# Hosted release build and disposable CI fixture only. No installed runtime or renderer calls this script.
 param(
   [Parameter(Mandatory = $true)][string]$Destination,
   [Parameter(Mandatory = $true)][string]$EnvironmentFile
@@ -56,6 +56,7 @@ try {
   if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant() -cne $expectedArchive) {
     throw 'Official archive differs from the published pinned SHA-256.'
   }
+  Write-Output ('Verified pinned PSF CPython 3.14.11 Windows x64 archive SHA256 ' + $expectedArchive + ' (' + (Get-Item -LiteralPath $archive).Length + ' bytes).')
   # Nothing is extracted or used until the exact archive identity is verified.
   Add-Type -AssemblyName System.IO.Compression.FileSystem
   $zip = [IO.Compression.ZipFile]::OpenRead($archive)

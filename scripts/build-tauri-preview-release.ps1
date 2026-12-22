@@ -1,9 +1,23 @@
-param([Parameter(Mandatory=$true)][string]$Overlay, [string]$UiBaselineSnapshot)
+param([Parameter(Mandatory=$true)][string]$Overlay, [string]$UiBaselineSnapshot, [string]$PythonResourceRoot)
 $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or -not $env:RUNNER_TEMP) { throw 'Hosted CI preview build only.' }
 $overlayPath = (Resolve-Path -LiteralPath $Overlay).Path
 $root = [IO.Path]::GetFullPath($env:RUNNER_TEMP)
 if (-not $overlayPath.StartsWith($root + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) { throw 'Expected temporary preview overlay.' }
+if ($PythonResourceRoot) {
+  if ($env:RUNNER_ENVIRONMENT -cne 'github-hosted') { throw 'Bundled interpreter requires a hosted release runner.' }
+  $resourceRoot = (Resolve-Path -LiteralPath $PythonResourceRoot).Path
+  if (-not $resourceRoot.StartsWith($root + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) {
+    throw 'Bundled interpreter must be staged under the hosted runner temp root.'
+  }
+  $resourceFolder = Get-Item -LiteralPath (Join-Path $resourceRoot 'dkds-python-embed')
+  $reparse = @($resourceFolder) + @(Get-ChildItem -LiteralPath $resourceFolder.FullName -Force)
+  if ($reparse | Where-Object { $_.Attributes -band [IO.FileAttributes]::ReparsePoint }) { throw 'Unexpected compiler resource reparse point.' }
+  $pinnedOverlay = Join-Path $root ('preview-overlay-python-' + [Guid]::NewGuid().ToString('N') + '.json')
+  node scripts/tauri-preview-python-resource.cjs overlay $overlayPath $resourceRoot $pinnedOverlay
+  if ($LASTEXITCODE -ne 0) { throw 'Cannot bind verified Python to the signed preview overlay.' }
+  $overlayPath = $pinnedOverlay
+}
 $oldConfig = $env:TAURI_CONFIG
 $oldTop = $env:DKDS_TAURI_TOP_PREVIEW
 try {
@@ -23,6 +37,10 @@ try {
   if ($LASTEXITCODE -ne 0) { throw 'Preview host build failed.' }
   npx --offline --yes --package @tauri-apps/cli@2.12.1 tauri bundle --ci --no-sign --no-binary-patching --features custom-protocol,experimental-top,preview-updater --bundles nsis --config $overlayPath
   if ($LASTEXITCODE -ne 0) { throw 'Preview NSIS bundling failed.' }
+  if ($PythonResourceRoot) {
+    node scripts/tauri-preview-python-resource.cjs verify $resourceRoot
+    if ($LASTEXITCODE -ne 0) { throw 'Bundled interpreter changed while building the signed preview.' }
+  }
   if ($UiBaselineSnapshot) {
     node scripts/dkds-provenance.cjs snapshot dist/tauri-web package.json $UiBaselineSnapshot
     if ($LASTEXITCODE -ne 0) { throw 'Staged UI baseline changed while building installer.' }

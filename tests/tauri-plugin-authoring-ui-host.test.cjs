@@ -56,3 +56,39 @@ test('complete Electron host keeps the current workflow-capable authoring route'
   await f.configure();assert.equal(f.button.hidden,false);
   await f.api.open();assert.match(f.panel.innerHTML,/workflow:table-transform/);assert.deepEqual(calls,['open']);
 });
+
+test('verified native capability exposes only the automatic pure table workflow',async()=>{
+  const calls=[],api=helper(calls),original=api.pluginAuthoringSelectSource;
+  api.pluginAuthoringSelectSource=async()=>{
+    const result=await original();
+    result.report.sourceModel.functions=[];
+    const blueprint=result.report.sourceModel.workflow.blueprint;
+    result.report.sourceModel.workflow={
+      blueprint,composition:{candidateId:'workflow:multi-action',buildable:true},
+      tableTransformPlan:{workflowSlice:{rootCandidates:[{id:'existing-root',symbol:'result'}],selectionMode:'all-observable'}}
+    };
+    return result;
+  };
+  const f=fixture({DKDSTauriPluginAuthoringHost:{...api,
+    preflight:async()=>({available:true,resourceVerified:true,automaticTableWorkflow:true})}});
+  await f.configure();assert.equal(f.button.hidden,false);
+  await f.api.open();
+  assert.match(f.panel.innerHTML,/workflow:table-transform/);
+  assert.doesNotMatch(f.panel.innerHTML,/workflow:multi-action|data-authoring-roots-apply/);
+  f.buttons.get('[data-authoring-build]').onclick();await settle();
+  assert.match(f.panel.innerHTML,/generated.sample@1.0.0/);
+  assert.deepEqual(calls,['open','{"token":"opaque","functionId":"workflow:table-transform","rootIds":null}']);
+});
+
+test('native bridge sends only the authorized selection, never renderer-supplied roots',async()=>{
+  const bridge=fs.readFileSync(path.join(__dirname,'../src/core/host/tauri-plugin-authoring-host.js'),'utf8');
+  const calls=[];
+  const window={DKDSTauriProjectHost:{},DKDSTauriPluginStageHost:{},
+    __TAURI__:{core:{invoke:async (id,input)=>{calls.push([id,JSON.parse(JSON.stringify(input))]);return {ok:true};}}}};
+  runInNewContext(bridge,{window});
+  const api=window.DKDSTauriPluginAuthoringHost,token='a'.repeat(48),functionId='workflow:table-transform';
+  assert.equal((await api.pluginAuthoringBuild({token,functionId,rootIds:['preview-root']})).ok,false);
+  assert.deepEqual(calls,[]);
+  assert.equal((await api.pluginAuthoringBuild({token,functionId,rootIds:null})).ok,true);
+  assert.deepEqual(calls,[['plugin_authoring_build',{token,functionId}]]);
+});

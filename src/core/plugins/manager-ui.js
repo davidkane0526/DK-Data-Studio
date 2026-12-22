@@ -644,7 +644,6 @@
     $('#pluginManagerSearch').oninput=e=>{state.query=e.target.value||'';renderList({scroll:'top'});};
     $('#pluginManagerFilter').onchange=e=>{state.filter=e.target.value||'all';renderList({scroll:'top'});};
     $('#pluginManagerTypeFilter').onchange=e=>{state.typeFilter=e.target.value||'all';renderList({scroll:'top'});};
-    window.DKDSPluginAuthoringUI?.configure?.({host:state.host,refresh:refreshManager});
     $('#pluginManagerInstallBtn').onclick=async event=>{
       try{
         const external=window.DKDSPlugins.external;
@@ -704,7 +703,13 @@
     window.DKDSPlugins?.events?.on?.('plugin:manager-changed',renderAfterLifecycleChange);
     window.DKDSPlugins?.events?.on?.('plugin:state-changed',renderAfterLifecycleChange);
     window.DKDSPlugins?.events?.on?.('plugins:ready',renderAfterLifecycleChange);
-    window.DKDSPlugins?.events?.on?.('analysis:opened',event=>{if(event?.id==='pluginManagerPage')queueManagerPaint();});
+    window.DKDSPlugins?.events?.on?.('analysis:opened',event=>{
+      if(event?.id!=='pluginManagerPage'||!managerVisible())return;
+      queueManagerPaint();
+      // Hash optional bundled interpreter bytes only while opening the manager.
+      // The trusted source picker still verifies its installed root independently.
+      window.DKDSPluginAuthoringUI?.configure?.({host:state.host,refresh:refreshManager});
+    });
     window.addEventListener?.('dkds:theme-profile-changed',()=>queueManagerPaint());
   }
 

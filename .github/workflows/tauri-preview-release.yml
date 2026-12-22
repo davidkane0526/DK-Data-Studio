@@ -33,6 +33,16 @@ jobs:
           npx --yes --package @tauri-apps/cli@2.12.1 tauri --version
           node --test tests/tauri-preview-update-channel.test.cjs tests/tauri-preview-update-host.test.cjs tests/tauri-preview-release.test.cjs
           if ($LASTEXITCODE -ne 0) { throw "Preview channel tests failed." }
+      - name: Stage the pinned offline Python authoring resources
+        shell: pwsh
+        env:
+          DKDS_RELEASE_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          if ($env:DKDS_RELEASE_RUNNER_ENVIRONMENT -cne 'github-hosted') { throw "Hosted runner required." }
+          $dest = Join-Path $env:RUNNER_TEMP ('dkds-signed-python-' + [Guid]::NewGuid().ToString('N'))
+          ./scripts/fixtures/tauri-python-authoring/stage-official-python.ps1 -Destination $dest -EnvironmentFile $env:GITHUB_ENV
+          node --test tests/tauri-preview-python-resource.test.cjs
+          if ($LASTEXITCODE -ne 0) { throw "Approved compiler resource packaging checks failed." }
       - name: Build dedicated updater-capable preview (no private key)
         shell: pwsh
         env:
@@ -41,8 +51,9 @@ jobs:
         run: |
           $version = node scripts/tauri-preview-release.cjs version
           if ($LASTEXITCODE -ne 0) { throw "Invalid release request." }
+          if (-not $env:DKDS_TOP_CI_PYTHON_RESOURCE_ROOT) { throw "Pinned compiler resource was not staged; refusing a signed release with reduced functionality." }
           # Tauri config pins the separate product, install identity, endpoint and public key.
-          ./scripts/build-tauri-preview-release.ps1 -Overlay "$env:RUNNER_TEMP/preview-overlay.json" -UiBaselineSnapshot "$env:RUNNER_TEMP/dkds-staged-ui-baseline"
+          ./scripts/build-tauri-preview-release.ps1 -Overlay "$env:RUNNER_TEMP/preview-overlay.json" -UiBaselineSnapshot "$env:RUNNER_TEMP/dkds-staged-ui-baseline" -PythonResourceRoot $env:DKDS_TOP_CI_PYTHON_RESOURCE_ROOT
           if ($LASTEXITCODE -ne 0) { throw "Signed preview build failed." }
           $installers = @(Get-ChildItem "src-tauri/target/release/bundle/nsis/*-setup.exe" -File)
           if ($installers.Count -ne 1) { throw "Expected one preview installer." }
@@ -59,7 +70,13 @@ jobs:
           if ($installers.Count -ne 1) { throw "Expected one preview installer." }
           $version = node scripts/tauri-preview-release.cjs version
           if ($LASTEXITCODE -ne 0) { throw "Invalid release request." }
-          ./scripts/smoke-tauri-preview-installer.ps1 -Installer $installers[0].FullName -ExpectedUpdaterVersion $version
+          ./scripts/smoke-tauri-preview-installer.ps1 -Installer $installers[0].FullName -ExpectedUpdaterVersion $version -ExpectAuthoringResources
+          $signingInput = Join-Path $env:RUNNER_TEMP "dkds-signed-preview/DK-Data-Studio-Tauri-Preview-Setup-$version-x64.exe"
+          if ((Get-FileHash -Algorithm SHA256 -LiteralPath $installers[0].FullName).Hash -cne
+              (Get-FileHash -Algorithm SHA256 -LiteralPath $signingInput).Hash) {
+            throw "The signing copy is not the exact installer that passed the hosted install test."
+          }
+          Write-Output ("Tested signed preview candidate size: " + $installers[0].Length + " bytes; pinned authoring included.")
       - name: Sign exact tested installer using dedicated secret
         shell: pwsh
         env:

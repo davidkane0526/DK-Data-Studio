@@ -358,6 +358,38 @@ fn read_output(path: &Path, limit: usize) -> Result<Vec<u8>, &'static str> {
     Ok(bytes)
 }
 
+const TABLE_WORKFLOW: &str = "workflow:table-transform";
+
+fn supports_table_workflow(analysis: &serde_json::Value) -> bool {
+    let Some(workflow) = analysis.pointer("/sourceModel/workflow") else {
+        return false;
+    };
+    workflow
+        .get("sourceExecuted")
+        .and_then(serde_json::Value::as_bool)
+        == Some(false)
+        && workflow
+            .pointer("/blueprint/candidateId")
+            .and_then(serde_json::Value::as_str)
+            == Some(TABLE_WORKFLOW)
+        && workflow
+            .pointer("/blueprint/buildable")
+            .and_then(serde_json::Value::as_bool)
+            == Some(true)
+        && workflow
+            .pointer("/tableTransformPlan/workflowSlice/selectionMode")
+            .and_then(serde_json::Value::as_str)
+            == Some("all-observable")
+        && workflow
+            .pointer("/tableTransformPlan/execution/executable")
+            .and_then(serde_json::Value::as_bool)
+            == Some(true)
+        && workflow
+            .pointer("/tableTransformPlan/execution/hostEffects")
+            .and_then(serde_json::Value::as_array)
+            .is_some_and(Vec::is_empty)
+}
+
 impl AuthoringSession {
     pub(crate) fn analyze(
         interpreter: &TrustedPython,
@@ -401,13 +433,30 @@ impl AuthoringSession {
         })
     }
 
+    pub(crate) fn public_analysis(&self) -> serde_json::Value {
+        let mut report = self.analysis.clone();
+        if let Some(workflow) = report
+            .pointer_mut("/sourceModel/workflow")
+            .and_then(serde_json::Value::as_object_mut)
+        {
+            // The desktop slice deliberately offers no explicit roots, multi-action,
+            // or host effect workflows. Advertise only what this session may build.
+            if !supports_table_workflow(&self.analysis) {
+                workflow.remove("blueprint");
+            }
+            workflow.remove("composition");
+            workflow.remove("compositionCandidate");
+        }
+        report
+    }
+
     pub(crate) fn build(&self, function: &str) -> Result<Vec<u8>, &'static str> {
         use std::ffi::OsStr;
         if std::time::Instant::now() >= self.expires {
             return Err("Authoring session expired.");
         }
-        // The first slice permits only explicitly analyzed scalar function IDs.
-        // Do not accept flags, workflow selections or a name from another analysis.
+        // The native compiler accepts only analyzed scalar functions and the
+        // exact pure single table workflow with the automatic root plan.
         let listed = self
             .analysis
             .pointer("/sourceModel/functions")
@@ -421,7 +470,12 @@ impl AuthoringSession {
                             == Some(true)
                 })
             });
-        if !listed
+        let allowed = if function.starts_with("workflow:") {
+            function == TABLE_WORKFLOW && supports_table_workflow(&self.analysis)
+        } else {
+            listed
+        };
+        if !allowed
             || function.len() > 256
             || function.starts_with('-')
             || function.chars().any(char::is_control)
@@ -606,6 +660,96 @@ mod tests {
         assert!(SDK_SOURCES.iter().all(|(_, contents)| !contents.is_empty()));
     }
     #[test]
+    fn private_compiler_builds_only_the_analyzed_pure_automatic_table_workflow() {
+        let Some(path) = std::env::var_os("DKDS_TEST_TRUSTED_PYTHON") else {
+            eprintln!(
+                "Skipping compiler subprocess fixture: no explicit trusted interpreter configured."
+            );
+            return;
+        };
+        let interpreter = TrustedPython::from_vetted_path(Path::new(&path)).unwrap();
+        prove_pure_table_workflow(&interpreter);
+    }
+
+    fn prove_pure_table_workflow(interpreter: &TrustedPython) {
+        let dir = TestDir::new();
+        let source = dir.path().join("cross-cell.ipynb");
+        let make = |tail: &str| {
+            serde_json::json!({"nbformat":4,"nbformat_minor":5,"metadata":{},"cells":[
+                {"cell_type":"code","metadata":{},"execution_count":null,"outputs":[],
+                    "source":"import pandas as pd\nraw = pd.read_csv(\"fixture-does-not-exist.csv\")\nclean = raw.abs()\n"},
+                {"cell_type":"code","metadata":{},"execution_count":null,"outputs":[
+                    {"output_type":"stream","name":"stdout","text":"PRIVATE-NOTEBOOK-OUTPUT"}
+                ],"source":format!("delta = clean.diff()\nresult = delta.dropna()\n{tail}")}
+            ]})
+        };
+        fs::write(&source, serde_json::to_vec(&make("")).unwrap()).unwrap();
+        let session =
+            AuthoringSession::analyze(interpreter, snapshot_picked_source(&source).unwrap())
+                .unwrap();
+        assert!(supports_table_workflow(&session.analysis));
+        assert_eq!(
+            session
+                .public_analysis()
+                .pointer("/sourceModel/workflow/blueprint/candidateId")
+                .and_then(serde_json::Value::as_str),
+            Some(TABLE_WORKFLOW)
+        );
+        assert!(session.build("workflow:multi-action").is_err());
+        assert!(
+            session
+                .build("workflow:table-transform --root-id forged")
+                .is_err()
+        );
+        // The compiler reads only the immutable picked bytes, never the notebook
+        // now on disk, notebook output, or the CSV path declared in the source.
+        fs::write(
+            &source,
+            serde_json::to_vec(&make("result.to_clipboard()\n")).unwrap(),
+        )
+        .unwrap();
+        let bytes = session.build(TABLE_WORKFLOW).unwrap();
+        let zip = crate::plugin_zip::read(&bytes).unwrap();
+        assert_eq!(zip.manifest["tasks"].as_array().unwrap().len(), 1);
+        assert!(
+            zip.manifest["data"]["produces"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|value| value.as_str() == Some("generated.table-transform"))
+        );
+        let entry = zip.manifest["tasks"][0]["entry"].as_str().unwrap();
+        assert!(zip.files[entry].contains("DKDSTaskDefinition"));
+        assert!(
+            zip.files
+                .values()
+                .all(|file| !file.contains("PRIVATE-NOTEBOOK-OUTPUT"))
+        );
+        assert!(zip.files["plugin.js"].contains("ctx.data.artifacts.readColumnRange("));
+        assert!(!zip.files["plugin.js"].contains("ctx.io."));
+        assert!(!zip.files[entry].contains("read_csv"));
+
+        let effect =
+            AuthoringSession::analyze(interpreter, snapshot_picked_source(&source).unwrap())
+                .unwrap();
+        assert_eq!(
+            effect
+                .analysis
+                .pointer("/sourceModel/workflow/blueprint/buildable")
+                .and_then(serde_json::Value::as_bool),
+            Some(true)
+        );
+        assert!(!supports_table_workflow(&effect.analysis));
+        assert!(
+            effect
+                .public_analysis()
+                .pointer("/sourceModel/workflow/blueprint")
+                .is_none()
+        );
+        assert!(effect.build(TABLE_WORKFLOW).is_err());
+    }
+
+    #[test]
     fn private_compiler_analyzes_and_builds_a_rust_validated_zip() {
         let Some(path) = std::env::var_os("DKDS_TEST_TRUSTED_PYTHON") else {
             eprintln!(
@@ -755,6 +899,7 @@ mod tests {
             .expect("verify reviewed offline embedded resource");
         let interpreter = installed_python(Path::new(&root))
             .expect("verify production embedded inventory against official resource");
+        prove_pure_table_workflow(&interpreter);
         let workspace = TestDir::new();
 
         const SOURCE: &str = "raise RuntimeError('SOURCE_MUST_NOT_EXECUTE')\ndef twice(value: float=1.0) -> dict:\n    return {'result': value*2}\n";

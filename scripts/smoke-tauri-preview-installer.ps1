@@ -1,4 +1,4 @@
-param([Parameter(Mandatory=$true)][string]$Installer, [string]$ExpectedUpdaterVersion = '', [switch]$DiscoverInstalledUpdater, [ValidateSet('none','tree')][string]$ProviderTrial)
+param([Parameter(Mandatory=$true)][string]$Installer, [string]$ExpectedUpdaterVersion = '', [switch]$DiscoverInstalledUpdater, [ValidateSet('none','tree')][string]$ProviderTrial, [switch]$ExpectAuthoringResources)
 $ErrorActionPreference = "Stop"
 
 # Deliberately processes only the unsigned Tauri branch preview on the hosted
@@ -29,6 +29,13 @@ try {
   $uninstall = Join-Path $install "uninstall.exe"
   if (-not (Test-Path -LiteralPath $exe -PathType Leaf) -or -not (Test-Path -LiteralPath $uninstall -PathType Leaf)) {
     throw "Preview installer did not write its executable and uninstaller to the CI scratch install directory."
+  }
+
+  if ($ExpectAuthoringResources) {
+    if ($env:RUNNER_ENVIRONMENT -cne 'github-hosted') { throw 'Authoring smoke requires the disposable hosted runner.' }
+    node scripts/tauri-preview-python-resource.cjs verify $install
+    if ($LASTEXITCODE -ne 0) { throw 'Installed preview missing its verified bundled compiler.' }
+    Write-Output 'PASS installed signed-preview candidate has the exact pinned offline compiler.'
   }
 
   [Environment]::SetEnvironmentVariable("WEBVIEW2_USER_DATA_FOLDER",(Join-Path $root "webview"),"Process")
@@ -98,13 +105,19 @@ try {
 
   $remove = Start-Process -FilePath $uninstall -ArgumentList "/S" -WorkingDirectory $root -PassThru -Wait
   if ($remove.ExitCode -ne 0) { throw "Preview uninstaller exited $($remove.ExitCode)." }
-  if ($DiscoverInstalledUpdater) {
+  if ($DiscoverInstalledUpdater -or $ExpectAuthoringResources) {
     $removalDeadline = [DateTime]::UtcNow.AddSeconds(20)
-    while ((Test-Path -LiteralPath $exe -PathType Leaf) -and [DateTime]::UtcNow -lt $removalDeadline) {
+    while (((Test-Path -LiteralPath $exe -PathType Leaf) -or ($ExpectAuthoringResources -and
+        @(Get-ChildItem -LiteralPath (Join-Path $install "dkds-python-embed") -Force -ErrorAction SilentlyContinue).Count)) -and
+        [DateTime]::UtcNow -lt $removalDeadline) {
       Start-Sleep -Milliseconds 100
     }
   }
   if (Test-Path -LiteralPath $exe -PathType Leaf) { throw "Preview executable remains after uninstall." }
+  if ($ExpectAuthoringResources) {
+    node scripts/tauri-preview-python-resource.cjs removed $install
+    if ($LASTEXITCODE -ne 0) { throw 'Preview uninstaller left behind bundled compiler files.' }
+  }
   if ($hash -ne (Get-FileHash -LiteralPath $original -Algorithm SHA256).Hash) {
     throw "Preview install/uninstall touched the independent project sentinel."
   }
