@@ -62,7 +62,7 @@ ${docModule.panel}
     function presetById(id){return presets.find(row=>row.id===id)||presets[0];}
     function fillPreset(id,{overwrite=true}={}){const row=presetById(id);if(!row)return;if(overwrite||!$('#dkaiEndpoint').value)$('#dkaiEndpoint').value=row.endpoint||'';if(overwrite||!$('#dkaiModel').value)$('#dkaiModel').value=row.models?.[0]||'';}
     const {load:loadAiSettings,save:saveAiSettings,refreshPrivateMcp}=ctx.modules.require('agentSettings').mount({
-      $,dom,setText,setBusy,connectivity,presetById,fillPreset,targetChanged:()=>documents.targetChanged(),refreshMcp,refreshAiStatus,
+      $,dom,setText,setBusy,connectivity,presetById,fillPreset,targetChanged:()=>documents.targetChanged(),refreshMcp,refreshAiStatus,copyText:text=>ctx.io.clipboard.writeText(text),
       resetHealth:()=>{aiHealth='idle';aiPhase='idle';}
     });
     async function refreshMcp(){try{lastMcp=await connectivity.mcp.status()||{running:false};refreshPrivateMcp(lastMcp);const field=$('#dkaiMcpToken');if(connectivity.mcp.nativeCredentials&&field)field.placeholder=lastMcp.hasToken?'已保存，留空使用':'MCP Token';const el=$('#dkaiMcpState'),url=lastMcp.remoteUrl||lastMcp.url||lastMcp.lanUrl||lastMcp.localUrl||'';const line=lastMcp.running?`运行中${url?` · ${url}`:''}`:`未启动${lastMcp.error?` · ${lastMcp.error}`:''}`;setText('#dkaiMcpState',line);if(el)el.title=lastMcp.running?`${url||'MCP Server'} · Header: ${lastMcp.tokenHeader||'x-dkds-token'}`:line;}catch(err){lastMcp={running:false,error:err.message};setText('#dkaiMcpState',`状态不可用：${err.message}`);const el=$('#dkaiMcpState');if(el)el.title=String(err.message||err);}void refreshGrant();return lastMcp;}

@@ -709,6 +709,7 @@
       // Hash optional bundled interpreter bytes only while opening the manager.
       // The trusted source picker still verifies its installed root independently.
       window.DKDSPluginAuthoringUI?.configure?.({host:state.host,refresh:refreshManager});
+      window.DKDSTauriJsAuthoringUI?.configure?.({host:state.host});
     });
     window.addEventListener?.('dkds:theme-profile-changed',()=>queueManagerPaint());
   }
