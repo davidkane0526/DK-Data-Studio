@@ -29,6 +29,23 @@ function Invoke-Installer([string]$File,[string[]]$Arguments,[string]$Working){
  $child=Start-Process -FilePath $File -ArgumentList $Arguments -WorkingDirectory $Working -PassThru
  try{if(!$child.WaitForExit(150000) -or $child.ExitCode -ne 0){throw 'Bounded installer operation failed'}}finally{if(!$child.HasExited){$child.Kill($true)};$child.Dispose()}
 }
+function WebView-Key($row){ if($null -eq $row.CreationDate){throw 'WebView2 process generation unavailable'}; return ([string]$row.ProcessId+':'+$row.CreationDate.ToUniversalTime().Ticks) }
+function WebView-Role($row){$s=$row.CommandLine;if(!$s){return 'unknown'};if($s -match '(?:^|\s)--type=(renderer|gpu-process|utility)(?:\s|$)'){return $Matches[1]};if($s -match '(?:^|\s)--type='){return 'other'};return 'browser'}
+function Scoped-WebViews([string]$Profile,[Collections.Generic.HashSet[string]]$Known,[int]$HostId=0,[datetime]$HostCreated=[datetime]::MinValue){
+ $rows=@(Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'" -OperationTimeoutSec 5)
+ $matched=[Collections.Generic.HashSet[string]]::new();$ids=[Collections.Generic.HashSet[int]]::new()
+ if($HostId){$null=$ids.Add($HostId)}
+ foreach($r in $rows){if($r.CommandLine -and $r.CommandLine.IndexOf($Profile,[StringComparison]::OrdinalIgnoreCase) -ge 0){$null=$Known.Add((WebView-Key $r))}}
+ $rows=@($rows|Where-Object {$null -ne $_.CreationDate})
+ do{$changed=$false;foreach($r in $rows){
+   $k=WebView-Key $r
+   if($Known.Contains($k) -or ($ids.Contains([int]$r.ParentProcessId) -and (!$HostId -or $r.CreationDate.ToUniversalTime() -ge $HostCreated))){
+     if($matched.Add($k)){$changed=$true};$null=$Known.Add($k);$null=$ids.Add([int]$r.ProcessId)
+   }
+ }}while($changed)
+ return @($rows|Where-Object{$matched.Contains((WebView-Key $_))}|ForEach-Object{[pscustomobject]@{Id=[int]$_.ProcessId;Role=(WebView-Role $_)}})
+}
+function Role-Counts($rows){return @($rows|Group-Object Role|Sort-Object Name|ForEach-Object{[pscustomobject]@{role=$_.Name;count=$_.Count}})}
 $bins=@{}
 foreach($side in @('old','new')){
  $a=$cfg[$side]; $expected=if($side -eq 'old'){$oldExpected}else{$newExpected}
@@ -71,20 +88,30 @@ foreach($side in @('old','new','new','old','new','old','old','new')){
   if($proc.Path -ine $exe -or !$stages.ContainsKey("preview-updater-enabled-v$version") -or !$stages.ContainsKey('rust-entry') -or !$stages.ContainsKey('custom-frame-shown') -or $null -eq $observed -or !(Test-Path -LiteralPath $profile)){throw 'Installed version, app path, profile, or frame proof missing'}
   $ready=if($stages.ContainsKey('workspace-ready')){$entry-$launch+$stages['workspace-ready']}else{$null}
   $frame=$entry-$launch+$stages['custom-frame-shown']; if($frame -lt 0 -or ($null -ne $ready -and $ready -lt $frame)){throw 'Invalid native time order'}
+  $known=[Collections.Generic.HashSet[string]]::new()
+  $before=@(Scoped-WebViews $profile $known $proc.Id ($proc.StartTime.ToUniversalTime()))
   if(!$proc.CloseMainWindow() -or !$proc.WaitForExit(15000) -or $proc.ExitCode -ne 0){throw 'Normal close failed'}
-  $deadline=[DateTime]::UtcNow.AddSeconds(12)
+  $sample=[pscustomobject]@{Product=$Product;Sample=$index;Pair=[math]::Ceiling($index/2);Side=$side;Version=$version;NativeFrameMs=$frame;ObservedAfterFrameHwndMs=$observed;WorkspaceReadyMs=$ready;Profile='fresh application and WebView2, not cold OS';Image="$env:ImageOS/$env:ImageVersion";AssetSHA256=$cfg[$side].sha256;CleanupStatus='pending';BeforeCloseRoles=@(Role-Counts $before);WebViewWaitMs=$null;LastWebViewRoles=@();MaxWebViewCount=0}
+  $results.Add($sample);$results|ConvertTo-Json -Depth 6 -AsArray|Set-Content -LiteralPath $report
+  $closeClock=[Diagnostics.Stopwatch]::StartNew();$empty=0
   do{
-   $scoped=@(Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'"|Where-Object {$_.CommandLine -and $_.CommandLine.IndexOf($profile,[StringComparison]::OrdinalIgnoreCase) -ge 0})
-   if($scoped.Count){Start-Sleep -Milliseconds 300}
-  }while($scoped.Count -and [DateTime]::UtcNow -lt $deadline)
-  if($scoped.Count){throw 'Sample WebView2 still running'}
+   $scoped=@(Scoped-WebViews $profile $known)
+   $sample.LastWebViewRoles=@(Role-Counts $scoped);$sample.MaxWebViewCount=[math]::Max($sample.MaxWebViewCount,$scoped.Count)
+   if($scoped.Count){$empty=0}else{$empty++}
+   if($empty -ge 2){break};Start-Sleep -Milliseconds 300
+  }while($closeClock.Elapsed.TotalSeconds -lt 45)
+  $sample.WebViewWaitMs=$closeClock.ElapsedMilliseconds
+  $sample.CleanupStatus=if($empty -ge 2){'webview-exited'}else{'webview-timeout'}
+  $results|ConvertTo-Json -Depth 6 -AsArray|Set-Content -LiteralPath $report
+  Write-Host "Post-close WebView2 cleanup version=$version sample=$index waitMs=$($sample.WebViewWaitMs) max=$($sample.MaxWebViewCount) roles=$($sample.LastWebViewRoles|ConvertTo-Json -Compress -AsArray)"
+  if($empty -lt 2){throw 'Sample WebView2 still running after bounded 45 s; provisional timing not eligible for pairs'}
   foreach($p in $profiles){if(Test-Path -LiteralPath $p){Move-Item -LiteralPath $p -Destination (Join-Path $run ('app-profile-'+[guid]::NewGuid()))}}
   Invoke-Installer $uninstall @('/S') $run
   $deadline=[DateTime]::UtcNow.AddSeconds(15)
   while((Test-Path -LiteralPath $exe) -and [DateTime]::UtcNow -lt $deadline){Start-Sleep -Milliseconds 100}
   if(Test-Path -LiteralPath $exe){throw 'Owned executable remained after uninstall'}
   foreach($p in $profiles){if(Test-Path -LiteralPath $p){Move-Item -LiteralPath $p -Destination (Join-Path $run ('uninstaller-profile-'+[guid]::NewGuid()))}}
-  $results.Add([pscustomobject]@{Product=$Product;Sample=$index;Pair=[math]::Ceiling($index/2);Side=$side;Version=$version;NativeFrameMs=$frame;ObservedAfterFrameHwndMs=$observed;WorkspaceReadyMs=$ready;Profile='fresh application and WebView2, not cold OS';Image="$env:ImageOS/$env:ImageVersion";AssetSHA256=$cfg[$side].sha256})
+  $sample.CleanupStatus='complete'
   $results|ConvertTo-Json -Depth 6 -AsArray|Set-Content -LiteralPath $report
  }finally{if($proc){if(!$proc.HasExited){$proc.Kill($true)};$proc.Dispose()};[Environment]::SetEnvironmentVariable('WEBVIEW2_USER_DATA_FOLDER',$original,'Process')}
 }
