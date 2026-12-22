@@ -278,6 +278,21 @@ fn main() {
                 && matches!((payload.url().scheme(), payload.url().host_str()),
                     ("tauri", Some("localhost")) | ("http" | "https", Some("tauri.localhost")))
             {
+                #[cfg(feature = "preview-updater")]
+                if std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true")
+                    && std::env::var("RUNNER_ENVIRONMENT").as_deref()==Ok("github-hosted")
+                    && std::env::var("DKDS_TOP_QA_PHASE").as_deref()==Ok("native-ui-css-proof")
+                    && webview.app_handle().config().identifier=="com.dk.datastudio.tauripreview" {
+                    let mode=std::env::args().find_map(|arg|match arg.as_str(){
+                        "--native-ui-css-valid"=>Some("valid"),"--native-ui-css-tamper"=>Some("tamper"),_=>None
+                    });
+                    if let Some(mode)=mode {
+                        let prefix=format!("window.__dkdsNativeCssProofCase={mode:?};");
+                        webview.eval(prefix+include_str!("../../scripts/smoke-tauri-native-css.js"))
+                            .expect("launch isolated signed UI CSS proof");
+                        return;
+                    }
+                }
                 let proof = std::env::args().find_map(|arg| match arg.as_str() {
                     "--authoring-resource-proof-present" | "--authoring-resource-proof-picker" => Some(true),
                     "--authoring-resource-proof-absent" => Some(false),
