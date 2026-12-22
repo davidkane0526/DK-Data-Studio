@@ -130,6 +130,7 @@ jobs:
       - name: Build and exercise experimental TOP windows
         env:
           DKDS_TAURI_TOP_PREVIEW: '1'
+          DKDS_TOP_FOCUS_RUNNER: ${{ runner.environment }}
         run: |
           node scripts/prepare-tauri-desktop.cjs
           cargo +stable build --locked --release --manifest-path src-tauri/Cargo.toml --features custom-protocol,top-ci
