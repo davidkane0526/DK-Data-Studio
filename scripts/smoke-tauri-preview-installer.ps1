@@ -1,4 +1,4 @@
-param([Parameter(Mandatory=$true)][string]$Installer, [string]$ExpectedUpdaterVersion = '')
+param([Parameter(Mandatory=$true)][string]$Installer, [string]$ExpectedUpdaterVersion = '', [switch]$DiscoverInstalledUpdater)
 $ErrorActionPreference = "Stop"
 
 # Deliberately processes only the unsigned Tauri branch preview on the hosted
@@ -52,17 +52,30 @@ try {
     if (-not (Select-String -LiteralPath $trace -Pattern "^$label`t" -Quiet)) { throw "Installed preview did not initialize the dedicated updater at the expected app version." }
     Write-Output "PASS native updater configured at installed application version $ExpectedUpdaterVersion."
   }
+  $discoveryError = $null
+  if ($DiscoverInstalledUpdater) {
+    if ($ExpectedUpdaterVersion -ne '0.1.3' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'Not the pinned hosted proof.' }
+    try { & (Join-Path $PSScriptRoot 'inspect-installed-tauri-updater-uia.ps1') -OwnedProcess $installed -ExpectedExe $exe }
+    catch { $discoveryError = $_ }
+  }
   if (-not $installed.CloseMainWindow() -or -not $installed.WaitForExit(8000) -or $installed.ExitCode -ne 0) {
     throw "Installed preview did not honor normal window close."
   }
 
   $remove = Start-Process -FilePath $uninstall -ArgumentList "/S" -WorkingDirectory $root -PassThru -Wait
   if ($remove.ExitCode -ne 0) { throw "Preview uninstaller exited $($remove.ExitCode)." }
+  if ($DiscoverInstalledUpdater) {
+    $removalDeadline = [DateTime]::UtcNow.AddSeconds(20)
+    while ((Test-Path -LiteralPath $exe -PathType Leaf) -and [DateTime]::UtcNow -lt $removalDeadline) {
+      Start-Sleep -Milliseconds 100
+    }
+  }
   if (Test-Path -LiteralPath $exe -PathType Leaf) { throw "Preview executable remains after uninstall." }
   if ($hash -ne (Get-FileHash -LiteralPath $original -Algorithm SHA256).Hash) {
     throw "Preview install/uninstall touched the independent project sentinel."
   }
   Write-Output "PASS installed Tauri preview opened its workspace, closed normally, and uninstalled without touching external project data."
+  if ($discoveryError) { throw $discoveryError }
 } finally {
   [Environment]::SetEnvironmentVariable("WEBVIEW2_USER_DATA_FOLDER",$sameProfile,"Process")
   if ($installed) {

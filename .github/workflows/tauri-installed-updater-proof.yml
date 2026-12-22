@@ -1,0 +1,46 @@
+name: DKDS signed installed updater discovery
+on:
+  push:
+    branches: [feat/tauri-rust-desktop]
+    paths: ['.github/workflows/tauri-installed-updater-proof.yml']
+permissions:
+  contents: read
+jobs:
+  discovery:
+    if: contains(github.event.head_commit.message, '[tauri-installed-updater-proof]')
+    runs-on: windows-latest
+    timeout-minutes: 9
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify pinned official releases and inspect installed window without clicking
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ('${{ runner.environment }}' -ne 'github-hosted' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'Hosted Windows required.' }
+          $base = 'https://github.com/davidkane0526/DK-Data-Studio/releases/download/'
+          $v3 = 'DK-Data-Studio-Tauri-Preview-Setup-0.1.3-x64.exe'
+          $v4 = 'DK-Data-Studio-Tauri-Preview-Setup-0.1.4-x64.exe'
+          $idx = Invoke-RestMethod -TimeoutSec 20 'https://raw.githubusercontent.com/davidkane0526/DK-Data-Studio/refs/heads/feat/tauri-rust-desktop/updates/tauri-preview/latest.json'
+          $asset = $idx.platforms.'windows-x86_64'
+          if ($idx.version -ne '0.1.4' -or $asset.url -cne ($base+'dkds-tauri-preview-v0.1.4/'+$v4)) { throw 'Exact signed 0.1.4 channel is not active.' }
+          $folder = Join-Path $env:RUNNER_TEMP ('signed-updater-proof-' + [guid]::NewGuid())
+          $null = New-Item -ItemType Directory -Path $folder
+          function Fetch-Pinned($Url,$Name,$Length,$Sha) {
+            $target = Join-Path $folder $Name
+            Invoke-WebRequest -TimeoutSec 35 -Uri $Url -OutFile $target
+            if ((Get-Item -LiteralPath $target).Length -ne $Length -or
+                (Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash -ne $Sha) { throw 'Official pinned release bytes differ.' }
+            return $target
+          }
+          $prior = Fetch-Pinned ($base+'dkds-tauri-preview-v0.1.3/'+$v3) $v3 8968741 'a721849161c0aaff58fdd630e69c4da5d9f66870bb051e5cf8afed4424e7527b'
+          $sig = Fetch-Pinned ($asset.url+'.sig') ($v4+'.sig') 464 '0653b39c8828d5bdd8771209e2ea8d5ed1162cd4c17089cb8764907e2036b775'
+          if ($asset.signature -cne (Get-Content -LiteralPath $sig -Raw).Trim()) { throw 'Active installer signature envelope mismatch.' }
+          $smokeInstaller = Join-Path $folder 'dkds-pinned-prior-setup.exe'
+          Copy-Item -LiteralPath $prior -Destination $smokeInstaller
+          if ((Get-Item -LiteralPath $smokeInstaller).Length -ne 8968741 -or
+              (Get-FileHash -LiteralPath $smokeInstaller -Algorithm SHA256).Hash -ne 'a721849161c0aaff58fdd630e69c4da5d9f66870bb051e5cf8afed4424e7527b') {
+            throw 'Scratch installer alias byte identity differs.'
+          }
+          & ./scripts/smoke-tauri-preview-installer.ps1 -Installer $smokeInstaller -ExpectedUpdaterVersion 0.1.3 -DiscoverInstalledUpdater
