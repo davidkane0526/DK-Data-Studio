@@ -1,3 +1,8 @@
+# 3.72.84
+
+- Install verified plugin resources in the background on supported Windows hosts. DKTS KULT resources can be bundled with the plugin or fetched from its pinned official URL. The host runs a fixed installer, without a general-purpose plugin shell.
+- Keep existing measurement data unchanged; non-KULT hosts report that the resource must be installed on the instrument computer.
+
 # 3.72.83
 
 - Publish the existing-data protection contract for derived products and workflow providers. Shared Agent/MCP policy permits reading and creating new results, not replacing or deleting existing data. No OS commands are added.
