@@ -1,3 +1,7 @@
+# 3.72.85
+
+- Supersede the incomplete 3.72.84 build with the resource installer lifecycle in its dedicated host module, keeping package commits independent of resource status.
+
 # 3.72.84
 
 - Install verified plugin resources in the background on supported Windows hosts. DKTS KULT resources can be bundled with the plugin or fetched from its pinned official URL. The host runs a fixed installer, without a general-purpose plugin shell.
