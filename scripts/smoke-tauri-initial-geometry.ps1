@@ -39,7 +39,8 @@ try {
   }
   if(-not ($lines -match '^custom-frame-shown\s')){throw "Renderer custom frame not observed."}
   if(-not ($samples.ContainsKey('before-frame') -and $samples.ContainsKey('after-frame'))){throw "Missing genuine Windows first-frame measurements."}
-  if($RequireCover -and (-not $samples.ContainsKey('before-cover') -or -not ($lines -match '^native-cover-shown\s'))){throw "Startup cover did not appear."}
+  if($RequireCover -and (-not $samples.ContainsKey('before-cover') -or -not ($lines -match '^native-cover-shown\s'))){$reason=@($lines | Where-Object { $_ -match '^(native-cover-|host-setup|custom-frame-shown|fallback-frame-shown|entry-navigation)' }) -join "; "
+    throw "Startup cover did not appear. Actual stages: $reason"}
   if($samples['before-frame'] -ne $samples['after-frame']){throw "Renderer first show changed initial geometry."}
   if(($lines -match '^native-cover-shown\s') -and (-not $samples.ContainsKey('before-cover') -or $samples['before-cover'] -ne $samples['before-frame'])){throw "Startup cover handoff changed geometry."}
   if(($lines -match '^native-cover-shown\s') -and (-not ($lines -match '^native-cover-transparent-owner-hidden\s') -or -not ($lines -match '^native-cover-cleared\s'))){throw "Transparent startup cover or handoff not witnessed."}

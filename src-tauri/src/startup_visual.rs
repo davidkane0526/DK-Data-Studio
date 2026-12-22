@@ -5,16 +5,16 @@ use std::f64::consts::TAU;
 use windows::{
     core::w,
     Win32::{
-        Foundation::{COLORREF, HWND, POINT, RECT},
+        Foundation::{COLORREF, HWND, POINT, RECT, SIZE},
         Graphics::Gdi::{
-            BeginPaint, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreateFontW, CreatePen,
-            CreateSolidBrush, DeleteDC, DeleteObject, DrawTextW, Ellipse, EndPaint, FillRect,
-            InvalidateRect, Polyline, SelectObject, SetBkMode, SetTextColor, SetViewportOrgEx,
-            CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET, DEFAULT_PITCH, DT_CENTER, DT_NOPREFIX,
-            DT_SINGLELINE, DT_VCENTER, HDC, NONANTIALIASED_QUALITY, OUT_DEFAULT_PRECIS,
-            PAINTSTRUCT, PS_SOLID, SRCCOPY, TRANSPARENT,
+            CreateCompatibleDC, CreateDIBSection, CreateFontW, CreatePen, CreateSolidBrush,
+            DeleteDC, DeleteObject, DrawTextW, Ellipse, FillRect, GdiFlush, Polyline, SelectObject,
+            SetBkMode, SetTextColor, AC_SRC_ALPHA, AC_SRC_OVER, BITMAPINFO, BITMAPINFOHEADER,
+            BI_RGB, BLENDFUNCTION, CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET, DEFAULT_PITCH,
+            DIB_RGB_COLORS, DT_CENTER, DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER, HDC,
+            NONANTIALIASED_QUALITY, OUT_DEFAULT_PRECIS, PS_SOLID, TRANSPARENT,
         },
-        UI::WindowsAndMessaging::GetClientRect,
+        UI::WindowsAndMessaging::{UpdateLayeredWindow, ULW_ALPHA},
     },
 };
 
@@ -256,90 +256,100 @@ unsafe fn draw(dc: HDC, w: i32, h: i32, product: &str, elapsed: f64) {
     let light = l.box_at(-95. + 148. * scan, 235., 42., 2.);
     fill(dc, &light, ACCENT);
 }
-// Repaint only the animated orbit and the little activity line. The full
-// background and title are redrawn on first exposure or resize, not on each tick.
-pub(crate) fn invalidate_animation(hwnd: HWND) {
-    let mut rect = RECT::default();
-    if unsafe { GetClientRect(hwnd, &mut rect) }.is_ok() && rect.right > 0 && rect.bottom > 0 {
-        let l = Layout::new(rect.right, rect.bottom);
-        for r in [
-            l.box_at(-106., -106., 212., 212.),
-            l.box_at(-98., 231., 196., 10.),
-        ] {
-            unsafe {
-                let _ = InvalidateRect(Some(hwnd), Some(&r), false);
-            }
+fn to_alpha(pixels: &mut [u8]) {
+    for pixel in pixels.chunks_exact_mut(4) {
+        if pixel[..3] == [255, 0, 255] {
+            pixel.fill(0);
+        } else {
+            pixel[3] = 255;
         }
     }
 }
-pub(crate) fn paint(hwnd: HWND, product: &str, elapsed: f64) -> bool {
-    let mut ps = PAINTSTRUCT::default();
-    let dc = unsafe { BeginPaint(hwnd, &mut ps) };
-    if dc.is_invalid() {
+
+// Supply an already rendered premultiplied BGRA surface directly to DWM.
+// This does not depend on WM_PAINT being dispatched for a hidden/alpha=0 HWND.
+pub(crate) fn composite(hwnd: HWND, rect: RECT, product: &str, elapsed: f64) -> bool {
+    let (w, h) = (rect.right - rect.left, rect.bottom - rect.top);
+    if w <= 0 || h <= 0 || i64::from(w) * i64::from(h) > 2_000_000 {
         return false;
     }
-    let mut painted = false;
-    let mut rect = RECT::default();
-    if unsafe { GetClientRect(hwnd, &mut rect) }.is_ok() {
-        let w = rect.right - rect.left;
-        let h = rect.bottom - rect.top;
-        let dirty = ps.rcPaint;
-        let dw = dirty.right - dirty.left;
-        let dh = dirty.bottom - dirty.top;
-        if w > 0 && h > 0 && dw > 0 && dh > 0 {
-            // Double buffer one frame when its area is bounded. Always fall back
-            // to direct painting if GDI cannot allocate the temporary surface.
-            unsafe {
-                let mem = if i64::from(dw) * i64::from(dh) <= 16_777_216 {
-                    CreateCompatibleDC(Some(dc))
-                } else {
-                    HDC::default()
-                };
-                if !mem.is_invalid() {
-                    let bitmap = CreateCompatibleBitmap(dc, dw, dh);
-                    if !bitmap.is_invalid() {
-                        let old = SelectObject(mem, bitmap.into());
-                        if old.is_invalid() {
-                            draw(dc, w, h, product, elapsed)
-                        } else {
-                            if SetViewportOrgEx(mem, -dirty.left, -dirty.top, None).as_bool() {
-                                draw(mem, w, h, product, elapsed);
-                                if BitBlt(
-                                    dc,
-                                    dirty.left,
-                                    dirty.top,
-                                    dw,
-                                    dh,
-                                    Some(mem),
-                                    dirty.left,
-                                    dirty.top,
-                                    SRCCOPY,
-                                )
-                                .is_err()
-                                {
-                                    draw(dc, w, h, product, elapsed)
-                                }
-                            } else {
-                                draw(dc, w, h, product, elapsed)
-                            }
-                            let _ = SelectObject(mem, old);
-                        }
-                        let _ = DeleteObject(bitmap.into());
-                    } else {
-                        draw(dc, w, h, product, elapsed)
-                    }
-                    let _ = DeleteDC(mem);
-                } else {
-                    draw(dc, w, h, product, elapsed)
-                }
-            }
-            painted = true;
-        }
-    }
     unsafe {
-        let _ = EndPaint(hwnd, &ps);
+        let dc = CreateCompatibleDC(None);
+        if dc.is_invalid() {
+            crate::startup_trace::mark("native-cover-dib-dc-failed");
+            return false;
+        }
+        let mut info = BITMAPINFO::default();
+        info.bmiHeader = BITMAPINFOHEADER {
+            biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+            biWidth: w,
+            biHeight: -h,
+            biPlanes: 1,
+            biBitCount: 32,
+            biCompression: BI_RGB.0,
+            ..Default::default()
+        };
+        let mut bits = std::ptr::null_mut();
+        let Ok(bitmap) = CreateDIBSection(Some(dc), &info, DIB_RGB_COLORS, &mut bits, None, 0)
+        else {
+            let _ = DeleteDC(dc);
+            crate::startup_trace::mark("native-cover-dib-allocation-failed");
+            return false;
+        };
+        let old = SelectObject(dc, bitmap.into());
+        let ready = !bits.is_null() && !old.is_invalid();
+        if !ready {
+            crate::startup_trace::mark("native-cover-dib-target-failed");
+        }
+        let ok = ready && {
+            // Seed transparent pixels even if GDI's background brush/fill fails.
+            // No uninitialized black surface may be made visible.
+            for pixel in std::slice::from_raw_parts_mut(bits.cast::<u8>(), (w * h * 4) as usize)
+                .chunks_exact_mut(4)
+            {
+                pixel.copy_from_slice(&[255, 0, 255, 0]);
+            }
+            draw(dc, w, h, product, elapsed);
+            let flushed = GdiFlush().as_bool();
+            let pixels = std::slice::from_raw_parts_mut(bits.cast::<u8>(), (w * h * 4) as usize);
+            to_alpha(pixels);
+            let valid = flushed && pixels.chunks_exact(4).any(|p| p[3] == 0)
+                && pixels.chunks_exact(4).any(|p| p[3] == 255);
+            let dst = POINT {
+                x: rect.left,
+                y: rect.top,
+            };
+            let size = SIZE { cx: w, cy: h };
+            let src = POINT::default();
+            let blend = BLENDFUNCTION {
+                BlendOp: AC_SRC_OVER as u8,
+                BlendFlags: 0,
+                SourceConstantAlpha: 255,
+                AlphaFormat: AC_SRC_ALPHA as u8,
+            };
+            valid && UpdateLayeredWindow(
+                hwnd,
+                None,
+                Some(&dst),
+                Some(&size),
+                Some(dc),
+                Some(&src),
+                COLORREF(0),
+                Some(&blend),
+                ULW_ALPHA,
+            )
+            .is_ok()
+        };
+        if !old.is_invalid() {
+            let _ = SelectObject(dc, old);
+        }
+        if ready && !ok {
+            crate::startup_trace::mark("native-cover-layer-update-failed");
+        }
+        let _ = DeleteObject(bitmap.into());
+        let _ = DeleteDC(dc);
+        ok
     }
-    painted
 }
 #[cfg(test)]
 mod tests {
@@ -440,6 +450,16 @@ mod tests {
                 .count()
                 > 1200 * 760 * 97 / 100
         );
+    }
+    #[test]
+    fn composite_alpha_is_premultiplied_and_preserves_ink() {
+        let mut pixels = frame(0.4);
+        to_alpha(&mut pixels);
+        assert_eq!(&pixels[..4], &[0, 0, 0, 0]);
+        assert!(pixels.chunks_exact(4).any(|p| p == [226, 218, 88, 255]));
+        assert!(pixels
+            .chunks_exact(4)
+            .all(|p| p[3] == 255 || p == [0, 0, 0, 0]));
     }
     #[test]
     fn geometry_stays_centered_and_sweep_wraps_without_a_hold() {
