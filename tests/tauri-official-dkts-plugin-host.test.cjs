@@ -5,16 +5,16 @@ const host=source('src/core/host/tauri-plugin-stage-host.js'),sdk=source('src/co
 const ID='com.dkts.keithley-4200';
 const bundle=[{id:ID,manifest:{id:ID}}],scriptBase='http://dkds-plugin.localhost/'+'a'.repeat(48)+'/';
 const pkg={manifest:{id:ID,version:'0.8.259'},scriptBase,files:{'plugin.js':'/* controlled */'}};
-function setup(builtins=bundle){
- const calls=[];
+function setup(builtins=bundle,handler=null){
+ const calls=[],delays=[];
  const window={DKDSTauriProjectHost:{},DKDS_BUILTIN_PLUGINS:builtins,
   DKDSPluginContract:{validateManifest:()=>({ok:true})},
   __TAURI__:{core:{invoke:async(command,args)=>{
-   calls.push([command,args]);return args.request.operation==='list'?{packages:[pkg],trialIds:[ID]}:
+   calls.push([command,args]);if(handler)return handler(command,args);return args.request.operation==='list'?{packages:[pkg],trialIds:[ID]}:
     args.request.operation==='settle'?{ok:true,package:pkg}:{ok:true};
   }}}};
- const ctx=vm.createContext({window});vm.runInContext(host,ctx);vm.runInContext(sdk,ctx);
- return {window,calls,adapter:window.DKDSTauriPluginStageHost};
+ const ctx=vm.createContext({window,setTimeout:(resolve,delay)=>{delays.push(delay);resolve();}});vm.runInContext(host,ctx);vm.runInContext(sdk,ctx);
+ return {window,calls,delays,adapter:window.DKDSTauriPluginStageHost};
 }
 test('platform and plugin identity expose official path without exposing bytes, URL or general install',async()=>{
  const {window,calls}=setup();
@@ -36,4 +36,40 @@ test('only the exact native package object can shadow the one bundled DKTS ID',a
  assert.throws(()=>adapter.preflight({...pkg},[ID],new Set(),'override'),/不能替换内置/);
  await adapter.officialDkts.settle('0.8.259',false);
  assert.doesNotThrow(()=>adapter.preflight(pkg,[ID],new Set(),'override'));
+});
+
+test('startup override list waits only for native document readiness, then trusts the exact native object',async()=>{
+ const pending='没有可用的 DKTS 主窗口。';
+ // Lock the transient retry to the native pre-dispatch readiness rejection.
+ const native=source('src-tauri/src/official_dkts_plugin.rs');
+ assert.ok(native.includes('host_document_generation(&app).ok_or("'+pending+'")?;'));
+ let n=0;
+ const {adapter,calls,delays}=setup(bundle,async(_command,args)=>{
+  assert.equal(args.request.operation,'list');
+  if(n++===0)throw pending;
+  if(n===2)throw Error(pending);
+  return {packages:[pkg],trialIds:[ID]};
+ });
+ const result=await adapter.officialDkts.list();
+ assert.deepEqual(result.trialIds,[ID]);
+ assert.deepEqual(delays,[50,100]);
+ assert.equal(calls.length,3);
+ assert.doesNotThrow(()=>adapter.preflight(pkg,[ID],new Set(),'override'));
+});
+test('unready list is bounded; other native errors and all mutating calls are never retried',async()=>{
+ const pending='没有可用的 DKTS 主窗口。';
+ const always=setup(bundle,async()=>{throw pending;});
+ await assert.rejects(always.adapter.officialDkts.list(),/没有可用的 DKTS 主窗口/);
+ assert.deepEqual(always.delays,[50,100,200,400,800,1000,1000,1000]);
+ assert.equal(always.calls.length,9);
+ const denied=setup(bundle,async()=>{throw Error('DKTS 主窗口已变化，请重新检查插件更新。');});
+ await assert.rejects(denied.adapter.officialDkts.list(),/主窗口已变化/);
+ assert.equal(denied.calls.length,1);
+ assert.deepEqual(denied.delays,[]);
+ const ops=setup(bundle,async()=>{throw pending;});
+ for(const call of [()=>ops.adapter.officialDkts.check(),()=>ops.adapter.officialDkts.install({version:'0.8.260',sha256:'a'.repeat(64)}),()=>ops.adapter.officialDkts.settle('0.8.260',true)]){
+  await assert.rejects(call(),error=>error===pending);
+ }
+ assert.equal(ops.calls.length,3);
+ assert.deepEqual(ops.delays,[]);
 });

@@ -15,9 +15,25 @@
     }
     return result;
   }
+  // The kernel scans overrides during renderer bootstrap, before the native
+  // PageLoad Finished event may have made its document generation live.
+  // Retry only this pre-dispatch readiness rejection for the read-only list.
+  // Every attempt still goes through the same native owner/generation check.
+  const pendingDocument='没有可用的 DKTS 主窗口。';
+  const startupRetryDelays=Object.freeze([50,100,200,400,800,1000,1000,1000]);
+  async function listOfficial(){
+    for(let attempt=0;;attempt++){
+      try{return rememberOfficial(await officialInvoke('list'));}
+      catch(error){
+        if(String(error?.message??error)!==pendingDocument)throw error;
+        if(attempt===startupRetryDelays.length)throw Error(pendingDocument);
+        await new Promise(resolve=>setTimeout(resolve,startupRetryDelays[attempt]));
+      }
+    }
+  }
   const officialDkts=Object.freeze({
     check:()=>officialInvoke('check'),install:({version,sha256})=>officialInvoke('install',{version,sha256}),
-    list:async()=>rememberOfficial(await officialInvoke('list')),
+    list:listOfficial,
     settle:async(version,keep)=>rememberOfficial(await officialInvoke('settle',{version,keep}))
   });
   function preflight(pkg,bundled,retired,source="external"){
