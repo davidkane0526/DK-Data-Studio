@@ -51,7 +51,6 @@
       receive(!!state.running);
       return state;
     },
-    pairedPeer(request){return invoke('paired_peer',{request});},
     async mcpStop(){
       if(ready)await ready.catch(()=>{});
       const state=await invoke('mcp_stop');
