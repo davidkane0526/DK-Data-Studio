@@ -439,6 +439,38 @@ struct ColumnWitness {
     id: String,
 }
 
+// Report at most one record per fixed phase for this process, even if
+// an opted-in viewer keeps polling. The trace is inactive without the flag.
+fn mark_workflow_phase(stage: &'static str) {
+    const PHASES: &[&str] = &[
+        "workflow-native-busy",
+        "workflow-native-owner-rejected",
+        "workflow-native-command-entered",
+        "workflow-native-bridge-rejected",
+        "workflow-native-dispatch-stale",
+        "workflow-native-dispatch-unavailable",
+        "workflow-native-document-rejected",
+        "workflow-native-callback-error",
+        "workflow-native-callback-stale",
+        "workflow-native-result-too-large",
+        "workflow-native-result-null",
+        "workflow-native-result-present",
+        "workflow-native-dispatch-error",
+        "workflow-native-result-verified",
+        "workflow-native-parser-rejected",
+        "workflow-bridge-missing",
+        "workflow-projection-null",
+        "workflow-projection-exception",
+    ];
+    static SEEN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    if let Some(slot) = PHASES.iter().position(|known| *known == stage) {
+        let bit = 1 << slot;
+        if SEEN.fetch_or(bit, std::sync::atomic::Ordering::Relaxed) & bit == 0 {
+            crate::startup_trace::mark(stage);
+        }
+    }
+}
+
 async fn projection_read(
     window: &WebviewWindow,
     state: &Shared,
@@ -455,11 +487,27 @@ async fn projection_read(
         }
         s.bridge_key.clone().ok_or("未启用本地归档读取预览")?
     };
+    let workflow = cmd.get("kind").and_then(serde_json::Value::as_str) == Some("project-workflows");
+    let mark = move |stage| {
+        if workflow {
+            mark_workflow_phase(stage);
+        }
+    };
     let mut cmd = cmd;
     cmd["scope"] = serde_json::to_value(scope).map_err(|_| "无法检查当前项目")?;
     // Only a native-created lowercase hexadecimal bootstrap key and JSON
     // selected by the typed broker can enter this fixed production expression.
-    let script = format!("window.__DKDSNativeIntakeRead?.('{key}',{cmd}) ?? null");
+    let script = if workflow {
+        // Keep the valid projection unchanged. Only fixed sentinels separate
+        // a missing closure, a null projection and a thrown renderer error.
+        format!(r#"(()=>{{try{{
+            const intake=window.__DKDSNativeIntakeRead;
+            if(typeof intake!=='function')return "workflow-bridge-missing";
+            return intake.call(window,'{key}',{cmd}) ?? "workflow-projection-null";
+        }}catch{{return "workflow-projection-exception";}}}})()"#)
+    } else {
+        format!("window.__DKDSNativeIntakeRead?.('{key}',{cmd}) ?? null")
+    };
     let adoc = doc.clone();
     let ascope = scope.clone();
     let native = state.clone();
@@ -473,15 +521,18 @@ async fn projection_read(
                 })
             };
             if !still() {
+                mark("workflow-native-dispatch-stale");
                 return;
             }
             let Ok(core) = (unsafe { platform.controller().CoreWebView2() }) else {
+                mark("workflow-native-dispatch-unavailable");
                 return;
             };
             let mut raw = PWSTR::null();
             if unsafe { core.Source(&mut raw) }.is_err()
                 || CoTaskMemPWSTR::from(raw).to_string() != TARGET
             {
+                mark("workflow-native-document-rejected");
                 return;
             }
             let done = ExecuteScriptCompletedHandler::create(Box::new(move |status, raw| {
@@ -489,14 +540,35 @@ async fn projection_read(
                     s.document.as_ref() == Some(&adoc)
                         && s.scope.as_ref().map(|(seen, _)| seen) == Some(&ascope)
                 });
-                let _ = tx.send(
-                    (status.is_ok() && current && raw.len() <= cap && raw != "null").then_some(raw),
-                );
+                let failure = if !status.is_ok() {
+                    Some("workflow-native-callback-error")
+                } else if !current {
+                    Some("workflow-native-callback-stale")
+                } else if raw.len() > cap {
+                    Some("workflow-native-result-too-large")
+                } else if raw == "null" {
+                    Some("workflow-native-result-null")
+                } else if workflow {
+                    match raw.as_str() {
+                        r#""workflow-bridge-missing""# => Some("workflow-bridge-missing"),
+                        r#""workflow-projection-null""# => Some("workflow-projection-null"),
+                        r#""workflow-projection-exception""# => Some("workflow-projection-exception"),
+                        _ => None,
+                    }
+                } else {
+                    None
+                };
+                if let Some(failure) = failure {
+                    mark(failure);
+                } else {
+                    mark("workflow-native-result-present");
+                }
+                let _ = tx.send(failure.is_none().then_some(raw));
                 Ok(())
             }));
             let source = CoTaskMemPWSTR::from(script.as_str());
-            unsafe {
-                let _ = core.ExecuteScript(*source.as_ref().as_pcwstr(), &done);
+            if unsafe { core.ExecuteScript(*source.as_ref().as_pcwstr(), &done) }.is_err() {
+                mark("workflow-native-dispatch-error");
             }
         })
         .map_err(|_| "无法读取当前归档页")?;
@@ -675,8 +747,13 @@ impl NativeViewer {
         input: crate::lan_web::Projection,
     ) -> Option<crate::lan_web::ProjectOutput> {
         use crate::lan_web::{ProjectOutput, Projection};
-        let _exclusive = self.busy.try_lock().ok()?;
+        let workflow = matches!(input, Projection::Workflows { .. });
+        let Ok(_exclusive) = self.busy.try_lock() else {
+            if workflow { mark_workflow_phase("workflow-native-busy"); }
+            return None;
+        };
         if !self.leased() {
+            if workflow { mark_workflow_phase("workflow-native-owner-rejected"); }
             return None;
         }
         let Some(table) = self.table.as_ref() else {
@@ -777,9 +854,19 @@ impl NativeViewer {
                     .map(ProjectOutput::Index)
             }
             Projection::Workflows { offset, revision } => {
-                let raw = self.project_command(serde_json::json!({"kind":"project-workflows","cursor":{"offset":offset,"revision":revision}}), 256 * 1024).await?;
-                WorkflowIndex::checked(raw.as_bytes(), &self.scope.project_id, offset, revision)
-                    .map(ProjectOutput::Workflows)
+                mark_workflow_phase("workflow-native-command-entered");
+                let Some(raw) = self.project_command(serde_json::json!({"kind":"project-workflows","cursor":{"offset":offset,"revision":revision}}), 256 * 1024).await else {
+                    mark_workflow_phase("workflow-native-bridge-rejected");
+                    return None;
+                };
+                let output = WorkflowIndex::checked(raw.as_bytes(), &self.scope.project_id, offset, revision)
+                    .map(ProjectOutput::Workflows);
+                mark_workflow_phase(if output.is_some() {
+                    "workflow-native-result-verified"
+                } else {
+                    "workflow-native-parser-rejected"
+                });
+                output
             }
             Projection::Rows {
                 artifact_id,
