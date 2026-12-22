@@ -1,0 +1,20 @@
+# Optional dedicated workflow. This fixture does not alter a release gate.
+name: DKDS disposable Windows Tailscale read-only witness
+on:
+  workflow_dispatch:
+  push:
+    branches: [feat/tauri-rust-desktop]
+permissions:
+  contents: read
+jobs:
+  disconnected-local-read:
+    if: github.repository == 'davidkane0526/DK-Data-Studio' && github.ref == 'refs/heads/feat/tauri-rust-desktop' && (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[tailscale-hosted-local-proof]'))
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify default-permission local daemon, without login
+        shell: pwsh
+        run: ./scripts/tailscale-proof/Run-HostedTailscaleLocalProof.ps1

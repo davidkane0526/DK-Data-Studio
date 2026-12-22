@@ -20,13 +20,79 @@ async function until(fn,ms,label){
  do{const value=await fn();if(value)return value;await sleep(200);}while(Date.now()<t);
  throw Error(label+' timed out');
 }
-async function targets(port){
+const bootStages=['rust-entry','before-tauri-run','tauri-builder-returned','host-setup',
+ 'native-project-owner-observer-installed','native-project-mirror-bootstrap-registered',
+ 'native-project-owner-document-attested','entry-navigation','web-js-entry','web-project-mounted',
+ 'web-workspace-ready','workspace-ready','custom-frame-shown'];
+function readBoot(traceFile){
  try{
-  const r=await fetch('http://127.0.0.1:'+port+'/json/list',{signal:AbortSignal.timeout(800)});
-  if(!r.ok)return [];
-  return (await r.json()).filter(t=>t.type==='page'&&typeof t.url==='string'&&
-    new RegExp('^ws://127\\.0\\.0\\.1:'+port+'/devtools/page/[a-zA-Z0-9-]+$').test(t.webSocketDebuggerUrl||''));
- }catch{return [];}
+  const f=fs.openSync(traceFile,'r');
+  let text;
+  try{
+   const bytes=Buffer.alloc(32768);
+   text=bytes.subarray(0,fs.readSync(f,bytes,0,bytes.length,0)).toString('utf8');
+  }finally{fs.closeSync(f);}
+  const times={};
+  for(const line of text.split(/\r?\n/)){
+   const [stage,ms]=line.split('\t');
+   if(bootStages.includes(stage)&&/^\d{1,7}$/.test(ms||'')&&!(stage in times))times[stage]=Number(ms);
+  }
+  return {trace:true,times};
+ }catch{return {trace:false,times:{}};}
+}
+function targetSocket(target,port){
+ if(!target||typeof target.webSocketDebuggerUrl!=='string'||target.webSocketDebuggerUrl.length>256)return null;
+ try{
+  const ws=new URL(target.webSocketDebuggerUrl);
+  if(ws.protocol!=='ws:'||!['127.0.0.1','localhost','[::1]'].includes(ws.hostname)||ws.port!==String(port)||
+     ws.username||ws.password||ws.search||ws.hash||!/^\/devtools\/page\/[A-Za-z0-9-]{1,128}$/.test(ws.pathname))return null;
+  return 'ws://127.0.0.1:'+port+ws.pathname;
+ }catch{return null;}
+}
+function originClass(value){
+ if(value===APP_URL)return 'expectedOwner';
+ if(value==='about:blank')return 'inert';
+ try{
+  const u=new URL(value);
+  if(u.hostname==='tauri.localhost'||(u.protocol==='tauri:'&&u.hostname==='localhost'))return 'otherAppDocument';
+  if(['127.0.0.1','localhost','[::1]'].includes(u.hostname))return 'otherLoopback';
+  return 'other';
+ }catch{return 'invalid';}
+}
+function summarizeDescriptors(rows,port){
+ const summary={total:rows.length,expectedOwner:0,inert:0,otherAppDocument:0,otherLoopback:0,other:0,invalid:0,
+  page:0,webview:0,otherType:0,acceptedWs:0,rejectedWs:0,exactTitle:0};
+ for(const t of rows){
+  summary[originClass(typeof t?.url==='string'?t.url:'')]++;
+  summary[t?.type==='page'?'page':t?.type==='webview'?'webview':'otherType']++;
+  summary[targetSocket(t,port)?'acceptedWs':'rejectedWs']++;
+  if(t?.title==='DK Data Studio')summary.exactTitle++;
+ }
+ return summary;
+}
+function descriptorsToTargets(rows,port,allowWebview=false){
+ return rows.flatMap(t=>{
+  if(!t||typeof t.url!=='string'||(t.type!=='page'&&!(allowWebview&&t.type==='webview')))return [];
+  const socket=targetSocket(t,port);return socket?[{...t,webSocketDebuggerUrl:socket}]:[];
+ });
+}
+async function inspectTargets(port){
+ try{
+  const r=await fetch('http://127.0.0.1:'+port+'/json/list',{redirect:'error',signal:AbortSignal.timeout(800)});
+  if(!r.ok||!r.body)return {probe:'http-error',rows:[]};
+  const reader=r.body.getReader();const chunks=[];let size=0;
+  while(true){
+   const {done,value}=await reader.read();if(done)break;
+   size+=value.length;
+   if(size>128*1024){void reader.cancel().catch(()=>{});return {probe:'too-large',rows:[]};}
+   chunks.push(Buffer.from(value));
+  }
+  const rows=JSON.parse(Buffer.concat(chunks).toString('utf8'));
+  return Array.isArray(rows)&&rows.length<=32?{probe:'ok',rows}:{probe:'bad-shape',rows:[]};
+ }catch{return {probe:'unreachable-or-invalid',rows:[]};}
+}
+async function targets(port){
+ return descriptorsToTargets((await inspectTargets(port)).rows,port);
 }
 async function session(target){
  let id=0;
@@ -79,7 +145,7 @@ async function main(){
  const edgeExe=path.join(process.env['ProgramFiles(x86)'],'Microsoft','Edge','Application','msedge.exe');
  if(!fs.existsSync(edgeExe))throw Error('Windows Edge unavailable');
  // Do not inspect or change the default user's browser or any OS association.
- const edgeProfile=freshDir(root,'edge'),webviewProfile=freshDir(root,'wv2'),appRoam=freshDir(root,'roaming'),appLocal=freshDir(root,'local');
+ const edgeProfile=freshDir(root,'edge'),webviewProfile=freshDir(root,'wv2'),appRoam=freshDir(root,'roaming'),appLocal=freshDir(root,'local'),traceDir=freshDir(root,'trace');
  const wvDebug=await freePort(),edgeDebug=await freePort(),lan=await freePort();
  let host,edge,owned,browser,view,viewKey='';
  try{
@@ -90,16 +156,45 @@ async function main(){
   native(edge.pid,'VerifyDebugListener',{Port:edgeDebug,Profile:edgeProfile});
   browser=await session(blank);
   host=spawn(exe,['--experimental-lan-current-project','--experimental-lan-committed-mirror','--experimental-lan-project-index','--diagnose-startup'],{
-   stdio:'ignore',windowsHide:false,env:{...process.env,APPDATA:appRoam,LOCALAPPDATA:appLocal,WEBVIEW2_USER_DATA_FOLDER:webviewProfile,DKDS_FIXTURE_EDGE_PROFILE:edgeProfile,
+   stdio:['ignore','ignore','pipe'],windowsHide:false,env:{...process.env,APPDATA:appRoam,LOCALAPPDATA:appLocal,
+    TEMP:traceDir,TMP:traceDir,WEBVIEW2_USER_DATA_FOLDER:webviewProfile,DKDS_FIXTURE_EDGE_PROFILE:edgeProfile,
     WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS:'--remote-debugging-address=127.0.0.1 --remote-debugging-port='+wvDebug}
   });
-  const app=await until(async()=>{if(host.exitCode!==null)throw Error('Actual native host exited');
-    const rows=(await targets(wvDebug)).filter(t=>t.url===APP_URL&&t.title==='DK Data Studio');
-    if(rows.length>1)throw Error('Ambiguous owned WebView');return rows[0];
-  },54000,'Actual opt-in owner page');
-  native(host.pid,'VerifyDebugListener',{Port:wvDebug,Profile:webviewProfile});
-  owned=await session(app);
-  await until(()=>owned.value('!!window.__dkdsLanProofFixture&&document.readyState==="complete"'),15000,'Real Core Store fixture ready');
+  const traceFile=path.join(traceDir,'dkds-startup-'+host.pid+'.tsv');
+  const browserOutput={debugListenerMentioned:false,nonDefaultProfileRequired:false};
+  host.stderr?.on('data',data=>{
+   const line=data.toString('utf8').slice(0,4096);
+   if(/DevTools listening/i.test(line))browserOutput.debugListenerMentioned=true;
+   if(/remote debugging requires a non-default data directory/i.test(line))browserOutput.nonDefaultProfileRequired=true;
+  });
+  let lastProbe='not-started',lastSummary=summarizeDescriptors([],wvDebug);
+  let debugOwnership=false;
+  const diagnostics=()=>console.log('Native owner startup diagnostics '+JSON.stringify({
+   processExited:host.exitCode!==null,trace:readBoot(traceFile),cdp:lastProbe,
+   descriptors:lastSummary,browserOutput,debugOwnership
+  }));
+  try{
+   const app=await until(async()=>{
+     if(host.exitCode!==null)throw Error('Actual native host exited before owner attestation');
+     const inspected=await inspectTargets(wvDebug);
+     lastProbe=inspected.probe;
+     lastSummary=summarizeDescriptors(inspected.rows,wvDebug);
+     const boot=readBoot(traceFile).times;
+     const rows=descriptorsToTargets(inspected.rows,wvDebug,true).filter(t=>t.url===APP_URL);
+     if(rows.length>1)throw Error('Ambiguous owned WebView');
+     return ['native-project-owner-observer-installed','native-project-mirror-bootstrap-registered',
+       'native-project-owner-document-attested','workspace-ready'].every(key=>key in boot)?rows[0]:null;
+   },90000,'Attested opt-in owner document, workspace readiness and owned debug target');
+   native(host.pid,'VerifyDebugListener',{Port:wvDebug,Profile:webviewProfile});
+   debugOwnership=true;
+   owned=await session(app);
+   await until(()=>owned.value('window===window.top&&location.href==='+JSON.stringify(APP_URL)+
+     '&&!!window.__dkdsLanProofFixture&&document.readyState==="complete"'),15000,'Real Core Store fixture ready');
+   diagnostics();
+  }catch(error){
+   diagnostics();
+   throw error;
+  }
   const sample=()=>owned.value('window.__dkdsLanProofFixture.snapshot()');
   const seed=await sample();
   assert.ok(seed?.privateIntact&&seed.tables.length===9&&seed.last===8102,'Owned current Store seed incorrect');
@@ -199,7 +294,9 @@ async function main(){
   for(const p of [host,edge])if(p?.pid&&p.exitCode===null)spawnSync('taskkill',['/pid',String(p.pid),'/t','/f'],{stdio:'ignore'});
  }
 }
-main().catch(err=>{
+if(require.main===module)main().catch(err=>{
  const s=String(err?.message||'Proof failed').replace(/(?:view|key)=[A-Za-z0-9]+/gi,'[redacted]').replace(/\b[a-f0-9]{48}\b/gi,'[redacted]');
  console.error(s.slice(0,700));process.exitCode=1;
 });
+
+module.exports={targetSocket,originClass,summarizeDescriptors,descriptorsToTargets,readBoot};
