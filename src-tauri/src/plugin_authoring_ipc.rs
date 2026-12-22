@@ -208,8 +208,19 @@ pub(crate) async fn plugin_js_draft_export(
             .map(|root| root.join("output").join("generated.js.fixture.dkplugin"));
         let display = path.to_string_lossy();
         let display = display.strip_prefix(r"\\?\").unwrap_or(&display);
-        let exact = expected.as_ref().is_some_and(|target| display.eq_ignore_ascii_case(&target.to_string_lossy()));
+        let lexical_exact = expected.as_ref().is_some_and(|target| display.eq_ignore_ascii_case(&target.to_string_lossy()));
+        js_export_proof_trace(if lexical_exact {"path_lexical_expected"} else {"path_lexical_other"});
+        let actual_parent = path.parent().and_then(|parent| std::fs::canonicalize(parent).ok());
+        let expected_parent = expected.as_ref().and_then(|target| target.parent()).and_then(|parent| std::fs::canonicalize(parent).ok());
+        let same_parent = match (&actual_parent,&expected_parent) {
+            (Some(actual),Some(expected)) if actual.to_string_lossy().eq_ignore_ascii_case(&expected.to_string_lossy()) => {
+                js_export_proof_trace("parent_canonical_expected"); true
+            }
+            (Some(_),Some(_)) => { js_export_proof_trace("parent_canonical_other"); false }
+            _ => { js_export_proof_trace("parent_canonical_unavailable"); false }
+        };
         let filename = path.file_name().and_then(|v| v.to_str());
+        let exact = same_parent && filename == Some("generated.js.fixture.dkplugin");
         js_export_proof_trace(if filename == Some("generated.js.fixture.dkplugin") {
             "name_expected"
         } else if filename == Some("generated.js.fixture.dkplugin.dkplugin") {

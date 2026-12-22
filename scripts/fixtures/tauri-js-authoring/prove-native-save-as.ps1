@@ -49,6 +49,12 @@ public static class JsNativeProof {
   }
   [StructLayout(LayoutKind.Sequential)] struct MOUSE { public int dx,dy; public uint data,flags,time; public UIntPtr extra; }
   [StructLayout(LayoutKind.Sequential)] struct INPUT { public uint type; public MOUSE mouse; }
+  [StructLayout(LayoutKind.Sequential)] struct KEYBOARD { public ushort vk,scan; public uint flags,time; public UIntPtr extra; }
+  [StructLayout(LayoutKind.Explicit)] struct INPUTVALUE {
+    [FieldOffset(0)] public MOUSE mouse;
+    [FieldOffset(0)] public KEYBOARD keyboard;
+  }
+  [StructLayout(LayoutKind.Sequential)] struct KEYINPUT { public uint type; public INPUTVALUE value; }
   private delegate bool EnumProc(IntPtr h, IntPtr p);
   [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc cb, IntPtr x);
   [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr parent,EnumProc cb,IntPtr x);
@@ -66,6 +72,8 @@ public static class JsNativeProof {
   [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] static extern bool SetCursorPos(int x,int y);
   [DllImport("user32.dll")] static extern uint SendInput(uint n,INPUT[] input,int size);
+  [DllImport("user32.dll",EntryPoint="SendInput")] static extern uint SendKeyboardInput(uint n,KEYINPUT[] input,int size);
+  [DllImport("user32.dll")] static extern short GetAsyncKeyState(int key);
   [DllImport("user32.dll")] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr value);
   [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern int GetWindowText(IntPtr h,StringBuilder t,int n);
   [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr h,StringBuilder t,int n);
@@ -230,6 +238,32 @@ public static class JsNativeProof {
       throw new InvalidOperationException("Exact native chooser action is not available.");
     return matches[0];
   }
+  static KEYINPUT Key(ushort vk,ushort scan,uint flags){
+    return new KEYINPUT{type=1,value=new INPUTVALUE{keyboard=new KEYBOARD{vk=vk,scan=scan,flags=flags}}};
+  }
+  // Save As's shell combo can retain WM_SETTEXT text without updating its
+  // native filename model. Use real keyboard input only to the exact owned,
+  // focused Save As edit. No activation, generic key or alternate editor.
+  static void TypeSaveAsFilename(IntPtr owner,uint ownerPid,IntPtr dialog,uint pid,string[] titles,IntPtr edit,string value){
+    RequireNativeFileName(owner,ownerPid,dialog,pid,titles,edit,true);
+    if(SaveAsFocus(dialog)!="edit"||Marshal.SizeOf<KEYINPUT>()!=Marshal.SizeOf<INPUT>())
+      throw new InvalidOperationException("Exact Save As edit is not focused.");
+    foreach(int key in new[]{0x10,0x11,0x12,0x5B,0x5C})
+      if((GetAsyncKeyState(key)&0x8000)!=0)throw new InvalidOperationException("Unexpected keyboard modifier.");
+    var keys=new List<KEYINPUT>{Key(0x11,0,0),Key(0x41,0,0),Key(0x41,0,2),Key(0x11,0,2)};
+    foreach(char ch in value){keys.Add(Key(0,ch,4));keys.Add(Key(0,ch,6));}
+    RequireNativeFileName(owner,ownerPid,dialog,pid,titles,edit,true);
+    if(SaveAsFocus(dialog)!="edit")throw new InvalidOperationException("Save As edit focus changed.");
+    if(SendKeyboardInput((uint)keys.Count,keys.ToArray(),Marshal.SizeOf<KEYINPUT>())!=(uint)keys.Count)
+      throw new InvalidOperationException("Save As filename keystrokes were incomplete.");
+    for(int attempt=0;attempt<100;attempt++){
+      RequireNativeFileName(owner,ownerPid,dialog,pid,titles,edit,true);
+      if(SaveAsFocus(dialog)!="edit")throw new InvalidOperationException("Save As edit focus changed while typing.");
+      if(ReadExactControlText(edit,2050)==value)return;
+      System.Threading.Thread.Sleep(20);
+    }
+    throw new InvalidOperationException("Typed Save As filename did not match exactly.");
+  }
   public static void ChooseNativeFileNames(IntPtr owner,uint ownerPid,IntPtr dialog,uint pid,string[] titles,IntPtr edit,string value,string[] labels,bool saveAs){
     if(String.IsNullOrEmpty(value)||value.Length>2048||value.IndexOfAny(new[]{'\0','\r','\n'})>=0)
       throw new InvalidOperationException("Fixture file-name input rejected.");
@@ -239,9 +273,12 @@ public static class JsNativeProof {
       RequireNativeFileName(owner,ownerPid,dialog,pid,titles,edit,saveAs);
       var button=RequireChooserButton(dialog,labels);
       RequireNativeFileName(owner,ownerPid,dialog,pid,titles,edit,saveAs);
-      UIntPtr result;
-      if(SendEditSet(edit,0x000C,UIntPtr.Zero,value,0x23,1500,out result)==IntPtr.Zero||result==UIntPtr.Zero)
-        throw new InvalidOperationException("Native filename input failed.");
+      if(saveAs)TypeSaveAsFilename(owner,ownerPid,dialog,pid,titles,edit,value);
+      else{
+        UIntPtr result;
+        if(SendEditSet(edit,0x000C,UIntPtr.Zero,value,0x23,1500,out result)==IntPtr.Zero||result==UIntPtr.Zero)
+          throw new InvalidOperationException("Native filename input failed.");
+      }
       RequireNativeFileName(owner,ownerPid,dialog,pid,titles,edit,saveAs);
       if(ReadExactControlText(edit,2050)!=value)
         throw new InvalidOperationException("Native filename input readback mismatch.");
@@ -570,7 +607,7 @@ try {
       doubleExtension=(Test-Path -LiteralPath ($target+'.dkplugin') -PathType Leaf)
     })))
     if(Test-Path -LiteralPath $stdout){
-      Get-Content -LiteralPath $stdout | Where-Object {$_ -cmatch '^JS_EXPORT_PROOF (dialog_requested|dialog_cancelled|dialog_accepted|not_local_path|name_expected|name_double_extension|name_other|path_unexpected|path_expected|lease_rejected|persist_failed|persist_succeeded)$'} | Select-Object -Last 12
+      Get-Content -LiteralPath $stdout | Where-Object {$_ -cmatch '^JS_EXPORT_PROOF (dialog_requested|dialog_cancelled|dialog_accepted|not_local_path|name_expected|name_double_extension|name_other|path_unexpected|path_expected|path_lexical_expected|path_lexical_other|parent_canonical_expected|parent_canonical_other|parent_canonical_unavailable|lease_rejected|persist_failed|persist_succeeded)$'} | Select-Object -Last 12
     }
   }
   # Only bounded fixed proof labels; not dialog paths or UI text.

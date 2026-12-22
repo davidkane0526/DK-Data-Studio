@@ -82,5 +82,23 @@ test('native export failure parser has one intact marker filter and fixture clea
  assert.equal((script.match(/^} finally \{/gm)||[]).length,1);
  assert.equal((script.match(/^  # Only bounded fixed proof labels;/gm)||[]).length,1);
  assert.equal((script.match(/^  Remove-Item -LiteralPath \$root -Recurse -Force/gm)||[]).length,1);
- assert.match(script,/^\s*Get-Content -LiteralPath \$stdout \| Where-Object \{\$_ -cmatch '\^JS_EXPORT_PROOF \(dialog_requested\|dialog_cancelled\|dialog_accepted\|not_local_path\|name_expected\|name_double_extension\|name_other\|path_unexpected\|path_expected\|lease_rejected\|persist_failed\|persist_succeeded\)\$'\} \| Select-Object -Last 12$/m);
+ assert.match(script,/^\s*Get-Content -LiteralPath \$stdout \| Where-Object \{\$_ -cmatch '\^JS_EXPORT_PROOF \(dialog_requested\|dialog_cancelled\|dialog_accepted\|not_local_path\|name_expected\|name_double_extension\|name_other\|path_unexpected\|path_expected\|path_lexical_expected\|path_lexical_other\|parent_canonical_expected\|parent_canonical_other\|parent_canonical_unavailable\|lease_rejected\|persist_failed\|persist_succeeded\)\$'\} \| Select-Object -Last 12$/m);
+});
+
+test('Save As types only the verified exact focused edit, and accepts only the canonical fixture parent',()=>{
+ const typing=script.slice(script.indexOf('static void TypeSaveAsFilename('),script.indexOf('public static void ChooseNativeFileNames('));
+ assert.match(typing,/RequireNativeFileName\(owner,ownerPid,dialog,pid,titles,edit,true\)/);
+ assert.equal((typing.match(/SaveAsFocus\(dialog\)!="edit"/g)||[]).length,3);
+ assert.match(typing,/Marshal\.SizeOf<KEYINPUT>\(\)!=Marshal\.SizeOf<INPUT>\(\)/);
+ assert.match(typing,/GetAsyncKeyState\(key\)&0x8000/);
+ assert.match(typing,/new List<KEYINPUT>\{Key\(0x11,0,0\),Key\(0x41,0,0\),Key\(0x41,0,2\),Key\(0x11,0,2\)\}/);
+ assert.match(typing,/foreach\(char ch in value\)\{keys\.Add\(Key\(0,ch,4\)\);keys\.Add\(Key\(0,ch,6\)\);\}/);
+ assert.match(typing,/SendKeyboardInput\([\s\S]*ReadExactControlText\(edit,2050\)==value/);
+ assert.doesNotMatch(typing,/SendEditSet|SetForegroundWindow/);
+ assert.match(script,/if\(saveAs\)TypeSaveAsFilename\(owner,ownerPid,dialog,pid,titles,edit,value\);\s*else\{[\s\S]*SendEditSet/);
+ const native=read('src-tauri/src/plugin_authoring_ipc.rs');
+ assert.match(native,/actual_parent = path\.parent\(\)\.and_then\(\|parent\| std::fs::canonicalize\(parent\)\.ok\(\)\)/);
+ assert.match(native,/expected_parent = expected\.as_ref\(\)[\s\S]*std::fs::canonicalize\(parent\)\.ok\(\)/);
+ assert.match(native,/let exact = same_parent && filename == Some\("generated\.js\.fixture\.dkplugin"\);/);
+ assert.match(native,/parent_canonical_unavailable"\); false/);
 });
