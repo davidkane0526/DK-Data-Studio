@@ -24,7 +24,15 @@ function replaceInFactory(runtime,id,instrument){
 function instrumentRuntime(runtime){
  let text=replaceInFactory(runtime,'app/project-tabs-history',replaceOnce=>{
   replaceOnce('let activation={};','let activation={},dkdsMountGeneration=0;');
-  replaceOnce('function mountProjectTab(t){\n  activation={};','function mountProjectTab(t){\n  activation={};\n  dkdsMountGeneration++;');
+  replaceOnce('async function prepareApplicationClose(signal){',`async function prepareApplicationClose(signal){
+  const closeTrace=window.__dkdsCloseTrail;
+  if(closeTrace)closeTrace.guard='entered';`);
+  replaceOnce('  if(dirty.length){',`  if(closeTrace){closeTrace.dirty=dirty.length;closeTrace.guard=dirty.length?'dirty-prompt':'clean';}
+  if(dirty.length){`);
+  replaceOnce('  const results=await Promise.all(checks);',`  if(closeTrace)closeTrace.guard='waiting-vetoes';
+  const results=await Promise.all(checks);
+  if(closeTrace)closeTrace.guard='vetoes-settled';`);
+  replaceOnce('  ownerMount++;','  ownerMount++;\n  dkdsMountGeneration++;');
   replaceOnce('function captureProjectScope(){', `Object.defineProperty(window,'__dkdsCoreMountWitness',{value:Object.freeze({
  current(){
   const tab=activeProjectTab(),current=captureProjectScope();
@@ -68,6 +76,21 @@ if(main.url!=='src/index.html'||main.visible!==false)throw Error('Unexpected bun
 const overlay={identifier:'com.dk.datastudio.mainmountfixture',app:{windows:conf.app.windows.map(w=>w===main?{...w,url:'about:blank'}:w)}};
 fs.writeFileSync(path.resolve(process.argv[2]),JSON.stringify(overlay),{flag:'wx'});
 fs.writeFileSync(runtime,text);
+ const closeFile='dist/tauri-web/src/core/host/tauri-close-host.js';
+ let close=fs.readFileSync(closeFile,'utf8').replace(/\r\n/g,'\n');
+ const patch=(a,b)=>{
+  if(close.split(a).length!==2)throw Error('Close bridge seam must be unique');
+  close=close.replace(a,b);
+ };
+ patch('  let guard=null,pending=null;',`  let guard=null,pending=null;
+  const trail={bridge:'loaded',guard:'not-entered',dirty:null,reply:'not-sent',updateCheck:'disabled-fixture'};
+  Object.defineProperty(win,'__dkdsCloseTrail',{value:trail});`);
+ patch('    guard=check;',`    guard=check;
+    trail.bridge='guard-installed';`);
+ patch("    if(pending?.token===token)return;","    trail.bridge='normal-request-entered';\n    if(pending?.token===token)return;");
+ patch("    try{await invoke('project_close_response',{token,allow});}catch{}",
+  "    trail.reply=allow?'invoking-allow':'invoking-deny';\n    try{await invoke('project_close_response',{token,allow});trail.reply='ack';}catch{trail.reply='ipc-error';}");
+ fs.writeFileSync(closeFile,close);
 }
 if(require.main===module)stage();
 module.exports={instrumentRuntime};

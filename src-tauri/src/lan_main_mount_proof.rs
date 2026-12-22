@@ -319,6 +319,58 @@ pub(crate) fn start(app: &AppHandle) -> tauri::Result<()> {
             let first = frame.lock().unwrap().trusted.unwrap();
             println!("Fixture native first completion id={first}");
             let first_mount = one_mount(&window, &frame, first);
+            if std::env::var("DKDS_NATIVE_MOUNT_CLOSE_TRIAL").as_deref() == Ok("1") {
+                const CLOSE_DOM: &str = r#"(() => {
+                  if(location.href!=='http://tauri.localhost/src/index.html'||window.top!==window)return null;
+                  const d=window.__dkdsCloseTrail;
+                  if(!d)return null;
+                  const pick=(v,options)=>options.includes(v)?v:'unexpected';
+                  const visibleUnsavedPrompt=Array.from(document.querySelectorAll('.dkds-dialog[aria-modal=true]'))
+                    .slice(0,8).some(e=>e.getBoundingClientRect().width>0&&e.textContent.includes('退出 DK Data Studio？'));
+                  return {bridge:pick(d.bridge,['loaded','guard-installed','normal-request-entered']),
+                    guard:pick(d.guard,['not-entered','entered','dirty-prompt','clean','waiting-vetoes','vetoes-settled']),
+                    dirty:Number.isInteger(d.dirty)&&d.dirty>=0&&d.dirty<=128?d.dirty:null,
+                    reply:pick(d.reply,['not-sent','invoking-allow','invoking-deny','ack','ipc-error']),
+                    updateCheck:pick(d.updateCheck,['disabled-fixture']),visibleUnsavedPrompt};
+                })()"#;
+                // Wait for the real native WorkspaceReady receipt, not just the JS mount.
+                let trace = std::env::temp_dir().join(format!("dkds-startup-{}.tsv", std::process::id()));
+                let ready_deadline = Instant::now() + Duration::from_secs(8);
+                let ready_observed = loop {
+                    if let Ok(file) = std::fs::File::open(&trace) {
+                        use std::io::{BufRead, BufReader, Read};
+                        if BufReader::new(file.take(24 * 1024)).lines().take(120).map_while(Result::ok)
+                            .any(|line| line.strip_prefix("workspace-ready\t")
+                                .is_some_and(|tail| {
+                                    let fields: Vec<_> = tail.split('\t').collect();
+                                    fields.len() == 2 && fields.iter().all(|v| !v.is_empty() &&
+                                        v.len() <= 16 && v.bytes().all(|b| b.is_ascii_digit()))
+                                })) {
+                            break Instant::now();
+                        }
+                    }
+                    assert!(Instant::now() < ready_deadline, "Missing native workspace-ready receipt; no close requested");
+                    std::thread::sleep(Duration::from_millis(20));
+                };
+                println!("Fixture close trial observed native workspace-ready.");
+                let close_at = ready_observed + Duration::from_secs(20);
+                // Probe the fixed document before the scheduled close, not after starting the deadline.
+                std::thread::sleep(Duration::from_secs(18));
+                let before = query(&window, &frame, first, CLOSE_DOM);
+                assert_eq!(before["bridge"], "guard-installed");
+                println!("Fixture close trial before normal close: {before}");
+                assert!(Instant::now() < close_at, "Native close probe missed the comparable deadline; no close requested");
+                std::thread::sleep(close_at.saturating_duration_since(Instant::now()));
+                println!("Fixture native close request after readiness: {}ms", ready_observed.elapsed().as_millis());
+                window.close().expect("queue original native window close event");
+                for delay in [1, 2, 4] {
+                    std::thread::sleep(Duration::from_secs(delay));
+                    let after = query(&window, &frame, first, CLOSE_DOM);
+                    println!("Fixture close trial after normal close: {after}");
+                }
+                panic!("Native normal close did not exit the fixture; no prompt answered or permission bypassed");
+            }
+
             verify_updater_dom(&window, &frame, first, &exit.package_info().version.to_string());
             let a = first_mount["tabId"].as_str().unwrap();
             let transitions = query(
