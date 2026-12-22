@@ -17,7 +17,7 @@ jobs:
           path: fixture
       - uses: actions/checkout@v4
         with:
-          ref: f476389ce53a2f287282f1a77cfb0e4cecf0ba67
+          ref: 99e10194a11e095f9374572be9ca9d05362ce9df
           persist-credentials: false
           path: folder-electron-app
       - uses: actions/setup-node@v4
@@ -45,7 +45,7 @@ jobs:
               node node_modules/electron/install.js
             }
             if (!(Test-Path -LiteralPath $electronExe)) { throw 'Pinned Electron install did not provide the Windows executable.' }
-            node --test tests/data-folder-grants.test.cjs tests/folder-io-runtime.test.cjs
+            node --test tests/data-folder-grants.test.cjs tests/folder-io-runtime.test.cjs tests/folder-import-bundle.test.cjs
             node $stage
             node scripts/prepare-dev-start.js
             npm run styles:build
