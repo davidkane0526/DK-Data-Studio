@@ -1,7 +1,7 @@
 (() => {
   'use strict';
   const win=window;
-  if(!win.DKDSTauriProjectHost||typeof win.__TAURI__?.core?.invoke!=='function')return;
+  if((!win.DKDSTauriProjectHost&&win.DKDSTauriActivityHost?.child!==true)||typeof win.__TAURI__?.core?.invoke!=='function')return;
   const intent=win.DKDSNativeUserIntent.createController();
   win.DKDSNativeUserIntent.install(intent);
   const clipboard=Object.freeze({

@@ -6,13 +6,13 @@ const sdkVersion=require('../sdk/contract.json').sdkVersion;
 const sdkName=`DKDS-SDK-${sdkVersion}.zip`;
 const sdkButtonId='pluginManagerExportSdkBtn';
 
-function fixture({tauri=true,fail=false,missingSdkBridge=false,sdkResult={name:sdkName,sdkVersion}}={}){
+function fixture({tauri=true,fail=false,missingSdkBridge=false,sdkResult={name:sdkName,sdkVersion},child=false}={}){
   const calls=[],listeners={},fallback=[],statuses=[],controls=new Map();
   const window={electronAPI:{saveText:o=>{fallback.push(o);return 'web://old.csv';},
     saveBase64:o=>{fallback.push(o);return 'web://old.png';},
     exportSdkBundle:(...args)=>{assert.deepEqual(args,[]);fallback.push('sdk');return {name:sdkName,sdkVersion};}}};
   if(tauri){
-    window.DKDSTauriProjectHost={};
+    if(child)window.DKDSTauriActivityHost={child:true};else window.DKDSTauriProjectHost={};
     window.__TAURI__={core:{invoke:async(name,args)=>{
       calls.push({name,args});
       if(fail)throw Error('destination already exists');
@@ -28,7 +28,7 @@ function fixture({tauri=true,fail=false,missingSdkBridge=false,sdkResult={name:s
   }
   const document={
     addEventListener:(type,callback)=>{listeners[type]=callback;},
-    querySelector:selector=>selector==='#pluginManagerList'?null:control(selector.slice(1))
+    querySelector:selector=>['#pluginManagerList','#pluginManagerPage'].includes(selector)?null:control(selector.slice(1))
   };
   const context=vm.createContext({window,document,console});
   function load(rel){
@@ -45,7 +45,7 @@ function fixture({tauri=true,fail=false,missingSdkBridge=false,sdkResult={name:s
     listeners.click?.(event);
     return event;
   };
-  return {io:window.DKDSIO,calls,fallback,statuses,click,sdkButton:control(sdkButtonId)};
+  return {io:window.DKDSIO,window,calls,fallback,statuses,click,sdkButton:control(sdkButtonId)};
 }
 test('Tauri CSV reaches the native chooser only after a trusted, single-use export action',async()=>{
   const {io,calls,fallback,click}=fixture();
@@ -119,4 +119,19 @@ test('Tauri seals the canonical SDK ZIP without making it a renderer download',(
     createHash('sha256').update(zip).digest('hex')
   );
   assert.equal(fs.existsSync(path.join(dist,'tauri-web/src/generated/dkds-sdk-export.zip')),false);
+});
+
+test('TOP chart/data export requires trusted single-use Unit action, never grants SDK export',async()=>{
+  const f=fixture({child:true});
+  assert.equal(await f.io.csv.save('Vd,Id\n1,-2','run.csv'),false);
+  f.click(false);assert.equal(await f.io.csv.save('Vd,Id\n1,-2','run.csv'),false);
+  f.click();assert.equal(await f.io.csv.save('Vd,Id\n1,-2','run.csv'),'C:/tmp/result');
+  assert.equal(await f.io.csv.save('Vd,Id\n1,-2','run.csv'),false);
+  f.click();assert.equal(await f.io.saveBase64({defaultName:'plot.png',base64:'AQI='}),'C:/tmp/result');
+  assert.equal(f.window.DKDSTauriExportHost.exportSdkBundle,undefined);
+  assert.deepEqual(f.calls.map(row=>row.name),['export_save','export_save']);
+  assert.deepEqual(f.fallback,[]);
+  const acl=JSON.parse(fs.readFileSync(path.join(__dirname,'../src-tauri/capabilities/dedicated-activity.json'),'utf8'));
+  assert.ok(acl.permissions.includes('allow-export-save'));assert.ok(acl.permissions.includes('allow-clipboard-write-text'));
+  assert.ok(!acl.permissions.includes('allow-sdk-export'));
 });

@@ -67,7 +67,9 @@ pub(crate) fn persist_new(path: &Path, ext: &str, payload: &[u8]) -> Result<Stri
 
 #[tauri::command]
 pub async fn export_save(app: AppHandle, window: WebviewWindow, request: ExportRequest) -> Result<Option<String>> {
-    crate::local_main(&window)?;
+    let child=window.label()!="main";
+    if child {crate::activity_windows::validate_manual_io_child(&window,true,false)?;}
+    else {crate::local_main(&window)?;}
     let (ext, payload) = export_body(&request)?;
     let safe = request.default_name.chars().map(|c|
         if c.is_control() || r#"\/:*?"<>|"#.contains(c) { '_' } else { c }
@@ -76,6 +78,7 @@ pub async fn export_save(app: AppHandle, window: WebviewWindow, request: ExportR
         .set_file_name(safe).add_filter("DKDS export", &[ext.as_str()]).blocking_save_file()
     else { return Ok(None); };
     let path = picked.into_path().map_err(|e| e.to_string())?;
+    if child {crate::activity_windows::validate_manual_io_child(&window,false,false)?;}
     persist_new(&path, &ext, &payload).map(Some)
 }
 

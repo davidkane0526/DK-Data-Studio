@@ -160,6 +160,13 @@ impl Session {
         (self.phase==Phase::Ready&&self.plugin_id=="org.dkds.fixture.nativetop").then_some(self.tab_id.as_str())
     }
 
+    // A detached window may use its manual file action only after its
+    // bootstrap completed. Clipboard (which has no native chooser) is
+    // restricted to bundled or verified official override code.
+    pub fn manual_io_ready(&self, signed_only:bool)->bool {
+        self.phase==Phase::Ready && (!signed_only||self.observation_bundled)
+    }
+
     pub fn observation_identity(&self) -> Option<(&str,&str,&str)> {
         if self.phase != Phase::Ready || !self.observation_bundled { return None; }
         Some((self.tab_id.as_str(),self.observation_project.as_deref()?,self.activity_id.as_str()))
@@ -428,6 +435,18 @@ mod tests {
         assert_eq!(a.take()["state"],"open");
         a.submit_checkpoint(2,"b".repeat(32),FinalSnapshot{final_:false,..output(false)},false).unwrap();
         assert!(a.submit_checkpoint(1,token,FinalSnapshot{final_:false,..output(false)},false).is_err());
+    }
+    #[test]
+    fn manual_io_requires_ready_and_clipboard_requires_signed_scope() {
+        let mut s=sample();
+        assert!(!s.manual_io_ready(false));
+        assert!(s.start_result(true));
+        assert!(s.manual_io_ready(false)&&s.manual_io_ready(true));
+        s.observation_bundled=false;
+        assert!(s.manual_io_ready(false));
+        assert!(!s.manual_io_ready(true));
+        assert_eq!(s.close(Instant::now()),CloseAction::Capture);
+        assert!(!s.manual_io_ready(false));
     }
     #[test]
     fn final_snapshot_cannot_supply_its_own_project_identity() {

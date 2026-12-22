@@ -2,12 +2,12 @@
 const {test}=require('node:test'),assert=require('node:assert/strict');
 const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
 const file=name=>fs.readFileSync(path.join(__dirname,'../src/core/host/',name+'.js'),'utf8');
-function fixture({tauri=true,fail=false,bridge=true}={}){
+function fixture({tauri=true,fail=false,bridge=true,child=false}={}){
   const calls=[],fallback=[],platformFallback=[],events=new Map();
   const document={addEventListener:(name,fn)=>events.set(name,fn)};
   const window={electronAPI:{copyText:async value=>{fallback.push(value);return true;}}};
   if(tauri){
-    window.DKDSTauriProjectHost={};
+    if(child)window.DKDSTauriActivityHost={child:true};else window.DKDSTauriProjectHost={};
     window.__TAURI__={core:{invoke:async(name,args)=>{calls.push({name,args});if(fail)throw Error('system clipboard locked');return true;}}};
   }
   const ctx=vm.createContext({window,document,navigator:{clipboard:{writeText:value=>platformFallback.push(value)}},console});
@@ -50,4 +50,16 @@ test('the existing Electron/browser-compatible bridge is unchanged when Tauri is
   const {io,calls,fallback}=fixture({tauri:false});
   assert.equal(await io.clipboard.writeText('desktop'),true);
   assert.deepEqual(calls,[]);assert.deepEqual(fallback,['desktop']);
+});
+
+test('TOP clipboard uses the same single-use trusted Unit intent with no electron/browser fallback',async()=>{
+  const f=fixture({child:true});
+  assert.equal(await f.io.clipboard.writeText('data'),false);
+  f.click(false);assert.equal(await f.io.clipboard.writeText('data'),false);
+  f.click();assert.equal(await f.io.clipboard.writeText('Vd,Id\n1,-2'),true);
+  assert.equal(await f.io.clipboard.writeText('repeat'),false);
+  assert.deepEqual(f.calls.map(row=>JSON.parse(JSON.stringify(row))),[{name:'clipboard_write_text',args:{text:'Vd,Id\n1,-2'}}]);
+  assert.deepEqual(f.fallback,[]);assert.deepEqual(f.platformFallback,[]);
+  const missing=fixture({child:true,bridge:false});assert.equal(await missing.io.clipboard.writeText('data'),false);
+  assert.deepEqual(missing.fallback,[]);
 });

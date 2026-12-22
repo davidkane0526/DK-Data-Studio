@@ -74,6 +74,23 @@ pub fn validate_owned_child(window:&WebviewWindow)->Result<(),String>{
     child_session(window.label(),&mut slot).map(|_|())
 }
 
+pub(crate) fn validate_manual_io_child(window:&WebviewWindow, foreground:bool, signed_only:bool)->Result<(),String>{
+    local_child(window)?;
+    let url=window.url().map_err(|_|"Invalid dedicated window document")?;
+    if url.port().is_some()||!url.username().is_empty()||url.password().is_some()||url.fragment().is_some() {
+        return Err("Invalid dedicated window document".into());
+    }
+    if foreground && !exact_checkpoint_foreground(window){
+        return Err("请在当前独立窗口执行导出或复制。".into());
+    }
+    let windows=window.state::<ActivityWindows>();
+    let mut slot=windows.lock()?;
+    if !child_session(window.label(),&mut slot)?.manual_io_ready(signed_only){
+        return Err((if signed_only{"该独立窗口尚未支持受信原生复制。"}else{"独立窗口尚未就绪。"}).into());
+    }
+    Ok(())
+}
+
 fn child_session<'a>(label: &str, slot: &'a mut BTreeMap<String, Session>) -> Result<&'a mut Session, String> {
     slot.get_mut(label)
         .ok_or_else(|| "Unknown or stale native dedicated window".into())
