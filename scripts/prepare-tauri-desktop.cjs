@@ -34,6 +34,8 @@ try{
   const vendor=path.join(temp,'node_modules/d3/dist');fs.mkdirSync(vendor,{recursive:true});
   fs.copyFileSync(path.join(root,'node_modules/d3/dist/d3.min.js'),path.join(vendor,'d3.min.js'));
   stageLanQr(root,path.join(temp,'src/core/host/tauri-lan-qr.js'));
+  const authoringCodec=require('./tauri-js-authoring-codec.cjs');
+  fs.writeFileSync(path.join(temp,'src/core/host/tauri-js-authoring-codec.js'),authoringCodec.source(root),{flag:'wx'});
   // Check both bundled renderer entry points. The plugin-window entry is not
   // activated by staging; its native bootstrap and command ACL are separate.
   for(const [entry,requiredScript] of [
@@ -65,6 +67,9 @@ try{
       const coldAssets=['../node_modules/d3/dist/d3.min.js','generated/runtime/ui-infrastructure.js',
         'generated/runtime/plugin-kernel.js','generated/runtime/app.js'];
       const hints=coldAssets.map(name=>'<link rel="preload" as="script" href="'+name+'" />').join('\n');
+      const anchor='<script src="core/plugins/package-check-runtime.js"></script>';
+      if(!markup.includes(anchor))throw Error('Missing canonical package check before JS authoring.');
+      markup=markup.replace(anchor,anchor+'\n  <script src="core/host/tauri-js-authoring-codec.js"></script>\n  <script src="core/host/tauri-js-authoring-ui.js"></script>');
       markup=markup.replace('</head>',hints+'\n</head>').replace('<script src="core/host/tauri-lan-web-host.js"></script>','<script src="core/host/tauri-lan-qr.js"></script>\n  $&');
     }
     if(entry==='src/index.html'&&process.env.DKDS_TAURI_TOP_PREVIEW==='1')

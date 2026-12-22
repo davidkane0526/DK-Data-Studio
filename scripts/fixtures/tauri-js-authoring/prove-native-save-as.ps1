@@ -1,0 +1,258 @@
+# Actual UI and dialog proof. No arbitrary paths, no generic input command and
+# no existing profile; the synthetic fixture is the only executable plugin.
+Set-StrictMode -Version Latest
+$ErrorActionPreference='Stop'
+if ($env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or
+    $env:DKDS_JS_AUTHORING_RUNNER -cne 'github-hosted' -or $env:GITHUB_REF -cne 'refs/heads/feat/tauri-rust-desktop' -or
+    -not [IO.Path]::IsPathFullyQualified([string]$env:RUNNER_TEMP)) {
+  throw 'Native JS authoring proof requires the isolated hosted runner and exact feature branch.'
+}
+$root=Join-Path $env:RUNNER_TEMP ('dkds-js-native-'+[Guid]::NewGuid())
+if(Test-Path -LiteralPath $root){throw 'Fixture root already exists.'}
+$app=Join-Path $root 'app'
+$inputs=Join-Path $root 'source'
+$outputs=Join-Path $root 'output'
+$env:DKDS_TOP_QA_DIR=Join-Path $root 'native-zip-fixture'
+$env:DKDS_TOP_QA_PHASE='authoring-js-native'
+$env:APPDATA=Join-Path $root 'roaming'
+$env:LOCALAPPDATA=Join-Path $root 'local'
+$env:WEBVIEW2_USER_DATA_FOLDER=Join-Path $root 'webview'
+New-Item -ItemType Directory -Path @($app,$inputs,$outputs,$env:DKDS_TOP_QA_DIR,$env:APPDATA,$env:LOCALAPPDATA,$env:WEBVIEW2_USER_DATA_FOLDER) | Out-Null
+$exe=Join-Path $app 'dkds-tauri-desktop.exe'
+Copy-Item -LiteralPath src-tauri/target/debug/dkds-tauri-desktop.exe -Destination $exe
+$manifest='{"id":"generated.js.fixture","name":"Generated JS","version":"1.0.0","apiVersion":"1.19.0","entry":"plugin.js","pluginType":"extension","requiresCore":["capabilities"],"scripts":["plugin.js"],"enabled":true}'
+$script="DKDSPlugins.define($manifest,async ctx=>{ctx.capabilities.register(ctx.manifest.id,{kind:'generated.draft.fixture',title:'Example',methods:{double:({value})=>value*2}});});"
+$manifestFile=Join-Path $inputs 'plugin.json'
+$sourceFile=Join-Path $inputs 'plugin.js'
+[IO.File]::WriteAllText($manifestFile,$manifest)
+[IO.File]::WriteAllText($sourceFile,$script)
+$target=Join-Path $outputs 'generated.js.fixture.dkplugin'
+$expected=[Convert]::FromBase64String((Get-Content -LiteralPath tests/fixtures/tauri-js-draft-format2.b64 -Raw).Trim())
+$expectedHash=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($expected))
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+using System.Collections.Generic;
+using System.Text;
+public static class JsNativeProof {
+  [StructLayout(LayoutKind.Sequential)] struct POINT { public int x,y; }
+  [StructLayout(LayoutKind.Sequential)] struct MOUSE { public int dx,dy; public uint data,flags,time; public UIntPtr extra; }
+  [StructLayout(LayoutKind.Sequential)] struct INPUT { public uint type; public MOUSE mouse; }
+  private delegate bool EnumProc(IntPtr h, IntPtr p);
+  [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc cb, IntPtr x);
+  [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr h,uint c);
+  [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr h,uint c);
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h,out uint pid);
+  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(POINT p);
+  [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
+  [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] static extern bool SetCursorPos(int x,int y);
+  [DllImport("user32.dll")] static extern uint SendInput(uint n,INPUT[] input,int size);
+  [DllImport("user32.dll")] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr value);
+  [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern int GetWindowText(IntPtr h,StringBuilder t,int n);
+  [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr h,StringBuilder t,int n);
+  public static uint Pid(IntPtr h){uint p;return GetWindowThreadProcessId(h,out p)==0?0:p;}
+  static string Text(IntPtr h,bool cls){var s=new StringBuilder(256);if(cls)GetClassName(h,s,s.Capacity);else GetWindowText(h,s,s.Capacity);return s.ToString();}
+  public static IntPtr[] Main(uint pid){
+    var r=new List<IntPtr>();EnumWindows((h,_)=>{
+      if(Pid(h)==pid&&GetWindow(h,4)==IntPtr.Zero&&IsWindowVisible(h)&&Text(h,false)=="DK Data Studio (Tauri preview)")r.Add(h);
+      return true;
+    },IntPtr.Zero);return r.ToArray();
+  }
+  public static bool Dialog(IntPtr h,IntPtr owner,string[] titles){
+    return h!=IntPtr.Zero&&h!=owner&&IsWindowVisible(h)&&GetAncestor(h,3)==owner
+      &&Text(h,true)=="#32770"&&Array.IndexOf(titles,Text(h,false))>=0;
+  }
+  public static IntPtr[] Dialogs(IntPtr owner,string[] titles){
+    var r=new List<IntPtr>();EnumWindows((h,_)=>{if(Dialog(h,owner,titles))r.Add(h);return true;},IntPtr.Zero);return r.ToArray();
+  }
+  // Physical click on the one rectangle reported by the original accessible
+  // button. Focus and exact root hit must survive positioning. No keyboard injection.
+  public static void Click(IntPtr root,uint pid,int x,int y){
+    var old=SetThreadDpiAwarenessContext(new IntPtr(-4));
+    if(old==IntPtr.Zero)throw new InvalidOperationException("Physical DPI mapping unavailable.");
+    try {
+      if(Pid(root)!=pid||!IsWindowVisible(root))throw new InvalidOperationException("Owned main root changed.");
+      SetForegroundWindow(root);
+      var p=new POINT{x=x,y=y};
+      if(GetForegroundWindow()!=root||GetAncestor(WindowFromPoint(p),2)!=root||!SetCursorPos(x,y))
+        throw new InvalidOperationException("Foreground input is not the exact owned main root.");
+      if(Pid(root)!=pid||GetForegroundWindow()!=root||GetAncestor(WindowFromPoint(p),2)!=root)
+        throw new InvalidOperationException("Owned input root changed.");
+      if(SendInput(2,new[]{new INPUT{mouse=new MOUSE{flags=2}},new INPUT{mouse=new MOUSE{flags=4}}},Marshal.SizeOf<INPUT>())!=2)
+        throw new InvalidOperationException("Native click was incomplete.");
+    } finally {SetThreadDpiAwarenessContext(old);}
+  }
+}
+'@
+$stdout=Join-Path $root 'app.out'
+$stderr=Join-Path $root 'app.err'
+$process=Start-Process -FilePath $exe -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+$script:phase='startup'
+function Alive {
+  $process.Refresh()
+  if($process.HasExited){throw "Fixture exited before $script:phase."}
+}
+function Await([scriptblock]$read,[int]$seconds=25) {
+  $deadline=[DateTime]::UtcNow.AddSeconds($seconds)
+  do {
+    Alive
+    $result=& $read
+    if($null -ne $result){return $result}
+    Start-Sleep -Milliseconds 180
+  } while([DateTime]::UtcNow -lt $deadline)
+  throw "Timed out in $script:phase."
+}
+function Main {
+  $handles=@([JsNativeProof]::Main([uint32]$process.Id))
+  if($handles.Count -gt 1){throw 'Duplicate isolated main roots.'}
+  if($handles.Count -eq 1){return $handles[0]}
+}
+function ConfirmProcess([uint32]$id) {
+  # Only the launched fixture or WebView2 descendants whose live parent chain
+  # reaches it are eligible. Save/install dialogs must be same-process.
+  if($id -eq $process.Id){return $true}
+  $cursor=$id
+  for($i=0;$i -lt 12;$i++){
+    $rec=Get-CimInstance -ClassName Win32_Process -Filter "ProcessId=$cursor"
+    if($null -eq $rec -or $rec.ParentProcessId -eq 0 -or $rec.ParentProcessId -eq $cursor){return $false}
+    if($i -eq 0 -and $rec.Name -ine 'msedgewebview2.exe'){return $false}
+    $cursor=[uint32]$rec.ParentProcessId
+    if($cursor -eq $process.Id){return $true}
+  }
+  return $false
+}
+function Button([IntPtr]$main,[string]$name){
+  $rootElement=[Windows.Automation.AutomationElement]::FromHandle($main)
+  $query=[Windows.Automation.AndCondition]::new(
+    [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty,[Windows.Automation.ControlType]::Button),
+    [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty,$name))
+  $found=@($rootElement.FindAll([Windows.Automation.TreeScope]::Descendants,$query) | Where-Object {
+    $_.Current.IsEnabled -and -not $_.Current.IsOffscreen -and -not $_.Current.BoundingRectangle.IsEmpty
+  })
+  if($found.Count -gt 1){throw 'Ambiguous original CTA.'}
+  if($found.Count -eq 1){return $found[0]}
+}
+function ClickButton([IntPtr]$main,[string]$name) {
+  $button=Await { Button $main $name } 30
+  if(-not (ConfirmProcess $button.Current.ProcessId)){throw 'CTA does not belong to isolated process tree.'}
+  $r=$button.Current.BoundingRectangle
+  if($r.Width -lt 3 -or $r.Height -lt 3){throw 'Original CTA is not visible.'}
+  [JsNativeProof]::Click($main,[uint32]$process.Id,[int]($r.Left+$r.Width/2),[int]($r.Top+$r.Height/2))
+}
+function FindDialog([IntPtr]$main,[string[]]$titles,[bool]$sameProcess) {
+  $rows=@([JsNativeProof]::Dialogs($main,$titles))
+  if($rows.Count -gt 1){throw 'Ambiguous owned dialog.'}
+  if($rows.Count -eq 1){
+    $id=[JsNativeProof]::Pid($rows[0])
+    if(($sameProcess -and $id -ne $process.Id) -or -not (ConfirmProcess $id)){throw 'Unexpected dialog process.'}
+    return $rows[0]
+  }
+}
+function DialogControls([IntPtr]$dialog,[Windows.Automation.ControlType]$kind) {
+  $rootElement=[Windows.Automation.AutomationElement]::FromHandle($dialog)
+  $query=[Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty,$kind)
+  $nodes=@($rootElement.FindAll([Windows.Automation.TreeScope]::Descendants,$query))
+  if($nodes.Count -gt 160){throw 'Unexpected dialog control count.'}
+  $nodes | Where-Object { $_.Current.ProcessId -eq [JsNativeProof]::Pid($dialog) -and $_.Current.IsEnabled -and -not $_.Current.IsOffscreen }
+}
+function InvokeDialogButton([IntPtr]$main,[IntPtr]$dialog,[string[]]$titles,[bool]$sameProcess,[string[]]$labels) {
+  if((FindDialog $main $titles $sameProcess) -ne $dialog){throw 'Owned dialog changed before action.'}
+  $nodes=@(DialogControls $dialog ([Windows.Automation.ControlType]::Button) | Where-Object {
+    $_.Current.AutomationId -ceq '1' -and $_.Current.Name -cin $labels
+  })
+  if($nodes.Count -ne 1){throw 'Expected a unique native dialog action.'}
+  $pattern=$null
+  if(-not $nodes[0].TryGetCurrentPattern([Windows.Automation.InvokePattern]::Pattern,[ref]$pattern)){throw 'Native dialog action has no Invoke pattern.'}
+  if((FindDialog $main $titles $sameProcess) -ne $dialog){throw 'Owned dialog changed immediately before action.'}
+  $pattern.Invoke()
+}
+function IsFileNameEdit($node) {
+  $label=@('File name:','File name','文件名:','文件名：','文件名')
+  if($node.Current.AutomationId -cnotin @('1001','1148')){return $false}
+  if($node.Current.Name -cin $label){return $true}
+  # Current common item dialogs can expose the file name on the enclosing
+  # labelled combo box rather than the nested editable child.
+  $parent=[Windows.Automation.TreeWalker]::ControlViewWalker.GetParent($node)
+  return $null -ne $parent -and
+    $parent.Current.ProcessId -eq $node.Current.ProcessId -and
+    $parent.Current.AutomationId -ceq '1148' -and
+    $parent.Current.ControlType -eq [Windows.Automation.ControlType]::ComboBox -and
+    $parent.Current.Name -cin $label
+}
+function Choose([IntPtr]$main,[string[]]$titles,[bool]$sameProcess,[string]$value,[string[]]$labels) {
+  $dialog=Await { FindDialog $main $titles $sameProcess } 25
+  $nodes=@(DialogControls $dialog ([Windows.Automation.ControlType]::Edit) | Where-Object {
+    IsFileNameEdit $_
+  })
+  if($nodes.Count -ne 1){throw 'Expected unique native File name edit.'}
+  $pattern=$null
+  if(-not $nodes[0].TryGetCurrentPattern([Windows.Automation.ValuePattern]::Pattern,[ref]$pattern) -or $pattern.Current.IsReadOnly){throw 'Expected writable native File name edit.'}
+  if((FindDialog $main $titles $sameProcess) -ne $dialog){throw 'Owned chooser changed before selecting synthetic files.'}
+  $pattern.SetValue($value)
+  if($pattern.Current.Value -cne $value){throw 'Native chooser did not retain the exact owned file names.'}
+  InvokeDialogButton $main $dialog $titles $sameProcess $labels
+}
+function ExactArchive([string]$file) {
+  if(-not (Test-Path -LiteralPath $file -PathType Leaf)){return $null}
+  $row=Get-Item -LiteralPath $file
+  if(($row.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $row.Length -ne $expected.Length -or
+     (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -cne $expectedHash){
+    throw 'The exported/installed archive did not equal the canonical SDK fixture bytes.'
+  }
+  return $true
+}
+try {
+  $main=Await { Main } 45
+  $script:phase='source CTA'
+  ClickButton $main '从 JavaScript 创建'
+  $script:phase='actual multi-source chooser'
+  Choose $main @('Open','打开') $false ('"'+$manifestFile+'" "'+$sourceFile+'"') @('Open','&Open','打开','打开(O)')
+  $script:phase='native stage and export CTA'
+  ClickButton $main '导出 JS 插件'
+  $script:phase='actual native Save As'
+  if(Test-Path -LiteralPath $target){throw 'Refusing an existing export destination.'}
+  Choose $main @('导出 JS 插件草稿') $true $target @('Save','&Save','保存','保存(S)')
+  $script:phase='canonical exported archive'
+  $null=Await { ExactArchive $target } 20
+  $registry=Join-Path $env:DKDS_TOP_QA_DIR 'plugin-installed/generated.js.fixture'
+  if(Test-Path -LiteralPath $registry){throw 'Export unexpectedly created a registry entry.'}
+  Write-Output 'PASS actual native Save As wrote only the exact canonical SDK fixture.'
+  # Allow main-window async export completion to settle before normal install.
+  Start-Sleep -Milliseconds 700
+  $script:phase='normal native install CTA'
+  ClickButton $main '安装插件'
+  $script:phase='actual native ZIP chooser'
+  Choose $main @('安装本地 DKDS 插件 ZIP') $true $target @('Open','&Open','打开','打开(O)')
+  $script:phase='normal reviewed install confirmation'
+  $titles=@('安装插件 ZIP')
+  $dialog=Await { FindDialog $main $titles $true } 25
+  $lines=@(DialogControls $dialog ([Windows.Automation.ControlType]::Text) | ForEach-Object {$_.Current.Name})
+  if(-not (($lines -join ' ') -cmatch 'Generated JS' -and ($lines -join ' ') -cmatch 'generated\.js\.fixture')){
+    throw 'Native consent did not identify the exact synthetic plugin.'
+  }
+  if(Test-Path -LiteralPath $registry){throw 'Plugin persisted before reviewed confirmation.'}
+  InvokeDialogButton $main $dialog $titles $true @('OK','确定','确定(O)')
+  $script:phase='original registry activation and native install bytes'
+  if(-not $process.WaitForExit(45000)){throw 'Original registry activation proof timed out.'}
+  $process.Refresh()
+  $proof=@(Get-Content -LiteralPath $stdout | Where-Object {$_ -ceq 'PASS native JS authoring: trusted source and Save As, export inert, normal ZIP install active'})
+  if($process.ExitCode -ne 0 -or $proof.Count -ne 1){throw 'Actual original registry activation was not verified.'}
+  $files=@(Get-ChildItem -LiteralPath $registry -File -Filter '*.dkplugin')
+  if($files.Count -ne 1 -or -not (ExactArchive $files[0].FullName)){throw 'Unexpected persisted archive.'}
+  $proof | Write-Output
+} catch {
+  Write-Output "Native JS authoring fixture failed at $script:phase."
+  # Only bounded fixed proof labels; not dialog paths or UI text.
+  if(Test-Path -LiteralPath $stderr){
+    Get-Content -LiteralPath $stderr -Tail 8 | Where-Object {$_ -cmatch '^(JS native proof phase timed out: [A-Za-z ]+|Unexpected draft or registry entry in fresh profile|Draft stage did not arise from the original trusted CTA, or activated a plugin|Export unexpectedly installed the plugin|Export CTA was not actually trusted|Install was not from original trusted CTA)$'}
+  }
+  throw
+} finally {
+  if(-not $process.HasExited){$null=$process.CloseMainWindow();if(-not $process.WaitForExit(5000)){$process.Kill();$process.WaitForExit()}}
+  $process.Dispose()
+  # Only the GUID fixture owned by this process, never a user installation.
+  Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
+}
