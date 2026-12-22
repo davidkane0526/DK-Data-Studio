@@ -21,8 +21,8 @@ use tokio::{
 const MAX_SESSIONS: usize = 4;
 const FRESH: Duration = Duration::from_secs(6);
 const TICK: Duration = Duration::from_millis(250);
-#[derive(Clone, Copy)]
-enum Scope {
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Scope {
     #[cfg(test)]
     Loopback,
     #[cfg(windows)]
@@ -67,7 +67,7 @@ impl Scope {
         port >= 1024 && port != 8766
     }
     #[cfg(windows)]
-    fn select_lan(index: u32, address: Ipv4Addr) -> Result<Self> {
+    pub(crate) fn select_lan(index: u32, address: Ipv4Addr) -> Result<Self> {
         crate::lan_project_companion_transport::SelectedPrivateInterface::checked(index, address)
             .map(Self::Lan)
             .ok_or_else(|| reject().into())
@@ -75,14 +75,14 @@ impl Scope {
 }
 // Fixed owner and exact signed installed DKTS plugin version. Native trusted
 // adapter only updates cached bool from current measurementRuntime phase.
-struct StatusCache {
+pub(crate) struct StatusCache {
     owner: u64,
     version: [u16; 3],
     live: AtomicBool,
     stamp: Mutex<Option<(bool, Instant)>>,
 }
 impl StatusCache {
-    fn new(owner: u64, version: [u16; 3]) -> Self {
+    pub(crate) fn new(owner: u64, version: [u16; 3]) -> Self {
         Self {
             owner,
             version,
@@ -90,10 +90,10 @@ impl StatusCache {
             stamp: Mutex::new(None),
         }
     }
-    fn current(&self, owner: u64) -> bool {
+    pub(crate) fn current(&self, owner: u64) -> bool {
         owner == self.owner && self.live.load(Ordering::Acquire)
     }
-    fn publish(&self, owner: u64, connected: bool) -> Result<()> {
+    pub(crate) fn publish(&self, owner: u64, connected: bool) -> Result<()> {
         if !self.current(owner) {
             return Err(reject().into());
         }
@@ -104,7 +104,7 @@ impl StatusCache {
         *s = Some((connected, Instant::now()));
         Ok(())
     }
-    fn snapshot(&self, owner: u64) -> Result<ConnectionStatus> {
+    pub(crate) fn snapshot(&self, owner: u64) -> Result<ConnectionStatus> {
         if !self.current(owner) {
             return Err(reject().into());
         }
@@ -118,7 +118,7 @@ impl StatusCache {
             connected,
         })
     }
-    fn invalidate(&self) {
+    pub(crate) fn invalidate(&self) {
         self.live.store(false, Ordering::Release);
         if let Ok(mut s) = self.stamp.lock() {
             *s = None;
@@ -126,7 +126,7 @@ impl StatusCache {
     }
 }
 // One native enable plan captures exact route, owner and immutable peer key.
-struct EnablePlan {
+pub(crate) struct EnablePlan {
     scope: Scope,
     port: u16,
     peer: Identity,
@@ -136,7 +136,7 @@ struct EnablePlan {
     owner: u64,
 }
 impl EnablePlan {
-    fn new(
+    pub(crate) fn new(
         scope: Scope,
         port: u16,
         book: &Book,
@@ -159,12 +159,12 @@ impl EnablePlan {
             owner: source.owner,
         })
     }
-    fn message(&self) -> Result<String> {
+    pub(crate) fn message(&self) -> Result<String> {
         Ok(format!("Enable paired local endpoint {}:{}?\nDevice: {}\nFingerprint: {}\nScope: DKTS connection status only; no automatic start or commands.",self.scope.ip(),self.port,self.card.stable_peer,hex(self.card.fingerprint().map_err(|_|reject())?)))
     }
     // Call ONLY on affirmative actual native local dialog, reread durable book and
     // owner afterwards. No renderer-supplied approved flag.
-    async fn activate(
+    pub(crate) async fn activate(
         self,
         book: &Book,
         local: Arc<DeviceKey>,
@@ -283,15 +283,15 @@ async fn run(listener: tokio::net::TcpListener, c: Arc<Control>) {
     tasks.abort_all();
     while tasks.join_next().await.is_some() {}
 }
-struct Endpoint {
+pub(crate) struct Endpoint {
     control: Arc<Control>,
     task: Option<JoinHandle<()>>,
 }
 impl Endpoint {
-    fn addr(&self) -> SocketAddrV4 {
+    pub(crate) fn addr(&self) -> SocketAddrV4 {
         self.control.addr
     }
-    fn running(&self) -> bool {
+    pub(crate) fn running(&self) -> bool {
         self.control.current()
     }
     fn revoke(&self, id: &Identity, fingerprint: [u8; 32]) -> Result<()> {
@@ -309,7 +309,7 @@ impl Endpoint {
         self.control.stop_now();
         Ok(())
     }
-    async fn stop(mut self) {
+    pub(crate) async fn stop(mut self) {
         self.control.stop_now();
         if let Some(task) = self.task.take() {
             let _ = task.await;
@@ -324,7 +324,7 @@ impl Drop for Endpoint {
         }
     }
 }
-async fn query_on_scope(
+pub(crate) async fn query_on_scope(
     scope: Scope,
     target: SocketAddrV4,
     book: &Book,

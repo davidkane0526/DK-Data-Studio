@@ -1,0 +1,29 @@
+name: DKDS optional paired peer product compile and UI regression (unpublished)
+on:
+  push:
+    branches: [feat/tauri-rust-desktop]
+permissions:
+  contents: read
+jobs:
+  paired-peer:
+    if: github.repository == 'davidkane0526/DK-Data-Studio' && contains(github.event.head_commit.message, '[native-paired-peer-product]')
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Execute isolated paired UI and compile optional Windows host
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          if ('${{ runner.environment }}' -ne 'github-hosted' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted') { throw 'Hosted Windows only.' }
+          node --test tests/tauri-paired-peer-ui.test.cjs
+          npm install --ignore-scripts --no-package-lock --no-audit --no-fund
+          node scripts/prepare-tauri-desktop.cjs
+          rustup toolchain install stable --profile minimal
+          cargo +stable test --locked --manifest-path src-tauri/Cargo.toml --features paired-peer,preview-updater

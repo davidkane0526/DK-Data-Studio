@@ -393,6 +393,9 @@ mod tests {
     }
 }
 
-#[cfg(all(test, feature = "companion-loopback"))]
+#[cfg(any(all(test, feature = "companion-loopback"),all(windows,feature="paired-peer")))]
 #[path = "mcp_peer_direct_tls.rs"]
 mod direct_tls;
+#[cfg(all(windows,feature="paired-peer"))]
+#[path="mcp_peer_product.rs"]
+pub(crate) mod product;

@@ -10,6 +10,7 @@ tauri-build = "2"
 sha2 = "0.10"
 
 [dependencies]
+ring = { version = "=0.17.14", optional = true }
 tauri = "2"
 tauri-plugin-dialog = "2"
 tauri-plugin-clipboard-manager = "2"
@@ -45,6 +46,7 @@ ring = "=0.17.14"
 
 [features]
 companion-loopback = ["dep:rustls","dep:rcgen","dep:tokio-rustls"]
+paired-peer = ["companion-loopback","dep:ring"]
 custom-protocol = ["tauri/custom-protocol"]
 experimental-top = []
 # Native owner and project-wide read-only sharing for the signed Windows host.

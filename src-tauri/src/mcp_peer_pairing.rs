@@ -409,3 +409,6 @@ mod tests {
 
 #[path = "mcp_peer_trust.rs"]
 mod trust;
+
+#[cfg(all(windows,feature="paired-peer"))]
+pub(crate) use trust::product::Host;

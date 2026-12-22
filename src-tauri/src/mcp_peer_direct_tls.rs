@@ -631,4 +631,4 @@ mod tests {
 }
 
 #[path = "mcp_peer_endpoint.rs"]
-mod endpoint;
+pub(super) mod endpoint;

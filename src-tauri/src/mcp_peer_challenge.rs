@@ -422,3 +422,6 @@ mod tests {
 
 #[path = "mcp_peer_pairing.rs"]
 mod pairing;
+
+#[cfg(all(windows,feature="paired-peer"))]
+pub(crate) use pairing::Host as PairedPeerHost;
