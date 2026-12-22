@@ -77,3 +77,19 @@ test('preload does not evaluate, and classic execution remains serial through re
  assert.equal(isBundledPluginScript({}),false);
  assert.equal(live.size,0);
 });
+
+test('generated plugin kernel evaluates completely and accepts the owner host configuration',()=>{
+ const vm=require('node:vm');
+ const {buildCompositionSource}=require('../scripts/generate-runtime-compositions');
+ const {source}=buildCompositionSource('src/core/plugins/kernel');
+ const window={},document={querySelector:()=>null,querySelectorAll:()=>[],addEventListener(){}};
+ // Evaluate the real generated composition, not just the helper in isolation:
+ // an unresolved export can leave a partially installed public plugin API.
+ vm.runInNewContext(source,{window,document,console},{filename:'generated/plugin-kernel.js'});
+ const host={appearance:'fixture-only'},receipts=[];
+ window.DKDSIO={configure:cfg=>receipts.push(cfg)};
+ window.DKDSPlugins.configure(host);
+ assert.equal(receipts[0],host);
+ assert.equal(typeof window.DKDSPlugins.activateStartup,'function');
+ assert.equal(typeof window.DKDSPlugins.loadBuiltinEntries,'function');
+});
