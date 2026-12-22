@@ -24,3 +24,25 @@ test('hosted native proof does not substitute a direct stage/export/install IPC'
  assert.match(script,/DKDS_JS_AUTHORING_RUNNER -cne 'github-hosted'/);
  assert.match(read('src-tauri/src/main.rs'),/#\[cfg\(all\(windows, feature = "top-ci"\)\)\][\s\S]*?authoring-js-native[\s\S]*?smoke-tauri-js-authoring-native\.js/);
 });
+
+test('native filename alias is confined to the exact standard combo ancestry',()=>{
+ const nested=script.slice(script.indexOf('static bool IsExactNestedFileName('),script.indexOf('public static IntPtr[] NativeFileNameEdits('));
+ assert.match(nested,/IsNativeEdit\(dialog,edit\).*GetDlgCtrlID\(edit\)!=0x47c/);
+ assert.match(nested,/var combo=GetAncestor\(edit,1\);\s*var host=GetAncestor\(combo,1\);/);
+ assert.match(nested,/OwnedChild\(dialog,combo\)&&Text\(combo,true\)=="ComboBox"&&GetDlgCtrlID\(combo\)==0x47c/);
+ assert.match(nested,/OwnedChild\(dialog,host\)&&Text\(host,true\)=="ComboBoxEx32"&&GetDlgCtrlID\(host\)==0x47c/);
+ assert.match(nested,/IsChild\(host,combo\)&&IsChild\(combo,edit\)/);
+ assert.match(script,/rows\.Length!=1\|\|rows\[0\]!=edit\|\|!IsNativeEdit\(dialog,edit\)/);
+});
+test('native chooser writes only fixture paths and confirms via exact foreground button hit',()=>{
+ const native=script.slice(script.indexOf('public static void ChooseNativeFileNames('),script.indexOf('public static IntPtr[] Dialogs('));
+ assert.match(native,/RequireNativeFileName\(owner,ownerPid,dialog,pid,titles,edit\);[\s\S]*SendEditSet\(edit,0x000C,/);
+ assert.equal((native.match(/ReadExactControlText\(edit,2050\)!=value/g)||[]).length,2);
+ assert.match(native,/RequireChooserButton\(dialog,labels\)!=button[\s\S]*WindowFromPoint\(p\)!=button[\s\S]*SendInput\(2,/);
+ assert.doesNotMatch(native,/SetForegroundWindow|BM_CLICK/);
+ assert.match(script,/AssertFixtureFileNames \$value[\s\S]*if\(\$candidate\.Native -ne \[IntPtr\]::Zero\)/);
+ assert.match(script,/\$value -cne \('\x22'\+\$manifestFile\+'\x22 \x22'\+\$sourceFile\+'\x22'\)/);
+ assert.match(script,/\$value -cne \$target -or \(Test-Path -LiteralPath \$target\)/);
+ assert.match(script,/\$value -cne \$target -or -not \(ExactArchive \$target\)/);
+ assert.match(script,/InvokeDialogButton \$main \$dialog \$titles \$true @\('OK','确定','确定\(O\)'\)/);
+});
