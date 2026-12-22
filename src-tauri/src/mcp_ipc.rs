@@ -112,8 +112,6 @@ pub async fn mcp_fixture_probe(
     if !cfg!(feature = "top-ci") {
         return Err("Native test fixture disabled.".into());
     }
-    #[cfg(all(windows,feature="top-ci",feature="paired-peer"))]
-    if matches!(probe.as_str(),"peer-product-card"|"peer-product-read"|"peer-product-closed"){return crate::mcp_peer_ipc::product_fixture(&app,&window,&probe).await;}
     let status = host.status(&path, None)?;
     if !status.running {
         return Err("Native MCP fixture not running.".into());

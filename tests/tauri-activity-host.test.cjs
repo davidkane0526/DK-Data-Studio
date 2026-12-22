@@ -8,10 +8,10 @@ const model=modelWindow.DKDSData;
 const source=fs.readFileSync(path.join(__dirname,'../src/core/host/tauri-activity-host.js'),'utf8');
 const json=data=>JSON.parse(JSON.stringify(data));
 function fixture(page,invoke,{enabled=false,hostname='tauri.localhost',realTimers=false}={}){
-  const clicks=new Map(),document={documentElement:{dataset:{dkdsTauriTop:enabled?'enabled':''}},body:{inert:false},addEventListener:(name,fn)=>clicks.set(name,fn)},queue=[];
+  const document={documentElement:{dataset:{dkdsTauriTop:enabled?'enabled':''}},body:{inert:false}},queue=[];
   const window={location:{protocol:'http:',hostname,pathname:page},__TAURI__:{core:{invoke}},crypto:{randomUUID:()=> 'aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa'}};
   vm.runInNewContext(source,{window,document,setTimeout:realTimers?setTimeout:fn=>queue.push(fn)});
-  return {window,document,host:window.DKDSTauriActivityHost,poll:()=>queue.shift()(),clickImport:(trusted=true,match=true)=>clicks.get('click')?.({type:'click',isTrusted:trusted,target:{closest:()=>match?{}:null}})};
+  return {window,document,host:window.DKDSTauriActivityHost,poll:()=>queue.shift()()};
 }
 
 test('native TOP bridge is local and default-off in the owner',async()=>{
@@ -373,41 +373,4 @@ test('unavailable receipt retains data and resumes exact checkpoint rather than 
   await host.requestCheckpoint(true);
   assert.equal(submits.length,1);assert.equal(acked.length,1);
   assert.throws(()=>data.remove('new'),/已有工程数据/);
-});
-
-test('owner import opens only the original bound tab callback, exactly once despite lost acknowledgment',async()=>{
-  const calls=[],scope={consumerId:'plugin-B',label:'B',icon:'◇',accepts:['data.table']};
-  const request={projectTabId:'B',activityId:'activity-B',pluginId:'plugin-B',scope};
-  let ack=0,opened=[];
-  const {host,poll}=fixture('/src/index.html',async(name,payload)=>{
-    if(name==='activity_window_open')return {label:'child-'+payload.request.projectTabId};
-    if(name==='activity_window_take_snapshot')return payload.label==='child-B'?{state:'owner-import',token:'native',request}:{state:'open'};
-    if(name==='activity_window_ack_owner_import'){calls.push(json(payload));if(!ack++)throw Error('lost response');}
-  },{enabled:true});
-  await host.connect({projectTabId:'A'},()=>true,()=>{},null,null,row=>{opened.push(['A',row]);return true;});
-  await host.connect({projectTabId:'B'},()=>true,()=>{},null,null,row=>{opened.push(['B',row]);return true;});
-  await poll();await poll();await poll();await poll();
-  assert.deepEqual(opened,[['B',request]]);
-  assert.deepEqual(calls,[{label:'child-B',token:'native',applied:true},{label:'child-B',token:'native',applied:true}]);
-});
-test('child owner import consumes one trusted Core CTA, sends no target or file seeds',async()=>{
-  const calls=[];
-  const {host,clickImport}=fixture('/src/plugin-window/index.html',async(name,args)=>{
-    calls.push(json([name,args]));
-    if(name==='activity_window_bootstrap')return {artifactSnapshot:[]};
-    if(name==='activity_window_request_owner_import')return args.nonce;
-    if(name==='activity_window_owner_import_result')return {applied:true,closeRequested:false};
-  });
-  await host.getActivityWindowBootstrap();await host.markActivityWindowReady();
-  const options={source:'workbench-action',consumerId:'foreign',files:[{path:'sensitive'}]};
-  assert.equal(await host.requestOwnerImport(options),false);
-  clickImport(false);assert.equal(await host.requestOwnerImport(options),false);
-  clickImport(true,false);assert.equal(await host.requestOwnerImport(options),false);
-  clickImport();assert.equal(await host.requestOwnerImport({...options,source:'smb'}),false);
-  clickImport();assert.equal(await host.requestOwnerImport(options),true);
-  assert.equal(await host.requestOwnerImport(options),false);
-  const submissions=calls.filter(row=>row[0]==='activity_window_request_owner_import');
-  assert.equal(submissions.length,1);
-  assert.deepEqual(Object.keys(submissions[0][1]).sort(),['nonce','sequence']);
-  assert.deepEqual(calls.filter(row=>row[0]==='activity_window_owner_import_result').map(row=>row[1].consume),[false,true]);
 });

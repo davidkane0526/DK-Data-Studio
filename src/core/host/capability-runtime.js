@@ -259,15 +259,6 @@
     if(typeof fn!=='function')return()=>{};listeners.add(fn);if(immediate)fn({reason:'subscribe',revision,remoteRevision});return()=>listeners.delete(fn);
   }
 
-  // Native paired-device witness: a closed registry and only official local
-  // connection-state capability. No generic command or measurement data.
-  Object.defineProperty(window,'__DKDSPairedStatusWitness',{configurable:false,writable:false,value:()=>{
-    const r=local.get('dkts.paired-status');
-    if(!r||r.owner!=='com.dkts.keithley-4200'||r.remote!==false||r.methods.size!==1||
-       typeof r.version!=='string'||!/^\d+\.\d+\.\d+$/.test(r.version))return null;
-    const f=r.methods.get('snapshot');if(typeof f!=='function')return null;
-    try{const v=f();return v&&Object.keys(v).length===1&&typeof v.connected==='boolean'?{version:r.version,connected:v.connected}:null;}catch{return null;}
-  }});
   window.DKDSCapabilities = Object.freeze({
     version:VERSION,schema:SCHEMA,
     register, unregister, removeOwner, snapshot, importRemote, get, list, invoke, proxy, localProxy,

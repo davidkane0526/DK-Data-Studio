@@ -248,7 +248,7 @@ fn start_close(window: WebviewWindow, windows: &ActivityWindows) {
             let _ = window.eval("void window.DKDSTauriActivityHost?.requestClose?.()");
         }
         Ok(CloseAction::Wait) if local_child(&window).is_ok() => {
-            let _ = window.eval("void window.DKDSTauriActivityHost?.resumeCheckpoint?.();void window.DKDSTauriActivityHost?.resumeOwnerImport?.()");
+            let _ = window.eval("void window.DKDSTauriActivityHost?.resumeCheckpoint?.()");
         }
         _ => {}
     }
@@ -278,7 +278,7 @@ pub async fn activity_window_take_snapshot(window: WebviewWindow, windows: State
     let (next,focus) = {
         let mut slot = windows.lock()?;
         match slot.get_mut(&label) {
-            Some(session)=>{let checkpoint=session.take_checkpoint_focus();let import=session.take_owner_import_focus();(session.take(),checkpoint||import)},
+            Some(session)=>(session.take(),session.take_checkpoint_focus()),
             None=>(json!({"state":"closed"}),false),
         }
     };
@@ -327,30 +327,6 @@ pub async fn activity_window_ack_checkpoint(app: AppHandle, window: WebviewWindo
     let mut slot=windows.lock()?;
     child_session(child.label(),&mut slot)?.ack_checkpoint(&token,applied,saved)
 }
-#[tauri::command]
-pub async fn activity_window_request_owner_import(window:WebviewWindow,windows:State<'_,ActivityWindows>,sequence:u64,nonce:String)->Result<String,String>{
-    validate_manual_io_child(&window,false,false)?;
-    let replay={let mut slot=windows.lock()?;child_session(window.label(),&mut slot)?.owner_import_replay(sequence,&nonce)};
-    if !replay&&!exact_checkpoint_foreground(&window){return Err("请在当前独立窗口执行导入。".into());}
-    let mut slot=windows.lock()?;
-    child_session(window.label(),&mut slot)?.request_owner_import(sequence,nonce.clone())?;
-    Ok(nonce)
-}
-#[tauri::command]
-pub async fn activity_window_owner_import_result(window:WebviewWindow,windows:State<'_,ActivityWindows>,token:String,consume:bool)->Result<Value,String>{
-    local_child(&window)?;
-    let mut slot=windows.lock()?;
-    child_session(window.label(),&mut slot)?.owner_import_result(&token,consume)
-}
-#[tauri::command]
-pub async fn activity_window_ack_owner_import(app:AppHandle,window:WebviewWindow,windows:State<'_,ActivityWindows>,label:String,token:String,applied:bool)->Result<(),String>{
-    local_main(&window)?;
-    let child=app.get_webview_window(&label).ok_or("TOP window no longer exists")?;
-    local_child(&child)?;
-    let mut slot=windows.lock()?;
-    child_session(child.label(),&mut slot)?.ack_owner_import(&token,applied)
-}
-
 #[tauri::command]
 pub async fn activity_window_push_owner_artifact(
     window: WebviewWindow, windows: State<'_, ActivityWindows>, label: String, sequence: u64, artifact: Value,
