@@ -8,6 +8,8 @@ const make=(tag,cls)=>{const node=document.createElement(tag);node.className=cls
 const keyOf=el=>el?.closest?.('[data-status-key]')?.dataset.statusKey;
 function installStatusDirectEdit(){
   if(!['desktop','web'].includes(globalThis.__DKDS_HOST_KIND__))return;
+  // The desktop host customizes through the context menu only.
+  const inlineEnabled=globalThis.__DKDS_HOST_KIND__==='web';
   const bar=document.getElementById('statusBar');
   if(!bar||installed.has(bar))return;installed.add(bar);bar.tabIndex=0;
   const prefs=()=>window.DKDSPlugins?.statusBar?.preferences;
@@ -104,7 +106,7 @@ function installStatusDirectEdit(){
     },true);
   }
   function openInline(){
-    if(mode==='inline')return;close();prior=document.activeElement;
+    if(!inlineEnabled||mode==='inline')return;close();prior=document.activeElement;
     const all=rows();if(!all.some(row=>row.canMove||row.canHide))return;
     mode='inline';bar.dataset.statusEditing='true';host=make('div','status-direct-editor');host.dataset.dkdsStatusEditor='';
     host.setAttribute('role','group');host.setAttribute('aria-label',t('编辑底部状态栏','Edit status bar'));
@@ -121,7 +123,7 @@ function installStatusDirectEdit(){
     bind();render();btn()[0]?.focus({preventScroll:true});
   }
   bar.addEventListener('pointerdown',event=>{
-    if(mode==='inline'||event.button!==0||event.isPrimary===false)return;
+    if(!inlineEnabled||mode==='inline'||event.button!==0||event.isPrimary===false)return;
     const control=event.target.closest?.('[data-plugin-status-id]');
     if(control&&!control.hasAttribute('data-dkds-status-editable'))return;
     cancelPress();const hold={id:event.pointerId,x:event.clientX,y:event.clientY,touch:event.pointerType==='touch'};
@@ -143,7 +145,7 @@ function installStatusDirectEdit(){
   window.addEventListener('click',event=>{if(suppress&&event.detail!==0){suppress=false;event.preventDefault();event.stopImmediatePropagation();}},true);
   bar.addEventListener('contextmenu',event=>{
     event.preventDefault();event.stopPropagation();
-    if(event.pointerType==='touch'||press?.touch){cancelPress();openInline();suppress=true;}
+    if(inlineEnabled&&(event.pointerType==='touch'||press?.touch)){cancelPress();openInline();suppress=true;}
     else{cancelPress();openMenu(event.clientX,event.clientY);}
   });
   bar.addEventListener('keydown',event=>{
