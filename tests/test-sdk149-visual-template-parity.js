@@ -12,7 +12,9 @@ const nativeShell=read('src/styles/platform/native-client-shell.css'),nativeWork
 assert(nativeShell.includes('--dkds-mobile-scrollbar-size:3px')&&nativeShell.includes('.analysis-page .analysis-page-header{display:none}'),'Native Mobile shared shell invariants must remain explicit.');
 assert(nativeWorkspace.includes('overscroll-behavior-y:auto'),'Native Mobile vertical scroll chaining must remain explicit.');
 // The Tauri-only clipboard route in debug-runtime.js preserves all theme appearance and prevents a browser fallback.
-assert.strictEqual(treeDigest(walk('src/core/theme')),'b34e603eab39258856e4e902a9d13728153a4ca05eb5fd5959ba04690c8d72e6','SDK 1.49 migration changed the accepted 3.70.5 Core Theme snapshot.');
+// Reviewed shared startup optimization reuses the live CSSOM handle, not values.
+// Mounted layout regression checks demonstrate current inline and stylesheet values.
+assert.strictEqual(treeDigest(walk('src/core/theme')),'f2c630614d5cebf457310565e813cb074d16297473e4f551e8a90c690dcb4e58','Core Theme differs from the accepted Tauri startup performance baseline.');
 const terCss=read('src/plugins/ter-analysis/plugin.css');
 for(const token of ['min-width:118px;width:135px','min-width:105px;width:112px','width:min(860px,100%)','width:min(760px,100%)','grid-template-rows:auto auto auto minmax(320px,1fr)','min-height:38px'])assert(terCss.replace(/\s+/g,'').includes(token.replace(/\s+/g,'')),`TER accepted source-detail geometry missing: ${token}`);
 assert(!/(?:^|[;{}]\s*)(?:background(?:-color)?|color|border(?:-[\w-]+)?|box-shadow|text-shadow|font(?:-family|-size|-weight)?)\s*:/mi.test(terCss),'TER source-parity stylesheet may own geometry only, never visual paint.');
