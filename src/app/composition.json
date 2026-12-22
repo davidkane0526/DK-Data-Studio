@@ -15,6 +15,10 @@
       "path": "src/app/modules/foundation.js"
     },
     {
+      "id": "app/lan-owner-projection",
+      "path": "src/app/modules/lan-owner-projection.js"
+    },
+    {
       "id": "app/project-tabs-history",
       "path": "src/app/modules/project-tabs-history.js"
     },

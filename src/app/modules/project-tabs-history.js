@@ -136,13 +136,31 @@ function captureActiveProjectTab(){
 // The same project and tab can be mounted again before an older Promise
 // resolves. A mount token, unlike a tab ID, never becomes current twice.
 let activation={};
+let ownerMount=0;
+const {createOwnerProjection}=require('./lan-owner-projection');
 function captureProjectScope(){
   const token=activation,tab=activeProjectTab(),id=tab?.projectId,store=state.artifactStore;
   return ()=>!!tab&&!!store&&activation===token&&activeProjectTab()===tab&&tab.projectId===id&&
     state.artifactStore===store&&tab.artifactStore===store;
 }
+// Future native caller only. There is no global registration or share
+// activation. The captured closure denies calls across actual store remount.
+function captureLanOwnerProjection(){
+  const {protocol,hostname,pathname}=window.location;
+  if(window!==window.top||pathname!=='/src/index.html'||
+    !((protocol==='tauri:'&&hostname==='localhost')||(['http:','https:'].includes(protocol)&&hostname==='tauri.localhost')))return null;
+  const tab=activeProjectTab(),store=state.artifactStore,current=captureProjectScope();
+  if(!tab||!store||!current())return null;
+  const readScope=()=>{const active=activeProjectTab();return {projectId:active?.projectId,tabId:active?.id,mount:ownerMount};};
+  return createOwnerProjection({readScope,store,current,settings:()=>{
+    const base=tab.pluginState||{};
+    const plugins=window.DKDSPlugins?.project?.serialize?.(base)||base;
+    return plugins['com.dkts.keithley-4200']?.settings;
+  }});
+}
 function mountProjectTab(t){
   activation={};
+  ownerMount++;
   if(!t.history)t.history=window.DKDSProjectHistory?.create?.({limit:80})||null;
   state.artifactStore=t.artifactStore||window.DKDSData.createStore();
   t.artifactStore=state.artifactStore;
@@ -315,4 +333,4 @@ function renderProjectTabs(){
   window.dispatchEvent(new CustomEvent('dkds:project-changed',{detail:{id:active?.id||'',title:active?.title||''}}));
 }
 
-module.exports=Object.freeze({configure, blankProjectTab, activeProjectTab, restoreProjectIdentity, activeProjectHistory, projectHistorySnapshot, projectFingerprint, captureProjectCheckpoint, markProjectClean, refreshProjectDirty, scheduleProjectDirtyCheck, notifySystemHistory, recordProjectHistory, undoProjectHistory, redoProjectHistory, captureActiveProjectTab, captureProjectScope, mountProjectTab, createProjectTab, switchProjectTab, prepareApplicationClose, closeProjectTab, renderProjectTabs, projectDirtyTimers});
+module.exports=Object.freeze({configure, blankProjectTab, activeProjectTab, restoreProjectIdentity, activeProjectHistory, projectHistorySnapshot, projectFingerprint, captureProjectCheckpoint, markProjectClean, refreshProjectDirty, scheduleProjectDirtyCheck, notifySystemHistory, recordProjectHistory, undoProjectHistory, redoProjectHistory, captureActiveProjectTab, captureProjectScope, captureLanOwnerProjection, mountProjectTab, createProjectTab, switchProjectTab, prepareApplicationClose, closeProjectTab, renderProjectTabs, projectDirtyTimers});

@@ -538,6 +538,19 @@
       get(id){const a=map.get(String(id));return a?materializeStoreArtifact(a):null;},
       has(id){return map.has(String(id));},
       list({kind=null,includeTransient=true,parent=null}={}){return [...map.values()].filter(a=>(!kind||a.kind===kind)&&(includeTransient||!a.transient)&&(!parent||(a.lineage?.parents||[]).includes(String(parent)))).map(materializeStoreArtifact);},
+      // Detached headers only: do not materialize values or clone opaque
+      // raw journals, plugin metadata or lineage when indexing numeric tables.
+      listReadOnlyTableHeaders({id=null,limit=513}={}){
+        if(!Number.isSafeInteger(limit)||limit<1||limit>513)throw new RangeError('Read-only table header limit');
+        const result=[],entries=id?[map.get(String(id))]:map.values();
+        for(const a of entries){
+          if(a?.kind!=='data.table'||a.transient===true)continue;
+          result.push({id:a.id,name:a.name,revision:artifactRevisions.get(String(a.id))||0,rowCount:a.rowCount,
+            columns:a.columns.map(({id,key,name,unit,dtype})=>({id,key,name,unit,dtype}))});
+          if(result.length>=limit)break;
+        }
+        return result;
+      },
       listMetadata({id=null,kind=null,includeTransient=true,parent=null}={}){const source=id?[map.get(String(id))].filter(Boolean):[...map.values()];return source.filter(a=>(!kind||a.kind===kind)&&(includeTransient||!a.transient)&&(!parent||(a.lineage?.parents||[]).includes(String(parent)))).map(artifactMetadataSnapshot);},
       parents(id){return (map.get(String(id))?.lineage?.parents||[]).map(key=>map.get(key)?materializeStoreArtifact(map.get(key)):null).filter(Boolean);},
       children(id){return [...(childrenIndex.get(String(id))||[])].map(key=>map.get(key)?materializeStoreArtifact(map.get(key)):null).filter(Boolean);},
@@ -552,6 +565,24 @@
       fingerprint:id=>{const a=map.get(String(id));return a?fingerprintArtifact(a):'';},
       storageProfile(){let typedColumns=0,arrayColumns=0,typedSequences=0,arraySequences=0,typedBytes=0,values=0;const visit=(sequence,{column=false}={})=>{values+=Number(sequence?.length||0);if(isTypedSequence(sequence)){typedSequences+=1;typedBytes+=Number(sequence.byteLength||0);if(column)typedColumns+=1;}else{arraySequences+=1;if(column)arrayColumns+=1;}};for(const artifact of map.values()){if(artifact?.kind==='data.table')for(const selected of safeArray(artifact.columns))visit(selected?.values,{column:true});else if(['data.series','data.sweep','data.transform'].includes(artifact?.kind)){visit(artifact.x);visit(artifact.y);}else if(artifact?.kind==='result.matrix'){visit(artifact.x);visit(artifact.y);for(const row of safeArray(artifact.z))visit(row);}}return Object.freeze({typedColumns,arrayColumns,typedSequences,arraySequences,typedBytes,values});},
       columnMetadata(id){const artifact=map.get(String(id));if(!artifact||artifact.kind!=='data.table')return null;return Object.freeze(artifact.columns.map(selected=>columnMetadataSnapshot(artifact,selected)));},
+      // This boundary must not use column(): its ordinary ID/key/name
+      // aliases can select an earlier private column with a matching key.
+      readColumnRangeByExactId(id,columnId,{start,limit,revision}={}){
+        if(typeof id!=='string'||typeof columnId!=='string'||!columnId||
+           !Number.isSafeInteger(start)||start<0||!Number.isSafeInteger(limit)||limit<1||limit>100||
+           !Number.isSafeInteger(revision)||revision!==artifactRevisions.get(id))return null;
+        const artifact=map.get(id);
+        if(artifact?.kind!=='data.table'||artifact.transient===true)return null;
+        let exact=null;
+        for(const col of artifact.columns){
+          if(col.id!==columnId)continue;
+          if(exact)return null; // ambiguous IDs never authorize owner reads
+          exact=col;
+        }
+        if(!exact)return null;
+        const range=createColumnRangeSnapshot(artifact,exact,{start,limit});
+        return range.owner.artifactId===id&&range.owner.columnId===columnId&&range.artifactRevision===revision?range:null;
+      },
       readColumnRange(id,ref,options={}){const artifact=map.get(String(id));if(!artifact||artifact.kind!=='data.table')return null;const selected=column(artifact,ref);return selected?createColumnRangeSnapshot(artifact,selected,options):null;},
       columnBuffer(id,ref){const artifact=map.get(String(id));if(!artifact||artifact.kind!=='data.table')return null;const selected=column(artifact,ref);return selected?createColumnBufferSnapshot(artifact,selected):null;},
       transactColumn(buffer,mutate,options={},capture=null){

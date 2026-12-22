@@ -1,0 +1,55 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
+const {createOwnerProjection}=require('../src/app/modules/lan-owner-projection');
+const window={};vm.runInNewContext(fs.readFileSync(require.resolve('../src/core/data/model.js'),'utf8'),{window});
+const serial=value=>JSON.parse(JSON.stringify(value));
+test('reads real Store metadata and bounds selected numeric history, denies late scopes',()=>{
+ const data=window.DKDSData,store=data.createStore();
+ const artifact=data.createTable({id:'table',columns:[
+  {id:'real',key:'Id',values:[1,-2,NaN,4]}, {id:'bad',key:'rawCommand',values:[9,9,9,9]},
+  {id:'text',key:'notes',dtype:'string',values:['private','private','private','private']}
+ ],metadata:{opaque:'never emit'}});
+ store.upsert(artifact);store.upsert(data.createTable({id:'transient',transient:true,columns:[{key:'I',values:[1]}]}));
+ const snapshot={projectId:'A',tabId:'tab-a',mount:1};
+ let scope={...snapshot}, live=true;
+ const read=[];
+ const owner=createOwnerProjection({readScope:()=>scope,store:{listReadOnlyTableHeaders:o=>store.listReadOnlyTableHeaders(o),
+  artifactRevision:id=>store.artifactRevision(id),readColumnRangeByExactId:(...args)=>{read.push(args);return store.readColumnRangeByExactId(...args);}},
+  current:()=>live,settings:()=>({routines:[{id:'f',name:'Flow'}],pages:[
+   {id:'p',routineId:'f',template:'smu-list-pulse',kind:'time'}, {id:'q',kind:'dc'}],secrets:'never emit'})});
+ const cat=owner.catalog();assert.equal(cat.tables.length,1);
+ assert.equal(cat.workflows[0].pages[0].testType,'smu-list-pulse');
+ assert.equal(cat.workflows[1].pages[0].id,'q');assert.equal(read.length,0);
+ assert.doesNotMatch(JSON.stringify(cat),/opaque|private|rawCommand|secrets|values|transient/);
+ const t=cat.tables[0];assert.equal(t.omittedColumnCount,2);
+ const q={artifactId:t.id,revision:t.revision,start:1,limit:100};
+ assert.deepEqual(serial(owner.range(q).values),[[-2],[null],[4]]);
+ assert.equal(read.length,1);assert.equal(read[0][2].limit,3);
+ assert.equal(owner.range({...q,revision:t.revision+1}),null);
+ assert.equal(owner.range({...q,limit:101}),null);
+ assert.equal(owner.range({...q,start:4}).values.length,0);
+ scope={...snapshot,mount:3};assert.equal(owner.range(q),null);assert.equal(owner.catalog(),null);
+ scope={...snapshot};live=false;assert.equal(owner.range(q),null);
+});
+
+test('private key alias cannot impersonate public exact ID; duplicate IDs are never projected',()=>{
+ const data=window.DKDSData,store=data.createStore();
+ const sample=columns=>data.createTable({id:'measurement',columns});
+ store.upsert(sample([
+  {id:'rawCommand',key:'real',values:[9]},
+  {id:'real',key:'Id',values:[1]}
+ ]));
+ const provider=createOwnerProjection({store,readScope:()=>({projectId:'P',tabId:'T',mount:1}),current:()=>true,settings:()=>null});
+ const projected=provider.catalog().tables[0];
+ const range={artifactId:'measurement',revision:projected.revision,start:0,limit:1};
+ assert.equal(store.readColumnRange('measurement','real',{start:0,limit:1}).values[0],9,'ordinary alias semantics unchanged');
+ assert.deepEqual(serial(provider.range(range).values),[[1]]);
+ assert.equal(store.readColumnRangeByExactId('measurement','Id',range),null,'no key/name fallback');
+ const duplicate=sample([{id:'real',key:'rawCommand',values:[9]},{id:'real',key:'Id',values:[1]}]);
+ // The real store accepts the ambiguous historical record; the LAN view must not.
+ store.upsert(duplicate);
+ const revision=store.artifactRevision('measurement');
+ assert.deepEqual(serial(provider.catalog().tables),[]);
+ assert.equal(provider.range({...range,revision}),null);
+ assert.equal(store.readColumnRangeByExactId('measurement','real',{...range,revision}),null);
+});

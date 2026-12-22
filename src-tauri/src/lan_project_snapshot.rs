@@ -226,6 +226,41 @@ impl SnapshotBroker {
         );
         Ok(self.next)
     }
+    /// Intended for the already-attested owner transport, not the renderer IPC.
+    /// No grant or metadata is serialized until the current approval is checked.
+    pub(crate) fn read_catalog(
+        &self,
+        owner: &ProjectOwner,
+        now: Instant,
+    ) -> Result<Vec<u8>, &'static str> {
+        let (scope, catalog) = self.catalog.as_ref().ok_or("no catalog")?;
+        if !scope.approved(owner, now) {
+            return Err("approval expired");
+        }
+        let bytes = serde_json::to_vec(catalog).map_err(|_| "encode failed")?;
+        if bytes.len() > MAX_CATALOG_BYTES {
+            return Err("catalog too large");
+        }
+        Ok(bytes)
+    }
+    /// Builds a single fixed renderer range message from a native-issued ID.
+    /// The transport must keep the ID native-side and verify the exact COM
+    /// document/mount again before accepting the callback.
+    pub(crate) fn owner_range(
+        &self,
+        owner: &ProjectOwner,
+        request: u64,
+        now: Instant,
+    ) -> Result<serde_json::Value, &'static str> {
+        let pending = self.pending.get(&request).ok_or("stale request")?;
+        if pending.expires <= now || !pending.scope.approved(owner, now) {
+            return Err("approval expired");
+        }
+        Ok(
+            serde_json::json!({"artifactId":pending.artifact,"revision":pending.revision,"start":pending.start,
+            "limit":pending.rows.max(1)}),
+        )
+    }
     pub(crate) fn accept(
         &mut self,
         owner: &ProjectOwner,
@@ -293,7 +328,14 @@ mod tests {
         let mut b = SnapshotBroker::default();
         b.catalog(&owner, "p", "t", g, CAT, now).unwrap();
         let req = b.issue(&owner, "a", 2, 0, 100, now).unwrap();
+        assert!(b.read_catalog(&owner, now).is_ok());
+        assert_eq!(
+            b.owner_range(&owner, req, now).unwrap(),
+            serde_json::json!({"artifactId":"a","revision":2,"start":0,"limit":2})
+        );
         owner.revoke_transport();
+        assert!(b.read_catalog(&owner, now).is_err());
+        assert!(b.owner_range(&owner, req, now).is_err());
         assert!(b.accept(&owner, req, PAGE, now).is_err());
         assert!(b.issue(&owner, "a", 2, 0, 1, now).is_err());
         b.revoke();
@@ -310,15 +352,14 @@ mod tests {
         assert!(b.catalog(&owner, "p", "t", g, raw.as_bytes(), now).is_err());
         b.catalog(&owner, "p", "t", g, CAT, now).unwrap();
         let r = b.issue(&owner, "a", 2, 0, 100, now).unwrap();
-        assert!(
-            b.accept(
+        assert!(b
+            .accept(
                 &owner,
                 r,
                 br#"{"artifactId":"a","revision":2,"start":0,"values":[[-1,2],[null]]}"#,
                 now
             )
-            .is_err()
-        );
+            .is_err());
         let r = b.issue(&owner, "a", 2, 0, 1, now).unwrap();
         assert!(b.accept(&owner, r, PAGE, now).is_err())
     }
@@ -334,10 +375,9 @@ mod tests {
         let later = now + TTL;
         let r = b.issue(&owner, "a", 2, 0, 1, later).unwrap();
         assert!(b.accept(&owner, r, PAGE, later + TTL).is_err());
-        assert!(
-            b.catalog(&owner, "p", "t", g, &vec![b' '; MAX_CATALOG_BYTES + 1], now)
-                .is_err()
-        )
+        assert!(b
+            .catalog(&owner, "p", "t", g, &vec![b' '; MAX_CATALOG_BYTES + 1], now)
+            .is_err())
     }
     #[test]
     fn catalog_refresh_invalidates_old_revision_reply() {
