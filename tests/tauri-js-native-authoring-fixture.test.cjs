@@ -61,3 +61,19 @@ test('Save As alias is restricted to the exact custom dialog and native combo it
  assert.match(script,/if\(\$saveAs\)\{return \$null\}/);
  assert.match(script,/row\+=">"\+ProbeControl\(parent\)/);
 });
+
+test('Save As timeout evidence is fixed, hosted-only, and does not accept a different path',()=>{
+ const native=read('src-tauri/src/plugin_authoring_ipc.rs');
+ const diagnostic=native.slice(native.indexOf('fn js_export_proof_trace('),native.indexOf('fn picker_proof_trace('));
+ assert.match(diagnostic,/#\[cfg\(all\(windows, feature = "top-ci"\)\)\][\s\S]*DKDS_TOP_QA_PHASE[\s\S]*GITHUB_ACTIONS[\s\S]*RUNNER_ENVIRONMENT/);
+ assert.match(diagnostic,/js_export_proof_trace\("dialog_requested"\)[\s\S]*blocking_save_file\(\)[\s\S]*js_export_proof_trace\("dialog_accepted"\)/);
+ assert.match(diagnostic,/root\.join\("output"\)\.join\("generated\.js\.fixture\.dkplugin"\)/);
+ assert.match(diagnostic,/if !exact \{\s*js_export_proof_trace\("path_unexpected"\);\s*return Err/);
+ assert.match(diagnostic,/js_export_proof_trace\("name_double_extension"\)|"name_double_extension"/);
+ assert.match(diagnostic,/persist_new\(&path, "dkplugin", candidate\.bytes\(\)\)[\s\S]*js_export_proof_trace\("persist_succeeded"\)/);
+ assert.match(script,/saveDialogOpen=.*saveDialogForeground=/);
+ assert.match(script,/focusBefore=\$script:saveAsFocusBefore;focusAfter=/);
+ assert.match(script,/if\(info\.hwndFocus==edits\[0\]\)return "edit"/);
+ assert.match(script,/\^JS_EXPORT_PROOF \(/);
+ assert.doesNotMatch(diagnostic,/println!\("\{path/);
+});

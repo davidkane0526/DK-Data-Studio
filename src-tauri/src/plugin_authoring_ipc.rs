@@ -160,6 +160,20 @@ pub(crate) async fn plugin_js_draft_stage(
     Ok(json!({"token":token,"summary":summary}))
 }
 
+// Only the existing hosted JS fixture may emit these fixed, path-free labels.
+// This observation has no bearing on the real export decision.
+fn js_export_proof_trace(stage: &str) {
+    #[cfg(all(windows, feature = "top-ci"))]
+    if std::env::var("DKDS_TOP_QA_PHASE").as_deref() == Ok("authoring-js-native")
+        && std::env::var("GITHUB_ACTIONS").as_deref() == Ok("true")
+        && std::env::var("RUNNER_ENVIRONMENT").as_deref() == Ok("github-hosted")
+    {
+        println!("JS_EXPORT_PROOF {stage}");
+    }
+    #[cfg(not(all(windows, feature = "top-ci")))]
+    let _ = stage;
+}
+
 #[tauri::command]
 pub(crate) async fn plugin_js_draft_export(
     app: AppHandle,
@@ -176,20 +190,49 @@ pub(crate) async fn plugin_js_draft_export(
         let (until, candidate) = Ticket::take(&mut store.js_lease, &token)?;
         (epoch, until, candidate)
     };
+    js_export_proof_trace("dialog_requested");
     let filename = format!("{}.dkplugin",candidate.summary().id);
     let picked = app.dialog().file().set_parent(&window).set_title("导出 JS 插件草稿")
         .set_file_name(filename).add_filter("DKDS 插件 ZIP", &["dkplugin"]).blocking_save_file();
-    let Some(picked) = picked else { return Ok(None); };
+    let Some(picked) = picked else { js_export_proof_trace("dialog_cancelled"); return Ok(None); };
+    js_export_proof_trace("dialog_accepted");
     local_main(&window)?;
-    let path = picked.into_path().map_err(|_| "请选择本地保存位置。")?;
+    let path = picked.into_path().map_err(|_| { js_export_proof_trace("not_local_path"); "请选择本地保存位置。" })?;
+    #[cfg(all(windows, feature = "top-ci"))]
+    if std::env::var("DKDS_TOP_QA_PHASE").as_deref() == Ok("authoring-js-native")
+        && std::env::var("GITHUB_ACTIONS").as_deref() == Ok("true")
+        && std::env::var("RUNNER_ENVIRONMENT").as_deref() == Ok("github-hosted")
+    {
+        let qa = std::env::var_os("DKDS_TOP_QA_DIR").map(std::path::PathBuf::from);
+        let expected = qa.as_ref().and_then(|qa| qa.parent())
+            .map(|root| root.join("output").join("generated.js.fixture.dkplugin"));
+        let display = path.to_string_lossy();
+        let display = display.strip_prefix(r"\\?\").unwrap_or(&display);
+        let exact = expected.as_ref().is_some_and(|target| display.eq_ignore_ascii_case(&target.to_string_lossy()));
+        let filename = path.file_name().and_then(|v| v.to_str());
+        js_export_proof_trace(if filename == Some("generated.js.fixture.dkplugin") {
+            "name_expected"
+        } else if filename == Some("generated.js.fixture.dkplugin.dkplugin") {
+            "name_double_extension"
+        } else { "name_other" });
+        if !exact {
+            js_export_proof_trace("path_unexpected");
+            return Err("Hosted JS fixture selected an unexpected destination.".into());
+        }
+        js_export_proof_trace("path_expected");
+    }
     let name = path.file_name().and_then(|name| name.to_str())
         .filter(|name| !name.contains(':') && !name.chars().any(char::is_control))
         .ok_or("请选择普通的插件文件名。")?.to_owned();
     let state = Arc::clone(&host.state);
     blocking(move || {
         let store = state.lock().map_err(|_| js::INVALID.to_owned())?;
-        if store.epoch != epoch || Instant::now() >= until { return Err(js::INVALID.into()); }
-        crate::export::persist_new(&path, "dkplugin", candidate.bytes())?;
+        if store.epoch != epoch || Instant::now() >= until { js_export_proof_trace("lease_rejected"); return Err(js::INVALID.into()); }
+        crate::export::persist_new(&path, "dkplugin", candidate.bytes()).map_err(|error| {
+            js_export_proof_trace("persist_failed");
+            error
+        })?;
+        js_export_proof_trace("persist_succeeded");
         Ok(Some(json!({"name":name})))
     }).await
 }

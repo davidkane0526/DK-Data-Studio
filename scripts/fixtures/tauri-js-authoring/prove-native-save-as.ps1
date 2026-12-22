@@ -42,6 +42,11 @@ public static class JsNativeProof {
     public uint cbSize; public RECT rcItem,rcButton; public uint stateButton;
     public IntPtr hwndCombo,hwndItem,hwndList;
   }
+  [StructLayout(LayoutKind.Sequential)] struct GUITHREADINFO {
+    public uint cbSize,flags;
+    public IntPtr hwndActive,hwndFocus,hwndCapture,hwndMenuOwner,hwndMoveSize,hwndCaret;
+    public RECT rcCaret;
+  }
   [StructLayout(LayoutKind.Sequential)] struct MOUSE { public int dx,dy; public uint data,flags,time; public UIntPtr extra; }
   [StructLayout(LayoutKind.Sequential)] struct INPUT { public uint type; public MOUSE mouse; }
   private delegate bool EnumProc(IntPtr h, IntPtr p);
@@ -54,6 +59,7 @@ public static class JsNativeProof {
   [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr h,uint c);
   [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h,out uint pid);
   [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint thread,ref GUITHREADINFO info);
   [DllImport("user32.dll")] static extern int GetDlgCtrlID(IntPtr h);
   [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(POINT p);
   [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
@@ -160,6 +166,20 @@ public static class JsNativeProof {
     int id=GetDlgCtrlID(h);
     if(id<0||id>65535)id=-1;
     return cls+":"+id;
+  }
+  public static string SaveAsFocus(IntPtr dialog){
+    if(!IsForeground(dialog)||!IsSaveAsDialog(dialog))return "unavailable";
+    uint pid;
+    uint thread=GetWindowThreadProcessId(dialog,out pid);
+    var info=new GUITHREADINFO{cbSize=(uint)Marshal.SizeOf<GUITHREADINFO>()};
+    if(thread==0||!GetGUIThreadInfo(thread,ref info)||!OwnedChild(dialog,info.hwndFocus))return "unavailable";
+    IntPtr[] edits;
+    try{edits=NativeFileNameEdits(dialog,true);}catch(InvalidOperationException){return "unavailable";}
+    if(edits.Length!=1)return "unavailable";
+    if(info.hwndFocus==edits[0])return "edit";
+    if(info.hwndFocus==GetAncestor(edits[0],1))return "combo";
+    if(Text(info.hwndFocus,true)=="Button"&&GetDlgCtrlID(info.hwndFocus)==1)return "button";
+    return "other";
   }
   public static string[] NativeFileNameProbe(IntPtr dialog){
     var result=new List<string>();
@@ -463,6 +483,7 @@ function AssertFixtureFileNames([string]$value) {
 }
 function Choose([IntPtr]$main,[string[]]$titles,[bool]$sameProcess,[string]$value,[string[]]$labels) {
   $script:chooserProbe=''
+  $script:saveAsFocusBefore='unavailable'
   $dialog=Await { FindDialog $main $titles $sameProcess } 25
   # The Win32 #32770 can appear before its asynchronous UIA descendants.
   $candidate=Await {
@@ -472,6 +493,7 @@ function Choose([IntPtr]$main,[string[]]$titles,[bool]$sameProcess,[string]$valu
   AssertFixtureFileNames $value
   if($candidate.Native -ne [IntPtr]::Zero){
     if((FindDialog $main $titles $sameProcess) -ne $dialog){throw 'Owned chooser changed before native selection.'}
+    if($script:phase -ceq 'actual native Save As'){$script:saveAsFocusBefore=[JsNativeProof]::SaveAsFocus($dialog)}
     [JsNativeProof]::ChooseNativeFileNames($main,[uint32]$process.Id,$dialog,[JsNativeProof]::Pid($dialog),$titles,$candidate.Native,$value,$labels,($script:phase -ceq 'actual native Save As'))
     $script:chooserProbe=''
     return
@@ -539,6 +561,30 @@ try {
 } catch {
   Write-Output "Native JS authoring fixture failed at $script:phase."
   if($script:chooserProbe){Write-Output ("Native chooser evidence: "+$script:chooserProbe)}
+  if($script:phase -ceq 'canonical exported archive'){
+    $owned=@([JsNativeProof]::Dialogs($main,@('导出 JS 插件草稿')) | Where-Object {[JsNativeProof]::Pid($_) -eq $process.Id})
+    Write-Output ('Native export evidence: '+(ConvertTo-Json -Compress -InputObject ([ordered]@{
+      saveDialogOpen=($owned.Count -eq 1);saveDialogForeground=($owned.Count -eq 1 -and [JsNativeProof]::IsForeground($owned[0]));
+      focusBefore=$script:saveAsFocusBefore;focusAfter=$(if($owned.Count -eq 1){[JsNativeProof]::SaveAsFocus($owned[0])}else{'unavailable'});
+      expectedFile=(Test-Path -LiteralPath $target -PathType Leaf);
+      doubleExtension=(Test-Path -LiteralPath ($target+'.dkplugin') -PathType Leaf)
+    })))
+    if(Test-Path -LiteralPath $stdout){
+      Get-Content -LiteralPath $stdout | Where-Object {$_ -cmatch '^JS_EXPORT_PROOF (dialog_requested|dialog_cancelled|dialog_accepted|not_local_path|name_expected|name_double_extension|name_other|path_unexpected|path_expected|lease_rejected|persist_failed|persist_succeeded)
+  # Only bounded fixed proof labels; not dialog paths or UI text.
+  if(Test-Path -LiteralPath $stderr){
+    Get-Content -LiteralPath $stderr -Tail 8 | Where-Object {$_ -cmatch '^(JS native proof phase timed out: [A-Za-z ]+|Unexpected draft or registry entry in fresh profile|Draft stage did not arise from the original trusted CTA, or activated a plugin|Export unexpectedly installed the plugin|Export CTA was not actually trusted|Install was not from original trusted CTA)$'}
+  }
+  throw
+} finally {
+  if(-not $process.HasExited){$null=$process.CloseMainWindow();if(-not $process.WaitForExit(5000)){$process.Kill();$process.WaitForExit()}}
+  $process.Dispose()
+  # Only the GUID fixture owned by this process, never a user installation.
+  Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
+}
+} | Select-Object -Last 12
+    }
+  }
   # Only bounded fixed proof labels; not dialog paths or UI text.
   if(Test-Path -LiteralPath $stderr){
     Get-Content -LiteralPath $stderr -Tail 8 | Where-Object {$_ -cmatch '^(JS native proof phase timed out: [A-Za-z ]+|Unexpected draft or registry entry in fresh profile|Draft stage did not arise from the original trusted CTA, or activated a plugin|Export unexpectedly installed the plugin|Export CTA was not actually trusted|Install was not from original trusted CTA)$'}
