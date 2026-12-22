@@ -5,5 +5,5 @@
   "releaseTagPrefix": "dkds-tauri-preview-v",
   "installerPrefix": "DK-Data-Studio-Tauri-Preview-Setup-",
   "index": "https://raw.githubusercontent.com/davidkane0526/DK-Data-Studio/refs/heads/feat/tauri-rust-desktop/updates/tauri-preview/latest.json",
-  "state": "awaiting-dedicated-signing"
+  "state": "active"
 }
