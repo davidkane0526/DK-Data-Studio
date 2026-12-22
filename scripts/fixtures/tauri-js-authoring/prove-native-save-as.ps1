@@ -45,6 +45,7 @@ public static class JsNativeProof {
   [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr h,uint c);
   [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h,out uint pid);
   [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll")] static extern int GetDlgCtrlID(IntPtr h);
   [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(POINT p);
   [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
   [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
@@ -60,6 +61,13 @@ public static class JsNativeProof {
       if(Pid(h)==pid&&GetWindow(h,4)==IntPtr.Zero&&IsWindowVisible(h)&&Text(h,false)=="DK Data Studio (Tauri preview)")r.Add(h);
       return true;
     },IntPtr.Zero);return r.ToArray();
+  }
+  public static bool IsForeground(IntPtr h){return h!=IntPtr.Zero&&GetForegroundWindow()==h;}
+  // WinSDK dlgs.h edt1 is the file-name edit (0x480), independently
+  // confirmed only for an actual visible Edit HWND in the exact dialog.
+  public static bool NativeFileNameEdit(IntPtr dialog,IntPtr edit){
+    return edit!=IntPtr.Zero&&edit!=dialog&&IsWindowVisible(edit)&&Pid(edit)!=0&&Pid(edit)==Pid(dialog)
+      &&GetAncestor(edit,2)==dialog&&Text(edit,true)=="Edit"&&GetDlgCtrlID(edit)==0x480;
   }
   public static bool Dialog(IntPtr h,IntPtr owner,string[] titles){
     return h!=IntPtr.Zero&&h!=owner&&IsWindowVisible(h)&&GetAncestor(h,3)==owner
@@ -91,6 +99,7 @@ $stdout=Join-Path $root 'app.out'
 $stderr=Join-Path $root 'app.err'
 $process=Start-Process -FilePath $exe -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
 $script:phase='startup'
+$script:chooserProbe=''
 function Alive {
   $process.Refresh()
   if($process.HasExited){throw "Fixture exited before $script:phase."}
@@ -159,41 +168,114 @@ function DialogControls([IntPtr]$dialog,[Windows.Automation.ControlType]$kind) {
   $nodes | Where-Object { $_.Current.ProcessId -eq [JsNativeProof]::Pid($dialog) -and $_.Current.IsEnabled -and -not $_.Current.IsOffscreen }
 }
 function InvokeDialogButton([IntPtr]$main,[IntPtr]$dialog,[string[]]$titles,[bool]$sameProcess,[string[]]$labels) {
-  if((FindDialog $main $titles $sameProcess) -ne $dialog){throw 'Owned dialog changed before action.'}
+  if((FindDialog $main $titles $sameProcess) -ne $dialog -or -not [JsNativeProof]::IsForeground($dialog)){throw 'Owned dialog changed before action.'}
   $nodes=@(DialogControls $dialog ([Windows.Automation.ControlType]::Button) | Where-Object {
     $_.Current.AutomationId -ceq '1' -and $_.Current.Name -cin $labels
   })
   if($nodes.Count -ne 1){throw 'Expected a unique native dialog action.'}
   $pattern=$null
   if(-not $nodes[0].TryGetCurrentPattern([Windows.Automation.InvokePattern]::Pattern,[ref]$pattern)){throw 'Native dialog action has no Invoke pattern.'}
-  if((FindDialog $main $titles $sameProcess) -ne $dialog){throw 'Owned dialog changed immediately before action.'}
+  if((FindDialog $main $titles $sameProcess) -ne $dialog -or -not [JsNativeProof]::IsForeground($dialog)){throw 'Owned dialog changed immediately before action.'}
   $pattern.Invoke()
 }
-function IsFileNameEdit($node) {
-  $label=@('File name:','File name','文件名:','文件名：','文件名')
-  if($node.Current.AutomationId -cnotin @('1001','1148')){return $false}
-  if($node.Current.Name -cin $label){return $true}
-  # Current common item dialogs can expose the file name on the enclosing
-  # labelled combo box rather than the nested editable child.
-  $parent=[Windows.Automation.TreeWalker]::ControlViewWalker.GetParent($node)
-  return $null -ne $parent -and
-    $parent.Current.ProcessId -eq $node.Current.ProcessId -and
-    $parent.Current.AutomationId -ceq '1148' -and
-    $parent.Current.ControlType -eq [Windows.Automation.ControlType]::ComboBox -and
-    $parent.Current.Name -cin $label
+function HasFileNameLabel($node,[uint32]$dialogPid) {
+  $label=@('File name:','File name','&File name:','&File name','文件名:','文件名：','文件名','文件名(&N):','文件名(&N)：')
+  $current=$node.Current
+  if($current.Name -cin $label){return $true}
+  $labeler=$current.LabeledBy
+  return $null -ne $labeler -and $labeler.Current.ProcessId -eq $dialogPid -and $labeler.Current.Name -cin $label
+}
+function FileNameIdentity([string]$id,[bool]$directLabel,[bool]$hostAnchor,[bool]$hostLabel,[bool]$ownedRoot,[bool]$eligible,[bool]$nativeEdt1=$false) {
+  # edt1=1152; cmb13=1148; modern nested Edit also exposes 1001 or blank.
+  # Never select by type alone; an unnamed edit needs a specific labelled host.
+  if(-not $ownedRoot -or -not $eligible){return $false}
+  return ($id -cin @('','1001','1148','1152') -and $nativeEdt1) -or
+    ($id -cin @('1001','1148','1152') -and $directLabel) -or
+    ($id -cin @('','1001','1148','1152') -and $hostAnchor -and $hostLabel)
+}
+function TestFileNameIdentity {
+  if(-not (FileNameIdentity '1152' $true $false $false $true $true) -or
+     -not (FileNameIdentity '1001' $false $true $true $true $true) -or
+     -not (FileNameIdentity '' $false $true $true $true $true) -or
+     (FileNameIdentity '1152' $false $false $false $true $true) -or
+     (FileNameIdentity 'other' $true $true $true $true $true) -or
+     (FileNameIdentity '' $false $false $true $true $true) -or
+     (FileNameIdentity '' $false $true $false $true $true) -or
+     (FileNameIdentity '1152' $true $true $true $false $true) -or
+     (FileNameIdentity '1152' $true $true $true $true $false) -or
+     -not (FileNameIdentity '1152' $false $false $false $true $true $true) -or
+     (FileNameIdentity 'other' $false $false $false $true $true $true) -or
+     (FileNameIdentity '1152' $false $false $false $false $true $true)){
+    throw 'File name identity policy regression.'
+  }
+}
+function FileNameEditEvidence($node,$dialogRoot,[uint32]$dialogPid,[IntPtr]$dialog) {
+  $current=$node.Current
+  $id=[string]$current.AutomationId
+  $label=HasFileNameLabel $node $dialogPid
+  $anchor=$false
+  $hostLabel=$false
+  $root=$false
+  $walker=[Windows.Automation.TreeWalker]::RawViewWalker
+  $parent=$walker.GetParent($node)
+  for($depth=0;$null -ne $parent -and $depth -lt 12;$depth++){
+    if([Windows.Automation.Automation]::Compare($parent,$dialogRoot)){$root=$true;break}
+    $p=$parent.Current
+    if($p.ProcessId -ne $dialogPid){break}
+    if($p.AutomationId -cin @('1148','FileNameControlHost') -or $p.ClassName -ceq 'FileNameControlHost'){$anchor=$true}
+    if($p.ControlType -eq [Windows.Automation.ControlType]::ComboBox -or $p.ControlType -eq [Windows.Automation.ControlType]::Pane){
+      if(HasFileNameLabel $parent $dialogPid){$hostLabel=$true}
+    }
+    $parent=$walker.GetParent($parent)
+  }
+  $eligible=$current.ProcessId -eq $dialogPid -and $current.IsEnabled -and -not $current.IsOffscreen -and
+    -not $current.BoundingRectangle.IsEmpty -and -not $current.IsPassword
+  $nativeEdt1=[JsNativeProof]::NativeFileNameEdit($dialog,[IntPtr]$current.NativeWindowHandle)
+  $kind=if($id -cin @('1001','1148','1152')){$id}elseif($id -ceq ''){'empty'}else{'other'}
+  return [pscustomobject]@{
+    Node=$node
+    Trace=[ordered]@{id=$kind;directLabel=$label;hostAnchor=$anchor;hostLabel=$hostLabel;ownedRoot=$root;eligible=$eligible;nativeEdt1=$nativeEdt1}
+    Match=(FileNameIdentity $id $label $anchor $hostLabel $root $eligible $nativeEdt1)
+  }
+}
+function ReadFileNameEdit([IntPtr]$main,[IntPtr]$dialog,[string[]]$titles,[bool]$sameProcess) {
+  if((FindDialog $main $titles $sameProcess) -ne $dialog){throw 'Owned chooser changed before inspecting controls.'}
+  $dialogRoot=[Windows.Automation.AutomationElement]::FromHandle($dialog)
+  $dialogPid=[JsNativeProof]::Pid($dialog)
+  $query=[Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty,[Windows.Automation.ControlType]::Edit)
+  $edits=@($dialogRoot.FindAll([Windows.Automation.TreeScope]::Descendants,$query))
+  if($edits.Count -gt 160){throw 'Unexpected chooser edit count.'}
+  $ownedEdits=@($edits | Where-Object {$_.Current.ProcessId -eq $dialogPid})
+  $rows=@($ownedEdits | ForEach-Object {FileNameEditEvidence $_ $dialogRoot $dialogPid $dialog})
+  $candidates=@($rows | Where-Object {$_.Match})
+  $foreground=[JsNativeProof]::IsForeground($dialog)
+  $probePattern=$null
+  $patternReady=$false
+  if($candidates.Count -eq 1){$patternReady=$candidates[0].Node.TryGetCurrentPattern([Windows.Automation.ValuePattern]::Pattern,[ref]$probePattern) -and -not $probePattern.Current.IsReadOnly}
+  # Diagnostics contain only known ID categories and boolean evidence, no UI text, paths, PIDs, values, or coordinates.
+  $script:chooserProbe=ConvertTo-Json -Compress -Depth 4 -InputObject ([ordered]@{
+    edits=$edits.Count;ownedEdits=$ownedEdits.Count;matches=$candidates.Count;foreground=$foreground;patternReady=$patternReady;rows=@($rows | Select-Object -First 8 | ForEach-Object {$_.Trace})
+  })
+  if($candidates.Count -gt 1){throw 'Ambiguous owned native File name edit.'}
+  if($candidates.Count -eq 1 -and $foreground -and $patternReady){return $candidates[0].Node}
 }
 function Choose([IntPtr]$main,[string[]]$titles,[bool]$sameProcess,[string]$value,[string[]]$labels) {
+  $script:chooserProbe=''
   $dialog=Await { FindDialog $main $titles $sameProcess } 25
-  $nodes=@(DialogControls $dialog ([Windows.Automation.ControlType]::Edit) | Where-Object {
-    IsFileNameEdit $_
-  })
-  if($nodes.Count -ne 1){throw 'Expected unique native File name edit.'}
+  # The Win32 #32770 can appear before its asynchronous UIA descendants.
+  $node=Await {
+    try {ReadFileNameEdit $main $dialog $titles $sameProcess}
+    catch [Windows.Automation.ElementNotAvailableException] {return $null}
+  } 25
   $pattern=$null
-  if(-not $nodes[0].TryGetCurrentPattern([Windows.Automation.ValuePattern]::Pattern,[ref]$pattern) -or $pattern.Current.IsReadOnly){throw 'Expected writable native File name edit.'}
-  if((FindDialog $main $titles $sameProcess) -ne $dialog){throw 'Owned chooser changed before selecting synthetic files.'}
+  if(-not $node.TryGetCurrentPattern([Windows.Automation.ValuePattern]::Pattern,[ref]$pattern) -or $pattern.Current.IsReadOnly){throw 'Expected writable native File name edit.'}
+  $fresh=ReadFileNameEdit $main $dialog $titles $sameProcess
+  if($null -eq $fresh -or -not [Windows.Automation.Automation]::Compare($node,$fresh)){throw 'Owned File name edit changed before selection.'}
+  if((FindDialog $main $titles $sameProcess) -ne $dialog -or -not [JsNativeProof]::IsForeground($dialog)){throw 'Owned chooser changed before selecting synthetic files.'}
   $pattern.SetValue($value)
   if($pattern.Current.Value -cne $value){throw 'Native chooser did not retain the exact owned file names.'}
   InvokeDialogButton $main $dialog $titles $sameProcess $labels
+  $script:chooserProbe=''
 }
 function ExactArchive([string]$file) {
   if(-not (Test-Path -LiteralPath $file -PathType Leaf)){return $null}
@@ -205,6 +287,7 @@ function ExactArchive([string]$file) {
   return $true
 }
 try {
+  TestFileNameIdentity
   $main=Await { Main } 45
   $script:phase='source CTA'
   ClickButton $main '从 JavaScript 创建'
@@ -245,6 +328,7 @@ try {
   $proof | Write-Output
 } catch {
   Write-Output "Native JS authoring fixture failed at $script:phase."
+  if($script:chooserProbe){Write-Output ("Native chooser evidence: "+$script:chooserProbe)}
   # Only bounded fixed proof labels; not dialog paths or UI text.
   if(Test-Path -LiteralPath $stderr){
     Get-Content -LiteralPath $stderr -Tail 8 | Where-Object {$_ -cmatch '^(JS native proof phase timed out: [A-Za-z ]+|Unexpected draft or registry entry in fresh profile|Draft stage did not arise from the original trusted CTA, or activated a plugin|Export unexpectedly installed the plugin|Export CTA was not actually trusted|Install was not from original trusted CTA)$'}
