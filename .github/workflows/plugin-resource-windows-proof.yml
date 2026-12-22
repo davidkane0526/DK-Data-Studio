@@ -1,0 +1,33 @@
+name: DKDS desktop plugin resource installer (experimental)
+on:
+  push:
+    branches: [feat/plugin-resource-install]
+permissions:
+  contents: read
+jobs:
+  resource-proof:
+    if: github.ref == 'refs/heads/feat/plugin-resource-install'
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: davidkane0526/DK-Test-Studio
+          ref: 352f830d0b1fc254abcb99bb2a2acbd1d628722f
+          path: dkts-resource-fixture
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Prove fixed hidden child and verified bundled resources
+        env:
+          DKDS_RESOURCE_WINDOWS_PROOF: '1'
+          DKDS_KULT_RESOURCE_FIXTURE: dkts-resource-fixture/integrations/dkds-native/resources/kult-v1.json
+        shell: pwsh
+        run: |
+          if (Test-Path -LiteralPath 'C:\S4200') { throw 'Disposable Windows proof must not contain KULT.' }
+          node --test tests/plugin-resource-runtime.test.cjs
+          if ($LASTEXITCODE -ne 0) { throw 'Resource recipe proof failed.' }

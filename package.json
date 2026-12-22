@@ -127,6 +127,8 @@
       "sdk/theme-coverage-contract.js",
       "sdk/layout-contract.js",
       "sdk/source-contract.js",
+      "sdk/plugin-resource-recipes.json",
+      "sdk/plugin-resource-kult.ps1",
       "package.json",
       "build-info.json",
       "config/update-config.default.json",

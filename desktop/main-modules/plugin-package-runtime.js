@@ -79,7 +79,8 @@ function createPluginPackageRuntime({app,BrowserWindow}){
       let manifest;try{manifest=JSON.parse(fs.readFileSync(manifestPath,'utf8'));}catch{continue;}if(String(manifest?.id||'')!==pluginId)continue;
       if(!manifest.entry)throw new Error(`Built-in plugin ${pluginId} is missing manifest.entry.`);
       const referenced=new Set(referencedPluginAssets(manifest));
-      if(fs.existsSync(path.join(folder,'README.md')))referenced.add('README.md');const files={};
+      if(fs.existsSync(path.join(folder,'README.md')))referenced.add('README.md');
+      if(pluginId==='com.dkts.keithley-4200'&&fs.existsSync(path.join(folder,'resources/kult-v1.json')))referenced.add('resources/kult-v1.json');const files={};
       for(const rel of referenced){const normalized=String(rel).replace(/\\/g,'/');const file=path.resolve(folder,normalized);if(!file.startsWith(folder+path.sep)&&file!==folder)throw new Error(`Unsafe built-in plugin path: ${normalized}`);if(!fs.existsSync(file)||!fs.statSync(file).isFile())throw new Error(`Built-in plugin file missing: ${normalized}`);files[normalized]=fs.readFileSync(file,'utf8');}
       return normalizePluginPackage({schema:1,manifest,files},{allowBuiltinId:true});
     }
