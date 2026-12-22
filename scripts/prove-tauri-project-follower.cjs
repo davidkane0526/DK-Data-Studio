@@ -259,7 +259,8 @@ async function main(){
  const edgeDebug=await freePort(),lan=await freePort();
  let host,edge,owned,browser,view,viewKey='';
  try{
-  host=spawn(exe,['--experimental-lan-current-project','--experimental-lan-committed-mirror','--experimental-lan-project-index','--diagnose-startup'],{
+  // Only timing diagnostics, never a sharing-mode opt-in.
+  host=spawn(exe,['--diagnose-startup'],{
    stdio:'ignore',windowsHide:false,env:{...process.env,APPDATA:appRoam,LOCALAPPDATA:appLocal,
     TEMP:traceDir,TMP:traceDir,WEBVIEW2_USER_DATA_FOLDER:webviewProfile,DKDS_FIXTURE_EDGE_PROFILE:edgeProfile,
     DKDS_FIXTURE_EDGE_ROAM:edgeRoam,DKDS_FIXTURE_EDGE_LOCAL:edgeLocal,DKDS_FIXTURE_EDGE_TEMP:edgeTemp,

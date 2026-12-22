@@ -33,9 +33,9 @@ try {
     node scripts/dkds-provenance.cjs snapshot dist/tauri-web package.json $UiBaselineSnapshot
     if ($LASTEXITCODE -ne 0) { throw 'Could not capture staged UI baseline before compilation.' }
   }
-  cargo +stable build --locked --release --manifest-path src-tauri/Cargo.toml --features custom-protocol,experimental-top,preview-updater
+  cargo +stable build --locked --release --manifest-path src-tauri/Cargo.toml --features custom-protocol,experimental-top,preview-updater,native-project-sharing
   if ($LASTEXITCODE -ne 0) { throw 'Preview host build failed.' }
-  npx --offline --yes --package @tauri-apps/cli@2.12.1 tauri bundle --ci --no-sign --no-binary-patching --features custom-protocol,experimental-top,preview-updater --bundles nsis --config $overlayPath
+  npx --offline --yes --package @tauri-apps/cli@2.12.1 tauri bundle --ci --no-sign --no-binary-patching --features custom-protocol,experimental-top,preview-updater,native-project-sharing --bundles nsis --config $overlayPath
   if ($LASTEXITCODE -ne 0) { throw 'Preview NSIS bundling failed.' }
   if ($PythonResourceRoot) {
     node scripts/tauri-preview-python-resource.cjs verify $resourceRoot

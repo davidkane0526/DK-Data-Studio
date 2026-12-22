@@ -47,6 +47,8 @@ ring = "=0.17.14"
 companion-loopback = ["dep:rustls","dep:rcgen","dep:tokio-rustls"]
 custom-protocol = ["tauri/custom-protocol"]
 experimental-top = []
+# Native owner and project-wide read-only sharing for the signed Windows host.
+native-project-sharing = []
 top-ci = ["experimental-top", "windows/Win32_UI_Input_KeyboardAndMouse"]
 dkts-shadow-ci = ["experimental-top"]
 

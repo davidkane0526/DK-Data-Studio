@@ -21,10 +21,10 @@ function cleanup(root,temp,closed,remove=fs.rmSync){
 }
 
 function buildLaunch(home,exe,mode,env){
- if(!['lan-witness','standard-owner'].includes(mode))throw Error('Unsupported TOP proof mode');
+ if(!['lan-witness','standard-owner','production-owner'].includes(mode))throw Error('Unsupported TOP proof mode');
  const mkdir=name=>{const dir=path.join(home,name);fs.mkdirSync(dir);return dir;};
- // Exercise the normal packaged Standard path: no command-line action opt-in.
- const flags=mode==='standard-owner'?[]:
+ // Both normal compiled owner modes require no command-line action opt-in.
+ const flags=mode!=='lan-witness'?[]:
   ['--experimental-lan-current-project','--experimental-top-presentation-action'];
  const options={env:{...env,RUNNER_ENVIRONMENT:env.DKDS_TOP_FOCUS_RUNNER,
    APPDATA:mkdir('roaming'),LOCALAPPDATA:mkdir('local'),WEBVIEW2_USER_DATA_FOLDER:mkdir('webview'),
@@ -35,7 +35,7 @@ function buildLaunch(home,exe,mode,env){
 function main(){
 const mode=process.argv[3]||'lan-witness';
 if(process.platform!=='win32'||process.env.GITHUB_ACTIONS!=='true'||process.env.DKDS_TOP_FOCUS_RUNNER!=='github-hosted'||
-   process.argv.length>4||!['lan-witness','standard-owner'].includes(mode))
+   process.argv.length>4||!['lan-witness','standard-owner','production-owner'].includes(mode))
   throw Error('Windows hosted-only TOP presentation proof');
 const temp=fs.realpathSync(process.env.RUNNER_TEMP),exe=fs.realpathSync(process.argv[2]);
 const expected=path.join(temp,'dkds-top-presentation-target','release','dkds-tauri-desktop.exe');

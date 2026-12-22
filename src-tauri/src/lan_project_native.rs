@@ -1,4 +1,4 @@
-// Opt-in Windows native ownership. No server route or project data export.
+// Windows native ownership. Sharing remains explicit, paired and read-only.
 use crate::{
     lan_committed_mirror::{CommittedMirror, Scope as MirrorScope},
     lan_project_companion::{LoopbackWitness, ProjectReadLease, ViewerAudience, ViewerSlot},
@@ -65,20 +65,36 @@ pub(crate) fn presentation_fixture_selected() -> bool {
         && std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true")
         && std::env::var("RUNNER_ENVIRONMENT").as_deref()==Ok("github-hosted")
         && std::env::var("DKDS_TOP_QA_PHASE").as_deref()==Ok("top-presentation")
-        && std::env::args_os().any(|arg|arg=="--experimental-top-presentation-action")
+        && (cfg!(feature="native-project-sharing")
+            || std::env::args_os().any(|arg|arg=="--experimental-top-presentation-action"))
+}
+
+// Shipping builds use the same native owner, paired listener and consent
+// pipeline as the proved project-wide route. Test-only features cannot enable
+// this route except for the exact hosted TOP presentation fixture.
+fn production_mode(compiled: bool, top_ci: bool, shadow_ci: bool, hosted_top: bool) -> bool {
+    compiled && !shadow_ci && (!top_ci || hosted_top)
+}
+pub(crate) fn production_selected() -> bool {
+    production_mode(
+        cfg!(feature="native-project-sharing"),
+        cfg!(feature="top-ci"),
+        cfg!(feature="dkts-shadow-ci"),
+        presentation_fixture_selected(),
+    )
 }
 
 pub(crate) fn selected() -> bool {
-    std::env::args_os().any(|arg| arg == "--experimental-lan-current-project")
-        && (!cfg!(any(feature = "top-ci", feature = "dkts-shadow-ci")) || presentation_fixture_selected())
+    production_selected() || (std::env::args_os().any(|arg| arg == "--experimental-lan-current-project")
+        && (!cfg!(any(feature = "top-ci", feature = "dkts-shadow-ci")) || presentation_fixture_selected()))
 }
 
 pub(crate) fn mirror_selected() -> bool {
-    selected() && std::env::args_os().any(|arg| arg == "--experimental-lan-committed-mirror")
+    selected() && (production_selected() || std::env::args_os().any(|arg| arg == "--experimental-lan-committed-mirror"))
 }
 
 pub(crate) fn project_wide_selected() -> bool {
-    mirror_selected() && std::env::args_os().any(|arg| arg == "--experimental-lan-project-index")
+    mirror_selected() && (production_selected() || std::env::args_os().any(|arg| arg == "--experimental-lan-project-index"))
 }
 fn invalidate_event(state: &Shared) {
     if let Ok(mut s) = state.lock() {
@@ -1357,6 +1373,17 @@ pub(crate) async fn prepare(
 #[cfg(test)]
 mod rehearsal_tests {
     use super::*;
+
+    #[test]
+    fn shipping_route_requires_compiled_capability_and_isolated_test_mode() {
+        assert!(production_mode(true, false, false, false));
+        assert!(!production_mode(false, false, false, false));
+        assert!(!production_mode(false, true, false, true));
+        assert!(!production_mode(true, true, false, false));
+        assert!(production_mode(true, true, false, true));
+        assert!(!production_mode(true, false, true, false));
+        assert!(!production_mode(true, true, true, true));
+    }
 
     #[tokio::test(flavor = "current_thread")]
     async fn cancelling_rehearsal_rollback_revokes_native_grant() {
