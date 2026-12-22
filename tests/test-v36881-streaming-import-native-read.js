@@ -46,7 +46,8 @@ function science(){
   assert(streamRuntime.includes("typeof provider?.createStreamParser==='function'"),'Import runtime must detect streaming importers.');
   assert(streamRuntime.includes('window.DKDSIO.readDataLines'),'Import runtime must use Core line streaming.');
   assert(workbench.includes('residentSource:true')&&streamRuntime.includes('!item.residentSource'),'Resident/base64 seeds must not be forced through a missing file token.');
-  assert(workbench.includes('registerDataDocument')&&!workbench.includes('readDataDocument'),'Android folder import must register SAF URIs and reuse bounded Core reads instead of materializing Base64 files.');
+  const directoryRuntime=fs.readFileSync(path.join(root,'src','app','modules','import-directory-runtime.js'),'utf8');
+  assert(directoryRuntime.includes('registerDataDocument')&&!directoryRuntime.includes('readDataDocument'),'Android folder import must register SAF URIs and reuse bounded Core reads instead of materializing Base64 files.');
   const flexible=fs.readFileSync(path.join(root,'src','plugins','flexible-import','plugin.js'),'utf8');
   assert(flexible.includes('createStreamParser(file,options,inspection)'),'Flexible Import must implement streaming parser contract.');
   const pulseImport=fs.readFileSync(path.join(root,'src','plugins','pulse-import','plugin.js'),'utf8');assert(pulseImport.includes('createStreamParser(file,options'),'Pulse Import must implement streaming parser contract.');

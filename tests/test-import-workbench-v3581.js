@@ -14,12 +14,13 @@ assert(!app.includes('gateFmt('),
 assert(app.includes('Number.isFinite(v)?`<td>${formatImportNumber(v,6)}</td>`'),
   'Import preview table must render through the import formatter.');
 
-const stageStart=importWorkbench.indexOf('async function stageImportMetas(metas=[]){');
-const stageEnd=importWorkbench.indexOf('async function addImportFiles(){',stageStart);
+const directory=fs.readFileSync(path.join(root,'src','app','modules','import-directory-runtime.js'),'utf8');
+const stageStart=directory.indexOf('async function stageImportMetas(metas=[]){');
+const stageEnd=directory.indexOf('function loadDirectoryPreview(item){',stageStart);
 assert(stageStart>=0&&stageEnd>stageStart,'stageImportMetas source not found.');
-const stage=importWorkbench.slice(stageStart,stageEnd);
+const stage=directory.slice(stageStart,stageEnd);
 const firstRender=stage.indexOf('renderImportWorkbench();');
-const readLoop=stage.indexOf('for(const meta of metas){',stage.indexOf('if(!state.importDraft.activePath)'));
+const readLoop=stage.indexOf('for(const meta of metas){',stage.indexOf('if(!draft.activePath)'));
 assert(firstRender>=0&&readLoop>firstRender,
   'Selected-file count must render before sequential file parsing starts, including auto-classified mobile/provider imports.');
 

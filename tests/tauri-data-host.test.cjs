@@ -60,8 +60,11 @@ function fixture({url='http://tauri.localhost/src/index.html',name='测量.csv',
   };
   const foundation={chooseImportProvider:()=>provider, providerForImportItem:()=>provider,
     importActiveItem:()=>null, importScope:()=>null,setStatus:value=>statuses.push(value)};
+  context.module={exports:{}};
+  vm.runInContext('(function(module,exports){\n'+read('app/modules/import-directory-runtime.js')+'\n})(module,module.exports);',context,{filename:'app/modules/import-directory-runtime.js'});
+  const directoryRuntime=context.module.exports;
   context.require=name=>({
-    './context':{$,state},'./import-stream-runtime':stream,'./import-host-files':hostFiles,'./foundation':foundation
+    './context':{$,state},'./import-stream-runtime':stream,'./import-host-files':hostFiles,'./import-directory-runtime':directoryRuntime,'./foundation':foundation
   })[name];
   context.module={exports:{}};
   run('app/modules/import-workbench.js');
