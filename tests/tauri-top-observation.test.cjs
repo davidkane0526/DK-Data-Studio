@@ -87,6 +87,24 @@ test('blur while awaiting native take produces no reply',async()=>{
  assert.equal(f.scheduled.size,0);
 });
 
+test('blur and refocus while an earlier native ticket is pending cannot revive that reply',async()=>{
+ let respond;
+ const calls=[];
+ const f=fixture({pathname:'/src/plugin-window/index.html',invoke:(cmd,args)=>{
+  calls.push({cmd,args:args?plain(args):null});
+  return cmd==='activity_controls_take'?new Promise(r=>{respond=r;}):true;
+ }});
+ await flush();await f.tick();
+ f.focus(false);f.focus(true);
+ respond({id:'stale-before-blur',args:{limit:1},registry:[]});
+ await flush();
+ assert.deepEqual(calls.map(x=>x.cmd),['activity_controls_take']);
+ await f.tick();
+ respond({id:'new-after-focus',args:{limit:1},registry:[]});
+ await flush();
+ assert.deepEqual(calls.map(x=>x.cmd),['activity_controls_take','activity_controls_take','activity_controls_reply']);
+ assert.equal(calls.at(-1).args.ticket,'new-after-focus');
+});
 test('an external or otherwise non-admitted child never arms a timer or calls observation IPC',async()=>{
  const calls=[];
  const f=fixture({pathname:'/src/plugin-window/index.html',eligible:false,invoke:x=>calls.push(x)});

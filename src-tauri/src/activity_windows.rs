@@ -309,6 +309,18 @@ mod tests {
 // Focus is selected by the native host, never a renderer-provided HWND or label.
 use crate::activity_observation::{Args as ObservationArgs, Broker as ObservationBroker, Ticket as ObservationTicket, DEADLINE as OBSERVATION_DEADLINE};
 
+#[cfg(windows)]
+fn focused_observation_window(app: &AppHandle) -> Option<WebviewWindow> {
+    let foreground=crate::activity_focus::foreground()?;
+    let exact=foreground.unique(app.webview_windows().into_values().filter_map(|w| {
+        let handle=w.hwnd().ok()?.0 as usize;
+        Some((handle,w))
+    }))?;
+    // Dispatching Tauri getters can yield. Reject a changed foreground rather
+    // than falling back to a different app window or the previously focused one.
+    (crate::activity_focus::foreground()==Some(foreground)).then_some(exact)
+}
+#[cfg(not(windows))]
 fn focused_observation_window(app: &AppHandle) -> Option<WebviewWindow> {
     let mut focused = None;
     for (_, window) in app.webview_windows() {
@@ -318,6 +330,18 @@ fn focused_observation_window(app: &AppHandle) -> Option<WebviewWindow> {
     }
     focused
 }
+fn remains_focused_observation_window(expected: &WebviewWindow) -> bool {
+    let Some(current)=focused_observation_window(expected.app_handle()) else { return false; };
+    if current.label()!=expected.label(){return false;}
+    #[cfg(windows)]
+    {
+        let (Ok(a),Ok(b))=(current.hwnd(),expected.hwnd()) else {return false;};
+        return a==b && crate::activity_focus::foreground().is_some_and(|f|f.is_exact(a.0 as usize));
+    }
+    #[cfg(not(windows))]
+    true
+}
+
 #[cfg(all(windows, feature = "top-ci"))]
 pub(crate) fn focus_fixture_window(app: &AppHandle, role: &str) -> Option<WebviewWindow> {
     if role=="main" {
@@ -381,7 +405,9 @@ pub async fn activity_controls_inspect(
 
     let Some(target) = focused_observation_window(&app) else { return Ok(unavailable("no-focused-owned-window")); };
     if target.label()==window.label() {
-        if broker.epoch()!=Some(epoch) { return Ok(unavailable("focus-or-window-changed")); }
+        if !remains_focused_observation_window(&window) || broker.epoch()!=Some(epoch) {
+            return Ok(unavailable("focus-or-window-changed"));
+        }
         return Ok(json!({"state":"use-current"}));
     }
     let label = target.label().to_owned();
@@ -396,6 +422,9 @@ pub async fn activity_controls_inspect(
             return Ok(unavailable("unknown-static-semantic-filter"));
         }
     }
+    if !remains_focused_observation_window(&target) || broker.epoch()!=Some(epoch) {
+        return Ok(unavailable("focus-or-window-changed"));
+    }
     let id=token()?;
     let ticket=ObservationTicket{id:id.clone(),args:args.bounded()};
     let Some(receive)=broker.begin(epoch,label.clone(),ticket,Instant::now()) else { return Ok(unavailable("focus-changed-or-observer-busy")); };
@@ -404,7 +433,7 @@ pub async fn activity_controls_inspect(
     let Ok(Ok(Some(snapshot)))=answer else { return Ok(unavailable("no-verified-response")); };
     if broker.epoch()!=Some(epoch) ||
         observation_main(&window, &project_id, &tab_id).await.as_ref()!=Some(&owner) ||
-        !focused_observation_window(&app).is_some_and(|w| w.label()==label && observation_child(&w)) {
+        !observation_child(&target) || !remains_focused_observation_window(&target) {
         return Ok(unavailable("focus-or-window-changed"));
     }
     {
@@ -412,7 +441,9 @@ pub async fn activity_controls_inspect(
         if !slot.get(&label).and_then(Session::observation_identity)
             .is_some_and(|(tab,project,_)| tab==tab_id && project==project_id) { return Ok(unavailable("project-changed")); }
     }
-    if broker.epoch()!=Some(epoch) { return Ok(unavailable("focus-or-window-changed")); }
+    if !remains_focused_observation_window(&target) || broker.epoch()!=Some(epoch) {
+        return Ok(unavailable("focus-or-window-changed"));
+    }
     Ok(json!({"state":"observed","snapshot":snapshot}))
 }
 
@@ -420,14 +451,17 @@ pub async fn activity_controls_inspect(
 pub async fn activity_controls_take(
     window: WebviewWindow, windows: State<'_, ActivityWindows>, broker: State<'_, ObservationBroker>,
 ) -> Result<Option<Value>,String> {
-    if !observation_child(&window) || !window.is_focused().unwrap_or(false) || !window.is_visible().unwrap_or(false) {
+    if !observation_child(&window) || !remains_focused_observation_window(&window) {
         return Ok(None);
     }
-    let slot=windows.lock()?;
-    let Some((_,_,activity))=slot.get(window.label()).and_then(Session::observation_identity) else { return Ok(None); };
+    let registry = {
+        let slot=windows.lock()?;
+        let Some((_,_,activity))=slot.get(window.label()).and_then(Session::observation_identity) else { return Ok(None); };
+        crate::activity_observation_registry::entries(activity).collect::<Vec<_>>()
+    };
+    if !remains_focused_observation_window(&window) { return Ok(None); }
     Ok(broker.take(window.label(),Instant::now()).map(|ticket| {
-        json!({"id":ticket.id,"args":ticket.args,
-            "registry":crate::activity_observation_registry::entries(activity).collect::<Vec<_>>()})
+        json!({"id":ticket.id,"args":ticket.args,"registry":registry})
     }))
 }
 
@@ -436,9 +470,13 @@ pub async fn activity_controls_reply(
     window: WebviewWindow, windows: State<'_, ActivityWindows>, broker: State<'_, ObservationBroker>,
     ticket: String, snapshot: Value,
 ) -> Result<bool,String> {
-    if !observation_child(&window) || !window.is_focused().unwrap_or(false) || !window.is_visible().unwrap_or(false)
-        || ticket.len()!=32 || !ticket.bytes().all(|b| b.is_ascii_hexdigit()) { return Ok(false); }
-    let slot=windows.lock()?;
-    let Some((_,_,activity))=slot.get(window.label()).and_then(Session::observation_identity) else { return Ok(false); };
-    Ok(broker.reply(window.label(),&ticket,activity,snapshot,Instant::now()))
+    if ticket.len()!=32 || !ticket.bytes().all(|b| b.is_ascii_hexdigit()) ||
+        !observation_child(&window) || !remains_focused_observation_window(&window) { return Ok(false); }
+    let activity = {
+        let slot=windows.lock()?;
+        let Some((_,_,activity))=slot.get(window.label()).and_then(Session::observation_identity) else { return Ok(false); };
+        activity.to_owned()
+    };
+    if !remains_focused_observation_window(&window) { return Ok(false); }
+    Ok(broker.reply(window.label(),&ticket,&activity,snapshot,Instant::now()))
 }

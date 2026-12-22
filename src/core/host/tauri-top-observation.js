@@ -25,7 +25,7 @@
  }
  if(pathname!=='/src/plugin-window/index.html'||win.electronAPI?.aiControlWindows||!win.DKDSAIControls)return;
  // No timer or observation IPC before positive native Ready admission.
- let eligible=false,retired=false,busy=false,timer;
+ let eligible=false,retired=false,busy=false,timer,focusEpoch={};
  const active=()=>eligible&&!retired&&document.hasFocus()&&document.visibilityState==='visible';
  const stop=()=>{clearTimeout(timer);timer=undefined;};
  const again=ms=>{if(active()&&!busy&&timer===undefined)timer=setTimeout(poll,ms);};
@@ -44,9 +44,10 @@
    timer=undefined;
    if(!active()||busy)return;
    busy=true;
+   const started=focusEpoch,stillFocused=()=>focusEpoch===started&&active();
    try{
      const request=await invoke('activity_controls_take');
-     if(!active()||!request||typeof request.id!=='string')return;
+     if(!stillFocused()||!request||typeof request.id!=='string')return;
      if(!Array.isArray(request.registry)||request.registry.length>32)return;
      if(request.registry.some(r=>typeof r?.domId!=='string'||!/^[A-Za-z][A-Za-z0-9_-]{0,63}$/.test(r.domId)))return;
      const byDom=new Map(request.registry.map(r=>[r.domId,r]));
@@ -55,7 +56,7 @@
      const exact=args.semantic?request.registry.find(r=>r.semanticId===args.semantic):null;
      if(args.semantic&&!exact)return;
      const s=win.DKDSAIControls.snapshot({...args,semantic:exact?.domId||''});
-     if(!active())return;
+     if(!stillFocused())return;
      const parents=s.ancestors.slice(0,160);
      const members=[...s.nodes,...parents].map(n=>n.ref);
      const known=new Set(members);
@@ -80,13 +81,14 @@
        nodes:nodeRows,
        ancestors:ancestorRows,nextOffset:s.nextOffset,truncated:s.truncated,
        scanLimited:s.scanLimited};
+     if(!stillFocused())return;
      await invoke('activity_controls_reply',{ticket:request.id,snapshot});
    }catch{}finally{busy=false;again(360);}
  }
- win.addEventListener('focus',()=>again(0));
- win.addEventListener('blur',stop);
- document.addEventListener('visibilitychange',()=>{if(active())again(0);else stop();});
- win.addEventListener('pagehide',()=>{retired=true;stop();},{once:true});
+ win.addEventListener('focus',()=>{focusEpoch={};again(0);});
+ win.addEventListener('blur',()=>{focusEpoch={};stop();});
+ document.addEventListener('visibilitychange',()=>{focusEpoch={};if(active())again(0);else stop();});
+ win.addEventListener('pagehide',()=>{focusEpoch={};retired=true;stop();},{once:true});
  void win.DKDSTauriActivityHost?.observationEligible?.then(allowed=>{
    if(allowed===true&&!retired){eligible=true;again(0);}
  });

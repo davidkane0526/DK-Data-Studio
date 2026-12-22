@@ -60,6 +60,8 @@ mod project_compat_fixture;
 mod export;
 mod sdk_export;
 mod window_catalog;
+#[cfg(any(windows,test))]
+mod activity_focus;
 mod activity_observation;
 mod activity_observation_registry;
 mod activity_session;

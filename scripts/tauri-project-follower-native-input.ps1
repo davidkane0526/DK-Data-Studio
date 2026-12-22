@@ -52,7 +52,6 @@ public static class FollowerNativeInput {
   [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr h,out uint pid);
   [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr h);
   [DllImport("user32.dll")] private static extern bool IsWindowEnabled(IntPtr h);
-  [DllImport("user32.dll")] private static extern IntPtr GetDlgItem(IntPtr h,int id);
   [DllImport("user32.dll")] private static extern int GetDlgCtrlID(IntPtr h);
   [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr h,out RECT r);
   [DllImport("user32.dll",CharSet=CharSet.Unicode)] private static extern int GetWindowText(IntPtr h,StringBuilder s,int n);
@@ -84,7 +83,7 @@ public static class FollowerNativeInput {
     return found.ToArray();
   }
   private static void Require(bool pass,string reason){if(!pass)throw new InvalidOperationException(reason);}
-  private static void ClickPoint(IntPtr root,uint pid,POINT pt,IntPtr exactChild=default(IntPtr),int childId=0,IntPtr owner=default(IntPtr)){
+  private static void ClickPoint(IntPtr root,uint pid,POINT pt,IntPtr exactChild=default(IntPtr),IntPtr pane=default(IntPtr),IntPtr owner=default(IntPtr)){
     Require(Owned(root,pid)&&IsWindowVisible(root),"Input root changed.");
     SetForegroundWindow(root);
     Require(GetForegroundWindow()==root&&GetAncestor(WindowFromPoint(pt),2)==root,"Input is not hitting foreground owned root.");
@@ -93,7 +92,7 @@ public static class FollowerNativeInput {
     Require(Owned(root,pid)&&GetForegroundWindow()==root&&GetAncestor(hit,2)==root,"Owned input root moved.");
     if(exactChild!=IntPtr.Zero)
       Require(Owned(owner,pid)&&GetWindow(root,4)==owner&&Caption(root,true)=="#32770"&&
-        hit==exactChild&&DialogButton(root,pid,childId)==exactChild,"Input did not hit the requested native button.");
+        hit==exactChild&&ResolvePane(root,pid,pane)==exactChild,"Input did not hit the requested native button.");
     var inputs=new INPUT[]{new INPUT{mouse=new MOUSE{flags=2}},new INPUT{mouse=new MOUSE{flags=4}}};
     Require(SendInput(2,inputs,Marshal.SizeOf<INPUT>())==2,"Native input was not fully sent.");
   }
@@ -148,37 +147,51 @@ public static class FollowerNativeInput {
     if(limited)shape.Append(";limit");
     return shape.ToString();
   }
-  private static IntPtr DialogButton(IntPtr dialog,uint pid,int id){
-    bool limited;
-    var found=Descendants(dialog,pid,out limited);
-    if(limited||!Owned(dialog,pid))return IntPtr.Zero;
-    IntPtr exact=IntPtr.Zero;
-    foreach(var button in found){
-      if(GetDlgCtrlID(button)!=id)continue;
-      // An ambiguous ID never becomes a hit even if only one candidate is enabled.
-      if(exact!=IntPtr.Zero||ClassBucket(button)!="Button"||!IsWindowVisible(button)||!IsWindowEnabled(button))return IntPtr.Zero;
-      exact=button;
-    }
-    return exact;
+  private static bool IsLive(IntPtr hwnd,uint pid){
+    return Owned(hwnd,pid)&&IsWindowVisible(hwnd)&&IsWindowEnabled(hwnd);
   }
-  // Standard rfd TaskDialog common button IDs are invariant across display languages.
-  // Keep the real native click and revalidate the parent chain, never send a command or invoke a mock grant.
-  public static void ClickShareButton(IntPtr root,IntPtr dialog,uint pid,bool confirm){
+  private static bool VerifiedTaskDialogButton(IntPtr dialog,uint pid,IntPtr button){
+    if(!IsLive(button,pid)||Depth(button,dialog,pid)!=3||ClassBucket(button)!="Button"||GetDlgCtrlID(button)!=0)return false;
+    var sink=GetAncestor(button,1);
+    var directUi=GetAncestor(sink,1);
+    return IsLive(sink,pid)&&ClassBucket(sink)=="CtrlNotifySink"&&IsLive(directUi,pid)&&
+        ClassBucket(directUi)=="DirectUIHWND"&&GetAncestor(directUi,1)==dialog;
+  }
+  private static IntPtr ResolvePane(IntPtr dialog,uint pid,IntPtr pane){
+    if(!IsLive(pane,pid))return IntPtr.Zero;
+    if(VerifiedTaskDialogButton(dialog,pid,pane))return pane;
+    if(ClassBucket(pane)!="CtrlNotifySink"||Depth(pane,dialog,pid)!=2)return IntPtr.Zero;
+    bool limited;var children=Descendants(pane,pid,out limited);
+    if(limited)return IntPtr.Zero;
+    IntPtr answer=IntPtr.Zero;
+    foreach(var node in children){
+      if(ClassBucket(node)!="Button")continue;
+      if(answer!=IntPtr.Zero||GetAncestor(node,1)!=pane||!VerifiedTaskDialogButton(dialog,pid,node))return IntPtr.Zero;
+      answer=node;
+    }
+    return answer;
+  }
+  // Windows TaskDialog exposes localized UIA panes over native ID=0 buttons.
+  // Only the observed owned DirectUIHWND/Sink/Button mapping is actionable.
+  public static void ClickShareButton(IntPtr root,IntPtr dialog,uint pid,IntPtr okPane,IntPtr cancelPane,bool confirm){
     var old=SetThreadDpiAwarenessContext(new IntPtr(-4));
     Require(old!=IntPtr.Zero,"Physical DPI mapping unavailable.");
     try{
       var candidates=Roots(pid,"共享当前工程",root);
       Require(Owned(root,pid)&&candidates.Length==1&&candidates[0]==dialog,"Share confirmation changed.");
-      // Require both expected controls on the exact modal; failure has no keyboard or coordinate fallback.
-      var yes=DialogButton(dialog,pid,1);
-      var no=DialogButton(dialog,pid,2);
+      Require(okPane!=IntPtr.Zero&&cancelPane!=IntPtr.Zero&&okPane!=cancelPane,"Distinct owned UIA confirmation panes required.");
+      var yes=ResolvePane(dialog,pid,okPane);
+      var no=ResolvePane(dialog,pid,cancelPane);
       Require(yes!=IntPtr.Zero&&no!=IntPtr.Zero&&yes!=no,
-        "Native share dialog standard buttons unavailable. OK="+(yes!=IntPtr.Zero)+" Cancel="+(no!=IntPtr.Zero));
+        "Owned confirmation mapping unavailable. OK="+ClassBucket(okPane)+"/"+(yes!=IntPtr.Zero)+
+        " Cancel="+ClassBucket(cancelPane)+"/"+(no!=IntPtr.Zero));
       var button=confirm?yes:no;
-      RECT area;
-      Require(GetWindowRect(button,out area)&&area.R-area.L>=12&&area.B-area.T>=10,"Unsafe native confirmation button bounds.");
+      RECT area,bounds;
+      Require(GetWindowRect(button,out area)&&GetWindowRect(dialog,out bounds)&&
+        area.R-area.L>=12&&area.B-area.T>=10&&area.L>=bounds.L&&area.T>=bounds.T&&area.R<=bounds.R&&area.B<=bounds.B,
+        "Unsafe native confirmation button bounds.");
       var pt=new POINT{X=area.L+(area.R-area.L)/2,Y=area.T+(area.B-area.T)/2};
-      ClickPoint(dialog,pid,pt,button,confirm?1:2,root);
+      ClickPoint(dialog,pid,pt,button,confirm?okPane:cancelPane,root);
     }finally{SetThreadDpiAwarenessContext(old);}
   }
 }
@@ -205,7 +218,25 @@ if($items.Count -gt 100){throw 'Unexpected confirmation hierarchy.'}
 $body=@($items | Where-Object { $_.Current.Name -like '*已识别公开科学数值表*' -and $_.Current.Name -like '*其他工程*' })
 if($body.Count -lt 1){throw 'Native dialog does not cover project-wide consent scope.'}
 try{
- [FollowerNativeInput]::ClickShareButton($root,$dialog,[uint32]$OwnerPid,($Action -eq 'ConfirmShare'))
+ $walk=[System.Windows.Automation.TreeWalker]::RawViewWalker
+ function Get-OwnedSharePane([string[]]$Captions){
+  $eligible=@($items | Where-Object {
+   if($_.Current.ProcessId -ne $OwnerPid -or $_.Current.ControlType -ne [System.Windows.Automation.ControlType]::Pane){return $false}
+   $caption=([string]$_.Current.Name).Trim().Replace('&','')
+   if($caption -cnotin $Captions){return $false}
+   $parent=$walk.GetParent($_)
+   if(!$parent -or $parent.Current.ProcessId -ne $OwnerPid -or $parent.Current.ControlType -ne [System.Windows.Automation.ControlType]::Pane){return $false}
+   $grandparent=$walk.GetParent($parent)
+   return $null -ne $grandparent -and $grandparent.Current.ProcessId -eq $OwnerPid -and $grandparent.Current.NativeWindowHandle -eq $dialog.ToInt64()
+  })
+  if($eligible.Count -ne 1){throw 'Expected uniquely labeled owned TaskDialog pane.'}
+  $row=$eligible[0].Current
+  if(!$row.NativeWindowHandle -or $row.IsOffscreen -or !$row.IsEnabled){throw 'Owned TaskDialog pane is not actionable.'}
+  return [IntPtr]::new([long]$row.NativeWindowHandle)
+ }
+ $ok=Get-OwnedSharePane @('OK','确定','確定')
+ $cancel=Get-OwnedSharePane @('Cancel','取消')
+ [FollowerNativeInput]::ClickShareButton($root,$dialog,[uint32]$OwnerPid,$ok,$cancel,($Action -eq 'ConfirmShare'))
 }catch{
  # Only the already authenticated modal hierarchy; emit classification, not captions,
  # HWNDs, desktop positions, raw UIA IDs/labels, user data, or another process's elements.
