@@ -48,7 +48,7 @@ jobs:
         if: github.event_name == 'push' && contains(github.event.head_commit.message, '[tauri-resource-proof]')
         with:
           repository: davidkane0526/DK-Test-Studio
-          ref: 352f830d0b1fc254abcb99bb2a2acbd1d628722f
+          ref: c18a43eac8d94facf492d11a3482ca292874d449
           path: dkts-resource-fixture
           persist-credentials: false
       - name: Prove native background resource launcher on disposable Windows
