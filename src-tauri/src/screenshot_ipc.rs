@@ -18,6 +18,15 @@ pub struct CaptureState {
     recording: Mutex<Option<RecordingOwner>>,
 }
 impl CaptureState {
+    #[cfg(all(windows, target_arch="x86_64", feature="preview-updater"))]
+    pub fn with_update_idle<T>(&self, f: impl FnOnce()->Result<T,String>) -> Result<T,String> {
+        if self.busy.swap(true,Ordering::AcqRel) { return Err("截图正在保存。".into()); }
+        let _busy = Capturing(&self.busy);
+        let _recording = self.recording.try_lock().map_err(|_|"录屏正在处理。".to_owned())?;
+        if _recording.is_some() { return Err("请先完成录屏。".into()); }
+        f()
+    }
+
     pub fn reset(&self) {
         if let Ok(mut recording) = self.recording.lock() {
             self.page.fetch_add(1, Ordering::AcqRel);

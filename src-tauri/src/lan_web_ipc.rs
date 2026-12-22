@@ -22,6 +22,12 @@ pub struct LanWeb {
     project_owner: Mutex<ProjectOwner>,
 }
 impl LanWeb {
+    #[cfg(all(windows, target_arch="x86_64", feature="preview-updater"))]
+    pub fn with_update_idle<T>(&self, f: impl FnOnce()->Result<T,String>) -> Result<T,String> {
+        let _service = self.service.try_lock().map_err(|_|"局域网服务正在变更。".to_owned())?;
+        f()
+    }
+
     fn project_owner_enabled() -> bool {
         std::env::var_os("DKDS_EXPERIMENTAL_LAN_CURRENT_PROJECT").as_deref()
             == Some(std::ffi::OsStr::new("1"))

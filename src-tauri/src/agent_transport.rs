@@ -91,6 +91,13 @@ fn reference(id: Option<&str>) -> Result<&str, String> {
 }
 
 impl AgentTransport {
+    #[cfg(all(windows, target_arch="x86_64", feature="preview-updater"))]
+    pub fn with_update_idle<T>(&self, f: impl FnOnce()->Result<T,String>) -> Result<T,String> {
+        let _state = self.state.try_lock().map_err(|_|"AI 任务正在运行。".to_owned())?;
+        if !_state.running.is_empty() || !_state.uploads.is_empty() { return Err("请先结束 AI 任务。".into()); }
+        f()
+    }
+
     pub fn new() -> Result<Self, Box<dyn std::error::Error>> {
         Ok(Self {
             client: Client::builder()

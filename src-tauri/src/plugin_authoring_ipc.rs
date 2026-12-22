@@ -41,6 +41,12 @@ impl Drop for Busy<'_> {
     }
 }
 impl AuthoringHost {
+    #[cfg(all(windows, target_arch="x86_64", feature="preview-updater"))]
+    pub(crate) fn with_update_idle<T>(&self, f: impl FnOnce()->Result<T,String>) -> Result<T,String> {
+        let _busy = self.begin()?;
+        f()
+    }
+
     pub(crate) fn invalidate(&self) {
         if let Ok(mut store) = self.state.lock() {
             store.epoch = store.epoch.wrapping_add(1);

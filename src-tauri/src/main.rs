@@ -350,7 +350,7 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .invoke_handler(tauri::generate_handler![
-            lan_web_ipc::lan_web_service, preview_update::preview_update_status, preview_update::preview_update_download,
+            lan_web_ipc::lan_web_service, preview_update::preview_update_status, preview_update::preview_update_download, preview_update::preview_update_request_install,
             diagnostics::diagnostics_save_report, diagnostics::diagnostics_open_folder,
             mcp_ipc::mcp_bind, mcp_ipc::mcp_next, mcp_ipc::mcp_status, mcp_ipc::mcp_start, mcp_ipc::mcp_stop, mcp_ipc::mcp_claim, mcp_ipc::mcp_respond, mcp_ipc::mcp_fixture_probe,
             agent_ipc::agent_secret_status, agent_ipc::agent_secret_save, agent_ipc::agent_request, agent_ipc::agent_cancel,

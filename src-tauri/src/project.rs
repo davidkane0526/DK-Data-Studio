@@ -58,6 +58,12 @@ fn canonical_project(content: &[u8]) -> Result<()> {
 }
 
 impl Projects {
+    #[cfg(all(windows, target_arch="x86_64", feature="preview-updater"))]
+    pub fn with_update_idle<T>(&self, f: impl FnOnce()->Result<T>) -> Result<T> {
+        let _tracked = self.0.try_lock().map_err(|_|"项目正在保存。".to_owned())?;
+        f()
+    }
+
     pub fn open(&self, chosen: &Path) -> Result<(PathBuf, Vec<u8>)> {
         check_name(chosen)?;
         let bytes = read(chosen).map_err(|e| e.to_string())?;

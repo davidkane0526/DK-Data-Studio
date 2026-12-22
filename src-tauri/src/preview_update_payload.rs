@@ -133,6 +133,14 @@ impl<T> EpochSlot<T> {
     pub fn value(&self) -> Option<&T> {
         self.value.as_ref()
     }
+    pub fn take(&mut self, expected: u64) -> Option<T> {
+        if !self.live || self.generation != expected {
+            return None;
+        }
+        let item = self.value.take()?;
+        self.bump();
+        Some(item)
+    }
 }
 
 #[cfg(test)]
@@ -200,6 +208,9 @@ mod tests {
         let third = slot.begin(slot.generation().unwrap()).unwrap();
         slot.finish(third, "current").unwrap();
         assert_eq!(slot.value(), Some(&"current"));
+        assert!(slot.take(second).is_none());
+        assert_eq!(slot.take(third), Some("current"));
+        assert!(slot.take(third).is_none());
     }
     #[test]
     fn executable_envelope_is_not_signature_proof() {

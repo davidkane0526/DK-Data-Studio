@@ -57,6 +57,24 @@ document.querySelectorAll('.panel-close').forEach(b=>b.onclick=()=>{
 
 // Controls
 const tauriPreview=window.DKDSPlatform?.isTauriPreview?.()===true;
+const tauriUpdateHost=window.DKDSTauriPreviewUpdateHost;
+let tauriUpdateEnabled=false;
+async function enableTauriUpdateChannel(){
+  if(!tauriPreview||!tauriUpdateHost)return false;
+  try{
+    const info=await tauriUpdateHost.status();
+    if(info?.enabled!==true)return false;
+    tauriUpdateEnabled=true;
+    const button=$('#updateBtn');if(button){button.classList.remove('hidden');button.disabled=false;}
+    const badge=$('#appVersionBtn');if(badge){
+      badge.disabled=false;badge.setAttribute('aria-controls','updatePanel');badge.removeAttribute('aria-description');
+      const versionText=badge.querySelector('.version');
+      if(versionText){versionText.textContent='v'+info.version;versionText.dataset.dkdsTooltip='检查 Tauri 独立更新通道';}
+    }
+    $('#uiHotStatus')?.closest('.update-status-card')?.classList.add('hidden');
+    return true;
+  }catch{return false;}
+}
 if(tauriPreview){
   // The desktop preview has no native updater yet.
   for(const id of window.DKDSTauriLanWebHost?['#updateBtn']:['#updateBtn','#lanWebBtn']){
@@ -242,7 +260,8 @@ async function checkUiHotUpdate(){
   }catch(error){if(label)label.textContent='热更新失败：'+String(error.message||error).slice(0,150);return {status:'error'};}
 }
 async function displayOnlineUpdate(result={}){
-  const state=String(result?.status||'unsupported');
+  const raw=String(result?.status||'unsupported');
+  const state=({announced:'available',verified:'ready',installing:'restarting'})[raw]||raw;
   const label={
     unsupported:'此运行环境不支持应用内替换',
     idle:'点击检查 GitHub 上的完整程序版本',
@@ -257,43 +276,73 @@ async function displayOnlineUpdate(result={}){
   };
   const el=$('#onlineUpdateStatus');
   if(el)el.textContent=(label[state]||state)+(result.version?' · V'+result.version:'')+
-    (state==='downloading'?' · '+Math.max(0,Math.min(100,Number(result.progress)||0))+'%':'')+
+    (state==='downloading'&&result.progress!=null&&Number.isFinite(Number(result.progress))?' · '+Math.max(0,Math.min(100,Number(result.progress)))+'%':'')+
     (result.error?'：'+String(result.error).slice(0,160):'');
-  $('#onlineUpdateInstallBtn')?.classList.toggle('hidden',!(state==='available'||state==='ready'));
+  const installButton=$('#onlineUpdateInstallBtn');
+  installButton?.classList.toggle('hidden',!(state==='available'||state==='ready'));
+  if(tauriPreview&&installButton)installButton.textContent=state==='ready'?'安装并重启':'下载并安装';
   const version=$('#appVersionBtn');
   if(version){if(state==='available'||state==='ready')version.dataset.dkdsUpdate='available';else if(state!=='downloading'&&state!=='verifying'&&state!=='checking')delete version.dataset.dkdsUpdate;}
 }
 async function checkOnlineUpdate(){
-  if(tauriPreview)return {status:'unsupported'};
+  if(tauriPreview&&!tauriUpdateEnabled)return {status:'unsupported'};
   await displayOnlineUpdate({status:'checking'});
-  try{const info=await window.electronAPI?.onlineUpdateCheck?.()||{status:'unsupported'};await displayOnlineUpdate(info);return info;}
+  try{const info=tauriPreview?await tauriUpdateHost.check():await window.electronAPI?.onlineUpdateCheck?.()||{status:'unsupported'};await displayOnlineUpdate(info);return info;}
   catch(error){await displayOnlineUpdate({status:'error',error:String(error.message||error)});return {status:'error'};}
 }
 async function openUpdatePanel({check=false}={}){
-  if(tauriPreview)return;
+  if(tauriPreview&&!tauriUpdateEnabled)return;
   const panel=$('#updatePanel');
   panel.classList.remove('hidden');
   globalThis.DKDSMaterialSurface?.apply?.(panel,'elevated');
   ensureFloatingPanelVisible(panel);
-  await displayOnlineUpdate(await window.electronAPI?.onlineUpdateStatus?.()||{status:'unsupported'});
+  await displayOnlineUpdate(tauriPreview?await tauriUpdateHost.status():await window.electronAPI?.onlineUpdateStatus?.()||{status:'unsupported'});
   ensureFloatingPanelVisible(panel);
-  if(check){void checkOnlineUpdate();void checkUiHotUpdate();}
+  if(check){void checkOnlineUpdate();if(!tauriPreview)void checkUiHotUpdate();}
 }
 let startupUpdateChecked=false;
 async function checkUpdatesOnStartup(){
   // One silent check per window launch. It never opens the update panel: a
   // program update only lights the dot on the version number.
-  if(tauriPreview||startupUpdateChecked||!window.electronAPI?.onlineUpdateCheck)return;
+  if(startupUpdateChecked)return;
+  if(tauriPreview){if(!await enableTauriUpdateChannel())return;startupUpdateChecked=true;await checkOnlineUpdate();return;}
+  if(!window.electronAPI?.onlineUpdateCheck)return;
   startupUpdateChecked=true;
   await Promise.allSettled([checkOnlineUpdate(),checkUiHotUpdate()]);
 }
-if(!tauriPreview)setTimeout(()=>{void checkUpdatesOnStartup();},2000);
+setTimeout(()=>{void checkUpdatesOnStartup();},2000);
 $('#updateBtn').onclick=()=>void openUpdatePanel({check:false});
 $('#appVersionBtn')?.addEventListener('click',()=>void openUpdatePanel({check:true}));
 $('#onlineUpdateCheckBtn')?.addEventListener('click',()=>void checkOnlineUpdate());
 $('#uiHotCheckBtn')?.addEventListener('click',()=>void checkUiHotUpdate());
-$('#onlineUpdateInstallBtn')?.addEventListener('click',async()=>{
-  if(tauriPreview)return;
+$('#onlineUpdateInstallBtn')?.addEventListener('click',async(event)=>{
+  if(tauriPreview){
+    if(!tauriUpdateEnabled||event.isTrusted!==true)return;
+    const button=$('#onlineUpdateInstallBtn'),check=$('#onlineUpdateCheckBtn');
+    button.disabled=true;if(check)check.disabled=true;
+    try{
+      let info=await tauriUpdateHost.status();
+      if(info.status!=='verified'){
+        await displayOnlineUpdate({status:'downloading'});
+        info=await tauriUpdateHost.download();
+        await displayOnlineUpdate(info);
+        if(info.status!=='verified')return;
+      }
+      info=await tauriUpdateHost.install();
+      await displayOnlineUpdate(info);
+      if(info.status==='installing'){
+        // Native all-tab project close guard owns consent, not this panel.
+        const deadline=Date.now()+65000;
+        do{
+          await new Promise(resolve=>setTimeout(resolve,500));
+          info=await tauriUpdateHost.status();
+          await displayOnlineUpdate(info);
+        }while(info.status==='installing'&&Date.now()<deadline);
+      }
+    }catch(error){await displayOnlineUpdate({status:'error',error:String(error.message||error)});}
+    finally{button.disabled=false;if(check)check.disabled=false;}
+    return;
+  }
   const saved=await saveProject();
   if(!saved&&!state.projectPath&&!window.confirm('当前项目尚未保存。仍然继续安装更新？'))return;
   const button=$('#onlineUpdateInstallBtn'),check=$('#onlineUpdateCheckBtn');button.disabled=true;if(check)check.disabled=true;

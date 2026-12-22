@@ -192,6 +192,15 @@ fn unavailable() -> String {
 }
 
 impl McpHost {
+    #[cfg(all(windows, target_arch="x86_64", feature="preview-updater"))]
+    pub fn with_update_idle<T>(&self, f: impl FnOnce()->Result<T,String>) -> Result<T,String> {
+        let _serial = self.serial.try_lock().map_err(|_|"MCP 正在启动或停止。".to_owned())?;
+        let state = self.state.try_lock().map_err(|_|"MCP 正在处理请求。".to_owned())?;
+        let _permit = state.active.as_ref().map(|a|a.bridge.capacity.try_acquire_many(MAX_PENDING as u32))
+            .transpose().map_err(|_|"请先结束正在执行的 MCP 请求。".to_owned())?;
+        f()
+    }
+
     pub fn attach(&self) -> Result<(), String> {
         let (write, read) = mpsc::channel(MAX_PENDING);
         let (closed, _) = watch::channel(false);

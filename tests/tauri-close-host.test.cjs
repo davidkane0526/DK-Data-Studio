@@ -181,7 +181,8 @@ test('only native main close requests use scoped IPC, not a general-purpose wind
   const main=read('src-tauri/src/main.rs'),ipc=read('src-tauri/src/close_ipc.rs');
   assert.match(main,/CloseRequested \{ api, \.\. \} if window\.label\(\) == "main" => \{\s*api\.prevent_close\(\);\s*close_ipc::request\(window\)/);
   assert.match(main,/PageLoadEvent::Started[\s\S]*PendingWindowClose>\(\)\.invalidate\(\)/);
-  assert.match(ipc,/project_close_response[\s\S]*local_main\(&window\)\?[\s\S]*run_on_main_thread[\s\S]*local_main\(&target\)[\s\S]*gate\.reply\(&token, allow, Instant::now\(\)\)[\s\S]*if close \{[\s\S]*target\.destroy\(\)/);
+  assert.match(ipc,/project_close_response[\s\S]*local_main\(&window\)\?[\s\S]*run_on_main_thread[\s\S]*local_main\(&target\)[\s\S]*gate\.resolve\(&token, allow, Instant::now\(\)\)[\s\S]*if let Some\(_intent\) = intent \{[\s\S]*target\.destroy\(\)/);
+  assert.match(ipc,/CloseIntent::Install \{ generation, version \}[\s\S]*install_approved\(&target, generation, &version\);\s*return;/);
   assert.match(read('src/index.html'),/core\/host\/tauri-close-host\.js/);
   assert.match(read('src/app/modules/startup.js'),/DKDSTauriCloseHost\?\.install\(prepareApplicationClose\)/);
 });

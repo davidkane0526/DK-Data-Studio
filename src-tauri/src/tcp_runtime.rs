@@ -32,6 +32,14 @@ impl Session{
 pub struct TcpRuntime(Mutex<HashMap<String,Arc<Session>>>,Mutex<()>,AtomicU64);
 
 impl TcpRuntime {
+    #[cfg(all(windows, target_arch="x86_64", feature="preview-updater"))]
+    pub fn with_update_idle<T>(&self, f: impl FnOnce()->Result<T,String>) -> Result<T,String> {
+        let _opening = self.1.try_lock().map_err(|_|"设备正在连接。".to_owned())?;
+        let _sessions = self.0.try_lock().map_err(|_|"设备正在通信。".to_owned())?;
+        if !_sessions.is_empty() { return Err("请先结束设备测试并断开设备，再安装更新。".into()); }
+        f()
+    }
+
     pub fn open(&self,scope:String,args:Open,fixture:Option<SocketAddr>)->Result<Value,String>{
         let _opening=self.1.try_lock().map_err(|_|"Another TCP connection is opening.".to_owned())?;
         let epoch=self.2.load(Ordering::Acquire);

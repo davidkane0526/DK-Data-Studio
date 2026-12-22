@@ -15,6 +15,13 @@ pub struct ActivityWindows(Mutex<BTreeMap<String, Session>>);
 const MAX_WINDOWS: usize = 8;
 
 impl ActivityWindows {
+    #[cfg(all(windows, target_arch="x86_64", feature="preview-updater"))]
+    pub fn with_update_idle<T>(&self, f: impl FnOnce()->Result<T,String>) -> Result<T,String> {
+        let _guard = self.0.try_lock().map_err(|_|"独立窗口正在处理任务。".to_owned())?;
+        if !_guard.is_empty() { return Err("请先关闭独立窗口。".into()); }
+        f()
+    }
+
     fn lock(&self) -> Result<MutexGuard<'_, BTreeMap<String, Session>>, String> {
         self.0.lock().map_err(|_| "Dedicated window state is unavailable".into())
     }
