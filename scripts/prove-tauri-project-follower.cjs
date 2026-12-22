@@ -123,7 +123,11 @@ function native(pid,action,rect={}){
  const args=['-NoProfile','-File',path.join(__dirname,'tauri-project-follower-native-input.ps1'),'-OwnerPid',String(pid),'-Action',action];
  for(const k of ['X','Y','Width','Height','Scale','Port','Profile'])if(rect[k]!==undefined)args.push('-'+k,String(rect[k]));
  const child=spawnSync('pwsh',args,{encoding:'utf8',timeout:20000});
- if(child.status!==0)throw Error('Owned native input '+action+' failed: '+String(child.stderr||child.error?.message||'').slice(-480));
+ if(child.status!==0){
+  const shape=/^DKDS_MODAL_SHAPE [NU]:[a-zA-Z0-9,;_-]{0,1200}$/;
+  for(const line of String(child.stdout||'').split(/\r?\n/).filter(line=>shape.test(line)).slice(0,2))console.error(line);
+  throw Error('Owned native input '+action+' failed: '+String(child.stderr||child.error?.message||'').slice(-480));
+ }
 }
 const deskControls=Object.freeze({
  '#manageMenuBtn':'manage','#lanWebBtn':'lan-panel','#lanWebApplyBtn':'apply','#lanWebSharePublicTablesBtn':'share-public',
