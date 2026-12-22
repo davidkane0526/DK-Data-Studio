@@ -403,7 +403,7 @@ public static class JsNativeProof {
 '@
 $stdout=Join-Path $root 'app.out'
 $stderr=Join-Path $root 'app.err'
-$process=Start-Process -FilePath $exe -ArgumentList ('"'+$app+'"') -WorkingDirectory $app -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+$process=Start-Process -FilePath $exe -ArgumentList ('--enable-logging=stderr "'+$app+'"') -WorkingDirectory $app -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
 $script:phase='startup'
 $script:chooserProbe=''
 $script:consentProbe=''
@@ -657,15 +657,31 @@ try {
 } catch {
   Write-Output "Folder proof failed at $script:phase."
   if($script:chooserProbe){Write-Output ("Native chooser evidence: "+$script:chooserProbe)}
-  foreach($log in @($stdout,$stderr)){
-    if(Test-Path -LiteralPath $log){
-      $text=[IO.File]::ReadAllText($log);if($text.Length -gt 16384){$text=$text.Substring($text.Length-16384)}
-      Write-Output $text
+  $stages=@('native-launch','native-ready','window-created','page-loaded','renderer-ready','ready','staged','done','failed-open','failed-stage','failed-append') | Where-Object { Test-Path -LiteralPath (Join-Path $root ($_+'.flag')) }
+  Write-Output ('Fixture markers: '+($stages -join ','))
+  try{
+    $process.Refresh()
+    if(-not $process.HasExited){
+      if($process.MainModule.FileName -ine $exe){throw 'Unexpected fixture process identity.'}
+      $process.Kill($true);[void]$process.WaitForExit(10000)
     }
+  }catch{Write-Output 'Fixture process shutdown diagnostics unavailable.'}
+  foreach($log in @($stdout,$stderr)){
+    try{
+      if(Test-Path -LiteralPath $log){
+        $share=[IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete
+        $stream=[IO.File]::Open($log,[IO.FileMode]::Open,[IO.FileAccess]::Read,$share)
+        try{
+          $offset=[Math]::Max([long]0,$stream.Length-16384);[void]$stream.Seek($offset,[IO.SeekOrigin]::Begin)
+          $reader=[IO.StreamReader]::new($stream,[Text.Encoding]::UTF8,$true)
+          try{Write-Output $reader.ReadToEnd()}finally{$reader.Dispose()}
+        }finally{$stream.Dispose()}
+      }
+    }catch{Write-Output 'Bounded fixture log unavailable.'}
   }
   throw
 } finally {
-  if(-not $process.HasExited){$process.Kill();$process.WaitForExit()}
+  if(-not $process.HasExited -and $process.MainModule.FileName -ieq $exe){$process.Kill($true);$process.WaitForExit()}
   $process.Dispose()
   Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
 }
