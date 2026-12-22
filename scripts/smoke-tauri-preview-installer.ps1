@@ -56,9 +56,23 @@ try {
   if ($DiscoverInstalledUpdater) {
     if ($ExpectedUpdaterVersion -ne '0.1.3' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'Not the pinned hosted proof.' }
     try { & (Join-Path $PSScriptRoot 'inspect-installed-tauri-updater-uia.ps1') -OwnedProcess $installed -ExpectedExe $exe }
-    catch { $discoveryError = $_ }
+    catch {
+      $discoveryError = $_
+      $summary = ($_.Exception.Message -replace '[\r\n]', ' ')
+      if ($summary.Length -gt 230) { $summary = $summary.Substring(0,230) }
+      Write-Warning ('Owned updater UIA discovery failed: ' + $summary)
+    }
   }
-  if (-not $installed.CloseMainWindow() -or -not $installed.WaitForExit(8000) -or $installed.ExitCode -ne 0) {
+  if ($DiscoverInstalledUpdater) {
+    $installed.Refresh()
+    if ($installed.HasExited) { throw "Installed preview exited before normal close; code=$($installed.ExitCode)." }
+    $closeSent = $installed.CloseMainWindow()
+    if (-not $closeSent) { throw "Normal close message not sent; no enabled owned main window." }
+    Write-Output "Installed preview accepted the normal close message."
+    if (-not $installed.WaitForExit(8000)) { throw "Installed preview did not exit within 8 s after the normal close message." }
+    if ($installed.ExitCode -ne 0) { throw "Installed preview normal close returned exit code $($installed.ExitCode)." }
+    Write-Output "PASS installed preview normal close."
+  } elseif (-not $installed.CloseMainWindow() -or -not $installed.WaitForExit(8000) -or $installed.ExitCode -ne 0) {
     throw "Installed preview did not honor normal window close."
   }
 
