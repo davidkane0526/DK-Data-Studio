@@ -62,22 +62,6 @@ jobs:
           $env:DKDS_KULT_RESOURCE_FIXTURE = (Resolve-Path 'dkts-resource-fixture/integrations/dkds-native/resources/kult-v1.json').Path
           cargo +stable test --locked --manifest-path src-tauri/Cargo.toml native_hosted_windows_fixed_resource_launcher -- --nocapture
           if ($LASTEXITCODE -ne 0) { throw 'Resource recipe native proof failed.' }
-      - name: Capture the real native startup animation frames
-        if: github.event_name == 'push' && contains(github.event.head_commit.message, '[startup-visual-proof]')
-        shell: pwsh
-        env:
-          DKDS_STARTUP_VISUAL_CAPTURE: '1'
-        run: |
-          cargo +stable test --locked --manifest-path src-tauri/Cargo.toml renders_distinct_native_frames -- --nocapture
-          if ($LASTEXITCODE -ne 0) { throw 'Native startup visual proof failed.' }
-          if (!(Test-Path "$env:RUNNER_TEMP/dkds-startup-frame-a.bmp") -or !(Test-Path "$env:RUNNER_TEMP/dkds-startup-frame-b.bmp")) { throw 'Native animation render missing.' }
-      - uses: actions/upload-artifact@v4
-        if: github.event_name == 'push' && contains(github.event.head_commit.message, '[startup-visual-proof]')
-        with:
-          name: DKDS-startup-animation-native-frames
-          path: ${{ runner.temp }}/dkds-startup-frame-*.bmp
-          if-no-files-found: error
-          retention-days: 7
       - name: Hash the exact production smoke EXE
         if: ((github.event_name == 'workflow_dispatch' && inputs.startup_order_experiment) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[startup-ab-once]')))
         id: startup-exe
@@ -150,7 +134,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Tauri installer bundling failed." }
           $installers = @(Get-ChildItem "src-tauri/target/release/bundle/nsis/*-setup.exe" -File)
           if ($installers.Count -ne 1) { throw "Expected one isolated preview installer." }
-          & ./scripts/smoke-tauri-preview-installer.ps1 -Installer $installers[0].FullName
+          & ./scripts/smoke-tauri-preview-installer.ps1 -Installer $installers[0].FullName -RequireDirectMain
       - name: Prove independent Tauri preview channel with disposable keys
         if: ((github.event_name == 'workflow_dispatch' && inputs.preview_update_channel_proof) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[tauri-channel-proof]')))
         env:

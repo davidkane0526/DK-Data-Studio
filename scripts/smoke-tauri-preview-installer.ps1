@@ -1,4 +1,4 @@
-param([Parameter(Mandatory=$true)][string]$Installer, [string]$ExpectedUpdaterVersion = '', [switch]$DiscoverInstalledUpdater, [ValidateSet('none','tree')][string]$ProviderTrial, [switch]$ExpectAuthoringResources)
+param([Parameter(Mandatory=$true)][string]$Installer, [string]$ExpectedUpdaterVersion = '', [switch]$DiscoverInstalledUpdater, [ValidateSet('none','tree')][string]$ProviderTrial, [switch]$ExpectAuthoringResources, [switch]$RequireDirectMain)
 $ErrorActionPreference = "Stop"
 
 # Deliberately processes only the unsigned Tauri branch preview on the hosted
@@ -59,6 +59,13 @@ try {
     Start-Sleep -Milliseconds 75
   }
   if (-not $ready) { throw "Installed preview never reached workspace readiness." }
+  if ($RequireDirectMain) {
+    if (-not (Select-String -LiteralPath $trace -Pattern "^custom-frame-shown`t" -Quiet) -or
+        (Select-String -LiteralPath $trace -Pattern "^native-cover-" -Quiet)) {
+      throw "Installed preview did not start directly in the custom main frame."
+    }
+    Write-Output "PASS installed preview direct custom main frame, no startup animation."
+  }
   if ($ExpectedUpdaterVersion) {
     if ($ExpectedUpdaterVersion -notmatch '^(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})$') { throw "Invalid expected updater version." }
     $label = [regex]::Escape("preview-updater-enabled-v$ExpectedUpdaterVersion")

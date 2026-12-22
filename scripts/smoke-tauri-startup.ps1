@@ -23,6 +23,21 @@ public static class DkdsNativeFrame {
     uint ownerPid;
     return hwnd != IntPtr.Zero && GetWindowThreadProcessId(hwnd, out ownerPid) != 0 && ownerPid == targetPid;
   }
+  private delegate bool EnumWindow(IntPtr hwnd,IntPtr data);
+  [DllImport("user32.dll")] private static extern bool EnumWindows(EnumWindow callback,IntPtr data);
+  [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr hwnd);
+  public static bool HasUnexpectedVisibleSurface(uint targetPid) {
+    IntPtr main=FindWindow(null,"DK Data Studio (Tauri preview)"); bool unexpected=false;
+    uint ownerPid;
+    if(main!=IntPtr.Zero&&(GetWindowThreadProcessId(main,out ownerPid)==0||ownerPid!=targetPid))main=IntPtr.Zero;
+    EnumWindows((hwnd, data)=>{
+      uint pid;Bounds rect;
+      if(hwnd!=main&&GetWindowThreadProcessId(hwnd,out pid)!=0&&pid==targetPid&&IsWindowVisible(hwnd)
+          &&GetWindowRect(hwnd,out rect)&&rect.Right-rect.Left>=120&&rect.Bottom-rect.Top>=80)unexpected=true;
+      return !unexpected;
+    },IntPtr.Zero);
+    return unexpected;
+  }
   [DllImport("user32.dll")]
   public static extern bool GetWindowRect(IntPtr hwnd, out Bounds rect);
   [DllImport("user32.dll")]
@@ -129,6 +144,7 @@ try {
       while ($elapsed.Elapsed.TotalSeconds -lt 30) {
         $process.Refresh()
         if ($process.HasExited) { throw "Tauri window exited before start: $($process.ExitCode)" }
+        if ([DkdsNativeFrame]::HasUnexpectedVisibleSurface([uint32]$process.Id)) { throw "Unexpected visible startup window." }
         if ($null -eq $firstHwndMs -and [DkdsNativeFrame]::HasMainHwnd([uint32]$process.Id)) {
           $firstHwndMs = $elapsed.ElapsedMilliseconds
         }
@@ -163,20 +179,9 @@ try {
         throw "Starting DKDS changed the visible native main window."
       }
       $null = [DkdsNativeFrame]::Inspect($process.MainWindowHandle)
-      if ($stages.ContainsKey("native-cover-shown")) {
-        if (-not $stages.ContainsKey("native-cover-transparent-owner-hidden") -or
-            $stages["native-cover-transparent-owner-hidden"] -gt $stages["native-cover-shown"] -or
-            -not $stages.ContainsKey("native-cover-cleared") -or
-            $stages["native-cover-shown"] -ge $stages["native-cover-cleared"] -or
-            $stages["native-cover-cleared"] -gt $stages["custom-frame-shown"]) {
-          throw "Starting feedback did not hand off to the original custom chrome."
-        }
-        Write-Output "PASS transparent native startup feedback with hidden owner, followed by original main HWND ($profileCase)."
-      } elseif ($null -ne $firstHwndMs -and ($entryUtcMs - $launchUtcMs + $stages["host-setup"] - $firstHwndMs) -ge 1000) {
-        throw "A slow WebView2 initialization left the native window hidden without startup feedback."
-      } else {
-        Write-Output "PASS fast startup did not show a placeholder ($profileCase)."
-      }
+      if ([DkdsNativeFrame]::HasUnexpectedVisibleSurface([uint32]$process.Id)) { throw "Unexpected additional visible startup window." }
+      if (@($stages.Keys | Where-Object { $_ -like 'native-cover-*' }).Count) { throw 'Unexpected native startup animation.' }
+      Write-Output "PASS direct custom main frame without startup animation ($profileCase)."
       $phaseDeltas = [ordered]@{
         rustEntryToBeforeRunMs = $stages["before-tauri-run"] - $stages["rust-entry"]
         beforeRunToBuilderReturnedMs = $stages["tauri-builder-returned"] - $stages["before-tauri-run"]

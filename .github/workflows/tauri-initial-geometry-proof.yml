@@ -31,8 +31,4 @@ jobs:
         shell: pwsh
         run: |
           if ($env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted') { throw 'Disposable runner only.' }
-          if ('${{ contains(github.event.head_commit.message, '[startup-transparency-proof]') }}' -eq 'true') {
-            ./scripts/smoke-tauri-initial-geometry.ps1 -Executable src-tauri/target/release/dkds-tauri-desktop.exe -RequireCover
-          } else {
-            ./scripts/smoke-tauri-initial-geometry.ps1 -Executable src-tauri/target/release/dkds-tauri-desktop.exe
-          }
+          ./scripts/smoke-tauri-initial-geometry.ps1 -Executable src-tauri/target/release/dkds-tauri-desktop.exe

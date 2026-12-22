@@ -1,6 +1,5 @@
 param(
   [Parameter(Mandatory=$true)][string]$Executable,
-  [switch]$RequireCover,
   [int]$WaitSeconds=65
 )
 $ErrorActionPreference='Stop'
@@ -28,7 +27,7 @@ try {
   } while ([DateTime]::UtcNow -lt $deadline -and -not ($lines -match '^custom-frame-shown\s'))
   $samples=@{}
   foreach($line in $lines) {
-    if($line -match '^geometry (before-cover|before-frame|after-frame) (\d+) ((?:-?\d+ ){7}-?\d+)\s'){
+    if($line -match '^geometry (before-frame|after-frame) (\d+) ((?:-?\d+ ){7}-?\d+)\s'){
       $name=$Matches[1];$dpi=[int]$Matches[2];$x=@($Matches[3].Split(' ') | ForEach-Object{[int]$_})
       if($samples.ContainsKey($name)){throw "Repeated startup phase: $name"}
       if($dpi -lt 96 -or $x[0] -lt $x[4] -or $x[1] -lt $x[5] -or $x[2] -gt $x[6] -or $x[3] -gt $x[7] -or $x[2] -le $x[0] -or $x[3] -le $x[1]){
@@ -39,12 +38,9 @@ try {
   }
   if(-not ($lines -match '^custom-frame-shown\s')){throw "Renderer custom frame not observed."}
   if(-not ($samples.ContainsKey('before-frame') -and $samples.ContainsKey('after-frame'))){throw "Missing genuine Windows first-frame measurements."}
-  if($RequireCover -and (-not $samples.ContainsKey('before-cover') -or -not ($lines -match '^native-cover-shown\s'))){$reason=@($lines | Where-Object { $_ -match '^(native-cover-|host-setup|custom-frame-shown|fallback-frame-shown|entry-navigation)' }) -join "; "
-    throw "Startup cover did not appear. Actual stages: $reason"}
+  if($lines -match '^(native-cover-|geometry before-cover)'){throw "Unexpected native startup animation."}
   if($samples['before-frame'] -ne $samples['after-frame']){throw "Renderer first show changed initial geometry."}
-  if(($lines -match '^native-cover-shown\s') -and (-not $samples.ContainsKey('before-cover') -or $samples['before-cover'] -ne $samples['before-frame'])){throw "Startup cover handoff changed geometry."}
-  if(($lines -match '^native-cover-shown\s') -and (-not ($lines -match '^native-cover-transparent-owner-hidden\s') -or -not ($lines -match '^native-cover-cleared\s'))){throw "Transparent startup cover or handoff not witnessed."}
-  Write-Host "DKDS_GEOMETRY_NATIVE_OK cover=$($samples.ContainsKey('before-cover')) rect=$($samples['after-frame'])"
+  Write-Host "DKDS_GEOMETRY_NATIVE_OK direct-main rect=$($samples['after-frame'])"
 }finally {
   if($proc -and -not $proc.HasExited){Stop-Process -Id $proc.Id -Force}
   $env:DKDS_GEOMETRY_PROBE=$oldProbe

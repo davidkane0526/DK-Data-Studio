@@ -111,3 +111,18 @@ test('startup phase probes observe critical registration and SUPER without gatin
     'plugins:startup-ready','plugin:manager-changed','schedule-deferred',
   ]);
 });
+
+test('Tauri direct startup has no native cover and parses the real workspace shell before showing chrome',()=>{
+  const main=fs.readFileSync(path.join(root,'src-tauri/src/main.rs'),'utf8');
+  const native=fs.readFileSync(path.join(root,'src-tauri/src/main_window_chrome.rs'),'utf8');
+  const html=fs.readFileSync(path.join(root,'src/index.html'),'utf8');
+  const config=JSON.parse(fs.readFileSync(path.join(root,'src-tauri/tauri.conf.json'),'utf8'));
+  const window=config.app.windows.find(w=>w.label==='main');
+  assert.equal(window.visible,false);assert.equal(window.decorations,false);
+  assert.doesNotMatch(main,/startup_cover|startup_visual/);
+  assert.doesNotMatch(native,/startup_cover/);
+  const tag='<script src="core/host/tauri-main-window-chrome.js"></script>';
+  assert.equal(html.split(tag).length,2);
+  assert.ok(html.indexOf('id="updatePanel"')<html.indexOf(tag));
+  assert.ok(html.indexOf(tag)<html.indexOf('d3.min.js'));
+});

@@ -47,7 +47,7 @@ pub fn mark_preview_updater(version: &semver::Version) {
 
 #[cfg(all(windows, feature = "top-ci"))]
 pub fn mark_geometry(phase: &str, dpi: u32, rects: [i32; 8]) {
-    if !matches!(phase, "before-cover" | "before-frame" | "after-frame") { return; }
+    if !matches!(phase, "before-frame" | "after-frame") { return; }
     let [l,t,r,b, wl,wt,wr,wb] = rects;
     write_mark(&format!("geometry {phase} {dpi} {l} {t} {r} {b} {wl} {wt} {wr} {wb}"));
 }

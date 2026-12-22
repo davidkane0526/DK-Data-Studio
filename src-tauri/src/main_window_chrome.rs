@@ -97,8 +97,8 @@ fn show_first_frame(window: &WebviewWindow, custom: bool) -> Result<(), String> 
     if frame.mode != FirstFrame::Pending {
         return Ok(());
     }
-    // Only the existing watchdog can choose the system frame. A transparent
-    // splash never owns controls and cannot suppress failure recovery.
+    // The normal startup path shows only the custom main frame.
+    // The watchdog remains available for failure recovery.
     if window.is_decorated().map_err(|e| e.to_string())? == custom {
         window.set_decorations(!custom).map_err(|e| e.to_string())?;
     }
@@ -116,8 +116,6 @@ fn show_first_frame(window: &WebviewWindow, custom: bool) -> Result<(), String> 
     }
     frame.mode.select(custom);
     frame.shown_ms = Some(state.started.elapsed().as_millis() as u64);
-    #[cfg(windows)]
-    crate::startup_cover::handoff();
     crate::startup_trace::mark(if custom { "custom-frame-shown" } else { "fallback-frame-shown" });
     Ok(())
 }

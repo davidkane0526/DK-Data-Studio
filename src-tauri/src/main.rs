@@ -47,11 +47,7 @@ mod main_window_chrome;
 mod appearance_ipc;
 mod startup_trace;
 #[cfg(windows)]
-mod startup_cover;
-#[cfg(windows)]
 mod initial_geometry;
-#[cfg(windows)]
-mod startup_visual;
 mod data_read;
 mod data_read_ipc;
 mod project;
@@ -230,8 +226,6 @@ fn main() {
             startup_trace::mark("host-setup");
             appearance_ipc::initialize(app.handle());
             plugin_resource::start(app.handle().clone());
-            #[cfg(windows)]
-            startup_cover::cancel_timer();
             agent_ipc::start_expiry(app.handle().clone());
             main_window_chrome::watch_startup(app.handle().clone());
             #[cfg(windows)]
@@ -488,11 +482,5 @@ fn main() {
     startup_trace::mark("before-tauri-run");
     let app = builder.build(context).expect("build native DKDS Tauri preview");
     startup_trace::mark("tauri-builder-returned");
-    #[cfg(windows)]
-    if let Some(main) = app.config().app.windows.iter().find(|row|row.label=="main") {
-        startup_cover::arm(&main.title, &app.package_info().name);
-    }
     app.run(|_, _| {});
-    #[cfg(windows)]
-    startup_cover::handoff();
 }

@@ -70,7 +70,7 @@ jobs:
           if ($installers.Count -ne 1) { throw "Expected one preview installer." }
           $version = node scripts/tauri-preview-release.cjs version
           if ($LASTEXITCODE -ne 0) { throw "Invalid release request." }
-          ./scripts/smoke-tauri-preview-installer.ps1 -Installer $installers[0].FullName -ExpectedUpdaterVersion $version -ExpectAuthoringResources
+          ./scripts/smoke-tauri-preview-installer.ps1 -Installer $installers[0].FullName -ExpectedUpdaterVersion $version -ExpectAuthoringResources -RequireDirectMain
           $signingInput = Join-Path $env:RUNNER_TEMP "dkds-signed-preview/DK-Data-Studio-Tauri-Preview-Setup-$version-x64.exe"
           if ((Get-FileHash -Algorithm SHA256 -LiteralPath $installers[0].FullName).Hash -cne
               (Get-FileHash -Algorithm SHA256 -LiteralPath $signingInput).Hash) {
