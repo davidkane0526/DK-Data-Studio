@@ -46,6 +46,7 @@
   }={}){
     if(!electronAPI)return false;
     window.DKDSAIPluginWindowObserver?.configure?.(actionScope);
+    window.DKDSTauriTopPresentationChild?.configure?.(actionScope);
     const reconcileOnFocus=()=>{if(isProjectHydrated())void reconcileOwnerArtifacts({reason:'window-focus'});};
     window.addEventListener('focus',reconcileOnFocus,{passive:true});
     document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')reconcileOnFocus();},{passive:true});

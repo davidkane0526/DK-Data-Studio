@@ -393,6 +393,46 @@ async fn observation_main(window: &WebviewWindow, project: &str, tab: &str) -> O
     let _ = (project, tab);
     None
 }
+fn presentation_selected() -> bool {
+    cfg!(all(windows,feature="experimental-top")) &&
+        std::env::args_os().any(|arg|arg=="--experimental-top-presentation-action")
+}
+
+// Standard observer mode has no independently attested mount generation yet.
+fn presentation_scope(owner: &ObservationMain, project: &str, tab: &str, child: &str,
+    epoch: u64, activity: &str) -> Option<crate::activity_presentation_action::Scope> {
+    if !presentation_selected(){return None;}
+    #[cfg(windows)]
+    if let ObservationMain::Lan(owner)=owner {
+        if activity!="data-center" { return None; }
+        let (main_document,main_mount)=owner.presentation_generation();
+        return Some(crate::activity_presentation_action::Scope {main_document,main_mount,
+            project:project.into(),tab:tab.into(),child:child.into(),activity:activity.into(),
+            owner:"builtin.data-center".into(),focus_epoch:epoch});
+    }
+    let _=(owner,project,tab,child,epoch,activity);
+    None
+}
+async fn live_presentation_scope(app:&AppHandle, project:&str, tab:&str)
+    -> Option<crate::activity_presentation_action::Scope> {
+    let main=app.get_webview_window("main")?;
+    let broker=app.state::<ObservationBroker>();
+    let epoch=broker.epoch()?;
+    let child=focused_observation_window(app)?;
+    if !observation_child(&child){return None;}
+    let owner=observation_main(&main,project,tab).await?;
+    let state=app.state::<ActivityWindows>();
+    let activity={
+        let slot=state.lock().ok()?;
+        let session=slot.get(child.label())?;
+        let (owned_tab,owned_project,activity)=session.data_center_presentation_identity()?;
+        if owned_tab!=tab||owned_project!=project{return None;}
+        activity.to_owned()
+    };
+    if !remains_focused_observation_window(&child)||broker.epoch()!=Some(epoch){return None;}
+    presentation_scope(&owner,project,tab,child.label(),epoch,&activity)
+}
+
 fn unavailable(reason: &str) -> Value {
     json!({"state":"unavailable","reason":reason})
 }
@@ -419,7 +459,7 @@ pub async fn activity_controls_inspect(
     }
     let label = target.label().to_owned();
     if !observation_child(&target) { return Ok(unavailable("focused-window-not-owned")); }
-    {
+    let presentation_identity = {
         let slot=windows.lock()?;
         let Some((tab,project,activity))=slot.get(&label).and_then(Session::observation_identity) else {
             return Ok(unavailable("focused-window-not-bundled-or-project-changed"));
@@ -428,11 +468,15 @@ pub async fn activity_controls_inspect(
         if args.semantic.as_deref().is_some_and(|s| !s.is_empty() && crate::activity_observation_registry::lookup(activity,s).is_none()) {
             return Ok(unavailable("unknown-static-semantic-filter"));
         }
-    }
+        slot.get(&label).and_then(Session::data_center_presentation_identity).and_then(|(_,_,activity)|
+            presentation_scope(&owner,&project_id,&tab_id,&label,epoch,activity))
+    };
     if !remains_focused_observation_window(&target) || broker.epoch()!=Some(epoch) {
         return Ok(unavailable("focus-or-window-changed"));
     }
     let id=token()?;
+    let initial_action=presentation_identity.as_ref().and_then(|scope|
+        crate::activity_presentation_action::ObservationStart::bind(scope,id.clone()));
     let ticket=ObservationTicket{id:id.clone(),args:args.bounded()};
     let Some(receive)=broker.begin(epoch,label.clone(),ticket,Instant::now()) else { return Ok(unavailable("focus-changed-or-observer-busy")); };
     let answer=tokio::time::timeout(OBSERVATION_DEADLINE,receive).await;
@@ -451,7 +495,22 @@ pub async fn activity_controls_inspect(
     if !remains_focused_observation_window(&target) || broker.epoch()!=Some(epoch) {
         return Ok(unavailable("focus-or-window-changed"));
     }
-    Ok(json!({"state":"observed","snapshot":snapshot}))
+    let display=snapshot.as_value().clone();
+    let mut private_lease=None;
+    if let Some(initial)=initial_action {
+        if let Some(scope)=live_presentation_scope(&app,&project_id,&tab_id).await
+            .filter(|scope|scope.child==label && scope.focus_epoch==epoch) {
+            let nonce=token()?;
+            if app.state::<crate::activity_presentation_action::Broker>()
+                .note_observed(initial,&scope,nonce.clone(),snapshot,Instant::now()) {
+                private_lease=Some(nonce);
+            }
+        }
+    }
+    if !remains_focused_observation_window(&target)||broker.epoch()!=Some(epoch) {
+        return Ok(unavailable("focus-or-window-changed"));
+    }
+    Ok(json!({"state":"observed","snapshot":display,"presentationLease":private_lease}))
 }
 
 #[tauri::command]
@@ -461,14 +520,19 @@ pub async fn activity_controls_take(
     if !observation_child(&window) || !remains_focused_observation_window(&window) {
         return Ok(None);
     }
-    let registry = {
+    let (registry,presentation) = {
         let slot=windows.lock()?;
-        let Some((_,_,activity))=slot.get(window.label()).and_then(Session::observation_identity) else { return Ok(None); };
-        crate::activity_observation_registry::entries(activity).collect::<Vec<_>>()
+        let Some(session)=slot.get(window.label()) else{return Ok(None);};
+        let Some((_,_,activity))=session.observation_identity() else { return Ok(None); };
+        (crate::activity_observation_registry::entries(activity).collect::<Vec<_>>(),
+            presentation_selected() && session.data_center_presentation_identity().is_some())
     };
     if !remains_focused_observation_window(&window) { return Ok(None); }
+    #[cfg(windows)]
+    let presentation=presentation && window.app_handle().get_webview_window("main")
+        .and_then(|main|main.url().ok()).is_some_and(|url|url.as_str()==crate::lan_project_native::TARGET);
     Ok(broker.take(window.label(),Instant::now()).map(|ticket| {
-        json!({"id":ticket.id,"args":ticket.args,"registry":registry})
+        json!({"id":ticket.id,"args":ticket.args,"registry":registry,"presentation":presentation})
     }))
 }
 
@@ -486,4 +550,112 @@ pub async fn activity_controls_reply(
     };
     if !remains_focused_observation_window(&window) { return Ok(false); }
     Ok(broker.reply(window.label(),&ticket,&activity,snapshot,Instant::now()))
+}
+
+// Host-internal partner to the attested observer. The typed commands below
+// can negotiate only this one presentation effect after private observation.
+#[allow(dead_code)]
+async fn run_attested_data_center_presentation(
+    owner: &WebviewWindow,
+    scope: &crate::activity_presentation_action::Scope,
+    observed_nonce: &str,
+    control_ref: &str,
+) -> Result<bool, &'static str> {
+    use crate::activity_presentation_action::{Broker,Cancelled,MainAttempt};
+    let app=owner.app_handle();
+    local_main(owner).map_err(|_|"presentation-main-not-owned")?;
+    if live_presentation_scope(app,&scope.project,&scope.tab).await.as_ref()!=Some(scope){
+        return Err("presentation-owner-changed");
+    }
+    let state=app.state::<Broker>();
+    let ticket=token().map_err(|_|"presentation-token-unavailable")?;
+    let started=Instant::now();
+    let ready=state.prepare(scope,observed_nonce,ticket.clone(),
+        "data-center.selection.multi","enable",control_ref,started).ok_or("no-fresh-presentation-observation")?;
+    let mut attempt=MainAttempt::new(&state,scope,&ticket);
+    let end=tokio::time::Instant::from_std(started+std::time::Duration::from_millis(3600));
+    let cancelled=|retirement|match retirement{
+        Some(Cancelled::OutcomeUnknown)=>"presentation-outcome-unknown",
+        _=>"presentation-rejected-before-dispatch",
+    };
+    if !matches!(tokio::time::timeout_at(end,ready).await,Ok(Ok(true))){
+        return Err(cancelled(attempt.cancel()));
+    }
+    if live_presentation_scope(app,&scope.project,&scope.tab).await.as_ref()!=Some(scope){
+        return Err(cancelled(attempt.cancel()));
+    }
+    let Some(receipt)=state.commit(scope,&ticket,Instant::now()) else {
+        return Err(cancelled(attempt.cancel()));
+    };
+    match tokio::time::timeout_at(end,receipt).await {
+        Ok(Ok(report)) => {attempt.complete();Ok(report.0)},
+        // Lifecycle invalidation can also drop a taken commit. Never claim
+        // cancellation happened before dispatch once a release was possible.
+        _=>{attempt.cancel();Err("presentation-outcome-unknown")}
+    }
+}
+
+#[allow(dead_code)]
+async fn checked_presentation_child(
+    window:&WebviewWindow,
+)->Option<crate::activity_presentation_action::Scope>{
+    if !observation_child(window)||!remains_focused_observation_window(window){return None;}
+    let app=window.app_handle();
+    let state=app.state::<crate::activity_presentation_action::Broker>();
+    let expected=state.active_scope_for_child(window.label(),Instant::now())?;
+    let scope=live_presentation_scope(app,&expected.project,&expected.tab).await?;
+    (scope==expected&&remains_focused_observation_window(window)).then_some(scope)
+}
+
+#[allow(dead_code)]
+async fn take_attested_presentation(window:&WebviewWindow)->Option<crate::activity_presentation_action::Delivery>{
+    let scope=checked_presentation_child(window).await?;
+    window.state::<crate::activity_presentation_action::Broker>().take(&scope,window.label(),Instant::now())
+}
+#[allow(dead_code)]
+async fn ack_attested_presentation(window:&WebviewWindow,ticket:&str,ready:bool)->bool{
+    let Some(scope)=checked_presentation_child(window).await else{return false;};
+    window.state::<crate::activity_presentation_action::Broker>().accept_prepared(&scope,window.label(),ticket,ready,Instant::now())
+}
+#[allow(dead_code)]
+async fn finish_attested_presentation(window:&WebviewWindow,ticket:&str,enabled:bool)->bool{
+    let Some(scope)=checked_presentation_child(window).await else{return false;};
+    window.state::<crate::activity_presentation_action::Broker>().finish(&scope,window.label(),ticket,enabled,Instant::now())
+}
+
+#[tauri::command]
+pub async fn activity_presentation_enable(window:WebviewWindow,project_id:String,tab_id:String,
+    witness:String,control_ref:String)->Result<Value,String>{
+    local_main(&window)?;
+    if !presentation_selected()||project_id.len()>128||tab_id.len()>128||witness.len()!=32||control_ref.len()>13{
+        return Ok(json!({"ok":false,"code":"WINDOW_ACTION_UNAVAILABLE"}));
+    }
+    let Some(scope)=live_presentation_scope(window.app_handle(),&project_id,&tab_id).await else {
+        return Ok(json!({"ok":false,"code":"WINDOW_ACTION_PROJECT_CHANGED"}));
+    };
+    Ok(match run_attested_data_center_presentation(&window,&scope,&witness,&control_ref).await{
+        Ok(true)=>json!({"ok":true,"result":{"enabled":true}}),
+        Err("presentation-outcome-unknown")=>json!({"ok":false,"code":"WINDOW_ACTION_OUTCOME_UNKNOWN"}),
+        _=>json!({"ok":false,"code":"WINDOW_ACTION_REJECTED"}),
+    })
+}
+
+#[tauri::command]
+pub async fn activity_presentation_take(window:WebviewWindow)->Result<Option<Value>,String>{
+    use crate::activity_presentation_action::Delivery;
+    if !presentation_selected(){return Ok(None);}
+    Ok(take_attested_presentation(&window).await.map(|delivery| match delivery {
+        Delivery::Prepare{ticket,target}=>json!({"phase":"prepare","ticket":ticket,"controlRef":target.control_ref}),
+        Delivery::Commit{ticket}=>json!({"phase":"commit","ticket":ticket}),
+    }))
+}
+
+#[tauri::command]
+pub async fn activity_presentation_reply(window:WebviewWindow,ticket:String,phase:String,ok:bool)->Result<bool,String>{
+    if !presentation_selected()||ticket.len()!=32||!ticket.bytes().all(|b| b.is_ascii_hexdigit()){return Ok(false);}
+    Ok(match phase.as_str(){
+        "prepared"=>ack_attested_presentation(&window,&ticket,ok).await,
+        "finished"=>finish_attested_presentation(&window,&ticket,ok).await,
+        _=>false,
+    })
 }

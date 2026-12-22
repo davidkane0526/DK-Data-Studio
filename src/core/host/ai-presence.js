@@ -253,10 +253,16 @@
     const arrived=native?await reachShell(hit,'',press):await reach(hit,press);
     if(native&&arrived&&activeRuns.has(op.operationId))about(op,hit);
     if(!arrived&&activeRuns.has(op.operationId))background(op,'target-moved-or-not-presented');
+    return !!arrived;
  }
  const outcome=(v,ui)=>['pending','awaiting-user'].includes(v?.state)?'pending':
    ['cancelled','aborted','canceled'].includes(v?.state)?'cancelled':ui&&v===false||v?.ok===false||v?.success===false||v?.isError===true||['failed','error','rejected'].includes(v?.state)?'error':'done';
- async function run(id,args={},readOnly,work,source='ai-agent',preflight=null,windowScope=null,resolveTarget=null){
+ function visibleLocalOverlay(){
+   if(!root?.isConnected||root.hidden||root.dataset.on!=='true'||!canvas?.isConnected||!pen||!badge?.textContent||!beforeVisible())return false;
+   const style=getComputedStyle(root),r=root.getBoundingClientRect();
+   return style.display!=='none'&&style.visibility==='visible'&&Number(style.opacity)>0&&r.width>0&&r.height>0;
+ }
+ async function run(id,args={},readOnly,work,source='ai-agent',preflight=null,windowScope=null,resolveTarget=null,{requireArrival=false}={}){
   const ui=UI_TOOLS.has(id),command=id==='commands.run'?args.id:id;
   const op={operationId:++runs,id:boundedName(resolveTarget&&args.id||command),source:source==='mcp-resource'?'mcp-resource':source==='mcp'?'mcp':'ai-agent',
     mode:readOnly?'background':ui?'ui':'background',target:null};
@@ -264,7 +270,19 @@
   try{
    try{if(beforeVisible())show();}catch{}
    emit(op,'start');preflight?.();
-   try{
+   if(requireArrival){
+    // Explicit local semantic hook: no mobile delegate, no native cursor and
+    // absolutely no callback on hidden, unmatched, moved or timed-out targets.
+    const target=beforeVisible()&&!readOnly&&!shell()?resolveTarget?.():null;
+    let arrived=false;
+    try {if(target?.press===false)arrived=await indicate(op,target,false);} catch {}
+    const current=arrived&&visibleLocalOverlay()?resolveTarget?.():null;
+    if(!current||current.node!==target.node||point?.hidden||!at||Math.hypot(at.x-current.point.x,at.y-current.point.y)>1){
+      background(op,'required-visible-arrival-unavailable');
+      const refused={ok:false,code:'WINDOW_ACTION_ARRIVAL_REQUIRED'};
+      emit(op,outcome(refused,ui));return refused;
+    }
+   }else try{
     const hint=!readOnly?pointed(id,args):null;
     // The workflow provider owns its target names. For a multi-step walk only the
     // initial stable object is shareable; following edit indices belong to this renderer.

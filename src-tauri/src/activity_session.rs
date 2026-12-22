@@ -153,6 +153,11 @@ impl Session {
         Some((self.tab_id.as_str(),self.observation_project.as_deref()?,self.activity_id.as_str()))
     }
 
+    pub fn data_center_presentation_identity(&self) -> Option<(&str,&str,&str)> {
+        (self.plugin_id=="builtin.data-center" && self.activity_id=="data-center")
+            .then(|| self.observation_identity()).flatten()
+    }
+
     pub fn can_reopen(&self) -> bool {
         matches!(self.phase, Phase::Loading | Phase::Ready)
     }

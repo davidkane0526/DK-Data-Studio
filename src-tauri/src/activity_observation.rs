@@ -32,12 +32,29 @@ pub struct Ticket {
     pub id: String,
     pub args: Args,
 }
+// Constructible only by the real native observer after a taken ticket is
+// matched and its reply sanitized. The public JSON is not an authority.
+#[derive(Debug)]
+pub struct VerifiedSnapshot {
+    label: String,
+    epoch: u64,
+    observed_at: Instant,
+    observer_ticket: String,
+    snapshot: Value,
+}
+impl VerifiedSnapshot {
+    pub fn as_value(&self) -> &Value { &self.snapshot }
+    #[allow(dead_code)] // Consumed by the disconnected presentation broker proof.
+    pub fn into_verified_parts(self) -> (String, u64, Instant, String, Value) {
+        (self.label, self.epoch, self.observed_at, self.observer_ticket, self.snapshot)
+    }
+}
 struct Pending {
     label: String,
     ticket: Ticket,
     expiry: Instant,
     taken: bool,
-    send: oneshot::Sender<Option<Value>>,
+    send: oneshot::Sender<Option<VerifiedSnapshot>>,
 }
 #[derive(Default)]
 struct Slot {
@@ -57,7 +74,7 @@ impl Broker {
         }
     }
     pub fn begin(&self, epoch: u64, label: String, ticket: Ticket, now: Instant)
-        -> Option<oneshot::Receiver<Option<Value>>> {
+        -> Option<oneshot::Receiver<Option<VerifiedSnapshot>>> {
         let mut s = self.0.lock().ok()?;
         if s.epoch != epoch { return None; }
         if s.pending.as_ref().is_some_and(|p| p.expiry <= now) { s.pending.take(); }
@@ -79,7 +96,8 @@ impl Broker {
             p.label == label && p.ticket.id == id && p.taken && p.expiry > now
         }) { return false; }
         let p = s.pending.take().expect("matching pending ticket");
-        let clean = sanitize(value, frame_activity, &p.ticket.args);
+        let clean = sanitize(value, frame_activity, &p.ticket.args)
+            .map(|snapshot| VerifiedSnapshot { label:p.label, epoch:s.epoch, observed_at:now, observer_ticket:p.ticket.id, snapshot });
         let _ = p.send.send(clean);
         true
     }
@@ -232,7 +250,8 @@ mod tests {
         assert!(!b.reply("owned","wrong","activity.test",sample(),now));
         assert!(b.reply("owned","one","activity.test",sample(),now));
         assert!(!b.reply("owned","one","activity.test",sample(),now));
-        let observed=result.try_recv().unwrap().unwrap();
+        let verified=result.try_recv().unwrap().unwrap();
+        let observed=verified.as_value();
         assert_eq!(observed["frame"]["id"],"renderer-tauri-read-only-observation");
         assert_eq!(observed["frame"]["host"],"tauri");
         assert_eq!(observed["nodes"][0]["name"],"button");

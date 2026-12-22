@@ -14,6 +14,92 @@
    }
    buttons.set(button,{id,activity,owner,allowed,invoke});
  }
+ // Independent, sealed native registry. An admitted child can match only the
+ // exact bundled Unit callback below. No action is advertised or transported yet.
+ const topButtons=new WeakMap(),topScope=Object.freeze({
+   activity:'data-center',owner:'builtin.data-center',id:'data-center.selection.multi',item:'enable',domId:'dcMultiSelectBtn'
+ });
+ let focusEpoch=0,registered=false,admitted=false,retired=false;
+ function trackNativeChild(){
+   if(registered)return;
+   registered=true;
+   // The ordinary script loads before the Tauri host adapter; arm only from
+   // the later scoped Unit binding, never just from the URL or an attribute.
+   void window.DKDSTauriActivityHost?.observationEligible?.then(ok=>{
+     if(ok===true&&!retired)admitted=true;
+   },()=>{});
+   for(const event of ['focus','blur'])window.addEventListener(event,()=>{focusEpoch++;});
+   document.addEventListener('visibilitychange',()=>{focusEpoch++;});
+   window.addEventListener('pagehide',()=>{focusEpoch++;admitted=false;retired=true;},{once:true});
+ }
+ function bindNativeTop(button,{id,activity,owner,items,invoke}={}){
+   if(window.DKDSTauriActivityHost?.child!==true||window.electronAPI?.aiControlWindows||
+      owner!==topScope.owner||activity!==topScope.activity||id!==topScope.domId||
+      !Array.isArray(items)||items.length!==1||items[0]?.id!==topScope.item||typeof invoke!=='function'||topButtons.has(button))return false;
+   trackNativeChild();
+   topButtons.set(button,Object.freeze({invoke}));
+   return true;
+ }
+ function prepareNativeTop(request,readScope,isCurrent){
+   if(!admitted||!request||Object.keys(request).sort().join(',')!=='actionId,controlRef,itemId'||
+      request.actionId!==topScope.id||request.itemId!==topScope.item||
+      typeof request.controlRef!=='string'||!/^c[1-9][0-9]{0,11}$/.test(request.controlRef)||
+      typeof readScope!=='function'||typeof isCurrent!=='function')return null;
+   const captured=readScope(),epoch=focusEpoch,controlRef=request.controlRef;
+   if(!captured?.project||!captured.tab||captured.owner!==topScope.owner||captured.activity!==topScope.activity)return null;
+   const {project,tab,owner,activity}=captured;
+   function live(){
+     const now=readScope();
+     return isCurrent()&&focusEpoch===epoch&&document.hasFocus()&&document.visibilityState==='visible'&&
+       now?.project===project&&now.tab===tab&&now.owner===owner&&now.activity===activity;
+   }
+   const geometry=window.DKDSAIControls;
+   function find(){
+     if(!live()||document.querySelectorAll('[id="dcMultiSelectBtn"]').length!==1)return null;
+     return geometry?.find(['data-action-id'],[topScope.domId],node=>node.id===topScope.domId&&
+       topButtons.has(node)&&geometry.identity(node).ref===controlRef);
+   }
+   const signature=hit=>{
+     if(!hit?.point||!hit.bounds)return null;
+     const hitbox=[hit.point.x,hit.point.y,hit.bounds.x,hit.bounds.y,hit.bounds.width,hit.bounds.height];
+     return hitbox.every(Number.isFinite)?hitbox:null;
+   };
+   const start=find(),initialHitbox=signature(start);
+   if(!initialHitbox||typeof MutationObserver!=='function')return null;
+   const original=topButtons.get(start.node);
+   let used=false,changed=false,timer;
+   const monitor=new MutationObserver(records=>{if(records.length)changed=true;});
+   monitor.observe(start.node,{attributes:true,attributeFilter:['id','aria-pressed','disabled','aria-disabled','data-action-id']});
+   const cancel=()=>{used=true;clearTimeout(timer);monitor.disconnect();};
+   const target=()=>{
+     if(used||changed||monitor.takeRecords().length){changed=true;return null;}
+     const hit=find();
+     const currentHitbox=signature(hit);
+     if(hit?.node!==start.node||topButtons.get(hit.node)!==original||
+        !currentHitbox?.every((value,index)=>value===initialHitbox[index])){
+       changed=true;
+       return null;
+     }
+     return {...hit,press:false};
+   };
+   timer=setTimeout(cancel,4200);
+   let presentStarted=false;
+   return Object.freeze({target,cancel,async present(awaitNativeCommit){
+     if(presentStarted||typeof awaitNativeCommit!=='function'||!target())return denied('WINDOW_ACTION_TARGET_CHANGED');
+     presentStarted=true;
+     const presence=window.DKDSAiPresence;
+     if(!presence?.run){cancel();return denied('WINDOW_ACTION_ARRIVAL_REQUIRED');}
+     try{
+       return await presence.run('ui.action.invoke',{id:topScope.id,itemId:topScope.item},false,async()=>{
+         // Native's prepare ACK may only be emitted from this hook, after
+         // local visible arrival. Native commit remains a distinct one-use phase.
+         if(!target()||await awaitNativeCommit()!==true||!target())return denied('WINDOW_ACTION_TARGET_CHANGED');
+         cancel();
+         return original.invoke(topScope.item)===true?{ok:true,result:{enabled:true}}:denied('WINDOW_ACTION_REJECTED');
+       },'ai-agent',null,null,target,{requireArrival:true});
+     }finally{cancel();}
+   }});
+ }
  function describe(node){
    const row=buttons.get(node);
    return row?{tool:'ui.action.invoke',id:row.id,activityId:row.activity,items:[...row.allowed].map(([id,label])=>({id,label}))}:null;
@@ -38,7 +124,8 @@
  const denied=(code)=>({ok:false,code});
  async function invoke(args,getScope,source){
    const bridge=window.electronAPI?.aiControlWindows;
-   if(!bridge?.prepareAction||!bridge?.commitAction)return denied('WINDOW_ACTIONS_UNAVAILABLE');
+   if(!bridge?.prepareAction||!bridge?.commitAction)
+     return window.DKDSTauriTopObservation?.invoke?.(args,getScope)??denied('WINDOW_ACTIONS_UNAVAILABLE');
    if(![args.id,args.activityId,args.windowId,args.controlRef].every(idLike)||!/^renderer-/.test(args.windowId)||!/^c\d+$/.test(args.controlRef)||
       (args.itemId!==undefined&&!idLike(args.itemId)))return denied('WINDOW_ACTION_TARGET_REQUIRED');
    const scope=getScope?.();
@@ -66,5 +153,5 @@
        return invoke(args,()=>!still||still()?host().aiWindowScope?.():null,context?.source);
      }};
  }
- window.DKDSAIWindowActions=Object.freeze({bind,describe,localTarget,receipt,invoke,routes,tool});
+ window.DKDSAIWindowActions=Object.freeze({bind,bindNativeTop,prepareNativeTop,describe,localTarget,receipt,invoke,routes,tool});
 })();

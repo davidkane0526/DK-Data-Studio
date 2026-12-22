@@ -72,7 +72,7 @@
     });
 
     const presentation=sharedViews?.attach?.(ctx,page,{
-      refresh:()=>renderAllUi(),runWorkflow:()=>runWorkflow(),
+      refresh:()=>renderAllUi(),runWorkflow:()=>runWorkflow(),multiSelect:setMultiSelectPresentation,
       chartFileStem:()=>`data_center_${state.chart.provider||'chart'}`,chartCsv:()=>''
     })||null;
     if(!presentation?.workbench)throw new Error('Data Center Unit presentation did not provide PluginWorkspace.');
@@ -221,7 +221,7 @@
 
     function syncArtifactChecks(){const s=selectionRuntime.selectedIds();for(const i of Array.from(artifactListEl?.querySelectorAll?.('.dc-artifact-item')||[])){const c=dom.query('.dc-artifact-check',i);if(c)c.checked=s.has(String(i.dataset.artifactId||''));}}
     function renderArtifacts(){
-      const list=artifactListEl;if(!list)return;renderAssignmentFilter();renderDataNavigation();list.classList.toggle('is-multi-select',multiSelectMode);const multiBtn=$('#dcMultiSelectBtn');if(multiBtn){multiBtn.classList.toggle('selected',multiSelectMode);multiBtn.setAttribute('aria-pressed',multiSelectMode?'true':'false');}const rows=artifacts();const countNode=presentation.objectHeader?.meta||$('#dcArtifactCount');if(countNode)countNode.textContent=`${rows.length} 个`;
+      const list=artifactListEl;if(!list)return;renderAssignmentFilter();renderDataNavigation();presentation.showMultiSelect(multiSelectMode);const rows=artifacts();const countNode=presentation.objectHeader?.meta||$('#dcArtifactCount');if(countNode)countNode.textContent=`${rows.length} 个`;
       if(!rows.length){artifactListUnit?.setItems?.([]);dom.html(list,'<div class="empty-state">当前筛选条件下没有数据对象。可清除用途/层级/字段筛选，或从主界面导入并调整“数据用途”。</div>');return;}
       const specs=rows.map(a=>{
         const id=String(a?.id||''),columnCount=Array.isArray(a?.columns)?a.columns.length:0,dimensions=a?.kind==='data.table'?`${Number(a?.rowCount)||0} 行 · ${columnCount} 列`:['data.series','data.sweep','data.transform'].includes(a?.kind)?`${Number(a?.length)||0} 点`:a?.kind||'data.artifact';
@@ -301,7 +301,11 @@
 
     const artifactPane=presentation.objects?.element||$('.dc-artifact-pane');
     selectionRuntime.bindPaneShortcuts({dom,page,pane:artifactPane,list:artifactListEl,onSelectAll:selectAllVisibleArtifacts,onInvert:invertVisibleArtifactSelection,onClear:clearVisibleArtifactSelection});
-    dom.on($('#dcMultiSelectBtn'),'click',()=>{multiSelectMode=!multiSelectMode;renderArtifacts();artifactSelectionView?.refresh?.({reveal:false});domain?.notify?.('multi-select');});
+    function setMultiSelectPresentation(next=!multiSelectMode){
+      if(next===multiSelectMode)return true;
+      multiSelectMode=next;renderArtifacts();artifactSelectionView?.refresh?.({reveal:false});domain?.notify?.('multi-select');
+      return true;
+    }
     dom.on($('#dcSelectAllBtn'),'click',()=>selectAllVisibleArtifacts());
     dom.on($('#dcInvertSelectionBtn'),'click',()=>invertVisibleArtifactSelection());
     dom.on($('#dcClearSelectionBtn'),'click',()=>clearVisibleArtifactSelection());

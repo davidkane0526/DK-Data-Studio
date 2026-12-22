@@ -1,0 +1,38 @@
+name: Tauri sealed Data Center presentation proof
+on:
+  push:
+    branches: [feat/tauri-rust-desktop]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native:
+    if: github.repository == 'davidkane0526/DK-Data-Studio' && github.ref == 'refs/heads/feat/tauri-rust-desktop' && (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[tauri-top-presentation-proof]'))
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      DKDS_TAURI_TOP_PREVIEW: '1'
+      DKDS_TOP_FOCUS_RUNNER: ${{ runner.environment }}
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Prepare and test only the non-distributable native proof host
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          if (!$IsWindows -or $env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted') { throw 'Hosted Windows only.' }
+          if (Test-Path -LiteralPath 'C:\S4200') { throw 'Unexpected instrument tooling.' }
+          npm install --ignore-scripts --no-package-lock --no-audit --no-fund
+          node --test tests/tauri-top-observation.test.cjs tests/tauri-top-private-presentation.test.cjs tests/tauri-top-unit-actions.test.cjs tests/tauri-presentation-overlay.test.cjs
+          node scripts/prepare-tauri-desktop.cjs
+          rustup toolchain install stable --profile minimal
+          $target = Join-Path $env:RUNNER_TEMP 'dkds-top-presentation-target'
+          if (Test-Path -LiteralPath $target) { throw 'Existing proof target.' }
+          cargo +stable build --locked --release --manifest-path src-tauri/Cargo.toml --features custom-protocol,experimental-top,top-ci --target-dir $target
+          node scripts/prove-tauri-top-presentation.cjs (Join-Path $target 'release/dkds-tauri-desktop.exe')

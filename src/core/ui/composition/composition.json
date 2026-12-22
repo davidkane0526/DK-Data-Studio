@@ -206,6 +206,10 @@
       "path": "src/core/ui/modules/composition/unit-template-common.js"
     },
     {
+      "id": "ui/composition/unit-direct-action-route",
+      "path": "src/core/ui/modules/composition/unit-direct-action-route.js"
+    },
+    {
       "id": "ui/composition/unit-template-foundation",
       "path": "src/core/ui/modules/composition/unit-template-foundation.js"
     },

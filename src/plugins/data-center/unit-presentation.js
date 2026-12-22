@@ -1,8 +1,8 @@
 (() => {
   const setId=(node,id)=>{if(node)node.id=String(id);return node;};
   const setAttrs=(node,attrs={})=>{if(!node)return node;for(const [key,value] of Object.entries(attrs||{})){if(value===undefined||value===null)continue;if(key==='tabIndex')node.tabIndex=Number(value);else if(key==='role')node.setAttribute('role',String(value));else node.setAttribute(key,String(value));}return node;};
-  function directAction(units,host,{id,label,variant='',className='',title='',onInvoke}){
-    const row=units.action.create(host,{id,label,variant:variant||undefined,className,title:title||label,direct:true,onInvoke});return setId(row.button||row.element,id);
+  function directAction(units,host,{id,label,variant='',className='',title='',onInvoke,activity,windowAutomation}){
+    const row=units.action.create(host,{id,label,variant:variant||undefined,className,title:title||label,direct:true,onInvoke,activity,windowAutomation});return setId(row.button||row.element,id);
   }
   function control(units,host,{id,kind='input',className='',ariaLabel='',options=[],value,placeholder='',inputType='text'}){
     const row=units.field.create(host,{controlOnly:true,variant:kind==='select'?'select':'input',kind:kind==='select'?'select':'input',id,label:false,className,attributes:ariaLabel?{'aria-label':ariaLabel}:{},options,value,placeholder,inputType});return row.control;
@@ -28,11 +28,21 @@
     const lineage=control(units,filters,{id:'dcLineageFilter',kind:'select',ariaLabel:'按数据层级筛选',options:[{value:'all',label:'全部层级'},{value:'raw',label:'原始数据'},{value:'derived',label:'派生数据'}]});lineage.title='按数据层级筛选';
     const fieldFilter=control(units,filters,{id:'dcFieldFilter',kind:'select',className:'dc-field-filter',ariaLabel:'按实际列标题 / 数据字段筛选',options:[{value:'',label:'全部字段'}]});fieldFilter.title='按实际列标题 / 数据字段筛选';
     const selectionActions=units.layout.create(filterStack,{variant:'identity',className:'dc-selection-tools'});selectionActions.dataset.dkdsMobileWidthCritical='true';
-    directAction(units,selectionActions,{id:'dcMultiSelectBtn',label:'多选'}).setAttribute('aria-pressed','false');
+    const multiSelectButton=directAction(units,selectionActions,{id:'dcMultiSelectBtn',label:'多选',activity:'data-center',
+      windowAutomation:{effect:'presentation',nativeTop:true,items:[{id:'enable',label:'启用多选'}]},
+      onInvoke:({source,itemId})=>source==='window-semantic-action'
+        ? itemId==='enable'&&handlers.multiSelect?.(true)
+        : handlers.multiSelect?.()});
+    multiSelectButton.setAttribute('aria-pressed','false');
     directAction(units,selectionActions,{id:'dcSelectAllBtn',label:'全选'});
     directAction(units,selectionActions,{id:'dcInvertSelectionBtn',label:'反选'});
     directAction(units,selectionActions,{id:'dcClearSelectionBtn',label:'清除'});
     const artifactList=units.list.create(objects.element,{variant:'selectable',className:'dc-artifact-list'});setId(artifactList.element,'dcArtifactList');setAttrs(artifactList.element,{tabIndex:0,role:'listbox','aria-label':'数据对象列表'});
+    function showMultiSelect(enabled){
+      artifactList.element.classList.toggle('is-multi-select',enabled);
+      multiSelectButton.classList.toggle('selected',enabled);
+      multiSelectButton.setAttribute('aria-pressed',String(enabled));
+    }
     const dataControl=units.prime.build({id:'data-control',label:'数据',variant:'fixed-titleless',presentationRole:'data-control',semanticKind:'panel',priority:94,collapsible:true,fixed:true,header:false,existingNode:objects.element,sizing:'fill',autoOpen:true,defaultPlacement:'left',placements:['left'],stateVersion:'presentation-v1'});
 
     // PRIMARY: bounded preview + formula/workflow/provenance tool flow.
@@ -110,7 +120,7 @@
       return chart;
     }
     disposables.push(()=>previewTable?.dispose?.(),()=>chartView?.dispose?.(),()=>scientificSurface?.dispose?.(),()=>workbench?.dispose?.());
-    return Object.freeze({page,body,header,workbench,objects,objectHeader,artifactList:artifactList.element,artifactListUnit:artifactList,main,sourcePanel,sourceHeader,tabs,previewHost,previewTable,previewNote,previewJson,formulaPanel:formulaPanel.element,formulaParams,formulaRefs,workflowPanel:workflowPanel.element,workflowSteps,workflowStatus,provenancePanel:provenancePanel.element,provenanceList,chartPanel:chartPanel.element,chartHeader,chartParams,get chart(){return chart;},chartView,get scientificSurface(){return scientificSurface;},renewChartHost,provider,showPreviewTable,showPreviewEmpty,showPreviewJson,renderFormulaRefs,mountParameterForm,dispose(){for(const fn of disposables.splice(0).reverse())try{fn?.();}catch{}}});
+    return Object.freeze({page,body,header,workbench,objects,objectHeader,artifactList:artifactList.element,artifactListUnit:artifactList,showMultiSelect,main,sourcePanel,sourceHeader,tabs,previewHost,previewTable,previewNote,previewJson,formulaPanel:formulaPanel.element,formulaParams,formulaRefs,workflowPanel:workflowPanel.element,workflowSteps,workflowStatus,provenancePanel:provenancePanel.element,provenanceList,chartPanel:chartPanel.element,chartHeader,chartParams,get chart(){return chart;},chartView,get scientificSurface(){return scientificSurface;},renewChartHost,provider,showPreviewTable,showPreviewEmpty,showPreviewJson,renderFormulaRefs,mountParameterForm,dispose(){for(const fn of disposables.splice(0).reverse())try{fn?.();}catch{}}});
   }
   window.DKDSPluginModules.define('builtin.data-center','unit-presentation',Object.freeze({mount}));
 })();

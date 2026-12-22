@@ -31,7 +31,7 @@ const MAIN: &str = "http://tauri.localhost/src/index.html";
 const CHILD: &str = "http://tauri.localhost/src/plugin-window/index.html";
 const CAPTION: &str = r#"(() => {
   if(window!==window.top)return null;
-  const main=location.href==='http://tauri.localhost/src/index.html';
+  const main=location.href==='http://tauri.localhost/src/index.html'||location.href==='http://tauri.localhost/src/index.html?dkdsNativeOwner=1';
   if(!main&&location.href!=='http://tauri.localhost/src/plugin-window/index.html')return null;
   if(document.visibilityState!=='visible')return null;
   const caption=document.querySelector(main?'.topbar-primary':'#pluginWindowTitlebar');
@@ -90,11 +90,16 @@ fn owned_root(hwnd: HWND) -> bool {
                 && GetAncestor(hwnd, GA_ROOT) == hwnd
         }
 }
+fn main_route() -> &'static str {
+    if crate::lan_project_native::presentation_fixture_selected() {
+        crate::lan_project_native::TARGET
+    } else { MAIN }
+}
 fn route(window: &WebviewWindow, role: &str) -> bool {
     window
         .url()
         .ok()
-        .is_some_and(|url| url.as_str() == if role == "main" { MAIN } else { CHILD })
+        .is_some_and(|url| url.as_str() == if role == "main" { main_route() } else { CHILD })
 }
 fn read_focus(app: &AppHandle, target: &WebviewWindow) -> Value {
     let foreground = unsafe { GetForegroundWindow() };
@@ -115,7 +120,7 @@ async fn caption(window: &WebviewWindow, role: &str) -> Option<Caption> {
         return None;
     }
     let (tx, rx) = tokio::sync::oneshot::channel();
-    let expected = if role == "main" { MAIN } else { CHILD };
+    let expected = if role == "main" { main_route() } else { CHILD };
     window
         .with_webview(move |platform| {
             let Ok(core) = (unsafe { platform.controller().CoreWebView2() }) else {
@@ -230,7 +235,7 @@ async fn click_current_caption(
     if !route(window, role) || window.hwnd().ok().map(|h| h.0 as isize) != Some(expected_handle) {
         return Err("Target document or HWND changed before native click".into());
     }
-    let expected = if role == "main" { MAIN } else { CHILD };
+    let expected = if role == "main" { main_route() } else { CHILD };
     let (tx, rx) = tokio::sync::oneshot::channel();
     window
         .with_webview(move |platform| {

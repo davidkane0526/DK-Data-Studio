@@ -7,6 +7,17 @@ pub(crate) struct Document {
     navigation_id: u64,
     challenge: [u8; 24],
 }
+impl Document {
+    // Opaque native scope identity; never return the bridge challenge itself.
+    pub(crate) fn presentation_id(&self) -> String {
+        use sha2::{Digest, Sha256};
+        let mut hash = Sha256::new();
+        hash.update(b"DKDS local TOP presentation scope v1");
+        hash.update(self.navigation_id.to_le_bytes());
+        hash.update(self.challenge);
+        hash.finalize()[..16].iter().map(|b| format!("{b:02x}")).collect()
+    }
+}
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct Mount {
     document: Document,

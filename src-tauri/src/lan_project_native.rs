@@ -59,9 +59,17 @@ impl Drop for Observer {
     }
 }
 
+pub(crate) fn presentation_fixture_selected() -> bool {
+    cfg!(feature="top-ci")
+        && std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true")
+        && std::env::var("RUNNER_ENVIRONMENT").as_deref()==Ok("github-hosted")
+        && std::env::var("DKDS_TOP_QA_PHASE").as_deref()==Ok("top-presentation")
+        && std::env::args_os().any(|arg|arg=="--experimental-top-presentation-action")
+}
+
 pub(crate) fn selected() -> bool {
     std::env::args_os().any(|arg| arg == "--experimental-lan-current-project")
-        && !cfg!(any(feature = "top-ci", feature = "dkts-shadow-ci"))
+        && (!cfg!(any(feature = "top-ci", feature = "dkts-shadow-ci")) || presentation_fixture_selected())
 }
 
 pub(crate) fn mirror_selected() -> bool {
@@ -291,6 +299,12 @@ async fn read_attested_scope(
 // or measurement payload is created when the TOP observer checks ownership.
 #[derive(PartialEq, Eq)]
 pub(crate) struct ObservationOwner(Document, Scope);
+impl ObservationOwner {
+    pub(crate) fn presentation_generation(&self) -> (String, u64) {
+        (self.0.presentation_id(), self.1.mount)
+    }
+}
+
 
 pub(crate) async fn observation_owner(
     window: &WebviewWindow,

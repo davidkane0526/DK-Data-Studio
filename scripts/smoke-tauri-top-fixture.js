@@ -361,6 +361,67 @@
     await waitFor('owner confirmed no handback before close',()=>events.has('dc-top-close'));
     query('#pluginWindowCloseBtn').click();
   }
+  async function testFocusedTopPresentation(){
+    const button=()=>document.querySelector('#dcMultiSelectBtn');
+    if(!main){
+      await waitFor('real Data Center child ready',()=>document.body.dataset.dkdsNativeTopReady==='true'&&button());
+      if(button().getAttribute('aria-pressed')!=='false')throw Error('Unexpected Data Center baseline.');
+      await mustReject(invoke('activity_presentation_enable',{projectId:'other',tabId:'other',witness:'a'.repeat(32),controlRef:'c1'}),
+        'Child acquired main-only action request.');
+      let target=false,visual=false,finished=false;
+      window.addEventListener('dkds:ai-operation',event=>{
+        if(event.detail?.id!=='data-center.selection.multi')return;
+        if(event.detail.phase==='target'){target=true;}
+        if(event.detail.phase==='done'){
+          const css=node=>node?.getBoundingClientRect().width>0&&getComputedStyle(node).visibility==='visible';
+          visual=target&&css(document.querySelector('.dkds-ai-trail'))&&css(document.querySelector('.dkds-ai-status'))&&
+            !document.querySelector('.dkds-ai-point')?.hidden;
+          finished=true;
+        }
+      });
+      channel.postMessage({type:'presentation-child-ready'});
+      await waitFor('Data Center receives exact visible presentation action',()=>finished&&button()?.getAttribute('aria-pressed')==='true',25000);
+      if(!visual)throw Error('Actual child overlay/target arrival absent.');
+      channel.postMessage({type:'presentation-child-true-with-overlay'});
+      await waitFor('fixture child close',()=>events.has('presentation-close'));
+      document.querySelector('#pluginWindowCloseBtn').click();
+      return;
+    }
+    if(location.href!=='http://tauri.localhost/src/index.html?dkdsNativeOwner=1')throw Error('Main is not native-attested owner route.');
+    const kernel=await waitFor('actual presentation owner',()=>window.DKDSTauriActivityHost?.experimentalEnabled&&document.querySelector('#dataCenterSystemBtn')&&window.DKDSKernel);
+    const call=(id,args)=>kernel.call(id,args,{source:'view'});
+    const list=()=>call('data.artifacts.list',{kind:'data.table'});
+    const prior=JSON.stringify(await list());
+    await mustReject(invoke('activity_presentation_take'),'Main acquired child-only action take.');
+    await mustReject(invoke('activity_presentation_reply',{ticket:'a'.repeat(32),phase:'prepared',ok:true}),'Main acquired child-only phase receipt.');
+    document.querySelector('#dataCenterSystemBtn').click();
+    await waitFor('owned Data Center child admitted',()=>events.has('presentation-child-ready'));
+    const focus=await invoke('top_fixture_report',{passed:false,message:'',focusRole:'data-center'});
+    if(!focus?.foreground||!focus?.documentFocus)throw Error('Owned native focus was not established.');
+    const observed=await (async()=>{
+      for(let i=0;i<8;i++){
+        const row=await call('ui.controls.tree',{renderer:'focused',semantic:'data-center.selection.multi',limit:2});
+        if(row.nodes?.[0]?.invoke)return row;
+        await pause(140);
+      }
+      throw Error('Native owner did not negotiate the only allowed action.');
+    })();
+    const row=observed.nodes[0],desc=row.invoke;
+    if(observed.presentationLease||row.state?.pressed!=='false'&&row.state?.pressed!==false)
+      throw Error('Private lease exposed or observation unexpectedly changed Data Center state.');
+    const action={id:desc.id,itemId:'enable',activityId:desc.activityId,windowId:desc.windowId,controlRef:desc.controlRef};
+    const invalid=await call('ui.action.invoke',{...action,itemId:'toggle'});
+    if(invalid?.ok===true)throw Error('Unregistered item executed.');
+    const result=await call('ui.action.invoke',action);
+    if(result?.ok!==true||result.result?.enabled!==true)throw Error('Real sealed Data Center action failed: '+String(result?.code));
+    await waitFor('visible pressed state receipt',()=>events.has('presentation-child-true-with-overlay'));
+    const replay=await call('ui.action.invoke',action);
+    if(replay?.ok===true)throw Error('Single-use observation replay succeeded.');
+    if(JSON.stringify(await list())!==prior)throw Error('Presentation action altered project data.');
+    channel.postMessage({type:'presentation-close'});
+    await waitFor('close focused Data Center child',()=>!window.DKDSTauriActivityHost.hasSessions());
+    await invoke('top_fixture_report',{passed:true,message:'PASS native sealed Data Center action: exact observed target, actual visible arrival, fixed commit, no artifact mutation, role and replay refused.'});
+  }
   async function testFocusedTopObservation(){
     const dc='data-center', known='data-center.selection.multi', pulse=activity;
     const query=selector=>document.querySelector(selector);
@@ -480,6 +541,7 @@
 
   const field=()=>[...document.querySelectorAll('label')].find(el=>el.textContent?.trim()==='脉冲电压上限')?.control;
   try{
+    if(globalThis.__dkdsNativeZipQaPhase==='top-presentation'){await testFocusedTopPresentation();return;}
     if(globalThis.__dkdsNativeZipQaPhase==='top-observation'){
       await testFocusedTopObservation();
       return;

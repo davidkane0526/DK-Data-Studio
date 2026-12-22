@@ -1,5 +1,5 @@
-// Observation-only adapter for the current focused bundled native activity.
-// This never exposes or invokes a dedicated action capability.
+// Focused native observation plus one privately negotiated Data Center action.
+// No native witness, ticket, arbitrary UI target or coordinate is exposed to tools.
 (()=>{
  'use strict';
  const win=window,invoke=win.__TAURI__?.core?.invoke,{protocol,hostname,pathname,port,search,hash}=win.location;
@@ -8,8 +8,14 @@
     !((protocol==='tauri:'&&hostname==='localhost')||(['http:','https:'].includes(protocol)&&hostname==='tauri.localhost')))return;
  if(pathname==='/src/index.html'){
    const unavailable=reason=>({state:'unavailable',reason});
+   const fixed='data-center.selection.multi',activity='data-center',item='enable';
+   let negotiated=null,inspection=0;
+   const anonymous=nonce=>typeof nonce==='string'&&/^[a-f0-9]{32}$/.test(nonce);
+   const nodeRef=ref=>typeof ref==='string'&&/^c[1-9][0-9]{0,11}$/.test(ref);
+
    Object.defineProperty(win,'DKDSTauriTopObservation',{value:Object.freeze({
      async inspect(args,host){
+       negotiated=null;const turn=++inspection;
        const current=host?.captureAiWindowScope?.(),scope=host?.aiWindowScope?.();
        if(!current?.()||!scope?.tab||!scope.project)return unavailable('no-verified-project-scope');
        try{
@@ -17,15 +23,41 @@
            limit:args.limit??null,offset:args.offset??null,semantic:args.semantic??null,includeOffscreen:args.includeOffscreen===true
          }});
          const after=host?.aiWindowScope?.();
-         return current()&&after?.tab===scope.tab&&after?.project===scope.project?result:unavailable('project-scope-changed');
+         if(turn!==inspection||!current()||after?.tab!==scope.tab||after?.project!==scope.project)
+           return unavailable('project-scope-changed');
+         if(result?.state!=='observed')return result;
+         const {snapshot,presentationLease}=result;
+         if(exactLanOwner&&anonymous(presentationLease)&&snapshot?.frame?.activity===activity){
+           const hits=snapshot.nodes.filter(node=>node.semantic?.staticControl===fixed&&node.role==='button'&&
+             node.visibility==='visible'&&node.state?.disabled===false&&nodeRef(node.ref));
+           if(hits.length===1){
+             const node=hits[0],windowId=snapshot.frame.id;
+             negotiated={witness:presentationLease,ref:node.ref,windowId,scope:{tab:scope.tab,project:scope.project},current,expires:performance.now()+2800};
+             node.invoke={tool:'ui.action.invoke',id:fixed,activityId:activity,items:[{id:item,label:'Enable multi-select'}],windowId,controlRef:node.ref};
+           }
+         }
+         return {state:'observed',snapshot};
        }catch{return unavailable('native-observer-unavailable');}
-     }
+     },
+     ...(exactLanOwner?{async invoke(args,getScope){
+       const deny=code=>({ok:false,code});
+       if(!negotiated||args?.id!==fixed||args?.activityId!==activity||args?.itemId!==item||
+          args?.windowId!==negotiated?.windowId||args?.controlRef!==negotiated?.ref)return deny('WINDOW_ACTION_UNAVAILABLE');
+       const lease=negotiated;negotiated=null;
+       const same=getScope?.();
+       if(performance.now()>lease.expires||!lease.current()||same?.tab!==lease.scope.tab||same?.project!==lease.scope.project)
+         return deny('WINDOW_ACTION_PROJECT_CHANGED');
+       try{return await invoke('activity_presentation_enable',{projectId:same.project,tabId:same.tab,
+         controlRef:lease.ref,witness:lease.witness});}
+       catch{return deny('WINDOW_ACTION_OUTCOME_UNKNOWN');}
+     }}:{})
    })});
    return;
  }
  if(pathname!=='/src/plugin-window/index.html'||win.electronAPI?.aiControlWindows||!win.DKDSAIControls)return;
  // No timer or observation IPC before positive native Ready admission.
- let eligible=false,retired=false,busy=false,timer,focusEpoch={};
+ let eligible=false,retired=false,busy=false,transport=false,timer,focusEpoch={},readWindowScope=()=>null;
+ Object.defineProperty(win,"DKDSTauriTopPresentationChild",{value:Object.freeze({configure(read){if(typeof read==="function"&&!retired)readWindowScope=read;}})});
  const active=()=>eligible&&!retired&&document.hasFocus()&&document.visibilityState==='visible';
  const stop=()=>{clearTimeout(timer);timer=undefined;};
  const again=ms=>{if(active()&&!busy&&timer===undefined)timer=setTimeout(poll,ms);};
@@ -40,14 +72,55 @@
    return {ref:n.ref,parentRef:known.has(n.parentRef)?n.parentRef:null,role,
      staticKey:registered?.role===role?registered.semanticId:null};
  };
+ async function present(request,stillFocused){
+   const validTicket=t=>typeof t==='string'&&/^[a-f0-9]{32}$/.test(t);
+   if(request?.phase!=='prepare'||!validTicket(request.ticket)||!ref(request.controlRef))return;
+   const ticket=request.ticket,reply=(phase,ok)=>invoke('activity_presentation_reply',{ticket,phase,ok});
+   const local=readWindowScope();
+   const same=()=>{const current=readWindowScope();return stillFocused()&&Array.isArray(current)&&
+     current[0]===local?.[0]&&current[1]===local?.[1];};
+   const scope=()=>{
+     if(!same())return null;
+     const [bootstrap,project]=local;
+     return {project:project.host?.projectId,tab:bootstrap.projectTabId,owner:bootstrap.pluginWindow?.pluginId,activity:bootstrap.activityId};
+   };
+   const seal=win.DKDSAIWindowActions?.prepareNativeTop?.({
+     actionId:'data-center.selection.multi',itemId:'enable',controlRef:request.controlRef
+   },scope,same);
+   if(!seal){await reply('prepared',false);return;}
+   let prepared=false,commitTaken=false;
+   try{
+     const result=await seal.present(async()=>{
+       if(!same()||await reply('prepared',true)!==true)return false;
+       prepared=true;
+       const end=performance.now()+2400;
+       while(same()&&performance.now()<end){
+         const grant=await invoke('activity_presentation_take');
+         if(grant){
+           if(grant.phase!=='commit'||grant.ticket!==ticket)return false;
+           commitTaken=true;return same()&&performance.now()<end;
+         }
+         await new Promise(resolve=>setTimeout(resolve,60));
+       }
+       return false;
+     });
+     if(commitTaken)await reply('finished',result?.ok===true);
+     else if(!prepared)await reply('prepared',false);
+   }finally{seal.cancel();}
+ }
  async function poll(){
    timer=undefined;
    if(!active()||busy)return;
    busy=true;
    const started=focusEpoch,stillFocused=()=>focusEpoch===started&&active();
    try{
+     if(transport){
+       const task=await invoke('activity_presentation_take');
+       if(task){if(stillFocused())await present(task,stillFocused);return;}
+     }
      const request=await invoke('activity_controls_take');
      if(!stillFocused()||!request||typeof request.id!=='string')return;
+     transport=request.presentation===true;
      if(!Array.isArray(request.registry)||request.registry.length>32)return;
      if(request.registry.some(r=>typeof r?.domId!=='string'||!/^[A-Za-z][A-Za-z0-9_-]{0,63}$/.test(r.domId)))return;
      const byDom=new Map(request.registry.map(r=>[r.domId,r]));
