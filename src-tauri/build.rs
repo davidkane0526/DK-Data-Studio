@@ -79,14 +79,57 @@ fn prepare_builtin_plugin_exports() {
     fs::write(out.join("tauri-builtin-plugin-export.bin"),bytes).expect("embed bundled plugin exports");
 }
 
+// Bind UI patch compatibility to the exact product/Core and inline icons
+// staged into this executable, not data from a renderer or downloaded bundle.
+fn prepare_ui_hot_metadata() {
+    if env::var_os("CARGO_FEATURE_PREVIEW_UPDATER").is_none() {
+        return;
+    }
+    let root = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("..");
+    let package = root.join("package.json");
+    println!("cargo:rerun-if-changed={}", package.display());
+    let pkg: serde_json::Value = serde_json::from_slice(&fs::read(package).expect("read package metadata"))
+        .expect("valid staged package metadata");
+    let (identity, core, plugin) = match pkg["name"].as_str() {
+        Some("dk-data-studio") => ("com.dk.datastudio.tauripreview", pkg["version"].as_str(), None),
+        Some("dk-test-studio") => ("studio.dk.test.tauripreview", pkg["sdkExportIdentity"]["coreVersion"].as_str(),
+            Some("src/plugins/dkts-4200a/ui-shell.css")),
+        _ => panic!("Unexpected staged Tauri product"),
+    };
+    let core = core.expect("installed Core version");
+    assert!(core.len()<=32 && core.split('.').count()==3 && core.split('.').all(|x| !x.is_empty() &&
+        x.bytes().all(|b|b.is_ascii_digit()) && (x=="0"||!x.starts_with('0'))), "invalid staged Core version");
+    let files = ["src/styles/structure/connectivity-panels.css",
+        "src/styles/platform/native-client-shell.css", "src/styles/theme/component-appearance.css"];
+    let mut icons=std::collections::BTreeSet::new();
+    for name in files.into_iter().chain(plugin) {
+        let asset=root.join("dist/tauri-web").join(name);
+        println!("cargo:rerun-if-changed={}",asset.display());
+        let css=fs::read_to_string(asset).expect("read exact bundled CSS asset");
+        assert!(!css.is_empty()&&css.len()<=150_000,"invalid bundled CSS asset size");
+        for (offset,_) in css.match_indices("url(\"data:image/svg+xml,") {
+            let tail=&css[offset+4..];
+            let end=tail.find("\")").expect("bounded bundled inline SVG");
+            let literal=&tail[..=end];
+            assert!(literal.len()<=8192 && !literal.bytes().any(|b|b==b'\\'||b.is_ascii_control()),"invalid bundled inline SVG literal");
+            icons.insert(literal.to_owned());
+        }
+    }
+    assert!(icons.len()<=64,"unexpected bundled icon count");
+    let generated=format!("const BUNDLED_IDENTITY: &str = {identity:?};\nconst BUNDLED_CORE: &str = {core:?};\nconst BUNDLED_ICONS: &[&str] = &{icons:?};\n",icons=icons.into_iter().collect::<Vec<_>>());
+    let out=PathBuf::from(env::var_os("OUT_DIR").unwrap());
+    fs::write(out.join("ui_hot_installed.rs"),generated).expect("embed immutable UI patch metadata");
+}
+
 fn main() {
+    prepare_ui_hot_metadata();
     prepare_embedded_sdk();
     prepare_builtin_windows();
     prepare_builtin_plugin_exports();
     tauri_build::try_build(
         tauri_build::Attributes::new().app_manifest(
             tauri_build::AppManifest::new().commands(&[
-                "lan_web_service", "preview_update_status", "preview_update_download", "preview_update_request_install", "diagnostics_save_report", "diagnostics_open_folder", "mcp_bind", "mcp_next", "mcp_status", "mcp_start", "mcp_stop", "mcp_claim", "mcp_respond", "mcp_fixture_probe",
+                "lan_web_service", "preview_update_status", "preview_update_download", "preview_update_request_install", "ui_hot_status", "ui_hot_check", "ui_hot_css", "diagnostics_save_report", "diagnostics_open_folder", "mcp_bind", "mcp_next", "mcp_status", "mcp_start", "mcp_stop", "mcp_claim", "mcp_respond", "mcp_fixture_probe",
                 "agent_secret_status", "agent_secret_save", "agent_request", "agent_cancel",
                 "smb_pick_folder", "smb_list_folder", "smb_read_files",
                 "capture_pick_directory", "capture_screenshot", "capture_recording_frame", "capture_recording_session",

@@ -61,7 +61,27 @@
     keepLast(style);
     return true;
   }
-  async function refresh(){const css=await window.electronAPI?.uiHotCss?.();return apply(css);}
+  function clearNativeStyle(){
+    const style=document.getElementById(styleId);
+    if(style)style.remove();
+    observer?.disconnect();
+    observer=null;
+    return false;
+  }
+  async function refresh(){
+    const native=window.DKDSTauriUiHotHost;
+    if(native){
+      // A native rejection/transport exception retains the last verified
+      // style. An explicit disabled channel or empty verified cache reverts.
+      const status=await native.status();
+      if(status?.enabled===false)return clearNativeStyle();
+      if(status?.enabled!==true)return false;
+      const css=await native.css();
+      if(typeof css!=='string')return false;
+      return css.length>0?apply(css):clearNativeStyle();
+    }
+    const css=await window.electronAPI?.uiHotCss?.();return apply(css);
+  }
   window.DKDSUIHot=Object.freeze({apply,refresh,layered});
-  if(window.electronAPI?.uiHotCss)void refresh().catch(()=>{});
+  if(window.DKDSTauriUiHotHost||window.electronAPI?.uiHotCss)void refresh().catch(()=>{});
 })();

@@ -575,6 +575,11 @@ mod signed {
 #[cfg(all(windows, target_arch = "x86_64", feature = "preview-updater"))]
 pub use signed::{install_approved, DownloadStage};
 
+#[cfg(all(windows, target_arch = "x86_64", feature = "preview-updater"))]
+pub(crate) fn ui_hot_key(app: &tauri::AppHandle) -> Option<String> {
+    signed::config(app).map(|config| config.pubkey)
+}
+
 // Missing or invalid configuration must not initialize the Tauri plugin:
 // its config deserializer otherwise fails before the unsigned app can start.
 #[cfg(all(windows, target_arch = "x86_64", feature = "preview-updater"))]

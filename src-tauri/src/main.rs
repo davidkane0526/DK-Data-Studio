@@ -25,6 +25,9 @@ mod smb_files_ipc;
 mod close_guard;
 mod close_ipc;
 mod preview_update;
+mod ui_hot_ipc;
+#[cfg(all(windows, target_arch = "x86_64", feature = "preview-updater"))]
+mod ui_hot_payload;
 #[cfg(any(test, all(windows, target_arch = "x86_64", feature = "preview-updater")))]
 mod preview_update_payload;
 mod main_window_chrome;
@@ -182,7 +185,7 @@ fn main() {
     let windows = window_catalog::WindowCatalog::bundled().expect("validate the bundled TOP catalog");
     let builder = tauri::Builder::default();
     #[cfg(all(windows, target_arch = "x86_64", feature = "preview-updater"))]
-    let builder = builder.manage(preview_update::DownloadStage::default());
+    let builder = builder.manage(preview_update::DownloadStage::default()).manage(ui_hot_ipc::UiHotState::default());
     let builder = builder.setup(|app| {
             #[cfg(all(windows, target_arch = "x86_64", feature = "preview-updater"))]
             preview_update::register_if_configured(app.handle())?;
@@ -358,6 +361,7 @@ fn main() {
         .plugin(tauri_plugin_clipboard_manager::init())
         .invoke_handler(tauri::generate_handler![
             lan_web_ipc::lan_web_service, preview_update::preview_update_status, preview_update::preview_update_download, preview_update::preview_update_request_install,
+            ui_hot_ipc::ui_hot_status, ui_hot_ipc::ui_hot_check, ui_hot_ipc::ui_hot_css,
             diagnostics::diagnostics_save_report, diagnostics::diagnostics_open_folder,
             mcp_ipc::mcp_bind, mcp_ipc::mcp_next, mcp_ipc::mcp_status, mcp_ipc::mcp_start, mcp_ipc::mcp_stop, mcp_ipc::mcp_claim, mcp_ipc::mcp_respond, mcp_ipc::mcp_fixture_probe,
             agent_ipc::agent_secret_status, agent_ipc::agent_secret_save, agent_ipc::agent_request, agent_ipc::agent_cancel,

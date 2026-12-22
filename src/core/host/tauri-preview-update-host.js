@@ -10,4 +10,11 @@
     download:()=>invoke('preview_update_download'),
     install:()=>invoke('preview_update_request_install')
   })});
+  // The UI update host can return verified CSS only. It accepts no URL, path,
+  // version, signature, or content from the renderer.
+  Object.defineProperty(win,'DKDSTauriUiHotHost',{value:Object.freeze({
+    status:()=>invoke('ui_hot_status'),
+    check:()=>invoke('ui_hot_check'),
+    css:()=>invoke('ui_hot_css')
+  })});
 })();

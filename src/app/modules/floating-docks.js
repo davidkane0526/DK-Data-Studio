@@ -58,7 +58,8 @@ document.querySelectorAll('.panel-close').forEach(b=>b.onclick=()=>{
 // Controls
 const tauriPreview=window.DKDSPlatform?.isTauriPreview?.()===true;
 const tauriUpdateHost=window.DKDSTauriPreviewUpdateHost;
-let tauriUpdateEnabled=false;
+const tauriUiHotHost=window.DKDSTauriUiHotHost;
+let tauriUpdateEnabled=false,tauriUiHotEnabled=false;
 async function enableTauriUpdateChannel(){
   if(!tauriPreview||!tauriUpdateHost)return false;
   try{
@@ -71,12 +72,17 @@ async function enableTauriUpdateChannel(){
       const versionText=badge.querySelector('.version');
       if(versionText){versionText.textContent='v'+info.version;versionText.dataset.dkdsTooltip='检查 Tauri 独立更新通道';}
     }
-    $('#uiHotStatus')?.closest('.update-status-card')?.classList.add('hidden');
+    // Separate native capability: signed app updates do not imply UI assets.
+    try{tauriUiHotEnabled=(await tauriUiHotHost?.status())?.enabled===true;}
+    catch{tauriUiHotEnabled=false;}
+    $('#uiHotStatus')?.closest('.update-status-card')?.classList.toggle('hidden',!tauriUiHotEnabled);
     return true;
   }catch{return false;}
 }
 if(tauriPreview){
-  // The desktop preview has no native updater yet.
+  // Keep both update surfaces unavailable until the signed native host reports support.
+  $('#uiHotStatus')?.closest('.update-status-card')?.classList.add('hidden');
+  // Unsigned feature previews have no native updater.
   for(const id of window.DKDSTauriLanWebHost?['#updateBtn']:['#updateBtn','#lanWebBtn']){
     const button=$(id);if(button){button.classList.add('hidden');button.disabled=true;}
   }
@@ -248,11 +254,14 @@ $('#lanWebRefreshQrBtn').onclick=()=>{
 };
 
 async function checkUiHotUpdate(){
-  if(tauriPreview)return {status:'unsupported'};
+  if(tauriPreview&&!tauriUiHotEnabled)return {status:'unsupported'};
   const label=$('#uiHotStatus');if(label)label.textContent='正在检查界面更新…';
   try{
-    const info=await window.electronAPI?.uiHotCheck?.()||{status:'unsupported'};
-    if(info.status==='updated')await window.DKDSUIHot?.refresh?.();
+    const info=(tauriPreview?await tauriUiHotHost.check():await window.electronAPI?.uiHotCheck?.())||{status:'unsupported'};
+    if(info.status==='updated'){
+      const applied=await window.DKDSUIHot?.refresh?.();
+      if(tauriPreview&&!applied)throw new Error('已校验的界面样式未能应用');
+    }
     const names={updated:'界面热更新已应用，无需重启',current:'当前已是最新界面',error:'更新失败',unsupported:'当前平台不支持此更新'};
     const identity=info.appVersion&&info.buildId?' · V'+info.appVersion+' '+info.buildId:(info.version?' · V'+info.version:'');
     if(label)label.textContent=(names[info.status]||info.status)+identity+(info.error?'：'+info.error:'');
@@ -298,14 +307,19 @@ async function openUpdatePanel({check=false}={}){
   ensureFloatingPanelVisible(panel);
   await displayOnlineUpdate(tauriPreview?await tauriUpdateHost.status():await window.electronAPI?.onlineUpdateStatus?.()||{status:'unsupported'});
   ensureFloatingPanelVisible(panel);
-  if(check){void checkOnlineUpdate();if(!tauriPreview)void checkUiHotUpdate();}
+  if(check){void checkOnlineUpdate();if(!tauriPreview||tauriUiHotEnabled)void checkUiHotUpdate();}
 }
 let startupUpdateChecked=false;
 async function checkUpdatesOnStartup(){
   // One silent check per window launch. It never opens the update panel: a
   // program update only lights the dot on the version number.
   if(startupUpdateChecked)return;
-  if(tauriPreview){if(!await enableTauriUpdateChannel())return;startupUpdateChecked=true;await checkOnlineUpdate();return;}
+  if(tauriPreview){
+    if(!await enableTauriUpdateChannel())return;
+    startupUpdateChecked=true;
+    await Promise.allSettled([checkOnlineUpdate(),...(tauriUiHotEnabled?[checkUiHotUpdate()]:[])]);
+    return;
+  }
   if(!window.electronAPI?.onlineUpdateCheck)return;
   startupUpdateChecked=true;
   await Promise.allSettled([checkOnlineUpdate(),checkUiHotUpdate()]);
