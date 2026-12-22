@@ -131,6 +131,12 @@ impl Authority {
             return Err(Denied::Invalid);
         }
         let mut s = self.state.lock().map_err(|_| Denied::Poisoned)?;
+        if s.peers
+            .iter()
+            .any(|p| p.identity.stable_peer != identity.stable_peer && p.key == key)
+        {
+            return Err(Denied::Invalid);
+        }
         if !s
             .peers
             .iter()
@@ -413,3 +419,6 @@ mod tests {
         );
     }
 }
+
+#[path = "mcp_peer_pairing.rs"]
+mod pairing;
