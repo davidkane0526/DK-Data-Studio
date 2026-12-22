@@ -64,6 +64,8 @@ mod window_catalog;
 mod activity_focus;
 mod activity_observation;
 mod activity_presentation_action;
+#[cfg(any(windows,test))]
+mod activity_standard_owner;
 mod activity_observation_registry;
 mod activity_session;
 mod activity_windows;
@@ -220,6 +222,8 @@ fn main() {
     let builder = builder.manage(lan_project_native::NativeProjectOwner::default());
     #[cfg(all(windows,target_arch="x86_64",feature="preview-updater"))]
     let builder = builder.manage(official_dkts_plugin::State::default());
+    #[cfg(windows)]
+    let builder=builder.manage(activity_standard_owner::Owner::default());
     let builder = builder.setup(|app| {
             #[cfg(all(windows, target_arch = "x86_64", feature = "preview-updater"))]
             preview_update::register_if_configured(app.handle())?;
@@ -232,6 +236,7 @@ fn main() {
             main_window_chrome::watch_startup(app.handle().clone());
             #[cfg(windows)]
             if lan_project_native::selected() { lan_project_native::start(app.handle())?; }
+            else if activity_standard_owner::selected() { activity_standard_owner::start(app.handle())?; }
             #[cfg(feature = "top-ci")]
             {
                 plugin_stage_ipc::seed_ci_zip(app.handle())?;
@@ -394,7 +399,9 @@ fn main() {
                     return;
                 }
                 let agent_fixture = webview.state::<agent_transport::AgentTransport>().fixture.base.clone();
-                webview.eval(format!("globalThis.__dkdsNativeZipQaPhase={};globalThis.__dkdsNativeAiFixture={};\n{}",
+                let standard_presentation = phase=="top-presentation" &&
+                    std::env::var("DKDS_PRESENTATION_STANDARD").as_deref()==Ok("1");
+                webview.eval(format!("globalThis.__dkdsNativeZipQaPhase={};globalThis.__dkdsNativeAiFixture={};globalThis.__dkdsStandardPresentationFixture={standard_presentation};\n{}",
                     serde_json::to_string(&phase).expect("encode QA phase"),
                     serde_json::to_string(&agent_fixture).expect("encode local AI fixture"),
                     include_str!("../../scripts/smoke-tauri-top-fixture.js")))
@@ -434,6 +441,7 @@ fn main() {
                     window.state::<lan_web_ipc::LanWeb>().retire();
                     #[cfg(windows)]
                     if lan_project_native::selected() { lan_project_native::retire(window.app_handle()); }
+                    else if activity_standard_owner::selected() { activity_standard_owner::retire(window.app_handle()); }
                 }
             }
             _ => {}
@@ -470,7 +478,7 @@ fn main() {
         ]);
     let context = tauri::generate_context!();
     #[cfg(windows)]
-    let context = if lan_project_native::selected() {
+    let context = if lan_project_native::selected() || activity_standard_owner::selected() {
         let mut context = context;
         let main = context.config_mut().app.windows.iter_mut()
             .find(|row|row.label=="main").expect("main window config");

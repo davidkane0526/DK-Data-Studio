@@ -376,6 +376,8 @@ fn observation_child(window: &WebviewWindow) -> bool {
 enum ObservationMain {
     Standard,
     #[cfg(windows)]
+    StandardAttested(crate::activity_standard_owner::ObservationOwner),
+    #[cfg(windows)]
     Lan(crate::lan_project_native::ObservationOwner),
 }
 async fn observation_main(window: &WebviewWindow, project: &str, tab: &str) -> Option<ObservationMain> {
@@ -384,7 +386,13 @@ async fn observation_main(window: &WebviewWindow, project: &str, tab: &str) -> O
     if url.fragment().is_some() || url.port().is_some() || !url.username().is_empty() || url.password().is_some() {
         return None;
     }
-    if url.query().is_none() { return Some(ObservationMain::Standard); }
+    if url.query().is_none() {
+        #[cfg(windows)]
+        if let Some(witness)=crate::activity_standard_owner::read(window,project,tab).await {
+            return Some(ObservationMain::StandardAttested(witness));
+        }
+        return Some(ObservationMain::Standard);
+    }
     #[cfg(windows)]
     if url.as_str() == crate::lan_project_native::TARGET {
         return crate::lan_project_native::observation_owner(window, project, tab).await.map(ObservationMain::Lan);
@@ -394,8 +402,11 @@ async fn observation_main(window: &WebviewWindow, project: &str, tab: &str) -> O
     None
 }
 fn presentation_selected() -> bool {
-    cfg!(all(windows,feature="experimental-top")) &&
-        std::env::args_os().any(|arg|arg=="--experimental-top-presentation-action")
+    #[cfg(all(windows,feature="experimental-top"))]
+    { return crate::activity_standard_owner::selected() ||
+        std::env::args_os().any(|arg|arg=="--experimental-top-presentation-action"); }
+    #[cfg(not(all(windows,feature="experimental-top")))]
+    { false }
 }
 
 // Standard observer mode has no independently attested mount generation yet.
@@ -403,9 +414,13 @@ fn presentation_scope(owner: &ObservationMain, project: &str, tab: &str, child: 
     epoch: u64, activity: &str) -> Option<crate::activity_presentation_action::Scope> {
     if !presentation_selected(){return None;}
     #[cfg(windows)]
-    if let ObservationMain::Lan(owner)=owner {
-        if activity!="data-center" { return None; }
-        let (main_document,main_mount)=owner.presentation_generation();
+    if activity=="data-center" {
+        let generation=match owner{
+            ObservationMain::Lan(owner) if std::env::args_os().any(|arg|arg=="--experimental-top-presentation-action")=>owner.presentation_generation(),
+            ObservationMain::StandardAttested(owner) if crate::activity_standard_owner::selected()=>owner.presentation_generation(),
+            _=>return None,
+        };
+        let (main_document,main_mount)=generation;
         return Some(crate::activity_presentation_action::Scope {main_document,main_mount,
             project:project.into(),tab:tab.into(),child:child.into(),activity:activity.into(),
             owner:"builtin.data-center".into(),focus_epoch:epoch});
@@ -530,7 +545,8 @@ pub async fn activity_controls_take(
     if !remains_focused_observation_window(&window) { return Ok(None); }
     #[cfg(windows)]
     let presentation=presentation && window.app_handle().get_webview_window("main")
-        .and_then(|main|main.url().ok()).is_some_and(|url|url.as_str()==crate::lan_project_native::TARGET);
+        .and_then(|main|main.url().ok()).is_some_and(|url|url.as_str()==crate::lan_project_native::TARGET
+            || (crate::activity_standard_owner::selected()&&url.as_str()==crate::activity_standard_owner::TARGET));
     Ok(broker.take(window.label(),Instant::now()).map(|ticket| {
         json!({"id":ticket.id,"args":ticket.args,"registry":registry,"presentation":presentation})
     }))

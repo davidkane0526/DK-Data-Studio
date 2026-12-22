@@ -11,6 +11,7 @@ function main({mode='attested',nativeLease=true}={}){
       presentationLease:nativeLease?'a'.repeat(32):null,snapshot:{frame:{id:'renderer-tauri-read-only-observation',activity:'data-center'},nodes:[fixtureNode]}}));
     return {ok:true,result:{enabled:true}};
   }}}});
+ if(mode==='standard-attested')Object.defineProperty(win,'__DKDSStandardPresentationMount',{value:true});
  win.top=win;vm.runInNewContext(source,{window:win,performance});
  return {api:win.DKDSTauriTopObservation,calls,host:{captureAiWindowScope:()=>()=>current,aiWindowScope:read},retire:()=>{current=false;}};
 }
@@ -68,4 +69,16 @@ test('child rechecks local deadline after late native commit; late release canno
  await new Promise(setImmediate);
  assert.deepEqual(replies,[['prepared',true],['finished',false]]);
  assert.equal(work,0);
+});
+
+test('explicit Standard owner marker negotiates only a native-issued witness on ordinary URL',async()=>{
+ const hosted=main({mode:'standard-attested'});
+ const record=await hosted.api.inspect({},hosted.host);
+ assert.equal(record.snapshot.nodes[0].invoke.id,action.id);
+ assert.equal((await hosted.api.invoke(action,read)).ok,true);
+ assert.equal(hosted.calls[1].method,'activity_presentation_enable');
+ const noProof=main({mode:'standard-attested',nativeLease:false});
+ const unverified=await noProof.api.inspect({},noProof.host);
+ assert.equal(unverified.snapshot.nodes[0].invoke,undefined);
+ assert.equal((await noProof.api.invoke(action,read)).ok,false);
 });

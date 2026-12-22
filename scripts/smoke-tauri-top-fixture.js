@@ -10,6 +10,7 @@
   const events=new Map();
   channel.onmessage=({data})=>{if(data?.type)events.set(data.type,data.message||true);};
   const invoke=(command,args)=>window.__TAURI__.core.invoke(command,args);
+  let presentationFixtureStage='entry';
   const device=(action,options={})=>invoke('device_fixture',{request:{action,...options}});
   async function mustReject(task,text){if(await task.then(()=>true,()=>false))throw Error(text);}
   const voltage=()=>window.DKDSPlugins?.project?.serialize?.({})?.[plugin]?.[activity]?.channels?.Vd?.params?.voltageMax;
@@ -387,17 +388,26 @@
       document.querySelector('#pluginWindowCloseBtn').click();
       return;
     }
-    if(location.href!=='http://tauri.localhost/src/index.html?dkdsNativeOwner=1')throw Error('Main is not native-attested owner route.');
+    presentationFixtureStage='main-attested';
+    const standard=globalThis.__dkdsStandardPresentationFixture===true;
+    if(standard?(location.href!=='http://tauri.localhost/src/index.html'||window.__DKDSStandardPresentationMount!==true||
+       typeof window.__DKDSNativeIntakeRead==='function'||typeof window.__DKDSNativeProjectScope==='function'):
+       location.href!=='http://tauri.localhost/src/index.html?dkdsNativeOwner=1')
+       throw Error('Expected exact native-attested owner mode without unintended LAN intake.');
     const kernel=await waitFor('actual presentation owner',()=>window.DKDSTauriActivityHost?.experimentalEnabled&&document.querySelector('#dataCenterSystemBtn')&&window.DKDSKernel);
     const call=(id,args)=>kernel.call(id,args,{source:'view'});
     const list=()=>call('data.artifacts.list',{kind:'data.table'});
     const prior=JSON.stringify(await list());
+    presentationFixtureStage='main-acl';
     await mustReject(invoke('activity_presentation_take'),'Main acquired child-only action take.');
     await mustReject(invoke('activity_presentation_reply',{ticket:'a'.repeat(32),phase:'prepared',ok:true}),'Main acquired child-only phase receipt.');
+    presentationFixtureStage='child-admitted';
     document.querySelector('#dataCenterSystemBtn').click();
     await waitFor('owned Data Center child admitted',()=>events.has('presentation-child-ready'));
+    presentationFixtureStage='focus';
     const focus=await invoke('top_fixture_report',{passed:false,message:'',focusRole:'data-center'});
     if(!focus?.foreground||!focus?.documentFocus)throw Error('Owned native focus was not established.');
+    presentationFixtureStage='observe';
     const observed=await (async()=>{
       for(let i=0;i<8;i++){
         const row=await call('ui.controls.tree',{renderer:'focused',semantic:'data-center.selection.multi',limit:2});
@@ -412,12 +422,17 @@
     const action={id:desc.id,itemId:'enable',activityId:desc.activityId,windowId:desc.windowId,controlRef:desc.controlRef};
     const invalid=await call('ui.action.invoke',{...action,itemId:'toggle'});
     if(invalid?.ok===true)throw Error('Unregistered item executed.');
+    presentationFixtureStage='invoke';
     const result=await call('ui.action.invoke',action);
     if(result?.ok!==true||result.result?.enabled!==true)throw Error('Real sealed Data Center action failed: '+String(result?.code));
+    presentationFixtureStage='receipt';
     await waitFor('visible pressed state receipt',()=>events.has('presentation-child-true-with-overlay'));
+    presentationFixtureStage='replay';
     const replay=await call('ui.action.invoke',action);
     if(replay?.ok===true)throw Error('Single-use observation replay succeeded.');
+    presentationFixtureStage='artifacts';
     if(JSON.stringify(await list())!==prior)throw Error('Presentation action altered project data.');
+    presentationFixtureStage='close';
     channel.postMessage({type:'presentation-close'});
     await waitFor('close focused Data Center child',()=>!window.DKDSTauriActivityHost.hasSessions());
     await invoke('top_fixture_report',{passed:true,message:'PASS native sealed Data Center action: exact observed target, actual visible arrival, fixed commit, no artifact mutation, role and replay refused.'});
@@ -949,7 +964,8 @@
       document.querySelector('#pluginWindowCloseBtn').click();
     }
   }catch(error){
-    if(main)await invoke('top_fixture_report',{passed:false,message:String(error?.message||error).slice(0,1000)});
+    if(main)await invoke('top_fixture_report',{passed:false,message:globalThis.__dkdsNativeZipQaPhase==='top-presentation'?
+      'DKDS_PRESENTATION_FAILED '+presentationFixtureStage:String(error?.message||error).slice(0,1000)});
     else channel.postMessage({type:'failed',message:String(error?.message||error).slice(0,1000)});
   }
 })();

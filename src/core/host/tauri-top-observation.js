@@ -4,6 +4,8 @@
  'use strict';
  const win=window,invoke=win.__TAURI__?.core?.invoke,{protocol,hostname,pathname,port,search,hash}=win.location;
  const exactLanOwner=protocol==='http:'&&hostname==='tauri.localhost'&&pathname==='/src/index.html'&&search==='?dkdsNativeOwner=1';
+ const exactStandardOwner=protocol==='http:'&&hostname==='tauri.localhost'&&pathname==='/src/index.html'&&!search&&win.__DKDSStandardPresentationMount===true;
+ const canNegotiate=exactLanOwner||exactStandardOwner;
  if(win!==win.top||typeof invoke!=='function'||port||hash||(search&&!exactLanOwner)||
     !((protocol==='tauri:'&&hostname==='localhost')||(['http:','https:'].includes(protocol)&&hostname==='tauri.localhost')))return;
  if(pathname==='/src/index.html'){
@@ -27,7 +29,7 @@
            return unavailable('project-scope-changed');
          if(result?.state!=='observed')return result;
          const {snapshot,presentationLease}=result;
-         if(exactLanOwner&&anonymous(presentationLease)&&snapshot?.frame?.activity===activity){
+         if(canNegotiate&&anonymous(presentationLease)&&snapshot?.frame?.activity===activity){
            const hits=snapshot.nodes.filter(node=>node.semantic?.staticControl===fixed&&node.role==='button'&&
              node.visibility==='visible'&&node.state?.disabled===false&&nodeRef(node.ref));
            if(hits.length===1){
@@ -39,7 +41,7 @@
          return {state:'observed',snapshot};
        }catch{return unavailable('native-observer-unavailable');}
      },
-     ...(exactLanOwner?{async invoke(args,getScope){
+     ...(canNegotiate?{async invoke(args,getScope){
        const deny=code=>({ok:false,code});
        if(!negotiated||args?.id!==fixed||args?.activityId!==activity||args?.itemId!==item||
           args?.windowId!==negotiated?.windowId||args?.controlRef!==negotiated?.ref)return deny('WINDOW_ACTION_UNAVAILABLE');
