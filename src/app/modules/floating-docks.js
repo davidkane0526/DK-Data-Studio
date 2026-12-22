@@ -237,6 +237,17 @@ $('#lanWebOpenBtn').onclick=async(event)=>{
     }
   }catch(error){setStatus(error?.message||String(error));}
 };
+const shareCurrentBtn=$('#lanWebShareCurrentBtn'),stopCurrentBtn=$('#lanWebStopCurrentBtn');
+if(shareCurrentBtn)shareCurrentBtn.onclick=async event=>{
+  shareCurrentBtn.disabled=true;
+  try{const status=await lanWebApi()?.lanWebShareCurrent?.(event);if(status)renderLanWebStatus(status);}
+  catch(error){setStatus(error?.message||String(error));}
+  finally{shareCurrentBtn.disabled=false;}
+};
+if(stopCurrentBtn)stopCurrentBtn.onclick=async()=>{
+  try{const status=await lanWebApi()?.lanWebStopCurrent?.();if(status)renderLanWebStatus(status);}
+  catch(error){setStatus(error?.message||String(error));}
+};
 $('#lanWebNewKeyBtn').onclick=async()=>{
   if(!lanWebApi()?.lanWebRegenerateKey)return;
   renderLanWebStatus(await lanWebApi().lanWebRegenerateKey());

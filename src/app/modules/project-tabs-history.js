@@ -150,6 +150,21 @@ if(window===window.top&&window.location?.href==='http://tauri.localhost/src/inde
     const tab=activeProjectTab(),current=captureProjectScope();
     return tab&&current()?{projectId:tab.projectId,tabId:tab.id,mount:ownerMount}:null;
   }});
+  const intakeKey=window.__DKDSConsumeNativeIntake?.();
+  if(typeof intakeKey==='string'&&/^[a-f0-9]{48}$/.test(intakeKey)){
+    // Fixed read commands, no app mutations, no native authorization token.
+    // This closure guard is not isolation from arbitrary main-world scripts.
+    Object.defineProperty(window,'__DKDSNativeIntakeRead',{value:(key,request)=>{
+      if(key!==intakeKey||!request||typeof request!=='object')return null;
+      const scope=window.__DKDSNativeProjectScope(),expected=request.scope;
+      if(!scope||scope.projectId!==expected?.projectId||scope.tabId!==expected?.tabId||scope.mount!==expected?.mount)return null;
+      const owner=captureLanOwnerProjection();
+      if(request.kind==='catalog')return owner?.catalog()??null;
+      if(request.kind==='range')return owner?.range(request.range)??null;
+      if(request.kind==='header')return owner?.tableHeader(request.artifactId)??null;
+      return null;
+    }});
+  }
 }
 // Future native caller only. There is no global registration or share
 // activation. The captured closure denies calls across actual store remount.
@@ -167,6 +182,10 @@ function captureLanOwnerProjection(){
   }});
 }
 function mountProjectTab(t){
+  if(ownerMount>0&&window.location?.href==='http://tauri.localhost/src/index.html?dkdsNativeOwner=1'){
+    const stop=window.DKDSTauriLanWebHost?.lanWebStopCurrent;
+    if(stop)void stop().then(status=>deps.foundation.renderLanWebStatus(status)).catch(()=>{});
+  }
   activation={};
   ownerMount++;
   if(!t.history)t.history=window.DKDSProjectHistory?.create?.({limit:80})||null;

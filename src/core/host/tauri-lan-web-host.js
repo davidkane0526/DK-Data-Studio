@@ -12,6 +12,11 @@
       if(!(event instanceof Event)||event.isTrusted!==true||event.currentTarget!==document.getElementById('lanWebOpenBtn'))return;
       return call('open');
     },
+    lanWebShareCurrent:event=>{
+      if(!(event instanceof Event)||event.isTrusted!==true||event.currentTarget!==document.getElementById('lanWebShareCurrentBtn'))return;
+      return call('shareCurrentProject');
+    },
+    lanWebStopCurrent:()=>call('stopCurrentProject'),
     lanWebMakeQr:({text})=>w.DKDSTauriLanQr?.toDataURL(text,{margin:2,width:240,errorCorrectionLevel:'M'})
   })});
 })();

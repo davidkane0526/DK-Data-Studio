@@ -9,11 +9,11 @@ const label=(v,n)=>Array.from(String(v??'').replace(/[\x00-\x1f\x7f-\x9f]/g,' ')
 const bounded=(v,n)=>new TextEncoder().encode(JSON.stringify(v)).length<=n;
 const numeric=c=>id(c.id)&&!privateColumn.test([c.id,c.key,c.name].join(' '))&&/^(number|float(32|64)|u?int(8|16|32))$/i.test(c.dtype);
 function table(header){
- if(!header||!id(header.id)||!int(header.rowCount)||!int(header.revision))return null;
+ if(!header||!id(header.id)||!int(header.rowCount)||!int(header.revision)||!int(header.lifetime)||header.lifetime<1)return null;
  if(new Set(header.columns.map(c=>c.id)).size!==header.columns.length)return null;
  const columns=header.columns.filter(numeric).slice(0,MAX_COLUMNS).map(c=>({id:c.id,name:label(c.name,120),unit:label(c.unit,32)}));
  if(!columns.length||new Set(columns.map(c=>c.id)).size!==columns.length)return null;
- return {id:header.id,name:label(header.name,120),revision:header.revision,rowCount:header.rowCount,
+ return {id:header.id,name:label(header.name,120),revision:header.revision,lifetime:header.lifetime,rowCount:header.rowCount,
   omittedColumnCount:header.columns.length-columns.length,columns};
 }
 function workflows(settings){
@@ -49,6 +49,11 @@ function createOwnerProjection({readScope,store,current,settings}){
     if(still())notify(batch);
    });
    return stop;
+  },
+  tableHeader(artifactId){
+   if(!still()||!id(artifactId))return null;
+   const [header]=store.listReadOnlyTableHeaders({id:artifactId,limit:1});
+   return still()?table(header):null;
   },
   catalog(){
    if(!still())return null;

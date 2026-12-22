@@ -140,6 +140,12 @@ impl ProjectTransport {
             .catalog(&self.owner, &mount.project, &mount.tab, grant, raw, now)
     }
 
+    pub(crate) fn approval_current(&self, mount: &Mount, grant: &[u8; 24], now: Instant) -> bool {
+        self.mount.as_ref() == Some(mount)
+            && self
+                .owner
+                .approval_matches(&mount.project, &mount.tab, grant, now)
+    }
     pub(crate) fn read_catalog(
         &self,
         mount: &Mount,

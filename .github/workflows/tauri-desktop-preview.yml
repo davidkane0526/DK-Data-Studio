@@ -102,7 +102,7 @@ jobs:
           New-Item -ItemType Directory -Path $profile | Out-Null
           $env:WEBVIEW2_USER_DATA_FOLDER = $profile
           $exe = (Resolve-Path 'src-tauri/target/release/dkds-tauri-desktop.exe').Path
-          $p = Start-Process -FilePath $exe -ArgumentList '--experimental-lan-current-project','--diagnose-startup' -PassThru
+          $p = Start-Process -FilePath $exe -ArgumentList '--experimental-lan-current-project','--experimental-lan-committed-mirror','--diagnose-startup' -PassThru
           try {
             $trace = Join-Path ([IO.Path]::GetTempPath()) "dkds-startup-$($p.Id).tsv"
             $until = [DateTime]::UtcNow.AddSeconds(65)
@@ -113,11 +113,12 @@ jobs:
             } until ([DateTime]::UtcNow -gt $until -or ($lines -match '^workspace-ready\s' -and $lines -match '^native-project-owner-document-attested\s'))
             $start = @($lines | Where-Object { $_ -match '^native-project-owner-observer-installed\s' })
             $mount = @($lines | Where-Object { $_ -match '^native-project-owner-document-attested\s' })
-            if ($start.Count -ne 1 -or $mount.Count -ne 1 -or -not ($lines -match '^workspace-ready\s')) {
+            $bridge = @($lines | Where-Object { $_ -match '^native-project-mirror-bootstrap-registered\s' })
+            if ($start.Count -ne 1 -or $mount.Count -ne 1 -or $bridge.Count -ne 1 -or -not ($lines -match '^workspace-ready\s')) {
               throw 'Actual production owner opt-in startup did not attest a document and reach workspace.'
             }
             if ([long]($mount[0] -split "`t")[1] -lt [long]($start[0] -split "`t")[1]) { throw 'Owner document attestation preceded observer installation.' }
-            Write-Host 'PASS actual non-fixture native owner startup and document attestation (no data route or grant).'
+            Write-Host 'PASS actual non-fixture native owner startup and mirror bootstrap attestation (no consent or data sharing exercised).'
           } finally {
             if (-not $p.HasExited) { $p.Kill(); $p.WaitForExit() }
             $p.Dispose()

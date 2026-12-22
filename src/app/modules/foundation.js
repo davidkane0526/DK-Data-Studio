@@ -290,6 +290,9 @@ function renderLanWebStatus(status){
   $('#lanWebStopBtn').disabled=!running;
   $('#lanWebOpenBtn').classList.toggle('hidden',!localOnly&&status.canOpenBrowser!==true);
   $('#lanWebOpenBtn').disabled=!running;
+  $('#lanWebShareCurrentBtn')?.classList.toggle('hidden',!status.canShareCurrentProject||!!status.sharingCurrentProject);
+  $('#lanWebStopCurrentBtn')?.classList.toggle('hidden',!status.sharingCurrentProject);
+  $('#lanWebCurrentProjectHint')?.classList.toggle('hidden',!status.supportsCurrentProject||!!status.sharingCurrentProject);
   $('#lanWebNewKeyBtn').disabled=!!status.noKey||!running;
   $('#lanWebApplyBtn').textContent=running?'应用并刷新':'应用并启动';
   window.DKDSPlugins?.events?.emit?.('lanweb:status',status);

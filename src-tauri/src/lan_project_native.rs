@@ -1,6 +1,10 @@
 // Opt-in Windows native ownership. No server route or project data export.
-use crate::lan_project_transport::{Document, Mount, ProjectTransport};
-use serde::Deserialize;
+use crate::{
+    lan_committed_mirror::{CommittedMirror, Scope as MirrorScope},
+    lan_project_snapshot::{ApprovedTable, Catalog},
+    lan_project_transport::{Document, Mount, ProjectTransport},
+};
+use serde::{Deserialize, Serialize};
 use std::{
     cell::RefCell,
     sync::{Arc, Mutex},
@@ -9,7 +13,8 @@ use std::{
 use tauri::{AppHandle, Manager, WebviewWindow};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
 use webview2_com::{
-    CoTaskMemPWSTR, ExecuteScriptCompletedHandler, Microsoft::Web::WebView2::Win32::ICoreWebView2,
+    AddScriptToExecuteOnDocumentCreatedCompletedHandler, CoTaskMemPWSTR,
+    ExecuteScriptCompletedHandler, Microsoft::Web::WebView2::Win32::ICoreWebView2,
     NavigationCompletedEventHandler, NavigationStartingEventHandler,
 };
 use windows::core::{BOOL, PWSTR};
@@ -25,9 +30,11 @@ struct NativeState {
     owner: ProjectTransport,
     document: Option<Document>,
     scope: Option<(Scope, Mount)>,
+    bridge_key: Option<String>,
+    viewer: Option<[u8; 24]>,
 }
 
-#[derive(Clone, PartialEq, Eq, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Scope {
     project_id: String,
@@ -53,11 +60,16 @@ pub(crate) fn selected() -> bool {
         && !cfg!(any(feature = "top-ci", feature = "dkts-shadow-ci"))
 }
 
+pub(crate) fn mirror_selected() -> bool {
+    selected() && std::env::args_os().any(|arg| arg == "--experimental-lan-committed-mirror")
+}
+
 fn invalidate_event(state: &Shared) {
     if let Ok(mut s) = state.lock() {
         s.owner.native_metadata_failed();
         s.scope = None;
         s.document = None;
+        s.viewer = None;
     }
 }
 
@@ -145,8 +157,31 @@ pub(crate) fn start(app: &AppHandle) -> tauri::Result<()> {
                 slot.replace(Some(observer));
             });
             crate::startup_trace::mark("native-project-owner-observer-installed");
-            let url = CoTaskMemPWSTR::from(TARGET);
-            unsafe { core.Navigate(*url.as_ref().as_pcwstr()) }
+            if !mirror_selected() {
+                let url = CoTaskMemPWSTR::from(TARGET);
+                return unsafe { core.Navigate(*url.as_ref().as_pcwstr()) };
+            }
+            let mut entropy = [0u8;24];
+            if getrandom::fill(&mut entropy).is_err() {
+                let url = CoTaskMemPWSTR::from(TARGET);
+                return unsafe { core.Navigate(*url.as_ref().as_pcwstr()) };
+            }
+            let key: String=entropy.iter().map(|n| format!("{n:02x}")).collect();
+            let js = format!("(()=>{{if(window!==window.top||location.href!=='{TARGET}')return;let key='{key}';Object.defineProperty(window,'__DKDSConsumeNativeIntake',{{value:()=>{{const once=key;key=null;return once;}}}});}})()");
+            let next = core.clone();
+            let boot = state.clone();
+            let done = AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(move |status,_| {
+                if status.is_ok() {
+                    if let Ok(mut s)=boot.lock() {
+                        s.bridge_key=Some(key);
+                        crate::startup_trace::mark("native-project-mirror-bootstrap-registered");
+                    }
+                }
+                let url = CoTaskMemPWSTR::from(TARGET);
+                unsafe { next.Navigate(*url.as_ref().as_pcwstr()) }
+            }));
+            let source=CoTaskMemPWSTR::from(js.as_str());
+            unsafe { core.AddScriptToExecuteOnDocumentCreated(*source.as_ref().as_pcwstr(),&done) }
         })();
         if result.is_err() {
             OBSERVER.with(|slot| drop(slot.take()));
@@ -154,6 +189,7 @@ pub(crate) fn start(app: &AppHandle) -> tauri::Result<()> {
                 s.owner.destroyed();
                 s.scope = None;
                 s.document = None;
+        s.viewer = None;
             }
             eprintln!("Native current-project observer unavailable");
             // Recover the application UI without arming sharing.
@@ -173,6 +209,7 @@ pub(crate) fn retire(app: &AppHandle) {
         s.owner.destroyed();
         s.scope = None;
         s.document = None;
+        s.viewer = None;
     }
     OBSERVER.with(|slot| drop(slot.take()));
 }
@@ -180,6 +217,7 @@ pub(crate) fn revoke(app: &AppHandle) {
     let state = app.state::<NativeProjectOwner>();
     if let Ok(mut s) = state.inner().0.lock() {
         s.owner.revoke();
+        s.viewer = None;
     }
 }
 
@@ -247,10 +285,480 @@ async fn observe(
     else {
         s.owner.revoke();
         s.scope = None;
+
         return Err("当前项目已变更".into());
     };
+
+    s.viewer = None;
     s.scope = Some((scope.clone(), mount.clone()));
     Ok((initial, scope, mount))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Page {
+    artifact_id: String,
+    revision: u64,
+    start: usize,
+    values: Vec<Vec<Option<f64>>>,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct HeaderWitness {
+    id: String,
+    revision: u64,
+    row_count: usize,
+    columns: Vec<ColumnWitness>,
+}
+#[derive(Deserialize)]
+struct ColumnWitness {
+    id: String,
+}
+
+async fn projection_read(
+    window: &WebviewWindow,
+    state: &Shared,
+    doc: &Document,
+    scope: &Scope,
+    cmd: serde_json::Value,
+    cap: usize,
+) -> Result<String, String> {
+    let key = {
+        let s = state.lock().map_err(|_| "无法检查当前项目")?;
+        if s.document.as_ref() != Some(doc) || s.scope.as_ref().map(|(seen, _)| seen) != Some(scope)
+        {
+            return Err("当前项目已变更".into());
+        }
+        s.bridge_key.clone().ok_or("未启用本地归档读取预览")?
+    };
+    let mut cmd = cmd;
+    cmd["scope"] = serde_json::to_value(scope).map_err(|_| "无法检查当前项目")?;
+    // Only a native-created lowercase hexadecimal bootstrap key and JSON
+    // selected by the typed broker can enter this fixed production expression.
+    let script = format!("window.__DKDSNativeIntakeRead?.('{key}',{cmd}) ?? null");
+    let adoc = doc.clone();
+    let ascope = scope.clone();
+    let native = state.clone();
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    window
+        .with_webview(move |platform| {
+            let still = || {
+                native.lock().is_ok_and(|s| {
+                    s.document.as_ref() == Some(&adoc)
+                        && s.scope.as_ref().map(|(seen, _)| seen) == Some(&ascope)
+                })
+            };
+            if !still() {
+                return;
+            }
+            let Ok(core) = (unsafe { platform.controller().CoreWebView2() }) else {
+                return;
+            };
+            let mut raw = PWSTR::null();
+            if unsafe { core.Source(&mut raw) }.is_err()
+                || CoTaskMemPWSTR::from(raw).to_string() != TARGET
+            {
+                return;
+            }
+            let done = ExecuteScriptCompletedHandler::create(Box::new(move |status, raw| {
+                let current = native.lock().is_ok_and(|s| {
+                    s.document.as_ref() == Some(&adoc)
+                        && s.scope.as_ref().map(|(seen, _)| seen) == Some(&ascope)
+                });
+                let _ = tx.send(
+                    (status.is_ok() && current && raw.len() <= cap && raw != "null").then_some(raw),
+                );
+                Ok(())
+            }));
+            let source = CoTaskMemPWSTR::from(script.as_str());
+            unsafe {
+                let _ = core.ExecuteScript(*source.as_ref().as_pcwstr(), &done);
+            }
+        })
+        .map_err(|_| "无法读取当前归档页")?;
+    let raw = tokio::time::timeout(Duration::from_secs(4), rx)
+        .await
+        .ok()
+        .and_then(Result::ok)
+        .flatten()
+        .ok_or("当前归档页已变更或不可用")?;
+    if !observe(window, state)
+        .await
+        .is_ok_and(|(current, seen, _)| current == *doc && seen == *scope)
+    {
+        return Err("当前项目已变更".into());
+    }
+    Ok(raw)
+}
+
+async fn ingest_local(
+    window: &WebviewWindow,
+    state: &Shared,
+    doc: &Document,
+    scope: &Scope,
+    mount: &Mount,
+    grant: [u8; 24],
+    paired: &impl Fn() -> bool,
+) -> Result<bool, String> {
+    if !paired() {
+        return Err("局域网配对已变更".into());
+    }
+    let raw = projection_read(
+        window,
+        state,
+        doc,
+        scope,
+        serde_json::json!({"kind":"catalog"}),
+        256 * 1024,
+    )
+    .await?;
+    let catalog = Catalog::for_analysis(raw.as_bytes(), &scope.project_id)
+        .ok_or("仅支持经过校验的当前项目目录")?;
+    let Some(table) = catalog.first_sample_table() else {
+        return Ok(false);
+    };
+    state
+        .lock()
+        .map_err(|_| "无法检查当前项目")?
+        .owner
+        .catalog_from_owner(mount, grant, raw.as_bytes(), Instant::now())?;
+    let owner = MirrorScope {
+        project: scope.project_id.clone(),
+        tab: scope.tab_id.clone(),
+        generation: scope.mount,
+    };
+    let mut mirror = CommittedMirror::default();
+    if !mirror.bind(owner.clone()) || !mirror.begin(&owner, table.clone()) {
+        return Err("本地归档范围无效".into());
+    }
+    for start in (0..table.rows).step_by(100) {
+        if !paired() {
+            return Err("局域网配对已变更".into());
+        }
+        let (request, range) = state
+            .lock()
+            .map_err(|_| "无法检查当前项目")?
+            .owner
+            .begin_read(
+                mount,
+                &grant,
+                &table.id,
+                table.revision,
+                start as u64,
+                100,
+                Instant::now(),
+            )?;
+        let raw = projection_read(
+            window,
+            state,
+            doc,
+            scope,
+            serde_json::json!({"kind":"range","range":range}),
+            96 * 1024,
+        )
+        .await?;
+        let page = state
+            .lock()
+            .map_err(|_| "无法检查当前项目")?
+            .owner
+            .finish_read(mount, request, raw.as_bytes(), Instant::now())?;
+        let page: Page = serde_json::from_slice(&page).map_err(|_| "归档页格式无效")?;
+        if !mirror.push(
+            &owner,
+            &page.artifact_id,
+            page.revision,
+            page.start,
+            &table.columns,
+            page.values.into_iter().flatten().collect(),
+        ) {
+            return Err("归档页与已确认目录不一致".into());
+        }
+    }
+    let raw = projection_read(
+        window,
+        state,
+        doc,
+        scope,
+        serde_json::json!({"kind":"header","artifactId":table.id}),
+        32 * 1024,
+    )
+    .await?;
+    let head: HeaderWitness = serde_json::from_str(&raw).map_err(|_| "归档表已变更")?;
+    if head.id != table.id
+        || head.revision != table.revision
+        || head.row_count != table.rows
+        || !head.columns.iter().map(|c| &c.id).eq(table.columns.iter())
+        || !paired()
+        || mirror
+            .read(&owner, &table.id, table.revision, table.rows - 1, 1)
+            .is_none()
+    {
+        return Err("归档表或配对已变更".into());
+    }
+    // The rehearsal has no consumer. Do not retain or publish any bytes.
+    drop(mirror);
+    drop(catalog);
+    Ok(true)
+}
+
+// Declared after the single-modal guard, so cleanup always runs before a
+// second preparation can acquire that guard (including async cancellation).
+struct RehearsalGrant(Option<Shared>);
+impl Drop for RehearsalGrant {
+    fn drop(&mut self) {
+        if let Some(state) = self.0.take() {
+            let mut s = state.lock().unwrap_or_else(|err| err.into_inner());
+            s.viewer = None;
+            s.owner.revoke();
+        }
+    }
+}
+
+type BrowserRead = crate::lan_web::ProjectProvider;
+struct NativeViewer {
+    window: WebviewWindow,
+    state: Shared,
+    doc: Document,
+    scope: Scope,
+    mount: Mount,
+    grant: [u8; 24],
+    table: ApprovedTable,
+    busy: tokio::sync::Mutex<()>,
+}
+impl Drop for NativeViewer {
+    fn drop(&mut self) {
+        if let Ok(mut s) = self.state.lock() {
+            if s.viewer == Some(self.grant) {
+                s.viewer = None;
+                s.owner.revoke();
+            }
+        }
+    }
+}
+impl NativeViewer {
+    fn leased(&self) -> bool {
+        self.state.lock().is_ok_and(|s| {
+            s.viewer == Some(self.grant)
+                && s.owner
+                    .approval_current(&self.mount, &self.grant, Instant::now())
+                && s.document.as_ref() == Some(&self.doc)
+                && s.scope.as_ref().map(|(scope, _)| scope) == Some(&self.scope)
+        })
+    }
+    async fn read(
+        &self,
+        input: crate::lan_web::Projection,
+    ) -> Option<crate::lan_web::ProjectOutput> {
+        use crate::lan_web::{ProjectOutput, Projection};
+        let _exclusive = self.busy.try_lock().ok()?;
+        if !self.leased() {
+            return None;
+        }
+        match input {
+            Projection::Catalog => {
+                let raw = projection_read(
+                    &self.window,
+                    &self.state,
+                    &self.doc,
+                    &self.scope,
+                    serde_json::json!({"kind":"catalog"}),
+                    256 * 1024,
+                )
+                .await
+                .ok()?;
+                let mut cat = Catalog::for_analysis(raw.as_bytes(), &self.scope.project_id)?;
+                if !cat.restrict_to(&self.table) {
+                    self.invalidate();
+                    return None;
+                }
+                if !self.leased() {
+                    return None;
+                }
+                let current = cat.exact_revision(self.table.id())?;
+                let raw = serde_json::to_vec(&cat).ok()?;
+                self.state
+                    .lock()
+                    .ok()?
+                    .owner
+                    .catalog_from_owner(&self.mount, self.grant, &raw, Instant::now())
+                    .ok()?;
+                if !self.current_revision(current).await {
+                    return None;
+                }
+                Some(ProjectOutput::Catalog(cat))
+            }
+            Projection::Rows {
+                artifact_id,
+                revision,
+                start,
+                limit,
+            } if artifact_id == self.table.id() => {
+                if !self.current_revision(revision).await {
+                    return None;
+                }
+                let (request, range) = self
+                    .state
+                    .lock()
+                    .ok()?
+                    .owner
+                    .begin_read(
+                        &self.mount,
+                        &self.grant,
+                        &artifact_id,
+                        revision,
+                        start,
+                        limit as usize,
+                        Instant::now(),
+                    )
+                    .ok()?;
+                let raw = projection_read(
+                    &self.window,
+                    &self.state,
+                    &self.doc,
+                    &self.scope,
+                    serde_json::json!({"kind":"range","range":range}),
+                    96 * 1024,
+                )
+                .await
+                .ok()?;
+                let checked = self
+                    .state
+                    .lock()
+                    .ok()?
+                    .owner
+                    .finish_read(&self.mount, request, raw.as_bytes(), Instant::now())
+                    .ok()?;
+                if !self.current_revision(revision).await {
+                    return None;
+                }
+                Some(ProjectOutput::Rows(serde_json::from_slice(&checked).ok()?))
+            }
+            _ => None,
+        }
+    }
+    fn invalidate(&self) {
+        if let Ok(mut s) = self.state.lock() {
+            if s.viewer == Some(self.grant) {
+                s.viewer = None;
+                s.owner.revoke();
+            }
+        }
+    }
+
+    async fn current_revision(&self, revision: u64) -> bool {
+        let raw = projection_read(
+            &self.window,
+            &self.state,
+            &self.doc,
+            &self.scope,
+            serde_json::json!({"kind":"header","artifactId":self.table.id()}),
+            32 * 1024,
+        )
+        .await;
+        let Ok(raw) = raw else {
+            return false;
+        };
+        if !self.table.matches_header(&raw, None) {
+            self.invalidate();
+            return false;
+        }
+        self.table.matches_header(&raw, Some(revision)) && self.leased()
+    }
+}
+pub(crate) async fn open_view(
+    app: &AppHandle,
+    window: &WebviewWindow,
+    pairing_current: impl Fn() -> bool + Send + Sync,
+) -> Result<Option<BrowserRead>, String> {
+    if !mirror_selected() {
+        return Err("本机当前工程共享未启用。".into());
+    }
+    let host = app.state::<NativeProjectOwner>();
+    let _single = host
+        .inner()
+        .1
+        .try_lock()
+        .map_err(|_| "已有当前项目授权窗口")?;
+    let state = host.inner().0.clone();
+    let (doc, scope, mount) = observe(window, &state).await?;
+    let raw = projection_read(
+        window,
+        &state,
+        &doc,
+        &scope,
+        serde_json::json!({"kind":"catalog"}),
+        256 * 1024,
+    )
+    .await?;
+    let Some(table) = Catalog::for_analysis(raw.as_bytes(), &scope.project_id)
+        .and_then(|cat| cat.first_view_table())
+    else {
+        return Err("当前项目没有可共享的已提交数值表。".into());
+    };
+    let ticket = {
+        let mut s = state.lock().map_err(|_| "无法检查当前项目")?;
+        if !pairing_current() {
+            return Err("局域网配对已变更。".into());
+        }
+        s.viewer = None;
+        s.owner
+            .begin_consent(&mount, Instant::now())
+            .ok_or("项目范围已变更。")?
+    };
+    let mut rollback = RehearsalGrant(Some(state.clone()));
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    app.dialog().message(format!("向已配对的本机浏览器共享当前工程的流程、测试类型及数值表「{}」的现有 {} 行？浏览器只读。流程、测试类型或此表内的数值更新会同步；切换工程、替换表格或改变列结构及行数会停止共享。",table.display_name(),table.rows()))
+        .title("共享当前工程").parent(window).buttons(MessageDialogButtons::OkCancel)
+        .show(move |accepted|{let _=tx.send(accepted);});
+    if !rx.await.unwrap_or(false) {
+        return Ok(None);
+    }
+    if !observe(window, &state)
+        .await
+        .is_ok_and(|(d, s, _)| d == doc && s == scope)
+    {
+        return Err("当前项目已变更，未共享。".into());
+    }
+    let raw = projection_read(
+        window,
+        &state,
+        &doc,
+        &scope,
+        serde_json::json!({"kind":"header","artifactId":table.id()}),
+        32 * 1024,
+    )
+    .await?;
+    if !table.matches_header(&raw, None) {
+        return Err("确认期间，归档表已更换或范围已变更，未共享。".into());
+    }
+    let grant = {
+        let mut s = state.lock().map_err(|_| "无法准备共享")?;
+        let grant = s
+            .owner
+            .finish_consent(&mount, &ticket, pairing_current(), Instant::now())
+            .ok_or("项目或配对已变更。")?;
+        s.viewer = Some(grant);
+        grant
+    };
+    let viewer = Arc::new(NativeViewer {
+        window: window.clone(),
+        state,
+        doc,
+        scope,
+        mount,
+        grant,
+        table,
+        busy: Default::default(),
+    });
+    rollback.0.take();
+    let authority = viewer.clone();
+    Ok(Some(BrowserRead {
+        read: Arc::new(move |input| {
+            let viewer = viewer.clone();
+            Box::pin(async move { viewer.read(input).await })
+        }),
+        live: Arc::new(move || authority.leased()),
+    }))
 }
 
 // Native parented dialog; no user-supplied scope, challenge, or grant. This
@@ -260,7 +768,7 @@ async fn observe(
 pub(crate) async fn prepare(
     app: &AppHandle,
     window: &WebviewWindow,
-    pairing_current: impl Fn() -> bool + Send,
+    pairing_current: impl Fn() -> bool + Send + Sync,
 ) -> Result<(), String> {
     if !selected() {
         return Err("当前项目共享未启用".into());
@@ -278,15 +786,19 @@ pub(crate) async fn prepare(
         if !pairing_current() {
             return Err("局域网配对已变更".into());
         }
+
         s.owner
             .begin_consent(&mount, Instant::now())
             .ok_or("无法准备共享")?
     };
+    let _grant_cleanup = RehearsalGrant(Some(state.clone()));
     let (tx, rx) = tokio::sync::oneshot::channel();
     app.dialog()
-        .message(
-            "是否试用当前项目的共享确认流程？这只验证确认流程，不会分享项目数据，也不会保存授权。",
-        )
+        .message(if mirror_selected() {
+            "是否试用当前项目的本机归档读取？仅在内存检查一张已提交的数字表，不会向浏览器发送数据，也不会保存授权。"
+        } else {
+            "是否试用当前项目的共享确认流程？这只验证确认流程，不会分享项目数据，也不会保存授权。"
+        })
         .title("试用共享确认")
         .parent(window)
         .buttons(MessageDialogButtons::OkCancel)
@@ -298,17 +810,83 @@ pub(crate) async fn prepare(
         && observe(window, &state)
             .await
             .is_ok_and(|(d, s, _)| d == doc && s == scope);
-    let result = {
+    let grant = {
         let mut s = state.lock().map_err(|_| "无法准备共享")?;
-        let accepted = s
-            .owner
+        s.owner
             .finish_consent(&mount, &ticket, same && pairing_current(), Instant::now())
-            .is_some();
-        s.owner.revoke();
-        accepted
     };
-    if allowed && !result {
-        return Err("当前项目或配对已变更，未完成确认".into());
+    let result = match grant {
+        Some(grant) if mirror_selected() => tokio::time::timeout(
+            Duration::from_secs(22),
+            ingest_local(
+                window,
+                &state,
+                &doc,
+                &scope,
+                &mount,
+                grant,
+                &pairing_current,
+            ),
+        )
+        .await
+        .unwrap_or_else(|_| Err("本地归档检查超时".into())),
+        Some(_) => Ok(false),
+        None if allowed => Err("当前项目或配对已变更，未完成确认".into()),
+        None => Ok(false),
+    };
+    let s = state.lock().map_err(|_| "无法准备共享")?;
+    if s.document.as_ref() != Some(&doc)
+        || s.scope.as_ref().map(|(seen, _)| seen) != Some(&scope)
+        || !pairing_current()
+    {
+        return Err("当前项目或配对已变更".into());
+    }
+    drop(s);
+    if result? {
+        crate::startup_trace::mark("native-committed-mirror-rehearsal-complete");
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod rehearsal_tests {
+    use super::*;
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn cancelling_rehearsal_rollback_revokes_native_grant() {
+        let state = Shared::default();
+        let now = Instant::now();
+        let (mount, grant) = {
+            let mut s = state.lock().unwrap();
+            s.owner.started(7, true);
+            let doc = s.owner.completed(7, true, true).unwrap();
+            let mount = s.owner.observe_mount(&doc, "p", "a", 1).unwrap();
+            let ticket = s.owner.begin_consent(&mount, now).unwrap();
+            let grant = s.owner.finish_consent(&mount, &ticket, true, now).unwrap();
+            (mount, grant)
+        };
+        let body = br#"{"projectId":"p","tables":[],"workflows":[]}"#;
+        assert!(state
+            .lock()
+            .unwrap()
+            .owner
+            .catalog_from_owner(&mount, grant, body, now)
+            .is_ok());
+        let cleanup = RehearsalGrant(Some(state.clone()));
+        let (entered, ready) = tokio::sync::oneshot::channel();
+        let task = tokio::spawn(async move {
+            let _cleanup = cleanup;
+            entered.send(()).unwrap();
+            std::future::pending::<()>().await;
+        });
+        ready.await.unwrap();
+        task.abort();
+        assert!(task.await.unwrap_err().is_cancelled());
+        assert!(state
+            .lock()
+            .unwrap()
+            .owner
+            .catalog_from_owner(&mount, grant, body, now)
+            .is_err());
+    }
 }

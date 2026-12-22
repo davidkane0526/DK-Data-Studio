@@ -470,7 +470,7 @@
     }
     const childrenIndex=new Map();
     let batchDepth=0,batchEvents=[],revision=0;
-    const kindRevisions=new Map(),artifactRevisions=new Map(),bufferRevisions=new Map(),bufferSnapshots=new WeakMap();
+    const kindRevisions=new Map(),artifactRevisions=new Map(),bufferRevisions=new Map(),bufferSnapshots=new WeakMap(),tableLifetimes=new Map();
     const typedCtors=Object.freeze({number:Float64Array,float64:Float64Array,float32:typeof Float32Array==='function'?Float32Array:null,int32:typeof Int32Array==='function'?Int32Array:null,uint32:typeof Uint32Array==='function'?Uint32Array:null,int16:typeof Int16Array==='function'?Int16Array:null,uint16:typeof Uint16Array==='function'?Uint16Array:null,int8:typeof Int8Array==='function'?Int8Array:null,uint8:typeof Uint8Array==='function'?Uint8Array:null});
     function createNumericBacking(values,dtype='number'){
       const source=Array.isArray(values)?values:sequenceArray(values),kind=String(dtype||'number').trim().toLowerCase(),Ctor=typedCtors[kind];
@@ -504,7 +504,7 @@
     function unrestrictedBufferIds(previous,next){const ids=new Set();if(previous?.kind==='data.table')for(const item of safeArray(previous.columns))ids.add(String(item.id));if(next?.kind==='data.table')for(const item of safeArray(next.columns))ids.add(String(item.id));return [...ids];}
     function updateBufferRevisions(previous,next,stamp,knownChanged=null){const artifactId=String(next?.id||previous?.id||''),ids=knownChanged?Array.from(knownChanged,String):unrestrictedBufferIds(previous,next);for(const columnId of ids)bufferRevisions.set(bufferRevisionKey(artifactId,columnId),stamp);return ids;}
     function updateLineageEdges(id,previousParents=[],nextParents=[]){const child=String(id||''),before=new Set(safeArray(previousParents).map(String).filter(Boolean)),after=new Set(safeArray(nextParents).map(String).filter(Boolean));if(!child)return;for(const parent of before)if(!after.has(parent)){const children=childrenIndex.get(parent);children?.delete(child);if(children&&!children.size)childrenIndex.delete(parent);}for(const parent of after)if(!before.has(parent)){if(!childrenIndex.has(parent))childrenIndex.set(parent,new Set());childrenIndex.get(parent).add(child);}}
-    function commitArtifact(hydrated,previous,type,extra={},knownChanged=null){map.set(hydrated.id,createStoreArtifact(hydrated));const stamp=bumpRevision(hydrated.id,hydrated.kind,previous?.kind);updateBufferRevisions(previous,hydrated,stamp,knownChanged);updateLineageEdges(hydrated.id,previous?.lineage?.parents,hydrated.lineage?.parents);noteTableCommit(previous,hydrated,stamp);emit(type,hydrated,extra);return stamp;}
+    function commitArtifact(hydrated,previous,type,extra={},knownChanged=null){map.set(hydrated.id,createStoreArtifact(hydrated));const stamp=bumpRevision(hydrated.id,hydrated.kind,previous?.kind);updateBufferRevisions(previous,hydrated,stamp,knownChanged);updateLineageEdges(hydrated.id,previous?.lineage?.parents,hydrated.lineage?.parents);if(hydrated.kind==='data.table'&&hydrated.transient!==true)tableLifetimes.set(hydrated.id,stamp);else tableLifetimes.delete(hydrated.id);noteTableCommit(previous,hydrated,stamp);emit(type,hydrated,extra);return stamp;}
     function emit(type,artifact,extra={}){if(!batchDepth&&!listeners.size)return;const event={type,artifact:artifact?materializeStoreArtifact(artifact):null,...extra};if(batchDepth){batchEvents.push(event);return;}for(const fn of listeners){try{fn(event);}catch(err){console.error(err);}}}
     function begin(){batchDepth++;return()=>endBatch();}
     function endBatch(){if(batchDepth>0)batchDepth--;if(!batchDepth&&batchEvents.length){const events=batchEvents.splice(0);for(const fn of listeners){try{fn({type:'batch',events});}catch(err){console.error(err);}}}}
@@ -571,7 +571,7 @@
         const result=[],entries=id?[map.get(String(id))]:map.values();
         for(const a of entries){
           if(a?.kind!=='data.table'||a.transient===true)continue;
-          result.push({id:a.id,name:a.name,revision:artifactRevisions.get(String(a.id))||0,rowCount:a.rowCount,
+          result.push({id:a.id,name:a.name,revision:artifactRevisions.get(String(a.id))||0,lifetime:tableLifetimes.get(a.id)||0,rowCount:a.rowCount,
             columns:a.columns.map(({id,key,name,unit,dtype})=>({id,key,name,unit,dtype}))});
           if(result.length>=limit)break;
         }
@@ -581,8 +581,8 @@
       parents(id){return (map.get(String(id))?.lineage?.parents||[]).map(key=>map.get(key)?materializeStoreArtifact(map.get(key)):null).filter(Boolean);},
       children(id){return [...(childrenIndex.get(String(id))||[])].map(key=>map.get(key)?materializeStoreArtifact(map.get(key)):null).filter(Boolean);},
       lineage,
-      remove(id){const key=String(id),a=map.get(key),ok=map.delete(key);if(ok){const stamp=bumpRevision(key,a?.kind);updateBufferRevisions(a,null,stamp);updateLineageEdges(key,a?.lineage?.parents,[]);noteTableCommit(a,null,stamp);emit('remove',a);}return ok;},
-      clear({includeTransient=true}={}){const removed=[];for(const [id,a] of [...map])if(includeTransient||!a.transient){map.delete(id);removed.push(a);}if(removed.length){revision+=1;for(const a of removed){const id=String(a?.id||''),key=String(a?.kind||'');if(id)artifactRevisions.set(id,revision);if(key)kindRevisions.set(key,(kindRevisions.get(key)||0)+1);updateBufferRevisions(a,null,revision);updateLineageEdges(id,a?.lineage?.parents,[]);noteTableCommit(a,null,revision);}}if(removed.length){if(removed.length===1)emit('remove',removed[0]);else emit('clear',null,{ids:removed.map(a=>a.id)});}},
+      remove(id){const key=String(id),a=map.get(key),ok=map.delete(key);if(ok){const stamp=bumpRevision(key,a?.kind);tableLifetimes.delete(key);updateBufferRevisions(a,null,stamp);updateLineageEdges(key,a?.lineage?.parents,[]);noteTableCommit(a,null,stamp);emit('remove',a);}return ok;},
+      clear({includeTransient=true}={}){const removed=[];for(const [id,a] of [...map])if(includeTransient||!a.transient){map.delete(id);removed.push(a);}if(removed.length){revision+=1;for(const a of removed){const id=String(a?.id||''),key=String(a?.kind||'');if(id){artifactRevisions.set(id,revision);tableLifetimes.delete(id);}if(key)kindRevisions.set(key,(kindRevisions.get(key)||0)+1);updateBufferRevisions(a,null,revision);updateLineageEdges(id,a?.lineage?.parents,[]);noteTableCommit(a,null,revision);}}if(removed.length){if(removed.length===1)emit('remove',removed[0]);else emit('clear',null,{ids:removed.map(a=>a.id)});}},
       onReadOnlyTableCommits(fn){
         if(typeof fn!=='function')throw new TypeError('Committed table listener required.');
         tableCommitListeners.add(fn);

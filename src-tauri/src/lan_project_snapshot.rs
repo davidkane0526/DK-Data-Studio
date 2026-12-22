@@ -24,7 +24,7 @@ fn id(s: &str) -> bool {
 fn label(s: &str, max: usize) -> bool {
     s.chars().count() <= max && !s.chars().any(char::is_control)
 }
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Column {
     id: String,
@@ -37,6 +37,8 @@ struct Table {
     id: String,
     name: String,
     revision: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    lifetime: Option<u64>,
     row_count: u64,
     omitted_column_count: u64,
     columns: Vec<Column>,
@@ -57,13 +59,89 @@ struct Workflow {
 }
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct Catalog {
+pub(crate) struct Catalog {
     project_id: String,
     tables: Vec<Table>,
     #[serde(default)]
     workflows: Vec<Workflow>,
 }
+// Explicit one-table approval. Neither a reused artifact ID nor a later
+// table revision can increase the initial rows or change the selected schema.
+#[derive(Clone)]
+pub(crate) struct ApprovedTable(Table);
+impl ApprovedTable {
+    pub(crate) fn id(&self) -> &str {
+        &self.0.id
+    }
+    pub(crate) fn rows(&self) -> u64 {
+        self.0.row_count
+    }
+    pub(crate) fn display_name(&self) -> &str {
+        if self.0.name.trim().is_empty() {
+            &self.0.id
+        } else {
+            &self.0.name
+        }
+    }
+    pub(crate) fn matches_header(&self, raw: &str, revision: Option<u64>) -> bool {
+        serde_json::from_str::<Table>(raw).is_ok_and(|row| {
+            self.matches(&row) && revision.is_none_or(|expected| expected == row.revision)
+        })
+    }
+    fn matches(&self, row: &Table) -> bool {
+        self.0.id == row.id
+            && self.0.lifetime.is_some()
+            && self.0.lifetime == row.lifetime
+            && self.0.row_count == row.row_count
+            && self.0.columns == row.columns
+            && self.0.omitted_column_count == row.omitted_column_count
+            && self.0.name == row.name
+            && self.0.revision <= row.revision
+            && row.revision <= MAX_SAFE
+    }
+}
 impl Catalog {
+    pub(crate) fn for_analysis(raw: &[u8], project: &str) -> Option<Self> {
+        if raw.len() > MAX_CATALOG_BYTES {
+            return None;
+        }
+        let catalog: Self = serde_json::from_slice(raw).ok()?;
+        catalog.validate(project).then_some(catalog)
+    }
+    pub(crate) fn restrict_to(&mut self, approved: &ApprovedTable) -> bool {
+        self.tables.retain(|table| approved.matches(table));
+        self.tables.len() == 1
+    }
+    pub(crate) fn exact_revision(&self, artifact: &str) -> Option<u64> {
+        self.tables
+            .iter()
+            .find(|table| table.id == artifact)
+            .map(|t| t.revision)
+    }
+    pub(crate) fn first_view_table(&self) -> Option<ApprovedTable> {
+        self.tables
+            .iter()
+            .find(|table| {
+                (1..=10_000).contains(&table.row_count)
+                    && table
+                        .lifetime
+                        .is_some_and(|id| id > 0 && id <= table.revision)
+            })
+            .cloned()
+            .map(ApprovedTable)
+    }
+    pub(crate) fn first_sample_table(&self) -> Option<crate::lan_committed_mirror::Table> {
+        let row = self
+            .tables
+            .iter()
+            .find(|t| (1..=10_000).contains(&t.row_count) && t.columns.len() <= 32)?;
+        Some(crate::lan_committed_mirror::Table {
+            id: row.id.clone(),
+            revision: row.revision,
+            columns: row.columns.iter().map(|c| c.id.clone()).collect(),
+            rows: row.row_count.try_into().ok()?,
+        })
+    }
     fn validate(&self, project: &str) -> bool {
         let mut tables = HashSet::new();
         let mut flows = HashSet::new();
@@ -78,6 +156,7 @@ impl Catalog {
                     && tables.insert(t.id.as_str())
                     && label(&t.name, 120)
                     && t.revision <= MAX_SAFE
+                    && t.lifetime.is_none_or(|id| id > 0 && id <= t.revision)
                     && t.row_count <= MAX_SAFE
                     && t.omitted_column_count <= MAX_SAFE
                     && !t.columns.is_empty()
@@ -108,7 +187,7 @@ impl Catalog {
 }
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct Page {
+pub(crate) struct Page {
     artifact_id: String,
     revision: u64,
     start: u64,
@@ -392,4 +471,42 @@ mod tests {
         assert!(b.accept(&owner, req, PAGE, now).is_err());
         assert!(b.issue(&owner, "a", 2, 0, 1, now).is_err());
     }
+}
+
+#[cfg(test)]
+#[test]
+fn view_approval_rejects_same_id_resurrection_schema_or_scope_expansion() {
+    let raw = serde_json::json!({
+       "projectId":"p",
+       "tables":[{"id":"t","name":"Voltage","revision":4,"lifetime":2,"rowCount":2,"omittedColumnCount":0,
+                  "columns":[{"id":"v","name":"Voltage","unit":"V"}]}],
+       "workflows":[]
+    });
+    let initial = Catalog::for_analysis(raw.to_string().as_bytes(), "p").unwrap();
+    let view = initial.first_view_table().unwrap();
+    let baseline = &raw["tables"][0];
+    assert!(view.matches_header(&baseline.to_string(), Some(4)));
+    let mut next = baseline.clone();
+    next["revision"] = 5.into();
+    assert!(view.matches_header(&next.to_string(), Some(5)));
+    assert!(!view.matches_header(&next.to_string(), Some(4)));
+    for (name, replacement) in [
+        ("lifetime", 5.into()),
+        ("rowCount", 3.into()),
+        ("omittedColumnCount", 1.into()),
+        (
+            "columns",
+            serde_json::json!([{"id":"private","name":"Private","unit":"V"}]),
+        ),
+    ] {
+        let mut wrong = next.clone();
+        wrong[name] = replacement;
+        assert!(!view.matches_header(&wrong.to_string(), None), "{name}");
+    }
+    let mut replaced = raw.clone();
+    replaced["tables"][0] = next.clone();
+    replaced["tables"][0]["lifetime"] = 5.into();
+    assert!(!Catalog::for_analysis(replaced.to_string().as_bytes(), "p")
+        .unwrap()
+        .restrict_to(&view));
 }

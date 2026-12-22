@@ -97,6 +97,8 @@ pub enum Request {
     Rotate,
     Open,
     PrepareCurrentProject,
+    ShareCurrentProject,
+    StopCurrentProject,
 }
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -104,6 +106,9 @@ pub struct Status {
     running: bool,
     enabled: bool,
     can_open_browser: bool,
+    supports_current_project: bool,
+    can_share_current_project: bool,
+    sharing_current_project: bool,
     no_key: bool,
     port: u16,
     key: String,
@@ -213,6 +218,31 @@ pub async fn lan_web_service(
         #[cfg(not(windows))]
         return Err("当前平台未支持准备当前项目共享。".into());
     }
+    if matches!(&request, Request::ShareCurrentProject) {
+        #[cfg(windows)]
+        {
+            let (session, epoch)={
+                let active=lan.service.lock().await;
+                let session=active.as_ref().and_then(Service::project_session)
+                    .ok_or("请先用默认浏览器配对本机 127.0.0.1 服务（仅一个已配对浏览器）。")?;
+                (session,lan.project_pair_epoch.load(Ordering::Acquire))
+            };
+            let pairing_current=||!lan.retired.load(Ordering::Acquire)&&epoch==lan.project_pair_epoch.load(Ordering::Acquire);
+            if let Some(read)=crate::lan_project_native::open_view(&app,&window,pairing_current).await? {
+                let locked=lan.service.lock().await;
+                local_main(&window)?;
+                let Some(service)=locked.as_ref().filter(|s|pairing_current()&&s.project_session().as_deref()==Some(&session))
+                else {return Err("当前浏览器配对已变更。".into());};
+                let url=service.approve_project(&session,read)?;
+                if let Err(error)=open_browser(&url) {
+                    service.revoke_project();
+                    return Err(error);
+                }
+            }
+        }
+        #[cfg(not(windows))]
+        return Err("当前平台不支持本机工程共享。".into());
+    }
     let mut active = lan.service.lock().await;
     local_main(&window)?;
     if lan.retired.load(Ordering::Acquire) {
@@ -221,7 +251,13 @@ pub async fn lan_web_service(
     let addresses = interfaces();
     let mut error = String::new();
     match request {
-        Request::Status | Request::PrepareCurrentProject => (),
+        Request::Status | Request::PrepareCurrentProject | Request::ShareCurrentProject => (),
+        Request::StopCurrentProject => {
+            lan.revoke_project_transport();
+            #[cfg(windows)]
+            crate::lan_project_native::revoke(&app);
+            if let Some(service)=active.as_ref(){service.revoke_project();}
+        }
         Request::Open => {
             let url = active
                 .as_ref()
@@ -264,7 +300,16 @@ pub async fn lan_web_service(
                 let ip = address
                     .parse::<Ipv4Addr>()
                     .map_err(|_| "无效的 IPv4 地址。")?;
-                match Service::start(ip, port, no_key, assets(&app)).await {
+                #[cfg(windows)]
+                let scoped=crate::lan_project_native::mirror_selected();
+                #[cfg(not(windows))]
+                let scoped=false;
+                let started=if scoped {
+                    Service::start_for_scope(ip,port,no_key,assets(&app)).await
+                } else {
+                    Service::start(ip,port,no_key,assets(&app)).await
+                };
+                match started {
                     Ok(s)
                         if !lan.retired.load(Ordering::Acquire) && local_main(&window).is_ok() =>
                     {
@@ -284,6 +329,12 @@ pub async fn lan_web_service(
         running: active.is_some(),
         enabled: active.is_some(),
         can_open_browser: cfg!(windows),
+        #[cfg(windows)]
+        supports_current_project: crate::lan_project_native::mirror_selected(),
+        #[cfg(not(windows))]
+        supports_current_project: false,
+        can_share_current_project: active.as_ref().is_some_and(Service::project_transport_available),
+        sharing_current_project: active.as_ref().is_some_and(Service::project_active),
         no_key: active.as_ref().is_some_and(|s| s.open_access),
         port: active.as_ref().map(|s| s.port).unwrap_or(45910),
         key,

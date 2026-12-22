@@ -1,5 +1,6 @@
 // Static browser edition only. No desktop IPC, credentials, project files, or
 // filesystem reads are exposed by this listener.
+pub(crate) use current_project::{Projection, ProjectOutput, ProjectProvider};
 use http_body_util::{BodyExt, Full, Limited};
 use hyper::{
     body::{Bytes, Incoming},
@@ -23,7 +24,7 @@ use tokio::{
 };
 
 #[path = "lan_web_current_project.rs"]
-mod current_project;
+pub(crate) mod current_project;
 
 const MAX_CLIENTS: usize = 48;
 const PAIR_BUDGET: u16 = 24;
@@ -81,6 +82,7 @@ impl Pair {
 }
 impl Drop for Service {
     fn drop(&mut self) {
+        self.revoke_project();
         if let Some(task) = self.task.take() {
             task.abort();
         }
@@ -111,6 +113,39 @@ impl Service {
         Self::start_inner(address, port, open_access, assets, None, #[cfg(test)] None).await
     }
 
+    pub(crate) async fn start_for_scope(address: Ipv4Addr, port: u16, open_access: bool, assets: Assets) -> Result<Self, String> {
+        let project = (address == Ipv4Addr::LOCALHOST && !open_access)
+            .then(||Arc::new(current_project::CurrentProject::default()));
+        Self::start_inner(address,port,open_access,assets,project,#[cfg(test)] None).await
+    }
+
+    pub(crate) fn project_transport_available(&self)->bool { self.current_project.is_some() }
+
+    pub(crate) fn project_active(&self) -> bool {
+        self.current_project.as_ref().is_some_and(|p|p.active())
+    }
+
+    pub(crate) fn project_session(&self) -> Option<String> {
+        self.current_project.as_ref()?;
+        let pair=self.pair.lock().ok()?;
+        if pair.sessions.len()!=1{return None;}
+        pair.sessions.iter().next().cloned()
+    }
+
+    pub(crate) fn approve_project(&self, session:&str, provider:ProjectProvider) -> Result<String,String> {
+        let project=self.current_project.as_ref().ok_or("仅支持已配对的本机回环地址。")?;
+        let key=project.approve(&self.pair,session,provider).ok_or("当前浏览器配对已变更。")?;
+        let expiry=Arc::downgrade(project);
+        tokio::spawn(async move {
+            tokio::time::sleep(current_project::VIEW_TTL).await;
+            if let Some(project)=expiry.upgrade(){project.prune();}
+        });
+        Ok(format!("{}desktop-project#view={key}",self.browser_url()?))
+    }
+
+    pub(crate) fn revoke_project(&self) {
+        if let Some(project)=&self.current_project { project.revoke(); }
+    }
     async fn start_inner(
         address: Ipv4Addr,
         port: u16,
@@ -172,6 +207,7 @@ impl Service {
         })
     }
     pub async fn shutdown(mut self) {
+        self.revoke_project();
         if let Some(task) = self.task.take() {
             task.abort();
             let _ = task.await;
@@ -349,8 +385,19 @@ async fn route(
             return Ok(fixture.handle(&request, &pair, token.as_deref(), open_access).await);
         }
     }
-    if let Some(project) = current_project.filter(|_| current_project::project_path(request.uri().path())) {
-        return Ok(project.handle(&request, &pair, open_access, address, token.as_deref()).await);
+    if let Some(project) = &current_project {
+        let path=request.uri().path();
+        if request.method()==Method::GET && !open_access && address.is_loopback() {
+            if path=="/desktop-project" {
+                return Ok(reply(StatusCode::OK,"text/html; charset=utf-8",include_str!("lan-current-project.html")));
+            }
+            if path=="/desktop-project-view.js" {
+                return Ok(reply(StatusCode::OK,"application/javascript; charset=utf-8",include_str!("lan-current-project.js")));
+            }
+        }
+        if current_project::project_path(path) {
+            return Ok(project.handle(&request, &pair, open_access, address, token.as_deref()).await);
+        }
     }
     let authorized = open_access
         || token
@@ -420,6 +467,7 @@ async fn route(
         (&Method::POST, "/api/logout") => {
             if let (Some(token), Ok(mut p)) = (token, pair.lock()) {
                 p.sessions.remove(&token);
+                if let Some(project)=&current_project {project.revoke_session(&token);}
             }
             let mut res = reply(StatusCode::OK, "application/json", r#"{"ok":true}"#);
             res.headers_mut().insert(
