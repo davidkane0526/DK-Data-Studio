@@ -12,7 +12,8 @@
   const BOOT_STATE_KEY='dkds.theme-boot.v1';
   const CHANNEL_NAME='dkds-appearance-v1';
   const VALID=new Set(['light','dark']);
-  const native=window.electronAPI||null;
+  const native=window.DKDSTauriAppearance||window.electronAPI||null;
+  const nativeTauri=Boolean(window.DKDSTauriAppearance);
   const profiles=new Map();
   let channel=null;
   let nativeOff=null;
@@ -238,12 +239,15 @@
     if(persist){try{localStorage.setItem(STORAGE_KEY,next);}catch{}}
     else if(!canPreservePendingBoot(next))persistBootState(next);
     if(broadcast){try{channel?.postMessage?.({theme:next,preferredProfile,activeProfile});}catch{}}
-    if(nativeSync){try{void native?.appearanceSetTheme?.(next);}catch{}}
+    if(nativeSync){try{Promise.resolve(native?.appearanceSetTheme?.(next)).catch(()=>{});}catch{}}
     if(previous!==next)publishThemeRevision('mode',{previous});
     if(emit&&(previous!==next)){try{globalThis.dispatchEvent(new CustomEvent('dkds:theme-changed',{detail:{theme:next,previous,profile:activeProfile,tokens:snapshotTokens(),visualSynchronized:true,reason:'mode'}}));}catch{}}
     endVisualTransaction(transaction);return next;
   }
-  function set(theme){return apply(theme,{persist:true,emit:true,broadcast:true,nativeSync:true});}
+  function set(theme){
+    if(nativeTauri&&typeof native?.appearanceSetTheme!=='function')return current;
+    return apply(theme,{persist:true,emit:true,broadcast:true,nativeSync:true});
+  }
   function toggle(){return set(current==='dark'?'light':'dark');}
   function commitProfile(key,{emit=true,detail={}}={}){
     const next=profiles.has(key)?key:'builtin.default',previous=activeProfile,transaction=beginVisualTransaction();
@@ -272,14 +276,14 @@
   try{
     if(typeof BroadcastChannel==='function'){
       channel=new BroadcastChannel(CHANNEL_NAME);
-      channel.addEventListener('message',event=>{const next=String(event?.data?.theme||'').toLowerCase(),profile=String(event?.data?.preferredProfile||event?.data?.profile||'');let profileChanged=false;if(profile){preferredProfile=profile;try{localStorage.setItem(PROFILE_KEY,profile);}catch{}if(profiles.has(profile)){pendingProfile='';if(profile!==activeProfile)profileChanged=commitProfile(profile).changed;}else{pendingProfile=profile;if(activeProfile!=='builtin.default')profileChanged=commitProfile('builtin.default',{detail:{pending:profile}}).changed;}}if(VALID.has(next)&&next!==current)apply(next,{persist:true,emit:true});else if(profile&&!profileChanged&&profiles.has(profile)&&activeProfile===profile)refreshVisualComposition();});
+      channel.addEventListener('message',event=>{const next=String(event?.data?.theme||'').toLowerCase(),profile=String(event?.data?.preferredProfile||event?.data?.profile||'');let profileChanged=false;if(profile){preferredProfile=profile;try{localStorage.setItem(PROFILE_KEY,profile);}catch{}if(profiles.has(profile)){pendingProfile='';if(profile!==activeProfile)profileChanged=commitProfile(profile).changed;}else{pendingProfile=profile;if(activeProfile!=='builtin.default')profileChanged=commitProfile('builtin.default',{detail:{pending:profile}}).changed;}}if(!nativeTauri&&VALID.has(next)&&next!==current)apply(next,{persist:true,emit:true});else if(profile&&!profileChanged&&profiles.has(profile)&&activeProfile===profile)refreshVisualComposition();});
     }
   }catch{}
-  try{globalThis.addEventListener?.('storage',event=>{if(event?.key===STORAGE_KEY){const next=String(event.newValue||'').toLowerCase();if(VALID.has(next)&&next!==current)apply(next,{persist:false,emit:true});}else if(event?.key===PROFILE_KEY){const next=String(event.newValue||'').trim()||'builtin.default';preferredProfile=next;if(profiles.has(next)){pendingProfile='';if(next!==activeProfile)setProfile(next,{persist:false,broadcast:false});}else{pendingProfile=next;if(activeProfile!=='builtin.default')commitProfile('builtin.default',{detail:{pending:next}});}}});}catch{}
+  try{globalThis.addEventListener?.('storage',event=>{if(event?.key===STORAGE_KEY&&!nativeTauri){const next=String(event.newValue||'').toLowerCase();if(VALID.has(next)&&next!==current)apply(next,{persist:false,emit:true});}else if(event?.key===PROFILE_KEY){const next=String(event.newValue||'').trim()||'builtin.default';preferredProfile=next;if(profiles.has(next)){pendingProfile='';if(next!==activeProfile)setProfile(next,{persist:false,broadcast:false});}else{pendingProfile=next;if(activeProfile!=='builtin.default')commitProfile('builtin.default',{detail:{pending:next}});}}});}catch{}
   try{
-    if(typeof native?.onAppearanceThemeChanged==='function')nativeOff=native.onAppearanceThemeChanged(theme=>{const next=String(theme||'').toLowerCase();if(VALID.has(next)&&next!==current)apply(next,{persist:true,emit:true,broadcast:true});});
+    if(typeof native?.onAppearanceThemeChanged==='function')nativeOff=native.onAppearanceThemeChanged(theme=>{const next=String(theme||'').toLowerCase();if(VALID.has(next)&&next!==current)apply(next,{persist:!nativeTauri||typeof native?.appearanceSetTheme==='function',emit:true,broadcast:!nativeTauri});});
     if(typeof native?.appearanceGetTheme==='function'){
-      Promise.resolve(native.appearanceGetTheme()).then(remote=>{const next=String(remote||'').toLowerCase();if(bootTheme){if(next!==current)void native.appearanceSetTheme?.(current);}else if(VALID.has(next))apply(next,{persist:true,emit:true,broadcast:true});else void native.appearanceSetTheme?.(current);}).catch(()=>{});
+      Promise.resolve(native.appearanceGetTheme()).then(remote=>{const next=String(remote||'').toLowerCase();if(nativeTauri){if(VALID.has(next)&&next!==current)apply(next,{persist:typeof native?.appearanceSetTheme==='function',emit:true});return;}if(bootTheme){if(next!==current)void native.appearanceSetTheme?.(current);}else if(VALID.has(next))apply(next,{persist:true,emit:true,broadcast:true});else void native.appearanceSetTheme?.(current);}).catch(()=>{});
     }
   }catch{}
 

@@ -64,6 +64,10 @@ fn local_child(window: &WebviewWindow) -> Result<(), String> {
 }
 
 pub fn validate_tcp_child(window:&WebviewWindow)->Result<(),String>{
+    validate_owned_child(window)
+}
+
+pub fn validate_owned_child(window:&WebviewWindow)->Result<(),String>{
     local_child(window)?;
     let windows=window.state::<ActivityWindows>();
     let mut slot=windows.lock()?;
@@ -132,7 +136,9 @@ pub async fn activity_window_open(
     };
     let dimension = |key: &str| spec[key].as_u64().unwrap_or(0) as f64;
     let first_navigation = AtomicBool::new(true);
-    let result = WebviewWindowBuilder::new(&app, label.clone(), WebviewUrl::App(PAGE.into()))
+    let (builder,theme_revision)=crate::appearance_ipc::configure_child(&app,
+        WebviewWindowBuilder::new(&app, label.clone(), WebviewUrl::App(PAGE.into())));
+    let result = builder
         .title(format!("DK Data Studio · {}", spec["title"].as_str().unwrap_or("插件")))
         .inner_size(dimension("width"), dimension("height"))
         .min_inner_size(dimension("minWidth"), dimension("minHeight"))
@@ -143,9 +149,12 @@ pub async fn activity_window_open(
         .on_navigation(move |url| local_child_url(url) && first_navigation.swap(false, Ordering::AcqRel))
         .on_new_window(|_, _| NewWindowResponse::Deny)
         .build();
-    if let Err(error) = result {
-        windows.forget(&label);
-        return Err(error.to_string());
+    match result {
+        Ok(child) => crate::appearance_ipc::reconcile_child(&child,theme_revision),
+        Err(error) => {
+            windows.forget(&label);
+            return Err(error.to_string());
+        }
     }
     Ok(json!({"label":label,"reused":false}))
 }

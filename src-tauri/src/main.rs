@@ -44,6 +44,7 @@ mod ui_hot_payload;
 #[cfg(any(test, all(windows, target_arch = "x86_64", feature = "preview-updater")))]
 mod preview_update_payload;
 mod main_window_chrome;
+mod appearance_ipc;
 mod startup_trace;
 #[cfg(windows)]
 mod startup_cover;
@@ -217,6 +218,7 @@ fn main() {
             #[cfg(all(windows, target_arch = "x86_64", feature = "preview-updater"))]
             preview_update::register_if_configured(app.handle())?;
             startup_trace::mark("host-setup");
+            appearance_ipc::initialize(app.handle());
             plugin_resource::start(app.handle().clone());
             #[cfg(windows)]
             startup_cover::cancel_timer();
@@ -248,6 +250,7 @@ fn main() {
         .manage(mcp_host::McpHost::default())
         .manage(lan_web_ipc::LanWeb::default())
         .manage(main_window_chrome::StartupChrome::new(launched))
+        .manage(appearance_ipc::NativeAppearance::default())
         .manage(screenshot_ipc::CaptureState::default())
         .manage(smb_files_ipc::SmbFiles::default())
         .manage(windows)
@@ -426,6 +429,7 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .invoke_handler(tauri::generate_handler![
+            appearance_ipc::appearance_get, appearance_ipc::appearance_set,
             lan_web_ipc::lan_web_service, preview_update::preview_update_status, preview_update::preview_update_download, preview_update::preview_update_request_install,
             ui_hot_ipc::ui_hot_status, ui_hot_ipc::ui_hot_check, ui_hot_ipc::ui_hot_css,
             diagnostics::diagnostics_save_report, diagnostics::diagnostics_open_folder,
