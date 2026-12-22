@@ -12,7 +12,7 @@ const expectedTag='dkds-tauri-preview-v',expectedPrefix='DK-Data-Studio-Tauri-Pr
 function validateChannel(){
   if(channel.applicationId!==base.identifier||channel.applicationId!=='com.dk.datastudio.tauripreview'||
      channel.index!==trustedIndex||channel.platform!=='windows-x86_64'||channel.releaseTagPrefix!==expectedTag||
-     channel.installerPrefix!==expectedPrefix||channel.state!=='awaiting-dedicated-signing')
+     channel.installerPrefix!==expectedPrefix||!['awaiting-dedicated-signing','active'].includes(channel.state))
     throw Error('Tauri preview channel identity changed');
 }
 function version(v){if(typeof v!=='string'||!VERSION.test(v))throw Error('Expected numeric Tauri release version');return v;}
@@ -50,9 +50,11 @@ function index({releaseVersion,artifact,signatureFile,publicKeyFile,publishedAt,
 
   const sig=envelope(signatureFile);
   // Fixed, reviewed verifier executable via locked crate; never a supplied command.
+  const verifyEnv={...process.env};
+  for(const key of ["GH_TOKEN","GITHUB_TOKEN","TAURI_SIGNING_PRIVATE_KEY","TAURI_SIGNING_PRIVATE_KEY_PATH","TAURI_SIGNING_PRIVATE_KEY_PASSWORD"])delete verifyEnv[key];
   const verifier=spawnSync('cargo',['run','--locked','--quiet','--manifest-path',
     path.join(root,'scripts/fixtures/tauri-preview-update-verifier/Cargo.toml'),'--',publicKeyFile,signatureFile,artifact,v],
-    {encoding:'utf8',timeout:120000,windowsHide:true});
+    {encoding:'utf8',timeout:120000,windowsHide:true,env:verifyEnv});
   if(verifier.error||verifier.status!==0||!verifier.stdout.includes('Tauri preview updater signature and version verified'))
     throw Error('Independent signature/version verification failed');
   return {version:v,pub_date:publishedAt,notes:String(notes).slice(0,1000),platforms:{

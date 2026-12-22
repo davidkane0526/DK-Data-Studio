@@ -1,0 +1,164 @@
+name: DKDS Tauri preview signed release
+on:
+  push:
+    branches: [feat/tauri-rust-desktop]
+# Explicit release marker only; an ordinary development push cannot publish.
+permissions:
+  contents: read
+concurrency:
+  group: dkds-tauri-preview-release
+  cancel-in-progress: false
+jobs:
+  package:
+    if: github.repository == 'davidkane0526/DK-Data-Studio' && contains(github.event.head_commit.message, '[tauri-preview-publish]')
+    environment: dkds-tauri-preview-release
+    runs-on: windows-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Prepare exact signed preview overlay
+        shell: pwsh
+        env:
+          DKDS_TAURI_UPDATER_PUBLIC_KEY_SHA256: ${{ vars.DKDS_TAURI_UPDATER_PUBLIC_KEY_SHA256 }}
+        run: |
+          node scripts/tauri-preview-release.cjs overlay "$env:RUNNER_TEMP/preview-overlay.json"
+          if ($LASTEXITCODE -ne 0) { throw "Dedicated public key and release request must be configured." }
+          npm install --ignore-scripts --no-package-lock --no-audit --no-fund
+          rustup toolchain install stable --profile minimal
+          npx --yes --package @tauri-apps/cli@2.12.1 tauri --version
+          node --test tests/tauri-preview-update-channel.test.cjs tests/tauri-preview-update-host.test.cjs tests/tauri-preview-release.test.cjs
+          if ($LASTEXITCODE -ne 0) { throw "Preview channel tests failed." }
+      - name: Build dedicated updater-capable preview (no private key)
+        shell: pwsh
+        env:
+          RUSTUP_TOOLCHAIN: stable
+          DKDS_TAURI_UPDATER_PUBLIC_KEY_SHA256: ${{ vars.DKDS_TAURI_UPDATER_PUBLIC_KEY_SHA256 }}
+        run: |
+          $version = node scripts/tauri-preview-release.cjs version
+          if ($LASTEXITCODE -ne 0) { throw "Invalid release request." }
+          # Tauri config pins the separate product, install identity, endpoint and public key.
+          npx --yes --package @tauri-apps/cli@2.12.1 tauri build --ci --no-sign --bundles nsis --config "$env:RUNNER_TEMP/preview-overlay.json" --features experimental-top,preview-updater
+          if ($LASTEXITCODE -ne 0) { throw "Signed preview build failed." }
+          $installers = @(Get-ChildItem "src-tauri/target/release/bundle/nsis/*-setup.exe" -File)
+          if ($installers.Count -ne 1) { throw "Expected one preview installer." }
+          $out = Join-Path $env:RUNNER_TEMP 'dkds-signed-preview'
+          New-Item -ItemType Directory -Path $out | Out-Null
+          $file = Join-Path $out "DK-Data-Studio-Tauri-Preview-Setup-$version-x64.exe"
+          Copy-Item -LiteralPath $installers[0].FullName -Destination $file
+      - name: Verify installer startup and uninstall on hosted runner
+        shell: pwsh
+        run: |
+          $installers = @(Get-ChildItem "src-tauri/target/release/bundle/nsis/*-setup.exe" -File)
+          if ($installers.Count -ne 1) { throw "Expected one preview installer." }
+          ./scripts/smoke-tauri-preview-installer.ps1 -Installer $installers[0].FullName
+      - name: Sign exact tested installer using dedicated secret
+        shell: pwsh
+        env:
+          DKDS_TAURI_UPDATER_PUBLIC_KEY_SHA256: ${{ vars.DKDS_TAURI_UPDATER_PUBLIC_KEY_SHA256 }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.DKDS_TAURI_UPDATER_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.DKDS_TAURI_UPDATER_PRIVATE_KEY_PASSWORD }}
+        run: |
+          if (-not $env:TAURI_SIGNING_PRIVATE_KEY -or -not $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD) { throw "Dedicated Tauri signing secrets missing." }
+          $version = node scripts/tauri-preview-release.cjs version
+          if ($LASTEXITCODE -ne 0) { throw "Invalid release request." }
+          $file = Join-Path $env:RUNNER_TEMP "dkds-signed-preview/DK-Data-Studio-Tauri-Preview-Setup-$version-x64.exe"
+          # Existing pinned CLI cache only. No build commands receive the private key.
+          $sign = & npx --offline --yes --package @tauri-apps/cli@2.12.1 tauri signer sign --app-version $version $file 2>&1
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath "$file.sig")) { throw "Tauri updater signing failed." }
+          # Never print signer stdout/stderr or private key data.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dkds-signed-tauri-preview
+          path: ${{ runner.temp }}/dkds-signed-preview/*
+          if-no-files-found: error
+          retention-days: 3
+  publish:
+    if: github.repository == 'davidkane0526/DK-Data-Studio' && contains(github.event.head_commit.message, '[tauri-preview-publish]')
+    needs: package
+    environment: dkds-tauri-preview-release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/download-artifact@v4
+        with:
+          name: dkds-signed-tauri-preview
+          path: ${{ runner.temp }}/dkds-signed-preview
+      - name: Install pinned verifier toolchain
+        run: rustup toolchain install stable --profile minimal
+      - name: Verify exact artifact and publish independent prerelease / index last
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DKDS_TAURI_UPDATER_PUBLIC_KEY_SHA256: ${{ vars.DKDS_TAURI_UPDATER_PUBLIC_KEY_SHA256 }}
+        run: |
+          node scripts/tauri-preview-release.cjs publish "$RUNNER_TEMP/dkds-signed-preview"
+
+  recover-index:
+    if: github.repository == 'davidkane0526/DK-Data-Studio' && contains(github.event.head_commit.message, '[tauri-preview-recover-index]') && !contains(github.event.head_commit.message, '[tauri-preview-publish]')
+    environment: dkds-tauri-preview-release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install pinned verifier toolchain
+        run: rustup toolchain install stable --profile minimal
+      - name: Recover index only from reviewed immutable published assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DKDS_TAURI_UPDATER_PUBLIC_KEY_SHA256: ${{ vars.DKDS_TAURI_UPDATER_PUBLIC_KEY_SHA256 }}
+        run: node scripts/tauri-preview-release.cjs recover-index "$RUNNER_TEMP/verified-existing-release"
+  disposable-release-rehearsal:
+    if: github.repository == 'davidkane0526/DK-Data-Studio' && contains(github.event.head_commit.message, '[tauri-preview-publish-proof]')
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Stage disposable signed-config build (not a release)
+        shell: pwsh
+        run: |
+          npm install --ignore-scripts --no-package-lock --no-audit --no-fund
+          rustup toolchain install stable --profile minimal
+          npx --yes --package @tauri-apps/cli@2.12.1 tauri --version
+          node scripts/prove-tauri-preview-release-build.cjs prepare "$env:RUNNER_TEMP/disposable-tauri-release-proof"
+          if ($LASTEXITCODE -ne 0) { throw "Disposable preview config failed." }
+          npx --offline --yes --package @tauri-apps/cli@2.12.1 tauri build --ci --no-sign --bundles nsis --config "$env:RUNNER_TEMP/disposable-tauri-release-proof/overlay.json" --features experimental-top,preview-updater
+          if ($LASTEXITCODE -ne 0) { throw "Disposable preview build failed." }
+      - name: Rehearse exact installer startup / uninstall and versioned signature
+        shell: pwsh
+        run: |
+          $installers = @(Get-ChildItem "src-tauri/target/release/bundle/nsis/*-setup.exe" -File)
+          if ($installers.Count -ne 1) { throw "Expected one disposable preview installer." }
+          ./scripts/smoke-tauri-preview-installer.ps1 -Installer $installers[0].FullName
+          node scripts/prove-tauri-preview-release-build.cjs sign "$env:RUNNER_TEMP/disposable-tauri-release-proof" $installers[0].FullName
+          if ($LASTEXITCODE -ne 0) { throw "Disposable release signing proof failed." }
+      - name: Remove disposable signer
+        if: always()
+        shell: pwsh
+        run: |
+          $root = [IO.Path]::GetFullPath($env:RUNNER_TEMP)
+          $target = [IO.Path]::GetFullPath((Join-Path $root 'disposable-tauri-release-proof'))
+          if ($target.StartsWith($root+[IO.Path]::DirectorySeparatorChar) -and (Test-Path -LiteralPath $target)) { Remove-Item -LiteralPath $target -Recurse -Force }

@@ -61,3 +61,37 @@ starts the requested restart path. New installer bytes are not accepted from JS.
 No previous project data is edited by the update. Actual signed installed-to-next
 upgrade, launcher failure and signed UI interaction remain to be verified in
 Windows; this source does not itself create a Releases feed or a private key.
+
+### Release workflow activation (one-time administrator setup)
+
+The dedicated branch workflow `.github/workflows/tauri-preview-release.yml`
+does not publish on ordinary pushes. The release request uses
+`updates/tauri-preview/signing-public-key.pub` (only the public key) and
+`release-request.json` containing `version` and `publicKeySha256` (SHA-256 of the
+UTF-8 base64 public-key text after trimming whitespace). Never commit a private
+key or password. Create a distinct, backed-up Tauri signer key; configure the
+GitHub **environment** `dkds-tauri-preview-release` with deployment branch limited
+to `feat/tauri-rust-desktop` and appropriate administrator/reviewer controls:
+
+- protected variable `DKDS_TAURI_UPDATER_PUBLIC_KEY_SHA256` (the reviewed public
+  fingerprint, distinct from source-controlled request; not a secret);
+- protected secrets `DKDS_TAURI_UPDATER_PRIVATE_KEY` and
+  `DKDS_TAURI_UPDATER_PRIVATE_KEY_PASSWORD`.
+
+The job builds with the pinned embedded public key and no private key. A separate
+step signs the exact tested installer bytes with the already cached Tauri CLI.
+The publisher independently re-verifies artifact and signed version against
+the pinned key, creates only a dedicated draft prerelease, checks asset state,
+publishes with repo-wide Latest false, verifies public downloads, and commits
+the manifest last with expected branch head. The same exact published bytes
+may resume a feed-only failure; if the branch advanced, reviewed
+`resumeCommit` and explicit `[tauri-preview-recover-index]` handle the immutable
+published release without replacing an artifact. No generic latest feed or
+Electron tag is used. The first regular publication is explicitly requested by
+`[tauri-preview-publish]` in the feature-branch commit; never add it to an
+ordinary development commit.
+
+`[tauri-preview-publish-proof]` runs a hosted rehearsal of the identical
+build/install/manual-sign recipe with a disposable key, no GitHub write token
+and no release/index mutation. Windows Authenticode assurance is separate and
+not implied by updater minisign signing.

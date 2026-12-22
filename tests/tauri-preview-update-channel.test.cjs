@@ -9,7 +9,8 @@ test('Tauri preview channel namespace cannot match Electron stable tags, install
  assert.match(api.channel.index,/\/updates\/tauri-preview\/latest\.json$/);
  assert.equal(api.installerName('0.1.1'),'DK-Data-Studio-Tauri-Preview-Setup-0.1.1-x64.exe');
  for(const value of ['3.72.83-a1300','0.1.-1','../latest','01.2.3'])assert.throws(()=>api.installerName(value));
- assert.notEqual(api.channel.state,'active');
+ assert(['awaiting-dedicated-signing','active'].includes(api.channel.state));
+ if(api.channel.state==='active')assert(fs.existsSync(path.join(__dirname,'../updates/tauri-preview/latest.json')));
 });
 test('without a valid public key no updater overlay or signed manifest can be staged',()=>{
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'dkds-channel-test-'));
