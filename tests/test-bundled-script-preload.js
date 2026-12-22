@@ -78,18 +78,27 @@ test('preload does not evaluate, and classic execution remains serial through re
  assert.equal(live.size,0);
 });
 
-test('generated plugin kernel evaluates completely and accepts the owner host configuration',()=>{
+test('generated plugin kernel evaluates, configures the owner, and reaches startup readiness',async()=>{
  const vm=require('node:vm');
  const {buildCompositionSource}=require('../scripts/generate-runtime-compositions');
  const {source}=buildCompositionSource('src/core/plugins/kernel');
- const window={},document={querySelector:()=>null,querySelectorAll:()=>[],addEventListener(){}};
+ const window={},document={querySelector:()=>null,querySelectorAll:()=>[],addEventListener(){},
+  body:{dataset:{},classList:{remove(){},add(){},toggle(){}}}};
+ const pending=[];
  // Evaluate the real generated composition, not just the helper in isolation:
  // an unresolved export can leave a partially installed public plugin API.
- vm.runInNewContext(source,{window,document,console},{filename:'generated/plugin-kernel.js'});
- const host={appearance:'fixture-only'},receipts=[];
+ vm.runInNewContext(source,{window,document,console,setTimeout:fn=>pending.push(fn)},{filename:'generated/plugin-kernel.js'});
+ const host={isAuxiliaryWindow:false},receipts=[];
  window.DKDSIO={configure:cfg=>receipts.push(cfg)};
  window.DKDSPlugins.configure(host);
  assert.equal(receipts[0],host);
- assert.equal(typeof window.DKDSPlugins.activateStartup,'function');
- assert.equal(typeof window.DKDSPlugins.loadBuiltinEntries,'function');
+ const plugins=window.DKDSPlugins,ready=[];
+ plugins.events.on('plugins:ready',event=>ready.push(event));
+ await plugins.loadBuiltinEntries([]); // The actual Chromium fixture exercises the full bundled index.
+ await plugins.activateStartup();
+ await plugins.ensureReady();
+ assert.equal(ready.length,1);
+ assert.equal(ready[0].deferred,false);
+ assert.equal(plugins.startupState().deferredPending,false);
+ assert.equal(plugins.startupState().errors.length,0);
 });
