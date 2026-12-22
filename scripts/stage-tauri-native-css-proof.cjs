@@ -22,7 +22,10 @@ const scheduler='setTimeout(()=>{void checkUpdatesOnStartup();},2000);';
 const count=installedRuntime.split(scheduler).length-1;
 if(count!==1||!installedRuntime.includes('Promise.allSettled([checkOnlineUpdate(),...(tauriUiHotEnabled?[checkUiHotUpdate()]:[])])'))
  throw Error('Automatic program/CSS startup scheduler changed; re-audit offline fixture');
-const offlineRuntime=installedRuntime.replace(scheduler,'/* Native signed-CSS fixture: suppress both automatic online startup checks. */');
+const offlineRuntime=installedRuntime.replace(scheduler,`/* Isolated signed fixture: run the original channel enablement only. It reads status; neither automatic check runs. */
+Object.defineProperty(window,'__dkdsSignedUpdaterEnableWitness',{
+ value:Promise.resolve().then(()=>enableTauriUpdateChannel())
+});`);
 if(offlineRuntime.includes(scheduler)||offlineRuntime.includes('void checkUpdatesOnStartup();'))
  throw Error('Unexpected additional automatic update invocation');
 fs.writeFileSync(stagedRuntime,offlineRuntime);

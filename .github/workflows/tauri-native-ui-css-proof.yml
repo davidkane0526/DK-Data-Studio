@@ -60,7 +60,8 @@ jobs:
                 if (-not $p.WaitForExit(60000)) { throw "Native CSS fixture timed out ($case)." }
                 $out = Get-Content -LiteralPath $stdout
                 $out | Write-Output
-                if ($p.ExitCode -ne 0 -or -not ($out -match "^PASS native UI CSS ${case}:")) {
+                if ($p.ExitCode -ne 0 -or -not ($out -match "^PASS native UI CSS ${case}:") -or
+                    -not ($out -match [regex]::Escape("PASS signed updater DOM idle v$version (no check or install)"))) {
                   Get-Content -LiteralPath $stderr | Write-Output
                   throw "Native CSS fixture failed ($case)."
                 }
