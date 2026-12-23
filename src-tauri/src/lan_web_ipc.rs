@@ -23,6 +23,11 @@ pub struct LanWeb {
     project_owner: Mutex<ProjectOwner>,
 }
 impl LanWeb {
+    #[cfg(all(windows,feature="top-ci"))]
+    pub(crate) fn hot_zero_other(&self)->Result<u32,String>{
+        let service=self.service.try_lock().map_err(|_|"Native LAN service transition not idle")?;
+        Ok(service.is_some() as u32)
+    }
     #[cfg(all(windows, target_arch="x86_64", feature="preview-updater"))]
     pub fn with_update_idle<T>(&self, f: impl FnOnce()->Result<T,String>) -> Result<T,String> {
         let _service = self.service.try_lock().map_err(|_|"局域网服务正在变更。".to_owned())?;
@@ -223,6 +228,8 @@ pub async fn lan_web_service(
     lan: State<'_, LanWeb>,
     request: Request,
 ) -> Result<Status, String> {
+    #[cfg(all(windows,feature="top-ci"))]
+    let _connectivity_admission=crate::connectivity_hot_idle::hosted_admit(&window,crate::connectivity_hot_idle::Operation::Other)?;
     local_main(&window)?;
     let mut private_project_link_copied=false;
     if let Request::StartPrivateProjectTransport{port,login}=&request {

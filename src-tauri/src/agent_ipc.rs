@@ -48,6 +48,8 @@ pub async fn agent_secret_save(
     endpoint: String,
     key: String,
 ) -> Result<(), String> {
+    #[cfg(all(windows,feature="top-ci"))]
+    let _connectivity_admission=crate::connectivity_hot_idle::hosted_admit(&window,crate::connectivity_hot_idle::Operation::Other)?;
     agent_secret::save(&root(&app, &window)?, &preset, &endpoint, key.trim())
 }
 
@@ -59,6 +61,8 @@ pub async fn agent_request(
     request: Request,
     events: Option<JavaScriptChannelId>,
 ) -> Result<Value, String> {
+    #[cfg(all(windows,feature="top-ci"))]
+    let _connectivity_admission=crate::connectivity_hot_idle::hosted_admit(&window,crate::connectivity_hot_idle::Operation::Ai)?;
     let root = root(&app, &window)?;
     let events: Option<Channel<Value>> =
         events.map(|id| id.channel_on(AsRef::<tauri::Webview>::as_ref(&window).clone()));
@@ -85,6 +89,8 @@ pub async fn agent_cancel(
     transport: State<'_, AgentTransport>,
     request_id: String,
 ) -> Result<bool, String> {
+    #[cfg(all(windows,feature="top-ci"))]
+    let _connectivity_admission=crate::connectivity_hot_idle::hosted_admit(&window,crate::connectivity_hot_idle::Operation::Ai)?;
     crate::local_main(&window)?;
     Ok(transport.cancel(&request_id))
 }

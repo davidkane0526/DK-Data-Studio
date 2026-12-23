@@ -91,6 +91,11 @@ fn reference(id: Option<&str>) -> Result<&str, String> {
 }
 
 impl AgentTransport {
+    #[cfg(all(windows,feature="top-ci"))]
+    pub(crate) fn hot_zero_requests(&self)->Result<u32,String>{
+        let state=self.state.try_lock().map_err(|_|"Native agent state not idle")?;
+        u32::try_from(state.running.len().saturating_add(state.uploads.len())).map_err(|_|"Native agent request count overflow".into())
+    }
     #[cfg(all(windows, target_arch="x86_64", feature="preview-updater"))]
     pub fn with_update_idle<T>(&self, f: impl FnOnce()->Result<T,String>) -> Result<T,String> {
         let _state = self.state.try_lock().map_err(|_|"AI 任务正在运行。".to_owned())?;

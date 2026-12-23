@@ -86,6 +86,8 @@ mod tcp_runtime;
 mod tcp_hot_adoption;
 #[cfg(any(test, feature = "top-ci"))]
 mod tcp_hot_receipt;
+#[cfg(any(test,feature="top-ci"))]
+mod connectivity_hot_idle;
 mod tcp_ipc;
 mod plugin_stage;
 mod plugin_stage_ipc;
@@ -242,6 +244,8 @@ fn main() {
     startup_trace::start(launched);
     let windows = window_catalog::WindowCatalog::bundled().expect("validate the bundled TOP catalog");
     let builder = tauri::Builder::default();
+    #[cfg(all(windows,feature="top-ci"))]
+    let builder = builder.manage(connectivity_hot_idle::Gate::default());
     #[cfg(all(windows, target_arch = "x86_64", feature = "preview-updater"))]
     let builder = builder.manage(preview_update::DownloadStage::default()).manage(ui_hot_ipc::UiHotState::default());
     #[cfg(windows)]

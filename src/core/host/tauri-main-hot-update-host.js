@@ -8,7 +8,7 @@ window.addEventListener('error',event=>trace('script-error',event.message||'unid
 window.addEventListener('unhandledrejection',event=>trace('unhandled-rejection',event.reason?.message||event.reason||'unidentified'));
 trace('bridge-loaded');
 let ownerController=null,candidateController=null,callback=null,currentOwner=null,bootstrap=null,published=false;
-let sourceConnection=null,sourceAccepted=null,sourceLeaseId=null,sourceOutcome=null,connectionReceipt=null;
+let sourceConnection=null,sourceAccepted=null,sourceLeaseId=null,sourceOutcome=null,connectionReceipt=null,connectivityWitness=null,connectivityOutcome=null;
 const canonical=value=>value===null||typeof value!=='object'?JSON.stringify(value):Array.isArray(value)?'['+value.map(canonical).join(',')+']':'{'+Object.keys(value).sort().map(k=>JSON.stringify(k)+':'+canonical(value[k])).join(',')+'}';
 const equal=(a,b)=>{try{return canonical(a)===canonical(b);}catch{return false;}};
 const clone=value=>JSON.parse(JSON.stringify(value));
@@ -55,13 +55,24 @@ async function reportReady(receipt){
 }
 async function runFixture(scope){
  if(!ownerController||bootstrap)throw Error('Main owner controller unavailable');
- trace('original-scope-start');const original=await rpc('old-scope',scope),owner=original?.owner||original;
+ trace('original-scope-start');
+ let original=null;
+ for(let i=0;i<20;i++){try{original=await rpc('old-scope',scope);break;}catch(error){
+   if(!String(error?.message||error).includes('Hosted connectivity resources not idle')||i===19)throw error;
+   await new Promise(resolve=>setTimeout(resolve,100));
+ }}
+ const owner=original?.owner||original;
+ if(original?.connectivityWitness){
+   connectivityWitness=clone(original.connectivityWitness);
+   if(window.DKDSPlugins?.manager?.get('builtin.connectivity-center')?.active!==true)throw Error('Actual connectivity provider not active');
+ }
  if(original?.connectionProof){sourceConnection=clone(original.connectionProof);sourceLeaseId=crypto.randomUUID();
    if(window.__dkdsMainFixture?.bindConnection?.(clone(sourceConnection))!==true)throw Error('Synthetic old connection facade missing');}
  let lease=dispatchOwner(owner,()=>ownerController.prepare(owner));
- if(lease?.ready===false&&!sourceConnection)lease=dispatchOwner(owner,()=>ownerController.prepare(owner));
+ if(lease?.ready===false&&!sourceConnection&&!connectivityWitness)lease=dispatchOwner(owner,()=>ownerController.prepare(owner));
  if(!lease?.ready||!same(lease.owner,owner)){
    if(sourceConnection)try{if(await rpc('connection-abort')===true){sourceOutcome='abort';if(lease?.leaseId)dispatchOwner(owner,()=>ownerController.release({owner,leaseId:lease.leaseId}));}}catch{}
+   if(connectivityWitness)try{if(await rpc('connectivity-abort')===true){connectivityOutcome='abort';if(lease?.leaseId)dispatchOwner(owner,()=>ownerController.release({owner,leaseId:lease.leaseId}));}}catch{}
    throw Error('Main cooperative lease refused '+JSON.stringify(lease));
  }
  const args={owner,leaseId:lease.leaseId};
@@ -85,6 +96,7 @@ async function runFixture(scope){
     trace('reload-request');await rpc('reload',{...proof,verified:true});
  }catch(error){
     if(sourceConnection)try{if(await rpc('connection-abort')===true)sourceOutcome='abort';}catch{}
+    if(connectivityWitness)try{if(await rpc('connectivity-abort')===true)connectivityOutcome='abort';}catch{}
     dispatchOwner(owner,()=>ownerController.release(args));throw error;
  }
 }
@@ -121,11 +133,19 @@ async function probeConnection(){
  if(!connectionReceipt||!published)return false;
  return await rpc('connection-probe',connectionReceipt)===true;
 }
+function readConnectivityReceipt(scope){
+ const w=connectivityWitness;
+ const current=()=>w&&currentOwner&&scope?.role==='main-connectivity'&&same(scope.owner,currentOwner)&&same(w.owner,currentOwner)&&equal(scope.provider,w.provider);
+ if(!current())return null;
+ return Object.freeze({readIdle:()=>current()?clone(w):null,verifyIdle:witness=>!!current()&&equal(w,witness),
+  canRelease:witness=>connectivityOutcome==='abort'&&!!current()&&equal(w,witness),canRetire:()=>false});
+}
 window.DKDSTauriMainHotUpdateHost=Object.freeze({
  getMainHotUpdateBootstrap:getBootstrap,
  currentMainHotUpdateCandidate:()=>bootstrap,
  currentMainHotUpdateOwner:()=>currentOwner,
  readMainHotUpdateConnectionReceipt:readConnectionReceipt,
+ readMainHotUpdateConnectivityReceipt:readConnectivityReceipt,
  probeFixtureConnection:probeConnection,
  hasFixtureConnection:()=>connectionReceipt!==null,
  configureMainHotUpdateOwner(c){if(ownerController)throw Error('Duplicate main owner controller');ownerController=c;},

@@ -73,6 +73,7 @@ try{
    throw proc.error;
  }assert.equal(proc.status,0);assert.match(proc.stdout,mode.endsWith('rollback')?/PASS native same-main rollback:/:/PASS native same-main hot update:/);
  if(mode.startsWith('receipt'))assert.match(proc.stdout,/PASS native private same-socket source\/candidate receipt and exact publication ACK/);
+ if(process.env.DKDS_MAIN_HOT_CONNECTIVITY_PROOF==='1')assert.match(proc.stdout,/PASS native connectivity provider zero-resource lease exact publication/);
  const store=path.join(qa,'plugin-installed',ID);
  assert.equal(fs.readFileSync(path.join(store,'.next-start'),'utf8'),hash(mode.endsWith('rollback')?old:next));
  assert.equal(hash(fs.readFileSync(path.join(store,hash(old)+'.dkplugin'))),hash(old));

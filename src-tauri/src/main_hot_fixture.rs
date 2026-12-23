@@ -21,11 +21,15 @@ const PREFIX:&str="dkds-main-hot-preview-";
 #[derive(Default)]
 pub struct Host(Mutex<Inner>);
 #[derive(Default)]
-struct Inner{old:Option<MainOwner>,preview:Option<MainOwner>,next:Option<MainOwner>,rollback:Option<MainOwner>,tx:Option<Transaction>,preview_label:Option<String>,nonce:Option<String>,failure:Option<String>,connection:Option<ConnectionProof>}
+struct Inner{old:Option<MainOwner>,preview:Option<MainOwner>,next:Option<MainOwner>,rollback:Option<MainOwner>,tx:Option<Transaction>,preview_label:Option<String>,nonce:Option<String>,failure:Option<String>,connection:Option<ConnectionProof>,connectivity:Option<crate::connectivity_hot_idle::Witness>}
 struct ConnectionProof{
  broker:Broker,grant:NativeGrant,opened:Value,settings:Value,witness:Option<Witness>,candidate:Option<Receipt>,server:Option<thread::JoinHandle<Vec<String>>>,probed:bool,
 }
 fn receipt_mode()->bool{std::env::var("DKDS_MAIN_HOT_RECEIPT_PROOF").as_deref()==Ok("1")}
+fn connectivity_mode()->bool{crate::connectivity_hot_idle::selected()}
+fn verify_connectivity(app:&AppHandle,row:&Inner)->bool{
+    row.connectivity.as_ref().is_none_or(|w|app.state::<crate::connectivity_hot_idle::Gate>().verify_idle(w,||crate::connectivity_hot_idle::hosted_snapshot(app)))
+}
 fn synthetic_exchange(id:&str,word:&str)->Result<crate::tcp_runtime::Exchange,String>{
  serde_json::from_value(json!({"sessionId":id,"base64":STANDARD.encode(format!("{word}\0")),"responseTerminator":"nul","readTimeoutMs":4000,"maxBytes":128})).map_err(error)
 }
@@ -109,7 +113,8 @@ pub fn rights_denied(app:&AppHandle,window:&WebviewWindow)->bool{
     let state=state(app);let Ok(row)=state.0.lock()else{return true};
     if window.label().starts_with(PREFIX){return true;}
     window.label()=="main"&&row.tx.as_ref().is_some_and(|tx|matches!(tx.journal().phase,Phase::Prepared|Phase::PreviewReady|Phase::ReloadArmed|Phase::Reloading|Phase::CommitPrepared|Phase::SelectorPublished|Phase::RollbackArmed|Phase::RollingBack|Phase::RollbackReady|Phase::RollbackLocalCommitted)||
-      row.connection.as_ref().is_some_and(|proof|!proof.published()))
+      row.connection.as_ref().is_some_and(|proof|!proof.published())||
+      row.connectivity.as_ref().is_some_and(|w|app.state::<crate::connectivity_hot_idle::Gate>().release_outcome(w)!=crate::connectivity_hot_idle::Release::Retired))
 }
 pub fn allowed_catalog(app:&AppHandle,window:&WebviewWindow)->bool{
     if !selected()||window.label()!="main"{return false;}
@@ -121,12 +126,14 @@ pub fn page_started(app:&AppHandle,label:&str,url:&tauri::Url){
     let state=state(app);let Ok(mut row)=state.0.lock()else{return};
     let Some(tx)=row.tx.as_ref()else{
         if let Some(proof)=row.connection.as_ref(){proof.broker.revoke();row.failure=Some("Unexpected main navigation during source socket reservation".into());}
+        if row.connectivity.is_some(){app.state::<crate::connectivity_hot_idle::Gate>().revoke();row.failure=Some("Unexpected main navigation during connectivity reservation".into());}
         return;
     };
     if !matches!(tx.journal().phase,Phase::ReloadArmed|Phase::RollbackArmed){
        if !matches!(tx.journal().phase,Phase::Committed|Phase::Aborted|Phase::RolledBack){
           row.failure=Some("Unexpected native main navigation".into());
           if let Some(proof)=row.connection.as_ref(){proof.broker.revoke();}
+          if row.connectivity.is_some(){app.state::<crate::connectivity_hot_idle::Gate>().revoke();}
           let _=app.state::<crate::plugin_install::InstalledPlugins>().main_fixture_visibility(false);
        }
        return;
@@ -135,7 +142,8 @@ pub fn page_started(app:&AppHandle,label:&str,url:&tauri::Url){
     let nonce=tx.journal().navigation_nonce.clone().unwrap_or_default();
     if url.path()!="/src/index.html"||url.query_pairs().find(|(k,_)|k=="dkdsMainHot").is_none_or(|(_,v)|v!=nonce.as_str()){
        row.failure=Some("Wrong native main navigation nonce".into());
-       if let Some(proof)=row.connection.as_ref(){proof.broker.revoke();}return;
+       if let Some(proof)=row.connection.as_ref(){proof.broker.revoke();}
+       if row.connectivity.is_some(){app.state::<crate::connectivity_hot_idle::Gate>().revoke();}return;
     }
     let result=(||{
         let old=row.old.clone().ok_or("Old main missing")?;let new=row.next.clone().ok_or("Successor missing")?;
@@ -189,12 +197,30 @@ pub async fn rpc(app:AppHandle,window:WebviewWindow,op:String,request:Value)->Re
         let field=|k:&str|request[k].as_str().filter(|s|!s.is_empty()&&s.len()<=128&&!s.chars().any(char::is_control)).map(str::to_owned).ok_or("Invalid old main fixture scope");
         let owner=MainOwner{plugin_id:ID.into(),owner_id:"main-workspace".into(),project_id:field("projectId")?,tab_id:field("tabId")?,
            activity_id:field("activityId")?,session_id:generation()?,document_generation:generation()?,version:"1.0.0".into()};
+        if receipt_mode()&&connectivity_mode(){return Err("Connected and zero-resource fixture modes are mutually exclusive".into());}
+        if connectivity_mode(){
+          let provider=crate::connectivity_hot_idle::Provider{plugin_id:"builtin.connectivity-center".into(),version:"1.2.12".into()};
+          let gate=app.state::<crate::connectivity_hot_idle::Gate>();
+          let witness=match gate.reserve(&owner,&provider,||crate::connectivity_hot_idle::hosted_snapshot(&app))?{
+             crate::connectivity_hot_idle::Reservation::Ready(w)=>w,
+             crate::connectivity_hot_idle::Reservation::Deferred=>return Err("Hosted connectivity resources not idle".into()),
+          };
+          row.old=Some(owner.clone());row.connectivity=Some(witness.clone());
+          println!("MAIN_HOT_CONNECTIVITY native zero-resource admission held");
+          return Ok(json!({"owner":owner,"connectivityWitness":witness}));
+        }
         row.old=Some(owner.clone());
         if receipt_mode(){
           let proof=ConnectionProof::create(&owner)?;
           let descriptor=proof.source_descriptor();row.connection=Some(proof);
           Ok(json!({"owner":owner,"connectionProof":descriptor}))
         }else{Ok(json!(owner))}
+      },
+      "connectivity-abort"=>{
+        if !connectivity_mode()||window.label()!="main"{return Err("Connectivity abort scope denied".into());}
+        let row=state.0.lock().map_err(|_|"Main fixture lock poisoned")?;
+        let witness=row.connectivity.as_ref().ok_or("Connectivity witness absent")?;
+        app.state::<crate::connectivity_hot_idle::Gate>().abort(witness)?;Ok(json!(true))
       },
       "connection-witness"=>{
         if window.label()!="main"||!receipt_mode(){return Err("Private witness source refused".into());}
@@ -219,7 +245,7 @@ pub async fn rpc(app:AppHandle,window:WebviewWindow,op:String,request:Value)->Re
         let root=root(&app)?;let builtins=builtins();
         let (label,profile,data_dir)={
           let mut row=state.0.lock().map_err(|_|"Main fixture lock poisoned")?;
-          if row.tx.is_some()||row.connection.as_ref().is_some_and(|proof|!proof.verify()){return Err("Duplicate main checkpoint or private socket witness stale".into());}
+          if row.tx.is_some()||row.connection.as_ref().is_some_and(|proof|!proof.verify())||!verify_connectivity(&app,&row){return Err("Duplicate main checkpoint or private socket witness stale".into());}
           let old=row.old.clone().ok_or("Old owner missing")?;
           if serde_json::from_value::<MainOwner>(request["owner"].clone()).ok().as_ref()!=Some(&old){return Err("Old owner checkpoint stale".into());}
           let lease=request["leaseId"].as_str().ok_or("Lease missing")?.to_owned();let receipt=request["receipt"].as_str().ok_or("Checkpoint receipt missing")?.to_owned();
@@ -273,7 +299,7 @@ pub async fn rpc(app:AppHandle,window:WebviewWindow,op:String,request:Value)->Re
         let nonce={
           let mut row=state.0.lock().map_err(|_|"Main fixture lock poisoned")?;
           let old=row.old.clone().ok_or("Old scope missing")?;
-          if row.connection.as_ref().is_some_and(|proof|!proof.verify()){return Err("Native private witness stale before reload".into());}
+          if row.connection.as_ref().is_some_and(|proof|!proof.verify())||!verify_connectivity(&app,&row){return Err("Native private witness stale before reload".into());}
           let tx=row.tx.as_mut().ok_or("Main transaction missing")?;
           if request["receipt"].as_str()!=Some(tx.journal().checkpoint_receipt.as_str())||request["leaseId"].as_str()!=Some(tx.journal().lease_id.as_str())||
             serde_json::from_value::<MainOwner>(request["owner"].clone()).ok().as_ref()!=Some(&old)||request["verified"]!=true{return Err("Old main checkpoint verification stale".into());}
@@ -326,6 +352,10 @@ pub async fn rpc(app:AppHandle,window:WebviewWindow,op:String,request:Value)->Re
           if let Some(proof)=row.connection.as_ref(){
             let receipt=proof.candidate.as_ref().ok_or("Private publication receipt missing")?;
             proof.broker.publish_ack(receipt)?;
+          }
+          if let Some(witness)=row.connectivity.as_ref(){
+            app.state::<crate::connectivity_hot_idle::Gate>().publish_successor(witness,&owner,||crate::connectivity_hot_idle::hosted_snapshot(&app))?;
+            println!("PASS native connectivity provider zero-resource lease exact publication");
           }
           row.preview_label.clone()
         };

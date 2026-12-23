@@ -57,6 +57,12 @@ impl TcpRuntime {
             "remoteAddress":remote.ip().to_string(),"remotePort":remote.port(),"interfaceName":binding.name,
             "networkMode":binding.mode,"routeStrategy":binding.strategy}))
     }
+    #[cfg(all(windows,feature="top-ci"))]
+    pub(crate) fn hot_zero_sessions(&self)->Result<u32,String>{
+        let _opening=self.1.try_lock().map_err(|_|"Native TCP open not idle")?;
+        let rows=self.0.try_lock().map_err(|_|"Native TCP sessions not idle")?;
+        u32::try_from(rows.len()).map_err(|_|"Native TCP session count overflow".into())
+    }
     #[cfg(any(test,feature="top-ci"))]
     pub(crate) fn owner_session_ids(&self,scope:&str)->Result<Vec<String>,String>{
         let rows=self.0.lock().map_err(|_|"TCP state unavailable.")?;

@@ -192,6 +192,16 @@ fn unavailable() -> String {
 }
 
 impl McpHost {
+    #[cfg(all(windows,feature="top-ci"))]
+    pub(crate) fn hot_zero_counts(&self)->Result<(u32,u32),String>{
+        let _serial=self.serial.try_lock().map_err(|_|"Native MCP transition not idle")?;
+        let state=self.state.try_lock().map_err(|_|"Native MCP state not idle")?;
+        if let Some(active)=state.active.as_ref(){
+            let pending=active.bridge.pending.try_lock().map_err(|_|"Native MCP requests not idle")?;
+            return Ok((1,u32::try_from(pending.len()).map_err(|_|"Native MCP request count overflow")?));
+        }
+        Ok((0,0))
+    }
     #[cfg(all(windows,feature="paired-peer"))]
     pub(crate) fn pairing_generation(&self)->Option<u64>{let s=self.state.lock().ok()?;s.attach.as_ref()?;s.inbox.as_ref()?;Some(s.revision)}
     #[cfg(all(windows, target_arch="x86_64", feature="preview-updater"))]

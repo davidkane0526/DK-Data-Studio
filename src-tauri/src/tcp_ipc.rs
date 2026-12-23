@@ -16,6 +16,8 @@ fn scope(window:&WebviewWindow)->Result<String,String>{
 #[tauri::command]
 pub async fn tcp_open(window:WebviewWindow,request:Open)->Result<Value,String>{
     let scope=scope(&window)?;
+    #[cfg(all(windows,feature="top-ci"))]
+    let _connectivity_admission=crate::connectivity_hot_idle::hosted_admit(&window,crate::connectivity_hot_idle::Operation::Tcp)?;
     let app=window.app_handle().clone();
     #[cfg(any(feature="top-ci",feature="dkts-shadow-ci"))]
     let fixture=Some(app.state::<crate::device_fixture::Fixture>().peer());
@@ -28,6 +30,8 @@ pub async fn tcp_open(window:WebviewWindow,request:Open)->Result<Value,String>{
 #[tauri::command]
 pub async fn tcp_exchange(window:WebviewWindow,request:Exchange)->Result<Value,String>{
     let scope=scope(&window)?;
+    #[cfg(all(windows,feature="top-ci"))]
+    let _connectivity_admission=crate::connectivity_hot_idle::hosted_admit(&window,crate::connectivity_hot_idle::Operation::Tcp)?;
     let app=window.app_handle().clone();
     tauri::async_runtime::spawn_blocking(move||app.state::<TcpRuntime>().exchange(&scope,request))
         .await.map_err(|_|"TCP exchange worker failed.".to_owned())?
@@ -40,5 +44,7 @@ pub struct Close{session_id:String}
 #[tauri::command]
 pub async fn tcp_close(window:WebviewWindow,request:Close)->Result<bool,String>{
     let scope=scope(&window)?;
+    #[cfg(all(windows,feature="top-ci"))]
+    let _connectivity_admission=crate::connectivity_hot_idle::hosted_admit(&window,crate::connectivity_hot_idle::Operation::Tcp)?;
     window.state::<TcpRuntime>().close(&scope,&request.session_id)
 }

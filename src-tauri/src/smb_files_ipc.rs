@@ -23,6 +23,9 @@ struct Inner {
     busy: AtomicBool,
 }
 impl SmbFiles {
+    #[cfg(all(windows,feature="top-ci"))]
+    pub(crate) fn hot_zero_operations(&self)->u32{self.0.busy.load(Ordering::Acquire) as u32}
+
     pub fn reset(&self) {
         if let Ok(mut chosen) = self.0.selected.lock() {
             self.0.generation.fetch_add(1, Ordering::AcqRel);
@@ -263,6 +266,8 @@ pub async fn smb_pick_folder(
     window: WebviewWindow,
     smb: State<'_, SmbFiles>,
 ) -> Result<Option<Chosen>> {
+    #[cfg(all(windows,feature="top-ci"))]
+    let _connectivity_admission=crate::connectivity_hot_idle::hosted_admit(&window,crate::connectivity_hot_idle::Operation::Smb)?;
     local_main(&window)?;
     if !cfg!(windows) {
         return Err("系统 SMB 文件选择仅支持 Windows。".into());
@@ -292,6 +297,8 @@ pub async fn smb_list_folder(
     smb: State<'_, SmbFiles>,
     path: String,
 ) -> Result<Vec<Entry>> {
+    #[cfg(all(windows,feature="top-ci"))]
+    let _connectivity_admission=crate::connectivity_hot_idle::hosted_admit(&window,crate::connectivity_hot_idle::Operation::Smb)?;
     local_main(&window)?;
     let guard = smb.start()?;
     let page = smb.0.generation.load(Ordering::Acquire);
@@ -311,6 +318,8 @@ pub async fn smb_read_files(
     smb: State<'_, SmbFiles>,
     paths: Vec<String>,
 ) -> Result<Vec<RemoteFile>> {
+    #[cfg(all(windows,feature="top-ci"))]
+    let _connectivity_admission=crate::connectivity_hot_idle::hosted_admit(&window,crate::connectivity_hot_idle::Operation::Smb)?;
     local_main(&window)?;
     let guard = smb.start()?;
     let page = smb.0.generation.load(Ordering::Acquire);

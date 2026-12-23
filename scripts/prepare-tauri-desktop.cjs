@@ -7,6 +7,8 @@ const {stageBuiltinPluginExports}=require('./tauri-plugin-export.cjs');
 const stageLanQr=require('./stage-tauri-lan-qr.cjs');
 const root=path.resolve(__dirname,'..'),dist=path.join(root,'dist'),out=path.join(dist,'tauri-web');
 const minimalMainHot=process.env.DKDS_MAIN_HOT_FIXTURE_MINIMAL==='1';
+const mainHotConnectivity=process.env.DKDS_MAIN_HOT_CONNECTIVITY_PROOF==='1';
+if(mainHotConnectivity&&!minimalMainHot)throw Error('Connectivity proof requires isolated minimal main fixture');
 if(minimalMainHot&&(process.platform!=='win32'||process.env.GITHUB_ACTIONS!=='true'||process.env.RUNNER_ENVIRONMENT!=='github-hosted'||process.env.DKDS_TAURI_TOP_PREVIEW!=='1'))throw Error('Main hot fixture requires isolated hosted Windows TOP build');
 const mainHotBridge=path.join(root,'src/core/host/tauri-main-hot-update-host.js');
 if(fs.existsSync(dist)&&fs.lstatSync(dist).isSymbolicLink())throw Error('Refusing a symbolic-link build directory.');
@@ -89,8 +91,13 @@ try{
   // Deliberately minimal hosted fixture only: every active executable must
   // explicitly cooperate. Do not suppress real builtin leases in a normal build.
   if(minimalMainHot){
-    const meta={schema:1,appVersion:String(JSON.parse(fs.readFileSync(path.join(root,'package.json'))).version),count:0,catalogDigest:createHash('sha256').update('[]').digest('hex')};
-    fs.writeFileSync(path.join(temp,'src/generated/plugin-index.js'),'// Hosted minimal main-hot fixture, not a product catalog\nObject.defineProperty(window,"DKDS_EXTERNAL_UPGRADES",{value:Object.freeze([])});\nwindow.DKDS_BUILTIN_PLUGIN_INDEX_META=Object.freeze('+JSON.stringify(meta)+');\nwindow.DKDS_BUILTIN_PLUGINS=[];window.DKDS_BUILTIN_PLUGIN_ENTRIES=[];\n');
+    // Include the actual audited connectivity provider only for the separate
+    // zero-resource native proof; all other synthetic proofs remain empty.
+    const rows=mainHotConnectivity?require('./generate-plugin-index').buildPluginIndexSource().plugins.filter(row=>row.id==='builtin.connectivity-center'):[];
+    if(mainHotConnectivity&&(rows.length!==1||rows[0].manifest.version!=='1.2.12'))throw Error('Exact connectivity fixture provider version missing');
+    const entries=rows.map(row=>row.entry);
+    const meta={schema:1,appVersion:String(JSON.parse(fs.readFileSync(path.join(root,'package.json'))).version),count:rows.length,catalogDigest:createHash('sha256').update(JSON.stringify(rows)).digest('hex')};
+    fs.writeFileSync(path.join(temp,'src/generated/plugin-index.js'),'// Hosted minimal main-hot fixture, not a product catalog\nObject.defineProperty(window,"DKDS_EXTERNAL_UPGRADES",{value:Object.freeze([])});\nwindow.DKDS_BUILTIN_PLUGIN_INDEX_META=Object.freeze('+JSON.stringify(meta)+');\nwindow.DKDS_BUILTIN_PLUGINS='+JSON.stringify(rows)+';window.DKDS_BUILTIN_PLUGIN_ENTRIES='+JSON.stringify(entries)+';\n');
   }
   stageBuiltinWindowCatalog(root,temp,dist);
   stageBuiltinPluginExports(root,temp,dist);

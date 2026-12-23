@@ -212,13 +212,14 @@ jobs:
   native-main-hot-proof:
     # This separate build has a deliberately minimal synthetic plugin catalog.
     # No product build or installer is generated or uploaded by this job.
-    if: github.ref == 'refs/heads/feat/tauri-rust-desktop' && github.event_name == 'push' && (contains(github.event.head_commit.message, '[tauri-main-hot-proof]') || contains(github.event.head_commit.message, '[tauri-main-hot-receipt-proof]'))
+    if: github.ref == 'refs/heads/feat/tauri-rust-desktop' && github.event_name == 'push' && (contains(github.event.head_commit.message, '[tauri-main-hot-proof]') || contains(github.event.head_commit.message, '[tauri-main-hot-receipt-proof]') || contains(github.event.head_commit.message, '[tauri-main-hot-connectivity-proof]'))
     runs-on: windows-latest
     timeout-minutes: 20
     env:
       DKDS_TAURI_TOP_PREVIEW: '1'
       DKDS_MAIN_HOT_FIXTURE_MINIMAL: '1'
       DKDS_MAIN_HOT_RECEIPT_PROOF: ${{ contains(github.event.head_commit.message, '[tauri-main-hot-receipt-proof]') && '1' || '0' }}
+      DKDS_MAIN_HOT_CONNECTIVITY_PROOF: ${{ contains(github.event.head_commit.message, '[tauri-main-hot-connectivity-proof]') && '1' || '0' }}
     steps:
       - uses: actions/checkout@v4
         with:
