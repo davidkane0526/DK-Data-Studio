@@ -12,11 +12,12 @@ const sameWorkspace=(a,b)=>['pluginId','ownerId','projectId','tabId','activityId
 const targetReasons=new Set(['OWNER_SCOPE','RECOVERY_UNAVAILABLE','RECOVERY_FAILED','RECOVERY_LOADING','RECOVERY_PENDING_OTHER_PROJECT','RECOVERY_WRITE_PENDING','RECOVERY_JOURNAL_PENDING','UNARCHIVED_RUN','AI_SESSION','EDITOR_TRANSACTION','UNDO_HISTORY','INSTRUMENT_UI_BUSY','DIRTY_DRAFT','FOCUSED_EDIT','RUNTIME_BUSY']);
 const transientTargetReasons=new Set(['RECOVERY_LOADING','RECOVERY_WRITE_PENDING','RECOVERY_JOURNAL_PENDING','INSTRUMENT_UI_BUSY','RUNTIME_BUSY']);
 function providerRefusal(lease,status){
- return lease?.providerId==='builtin.status-monitor'&&lease?.providerReason==='STATUS_POLL_INFLIGHT'?{providerId:lease.providerId,providerReason:lease.providerReason,providerRetryable:lease.providerRetryable===true&&status?.reserved===false}:{};
+ const known=lease?.providerId==='builtin.status-monitor'&&lease.providerReason==='STATUS_POLL_INFLIGHT'||lease?.providerId==='builtin.connectivity-center'&&['local-operations-in-flight','local-callbacks-pending'].includes(lease.providerReason);
+ return known?{providerId:lease.providerId,providerReason:lease.providerReason,providerRetryable:lease.providerRetryable===true&&status?.reserved===false&&!status?.localPending}:{};
 }
 function targetRefusal(owner,lease,status){
  if(owner?.pluginId!=='com.dkts.keithley-4200'||!targetReasons.has(lease?.targetReason))return {};
- return {targetReason:lease.targetReason,targetRetryable:lease.targetRetryable===true&&status?.reserved===false&&transientTargetReasons.has(lease.targetReason)};
+ return {targetReason:lease.targetReason,targetRetryable:lease.targetRetryable===true&&status?.reserved===false&&!status?.localPending&&transientTargetReasons.has(lease.targetReason)};
 }
 function create({BrowserWindow,mainWindow,entry,preload,appRoot,ownerTransport,registry,allowSynthetic=()=>false,bootDocument=async()=>{},commitSelection=()=>true,beforeFinalize=()=>true,connectionHooks=null,publicationHooks=null,requiresLocalPreflight=false,nonce=crypto.randomUUID,timeoutMs=5000}){
  if(publicationHooks&& !['begin','arm','finalize','authorityAllows','acknowledgeLive','cancelOld','acknowledgeOld'].every(k=>typeof publicationHooks[k]==='function'))throw Error('Incomplete signed global publication hooks.');

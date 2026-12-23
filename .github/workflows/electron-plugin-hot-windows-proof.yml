@@ -61,3 +61,40 @@ jobs:
           Invoke-Proof 'tests/fixtures/electron-main-connected-product-hot-proof.cjs' 'WINDOWS ELECTRON REAL CONNECTED MAIN PRODUCT HOT PROOF PASS: rollback' '--rollback'
           Invoke-Proof 'tests/fixtures/electron-native-selector-lock-proof.cjs' 'WINDOWS ELECTRON SELECTOR PROCESS LOCK PROOF PASS:'
           Invoke-Proof 'tests/fixtures/electron-official-startup-recovery-proof.cjs' 'WINDOWS ELECTRON SIGNED GLOBAL STARTUP RECOVERY PROOF PASS:'
+
+  electron-packaged-hot-proof:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-audit --no-fund
+      - run: npm run runtime:build
+      - run: npm run styles:build && npm run brand:assets && npm run sdk:authoring && npm run plugin:index && npm run plugin:validate
+      - name: Exact actual DKTS source and hosted packaged derivative only
+        shell: pwsh
+        run: |
+          Remove-Item Env:ELECTRON_OVERRIDE_DIST_PATH -ErrorAction SilentlyContinue
+          $expectedVersion = (& node -p "require('electron/package.json').version").Trim()
+          $actualVersion = @(& .\node_modules\.bin\electron.cmd --version)
+          if ($LASTEXITCODE -ne 0 -or -not ($actualVersion -contains "v$expectedVersion")) { throw 'Exact installed Electron runtime unavailable.' }
+          $dktsSha = 'f1aa6c58c59db76e6b3cae2cfda08cec7602e7ab'
+          $proofRoot = Join-Path $env:RUNNER_TEMP ('dkts-packaged-hot-' + [guid]::NewGuid().ToString('N'))
+          New-Item -ItemType Directory -Path $proofRoot | Out-Null
+          $archive = Join-Path $proofRoot 'source.tar.gz'
+          Invoke-WebRequest -Uri "https://codeload.github.com/davidkane0526/DK-Test-Studio/tar.gz/$dktsSha" -OutFile $archive
+          tar -xzf $archive -C $proofRoot
+          if ($LASTEXITCODE -ne 0) { throw 'Exact DKTS source extraction failed.' }
+          $source = Join-Path $proofRoot "DK-Test-Studio-$dktsSha"
+          $stage = Join-Path $env:RUNNER_TEMP ('dkts-packaged-hot-' + [guid]::NewGuid().ToString('N'))
+          $lines = @(& node tests/fixtures/build-electron-packaged-dkts-hot-proof.cjs $source $stage)
+          $exit = $LASTEXITCODE
+          $lines | Write-Host
+          if ($exit -ne 0) { throw "Packaged DKTS proof failed: $exit" }
+          $markers = @($lines | Where-Object { $_.StartsWith('WINDOWS ELECTRON PACKAGED REAL SIGNED ROUTE PROOF PASS:', [StringComparison]::Ordinal) })
+          if ($markers.Count -ne 1) { throw 'Exact packaged proof marker missing.' }
+          Remove-Item -LiteralPath $proofRoot,$stage -Recurse -Force

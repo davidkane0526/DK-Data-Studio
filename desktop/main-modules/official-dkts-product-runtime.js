@@ -94,7 +94,7 @@ async function create({app,appRoot,productAppId,BrowserWindow,primary,packageRun
    let result;try{result=await applyPending();}catch(error){result={state:'reconcile-required',reason:String(error.message||error)};}
    // The old source keeps an active measurement or unsupported resource live.
    // Retry only exact bounded transient read/recovery reasons; no busy loop.
-   if(result.state==='deferred-active'&&((result.providerId==='builtin.status-monitor'&&result.providerReason==='STATUS_POLL_INFLIGHT'&&result.providerRetryable===true)||(result.targetRetryable===true&&targetTransient.has(result.targetReason)))&&job.attempts++<8){schedule(event,job);return;}
+   if(result.state==='deferred-active'&&((result.providerRetryable===true&&(result.providerId==='builtin.status-monitor'&&result.providerReason==='STATUS_POLL_INFLIGHT'||result.providerId==='builtin.connectivity-center'&&['local-operations-in-flight','local-callbacks-pending'].includes(result.providerReason)))||(result.targetRetryable===true&&targetTransient.has(result.targetReason)))&&job.attempts++<8){schedule(event,job);return;}
    const state=['applied','rollback','deferred-active','reconcile-required'].includes(result.state)?result.state:'deferred-active';
    lastOutcome={version:job.staged.revision.version,state};if(pending===job)job.result={...result,state};
    const target=primary()?.webContents;if(target&&!target.isDestroyed())try{target.send('plugins:officialDktsHotStatus',{version:job.staged.revision.version,state});}catch{}

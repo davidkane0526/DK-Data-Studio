@@ -109,3 +109,10 @@ test('failed isolated preview restores native old authority before releasing the
   assert.deepEqual(f.preflightCalls,['preflight','native-hold',...(connected?['native-abort']:[]),'ordinary','local-release']);
  }
 });
+
+test('only exact connectivity preflight transient reasons are retried after local/native clean release',async()=>{
+ for(const [providerId,providerReason,expected] of [['builtin.connectivity-center','local-operations-in-flight',true],['builtin.connectivity-center','local-callbacks-pending',true],['builtin.connectivity-center','local-ai-task-active',undefined],['foreign','local-operations-in-flight',undefined]]){
+  const f=fixture({busy:{ready:false,providerId,providerReason,providerRetryable:true}});
+  const result=await f.svc.apply(f.old,f.pending,f.oldDigest);assert.equal(result.providerRetryable,expected);assert.equal(f.main.loads,0);
+ }
+});
