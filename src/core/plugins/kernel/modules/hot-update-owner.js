@@ -36,7 +36,7 @@ function create({readBinding,inspect,lock,freeze,snapshot,nonce}){
   // failed. Keep the Core lifecycle lock until all inhibition is reconciled.
   for(const key of ['pluginRelease','uiRelease','unlock']){
    if(!row[key])continue;
-   try{synchronous(row[key]());row[key]=null;}
+   try{const result=synchronous(row[key]());if(key!=='uiRelease'&&result===false)throw Error('Owner release was refused.');row[key]=null;}
    catch(error){return {state:'reconcile-required',error:String(error)};}
   }
   lastReleased={owner:row.owner,leaseId:row.leaseId};held=null;
@@ -123,4 +123,4 @@ function bind(host){
  host.registerHotUpdateOwner(controller);
  return true;
 }
-module.exports=Object.freeze({create,bind});
+module.exports=Object.freeze({create,bind,capturePluginSlice});

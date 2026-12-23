@@ -22,7 +22,7 @@ function deactivate(id,options){return exclusiveLifecycle(id,()=>deactivateInter
 
 function configure(next){deps=next;return module.exports;}
 
-  function restorePluginProjectState(pluginId, data={}) {
+  function restorePluginProjectState(pluginId, data={}, {strict=false,requireSynchronous=false}={}) {
     const slices = projectSlices.get(pluginId);
     if (!slices) return false;
     let resetComplete=true;
@@ -37,9 +37,12 @@ function configure(next){deps=next;return module.exports;}
           if(typeof hooks.serialize==='function'&&(typeof hooks.reset!=='function'||typeof reset?.then==='function'))resetComplete=false;
           continue;
         }
-        if (typeof hooks.restore === 'function') hooks.restore(pluginData?.[key], { pluginData });
+        if (typeof hooks.restore === 'function') {
+          const restored=hooks.restore(pluginData?.[key], { pluginData });
+          if(requireSynchronous&&typeof restored?.then==='function')throw Error('Strict project restore must be synchronous.');
+        }
       }
-      catch (err) { resetComplete=false;console.error(`[DKDS plugin project restore:${pluginId}/${key}]`, err); }
+      catch (err) { resetComplete=false;if(strict)throw err;console.error(`[DKDS plugin project restore:${pluginId}/${key}]`, err); }
     }
     return resetComplete;
   }

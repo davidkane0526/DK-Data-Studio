@@ -25,4 +25,12 @@ function pluginHostView(){
   cachedSource=source;cachedView=Object.freeze(view);return cachedView;
 }
 function resetPluginHostView(){cachedSource=null;cachedView=null;}
-module.exports=Object.freeze({pluginHostView,resetPluginHostView});
+function runtimeFacts(){return Object.freeze({
+        appVersion:String(state.host?.appVersion||''),
+        isAuxiliaryWindow:!!state.host?.isAuxiliaryWindow,
+        isWebClient:!!state.host?.isWebClient,
+        get hotUpdateStaged(){return !!state.host?.hotUpdateStaged?.()},
+        supportsExistingDataProtection:typeof globalThis.window?.DKDSAutomationDataPolicy?.allows==='function'
+      });}
+module.exports=Object.freeze({pluginHostView,resetPluginHostView,runtimeFacts});
+

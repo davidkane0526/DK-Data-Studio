@@ -18,7 +18,7 @@ jobs:
           node-version: '22'
       - run: npm install --no-audit --no-fund
       - run: npm run runtime:build
-      - run: node --test tests/electron-plugin-hot-transaction.test.cjs tests/electron-dedicated-hot-owner.test.cjs tests/hot-update-owner.test.js tests/dedicated-hot-update-contract.test.js
+      - run: node --test tests/electron-plugin-hot-transaction.test.cjs tests/electron-dedicated-hot-owner.test.cjs tests/hot-update-owner.test.js tests/dedicated-hot-update-contract.test.js tests/hot-update-candidate.test.js tests/electron-isolated-hot-candidate.test.cjs
       - name: Real Electron context-isolated renderer and package CAS rollback
         shell: pwsh
         run: |
@@ -29,3 +29,8 @@ jobs:
         run: |
           & .\node_modules\.bin\electron.cmd tests/fixtures/electron-dedicated-owner-proof-main.cjs
           if ($LASTEXITCODE -ne 0) { throw 'Electron dedicated owner transport proof failed.' }
+      - name: Real Electron isolated synthetic candidate Ready, CAS, publish and rollback
+        shell: pwsh
+        run: |
+          & .\node_modules\.bin\electron.cmd tests/fixtures/electron-hot-candidate-proof-main.cjs
+          if ($LASTEXITCODE -ne 0) { throw 'Electron isolated candidate proof failed.' }

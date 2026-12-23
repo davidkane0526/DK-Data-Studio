@@ -7,7 +7,7 @@ function create(adapter){
  const running=new Map(),failedRelease=new Map();
  function releaseLease(owner,lease){
   if(typeof lease?.release!=='function'){running.delete(owner.pluginId);return true;}
-  try{lease.release();running.delete(owner.pluginId);failedRelease.delete(owner.pluginId);return true;}
+  try{const result=lease.release();if(result===false||typeof result?.then==='function')throw Error('Lease release was not synchronously acknowledged.');running.delete(owner.pluginId);failedRelease.delete(owner.pluginId);return true;}
   catch(error){failedRelease.set(owner.pluginId,{owner,lease,error:String(error)});return false;}
  }
  function retryRelease(owner){const item=failedRelease.get(owner?.pluginId);return !!item&&same(item.owner,owner)&&releaseLease(item.owner,item.lease);}

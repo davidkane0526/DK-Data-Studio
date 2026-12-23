@@ -14,8 +14,8 @@ function fixture(){
  const originalState={settings:{voltage:2,artifactId:'run-existing'},legacy:{preserve:true}};
  const originalArtifact={id:'run-existing',rows:[{current:3}]};
  const tab={id:owner.tabId,projectId:owner.projectId,pluginState:{[id]:originalState}};
- let nativeOwner=owner,revision=5,scope=[tab,originalArtifact],pending=false,acquiring=false,uiFrozen=false,gated=false,deactivations=0,controller;
- const instance={prepareHotUpdate(request){assert.deepEqual(request,owner);if(acquiring)return {ready:false};gated=true;return {ready:true,owner:request,release:()=>gated=false};},deactivate(){deactivations++;}};
+ let nativeOwner=owner,revision=5,scope=[tab,originalArtifact],pending=false,acquiring=false,uiFrozen=false,gated=false,deactivations=0,controller,refuseRelease=false;
+ const instance={prepareHotUpdate(request){assert.deepEqual(request,owner);if(acquiring)return {ready:false};gated=true;return {ready:true,owner:request,release:()=>{if(refuseRelease)return false;gated=false;return true;}};},deactivate(){deactivations++;}};
  const definition={manifest,packageSource:'builtin'};
  ctx.definitions.push(definition);ctx.active.set(id,{manifest,instance});ctx.projectSlices.set(id,new Map([['settings',{serialize:()=>({...originalState.settings})}]]));ctx.state.activeActivityId=owner.activityId;
  const host={isAuxiliaryWindow:true,registerHotUpdateOwner:c=>controller=c,getActiveProjectTab:()=>tab,
@@ -23,7 +23,7 @@ function fixture(){
   freezeHotUpdateOwner:()=>{uiFrozen=true;return()=>uiFrozen=false;}};
  ctx.state.host=host;assert.equal(bind(host),true);
  function clean(){ctx.definitions.splice(ctx.definitions.indexOf(definition),1);ctx.active.delete(id);ctx.projectSlices.delete(id);ctx.state.host=null;}
- return {id,owner,next,tab,originalState,originalArtifact,controller,clean,get gated(){return gated},get uiFrozen(){return uiFrozen},get deactivations(){return deactivations},get current(){return nativeOwner},selectNext:()=>nativeOwner=next,busy:()=>acquiring=true,unsettled:()=>pending=true,changeRevision:()=>revision++};
+ return {id,owner,next,tab,originalState,originalArtifact,controller,clean,get gated(){return gated},get uiFrozen(){return uiFrozen},get deactivations(){return deactivations},get current(){return nativeOwner},selectNext:()=>nativeOwner=next,busy:()=>acquiring=true,unsettled:()=>pending=true,changeRevision:()=>revision++,refuseRelease:value=>refuseRelease=value};
 }
 test('real Core admission refuses active acquisition and pending artifacts without deactivation',()=>{
  const f=fixture();try{f.busy();assert.equal(f.controller.prepare(f.owner).ready,false);assert.equal(f.gated,false);assert.equal(f.uiFrozen,false);assert.equal(f.deactivations,0);f.unsettled();assert.equal(f.controller.prepare(f.owner).ready,false);}finally{f.clean();}
@@ -55,5 +55,12 @@ test('real Core owner lease and project checkpoint drive synthetic isolated Read
   assert.equal((await coordinator.apply(f.owner,pending)).state,'applied');
   assert.deepEqual(candidateState,f.originalState);assert.strictEqual(f.tab.pluginState[f.id],f.originalState);
   assert.deepEqual(f.originalArtifact,{id:'run-existing',rows:[{current:3}]});assert.equal(discarded,false);assert.equal(f.deactivations,0);assert.equal(f.gated,false);assert.equal(f.uiFrozen,false);lifecycle.assertHotUnlocked(f.id);
+ }finally{f.clean();}
+});
+test('explicit false from owner release retains lifecycle lock until exact retry',()=>{
+ const f=fixture();try{
+  const lease=f.controller.prepare(f.owner);assert.equal(lease.ready,true);f.refuseRelease(true);
+  assert.equal(f.controller.release(lease).state,'reconcile-required');assert.equal(f.gated,true);assert.equal(f.uiFrozen,true);assert.throws(()=>lifecycle.assertHotUnlocked(f.id),/热更新/);
+  f.refuseRelease(false);assert.equal(f.controller.release(lease).state,'released');assert.equal(f.gated,false);assert.equal(f.uiFrozen,false);lifecycle.assertHotUnlocked(f.id);
  }finally{f.clean();}
 });

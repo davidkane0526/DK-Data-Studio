@@ -1,0 +1,86 @@
+'use strict';
+const assert=require('node:assert/strict'),test=require('node:test');
+const ctx=require('../src/core/plugins/kernel/modules/context'),{runtimeFacts}=require('../src/core/plugins/kernel/modules/host-facade');
+const {bind}=require('../src/core/plugins/kernel/modules/hot-update-candidate');
+function fixture(){
+ const id='org.dkds.synthetic-candidate',previousOwner={pluginId:id,ownerId:'parent',projectId:'project',tabId:'tab',activityId:'activity',sessionId:'old',documentGeneration:'one',version:'1'};
+ const owner={...previousOwner,version:'2',sessionId:'candidate',documentGeneration:'two'},ticket='native-ticket';
+ const saved={settings:{voltage:2,artifactId:'run-existing'},legacy:{preserve:true}},artifact={id:'run-existing',rows:[{current:3}]};
+ const descriptor={ticket,owner,previousOwner,pending:{version:'2',packageDigest:'b'.repeat(64)},checkpoint:{owner:previousOwner,leaseId:'old-lease',receipt:'checkpoint-receipt',artifactRevision:5,pluginState:saved}};
+ const project={id:owner.tabId,projectId:owner.projectId,pluginState:{[id]:JSON.parse(JSON.stringify(saved))}};
+ let controller,restored=null,commits=0,publishes=0,rollbacks=0,releases=0,deviceOperations=0,failRelease=false,asyncRestore=false;
+ const manifest={id,version:'2',pluginType:'workbench',window:{activity:owner.activityId}};
+ const instance={
+  hotUpdateReady(args){assert.deepEqual(args,{owner,checkpointReceipt:descriptor.checkpoint.receipt});assert.equal(runtimeFacts().hotUpdateStaged,true);return restored?.voltage===2;},
+  commitHotUpdate(args){assert.equal(runtimeFacts().hotUpdateStaged,true);assert.equal(args.checkpointReceipt,descriptor.checkpoint.receipt);commits++;return true;},
+  publishHotUpdate(args){assert.equal(runtimeFacts().hotUpdateStaged,true);assert.equal(args.checkpointReceipt,descriptor.checkpoint.receipt);publishes++;return true;},
+  rollbackHotUpdate(){assert.equal(runtimeFacts().hotUpdateStaged,true);rollbacks++;return true;}
+ };
+ const definition={manifest,packageSource:'external'};
+ const host={isAuxiliaryWindow:true,readHotUpdateCandidate:()=>descriptor,registerHotUpdateCandidate:c=>controller=c,releaseHotUpdateCandidate:()=>{releases++;return !failRelease;},
+ hotUpdateStaged:()=>!controller||controller.staged(),getActiveProjectTab:()=>project};
+ ctx.state.host=host;assert.equal(bind(host),true);
+ ctx.definitions.push(definition);ctx.active.set(id,{manifest,instance});
+ ctx.projectSlices.set(id,new Map([['settings',{restore:v=>{restored=JSON.parse(JSON.stringify(v));if(asyncRestore)return Promise.resolve();},serialize:()=>restored}]]));
+ const request={ticket,owner,checkpointReceipt:descriptor.checkpoint.receipt};
+ return {owner,descriptor,saved,artifact,project,controller,request,get commits(){return commits},get publishes(){return publishes},get rollbacks(){return rollbacks},get releases(){return releases},get deviceOperations(){return deviceOperations},failRelease:()=>failRelease=true,asyncRestore:()=>asyncRestore=true,clean(){ctx.definitions.splice(ctx.definitions.indexOf(definition),1);ctx.active.delete(id);ctx.projectSlices.delete(id);ctx.state.host=null;}};
+}
+test('ordinary runtime gets no candidate marker without native authentication',()=>{
+ ctx.state.host={isAuxiliaryWindow:true};assert.equal(bind(ctx.state.host),false);assert.equal(runtimeFacts().hotUpdateStaged,false);ctx.state.host=null;
+});
+test('isolated candidate restores exact plugin slice, stays staged through Ready and rejects wrong commit',()=>{
+ const f=fixture();try{
+ assert.equal(runtimeFacts().hotUpdateStaged,true);assert.equal(f.controller.commit(f.request),false);
+ assert.equal(f.controller.restoreCheckpoint(),true);
+ const ready=f.controller.ready();assert.strictEqual(f.controller.ready(),ready);assert.deepEqual(ready,{ticket:f.request.ticket,owner:f.owner,packageDigest:f.descriptor.pending.packageDigest,checkpointReceipt:f.request.checkpointReceipt,artifactRevision:5,restored:true});
+ assert.equal(f.controller.commit({...f.request,owner:{...f.owner,documentGeneration:'wrong'}}),false);assert.equal(f.commits,0);
+ assert.equal(f.controller.publish(f.request),false);
+ assert.equal(f.controller.commit(f.request),true);assert.equal(runtimeFacts().hotUpdateStaged,true);assert.equal(f.commits,1);assert.equal(f.releases,0);assert.equal(f.controller.commit(f.request),true);assert.equal(f.commits,1);assert.equal(f.controller.commit({...f.request,ticket:'replay-wrong'}),false);
+ assert.equal(f.controller.publish({...f.request,ticket:'wrong'}),false);assert.equal(f.controller.publish(f.request),true);assert.equal(runtimeFacts().hotUpdateStaged,false);assert.equal(f.publishes,1);assert.equal(f.releases,1);assert.equal(f.controller.publish(f.request),true);assert.equal(f.publishes,1);
+ assert.deepEqual(f.saved,{settings:{voltage:2,artifactId:'run-existing'},legacy:{preserve:true}});assert.deepEqual(f.artifact,{id:'run-existing',rows:[{current:3}]});assert.equal(f.deviceOperations,0);
+ }finally{f.clean();}
+});
+test('mismatched project checkpoint refuses restore and can rollback only exact candidate',()=>{
+ const f=fixture();try{
+ f.project.pluginState[f.owner.pluginId].settings.voltage=9;
+ assert.throws(()=>f.controller.restoreCheckpoint(),/snapshot does not match/);
+ assert.equal(f.controller.rollback({...f.request,ticket:'wrong'}),false);
+ assert.equal(f.controller.rollback(f.request),true);assert.equal(runtimeFacts().hotUpdateStaged,true);assert.equal(f.rollbacks,1);assert.equal(f.releases,0);assert.equal(f.commits,0);
+ }finally{f.clean();}
+});
+test('failed post-local commit keeps candidate staged and allows exact rollback only',()=>{
+ const f=fixture();try{
+  assert.equal(f.controller.restoreCheckpoint(),true);f.controller.ready();f.failRelease();
+  assert.equal(f.controller.commit(f.request),true);assert.equal(f.commits,1);assert.equal(runtimeFacts().hotUpdateStaged,true);
+  assert.equal(f.controller.publish(f.request),false);assert.equal(f.publishes,1);assert.equal(runtimeFacts().hotUpdateStaged,true);
+  assert.equal(f.controller.publish(f.request),false);assert.equal(f.publishes,1);
+  assert.equal(f.controller.rollback({...f.request,checkpointReceipt:'wrong'}),false);
+  assert.equal(f.controller.rollback(f.request),true);assert.equal(f.rollbacks,1);assert.equal(runtimeFacts().hotUpdateStaged,true);
+  assert.equal(f.controller.rollback(f.request),true);assert.equal(f.rollbacks,1);assert.equal(f.deviceOperations,0);
+ }finally{f.clean();}
+});
+test('candidate strict restore rejects asynchronous slice and never emits Ready',()=>{
+ const f=fixture();try{
+  f.asyncRestore();assert.throws(()=>f.controller.restoreCheckpoint(),/synchronous/);
+  assert.throws(()=>f.controller.ready(),/checkpoint changed/);assert.equal(runtimeFacts().hotUpdateStaged,true);assert.equal(f.commits,0);
+  assert.equal(f.controller.rollback(f.request),true);
+ }finally{f.clean();}
+});
+test('actual renderer candidate host denies protected operations until exact commit; Ready retains only local sync callback',async()=>{
+ const fs=require('node:fs'),vm=require('node:vm'),path=require('node:path');
+ const source=fs.readFileSync(path.join(process.cwd(),'src/plugin-window/hot-update-candidate.js'),'utf8'),browser={};
+ vm.runInNewContext(source,{window:browser});
+ const owner={pluginId:'p',version:'2',projectId:'project',tabId:'tab',activityId:'act'};
+ const bootstrap={pluginWindow:{pluginId:'p',version:'2',artifactHydration:'live'},project:{host:{projectId:'project'}},projectTabId:'tab',activityId:'act',artifactRevision:7,artifactSnapshot:[]};
+ const descriptor={owner,checkpoint:{artifactRevision:7}},element={inert:false};let controller=null,seenCallback=null,staged=true,operations=0;
+ const bridge={currentHotUpdateCandidate:()=>descriptor,configureHotUpdateCandidate:c=>controller=c,reportHotUpdateCandidateReady:(receipt,callback)=>{assert.equal(receipt.ticket,'ready');seenCallback=callback;return true;}};
+ assert.equal(browser.DKDSPluginWindowHotUpdateCandidate.create({bridge:{},bootstrap,body:()=>element}),null);
+ assert.throws(()=>browser.DKDSPluginWindowHotUpdateCandidate.create({bridge,bootstrap:{...bootstrap,artifactRevision:8},body:()=>element}),/authenticated checkpoint/);
+ const candidate=browser.DKDSPluginWindowHotUpdateCandidate.create({bridge,bootstrap,body:()=>element});
+ const write=()=>{candidate.assertWritable();operations++;};
+ assert.equal(element.inert,true);assert.throws(write,/not the active owner/);assert.equal(operations,0);
+ candidate.host.registerHotUpdateCandidate({staged:()=>staged,ready:()=>({ticket:'ready'})});
+ const callback=()=>{};await candidate.reportReady(callback);assert.equal(seenCallback,callback);assert.equal(controller.staged(),true);
+ assert.throws(write,/not the active owner/);assert.equal(operations,0);
+ staged=false;candidate.host.releaseHotUpdateCandidate();write();assert.equal(operations,1);assert.equal(element.inert,false);
+});
