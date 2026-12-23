@@ -51,6 +51,12 @@ async function reportReady(receipt){
  if(await denied()!==true||document.body.inert!==true)return false;
  if(await rpc('publish-ack',{...request,ack:true})!==true)return false;
  published=true;
+ if(signedProof&&bootstrap?.phase&&new URLSearchParams(location.search).has('dkdsMainHot')){
+   // Native generation has published. Normalize the fixed bundled URL without
+   // navigation so subsequent ordinary signed List/Check remain usable; do
+   // not retain a one-use staging nonce as the everyday document address.
+   history.replaceState(history.state,'',location.pathname);
+ }
  if(callback()!==true){published=false;return false;}
  return true;
 }
