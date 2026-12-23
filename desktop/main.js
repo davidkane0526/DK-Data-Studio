@@ -126,6 +126,7 @@ nativeSaveRuntime.installIntentTrace(ipcMain);
 
 const shutdownRuntime=createShutdownRuntime({app,
   prepareToQuit:()=>require('./main-modules/close-guard').preparePrimaryWindowClose(primaryWindow,['dkds:prepare-to-close',...olderCloseEvents]),
+  relaunch:()=>app.relaunch({execPath:process.env.PORTABLE_EXECUTABLE_FILE||process.execPath}),
   setAppQuitting:v=>{appQuitting=!!v;},drainAuxiliaryWindows:drainAllAuxiliaryWindows,
   prepareProjectSafety:()=>projectFileSafety?.prepareForQuit('app-before-quit'),
   stopLanUpdater:()=>lanUpdater?.stop(),stopLanWebServer:()=>lanWebServer?.stop(false),
@@ -750,7 +751,7 @@ app.whenReady().then(async () => {
 
   lanUpdater = new LanUpdateClient({ app, BrowserWindow, installPluginPackage:installLanPluginPackage });
   lanWebServer = new LanWebServer({ app, BrowserWindow });
-  startProductionServices=await hotBindings.start(hotEnvironment(),{lanUpdater,lanWebServer,defaultSession:session.defaultSession,loadOrdinary:win=>win.loadFile(path.join(APP_ROOT,'src','index.html'),visualClosureRuntime.loadFileOptions())});
+  startProductionServices=await hotBindings.start(hotEnvironment(),{requestRestart:shutdownRuntime.requestRestart,lanUpdater,lanWebServer,defaultSession:session.defaultSession,loadOrdinary:win=>win.loadFile(path.join(APP_ROOT,'src','index.html'),visualClosureRuntime.loadFileOptions())});
 
   createWindow();
   app.on('activate', () => {

@@ -90,6 +90,18 @@ function create({directory,verifyArchive,verifyHistoricalArchive=verifyArchive,v
   });
  }
  function stageOfficial(bytes,witness){return clone(revision(bytes,witness,'official'));}
+ // Select an approved newer package for the next start. No page hands over, so
+ // there is no checkpoint; an open transaction must be recovered first.
+ function selectOfficial({id,expectDigest,candidate}){
+  if(candidate?.id!==id||candidate.trust!=='official')return false;
+  const archived=readArchive(candidate),verified=verifyArchive(archived.bytes,clone(candidate.witness));
+  if(!verified||verified.id!==id||verified.version!==candidate.version||verified.digest!==candidate.digest)return false;
+  return lock('pointer-'+key(id),()=>{
+   const row=read(id);if(!row||row.recoveryRequired||!['published','aborted'].includes(row.phase)||row.selected.digest!==expectDigest||!isNewer(candidate.version,row.selected.version))return false;
+   stageImmutable('journal',Buffer.from(canonical(row)),1024*1024);
+   write(id,{schema:1,id,revision:row.revision+1,phase:'published',selected:clone(candidate),transaction:null,recoveryRequired:false});return true;
+  });
+ }
  function begin({id,expectDigest,candidate,ticket,checkpoint,checkpointWitness}){
   if(!validTicket(ticket)||candidate?.id!==id||candidate.trust!=='official'||!Buffer.isBuffer(checkpoint)||verifyCheckpoint(checkpoint,clone(checkpointWitness))!==true)return null;
   const archived=readArchive(candidate),verified=verifyArchive(archived.bytes,clone(candidate.witness));if(!verified||verified.id!==candidate.id||verified.version!==candidate.version||verified.digest!==candidate.digest)return null;
@@ -136,6 +148,6 @@ function create({directory,verifyArchive,verifyHistoricalArchive=verifyArchive,v
   return {old:{revision:clone(row.transaction.old),...readArchive(row.transaction.old)},candidate:{revision:clone(row.transaction.candidate),...readArchive(row.transaction.candidate)}};
  }
  function selectedPackage(id){const row=read(id);return row?{revision:clone(row.selected),phase:row.phase,recoveryRequired:row.recoveryRequired===true,...readArchive(row.selected)}:null;}
- return Object.freeze({initialize,promoteBaseline,stageOfficial,begin,arm,finalize,abort,recover,acknowledgeRecovery,selectedPackage,recoveryArchives,reconcileAbandonedLocks});
+ return Object.freeze({initialize,promoteBaseline,stageOfficial,selectOfficial,begin,arm,finalize,abort,recover,acknowledgeRecovery,selectedPackage,recoveryArchives,reconcileAbandonedLocks});
 }
 module.exports=Object.freeze({create});

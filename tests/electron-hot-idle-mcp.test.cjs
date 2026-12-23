@@ -16,3 +16,19 @@ test('the refusal comes before a request is queued; an idle MCP server is not bu
  assert.ok(dispatch.indexOf('rendererAccepts(mainHotProduct,win)')>0&&dispatch.indexOf('rendererAccepts(mainHotProduct,win)')<dispatch.indexOf('pendingMcpRequests.set'));
  assert.match(bindings,/mcpServers:0,/);assert.match(bindings,/mcpRequests:\(c\.mcpRequests\|\|0\)\+pendingMcpRequests\.size/);
 });
+
+test('restart into an update: only an agreed close selects it and starts again',async()=>{
+ const {createShutdownRuntime}=require('../desktop/main-modules/shutdown-runtime');
+ for(const agreed of [false,true]){
+  const calls=[],runtime=createShutdownRuntime({app:{exit:()=>calls.push('exit')},prepareToQuit:()=>{calls.push('ask');return agreed;},relaunch:()=>calls.push('relaunch'),logger:null});
+  assert.equal(await runtime.requestRestart('official-plugin-update',()=>calls.push('select')),agreed);
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.deepEqual(calls,agreed?['ask','select','relaunch','exit']:['ask']);
+ }
+});
+test('a refused restart does not turn a later ordinary quit into a restart',async()=>{
+ const {createShutdownRuntime}=require('../desktop/main-modules/shutdown-runtime');
+ let agreed=false;const calls=[],runtime=createShutdownRuntime({app:{exit:()=>calls.push('exit')},prepareToQuit:()=>agreed,relaunch:()=>calls.push('relaunch'),logger:null});
+ assert.equal(await runtime.requestRestart('official-plugin-update',()=>calls.push('select')),false);
+ agreed=true;await runtime.requestQuit('quit');await new Promise(resolve=>setImmediate(resolve));assert.deepEqual(calls,['exit']);
+});

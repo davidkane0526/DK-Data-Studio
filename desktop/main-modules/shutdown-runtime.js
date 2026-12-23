@@ -6,6 +6,7 @@ function createShutdownRuntime({
   drainAuxiliaryWindows=()=>{},
   prepareProjectSafety=()=>{},
   prepareToQuit=()=>true,
+  relaunch=()=>{},
   stopLanUpdater=()=>{},
   stopLanWebServer=()=>{},
   stopMcpServer=()=>{},
@@ -16,6 +17,7 @@ function createShutdownRuntime({
 }={}){
   let shutdownPromise=null;
   let readyForQuit=false;
+  let beforeRestart=null;
 
   const logFailure=(label,error)=>{
     try{logger?.error?.(`[DKDS shutdown:${label}]`,error);}catch{}
@@ -77,6 +79,10 @@ function createShutdownRuntime({
         .catch(error=>logFailure('coordinator',error))
         .finally(()=>{
           readyForQuit=true;
+          if(beforeRestart){
+            try{beforeRestart();}catch(error){logFailure('before-restart',error);}
+            try{relaunch();}catch(error){logFailure('relaunch',error);}
+          }
           queueMicrotask(()=>{
             if(typeof app?.exit==='function')app.exit(0);
             else app?.quit?.();
@@ -88,6 +94,16 @@ function createShutdownRuntime({
 
   const requestQuit=require('./close-guard').createQuitGate({isQuitting:()=>shutdownPromise,prepareToQuit,finishQuit,logFailure});
 
+  // The ordinary quit, with its measurement and project checks, then a new
+  // start. `prepare` runs only once the workspace agreed to close.
+  const requestRestart=async(reason,prepare=()=>{})=>{
+    if(shutdownPromise)return false;
+    beforeRestart=prepare;
+    await requestQuit(reason);
+    if(shutdownPromise)return true;
+    beforeRestart=null;return false;
+  };
+
   const beforeQuit=event=>{
     if(readyForQuit)return;
     event?.preventDefault?.();
@@ -96,6 +112,7 @@ function createShutdownRuntime({
 
   return Object.freeze({
     requestQuit,
+    requestRestart,
     beforeQuit,
     isReadyForQuit:()=>readyForQuit,
     isShuttingDown:()=>!!shutdownPromise

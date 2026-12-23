@@ -68,3 +68,24 @@ test('aborted global selector never chooses failed candidate; exact old checkpoi
 test('global selector exact signed archives and recovery on real disposable disk',{skip:process.env.DKDS_SELECTOR_MEMORY_ONLY==='1'},()=>{
  const directory=fs.mkdtempSync(path.join(os.tmpdir(),'dkds-global-selector-proof-'));try{flow(directory,fs,false);}finally{fs.rmSync(directory,{recursive:true,force:true});}
 });
+
+test('an approved package is selected for the next start only from the exact settled selection',()=>{
+ const directory=path.resolve('/selector-restart'),fsImpl=memory(),selector=create(options(directory,fsImpl));
+ selector.initialize(baseline,{digest:oldDigest});
+ const next=selector.stageOfficial(candidate,signed(candidate));
+ assert.equal(selector.selectOfficial({id,expectDigest:'0'.repeat(64),candidate:next}),false);
+ assert.equal(selector.selectOfficial({id,expectDigest:oldDigest,candidate:{...next,trust:'baseline'}}),false);
+ assert.equal(selector.selectedPackage(id).revision.version,'1.0.0');
+ assert.equal(selector.selectOfficial({id,expectDigest:oldDigest,candidate:next}),true);
+ const restarted=create(options(directory,fsImpl)).recover(id);
+ assert.equal(restarted.state,'ready');assert.equal(restarted.selected.version,'2.0.0');
+ assert.equal(selector.selectOfficial({id,expectDigest:next.digest,candidate:next}),false);
+});
+test('an open page transaction is recovered first and never skipped',()=>{
+ const directory=path.resolve('/selector-restart-open'),selector=create(options(directory,memory()));
+ selector.initialize(baseline,{digest:oldDigest});
+ const next=selector.stageOfficial(candidate,signed(candidate));
+ assert.ok(selector.begin({id,expectDigest:oldDigest,candidate:next,ticket:'t',checkpoint,checkpointWitness}));
+ assert.equal(selector.selectOfficial({id,expectDigest:oldDigest,candidate:next}),false);
+ assert.equal(selector.recover(id).selected.version,'1.0.0');
+});

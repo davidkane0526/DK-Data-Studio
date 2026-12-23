@@ -15,16 +15,16 @@ function bind({rawIpcMain,ipcMain,get,auxiliaryOwner}){
  rawIpcMain.on('plugins:officialDktsSupported',event=>{event.returnValue=get()?.availability?.(event)===true;});
  ipcMain.handle('plugins:officialDktsUpdate',(event,input)=>{if(typeof get()?.request!=='function')throw Error('Official DKTS update unavailable.');return get().request(event,input);});
 }
-async function start(env,{lanUpdater,lanWebServer,defaultSession,loadOrdinary}){
+async function start(env,{requestRestart,lanUpdater,lanWebServer,defaultSession,loadOrdinary}){
  const {app,appRoot,productAppId,BrowserWindow,ipcMain,primary,packageRuntime,tcp,pendingMcpRequests,pendingCapabilityInvocations,get,set}=env;
  if(!get()&&app.isPackaged&&productAppId==='studio.dk.test'){
   const runtimeModule=require('./official-dkts-product-runtime'),existing=()=>productAppId==='studio.dk.test'&&runtimeModule.hasExistingSelector(path.join(app.getPath('userData'),'official-dkts-verified-selector-v1'));
   try{
-   const official=await runtimeModule.create({app,appRoot,productAppId,BrowserWindow,primary,packageRuntime,defaultSession,loadOrdinary,tcpRuntime:tcp,hasOtherWindows:()=>BrowserWindow.getAllWindows().some(w=>w!==primary()&&!w.isDestroyed()),resourceSnapshot:()=>{
+   const official=await runtimeModule.create({app,appRoot,productAppId,BrowserWindow,primary,packageRuntime,defaultSession,loadOrdinary,requestRestart,confirm:(win,options)=>require('electron').dialog.showMessageBox(win,options),tcpRuntime:tcp,hasOtherWindows:()=>BrowserWindow.getAllWindows().some(w=>w!==primary()&&!w.isDestroyed()),resourceSnapshot:()=>{
     const s=ipcMain.counts(),c=s.counts;
-    // The MCP server lives in this process and outlives the page, so only its
-    // requests are busy work; rendererAccepts refuses them during the swap.
-    return {resourceEpoch:s.resourceEpoch,counts:{tcpSessions:tcp()?.sessionCount()??-1,tcpOperations:c.tcpOperations||0,smbOperations:c.smbOperations||0,mcpServers:0,mcpClients:0,mcpRequests:(c.mcpRequests||0)+pendingMcpRequests.size,aiRequests:c.aiRequests||0,other:(c.other||0)+pendingCapabilityInvocations.size+(lanWebServer?.getStatus()?.running?1:0)}};
+    // The MCP and LAN web servers live in this process and outlive the page.
+    // Only MCP requests are busy work; rendererAccepts refuses them during the swap.
+    return {resourceEpoch:s.resourceEpoch,counts:{tcpSessions:tcp()?.sessionCount()??-1,tcpOperations:c.tcpOperations||0,smbOperations:c.smbOperations||0,mcpServers:0,mcpClients:0,mcpRequests:(c.mcpRequests||0)+pendingMcpRequests.size,aiRequests:c.aiRequests||0,other:(c.other||0)+pendingCapabilityInvocations.size}};
    }});
    if(official&&!official.unavailable)set(official);else if(existing())set(runtimeModule.blockedRecovery(app,'原签名选择记录需要核对。'));else if(official?.unavailable)console.warn('[DKTS signed plugin channel]',official.reason);
   }catch(error){if(existing())set(runtimeModule.blockedRecovery(app,'原签名选择记录需要核对。'));else console.warn('[DKTS signed plugin channel]',error);}
