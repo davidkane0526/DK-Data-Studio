@@ -548,6 +548,7 @@ mod signed {
                 // AI operation, pending MCP command, recording or project save.
                 app.state::<crate::activity_windows::ActivityWindows>()
                     .with_update_idle(|| {
+                        app.state::<crate::plugin_install::InstalledPlugins>().with_update_idle(|| {
                         app.state::<crate::tcp_runtime::TcpRuntime>().with_update_idle(|| {
             app.state::<crate::agent_transport::AgentTransport>().with_update_idle(|| {
             app.state::<crate::mcp_host::McpHost>().with_update_idle(|| {
@@ -562,7 +563,7 @@ mod signed {
                 // renderer and all project state intact and request re-download.
                 verified.update.restart_after_install(true).install(&verified.bytes)
                     .map_err(|_|"更新安装程序未能启动，请重新下载后重试。".into())
-            })})})})})})})
+            })})})})})})})})
                     })
             })();
         stage.installing.store(false, Ordering::Release);

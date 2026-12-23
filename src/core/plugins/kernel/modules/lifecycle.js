@@ -6,6 +6,20 @@ const {eventEmit}=require('./events/history');
 const {requirePluginType}=require('./manifest');
 const {noteActivation}=require('./package-scope');
 let deps=null;
+const hotLocks=new Set(),inFlight=new Map();
+function assertHotUnlocked(id){if(hotLocks.has(id))throw Error('插件正在热更新。');}
+function lockHotUpdate(id){
+  if(hotLocks.has(id)||inFlight.has(id))return null;
+  hotLocks.add(id);return()=>hotLocks.delete(id);
+}
+async function exclusiveLifecycle(id,fn){
+  assertHotUnlocked(id);
+  inFlight.set(id,(inFlight.get(id)||0)+1);
+  try{return await fn();}finally{const n=inFlight.get(id)-1;if(n)inFlight.set(id,n);else inFlight.delete(id);}
+}
+function activateDefinition(definition,options){return exclusiveLifecycle(definition.manifest.id,()=>activateDefinitionInternal(definition,options));}
+function deactivate(id,options){return exclusiveLifecycle(id,()=>deactivateInternal(id,options));}
+
 function configure(next){deps=next;return module.exports;}
 
   function restorePluginProjectState(pluginId, data={}, {strict=false}={}) {
@@ -30,7 +44,7 @@ function configure(next){deps=next;return module.exports;}
     return resetComplete;
   }
 
-  async function activateDefinition(definition, { restoreCurrentProject=true,baselineDeferredDefault=false }={}) {
+  async function activateDefinitionInternal(definition, { restoreCurrentProject=true,baselineDeferredDefault=false }={}) {
     const { manifest } = definition;
     if (active.has(manifest.id)) return active.get(manifest.id)?.instance || null;
     if (String(manifest.apiVersion||'') !== '1.19.0') {
@@ -83,7 +97,7 @@ function configure(next){deps=next;return module.exports;}
     }
   }
 
-  async function deactivate(id, { captureProject=true }={}) {
+  async function deactivateInternal(id, { captureProject=true }={}) {
     const row = active.get(id);
     if (!row) return;
     if (captureProject) {
@@ -148,6 +162,7 @@ function configure(next){deps=next;return module.exports;}
   }
 
   async function setPluginEnabled(id, enabled) {
+    assertHotUnlocked(id);
     const definition = definitionById(id);
     if (!definition) throw new Error(`Plugin not found: ${id}`);
     const next = !!enabled;
@@ -183,6 +198,7 @@ function configure(next){deps=next;return module.exports;}
   }
 
   async function reloadPlugin(id) {
+    assertHotUnlocked(id);
     const definition = definitionById(id);
     if (!definition) throw new Error(`Plugin not found: ${id}`);
     if (!isDefinitionEnabled(definition)) throw new Error(`Plugin ${id} is disabled.`);
@@ -196,6 +212,7 @@ function configure(next){deps=next;return module.exports;}
   }
 
   async function resetPluginPreferences() {
+    if(hotLocks.size)throw Error('插件正在热更新。');
     state.preferences = {};
     state.prewarmPreferences = {};
     if(state.superPluginId)state.preferences[state.superPluginId]=true;
@@ -233,4 +250,4 @@ async function runInstall(id, token, apply) {
   finally { mobileInstalls.delete(id); }
 }
 
-module.exports=Object.freeze({configure, runInstall, restorePluginProjectState, activateDefinition, deactivate, pluginTypeForManifest, pluginStateRow, listPluginStates, setPluginEnabled, setPluginPrewarm, reloadPlugin, resetPluginPreferences});
+module.exports=Object.freeze({configure, runInstall, lockHotUpdate, assertHotUnlocked, restorePluginProjectState, activateDefinition, deactivate, pluginTypeForManifest, pluginStateRow, listPluginStates, setPluginEnabled, setPluginPrewarm, reloadPlugin, resetPluginPreferences});

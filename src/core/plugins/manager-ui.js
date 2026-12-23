@@ -371,7 +371,7 @@
       const caps=(plugin.capabilities||[]).map(cap=>`<span class="plugin-capability-chip" data-dkds-component-identity="chip">${escapeHtml(capabilityLabel(cap))}</span>`).join('');
       const source=plugin.source==='builtin'?'内置基线':plugin.source==='override'?'本地更新 · 内置基线':plugin.source==='external'?'本地安装':escapeHtml(plugin.source||'插件');
       const typeMeta=pluginTypeMeta(plugin);
-      const actionLabel=plugin.status==='error'?'重试':plugin.active?'重新加载':'加载';
+      const actionLabel=plugin.pendingVersion?'应用更新':plugin.status==='error'?'重试':plugin.active?'重新加载':'加载';
       const localizedCaps=(plugin.capabilities||[]).map(capabilityLabel).join('、')||'—';
       card.innerHTML=`
         <div class="plugin-card-head">
@@ -418,7 +418,7 @@
             ${pluginManagerActions(plugin).map(action=>`<button class="plugin-own-action-btn" type="button" data-plugin-action="${escapeHtml(action.id)}"${action.title?` data-dkds-tooltip="${escapeHtml(action.title)}"`:''} ${(busy||!plugin.active)?'disabled':''}>${escapeHtml(action.label)}</button>`).join('')}
             <button class="plugin-details-btn" type="button">详情</button>
             <button class="plugin-export-btn" type="button" data-dkds-native-save="export" ${busy?'disabled':''}>导出</button>
-            <button class="plugin-reload-btn" type="button" ${(!plugin.enabled||busy)?'disabled':''}>${busy?'处理中…':actionLabel}</button>
+            <button class="plugin-reload-btn" type="button" ${((!plugin.enabled&&!plugin.pendingVersion)||busy)?'disabled':''}>${busy?'处理中…':actionLabel}</button>
             ${(plugin.source==='external'||(plugin.source==='override'&&(!window.DKDSTauriPluginStageHost||window.DKDSTauriPluginStageHost.officialDkts)))?`<button class="plugin-uninstall-btn danger-soft" type="button" ${busy?'disabled':''}>${plugin.source==='override'?'恢复内置版本':'卸载'}</button>`:''}
           </div>
         </div>
@@ -493,11 +493,14 @@
       };
 
       card.querySelector('.plugin-reload-btn').onclick=async()=>{
-        if(!plugin.enabled)return;
+        if(!plugin.enabled&&!plugin.pendingVersion)return;
         state.busy.add(plugin.id);
         renderList({anchorPluginId:plugin.id});
         try{
-          if(plugin.active)await window.DKDSPlugins.manager.reload(plugin.id);
+          if(plugin.pendingVersion){
+            const result=await window.DKDSPlugins.manager.applyPendingUpdate(plugin.id);
+            state.host?.setStatus?.(result?.hotUpdateState==='applied'?'插件热更新已生效。':result?.hotUpdateState==='deferred-active'?'插件仍在运行，更新已暂存。':'插件更新已暂存，当前运行时不支持无重启替换。');
+          }else if(plugin.active)await window.DKDSPlugins.manager.reload(plugin.id);
           else await window.DKDSPlugins.manager.enable(plugin.id);
         }catch(err){
           state.host?.setStatus?.(`插件 ${display.name} 加载失败：${err.message}`);
@@ -653,6 +656,10 @@
         const external=window.DKDSPlugins.external;
         const installed=window.DKDSTauriPluginStageHost?await external.install(event):await external.install();
         if(installed){
+          if(installed.hotUpdateState){
+            state.host?.setStatus?.(installed.hotUpdateState==='applied'?'插件热更新已生效。':installed.hotUpdateState==='deferred-active'?'插件仍在运行，更新已暂存。':'插件更新已暂存，当前运行时不支持直接替换。');
+            renderList();return;
+          }
           if(installed.requiresRestart&&installed.installationKind==='external'){
             state.host?.setStatus?.(`已保存外部插件 v${installed.pendingVersion}，重启后生效。`);
             renderList();

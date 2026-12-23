@@ -1,0 +1,186 @@
+'use strict';
+// Repeated same-treatment fresh WebView profiles; no treatment, no prefetch, no OS reboot.
+const fs=require('node:fs'),path=require('node:path'),{spawn,spawnSync}=require('node:child_process');
+const {diagnose}=require('./tauri-top-preruntime-probe.cjs');
+const pause=ms=>new Promise(r=>setTimeout(r,ms));
+const median=values=>{const rows=values.slice().sort((a,b)=>a-b),i=Math.floor(rows.length/2);return rows.length%2?rows[i]:(rows[i-1]+rows[i])/2;};
+function workingSet(pid){
+ if(!Number.isSafeInteger(pid)||pid<=0)throw Error('Invalid fixture pid');
+ const script='$rootPid='+pid+';$ids=@($rootPid);$front=@($rootPid);for($depth=0;$depth -lt 8 -and $front.Count;$depth++){ $next=@();foreach($p in $front){foreach($row in @(Get-CimInstance Win32_Process -Filter ("ParentProcessId="+$p) -ErrorAction SilentlyContinue)){if($null -ne $row -and $ids -notcontains [int]$row.ProcessId){$ids += [int]$row.ProcessId;$next += [int]$row.ProcessId}}};$front=$next};$sum=0L;$count=0;foreach($p in $ids){$item=Get-Process -Id $p -ErrorAction SilentlyContinue;if($null -ne $item){$sum+=$item.WorkingSet64;$count++}};[pscustomobject]@{bytes=$sum;processes=$count}|ConvertTo-Json -Compress';
+ const r=spawnSync('pwsh',['-NoProfile','-Command',script],{encoding:'utf8',timeout:10000});
+ if(r.status!==0)return null;
+ try{const x=JSON.parse(r.stdout);return Number.isSafeInteger(x.bytes)&&x.bytes>=0&&Number.isSafeInteger(x.processes)&&x.processes>=1?x:null;}catch{return null;}
+}
+const MARKS=Object.freeze(['open-entry','session-begin','session-stored','builder-begin','builder-end','nav-accepted','bootstrap-entry','bootstrap-start','bootstrap-cloned','ready-entry','ready-lock','ready-accepted','ready-window-visible']);
+function parseNativeTrace(raw){
+ if(typeof raw!=='string'||Buffer.byteLength(raw,'utf8')>262144)throw Error('Invalid phase trace size');
+ const marks={},epochs=new Set();
+ for(const row of raw.trim().split(/\r?\n/)){
+  if(!row.startsWith('top-probe-'))continue;
+  const match=/^top-probe-([a-z-]+)\t([0-9]{1,9})\t([0-9]{1,16})$/.exec(row);
+  if(!match||!MARKS.includes(match[1])||Object.hasOwn(marks,match[1]))throw Error('Unexpected or duplicate TOP phase');
+  const ms=Number(match[2]),epoch=Number(match[3]);
+  if(!Number.isSafeInteger(ms)||ms>180000||!Number.isSafeInteger(epoch)||epoch<1)throw Error('Invalid phase clock');
+  marks[match[1]]=ms;epochs.add(epoch);
+ }
+ if(epochs.size!==1||MARKS.some(k=>!Object.hasOwn(marks,k)))throw Error('Missing TOP phase marks');
+ // Navigation is allowed to precede or follow builder return. Bootstrap can
+ // also enter before builder return. Do not add overlapping subintervals.
+ for(const chain of [
+  ['open-entry','session-begin','session-stored','builder-begin','builder-end'],
+  ['builder-begin','nav-accepted','bootstrap-entry','bootstrap-start','bootstrap-cloned','ready-entry','ready-lock','ready-accepted','ready-window-visible']
+ ])for(let i=1;i<chain.length;i++)if(marks[chain[i]]<marks[chain[i-1]])throw Error('Nonmonotone TOP phase');
+ if(marks['ready-accepted']-marks['open-entry']>120000)throw Error('TOP phase duration exceeds bound');
+ return Object.freeze(marks);
+}
+// Main native stages share the Rust process clock. The web-* trace entries
+// are document-relative and intentionally excluded from these measurements.
+function parseMainTrace(raw){
+ const keys=new Set(['rust-entry','before-tauri-run','host-setup','entry-navigation','custom-frame-shown','fallback-frame-shown','workspace-ready']);
+ const marks={};
+ for(const row of raw.trim().split(/\r?\n/)){
+  const p=row.split('\t');if(!keys.has(p[0]))continue;
+  const n=Number(p[1]);if(p.length!==3||!Number.isSafeInteger(n)||n<0||n>180000)throw Error('Invalid main native stage');
+  if(!Object.hasOwn(marks,p[0]))marks[p[0]]=n;
+ }
+ const frame=marks['custom-frame-shown']??marks['fallback-frame-shown']??null;
+ const diff=(end,start)=>marks[end]!==undefined&&marks[start]!==undefined&&marks[end]>=marks[start]?marks[end]-marks[start]:null;
+ return {mainBeforeRunMs:marks['before-tauri-run']??null,mainHostSetupMs:marks['host-setup']??null,
+   mainBeforeRunToHostSetupMs:diff('host-setup','before-tauri-run'),mainEntryNavigationMs:marks['entry-navigation']??null,
+   mainHostSetupToNavigationMs:diff('entry-navigation','host-setup'),mainNativeFrameShownMs:frame,
+   mainNativeWorkspaceReadyMs:marks['workspace-ready']??null};
+}
+function derivePhases(value,trace){
+ const o=value.owner,c=value.child;
+ const n=(end,start)=>trace[end]-trace[start];
+ const fields={
+  ownerCatalogMs:o.catalogEnd-o.catalogStart,ownerCaptureAllMs:o.captureEnd-o.captureStart,
+  ownerSelectedStateMs:o.selectedStateEnd-o.captureEnd,ownerPayloadToIpcMs:o.ipcSend-o.payloadStart,
+  ownerBeforeNativeIpcMs:o.ipcSend,ownerOpenReturnMs:value.ownerReturnMs,
+  nativeCatalogAndGrantMs:n('session-begin','open-entry'),nativeSessionValidationMs:n('session-stored','session-begin'),
+  nativeBuilderMs:n('builder-end','builder-begin'),nativeBuilderToNavigationMs:n('nav-accepted','builder-begin'),
+  nativeNavigationToBootstrapMs:n('bootstrap-entry','nav-accepted'),nativeBootstrapLockMs:n('bootstrap-start','bootstrap-entry'),
+  nativeBootstrapCloneMs:n('bootstrap-cloned','bootstrap-start'),nativeBootstrapToReadyMs:n('ready-entry','bootstrap-cloned'),
+  nativeReadyLockMs:n('ready-lock','ready-entry'),nativeReadyValidationMs:n('ready-accepted','ready-lock'),
+  nativeReadyVerifyVisibleMs:n('ready-window-visible','ready-accepted'),nativeOpenToAcceptedReadyMs:n('ready-accepted','open-entry'),
+  childNavigationToRuntimeEntryMs:c.runtimeEntryFromNavigationMs,childJsProfileMs:c.jsProfileMs,childReadyIpcMs:c.readyIpcMs,
+  childReadyFrameWaitMs:c.readyFrameWaitMs,childRuntimeToReadyFrameMs:c.readyFrameFromRuntimeMs,childBootstrapMs:c.bootstrapMs,
+  childDependenciesMs:c.dependencyMs,childScriptsMs:c.scriptMs,childActivateMs:c.activateMs,childProjectRestoreMs:c.projectRestoreMs,
+  childActivityOpenMs:c.activityOpenMs,firstOpenReadyFrameMs:value.firstOpenReadyFrameMs,mainWorkspaceMs:value.workspaceMs,mainFirstShownMs:value.firstShownMs
+ };
+ if(Object.values(fields).some(v=>!Number.isSafeInteger(v)||v<0||v>180000))throw Error('Invalid phase-derived duration');
+ return fields;
+}
+function verifyValue(value,mode){
+ if(value?.mode!==mode||!Number.isSafeInteger(value.firstOpenReadyFrameMs)||value.firstOpenReadyFrameMs<=0||
+   !value.owner||!value.child||!Number.isSafeInteger(value.ownerReturnMs))throw Error('Missing benchmark sample');
+}
+// Both variants require exact fixed-ordinal parser plan and full expected
+// ResourceTiming witness after bounded settlement. No omitted rows are accepted.
+function verifyAggregateDelivery(mode,pre){
+ const range=(min,max)=>Array.from({length:max-min+1},(_,i)=>min+i);
+ if(mode!=='A'&&mode!=='B')throw Error('Invalid treatment mode');
+ const expected=mode==='A'?range(0,85):[85],ids=new Set(pre.resources.map(r=>r[0]));
+ const missing=expected.filter(id=>!ids.has(id)),extra=[...ids].filter(id=>!expected.includes(id));
+ const actualDom=pre.dom,expectedDom=mode==='A'?{scriptIds:range(39,85),linkIds:[0,1],importIds:range(2,38),inlineStyles:[]}:
+   {scriptIds:[85],linkIds:[],importIds:[],inlineStyles:[0,1]};
+ const same=(a,b)=>Array.isArray(a)&&a.length===b.length&&a.every((x,i)=>x===b[i]);
+ const badDom=Object.keys(expectedDom).filter(k=>!same(actualDom[k],expectedDom[k]));
+ if(pre.externalHttpEntries!==0||pre.otherSameOriginEntries!==0||missing.length||extra.length||badDom.length){
+   throw Error('Unexpected control/treatment resource delivery '+JSON.stringify({mode,missing,extra,badDom,
+      externalHttpEntries:pre.externalHttpEntries,otherSameOriginEntries:pre.otherSameOriginEntries,latePublishedIds:pre.latePublishedIds}));
+ }
+}
+async function sample(exe,temp,mode,pair,aggregate=false){
+ const root=fs.mkdtempSync(path.join(temp,'dkds-top-benchmark-')),home=name=>{const p=path.join(root,name);fs.mkdirSync(p);return p;};
+ const traceDir=home('trace');
+ const proc=spawn(exe,['--diagnose-startup'],{windowsHide:false,
+   env:{...process.env,APPDATA:home('roam'),LOCALAPPDATA:home('local'),WEBVIEW2_USER_DATA_FOLDER:home('webview'),
+     TEMP:traceDir,TMP:traceDir,DKDS_TOP_BENCH_ROOT:root,DKDS_TOP_BENCH_MODE:mode},stdio:['ignore','pipe','pipe']});
+ let failure=false,out=Buffer.alloc(0),err=Buffer.alloc(0);proc.on('error',()=>{failure=true;});
+ const tail=(prev,chunk)=>{const b=Buffer.concat([prev,chunk]);return b.subarray(Math.max(0,b.length-8192));};
+ proc.stdout.on('data',c=>{out=tail(out,c);});proc.stderr.on('data',c=>{err=tail(err,c);});
+ try{
+  let value=null;const until=Date.now()+120000;
+  while(Date.now()<until){
+   if(failure||proc.exitCode!==null||proc.signalCode!==null||fs.existsSync(path.join(root,'failed.flag')))throw Error('Fixture failed');
+   try{value=JSON.parse(fs.readFileSync(path.join(root,'sample.json'),'utf8'));break;}catch(e){if(e.code!=='ENOENT'&&!(e instanceof SyntaxError))throw e;}
+   await pause(50);
+  }
+  verifyValue(value,mode);
+  if(!Number.isSafeInteger(proc.pid)||proc.pid<=0)throw Error('Invalid trace PID');
+  const rawTrace=fs.readFileSync(path.join(traceDir,'dkds-startup-'+proc.pid+'.tsv'),'utf8');
+  const native=parseNativeTrace(rawTrace);
+  const mainNativeStartup=parseMainTrace(rawTrace);
+  const phases=derivePhases(value,native);
+  const preRuntime={...diagnose(value.child.preRuntime,phases.childNavigationToRuntimeEntryMs),...mainNativeStartup};
+  console.log('TOP_PRERUNTIME_SAMPLE '+JSON.stringify({pair,mode,summary:preRuntime,timings:value.child.preRuntime}));
+  if(aggregate)verifyAggregateDelivery(mode,value.child.preRuntime);
+  const memory=workingSet(proc.pid);
+  const row={pair,mode,phases,preRuntime,workingSetBytes:memory?.bytes??null,processes:memory?.processes??null};
+  console.log('TOP_PHASE_SAMPLE '+JSON.stringify(row));
+  return row;
+ }catch(error){
+  console.error('TOP_PHASE_FAILED '+mode+' pair '+pair);
+  if(out.length)console.error(out.toString('utf8'));if(err.length)console.error(err.toString('utf8'));throw error;
+ }finally{
+  if(proc.exitCode===null)spawnSync('taskkill.exe',['/PID',String(proc.pid),'/T','/F'],{timeout:8000,stdio:'ignore'});
+  for(let i=0;i<60&&proc.exitCode===null;i++)await pause(100);
+  if(proc.exitCode!==null&&path.dirname(root).toLowerCase()===temp.toLowerCase()){
+   try{fs.rmSync(root,{recursive:true,force:true,maxRetries:3,retryDelay:100});}catch(e){if(!['EPERM','EBUSY','ENOTEMPTY'].includes(e.code))throw e;}
+  }
+ }
+}
+function summarize(rows){
+ if(rows.length!==10)throw Error('Expected five pairs, no treatment');
+ const keys=Object.keys(rows[0].phases);
+ const phaseMedians=Object.fromEntries(keys.map(k=>[k,median(rows.map(r=>r.phases[k]))]));
+ const phaseRanges=Object.fromEntries(keys.map(k=>[k,[Math.min(...rows.map(r=>r.phases[k])),Math.max(...rows.map(r=>r.phases[k]))]]));
+ const pairs=[];
+ for(let pair=1;pair<=5;pair++){
+  const a=rows.filter(r=>r.pair===pair&&r.mode==='A'),b=rows.filter(r=>r.pair===pair&&r.mode==='B');
+  if(a.length!==1||b.length!==1)throw Error('Incomplete baseline pair');
+  pairs.push(a[0].phases.firstOpenReadyFrameMs-b[0].phases.firstOpenReadyFrameMs);
+ }
+ const medianFirst=phaseMedians.firstOpenReadyFrameMs;
+ const preRuntimeGroups={};
+ if(rows.every(r=>r.preRuntime)){
+   const names=['runtimeEntryMs','probeSnapshotMs','probeStartMs','documentResponseEndMs','firstBlockingScriptDoneMs','firstBlockingScriptGapMs','coreStyleLoadEventMs','pluginStyleLoadEventMs','coreCssImportLastResponseMs','knownCssLastResponseMs','lastStaticScriptDoneMs','runtimeEntryAfterStaticMs','resourceRows','distinctAssets','externalHttpEntries','otherSameOriginEntries','mainBeforeRunMs','mainHostSetupMs','mainBeforeRunToHostSetupMs','mainEntryNavigationMs','mainHostSetupToNavigationMs','mainNativeFrameShownMs','mainNativeWorkspaceReadyMs'];
+   for(const [group,accept] of [['fast',r=>r.preRuntime.runtimeEntryMs<=500],['mid',r=>r.preRuntime.runtimeEntryMs>500&&r.preRuntime.runtimeEntryMs<1000],['slow',r=>r.preRuntime.runtimeEntryMs>=1000]]){
+     const selected=rows.filter(accept);
+     preRuntimeGroups[group]={count:selected.length,medians:Object.fromEntries(names.map(k=>{
+       const values=selected.map(r=>r.preRuntime[k]).filter(Number.isFinite);
+       return [k,values.length?median(values):null];
+     }))};
+   }
+ }
+ return {profiles:rows.length,phaseMedians,phaseRanges,preRuntimeGroups,pairedFirstOpenDifferencesMs:pairs,
+  medianPairedDifferenceMs:median(pairs),medianAbsolutePairedDifferenceMs:median(pairs.map(Math.abs)),
+  relativeBaselineNoisePct:medianFirst>0?100*median(pairs.map(Math.abs))/medianFirst:null,
+  workingSetMedianBytes:rows.every(r=>Number.isFinite(r.workingSetBytes))?median(rows.map(r=>r.workingSetBytes)):null};
+}
+async function main(){
+ if(process.platform!=='win32'||process.env.GITHUB_ACTIONS!=='true'||process.env.RUNNER_ENVIRONMENT!=='github-hosted'||![3,4].includes(process.argv.length))throw Error('Hosted Windows benchmark only');
+ const temp=fs.realpathSync(process.env.RUNNER_TEMP),exe=fs.realpathSync(process.argv[2]),build=path.dirname(path.dirname(path.dirname(exe)));
+ if(path.dirname(build).toLowerCase()!==temp.toLowerCase()||!/^dkds-top-benchmark-build-[a-f0-9]{32}$/i.test(path.basename(build))||
+    path.relative(build,exe).toLowerCase()!==path.join('target','release','dkds-tauri-desktop.exe').toLowerCase())throw Error('Unexpected benchmark binary');
+ const aggregate=process.argv.length===4;
+ const variant=aggregate?fs.realpathSync(process.argv[3]):exe;
+ if(aggregate&&(path.relative(build,variant).toLowerCase()!==path.join('aggregate','release','dkds-tauri-desktop.exe').toLowerCase()||variant===exe))throw Error('Unexpected aggregate binary');
+ const rows=[];
+ // A is the unaltered phase benchmark; B is identical unless an explicit
+ // separately compiled hosted aggregate binary is provided.
+ for(let pair=1;pair<=5;pair++){
+  for(const mode of pair%2?['A','B']:['B','A'])rows.push(await sample(mode==='A'?exe:variant,temp,mode,pair,aggregate));
+ }
+ console.log('TOP_PHASE_MEDIANS '+JSON.stringify(summarize(rows)));
+ if(aggregate){
+  const byMode={};
+  for(const mode of ['A','B']){const subset=rows.filter(r=>r.mode===mode);byMode[mode]={firstOpenReadyFrameMedianMs:median(subset.map(r=>r.phases.firstOpenReadyFrameMs)),runtimeEntryMedianMs:median(subset.map(r=>r.preRuntime.runtimeEntryMs)),slowCount:subset.filter(r=>r.preRuntime.runtimeEntryMs>=1000).length,mainWorkspaceMedianMs:median(subset.map(r=>r.phases.mainWorkspaceMs))};}
+  console.log('TOP_AGGREGATE_MODE_RESULTS '+JSON.stringify(byMode));
+  console.log('PASS five paired fresh WebView profiles control versus compiled static aggregate; actual native Ready and visible DOM frame, fixed resource reduction witness.');return;
+ }
+ console.log('PASS five paired fresh WebView profiles, fixed local pre-runtime resource/script timings, actual native Ready accepted + visible DOM frame witness; baseline variability only (no optimization, no OS reboot, no physical compositor proof).');
+}
+if(require.main===module)main().catch(err=>{console.error(err.message);process.exitCode=1;});
+module.exports={median,parseNativeTrace,parseMainTrace,derivePhases,summarize,verifyAggregateDelivery};

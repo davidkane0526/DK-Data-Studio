@@ -192,6 +192,8 @@ fn unavailable() -> String {
 }
 
 impl McpHost {
+    #[cfg(all(windows,feature="paired-peer"))]
+    pub(crate) fn pairing_generation(&self)->Option<u64>{let s=self.state.lock().ok()?;s.attach.as_ref()?;s.inbox.as_ref()?;Some(s.revision)}
     #[cfg(all(windows, target_arch="x86_64", feature="preview-updater"))]
     pub fn with_update_idle<T>(&self, f: impl FnOnce()->Result<T,String>) -> Result<T,String> {
         let _serial = self.serial.try_lock().map_err(|_|"MCP 正在启动或停止。".to_owned())?;

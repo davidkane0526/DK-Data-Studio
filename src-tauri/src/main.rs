@@ -11,6 +11,9 @@ mod agent_stream;
 mod agent_transport;
 mod mcp_config;
 mod mcp_host;
+#[cfg(any(test,all(windows,feature="paired-peer")))]
+mod mcp_peer_challenge;
+mod mcp_peer_ipc;
 mod lan_web;
 mod lan_project_companion;
 #[cfg(all(feature = "companion-loopback", any(windows, test)))]
@@ -65,6 +68,7 @@ mod activity_presentation_action;
 mod activity_standard_owner;
 mod activity_observation_registry;
 mod activity_session;
+mod activity_hot_owner;
 mod activity_windows;
 mod external_activity;
 mod device_fixture;
@@ -79,6 +83,7 @@ mod plugin_stage;
 mod plugin_stage_ipc;
 mod plugin_zip;
 mod plugin_install;
+mod plugin_hot_ipc;
 mod plugin_resource;
 mod plugin_export;
 mod official_dkts_plugin;
@@ -197,6 +202,20 @@ async fn top_fixture_report(app: AppHandle, window: WebviewWindow, passed: bool,
     }
     if let Some(role)=focus_role {
         #[cfg(all(windows,feature="top-ci"))]
+        if role=="hot-update-click" && !passed
+            && std::env::var("DKDS_TOP_QA_PHASE").as_deref()==Ok("native-extension-hot-proof")
+            && std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true")
+            && std::env::var("RUNNER_ENVIRONMENT").as_deref()==Ok("github-hosted") {
+            let row:serde_json::Value=serde_json::from_str(&message).map_err(|_|"invalid fixture geometry")?;
+            let finite=|key:&str|row[key].as_f64().filter(|v|v.is_finite());
+            if row.as_object().is_none_or(|obj|obj.len()!=6)
+                || !matches!(row["stage"].as_str(),Some("old"|"bad"|"good"))
+                || finite("x").is_none()||finite("y").is_none()||finite("width").is_none()
+                || finite("height").is_none()||finite("scale").is_none() {return Err("invalid fixture geometry".into());}
+            println!("DKDS_HOT_READY {}",row);
+            return Ok(serde_json::Value::Null);
+        }
+        #[cfg(all(windows,feature="top-ci"))]
         if !passed && message.is_empty() {
             return top_observation_focus_proof::run(&app,&role).await;
         }
@@ -240,6 +259,11 @@ fn main() {
                     lan_main_mount_proof::start(app.handle())?;
                 }
 
+                #[cfg(windows)]
+                if std::env::var("DKDS_TOP_QA_PHASE").as_deref()==Ok("native-extension-hot-proof") {
+                    let main=app.get_webview_window("main").ok_or("Missing disposable hot update window")?;
+                    main.set_title("DKDS Disposable Hot Update Witness")?;
+                }
                 if std::env::var("DKDS_TOP_QA_PHASE").as_deref() == Ok("shell-parity") {
                     let main = app.get_webview_window("main").ok_or("Missing main comparison window")?;
                     let initial = main.inner_size()?;
@@ -254,6 +278,7 @@ fn main() {
         })
         .manage(agent_transport::AgentTransport::new().expect("initialize AI network transport"))
         .manage(mcp_host::McpHost::default())
+        .manage(mcp_peer_ipc::PeerHost::default())
         .manage(lan_web_ipc::LanWeb::default())
         .manage(main_window_chrome::StartupChrome::new(launched))
         .manage(appearance_ipc::NativeAppearance::default())
@@ -303,6 +328,8 @@ fn main() {
                 if payload.url().path() == "/src/index.html" {
                     webview.state::<main_window_chrome::StartupChrome>().mark_document_start();
                 }
+                webview.state::<plugin_install::InstalledPlugins>().invalidate_hot();
+                webview.state::<activity_windows::ActivityWindows>().invalidate_hot_main();
                 webview.state::<lan_web_ipc::LanWeb>().project_navigation_started();
                 webview.state::<close_ipc::PendingWindowClose>().invalidate();
                 #[cfg(all(windows, target_arch = "x86_64", feature = "preview-updater"))]
@@ -311,6 +338,7 @@ fn main() {
                 webview.state::<tcp_runtime::TcpRuntime>().close_all();
                 webview.state::<agent_transport::AgentTransport>().close_all();
                 webview.state::<mcp_host::McpHost>().invalidate();
+                webview.state::<mcp_peer_ipc::PeerHost>().invalidate();
                 webview.state::<screenshot_ipc::CaptureState>().reset();
                 webview.state::<smb_files_ipc::SmbFiles>().reset();
             }
@@ -394,6 +422,18 @@ fn main() {
                     }
                     return;
                 }
+                if phase=="native-top-hot-owner-proof" {
+                    webview.eval(include_str!("../../scripts/smoke-tauri-top-hot-owner.js"))
+                        .expect("launch isolated TOP hot owner fixture");
+                    return;
+                }
+                if phase=="native-extension-hot-proof" {
+                    if webview.label()=="main" {
+                        webview.eval(include_str!("../../scripts/smoke-tauri-plugin-hot-fixture.js"))
+                            .expect("launch isolated native extension hot update fixture");
+                    }
+                    return;
+                }
                 if phase == "shell-parity" {
                     if webview.label()=="main" {
                         webview.eval(format!("globalThis.__dkdsNativeShellProbe={};\n{}",
@@ -436,6 +476,8 @@ fn main() {
                 window.state::<activity_windows::ActivityWindows>().forget(window.label());
                 window.state::<DataReads>().release_owner(window.label());
                 if window.label() == "main" {
+                    window.state::<plugin_install::InstalledPlugins>().invalidate_hot();
+                    window.state::<activity_windows::ActivityWindows>().invalidate_hot_main();
                     window.state::<screenshot_ipc::CaptureState>().reset();
                     window.state::<close_ipc::PendingWindowClose>().invalidate();
                     #[cfg(all(windows, target_arch = "x86_64", feature = "preview-updater"))]
@@ -443,6 +485,7 @@ fn main() {
                     window.state::<tcp_runtime::TcpRuntime>().close_all();
                     window.state::<agent_transport::AgentTransport>().close_all();
                     window.state::<mcp_host::McpHost>().invalidate();
+                    window.state::<mcp_peer_ipc::PeerHost>().invalidate();
                     window.state::<lan_web_ipc::LanWeb>().retire();
                     #[cfg(windows)]
                     if lan_project_native::selected() { lan_project_native::retire(window.app_handle()); }
@@ -458,7 +501,7 @@ fn main() {
             lan_web_ipc::lan_web_service, preview_update::preview_update_status, preview_update::preview_update_download, preview_update::preview_update_request_install,
             ui_hot_ipc::ui_hot_status, ui_hot_ipc::ui_hot_check, ui_hot_ipc::ui_hot_css,
             diagnostics::diagnostics_save_report, diagnostics::diagnostics_open_folder,
-            mcp_ipc::mcp_bind, mcp_ipc::mcp_next, mcp_ipc::mcp_status, mcp_ipc::mcp_start, mcp_ipc::mcp_stop, mcp_ipc::mcp_claim, mcp_ipc::mcp_respond, mcp_ipc::mcp_fixture_probe,
+            mcp_ipc::mcp_bind, mcp_ipc::mcp_next, mcp_ipc::mcp_status, mcp_ipc::mcp_start, mcp_ipc::mcp_stop, mcp_ipc::mcp_claim, mcp_ipc::mcp_respond, mcp_ipc::mcp_fixture_probe, mcp_peer_ipc::paired_peer,
             agent_ipc::agent_secret_status, agent_ipc::agent_secret_save, agent_ipc::agent_request, agent_ipc::agent_cancel,
             smb_files_ipc::smb_pick_folder, smb_files_ipc::smb_list_folder, smb_files_ipc::smb_read_files,
             screenshot_ipc::capture_pick_directory, screenshot_ipc::capture_screenshot,
@@ -471,8 +514,10 @@ fn main() {
             plugin_authoring_ipc::plugin_authoring_build, plugin_authoring_ipc::plugin_authoring_export, plugin_authoring_ipc::plugin_authoring_install,
             window_catalog::activity_window_catalog, top_fixture_report, plugin_stage_ipc::plugin_zip_stage,
             official_dkts_plugin::official_dkts_plugin,
-            plugin_stage_ipc::plugin_zip_install, plugin_stage_ipc::plugin_zip_list, plugin_resource::plugin_resource_status, plugin_stage_ipc::plugin_zip_uninstall, plugin_stage_ipc::plugin_zip_open_folder, plugin_export::plugin_zip_export, algorithm_catalog::plugin_algorithm_manifest_catalog,
+            plugin_stage_ipc::plugin_zip_install, plugin_stage_ipc::plugin_zip_list, plugin_hot_ipc::plugin_hot_scope, plugin_hot_ipc::plugin_hot_begin, plugin_hot_ipc::plugin_hot_finish, plugin_resource::plugin_resource_status, plugin_stage_ipc::plugin_zip_uninstall, plugin_stage_ipc::plugin_zip_open_folder, plugin_export::plugin_zip_export, algorithm_catalog::plugin_algorithm_manifest_catalog,
             activity_windows::activity_window_open, activity_windows::activity_window_bootstrap,
+            activity_windows::activity_hot_main_scope, activity_windows::activity_hot_current, activity_windows::activity_hot_request,
+            activity_windows::activity_hot_result, activity_windows::activity_hot_take, activity_windows::activity_hot_reply,
             activity_windows::activity_controls_inspect, activity_windows::activity_controls_take,
             activity_windows::activity_controls_reply,
             activity_windows::activity_presentation_enable, activity_windows::activity_presentation_disable, activity_windows::activity_presentation_take,
