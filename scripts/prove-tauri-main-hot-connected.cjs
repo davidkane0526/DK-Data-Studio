@@ -59,9 +59,17 @@ if(process.argv[2]==='--prepare'){
    assert.equal((proc.stdout.match(/PASS actual signed DKTS native connected publication same existing one local simulator socket and workspace/g)||[]).length,2);
    assert.match(proc.stdout,/PASS hosted signed DKTS actual connected native repeated main update, all tabs preserved and one simulator socket/);
    const official=JSON.parse(fs.readFileSync(path.join(proof.qa,'official-product-proof-profile','official-dkts-plugin-v1','selected.json'),'utf8'));
-   assert.equal(official.trial,false);assert.equal(official.previous,null);
-   const selected=JSON.parse(Buffer.from(official.selected.index,'base64'));assert.equal(selected.version,'0.8.266');assert.equal(selected.sha256,pins['0.8.266']);
-   assert.equal(hash(Buffer.from(official.selected.archive,'base64')),pins['0.8.266']);assert.deepEqual(official.watermark,{index:official.selected.index,signature:official.selected.signature});
+   assert.equal(official.trial,false);
+   // The native signed selector deliberately retains the previous committed
+   // .265 record as exact recovery fallback after .266. Verify both records
+   // against their original disposable signer bytes, without dumping ZIPs.
+   for(const [record,file,version] of [[official.previous,'signed-candidate.json','0.8.265'],[official.selected,'signed-candidate-266.json','0.8.266']]){
+      const expectedRecord=JSON.parse(fs.readFileSync(path.join(proof.qa,file),'utf8'));
+      assert.ok(record&&record.index===expectedRecord.index&&record.signature===expectedRecord.signature,'Exact signed selector record/index/signature differs: '+version);
+      const index=JSON.parse(Buffer.from(record.index,'base64'));assert.equal(index.version,version);assert.equal(index.sha256,pins[version]);
+      assert.equal(hash(Buffer.from(record.archive,'base64')),pins[version]);
+   }
+   assert.deepEqual(official.watermark,{index:official.selected.index,signature:official.selected.signature});
    const txRoot=path.join(proof.qa,'main-hot-transactions'),tickets=fs.readdirSync(txRoot);assert.equal(tickets.length,2);
    const history=tickets.map(t=>{const dir=path.join(txRoot,t),j=JSON.parse(fs.readFileSync(path.join(dir,'journal.json'),'utf8'));return {dir,j};}).sort((a,b)=>a.j.pending.version.localeCompare(b.j.pending.version));
    let previous;
