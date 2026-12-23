@@ -4,7 +4,7 @@
   const auth=location.hash.match(/^#view=([a-f0-9]{48})(?:&(mode=project))?$/);
   const wholeProject=Boolean(auth?.[2]);
   let view=auth?.[1]||'';
-  let index=null,offset=0,selection='',lastFlow='',workflowPage=null,flowOffset=0;
+  let projectId=null,index=null,offset=0,selection='',lastFlow='',workflowPage=null,flowOffset=0;
   history.replaceState(null,'',location.pathname);
   let stopped=false,busy=false,start=0,catalog=null,table=null,shown=null,timer=null;
   const node=(tag,text)=>{const el=document.createElement(tag);if(text!==undefined)el.textContent=String(text);return el;};
@@ -12,16 +12,33 @@
   if(wholeProject){
     byId('table-index').hidden=false;
     byId('workflow-nav').hidden=false;
-    byId('intro').textContent='跟随桌面端当前工程。显示已确认公开的现有及后续提交数值表；其他数据不在共享范围内。';
+    byId('intro').textContent='跟随桌面端当前工程。显示当前流程和测试目录，以及已确认公开的现有及后续提交数值表；其他数据不在共享范围内。';
+  }
+  function clearSamples() {
+    byId('samples').replaceChildren();
+    byId('prev').disabled=true;byId('next').disabled=true;byId('range').textContent='';shown=null;
   }
   function clear() {
-    byId('flows').replaceChildren();byId('samples').replaceChildren();
-    byId('prev').disabled=true;byId('next').disabled=true;byId('range').textContent='';shown=null;
+    byId('flows').replaceChildren();clearSamples();
+  }
+  function unavailableWorkflows() {
+    workflowPage=null;flowOffset=0;lastFlow='';
+    byId('flows').replaceChildren(node('p','流程目录暂时不可用。'));
+    byId('workflows-prev').disabled=true;byId('workflows-next').disabled=true;
+    byId('workflow-status').textContent='';
+  }
+  function unavailableTables() {
+    index=null;offset=0;table=null;
+    byId('choose-table').replaceChildren();
+    byId('tables-prev').disabled=true;byId('tables-next').disabled=true;
+    byId('table-status').textContent='数值表目录暂时不可用。';
+    clearSamples();
   }
   function stop(message) {
     stopped=true;view='';catalog=null;table=null;index=null;workflowPage=null;selection='';lastFlow='';clear();clearTimeout(timer);panel(message);
     byId('choose-table').replaceChildren();byId('table-index').hidden=true;
     byId('table-status').textContent='';
+    byId('workflow-status').textContent='';
     byId('workflow-nav').hidden=true;
   }
   async function read(path) {
@@ -62,13 +79,21 @@
     byId('prev').disabled=start===0;byId('next').disabled=start+100>=table.rowCount;
     byId('range').textContent=table.rowCount?`${start+1}–${start+page.values.length} / ${table.rowCount}`:'暂无测量数据';
   }
-  async function readProject() {
+  function sameProject(data) {
+    if(typeof data?.projectId!=='string'||!data.projectId||projectId!==null&&projectId!==data.projectId){
+      stop('共享工程已切换或无法核对，请重新配对。');return false;
+    }
+    projectId=data.projectId;return true;
+  }
+  async function readProjectTables() {
     // A stale nonzero cursor must never be read under a new index revision.
     const params=new URLSearchParams({offset});
     if(offset>0&&index)params.set('revision',index.revision);
     let data=await read('/api/desktop-project/index?'+params);
     if(!data&&!stopped&&offset>0){offset=0;data=await read('/api/desktop-project/index?offset=0');}
-    if(!data?.tables||stopped)return null;
+    if(stopped)return null;
+    if(!data?.tables){unavailableTables();return null;}
+    if(!sameProject(data))return null;
     index=data;
     const chosen=data.tables.find(t=>JSON.stringify([t.id,t.lifetime])===selection)||data.tables[0]||null;
     const next=chosen?JSON.stringify([chosen.id,chosen.lifetime]):'';
@@ -82,15 +107,18 @@
     select.replaceChildren(...items);select.value=selection;
     byId('tables-prev').disabled=offset===0;byId('tables-next').disabled=data.nextOffset===null;
     byId('table-status').textContent='候选表 '+data.total+' 张；本组未公开或不支持 '+data.omittedTableCount+' 张，已识别旧档 '+data.legacyTableCount+' 张';
+    return {projectId:data.projectId,tables:chosen?[chosen]:[],workflows:[]};
+  }
+  async function readProjectWorkflows() {
     const flowParams=new URLSearchParams({offset:flowOffset});
     if(flowOffset>0&&workflowPage)flowParams.set('revision',workflowPage.revision);
     let flow=await read('/api/desktop-project/workflows?'+flowParams);
     if(!flow&&!stopped&&flowOffset>0){flowOffset=0;flow=await read('/api/desktop-project/workflows?offset=0');}
     if(stopped)return null;
     if(!flow?.rows){
-      byId('flows').replaceChildren(node('p','流程目录暂时不可用。'));lastFlow='';
-      byId('workflows-prev').disabled=true;byId('workflows-next').disabled=true;
+      unavailableWorkflows();
     }else {
+      if(!sameProject(flow))return null;
       workflowPage=flow;
       const sig=JSON.stringify([flow.revision,flow.offset]);
       if(sig!==lastFlow){
@@ -105,18 +133,23 @@
       byId('workflows-prev').disabled=flowOffset===0;byId('workflows-next').disabled=flow.nextOffset===null;
       byId('workflow-status').textContent='流程和测试条目 '+flow.total+(flow.omitted?' · 不支持 '+flow.omitted+' 项':'');
     }
-    return {projectId:data.projectId,tables:chosen?[chosen]:[],workflows:[]};
   }
   async function sync() {
     if(stopped||busy)return;
     busy=true;
     try {
-      const c=wholeProject?await readProject():await read('/api/desktop-project');
+      // Workflow edits and committed results refresh independently; each response is
+      // still served by the same paired native owner. Do not parallelize native tickets.
+      if(wholeProject){
+        try{await readProjectWorkflows();}catch{if(!stopped)unavailableWorkflows();}
+        if(stopped)return;
+      }
+      const c=wholeProject?await readProjectTables():await read('/api/desktop-project');
       if(stopped)return;
       if(!c?.tables?.length){
-        if(wholeProject){byId('samples').replaceChildren();byId('prev').disabled=true;byId('next').disabled=true;byId('range').textContent='';shown=null;}
-        else clear();
-        panel(wholeProject?'本组没有公开数值表，请查看其他组。':'已共享工程或数据暂时不可用，正在重新核对…');
+        if(wholeProject)table=null;
+        if(wholeProject){clearSamples();panel(c?'本组没有公开数值表，请查看其他组。':'数值表暂时不可用，正在重试…');}
+        else{clear();panel('已共享工程或数据暂时不可用，正在重新核对…');}
         return;
       }
       table=c.tables[0];
@@ -128,15 +161,25 @@
       if(shown!==identity) {
         const q=new URLSearchParams({id:table.id,revision:table.revision,start,limit:100});
         if(wholeProject)q.set('lifetime',table.lifetime);
-        const page=await read('/api/desktop-project/rows?'+String(q).replaceAll('+','%20'));
+        let page;
+        try{page=await read('/api/desktop-project/rows?'+String(q).replaceAll('+','%20'));}
+        catch{
+          if(!wholeProject)throw new Error('row fetch failed');
+          if(!stopped){clearSamples();panel('数值表数据暂时不可用，正在重试…');}
+          return;
+        }
         if(stopped)return;
         if(page?.artifactId!==table.id||page.revision!==table.revision||page.start!==start){
-          clear();lastFlow='';panel('数据刚刚更新，正在重新核对…');return;
+          if(wholeProject)clearSamples();else{clear();lastFlow='';}
+          panel('数据刚刚更新，正在重新核对…');return;
         }
         renderRows(page);shown=identity;
       }
-      panel('已连接桌面端 · 只读');
-    } catch { if(!stopped){clear();lastFlow='';panel('暂时无法跟随桌面端，正在重试…');} }
+      panel(wholeProject&&!workflowPage?'已连接桌面端 · 数值表只读，流程暂时不可用':'已连接桌面端 · 只读');
+    } catch { if(!stopped){
+      if(wholeProject){unavailableTables();panel('数值表暂时不可用，正在重试…');}
+      else{clear();lastFlow='';panel('暂时无法跟随桌面端，正在重试…');}
+    } }
     finally {busy=false;if(!stopped){clearTimeout(timer);timer=setTimeout(sync,3500);}}
   }
   byId('workflows-prev').onclick=()=>{if(!busy&&flowOffset>0){flowOffset=Math.max(0,flowOffset-32);void sync();}};
