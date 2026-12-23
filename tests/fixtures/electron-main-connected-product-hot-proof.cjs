@@ -7,7 +7,9 @@ const profile=fs.mkdtempSync(path.join(process.env.RUNNER_TEMP,'dkds-electron-ma
 app.setAppPath(root);app.setPath('userData',profile);
 const format=require('../../desktop/plugin-package-reader'),{generation}=require('../../desktop/main-modules/plugin-hot-runtime');
 const sample=format.readPluginPackageBytes(Buffer.from(fs.readFileSync(path.join(__dirname,'electron-main-product-sample.b64'),'utf8').trim(),'base64'));
-const id='org.dkds.synthetic-main',activity='fixture-main-hot';
+// Synthetic package only under exact official identity for the real Core's
+// native allowlist. No production signing or actual instrument protocol.
+const id='com.dkts.keithley-4200',activity='fixture-main-hot';
 function packageFor(version){
  const manifest={...sample.manifest,requiresCore:[...new Set([...sample.manifest.requiresCore,'capabilities'])],id,name:'Disposable Electron Main Hot QA',version,workspace:{...sample.manifest.workspace,activity,title:'Disposable Main Hot QA',defaultSuper:true},window:{...sample.manifest.window,activity,title:'Disposable Main Hot QA',prewarm:false}};
  let body=sample.files[manifest.entry],start=body.indexOf(',async ctx=>{');
@@ -36,7 +38,7 @@ function packageFor(version){
 }
 let connectedCount=0,received=[],peers=new Set();const server=net.createServer(socket=>{connectedCount++;peers.add(socket);socket.on('close',()=>peers.delete(socket));socket.on('data',data=>{const text=data.toString();received.push(text);socket.write('echo:'+text);});});server.listen(0,'127.0.0.1');
 const old=packageFor('1.0.0'),next=packageFor('2.0.0');
-const product=require('../../desktop/main').enableOfflineMainHotProof(new Set([generation(old),generation(next)]),{connectedRemotePort:()=>server.address()?.port});
+const product=require('../../desktop/main').enableOfflineMainHotProof(new Set([generation(old),generation(next)]),{targetId:id,connectedRemotePort:()=>server.address()?.port});
 product.install(old);
 const sentinel=path.join(profile,'raw-existing.json'),sentinelBytes='{"rows":[-7,29],"protected":true}';fs.writeFileSync(sentinel,sentinelBytes,{flag:'wx'});
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
@@ -61,7 +63,7 @@ app.whenReady().then(async()=>{
  const second=await evaluate(wc,'(()=>{window.__dkdsMainProduct.seed(41,true);return window.__dkdsMainProduct.read()})()');assert.equal(second.reading,41);assert.notEqual(first.projectId,second.projectId);
  const beforeTabs=await wait('dirty project metadata',async()=>{const rows=await evaluate(wc,'DKDSKernel.call("project.list")');return rows.length===2&&rows.some(t=>t.dirty===true)?rows:null;});
  const port=await wait('native loopback peer',()=>server.address()?.port);const sessionId=await evaluate(wc,'window.__dkdsMainProduct.connect('+port+')');assert.equal(typeof sessionId,'string');assert.deepEqual(await evaluate(wc,'window.__dkdsMainProduct.exchange("before")'),{sessionId,text:'echo:before'});assert.equal(connectedCount,1);
- let response;for(let tries=0;tries<16;tries++){response=await product.apply({pluginId:id,projectId:second.projectId,tabId:second.tabId,activityId:activity,sessionId},next);console.log('CONNECTED MAIN ATTEMPT:',response.state,response.reason||'',response.error||'');if(response.state!=='deferred-active'||!(response.reason==='native-resources-busy'||response.reason==='deferred-active'&&/Main plugin is busy:|Main UI cannot be frozen/.test(response.error||'')))break;await sleep(350+(tries*137)%700);}
+ const response=await product.apply({pluginId:id,projectId:second.projectId,tabId:second.tabId,activityId:activity,sessionId},next);console.log('CONNECTED MAIN ATTEMPT:',response.state,response.reason||'',response.error||'');
  assert.equal(response.state,mode==='rollback'?'rollback':'applied',JSON.stringify(response));
  assert.equal(main.webContents,wc);assert.equal(process.pid,pid);assert.equal(BrowserWindow.getAllWindows().length,1);
  await wait('native live publication',()=>evaluate(wc,'window.electronAPI.isMainHotUpdateLive()&&document.body.inert===false'));
