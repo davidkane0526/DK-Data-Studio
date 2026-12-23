@@ -21,13 +21,13 @@ function pkg(version,failPublish=false){
 }
 const sources=Object.fromEntries(Object.entries({
  workspace:'src/app/modules/main-hot-update-workspace.js',tabs:'src/app/modules/project-tabs-history.js',
- entry:'src/app/modules/main-hot-update-entry.js',owner:'src/core/plugins/kernel/modules/main-hot-update-owner.js',candidate:'src/core/plugins/kernel/modules/hot-update-candidate.js'
+ entry:'src/app/modules/main-hot-update-entry.js',connection:'src/core/plugins/kernel/modules/hot-update-connection.js',owner:'src/core/plugins/kernel/modules/main-hot-update-owner.js',candidate:'src/core/plugins/kernel/modules/hot-update-candidate.js'
 }).map(([key,p])=>[key,fs.readFileSync(path.join(root,p),'utf8')]));
 const setup=`(()=>{
  const sources=${JSON.stringify(sources)},state={projectTabs:[],projectTabSeq:0,activeProjectTabId:null,artifactStore:null,importDraft:null,projectPath:null,mainView:null};
  let livePluginState=null,definition=null;const cache=new Map();
  window.DKDSPlugins={activities:{active:()=>'${activity}'},project:{serialize:base=>JSON.parse(JSON.stringify(livePluginState||base||{})),restore:data=>{livePluginState=JSON.parse(JSON.stringify(data));return true;}},define:(manifest,activate)=>{definition={manifest,activate};}};
- const mapping={'./main-hot-update-workspace':'workspace','./project-tabs-history':'tabs'};
+ const mapping={'./main-hot-update-workspace':'workspace','./project-tabs-history':'tabs','./hot-update-connection':'connection'};
  function load(key){
   if(cache.has(key))return cache.get(key);const m={exports:{}};cache.set(key,m.exports);
   const req=p=>mapping[p]?load(mapping[p]):p==='./context'?{state,$:()=>null}:p==='./foundation'?{}:{};

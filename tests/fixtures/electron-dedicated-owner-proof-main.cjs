@@ -18,9 +18,11 @@ app.whenReady().then(async()=>{
  await win.loadFile(html);
  const scope=transport.owner(win);assert.ok(scope?.documentGeneration);
  const controllerSource=fs.readFileSync(path.join(root,'src/core/plugins/kernel/modules/hot-update-owner.js'),'utf8');
+ const connectionSource=fs.readFileSync(path.join(root,'src/core/plugins/kernel/modules/hot-update-connection.js'),'utf8');
  const setup=`(()=>{
    const module={exports:{}};
-   const require=id=>({'./context':{},'./bootstrap':{},'./lifecycle':{}}[id]);
+   const connectionModule={exports:{}};new Function('module','exports',${JSON.stringify(connectionSource)})(connectionModule,connectionModule.exports);
+   const require=id=>({'./context':{},'./bootstrap':{},'./lifecycle':{},'./hot-update-connection':connectionModule.exports}[id]);
    ${controllerSource}
    const owner=${JSON.stringify(scope)},identity=[{},{}],proofState={busy:true,rows:[11,22],locked:false,releases:0};
    const host=window.DKDSPluginWindowHotUpdateOwner.host({bridge:window.electronAPI,body:()=>document.body,readScope:()=>({

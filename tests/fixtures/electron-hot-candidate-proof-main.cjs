@@ -34,6 +34,7 @@ function pkg(version,failPublish){
  const source='DKDSPlugins.define('+JSON.stringify(manifest)+',async()=>({hotUpdateReady:()=>true,commitHotUpdate:()=>{window.fixtureCounts.commit++;return true;},publishHotUpdate:()=>{if(window.electronAPI.isHotUpdateCandidatePublished())throw Error("Native publication arrived before local ACK");window.fixtureCounts.publish++;return '+String(!failPublish)+';},rollbackHotUpdate:()=>{throw Error("Isolated candidate must be destroyed, not unloaded");}}));';
  return normalizePluginPackage({schema:1,manifest,files:{'plugin.js':source,'runtime.js':'(()=>{})();'}});
 }
+const connectionSource=fs.readFileSync(path.join(root,'src/core/plugins/kernel/modules/hot-update-connection.js'),'utf8');
 const ownerSource=fs.readFileSync(path.join(root,'src/core/plugins/kernel/modules/hot-update-owner.js'),'utf8');
 const candidateSource=fs.readFileSync(path.join(root,'src/core/plugins/kernel/modules/hot-update-candidate.js'),'utf8');
 async function execute(wc,source){
@@ -64,7 +65,8 @@ app.whenReady().then(async()=>{
  const baseline=registry.stagePackage(pkg('1.0.0',false));assert.equal(registry.initialize(owner,baseline.packageDigest),true);
  const oldWc=oldWin.webContents;
  const oldSetup=`(()=>{
-  const module={exports:{}},require=id=>({'./context':{},'./bootstrap':{},'./lifecycle':{}}[id]);
+  const connectionModule={exports:{}};new Function('module','exports',${JSON.stringify(connectionSource)})(connectionModule,connectionModule.exports);
+  const module={exports:{}},require=id=>({'./context':{},'./bootstrap':{},'./lifecycle':{},'./hot-update-connection':connectionModule.exports}[id]);
   ${ownerSource}
   const owner=${JSON.stringify(owner)},identity=[{},{}],proofState={locked:false,releases:0};
   const host=window.DKDSPluginWindowHotUpdateOwner.host({bridge:window.electronAPI,body:()=>document.body,readScope:()=>({
@@ -89,7 +91,8 @@ app.whenReady().then(async()=>{
   // The production stage owns loadFile; wait its exact initial navigation.
   await row.loadPromise;
   const setup=`(async()=>{
-   const module={exports:{}},require=id=>({'./context':{},'./bootstrap':{},'./lifecycle':{},'./hot-update-owner':{}}[id]);
+   const connectionModule={exports:{}};new Function('module','exports',${JSON.stringify(connectionSource)})(connectionModule,connectionModule.exports);
+   const module={exports:{}},require=id=>({'./context':{},'./bootstrap':{},'./lifecycle':{},'./hot-update-owner':{},'./hot-update-connection':connectionModule.exports}[id]);
    ${candidateSource}
    const boot=await window.electronAPI.getActivityWindowBootstrap(),descriptor=window.electronAPI.currentHotUpdateCandidate();
    const candidate=window.DKDSPluginWindowHotUpdateCandidate.create({bridge:window.electronAPI,bootstrap:boot,body:()=>document.body});

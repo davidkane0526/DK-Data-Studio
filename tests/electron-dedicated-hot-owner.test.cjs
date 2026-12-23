@@ -61,7 +61,7 @@ test('private preload receiver dispatches real Core owner controller only in nat
  const {createBridge}=require('../desktop/preload-modules/auxiliary-hot-owner-bridge');
  const source=fs.readFileSync(path.join(process.cwd(),'src/core/plugins/kernel/modules/hot-update-owner.js'),'utf8');
  const childSource=fs.readFileSync(path.join(process.cwd(),'src/plugin-window/hot-update-owner.js'),'utf8');
- const coreMod={exports:{}},coreCtx=vm.createContext({require:id=>({'./context':{},'./bootstrap':{},'./lifecycle':{}}[id]),module:coreMod,console});
+ const coreMod={exports:{}},coreCtx=vm.createContext({require:id=>({'./context':{},'./bootstrap':{},'./lifecycle':{},'./hot-update-connection':require('../src/core/plugins/kernel/modules/hot-update-connection')}[id]),module:coreMod,console});
  vm.runInContext(source,coreCtx);
  const f=fixture(),h=f.rt.hotOwner,owner=h.owner(f.child);
  const ipc=new EventEmitter();
