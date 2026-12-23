@@ -1,6 +1,6 @@
 'use strict';
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs');
-const {parseNativeTrace,derivePhases,summarize}=require('./benchmark-tauri-top-phases.cjs');
+const {parseNativeTrace,parseMainTrace,derivePhases,summarize}=require('./benchmark-tauri-top-phases.cjs');
 const stage=require('./stage-tauri-top-phase-benchmark.cjs');
 const native=[['open-entry',100],['session-begin',110],['session-stored',112],['builder-begin',113],
  ['nav-accepted',180],['bootstrap-entry',195],['bootstrap-start',196],['bootstrap-cloned',198],
@@ -14,6 +14,8 @@ const value={mode:'A',workspaceMs:900,firstShownMs:100,ownerReturnMs:130,firstOp
  activateMs:10,projectRestoreMs:5,activityOpenMs:3}};
 test('native marks require a single coherent clock and permit overlapping builder/navigation',()=>{
  const p=parseNativeTrace(valid());assert.equal(p['builder-end'],209);
+ const main=parseMainTrace('before-tauri-run\t10\t1798000000000\n'+'host-setup\t50\t1798000000000\n'+'web-js-entry\t1\t1798000000000\n'+'entry-navigation\t60\t1798000000000\n'+'custom-frame-shown\t80\t1798000000000\n'+valid());
+ assert.equal(main.mainBeforeRunToHostSetupMs,40);assert.equal(main.mainHostSetupToNavigationMs,10);assert.equal(main.mainNativeFrameShownMs,80);assert.equal(main.mainNativeWorkspaceReadyMs,null);
  assert.equal(p['bootstrap-entry'],195);
  const f=derivePhases(value,p);assert.equal(f.nativeBuilderMs,96);assert.equal(f.nativeBuilderToNavigationMs,67);
  assert.equal(f.nativeBootstrapCloneMs,2);assert.equal(f.nativeOpenToAcceptedReadyMs,162);
@@ -47,4 +49,57 @@ test('fixture seams stay exact in real authored sources and JS is valid',()=>{
  assert(owner.includes("window.__DKDSTopPhaseMark?.('ipcSend')"));assert(rust.includes('first_navigation.swap(false, Ordering::AcqRel)'));
  assert.equal((rust.match(/top-probe-[a-z-]+/g)||[]).length,13);assert(main.includes('Hosted top benchmark only'));
  assert.throws(()=>stage.activity(''));assert.throws(()=>stage.child(''));
+});
+
+test('known static asset plan retains URLs/order; observer never logs arbitrary resource paths',()=>{
+ const vm=require('node:vm'),probe=require('./tauri-top-preruntime-probe.cjs');
+ const authored=fs.readFileSync('src/plugin-window/index.html','utf8').replace(/\r\n/g,'\n');
+ const staged=authored.replace(/<script>([\s\S]*?)<\/script>/g,'<script src="tauri-bootstrap-1.js"></script>');
+ const css=fs.readFileSync('src/core.css','utf8');
+ const plan=probe.planResources(staged,css);
+ assert.equal(plan.scripts.length,46);assert.equal(plan.imports.length,37);assert.equal(plan.assets.length,85);
+ assert.equal(plan.assets[0],'/src/core.css');assert.equal(plan.assets[39],'/src/plugin-window/tauri-bootstrap-1.js');
+ assert.equal(plan.assets[84],'/src/plugin-window/runtime.js');
+ assert.throws(()=>probe.planResources(staged.replace('../core.css','https://example.test/private.css'),css));
+ assert.throws(()=>probe.planResources(staged,css.replace('./styles/foundation/foundation.css','https://example.test/private.css')));
+ const shared="'use strict';\nvoid 0;";
+ assert.ok(probe.patchScript(shared,1,plan).startsWith(shared));
+ assert.throws(()=>probe.patchScript(shared,0,plan));assert.throws(()=>probe.patchScript(shared,45,plan));
+ const bootstrap=authored.match(/<script>([\s\S]*?)<\/script>/)[1];
+ new Function(probe.patchScript(bootstrap,0,plan));
+ const files=new Map([['/fixture/src/plugin-window/index.html',staged],['/fixture/src/core.css',css]]);
+ for(const file of plan.scripts)files.set('/fixture'+file,file===plan.scripts[0]?bootstrap:shared);
+ const writes=[];
+ probe.instrumentStaged({readFileSync:p=>files.get(p),writeFileSync:(p,s)=>{writes.push(p);files.set(p,s);}},'/fixture');
+ assert.equal(writes.length,45);assert.equal(files.get('/fixture/src/plugin-window/runtime.js'),shared);
+ assert.ok(!writes.some(p=>/\.html$|\.css$/.test(p)));
+ let clock=10,listener=null;
+ const loc={href:'http://tauri.localhost/src/plugin-window/index.html',origin:'http://tauri.localhost'};
+ const asset=(id,start,end)=>({name:loc.origin+plan.assets[id],startTime:start,fetchStart:start,requestStart:start,responseStart:end,responseEnd:end,transferSize:0});
+ const entries=[asset(0,5,20),asset(2,20,2700),asset(40,25,100),{...asset(2,20,2000),name:'http://tauri.localhost/private/settings?secret=private'},
+   {...asset(2,20,2000),name:'https://external.test'+plan.assets[2]}];
+ const context={window:{},location:loc,URL,document:{addEventListener:(name,fn,capture)=>{assert.equal(name,'load');assert.equal(capture,true);listener=fn;}},
+  performance:{now:()=>clock,getEntriesByType:k=>k==='navigation'?[{fetchStart:1,requestStart:2,responseStart:3,responseEnd:4,domInteractive:2750}]:entries}};
+ vm.runInNewContext(probe.probeSource(plan),context);
+ const obs=context.window.__DKDSTopPreRuntimeProbe;
+ clock=12;obs.complete(0);
+ clock=2700;listener({target:{tagName:'LINK',rel:'stylesheet',href:loc.origin+plan.styles[0]}});
+ clock=2702;obs.complete(1);
+ for(let i=2;i<45;i++){clock+=1;obs.complete(i);}
+ clock=2750;
+ const sample=JSON.parse(JSON.stringify(obs.snapshot()));const evidence=probe.diagnose(sample,2750);
+ assert.equal(sample.resources.length,3);assert.equal(sample.externalHttpEntries,1);assert.equal(sample.otherSameOriginEntries,1);assert(!JSON.stringify(sample).includes('private'));
+ assert.equal(evidence.coreCssImportLastResponseMs,2700);assert.equal(evidence.coreStyleLoadEventMs,2700);
+ assert.equal(evidence.firstBlockingScriptGapMs,2690);assert.equal(evidence.maxScriptGaps[0].script,1);
+ assert.equal(evidence.slowAssets[0].asset,2);assert.equal(evidence.slowAssets[0].ms,2680);
+ assert.doesNotThrow(()=>obs.complete(1));assert.throws(()=>obs.snapshot());
+ assert.throws(()=>probe.diagnose({...sample,resources:[[85,0,0,0,0,0,0]]},2750));
+ assert.throws(()=>probe.diagnose({...sample,scripts:sample.scripts.slice(1)},2750));
+ assert.throws(()=>probe.diagnose({...sample,snapshotAt:4000},2750));
+ const phases=derivePhases(value,parseNativeTrace(valid()));
+ const rows=Array.from({length:5},(_,i)=>['A','B'].map(mode=>({pair:i+1,mode,phases,preRuntime:{...evidence,
+    runtimeEntryMs:mode==='A'?130:2800,coreStyleLoadEventMs:mode==='A'?120:2700},workingSetBytes:1000}))).flat();
+ const groups=summarize(rows).preRuntimeGroups;
+ assert.equal(groups.fast.count,5);assert.equal(groups.slow.count,5);assert.equal(groups.mid.count,0);
+ assert.equal(groups.fast.medians.coreStyleLoadEventMs,120);assert.equal(groups.slow.medians.coreStyleLoadEventMs,2700);
 });

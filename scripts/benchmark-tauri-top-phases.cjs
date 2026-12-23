@@ -1,6 +1,7 @@
 'use strict';
 // Repeated same-treatment fresh WebView profiles; no treatment, no prefetch, no OS reboot.
 const fs=require('node:fs'),path=require('node:path'),{spawn,spawnSync}=require('node:child_process');
+const {diagnose}=require('./tauri-top-preruntime-probe.cjs');
 const pause=ms=>new Promise(r=>setTimeout(r,ms));
 const median=values=>{const rows=values.slice().sort((a,b)=>a-b),i=Math.floor(rows.length/2);return rows.length%2?rows[i]:(rows[i-1]+rows[i])/2;};
 function workingSet(pid){
@@ -31,6 +32,23 @@ function parseNativeTrace(raw){
  ])for(let i=1;i<chain.length;i++)if(marks[chain[i]]<marks[chain[i-1]])throw Error('Nonmonotone TOP phase');
  if(marks['ready-accepted']-marks['open-entry']>120000)throw Error('TOP phase duration exceeds bound');
  return Object.freeze(marks);
+}
+// Main native stages share the Rust process clock. The web-* trace entries
+// are document-relative and intentionally excluded from these measurements.
+function parseMainTrace(raw){
+ const keys=new Set(['rust-entry','before-tauri-run','host-setup','entry-navigation','custom-frame-shown','fallback-frame-shown','workspace-ready']);
+ const marks={};
+ for(const row of raw.trim().split(/\r?\n/)){
+  const p=row.split('\t');if(!keys.has(p[0]))continue;
+  const n=Number(p[1]);if(p.length!==3||!Number.isSafeInteger(n)||n<0||n>180000)throw Error('Invalid main native stage');
+  if(!Object.hasOwn(marks,p[0]))marks[p[0]]=n;
+ }
+ const frame=marks['custom-frame-shown']??marks['fallback-frame-shown']??null;
+ const diff=(end,start)=>marks[end]!==undefined&&marks[start]!==undefined&&marks[end]>=marks[start]?marks[end]-marks[start]:null;
+ return {mainBeforeRunMs:marks['before-tauri-run']??null,mainHostSetupMs:marks['host-setup']??null,
+   mainBeforeRunToHostSetupMs:diff('host-setup','before-tauri-run'),mainEntryNavigationMs:marks['entry-navigation']??null,
+   mainHostSetupToNavigationMs:diff('entry-navigation','host-setup'),mainNativeFrameShownMs:frame,
+   mainNativeWorkspaceReadyMs:marks['workspace-ready']??null};
 }
 function derivePhases(value,trace){
  const o=value.owner,c=value.child;
@@ -75,10 +93,14 @@ async function sample(exe,temp,mode,pair){
   }
   verifyValue(value,mode);
   if(!Number.isSafeInteger(proc.pid)||proc.pid<=0)throw Error('Invalid trace PID');
-  const native=parseNativeTrace(fs.readFileSync(path.join(traceDir,'dkds-startup-'+proc.pid+'.tsv'),'utf8'));
+  const rawTrace=fs.readFileSync(path.join(traceDir,'dkds-startup-'+proc.pid+'.tsv'),'utf8');
+  const native=parseNativeTrace(rawTrace);
+  const mainNativeStartup=parseMainTrace(rawTrace);
   const phases=derivePhases(value,native);
+  const preRuntime={...diagnose(value.child.preRuntime,phases.childNavigationToRuntimeEntryMs),...mainNativeStartup};
+  console.log('TOP_PRERUNTIME_SAMPLE '+JSON.stringify({pair,mode,summary:preRuntime,timings:value.child.preRuntime}));
   const memory=workingSet(proc.pid);
-  const row={pair,mode,phases,workingSetBytes:memory?.bytes??null,processes:memory?.processes??null};
+  const row={pair,mode,phases,preRuntime,workingSetBytes:memory?.bytes??null,processes:memory?.processes??null};
   console.log('TOP_PHASE_SAMPLE '+JSON.stringify(row));
   return row;
  }catch(error){
@@ -104,7 +126,18 @@ function summarize(rows){
   pairs.push(a[0].phases.firstOpenReadyFrameMs-b[0].phases.firstOpenReadyFrameMs);
  }
  const medianFirst=phaseMedians.firstOpenReadyFrameMs;
- return {profiles:rows.length,phaseMedians,phaseRanges,pairedFirstOpenDifferencesMs:pairs,
+ const preRuntimeGroups={};
+ if(rows.every(r=>r.preRuntime)){
+   const names=['runtimeEntryMs','probeSnapshotMs','probeStartMs','documentResponseEndMs','firstBlockingScriptDoneMs','firstBlockingScriptGapMs','coreStyleLoadEventMs','pluginStyleLoadEventMs','coreCssImportLastResponseMs','knownCssLastResponseMs','lastStaticScriptDoneMs','runtimeEntryAfterStaticMs','resourceRows','distinctAssets','externalHttpEntries','otherSameOriginEntries','mainBeforeRunMs','mainHostSetupMs','mainBeforeRunToHostSetupMs','mainEntryNavigationMs','mainHostSetupToNavigationMs','mainNativeFrameShownMs','mainNativeWorkspaceReadyMs'];
+   for(const [group,accept] of [['fast',r=>r.preRuntime.runtimeEntryMs<=500],['mid',r=>r.preRuntime.runtimeEntryMs>500&&r.preRuntime.runtimeEntryMs<1000],['slow',r=>r.preRuntime.runtimeEntryMs>=1000]]){
+     const selected=rows.filter(accept);
+     preRuntimeGroups[group]={count:selected.length,medians:Object.fromEntries(names.map(k=>{
+       const values=selected.map(r=>r.preRuntime[k]).filter(Number.isFinite);
+       return [k,values.length?median(values):null];
+     }))};
+   }
+ }
+ return {profiles:rows.length,phaseMedians,phaseRanges,preRuntimeGroups,pairedFirstOpenDifferencesMs:pairs,
   medianPairedDifferenceMs:median(pairs),medianAbsolutePairedDifferenceMs:median(pairs.map(Math.abs)),
   relativeBaselineNoisePct:medianFirst>0?100*median(pairs.map(Math.abs))/medianFirst:null,
   workingSetMedianBytes:rows.every(r=>Number.isFinite(r.workingSetBytes))?median(rows.map(r=>r.workingSetBytes)):null};
@@ -121,7 +154,7 @@ async function main(){
   for(const mode of pair%2?['A','B']:['B','A'])rows.push(await sample(exe,temp,mode,pair));
  }
  console.log('TOP_PHASE_MEDIANS '+JSON.stringify(summarize(rows)));
- console.log('PASS five paired fresh WebView profiles, actual native Ready accepted + visible DOM frame witness; baseline variability only (no optimization, no OS reboot, no physical compositor proof).');
+ console.log('PASS five paired fresh WebView profiles, fixed local pre-runtime resource/script timings, actual native Ready accepted + visible DOM frame witness; baseline variability only (no optimization, no OS reboot, no physical compositor proof).');
 }
 if(require.main===module)main().catch(err=>{console.error(err.message);process.exitCode=1;});
-module.exports={median,parseNativeTrace,derivePhases,summarize};
+module.exports={median,parseNativeTrace,parseMainTrace,derivePhases,summarize};
