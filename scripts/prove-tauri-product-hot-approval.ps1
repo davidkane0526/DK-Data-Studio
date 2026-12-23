@@ -23,6 +23,7 @@ public static class ExactProductApproval {
  [DllImport("user32.dll")] static extern bool IsChild(IntPtr parent,IntPtr h);
  [DllImport("user32.dll")] static extern int GetDlgCtrlID(IntPtr h);
  [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr h,uint cmd);
+ [DllImport("user32.dll")] static extern IntPtr GetParent(IntPtr h);
  [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
  [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
  [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern bool PostMessage(IntPtr h,uint msg,IntPtr wp,IntPtr lp);
@@ -46,18 +47,44 @@ public static class ExactProductApproval {
  public static bool UiaDescendant(IntPtr d,IntPtr h,int pid){
    return ExactDialog(d,pid)&&(h==IntPtr.Zero||OwnerPid(h,pid)&&(h==d||IsChild(d,h)));
  }
+ static bool ProxyChild(IntPtr d,IntPtr h,int pid,bool approve){
+   if(!ExactDialog(d,pid)||h==IntPtr.Zero||!IsChild(d,h)||!OwnerPid(h,pid)||!IsWindowVisible(h)||!IsWindowEnabled(h)||GetDlgCtrlID(h)!=0||Text(h,true)!="Button")return false;
+   string name=Text(h,false).Replace("&","").Trim();
+   if(approve?name!="OK"&&name!="\u786e\u5b9a":name!="Cancel"&&name!="\u53d6\u6d88")return false;
+   var sink=GetParent(h);if(sink==IntPtr.Zero||!OwnerPid(sink,pid)||Text(sink,true)!="CtrlNotifySink")return false;
+   // Observed actual Windows TaskDialog DirectUI common button proxies:
+   // Button ID 0 -> CtrlNotifySink -> DirectUIHWND -> exact owned dialog.
+   bool directUi=false;var parent=GetParent(sink);
+   for(int depth=0;depth<8&&parent!=IntPtr.Zero;depth++,parent=GetParent(parent)){
+     if(parent==d)return directUi;
+     if(!OwnerPid(parent,pid)||!IsChild(d,parent)||!IsWindowVisible(parent))return false;
+     if(Text(parent,true)=="DirectUIHWND")directUi=true;
+   }
+   return false;
+ }
  public static bool ApproveNative(IntPtr d,int pid){
    if(!ExactDialog(d,pid))return false;
-   var ok=new List<IntPtr>();var cancel=new List<IntPtr>();
-   EnumChildWindows(d,(h,p)=>{if(NativeChild(d,h,pid,1))ok.Add(h);if(NativeChild(d,h,pid,2))cancel.Add(h);return true;},IntPtr.Zero);
-   if(ok.Count>1||cancel.Count>1)throw new Exception("Ambiguous native TaskDialog common buttons");
-   if(ok.Count!=1||cancel.Count!=1||!Focus(d,pid))return false;
-   if(!NativeChild(d,ok[0],pid,1)||!NativeChild(d,cancel[0],pid,2)||!PostMessage(ok[0],0x00f5,IntPtr.Zero,IntPtr.Zero))throw new Exception("Exact native TaskDialog approval changed");
+   var ok=new List<IntPtr>();var cancel=new List<IntPtr>();var proxyOk=new List<IntPtr>();var proxyCancel=new List<IntPtr>();
+   EnumChildWindows(d,(h,p)=>{if(NativeChild(d,h,pid,1))ok.Add(h);if(NativeChild(d,h,pid,2))cancel.Add(h);
+     if(ProxyChild(d,h,pid,true))proxyOk.Add(h);if(ProxyChild(d,h,pid,false))proxyCancel.Add(h);return true;},IntPtr.Zero);
+   if(ok.Count+proxyOk.Count>1||cancel.Count+proxyCancel.Count>1)throw new Exception("Ambiguous native TaskDialog common buttons");
+   if(ok.Count==1&&cancel.Count==1){
+     if(!Focus(d,pid))return false;
+     if(!NativeChild(d,ok[0],pid,1)||!NativeChild(d,cancel[0],pid,2)||!PostMessage(ok[0],0x00f5,IntPtr.Zero,IntPtr.Zero))throw new Exception("Exact native TaskDialog approval changed");
+     return true;
+   }
+   if(proxyOk.Count!=1||proxyCancel.Count!=1||ok.Count!=0||cancel.Count!=0||!Focus(d,pid))return false;
+   if(!ProxyChild(d,proxyOk[0],pid,true)||!ProxyChild(d,proxyCancel[0],pid,false))throw new Exception("Exact native DirectUI common button proxy changed");
+   // windows-sys TDM_CLICK_BUTTON = 1126 (WM_USER+102), RFD system
+   // TDCBF_OK_BUTTON maps to IDOK=1. Button HWND IDs are actual 0 for
+   // DirectUI proxies, so send native TaskDialog's own semantic button
+   // message to the exact verified modal, never arbitrary WM_COMMAND.
+   if(!PostMessage(d,1126,new IntPtr(1),IntPtr.Zero))throw new Exception("Exact owned native TaskDialog IDOK delivery failed");
    return true;
  }
  public static string Describe(IntPtr d,int pid){
    if(!ExactDialog(d,pid))return "exact dialog unavailable";
-   var found=new List<string>();EnumChildWindows(d,(h,p)=>{if(OwnerPid(h,pid)&&IsWindowVisible(h))found.Add(Text(h,true)+":"+GetDlgCtrlID(h)+":"+Codepoints(Text(h,false)));return true;},IntPtr.Zero);return String.Join(";",found.ToArray());
+   var found=new List<string>();EnumChildWindows(d,(h,p)=>{if(OwnerPid(h,pid)&&IsWindowVisible(h))found.Add(Text(h,true)+":"+GetDlgCtrlID(h)+":"+Text(GetParent(h),true)+":"+IsWindowEnabled(h)+":"+Codepoints(Text(h,false)));return true;},IntPtr.Zero);return String.Join(";",found.ToArray());
  }
 }
 '@
@@ -115,8 +142,17 @@ do {
        }
      }
    }
- }else{Write-Output 'Exact owned TaskDialog native common button clicked'}
- if($clicked){$last=$dialog;$approved++;Write-Output 'PASS actual exact owned signed product native approval dialog';if($approved -eq $ExpectedDialogs){exit 0}}
+ }else{Write-Output 'Exact owned TaskDialog native common button approved (Win32 or DirectUI semantic IDOK)'}
+ if($clicked){
+   $closure=[DateTime]::UtcNow.AddSeconds(8)
+   do{
+     if([ExactProductApproval]::Dialog($ProcessId) -eq [IntPtr]::Zero){break}
+     Start-Sleep -Milliseconds 100
+   }while([DateTime]::UtcNow -lt $closure)
+   if([ExactProductApproval]::Dialog($ProcessId) -ne [IntPtr]::Zero){throw 'Exact owned signed TaskDialog remained visible after IDOK'}
+   Write-Output 'Exact owned native TaskDialog closed after verified approval; awaiting native signed install result'
+   $last=$dialog;$approved++;Write-Output 'PASS actual exact owned signed product native approval dialog';if($approved -eq $ExpectedDialogs){exit 0}
+ }
  Start-Sleep -Milliseconds 150
 } while([DateTime]::UtcNow -lt $deadline)
 throw ('Actual native product approval dialog timed out; exact descendants: '+[ExactProductApproval]::Describe($seen,$ProcessId)+'; UIA '+$uiaSeen)
