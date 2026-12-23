@@ -301,20 +301,7 @@ app.whenReady().then(() => {
     const owner = BrowserWindow.fromWebContents(event.sender);
     const ownerId = owner?.webContents?.id;
     if (!ownerId) return 0;
-    const enabledRows=Array.isArray(payload)?payload:(Array.isArray(payload?.enabled)?payload.enabled:[]);
-    const prewarmRows=Array.isArray(payload)?enabledRows:(Array.isArray(payload?.prewarm)?payload.prewarm:[]);
-    const allowed = new Set(enabledRows.map(v => String(v || '').trim()).filter(Boolean));
-    const allowedPrewarm = new Set(prewarmRows.map(v => String(v || '').trim()).filter(Boolean));
-    const doomed = [];
-    for (const win of auxiliaryWindows.values()) {
-      if (!win || win.isDestroyed()) continue;
-      const row = auxiliaryBootstrap.get(win.webContents.id);
-      if (row?.ownerWebContentsId !== ownerId || !row?.pluginWindow) continue;
-      const activity=String(row.activityId||'');
-      if (!allowed.has(activity) || (row.prewarm===true && !allowedPrewarm.has(activity))) doomed.push(win);
-    }
-    for (const win of doomed) closeAuxiliaryWindowForReal(win);
-    return doomed.length;
+    return auxiliaryWindowRuntime.syncPluginActivityWindows(ownerId,payload,currentPluginPackage);
   });
   ipcMain.on('windows:activityReady', (event,payload={}) => {
     markAuxiliaryWindowReady(BrowserWindow.fromWebContents(event.sender),payload);

@@ -140,6 +140,39 @@ async function drainAllAuxiliaryWindows(timeoutMs=1800) {
   return {requested:windows.length,closed:count,pending:Math.max(0,windows.length-count)};
 }
 
+// Renderer registry notifications are not quiescence receipts. Preserve old
+// version windows if the installed activity disappeared or changed; only a
+// deliberate owning plugin/prewarm preference change can use normal close.
+function syncPluginActivityWindows(ownerId,payload,getCurrentPackage){
+  if(!ownerId)return 0;
+  const enabledRows=Array.isArray(payload)?payload:(Array.isArray(payload?.enabled)?payload.enabled:[]);
+  const prewarmRows=Array.isArray(payload)?enabledRows:(Array.isArray(payload?.prewarm)?payload.prewarm:[]);
+  const ids=rows=>new Set((Array.isArray(rows)?rows:[]).map(v=>String(v||'').trim()).filter(Boolean));
+  const allowed=ids(enabledRows),allowedPrewarm=ids(prewarmRows);
+  const disabledPlugins=ids(payload?.disabledPlugins),disabledPrewarmPlugins=ids(payload?.disabledPrewarmPlugins);
+  const doomed=[];
+  for(const win of auxiliaryWindows.values()){
+    if(!win||win.isDestroyed())continue;
+    const row=auxiliaryBootstrap.get(win.webContents.id);
+    if(row?.ownerWebContentsId!==ownerId||!row.pluginWindow)continue;
+    const activity=String(row.activityId||''),oldSpec=row.pluginWindow,pluginId=String(oldSpec.pluginId||'');
+    if(allowed.has(activity)&&(!row.prewarm||allowedPrewarm.has(activity)))continue;
+    if(disabledPlugins.has(pluginId)||(row.prewarm===true&&disabledPrewarmPlugins.has(pluginId))){
+      doomed.push(win);continue;
+    }
+    try{
+      const current=getCurrentPackage(pluginId);
+      // No package or validation failure is not an idle/disable receipt.
+      if(!current)continue;
+      if(String(current.manifest?.version||'')!==String(oldSpec.version||''))continue;
+      if(oldSpec.source!=='builtin'&&String(current.installedAt||current.manifest?.version||'')!==String(oldSpec.revision||''))continue;
+      doomed.push(win);
+    }catch{}
+  }
+  for(const win of doomed)closeAuxiliaryWindowForReal(win);
+  return doomed.length;
+}
+
 function waitForAuxiliaryWindowClosed(win, timeoutMs=1800) {
   if (!win || win.isDestroyed()) return Promise.resolve(true);
   return new Promise(resolve=>{
@@ -387,20 +420,48 @@ function createOrFocusAuxiliaryWindow(ownerWindow, payload = {},resolvedPluginWi
     ?resolvedPluginWindow:resolveConfiguredPluginWindow(activityId);
   const resolveSpecMs=Date.now()-resolveStartedAtMs;
   const key = auxiliaryWindowKey(ownerWebContentsId, projectTabId, activityId, {reuse:pluginWindow?.reuse !== false});
-  let previous = auxiliaryWindows.get(key);
-  if (previous && !previous.isDestroyed()) {
-    const previousSpec=auxiliaryBootstrap.get(previous.webContents.id)?.pluginWindow||null;
-    const definitionChanged=!!pluginWindow&&!!previousSpec&&(
-      previousSpec.pluginId!==pluginWindow.pluginId
-      ||previousSpec.source!==pluginWindow.source
-      ||previousSpec.revision!==pluginWindow.revision
-    );
-    if(definitionChanged){
-      removeAuxiliaryWindowReferences(previous);
-      closeAuxiliaryWindowForReal(previous);
-      previous=null;
-    }
+  // Installed definitions can change while the old renderer still owns live
+  // project state. Never close, rehydrate, or create a conflicting renderer
+  // merely because a package was replaced on disk. Include closing windows
+  // whose reuse entry was already removed; their lifecycle is not finished.
+  const liveWindows=new Set([...auxiliaryWindows.values(),...BrowserWindow.getAllWindows()]);
+  const conflicts=[];
+  for(const win of liveWindows){
+    if(!win||win.isDestroyed())continue;
+    const bootstrap=auxiliaryBootstrap.get(win.webContents.id);
+    const oldSpec=bootstrap?.pluginWindow;
+    if(!oldSpec)continue;
+    const sameActivity=bootstrap.ownerWebContentsId===ownerWebContentsId&&bootstrap.activityId===activityId;
+    const samePlugin=!!pluginWindow&&oldSpec.pluginId===pluginWindow.pluginId;
+    if(!sameActivity&&!samePlugin)continue;
+    const definitionChanged=!pluginWindow||oldSpec.pluginId!==pluginWindow.pluginId
+      ||oldSpec.source!==pluginWindow.source||oldSpec.revision!==pluginWindow.revision
+      ||oldSpec.version!==pluginWindow.version;
+    if(definitionChanged)conflicts.push({win,bootstrap,oldSpec,sameActivity});
   }
+  if(conflicts.length){
+    // Only focus a previously hydrated renderer belonging to the exact
+    // requester/project. Do not send a new bootstrap or promote old prewarm.
+    const eligible=payload.prewarm!==true&&conflicts.find(({win,bootstrap,sameActivity})=>
+      sameActivity&&bootstrap.projectTabId===projectTabId&&!bootstrap.prewarm&&!forcedAuxiliaryClose.has(win));
+    const relevant=eligible||conflicts[0];
+    const result={pendingUpdate:true,reason:'plugin-update-awaiting-quiescence',reused:!!eligible,
+      dedicated:true,ready:false,currentVersion:String(relevant.oldSpec.version||''),
+      pendingVersion:String(pluginWindow?.version||'')};
+    if(!eligible)return {...result,deferred:true,prewarmSkipped:payload.prewarm===true};
+    const win=eligible.win,id=win.webContents.id;
+    const failure=auxiliaryFailures.get(id);
+    const ready=auxiliaryReady.has(id);
+    if(win.isMinimized())win.restore();
+    if(ready||failure){
+      try{win.webContents.send('windows:activityWillShow');}catch{}
+      win.show();win.focus();
+      return {...result,ready,...(failure?{failed:true,error:failure.error}:{})};
+    }
+    auxiliaryPendingShow.add(id);
+    return {...result,warming:true};
+  }
+  const previous = auxiliaryWindows.get(key);
   if (previous && !previous.isDestroyed()) {
     const cachedBootstrap = auxiliaryBootstrap.get(previous.webContents.id) || null;
     // Prewarm is only allowed to create/warm an empty renderer. Never downgrade an
@@ -545,7 +606,7 @@ function createOrFocusAuxiliaryWindow(ownerWindow, payload = {},resolvedPluginWi
 
   return Object.freeze({
     auxiliaryWindows,auxiliaryBootstrap,auxiliaryReady,auxiliaryFailures,auxiliaryPendingShow,auxiliaryStartupProfiles,pendingAuxiliaryRoleSnapshots,
-    auxiliaryWindowKey,removeAuxiliaryWindowReferences,projectSnapshotDigest,makeAuxiliaryBootstrap,hideDedicatedAuxiliaryWindow,closeAuxiliaryWindowForReal,closeAuxiliaryWindowsForOwner,closeAllAuxiliaryWindows,drainAllAuxiliaryWindows,waitForAuxiliaryWindowClosed,
+    auxiliaryWindowKey,removeAuxiliaryWindowReferences,projectSnapshotDigest,makeAuxiliaryBootstrap,hideDedicatedAuxiliaryWindow,closeAuxiliaryWindowForReal,closeAuxiliaryWindowsForOwner,closeAllAuxiliaryWindows,drainAllAuxiliaryWindows,syncPluginActivityWindows,waitForAuxiliaryWindowClosed,
     markAuxiliaryWindowReady,markAuxiliaryWindowFailed,diagnosticRendererLifecycleSnapshot,diagnosticRendererProjectSnapshot,waitForRendererLifecycleContract,waitForAuxiliaryDiagnosticOutcome,
     runDiagnosticActivitySmoke,diagnosticsDirectory,diagnosticEnvironment,requestAuxiliaryRoleSnapshot,wrapAuxiliaryRoleSnapshot,routeArtifactDelta,createOrFocusAuxiliaryWindow
   });

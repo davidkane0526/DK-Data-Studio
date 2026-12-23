@@ -78,7 +78,7 @@ function lightweightActivityProject(tab,pluginId='',options={}){
   return {
     format:'dk-data-studio-project',
     schemaVersion:3,
-    version:'3.72.92',
+    version:'3.72.93',
     // Live dedicated windows hydrate scientific data from artifactSnapshot / owner
     // capability. Duplicating the entire Artifact Store into project.dataModel on
     // every open is unnecessary synchronous work on the user's click path.
@@ -194,7 +194,12 @@ async function performPrewarm(token){
     .map(spec=>String(spec.activity||''))
     .filter(Boolean));
   if(window.electronAPI?.syncPluginActivityWindows){
-    try{await window.electronAPI.syncPluginActivityWindows({enabled:[...enabledActivities],prewarm:[...prewarmActivities]});}
+    try{
+      const disabledPlugins=pluginRows.filter(row=>row.preference===false&&row.enabled===false).map(row=>row.id);
+      const disabledPrewarmPlugins=pluginRows.filter(row=>row.prewarmPreference===false&&row.prewarmEnabled===false).map(row=>row.id);
+      await window.electronAPI.syncPluginActivityWindows({enabled:[...enabledActivities],prewarm:[...prewarmActivities],
+        ...(disabledPlugins.length?{disabledPlugins}:{}),...(disabledPrewarmPlugins.length?{disabledPrewarmPlugins}:{})});
+    }
     catch(err){console.warn('[DKDS plugin-window sync]',err);}
     if(token!==dedicatedPrewarmToken)return;
   }
@@ -351,7 +356,7 @@ async function initializePluginArchitecture(){
     }catch(error){unavailableIndicators.add('memory');throw error;}
   }
   window.DKDSPlugins.configure({
-    appVersion:'3.72.92',
+    appVersion:'3.72.93',
     isAuxiliaryWindow:false,
     // Layout authority for audited bundled indicators only. This is host
     // policy, not project state or a permission granted to an override.
@@ -397,7 +402,7 @@ async function initializePluginArchitecture(){
   // Platform presentation state is owned by Core registries and app state, not by
   // the desktop DOM. Desktop and mobile presenters consume this same model.
   window.DKDSPresentation?.configure?.({
-    appVersion:'3.72.92',
+    appVersion:'3.72.93',
     projectSnapshot:()=>{
       const active=activeProjectTab();
       const projects=(state.projectTabs||[]).map(tab=>({id:String(tab.id),title:String(tab.title||'未命名项目'),active:tab.id===state.activeProjectTabId,dirty:!!tab.dirty}));

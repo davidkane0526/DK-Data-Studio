@@ -100,6 +100,11 @@ const {pluginHostView}=require('../host-facade');
     if(top&&!forceEmbedded&&!state.host?.isAuxiliaryWindow&&row.pluginId!==state.superPluginId){
       try{
         const opened=await state.host?.openActivityWindow?.(id);
+        if(opened?.pendingUpdate===true){
+          const versions=opened.currentVersion&&opened.pendingVersion?`（v${opened.currentVersion} → v${opened.pendingVersion}）`:'';
+          state.host?.setStatus?.(opened.deferred?`插件更新${versions} 已等待启用；当前旧工作区尚未退出，暂未打开新工作区。`:`插件更新${versions} 已等待启用；继续使用当前旧工作区。`);
+          return opened.deferred?false:'window';
+        }
         if(opened===false){state.host?.setStatus?.(`工作区 ${row.value?.label||id} 未能打开。`);return false;}
         return 'window';
       }catch(err){

@@ -1,3 +1,7 @@
+# 3.72.93
+
+- Preserve live dedicated plugin windows and their owning project checkpoint across a package revision change. Defer conflicting new runtime instances and show pending-update state rather than force-closing the old window. This is a lifecycle safety correction, not complete live replacement.
+
 # 3.72.92
 
 - Fit the initial Electron main window within the active display work area, preserving the default 1680×1040 and minimum dimensions when available. Leave existing windows and project data unchanged.
