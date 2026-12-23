@@ -22,7 +22,17 @@ jobs:
       - name: Real Electron proofs (process exit and positive marker required)
         shell: pwsh
         run: |
-          $electron = (Resolve-Path 'node_modules/electron/dist/electron.exe').Path
+          # Electron's npm CLI can lazily acquire its platform binary. Resolve
+          # the same installed package after that step, not an assumed layout.
+          Remove-Item Env:ELECTRON_OVERRIDE_DIST_PATH -ErrorAction SilentlyContinue
+          $expectedVersion = (& node -p "require('electron/package.json').version").Trim()
+          if ($LASTEXITCODE -ne 0 -or -not $expectedVersion) { throw 'Installed Electron version unavailable.' }
+          $actualVersion = @(& .\node_modules\.bin\electron.cmd --version)
+          if ($LASTEXITCODE -ne 0 -or -not ($actualVersion -contains "v$expectedVersion")) { throw "Electron CLI version mismatch: $actualVersion (expected v$expectedVersion)." }
+          $binaryPath = (& node -p "require('electron')").Trim()
+          if ($LASTEXITCODE -ne 0 -or -not $binaryPath) { throw 'Installed Electron executable unavailable.' }
+          $electron = (Resolve-Path -LiteralPath $binaryPath -ErrorAction Stop).Path
+          Write-Host "Using installed Electron v$expectedVersion"
           function Invoke-Proof($fixture, $marker) {
             $stdout = [IO.Path]::GetTempFileName()
             $stderr = [IO.Path]::GetTempFileName()
