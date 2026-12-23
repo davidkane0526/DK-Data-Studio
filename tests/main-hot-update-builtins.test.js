@@ -76,3 +76,33 @@ test('actual app artifact/source/history mutation entry points refuse old held a
  const denied=()=>{for(const fn of [()=>api.add({}),()=>api.upsert({}),()=>api.publish({}),()=>api.batch(()=>{}),()=>api.remove('raw'),()=>api.transactColumn({},()=>{}),()=>sources.setAssignments({},[]),()=>sources.rename({},'x'),()=>sources.setExcluded({},true),()=>sources.remove({}),()=>history.commitArtifactMutation({})])assert.throws(fn,/热更新/);};
  denied();assert.equal(writes,0);state.mainHotUpdateHeld=false;state.mainHotUpdateStaged=true;denied();assert.equal(writes,0);
 });
+
+test('Data Center real feature startup binds every hot callback before first UI registration and guarded CSV export preserves source',async()=>{
+ const modules=new Map(),window={DKDSPluginModules:{define(_id,name,value){modules.set(name,value);},get(_id,name){return modules.get(name);}}};
+ const scope={window,console};vm.createContext(scope);
+ for(const file of ['controller.js','table-csv.js','feature-runtime.js'])vm.runInContext(read('src/plugins/data-center/'+file),scope,{filename:file});
+ const feature=modules.get('feature-runtime'),saved=[],source={id:'raw-data',kind:'data.table',name:'sample',rowCount:2,
+  columns:[{key:'V',name:'V',dtype:'float64',values:[-1,2]},{key:'I',name:'I',dtype:'float64',values:[3,NaN]}],metadata:{raw:true}};
+ const immutable=JSON.stringify(source),manifest={id:'builtin.data-center',version:'fixture'},runtime={isAuxiliaryWindow:false,hotUpdateStaged:false},viewState={activeArtifactId:source.id};
+ let firstRegistration=0,resolveSave;
+ // Execute the actual mount prologue, deliberately stopping at the first UI
+ // registration boundary. This detects TDZ before page construction without a
+ // fake DOM or bypassing the real export/hot-admission implementations.
+ const boundary=Error('fixture reached first UI registration');
+ const ctx={manifest,runtime,modules:{require:name=>modules.get(name)},data:{model:{isArtifact:v=>!!v?.kind,COLUMN_BUFFER_DTYPES:['float64']},formula:{},
+  artifacts:{revision:()=>1,listMetadata:()=>[{...source,artifactRevision:1}],get:id=>id===source.id?source:null}},
+  ui:{dom:{},activities:{add(){firstRegistration++;throw boundary;}}},
+  io:{saveCsv:(text,name)=>{saved.push({text,name});return new Promise(resolve=>resolveSave=resolve);}},status:{set(){}}};
+ const gate=modules.get('controller').createHotUpdateAdmission(ctx),callbacks=new Map();
+ const hot={...gate,wrap(fn){const wrapped=gate.wrap(fn);callbacks.set(fn.name,wrapped);return wrapped;}};
+ const controller={hotUpdate:hot,store:{},getState:()=>viewState};
+ await assert.rejects(feature.mount(ctx,controller,{},{}),error=>error===boundary);
+ assert.equal(firstRegistration,1);
+ const exp=callbacks.get('exportActiveTableCsvImpl');assert.equal(typeof exp,'function');
+ const identity=owner(manifest.id,manifest.version),pending=exp();
+ assert.equal(saved.length,1);assert.deepEqual(saved[0],{text:'V,I\n-1,3\n2,',name:'sample.csv'});
+ assert.equal(gate.prepare(identity,()=>true).ready,false,'real asynchronous export blocks hot lease while in flight');
+ resolveSave(true);assert.equal(await pending,true);
+ const held=gate.prepare(identity,()=>true);assert.equal(held.ready,true);assert.equal(exp(),false);assert.equal(saved.length,1);assert.equal(held.release(),true);
+ runtime.hotUpdateStaged=true;assert.equal(exp(),false);assert.equal(saved.length,1);assert.equal(JSON.stringify(source),immutable);
+});
