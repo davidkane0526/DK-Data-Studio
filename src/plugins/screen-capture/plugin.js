@@ -3,10 +3,12 @@
   const manifest={"id":"builtin.screen-capture","name":"截屏和录屏","version":"1.1.3","apiVersion":"1.19.0","entry":"plugin.js","enabled":true,"order":380,"description":"通过框架采集当前窗口，并设置保存文件夹、文件名前缀、录制帧率和画质。","pluginType":"extension","requiresCore":["runtime","io","status","ui.dom","ui.menus","ui.status-bar","ui.unit-templates"],"capabilities":["ui.status-bar","ui.unit-templates"],"platformPresentation":{"desktop":{"mode":"adaptive"},"mobile":{"mode":"adaptive"}}};
   DKDSPlugins.define(manifest, ctx => {
     if(ctx.runtime.isAuxiliaryWindow)return;
-    const capture=ctx.io.capture;
-    if(capture.support().hostUnavailable){let held=null;return {prepareMainHotUpdate(owner){if(held||owner?.pluginId!==manifest.id||owner?.version!==manifest.version)return {ready:false};const ticket=held={};return {ready:true,owner,release(){if(held!==ticket)return false;held=null;return true;}};}};}
+    const capture=ctx.io.capture,supportAtActivation=capture.support();
+    if(supportAtActivation.hostUnavailable){let held=null;return {prepareMainHotUpdate(owner){if(held||owner?.pluginId!==manifest.id||owner?.version!==manifest.version)return {ready:false};const ticket=held={};return {ready:true,owner,release(){if(held!==ticket)return false;held=null;return true;}};}};}
     const units=ctx.ui.unitTemplates;
-    let prefix='',frameRate=30,bitRate=4,directory=null;
+    const frameRates=supportAtActivation.recordingFrameRates||[15,30,60];
+    const defaultFrameRate=frameRates.includes(30)?30:frameRates.at(-1);
+    let prefix='',frameRate=defaultFrameRate,bitRate=4,directory=null;
     let panel=null,move=null,cancelTick=null;
     let starting=false,ownsRecording=false,disposed=false,screenshotPending=false,directoryPending=false,finishing=false,hotLease=null;
     const blocked=()=>!!hotLease||ctx.runtime.hotUpdateStaged===true;
@@ -172,8 +174,6 @@
       });
       if(support.screenshot)units.note.create(shot.body,{variant:'meta',text:support.screenshot});
 
-      const frameRates=support.recordingFrameRates||[15,30,60];
-      if(!frameRates.includes(frameRate))frameRate=frameRates.at(-1);
       const recording=units.panel.create(body,{title:'录屏'});
       units.layout.apply(recording.body,{variant:'stack',geometry:{padding:'10px',gap:'8px'}});
       units.field.create(recording.body,{
@@ -201,7 +201,7 @@
     ctx.ui.menus.add({id:'screen-capture-tool',menu:'tools',iconName:'screen-capture',label:title,order:380,onClick:open});
     return {
       prepareMainHotUpdate(owner){
-        if(blocked()||owner?.pluginId!==manifest.id||owner?.version!==manifest.version||starting||ownsRecording||screenshotPending||directoryPending||finishing||capture.recording()||directory||prefix||frameRate!==30||bitRate!==4||(panel&&!panel.element.classList.contains('hidden')))return {ready:false};
+        if(blocked()||owner?.pluginId!==manifest.id||owner?.version!==manifest.version||starting||ownsRecording||screenshotPending||directoryPending||finishing||capture.recording()||directory||prefix||frameRate!==defaultFrameRate||bitRate!==4||(panel&&!panel.element.classList.contains('hidden')))return {ready:false};
         const ticket=hotLease={};cancelTick?.();cancelTick=null;
         return {ready:true,owner,release(){if(hotLease!==ticket)return false;hotLease=null;return true;}};
       },

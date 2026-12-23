@@ -66,7 +66,8 @@ ${docModule.panel}
       $,dom,setText,setBusy,connectivity,presetById,fillPreset,targetChanged:()=>documents.targetChanged(),refreshMcp,refreshAiStatus,copyText:text=>ctx.io.clipboard.writeText(text),
       resetHealth:()=>{aiHealth='idle';aiPhase='idle';}
     });
-    async function refreshMcp(){return hot.run(async()=>{try{lastMcp=await connectivity.mcp.status()||{running:false};refreshPrivateMcp(lastMcp);const field=$('#dkaiMcpToken');if(connectivity.mcp.nativeCredentials&&field)field.placeholder=lastMcp.hasToken?'已保存，留空使用':'MCP Token';const el=$('#dkaiMcpState'),url=lastMcp.remoteUrl||lastMcp.url||lastMcp.lanUrl||lastMcp.localUrl||'';const line=lastMcp.running?`运行中${url?` · ${url}`:''}`:`未启动${lastMcp.error?` · ${lastMcp.error}`:''}`;setText('#dkaiMcpState',line);if(el)el.title=lastMcp.running?`${url||'MCP Server'} · Header: ${lastMcp.tokenHeader||'x-dkds-token'}`:line;}catch(err){lastMcp={running:false,error:err.message};setText('#dkaiMcpState',`状态不可用：${err.message}`);const el=$('#dkaiMcpState');if(el)el.title=String(err.message||err);}void refreshGrant();return lastMcp;});}
+    const mcpPresentation=ctx.modules.require('agentSettings').mcpPresentation;
+    async function refreshMcp(){return hot.run(async()=>{try{lastMcp=await connectivity.mcp.status()||{running:false};refreshPrivateMcp(lastMcp);const field=$('#dkaiMcpToken');if(connectivity.mcp.nativeCredentials&&field)field.placeholder=lastMcp.hasToken?'已保存，留空使用':'MCP Token';const el=$('#dkaiMcpState'),view=mcpPresentation(lastMcp);setText('#dkaiMcpState',view.line);if(el)el.title=view.title;}catch(err){lastMcp={running:false,error:err.message};setText('#dkaiMcpState',`状态不可用：${err.message}`);const el=$('#dkaiMcpState');if(el)el.title=String(err.message||err);}const copy=$('#dkaiMcpCopy');if(copy)copy.disabled=!mcpPresentation(lastMcp).copyUrl;void refreshGrant();return lastMcp;});}
     // Measurement authorization: shown only while a plugin registers `studio.workflow` with `authorization`.
     // The plugin owns the wording, the wiring confirmation and the limits; this window only offers the place to grant it,
     // so AI and MCP can never grant themselves: capability calls are closed to automation while a workflow is present.
@@ -100,9 +101,9 @@ ${docModule.panel}
       if(hot.blocked())return;
       return hot.run(async()=>{const settings=connectivity.agent.loadSettings();let hasKey=false;try{hasKey=!!(await (connectivity.agent.hasSecret?.(settings.presetId||'default',settings.endpoint)??connectivity.agent.getSecret(settings.presetId||'default')));}catch{}await refreshMcp();
       const configured=!!(settings.endpoint&&settings.model&&hasKey);
-      const state=aiPhase==='starting'?'starting':aiPhase==='waiting'?'waiting':aiPhase==='done'?'done':aiHealth==='error'||aiPhase==='error'?'error':lastMcp.running?'mcp':configured?'ready':'';
+      const state=aiPhase==='starting'?'starting':aiPhase==='waiting'?'waiting':aiPhase==='done'?'done':aiHealth==='error'||aiPhase==='error'||mcpPresentation(lastMcp).degraded?'error':lastMcp.running?'mcp':configured?'ready':'';
       const label=lastMcp.running&&!['starting','waiting','done','error'].includes(state)?'AI · MCP':'AI';
-      const title=state==='starting'?'AI Agent 正在准备上下文':state==='waiting'?'AI Agent 已提交请求，等待响应':state==='done'?'AI Agent 已完成最近一次任务':state==='error'?'AI Agent 最近连接或执行失败':configured?(lastMcp.running?'AI Agent 已配置 · MCP 已开启':'AI Agent 已配置'):'AI Agent 尚未配置';
+      const title=state==='starting'?'AI Agent 正在准备上下文':state==='waiting'?'AI Agent 已提交请求，等待响应':state==='done'?'AI Agent 已完成最近一次任务':state==='error'?(mcpPresentation(lastMcp).degraded?mcpPresentation(lastMcp).title:'AI Agent 最近连接或执行失败'):configured?(lastMcp.running?'AI Agent 已配置 · MCP 已开启':'AI Agent 已配置'):'AI Agent 尚未配置';
       aiStatus.update({label,title,state,icon:'✦'});$('#dkaiChatDot')?.classList.remove('ready','busy','error');if(state==='starting'||state==='waiting')$('#dkaiChatDot')?.classList.add('busy');else if(state==='error')$('#dkaiChatDot')?.classList.add('error');else if(configured||state==='done')$('#dkaiChatDot')?.classList.add('ready');return {configured,state};
     });}
     let settingsBaseline=null,settingsTouched=false;
@@ -122,7 +123,7 @@ ${docModule.panel}
     dom.on($('#dkaiGrantStop'),'click',()=>void setBusy('#dkaiGrantStop',()=>workflow('revokeAuthorization'))
       .then(()=>refreshGrant(),err=>{setText('#dkaiGrantState',`结束失败：${err.message}`);}));
     ctx.events.on('studio:workflow-authorization',()=>{if(!settingsOverlay.classList.contains('hidden'))void refreshGrant();});
-    dom.on($('#dkaiMcpCopy'),'click',()=>{const url=lastMcp?.remoteUrl||lastMcp?.url||lastMcp?.lanUrl||lastMcp?.localUrl;if(url)void ctx.io.clipboard.writeText(url);});
+    dom.on($('#dkaiMcpCopy'),'click',()=>{const url=mcpPresentation(lastMcp).copyUrl;if(url)void ctx.io.clipboard.writeText(url);});
 
     // ---- Bottom status AI chat ------------------------------------------
     const smbStatus=ctx.ui.statusBar.add({id:'smb-browser',side:'right',order:31,icon:'▦',label:'SMB',title:'打开 SMB 网络文件面板',state:'',className:'compact dksmb-status',onClick:()=>openSmb('auto')});

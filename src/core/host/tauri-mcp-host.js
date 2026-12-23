@@ -5,7 +5,7 @@
      pathname!=='/src/index.html'||!((protocol==='tauri:'&&hostname==='localhost')||
      (['http:','https:'].includes(protocol)&&hostname==='tauri.localhost')))return;
 
-  let ready,handler,attachError,pump,enabled=false;
+  let ready,handler,attachError,pump,enabled=false,epoch=0;
   async function handle(payload){
     try{
       if(!handler||!await invoke('mcp_claim',{id:payload.id}))return;
@@ -16,14 +16,29 @@
   }
   function receive(running){
     enabled=running;
+    epoch++;
     if(!enabled||pump)return;
     pump=(async()=>{
       while(enabled){
-        const payload=await invoke('mcp_next');
-        if(payload)void handle(payload);
-        else if(enabled)await new Promise(resolve=>setTimeout(resolve,100));
+        const attempt=epoch;
+        try{
+          const payload=await invoke('mcp_next');
+          if(payload&&enabled)void handle(payload);
+          else if(enabled)await new Promise(resolve=>setTimeout(resolve,100));
+        }catch(error){
+          // Old long polls may finish when the user has already restarted.
+          // Do not overwrite that newer, explicitly selected listener state.
+          if(attempt===epoch){enabled=false;attachError=String(error?.message||error);}
+        }
       }
-    })().catch(error=>{enabled=false;attachError=String(error?.message||error);}).finally(()=>{pump=null;});
+    })().finally(()=>{pump=null;if(enabled)receive(true);});
+  }
+  // Running describes the native listener, not renderer dispatch health.
+  // Keep the native state visible so Stop and an explicit idempotent Start
+  // are still available when a mailbox call has failed.
+  function statusWithMailbox(state){
+    const mailboxAvailable=!!(state?.running&&enabled&&handler&&!attachError);
+    return {...state,mailboxAvailable,...(attachError?{error:attachError}:{})};
   }
   Object.defineProperty(win,'DKDSTauriMcpHost',{value:Object.freeze({
     onMcpRequest(callback){
@@ -41,7 +56,7 @@
     async mcpGetStatus(){
       if(ready)await ready.catch(()=>{});
       const state=await invoke('mcp_status');
-      return attachError?{...state,error:attachError}:state;
+      return statusWithMailbox(state);
     },
     async mcpStart({token,remoteUrl}={}){
       if(!ready)throw Error('Studio MCP Core 尚未就绪。');
@@ -49,7 +64,7 @@
       const state=await invoke('mcp_start',{token:token||'',...(remoteUrl?{remoteUrl}:{})});
       attachError=null;
       receive(!!state.running);
-      return state;
+      return statusWithMailbox(state);
     },
     pairedPeer(request){return invoke('paired_peer',{request});},
     async mcpStop(){
@@ -57,7 +72,7 @@
       const state=await invoke('mcp_stop');
       receive(false);
       attachError=null;
-      return state;
+      return statusWithMailbox(state);
     },
     mcpRespond({id,ok,value}){
       let reply=null;

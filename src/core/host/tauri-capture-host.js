@@ -53,15 +53,19 @@
     for(let i=0;i<bytes.length;i+=32768)binary+=String.fromCharCode(...bytes.subarray(i,i+32768));
     return win.btoa(binary);
   }
-  async function beginRecordingFile(name,directoryId){
+  // Native caps remain 256 MiB / 5 minutes. Leave at least 32 MiB for
+  // queued/final clusters and stop explicitly before the hard cap.
+  const SOFT_RECORDING_BYTES=224*1024*1024;
+  const recordingLimitMs=bitsPerSecond=>Math.min(270000,Math.floor(SOFT_RECORDING_BYTES*8/bitsPerSecond/15)*15000);
+  async function beginRecordingFile(name,directoryId,onLimit){
     const rpc=request=>invoke('capture_recording_session',{request});
     const {id}=await rpc({action:'begin',name,directoryId});
-    let queue=Promise.resolve(),queued=0,sequence=0,error=null,closed=false,aborting=false;
+    let queue=Promise.resolve(),queued=0,sequence=0,error=null,closed=false,aborting=false,received=0,limitNotified=false;
     return {
       push(blob){
         if(closed||error)return Promise.reject(error||new Error('录屏会话已结束。'));
         if(queued+blob.size>8*1024*1024)return Promise.reject(new Error('写盘跟不上录屏速度，请降低画质。'));
-        queued+=blob.size;
+        queued+=blob.size;received+=blob.size;
         const write=queue.then(async()=>{
           if(error)throw error;
           for(let start=0;start<blob.size&&!aborting;start+=2*1024*1024){
@@ -72,6 +76,7 @@
           }
         }).finally(()=>{queued-=blob.size;});
         queue=write.catch(reason=>{error=reason;});
+        if(!limitNotified&&received>=SOFT_RECORDING_BYTES){limitNotified=true;void write.then(()=>onLimit?.(),()=>{});}
         return write;
       },
       async finish(discard=false){
@@ -92,7 +97,8 @@
     pickCaptureDirectory:()=>invoke('capture_pick_directory'),
     captureScreenshot:({name,directoryId})=>invoke('capture_screenshot',{name,directoryId}),
     recordingType:type,
-    recordingInfo:'仅录制当前 DKDS 窗口（不含声音），最长 4 分 30 秒。',
+    recordingInfo:'仅录制当前 DKDS 窗口（不含声音），最长 4 分 30 秒；高画质或接近容量上限时提前结束并保存。',
+    recordingLimitMs,
     recordingFrameRates:Object.freeze([4,8]),
     recordingUnsupported:type()&&typeof win.document?.createElement('canvas').captureStream==='function'&&typeof win.createImageBitmap==='function'
       ?'':'当前 WebView2 不支持录屏编码。',

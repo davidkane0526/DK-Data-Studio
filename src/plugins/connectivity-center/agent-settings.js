@@ -29,6 +29,14 @@
  action('#dkaiPeerRefresh',refresh);action('#dkaiPeerInit',async()=>render(await command({action:'initialize'})));action('#dkaiPeerCopy',async()=>{if(state.ownCard)await copyText(state.ownCard);});action('#dkaiPeerPair',async()=>{const field=$('#dkaiPeerCard');render(await command({action:'pair',card:field.value.trim()}));field.value='';});for(const id of ['#dkaiPeerSelect','#dkaiPeerAdapter'])dom.on($(id),'change',applyDisabled);for(const id of ['#dkaiPeerCard','#dkaiPeerTarget','#dkaiPeerPort'])dom.on($(id),'input',applyDisabled);
  action('#dkaiPeerStart',async()=>render(await command({action:'start',...selected(),...network()})));action('#dkaiPeerStop',async()=>{queryEpoch++;render(await command({action:'stop'}));});action('#dkaiPeerRevoke',async()=>render(await command({action:'revoke',...selected()})));action('#dkaiPeerQuery',async(q)=>{const v=await command({action:'query',...selected(),...network(),target:$('#dkaiPeerTarget').value.trim()});if(q===queryEpoch)setText('#dkaiPeerState','对方 DKTS '+v.version.join('.')+' · '+(v.connected?'已连接仪器':'未连接仪器'));});applyDisabled();return Object.freeze({refresh});
 }
+  function mcpPresentation(state={}){
+    const url=state.remoteUrl||state.url||state.lanUrl||state.localUrl||'';
+    const degraded=!!state.running&&state.mailboxAvailable===false;
+    const copyUrl=state.running&&!degraded?url:'';
+    const line=degraded?'MCP 转发不可用 · 点击启动 MCP 重连':state.running?`运行中${url?` · ${url}`:''}`:`未启动${state.error?` · ${state.error}`:''}`;
+    const title=degraded?[line,state.error].filter(Boolean).join(' · '):state.running?`${url||'MCP Server'} · Header: ${state.tokenHeader||'x-dkds-token'}`:line;
+    return {line,title,degraded,copyUrl};
+  }
   function mount({$,dom,setText,setBusy,connectivity,presetById,fillPreset,targetChanged,refreshMcp,refreshAiStatus,resetHealth,copyText}){
     const paired=mountPeer({$,dom,setText,setBusy,connectivity,copyText});
     if(connectivity.mcp.privateServe)$('#dkaiMcpPrivate').classList.remove('hidden');
@@ -71,5 +79,5 @@
     }
     return Object.freeze({refreshPrivateMcp,load:loadAiSettings,save:saveAiSettings});
   }
-  window.DKDSPluginModules.define('builtin.connectivity-center','agentSettings',Object.freeze({mount,privateMcpMarkup,mountPeer}),{replace:true});
+  window.DKDSPluginModules.define('builtin.connectivity-center','agentSettings',Object.freeze({mount,privateMcpMarkup,mountPeer,mcpPresentation}),{replace:true});
 })();

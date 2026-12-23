@@ -400,7 +400,7 @@
         await frames(2);
         source=await native.recordingSource(frameRate,()=>{if(active?.source===source)void stopRecording().catch(()=>{});});
         stream=source.stream;
-        sink=await native.beginRecordingFile(`录屏-${stamp()}.webm`,target.id);
+        sink=await native.beginRecordingFile(`录屏-${stamp()}.webm`,target.id,()=>{if(active?.source===source)void stopRecording().catch(()=>{});});
       }else{
         stream=await displayStream(frameRate);
         await frames(2);
@@ -459,7 +459,7 @@
     });
     recorder.start(1000);
     active=session;
-    if(native)session.limitTimer=window.setTimeout(()=>{if(active===session)void stopRecording().catch(()=>{});},270000);
+    if(native)session.limitTimer=window.setTimeout(()=>{if(active===session)void stopRecording().catch(()=>{});},native.recordingLimitMs?.(videoBitsPerSecond)??270000);
   }
   function pauseRecording(){
     if(!active||active.finishTime!==null||active.pausedAt!==null)return false;

@@ -110,9 +110,66 @@ async function checkCapture(){
   await assert.rejects(capture.startRecording(),/system recorder/);
 }
 
+// Disposable pure IPC model: exercise real host queue and byte-budget admission,
+// without invoking capture_recording_frame or acquiring any screen pixels.
+async function checkTauriRecordingBudget(){
+  const calls=[];
+  const host={location:{protocol:'http:',hostname:'tauri.localhost',pathname:'/src/index.html'},navigator:{userAgent:'Windows'},__TAURI__:{core:{invoke:async(command,{request})=>{
+    assert.strictEqual(command,'capture_recording_session');calls.push(request);
+    if(request.action==='begin')return {id:'test-id'};
+    if(request.action==='finish')return {path:'test.webm'};
+    return true;
+  }}},MediaRecorder:{isTypeSupported:()=>true},document:{createElement:()=>({captureStream(){}})},createImageBitmap(){throw Error('No frame capture in this test');},btoa:binary=>'model-'+binary.length};
+  vm.runInNewContext(read('src/core/host/tauri-capture-host.js'),{window:host,Uint8Array});
+  const native=host.DKDSTauriCaptureHost;
+  assert.strictEqual(native.recordingLimitMs(2000000),270000);
+  assert.strictEqual(native.recordingLimitMs(4000000),270000);
+  assert.strictEqual(native.recordingLimitMs(8000000),225000);
+  assert(read('src-tauri/src/screenshot_file.rs').includes('RECORDING_MAX_BYTES: usize = 256 * 1024 * 1024'),'Keep the early-stop headroom below the actual hard native byte limit.');
+  let stops=0,slices=[];
+  const sink=await native.beginRecordingFile('test.webm','folder',()=>{stops++;});
+  // Model the encoded Blob byte lengths without allocating 232 MiB or uploading
+  // real pixels; representative bytes are sufficient for the IPC order test.
+  const blob=size=>({size,slice(start,end){slices.push([start,end]);return {arrayBuffer:async()=>new ArrayBuffer(1)};}});
+  for(let i=0;i<28;i++){
+    await sink.push(blob(8*1024*1024));await Promise.resolve();
+    assert.strictEqual(stops,i===27?1:0);
+  }
+  // The finishing recorder's final cluster is still accepted and explicitly
+  // committed rather than discarded when the soft cap requests normal stop.
+  await sink.push(blob(8*1024*1024));
+  assert.strictEqual(stops,1);
+  assert.deepStrictEqual(await sink.finish(false),{path:'test.webm'});
+  assert.strictEqual(calls.filter(row=>row.action==='abort').length,0);
+  assert.strictEqual(calls.at(-1).action,'finish');
+  assert.strictEqual(calls.at(-1).count,116);
+  assert.strictEqual(slices.length,116);
+  assert(calls.filter(row=>row.action==='append').every((row,index)=>row.sequence===index));
+  // Core connects the advertised time limit and soft byte callback to ordinary
+  // MediaRecorder.stop, not discard; browser/electron behavior is independent.
+  const notices=[],timers=[];let softStop,saved=0,pushed=0,trackStops=0;
+  const track={stop(){trackStops++;},addEventListener(){}};
+  class Recorder{
+    constructor(){this.state='inactive';}
+    start(){this.state='recording';}
+    stop(){this.state='inactive';this.ondataavailable({data:new Blob(['final cluster'])});this.onstop();}
+  }
+  const ui={MediaRecorder:Recorder,performance:{now:()=>0},setTimeout(fn,delay){timers.push({fn,delay});return timers.length;},clearTimeout(){},
+    DKDSTauriCaptureHost:{recordingType:()=> 'video/webm',recordingLimitMs:native.recordingLimitMs,recordingSource:async()=>({stream:{getTracks:()=>[track],getVideoTracks:()=>[track]},pause(){},close:async()=>{}}),beginRecordingFile:async(_name,_directory,onLimit)=>{softStop=onLimit;return {push:async()=>{pushed++;},finish:async discard=>{assert.strictEqual(discard,false);saved++;return {path:'bounded.webm'};}};}}};
+  vm.runInNewContext(read('src/core/host/io-runtime.js'),{window:ui,navigator:{mediaDevices:{}},MediaRecorder:Recorder,requestAnimationFrame:fn=>fn(),Blob,Uint8Array,console});
+  const core=ui.DKDSIO.createScope('tauri-budget').capture;
+  assert.strictEqual(await core.startRecording((result,error)=>{assert.ifError(error);notices.push(result?.path);},{frameRate:8,videoBitsPerSecond:8000000}),true);
+  assert.strictEqual(timers.at(-1).delay,225000);
+  softStop();
+  assert.strictEqual((await core.stopRecording()).path,'bounded.webm');
+  assert.strictEqual(saved,1);assert.strictEqual(pushed,1);assert.strictEqual(trackStops,1);
+  assert.deepStrictEqual(notices,['bounded.webm']);
+}
+
 // Automation may install plugins; a measurement plugin closes the ways around its authorization.
 (async()=>{
   await checkCapture();
+  await checkTauriRecordingBudget();
   const host={};
   const context=vm.createContext({window:host,structuredClone,console});host.window=host;
   vm.runInContext(read('src/core/host/studio-kernel-runtime.js'),context);

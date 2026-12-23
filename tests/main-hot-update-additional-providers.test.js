@@ -43,3 +43,22 @@ test('recording plugin defers active recording without stopping and denies new c
  actions['capture-save'].onClick();actions['capture-abort'].onClick();actions['capture-pause'].onClick();
  assert.equal(stops,0);assert.equal(starts,0);assert.equal(lease.release(),true);
 });
+
+test('native capture default is a supported rate, closing untouched panel remains idle; selected rate and active capture defer',async()=>{
+ for(const [rates,expected] of [[[4,8],8],[undefined,30]]){
+  const {manifest,activate}=load('screen-capture'),request=scope(manifest);let menu,close,recording=null,stops=0,starts=0,fields={};
+  const node=()=>({classList:{toggle(){},contains(){return false;}},dataset:{},setAttribute(){},getBoundingClientRect(){return {left:0,bottom:0};}});
+  const capture={support:()=>({recordingFrameRates:rates,directory:false}),recording:()=>recording,stopRecording(){stops++;return Promise.resolve();},startRecording(){starts++;return Promise.resolve(true);}};
+  const units={popover:{detached(spec){close=spec.onClose;return {element:node(),body:node(),header:{element:node(),actionHost:node()},reposition(){}};}},movableWindow:{adopt(){return {clamp(){},dispose(){}};}},layout:{create:node,apply(){}},action:{create(){return {button:node()};}},panel:{create(){return {body:node()};}},field:{create(_host,spec){fields[spec.id]=spec;}},note:{create:node}};
+  const ctx={manifest,runtime:{isAuxiliaryWindow:false,hotUpdateStaged:false},io:{capture},ui:{unitTemplates:units,dom:{create:node,append(){},query(){return null;}},statusBar:{add(spec){return {value:spec,update(){}};}},menus:{add(spec){menu=spec.onClick;}}}};
+  const instance=await activate(ctx);const initial=instance.prepareMainHotUpdate(request);assert.equal(initial.ready,true);assert.equal(initial.release(),true);
+  function open(){menu({currentTarget:node()});assert.equal(instance.prepareMainHotUpdate(request).ready,false,'open panel remains a live UI owner');}
+  open();assert.equal(fields.screenCaptureFrameRate.value,String(expected));close();
+  const idle=instance.prepareMainHotUpdate(request);assert.equal(idle.ready,true,'closing untouched panel must not create phantom edit');assert.equal(idle.release(),true);
+  open();fields.screenCaptureFrameRate.onChange({target:{value:String(rates?.[0]||15)}});close();
+  assert.equal(instance.prepareMainHotUpdate(request).ready,false,'non-default user edit still requires preservation');
+  open();fields.screenCaptureFrameRate.onChange({target:{value:String(expected)}});close();
+  recording={state:'recording'};assert.equal(instance.prepareMainHotUpdate(request).ready,false);assert.equal(stops,0);assert.equal(starts,0);
+  recording=null;const ready=instance.prepareMainHotUpdate(request);assert.equal(ready.ready,true);assert.equal(ready.release(),true);
+ }
+});
