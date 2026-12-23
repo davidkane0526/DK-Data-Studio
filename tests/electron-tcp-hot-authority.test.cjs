@@ -1,0 +1,110 @@
+'use strict';
+const assert=require('node:assert/strict'),{test}=require('node:test'),net=require('node:net');
+const {createTcpRuntime}=require('../desktop/main-modules/tcp-runtime');
+const id='org.dkds.synthetic-main';
+const old={pluginId:id,ownerId:'native-main',projectId:'P',tabId:'T',activityId:'A',sessionId:'old',documentGeneration:'old-doc',version:'1'};
+const next={...old,sessionId:'next',documentGeneration:'next-doc',version:'2'};
+const fresh={...old,sessionId:'fresh-old',documentGeneration:'fresh-old-doc'};
+function scope(owner,ticket,rollbackOfTicket){return {owner,ticket,checkpointReceipt:'cp',connectionLeaseId:'cx',connectivityLeaseId:'provider',...(rollbackOfTicket?{rollbackOfTicket}:{})};}
+async function fixture(t){
+ let connections=0,requests=[],clients=new Set();const server=net.createServer(socket=>{connections++;clients.add(socket);socket.on('close',()=>clients.delete(socket));socket.on('data',data=>{const value=data.toString();requests.push(value);setTimeout(()=>{if(!socket.destroyed)socket.write('echo:'+value);},value==='delayed'?60:0);});});
+ await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve);});
+ const runtime=createTcpRuntime({networkInterfaces:{},certifiedHotOwner:(owner,row)=>owner.pluginId===id&&row.socket.remoteAddress==='127.0.0.1'}),origin={nativeFrame:Symbol('exact')};
+ t.after(async()=>{runtime.closeAll();for(const c of clients)c.destroy();await new Promise(resolve=>server.close(resolve));});
+ const opened=await runtime.open({host:'127.0.0.1',port:server.address().port,localAddress:'127.0.0.1'},origin),sessionId=opened.sessionId,auth=runtime.hotAuthority;
+ const exchange=(value,credential)=>runtime.exchange({sessionId,base64:Buffer.from(value).toString('base64'),idleTimeoutMs:20,readTimeoutMs:600},credential).then(r=>Buffer.from(r.base64,'base64').toString());
+ return {runtime,auth,sessionId,origin,exchange,requests,clients,get connections(){return connections;}};
+}
+test('actual TCP socket stays connected across exact native reserve+publish; both documents denied until native ACK',async t=>{
+ const f=await fixture(t),{auth,sessionId,origin}=f;
+ assert.equal(await f.exchange('ordinary'),'echo:ordinary');
+ assert.equal(auth.claim(sessionId,old,{}),null);
+ const grant=auth.claim(sessionId,old,origin),credential={owner:old,grant};assert.ok(grant);assert.equal(f.connections,1);
+ await assert.rejects(f.exchange('denied'),/no exact live/);
+ assert.equal(await f.exchange('before',credential),'echo:before');
+ const delayed=f.exchange('delayed',credential);assert.equal(auth.prepare(old,grant),null);assert.equal(await delayed,'echo:delayed');
+ const source=auth.prepare(old,grant);assert.ok(source);assert.equal(auth.verify(source),true);
+ const candidate=auth.reserve(source,scope(next,'trial'));assert.ok(candidate);assert.notEqual(candidate.nativeGrant.token,grant.token);
+ await assert.rejects(f.exchange('old-held',credential),/no exact live/);
+ await assert.rejects(f.exchange('new-staged',{owner:next,grant:candidate.nativeGrant}),/no exact live/);
+ await assert.rejects(f.runtime.close({sessionId},credential),/no exact live/);
+ assert.equal(auth.arm(source,candidate),true);assert.equal(auth.publish(source,candidate,()=>false),false);
+ assert.equal(auth.publish(source,{...candidate,nativeGrant:grant},()=>true),false);
+ assert.equal(auth.publish(source,candidate,x=>x.ticket==='trial'),true);
+ await assert.rejects(f.exchange('old-retired',credential),/no exact live/);
+ assert.equal(await f.exchange('after',{owner:next,grant:candidate.nativeGrant}),'echo:after');
+ assert.equal(f.runtime.sessionCount(),1);assert.equal(f.connections,1);assert.deepEqual(f.requests,['ordinary','before','delayed','after']);
+});
+test('failed candidate gets fresh old-version owner and token on the very same socket, never stale document authority',async t=>{
+ const f=await fixture(t),{auth,sessionId}=f,grant=auth.claim(sessionId,old,f.origin),source=auth.prepare(old,grant);
+ assert.ok(source);const failed=auth.reserve(source,scope(next,'failed'));assert.ok(failed);assert.equal(auth.arm(source,failed),true);
+ const rolled=auth.rollbackFresh(source,failed,scope(fresh,'rollback','failed'));assert.ok(rolled);assert.notEqual(rolled.nativeGrant.token,grant.token);
+ assert.notEqual(rolled.nativeGrant.token,failed.nativeGrant.token);assert.equal(auth.arm(source,rolled),true);
+ await assert.rejects(f.exchange('stale-old',{owner:old,grant}),/no exact live/);await assert.rejects(f.exchange('stale-failed',{owner:next,grant:failed.nativeGrant}),/no exact live/);
+ assert.equal(auth.publish(source,rolled,()=>true),true);
+ assert.equal(await f.exchange('rollback-socket',{owner:fresh,grant:rolled.nativeGrant}),'echo:rollback-socket');
+ assert.equal(f.connections,1);assert.equal(f.runtime.sessionCount(),1);assert.deepEqual(f.requests,['rollback-socket']);
+});
+test('unclaimed or wrong principal session cannot acquire private grant; verified pre-navigation abort keeps the old exact token',async t=>{
+ const f=await fixture(t),{auth,sessionId}=f;
+ assert.equal(auth.claim(sessionId,{...old,pluginId:'other'},f.origin),null);
+ const grant=auth.claim(sessionId,old,f.origin),source=auth.prepare(old,grant);assert.ok(source);
+ assert.equal(auth.abort(source,()=>false),false);
+ assert.equal(auth.abort(source,owner=>owner.documentGeneration===old.documentGeneration),true);
+ assert.equal(await f.exchange('old-restored',{owner:old,grant}),'echo:old-restored');assert.equal(f.connections,1);
+});
+
+test('unsolicited unread input during native lease invalidates witness without consuming or reconnecting socket',async t=>{
+ const f=await fixture(t),grant=f.auth.claim(f.sessionId,old,f.origin),source=f.auth.prepare(old,grant);assert.ok(source);
+ const peer=[...f.clients][0];assert.ok(peer);peer.write('unsolicited');
+ for(let tries=0;tries<30&&f.auth.verify(source);tries++)await new Promise(r=>setTimeout(r,5));
+ assert.equal(f.auth.verify(source),false);assert.equal(f.auth.reserve(source,scope(next,'trial')),null);
+ assert.equal(f.auth.abort(source,()=>true),false);assert.equal(f.runtime.sessionCount(),1);assert.equal(f.connections,1);
+ await assert.rejects(f.exchange('held-unread',{owner:old,grant}),/no exact live/);
+ assert.deepEqual(f.requests,[]);
+});
+
+test('private target/provider receipts are pinned to the same native socket, exact Ready and durable final ACK',async t=>{
+ const f=await fixture(t),{create}=require('../desktop/main-modules/tcp-hot-private-receipt'),grant=f.auth.claim(f.sessionId,old,f.origin);
+ let epoch=8;const broker=create({authority:f.auth,owner:old,nativeGrant:grant,resourceSnapshot:()=>({resourceEpoch:epoch,counts:{tcpSessions:f.runtime.sessionCount(),tcpOperations:0,smbOperations:0,mcpServers:0,mcpClients:0,mcpRequests:0,aiRequests:0,other:0}})});
+ const native=broker.sourceDispatch('prepare');assert.ok(native);assert.deepEqual(native.nativeGrant,grant);
+ const source={owner:old,nativeGrant:grant,leaseId:native.leaseId,operationEpoch:0},actualSession=f.auth.metadata(source);
+ assert.ok(actualSession);
+ const target={schema:1,owner:old,leaseId:native.leaseId,state:{phase:'connected',connection:{sessionId:f.sessionId},identity:{device:'synthetic-loopback'},settings:{},inventory:[]},runtimeState:{sharedSessionIds:[f.sessionId]},nativeGrant:grant};
+ const provider={providerOwner:{...old,pluginId:'builtin.connectivity-center',version:'1.2.12'},targetOwner:old,leaseId:native.connectivity.leaseId,session:actualSession};
+ assert.equal(broker.bindPreparation(target,{...provider,session:{...actualSession,remotePort:999}}),false);
+ assert.equal(broker.bindPreparation({...target,nativeGrant:{...grant,token:'forged'}},provider),false);
+ assert.equal(broker.bindPreparation(target,provider),true);
+ epoch++;assert.equal(broker.verifySource(),false);epoch--;assert.equal(broker.verifySource(),true);
+ const descriptor={owner:next,previousOwner:old,ticket:'ticket',checkpoint:{owner:old,receipt:'cp'},connectionLeaseId:native.leaseId,connectivityLeaseId:native.connectivity.leaseId};
+ const reserved=broker.reserve(descriptor);assert.ok(reserved);
+ const request={...descriptor,checkpointReceipt:'cp'};const receipts=broker.candidateReceipts(request);assert.equal(receipts.foundation.session.sessionId,f.sessionId);assert.deepEqual(receipts.target.nativeGrant,receipts.foundation.nativeGrant);
+ assert.notEqual(receipts.target.nativeGrant.token,grant.token);assert.equal(broker.candidateReceipts({...request,ticket:'forged'}),null);
+ assert.equal(broker.acknowledgeProvider({...broker.expectedReady(),sessionId:'wrong'}),false);
+ const ack=broker.expectedReady();assert.equal(broker.acknowledgeProvider(ack),true);assert.equal(broker.acknowledgeProvider(ack),true);
+ assert.equal(broker.publish(ack,()=>false),false);assert.equal(broker.credentialFor(next),null);
+ await assert.rejects(f.exchange('early',{owner:next,grant:receipts.target.nativeGrant}),/no exact live/);
+ assert.equal(broker.publish(ack,()=>true),true);
+ assert.deepEqual(broker.candidateReceipts(request),receipts);
+ assert.equal(await f.exchange('private-broker',broker.credentialFor(next)),'echo:private-broker');
+ assert.equal(f.connections,1);assert.equal(broker.credentialFor(old),null);
+});
+
+test('private receipt broker failure rollback pins original provider metadata and fresh old grant, never candidate grant',async t=>{
+ const f=await fixture(t),{create}=require('../desktop/main-modules/tcp-hot-private-receipt'),grant=f.auth.claim(f.sessionId,old,f.origin);
+ const broker=create({authority:f.auth,owner:old,nativeGrant:grant,resourceSnapshot:()=>({resourceEpoch:1,counts:{tcpSessions:1,tcpOperations:0,smbOperations:0,mcpServers:0,mcpClients:0,mcpRequests:0,aiRequests:0,other:0}})});
+ const native=broker.sourceDispatch('prepare'),actual=f.auth.metadata({owner:old,nativeGrant:grant,leaseId:native.leaseId,operationEpoch:0});
+ const target={schema:1,owner:old,leaseId:native.leaseId,state:{phase:'connected',connection:{sessionId:f.sessionId}},runtimeState:{sharedSessionIds:[f.sessionId]},nativeGrant:grant},provider={providerOwner:{...old,pluginId:'builtin.connectivity-center',version:'1.2.12'},targetOwner:old,leaseId:native.connectivity.leaseId,session:actual};
+ assert.equal(broker.bindPreparation(target,provider),true);
+ const descriptor={owner:next,previousOwner:old,ticket:'candidate',checkpoint:{owner:old,receipt:'cp'},connectionLeaseId:native.leaseId,connectivityLeaseId:native.connectivity.leaseId};
+ assert.ok(broker.reserve(descriptor));const failed=broker.candidateReceipts({...descriptor,checkpointReceipt:'cp'});assert.ok(failed);
+ assert.equal(broker.acknowledgeProvider(broker.expectedReady()),true);
+ const rollback={...descriptor,owner:fresh,ticket:'rollback',rollbackOfTicket:'candidate'};
+ assert.ok(broker.reserve(rollback));const receipt=broker.candidateReceipts({...rollback,checkpointReceipt:'cp'});
+ assert.equal(receipt.foundation.rollbackOfTicket,'candidate');assert.deepEqual(receipt.foundation.session,actual);
+ assert.notEqual(receipt.foundation.nativeGrant.token,failed.foundation.nativeGrant.token);
+ assert.equal(broker.candidateReceipts({...descriptor,checkpointReceipt:'cp'}),null);
+ const ack=broker.expectedReady();assert.equal(broker.acknowledgeProvider(ack),true);assert.equal(broker.publish(ack,()=>true),true);
+ await assert.rejects(f.exchange('failed',{owner:next,grant:failed.target.nativeGrant}),/no exact live/);
+ assert.equal(await f.exchange('fresh-old-receipt',broker.credentialFor(fresh)),'echo:fresh-old-receipt');assert.equal(f.connections,1);
+});

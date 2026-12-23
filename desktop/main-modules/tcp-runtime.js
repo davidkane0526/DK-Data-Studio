@@ -114,6 +114,7 @@ function resolveLocalCandidates(payload={},networkInterfaces=os.networkInterface
 
 function createTcpRuntime(options={}){
   const sessions=new Map();
+  const hotAuthority=require('./tcp-hot-authority').create({inspect:id=>sessions.get(id),certified:options.certifiedHotOwner,exclusive:()=>sessions.size===1});
   const readInterfaces=()=>typeof options.networkInterfaces==='function'?options.networkInterfaces():options.networkInterfaces||os.networkInterfaces();
 
   function getSession(id){
@@ -132,7 +133,7 @@ function createTcpRuntime(options={}){
     return true;
   }
 
-  async function open(payload={}){
+  async function open(payload={},origin=null){
     const host=String(payload.host||'').trim();
     const port=boundedInt(payload.port,0,1,65535);
     const connectTimeoutMs=boundedInt(payload.connectTimeoutMs,5000,250,120000);
@@ -146,7 +147,7 @@ function createTcpRuntime(options={}){
         return await new Promise((resolve,reject)=>{
           const id=crypto.randomUUID();
           const socket=new net.Socket();
-          const row={id,socket,busy:false,lastError:''};
+          const row={id,socket,busy:false,lastError:'',origin,operationEpoch:0,hotNeedsResume:false};
           let settled=false;
           const finishError=error=>{
             if(settled)return;
@@ -170,7 +171,7 @@ function createTcpRuntime(options={}){
             sessions.set(id,row);
             socket.on('error',error=>{row.lastError=String(error?.message||error||'TCP socket error');});
             socket.on('close',()=>sessions.delete(id));
-            resolve({
+            const info={
               sessionId:id,
               localAddress:socket.localAddress||'',
               localPort:Number(socket.localPort)||0,
@@ -179,7 +180,8 @@ function createTcpRuntime(options={}){
               interfaceName:binding.interfaceName,
               networkMode:binding.networkMode,
               routeStrategy:binding.routeStrategy
-            });
+            };
+            row.connectionInfo=info;row.openSettings=JSON.parse(JSON.stringify(payload));resolve(info);
           });
           socket.connect({host,port,...(binding.address?{localAddress:binding.address}:{})});
         });
@@ -192,8 +194,9 @@ function createTcpRuntime(options={}){
       ' available network paths ('+failures.join(' | ')+').');
   }
 
-  async function exchange(payload={}){
+  async function exchange(payload={},credential=null){
     const row=getSession(payload.sessionId);
+    if(!hotAuthority.allow(row.id,credential))throw Error('TCP session has no exact live hot-update authority.');
     if(row.busy)throw new Error('TCP session already has an active exchange.');
     const write=Buffer.from(String(payload.base64||''),'base64');
     const readTimeoutMs=boundedInt(payload.readTimeoutMs,5000,250,120000);
@@ -206,6 +209,7 @@ function createTcpRuntime(options={}){
     const prefixLimit=64*1024;
     if(write.length>1024*1024)throw new Error('TCP write exceeds the 1 MiB safety limit.');
 
+    row.operationEpoch++;
     row.busy=true;
     return await new Promise((resolve,reject)=>{
       const socket=row.socket;
@@ -270,14 +274,15 @@ function createTcpRuntime(options={}){
       socket.on('data',onData);
       socket.once('error',onError);
       socket.once('close',onClose);
+      if(row.hotNeedsResume){row.hotNeedsResume=false;socket.resume();}
       socket.write(write,error=>{if(error)finishError(error);else wrote=true;});
     });
   }
 
-  async function close(payload={}){return closeSession(payload.sessionId);}
+  async function close(payload={},credential=null){if(!hotAuthority.allow(String(payload.sessionId||'').trim(),credential))throw Error('TCP session has no exact live hot-update authority.');return closeSession(payload.sessionId);}
   function closeAll(){for(const id of [...sessions.keys()])closeSession(id);}
 
-  return Object.freeze({open,exchange,close,closeAll,sessionCount:()=>sessions.size});
+  return Object.freeze({open,exchange,close,closeAll,sessionCount:()=>sessions.size,hotAuthority});
 }
 
 module.exports={createTcpRuntime,resolveLocalAddress,resolveLocalCandidates};

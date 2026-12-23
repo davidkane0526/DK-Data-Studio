@@ -29,7 +29,8 @@ function createBridge(ipcRenderer){
     }
     results.set(key,result); // exact decision replay never re-invokes plugin hooks
    }
-   ipcRenderer.send('windows:hotCandidateDecisionReply',{method,requestId,ticket,owner,checkpointReceipt,result});
+   const providerReady=method==='publish'&&result?controller.connectionProviderAcknowledgement?.():null;
+   ipcRenderer.send('windows:hotCandidateDecisionReply',{method,requestId,ticket,owner,checkpointReceipt,result,...(providerReady?{providerReady}:{})});
   });
   ipcRenderer.on('windows:hotCandidatePublication',(_event,payload={})=>{
    const {requestId,ticket,owner,checkpointReceipt,publicationId:id}=payload;

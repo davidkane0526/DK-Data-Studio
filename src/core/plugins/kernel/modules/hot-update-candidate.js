@@ -3,7 +3,7 @@ const {state,active,projectSlices}=require('./context');
 const {definitionById}=require('./bootstrap');
 const {restorePluginProjectState}=require('./lifecycle');
 const {capturePluginSlice}=require('./hot-update-owner');
-const {verifyCandidateConnection}=require('./hot-update-connection');
+const {verifyCandidateConnection,verifyConnectedMainProvider,providerAcknowledgement}=require('./hot-update-connection');
 const keys=['pluginId','ownerId','projectId','tabId','activityId','sessionId','documentGeneration','version'];
 const valid=o=>!!o&&keys.every(k=>typeof o[k]==='string'&&o[k]);
 const same=(a,b)=>valid(a)&&valid(b)&&keys.every(k=>a[k]===b[k]);
@@ -13,7 +13,7 @@ function canonical(value){
  if(value&&typeof value==='object'&&(Object.getPrototypeOf(value)===Object.prototype||Object.getPrototypeOf(value)===null))return '{'+Object.keys(value).sort().map(k=>JSON.stringify(k)+':'+canonical(value[k])).join(',')+'}';
  throw Error('Candidate checkpoint is not plain JSON.');
 }
-function create({descriptor,inspect,readProject,restore,capture,release,verifyWorkspace=()=>true,verifyConnection=()=>false}){
+function create({descriptor,inspect,readProject,restore,capture,release,verifyWorkspace=()=>true,verifyConnection=()=>false,rollbackConnection=()=>true,canRollbackPublished=()=>false,finalizeConnection=()=>true,requireProviderAck=false,connectionProviderAck=()=>null}){
  const {kind,ticket,owner,previousOwner,pending,checkpoint,rollbackOfTicket,connectionLeaseId}=JSON.parse(canonical(descriptor));
  const isRollback=kind==='main-rollback';
  if(typeof ticket!=='string'||!ticket||!valid(owner)||!valid(previousOwner)||!keys.slice(0,5).every(k=>owner[k]===previousOwner[k])||
@@ -23,9 +23,9 @@ function create({descriptor,inspect,readProject,restore,capture,release,verifyWo
  typeof checkpoint.receipt!=='string'||!checkpoint.receipt||!Number.isSafeInteger(checkpoint.artifactRevision)||checkpoint.artifactRevision<0)throw Error('Candidate identity/checkpoint invalid.');
  if(connectionLeaseId!=null&&(typeof connectionLeaseId!=='string'||!connectionLeaseId||connectionLeaseId.length>4096))throw Error('Candidate private connection identity invalid.');
  const connectionCurrent=()=>connectionLeaseId==null||verifyConnection()===true;
- const expected=canonical(checkpoint.pluginState),identity=Object.freeze({...owner});
+ const expected=canonical(checkpoint.pluginState),identity=Object.freeze(Object.fromEntries(keys.map(k=>[k,owner[k]])));
  const hookArgs=Object.freeze({owner:identity,checkpointReceipt:checkpoint.receipt});
- let phase='staged',readyReceipt=null;
+ let phase='staged',readyReceipt=null,connectionFinalized=false;
  const current=()=>{const t=readProject();return connectionCurrent()&&t?.projectId===identity.projectId&&t?.id===identity.tabId&&canonical(t.pluginState?.[identity.pluginId]??null)===expected;};
  const instance=()=>{const row=inspect(identity);if(!row||row.version!==identity.version)throw Error('Candidate plugin registration is not exact.');return row.instance;};
  function restoreCheckpoint(){
@@ -38,8 +38,10 @@ function create({descriptor,inspect,readProject,restore,capture,release,verifyWo
   if(phase==='ready'&&readyReceipt&&current()&&canonical(capture(identity))===expected&&verifyWorkspace()===true)return readyReceipt;
   if(phase!=='restored'||!current()||canonical(capture(identity))!==expected||verifyWorkspace()!==true)throw Error('Candidate checkpoint changed before Ready.');
   if(typeof instance()?.publishHotUpdate!=='function'||instance()?.hotUpdateReady?.(hookArgs)!==true||!current()||canonical(capture(identity))!==expected||verifyWorkspace()!==true)throw Error('Candidate plugin is not cooperatively ready.');
+  const providerReady=requireProviderAck?connectionProviderAck():null;
+  if(requireProviderAck&&!providerReady)throw Error('Connected provider Ready acknowledgement unavailable.');
   phase='ready';
-  readyReceipt=Object.freeze({ticket,owner:identity,...(isRollback?{rollbackOfTicket}:{}),packageDigest:pending.packageDigest,checkpointReceipt:checkpoint.receipt,artifactRevision:checkpoint.artifactRevision,restored:true});
+  readyReceipt=Object.freeze({ticket,owner:identity,...(isRollback?{rollbackOfTicket}:{}),packageDigest:pending.packageDigest,checkpointReceipt:checkpoint.receipt,artifactRevision:checkpoint.artifactRevision,restored:true,...(providerReady?{providerReady}: {})});
   return readyReceipt;
  }
  function matches(request){return request?.ticket===ticket&&same(request.owner,identity)&&request.checkpointReceipt===checkpoint.receipt;}
@@ -65,13 +67,25 @@ function create({descriptor,inspect,readProject,restore,capture,release,verifyWo
   phase='published';return true;
  }
  function rollback(request){
-  if(!matches(request)||phase==='published')return false;
+  if(!matches(request)||phase==='published'&&!(connectionLeaseId!=null&&canRollbackPublished()===true))return false;
   if(phase==='rolled-back')return true;
   const hook=inspect(identity)?.instance?.rollbackHotUpdate;
   if(typeof hook==='function'&&hook.call(inspect(identity).instance,hookArgs)!==true)return false;
+  if(connectionLeaseId!=null&&rollbackConnection()!==true)return false;
   phase='rolled-back';return true;
  }
- return Object.freeze({staged:()=>phase!=='published',restoreCheckpoint,ready,commit,publish,rollback});
+ function connectionProviderAcknowledgement(){
+  if(!requireProviderAck||phase!=='published'||!connectionCurrent()||!readyReceipt?.providerReady)return null;
+  try{const ack=connectionProviderAck();return ack&&canonical(ack)===canonical(readyReceipt.providerReady)?readyReceipt.providerReady:null;}catch{return null;}
+ }
+ function finalizeConnectionPublication(){
+  if(connectionLeaseId==null)return true;
+  if(phase!=='published'||!connectionCurrent()||requireProviderAck&&!connectionProviderAcknowledgement())return false;
+  if(connectionFinalized)return true;
+  try{if(finalizeConnection()!==true)return false;}catch{return false;}
+  connectionFinalized=true;return true;
+ }
+ return Object.freeze({staged:()=>phase!=='published',restoreCheckpoint,ready,commit,publish,rollback,connectionProviderAcknowledgement,finalizeConnectionPublication});
 }
 function bind(host){
  const descriptor=host?.readHotUpdateCandidate?.();
@@ -84,9 +98,17 @@ function bind(host){
   if(!definition||row?.manifest!==definition.manifest||activity!==owner.activityId)return null;
   return {instance:row.instance,version:definition.manifest.version};
  };
+ const mainConnected=descriptor.connectionLeaseId!=null&&['main-workspace','main-rollback'].includes(descriptor.kind);
+ const provider=()=>{const definition=definitionById('builtin.connectivity-center'),row=active.get('builtin.connectivity-center');return definition&&row?.manifest===definition.manifest?{version:definition.manifest.version,instance:row.instance}:null;};
+ const verifyConnection=()=>{
+  if(state.host!==host||!verifyCandidateConnection(host,descriptor))return false;
+  if(!mainConnected)return true;
+  const row=provider();
+  return !!row&&verifyConnectedMainProvider(host,descriptor,row.version)&&row.instance?.verifyMainHotUpdateConnectionCandidate?.()===true;
+ };
  const controller=create({descriptor,inspect,readProject:()=>host.getActiveProjectTab?.(),
   restore:(owner,value)=>['main-workspace','main-rollback'].includes(descriptor.kind)?host.restoreMainCandidateCheckpoint(owner,value):(projectSlices.get(owner.pluginId)?.size?restorePluginProjectState(owner.pluginId,{[owner.pluginId]:value},{strict:true,requireSynchronous:true}):value===null),
-  capture:owner=>capturePluginSlice(owner,host),release:()=>host.releaseHotUpdateCandidate(),verifyConnection:()=>state.host===host&&verifyCandidateConnection(host,descriptor),
+  capture:owner=>capturePluginSlice(owner,host),release:()=>host.releaseHotUpdateCandidate(),verifyConnection,rollbackConnection:()=>{if(!mainConnected)return true;const row=provider();return !row||row.instance?.rollbackMainHotUpdateConnectionCandidate?.()===true;},canRollbackPublished:()=>state.host===host&&host.canRollbackHotUpdateCandidate?.()===true,finalizeConnection:()=>!mainConnected||provider()?.instance?.publishMainHotUpdateConnectionCandidate?.()===true,requireProviderAck:mainConnected,connectionProviderAck:()=>{const row=provider();return row&&row.instance?.verifyMainHotUpdateConnectionCandidate?.()===true?providerAcknowledgement(host,descriptor,row.version):null;},
   verifyWorkspace:()=>['main-workspace','main-rollback'].includes(descriptor.kind)?host.verifyMainCandidateWorkspace?.()===true:true});
  host.registerHotUpdateCandidate(controller);
  return true;

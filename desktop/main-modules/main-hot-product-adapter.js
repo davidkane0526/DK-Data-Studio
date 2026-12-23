@@ -4,58 +4,68 @@
 // can enable this adapter. Normal installed application remains unchanged.
 const path=require('node:path'),fs=require('node:fs');
 const {pathToFileURL}=require('node:url');
-const {create:makeOwner}=require('./auxiliary-hot-owner-transport');
+const {create:makeOwner,sameOwner}=require('./auxiliary-hot-owner-transport');
 const {create:makeRegistry}=require('./auxiliary-hot-durable-registry');
 const {create:makeMain}=require('./main-hot-update-native');
 const {isolatedSession}=require('./auxiliary-hot-candidate-runtime');
 const {generation,exposed}=require('./plugin-hot-runtime');
 const SYNTHETIC='org.dkds.synthetic-main';
-function create({app,appRoot,BrowserWindow,ipcMain,primary,lookupExternal,listExternal,planFor,commit,hasOtherWindows,certifiedDigests,resourceSnapshot}){
+function create({app,appRoot,BrowserWindow,ipcMain,primary,lookupExternal,listExternal,planFor,commit,hasOtherWindows,certifiedDigests,resourceSnapshot,targetId=SYNTHETIC,failCandidatePublication=false,connectedRemotePort=0,tcpRuntime=()=>null}){
  const runner=process.env.RUNNER_TEMP,profile=app.getPath('userData');
- if(app.isPackaged||process.platform!=='win32'||process.env.GITHUB_ACTIONS!=='true'||process.env.RUNNER_ENVIRONMENT!=='github-hosted'||!runner||!fs.existsSync(profile)||!(certifiedDigests instanceof Set)||!certifiedDigests.size)throw Error('Offline synthetic hosted product proof only.');
+ if(![SYNTHETIC,'com.dkts.keithley-4200'].includes(targetId)||app.isPackaged||process.platform!=='win32'||process.env.GITHUB_ACTIONS!=='true'||process.env.RUNNER_ENVIRONMENT!=='github-hosted'||!runner||!fs.existsSync(profile)||!(certifiedDigests instanceof Set)||!certifiedDigests.size)throw Error('Offline synthetic hosted product proof only.');
  const relative=path.relative(fs.realpathSync(runner),fs.realpathSync(profile));
  if(!/^dkds-electron-main-product-[A-Za-z0-9]+$/.test(relative)||fs.lstatSync(profile).isSymbolicLink())throw Error('Disposable synthetic profile required.');
+ if(connectedRemotePort&&(typeof connectedRemotePort!=='function'||targetId!==SYNTHETIC))throw Error('Certified synthetic loopback port required.');
  const registry=makeRegistry({directory:path.join(app.getPath('userData'),'main-hot-proof-private')});
  const entry=path.join(appRoot,'src','index.html'),preload=path.join(appRoot,'desktop','preload.js');
- let active=null,transport=null,bootstrap=null,connectivityWitness=null,retry=null;
+ let active=null,transport=null,bootstrap=null,connectivityWitness=null,retry=null,broker=null,sourceGrant=null,sourceOwner=null,publishedOwner=null;
+ const connected=connectedRemotePort!==0;
+ const certifyHotSocket=(owner,row)=>connected&&owner.pluginId===targetId&&row.socket.remoteAddress==='127.0.0.1'&&row.socket.remotePort===connectedRemotePort();
+ const makeBroker=()=>require('./tcp-hot-private-receipt').create({authority:tcpRuntime().hotAuthority,owner:sourceOwner,nativeGrant:sourceGrant,resourceSnapshot});
+ const credentialFor=event=>{const win=primary();if(!broker||event?.sender!==win?.webContents||event.senderFrame!==win.webContents.mainFrame)return null;return broker.credentialFor(publishedOwner||sourceOwner);};
  const zeroCounts=s=>s&&Number.isSafeInteger(s.resourceEpoch)&&['tcpSessions','tcpOperations','smbOperations','mcpServers','mcpClients','mcpRequests','aiRequests','other'].every(k=>s.counts?.[k]===0);
- const certified=pkg=>pkg?.manifest?.id===SYNTHETIC&&certifiedDigests.has(generation(pkg));
+ const certified=pkg=>pkg?.manifest?.id===targetId&&certifiedDigests.has(generation(pkg));
  function mode(event){return active?.requestMode(event)||'ordinary';}
  function external(event){const candidate=active?.stagedExternal(event);if(!candidate||!certified(candidate))throw Error('Exact staged package unavailable.');
-  const listed=listExternal();return {...listed,packages:[...(listed.packages||[]).filter(p=>p.manifest?.id!==SYNTHETIC).map(exposed),candidate]};
+  const listed=listExternal();return {...listed,packages:[...(listed.packages||[]).filter(p=>p.manifest?.id!==targetId).map(exposed),candidate]};
  }
  async function apply(scope,raw){
-  if(active&&retry){if(hasOtherWindows()||scope?.projectId!==retry.scope.projectId||scope?.tabId!==retry.scope.tabId||generation(raw)!==retry.pending.packageDigest)return {state:'deferred-active',reason:'retry-scope-changed'};const result=await active.apply(retry.owner,{version:retry.pending.package.manifest.version,packageDigest:retry.pending.packageDigest},retry.oldPkg.packageDigest);if(result.state!=='deferred-active'||transport.reserved(primary()))retry=null;return result;}
+  if(active&&retry){if(hasOtherWindows()||scope?.projectId!==retry.scope.projectId||scope?.tabId!==retry.scope.tabId||scope?.sessionId!==retry.scope.sessionId||generation(raw)!==retry.pending.packageDigest)return {state:'deferred-active',reason:'retry-scope-changed'};if(connected)broker=makeBroker();const result=await active.apply(retry.owner,{version:retry.pending.package.manifest.version,packageDigest:retry.pending.packageDigest},retry.oldPkg.packageDigest);if(result.state!=='deferred-active'||transport.reserved(primary()))retry=null;return result;}
   if(active||hasOtherWindows())return {state:'deferred-active',reason:'existing-window-or-transaction'};
-  const win=primary(),old=lookupExternal(SYNTHETIC);
-  if(!win||win.isDestroyed()||!certified(old)||scope?.pluginId!==SYNTHETIC||scope.activityId!==old.manifest.workspace?.activity||typeof scope.projectId!=='string'||typeof scope.tabId!=='string')return {state:'pending',reason:'unverified-offline-owner'};
+  const win=primary(),old=lookupExternal(targetId);
+  if(!win||win.isDestroyed()||!certified(old)||scope?.pluginId!==targetId||scope.activityId!==old.manifest.workspace?.activity||typeof scope.projectId!=='string'||typeof scope.tabId!=='string')return {state:'pending',reason:'unverified-offline-owner'};
   const plan=planFor(raw);
   if(plan.installationKind!=='external'||!certified(plan.pkg)||generation(plan.previousPackage)!==generation(old)||plan.pkg.manifest.version===old.manifest.version)return {state:'pending',reason:'unverified-offline-package'};
   const oldPkg=registry.stagePackage(old),pending=registry.stagePackage(plan.pkg);
   if(!certified(oldPkg.package)||!certified(pending.package))throw Error('Canonical package digest is not certified.');
-  bootstrap={ownerWebContentsId:win.webContents.id,projectTabId:scope.tabId,project:{host:{projectId:scope.projectId}},activityId:scope.activityId,pluginWindow:{pluginId:SYNTHETIC,version:old.manifest.version}};
+  bootstrap={ownerWebContentsId:win.webContents.id,projectTabId:scope.tabId,project:{host:{projectId:scope.projectId}},activityId:scope.activityId,pluginWindow:{pluginId:targetId,version:old.manifest.version}};
   transport=makeOwner({bootstrapFor:w=>w===win?bootstrap:null,isReady:w=>w===win,expectedUrl:pathToFileURL(entry).href,timeoutMs:10000,dispatchWitness:(_win,method,scope)=>{
-   const current=resourceSnapshot();if(!zeroCounts(current))return null;
+   const current=resourceSnapshot();if(connected)return broker?.sourceDispatch(method)||null;if(!zeroCounts(current))return null;
    if(method==='prepare')connectivityWitness={schema:1,owner:scope,provider:{pluginId:'builtin.connectivity-center',version:'1.2.12'},leaseId:require('node:crypto').randomUUID(),resourceEpoch:current.resourceEpoch,counts:current.counts};
    if(!connectivityWitness||connectivityWitness.resourceEpoch!==current.resourceEpoch)return null;
    return {connectivity:connectivityWitness,allowRelease:['prepare','release'].includes(method)};
   }});
   const owner=transport.owner(win);if(!owner||!registry.initialize(owner,oldPkg.packageDigest))return {state:'pending',reason:'native-owner-unavailable'};
-  active=makeMain({BrowserWindow,mainWindow:win,entry,preload,appRoot,ownerTransport:transport,registry,allowSynthetic:m=>m.id===SYNTHETIC,timeoutMs:15000,
+  if(connected){const tcp=tcpRuntime(),nativeOrigin=tcp?.nativeOrigin(win.webContents);sourceOwner=owner;sourceGrant=tcp?.hotAuthority.claim(scope.sessionId,owner,nativeOrigin);if(!sourceGrant)return {state:'deferred-active',reason:'unclaimed-or-nonexclusive-native-session'};broker=makeBroker();}
+  active=makeMain({BrowserWindow,mainWindow:win,entry,preload,appRoot,ownerTransport:transport,registry,allowSynthetic:m=>m.id===targetId,timeoutMs:15000,
+    ...(connected?{connectionHooks:{bindLease:lease=>broker.bindPreparation(lease.connectionAdoption,lease.connectivityAdoption)?{connectionLeaseId:lease.connectionAdoption.leaseId,connectivityLeaseId:lease.connectivityAdoption.leaseId}:null,
+      reserve:d=>broker.reserve(d),privateReceipts:d=>broker.candidateReceipts({...d,checkpointReceipt:d.checkpoint.receipt}),verifyReady:r=>broker.verifyProviderReady(r),
+      acknowledgeProvider:r=>broker.acknowledgeProvider(r),publishProvider:(r,d)=>{const ok=broker.publish(r,x=>registry.authorityAllows(x.owner,d.publicationId));if(ok)publishedOwner=d.owner;return ok;},abortOld:o=>broker.abort(exact=>sameOwner(exact,o)&&sameOwner(registry.currentOwner(exact),o)&&registry.authorityAllows(o,registry.recover(o)?.record?.publicationId))}}:{}),
     bootDocument:async(candidate,phase)=>{
       // Hosted proof only: certify actual public native IPC sees a staged
       // document, not just the renderer-side SDK wrapper. Empty TCP payload
       // cannot create a socket; exact native authority denial is required.
-      const result=await candidate.webContents.executeJavaScript(`(async()=>{let denial='';try{await electronAPI.tcpOpen({});}catch(error){denial=String(error);}const catalog=await electronAPI.pluginExternalList();return {denial,version:catalog.packages.find(p=>p.manifest.id==='${SYNTHETIC}')?.manifest.version};})()`);
+      const result=await candidate.webContents.executeJavaScript(`(async()=>{let denial='';try{await electronAPI.tcpOpen({});}catch(error){denial=String(error);}const catalog=await electronAPI.pluginExternalList();return {denial,version:catalog.packages.find(p=>p.manifest.id==='${targetId}')?.manifest.version};})()`);
       const expected=phase==='rollback'?old.manifest.version:pending.package.manifest.version;
       if(!result.denial.includes('Main hot-update document has no authority for tcp:open')||result.version!==expected)throw Error('Actual staged native IPC authority/catalog proof failed.');
     },
+    beforeFinalize:({phase})=>!(failCandidatePublication&&phase==='restore'),
     commitSelection:({pkg,phase,packageDigest})=>{
-      if(!certified(pkg)||packageDigest!==generation(pkg)||generation(lookupExternal(SYNTHETIC))!==oldPkg.packageDigest)return false;
+      if(!certified(pkg)||packageDigest!==generation(pkg)||generation(lookupExternal(targetId))!==oldPkg.packageDigest)return false;
       if(phase==='rollback')return packageDigest===oldPkg.packageDigest;
       const fresh=planFor(pkg);if(generation(fresh.previousPackage)!==oldPkg.packageDigest||generation(fresh.pkg)!==generation(pkg))return false;
       commit(fresh,{confirmedPlan:plan});
-      return generation(lookupExternal(SYNTHETIC))===packageDigest;
+      return generation(lookupExternal(targetId))===packageDigest;
     }
   });
   // Old renderer stays alive if preview or admission fails. Native gate still
@@ -65,13 +75,13 @@ function create({app,appRoot,BrowserWindow,ipcMain,primary,lookupExternal,listEx
   if(result.state==='deferred-active'&&!transport.reserved(win))retry={scope,owner,pending,oldPkg};
   return result;
  }
- return Object.freeze({mode,external,apply,loadWindow:win=>win.loadURL(pathToFileURL(entry).href),protectWindow:win=>{isolatedSession(win.webContents.session,appRoot);win.webContents.setWindowOpenHandler(()=>({action:'deny'}));win.webContents.on('will-navigate',event=>event.preventDefault());},ownerReply:(e,p)=>transport?.reply(e,p),bootstrap:e=>active?.nativeBootstrap(e)||null,previewReady:(e,p)=>active?.previewReady(e,p)||false,ready:(e,p)=>active?.ready(e,p)||false,decisionReply:(e,p)=>active?.decisionReply(e,p)||false});
+ return Object.freeze({mode,external,apply,certifyHotSocket,credentialFor,loadWindow:win=>win.loadURL(pathToFileURL(entry).href),protectWindow:win=>{isolatedSession(win.webContents.session,appRoot);win.webContents.setWindowOpenHandler(()=>({action:'deny'}));win.webContents.on('will-navigate',event=>event.preventDefault());},ownerReply:(e,p)=>transport?.reply(e,p),bootstrap:e=>active?.nativeBootstrap(e)||null,previewReady:(e,p)=>active?.previewReady(e,p)||false,ready:(e,p)=>active?.ready(e,p)||false,decisionReply:(e,p)=>active?.decisionReply(e,p)||false});
 }
 function offlineEntry(env){
  const {app,BrowserWindow,ipcMain,primary,get,set,planFor,commit}=env;
- function enableOfflineMainHotProof(certifiedDigests){
+ function enableOfflineMainHotProof(certifiedDigests,proofOptions={}){
   if(get()||app.isReady()||app.isPackaged)throw Error('Offline main hot proof must be configured before app ready.');
-  const adapter=create({...env,ipcMain:env.rawIpcMain,certifiedDigests,hasOtherWindows:()=>BrowserWindow.getAllWindows().some(w=>w!==primary()&&!w.isDestroyed()),resourceSnapshot:()=>{
+  const adapter=create({...env,ipcMain:env.rawIpcMain,certifiedDigests,targetId:proofOptions.targetId,failCandidatePublication:proofOptions.failCandidatePublication===true,connectedRemotePort:proofOptions.connectedRemotePort||0,tcpRuntime:env.tcp,hasOtherWindows:()=>BrowserWindow.getAllWindows().some(w=>w!==primary()&&!w.isDestroyed()),resourceSnapshot:()=>{
    const s=ipcMain.counts(),c=s.counts;
    // No standalone native MCP client implementation exists in this host:
    // inbound clients require the counted MCP server and pending dispatch.
@@ -85,6 +95,7 @@ function bindRaw(rawIpcMain,get){
   rawIpcMain.handle('windows:mainHotUpdateBootstrap',event=>get()?.bootstrap(event)||null);
   rawIpcMain.handle('windows:mainHotUpdatePreviewReady',(event,payload)=>get()?.previewReady(event,payload)||false);
   rawIpcMain.handle('windows:mainHotUpdateReady',(event,payload)=>get()?.ready(event,payload)||false);
-  for(const name of ['Decision','Publication','Live'])rawIpcMain.on('windows:mainHotUpdate'+name+'Reply',(event,payload)=>get()?.decisionReply(event,payload));
+  for(const name of ['Decision','Publication','ConnectionLive','Live'])rawIpcMain.on('windows:mainHotUpdate'+name+'Reply',(event,payload)=>get()?.decisionReply(event,payload));
 }
-module.exports=Object.freeze({create,offlineEntry,bindRaw,SYNTHETIC});
+function tcpOptions(get){return {certifiedHotOwner:(owner,row)=>get()?.certifyHotSocket(owner,row)===true,credentialFor:event=>get()?.credentialFor(event)||null};}
+module.exports=Object.freeze({create,offlineEntry,bindRaw,tcpOptions,SYNTHETIC});

@@ -2,9 +2,9 @@
 const assert=require('node:assert/strict'),test=require('node:test'),{isDeepStrictEqual}=require('node:util');
 const base='../src/core/plugins/kernel/modules/';
 const ctx=require(base+'context'),{runtimeFacts}=require(base+'host-facade');
-const {runtimeFacade,verifySourceConnection,verifyCandidateConnection}=require(base+'hot-update-connection');
+const {runtimeFacade,verifySourceConnection,verifyCandidateConnection,verifyConnectivityIdle}=require(base+'hot-update-connection');
 const {create:createOwner}=require(base+'hot-update-owner'),{create:createMain}=require(base+'main-hot-update-owner'),{create:createCandidate}=require(base+'hot-update-candidate');
-const owner=Object.freeze({pluginId:'org.dkds.fixture',ownerId:'main',projectId:'project',tabId:'tab',activityId:'activity',sessionId:'old',documentGeneration:'doc1',version:'1'});
+const owner=Object.freeze({pluginId:'com.dkts.keithley-4200',ownerId:'main',projectId:'project',tabId:'tab',activityId:'activity',sessionId:'old',documentGeneration:'doc1',version:'1'});
 const successor=Object.freeze({...owner,sessionId:'new',documentGeneration:'doc2',version:'2'});
 const state={phase:'connected',connection:{sessionId:'fixture-session'},identity:{id:'instrument-fixture'},settings:{},inventory:{},inventoryError:null,inventoryTrace:[],diagnostic:null};
 const witness={schema:1,owner,leaseId:'private-native-lease',nativeGrant:{token:'old-fixture-grant',sessionId:state.connection.sessionId,claimedPluginId:owner.pluginId},state,runtimeState:{sharedSessionIds:[state.connection.sessionId],topologyProfile:{},corunReceipt:null}};
@@ -28,9 +28,13 @@ test('owner private witness is sent only in attested prepare response, never the
  const denied=oldFixture();const bad=createOwner({readBinding:()=>({owner,scope,artifactRevision:4,pendingArtifacts:false}),inspect:()=>({instance:denied.instance,version:owner.version}),lock:()=>()=>true,freeze:()=>()=>{},snapshot:()=>projectState,nonce:denied.next});assert.equal(bad.prepare(owner).ready,false);
 });
 test('main owner keeps private adoption separate from all-tab checkpoint and rejects unverified source',()=>{
- const f=oldFixture(),definition={},rows=[{id:owner.pluginId,version:owner.version,activityId:owner.activityId,instance:f.instance,definition}];
- const ctl=createMain({readOwner:()=>owner,inspectActive:()=>rows,lock:()=>()=>true,freeze:()=>()=>{},capture:()=>({snapshot:{activeTabId:owner.tabId,tabs:[{pluginState:projectState}]},verify:()=>true}),nonce:f.next,verifyConnection:(o,w)=>verifySourceConnection(f.host,o,w)});
- const prep=ctl.prepare(owner);assert.equal(prep.ready,true);assert.equal(prep.connectionAdoption.nativeGrant.sessionId,'fixture-session');
+ const f=oldFixture(),definition={},provider={pluginId:'builtin.connectivity-center',version:'1.2.12'},providerOwner={...owner,...provider};
+ const connectivityWitness={schema:1,owner,provider,leaseId:'provider-native-lease',resourceEpoch:1,counts:{tcpSessions:1,tcpOperations:0,smbOperations:0,mcpServers:0,mcpClients:0,mcpRequests:0,aiRequests:0,other:0},allowedSession:witness.nativeGrant};
+ const connectivityAdoption={providerOwner,targetOwner:owner,leaseId:connectivityWitness.leaseId,session:{sessionId:witness.nativeGrant.sessionId,owner:owner.pluginId,settings:{host:'fixture',port:1234}}};
+ f.host.readMainHotUpdateConnectivityReceipt=()=>({readIdle:()=>connectivityWitness,verifyIdle:()=>true});
+ const rows=[{id:owner.pluginId,version:owner.version,activityId:owner.activityId,instance:f.instance,definition},{id:provider.pluginId,version:provider.version,instance:{prepareMainHotUpdate:request=>({ready:true,owner:request,connectivityWitness,connectivityAdoption,verify:()=>true,release:()=>true})},definition:{}}];
+ const ctl=createMain({readOwner:()=>owner,inspectActive:()=>rows,lock:()=>()=>true,freeze:()=>()=>{},capture:()=>({snapshot:{activeTabId:owner.tabId,tabs:[{pluginState:projectState}]},verify:()=>true}),nonce:f.next,verifyConnection:(o,w)=>verifySourceConnection(f.host,o,w),verifyConnectivity:(o,p,w)=>verifyConnectivityIdle(f.host,o,p,w)});
+ const prep=ctl.prepare(owner);assert.equal(prep.ready,true);assert.equal(prep.connectionAdoption.nativeGrant.sessionId,'fixture-session');assert.equal(prep.connectivityAdoption.session.sessionId,'fixture-session');
  const cp=ctl.checkpoint({owner,leaseId:prep.leaseId});assert.equal(JSON.stringify(cp).includes('fixture-grant'),false);assert.equal(ctl.verifyCheckpoint({owner,leaseId:prep.leaseId,receipt:cp.receipt}),true);
  f.setNative(false);assert.equal(ctl.verifyCheckpoint({owner,leaseId:prep.leaseId,receipt:cp.receipt}),false);assert.equal(ctl.release({owner,leaseId:prep.leaseId}).state,'released');
 });

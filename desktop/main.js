@@ -319,7 +319,7 @@ app.whenReady().then(() => {
     if (!ownerId) return 0;
     return auxiliaryWindowRuntime.syncPluginActivityWindows(ownerId,payload,currentPluginPackage);
   });
-  // Owner hot-update replies are admitted only by the expected child WebContents/document.
+  // Exact native hot-owner reply guard.
   rawIpcMain.on('windows:activityHotOwnerReply',(event,payload={})=>{if(mainHotProduct?.ownerReply(event,payload)!==true)auxiliaryWindowRuntime.hotOwner.reply(event,payload);});
   require('./main-modules/main-hot-product-adapter').bindRaw(rawIpcMain,()=>mainHotProduct);
   ipcMain.on('windows:activityReady', (event,payload={}) => {
@@ -526,7 +526,7 @@ app.whenReady().then(() => {
   ipcMain.handle('smb:list', async (_event, payload={}) => SmbService.safeSmbOperation(()=>SmbService.listDesktopSmb(payload.connection||{},payload.path||''),'SMB 目录读取失败'));
   ipcMain.handle('smb:read', async (_event, payload={}) => SmbService.safeSmbOperation(()=>SmbService.readDesktopSmb(payload.connection||{},Array.isArray(payload.paths)?payload.paths:[]),'SMB 文件读取失败'));
 
-  tcpIpcRuntime=installTcpIpc(ipcMain);
+  tcpIpcRuntime=installTcpIpc(ipcMain,require('./main-modules/main-hot-product-adapter').tcpOptions(()=>mainHotProduct));
 
   ipcMain.handle('agent:getSecret', async (_event,key) => loadAgentSecret(key));
   ipcMain.handle('agent:setSecret', async (_event,payload={}) => storeAgentSecret(payload.key,payload.value));

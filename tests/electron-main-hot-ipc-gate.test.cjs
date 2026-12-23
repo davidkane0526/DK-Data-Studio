@@ -41,3 +41,32 @@ test('private preload connectivity receipt exists only in authenticated exact ol
  const emit=(method,allowRelease)=>ipc.emit('windows:activityHotOwnerRequest',{}, {requestId:method,method,owner,checkpointIdle:true,witness:{connectivity:witness,allowRelease}});
  emit('prepare',true);assert.equal(facade.readIdle(),null);assert.equal(facade.canRelease(witness),false);emit('checkpoint',false);emit('release',true);assert.equal(facade.verifyIdle(witness),false);
 });
+
+test('connected private receipts never leave bootstrap, only exact native connection-finalization marker enables provider grant',async()=>{
+ const {createMainBridge}=require('../desktop/preload-modules/main-hot-update-bridge');
+ const ipc=new EventEmitter(),sent=[];ipc.send=(channel,payload)=>sent.push([channel,payload]);
+ const owner={pluginId:'org.dkds.synthetic-main',ownerId:'main',projectId:'P',tabId:'T',activityId:'A',sessionId:'new',documentGeneration:'new-doc',version:'2'},previousOwner={...owner,sessionId:'old',documentGeneration:'old-doc',version:'1'},provider={pluginId:'builtin.connectivity-center',version:'1.2.12'};
+ const descriptor={kind:'main-workspace',phase:'restore',ticket:'ticket',owner,previousOwner,checkpoint:{receipt:'cp',owner:previousOwner,leaseId:'core-lease'},pending:{version:'2',packageDigest:'a'.repeat(64)},connectionLeaseId:'cx',connectivityLeaseId:'provider-cx'};
+ const target={schema:1,owner,previousOwner,ticket:'ticket',checkpointReceipt:'cp',leaseId:'cx',nativeGrant:{sessionId:'S',claimedPluginId:owner.pluginId,token:'private-target'},state:{connection:{sessionId:'S'}},runtimeState:{sharedSessionIds:['S']}};
+ const foundation={schema:1,provider,owner,previousOwner,ticket:'ticket',checkpointReceipt:'cp',leaseId:'provider-cx',connectionLeaseId:'cx',nativeGrant:target.nativeGrant,session:{sessionId:'S',owner:owner.pluginId,settings:{}}};
+ ipc.invoke=async ch=>ch==='windows:mainHotUpdateBootstrap'?{...descriptor,privateReceipts:{target,foundation}}:true;
+ const bridge=createMainBridge(ipc),publicDescriptor=await bridge.getMainHotUpdateBootstrap();
+ assert.deepEqual(publicDescriptor,descriptor);assert.equal(JSON.stringify(publicDescriptor).includes('private-target'),false);
+ const scope={role:'candidate',owner,previousOwner,ticket:'ticket',checkpointReceipt:'cp',connectionLeaseId:'cx'},providerScope={...scope,role:'main-connectivity-candidate',provider,connectivityLeaseId:'provider-cx'};
+ const targetFacade=bridge.readMainHotUpdateConnectionReceipt(scope),providerFacade=bridge.readMainHotUpdateConnectivityReceipt(providerScope);
+ assert.deepEqual(targetFacade.readCandidate(),target);assert.deepEqual(providerFacade.readCandidate(),foundation);assert.equal(targetFacade.isPublished(target),false);
+ assert.equal(bridge.readMainHotUpdateConnectionReceipt({...scope,connectionLeaseId:'wrong'}),null);
+ let finalized=0;assert.equal(bridge.configureMainHotUpdateConnectionLive(()=>{assert.equal(providerFacade.isPublished(foundation),true);finalized++;return true;}),true);
+ const providerReady={provider,leaseId:'provider-cx',connectionLeaseId:'cx',sessionId:'S',ticket:'ticket',checkpointReceipt:'cp',owner};
+ assert.equal(bridge.configureMainHotUpdateCandidate({commit:()=>true,publish:()=>true,rollback:()=>true,connectionProviderAcknowledgement:()=>providerReady},()=>true),true);
+ const base={ticket:'ticket',owner,checkpointReceipt:'cp',publicationId:'publication'};
+ ipc.emit('windows:mainHotUpdateDecision',{}, {...base,requestId:'commit',method:'commit'});
+ ipc.emit('windows:mainHotUpdateDecision',{}, {...base,requestId:'publish',method:'publish'});
+ assert.deepEqual(sent.at(-1)[1].providerReady,providerReady);
+ ipc.emit('windows:mainHotUpdatePublication',{}, {...base,requestId:'affirm'});
+ assert.equal(bridge.isMainHotUpdatePublished(),true);assert.equal(providerFacade.isPublished(foundation),false);
+ ipc.emit('windows:mainHotUpdateConnectionLive',{}, {...base,requestId:'bad',method:'connection-live',publicationId:'wrong'});assert.equal(finalized,0);
+ ipc.emit('windows:mainHotUpdateConnectionLive',{}, {...base,requestId:'final',method:'connection-live'});assert.equal(finalized,1);assert.equal(targetFacade.isPublished(target),true);
+ ipc.emit('windows:mainHotUpdateConnectionLive',{}, {...base,requestId:'retry',method:'connection-live'});assert.equal(finalized,1);
+ ipc.emit('windows:mainHotUpdateRevoked',{},base);assert.equal(targetFacade.isPublished(target),false);
+});

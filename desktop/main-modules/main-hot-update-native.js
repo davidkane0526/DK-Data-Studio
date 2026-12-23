@@ -9,7 +9,7 @@ const clone=x=>JSON.parse(JSON.stringify(x));
 const canonical=x=>JSON.stringify(x,(_k,v)=>v&&typeof v==='object'&&!Array.isArray(v)?Object.fromEntries(Object.keys(v).sort().map(k=>[k,v[k]])):v);
 const workspaceDigest=x=>crypto.createHash('sha256').update(canonical(x)).digest('hex');
 const sameWorkspace=(a,b)=>['pluginId','ownerId','projectId','tabId','activityId'].every(k=>typeof a?.[k]==='string'&&a[k]===b?.[k]);
-function create({BrowserWindow,mainWindow,entry,preload,appRoot,ownerTransport,registry,allowSynthetic=()=>false,bootDocument=async()=>{},commitSelection=()=>true,nonce=crypto.randomUUID,timeoutMs=5000}){
+function create({BrowserWindow,mainWindow,entry,preload,appRoot,ownerTransport,registry,allowSynthetic=()=>false,bootDocument=async()=>{},commitSelection=()=>true,beforeFinalize=()=>true,connectionHooks=null,nonce=crypto.randomUUID,timeoutMs=5000}){
  const records=new Map(),expected=pathToFileURL(entry);
  function record(event){return records.get(event?.sender?.id);}
  function exact(event,row){
@@ -57,7 +57,9 @@ function create({BrowserWindow,mainWindow,entry,preload,appRoot,ownerTransport,r
   if(!exact(event,row)||row.bootstrapRead||row.phase!=='staged')return null;
   row.bootstrapRead=true;
   // Exact native package content, not a renderer-provided version or URL.
-  return clone({...row.descriptor,package:{manifest:row.pkg.manifest,files:row.pkg.files}});
+  const privateReceipts=row.descriptor.phase!=='preview'&&row.descriptor.connectionLeaseId?connectionHooks?.privateReceipts(row.descriptor):null;
+  if(row.descriptor.connectionLeaseId&&!privateReceipts)throw Error('Private native candidate connection receipts unavailable.');
+  return clone({...row.descriptor,package:{manifest:row.pkg.manifest,files:row.pkg.files},...(privateReceipts?{privateReceipts}:{})});
  }
  function sameSnapshot(snapshot,checkpoint){try{return workspaceDigest(snapshot)===checkpoint.digest&&canonical(snapshot)===canonical(checkpoint.snapshot);}catch{return false;}}
  function receiveReady(event,receipt,preview){
@@ -67,6 +69,7 @@ function create({BrowserWindow,mainWindow,entry,preload,appRoot,ownerTransport,r
    receipt.checkpointReceipt!==d.checkpoint.receipt||receipt.workspaceDigest!==d.checkpoint.digest||receipt.packageDigest!==d.pending.packageDigest||
    !sameSnapshot(receipt.snapshot,d.checkpoint))return false;
   if(!preview&&(receipt.restored!==true||(d.phase==='rollback'&&receipt.rollbackOfTicket!==d.rollbackOfTicket)))return false;
+  if(!preview&&d.connectivityLeaseId&&connectionHooks?.verifyReady(receipt.providerReady)!==true)return false;
   if(row.ready)return true;
   row.ready=clone(receipt);row.phase='ready';
   if(row.wait){clearTimeout(row.wait.timer);row.wait.resolve(row.ready);row.wait=null;}
@@ -81,7 +84,7 @@ function create({BrowserWindow,mainWindow,entry,preload,appRoot,ownerTransport,r
   const d=row.descriptor,requestId=nonce();
   return new Promise(resolve=>{
    row.pending={method,requestId,resolve,timer:setTimeout(()=>{row.pending=null;resolve(false);},timeoutMs)};
-   const channel=method==='live'?'windows:mainHotUpdateLive':method==='affirm'?'windows:mainHotUpdatePublication':'windows:mainHotUpdateDecision';
+   const channel=method==='connection-live'?'windows:mainHotUpdateConnectionLive':method==='live'?'windows:mainHotUpdateLive':method==='affirm'?'windows:mainHotUpdatePublication':'windows:mainHotUpdateDecision';
    try{row.win.webContents.send(channel,{method,requestId,ticket:d.ticket,owner:d.owner,checkpointReceipt:d.checkpoint.receipt,publicationId:row.publicationId});}
    catch{clearTimeout(row.pending.timer);row.pending=null;resolve(false);}
   });
@@ -89,7 +92,8 @@ function create({BrowserWindow,mainWindow,entry,preload,appRoot,ownerTransport,r
  function decisionReply(event,payload={}){
   const row=record(event),pending=row?.pending,d=row?.descriptor;
   if(!exact(event,row)||!pending||payload.requestId!==pending.requestId||payload.method!==pending.method||payload.ticket!==d.ticket||
-    !sameOwner(payload.owner,d.owner)||payload.checkpointReceipt!==d.checkpoint.receipt||(['affirm','live'].includes(pending.method)&&payload.publicationId!==row.publicationId))return false;
+    !sameOwner(payload.owner,d.owner)||payload.checkpointReceipt!==d.checkpoint.receipt||(['affirm','live','connection-live'].includes(pending.method)&&payload.publicationId!==row.publicationId))return false;
+  if(payload.result===true&&pending.method==='publish'&&d.connectivityLeaseId){if(connectionHooks?.verifyReady(payload.providerReady)!==true)return false;row.providerAck=clone(payload.providerReady);}
   clearTimeout(pending.timer);row.pending=null;pending.resolve(payload.result===true);return true;
  }
  function revoke(row){
@@ -103,11 +107,17 @@ function create({BrowserWindow,mainWindow,entry,preload,appRoot,ownerTransport,r
   const d=row.descriptor,meta=info(row);
   if(!row.ready||row.invalid||!sameOwner(registry.currentOwner(d.owner),d.owner))return false;
   if(!await runDecision(row,'commit')||!await runDecision(row,'publish'))return false;
+  if(d.connectivityLeaseId&&connectionHooks?.acknowledgeProvider(row.providerAck)!==true)return false;
   if(!registry.arm(d.owner,meta))return false;
   if(!await runDecision(row,'affirm'))return false;
+  if(await beforeFinalize({phase:d.phase,owner:d.owner,packageDigest:d.pending.packageDigest})!==true)return false;
   try{registry.finalize(d.owner,meta);}catch(error){if(!registry.authorityAllows(d.owner,row.publicationId))throw error;}
   if(!registry.authorityAllows(d.owner,row.publicationId))return false;
   if(await commitSelection({owner:d.owner,previousOwner:d.previousOwner,packageDigest:d.pending.packageDigest,pkg:clone(row.pkg),phase:d.phase})!==true)throw Error('Main durable selection requires installed-package reconciliation.');
+  if(d.connectivityLeaseId){
+   if(connectionHooks?.publishProvider(row.providerAck,{...d,publicationId:row.publicationId})!==true)throw Error('Native retained TCP scope requires reconciliation.');
+   if(!await runDecision(row,'connection-live'))throw Error('Native retained TCP provider final ACK unavailable; reconcile without rollback.');
+  }
   row.published=true;row.phase='published';
   // Privileged startup can begin only after durable publication is confirmed.
   // Losing the live acknowledgement is reconciliation, never blind rollback.
@@ -129,10 +139,12 @@ function create({BrowserWindow,mainWindow,entry,preload,appRoot,ownerTransport,r
   const selected=registry.recover(oldOwner);
   if(selected?.record?.phase!=='published'||selected.record.packageDigest!==oldPackageDigest||!registry.authorityAllows(oldOwner,selected.record.publicationId))return {state:'pending',reason:'old-package-not-exact'};
   const lease=await ownerTransport.call(mainWindow,'prepare');
-  if(lease?.ready!==true)return {state:'deferred-active'};
-  let preview=null,restore=null,checkpoint=null,navigated=false;
-  const release=()=>ownerTransport.call(mainWindow,'release',{leaseId:lease.leaseId});
+  if(lease?.ready!==true){const status=ownerTransport.status?.(mainWindow);if(connectionHooks&&!ownerTransport.reserved?.(mainWindow))connectionHooks.abortOld(oldOwner);return {state:status?.reserved?'reconcile-required':'deferred-active',reason:lease?.reason||status?.reason||'owner-lease-unavailable',...(lease?.error||status?.error?{error:String(lease?.error||status.error).slice(0,240)}:{})};}
+  let preview=null,restore=null,checkpoint=null,navigated=false,connectionFields=null;
+  const release=async()=>{const result=await ownerTransport.call(mainWindow,'release',{leaseId:lease.leaseId});if(result?.state==='released'&&connectionHooks&&connectionHooks.abortOld(oldOwner)!==true)return {state:'reconcile-required'};return result;};
   try{
+   if(connectionHooks){connectionFields=connectionHooks.bindLease(lease);if(!connectionFields)throw Error('Private target/provider source lease mismatch.');}
+   else if(lease.connectionAdoption||lease.connectivityAdoption)throw Error('Native connected receipt host unavailable.');
    const witness=await ownerTransport.call(mainWindow,'checkpoint',{leaseId:lease.leaseId});
    if(!sameOwner(witness?.owner,oldOwner)||!witness.receipt||!snapshotValid(witness.snapshot,oldOwner))throw Error('Main all-tab checkpoint invalid.');
    checkpoint=clone({...witness,digest:workspaceDigest(witness.snapshot),oldPackageDigest});
@@ -142,7 +154,8 @@ function create({BrowserWindow,mainWindow,entry,preload,appRoot,ownerTransport,r
    if(!await loadRow(preview))throw Error('Main isolated preview not exact.');
    preview.win.destroy();preview=null;
    if(await ownerTransport.call(mainWindow,'verifyCheckpoint',{leaseId:lease.leaseId,receipt:checkpoint.receipt})!==true||!sameOwner(registry.currentOwner(oldOwner),oldOwner))throw Error('Main old checkpoint changed before navigation.');
-   restore=rowFor(mainWindow,descriptor('restore',oldOwner,checkpoint,pending));
+   restore=rowFor(mainWindow,descriptor('restore',oldOwner,checkpoint,pending,connectionFields||{}));
+   if(connectionHooks&&!connectionHooks.reserve(restore.descriptor))throw Error('Native retained socket reservation failed.');
    if(!registry.reserve(oldOwner,restore.descriptor.owner,info(restore)))throw Error('Main durable reservation failed.');
    // The old document is intentionally retired only after exact isolated
    // preview + all-tab recheck + durable reservation. BrowserWindow and
@@ -164,7 +177,8 @@ function create({BrowserWindow,mainWindow,entry,preload,appRoot,ownerTransport,r
    // momentarily; atomically reserve a fresh rollback document of old version.
    try{
     revoke(restore);
-    const rollback=rowFor(mainWindow,descriptor('rollback',oldOwner,checkpoint,{version:oldOwner.version,packageDigest:oldPackageDigest},{rollbackOfTicket:restore.descriptor.ticket}));
+    const rollback=rowFor(mainWindow,descriptor('rollback',oldOwner,checkpoint,{version:oldOwner.version,packageDigest:oldPackageDigest},{rollbackOfTicket:restore.descriptor.ticket,...(connectionFields||{})}));
+    if(connectionHooks&&!connectionHooks.reserve(rollback.descriptor))return {state:'reconcile-required',error:'Native retained socket rollback reservation failed.'};
     if(!registry.beginMainRollback(restore.descriptor.owner,rollback.descriptor.owner,info(restore),info(rollback)))return {state:'reconcile-required',error:String(error)};
     if(!await loadRow(rollback)||!await settle(rollback))return {state:'reconcile-required',error:'Main rollback restore not acknowledged.'};
     return {state:'rollback',owner:rollback.descriptor.owner,error:String(error)};

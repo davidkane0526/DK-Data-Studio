@@ -4,7 +4,7 @@
  const valid=o=>!!o&&keys.every(k=>typeof o[k]==='string'&&o[k]);
  const sameRenderer=(a,b)=>valid(a)&&valid(b)&&['ownerId','projectId','tabId','sessionId','documentGeneration'].every(k=>a[k]===b[k]);
  const copy=v=>JSON.parse(JSON.stringify(v));
- function create({staged=()=>false,native=()=>null,localIdle=()=>false}={}){
+ function create({staged=()=>false,native=()=>null,localIdle=()=>false,acquire=()=>null}={}){
    let held=null,retired=false,operations=0,queued=0;
    const blocked=()=>retired||!!held||staged();
    const operation=fn=>function(...args){
@@ -35,21 +35,27 @@
      }
      return new Proxy({}, {get(_target,key){return groups[key]||source[key];}});
    };
-   const idle=()=>!retired&&!operations&&!queued&&localIdle()===true;
+   const idle=witness=>!retired&&!operations&&!queued&&localIdle(witness)===true;
    function prepare(request){
-     if(blocked()||!idle()||request?.pluginId!=='builtin.connectivity-center'||!valid(request))return {ready:false};
+     if(blocked()||operations||queued||request?.pluginId!=='builtin.connectivity-center'||!valid(request))return {ready:false};
      const receipt=native(),witness=receipt?.readIdle?.();
-     if(!witness||witness.provider?.pluginId!==request.pluginId||witness.provider?.version!==request.version||!sameRenderer(witness.owner,request)||receipt.verifyIdle?.(witness)!==true)return {ready:false};
-     const row=held={owner:copy(request),witness:copy(witness),receipt};
-     const verify=()=>held===row&&idle()&&receipt.verifyIdle?.(copy(row.witness))===true;
-     if(!verify()){held=null;return {ready:false};}
-     return {ready:true,owner:row.owner,connectivityWitness:copy(row.witness),verify,
+     if(!witness||witness.provider?.pluginId!==request.pluginId||witness.provider?.version!==request.version||!sameRenderer(witness.owner,request)||receipt.verifyIdle?.(witness)!==true||!idle(witness))return {ready:false};
+     const local=acquire(request,witness,receipt);
+     if(local&&local.ready!==true)return {ready:false};
+     if(witness.allowedSession&&!local)return {ready:false};
+     const row=held={owner:copy(request),witness:copy(witness),receipt,local};
+     const verify=()=>{try{return held===row&&idle(row.witness)&&receipt.verifyIdle?.(copy(row.witness))===true&&(!local||local.verify()===true);}catch{return false;}};
+     const result={ready:true,owner:row.owner,connectivityWitness:copy(row.witness),...(row.witness.allowedSession&&local?.witness?{connectivityAdoption:copy(local.witness)}:{}),verify,
        release(){
          if(held!==row)return false;
-         if(receipt.canRetire?.(copy(row.witness))===true){retired=true;held=null;return true;}
-         if(receipt.canRelease?.(copy(row.witness))!==true)return false;
+         if(receipt.canRetire?.(copy(row.witness))===true){if(local&&local.retire()!==true)return false;retired=true;held=null;return true;}
+         if(receipt.canRelease?.(copy(row.witness))!==true||local&&local.release()!==true)return false;
          held=null;return true;
        }};
+     // A refused post-acquire check must retain the handle until the native
+     // abort path releases the exact provider lease. Core receives release.
+     if(!verify()||row.witness.allowedSession&&!local?.witness)result.ready=false;
+     return result;
    }
    return Object.freeze({blocked,operation,run,guardedDom,guardedServices,prepare,debug:()=>({operations,queued,retired,held:!!held})});
  }
