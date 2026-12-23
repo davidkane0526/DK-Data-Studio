@@ -16,8 +16,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-          cache: npm
-      - run: npm ci
+      - run: npm install --no-audit --no-fund
       - run: npm run runtime:build
       - run: node --test tests/electron-plugin-hot-transaction.test.cjs
       - name: Real Electron context-isolated renderer and package CAS rollback
