@@ -1,4 +1,4 @@
-param([Parameter(Mandatory=$true)][string]$Overlay, [string]$UiBaselineSnapshot, [string]$PythonResourceRoot)
+param([Parameter(Mandatory=$true)][string]$Overlay, [string]$UiBaselineSnapshot, [string]$PythonResourceRoot, [switch]$OfficialHotMain)
 $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or -not $env:RUNNER_TEMP) { throw 'Hosted CI preview build only.' }
 $overlayPath = (Resolve-Path -LiteralPath $Overlay).Path
@@ -20,6 +20,7 @@ if ($PythonResourceRoot) {
 }
 $oldConfig = $env:TAURI_CONFIG
 $oldTop = $env:DKDS_TAURI_TOP_PREVIEW
+$oldHotMain = $env:DKDS_TAURI_OFFICIAL_HOT_MAIN
 try {
   # Keep the same renderer staging layout as the already-proven branch
   # installer. D3 is intentionally staged at its original node_modules URL;
@@ -27,15 +28,31 @@ try {
   # than its distributable script are copied. Compile and bundle separately.
   $env:TAURI_CONFIG = [IO.File]::ReadAllText($overlayPath)
   $env:DKDS_TAURI_TOP_PREVIEW = '1'
+  $features = 'custom-protocol,experimental-top,preview-updater,native-project-sharing'
+  if ($OfficialHotMain) {
+    if ($env:RUNNER_ENVIRONMENT -cne 'github-hosted') { throw 'Official DKTS main hot-update release requires the hosted signed release runner.' }
+    $product = Get-Content -LiteralPath package.json -Raw | ConvertFrom-Json
+    $native = Get-Content -LiteralPath src-tauri/tauri.conf.json -Raw | ConvertFrom-Json
+    if ($product.name -cne 'dk-test-studio-host' -or $native.identifier -cne 'studio.dk.test.tauripreview' -or !(Test-Path -LiteralPath src-tauri/dkts-official-baseline-history.json -PathType Leaf)) { throw 'Exact branded DKTS baseline history is required for official hot-update release feature.' }
+    if ($env:DKDS_MAIN_HOT_FIXTURE_MINIMAL -or $env:DKDS_MAIN_HOT_CONNECTIVITY_PROOF -or $env:DKDS_MAIN_HOT_SIGNED_PROOF -or $env:DKDS_PRODUCT_FULL_PROOF -or $env:DKDS_PRODUCT_E2E_CONNECTED -or $env:DKDS_PRODUCT_E2E_INTERRUPT) { throw 'A real DKTS release cannot contain a proof fixture.' }
+    $env:DKDS_TAURI_OFFICIAL_HOT_MAIN = '1'
+    $features += ',official-hot-main'
+  } else {
+    Remove-Item Env:DKDS_TAURI_OFFICIAL_HOT_MAIN -ErrorAction SilentlyContinue
+  }
   node scripts/prepare-tauri-desktop.cjs
   if ($LASTEXITCODE -ne 0) { throw 'Preview renderer staging failed.' }
+  if ($OfficialHotMain) {
+    $entry = Get-Content -LiteralPath dist/tauri-web/src/index.html -Raw
+    if ($entry -notmatch 'tauri-main-hot-official-host\.js' -or $entry -match 'tauri-main-hot-update-host\.js') { throw 'Exact production official hot bridge was not staged, or a fixture bridge was staged.' }
+  }
   if ($UiBaselineSnapshot) {
     node scripts/dkds-provenance.cjs snapshot dist/tauri-web package.json $UiBaselineSnapshot
     if ($LASTEXITCODE -ne 0) { throw 'Could not capture staged UI baseline before compilation.' }
   }
-  cargo +stable build --locked --release --manifest-path src-tauri/Cargo.toml --features custom-protocol,experimental-top,preview-updater,native-project-sharing
+  cargo +stable build --locked --release --manifest-path src-tauri/Cargo.toml --features $features
   if ($LASTEXITCODE -ne 0) { throw 'Preview host build failed.' }
-  npx --offline --yes --package @tauri-apps/cli@2.12.1 tauri bundle --ci --no-sign --no-binary-patching --features custom-protocol,experimental-top,preview-updater,native-project-sharing --bundles nsis --config $overlayPath
+  npx --offline --yes --package @tauri-apps/cli@2.12.1 tauri bundle --ci --no-sign --no-binary-patching --features $features --bundles nsis --config $overlayPath
   if ($LASTEXITCODE -ne 0) { throw 'Preview NSIS bundling failed.' }
   if ($PythonResourceRoot) {
     node scripts/tauri-preview-python-resource.cjs verify $resourceRoot
@@ -48,4 +65,5 @@ try {
 } finally {
   $env:TAURI_CONFIG = $oldConfig
   $env:DKDS_TAURI_TOP_PREVIEW = $oldTop
+  $env:DKDS_TAURI_OFFICIAL_HOT_MAIN = $oldHotMain
 }
