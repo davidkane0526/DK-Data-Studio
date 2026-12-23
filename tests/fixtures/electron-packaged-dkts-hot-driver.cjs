@@ -113,7 +113,7 @@ const server=net.createServer(socket=>{
  async function applyVersion(version){
   const initial=await evaluate(wc,action);trace('PACKAGED DKTS CHECK ACTION: '+initial);console.log('PACKAGED DKTS CHECK ACTION:',initial);
   assert.match(initial,/已验证并暂存|verified and staged|正在热更新|applying hot update/);
-  await wait('exact native publication '+version+' and live startup',()=>evaluate(wc,`DKDSPlugins.manager.get('${id}')?.version==='${version}'&&electronAPI.isMainHotUpdateLive()&&!document.body.inert`),70000);
+  try{await wait('exact native publication '+version+' and live startup',()=>evaluate(wc,`DKDSPlugins.manager.get('${id}')?.version==='${version}'&&electronAPI.isMainHotUpdateLive()&&!document.body.inert`),70000);}catch(error){try{const status=await evaluate(wc,`(async()=>{const version=DKDSPlugins.manager.get('${id}')?.version;let native=null;try{const r=await electronAPI.officialDktsUpdate({operation:'check',scope:{pluginId:'${id}',activityId:'${activity}',version,tabId:${JSON.stringify(seeded[1].tabId)},projectId:${JSON.stringify(seeded[1].projectId)}}});native={version:r.version,installedVersion:r.installedVersion,pendingVersion:r.pendingVersion,hotState:r.hotState};}catch(e){native={error:String(e)};}return {version,status:document.getElementById('statusBarMessage')?.textContent,live:electronAPI.isMainHotUpdateLive(),inert:document.body.inert,native};})()`);trace('PACKAGED HOT TIMEOUT STATE '+JSON.stringify(status));}catch{}throw error;}
   assert.equal(main.webContents,wc);assert.equal(process.pid,pid);
   assert.deepEqual(await evaluate(wc,'DKDSKernel.call("project.list")'),beforeTabs);
   for(let i=0;i<seeded.length;i++)assert.deepEqual(await readCurrent(seeded[i]),before[i]);

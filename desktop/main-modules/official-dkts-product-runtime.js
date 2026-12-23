@@ -97,6 +97,7 @@ async function create({app,appRoot,productAppId,BrowserWindow,primary,packageRun
    if(result.state==='deferred-active'&&((result.providerRetryable===true&&(result.providerId==='builtin.status-monitor'&&result.providerReason==='STATUS_POLL_INFLIGHT'||result.providerId==='builtin.connectivity-center'&&['local-operations-in-flight','local-callbacks-pending'].includes(result.providerReason)))||(result.targetRetryable===true&&targetTransient.has(result.targetReason)))&&job.attempts++<8){schedule(event,job);return;}
    const state=['applied','rollback','deferred-active','reconcile-required'].includes(result.state)?result.state:'deferred-active';
    lastOutcome={version:job.staged.revision.version,state};if(pending===job)job.result={...result,state};
+   if(state!=='applied'){const finite=v=>typeof v==='string'&&/^[A-Za-z0-9_.-]{1,80}$/.test(v)?v:null;console.warn('[DKTS signed hot outcome]',JSON.stringify({version:job.staged.revision.version,state,reason:finite(result.reason),targetReason:finite(result.targetReason),providerId:finite(result.providerId),providerReason:finite(result.providerReason),localPending:transport?.localPending?.(primary())===true,nativeHeld:transport?.reserved?.(primary())===true,connection:connection.diagnostics(job.scope)}));}
    const target=primary()?.webContents;if(target&&!target.isDestroyed())try{target.send('plugins:officialDktsHotStatus',{version:job.staged.revision.version,state});}catch{}
   },Math.min(2000,300+(job.attempts||0)*200));
  }

@@ -67,6 +67,7 @@ function create({primary,tcpRuntime,resourceSnapshot}){
    }
   });
  }
- return Object.freeze({preparePlan,certify,bind,sourceDispatch,hooks,credentialFor:liveCredential,exactCounts});
+ function diagnostics(scope){const state=resourceSnapshot(),row=live;return {counts:Object.fromEntries(keys.map(k=>[k,Number.isSafeInteger(state?.counts?.[k])?state.counts[k]:-1])),live:!!row,frameCurrent:!!row&&exactFrame(row.win,row.frame),scopeCurrent:!!row&&['pluginId','version','activityId','projectId','tabId'].every(k=>row.owner[k]===scope?.[k]),authorityLive:!!row&&tcp()?.hotAuthority.state(row.grant.sessionId)==='live',credentialCurrent:usable(row)===true};}
+ return Object.freeze({preparePlan,certify,bind,sourceDispatch,hooks,credentialFor:liveCredential,exactCounts,diagnostics});
 }
 module.exports=Object.freeze({create,exactCounts});
