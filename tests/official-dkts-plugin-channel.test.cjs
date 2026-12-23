@@ -32,8 +32,8 @@ function fixture(){
   return writePluginPackage(normalizePluginPackage({...sample,manifest,files:{...sample.files,[manifest.entry]:body}}));
  }
  const baseline=archive('0.8.264'),candidate=archive('0.8.265');
- const file='DKTS-4200A-native-v0.8.265.dkplugin',index={schema:'dkts-plugin-channel-v1',id:ID,version:'0.8.265',apiVersion:'1.19.0',packageFormat:2,bytes:candidate.length,sha256:sha(candidate),file,url:URL+file,commit:'a'.repeat(40),publishedAt:'2026-12-23',minimumCoreVersion:'3.72.93'};
- const raw=Buffer.from(JSON.stringify(index)),signed=crypto.sign(null,crypto.createHash('blake2b512').update(raw).digest(),privateKey),comment='channel fixture';
+ const file='DKTS-4200A-native-v0.8.265.dkplugin',index={schema:'dkts-plugin-channel-v1',id:ID,version:'0.8.265',apiVersion:'1.19.0',packageFormat:2,bytes:candidate.length,sha256:sha(candidate),file,url:URL+file,commit:'a'.repeat(40),publishedAt:'2026-12-23T00:00:00.000Z',minimumCoreVersion:'3.72.93'};
+ const raw=Buffer.from(JSON.stringify(index,null,2)+'\n'),signed=crypto.sign(null,crypto.createHash('blake2b512').update(raw).digest(),privateKey),comment='channel fixture';
  const sig=b64('untrusted comment: proof\n'+b64(Buffer.concat([Buffer.from('ED'),kid,signed]))+'\ntrusted comment: '+comment+'\n'+b64(crypto.sign(null,Buffer.concat([signed,Buffer.from(comment)]),privateKey))+'\n');
  const mem=memory(),directory=path.resolve('official-channel-test');mem.mkdirSync(directory);const calls=[];
  const responseMap=new Map([[URL+'latest-recovery.json',raw],[URL+'latest-recovery.json.sig',Buffer.from(sig)],[index.url,candidate]]);
@@ -55,4 +55,34 @@ test('channel rejects stale owner, tampered signature or archive and absent pack
  await assert.rejects(c.stage({version:f.index.version,sha256:'0'.repeat(64)},()=>true),/changed or is not newer/);assert.equal(f.calls.includes(f.index.url),false);
  f.responseMap.set(f.index.url,Buffer.from('wrong archive'));await assert.rejects(c.stage({version:f.index.version,sha256:f.index.sha256},()=>true));assert.equal(c.selected().revision.version,'0.8.264');
  f.responseMap.set(URL+'latest-recovery.json.sig',Buffer.from('invalid'));await assert.rejects(c.check(()=>true));assert.throws(()=>create({...f.opts,baselineArchiveSha256:'0'.repeat(64)}));
+});
+
+test('signed global publication uses exact native package generation, all-tab checkpoint and live ACK',async()=>{
+ const f=fixture(),c=f.channel,good=()=>true,staged=await c.stage({version:f.index.version,sha256:f.index.sha256},good);
+ const {create:createPublication,verifyCheckpoint}=require('../desktop/main-modules/official-dkts-main-publication');
+ const {generation}=require('../desktop/main-modules/plugin-hot-runtime'),{workspaceDigest}=require('../desktop/main-modules/main-hot-update-native');
+ const oldPackage=readValidatedPluginPackageBytes(f.baseline);
+ const old={pluginId:ID,ownerId:'main',projectId:'p2',tabId:'b',activityId:ACTIVITY,sessionId:'old',documentGeneration:'old-doc',version:'0.8.264'};
+ const fresh={...old,sessionId:'fresh',documentGeneration:'fresh-doc',version:'0.8.265'};
+ const snapshot={schema:1,activeTabId:'b',activityId:ACTIVITY,tabs:[{id:'a',projectId:'p1',host:{projectId:'p1'},artifactRevision:1,dataModel:{artifacts:[{id:'raw',y:[5,-2]}]},pluginState:{}},{id:'b',projectId:'p2',host:{projectId:'p2'},artifactRevision:2,dataModel:{artifacts:[{id:'temp',transient:true}]},pluginState:{}}]};
+ const checkpoint={owner:old,leaseId:'lease',receipt:'receipt',snapshot,digest:workspaceDigest(snapshot),oldPackageDigest:generation(oldPackage)};
+ function context(authorization,rollback=false){const owner=rollback?{...old,sessionId:'old-fresh',documentGeneration:'old-fresh-doc'}:fresh,pkg=rollback?oldPackage:staged.pkg,ticket=rollback?'rollback-ticket':'restore-ticket';const info={ticket,publicationId:rollback?'rollback-publication':'fresh-publication',packageDigest:generation(pkg),checkpointReceipt:checkpoint.receipt,workspaceDigest:checkpoint.digest,artifactRevision:2};
+ return {authorization,pkg,info,descriptor:{phase:rollback?'rollback':'restore',ticket,owner,previousOwner:old,pending:{version:owner.version,packageDigest:info.packageDigest},checkpoint,...(rollback?{rollbackOfTicket:'restore-ticket'}:{})}};}
+ const pub=createPublication({channel:c,staged,oldPackage,verifyNative:(phase,x)=>phase===x.authorization});
+ assert.equal(pub.begin(context('wrong')),false);assert.equal(pub.begin(context('source-checkpoint')),true);assert.equal(c.selected().revision.version,'0.8.264');
+ assert.equal(pub.authorityAllows(context('native-publication')),false);assert.equal(pub.arm(context('local-publication-ack')),true);
+ assert.equal(pub.finalize(context('wrong')),false);assert.equal(pub.finalize(context('native-publication')),true);
+ assert.equal(c.selected().revision.version,'0.8.265');assert.equal(c.recover().state,'recovery-required');assert.equal(pub.authorityAllows(context('native-publication')),true);
+ assert.equal(verifyCheckpoint(c.recover().checkpoint,c.recover().row.transaction.checkpointWitness),true);
+ assert.equal(pub.acknowledgeLive(context('wrong')),false);assert.equal(pub.acknowledgeLive(context('live-ack')),true);assert.equal(c.recover().state,'ready');
+});
+test('old global package remains selected during failed future and fresh rollback ACK, never stale old document',async()=>{
+ const f=fixture(),c=f.channel,staged=await c.stage({version:f.index.version,sha256:f.index.sha256},()=>true),oldPackage=readValidatedPluginPackageBytes(f.baseline);
+ const {create:createPublication}=require('../desktop/main-modules/official-dkts-main-publication'),{generation}=require('../desktop/main-modules/plugin-hot-runtime'),{workspaceDigest}=require('../desktop/main-modules/main-hot-update-native');
+ const old={pluginId:ID,ownerId:'main',projectId:'p',tabId:'a',activityId:ACTIVITY,sessionId:'old',documentGeneration:'old-doc',version:'0.8.264'};
+ const snapshot={schema:1,activeTabId:'a',activityId:ACTIVITY,tabs:[{id:'a',projectId:'p',host:{projectId:'p'},artifactRevision:1,dataModel:{artifacts:[]},pluginState:{}}]},checkpoint={owner:old,leaseId:'lease',receipt:'receipt',snapshot,digest:workspaceDigest(snapshot),oldPackageDigest:generation(oldPackage)};
+ function row(phase,auth,stale=false){const rollback=phase==='rollback',owner=rollback?{...old,sessionId:stale?'old':'rb',documentGeneration:stale?'old-doc':'rb-doc'}:{...old,version:'0.8.265',sessionId:'new',documentGeneration:'new-doc'},pkg=rollback?oldPackage:staged.pkg,ticket=rollback?'rollback-ticket':'restore-ticket',info={ticket,publicationId:'publication-'+ticket,packageDigest:generation(pkg),checkpointReceipt:'receipt',workspaceDigest:checkpoint.digest,artifactRevision:1};return {authorization:auth,pkg,info,descriptor:{phase,ticket,owner,previousOwner:old,pending:{version:owner.version,packageDigest:info.packageDigest},checkpoint,...(rollback?{rollbackOfTicket:'restore-ticket'}:{})}};}
+ const pub=createPublication({channel:c,staged,oldPackage,verifyNative:(phase,x)=>phase===x.authorization});
+ assert.equal(pub.begin(row('restore','source-checkpoint')),true);assert.equal(pub.arm(row('rollback','local-publication-ack',true)),false);assert.equal(pub.arm(row('rollback','local-publication-ack')),true);
+ assert.equal(pub.finalize(row('rollback','native-publication')),true);assert.equal(c.selected().revision.version,'0.8.264');assert.equal(pub.authorityAllows(row('rollback','native-publication',true)),false);assert.equal(pub.acknowledgeLive(row('rollback','live-ack')),true);assert.equal(c.recover().state,'ready');
 });

@@ -2,13 +2,13 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),{EventEmitter}=require('node:events'),path=require('node:path'),{pathToFileURL}=require('node:url');
 const {create,workspaceDigest}=require('../desktop/main-modules/main-hot-update-native');
 const {sameOwner}=require('../desktop/main-modules/auxiliary-hot-owner-transport');
-function fixture({busy=false,badPreview=false,failPublish=false,changed=false,failLive=false,connected=false}={}){
+function fixture({busy=false,badPreview=false,failPublish=false,changed=false,failLive=false,connected=false,globalPublish=false,failGlobalBegin=false}={}){
  const root=process.cwd(),entry=path.join(root,'tests/fixtures/main.html'),id='org.dkds.synthetic-main',old={pluginId:id,ownerId:'owner',projectId:'A',tabId:'a',activityId:'top',sessionId:'old',documentGeneration:'old-doc',version:'1.0.0'};
  const snapshot={schema:1,activeTabId:'a',activityId:'top',tabs:[
   {id:'a',projectId:'A',title:'A',dirty:true,host:{projectId:'A'},artifactRevision:1,dataModel:{artifacts:[{id:'raw',rows:[1]},{id:'transient',transient:true}]},pluginState:{[id]:{settings:1}}},
   {id:'b',projectId:'B',title:'B',dirty:false,host:{projectId:'B'},artifactRevision:2,dataModel:{artifacts:[{id:'raw-b',rows:[2]}]},pluginState:{[id]:{settings:2}}}
  ]},checkpoint={owner:old,leaseId:'lease',receipt:'receipt',snapshot};
- let connectedCalls=[],selected=old,phase='published',selectedInfo=null,releases=0,held=false,loads=0,previewDestroyed=0,winSeq=0;
+ let globalCalls=[],connectedCalls=[],selected=old,phase='published',selectedInfo=null,releases=0,held=false,loads=0,previewDestroyed=0,winSeq=0;
  class W extends EventEmitter{
   constructor(){super();this.destroyed=false;this.loads=0;this.webContents=new EventEmitter();this.webContents.id=++winSeq;this.webContents.mainFrame={url:pathToFileURL(entry).href};
    this.webContents.session={webRequest:{onBeforeRequest(){}},setPermissionRequestHandler(){},setPermissionCheckHandler(){}};this.webContents.setWindowOpenHandler=()=>{};}
@@ -23,7 +23,7 @@ function fixture({busy=false,badPreview=false,failPublish=false,changed=false,fa
  authorityAllows:(o,p)=>phase==='published'&&sameOwner(selected,o)&&p===(selectedInfo?.publicationId||'baseline'),
  beginMainRollback:(failed,fresh,_failedInfo,recoveryInfo)=>{if(!sameOwner(failed,selected))return false;selected=fresh;phase='reserved';selectedInfo=recoveryInfo;return true;}};
  const oldTransport={owner:()=>old,call:async(_w,method)=>{if(method==='prepare'){if(busy)return {ready:false};held=true;return {ready:true,owner:old,leaseId:'lease',...(connected?{connectionAdoption:{native:'private'},connectivityAdoption:{provider:'private'}}:{})};}if(method==='checkpoint')return checkpoint;if(method==='verifyCheckpoint')return !changed;if(method==='release'){releases++;held=false;return {state:'released'};}}};
- const svc=create({BrowserWindow:W,mainWindow:main,entry,preload:'restricted',appRoot:root,ownerTransport:oldTransport,registry,allowSynthetic:m=>m.id===id,timeoutMs:15,...(connected?{connectionHooks:{bindLease:lease=>{assert.ok(lease.connectionAdoption&&lease.connectivityAdoption);connectedCalls.push('bind');return {connectionLeaseId:'connection',connectivityLeaseId:'provider'};},reserve:d=>{connectedCalls.push('reserve');return true;},privateReceipts:d=>({target:{private:true},foundation:{private:true}}),verifyReady:r=>r?.sessionId==='tcp',acknowledgeProvider:r=>{connectedCalls.push('ack');return r.sessionId==='tcp';},publishProvider:(r,d)=>{connectedCalls.push('publish');assert.equal(phase,'published');return r.sessionId==='tcp';},abortOld:()=>true}}:{}),
+ const svc=create({BrowserWindow:W,mainWindow:main,entry,preload:'restricted',appRoot:root,ownerTransport:oldTransport,registry,allowSynthetic:m=>m.id===id,timeoutMs:15,...(globalPublish?{publicationHooks:{begin:c=>{globalCalls.push('begin');assert.equal(c.authorization,'source-checkpoint');assert.equal(phase,'published');return !failGlobalBegin;},arm:c=>{globalCalls.push('arm:'+c.descriptor.phase);assert.equal(phase,'armed');return true;},finalize:c=>{globalCalls.push('finalize:'+c.descriptor.phase);assert.equal(phase,'published');return true;},authorityAllows:()=>true,acknowledgeLive:c=>{globalCalls.push('live:'+c.descriptor.phase);return true;},cancelOld:()=>true,acknowledgeOld:()=>true}}:{}),...(connected?{connectionHooks:{bindLease:lease=>{assert.ok(lease.connectionAdoption&&lease.connectivityAdoption);connectedCalls.push('bind');return {connectionLeaseId:'connection',connectivityLeaseId:'provider'};},reserve:d=>{connectedCalls.push('reserve');return true;},privateReceipts:d=>({target:{private:true},foundation:{private:true}}),verifyReady:r=>r?.sessionId==='tcp',acknowledgeProvider:r=>{connectedCalls.push('ack');return r.sessionId==='tcp';},publishProvider:(r,d)=>{connectedCalls.push('publish');assert.equal(phase,'published');return r.sessionId==='tcp';},abortOld:()=>true}}:{}),
  bootDocument:async(win,phase)=>{
   const event={sender:win.webContents,senderFrame:win.webContents.mainFrame};assert.equal(svc.nativeBootstrap({...event,senderFrame:{url:pathToFileURL(entry).href}}),null);const d=svc.nativeBootstrap(event);
   assert.ok(d);assert.equal(svc.canWrite(event),false);
@@ -33,7 +33,7 @@ function fixture({busy=false,badPreview=false,failPublish=false,changed=false,fa
   assert.equal(win,main);if(connected){assert.ok(d.privateReceipts.target.private);assert.equal(d.connectionLeaseId,'connection');}assert.equal(svc.ready(event,proof),true);
   win.webContents.send=(_channel,p)=>{assert.equal(svc.canWrite(event),p.method==='live');if(p.method==='connection-live')connectedCalls.push('connection-live');svc.decisionReply(event,{...p,...(connected&&p.method==='publish'?{providerReady:{sessionId:'tcp'}}:{}),result:!(failPublish&&phase==='restore'&&p.method==='publish')&&!(failLive&&p.method==='live')});};
  }});
- return {svc,main,old,pending:{version:'2.0.0',packageDigest:newDigest},oldDigest,snapshot,get selected(){return selected;},get releases(){return releases;},get held(){return held;},get previewDestroyed(){return previewDestroyed;},connectedCalls};
+ return {svc,main,old,pending:{version:'2.0.0',packageDigest:newDigest},oldDigest,snapshot,get selected(){return selected;},get releases(){return releases;},get held(){return held;},get previewDestroyed(){return previewDestroyed;},connectedCalls,globalCalls};
 }
 test('isolated two-tab preview then controlled same main BrowserWindow navigation and durable publication',async()=>{
  const f=fixture(),wc=f.main.webContents,result=await f.svc.apply(f.old,f.pending,f.oldDigest);
@@ -61,3 +61,8 @@ test('lost post-finalization live acknowledgement preserves durable selected own
 });
 
 test('retained connection native provider ACK finalizes before any main SDK rights or live startup',async()=>{const f=fixture({connected:true}),result=await f.svc.apply(f.old,f.pending,f.oldDigest);assert.equal(result.state,'applied');assert.deepEqual(f.connectedCalls,['bind','reserve','ack','publish','connection-live']);assert.equal(f.svc.canWrite({sender:f.main.webContents,senderFrame:f.main.webContents.mainFrame}),true);});
+
+test('global signed hooks begin before navigation and publish before rights, then exact live acknowledgement',async()=>{
+ for(const failPublish of [false,true]){const f=fixture({globalPublish:true,failPublish}),result=await f.svc.apply(f.old,f.pending,f.oldDigest),phase=failPublish?'rollback':'restore';assert.equal(result.state,failPublish?'rollback':'applied');assert.deepEqual(f.globalCalls,['begin','arm:'+phase,'finalize:'+phase,'live:'+phase]);}
+ const f=fixture({globalPublish:true,failGlobalBegin:true}),result=await f.svc.apply(f.old,f.pending,f.oldDigest);assert.equal(result.state,'reconcile-required');assert.equal(f.main.loads,0);assert.equal(f.releases,0);assert.equal(f.held,true);
+});

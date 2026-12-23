@@ -9,7 +9,8 @@ const clone=x=>JSON.parse(JSON.stringify(x));
 const canonical=x=>JSON.stringify(x,(_k,v)=>v&&typeof v==='object'&&!Array.isArray(v)?Object.fromEntries(Object.keys(v).sort().map(k=>[k,v[k]])):v);
 const workspaceDigest=x=>crypto.createHash('sha256').update(canonical(x)).digest('hex');
 const sameWorkspace=(a,b)=>['pluginId','ownerId','projectId','tabId','activityId'].every(k=>typeof a?.[k]==='string'&&a[k]===b?.[k]);
-function create({BrowserWindow,mainWindow,entry,preload,appRoot,ownerTransport,registry,allowSynthetic=()=>false,bootDocument=async()=>{},commitSelection=()=>true,beforeFinalize=()=>true,connectionHooks=null,nonce=crypto.randomUUID,timeoutMs=5000}){
+function create({BrowserWindow,mainWindow,entry,preload,appRoot,ownerTransport,registry,allowSynthetic=()=>false,bootDocument=async()=>{},commitSelection=()=>true,beforeFinalize=()=>true,connectionHooks=null,publicationHooks=null,nonce=crypto.randomUUID,timeoutMs=5000}){
+ if(publicationHooks&& !['begin','arm','finalize','authorityAllows','acknowledgeLive','cancelOld','acknowledgeOld'].every(k=>typeof publicationHooks[k]==='function'))throw Error('Incomplete signed global publication hooks.');
  const records=new Map(),expected=pathToFileURL(entry);
  function record(event){return records.get(event?.sender?.id);}
  function exact(event,row){
@@ -51,6 +52,7 @@ function create({BrowserWindow,mainWindow,entry,preload,appRoot,ownerTransport,r
   return {win,descriptor:d,pkg,publicationId:nonce(),phase:'staged',invalid:false,navigationStarted:false,bootstrapRead:false,ready:null,wait:null,pending:null,published:false};
  }
  function info(row){const d=row.descriptor,t=d.checkpoint.snapshot.tabs.find(t=>t.id===d.owner.tabId);return {ticket:d.ticket,publicationId:row.publicationId,packageDigest:d.pending.packageDigest,checkpointReceipt:d.checkpoint.receipt,workspaceDigest:d.checkpoint.digest,artifactRevision:t.artifactRevision};}
+ function publicationContext(row,authorization){return {descriptor:clone(row.descriptor),info:info(row),pkg:clone(row.pkg),authorization};}
  function nativeBootstrap(event){
   const row=record(event);
   if(!row)return null;
@@ -111,8 +113,10 @@ function create({BrowserWindow,mainWindow,entry,preload,appRoot,ownerTransport,r
   if(!registry.arm(d.owner,meta))return false;
   if(!await runDecision(row,'affirm'))return false;
   if(await beforeFinalize({phase:d.phase,owner:d.owner,packageDigest:d.pending.packageDigest})!==true)return false;
+  if(publicationHooks&&publicationHooks.arm(publicationContext(row,'local-publication-ack'))!==true)return false;
   try{registry.finalize(d.owner,meta);}catch(error){if(!registry.authorityAllows(d.owner,row.publicationId))throw error;}
   if(!registry.authorityAllows(d.owner,row.publicationId))return false;
+  if(publicationHooks&&publicationHooks.finalize(publicationContext(row,'native-publication'))!==true)throw Error('Signed global selection requires reconciliation.');
   if(await commitSelection({owner:d.owner,previousOwner:d.previousOwner,packageDigest:d.pending.packageDigest,pkg:clone(row.pkg),phase:d.phase})!==true)throw Error('Main durable selection requires installed-package reconciliation.');
   if(d.connectivityLeaseId){
    if(connectionHooks?.publishProvider(row.providerAck,{...d,publicationId:row.publicationId})!==true)throw Error('Native retained TCP scope requires reconciliation.');
@@ -122,12 +126,13 @@ function create({BrowserWindow,mainWindow,entry,preload,appRoot,ownerTransport,r
   // Privileged startup can begin only after durable publication is confirmed.
   // Losing the live acknowledgement is reconciliation, never blind rollback.
   if(!await runDecision(row,'live'))throw Error('Main durable selection published; live startup acknowledgement unavailable.');
+  if(publicationHooks&&publicationHooks.acknowledgeLive(publicationContext(row,'live-ack'))!==true)throw Error('Signed global recovery acknowledgement unavailable.');
   return true;
  }
  function canWrite(event){
   const row=record(event);
   if(!exact(event,row)||!row.published||row.phase!=='published'||row.win!==mainWindow)return false;
-  if(registry.authorityAllows(row.descriptor.owner,row.publicationId))return true;
+  if(registry.authorityAllows(row.descriptor.owner,row.publicationId)&&(!publicationHooks||publicationHooks.authorityAllows(publicationContext(row,'native-publication'))===true))return true;
   revoke(row);return false;
  }
  async function loadRow(row){
@@ -140,7 +145,7 @@ function create({BrowserWindow,mainWindow,entry,preload,appRoot,ownerTransport,r
   if(selected?.record?.phase!=='published'||selected.record.packageDigest!==oldPackageDigest||!registry.authorityAllows(oldOwner,selected.record.publicationId))return {state:'pending',reason:'old-package-not-exact'};
   const lease=await ownerTransport.call(mainWindow,'prepare');
   if(lease?.ready!==true){const status=ownerTransport.status?.(mainWindow);if(connectionHooks&&!ownerTransport.reserved?.(mainWindow))connectionHooks.abortOld(oldOwner);return {state:status?.reserved?'reconcile-required':'deferred-active',reason:lease?.reason||status?.reason||'owner-lease-unavailable',...(lease?.error||status?.error?{error:String(lease?.error||status.error).slice(0,240)}:{})};}
-  let preview=null,restore=null,checkpoint=null,navigated=false,connectionFields=null;
+  let preview=null,restore=null,checkpoint=null,navigated=false,connectionFields=null,globalAttempted=false,globalPrepared=false;
   const release=async()=>{const result=await ownerTransport.call(mainWindow,'release',{leaseId:lease.leaseId});if(result?.state==='released'&&connectionHooks&&connectionHooks.abortOld(oldOwner)!==true)return {state:'reconcile-required'};return result;};
   try{
    if(connectionHooks){connectionFields=connectionHooks.bindLease(lease);if(!connectionFields)throw Error('Private target/provider source lease mismatch.');}
@@ -155,6 +160,7 @@ function create({BrowserWindow,mainWindow,entry,preload,appRoot,ownerTransport,r
    preview.win.destroy();preview=null;
    if(await ownerTransport.call(mainWindow,'verifyCheckpoint',{leaseId:lease.leaseId,receipt:checkpoint.receipt})!==true||!sameOwner(registry.currentOwner(oldOwner),oldOwner))throw Error('Main old checkpoint changed before navigation.');
    restore=rowFor(mainWindow,descriptor('restore',oldOwner,checkpoint,pending,connectionFields||{}));
+   if(publicationHooks){globalAttempted=true;globalPrepared=publicationHooks.begin(publicationContext(restore,'source-checkpoint'))===true;if(!globalPrepared)throw Error('Signed global reservation not acknowledged.');}
    if(connectionHooks&&!connectionHooks.reserve(restore.descriptor))throw Error('Native retained socket reservation failed.');
    if(!registry.reserve(oldOwner,restore.descriptor.owner,info(restore)))throw Error('Main durable reservation failed.');
    // The old document is intentionally retired only after exact isolated
@@ -169,7 +175,9 @@ function create({BrowserWindow,mainWindow,entry,preload,appRoot,ownerTransport,r
     // A lost disk reservation response may already have retired old durable
     // rights. Do not release its inhibition unless selection is still old.
     if(!sameOwner(registry.currentOwner(oldOwner),oldOwner))return {state:'reconcile-required',error:String(error)};
-    const released=await release();return released?.state==='released'?{state:'rollback',error:String(error)}:{state:'reconcile-required',error:String(error)};
+    if(globalAttempted&&(!globalPrepared||publicationHooks.cancelOld(publicationContext(restore,'old-current'))!==true))return {state:'reconcile-required',error:String(error)};
+    const released=await release();if(globalPrepared&&released?.state==='released'&&publicationHooks.acknowledgeOld(publicationContext(restore,'old-released'))!==true)return {state:'reconcile-required',error:String(error)};
+    return released?.state==='released'?{state:'rollback',error:String(error)}:{state:'reconcile-required',error:String(error)};
    }
    // Durable finalization cannot be undone by a lost post-publication acknowledgement.
    if(restore?.published||registry.authorityAllows(restore?.descriptor?.owner,restore?.publicationId))return {state:'reconcile-required',owner:restore?.descriptor?.owner,error:String(error)};

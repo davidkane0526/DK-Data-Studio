@@ -44,7 +44,8 @@ function parseIndex(raw){
  chr('{');for(let i=0;i<fields.length;i++){if(i)chr(',');const key=string();if(!fields.includes(key)||seen.has(key))bad();seen.add(key);chr(':');ws();
   if(['packageFormat','bytes'].includes(key)){const m=/^(0|[1-9]\d*)/.exec(text.slice(pos));if(!m)bad();pos+=m[0].length;}else string();}
  chr('}');ws();if(pos!==text.length)bad();
- if(row.schema!=='dkts-plugin-channel-v1'||row.id!==ID||row.apiVersion!==API||row.packageFormat!==2||!version(row.version)||!version(row.minimumCoreVersion)||!Number.isSafeInteger(row.bytes)||row.bytes<1||row.bytes>ARCHIVE_MAX||!/^[a-f0-9]{64}$/.test(row.sha256)||!/^[a-f0-9]{40}$/.test(row.commit)||typeof row.publishedAt!=='string'||row.publishedAt.length>40||row.file!=='DKTS-4200A-native-v'+row.version+'.dkplugin'||row.url!==URL+row.file)bad();
+ if(row.schema!=='dkts-plugin-channel-v1'||row.id!==ID||row.apiVersion!==API||row.packageFormat!==2||!version(row.version)||!version(row.minimumCoreVersion)||!Number.isSafeInteger(row.bytes)||row.bytes<1||row.bytes>ARCHIVE_MAX||!/^[a-f0-9]{64}$/.test(row.sha256)||!/^[a-f0-9]{40}$/.test(row.commit)||typeof row.publishedAt!=='string'||!/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(row.publishedAt)||!Number.isFinite(Date.parse(row.publishedAt))||new Date(row.publishedAt).toISOString()!==row.publishedAt||row.file!=='DKTS-4200A-native-v'+row.version+'.dkplugin'||row.url!==URL+row.file)bad();
+ if(!raw.equals(Buffer.from(JSON.stringify(row,null,2)+'\n')))bad();
  return Object.freeze(row);
 }
 function create({encodedPublicKey,expectedKeySha256,coreVersion,baselineVersion,readPackage,compatibleTop}){
@@ -52,12 +53,12 @@ function create({encodedPublicKey,expectedKeySha256,coreVersion,baselineVersion,
  const key=publicKey(encodedPublicKey);
  function index(raw,signature){
   verifySignature(raw,signature,key);const row=parseIndex(raw);
-  if(compare(row.version,baselineVersion)<=0||compare(row.minimumCoreVersion,coreVersion)>0)bad();return row;
+  if(compare(row.minimumCoreVersion,coreVersion)>0)bad();return row;
  }
  function verifyArchive(bytes,witness){
   if(!Buffer.isBuffer(bytes)||!witness||Object.keys(witness).length!==2||typeof witness.signature!=='string')bad();
   const row=index(decode(witness.index,INDEX_MAX),witness.signature);
-  if(bytes.length!==row.bytes||crypto.createHash('sha256').update(bytes).digest('hex')!==row.sha256)bad();
+  if(compare(row.version,baselineVersion)<=0||bytes.length!==row.bytes||crypto.createHash('sha256').update(bytes).digest('hex')!==row.sha256)bad();
   const pkg=readPackage(bytes),m=pkg?.manifest;
   if(m?.id!==ID||m.version!==row.version||m.apiVersion!==API||m.pluginType!=='workbench'||m.workspace?.activity!==ACTIVITY||m.window?.activity!==ACTIVITY||m.systemCritical===true||compatibleTop(pkg)!==true)bad();
   return Object.freeze({id:ID,version:row.version,digest:row.sha256});

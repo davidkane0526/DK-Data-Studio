@@ -1,0 +1,24 @@
+'use strict';
+const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),crypto=require('node:crypto');
+const sha=b=>crypto.createHash('sha256').update(b).digest('hex');
+const key="dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDQzMUI1REE2MjJFOTE4NzIKUldSeUdPa2lwbDBiUTNVVWFVRm1nNWlsOUIzZ3JCS05pT21KYXVPRmZRQUR3R0E3Y2RQc0xxQzgK";
+function fixture(){
+ const root=path.resolve('fixture','app.asar'),archive=Buffer.from('sealed synthetic baseline bytes');
+ const app={isPackaged:true,getAppPath:()=>root},pkg={manifest:{id:'com.dkts.keithley-4200',version:'0.8.264'},files:{'plugin.js':'test'}},seal={schema:1,appId:'studio.dk.test',encodedPublicKey:key,expectedKeySha256:sha(key),coreVersion:'3.72.93',baselineVersion:'0.8.264',baselineArchiveSha256:sha(archive)},product={build:{appId:'studio.dk.test'},sdkExportIdentity:{coreVersion:'3.72.93'}};
+ const map=new Map(),put=()=>{map.set(path.join(root,'package.json'),Buffer.from(JSON.stringify(product)));map.set(path.join(root,'config/dkts-official-plugin-seal.json'),Buffer.from(JSON.stringify(seal)));map.set(path.join(root,'src/generated/dkts-official-baseline.dkplugin'),archive);};put();
+ const file=path.join(__dirname,'../desktop/main-modules/official-dkts-product-seal.js'),mod={exports:{}},virtualFs={statSync:p=>({size:map.get(p).length}),readFileSync:p=>Buffer.from(map.get(p))};
+ vm.runInNewContext(fs.readFileSync(file,'utf8'),{module:mod,Buffer,require:id=>id==='node:fs'?virtualFs:id==='./plugin-hot-runtime'?require('../desktop/main-modules/plugin-hot-runtime'):id==='./official-dkts-plugin-verifier'?require('../desktop/main-modules/official-dkts-plugin-verifier'):require(id)});
+ const opts={app,appRoot:root,readPackage:b=>{assert.deepEqual(b,archive);return pkg;},readBuiltinPlugin:()=>pkg};
+ return {loader:mod.exports,opts,seal,product,put,map,root,pkg};
+}
+test('packaged DKTS seal exact dedicated public key, immutable baseline and bundled package identity',()=>{
+ const f=fixture(),keyHash='0b934e8cdf5b98d3700a95d0c67aed1d71ab3b4eb6b43e11bcfff7a8b0472a2e';assert.equal(f.seal.expectedKeySha256,keyHash);
+ assert.equal(f.loader.load(f.opts).baselineVersion,'0.8.264');
+ assert.equal(f.loader.load({...f.opts,app:{...f.opts.app,isPackaged:false}}),null);assert.equal(f.loader.load({...f.opts,appRoot:path.resolve('other','app.asar')}),null);
+ assert.throws(()=>f.loader.load({...f.opts,readBuiltinPlugin:()=>({...f.pkg,files:{'plugin.js':'other'}})}),/baseline does not match/);
+ f.seal.encodedPublicKey='other';f.seal.expectedKeySha256=sha('other');f.put();assert.throws(()=>f.loader.load(f.opts),/public seal mismatch/);
+});
+test('non-DKTS packaged app has no official DKTS seal route, tampered archive refuses',()=>{
+ const f=fixture();f.product.build.appId='com.dk.datastudio';f.put();assert.equal(f.loader.load(f.opts),null);
+ f.product.build.appId='studio.dk.test';f.put();f.map.set(path.join(f.root,'src/generated/dkts-official-baseline.dkplugin'),Buffer.from('tampered'));assert.throws(()=>f.loader.load(f.opts),/archive seal mismatch/);
+});

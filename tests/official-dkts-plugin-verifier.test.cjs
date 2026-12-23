@@ -6,7 +6,7 @@ const id='com.dkts.keithley-4200',activity='dkts-keithley-4200';
 function fixture(){
  const {publicKey,privateKey}=crypto.generateKeyPairSync('ed25519'),kid=crypto.randomBytes(8),key=Buffer.concat([Buffer.from('Ed'),kid,publicKey.export({type:'spki',format:'der'}).subarray(-32)]);
  const encodedPublicKey=b64('untrusted comment: disposable test key\n'+b64(key)+'\n'),archive=Buffer.from('validated reader fixture bytes');
- const row={schema:'dkts-plugin-channel-v1',id,version:'0.8.265',apiVersion:'1.19.0',packageFormat:2,bytes:archive.length,sha256:sha(archive),file:'DKTS-4200A-native-v0.8.265.dkplugin',url:URL+'DKTS-4200A-native-v0.8.265.dkplugin',commit:'1'.repeat(40),publishedAt:'2026-12-23T00:00:00Z',minimumCoreVersion:'3.72.93'};
+ const row={schema:'dkts-plugin-channel-v1',id,version:'0.8.265',apiVersion:'1.19.0',packageFormat:2,bytes:archive.length,sha256:sha(archive),file:'DKTS-4200A-native-v0.8.265.dkplugin',url:URL+'DKTS-4200A-native-v0.8.265.dkplugin',commit:'1'.repeat(40),publishedAt:'2026-12-23T00:00:00.000Z',minimumCoreVersion:'3.72.93'};
  const manifest={id,version:row.version,apiVersion:row.apiVersion,pluginType:'workbench',workspace:{activity},window:{activity}};
  const config={encodedPublicKey,expectedKeySha256:sha(encodedPublicKey),coreVersion:'3.72.93',baselineVersion:'0.8.264',readPackage:()=>({manifest}),compatibleTop:()=>true};
  function sign(raw,alg='ED',comment='fixture release'){
@@ -14,12 +14,12 @@ function fixture(){
   const sig=crypto.sign(null,digest,privateKey),global=crypto.sign(null,Buffer.concat([sig,Buffer.from(comment)]),privateKey);
   return b64('untrusted comment: test only\n'+b64(Buffer.concat([Buffer.from(alg),kid,sig]))+'\ntrusted comment: '+comment+'\n'+b64(global)+'\n');
  }
- const raw=Buffer.from(JSON.stringify(row)),witness={index:b64(raw),signature:sign(raw)};
+ const raw=Buffer.from(JSON.stringify(row,null,2)+'\n'),witness={index:b64(raw),signature:sign(raw)};
  return {config,archive,row,raw,witness,manifest,sign,v:create(config)};
 }
 test('native signed index validates exact digest, host floor, manifest and compatible TOP',()=>{
  const f=fixture();assert.equal(f.v.index(f.raw,f.witness.signature).version,'0.8.265');assert.deepEqual(f.v.verifyArchive(f.archive,f.witness),{id,version:'0.8.265',digest:sha(f.archive)});
- assert.throws(()=>f.v.verifyArchive(Buffer.from('wrong'),f.witness));assert.throws(()=>create({...f.config,baselineVersion:'0.8.265'}).verifyArchive(f.archive,f.witness));
+ assert.throws(()=>f.v.verifyArchive(Buffer.from('wrong'),f.witness));const equalFloor=create({...f.config,baselineVersion:'0.8.265'});assert.equal(equalFloor.index(f.raw,f.witness.signature).version,'0.8.265');assert.throws(()=>equalFloor.verifyArchive(f.archive,f.witness));
  assert.throws(()=>create({...f.config,coreVersion:'3.72.92'}).verifyArchive(f.archive,f.witness));
  assert.throws(()=>create({...f.config,compatibleTop:()=>false}).verifyArchive(f.archive,f.witness));
  assert.throws(()=>create({...f.config,readPackage:()=>({manifest:{...f.manifest,systemCritical:true}})}).verifyArchive(f.archive,f.witness));
@@ -31,7 +31,7 @@ test('wrong key, key fingerprint, modified signature/comment, and legacy format 
 });
 test('signed duplicate or unsupported index properties, URL, numeric and identity mismatch still reject',()=>{
  const f=fixture();
- for(const value of ['{"id":"'+id+'",'+f.raw.toString().slice(1),JSON.stringify({...f.row,id:'malicious'}),JSON.stringify({...f.row,unexpected:true}),JSON.stringify({...f.row,url:'https://example.org/plugin'}),JSON.stringify({...f.row,version:'0.8.025'}),f.raw.toString().replace('"packageFormat":2','"packageFormat":2.0')]){
+ for(const value of ['{"id":"'+id+'",'+f.raw.toString().slice(1),JSON.stringify({...f.row,id:'malicious'}),JSON.stringify({...f.row,unexpected:true}),JSON.stringify({...f.row,url:'https://example.org/plugin'}),JSON.stringify({...f.row,version:'0.8.025'}),f.raw.toString().replace('"packageFormat": 2','"packageFormat": 2.0')]){
   const raw=Buffer.from(value);assert.throws(()=>f.v.index(raw,f.sign(raw)));
  }
 });
