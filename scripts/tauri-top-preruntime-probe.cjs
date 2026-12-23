@@ -26,11 +26,12 @@ function probeSource(plan){
  return `(()=>{
  const paths=${JSON.stringify(plan.assets)},stylePaths=paths.slice(0,2),scriptsDone=[],styles=[null,null],probeStart=Math.round(performance.now());
  let capturing=true,cutoff=0,controlStateReads=0,unexpectedControlCalls=0,dclSeen=false;
- const ipcNames=['appearance','state','bootstrap','ready'],ipcTimes=ipcNames.flatMap(()=>[null,null]);
+ const ipcNames=['appearance','state','bootstrap','ready'],ipcTimes=ipcNames.flatMap(()=>[null,null]),ipcVisibility=ipcNames.map(()=>null);
  const trackIpc=(kind,run)=>{
    const i=ipcNames.indexOf(kind)*2;
    if(i<0||ipcTimes[i]!==null)return run();
    ipcTimes[i]=good(performance.now());
+   ipcVisibility[i/2]=[document.visibilityState==='visible'?1:document.visibilityState==='hidden'?0:2,document.hasFocus()?1:0];
    const promise=run();
    const finish=()=>{ipcTimes[i+1]=good(performance.now());};
    void Promise.resolve(promise).then(finish,finish);
@@ -85,7 +86,7 @@ function probeSource(plan){
    }
    const dom=domWitness(),snapshotAt=good(performance.now());
    return {probeStart,snapshotAt,settledAt:snapshotAt,latePublishedIds:[],dom,nav:[good(nav.fetchStart),good(nav.requestStart),good(nav.responseStart),good(nav.responseEnd),good(nav.domInteractive)],
-     scripts:scriptsDone.slice(),styles:styles.slice(),resources,assetCount:paths.length,externalHttpEntries,otherSameOriginEntries,nativeAppearanceEntries,nativeControlEntries,controlStateReads,unexpectedControlCalls,ipcTimes:ipcTimes.slice(),ipcResources:[]};
+     scripts:scriptsDone.slice(),styles:styles.slice(),resources,assetCount:paths.length,externalHttpEntries,otherSameOriginEntries,nativeAppearanceEntries,nativeControlEntries,controlStateReads,unexpectedControlCalls,ipcTimes:ipcTimes.slice(),ipcVisibility:ipcVisibility.slice(),ipcResources:[]};
  };
  // Resource timing publication can trail script execution. Re-read once at
  // the real visible-frame witness, without sleeping or broadening the cutoff.
@@ -116,7 +117,7 @@ function probeSource(plan){
      if(ipcResources.length>=16)throw Error('IPC timing witness limit');
      ipcResources.push([id,good(p.startTime),good(p.fetchStart),good(p.requestStart),good(p.responseStart),good(p.responseEnd)]);
    }
-   return {...pre,resources,latePublishedIds,ipcTimes:ipcTimes.slice(),ipcResources,settledAt:good(performance.now()),
+   return {...pre,resources,latePublishedIds,ipcTimes:ipcTimes.slice(),ipcVisibility:ipcVisibility.slice(),ipcResources,settledAt:good(performance.now()),
       externalHttpEntries:Math.max(pre.externalHttpEntries,externalHttpEntries),
       otherSameOriginEntries:Math.max(pre.otherSameOriginEntries,otherSameOriginEntries),
       nativeAppearanceEntries:Math.max(pre.nativeAppearanceEntries,nativeAppearanceEntries),
@@ -153,7 +154,8 @@ function checkSample(pre,runtimeEntry){
     !pre.dom||!Array.isArray(pre.dom.scriptIds)||pre.dom.scriptIds.length>48||!Array.isArray(pre.dom.linkIds)||pre.dom.linkIds.length>2||
     !Array.isArray(pre.dom.importIds)||pre.dom.importIds.length>37||!Array.isArray(pre.dom.inlineStyles)||pre.dom.inlineStyles.length>2||
     !Array.isArray(pre.latePublishedIds)||pre.latePublishedIds.length>87||
-    !Array.isArray(pre.ipcTimes)||pre.ipcTimes.length!==8||!Array.isArray(pre.ipcResources)||pre.ipcResources.length>16||
+    !Array.isArray(pre.ipcTimes)||pre.ipcTimes.length!==8||!Array.isArray(pre.ipcVisibility)||pre.ipcVisibility.length!==4||
+    pre.ipcVisibility.some(v=>v!==null&&(!Array.isArray(v)||v.length!==2||!Number.isSafeInteger(v[0])||v[0]<0||v[0]>2||!Number.isSafeInteger(v[1])||v[1]<0||v[1]>1))||!Array.isArray(pre.ipcResources)||pre.ipcResources.length>16||
     !Number.isSafeInteger(pre.dom.moduleRuntime)||pre.dom.moduleRuntime<0||pre.dom.moduleRuntime>1||
     !Number.isSafeInteger(pre.dom.readyState)||pre.dom.readyState<0||pre.dom.readyState>2||typeof pre.dom.dclSeen!=='boolean'||typeof pre.dom.bodyPresent!=='boolean')throw Error('Invalid pre-runtime observer sample');
  if(!Number.isSafeInteger(pre.snapshotAt)||pre.snapshotAt<runtimeEntry||pre.snapshotAt>runtimeEntry+1000)throw Error('Invalid probe overhead');

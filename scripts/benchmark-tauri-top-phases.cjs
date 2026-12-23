@@ -6,10 +6,17 @@ const pause=ms=>new Promise(r=>setTimeout(r,ms));
 const median=values=>{const rows=values.slice().sort((a,b)=>a-b),i=Math.floor(rows.length/2);return rows.length%2?rows[i]:(rows[i-1]+rows[i])/2;};
 function workingSet(pid){
  if(!Number.isSafeInteger(pid)||pid<=0)throw Error('Invalid fixture pid');
- const script='$rootPid='+pid+';$ids=@($rootPid);$front=@($rootPid);for($depth=0;$depth -lt 8 -and $front.Count;$depth++){ $next=@();foreach($p in $front){foreach($row in @(Get-CimInstance Win32_Process -Filter ("ParentProcessId="+$p) -ErrorAction SilentlyContinue)){if($null -ne $row -and $ids -notcontains [int]$row.ProcessId){$ids += [int]$row.ProcessId;$next += [int]$row.ProcessId}}};$front=$next};$sum=0L;$count=0;foreach($p in $ids){$item=Get-Process -Id $p -ErrorAction SilentlyContinue;if($null -ne $item){$sum+=$item.WorkingSet64;$count++}};[pscustomobject]@{bytes=$sum;processes=$count}|ConvertTo-Json -Compress';
+ const script='$rootPid='+pid+';$ids=@($rootPid);$front=@($rootPid);$webview=0;$readable=0;$roots=0;$flagged=0;$flaggedRoots=0;for($depth=0;$depth -lt 8 -and $front.Count;$depth++){ $next=@();foreach($p in $front){foreach($row in @(Get-CimInstance Win32_Process -Filter ("ParentProcessId="+$p) -ErrorAction SilentlyContinue)){if($null -ne $row -and $ids -notcontains [int]$row.ProcessId){$ids += [int]$row.ProcessId;$next += [int]$row.ProcessId;if($row.Name -ieq "msedgewebview2.exe"){$webview++;if($row.CommandLine){$readable++;$tokens=@($row.CommandLine -split "\\s+" | ForEach-Object {$_.Trim([char]34)});$isRoot=-not ($tokens -match "^--type=");$hasFlag=$tokens -contains "--disable-backgrounding-occluded-windows";if($isRoot){$roots++;if($hasFlag){$flaggedRoots++}};if($hasFlag){$flagged++}}}}}};$front=$next};$sum=0L;$count=0;foreach($p in $ids){$item=Get-Process -Id $p -ErrorAction SilentlyContinue;if($null -ne $item){$sum+=$item.WorkingSet64;$count++}};[pscustomobject]@{bytes=$sum;processes=$count;webview=$webview;readable=$readable;roots=$roots;flagged=$flagged;flaggedRoots=$flaggedRoots}|ConvertTo-Json -Compress';
  const r=spawnSync('pwsh',['-NoProfile','-Command',script],{encoding:'utf8',timeout:10000});
  if(r.status!==0)return null;
  try{const x=JSON.parse(r.stdout);return Number.isSafeInteger(x.bytes)&&x.bytes>=0&&Number.isSafeInteger(x.processes)&&x.processes>=1?x:null;}catch{return null;}
+}
+const OCCLUSION_ARG='--disable-backgrounding-occluded-windows';
+function validateFlagWitness(w,mode){
+ if(!w||!['A','B'].includes(mode)||!['webview','readable','roots','flagged','flaggedRoots'].every(k=>Number.isSafeInteger(w[k])&&w[k]>=0&&w[k]<=1024)||
+    w.webview===0||w.readable===0||w.roots===0||w.readable>w.webview||w.roots>w.readable||w.flagged>w.readable||w.flaggedRoots>w.roots||w.flaggedRoots>w.flagged||
+    (mode==='A'?(w.flagged!==0||w.flaggedRoots!==0):(w.flaggedRoots!==w.roots)))throw Error('WebView2 occlusion argument witness missing or inconsistent');
+ return {webview:w.webview,readable:w.readable,roots:w.roots,flagged:w.flagged,flaggedRoots:w.flaggedRoots};
 }
 const MARKS=Object.freeze(['open-entry','session-begin','session-stored','builder-begin','builder-end','nav-accepted','bootstrap-entry','bootstrap-start','bootstrap-cloned','ready-entry','ready-lock','ready-accepted','ready-window-visible']);
 function parseNativeTrace(raw){
@@ -38,6 +45,18 @@ function parseNativeTrace(raw){
 // Native hook fires once Tauri has a response; it does not instrument the
 // start of its asset lookup. Keep this distinction explicit.
 const IPC_NATIVE_MARKS=['appearance-entry','appearance-auth','appearance-reply','state-entry','state-auth','state-lock','state-query','state-reply','bootstrap-command','ready-command','reconcile-enqueue','reconcile-enter','reconcile-exit','reconcile-enqueued'];
+const VIS_VALUES={controller:['visible','hidden','unknown'],hwnd:['visible','hidden','unknown'],foreground:['yes','no','unknown'],minimized:['yes','no','unknown']};
+function parseVisibilityTrace(raw){
+ const state={},times={};let modeFirst=null;
+ for(const line of raw.split(/\r?\n/)){
+   if(line.startsWith('top-fixture-mode-enter\t')&&modeFirst===null){const m=/^top-fixture-mode-enter\t([0-9]{1,9})\t([0-9]{1,16})$/.exec(line);if(m&&Number(m[1])<=180000)modeFirst=Number(m[1]);}
+   if(!line.startsWith('top-vis-'))continue;
+   const m=/^top-vis-(controller|hwnd|foreground|minimized)-([a-z]+)\t([0-9]{1,9})\t([0-9]{1,16})$/.exec(line);
+   if(!m||!VIS_VALUES[m[1]].includes(m[2])||Object.hasOwn(state,m[1])||Number(m[3])>180000)throw Error('Invalid fixed native visibility witness');
+   state[m[1]]=m[2];times[m[1]]=Number(m[3]);
+ }
+ return {state,times,modeFirst};
+}
 function parseIpcTrace(raw,native,pre,resource){
  const marks={},counts={},epochs=new Set();
  for(const row of raw.trim().split(/\r?\n/)){
@@ -61,7 +80,7 @@ function parseIpcTrace(raw,native,pre,resource){
    const requestStart=timings.find(row=>row[3]>0)?.[3]??null;
    const responseStart=timings.find(row=>row[4]>0)?.[4]??null;
    const nativeFromDocument=delta(entry,docNative),browserFromDocument=delta(begin,docBrowser);
-   rows.push({kind,jsBeginMs:begin,jsReplyMs:end,jsRoundTripMs:delta(end,begin),requestStartMs:requestStart,responseStartMs:responseStart,
+   rows.push({kind,rendererVisibility:pre.ipcVisibility?.[i]??null,jsBeginMs:begin,jsReplyMs:end,jsRoundTripMs:delta(end,begin),requestStartMs:requestStart,responseStartMs:responseStart,
      jsToBrowserRequestMs:delta(requestStart,begin),browserRequestToResponseMs:delta(responseStart,requestStart),
      nativeEntryMs:entry??null,nativeAuthMs:delta(auth,entry),nativeAfterAuthMs:delta(reply,auth),nativeHandlerMs:delta(reply,entry),
      nativeFromDocumentMs:nativeFromDocument,jsFromDocumentMs:browserFromDocument,
@@ -150,7 +169,7 @@ function verifyAggregateDelivery(mode,pre,inlinePair=false){
 // Only fixed known stages and bounded numeric clocks leave the hosted fixture.
 const FAILURE_TRACE_MARKS=new Set(['rust-entry','before-tauri-run','tauri-builder-returned','host-setup','entry-navigation','custom-frame-shown','fallback-frame-shown','workspace-ready',
  'web-js-entry','web-builtin-start','web-builtin-end','web-external-start','web-external-end','web-critical-activation-end','web-super-selection-end','web-activation-end','web-snapshot-end','web-project-mounted','web-first-render-start','web-first-render-end','web-workspace-ready',
- 'top-resource-document','top-resource-runtime',...MARKS.map(k=>'top-probe-'+k),...IPC_NATIVE_MARKS.map(k=>'top-ipc-'+k),
+ 'top-resource-document','top-resource-runtime',...Object.entries(VIS_VALUES).flatMap(([k,v])=>v.map(x=>'top-vis-'+k+'-'+x)),...MARKS.map(k=>'top-probe-'+k),...IPC_NATIVE_MARKS.map(k=>'top-ipc-'+k),
  'top-fixture-mode-enter','top-fixture-mode-authorized','top-fixture-report-enter','top-fixture-report-validated','top-fixture-report-written',
  'top-fixture-failed-main-wait','top-fixture-failed-mode','top-fixture-failed-open','top-fixture-failed-child','top-fixture-failed-sample','top-fixture-failed-report']);
 function partialFailureTrace(raw){
@@ -185,12 +204,14 @@ function outputFingerprint(buf){
  ])if(pattern.test(s))classes.push(id);
  return {tailBytes:buf.length,classes,sha256:require('node:crypto').createHash('sha256').update(buf).digest('hex')};
 }
-async function sample(exe,temp,mode,pair,aggregate=false,inlinePair=false,ipcBaseline=false){
+async function sample(exe,temp,mode,pair,aggregate=false,inlinePair=false,ipcBaseline=false,occlusionPair=false){
  const root=fs.mkdtempSync(path.join(temp,'dkds-top-benchmark-')),home=name=>{const p=path.join(root,name);fs.mkdirSync(p);return p;};
  const traceDir=home('trace');
+ const spawnAt=Date.now();
  const proc=spawn(exe,['--diagnose-startup'],{windowsHide:false,
    env:{...process.env,APPDATA:home('roam'),LOCALAPPDATA:home('local'),WEBVIEW2_USER_DATA_FOLDER:home('webview'),
-     TEMP:traceDir,TMP:traceDir,DKDS_TOP_BENCH_ROOT:root,DKDS_TOP_BENCH_MODE:mode},stdio:['ignore','pipe','pipe']});
+     TEMP:traceDir,TMP:traceDir,DKDS_TOP_BENCH_ROOT:root,DKDS_TOP_BENCH_MODE:mode,
+     ...(occlusionPair&&mode==='B'?{WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS:OCCLUSION_ARG}:{})},stdio:['ignore','pipe','pipe']});
  let failure=false,out=Buffer.alloc(0),err=Buffer.alloc(0),stdoutBytes=0,stderrBytes=0;proc.on('error',()=>{failure=true;});
  const tail=(prev,chunk)=>{const b=Buffer.concat([prev,chunk]);return b.subarray(Math.max(0,b.length-8192));};
  proc.stdout.on('data',c=>{stdoutBytes+=c.length;out=tail(out,c);});proc.stderr.on('data',c=>{stderrBytes+=c.length;err=tail(err,c);});
@@ -201,6 +222,7 @@ async function sample(exe,temp,mode,pair,aggregate=false,inlinePair=false,ipcBas
    try{value=JSON.parse(fs.readFileSync(path.join(root,'sample.json'),'utf8'));break;}catch(e){if(e.code!=='ENOENT'&&!(e instanceof SyntaxError))throw e;}
    await pause(50);
   }
+  const wallToSampleMs=Date.now()-spawnAt;
   verifyValue(value,mode);
   if(!Number.isSafeInteger(proc.pid)||proc.pid<=0)throw Error('Invalid trace PID');
   const rawTrace=fs.readFileSync(path.join(traceDir,'dkds-startup-'+proc.pid+'.tsv'),'utf8');
@@ -209,7 +231,10 @@ async function sample(exe,temp,mode,pair,aggregate=false,inlinePair=false,ipcBas
   const phases=derivePhases(value,native);
   const resource=parseResourceTrace(rawTrace,native,value.child.preRuntime);
   const ipc=parseIpcTrace(rawTrace,native,value.child.preRuntime,resource);
-  const preRuntime={...diagnose(value.child.preRuntime,phases.childNavigationToRuntimeEntryMs),...mainNativeStartup,...resource,ipc};
+  const visibility=parseVisibilityTrace(rawTrace);
+  const workspaceNative=mainNativeStartup.mainNativeWorkspaceReadyMs;
+  const nativeWorkspaceToReadyMs=Number.isSafeInteger(workspaceNative)&&native['ready-window-visible']>=workspaceNative?native['ready-window-visible']-workspaceNative:null;
+  const preRuntime={...diagnose(value.child.preRuntime,phases.childNavigationToRuntimeEntryMs),...mainNativeStartup,...resource,ipc,visibility,nativeWorkspaceToReadyMs,nativeReadyFromProcessMs:native['ready-window-visible'],wallToSampleMs};
   console.log('TOP_PRERUNTIME_SAMPLE '+JSON.stringify({pair,mode,summary:preRuntime,timings:value.child.preRuntime}));
   if(aggregate)verifyAggregateDelivery(mode,value.child.preRuntime,inlinePair);
   if(ipcBaseline){
@@ -219,7 +244,13 @@ async function sample(exe,temp,mode,pair,aggregate=false,inlinePair=false,ipcBas
   }
   if(inlinePair&&mode==='B'&&preRuntime.nativeResourceRuntimeMs!==null)throw Error('Inline treatment unexpectedly requested native runtime asset');
   const memory=workingSet(proc.pid);
-  const row={pair,mode,phases,preRuntime,workingSetBytes:memory?.bytes??null,processes:memory?.processes??null};
+  let flagWitness=null;
+  if(occlusionPair){
+    console.log('TOP_OCCLUSION_FLAG_WITNESS '+JSON.stringify({mode,pair,webview:memory?.webview??null,readable:memory?.readable??null,roots:memory?.roots??null,flagged:memory?.flagged??null,flaggedRoots:memory?.flaggedRoots??null}));
+    flagWitness=validateFlagWitness(memory,mode);
+    if(Object.keys(visibility.state).length!==4||nativeWorkspaceToReadyMs===null||ipc.rows.some(row=>row.rendererVisibility===null))throw Error('Incomplete passive visibility or whole-startup timing witness');
+  }
+  const row={pair,mode,phases,preRuntime,workingSetBytes:memory?.bytes??null,processes:memory?.processes??null,flagWitness};
   console.log('TOP_PHASE_SAMPLE '+JSON.stringify(row));
   return row;
  }catch(error){
@@ -269,7 +300,9 @@ async function main(){
  const temp=fs.realpathSync(process.env.RUNNER_TEMP),exe=fs.realpathSync(process.argv[2]),build=path.dirname(path.dirname(path.dirname(exe)));
  if(path.dirname(build).toLowerCase()!==temp.toLowerCase()||!/^dkds-top-benchmark-build-[a-f0-9]{32}$/i.test(path.basename(build))||
     path.relative(build,exe).toLowerCase()!==path.join('target','release','dkds-tauri-desktop.exe').toLowerCase())throw Error('Unexpected benchmark binary');
- const ipcBaseline=process.argv.length===4&&process.argv[3]==='--ipc-inline-baseline';
+ const occlusionPair=process.argv.length===4&&process.argv[3]==='--occlusion-inline-pair';
+ const ipcBaseline=occlusionPair||process.argv.length===4&&process.argv[3]==='--ipc-inline-baseline';
+ if(occlusionPair&&process.env.WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS)throw Error('Pre-existing WebView2 additional arguments; refuse mixed treatment');
  const aggregate=process.argv.length>=4&&!ipcBaseline,inlinePair=process.argv.length===5;
  const variant=aggregate?fs.realpathSync(process.argv[3]):exe;
  if(aggregate&&(path.relative(build,variant).toLowerCase()!==path.join('aggregate','release','dkds-tauri-desktop.exe').toLowerCase()||variant===exe))throw Error('Unexpected aggregate binary');
@@ -277,9 +310,17 @@ async function main(){
  // A is the unaltered phase benchmark; B is identical unless an explicit
  // separately compiled hosted aggregate binary is provided.
  for(let pair=1;pair<=5;pair++){
-  for(const mode of pair%2?['A','B']:['B','A'])rows.push(await sample(mode==='A'?exe:variant,temp,mode,pair,aggregate,inlinePair,ipcBaseline));
+  for(const mode of pair%2?['A','B']:['B','A'])rows.push(await sample(mode==='A'?exe:variant,temp,mode,pair,aggregate,inlinePair,ipcBaseline,occlusionPair));
  }
  console.log('TOP_PHASE_MEDIANS '+JSON.stringify(summarize(rows)));
+ if(occlusionPair){
+  const byMode={};
+  for(const mode of ['A','B']){const subset=rows.filter(r=>r.mode===mode);byMode[mode]={wholeReadyMedianMs:median(subset.map(r=>r.preRuntime.nativeWorkspaceToReadyMs)),processToReadyMedianMs:median(subset.map(r=>r.preRuntime.nativeReadyFromProcessMs)),wallToSampleMedianMs:median(subset.map(r=>r.preRuntime.wallToSampleMs)),firstOpenFrameMedianMs:median(subset.map(r=>r.phases.firstOpenReadyFrameMs)),bootstrapJsMedianMs:median(subset.map(r=>r.preRuntime.ipc.rows.find(v=>v.kind==='bootstrap').jsRoundTripMs)),controllerVisible:subset.filter(r=>r.preRuntime.visibility.state.controller==='visible').length,foreground:subset.filter(r=>r.preRuntime.visibility.state.foreground==='yes').length};}
+  const differences=key=>Array.from({length:5},(_,i)=>rows.find(r=>r.pair===i+1&&r.mode==='A').preRuntime[key]-rows.find(r=>r.pair===i+1&&r.mode==='B').preRuntime[key]);
+  const pairedWholeReadyMs=differences('nativeWorkspaceToReadyMs'),pairedWallMs=differences('wallToSampleMs');
+  console.log('TOP_OCCLUSION_RESULTS '+JSON.stringify({byMode,pairedWholeReadyMs,pairedWallMs,medianWholeReadyDifferenceMs:median(pairedWholeReadyMs),medianWallDifferenceMs:median(pairedWallMs)}));
+  console.log('PASS five fresh paired visibility diagnostics; exact browser argument witness, native Ready/frame and end-to-end times; no production change.');return;
+ }
  if(ipcBaseline){
   const med=values=>{const observed=values.filter(Number.isFinite);return observed.length?median(observed):null;};
   const phaseMedians={};
@@ -296,4 +337,4 @@ async function main(){
  console.log('PASS five paired fresh WebView profiles, fixed local pre-runtime resource/script timings, actual native Ready accepted + visible DOM frame witness; baseline variability only (no optimization, no OS reboot, no physical compositor proof).');
 }
 if(require.main===module)main().catch(err=>{console.error(err.message);process.exitCode=1;});
-module.exports={median,parseNativeTrace,parseMainTrace,parseResourceTrace,parseIpcTrace,derivePhases,summarize,verifyAggregateDelivery,partialFailureTrace,outputFingerprint};
+module.exports={median,parseNativeTrace,parseMainTrace,parseResourceTrace,parseIpcTrace,derivePhases,summarize,verifyAggregateDelivery,partialFailureTrace,outputFingerprint,parseVisibilityTrace,validateFlagWitness};

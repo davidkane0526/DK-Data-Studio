@@ -1,5 +1,5 @@
 (() => {
-  DKDSPlugins.define({"id":"builtin.flexible-import","name":"Flexible Text Import","version":"1.3.0","apiVersion":"1.19.0","requiresCore":["science","data.importers","data.model"],"entry":"plugin.js","enabled":true,"order":10,"description":"Generic text/multicolumn and tabular JSON import provider used by the import workbench.","capabilities":["data.importer","data.inspector"],"pluginType":"data","pluginDependencies":[{"id":"builtin.scientific-data-contracts"}]}, async ctx => {
+  DKDSPlugins.define({"id":"builtin.flexible-import","name":"Flexible Text Import","version":"1.3.0","apiVersion":"1.19.0","requiresCore":["runtime","science","data.importers","data.model"],"entry":"plugin.js","enabled":true,"order":10,"description":"Generic text/multicolumn and tabular JSON import provider used by the import workbench.","capabilities":["data.importer","data.inspector"],"pluginType":"data","pluginDependencies":[{"id":"builtin.scientific-data-contracts"}]}, async ctx => {
     let hotLease=null,openParsers=0;
     const blocked=()=>!!hotLease||ctx.runtime?.hotUpdateStaged===true;
     const assertOpen=()=>{if(blocked())throw Error('IMPORTER_HOT_UPDATE_PENDING');};

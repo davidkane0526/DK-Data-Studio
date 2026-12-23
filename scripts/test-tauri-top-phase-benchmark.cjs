@@ -1,6 +1,6 @@
 'use strict';
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs');
-const {parseNativeTrace,parseMainTrace,parseResourceTrace,parseIpcTrace,derivePhases,summarize,verifyAggregateDelivery,partialFailureTrace,outputFingerprint}=require('./benchmark-tauri-top-phases.cjs');
+const {parseNativeTrace,parseMainTrace,parseResourceTrace,parseIpcTrace,derivePhases,summarize,verifyAggregateDelivery,partialFailureTrace,outputFingerprint,parseVisibilityTrace,validateFlagWitness}=require('./benchmark-tauri-top-phases.cjs');
 const stage=require('./stage-tauri-top-phase-benchmark.cjs');
 const native=[['open-entry',100],['session-begin',110],['session-stored',112],['builder-begin',113],
  ['nav-accepted',180],['bootstrap-entry',195],['bootstrap-start',196],['bootstrap-cloned',198],
@@ -48,7 +48,7 @@ test('fixture seams stay exact in real authored sources and JS is valid',()=>{
  assert(child.includes("dataset.dkdsNativeTopReady!=='true'"));assert(g.includes("catalogStart"));
  assert(owner.includes("window.__DKDSTopPhaseMark?.('ipcSend')"));assert(owner.includes('probe?.markControl(action)'));assert(owner.includes("probe.trackIpc('bootstrap',run)"));assert(owner.includes("probe.trackIpc('ready',run)"));
  const appearance=stage.appearanceBridge(read('src/core/host/tauri-appearance-host.js')),appearanceRust=stage.appearanceNative(read('src-tauri/src/appearance_ipc.rs'));
- assert.doesNotThrow(()=>new Function(appearance));assert(appearance.includes("probe.trackIpc('appearance',run)"));assert(appearanceRust.includes('top-ipc-reconcile-enter'));assert(appearanceRust.includes('if !authorized(&window)'));assert(rust.includes('top-ipc-bootstrap-command'));assert(rust.includes('top-ipc-state-query'));assert(rust.includes('first_navigation.swap(false, Ordering::AcqRel)'));
+ assert.doesNotThrow(()=>new Function(appearance));assert(appearance.includes("probe.trackIpc('appearance',run)"));assert(appearanceRust.includes('top-ipc-reconcile-enter'));assert(appearanceRust.includes('if !authorized(&window)'));assert(rust.includes('top-ipc-bootstrap-command'));assert(rust.includes('top-ipc-state-query'));assert(rust.includes('controller.IsVisible(&mut visible)'));assert(rust.includes('GetForegroundWindow()'));assert(rust.includes('top-vis-controller-visible'));assert(rust.includes('first_navigation.swap(false, Ordering::AcqRel)'));
  assert.equal((rust.match(/top-probe-[a-z-]+/g)||[]).length,13);assert(rust.includes('on_web_resource_request'));assert.equal((rust.match(/top-resource-[a-z-]+/g)||[]).length,2);assert(main.includes('Hosted top benchmark only'));
  assert.throws(()=>stage.activity(''));assert.throws(()=>stage.child(''));
 });
@@ -94,7 +94,7 @@ test('known static asset plan retains URLs/order; observer never logs arbitrary 
    {...asset(2,20,2000),name:'http://ipc.localhost/appearance_get?private=secret'},
    {...asset(2,20,2000),name:'http://ipc.localhost/anything_else'},
    {...asset(2,20,2000),name:'http://ipc.localhost.external.test/appearance_get'}];
- const context={window:{},location:loc,URL,document:{readyState:'interactive',body:{},addEventListener:(name,fn,capture)=>{if(name==='DOMContentLoaded'){assert.equal(capture.once,true);return;}assert.equal(name,'load');assert.equal(capture,true);listener=fn;},
+ const context={window:{},location:loc,URL,document:{readyState:'interactive',body:{},visibilityState:'visible',hasFocus:()=>true,addEventListener:(name,fn,capture)=>{if(name==='DOMContentLoaded'){assert.equal(capture.once,true);return;}assert.equal(name,'load');assert.equal(capture,true);listener=fn;},
    querySelectorAll:selector=>selector==='script[src]'?plan.scripts.map(p=>({src:loc.origin+p})):
     selector==='link[rel="stylesheet"]'?plan.styles.map((p,i)=>({href:loc.origin+p,sheet:{cssRules:i===0?plan.imports.map(q=>({type:3,href:loc.origin+q})):[]}})):[]},
   performance:{now:()=>clock,getEntriesByType:k=>k==='navigation'?[{fetchStart:1,requestStart:2,responseStart:3,responseEnd:4,domInteractive:2750}]:entries}};
@@ -116,7 +116,7 @@ test('known static asset plan retains URLs/order; observer never logs arbitrary 
  clock=2850;
  const settled=JSON.parse(JSON.stringify(obs.finalize(sample)));
  assert.deepEqual(settled.latePublishedIds,[86]);assert.equal(settled.settledAt,2850);
- assert.equal(settled.resources.length,4);assert.equal(settled.externalHttpEntries,5);assert.equal(settled.nativeControlEntries,1);assert.equal(settled.controlStateReads,1);assert.equal(settled.unexpectedControlCalls,1);assert.equal(settled.nativeAppearanceEntries,3);assert.deepEqual(settled.ipcTimes.slice(0,2),[2702,2703]);assert.deepEqual(settled.ipcResources,[[0,2702,2702,2702,2703,2703]]);assert.equal(settled.otherSameOriginEntries,1);
+ assert.equal(settled.resources.length,4);assert.equal(settled.externalHttpEntries,5);assert.equal(settled.nativeControlEntries,1);assert.equal(settled.controlStateReads,1);assert.equal(settled.unexpectedControlCalls,1);assert.equal(settled.nativeAppearanceEntries,3);assert.deepEqual(settled.ipcTimes.slice(0,2),[2702,2703]);assert.deepEqual(settled.ipcVisibility[0],[1,1]);assert.deepEqual(settled.ipcResources,[[0,2702,2702,2702,2703,2703]]);assert.equal(settled.otherSameOriginEntries,1);
  assert.deepEqual(settled.dom.scriptIds,Array.from({length:48},(_,i)=>39+i));
  assert.deepEqual(settled.dom.importIds,Array.from({length:37},(_,i)=>2+i));
  assert.equal(probe.diagnose(settled,2750).resourceSettlementMs,100);
@@ -210,4 +210,17 @@ test('normal TOP fixture excludes isolated main-hot renderer bridge and preserve
  const native=stage.native(read('src-tauri/src/main.rs'));
  assert.ok(native.includes('top-fixture-report-enter'));assert.ok(native.includes('top-fixture-report-written'));assert.ok(native.includes('top-fixture-failed-child'));
  assert.ok(stage.mainJS.includes('phase:fixturePhase'));assert.ok(stage.mainJS.includes('fixturePhase=5'));
+});
+
+test('occlusion experiment uses exact fixed browser argument witness and passive visibility states',()=>{
+ const a={webview:4,readable:4,roots:1,flagged:0,flaggedRoots:0},b={...a,flagged:2,flaggedRoots:1};
+ assert.deepEqual(validateFlagWitness(a,'A'),a);assert.deepEqual(validateFlagWitness(b,'B'),b);
+ assert.throws(()=>validateFlagWitness(b,'A'));assert.throws(()=>validateFlagWitness(a,'B'));
+ assert.throws(()=>validateFlagWitness({...b,roots:2},'B'));assert.throws(()=>validateFlagWitness({...a,roots:0},'A'));
+ assert.throws(()=>validateFlagWitness({...b,flaggedRoots:2},'B'));assert.throws(()=>validateFlagWitness(null,'B'));
+ const epoch=1798000000000,trace=[['top-fixture-mode-enter',100],['top-fixture-mode-enter',200],['top-vis-controller-visible',250],['top-vis-hwnd-visible',251],['top-vis-foreground-no',252],['top-vis-minimized-no',253]].map(([k,v])=>k+'\t'+v+'\t'+epoch+'\n').join('');
+ const observed=parseVisibilityTrace(trace);assert.deepEqual(observed.state,{controller:'visible',hwnd:'visible',foreground:'no',minimized:'no'});assert.equal(observed.modeFirst,100);
+ assert.deepEqual(parseVisibilityTrace('').state,{});
+ assert.throws(()=>parseVisibilityTrace(trace+'top-vis-controller-hidden\t300\t'+epoch+'\n'));
+ assert.throws(()=>parseVisibilityTrace('top-vis-foreground-private-data\t300\t'+epoch+'\n'));
 });
