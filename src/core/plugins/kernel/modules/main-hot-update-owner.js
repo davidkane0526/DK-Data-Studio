@@ -7,6 +7,7 @@ const providerReasons=new Set(['local-admission-held-or-staged','local-operation
 // Only the official DKTS target's bounded refusal codes are forwarded.
 // Do not forward plugin-provided text, draft/measurement contents or identifiers.
 const targetReasons=new Set(['OWNER_SCOPE','RECOVERY_UNAVAILABLE','RECOVERY_FAILED','RECOVERY_LOADING','RECOVERY_PENDING_OTHER_PROJECT','RECOVERY_WRITE_PENDING','RECOVERY_JOURNAL_PENDING','UNARCHIVED_RUN','AI_SESSION','EDITOR_TRANSACTION','UNDO_HISTORY','INSTRUMENT_UI_BUSY','DIRTY_DRAFT','FOCUSED_EDIT','RUNTIME_BUSY']);
+const transientProviderReasons=new Set(['local-operations-in-flight','local-callbacks-pending']);
 const transientTargetReasons=new Set(['RECOVERY_LOADING','RECOVERY_WRITE_PENDING','RECOVERY_JOURNAL_PENDING','INSTRUMENT_UI_BUSY','RUNTIME_BUSY']);
 const valid=o=>!!o&&keys.every(k=>typeof o[k]==='string'&&o[k]);
 const same=(a,b)=>valid(a)&&valid(b)&&keys.every(k=>a[k]===b[k]);
@@ -16,63 +17,171 @@ const sync=v=>{if(v&&typeof v.then==='function')throw Error('Main hot update req
 // the target. Unsupported runtimes defer rather than close the main window.
 function create({readOwner,inspectActive,lock,freeze,capture,nonce,verifyConnection,verifyConnectivity}){
  let held=null,last=null;
- const matches=(owner,leaseId)=>held&&same(owner,held.owner)&&held.leaseId===leaseId;
+ const matches=(owner,leaseId)=>typeof leaseId==='string'&&!!leaseId&&held&&held.phase!=='preflight'&&same(owner,held.owner)&&held.leaseId===leaseId;
+ const preflightMatches=(owner,preflightId)=>typeof preflightId==='string'&&!!preflightId&&held?.phase==='preflight'&&same(owner,held.owner)&&held.preflightId===preflightId;
+ const safeVerify=fn=>{try{return sync(fn())===true;}catch{return false;}};
+ const requestFor=(row,runtime)=>Object.freeze({...row.owner,pluginId:runtime.id,version:runtime.version,activityId:runtime.activityId||row.owner.activityId});
+ const officialTarget=(row,runtime)=>runtime.id===row.owner.pluginId&&runtime.id==='com.dkts.keithley-4200';
+ const targetFor=(owner,rows)=>rows.find(item=>item.id===owner.pluginId&&item.version===owner.version);
+ const supportsRollback=target=>['hotUpdateReady','commitHotUpdate','publishHotUpdate','rollbackHotUpdate'].every(key=>typeof target.instance?.[key]==='function');
+ function createRow(owner,activeRows,phase){
+  return {owner:Object.freeze({...owner}),phase,leaseId:phase==='preflight'?null:nonce(),preflightId:phase==='preflight'?nonce():null,activeRows,releases:[],slots:new Map(),checkpoint:null,connection:null,privateConnectionRequested:false,verifiers:[],connectivityWitness:null,connectivityAdoption:null,providerReason:null,providerId:null,targetReason:null,blockedPluginId:null};
+ }
  function releaseSteps(row){
   while(row.releases.length){
    try{if(sync(row.releases.at(-1)())===false)throw Error('Main lease release refused.');row.releases.pop();}
    catch(error){return {state:'reconcile-required',error:row.privateConnectionRequested?'Private connection release requires reconciliation.':String(error)};}
   }
-  last={owner:row.owner,leaseId:row.leaseId};held=null;return {state:'released'};
+  last={owner:row.owner,leaseId:row.leaseId,preflightId:row.phase==='preflight'?row.preflightId:null};held=null;return {state:'released'};
  }
- function prepare(owner){
-  if(held||!same(readOwner(),owner))return {ready:false,reason:'main-owner-not-current'};
-  const activeRows=inspectActive();
-  const target=activeRows.find(row=>row.id===owner.pluginId&&row.version===owner.version);
-  if(!target)return {ready:false,reason:'target-not-active'};
-  // The old document may be retired only if the exact old package can be
-  // restored into a fresh staged document on failure. A legacy plugin without
-  // this contract requires installation of a compatible baseline first.
-  if(!['hotUpdateReady','commitHotUpdate','publishHotUpdate','rollbackHotUpdate'].every(key=>typeof target.instance?.[key]==='function'))return {ready:false,reason:'old-target-rollback-unsupported'};
-  const leaseId=nonce();const unlock=lock();if(typeof unlock!=='function')return {ready:false,reason:'main-lifecycle-busy'};
-  const row=held={owner:Object.freeze({...owner}),leaseId,activeRows,releases:[unlock],checkpoint:null,connection:null,privateConnectionRequested:false,verifiers:[],connectivityWitness:null,connectivityAdoption:null,providerReason:null,targetReason:null,statusPoll:false};
-  try{
-   const releaseUi=sync(freeze(owner));if(typeof releaseUi!=='function')throw Error('Main UI cannot be frozen.');
-   // UI callback returns void; explicit false from actual plugin/lifecycle
-   // leases is a failed release and keeps the whole renderer inhibited.
-   row.releases.push(()=>{releaseUi();});
-   for(const runtime of activeRows){
-    const request=Object.freeze({...owner,pluginId:runtime.id,version:runtime.version,activityId:runtime.activityId||owner.activityId});
-    const prepareHook=runtime.instance?.prepareMainHotUpdate||(runtime.id===owner.pluginId?runtime.instance?.prepareHotUpdate:null);
-    if(typeof prepareHook!=='function')throw Error('Main plugin lacks cooperative lease: '+runtime.id);
-    const officialTarget=runtime.id===owner.pluginId&&runtime.id==='com.dkts.keithley-4200';
-    let lease;
-    try{lease=sync(prepareHook.call(runtime.instance,request));}
-    catch(error){if(officialTarget)throw Error('DKTS cooperative lease failed.');throw error;}
-    if(typeof lease?.release==='function')row.releases.push(()=>{try{return lease.release();}catch(error){if(officialTarget)throw Error('DKTS cooperative lease release failed.');throw error;}});
-    if(lease?.connectionAdoption!=null){row.privateConnectionRequested=true;if(runtime.id!==owner.pluginId||row.connection)throw Error('Private connection scope is not the target owner.');row.connection=sourceLease(lease,owner,verifyConnection);}
-    if(lease?.ready!==true||!same(lease.owner,request)||typeof lease.release!=='function'){if(runtime.id==='builtin.connectivity-center'&&providerReasons.has(lease?.reason))row.providerReason=lease.reason;if(officialTarget&&lease?.ready===false&&targetReasons.has(lease.reason))row.targetReason=lease.reason;if(runtime.id==='builtin.status-monitor'&&lease?.ready===false&&lease.reason==='STATUS_POLL_INFLIGHT')row.statusPoll=true;throw Error('Main plugin is busy: '+runtime.id+(row.providerReason?' ('+row.providerReason+')':''));}
-    if(runtime.id==='builtin.connectivity-center'){
-     const provider={pluginId:runtime.id,version:runtime.version},witness=lease.connectivityWitness;
-     if(!witness||typeof lease.verify!=='function'||typeof verifyConnectivity!=='function'||sync(verifyConnectivity(owner,provider,witness))!==true)throw Error('Main connectivity native idle receipt is unavailable.');
-     const retained=JSON.parse(JSON.stringify(witness));row.connectivityWitness=retained;
-     if(!validateConnectivityAdoption(retained,lease.connectivityAdoption??null,request))throw Error('Main connectivity local session proof is unavailable.');
-     if(lease.connectivityAdoption!=null)row.connectivityAdoption=JSON.parse(JSON.stringify(lease.connectivityAdoption));
-     row.verifiers.push(()=>sync(lease.verify())===true&&sync(verifyConnectivity(owner,provider,retained))===true&&validateConnectivityAdoption(retained,lease.connectivityAdoption??null,request));
-    }else if(typeof lease.verify==='function'&&!lease.connectionAdoption)row.verifiers.push(()=>sync(lease.verify())===true);
-   }
-   if(!stillCurrent(row))throw Error('Main owner changed.');
-   return {ready:true,owner:row.owner,leaseId:row.leaseId,...(row.connection?{connectionAdoption:row.connection.copy()}:{}),...(row.connectivityAdoption?{connectivityAdoption:JSON.parse(JSON.stringify(row.connectivityAdoption))}:{})};
-  }catch(error){
-   const result=releaseSteps(row);return result.state==='released'?{ready:false,reason:'deferred-active',...(row.statusPoll?{providerId:'builtin.status-monitor',providerReason:'STATUS_POLL_INFLIGHT',providerRetryable:!row.privateConnectionRequested}:{}),...(row.providerReason?{providerReason:row.providerReason}:{}),...(row.targetReason?{targetReason:row.targetReason,targetRetryable:!row.privateConnectionRequested&&transientTargetReasons.has(row.targetReason)}:{}),error:row.privateConnectionRequested?'Private connection adoption deferred.':String(error)}:{ready:false,owner:row.owner,leaseId:row.leaseId,...(row.providerReason?{providerReason:row.providerReason}:{}),...(row.targetReason?{targetReason:row.targetReason,targetRetryable:false}:{}),...result};
+ function acquireGlobal(row){
+  const unlock=lock();if(typeof unlock!=='function')return false;
+  // Put global gate last in LIFO release, even when local preflight leases
+  // were acquired first. A failed provider release keeps the renderer held.
+  row.releases.unshift(unlock);
+  const releaseUi=sync(freeze(row.owner));if(typeof releaseUi!=='function')throw Error('Main UI cannot be frozen.');
+  row.releases.splice(1,0,()=>{releaseUi();});return true;
+ }
+ function refused(row,runtime,lease){
+  const official=officialTarget(row,runtime);
+  if(official||runtime.id==='builtin.connectivity-center'||runtime.id==='builtin.status-monitor')row.blockedPluginId=runtime.id;
+  if(lease?.ready===false){
+   if(runtime.id==='builtin.connectivity-center'&&providerReasons.has(lease.reason)){row.providerId=runtime.id;row.providerReason=lease.reason;}
+   if(runtime.id==='builtin.status-monitor'&&lease.reason==='STATUS_POLL_INFLIGHT'){row.providerId=runtime.id;row.providerReason=lease.reason;}
+   if(official&&targetReasons.has(lease.reason))row.targetReason=lease.reason;
   }
+  throw Error('Main plugin is busy: '+runtime.id+(row.providerReason?' ('+row.providerReason+')':''));
+ }
+ function callHook(row,runtime,hook,args){
+  try{return sync(hook.apply(runtime.instance,args));}
+  catch(error){if(officialTarget(row,runtime))throw Error('DKTS cooperative lease failed.');throw error;}
+ }
+ function releaseSlot(row,runtime,lease){
+  const slot={lease,release:lease.release};
+  row.releases.push(()=>{try{return slot.release.call(slot.lease);}catch(error){if(officialTarget(row,runtime))throw Error('DKTS cooperative lease release failed.');throw error;}});
+  row.slots.set(runtime.id,slot);return slot;
+ }
+ function accepted(lease,request){return lease?.ready===true&&same(lease.owner,request)&&typeof lease.release==='function';}
+ function normalHook(row,runtime){return runtime.instance?.prepareMainHotUpdate||(runtime.id===row.owner.pluginId?runtime.instance?.prepareHotUpdate:null);}
+ function acceptNativeLease(row,runtime,request,lease){
+  if(lease?.connectionAdoption!=null){row.privateConnectionRequested=true;if(runtime.id!==row.owner.pluginId||row.connection)throw Error('Private connection scope is not the target owner.');row.connection=sourceLease(lease,row.owner,verifyConnection);}
+  if(!accepted(lease,request))refused(row,runtime,lease);
+  if(runtime.id==='builtin.connectivity-center'){
+   const provider={pluginId:runtime.id,version:runtime.version},witness=lease.connectivityWitness;
+   if(!witness||typeof lease.verify!=='function'||typeof verifyConnectivity!=='function'||sync(verifyConnectivity(row.owner,provider,witness))!==true)throw Error('Main connectivity native idle receipt is unavailable.');
+   const retained=JSON.parse(JSON.stringify(witness));row.connectivityWitness=retained;
+   if(!validateConnectivityAdoption(retained,lease.connectivityAdoption??null,request))throw Error('Main connectivity local session proof is unavailable.');
+   if(lease.connectivityAdoption!=null)row.connectivityAdoption=JSON.parse(JSON.stringify(lease.connectivityAdoption));
+   row.verifiers.push(()=>sync(lease.verify())===true&&sync(verifyConnectivity(row.owner,provider,retained))===true&&validateConnectivityAdoption(retained,lease.connectivityAdoption??null,request));
+  }else if(typeof lease.verify==='function'&&!lease.connectionAdoption)row.verifiers.push(()=>sync(lease.verify())===true);
+ }
+ function refusal(row,result,error,{nativeReserved=false}={}){
+  const released=result.state==='released',noPrivateConnection=!nativeReserved&&!row.privateConnectionRequested&&!row.connectivityWitness?.counts?.tcpSessions;
+  const retryTarget=noPrivateConnection&&transientTargetReasons.has(row.targetReason);
+  const retryProvider=noPrivateConnection&&((row.providerId==='builtin.connectivity-center'&&transientProviderReasons.has(row.providerReason))||(row.providerId==='builtin.status-monitor'&&row.providerReason==='STATUS_POLL_INFLIGHT'));
+  const fields={...(row.blockedPluginId?{blockedPluginId:row.blockedPluginId}:{}),...(row.providerReason?{providerId:row.providerId,providerReason:row.providerReason,providerRetryable:released&&retryProvider}:{}),...(row.targetReason?{targetReason:row.targetReason,targetRetryable:released&&retryTarget}:{}),
+   ...(!released&&(retryProvider||retryTarget)&&row.phase!=='preflight'?{retryAfterNativeAbort:true}:{})};
+  const message=row.privateConnectionRequested?'Private connection adoption deferred.':String(error);
+  return released?{ready:false,reason:'deferred-active',...fields,error:message}:{ready:false,owner:row.owner,...(row.phase==='preflight'?{preflightId:row.preflightId}:{leaseId:row.leaseId}),...fields,...result};
+ }
+ function currentRows(row){
+  const now=inspectActive();
+  return same(readOwner(),row.owner)&&now.length===row.activeRows.length&&now.every((item,i)=>item.id===row.activeRows[i].id&&item.instance===row.activeRows[i].instance&&item.definition===row.activeRows[i].definition&&item.version===row.activeRows[i].version);
+ }
+ function preflightCurrent(row){
+  return currentRows(row)&&row.activeRows.every(runtime=>{
+   const slot=row.slots.get(runtime.id);return !!slot&&(!slot.twoPhase||typeof slot.lease.verify==='function')&&(!slot.lease.verify||safeVerify(()=>slot.lease.verify()));
+  });
+ }
+ // Local synchronous start inhibition only. The target is checked FIRST,
+ // before any global project gate or provider admission is closed. An active
+ // acquisition between native exchanges therefore sees neither denied TCP
+ // nor denied artifact writes. No native receipt or socket operation here.
+ function preflight(owner){
+  if(held||!same(readOwner(),owner))return {ready:false,reason:'main-owner-not-current'};
+  const rows=inspectActive(),target=targetFor(owner,rows);
+  if(!target)return {ready:false,reason:'target-not-active'};
+  if(!supportsRollback(target))return {ready:false,reason:'old-target-rollback-unsupported'};
+  const connectivity=rows.find(item=>item.id==='builtin.connectivity-center');
+  if(!connectivity||typeof target.instance?.prepareMainHotUpdatePreflight!=='function'||typeof connectivity.instance?.prepareMainHotUpdatePreflight!=='function')return {ready:false,reason:'local-preflight-unsupported'};
+  const row=held=createRow(owner,rows,'preflight');
+  try{
+   for(const runtime of [target,...rows.filter(item=>item!==target)]){
+    const request=requestFor(row,runtime),twoPhase=runtime===target||runtime===connectivity;
+    const hook=twoPhase?runtime.instance.prepareMainHotUpdatePreflight:normalHook(row,runtime);
+    if(typeof hook!=='function')throw Error('Main plugin lacks cooperative preflight: '+runtime.id);
+    const lease=callHook(row,runtime,hook,twoPhase?[request,{targetOwner:row.owner}]:[request]);
+    let slot;if(typeof lease?.release==='function')slot=releaseSlot(row,runtime,lease);
+    if(!accepted(lease,request)||lease?.connectionAdoption!=null||lease?.connectivityWitness!=null||lease?.connectivityAdoption!=null||
+       (twoPhase&&(typeof lease.preflightId!=='string'||!lease.preflightId||lease.preflightId.length>128||typeof lease.verify!=='function')))refused(row,runtime,lease);
+    slot.twoPhase=twoPhase;slot.request=request;
+    if(typeof lease.verify==='function'&&!safeVerify(()=>lease.verify()))refused(row,runtime,lease);
+   }
+   if(!preflightCurrent(row))throw Error('Main local preflight changed.');
+   if(!acquireGlobal(row))throw Error('Main lifecycle is busy.');
+   if(!preflightCurrent(row))throw Error('Main local preflight changed after freeze.');
+   return {ready:true,owner:row.owner,preflightId:row.preflightId};
+  }catch(error){return refusal(row,releaseSteps(row),error);}
+ }
+ function cancelPreflight({owner,preflightId}={}){
+  if(!preflightMatches(owner,preflightId))return typeof preflightId==='string'&&!!preflightId&&last?.preflightId===preflightId&&same(owner,last.owner)?{state:'released'}:{state:'stale'};
+  return releaseSteps(held);
+ }
+ function finishPrepared(row){
+  if(!stillCurrent(row))throw Error('Main owner changed.');
+  row.phase='prepared';
+  return {ready:true,owner:row.owner,leaseId:row.leaseId,...(row.connection?{connectionAdoption:row.connection.copy()}:{}),...(row.connectivityAdoption?{connectivityAdoption:JSON.parse(JSON.stringify(row.connectivityAdoption))}:{})};
+ }
+ function upgrade(owner,preflightId){
+  if(!preflightMatches(owner,preflightId)||!same(readOwner(),owner))return {ready:false,reason:'main-preflight-not-current'};
+  const row=held;row.phase='upgrading';row.leaseId=nonce();
+  // Native reservation already exists. Do NOT release any local gate on
+  // upgrade failure: native must abort first, then release this exact lease.
+  try{
+   if(!preflightCurrent(row))throw Error('Main local preflight proof changed.');
+   for(const runtime of row.activeRows){
+    const slot=row.slots.get(runtime.id),request=slot.request,original=slot.lease;
+    if(!slot.twoPhase){acceptNativeLease(row,runtime,request,original);continue;}
+    const hook=normalHook(row,runtime);if(typeof hook!=='function')throw Error('Main native upgrade hook missing.');
+    const lease=callHook(row,runtime,hook,[request,original.preflightId]);
+    if(lease?.preflightId===original.preflightId&&typeof lease.release==='function'){
+     // A matching ID means the provider consumed the preflight lease, even
+     // when post-acquire validation refuses. Keep its exact abort callback.
+     slot.lease=lease;slot.release=lease.release;
+    }else if(lease?.ready===true){throw Error('Main native preflight upgrade did not consume the exact lease.');}
+    if(!accepted(lease,request)||slot.lease!==lease)refused(row,runtime,lease);
+    acceptNativeLease(row,runtime,request,lease);
+   }
+   return finishPrepared(row);
+  }catch(error){return refusal(row,{state:'reconcile-required',error:'Main native reservation requires abort before release.'},error,{nativeReserved:true});}
+ }
+ function prepare(owner,options){
+  if(options?.preflightId!==undefined)return upgrade(owner,options.preflightId);
+  if(held||!same(readOwner(),owner))return {ready:false,reason:'main-owner-not-current'};
+  const rows=inspectActive(),target=targetFor(owner,rows);
+  if(!target)return {ready:false,reason:'target-not-active'};
+  if(!supportsRollback(target))return {ready:false,reason:'old-target-rollback-unsupported'};
+  // Existing offline path. Native connected hosts must use preflight before
+  // granting or pausing any instrument socket.
+  const row=held=createRow(owner,rows,'upgrading');
+  try{
+   if(!acquireGlobal(row)){releaseSteps(row);return {ready:false,reason:'main-lifecycle-busy'};}
+   for(const runtime of rows){
+    const request=requestFor(row,runtime),hook=normalHook(row,runtime);
+    if(typeof hook!=='function')throw Error('Main plugin lacks cooperative lease: '+runtime.id);
+    const lease=callHook(row,runtime,hook,[request]);
+    if(typeof lease?.release==='function')releaseSlot(row,runtime,lease);
+    acceptNativeLease(row,runtime,request,lease);
+   }
+   return finishPrepared(row);
+  }catch(error){return refusal(row,releaseSteps(row),error);}
  }
  function compatibleConnection(row){const target=row.connection?.copy()??null;if(row.connectivityWitness)return matchingProviderConnection(row.connectivityWitness,target);return target?.nativeGrant==null;}
  function stillCurrent(row){
-  const now=inspectActive();
-  return same(readOwner(),row.owner)&&now.length===row.activeRows.length&&now.every((item,i)=>item.id===row.activeRows[i].id&&item.instance===row.activeRows[i].instance&&item.definition===row.activeRows[i].definition&&item.version===row.activeRows[i].version)&&(!row.connection||row.connection.verify()===true)&&compatibleConnection(row)&&row.verifiers.every(fn=>{try{return fn()===true;}catch{return false;}});
+  return currentRows(row)&&(!row.connection||row.connection.verify()===true)&&compatibleConnection(row)&&row.verifiers.every(safeVerify);
  }
  function checkpoint({owner,leaseId}={}){
-  if(!matches(owner,leaseId)||!stillCurrent(held))throw Error('Main owner lease is stale.');
+  if(!matches(owner,leaseId)||held.phase!=='prepared'||!stillCurrent(held))throw Error('Main owner lease is stale.');
   if(!held.checkpoint){
    const captured=capture(true);
    if(!captured?.snapshot||typeof captured.verify!=='function'||captured.verify()!==true||!stillCurrent(held))throw Error('Main all-tab checkpoint unavailable.');
@@ -82,13 +191,13 @@ function create({readOwner,inspectActive,lock,freeze,capture,nonce,verifyConnect
   return {owner:held.owner,leaseId,receipt:held.checkpoint.receipt,snapshot:JSON.parse(JSON.stringify(held.checkpoint.captured.snapshot))};
  }
  function verify({owner,leaseId,receipt}={}){
-  return !!(matches(owner,leaseId)&&held.checkpoint?.receipt===receipt&&stillCurrent(held)&&held.checkpoint.captured.verify()===true);
+  return !!(matches(owner,leaseId)&&held.phase==='prepared'&&held.checkpoint?.receipt===receipt&&stillCurrent(held)&&held.checkpoint.captured.verify()===true);
  }
  function release({owner,leaseId}={}){
-  if(!matches(owner,leaseId))return last?.leaseId===leaseId&&same(owner,last.owner)?{state:'released'}:{state:'stale'};
+  if(!matches(owner,leaseId))return typeof leaseId==='string'&&!!leaseId&&last?.leaseId===leaseId&&same(owner,last.owner)?{state:'released'}:{state:'stale'};
   return releaseSteps(held);
  }
- return Object.freeze({prepare,checkpoint,verifyCheckpoint:verify,release});
+ return Object.freeze({preflight,cancelPreflight,prepare,checkpoint,verifyCheckpoint:verify,release});
 }
 function bind(host){
  if(host?.isAuxiliaryWindow!==false||typeof host.registerMainHotUpdateOwner!=='function'||typeof host.readMainHotUpdateOwner!=='function'||

@@ -51,15 +51,16 @@ async function create({app,appRoot,productAppId,BrowserWindow,primary,packageRun
  const supported=()=>selection.writer&&lease?.held()===true&&!blockedRecovery;
  const scopeCopy=s=>({pluginId:ID,version:s.version,activityId:ACTIVITY,tabId:s.tabId,projectId:s.projectId});
  const registry=()=>makeRegistry({directory:path.join(app.getPath('userData'),'official-dkts-native-owner-v1',crypto.randomUUID())});
- function dispatchWitness(_win,method,owner){
+ function dispatchWitness(win,method,owner){
   if(connectedSource)return connection.sourceDispatch(method);
+  if(method==='release'&&!transport.reserved(win)&&sameOwner(connectivityWitness?.owner,owner))return {connectivity:connectivityWitness,allowRelease:true};
   const state=resourceSnapshot();if(!idle(state))return null;
   if(method==='prepare')connectivityWitness={schema:1,owner,provider:{pluginId:'builtin.connectivity-center',version:'1.2.12'},leaseId:crypto.randomUUID(),resourceEpoch:state.resourceEpoch,counts:state.counts};
   if(!connectivityWitness||state.resourceEpoch!==connectivityWitness.resourceEpoch)return null;
-  return {connectivity:connectivityWitness,allowRelease:['prepare','release'].includes(method)};
+  return {connectivity:connectivityWitness,allowRelease:false};
  }
  function nativeMain(win,publicationHooks,connected=false){
-  return makeMain({BrowserWindow,mainWindow:win,entry,preload,appRoot,ownerTransport:transport,registry:ownerRegistry,allowSynthetic:m=>m.id===ID,timeoutMs:20000,publicationHooks,...(connected?{connectionHooks:connection.hooks(ownerRegistry)}:{}),
+  return makeMain({BrowserWindow,mainWindow:win,entry,preload,appRoot,ownerTransport:transport,registry:ownerRegistry,allowSynthetic:m=>m.id===ID,timeoutMs:20000,publicationHooks,requiresLocalPreflight:true,...(connected?{connectionHooks:connection.hooks(ownerRegistry)}:{}),
    commitSelection:({pkg,packageDigest})=>generation(pkg)===packageDigest&&selection.publish(pkg,channel.selected())===true});
  }
  async function applyPending(){

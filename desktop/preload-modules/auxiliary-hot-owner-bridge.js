@@ -2,7 +2,7 @@
 // The native request is the only dispatch authority. A plugin cannot supply
 // its own owner scope or call the controller through this preload facade.
 const OWNER_FIELDS=['pluginId','ownerId','projectId','tabId','activityId','sessionId','documentGeneration','version'];
-function createBridge(ipcRenderer){
+function createBridge(ipcRenderer,{allowPreflight=false}={}){
  let controller=null,current=null;
  function configureHotUpdateOwner(next){
   if(controller||!next||!['prepare','checkpoint','verifyCheckpoint','release'].every(k=>typeof next[k]==='function'))return false;
@@ -10,13 +10,13 @@ function createBridge(ipcRenderer){
   ipcRenderer.on('windows:activityHotOwnerRequest',(_event,payload={})=>{
    const {requestId,method,owner,args,checkpointIdle,witness}=payload;
    if(current||checkpointIdle!==true||typeof requestId!=='string'||!requestId||
-      !['prepare','checkpoint','verifyCheckpoint','release'].includes(method)||
+      !(['prepare','checkpoint','verifyCheckpoint','release',...(allowPreflight?['preflight','cancelPreflight']:[])].includes(method))||
       !owner||!OWNER_FIELDS.every(k=>typeof owner[k]==='string'&&owner[k]))return;
    const scope=Object.freeze(Object.fromEntries(OWNER_FIELDS.map(k=>[k,owner[k]])));
    current=Object.freeze({owner:scope,checkpointIdle:true,method,witness:witness?JSON.parse(JSON.stringify(witness)):null});
    let result=null;
    try{
-    const value=method==='prepare'?controller.prepare(scope):controller[method]({...args,owner:scope});
+    const value=method==='prepare'?controller.prepare(scope,{preflightId:args?.preflightId}):method==='preflight'?controller.preflight?.(scope):controller[method]?.({...args,owner:scope});
     if(value&&typeof value.then==='function')throw Error('Owner hot-update controller must be synchronous.');
     result=value;
    }catch{}

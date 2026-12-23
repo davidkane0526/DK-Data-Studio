@@ -47,11 +47,11 @@ function create({primary,tcpRuntime,resourceSnapshot}){
   }
   if(authority.allow(plan.sessionId,{owner,grant})!==true)return false;
   source={win:plan.win,frame:plan.frame,owner:copy(owner),grant:copy(grant)};live=source;
-  broker=makeBroker({authority,owner:source.owner,nativeGrant:source.grant,resourceSnapshot});return true;
+  broker=makeBroker({authority,owner:source.owner,nativeGrant:source.grant,resourceSnapshot,requireAbortFirst:true});return true;
  }
  function sourceDispatch(method){return broker?.sourceDispatch(method)||null;}
  function hooks(registry){
-  return Object.freeze({
+  return Object.freeze({requiresPreflight:true,
    bindLease:lease=>broker?.bindPreparation(lease.connectionAdoption,lease.connectivityAdoption)?{connectionLeaseId:lease.connectionAdoption.leaseId,connectivityLeaseId:lease.connectivityAdoption.leaseId}:null,
    reserve:d=>broker?.reserve(d),privateReceipts:d=>broker?.candidateReceipts({...d,checkpointReceipt:d.checkpoint.receipt}),verifyReady:r=>broker?.verifyProviderReady(r)===true,
    acknowledgeProvider:r=>broker?.acknowledgeProvider(r)===true,

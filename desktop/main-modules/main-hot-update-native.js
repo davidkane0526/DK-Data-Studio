@@ -18,7 +18,7 @@ function targetRefusal(owner,lease,status){
  if(owner?.pluginId!=='com.dkts.keithley-4200'||!targetReasons.has(lease?.targetReason))return {};
  return {targetReason:lease.targetReason,targetRetryable:lease.targetRetryable===true&&status?.reserved===false&&transientTargetReasons.has(lease.targetReason)};
 }
-function create({BrowserWindow,mainWindow,entry,preload,appRoot,ownerTransport,registry,allowSynthetic=()=>false,bootDocument=async()=>{},commitSelection=()=>true,beforeFinalize=()=>true,connectionHooks=null,publicationHooks=null,nonce=crypto.randomUUID,timeoutMs=5000}){
+function create({BrowserWindow,mainWindow,entry,preload,appRoot,ownerTransport,registry,allowSynthetic=()=>false,bootDocument=async()=>{},commitSelection=()=>true,beforeFinalize=()=>true,connectionHooks=null,publicationHooks=null,requiresLocalPreflight=false,nonce=crypto.randomUUID,timeoutMs=5000}){
  if(publicationHooks&& !['begin','arm','finalize','authorityAllows','acknowledgeLive','cancelOld','acknowledgeOld'].every(k=>typeof publicationHooks[k]==='function'))throw Error('Incomplete signed global publication hooks.');
  const records=new Map(),expected=pathToFileURL(entry);
  function record(event){return records.get(event?.sender?.id);}
@@ -155,10 +155,38 @@ function create({BrowserWindow,mainWindow,entry,preload,appRoot,ownerTransport,r
   if(!sameOwner(ownerTransport.owner(mainWindow),oldOwner)||!sameOwner(registry.currentOwner(oldOwner),oldOwner))return {state:'pending',reason:'old-owner-unavailable'};
   const selected=registry.recover(oldOwner);
   if(selected?.record?.phase!=='published'||selected.record.packageDigest!==oldPackageDigest||!registry.authorityAllows(oldOwner,selected.record.publicationId))return {state:'pending',reason:'old-package-not-exact'};
-  const lease=await ownerTransport.call(mainWindow,'prepare');
-  if(lease?.ready!==true){const status=ownerTransport.status?.(mainWindow);const abortUnknown=connectionHooks&&!ownerTransport.reserved?.(mainWindow)&&connectionHooks.abortOld(oldOwner)!==true;return {state:status?.reserved||abortUnknown?'reconcile-required':'deferred-active',reason:lease?.reason||status?.reason||'owner-lease-unavailable',...targetRefusal(oldOwner,lease,status),...providerRefusal(lease,status),...(lease?.error||status?.error?{error:String(lease?.error||status.error).slice(0,240)}:{})};}
+  const preflightRequired=requiresLocalPreflight||connectionHooks?.requiresPreflight===true;
+  let preflightId=null;
+  if(preflightRequired){
+   if(typeof ownerTransport.localPending!=='function'||typeof ownerTransport.restoreOrdinary!=='function')return {state:'pending',reason:'connected-local-preflight-unavailable'};
+   const admission=await ownerTransport.call(mainWindow,'preflight'),status=ownerTransport.status(mainWindow);
+   if(admission?.ready!==true||!sameOwner(admission.owner,oldOwner)||typeof admission.preflightId!=='string'||!admission.preflightId){
+    // No native socket hold or generic IPC gate was attempted.
+    return {state:status.localPending?'reconcile-required':'deferred-active',reason:admission?.reason||status.reason||'local-preflight-refused',...targetRefusal(oldOwner,admission,status),...providerRefusal(admission,status)};
+   }
+   preflightId=admission.preflightId;
+  }
+  const releasePreflight=async(leaseId=null)=>{
+   const status=ownerTransport.status(mainWindow);
+   if(status.requestPending||!status.localPending||!ownerTransport.reserved(mainWindow))return {state:'reconcile-required'};
+   // The local target/providers are still inhibited. Restore exact old native
+   // TCP authority and ordinary IPC FIRST, then release local gates.
+   if(!sameOwner(registry.currentOwner(oldOwner),oldOwner)||!registry.authorityAllows(oldOwner,registry.recover(oldOwner)?.record?.publicationId)||(connectionHooks&&connectionHooks.abortOld(oldOwner)!==true)||ownerTransport.restoreOrdinary(mainWindow,{owner:oldOwner,preflightId,leaseId})!==true)return {state:'reconcile-required'};
+   return leaseId?ownerTransport.call(mainWindow,'release',{leaseId}):ownerTransport.call(mainWindow,'cancelPreflight',{preflightId});
+  };
+  const lease=await ownerTransport.call(mainWindow,'prepare',preflightRequired?{preflightId}:{});
+  if(lease?.ready!==true){
+   const status=ownerTransport.status?.(mainWindow);
+   if(preflightRequired){
+    const known=['preflight-native-refused','preflight-prepare-refused'].includes(status.phase)||status.phase==='reconcile-required'&&ownerTransport.leaseFor(mainWindow);
+    const released=known&&!status.requestPending?await releasePreflight(ownerTransport.leaseFor(mainWindow)):null,clean=released?.state==='released';
+    const after=ownerTransport.status(mainWindow);return {state:clean?'deferred-active':'reconcile-required',reason:lease?.reason||status.reason||'connected-native-admission-refused',...targetRefusal(oldOwner,lease,after),...providerRefusal(lease,after)};
+   }
+   const abortUnknown=connectionHooks&&!ownerTransport.reserved?.(mainWindow)&&connectionHooks.abortOld(oldOwner)!==true;
+   return {state:status?.reserved||abortUnknown?'reconcile-required':'deferred-active',reason:lease?.reason||status?.reason||'owner-lease-unavailable',...targetRefusal(oldOwner,lease,status),...providerRefusal(lease,status),...(lease?.error||status?.error?{error:String(lease?.error||status.error).slice(0,240)}:{})};
+  }
   let preview=null,restore=null,checkpoint=null,navigated=false,connectionFields=null,globalAttempted=false,globalPrepared=false;
-  const release=async()=>{const result=await ownerTransport.call(mainWindow,'release',{leaseId:lease.leaseId});if(result?.state==='released'&&connectionHooks&&connectionHooks.abortOld(oldOwner)!==true)return {state:'reconcile-required'};return result;};
+  const release=async()=>{if(preflightRequired)return releasePreflight(lease.leaseId);const result=await ownerTransport.call(mainWindow,'release',{leaseId:lease.leaseId});if(result?.state==='released'&&connectionHooks&&connectionHooks.abortOld(oldOwner)!==true)return {state:'reconcile-required'};return result;};
   try{
    if(connectionHooks){connectionFields=connectionHooks.bindLease(lease);if(!connectionFields)throw Error('Private target/provider source lease mismatch.');}
    else if(lease.connectionAdoption||lease.connectivityAdoption)throw Error('Native connected receipt host unavailable.');

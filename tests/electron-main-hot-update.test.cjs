@@ -2,13 +2,13 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),{EventEmitter}=require('node:events'),path=require('node:path'),{pathToFileURL}=require('node:url');
 const {create,workspaceDigest}=require('../desktop/main-modules/main-hot-update-native');
 const {sameOwner}=require('../desktop/main-modules/auxiliary-hot-owner-transport');
-function fixture({busy=false,badPreview=false,failPublish=false,changed=false,failLive=false,connected=false,globalPublish=false,failGlobalBegin=false,id='org.dkds.synthetic-main',reserved=false}={}){
+function fixture({busy=false,badPreview=false,failPublish=false,changed=false,failLive=false,connected=false,globalPublish=false,failGlobalBegin=false,id='org.dkds.synthetic-main',reserved=false,preflight=false,preflightBusy=false}={}){
  const root=process.cwd(),entry=path.join(root,'tests/fixtures/main.html'),old={pluginId:id,ownerId:'owner',projectId:'A',tabId:'a',activityId:'top',sessionId:'old',documentGeneration:'old-doc',version:'1.0.0'};
  const snapshot={schema:1,activeTabId:'a',activityId:'top',tabs:[
   {id:'a',projectId:'A',title:'A',dirty:true,host:{projectId:'A'},artifactRevision:1,dataModel:{artifacts:[{id:'raw',rows:[1]},{id:'transient',transient:true}]},pluginState:{[id]:{settings:1}}},
   {id:'b',projectId:'B',title:'B',dirty:false,host:{projectId:'B'},artifactRevision:2,dataModel:{artifacts:[{id:'raw-b',rows:[2]}]},pluginState:{[id]:{settings:2}}}
  ]},checkpoint={owner:old,leaseId:'lease',receipt:'receipt',snapshot};
- let globalCalls=[],connectedCalls=[],selected=old,phase='published',selectedInfo=null,releases=0,held=false,loads=0,previewDestroyed=0,winSeq=0;
+ let globalCalls=[],connectedCalls=[],preflightCalls=[],localPreflight=false,nativeHeld=false,selected=old,phase='published',selectedInfo=null,releases=0,held=false,loads=0,previewDestroyed=0,winSeq=0;
  class W extends EventEmitter{
   constructor(){super();this.destroyed=false;this.loads=0;this.webContents=new EventEmitter();this.webContents.id=++winSeq;this.webContents.mainFrame={url:pathToFileURL(entry).href};
    this.webContents.session={webRequest:{onBeforeRequest(){}},setPermissionRequestHandler(){},setPermissionCheckHandler(){}};this.webContents.setWindowOpenHandler=()=>{};}
@@ -22,8 +22,16 @@ function fixture({busy=false,badPreview=false,failPublish=false,changed=false,fa
  arm:()=>{phase='armed';return true;},finalize:()=>{phase='published';return true;},
  authorityAllows:(o,p)=>phase==='published'&&sameOwner(selected,o)&&p===(selectedInfo?.publicationId||'baseline'),
  beginMainRollback:(failed,fresh,_failedInfo,recoveryInfo)=>{if(!sameOwner(failed,selected))return false;selected=fresh;phase='reserved';selectedInfo=recoveryInfo;return true;}};
- const oldTransport={owner:()=>old,status:()=>({reserved}),call:async(_w,method)=>{if(method==='prepare'){if(busy)return typeof busy==='object'?busy:{ready:false};held=true;return {ready:true,owner:old,leaseId:'lease',...(connected?{connectionAdoption:{native:'private'},connectivityAdoption:{provider:'private'}}:{})};}if(method==='checkpoint')return checkpoint;if(method==='verifyCheckpoint')return !changed;if(method==='release'){releases++;held=false;return {state:'released'};}}};
- const svc=create({BrowserWindow:W,mainWindow:main,entry,preload:'restricted',appRoot:root,ownerTransport:oldTransport,registry,allowSynthetic:m=>m.id===id,timeoutMs:15,...(globalPublish?{publicationHooks:{begin:c=>{globalCalls.push('begin');assert.equal(c.authorization,'source-checkpoint');assert.equal(phase,'published');return !failGlobalBegin;},arm:c=>{globalCalls.push('arm:'+c.descriptor.phase);assert.equal(phase,'armed');return true;},finalize:c=>{globalCalls.push('finalize:'+c.descriptor.phase);assert.equal(phase,'published');return true;},authorityAllows:()=>true,acknowledgeLive:c=>{globalCalls.push('live:'+c.descriptor.phase);return true;},cancelOld:()=>true,acknowledgeOld:()=>true}}:{}),...(connected?{connectionHooks:{bindLease:lease=>{assert.ok(lease.connectionAdoption&&lease.connectivityAdoption);connectedCalls.push('bind');return {connectionLeaseId:'connection',connectivityLeaseId:'provider'};},reserve:d=>{connectedCalls.push('reserve');return true;},privateReceipts:d=>({target:{private:true},foundation:{private:true}}),verifyReady:r=>r?.sessionId==='tcp',acknowledgeProvider:r=>{connectedCalls.push('ack');return r.sessionId==='tcp';},publishProvider:(r,d)=>{connectedCalls.push('publish');assert.equal(phase,'published');return r.sessionId==='tcp';},abortOld:()=>true}}:{}),
+ const oldTransport={owner:()=>old,status:()=>preflight?{reserved:nativeHeld,localPending:localPreflight,requestPending:false,phase:nativeHeld?'leased':localPreflight?'local-release-ready':'idle'}:{reserved},
+  localPending:()=>localPreflight,reserved:()=>nativeHeld,leaseFor:()=>nativeHeld?'lease':null,
+  restoreOrdinary:(_w,identity)=>{assert.equal(identity.preflightId,'preflight');assert.equal(identity.leaseId,'lease');assert.equal(nativeHeld,true);nativeHeld=false;preflightCalls.push('ordinary');return true;},
+  call:async(_w,method,args)=>{
+   if(method==='preflight'){preflightCalls.push('preflight');if(preflightBusy)return {ready:false,reason:'deferred-active',targetReason:'RUNTIME_BUSY'};localPreflight=true;return {ready:true,owner:old,preflightId:'preflight'};}
+   if(method==='prepare'){if(preflight){assert.equal(localPreflight,true);assert.equal(args.preflightId,'preflight');nativeHeld=true;preflightCalls.push('native-hold');}if(busy)return typeof busy==='object'?busy:{ready:false};held=true;return {ready:true,owner:old,leaseId:'lease',...(connected?{connectionAdoption:{native:'private'},connectivityAdoption:{provider:'private'}}:{})};}
+   if(method==='checkpoint')return checkpoint;if(method==='verifyCheckpoint')return !changed;
+   if(method==='release'){if(preflight){assert.equal(nativeHeld,false);assert.equal(localPreflight,true);localPreflight=false;preflightCalls.push('local-release');}releases++;held=false;return {state:'released'};}
+  }};
+ const svc=create({BrowserWindow:W,mainWindow:main,entry,preload:'restricted',appRoot:root,ownerTransport:oldTransport,registry,requiresLocalPreflight:preflight,allowSynthetic:m=>m.id===id,timeoutMs:15,...(globalPublish?{publicationHooks:{begin:c=>{globalCalls.push('begin');assert.equal(c.authorization,'source-checkpoint');assert.equal(phase,'published');return !failGlobalBegin;},arm:c=>{globalCalls.push('arm:'+c.descriptor.phase);assert.equal(phase,'armed');return true;},finalize:c=>{globalCalls.push('finalize:'+c.descriptor.phase);assert.equal(phase,'published');return true;},authorityAllows:()=>true,acknowledgeLive:c=>{globalCalls.push('live:'+c.descriptor.phase);return true;},cancelOld:()=>true,acknowledgeOld:()=>true}}:{}),...(connected?{connectionHooks:{bindLease:lease=>{assert.ok(lease.connectionAdoption&&lease.connectivityAdoption);connectedCalls.push('bind');return {connectionLeaseId:'connection',connectivityLeaseId:'provider'};},reserve:d=>{connectedCalls.push('reserve');return true;},privateReceipts:d=>({target:{private:true},foundation:{private:true}}),verifyReady:r=>r?.sessionId==='tcp',acknowledgeProvider:r=>{connectedCalls.push('ack');return r.sessionId==='tcp';},publishProvider:(r,d)=>{connectedCalls.push('publish');assert.equal(phase,'published');return r.sessionId==='tcp';},abortOld:()=>{if(preflight)preflightCalls.push('native-abort');return true;}}}:{}),
  bootDocument:async(win,phase)=>{
   const event={sender:win.webContents,senderFrame:win.webContents.mainFrame};assert.equal(svc.nativeBootstrap({...event,senderFrame:{url:pathToFileURL(entry).href}}),null);const d=svc.nativeBootstrap(event);
   assert.ok(d);assert.equal(svc.canWrite(event),false);
@@ -33,7 +41,7 @@ function fixture({busy=false,badPreview=false,failPublish=false,changed=false,fa
   assert.equal(win,main);if(connected){assert.ok(d.privateReceipts.target.private);assert.equal(d.connectionLeaseId,'connection');}assert.equal(svc.ready(event,proof),true);
   win.webContents.send=(_channel,p)=>{assert.equal(svc.canWrite(event),p.method==='live');if(p.method==='connection-live')connectedCalls.push('connection-live');svc.decisionReply(event,{...p,...(connected&&p.method==='publish'?{providerReady:{sessionId:'tcp'}}:{}),result:!(failPublish&&phase==='restore'&&p.method==='publish')&&!(failLive&&p.method==='live')});};
  }});
- return {svc,main,old,pending:{version:'2.0.0',packageDigest:newDigest},oldDigest,snapshot,get selected(){return selected;},get releases(){return releases;},get held(){return held;},get previewDestroyed(){return previewDestroyed;},connectedCalls,globalCalls};
+ return {svc,main,old,pending:{version:'2.0.0',packageDigest:newDigest},oldDigest,snapshot,get selected(){return selected;},get releases(){return releases;},get held(){return held;},get previewDestroyed(){return previewDestroyed;},connectedCalls,globalCalls,preflightCalls};
 }
 test('isolated two-tab preview then controlled same main BrowserWindow navigation and durable publication',async()=>{
  const f=fixture(),wc=f.main.webContents,result=await f.svc.apply(f.old,f.pending,f.oldDigest);
@@ -88,4 +96,16 @@ test('native reports only finite exact DKTS refusal and accepts retry flag only 
 test('native only retries exact status-monitor poll refusal after clean release',async()=>{
  for(const [busy,reserved,expected] of [[{ready:false,providerId:'builtin.status-monitor',providerReason:'STATUS_POLL_INFLIGHT',providerRetryable:true},false,true],[{ready:false,providerId:'builtin.status-monitor',providerReason:'STATUS_POLL_INFLIGHT',providerRetryable:true},true,false],[{ready:false,providerId:'other',providerReason:'STATUS_POLL_INFLIGHT',providerRetryable:true},false,undefined],[{ready:false,providerId:'builtin.status-monitor',providerReason:'unknown',providerRetryable:true},false,undefined]]){
  const f=fixture({busy,reserved}),result=await f.svc.apply(f.old,f.pending,f.oldDigest);assert.equal(result.providerRetryable,expected);assert.equal(f.main.loads,0);}
+});
+test('mandatory local preflight refuses logically active source before native socket and project hold',async()=>{
+ const f=fixture({id:'com.dkts.keithley-4200',connected:true,preflight:true,preflightBusy:true});
+ const result=await f.svc.apply(f.old,f.pending,f.oldDigest);assert.equal(result.state,'deferred-active');assert.equal(result.targetReason,'RUNTIME_BUSY');
+ assert.deepEqual(f.preflightCalls,['preflight']);assert.deepEqual(f.connectedCalls,[]);assert.equal(f.main.loads,0);assert.equal(f.held,false);
+});
+test('failed isolated preview restores native old authority before releasing the local preflight on both production scopes',async()=>{
+ for(const connected of [false,true]){
+  const f=fixture({id:'com.dkts.keithley-4200',connected,preflight:true,badPreview:true});
+  const result=await f.svc.apply(f.old,f.pending,f.oldDigest);assert.equal(result.state,'rollback');assert.equal(f.main.loads,0);assert.equal(f.held,false);
+  assert.deepEqual(f.preflightCalls,['preflight','native-hold',...(connected?['native-abort']:[]),'ordinary','local-release']);
+ }
 });

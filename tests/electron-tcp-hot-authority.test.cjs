@@ -149,3 +149,35 @@ test('production connected admission uses one exact native origin, real retained
  assert.equal(connection.hooks(registry).abortOld(third),true,'unprepared native abort leaves exact live credential');
  assert.deepEqual(connection.credentialFor({sender:wc,senderFrame:frame3}),latest);
 });
+
+test('logical active source preflight never pauses native TCP or denies its next exchange; abort restores ordinary rights before local release',async t=>{
+ const {EventEmitter}=require('node:events'),{create:makeTransport}=require('../desktop/main-modules/auxiliary-hot-owner-transport'),{create}=require('../desktop/main-modules/official-dkts-hot-connection');
+ let connection;const f=await fixture(t,(owner,row)=>connection?.certify(owner,row)===true);
+ const messages=[],wc=new EventEmitter(),win=new EventEmitter();wc.id=31;wc.mainFrame={url:'file:///test/src/index.html'};wc.isDestroyed=()=>false;wc.send=(_c,p)=>messages.push(p);win.webContents=wc;win.isDestroyed=()=>false;
+ const counts={tcpSessions:1,tcpOperations:0,smbOperations:0,mcpServers:0,mcpClients:0,mcpRequests:0,aiRequests:0,other:0},native={nativeOrigin:()=>f.origin,soleSessionId:o=>f.runtime.soleSessionId(o),hotAuthority:f.auth};
+ connection=create({primary:()=>win,tcpRuntime:()=>native,resourceSnapshot:()=>({resourceEpoch:1,counts})});
+ const bootstrap={ownerWebContentsId:31,projectTabId:'t',project:{host:{projectId:'p'}},activityId:'dkts-keithley-4200',pluginWindow:{pluginId:'com.dkts.keithley-4200',version:'0.8.264'}};
+ let holds=0;const transport=makeTransport({bootstrapFor:()=>bootstrap,isReady:()=>true,expectedUrl:wc.mainFrame.url,dispatchWitness:(_w,method)=>{holds++;return connection.sourceDispatch(method);}});
+ const owner=transport.owner(win),registry={currentOwner:()=>owner,recover:()=>({record:{publicationId:'pub'}}),authorityAllows:(o,p)=>o.documentGeneration===owner.documentGeneration&&p==='pub'};
+ const plan=connection.preparePlan(win,owner);assert.ok(plan);assert.equal(connection.bind(plan,owner,registry),true);
+ const event={sender:wc,senderFrame:wc.mainFrame},reply=result=>{const q=messages.at(-1);return transport.reply(event,{requestId:q.requestId,method:q.method,owner:q.owner,result});};
+ const pre=transport.call(win,'preflight');assert.equal(transport.reserved(win),false);assert.equal(transport.localPending(win),true);assert.equal(messages.at(-1).witness,null);assert.equal(holds,0);
+ // Emulates the next exchange of a logically active acquisition between
+ // native requests; no production instrument or output command exists here.
+ const activeExchange=f.exchange('delayed',connection.credentialFor(event));
+ assert.equal(reply({ready:false,reason:'RUNTIME_BUSY'}),true);assert.equal((await pre).ready,false);
+ assert.equal(await activeExchange,'echo:delayed');assert.equal(holds,0);assert.equal(transport.reserved(win),false);assert.equal(transport.localPending(win),false);
+ const pre2=transport.call(win,'preflight');assert.equal(reply({ready:true,owner,preflightId:'pre-2'}),true);assert.equal((await pre2).preflightId,'pre-2');assert.equal(holds,0);
+ assert.equal(await transport.call(win,'prepare',{preflightId:'wrong'}),null);assert.equal(transport.reserved(win),false);
+ const prep=transport.call(win,'prepare',{preflightId:'pre-2'});assert.equal(transport.reserved(win),true);assert.equal(holds,1);
+ const firstWitness=messages.at(-1).witness;assert.equal(firstWitness.allowRelease,false);
+ assert.equal(reply({ready:true,owner,leaseId:'full-lease'}),true);assert.equal((await prep).ready,true);
+ assert.equal(await transport.call(win,'release',{leaseId:'full-lease'}),null,'local release while native held forbidden');
+ const hooks=connection.hooks(registry);assert.equal(hooks.abortOld(owner),true);
+ assert.equal(transport.restoreOrdinary(win,{owner,preflightId:'pre-2',leaseId:'full-lease'}),true);assert.equal(transport.reserved(win),false);
+ assert.ok(connection.credentialFor(event),'native credential restored before local release');
+ const release=transport.call(win,'release',{leaseId:'full-lease'});assert.equal(holds,2);assert.equal(messages.at(-1).witness.allowRelease,true);
+ assert.deepEqual(messages.at(-1).witness.nativeGrant,firstWitness.nativeGrant);
+ assert.equal(reply({state:'released'}),true);assert.equal((await release).state,'released');assert.equal(transport.localPending(win),false);
+ assert.equal(await f.exchange('after',connection.credentialFor(event)),'echo:after');assert.equal(f.connections,1);assert.deepEqual(f.requests,['delayed','after']);
+});

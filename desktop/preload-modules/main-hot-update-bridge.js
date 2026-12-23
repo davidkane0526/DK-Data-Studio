@@ -5,7 +5,7 @@ const {createBridge:createCandidateBridge}=require('./hot-candidate-bridge');
 // authenticated native bootstrap/Ready/decision channel and all-tab witness.
 // Synthetic-only restricted preload: no general host API or physical service.
 function createMainBridge(ipcRenderer){
- const owner=createOwnerBridge(ipcRenderer);
+ const owner=createOwnerBridge(ipcRenderer,{allowPreflight:true});
  let descriptor=null,candidate=null,bootstrapPromise=null,liveHandler=null,liveAck=null,connectionHandler=null,connectionAck=null,privateReceipts=null;
  const canonical=x=>JSON.stringify(x,(_k,v)=>v&&typeof v==='object'&&!Array.isArray(v)?Object.fromEntries(Object.keys(v).sort().map(k=>[k,v[k]])):v);
  const equal=(a,b)=>canonical(a)===canonical(b),copy=x=>JSON.parse(canonical(x)),grantSame=(a,b)=>a==null&&b==null||!!a&&!!b&&a.sessionId===b.sessionId&&a.token===b.token&&a.claimedPluginId===b.claimedPluginId;

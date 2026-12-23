@@ -93,3 +93,102 @@ test('actual dedicated host bridge keeps native connection getters scoped to exa
  runtime.host.registerHotUpdateCandidate({staged:()=>false});runtime.host.releaseHotUpdateCandidate();published=true;assert.equal(callback(),true);assert.equal(runtime.staged(),false);assert.equal(element.inert,false);
  descriptor={...descriptor,owner:{...successor,documentGeneration:'revoked'}};assert.equal(runtime.host.readHotUpdateCandidate(),null);assert.equal(runtime.host.readCandidateHotUpdateConnectionReceipt(scope),null);assert.equal(runtime.staged(),true);assert.equal(element.inert,true);
 });
+
+test('main owner only forwards bounded DKTS refusal codes; transient retry requires clean release',()=>{
+ function refusal({reason,pluginId=owner.pluginId,release,throws=false,ready=false}={}){
+  let count=0;const scope={...owner,pluginId};
+  const instance={hotUpdateReady:()=>true,commitHotUpdate:()=>true,publishHotUpdate:()=>true,rollbackHotUpdate:()=>true,
+   prepareHotUpdate:()=>{if(throws)throw Error('secret-device-token');return {ready,reason,details:'secret-device-token',release};}};
+  const ctl=createMain({readOwner:()=>scope,inspectActive:()=>[{id:pluginId,version:owner.version,activityId:owner.activityId,instance,definition:{}}],lock:()=>()=>{count++;return true;},freeze:()=>()=>{},capture:()=>{throw Error('unexpected checkpoint');},nonce:()=>String(++count)});
+  const result=ctl.prepare(scope);assert.equal(result.ready,false);assert.equal(JSON.stringify(result).includes('secret-device-token'),false);
+  return {result,ctl,scope,count};
+ }
+ for(const reason of ['RECOVERY_LOADING','RECOVERY_WRITE_PENDING','RECOVERY_JOURNAL_PENDING','INSTRUMENT_UI_BUSY','RUNTIME_BUSY']){
+  const {result,count}=refusal({reason});assert.equal(result.targetReason,reason);assert.equal(result.targetRetryable,true);assert.equal(count,2);
+ }
+ for(const reason of ['OWNER_SCOPE','RECOVERY_UNAVAILABLE','RECOVERY_FAILED','RECOVERY_PENDING_OTHER_PROJECT','UNARCHIVED_RUN','AI_SESSION','EDITOR_TRANSACTION','UNDO_HISTORY','DIRTY_DRAFT','FOCUSED_EDIT']){
+  const {result}=refusal({reason});assert.equal(result.targetReason,reason);assert.equal(result.targetRetryable,false);
+ }
+ for(const opts of [{reason:'secret-device-token'},{reason:'RUNTIME_BUSY',pluginId:'unrelated-plugin'},{reason:'RUNTIME_BUSY',ready:true},{throws:true}]){
+  const {result}=refusal(opts);assert.equal(result.targetReason,undefined);assert.equal(result.targetRetryable,undefined);
+ }
+ let permitsRelease=false;
+ const {result,ctl,scope,count}=refusal({reason:'RUNTIME_BUSY',release:()=>{if(!permitsRelease)throw Error('secret-device-token');return true;}});
+ assert.equal(result.state,'reconcile-required');assert.equal(result.targetReason,'RUNTIME_BUSY');assert.equal(result.targetRetryable,false);assert.equal(count,1);
+ assert.equal(ctl.prepare(scope).reason,'main-owner-not-current');
+ permitsRelease=true;assert.equal(ctl.release({owner:scope,leaseId:result.leaseId}).state,'released');
+});
+
+test('known transient blocker survives native-held release failure but new admission needs exact abort and release',()=>{
+ const provider={pluginId:'builtin.connectivity-center',version:'1.2.12'},status={pluginId:'builtin.status-monitor',version:'1'},w={schema:1,owner,provider,leaseId:'native-zero',resourceEpoch:1,counts:{tcpSessions:0,tcpOperations:0,smbOperations:0,mcpServers:0,mcpClients:0,mcpRequests:0,aiRequests:0,other:0}};
+ for(const [blocked,code,retryable] of [[owner,'RECOVERY_LOADING',true],[owner,'DIRTY_DRAFT',false],[status,'STATUS_POLL_INFLIGHT',true],[status,'secret-credential-text',false]]){
+  let nativeAborted=false,block=true,seq=0,unlocks=0;
+  const foundation={prepareMainHotUpdate:request=>({ready:true,owner:request,connectivityWitness:w,verify:()=>true,release:()=>nativeAborted})};
+  const target={hotUpdateReady:()=>true,commitHotUpdate:()=>true,publishHotUpdate:()=>true,rollbackHotUpdate:()=>true,prepareHotUpdate:req=>block&&blocked===owner?{ready:false,reason:code,details:'secret-credential-text'}:{ready:true,owner:req,release:()=>true}};
+  const monitor={prepareMainHotUpdate:req=>block&&blocked===status?{ready:false,reason:code,details:'secret-credential-text'}:{ready:true,owner:req,release:()=>true}};
+  const rows=[{id:provider.pluginId,version:provider.version,definition:{},instance:foundation},{id:status.pluginId,version:status.version,definition:{},instance:monitor},{id:owner.pluginId,version:owner.version,definition:{},instance:target}];
+  const ctl=createMain({readOwner:()=>owner,inspectActive:()=>rows,lock:()=>()=>{unlocks++;return true;},freeze:()=>()=>{},capture:()=>{throw Error('not idle');},nonce:()=>String(++seq),verifyConnectivity:()=>true});
+  const deferred=ctl.prepare(owner);assert.equal(deferred.state,'reconcile-required');assert.equal(deferred.blockedPluginId,blocked.pluginId);assert.equal(deferred.retryAfterNativeAbort,retryable?true:undefined);assert.equal(deferred.targetRetryable||deferred.providerRetryable||false,false);
+  assert.equal(JSON.stringify(deferred).includes('secret-credential-text'),false);
+  assert.equal(ctl.prepare(owner).reason,'main-owner-not-current');assert.equal(unlocks,0);
+  assert.equal(ctl.release({owner,leaseId:'wrong'}).state,'stale');assert.equal(ctl.release({owner,leaseId:deferred.leaseId}).state,'reconcile-required');assert.equal(unlocks,0);
+  nativeAborted=true;assert.equal(ctl.release({owner,leaseId:deferred.leaseId}).state,'released');assert.equal(unlocks,1);
+  // Fresh native admission: same owner, new exact lease after state changed.
+  block=false;const fresh=ctl.prepare(owner);assert.equal(fresh.ready,true);assert.notEqual(fresh.leaseId,deferred.leaseId);assert.equal(ctl.release({owner,leaseId:fresh.leaseId}).state,'released');
+ }
+});
+test('status monitor poll reason is retryable only for exact finite provider and clean release',()=>{
+ let code='STATUS_POLL_INFLIGHT',seq=0;
+ const target={hotUpdateReady:()=>true,commitHotUpdate:()=>true,publishHotUpdate:()=>true,rollbackHotUpdate:()=>true,prepareHotUpdate:req=>({ready:true,owner:req,release:()=>true})};
+ const status={id:'builtin.status-monitor',version:'1',definition:{},instance:{prepareMainHotUpdate:()=>({ready:false,reason:code})}};
+ const rows=[{id:owner.pluginId,version:owner.version,definition:{},instance:target},status];
+ const ctl=createMain({readOwner:()=>owner,inspectActive:()=>rows,lock:()=>()=>true,freeze:()=>()=>{},capture:()=>{},nonce:()=>String(++seq)});
+ const poll=ctl.prepare(owner);assert.equal(poll.reason,'deferred-active');assert.equal(poll.providerId,status.id);assert.equal(poll.providerReason,code);assert.equal(poll.providerRetryable,true);assert.equal(poll.retryAfterNativeAbort,undefined);
+ code='secret';const unknown=ctl.prepare(owner);assert.equal(unknown.blockedPluginId,status.id);assert.equal(unknown.providerReason,undefined);assert.equal(unknown.providerRetryable,undefined);assert.equal(JSON.stringify(unknown).includes('secret'),false);
+});
+
+test('connected main preflight checks logical acquisition first, never freezes project or provider while measuring between exchanges',()=>{
+ let active=true,heldTarget=false,heldProvider=false,locked=false,frozen=false,nativeReads=0,logicalStarts=0,seq=0,providerCalls=0;
+ const provider={pluginId:'builtin.connectivity-center',version:'1.2.12'},target={hotUpdateReady:()=>true,commitHotUpdate:()=>true,publishHotUpdate:()=>true,rollbackHotUpdate:()=>true,
+  prepareMainHotUpdatePreflight:o=>{if(active)return {ready:false,reason:'RUNTIME_BUSY'};heldTarget=true;return {ready:true,owner:o,preflightId:'target',verify:()=>heldTarget&&!active,release:()=>{heldTarget=false;return true;}};},
+  prepareHotUpdate:(o,id)=>{nativeReads++;assert.equal(id,'target');return {ready:false,reason:'RUNTIME_BUSY'};}};
+ const foundation={prepareMainHotUpdatePreflight:(o,{targetOwner})=>{providerCalls++;assert.equal(heldTarget,true);assert.equal(targetOwner.pluginId,owner.pluginId);heldProvider=true;return {ready:true,owner:o,preflightId:'provider',verify:()=>heldProvider,release:()=>{heldProvider=false;return true;}};},
+  prepareMainHotUpdate:()=>{nativeReads++;throw Error('not reserved');}};
+ const rows=[{id:provider.pluginId,version:provider.version,definition:{},instance:foundation},{id:owner.pluginId,version:owner.version,definition:{},instance:target}];
+ const ctl=createMain({readOwner:()=>owner,inspectActive:()=>rows,lock:()=>{locked=true;return()=>{locked=false;return true;}},freeze:()=>{frozen=true;return()=>{frozen=false;}},capture:()=>{throw Error('unexpected checkpoint');},nonce:()=>String(++seq)});
+ const busy=ctl.preflight(owner);assert.equal(busy.ready,false);assert.equal(busy.targetReason,'RUNTIME_BUSY');assert.equal(providerCalls,0);assert.equal(locked,false);assert.equal(frozen,false);assert.equal(nativeReads,0);
+ // Existing measurement is free to continue between actual TCP exchanges.
+ assert.equal(heldProvider,false);assert.equal(heldTarget,false);logicalStarts++;
+ active=false;const pre=ctl.preflight(owner);assert.equal(pre.ready,true);assert.equal(heldTarget&&heldProvider&&locked&&frozen,true);assert.equal(nativeReads,0);
+ assert.equal(ctl.prepare(owner).ready,false);assert.equal(ctl.prepare(owner,{preflightId:'wrong'}).reason,'main-preflight-not-current');assert.equal(ctl.cancelPreflight({owner,preflightId:'wrong'}).state,'stale');assert.equal(locked,true);
+ assert.throws(()=>ctl.checkpoint({owner,leaseId:pre.preflightId}),/stale/);
+ assert.equal(ctl.cancelPreflight(pre).state,'released');assert.equal(heldTarget||heldProvider||locked||frozen,false);assert.equal(ctl.cancelPreflight(pre).state,'released');assert.equal(logicalStarts,1);
+});
+test('connected main local preflight verifies all cooperative runtimes before global freeze and releases prior local gate on refusal',()=>{
+ let targetHeld=false,providerCalls=0,global=0,seq=0;
+ const target={hotUpdateReady:()=>true,commitHotUpdate:()=>true,publishHotUpdate:()=>true,rollbackHotUpdate:()=>true,prepareMainHotUpdatePreflight:o=>{targetHeld=true;return {ready:true,owner:o,preflightId:'t',verify:()=>targetHeld,release:()=>{targetHeld=false;return true;}};}};
+ const foundation={prepareMainHotUpdatePreflight:()=>{providerCalls++;return {ready:false,reason:'local-operations-in-flight'};}};
+ const rows=[{id:'builtin.connectivity-center',version:'1.2.12',definition:{},instance:foundation},{id:owner.pluginId,version:owner.version,definition:{},instance:target}];
+ const ctl=createMain({readOwner:()=>owner,inspectActive:()=>rows,lock:()=>{global++;return()=>true;},freeze:()=>()=>{},capture:()=>null,nonce:()=>String(++seq)});
+ const denied=ctl.preflight(owner);assert.equal(denied.providerReason,'local-operations-in-flight');assert.equal(providerCalls,1);assert.equal(targetHeld,false);assert.equal(global,0);
+});
+test('connected main exact preflight upgrade preserves native reservation through failed prepare until abort and release',()=>{
+ const f=oldFixture(),provider={pluginId:'builtin.connectivity-center',version:'1.2.12'},providerOwner={...owner,...provider},grant=witness.nativeGrant;
+ const connectivityWitness={schema:1,owner,provider,leaseId:'provider-lease',resourceEpoch:1,counts:{tcpSessions:1,tcpOperations:0,smbOperations:0,mcpServers:0,mcpClients:0,mcpRequests:0,aiRequests:0,other:0},allowedSession:grant};
+ const adoption={providerOwner,targetOwner:owner,leaseId:connectivityWitness.leaseId,session:{sessionId:grant.sessionId,owner:owner.pluginId,settings:{host:'fixture',port:1234}}};
+ let targetHeld=false,providerHeld=false,nativeReserved=false,nativeAborted=false,upgradeFails=true,locked=false,seq=0,targetUpgrade=0;
+ f.instance.prepareMainHotUpdatePreflight=o=>{targetHeld=true;return {ready:true,owner:o,preflightId:'target-local',verify:()=>targetHeld,release:()=>{assert.equal(nativeReserved&&!nativeAborted,false);targetHeld=false;return true;}};};
+ f.instance.prepareHotUpdate=(o,id)=>{assert.equal(id,'target-local');assert.equal(nativeReserved,true);targetUpgrade++;if(upgradeFails)return {ready:false,reason:'RUNTIME_BUSY'};return {ready:true,owner:o,preflightId:id,connectionAdoption:clone(witness),verify:()=>targetHeld,release:()=>{assert.equal(nativeAborted,true);targetHeld=false;return true;}};};
+ const foundation={prepareMainHotUpdatePreflight:o=>{providerHeld=true;return {ready:true,owner:o,preflightId:'provider-local',verify:()=>providerHeld,release:()=>{assert.equal(nativeReserved&&!nativeAborted,false);providerHeld=false;return true;}};},
+ prepareMainHotUpdate:(o,id)=>{assert.equal(id,'provider-local');assert.equal(nativeReserved,true);return {ready:true,owner:o,preflightId:id,connectivityWitness,connectivityAdoption:adoption,verify:()=>providerHeld,release:()=>{if(!nativeAborted)return false;providerHeld=false;return true;}};}};
+ const rows=[{id:provider.pluginId,version:provider.version,definition:{},instance:foundation},{id:owner.pluginId,version:owner.version,definition:{},instance:f.instance}];
+ const ctl=createMain({readOwner:()=>owner,inspectActive:()=>rows,lock:()=>{locked=true;return()=>{locked=false;return true;}},freeze:()=>()=>{},capture:()=>({snapshot:{tabs:[{pluginState:projectState}]},verify:()=>true}),nonce:()=>String(++seq),verifyConnection:()=>true,verifyConnectivity:()=>true});
+ const local=ctl.preflight(owner);assert.equal(local.ready,true);nativeReserved=true;
+ const failed=ctl.prepare(owner,{preflightId:local.preflightId});assert.equal(failed.state,'reconcile-required');assert.equal(failed.targetReason,'RUNTIME_BUSY');assert.equal(failed.targetRetryable,false);assert.equal(failed.retryAfterNativeAbort,undefined);assert.equal(targetHeld&&providerHeld&&locked,true);
+ assert.equal(ctl.cancelPreflight(local).state,'stale');assert.equal(ctl.prepare(owner,{preflightId:local.preflightId}).reason,'main-preflight-not-current');assert.equal(targetUpgrade,1);assert.throws(()=>ctl.checkpoint(failed),/stale/);
+ nativeAborted=true;assert.equal(ctl.release({owner,leaseId:failed.leaseId}).state,'released');assert.equal(targetHeld||providerHeld||locked,false);
+ nativeReserved=false;nativeAborted=false;upgradeFails=false;
+ const next=ctl.preflight(owner);assert.equal(next.ready,true);nativeReserved=true;
+ const prep=ctl.prepare(owner,{preflightId:next.preflightId});assert.equal(prep.ready,true);assert.equal(prep.connectionAdoption.nativeGrant.sessionId,grant.sessionId);assert.equal(ctl.verifyCheckpoint(ctl.checkpoint(prep)),true);
+ nativeAborted=true;assert.equal(ctl.release(prep).state,'released');assert.equal(targetHeld||providerHeld||locked,false);
+});

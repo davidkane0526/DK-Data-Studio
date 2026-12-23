@@ -10,13 +10,13 @@ const equal=(a,b)=>canon(a)===canon(b);
 const copy=v=>JSON.parse(canon(v));
 const exactGrant=(a,b)=>!!a&&!!b&&a.sessionId===b.sessionId&&a.claimedPluginId===b.claimedPluginId&&a.token===b.token;
 const provider={pluginId:providerId,version:providerVersion};
-function create({authority,owner,nativeGrant,resourceSnapshot}){
- let source=null,targetWitness=null,providerWitness=null,candidate=null,providerReady=null,resourceEpoch=null,providerLeaseId=null,phase='unprepared';
+function create({authority,owner,nativeGrant,resourceSnapshot,requireAbortFirst=false}){
+ let source=null,targetWitness=null,providerWitness=null,candidate=null,providerReady=null,resourceEpoch=null,providerLeaseId=null,heldCounts=null,phase='unprepared';
  const idleResources=()=>{const x=resourceSnapshot(),counts=x?.counts;return !!counts&&counts.tcpSessions===1&&['tcpOperations','smbOperations','mcpServers','mcpClients','mcpRequests','aiRequests','other'].every(k=>counts[k]===0)&&Object.keys(counts).length===8;};
  function prepare(){
   if(source)return verifySource()===true?copy(source):null;
   if(!idleResources())return null;
-  source=authority.prepare(owner,nativeGrant);if(!source)return null;resourceEpoch=resourceSnapshot().resourceEpoch;providerLeaseId=crypto.randomUUID();
+  source=authority.prepare(owner,nativeGrant);if(!source)return null;const observed=resourceSnapshot();resourceEpoch=observed.resourceEpoch;heldCounts=copy(observed.counts);providerLeaseId=crypto.randomUUID();
   phase='held';return copy(source);
  }
  function verifySource(){return !!source&&idleResources()&&resourceSnapshot().resourceEpoch===resourceEpoch&&authority.verify(source)===true;}
@@ -36,11 +36,12 @@ function create({authority,owner,nativeGrant,resourceSnapshot}){
   targetWitness=copy(target);providerWitness=copy(foundation);return true;
  }
  function sourceDispatch(method){
-  const s=method==='prepare'?prepare():verifySource()?source:null;if(!s)return null;
+  const released=method==='release'&&phase==='aborted'&&requireAbortFirst&&source&&authority.allow(nativeGrant.sessionId,{owner,grant:nativeGrant})===true;
+  const s=released?source:method==='prepare'?prepare():verifySource()?source:null;if(!s)return null;
   return Object.freeze({
    owner:copy(owner),nativeGrant:copy(nativeGrant),leaseId:s.leaseId,...(targetWitness?{verifiedTarget:copy(targetWitness)}:{}),
-   connectivity:{schema:1,owner:copy(owner),provider,leaseId:providerLeaseId,resourceEpoch,counts:resourceSnapshot().counts,allowedSession:copy(nativeGrant)},
-   allowRelease:['prepare','release'].includes(method)
+   connectivity:{schema:1,owner:copy(owner),provider,leaseId:providerLeaseId,resourceEpoch,counts:released?copy(heldCounts):resourceSnapshot().counts,allowedSession:copy(nativeGrant)},
+   allowRelease:requireAbortFirst?!!released:['prepare','release'].includes(method)
   });
  }
  function reserve(descriptor){

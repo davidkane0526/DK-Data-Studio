@@ -36,30 +36,50 @@ function create({bootstrapFor,isReady,expectedUrl,nonce=crypto.randomUUID,timeou
    activityId:String(bootstrap.activityId||''),sessionId:doc.sessionId,documentGeneration:doc.documentGeneration,version:String(bootstrap.pluginWindow?.version||'')};
   return OWNER_FIELDS.every(k=>scope[k])&&(!doc.seed||sameOwner(doc.seed,scope))?scope:null;
  }
- function reserved(win){return records.has(win);}
+ function reserved(win){return records.get(win)?.nativeHeld===true;}
+ function localPending(win){return !!records.get(win)?.preflight;}
+ function restoreOrdinary(win,{owner:expectedOwner,preflightId,leaseId}={}){
+  const row=records.get(win);if(!row?.preflight||row.request||!row.nativeHeld||!sameOwner(owner(win),expectedOwner)||!sameOwner(row.owner,expectedOwner)||row.preflightId!==preflightId)return false;
+  if(row.leaseId){if(row.leaseId!==leaseId||!['leased','reconcile-required'].includes(row.phase))return false;row.phase='local-release-ready';}
+  else{if(leaseId!=null||!['preflight-native-refused','preflight-prepare-refused'].includes(row.phase))return false;row.phase='local-cancel-ready';}
+  row.nativeHeld=false;return true;
+ }
  const bounded=value=>typeof value==='string'?value.replace(/[\u0000-\u001f]/g,' ').slice(0,240):undefined;
- function status(win){const row=records.get(win),last=lastStatus.get(win);return {phase:row?.phase||last?.phase||'idle',reserved:!!row,reason:last?.reason,error:last?.error};}
+ function status(win){const row=records.get(win),last=lastStatus.get(win);return {phase:row?.phase||last?.phase||'idle',reserved:reserved(win),localPending:localPending(win),requestPending:!!row?.request,reason:last?.reason,error:last?.error};}
  function call(win,method,args={}){
   const scope=owner(win);
-  if(!scope||!['prepare','checkpoint','verifyCheckpoint','release'].includes(method))return Promise.resolve(null);
+  if(!scope||!['preflight','cancelPreflight','prepare','checkpoint','verifyCheckpoint','release'].includes(method))return Promise.resolve(null);
   let row=records.get(win);
-  if(method==='prepare'){
+  if(method==='preflight'){
    if(row)return Promise.resolve(null);
-   row={owner:scope,bootstrap:bootstrapFor(win),phase:'preparing',leaseId:null,request:null};records.set(win,row);lastStatus.delete(win);
-  }else if(!row||row.request||!sameOwner(row.owner,scope)||bootstrapFor(win)!==row.bootstrap||!row.leaseId||args.leaseId!==row.leaseId||(row.phase==='reconcile-required'&&method!=='release'))return Promise.resolve(null);
+   row={owner:scope,bootstrap:bootstrapFor(win),phase:'local-preflight',leaseId:null,request:null,preflight:true,preflightId:null,nativeHeld:false};records.set(win,row);lastStatus.delete(win);
+  }else if(method==='prepare'){
+   if(args.preflightId){
+    if(!row?.preflight||row.request||row.nativeHeld||row.phase!=='preflight-ready'||row.preflightId!==args.preflightId||!sameOwner(row.owner,scope)||bootstrapFor(win)!==row.bootstrap)return Promise.resolve(null);
+    row.phase='preparing';row.nativeHeld=true;
+   }else{
+    if(row)return Promise.resolve(null);
+    row={owner:scope,bootstrap:bootstrapFor(win),phase:'preparing',leaseId:null,request:null,nativeHeld:true};records.set(win,row);lastStatus.delete(win);
+   }
+  }else if(method==='cancelPreflight'){
+   if(!row?.preflight||row.request||row.nativeHeld||row.leaseId||!sameOwner(row.owner,scope)||bootstrapFor(win)!==row.bootstrap||!row.preflightId||args.preflightId!==row.preflightId||!['preflight-ready','local-cancel-ready','local-reconcile-required'].includes(row.phase))return Promise.resolve(null);
+  }else if(!row||row.request||!sameOwner(row.owner,scope)||bootstrapFor(win)!==row.bootstrap||!row.leaseId||args.leaseId!==row.leaseId||(row.phase==='reconcile-required'&&method!=='release')||(row.preflight&&method==='release'&&row.nativeHeld))return Promise.resolve(null);
   let witness=null;
-  if(dispatchWitness){try{witness=dispatchWitness(win,method,scope);}catch{}if(!witness){if(method==='prepare')records.delete(win);else row.phase='reconcile-required';lastStatus.set(win,{phase:method==='prepare'?'idle':'reconcile-required',reason:'native-resources-busy'});return Promise.resolve(method==='prepare'?{ready:false,reason:'native-resources-busy'}:null);}}
+  if(dispatchWitness&&!['preflight','cancelPreflight'].includes(method)){try{witness=dispatchWitness(win,method,scope);}catch{}if(!witness){
+   if(method==='prepare'&&row.preflight){row.phase='preflight-native-refused';lastStatus.set(win,{phase:row.phase,reason:'native-resources-busy'});return Promise.resolve({ready:false,reason:'native-resources-busy'});}
+   if(method==='prepare')records.delete(win);else row.phase=row.preflight&&!row.nativeHeld?'local-reconcile-required':'reconcile-required';lastStatus.set(win,{phase:method==='prepare'?'idle':row.phase,reason:'native-resources-busy'});return Promise.resolve(method==='prepare'?{ready:false,reason:'native-resources-busy'}:null);
+  }}
   const requestId=nonce();row.request=requestId;
   return new Promise(resolve=>{
    const pending={win,row,method,resolve,expired:false,timer:null};
    pending.timer=setTimeout(()=>{
     // The child might already own the lease even though the reply is late.
     // Hold the reservation; never rehydrate/close on unknown outcome.
-    pending.expired=true;row.phase='reconcile-required';lastStatus.set(win,{phase:row.phase,reason:'native-owner-timeout'});resolve(null);
+    pending.expired=true;row.phase=row.preflight&&!row.nativeHeld?'local-reconcile-required':'reconcile-required';lastStatus.set(win,{phase:row.phase,reason:'native-owner-timeout'});resolve(null);
    },timeoutMs);
    requests.set(requestId,pending);
    try{win.webContents.send('windows:activityHotOwnerRequest',{requestId,method,owner:scope,checkpointIdle:true,witness,args:{...args,owner:scope}});}
-   catch{clearTimeout(pending.timer);requests.delete(requestId);row.request=null;row.phase='reconcile-required';resolve(null);}
+   catch{clearTimeout(pending.timer);requests.delete(requestId);row.request=null;row.phase=row.preflight&&!row.nativeHeld?'local-reconcile-required':'reconcile-required';resolve(null);}
   });
  }
  function reply(event,payload={}){
@@ -71,21 +91,30 @@ function create({bootstrapFor,isReady,expectedUrl,nonce=crypto.randomUUID,timeou
   clearTimeout(pending.timer);requests.delete(row.request);row.request=null;
   const result=payload.result;
   lastStatus.set(win,{phase:row.phase,reason:bounded(result?.reason),error:bounded(result?.error)});
-  if(method==='prepare'){
+  if(method==='preflight'){
+   if(result?.ready===true&&sameOwner(result.owner,row.owner)&&typeof result.preflightId==='string'&&result.preflightId){
+    row.preflightId=result.preflightId;row.phase=pending.expired?'local-reconcile-required':'preflight-ready';
+   }else if(result?.ready===false&&result.state==='reconcile-required'&&sameOwner(result.owner,row.owner)&&typeof result.preflightId==='string'&&result.preflightId){
+    row.preflightId=result.preflightId;row.phase='local-reconcile-required';
+   }else if(result?.ready===false&&result.state!=='reconcile-required')records.delete(win);
+   else row.phase='local-reconcile-required';
+  }else if(method==='cancelPreflight'){
+   if(result?.state==='released'){row.phase='released';records.delete(win);}else row.phase='local-reconcile-required';
+  }else if(method==='prepare'){
    if(result?.ready===true&&sameOwner(result.owner,row.owner)&&typeof result.leaseId==='string'&&result.leaseId){
     row.leaseId=result.leaseId;row.phase=pending.expired?'reconcile-required':'leased';
    }else if(result?.ready===false&&result.state==='reconcile-required'&&sameOwner(result.owner,row.owner)&&typeof result.leaseId==='string'&&result.leaseId){
     row.leaseId=result.leaseId;row.phase='reconcile-required';
-   }else if(result?.ready===false&&result.state!=='reconcile-required'){records.delete(win);}
+   }else if(result?.ready===false&&result.state!=='reconcile-required'){if(row.preflight)row.phase='preflight-prepare-refused';else records.delete(win);}
    else row.phase='reconcile-required';
   }else if(method==='release'){
-   if(result?.state==='released'){row.phase='released';records.delete(win);}else row.phase='reconcile-required';
+   if(result?.state==='released'){row.phase='released';records.delete(win);}else row.phase=row.preflight&&!row.nativeHeld?'local-reconcile-required':'reconcile-required';
   }else if(method==='checkpoint'){
    if(!sameOwner(result?.owner,row.owner)||result.leaseId!==row.leaseId||!result.receipt)row.phase='reconcile-required';
   }else if(method==='verifyCheckpoint'&&result!==true)row.phase='reconcile-required';
-  if(!pending.expired)pending.resolve(row.phase==='reconcile-required'?null:result);
+  if(!pending.expired)pending.resolve((row.phase==='reconcile-required'||row.phase==='local-reconcile-required')&&!row.preflight?null:result);
   return true;
  }
- return Object.freeze({owner,reserved,status,call,reply,revoke,leaseFor:win=>records.get(win)?.leaseId||null});
+ return Object.freeze({owner,reserved,localPending,restoreOrdinary,status,call,reply,revoke,leaseFor:win=>records.get(win)?.leaseId||null,preflightFor:win=>records.get(win)?.preflightId||null});
 }
 module.exports=Object.freeze({create,sameOwner});
