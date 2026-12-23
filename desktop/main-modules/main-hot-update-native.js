@@ -75,14 +75,16 @@ function create({BrowserWindow,mainWindow,entry,preload,appRoot,ownerTransport,r
  function sameSnapshot(snapshot,checkpoint){try{return workspaceDigest(snapshot)===checkpoint.digest&&canonical(snapshot)===canonical(checkpoint.snapshot);}catch{return false;}}
  function receiveReady(event,receipt,preview){
   const row=record(event),d=row?.descriptor;
-  if(!exact(event,row)||!row.bootstrapRead||(d.phase==='preview')!==preview||
-   !['staged','ready'].includes(row.phase)||receipt?.ticket!==d.ticket||!sameOwner(receipt.owner,d.owner)||
-   receipt.checkpointReceipt!==d.checkpoint.receipt||receipt.workspaceDigest!==d.checkpoint.digest||receipt.packageDigest!==d.pending.packageDigest||
-   !sameSnapshot(receipt.snapshot,d.checkpoint))return false;
-  if(!preview&&(receipt.restored!==true||(d.phase==='rollback'&&receipt.rollbackOfTicket!==d.rollbackOfTicket)))return false;
-  if(!preview&&d.connectivityLeaseId&&connectionHooks?.verifyReady(receipt.providerReady)!==true)return false;
+  const refuse=reason=>{if(row)row.readyFailure=reason;return false;};
+  if(!exact(event,row)||!row.bootstrapRead)return refuse('READY_DOCUMENT');
+  if((d.phase==='preview')!==preview||!['staged','ready'].includes(row.phase))return refuse('READY_PHASE');
+  if(receipt?.ticket!==d.ticket||!sameOwner(receipt.owner,d.owner))return refuse('READY_OWNER');
+  if(receipt.checkpointReceipt!==d.checkpoint.receipt||receipt.workspaceDigest!==d.checkpoint.digest||receipt.packageDigest!==d.pending.packageDigest)return refuse('READY_DIGEST');
+  if(!sameSnapshot(receipt.snapshot,d.checkpoint))return refuse('READY_SNAPSHOT');
+  if(!preview&&(receipt.restored!==true||(d.phase==='rollback'&&receipt.rollbackOfTicket!==d.rollbackOfTicket)))return refuse('READY_RESTORE');
+  if(!preview&&d.connectivityLeaseId&&connectionHooks?.verifyReady(receipt.providerReady)!==true)return refuse('READY_PROVIDER');
   if(row.ready)return true;
-  row.ready=clone(receipt);row.phase='ready';
+  row.ready=clone(receipt);row.readyFailure=null;row.phase='ready';
   if(row.wait){clearTimeout(row.wait.timer);row.wait.resolve(row.ready);row.wait=null;}
   return true;
  }
@@ -115,16 +117,17 @@ function create({BrowserWindow,mainWindow,entry,preload,appRoot,ownerTransport,r
   let ok=await decision(row,method);if(!ok&&!row.invalid)ok=await decision(row,method);return ok;
  }
  async function settle(row){
-  const d=row.descriptor,meta=info(row);
-  if(!row.ready||row.invalid||!sameOwner(registry.currentOwner(d.owner),d.owner))return false;
-  if(!await runDecision(row,'commit')||!await runDecision(row,'publish'))return false;
-  if(d.connectivityLeaseId&&connectionHooks?.acknowledgeProvider(row.providerAck)!==true)return false;
-  if(!registry.arm(d.owner,meta))return false;
-  if(!await runDecision(row,'affirm'))return false;
-  if(await beforeFinalize({phase:d.phase,owner:d.owner,packageDigest:d.pending.packageDigest})!==true)return false;
-  if(publicationHooks&&publicationHooks.arm(publicationContext(row,'local-publication-ack'))!==true)return false;
+  const d=row.descriptor,meta=info(row),refuse=reason=>{row.settleFailure=reason;return false;};
+  if(!row.ready||row.invalid||!sameOwner(registry.currentOwner(d.owner),d.owner))return refuse('SETTLE_OWNER');
+  if(!await runDecision(row,'commit'))return refuse('SETTLE_LOCAL_COMMIT');
+  if(!await runDecision(row,'publish'))return refuse('SETTLE_LOCAL_PUBLISH');
+  if(d.connectivityLeaseId&&connectionHooks?.acknowledgeProvider(row.providerAck)!==true)return refuse('SETTLE_PROVIDER');
+  if(!registry.arm(d.owner,meta))return refuse('SETTLE_NATIVE_ARM');
+  if(!await runDecision(row,'affirm'))return refuse('SETTLE_NATIVE_AFFIRM');
+  if(await beforeFinalize({phase:d.phase,owner:d.owner,packageDigest:d.pending.packageDigest})!==true)return refuse('SETTLE_BEFORE_FINALIZE');
+  if(publicationHooks&&publicationHooks.arm(publicationContext(row,'local-publication-ack'))!==true)return refuse('SETTLE_GLOBAL_ARM');
   try{registry.finalize(d.owner,meta);}catch(error){if(!registry.authorityAllows(d.owner,row.publicationId))throw error;}
-  if(!registry.authorityAllows(d.owner,row.publicationId))return false;
+  if(!registry.authorityAllows(d.owner,row.publicationId))return refuse('SETTLE_NATIVE_AUTHORITY');
   if(publicationHooks&&publicationHooks.finalize(publicationContext(row,'native-publication'))!==true)throw Error('Signed global selection requires reconciliation.');
   if(await commitSelection({owner:d.owner,previousOwner:d.previousOwner,packageDigest:d.pending.packageDigest,pkg:clone(row.pkg),phase:d.phase})!==true)throw Error('Main durable selection requires installed-package reconciliation.');
   if(d.connectivityLeaseId){
@@ -224,7 +227,8 @@ function create({BrowserWindow,mainWindow,entry,preload,appRoot,ownerTransport,r
     target=rowFor(mainWindow,descriptor('rollback',oldOwner,checkpoint,oldPending,{rollbackOfTicket:transactionTicket}));
     if(!registry.beginMainRollback(failed.descriptor.owner,target.descriptor.owner,info(failed),info(target)))throw Error('Startup rollback reservation unavailable.');
    }
-   if(!await loadRow(target)||!await settle(target))throw Error('Startup exact project restoration not acknowledged.');
+   if(!await loadRow(target))throw Error('Startup candidate Ready not acknowledged: '+(target.readyFailure||'READY_TIMEOUT'));
+   if(!await settle(target))throw Error('Startup exact publication not acknowledged: '+(target.settleFailure||'SETTLE_UNKNOWN'));
    return {state:'recovered',owner:target.descriptor.owner};
   }catch(error){return {state:'reconcile-required',error:String(error)};}
  }

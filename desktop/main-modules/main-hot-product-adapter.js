@@ -109,7 +109,7 @@ function create({app,appRoot,BrowserWindow,ipcMain,primary,lookupExternal,listEx
   if(result.state!=='recovered')throw Error('Actual signed startup restore failed: '+JSON.stringify(result));
   startupResult=result;return result;
  }
- return Object.freeze({mode,external,apply,certifyHotSocket,recoveryResult:()=>startupResult,credentialFor,loadWindow,protectWindow:win=>{isolatedSession(win.webContents.session,appRoot);win.webContents.setWindowOpenHandler(()=>({action:'deny'}));win.webContents.on('will-navigate',event=>event.preventDefault());},ownerReply:(e,p)=>transport?.reply(e,p),bootstrap:e=>active?.nativeBootstrap(e)||null,previewReady:(e,p)=>active?.previewReady(e,p)||false,ready:(e,p)=>active?.ready(e,p)||false,decisionReply:(e,p)=>active?.decisionReply(e,p)||false});
+ return Object.freeze({mode,external,apply,certifyHotSocket,recoveryResult:()=>startupResult,credentialFor,loadWindow,protectWindow:win=>{if(officialFixture)win.webContents.on('console-message',(_event,details,message)=>{const value=typeof details?.message==='string'?details.message:typeof message==='string'?message:'';if(/\[DKDS startup\]|hot.update|restore|recovery|invalid/i.test(value))console.log('SIGNED SYNTHETIC RENDERER:',value.slice(0,300));});isolatedSession(win.webContents.session,appRoot);win.webContents.setWindowOpenHandler(()=>({action:'deny'}));win.webContents.on('will-navigate',event=>event.preventDefault());},ownerReply:(e,p)=>transport?.reply(e,p),bootstrap:e=>active?.nativeBootstrap(e)||null,previewReady:(e,p)=>active?.previewReady(e,p)||false,ready:(e,p)=>active?.ready(e,p)||false,decisionReply:(e,p)=>active?.decisionReply(e,p)||false});
 }
 function offlineEntry(env){
  const {app,BrowserWindow,ipcMain,primary,get,set,planFor,commit}=env;
