@@ -83,9 +83,20 @@ app.whenReady().then(async()=>{
  const port=await wait('local simulator',()=>server.address()?.port);
  const sessionId=await evaluate(wc,`DKDSCapabilities.invoke('network.tcp.interactive','open',{settings:{host:'127.0.0.1',port:${port},networkMode:'auto',interfaceName:'',localAddress:'127.0.0.1'},owner:''}).then(r=>r.sessionId)`);
  assert.equal(typeof sessionId,'string');
- const buttonSource=`(()=>{const candidates=[...document.querySelectorAll('button')].filter(b=>!b.disabled&&b.getClientRects().length&&['连接','Connect'].includes(b.textContent.trim()));if(candidates.length!==1)return {count:candidates.length};candidates[0].click();return {count:1};})()`;
- assert.equal((await evaluate(wc,buttonSource)).count,1,'exact visible DKTS Connect toolbar control required');
- await wait('actual DKTS identified connected toolbar',()=>evaluate(wc,`[...document.querySelectorAll('button')].some(b=>!b.disabled&&b.getClientRects().length&&['已识别','Identified'].includes(b.textContent.trim()))`));
+ // The real Core toolbar contributor has the exact id and owner data.
+ // Context overflow is storage; if the button is moved there, use the
+ // visible Core "更多功能" popup rather than clicking a hidden control.
+ await evaluate(wc,`DKDSPlugins.workspace.setSuper('${id}')`);
+ const control=await wait('actual DKTS toolbar contribution',()=>evaluate(wc,`(()=>{const b=document.getElementById('dkts-workspace-connect');if(!b||b.dataset.pluginId!=='${id}'||b.dataset.pluginActivity!=='${activity}'||b.disabled)return null;return {id:b.id,label:b.textContent.trim(),visible:!!b.getClientRects().length,parent:b.parentElement?.id,classes:b.className};})()`));
+ console.log('ACTUAL DKTS CONNECT CONTROL:',JSON.stringify(control));assert.ok(['连接','Connect'].includes(control.label));
+ if(control.visible){assert.equal(await evaluate(wc,`(()=>{const b=document.getElementById('dkts-workspace-connect');if(!b||!b.getClientRects().length||b.disabled)return false;b.click();return true;})()`),true);}
+ else{
+  assert.equal(control.parent,'contextOverflowMenu');
+  assert.equal(await evaluate(wc,`(()=>{const trigger=document.getElementById('contextOverflowBtn');if(!trigger||!trigger.getClientRects().length||trigger.disabled)return false;trigger.click();return true;})()`),true);
+  const clicked=await wait('actual visible Core overflow Connect item',()=>evaluate(wc,`(()=>{const b=document.getElementById('dkts-workspace-connect'),label=b?.textContent.trim();const items=[...document.querySelectorAll('[role=menuitem],button')].filter(e=>e.id!=='dkts-workspace-connect'&&!e.disabled&&e.getClientRects().length&&e.textContent.trim()===label);const distinct=items.filter(e=>!items.some(other=>other!==e&&e.contains(other)));if(distinct.length!==1)return null;distinct[0].click();return true;})()`));assert.equal(clicked,true);
+ }
+ const identified=`(()=>{const b=document.getElementById('dkts-workspace-connect');return !!b&&b.dataset.pluginId==='${id}'&&['已识别','Identified'].includes(b.textContent.trim());})()`;
+ await wait('actual DKTS identified connected toolbar',()=>evaluate(wc,identified));
  const providerBefore=await evaluate(wc,`DKDSCapabilities.invoke('network.tcp.interactive','current',{})`);assert.equal(providerBefore.owner,id);assert.equal(providerBefore.sessionId,sessionId);
  assert.equal(connections,1);assert.deepEqual(unexpected,[]);assert.ok(requests.includes('*IDN?')&&requests.includes('*OPT?')&&requests.includes('EX SystemUtil instrumentinfo(,4096,)')&&requests.includes('DE'));
  console.log('ACTUAL DKTS LOCAL SIM IDENTIFIED: same single native session, actual identity/inventory handshake only.');
@@ -97,7 +108,7 @@ app.whenReady().then(async()=>{
  await wait('exact native publication and live startup',()=>evaluate(wc,'electronAPI.isMainHotUpdateLive()&&!document.body.inert'));
  const version=mode==='rollback'?'0.8.264':'0.8.265';assert.equal(await evaluate(wc,`DKDSPlugins.manager.get('${id}').version`),version);
  const providerAfter=await evaluate(wc,`DKDSCapabilities.invoke('network.tcp.interactive','current',{})`);assert.equal(providerAfter.owner,id);assert.equal(providerAfter.sessionId,sessionId);assert.equal(connections,1);assert.deepEqual(unexpected,[]);
- assert.ok(await evaluate(wc,`[...document.querySelectorAll('button')].some(b=>!b.disabled&&b.getClientRects().length&&['已识别','Identified'].includes(b.textContent.trim()))`),'actual restored DKTS connected state');
+ assert.ok(await evaluate(wc,identified),'actual restored DKTS connected state');
  assert.deepEqual(await evaluate(wc,'DKDSKernel.call("project.list")'),beforeTabs);
  for(let i=0;i<seeded.length;i++)assert.deepEqual(await readCurrent(seeded[i]),before[i]);
  const installed=await evaluate(wc,'electronAPI.pluginExternalList()');assert.ok(installed.packages.some(p=>p.manifest.id===id&&p.manifest.version===version));
