@@ -29,9 +29,10 @@ async function begin(){
   return Object.freeze({preview:true});
  }
  if(typeof bridge.configureMainHotUpdateCandidate!=='function'||typeof bridge.reportMainHotUpdateReady!=='function'||typeof bridge.isMainHotUpdatePublished!=='function')throw Error('Main hot-update publication transport unavailable.');
- let controller=null,localApproved=false,nativeReleased=false,after=null,afterFailed=false;
+ let controller=null,localApproved=false,nativeReleased=false,after=null,afterFailed=false,liveEnabled=false;
+ const requiresLive=typeof bridge.configureMainHotUpdateLive==='function';
  const nativePublished=()=>{try{return bridge.isMainHotUpdatePublished()===true;}catch{return false;}};
- const staged=()=>{if(nativeReleased&&!nativePublished()){document.body.inert=true;nativeReleased=false;}const value=!controller||controller.staged()!==false||!localApproved||!nativeReleased||!nativePublished();state.mainHotUpdateStaged=value;return value;};
+ const staged=()=>{if(nativeReleased&&!nativePublished()){document.body.inert=true;nativeReleased=false;}const value=!controller||controller.staged()!==false||!localApproved||!nativeReleased||!nativePublished()||(requiresLive&&!liveEnabled);state.mainHotUpdateStaged=value;return value;};
  const assertWritable=()=>{if(staged())throw Error('Main candidate is not the published owner.');};
  const target=descriptor.owner.pluginId;
  const isRollback=descriptor.phase==='rollback';
@@ -40,9 +41,16 @@ async function begin(){
  function onNativePublished(){
   if(!nativePublished()){staged();return false;}
   if(afterFailed||!authorized()||!controller||controller.staged()!==false||!localApproved||!nativePublished())return false;
-  if(!nativeReleased){nativeReleased=true;state.mainHotUpdateStaged=false;try{after?.();document.body.inert=false;}catch(error){afterFailed=true;nativeReleased=false;state.mainHotUpdateStaged=true;document.body.inert=true;return false;}}
+  if(!nativeReleased){nativeReleased=true;if(!requiresLive)return finishLive();}
   return true;
  }
+ function finishLive(){
+  if(afterFailed||!authorized()||!nativeReleased||!nativePublished()||!controller||controller.staged()!==false||!localApproved)return false;
+  if(liveEnabled)return true;
+  liveEnabled=true;state.mainHotUpdateStaged=false;
+  try{after?.();document.body.inert=false;return true;}catch(error){afterFailed=true;liveEnabled=false;state.mainHotUpdateStaged=true;document.body.inert=true;return false;}
+ }
+ if(requiresLive&&bridge.configureMainHotUpdateLive(finishLive)!==true)throw Error('Main native live startup transport unavailable.');
  const host={hotUpdateStaged:staged,readHotUpdateCandidate:()=>coreDescriptor,
   registerHotUpdateCandidate(next){if(controller)throw Error('Main candidate controller already registered.');controller=next;bridge.configureMainHotUpdateCandidate(next,onNativePublished);},
   releaseHotUpdateCandidate:()=>{localApproved=true;return true;},

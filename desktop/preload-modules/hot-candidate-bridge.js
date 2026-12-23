@@ -54,6 +54,6 @@ function createBridge(ipcRenderer){
   if(!descriptor||!controller||receipt?.ticket!==descriptor.ticket||!same(receipt.owner,descriptor.owner))return Promise.resolve(false);
   return ipcRenderer.invoke('windows:hotCandidateReady',receipt);
  }
- return Object.freeze({getActivityWindowBootstrap,currentHotUpdateCandidate:()=>descriptor,isHotUpdateCandidatePublished:()=>nativePublished,configureHotUpdateCandidate,reportHotUpdateCandidateReady});
+ return Object.freeze({getActivityWindowBootstrap,currentHotUpdateCandidate:()=>descriptor,isHotUpdateCandidatePublished:()=>nativePublished,currentHotUpdatePublication:()=>nativePublished?publicationId:null,configureHotUpdateCandidate,reportHotUpdateCandidateReady});
 }
 module.exports=Object.freeze({createBridge});

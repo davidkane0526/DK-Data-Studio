@@ -53,6 +53,7 @@ app.whenReady().then(async()=>{
  ipcMain.handle('windows:mainHotUpdateReady',(event,payload)=>activeService?.ready(event,payload)||false);
  ipcMain.on('windows:mainHotUpdateDecisionReply',(event,payload)=>activeService?.decisionReply(event,payload));
  ipcMain.on('windows:mainHotUpdatePublicationReply',(event,payload)=>activeService?.decisionReply(event,payload));
+ ipcMain.on('windows:mainHotUpdateLiveReply',(event,payload)=>activeService?.decisionReply(event,payload));
  ipcMain.handle('proof:mainWriteAllowed',event=>activeService?.canWrite(event)||false);
  const oldPkg=registry.stagePackage(pkg('1.0.0')),badPkg=registry.stagePackage(pkg('2.0.0',true)),goodPkg=registry.stagePackage(pkg('3.0.0'));
  async function runCase(label,pending,expectedState,expectedVersion){
@@ -102,7 +103,7 @@ app.whenReady().then(async()=>{
       capture:owner=>live()?.[owner.pluginId]??tabs.activeProjectTab()?.pluginState?.[owner.pluginId]??null,
       release:host.releaseHotUpdateCandidate,verifyWorkspace:host.verifyMainCandidateWorkspace});
      host.registerHotUpdateCandidate(controller);if(!candidate.restore())throw Error('Main candidate all-tab restore failed');
-     candidate.afterPublished(()=>{window.syntheticPublished=true;});
+     candidate.afterPublished(()=>{window.syntheticPublished=true;window.syntheticNativeLiveProbe=window.electronAPI.probeMainWriteAllowed();});
      await candidate.reportReady();
      window.proofMain=()=>({snapshot:tabs.readRestoredMainHotUpdateSnapshot(false),staged:candidate.staged(),inert:document.body.inert,published:window.syntheticPublished===true,version:descriptor.owner.version});
      return {ready:true};
@@ -114,7 +115,7 @@ app.whenReady().then(async()=>{
   assert.equal(result.state,expectedState,JSON.stringify(result));assert.equal(result.owner.version,expectedVersion);
   assert.equal(main.webContents,wc);assert.equal(process.pid,pid);assert.equal(main.isDestroyed(),false);
   const restored=await wc.executeJavaScript('window.proofMain()');
-  assert.equal(restored.version,expectedVersion);assert.equal(restored.staged,false);assert.equal(restored.inert,false);assert.equal(restored.published,true);
+  assert.equal(restored.version,expectedVersion);assert.equal(restored.staged,false);assert.equal(restored.inert,false);assert.equal(restored.published,true);assert.equal(await wc.executeJavaScript('window.syntheticNativeLiveProbe'),true);
   assert.equal(workspaceDigest(restored.snapshot),workspaceDigest(original));
   assert.deepEqual(restored.snapshot,original);assert.equal(await wc.executeJavaScript('window.electronAPI.probeMainWriteAllowed()'),true);
   assert.equal(fs.readFileSync(sentinel,'utf8'),sentinelBytes);

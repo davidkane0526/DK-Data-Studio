@@ -6,7 +6,16 @@ const {createBridge:createCandidateBridge}=require('./hot-candidate-bridge');
 // Synthetic-only restricted preload: no general host API or physical service.
 function createMainBridge(ipcRenderer){
  const owner=createOwnerBridge(ipcRenderer);
- let descriptor=null,candidate=null,bootstrapPromise=null;
+ let descriptor=null,candidate=null,bootstrapPromise=null,liveHandler=null,liveAck=null;
+ const same=(a,b)=>!!a&&!!b&&['pluginId','ownerId','projectId','tabId','activityId','sessionId','documentGeneration','version'].every(k=>typeof a[k]==='string'&&a[k]===b[k]);
+ ipcRenderer.on('windows:mainHotUpdateLive',(_event,payload={})=>{
+  let result=false;
+  if(descriptor&&liveHandler&&payload.method==='live'&&payload.ticket===descriptor.ticket&&same(payload.owner,descriptor.owner)&&payload.checkpointReceipt===descriptor.checkpoint.receipt&&typeof payload.publicationId==='string'&&payload.publicationId&&candidate?.currentHotUpdatePublication()===payload.publicationId){
+   if(liveAck===payload.publicationId)result=true;
+   else if(liveAck===null){try{result=liveHandler()===true;if(result)liveAck=payload.publicationId;}catch{}}
+  }
+  ipcRenderer.send('windows:mainHotUpdateLiveReply',{...payload,result});
+ });
  const channels={
   'windows:hotCandidateDecision':'windows:mainHotUpdateDecision',
   'windows:hotCandidateDecisionReply':'windows:mainHotUpdateDecisionReply',
@@ -35,6 +44,8 @@ function createMainBridge(ipcRenderer){
   getMainHotUpdateBootstrap,currentMainHotUpdateCandidate:()=>candidate?.currentHotUpdateCandidate()||null,
   configureMainHotUpdateCandidate:(controller,published)=>candidate?.configureHotUpdateCandidate(controller,published)===true,
   isMainHotUpdatePublished:()=>candidate?.isHotUpdateCandidatePublished()===true,
+  configureMainHotUpdateLive:handler=>{if(liveHandler||typeof handler!=='function')return false;liveHandler=handler;return true;},
+  isMainHotUpdateLive:()=>liveAck!==null&&candidate?.currentHotUpdatePublication()===liveAck,
   reportMainHotUpdateReady:receipt=>candidate?.reportHotUpdateCandidateReady(receipt)||Promise.resolve(false),
   reportMainHotUpdatePreviewReady:receipt=>ipcRenderer.invoke('windows:mainHotUpdatePreviewReady',receipt)
  });

@@ -9,7 +9,7 @@ const clone=x=>JSON.parse(JSON.stringify(x));
 const canonical=x=>JSON.stringify(x,(_k,v)=>v&&typeof v==='object'&&!Array.isArray(v)?Object.fromEntries(Object.keys(v).sort().map(k=>[k,v[k]])):v);
 const workspaceDigest=x=>crypto.createHash('sha256').update(canonical(x)).digest('hex');
 const sameWorkspace=(a,b)=>['pluginId','ownerId','projectId','tabId','activityId'].every(k=>typeof a?.[k]==='string'&&a[k]===b?.[k]);
-function create({BrowserWindow,mainWindow,entry,preload,appRoot,ownerTransport,registry,allowSynthetic=()=>false,bootDocument=async()=>{},nonce=crypto.randomUUID,timeoutMs=5000}){
+function create({BrowserWindow,mainWindow,entry,preload,appRoot,ownerTransport,registry,allowSynthetic=()=>false,bootDocument=async()=>{},commitSelection=()=>true,nonce=crypto.randomUUID,timeoutMs=5000}){
  const records=new Map(),expected=pathToFileURL(entry);
  function record(event){return records.get(event?.sender?.id);}
  function exact(event,row){
@@ -81,7 +81,7 @@ function create({BrowserWindow,mainWindow,entry,preload,appRoot,ownerTransport,r
   const d=row.descriptor,requestId=nonce();
   return new Promise(resolve=>{
    row.pending={method,requestId,resolve,timer:setTimeout(()=>{row.pending=null;resolve(false);},timeoutMs)};
-   const channel=method==='affirm'?'windows:mainHotUpdatePublication':'windows:mainHotUpdateDecision';
+   const channel=method==='live'?'windows:mainHotUpdateLive':method==='affirm'?'windows:mainHotUpdatePublication':'windows:mainHotUpdateDecision';
    try{row.win.webContents.send(channel,{method,requestId,ticket:d.ticket,owner:d.owner,checkpointReceipt:d.checkpoint.receipt,publicationId:row.publicationId});}
    catch{clearTimeout(row.pending.timer);row.pending=null;resolve(false);}
   });
@@ -89,7 +89,7 @@ function create({BrowserWindow,mainWindow,entry,preload,appRoot,ownerTransport,r
  function decisionReply(event,payload={}){
   const row=record(event),pending=row?.pending,d=row?.descriptor;
   if(!exact(event,row)||!pending||payload.requestId!==pending.requestId||payload.method!==pending.method||payload.ticket!==d.ticket||
-    !sameOwner(payload.owner,d.owner)||payload.checkpointReceipt!==d.checkpoint.receipt||(pending.method==='affirm'&&payload.publicationId!==row.publicationId))return false;
+    !sameOwner(payload.owner,d.owner)||payload.checkpointReceipt!==d.checkpoint.receipt||(['affirm','live'].includes(pending.method)&&payload.publicationId!==row.publicationId))return false;
   clearTimeout(pending.timer);row.pending=null;pending.resolve(payload.result===true);return true;
  }
  function revoke(row){
@@ -107,7 +107,12 @@ function create({BrowserWindow,mainWindow,entry,preload,appRoot,ownerTransport,r
   if(!await runDecision(row,'affirm'))return false;
   try{registry.finalize(d.owner,meta);}catch(error){if(!registry.authorityAllows(d.owner,row.publicationId))throw error;}
   if(!registry.authorityAllows(d.owner,row.publicationId))return false;
-  row.published=true;row.phase='published';return true;
+  if(await commitSelection({owner:d.owner,previousOwner:d.previousOwner,packageDigest:d.pending.packageDigest,pkg:clone(row.pkg),phase:d.phase})!==true)throw Error('Main durable selection requires installed-package reconciliation.');
+  row.published=true;row.phase='published';
+  // Privileged startup can begin only after durable publication is confirmed.
+  // Losing the live acknowledgement is reconciliation, never blind rollback.
+  if(!await runDecision(row,'live'))throw Error('Main durable selection published; live startup acknowledgement unavailable.');
+  return true;
  }
  function canWrite(event){
   const row=record(event);
@@ -153,6 +158,8 @@ function create({BrowserWindow,mainWindow,entry,preload,appRoot,ownerTransport,r
     if(!sameOwner(registry.currentOwner(oldOwner),oldOwner))return {state:'reconcile-required',error:String(error)};
     const released=await release();return released?.state==='released'?{state:'rollback',error:String(error)}:{state:'reconcile-required',error:String(error)};
    }
+   // Durable finalization cannot be undone by a lost post-publication acknowledgement.
+   if(restore?.published||registry.authorityAllows(restore?.descriptor?.owner,restore?.publicationId))return {state:'reconcile-required',owner:restore?.descriptor?.owner,error:String(error)};
    // Old document no longer exists. Do not grant its stale authority even
    // momentarily; atomically reserve a fresh rollback document of old version.
    try{
@@ -164,6 +171,13 @@ function create({BrowserWindow,mainWindow,entry,preload,appRoot,ownerTransport,r
    }catch(recoveryError){return {state:'reconcile-required',error:String(recoveryError)};}
   }
  }
- return Object.freeze({apply,nativeBootstrap,previewReady:(e,p)=>receiveReady(e,p,true),ready:(e,p)=>receiveReady(e,p,false),decisionReply,canWrite});
+ function requestMode(event){
+  const row=record(event);
+  if(row){if(!exact(event,row))return 'denied';if(canWrite(event))return 'live';return exact(event,row)?'staged':'denied';}
+  if(event?.sender===mainWindow?.webContents&&ownerTransport.reserved?.(mainWindow))return 'held';
+  return 'ordinary';
+ }
+ function stagedExternal(event){const row=record(event);if(!exact(event,row)||requestMode(event)!=='staged')return null;return clone({manifest:row.pkg.manifest,files:row.pkg.files,packageGeneration:require('./plugin-hot-runtime').generation(row.pkg)});}
+ return Object.freeze({apply,requestMode,stagedExternal,nativeBootstrap,previewReady:(e,p)=>receiveReady(e,p,true),ready:(e,p)=>receiveReady(e,p,false),decisionReply,canWrite});
 }
 module.exports=Object.freeze({create,workspaceDigest});
