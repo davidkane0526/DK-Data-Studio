@@ -9,7 +9,7 @@ use windows::{
     Foundation::TypedEventHandler,
     Graphics::{Capture::{Direct3D11CaptureFrame,Direct3D11CaptureFramePool,GraphicsCaptureItem,GraphicsCaptureSession},
         DirectX::{DirectXPixelFormat,Direct3D11::IDirect3DDevice},SizeInt32},
-    Win32::{Foundation::{HWND,HMODULE,E_POINTER},Graphics::{
+    Win32::{Foundation::{HWND,HMODULE,S_OK},Graphics::{
         Direct3D::{D3D_DRIVER_TYPE_HARDWARE,D3D_DRIVER_TYPE_WARP},
         Direct3D11::{D3D11CreateDevice,ID3D11Device,ID3D11DeviceContext,ID3D11Texture2D,
             D3D11_CREATE_DEVICE_BGRA_SUPPORT,D3D11_CPU_ACCESS_READ,D3D11_MAP_READ,D3D11_MAPPED_SUBRESOURCE,
@@ -94,7 +94,7 @@ impl Capture{
         for _ in 0..2 {
             match self.pool.TryGetNextFrame(){
                 Ok(frame)=>{if let Some(previous)=latest.replace(frame){let _:windows::core::Result<()>=Direct3D11CaptureFrame::Close(&previous);}},
-                Err(error) if error.code()==E_POINTER=>break,
+                // TryGetNextFrame legitimately returns a null result when empty.\n                // windows-rs maps the successful null ABI to Err with S_OK.\n                // Do not swallow real failing HRESULTs.\n                Err(error) if error.code()==S_OK=>break,
                 Err(error)=>return Err(err(error)),
             }
         }
