@@ -105,7 +105,6 @@
       const current=def?core.pluginStateRow(def):{id:dkts,name:'DKTS 4200A',pluginType:'workbench',source:'builtin'};
       return {...current,pendingVersion:pkg.pendingVersion,requiresRestart:true,installationKind:'override'};
     }
-    if(pkg.restartRequired===true&&pkg.id&&typeof core.stagePendingHotUpdate==='function')return core.stagePendingHotUpdate(pkg.id,pkg.pendingVersion);
     if(pkg.restartRequired===true)return {pendingVersion:pkg.pendingVersion,requiresRestart:true,installationKind:'external'};
     const id=pkg.manifest?.id;
     try{
@@ -121,24 +120,6 @@
       return core.pluginStateRow(def);
     }catch(error){throw Error(`ZIP 已保存，但未能载入：${error.message||error}`);}
   }
-  // Native binds trial authorization to one concrete document generation.
-  // Never look up a newer generation for an existing transaction.
-  const hotTokens=new Map();
-  async function hotBegin(request){
-    const documentToken=await invoke('plugin_hot_scope');
-    if(typeof documentToken!=='string'||!documentToken)throw Error('插件热更新文档身份无效。');
-    const result=await invoke('plugin_hot_begin',{...request,documentToken});
-    if(typeof result?.ticket!=='string'||!result.ticket)throw Error('插件热更新凭证无效。');
-    hotTokens.set(result.ticket,documentToken);
-    return result;
-  }
-  async function hotFinish({ticket,keep}){
-    const documentToken=hotTokens.get(ticket);
-    if(!documentToken)return false;
-    const result=await invoke('plugin_hot_finish',{ticket,keep,documentToken});
-    if(result===true)hotTokens.delete(ticket);
-    return result;
-  }
-  const bridge=Object.freeze({get officialDkts(){return supportsDkts()?officialDkts:null;},resourceStatus:()=>invoke('plugin_resource_status'),hotBegin,hotFinish,choose,finishInstall,finishAuthoringInstall,uninstall,openFolder,exportZip,algorithmCatalog,preflight,loadScript,list:()=>invoke('plugin_zip_list')});
+  const bridge=Object.freeze({get officialDkts(){return supportsDkts()?officialDkts:null;},resourceStatus:()=>invoke('plugin_resource_status'),choose,finishInstall,finishAuthoringInstall,uninstall,openFolder,exportZip,algorithmCatalog,preflight,loadScript,list:()=>invoke('plugin_zip_list')});
   Object.defineProperty(win,'DKDSTauriPluginStageHost',{value:bridge});
 })();

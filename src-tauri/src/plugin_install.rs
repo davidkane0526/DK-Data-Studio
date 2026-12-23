@@ -35,7 +35,7 @@ pub enum InstallResult { Immediate(Package), Pending(Pending) }
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct Pending { pub id: String, pub pending_version: String, pub restart_required: bool }
+pub struct Pending { pub pending_version: String, pub restart_required: bool }
 
 pub enum Plan { New, Update(PackageSummary), Reinstall }
 
@@ -48,42 +48,7 @@ impl Plan {
 struct Loaded { token: String, digest: String, declared: BTreeSet<String>, package: Package }
 
 #[derive(Default)]
-struct Session { rows: BTreeMap<String, Loaded>, errors: Option<Vec<EntryError>>, document_token: Option<String>, hot: Option<HotTrial> }
-
-struct HotTrial {
-    ticket: String,
-    document_token: String,
-    id: String,
-    previous_digest: String,
-    candidate: Loaded,
-    // Keep the revision store exclusively locked while the candidate is being
-    // restored. The durable selector remains on the known-good old revision.
-    _store_lock: fs::File,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct HotBegin { ticket: String, package: Package }
-
-fn hot_token()->Result<String,String> {
-    let mut bytes=[0_u8;24];
-    getrandom::fill(&mut bytes).map_err(|_|"无法建立热更新会话。".to_owned())?;
-    Ok(bytes.iter().map(|b|format!("{b:02x}")).collect())
-}
-
-fn hot_eligible(m: &Value) -> bool {
-    // First slice only: cooperative ordinary plugin, not a task, algorithm,
-    // platform provider or SUPER workspace. Require an explicit extension type.
-    let empty = |v: &Value| v.is_null() || v.as_array().is_some_and(|a|a.is_empty());
-    m["pluginType"]=="extension" && m["systemCritical"]!=true && m["defaultSuper"]!=true
-        && m["workspace"]["defaultSuper"]!=true
-        && m["algorithmProvider"]!=true
-        && empty(&m["algorithmCategories"]) && empty(&m["tasks"])
-        && empty(&m["pluginDependencies"]) && m["window"].is_null()
-        && !matches!(m["kind"].as_str(),Some("theme"|"system"|"workbench"))
-        && !matches!(m["type"].as_str(),Some("theme"|"system"|"workbench"))
-        && !matches!(m["workspace"]["role"].as_str(),Some("super"|"SUPER"|"workbench"))
-}
+struct Session { rows: BTreeMap<String, Loaded>, errors: Option<Vec<EntryError>> }
 #[derive(Default)]
 pub struct InstalledPlugins(Mutex<Session>);
 
@@ -99,8 +64,7 @@ impl InstalledPlugins {
             |b| b.is_ascii_alphanumeric() || matches!(b, b'/' | b'.' | b'-' | b'_'),
         ) { return None; }
         let session = self.0.lock().ok()?;
-        let p = session.rows.values().chain(session.hot.iter().map(|trial| &trial.candidate))
-            .find(|p| p.token == token && p.declared.contains(name))?;
+        let p = session.rows.values().find(|p| p.token == token && p.declared.contains(name))?;
         p.package.files.get(name).cloned()
     }
 
@@ -109,8 +73,7 @@ impl InstalledPlugins {
         let mut matches=session.rows.values().filter(|row|
             crate::external_activity::manifest_activity(&row.package.manifest)==Some(activity));
         let row=matches.next()?;
-        if matches.next().is_some() || session.hot.as_ref().is_some_and(|trial|
-            row.package.manifest["id"].as_str()==Some(trial.id.as_str())) {return None;}
+        if matches.next().is_some(){return None;}
         crate::external_activity::ExternalActivity::make(&row.package.manifest,&row.package.files,token)
     }
 
@@ -194,105 +157,12 @@ impl InstalledPlugins {
             Plan::New => persist(&root, &candidate)?,
             Plan::Update(_) | Plan::Reinstall => {
                 plugin_revision::select(&root.join(id),Some(&candidate),builtins)?;
-                return Ok(InstallResult::Pending(Pending {id:candidate.summary().id.clone(),pending_version:candidate.summary().version.clone(),restart_required:true}));
+                return Ok(InstallResult::Pending(Pending {pending_version:candidate.summary().version.clone(),restart_required:true}));
             }
         }
         let package = prepared.package.clone();
         session.rows.insert(id,prepared);
         Ok(InstallResult::Immediate(package))
-    }
-
-    // API is called by the bundled renderer only after the old plugin has
-    // acquired its synchronous cooperative idle lease. This transaction does
-    // not stop, unload, force-close, or change any project data.
-    // Native PageLoadStarted/Destroyed rotates this challenge even for a
-    // same-path reload. Core acquires it from its own document before begin,
-    // then reuses the exact challenge together with the one-use trial ticket.
-    pub fn hot_scope(&self)->Result<String,String>{
-        let mut session=self.lock()?;
-        if session.document_token.is_none(){session.document_token=Some(hot_token()?);}
-        Ok(session.document_token.as_ref().expect("created scope").clone())
-    }
-
-    pub fn hot_begin(&self, app_dir:&Path, builtins:&BTreeSet<String>,
-        id:&str, version:&str, expected_script_base:&str, document_token:&str) -> Result<HotBegin,String> {
-        if !plugin_stage::wire_id(id) || builtins.contains(&id.to_ascii_lowercase()) {
-            return Err("此插件不支持当前热更新范围。".into());
-        }
-        let mut session=self.catalog_session(app_dir,builtins)?;
-        if session.document_token.as_deref()!=Some(document_token) {return Err("热更新文档已失效。".into());}
-        if session.hot.is_some(){return Err("另一个插件正在热更新。".into());}
-        let key=id.to_ascii_lowercase();
-        let previous=session.rows.get(&key).filter(|row|
-            row.package.manifest["id"].as_str()==Some(id) &&
-            row.package.script_base==expected_script_base &&
-            hot_eligible(&row.package.manifest))
-            .ok_or("当前插件版本或热更新范围已变化。")?;
-        if session.rows.values().any(|row|row.package.manifest["pluginDependencies"].as_array()
-            .is_some_and(|deps|deps.iter().any(|dep|dep["id"].as_str()
-                .is_some_and(|d|d.eq_ignore_ascii_case(id))))) {
-            return Err("存在依赖此插件的当前组件。".into());
-        }
-        let previous_digest=previous.digest.clone();
-        let previous_version=previous.package.manifest["version"].as_str()
-            .and_then(|v|semver::Version::parse(v).ok()).ok_or("原插件版本不支持热更新。")?;
-        if !semver::Version::parse(version).is_ok_and(|next|next.cmp_precedence(&previous_version).is_gt()){
-            return Err("热更新只能切换到更高的已批准版本。".into());
-        }
-        let root=create_store(app_dir)?;
-        let store_lock=plugin_revision::lock(&root)?;
-        let dir=root.join(&key);
-        let old=plugin_revision::locked_revision(&dir,id,&previous_digest,builtins)?;
-        let next=plugin_revision::read(&dir,id,builtins)?.ok_or("没有已批准的更新。")?;
-        if next.summary().id!=id || next.summary().version!=version ||
-            next.summary().sha256==previous_digest ||
-            !hot_eligible(&next.files().manifest) {
-            return Err("已批准更新不匹配，或不支持热更新。".into());
-        }
-        let candidate=checked(next.summary(),next.files().clone(),builtins,
-            &session.rows.keys().cloned().collect())?;
-        // No renderer-supplied script or archive; read exact approved selector.
-        // Secure random token, unlike a version string, is single-use.
-        let ticket=hot_token()?;
-        // Crash or document navigation before commit starts the original
-        // version rather than accidentally activating a failed trial.
-        plugin_revision::select(&dir,Some(&old),builtins)?;
-        let package=candidate.package.clone();
-        session.hot=Some(HotTrial {ticket:ticket.clone(),document_token:document_token.to_owned(),id:id.to_owned(),previous_digest,
-            candidate,_store_lock:store_lock});
-        Ok(HotBegin {ticket,package})
-    }
-
-    pub fn hot_finish(&self,app_dir:&Path,builtins:&BTreeSet<String>,ticket:&str,keep:bool,document_token:&str)
-        -> Result<bool,String> {
-        let mut session=self.lock()?;
-        if session.document_token.as_deref()!=Some(document_token){return Err("热更新文档已失效。".into());}
-        let trial=session.hot.as_ref().filter(|trial|trial.ticket==ticket && trial.document_token==document_token)
-            .ok_or("热更新会话已失效。")?;
-        if !keep {session.hot=None;return Ok(true);}
-        let key=trial.id.to_ascii_lowercase();
-        let previous=session.rows.get(&key).filter(|p|p.digest==trial.previous_digest)
-            .ok_or("当前插件版本已变化。")?;
-        let dir=app_dir.join(STORE).join(&key);
-        let selected=plugin_revision::read(&dir,&trial.id,builtins)?.ok_or("原插件选择已变化。")?;
-        if selected.summary().sha256!=previous.digest {return Err("原插件选择已变化。".into());}
-        let new=plugin_revision::locked_revision(&dir,&trial.id,&trial.candidate.digest,builtins)?;
-        plugin_revision::select(&dir,Some(&new),builtins)?;
-        // No fallible operation after committing the durable selector.
-        let committed=session.hot.take().expect("validated hot trial");
-        session.rows.insert(key,committed.candidate);
-        Ok(true)
-    }
-
-    pub fn invalidate_hot(&self) {
-        if let Ok(mut session)=self.lock() { session.document_token=None; session.hot=None; }
-    }
-
-    #[cfg(all(windows,target_arch="x86_64",feature="preview-updater"))]
-    pub fn with_update_idle<T>(&self,f:impl FnOnce()->Result<T,String>)->Result<T,String>{
-        let session=self.0.try_lock().map_err(|_|"插件正在更新。".to_owned())?;
-        if session.hot.is_some(){return Err("插件正在热更新。".into());}
-        f()
     }
 
     pub fn removal(&self, app_dir: &Path, id: &str, builtins: &BTreeSet<String>, expected: Option<&str>) -> Result<PackageSummary, String> {
@@ -527,75 +397,6 @@ mod tests {
         assert!(matches!(after.install(&root,old(),&known,&approval).unwrap(),InstallResult::Pending(_)));
         assert!(version(&after).is_none());
         assert_eq!(version(&InstalledPlugins::default()).as_deref(),Some("1.0.0"));
-    }
-
-    #[test]
-    fn hot_trial_uses_exact_approved_version_and_retires_tokens_on_abort_or_commit() {
-        let app=tempfile::tempdir().unwrap();
-        let root=fs::canonicalize(app.path()).unwrap();
-        let known=BTreeSet::new();
-        let read=|data:&str|plugin_stage::verify(STANDARD.decode(data.trim()).unwrap(),&known).unwrap();
-        let old=||read(include_str!("../../tests/fixtures/tauri-format2-active-sample.b64"));
-        let new=||read(include_str!("../../tests/fixtures/tauri-format2-update-sample.b64"));
-        let id=old().summary().id.clone();
-        let store=InstalledPlugins::default();
-        let InstallResult::Immediate(p)=store.install(&root,old(),&known,&Plan::New).unwrap() else {panic!("install")};
-        let stage=||{
-            let approval=store.plan(&root,&new(),&known).unwrap();
-            assert!(matches!(store.install(&root,new(),&known,&approval).unwrap(),InstallResult::Pending(_)));
-        };
-        let script=|p:&Package| format!("/{}{}",p.script_base.strip_prefix(ORIGIN).unwrap(),p.manifest["entry"].as_str().unwrap());
-        let prior=script(&p);
-        let doc=store.hot_scope().unwrap();
-        stage();
-        assert!(store.hot_begin(&root,&known,&id,"1.1.0",&p.script_base,"wrong-doc").is_err());
-        assert!(store.hot_begin(&root,&known,&id,"1.1.0","stale",&doc).is_err());
-        assert!(store.hot_begin(&root,&known,&id,"2.0.0",&p.script_base,&doc).is_err());
-        let trial=store.hot_begin(&root,&known,&id,"1.1.0",&p.script_base,&doc).unwrap();
-        let candidate=script(&trial.package);
-        assert!(store.script("main",&candidate).is_some());
-        assert!(store.script("child",&candidate).is_none());
-        assert!(store.script("main",&prior).is_some());
-        assert_eq!(store.list(&root,&known).unwrap().packages[0].manifest["version"],"1.0.0");
-        assert!(store.hot_finish(&root,&known,"wrong",true,&doc).is_err());
-        assert!(store.hot_begin(&root,&known,&id,"1.1.0",&p.script_base,&doc).is_err());
-        store.invalidate_hot();
-        assert!(store.hot_finish(&root,&known,&trial.ticket,true,&doc).is_err());
-        assert!(store.script("main",&candidate).is_none());
-        assert_eq!(InstalledPlugins::default().list(&root,&known).unwrap().packages[0].manifest["version"],"1.0.0");
-        let old_doc=doc;
-        let doc=store.hot_scope().unwrap();
-        assert_ne!(old_doc,doc);
-        stage();
-        assert!(store.hot_begin(&root,&known,&id,"1.1.0",&p.script_base,&old_doc).is_err());
-        let trial=store.hot_begin(&root,&known,&id,"1.1.0",&p.script_base,&doc).unwrap();
-        assert!(store.hot_finish(&root,&known,&trial.ticket,false,&doc).unwrap());
-        assert!(store.script("main",&script(&trial.package)).is_none());
-        stage();
-        let trial=store.hot_begin(&root,&known,&id,"1.1.0",&p.script_base,&doc).unwrap();
-        assert!(store.hot_finish(&root,&known,&trial.ticket,true,&doc).unwrap());
-        assert!(store.hot_finish(&root,&known,&trial.ticket,true,&doc).is_err());
-        assert!(store.script("main",&prior).is_none());
-        assert!(store.script("main",&script(&trial.package)).is_some());
-        assert_eq!(store.list(&root,&known).unwrap().packages[0].manifest["version"],"1.1.0");
-        assert_eq!(InstalledPlugins::default().list(&root,&known).unwrap().packages[0].manifest["version"],"1.1.0");
-    }
-    #[test]
-    fn hot_contract_rejects_window_super_task_theme_and_dependency_manifests() {
-        let base=serde_json::json!({"pluginType":"extension"});
-        assert!(hot_eligible(&base));
-        for (key,value) in [
-            ("window",serde_json::json!({"activity":"demo"})),
-            ("defaultSuper",serde_json::json!(true)),
-            ("tasks",serde_json::json!([{"id":"test"}])),
-            ("pluginType",serde_json::json!("theme")),
-            ("pluginDependencies",serde_json::json!([{"id":"x"}])),
-            ("systemCritical",serde_json::json!(true)),
-            ("algorithmProvider",serde_json::json!(true)),
-        ] {
-            let mut m=base.clone();m[key]=value;
-            assert!(!hot_eligible(&m),"{key}");
-        }
     }
 
 }

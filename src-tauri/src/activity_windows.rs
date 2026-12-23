@@ -9,7 +9,7 @@ use tauri::{AppHandle, Manager, State, WebviewUrl, WebviewWindow, WebviewWindowB
 use tauri::webview::NewWindowResponse;
 
 #[derive(Default)]
-pub struct ActivityWindows(Mutex<BTreeMap<String, Session>>,Mutex<Option<String>>);
+pub struct ActivityWindows(Mutex<BTreeMap<String, Session>>);
 
 // Keep WebView2 processes and pending snapshots bounded in this preview.
 const MAX_WINDOWS: usize = 8;
@@ -19,14 +19,6 @@ impl ActivityWindows {
     pub fn with_update_idle<T>(&self, f: impl FnOnce()->Result<T,String>) -> Result<T,String> {
         let _guard = self.0.try_lock().map_err(|_|"独立窗口正在处理任务。".to_owned())?;
         if !_guard.is_empty() { return Err("请先关闭独立窗口。".into()); }
-        f()
-    }
-
-    // Lock order matches activity_window_open (window registry -> plugin store).
-    // Pending and closing windows count as owners too.
-    pub fn with_plugin_hot_idle<T>(&self,id:&str,f:impl FnOnce()->Result<T,String>)->Result<T,String>{
-        let guard=self.0.try_lock().map_err(|_|"独立窗口正在处理任务。".to_owned())?;
-        if guard.values().any(|owner|owner.owns_plugin(id)) {return Err("此插件仍有独立窗口。".into());}
         f()
     }
 
@@ -43,22 +35,6 @@ impl ActivityWindows {
         self.lock().map(|guard| !guard.is_empty()).unwrap_or(true)
     }
 
-    fn hot_main_scope(&self)->Result<String,String>{
-        let mut doc=self.1.lock().map_err(|_|"TOP owner document unavailable")?;
-        if doc.is_none(){*doc=Some(crate::activity_hot_owner::token()?);}
-        Ok(doc.as_ref().expect("created document").clone())
-    }
-    fn hot_main<T>(&self,token:&str,f:impl FnOnce()->Result<T,String>)->Result<T,String>{
-        let doc=self.1.lock().map_err(|_|"TOP owner document unavailable")?;
-        if doc.as_deref()!=Some(token){return Err("TOP main document generation retired".into());}
-        f()
-    }
-    pub fn invalidate_hot_main(&self){
-        if let Ok(mut doc)=self.1.lock(){
-            *doc=None;
-            if let Ok(mut slots)=self.lock(){for session in slots.values_mut(){session.hot_orphan();}}
-        }
-    }
     pub fn forget(&self, label: &str) {
         if let Ok(mut slot) = self.lock() {
             slot.remove(label);
@@ -205,60 +181,6 @@ pub async fn activity_window_open(
         }
     }
     Ok(json!({"label":label,"reused":false}))
-}
-
-// First native owner transport: hosted synthetic TOP only. No candidate
-// loader, stop, close, or project write is exposed by these commands.
-#[tauri::command]
-pub fn activity_hot_main_scope(window:WebviewWindow,windows:State<'_,ActivityWindows>)->Result<String,String>{
-    local_main(&window)?;
-    if !cfg!(feature="top-ci"){return Err("TOP hot owner transport not enabled".into());}
-    windows.hot_main_scope()
-}
-#[tauri::command]
-pub fn activity_hot_current(app:AppHandle,window:WebviewWindow,windows:State<'_,ActivityWindows>,label:String,document_token:String)
-    ->Result<Option<Value>,String>{
-    local_main(&window)?;
-    windows.hot_main(&document_token,||{
-        let child=app.get_webview_window(&label).ok_or("TOP not current")?;
-        local_child(&child)?;
-        let mut slot=windows.lock()?;
-        Ok(child_session(child.label(),&mut slot)?.hot_scope())
-    })
-}
-#[tauri::command]
-pub fn activity_hot_request(app:AppHandle,window:WebviewWindow,windows:State<'_,ActivityWindows>,label:String,document_token:String,
-    owner:crate::activity_hot_owner::Owner,operation:crate::activity_hot_owner::Operation,args:Value,request_id:String)->Result<String,String>{
-    local_main(&window)?;
-    windows.hot_main(&document_token,||{
-        let child=app.get_webview_window(&label).ok_or("TOP not current")?;
-        local_child(&child)?;
-        let mut slot=windows.lock()?;
-        child_session(child.label(),&mut slot)?.hot_request(&owner,operation,args,&request_id)
-    })
-}
-#[tauri::command]
-pub fn activity_hot_result(window:WebviewWindow,windows:State<'_,ActivityWindows>,label:String,document_token:String,ticket:String)
-    ->Result<Option<Value>,String>{
-    local_main(&window)?;
-    windows.hot_main(&document_token,||{
-        let mut slot=windows.lock()?;
-        child_session(&label,&mut slot)?.hot_result(&ticket)
-    })
-}
-#[tauri::command]
-pub fn activity_hot_take(window:WebviewWindow,windows:State<'_,ActivityWindows>)->Result<Value,String>{
-    local_child(&window)?;
-    let mut slot=windows.lock()?;
-    let session=child_session(window.label(),&mut slot)?;
-    Ok(json!({"scope":session.hot_scope(),"job":session.hot_take()}))
-}
-#[tauri::command]
-pub fn activity_hot_reply(window:WebviewWindow,windows:State<'_,ActivityWindows>,owner:crate::activity_hot_owner::Owner,ticket:String,value:Value)
-    ->Result<(),String>{
-    local_child(&window)?;
-    let mut slot=windows.lock()?;
-    child_session(window.label(),&mut slot)?.hot_reply(&owner,&ticket,value)
 }
 
 #[tauri::command]

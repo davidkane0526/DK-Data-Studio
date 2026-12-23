@@ -234,15 +234,6 @@ mod signed {
         Ok(Loaded{digest:row.sha256,trial,package:Package{manifest:zip.manifest,files:zip.files,
             script_base:format!("{}{token}/",crate::external_activity::ORIGIN)}})
     }
-    #[cfg(feature="paired-peer")]
-    pub(super) fn paired_status_version(app:&AppHandle)->Option<[u16;3]>{
-        let (_,_,floor)=configured(app).ok()?;
-        let state=app.state::<State>();
-        let session=state.session.lock().ok()?;
-        if !session.checked||session.loaded.as_ref().is_some_and(|row|row.trial){return None;}
-        let v=match &session.loaded{Some(row)=>version(row.package.manifest["version"].as_str()?)?,None=>floor.plugin};
-        Some([u16::try_from(v.major).ok()?,u16::try_from(v.minor).ok()?,u16::try_from(v.patch).ok()?])
-    }
     fn configured(app:&AppHandle)->Result<(PathBuf,String,HostVersion),String>{
         if app.config().identifier!=APP{return Err("仅 DKTS 官方宿主可更新此插件。".into());}
         let key=crate::preview_update::ui_hot_key(app).ok_or("没有配置 DKTS 专用发布公钥。")?;
@@ -688,8 +679,3 @@ mod signed {
         }
     }
 }
-
-#[cfg(all(windows,target_arch="x86_64",feature="preview-updater",feature="paired-peer"))]
-pub(crate) fn paired_status_version(app:&tauri::AppHandle)->Option<[u16;3]>{signed::paired_status_version(app)}
-#[cfg(all(feature="paired-peer",not(all(windows,target_arch="x86_64",feature="preview-updater"))))]
-pub(crate) fn paired_status_version(_: &tauri::AppHandle)->Option<[u16;3]>{None}

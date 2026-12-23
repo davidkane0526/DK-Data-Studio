@@ -606,13 +606,6 @@
       appVersion:'3.72.87',
       isAuxiliaryWindow:true,
       isWebClient:false,
-      ...window.DKDSPluginWindowHotUpdateOwner?.host({bridge:T||window.electronAPI,body:()=>document.body,readScope:()=>({
-        ready:ready&&activityOpened&&projectHydrated&&!bootstrap?.prewarm&&!roleTransitionSnapshotTaken,
-        pluginId:bootstrap?.pluginWindow?.pluginId,version:bootstrap?.pluginWindow?.version,
-        projectId:project.host?.projectId,tabId:bootstrap?.projectTabId,activityId:bootstrap?.activityId,
-        identity:[bootstrap,project,artifactStore],artifactRevision:artifactStore?.revision?.(),
-        pendingArtifacts:artifactUpserts.size>0||artifactRemovals.size>0
-      })}),
       renderActivityNavigation:()=>window.DKDSDesktopPresentationShell?.renderNavigation?.({isAuxiliaryWindow:true}),
       closeCurrentWindow:closeAnalysisPage,
       openActivityWindow:()=>false,
