@@ -75,7 +75,8 @@ function bind(host){
  const inspect=owner=>{
   if(state.host!==host)return null;
   const definition=definitionById(owner.pluginId),row=active.get(owner.pluginId);
-  if(!definition||row?.manifest!==definition.manifest||definition.manifest.window?.activity!==owner.activityId)return null;
+  const activity=definition?.manifest?.window?.activity||(descriptor.kind==='main-workspace'?definition?.manifest?.workspace?.activity:null);
+  if(!definition||row?.manifest!==definition.manifest||activity!==owner.activityId)return null;
   return {instance:row.instance,version:definition.manifest.version};
  };
  const controller=create({descriptor,inspect,readProject:()=>host.getActiveProjectTab?.(),

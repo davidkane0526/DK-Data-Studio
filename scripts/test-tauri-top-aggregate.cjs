@@ -7,14 +7,22 @@ test('aggregate exact authored assets preserves individual script bytes, parser 
  const html=read('/src/plugin-window/index.html').replace(/<meta\s+http-equiv="Content-Security-Policy"[^>]*>/gi,'')
      .replace(/<script>([\s\S]*?)<\/script>/g,(_,body)=>{assert.equal(bootstrap,undefined);bootstrap=body;return '<script src="tauri-bootstrap-1.js"></script>';});
  const css=read('/src/core.css'),plan=probe.planResources(html,css);
- const patched=new Map(plan.scripts.slice(0,-1).map((p,i)=>[p,probe.patchScript(i===0?bootstrap:read(p),i,plan)]));
- const get=p=>patched.has(p)?patched.get(p):read(p);
+ const stage=require('./stage-tauri-top-phase-benchmark.cjs');
+ const patched=new Map(plan.scripts.slice(0,-1).map((p,i)=>[p,probe.patchScript(i===0?bootstrap:p==='/src/core/host/tauri-activity-host.js'?stage.ownerBridge(read(p)):read(p),i,plan)]));
+ const runtime=stage.child(read(plan.scripts.at(-1)));
+ const get=p=>patched.has(p)?patched.get(p):p===plan.scripts.at(-1)?runtime:read(p);
  const result=aggregate(html,get),manifest=result.manifest;
  assert.equal(manifest.classicCount,47);assert.equal(manifest.layerCount,37);assert.equal(manifest.deferredCount,1);
  assert.equal((result.html.match(/<script\b[^>]*src=|<link\b[^>]*href=/g)||[]).length,1);
  assert.equal(manifest.scriptSha256.length,47);
  const digest=s=>createHash('sha256').update(s).digest('hex');
  assert.deepEqual(manifest.scriptSha256,[...patched.values()].map(digest));assert.equal(manifest.htmlSha256,digest(result.html));
+ const full=aggregate(html,get,true),moduleTag='<script type="module" data-dkds-fixture-runtime="1">'+runtime+'</script>';
+ assert.equal(full.html,result.html.replace('<script defer src="./runtime.js"></script>',()=>moduleTag));
+ assert.equal(full.manifest.inlineRuntime,true);assert.equal(full.manifest.runtimeSha256,digest(runtime));assert.deepEqual(full.manifest.scriptSha256,manifest.scriptSha256);assert.deepEqual(full.manifest.cssSha256,manifest.cssSha256);
+ assert.equal((full.html.match(/<script\b[^>]*src=|<link\b[^>]*href=/g)||[]).length,0);
+ assert.throws(()=>aggregate(html,p=>p===plan.scripts.at(-1)?runtime.replace('start();','void document.currentScript;start();'):get(p),true),/module semantics/);
+ assert.throws(()=>aggregate(html,p=>p===plan.scripts.at(-1)?runtime.replace('start();','import(\"./other.js\");start();'):get(p),true),/module semantics/);
  const inline=[...result.html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m=>m[1]);
  for(const script of inline)assert.doesNotThrow(()=>new Function(script));
  const core=result.html.match(/<style data-dkds-fixture-style="0">([\s\S]*?)<\/style>/)[1];

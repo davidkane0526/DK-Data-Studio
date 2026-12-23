@@ -1,6 +1,6 @@
 'use strict';
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs');
-const {parseNativeTrace,parseMainTrace,derivePhases,summarize,verifyAggregateDelivery}=require('./benchmark-tauri-top-phases.cjs');
+const {parseNativeTrace,parseMainTrace,parseResourceTrace,derivePhases,summarize,verifyAggregateDelivery}=require('./benchmark-tauri-top-phases.cjs');
 const stage=require('./stage-tauri-top-phase-benchmark.cjs');
 const native=[['open-entry',100],['session-begin',110],['session-stored',112],['builder-begin',113],
  ['nav-accepted',180],['bootstrap-entry',195],['bootstrap-start',196],['bootstrap-cloned',198],
@@ -47,7 +47,7 @@ test('fixture seams stay exact in real authored sources and JS is valid',()=>{
  assert(child.includes('await T.markActivityWindowReady'));assert(child.includes('if(candidateStaged())await hotCandidate.reportReady'));assert(child.indexOf('await T.markActivityWindowReady')<child.indexOf('bus.postMessage({activity:'));
  assert(child.includes("dataset.dkdsNativeTopReady!=='true'"));assert(g.includes("catalogStart"));
  assert(owner.includes("window.__DKDSTopPhaseMark?.('ipcSend')"));assert(owner.includes('window.__DKDSTopPreRuntimeProbe?.markControl(action)'));assert(rust.includes('first_navigation.swap(false, Ordering::AcqRel)'));
- assert.equal((rust.match(/top-probe-[a-z-]+/g)||[]).length,13);assert(main.includes('Hosted top benchmark only'));
+ assert.equal((rust.match(/top-probe-[a-z-]+/g)||[]).length,13);assert(rust.includes('on_web_resource_request'));assert.equal((rust.match(/top-resource-[a-z-]+/g)||[]).length,2);assert(main.includes('Hosted top benchmark only'));
  assert.throws(()=>stage.activity(''));assert.throws(()=>stage.child(''));
 });
 
@@ -92,7 +92,7 @@ test('known static asset plan retains URLs/order; observer never logs arbitrary 
    {...asset(2,20,2000),name:'http://ipc.localhost/appearance_get?private=secret'},
    {...asset(2,20,2000),name:'http://ipc.localhost/anything_else'},
    {...asset(2,20,2000),name:'http://ipc.localhost.external.test/appearance_get'}];
- const context={window:{},location:loc,URL,document:{addEventListener:(name,fn,capture)=>{assert.equal(name,'load');assert.equal(capture,true);listener=fn;},
+ const context={window:{},location:loc,URL,document:{readyState:'interactive',body:{},addEventListener:(name,fn,capture)=>{if(name==='DOMContentLoaded'){assert.equal(capture.once,true);return;}assert.equal(name,'load');assert.equal(capture,true);listener=fn;},
    querySelectorAll:selector=>selector==='script[src]'?plan.scripts.map(p=>({src:loc.origin+p})):
     selector==='link[rel="stylesheet"]'?plan.styles.map((p,i)=>({href:loc.origin+p,sheet:{cssRules:i===0?plan.imports.map(q=>({type:3,href:loc.origin+q})):[]}})):[]},
   performance:{now:()=>clock,getEntriesByType:k=>k==='navigation'?[{fetchStart:1,requestStart:2,responseStart:3,responseEnd:4,domInteractive:2750}]:entries}};
@@ -149,4 +149,20 @@ test('aggregate resource delivery keeps exact A/B plan and all expected rows, re
  assert.throws(()=>verifyAggregateDelivery('A',{...a,controlStateReads:0}),/"controlStateReads":0/);
  assert.throws(()=>verifyAggregateDelivery('A',{...a,unexpectedControlCalls:1}),/"unexpectedControlCalls":1/);
  assert.throws(()=>verifyAggregateDelivery('A',{...a,dom:{...a.dom,importIds:[]}}),/"badDom":\["importIds"\]/);
+});
+
+test('inline module pair witnesses browser-native deferred entry and fixed native response-ready marks',()=>{
+ const dom={scriptIds:[86],linkIds:[],importIds:[],inlineStyles:[0,1],moduleRuntime:0,readyState:1,dclSeen:false,bodyPresent:true};
+ const a={dom,resources:[[86,25,25,25,210,210,123]],nav:[1,2,10,20,211],externalHttpEntries:0,otherSameOriginEntries:0,
+  nativeAppearanceEntries:1,nativeControlEntries:1,controlStateReads:1,unexpectedControlCalls:0,latePublishedIds:[]};
+ const b={...a,dom:{...dom,scriptIds:[],moduleRuntime:1},resources:[]};
+ assert.doesNotThrow(()=>verifyAggregateDelivery('A',a,true));assert.doesNotThrow(()=>verifyAggregateDelivery('B',b,true));
+ for(const patch of [{readyState:0},{readyState:2},{dclSeen:true},{bodyPresent:false},{moduleRuntime:0}])
+   assert.throws(()=>verifyAggregateDelivery('B',{...b,dom:{...b.dom,...patch}},true),/deferredRuntimeSemantics/);
+ assert.throws(()=>verifyAggregateDelivery('B',{...b,resources:a.resources},true),/"extra":\[86\]/);
+ const native={'nav-accepted':100};
+ const trace='top-resource-document\t120\t1798000000000\n'+'top-resource-runtime\t310\t1798000000000\n';
+ const r=parseResourceTrace(trace,native,a);assert.equal(r.nativeDocumentFromNavigationMs,20);assert.equal(r.nativeRuntimeFromDocumentMs,190);assert.equal(r.browserRuntimeFromDocumentMs,190);
+ assert.equal(parseResourceTrace('',native,b).nativeResourceDocumentMs,null);
+ assert.throws(()=>parseResourceTrace(trace+trace,native,a));
 });

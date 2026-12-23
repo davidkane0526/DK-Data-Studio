@@ -25,7 +25,8 @@ function probeSource(plan){
  if(plan.scripts.length!==48||plan.assets.length!==87)throw Error('Unexpected observer plan');
  return `(()=>{
  const paths=${JSON.stringify(plan.assets)},stylePaths=paths.slice(0,2),scriptsDone=[],styles=[null,null],probeStart=Math.round(performance.now());
- let capturing=true,cutoff=0,controlStateReads=0,unexpectedControlCalls=0;
+ let capturing=true,cutoff=0,controlStateReads=0,unexpectedControlCalls=0,dclSeen=false;
+ document.addEventListener('DOMContentLoaded',()=>{dclSeen=true;},{once:true});
  performance.setResourceTimingBufferSize?.(512);
  const good=v=>Number.isFinite(v)&&v>=0&&v<=120000?Math.round(v):0;
  const bytes=v=>Number.isFinite(v)&&v>=0&&v<=67108864?Math.round(v):0;
@@ -52,7 +53,9 @@ function probeSource(plan){
    const core=links.find(s=>indexOf(s.href)===0);
    if(core){try{importIds=Array.from(core.sheet.cssRules).filter(r=>r.type===3).map(r=>indexOf(new URL(r.href,core.href).href));}catch{importIds=[];}}
    const inlineStyles=Array.from(document.querySelectorAll('style[data-dkds-fixture-style]'),s=>Number(s.getAttribute('data-dkds-fixture-style')));
-   return {scriptIds,linkIds,importIds,inlineStyles};
+   const moduleRuntime=document.querySelectorAll('script[type="module"][data-dkds-fixture-runtime="1"]').length;
+   const readyState=['loading','interactive','complete'].indexOf(document.readyState);
+   return {scriptIds,linkIds,importIds,inlineStyles,moduleRuntime,readyState,dclSeen,bodyPresent:!!document.body};
  };
  const snapshot=()=>{
    if(!capturing||scriptsDone.length!==47)throw Error('Missing static script completion witness');
@@ -131,7 +134,9 @@ function checkSample(pre,runtimeEntry){
     !Number.isSafeInteger(pre.settledAt)||pre.settledAt<pre.snapshotAt||pre.settledAt>120000||
     !pre.dom||!Array.isArray(pre.dom.scriptIds)||pre.dom.scriptIds.length>48||!Array.isArray(pre.dom.linkIds)||pre.dom.linkIds.length>2||
     !Array.isArray(pre.dom.importIds)||pre.dom.importIds.length>37||!Array.isArray(pre.dom.inlineStyles)||pre.dom.inlineStyles.length>2||
-    !Array.isArray(pre.latePublishedIds)||pre.latePublishedIds.length>87)throw Error('Invalid pre-runtime observer sample');
+    !Array.isArray(pre.latePublishedIds)||pre.latePublishedIds.length>87||
+    !Number.isSafeInteger(pre.dom.moduleRuntime)||pre.dom.moduleRuntime<0||pre.dom.moduleRuntime>1||
+    !Number.isSafeInteger(pre.dom.readyState)||pre.dom.readyState<0||pre.dom.readyState>2||typeof pre.dom.dclSeen!=='boolean'||typeof pre.dom.bodyPresent!=='boolean')throw Error('Invalid pre-runtime observer sample');
  if(!Number.isSafeInteger(pre.snapshotAt)||pre.snapshotAt<runtimeEntry||pre.snapshotAt>runtimeEntry+1000)throw Error('Invalid probe overhead');
  const bounded=v=>Number.isSafeInteger(v)&&v>=0&&v<=pre.snapshotAt+3;
  const ids=(v,min,max)=>v.every(x=>Number.isSafeInteger(x)&&x>=min&&x<=max)&&new Set(v).size===v.length;

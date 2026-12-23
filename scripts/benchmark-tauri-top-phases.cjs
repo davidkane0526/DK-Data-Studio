@@ -35,6 +35,24 @@ function parseNativeTrace(raw){
 }
 // Main native stages share the Rust process clock. The web-* trace entries
 // are document-relative and intentionally excluded from these measurements.
+// Native hook fires once Tauri has a response; it does not instrument the
+// start of its asset lookup. Keep this distinction explicit.
+function parseResourceTrace(raw,native,pre){
+ const marks={},epochs=new Set();
+ for(const row of raw.trim().split(/\r?\n/)){
+   if(!row.startsWith('top-resource-'))continue;
+   const m=/^top-resource-(document|runtime)\t([0-9]{1,9})\t([0-9]{1,16})$/.exec(row);
+   if(!m||Object.hasOwn(marks,m[1])||Number(m[2])>180000)throw Error('Invalid native resource response mark');
+   marks[m[1]]=Number(m[2]);epochs.add(m[3]);
+ }
+ if(epochs.size>1||marks.runtime!==undefined&&marks.document!==undefined&&marks.runtime<marks.document)throw Error('Nonmonotone resource response marks');
+ const rt=pre.resources.find(r=>r[0]===86);
+ const delta=(end,start)=>Number.isFinite(end)&&Number.isFinite(start)&&end>=start?end-start:null;
+ return {nativeResourceDocumentMs:marks.document??null,nativeResourceRuntimeMs:marks.runtime??null,
+    nativeDocumentFromNavigationMs:delta(marks.document,native['nav-accepted']),
+    nativeRuntimeFromDocumentMs:delta(marks.runtime,marks.document),
+    browserRuntimeFromDocumentMs:rt&&rt[4]>0&&pre.nav[3]>0?delta(rt[4],pre.nav[3]):null};
+}
 function parseMainTrace(raw){
  const keys=new Set(['rust-entry','before-tauri-run','host-setup','entry-navigation','custom-frame-shown','fallback-frame-shown','workspace-ready']);
  const marks={};
@@ -77,21 +95,22 @@ function verifyValue(value,mode){
 }
 // Both variants require exact fixed-ordinal parser plan and full expected
 // ResourceTiming witness after bounded settlement. No omitted rows are accepted.
-function verifyAggregateDelivery(mode,pre){
+function verifyAggregateDelivery(mode,pre,inlinePair=false){
  const range=(min,max)=>Array.from({length:max-min+1},(_,i)=>min+i);
  if(mode!=='A'&&mode!=='B')throw Error('Invalid treatment mode');
- const expected=mode==='A'?range(0,86):[86],ids=new Set(pre.resources.map(r=>r[0]));
+ const expected=inlinePair?(mode==='A'?[86]:[]):mode==='A'?range(0,86):[86],ids=new Set(pre.resources.map(r=>r[0]));
  const missing=expected.filter(id=>!ids.has(id)),extra=[...ids].filter(id=>!expected.includes(id));
- const actualDom=pre.dom,expectedDom=mode==='A'?{scriptIds:range(39,86),linkIds:[0,1],importIds:range(2,38),inlineStyles:[]}:
+ const actualDom=pre.dom,expectedDom=inlinePair?{scriptIds:mode==='A'?[86]:[],linkIds:[],importIds:[],inlineStyles:[0,1]}:mode==='A'?{scriptIds:range(39,86),linkIds:[0,1],importIds:range(2,38),inlineStyles:[]}:
    {scriptIds:[86],linkIds:[],importIds:[],inlineStyles:[0,1]};
  const same=(a,b)=>Array.isArray(a)&&a.length===b.length&&a.every((x,i)=>x===b[i]);
  const badDom=Object.keys(expectedDom).filter(k=>!same(actualDom[k],expectedDom[k]));
+ if(inlinePair&&(actualDom.moduleRuntime!==(mode==='B'?1:0)||actualDom.readyState!==1||actualDom.dclSeen!==false||actualDom.bodyPresent!==true))badDom.push('deferredRuntimeSemantics');
  if(pre.externalHttpEntries!==0||pre.otherSameOriginEntries!==0||!Number.isSafeInteger(pre.nativeAppearanceEntries)||pre.nativeAppearanceEntries<0||pre.nativeAppearanceEntries>4||pre.controlStateReads!==1||pre.unexpectedControlCalls!==0||!Number.isSafeInteger(pre.nativeControlEntries)||pre.nativeControlEntries<0||pre.nativeControlEntries>2*pre.controlStateReads||missing.length||extra.length||badDom.length){
    throw Error('Unexpected control/treatment resource delivery '+JSON.stringify({mode,missing,extra,badDom,
       externalHttpEntries:pre.externalHttpEntries,otherSameOriginEntries:pre.otherSameOriginEntries,nativeAppearanceEntries:pre.nativeAppearanceEntries,nativeControlEntries:pre.nativeControlEntries,controlStateReads:pre.controlStateReads,unexpectedControlCalls:pre.unexpectedControlCalls,latePublishedIds:pre.latePublishedIds}));
  }
 }
-async function sample(exe,temp,mode,pair,aggregate=false){
+async function sample(exe,temp,mode,pair,aggregate=false,inlinePair=false){
  const root=fs.mkdtempSync(path.join(temp,'dkds-top-benchmark-')),home=name=>{const p=path.join(root,name);fs.mkdirSync(p);return p;};
  const traceDir=home('trace');
  const proc=spawn(exe,['--diagnose-startup'],{windowsHide:false,
@@ -113,9 +132,10 @@ async function sample(exe,temp,mode,pair,aggregate=false){
   const native=parseNativeTrace(rawTrace);
   const mainNativeStartup=parseMainTrace(rawTrace);
   const phases=derivePhases(value,native);
-  const preRuntime={...diagnose(value.child.preRuntime,phases.childNavigationToRuntimeEntryMs),...mainNativeStartup};
+  const preRuntime={...diagnose(value.child.preRuntime,phases.childNavigationToRuntimeEntryMs),...mainNativeStartup,...parseResourceTrace(rawTrace,native,value.child.preRuntime)};
   console.log('TOP_PRERUNTIME_SAMPLE '+JSON.stringify({pair,mode,summary:preRuntime,timings:value.child.preRuntime}));
-  if(aggregate)verifyAggregateDelivery(mode,value.child.preRuntime);
+  if(aggregate)verifyAggregateDelivery(mode,value.child.preRuntime,inlinePair);
+  if(inlinePair&&mode==='B'&&preRuntime.nativeResourceRuntimeMs!==null)throw Error('Inline treatment unexpectedly requested native runtime asset');
   const memory=workingSet(proc.pid);
   const row={pair,mode,phases,preRuntime,workingSetBytes:memory?.bytes??null,processes:memory?.processes??null};
   console.log('TOP_PHASE_SAMPLE '+JSON.stringify(row));
@@ -160,27 +180,27 @@ function summarize(rows){
   workingSetMedianBytes:rows.every(r=>Number.isFinite(r.workingSetBytes))?median(rows.map(r=>r.workingSetBytes)):null};
 }
 async function main(){
- if(process.platform!=='win32'||process.env.GITHUB_ACTIONS!=='true'||process.env.RUNNER_ENVIRONMENT!=='github-hosted'||![3,4].includes(process.argv.length))throw Error('Hosted Windows benchmark only');
+ if(process.platform!=='win32'||process.env.GITHUB_ACTIONS!=='true'||process.env.RUNNER_ENVIRONMENT!=='github-hosted'||![3,4,5].includes(process.argv.length)||process.argv.length===5&&process.argv[4]!=='--inline-runtime-pair')throw Error('Hosted Windows benchmark only');
  const temp=fs.realpathSync(process.env.RUNNER_TEMP),exe=fs.realpathSync(process.argv[2]),build=path.dirname(path.dirname(path.dirname(exe)));
  if(path.dirname(build).toLowerCase()!==temp.toLowerCase()||!/^dkds-top-benchmark-build-[a-f0-9]{32}$/i.test(path.basename(build))||
     path.relative(build,exe).toLowerCase()!==path.join('target','release','dkds-tauri-desktop.exe').toLowerCase())throw Error('Unexpected benchmark binary');
- const aggregate=process.argv.length===4;
+ const aggregate=process.argv.length>=4,inlinePair=process.argv.length===5;
  const variant=aggregate?fs.realpathSync(process.argv[3]):exe;
  if(aggregate&&(path.relative(build,variant).toLowerCase()!==path.join('aggregate','release','dkds-tauri-desktop.exe').toLowerCase()||variant===exe))throw Error('Unexpected aggregate binary');
  const rows=[];
  // A is the unaltered phase benchmark; B is identical unless an explicit
  // separately compiled hosted aggregate binary is provided.
  for(let pair=1;pair<=5;pair++){
-  for(const mode of pair%2?['A','B']:['B','A'])rows.push(await sample(mode==='A'?exe:variant,temp,mode,pair,aggregate));
+  for(const mode of pair%2?['A','B']:['B','A'])rows.push(await sample(mode==='A'?exe:variant,temp,mode,pair,aggregate,inlinePair));
  }
  console.log('TOP_PHASE_MEDIANS '+JSON.stringify(summarize(rows)));
  if(aggregate){
   const byMode={};
   for(const mode of ['A','B']){const subset=rows.filter(r=>r.mode===mode);byMode[mode]={firstOpenReadyFrameMedianMs:median(subset.map(r=>r.phases.firstOpenReadyFrameMs)),runtimeEntryMedianMs:median(subset.map(r=>r.preRuntime.runtimeEntryMs)),slowCount:subset.filter(r=>r.preRuntime.runtimeEntryMs>=1000).length,mainWorkspaceMedianMs:median(subset.map(r=>r.phases.mainWorkspaceMs))};}
-  console.log('TOP_AGGREGATE_MODE_RESULTS '+JSON.stringify(byMode));
-  console.log('PASS five paired fresh WebView profiles control versus compiled static aggregate; actual native Ready and visible DOM frame, fixed resource reduction witness.');return;
+  console.log((inlinePair?'TOP_INLINE_RUNTIME_MODE_RESULTS ':'TOP_AGGREGATE_MODE_RESULTS ')+JSON.stringify(byMode));
+  console.log(inlinePair?'PASS five paired fresh WebView profiles partial aggregate versus compiled inline deferred runtime; actual native Ready, interactive pre-DCL runtime, visible DOM frame and exact zero static resource witness.':'PASS five paired fresh WebView profiles control versus compiled static aggregate; actual native Ready and visible DOM frame, fixed resource reduction witness.');return;
  }
  console.log('PASS five paired fresh WebView profiles, fixed local pre-runtime resource/script timings, actual native Ready accepted + visible DOM frame witness; baseline variability only (no optimization, no OS reboot, no physical compositor proof).');
 }
 if(require.main===module)main().catch(err=>{console.error(err.message);process.exitCode=1;});
-module.exports={median,parseNativeTrace,parseMainTrace,derivePhases,summarize,verifyAggregateDelivery};
+module.exports={median,parseNativeTrace,parseMainTrace,parseResourceTrace,derivePhases,summarize,verifyAggregateDelivery};
