@@ -19,7 +19,7 @@
         science:ctx.science,dataModel:ctx.data.model,
         copyTextToClipboard:text=>ctx.io.clipboard.writeText(text),
         saveChartImage:(plotId,baseName,format)=>ctx.ui.scientificPlot.saveImage(plotId,baseName,format),
-        io:ctx.io,charts:ctx.ui.scientificPlot,dom:ctx.ui.dom,performance:ctx.performance,pipeline:ctx.data.pipeline,transforms:ctx.data.transforms,algorithms:ctx.analysis.algorithms,reactive:ctx.data.reactive,series:ctx.ui.series,dialogs:ctx.ui.dialogs,
+        io:ctx.io,charts:ctx.ui.scientificPlot,dom:ctx.ui.dom,performance:ctx.performance,pipeline:ctx.data.pipeline,transforms:ctx.data.transforms,algorithms:ctx.analysis.algorithms,reactive:ctx.data.reactive,tasks:ctx.tasks,hotUpdateStaged:()=>ctx.runtime.hotUpdateStaged===true,series:ctx.ui.series,dialogs:ctx.ui.dialogs,
         adapter:{mode:'super',root:ctx.ui.dom.query('#app')}
       });
       service=runtime.service;
@@ -32,7 +32,7 @@
         {id:'inspectPlacement',label:'“检查”默认位置',type:'select',options:[{value:'right',label:'右侧'},{value:'left',label:'左侧'},{value:'bottom',label:'底部'},{value:'float',label:'窗口内悬浮'},{value:'global',label:'全局悬浮'}]},
         {id:'groupPlacement',label:'“组图”默认位置',type:'select',options:[{value:'bottom',label:'底部'},{value:'right',label:'右侧'},{value:'left',label:'左侧'},{value:'float',label:'窗口内悬浮'},{value:'global',label:'全局悬浮'}]},
         {id:'groupColumns',label:'组图每行列数',type:'select',options:['auto','1','2','3','4','5','6'].map(value=>({value,label:value==='auto'?'自动':`${value} 列`}))}
-      ],onApply:value=>service.setUserDefaults?.(value,{applyCurrent:true})
+      ],onApply:value=>{if(service.hotUpdateAllowed?.()===false)return false;return service.setUserDefaults?.(value,{applyCurrent:true});}
     });
     service.setUserDefaults?.(pluginSettings?.get?.()||{},{applyCurrent:false});
     service.setInteractionRuntime?.({runtime:interactionRuntime,selection:interactionSelection,dataTypes:ctx.data.types,contextMenus:ctx.ui.contextMenus});
@@ -46,6 +46,6 @@
     const views=ctx.modules.require('view-components');
     if(ctx.runtime.isAuxiliaryWindow)return views.mountTop(ctx,controller);
     const layout=ctx.modules.require('super-layout');
-    return layout.mount(ctx,controller);
+    const mounted=await layout.mount(ctx,controller);return {...mounted,prepareMainHotUpdate(owner){if(owner?.version!==ctx.manifest.version||!runtime)return {ready:false};return runtime.prepareMainHotUpdate(owner);}};
   });
 })();

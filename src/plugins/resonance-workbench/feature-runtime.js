@@ -29,7 +29,8 @@
   const normalizeWorkspace=(raw,project={},science=null)=>Shared.normalizeWorkspace(raw,project,science);
 
 
-  async function createTop({project:initialProject,artifacts,isNativeClient=false,setStatus,setPresentationSummary=()=>{},scheduleSnapshot:persistSnapshot,historyChanged=()=>{},copyTextToClipboard,saveChartImage,science=null,dataModel=null,io=null,charts=null,dom=null,performance=null,pipeline=null,transforms=null,algorithms=null,reactive=null,series=null,dialogs=null,tasks=null,adapter={}}){
+  async function createTop({project:initialProject,artifacts,isNativeClient=false,setStatus,setPresentationSummary=()=>{},scheduleSnapshot:persistSnapshot,historyChanged=()=>{},copyTextToClipboard,saveChartImage,science=null,dataModel=null,io=null,charts=null,dom=null,performance=null,pipeline=null,transforms=null,algorithms=null,reactive=null,series=null,dialogs=null,tasks=null,adapter={},hotUpdateStaged=()=>false}){
+      const hot=FeatureContext.createHotAdmission(hotUpdateStaged);dom=hot.guardedDom(dom);
       const S=science;
       const D=dataModel;
       if(!S)throw new Error('Resonance science runtime is unavailable. Inject ctx.science.');
@@ -40,6 +41,8 @@
       let datasets=[];
       let sweeps=[];
       let workspace={};
+      const syncDerivedArtifacts=FeatureContext.createDerivedArtifactSync({artifacts,D,blocked:hot.blocked,getWorkspace:()=>workspace,getSweeps:()=>sweeps,directionName});
+
       let uiBound=false;
       let currentView='main';
       let sharedController=null;
@@ -60,8 +63,8 @@
       let runtimeDefaults={groupColumns:'auto'};
       let reactiveRuntime=reactive||null;
       let reactiveViewsInstalled=false;
-      let derivedArtifactsSignature='';
-      const resonantTerRuntime=TerRuntime.create({tasks,getWorkspace:()=>workspace,getSweeps:()=>sweeps,peakLabel,onResolved:()=>{groupRuntime?.invalidate?.();if($('#resparGroupPanel')?.offsetParent!==null)renderGroup();}});
+      
+      const resonantTerRuntime=TerRuntime.create({tasks,blocked:hot.blocked,getWorkspace:()=>workspace,getSweeps:()=>sweeps,peakLabel,onResolved:()=>{groupRuntime?.invalidate?.();if($('#resparGroupPanel')?.offsetParent!==null)renderGroup();}});
       function resonantTerForLabel(label,visibleIds=[]){return resonantTerRuntime.get(label,visibleIds);}
       const inspectorMutationRuntime=InspectorMutationRuntime.create({
         actions:{selectedPeak,assignPeakCategory,createPeakCategoryForPeak,renamePeakCategory,updatePeak,deletePeak,sweepById,publishSweepSelection,commitPeakMetricEdit,scheduleSnapshot},
@@ -74,11 +77,11 @@
           interactionRuntime:()=>selectionRuntime?.interactionRuntime()||null,interactionSelection:()=>selectionRuntime?.interactionSelection()||null,sharedController:()=>sharedController,
           workspaceNavigator:()=>workspaceNavigator,isNativeClient:()=>isNativeClient===true,
           algorithmRuntime:()=>algorithmRuntime,pipelineRuntime:()=>pipelineRuntime,reactiveRuntime:()=>reactiveRuntime,
-          uiRuntime:()=>uiRuntime,workspaceRuntime:()=>workspaceRuntime,peakMetricRevision:()=>peakRuntime?.revision?.()||0,peakMetricSettledRevision:()=>peakRuntime?.settledRevision?.()||0
+          uiRuntime:()=>uiRuntime,workspaceRuntime:()=>workspaceRuntime,peakMetricRevision:()=>peakRuntime?.revision?.()||0,peakMetricSettledRevision:()=>peakRuntime?.settledRevision?.()||0,hotBlocked:hot.blocked,hotHeld:hot.held
         },
         services:{$,dom,dialogs,charts,artifacts,performance,S,D,transforms,setStatus,copyTextToClipboard},
         actions:{
-          groupSeries,peakMetrics,selectedPeak,selectedSweep,visibleSweeps,visibleSweepIds,visibilityMap,isVisible,peakLabel,colorForPeakOrder,colorForSeries,colorForPhysicsCode,
+          hotOperation:hot.operation,groupSeries,peakMetrics,selectedPeak,selectedSweep,visibleSweeps,visibleSweepIds,visibilityMap,isVisible,peakLabel,colorForPeakOrder,colorForSeries,colorForPhysicsCode,
           scientificReact,resonantTerForLabel,peakPointEntity,peakById,publishPeakSelection,publishSweepSelection,publishRangeSelection,peaksInRange,resize,sweepById,category,
           datasetEntityId,renderControls,renderSummary,ensureMainSurface,renderInspection,renderTrend,renderLinkedSelection,visibilityChanged,
           updateGroupContext,isUiBound,normalizeCategories,invalidatePhysics,physicalAnalysis,render,scheduleSnapshot,commitPeakMetricEdit,
@@ -115,10 +118,10 @@
       function reactiveTouch(keys,meta={}){try{return reactiveRuntime?.touch?.(keys,meta)||null;}catch(err){console.warn('[resonance reactive touch]',err);return null;}}
       function installReactiveViews(){
         if(reactiveViewsInstalled||!reactiveRuntime?.effect)return;reactiveViewsInstalled=true;
-        reactiveRuntime.effect('resonance.view.main',{dependsOn:['resonance.peak.geometry','resonance.peak.metric-focus','resonance.peak.metrics','resonance.visibility'],scheduler:'frame',effect:()=>{if($('#reswinMainPlot')?.offsetParent!==null)ensureMainSurface()?.requestRender?.('reactive');}});
-        reactiveRuntime.effect('resonance.view.inspector',{dependsOn:['resonance.peak.geometry','resonance.peak.metric-focus','resonance.peak.metrics','resonance.peak.identity','resonance.selection'],scheduler:'frame',effect:()=>{if($('#reswinInspectorBody')?.offsetParent!==null)renderInspection();}});
-        reactiveRuntime.effect('resonance.view.group',{dependsOn:['resonance.peak.geometry','resonance.peak.metrics','resonance.peak.identity','resonance.visibility'],scheduler:'frame',effect:()=>{groupRuntime.metricWaveSettled?.();}});
-        reactiveRuntime.effect('resonance.view.group-layout',{dependsOn:['resonance.group.settings'],scheduler:'frame',effect:()=>{if($('#resparGroupPanel')?.offsetParent!==null)groupRuntime.applyLayout?.();}});
+        reactiveRuntime.effect('resonance.view.main',{dependsOn:['resonance.peak.geometry','resonance.peak.metric-focus','resonance.peak.metrics','resonance.visibility'],scheduler:'frame',effect:()=>{if(!hot.blocked()&&$('#reswinMainPlot')?.offsetParent!==null)ensureMainSurface()?.requestRender?.('reactive');}});
+        reactiveRuntime.effect('resonance.view.inspector',{dependsOn:['resonance.peak.geometry','resonance.peak.metric-focus','resonance.peak.metrics','resonance.peak.identity','resonance.selection'],scheduler:'frame',effect:()=>{if(!hot.blocked()&&$('#reswinInspectorBody')?.offsetParent!==null)renderInspection();}});
+        reactiveRuntime.effect('resonance.view.group',{dependsOn:['resonance.peak.geometry','resonance.peak.metrics','resonance.peak.identity','resonance.visibility'],scheduler:'frame',effect:()=>{if(!hot.blocked())groupRuntime.metricWaveSettled?.();}});
+        reactiveRuntime.effect('resonance.view.group-layout',{dependsOn:['resonance.group.settings'],scheduler:'frame',effect:()=>{if(!hot.blocked()&&$('#resparGroupPanel')?.offsetParent!==null)groupRuntime.applyLayout?.();}});
       }
       let undoStack=[],redoStack=[];
       let committedWorkspace=null;
@@ -129,12 +132,12 @@
       function pushUndo(snapshot,label='共振编辑'){
         if(!snapshot)return false;undoStack.push(historyRow(snapshot,label));trimHistory(undoStack);redoStack=[];historyChanged({reason:'record',label});return true;
       }
-      function scheduleSnapshot({recordHistory=true,label='共振编辑'}={}){
+      function scheduleSnapshot({recordHistory=true,label='共振编辑'}={}){if(hot.blocked())return false;
         const current=clone(workspace);
         if(recordHistory&&committedWorkspace&&workspaceFingerprint(committedWorkspace)!==workspaceFingerprint(current))pushUndo(committedWorkspace,label);
         committedWorkspace=current;persistSnapshot?.();
       }
-      function commitWorkspaceEdit(previous,label='共振编辑'){
+      function commitWorkspaceEdit(previous,label='共振编辑'){if(hot.blocked())return false;
         const before=clone(previous),current=clone(workspace);
         if(before&&workspaceFingerprint(before)!==workspaceFingerprint(current))pushUndo(before,label);
         committedWorkspace=current;persistSnapshot?.();return true;
@@ -161,7 +164,7 @@
       function peakById(id){return (workspace.peaks||[]).find(p=>p.id===id)||null;}
 
       function datasetEntityId(path){return `resonance.dataset:${String(path||'')}`;}
-      function syncEntities(){
+      function syncEntities(){if(hot.blocked())return false;
         const entities=entityRuntime;if(!entities?.upsert)return false;const live=new Set();
         entities.transact?.(()=>{
           for(const ds of datasets){const id=datasetEntityId(ds.path);live.add(id);entities.upsert({id,type:'resonance.dataset',label:ds.name||ds.path,ref:{datasetPath:ds.path},value:{path:ds.path,name:ds.name,vg:ds.vg},metadata:{vg:ds.vg,sourcePath:ds.sourcePath||''},visible:true,hidden:false});}
@@ -169,18 +172,6 @@
           for(const peak of workspace.peaks||[]){live.add(String(peak.id));const sw=sweepById(peak.sweepId),visible=!!sw&&isVisible(sw)&&peak.accepted!==false;entities.upsert({id:String(peak.id),type:'resonance.peak',label:peakLabel(peak),parents:[String(peak.sweepId||'')],ref:{peakId:peak.id,sweepId:peak.sweepId,datasetPath:peak.datasetPath},value:{id:peak.id,sweepId:peak.sweepId,datasetPath:peak.datasetPath,vg:peak.vg,direction:peak.direction,v:peak.v,i:peak.i,peakOrder:peak.peakOrder,peakLabel:peakLabel(peak)},metadata:{accepted:peak.accepted!==false,manual:!!peak.manual},visible,hidden:!visible,locked:!!peak.locked});}
         });
         for(const id of [...registeredEntityIds])if(!live.has(id))entities.remove?.(id);registeredEntityIds.clear();for(const id of live)registeredEntityIds.add(id);return true;
-      }
-      function currentDerivedArtifactsSignature(){
-        const sweepKey=sweeps.map(sw=>`${String(sw?.id||'')}:${Number(sw?.points?.length)||0}`).join('|');
-        let peakKey='';try{peakKey=JSON.stringify(workspace.peaks||[]);}catch{peakKey=String((workspace.peaks||[]).length);}
-        return `${sweepKey}::${String(workspace.activeDetector||'')}::${String(workspace.activeMetricAlgorithm||'')}::${peakKey}`;
-      }
-      function syncDerivedArtifacts({force=false}={}){
-        if(!artifacts?.publish||!D?.createSweep||!D?.createPeakSet)return false;
-        const signature=currentDerivedArtifactsSignature();if(!force&&signature===derivedArtifactsSignature)return false;
-        const sourceRows=artifacts.list?.({kind:'data.table',includeTransient:true})||[],rawByPath=new Map(sourceRows.filter(a=>a?.kind==='data.table'&&String(a?.semanticType||'')==='science.transport.iv').map(a=>[String(a?.metadata?.seriesPath||a.id),a.id]));
-        const publishAll=api=>{for(const sw of sweeps){const parentId=rawByPath.get(String(sw.datasetPath||''))||'';api.publish(D.createSweep({id:String(sw.id),name:`${sw.datasetName||'Sweep'} · ${directionName(sw.direction)}`,x:(sw.points||[]).map(p=>p.v),y:(sw.points||[]).map(p=>p.i),xName:'Vd',yName:'Id',xUnit:'V',yUnit:'A',direction:sw.direction,scanAxis:'Vd',transient:true,metadata:{datasetPath:sw.datasetPath,vg:sw.vg},lineage:{parents:parentId?[parentId]:[],role:'sweep',producer:'builtin.resonance-workbench',operation:'split-sweep'}}));const peaks=(workspace.peaks||[]).filter(p=>String(p.sweepId)===String(sw.id));api.publish(D.createPeakSet({id:`resonance.peaks:${sw.id}`,name:`${sw.datasetName||'Sweep'} · 峰`,peaks,transient:true,metadata:{sweepId:sw.id,datasetPath:sw.datasetPath,vg:sw.vg,direction:sw.direction,algorithmRef:workspace.activeDetector||'',metricAlgorithmRef:workspace.activeMetricAlgorithm||''},lineage:{parents:[String(sw.id)],role:'analysis',producer:'builtin.resonance-workbench',operation:'peak-detection',parameters:{algorithmRef:workspace.activeDetector||'',settings:workspace.detectorSettings?.[workspace.activeDetector]||workspace.algorithms||{},metricAlgorithmRef:workspace.activeMetricAlgorithm||''}}}));}};
-        if(artifacts.batch)artifacts.batch(publishAll);else publishAll(artifacts);derivedArtifactsSignature=signature;return true;
       }
 
       function scientificReact(target,traces,layout,config={},spec={}){
@@ -191,9 +182,9 @@
 
       function bindLinkedSelectionViews(){return selectionRuntime?.bindLinkedSelectionViews()||false;}
       function renderLinkedSelection(options){return selectionRuntime?.renderLinkedSelection(options);}
-      function publishSweepSelection(sw,source='resonance-main'){return selectionRuntime?.publishSweepSelection(sw,source)||false;}
-      function publishPeakSelection(p,source='resonance-main',options={}){return selectionRuntime?.publishPeakSelection(p,source,options)||false;}
-      function publishRangeSelection(range,source='resonance-main'){return selectionRuntime?.publishRangeSelection(range,source)||false;}
+      function publishSweepSelection(sw,source='resonance-main'){if(hot.blocked())return false;return selectionRuntime?.publishSweepSelection(sw,source)||false;}
+      function publishPeakSelection(p,source='resonance-main',options={}){if(hot.blocked())return false;return selectionRuntime?.publishPeakSelection(p,source,options)||false;}
+      function publishRangeSelection(range,source='resonance-main'){if(hot.blocked())return false;return selectionRuntime?.publishRangeSelection(range,source)||false;}
       function peaksInRange(range){return selectionRuntime?.peaksInRange(range)||[];}
       function setRangeLocked(value){return selectionRuntime?.setRangeLocked(value);}
       function applyRangeIdentity(order,label=''){return selectionRuntime?.applyRangeIdentity(order,label)||false;}
@@ -265,7 +256,7 @@
         syncEntities();syncDerivedArtifacts({force:true});
       }
 
-      function refreshData(){
+      function refreshData(){if(hot.held())return 0;
         rebuild();controlsRuntime?.fitVisibleData?.('data-refresh');
         if($('#reswinMainPlot'))render();
         return datasets.length;
@@ -456,7 +447,7 @@
         else if(currentView==='gate')renderGate();
       }
       function setView(view){if(!['main','inspect','group','physics','spacing','gate'].includes(String(view)))return;workspace.activeView=String(view);currentView=workspace.activeView;if(workspaceNavigator)workspaceNavigator(currentView);else renderView();scheduleSnapshot();}
-      function render(){normalizeCategories();syncEntities();syncDerivedArtifacts();if(workspaceNavigator){renderMain();if(currentView!=='main')workspaceNavigator(currentView);if($('#resparGroupPanel')?.offsetParent!==null&&currentView!=='group')renderGroup();}else renderView();}
+      function render(){if(hot.blocked())return;normalizeCategories();syncEntities();syncDerivedArtifacts();if(workspaceNavigator){renderMain();if(currentView!=='main')workspaceNavigator(currentView);if($('#resparGroupPanel')?.offsetParent!==null&&currentView!=='group')renderGroup();}else renderView();}
       function resize(){
         if(resizeRaf)return;resizeRaf=dom.frame(()=>{resizeRaf=0;if($('#reswinMainPlot')?.offsetParent!==null)renderMainPlot();$$('.analysis-chart,.reswin-group-plot').filter(el=>el.offsetParent!==null).forEach(el=>{try{charts.resize(el);}catch{}});if($('#resparGroupPanel')?.offsetParent!==null)groupRuntime.syncLayout?.();});
       }
@@ -532,8 +523,8 @@
         selectedSweep,selectedPeak,sweepById,peakById,visibleSweepIds,
         directionName,peakLabel,resonantTerForLabel,colorForPeakOrder,colorForSeries,colorForPhysicsCode,assignPeakCategory,createPeakCategoryForPeak,renamePeakCategory,metrics:peakMetrics,
         ...inspectorMutationRuntime,
-        restore(data){workspace=normalizeWorkspace(data,project,S);currentView=workspace.activeView||'main';rebuild();resetUndoHistory();if($('#reswinMainPlot'))render();},
-        reset(){workspace=defaultWorkspace(project,S);workspace.groupColumns=runtimeDefaults.groupColumns||'auto';workspace.groupColumnsPortrait='auto';currentView='main';rebuild();render();scheduleSnapshot();},
+        restore(data){if(hot.held())return false;workspace=normalizeWorkspace(data,project,S);currentView=workspace.activeView||'main';rebuild();analysisRuntime.restoreHotProjection?.();resetUndoHistory();if($('#reswinMainPlot'))render();},
+        reset(){if(hot.held())return false;workspace=defaultWorkspace(project,S);workspace.groupColumns=runtimeDefaults.groupColumns||'auto';workspace.groupColumnsPortrait='auto';currentView='main';rebuild();render();scheduleSnapshot();},
         render,resize,bindUi,setView,refreshData,
         renderMain,renderInspection,renderGroup,renderPhysics,renderSpacing,renderGate,getGateFeatureField:()=>clone(analysisRuntime.getGateFeatureField()),gateFeatureFieldCsv,
         getGroupColumns:()=>String(workspace.groupColumns||'auto'),getGroupContext:()=>String(groupRuntime.contextText?.()||''),getCurrentGroupColumnPreference:()=>groupRuntime.orientation?.()==='portrait'?String(workspace.groupColumnsPortrait||'auto'):String(workspace.groupColumns||'auto'),getEffectiveGroupColumns:()=>String(groupRuntime.effectiveColumns?.()||1),setGroupColumns(value){const next=['auto','1','2','3','4','5','6'].includes(String(value))?String(value):'auto';if(groupRuntime.orientation?.()==='portrait')workspace.groupColumnsPortrait=next;else workspace.groupColumns=next;groupRuntime.applyLayout?.();reactiveTouch('resonance.group.settings',{reason:'group-columns'});scheduleSnapshot();return next;},closeGroupViews:disposeGroupViews,
@@ -568,12 +559,17 @@
         getState:()=>{const analysis=analysisRuntime.getState();return {workspace,datasets,sweeps,selectedSweep:selectedSweep(),selectedPeak:selectedPeak(),activeView:currentView,spacingResult:analysis.spacingResult,gateResult:analysis.gateResult};},
         getGroupDiagnostics(){const visibleIds=new Set(visibleSweepIds().map(String)),matched=(workspace.peaks||[]).filter(p=>p.accepted!==false&&visibleIds.has(String(p.sweepId))),unresolved=(workspace.peaks||[]).filter(p=>p.accepted!==false&&!sweeps.some(sw=>String(sw.id)===String(p.sweepId)));const series=groupSeries();return {datasets:datasets.length,sweeps:sweeps.length,visibleSweeps:visibleIds.size,peaks:(workspace.peaks||[]).length,matchedPeaks:matched.length,unresolvedPeaks:unresolved.length,series:series.length,seriesPoints:series.reduce((n,row)=>n+(row.peaks?.length||0),0)};}
       };
+      const mutations=['assignPeakCategory','createPeakCategoryForPeak','renamePeakCategory',...Object.keys(inspectorMutationRuntime),'setView','setGroupColumns','openInspector','selectPeak','selectSweep','selectRange','setActiveDetector','setActiveMetricAlgorithm','setDetectorSettings','setPeakDisplay','switchSelectedSweep','moveSelectedPeakBy','selectAdjacentPeak','lockSelectedPeaks','deleteSelectedPeaks','clearSelectedRange','clearSelection','undoLastAction','redoLastAction','togglePhysicsLabels','setTransform','setPreset','runDetection','addManualPeak','sortPeakOrderByVd','setAllVisibility','exportPeaks','copyPeaks','exportMainCsv','copyMainCsv','exportMainSvg','exportMainPng','resetMainView','detectSelectedRange','deleteSelectedRangePeaks','setSelectedRangeLocked','applySelectedRangeIdentity'];
+      for(const id of new Set(mutations))if(typeof service[id]==='function')service[id]=hot.operation(service[id]);
+      service.hotUpdateAllowed=()=>!hot.blocked();
+      service.hotUpdateOperation=hot.operation;
+      function prepareMainHotUpdate(owner){return hot.acquire(owner,()=>owner?.pluginId==='builtin.resonance-workbench'&&!undoStack.length&&!redoStack.length&&!selectionRuntime?.selectedRange&&!selectionRuntime?.selectedPeakId&&(!selectionRuntime?.selectedSweepId||selectionRuntime.selectedSweepId===(visibleSweeps()[0]?.id||sweeps[0]?.id))&&peakRuntime?.hotIdle?.()===true&&resonantTerRuntime.hotIdle?.()===true&&analysisRuntime.hotIdle?.()===true);}
       sharedController=Shared.createController(service,{mode:'top-runtime',science:S});
 
-      function setProject(next){project=clone(next||{});const saved=pluginSliceFromProject(project);workspace=normalizeWorkspace(saved,project,S);if(saved?.groupColumns===undefined)workspace.groupColumns=runtimeDefaults.groupColumns||'auto';currentView=workspace.activeView||'main';rebuild();resetUndoHistory();if($('#reswinMainPlot'))render();}
+      function setProject(next){if(hot.held())return false;project=clone(next||{});const saved=pluginSliceFromProject(project);workspace=normalizeWorkspace(saved,project,S);if(saved?.groupColumns===undefined)workspace.groupColumns=runtimeDefaults.groupColumns||'auto';currentView=workspace.activeView||'main';rebuild();resetUndoHistory();if($('#reswinMainPlot'))render();}
       await setProject(project);
       return {
-        serviceName:'builtin.resonance-workbench.runtime',service,render,resize,setProject,
+        serviceName:'builtin.resonance-workbench.runtime',prepareMainHotUpdate,service,render,resize,setProject,
         syncProject(target){target.plugins=target.plugins&&typeof target.plugins==='object'?target.plugins:{};const plugin=target.plugins['builtin.resonance-workbench']&&typeof target.plugins['builtin.resonance-workbench']==='object'?target.plugins['builtin.resonance-workbench']:{};plugin.workspace=clone(workspace);target.plugins['builtin.resonance-workbench']=plugin;},
         getState:service.getState
       };

@@ -6,7 +6,9 @@
       sweepById,peakMetrics,category,visibleSweepIds,peakLabel,scientificReact,peakById,publishPeakSelection
     }=actions;
     const {esc,fmt,csvCell,finite,directionName}=utils;
-    let spacingResult=[];
+    let spacingResult=[],inFlight=0;
+    const blocked=()=>live.hotBlocked===true;
+    const operation=fn=>async function(...args){if(blocked())throw new Error('Resonance analysis is paused for a plugin update.');inFlight++;try{return await fn.apply(this,args);}finally{inFlight--;}};
     let gateResult=null;
     let gateComputeKey='';
     let physicsCache={key:'',value:null};
@@ -133,7 +135,7 @@
       pipeline.register('gate-analysis',{
         title:'Gate-dependent resonance analysis',kind:'analysis',inputTypes:['science.transport.iv','data.table'],outputTypes:['resonance.gate-analysis','resonance.feature-field'],allowEmptyInput:true,cacheLimit:6,
         execution:'async',
-        run:async(_input,{parameters})=>{
+        run:operation(async(_input,{parameters})=>{
           const s={...(parameters?.settings||live.workspace.gateAnalysisSettings||{})};
           const Arows=gateSeriesRows(s.seriesA),Brows=gateSeriesRows(s.seriesB);let terResult=null;
           try{terResult=await computeGateTer(parameters?.terSettings||gateTerSettings());}catch{}
@@ -143,7 +145,7 @@
           const value={settings:{...s},seriesA:gateOption(s.seriesA),seriesB:gateOption(s.seriesB),Arows,Brows,rows,hysteresis,terResult,featureField,fits:summary.fits||{},correlations:summary.correlations||{}};
           const artifact=D.createAnalysisResult({id:'resonance.analysis:gate',name:'栅压依赖共振分析',summary:{rows:rows.length,hysteresis:hysteresis.length,hasTer:!!terResult,featureSeries:featureField.y.length},payload:value,transient:true}),featureArtifact=gateFeatureArtifact(featureField);
           return {artifacts:[artifact,...(featureArtifact?[featureArtifact]:[])],value};
-        },
+        }),
         selection:({artifacts,value})=>artifacts[0]?[{type:'resonance.gate-analysis',id:artifacts[0].id,ref:{artifactId:artifacts[0].id},meta:{rows:value?.rows?.length||0}}]:[],
         project:({value})=>({kind:'series-group',series:{A:value?.Arows||[],B:value?.Brows||[],hysteresis:value?.hysteresis||[],paired:value?.rows||[]}})
       });
@@ -189,11 +191,13 @@
     function gateReportText(){const r=gateResult||{rows:[],fits:{},correlations:{}},f=r.fits||{},c=r.correlations||{};return ['# 栅压物理分析报告','',`ridge A: ${r.seriesA?.name||'—'}`,`ridge B: ${r.seriesB?.name||'—'}`,`共同 Vg 点: ${r.rows?.length||0}`,'',`dV0/dVg = ${fmt(f.V0?.slope,7)} V/V`,`R²(V0) = ${fmt(f.V0?.r2,4)}`,`d|δ|/dVg = ${fmt(f.deltaAbs?.slope,7)} V/V`,`Pearson r[TERmax, |δ|/w] = ${fmt(c.terVsDeltaOverW,4)}`,`Pearson r[Vd*, V0] = ${fmt(c.vStarVsV0,4)}`,'','解释边界：V0 是共模轨迹位置；δ 是有效共振分裂；η_eff 是有效电学权重；正反扫峰位差不自动等同于 coercive voltage。'].join('\n');}
 
     function invalidatePhysics(){physicsCache={key:'',value:null};}
+    function restoreHotProjection(){if(!blocked())return;const a=artifacts?.get?.('resonance.analysis:gate');if(a?.payload&&Array.isArray(a.payload.rows))gateResult=JSON.parse(JSON.stringify(a.payload));}
+    function hotIdle(){const a=artifacts?.get?.('resonance.analysis:gate');return inFlight===0&&!spacingResult.length&&(!gateResult||!!a?.payload&&JSON.stringify(a.payload)===JSON.stringify(gateResult));}
     function getState(){return {spacingResult:[...spacingResult],gateResult,gateComputeKey,physicsCached:!!physicsCache.value};}
     function getGateFeatureField(){return gateResult?.featureField||gateFeatureField();}
     installPipeline();
     return Object.freeze({
-      physicalAnalysis,renderPhysics,renderSpacing,spacingCsv,renderGate,gateCsv,gateReportText,
+      physicalAnalysis,renderPhysics,renderSpacing,spacingCsv,renderGate:(...args)=>blocked()?null:operation(renderGate)(...args),gateCsv,gateReportText,hotIdle,restoreHotProjection,
       gateFeatureFieldCsv,getGateFeatureField,invalidatePhysics,installPipeline,readGate,getState
     });
   }

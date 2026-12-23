@@ -20,6 +20,7 @@ async function parseItem({item,provider,signal,render,readFull}){
     const parser=provider.createStreamParser(file,item.settings,item.inspection);
     if(parser&&typeof parser.pushLines==='function'&&typeof parser.finish==='function'){
       item.streaming=true;item.importProgress=0;render?.();
+      try{
       const meta=await window.DKDSIO.readDataLines({path:item.path,encoding:requested,signal,onLines:async(lines,chunk)=>{
         await parser.pushLines(lines,chunk);
         const total=Math.max(1,Number(chunk?.totalSize)||Number(item.size)||1),done=Math.max(0,Number(chunk?.offset)||0)+Math.max(0,Number(chunk?.bytesRead)||0);
@@ -29,6 +30,7 @@ async function parseItem({item,provider,signal,render,readFull}){
       const result=await parser.finish(meta);
       item.streaming=false;item.importProgress=100;item.detectedEncoding=meta.encoding||item.detectedEncoding;item.size=Number(meta.size)||item.size;render?.();
       return result;
+      }finally{parser.abort?.();item.streaming=false;}
     }
   }
   await readFull();if(item.error)throw new Error(item.error);

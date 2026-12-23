@@ -96,6 +96,7 @@ ${docModule.panel}
       return info;
     }
     async function refreshAiStatus(){
+      if(ctx.runtime.hotUpdateStaged===true)return;
       const settings=connectivity.agent.loadSettings();let hasKey=false;try{hasKey=!!(await (connectivity.agent.hasSecret?.(settings.presetId||'default',settings.endpoint)??connectivity.agent.getSecret(settings.presetId||'default')));}catch{}await refreshMcp();
       const configured=!!(settings.endpoint&&settings.model&&hasKey);
       const state=aiPhase==='starting'?'starting':aiPhase==='waiting'?'waiting':aiPhase==='done'?'done':aiHealth==='error'||aiPhase==='error'?'error':lastMcp.running?'mcp':configured?'ready':'';
@@ -295,7 +296,7 @@ ${docModule.panel}
     const tcpStatusItem=ctx.ui.statusBar.add({id:'communication-tcp',side:'right',order:29,icon:'⇄',label:'通信',title:'内置 TCP/IP 通信接口',state:'',className:'compact dktcp-status',onClick:openTcp});
     const cancelStatusPoll=dom.interval(()=>void refreshAiStatus(),10000);
     void refreshAiStatus();
-    const mcpSettings=connectivity.mcp.loadSettings?.();if(!connectivity.mcp.nativeCredentials&&mcpSettings?.enabled&&mcpSettings.token)void connectivity.mcp.status().then(state=>{if(!state?.running)return connectivity.mcp.start(mcpSettings.token);}).then(()=>refreshAiStatus()).catch(()=>{});
+    const mcpSettings=connectivity.mcp.loadSettings?.();if(ctx.runtime.hotUpdateStaged!==true&&!connectivity.mcp.nativeCredentials&&mcpSettings?.enabled&&mcpSettings.token)void connectivity.mcp.status().then(state=>{if(!state?.running)return connectivity.mcp.start(mcpSettings.token);}).then(()=>refreshAiStatus()).catch(()=>{});
     return {deactivate(){documents.dispose();void tcpPanel.dispose().catch(()=>{});tcpOverlay.remove();cancelStatusPoll?.();smbPanel.dispose();settingsOverlay.remove();chat.remove();}};
   });
 })();
