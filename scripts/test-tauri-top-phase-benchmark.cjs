@@ -70,7 +70,12 @@ test('known static asset plan retains URLs/order; observer never logs arbitrary 
  const files=new Map([['/fixture/src/plugin-window/index.html',staged],['/fixture/src/core.css',css]]);
  for(const file of plan.scripts)files.set('/fixture'+file,file===plan.scripts[0]?bootstrap:shared);
  const writes=[];
- probe.instrumentStaged({readFileSync:p=>files.get(p),writeFileSync:(p,s)=>{writes.push(p);files.set(p,s);}},'/fixture');
+ // The real instrumenter uses native path.join (backslashes on Windows).
+ // Normalize synthetic fixture keys only, and fail loudly on a missing asset.
+ const key=p=>p.replace(/\\/g,'/');
+ const mockFs={readFileSync:p=>{const k=key(p);assert.ok(files.has(k),'Missing mock asset: '+k);return files.get(k);},
+   writeFileSync:(p,s)=>{const k=key(p);writes.push(k);files.set(k,s);}};
+ probe.instrumentStaged(mockFs,'/fixture');
  assert.equal(writes.length,45);assert.equal(files.get('/fixture/src/plugin-window/runtime.js'),shared);
  assert.ok(!writes.some(p=>/\.html$|\.css$/.test(p)));
  let clock=10,listener=null;
