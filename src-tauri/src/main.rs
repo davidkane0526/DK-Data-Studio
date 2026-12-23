@@ -249,6 +249,16 @@ fn main() {
     #[cfg(windows)]
     let builder=builder.manage(activity_standard_owner::Owner::default());
     let builder = builder.setup(|app| {
+            #[cfg(all(windows,feature="top-ci"))]
+            if main_hot_fixture::selected()&&app.config().identifier=="com.dk.datastudio.tauripreview" {
+                // The hosted-only main fixture has its own dynamic ACL;
+                // normal product main/dedicated windows never receive it.
+                app.add_capability(tauri::ipc::CapabilityBuilder::new("hosted-main-hot-fixture")
+                    .windows(["main","dkds-main-hot-preview-*"])
+                    .permission("allow-main-hot-fixture-rpc")
+                    .permission("allow-tcp-open"))?;
+                println!("MAIN_HOT_SETUP exact hosted fixture capability registered");
+            }
             #[cfg(all(windows, target_arch = "x86_64", feature = "preview-updater"))]
             preview_update::register_if_configured(app.handle())?;
             startup_trace::mark("host-setup");
