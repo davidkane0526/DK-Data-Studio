@@ -53,7 +53,7 @@ function verifyLock(before,after){
  const added=Object.keys(after).filter(k=>!Object.hasOwn(before,k));
  if(added.length!==1||after[added[0]].name!=='tracing-attributes')throw Error('Unexpected unlocked package change');
  const newDeps=after[added[0]].deps;
- if(newDeps.length!==3||!newDeps.includes('proc-macro2')||!newDeps.includes('quote')||!newDeps.some(d=>d==='syn'||d.startsWith('syn 2.')))throw Error('Unexpected pinned tracing macro dependencies');
+ if(newDeps.length!==3||!newDeps.includes('proc-macro2')||!newDeps.includes('quote')||!newDeps.includes('syn 3.0.10'))throw Error('Unexpected pinned tracing macro dependencies');
  const allowed={
   'dkds-tauri-desktop':['wry','tracing','tracing-attributes'],
   wry:['tracing'],
