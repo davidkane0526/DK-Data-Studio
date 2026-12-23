@@ -201,6 +201,20 @@ async fn top_fixture_report(app: AppHandle, window: WebviewWindow, passed: bool,
     }
     if let Some(role)=focus_role {
         #[cfg(all(windows,feature="top-ci"))]
+        if role=="hot-update-click" && !passed
+            && std::env::var("DKDS_TOP_QA_PHASE").as_deref()==Ok("native-extension-hot-proof")
+            && std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true")
+            && std::env::var("RUNNER_ENVIRONMENT").as_deref()==Ok("github-hosted") {
+            let row:serde_json::Value=serde_json::from_str(&message).map_err(|_|"invalid fixture geometry")?;
+            let finite=|key:&str|row[key].as_f64().filter(|v|v.is_finite());
+            if row.as_object().is_none_or(|obj|obj.len()!=6)
+                || !matches!(row["stage"].as_str(),Some("old"|"bad"|"good"))
+                || finite("x").is_none()||finite("y").is_none()||finite("width").is_none()
+                || finite("height").is_none()||finite("scale").is_none() {return Err("invalid fixture geometry".into());}
+            println!("DKDS_HOT_READY {}",row);
+            return Ok(serde_json::Value::Null);
+        }
+        #[cfg(all(windows,feature="top-ci"))]
         if !passed && message.is_empty() {
             return top_observation_focus_proof::run(&app,&role).await;
         }
@@ -244,6 +258,11 @@ fn main() {
                     lan_main_mount_proof::start(app.handle())?;
                 }
 
+                #[cfg(windows)]
+                if std::env::var("DKDS_TOP_QA_PHASE").as_deref()==Ok("native-extension-hot-proof") {
+                    let main=app.get_webview_window("main").ok_or("Missing disposable hot update window")?;
+                    main.set_title("DKDS Disposable Hot Update Witness")?;
+                }
                 if std::env::var("DKDS_TOP_QA_PHASE").as_deref() == Ok("shell-parity") {
                     let main = app.get_webview_window("main").ok_or("Missing main comparison window")?;
                     let initial = main.inner_size()?;
@@ -398,6 +417,13 @@ fn main() {
                         webview.eval(format!("window.__DKDS_AUTHORING_WORKER_REOPEN__={reopened};\n{}",
                             include_str!("../../scripts/smoke-tauri-authoring-worker.js")))
                             .expect("launch isolated authored Worker fixture");
+                    }
+                    return;
+                }
+                if phase=="native-extension-hot-proof" {
+                    if webview.label()=="main" {
+                        webview.eval(include_str!("../../scripts/smoke-tauri-plugin-hot-fixture.js"))
+                            .expect("launch isolated native extension hot update fixture");
                     }
                     return;
                 }

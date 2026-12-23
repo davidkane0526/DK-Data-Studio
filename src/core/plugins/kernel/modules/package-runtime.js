@@ -626,6 +626,7 @@ purgeRetiredPluginPreferences();
     configure(nextHost) {
       state.host = nextHost || {};resetPluginHostView();
       window.DKDSIO?.configure?.(state.host);window.DKDSServices?.configure?.(state.host?.services);bindShellOnce();
+      require('./hot-update-owner').bind(state.host);
     },
     services: {
       registerRuntime:(owner,id,service,options)=>window.DKDSServices?.register?.(owner,id,service,options),

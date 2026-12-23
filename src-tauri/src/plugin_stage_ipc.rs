@@ -210,6 +210,10 @@ pub fn seed_ci_zip(app:&AppHandle) -> Result<(),Box<dyn std::error::Error>> {
             state.removal(&dir,id,&known,Some(&meta.sha256))?;
         }
         #[cfg(windows)]
+        "native-extension-hot-proof" if std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true")
+            && std::env::var("RUNNER_ENVIRONMENT").as_deref()==Ok("github-hosted")
+            && app.config().identifier=="com.dk.datastudio.tauripreview" => (),
+        #[cfg(windows)]
         "authoring-worker-seed" => {
             let resources=app.path().resource_dir()?;
             let bytes=crate::plugin_authoring_source::worker_fixture_archive(&resources)?;

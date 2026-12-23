@@ -47,8 +47,10 @@ function create(adapter){
    const ready=await adapter.waitReady(candidate);
    if(!candidate||!same(ready?.owner,candidate.owner)||!sameWorkspace(candidate.owner,owner)||candidate.owner.version!==pending.version||
       candidate.owner.sessionId===owner.sessionId||candidate.owner.documentGeneration===owner.documentGeneration||
-      ready.packageDigest!==pending.packageDigest||ready.checkpointReceipt!==checkpoint.receipt||ready.restored!==true)throw Error('candidate Ready receipt mismatch');
+      ready.packageDigest!==pending.packageDigest||ready.checkpointReceipt!==checkpoint.receipt||
+      (checkpoint.artifactRevision!==undefined&&ready.artifactRevision!==checkpoint.artifactRevision)||ready.restored!==true)throw Error('candidate Ready receipt mismatch');
    if(!same(await adapter.currentOwner(owner.pluginId),owner))throw Error('workspace selection changed');
+   if(checkpoint.artifactRevision!==undefined&&(typeof adapter.verifyCheckpoint!=='function'||await adapter.verifyCheckpoint(checkpoint,lease)!==true))throw Error('workspace checkpoint changed before handoff');
    // Atomic host authority transfers ownership, then retires exact old
    // renderer. No candidate can start work before the successful CAS.
    commitAttempted=true;

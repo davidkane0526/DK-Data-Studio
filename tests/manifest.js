@@ -2,6 +2,7 @@ module.exports = {
   "test": [
     { "file": "tests/plugin-hot-update-transaction.test.js", "args": [] },
     { "file": "tests/dedicated-hot-update-contract.test.js", "args": [] },
+    { "file": "tests/hot-update-owner.test.js", "args": [] },
     { "file": "tests/folder-io-runtime.test.cjs", "args": [] },
     { "file": "tests/folder-import-bundle.test.cjs", "args": [] },
     { "file": "tests/tauri-data-host.test.cjs", "args": [] },
@@ -2357,6 +2358,7 @@ module.exports = {
   "check": [
     { "file": "tests/plugin-hot-update-transaction.test.js", "args": [] },
     { "file": "tests/dedicated-hot-update-contract.test.js", "args": [] },
+    { "file": "tests/hot-update-owner.test.js", "args": [] },
     { "file": "tests/folder-io-runtime.test.cjs", "args": [] },
     { "file": "tests/folder-import-bundle.test.cjs", "args": [] },
     { "file": "tests/tauri-data-host.test.cjs", "args": [] },

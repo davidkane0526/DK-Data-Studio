@@ -75,7 +75,7 @@ function verifyValue(value,mode){
  if(value?.mode!==mode||!Number.isSafeInteger(value.firstOpenReadyFrameMs)||value.firstOpenReadyFrameMs<=0||
    !value.owner||!value.child||!Number.isSafeInteger(value.ownerReturnMs))throw Error('Missing benchmark sample');
 }
-async function sample(exe,temp,mode,pair){
+async function sample(exe,temp,mode,pair,aggregate=false){
  const root=fs.mkdtempSync(path.join(temp,'dkds-top-benchmark-')),home=name=>{const p=path.join(root,name);fs.mkdirSync(p);return p;};
  const traceDir=home('trace');
  const proc=spawn(exe,['--diagnose-startup'],{windowsHide:false,
@@ -98,6 +98,11 @@ async function sample(exe,temp,mode,pair){
   const mainNativeStartup=parseMainTrace(rawTrace);
   const phases=derivePhases(value,native);
   const preRuntime={...diagnose(value.child.preRuntime,phases.childNavigationToRuntimeEntryMs),...mainNativeStartup};
+  if(aggregate){
+    const ids=new Set(value.child.preRuntime.resources.map(r=>r[0]));
+    if(preRuntime.externalHttpEntries!==0||preRuntime.otherSameOriginEntries!==0||
+       (mode==='A'?(ids.size!==85):(ids.size!==1||!ids.has(84))))throw Error('Unexpected control/treatment resource delivery');
+  }
   console.log('TOP_PRERUNTIME_SAMPLE '+JSON.stringify({pair,mode,summary:preRuntime,timings:value.child.preRuntime}));
   const memory=workingSet(proc.pid);
   const row={pair,mode,phases,preRuntime,workingSetBytes:memory?.bytes??null,processes:memory?.processes??null};
@@ -143,17 +148,26 @@ function summarize(rows){
   workingSetMedianBytes:rows.every(r=>Number.isFinite(r.workingSetBytes))?median(rows.map(r=>r.workingSetBytes)):null};
 }
 async function main(){
- if(process.platform!=='win32'||process.env.GITHUB_ACTIONS!=='true'||process.env.RUNNER_ENVIRONMENT!=='github-hosted'||process.argv.length!==3)throw Error('Hosted Windows benchmark only');
+ if(process.platform!=='win32'||process.env.GITHUB_ACTIONS!=='true'||process.env.RUNNER_ENVIRONMENT!=='github-hosted'||![3,4].includes(process.argv.length))throw Error('Hosted Windows benchmark only');
  const temp=fs.realpathSync(process.env.RUNNER_TEMP),exe=fs.realpathSync(process.argv[2]),build=path.dirname(path.dirname(path.dirname(exe)));
  if(path.dirname(build).toLowerCase()!==temp.toLowerCase()||!/^dkds-top-benchmark-build-[a-f0-9]{32}$/i.test(path.basename(build))||
     path.relative(build,exe).toLowerCase()!==path.join('target','release','dkds-tauri-desktop.exe').toLowerCase())throw Error('Unexpected benchmark binary');
+ const aggregate=process.argv.length===4;
+ const variant=aggregate?fs.realpathSync(process.argv[3]):exe;
+ if(aggregate&&(path.relative(build,variant).toLowerCase()!==path.join('aggregate','release','dkds-tauri-desktop.exe').toLowerCase()||variant===exe))throw Error('Unexpected aggregate binary');
  const rows=[];
- // A and B are deliberately identical. Their paired differences estimate the
- // hosted-runner variability required before evaluating a future optimization.
+ // A is the unaltered phase benchmark; B is identical unless an explicit
+ // separately compiled hosted aggregate binary is provided.
  for(let pair=1;pair<=5;pair++){
-  for(const mode of pair%2?['A','B']:['B','A'])rows.push(await sample(exe,temp,mode,pair));
+  for(const mode of pair%2?['A','B']:['B','A'])rows.push(await sample(mode==='A'?exe:variant,temp,mode,pair,aggregate));
  }
  console.log('TOP_PHASE_MEDIANS '+JSON.stringify(summarize(rows)));
+ if(aggregate){
+  const byMode={};
+  for(const mode of ['A','B']){const subset=rows.filter(r=>r.mode===mode);byMode[mode]={firstOpenReadyFrameMedianMs:median(subset.map(r=>r.phases.firstOpenReadyFrameMs)),runtimeEntryMedianMs:median(subset.map(r=>r.preRuntime.runtimeEntryMs)),slowCount:subset.filter(r=>r.preRuntime.runtimeEntryMs>=1000).length,mainWorkspaceMedianMs:median(subset.map(r=>r.phases.mainWorkspaceMs))};}
+  console.log('TOP_AGGREGATE_MODE_RESULTS '+JSON.stringify(byMode));
+  console.log('PASS five paired fresh WebView profiles control versus compiled static aggregate; actual native Ready and visible DOM frame, fixed resource reduction witness.');return;
+ }
  console.log('PASS five paired fresh WebView profiles, fixed local pre-runtime resource/script timings, actual native Ready accepted + visible DOM frame witness; baseline variability only (no optimization, no OS reboot, no physical compositor proof).');
 }
 if(require.main===module)main().catch(err=>{console.error(err.message);process.exitCode=1;});
