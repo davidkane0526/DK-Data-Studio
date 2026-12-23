@@ -64,7 +64,12 @@ if(process.argv[2]==='--prepare'){
    if(modal.status!==0||modal.error)throw Error('Actual product owned native approval proof failed: '+JSON.stringify({status:modal.status,signal:modal.signal,error:modal.error?.message,stdout:modal.stdout?.slice(-2000),stderr:modal.stderr?.slice(-2000)}));
    let timeout;const result=await Promise.race([exited,new Promise((_,reject)=>{timeout=setTimeout(()=>reject(Error('Actual product process timeout')),170000);timeout.unref();})]).finally(()=>clearTimeout(timeout));
    if(result.code!==0||result.signal)throw Error('Actual full-catalog product native process failed');
-   const output=fs.readFileSync(stdout,'utf8');assert.match(output,/PASS actual full product official signed hot transport \+ visible UI \+ no device operations/);
+   const output=fs.readFileSync(stdout,'utf8');
+   if(connected){
+      assert.match(output,/PRODUCT_MAIN_E2E actual product active preflight deferred before native hold/);
+      assert.equal((output.match(/^PASS actual full product connected native publication same existing one local simulator socket\r?$/gm)||[]).length,2);
+      assert.match(output,/^PASS actual full product repeated connected signed update, all tabs and native LAN projection preserved\r?$/m);
+   }else assert.match(output,/PASS actual full product official signed hot transport \+ visible UI \+ no device operations/);
    const officialFolder=path.join(proof.qa,'official-product-proof-profile','official-dkts-plugin-v1');
    const official=JSON.parse(fs.readFileSync(path.join(officialFolder,'selected.json'),'utf8')),expected=JSON.parse(fs.readFileSync(path.join(proof.qa,'signed-candidate.json'),'utf8'));
    assert.equal(official.trial,false);
