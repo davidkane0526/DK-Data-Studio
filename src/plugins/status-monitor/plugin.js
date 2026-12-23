@@ -17,7 +17,14 @@
 
     let runtimeStatus=null;
     let lanStatus=null;
-    let stopped=false;
+    let stopped=false,hotLease=null,inFlight=0;
+    const available=()=>!stopped&&!hotLease&&ctx.runtime.hotUpdateStaged!==true;
+    function operation(fn){
+      if(!available())return;
+      inFlight++;
+      try{const result=fn();if(result&&typeof result.then==='function')return Promise.resolve(result).finally(()=>{inFlight--;});inFlight--;return result;}
+      catch(error){inFlight--;throw error;}
+    }
     let cancelMemoryHide=null;
 
     const themeMode=()=>String(window.DKDSTheme?.current?.()||'light')==='dark'?'dark':'light';
@@ -28,7 +35,7 @@
     let themeAnchor=null;
     const themeItem=ctx.ui.statusBar.add({
       id:'theme',side:'right',order:10,icon:'◐',label:'主题',state:'',className:'compact theme-status-item',
-      title:'选择主题',onClick:context=>toggleThemePanel(context)
+      title:'选择主题',onClick:context=>operation(()=>toggleThemePanel(context))
     });
 
     const language=window.DKDSLanguage;
@@ -36,8 +43,8 @@
       const row=()=>language.current()==='en'
         ?{label:'中文',title:'Switch to Chinese'}
         :{label:'EN',title:'切换为英文'};
-      const languageItem=ctx.ui.statusBar.add({id:'language',side:'right',order:11,iconName:'translate',state:'',className:'compact',...row(),onClick:()=>language.toggle()});
-      language.subscribe(()=>languageItem.update(row()));
+      const languageItem=ctx.ui.statusBar.add({id:'language',side:'right',order:11,iconName:'translate',state:'',className:'compact',...row(),onClick:()=>operation(()=>language.toggle())});
+      language.subscribe(()=>{if(available())languageItem.update(row());});
     }
     const themePanel=ctx.ui.dom.create('aside',{className:'dkds-theme-panel dkds-fixed-popover dkds-material-role-popover hidden',attrs:{id:'dkdsThemePanel','aria-label':'主题选择','data-dkds-portable-chrome':'false','data-dkds-portable':'false'},html:`
       <div class="dkds-theme-panel-head dkds-fixed-popover-header">
@@ -84,15 +91,17 @@
     function toggleThemePanel(context){if(themePanel.classList.contains('hidden'))showThemePanel(context);else hideThemePanel();}
 
     ctx.ui.dom.on(themeList,'click',event=>{
+      if(!available())return;
       const button=event.target.closest?.('[data-theme-profile]');if(!button)return;
       const id=String(button.dataset.themeProfile||'');
       try{window.DKDSTheme?.setProfile?.(id);}catch(err){ctx.status.set(`主题切换失败：${err?.message||err}`);}
     });
     ctx.ui.dom.on(themePanel,'click',event=>{
+      if(!available())return;
       const button=event.target.closest?.('[data-dkds-theme-mode]');if(!button)return;
       try{window.DKDSTheme?.set?.(button.dataset.dkdsThemeMode);}catch(err){ctx.status.set(`外观切换失败：${err?.message||err}`);}
     });
-    ctx.ui.dom.on(themeSettingsBtn,'click',async()=>{await window.DKDSOptionalRuntime?.ensureThemeTooling?.();window.DKDSThemeSettingsUI?.open?.(themeProfile());});
+    ctx.ui.dom.on(themeSettingsBtn,'click',()=>operation(async()=>{await window.DKDSOptionalRuntime?.ensureThemeTooling?.();if(available())window.DKDSThemeSettingsUI?.open?.(themeProfile());}));
     ctx.ui.dom.on(ctx.ui.dom.query('#dkdsThemePanelClose',themePanel),'click',hideThemePanel);
 
     const panel=ctx.ui.dom.create('aside',{className:'dkds-memory-panel hidden dkds-material-role-floating',attrs:{id:'dkdsMemoryBreakdownPanel','aria-label':'内存占用明细','data-dkds-portable':'false','data-dkds-portable-chrome':'false'},html:`
@@ -141,38 +150,38 @@
 
     const memoryItem=ctx.ui.statusBar.add({
       id:'memory',side:'right',order:20,icon:'▤',label:'内存 —',state:'',className:'compact memory-status-item',title:'实时内存占用；点击查看组件明细',
-      onClick:()=>{if(panel.classList.contains('hidden'))showMemoryPanel();else hideMemoryPanel();}
+      onClick:()=>operation(()=>{if(panel.classList.contains('hidden'))showMemoryPanel();else hideMemoryPanel();})
     });
 
     const devToolsItem=ctx.ui.statusBar.add({
       id:'devtools',side:'right',order:25,icon:'⌘',label:'DevTool',state:'',className:'compact devtools-status-item',hidden:ctx.runtime.isWebClient,
       title:'打开当前窗口 DevTools',
-      onClick:async()=>{try{if(window.DKDSPluginDevTools?.toggle){window.DKDSPluginDevTools.toggle();devToolsItem.update({state:'ok',title:'打开 Plugin DevTools；Chromium 可从面板内进入'});return;}const state=await runtimeService.toggleDevTools?.();devToolsItem.update({state:state?.open?'ok':'info',title:state?.open?'关闭当前窗口 DevTools':'打开当前窗口 DevTools'});}catch(err){ctx.status.set(`DevTool：${err?.message||err}`);}}
+      onClick:()=>operation(async()=>{try{if(window.DKDSPluginDevTools?.toggle){await window.DKDSPluginDevTools.toggle();devToolsItem.update({state:'ok',title:'打开 Plugin DevTools；Chromium 可从面板内进入'});return;}const state=await runtimeService.toggleDevTools?.();devToolsItem.update({state:state?.open?'ok':'info',title:state?.open?'关闭当前窗口 DevTools':'打开当前窗口 DevTools'});}catch(err){ctx.status.set(`DevTool：${err?.message||err}`);}})
     });
 
     const lanItem=lanService.available===false?null:ctx.ui.statusBar.add({
       id:'lan-web',side:'right',order:30,icon:'●',colorPolicy:'semantic',
       label:ctx.runtime.isWebClient?'网页版 已连接':'网页版 检查中',state:ctx.runtime.isWebClient?'running':'checking',
       title:'局域网网页版状态；点击打开/恢复面板',
-      onClick:()=>{
+      onClick:()=>operation(()=>{
         if(ctx.runtime.isWebClient){ctx.status.set(`当前就是局域网网页版：${location.origin}`);return;}
-        void lanService.openPanel?.();
-      }
+        return lanService.openPanel?.();
+      })
     });
 
-    function applyTheme(){renderThemePanel();}
+    function applyTheme(){if(available())renderThemePanel();}
     function applyRuntime(status){
-      if(!status||stopped)return;
+      if(!status||!available())return;
       runtimeStatus=status;
       const m=status.memory||{};
       const used=primaryMemoryBytes(status,m);
       const desktop=String(status.runtime||'')==='desktop';
       memoryItem.update({label:`内存 ${formatBytes(used)}`,state:'',title:desktop?`应用私有内存 ${formatBytes(used)}；工作集包含共享页，不直接跨进程相加。点击查看 ${Number(status.processCount)||0} 个组件 / 进程明细`:status.runtime==='tauri'?`Tauri 预览；WebView JS 堆近似值 ${formatBytes(used)}，不含原生进程`:`运行时内存近似值 ${formatBytes(used)}；点击查看组件明细`});
       if(!panel.classList.contains('hidden'))renderMemoryPanel();
-      if(!ctx.runtime.isWebClient&&typeof runtimeService.getDevToolsState==='function')void Promise.resolve(runtimeService.getDevToolsState()).then(state=>devToolsItem.update({hidden:state?.available===false,state:'',title:state?.open?'关闭当前窗口 DevTools':'打开当前窗口 DevTools'})).catch(()=>{});
+      if(!ctx.runtime.isWebClient&&typeof runtimeService.getDevToolsState==='function')void operation(()=>Promise.resolve(runtimeService.getDevToolsState()).then(state=>{if(available())devToolsItem.update({hidden:state?.available===false,state:'',title:state?.open?'关闭当前窗口 DevTools':'打开当前窗口 DevTools'});}).catch(()=>{}));
     }
     function applyLan(status){
-      if(stopped||!lanItem)return;
+      if(!available()||!lanItem)return;
       if(ctx.runtime.isWebClient){lanStatus={running:true,webClient:true,pairedClients:1,urls:[location.origin]};lanItem.update({label:'网页版 已连接',state:'running',title:`当前网页版：${location.origin}`});return;}
       if(!status)return;
       lanStatus=status;
@@ -180,22 +189,22 @@
       const label=status.error?'网页版 异常':running?`网页版 已开启${clients?` · ${clients}`:''}`:'网页版 已关闭';
       lanItem.update({label,state:status.error?'error':running?'running':'stopped',title:status.error?`局域网网页版启动失败：${status.error}`:running?`局域网网页版正在运行${clients?`，已配对 ${clients} 个会话`:''}；点击打开面板`:'局域网网页版未运行；点击打开面板'});
     }
-    async function refreshRuntime(){
+    function refreshRuntime(){return operation(async()=>{
       try{const status=await runtimeService.getStatus?.();if(status)applyRuntime(status);}
       catch(err){memoryItem.update({label:'内存 —',state:'',title:`无法读取内存状态：${err?.message||err}`});}
-    }
-    async function refreshLan(){
+    });}
+    function refreshLan(){return operation(async()=>{
       if(!lanItem)return;
       if(ctx.runtime.isWebClient){applyLan();return;}
       try{const status=await lanService.getStatus?.();if(status)applyLan(status);}
       catch(err){lanItem.update({label:'网页版 状态未知',state:'checking',title:`无法读取局域网网页版状态：${err?.message||err}`});}
-    }
+    });}
 
-    ctx.ui.dom.on(componentList,'click',async event=>{const button=event.target?.closest?.('[data-release-activity]');if(!button)return;event.preventDefault();event.stopPropagation();button.disabled=true;try{const result=await runtimeService.releaseActivityWindow?.({activityId:String(button.dataset.releaseActivity||''),projectTabId:String(button.dataset.releaseProject||''),pid:Number(button.dataset.releasePid)||0});ctx.status.set(result?.released?`已释放 ${result.released} 个隐藏插件进程。`:'没有找到可释放的隐藏插件进程。');await refreshRuntime();renderMemoryPanel();}catch(err){ctx.status.set(`释放插件内存失败：${err?.message||err}`);button.disabled=false;}});
+    ctx.ui.dom.on(componentList,'click',event=>operation(async()=>{const button=event.target?.closest?.('[data-release-activity]');if(!button)return;event.preventDefault();event.stopPropagation();button.disabled=true;try{const result=await runtimeService.releaseActivityWindow?.({activityId:String(button.dataset.releaseActivity||''),projectTabId:String(button.dataset.releaseProject||''),pid:Number(button.dataset.releasePid)||0});ctx.status.set(result?.released?`已释放 ${result.released} 个隐藏插件进程。`:'没有找到可释放的隐藏插件进程。');await refreshRuntime();renderMemoryPanel();}catch(err){ctx.status.set(`释放插件内存失败：${err?.message||err}`);button.disabled=false;}}));
 
     const onThemeChanged=()=>applyTheme();
     const onPanelPointerEnter=()=>clearMemoryTimer();
-    const onPanelPointerLeave=()=>scheduleMemoryHide(2200);
+    const onPanelPointerLeave=()=>{if(available())scheduleMemoryHide(2200);};
     const onOutsidePointer=event=>{
       if(!themePanel.classList.contains('hidden')&&!themePanel.contains(event.target)&&!themeItem.element?.contains?.(event.target))hideThemePanel();
       if(!panel.classList.contains('hidden')&&!panel.contains(event.target)&&!memoryItem.element?.contains?.(event.target))hideMemoryPanel();
@@ -214,6 +223,11 @@
     const stopPolling=ctx.ui.dom.interval(()=>{void refreshRuntime();void refreshLan();},1500);
 
     return {
+      prepareMainHotUpdate(owner){
+        if(!available()||inFlight||owner?.pluginId!==ctx.manifest.id||owner?.version!==ctx.manifest.version)return {ready:false};
+        const ticket=hotLease={};clearMemoryTimer();
+        return {ready:true,owner,release(){if(hotLease!==ticket)return false;hotLease=null;return true;}};
+      },
       deactivate(){stopped=true;stopPolling?.();clearMemoryTimer();themePanel.remove();panel.remove();},
       getState(){return {runtimeStatus,lanStatus,theme:{mode:themeMode(),profile:themeProfile()}};}
     };

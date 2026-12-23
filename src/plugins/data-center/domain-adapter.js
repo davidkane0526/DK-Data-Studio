@@ -2,7 +2,7 @@
   function provide(ctx,runtime,controller=null){
     const domain=runtime?.domain;
     if(!domain?.snapshot||!domain?.actions||!ctx.services?.domain)return null;
-    const snapshot=()=>domain.snapshot();
+    const snapshot=()=>{if(controller?.hotUpdate?.held())throw Error('DATA_CENTER_HOT_UPDATE_PENDING');return domain.snapshot();};
     const subscribe=fn=>{
       const offs=[];
       const offDomain=domain?.subscribe?.(event=>fn(event));if(typeof offDomain==='function')offs.push(offDomain);

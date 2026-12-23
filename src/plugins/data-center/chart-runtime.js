@@ -15,7 +15,7 @@
       const artifactRevision=ctx.data.artifacts.artifactRevision(artifact.id),traces=ys.map(y=>({x:x.values,y:y.values,mode:parameters.mode||'lines+markers',name:y.name,artifactId:artifact.id,artifactRevision,seriesId:D.seriesId(artifact,y.key),...(Array.isArray(artifact.rowIds)?{rowIds:artifact.rowIds}:{rowIdAt:index=>D.rowId(artifact,index)}),hovertemplate:`${esc(x.name)}=%{x}<br>${esc(y.name)}=%{y}<extra>${esc(y.name)}</extra>`}));
       return ctx.ui.scientificPlot.react(container,traces,{margin:{l:72,r:22,t:30,b:62},xaxis:{title:`${x.name}${x.unit?` (${x.unit})`:''}`,automargin:true},yaxis:{title:ys.length===1?`${ys[0].name}${ys[0].unit?` (${ys[0].unit})`:''}`:'Value',automargin:true},legend:{orientation:'h',y:1.08},showlegend:parameters.showLegend!==false,hovermode:'closest',autosize:true},{responsive:true,displaylogo:false,scrollZoom:true},{interaction:controller?.interaction,source:'data-center-chart',renderKey:`data-center:${artifact.id}:${artifactRevision}:${JSON.stringify(parameters||{})}`,legendPolicy:{link:true,linkGroup:`data-center:${artifact.id}:legend`},traceEntity:(trace,index)=>{const y=ys[index];if(!y)return {id:artifact.id,type:'data-center.artifact',label:artifact.name};const ref=ctx.ui.selection.refs.series(artifact.id,D.seriesId(artifact,y.key),{artifactRevision});return {id:`data-center.column:${artifact.id}:${y.key}`,type:'data-center.column',parents:[artifact.id],label:y.name,ref,metadata:{columnId:String(y.key),name:y.name,unit:y.unit,role:y.role}};}});
     }});
-    let panel=null,caption=null,renderRevision=0,draws={pending:0},previewReady=false,dirty=false,parked=false,disposed=false,watched=null,unwatch=null;
+    let totalPending=0,panel=null,caption=null,renderRevision=0,draws={pending:0},previewReady=false,dirty=false,parked=false,disposed=false,watched=null,unwatch=null;
     // Test the actual PlotView, not the active page ID. Docked and independent
     // visible views keep updating; CSS-hidden or detached ones must not build
     // a full point-selection model for a chart no one can see.
@@ -53,7 +53,7 @@
       if(retired.pending)spec.renewChartHost();
     }
     async function render({silent=false}={}){
-      if(disposed)return false;dirty=false;parked=false;
+      if(disposed||spec.hot?.held())return false;dirty=false;parked=false;
       const state=getState(),a=currentOutputArtifact(),select=query('#dcChartProvider');
       const provider=ctx.charts.list().find(x=>x.id===select?.value);
       if(!a||!provider||a.kind!=='data.table'){clearPreview();return false;}
@@ -61,7 +61,7 @@
       if(valid&&!valid.ok){if(!silent)ctx.status.set('图形参数存在错误。');return false;}
       state.chart.parameters=panel?.getValue?.()||state.chart.parameters||{};
       const revision=++renderRevision,scope=draws,container=query('#dcChart');
-      scope.pending+=1;
+      scope.pending+=1;totalPending++;
       try{
         // The renderer appends to the PlotView host; do not retain a
         // previous empty/error caption above the next project's axes.
@@ -81,7 +81,7 @@
         ctx.status.set(`绘图失败：${err?.message||err}`);
         return false;
       }finally{
-        scope.pending-=1;
+        scope.pending-=1;totalPending--;
         if(scope!==draws&&!scope.pending){
           try{ctx.ui.scientificPlot.purge?.(container);}catch{}
           container?.replaceChildren();
@@ -89,9 +89,9 @@
       }
     }
     function schedule(reason='auto'){
-      if(disposed)return;dirty=true;
+      if(disposed)return;dirty=true;if(spec.hot?.held())return;
       const revision=++renderRevision;ctx.ui.dom.frame(()=>{
-        if(disposed||revision!==renderRevision)return;
+        if(disposed||spec.hot?.held()||revision!==renderRevision)return;
         const host=query('#dcChart');
         if(reason!=='manual'&&!presented(host)){parked=true;watch(host);return;}
         void render({silent:reason!=='manual'});
@@ -102,14 +102,15 @@
     const hasPreview=()=>previewReady&&!dirty;
     async function readyForExport(){return dirty?render({silent:false}):previewReady;}
     function exportPng(){
-      const save=()=>ctx.ui.scientificPlot.saveImage(query('#dcChart')||'dcChart','data_center_chart','png');
-      return hasPreview()?save():dirty?readyForExport().then(ok=>ok&&save()):false;
+      const perform=()=>{const save=()=>ctx.ui.scientificPlot.saveImage(query('#dcChart')||'dcChart','data_center_chart','png');
+      return hasPreview()?save():dirty?readyForExport().then(ok=>ok&&save()):false;};
+      return spec.hot?spec.hot.run(perform):perform();
     }
     function resize(){if(parked){reveal();return;}try{ctx.ui.scientificPlot.resize(query('#dcChart'));}catch{}}
-    function setProvider(value){const state=getState();state.chart.provider=String(value??'');const select=query('#dcChartProvider');if(select)select.value=state.chart.provider;renderParams();spec.onStateChange?.('chart-provider');schedule('domain-provider-change');return true;}
-    function setParameters(value){const state=getState();state.chart.parameters=D.deepClone(value||{});panel?.setValue?.(state.chart.parameters);spec.onStateChange?.('chart-parameters');schedule('domain-parameter-change');return true;}
+    function setProvider(value){if(spec.hot?.blocked())return false;const state=getState();state.chart.provider=String(value??'');const select=query('#dcChartProvider');if(select)select.value=state.chart.provider;renderParams();spec.onStateChange?.('chart-provider');schedule('domain-provider-change');return true;}
+    function setParameters(value){if(spec.hot?.blocked())return false;const state=getState();state.chart.parameters=D.deepClone(value||{});panel?.setValue?.(state.chart.parameters);spec.onStateChange?.('chart-parameters');schedule('domain-parameter-change');return true;}
     function dispose(){disposed=true;dirty=false;parked=false;unwatch?.();unwatch=null;watched=null;draws={pending:0};previewReady=false;renderRevision+=1;panel?.destroy?.();panel=null;try{ctx.ui.scientificPlot.get?.(query('#dcChart'))?.dispose?.();}catch{}}
-    return Object.freeze({providers,resetProject,hasPreview,canPrepare:()=>dirty,readyForExport,exportPng,reveal,renderControls,renderParams,render,schedule,resize,setProvider,setParameters,dispose});
+    return Object.freeze({hotUpdateIdle:()=>totalPending===0,providers,resetProject,hasPreview,canPrepare:()=>dirty,readyForExport,exportPng,reveal,renderControls,renderParams,render,schedule,resize,setProvider,setParameters,dispose});
   }
   window.DKDSPluginModules.define('builtin.data-center','chart-runtime',Object.freeze({create}));
 })();

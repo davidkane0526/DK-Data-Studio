@@ -9,9 +9,9 @@
     {id:'role',type:'select',label:'角色',default:'derived',options:[{value:'derived',label:'派生量'},{value:'x',label:'X'},{value:'y',label:'Y'},{value:'group',label:'分组'},{value:'',label:'未指定'}]},
     {id:'replace',type:'boolean',label:'同名列存在时替换',default:false}
   ]});
-  function installFormula(ctx,{model:D,formula:F}={}){
+  function installFormula(ctx,{model:D,formula:F,hot}={}){
     if(!D||!F)throw new Error('Data Center formula runtime requires data model/formula engine.');
-    ctx.workflow.processors.register('formula.derived-column',{name:'公式派生列',description:'用安全公式表达式生成新的 DataTable 数值列。',inputKinds:['data.table'],outputKinds:['data.table'],parameterSchema:formulaSchema,run({inputs,parameters}){const table=inputs.table||inputs.input||Object.values(inputs)[0];return F.deriveColumn(table,{...parameters,providerId:'formula.derived-column',pluginId:ctx.manifest.id,version:ctx.manifest.version}).table;}});
+    ctx.workflow.processors.register('formula.derived-column',{name:'公式派生列',description:'用安全公式表达式生成新的 DataTable 数值列。',inputKinds:['data.table'],outputKinds:['data.table'],parameterSchema:formulaSchema,run({inputs,parameters}){const derive=()=>{const table=inputs.table||inputs.input||Object.values(inputs)[0];return F.deriveColumn(table,{...parameters,providerId:'formula.derived-column',pluginId:ctx.manifest.id,version:ctx.manifest.version}).table;};return hot?hot.run(derive):derive();}});
     return formulaSchema;
   }
   function register(ctx,options={}){
@@ -44,7 +44,7 @@
       signal.throwIfAborted();
       return output;
     };
-    ctx.commands.register(ID,handler,{domainCommand:{domain:'data-processing',version:'1.0.0',title:'公式派生列',replayable:true,inputSchema:{type:'object',properties:{artifactId:{type:'string'},parameters:{type:'object'}}},captureArgs:capture,inputs:args=>[{artifactId:args.artifactId,role:'main'}],algorithm:()=>({category:'workflow.processor',id:'formula.derived-column',version:ctx.manifest.version,provider:`${ctx.manifest.id}@${ctx.manifest.version}`}),parameters:args=>args.parameters||{},outputs:result=>result?.id?[{artifactId:result.id,role:'result'}]:[]}});
+    ctx.commands.register(ID,args=>options.hot?options.hot.run(handler,args):handler(args),{domainCommand:{domain:'data-processing',version:'1.0.0',title:'公式派生列',replayable:true,inputSchema:{type:'object',properties:{artifactId:{type:'string'},parameters:{type:'object'}}},captureArgs:capture,inputs:args=>[{artifactId:args.artifactId,role:'main'}],algorithm:()=>({category:'workflow.processor',id:'formula.derived-column',version:ctx.manifest.version,provider:`${ctx.manifest.id}@${ctx.manifest.version}`}),parameters:args=>args.parameters||{},outputs:result=>result?.id?[{artifactId:result.id,role:'result'}]:[]}});
     return ID;
   }
   window.DKDSPluginModules.define('builtin.data-center','command-runtime',Object.freeze({ID,formulaSchema,installFormula,register}));

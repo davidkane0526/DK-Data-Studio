@@ -77,13 +77,13 @@
     return {artifacts:[artifact]};
   }
 
-  function register(ctx){
+  function register(ctx,hot=null){
     // DataFlow only. Do not register an automatic importer in the Import Workbench.
     ctx.data.flow.importers.register(id,{title:'CSV table (explicit schema)',version,extensions:['csv'],outputKinds:['data.table'],
       metadata:{defaultDtype:'string',defaultUnit:'',publishes:false,limits,
         payload:'{text, name?, encoding?, columns?: [{header, key?, dtype?: "number" | "string", unit?}]}',
         result:'One detached table in artifacts[0]. Review, then use data.artifacts.upsert to publish.'},
-      run:payload=>read(ctx,payload)});
+      run:payload=>hot?hot.run(read,ctx,payload):read(ctx,payload)});
   }
   window.DKDSPluginModules.define('builtin.data-center','table-csv',Object.freeze({register}));
 })();

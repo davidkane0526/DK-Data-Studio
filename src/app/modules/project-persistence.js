@@ -101,7 +101,9 @@ function chooseProjectSaveMode(tab=activeProjectTab()){
   return projectSaveChoicePromise;
 }
 
-async function saveProject(options={}){
+async function workspaceOperation(fn){if(state.mainHotUpdateHeld||state.mainHotUpdateStaged)throw Error('主工作区正在热更新。');state.mainHotWorkspaceOperations=(state.mainHotWorkspaceOperations||0)+1;try{return await fn();}finally{state.mainHotWorkspaceOperations--;}}
+function saveProject(options={}){return workspaceOperation(()=>saveProjectImpl(options));}
+async function saveProjectImpl(options={}){
   const tab=options.tab||activeProjectTab();
   if(!tab||!state.projectTabs.includes(tab))return null;
   // An explicit TOP-originated save must go through the visible normal chooser.
@@ -205,7 +207,7 @@ function openProjectPayload(r){
   return true;
 }
 
-function openProjectBase64({base64,path,name}={}){
+function openProjectBase64({base64,path,name}={}){if(state.mainHotUpdateHeld||state.mainHotUpdateStaged)throw Error('主工作区正在热更新。');
   const bytes=base64ImportBytes(base64||'');
   if(!bytes.length)throw new Error('工程文件为空。');
   const parsed=window.DKDSProjectFormat?.parseProjectBytes?.(bytes);
@@ -220,7 +222,8 @@ async function showProjectOpenFailure(err){
   await window.DKDSUI?.dialogs?.alert?.({tone:'error',title:'无法打开项目',message,detail:String(err?.stack||''),detailLabel:'技术详情'});
 }
 
-async function openProject(){
+function openProject(){return workspaceOperation(openProjectImpl);}
+async function openProjectImpl(){
   try{
     const r=await projectHost().openProject();
     if(!r)return false;

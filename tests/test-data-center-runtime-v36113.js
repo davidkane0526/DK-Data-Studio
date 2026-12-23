@@ -29,6 +29,7 @@ vm.runInContext(read('src/plugins/data-center/command-runtime.js'),sandbox,{file
 vm.runInContext(read('src/plugins/data-center/domain-runtime.js'),sandbox,{filename:'data-center/domain-runtime.js'});
 vm.runInContext(read('src/plugins/data-center/chart-runtime.js'),sandbox,{filename:'data-center/chart-runtime.js'});
 vm.runInContext(read('src/plugins/data-center/live-domain-bridge.js'),sandbox,{filename:'data-center/live-domain-bridge.js'});
+vm.runInContext(read('src/plugins/data-center/controller.js'),sandbox,{filename:'data-center/controller.js'});
 vm.runInContext(read('src/plugins/data-center/feature-runtime.js'),sandbox,{filename:'data-center/feature-runtime.js'});
 const feature=modules.get('builtin.data-center:feature-runtime');
 assert(feature?.mount,'Data Center feature runtime must register a mount function.');
@@ -122,6 +123,7 @@ const presentationStub={workbench:{},artifactList:artifactListNode,artifactListU
 const views={pageHtml:()=>'',attach:()=>presentationStub};
 
 (async()=>{
+  controller.hotUpdate=modules.get('builtin.data-center:controller').createHotUpdateAdmission(ctx);
   const mounted=await feature.mount(ctx,controller,views,{});
   assert(mounted?.deactivate,'Data Center mount must return a disposable runtime.');
 

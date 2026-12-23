@@ -7,7 +7,7 @@ const style=createOwner('app.dedicated-plugin-windows','runtime-dedicated-window
 const {copyTextToClipboard, hideLanWebPanel, pushArtifactDeltaToActivityWindows, setStatus, showLanWebPanel, snapshotArtifactRows}=require('./foundation');
 let deps=null,mainCandidateRuntime=null;
 const mainCandidateStaged=()=>mainCandidateRuntime?.staged()===true;
-const assertMainCandidateWritable=()=>mainCandidateRuntime?.assertWritable();
+const assertMainCandidateWritable=()=>{if(state.mainHotUpdateHeld||state.mainHotUpdateStaged)throw Error('主工作区正在热更新。');return mainCandidateRuntime?.assertWritable();};
 function configure(next){deps=next;return module.exports;}
 const activeProjectTab=(...args)=>deps.projectTabs.activeProjectTab(...args);
 const captureActiveProjectTab=(...args)=>deps.projectTabs.captureActiveProjectTab(...args);
@@ -396,7 +396,7 @@ function configureAutomationTests(){
 }
 
 function guardMainCandidateMethods(api,mutators){
-  if(!mainCandidateRuntime)return api;
+  if(!api)return api;
   return Object.freeze({...api,...Object.fromEntries(mutators.filter(k=>typeof api?.[k]==='function').map(k=>[k,(...args)=>{assertMainCandidateWritable();return api[k](...args);}]))});
 }
 const guardMainCandidateArtifacts=api=>guardMainCandidateMethods(api,['add','upsert','publish','transactColumn','batch','remove','clear','replace']);
@@ -465,7 +465,7 @@ async function initializePluginArchitecture(mark,candidate=null){
     ...((window.DKDSTauriMainHotUpdateHost||window.electronAPI)?.configureMainHotUpdateOwner?{
       registerMainHotUpdateOwner:controller=>(window.DKDSTauriMainHotUpdateHost||window.electronAPI).configureMainHotUpdateOwner(controller),
       readMainHotUpdateOwner:()=>((window.DKDSTauriMainHotUpdateHost||window.electronAPI).currentMainHotUpdateOwner?.()||null),
-      freezeMainHotUpdate:()=>{if(document.body.inert)return null;document.body.inert=true;return()=>{document.body.inert=false;};}
+      freezeMainHotUpdate:()=>{if(document.body.inert||state.mainHotWorkspaceOperations||state.importDraft?.loading||state.importDraft?.fileDialogOpen)return null;state.mainHotUpdateHeld=true;document.body.inert=true;return()=>{state.mainHotUpdateHeld=false;document.body.inert=false;};}
     }:{}),
     captureDeferredPluginBaseline:(tab,id)=>deps.projectTabs.captureDeferredPluginBaseline(tab,id),
     restoreProjectIdentity:(id,tabId)=>deps.projectTabs.restoreProjectIdentity(id,tabId),
