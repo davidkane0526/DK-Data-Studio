@@ -2,7 +2,7 @@ param(
   [ValidateSet("isolated-first", "default-first")] [string]$Order = "isolated-first",
   [switch]$WaitForObservedChildren,
   [switch]$SingleIsolated,
-  [ValidateSet("destroy-first", "api-exit-first")] [string]$CloseMethod = "destroy-first"
+  [ValidateSet("production", "destroy-first", "api-exit-first")] [string]$CloseMethod = "production"
 )
 $ErrorActionPreference = "Stop"
 
@@ -120,7 +120,7 @@ $closeTraceStages = @(
   "close-cleanup-before-workers", "close-cleanup-workers-complete", "close-cleanup-mcp-complete",
   "close-destroyed-cleanup-complete", "close-approved-empty-runtime-exit", "close-approved-runtime-windows-remain",
   "close-runtime-exit-requested", "close-runtime-exit", "close-runtime-returned",
-  "close-main-resource-cleanup-start", "close-main-resource-cleanup-complete", "close-approved-api-exit-requested"
+  "close-main-resource-cleanup-start", "close-main-resource-cleanup-complete", "close-approved-input-disabled", "close-approved-api-exit-context-changed", "close-approved-api-exit-requested"
 )
 $allowedTraceStages = $requiredStages + @("native-cover-shown", "native-cover-cleared", "native-cover-transparent-owner-hidden") + $closeTraceStages
 # External stages are omitted when the optional startup external scan was skipped.
@@ -134,9 +134,9 @@ try {
     $launchUtcMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
     $elapsed = [System.Diagnostics.Stopwatch]::StartNew()
     $startupArgs = @("--diagnose-startup")
-    if ($CloseMethod -eq "api-exit-first") {
+    if ($CloseMethod -ne "production") {
       if ($env:GITHUB_ACTIONS -cne "true" -or $env:RUNNER_ENVIRONMENT -cne "github-hosted") { throw "Hosted close experiment only." }
-      $startupArgs += "--diagnose-approved-api-exit"
+      if ($CloseMethod -eq "destroy-first") { $startupArgs += "--diagnose-approved-destroy-first" }
     }
     $process = Start-Process -PassThru -FilePath "src-tauri/target/release/dkds-tauri-desktop.exe" -ArgumentList $startupArgs
     $stages = @{}
@@ -246,7 +246,10 @@ try {
       $requested = $false
       for ($i = 0; $i -lt 30 -and -not $process.HasExited; $i++) {
         $process.Refresh()
-        if ($process.CloseMainWindow()) { $requested = $true }
+        # Keep retrying only while the real project guard has not approved
+        # quit. After authorization, let the native event loop retire itself.
+        $null = Read-StartupTrace $traceFile $stages $webStages
+        if (-not $stages.ContainsKey("close-authorized") -and $process.CloseMainWindow()) { $requested = $true }
         if ($process.WaitForExit(500)) { break }
       }
       if (-not $requested -or -not $process.HasExited -or $process.ExitCode -ne 0) {
@@ -259,8 +262,19 @@ try {
         if ($stages.ContainsKey($stage)) { $closeStages[$stage] = $stages[$stage] }
       }
       Write-Output ("Production native close trace " + ($closeStages | ConvertTo-Json -Compress))
-      if ($CloseMethod -eq "api-exit-first" -and (-not $stages.ContainsKey("close-approved-api-exit-requested") -or -not $stages.ContainsKey("close-main-resource-cleanup-complete") -or -not $stages.ContainsKey("close-runtime-exit") -or $stages.ContainsKey("close-destroy-requested"))) {
-        throw "Explicit native exit did not complete exact approved cleanup/runtime Exit before process exit."
+      if ($CloseMethod -in @("production", "api-exit-first")) {
+        if (-not $stages.ContainsKey("close-authorized") -or -not $stages.ContainsKey("close-approved-input-disabled") -or
+            -not $stages.ContainsKey("close-approved-api-exit-requested") -or -not $stages.ContainsKey("close-main-resource-cleanup-complete") -or
+            -not $stages.ContainsKey("close-runtime-exit-requested") -or -not $stages.ContainsKey("close-runtime-exit") -or
+            $stages.ContainsKey("close-destroy-requested") -or $stages.ContainsKey("close-approved-api-exit-context-changed") -or
+            $stages["close-approved-input-disabled"] -lt $stages["close-authorized"] -or
+            $stages["close-main-resource-cleanup-complete"] -gt $stages["close-approved-api-exit-requested"] -or
+            $stages["close-runtime-exit"] -lt $stages["close-runtime-exit-requested"]) {
+          throw "Approved native API-first exit did not complete the exact input/cleanup/runtime Exit sequence before normal process exit."
+        }
+      } elseif (-not $stages.ContainsKey("close-authorized") -or -not $stages.ContainsKey("close-destroy-requested") -or
+                -not $stages.ContainsKey("close-main-resource-cleanup-complete") -or -not $stages.ContainsKey("close-runtime-exit")) {
+        throw "Hosted destroy-first control did not complete approved native cleanup/runtime Exit."
       }
       if ($WaitForObservedChildren) {
         foreach ($child in $webView2Sample.directChildren) {

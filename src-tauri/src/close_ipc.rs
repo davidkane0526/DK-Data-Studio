@@ -154,19 +154,45 @@ pub async fn project_close_response(
             if std::env::var("DKDS_TOP_QA_PHASE").as_deref() == Ok("mcp-close") {
                 println!("Native MCP close: project guard authorized shutdown and listener was retired.");
             }
-            // Hosted A/B only: ordinary app exit is requested before any
-            // native window destruction, after the same exact project guard
-            // and registered-window reservation. No process kill.
-            if approved_api_exit_experiment(){
-                let app=target.app_handle().clone();
-                retire_main_resources(&app);
-                startup_trace::mark("close-approved-api-exit-requested");
-                tauri::async_runtime::spawn(async move{app.exit(0);});
-                return;
+            // On Windows, request the ordinary runtime exit while the sole
+            // native main WebView is still alive. Destroy-first can complete
+            // our cleanup yet leave the WebView2/Tao event loop waiting after
+            // ExitRequested; the API-first path avoids that teardown order.
+            // Both paths use the exact same one-use project/participant
+            // approval and registry reservation. Never exit other windows.
+            let app=target.app_handle().clone();
+            let mut disabled_for_exit=false;
+            if approved_api_exit_allowed(&app){
+                disabled_for_exit=target.set_enabled(false).is_ok();
+                if disabled_for_exit&&target.is_enabled().is_ok_and(|enabled|!enabled){
+                    startup_trace::mark("close-approved-input-disabled");
+                    retire_main_resources(&app);
+                    startup_trace::mark("close-approved-api-exit-requested");
+                    tauri::async_runtime::spawn(async move{
+                        // Registry reservation plus final native inventory
+                        // prevents a newly appearing window from being closed
+                        // by an obsolete app-wide exit request.
+                        if approved_api_exit_allowed(&app){
+                            app.exit(0);
+                        }else if let Some(main)=app.get_webview_window("main"){
+                            // Cleanup already completed; retire only the
+                            // original main window, never a second window.
+                            startup_trace::mark("close-approved-api-exit-context-changed");
+                            if let Err(error)=main.destroy(){
+                                startup_trace::mark("close-destroy-failed");
+                                eprintln!("[DKDS Tauri close] {error}");
+                            }
+                        }
+                    });
+                    return;
+                }
             }
+            // Fallback for a different platform, unexpected extra window,
+            // inability to disable native input, or exact hosted A/B control.
             // Reentering Window::close would emit a second CloseRequested.
             startup_trace::mark("close-destroy-requested");
             if let Err(error) = target.destroy() {
+                if disabled_for_exit{let _=target.set_enabled(true);}
                 state.cancel_quit();
                 startup_trace::mark("close-destroy-failed");
                 eprintln!("[DKDS Tauri close] {error}");
@@ -180,8 +206,8 @@ pub async fn project_close_response(
 }
 
 // Shared exact native resource retirement, called once per main lifetime.
-// The ordinary Destroyed path uses the same cleanup as before; the hosted
-// explicit-exit experiment invokes it before requesting Tauri's normal exit.
+// The approved API-first and fallback Destroyed paths share this cleanup.
+// A second native event cannot retire the same resources twice.
 pub fn retire_main_resources(app:&tauri::AppHandle){
     let state=app.state::<PendingWindowClose>();
     if !state.take_resource_cleanup(){return;}
@@ -209,9 +235,22 @@ pub fn retire_main_resources(app:&tauri::AppHandle){
     else if crate::activity_standard_owner::selected(){crate::activity_standard_owner::retire(app);}
     startup_trace::mark("close-main-resource-cleanup-complete");
 }
-fn approved_api_exit_experiment()->bool{
+fn hosted_destroy_first_control()->bool{
     cfg!(windows)&&std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true")&&std::env::var("RUNNER_ENVIRONMENT").as_deref()==Ok("github-hosted")&&
-      std::env::args().any(|a|a=="--diagnose-startup")&&std::env::args().any(|a|a=="--diagnose-approved-api-exit")
+      std::env::args().any(|a|a=="--diagnose-startup")&&std::env::args().any(|a|a=="--diagnose-approved-destroy-first")
+}
+
+fn api_exit_eligible(windows_platform:bool,destroy_control:bool,authorized:bool,activity_busy:bool,
+    managed_webviews:usize,main_present:bool)->bool{
+    windows_platform&&!destroy_control&&authorized&&!activity_busy&&managed_webviews==1&&main_present
+}
+
+fn approved_api_exit_allowed(app:&tauri::AppHandle)->bool{
+    let windows=app.webview_windows();
+    api_exit_eligible(cfg!(windows),hosted_destroy_first_control(),
+        app.state::<PendingWindowClose>().quit_authorized(),
+        app.state::<crate::activity_windows::ActivityWindows>().busy(),
+        windows.len(),windows.contains_key("main"))
 }
 
 // Complete a normal, already-approved quit if the last native window was
@@ -240,6 +279,17 @@ pub fn complete_approved_destroy(app:&tauri::AppHandle){
 #[cfg(test)]
 mod tests{
     use super::*;
+    #[test]
+    fn api_exit_requires_exact_windows_main_only_and_native_quit_reservation(){
+        assert!(api_exit_eligible(true,false,true,false,1,true));
+        assert!(!api_exit_eligible(false,false,true,false,1,true));
+        assert!(!api_exit_eligible(true,true,true,false,1,true));
+        assert!(!api_exit_eligible(true,false,false,false,1,true));
+        assert!(!api_exit_eligible(true,false,true,true,1,true));
+        assert!(!api_exit_eligible(true,false,true,false,0,false));
+        assert!(!api_exit_eligible(true,false,true,false,1,false));
+        assert!(!api_exit_eligible(true,false,true,false,2,true));
+    }
     #[test]
     fn approved_destroy_completion_is_single_use(){
         let cleanup=PendingWindowClose::default();assert!(cleanup.take_resource_cleanup());assert!(!cleanup.take_resource_cleanup());

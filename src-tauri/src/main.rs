@@ -158,6 +158,11 @@ async fn official_main_hot_rpc(app:AppHandle,window:WebviewWindow,operation:Stri
     {let _=(app,window,operation,request);Err("Official native hot update disabled".into())}
 }
 fn local_main(window: &WebviewWindow) -> Result<(), String> {
+    // Once the previously attested renderer has approved final quit, no
+    // delayed main IPC can restart native work during resource retirement.
+    if window.state::<close_ipc::PendingWindowClose>().quit_authorized(){
+        return Err("Application quit has already been approved.".into());
+    }
     let url = window.url().map_err(|e| e.to_string())?;
     let local = matches!((url.scheme(), url.host_str()), ("tauri", Some("localhost")) | ("http" | "https", Some("tauri.localhost")));
     if window.label() != "main" || !local || url.path() != "/src/index.html" {

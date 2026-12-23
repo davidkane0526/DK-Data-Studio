@@ -227,3 +227,18 @@ test('deferred defaults never clear edits to another slice, data, or captured se
     assert.deepEqual(f.calls,[f.expected(33,false)]);
   }
 });
+
+test('normal Windows quit requests runtime Exit only after the exact approved sole-owner cleanup',()=>{
+  const ipc=read('src-tauri/src/close_ipc.rs'),main=read('src-tauri/src/main.rs'),smoke=read('scripts/smoke-tauri-startup.ps1');
+  assert.match(ipc,/reserve_main_quit\(\|\|state\.arm_quit\(\)\)[\s\S]*if approved_api_exit_allowed\(&app\)[\s\S]*target\.set_enabled\(false\)[\s\S]*!enabled[\s\S]*retire_main_resources\(&app\)[\s\S]*if approved_api_exit_allowed\(&app\)\{\s*app\.exit\(0\)/);
+  assert.match(ipc,/windows_platform&&!destroy_control&&authorized&&!activity_busy&&managed_webviews==1&&main_present/);
+  assert.match(ipc,/let windows=app\.webview_windows\(\)[\s\S]*windows\.len\(\),windows\.contains_key\("main"\)/);
+  assert.match(ipc,/GITHUB_ACTIONS[\s\S]*RUNNER_ENVIRONMENT[\s\S]*github-hosted[\s\S]*diagnose-approved-destroy-first/);
+  assert.doesNotMatch(ipc,/std::process::exit|taskkill|TerminateProcess/);
+  assert.match(main,/fn local_main\(window: &WebviewWindow\)[\s\S]*quit_authorized\(\)[\s\S]*return Err\("Application quit has already been approved\."/);
+  assert.match(main,/RunEvent::ExitRequested[\s\S]*mark_exit_requested\(\)[\s\S]*RunEvent::Exit=>startup_trace::mark\("close-runtime-exit"\)/);
+  assert.match(smoke,/CloseMethod = "production"/);
+  assert.match(smoke,/-not \$stages\.ContainsKey\("close-authorized"\) -and \$process\.CloseMainWindow\(\)/);
+  assert.match(smoke,/-not \$process\.HasExited -or \$process\.ExitCode -ne 0/);
+  assert.match(smoke,/close-main-resource-cleanup-complete[\s\S]*close-runtime-exit-requested[\s\S]*close-runtime-exit/);
+});
