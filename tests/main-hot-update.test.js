@@ -97,3 +97,13 @@ test('real main owner refuses only exact official target enum and retries only a
   const result=controller.prepare(owner);assert.equal(result.targetReason,expected);assert.equal(result.targetRetryable,retryable);
  }
 });
+
+test('main owner reports only explicit status monitor polling transient after all prior leases released',()=>{
+ const {create}=require('../src/core/plugins/kernel/modules/main-hot-update-owner'),id='com.dkts.keithley-4200';
+ const owner={pluginId:id,ownerId:'owner',projectId:'p',tabId:'t',activityId:'a',sessionId:'s',documentGeneration:'d',version:'1'};
+ for(const [providerId,reason,release,expected] of [['builtin.status-monitor','STATUS_POLL_INFLIGHT',()=>true,true],['builtin.status-monitor','STATUS_POLL_INFLIGHT',()=>false,undefined],['other','STATUS_POLL_INFLIGHT',()=>true,undefined],['builtin.status-monitor','unknown',()=>true,undefined]]){
+ const target={hotUpdateReady(){},commitHotUpdate(){},publishHotUpdate(){},rollbackHotUpdate(){},prepareMainHotUpdate:o=>({ready:true,owner:o,release})};
+ const status={prepareMainHotUpdate:()=>({ready:false,reason})};const c=create({readOwner:()=>owner,inspectActive:()=>[{id,version:'1',activityId:'a',instance:target},{id:providerId,version:'1',activityId:'status',instance:status}],lock:()=>()=>true,freeze:()=>()=>true,nonce:()=> 'n'});
+ const result=c.prepare(owner);assert.equal(result.providerRetryable,expected);
+ }
+});

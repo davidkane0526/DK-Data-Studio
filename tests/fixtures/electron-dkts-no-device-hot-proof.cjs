@@ -60,8 +60,8 @@ app.whenReady().then(async()=>{
  await waitWorkspaceUi('current imported project rendered before native lease');
  await sleep(1200);let result;
  const transientTargetReasons=new Set(['RECOVERY_LOADING','RECOVERY_WRITE_PENDING','RECOVERY_JOURNAL_PENDING','INSTRUMENT_UI_BUSY','RUNTIME_BUSY']);
- const transientDenial=r=>r.state==='deferred-active'&&r.targetRetryable===true&&transientTargetReasons.has(r.targetReason);
- for(let attempt=0;attempt<20;attempt++){const v=seeded[1];result=await product.apply({pluginId:id,projectId:v.projectId,tabId:v.tabId,activityId:activity},next);console.log('ACTUAL DKTS NO-DEVICE ATTEMPT:',result?.state,result?.reason||'',result?.error||'',result?.targetReason||'',result?.targetRetryable===true);if(!transientDenial(result))break;await sleep(400+(attempt*137)%900);}
+ const transientDenial=r=>r.state==='deferred-active'&&(r.targetRetryable===true&&transientTargetReasons.has(r.targetReason)||r.providerId==='builtin.status-monitor'&&r.providerReason==='STATUS_POLL_INFLIGHT'&&r.providerRetryable===true);
+ for(let attempt=0;attempt<20;attempt++){const v=seeded[1];result=await product.apply({pluginId:id,projectId:v.projectId,tabId:v.tabId,activityId:activity},next);console.log('ACTUAL DKTS NO-DEVICE ATTEMPT:',result?.state,result?.reason||'',result?.error||'',result?.targetReason||'',result?.targetRetryable===true,result?.providerId||'',result?.providerReason||'',result?.providerRetryable===true);if(!transientDenial(result))break;await sleep(400+(attempt*137)%900);}
  assert.equal(result.state,mode==='rollback'?'rollback':'applied',JSON.stringify(result));assert.equal(main.webContents,wc);assert.equal(process.pid,pid);
  await wait('exact native publication and live startup',()=>evaluate(wc,'electronAPI.isMainHotUpdateLive()&&!document.body.inert'));
  const version=mode==='rollback'?'0.8.264':'0.8.265';assert.equal(await evaluate(wc,`DKDSPlugins.manager.get('${id}').version`),version);

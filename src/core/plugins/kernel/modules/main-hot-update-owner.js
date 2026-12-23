@@ -31,7 +31,7 @@ function create({readOwner,inspectActive,lock,freeze,capture,nonce,verifyConnect
   // this contract requires installation of a compatible baseline first.
   if(!['hotUpdateReady','commitHotUpdate','publishHotUpdate','rollbackHotUpdate'].every(key=>typeof target.instance?.[key]==='function'))return {ready:false,reason:'old-target-rollback-unsupported'};
   const leaseId=nonce();const unlock=lock();if(typeof unlock!=='function')return {ready:false,reason:'main-lifecycle-busy'};
-  const row=held={owner:Object.freeze({...owner}),leaseId,activeRows,releases:[unlock],checkpoint:null,connection:null,privateConnectionRequested:false,verifiers:[],targetReason:null};
+  const row=held={owner:Object.freeze({...owner}),leaseId,activeRows,releases:[unlock],checkpoint:null,connection:null,privateConnectionRequested:false,verifiers:[],targetReason:null,statusPoll:false};
   try{
    const releaseUi=sync(freeze(owner));if(typeof releaseUi!=='function')throw Error('Main UI cannot be frozen.');
    // UI callback returns void; explicit false from actual plugin/lifecycle
@@ -47,7 +47,7 @@ function create({readOwner,inspectActive,lock,freeze,capture,nonce,verifyConnect
     catch(error){if(officialTarget)throw Error('DKTS cooperative lease failed.');throw error;}
     if(typeof lease?.release==='function')row.releases.push(()=>{try{return lease.release();}catch(error){if(officialTarget)throw Error('DKTS cooperative lease release failed.');throw error;}});
     if(lease?.connectionAdoption!=null){row.privateConnectionRequested=true;if(runtime.id!==owner.pluginId||row.connection)throw Error('Private connection scope is not the target owner.');row.connection=sourceLease(lease,owner,verifyConnection);}
-    if(lease?.ready!==true||!same(lease.owner,request)||typeof lease.release!=='function'){if(officialTarget&&lease?.ready===false&&targetReasons.has(lease.reason))row.targetReason=lease.reason;throw Error('Main plugin is busy: '+runtime.id);}
+    if(lease?.ready!==true||!same(lease.owner,request)||typeof lease.release!=='function'){if(officialTarget&&lease?.ready===false&&targetReasons.has(lease.reason))row.targetReason=lease.reason;if(runtime.id==='builtin.status-monitor'&&lease?.ready===false&&lease.reason==='STATUS_POLL_INFLIGHT')row.statusPoll=true;throw Error('Main plugin is busy: '+runtime.id);}
     if(runtime.id==='builtin.connectivity-center'){
      const provider={pluginId:runtime.id,version:runtime.version},witness=lease.connectivityWitness;
      if(!witness||typeof lease.verify!=='function'||typeof verifyConnectivity!=='function'||sync(verifyConnectivity(owner,provider,witness))!==true)throw Error('Main connectivity native idle receipt is unavailable.');
@@ -58,7 +58,7 @@ function create({readOwner,inspectActive,lock,freeze,capture,nonce,verifyConnect
    if(!stillCurrent(row))throw Error('Main owner changed.');
    return {ready:true,owner:row.owner,leaseId:row.leaseId,...(row.connection?{connectionAdoption:row.connection.copy()}:{})};
   }catch(error){
-   const result=releaseSteps(row);return result.state==='released'?{ready:false,reason:'deferred-active',...(row.targetReason?{targetReason:row.targetReason,targetRetryable:!row.privateConnectionRequested&&transientTargetReasons.has(row.targetReason)}:{}),error:row.privateConnectionRequested?'Private connection adoption deferred.':String(error)}:{ready:false,owner:row.owner,leaseId:row.leaseId,...(row.targetReason?{targetReason:row.targetReason,targetRetryable:false}:{}),...result};
+   const result=releaseSteps(row);return result.state==='released'?{ready:false,reason:'deferred-active',...(row.statusPoll?{providerId:'builtin.status-monitor',providerReason:'STATUS_POLL_INFLIGHT',providerRetryable:!row.privateConnectionRequested}:{}),...(row.targetReason?{targetReason:row.targetReason,targetRetryable:!row.privateConnectionRequested&&transientTargetReasons.has(row.targetReason)}:{}),error:row.privateConnectionRequested?'Private connection adoption deferred.':String(error)}:{ready:false,owner:row.owner,leaseId:row.leaseId,...(row.targetReason?{targetReason:row.targetReason,targetRetryable:false}:{}),...result};
   }
  }
  function stillCurrent(row){

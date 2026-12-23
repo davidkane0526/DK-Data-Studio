@@ -70,3 +70,8 @@ test('native reports only finite exact DKTS refusal and accepts retry flag only 
   [{busy:{ready:false,targetReason:'RECOVERY_LOADING',targetRetryable:true}},undefined,undefined]
  ]){const f=fixture(options),result=await f.svc.apply(f.old,f.pending,f.oldDigest);assert.equal(result.targetReason,reason);assert.equal(result.targetRetryable,retry);assert.equal(f.main.loads,0);}
 });
+
+test('native only retries exact status-monitor poll refusal after clean release',async()=>{
+ for(const [busy,reserved,expected] of [[{ready:false,providerId:'builtin.status-monitor',providerReason:'STATUS_POLL_INFLIGHT',providerRetryable:true},false,true],[{ready:false,providerId:'builtin.status-monitor',providerReason:'STATUS_POLL_INFLIGHT',providerRetryable:true},true,false],[{ready:false,providerId:'other',providerReason:'STATUS_POLL_INFLIGHT',providerRetryable:true},false,undefined],[{ready:false,providerId:'builtin.status-monitor',providerReason:'unknown',providerRetryable:true},false,undefined]]){
+ const f=fixture({busy,reserved}),result=await f.svc.apply(f.old,f.pending,f.oldDigest);assert.equal(result.providerRetryable,expected);assert.equal(f.main.loads,0);}
+});
