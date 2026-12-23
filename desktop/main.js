@@ -171,7 +171,7 @@ function createWindow() {
     shutdownRuntime.requestQuit('primary-window-close');
   });
   win.on('closed',()=>{ if(primaryWindow===win) primaryWindow=null; });
-  hotBindings.loadWindow(mainHotProduct,win,startProductionServices,dialog,()=>win.loadFile(path.join(APP_ROOT,'src','index.html'),visualClosureRuntime.loadFileOptions()));
+  hotBindings.loadWindow(mainHotProduct,win,startProductionServices,nativeWindowBackground,()=>win.loadFile(path.join(APP_ROOT,'src','index.html'),visualClosureRuntime.loadFileOptions()));
   return win;
 }
 

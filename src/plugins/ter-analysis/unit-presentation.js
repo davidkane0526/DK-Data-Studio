@@ -41,8 +41,6 @@
     const visible=units.check.create(parameterPanel.element,{variant:'analysis-check',className:'inline-check',label:'仅使用正反扫均显示的数据文件',checked:false});setId(visible.input,'terOnlyFullyVisible');
     if(nativeMobile)units.layout.apply(visible.element,{variant:'identity',geometry:{gridColumn:'1 / -1'}});
 
-    units.note.create(controls,{variant:'normal',className:'analysis-note',text:'TER 热图中的每个像素都对应一个实际 (Vd, Vg) 组合：在相同 Vd 下配对正扫/反扫，R=|Vd/I|，TER=(Rhigh−Rlow)/Rlow×100%。TER_Max–Vg 是固定 Vg 后沿 Vd 方向取最大值；TER_Max–Vd 是固定 Vd 后沿 Vg 方向取最大值。'});
-
     const displayPanel=units.panel.create(controls,{tagName:'div',variant:'control-card',header:false,className:'heatmap-display-controls dkds-surface'});
     units.layout.apply(displayPanel.element,{variant:'form-grid-2',geometry:{padding:'10px 12px'}});
     const displayTitle=dom.create('strong',{text:'热图显示'});displayPanel.element.appendChild(displayTitle);units.layout.apply(displayTitle,{variant:'identity',geometry:{gridColumn:'1 / -1'}});

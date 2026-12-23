@@ -102,7 +102,6 @@ const tick=()=>new Promise(resolve=>setImmediate(resolve));
   assert(terService.includes("list?.({kind:'data.table',includeTransient:true})"),'TER input materialization must be bounded to source tables');
   const status=fs.readFileSync(path.resolve(__dirname,'../src/plugins/status-monitor/plugin.js'),'utf8');
   assert(/runtime[^\n]*desktop[^\n]*privateBytes/s.test(status)||status.includes("status?.runtime||'')==='desktop'&&Number(m.privateBytes)>0"),'desktop memory display must prefer additive private bytes');
-  assert(status.includes('工作集包含共享页'),'memory UI must explain why process working sets are not summed as application memory');
 
   console.log('v3.68.95 runtime effectiveness regressions PASS');
 })().catch(err=>{console.error(err);process.exit(1);});

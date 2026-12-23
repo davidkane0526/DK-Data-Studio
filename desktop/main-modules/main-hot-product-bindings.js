@@ -1,6 +1,7 @@
 'use strict';
 // Real main native plugin updater wiring kept outside the main entry boundary.
 const path=require('node:path');
+const {createConfirmWindow}=require('./confirm-window');
 function createGate({ipcMain,get,listWindows,installedOverrides}){
  return require('./main-hot-ipc-gate').create({ipcMain,mode:event=>get()?.mode(event)||'ordinary',stagedExternalPackages:event=>get().external(event),
   stagedOverridePackages:(event,ordinary)=>get().overrides?get().overrides(event):ordinary(),
@@ -20,7 +21,7 @@ async function start(env,{requestRestart,lanUpdater,lanWebServer,defaultSession,
  if(!get()&&app.isPackaged&&productAppId==='studio.dk.test'){
   const runtimeModule=require('./official-dkts-product-runtime'),existing=()=>productAppId==='studio.dk.test'&&runtimeModule.hasExistingSelector(path.join(app.getPath('userData'),'official-dkts-verified-selector-v1'));
   try{
-   const official=await runtimeModule.create({app,appRoot,productAppId,BrowserWindow,primary,packageRuntime,defaultSession,loadOrdinary,requestRestart,confirm:(win,options)=>require('electron').dialog.showMessageBox(win,options),tcpRuntime:tcp,hasOtherWindows:()=>BrowserWindow.getAllWindows().some(w=>w!==primary()&&!w.isDestroyed()),resourceSnapshot:()=>{
+   const official=await runtimeModule.create({app,appRoot,productAppId,BrowserWindow,primary,packageRuntime,defaultSession,loadOrdinary,requestRestart,confirm:createConfirmWindow({BrowserWindow,appRoot}),tcpRuntime:tcp,hasOtherWindows:()=>BrowserWindow.getAllWindows().some(w=>w!==primary()&&!w.isDestroyed()),resourceSnapshot:()=>{
     const s=ipcMain.counts(),c=s.counts;
     // The MCP and LAN web servers live in this process and outlive the page.
     // Only MCP requests are busy work; rendererAccepts refuses them during the swap.
@@ -36,8 +37,8 @@ async function start(env,{requestRestart,lanUpdater,lanWebServer,defaultSession,
 function rendererAccepts(runtime,win){
  if(runtime&&!['ordinary','live'].includes(runtime.mode({sender:win.webContents,senderFrame:win.webContents.mainFrame})))throw new Error('插件正在更新，请稍后重试。');
 }
-function loadWindow(runtime,win,startServices,dialog,ordinary){
- if(runtime?.production)void runtime.loadWindow(win).then(()=>{if(runtime.deferNativeStartup)startServices();}).catch(error=>{console.error('[DKTS signed startup recovery]',error);dialog.showErrorBox('DKTS 插件恢复待处理','已保留原工程恢复记录。'+String(error?.message||error));if(runtime.recoveryBlocked)runtime.exitBlocked();});
+function loadWindow(runtime,win,startServices,backgroundColor,ordinary){
+ if(runtime?.production)void runtime.loadWindow(win).then(()=>{if(runtime.deferNativeStartup)startServices();}).catch(error=>{console.error('[DKTS signed startup recovery]',error);void createConfirmWindow({BrowserWindow:require('electron').BrowserWindow,appRoot:path.resolve(__dirname,'../..'),backgroundColor})(win,{tone:'error',title:'DKTS 插件恢复待处理',message:'已保留原工程恢复记录。'+String(error?.message||error),cancel:null}).catch(failure=>console.error('[DKDS confirm window]',failure)).finally(()=>{if(runtime.recoveryBlocked)runtime.exitBlocked();});});
  else if(runtime)runtime.loadWindow(win);else ordinary();
 }
 function tcpOptions(get){return {certifiedHotOwner:(owner,row)=>get()?.certifyHotSocket(owner,row)===true,credentialFor:event=>get()?.credentialFor(event)||null};}

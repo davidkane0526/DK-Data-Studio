@@ -19,7 +19,7 @@ function run(file){
     }
     const env={...process.env,DKDS_HOST_UNIT_CASE:test,DKDS_HOST_UNIT_DIR:dir};
     delete env.ELECTRON_RUN_AS_NODE;
-    const child=spawnSync(require('electron'),[...flags,'--disable-gpu','--disable-background-networking',__filename],{cwd:root,env,encoding:'utf8',timeout:90000,maxBuffer:1024*1024,windowsHide:true});
+    const child=spawnSync(require('electron'),[...flags,'--force-device-scale-factor=1','--disable-gpu','--disable-background-networking',__filename],{cwd:root,env,encoding:'utf8',timeout:90000,maxBuffer:1024*1024,windowsHide:true});
     if(child.stdout)process.stdout.write(child.stdout);
     if(child.error||child.status!==0){if(child.stderr)process.stderr.write(child.stderr);throw child.error||Error(test+' failed in the real renderer (exit '+child.status+')');}
   } finally {fs.rmSync(dir,{recursive:true,force:true,maxRetries:3,retryDelay:200});}

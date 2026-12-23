@@ -351,7 +351,7 @@
   function render(){
     renderResults();
     const run=$('#automationTestRunBtn');if(run){run.disabled=state.running;run.textContent=state.running?'正在运行…':'运行全部自动化测试';}
-    const summary=$('#automationTestSummary');if(summary){const c=state.latest?.counts;summary.textContent=state.running?'正在执行真实运行时检查，包括已启用 TOP 的独立窗口启动。':c?`最近结果：${c.pass} 通过 · ${c.fail} 失败 · ${c.skip} 跳过 · 共 ${c.total} 项`:'测试不会读取或导出当前工程中的实验数据。';}
+    const summary=$('#automationTestSummary');if(summary){const c=state.latest?.counts;summary.textContent=state.running?'正在测试…':c?`最近结果：${c.pass} 通过 · ${c.fail} 失败 · ${c.skip} 跳过 · 共 ${c.total} 项`:'';}
     const path=$('#automationTestLogPath');if(path)path.textContent=state.reportPath?`日志已自动保存：${sanitizeText(state.reportPath)}`:(state.latest?'日志已生成。浏览器 / Android 模式下由系统保存对话框接管。':'');
     const copy=$('#automationTestCopyBtn');if(copy)copy.disabled=!state.latest;
     const folder=$('#automationTestFolderBtn');if(folder)folder.disabled=!window.electronAPI?.diagnosticsOpenFolder;

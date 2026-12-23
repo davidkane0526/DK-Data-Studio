@@ -1534,14 +1534,14 @@ This census is generated from frozen native plugin source and is migration evide
 |---|---:|---:|---:|---:|
 | `_template` | 0 | 0 | 0 | 0 |
 | `aurora-pop-theme` | 0 | 0 | 0 | 0 |
-| `connectivity-center` | 34 | 7 | 14 | 4 |
+| `connectivity-center` | 45 | 7 | 21 | 4 |
 | `data-center` | 20 | 2 | 1 | 1 |
 | `flexible-import` | 0 | 0 | 0 | 0 |
 | `pulse-analysis` | 8 | 0 | 0 | 0 |
 | `pulse-import` | 0 | 0 | 0 | 0 |
 | `pulse-sampler-tool` | 1 | 0 | 0 | 0 |
 | `resonance-detector-robust` | 0 | 0 | 0 | 0 |
-| `resonance-workbench` | 36 | 3 | 6 | 5 |
+| `resonance-workbench` | 37 | 3 | 6 | 5 |
 | `scientific-data-contracts` | 0 | 0 | 0 | 0 |
 | `screen-capture` | 4 | 0 | 2 | 0 |
 | `shell-navigation` | 0 | 0 | 0 | 0 |
@@ -2030,7 +2030,7 @@ This census is generated directly from the frozen native plugin source. It is re
 |---|---:|---:|---:|---:|---:|
 | `_template` | 0 | 0 | 0 | 0 | 0 |
 | `aurora-pop-theme` | 0 | 0 | 0 | 0 | 0 |
-| `connectivity-center` | 45 | 20 | 6 | 4 | 2 |
+| `connectivity-center` | 54 | 26 | 8 | 4 | 2 |
 | `data-center` | 3 | 0 | 0 | 0 | 0 |
 | `flexible-import` | 0 | 0 | 0 | 0 | 0 |
 | `pulse-analysis` | 0 | 0 | 0 | 1 | 0 |

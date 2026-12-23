@@ -328,20 +328,6 @@
 .lan-web-share-actions button{
   height:31px;
 }
-.lan-web-share-note{
-  display:flex;
-  align-items:flex-start;
-  gap:8px;
-  padding:8px 9px;
-}
-.lan-web-share-note strong{
-  flex:0 0 auto;
-  font-size:var(--ui-font-tiny,10px);
-}
-.lan-web-share-note span{
-  font-size:var(--ui-font-tiny,10px);
-  line-height:1.45;
-}
 @media(max-width:820px){
   .lan-web-panel{
     left:18px;

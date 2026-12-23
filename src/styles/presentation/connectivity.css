@@ -23,9 +23,8 @@ body.dkds-modern-ui :where(.lan-web-panel-title small,.lan-web-status-text,.lan-
 body.dkds-modern-ui :where(.lan-web-session-count,.lan-web-mode-badge){border:1px solid var(--dkui-divider);border-radius:999px;}
 body.dkds-modern-ui .lan-web-key-card strong{border:1px solid var(--dkui-divider);border-radius:7px;}
 body.dkds-modern-ui .lan-web-share-url-card{border:1px solid var(--dkui-divider);border-radius:8px;}
-body.dkds-modern-ui .lan-web-share-note{border-left:3px solid var(--border-strong,var(--dkui-divider));border-radius:0 6px 6px 0;}
 body.dkds-modern-ui .lan-web-qr-frame{border:1px solid var(--dkui-divider);border-radius:11px;}
-body.dkds-modern-ui :where(.lan-web-session-count,.lan-web-key-card strong,.lan-web-mode-badge,.lan-web-share-url-card,.lan-web-share-note,.lan-web-qr-frame){
+body.dkds-modern-ui :where(.lan-web-session-count,.lan-web-key-card strong,.lan-web-mode-badge,.lan-web-share-url-card,.lan-web-qr-frame){
   background:var(--dkui-surface-soft);
   border-color:var(--dkui-divider);
   color:var(--dkui-text-soft);
@@ -53,7 +52,4 @@ body.dkds-modern-ui .lan-web-mode-badge.key{border-color:color-mix(in srgb,var(-
 /* QR white paper is data/content correctness, not UI Material paint. */
 body.dkds-modern-ui .lan-web-qr-image{border:10px solid #fff;border-radius:8px;background:#fff;border-color:#fff;box-shadow:var(--dkui-shadow-1);}
 body.dkds-modern-ui .lan-web-qr-placeholder>span{border:2px dashed var(--dkui-control-border);border-radius:12px;border-color:var(--dkui-control-border);color:var(--dkui-muted);}
-body.dkds-modern-ui .lan-web-share-note{border-left-color:var(--border-strong,var(--dkui-divider));}
-body.dkds-modern-ui .lan-web-share-note strong{color:var(--dkui-text-soft);}
-body.dkds-modern-ui .lan-web-share-note span{color:var(--dkui-muted);}
 body.dkds-modern-ui #lanWebMinimizeBtn .lan-web-minimize-glyph{border-radius:999px;background:currentColor;}

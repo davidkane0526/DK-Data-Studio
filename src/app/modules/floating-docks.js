@@ -164,11 +164,7 @@ const stepLanWebPort=delta=>{
 $('#lanWebPortUp').onclick=()=>stepLanWebPort(1);
 $('#lanWebPortDown').onclick=()=>stepLanWebPort(-1);
 $('#lanWebNoKey').onchange=()=>{
-  const pendingNoKey=$('#lanWebNoKey').checked;
-  $('#lanWebNewKeyBtn').disabled=pendingNoKey||!state.lanWebStatusState?.running;
-  $('#lanWebKeyHint').textContent=pendingNoKey
-    ? '应用设置后将关闭 Key；局域网设备可直接访问。'
-    : '应用设置后启用 4 位 Key；二维码可自动携带 Key 完成配对。';
+  $('#lanWebNewKeyBtn').disabled=$('#lanWebNoKey').checked||!state.lanWebStatusState?.running;
 };
 $('#lanWebStopBtn').onclick=async()=>{
   const status=await window.electronAPI.lanWebStop();
@@ -209,7 +205,7 @@ async function displayOnlineUpdate(result={}){
   const state=String(result?.status||'unsupported');
   const label={
     unsupported:'此运行环境不支持应用内替换',
-    idle:'点击检查 GitHub 上的完整程序版本',
+    idle:'尚未检查',
     checking:'正在检查 GitHub Releases…',
     current:'当前程序已是最新版本',
     available:'发现程序更新',
@@ -256,7 +252,7 @@ $('#onlineUpdateCheckBtn')?.addEventListener('click',()=>void checkOnlineUpdate(
 $('#uiHotCheckBtn')?.addEventListener('click',()=>void checkUiHotUpdate());
 $('#onlineUpdateInstallBtn')?.addEventListener('click',async()=>{
   const saved=await saveProject();
-  if(!saved&&!state.projectPath&&!window.confirm('当前项目尚未保存。仍然继续安装更新？'))return;
+  if(!saved&&!state.projectPath&&!await window.DKDSUI?.dialogs?.confirm?.({tone:'warning',title:'安装更新',message:'当前项目尚未保存。仍然继续？',confirmLabel:'继续安装'}))return;
   const button=$('#onlineUpdateInstallBtn'),check=$('#onlineUpdateCheckBtn');button.disabled=true;if(check)check.disabled=true;
   // The install call returns only when it is done: read the download progress meanwhile.
   await displayOnlineUpdate({status:'downloading',progress:0});
@@ -327,7 +323,7 @@ const showProjectHistory=async()=>{
   const detail=rows.map(item=>`${item.kind==='future'?'可重做':'已执行'} · [${item.scopeLabel}] ${item.row.label}${item.time?` · ${new Date(item.time).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit',second:'2-digit'})}`:''}`).join('\n');
   const action=await window.DKDSUI?.dialogs?.show?.({
     tone:'info',title:'操作历史',subtitle:activeProjectTab()?.title||'当前项目',
-    message:rows.length?`统一历史：${project.past?.length||0} 条项目操作，${workspace.past?.length||0} 条当前工作区操作。撤销/重做按真实操作时间排序。`:'当前项目还没有可回退的操作。',
+    message:rows.length?'':'当前项目还没有可回退的操作。',
     detail,detailOpen:true,detailLabel:'历史记录',
     meta:[{label:'下一步撤销',value:snapshot.undoLabel||'—'},{label:'下一步重做',value:snapshot.redoLabel||'—'}],
     actions:[{id:'close',label:'关闭'},{id:'redo',label:'重做',kind:'secondary'},{id:'undo',label:'撤销',kind:'primary'}],

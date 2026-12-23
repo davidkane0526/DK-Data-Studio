@@ -29,7 +29,7 @@ const resonanceControls=read('src/plugins/resonance-workbench/feature-controls-r
 assert(atLeast(tuple(pkg.version),[3,66,9]),'This closure requires DK Data Studio 3.66.9+.');
 
 assert(desktop.includes("title: '选择数据 / 项目文件'")&&desktop.includes("{ name: '项目文件', extensions: ['json'] }"),'Unified native import dialog must expose the existing JSON project format as a Project Files filter.');
-assert(html.includes('id="importChooseFilesBtn"')&&html.includes('>导入数据/项目</button>')&&html.includes('点击“导入数据/项目”选择本地数据或项目文件'),'Import Workbench must describe the unified data/project action consistently.');
+assert(html.includes('id="importChooseFilesBtn"')&&html.includes('>导入数据/项目</button>'),'Import Workbench must describe the unified data/project action consistently.');
 
 assert(semanticStructure.includes('.dkds-overlay[data-dkds-overlay-stack="foreground"]{z-index:1600}'),'Core must own a reusable foreground nested-overlay layer.');
 assert(smb.includes("dkdsOverlayStack:'foreground'")&&smb.includes("dkdsOverlayEffect:'dim'"),'SMB browser must request the Core foreground overlay layer and current dim effect when launched from another modal.');

@@ -59,19 +59,9 @@ function chooseProjectSaveMode(){
   const saveAsBtn=$('#projectSaveAsBtn');
   const cancelBtn=$('#projectSaveCancelBtn');
   const closeBtn=$('#projectSaveCloseBtn');
-  const hint=$('#projectSaveChoiceHint');
   const projectName=$('#projectSaveChoiceProjectName');
   const currentName=state.projectPath?projectBaseName(state.projectPath):'';
   if(projectName){projectName.textContent=currentName||'未命名项目';projectName.title=currentName||'尚未保存到项目文件';}
-  if(window.electronAPI?.isWebClient){
-    hint.textContent=currentName
-      ? `当前工程：${currentName}。网页版工程内容与桌面版一致；浏览器允许原位写入时会直接覆盖，否则保存当前会下载同名工程文件。`
-      : '网页版工程内容与桌面版一致；首次保存会选择文件位置，普通 HTTP 局域网页在浏览器限制下可能改为下载工程文件。';
-  }else{
-    hint.textContent=currentName
-      ? `当前工程：${currentName}。保存当前会覆盖此文件；另存为会创建新工程文件并切换到新路径。`
-      : '当前工程尚未保存过。选择“保存当前”时会先要求选择保存位置。';
-  }
   dialog.classList.remove('hidden');
   projectSaveChoicePromise=new Promise(resolve=>{
     let settled=false;

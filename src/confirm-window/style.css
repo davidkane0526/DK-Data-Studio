@@ -1,0 +1,8 @@
+/* The window is the dialog: only its fit to the native frame is set here. */
+html{color-scheme:light}
+html[data-dkds-theme="dark"]{color-scheme:dark}
+.confirm-window{margin:0;min-width:0;min-height:0;height:100vh;overflow:hidden}
+.confirm-window .dkds-dialog{box-sizing:border-box;width:100vw;max-height:100vh}
+.confirm-window .dkds-dialog.dkds-material-role-elevated{border:0;border-radius:0;box-shadow:none}
+.confirm-window-drag{-webkit-app-region:drag;app-region:drag}
+.confirm-window-drag button{-webkit-app-region:no-drag;app-region:no-drag}

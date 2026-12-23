@@ -103,7 +103,7 @@ function open(s,onRetrieved=null){
   // Permission takes effect on change. Saving a project is a separate action,
   // and must never imply that permission is persisted or needed for saving.
   const enable=check('本次允许 AI 访问',s.allowAgent,on=>{s.allowAgent=on;});
-  const hint=units.note.create(temp(),{tagName:'span',variant:'meta',text:'可查看已共享项、写入草稿并启动本地统计。'});
+  const hint=units.note.create(temp(),{tagName:'span',variant:'meta',text:'查看共享项、写入草稿、启动统计'});
   hint.id='dkdsAiWorkspacePermissionHint';enable.input.setAttribute('aria-describedby',hint.id);
   const permission=units.layout.create(null,{variant:'stack-compact',tagName:'span'});
   permission.append(el('strong','','本次允许 AI 访问'),hint);
@@ -160,17 +160,15 @@ function open(s,onRetrieved=null){
         for(const run of journal.runs)summary.append(text(run.id+' · '+run.state));
         view.append(summary);
       }
-    }else view.append(text('本地任务只在宿主运行时推进。中断后从未确认的步骤继续，不会重启设备。'));
+    }
     view.append(rows);
     drawRows=()=>{
       const list=s.search(filter)[screen],opened=new Set([...rows.querySelectorAll('details[open]')].map(row=>row.dataset.id));
       rowScope?.dispose();rowScope=null;rows.replaceChildren();syncSelected();
       if(!list.length){
         const title=filter?'没有匹配的记录':screen==='notes'?'暂无笔记':'暂无任务';
-        const hint=filter?'试试其他关键词，或清空搜索查看全部记录。':
-          screen==='notes'?'新建笔记，记录想法或关联项目数据。':'新建统计，按表处理项目数据。';
         const empty=units.emptyState.create(rows,{});
-        empty.element.append(el('strong','',title),units.note.create(temp(),{variant:'meta',text:hint}));
+        empty.element.append(el('strong','',title));
         return;
       }
       rowScope=createScope('rows');drawing=rowScope.unitTemplates;

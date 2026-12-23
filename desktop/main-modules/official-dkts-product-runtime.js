@@ -112,9 +112,7 @@ async function create({app,appRoot,productAppId,BrowserWindow,primary,packageRun
  }
  async function approve(version){
   if(typeof confirm!=='function')return true;
-  const result=await confirm(primary(),{type:'info',buttons:['更新','取消'],defaultId:0,cancelId:1,noLink:true,title:'更新 DKTS 插件',message:'更新到 DKTS 插件 v'+version+'？',
-   detail:'优先直接切换，不重启。不能直接切换时，会按正常退出步骤关闭并自动重启，正在运行的测量会先安全停止。'});
-  return result?.response===0;
+  return await confirm(primary(),{title:'更新 DKTS 插件',message:'更新到 v'+version+'？必要时会自动重启，正在运行的测量会先安全停止。',accept:'更新'})===true;
  }
  function schedule(event,job){
   if(scheduled)return;

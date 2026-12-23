@@ -313,14 +313,15 @@
     state.dirty=false;state.pendingTop=false;
     const all=window.DKDSPlugins?.manager?.list?.()||[];
     const installSupported=!!window.DKDSPlugins?.external?.available?.();
-    const installBtn=$('#pluginManagerInstallBtn');if(installBtn){installBtn.disabled=!installSupported;installBtn.dataset.dkdsTooltip=installSupported?'安装 ZIP 插件包（.dkplugin）':'当前运行环境不允许安装可执行插件包';}
+    const installBtn=$('#pluginManagerInstallBtn');if(installBtn){installBtn.disabled=!installSupported;installBtn.dataset.dkdsTooltip=installSupported?'':'当前运行环境不允许安装可执行插件包';}
     const folderSupported=window.DKDSPlugins?.external?.folderAvailable?.()===true;
-    const folderBtn=$('#pluginManagerOpenFolderBtn');if(folderBtn){folderBtn.hidden=!folderSupported;folderBtn.disabled=!folderSupported;folderBtn.dataset.dkdsTooltip=folderSupported?'打开桌面端插件目录':'';}
+    const folderBtn=$('#pluginManagerOpenFolderBtn');if(folderBtn){folderBtn.hidden=!folderSupported;folderBtn.disabled=!folderSupported;}
     const externalErrors=window.DKDSPlugins?.external?.errors?.()||[];
     const note=$('#pluginManagerNote');
-    if(note)note.innerHTML=externalErrors.length
+    const showNote=html=>{note.innerHTML=html;note.classList.toggle('hidden',!html);};
+    if(note)showNote(externalErrors.length
       ? `<strong>本地插件加载警告：</strong>${externalErrors.map(row=>`${escapeHtml(row.file)}：${escapeHtml(row.error)}`).join('<br>')}`
-      : '发行版内置插件是可回退的基线；安装<strong>同 ID、版本更高</strong>的 <code>.dkplugin</code> 会建立本地更新层，重启后生效，并可随时恢复内置版本。普通外部插件仍可直接安装、更新与卸载。';
+      : '');
     const readResourceStatus=window.electronAPI?.pluginResourceStatus||window.DKDSTauriPluginStageHost?.resourceStatus;
     if(note&&typeof readResourceStatus==='function'){
       const base=note.innerHTML;
@@ -328,7 +329,7 @@
         if(!managerVisible()||note.innerHTML!==base||!Array.isArray(rows))return;
         const labels={'installed':'已安装','waiting-idle':'等待关闭 KXCI / Clarius','not-local':'需在仪器 Windows 上安装','downloading':'下载中','installing':'后台安装中','failed':'安装失败','unavailable':'资源不可用'};
         const visible=rows.filter(r=>r?.pluginId==='com.dkts.keithley-4200'&&labels[r.state]);
-        if(visible.length)note.innerHTML=base+'<br><strong>4200A KULT 资源：</strong>'+visible.map(r=>escapeHtml(labels[r.state])).join('；');
+        if(visible.length)showNote((base?base+'<br>':'')+'<strong>4200A KULT 资源：</strong>'+visible.map(r=>escapeHtml(labels[r.state])).join('；'));
       }).catch(()=>{});
     }
     const plugins=filteredPlugins();
@@ -348,7 +349,7 @@
     for(const group of grouped){
       if(!group.rows.length)continue;
       const section=document.createElement('section');section.className=`plugin-manager-section plugin-manager-section-${group.id}`;section.dataset.pluginGroup=group.id;
-      section.innerHTML=`<div class="plugin-manager-section-head"><div><strong>${escapeHtml(group.label)}</strong><span>${escapeHtml(group.description)}</span></div><span class="plugin-manager-section-count" data-dkds-component-identity="chip">${group.rows.length}</span></div><div class="plugin-manager-section-list"></div>`;
+      section.innerHTML=`<div class="plugin-manager-section-head"><div><strong>${escapeHtml(group.label)}</strong></div><span class="plugin-manager-section-count" data-dkds-component-identity="chip">${group.rows.length}</span></div><div class="plugin-manager-section-list"></div>`;
       list.appendChild(section);groupHosts.set(group.id,section.querySelector('.plugin-manager-section-list'));
     }
     for(const [index,plugin] of plugins.entries()){
@@ -380,7 +381,7 @@
             <div class="plugin-card-id">${escapeHtml(plugin.id)} · v${escapeHtml(plugin.version||'?')}</div>
           </div>
           <div class="plugin-card-switches">
-            <label class="plugin-enable-switch" data-dkds-tooltip="${plugin.systemLocked?'系统功能由基座管理，不能停用':plugin.isSuper?'当前 SUPER 不能直接停用，请先选择另一个 TOP 作为主界面':'启用或停用此插件'}">
+            <label class="plugin-enable-switch" data-dkds-tooltip="${plugin.systemLocked?'系统功能由基座管理，不能停用':plugin.isSuper?'当前 SUPER 不能直接停用，请先选择另一个 TOP 作为主界面':''}">
               <input class="plugin-enable-input" type="checkbox" ${plugin.enabled?'checked':''} ${(busy||plugin.isSuper||plugin.systemLocked)?'disabled':''}>
               <span class="plugin-switch-track"><span class="plugin-switch-thumb"></span></span>
               <span class="plugin-switch-label">${plugin.enabled?'启用':'停用'}</span>
@@ -414,7 +415,7 @@
           </div>
         </div>
         <div class="plugin-card-details hidden">
-          <div><strong>插件类别：</strong>${escapeHtml(typeMeta.label)} · ${escapeHtml(typeMeta.description)}</div>
+          <div><strong>插件类别：</strong>${escapeHtml(typeMeta.label)}</div>
           <div><strong>注册贡献：</strong>${escapeHtml(contributionText(plugin.contributionCounts))}</div>
           <div><strong>启用来源：</strong>${plugin.systemLocked?'系统功能 · 强制启用':plugin.preference===undefined?(plugin.enabled?'由插件默认设置启用':'由插件默认设置停用'):'已由用户设置覆盖'}</div>
           ${plugin.hasWindow?`<div><strong>窗口预热：</strong>${plugin.prewarmEnabled?'已开启':'已关闭'} · ${plugin.prewarmPreference===undefined?'插件默认值':'用户设置'}（预热仅影响启动速度与内存，不影响插件功能）</div>`:''}

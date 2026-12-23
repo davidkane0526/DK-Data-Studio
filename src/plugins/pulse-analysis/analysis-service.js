@@ -408,8 +408,8 @@
         const rows = [];
         for (const item of items) for (const d of item.result.points) rows.push({item,d});
         if ($('#pulseResultMeta')) $('#pulseResultMeta').textContent = items.length
-          ? `当前显示 ${items.length} 个文件、${rows.length} 个脉冲/读取对。未记录的电压保持为空，不会伪造数值。`
-          : '没有可显示的已分析结果。';
+          ? `${items.length} 个文件 · ${rows.length} 个脉冲/读取对`
+          : '暂无结果';
         const table = $('#pulseResultTable');
         if (!table) return;
         const empty = $('#pulseResultEmpty');

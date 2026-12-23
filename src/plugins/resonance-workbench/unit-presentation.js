@@ -43,12 +43,12 @@
     const list=units.list.create(dataSection,{variant:'plain',className:'respar-dataset-list'}).element;setId(list,'reswinDatasetList');
 
     const detector=layout(units,left,{tagName:'section'});detector.appendChild(text(dom,'h3','智能寻峰'));
-    const note=units.note.create(detector,{variant:'normal',className:'respar-note',text:'自动融合原始 I–V 与辅助通道；最终峰位始终回到原始采样点。'});setId(note,'reswinDetectorDescription');
+    const note=units.note.create(detector,{variant:'normal',className:'respar-note hidden',text:''});setId(note,'reswinDetectorDescription');
     labeledControl(dom,units,detector,{id:'reswinDetectorSelect',label:'寻峰算法',kind:'select',labelClassName:'respar-select-label dkds-field',layoutSpec:nativeMobile?PARAMETER_INLINE_LABEL_LAYOUT:null});
     directAction(units,detector,{id:'reswinRecoverDetector',label:'定位/恢复缺失寻峰算法',className:'wide hidden'});
     labeledControl(dom,units,detector,{id:'reswinMetricAlgorithmSelect',label:'峰宽/基线算法',kind:'select',labelClassName:'respar-select-label dkds-field',layoutSpec:nativeMobile?PARAMETER_INLINE_LABEL_LAYOUT:null});
     directAction(units,detector,{id:'reswinRecoverMetricAlgorithm',label:'定位/恢复缺失峰宽算法',className:'wide hidden'});
-    const metricNote=units.note.create(detector,{variant:'normal',className:'respar-note',text:'FWHM、峰高、面积与局部基线由可版本化算法插件计算。'});setId(metricNote,'reswinMetricAlgorithmDescription');
+    const metricNote=units.note.create(detector,{variant:'normal',className:'respar-note hidden',text:''});setId(metricNote,'reswinMetricAlgorithmDescription');
     const presetRow=layout(units,detector,{className:'respar-preset-row'});
     labeledControl(dom,units,presetRow,{id:'reswinPreset',label:'预设',kind:'select',options:[{value:'strict',label:'可靠'},{value:'balanced',label:'平衡'},{value:'sensitive',label:'灵敏'}]});
     const advanced=layout(units,detector,{tagName:'details',className:'respar-advanced'});advanced.dataset.dkdsUnitTemplate='section-v2';advanced.dataset.dkdsUnitVariant='disclosure';advanced.appendChild(text(dom,'summary','高级设置（一般不用改）'));layout(units,advanced,{id:'reswinDetectorParams'});

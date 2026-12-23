@@ -19,7 +19,6 @@
           <section class="dkai-section"><div class="dkai-section-title">MCP Server</div><div class="dkai-line"><input id="dkaiMcpToken" type="password" class="dkai-row-grow" autocomplete="off" aria-label="访问 Token" placeholder="访问 Token（任意非空）"><div class="dkai-actions dkds-toolbar"><button id="dkaiMcpStart" class="primary">启动 MCP</button><button id="dkaiMcpStop">停止</button><button id="dkaiMcpCopy" data-dkds-native-copy="clipboard">复制地址</button><span id="dkaiMcpState" class="dkai-mcp-state dkai-statusline dkds-chip quiet" title="检查中…">检查中…</span></div></div>
             ${ctx.modules.require('agentSettings').privateMcpMarkup}
             <div id="dkaiGrant" class="dkai-section hidden"><div id="dkaiGrantTitle" class="dkai-section-title">测量授权</div><div class="dkai-line"><label class="dkai-inline-field" for="dkaiGrantRuns">次数<select id="dkaiGrantRuns"></select></label><label class="dkai-inline-field" for="dkaiGrantMinutes">分钟<select id="dkaiGrantMinutes"></select></label><div class="dkai-actions dkds-toolbar"><button id="dkaiGrantStart" class="primary">授权</button><button id="dkaiGrantStop">结束授权</button><span id="dkaiGrantState" class="dkai-statusline dkds-chip quiet" title="未授权">未授权</span></div></div></div></section>
-          <section class="dkai-section dkai-help dkds-note">AI Agent 与 MCP 共用 Studio Kernel Registry。完整模式可以读取/清洗数据、分析与绘制数据图、运行算法与 Workflow、访问文件/SMB、编写/验证/安装插件。本机 Token 不能为空，也不能超过 256 字符。</section>
         </div>
       </div>`});
     dom.append(dom.query('body'),settingsOverlay);
@@ -30,7 +29,7 @@
       <div id="dkaiMessages" class="dkai-messages"><div class="dkai-msg dkds-message assistant">可以直接让我分析、清洗、绘图、调用插件或编写插件。输入 <strong>@</strong> 可引用当前数据、数据图和插件结果。</div></div>
       <div id="dkaiRefs" class="dkai-refbar"></div>
       <div class="dkai-compose dkds-surface-muted"><div id="dkaiMentions" class="dkai-mentions dkds-surface-elevated hidden"></div>${docModule.chip}<div class="dkai-compose-row"><textarea id="dkaiInput" class="dkai-input dkds-field-control" placeholder="给 AI Agent 发消息；输入 @ 引用 Studio 对象"></textarea><button id="dkaiSend" class="dkai-send primary" aria-label="发送">↑</button></div><div class="dkai-compose-hint dkds-meta">
-${docModule.picker}        <span id="dkaiChatHint" title="@ 数据 / 数据图 / 插件结果 / 文档引用">Enter 发送 · Shift+Enter 换行 · @ 工程对象</span></div></div>
+${docModule.picker}        <span id="dkaiChatHint" title="Shift+Enter 换行 · @ 数据 / 数据图 / 插件结果 / 文档引用">Enter 发送</span></div></div>
 ${docModule.panel}
 `});
     dom.append(dom.query('body'),chat);

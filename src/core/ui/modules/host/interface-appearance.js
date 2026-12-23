@@ -67,7 +67,7 @@ function installInterfaceAppearance(tableRows,register){
   }
   const registry=new SettingsRegistry({owner:'@core/interface'});
   const store=registry.define(mobile?'mobileAppearance':'desktopAppearance',{
-    title:'界面管理 · 缩放与密度',description:'预览同步到主窗口和独立窗口。应用后保存在本机，不写入项目。',
+    title:'界面管理 · 缩放与密度',
     requirePersistence:true,replaceOnSave:true
   });
   function read(){

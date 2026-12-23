@@ -593,8 +593,6 @@ body.dkds-modern-ui textarea:focus-visible{
 }
 .super-empty-card h2{color:var(--dkui-text);
 }
-.super-empty-card p{color:var(--text-secondary);
-}
 .plugin-super-home-mark{border:2px solid var(--accent-contrast);border-radius:50%;background:var(--dkui-accent);color:var(--accent-contrast);
 }
 .dkds-prime-portable.dkds-prime-docked-right,

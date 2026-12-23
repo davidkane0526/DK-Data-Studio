@@ -32,7 +32,6 @@ for(const token of ["eyebrow?:string","titleEmphasis?:'standard'|'prominent'|'co
 
 const pulse=read('src/plugins/pulse-sampler-tool/unit-presentation.js');
 for(const token of [
-  "subtitle:'Pulse Generator · Vd / Vs / Vg · Steady-state Sampling'",
   "eyebrow:'PULSE DESIGNER'",
   "eyebrow:'MERGED WAVEFORM'",
   "eyebrow:'SAMPLING'",
