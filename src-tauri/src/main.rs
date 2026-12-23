@@ -452,7 +452,8 @@ fn main() {
                 && payload.url().path()=="/src/index.html" {
                 let digest=std::env::var("DKDS_SIGNED_MAIN_CANDIDATE_DIGEST").ok().filter(|x|x.len()==64&&x.bytes().all(|b|b.is_ascii_digit()||(b'a'..=b'f').contains(&b)))
                     .expect("Exact disposable signed successor digest required");
-                let proof=serde_json::json!({"pendingVersion":"0.8.265","packageDigest":digest});
+                let proof=serde_json::json!({"pendingVersion":"0.8.265","packageDigest":digest,
+                    "recovering":std::env::var("DKDS_SIGNED_MAIN_CRASH_PHASE").as_deref()==Ok("recover")});
                 webview.eval(format!("window.__DKDS_SIGNED_MAIN_PROOF={proof};")+include_str!("../../scripts/smoke-tauri-main-hot-signed.js"))
                     .expect("launch actual hosted signed DKTS main proof");
                 return;

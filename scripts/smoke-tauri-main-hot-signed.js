@@ -36,7 +36,7 @@ try{
  assert(bridge,'Signed main native bridge unavailable');
  const proof=window.__DKDS_SIGNED_MAIN_PROOF;
  assert(proof?.pendingVersion==='0.8.265'&&/^[a-f0-9]{64}$/.test(proof.packageDigest),'Exact signed successor proof identity absent');
- const reloaded=new URLSearchParams(location.search).has('dkdsMainHot')||!!bridge.currentMainHotUpdateCandidate();
+ const recovering=proof.recovering===true,reloaded=recovering||new URLSearchParams(location.search).has('dkdsMainHot')||!!bridge.currentMainHotUpdateCandidate();
  await wait('actual DKTS + audited connectivity provider',()=>DKDSPlugins?.manager?.get(id)?.active&&DKDSPlugins.manager.get('builtin.connectivity-center')?.active&&!DKDSPlugins.startupState().deferredPending);
  if(!reloaded){
    assert(DKDSPlugins.manager.get(id).version==='0.8.264','Actual embedded DKTS baseline version mismatch');
@@ -66,16 +66,33 @@ try{
  }
  await wait('native signed final ACK and ordinary UI admission',()=>bridge.isMainHotUpdatePublished()&&!document.body.inert);
  const restored=window.DKDSPlugins.workspace.super();assert(restored.available&&restored.pluginId===id&&restored.activityId===activity,'Actual DKTS SUPER not restored');
- assert(DKDSPlugins.manager.get(id).version==='0.8.265','Native signed successor version mismatch');
- const expected=JSON.parse(sessionStorage.getItem('dkds-signed-main-proof-snapshot')||'null');assert(expected?.seeded?.length===2,'Original workspace witness missing');
- assert(equal(await DKDSKernel.call('project.list'),expected.tabs),'Actual tab identities/active project changed');
- for(let i=0;i<expected.seeded.length;i++){
-   const state=await read(expected.seeded[i]);assert(equal(state,expected.before[i]),'Exact actual DKTS per-tab plugin state changed');
+ assert(DKDSPlugins.manager.get(id).version===(recovering?'0.8.264':'0.8.265'),'Native signed restored version mismatch');
+ if(recovering){
+   const bootstrap=bridge.currentMainHotUpdateCandidate(),checkpoint=bootstrap?.checkpoint?.snapshot;
+   assert(bootstrap?.phase==='rollback'&&bootstrap.rollbackOfTicket&&bootstrap.ticket!==bootstrap.rollbackOfTicket&&
+      bootstrap.owner.documentGeneration!==bootstrap.previousOwner.documentGeneration&&bootstrap.owner.sessionId!==bootstrap.previousOwner.sessionId&&
+      !bootstrap.connectionLeaseId,'Fresh-process exact old owner/no-inherited-socket proof missing');
+   assert(checkpoint?.tabs?.length>=2,'Original signed checkpoint absent');
+   const actualTabs=await DKDSKernel.call('project.list');
+   assert(actualTabs.length===checkpoint.tabs.length&&actualTabs.some(t=>t.active&&t.id===checkpoint.activeTabId),'Fresh-process restored all-tab identity changed');
+   for(const [suffix,value,transientFlag] of [['a',31,false],['b',41,true]]){
+      const tab=checkpoint.tabs.find(t=>t.dataModel.artifacts.some(a=>a.id==='dkts-proof-'+suffix));
+      assert(tab&&actualTabs.some(t=>t.id===tab.id),'Fresh-process original raw/transient tab absent');
+      const state=await read({tabId:tab.id,projectId:tab.projectId,suffix,value,transient:transientFlag});
+      assert(equal(state,tab.pluginState),'Fresh-process actual DKTS plugin state differs from native immutable checkpoint');
+   }
+ }else{
+   const expected=JSON.parse(sessionStorage.getItem('dkds-signed-main-proof-snapshot')||'null');assert(expected?.seeded?.length===2,'Original workspace witness missing');
+   assert(equal(await DKDSKernel.call('project.list'),expected.tabs),'Actual tab identities/active project changed');
+   for(let i=0;i<expected.seeded.length;i++){
+      const state=await read(expected.seeded[i]);assert(equal(state,expected.before[i]),'Exact actual DKTS per-tab plugin state changed');
+   }
  }
  await recovery('restored current actual DKTS offline');
  const normal=await window.__TAURI__.core.invoke('official_dkts_plugin',{request:{operation:'list'}});
  assert(Array.isArray(normal.trialIds)&&normal.trialIds.length===0,'Ordinary native signed List remained in trial');
- assert(normal.packages.some(p=>p.manifest?.id===id&&p.manifest.version==='0.8.265'),'Ordinary signed List after native hot ACK failed');
+ if(recovering)assert(!normal.packages.length,'Recovered embedded baseline should not have override');
+ else assert(normal.packages.some(p=>p.manifest?.id===id&&p.manifest.version==='0.8.265'),'Ordinary signed List after native hot ACK failed');
  await invoke('proof-complete',{workspaceVerified:true,noDeviceOperations:true});
 }catch(error){
  try{await invoke('failure',{message:String(error?.stack||error)});}catch{}

@@ -50,34 +50,64 @@ if(process.argv[2]==='--prepare'){
    // The build runner consumes the public config only; no key is left.
    console.log(path.join(dir,'proof.json'));
  }catch(e){fs.rmSync(dir,{recursive:true,force:true});throw e;}
-}else if(process.argv[2]==='--run'){
+}else if(process.argv[2]==='--run'||process.argv[2]==='--run-crash'){
  const proofPath=path.resolve(process.argv[3]),dir=safeProofDir(path.dirname(proofPath)),proof=JSON.parse(fs.readFileSync(proofPath,'utf8'));
  assert.equal(path.basename(proofPath),'proof.json');assert.equal(proof.qa,path.join(dir,'native-zip-fixture'));
  assert.equal(proof.oldDigest,expectedOld);assert.equal(proof.nextDigest,expectedNext);
  const exe=path.resolve(process.argv[4]);assert.equal(path.basename(exe),'dkds-tauri-desktop.exe');
  let proofFailure;
  try{
-   const proc=spawnSync(exe,['--diagnose-startup'],{env:{...process.env,WEBVIEW2_USER_DATA_FOLDER:path.join(dir,'webview'),DKDS_TOP_QA_DIR:proof.qa,
-     DKDS_TOP_QA_PHASE:'native-main-hot-signed-proof',DKDS_MAIN_HOT_SIGNED_PROOF:'1',DKDS_MAIN_HOT_CONNECTIVITY_PROOF:'1',
-     DKDS_SIGNED_MAIN_BASELINE_DIGEST:expectedOld,DKDS_SIGNED_MAIN_CANDIDATE_DIGEST:expectedNext},
-     encoding:'utf8',stdio:['ignore','pipe','pipe'],timeout:180000,windowsHide:false,maxBuffer:8*1024*1024});
-   if(proc.stdout)process.stdout.write(proc.stdout);if(proc.stderr)process.stderr.write(proc.stderr);
-   if(proc.error||proc.status!==0)throw Error('Actual hosted signed DKTS process failed');
-   assert.match(proc.stdout,/PASS hosted signed DKTS actual offline native main hot-update workspace restoration and no device calls/);
+   const crash=process.argv[2]==='--run-crash';
+   const launch=phase=>{
+     const proc=spawnSync(exe,['--diagnose-startup'],{env:{...process.env,WEBVIEW2_USER_DATA_FOLDER:path.join(dir,'webview'),DKDS_TOP_QA_DIR:proof.qa,
+       DKDS_TOP_QA_PHASE:'native-main-hot-signed-proof',DKDS_MAIN_HOT_SIGNED_PROOF:'1',DKDS_MAIN_HOT_CONNECTIVITY_PROOF:'1',
+       DKDS_SIGNED_MAIN_CRASH_PHASE:phase,DKDS_SIGNED_MAIN_BASELINE_DIGEST:expectedOld,DKDS_SIGNED_MAIN_CANDIDATE_DIGEST:expectedNext},
+       encoding:'utf8',stdio:['ignore','pipe','pipe'],timeout:180000,windowsHide:false,maxBuffer:8*1024*1024});
+     if(proc.stdout)process.stdout.write(proc.stdout);if(proc.stderr)process.stderr.write(proc.stderr);
+     if(proc.error)throw Error('Actual hosted signed DKTS process error: '+proc.error.code);
+     return proc;
+   };
+   let priorCheckpointDigest=null,priorOwner=null,priorTicket=null;
+   if(crash){
+      const first=launch('interrupt');assert.equal(first.status,77,'Actual hosted selector interruption exit code differs');
+      assert.match(first.stdout,/PASS hosted signed selector CAS interrupted before final native ACK/);
+      const txRoot=path.join(proof.qa,'main-hot-transactions'),tickets=fs.readdirSync(txRoot);assert.equal(tickets.length,1);
+      const j=JSON.parse(fs.readFileSync(path.join(txRoot,tickets[0],'journal.json'),'utf8'));
+      assert.equal(j.phase,'selector-published');assert.notEqual(j.nativeAuthorityPublished,true);assert.equal(j.crashRecovery,undefined);
+      priorCheckpointDigest=j.checkpointDigest;priorOwner=j.newMain;priorTicket=j.ticket;
+      const official=JSON.parse(fs.readFileSync(path.join(proof.qa,'official-product-proof-profile','official-dkts-plugin-v1','selected.json'),'utf8'));
+      assert.equal(official.trial,false);assert.equal(JSON.parse(Buffer.from(official.selected.index,'base64')).version,'0.8.265');
+      assert.equal(official.watermark,null);
+      const second=launch('recover');assert.equal(second.status,0,'Actual hosted signed original recovery process failed');
+      assert.match(second.stdout,/PASS hosted actual signed DKTS fresh-process original .264 recovery, complete raw\/transient snapshot, no device calls/);
+   }else{
+      const proc=launch('');assert.equal(proc.status,0,'Actual hosted signed DKTS process failed');
+      assert.match(proc.stdout,/PASS hosted signed DKTS actual offline native main hot-update workspace restoration and no device calls/);
+   }
    const official=JSON.parse(fs.readFileSync(path.join(proof.qa,'official-product-proof-profile','official-dkts-plugin-v1','selected.json'),'utf8'));
    assert.equal(official.trial,false);assert.equal(official.previous,null);
-   const index=JSON.parse(Buffer.from(official.selected.index,'base64'));assert.equal(index.version,'0.8.265');assert.equal(index.sha256,expectedNext);
-   assert.equal(hash(Buffer.from(official.selected.archive,'base64')),expectedNext);
-   assert.deepEqual(official.watermark,{index:official.selected.index,signature:official.selected.signature});
+   if(crash){
+      assert.equal(official.selected,null);assert.equal(official.watermark,null);
+   }else{
+      const index=JSON.parse(Buffer.from(official.selected.index,'base64'));assert.equal(index.version,'0.8.265');assert.equal(index.sha256,expectedNext);
+      assert.equal(hash(Buffer.from(official.selected.archive,'base64')),expectedNext);
+      assert.deepEqual(official.watermark,{index:official.selected.index,signature:official.selected.signature});
+   }
    const txRoot=path.join(proof.qa,'main-hot-transactions'),tickets=fs.readdirSync(txRoot);assert.equal(tickets.length,1);
    const txDir=path.join(txRoot,tickets[0]),journal=JSON.parse(fs.readFileSync(path.join(txDir,'journal.json'),'utf8'));
-   assert.equal(journal.phase,'committed');assert.equal(journal.nativeAuthorityPublished,true);
+   if(crash){
+      assert.equal(journal.phase,'selector-published');assert.notEqual(journal.nativeAuthorityPublished,true);
+      assert.equal(journal.crashRecovery.phase,'completed');assert.equal(journal.checkpointDigest,priorCheckpointDigest);assert.equal(journal.ticket,priorTicket);
+      assert.notEqual(journal.crashRecovery.ticket,priorTicket);assert.equal(journal.crashRecovery.owner.version,'0.8.264');
+      assert.notEqual(journal.crashRecovery.owner.documentGeneration,priorOwner.documentGeneration);assert.notEqual(journal.crashRecovery.owner.sessionId,priorOwner.sessionId);
+      assert.notEqual(journal.crashRecovery.owner.documentGeneration,journal.old.documentGeneration);assert.notEqual(journal.crashRecovery.owner.sessionId,journal.old.sessionId);
+   }else{assert.equal(journal.phase,'committed');assert.equal(journal.nativeAuthorityPublished,true);}
    assert.equal(journal.old.version,'0.8.264');assert.equal(journal.oldPackageDigest,expectedOld);assert.equal(journal.pending.version,'0.8.265');assert.equal(journal.pending.packageDigest,expectedNext);
    const checkpoint=fs.readFileSync(path.join(txDir,journal.checkpointDigest+'.checkpoint.json'));assert.equal(hash(checkpoint),journal.checkpointDigest);
    const snapshot=JSON.parse(checkpoint),artifacts=snapshot.tabs.flatMap(t=>t.dataModel.artifacts);
    for(const [suffix,value,transient] of [['a',31,false],['b',41,true]]){const row=artifacts.find(a=>a.id==='dkts-proof-'+suffix);assert.ok(row);assert.deepEqual(row.y,[value,value+1]);assert.equal(!!row.transient,transient);}
    assert.equal(hash(fs.readFileSync(path.join(proof.qa,'existing-measurement.json'))),proof.sentinelDigest);
-   console.log('PASS exact actual signed DKTS .264 to .265 embedded ZIP + native selector + immutable raw/transient checkpoint + unchanged synthetic existing measurement; no physical device.');
+   console.log(crash?'PASS actual signed DKTS process interruption and original .264 recovery under fresh native owner; immutable raw/transient checkpoint + unchanged synthetic measurement; no device.':'PASS exact actual signed DKTS .264 to .265 embedded ZIP + native selector + immutable raw/transient checkpoint + unchanged synthetic existing measurement; no physical device.');
  }catch(error){proofFailure=error;throw error;}
  finally{try{fs.rmSync(dir,{recursive:true,force:true,maxRetries:20,retryDelay:100});}catch(error){if(!proofFailure)throw error;console.error('Disposable cleanup failed after proof failure:',error.code);}}
 }else throw Error('Use --prepare or --run for disposable hosted proof');
