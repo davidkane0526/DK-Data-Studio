@@ -57,14 +57,15 @@ test('known static asset plan retains URLs/order; observer never logs arbitrary 
  const staged=authored.replace(/<script>([\s\S]*?)<\/script>/g,'<script src="tauri-bootstrap-1.js"></script>');
  const css=fs.readFileSync('src/core.css','utf8');
  const plan=probe.planResources(staged,css);
- assert.equal(plan.scripts.length,46);assert.equal(plan.imports.length,37);assert.equal(plan.assets.length,85);
+ assert.equal(plan.scripts.length,47);assert.equal(plan.imports.length,37);assert.equal(plan.assets.length,86);
  assert.equal(plan.assets[0],'/src/core.css');assert.equal(plan.assets[39],'/src/plugin-window/tauri-bootstrap-1.js');
- assert.equal(plan.assets[84],'/src/plugin-window/runtime.js');
+ assert.equal(plan.assets[84],'/src/plugin-window/hot-update-owner.js');
+ assert.equal(plan.assets[85],'/src/plugin-window/runtime.js');
  assert.throws(()=>probe.planResources(staged.replace('../core.css','https://example.test/private.css'),css));
  assert.throws(()=>probe.planResources(staged,css.replace('./styles/foundation/foundation.css','https://example.test/private.css')));
  const shared="'use strict';\nvoid 0;";
  assert.ok(probe.patchScript(shared,1,plan).startsWith(shared));
- assert.throws(()=>probe.patchScript(shared,0,plan));assert.throws(()=>probe.patchScript(shared,45,plan));
+ assert.throws(()=>probe.patchScript(shared,0,plan));assert.throws(()=>probe.patchScript(shared,46,plan));
  const bootstrap=authored.match(/<script>([\s\S]*?)<\/script>/)[1];
  new Function(probe.patchScript(bootstrap,0,plan));
  const files=new Map([['/fixture/src/plugin-window/index.html',staged],['/fixture/src/core.css',css]]);
@@ -76,7 +77,7 @@ test('known static asset plan retains URLs/order; observer never logs arbitrary 
  const mockFs={readFileSync:p=>{const k=key(p);assert.ok(files.has(k),'Missing mock asset: '+k);return files.get(k);},
    writeFileSync:(p,s)=>{const k=key(p);writes.push(k);files.set(k,s);}};
  probe.instrumentStaged(mockFs,'/fixture');
- assert.equal(writes.length,45);assert.equal(files.get('/fixture/src/plugin-window/runtime.js'),shared);
+ assert.equal(writes.length,46);assert.equal(files.get('/fixture/src/plugin-window/runtime.js'),shared);
  assert.ok(!writes.some(p=>/\.html$|\.css$/.test(p)));
  let clock=10,listener=null;
  const loc={href:'http://tauri.localhost/src/plugin-window/index.html',origin:'http://tauri.localhost'};
@@ -90,7 +91,7 @@ test('known static asset plan retains URLs/order; observer never logs arbitrary 
  clock=12;obs.complete(0);
  clock=2700;listener({target:{tagName:'LINK',rel:'stylesheet',href:loc.origin+plan.styles[0]}});
  clock=2702;obs.complete(1);
- for(let i=2;i<45;i++){clock+=1;obs.complete(i);}
+ for(let i=2;i<46;i++){clock+=1;obs.complete(i);}
  clock=2750;
  const sample=JSON.parse(JSON.stringify(obs.snapshot()));const evidence=probe.diagnose(sample,2750);
  assert.equal(sample.resources.length,3);assert.equal(sample.externalHttpEntries,1);assert.equal(sample.otherSameOriginEntries,1);assert(!JSON.stringify(sample).includes('private'));
@@ -98,7 +99,7 @@ test('known static asset plan retains URLs/order; observer never logs arbitrary 
  assert.equal(evidence.firstBlockingScriptGapMs,2690);assert.equal(evidence.maxScriptGaps[0].script,1);
  assert.equal(evidence.slowAssets[0].asset,2);assert.equal(evidence.slowAssets[0].ms,2680);
  assert.doesNotThrow(()=>obs.complete(1));assert.throws(()=>obs.snapshot());
- assert.throws(()=>probe.diagnose({...sample,resources:[[85,0,0,0,0,0,0]]},2750));
+ assert.throws(()=>probe.diagnose({...sample,resources:[[86,0,0,0,0,0,0]]},2750));
  assert.throws(()=>probe.diagnose({...sample,scripts:sample.scripts.slice(1)},2750));
  assert.throws(()=>probe.diagnose({...sample,snapshotAt:4000},2750));
  const phases=derivePhases(value,parseNativeTrace(valid()));

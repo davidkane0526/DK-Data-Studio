@@ -101,7 +101,7 @@ async function sample(exe,temp,mode,pair,aggregate=false){
   if(aggregate){
     const ids=new Set(value.child.preRuntime.resources.map(r=>r[0]));
     if(preRuntime.externalHttpEntries!==0||preRuntime.otherSameOriginEntries!==0||
-       (mode==='A'?(ids.size!==85):(ids.size!==1||!ids.has(84))))throw Error('Unexpected control/treatment resource delivery');
+       (mode==='A'?(ids.size!==86):(ids.size!==1||!ids.has(85))))throw Error('Unexpected control/treatment resource delivery');
   }
   console.log('TOP_PRERUNTIME_SAMPLE '+JSON.stringify({pair,mode,summary:preRuntime,timings:value.child.preRuntime}));
   const memory=workingSet(proc.pid);
