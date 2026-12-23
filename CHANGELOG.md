@@ -1,3 +1,10 @@
+# 3.72.94
+
+- Add verified Electron hot-update lifecycle for cooperative plugins, including the dedicated signed DKTS route, without restarting the desktop application when all affected work is idle.
+- Preserve owning project, open tabs, protected measurement artifacts and the eligible idle connection across activation; defer busy or unsupported contexts without interrupting them.
+- Keep exact package and checkpoint rollback/recovery, including authenticated historic baseline recovery after an app upgrade. Ordinary DKDS startup does not enable the dedicated DKTS signer.
+- Repair Data Center initialization and avoid redundant immutable archive reads after verified selector recovery.
+
 # 3.72.93
 
 - Preserve live dedicated plugin windows and their owning project checkpoint across a package revision change. Defer conflicting new runtime instances and show pending-update state rather than force-closing the old window. This is a lifecycle safety correction, not complete live replacement.
