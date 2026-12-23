@@ -28,10 +28,16 @@ function create({BrowserWindow,appRoot,entry,preload,ownerTransport,currentOwner
   try{const u=new URL(event.senderFrame.url);return u.protocol===expected.protocol&&u.host===expected.host&&u.pathname===expected.pathname;}catch{return false;}
  }
  function lookup(event){return byWindow.get(event?.sender?.id);}
+ function revokePublication(row){
+  if(!row.publicationId)return;
+  try{const {ticket,owner,checkpoint}=row.descriptor;row.win.webContents.send('windows:hotCandidateRevoked',{ticket,owner,checkpointReceipt:checkpoint.receipt,publicationId:row.publicationId});}catch{}
+ }
  function invalidate(row){
-  row.invalid=true;
+  row.invalid=true;row.acknowledged=false;
+  revokePublication(row);
   if(row.readyWait){clearTimeout(row.readyWait.timer);row.readyWait.resolve(null);row.readyWait=null;}
   if(row.decision){clearTimeout(row.decision.timer);row.decision.resolve(false);row.decision=null;}
+  if(row.publication){clearTimeout(row.publication.timer);row.publication.resolve(false);row.publication=null;}
  }
  function stage({oldWindow,owner,checkpoint,pkg}){
   if(!sameOwner(owner,ownerTransport.owner(oldWindow))||!ownerTransport.reserved(oldWindow)||ownerTransport.leaseFor(oldWindow)!==checkpoint?.leaseId||
@@ -46,7 +52,7 @@ function create({BrowserWindow,appRoot,entry,preload,ownerTransport,currentOwner
   const descriptor=clone({ticket:nonce(),owner:next,previousOwner:owner,pending:{version:next.version,packageDigest:digest},checkpoint});
   const partition='dkds-hot-trial-'+nonce();
   const win=new BrowserWindow({show:false,webPreferences:{preload,contextIsolation:true,nodeIntegration:false,sandbox:false,partition,webSecurity:true,allowRunningInsecureContent:false}});
-  const row={win,oldWindow,descriptor,packageView,owner:next,ready:null,readyWait:null,decision:null,phase:'staged',invalid:false,loaded:false,bootstrapRead:false,acknowledged:false};
+  const row={win,oldWindow,descriptor,packageView,owner:next,ready:null,readyWait:null,decision:null,publication:null,publicationId:null,phase:'staged',invalid:false,loaded:false,bootstrapRead:false,acknowledged:false,everPublished:false};
   const childId=win.webContents.id;byWindow.set(childId,row);
   isolatedSession(win.webContents.session,appRoot);
   win.webContents.setWindowOpenHandler(()=>({action:'deny'}));
@@ -101,12 +107,36 @@ function create({BrowserWindow,appRoot,entry,preload,ownerTransport,currentOwner
   clearTimeout(pending.timer);row.decision=null;
   pending.resolve(payload.result===true);return true;
  }
+ // Local publish ACK is not yet native authority. Send an exact affirmative
+ // receipt, then wait for the private renderer bridge's callback ACK while
+ // native writes remain denied. Replays use the same publication identity.
+ function affirm(row){
+  if(row.invalid||row.publication||row.phase!=='affirming')return Promise.resolve(false);
+  if(!row.publicationId)row.publicationId=nonce();
+  const {ticket,owner,checkpoint}=row.descriptor,requestId=nonce(),publicationId=row.publicationId;
+  return new Promise(resolve=>{
+   const timer=setTimeout(()=>{row.publication=null;resolve(false);},timeoutMs);
+   row.publication={requestId,publicationId,resolve,timer};
+   try{row.win.webContents.send('windows:hotCandidatePublication',{requestId,publicationId,ticket,owner,checkpointReceipt:checkpoint.receipt});}
+   catch{clearTimeout(timer);row.publication=null;resolve(false);}
+  });
+ }
+ function publicationReply(event,payload={}){
+  const row=lookup(event),pending=row?.publication;
+  if(!exact(event,row)||!pending||payload.requestId!==pending.requestId||payload.publicationId!==pending.publicationId||
+    payload.ticket!==row.descriptor.ticket||!sameOwner(payload.owner,row.owner)||payload.checkpointReceipt!==row.descriptor.checkpoint.receipt)return false;
+  clearTimeout(pending.timer);row.publication=null;pending.resolve(payload.result===true);return true;
+ }
+ function revoke(row){
+  if(!row)return false;
+  invalidate(row);row.acknowledged=false;row.phase='revoked';return true;
+ }
  function canWrite(event){
   const row=lookup(event);
   return exact(event,row)&&row.phase==='committed'&&row.acknowledged===true&&sameOwner(currentOwner(row.owner.pluginId),row.owner);
  }
  function discard(row){
-  if(!row||row.acknowledged||row.phase==='committed')return false;
+  if(!row||row.everPublished||row.acknowledged||row.phase==='committed')return false;
   row.phase='discarded';invalidate(row);
   // Candidate is isolated: never run graceful plugin unload or device cleanup
   // on an aborted trial. Destroy only that candidate, never the old owner.
@@ -134,8 +164,14 @@ function create({BrowserWindow,appRoot,entry,preload,ownerTransport,currentOwner
    let published=await ask(row,'publish');
    if(!published&&!row.invalid)published=await ask(row,'publish');
    if(published&&sameOwner(currentOwner(owner.pluginId),owner)&&!row.invalid&&oldPinned(row)){
-    row.acknowledged=true;row.phase='committed';
-    return {state:'applied',owner,packageDigest:row.descriptor.pending.packageDigest};
+    row.phase='affirming';
+    let affirmative=await affirm(row);
+    if(!affirmative&&!row.invalid)affirmative=await affirm(row);
+    if(affirmative&&sameOwner(currentOwner(owner.pluginId),owner)&&!row.invalid&&oldPinned(row)){
+     row.acknowledged=true;row.everPublished=true;row.phase='committed';
+     return {state:'applied',owner,packageDigest:row.descriptor.pending.packageDigest};
+    }
+    revokePublication(row);
    }
   }
   // No native capability was enabled. Revert only our exact provisional CAS;
@@ -143,6 +179,6 @@ function create({BrowserWindow,appRoot,entry,preload,ownerTransport,currentOwner
   if(!oldPinned(row)||compareAndSwap(owner,previousOwner)!==true){row.phase='reconcile-required';return {state:'reconcile-required'};}
   discard(row);return {state:'rollback'};
  }
- return Object.freeze({stage,bootstrap,ready,waitReady,decisionReply,commit,discard,canWrite});
+ return Object.freeze({stage,bootstrap,ready,waitReady,decisionReply,publicationReply,commit,discard,revoke,canWrite});
 }
 module.exports=Object.freeze({create,isolatedSession});

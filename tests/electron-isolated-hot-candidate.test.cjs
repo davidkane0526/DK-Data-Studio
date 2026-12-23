@@ -4,11 +4,11 @@ const {create}=require('../desktop/main-modules/auxiliary-hot-candidate-runtime'
 const {createBridge}=require('../desktop/preload-modules/hot-candidate-bridge');
 const {sameOwner}=require('../desktop/main-modules/auxiliary-hot-owner-transport');
 const root=process.cwd(),entry=path.join(root,'tests','fixtures','candidate.html');
-function fixture({publish=true,dropCommit=false,verify=true}={}){
+function fixture({publish=true,dropCommit=false,dropPublication=false,affirm=true,verify=true}={}){
  const owner={pluginId:'org.dkds.synthetic-candidate',ownerId:'1',projectId:'project',tabId:'tab',activityId:'top',sessionId:'old',documentGeneration:'old-document',version:'1'};
  const checkpoint={owner,leaseId:'lease',receipt:'checkpoint',artifactRevision:7,pluginState:{rows:[1,2]}};
  const oldWindow={destroyed:false};
- let selected=owner,commits=0,publishes=0,dropped=false,cas=0;
+ let selected=owner,commits=0,publishes=0,affirmations=0,dropped=false,droppedPublication=false,cas=0;
  class Window extends EventEmitter{
   constructor(options){super();this.options=options;this.destroyed=false;this.webContents=new EventEmitter();this.webContents.id=34+cas;this.webContents.mainFrame={url:pathToFileURL(entry).href};
    this.webContents.session={webRequest:{onBeforeRequest:fn=>{this.policy=fn}},setPermissionRequestHandler:()=>{},setPermissionCheckHandler:()=>{}};
@@ -26,7 +26,10 @@ function fixture({publish=true,dropCommit=false,verify=true}={}){
  const event={sender:row.win.webContents,senderFrame:row.win.webContents.mainFrame};
  const ipc=new EventEmitter();
  ipc.invoke=async(channel,payload)=>channel.endsWith('Bootstrap')?svc.bootstrap(event):svc.ready(event,payload);
- ipc.send=(_channel,payload)=>{if(dropCommit&&payload.method==='commit'&&!dropped){dropped=true;return;}svc.decisionReply(event,payload);};
+ ipc.send=(channel,payload)=>{
+  if(channel==='windows:hotCandidatePublicationReply'){if(dropPublication&&!droppedPublication){droppedPublication=true;return;}svc.publicationReply(event,payload);return;}
+  if(dropCommit&&payload.method==='commit'&&!dropped){dropped=true;return;}svc.decisionReply(event,payload);
+ };
  row.win.webContents.send=(channel,payload)=>ipc.emit(channel,{},payload);
  const bridge=createBridge(ipc);
  async function ready(){
@@ -35,9 +38,9 @@ function fixture({publish=true,dropCommit=false,verify=true}={}){
   assert.equal(svc.canWrite(event),false);
   assert.equal(bridge.configureHotUpdateCandidate({
    commit(){assert.equal(svc.canWrite(event),false);commits++;return true;},
-   publish(){assert.equal(svc.canWrite(event),false);publishes++;return publish;},
+   publish(){assert.equal(svc.canWrite(event),false);assert.equal(bridge.isHotUpdateCandidatePublished(),false);publishes++;return publish;},
    rollback(){throw Error('abort must destroy only candidate');}
-  }),true);
+  },()=>{if(!bridge.isHotUpdateCandidatePublished())return false;assert.equal(svc.canWrite(event),false);affirmations++;return affirm;}),true);
   const receipt={ticket:d.ticket,owner:d.owner,packageDigest:d.pending.packageDigest,checkpointReceipt:d.checkpoint.receipt,artifactRevision:d.checkpoint.artifactRevision,restored:true};
   assert.equal(svc.ready({...event,senderFrame:{}},receipt),false);
   assert.equal(svc.ready(event,{...receipt,packageDigest:'0'.repeat(64)}),false);
@@ -45,14 +48,14 @@ function fixture({publish=true,dropCommit=false,verify=true}={}){
   assert.equal(await bridge.reportHotUpdateCandidateReady(receipt),true);
   return svc.waitReady(row);
  }
- return {svc,row,oldWindow,owner,checkpoint,event,ready,bridge,get selected(){return selected;},get commits(){return commits;},get publishes(){return publishes;},get cas(){return cas;}};
+ return {svc,row,oldWindow,owner,checkpoint,event,ready,bridge,get selected(){return selected;},get commits(){return commits;},get publishes(){return publishes;},get affirmations(){return affirmations;},get cas(){return cas;}};
 }
 test('isolated fresh candidate denies writes until exact CAS and commit/publish ACK including replay',async()=>{
- const f=fixture({dropCommit:true});assert.equal(f.row.win.options.show,false);assert.match(f.row.win.options.webPreferences.partition,/^dkds-hot-trial-/);
+ const f=fixture({dropCommit:true,dropPublication:true});assert.equal(f.row.win.options.show,false);assert.match(f.row.win.options.webPreferences.partition,/^dkds-hot-trial-/);
  assert.notEqual(f.row.owner.sessionId,f.owner.sessionId);
  await f.ready();
  assert.equal((await f.svc.commit(f.row)).state,'applied');
- assert.equal(f.commits,1);assert.equal(f.publishes,1);assert.equal(f.cas,1);assert.equal(f.svc.canWrite(f.event),true);
+ assert.equal(f.commits,1);assert.equal(f.publishes,1);assert.equal(f.affirmations,2);assert.equal(f.cas,1);assert.equal(f.svc.canWrite(f.event),true);assert.equal(f.bridge.isHotUpdateCandidatePublished(),true);
  assert.equal(f.oldWindow.destroyed,false);assert.equal(f.svc.discard(f.row),false);
 });
 test('publish failure rolls exact provisional selection back with no candidate write or old close',async()=>{
@@ -79,7 +82,7 @@ test('actual shared Core candidate controller and renderer host run through priv
  const project={id:boot.projectTabId,projectId:boot.project.host.projectId,pluginState:boot.project.plugins};
  let snapshot=null,commit=0,publish=0,controller;
  const instance={hotUpdateReady:()=>true,commitHotUpdate:()=>{assert.equal(controller.staged(),true);assert.equal(f.svc.canWrite(f.event),false);commit++;return true;},
-  publishHotUpdate:()=>{assert.equal(controller.staged(),true);assert.equal(f.svc.canWrite(f.event),false);publish++;return true;},rollbackHotUpdate:()=>false};
+  publishHotUpdate:()=>{assert.equal(controller.staged(),true);assert.equal(f.svc.canWrite(f.event),false);assert.equal(f.bridge.isHotUpdateCandidatePublished(),false);publish++;return true;},rollbackHotUpdate:()=>false};
  controller=makeCore({descriptor,inspect:()=>({instance,version:descriptor.owner.version}),readProject:()=>project,
   restore:(_owner,value)=>{snapshot=JSON.parse(JSON.stringify(value));return true;},capture:()=>snapshot,release:helper.host.releaseHotUpdateCandidate});
  helper.host.registerHotUpdateCandidate(controller);
@@ -88,4 +91,11 @@ test('actual shared Core candidate controller and renderer host run through priv
  assert.equal((await f.svc.commit(f.row)).state,'applied');
  assert.equal(commit,1);assert.equal(publish,1);assert.equal(body.inert,false);assert.equal(controller.staged(),false);assert.equal(f.svc.canWrite(f.event),true);
  assert.deepEqual(snapshot,{rows:[1,2]});assert.deepEqual(f.checkpoint.pluginState,{rows:[1,2]});
+ assert.equal(f.svc.revoke(f.row),true);assert.equal(f.bridge.isHotUpdateCandidatePublished(),false);assert.equal(helper.staged(),true);assert.equal(body.inert,true);assert.equal(f.svc.canWrite(f.event),false);assert.equal(f.svc.discard(f.row),false);
+});
+
+test('negative native publication callback keeps candidate denied and restores exact old authority',async()=>{
+ const f=fixture({affirm:false});await f.ready();assert.equal((await f.svc.commit(f.row)).state,'rollback');
+ assert.equal(f.commits,1);assert.equal(f.publishes,1);assert.equal(f.affirmations,2);assert.equal(f.cas,2);
+ assert.equal(f.bridge.isHotUpdateCandidatePublished(),false);assert.equal(f.svc.canWrite(f.event),false);assert.equal(f.row.win.destroyed,true);assert.equal(sameOwner(f.selected,f.owner),true);
 });

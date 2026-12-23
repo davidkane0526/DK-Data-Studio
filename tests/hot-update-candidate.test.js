@@ -72,9 +72,10 @@ test('actual renderer candidate host denies protected operations until exact com
  vm.runInNewContext(source,{window:browser});
  const owner={pluginId:'p',version:'2',projectId:'project',tabId:'tab',activityId:'act'};
  const bootstrap={pluginWindow:{pluginId:'p',version:'2',artifactHydration:'live'},project:{host:{projectId:'project'}},projectTabId:'tab',activityId:'act',artifactRevision:7,artifactSnapshot:[]};
- const descriptor={owner,checkpoint:{artifactRevision:7}},element={inert:false};let controller=null,seenCallback=null,staged=true,operations=0;
- const bridge={currentHotUpdateCandidate:()=>descriptor,configureHotUpdateCandidate:c=>controller=c,reportHotUpdateCandidateReady:(receipt,callback)=>{assert.equal(receipt.ticket,'ready');seenCallback=callback;return true;}};
+ const descriptor={owner,checkpoint:{artifactRevision:7}},element={inert:false};let controller=null,onNativePublished=null,seenCallback=null,staged=true,native=false,operations=0;
+ const bridge={currentHotUpdateCandidate:()=>descriptor,configureHotUpdateCandidate:(c,published)=>{controller=c;onNativePublished=published;},isHotUpdateCandidatePublished:()=>native,reportHotUpdateCandidateReady:(receipt,callback)=>{assert.equal(receipt.ticket,'ready');seenCallback=callback;return true;}};
  assert.equal(browser.DKDSPluginWindowHotUpdateCandidate.create({bridge:{},bootstrap,body:()=>element}),null);
+ assert.throws(()=>browser.DKDSPluginWindowHotUpdateCandidate.create({bridge:{...bridge,isHotUpdateCandidatePublished:undefined},bootstrap,body:()=>element}),/transport unavailable/);
  assert.throws(()=>browser.DKDSPluginWindowHotUpdateCandidate.create({bridge,bootstrap:{...bootstrap,artifactRevision:8},body:()=>element}),/authenticated checkpoint/);
  const candidate=browser.DKDSPluginWindowHotUpdateCandidate.create({bridge,bootstrap,body:()=>element});
  const write=()=>{candidate.assertWritable();operations++;};
@@ -82,5 +83,14 @@ test('actual renderer candidate host denies protected operations until exact com
  candidate.host.registerHotUpdateCandidate({staged:()=>staged,ready:()=>({ticket:'ready'})});
  const callback=()=>{};await candidate.reportReady(callback);assert.equal(seenCallback,callback);assert.equal(controller.staged(),true);
  assert.throws(write,/not the active owner/);assert.equal(operations,0);
- staged=false;candidate.host.releaseHotUpdateCandidate();write();assert.equal(operations,1);assert.equal(element.inert,false);
+ // Forged or prematurely delivered native signal cannot bypass local phase.
+ native=true;assert.equal(onNativePublished(),false);assert.throws(write,/not the active owner/);native=false;
+ // Local publish ACK is not native publication; UI and writes remain frozen.
+ staged=false;assert.equal(candidate.host.releaseHotUpdateCandidate(),true);
+ assert.equal(candidate.staged(),true);assert.equal(element.inert,true);assert.equal(onNativePublished(),false);assert.throws(write,/not the active owner/);
+ // Even native marker without final local callback is still fail closed.
+ native=true;assert.equal(candidate.staged(),true);assert.throws(write,/not the active owner/);
+ assert.equal(onNativePublished(),true);assert.equal(onNativePublished(),true);write();assert.equal(operations,1);assert.equal(element.inert,false);
+ // Marker loss makes access fail closed, never infer publication from local ACK.
+ native=false;assert.equal(candidate.staged(),true);assert.equal(element.inert,true);assert.throws(write,/not the active owner/);assert.equal(operations,1);
 });

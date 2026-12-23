@@ -528,6 +528,7 @@
   }
 
   async function copyTextToClipboard(text, label='文本') {
+    assertCandidateWritable();
     const value = String(text ?? '');
     if (!value) return false;
     const ok = await window.DKDSIO?.clipboard?.writeText?.(value);
@@ -536,6 +537,7 @@
   }
 
   async function saveChartImage(plotId, defaultName, format='png') {
+    assertCandidateWritable();
     if(typeof window.DKDSCharts?.saveImage!=='function')throw new Error('Scientific Chart export runtime unavailable.');
     return window.DKDSCharts.saveImage(plotId,defaultName,format);
   }
@@ -641,7 +643,7 @@
       makeFloating:()=>{},
       artifacts:artifactsApi,
       panels:{},
-      services:{runtime:Object.freeze({getStatus:()=>window.electronAPI?.getRuntimeStatus?.(),getDevToolsState:()=>window.electronAPI?.getDevToolsState?.(),toggleDevTools:()=>window.electronAPI?.toggleDevTools?.(),releaseActivityWindow:payload=>{assertCandidateWritable();return window.electronAPI?.releaseActivityWindow?.(payload||{});}}),tcp:guardCandidateTcp(Object.freeze({supportsRelay:true,open:p=>window.electronAPI.tcpOpen(p||{}),exchange:p=>window.electronAPI.tcpExchange(p||{}),close:p=>window.electronAPI.tcpClose(p||{})}))}
+      services:{runtime:Object.freeze({getStatus:()=>window.electronAPI?.getRuntimeStatus?.(),getDevToolsState:()=>window.electronAPI?.getDevToolsState?.(),toggleDevTools:()=>{assertCandidateWritable();return window.electronAPI?.toggleDevTools?.();},releaseActivityWindow:payload=>{assertCandidateWritable();return window.electronAPI?.releaseActivityWindow?.(payload||{});}}),tcp:guardCandidateTcp(Object.freeze({supportsRelay:true,open:p=>window.electronAPI.tcpOpen(p||{}),exchange:p=>window.electronAPI.tcpExchange(p||{}),close:p=>window.electronAPI.tcpClose(p||{})}))}
     };
   }
 

@@ -11,13 +11,13 @@ const root=path.resolve(__dirname,'../..'),oldHtml=path.join(__dirname,'electron
 const dir=fs.mkdtempSync(path.join(os.tmpdir(),'dkds-electron-candidate-proof-'));app.setPath('userData',dir);
 const id='org.dkds.synthetic-candidate',bootstrap={ownerWebContentsId:987,activityId:'synthetic-top',projectTabId:'synthetic-tab',project:{host:{projectId:'synthetic-project'}},pluginWindow:{pluginId:id,version:'1.0.0'}};
 const ownerTransport=makeOwner({bootstrapFor:()=>bootstrap,isReady:()=>true,expectedUrl:pathToFileURL(oldHtml).href,timeoutMs:2500});
-let selected=null,dropFirstCommit=false,dropped=0;
+let selected=null,dropFirstCommit=false,dropped=0,droppedPublication=0;
 const service=makeCandidate({BrowserWindow,appRoot:root,entry,preload:path.join(__dirname,'electron-hot-candidate-proof-preload.cjs'),
  ownerTransport,currentOwner:()=>selected,compareAndSwap:(old,next)=>{if(!sameOwner(selected,old))return false;selected=next;return true;},allowSynthetic:m=>m.id===id,timeoutMs:1500});
 const timeout=setTimeout(()=>{console.error('Candidate proof timed out');app.exit(1);},45000);
 function pkg(version,failPublish){
  const manifest={id,name:'Synthetic candidate',version,apiVersion:'1.19.0',entry:'plugin.js',pluginType:'workbench',window:{activity:bootstrap.activityId,runtime:'runtime.js',prewarm:false,reuse:true,persistence:'project'},platformPresentation:{desktop:{mode:'shared'},mobile:{mode:'shared'}}};
- const source='DKDSPlugins.define('+JSON.stringify(manifest)+',async()=>({hotUpdateReady:()=>true,commitHotUpdate:()=>{window.fixtureCounts.commit++;return true;},publishHotUpdate:()=>{window.fixtureCounts.publish++;return '+String(!failPublish)+';},rollbackHotUpdate:()=>{throw Error("Isolated candidate must be destroyed, not unloaded");}}));';
+ const source='DKDSPlugins.define('+JSON.stringify(manifest)+',async()=>({hotUpdateReady:()=>true,commitHotUpdate:()=>{window.fixtureCounts.commit++;return true;},publishHotUpdate:()=>{if(window.electronAPI.isHotUpdateCandidatePublished())throw Error("Native publication arrived before local ACK");window.fixtureCounts.publish++;return '+String(!failPublish)+';},rollbackHotUpdate:()=>{throw Error("Isolated candidate must be destroyed, not unloaded");}}));';
  return normalizePluginPackage({schema:1,manifest,files:{'plugin.js':source,'runtime.js':'(()=>{})();'}});
 }
 const ownerSource=fs.readFileSync(path.join(root,'src/core/plugins/kernel/modules/hot-update-owner.js'),'utf8');
@@ -33,6 +33,10 @@ app.whenReady().then(async()=>{
  ipcMain.on('windows:hotCandidateDecisionReply',(event,payload)=>{
   if(dropFirstCommit&&payload.method==='commit'&&dropped===0&&payload.result===true){dropped++;return;}
   service.decisionReply(event,payload);
+ });
+ ipcMain.on('windows:hotCandidatePublicationReply',(event,payload)=>{
+  if(dropFirstCommit&&droppedPublication===0&&payload.result===true){droppedPublication++;return;}
+  service.publicationReply(event,payload);
  });
  ipcMain.handle('proof:candidateWriteAllowed',event=>service.canWrite(event));
  const oldWin=new BrowserWindow({show:false,webPreferences:{preload:path.join(__dirname,'electron-dedicated-owner-proof-preload.cjs'),contextIsolation:true,nodeIntegration:false,sandbox:false}});
@@ -79,7 +83,7 @@ app.whenReady().then(async()=>{
     restore:(_owner,value)=>{local.snapshot=JSON.parse(JSON.stringify(value));return true;},capture:()=>local.snapshot,release:candidate.host.releaseHotUpdateCandidate});
    candidate.host.registerHotUpdateCandidate(controller);
    if(!candidate.restore())throw Error('strict restore failed');
-   await candidate.reportReady();window.proofCandidate=()=>({inert:document.body.inert,staged:candidate.staged(),counts:{...window.fixtureCounts}});
+   await candidate.reportReady();window.proofCandidate=()=>({inert:document.body.inert,staged:candidate.staged(),nativePublished:window.electronAPI.isHotUpdateCandidatePublished(),counts:{...window.fixtureCounts}});
    return true;
   })()`;
   assert.equal(await execute(wc,setup),true);
@@ -91,12 +95,16 @@ app.whenReady().then(async()=>{
  assert.equal((await service.commit(failed)).state,'rollback');assert.equal(sameOwner(selected,owner),true);assert.equal(failed.win.isDestroyed(),true);assert.equal(oldWin.isDestroyed(),false);
  assert.equal((await ownerTransport.call(oldWin,'release',{leaseId:cp1.leaseId})).state,'released');
  const cp2=await hold();dropFirstCommit=true;const good=await stage('3.0.0',false,cp2);
- assert.equal((await service.commit(good)).state,'applied');assert.equal(dropped,1);assert.equal(sameOwner(selected,good.owner),true);
+ assert.equal((await service.commit(good)).state,'applied');assert.equal(dropped,1);assert.equal(droppedPublication,1);assert.equal(sameOwner(selected,good.owner),true);
  assert.equal(await good.win.webContents.executeJavaScript('window.electronAPI.probeWriteAllowed()'),true);
  const after=await good.win.webContents.executeJavaScript('window.proofCandidate()');
- assert.equal(after.inert,false);assert.equal(after.staged,false);assert.deepEqual(after.counts,{commit:1,publish:1});
+ assert.equal(after.inert,false);assert.equal(after.staged,false);assert.equal(after.nativePublished,true);assert.deepEqual(after.counts,{commit:1,publish:1});
  assert.equal(oldWin.isDestroyed(),false);assert.equal((await oldWc.executeJavaScript('window.proofOld()')).locked,true);assert.equal(ownerTransport.reserved(oldWin),true);
- console.log('WINDOWS ELECTRON ISOLATED CANDIDATE PROOF PASS: failed publish rollback, exact CAS, commit replay once, publish ACK, old owner retained.');
+ assert.equal(service.revoke(good),true);
+ const revoked=await good.win.webContents.executeJavaScript('(async()=>{for(let i=0;i<100;i++){const row=window.proofCandidate();if(!row.nativePublished)return row;await new Promise(r=>setTimeout(r,10));}return window.proofCandidate();})()');
+ assert.equal(revoked.inert,true);assert.equal(revoked.staged,true);assert.equal(revoked.nativePublished,false);
+ assert.equal(await good.win.webContents.executeJavaScript('window.electronAPI.probeWriteAllowed()'),false);
+ console.log('WINDOWS ELECTRON ISOLATED CANDIDATE PROOF PASS: failed publish rollback, exact CAS, commit and affirmative replay, native marker revoked; old owner retained.');
  clearTimeout(timeout);good.win.destroy();oldWin.destroy();app.exit(0);
 }).catch(error=>{console.error(error);clearTimeout(timeout);app.exit(1);});
 app.on('will-quit',()=>{try{fs.rmSync(dir,{recursive:true,force:true});}catch{}});
