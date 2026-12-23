@@ -14,7 +14,7 @@ let win,stage,selection,version='2.0.0',bad=false;
 const runtime=createPluginPackageRuntime({app,BrowserWindow});
 const lookup=()=>runtime.installedExternalPluginPackages().find(p=>p.manifest.id===id)||null;
 function packageFor(version,bad=false){
- const manifest={id,name:'Hot proof',version,apiVersion:'1.19.0',entry:'plugin.js',pluginType:'extension',enabled:false};
+ const manifest={id,name:'Hot proof',version,apiVersion:'1.19.0',entry:'plugin.js',pluginType:'extension',enabled:false,...(version==='3.0.0'||version==='4.0.0'?{requiresCore:[]}:{})};
  return normalizePluginPackage({schema:1,manifest,files:{'plugin.js':'DKDSPlugins.define('+JSON.stringify(manifest)+',async()=>({}));'+(bad?"throw new Error('fixture registration failure');":'')}});
 }
 const identify=createOwnerIdentity({primary:()=>win,expectedUrl:pathToFileURL(html).href,revoke:wc=>stage.revoke(wc)});
@@ -42,10 +42,10 @@ app.whenReady().then(async()=>{
  assert.equal(before.version,'1.0.0');assert.equal(before.enabled,false);
  const good=await wc.executeJavaScript('window.DKDSPlugins.external.install()');
  assert.equal(good.hotUpdateState,'applied');assert.equal(good.version,'2.0.0');
- assert.equal(lookup().manifest.version,'2.0.0');
+ assert.equal(lookup().manifest.version,'2.0.0');assert.deepEqual(lookup().manifest.requiresCore,[]);
  version='3.0.0';bad=true;
  const failed=await wc.executeJavaScript('window.DKDSPlugins.external.install()');
- assert.equal(failed.hotUpdateState,'rollback');assert.equal(failed.version,'2.0.0');
+ assert.equal(failed.hotUpdateState,'rollback',JSON.stringify({state:failed.hotUpdateState,error:failed.hotUpdateError}));assert.equal(failed.version,'2.0.0');
  assert.equal(lookup().manifest.version,'2.0.0');assert.equal(win.webContents,wc);
  version='4.0.0';bad=false;
  const retry=await wc.executeJavaScript('window.DKDSPlugins.external.install()');
