@@ -1,0 +1,42 @@
+name: Tauri TOP first-open native IPC phase baseline (unpublished)
+on:
+  push:
+    branches: [feat/tauri-rust-desktop]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  benchmark:
+    if: github.repository == 'davidkane0526/DK-Data-Studio' && github.ref == 'refs/heads/feat/tauri-rust-desktop' && (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[tauri-top-ipc-phase-benchmark]'))
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Build one disposable inline variant and measure native IPC
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          if (!$IsWindows -or $env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted') { throw 'Disposable Windows runner only.' }
+          if (Test-Path -LiteralPath 'C:\S4200') { throw 'No KULT or instrument tooling in this benchmark.' }
+          foreach ($known in @([Environment]::GetFolderPath('ApplicationData'),[Environment]::GetFolderPath('LocalApplicationData'))) {
+            if (!$known -or ![IO.Path]::IsPathFullyQualified($known) -or (Test-Path -LiteralPath (Join-Path $known 'com.dk.datastudio.topbenchmark'))) { throw 'Pre-existing benchmark profile.' }
+          }
+          $root = Join-Path $env:RUNNER_TEMP ('dkds-top-benchmark-build-'+[Guid]::NewGuid().ToString('N'))
+          New-Item -ItemType Directory -Path $root | Out-Null
+          node --test scripts/test-tauri-top-phase-benchmark.cjs scripts/test-tauri-top-aggregate.cjs
+          npm install --ignore-scripts --no-package-lock --no-audit --no-fund
+          $env:DKDS_TAURI_TOP_PREVIEW = '1'
+          node scripts/prepare-tauri-desktop.cjs
+          $overlay = Join-Path $root 'overlay.json'
+          node scripts/stage-tauri-top-phase-benchmark.cjs $overlay
+          $env:TAURI_CONFIG = Get-Content -LiteralPath $overlay -Raw
+          node scripts/stage-tauri-top-aggregate.cjs --inline-runtime
+          rustup toolchain install stable --profile minimal
+          cargo +stable build --locked --release --manifest-path src-tauri/Cargo.toml --features custom-protocol,experimental-top,native-project-sharing --target-dir (Join-Path $root 'target')
+          node scripts/benchmark-tauri-top-phases.cjs (Join-Path $root 'target/release/dkds-tauri-desktop.exe') --ipc-inline-baseline

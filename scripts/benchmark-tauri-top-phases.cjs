@@ -37,6 +37,42 @@ function parseNativeTrace(raw){
 // are document-relative and intentionally excluded from these measurements.
 // Native hook fires once Tauri has a response; it does not instrument the
 // start of its asset lookup. Keep this distinction explicit.
+const IPC_NATIVE_MARKS=['appearance-entry','appearance-auth','appearance-reply','state-entry','state-auth','state-lock','state-query','state-reply','bootstrap-command','ready-command','reconcile-enqueue','reconcile-enter','reconcile-exit','reconcile-enqueued'];
+function parseIpcTrace(raw,native,pre,resource){
+ const marks={},counts={},epochs=new Set();
+ for(const row of raw.trim().split(/\r?\n/)){
+   if(!row.startsWith('top-ipc-'))continue;
+   const m=/^top-ipc-([a-z-]+)\t([0-9]{1,9})\t([0-9]{1,16})$/.exec(row);
+   if(!m||!IPC_NATIVE_MARKS.includes(m[1])||Number(m[2])>180000)throw Error('Invalid fixed native IPC mark');
+   counts[m[1]]=(counts[m[1]]||0)+1;if(!Object.hasOwn(marks,m[1]))marks[m[1]]=Number(m[2]);epochs.add(m[3]);
+ }
+ if(epochs.size>1)throw Error('Incoherent native IPC trace');
+ const delta=(end,start)=>Number.isFinite(end)&&Number.isFinite(start)&&end>=start?end-start:null;
+ const chains=[['appearance-entry','appearance-auth','appearance-reply'],['state-entry','state-auth','state-lock','state-query','state-reply'],['reconcile-enqueue','reconcile-enter','reconcile-exit'],['reconcile-enqueue','reconcile-enqueued']];
+ for(const chain of chains)for(let i=1;i<chain.length;i++)if(Object.hasOwn(marks,chain[i-1])&&Object.hasOwn(marks,chain[i])&&marks[chain[i]]<marks[chain[i-1]])throw Error('Nonmonotone native IPC trace');
+ const pairs=[['appearance',marks['appearance-entry'],marks['appearance-auth'],marks['appearance-reply']],
+ ['state',marks['state-entry'],marks['state-auth'],marks['state-reply']],
+ ['bootstrap',marks['bootstrap-command'],native['bootstrap-entry'],native['bootstrap-cloned']],
+ ['ready',marks['ready-command'],native['ready-entry'],native['ready-accepted']]];
+ const docNative=resource.nativeResourceDocumentMs,docBrowser=pre.nav[3],rows=[];
+ for(const [i,[kind,entry,auth,reply]] of pairs.entries()){
+   const begin=pre.ipcTimes[i*2],end=pre.ipcTimes[i*2+1];
+   const timings=pre.ipcResources.filter(row=>row[0]===i);
+   const requestStart=timings.find(row=>row[3]>0)?.[3]??null;
+   const responseStart=timings.find(row=>row[4]>0)?.[4]??null;
+   const nativeFromDocument=delta(entry,docNative),browserFromDocument=delta(begin,docBrowser);
+   rows.push({kind,jsBeginMs:begin,jsReplyMs:end,jsRoundTripMs:delta(end,begin),requestStartMs:requestStart,responseStartMs:responseStart,
+     jsToBrowserRequestMs:delta(requestStart,begin),browserRequestToResponseMs:delta(responseStart,requestStart),
+     nativeEntryMs:entry??null,nativeAuthMs:delta(auth,entry),nativeAfterAuthMs:delta(reply,auth),nativeHandlerMs:delta(reply,entry),
+     nativeFromDocumentMs:nativeFromDocument,jsFromDocumentMs:browserFromDocument,
+     // Approximate only: native response-ready and browser document response-end
+     // differ by document handoff latency. NEVER subtract raw clock domains.
+     anchoredEntryGapMs:Number.isFinite(nativeFromDocument)&&Number.isFinite(browserFromDocument)?nativeFromDocument-browserFromDocument:null});
+ }
+ return {rows,counts,marks,reconcileQueueMs:delta(marks['reconcile-enter'],marks['reconcile-enqueue']),
+    reconcileWorkMs:delta(marks['reconcile-exit'],marks['reconcile-enter']),reconcileEnqueueReturnMs:delta(marks['reconcile-enqueued'],marks['reconcile-enqueue']),
+    stateNativeLockMs:delta(marks['state-lock'],marks['state-auth']),stateNativeWindowQueryMs:delta(marks['state-reply'],marks['state-query'])};
+}
 function parseResourceTrace(raw,native,pre){
  const marks={},epochs=new Set();
  for(const row of raw.trim().split(/\r?\n/)){
@@ -110,7 +146,7 @@ function verifyAggregateDelivery(mode,pre,inlinePair=false){
       externalHttpEntries:pre.externalHttpEntries,otherSameOriginEntries:pre.otherSameOriginEntries,nativeAppearanceEntries:pre.nativeAppearanceEntries,nativeControlEntries:pre.nativeControlEntries,controlStateReads:pre.controlStateReads,unexpectedControlCalls:pre.unexpectedControlCalls,latePublishedIds:pre.latePublishedIds}));
  }
 }
-async function sample(exe,temp,mode,pair,aggregate=false,inlinePair=false){
+async function sample(exe,temp,mode,pair,aggregate=false,inlinePair=false,ipcBaseline=false){
  const root=fs.mkdtempSync(path.join(temp,'dkds-top-benchmark-')),home=name=>{const p=path.join(root,name);fs.mkdirSync(p);return p;};
  const traceDir=home('trace');
  const proc=spawn(exe,['--diagnose-startup'],{windowsHide:false,
@@ -132,9 +168,16 @@ async function sample(exe,temp,mode,pair,aggregate=false,inlinePair=false){
   const native=parseNativeTrace(rawTrace);
   const mainNativeStartup=parseMainTrace(rawTrace);
   const phases=derivePhases(value,native);
-  const preRuntime={...diagnose(value.child.preRuntime,phases.childNavigationToRuntimeEntryMs),...mainNativeStartup,...parseResourceTrace(rawTrace,native,value.child.preRuntime)};
+  const resource=parseResourceTrace(rawTrace,native,value.child.preRuntime);
+  const ipc=parseIpcTrace(rawTrace,native,value.child.preRuntime,resource);
+  const preRuntime={...diagnose(value.child.preRuntime,phases.childNavigationToRuntimeEntryMs),...mainNativeStartup,...resource,ipc};
   console.log('TOP_PRERUNTIME_SAMPLE '+JSON.stringify({pair,mode,summary:preRuntime,timings:value.child.preRuntime}));
   if(aggregate)verifyAggregateDelivery(mode,value.child.preRuntime,inlinePair);
+  if(ipcBaseline){
+    verifyAggregateDelivery('B',value.child.preRuntime,true);
+    if(preRuntime.nativeResourceRuntimeMs!==null)throw Error('IPC inline baseline unexpectedly requested external runtime');
+    if(IPC_NATIVE_MARKS.some(k=>!ipc.counts[k])||ipc.rows.some(row=>row.jsBeginMs===null||row.jsReplyMs===null||row.nativeAuthMs===null||row.nativeHandlerMs===null))throw Error('Incomplete IPC phase witness');
+  }
   if(inlinePair&&mode==='B'&&preRuntime.nativeResourceRuntimeMs!==null)throw Error('Inline treatment unexpectedly requested native runtime asset');
   const memory=workingSet(proc.pid);
   const row={pair,mode,phases,preRuntime,workingSetBytes:memory?.bytes??null,processes:memory?.processes??null};
@@ -184,16 +227,24 @@ async function main(){
  const temp=fs.realpathSync(process.env.RUNNER_TEMP),exe=fs.realpathSync(process.argv[2]),build=path.dirname(path.dirname(path.dirname(exe)));
  if(path.dirname(build).toLowerCase()!==temp.toLowerCase()||!/^dkds-top-benchmark-build-[a-f0-9]{32}$/i.test(path.basename(build))||
     path.relative(build,exe).toLowerCase()!==path.join('target','release','dkds-tauri-desktop.exe').toLowerCase())throw Error('Unexpected benchmark binary');
- const aggregate=process.argv.length>=4,inlinePair=process.argv.length===5;
+ const ipcBaseline=process.argv.length===4&&process.argv[3]==='--ipc-inline-baseline';
+ const aggregate=process.argv.length>=4&&!ipcBaseline,inlinePair=process.argv.length===5;
  const variant=aggregate?fs.realpathSync(process.argv[3]):exe;
  if(aggregate&&(path.relative(build,variant).toLowerCase()!==path.join('aggregate','release','dkds-tauri-desktop.exe').toLowerCase()||variant===exe))throw Error('Unexpected aggregate binary');
  const rows=[];
  // A is the unaltered phase benchmark; B is identical unless an explicit
  // separately compiled hosted aggregate binary is provided.
  for(let pair=1;pair<=5;pair++){
-  for(const mode of pair%2?['A','B']:['B','A'])rows.push(await sample(mode==='A'?exe:variant,temp,mode,pair,aggregate,inlinePair));
+  for(const mode of pair%2?['A','B']:['B','A'])rows.push(await sample(mode==='A'?exe:variant,temp,mode,pair,aggregate,inlinePair,ipcBaseline));
  }
  console.log('TOP_PHASE_MEDIANS '+JSON.stringify(summarize(rows)));
+ if(ipcBaseline){
+  const med=values=>{const observed=values.filter(Number.isFinite);return observed.length?median(observed):null;};
+  const phaseMedians={};
+  for(const kind of ['appearance','state','bootstrap','ready']){const values=rows.map(r=>r.preRuntime.ipc.rows.find(x=>x.kind===kind));phaseMedians[kind]=Object.fromEntries(['jsRoundTripMs','jsToBrowserRequestMs','browserRequestToResponseMs','nativeAuthMs','nativeAfterAuthMs','nativeHandlerMs','anchoredEntryGapMs'].map(k=>[k,med(values.map(v=>v[k]))]));}
+  console.log('TOP_IPC_PHASE_BASELINE '+JSON.stringify({phaseMedians,reconcileQueueMedianMs:med(rows.map(r=>r.preRuntime.ipc.reconcileQueueMs)),stateWindowQueryMedianMs:med(rows.map(r=>r.preRuntime.ipc.stateNativeWindowQueryMs))}));
+  console.log('PASS ten fresh same-treatment inline profiles, exact local IPC timing and native handler/auth/reply witnesses; no claimed speedup.');return;
+ }
  if(aggregate){
   const byMode={};
   for(const mode of ['A','B']){const subset=rows.filter(r=>r.mode===mode);byMode[mode]={firstOpenReadyFrameMedianMs:median(subset.map(r=>r.phases.firstOpenReadyFrameMs)),runtimeEntryMedianMs:median(subset.map(r=>r.preRuntime.runtimeEntryMs)),slowCount:subset.filter(r=>r.preRuntime.runtimeEntryMs>=1000).length,mainWorkspaceMedianMs:median(subset.map(r=>r.phases.mainWorkspaceMs))};}
@@ -203,4 +254,4 @@ async function main(){
  console.log('PASS five paired fresh WebView profiles, fixed local pre-runtime resource/script timings, actual native Ready accepted + visible DOM frame witness; baseline variability only (no optimization, no OS reboot, no physical compositor proof).');
 }
 if(require.main===module)main().catch(err=>{console.error(err.message);process.exitCode=1;});
-module.exports={median,parseNativeTrace,parseMainTrace,parseResourceTrace,derivePhases,summarize,verifyAggregateDelivery};
+module.exports={median,parseNativeTrace,parseMainTrace,parseResourceTrace,parseIpcTrace,derivePhases,summarize,verifyAggregateDelivery};

@@ -1,6 +1,6 @@
 'use strict';
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs');
-const {parseNativeTrace,parseMainTrace,parseResourceTrace,derivePhases,summarize,verifyAggregateDelivery}=require('./benchmark-tauri-top-phases.cjs');
+const {parseNativeTrace,parseMainTrace,parseResourceTrace,parseIpcTrace,derivePhases,summarize,verifyAggregateDelivery}=require('./benchmark-tauri-top-phases.cjs');
 const stage=require('./stage-tauri-top-phase-benchmark.cjs');
 const native=[['open-entry',100],['session-begin',110],['session-stored',112],['builder-begin',113],
  ['nav-accepted',180],['bootstrap-entry',195],['bootstrap-start',196],['bootstrap-cloned',198],
@@ -46,12 +46,14 @@ test('fixture seams stay exact in real authored sources and JS is valid',()=>{
  for(const s of [g,child,owner])assert.doesNotThrow(()=>new Function(s));
  assert(child.includes('await T.markActivityWindowReady'));assert(child.includes('if(candidateStaged())await hotCandidate.reportReady'));assert(child.indexOf('await T.markActivityWindowReady')<child.indexOf('bus.postMessage({activity:'));
  assert(child.includes("dataset.dkdsNativeTopReady!=='true'"));assert(g.includes("catalogStart"));
- assert(owner.includes("window.__DKDSTopPhaseMark?.('ipcSend')"));assert(owner.includes('window.__DKDSTopPreRuntimeProbe?.markControl(action)'));assert(rust.includes('first_navigation.swap(false, Ordering::AcqRel)'));
+ assert(owner.includes("window.__DKDSTopPhaseMark?.('ipcSend')"));assert(owner.includes('probe?.markControl(action)'));assert(owner.includes("probe.trackIpc('bootstrap',run)"));assert(owner.includes("probe.trackIpc('ready',run)"));
+ const appearance=stage.appearanceBridge(read('src/core/host/tauri-appearance-host.js')),appearanceRust=stage.appearanceNative(read('src-tauri/src/appearance_ipc.rs'));
+ assert.doesNotThrow(()=>new Function(appearance));assert(appearance.includes("probe.trackIpc('appearance',run)"));assert(appearanceRust.includes('top-ipc-reconcile-enter'));assert(appearanceRust.includes('if !authorized(&window)'));assert(rust.includes('top-ipc-bootstrap-command'));assert(rust.includes('top-ipc-state-query'));assert(rust.includes('first_navigation.swap(false, Ordering::AcqRel)'));
  assert.equal((rust.match(/top-probe-[a-z-]+/g)||[]).length,13);assert(rust.includes('on_web_resource_request'));assert.equal((rust.match(/top-resource-[a-z-]+/g)||[]).length,2);assert(main.includes('Hosted top benchmark only'));
  assert.throws(()=>stage.activity(''));assert.throws(()=>stage.child(''));
 });
 
-test('known static asset plan retains URLs/order; observer never logs arbitrary resource paths',()=>{
+test('known static asset plan retains URLs/order; observer never logs arbitrary resource paths',async()=>{
  const vm=require('node:vm'),probe=require('./tauri-top-preruntime-probe.cjs');
  const authored=fs.readFileSync('src/plugin-window/index.html','utf8').replace(/\r\n/g,'\n');
  const staged=authored.replace(/<script>([\s\S]*?)<\/script>/g,'<script src="tauri-bootstrap-1.js"></script>');
@@ -101,6 +103,9 @@ test('known static asset plan retains URLs/order; observer never logs arbitrary 
  clock=12;obs.complete(0);
  clock=2700;listener({target:{tagName:'LINK',rel:'stylesheet',href:loc.origin+plan.styles[0]}});
  clock=2702;obs.complete(1);obs.markControl('state');obs.markControl('not-a-state-private');
+ const original=Promise.resolve('original');assert.equal(obs.trackIpc('appearance',()=>original),original);
+ clock=2703;await original;await new Promise(resolve=>setImmediate(resolve));
+ entries.push({...asset(2,2702,2703),name:'http://ipc.localhost/appearance_get'});
  for(let i=2;i<47;i++){clock+=1;obs.complete(i);}
  clock=2750;
  const sample=JSON.parse(JSON.stringify(obs.snapshot()));const evidence=probe.diagnose(sample,2750);
@@ -111,12 +116,12 @@ test('known static asset plan retains URLs/order; observer never logs arbitrary 
  clock=2850;
  const settled=JSON.parse(JSON.stringify(obs.finalize(sample)));
  assert.deepEqual(settled.latePublishedIds,[86]);assert.equal(settled.settledAt,2850);
- assert.equal(settled.resources.length,4);assert.equal(settled.externalHttpEntries,5);assert.equal(settled.nativeControlEntries,1);assert.equal(settled.controlStateReads,1);assert.equal(settled.unexpectedControlCalls,1);assert.equal(settled.nativeAppearanceEntries,2);assert.equal(settled.otherSameOriginEntries,1);
+ assert.equal(settled.resources.length,4);assert.equal(settled.externalHttpEntries,5);assert.equal(settled.nativeControlEntries,1);assert.equal(settled.controlStateReads,1);assert.equal(settled.unexpectedControlCalls,1);assert.equal(settled.nativeAppearanceEntries,3);assert.deepEqual(settled.ipcTimes.slice(0,2),[2702,2703]);assert.deepEqual(settled.ipcResources,[[0,2702,2702,2702,2703,2703]]);assert.equal(settled.otherSameOriginEntries,1);
  assert.deepEqual(settled.dom.scriptIds,Array.from({length:48},(_,i)=>39+i));
  assert.deepEqual(settled.dom.importIds,Array.from({length:37},(_,i)=>2+i));
  assert.equal(probe.diagnose(settled,2750).resourceSettlementMs,100);
  assert.throws(()=>probe.diagnose({...settled,latePublishedIds:[41]},2750));
- assert.equal(sample.resources.length,3);assert.equal(sample.externalHttpEntries,5);assert.equal(sample.nativeControlEntries,1);assert.equal(sample.controlStateReads,1);assert.equal(sample.unexpectedControlCalls,1);assert.equal(sample.nativeAppearanceEntries,2);assert.equal(sample.otherSameOriginEntries,1);assert(!JSON.stringify(sample).includes('private'));
+ assert.equal(sample.resources.length,3);assert.equal(sample.externalHttpEntries,5);assert.equal(sample.nativeControlEntries,1);assert.equal(sample.controlStateReads,1);assert.equal(sample.unexpectedControlCalls,1);assert.equal(sample.nativeAppearanceEntries,3);assert.equal(sample.otherSameOriginEntries,1);assert(!JSON.stringify(sample).includes('private'));
  assert.equal(evidence.coreCssImportLastResponseMs,2700);assert.equal(evidence.coreStyleLoadEventMs,2700);
  assert.equal(evidence.firstBlockingScriptGapMs,2690);assert.equal(evidence.maxScriptGaps[0].script,1);
  assert.equal(evidence.slowAssets[0].asset,2);assert.equal(evidence.slowAssets[0].ms,2680);
@@ -165,4 +170,20 @@ test('inline module pair witnesses browser-native deferred entry and fixed nativ
  const r=parseResourceTrace(trace,native,a);assert.equal(r.nativeDocumentFromNavigationMs,20);assert.equal(r.nativeRuntimeFromDocumentMs,190);assert.equal(r.browserRuntimeFromDocumentMs,190);
  assert.equal(parseResourceTrace('',native,b).nativeResourceDocumentMs,null);
  assert.throws(()=>parseResourceTrace(trace+trace,native,a));
+});
+
+test('IPC timing distinguishes JS wait, native authorization and main-thread execution without mixing clocks',()=>{
+ const epoch=1798000000000,trace=[
+ ['appearance-entry',1000],['appearance-auth',1600],['appearance-reply',1605],
+ ['state-entry',1020],['state-auth',1100],['state-lock',1102],['state-query',1103],['state-reply',1113],
+ ['bootstrap-command',1800],['ready-command',2200],['reconcile-enqueue',500],['reconcile-enter',900],['reconcile-exit',905],['reconcile-enqueued',502]
+ ].map(([k,v])=>'top-ipc-'+k+'\t'+v+'\t'+epoch+'\n').join('');
+ const native={'bootstrap-entry':1810,'bootstrap-cloned':1812,'ready-entry':2201,'ready-accepted':2204};
+ const pre={nav:[1,2,10,20,150],ipcTimes:[80,700,90,600,150,1400,1800,1900],
+  ipcResources:[[2,150,150,151,1390,1391],[0,80,80,81,690,691]]};
+ const r=parseIpcTrace(trace,native,pre,{nativeResourceDocumentMs:400});
+ assert.equal(r.rows[0].nativeAuthMs,600);assert.equal(r.rows[2].jsRoundTripMs,1250);assert.equal(r.rows[2].nativeAuthMs,10);
+ assert.equal(r.rows[2].anchoredEntryGapMs,1270);assert.equal(r.rows[2].jsToBrowserRequestMs,1);
+ assert.equal(r.reconcileQueueMs,400);assert.equal(r.stateNativeWindowQueryMs,10);
+ assert.throws(()=>parseIpcTrace(trace+'top-ipc-bad\t1\t'+epoch+'\n',native,pre,{nativeResourceDocumentMs:400}));
 });

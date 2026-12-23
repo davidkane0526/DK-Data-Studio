@@ -8,7 +8,7 @@ test('aggregate exact authored assets preserves individual script bytes, parser 
      .replace(/<script>([\s\S]*?)<\/script>/g,(_,body)=>{assert.equal(bootstrap,undefined);bootstrap=body;return '<script src="tauri-bootstrap-1.js"></script>';});
  const css=read('/src/core.css'),plan=probe.planResources(html,css);
  const stage=require('./stage-tauri-top-phase-benchmark.cjs');
- const patched=new Map(plan.scripts.slice(0,-1).map((p,i)=>[p,probe.patchScript(i===0?bootstrap:p==='/src/core/host/tauri-activity-host.js'?stage.ownerBridge(read(p)):read(p),i,plan)]));
+ const patched=new Map(plan.scripts.slice(0,-1).map((p,i)=>[p,probe.patchScript(i===0?bootstrap:p==='/src/core/host/tauri-activity-host.js'?stage.ownerBridge(read(p)):p==='/src/core/host/tauri-appearance-host.js'?stage.appearanceBridge(read(p)):read(p),i,plan)]));
  const runtime=stage.child(read(plan.scripts.at(-1)));
  const get=p=>patched.has(p)?patched.get(p):p===plan.scripts.at(-1)?runtime:read(p);
  const result=aggregate(html,get),manifest=result.manifest;

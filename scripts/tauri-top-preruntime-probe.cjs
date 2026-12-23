@@ -26,6 +26,16 @@ function probeSource(plan){
  return `(()=>{
  const paths=${JSON.stringify(plan.assets)},stylePaths=paths.slice(0,2),scriptsDone=[],styles=[null,null],probeStart=Math.round(performance.now());
  let capturing=true,cutoff=0,controlStateReads=0,unexpectedControlCalls=0,dclSeen=false;
+ const ipcNames=['appearance','state','bootstrap','ready'],ipcTimes=ipcNames.flatMap(()=>[null,null]);
+ const trackIpc=(kind,run)=>{
+   const i=ipcNames.indexOf(kind)*2;
+   if(i<0||ipcTimes[i]!==null)return run();
+   ipcTimes[i]=good(performance.now());
+   const promise=run();
+   const finish=()=>{ipcTimes[i+1]=good(performance.now());};
+   void Promise.resolve(promise).then(finish,finish);
+   return promise;
+ };
  document.addEventListener('DOMContentLoaded',()=>{dclSeen=true;},{once:true});
  performance.setResourceTimingBufferSize?.(512);
  const good=v=>Number.isFinite(v)&&v>=0&&v<=120000?Math.round(v):0;
@@ -75,7 +85,7 @@ function probeSource(plan){
    }
    const dom=domWitness(),snapshotAt=good(performance.now());
    return {probeStart,snapshotAt,settledAt:snapshotAt,latePublishedIds:[],dom,nav:[good(nav.fetchStart),good(nav.requestStart),good(nav.responseStart),good(nav.responseEnd),good(nav.domInteractive)],
-     scripts:scriptsDone.slice(),styles:styles.slice(),resources,assetCount:paths.length,externalHttpEntries,otherSameOriginEntries,nativeAppearanceEntries,nativeControlEntries,controlStateReads,unexpectedControlCalls};
+     scripts:scriptsDone.slice(),styles:styles.slice(),resources,assetCount:paths.length,externalHttpEntries,otherSameOriginEntries,nativeAppearanceEntries,nativeControlEntries,controlStateReads,unexpectedControlCalls,ipcTimes:ipcTimes.slice(),ipcResources:[]};
  };
  // Resource timing publication can trail script execution. Re-read once at
  // the real visible-frame witness, without sleeping or broadening the cutoff.
@@ -98,13 +108,21 @@ function probeSource(plan){
      resources.push([id,good(p.startTime),good(p.fetchStart),good(p.requestStart),good(p.responseStart),good(p.responseEnd),bytes(p.transferSize)]);
      seen.add(id);latePublishedIds.push(id);
    }
-   return {...pre,resources,latePublishedIds,settledAt:good(performance.now()),
+   const ipcResources=[],ipcUrls=['http://ipc.localhost/appearance_get','http://ipc.localhost/activity_window_control','http://ipc.localhost/activity_window_bootstrap','http://ipc.localhost/activity_window_ready'];
+   for(const p of performance.getEntriesByType('resource')){
+     let id=-1;try{id=ipcUrls.indexOf(new URL(p.name,location.href).href);}catch{}
+     if(id<0||ipcTimes[id*2]===null||!Number.isFinite(p.startTime)||p.startTime<ipcTimes[id*2]-2||
+        p.startTime>(ipcTimes[id*2+1]??performance.now())+2)continue;
+     if(ipcResources.length>=16)throw Error('IPC timing witness limit');
+     ipcResources.push([id,good(p.startTime),good(p.fetchStart),good(p.requestStart),good(p.responseStart),good(p.responseEnd)]);
+   }
+   return {...pre,resources,latePublishedIds,ipcTimes:ipcTimes.slice(),ipcResources,settledAt:good(performance.now()),
       externalHttpEntries:Math.max(pre.externalHttpEntries,externalHttpEntries),
       otherSameOriginEntries:Math.max(pre.otherSameOriginEntries,otherSameOriginEntries),
       nativeAppearanceEntries:Math.max(pre.nativeAppearanceEntries,nativeAppearanceEntries),
       nativeControlEntries:Math.max(pre.nativeControlEntries,nativeControlEntries)};
  };
- Object.defineProperty(window,'__DKDSTopPreRuntimeProbe',{value:Object.freeze({complete,snapshot,finalize,markControl}),configurable:false});
+ Object.defineProperty(window,'__DKDSTopPreRuntimeProbe',{value:Object.freeze({complete,snapshot,finalize,markControl,trackIpc}),configurable:false});
  })();\n`;
 }
 function patchScript(source,index,plan){
@@ -135,10 +153,14 @@ function checkSample(pre,runtimeEntry){
     !pre.dom||!Array.isArray(pre.dom.scriptIds)||pre.dom.scriptIds.length>48||!Array.isArray(pre.dom.linkIds)||pre.dom.linkIds.length>2||
     !Array.isArray(pre.dom.importIds)||pre.dom.importIds.length>37||!Array.isArray(pre.dom.inlineStyles)||pre.dom.inlineStyles.length>2||
     !Array.isArray(pre.latePublishedIds)||pre.latePublishedIds.length>87||
+    !Array.isArray(pre.ipcTimes)||pre.ipcTimes.length!==8||!Array.isArray(pre.ipcResources)||pre.ipcResources.length>16||
     !Number.isSafeInteger(pre.dom.moduleRuntime)||pre.dom.moduleRuntime<0||pre.dom.moduleRuntime>1||
     !Number.isSafeInteger(pre.dom.readyState)||pre.dom.readyState<0||pre.dom.readyState>2||typeof pre.dom.dclSeen!=='boolean'||typeof pre.dom.bodyPresent!=='boolean')throw Error('Invalid pre-runtime observer sample');
  if(!Number.isSafeInteger(pre.snapshotAt)||pre.snapshotAt<runtimeEntry||pre.snapshotAt>runtimeEntry+1000)throw Error('Invalid probe overhead');
  const bounded=v=>Number.isSafeInteger(v)&&v>=0&&v<=pre.snapshotAt+3;
+ const ipcBound=v=>Number.isSafeInteger(v)&&v>=0&&v<=pre.settledAt+3;
+ if(pre.ipcTimes.some((v,i)=>v!==null&&(!ipcBound(v)||(i%2===1&&(pre.ipcTimes[i-1]===null||v<pre.ipcTimes[i-1]))))||
+    pre.ipcResources.some(r=>!Array.isArray(r)||r.length!==6||!Number.isSafeInteger(r[0])||r[0]<0||r[0]>3||!r.slice(1).every(ipcBound)))throw Error('Invalid IPC timing witness');
  const ids=(v,min,max)=>v.every(x=>Number.isSafeInteger(x)&&x>=min&&x<=max)&&new Set(v).size===v.length;
  if(!ids(pre.dom.scriptIds,39,86)||!ids(pre.dom.linkIds,0,1)||!ids(pre.dom.importIds,2,38)||!ids(pre.dom.inlineStyles,0,1)||!ids(pre.latePublishedIds,0,86)||pre.latePublishedIds.some(id=>!pre.resources.some(r=>r[0]===id)))throw Error('Invalid fixed resource witness');
  if(!bounded(pre.probeStart)||!pre.nav.every(bounded)||!pre.scripts.every(bounded)||
