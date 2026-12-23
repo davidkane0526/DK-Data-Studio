@@ -52,19 +52,20 @@ test('data center real admission rejects in-flight formula and direct mutation, 
  ctx.runtime.hotUpdateStaged=true;assert.throws(()=>hot.run(()=>{writes++;}),/HOT_UPDATE_PENDING/);assert.equal(writes,1);
 });
 test('status monitor waits for actual poll and blocks devtools/LAN operations while leased or staged',async()=>{
- let manifest,activate,interval,reads=0,opens=0,toggles=0,resolveRead=null,defer=false;
+ let manifest,activate,interval,reads=0,opens=0,toggles=0,resolveRead=null,defer=false,resolveToggle=null,deferToggle=false,deferGetter=false,resolveGetter=null;
  vm.runInNewContext(read('src/plugins/status-monitor/plugin.js'),{window:{},DKDSStatusMonitorThemeLayout:{positionThemePanel(){}},DKDSPlugins:{define(m,fn){manifest=m;activate=fn;}}});
  const makeElement=(className='')=>{const set=new Set(className.split(/\s+/));return {classList:{add:x=>set.add(x),remove:x=>set.delete(x),contains:x=>set.has(x),toggle(x,v){if(v)set.add(x);else set.delete(x);}},querySelectorAll:()=>[],querySelector:()=>null,remove(){},setAttribute(){},contains(){return false;}};};
  const elements=new Map(),lookup=key=>{if(!elements.has(key))elements.set(key,makeElement());return elements.get(key);},actions={};
- const runtimeService={getStatus(){reads++;return defer?new Promise(resolve=>resolveRead=resolve):Promise.resolve({memory:{}});},toggleDevTools(){toggles++;return Promise.resolve({open:true});}};
+ const runtimeService={getStatus(){reads++;return defer?new Promise(resolve=>resolveRead=resolve):Promise.resolve({memory:{}});},getDevToolsState(){return deferGetter?new Promise(resolve=>resolveGetter=resolve):Promise.resolve({open:false});},toggleDevTools(){toggles++;return deferToggle?new Promise(resolve=>resolveToggle=resolve):Promise.resolve({open:true});}};
  const lanService={getStatus:async()=>({running:false}),openPanel(){opens++;return Promise.resolve(true);}};
  const runtime={isWebClient:false,hotUpdateStaged:false};
  const ctx={manifest,runtime,services:{require:id=>id==='runtime'?runtimeService:lanService},status:{set(){}},events:{on(){}},ui:{statusBar:{add(spec){actions[spec.id]=spec;return {update(){},element:makeElement()};}},dom:{create:(_tag,spec)=>makeElement(spec.className),query:(key)=>lookup(key),root:()=>lookup('root'),append(){},on(){},all:()=>[],style(){},frame:fn=>fn(),timeout:()=>()=>{},interval:fn=>{interval=fn;return()=>{};}}}};
  const instance=await activate(ctx),scope=owner(manifest.id,manifest.version);
- defer=true;interval();assert.equal(instance.prepareMainHotUpdate(scope).ready,false);resolveRead({memory:{}});await new Promise(resolve=>setImmediate(resolve));defer=false;
+ defer=true;interval();assert.equal(instance.prepareMainHotUpdate(scope).reason,'STATUS_POLL_INFLIGHT');resolveRead({memory:{}});await new Promise(resolve=>setImmediate(resolve));defer=false;
+ deferGetter=true;interval();await new Promise(setImmediate);assert.equal(instance.prepareMainHotUpdate(scope).reason,'STATUS_POLL_INFLIGHT');resolveGetter({open:false});await new Promise(setImmediate);deferGetter=false;
  const lease=instance.prepareMainHotUpdate(scope);assert.equal(lease.ready,true);const before=reads;
  interval();actions.devtools.onClick();actions['lan-web'].onClick();assert.equal(reads,before);assert.equal(opens,0);assert.equal(toggles,0);
- assert.equal(lease.release(),true);await actions.devtools.onClick();await actions['lan-web'].onClick();assert.equal(opens,1);assert.equal(toggles,1);
+ assert.equal(lease.release(),true);deferToggle=true;const toggling=actions.devtools.onClick();assert.equal(instance.prepareMainHotUpdate(scope).ready,false);assert.equal(instance.prepareMainHotUpdate(scope).reason,undefined);resolveToggle({open:true});await toggling;deferToggle=false;await actions['lan-web'].onClick();assert.equal(opens,1);assert.equal(toggles,1);
  runtime.hotUpdateStaged=true;interval();actions.devtools.onClick();assert.equal(reads,before);assert.equal(toggles,1);
 });
 test('actual app artifact/source/history mutation entry points refuse old held and staged main before touching store',()=>{

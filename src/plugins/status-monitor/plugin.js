@@ -17,13 +17,14 @@
 
     let runtimeStatus=null;
     let lanStatus=null;
-    let stopped=false,hotLease=null,inFlight=0;
+    let stopped=false,hotLease=null,inFlight=0,pollInFlight=0;
     const available=()=>!stopped&&!hotLease&&ctx.runtime.hotUpdateStaged!==true;
-    function operation(fn){
+    function operation(fn,poll=false){
       if(!available())return;
-      inFlight++;
-      try{const result=fn();if(result&&typeof result.then==='function')return Promise.resolve(result).finally(()=>{inFlight--;});inFlight--;return result;}
-      catch(error){inFlight--;throw error;}
+      inFlight++;if(poll)pollInFlight++;
+      const finish=()=>{inFlight--;if(poll)pollInFlight--;};
+      try{const result=fn();if(result&&typeof result.then==='function')return Promise.resolve(result).finally(finish);finish();return result;}
+      catch(error){finish();throw error;}
     }
     let cancelMemoryHide=null;
 
@@ -178,7 +179,7 @@
       const desktop=String(status.runtime||'')==='desktop';
       memoryItem.update({label:`内存 ${formatBytes(used)}`,state:'',title:desktop?`应用私有内存 ${formatBytes(used)}；工作集包含共享页，不直接跨进程相加。点击查看 ${Number(status.processCount)||0} 个组件 / 进程明细`:status.runtime==='tauri'?`Tauri 预览；WebView JS 堆近似值 ${formatBytes(used)}，不含原生进程`:`运行时内存近似值 ${formatBytes(used)}；点击查看组件明细`});
       if(!panel.classList.contains('hidden'))renderMemoryPanel();
-      if(!ctx.runtime.isWebClient&&typeof runtimeService.getDevToolsState==='function')void operation(()=>Promise.resolve(runtimeService.getDevToolsState()).then(state=>{if(available())devToolsItem.update({hidden:state?.available===false,state:'',title:state?.open?'关闭当前窗口 DevTools':'打开当前窗口 DevTools'});}).catch(()=>{}));
+      if(!ctx.runtime.isWebClient&&typeof runtimeService.getDevToolsState==='function')void operation(()=>Promise.resolve(runtimeService.getDevToolsState()).then(state=>{if(available())devToolsItem.update({hidden:state?.available===false,state:'',title:state?.open?'关闭当前窗口 DevTools':'打开当前窗口 DevTools'});}).catch(()=>{}),true);
     }
     function applyLan(status){
       if(!available()||!lanItem)return;
@@ -192,13 +193,13 @@
     function refreshRuntime(){return operation(async()=>{
       try{const status=await runtimeService.getStatus?.();if(status)applyRuntime(status);}
       catch(err){memoryItem.update({label:'内存 —',state:'',title:`无法读取内存状态：${err?.message||err}`});}
-    });}
+    },true);}
     function refreshLan(){return operation(async()=>{
       if(!lanItem)return;
       if(ctx.runtime.isWebClient){applyLan();return;}
       try{const status=await lanService.getStatus?.();if(status)applyLan(status);}
       catch(err){lanItem.update({label:'网页版 状态未知',state:'checking',title:`无法读取局域网网页版状态：${err?.message||err}`});}
-    });}
+    },true);}
 
     ctx.ui.dom.on(componentList,'click',event=>operation(async()=>{const button=event.target?.closest?.('[data-release-activity]');if(!button)return;event.preventDefault();event.stopPropagation();button.disabled=true;try{const result=await runtimeService.releaseActivityWindow?.({activityId:String(button.dataset.releaseActivity||''),projectTabId:String(button.dataset.releaseProject||''),pid:Number(button.dataset.releasePid)||0});ctx.status.set(result?.released?`已释放 ${result.released} 个隐藏插件进程。`:'没有找到可释放的隐藏插件进程。');await refreshRuntime();renderMemoryPanel();}catch(err){ctx.status.set(`释放插件内存失败：${err?.message||err}`);button.disabled=false;}}));
 
@@ -224,7 +225,8 @@
 
     return {
       prepareMainHotUpdate(owner){
-        if(!available()||inFlight||owner?.pluginId!==ctx.manifest.id||owner?.version!==ctx.manifest.version)return {ready:false};
+        if(!available()||owner?.pluginId!==ctx.manifest.id||owner?.version!==ctx.manifest.version)return {ready:false};
+        if(inFlight)return {ready:false,...(inFlight===pollInFlight?{reason:'STATUS_POLL_INFLIGHT'}:{})};
         const ticket=hotLease={};clearMemoryTimer();
         return {ready:true,owner,release(){if(hotLease!==ticket)return false;hotLease=null;return true;}};
       },

@@ -82,10 +82,23 @@ async function runFixture(scope){
  // release, and acquire a *fresh* reservation only on explicit transient
  // provider reasons. Never retry unknown scope, draft or active measurement.
  const allowedTargetRetries=new Set(['RECOVERY_LOADING','RECOVERY_WRITE_PENDING','RECOVERY_JOURNAL_PENDING','INSTRUMENT_UI_BUSY','RUNTIME_BUSY']);
- const transientProviderBusy=value=>value?.ready===false&&value.reason==='deferred-active'&&(
-   /builtin\.connectivity-center/.test(String(value.error||''))&&/local-operations-in-flight|local-callbacks-pending/.test(String(value.error||''))||
-   signedProof&&value.targetRetryable===true&&!value.connectionAdoption&&allowedTargetRetries.has(value.targetReason));
- for(let i=0;connectivityWitness&&transientProviderBusy(lease)&&i<25;i++){
+ const transientProviderBusy=value=>{
+   if(value?.ready!==false||value.connectionAdoption)return false;
+   const provider=value.providerId||value.blockedPluginId;
+   const providerTransient=provider==='builtin.connectivity-center'&&['local-operations-in-flight','local-callbacks-pending'].includes(value.providerReason)||
+     provider==='builtin.status-monitor'&&value.providerReason==='STATUS_POLL_INFLIGHT';
+   const targetTransient=signedProof&&value.blockedPluginId==='com.dkts.keithley-4200'&&allowedTargetRetries.has(value.targetReason);
+   if(value.reason==='deferred-active'&&!value.leaseId)
+     return providerTransient&&value.providerRetryable===true||targetTransient&&value.targetRetryable===true;
+   // This is NOT an authorization to skip release. The old native reservation
+   // must first abort and the exact private Core lease must then release,
+   // before a fresh same-document witness may be requested.
+   return value.state==='reconcile-required'&&typeof value.leaseId==='string'&&!!value.leaseId&&value.retryAfterNativeAbort===true&&(providerTransient||targetTransient);
+ };
+ const zeroCounts=['tcpSessions','tcpOperations','smbOperations','mcpServers','mcpClients','mcpRequests','aiRequests','other'];
+ const zeroRetryScope=()=>!sourceConnection&&connectivityWitness&&connectivityWitness.allowedSession==null&&
+   Object.keys(connectivityWitness.counts||{}).length===zeroCounts.length&&zeroCounts.every(key=>connectivityWitness.counts[key]===0);
+ for(let i=0;zeroRetryScope()&&transientProviderBusy(lease)&&i<25;i++){
    if(await rpc('connectivity-abort')!==true)throw Error('Native connectivity retry could not release source');
    connectivityOutcome='abort';
    if(lease.leaseId){
@@ -107,7 +120,15 @@ async function runFixture(scope){
  if(!lease?.ready||!same(lease.owner,owner)){
    if(sourceConnection)try{if(await rpc('connection-abort')===true){sourceOutcome='abort';if(lease?.leaseId)dispatchOwner(owner,()=>ownerController.release({owner,leaseId:lease.leaseId}));}}catch{}
    if(connectivityWitness)try{if(await rpc('connectivity-abort')===true){connectivityOutcome='abort';if(lease?.leaseId)dispatchOwner(owner,()=>ownerController.release({owner,leaseId:lease.leaseId}));}}catch{}
-   throw Error('Main cooperative lease refused '+JSON.stringify(lease));
+   // Report only finite admission categories before any owner identifiers.
+   // A failing release can otherwise mask the source reason when native
+   // diagnostic output is bounded. Never report plugin state or raw receipts.
+   const finite=value=>typeof value==='string'&&/^[a-zA-Z0-9._-]{1,80}$/.test(value)?value:null;
+   const blocked=/^Main plugin (?:is busy|lacks cooperative lease): ([a-z0-9._-]{1,96})/.exec(String(lease?.error||''))?.[1];
+   const refused={reason:finite(lease?.reason),state:finite(lease?.state),blockedPlugin:finite(lease?.blockedPluginId)||finite(blocked),
+     providerReason:finite(lease?.providerReason),targetReason:finite(lease?.targetReason),
+     providerRetryable:lease?.providerRetryable===true,targetRetryable:lease?.targetRetryable===true,retryAfterNativeAbort:lease?.retryAfterNativeAbort===true,releasePending:!!lease?.leaseId};
+   throw Error('Main cooperative lease refused '+JSON.stringify(refused));
  }
  const args={owner,leaseId:lease.leaseId};
  try{

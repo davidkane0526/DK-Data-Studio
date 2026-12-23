@@ -55,6 +55,7 @@ if(process.argv[2]==='--prepare'){
  assert.equal(path.basename(proofPath),'proof.json');assert.equal(proof.qa,path.join(dir,'native-zip-fixture'));
  assert.equal(proof.oldDigest,expectedOld);assert.equal(proof.nextDigest,expectedNext);
  const exe=path.resolve(process.argv[4]);assert.equal(path.basename(exe),'dkds-tauri-desktop.exe');
+ let proofFailure;
  try{
    const proc=spawnSync(exe,['--diagnose-startup'],{env:{...process.env,WEBVIEW2_USER_DATA_FOLDER:path.join(dir,'webview'),DKDS_TOP_QA_DIR:proof.qa,
      DKDS_TOP_QA_PHASE:'native-main-hot-signed-proof',DKDS_MAIN_HOT_SIGNED_PROOF:'1',DKDS_MAIN_HOT_CONNECTIVITY_PROOF:'1',
@@ -77,5 +78,6 @@ if(process.argv[2]==='--prepare'){
    for(const [suffix,value,transient] of [['a',31,false],['b',41,true]]){const row=artifacts.find(a=>a.id==='dkts-proof-'+suffix);assert.ok(row);assert.deepEqual(row.y,[value,value+1]);assert.equal(!!row.transient,transient);}
    assert.equal(hash(fs.readFileSync(path.join(proof.qa,'existing-measurement.json'))),proof.sentinelDigest);
    console.log('PASS exact actual signed DKTS .264 to .265 embedded ZIP + native selector + immutable raw/transient checkpoint + unchanged synthetic existing measurement; no physical device.');
- }finally{fs.rmSync(dir,{recursive:true,force:true});}
+ }catch(error){proofFailure=error;throw error;}
+ finally{try{fs.rmSync(dir,{recursive:true,force:true,maxRetries:20,retryDelay:100});}catch(error){if(!proofFailure)throw error;console.error('Disposable cleanup failed after proof failure:',error.code);}}
 }else throw Error('Use --prepare or --run for disposable hosted proof');

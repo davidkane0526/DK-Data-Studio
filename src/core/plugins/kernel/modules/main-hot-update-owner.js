@@ -7,6 +7,7 @@ const providerReasons=new Set(['local-admission-held-or-staged','local-operation
 // Only the official DKTS target's bounded refusal codes are forwarded.
 // Do not forward plugin-provided text, draft/measurement contents or identifiers.
 const targetReasons=new Set(['OWNER_SCOPE','RECOVERY_UNAVAILABLE','RECOVERY_FAILED','RECOVERY_LOADING','RECOVERY_PENDING_OTHER_PROJECT','RECOVERY_WRITE_PENDING','RECOVERY_JOURNAL_PENDING','UNARCHIVED_RUN','AI_SESSION','EDITOR_TRANSACTION','UNDO_HISTORY','INSTRUMENT_UI_BUSY','DIRTY_DRAFT','FOCUSED_EDIT','RUNTIME_BUSY']);
+const transientProviderReasons=new Set(['local-operations-in-flight','local-callbacks-pending']);
 const transientTargetReasons=new Set(['RECOVERY_LOADING','RECOVERY_WRITE_PENDING','RECOVERY_JOURNAL_PENDING','INSTRUMENT_UI_BUSY','RUNTIME_BUSY']);
 const valid=o=>!!o&&keys.every(k=>typeof o[k]==='string'&&o[k]);
 const same=(a,b)=>valid(a)&&valid(b)&&keys.every(k=>a[k]===b[k]);
@@ -34,7 +35,7 @@ function create({readOwner,inspectActive,lock,freeze,capture,nonce,verifyConnect
   // this contract requires installation of a compatible baseline first.
   if(!['hotUpdateReady','commitHotUpdate','publishHotUpdate','rollbackHotUpdate'].every(key=>typeof target.instance?.[key]==='function'))return {ready:false,reason:'old-target-rollback-unsupported'};
   const leaseId=nonce();const unlock=lock();if(typeof unlock!=='function')return {ready:false,reason:'main-lifecycle-busy'};
-  const row=held={owner:Object.freeze({...owner}),leaseId,activeRows,releases:[unlock],checkpoint:null,connection:null,privateConnectionRequested:false,verifiers:[],connectivityWitness:null,connectivityAdoption:null,providerReason:null,targetReason:null};
+  const row=held={owner:Object.freeze({...owner}),leaseId,activeRows,releases:[unlock],checkpoint:null,connection:null,privateConnectionRequested:false,verifiers:[],connectivityWitness:null,connectivityAdoption:null,providerReason:null,providerId:null,targetReason:null,blockedPluginId:null};
   try{
    const releaseUi=sync(freeze(owner));if(typeof releaseUi!=='function')throw Error('Main UI cannot be frozen.');
    // UI callback returns void; explicit false from actual plugin/lifecycle
@@ -50,7 +51,15 @@ function create({readOwner,inspectActive,lock,freeze,capture,nonce,verifyConnect
     catch(error){if(officialTarget)throw Error('DKTS cooperative lease failed.');throw error;}
     if(typeof lease?.release==='function')row.releases.push(()=>{try{return lease.release();}catch(error){if(officialTarget)throw Error('DKTS cooperative lease release failed.');throw error;}});
     if(lease?.connectionAdoption!=null){row.privateConnectionRequested=true;if(runtime.id!==owner.pluginId||row.connection)throw Error('Private connection scope is not the target owner.');row.connection=sourceLease(lease,owner,verifyConnection);}
-    if(lease?.ready!==true||!same(lease.owner,request)||typeof lease.release!=='function'){if(runtime.id==='builtin.connectivity-center'&&providerReasons.has(lease?.reason))row.providerReason=lease.reason;if(officialTarget&&lease?.ready===false&&targetReasons.has(lease.reason))row.targetReason=lease.reason;throw Error('Main plugin is busy: '+runtime.id+(row.providerReason?' ('+row.providerReason+')':''));}
+    if(lease?.ready!==true||!same(lease.owner,request)||typeof lease.release!=='function'){
+     if(officialTarget||runtime.id==='builtin.connectivity-center'||runtime.id==='builtin.status-monitor')row.blockedPluginId=runtime.id;
+     if(lease?.ready===false){
+      if(runtime.id==='builtin.connectivity-center'&&providerReasons.has(lease.reason)){row.providerId=runtime.id;row.providerReason=lease.reason;}
+      if(runtime.id==='builtin.status-monitor'&&lease.reason==='STATUS_POLL_INFLIGHT'){row.providerId=runtime.id;row.providerReason=lease.reason;}
+      if(officialTarget&&targetReasons.has(lease.reason))row.targetReason=lease.reason;
+     }
+     throw Error('Main plugin is busy: '+runtime.id+(row.providerReason?' ('+row.providerReason+')':''));
+    }
     if(runtime.id==='builtin.connectivity-center'){
      const provider={pluginId:runtime.id,version:runtime.version},witness=lease.connectivityWitness;
      if(!witness||typeof lease.verify!=='function'||typeof verifyConnectivity!=='function'||sync(verifyConnectivity(owner,provider,witness))!==true)throw Error('Main connectivity native idle receipt is unavailable.');
@@ -63,7 +72,16 @@ function create({readOwner,inspectActive,lock,freeze,capture,nonce,verifyConnect
    if(!stillCurrent(row))throw Error('Main owner changed.');
    return {ready:true,owner:row.owner,leaseId:row.leaseId,...(row.connection?{connectionAdoption:row.connection.copy()}:{}),...(row.connectivityAdoption?{connectivityAdoption:JSON.parse(JSON.stringify(row.connectivityAdoption))}:{})};
   }catch(error){
-   const result=releaseSteps(row);return result.state==='released'?{ready:false,reason:'deferred-active',...(row.providerReason?{providerReason:row.providerReason}:{}),...(row.targetReason?{targetReason:row.targetReason,targetRetryable:!row.privateConnectionRequested&&transientTargetReasons.has(row.targetReason)}:{}),error:row.privateConnectionRequested?'Private connection adoption deferred.':String(error)}:{ready:false,owner:row.owner,leaseId:row.leaseId,...(row.providerReason?{providerReason:row.providerReason}:{}),...(row.targetReason?{targetReason:row.targetReason,targetRetryable:false}:{}),...result};
+   const result=releaseSteps(row),released=result.state==='released';
+   const noPrivateConnection=!row.privateConnectionRequested&&!row.connectivityWitness?.counts?.tcpSessions;
+   const retryTarget=noPrivateConnection&&transientTargetReasons.has(row.targetReason);
+   const retryProvider=noPrivateConnection&&((row.providerId==='builtin.connectivity-center'&&transientProviderReasons.has(row.providerReason))||(row.providerId==='builtin.status-monitor'&&row.providerReason==='STATUS_POLL_INFLIGHT'));
+   const refusal={...(row.blockedPluginId?{blockedPluginId:row.blockedPluginId}:{}),...(row.providerReason?{providerId:row.providerId,providerReason:row.providerReason,providerRetryable:released&&retryProvider}:{}),...(row.targetReason?{targetReason:row.targetReason,targetRetryable:released&&retryTarget}:{}),
+    // Native must abort its exact held lease, then call release(owner,leaseId)
+    // and observe released before acquiring a fresh native reservation. The
+    // marker is not a release receipt and never authorizes a retry by itself.
+    ...(!released&&(retryProvider||retryTarget)?{retryAfterNativeAbort:true}:{})};
+   return released?{ready:false,reason:'deferred-active',...refusal,error:row.privateConnectionRequested?'Private connection adoption deferred.':String(error)}:{ready:false,owner:row.owner,leaseId:row.leaseId,...refusal,...result};
   }
  }
  function compatibleConnection(row){const target=row.connection?.copy()??null;if(row.connectivityWitness)return matchingProviderConnection(row.connectivityWitness,target);return target?.nativeGrant==null;}

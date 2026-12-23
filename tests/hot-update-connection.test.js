@@ -118,3 +118,31 @@ test('main owner only forwards bounded DKTS refusal codes; transient retry requi
  assert.equal(ctl.prepare(scope).reason,'main-owner-not-current');
  permitsRelease=true;assert.equal(ctl.release({owner:scope,leaseId:result.leaseId}).state,'released');
 });
+
+test('known transient blocker survives native-held release failure but new admission needs exact abort and release',()=>{
+ const provider={pluginId:'builtin.connectivity-center',version:'1.2.12'},status={pluginId:'builtin.status-monitor',version:'1'},w={schema:1,owner,provider,leaseId:'native-zero',resourceEpoch:1,counts:{tcpSessions:0,tcpOperations:0,smbOperations:0,mcpServers:0,mcpClients:0,mcpRequests:0,aiRequests:0,other:0}};
+ for(const [blocked,code,retryable] of [[owner,'RECOVERY_LOADING',true],[owner,'DIRTY_DRAFT',false],[status,'STATUS_POLL_INFLIGHT',true],[status,'secret-credential-text',false]]){
+  let nativeAborted=false,block=true,seq=0,unlocks=0;
+  const foundation={prepareMainHotUpdate:request=>({ready:true,owner:request,connectivityWitness:w,verify:()=>true,release:()=>nativeAborted})};
+  const target={hotUpdateReady:()=>true,commitHotUpdate:()=>true,publishHotUpdate:()=>true,rollbackHotUpdate:()=>true,prepareHotUpdate:req=>block&&blocked===owner?{ready:false,reason:code,details:'secret-credential-text'}:{ready:true,owner:req,release:()=>true}};
+  const monitor={prepareMainHotUpdate:req=>block&&blocked===status?{ready:false,reason:code,details:'secret-credential-text'}:{ready:true,owner:req,release:()=>true}};
+  const rows=[{id:provider.pluginId,version:provider.version,definition:{},instance:foundation},{id:status.pluginId,version:status.version,definition:{},instance:monitor},{id:owner.pluginId,version:owner.version,definition:{},instance:target}];
+  const ctl=createMain({readOwner:()=>owner,inspectActive:()=>rows,lock:()=>()=>{unlocks++;return true;},freeze:()=>()=>{},capture:()=>{throw Error('not idle');},nonce:()=>String(++seq),verifyConnectivity:()=>true});
+  const deferred=ctl.prepare(owner);assert.equal(deferred.state,'reconcile-required');assert.equal(deferred.blockedPluginId,blocked.pluginId);assert.equal(deferred.retryAfterNativeAbort,retryable?true:undefined);assert.equal(deferred.targetRetryable||deferred.providerRetryable||false,false);
+  assert.equal(JSON.stringify(deferred).includes('secret-credential-text'),false);
+  assert.equal(ctl.prepare(owner).reason,'main-owner-not-current');assert.equal(unlocks,0);
+  assert.equal(ctl.release({owner,leaseId:'wrong'}).state,'stale');assert.equal(ctl.release({owner,leaseId:deferred.leaseId}).state,'reconcile-required');assert.equal(unlocks,0);
+  nativeAborted=true;assert.equal(ctl.release({owner,leaseId:deferred.leaseId}).state,'released');assert.equal(unlocks,1);
+  // Fresh native admission: same owner, new exact lease after state changed.
+  block=false;const fresh=ctl.prepare(owner);assert.equal(fresh.ready,true);assert.notEqual(fresh.leaseId,deferred.leaseId);assert.equal(ctl.release({owner,leaseId:fresh.leaseId}).state,'released');
+ }
+});
+test('status monitor poll reason is retryable only for exact finite provider and clean release',()=>{
+ let code='STATUS_POLL_INFLIGHT',seq=0;
+ const target={hotUpdateReady:()=>true,commitHotUpdate:()=>true,publishHotUpdate:()=>true,rollbackHotUpdate:()=>true,prepareHotUpdate:req=>({ready:true,owner:req,release:()=>true})};
+ const status={id:'builtin.status-monitor',version:'1',definition:{},instance:{prepareMainHotUpdate:()=>({ready:false,reason:code})}};
+ const rows=[{id:owner.pluginId,version:owner.version,definition:{},instance:target},status];
+ const ctl=createMain({readOwner:()=>owner,inspectActive:()=>rows,lock:()=>()=>true,freeze:()=>()=>{},capture:()=>{},nonce:()=>String(++seq)});
+ const poll=ctl.prepare(owner);assert.equal(poll.reason,'deferred-active');assert.equal(poll.providerId,status.id);assert.equal(poll.providerReason,code);assert.equal(poll.providerRetryable,true);assert.equal(poll.retryAfterNativeAbort,undefined);
+ code='secret';const unknown=ctl.prepare(owner);assert.equal(unknown.blockedPluginId,status.id);assert.equal(unknown.providerReason,undefined);assert.equal(unknown.providerRetryable,undefined);assert.equal(JSON.stringify(unknown).includes('secret'),false);
+});
