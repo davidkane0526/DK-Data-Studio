@@ -54,13 +54,21 @@ function packageFor(version){
 }
 
  const old=packageFor('0.8.264'),next=packageFor('0.8.265'),baseline=format.writePluginPackage(old),candidate=format.writePluginPackage(next),sha=b=>crypto.createHash('sha256').update(b).digest('hex'),b64=x=>Buffer.from(x).toString('base64');
+ const {digest:blake2b}=require('../../desktop/main-modules/official-blake2b');
+ // Independent RFC7693 test vector in the actual Electron/BoringSSL runtime.
+ assert.equal(blake2b(Buffer.from('abc')).toString('hex'),'ba80a53f981c4d0d6a2797b69f12f6e94c212f14685ac4b74b12bb6fdbffa2d17d87c5392aab792dc252d5de4533cc9518d38aa8dbf1925ab92386edd4009923');
+ const {verifyMinisign}=require('../../desktop/main-modules/official-dkts-plugin-verifier');
+ const refPub=b64(['untrusted comment: upstream reference','RWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3',''].join('\n'));
+ const refSig=b64(['untrusted comment: reference signature','RUQf6LRCGA9i559r3g7V1qNyJDApGip8MfqcadIgT9CuhV3EMhHoN1mGTkUidF/z7SrlQgXdy8ofjb7bNJJylDOocrCo8KLzZwo=','trusted comment: timestamp:1556193335\tfile:test','y/rUw2y8/hOUYjZU71eHp/Wo1KZ40fGy2VJEDl34XMJM+TX48Ss/17u3IvIfbVR1FkZZSNCisQbuQY+bHwhEBg==',''].join('\n'));
+ assert.equal(verifyMinisign(Buffer.from('test'),refSig,refPub),true);
+ console.log('ACTUAL ELECTRON RFC7693 AND UPSTREAM MINISIGN REFERENCE PASS');
  const {create:makeChannel}=require('../../desktop/main-modules/official-dkts-plugin-channel'),{verifyCheckpoint}=require('../../desktop/main-modules/official-dkts-main-publication'),{acquire}=require('../../desktop/main-modules/official-selector-process-lock'),URL='https://davidkane0526.github.io/DK-Test-Studio/plugin-2/';
  const configPath=path.join(profile,'disposable-signed-catalog.json'),sentinel=path.join(profile,'raw-existing.json'),sentinelBytes='{"rows":[-7,29],"protected":true}',expectedPath=path.join(profile,'proof-expected.json');
  let config;
  if(!recovering){
   const {privateKey,publicKey}=crypto.generateKeyPairSync('ed25519'),kid=crypto.randomBytes(8),key=b64('untrusted comment: disposable signer\n'+b64(Buffer.concat([Buffer.from('Ed'),kid,publicKey.export({type:'spki',format:'der'}).subarray(-32)]))+'\n');
   const file='DKTS-4200A-native-v0.8.265.dkplugin',index={schema:'dkts-plugin-channel-v1',id,version:'0.8.265',apiVersion:'1.19.0',minimumCoreVersion:'3.72.93',packageFormat:2,bytes:candidate.length,sha256:sha(candidate),file,url:URL+file,commit:'a'.repeat(40),publishedAt:'2026-12-23T00:00:00.000Z'};
-  const raw=Buffer.from(JSON.stringify(index,null,2)+'\n'),sig=crypto.sign(null,crypto.createHash('blake2b512').update(raw).digest(),privateKey),comment='disposable fixture only';
+  const raw=Buffer.from(JSON.stringify(index,null,2)+'\n'),sig=crypto.sign(null,blake2b(raw),privateKey),comment='disposable fixture only';
   config={key,index,raw:b64(raw),signature:b64('untrusted comment: disposable signing fixture\n'+b64(Buffer.concat([Buffer.from('ED'),kid,sig]))+'\ntrusted comment: '+comment+'\n'+b64(crypto.sign(null,Buffer.concat([sig,Buffer.from(comment)]),privateKey))+'\n')};
   // Only the public fixture signer and signed catalog survive process death.
   fs.writeFileSync(configPath,JSON.stringify(config),{flag:'wx'});fs.writeFileSync(sentinel,sentinelBytes,{flag:'wx'});

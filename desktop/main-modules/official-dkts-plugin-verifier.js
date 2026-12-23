@@ -3,6 +3,7 @@
 // Minisign Ed25519 hashed format: https://jedisct1.github.io/minisign/#signature-format
 // Legacy signatures are deliberately rejected, matching Tauri.
 const crypto=require('node:crypto');
+const {digest:blake2b}=require('./official-blake2b');
 const {TextDecoder}=require('node:util');
 const ID='com.dkts.keithley-4200',ACTIVITY='dkts-keithley-4200',API='1.19.0';
 const URL='https://davidkane0526.github.io/DK-Test-Studio/plugin-2/';
@@ -26,7 +27,7 @@ function verifySignature(raw,signature,key){
  if(!Buffer.isBuffer(raw)||raw.length===0||raw.length>INDEX_MAX)bad();
  const [comment,line,trusted,globalLine]=lines(signature,4);if(!comment.startsWith('untrusted comment: ')||!trusted.startsWith('trusted comment: '))bad();
  const s=decode(line,74),global=decode(globalLine,64);if(s.length!==74||global.length!==64||s.subarray(0,2).toString()!=='ED'||!crypto.timingSafeEqual(s.subarray(2,10),key.keyId))bad();
- const sig=s.subarray(10),digest=crypto.createHash('blake2b512').update(raw).digest();
+ const sig=s.subarray(10),digest=blake2b(raw);
  if(!crypto.verify(null,digest,key.key,sig)||!crypto.verify(null,Buffer.concat([sig,Buffer.from(trusted.slice(17),'utf8')]),key.key,global))bad();
 }
 const version=v=>typeof v==='string'&&/^(0|[1-9]\d{0,7})\.(0|[1-9]\d{0,7})\.(0|[1-9]\d{0,7})$/.test(v);
