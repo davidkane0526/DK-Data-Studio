@@ -76,6 +76,10 @@
       "path": "src/core/plugins/kernel/modules/pages/panels.js"
     },
     {
+      "id": "kernel/hot-update-connection",
+      "path": "src/core/plugins/kernel/modules/hot-update-connection.js"
+    },
+    {
       "id": "kernel/host-facade",
       "path": "src/core/plugins/kernel/modules/host-facade.js"
     },

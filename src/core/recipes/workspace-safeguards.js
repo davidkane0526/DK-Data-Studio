@@ -7,7 +7,7 @@
 
     let duplicateReport={rows:[],hasDuplicates:false};
     let duplicateRefreshQueued=false;
-    let fileListObserver=null;
+    let fileListObserver=null,hotLease=null;
 
     function pendingImportRows(){
       return [...document.querySelectorAll('#importFileList .import-file-item')].map(el=>{
@@ -48,6 +48,7 @@
 
     function refreshDuplicateWarnings(){
       duplicateRefreshQueued=false;
+      if(hotLease)return duplicateReport;
       const pending=pendingImportRows();
       duplicateReport=helpers.findDuplicateImports(pending,existingImportRows());
       const warning=ensureDuplicateWarning();
@@ -82,12 +83,13 @@
     }
 
     function scheduleDuplicateRefresh(){
-      if(duplicateRefreshQueued)return;
+      if(duplicateRefreshQueued||hotLease)return;
       duplicateRefreshQueued=true;
       queueMicrotask(refreshDuplicateWarnings);
     }
 
     function onImportCommitCapture(event){
+      if(hotLease){event.preventDefault();event.stopImmediatePropagation();return;}
       const report=refreshDuplicateWarnings();
       if(!report.hasDuplicates)return;
       const names=[...new Set(report.rows.map(r=>r.name))];
@@ -116,6 +118,11 @@
     scheduleDuplicateRefresh();
 
     return {
+      prepareMainHotUpdate(owner){
+        if(hotLease||owner?.pluginId!==ctx.manifest.id||owner?.version!==ctx.manifest.version||pendingImportRows().length)return {ready:false};
+        const ticket=hotLease={};
+        return {ready:true,owner,release(){if(hotLease!==ticket)return false;hotLease=null;scheduleDuplicateRefresh();return true;}};
+      },
       deactivate(){
         fileListObserver?.disconnect();
         document.querySelector('#importCommitBtn')?.removeEventListener('click',onImportCommitCapture,true);

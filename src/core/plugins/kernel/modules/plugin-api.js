@@ -169,7 +169,7 @@ const {packagesFor}=require('./package-scope');
       apiVersion: API_VERSION,
       contract: Object.freeze({version:window.DKDSPluginContract?.VERSION||'',requirements:window.DKDSPluginContract?.requirements||[]}),
       manifest: Object.freeze({ ...definition.manifest }),
-      runtime: runtimeFacts(),
+      runtime: runtimeFacts(pluginId,definition.manifest.version),
       status: Object.freeze({set:text=>state.host?.setStatus?.(String(text??''))}),
       events: {
         on: (name, fn) => addCleanup(pluginId, eventOn(name, fn, pluginId)),

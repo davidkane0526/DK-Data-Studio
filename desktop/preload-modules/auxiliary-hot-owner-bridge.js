@@ -8,12 +8,12 @@ function createBridge(ipcRenderer){
   if(controller||!next||!['prepare','checkpoint','verifyCheckpoint','release'].every(k=>typeof next[k]==='function'))return false;
   controller=next;
   ipcRenderer.on('windows:activityHotOwnerRequest',(_event,payload={})=>{
-   const {requestId,method,owner,args,checkpointIdle}=payload;
+   const {requestId,method,owner,args,checkpointIdle,witness}=payload;
    if(current||checkpointIdle!==true||typeof requestId!=='string'||!requestId||
       !['prepare','checkpoint','verifyCheckpoint','release'].includes(method)||
       !owner||!OWNER_FIELDS.every(k=>typeof owner[k]==='string'&&owner[k]))return;
    const scope=Object.freeze(Object.fromEntries(OWNER_FIELDS.map(k=>[k,owner[k]])));
-   current=Object.freeze({owner:scope,checkpointIdle:true});
+   current=Object.freeze({owner:scope,checkpointIdle:true,method,witness:witness?JSON.parse(JSON.stringify(witness)):null});
    let result=null;
    try{
     const value=method==='prepare'?controller.prepare(scope):controller[method]({...args,owner:scope});

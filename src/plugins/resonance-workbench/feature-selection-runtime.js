@@ -65,7 +65,7 @@
       if(interactionSelection){const selected=peaksInRange(selectedRange).map(selectionPeakItem).filter(Boolean),sweepId=String(selectedRange.sweepId||selectedSweepId||'');if(!sweepId)return false;const sourceRef={entityId:sweepId,sweepId};if(interactionSelection.selectRegion)interactionSelection.selectRegion(selectedRange,selected,{rangeType:'resonance.range',source,sourceRef,context:{sweepId}});else interactionSelection.setRange(selectedRange,{type:'resonance.range',source,sourceRef});}
       return true;
     }
-    function applyInteractionSelection(snapshot,meta={}){
+    function applyInteractionSelection(snapshot,meta={}){if(live.hotBlocked===true)return;
       if(!snapshot||applyingExternalSelection)return;const focus=snapshot.focus||snapshot.items?.at?.(-1)||null;if(!focus)return;
       const previousSweep=selectedSweepId,previousPeak=selectedPeakId;applyingExternalSelection=true;
       try{

@@ -4,10 +4,12 @@
   DKDSPlugins.define(manifest, ctx => {
     if(ctx.runtime.isAuxiliaryWindow)return;
     const capture=ctx.io.capture;
+    if(capture.support().hostUnavailable){let held=null;return {prepareMainHotUpdate(owner){if(held||owner?.pluginId!==manifest.id||owner?.version!==manifest.version)return {ready:false};const ticket=held={};return {ready:true,owner,release(){if(held!==ticket)return false;held=null;return true;}};}};}
     const units=ctx.ui.unitTemplates;
     let prefix='',frameRate=30,bitRate=4,directory=null;
     let panel=null,move=null,cancelTick=null;
-    let starting=false,ownsRecording=false,disposed=false,screenshotPending=false;
+    let starting=false,ownsRecording=false,disposed=false,screenshotPending=false,directoryPending=false,finishing=false,hotLease=null;
+    const blocked=()=>!!hotLease||ctx.runtime.hotUpdateStaged===true;
 
     function showPanel(visible){
       panel?.element.classList.toggle('hidden',!visible);
@@ -20,7 +22,7 @@
     }
 
     async function takeScreenshot(){
-      if(screenshotPending)return;
+      if(blocked()||screenshotPending)return;
       screenshotPending=true;
       showPanel(false);
       try{report('截屏',await capture.screenshot({prefix,directory}));}
@@ -43,7 +45,7 @@
     }
 
     async function startRecording(){
-      if(starting||ownsRecording||screenshotPending)return;
+      if(blocked()||starting||ownsRecording||screenshotPending||finishing)return;
       starting=true;
       showPanel(false);
       try{
@@ -59,16 +61,18 @@
     }
 
     function togglePause(){
+      if(blocked())return;
       if(capture.recording()?.state==='paused')capture.resumeRecording();
       else capture.pauseRecording();
       renderControls();
     }
 
     function finish(discard){
-      const saving=capture.stopRecording({discard});
+      if(blocked()||finishing)return;
+      finishing=true;let saving;try{saving=capture.stopRecording({discard});}catch(error){finishing=false;throw error;}
       renderControls();
       // The completion callback owns save feedback.
-      void saving.catch(()=>{});
+      void saving.catch(()=>{}).finally(()=>{finishing=false;});
     }
 
     const joined='dkds-status-item-compact dkds-status-item-joined';
@@ -80,6 +84,7 @@
     function renderControls(){
       cancelTick?.();
       cancelTick=null;
+      if(blocked())return;
       const session=ownsRecording?capture.recording():null;
       const paused=session?.state==='paused';
       const busy=session?.state==='saving'||session?.state==='aborting';
@@ -106,24 +111,25 @@
       units.action.create(actions,{
         id:'screen-capture-directory',variant:'secondary',direct:true,label:'选择文件夹',
         enabled:support.directory,onInvoke:async()=>{
+          if(blocked()||directoryPending)return;directoryPending=true;
           try{
             const next=await capture.chooseDirectory();
             if(next&&!disposed){directory=next;current.textContent=next.name;}
           }catch(error){
             if(!disposed&&error.name!=='AbortError')ctx.status.set(`选择文件夹失败：${error.message}`);
-          }
+          }finally{directoryPending=false;}
         }
       });
       if(support.directory)units.action.create(actions,{
         id:'screen-capture-directory-reset',variant:'quiet',direct:true,label:'使用默认位置',
-        onInvoke:()=>{directory=null;current.textContent='默认保存位置';}
+        onInvoke:()=>{if(blocked())return;directory=null;current.textContent='默认保存位置';}
       });
       else current.textContent='由浏览器下载设置决定保存位置';
       if(directory)current.textContent=directory.name;
     }
 
     function open(event){
-      if(starting||ownsRecording||screenshotPending)return;
+      if(blocked()||starting||ownsRecording||screenshotPending||finishing)return;
       if(panel){showPanel(true);panel.setCollapsed(false);return;}
       const bounds=event.currentTarget.getBoundingClientRect();
       let collapsed=false;
@@ -158,7 +164,7 @@
       units.layout.apply(shot.body,{variant:'stack',geometry:{padding:'10px',gap:'8px'}});
       units.field.create(shot.body,{
         id:'screenCapturePrefix',label:'文件名前缀',inputType:'text',value:prefix,placeholder:'截屏',
-        attributes:{maxlength:40},onInput:event=>{prefix=event.target.value;}
+        attributes:{maxlength:40},onInput:event=>{if(!blocked())prefix=event.target.value;}
       });
       units.action.create(shot.body,{
         id:'screen-capture-shot',variant:'secondary',direct:true,label:'截取当前窗口',enabled:!support.screenshot,
@@ -166,17 +172,18 @@
       });
       if(support.screenshot)units.note.create(shot.body,{variant:'meta',text:support.screenshot});
 
+  
       const recording=units.panel.create(body,{title:'录屏'});
       units.layout.apply(recording.body,{variant:'stack',geometry:{padding:'10px',gap:'8px'}});
       units.field.create(recording.body,{
         id:'screenCaptureFrameRate',label:'帧率',kind:'select',value:String(frameRate),disabled:!!support.recording,
         options:[15,30,60].map(value=>({value:String(value),label:`${value} fps`})),
-        onChange:event=>{frameRate=Number(event.target.value);}
+        onChange:event=>{if(!blocked())frameRate=Number(event.target.value);}
       });
       units.field.create(recording.body,{
         id:'screenCaptureQuality',label:'画质',kind:'select',value:String(bitRate),disabled:!!support.recording,
         options:[2,4,8].map(value=>({value:String(value),label:`${value} Mbps`})),
-        onChange:event=>{bitRate=Number(event.target.value);}
+        onChange:event=>{if(!blocked())bitRate=Number(event.target.value);}
       });
       units.action.create(recording.body,{
         id:'screen-capture-recording',variant:'primary',direct:true,label:'开始录屏',enabled:!support.recording,onInvoke:startRecording
@@ -192,6 +199,11 @@
 
     ctx.ui.menus.add({id:'screen-capture-tool',menu:'tools',iconName:'screen-capture',label:title,order:380,onClick:open});
     return {
+      prepareMainHotUpdate(owner){
+        if(blocked()||owner?.pluginId!==manifest.id||owner?.version!==manifest.version||starting||ownsRecording||screenshotPending||directoryPending||finishing||capture.recording()||directory||prefix||frameRate!==30||bitRate!==4||(panel&&!panel.element.classList.contains('hidden')))return {ready:false};
+        const ticket=hotLease={};cancelTick?.();cancelTick=null;
+        return {ready:true,owner,release(){if(hotLease!==ticket)return false;hotLease=null;return true;}};
+      },
       async deactivate(){
         disposed=true;
         cancelTick?.();

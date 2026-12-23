@@ -1,5 +1,7 @@
-const { app, BrowserWindow, dialog, ipcMain, clipboard, Menu, shell, nativeTheme, session, screen } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain:rawIpcMain, clipboard, Menu, shell, nativeTheme, session, screen } = require('electron');
 const { safeStorage } = require('electron');
+let mainHotProduct=null,tcpIpcRuntime=null;
+const ipcMain=require('./main-modules/main-hot-ipc-gate').create({ipcMain:rawIpcMain,mode:event=>mainHotProduct?.mode(event)||'ordinary',stagedExternalPackages:event=>mainHotProduct.external(event),stagedPluginWindows:event=>listPluginWindows(app.getAppPath(),mainHotProduct.external(event).packages,installedPluginOverridePackages()).map(spec=>({pluginId:spec.pluginId,mode:spec.mode||'dedicated',version:spec.version,revision:spec.revision,activity:spec.activity,title:spec.title,prewarm:spec.prewarm,reuse:spec.reuse,persistence:spec.persistence,artifactHydration:spec.artifactHydration}))});
 const { LanUpdateClient } = require('./update-client');
 const {installOnlineUpdateIpc}=require('./main-modules/online-update-ipc');
 const {decodeTextBuffer}=require('./main-modules/text-buffer-decoder');
@@ -153,6 +155,7 @@ function createWindow() {
   });
   win.setMenuBarVisibility(false);
   primaryWindow = win;
+  mainHotProduct?.protectWindow(win);
   const publishMaximizedState=()=>{
     if(!win.isDestroyed())win.webContents.send('windows:maximizedChanged',win.isMaximized());
   };
@@ -160,11 +163,13 @@ function createWindow() {
   win.on('unmaximize',publishMaximizedState);
   win.on('close',event=>{
     if(primaryWindow!==win||shutdownRuntime.isReadyForQuit())return;
+    if(mainHotProduct&&!['ordinary','live'].includes(mainHotProduct.mode({sender:win.webContents,senderFrame:win.webContents.mainFrame}))){event.preventDefault();return;}
     event.preventDefault();
     shutdownRuntime.requestQuit('primary-window-close');
   });
   win.on('closed',()=>{ if(primaryWindow===win) primaryWindow=null; });
-  win.loadFile(path.join(APP_ROOT, 'src', 'index.html'),visualClosureRuntime.loadFileOptions());
+  if(mainHotProduct)mainHotProduct.loadWindow(win);
+  else win.loadFile(path.join(APP_ROOT, 'src', 'index.html'),visualClosureRuntime.loadFileOptions());
   return win;
 }
 
@@ -176,7 +181,7 @@ app.whenReady().then(() => {
   if(persistedAppearance)applyNativeAppearance(persistedAppearance,{persist:false,broadcast:false});
   else try{nativeTheme.themeSource='system';}catch{}
   Menu.setApplicationMenu(null);
-  require('./main-modules/ai-window-observer').installElectron(()=>primaryWindow,auxiliaryBootstrap);
+  require('./main-modules/ai-window-observer').installElectron(()=>primaryWindow,auxiliaryBootstrap,{ipcMain,BrowserWindow});
   installScreenCaptureIpc({app,ipcMain,BrowserWindow,desktopCapturer:require('electron').desktopCapturer,session,webContents:require('electron').webContents,dialog});
 
   ipcMain.handle('windows:openActivity', async (event, payload) => {
@@ -315,7 +320,8 @@ app.whenReady().then(() => {
     return auxiliaryWindowRuntime.syncPluginActivityWindows(ownerId,payload,currentPluginPackage);
   });
   // Owner hot-update replies are admitted only by the expected child WebContents/document.
-  ipcMain.on('windows:activityHotOwnerReply',(event,payload={})=>{auxiliaryWindowRuntime.hotOwner.reply(event,payload);});
+  rawIpcMain.on('windows:activityHotOwnerReply',(event,payload={})=>{if(mainHotProduct?.ownerReply(event,payload)!==true)auxiliaryWindowRuntime.hotOwner.reply(event,payload);});
+  require('./main-modules/main-hot-product-adapter').bindRaw(rawIpcMain,()=>mainHotProduct);
   ipcMain.on('windows:activityReady', (event,payload={}) => {
     markAuxiliaryWindowReady(BrowserWindow.fromWebContents(event.sender),payload);
   });
@@ -520,7 +526,7 @@ app.whenReady().then(() => {
   ipcMain.handle('smb:list', async (_event, payload={}) => SmbService.safeSmbOperation(()=>SmbService.listDesktopSmb(payload.connection||{},payload.path||''),'SMB 目录读取失败'));
   ipcMain.handle('smb:read', async (_event, payload={}) => SmbService.safeSmbOperation(()=>SmbService.readDesktopSmb(payload.connection||{},Array.isArray(payload.paths)?payload.paths:[]),'SMB 文件读取失败'));
 
-  installTcpIpc(ipcMain);
+  tcpIpcRuntime=installTcpIpc(ipcMain);
 
   ipcMain.handle('agent:getSecret', async (_event,key) => loadAgentSecret(key));
   ipcMain.handle('agent:setSecret', async (_event,payload={}) => storeAgentSecret(payload.key,payload.value));
@@ -743,9 +749,9 @@ app.whenReady().then(() => {
   });
 
   lanUpdater = new LanUpdateClient({ app, BrowserWindow, installPluginPackage:installLanPluginPackage });
-  lanUpdater.start();
+  if(!mainHotProduct)lanUpdater.start();
   lanWebServer = new LanWebServer({ app, BrowserWindow });
-  if (lanWebServer.getSettings().enabled) lanWebServer.start(false).catch(err => console.error('LAN web server:', err));
+  if (!mainHotProduct&&lanWebServer.getSettings().enabled) lanWebServer.start(false).catch(err => console.error('LAN web server:', err));
 
   createWindow();
   app.on('activate', () => {
@@ -758,3 +764,5 @@ app.on('window-all-closed', () => {
 });
 
 app.on('before-quit', event => shutdownRuntime.beforeQuit(event));
+
+module.exports=require('./main-modules/main-hot-product-adapter').offlineEntry({app,appRoot:APP_ROOT,BrowserWindow,rawIpcMain,ipcMain,primary:()=>primaryWindow,lookupExternal:id=>installedExternalPluginPackages().find(p=>p.manifest?.id===id),listExternal:readInstalledExternalPlugins,planFor:pluginInstallPlan,commit:commitPluginInstall,tcp:()=>tcpIpcRuntime,mcp:()=>mcpServer,pendingMcpRequests,pendingCapabilityInvocations,get:()=>mainHotProduct,set:value=>{mainHotProduct=value;}});

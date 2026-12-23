@@ -92,3 +92,18 @@ test('failed prepare reconciliation retains the exact child lease for release on
  const release=h.call(f.child,'release',{leaseId:'reconcile'});assert.equal(f.reply({state:'released'}),true);
  assert.equal((await release).state,'released');assert.equal(h.reserved(f.child),false);
 });
+
+test('native resource witness is computed under owner reservation and changed epoch fails closed',async()=>{
+ const f=fixture();let busy=true,epoch=7,h;
+ h=makeTransport({bootstrapFor:w=>f.rt.auxiliaryBootstrap.get(w.webContents.id),isReady:()=>true,expectedUrl,dispatchWitness:(w,method,scope)=>{
+  assert.equal(h.reserved(w),true);return busy?null:{connectivity:{owner:scope,resourceEpoch:epoch},allowRelease:method==='release'};
+ }});
+ const scope=h.owner(f.child),before=f.child.messages.length;
+ assert.equal((await h.call(f.child,'prepare')).reason,'native-resources-busy');assert.equal(h.reserved(f.child),false);assert.equal(f.child.messages.length,before);
+ busy=false;const prep=h.call(f.child,'prepare'),msg=f.child.messages.at(-1)[1];
+ assert.equal(msg.witness.connectivity.resourceEpoch,7);assert.deepEqual(msg.witness.connectivity.owner,scope);
+ const ev={sender:f.child.webContents,senderFrame:f.child.webContents.mainFrame};
+ assert.equal(h.reply(ev,{requestId:msg.requestId,method:'prepare',owner:scope,result:{ready:true,owner:scope,leaseId:'hold'}}),true);
+ assert.equal((await prep).ready,true);busy=true;
+ assert.equal(await h.call(f.child,'verifyCheckpoint',{leaseId:'hold',receipt:'cp'}),null);assert.equal(h.reserved(f.child),true);
+});

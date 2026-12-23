@@ -2,7 +2,7 @@
   DKDSHostRecipes.register('shell-navigation', async ctx => {
     let queued=false;
     let mutationObserver=null;
-    let resizeObserver=null;
+    let resizeObserver=null,hotLease=null;
 
     function shellElements(){
       return {
@@ -24,6 +24,7 @@
 
     function refresh(){
       queued=false;
+      if(hotLease)return;
       const {primary,secondary,overflow,more,switcher}=shellElements();
       if(!primary||!secondary||!overflow||!more||!switcher)return;
 
@@ -79,7 +80,7 @@
     }
 
     function schedule(){
-      if(queued)return;
+      if(queued||hotLease)return;
       queued=true;
       requestAnimationFrame(refresh);
     }
@@ -104,6 +105,13 @@
     schedule();
 
     return {
+      prepareMainHotUpdate(owner){
+        if(hotLease||owner?.pluginId!==ctx.manifest.id||owner?.version!==ctx.manifest.version)return {ready:false};
+        const ticket=hotLease={};
+        // Frame/observer callbacks only rearrange shell DOM. New callbacks are
+        // suppressed while this exact main document is being checkpointed.
+        return {ready:true,owner,release(){if(hotLease!==ticket)return false;hotLease=null;schedule();return true;}};
+      },
       deactivate(){
         mutationObserver?.disconnect();
         resizeObserver?.disconnect();

@@ -113,10 +113,10 @@
     function datasetActionItems(path){
       const row=datasetSource(path);if(!row)return[];
       return [
-        {id:'rename',label:'修改标签',icon:'✎',enabled:!!dataSourcesRuntime?.rename,onInvoke:()=>void renameDatasetSource(path)},
-        {id:'exclude',label:row.excluded===true?'恢复参与分析':'排除',icon:row.excluded===true?'○':'⊘',enabled:!!dataSourcesRuntime?.setExcluded,onInvoke:()=>void toggleDatasetSourceExcluded(path)},
+        {id:'rename',label:'修改标签',icon:'✎',enabled:!!dataSourcesRuntime?.rename,onInvoke:()=>void (actions.hotOperation?actions.hotOperation(renameDatasetSource)(path):renameDatasetSource(path))},
+        {id:'exclude',label:row.excluded===true?'恢复参与分析':'排除',icon:row.excluded===true?'○':'⊘',enabled:!!dataSourcesRuntime?.setExcluded,onInvoke:()=>void (actions.hotOperation?actions.hotOperation(toggleDatasetSourceExcluded)(path):toggleDatasetSourceExcluded(path))},
         {type:'separator'},
-        {id:'delete',label:'删除',icon:'×',enabled:!!dataSourcesRuntime?.remove,onInvoke:()=>void deleteDatasetSource(path)}
+        {id:'delete',label:'删除',icon:'×',enabled:!!dataSourcesRuntime?.remove,onInvoke:()=>void (actions.hotOperation?actions.hotOperation(deleteDatasetSource)(path):deleteDatasetSource(path))}
       ];
     }
     function ensureDatasetContextBehavior(list){

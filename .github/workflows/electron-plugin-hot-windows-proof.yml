@@ -18,7 +18,8 @@ jobs:
           node-version: '22'
       - run: npm install --no-audit --no-fund
       - run: npm run runtime:build
-      - run: node --test tests/electron-plugin-hot-transaction.test.cjs tests/electron-dedicated-hot-owner.test.cjs tests/hot-update-owner.test.js tests/dedicated-hot-update-contract.test.js tests/hot-update-candidate.test.js tests/electron-isolated-hot-candidate.test.cjs tests/electron-hot-durable-registry.test.cjs tests/main-hot-update.test.js tests/electron-main-hot-update.test.cjs
+      - run: npm run styles:build && npm run brand:assets && npm run sdk:authoring && npm run plugin:index && npm run plugin:validate
+      - run: node --test tests/electron-plugin-hot-transaction.test.cjs tests/electron-dedicated-hot-owner.test.cjs tests/hot-update-owner.test.js tests/dedicated-hot-update-contract.test.js tests/hot-update-candidate.test.js tests/electron-isolated-hot-candidate.test.cjs tests/electron-hot-durable-registry.test.cjs tests/main-hot-update.test.js tests/electron-main-hot-update.test.cjs tests/electron-main-hot-ipc-gate.test.cjs tests/connectivity-hot-update.test.js tests/hot-update-connection.test.js tests/interactive-tcp-hot-adoption.test.cjs tests/main-hot-update-builtins.test.js tests/main-hot-update-additional-providers.test.js
       - name: Real Electron proofs (process exit and positive marker required)
         shell: pwsh
         run: |
@@ -33,11 +34,13 @@ jobs:
           if ($LASTEXITCODE -ne 0 -or -not $binaryPath) { throw 'Installed Electron executable unavailable.' }
           $electron = (Resolve-Path -LiteralPath $binaryPath -ErrorAction Stop).Path
           Write-Host "Using installed Electron v$expectedVersion"
-          function Invoke-Proof($fixture, $marker) {
+          function Invoke-Proof($fixture, $marker, $extra='') {
             $stdout = [IO.Path]::GetTempFileName()
             $stderr = [IO.Path]::GetTempFileName()
             try {
-              $proc = Start-Process -FilePath $electron -ArgumentList $fixture -Wait -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+              $arguments = @($fixture)
+              if ($extra) { $arguments += $extra }
+              $proc = Start-Process -FilePath $electron -ArgumentList $arguments -Wait -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
               $lines = @(Get-Content -LiteralPath $stdout)
               $lines | Write-Host
               Get-Content -LiteralPath $stderr | Write-Host
@@ -52,3 +55,5 @@ jobs:
           Invoke-Proof 'tests/fixtures/electron-dedicated-owner-proof-main.cjs' 'WINDOWS ELECTRON DEDICATED OWNER PROOF PASS:'
           Invoke-Proof 'tests/fixtures/electron-hot-candidate-proof-main.cjs' 'WINDOWS ELECTRON ISOLATED CANDIDATE PROOF PASS:'
           Invoke-Proof 'tests/fixtures/electron-main-hot-proof-main.cjs' 'WINDOWS ELECTRON MAIN SAME-WEBCONTENTS HOT PROOF PASS:'
+          Invoke-Proof 'tests/fixtures/electron-main-product-hot-proof.cjs' 'WINDOWS ELECTRON REAL MAIN PRODUCT HOT PROOF PASS: success'
+          Invoke-Proof 'tests/fixtures/electron-main-product-hot-proof.cjs' 'WINDOWS ELECTRON REAL MAIN PRODUCT HOT PROOF PASS: rollback' '--rollback'

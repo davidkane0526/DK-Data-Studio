@@ -1,4 +1,12 @@
 (() => {
+  function createHotUpdateAdmission(ctx){
+    let held=null,inFlight=0;
+    const blocked=()=>!!held||ctx.runtime?.hotUpdateStaged===true;
+    function run(fn,...args){if(blocked())throw Error('DATA_CENTER_HOT_UPDATE_PENDING');inFlight++;try{const value=fn(...args);if(value&&typeof value.then==='function')return Promise.resolve(value).finally(()=>{inFlight--;});inFlight--;return value;}catch(error){inFlight--;throw error;}}
+    const wrap=fn=>(...args)=>blocked()?false:run(fn,...args);
+    function prepare(owner,idle){if(blocked()||inFlight||!idle()||owner?.pluginId!==ctx.manifest.id||owner?.version!==ctx.manifest.version)return {ready:false};const ticket=held={};return {ready:true,owner,release(){if(held!==ticket)return false;held=null;return true;}};}
+    return Object.freeze({run,wrap,prepare,blocked,held:()=>!!held});
+  }
   function create(ctx,options={}){
     const D=ctx.data.model,refs=ctx.ui.selection.refs;
     const entityRef=(id,extra={})=>refs.normalize({entityId:String(id||''),...extra});
@@ -22,7 +30,7 @@
       serialize(value){return {schema:1,activeArtifactId:value.activeArtifactId,recipeName:value.recipeName,steps:D.deepClone(value.steps),savedRecipes:D.deepClone(value.savedRecipes),chart:D.deepClone(value.chart)};}
     });
     const api={
-      id:'builtin.data-center',interaction,selection,store,
+      id:'builtin.data-center',interaction,selection,store,hotUpdate:createHotUpdateAdmission(ctx),
       getState:()=>store.get(),snapshot:()=>store.snapshot(),
       update(mutator,meta={}){return store.update(mutator,meta);},
       patch(delta,meta={}){return store.patch(delta,meta);},
@@ -44,5 +52,5 @@
     };
     return api;
   }
-  window.DKDSPluginModules.define('builtin.data-center','controller',Object.freeze({create}));
+  window.DKDSPluginModules.define('builtin.data-center','controller',Object.freeze({create,createHotUpdateAdmission}));
 })();

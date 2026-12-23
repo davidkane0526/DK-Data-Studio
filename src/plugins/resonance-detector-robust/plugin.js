@@ -1,8 +1,12 @@
 (() => {
   DKDSPlugins.define({"id":"builtin.resonance-detector-robust","name":"Standard Resonance Algorithms","version":"2.3.0","apiVersion":"1.19.0","requiresCore":["science","analysis.algorithms","modules","execution.tasks"],"entry":"plugin.js","scripts":["algorithm.js","plugin.js"],"enabled":true,"order":80,"description":"Versioned built-in resonance peak detection and FWHM/peak-metrics algorithm providers. Implementations are plugin-local and replaceable.","capabilities":["analysis.algorithm","analysis.peak-detector","analysis.peak-metrics"],"algorithmProvider":true,"algorithmCategories":["peak-detector","peak-metrics"],"algorithmProvides":[{"category":"peak-detector","id":"robust-ricker-v1","version":"1.0.0","title":"稳健多通道 / 多尺度"},{"category":"peak-metrics","id":"baseline-fwhm-v1","version":"1.0.0","title":"局部基线 FWHM"}],"pluginType":"algorithm","pluginDependencies":[{"id":"builtin.scientific-data-contracts"}],"tasks":[{"id":"resonance-compute","entry":"resonance-task.js","imports":["task-core.js","algorithm.js"]}]}, async ctx => {
+    let hotLease=null,inFlight=0;
+    const blocked=()=>!!hotLease||ctx.runtime?.hotUpdateStaged===true;
+    function operation(fn,...args){if(blocked())throw Error('ALGORITHM_HOT_UPDATE_PENDING');inFlight++;try{const result=fn(...args);if(result&&typeof result.then==='function')return Promise.resolve(result).finally(()=>{inFlight--;});inFlight--;return result;}catch(error){inFlight--;throw error;}}
+    function prepareMainHotUpdate(owner,idle=()=>true){if(blocked()||inFlight||!idle()||owner?.pluginId!==ctx.manifest.id||owner?.version!==ctx.manifest.version)return {ready:false};const ticket=hotLease={};return {ready:true,owner,release(){if(hotLease!==ticket)return false;hotLease=null;return true;}};}
     const S=ctx.science;
     const A=ctx.modules.require('algorithm');
-    const runTask=(op,input,key,options={})=>ctx.tasks.submit('resonance-compute',{op,...input},{key,latest:options.latest!==false}).promise;
+    const runTask=(op,input,key,options={})=>operation(()=>ctx.tasks.submit('resonance-compute',{op,...input},{key,latest:options.latest!==false}).promise);
     const metricQueue=[];
     let metricFlushQueued=false,metricBatchSequence=0;
     const queueFlush=fn=>Promise.resolve().then(fn);
@@ -17,10 +21,10 @@
         if(metricQueue.length&&!metricFlushQueued){metricFlushQueued=true;queueFlush(flushMetricQueue);}
       });
     };
-    const runMetricTask=input=>new Promise((resolve,reject)=>{
+    const runMetricTask=input=>operation(()=>new Promise((resolve,reject)=>{
       metricQueue.push({input,resolve,reject});
       if(!metricFlushQueued){metricFlushQueued=true;queueFlush(flushMetricQueue);}
-    });
+    }));
     if(!A?.detectPeaks||!A?.peakMetrics)throw new Error('Standard resonance algorithm implementation is unavailable.');
     const channels=[
       {key:'raw',label:'原始 I–V 峰',glyph:'●',symbol:'circle'},
@@ -54,6 +58,6 @@
       inputTypes:['science.resonance.peak','science.iv.raw'],outputTypes:['science.resonance.peak-metrics'],parameterSchema:{fields:[]},tags:['resonance','fwhm','baseline'],metadata:{shortName:'局部基线',baselineModes:['constant','linear'],definition:'local-robust-baseline-half-height-v1'},
       run:(input)=>runMetricTask({peak:input?.peak,sweep:input?.sweep})
     });
-    return {};
+    return {prepareMainHotUpdate:owner=>prepareMainHotUpdate(owner,()=>!metricQueue.length&&!metricFlushQueued)};
   });
 })();

@@ -130,10 +130,12 @@ const publishCapabilitySnapshot=(...args)=>deps.windows.publishCapabilitySnapsho
     return importDirectory.create({state,chooseImportProvider,ensureImportTargets,renderImportWorkbench,readImportItemText,setStatus,
       captureProjectScope:()=>deps.projectTabs.captureProjectScope(),openImportWorkbench,openProjectPayload});
   }
-  async function stageImportMetas(metas=[]){return directoryRuntime().stageImportMetas(metas);}
+  async function workspaceOperation(fn){if(state.mainHotUpdateHeld||state.mainHotUpdateStaged)throw Error('主工作区正在热更新。');state.mainHotWorkspaceOperations=(state.mainHotWorkspaceOperations||0)+1;try{return await fn();}finally{state.mainHotWorkspaceOperations--;}}
+  async function stageImportMetas(metas=[]){return workspaceOperation(()=>directoryRuntime().stageImportMetas(metas));}
   function loadDirectoryPreview(item){return directoryRuntime().loadDirectoryPreview(item);}
 
-  async function addImportFiles(){
+  function addImportFiles(){return workspaceOperation(addImportFilesImpl);}
+  async function addImportFilesImpl(){
     return openFilesAuto({keepWorkbench:true});
   }
 
@@ -166,9 +168,9 @@ const publishCapabilitySnapshot=(...args)=>deps.windows.publishCapabilitySnapsho
     return true;
   }
 
-  async function openDirectoryAuto(){return directoryRuntime().openDirectoryAuto();}
+  async function openDirectoryAuto(){return workspaceOperation(()=>directoryRuntime().openDirectoryAuto());}
 
-  function ingestImportSeedFiles(files=[]){
+  function ingestImportSeedFiles(files=[]){if(state.mainHotUpdateHeld||state.mainHotUpdateStaged)return false;
     const rows=Array.isArray(files)?files:[];
     for(const seed of rows){
       const name=String(seed?.name||String(seed?.path||'').split(/[\\/]/).pop()||`remote-${state.importDraft.files.length+1}.txt`);
@@ -184,7 +186,7 @@ const publishCapabilitySnapshot=(...args)=>deps.windows.publishCapabilitySnapsho
     }
   }
 
-  function routeImportSeedFiles(files=[]){
+  function routeImportSeedFiles(files=[]){if(state.mainHotUpdateHeld||state.mainHotUpdateStaged)return false;
     const dataFiles=[];let openedProjects=0;
     for(const seed of (Array.isArray(files)?files:[])){
       const name=String(seed?.name||'').toLowerCase();let handled=false;
@@ -203,7 +205,7 @@ const publishCapabilitySnapshot=(...args)=>deps.windows.publishCapabilitySnapsho
     return {dataFiles,openedProjects};
   }
 
-  function openImportWorkbench(options={}){
+  function openImportWorkbench(options={}){if(state.mainHotUpdateHeld||state.mainHotUpdateStaged)return false;
     const scoped=String(options?.mode||'')==='scoped'||!!options?.consumerId;
     const panelAlreadyOpen=!$('#importPanel').classList.contains('hidden');
     const preserveRouting=panelAlreadyOpen&&!scoped&&!Array.isArray(options?.targets);
@@ -284,7 +286,7 @@ const publishCapabilitySnapshot=(...args)=>deps.windows.publishCapabilitySnapsho
     hint.textContent=labels.length?`将分配给：${labels.join('、')}。同一数据仅保存一份，可同时供多个工作台使用。`:'未选择分析用途：数据将只进入数据中心，之后可再分配。';
   }
 
-  function closeImportWorkbench(){
+  function closeImportWorkbench(){if(state.mainHotUpdateHeld||state.mainHotUpdateStaged)return false;
     if(state.importDraft?.loading)importStream.abort('import-workbench-closed');
     $('#importPanel').classList.add('hidden');
   }
@@ -768,7 +770,8 @@ const publishCapabilitySnapshot=(...args)=>deps.windows.publishCapabilitySnapsho
     renderImportWorkbench();
   }
 
-  async function commitImportWorkbench(){
+  function commitImportWorkbench(){return workspaceOperation(commitImportWorkbenchImpl);}
+  async function commitImportWorkbenchImpl(){
     const draft=state.importDraft,store=state.artifactStore;
     const scope=deps.projectTabs.captureProjectScope();
     const bound=()=>scope()&&state.importDraft===draft&&state.artifactStore===store;

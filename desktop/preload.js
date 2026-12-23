@@ -1,5 +1,6 @@
 const { contextBridge, ipcRenderer } = require('electron');
 const {createBridge:createHotOwnerBridge}=require('./preload-modules/auxiliary-hot-owner-bridge');
+const mainHotBridge=process.isMainFrame&&location.protocol==='file:'&&/\/src\/index\.html$/.test(location.pathname)?require('./preload-modules/main-hot-update-bridge').createMainBridge(ipcRenderer):{};
 const hotOwnerBridge=process.isMainFrame&&location.protocol==='file:'&&/\/src\/plugin-window\/index\.html$/.test(location.pathname)?createHotOwnerBridge(ipcRenderer):{};
 const {createNativeSaveIntentController,installNativeSaveIntentCapture,isConcreteNativePath}=require('./preload-modules/native-save-intent');
 const {createNativeClipboardIntentController,installNativeClipboardIntentCapture}=require('./preload-modules/native-clipboard-intent');
@@ -17,6 +18,7 @@ const withSaveIntent=(kind,payload={})=>{
 contextBridge.exposeInMainWorld('electronAPI', {
   isElectronApp: true,
   ...hotOwnerBridge,
+  ...mainHotBridge,
   interfaceLayout: Object.freeze({
     request:(action,value)=>ipcRenderer.invoke('interface:layout',action,value),
     listen:callback=>{

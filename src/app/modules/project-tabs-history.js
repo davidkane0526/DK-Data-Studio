@@ -145,8 +145,10 @@ function recordProjectHistory(entry,tab=activeProjectTab()){
   }
   return ok;
 }
-async function undoProjectHistory(){const history=activeProjectHistory();if(!history?.canUndo?.())return false;const label=history.snapshot?.().undoLabel||'项目修改';const ok=await history.undo();if(ok){const tab=activeProjectTab();if(tab)tab.dirty=true;scheduleProjectDirtyCheck(tab);notifySystemHistory('undo',{label});setStatus(`已撤销：${label}`);}return ok;}
-async function redoProjectHistory(){const history=activeProjectHistory();if(!history?.canRedo?.())return false;const label=history.snapshot?.().redoLabel||'项目修改';const ok=await history.redo();if(ok){const tab=activeProjectTab();if(tab)tab.dirty=true;scheduleProjectDirtyCheck(tab);notifySystemHistory('redo',{label});setStatus(`已重做：${label}`);}return ok;}
+function undoProjectHistory(){return workspaceOperation(undoProjectHistoryImpl);}
+async function undoProjectHistoryImpl(){const history=activeProjectHistory();if(!history?.canUndo?.())return false;const label=history.snapshot?.().undoLabel||'项目修改';const ok=await history.undo();if(ok){const tab=activeProjectTab();if(tab)tab.dirty=true;scheduleProjectDirtyCheck(tab);notifySystemHistory('undo',{label});setStatus(`已撤销：${label}`);}return ok;}
+function redoProjectHistory(){return workspaceOperation(redoProjectHistoryImpl);}
+async function redoProjectHistoryImpl(){const history=activeProjectHistory();if(!history?.canRedo?.())return false;const label=history.snapshot?.().redoLabel||'项目修改';const ok=await history.redo();if(ok){const tab=activeProjectTab();if(tab)tab.dirty=true;scheduleProjectDirtyCheck(tab);notifySystemHistory('redo',{label});setStatus(`已重做：${label}`);}return ok;}
 
 function clonePluginTabState(value){
   try{return structuredClone(value);}
@@ -244,7 +246,7 @@ function mountProjectTab(t){
   if(!t.savedCheckpoint)setTimeout(()=>{if(t===activeProjectTab()&&t.lastSavedFingerprint===null&&!t.dirty){try{t.lastSavedFingerprint=projectFingerprint(makeProject());}catch{}}},0);
 }
 
-function createProjectTab(title=null,activate=true){
+function createProjectTab(title=null,activate=true){if(state.mainHotUpdateHeld||state.mainHotUpdateStaged)return null;
   captureActiveProjectTab();void refreshProjectDirty(activeProjectTab());
   const t=blankProjectTab(title);
   state.projectTabs.push(t);
@@ -259,7 +261,7 @@ function createProjectTab(title=null,activate=true){
   return t;
 }
 
-function switchProjectTab(id){
+function switchProjectTab(id){if(state.mainHotUpdateHeld||state.mainHotUpdateStaged)return false;
   if(id===state.activeProjectTabId)return;
   captureActiveProjectTab();void refreshProjectDirty(activeProjectTab());
   const t=state.projectTabs.find(q=>q.id===id);
@@ -274,7 +276,9 @@ function switchProjectTab(id){
   prewarmDedicatedPluginWindows();
 }
 
-async function closeProjectTab(id){
+async function workspaceOperation(fn){if(state.mainHotUpdateHeld||state.mainHotUpdateStaged)return false;state.mainHotWorkspaceOperations=(state.mainHotWorkspaceOperations||0)+1;try{return await fn();}finally{state.mainHotWorkspaceOperations--;}}
+function closeProjectTab(id){return workspaceOperation(()=>closeProjectTabImpl(id));}
+async function closeProjectTabImpl(id){
   let t=state.projectTabs.find(q=>q.id===id);if(!t)return false;
   if(t===activeProjectTab()){captureActiveProjectTab();refreshActiveDirtyNow(t);}
   const pendingBeforePrompt=projectDirtyTimers.get(t.id);if(pendingBeforePrompt){clearTimeout(pendingBeforePrompt);projectDirtyTimers.delete(t.id);}

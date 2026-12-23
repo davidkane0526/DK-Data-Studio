@@ -105,11 +105,21 @@
   }
 
   window.DKDSPluginModules.define('builtin.pulse-analysis','analysis-service',{
-    async create({setStatus,copyTextToClipboard,saveChartImage,scheduleSnapshot,science=null,io=null,charts=null,dom=null,artifacts=null,detachSource=null,tasks=null}) {
+    async create({setStatus,copyTextToClipboard,saveChartImage,scheduleSnapshot,science=null,io=null,charts=null,dom=null,artifacts=null,detachSource=null,tasks=null,hotUpdateStaged=()=>false}) {
       const A=science;
       if(!A)throw new Error('Pulse analysis science runtime is unavailable. Inject ctx.science.');
       const $=s=>dom?.query?.(s)||null;
-      let state = createState();
+      let state = createState(),lease=null,inFlight=0,framePending=0;
+      const blocked=()=>!!lease||hotUpdateStaged();
+      const admit=()=>{if(blocked())throw new Error('Pulse analysis is paused for a plugin update.');};
+      const runOperation=fn=>function(...args){admit();inFlight++;let out;try{out=fn.apply(this,args);}catch(e){inFlight--;throw e;}if(out&&typeof out.then==='function')return Promise.resolve(out).finally(()=>inFlight--);inFlight--;return out;};
+      const schedule=()=>{if(!blocked())scheduleSnapshot();};
+      function prepareMainHotUpdate(owner){
+        if(blocked()||inFlight||framePending||state.dialogOpen||state.files.some(f=>f.loading||f.error)||owner?.pluginId!=='builtin.pulse-analysis')return {ready:false};
+        const item=active(),draft=item&&readEditor(item);
+        if(draft&&(draft.label!==item.label||JSON.stringify(draft.settings)!==JSON.stringify(item.settings)))return {ready:false};
+        const token=lease={};return {ready:true,owner,release(){if(lease!==token)return false;lease=null;return true;}};
+      }
 
       const active = () => state.files.find(f=>f.id===state.activeId) || null;
       const checked = () => state.files.filter(f=>f.checked);
@@ -148,6 +158,7 @@
       }
 
       function refreshSources(){
+        if(lease)return state.files;
         const previous=new Map(state.files.map(item=>[String(item.artifactId||item.id||item.path),item]));
         const next=pulseArtifacts().map(artifact=>makeItemFromArtifact(artifact,previous.get(String(artifact.id))||previous.get(String(artifact?.source?.path||''))||null));
         state.files=next;
@@ -156,13 +167,12 @@
         return state.files;
       }
 
-      function syncEditor() {
-        const item = active();
-        if (!item || !$('#pulseWindowStart')) return item;
+      function readEditor(item) {
+        if (!item || !$('#pulseWindowStart')) return null;
         const start = Math.max(0,Math.min(95,Number($('#pulseWindowStart').value)||25));
         const end = Math.max(start+1,Math.min(100,Number($('#pulseWindowEnd').value)||75));
-        item.label = String($('#pulseSeriesLabel').value || item.label || item.name).trim() || item.name;
-        item.settings = {
+        const label = String($('#pulseSeriesLabel').value || item.label || item.name).trim() || item.name;
+        const settings = {
           segmentationMode:$('#pulseSegmentationMode').value||'auto',
           timeCol:Number($('#pulseTimeCol').value),
           currentCol:Number($('#pulseCurrentCol').value),
@@ -184,9 +194,9 @@
           windowEndFraction:end/100,
           readPairMode:$('#pulseReadPairMode').value||'after'
         };
-        scheduleSnapshot();
-        return item;
+        return {label,settings};
       }
+      function syncEditor(){const item=active(),draft=readEditor(item);if(draft){Object.assign(item,draft);schedule();}return item;}
 
       function analysisOptions(item) {
         const s = {...defaultSettings(A,item.inspection,item.name),...(item.settings||{})};
@@ -452,6 +462,7 @@
       }
 
       function render() {
+        if(lease)return;
         renderFileList();
         renderEditor();
         if ($('#pulseResultScope')) $('#pulseResultScope').value = state.resultScope||'checked';
@@ -460,12 +471,13 @@
         if(!charts?.react)return;
         renderRaw();
         renderComparison();
-        dom?.frame?.(()=>{
+        if(blocked()||!dom?.frame)return;
+        framePending++;dom.frame(()=>{try{if(blocked())return;
           for (const id of ['pulseRawPlot','pulseReadPlot','pulsePulsePlot']) {
             const el=dom?.query?.('#'+id);
             if (el) try { charts.resize(el); } catch {}
           }
-        });
+        }finally{framePending--;}});
       }
 
       async function removeChecked() {
@@ -477,7 +489,7 @@
           }
         }
         refreshSources();
-        scheduleSnapshot();
+        schedule();
         setStatus(`已从脉冲分析移除 ${Math.max(detached,rows.length)} 个数据对象；数据中心中的源数据不会被删除。`);
       }
 
@@ -485,7 +497,7 @@
         const item = syncEditor();
         if (!item) { setStatus('请先选择一个脉冲数据文件。'); return; }
         item.loading=true;renderFileList();const ok = await analyzeItem(item);item.loading=false;
-        render(); scheduleSnapshot();
+        render(); schedule();
         setStatus(ok ? `已分析 ${label(item)}：${item.result.points.length} 个脉冲/读取对。` : `脉冲分析失败：${item.error}`);
       }
 
@@ -500,7 +512,7 @@
           if (await analyzeItem(item)) ok++; else fail++;
           item.loading=false;
         }
-        render(); scheduleSnapshot();
+        render(); schedule();
         setStatus(`批量脉冲分析完成：${ok} 个成功${fail?`，${fail} 个失败`:''}。`);
       }
 
@@ -513,7 +525,7 @@
           if (other.id===item.id) continue;
           other.settings={...template};other.result=null;other.error='';count++;
         }
-        render();scheduleSnapshot();
+        render();schedule();
         setStatus(`已将当前设置复制到 ${count} 个其他勾选文件。`);
       }
 
@@ -569,6 +581,7 @@
       }
 
       function restore(saved) {
+        if(lease)return false;
         const next=createState(),reanalyzeIds=new Set();
         if (saved && Array.isArray(saved.files)) {
           next.resultScope=saved.resultScope==='active'?'active':'checked';
@@ -577,7 +590,7 @@
               const artifact=source.artifactId&&artifacts?.get?.(String(source.artifactId));
               if(!artifact)continue;
               const item=makeItemFromArtifact(artifact,source);
-              if(source.analyzed && !item.result)reanalyzeIds.add(String(item.id));
+              if(!blocked()&&source.analyzed && !item.result)reanalyzeIds.add(String(item.id));
               next.files.push(item);
             } catch {}
           }
@@ -588,7 +601,7 @@
         for(const item of state.files){
           if(!reanalyzeIds.has(String(item.id))||item.result)continue;
           item.loading=true;
-          void analyzeItem(item).then(()=>{item.loading=false;render();scheduleSnapshot();});
+          void analyzeItem(item).then(()=>{item.loading=false;render();schedule();});
         }
         if ($('#pulseFileList')) render();
       }
@@ -597,15 +610,15 @@
         render,
         refreshSources,
         setActiveFile(id){const next=state.files.find(f=>String(f.id)===String(id));if(!next)return false;state.activeId=next.id;render();return true;},
-        setFileChecked(id,value){const item=state.files.find(f=>String(f.id)===String(id));if(!item)return false;item.checked=!!value;renderFileList();renderComparison();scheduleSnapshot();return true;},
-        setAllChecked(value){state.files.forEach(f=>f.checked=!!value);renderFileList();renderComparison();scheduleSnapshot();},
+        setFileChecked(id,value){const item=state.files.find(f=>String(f.id)===String(id));if(!item)return false;item.checked=!!value;renderFileList();renderComparison();schedule();return true;},
+        setAllChecked(value){state.files.forEach(f=>f.checked=!!value);renderFileList();renderComparison();schedule();},
         removeChecked,
         analyzeCurrent,
         analyzeChecked,
         applySettingsToChecked:applySettings,
         syncEditor,
         refreshFileAndComparison(){renderFileList();renderComparison();},
-        setResultScope(value){state.resultScope=value==='active'?'active':'checked';renderComparison();scheduleSnapshot();},
+        setResultScope(value){state.resultScope=value==='active'?'active':'checked';renderComparison();schedule();},
         fitRaw(){if(!active()?.result)return false;charts.relayout('pulseRawPlot',{'xaxis.autorange':true,'yaxis.autorange':true,'yaxis2.autorange':true});return true;},
         copyRaw:()=>copyTextToClipboard(rawCsv(),'当前原始脉冲波形 CSV'),
         exportRawCsv:()=>saveCsv(`${safeName(label(active()))}_raw_waveform.csv`,rawCsv()),
@@ -623,11 +636,15 @@
         exportResults:()=>saveCsv('pulse_read_analysis_visible.csv',resultCsv()),
         serialize,
         restore,
-        reset(){state=createState();if($('#pulseFileList'))render();scheduleSnapshot();},
+        reset(){if(lease)return false;state=createState();if($('#pulseFileList'))render();schedule();},
         getState:()=>state
       };
 
-      return {serviceName:'builtin.pulse-analysis.runtime',service,getState:()=>state,render};
+      const mutators=['setActiveFile','setFileChecked','setAllChecked','removeChecked','analyzeCurrent','analyzeChecked','applySettingsToChecked','syncEditor','refreshFileAndComparison','setResultScope','fitRaw','copyRaw','exportRawCsv','exportRawSvg','exportRawPng','copyRead','exportReadCsv','exportReadSvg','exportReadPng','copyPulse','exportPulseCsv','exportPulseSvg','exportPulsePng','copyResults','exportResults'];
+      for(const key of mutators)service[key]=runOperation(service[key]);
+      service.hotUpdateAllowed=()=>!blocked();
+      service.analyzeProvider=runOperation((file,options={})=>tasks.submit('analyze-pulse-read',{file,options,inspection:null},{key:`provider:${String(file?.path||file?.name||'pulse-read')}`,latest:true}).promise);
+      return {serviceName:'builtin.pulse-analysis.runtime',service,getState:()=>state,render,prepareMainHotUpdate};
     }
   });
 })();

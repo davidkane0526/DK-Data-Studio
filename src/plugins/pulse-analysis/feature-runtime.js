@@ -2,6 +2,7 @@
   async function mount(ctx,controller=null,views=null,adapter={}){
     const dom=ctx.ui.dom;
     const P=controller;
+    const allowed=()=>P.hotUpdateAllowed?.()!==false;
     const sharedViews=views||window.DKDSPluginModules.get('builtin.pulse-analysis','shared-views')?.create?.(controller)||null;
     let workbench=null;
     const pageHtml=sharedViews?.pageHtml?.()||'';
@@ -9,7 +10,7 @@
     ctx.ui.activities.add({
       id:'pulse',label:'脉冲分析',contextLabel:'脉冲 / 读取分析',icon:'▥',order:40,primary:true,openMode:'window',
       description:'多文件脉冲 / 读取瞬态分析',
-      onActivate:()=>{ctx.workspace.openPage('pulseAnalysisPage');P.render();}
+      onActivate:()=>{if(!allowed())return;ctx.workspace.openPage('pulseAnalysisPage');P.render();}
     });
 
     const page=ctx.ui.pages.add({
@@ -31,10 +32,10 @@
 
 
     const fileList=dom.query('#pulseFileList',page);
-    dom.on(fileList,'click',event=>{
+    dom.on(fileList,'click',event=>{if(!allowed())return;
       const row=event.target?.closest?.('.pulse-batch-file-item'),fileId=row?.dataset?.fileId;if(!fileId)return;
       if(event.target?.matches?.('.pulse-file-check')){event.stopPropagation();P.setFileChecked(fileId,event.target.checked);return;}
-      P.setActiveFile(fileId);dom.microtask(()=>{const st=P.getState?.();const item=st?.files?.find?.(f=>f.id===st.activeId)||null;controller?.select?.(item?{id:item.id,name:item.name,label:item.label}:null,{source:'pulse-file'});});
+      P.setActiveFile(fileId);dom.microtask(()=>{if(!allowed())return;const st=P.getState?.();const item=st?.files?.find?.(f=>f.id===st.activeId)||null;controller?.select?.(item?{id:item.id,name:item.name,label:item.label}:null,{source:'pulse-file'});});
     });
     dom.on(dom.query('#pulseCheckAllBtn',page),'click',()=>P.setAllChecked(true));
     dom.on(dom.query('#pulseUncheckAllBtn',page),'click',()=>P.setAllChecked(false));
@@ -89,7 +90,7 @@
 
     ctx.analysis.providers.register('pulse-read',{
       id:'pulse-read',name:'Pulse / read transient extraction',
-      analyze:(file,options={})=>ctx.tasks.submit('analyze-pulse-read',{file,options,inspection:null},{key:`provider:${String(file?.path||file?.name||'pulse-read')}`,latest:true}).promise
+      analyze:(file,options={})=>P.analyzeProvider(file,options)
     });
     return {deactivate(){presentation?.dispose?.();}};
   }

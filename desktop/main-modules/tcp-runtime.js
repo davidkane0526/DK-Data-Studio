@@ -277,7 +277,7 @@ function createTcpRuntime(options={}){
   async function close(payload={}){return closeSession(payload.sessionId);}
   function closeAll(){for(const id of [...sessions.keys()])closeSession(id);}
 
-  return Object.freeze({open,exchange,close,closeAll});
+  return Object.freeze({open,exchange,close,closeAll,sessionCount:()=>sessions.size});
 }
 
 module.exports={createTcpRuntime,resolveLocalAddress,resolveLocalCandidates};

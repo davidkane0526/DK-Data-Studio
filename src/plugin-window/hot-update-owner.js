@@ -16,6 +16,11 @@
     return {
       registerHotUpdateOwner:controller=>bridge.configureHotUpdateOwner(controller),
       readHotUpdateOwner,
+      readSourceHotUpdateConnectionReceipt(scope){
+        const owner=readHotUpdateOwner()?.owner,keys=['pluginId','ownerId','projectId','tabId','activityId','sessionId','documentGeneration','version'];
+        if(scope?.role!=='source'||!owner||!keys.every(k=>typeof owner[k]==='string'&&owner[k]&&owner[k]===scope.owner?.[k]))return null;
+        return bridge.readActivityHotUpdateConnectionReceipt?.(scope)||null;
+      },
       freezeHotUpdateOwner(){
         const element=body();
         if(!element||element.inert||!readHotUpdateOwner())return null;

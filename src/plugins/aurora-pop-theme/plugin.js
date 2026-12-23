@@ -412,5 +412,7 @@ DKDSPlugins.define({"id":"com.dkds.theme.aurora-pop","name":"Aurora Pop","versio
     }
   });
 
-  return {deactivate(){profile?.dispose?.();}};
+  // Static registration provider: no timers, device tasks, mutable command handlers or data writes.
+    let hotLease=null;
+    return {prepareMainHotUpdate(owner){if(hotLease||owner?.pluginId!==ctx.manifest.id||owner?.version!==ctx.manifest.version)return {ready:false};const ticket=hotLease={};return {ready:true,owner,release(){if(hotLease!==ticket)return false;hotLease=null;return true;}};},deactivate(){profile?.dispose?.();}};
 });

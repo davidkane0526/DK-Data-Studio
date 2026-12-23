@@ -222,7 +222,16 @@
     let liveDomain=null;
     let model=initialState();
     let workbench=null,waveSurface=null,resultSurface=null,waveTable=null,resultTable=null,segmentTable=null,presentation=null;
-    let mounted=false;
+    let mounted=false,hotLease=null,pendingOperations=0;
+    const hotBlocked=()=>!!hotLease||ctx.runtime?.hotUpdateStaged===true;
+    const admit=()=>{if(hotBlocked())throw new Error('Pulse sampler is paused for a plugin update.');};
+    async function operation(run){admit();pendingOperations++;try{return await run();}finally{pendingOperations--;}}
+    function prepareMainHotUpdate(owner){
+      const activeParams=model.channels[model.activeChannel].params;
+      const draft=mounted&&Object.keys(activeParams).some(key=>el[key]&&String(el[key].value)!==String(activeParams[key]));
+      if(hotBlocked()||pendingOperations||model.result||draft||owner?.pluginId!==manifest.id||owner?.version!==manifest.version)return {ready:false};
+      const token={};hotLease=token;return {ready:true,owner,release(){if(hotLease!==token)return false;hotLease=null;refreshSources();return true;}};
+    }
     const el={};
 
     const persistable=()=>({activeChannel:model.activeChannel,channels:model.channels,analysis:{...model.analysis},result:null});
@@ -254,6 +263,7 @@
     }
 
     function setChannel(payload={}){
+      admit();
       const next=String(payload?.value||payload?.channel||payload||'');
       if(!CHANNELS.includes(next))return model.activeChannel;
       if(payload?.currentParameters&&typeof payload.currentParameters==='object'){
@@ -265,6 +275,7 @@
       return next;
     }
     function setParameters(payload={}){
+      admit();
       const channel=CHANNELS.includes(String(payload?.channel||''))?String(payload.channel):model.activeChannel;
       const patch=payload?.value&&typeof payload.value==='object'?payload.value:(payload?.parameters&&typeof payload.parameters==='object'?payload.parameters:payload);
       const current=model.channels[channel].params,next={...current};
@@ -274,6 +285,7 @@
       return clone(next);
     }
     function generate(payload={}){
+      admit();
       const channel=CHANNELS.includes(String(payload?.channel||''))?String(payload.channel):model.activeChannel;
       try{
         const current=model.channels[channel].params;
@@ -283,16 +295,19 @@
       }catch(err){setStatus(err.message||String(err));throw err;}
     }
     function addSegment(payload={}){
+      admit();
       const channel=CHANNELS.includes(String(payload?.channel||''))?String(payload.channel):model.activeChannel;
       const ch=model.channels[channel];
       if(!ch.preview){setStatus('请先生成当前脉冲片段。');return false;}
       ch.segments.push(clone(ch.preview));ch.preview=null;model.result=null;if(mounted)renderAll();setStatus(`${channel} 已加入第 ${ch.segments.length} 个片段。`);return true;
     }
     function clearChannel(payload={}){
+      admit();
       const channel=CHANNELS.includes(String(payload?.channel||''))?String(payload.channel):model.activeChannel;
       const ch=model.channels[channel];ch.segments=[];ch.preview=null;model.result=null;if(mounted)renderAll();setStatus(`${channel} 已清空。`);return true;
     }
     function removeSegment(payload={}){
+      admit();
       const channel=CHANNELS.includes(String(payload?.channel||''))?String(payload.channel):model.activeChannel;
       const index=Number.isFinite(Number(payload?.index))?Number(payload.index):Number(payload);
       const ch=model.channels[channel];if(index<0||index>=ch.segments.length)return false;ch.segments.splice(index,1);model.result=null;if(mounted)renderAll();setStatus(`已删除 ${channel} 第 ${index+1} 个片段。`);return true;
@@ -313,6 +328,7 @@
     }
 
     function refreshSources(){
+      if(hotLease)return;
       const sources=ctx.data.sources.list();
       const old=model.analysis.sourceId;
       if(sources.length){
@@ -335,6 +351,7 @@
     }
 
     function setAnalysis(payload={}){
+      admit();
       const patch=payload?.value&&typeof payload.value==='object'?payload.value:payload;
       if(!patch||typeof patch!=='object')return clone(model.analysis);
       const allowed=['sourceId','timeKey','currentKey','trimLeft','trimRight','xMode','yMode'];
@@ -378,7 +395,7 @@
       return {schema:1,activeChannel:active,channels:Object.fromEntries(CHANNELS.map(channel=>[channel,{params:clone(model.channels[channel].params),segments:segmentRowsFor(channel),segmentCount:model.channels[channel].segments.length,hasPreview:!!model.channels[channel].preview,boundaryPoints:channelFinal(channel).time.length}])),active:{channel:active,params:clone(ch.params),segments:segmentRowsFor(active),segmentCount:ch.segments.length,hasPreview:!!ch.preview,boundaryPoints:final.time.length},waveform:{totalRows:merged.length,rows:clone(merged.slice(0,5000)),curves:CHANNELS.map(channel=>({id:`pulse-sampler-${channel.toLowerCase()}`,label:channel,points:stepPoints(channelData[channel].time,channelData[channel].voltage)})).filter(row=>row.points.length)},source,analysis:{...clone(model.analysis),sourceId:source.activeId,timeKey:source.timeKey,currentKey:source.currentKey},result};
     }
 
-    async function runExtraction(payload={}){
+    async function runExtraction(payload={}){return operation(async()=>{
       try{
         if(payload?.analysis&&typeof payload.analysis==='object')model.analysis={...model.analysis,...payload.analysis};
         else if(mounted)model.analysis={...model.analysis,timeKey:el.timeColumn.value,currentKey:el.currentColumn.value,trimLeft:el.trimLeft.value,trimRight:el.trimRight.value};
@@ -393,7 +410,7 @@
         model.result={...result,channel:model.activeChannel,sourceId:src.artifactId};if(mounted)renderAll();
         setStatus(`提取完成：匹配 ${result.matched}/${result.totalPulse} 个脉冲边界，得到 ${result.readCurrent.length} 个读取点和 ${result.pulseCurrent.length} 个脉冲点。`);
       }catch(err){if(err?.name==='AbortError')return;model.result=null;if(mounted)renderAll();setStatus(err.message||String(err));}
-    }
+    });}
 
     function currentXY(){
       const r=model.result;if(!r)return {x:[],y:[],xLabel:'X',yLabel:'Current'};
@@ -423,17 +440,17 @@
       for(let i=0;i<n;i++)lines.push([i<r.readCurrent.length?i+1:'',r.readVoltage[i]??'',r.readCurrent[i]??'',i<r.pulseCurrent.length?i+1:'',r.pulseVoltage[i]??'',r.pulseCurrent[i]??''].join(','));
       return lines.join('\n');
     }
-    async function downloadText(name,text){
+    async function downloadText(name,text){return operation(async()=>{
       if(!text){setStatus('当前没有可导出的数据。');return false;}
       const ok=await ctx.io.saveText({defaultName:name,content:text,filters:[{name:'CSV',extensions:['csv']}],source:`plugin:${manifest.id}:csv-export`});
       if(ok)setStatus(`已导出 ${name}。`);return !!ok;
-    }
-    async function copyResult(){
+    });}
+    async function copyResult(){return operation(async()=>{
       if(resultTable){const ok=await resultTable.copyVisibleTable({includeHeader:true});setStatus(ok?'结果表已复制。':'复制结果表失败。');return !!ok;}
       const result=resultPresentation();if(!result.available){setStatus('当前没有结果表。');return false;}
       const lines=[[ '#',result.xLabel,result.yLabel ].join('\t'),...result.rows.map(row=>[row.index,row.x,row.y].join('\t'))];
       const ok=await ctx.io.clipboard.writeText(lines.join('\n'));setStatus(ok===false?'复制结果表失败。':'结果表已复制。');return ok!==false;
-    }
+    });}
 
     liveDomain=LiveDomain.create({
       snapshot:liveSnapshot,
@@ -446,7 +463,7 @@
 
     ctx.ui.activities.add({
       id:'pulse-sampler-tool',label:'脉冲与采样处理',contextLabel:'Pulse & Sampling',icon:'⌁',toolMenuIconName:'pulse-waveform',order:360,primary:true,openMode:'window',artifactHydration:'live',
-      description:'生成并组合 Vd/Vs/Vg 脉冲，按时间轴提取稳态读写电流。',onActivate:()=>{ctx.workspace.openPage('pulseSamplerToolPage');refreshSources();}
+      description:'生成并组合 Vd/Vs/Vg 脉冲，按时间轴提取稳态读写电流。',onActivate:()=>{if(hotBlocked())return;ctx.workspace.openPage('pulseSamplerToolPage');refreshSources();}
     });
 
     const page=ctx.ui.pages.add({id:'pulse-sampler-tool-page',pageId:'pulseSamplerToolPage',activity:'pulse-sampler-tool',label:'脉冲与采样处理',title:'脉冲与采样处理',toolbar:false,html:''});
@@ -460,7 +477,7 @@
     renderAll();
 
     ctx.ui.topWorkspace.register({id:'pulse-sampler-tool',activity:'pulse-sampler-tool',label:'脉冲与采样处理',icon:'⌁',layout:{mode:'native',root:{selector:'#pulseSamplerToolPage .dkds-plugin-workspace'},primary:{id:'main',role:'analysis-primary',presentationRole:'utility-primary',priority:100,collapsible:false},prime:[{id:'parameters',label:'参数',semanticKind:'panel',presentationPurpose:'parameters',presentationRole:'data-control',priority:96,collapsible:true}],sub:[]}});
-    const off=ctx.events.on('data:artifacts-changed',event=>{refreshSources();liveDomain?.notify?.('data:artifacts-changed',event);});
-    return{deactivate(){off?.();mounted=false;presentation?.dispose?.();presentation=null;waveSurface=resultSurface=waveTable=resultTable=segmentTable=workbench=null;}};
+    const off=ctx.events.on('data:artifacts-changed',event=>{if(hotBlocked())return;refreshSources();liveDomain?.notify?.('data:artifacts-changed',event);});
+    return{prepareMainHotUpdate,deactivate(){off?.();mounted=false;presentation?.dispose?.();presentation=null;waveSurface=resultSurface=waveTable=resultTable=segmentTable=workbench=null;}};
   });
 })();

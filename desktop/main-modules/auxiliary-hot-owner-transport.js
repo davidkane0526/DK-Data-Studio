@@ -2,7 +2,7 @@
 const crypto=require('node:crypto');
 const OWNER_FIELDS=['pluginId','ownerId','projectId','tabId','activityId','sessionId','documentGeneration','version'];
 const sameOwner=(a,b)=>!!a&&!!b&&OWNER_FIELDS.every(k=>typeof a[k]==='string'&&a[k]&&a[k]===b[k]);
-function create({bootstrapFor,isReady,expectedUrl,nonce=crypto.randomUUID,timeoutMs=2000}){
+function create({bootstrapFor,isReady,expectedUrl,nonce=crypto.randomUUID,timeoutMs=2000,dispatchWitness=null}){
  const documents=new WeakMap(),requests=new Map(),records=new Map();
  const expected=new URL(expectedUrl);
  function trusted(wc){
@@ -43,6 +43,8 @@ function create({bootstrapFor,isReady,expectedUrl,nonce=crypto.randomUUID,timeou
    if(row)return Promise.resolve(null);
    row={owner:scope,bootstrap:bootstrapFor(win),phase:'preparing',leaseId:null,request:null};records.set(win,row);
   }else if(!row||row.request||!sameOwner(row.owner,scope)||bootstrapFor(win)!==row.bootstrap||!row.leaseId||args.leaseId!==row.leaseId||(row.phase==='reconcile-required'&&method!=='release'))return Promise.resolve(null);
+  let witness=null;
+  if(dispatchWitness){try{witness=dispatchWitness(win,method,scope);}catch{}if(!witness){if(method==='prepare')records.delete(win);else row.phase='reconcile-required';return Promise.resolve(method==='prepare'?{ready:false,reason:'native-resources-busy'}:null);}}
   const requestId=nonce();row.request=requestId;
   return new Promise(resolve=>{
    const pending={win,row,method,resolve,expired:false,timer:null};
@@ -52,7 +54,7 @@ function create({bootstrapFor,isReady,expectedUrl,nonce=crypto.randomUUID,timeou
     pending.expired=true;row.phase='reconcile-required';resolve(null);
    },timeoutMs);
    requests.set(requestId,pending);
-   try{win.webContents.send('windows:activityHotOwnerRequest',{requestId,method,owner:scope,checkpointIdle:true,args:{...args,owner:scope}});}
+   try{win.webContents.send('windows:activityHotOwnerRequest',{requestId,method,owner:scope,checkpointIdle:true,witness,args:{...args,owner:scope}});}
    catch{clearTimeout(pending.timer);requests.delete(requestId);row.request=null;row.phase='reconcile-required';resolve(null);}
   });
  }

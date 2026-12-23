@@ -18,6 +18,7 @@ function isolatedSession(session,root){
   }catch{}
   callback({cancel:!allow});
  });
+ session.on?.('will-download',event=>event.preventDefault());
  session.setPermissionRequestHandler((_wc,_permission,callback)=>callback(false));
  session.setPermissionCheckHandler(()=>false);
 }

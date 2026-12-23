@@ -1,10 +1,13 @@
 (() => {
   async function mount(ctx,controller=null,views=null,adapter={}){
     const D=ctx.data.model,F=ctx.data.formula,Commands=ctx.modules.require('command-runtime');
-    const dom=ctx.ui.dom;
+    const hot=controller?.hotUpdate;
+    if(!hot)throw Error('Data Center hot-update admission unavailable.');
+    const baseDom=ctx.ui.dom,dom={...baseDom,on:(target,event,fn,options)=>baseDom.on(target,event,hot.wrap(fn),options),delegate:(target,event,selector,fn,options)=>baseDom.delegate(target,event,selector,hot.wrap(fn),options)};
     const sharedViews=views||window.DKDSPluginModules.get('builtin.data-center','shared-views')?.create?.(controller)||null;
     const stateStore=controller?.store;
     if(!stateStore)throw new Error('Data Center Controller state store is unavailable.');
+    const setArtifactAssignments=hot.wrap(setArtifactAssignmentsImpl),toggleAssignmentForArtifacts=hot.wrap(toggleAssignmentForArtifactsImpl),removeActiveSource=hot.wrap(removeActiveSourceImpl),renameArtifact=hot.wrap(renameArtifactImpl),setArtifactsExcluded=hot.wrap(setArtifactsExcludedImpl),toggleArtifactExcluded=hot.wrap(toggleArtifactExcludedImpl),deleteArtifacts=hot.wrap(deleteArtifactsImpl),deleteArtifact=hot.wrap(deleteArtifactImpl),exportActiveTableCsv=hot.wrap(exportActiveTableCsvImpl),runWorkflow=hot.wrap(runWorkflowImpl);
     const sourceCapability=ctx.data.sources;
     const historyCapability=ctx.capabilities?.proxy?.('core.project-history')||null;
     let state=controller.getState();
@@ -18,12 +21,13 @@
     ctx.ui.activities.add({
       id:'data-center',label:'数据中心',contextLabel:'数据中心',icon:'▦',order:20,openMode:'window',navigation:'system',artifactHydration:'live',
       description:'标准数据对象、公式、Workflow / Recipe 与来源链',
-      onActivate:()=>ctx.workspace.openPage(page?.id||'builtin-data-center-data-center-page')
+      onActivate:()=>hot.held()?false:ctx.workspace.openPage(page?.id||'builtin-data-center-data-center-page')
     });
 
-    const formulaSchema=Commands.installFormula(ctx,{model:D,formula:F});
+    const registerProvider=(registry,id,spec)=>registry.register(id,{...spec,run:(...args)=>hot.run(spec.run,...args)});
+    const formulaSchema=Commands.installFormula(ctx,{model:D,formula:F,hot});
 
-    ctx.workflow.processors.register('table.select-columns',{
+    registerProvider(ctx.workflow.processors,'table.select-columns',{
       name:'选择列',description:'只保留指定列，生成新的 DataTable。',inputKinds:['data.table'],outputKinds:['data.table'],
       parameterSchema:{fields:[{id:'columns',type:'columns',label:'保留列',required:true,description:'可多选；列顺序按原表保持。'}]},
       run({inputs,parameters}){
@@ -34,7 +38,7 @@
       }
     });
 
-    ctx.workflow.processors.register('table.finite-rows',{
+    registerProvider(ctx.workflow.processors,'table.finite-rows',{
       name:'有限值筛选',description:'根据指定列删除 NaN/Infinity 行。',inputKinds:['data.table'],outputKinds:['data.table'],
       parameterSchema:{fields:[
         {id:'columns',type:'columns',label:'检查列',required:true},
@@ -49,7 +53,7 @@
       }
     });
 
-    ctx.workflow.analyzers.register('table.summary',{
+    registerProvider(ctx.workflow.analyzers,'table.summary',{
       name:'列统计摘要',description:'计算数值列的 count / min / max / mean / median / std。',inputKinds:['data.table'],outputKinds:['result.analysis'],parameterSchema:{fields:[{id:'columns',type:'columns',label:'统计列',required:false,description:'留空时分析全部数值列。'}]},
       run({inputs,parameters}){
         const table=inputs.table||inputs.input||Object.values(inputs)[0];
@@ -72,12 +76,12 @@
     });
 
     const presentation=sharedViews?.attach?.(ctx,page,{
-      refresh:()=>renderAllUi(),runWorkflow:()=>runWorkflow(),
+      refresh:hot.wrap(()=>renderAllUi()),runWorkflow:()=>runWorkflow(),
       chartFileStem:()=>`data_center_${state.chart.provider||'chart'}`,chartCsv:()=>''
     })||null;
     if(!presentation?.workbench)throw new Error('Data Center Unit presentation did not provide PluginWorkspace.');
     const workbench=presentation.workbench,artifactListUnit=presentation.artifactListUnit||null,artifactListEl=artifactListUnit?.element||presentation.artifactList||$('#dcArtifactList');
-    const chartRuntime=chartRuntimeModule.create(ctx,{controller,presentation,query:$,getState:()=>state,renewChartHost:()=>presentation.renewChartHost(),currentOutputArtifact,page:()=>page,onStateChange:reason=>domain?.notify?.(reason),mountParameterForm:(host,schema,options)=>presentation.mountParameterForm(host,schema,options)});
+    const chartRuntime=chartRuntimeModule.create(ctx,{controller,hot,presentation,query:$,getState:()=>state,renewChartHost:()=>presentation.renewChartHost(),currentOutputArtifact,page:()=>page,onStateChange:reason=>domain?.notify?.(reason),mountParameterForm:(host,schema,options)=>presentation.mountParameterForm(host,schema,options)});
 
     ctx.ui.topWorkspace.register({
       id:'data-center',activity:'data-center',label:'数据中心',icon:'▦',
@@ -95,7 +99,7 @@
         ['dc-export-chart-png','数据中心图形预览 · PNG',30,chartRuntime.exportPng,()=>hasActiveTable()&&(chartRuntime.hasPreview()||chartRuntime.canPrepare())],
         ['dc-copy-provenance','当前数据对象 · 复制来源链 JSON',50,()=>ctx.io.clipboard.writeText(JSON.stringify(activeArtifact()?.provenance||[],null,2)),hasActiveArtifact]
       ];
-      for(const [id,label,order,onClick,availability] of menuRows)ctx.ui.menus.add({id,menu:'export',label,activity:'data-center',order,onClick,availability,nativeCopy:id==='dc-copy-provenance'?'clipboard':undefined});
+      for(const [id,label,order,onClick,availability] of menuRows)ctx.ui.menus.add({id,menu:'export',label,activity:'data-center',order,onClick:hot.wrap(onClick),availability:()=>!hot.blocked()&&availability(),nativeCopy:id==='dc-copy-provenance'?'clipboard':undefined});
     }
 
     // Chart PRIME / PlotView ownership is provided by unit-presentation.js.
@@ -139,12 +143,12 @@
     function clearVisibleArtifactSelection(){selectionRuntime.clear();artifactSelectionView?.refresh?.({reveal:false});return true;}
     function renderAssignmentFilter(){const select=$('#dcAssignmentFilter');if(!select)return;const targets=assignmentTargets(),value=assignmentFilter;dom.html(select,'<option value="all">全部用途</option><option value="unassigned">仅数据中心</option>'+targets.map(row=>`<option value="${esc(row.id)}">${esc(row.icon||'◇')} ${esc(row.label||row.name||row.id)}</option>`).join(''));select.value=[...select.options].some(option=>option.value===value)?value:'all';assignmentFilter=select.value;}
     function expandedAssignments(a,targets=assignmentTargets()){const raw=artifactAssignments(a)||[];return raw.includes('*')?targets.filter(row=>row.explicit!==true).map(row=>String(row.id)):raw.slice();}
-    async function setArtifactAssignments(rows,ids){
+    async function setArtifactAssignmentsImpl(rows,ids){
       const eligible=normalizeArtifactRows(rows).filter(a=>isImportedSource(a)&&sourceCapability?.setAssignments);if(!eligible.length)return false;
       for(const a of eligible){const ref=sourceRef(a);if(!ref.path&&!ref.sourcePath&&!ref.artifactId)continue;await sourceCapability.setAssignments(ref,ids);}
       renderAllUi();ctx.status.set(eligible.length>1?`已更新 ${eligible.length} 个选中源数据的数据用途。`:'已更新数据用途。');return true;
     }
-    async function toggleAssignmentForArtifacts(rows,targetId){
+    async function toggleAssignmentForArtifactsImpl(rows,targetId){
       const targets=assignmentTargets(),eligible=normalizeArtifactRows(rows).filter(a=>isImportedSource(a)&&sourceCapability?.setAssignments);if(!eligible.length)return false;
       const id=String(targetId),allSelected=eligible.every(a=>expandedAssignments(a,targets).includes(id));
       for(const a of eligible){const expanded=expandedAssignments(a,targets),next=allSelected?expanded.filter(value=>value!==id):[...new Set([...expanded,id])];await sourceCapability.setAssignments(sourceRef(a),next);}
@@ -162,7 +166,7 @@
     function sourceRef(a){return {artifactId:String(a?.id||''),path:String(a?.metadata?.seriesPath||a?.id||''),sourcePath:String(a?.source?.path||'')};}
     function isExcluded(a){return !!a&&a.metadata?.excluded===true;}
     function renderDataAction(a=activeArtifact()){const button=$('#dcDataActionsBtn');if(!button)return;button.disabled=!a;button.title=a?'编辑标签、用途、排除状态或删除当前数据对象':'请选择数据对象';}
-    async function removeActiveSource(target=activeArtifact()){
+    async function removeActiveSourceImpl(target=activeArtifact()){
       const a=target;
       if(!isImportedSource(a)||!sourceCapability?.remove){ctx.status.set('当前选择不是可移除的导入源数据。');return false;}
       const ref=sourceRef(a);
@@ -176,21 +180,21 @@
         return count>0;
       }catch(err){ctx.status.set(`移除源数据失败：${err.message||err}`);return false;}
     }
-    async function renameArtifact(a=activeArtifact(),providedName=undefined){
+    async function renameArtifactImpl(a=activeArtifact(),providedName=undefined){
       if(!a)return false;const label=providedName===undefined?await ctx.ui.dialogs.prompt({title:'修改数据标签',inputLabel:'数据标签',value:String(a.name||''),confirmLabel:'保存'}):providedName;if(label===null||label===undefined)return false;const name=String(label||'').trim();if(!name)return false;
       if(isImportedSource(a)&&sourceCapability?.rename){await sourceCapability.rename(sourceRef(a),name);}
       else{const current=ctx.data.artifacts.get?.(a.id);if(!current){ctx.status.set('当前数据对象已不存在。');return false;}const next={...D.deepClone(current),name};if(historyCapability?.commitArtifactMutation)await historyCapability.commitArtifactMutation({label:`修改数据标签 · ${name}`,before:{upserts:[D.deepClone(current)],removedIds:[]},after:{upserts:[next],removedIds:[]}});else ctx.data.artifacts.upsert(next);}
       state.activeArtifactId=a.id;renderAllUi();ctx.status.set(`数据标签已修改为：${name}`);return true;
     }
-    async function setArtifactsExcluded(rows,value){
+    async function setArtifactsExcludedImpl(rows,value){
       const selectedRows=normalizeArtifactRows(rows);if(!selectedRows.length)return false;const next=!!value;
       const imported=selectedRows.filter(a=>isImportedSource(a)&&sourceCapability?.setExcluded),local=selectedRows.filter(a=>!imported.includes(a));
       for(const a of imported)await sourceCapability.setExcluded(sourceRef(a),next);
       if(local.length){const fullLocal=local.map(a=>ctx.data.artifacts.get?.(a.id)).filter(Boolean),before=fullLocal.map(D.deepClone),after=fullLocal.map(a=>({...D.deepClone(a),metadata:{...(a.metadata||{}),excluded:next}}));if(historyCapability?.commitArtifactMutation)await historyCapability.commitArtifactMutation({label:`${next?'排除':'恢复'} ${local.length} 个数据对象`,before:{upserts:before,removedIds:[]},after:{upserts:after,removedIds:[]}});else ctx.data.artifacts.batch?.(api=>after.forEach(row=>api.upsert?.(row)));}
       state.activeArtifactId=selectedRows.at(-1)?.id||state.activeArtifactId;renderAllUi();ctx.status.set(`${next?'已排除':'已恢复'} ${selectedRows.length} 个选中数据对象。`);return true;
     }
-    async function toggleArtifactExcluded(a=activeArtifact()){if(!a)return false;return setArtifactsExcluded([a],!isExcluded(a));}
-    async function deleteArtifacts(rows,{confirm=true}={}){
+    async function toggleArtifactExcludedImpl(a=activeArtifact()){if(!a)return false;return setArtifactsExcluded([a],!isExcluded(a));}
+    async function deleteArtifactsImpl(rows,{confirm=true}={}){
       const selectedRows=normalizeArtifactRows(rows);if(!selectedRows.length)return false;
       if(confirm){const label=selectedRows.length===1?`“${selectedRows[0].name||selectedRows[0].id}”`:`选中的 ${selectedRows.length} 个数据对象`;const confirmed=await ctx.ui.dialogs.confirm({title:selectedRows.length===1?'删除数据对象':'删除选中数据',message:`删除${label}？派生后代也会一并删除。`,confirmLabel:'删除',destructive:true});if(!confirmed)return false;}
       const imported=selectedRows.filter(isImportedSource),localRoots=selectedRows.filter(a=>!isImportedSource(a));
@@ -199,7 +203,7 @@
       if(currentLocal.length){const removeMap=new Map();for(const root of currentLocal){const lineage=ctx.data.artifacts.lineage?.(root.id);for(const row of [...(lineage?.descendants||[]),root])if(row?.id)removeMap.set(String(row.id),row);}const removed=[...removeMap.values()],ids=[...removeMap.keys()];if(historyCapability?.commitArtifactMutation)await historyCapability.commitArtifactMutation({label:`删除 ${currentLocal.length} 个数据对象`,before:{upserts:removed.map(D.deepClone),removedIds:[]},after:{upserts:[],removedIds:ids}});else ctx.data.artifacts.batch?.(api=>{for(const id of ids.slice().reverse())api.remove?.(id);});}
       controller?.clearSelection?.({source:'data-center-delete-selection'});state.activeArtifactId='';selectionRuntime.setAnchor('');lastExecution=null;renderAllUi();ctx.status.set(`已删除 ${selectedRows.length} 个选中数据对象。`);return true;
     }
-    async function deleteArtifact(a=activeArtifact()){return deleteArtifacts(a?[a]:[],{confirm:true});}
+    async function deleteArtifactImpl(a=activeArtifact()){return deleteArtifacts(a?[a]:[],{confirm:true});}
     function dataActionItems(target=activeArtifact()){
       const rows=normalizeArtifactRows(target);if(!rows.length)return [];const single=rows.length===1,allExcluded=rows.every(isExcluded),count=rows.length;
       return [
@@ -215,9 +219,7 @@
     }
     function provider(type,id){const list=type==='processor'?ctx.workflow.processors.list():ctx.workflow.analyzers.list();return list.find(p=>p.id===id)||null;}
     function currentOutputArtifact(){const result=lastExecution?.outputs?.result;if(D.isArtifact(result)&&result.kind==='data.table')return result;if(lastExecution?.nodeResults){const candidates=Object.values(lastExecution.nodeResults).flatMap(v=>D.isArtifact(v)?[v]:v&&typeof v==='object'?Object.values(v).filter(D.isArtifact):[]).filter(a=>a.kind==='data.table');if(candidates.length)return candidates.at(-1);}return activeArtifact();}
-    function csvCell(value,column,single){const text=Number.isNaN(value)&&D.COLUMN_BUFFER_DTYPES.includes(column?.dtype)?'':String(value??'');if(single&&text==='')return '""';return /[",\n\r]/.test(text)?`"${text.replace(/"/g,'""')}"`:text;}
-    function activeTableCsv(){const table=currentOutputArtifact();if(!table||table.kind!=='data.table')throw new Error('当前没有可导出的 DataTable。');const columns=Array.isArray(table.columns)?table.columns:[];if(!columns.length)throw new Error('当前 DataTable 没有列。');const rows=[columns.map(c=>csvCell(c.name||c.key||'column')).join(',')];for(let r=0;r<Number(table.rowCount||0);r++)rows.push(columns.map(c=>csvCell(c.values?.[r],c,columns.length===1)).join(','));return {table,text:rows.join('\n')};}
-    async function exportActiveTableCsv(){const {table,text}=activeTableCsv(),stem=String(table.name||'').trim().replace(/[\\/:*?"<>|]+/g,'_').replace(/(?:\.csv)+$/i,'')||'data_table';const saved=await ctx.io.saveCsv(text,`${stem}.csv`);return reportCsvSave(ctx.status,saved);}
+    const exportActiveTableCsvImpl=()=>ctx.modules.require('table-csv').exportTable(ctx,currentOutputArtifact());
 
     function syncArtifactChecks(){const s=selectionRuntime.selectedIds();for(const i of Array.from(artifactListEl?.querySelectorAll?.('.dc-artifact-item')||[])){const c=dom.query('.dc-artifact-check',i);if(c)c.checked=s.has(String(i.dataset.artifactId||''));}}
     function renderArtifacts(){
@@ -258,7 +260,7 @@
       quickPanel=presentation.mountParameterForm(host,formulaSchema,{value:{name:'Derived',formula:a.columns.some(c=>c.key==='Vd')&&a.columns.some(c=>c.key==='Id')?'abs(Vd / Id)':'abs('+a.columns[0].key+')',unit:'',role:'derived',replace:false},context:{table:a},layoutOwner:'host',onChange:()=>domain?.notify?.('formula-parameters')});
       presentation.renderFormulaRefs(a.columns.map(c=>({key:c.key})));
     }
-    const formulaCommandId=Commands.register(ctx,{model:D,projectSignal,activeMeta,panel:()=>quickPanel,onOutput:(out,exec)=>{state.activeArtifactId=out.id;lastExecution=exec;ctx.status.set(`已生成派生 DataTable：${out.name}`);renderAllUi();}});
+    const formulaCommandId=Commands.register(ctx,{model:D,hot,projectSignal,activeMeta,panel:()=>quickPanel,onOutput:(out,exec)=>{state.activeArtifactId=out.id;lastExecution=exec;ctx.status.set(`已生成派生 DataTable：${out.name}`);renderAllUi();}});
 
     function refreshProviderSelect(){const type=$('#dcStepType')?.value||'processor',select=$('#dcProviderSelect');if(!select)return;const rows=type==='processor'?ctx.workflow.processors.list():ctx.workflow.analyzers.list();dom.html(select,rows.map(p=>`<option value="${esc(p.id)}">${esc(p.name||p.id)}</option>`).join(''));}
     function renderSteps(){
@@ -280,11 +282,11 @@
     const renderChart=options=>chartRuntime.render(options);
     const scheduleChartPreview=reason=>chartRuntime.schedule(reason);
     function switchTab(tab){activeTool=['formula','workflow','provenance'].includes(String(tab))?String(tab):'formula';for(const name of ['formula','workflow','provenance']){$(`#dc${name[0].toUpperCase()+name.slice(1)}Pane`)?.classList.toggle('hidden',name!==activeTool);}$$('[data-dc-tab]').forEach(b=>{const selected=b.dataset.dcTab===activeTool;b.classList.toggle('selected',selected);b.setAttribute('aria-selected',selected?'true':'false');});if(activeTool==='provenance')renderProvenance();domain?.notify?.('active-tool');}
-    function renderAllUi(){renderArtifacts();renderPreview();renderFormula();refreshProviderSelect();renderSteps();renderSavedRecipes();renderProvenance();renderChartControls();scheduleChartPreview('auto');domain?.notify?.('render-all');}
+    function renderAllUi(){if(hot.held())return;renderArtifacts();renderPreview();renderFormula();refreshProviderSelect();renderSteps();renderSavedRecipes();renderProvenance();renderChartControls();scheduleChartPreview('auto');domain?.notify?.('render-all');}
     let artifactSelectionView=null;
     const domainBridge=ctx.modules.require('live-domain-bridge');
     if(!domainBridge?.create)throw new Error('Data Center live domain bridge unavailable.');
-    domain=domainBridge.create(ctx,{model:D,controller,getState:()=>state,selectionRuntime,chartRuntime,
+    domain=domainBridge.create(ctx,{model:D,controller,hot,getState:()=>state,selectionRuntime,chartRuntime,
       getFilters:()=>({assignment:assignmentFilter,lineage:lineageFilter,field:fieldFilter}),
       setFilters:value=>{if(value.assignment!==undefined)assignmentFilter=String(value.assignment||'all');if(value.lineage!==undefined)lineageFilter=String(value.lineage||'all');if(value.field!==undefined)fieldFilter=String(value.field||'');},
       getMultiSelect:()=>multiSelectMode,setMultiSelect:value=>{multiSelectMode=!!value;},getActiveTool:()=>activeTool,getWorkflowStatus:()=>workflowStatus,getFormulaValue:()=>formulaValue(),getQuickPanel:()=>quickPanel,getStepPanels:()=>stepPanels,getArtifactSelectionView:()=>artifactSelectionView,
@@ -292,16 +294,21 @@
       renderAllUi,renderArtifacts,renderSteps,syncArtifactChecks,selectAllVisibleArtifacts,invertVisibleArtifactSelection,clearVisibleArtifactSelection,renameArtifact,setArtifactAssignments,toggleAssignmentForArtifacts,setArtifactsExcluded,deleteArtifacts,exportActiveTableCsv,switchTab,addStep,runWorkflow,saveRecipe,loadRecipe,formulaCommandId,
       setLastExecution:value=>{lastExecution=value;},setActiveArtifactId:value=>{state.activeArtifactId=value;},query:$
     });
-    artifactSelectionView=controller?.interaction?.bindView?.('data-center-artifacts',artifactListEl,{selector:'.dc-artifact-item',itemVariant:'row',itemKey:el=>el.dataset.artifactId||el.dataset.selectionKey,entityLinked:true,revealFocus:true,onActivate:({event,element})=>{
+    artifactSelectionView=controller?.interaction?.bindView?.('data-center-artifacts',artifactListEl,{selector:'.dc-artifact-item',itemVariant:'row',itemKey:el=>el.dataset.artifactId||el.dataset.selectionKey,entityLinked:true,revealFocus:true,onActivate:hot.wrap(({event,element})=>{
       const id=String(element.dataset.artifactId||''),rows=artifacts(),a=rows.find(row=>String(row.id)===id);if(!a)return;if(multiSelectMode){selectionRuntime.activate(a,rows,{ctrlKey:true,metaKey:false,shiftKey:false});artifactSelectionView?.refresh?.({reveal:false});syncArtifactChecks();return;}state.activeArtifactId=a.id;lastExecution=null;selectionRuntime.activate(a,rows,event||{});renderAllUi();
-    }});
+    })});
     const offArtifactSelectionChecks=controller?.interaction?.subscribe?.(()=>syncArtifactChecks(),{immediate:true});
     const artifactContextBehavior=ctx.ui.interactionBehaviors?.create?.('data-center-artifact-context',{bindings:[{id:'data-center.artifact.context',gesture:'context',target:'artifact',intent:'context-menu',contextActions:context=>dataActionItems(contextArtifacts(context.artifact))}]});
-    artifactContextBehavior?.bind?.(artifactListEl,{selector:'.dc-artifact-item',gestures:['context'],target:'artifact',targetId:({element})=>String(element.dataset.artifactId||''),payload:({element})=>({artifact:ctx.data.artifacts.get(String(element.dataset.artifactId||''))}),beforeRoute:({input})=>{const a=input.payload?.artifact;if(!a)return;state.activeArtifactId=a.id;lastExecution=null;selectionRuntime.focusContext(a);artifactSelectionView?.refresh?.({reveal:false});}});
+    artifactContextBehavior?.bind?.(artifactListEl,{selector:'.dc-artifact-item',gestures:['context'],target:'artifact',targetId:({element})=>String(element.dataset.artifactId||''),payload:({element})=>({artifact:ctx.data.artifacts.get(String(element.dataset.artifactId||''))}),beforeRoute:hot.wrap(({input})=>{const a=input.payload?.artifact;if(!a)return;state.activeArtifactId=a.id;lastExecution=null;selectionRuntime.focusContext(a);artifactSelectionView?.refresh?.({reveal:false});})});
 
     const artifactPane=presentation.objects?.element||$('.dc-artifact-pane');
     selectionRuntime.bindPaneShortcuts({dom,page,pane:artifactPane,list:artifactListEl,onSelectAll:selectAllVisibleArtifacts,onInvert:invertVisibleArtifactSelection,onClear:clearVisibleArtifactSelection});
-    dom.on($('#dcMultiSelectBtn'),'click',()=>{multiSelectMode=!multiSelectMode;renderArtifacts();artifactSelectionView?.refresh?.({reveal:false});domain?.notify?.('multi-select');});
+    function setMultiSelectPresentation(next=!multiSelectMode){
+      if(next===multiSelectMode)return true;
+      multiSelectMode=next;renderArtifacts();artifactSelectionView?.refresh?.({reveal:false});domain?.notify?.('multi-select');
+      return true;
+    }
+    dom.on($('#dcMultiSelectBtn'),'click',()=>setMultiSelectPresentation());
     dom.on($('#dcSelectAllBtn'),'click',()=>selectAllVisibleArtifacts());
     dom.on($('#dcInvertSelectionBtn'),'click',()=>invertVisibleArtifactSelection());
     dom.on($('#dcClearSelectionBtn'),'click',()=>clearVisibleArtifactSelection());
@@ -345,7 +352,7 @@
       if(stage!=='idle')status.classList.add(stage);
       status.textContent=text;
     }
-    async function runWorkflow(){
+    async function runWorkflowImpl(){
       const a=activeArtifact();
       if(!a){ctx.status.set('请选择输入 DataTable。');return;}
       const signal=projectSignal();
@@ -414,16 +421,7 @@
     invalidateArtifactCaches();
     renderAllUi();
 
-    return {domain,presentation,deactivate(){offState?.();invalidateProjectRuns();offArtifactSelectionChecks?.();artifactSelectionView?.dispose?.();quickPanel?.destroy?.();stepPanels.forEach(h=>h?.destroy?.());chartRuntime.dispose?.();presentation?.dispose?.();}};
-  }
-  function reportCsvSave(status,saved){
-    // The desktop/web bridge can acknowledge the export without returning a
-    // name. An Android document URI is opaque, not a display name.
-    const path=typeof saved==='string'?saved:'';
-    if(saved!==true&&!path.trim()){status.set('未导出 CSV。');return false;}
-    const name=/^[a-z][\w+.-]*:\/\//i.test(path)?'':path.split(/[\\/]/).pop();
-    status.set(`已导出 ${name||'CSV'}。`);
-    return true;
+    return {domain,presentation,prepareMainHotUpdate:owner=>hot.prepare(owner,()=>workflowStatus.state!=='running'&&chartRuntime.hotUpdateIdle()),deactivate(){offState?.();invalidateProjectRuns();offArtifactSelectionChecks?.();artifactSelectionView?.dispose?.();quickPanel?.destroy?.();stepPanels.forEach(h=>h?.destroy?.());chartRuntime.dispose?.();presentation?.dispose?.();}};
   }
   window.DKDSPluginModules.define('builtin.data-center','feature-runtime',Object.freeze({mount}));
 })();

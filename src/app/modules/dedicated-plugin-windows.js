@@ -6,7 +6,7 @@ const style=createOwner('app.dedicated-plugin-windows','runtime-dedicated-window
 const {copyTextToClipboard, hideLanWebPanel, pushArtifactDeltaToActivityWindows, setStatus, showLanWebPanel, snapshotArtifactRows}=require('./foundation');
 let deps=null,mainCandidateRuntime=null;
 const mainCandidateStaged=()=>mainCandidateRuntime?.staged()===true;
-const assertMainCandidateWritable=()=>mainCandidateRuntime?.assertWritable();
+const assertMainCandidateWritable=()=>{if(state.mainHotUpdateHeld||state.mainHotUpdateStaged)throw Error('Main workspace update in progress.');return mainCandidateRuntime?.assertWritable();};
 function configure(next){deps=next;return module.exports;}
 const activeProjectTab=(...args)=>deps.projectTabs.activeProjectTab(...args);
 const captureActiveProjectTab=(...args)=>deps.projectTabs.captureActiveProjectTab(...args);
@@ -393,7 +393,9 @@ async function initializePluginArchitecture(candidate=null){
     ...(window.electronAPI?.configureMainHotUpdateOwner?{
       registerMainHotUpdateOwner:controller=>window.electronAPI.configureMainHotUpdateOwner(controller),
       readMainHotUpdateOwner:()=>window.electronAPI.currentMainHotUpdateOwner?.()||null,
-      freezeMainHotUpdate:()=>{if(document.body.inert)return null;document.body.inert=true;return()=>{document.body.inert=false;};}
+      readSourceHotUpdateConnectionReceipt:scope=>window.electronAPI.readMainHotUpdateConnectionReceipt?.(scope)||null,
+      readMainHotUpdateConnectivityReceipt:scope=>window.electronAPI.readMainHotUpdateConnectivityReceipt?.(scope)||null,
+      freezeMainHotUpdate:()=>{if(document.body.inert||state.mainHotWorkspaceOperations||state.importDraft?.loading||state.importDraft?.fileDialogOpen)return null;state.mainHotUpdateHeld=true;document.body.inert=true;return()=>{state.mainHotUpdateHeld=false;document.body.inert=false;};}
     }:{}),
     captureDeferredPluginBaseline:(tab,id)=>deps.projectTabs.captureDeferredPluginBaseline(tab,id),
     restoreProjectIdentity:(id,tabId)=>deps.projectTabs.restoreProjectIdentity(id,tabId),
@@ -630,12 +632,12 @@ async function initializePluginArchitecture(candidate=null){
   configureAutomationTests();
 
   const visualClosure=new URLSearchParams(window.location.search).get('dkdsAutomation')==='visual-closure';
-  await window.DKDSPlugins.loadBuiltinEntries(undefined,{startupOnly:!visualClosure});
+  await window.DKDSPlugins.loadBuiltinEntries(undefined,{startupOnly:!visualClosure&&!candidate});
   // A selected external Theme provider or SUPER must be available before Core
   // resolves first-frame visual/presentation state. Built-in profiles avoid this
   // scan entirely; remaining external packages stay deferred until after paint.
-  if(visualClosure||window.DKDSPlugins.startupRequiresExternal?.())await window.DKDSPlugins.loadExternalEntries?.();
-  const activated=visualClosure
+  if(visualClosure||candidate||window.DKDSPlugins.startupRequiresExternal?.())await window.DKDSPlugins.loadExternalEntries?.();
+  const activated=visualClosure||candidate
     ?await window.DKDSPlugins.activateAll()
     :await (window.DKDSPlugins.activateStartup?.()||window.DKDSPlugins.activateAll());
   console.info('[DKDS plugins] activated',activated);

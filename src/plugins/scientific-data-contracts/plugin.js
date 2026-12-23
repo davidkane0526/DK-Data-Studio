@@ -24,6 +24,8 @@
     ctx.data.types.register("science.resonance.fwhm",{"title":"FWHM","parent":"science.scalar","kind":"result","quantity":"width","shape":"scalar","unit":"V","tags":["resonance","width"]});
     ctx.data.types.register("science.ter.value",{"title":"TER","parent":"science.scalar","kind":"result","quantity":"ter","shape":"scalar","tags":["ter","transport"]});
     ctx.data.types.register("science.ter.matrix",{"title":"TER heatmap","parents":["science.scalar-field","result.matrix"],"kind":"result","quantity":"ter","shape":"matrix","tags":["ter","transport","heatmap"]});
-    return {deactivate(){}};
+    // Static registration provider: no timers, device tasks, mutable command handlers or data writes.
+    let hotLease=null;
+    return {prepareMainHotUpdate(owner){if(hotLease||owner?.pluginId!==ctx.manifest.id||owner?.version!==ctx.manifest.version)return {ready:false};const ticket=hotLease={};return {ready:true,owner,release(){if(hotLease!==ticket)return false;hotLease=null;return true;}};},deactivate(){}};
   });
 })();

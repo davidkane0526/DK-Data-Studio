@@ -41,6 +41,12 @@ function createMainBridge(ipcRenderer){
  return Object.freeze({
   configureMainHotUpdateOwner:controller=>owner.configureHotUpdateOwner(controller),
   currentMainHotUpdateOwner:()=>owner.currentHotUpdateOwner()?.owner||null,
+  readMainHotUpdateConnectivityReceipt:scope=>{
+   const initial=owner.currentHotUpdateOwner(),saved=initial?.witness?.connectivity;
+   if(scope?.role!=='main-connectivity'||!same(scope.owner,initial?.owner)||scope.provider?.pluginId!==saved?.provider?.pluginId||scope.provider?.version!==saved?.provider?.version)return null;
+   const current=()=>owner.currentHotUpdateOwner(),matches=w=>{const x=current()?.witness?.connectivity;return !!x&&same(x.owner,w?.owner)&&x.leaseId===w.leaseId&&x.resourceEpoch===w.resourceEpoch&&x.schema===w.schema&&x.provider?.pluginId===w.provider?.pluginId&&x.provider?.version===w.provider?.version&&Object.keys(x.counts||{}).length===Object.keys(w.counts||{}).length&&Object.keys(x.counts||{}).every(k=>x.counts[k]===w.counts?.[k]);};
+   return Object.freeze({readIdle:()=>matches(saved)?saved:null,verifyIdle:matches,canRelease:w=>matches(w)&&current()?.witness?.allowRelease===true,canRetire:()=>false});
+  },
   getMainHotUpdateBootstrap,currentMainHotUpdateCandidate:()=>candidate?.currentHotUpdateCandidate()||null,
   configureMainHotUpdateCandidate:(controller,published)=>candidate?.configureHotUpdateCandidate(controller,published)===true,
   isMainHotUpdatePublished:()=>candidate?.isHotUpdateCandidatePublished()===true,

@@ -77,13 +77,25 @@
     return {artifacts:[artifact]};
   }
 
-  function register(ctx){
+  function register(ctx,hot=null){
     // DataFlow only. Do not register an automatic importer in the Import Workbench.
     ctx.data.flow.importers.register(id,{title:'CSV table (explicit schema)',version,extensions:['csv'],outputKinds:['data.table'],
       metadata:{defaultDtype:'string',defaultUnit:'',publishes:false,limits,
         payload:'{text, name?, encoding?, columns?: [{header, key?, dtype?: "number" | "string", unit?}]}',
         result:'One detached table in artifacts[0]. Review, then use data.artifacts.upsert to publish.'},
-      run:payload=>read(ctx,payload)});
+      run:payload=>hot?hot.run(read,ctx,payload):read(ctx,payload)});
   }
-  window.DKDSPluginModules.define('builtin.data-center','table-csv',Object.freeze({register}));
+    function csvCell(D,value,column,single){const text=Number.isNaN(value)&&D.COLUMN_BUFFER_DTYPES.includes(column?.dtype)?'':String(value??'');if(single&&text==='')return '""';return /[",\n\r]/.test(text)?`"${text.replace(/"/g,'""')}"`:text;}
+    function activeTableCsv(D,table){if(!table||table.kind!=='data.table')throw new Error('当前没有可导出的 DataTable。');const columns=Array.isArray(table.columns)?table.columns:[];if(!columns.length)throw new Error('当前 DataTable 没有列。');const rows=[columns.map(c=>csvCell(D,c.name||c.key||'column')).join(',')];for(let r=0;r<Number(table.rowCount||0);r++)rows.push(columns.map(c=>csvCell(D,c.values?.[r],c,columns.length===1)).join(','));return {table,text:rows.join('\n')};}
+    async function exportTable(ctx,artifact){const {table,text}=activeTableCsv(ctx.data.model,artifact),stem=String(table.name||'').trim().replace(/[\\/:*?"<>|]+/g,'_').replace(/(?:\.csv)+$/i,'')||'data_table';const saved=await ctx.io.saveCsv(text,`${stem}.csv`);return reportCsvSave(ctx.status,saved);}
+  function reportCsvSave(status,saved){
+    // The desktop/web bridge can acknowledge the export without returning a
+    // name. An Android document URI is opaque, not a display name.
+    const path=typeof saved==='string'?saved:'';
+    if(saved!==true&&!path.trim()){status.set('未导出 CSV。');return false;}
+    const name=/^[a-z][\w+.-]*:\/\//i.test(path)?'':path.split(/[\\/]/).pop();
+    status.set(`已导出 ${name||'CSV'}。`);
+    return true;
+  }
+  window.DKDSPluginModules.define('builtin.data-center','table-csv',Object.freeze({register,exportTable}));
 })();

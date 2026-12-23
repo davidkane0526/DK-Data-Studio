@@ -13,7 +13,7 @@
         saveChartImage:(plotId,baseName,format)=>ctx.ui.scientificPlot.saveImage(plotId,baseName,format),
         scheduleSnapshot:()=>ctx.project.capture?.(),science:ctx.science,
         io:ctx.io,charts:ctx.ui.scientificPlot,dom:ctx.ui.dom,artifacts:pulseArtifacts,
-        detachSource:ref=>ctx.data.sources?.detach?.(ref),tasks:ctx.tasks
+        detachSource:ref=>ctx.data.sources?.detach?.(ref),tasks:ctx.tasks,hotUpdateStaged:()=>ctx.runtime.hotUpdateStaged===true
       });
       service=ownedRuntime?.service||service;
       service?.refreshSources?.();
@@ -21,6 +21,6 @@
     const controller=C.create(ctx,{service});const views=V.create(controller);
     const adapter=ctx.modules.require('super-layout');
     const runtime=await adapter.mount(ctx,controller,views);
-    return {...runtime,deactivate(){try{runtime?.deactivate?.();}finally{controller.dispose?.();ownedRuntime?.dispose?.();}}};
+    return {...runtime,prepareMainHotUpdate(owner){if(owner?.version!==ctx.manifest.version||!ownedRuntime)return {ready:false};return ownedRuntime.prepareMainHotUpdate(owner);},deactivate(){try{runtime?.deactivate?.();}finally{controller.dispose?.();ownedRuntime?.dispose?.();}}};
   });
 })();

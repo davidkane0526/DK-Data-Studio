@@ -5,6 +5,10 @@
     const {finiteNumber,nearlyEqual,formatNumber,csvCell,sanitizeLayout,heatmapCsv,resistanceCsv,maxVgCsv,maxVgArgCsv,maxVdCsv,maxVdArgCsv}=featureUtils;
     const dom=ctx.ui.dom;
     const T=controller;
+    let featureLease=null,featureOps=0,framePending=0;
+    const allowed=()=>!featureLease&&T.hotUpdateAllowed?.()!==false;
+    async function operation(run){if(!allowed())throw new Error('TER workbench is paused for a plugin update.');featureOps++;try{return await run();}finally{featureOps--;}}
+    function prepareMainHotUpdate(owner){if(!allowed()||featureOps||framePending||selectedTerPoint)return {ready:false};const token=featureLease={};return {ready:true,owner,release(){if(featureLease!==token)return false;featureLease=null;return true;}};}
     if(!SelectionLink?.create)throw new Error('TER selection-link runtime is unavailable.');
     const selectionLink=SelectionLink.create({sourceScanReference:(vg,source,direction)=>T?.sourceScanReference?.(vg,source,direction)||null,nearlyEqual,selectionReferences:ctx.ui.selection?.refs||null});
     const CHART_COUNT=7;
@@ -38,13 +42,13 @@
     }
 
     function resizeTerPlots(){
-      if(!ctx.ui.scientificPlot?.resize)return;
-      dom.frame(()=>{
+      if(!allowed()||!ctx.ui.scientificPlot?.resize)return;
+      framePending++;dom.frame(()=>{try{if(!allowed())return;
         for(const id of ['terHeatmapPlot','terTransformHeatmapPlot','terResistancePlot','terMaxVgPlot','terMaxVgArgPlot','terMaxVdPlot','terMaxVdArgPlot']){
           const el=dom.query('#'+id);
           if(el)try{ ctx.ui.scientificPlot.resize(el); }catch(_err){}
         }
-      });
+      }finally{framePending--;}});
     }
 
     function applyLayoutSettings({capture=false}={}){
@@ -57,7 +61,7 @@
       if(capture)ctx.project.capture?.();
     }
 
-    function setCols(cols){
+    function setCols(cols){if(!allowed())return;
       const n=Number(cols);
       if(!GRID_COLUMNS.includes(n))return;
       layoutSettings.cols=n;
@@ -89,7 +93,7 @@
       return transformPanel;
     }
 
-    function selectTerPoint(selection,source='ter-plot',options={}){
+    function selectTerPoint(selection,source='ter-plot',options={}){if(!allowed())return null;
       if(!selection)return null;
       selectedTerPoint=selection;
       if(options.publish!==false)controller?.select?.({...selection,selectionType:selection.selectionType||'ter.matrix-point',id:selection.id||`${selection.vg??''}:${selection.vds??''}:${selection.axis||''}`},{source});
@@ -149,7 +153,7 @@
       return map[key]||null;
     }
 
-    async function exportChartData(key){
+    async function exportChartData(key){return operation(async()=>{
       const spec=exportSpec(key);
       if(!spec?.csv)return;
       await ctx.io.saveText({
@@ -158,14 +162,14 @@
         filters:[{name:'CSV',extensions:['csv']}]
       });
       ctx.status.set(`已导出 ${spec.fileBase}.csv。`);
-    }
+    });}
 
-    async function exportChartImage(key,format){
+    async function exportChartImage(key,format){return operation(async()=>{
       const spec=exportSpec(key);
       if(!spec)return;
       await ctx.ui.scientificPlot.saveImage(spec.plotId,spec.fileBase,format);
       ctx.status.set(`已导出 ${spec.fileBase}.${format}。`);
-    }
+    });}
 
     if(!ctx.runtime.isAuxiliaryWindow&&ctx.ui.menus?.add){
       const menuRows=[
@@ -467,7 +471,7 @@
       presentation?.tableVd?.setData?.(presentation.vdColumns||[],vdRows);
     }
 
-    function moveSelectedTerPoint(step){
+    function moveSelectedTerPoint(step){if(!allowed())return false;
       const result=T.getState?.()?.result;
       if(!result||!selectedTerPoint)return false;
       const rows=selectedVgRecords(result);
@@ -530,7 +534,7 @@
       dom.html(el,`<strong>当前联动：</strong> Vg=${formatNumber(selectedTerPoint.vg)} V，Vds=${formatNumber(selectedTerPoint.vds)} V，TER=${formatNumber(ter)}%；正扫 R=${formatNumber(row?.rUp)} Ω，反扫 R=${formatNumber(row?.rDown)} Ω${manual}${source?`；${String(source).replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]))}`:''}`);
     }
 
-    function syncCanonicalScanSelection(snapshot,meta={}){
+    function syncCanonicalScanSelection(snapshot,meta={}){if(!allowed())return;
       const focus=snapshot?.focus||snapshot?.items?.at?.(-1)||null;
       if(!focus){if((snapshot?.items||[]).length===0&&selectedTerPoint){selectedTerPoint=null;applyResistanceSelection();}return null;}
       if(String(focus.type||'')!=='data.sweep')return null;
@@ -621,7 +625,7 @@
       return result;
     }
 
-    function renderLinkedUi(){
+    function renderLinkedUi(){if(!allowed())return;
       const result=syncResultRevision();ensureLayoutControls();ensureTransformControls();ensureResistanceCard();ensurePlotViews();
       if(result){renderTerHeatmap(result);renderReductionPlots(result);}else{for(const id of ['terHeatmapPlot','terMaxVgPlot','terMaxVgArgPlot','terMaxVdPlot','terMaxVdArgPlot']){const el=dom.query('#'+id);if(el)try{ctx.ui.scientificPlot.purge(el);}catch{}}}
       renderTransformHeatmap();renderResistanceBase();
@@ -630,14 +634,14 @@
     function installReactiveBindings(){
       if(reactiveBindingsInstalled||!reactive?.effect)return;reactiveBindingsInstalled=true;
       reactive.effect('ter.view.result',{dependsOn:['ter.result','ter.view.request'],scheduler:'frame',effect:()=>{renderLinkedUi();resizeTerPlots();}});
-      reactive.effect('ter.view.selection',{dependsOn:['ter.selection'],scheduler:'frame',effect:()=>applyResistanceSelection()});
-      reactive.effect('ter.view.maxima',{dependsOn:['ter.maxima'],scheduler:'frame',effect:()=>{const result=T.getState?.()?.result;if(result)renderReductionPlots(result);applyResistanceSelection();resizeTerPlots();}});
+      reactive.effect('ter.view.selection',{dependsOn:['ter.selection'],scheduler:'frame',effect:()=>{if(allowed())applyResistanceSelection();}});
+      reactive.effect('ter.view.maxima',{dependsOn:['ter.maxima'],scheduler:'frame',effect:()=>{if(!allowed())return;const result=T.getState?.()?.result;if(result)renderReductionPlots(result);applyResistanceSelection();resizeTerPlots();}});
     }
 
-    function queueLinkedRender(){
+    function queueLinkedRender(){if(!allowed())return;
       installReactiveBindings();
       if(reactive?.touch){reactive.touch('ter.view.request',{reason:'ui-refresh'});return;}
-      const ticket=++renderTicket;dom.frame(()=>{if(ticket!==renderTicket)return;renderLinkedUi();resizeTerPlots();});
+      const ticket=++renderTicket;framePending++;dom.frame(()=>{try{if(ticket!==renderTicket||!allowed())return;renderLinkedUi();resizeTerPlots();}finally{framePending--;}});
     }
 
 
@@ -647,14 +651,14 @@
       // Page onOpen owns presentation synchronization.  Calling T.render()
       // again here duplicated all control/table synchronization on every
       // activation and made restored TER projects visibly settle twice.
-      onActivate:()=>ctx.workspace.openPage('terMaxPage')
+      onActivate:()=>{if(allowed())ctx.workspace.openPage('terMaxPage');}
     });
 
     const unitPresentation=adapter?.unitPresentation;
     if(!unitPresentation?.mount)throw new Error('TER Unit presentation runtime unavailable.');
     let pageOpenRenderPendingRefresh=false;
-    const syncPageOpen=()=>{T.render();pageOpenRenderPendingRefresh=true;return true;};
-    presentation=unitPresentation.mount(ctx,T,{setCols,exportSpec,transformOptions,onPageOpen:syncPageOpen,onTransformChange:()=>{renderTransformHeatmap();ctx.project.capture?.();},clearSelection:()=>{selectedTerPoint=null;controller?.clearSelection?.({source:'ter-resistance-clear'});renderResistancePlot();}});
+    const syncPageOpen=()=>{if(!allowed())return false;T.render();pageOpenRenderPendingRefresh=true;return true;};
+    presentation=unitPresentation.mount(ctx,T,{setCols,exportSpec,transformOptions,onPageOpen:syncPageOpen,onTransformChange:()=>{if(!allowed())return;renderTransformHeatmap();ctx.project.capture?.();},clearSelection:()=>{if(!allowed())return;selectedTerPoint=null;controller?.clearSelection?.({source:'ter-resistance-clear'});renderResistancePlot();}});
     const page=presentation.page;
     workbench=presentation.workbench;
     gridController=presentation.plotGroup;
@@ -711,8 +715,8 @@
     ctx.analysis.providers.register('ter',{
       id:'ter',
       name:'Same-Vd TER',
-      computeMatrix:(datasets,settings={})=>{const ref=T.getState?.()?.algorithmRef||{category:'ter-analysis',id:'ter.high-low-ratio',version:'1.0.0'};return ctx.analysis.algorithms.run(ref,datasets,{category:'ter-analysis',parameters:{settings}});},
-      computeResonant:(peaks,sweeps,label,visibleSweepIds=null,options={})=>ctx.tasks.submit('resonant-ter',{peaks,sweeps,label,visibleSweepIds,options},{key:`provider-resonant-ter:${String(label||'')}`,latest:true}).promise
+      computeMatrix:(datasets,settings={})=>operation(()=>{const ref=T.getState?.()?.algorithmRef||{category:'ter-analysis',id:'ter.high-low-ratio',version:'1.0.0'};return ctx.analysis.algorithms.run(ref,datasets,{category:'ter-analysis',parameters:{settings}});}),
+      computeResonant:(peaks,sweeps,label,visibleSweepIds=null,options={})=>operation(()=>ctx.tasks.submit('resonant-ter',{peaks,sweeps,label,visibleSweepIds,options},{key:`provider-resonant-ter:${String(label||'')}`,latest:true}).promise)
     });
 
     ctx.events.on('analysis:opened',({id})=>{if(id==='terMaxPage')queueLinkedRender();});
@@ -725,7 +729,7 @@
     applyLayoutSettings();
     bindKeyboardAdjuster();
 
-    return {deactivate(){
+    return {prepareMainHotUpdate,deactivate(){
       transformPanel=null;
       canonicalSelectionOff?.();canonicalSelectionOff=null;
       unbindKeyboardAdjuster();

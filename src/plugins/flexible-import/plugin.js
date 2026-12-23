@@ -1,5 +1,10 @@
 (() => {
   DKDSPlugins.define({"id":"builtin.flexible-import","name":"Flexible Text Import","version":"1.3.0","apiVersion":"1.19.0","requiresCore":["science","data.importers","data.model"],"entry":"plugin.js","enabled":true,"order":10,"description":"Generic text/multicolumn and tabular JSON import provider used by the import workbench.","capabilities":["data.importer","data.inspector"],"pluginType":"data","pluginDependencies":[{"id":"builtin.scientific-data-contracts"}]}, async ctx => {
+    let hotLease=null,openParsers=0;
+    const blocked=()=>!!hotLease||ctx.runtime?.hotUpdateStaged===true;
+    const assertOpen=()=>{if(blocked())throw Error('IMPORTER_HOT_UPDATE_PENDING');};
+    function prepareMainHotUpdate(owner){if(blocked()||openParsers||owner?.pluginId!==ctx.manifest.id||owner?.version!==ctx.manifest.version)return {ready:false};const ticket=hotLease={};return {ready:true,owner,release(){if(hotLease!==ticket)return false;hotLease=null;return true;}};}
+    function trackStream(parser,finish){let closed=false;openParsers++;const close=()=>{if(closed)return false;closed=true;openParsers--;return true;};const check=()=>{assertOpen();if(closed)throw Error('Import parser is closed.');};return Object.freeze({pushLines:(lines,meta)=>{check();return parser.pushLines(lines,meta);},finish:meta=>{check();try{return finish(meta);}finally{close();}},abort:()=>{close();return true;}});}
     const A=ctx.science;
     const D=ctx.data.model;
     const ext=name=>String(name||'').toLowerCase().match(/\.([^.\\/]+)$/)?.[1]||'';
@@ -45,8 +50,8 @@
       const rows=rowsFromJson(raw),acquisition=D.normalizeAcquisition?.(raw?.metadata?.acquisition||raw?.source?.acquisition||raw?.acquisition||{})||{};
       return {...file,text:rows.map(row=>row.map(cell).join('\t')).join('\n'),jsonTabular:true,...(Object.keys(acquisition).length?{acquisition}:{})};
     }
-    const inspect=(file,options)=>A.inspectDataText(normalizeFile(file),options);
-    const parse=(file,options)=>A.parseFlexibleData(normalizeFile(file),options);
+    const inspect=(file,options)=>{assertOpen();return A.inspectDataText(normalizeFile(file),options);};
+    const parse=(file,options)=>{assertOpen();return A.parseFlexibleData(normalizeFile(file),options);};
     function artifactsFromParsed(parsed,normalized,file,options){
       const artifacts=(parsed?.datasets||[]).map(ds=>{
         const points=Array.isArray(ds?.points)?ds.points:[],columnar=ds?.columnar&&Array.isArray(ds.columnar.v)&&Array.isArray(ds.columnar.i)?ds.columnar:null,seriesPath=String(ds?.path||ds?.name||file?.path||'transport-data'),vg=Number.isFinite(Number(ds?.vg))?Number(ds.vg):null;
@@ -72,18 +77,15 @@
       extensions:['json','csv','txt','dat','tsv','asc','xy','iv','prn','out','log'],
       inspect,
       parse,
-      parseArtifacts(file,options){
+      parseArtifacts(file,options){assertOpen();
         const normalized=normalizeFile(file);
         return artifactsFromParsed(A.parseFlexibleData(normalized,options),normalized,file,options);
       },
-      createStreamParser(file,options,inspection){
+      createStreamParser(file,options,inspection){assertOpen();
         if(ext(file?.name||file?.path)==='json')return null;
         const parser=A.createFlexibleDataStream?.(file,options,inspection);
         if(!parser)return null;
-        return Object.freeze({
-          pushLines:(lines,meta)=>parser.pushLines(lines,meta),
-          finish:meta=>artifactsFromParsed(parser.finish(meta),file,file,options)
-        });
+        return trackStream(parser,meta=>artifactsFromParsed(parser.finish(meta),file,file,options));
       },
       outputKinds:['data.table'],
       outputTypes:['science.transport.iv'],
@@ -94,6 +96,6 @@
       parseVg:(name,text)=>A.parseVg(name,text),
       parseVgFromHeader:header=>A.parseVgFromImportHeader(header)
     });
-    return {};
+    return {prepareMainHotUpdate};
   });
 })();
