@@ -3,7 +3,7 @@ const crypto=require('node:crypto');
 const OWNER_FIELDS=['pluginId','ownerId','projectId','tabId','activityId','sessionId','documentGeneration','version'];
 const sameOwner=(a,b)=>!!a&&!!b&&OWNER_FIELDS.every(k=>typeof a[k]==='string'&&a[k]&&a[k]===b[k]);
 function create({bootstrapFor,isReady,expectedUrl,nonce=crypto.randomUUID,timeoutMs=2000,dispatchWitness=null}){
- const documents=new WeakMap(),requests=new Map(),records=new Map();
+ const documents=new WeakMap(),requests=new Map(),records=new Map(),lastStatus=new WeakMap();
  const expected=new URL(expectedUrl);
  function trusted(wc){
   if(!wc||wc.isDestroyed?.()||!wc.mainFrame)return false;
@@ -35,23 +35,25 @@ function create({bootstrapFor,isReady,expectedUrl,nonce=crypto.randomUUID,timeou
   return OWNER_FIELDS.every(k=>scope[k])?scope:null;
  }
  function reserved(win){return records.has(win);}
+ const bounded=value=>typeof value==='string'?value.replace(/[\u0000-\u001f]/g,' ').slice(0,240):undefined;
+ function status(win){const row=records.get(win),last=lastStatus.get(win);return {phase:row?.phase||last?.phase||'idle',reserved:!!row,reason:last?.reason,error:last?.error};}
  function call(win,method,args={}){
   const scope=owner(win);
   if(!scope||!['prepare','checkpoint','verifyCheckpoint','release'].includes(method))return Promise.resolve(null);
   let row=records.get(win);
   if(method==='prepare'){
    if(row)return Promise.resolve(null);
-   row={owner:scope,bootstrap:bootstrapFor(win),phase:'preparing',leaseId:null,request:null};records.set(win,row);
+   row={owner:scope,bootstrap:bootstrapFor(win),phase:'preparing',leaseId:null,request:null};records.set(win,row);lastStatus.delete(win);
   }else if(!row||row.request||!sameOwner(row.owner,scope)||bootstrapFor(win)!==row.bootstrap||!row.leaseId||args.leaseId!==row.leaseId||(row.phase==='reconcile-required'&&method!=='release'))return Promise.resolve(null);
   let witness=null;
-  if(dispatchWitness){try{witness=dispatchWitness(win,method,scope);}catch{}if(!witness){if(method==='prepare')records.delete(win);else row.phase='reconcile-required';return Promise.resolve(method==='prepare'?{ready:false,reason:'native-resources-busy'}:null);}}
+  if(dispatchWitness){try{witness=dispatchWitness(win,method,scope);}catch{}if(!witness){if(method==='prepare')records.delete(win);else row.phase='reconcile-required';lastStatus.set(win,{phase:method==='prepare'?'idle':'reconcile-required',reason:'native-resources-busy'});return Promise.resolve(method==='prepare'?{ready:false,reason:'native-resources-busy'}:null);}}
   const requestId=nonce();row.request=requestId;
   return new Promise(resolve=>{
    const pending={win,row,method,resolve,expired:false,timer:null};
    pending.timer=setTimeout(()=>{
     // The child might already own the lease even though the reply is late.
     // Hold the reservation; never rehydrate/close on unknown outcome.
-    pending.expired=true;row.phase='reconcile-required';resolve(null);
+    pending.expired=true;row.phase='reconcile-required';lastStatus.set(win,{phase:row.phase,reason:'native-owner-timeout'});resolve(null);
    },timeoutMs);
    requests.set(requestId,pending);
    try{win.webContents.send('windows:activityHotOwnerRequest',{requestId,method,owner:scope,checkpointIdle:true,witness,args:{...args,owner:scope}});}
@@ -66,6 +68,7 @@ function create({bootstrapFor,isReady,expectedUrl,nonce=crypto.randomUUID,timeou
   if(event?.sender!==wc||event.senderFrame!==wc.mainFrame||!trusted(wc)||!sameOwner(current,row.owner)||bootstrapFor(win)!==row.bootstrap||!sameOwner(payload.owner,row.owner)||payload.method!==method)return false;
   clearTimeout(pending.timer);requests.delete(row.request);row.request=null;
   const result=payload.result;
+  lastStatus.set(win,{phase:row.phase,reason:bounded(result?.reason),error:bounded(result?.error)});
   if(method==='prepare'){
    if(result?.ready===true&&sameOwner(result.owner,row.owner)&&typeof result.leaseId==='string'&&result.leaseId){
     row.leaseId=result.leaseId;row.phase=pending.expired?'reconcile-required':'leased';
@@ -81,6 +84,6 @@ function create({bootstrapFor,isReady,expectedUrl,nonce=crypto.randomUUID,timeou
   if(!pending.expired)pending.resolve(row.phase==='reconcile-required'?null:result);
   return true;
  }
- return Object.freeze({owner,reserved,call,reply,revoke,leaseFor:win=>records.get(win)?.leaseId||null});
+ return Object.freeze({owner,reserved,status,call,reply,revoke,leaseFor:win=>records.get(win)?.leaseId||null});
 }
 module.exports=Object.freeze({create,sameOwner});

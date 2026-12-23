@@ -130,7 +130,7 @@ function create({BrowserWindow,mainWindow,entry,preload,appRoot,ownerTransport,r
   const selected=registry.recover(oldOwner);
   if(selected?.record?.phase!=='published'||selected.record.packageDigest!==oldPackageDigest||!registry.authorityAllows(oldOwner,selected.record.publicationId))return {state:'pending',reason:'old-package-not-exact'};
   const lease=await ownerTransport.call(mainWindow,'prepare');
-  if(lease?.ready!==true)return {state:'deferred-active'};
+  if(lease?.ready!==true){const status=ownerTransport.status?.(mainWindow);return {state:status?.reserved?'reconcile-required':'deferred-active',reason:lease?.reason||status?.reason||'owner-lease-unavailable',...(lease?.error||status?.error?{error:String(lease?.error||status.error).slice(0,240)}:{})};}
   let preview=null,restore=null,checkpoint=null,navigated=false;
   const release=()=>ownerTransport.call(mainWindow,'release',{leaseId:lease.leaseId});
   try{

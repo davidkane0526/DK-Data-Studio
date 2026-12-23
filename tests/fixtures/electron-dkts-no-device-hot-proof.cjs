@@ -50,7 +50,8 @@ app.whenReady().then(async()=>{
  // Recovery and current-project scheduling are actual DKTS code. Allow their
  // ordinary idle transition; never falsify recoveryReady or cancel edits.
  await sleep(3000);let result;
- for(let attempt=0;attempt<6;attempt++){const v=seeded[1];result=await product.apply({pluginId:id,projectId:v.projectId,tabId:v.tabId,activityId:activity},next);console.log('ACTUAL DKTS NO-DEVICE ATTEMPT:',result?.state,result?.reason||'');if(result.state!=='deferred-active')break;await sleep(1000);}
+ const transientDenial=r=>r.state==='deferred-active'&&(r.reason==='native-resources-busy'||r.reason==='deferred-active'&&/Main plugin is busy:|Main UI cannot be frozen/.test(r.error||''));
+ for(let attempt=0;attempt<20;attempt++){const v=seeded[1];result=await product.apply({pluginId:id,projectId:v.projectId,tabId:v.tabId,activityId:activity},next);console.log('ACTUAL DKTS NO-DEVICE ATTEMPT:',result?.state,result?.reason||'',result?.error||'');if(!transientDenial(result))break;await sleep(400+(attempt*137)%900);}
  assert.equal(result.state,mode==='rollback'?'rollback':'applied',JSON.stringify(result));assert.equal(main.webContents,wc);assert.equal(process.pid,pid);
  await wait('exact native publication and live startup',()=>evaluate(wc,'electronAPI.isMainHotUpdateLive()&&!document.body.inert'));
  const version=mode==='rollback'?'0.8.264':'0.8.265';assert.equal(await evaluate(wc,`DKDSPlugins.manager.get('${id}').version`),version);
