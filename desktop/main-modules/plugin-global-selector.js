@@ -113,7 +113,11 @@ function create({directory,verifyArchive,verifyBaseline,verifyCheckpoint,isNewer
    write(id,{...row,revision:row.revision+1,recoveryRequired:false});return true;
   });
  }
+ function recoveryArchives(id){
+  const row=read(id,true);if(!row?.recoveryRequired||!row.transaction)return null;
+  return {old:{revision:clone(row.transaction.old),...readArchive(row.transaction.old)},candidate:{revision:clone(row.transaction.candidate),...readArchive(row.transaction.candidate)}};
+ }
  function selectedPackage(id){const row=read(id);return row?{revision:clone(row.selected),phase:row.phase,recoveryRequired:row.recoveryRequired===true,...readArchive(row.selected)}:null;}
- return Object.freeze({initialize,stageOfficial,begin,arm,finalize,abort,recover,acknowledgeRecovery,selectedPackage,reconcileAbandonedLocks});
+ return Object.freeze({initialize,stageOfficial,begin,arm,finalize,abort,recover,acknowledgeRecovery,selectedPackage,recoveryArchives,reconcileAbandonedLocks});
 }
 module.exports=Object.freeze({create});

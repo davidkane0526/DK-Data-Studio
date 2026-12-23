@@ -105,3 +105,28 @@ test('lost native writer authority cannot mutate or check shared selector',async
  live=false;await assert.rejects(c.check(()=>true),/authority unavailable/);await assert.rejects(c.stage({version:f.index.version,sha256:f.index.sha256},()=>true),/authority unavailable/);
  assert.equal(JSON.stringify([...f.mem.files].map(([p,n])=>[p,n.bytes.toString('base64')])),before);
 });
+
+test('exclusive signed startup recovery recreates exact selected old or candidate from journal; fresh scope only',async()=>{
+ const {create:createPublication,createStartup}=require('../desktop/main-modules/official-dkts-main-publication'),{generation}=require('../desktop/main-modules/plugin-hot-runtime'),{workspaceDigest}=require('../desktop/main-modules/main-hot-update-native');
+ for(const selectedOld of [true,false]){
+  const f=fixture(),staged=await f.channel.stage({version:f.index.version,sha256:f.index.sha256},()=>true),oldPackage=readValidatedPluginPackageBytes(f.baseline),newPackage=staged.pkg;
+  const oldOwner={pluginId:ID,ownerId:'main',projectId:'p',tabId:'a',activityId:ACTIVITY,sessionId:'old',documentGeneration:'old-doc',version:'0.8.264'},trial={...oldOwner,sessionId:'trial',documentGeneration:'trial-doc',version:'0.8.265'};
+  const snapshot={schema:1,activeTabId:'a',activityId:ACTIVITY,tabs:[{id:'a',projectId:'p',host:{projectId:'p'},artifactRevision:1,dataModel:{artifacts:[{id:'raw',rows:[31,-4]}]},pluginState:{}}]},checkpoint={owner:oldOwner,leaseId:'lease',receipt:'receipt',snapshot,digest:workspaceDigest(snapshot),oldPackageDigest:generation(oldPackage)};
+  const make=(owner,pkg,phase,ticket,authorization,rollbackOfTicket)=>({authorization,pkg,info:{ticket,publicationId:'publication-'+ticket,packageDigest:generation(pkg),checkpointReceipt:'receipt',workspaceDigest:checkpoint.digest,artifactRevision:1},
+    descriptor:{phase,ticket,owner,previousOwner:oldOwner,pending:{version:owner.version,packageDigest:generation(pkg)},checkpoint,...(rollbackOfTicket?{rollbackOfTicket}:{})}});
+  const verifyNative=(phase,c)=>phase===c.authorization;
+  const pub=createPublication({channel:f.channel,staged,oldPackage,verifyNative});
+  assert.equal(pub.begin(make(trial,newPackage,'restore','original-ticket','source-checkpoint')),true);
+  assert.equal(pub.arm(make(trial,newPackage,'restore','original-ticket','local-publication-ack')),true);
+  if(!selectedOld)assert.equal(pub.finalize(make(trial,newPackage,'restore','original-ticket','native-publication')),true);
+  // Process dies here, before any live/recovery acknowledgement.
+  const reboot=create(f.opts),startup=createStartup({channel:reboot,readPackage:readValidatedPluginPackageBytes,verifyNative});assert.equal(startup.plan.selectedOld,selectedOld);assert.deepEqual(startup.plan.checkpoint.snapshot,snapshot);
+  const chosen=selectedOld?oldPackage:newPackage,phase=selectedOld?'rollback':'restore',fresh={...oldOwner,version:chosen.manifest.version,sessionId:'fresh-boot',documentGeneration:'fresh-boot-doc'},context=auth=>make(fresh,chosen,phase,'boot-ticket',auth,selectedOld?'original-ticket':undefined);
+  assert.equal(startup.hooks.authorityAllows(context('native-publication')),false);
+  assert.equal(startup.hooks.arm(make(oldOwner,oldPackage,phase,'boot-ticket','local-publication-ack',selectedOld?'original-ticket':undefined)),false);
+  assert.equal(startup.hooks.arm(context('local-publication-ack')),true);assert.equal(startup.hooks.finalize(context('native-publication')),true);
+  assert.equal(reboot.selected().revision.version,chosen.manifest.version);assert.equal(reboot.recover().state,'recovery-required');
+  assert.equal(startup.hooks.authorityAllows(context('native-publication')),true);assert.equal(startup.hooks.acknowledgeLive(context('live-ack')),true);assert.equal(reboot.recover().state,'ready');
+  assert.equal(createStartup({channel:reboot,readPackage:readValidatedPluginPackageBytes,verifyNative}),null);
+ }
+});

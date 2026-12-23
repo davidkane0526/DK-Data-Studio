@@ -2,8 +2,8 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),{EventEmitter}=require('node:events'),path=require('node:path'),{pathToFileURL}=require('node:url');
 const {create,workspaceDigest}=require('../desktop/main-modules/main-hot-update-native');
 const {sameOwner}=require('../desktop/main-modules/auxiliary-hot-owner-transport');
-function fixture({busy=false,badPreview=false,failPublish=false,changed=false,failLive=false,connected=false,globalPublish=false,failGlobalBegin=false}={}){
- const root=process.cwd(),entry=path.join(root,'tests/fixtures/main.html'),id='org.dkds.synthetic-main',old={pluginId:id,ownerId:'owner',projectId:'A',tabId:'a',activityId:'top',sessionId:'old',documentGeneration:'old-doc',version:'1.0.0'};
+function fixture({busy=false,badPreview=false,failPublish=false,changed=false,failLive=false,connected=false,globalPublish=false,failGlobalBegin=false,id='org.dkds.synthetic-main',reserved=false}={}){
+ const root=process.cwd(),entry=path.join(root,'tests/fixtures/main.html'),old={pluginId:id,ownerId:'owner',projectId:'A',tabId:'a',activityId:'top',sessionId:'old',documentGeneration:'old-doc',version:'1.0.0'};
  const snapshot={schema:1,activeTabId:'a',activityId:'top',tabs:[
   {id:'a',projectId:'A',title:'A',dirty:true,host:{projectId:'A'},artifactRevision:1,dataModel:{artifacts:[{id:'raw',rows:[1]},{id:'transient',transient:true}]},pluginState:{[id]:{settings:1}}},
   {id:'b',projectId:'B',title:'B',dirty:false,host:{projectId:'B'},artifactRevision:2,dataModel:{artifacts:[{id:'raw-b',rows:[2]}]},pluginState:{[id]:{settings:2}}}
@@ -22,7 +22,7 @@ function fixture({busy=false,badPreview=false,failPublish=false,changed=false,fa
  arm:()=>{phase='armed';return true;},finalize:()=>{phase='published';return true;},
  authorityAllows:(o,p)=>phase==='published'&&sameOwner(selected,o)&&p===(selectedInfo?.publicationId||'baseline'),
  beginMainRollback:(failed,fresh,_failedInfo,recoveryInfo)=>{if(!sameOwner(failed,selected))return false;selected=fresh;phase='reserved';selectedInfo=recoveryInfo;return true;}};
- const oldTransport={owner:()=>old,call:async(_w,method)=>{if(method==='prepare'){if(busy)return {ready:false};held=true;return {ready:true,owner:old,leaseId:'lease',...(connected?{connectionAdoption:{native:'private'},connectivityAdoption:{provider:'private'}}:{})};}if(method==='checkpoint')return checkpoint;if(method==='verifyCheckpoint')return !changed;if(method==='release'){releases++;held=false;return {state:'released'};}}};
+ const oldTransport={owner:()=>old,status:()=>({reserved}),call:async(_w,method)=>{if(method==='prepare'){if(busy)return typeof busy==='object'?busy:{ready:false};held=true;return {ready:true,owner:old,leaseId:'lease',...(connected?{connectionAdoption:{native:'private'},connectivityAdoption:{provider:'private'}}:{})};}if(method==='checkpoint')return checkpoint;if(method==='verifyCheckpoint')return !changed;if(method==='release'){releases++;held=false;return {state:'released'};}}};
  const svc=create({BrowserWindow:W,mainWindow:main,entry,preload:'restricted',appRoot:root,ownerTransport:oldTransport,registry,allowSynthetic:m=>m.id===id,timeoutMs:15,...(globalPublish?{publicationHooks:{begin:c=>{globalCalls.push('begin');assert.equal(c.authorization,'source-checkpoint');assert.equal(phase,'published');return !failGlobalBegin;},arm:c=>{globalCalls.push('arm:'+c.descriptor.phase);assert.equal(phase,'armed');return true;},finalize:c=>{globalCalls.push('finalize:'+c.descriptor.phase);assert.equal(phase,'published');return true;},authorityAllows:()=>true,acknowledgeLive:c=>{globalCalls.push('live:'+c.descriptor.phase);return true;},cancelOld:()=>true,acknowledgeOld:()=>true}}:{}),...(connected?{connectionHooks:{bindLease:lease=>{assert.ok(lease.connectionAdoption&&lease.connectivityAdoption);connectedCalls.push('bind');return {connectionLeaseId:'connection',connectivityLeaseId:'provider'};},reserve:d=>{connectedCalls.push('reserve');return true;},privateReceipts:d=>({target:{private:true},foundation:{private:true}}),verifyReady:r=>r?.sessionId==='tcp',acknowledgeProvider:r=>{connectedCalls.push('ack');return r.sessionId==='tcp';},publishProvider:(r,d)=>{connectedCalls.push('publish');assert.equal(phase,'published');return r.sessionId==='tcp';},abortOld:()=>true}}:{}),
  bootDocument:async(win,phase)=>{
   const event={sender:win.webContents,senderFrame:win.webContents.mainFrame};assert.equal(svc.nativeBootstrap({...event,senderFrame:{url:pathToFileURL(entry).href}}),null);const d=svc.nativeBootstrap(event);
@@ -65,4 +65,27 @@ test('retained connection native provider ACK finalizes before any main SDK righ
 test('global signed hooks begin before navigation and publish before rights, then exact live acknowledgement',async()=>{
  for(const failPublish of [false,true]){const f=fixture({globalPublish:true,failPublish}),result=await f.svc.apply(f.old,f.pending,f.oldDigest),phase=failPublish?'rollback':'restore';assert.equal(result.state,failPublish?'rollback':'applied');assert.deepEqual(f.globalCalls,['begin','arm:'+phase,'finalize:'+phase,'live:'+phase]);}
  const f=fixture({globalPublish:true,failGlobalBegin:true}),result=await f.svc.apply(f.old,f.pending,f.oldDigest);assert.equal(result.state,'reconcile-required');assert.equal(f.main.loads,0);assert.equal(f.releases,0);assert.equal(f.held,true);
+});
+test('native exclusive startup uses fresh staged owner for signed selected old or candidate, never grants stale owner rights',async()=>{
+ for(const selectedOld of [true,false]){
+  const f=fixture({globalPublish:true}),checkpoint={owner:f.old,leaseId:'lease',receipt:'receipt',snapshot:f.snapshot,digest:workspaceDigest(f.snapshot),oldPackageDigest:f.oldDigest};
+  const result=await f.svc.restoreStartup({oldOwner:f.old,checkpoint,oldPending:{version:f.old.version,packageDigest:f.oldDigest},candidatePending:f.pending,selectedOld,transactionTicket:'crashed-ticket'});
+  assert.equal(result.state,'recovered');assert.equal(result.owner.version,selectedOld?'1.0.0':'2.0.0');assert.notEqual(result.owner.documentGeneration,f.old.documentGeneration);assert.equal(f.main.loads,1);assert.equal(f.releases,0);
+  assert.deepEqual(f.globalCalls,['arm:'+(selectedOld?'rollback':'restore'),'finalize:'+(selectedOld?'rollback':'restore'),'live:'+(selectedOld?'rollback':'restore')]);
+ }
+});
+test('native reports only finite exact DKTS refusal and accepts retry flag only after clean release',async()=>{
+ const id='com.dkts.keithley-4200';
+ for(const [options,reason,retry] of [
+  [{id,busy:{ready:false,targetReason:'RECOVERY_LOADING',targetRetryable:true}},'RECOVERY_LOADING',true],
+  [{id,busy:{ready:false,targetReason:'DIRTY_DRAFT',targetRetryable:true}},'DIRTY_DRAFT',false],
+  [{id,reserved:true,busy:{ready:false,targetReason:'RECOVERY_LOADING',targetRetryable:true}},'RECOVERY_LOADING',false],
+  [{id,busy:{ready:false,targetReason:'private data',targetRetryable:true}},undefined,undefined],
+  [{busy:{ready:false,targetReason:'RECOVERY_LOADING',targetRetryable:true}},undefined,undefined]
+ ]){const f=fixture(options),result=await f.svc.apply(f.old,f.pending,f.oldDigest);assert.equal(result.targetReason,reason);assert.equal(result.targetRetryable,retry);assert.equal(f.main.loads,0);}
+});
+
+test('native only retries exact status-monitor poll refusal after clean release',async()=>{
+ for(const [busy,reserved,expected] of [[{ready:false,providerId:'builtin.status-monitor',providerReason:'STATUS_POLL_INFLIGHT',providerRetryable:true},false,true],[{ready:false,providerId:'builtin.status-monitor',providerReason:'STATUS_POLL_INFLIGHT',providerRetryable:true},true,false],[{ready:false,providerId:'other',providerReason:'STATUS_POLL_INFLIGHT',providerRetryable:true},false,undefined],[{ready:false,providerId:'builtin.status-monitor',providerReason:'unknown',providerRetryable:true},false,undefined]]){
+ const f=fixture({busy,reserved}),result=await f.svc.apply(f.old,f.pending,f.oldDigest);assert.equal(result.providerRetryable,expected);assert.equal(f.main.loads,0);}
 });
