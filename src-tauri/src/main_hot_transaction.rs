@@ -1,0 +1,371 @@
+//! Native-process-preserving main/SUPER candidate transaction foundation.
+//! It stores an immutable all-tab checkpoint, verifies actual restored snapshots,
+//! and journals exact preview/reload/rollback generations. No renderer command,
+//! window reload, package selection or device action is enabled by this module.
+use serde::{Deserialize,Serialize};
+use serde_json::Value;
+use sha2::{Digest,Sha256};
+use std::{collections::BTreeSet,fs,io::Write,path::{Path,PathBuf}};
+use tempfile::NamedTempFile;
+
+const LIMIT:usize=16*1024*1024;
+const JOURNAL_LIMIT:u64=64*1024;
+const TOP_LIMIT:usize=64;
+const STORE:&str="main-hot-transactions";
+
+#[derive(Clone,Debug,PartialEq,Eq,Serialize,Deserialize)]
+#[serde(rename_all="camelCase",deny_unknown_fields)]
+pub struct MainOwner{
+    pub plugin_id:String,pub owner_id:String,pub project_id:String,pub tab_id:String,
+    pub activity_id:String,pub session_id:String,pub document_generation:String,pub version:String,
+}
+#[derive(Clone,Debug,PartialEq,Eq,Serialize,Deserialize)]
+#[serde(rename_all="camelCase",deny_unknown_fields)]
+pub struct Pending{
+    pub version:String,pub package_digest:String,
+}
+#[derive(Clone,Debug,PartialEq,Serialize,Deserialize)]
+#[serde(rename_all="camelCase",deny_unknown_fields)]
+pub struct WorkspaceSnapshot{
+    pub schema:u32,pub active_tab_id:String,pub activity_id:String,pub tabs:Vec<TabSnapshot>,
+}
+#[derive(Clone,Debug,PartialEq,Serialize,Deserialize)]
+#[serde(rename_all="camelCase",deny_unknown_fields)]
+pub struct TabSnapshot{
+    pub id:String,pub project_id:String,pub title:String,pub project_path:Option<String>,
+    pub dirty:bool,pub main_view:Value,pub plugin_state:Value,pub host:Value,pub data_model:Value,
+    pub artifact_revision:u64,pub saved_project:Option<Value>,
+}
+fn bounded(value:&str,max:usize)->bool{!value.is_empty()&&value.len()<=max&&!value.chars().any(char::is_control)}
+fn hex(value:&str,n:usize)->bool{value.len()==n&&value.bytes().all(|b|b.is_ascii_digit()||(b'a'..=b'f').contains(&b))}
+fn digest(bytes:&[u8])->String{format!("{:x}",Sha256::digest(bytes))}
+fn token()->Result<String,String>{
+    let mut bytes=[0u8;24];getrandom::fill(&mut bytes).map_err(|_|"Main hot token unavailable")?;
+    Ok(bytes.iter().map(|b|format!("{b:02x}")).collect())
+}
+fn version(value:&str)->bool{semver::Version::parse(value).is_ok()}
+impl MainOwner{
+    fn valid(&self)->bool{
+        hex(&self.document_generation,48)&&crate::plugin_stage::wire_id(&self.plugin_id)&&version(&self.version)&&
+            [&self.owner_id,&self.project_id,&self.tab_id,&self.activity_id,&self.session_id].iter().all(|s|bounded(s,128))
+    }
+    fn same_scope(&self,other:&Self)->bool{
+        self.plugin_id==other.plugin_id&&self.owner_id==other.owner_id&&self.project_id==other.project_id&&
+            self.tab_id==other.tab_id&&self.activity_id==other.activity_id
+    }
+    fn same_generation(&self,other:&Self)->bool{
+        self.session_id==other.session_id||self.document_generation==other.document_generation
+    }
+}
+impl WorkspaceSnapshot{
+    fn matches_owner(&self,owner:&MainOwner)->bool{
+        self.active_tab_id==owner.tab_id&&self.activity_id==owner.activity_id&&self.tabs.iter().any(|t|t.id==owner.tab_id&&t.project_id==owner.project_id)
+    }
+    fn bytes(&self)->Result<Vec<u8>,String>{
+        if self.schema!=1||self.tabs.is_empty()||self.tabs.len()>TOP_LIMIT||!bounded(&self.active_tab_id,128)||
+            !bounded(&self.activity_id,128){return Err("Invalid all-tab workspace checkpoint".into());}
+        let mut tabs=BTreeSet::new();let mut projects=BTreeSet::new();
+        for tab in &self.tabs{
+            if !bounded(&tab.id,128)||!bounded(&tab.project_id,128)||!tabs.insert(&tab.id)||!projects.insert(&tab.project_id)||
+                tab.title.len()>1024||tab.title.chars().any(char::is_control)||tab.project_path.as_ref().is_some_and(|p|!bounded(p,32768))||
+                !tab.main_view.is_object()||!tab.plugin_state.is_object()||!tab.host.is_object()||
+                tab.host["projectId"].as_str()!=Some(tab.project_id.as_str())||
+                tab.artifact_revision>9_007_199_254_740_991||
+                tab.data_model["schema"].as_u64()!=Some(2){
+                return Err("Invalid scoped tab checkpoint".into());
+            }
+            let rows=tab.data_model["artifacts"].as_array().ok_or("Missing checkpoint artifacts")?;
+            let mut ids=BTreeSet::new();
+            for row in rows{
+                let id=row["id"].as_str().filter(|id|bounded(id,1024)).ok_or("Invalid artifact checkpoint identity")?;
+                if !ids.insert(id){return Err("Duplicate artifact checkpoint identity".into());}
+            }
+        }
+        if !tabs.iter().any(|id|id.as_str()==self.active_tab_id){return Err("Active tab not in checkpoint".into());}
+        // Bounded writer avoids building an unbounded temporary Vec; the first
+        // synthetic path intentionally rejects giant snapshots. Production
+        // needs the existing streaming/append-only recovery store.
+        struct Bounded(Vec<u8>);
+        impl Write for Bounded{
+            fn write(&mut self,bytes:&[u8])->std::io::Result<usize>{
+                if self.0.len()+bytes.len()>LIMIT{return Err(std::io::Error::other("All-tab checkpoint exceeds fixture limit"));}
+                self.0.extend_from_slice(bytes);Ok(bytes.len())
+            }
+            fn flush(&mut self)->std::io::Result<()>{Ok(())}
+        }
+        // Canonicalize object-key order, not values or array ordering. The
+        // actual restored snapshot must match data and identity exactly;
+        // insertion order of equivalent JSON object keys is not a mutation.
+        fn canonical(value:Value)->Value{
+            match value{
+                Value::Object(rows)=>{
+                    let ordered:std::collections::BTreeMap<_,_>=rows.into_iter().collect();
+                    Value::Object(ordered.into_iter().map(|(k,v)|(k,canonical(v))).collect())
+                },
+                Value::Array(rows)=>Value::Array(rows.into_iter().map(canonical).collect()),
+                v=>v,
+            }
+        }
+        let canonical=canonical(serde_json::to_value(self).map_err(|e|e.to_string())?);
+        let mut output=Bounded(Vec::new());
+        serde_json::to_writer(&mut output,&canonical).map_err(|e|e.to_string())?;
+        Ok(output.0)
+    }
+}
+#[derive(Clone,Debug,PartialEq,Eq,Serialize,Deserialize)]
+#[serde(rename_all="kebab-case")]
+pub enum Phase{Prepared,PreviewReady,ReloadArmed,Reloading,CommitPrepared,Committed,RollbackArmed,RollingBack,RolledBack,Aborted}
+#[derive(Clone,Debug,Serialize,Deserialize)]
+#[serde(rename_all="camelCase",deny_unknown_fields)]
+pub struct Journal{
+    pub ticket:String,pub old:MainOwner,pub old_package_digest:String,pub pending:Pending,
+    pub lease_id:String,pub checkpoint_receipt:String,pub checkpoint_digest:String,pub phase:Phase,
+    pub preview:Option<MainOwner>,pub preview_label:Option<String>,pub new_main:Option<MainOwner>,pub rollback_main:Option<MainOwner>,
+    pub navigation_nonce:Option<String>,
+}
+#[derive(Clone,Debug,Deserialize)]
+#[serde(rename_all="camelCase",deny_unknown_fields)]
+pub struct ReadyReceipt{
+    pub ticket:String,pub owner:MainOwner,pub package_digest:String,
+    pub checkpoint_receipt:String,#[serde(rename="workspaceDigest")] pub checkpoint_digest:String,
+    #[serde(default)] pub restored:Option<bool>,
+    // Actual restored workspace re-captured by the private Core controller,
+    // not merely the expected digest echoed by candidate bootstrap.
+    pub snapshot:WorkspaceSnapshot,
+}
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub enum Recovery{RestoreOldCheckpoint,Committed,ReconcileRequired}
+pub struct Transaction{
+    dir:PathBuf,journal:Journal,checkpoint:WorkspaceSnapshot,
+}
+fn store_dir(root:&Path)->Result<PathBuf,String>{
+    crate::plugin_stage::ordinary_dir(root)?;
+    let dir=root.join(STORE);
+    match fs::create_dir(&dir){Ok(())=>(),Err(e) if e.kind()==std::io::ErrorKind::AlreadyExists=>(),Err(e)=>return Err(e.to_string())}
+    crate::plugin_stage::ordinary_dir(&dir)?;Ok(dir)
+}
+impl Journal{
+    fn validate(&self)->Result<(),String>{
+        let invalid=||Err("Main hot journal identity/phase invalid".into());
+        if !hex(&self.ticket,48)||!hex(&self.checkpoint_digest,64)||!hex(&self.old_package_digest,64)||!hex(&self.pending.package_digest,64)||self.pending.package_digest==self.old_package_digest||!self.old.valid()||!bounded(&self.lease_id,128)||!bounded(&self.checkpoint_receipt,128)||!semver::Version::parse(&self.pending.version).ok().zip(semver::Version::parse(&self.old.version).ok()).is_some_and(|(n,o)|n.cmp_precedence(&o).is_gt()){return invalid();}
+        let version_new=|o:&MainOwner|o.valid()&&o.same_scope(&self.old)&&o.version==self.pending.version&&!o.same_generation(&self.old);
+        if self.preview.is_some()!=self.preview_label.is_some()||self.preview_label.as_ref().is_some_and(|s|!s.starts_with("dkds-main-hot-")||!bounded(s,100))||self.preview.as_ref().is_some_and(|o|!version_new(o))||self.new_main.as_ref().is_some_and(|o|!version_new(o)||self.preview.as_ref().is_none_or(|p|p.same_generation(o)))||self.rollback_main.as_ref().is_some_and(|o|!o.valid()||!o.same_scope(&self.old)||o.version!=self.old.version||o.same_generation(&self.old)||self.preview.as_ref().is_none_or(|p|p.same_generation(o))||self.new_main.as_ref().is_none_or(|p|p.same_generation(o))){return invalid();}
+        let flags=(self.preview.is_some(),self.new_main.is_some(),self.rollback_main.is_some(),self.navigation_nonce.is_some());
+        let valid=match self.phase{
+            Phase::Prepared=>flags==(false,false,false,false),Phase::PreviewReady=>flags==(true,false,false,false),Phase::ReloadArmed=>flags==(true,false,false,true),
+            Phase::Reloading|Phase::CommitPrepared|Phase::Committed=>flags==(true,true,false,false),Phase::RollbackArmed=>flags==(true,true,false,true),
+            Phase::RollingBack|Phase::RolledBack=>flags==(true,true,true,false),Phase::Aborted=>!flags.1&&!flags.2&&!flags.3,
+        };
+        if !valid||self.navigation_nonce.as_ref().is_some_and(|n|!hex(n,48)){return invalid();}Ok(())
+    }
+}
+fn persist_journal(dir:&Path,journal:&Journal)->Result<(),String>{
+    journal.validate()?;
+    let mut file=NamedTempFile::new_in(dir).map_err(|e|e.to_string())?;
+    serde_json::to_writer(&mut file,journal).map_err(|e|e.to_string())?;
+    file.as_file().sync_all().map_err(|e|e.to_string())?;
+    file.persist(dir.join("journal.json")).map_err(|e|e.error.to_string())?;Ok(())
+}
+impl Transaction{
+    // Native caller must already hold the exact cooperative all-scope idle
+    // lease and a verified package pin. This constructor grants no authority.
+    pub fn begin(root:&Path,old:MainOwner,old_digest:String,pending:Pending,lease_id:String,checkpoint_receipt:String,checkpoint:WorkspaceSnapshot)->Result<Self,String>{
+        if !old.valid()||!bounded(&lease_id,128)||!bounded(&checkpoint_receipt,128)||checkpoint.active_tab_id!=old.tab_id||checkpoint.activity_id!=old.activity_id||
+            !checkpoint.tabs.iter().any(|tab|tab.id==old.tab_id&&tab.project_id==old.project_id)||!hex(&old_digest,64)||!hex(&pending.package_digest,64)||old_digest==pending.package_digest||
+            !semver::Version::parse(&pending.version).ok().zip(semver::Version::parse(&old.version).ok()).is_some_and(|(n,o)|n.cmp_precedence(&o).is_gt()){
+            return Err("Main hot package scope invalid".into());
+        }
+        let bytes=checkpoint.bytes()?;let checkpoint_digest=digest(&bytes);
+        let ticket=token()?;let dir=store_dir(root)?.join(&ticket);
+        fs::create_dir(&dir).map_err(|e|e.to_string())?;crate::plugin_stage::ordinary_dir(&dir)?;
+        let path=dir.join(format!("{checkpoint_digest}.checkpoint.json"));
+        let mut file=fs::OpenOptions::new().write(true).create_new(true).open(path).map_err(|e|e.to_string())?;
+        file.write_all(&bytes).and_then(|_|file.sync_all()).map_err(|e|e.to_string())?;
+        let journal=Journal{ticket,old,old_package_digest:old_digest,pending,lease_id,checkpoint_receipt,checkpoint_digest,
+            phase:Phase::Prepared,preview:None,preview_label:None,new_main:None,rollback_main:None,navigation_nonce:None};
+        persist_journal(&dir,&journal)?;
+        Ok(Self{dir,journal,checkpoint})
+    }
+    pub fn open(root:&Path,ticket:&str)->Result<Self,String>{
+        if !hex(ticket,48){return Err("Main hot transaction ticket invalid".into());}
+        let dir=store_dir(root)?.join(ticket);crate::plugin_stage::ordinary_dir(&dir)?;
+        let bytes=crate::data_read::read_local_bounded(&dir.join("journal.json"),JOURNAL_LIMIT)?;
+        let journal:Journal=serde_json::from_slice(&bytes).map_err(|e|e.to_string())?;
+        if journal.ticket!=ticket{return Err("Main hot journal ticket mismatched".into());}
+        journal.validate()?;
+        let bytes=crate::data_read::read_local_bounded(&dir.join(format!("{}.checkpoint.json",journal.checkpoint_digest)),LIMIT as u64)?;
+        if digest(&bytes)!=journal.checkpoint_digest{return Err("Main hot checkpoint digest mismatch".into());}
+        let checkpoint:WorkspaceSnapshot=serde_json::from_slice(&bytes).map_err(|e|e.to_string())?;
+        if !checkpoint.matches_owner(&journal.old)||checkpoint.bytes()?!=bytes{return Err("Main hot checkpoint canonical bytes changed".into());}
+        Ok(Self{dir,journal,checkpoint})
+    }
+    pub fn journal(&self)->&Journal{&self.journal}
+    pub fn checkpoint(&self)->&WorkspaceSnapshot{&self.checkpoint}
+    fn change(&mut self,f:impl FnOnce(&mut Journal))->Result<(),String>{
+        let mut next=self.journal.clone();f(&mut next);persist_journal(&self.dir,&next)?;self.journal=next;Ok(())
+    }
+    fn owner_new(&self,owner:&MainOwner)->bool{
+        owner.valid()&&owner.same_scope(&self.journal.old)&&owner.version==self.journal.pending.version&&
+            !owner.same_generation(&self.journal.old)
+    }
+    fn ready(&self,receipt:&ReadyReceipt,expected:&MainOwner,digest_expected:&str)->Result<(),String>{
+        if receipt.ticket!=self.journal.ticket||&receipt.owner!=expected||receipt.restored==Some(false)||
+            receipt.package_digest!=digest_expected||receipt.checkpoint_receipt!=self.journal.checkpoint_receipt||
+            receipt.checkpoint_digest!=self.journal.checkpoint_digest||
+            digest(&receipt.snapshot.bytes()?)!=self.journal.checkpoint_digest{
+            return Err("Main hot restored workspace receipt mismatch".into());
+        }
+        Ok(())
+    }
+    pub fn preview_ready(&mut self,label:&str,expected:&MainOwner,receipt:ReadyReceipt)->Result<(),String>{
+        if self.journal.phase!=Phase::Prepared||!label.starts_with("dkds-main-hot-")||!bounded(label,100)||
+            !self.owner_new(expected){return Err("Main hot preview identity stale".into());}
+        self.ready(&receipt,expected,&self.journal.pending.package_digest)?;
+        self.change(|j|{j.preview=Some(receipt.owner);j.preview_label=Some(label.to_owned());j.phase=Phase::PreviewReady;})
+    }
+    pub fn arm_reload(&mut self,old:&MainOwner,selected:&str)->Result<String,String>{
+        if self.journal.phase!=Phase::PreviewReady||old!=&self.journal.old||selected!=self.journal.old_package_digest{
+            return Err("Main hot reload authority stale".into());
+        }
+        let nonce=token()?;self.change(|j|{j.navigation_nonce=Some(nonce.clone());j.phase=Phase::ReloadArmed;})?;Ok(nonce)
+    }
+    pub fn observe_reload(&mut self,nonce:&str,old:&MainOwner,new:MainOwner)->Result<(),String>{
+        if self.journal.phase!=Phase::ReloadArmed||self.journal.navigation_nonce.as_deref()!=Some(nonce)||old!=&self.journal.old||
+            !self.owner_new(&new)||self.journal.preview.as_ref().is_some_and(|p|p.same_generation(&new)){
+            return Err("Main hot navigation generation stale".into());
+        }
+        self.change(|j|{j.navigation_nonce=None;j.new_main=Some(new);j.phase=Phase::Reloading;})
+    }
+    // Persist verified new-main Ready BEFORE the native package selector CAS.
+    // A crash after the selector changes but before complete_commit can then
+    // be reconciled exactly, never activate an unverified candidate.
+    pub fn prepare_commit(&mut self,receipt:ReadyReceipt,selected:&str)->Result<(),String>{
+        if self.journal.phase!=Phase::Reloading||selected!=self.journal.old_package_digest{return Err("Main hot selector changed".into());}
+        let owner=self.journal.new_main.as_ref().ok_or("New main document missing")?;
+        if receipt.restored!=Some(true){return Err("Main restore acknowledgement missing".into());}
+        self.ready(&receipt,owner,&self.journal.pending.package_digest)?;
+        self.change(|j|j.phase=Phase::CommitPrepared)
+    }
+    pub fn complete_commit(&mut self,selected:&str)->Result<(),String>{
+        if selected!=self.journal.pending.package_digest{return Err("Main hot candidate selector not committed".into());}
+        if self.journal.phase==Phase::Committed{return Ok(());}
+        if self.journal.phase!=Phase::CommitPrepared{return Err("Main hot commit not verified".into());}
+        self.change(|j|j.phase=Phase::Committed)
+    }
+    pub fn abort_before_reload(&mut self,old:&MainOwner,selected:&str)->Result<(),String>{
+        if !matches!(self.journal.phase,Phase::Prepared|Phase::PreviewReady|Phase::ReloadArmed)||old!=&self.journal.old||
+            selected!=self.journal.old_package_digest{return Err("Main hot abort requires original authority".into());}
+        self.change(|j|{j.navigation_nonce=None;j.phase=Phase::Aborted;})
+    }
+    pub fn arm_rollback(&mut self,current:&MainOwner,selected:&str)->Result<String,String>{
+        if !matches!(self.journal.phase,Phase::Reloading|Phase::CommitPrepared)||self.journal.new_main.as_ref()!=Some(current)||
+            selected!=self.journal.old_package_digest{return Err("Main hot rollback is not safe after selector publication".into());}
+        let nonce=token()?;self.change(|j|{j.navigation_nonce=Some(nonce.clone());j.phase=Phase::RollbackArmed;})?;Ok(nonce)
+    }
+    pub fn observe_rollback(&mut self,nonce:&str,current:&MainOwner,restored:MainOwner)->Result<(),String>{
+        if self.journal.phase!=Phase::RollbackArmed||self.journal.navigation_nonce.as_deref()!=Some(nonce)||
+            self.journal.new_main.as_ref()!=Some(current)||!restored.valid()||!restored.same_scope(&self.journal.old)||
+            restored.version!=self.journal.old.version||restored.same_generation(current)||
+            restored.same_generation(&self.journal.old)||self.journal.preview.as_ref().is_some_and(|p|p.same_generation(&restored)){
+            return Err("Main hot rollback generation stale".into());
+        }
+        self.change(|j|{j.navigation_nonce=None;j.rollback_main=Some(restored);j.phase=Phase::RollingBack;})
+    }
+    pub fn finish_rollback(&mut self,receipt:ReadyReceipt,selected:&str)->Result<(),String>{
+        if self.journal.phase!=Phase::RollingBack||selected!=self.journal.old_package_digest{return Err("Main hot rollback selector changed".into());}
+        let owner=self.journal.rollback_main.as_ref().ok_or("Rollback main document missing")?;
+        if receipt.restored!=Some(true){return Err("Main rollback acknowledgement missing".into());}
+        self.ready(&receipt,owner,&self.journal.old_package_digest)?;
+        self.change(|j|j.phase=Phase::RolledBack)
+    }
+    // Read-only restart reconciliation. The caller must verify the selected
+    // immutable archive independently. No unrecognized digest is activated.
+    pub fn recover(&self,selected:&str)->Recovery{
+        match self.journal.phase{
+            Phase::CommitPrepared|Phase::Committed if selected==self.journal.pending.package_digest=>Recovery::Committed,
+            Phase::Committed=>Recovery::ReconcileRequired,
+            _ if selected==self.journal.old_package_digest=>Recovery::RestoreOldCheckpoint,
+            _=>Recovery::ReconcileRequired,
+        }
+    }
+}
+#[cfg(test)]
+mod tests{
+    use super::*;
+    use serde_json::json;
+    fn owner(label:&str,g:char,version:&str)->MainOwner{MainOwner{plugin_id:"org.dkds.fixture.mainhot".into(),owner_id:"main-workspace".into(),project_id:"p2".into(),tab_id:"t2".into(),activity_id:"fixture".into(),session_id:format!("{label}-{g}"),document_generation:g.to_string().repeat(48),version:version.into()}}
+    fn snapshot()->WorkspaceSnapshot{
+        serde_json::from_value(json!({"schema":1,"activeTabId":"t2","activityId":"fixture",
+            "tabs":[{"id":"t1","projectId":"p1","title":"Unsaved A","projectPath":null,"dirty":true,"mainView":{"axes":["x","y"]},
+                "pluginState":{"fixture":{"value":1}},"host":{"projectId":"p1"},"dataModel":{"schema":2,"artifacts":[{"id":"raw","x":[0,1],"y":[31,32]}]},
+                "artifactRevision":7,"savedProject":null},
+            {"id":"t2","projectId":"p2","title":"Unsaved B","projectPath":null,"dirty":true,"mainView":{"axes":["t","i"]},
+                "pluginState":{"fixture":{"value":9}},"host":{"projectId":"p2"},"dataModel":{"schema":2,"artifacts":[{"id":"draft","transient":true,"x":[0],"y":[41]}]},
+                "artifactRevision":3,"savedProject":null}]})).unwrap()
+    }
+    fn begin(root:&Path)->Transaction{
+        Transaction::begin(root,owner("main",'a',"1.0.0"),"a".repeat(64),Pending{version:"1.1.0".into(),package_digest:"b".repeat(64)},"lease".into(),"checkpoint-receipt".into(),snapshot()).unwrap()
+    }
+    fn receipt(t:&Transaction,owner:MainOwner,digest:&str)->ReadyReceipt{
+        ReadyReceipt{ticket:t.journal.ticket.clone(),owner,package_digest:digest.into(),checkpoint_receipt:t.journal.checkpoint_receipt.clone(),
+            checkpoint_digest:t.journal.checkpoint_digest.clone(),restored:Some(true),snapshot:t.checkpoint.clone()}
+    }
+    fn reach_reload(t:&mut Transaction)->MainOwner{
+        let preview=receipt(t,owner("dkds-main-hot-preview",'b',"1.1.0"),&"b".repeat(64));
+        let expected=preview.owner.clone();t.preview_ready("dkds-main-hot-preview",&expected,preview).unwrap();let old=t.journal.old.clone();let nonce=t.arm_reload(&old,&"a".repeat(64)).unwrap();
+        let new=owner("main",'c',"1.1.0");t.observe_reload(&nonce,&old,new.clone()).unwrap();
+        assert!(t.observe_reload(&nonce,&old,new.clone()).is_err());new
+    }
+    #[test]
+    fn exact_all_tab_restore_before_durable_selector_and_crash_reconcile(){
+        let dir=tempfile::tempdir().unwrap();let mut t=begin(dir.path());let new=reach_reload(&mut t);
+        let mut wrong=receipt(&t,new.clone(),&"b".repeat(64));wrong.snapshot.tabs[0].data_model["artifacts"][0]["y"][0]=json!(999);
+        assert!(t.prepare_commit(wrong,&"a".repeat(64)).is_err());
+        let correct=receipt(&t,new,&"b".repeat(64));t.prepare_commit(correct,&"a".repeat(64)).unwrap();
+        let ticket=t.journal.ticket.clone();drop(t);
+        let mut reopened=Transaction::open(dir.path(),&ticket).unwrap();
+        assert_eq!(reopened.recover(&"a".repeat(64)),Recovery::RestoreOldCheckpoint);
+        assert_eq!(reopened.recover(&"b".repeat(64)),Recovery::Committed);
+        assert_eq!(reopened.recover(&"c".repeat(64)),Recovery::ReconcileRequired);
+        reopened.complete_commit(&"b".repeat(64)).unwrap();
+        reopened.complete_commit(&"b".repeat(64)).unwrap();
+        assert_eq!(reopened.checkpoint(),&snapshot());
+        assert_eq!(reopened.recover(&"a".repeat(64)),Recovery::ReconcileRequired);
+    }
+    #[test]
+    fn failed_new_main_restores_old_generation_and_full_workspace(){
+        let dir=tempfile::tempdir().unwrap();let mut t=begin(dir.path());let new=reach_reload(&mut t);
+        assert!(t.arm_rollback(&new,&"b".repeat(64)).is_err());
+        let nonce=t.arm_rollback(&new,&"a".repeat(64)).unwrap();let old=owner("main",'d',"1.0.0");
+        t.observe_rollback(&nonce,&new,old.clone()).unwrap();
+        let r=receipt(&t,old,&"a".repeat(64));t.finish_rollback(r,&"a".repeat(64)).unwrap();
+        assert_eq!(t.journal.phase,Phase::RolledBack);assert_eq!(t.checkpoint(),&snapshot());
+    }
+    #[test]
+    fn preview_requires_actual_restored_snapshot_and_wrong_generation_cannot_arm(){
+        let dir=tempfile::tempdir().unwrap();let mut t=begin(dir.path());
+        let mut preview=receipt(&t,owner("dkds-main-hot-preview",'b',"1.1.0"),&"b".repeat(64));preview.snapshot.active_tab_id="t1".into();
+        let expected=preview.owner.clone();assert!(t.preview_ready("dkds-main-hot-preview",&expected,preview).is_err());
+        let good=receipt(&t,owner("dkds-main-hot-preview",'b',"1.1.0"),&"b".repeat(64));let expected=good.owner.clone();t.preview_ready("dkds-main-hot-preview",&expected,good).unwrap();
+        assert!(t.arm_reload(&owner("main",'z',"1.0.0"),&"a".repeat(64)).is_err());
+        let old=t.journal.old.clone();t.abort_before_reload(&old,&"a".repeat(64)).unwrap();
+        assert_eq!(t.journal.phase,Phase::Aborted);assert_eq!(t.checkpoint(),&snapshot());
+    }
+    #[test]
+    fn persisted_phase_and_checkpoint_identity_are_revalidated(){
+        let dir=tempfile::tempdir().unwrap();let mut t=begin(dir.path());let new=reach_reload(&mut t);
+        let path=t.dir.join("journal.json");let mut j=t.journal.clone();j.new_main=Some(t.journal.preview.clone().unwrap());
+        fs::write(&path,serde_json::to_vec(&j).unwrap()).unwrap();
+        assert!(Transaction::open(dir.path(),&t.journal.ticket).is_err());
+        fs::write(&path,serde_json::to_vec(&t.journal).unwrap()).unwrap();
+        assert!(t.prepare_commit(receipt(&t,new,&"b".repeat(64)),&"c".repeat(64)).is_err());
+        let checkpoint=t.dir.join(format!("{}.checkpoint.json",t.journal.checkpoint_digest));
+        fs::write(checkpoint,b"{}").unwrap();
+        assert!(Transaction::open(dir.path(),&t.journal.ticket).is_err());
+    }
+    #[test]
+    fn refuses_duplicate_rows_and_bad_tab_identity(){
+        let mut s=snapshot();s.tabs[0].data_model["artifacts"].as_array_mut().unwrap().push(json!({"id":"raw"}));assert!(s.bytes().is_err());
+        let mut s=snapshot();s.tabs[0].project_id="p2".into();assert!(s.bytes().is_err());
+    }
+}

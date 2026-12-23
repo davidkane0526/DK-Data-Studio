@@ -70,6 +70,8 @@ mod activity_observation_registry;
 mod activity_session;
 mod activity_hot_owner;
 mod activity_hot_candidate;
+#[cfg(any(test, feature = "top-ci"))]
+mod main_hot_transaction;
 mod activity_windows;
 mod external_activity;
 mod device_fixture;
