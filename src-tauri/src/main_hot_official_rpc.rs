@@ -261,8 +261,8 @@ pub(crate) async fn rpc(app:AppHandle,w:WebviewWindow,operation:String,request:V
       if !recovery_exact(r,&w,&owner)||r.generation.is_none()||ticket!=r.ticket||r.publish_pending.as_deref()!=Some(receipt.as_str())||
          !app.state::<Gate>().verify_idle(&r.witness,||connectivity::hosted_snapshot(&app)){return Err("Native recovery final local ACK stale".into());}
       r.selector.finish(&app,&owner,&ticket,&receipt)?;app.state::<Gate>().abort(&r.witness)?;
-      let g=r.generation.ok_or("Native recovered page missing")?;row.query.live.adopt_recovered(owner.clone(),g,&normal_url(&w)?,app.state::<Gate>().inner())?;
-      row.visible=Some(Visible{approval:None,owner:owner.clone(),generation:g,ticket:ticket.clone(),receipt:receipt.clone(),native_url:w.url().map_err(error)?.to_string(),journal_ticket:r.selector.transaction_ticket().into(),connected:false});
+      let g=r.generation.ok_or("Native recovered page missing")?;let journal_ticket=r.selector.transaction_ticket().to_owned();row.query.live.adopt_recovered(owner.clone(),g,&normal_url(&w)?,app.state::<Gate>().inner())?;
+      row.visible=Some(Visible{approval:None,owner:owner.clone(),generation:g,ticket:ticket.clone(),receipt:receipt.clone(),native_url:w.url().map_err(error)?.to_string(),journal_ticket,connected:false});
       row.recovery=None;return Ok(json!(true))
     }
     let Inner{query,status,active,visible,..}=&mut *row;let a=active.as_mut().ok_or("Native hot transaction absent")?;
