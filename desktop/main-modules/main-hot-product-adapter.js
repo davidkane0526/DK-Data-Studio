@@ -10,30 +10,30 @@ const {create:makeMain}=require('./main-hot-update-native');
 const {isolatedSession}=require('./auxiliary-hot-candidate-runtime');
 const {generation,exposed}=require('./plugin-hot-runtime');
 const SYNTHETIC='org.dkds.synthetic-main';
-function create({app,appRoot,BrowserWindow,ipcMain,primary,lookupExternal,listExternal,planFor,commit,hasOtherWindows,certifiedDigests,resourceSnapshot}){
+function create({app,appRoot,BrowserWindow,ipcMain,primary,lookupExternal,listExternal,planFor,commit,hasOtherWindows,certifiedDigests,resourceSnapshot,targetId=SYNTHETIC,failCandidatePublication=false}){
  const runner=process.env.RUNNER_TEMP,profile=app.getPath('userData');
- if(app.isPackaged||process.platform!=='win32'||process.env.GITHUB_ACTIONS!=='true'||process.env.RUNNER_ENVIRONMENT!=='github-hosted'||!runner||!fs.existsSync(profile)||!(certifiedDigests instanceof Set)||!certifiedDigests.size)throw Error('Offline synthetic hosted product proof only.');
+ if(![SYNTHETIC,'com.dkts.keithley-4200'].includes(targetId)||app.isPackaged||process.platform!=='win32'||process.env.GITHUB_ACTIONS!=='true'||process.env.RUNNER_ENVIRONMENT!=='github-hosted'||!runner||!fs.existsSync(profile)||!(certifiedDigests instanceof Set)||!certifiedDigests.size)throw Error('Offline synthetic hosted product proof only.');
  const relative=path.relative(fs.realpathSync(runner),fs.realpathSync(profile));
  if(!/^dkds-electron-main-product-[A-Za-z0-9]+$/.test(relative)||fs.lstatSync(profile).isSymbolicLink())throw Error('Disposable synthetic profile required.');
  const registry=makeRegistry({directory:path.join(app.getPath('userData'),'main-hot-proof-private')});
  const entry=path.join(appRoot,'src','index.html'),preload=path.join(appRoot,'desktop','preload.js');
  let active=null,transport=null,bootstrap=null,connectivityWitness=null,retry=null;
  const zeroCounts=s=>s&&Number.isSafeInteger(s.resourceEpoch)&&['tcpSessions','tcpOperations','smbOperations','mcpServers','mcpClients','mcpRequests','aiRequests','other'].every(k=>s.counts?.[k]===0);
- const certified=pkg=>pkg?.manifest?.id===SYNTHETIC&&certifiedDigests.has(generation(pkg));
+ const certified=pkg=>pkg?.manifest?.id===targetId&&certifiedDigests.has(generation(pkg));
  function mode(event){return active?.requestMode(event)||'ordinary';}
  function external(event){const candidate=active?.stagedExternal(event);if(!candidate||!certified(candidate))throw Error('Exact staged package unavailable.');
-  const listed=listExternal();return {...listed,packages:[...(listed.packages||[]).filter(p=>p.manifest?.id!==SYNTHETIC).map(exposed),candidate]};
+  const listed=listExternal();return {...listed,packages:[...(listed.packages||[]).filter(p=>p.manifest?.id!==targetId).map(exposed),candidate]};
  }
  async function apply(scope,raw){
   if(active&&retry){if(hasOtherWindows()||scope?.projectId!==retry.scope.projectId||scope?.tabId!==retry.scope.tabId||generation(raw)!==retry.pending.packageDigest)return {state:'deferred-active',reason:'retry-scope-changed'};const result=await active.apply(retry.owner,{version:retry.pending.package.manifest.version,packageDigest:retry.pending.packageDigest},retry.oldPkg.packageDigest);if(result.state!=='deferred-active'||transport.reserved(primary()))retry=null;return result;}
   if(active||hasOtherWindows())return {state:'deferred-active',reason:'existing-window-or-transaction'};
-  const win=primary(),old=lookupExternal(SYNTHETIC);
-  if(!win||win.isDestroyed()||!certified(old)||scope?.pluginId!==SYNTHETIC||scope.activityId!==old.manifest.workspace?.activity||typeof scope.projectId!=='string'||typeof scope.tabId!=='string')return {state:'pending',reason:'unverified-offline-owner'};
+  const win=primary(),old=lookupExternal(targetId);
+  if(!win||win.isDestroyed()||!certified(old)||scope?.pluginId!==targetId||scope.activityId!==old.manifest.workspace?.activity||typeof scope.projectId!=='string'||typeof scope.tabId!=='string')return {state:'pending',reason:'unverified-offline-owner'};
   const plan=planFor(raw);
   if(plan.installationKind!=='external'||!certified(plan.pkg)||generation(plan.previousPackage)!==generation(old)||plan.pkg.manifest.version===old.manifest.version)return {state:'pending',reason:'unverified-offline-package'};
   const oldPkg=registry.stagePackage(old),pending=registry.stagePackage(plan.pkg);
   if(!certified(oldPkg.package)||!certified(pending.package))throw Error('Canonical package digest is not certified.');
-  bootstrap={ownerWebContentsId:win.webContents.id,projectTabId:scope.tabId,project:{host:{projectId:scope.projectId}},activityId:scope.activityId,pluginWindow:{pluginId:SYNTHETIC,version:old.manifest.version}};
+  bootstrap={ownerWebContentsId:win.webContents.id,projectTabId:scope.tabId,project:{host:{projectId:scope.projectId}},activityId:scope.activityId,pluginWindow:{pluginId:targetId,version:old.manifest.version}};
   transport=makeOwner({bootstrapFor:w=>w===win?bootstrap:null,isReady:w=>w===win,expectedUrl:pathToFileURL(entry).href,timeoutMs:10000,dispatchWitness:(_win,method,scope)=>{
    const current=resourceSnapshot();if(!zeroCounts(current))return null;
    if(method==='prepare')connectivityWitness={schema:1,owner:scope,provider:{pluginId:'builtin.connectivity-center',version:'1.2.12'},leaseId:require('node:crypto').randomUUID(),resourceEpoch:current.resourceEpoch,counts:current.counts};
@@ -41,21 +41,22 @@ function create({app,appRoot,BrowserWindow,ipcMain,primary,lookupExternal,listEx
    return {connectivity:connectivityWitness,allowRelease:['prepare','release'].includes(method)};
   }});
   const owner=transport.owner(win);if(!owner||!registry.initialize(owner,oldPkg.packageDigest))return {state:'pending',reason:'native-owner-unavailable'};
-  active=makeMain({BrowserWindow,mainWindow:win,entry,preload,appRoot,ownerTransport:transport,registry,allowSynthetic:m=>m.id===SYNTHETIC,timeoutMs:15000,
+  active=makeMain({BrowserWindow,mainWindow:win,entry,preload,appRoot,ownerTransport:transport,registry,allowSynthetic:m=>m.id===targetId,timeoutMs:15000,
     bootDocument:async(candidate,phase)=>{
       // Hosted proof only: certify actual public native IPC sees a staged
       // document, not just the renderer-side SDK wrapper. Empty TCP payload
       // cannot create a socket; exact native authority denial is required.
-      const result=await candidate.webContents.executeJavaScript(`(async()=>{let denial='';try{await electronAPI.tcpOpen({});}catch(error){denial=String(error);}const catalog=await electronAPI.pluginExternalList();return {denial,version:catalog.packages.find(p=>p.manifest.id==='${SYNTHETIC}')?.manifest.version};})()`);
+      const result=await candidate.webContents.executeJavaScript(`(async()=>{let denial='';try{await electronAPI.tcpOpen({});}catch(error){denial=String(error);}const catalog=await electronAPI.pluginExternalList();return {denial,version:catalog.packages.find(p=>p.manifest.id==='${targetId}')?.manifest.version};})()`);
       const expected=phase==='rollback'?old.manifest.version:pending.package.manifest.version;
       if(!result.denial.includes('Main hot-update document has no authority for tcp:open')||result.version!==expected)throw Error('Actual staged native IPC authority/catalog proof failed.');
     },
+    beforeFinalize:({phase})=>!(failCandidatePublication&&phase==='restore'),
     commitSelection:({pkg,phase,packageDigest})=>{
-      if(!certified(pkg)||packageDigest!==generation(pkg)||generation(lookupExternal(SYNTHETIC))!==oldPkg.packageDigest)return false;
+      if(!certified(pkg)||packageDigest!==generation(pkg)||generation(lookupExternal(targetId))!==oldPkg.packageDigest)return false;
       if(phase==='rollback')return packageDigest===oldPkg.packageDigest;
       const fresh=planFor(pkg);if(generation(fresh.previousPackage)!==oldPkg.packageDigest||generation(fresh.pkg)!==generation(pkg))return false;
       commit(fresh,{confirmedPlan:plan});
-      return generation(lookupExternal(SYNTHETIC))===packageDigest;
+      return generation(lookupExternal(targetId))===packageDigest;
     }
   });
   // Old renderer stays alive if preview or admission fails. Native gate still
@@ -69,9 +70,9 @@ function create({app,appRoot,BrowserWindow,ipcMain,primary,lookupExternal,listEx
 }
 function offlineEntry(env){
  const {app,BrowserWindow,ipcMain,primary,get,set,planFor,commit}=env;
- function enableOfflineMainHotProof(certifiedDigests){
+ function enableOfflineMainHotProof(certifiedDigests,proofOptions={}){
   if(get()||app.isReady()||app.isPackaged)throw Error('Offline main hot proof must be configured before app ready.');
-  const adapter=create({...env,ipcMain:env.rawIpcMain,certifiedDigests,hasOtherWindows:()=>BrowserWindow.getAllWindows().some(w=>w!==primary()&&!w.isDestroyed()),resourceSnapshot:()=>{
+  const adapter=create({...env,ipcMain:env.rawIpcMain,certifiedDigests,targetId:proofOptions.targetId,failCandidatePublication:proofOptions.failCandidatePublication===true,hasOtherWindows:()=>BrowserWindow.getAllWindows().some(w=>w!==primary()&&!w.isDestroyed()),resourceSnapshot:()=>{
    const s=ipcMain.counts(),c=s.counts;
    // No standalone native MCP client implementation exists in this host:
    // inbound clients require the counted MCP server and pending dispatch.

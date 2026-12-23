@@ -9,7 +9,7 @@ const clone=x=>JSON.parse(JSON.stringify(x));
 const canonical=x=>JSON.stringify(x,(_k,v)=>v&&typeof v==='object'&&!Array.isArray(v)?Object.fromEntries(Object.keys(v).sort().map(k=>[k,v[k]])):v);
 const workspaceDigest=x=>crypto.createHash('sha256').update(canonical(x)).digest('hex');
 const sameWorkspace=(a,b)=>['pluginId','ownerId','projectId','tabId','activityId'].every(k=>typeof a?.[k]==='string'&&a[k]===b?.[k]);
-function create({BrowserWindow,mainWindow,entry,preload,appRoot,ownerTransport,registry,allowSynthetic=()=>false,bootDocument=async()=>{},commitSelection=()=>true,nonce=crypto.randomUUID,timeoutMs=5000}){
+function create({BrowserWindow,mainWindow,entry,preload,appRoot,ownerTransport,registry,allowSynthetic=()=>false,bootDocument=async()=>{},commitSelection=()=>true,beforeFinalize=()=>true,nonce=crypto.randomUUID,timeoutMs=5000}){
  const records=new Map(),expected=pathToFileURL(entry);
  function record(event){return records.get(event?.sender?.id);}
  function exact(event,row){
@@ -105,6 +105,7 @@ function create({BrowserWindow,mainWindow,entry,preload,appRoot,ownerTransport,r
   if(!await runDecision(row,'commit')||!await runDecision(row,'publish'))return false;
   if(!registry.arm(d.owner,meta))return false;
   if(!await runDecision(row,'affirm'))return false;
+  if(await beforeFinalize({phase:d.phase,owner:d.owner,packageDigest:d.pending.packageDigest})!==true)return false;
   try{registry.finalize(d.owner,meta);}catch(error){if(!registry.authorityAllows(d.owner,row.publicationId))throw error;}
   if(!registry.authorityAllows(d.owner,row.publicationId))return false;
   if(await commitSelection({owner:d.owner,previousOwner:d.previousOwner,packageDigest:d.pending.packageDigest,pkg:clone(row.pkg),phase:d.phase})!==true)throw Error('Main durable selection requires installed-package reconciliation.');

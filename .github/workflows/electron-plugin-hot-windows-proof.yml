@@ -20,6 +20,21 @@ jobs:
       - run: npm run runtime:build
       - run: npm run styles:build && npm run brand:assets && npm run sdk:authoring && npm run plugin:index && npm run plugin:validate
       - run: node --test tests/electron-plugin-hot-transaction.test.cjs tests/electron-dedicated-hot-owner.test.cjs tests/hot-update-owner.test.js tests/dedicated-hot-update-contract.test.js tests/hot-update-candidate.test.js tests/electron-isolated-hot-candidate.test.cjs tests/electron-hot-durable-registry.test.cjs tests/main-hot-update.test.js tests/electron-main-hot-update.test.cjs tests/electron-main-hot-ipc-gate.test.cjs tests/connectivity-hot-update.test.js tests/hot-update-connection.test.js tests/interactive-tcp-hot-adoption.test.cjs tests/main-hot-update-builtins.test.js tests/main-hot-update-additional-providers.test.js
+      - name: Prepare exact actual DKTS no-device fixture packages
+        shell: pwsh
+        run: |
+          $dktsSha = '09e94ab17a13ab04ab235c7a64ef88d785e86320'
+          $proofRoot = Join-Path $env:RUNNER_TEMP ('dkts-hot-proof-' + [guid]::NewGuid().ToString('N'))
+          New-Item -ItemType Directory -Path $proofRoot | Out-Null
+          $archive = Join-Path $proofRoot 'source.tar.gz'
+          Invoke-WebRequest -Uri "https://codeload.github.com/davidkane0526/DK-Test-Studio/tar.gz/$dktsSha" -OutFile $archive
+          tar -xzf $archive -C $proofRoot
+          if ($LASTEXITCODE -ne 0) { throw 'Exact DKTS archive extraction failed.' }
+          $source = Join-Path $proofRoot "DK-Test-Studio-$dktsSha"
+          $packages = Join-Path $proofRoot 'packages'
+          node tests/fixtures/build-electron-dkts-hot-packages.cjs $source $packages
+          if ($LASTEXITCODE -ne 0) { throw 'Exact DKTS fixture package digest verification failed.' }
+          "DKDS_DKTS_PROOF_PACKAGES=$packages" >> $env:GITHUB_ENV
       - name: Real Electron proofs (process exit and positive marker required)
         shell: pwsh
         run: |
@@ -57,3 +72,5 @@ jobs:
           Invoke-Proof 'tests/fixtures/electron-main-hot-proof-main.cjs' 'WINDOWS ELECTRON MAIN SAME-WEBCONTENTS HOT PROOF PASS:'
           Invoke-Proof 'tests/fixtures/electron-main-product-hot-proof.cjs' 'WINDOWS ELECTRON REAL MAIN PRODUCT HOT PROOF PASS: success'
           Invoke-Proof 'tests/fixtures/electron-main-product-hot-proof.cjs' 'WINDOWS ELECTRON REAL MAIN PRODUCT HOT PROOF PASS: rollback' '--rollback'
+          Invoke-Proof 'tests/fixtures/electron-dkts-no-device-hot-proof.cjs' 'WINDOWS ELECTRON REAL DKTS NO-DEVICE HOT PROOF PASS: success'
+          Invoke-Proof 'tests/fixtures/electron-dkts-no-device-hot-proof.cjs' 'WINDOWS ELECTRON REAL DKTS NO-DEVICE HOT PROOF PASS: rollback' '--rollback'
