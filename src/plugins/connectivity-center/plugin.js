@@ -329,7 +329,7 @@ ${docModule.panel}
       if(!chat.classList.contains('hidden'))return 'local-chat-visible';
       if(settingsTouched&&(!settingsBaseline||JSON.stringify(settingsBaseline)!==JSON.stringify(settingsDraft())))return 'local-settings-draft';
       if(aiBusy||['starting','waiting'].includes(aiPhase))return 'local-ai-task-active';
-      if(lastMcp?.running===true)return 'local-mcp-active';
+      if(lastMcp?.running===true&&lastMcp.remoteUrl)return 'local-mcp-active';
       if(pendingAiCompletions.size)return 'local-ai-completion-pending';
       if(selectedRefs.length||String($('#dkaiInput')?.value||'').trim()||conversation.some(row=>row.pdfTurn||row.referenceTurn||typeof row.save==='function'))return 'local-chat-draft-or-private-turn';
       if((localTarget?tcpPanel.hotUpdatePreflightIdle(localTarget):tcpPanel.hotUpdateIdle(witness))!==true)return 'local-tcp-session-or-draft';

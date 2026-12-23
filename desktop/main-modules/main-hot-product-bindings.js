@@ -16,13 +16,15 @@ function bind({rawIpcMain,ipcMain,get,auxiliaryOwner}){
  ipcMain.handle('plugins:officialDktsUpdate',(event,input)=>{if(typeof get()?.request!=='function')throw Error('Official DKTS update unavailable.');return get().request(event,input);});
 }
 async function start(env,{lanUpdater,lanWebServer,defaultSession,loadOrdinary}){
- const {app,appRoot,productAppId,BrowserWindow,ipcMain,primary,packageRuntime,tcp,mcp,pendingMcpRequests,pendingCapabilityInvocations,get,set}=env;
+ const {app,appRoot,productAppId,BrowserWindow,ipcMain,primary,packageRuntime,tcp,pendingMcpRequests,pendingCapabilityInvocations,get,set}=env;
  if(!get()&&app.isPackaged&&productAppId==='studio.dk.test'){
   const runtimeModule=require('./official-dkts-product-runtime'),existing=()=>productAppId==='studio.dk.test'&&runtimeModule.hasExistingSelector(path.join(app.getPath('userData'),'official-dkts-verified-selector-v1'));
   try{
    const official=await runtimeModule.create({app,appRoot,productAppId,BrowserWindow,primary,packageRuntime,defaultSession,loadOrdinary,tcpRuntime:tcp,hasOtherWindows:()=>BrowserWindow.getAllWindows().some(w=>w!==primary()&&!w.isDestroyed()),resourceSnapshot:()=>{
     const s=ipcMain.counts(),c=s.counts;
-    return {resourceEpoch:s.resourceEpoch,counts:{tcpSessions:tcp()?.sessionCount()??-1,tcpOperations:c.tcpOperations||0,smbOperations:c.smbOperations||0,mcpServers:mcp()?.status?.().running?1:0,mcpClients:0,mcpRequests:(c.mcpRequests||0)+pendingMcpRequests.size,aiRequests:c.aiRequests||0,other:(c.other||0)+pendingCapabilityInvocations.size+(lanWebServer?.getStatus()?.running?1:0)}};
+    // The MCP server lives in this process and outlives the page, so only its
+    // requests are busy work; rendererAccepts refuses them during the swap.
+    return {resourceEpoch:s.resourceEpoch,counts:{tcpSessions:tcp()?.sessionCount()??-1,tcpOperations:c.tcpOperations||0,smbOperations:c.smbOperations||0,mcpServers:0,mcpClients:0,mcpRequests:(c.mcpRequests||0)+pendingMcpRequests.size,aiRequests:c.aiRequests||0,other:(c.other||0)+pendingCapabilityInvocations.size+(lanWebServer?.getStatus()?.running?1:0)}};
    }});
    if(official&&!official.unavailable)set(official);else if(existing())set(runtimeModule.blockedRecovery(app,'原签名选择记录需要核对。'));else if(official?.unavailable)console.warn('[DKTS signed plugin channel]',official.reason);
   }catch(error){if(existing())set(runtimeModule.blockedRecovery(app,'原签名选择记录需要核对。'));else console.warn('[DKTS signed plugin channel]',error);}
@@ -31,10 +33,13 @@ async function start(env,{lanUpdater,lanWebServer,defaultSession,loadOrdinary}){
  if(!get()||(get().production&&!get().deferNativeStartup))startServices();
  return startServices;
 }
+function rendererAccepts(runtime,win){
+ if(runtime&&!['ordinary','live'].includes(runtime.mode({sender:win.webContents,senderFrame:win.webContents.mainFrame})))throw new Error('插件正在更新，请稍后重试。');
+}
 function loadWindow(runtime,win,startServices,dialog,ordinary){
  if(runtime?.production)void runtime.loadWindow(win).then(()=>{if(runtime.deferNativeStartup)startServices();}).catch(error=>{console.error('[DKTS signed startup recovery]',error);dialog.showErrorBox('DKTS 插件恢复待处理','已保留原工程恢复记录。'+String(error?.message||error));if(runtime.recoveryBlocked)runtime.exitBlocked();});
  else if(runtime)runtime.loadWindow(win);else ordinary();
 }
 function tcpOptions(get){return {certifiedHotOwner:(owner,row)=>get()?.certifyHotSocket(owner,row)===true,credentialFor:event=>get()?.credentialFor(event)||null};}
 function offlineEntry(env){if(env.app?.isPackaged||process.env.GITHUB_ACTIONS!=='true'||process.env.RUNNER_ENVIRONMENT!=='github-hosted')return Object.freeze({});const hostedProof='./main-hot-product-adapter';return require(hostedProof).offlineEntry(env);}
-module.exports=Object.freeze({createGate,bind,start,loadWindow,tcpOptions,offlineEntry});
+module.exports=Object.freeze({createGate,bind,start,rendererAccepts,loadWindow,tcpOptions,offlineEntry});

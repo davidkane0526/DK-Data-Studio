@@ -136,6 +136,7 @@ const shutdownRuntime=createShutdownRuntime({app,
 function dispatchMcpToRenderer(request){
   const win=primaryWindow&&!primaryWindow.isDestroyed()?primaryWindow:BrowserWindow.getAllWindows().find(candidate=>!candidate.isDestroyed()&&!auxiliaryBootstrap.has(candidate.webContents.id));
   if(!win)throw new Error('Studio Core 尚未就绪。');
+  hotBindings.rendererAccepts(mainHotProduct,win);
   const id=`mcp-${Date.now()}-${++mcpRequestSeq}`;
   return new Promise((resolve,reject)=>{
     const timer=setTimeout(()=>{pendingMcpRequests.delete(id);reject(new Error('Studio MCP Core 响应超时。'));},120000);

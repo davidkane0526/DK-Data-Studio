@@ -19,7 +19,8 @@ const EXPECTED_NON_MIGRATING_BLOBS=Object.freeze({
   "connectivity-center/interactive-tcp-panel.js":"6c2c271eba48b2d392cfdcb939769f864936d849",
   // Agent composer: only its options scroll cap follows the pre-existing public viewport recipe.
   "connectivity-center/plugin.css":"7e48c0cc77aff4b0476854a149f3e019b88304bd",
-  "connectivity-center/plugin.js":"ea40fa04f9150b528ec5a525dae2ca90167c580d",
+  // An idle local MCP server no longer defers a plugin hot update; no style change.
+  "connectivity-center/plugin.js":"a0218ba842e95b9d4181ae06fbab7134a1066371",
   "connectivity-center/plugin.json":"d29a185bbf9372be4cbc24ce5b918c1877130007",
   "flexible-import/plugin.js":"3e89a008e5ae2c51efc5e87194e8a0687fe7a84d",
   "flexible-import/plugin.json":"9a11d05290c87d9cfa66b4d631bb1691f9e3a166",
