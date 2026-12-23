@@ -465,6 +465,7 @@ async function initializePluginArchitecture(mark,candidate=null){
     ...((window.DKDSTauriMainHotUpdateHost||window.electronAPI)?.configureMainHotUpdateOwner?{
       registerMainHotUpdateOwner:controller=>(window.DKDSTauriMainHotUpdateHost||window.electronAPI).configureMainHotUpdateOwner(controller),
       readMainHotUpdateOwner:()=>((window.DKDSTauriMainHotUpdateHost||window.electronAPI).currentMainHotUpdateOwner?.()||null),
+      readSourceHotUpdateConnectionReceipt:scope=>{const bridge=window.DKDSTauriMainHotUpdateHost||window.electronAPI,owner=bridge.currentMainHotUpdateOwner?.(),keys=['pluginId','ownerId','projectId','tabId','activityId','sessionId','documentGeneration','version'];return scope?.role==='source'&&owner&&keys.every(k=>typeof owner[k]==='string'&&owner[k]&&owner[k]===scope.owner?.[k])?bridge.readMainHotUpdateConnectionReceipt?.(scope):null;},
       freezeMainHotUpdate:()=>{if(document.body.inert||state.mainHotWorkspaceOperations||state.importDraft?.loading||state.importDraft?.fileDialogOpen)return null;state.mainHotUpdateHeld=true;document.body.inert=true;return()=>{state.mainHotUpdateHeld=false;document.body.inert=false;};}
     }:{}),
     captureDeferredPluginBaseline:(tab,id)=>deps.projectTabs.captureDeferredPluginBaseline(tab,id),

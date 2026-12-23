@@ -2,8 +2,9 @@
  'use strict';
  function create({bridge,bootstrap,body}){
   if(typeof bridge?.currentHotUpdateCandidate!=='function')return null;
-  const descriptor=bridge.currentHotUpdateCandidate();
-  if(descriptor==null)return null;
+  const authenticated=bridge.currentHotUpdateCandidate();
+  if(authenticated==null)return null;
+  const descriptor=JSON.parse(JSON.stringify(authenticated));
   if(typeof bridge.configureHotUpdateCandidate!=='function'||typeof bridge.reportHotUpdateCandidateReady!=='function'||typeof bridge.isHotUpdateCandidatePublished!=='function')throw Error('Candidate transport unavailable.');
   const {owner,checkpoint}=descriptor;
   const spec=bootstrap?.pluginWindow,project=bootstrap?.project;
@@ -14,7 +15,11 @@
   const element=body();if(!element)throw Error('Candidate root missing.');
   const initialInert=element.inert;element.inert=true;
   let controller=null,localReleaseApproved=false,nativeReleaseCompleted=false;
-  const nativePublished=()=>{try{return bridge.isHotUpdateCandidatePublished()===true;}catch{return false;}};
+  const keys=['pluginId','ownerId','projectId','tabId','activityId','sessionId','documentGeneration','version'];
+  const same=(a,b)=>!!a&&!!b&&keys.every(k=>typeof a[k]==='string'&&a[k]&&a[k]===b[k]);
+  const authorized=()=>{try{const current=bridge.currentHotUpdateCandidate();return typeof descriptor.ticket==='string'&&!!descriptor.ticket&&current?.ticket===descriptor.ticket&&same(current.owner,descriptor.owner)&&same(current.previousOwner,descriptor.previousOwner)&&current.checkpoint?.receipt===descriptor.checkpoint.receipt&&current.checkpoint?.leaseId===descriptor.checkpoint.leaseId&&current.checkpoint?.artifactRevision===descriptor.checkpoint.artifactRevision&&current.pending?.packageDigest===descriptor.pending?.packageDigest&&current.connectionLeaseId===descriptor.connectionLeaseId;}catch{return false;}};
+  if(!authorized())throw Error('Candidate native document not authenticated.');
+  const nativePublished=()=>{try{return authorized()&&bridge.isHotUpdateCandidatePublished()===true;}catch{return false;}};
   function staged(){
    const affirmative=nativePublished();
    if(nativeReleaseCompleted&&!affirmative){element.inert=true;nativeReleaseCompleted=false;}
@@ -30,7 +35,8 @@
    return true;
   }
   const host={
-   hotUpdateStaged:staged,readHotUpdateCandidate:()=>descriptor,
+   hotUpdateStaged:staged,readHotUpdateCandidate:()=>authorized()?descriptor:null,
+   readCandidateHotUpdateConnectionReceipt:scope=>authorized()&&scope?.role==='candidate'&&same(scope.owner,descriptor.owner)&&scope.ticket===descriptor.ticket&&scope.checkpointReceipt===descriptor.checkpoint.receipt&&scope.connectionLeaseId===descriptor.connectionLeaseId?bridge.readActivityHotUpdateConnectionReceipt?.(scope):null,
    registerHotUpdateCandidate(next){if(controller)throw Error('Candidate controller already registered.');controller=next;bridge.configureHotUpdateCandidate(next,onNativePublished);},
    releaseHotUpdateCandidate:release
   };

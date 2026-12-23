@@ -1,0 +1,91 @@
+'use strict';
+const assert=require('node:assert/strict'),test=require('node:test'),{isDeepStrictEqual}=require('node:util');
+const base='../src/core/plugins/kernel/modules/';
+const ctx=require(base+'context'),{runtimeFacts}=require(base+'host-facade');
+const {runtimeFacade,verifySourceConnection,verifyCandidateConnection}=require(base+'hot-update-connection');
+const {create:createOwner}=require(base+'hot-update-owner'),{create:createMain}=require(base+'main-hot-update-owner'),{create:createCandidate}=require(base+'hot-update-candidate');
+const owner=Object.freeze({pluginId:'org.dkds.fixture',ownerId:'main',projectId:'project',tabId:'tab',activityId:'activity',sessionId:'old',documentGeneration:'doc1',version:'1'});
+const successor=Object.freeze({...owner,sessionId:'new',documentGeneration:'doc2',version:'2'});
+const state={phase:'connected',connection:{sessionId:'fixture-session'},identity:{id:'instrument-fixture'},settings:{},inventory:{},inventoryError:null,inventoryTrace:[],diagnostic:null};
+const witness={schema:1,owner,leaseId:'private-native-lease',nativeGrant:{token:'old-fixture-grant',sessionId:state.connection.sessionId,claimedPluginId:owner.pluginId},state,runtimeState:{sharedSessionIds:[state.connection.sessionId],topologyProfile:{},corunReceipt:null}};
+const clone=x=>JSON.parse(JSON.stringify(x));
+const projectState={settings:{rawArtifact:'existing'},existingData:{rows:[1,2]}};
+function oldFixture(){
+ let current=owner,verified=true,local=true,released=false,verifyCalls=0,seq=0;
+ const source={readOldOwner:()=>current,canLease:(o,id)=>o===owner||o.pluginId===owner.pluginId?{...witness.nativeGrant}:null,nonce:()=>witness.leaseId,canRelease:()=>released,canRetire:()=>false,verifyOldWitness(w){verifyCalls++;return verified&&isDeepStrictEqual(w,witness);}};
+ const host={readMainHotUpdateOwner:()=>current,readSourceHotUpdateConnectionReceipt:()=>source};
+ const instance={hotUpdateReady:()=>true,commitHotUpdate:()=>true,publishHotUpdate:()=>true,rollbackHotUpdate:()=>true,prepareHotUpdate:request=>({ready:true,owner:request,connectionAdoption:clone(witness),verify:()=>local,release:()=>true})};
+ return {host,instance,verify:()=>verifySourceConnection(host,owner,witness),next:()=>String(++seq),setLocal:v=>local=v,setNative:v=>verified=v,revoke:()=>current=null,released:()=>released=true,get verifyCalls(){return verifyCalls;}};
+}
+test('owner private witness is sent only in attested prepare response, never the project checkpoint, and verify rechecks both leases',()=>{
+ const f=oldFixture(),scope=[{}],target={instance:f.instance,version:owner.version};
+ const ctl=createOwner({readBinding:()=>({owner,scope,artifactRevision:4,pendingArtifacts:false}),inspect:()=>target,lock:()=>()=>true,freeze:()=>()=>{},snapshot:()=>projectState,nonce:f.next,verifyConnection:(o,w)=>verifySourceConnection(f.host,o,w)});
+ const prep=ctl.prepare(owner);assert.equal(prep.ready,true);assert.equal(prep.connectionAdoption.nativeGrant.token,'old-fixture-grant');
+ const cp=ctl.checkpoint({owner,leaseId:prep.leaseId});assert.deepEqual(cp.pluginState,projectState);assert.equal(JSON.stringify(cp).includes('fixture-grant'),false);assert.equal(JSON.stringify(cp).includes('private-native-lease'),false);
+ const check={owner,leaseId:prep.leaseId,receipt:cp.receipt,artifactRevision:4};assert.equal(ctl.verifyCheckpoint(check),true);assert.ok(f.verifyCalls>=5);
+ f.setLocal(false);assert.equal(ctl.verifyCheckpoint(check),false);f.setLocal(Promise.resolve(true));assert.equal(ctl.verifyCheckpoint(check),false);
+ f.setLocal(true);f.setNative(false);assert.equal(ctl.verifyCheckpoint(check),false);assert.equal(ctl.release({owner,leaseId:prep.leaseId}).state,'released');
+ const denied=oldFixture();const bad=createOwner({readBinding:()=>({owner,scope,artifactRevision:4,pendingArtifacts:false}),inspect:()=>({instance:denied.instance,version:owner.version}),lock:()=>()=>true,freeze:()=>()=>{},snapshot:()=>projectState,nonce:denied.next});assert.equal(bad.prepare(owner).ready,false);
+});
+test('main owner keeps private adoption separate from all-tab checkpoint and rejects unverified source',()=>{
+ const f=oldFixture(),definition={},rows=[{id:owner.pluginId,version:owner.version,activityId:owner.activityId,instance:f.instance,definition}];
+ const ctl=createMain({readOwner:()=>owner,inspectActive:()=>rows,lock:()=>()=>true,freeze:()=>()=>{},capture:()=>({snapshot:{activeTabId:owner.tabId,tabs:[{pluginState:projectState}]},verify:()=>true}),nonce:f.next,verifyConnection:(o,w)=>verifySourceConnection(f.host,o,w)});
+ const prep=ctl.prepare(owner);assert.equal(prep.ready,true);assert.equal(prep.connectionAdoption.nativeGrant.sessionId,'fixture-session');
+ const cp=ctl.checkpoint({owner,leaseId:prep.leaseId});assert.equal(JSON.stringify(cp).includes('fixture-grant'),false);assert.equal(ctl.verifyCheckpoint({owner,leaseId:prep.leaseId,receipt:cp.receipt}),true);
+ f.setNative(false);assert.equal(ctl.verifyCheckpoint({owner,leaseId:prep.leaseId,receipt:cp.receipt}),false);assert.equal(ctl.release({owner,leaseId:prep.leaseId}).state,'released');
+});
+test('runtime getter is exact plugin/version and each cached method rejects revoked source dispatch',()=>{
+ const f=oldFixture(),previous=ctx.state.host;ctx.state.host=f.host;
+ try{
+  const facts=runtimeFacts(owner.pluginId,owner.version),privateApi=facts.hotUpdateConnectionReceipt;
+  assert.equal(runtimeFacts('other',owner.version).hotUpdateConnectionReceipt,null);assert.equal(runtimeFacts(owner.pluginId,'wrong').hotUpdateConnectionReceipt,null);
+  assert.deepEqual(privateApi.readOldOwner(),owner);assert.equal(privateApi.canLease({...owner,tabId:'wrong'},state.connection.sessionId),null);assert.equal(privateApi.canLease(owner,state.connection.sessionId).token,'old-fixture-grant');
+  f.released();assert.equal(privateApi.canRelease(witness),true);
+  f.revoke();assert.equal(facts.hotUpdateConnectionReceipt,null);assert.equal(privateApi.readOldOwner(),null);assert.equal(privateApi.canRelease(witness),false);assert.equal(privateApi.canLease(owner,state.connection.sessionId),null);
+ }finally{ctx.state.host=previous;}
+});
+function candidateFixture(){
+ const descriptor={kind:'main-workspace',ticket:'native-ticket',owner:successor,previousOwner:owner,pending:{version:successor.version,packageDigest:'a'.repeat(64)},connectionLeaseId:witness.leaseId,checkpoint:{owner,leaseId:'core-checkpoint-lease',receipt:'checkpoint-receipt',artifactRevision:4,pluginState:projectState}};
+ const original={schema:1,ticket:descriptor.ticket,owner:successor,previousOwner:owner,checkpointReceipt:descriptor.checkpoint.receipt,leaseId:witness.leaseId,nativeGrant:{...witness.nativeGrant,token:'new-fixture-grant'},state,runtimeState:witness.runtimeState};
+ let current=descriptor,wire=clone(original),published=false,staged=true,restores=0;
+ const native={readCandidate:()=>wire,isPublished:()=>published};
+ const host={readHotUpdateCandidate:()=>current,readCandidateHotUpdateConnectionReceipt:()=>native,hotUpdateStaged:()=>staged};
+ const tab={id:owner.tabId,projectId:owner.projectId,pluginState:{[owner.pluginId]:projectState}};
+ const instance={hotUpdateReady:()=>true,commitHotUpdate:()=>true,publishHotUpdate:()=>true,rollbackHotUpdate:()=>true};
+ const controller=createCandidate({descriptor,inspect:()=>({instance,version:successor.version}),readProject:()=>tab,restore:()=>{restores++;return true;},capture:()=>projectState,release:()=>true,verifyConnection:()=>verifyCandidateConnection(host,descriptor)});
+ const request={ticket:descriptor.ticket,owner:successor,checkpointReceipt:descriptor.checkpoint.receipt};
+ return {descriptor,host,original,controller,request,change:v=>wire=v,revoke:()=>current=null,approveNative:()=>published=true,releaseCore:()=>staged=false,get restores(){return restores;}};
+}
+test('candidate private connection receipt is pinned across getters, cannot publish before both markers, and fails on revoked authority',()=>{
+ const f=candidateFixture(),previous=ctx.state.host;ctx.state.host=f.host;
+ try{
+  const runtime=runtimeFacts(successor.pluginId,successor.version),a=runtime.hotUpdateConnectionReceipt;
+  assert.equal(runtimeFacts('other','2').hotUpdateConnectionReceipt,null);assert.equal(a.staged,true);const receipt=a.readCandidate();assert.equal(receipt.nativeGrant.token,'new-fixture-grant');assert.equal(a.isPublished(receipt),false);
+  assert.equal(f.controller.restoreCheckpoint(),true);assert.equal(f.controller.ready().restored,true);assert.equal(f.controller.commit(f.request),true);assert.equal(f.controller.publish(f.request),true);
+  f.approveNative();assert.equal(a.isPublished(receipt),false,'host local staged barrier still closed');f.releaseCore();assert.equal(a.isPublished(receipt),true);assert.equal(a.isPublished({...receipt,leaseId:'replay'}),false);
+  f.change({...clone(f.original),nativeGrant:{...f.original.nativeGrant,token:'misbound'}});assert.equal(runtime.hotUpdateConnectionReceipt,null);assert.equal(a.isPublished(receipt),false);assert.equal(f.controller.publish(f.request),false);
+  f.revoke();assert.equal(a.staged,true);assert.equal(a.readCandidate(),null);assert.equal(a.isPublished(receipt),false);
+ }finally{ctx.state.host=previous;}
+});
+test('candidate refuses mismatched lease, predecessor, or null connected grant before restore',()=>{
+ for(const change of [r=>({...r,leaseId:'wrong'}),r=>({...r,previousOwner:{...r.previousOwner,documentGeneration:'wrong'}}),r=>({...r,nativeGrant:null})]){
+  const f=candidateFixture();f.change(change(clone(f.original)));assert.equal(runtimeFacade(f.host,successor.pluginId,successor.version),null);assert.throws(()=>f.controller.restoreCheckpoint(),/checkpoint/);assert.equal(f.restores,0);
+ }
+});
+
+test('actual dedicated host bridge keeps native connection getters scoped to exact owner and revokes marker on document change',()=>{
+ const fs=require('node:fs'),vm=require('node:vm'),path=require('node:path');
+ const window={};for(const file of ['hot-update-owner.js','hot-update-candidate.js'])vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../src/plugin-window',file),'utf8'),{window});
+ const old=oldFixture();let scopeOwner=owner,sourceCalls=0;
+ const bridge={configureHotUpdateOwner(){},currentHotUpdateOwner:()=>scopeOwner&&({owner:scopeOwner,checkpointIdle:true}),readActivityHotUpdateConnectionReceipt(scope){sourceCalls++;assert.equal(scope.owner.pluginId,owner.pluginId);return {readOldOwner:()=>scopeOwner};}};
+ const oldHost=window.DKDSPluginWindowHotUpdateOwner.host({bridge,body:()=>({inert:false}),readScope:()=>({ready:true,pendingArtifacts:false,pluginId:owner.pluginId,version:owner.version,projectId:owner.projectId,tabId:owner.tabId,activityId:owner.activityId,identity:[{}],artifactRevision:4})});
+ assert.equal(oldHost.readSourceHotUpdateConnectionReceipt({role:'source',owner:{...owner,tabId:'wrong'}}),null);assert.ok(oldHost.readSourceHotUpdateConnectionReceipt({role:'source',owner}));assert.equal(sourceCalls,1);scopeOwner=null;assert.equal(oldHost.readSourceHotUpdateConnectionReceipt({role:'source',owner}),null);
+ const f=candidateFixture(),bootstrap={pluginWindow:{pluginId:owner.pluginId,version:successor.version},project:{host:{projectId:owner.projectId}},projectTabId:owner.tabId,activityId:owner.activityId,artifactRevision:4};
+ let descriptor=f.descriptor,callback,published=false;const element={inert:false};
+ const b={currentHotUpdateCandidate:()=>descriptor,configureHotUpdateCandidate(_controller,onNative){callback=onNative;},reportHotUpdateCandidateReady(){},isHotUpdateCandidatePublished:()=>published,readActivityHotUpdateConnectionReceipt:scope=>f.host.readCandidateHotUpdateConnectionReceipt(scope)};
+ const runtime=window.DKDSPluginWindowHotUpdateCandidate.create({bridge:b,bootstrap,body:()=>element});
+ assert.equal(runtime.staged(),true);const scope={role:'candidate',owner:successor,ticket:f.descriptor.ticket,checkpointReceipt:f.descriptor.checkpoint.receipt,connectionLeaseId:witness.leaseId};
+ assert.ok(runtime.host.readCandidateHotUpdateConnectionReceipt(scope));assert.equal(runtime.host.readCandidateHotUpdateConnectionReceipt({...scope,connectionLeaseId:'wrong'}),null);
+ runtime.host.registerHotUpdateCandidate({staged:()=>false});runtime.host.releaseHotUpdateCandidate();published=true;assert.equal(callback(),true);assert.equal(runtime.staged(),false);assert.equal(element.inert,false);
+ descriptor={...descriptor,owner:{...successor,documentGeneration:'revoked'}};assert.equal(runtime.host.readHotUpdateCandidate(),null);assert.equal(runtime.host.readCandidateHotUpdateConnectionReceipt(scope),null);assert.equal(runtime.staged(),true);assert.equal(element.inert,true);
+});

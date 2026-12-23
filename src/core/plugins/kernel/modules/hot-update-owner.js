@@ -2,6 +2,7 @@
 const {state,active,projectSlices}=require('./context');
 const {definitionById}=require('./bootstrap');
 const {lockHotUpdate}=require('./lifecycle');
+const {sourceLease,verifySourceConnection}=require('./hot-update-connection');
 const ownerKeys=['pluginId','ownerId','projectId','tabId','activityId','sessionId','documentGeneration','version'];
 const validOwner=x=>!!x&&ownerKeys.every(k=>typeof x[k]==='string'&&x[k].length>0);
 const sameOwner=(a,b)=>validOwner(a)&&validOwner(b)&&ownerKeys.every(k=>a[k]===b[k]);
@@ -23,13 +24,13 @@ function clone(value){
 // The plugin's prepare hook is an idle/start-inhibition lease, never a
 // teardown/stop probe. Only the native-authenticated auxiliary transport
 // receives this controller; it is not included in the Plugin SDK facade.
-function create({readBinding,inspect,lock,freeze,snapshot,nonce}){
+function create({readBinding,inspect,lock,freeze,snapshot,nonce,verifyConnection}){
  let held=null,lastReleased=null;
  function matches(owner,leaseId){return held&&held.leaseId===leaseId&&sameOwner(held.owner,owner);}
  function bindingStill(row){
   const now=readBinding(),target=inspect(row.owner);
   return validBinding(now)&&sameOwner(row.owner,now.owner)&&sameScope(row.binding.scope,now.scope)&&
-   row.binding.artifactRevision===now.artifactRevision&&target?.instance===row.target.instance&&target?.version===row.owner.version;
+   row.binding.artifactRevision===now.artifactRevision&&target?.instance===row.target.instance&&target?.version===row.owner.version&&(!row.connection||row.connection.verify()===true);
  }
  function releaseSteps(row){
   // Release callbacks are individually idempotent and retried only if they
@@ -37,7 +38,7 @@ function create({readBinding,inspect,lock,freeze,snapshot,nonce}){
   for(const key of ['pluginRelease','uiRelease','unlock']){
    if(!row[key])continue;
    try{const result=synchronous(row[key]());if(key!=='uiRelease'&&result===false)throw Error('Owner release was refused.');row[key]=null;}
-   catch(error){return {state:'reconcile-required',error:String(error)};}
+   catch(error){return {state:'reconcile-required',error:row.privateConnectionRequested?'Private connection release requires reconciliation.':String(error)};}
   }
   lastReleased={owner:row.owner,leaseId:row.leaseId};held=null;
   return {state:'released'};
@@ -52,21 +53,22 @@ function create({readBinding,inspect,lock,freeze,snapshot,nonce}){
   const leaseId=nonce();if(typeof leaseId!=='string'||!leaseId)throw Error('Owner lease identity unavailable.');
   const unlock=lock(owner.pluginId);
   if(typeof unlock!=='function')return {ready:false,reason:'lifecycle-busy'};
-  const row=held={owner,binding:{...binding,scope:binding.scope.slice()},target,leaseId,unlock,pluginRelease:null,uiRelease:null,checkpoint:null};
+  const row=held={owner,binding:{...binding,scope:binding.scope.slice()},target,leaseId,unlock,pluginRelease:null,uiRelease:null,checkpoint:null,connection:null,privateConnectionRequested:false};
   try{
    const uiRelease=synchronous(freeze(owner));
    if(typeof uiRelease!=='function')throw Error('Owner UI cannot be frozen.');
    row.uiRelease=uiRelease;
    const lease=synchronous(target.instance.prepareHotUpdate(owner));
    if(typeof lease?.release==='function')row.pluginRelease=()=>lease.release();
+   if(lease?.connectionAdoption!=null){row.privateConnectionRequested=true;row.connection=sourceLease(lease,owner,verifyConnection);}
    if(lease?.ready!==true||!sameOwner(lease.owner,owner)||!row.pluginRelease||!bindingStill(row)){
     const result=releaseSteps(row);
     return result.state==='released'?{ready:false,reason:'deferred-active'}:{ready:false,owner,leaseId:row.leaseId,...result};
    }
-   return {ready:true,owner,leaseId:row.leaseId};
+   return {ready:true,owner,leaseId:row.leaseId,...(row.connection?{connectionAdoption:row.connection.copy()}:{})};
   }catch(error){
    const result=releaseSteps(row);
-   return result.state==='released'?{ready:false,reason:'deferred-active',error:String(error)}:{ready:false,owner,leaseId:row.leaseId,...result};
+   return result.state==='released'?{ready:false,reason:'deferred-active',error:row.privateConnectionRequested?'Private connection adoption deferred.':String(error)}:{ready:false,owner,leaseId:row.leaseId,...result};
   }
  }
  function checkpoint({owner,leaseId}={}){
@@ -119,7 +121,7 @@ function bind(host){
   return {instance:row.instance,version:definition.manifest.version};
  };
  const controller=create({readBinding:()=>host.readHotUpdateOwner(),inspect,lock:lockHotUpdate,
-  freeze:owner=>host.freezeHotUpdateOwner(owner),snapshot:owner=>capturePluginSlice(owner,host),nonce:()=>window.crypto.randomUUID()});
+  freeze:owner=>host.freezeHotUpdateOwner(owner),snapshot:owner=>capturePluginSlice(owner,host),nonce:()=>window.crypto.randomUUID(),verifyConnection:(owner,witness)=>state.host===host&&verifySourceConnection(host,owner,witness)});
  host.registerHotUpdateOwner(controller);
  return true;
 }

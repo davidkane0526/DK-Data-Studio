@@ -70,9 +70,10 @@ test('actual renderer candidate host denies protected operations until exact com
  const fs=require('node:fs'),vm=require('node:vm'),path=require('node:path');
  const source=fs.readFileSync(path.join(process.cwd(),'src/plugin-window/hot-update-candidate.js'),'utf8'),browser={};
  vm.runInNewContext(source,{window:browser});
- const owner={pluginId:'p',version:'2',projectId:'project',tabId:'tab',activityId:'act'};
+ const owner={pluginId:'p',ownerId:'main',version:'2',projectId:'project',tabId:'tab',activityId:'act',sessionId:'new',documentGeneration:'doc2'};
+ const previousOwner={...owner,version:'1',sessionId:'old',documentGeneration:'doc1'};
  const bootstrap={pluginWindow:{pluginId:'p',version:'2',artifactHydration:'live'},project:{host:{projectId:'project'}},projectTabId:'tab',activityId:'act',artifactRevision:7,artifactSnapshot:[]};
- const descriptor={owner,checkpoint:{artifactRevision:7}},element={inert:false};let controller=null,onNativePublished=null,seenCallback=null,staged=true,native=false,operations=0;
+ const descriptor={ticket:'ready',owner,previousOwner,pending:{version:'2',packageDigest:'a'.repeat(64)},checkpoint:{owner:previousOwner,receipt:'cp',leaseId:'old-lease',artifactRevision:7}},element={inert:false};let controller=null,onNativePublished=null,seenCallback=null,staged=true,native=false,operations=0;
  const bridge={currentHotUpdateCandidate:()=>descriptor,configureHotUpdateCandidate:(c,published)=>{controller=c;onNativePublished=published;},isHotUpdateCandidatePublished:()=>native,reportHotUpdateCandidateReady:(receipt,callback)=>{assert.equal(receipt.ticket,'ready');seenCallback=callback;return true;}};
  assert.equal(browser.DKDSPluginWindowHotUpdateCandidate.create({bridge:{},bootstrap,body:()=>element}),null);
  assert.throws(()=>browser.DKDSPluginWindowHotUpdateCandidate.create({bridge:{...bridge,isHotUpdateCandidatePublished:undefined},bootstrap,body:()=>element}),/transport unavailable/);
