@@ -146,7 +146,7 @@ pub fn hosted_admit(window:&tauri::WebviewWindow,operation:Operation)->Result<Op
  if !selected(){return Ok(None);}
  window.state::<Gate>().admit(operation).map(Some)
 }
-#[cfg(all(windows,feature="top-ci"))]
+#[cfg(all(windows,any(feature="top-ci",all(target_arch="x86_64",feature="preview-updater"))))]
 pub fn hosted_snapshot(app:&tauri::AppHandle)->Result<Counts,String>{
  use tauri::Manager;
  // Optional network transports have not supplied a complete idle witness

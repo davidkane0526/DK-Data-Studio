@@ -3,7 +3,7 @@
 //! Native source uses an authenticated local start-inhibit preflight FIRST;
 //! the private Gate + runtime reservation must already be exact.
 use crate::{connectivity_hot_idle::{Witness as GateWitness,ConnectedProviderAck,Provider},
-    tcp_hot_receipt::{NativeGrant,Witness as TargetWitness,ProviderWitness,Receipt,ProviderReceipt,ProviderIdentity},
+    tcp_hot_wire::{NativeGrant,Witness as TargetWitness,ProviderWitness,Receipt,ProviderReceipt,ProviderIdentity},
     tcp_runtime::{ExistingClaim,ExistingLease,ExistingAdoption,TcpRuntime},main_hot_transaction::{MainOwner,ProviderReady}};
 use serde_json::Value;
 fn bounded(value:&str,max:usize)->bool{!value.is_empty()&&value.len()<=max&&!value.chars().any(char::is_control)}

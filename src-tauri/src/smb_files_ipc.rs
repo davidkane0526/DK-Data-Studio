@@ -23,7 +23,7 @@ struct Inner {
     busy: AtomicBool,
 }
 impl SmbFiles {
-    #[cfg(all(windows,feature="top-ci"))]
+    #[cfg(all(windows,any(feature="top-ci",all(target_arch="x86_64",feature="preview-updater"))))]
     pub(crate) fn hot_zero_operations(&self)->u32{self.0.busy.load(Ordering::Acquire) as u32}
 
     pub fn reset(&self) {

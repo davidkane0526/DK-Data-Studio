@@ -192,7 +192,7 @@ fn unavailable() -> String {
 }
 
 impl McpHost {
-    #[cfg(all(windows,feature="top-ci"))]
+    #[cfg(all(windows,any(feature="top-ci",all(target_arch="x86_64",feature="preview-updater"))))]
     pub(crate) fn hot_zero_counts(&self)->Result<(u32,u32),String>{
         let _serial=self.serial.try_lock().map_err(|_|"Native MCP transition not idle")?;
         let state=self.state.try_lock().map_err(|_|"Native MCP state not idle")?;

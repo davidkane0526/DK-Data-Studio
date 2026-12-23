@@ -91,7 +91,7 @@ fn reference(id: Option<&str>) -> Result<&str, String> {
 }
 
 impl AgentTransport {
-    #[cfg(all(windows,feature="top-ci"))]
+    #[cfg(all(windows,any(feature="top-ci",all(target_arch="x86_64",feature="preview-updater"))))]
     pub(crate) fn hot_zero_requests(&self)->Result<u32,String>{
         let state=self.state.try_lock().map_err(|_|"Native agent state not idle")?;
         u32::try_from(state.running.len().saturating_add(state.uploads.len())).map_err(|_|"Native agent request count overflow".into())

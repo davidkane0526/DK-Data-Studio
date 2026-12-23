@@ -25,16 +25,16 @@ pub struct Exchange {
 }
 
 struct Session {scope:String,io:Mutex<TcpStream>,abort:TcpStream,closed:AtomicBool,
-    #[cfg(any(test,feature="top-ci"))] requested:Open,
-    #[cfg(any(test,feature="top-ci"))] opened:Value,
+    #[cfg(any(test,feature="top-ci",all(windows,target_arch="x86_64",feature="preview-updater")))] requested:Open,
+    #[cfg(any(test,feature="top-ci",all(windows,target_arch="x86_64",feature="preview-updater")))] opened:Value,
 }
 impl Session{
     fn terminate(&self){self.closed.store(true,Ordering::Release);let _=self.abort.shutdown(Shutdown::Both);}
 }
 #[derive(Default)]
 pub struct TcpRuntime(Mutex<HashMap<String,Arc<Session>>>,Mutex<()>,AtomicU64,
-    #[cfg(any(test,feature="top-ci"))] std::sync::RwLock<ExistingHotState>);
-#[cfg(any(test,feature="top-ci"))]
+    #[cfg(any(test,feature="top-ci",all(windows,target_arch="x86_64",feature="preview-updater")))] std::sync::RwLock<ExistingHotState>);
+#[cfg(any(test,feature="top-ci",all(windows,target_arch="x86_64",feature="preview-updater")))]
 include!("tcp_runtime_hot_existing.rs");
 
 impl TcpRuntime {
@@ -62,18 +62,18 @@ impl TcpRuntime {
             "networkMode":binding.mode,"routeStrategy":binding.strategy});
         rows.insert(id.clone(),Arc::new(Session{
             scope,io:Mutex::new(socket),abort,closed:AtomicBool::new(false),
-            #[cfg(any(test,feature="top-ci"))] requested:args,
-            #[cfg(any(test,feature="top-ci"))] opened:opened.clone(),
+            #[cfg(any(test,feature="top-ci",all(windows,target_arch="x86_64",feature="preview-updater")))] requested:args,
+            #[cfg(any(test,feature="top-ci",all(windows,target_arch="x86_64",feature="preview-updater")))] opened:opened.clone(),
         }));
         Ok(opened)
     }
-    #[cfg(all(windows,feature="top-ci"))]
+    #[cfg(all(windows,any(feature="top-ci",all(target_arch="x86_64",feature="preview-updater"))))]
     pub(crate) fn hot_zero_sessions(&self)->Result<u32,String>{
         let _opening=self.1.try_lock().map_err(|_|"Native TCP open not idle")?;
         let rows=self.0.try_lock().map_err(|_|"Native TCP sessions not idle")?;
         u32::try_from(rows.len()).map_err(|_|"Native TCP session count overflow".into())
     }
-    #[cfg(any(test,feature="top-ci"))]
+    #[cfg(any(test,feature="top-ci",all(windows,target_arch="x86_64",feature="preview-updater")))]
     pub(crate) fn owner_session_ids(&self,scope:&str)->Result<Vec<String>,String>{
         let rows=self.0.lock().map_err(|_|"TCP state unavailable.")?;
         let mut ids=rows.iter().filter(|(_,s)|s.scope==scope&&!s.closed.load(Ordering::Acquire)).map(|(id,_)|id.clone()).collect::<Vec<_>>();

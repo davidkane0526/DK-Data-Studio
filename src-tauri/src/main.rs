@@ -74,14 +74,18 @@ mod activity_hot_candidate;
 mod main_hot_transaction;
 #[cfg(any(test, all(windows,target_arch="x86_64",feature="preview-updater")))]
 mod main_hot_callbacks;
-#[cfg(any(test, all(windows,target_arch="x86_64",feature="top-ci",feature="preview-updater")))]
+#[cfg(any(test,all(windows,target_arch="x86_64",feature="preview-updater")))]
 mod main_hot_native_documents;
-#[cfg(any(test,all(windows,target_arch="x86_64",feature="top-ci",feature="preview-updater")))]
+#[cfg(any(test,all(windows,target_arch="x86_64",feature="preview-updater")))]
 mod main_hot_live_owner;
-#[cfg(any(test,all(windows,target_arch="x86_64",feature="top-ci",feature="preview-updater")))]
+#[cfg(any(test,all(windows,target_arch="x86_64",feature="preview-updater")))]
 mod main_hot_connected_admission;
-#[cfg(any(test,feature="top-ci"))]
+#[cfg(any(test,feature="top-ci",all(windows,target_arch="x86_64",feature="preview-updater")))]
 mod tcp_existing_hot_receipts;
+#[cfg(any(test,feature="top-ci",all(windows,target_arch="x86_64",feature="preview-updater")))]
+mod tcp_hot_wire;
+#[cfg(any(test,all(windows,target_arch="x86_64",feature="preview-updater")))]
+mod main_hot_status;
 mod main_hot_product_fixture;
 mod main_hot_fixture;
 mod activity_windows;
@@ -97,7 +101,7 @@ mod tcp_runtime;
 mod tcp_hot_adoption;
 #[cfg(any(test, feature = "top-ci"))]
 mod tcp_hot_receipt;
-#[cfg(any(test,feature="top-ci"))]
+#[cfg(any(test,feature="top-ci",all(windows,target_arch="x86_64",feature="preview-updater")))]
 mod connectivity_hot_idle;
 mod tcp_ipc;
 mod plugin_stage;
@@ -257,7 +261,7 @@ fn main() {
     startup_trace::start(launched);
     let windows = window_catalog::WindowCatalog::bundled().expect("validate the bundled TOP catalog");
     let builder = tauri::Builder::default();
-    #[cfg(all(windows,feature="top-ci"))]
+    #[cfg(all(windows,any(feature="top-ci",all(target_arch="x86_64",feature="preview-updater"))))]
     let builder = builder.manage(connectivity_hot_idle::Gate::default());
     #[cfg(all(windows,target_arch="x86_64",feature="top-ci",feature="preview-updater"))]
     let builder = builder.manage(main_hot_product_fixture::Host::default());

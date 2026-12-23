@@ -23,7 +23,7 @@ pub struct LanWeb {
     project_owner: Mutex<ProjectOwner>,
 }
 impl LanWeb {
-    #[cfg(all(windows,feature="top-ci"))]
+    #[cfg(all(windows,any(feature="top-ci",all(target_arch="x86_64",feature="preview-updater"))))]
     pub(crate) fn hot_zero_other(&self)->Result<u32,String>{
         let service=self.service.try_lock().map_err(|_|"Native LAN service transition not idle")?;
         Ok(service.is_some() as u32)

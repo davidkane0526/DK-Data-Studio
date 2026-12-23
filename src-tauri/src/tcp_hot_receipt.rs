@@ -1,40 +1,9 @@
 //! Private native TCP identity adoption receipt broker. Test/top-ci only,
 //! isolated loopback Gateway, never serializes connection state to disk.
 use crate::{main_hot_transaction::MainOwner,tcp_hot_adoption::{Gateway,Lease,Preparation},tcp_routes::Open,tcp_runtime::Exchange};
-use serde::{Deserialize,Serialize};
 use serde_json::Value;
 use std::{net::SocketAddr,sync::{Mutex,TryLockError}};
-#[derive(Clone,Debug,PartialEq,Eq,Serialize,Deserialize)]
-#[serde(rename_all="camelCase",deny_unknown_fields)]
-pub struct NativeGrant{pub token:String,pub session_id:String,pub claimed_plugin_id:String}
-#[derive(Clone,Debug,PartialEq,Serialize,Deserialize)]
-#[serde(rename_all="camelCase",deny_unknown_fields)]
-pub struct Witness{
- pub schema:u32,pub owner:MainOwner,pub lease_id:String,pub native_grant:NativeGrant,pub state:Value,pub runtime_state:Value,
-}
-#[derive(Clone,Debug,PartialEq,Serialize,Deserialize)]
-#[serde(rename_all="camelCase",deny_unknown_fields)]
-pub struct Receipt{
- pub schema:u32,pub ticket:String,pub owner:MainOwner,pub previous_owner:MainOwner,pub checkpoint_receipt:String,pub lease_id:String,
- #[serde(skip_serializing_if="Option::is_none")] pub rollback_of_ticket:Option<String>,
- pub native_grant:NativeGrant,pub state:Value,pub runtime_state:Value,
-}
-#[derive(Clone,Debug,PartialEq,Serialize,Deserialize)]
-#[serde(rename_all="camelCase",deny_unknown_fields)]
-pub struct ProviderWitness{
- pub provider_owner:MainOwner,pub target_owner:MainOwner,pub lease_id:String,pub session:Value,
-}
-#[derive(Clone,Debug,PartialEq,Serialize,Deserialize)]
-#[serde(rename_all="camelCase",deny_unknown_fields)]
-pub struct ProviderReceipt{
- pub schema:u32,pub ticket:String,pub owner:MainOwner,pub previous_owner:MainOwner,pub checkpoint_receipt:String,
- pub provider:ProviderIdentity,pub lease_id:String,pub connection_lease_id:String,
- pub native_grant:NativeGrant,pub session:Value,
- #[serde(skip_serializing_if="Option::is_none")]pub rollback_of_ticket:Option<String>,
-}
-#[derive(Clone,Debug,PartialEq,Eq,Serialize,Deserialize)]
-#[serde(rename_all="camelCase",deny_unknown_fields)]
-pub struct ProviderIdentity{pub plugin_id:String,pub version:String}
+pub use crate::tcp_hot_wire::{NativeGrant,Witness,Receipt,ProviderWitness,ProviderReceipt,ProviderIdentity};
 #[derive(Clone,Debug,PartialEq,Eq)]
 pub enum SourceRelease{Pending,AbortResume,TransferredRetire}
 #[derive(Clone,Debug,PartialEq,Eq)]
