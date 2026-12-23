@@ -2188,6 +2188,8 @@ module.exports = {
     { "file": "tests/hot-update-candidate.test.js", "args": [] },
     { "file": "tests/electron-isolated-hot-candidate.test.cjs", "args": [] },
     { "file": "tests/electron-hot-durable-registry.test.cjs", "args": [] },
+    { "file": "tests/main-hot-update.test.js", "args": [] },
+    { "file": "tests/electron-main-hot-update.test.cjs", "args": [] },
     {
       "file": "tests/test-v36710-r7j-integrated-chrome-startup.js",
       "args": []
@@ -4413,6 +4415,8 @@ module.exports = {
     { "file": "tests/hot-update-candidate.test.js", "args": [] },
     { "file": "tests/electron-isolated-hot-candidate.test.cjs", "args": [] },
     { "file": "tests/electron-hot-durable-registry.test.cjs", "args": [] },
+    { "file": "tests/main-hot-update.test.js", "args": [] },
+    { "file": "tests/electron-main-hot-update.test.cjs", "args": [] },
     {
       "file": "tests/test-v36710-r7j-integrated-chrome-startup.js",
       "args": []

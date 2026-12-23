@@ -4,7 +4,9 @@ const {createOwner}=require('./style-gate');
 const {openDocumentSession}=require('./document-session');
 const style=createOwner('app.dedicated-plugin-windows','runtime-dedicated-window');
 const {copyTextToClipboard, hideLanWebPanel, pushArtifactDeltaToActivityWindows, setStatus, showLanWebPanel, snapshotArtifactRows}=require('./foundation');
-let deps=null;
+let deps=null,mainCandidateRuntime=null;
+const mainCandidateStaged=()=>mainCandidateRuntime?.staged()===true;
+const assertMainCandidateWritable=()=>mainCandidateRuntime?.assertWritable();
 function configure(next){deps=next;return module.exports;}
 const activeProjectTab=(...args)=>deps.projectTabs.activeProjectTab(...args);
 const captureActiveProjectTab=(...args)=>deps.projectTabs.captureActiveProjectTab(...args);
@@ -62,6 +64,7 @@ function capabilitySnapshotForWindows(){
 }
 
 async function publishCapabilitySnapshot(){
+  if(mainCandidateStaged())return null;
   if(!window.electronAPI?.publishCapabilitySnapshot)return null;
   const snapshot=capabilitySnapshotForWindows();
   try{return await window.electronAPI.publishCapabilitySnapshot({snapshot,revision:Number(snapshot?.revision)||0});}
@@ -89,6 +92,7 @@ function lightweightActivityProject(tab,pluginId='',options={}){
 }
 
 async function openPluginActivityWindow(activityId){
+  if(mainCandidateStaged())return false;
   const tab=activeProjectTab();
   if(!tab)return false;
   if(!window.electronAPI?.openActivityWindow){
@@ -136,6 +140,7 @@ let dedicatedPrewarmToken=0;
 let pendingPrewarm=null;
 
 function prewarmDedicatedPluginWindows(){
+  if(mainCandidateStaged())return Promise.resolve();
   if(!window.electronAPI?.prewarmActivityWindow||!window.electronAPI?.listPluginWindows)return Promise.resolve();
   ++dedicatedPrewarmToken; // Invalidate old work at notification time, not at the end of the debounce.
   if(!pendingPrewarm){
@@ -307,6 +312,7 @@ function applyDedicatedActivitySnapshot(payload,tab,{restoreRuntime=false}={}){
 }
 
 function applyActivityProjectSnapshot(payload){
+  if(mainCandidateStaged())return false;
   const projectTabId=String(payload?.projectTabId||'');
   if(!projectTabId)return;
   const tab=state.projectTabs.find(t=>t.id===projectTabId);
@@ -332,7 +338,14 @@ function configureAutomationTests(){
   return window.DKDSAutomationTests?.configure?.({openAnalysisPage,closeAnalysisPage,syncAnalysisPageViewport,setStatus});
 }
 
-async function initializePluginArchitecture(){
+function guardMainCandidateMethods(api,mutators){
+  if(!mainCandidateRuntime)return api;
+  return Object.freeze({...api,...Object.fromEntries(mutators.filter(k=>typeof api?.[k]==='function').map(k=>[k,(...args)=>{assertMainCandidateWritable();return api[k](...args);}]))});
+}
+const guardMainCandidateArtifacts=api=>guardMainCandidateMethods(api,['add','upsert','publish','transactColumn','batch','remove','clear','replace']);
+const guardMainCandidateTcp=api=>guardMainCandidateMethods(api,['open','exchange','close','claim','release']);
+async function initializePluginArchitecture(candidate=null){
+  mainCandidateRuntime=candidate;
   if(!window.DKDSPlugins)return;
 
   window.DKDSUI?.host?.configure?.({
@@ -358,6 +371,7 @@ async function initializePluginArchitecture(){
   window.DKDSPlugins.configure({
     appVersion:'3.72.93',
     isAuxiliaryWindow:false,
+    ...mainCandidateRuntime?.host,
     // Layout authority for audited bundled indicators only. This is host
     // policy, not project state or a permission granted to an override.
     statusIndicators:{
@@ -375,6 +389,12 @@ async function initializePluginArchitecture(){
     openImportWorkbench:options=>openImportWorkbench(options||{}),
     makeProject:()=>makeProject(),
     getActiveProjectTab:()=>activeProjectTab(),
+    captureMainHotUpdateTabs:full=>deps.projectTabs.captureMainHotUpdateTabs(full),
+    ...(window.electronAPI?.configureMainHotUpdateOwner?{
+      registerMainHotUpdateOwner:controller=>window.electronAPI.configureMainHotUpdateOwner(controller),
+      readMainHotUpdateOwner:()=>window.electronAPI.currentMainHotUpdateOwner?.()||null,
+      freezeMainHotUpdate:()=>{if(document.body.inert)return null;document.body.inert=true;return()=>{document.body.inert=false;};}
+    }:{}),
     captureDeferredPluginBaseline:(tab,id)=>deps.projectTabs.captureDeferredPluginBaseline(tab,id),
     restoreProjectIdentity:(id,tabId)=>deps.projectTabs.restoreProjectIdentity(id,tabId),
     withRestoredProjectIdentity:(id,tabId,commit)=>deps.projectTabs.withRestoredProjectIdentity(id,tabId,commit),
@@ -391,12 +411,12 @@ async function initializePluginArchitecture(){
     copyTextToClipboard,
     saveChartImage,
     makeFloating,
-    artifacts:artifactHostApi(),
-    services:{runtime:Object.freeze({getStatus:readMonitorStatus,getDevToolsState:()=>window.electronAPI?.getDevToolsState?.(),toggleDevTools:()=>window.electronAPI?.toggleDevTools?.(),releaseActivityWindow:payload=>window.electronAPI?.releaseActivityWindow?.(payload||{})}),lanWeb:Object.freeze({getStatus:()=>state.lanWebStatusState||window.electronAPI?.lanWebGetStatus?.(),openPanel:showLanWebPanel,hidePanel:hideLanWebPanel}),connectivity:window.DKDSConnectivity,tcp:Object.freeze({supportsRelay:!!window.electronAPI?.isElectronApp,
+    artifacts:guardMainCandidateArtifacts(artifactHostApi()),
+    services:{runtime:Object.freeze({getStatus:readMonitorStatus,getDevToolsState:()=>window.electronAPI?.getDevToolsState?.(),toggleDevTools:()=>window.electronAPI?.toggleDevTools?.(),releaseActivityWindow:payload=>window.electronAPI?.releaseActivityWindow?.(payload||{})}),lanWeb:Object.freeze({getStatus:()=>state.lanWebStatusState||window.electronAPI?.lanWebGetStatus?.(),openPanel:showLanWebPanel,hidePanel:hideLanWebPanel}),connectivity:window.DKDSConnectivity,tcp:guardMainCandidateTcp(Object.freeze({supportsRelay:!!window.electronAPI?.isElectronApp,
       open:payload=>{const fn=window.electronAPI?.tcpOpen;if(typeof fn!=='function')return Promise.reject(new Error('TCP Host service unavailable.'));return fn(payload||{});},
       exchange:payload=>{const fn=window.electronAPI?.tcpExchange;if(typeof fn!=='function')return Promise.reject(new Error('TCP Host service unavailable.'));return fn(payload||{});},
       close:payload=>{const fn=window.electronAPI?.tcpClose;return typeof fn==='function'?fn(payload||{}):Promise.resolve(false);}
-    })}
+    }))}
   });
 
   // Platform presentation state is owned by Core registries and app state, not by
@@ -449,6 +469,7 @@ async function initializePluginArchitecture(){
 
   const kernelArtifactApi=()=>artifactHostApi();
   const kernelArtifactUpsert=(artifact,label='AI 修改数据对象')=>{
+    assertMainCandidateWritable();
     if(!artifact?.id)throw new Error('Artifact id is required.');
     const api=kernelArtifactApi(),previous=api.get(artifact.id),next=window.DKDSData.deepClone(artifact);
     const before=previous?{upserts:[window.DKDSData.deepClone(previous)],removedIds:[]}:{upserts:[],removedIds:[String(artifact.id)]};
@@ -459,6 +480,7 @@ async function initializePluginArchitecture(){
   const tableTools=require('./ai-table-tools');
   tableTools.register(window.DKDSKernel,kernelArtifactApi,kernelArtifactUpsert,()=>deps.projectTabs.captureProjectScope());
   const kernelArtifactRemove=(id,label='AI 删除数据对象')=>{
+    assertMainCandidateWritable();
     const api=kernelArtifactApi(),previous=api.get(id);if(!previous)return false;
     projectHistoryHostApi().commitArtifactMutation({label,before:{upserts:[window.DKDSData.deepClone(previous)],removedIds:[]},after:{upserts:[],removedIds:[String(id)]}});return true;
   };

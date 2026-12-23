@@ -71,7 +71,7 @@ function create({directory,fsImpl=fs,nonce=crypto.randomUUID,hostSessionId=nonce
   const row=JSON.parse(readRegular(file,64*1024).toString('utf8'));
   if(row?.schema!==1||!['published','reserved','armed'].includes(row.phase)||!sameWorkspace(row.current,owner)||
     !digest.test(row.packageDigest||'')||typeof row.hostSessionId!=='string'||!row.hostSessionId||
-    typeof row.publicationId!=='string'||!row.publicationId)throw Error('Invalid durable selection record.');
+    typeof row.publicationId!=='string'||!row.publicationId||(row.workspaceDigest!==undefined&&!digest.test(row.workspaceDigest))||(row.rollbackOfTicket!==undefined&&(typeof row.rollbackOfTicket!=='string'||!row.rollbackOfTicket)))throw Error('Invalid durable selection record.');
   if(row.phase!=='published'&&(!row.previous||!sameWorkspace(row.previous.current,owner)||row.previous.phase!=='published'||
     !digest.test(row.previous.packageDigest||'')||row.previous.hostSessionId!==row.hostSessionId||typeof row.ticket!=='string'||!row.ticket||
     typeof row.checkpointReceipt!=='string'||!row.checkpointReceipt||!Number.isSafeInteger(row.artifactRevision)||row.artifactRevision<0))throw Error('Invalid provisional durable selection record.');
@@ -90,18 +90,18 @@ function create({directory,fsImpl=fs,nonce=crypto.randomUUID,hostSessionId=nonce
  }
  function exact(row,owner,info){
   return !!row&&row.hostSessionId===hostSessionId&&sameOwner(row.current,owner)&&row.packageDigest===info?.packageDigest&&
-    row.publicationId===info?.publicationId&&row.ticket===info?.ticket&&row.checkpointReceipt===info?.checkpointReceipt&&row.artifactRevision===info?.artifactRevision;
+    row.publicationId===info?.publicationId&&row.ticket===info?.ticket&&row.checkpointReceipt===info?.checkpointReceipt&&row.artifactRevision===info?.artifactRevision&&row.workspaceDigest===info?.workspaceDigest;
  }
  function reserve(previous,candidate,info){
   if(!sameWorkspace(previous,candidate)||previous.version===candidate.version||previous.sessionId===candidate.sessionId||
     previous.documentGeneration===candidate.documentGeneration||!digest.test(info?.packageDigest||'')||typeof info?.ticket!=='string'||!info.ticket||
     typeof info?.publicationId!=='string'||!info.publicationId||typeof info?.checkpointReceipt!=='string'||!info.checkpointReceipt||
-    !Number.isSafeInteger(info?.artifactRevision)||info.artifactRevision<0)return false;
+    !Number.isSafeInteger(info?.artifactRevision)||info.artifactRevision<0||(info.workspaceDigest!==undefined&&!digest.test(info.workspaceDigest)))return false;
   return lock('selection-'+key(previous),()=>{
    const before=read(previous);if(!before||before.phase!=='published'||before.hostSessionId!==hostSessionId||!sameOwner(before.current,previous))return false;
    const pkg=readPackageByDigest(info.packageDigest);if(pkg.manifest?.id!==candidate.pluginId||pkg.manifest.version!==candidate.version)return false;
    write(previous,{schema:1,phase:'reserved',current:clone(candidate),previous:before,hostSessionId,
-    packageDigest:info.packageDigest,ticket:info.ticket,publicationId:info.publicationId,checkpointReceipt:info.checkpointReceipt,artifactRevision:info.artifactRevision});
+    packageDigest:info.packageDigest,ticket:info.ticket,publicationId:info.publicationId,checkpointReceipt:info.checkpointReceipt,artifactRevision:info.artifactRevision,...(info.workspaceDigest?{workspaceDigest:info.workspaceDigest}:{})});
    return true;
   });
  }
@@ -127,6 +127,27 @@ function create({directory,fsImpl=fs,nonce=crypto.randomUUID,hostSessionId=nonce
    write(candidate,row.previous);return true;
   });
  }
+ // Controlled MAIN navigation destroys the old document. Recovery must
+ // reserve a fresh old-version document atomically, not restore the retired
+ // document's published authority even for one event-loop turn.
+ function beginMainRollback(failed,fresh,failedInfo,recoveryInfo){
+  if(!sameWorkspace(failed,fresh)||failed.version===fresh.version||failed.sessionId===fresh.sessionId||failed.documentGeneration===fresh.documentGeneration||
+    !digest.test(failedInfo?.workspaceDigest||'')||recoveryInfo?.workspaceDigest!==failedInfo.workspaceDigest||
+    recoveryInfo?.checkpointReceipt!==failedInfo.checkpointReceipt||recoveryInfo?.artifactRevision!==failedInfo.artifactRevision||
+    typeof recoveryInfo?.ticket!=='string'||!recoveryInfo.ticket||recoveryInfo.ticket===failedInfo.ticket||
+    typeof recoveryInfo?.publicationId!=='string'||!recoveryInfo.publicationId||recoveryInfo.publicationId===failedInfo.publicationId)return false;
+  return lock('selection-'+key(failed),()=>{
+   const row=read(failed);
+   if(!exact(row,failed,failedInfo)||!['reserved','armed'].includes(row.phase)||fresh.version!==row.previous.current.version||
+      fresh.sessionId===row.previous.current.sessionId||fresh.documentGeneration===row.previous.current.documentGeneration||
+      recoveryInfo.packageDigest!==row.previous.packageDigest)return false;
+   const pkg=readPackageByDigest(recoveryInfo.packageDigest);if(pkg.manifest?.id!==fresh.pluginId||pkg.manifest.version!==fresh.version)return false;
+   write(failed,{schema:1,phase:'reserved',current:clone(fresh),previous:row.previous,hostSessionId,
+    packageDigest:recoveryInfo.packageDigest,ticket:recoveryInfo.ticket,publicationId:recoveryInfo.publicationId,
+    checkpointReceipt:recoveryInfo.checkpointReceipt,artifactRevision:recoveryInfo.artifactRevision,workspaceDigest:recoveryInfo.workspaceDigest,rollbackOfTicket:failedInfo.ticket});
+   return true;
+  });
+ }
  function authorityAllows(owner,publicationId){
   try{
    if(fsImpl.existsSync(under('selection-'+key(owner)+'.lock')))return false;
@@ -144,6 +165,6 @@ function create({directory,fsImpl=fs,nonce=crypto.randomUUID,hostSessionId=nonce
    return {state:'published-needs-rebind',record:clone(row)};
   }catch(error){return {state:'reconcile-required',error:String(error)};}
  }
- return Object.freeze({stagePackage,readPackageByDigest,initialize,currentOwner,reserve,arm,finalize,rollback,authorityAllows,recover});
+ return Object.freeze({stagePackage,readPackageByDigest,initialize,currentOwner,reserve,arm,finalize,rollback,beginMainRollback,authorityAllows,recover});
 }
 module.exports=Object.freeze({create});

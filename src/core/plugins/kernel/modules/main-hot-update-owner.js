@@ -1,0 +1,83 @@
+'use strict';
+const {state,active,definitions}=require('./context');
+const {lockMainHotUpdate}=require('./lifecycle');
+const keys=['pluginId','ownerId','projectId','tabId','activityId','sessionId','documentGeneration','version'];
+const valid=o=>!!o&&keys.every(k=>typeof o[k]==='string'&&o[k]);
+const same=(a,b)=>valid(a)&&valid(b)&&keys.every(k=>a[k]===b[k]);
+const sync=v=>{if(v&&typeof v.then==='function')throw Error('Main hot update requires a synchronous lease.');return v;};
+// Whole main renderer is the unit being replaced. All active executables
+// must cooperate; an unrelated running plugin may not be stopped to update
+// the target. Unsupported runtimes defer rather than close the main window.
+function create({readOwner,inspectActive,lock,freeze,capture,nonce}){
+ let held=null,last=null;
+ const matches=(owner,leaseId)=>held&&same(owner,held.owner)&&held.leaseId===leaseId;
+ function releaseSteps(row){
+  while(row.releases.length){
+   try{if(sync(row.releases.at(-1)())===false)throw Error('Main lease release refused.');row.releases.pop();}
+   catch(error){return {state:'reconcile-required',error:String(error)};}
+  }
+  last={owner:row.owner,leaseId:row.leaseId};held=null;return {state:'released'};
+ }
+ function prepare(owner){
+  if(held||!same(readOwner(),owner))return {ready:false,reason:'main-owner-not-current'};
+  const activeRows=inspectActive();
+  const target=activeRows.find(row=>row.id===owner.pluginId&&row.version===owner.version);
+  if(!target)return {ready:false,reason:'target-not-active'};
+  // The old document may be retired only if the exact old package can be
+  // restored into a fresh staged document on failure. A legacy plugin without
+  // this contract requires installation of a compatible baseline first.
+  if(!['hotUpdateReady','commitHotUpdate','publishHotUpdate','rollbackHotUpdate'].every(key=>typeof target.instance?.[key]==='function'))return {ready:false,reason:'old-target-rollback-unsupported'};
+  const leaseId=nonce();const unlock=lock();if(typeof unlock!=='function')return {ready:false,reason:'main-lifecycle-busy'};
+  const row=held={owner:Object.freeze({...owner}),leaseId,activeRows,releases:[unlock],checkpoint:null};
+  try{
+   const releaseUi=sync(freeze(owner));if(typeof releaseUi!=='function')throw Error('Main UI cannot be frozen.');
+   // UI callback returns void; explicit false from actual plugin/lifecycle
+   // leases is a failed release and keeps the whole renderer inhibited.
+   row.releases.push(()=>{releaseUi();});
+   for(const runtime of activeRows){
+    const request=Object.freeze({...owner,pluginId:runtime.id,version:runtime.version,activityId:runtime.activityId||owner.activityId});
+    const prepareHook=runtime.instance?.prepareMainHotUpdate||(runtime.id===owner.pluginId?runtime.instance?.prepareHotUpdate:null);
+    if(typeof prepareHook!=='function')throw Error('Main plugin lacks cooperative lease: '+runtime.id);
+    const lease=sync(prepareHook.call(runtime.instance,request));
+    if(typeof lease?.release==='function')row.releases.push(()=>lease.release());
+    if(lease?.ready!==true||!same(lease.owner,request)||typeof lease.release!=='function')throw Error('Main plugin is busy: '+runtime.id);
+   }
+   if(!stillCurrent(row))throw Error('Main owner changed.');
+   return {ready:true,owner:row.owner,leaseId:row.leaseId};
+  }catch(error){
+   const result=releaseSteps(row);return result.state==='released'?{ready:false,reason:'deferred-active',error:String(error)}:{ready:false,owner:row.owner,leaseId:row.leaseId,...result};
+  }
+ }
+ function stillCurrent(row){
+  const now=inspectActive();
+  return same(readOwner(),row.owner)&&now.length===row.activeRows.length&&now.every((item,i)=>item.id===row.activeRows[i].id&&item.instance===row.activeRows[i].instance&&item.definition===row.activeRows[i].definition&&item.version===row.activeRows[i].version);
+ }
+ function checkpoint({owner,leaseId}={}){
+  if(!matches(owner,leaseId)||!stillCurrent(held))throw Error('Main owner lease is stale.');
+  if(!held.checkpoint){
+   const captured=capture(true);
+   if(!captured?.snapshot||typeof captured.verify!=='function'||captured.verify()!==true||!stillCurrent(held))throw Error('Main all-tab checkpoint unavailable.');
+   held.checkpoint={captured,receipt:nonce()};
+  }
+  if(!held.checkpoint.captured.verify())throw Error('Main workspace changed.');
+  return {owner:held.owner,leaseId,receipt:held.checkpoint.receipt,snapshot:JSON.parse(JSON.stringify(held.checkpoint.captured.snapshot))};
+ }
+ function verify({owner,leaseId,receipt}={}){
+  return !!(matches(owner,leaseId)&&held.checkpoint?.receipt===receipt&&stillCurrent(held)&&held.checkpoint.captured.verify()===true);
+ }
+ function release({owner,leaseId}={}){
+  if(!matches(owner,leaseId))return last?.leaseId===leaseId&&same(owner,last.owner)?{state:'released'}:{state:'stale'};
+  return releaseSteps(held);
+ }
+ return Object.freeze({prepare,checkpoint,verifyCheckpoint:verify,release});
+}
+function bind(host){
+ if(host?.isAuxiliaryWindow!==false||typeof host.registerMainHotUpdateOwner!=='function'||typeof host.readMainHotUpdateOwner!=='function'||
+ typeof host.freezeMainHotUpdate!=='function'||typeof host.captureMainHotUpdateTabs!=='function')return false;
+ const inspectActive=()=>definitions.filter(def=>active.has(def.manifest.id)).map(def=>({definition:def,id:def.manifest.id,version:def.manifest.version,
+  activityId:def.manifest.window?.activity||def.manifest.workspace?.activity,instance:active.get(def.manifest.id).instance}));
+ const controller=create({readOwner:()=>state.host===host?host.readMainHotUpdateOwner():null,inspectActive,lock:lockMainHotUpdate,
+ freeze:owner=>host.freezeMainHotUpdate(owner),capture:full=>host.captureMainHotUpdateTabs(full),nonce:()=>window.crypto.randomUUID()});
+ host.registerMainHotUpdateOwner(controller);return true;
+}
+module.exports=Object.freeze({create,bind});

@@ -91,6 +91,14 @@
       "path": "src/app/modules/ai-workspace.js"
     },
     {
+      "id": "app/main-hot-update-entry",
+      "path": "src/app/modules/main-hot-update-entry.js"
+    },
+    {
+      "id": "app/main-hot-update-workspace",
+      "path": "src/app/modules/main-hot-update-workspace.js"
+    },
+    {
       "id": "app/runtime",
       "path": "src/app/modules/runtime.js"
     }

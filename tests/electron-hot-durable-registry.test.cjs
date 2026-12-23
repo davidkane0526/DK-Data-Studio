@@ -52,3 +52,21 @@ test('stale on-disk lock refuses uncertain restart rather than auto-unlocking',(
   const restarted=create({directory:tmp});assert.equal(restarted.recover(base).state,'reconcile-required');assert.equal(restarted.authorityAllows(base,'baseline'),false);assert.equal(fs.readFileSync(lock,'utf8'),'crashed owner');
  }finally{fs.rmSync(tmp,{recursive:true,force:true});}
 });
+
+test('MAIN rollback atomically reserves fresh old-version document without resurrecting retired old rights',()=>{
+ const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'dkds-main-rollback-proof-'));
+ try{
+  const r=create({directory:tmp}),first=r.stagePackage(pkg('1.0.0')),second=r.stagePackage(pkg('2.0.0'));assert.equal(r.initialize(base,first.packageDigest),true);
+  const digest='d'.repeat(64),failedInfo={ticket:'failed',packageDigest:second.packageDigest,publicationId:'failed-pub',checkpointReceipt:'checkpoint',artifactRevision:7,workspaceDigest:digest};
+  assert.equal(r.reserve(base,candidate,failedInfo),true);assert.equal(r.arm(candidate,failedInfo),true);
+  const fresh={...base,sessionId:'rollback-session',documentGeneration:'rollback-doc'},recoveryInfo={...failedInfo,ticket:'rollback',packageDigest:first.packageDigest,publicationId:'rollback-pub'};
+  assert.equal(r.beginMainRollback(candidate,base,failedInfo,recoveryInfo),false);
+  assert.equal(r.beginMainRollback(candidate,fresh,failedInfo,{...recoveryInfo,workspaceDigest:'e'.repeat(64)}),false);
+  assert.equal(r.beginMainRollback(candidate,fresh,failedInfo,recoveryInfo),true);
+  const recovered=create({directory:tmp}).recover(fresh);assert.equal(recovered.state,'reconcile-required');assert.equal(recovered.record.rollbackOfTicket,'failed');
+  assert.equal(r.authorityAllows(base,'baseline'),false);assert.equal(r.authorityAllows(fresh,recoveryInfo.publicationId),false);
+  assert.equal(r.arm(fresh,recoveryInfo),true);assert.equal(r.finalize(fresh,recoveryInfo),true);
+  assert.equal(r.authorityAllows(fresh,recoveryInfo.publicationId),true);assert.equal(r.authorityAllows(base,'baseline'),false);
+  assert.equal(create({directory:tmp}).authorityAllows(fresh,recoveryInfo.publicationId),false);
+ }finally{fs.rmSync(tmp,{recursive:true,force:true});}
+});

@@ -1,0 +1,169 @@
+'use strict';
+// Synthetic same-main WebContents handoff. No ordinary Electron preload,
+// real project file, TCP service or production ownership registry is enabled.
+const crypto=require('node:crypto');
+const {pathToFileURL}=require('node:url');
+const {sameOwner}=require('./auxiliary-hot-owner-transport');
+const {isolatedSession}=require('./auxiliary-hot-candidate-runtime');
+const clone=x=>JSON.parse(JSON.stringify(x));
+const canonical=x=>JSON.stringify(x,(_k,v)=>v&&typeof v==='object'&&!Array.isArray(v)?Object.fromEntries(Object.keys(v).sort().map(k=>[k,v[k]])):v);
+const workspaceDigest=x=>crypto.createHash('sha256').update(canonical(x)).digest('hex');
+const sameWorkspace=(a,b)=>['pluginId','ownerId','projectId','tabId','activityId'].every(k=>typeof a?.[k]==='string'&&a[k]===b?.[k]);
+function create({BrowserWindow,mainWindow,entry,preload,appRoot,ownerTransport,registry,allowSynthetic=()=>false,bootDocument=async()=>{},nonce=crypto.randomUUID,timeoutMs=5000}){
+ const records=new Map(),expected=pathToFileURL(entry);
+ function record(event){return records.get(event?.sender?.id);}
+ function exact(event,row){
+  if(!row||row.invalid||row.win.isDestroyed()||event?.sender!==row.win.webContents||event.senderFrame!==row.win.webContents.mainFrame)return false;
+  try{const u=new URL(event.senderFrame.url);return row.navigationStarted===true&&u.protocol===expected.protocol&&u.host===expected.host&&u.pathname===expected.pathname&&u.searchParams.get('dkdsMainHotTicket')===row.descriptor.ticket;}catch{return false;}
+ }
+ function invalidate(row){
+  row.invalid=true;
+  if(row.wait){clearTimeout(row.wait.timer);row.wait.resolve(null);row.wait=null;}
+  if(row.pending){clearTimeout(row.pending.timer);row.pending.resolve(false);row.pending=null;}
+ }
+ function bindWindow(win,row){
+  const id=win.webContents.id;records.set(id,row);
+  // A native-only controlled load owns the first navigation for this row;
+  // any additional navigation invalidates this exact document's authority.
+  const start=()=>{if(records.get(id)!==row)return;if(row.navigationStarted)invalidate(row);else row.navigationStarted=true;};
+  const gone=()=>{if(records.get(id)===row)invalidate(row);};
+  win.webContents.on('did-start-navigation',start);win.webContents.on('render-process-gone',gone);
+  win.once('closed',()=>{if(records.get(id)===row){invalidate(row);records.delete(id);}});
+  row.detach=()=>{win.webContents.removeListener('did-start-navigation',start);win.webContents.removeListener('render-process-gone',gone);};
+ }
+ function snapshotValid(snapshot,owner){
+  return snapshot?.schema===1&&Array.isArray(snapshot.tabs)&&snapshot.tabs.length>0&&snapshot.activeTabId===owner.tabId&&snapshot.activityId===owner.activityId&&
+    new Set(snapshot.tabs.map(t=>t.id)).size===snapshot.tabs.length&&new Set(snapshot.tabs.map(t=>t.projectId)).size===snapshot.tabs.length&&
+    snapshot.tabs.every(t=>typeof t.id==='string'&&typeof t.projectId==='string'&&t.host?.projectId===t.projectId&&t.dataModel&&t.pluginState&&Number.isSafeInteger(t.artifactRevision)&&t.artifactRevision>=0)&&
+    snapshot.tabs.some(t=>t.id===owner.tabId&&t.projectId===owner.projectId);
+ }
+ function checkedPackage(packageDigest,owner){
+  const pkg=registry.readPackageByDigest(packageDigest);
+  if(pkg.manifest.id!==owner.pluginId||pkg.manifest.version!==owner.version||allowSynthetic(pkg.manifest)!==true)throw Error('Main candidate package not admitted.');
+  return pkg;
+ }
+ function descriptor(phase,previousOwner,checkpoint,pending,opts={}){
+  const owner={...previousOwner,version:pending.version,sessionId:nonce(),documentGeneration:nonce()};
+  return clone({kind:'main-workspace',phase,ticket:nonce(),owner,previousOwner,pending,checkpoint,...opts});
+ }
+ function rowFor(win,d){
+  const pkg=checkedPackage(d.pending.packageDigest,d.owner);
+  return {win,descriptor:d,pkg,publicationId:nonce(),phase:'staged',invalid:false,navigationStarted:false,bootstrapRead:false,ready:null,wait:null,pending:null,published:false};
+ }
+ function info(row){const d=row.descriptor,t=d.checkpoint.snapshot.tabs.find(t=>t.id===d.owner.tabId);return {ticket:d.ticket,publicationId:row.publicationId,packageDigest:d.pending.packageDigest,checkpointReceipt:d.checkpoint.receipt,workspaceDigest:d.checkpoint.digest,artifactRevision:t.artifactRevision};}
+ function nativeBootstrap(event){
+  const row=record(event);
+  if(!row)return null;
+  if(!exact(event,row)||row.bootstrapRead||row.phase!=='staged')return null;
+  row.bootstrapRead=true;
+  // Exact native package content, not a renderer-provided version or URL.
+  return clone({...row.descriptor,package:{manifest:row.pkg.manifest,files:row.pkg.files}});
+ }
+ function sameSnapshot(snapshot,checkpoint){try{return workspaceDigest(snapshot)===checkpoint.digest&&canonical(snapshot)===canonical(checkpoint.snapshot);}catch{return false;}}
+ function receiveReady(event,receipt,preview){
+  const row=record(event),d=row?.descriptor;
+  if(!exact(event,row)||!row.bootstrapRead||(d.phase==='preview')!==preview||
+   !['staged','ready'].includes(row.phase)||receipt?.ticket!==d.ticket||!sameOwner(receipt.owner,d.owner)||
+   receipt.checkpointReceipt!==d.checkpoint.receipt||receipt.workspaceDigest!==d.checkpoint.digest||receipt.packageDigest!==d.pending.packageDigest||
+   !sameSnapshot(receipt.snapshot,d.checkpoint))return false;
+  if(!preview&&(receipt.restored!==true||(d.phase==='rollback'&&receipt.rollbackOfTicket!==d.rollbackOfTicket)))return false;
+  if(row.ready)return true;
+  row.ready=clone(receipt);row.phase='ready';
+  if(row.wait){clearTimeout(row.wait.timer);row.wait.resolve(row.ready);row.wait=null;}
+  return true;
+ }
+ function waitReady(row){
+  if(row.invalid)return Promise.resolve(null);if(row.ready)return Promise.resolve(row.ready);
+  return new Promise(resolve=>{row.wait={resolve,timer:setTimeout(()=>{row.wait=null;resolve(null);},timeoutMs)};});
+ }
+ function decision(row,method){
+  if(row.invalid||row.pending)return Promise.resolve(false);
+  const d=row.descriptor,requestId=nonce();
+  return new Promise(resolve=>{
+   row.pending={method,requestId,resolve,timer:setTimeout(()=>{row.pending=null;resolve(false);},timeoutMs)};
+   const channel=method==='affirm'?'windows:mainHotUpdatePublication':'windows:mainHotUpdateDecision';
+   try{row.win.webContents.send(channel,{method,requestId,ticket:d.ticket,owner:d.owner,checkpointReceipt:d.checkpoint.receipt,publicationId:row.publicationId});}
+   catch{clearTimeout(row.pending.timer);row.pending=null;resolve(false);}
+  });
+ }
+ function decisionReply(event,payload={}){
+  const row=record(event),pending=row?.pending,d=row?.descriptor;
+  if(!exact(event,row)||!pending||payload.requestId!==pending.requestId||payload.method!==pending.method||payload.ticket!==d.ticket||
+    !sameOwner(payload.owner,d.owner)||payload.checkpointReceipt!==d.checkpoint.receipt||(pending.method==='affirm'&&payload.publicationId!==row.publicationId))return false;
+  clearTimeout(pending.timer);row.pending=null;pending.resolve(payload.result===true);return true;
+ }
+ function revoke(row){
+  const d=row.descriptor;row.published=false;invalidate(row);
+  try{row.win.webContents.send('windows:mainHotUpdateRevoked',{ticket:d.ticket,owner:d.owner,checkpointReceipt:d.checkpoint.receipt,publicationId:row.publicationId});}catch{}
+ }
+ async function runDecision(row,method){
+  let ok=await decision(row,method);if(!ok&&!row.invalid)ok=await decision(row,method);return ok;
+ }
+ async function settle(row){
+  const d=row.descriptor,meta=info(row);
+  if(!row.ready||row.invalid||!sameOwner(registry.currentOwner(d.owner),d.owner))return false;
+  if(!await runDecision(row,'commit')||!await runDecision(row,'publish'))return false;
+  if(!registry.arm(d.owner,meta))return false;
+  if(!await runDecision(row,'affirm'))return false;
+  try{registry.finalize(d.owner,meta);}catch(error){if(!registry.authorityAllows(d.owner,row.publicationId))throw error;}
+  if(!registry.authorityAllows(d.owner,row.publicationId))return false;
+  row.published=true;row.phase='published';return true;
+ }
+ function canWrite(event){
+  const row=record(event);
+  if(!exact(event,row)||!row.published||row.phase!=='published'||row.win!==mainWindow)return false;
+  if(registry.authorityAllows(row.descriptor.owner,row.publicationId))return true;
+  revoke(row);return false;
+ }
+ async function loadRow(row){
+  const old=records.get(row.win.webContents.id);if(old&&old!==row){revoke(old);old.detach?.();}
+  bindWindow(row.win,row);await row.win.loadFile(entry,{query:{dkdsMainHotTicket:row.descriptor.ticket}});await bootDocument(row.win,row.descriptor.phase);return waitReady(row);
+ }
+ async function apply(oldOwner,pending,oldPackageDigest){
+  if(!sameOwner(ownerTransport.owner(mainWindow),oldOwner)||!sameOwner(registry.currentOwner(oldOwner),oldOwner))return {state:'pending',reason:'old-owner-unavailable'};
+  const selected=registry.recover(oldOwner);
+  if(selected?.record?.phase!=='published'||selected.record.packageDigest!==oldPackageDigest||!registry.authorityAllows(oldOwner,selected.record.publicationId))return {state:'pending',reason:'old-package-not-exact'};
+  const lease=await ownerTransport.call(mainWindow,'prepare');
+  if(lease?.ready!==true)return {state:'deferred-active'};
+  let preview=null,restore=null,checkpoint=null,navigated=false;
+  const release=()=>ownerTransport.call(mainWindow,'release',{leaseId:lease.leaseId});
+  try{
+   const witness=await ownerTransport.call(mainWindow,'checkpoint',{leaseId:lease.leaseId});
+   if(!sameOwner(witness?.owner,oldOwner)||!witness.receipt||!snapshotValid(witness.snapshot,oldOwner))throw Error('Main all-tab checkpoint invalid.');
+   checkpoint=clone({...witness,digest:workspaceDigest(witness.snapshot),oldPackageDigest});
+   const previewDescriptor=descriptor('preview',oldOwner,checkpoint,pending);
+   const previewWin=new BrowserWindow({show:false,webPreferences:{preload,contextIsolation:true,nodeIntegration:false,sandbox:false,partition:'dkds-main-preview-'+nonce(),webSecurity:true,allowRunningInsecureContent:false}});
+   preview=rowFor(previewWin,previewDescriptor);isolatedSession(previewWin.webContents.session,appRoot);previewWin.webContents.setWindowOpenHandler(()=>({action:'deny'}));previewWin.webContents.on('will-navigate',e=>e.preventDefault());
+   if(!await loadRow(preview))throw Error('Main isolated preview not exact.');
+   preview.win.destroy();preview=null;
+   if(await ownerTransport.call(mainWindow,'verifyCheckpoint',{leaseId:lease.leaseId,receipt:checkpoint.receipt})!==true||!sameOwner(registry.currentOwner(oldOwner),oldOwner))throw Error('Main old checkpoint changed before navigation.');
+   restore=rowFor(mainWindow,descriptor('restore',oldOwner,checkpoint,pending));
+   if(!registry.reserve(oldOwner,restore.descriptor.owner,info(restore)))throw Error('Main durable reservation failed.');
+   // The old document is intentionally retired only after exact isolated
+   // preview + all-tab recheck + durable reservation. BrowserWindow and
+   // Electron process remain the same; no old native rights survive.
+   navigated=true;
+   if(await loadRow(restore)&&await settle(restore))return {state:'applied',owner:restore.descriptor.owner};
+   throw Error('Main candidate restore or publication failed.');
+  }catch(error){
+   if(preview&&!preview.win.isDestroyed())preview.win.destroy();
+   if(!navigated){
+    // A lost disk reservation response may already have retired old durable
+    // rights. Do not release its inhibition unless selection is still old.
+    if(!sameOwner(registry.currentOwner(oldOwner),oldOwner))return {state:'reconcile-required',error:String(error)};
+    const released=await release();return released?.state==='released'?{state:'rollback',error:String(error)}:{state:'reconcile-required',error:String(error)};
+   }
+   // Old document no longer exists. Do not grant its stale authority even
+   // momentarily; atomically reserve a fresh rollback document of old version.
+   try{
+    revoke(restore);
+    const rollback=rowFor(mainWindow,descriptor('rollback',oldOwner,checkpoint,{version:oldOwner.version,packageDigest:oldPackageDigest},{rollbackOfTicket:restore.descriptor.ticket}));
+    if(!registry.beginMainRollback(restore.descriptor.owner,rollback.descriptor.owner,info(restore),info(rollback)))return {state:'reconcile-required',error:String(error)};
+    if(!await loadRow(rollback)||!await settle(rollback))return {state:'reconcile-required',error:'Main rollback restore not acknowledged.'};
+    return {state:'rollback',owner:rollback.descriptor.owner,error:String(error)};
+   }catch(recoveryError){return {state:'reconcile-required',error:String(recoveryError)};}
+  }
+ }
+ return Object.freeze({apply,nativeBootstrap,previewReady:(e,p)=>receiveReady(e,p,true),ready:(e,p)=>receiveReady(e,p,false),decisionReply,canWrite});
+}
+module.exports=Object.freeze({create,workspaceDigest});

@@ -128,6 +128,14 @@
       "path": "src/core/plugins/kernel/modules/hot-update-candidate.js"
     },
     {
+      "id": "kernel/main-hot-update-owner",
+      "path": "src/core/plugins/kernel/modules/main-hot-update-owner.js"
+    },
+    {
+      "id": "kernel/main-hot-update-registry",
+      "path": "src/core/plugins/kernel/modules/main-hot-update-registry.js"
+    },
+    {
       "id": "kernel/package-runtime",
       "path": "src/core/plugins/kernel/modules/package-runtime.js"
     },

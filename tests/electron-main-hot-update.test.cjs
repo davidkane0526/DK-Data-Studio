@@ -1,0 +1,56 @@
+'use strict';
+const {test}=require('node:test'),assert=require('node:assert/strict'),{EventEmitter}=require('node:events'),path=require('node:path'),{pathToFileURL}=require('node:url');
+const {create,workspaceDigest}=require('../desktop/main-modules/main-hot-update-native');
+const {sameOwner}=require('../desktop/main-modules/auxiliary-hot-owner-transport');
+function fixture({busy=false,badPreview=false,failPublish=false,changed=false}={}){
+ const root=process.cwd(),entry=path.join(root,'tests/fixtures/main.html'),id='org.dkds.synthetic-main',old={pluginId:id,ownerId:'owner',projectId:'A',tabId:'a',activityId:'top',sessionId:'old',documentGeneration:'old-doc',version:'1.0.0'};
+ const snapshot={schema:1,activeTabId:'a',activityId:'top',tabs:[
+  {id:'a',projectId:'A',title:'A',dirty:true,host:{projectId:'A'},artifactRevision:1,dataModel:{artifacts:[{id:'raw',rows:[1]},{id:'transient',transient:true}]},pluginState:{[id]:{settings:1}}},
+  {id:'b',projectId:'B',title:'B',dirty:false,host:{projectId:'B'},artifactRevision:2,dataModel:{artifacts:[{id:'raw-b',rows:[2]}]},pluginState:{[id]:{settings:2}}}
+ ]},checkpoint={owner:old,leaseId:'lease',receipt:'receipt',snapshot};
+ let selected=old,phase='published',selectedInfo=null,releases=0,held=false,loads=0,previewDestroyed=0,winSeq=0;
+ class W extends EventEmitter{
+  constructor(){super();this.destroyed=false;this.loads=0;this.webContents=new EventEmitter();this.webContents.id=++winSeq;this.webContents.mainFrame={url:pathToFileURL(entry).href};
+   this.webContents.session={webRequest:{onBeforeRequest(){}},setPermissionRequestHandler(){},setPermissionCheckHandler(){}};this.webContents.setWindowOpenHandler=()=>{};}
+  isDestroyed(){return this.destroyed;}loadFile(_entry,opts){this.loads++;loads++;this.webContents.emit('did-start-navigation');const url=new URL(pathToFileURL(entry));if(opts?.query?.dkdsMainHotTicket)url.searchParams.set('dkdsMainHotTicket',opts.query.dkdsMainHotTicket);this.webContents.mainFrame={url:url.href};return Promise.resolve();}
+  destroy(){this.destroyed=true;previewDestroyed++;this.emit('closed');}
+ }
+ const main=new W(),packages={a:{manifest:{id,version:'1.0.0'},files:{}},b:{manifest:{id,version:'2.0.0'},files:{}}};
+ const oldDigest='a'.repeat(64),newDigest='b'.repeat(64);
+ const registry={currentOwner:()=>selected,readPackageByDigest:d=>packages[d[0]],recover:()=>({record:{phase:'published',packageDigest:oldDigest,publicationId:'baseline'}}),
+ reserve:(a,b,info)=>{if(!sameOwner(a,selected))return false;selected=b;phase='reserved';selectedInfo=info;return true;},
+ arm:()=>{phase='armed';return true;},finalize:()=>{phase='published';return true;},
+ authorityAllows:(o,p)=>phase==='published'&&sameOwner(selected,o)&&p===(selectedInfo?.publicationId||'baseline'),
+ beginMainRollback:(failed,fresh,_failedInfo,recoveryInfo)=>{if(!sameOwner(failed,selected))return false;selected=fresh;phase='reserved';selectedInfo=recoveryInfo;return true;}};
+ const oldTransport={owner:()=>old,call:async(_w,method)=>{if(method==='prepare'){if(busy)return {ready:false};held=true;return {ready:true,owner:old,leaseId:'lease'};}if(method==='checkpoint')return checkpoint;if(method==='verifyCheckpoint')return !changed;if(method==='release'){releases++;held=false;return {state:'released'};}}};
+ const svc=create({BrowserWindow:W,mainWindow:main,entry,preload:'restricted',appRoot:root,ownerTransport:oldTransport,registry,allowSynthetic:m=>m.id===id,timeoutMs:15,
+ bootDocument:async(win,phase)=>{
+  const event={sender:win.webContents,senderFrame:win.webContents.mainFrame};assert.equal(svc.nativeBootstrap({...event,senderFrame:{url:pathToFileURL(entry).href}}),null);const d=svc.nativeBootstrap(event);
+  assert.ok(d);assert.equal(svc.canWrite(event),false);
+  let restored=JSON.parse(JSON.stringify(d.checkpoint.snapshot));if(phase==='preview'&&badPreview)restored.tabs[1].dirty=true;
+  const proof={ticket:d.ticket,owner:d.owner,checkpointReceipt:d.checkpoint.receipt,workspaceDigest:d.checkpoint.digest,packageDigest:d.pending.packageDigest,snapshot:restored,restored:true,rollbackOfTicket:d.rollbackOfTicket};
+  if(phase==='preview'){svc.previewReady(event,proof);return;}
+  assert.equal(win,main);assert.equal(svc.ready(event,proof),true);
+  win.webContents.send=(_channel,p)=>{assert.equal(svc.canWrite(event),false);svc.decisionReply(event,{...p,result:!(failPublish&&phase==='restore'&&p.method==='publish')});};
+ }});
+ return {svc,main,old,pending:{version:'2.0.0',packageDigest:newDigest},oldDigest,snapshot,get selected(){return selected;},get releases(){return releases;},get held(){return held;},get previewDestroyed(){return previewDestroyed;}};
+}
+test('isolated two-tab preview then controlled same main BrowserWindow navigation and durable publication',async()=>{
+ const f=fixture(),wc=f.main.webContents,result=await f.svc.apply(f.old,f.pending,f.oldDigest);
+ assert.equal(result.state,'applied');assert.equal(f.main.loads,1);assert.equal(f.main.webContents,wc);assert.equal(f.main.destroyed,false);assert.equal(f.previewDestroyed,1);
+ assert.equal(result.owner.version,'2.0.0');assert.notEqual(result.owner.documentGeneration,f.old.documentGeneration);assert.equal(f.svc.canWrite({sender:wc,senderFrame:wc.mainFrame}),true);
+ assert.equal(f.releases,0); // old document retired, never reauthorized
+});
+test('failed main local publish restores old version in fresh same-main document, never stale old authority',async()=>{
+ const f=fixture({failPublish:true}),wc=f.main.webContents,result=await f.svc.apply(f.old,f.pending,f.oldDigest);
+ assert.equal(result.state,'rollback');assert.equal(result.owner.version,'1.0.0');assert.notEqual(result.owner.documentGeneration,f.old.documentGeneration);
+ assert.equal(f.main.loads,2);assert.equal(f.main.webContents,wc);assert.equal(f.main.destroyed,false);assert.equal(f.releases,0);
+ assert.equal(f.svc.canWrite({sender:wc,senderFrame:wc.mainFrame}),true);
+});
+test('busy main, bad preview, or checkpoint drift never navigate old WebContents',async()=>{
+ for(const options of [{busy:true},{badPreview:true},{changed:true}]){
+  const f=fixture(options),result=await f.svc.apply(f.old,f.pending,f.oldDigest);
+  assert.ok(['rollback','deferred-active'].includes(result.state));assert.equal(f.main.loads,0);assert.equal(f.main.destroyed,false);
+  assert.equal(sameOwner(f.selected,f.old),true);
+ }
+});

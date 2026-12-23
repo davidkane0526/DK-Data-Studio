@@ -7,10 +7,14 @@ const {requirePluginType}=require('./manifest');
 const {noteActivation}=require('./package-scope');
 let deps=null;
 const hotLocks=new Set(),inFlight=new Map();
-function assertHotUnlocked(id){if(hotLocks.has(id))throw Error('插件正在热更新。');}
+function assertHotUnlocked(id){if(state.mainHotUpdateHeld||hotLocks.has(id))throw Error('插件正在热更新。');}
 function lockHotUpdate(id){
-  if(hotLocks.has(id)||inFlight.has(id))return null;
+  if(state.mainHotUpdateHeld||hotLocks.has(id)||inFlight.has(id))return null;
   hotLocks.add(id);return()=>hotLocks.delete(id);
+}
+function lockMainHotUpdate(){
+  if(state.mainHotUpdateHeld||hotLocks.size||inFlight.size)return null;
+  state.mainHotUpdateHeld=true;return()=>{state.mainHotUpdateHeld=false;return true;};
 }
 async function exclusiveLifecycle(id,fn){
   assertHotUnlocked(id);
@@ -129,9 +133,12 @@ function configure(next){deps=next;return module.exports;}
       if (count) contributionCounts[kind] = count;
     }
     const workspace=workspaceMeta(m);
+    const mainRegistry=require('./main-hot-update-registry');
+    const route=mainRegistry.workspaceRoute(m.id),pending=mainRegistry.workspacePending(m.id);
     const topContract=topWorkspaceForPlugin(m.id);
     return {
       ...m,
+      ...(route?{workspaceVersion:route.workspaceVersion,workspacePackageDigest:route.packageDigest,mainRuntimeVersion:m.version}:{}),...(pending?{workspacePendingVersion:pending.workspacePendingVersion}:{}),
       enabled,
       active:isActive,
       status,
@@ -214,7 +221,7 @@ function configure(next){deps=next;return module.exports;}
   }
 
   async function resetPluginPreferences() {
-    if(hotLocks.size)throw Error('插件正在热更新。');
+    if(state.mainHotUpdateHeld||hotLocks.size)throw Error('插件正在热更新。');
     state.preferences = {};
     state.prewarmPreferences = {};
     if(state.superPluginId)state.preferences[state.superPluginId]=true;
@@ -252,4 +259,4 @@ async function runInstall(id, token, apply) {
   finally { mobileInstalls.delete(id); }
 }
 
-module.exports=Object.freeze({configure, runInstall, lockHotUpdate, assertHotUnlocked, restorePluginProjectState, activateDefinition, deactivate, pluginTypeForManifest, pluginStateRow, listPluginStates, setPluginEnabled, setPluginPrewarm, reloadPlugin, resetPluginPreferences});
+module.exports=Object.freeze({configure, runInstall, lockHotUpdate, lockMainHotUpdate, assertHotUnlocked, restorePluginProjectState, activateDefinition, deactivate, pluginTypeForManifest, pluginStateRow, listPluginStates, setPluginEnabled, setPluginPrewarm, reloadPlugin, resetPluginPreferences});

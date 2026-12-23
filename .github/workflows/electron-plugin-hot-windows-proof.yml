@@ -18,7 +18,7 @@ jobs:
           node-version: '22'
       - run: npm install --no-audit --no-fund
       - run: npm run runtime:build
-      - run: node --test tests/electron-plugin-hot-transaction.test.cjs tests/electron-dedicated-hot-owner.test.cjs tests/hot-update-owner.test.js tests/dedicated-hot-update-contract.test.js tests/hot-update-candidate.test.js tests/electron-isolated-hot-candidate.test.cjs tests/electron-hot-durable-registry.test.cjs
+      - run: node --test tests/electron-plugin-hot-transaction.test.cjs tests/electron-dedicated-hot-owner.test.cjs tests/hot-update-owner.test.js tests/dedicated-hot-update-contract.test.js tests/hot-update-candidate.test.js tests/electron-isolated-hot-candidate.test.cjs tests/electron-hot-durable-registry.test.cjs tests/main-hot-update.test.js tests/electron-main-hot-update.test.cjs
       - name: Real Electron context-isolated renderer and package CAS rollback
         shell: pwsh
         run: |
@@ -34,3 +34,8 @@ jobs:
         run: |
           & .\node_modules\.bin\electron.cmd tests/fixtures/electron-hot-candidate-proof-main.cjs
           if ($LASTEXITCODE -ne 0) { throw 'Electron isolated candidate proof failed.' }
+      - name: Real Electron same main WebContents controlled navigation and fresh rollback
+        shell: pwsh
+        run: |
+          & .\node_modules\.bin\electron.cmd tests/fixtures/electron-main-hot-proof-main.cjs
+          if ($LASTEXITCODE -ne 0) { throw 'Electron main hot update proof failed.' }
