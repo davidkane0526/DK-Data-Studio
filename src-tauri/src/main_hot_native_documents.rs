@@ -83,14 +83,14 @@ impl NativeDocuments{
         let Ok(s)=self.0.lock()else{return false};
         !s.revoked&&s.held&&[s.current.as_ref(),s.preview.as_ref()].into_iter().flatten().any(|d|d.label==label&&d.generation==generation&&&d.owner==owner)
     }
-    fn exact(&self,owner:&MainOwner)->bool{
+    pub(crate) fn exact(&self,owner:&MainOwner)->bool{
         let Ok(s)=self.0.lock()else{return false};
         !s.revoked&&s.held&&[s.current.as_ref(),s.preview.as_ref()].into_iter().flatten().any(|d|&d.owner==owner)
     }
-    fn old_held(&self,owner:&MainOwner)->bool{
+    pub(crate) fn old_held(&self,owner:&MainOwner)->bool{
         self.0.lock().is_ok_and(|s|!s.revoked&&s.held&&&s.old.owner==owner)
     }
-    fn can_publish(&self,owner:&MainOwner,ticket:&str,checkpoint:&str)->bool{
+    pub(crate) fn can_publish(&self,owner:&MainOwner,ticket:&str,checkpoint:&str)->bool{
         self.0.lock().is_ok_and(|s|!s.revoked&&s.held&&s.current.as_ref().is_some_and(|d|&d.owner==owner)&&
             s.ticket.as_deref()==Some(ticket)&&s.checkpoint.as_deref()==Some(checkpoint))
     }
@@ -104,6 +104,17 @@ impl NativeDocuments{
     /// Final native grant marker is separate from the durable selector. The
     /// outer host keeps normal native IPC denied until its persisted authority
     /// marker and exact acknowledgement have both succeeded.
+    // Native-only authoritative successor read-back; held, stale or revoked
+    // transactions cannot mint the next live document identity. The outer
+    // coordinator must additionally compare the actual native page generation
+    // and Gate's final live owner before admitting the next update.
+    pub(crate) fn published_document(&self)->Option<(MainOwner,u64)>{
+        let s=self.0.lock().ok()?;
+        if s.revoked||s.held||s.arm.is_some()||s.preview.is_some(){return None;}
+        let d=s.current.as_ref()?;
+        (d.generation>s.old.generation&&d.owner.document_generation!=s.old.owner.document_generation&&
+          d.owner.session_id!=s.old.owner.session_id).then(||(d.owner.clone(),d.generation))
+    }
     pub(crate) fn release(&self,owner:&MainOwner)->Result<(),String>{
         let mut s=self.0.lock().map_err(|_|"Native document state unavailable")?;
         if s.revoked||!s.held||s.current.as_ref().is_none_or(|d|&d.owner!=owner){return Err("Native owner release scope stale".into());}

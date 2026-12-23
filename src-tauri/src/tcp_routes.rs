@@ -4,7 +4,7 @@ use serde::Deserialize;
 use socket2::{Domain,Protocol,Socket,Type};
 use std::{net::{Ipv4Addr,SocketAddr,TcpStream,ToSocketAddrs},time::{Duration,Instant}};
 
-#[derive(Deserialize)]
+#[derive(Clone,Debug,PartialEq,Eq,Deserialize)]
 #[serde(rename_all="camelCase",deny_unknown_fields)]
 pub struct Open {
     pub host:String,

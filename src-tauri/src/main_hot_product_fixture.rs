@@ -7,20 +7,50 @@ use std::{path::PathBuf,sync::Mutex};
 use tauri::{AppHandle,Manager,WebviewUrl,WebviewWindow,WebviewWindowBuilder,webview::NewWindowResponse};
 use crate::{connectivity_hot_idle::{self as connectivity,Gate,Witness},
     main_hot_native_documents::{NativeDocuments,OfflineAdmission},
-    main_hot_callbacks::MainCallbacks,main_hot_transaction::{MainOwner,Pending,Phase,ReadyReceipt,Transaction,WorkspaceSnapshot},
+    main_hot_callbacks::{MainCallbacks,NativeAdmission},main_hot_transaction::{MainOwner,Pending,Phase,ReadyReceipt,ProviderReady,Transaction,WorkspaceSnapshot},
+    main_hot_connected_admission::{ConnectedAdmission,RuntimeAccess},tcp_runtime::{TcpRuntime,ExistingLease},tcp_existing_hot_receipts::ExistingReceiptPair,tcp_hot_receipt::{NativeGrant,Witness as TargetWitness,ProviderWitness},
     official_dkts_plugin::{MainHotPin,SignedMainSelector,MainHotRecoverySelector,pin_main_hot,verify_main_hot_pin,stage_disposable_pending}};
 const ID:&str="com.dkts.keithley-4200";
 const ACTIVITY:&str="dkts-keithley-4200";
 const APP:&str="studio.dk.test.tauripreview";
 const PREFIX:&str="dkds-main-hot-preview-";
 type Probe=Box<dyn Fn()->Result<connectivity::Counts,String>+Send+Sync>;
-type Callback=MainCallbacks<SignedMainSelector,OfflineAdmission<Probe>>;
+struct RuntimeHandle(AppHandle);
+impl RuntimeAccess for RuntimeHandle{fn with<T>(&self,callback:impl FnOnce(&TcpRuntime)->T)->T{callback(self.0.state::<TcpRuntime>().inner())}}
+type Connected=ConnectedAdmission<RuntimeHandle,Probe>;
+enum Admission{Offline(OfflineAdmission<Probe>),Connected(Connected)}
+impl NativeAdmission for Admission{
+ fn still_held(&self,old:&MainOwner)->bool{match self{Self::Offline(a)=>a.still_held(old),Self::Connected(a)=>a.still_held(old)}}
+ fn exact_document(&self,owner:&MainOwner)->bool{match self{Self::Offline(a)=>a.exact_document(owner),Self::Connected(a)=>a.exact_document(owner)}}
+ fn accepts_provider_ready(&self,r:&ReadyReceipt)->bool{match self{Self::Offline(a)=>a.accepts_provider_ready(r),Self::Connected(a)=>a.accepts_provider_ready(r)}}
+ fn can_publish(&self,o:&MainOwner,t:&str,c:&str)->bool{match self{Self::Offline(a)=>a.can_publish(o,t,c),Self::Connected(a)=>a.can_publish(o,t,c)}}
+ fn publish(&mut self,o:&MainOwner,t:&str,c:&str)->Result<(),String>{match self{Self::Offline(a)=>a.publish(o,t,c),Self::Connected(a)=>a.publish(o,t,c)}}
+ fn defer(&mut self,o:&MainOwner)->Result<(),String>{match self{Self::Offline(a)=>a.defer(o),Self::Connected(a)=>a.defer(o)}}
+}
+type Callback=MainCallbacks<SignedMainSelector,Admission>;
+fn connected()->bool{selected()&&std::env::var("DKDS_SIGNED_MAIN_CONNECTED_PROOF").as_deref()==Ok("1")}
+fn preflight_required()->bool{connected()||std::env::var("DKDS_SIGNED_MAIN_PREFLIGHT_PROOF").as_deref()==Ok("1")}
+fn actual_connected_snapshot(app:&AppHandle)->Result<connectivity::Counts,String>{connectivity::hosted_snapshot(app)}
+
 pub(crate) fn selected()->bool{
     cfg!(all(windows,feature="top-ci",feature="preview-updater"))&&
     std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true")&&std::env::var("RUNNER_ENVIRONMENT").as_deref()==Ok("github-hosted")&&
     std::env::var("DKDS_TOP_QA_PHASE").as_deref()==Ok("native-main-hot-signed-proof")
 }
-struct Source{owner:MainOwner,pin:MainHotPin,witness:Witness,documents:NativeDocuments,generation:u64}
+struct Source{owner:MainOwner,pin:MainHotPin,witness:Option<Witness>,documents:NativeDocuments,generation:u64,connected_lease:Option<ExistingLease>,pair:Option<ExistingReceiptPair>}
+impl Source{
+ fn witness(&self)->Result<&Witness,String>{self.witness.as_ref().ok_or("Native source not reserved".into())}
+ fn verified(&self,app:&AppHandle)->bool{
+   let Ok(witness)=self.witness()else{return false};
+   match &self.connected_lease{Some(lease)=>app.state::<Gate>().verify_connected(witness,app.state::<TcpRuntime>().inner(),lease,||actual_connected_snapshot(app)),
+     None=>app.state::<Gate>().verify_idle(witness,||connectivity::hosted_snapshot(app))}
+ }
+ fn abort(&self,app:&AppHandle)->Result<(),String>{
+   let witness=self.witness()?;
+   if let Some(lease)=self.connected_lease.as_ref(){app.state::<Gate>().abort_connected(witness,app.state::<TcpRuntime>().inner(),lease)}
+   else{app.state::<Gate>().abort(witness)}
+ }
+}
 struct Active{
     callbacks:Callback,documents:NativeDocuments,old:MainOwner,preview:MainOwner,next:MainOwner,rollback:Option<MainOwner>,
     label:String,main_generation:u64,preview_started:bool,main_nonce:Option<String>,failure:Option<String>,
@@ -29,7 +59,7 @@ struct Active{
 pub(crate) struct Host{inner:Mutex<Inner>,denied:std::sync::atomic::AtomicBool,device_ops:std::sync::atomic::AtomicU64}
 struct RecoveryActive{selector:MainHotRecoverySelector,owner:MainOwner,ticket:String,witness:Witness,generation:Option<u64>,completed:bool}
 #[derive(Default)]
-struct Inner{source:Option<Source>,active:Option<Active>,recovery:Option<RecoveryActive>,recovery_error:Option<String>}
+struct Inner{source:Option<Source>,active:Option<Active>,recovery:Option<RecoveryActive>,recovery_error:Option<String>,live:Option<(MainOwner,u64)>}
 fn state(app:&AppHandle)->tauri::State<'_,Host>{app.state::<Host>()}
 pub(crate) fn record_device_operation(app:&AppHandle){
     if selected()&&app.config().identifier==APP{state(app).device_ops.fetch_add(1,std::sync::atomic::Ordering::AcqRel);}
@@ -67,14 +97,25 @@ fn exact(a:&Active,w:&WebviewWindow,o:&MainOwner)->bool{
 }
 fn descriptor(a:&Active,owner:&MainOwner,phase:&str)->Value{
     let t=a.callbacks.transaction();let j=t.journal();
-    if phase=="rollback"{
+    let mut value=if phase=="rollback"{
         json!({"kind":"main-workspace","phase":"rollback","ticket":j.rollback_ticket,"rollbackOfTicket":j.ticket,"owner":owner,"previousOwner":j.old,
           "pending":{"version":j.old.version,"packageDigest":j.old_package_digest},"checkpoint":{"owner":j.old,"oldPackageDigest":j.old_package_digest,
           "leaseId":j.lease_id,"receipt":j.checkpoint_receipt,"digest":j.checkpoint_digest,"snapshot":t.checkpoint()}})
     }else{
         json!({"kind":"main-workspace","phase":phase,"ticket":j.ticket,"owner":owner,"previousOwner":j.old,"pending":j.pending,
           "checkpoint":{"owner":j.old,"leaseId":j.lease_id,"receipt":j.checkpoint_receipt,"digest":j.checkpoint_digest,"snapshot":t.checkpoint()}})
+    };
+    if phase!="preview"{
+       if let Admission::Connected(admission)=a.callbacks.admission(){
+           if let Some(pair)=admission.candidate(owner){
+              value["connectionLeaseId"]=json!(pair.target.lease_id);
+              value["connectivityLeaseId"]=json!(pair.provider.lease_id);
+              value["privateConnectionReceipt"]=json!(pair.target);
+              value["privateConnectivityReceipt"]=json!(pair.provider);
+           }
+       }
     }
+    value
 }
 fn args(value:&Value)->Result<(MainOwner,String,String),String>{
     let owner=serde_json::from_value(value["owner"].clone()).map_err(error)?;
@@ -128,19 +169,46 @@ pub(crate) fn page_started(app:&AppHandle,label:&str,url:&tauri::Url){
         let (owner,rollback)=a.documents.main_started(url.as_str(),generation)?;
         let nonce=url.query_pairs().find(|(k,_)|k=="dkdsMainHot").map(|(_,v)|v.into_owned()).ok_or("Native main nonce missing")?;
         if rollback{
+            let ticket=a.callbacks.transaction().journal().rollback_ticket.clone().ok_or("Native rollback ticket absent")?;
+            if let Admission::Connected(admission)=a.callbacks.admission_mut(){admission.observe_rollback(owner.clone(),&ticket)?;}
             a.callbacks.observe_rollback(&nonce,&a.next,owner)?;
         }else{
+            let ticket=a.callbacks.transaction().journal().ticket.clone();
+            if let Admission::Connected(admission)=a.callbacks.admission_mut(){admission.observe(&owner,&ticket,&nonce)?;}
             a.callbacks.observe_reload(&nonce,&a.old,owner)?;
         }
         a.main_generation=generation;a.main_nonce=Some(nonce);Ok(())
     })();
     if let Err(e)=result{a.failure=Some(e);a.documents.revoke();app.state::<Gate>().revoke();}
 }
+/// Exact actual PageLoad event after native document/receipt observer. The
+/// default ordinary close_all remains unchanged for every other navigation.
+pub(crate) fn preserve_tcp_on_page_start(app:&AppHandle,label:&str,url:&tauri::Url)->bool{
+    if !connected()||label!="main"||app.config().identifier!=APP{return false;}
+    let state=state(app);let Ok(row)=state.inner.lock()else{return false};
+    let Some(a)=row.active.as_ref()else{return false};
+    let Some(nonce)=a.main_nonce.as_ref()else{return false;};
+    if a.failure.is_some()||url.path()!="/src/index.html"||url.query()!=Some(format!("dkdsMainHot={nonce}").as_str()){return false;}
+    let owner=match a.callbacks.transaction().journal().phase{Phase::Reloading=>&a.next,Phase::RollingBack=>match a.rollback.as_ref(){Some(x)=>x,None=>return false},_=>return false};
+    match a.callbacks.admission(){Admission::Connected(admission)=>admission.candidate(owner).is_some(),_=>false}
+}
 pub(crate) async fn rpc(app:AppHandle,w:WebviewWindow,op:String,request:Value)->Result<Value,String>{
     scope(&app,&w)?;
     let state=state(&app);
     match op.as_str(){
       "trace"=>{let stage=request["stage"].as_str().filter(|s|s.len()<=80).unwrap_or("unknown");println!("MAIN_SIGNED_NATIVE {stage}");Ok(json!(true))},
+      "simulator-endpoint"=>{
+        if !connected()||w.label()!="main"||state.denied.load(std::sync::atomic::Ordering::Acquire){return Err("Connected fixture endpoint unavailable".into());}
+        let peer=app.state::<crate::device_fixture::Fixture>().peer();Ok(json!({"host":"127.0.0.1","port":peer.port()}))
+      },
+      "simulator-arm-delay"=>{
+        if !connected()||w.label()!="main"||state.denied.load(std::sync::atomic::Ordering::Acquire){return Err("Connected fixture delay unavailable".into());}
+        Ok(json!(app.state::<crate::device_fixture::Fixture>().arm_connected_delay()))
+      },
+      "simulator-stats"=>{
+        if !connected()||w.label()!="main"{return Err("Connected fixture witness unavailable".into());}
+        Ok(app.state::<crate::device_fixture::Fixture>().connected_witness())
+      },
       "bootstrap"=>{
         let row=state.inner.lock().map_err(|_|"Native signed host lock poisoned")?;
         if let Some(e)=row.recovery_error.as_ref(){return Err(e.clone());}
@@ -170,36 +238,101 @@ pub(crate) async fn rpc(app:AppHandle,w:WebviewWindow,op:String,request:Value)->
         let pin=pin_main_hot(&app,&w,version,digest)?;
         let field=|k:&str|request[k].as_str().filter(|v|!v.is_empty()&&v.len()<=128&&!v.chars().any(char::is_control)).map(str::to_owned).ok_or("Native original scope invalid");
         if request["activityId"].as_str()!=Some(ACTIVITY){return Err("Original DKTS activity not active".into());}
-        let owner=MainOwner{plugin_id:ID.into(),owner_id:"main-workspace".into(),project_id:field("projectId")?,tab_id:field("tabId")?,
-           activity_id:ACTIVITY.into(),session_id:nonce()?,document_generation:nonce()?,version:pin.old_version().into()};
         let generation=native_generation(&app)?;
+        let project=field("projectId")?;let tab=field("tabId")?;
+        let owner=if let Some((known,g))=row.live.as_ref(){
+           if *g!=generation||known.version!=pin.old_version()||known.project_id!=project||known.tab_id!=tab||known.activity_id!=ACTIVITY{return Err("Native repeated source owner scope stale".into());}
+           known.clone()
+        }else{
+           let owner=MainOwner{plugin_id:ID.into(),owner_id:"main-workspace".into(),project_id:project,tab_id:tab,activity_id:ACTIVITY.into(),
+               session_id:nonce()?,document_generation:nonce()?,version:pin.old_version().into()};
+           if preflight_required(){row.live=Some((owner.clone(),generation));}owner
+        };
         let documents=NativeDocuments::new(owner.clone(),generation,w.url().map_err(error)?.as_str())?;
+        if preflight_required(){
+          row.source=Some(Source{owner:owner.clone(),pin,witness:None,documents,generation,connected_lease:None,pair:None});
+          println!("MAIN_SIGNED_NATIVE exact source only, native resources NOT held before local preflight");
+          return Ok(json!({"owner":owner,"preflightRequired":true,"connected":connected()}));
+        }
         let provider=connectivity::Provider{plugin_id:"builtin.connectivity-center".into(),version:"1.2.12".into()};
         let witness=match app.state::<Gate>().reserve(&owner,&provider,||connectivity::hosted_snapshot(&app))?{
             connectivity::Reservation::Ready(w)=>w,connectivity::Reservation::Deferred=>return Err("Hosted connectivity resources not idle".into()),
         };
-        row.source=Some(Source{owner:owner.clone(),pin,witness:witness.clone(),documents,generation});
+        row.source=Some(Source{owner:owner.clone(),pin,witness:Some(witness.clone()),documents,generation,connected_lease:None,pair:None});
         println!("MAIN_SIGNED_NATIVE zero resource source and signed pending selector verified");
         Ok(json!({"owner":owner,"connectivityWitness":witness}))
+      },
+      "preflight-reserve"=>{
+        if !preflight_required()||w.label()!="main"{return Err("Native source preflight reservation disabled".into());}
+        let mut row=state.inner.lock().map_err(|_|"Native signed host lock poisoned")?;
+        if row.active.is_some(){return Err("Native preflight source changed".into());}
+        let s=row.source.as_mut().ok_or("Native preflight source missing")?;
+        let owner:MainOwner=serde_json::from_value(request["owner"].clone()).map_err(error)?;
+        let token=request["preflightId"].as_str().filter(|x|!x.is_empty()&&x.len()<=128&&!x.chars().any(char::is_control)).ok_or("Exact local preflight receipt absent")?;
+        if owner!=s.owner||s.witness.is_some()||native_generation(&app)?!=s.generation{return Err("Native source preflight identity stale".into());}
+        verify_main_hot_pin(&app,&w,&s.pin)?;
+        // This RPC is only the disposable fixture bridge after the actual
+        // private synchronous Core preflight. Product IPC is not enabled.
+        let _local_preflight=token;
+        let provider=connectivity::Provider{plugin_id:"builtin.connectivity-center".into(),version:"1.2.12".into()};
+        if connected(){
+           let stats=app.state::<crate::device_fixture::Fixture>().connected_witness();
+           if stats["accepted"]!=1||stats["active"]!=1||stats["rejected"]!=0||stats["queries"].as_u64().unwrap_or(0)==0{return Err("Actual connected local simulator identity absent".into());}
+           let session=&request["session"];
+           let peer=app.state::<crate::device_fixture::Fixture>().peer();
+           if session["remoteAddress"].as_str()!=Some(peer.ip().to_string().as_str())||session["remotePort"].as_u64()!=Some(peer.port() as u64)||session["settings"]["host"]!="127.0.0.1"{
+               return Err("Connected fixture must use its exact in-process loopback".into());
+           }
+           let rt=app.state::<TcpRuntime>();let claim=rt.claim_existing_provider(owner.clone(),session)?;
+           let (witness,lease)=match app.state::<Gate>().reserve_connected(&owner,&provider,rt.inner(),&claim,||actual_connected_snapshot(&app))?{
+              connectivity::ConnectedReservation::Ready{witness,lease}=>(witness,lease),connectivity::ConnectedReservation::Deferred=>return Err("Hosted connectivity resources not idle".into()),
+           };
+           let grant=NativeGrant{token:claim.token,session_id:claim.session_id,claimed_plugin_id:owner.plugin_id.clone()};
+           let response=json!({"owner":owner,"connectivityWitness":witness,"connectionProof":{"nativeGrant":grant,"connection":session,"leaseId":lease.lease_id}});
+           s.witness=Some(witness);s.connected_lease=Some(lease);
+           println!("MAIN_SIGNED_NATIVE actual native existing one socket reserved AFTER local preflight");
+           return Ok(response);
+        }
+        let witness=match app.state::<Gate>().reserve(&owner,&provider,||connectivity::hosted_snapshot(&app))?{
+            connectivity::Reservation::Ready(w)=>w,connectivity::Reservation::Deferred=>return Err("Hosted connectivity resources not idle".into()),
+        };
+        s.witness=Some(witness.clone());println!("MAIN_SIGNED_NATIVE zero resources reserved AFTER local preflight");Ok(json!({"owner":owner,"connectivityWitness":witness}))
+      },
+      "preflight-cancel-source"=>{
+        let mut row=state.inner.lock().map_err(|_|"Native signed host lock poisoned")?;
+        let s=row.source.as_ref().ok_or("Native preflight source absent")?;
+        if row.active.is_some()||w.label()!="main"||native_generation(&app)?!=s.generation||
+           serde_json::from_value::<MainOwner>(request["owner"].clone()).ok().as_ref()!=Some(&s.owner){return Err("Native preflight cancel scope stale".into());}
+        if s.witness.is_some(){s.abort(&app)?;}
+        row.source.take();println!("MAIN_SIGNED_NATIVE exact deferred source released");Ok(json!(true))
+      },
+      "connection-witnesses"=>{
+        let mut row=state.inner.lock().map_err(|_|"Native signed host lock poisoned")?;
+        let s=row.source.as_mut().ok_or("Native connected source absent")?;
+        if !connected()||w.label()!="main"||native_generation(&app)?!=s.generation||!s.verified(&app)||s.pair.is_some(){return Err("Native connected source witnesses stale".into());}
+        let target:TargetWitness=serde_json::from_value(request["target"].clone()).map_err(error)?;
+        let provider:ProviderWitness=serde_json::from_value(request["provider"].clone()).map_err(error)?;
+        s.pair=Some(ExistingReceiptPair::new(app.state::<TcpRuntime>().inner(),s.witness()?,s.connected_lease.as_ref().ok_or("Native connected lease missing")?,target,provider)?);
+        Ok(json!(true))
       },
       "connectivity-abort"=>{
         let row=state.inner.lock().map_err(|_|"Native signed host lock poisoned")?;
         let s=row.source.as_ref().ok_or("Native original source absent")?;
         if row.active.is_some()||w.label()!="main"||native_generation(&app)?!=s.generation{return Err("Native source abort scope stale".into());}
-        app.state::<Gate>().abort(&s.witness)?;Ok(json!(true))
+        s.abort(&app)?;Ok(json!(true))
       },
       "connectivity-retry"=>{
         let mut row=state.inner.lock().map_err(|_|"Native signed host lock poisoned")?;
         if row.active.is_some()||w.label()!="main"{return Err("Native retry scope stale".into());}
         let s=row.source.as_mut().ok_or("Native original source absent")?;
         let prior:Witness=serde_json::from_value(request).map_err(error)?;
-        if prior!=s.witness||native_generation(&app)?!=s.generation||app.state::<Gate>().release_outcome(&prior)!=connectivity::Release::AbortResume{return Err("Native previous witness not released".into());}
+        if s.witness.as_ref()!=Some(&prior)||s.connected_lease.is_some()||native_generation(&app)?!=s.generation||app.state::<Gate>().release_outcome(&prior)!=connectivity::Release::AbortResume{return Err("Native previous witness not released".into());}
         verify_main_hot_pin(&app,&w,&s.pin)?;
         let next=match app.state::<Gate>().reserve(&s.owner,&prior.provider,||connectivity::hosted_snapshot(&app))?{
           connectivity::Reservation::Ready(w)=>w,connectivity::Reservation::Deferred=>return Err("Hosted connectivity resources not idle".into()),
         };
         if next.lease_id==prior.lease_id{return Err("Native retry nonce repeated".into());}
-        s.witness=next.clone();Ok(json!({"owner":s.owner,"connectivityWitness":next}))
+        s.witness=Some(next.clone());Ok(json!({"owner":s.owner,"connectivityWitness":next}))
       },
       "checkpoint"=>{
         let (label,profile,dir)={
@@ -207,7 +340,7 @@ pub(crate) async fn rpc(app:AppHandle,w:WebviewWindow,op:String,request:Value)->
           if row.active.is_some()||w.label()!="main"{return Err("Original main checkpoint stale".into());}
           let source=row.source.as_ref().ok_or("Native signed original source absent")?;
           if native_generation(&app)?!=source.generation||serde_json::from_value::<MainOwner>(request["owner"].clone()).ok().as_ref()!=Some(&source.owner)||
-            !app.state::<Gate>().verify_idle(&source.witness,||connectivity::hosted_snapshot(&app)){
+            !source.verified(&app){
               return Err("Original signed source lease stale".into());
           }
           verify_main_hot_pin(&app,&w,&source.pin)?;
@@ -224,7 +357,10 @@ pub(crate) async fn rpc(app:AppHandle,w:WebviewWindow,op:String,request:Value)->
           let dir=root(&app)?.join(format!("preview-webview-{}",profile.iter().map(|x|format!("{x:02x}")).collect::<String>()));
           source.documents.expect_preview(&label,preview.clone(),&pending.version)?;
           let native_app=app.clone();let probe:Probe=Box::new(move||connectivity::hosted_snapshot(&native_app));
-          let admission=OfflineAdmission::new(source.documents.clone(),app.state::<Gate>().inner().clone(),source.witness.clone(),probe)?;
+          let admission=if let Some(lease)=source.connected_lease.as_ref(){
+             Admission::Connected(ConnectedAdmission::new(source.documents.clone(),app.state::<Gate>().inner().clone(),source.witness()?.clone(),
+               lease.clone(),RuntimeHandle(app.clone()),probe,source.pair.clone().ok_or("Native private connection witnesses absent")?)?)
+          }else{Admission::Offline(OfflineAdmission::new(source.documents.clone(),app.state::<Gate>().inner().clone(),source.witness()?.clone(),probe)?)};
           let selector=match SignedMainSelector::reserve(&app,&w,source.pin.clone(),&t){
             Ok(s)=>s,Err(e)=>{let old=source.owner.clone();let selected=t.journal().old_package_digest.clone();t.abort_before_reload(&old,&selected)?;return Err(e);}
           };
@@ -263,7 +399,10 @@ pub(crate) async fn rpc(app:AppHandle,w:WebviewWindow,op:String,request:Value)->
           if !exact(a,&w,&a.old)||request["verified"]!=true||request["leaseId"].as_str()!=Some(j.lease_id.as_str())||serde_json::from_value::<MainOwner>(request["owner"].clone()).ok().as_ref()!=Some(&a.old){return Err("Original signed Core checkpoint stale".into());}
           let receipt=request["receipt"].as_str().ok_or("Original checkpoint receipt missing")?;
           let nonce=a.callbacks.arm_reload(&a.old,receipt)?;
-          a.documents.arm_main(&a.old,a.next.clone(),&nonce,&a.next.version,false)?;(nonce,a.label.clone())
+          a.documents.arm_main(&a.old,a.next.clone(),&nonce,&a.next.version,false)?;
+          let ticket=a.callbacks.transaction().journal().ticket.clone();
+          if let Admission::Connected(admission)=a.callbacks.admission(){admission.arm(a.next.clone(),&ticket,receipt,&nonce)?;}
+          (nonce,a.label.clone())
         };
         if let Some(preview)=app.get_webview_window(&label){preview.destroy().map_err(error)?;}
         let mut url=w.url().map_err(error)?;url.set_query(Some(&format!("dkdsMainHot={nonce}")));w.navigate(url).map_err(error)?;Ok(json!(true))
@@ -339,6 +478,10 @@ pub(crate) async fn rpc(app:AppHandle,w:WebviewWindow,op:String,request:Value)->
         }
         let a=row.active.as_mut().ok_or("Native signed transaction absent")?;
         if !exact(a,&w,&owner)||native_generation(&app)?!=a.main_generation{return Err("Native signed publication stale".into());}
+        if let Admission::Connected(admission)=a.callbacks.admission_mut(){
+           let provider:ProviderReady=serde_json::from_value(request["providerReady"].clone()).map_err(error)?;
+           admission.acknowledge_provider(&provider)?;
+        }
         if a.callbacks.transaction().journal().phase==Phase::RollbackLocalCommitted{a.callbacks.rollback_publication_ack(&owner,&ticket,&receipt)?;}else{a.callbacks.publication_ack(&owner,&ticket,&receipt)?;}
         a.documents.release(&owner)?;
         state.denied.store(false,std::sync::atomic::Ordering::Release);
@@ -359,7 +502,7 @@ pub(crate) async fn rpc(app:AppHandle,w:WebviewWindow,op:String,request:Value)->
         let mut url=w.url().map_err(error)?;url.set_query(Some(&format!("dkdsMainHot={nonce}")));w.navigate(url).map_err(error)?;Ok(json!(true))
       },
       "proof-complete"=>{
-        let row=state.inner.lock().map_err(|_|"Native signed host lock poisoned")?;
+        let mut row=state.inner.lock().map_err(|_|"Native signed host lock poisoned")?;
         if let Some(r)=row.recovery.as_ref(){
             if !r.completed||!recovery_exact(r,&w,&r.owner)||request["workspaceVerified"]!=true||request["noDeviceOperations"]!=true||state.device_ops.load(std::sync::atomic::Ordering::Acquire)!=0{
                 return Err("Fresh-process signed recovery completion witness missing".into());
@@ -368,10 +511,29 @@ pub(crate) async fn rpc(app:AppHandle,w:WebviewWindow,op:String,request:Value)->
             drop(row);app.exit(0);return Ok(json!(true));
         }
         let a=row.active.as_ref().ok_or("Native signed transaction absent")?;
-        if w.label()!="main"||native_generation(&app)?!=a.main_generation||!a.callbacks.rights_published()||!a.callbacks.transaction().journal().native_authority_published||request["workspaceVerified"]!=true||request["noDeviceOperations"]!=true||state.device_ops.load(std::sync::atomic::Ordering::Acquire)!=0{
+        if w.label()!="main"||native_generation(&app)?!=a.main_generation||!a.callbacks.rights_published()||!a.callbacks.transaction().journal().native_authority_published||request["workspaceVerified"]!=true{
             return Err("Hosted signed main completion witness missing".into());
         }
-        println!("PASS hosted signed DKTS actual offline native main hot-update workspace restoration and no device calls");
+        if connected(){
+          let stats=app.state::<crate::device_fixture::Fixture>().connected_witness();
+          let ids=app.state::<TcpRuntime>().owner_session_ids("desktop")?;
+          if ids.len()!=1||request["sessionId"].as_str()!=Some(ids[0].as_str())||stats["accepted"]!=1||stats["active"]!=1||stats["rejected"]!=0||stats["queries"].as_u64().unwrap_or(0)==0{
+             return Err("Actual connected signed completion same socket witness missing".into());
+          }
+          let (owner,generation)=a.documents.published_document().ok_or("Native repeated live owner absent")?;
+          println!("PASS actual signed DKTS native connected publication same existing one local simulator socket and workspace");
+          if owner.version=="0.8.265"{
+             if let Ok(digest)=std::env::var("DKDS_SIGNED_MAIN_REPEAT_DIGEST"){
+                if digest.len()!=64||!digest.bytes().all(|b|b.is_ascii_digit()||(b'a'..=b'f').contains(&b)){return Err("Native repeat package digest invalid".into());}
+                row.active.take();row.live=Some((owner,generation));
+                return Ok(json!({"next":{"pendingVersion":"0.8.266","packageDigest":digest}}));
+             }
+          }
+          println!("PASS hosted signed DKTS actual connected native repeated main update, all tabs preserved and one simulator socket");
+        }else{
+          if request["noDeviceOperations"]!=true||state.device_ops.load(std::sync::atomic::Ordering::Acquire)!=0{return Err("Hosted signed offline device operation witness differs".into());}
+          println!("PASS hosted signed DKTS actual offline native main hot-update workspace restoration and no device calls");
+        }
         drop(row);app.exit(0);Ok(json!(true))
       },
       "failure"=>{
@@ -384,7 +546,7 @@ pub(crate) async fn rpc(app:AppHandle,w:WebviewWindow,op:String,request:Value)->
 
 }
 #[cfg(all(windows,target_arch="x86_64",feature="top-ci",feature="preview-updater"))]
-pub(crate) use enabled::{Host,selected,rights_denied,page_started,record_device_operation};
+pub(crate) use enabled::{Host,selected,rights_denied,page_started,record_device_operation,preserve_tcp_on_page_start};
 #[cfg(not(all(windows,target_arch="x86_64",feature="top-ci",feature="preview-updater")))]
 pub(crate) fn selected()->bool{false}
 #[tauri::command]

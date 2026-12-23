@@ -26,7 +26,8 @@ impl Counts{
 pub struct Provider{pub plugin_id:String,pub version:String}
 #[derive(Clone,Debug,PartialEq,Eq,Serialize,Deserialize)]
 #[serde(rename_all="camelCase",deny_unknown_fields)]
-pub struct Witness{pub schema:u32,pub owner:MainOwner,pub provider:Provider,pub lease_id:String,pub resource_epoch:u64,pub counts:Counts}
+pub struct Witness{pub schema:u32,pub owner:MainOwner,pub provider:Provider,pub lease_id:String,pub resource_epoch:u64,pub counts:Counts,
+ #[serde(default,skip_serializing_if="Option::is_none")] pub allowed_session:Option<AllowedSession>}
 #[derive(Clone,Copy,Debug)]
 pub enum Operation{Tcp=0,Smb=1,McpClient=2,McpRequest=3,Ai=4,Other=5}
 #[derive(Clone,Debug,PartialEq,Eq)]
@@ -65,13 +66,30 @@ impl Gate{
  // native resource count snapshots while holding that same admission mutex.
  // Unknown state or any live resource defers without cancellation or stop.
  pub fn reserve(&self,owner:&MainOwner,provider:&Provider,snapshot:impl FnOnce()->Result<Counts,String>)->Result<Reservation,String>{
+  self.reserve_impl(owner,provider,None,snapshot)
+ }
+ // Native coordinator only: a new project/tab can be bound in the SAME live
+ // authenticated document. The previous native owner is mandatory; no
+ // renderer request or arbitrary generation is accepted by this foundation.
+ // Unlike a rebind followed by reserve, checking the new scope and reserving
+ // its resources are one atomic operation. Busy leaves old authority unchanged.
+ pub(crate) fn reserve_same_live_document(&self,previous:&MainOwner,owner:&MainOwner,provider:&Provider,snapshot:impl FnOnce()->Result<Counts,String>)->Result<Reservation,String>{
+  if !valid_owner(previous)||previous.plugin_id!=owner.plugin_id||previous.owner_id!=owner.owner_id||previous.activity_id!=owner.activity_id||
+     previous.session_id!=owner.session_id||previous.document_generation!=owner.document_generation||previous.version!=owner.version{
+    return Err("Native live document rebind identity differs".into());
+  }
+  self.reserve_impl(owner,provider,Some(previous),snapshot)
+ }
+ fn reserve_impl(&self,owner:&MainOwner,provider:&Provider,previous:Option<&MainOwner>,snapshot:impl FnOnce()->Result<Counts,String>)->Result<Reservation,String>{
   if !valid_owner(owner)||!valid_provider(provider){return Err("Native connectivity provider scope invalid".into());}
   let mut row=match self.0.try_lock(){Ok(row)=>row,Err(TryLockError::WouldBlock)=>return Ok(Reservation::Deferred),Err(_)=>return Err("Native connectivity admission unavailable".into())};
-  if !matches!(row.phase,Phase::Live)||row.epoch>=MAX_EPOCH||row.owner.as_ref().is_some_and(|o|o!=owner){return Err("Native connectivity lease already held, revoked or wrong generation".into());}
+  if !matches!(row.phase,Phase::Live)||row.epoch>=MAX_EPOCH||match previous{Some(old)=>row.owner.as_ref()!=Some(old),None=>row.owner.as_ref().is_some_and(|o|o!=owner)}{
+    return Err("Native connectivity lease already held, revoked or wrong generation".into());
+  }
   if row.operations.iter().any(|n|*n!=0){return Ok(Reservation::Deferred);}
   let mut counts=match snapshot(){Ok(c)=>c,Err(_)=>return Ok(Reservation::Deferred)};
   counts.add_operations(&row.operations);if !counts.empty(){return Ok(Reservation::Deferred);}
-  let witness=Witness{schema:1,owner:owner.clone(),provider:provider.clone(),lease_id:nonce()?,resource_epoch:row.epoch,counts};
+  let witness=Witness{schema:1,owner:owner.clone(),provider:provider.clone(),lease_id:nonce()?,resource_epoch:row.epoch,counts,allowed_session:None};
   row.last=None;row.owner=Some(owner.clone());row.phase=Phase::Held(witness.clone());Ok(Reservation::Ready(witness))
  }
  pub fn read_idle(&self,owner:&MainOwner,provider:&Provider)->Option<Witness>{
@@ -85,12 +103,14 @@ impl Gate{
  // Native abort or final publication only. Never stop a resource to make the
  // counts fit, never accept a fabricated renderer witness or arbitrary owner.
  pub fn abort(&self,witness:&Witness)->Result<(),String>{
+  if witness.allowed_session.is_some(){return Err("Connected provider must release exact existing TCP lease".into());}
   let mut row=self.0.lock().map_err(|_|"Native connectivity admission unavailable")?;
   if matches!(row.phase,Phase::Live)&&row.last.as_ref().is_some_and(|(w,outcome)|w==witness&&*outcome==Release::AbortResume){return Ok(());}
   if !matches!(&row.phase,Phase::Held(w) if w==witness)||row.epoch!=witness.resource_epoch{return Err("Native connectivity abort scope stale".into());}
   row.last=Some((witness.clone(),Release::AbortResume));row.phase=Phase::Live;Ok(())
  }
  pub fn publish_successor(&self,witness:&Witness,next:&MainOwner,snapshot:impl FnOnce()->Result<Counts,String>)->Result<(),String>{
+  if witness.allowed_session.is_some(){return Err("Connected provider requires exact target and provider ACK".into());}
   let mut row=self.0.lock().map_err(|_|"Native connectivity admission unavailable")?;
   if !matches!(&row.phase,Phase::Held(w) if w==witness)||row.epoch!=witness.resource_epoch||!related(&witness.owner,next)||
     row.operations.iter().any(|n|*n!=0)||!snapshot()?.empty(){return Err("Native connectivity publication scope stale or active".into());}
@@ -100,8 +120,24 @@ impl Gate{
   let Ok(row)=self.0.lock()else{return Release::Pending};
   row.last.as_ref().filter(|(w,_)|w==witness).map(|(_,o)|o.clone()).unwrap_or(Release::Pending)
  }
+ // Ordinary native navigation uses existing teardown first. A private
+ // coordinator may retire this owner only after the exact previous owner and
+ // complete current resource ledger attest zero. No stop/reconnect is done.
+ pub(crate) fn retire_live_document(&self,old:&MainOwner,snapshot:impl FnOnce()->Result<Counts,String>)->Result<bool,String>{
+  let mut row=match self.0.try_lock(){Ok(row)=>row,Err(TryLockError::WouldBlock)=>return Ok(false),Err(_)=>return Err("Native connectivity admission unavailable".into())};
+  if !matches!(row.phase,Phase::Live)||row.owner.as_ref()!=Some(old)||row.epoch>=MAX_EPOCH{return Err("Native live document retirement stale".into());}
+  if row.operations.iter().any(|n|*n!=0)||!snapshot().is_ok_and(|c|c.empty()){return Ok(false);}
+  row.owner=None;row.last=None;row.epoch+=1;Ok(true)
+ }
+ pub(crate) fn unbound_live(&self)->bool{
+  self.0.lock().is_ok_and(|row|matches!(row.phase,Phase::Live)&&row.owner.is_none())
+ }
+ pub(crate) fn live_owner(&self)->Option<MainOwner>{
+  let row=self.0.lock().ok()?;matches!(row.phase,Phase::Live).then(||row.owner.clone()).flatten()
+ }
  pub fn revoke(&self){if let Ok(mut row)=self.0.lock(){row.phase=Phase::Revoked;row.last=None;}}
 }
+include!("connectivity_hot_connected.rs");
 #[cfg(all(windows,feature="top-ci"))]
 pub fn selected()->bool{(crate::main_hot_fixture::selected()&&std::env::var("DKDS_MAIN_HOT_CONNECTIVITY_PROOF").as_deref()==Ok("1"))||crate::main_hot_product_fixture::selected()}
 #[cfg(all(windows,feature="top-ci"))]
@@ -160,4 +196,26 @@ mod tests{
   g.publish_successor(&w,&restored,empty).unwrap();assert_eq!(g.release_outcome(&w),Release::Retired);
   assert!(g.reserve(&old,&p,empty).is_err());assert!(g.admit(Operation::Smb).is_ok());g.revoke();assert!(g.admit(Operation::Tcp).is_err());assert_eq!(g.release_outcome(&w),Release::Pending);
  }
+ #[test]
+ fn repeated_updates_preserve_native_document_and_only_rebind_project_when_zero(){
+  let g=Gate::default();let old=owner('a',"1.0.0");let p=provider();let w=held(&g,&old,&p);
+  let next=owner('b',"1.1.0");g.publish_successor(&w,&next,empty).unwrap();assert_eq!(g.live_owner(),Some(next.clone()));
+  let mut switched=next.clone();switched.project_id="other-project".into();switched.tab_id="other-tab".into();
+  let op=g.admit(Operation::Tcp).unwrap();assert_eq!(g.reserve_same_live_document(&next,&switched,&p,empty).unwrap(),Reservation::Deferred);
+  assert_eq!(g.live_owner(),Some(next.clone()));drop(op);
+  assert_eq!(g.reserve_same_live_document(&next,&switched,&p,||Ok(Counts{tcp_sessions:1,..Counts::default()})).unwrap(),Reservation::Deferred);
+  assert!(g.reserve(&switched,&p,empty).is_err());
+  let mut wrong=switched.clone();wrong.document_generation="c".repeat(48);assert!(g.reserve_same_live_document(&next,&wrong,&p,empty).is_err());
+  wrong=switched.clone();wrong.version="1.2.0".into();assert!(g.reserve_same_live_document(&next,&wrong,&p,empty).is_err());
+  assert!(g.reserve_same_live_document(&old,&switched,&p,empty).is_err());
+  let Reservation::Ready(w2)=g.reserve_same_live_document(&next,&switched,&p,empty).unwrap()else{panic!()};
+  assert!(g.retire_live_document(&switched,empty).is_err());g.abort(&w2).unwrap();assert_eq!(g.live_owner(),Some(switched.clone()));
+  let w3=held(&g,&switched,&p);let mut v3=switched.clone();v3.version="1.2.0".into();v3.session_id="session-c".into();v3.document_generation="c".repeat(48);
+  g.publish_successor(&w3,&v3,empty).unwrap();assert_eq!(g.live_owner(),Some(v3.clone()));
+  assert!(g.retire_live_document(&switched,empty).is_err());
+  assert!(!g.retire_live_document(&v3,||Ok(Counts{mcp_servers:1,..Counts::default()})).unwrap());assert_eq!(g.live_owner(),Some(v3.clone()));
+  assert!(g.retire_live_document(&v3,empty).unwrap());assert_eq!(g.live_owner(),None);
+  let new=owner('e',"1.2.0");assert!(matches!(g.reserve(&new,&p,empty).unwrap(),Reservation::Ready(_)));
+ }
+
 }

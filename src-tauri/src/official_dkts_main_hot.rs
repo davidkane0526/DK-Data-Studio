@@ -367,10 +367,15 @@
         let state=app.state::<State>();
         let _serial=state.mutation.try_lock().map_err(|_|"Official fixture update already processing")?;
         ordinary_mutation_allowed(&state)?;
+        let repeat=expected_version=="0.8.266"&&std::env::var("DKDS_SIGNED_MAIN_CONNECTED_PROOF").as_deref()==Ok("1");
+        let first_digest=std::env::var("DKDS_SIGNED_MAIN_CANDIDATE_DIGEST").ok().filter(|d|hex(d,64)).ok_or("Exact disposable first successor digest missing")?;
+        if (repeat&&std::env::var("DKDS_SIGNED_MAIN_REPEAT_DIGEST").as_deref()!=Ok(expected_digest))||
+           (!repeat&&(expected_version!="0.8.265"||first_digest!=expected_digest)){return Err("Disposable signed candidate not exact pinned phase".into());}
         {
             let session=state.session.lock().map_err(|_|"Official fixture session unavailable")?;
-            if !session.checked||session.loaded.is_some()||session.fallback.is_some(){
-                return Err("Actual embedded baseline did not initialize before staging successor".into());
+            if !session.checked||session.fallback.is_some()||
+               if repeat{!session.loaded.as_ref().is_some_and(|r|!r.trial&&r.digest==first_digest&&r.package.manifest["version"]=="0.8.265")}else{session.loaded.is_some()}{
+                return Err("Exact prior signed DKTS source did not initialize before staging successor".into());
             }
         }
         let root=fs::canonicalize(crate::plugin_stage_ipc::installed_dir(app)?).map_err(|_|"Disposable signed fixture directory unavailable")?;
@@ -378,15 +383,26 @@
         let (builtin,zip)=crate::plugin_export::builtin_zip(ID)?.ok_or("Actual embedded DKTS baseline missing")?;
         let expected_old=std::env::var("DKDS_SIGNED_MAIN_BASELINE_DIGEST").ok().filter(|d|hex(d,64)).ok_or("Exact disposable baseline digest missing")?;
         if zip.manifest["version"]!="0.8.264"||format!("{:x}",Sha256::digest(builtin))!=expected_old{return Err("Actual embedded DKTS baseline SHA differs".into());}
-        let raw=read_local_bounded(&root.join("signed-candidate.json"),MAX_RECORD)?;
+        let raw=read_local_bounded(&root.join(if repeat{"signed-candidate-266.json"}else{"signed-candidate.json"}),MAX_RECORD)?;
         let record:Record=serde_json::from_slice(&raw).map_err(|_|"Disposable signed fixture record invalid")?;
         let (index,zip)=record.verify(&key,&floor)?;
         compatible_top(app,&zip)?;
         if index.version!=expected_version||index.sha256!=expected_digest{return Err("Disposable successor identity changed".into());}
         let existing=read(&base)?;
-        if existing.trial&&existing.selected.as_ref()==Some(&record)&&existing.previous.is_none(){return Ok(());}
-        if existing.selected.is_some()||existing.previous.is_some()||existing.watermark.is_some(){
-            return Err("Disposable fixture expected empty prior official selection".into());
+        if repeat{
+            let prior=if existing.trial{existing.previous.as_ref()}else{existing.selected.as_ref()};
+            let prior=prior.ok_or("Disposable second update prior signed record absent")?;
+            let (old,old_zip)=prior.verify(&key,&floor)?;compatible_top(app,&old_zip)?;
+            if old.version!="0.8.265"||old.sha256!=first_digest||!existing.watermark.as_ref().is_some_and(|w|w.index==prior.index&&w.signature==prior.signature){
+               return Err("Disposable second update prior signed identity/watermark differs".into());
+            }
+            if existing.trial&&existing.selected.as_ref()==Some(&record){return Ok(());}
+            if existing.trial||existing.previous.is_some(){return Err("Disposable second update prior selector not committed".into());}
+        }else{
+            if existing.trial&&existing.selected.as_ref()==Some(&record)&&existing.previous.is_none(){return Ok(());}
+            if existing.selected.is_some()||existing.previous.is_some()||existing.watermark.is_some(){
+              return Err("Disposable fixture expected empty prior official selection".into());
+            }
         }
         install(&base,&key,&floor,&index,record,||native_document(app,window,generation))?;Ok(())
     }

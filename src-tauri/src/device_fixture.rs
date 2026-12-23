@@ -32,7 +32,7 @@ mod native {
     use serde_json::json;
     #[cfg(feature="top-ci")]
     use crate::device_transport::DeviceTransport;
-    use std::{io::{Read,Write},net::{Ipv4Addr,SocketAddr,TcpListener},sync::{Arc,atomic::{AtomicU64,Ordering}},thread,time::Duration};
+    use std::{io::{Read,Write},net::{Ipv4Addr,SocketAddr,TcpListener},sync::{Arc,atomic::{AtomicU64,AtomicBool,Ordering}},thread,time::Duration};
     use tauri::Manager;
 
     // Fixed, read-only KXCI inventory transcript. No measurement/output
@@ -51,7 +51,7 @@ mod native {
     ];
 
     #[derive(Default)]
-    struct IdentityStats { queries:AtomicU64, rejected:AtomicU64, inventories:AtomicU64 }
+    struct IdentityStats { queries:AtomicU64, rejected:AtomicU64, inventories:AtomicU64,accepted:AtomicU64,active:AtomicU64,delay_next:AtomicBool,delaying:AtomicBool }
 
     pub struct Fixture {
         peer:SocketAddr,
@@ -61,7 +61,24 @@ mod native {
     }
     impl Fixture {
         pub fn peer(&self)->SocketAddr{self.peer}
+        #[cfg(all(windows,target_arch="x86_64",feature="top-ci",feature="preview-updater"))]
+        pub(crate) fn connected_witness(&self)->Value{
+            json!({"accepted":self.stats.accepted.load(Ordering::Acquire),"active":self.stats.active.load(Ordering::Acquire),
+                "queries":self.stats.queries.load(Ordering::Acquire),"rejected":self.stats.rejected.load(Ordering::Acquire),
+                "inventories":self.stats.inventories.load(Ordering::Acquire),"delaying":self.stats.delaying.load(Ordering::Acquire)})
+        }
+        #[cfg(all(windows,target_arch="x86_64",feature="top-ci",feature="preview-updater"))]
+        pub(crate) fn arm_connected_delay(&self)->bool{
+            self.stats.active.load(Ordering::Acquire)==1&&self.stats.accepted.load(Ordering::Acquire)==1&&
+            !self.stats.delaying.load(Ordering::Acquire)&&!self.stats.delay_next.swap(true,Ordering::AcqRel)
+        }
         pub fn start(shadow:bool)->Result<Self,Box<dyn std::error::Error>>{
+            // This exact connected signed proof is separately selected in a
+            // GitHub-hosted disposable Tauri build. No other fixture changes.
+            #[cfg(all(windows,target_arch="x86_64",feature="top-ci",feature="preview-updater"))]
+            let connected=crate::main_hot_product_fixture::selected()&&std::env::var("DKDS_SIGNED_MAIN_CONNECTED_PROOF").as_deref()==Ok("1");
+            #[cfg(not(all(windows,target_arch="x86_64",feature="top-ci",feature="preview-updater")))]
+            let connected=false;
             let listener=TcpListener::bind((Ipv4Addr::LOCALHOST,0))?;
             let peer=listener.local_addr()?;
             let stats=Arc::new(IdentityStats::default());
@@ -70,8 +87,9 @@ mod native {
                 for accepted in listener.incoming(){
                     let Ok(mut socket)=accepted else {continue;};
                     let stats=Arc::clone(&server_stats);
+                    if connected{stats.accepted.fetch_add(1,Ordering::AcqRel);stats.active.fetch_add(1,Ordering::AcqRel);}
                     thread::spawn(move||{
-                    let _=socket.set_read_timeout(Some(Duration::from_secs(30)));
+                    let _=socket.set_read_timeout(Some(Duration::from_secs(if connected{180}else{30})));
                     let _=socket.set_write_timeout(Some(Duration::from_millis(650)));
                     let _=socket.set_nodelay(true);
                     let mut command=Vec::new();
@@ -79,10 +97,31 @@ mod native {
                     let mut byte=[0];
                     while socket.read_exact(&mut byte).is_ok() {
                         if byte[0]!=0 {
-                            if command.len()>=(if shadow {64} else {16}) {stats.rejected.fetch_add(1,Ordering::Relaxed);break;}
+                            if command.len()>=(if shadow||connected {64} else {16}) {stats.rejected.fetch_add(1,Ordering::Relaxed);break;}
                             command.push(byte[0]);continue;
                         }
-                        let reply:&[u8]=if shadow && command.as_slice()!=b"*IDN?" {
+                        // Exact deterministic read-only handshake used by the
+                        // actual DKTS Electron local identity fixture too.
+                        // Every unrecognized command closes ONLY this disposable
+                        // simulator peer and is recorded as a proof failure.
+                        let reply:&[u8]=if connected{
+                            match command.as_slice(){
+                                b"*IDN?"=>{identified=true;stats.queries.fetch_add(1,Ordering::AcqRel);
+                                    if stats.delay_next.swap(false,Ordering::AcqRel){
+                                        stats.delaying.store(true,Ordering::Release);
+                                        thread::sleep(Duration::from_millis(2000));
+                                        stats.delaying.store(false,Ordering::Release);
+                                    }
+                                    b"KI4200A,DKTS-LOCAL-SIM-4200,V1.14-SIM\0"},
+                                b"*OPT?" if identified=>b"SMU1,SMU2\0",
+                                b"SP" if identified=>b"0\0",
+                                b"UL"|b"DE"|b":ERROR:LAST:GET" if identified=>b"ACK\0",
+                                b"EX SystemUtil instrumentinfo(,4096,)" if identified=>b"slotno:1,name:SMU1,model:4200-SMU,serialno:SIM-SMU-1,slotno:2,name:SMU2,model:4200-SMU,serialno:SIM-SMU-2\0",
+                                b"EX SystemUtil remotemoduleinfo(,4096,)" if identified=>b"\0",
+                                b"EX SystemUtil systeminfo(,2048,)" if identified=>{stats.inventories.fetch_add(1,Ordering::AcqRel);b"serialno:DKTS-LOCAL-SIM-4200,swver:SIM,platformver:SIM,clariusver:SIM\0"},
+                                _=>{stats.rejected.fetch_add(1,Ordering::AcqRel);break;}
+                            }
+                        }else if shadow && command.as_slice()!=b"*IDN?" {
                             let (expected,response)=INVENTORY[step];
                             if !identified || command.as_slice()!=expected {
                                 stats.rejected.fetch_add(1,Ordering::Relaxed);
@@ -114,6 +153,7 @@ mod native {
                         command.clear();
                         if socket.write_all(reply).is_err(){break;}
                     }
+                    if connected{stats.active.fetch_sub(1,Ordering::AcqRel);}
                     });
                 }
             })?;

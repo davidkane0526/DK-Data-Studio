@@ -9,6 +9,7 @@ const canonical=v=>v===null||typeof v!=='object'?JSON.stringify(v):Array.isArray
 const equal=(a,b)=>canonical(a)===canonical(b);
 const assert=(ok,label)=>{if(!ok)throw Error(label);};
 const transient=new Set(['RECOVERY_LOADING','RECOVERY_WRITE_PENDING','RECOVERY_JOURNAL_PENDING','INSTRUMENT_UI_BUSY','RUNTIME_BUSY']);
+let expectedConnection='disconnected';
 async function recovery(label){
  let prior;
  const status=await wait(label,async()=>{
@@ -18,7 +19,7 @@ async function recovery(label){
     if(transient.has(row.workspaceEditBlocker))return null;return row;
  });
  assert(status.workspaceEditBlocker===null,label+' stable blocker: '+String(status.workspaceEditBlocker));
- assert(status.connection==='disconnected',label+' unexpectedly connected');
+ assert(status.connection===expectedConnection,label+' unexpected connection '+String(status.connection));
 }
 async function select(view){
  const el=[...document.querySelectorAll('#projectTabs [data-tab-id]')].find(e=>e.dataset.tabId===view.tabId);assert(el,'Original tab absent');
@@ -32,10 +33,30 @@ async function read(view){
  assert(artifact?.y?.[0]===view.value&&Number(artifact?.y?.[1])===view.value+1&&!!artifact.transient===view.transient,'Actual DKTS raw/transient row differs');
  return DKDSPlugins.project.serialize({}, {strict:true});
 }
+async function providerCurrent(){return DKDSCapabilities.invoke('network.tcp.interactive','current',{});}
+async function connectedControl(){
+ const endpoint=await invoke('simulator-endpoint');assert(endpoint.host==='127.0.0.1'&&Number.isInteger(endpoint.port),'Exact local native simulator endpoint absent');
+ const opened=await DKDSCapabilities.invoke('network.tcp.interactive','open',{settings:{host:endpoint.host,port:endpoint.port,networkMode:'auto',interfaceName:'',localAddress:'127.0.0.1'},owner:''});
+ assert(opened?.sessionId,'Actual native SDK local simulator session absent');
+ await DKDSPlugins.workspace.setSuper(id);
+ const button=await wait('actual DKTS connect toolbar',()=>{const b=document.getElementById('dkts-workspace-connect');return b&&b.dataset.pluginId===id&&b.dataset.pluginActivity===activity&&!b.disabled?b:null;});
+ const label=button.textContent.trim();assert(['连接','Connect'].includes(label),'Actual DKTS connect label differs');
+ if(button.getClientRects().length)button.click();
+ else{
+    assert(button.parentElement?.id==='contextOverflowMenu','Actual hidden connect action not in Core overflow');
+    const trigger=document.getElementById('contextOverflowBtn');assert(trigger&&trigger.getClientRects().length&&!trigger.disabled,'Visible Core overflow trigger absent');trigger.click();
+    await wait('Actual visible overflow connect',()=>{const rows=[...document.querySelectorAll('[role=menuitem],button')].filter(e=>e.id!==button.id&&!e.disabled&&e.getClientRects().length&&e.textContent.trim()===label);const distinct=rows.filter(e=>!rows.some(other=>other!==e&&e.contains(other)));if(distinct.length!==1)return false;distinct[0].click();return true;});
+ }
+ await wait('Actual DKTS recognized local identity',()=>['已识别','Identified'].includes(document.getElementById('dkts-workspace-connect')?.textContent.trim()));
+ const provider=await providerCurrent();assert(provider.owner===id&&provider.sessionId===opened.sessionId,'Actual provider claim identity changed');
+ const stats=await invoke('simulator-stats');assert(stats.accepted===1&&stats.active===1&&stats.rejected===0&&stats.queries>0&&stats.inventories>0,'Actual local deterministic inventory transcript absent');
+ return provider.sessionId;
+}
 try{
  assert(bridge,'Signed main native bridge unavailable');
  const proof=window.__DKDS_SIGNED_MAIN_PROOF;
  assert(proof?.pendingVersion==='0.8.265'&&/^[a-f0-9]{64}$/.test(proof.packageDigest),'Exact signed successor proof identity absent');
+ const connected=proof.connected===true;
  const recovering=proof.recovering===true,reloaded=recovering||new URLSearchParams(location.search).has('dkdsMainHot')||!!bridge.currentMainHotUpdateCandidate();
  await wait('actual DKTS + audited connectivity provider',()=>DKDSPlugins?.manager?.get(id)?.active&&DKDSPlugins.manager.get('builtin.connectivity-center')?.active&&!DKDSPlugins.startupState().deferredPending);
  if(!reloaded){
@@ -59,14 +80,38 @@ try{
    const before=[];for(const v of seeded)before.push(await read(v));
    const tabs=await DKDSKernel.call('project.list');assert(tabs.length>=2,'Actual project tabs absent');
    await recovery('current imported project before native lease');
-   sessionStorage.setItem('dkds-signed-main-proof-snapshot',JSON.stringify({seeded,before,tabs}));
-   const selectedView=seeded[1];
-   await bridge.runFixture({projectId:selectedView.projectId,tabId:selectedView.tabId,activityId:activity,pendingVersion:proof.pendingVersion,packageDigest:proof.packageDigest});
+   const selectedView=seeded[1],scope={projectId:selectedView.projectId,tabId:selectedView.tabId,activityId:activity,pendingVersion:proof.pendingVersion,packageDigest:proof.packageDigest};
+   let sessionId=null;
+   if(connected){
+      sessionId=await connectedControl();expectedConnection='connected';
+      // Real read-only provider exchange is held by the local simulator. A
+      // local preflight refusal must leave it undisturbed and not reserve TCP.
+      assert(await invoke('simulator-arm-delay')===true,'Local delayed identity test arm failed');
+      const delayed=DKDSCapabilities.invoke('network.tcp.interactive','exchange',{sessionId,owner:id,base64:btoa('*IDN?\0'),responseTerminator:'nul',readTimeoutMs:5000,maxBytes:8192});
+      await wait('actual local identity exchange delayed',async()=> (await invoke('simulator-stats')).delaying===true,3000);
+      const refused=await bridge.runFixture(scope,{expectDeferred:true});
+      assert(refused?.deferred===true,'Actual local connected busy preflight not deferred');
+      const reply=await delayed;assert(atob(reply.base64).includes('DKTS-LOCAL-SIM-4200'),'Existing in-flight identity exchange interrupted');
+      const after=await providerCurrent(),stats=await invoke('simulator-stats');assert(after.sessionId===sessionId&&after.owner===id&&stats.accepted===1&&stats.active===1&&stats.rejected===0,'Active preflight disturbed native connection');
+      bridge.trace('actual-active-preflight-deferred-no-native-hold');
+      await sleep(1200);
+   }
+   sessionStorage.setItem('dkds-signed-main-proof-snapshot',JSON.stringify({seeded,before,tabs,sessionId}));
+   await bridge.runFixture(scope);
    return;
  }
  await wait('native signed final ACK and ordinary UI admission',()=>bridge.isMainHotUpdatePublished()&&!document.body.inert);
  const restored=window.DKDSPlugins.workspace.super();assert(restored.available&&restored.pluginId===id&&restored.activityId===activity,'Actual DKTS SUPER not restored');
- assert(DKDSPlugins.manager.get(id).version===(recovering?'0.8.264':'0.8.265'),'Native signed restored version mismatch');
+ const bootstrap=bridge.currentMainHotUpdateCandidate();
+ const version=recovering?'0.8.264':bootstrap?.owner?.version||'0.8.265';
+ assert(DKDSPlugins.manager.get(id).version===version,'Native signed restored version mismatch');
+ if(connected){
+    expectedConnection='connected';
+    const expected=JSON.parse(sessionStorage.getItem('dkds-signed-main-proof-snapshot')||'null');
+    const provider=await providerCurrent(),stats=await invoke('simulator-stats');
+    assert(provider?.owner===id&&provider.sessionId===expected?.sessionId&&stats.accepted===1&&stats.active===1&&stats.rejected===0,'Actual restored same simulator socket differs');
+    assert(['已识别','Identified'].includes(document.getElementById('dkts-workspace-connect')?.textContent.trim()),'Actual DKTS restored connected toolbar missing');
+ }
  if(recovering){
    const bootstrap=bridge.currentMainHotUpdateCandidate(),checkpoint=bootstrap?.checkpoint?.snapshot;
    assert(bootstrap?.phase==='rollback'&&bootstrap.rollbackOfTicket&&bootstrap.ticket!==bootstrap.rollbackOfTicket&&
@@ -88,12 +133,18 @@ try{
       const state=await read(expected.seeded[i]);assert(equal(state,expected.before[i]),'Exact actual DKTS per-tab plugin state changed');
    }
  }
- await recovery('restored current actual DKTS offline');
+ await recovery('restored current actual DKTS '+expectedConnection);
  const normal=await window.__TAURI__.core.invoke('official_dkts_plugin',{request:{operation:'list'}});
  assert(Array.isArray(normal.trialIds)&&normal.trialIds.length===0,'Ordinary native signed List remained in trial');
  if(recovering)assert(!normal.packages.length,'Recovered embedded baseline should not have override');
- else assert(normal.packages.some(p=>p.manifest?.id===id&&p.manifest.version==='0.8.265'),'Ordinary signed List after native hot ACK failed');
- await invoke('proof-complete',{workspaceVerified:true,noDeviceOperations:true});
+ else assert(normal.packages.some(p=>p.manifest?.id===id&&p.manifest.version===version),'Ordinary signed List after native hot ACK failed');
+ const expected=connected?JSON.parse(sessionStorage.getItem('dkds-signed-main-proof-snapshot')||'null'):null;
+ const result=await invoke('proof-complete',{workspaceVerified:true,noDeviceOperations:!connected,...(expected?{sessionId:expected.sessionId}:{})});
+ if(connected&&result?.next){
+   assert(version==='0.8.265'&&result.next.pendingVersion==='0.8.266','Exact repeated signed successor identity absent');
+   const selectedView=expected.seeded[1];
+   await bridge.runFixture({projectId:selectedView.projectId,tabId:selectedView.tabId,activityId:activity,...result.next});
+ }
 }catch(error){
  try{await invoke('failure',{message:String(error?.stack||error)});}catch{}
 }

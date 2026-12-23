@@ -76,6 +76,12 @@ mod main_hot_transaction;
 mod main_hot_callbacks;
 #[cfg(any(test, all(windows,target_arch="x86_64",feature="top-ci",feature="preview-updater")))]
 mod main_hot_native_documents;
+#[cfg(any(test,all(windows,target_arch="x86_64",feature="top-ci",feature="preview-updater")))]
+mod main_hot_live_owner;
+#[cfg(any(test,all(windows,target_arch="x86_64",feature="top-ci",feature="preview-updater")))]
+mod main_hot_connected_admission;
+#[cfg(any(test,feature="top-ci"))]
+mod tcp_existing_hot_receipts;
 mod main_hot_product_fixture;
 mod main_hot_fixture;
 mod activity_windows;
@@ -386,7 +392,11 @@ fn main() {
                 #[cfg(all(windows, target_arch = "x86_64", feature = "preview-updater"))]
                 if let Some(stage) = webview.try_state::<preview_update::DownloadStage>() { stage.invalidate(); }
                 webview.state::<plugin_authoring_ipc::AuthoringHost>().invalidate();
-                webview.state::<tcp_runtime::TcpRuntime>().close_all();
+                #[cfg(all(windows,target_arch="x86_64",feature="top-ci",feature="preview-updater"))]
+                let keep_signed_socket=main_hot_product_fixture::preserve_tcp_on_page_start(webview.app_handle(),webview.label(),payload.url());
+                #[cfg(not(all(windows,target_arch="x86_64",feature="top-ci",feature="preview-updater")))]
+                let keep_signed_socket=false;
+                if !keep_signed_socket{webview.state::<tcp_runtime::TcpRuntime>().close_all();}
                 webview.state::<agent_transport::AgentTransport>().close_all();
                 webview.state::<mcp_host::McpHost>().invalidate();
                 webview.state::<mcp_peer_ipc::PeerHost>().invalidate();
@@ -453,7 +463,9 @@ fn main() {
                 let digest=std::env::var("DKDS_SIGNED_MAIN_CANDIDATE_DIGEST").ok().filter(|x|x.len()==64&&x.bytes().all(|b|b.is_ascii_digit()||(b'a'..=b'f').contains(&b)))
                     .expect("Exact disposable signed successor digest required");
                 let proof=serde_json::json!({"pendingVersion":"0.8.265","packageDigest":digest,
-                    "recovering":std::env::var("DKDS_SIGNED_MAIN_CRASH_PHASE").as_deref()==Ok("recover")});
+                    "recovering":std::env::var("DKDS_SIGNED_MAIN_CRASH_PHASE").as_deref()==Ok("recover"),
+                    "connected":std::env::var("DKDS_SIGNED_MAIN_CONNECTED_PROOF").as_deref()==Ok("1"),
+                    "repeat":std::env::var("DKDS_SIGNED_MAIN_REPEAT_DIGEST").is_ok()});
                 webview.eval(format!("window.__DKDS_SIGNED_MAIN_PROOF={proof};")+include_str!("../../scripts/smoke-tauri-main-hot-signed.js"))
                     .expect("launch actual hosted signed DKTS main proof");
                 return;

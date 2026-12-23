@@ -24,12 +24,18 @@ pub struct Exchange {
     pub capture_rejected_frame:Option<String>,
 }
 
-struct Session {scope:String,io:Mutex<TcpStream>,abort:TcpStream,closed:AtomicBool}
+struct Session {scope:String,io:Mutex<TcpStream>,abort:TcpStream,closed:AtomicBool,
+    #[cfg(any(test,feature="top-ci"))] requested:Open,
+    #[cfg(any(test,feature="top-ci"))] opened:Value,
+}
 impl Session{
     fn terminate(&self){self.closed.store(true,Ordering::Release);let _=self.abort.shutdown(Shutdown::Both);}
 }
 #[derive(Default)]
-pub struct TcpRuntime(Mutex<HashMap<String,Arc<Session>>>,Mutex<()>,AtomicU64);
+pub struct TcpRuntime(Mutex<HashMap<String,Arc<Session>>>,Mutex<()>,AtomicU64,
+    #[cfg(any(test,feature="top-ci"))] std::sync::RwLock<ExistingHotState>);
+#[cfg(any(test,feature="top-ci"))]
+include!("tcp_runtime_hot_existing.rs");
 
 impl TcpRuntime {
     #[cfg(all(windows, target_arch="x86_64", feature="preview-updater"))]
@@ -41,6 +47,7 @@ impl TcpRuntime {
     }
 
     pub fn open(&self,scope:String,args:Open,fixture:Option<SocketAddr>)->Result<Value,String>{
+        #[cfg(any(test,feature="top-ci"))] let _admission=self.admit_existing_operation()?;
         let _opening=self.1.try_lock().map_err(|_|"Another TCP connection is opening.".to_owned())?;
         let epoch=self.2.load(Ordering::Acquire);
         if self.0.lock().map_err(|_|"TCP state unavailable.")?.len()>=MAX_SESSIONS{return Err("Too many TCP sessions.".into());}
@@ -50,12 +57,15 @@ impl TcpRuntime {
         let abort=socket.try_clone().map_err(|e|e.to_string())?;
         let mut rows=self.0.lock().map_err(|_|"TCP state unavailable.")?;
         if epoch!=self.2.load(Ordering::Acquire){return Err("TCP host session changed before connect completed.".into());}
-        rows.insert(id.clone(),Arc::new(Session{
-            scope,io:Mutex::new(socket),abort,closed:AtomicBool::new(false)
-        }));
-        Ok(json!({"sessionId":id,"localAddress":local.ip().to_string(),"localPort":local.port(),
+        let opened=json!({"sessionId":id,"localAddress":local.ip().to_string(),"localPort":local.port(),
             "remoteAddress":remote.ip().to_string(),"remotePort":remote.port(),"interfaceName":binding.name,
-            "networkMode":binding.mode,"routeStrategy":binding.strategy}))
+            "networkMode":binding.mode,"routeStrategy":binding.strategy});
+        rows.insert(id.clone(),Arc::new(Session{
+            scope,io:Mutex::new(socket),abort,closed:AtomicBool::new(false),
+            #[cfg(any(test,feature="top-ci"))] requested:args,
+            #[cfg(any(test,feature="top-ci"))] opened:opened.clone(),
+        }));
+        Ok(opened)
     }
     #[cfg(all(windows,feature="top-ci"))]
     pub(crate) fn hot_zero_sessions(&self)->Result<u32,String>{
@@ -74,18 +84,25 @@ impl TcpRuntime {
             .cloned().ok_or_else(||"TCP session is unavailable or closed.".into())
     }
     pub fn close(&self,scope:&str,id:&str)->Result<bool,String>{
+        #[cfg(any(test,feature="top-ci"))] let _admission=self.admit_existing_operation()?;
+        self.close_inner(scope,id)
+    }
+    fn close_inner(&self,scope:&str,id:&str)->Result<bool,String>{
         let mut rows=self.0.lock().map_err(|_|"TCP state unavailable.")?;
         let Some(row)=rows.get(id).filter(|s|s.scope==scope) else{return Ok(false);};
         row.terminate();rows.remove(id);
         Ok(true)
     }
     pub fn close_all(&self){
+        #[cfg(any(test,feature="top-ci"))]
+        if let Ok(mut state)=self.3.try_write(){*state=ExistingHotState::default();}
         if let Ok(mut rows)=self.0.lock(){
             self.2.fetch_add(1,Ordering::AcqRel);
             for (_,row) in rows.drain(){row.terminate();}
         }
     }
     pub fn exchange(&self,scope:&str,args:Exchange)->Result<Value,String>{
+        #[cfg(any(test,feature="top-ci"))] let _admission=self.admit_existing_operation()?;
         if args.no_reply{return Err("This TCP host requires a response for exchanges.".into());}
         let row=self.session(scope,&args.session_id)?;
         let mut io=row.io.try_lock().map_err(|_|"TCP session already has an active exchange.")?;
@@ -137,7 +154,7 @@ impl TcpRuntime {
             if !framed&&saw>0{Ok(false)}
             else{Err("TCP read timeout; session closed to prevent late-response contamination.".into())}
         })();
-        if !matches!(status,Ok(false)){let _=self.close(scope,&args.session_id);}
+        if !matches!(status,Ok(false)){let _=self.close_inner(scope,&args.session_id);}
         match status{
             Ok(_)=>Ok(json!({"base64":STANDARD.encode(&response),"bytesRead":saw})),
             Err(error) if framed&&args.capture_rejected_frame.as_deref()==Some("rejected-prefix-v1")=>{

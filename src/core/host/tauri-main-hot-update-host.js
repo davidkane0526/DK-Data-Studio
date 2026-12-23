@@ -9,7 +9,7 @@ window.addEventListener('error',event=>trace('script-error',event.message||'unid
 window.addEventListener('unhandledrejection',event=>trace('unhandled-rejection',event.reason?.message||event.reason||'unidentified'));
 trace('bridge-loaded');
 let ownerController=null,candidateController=null,callback=null,currentOwner=null,bootstrap=null,published=false;
-let sourceConnection=null,sourceAccepted=null,sourceLeaseId=null,sourceOutcome=null,connectionReceipt=null,connectivityWitness=null,connectivityOutcome=null;
+let sourceConnection=null,sourceAccepted=null,sourceLeaseId=null,sourceOutcome=null,connectionReceipt=null,connectivityCandidateReceipt=null,connectivityWitness=null,connectivityOutcome=null,actualConnectedSource=false,preflightMode=false;
 const canonical=value=>value===null||typeof value!=='object'?JSON.stringify(value):Array.isArray(value)?'['+value.map(canonical).join(',')+']':'{'+Object.keys(value).sort().map(k=>JSON.stringify(k)+':'+canonical(value[k])).join(',')+'}';
 const equal=(a,b)=>{try{return canonical(a)===canonical(b);}catch{return false;}};
 const clone=value=>JSON.parse(JSON.stringify(value));
@@ -23,7 +23,7 @@ async function getBootstrap(){
  trace('bootstrap-start');
  try{
   const result=await rpc('bootstrap');
-  if(result?.privateConnectionReceipt){const {privateConnectionReceipt,...descriptor}=result;connectionReceipt=clone(privateConnectionReceipt);bootstrap=descriptor;}
+  if(result?.privateConnectionReceipt){const {privateConnectionReceipt,privateConnectivityReceipt,...descriptor}=result;connectionReceipt=clone(privateConnectionReceipt);connectivityCandidateReceipt=privateConnectivityReceipt?clone(privateConnectivityReceipt):null;bootstrap=descriptor;}
   else bootstrap=result;
   trace('bootstrap-complete',bootstrap?.phase||'ordinary-original');return bootstrap;
  }
@@ -49,7 +49,9 @@ async function reportReady(receipt){
  if(await denied()!==true||document.body.inert!==true)return false;
  if(candidateController.publish(request)!==true)return rollback();
  if(await denied()!==true||document.body.inert!==true)return false;
- if(await rpc('publish-ack',{...request,ack:true})!==true)return false;
+ const providerReady=connectivityCandidateReceipt?candidateController.connectionProviderAcknowledgement?.():undefined;
+ if(connectivityCandidateReceipt&&!providerReady)return false;
+ if(await rpc('publish-ack',{...request,ack:true,...(providerReady?{providerReady}:{})})!==true)return false;
  published=true;
  if(signedProof&&bootstrap?.phase&&new URLSearchParams(location.search).has('dkdsMainHot')){
    // Native generation has published. Normalize the fixed bundled URL without
@@ -60,8 +62,8 @@ async function reportReady(receipt){
  if(callback()!==true){published=false;return false;}
  return true;
 }
-async function runFixture(scope){
- if(!ownerController||bootstrap)throw Error('Main owner controller unavailable');
+async function runFixture(scope,options={}){
+ if(!ownerController||bootstrap&&!published)throw Error('Main owner controller unavailable');
  trace('original-scope-start');
  let original=null;
  for(let i=0;i<20;i++){try{original=await rpc('old-scope',scope);break;}catch(error){
@@ -69,14 +71,59 @@ async function runFixture(scope){
    await new Promise(resolve=>setTimeout(resolve,100));
  }}
  const owner=original?.owner||original;
+ preflightMode=original?.preflightRequired===true;
+ actualConnectedSource=preflightMode&&original?.connected===true;
+ let preflight=null;
+ if(preflightMode){
+   const session=actualConnectedSource?await window.DKDSCapabilities.invoke('network.tcp.interactive','current',{}):null;
+   if(actualConnectedSource&&(!session||session.owner!==owner.pluginId||typeof session.sessionId!=='string')){
+      await rpc('preflight-cancel-source',{owner});throw Error('Exact actual connected provider session absent');
+   }
+   const finiteTarget=new Set(['RECOVERY_LOADING','RECOVERY_WRITE_PENDING','RECOVERY_JOURNAL_PENDING','INSTRUMENT_UI_BUSY','RUNTIME_BUSY']);
+   const localTransient=v=>v?.ready===false&&v.reason==='deferred-active'&&!v.leaseId&&!v.preflightId&&(
+     v.providerRetryable===true&&(v.providerId==='builtin.connectivity-center'&&['local-operations-in-flight','local-callbacks-pending'].includes(v.providerReason)||
+      v.providerId==='builtin.status-monitor'&&v.providerReason==='STATUS_POLL_INFLIGHT')||
+     v.targetRetryable===true&&v.blockedPluginId==='com.dkts.keithley-4200'&&finiteTarget.has(v.targetReason));
+   for(let attempt=0;attempt<25;attempt++){
+      preflight=dispatchOwner(owner,()=>ownerController.preflight(owner));
+      if(preflight?.ready===true&&same(preflight.owner,owner)&&typeof preflight.preflightId==='string'&&preflight.preflightId){
+          if(options.expectDeferred===true){
+            await rpc('preflight-cancel-source',{owner});
+            dispatchOwner(owner,()=>ownerController.cancelPreflight({owner,preflightId:preflight.preflightId}));
+            throw Error('Local active-source test unexpectedly admitted');
+          }
+          break;
+      }
+      if(options.expectDeferred===true||!localTransient(preflight)||attempt===24){
+         if(await rpc('preflight-cancel-source',{owner})!==true)throw Error('Native refused preflight source cancellation failed');
+         if(preflight?.preflightId&&dispatchOwner(owner,()=>ownerController.cancelPreflight({owner,preflightId:preflight.preflightId}))?.state!=='released')throw Error('Local refused preflight could not release');
+         if(options.expectDeferred===true&&preflight?.ready===false&&preflight?.reason==='deferred-active')return {deferred:true,blocked:preflight.blockedPluginId||null,targetReason:preflight.targetReason||null,providerReason:preflight.providerReason||null};
+         throw Error('Local preflight deferred '+JSON.stringify({reason:preflight?.reason,provider:preflight?.providerReason,target:preflight?.targetReason,blocked:preflight?.blockedPluginId}));
+      }
+      await new Promise(resolve=>setTimeout(resolve,120));
+   }
+   trace('local-preflight-exact-success');
+   try{
+      original=await rpc('preflight-reserve',{owner,preflightId:preflight.preflightId,...(session?{session}:{})});
+      if(!same(original?.owner,owner)||!original?.connectivityWitness)throw Error('Native post-preflight reservation missing');
+   }catch(error){
+      if(await rpc('preflight-cancel-source',{owner})!==true)throw Error('Native preflight cancellation failed');
+      const released=dispatchOwner(owner,()=>ownerController.cancelPreflight({owner,preflightId:preflight.preflightId}));
+      if(released?.state!=='released')throw Error('Local preflight release failed');
+      throw error;
+   }
+ }
  if(original?.connectivityWitness){
    connectivityWitness=clone(original.connectivityWitness);
    if(window.DKDSPlugins?.manager?.get('builtin.connectivity-center')?.active!==true)throw Error('Actual connectivity provider not active');
  }
- if(original?.connectionProof){sourceConnection=clone(original.connectionProof);sourceLeaseId=crypto.randomUUID();
-   if(window.__dkdsMainFixture?.bindConnection?.(clone(sourceConnection))!==true)throw Error('Synthetic old connection facade missing');}
- let lease=dispatchOwner(owner,()=>ownerController.prepare(owner));
- if(lease?.ready===false&&!sourceConnection&&!connectivityWitness)lease=dispatchOwner(owner,()=>ownerController.prepare(owner));
+ if(original?.connectionProof){
+   sourceConnection=clone(original.connectionProof);sourceLeaseId=actualConnectedSource?sourceConnection.leaseId:crypto.randomUUID();
+   if(!sourceLeaseId)throw Error('Exact native connection source lease missing');
+   if(!actualConnectedSource&&window.__dkdsMainFixture?.bindConnection?.(clone(sourceConnection))!==true)throw Error('Synthetic old connection facade missing');
+ }
+ let lease=dispatchOwner(owner,()=>ownerController.prepare(owner,preflightMode?{preflightId:preflight.preflightId}:undefined));
+ if(!preflightMode&&lease?.ready===false&&!sourceConnection&&!connectivityWitness)lease=dispatchOwner(owner,()=>ownerController.prepare(owner));
  // Local startup asynchronous work may legitimately trail native idle counts.
  // Abort the precise native reservation, wait for that old Core lease to
  // release, and acquire a *fresh* reservation only on explicit transient
@@ -98,7 +145,7 @@ async function runFixture(scope){
  const zeroCounts=['tcpSessions','tcpOperations','smbOperations','mcpServers','mcpClients','mcpRequests','aiRequests','other'];
  const zeroRetryScope=()=>!sourceConnection&&connectivityWitness&&connectivityWitness.allowedSession==null&&
    Object.keys(connectivityWitness.counts||{}).length===zeroCounts.length&&zeroCounts.every(key=>connectivityWitness.counts[key]===0);
- for(let i=0;zeroRetryScope()&&transientProviderBusy(lease)&&i<25;i++){
+ for(let i=0;!preflightMode&&zeroRetryScope()&&transientProviderBusy(lease)&&i<25;i++){
    if(await rpc('connectivity-abort')!==true)throw Error('Native connectivity retry could not release source');
    connectivityOutcome='abort';
    if(lease.leaseId){
@@ -118,8 +165,15 @@ async function runFixture(scope){
  }
 
  if(!lease?.ready||!same(lease.owner,owner)){
-   if(sourceConnection)try{if(await rpc('connection-abort')===true){sourceOutcome='abort';if(lease?.leaseId)dispatchOwner(owner,()=>ownerController.release({owner,leaseId:lease.leaseId}));}}catch{}
-   if(connectivityWitness)try{if(await rpc('connectivity-abort')===true){connectivityOutcome='abort';if(lease?.leaseId)dispatchOwner(owner,()=>ownerController.release({owner,leaseId:lease.leaseId}));}}catch{}
+   if(preflightMode){
+     if(await rpc('preflight-cancel-source',{owner})!==true)throw Error('Native exact preflight source abort failed');
+     sourceOutcome='abort';connectivityOutcome='abort';
+     const released=dispatchOwner(owner,()=>lease?.leaseId?ownerController.release({owner,leaseId:lease.leaseId}):ownerController.cancelPreflight({owner,preflightId:preflight.preflightId}));
+     if(released?.state!=='released')throw Error('Exact preflight source release failed');
+   }else{
+     if(sourceConnection)try{if(await rpc('connection-abort')===true){sourceOutcome='abort';if(lease?.leaseId)dispatchOwner(owner,()=>ownerController.release({owner,leaseId:lease.leaseId}));}}catch{}
+     if(connectivityWitness)try{if(await rpc('connectivity-abort')===true){connectivityOutcome='abort';if(lease?.leaseId)dispatchOwner(owner,()=>ownerController.release({owner,leaseId:lease.leaseId}));}}catch{}
+   }
    // Report only finite admission categories before any owner identifiers.
    // A failing release can otherwise mask the source reason when native
    // diagnostic output is bounded. Never report plugin state or raw receipts.
@@ -133,7 +187,10 @@ async function runFixture(scope){
  const args={owner,leaseId:lease.leaseId};
  try{
     if(sourceConnection){
-      if(!lease.connectionAdoption||await rpc('connection-witness',lease.connectionAdoption)!==true)throw Error('Native connection witness refused');
+      if(!lease.connectionAdoption)throw Error('Native connection witness missing');
+      if(actualConnectedSource){
+         if(!lease.connectivityAdoption||await rpc('connection-witnesses',{target:lease.connectionAdoption,provider:lease.connectivityAdoption})!==true)throw Error('Actual native paired connection witnesses refused');
+      }else if(await rpc('connection-witness',lease.connectionAdoption)!==true)throw Error('Native connection witness refused');
       sourceAccepted=clone(lease.connectionAdoption);
     }else if(lease.connectionAdoption)throw Error('Unexpected private connection witness');
     const checkpoint=dispatchOwner(owner,()=>ownerController.checkpoint(args));trace('old-checkpoint-captured');
@@ -150,9 +207,14 @@ async function runFixture(scope){
     if(dispatchOwner(owner,()=>ownerController.verifyCheckpoint(proof))!==true)throw Error('Main pre-reload checkpoint changed');
     trace('reload-request');await rpc('reload',{...proof,verified:true});
  }catch(error){
-    if(sourceConnection)try{if(await rpc('connection-abort')===true)sourceOutcome='abort';}catch{}
-    if(connectivityWitness)try{if(await rpc('connectivity-abort')===true)connectivityOutcome='abort';}catch{}
-    dispatchOwner(owner,()=>ownerController.release(args));throw error;
+    if(preflightMode){
+       try{if(await rpc('preflight-cancel-source',{owner})===true){sourceOutcome='abort';connectivityOutcome='abort';dispatchOwner(owner,()=>ownerController.release(args));}}catch{}
+    }else{
+       if(sourceConnection)try{if(await rpc('connection-abort')===true)sourceOutcome='abort';}catch{}
+       if(connectivityWitness)try{if(await rpc('connectivity-abort')===true)connectivityOutcome='abort';}catch{}
+       dispatchOwner(owner,()=>ownerController.release(args));
+    }
+    throw error;
  }
 }
 function sourceCurrent(scope){return sourceConnection&&currentOwner&&scope?.role==='source'&&same(scope.owner,currentOwner);}
@@ -160,7 +222,7 @@ function verifySource(scope,witness){
  if(!sourceCurrent(scope)||!witness||witness.schema!==1||!same(witness.owner,currentOwner)||witness.leaseId!==sourceLeaseId)return false;
  const native=sourceConnection,grant=native.nativeGrant;
  if(!equal(witness.nativeGrant,grant)||witness.state?.phase!=='connected'||!equal(witness.state.connection,native.connection)||
-    !equal(witness.state.settings,native.settings)||!equal(witness.runtimeState?.sharedSessionIds,[grant.sessionId]))return false;
+    (!actualConnectedSource&&!equal(witness.state.settings,native.settings))||!equal(witness.runtimeState?.sharedSessionIds,[grant.sessionId]))return false;
  return !sourceAccepted||equal(sourceAccepted,witness);
 }
 function candidateCurrent(scope){
@@ -189,6 +251,12 @@ async function probeConnection(){
  return await rpc('connection-probe',connectionReceipt)===true;
 }
 function readConnectivityReceipt(scope){
+ const candidate=connectivityCandidateReceipt;
+ const candidateScope=()=>candidate&&scope?.role==='main-connectivity-candidate'&&bootstrap&&same(scope.owner,candidate.owner)&&same(scope.previousOwner,candidate.previousOwner)&&
+    equal(scope.provider,candidate.provider)&&scope.ticket===candidate.ticket&&scope.checkpointReceipt===candidate.checkpointReceipt&&scope.connectionLeaseId===candidate.connectionLeaseId&&
+    scope.connectivityLeaseId===candidate.leaseId&&(scope.rollbackOfTicket??null)===(candidate.rollbackOfTicket??null);
+ if(candidateScope())return Object.freeze({readCandidate:()=>candidateScope()?clone(candidate):null,
+    verifyCandidate:value=>!!candidateScope()&&equal(value,candidate),isPublished:value=>!!candidateScope()&&published&&equal(value,candidate)});
  const w=connectivityWitness;
  const current=()=>w&&currentOwner&&scope?.role==='main-connectivity'&&same(scope.owner,currentOwner)&&same(w.owner,currentOwner)&&equal(scope.provider,w.provider);
  if(!current())return null;
