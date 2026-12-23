@@ -11,7 +11,7 @@ const {bindShellOnce}=require('./shortcuts/menu');
 const {runCommand,reserveUiCommand,commandList,commandGet,commandHistory,replayCommand}=require('./commands/toolbar');
 const {listContributions, listProvidersWithCapabilities}=require('./contributions/typed');
 const {serializeProject, restoreProject, resetProjectSlices, statusBar}=require('./project/status');
-const {runInstall, restorePluginProjectState, activateDefinition, deactivate, pluginTypeForManifest, pluginStateRow, listPluginStates, setPluginEnabled, setPluginPrewarm, reloadPlugin, resetPluginPreferences}=require('./lifecycle');
+const {runInstall, lockHotUpdate, assertHotUnlocked, restorePluginProjectState, activateDefinition, deactivate, pluginTypeForManifest, pluginStateRow, listPluginStates, setPluginEnabled, setPluginPrewarm, reloadPlugin, resetPluginPreferences}=require('./lifecycle');
 const {pluginHostView,resetPluginHostView}=require('./host-facade');
 const {addStyle}=require('./pages/panels');
 const {loadBundledScripts,isBundledPluginScript}=require('./bundled-script-preload');
@@ -285,7 +285,14 @@ purgeRetiredPluginPreferences();
     return definition;
   }
 
-  async function loadPackagedPlugin(pkg,source='external',native=null){
+  let packageLoads=0,hotPackageLock=false;
+  async function loadPackagedPlugin(pkg,source='external',native=null,{hot=false}={}){
+    if(hotPackageLock&&!hot)throw Error('插件正在热更新。');
+    packageLoads++;
+    try{return await loadPackagedPluginInternal(pkg,source,native);}
+    finally{packageLoads--;}
+  }
+  async function loadPackagedPluginInternal(pkg,source='external',native=null){
     const manifest=pkg?.manifest||{};
     assertId(manifest.id);
     if(native)native.preflight(pkg,generatedBuiltinRows().map(startupRowId),RETIRED_PLUGIN_IDS,source);
@@ -365,6 +372,7 @@ purgeRetiredPluginPreferences();
 
   async function replaceExternalPluginPackage(pkg,{statusPrefix='已安装插件'}={}){
     if(!pkg?.manifest?.id)throw new Error('插件包缺少 manifest.id。');
+    assertHotUnlocked(pkg.manifest.id);
     const id=pkg.manifest.id;const existing=definitionById(id);
     const oldPackage=externalPackages.get(id)||pkg.previousPackage||null;
     const oldEnabled=existing?isDefinitionEnabled(existing):null;const oldPreference=preferenceFor(id);
@@ -404,7 +412,15 @@ purgeRetiredPluginPreferences();
     return {...current,pendingVersion:version,installationKind:'override',requiresRestart:true};
   }
 
-  const nativePluginContext=()=>({loadExternalEntries,externalPackages,definitionById,loadPackagedPlugin,isDefinitionEnabled,activateDefinition,active,disabled,chooseFallbackActivity,eventEmit,listPluginStates,pluginStateRow});
+  const {managedPluginState,listManagedPluginStates,applyPendingHotUpdate,stagePendingHotUpdate}=require('./hot-update-adapter').create({
+    loadPackagedPlugin,
+    lockPackage(id){
+      if(packageLoads||hotPackageLock)return null;
+      const unlock=lockHotUpdate(id);if(!unlock)return null;
+      hotPackageLock=true;return()=>{hotPackageLock=false;unlock();};
+    }
+  });
+  const nativePluginContext=()=>({stagePendingHotUpdate,loadExternalEntries,externalPackages,definitionById,loadPackagedPlugin,isDefinitionEnabled,activateDefinition,active,disabled,chooseFallbackActivity,eventEmit,listPluginStates,pluginStateRow});
   async function installExternalPlugin(event){
     const native=window.DKDSTauriPluginStageHost;
     if(native)return native.finishInstall(event,nativePluginContext());
@@ -459,6 +475,7 @@ purgeRetiredPluginPreferences();
   }
 
   async function uninstallExternalPlugin(id){
+    assertHotUnlocked(id);
     const definition=definitionById(id);
     if(!definition)throw new Error(`Plugin not found: ${id}`);
     const source=String(definition.packageSource||'builtin');
@@ -649,10 +666,11 @@ purgeRetiredPluginPreferences();
       errors:()=>[...overrideLoadErrors.map(row=>({...row,source:'override'})),...externalLoadErrors.map(row=>({...row,source:'external'}))]
     },
     manager: {
-      list:listPluginStates,
+      list:listManagedPluginStates,
+      applyPendingUpdate:applyPendingHotUpdate,
       upgradeAction:upgrades.action,
       refresh:options=>completeDeferredPlugins({includeExternal:true,reason:'plugin-manager-refresh',...(options||{})}),
-      get:id=>{ const def=definitionById(id); return def?pluginStateRow(def):null; },
+      get:id=>{ const def=definitionById(id); return def?managedPluginState(def):null; },
       setEnabled:setPluginEnabled,
       enable:id=>setPluginEnabled(id,true),
       disable:id=>setPluginEnabled(id,false),

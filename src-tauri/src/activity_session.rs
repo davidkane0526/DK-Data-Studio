@@ -174,6 +174,8 @@ impl Session {
         })
     }
 
+    pub fn owns_plugin(&self,id:&str)->bool { self.plugin_id.eq_ignore_ascii_case(id) }
+
     pub fn attach_external(&mut self, external: Option<crate::external_activity::ExternalActivity>) {
         self.observation_bundled = external.as_ref().is_none_or(|scope|
             scope.spec["source"]=="override"&&scope.spec["pluginId"]=="com.dkts.keithley-4200");

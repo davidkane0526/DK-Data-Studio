@@ -82,6 +82,7 @@ mod plugin_stage;
 mod plugin_stage_ipc;
 mod plugin_zip;
 mod plugin_install;
+mod plugin_hot_ipc;
 mod plugin_resource;
 mod plugin_export;
 mod official_dkts_plugin;
@@ -307,6 +308,7 @@ fn main() {
                 if payload.url().path() == "/src/index.html" {
                     webview.state::<main_window_chrome::StartupChrome>().mark_document_start();
                 }
+                webview.state::<plugin_install::InstalledPlugins>().invalidate_hot();
                 webview.state::<lan_web_ipc::LanWeb>().project_navigation_started();
                 webview.state::<close_ipc::PendingWindowClose>().invalidate();
                 #[cfg(all(windows, target_arch = "x86_64", feature = "preview-updater"))]
@@ -441,6 +443,7 @@ fn main() {
                 window.state::<activity_windows::ActivityWindows>().forget(window.label());
                 window.state::<DataReads>().release_owner(window.label());
                 if window.label() == "main" {
+                    window.state::<plugin_install::InstalledPlugins>().invalidate_hot();
                     window.state::<screenshot_ipc::CaptureState>().reset();
                     window.state::<close_ipc::PendingWindowClose>().invalidate();
                     #[cfg(all(windows, target_arch = "x86_64", feature = "preview-updater"))]
@@ -477,7 +480,7 @@ fn main() {
             plugin_authoring_ipc::plugin_authoring_build, plugin_authoring_ipc::plugin_authoring_export, plugin_authoring_ipc::plugin_authoring_install,
             window_catalog::activity_window_catalog, top_fixture_report, plugin_stage_ipc::plugin_zip_stage,
             official_dkts_plugin::official_dkts_plugin,
-            plugin_stage_ipc::plugin_zip_install, plugin_stage_ipc::plugin_zip_list, plugin_resource::plugin_resource_status, plugin_stage_ipc::plugin_zip_uninstall, plugin_stage_ipc::plugin_zip_open_folder, plugin_export::plugin_zip_export, algorithm_catalog::plugin_algorithm_manifest_catalog,
+            plugin_stage_ipc::plugin_zip_install, plugin_stage_ipc::plugin_zip_list, plugin_hot_ipc::plugin_hot_scope, plugin_hot_ipc::plugin_hot_begin, plugin_hot_ipc::plugin_hot_finish, plugin_resource::plugin_resource_status, plugin_stage_ipc::plugin_zip_uninstall, plugin_stage_ipc::plugin_zip_open_folder, plugin_export::plugin_zip_export, algorithm_catalog::plugin_algorithm_manifest_catalog,
             activity_windows::activity_window_open, activity_windows::activity_window_bootstrap,
             activity_windows::activity_controls_inspect, activity_windows::activity_controls_take,
             activity_windows::activity_controls_reply,

@@ -22,6 +22,14 @@ impl ActivityWindows {
         f()
     }
 
+    // Lock order matches activity_window_open (window registry -> plugin store).
+    // Pending and closing windows count as owners too.
+    pub fn with_plugin_hot_idle<T>(&self,id:&str,f:impl FnOnce()->Result<T,String>)->Result<T,String>{
+        let guard=self.0.try_lock().map_err(|_|"独立窗口正在处理任务。".to_owned())?;
+        if guard.values().any(|owner|owner.owns_plugin(id)) {return Err("此插件仍有独立窗口。".into());}
+        f()
+    }
+
     fn lock(&self) -> Result<MutexGuard<'_, BTreeMap<String, Session>>, String> {
         self.0.lock().map_err(|_| "Dedicated window state is unavailable".into())
     }
