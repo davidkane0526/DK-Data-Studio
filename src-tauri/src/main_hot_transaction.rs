@@ -114,7 +114,7 @@ impl WorkspaceSnapshot{
 }
 #[derive(Clone,Debug,PartialEq,Eq,Serialize,Deserialize)]
 #[serde(rename_all="kebab-case")]
-pub enum Phase{Prepared,PreviewReady,ReloadArmed,Reloading,CommitPrepared,Committed,RollbackArmed,RollingBack,RolledBack,Aborted}
+pub enum Phase{Prepared,PreviewReady,ReloadArmed,Reloading,CommitPrepared,SelectorPublished,Committed,RollbackArmed,RollingBack,RolledBack,Aborted}
 #[derive(Clone,Debug,Serialize,Deserialize)]
 #[serde(rename_all="camelCase",deny_unknown_fields)]
 pub struct Journal{
@@ -129,12 +129,13 @@ pub struct ReadyReceipt{
     pub ticket:String,pub owner:MainOwner,pub package_digest:String,
     pub checkpoint_receipt:String,#[serde(rename="workspaceDigest")] pub checkpoint_digest:String,
     #[serde(default)] pub restored:Option<bool>,
+    #[serde(default)] pub artifact_revision:Option<u64>,
     // Actual restored workspace re-captured by the private Core controller,
     // not merely the expected digest echoed by candidate bootstrap.
     pub snapshot:WorkspaceSnapshot,
 }
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
-pub enum Recovery{RestoreOldCheckpoint,Committed,ReconcileRequired}
+pub enum Recovery{RestoreOldCheckpoint,ResumePublicationDenied,Committed,ReconcileRequired}
 pub struct Transaction{
     dir:PathBuf,journal:Journal,checkpoint:WorkspaceSnapshot,
 }
@@ -153,7 +154,7 @@ impl Journal{
         let flags=(self.preview.is_some(),self.new_main.is_some(),self.rollback_main.is_some(),self.navigation_nonce.is_some());
         let valid=match self.phase{
             Phase::Prepared=>flags==(false,false,false,false),Phase::PreviewReady=>flags==(true,false,false,false),Phase::ReloadArmed=>flags==(true,false,false,true),
-            Phase::Reloading|Phase::CommitPrepared|Phase::Committed=>flags==(true,true,false,false),Phase::RollbackArmed=>flags==(true,true,false,true),
+            Phase::Reloading|Phase::CommitPrepared|Phase::SelectorPublished|Phase::Committed=>flags==(true,true,false,false),Phase::RollbackArmed=>flags==(true,true,false,true),
             Phase::RollingBack|Phase::RolledBack=>flags==(true,true,true,false),Phase::Aborted=>!flags.1&&!flags.2&&!flags.3,
         };
         if !valid||self.navigation_nonce.as_ref().is_some_and(|n|!hex(n,48)){return invalid();}Ok(())
@@ -209,7 +210,7 @@ impl Transaction{
             !owner.same_generation(&self.journal.old)
     }
     fn ready(&self,receipt:&ReadyReceipt,expected:&MainOwner,digest_expected:&str)->Result<(),String>{
-        if receipt.ticket!=self.journal.ticket||&receipt.owner!=expected||receipt.restored==Some(false)||
+        if receipt.ticket!=self.journal.ticket||&receipt.owner!=expected||receipt.restored==Some(false)||receipt.artifact_revision.is_some_and(|r|self.checkpoint.tabs.iter().find(|t|t.id==self.checkpoint.active_tab_id).is_none_or(|t|t.artifact_revision!=r))||
             receipt.package_digest!=digest_expected||receipt.checkpoint_receipt!=self.journal.checkpoint_receipt||
             receipt.checkpoint_digest!=self.journal.checkpoint_digest||
             digest(&receipt.snapshot.bytes()?)!=self.journal.checkpoint_digest{
@@ -242,14 +243,24 @@ impl Transaction{
     pub fn prepare_commit(&mut self,receipt:ReadyReceipt,selected:&str)->Result<(),String>{
         if self.journal.phase!=Phase::Reloading||selected!=self.journal.old_package_digest{return Err("Main hot selector changed".into());}
         let owner=self.journal.new_main.as_ref().ok_or("New main document missing")?;
-        if receipt.restored!=Some(true){return Err("Main restore acknowledgement missing".into());}
+        if receipt.restored!=Some(true)||receipt.artifact_revision.is_none(){return Err("Main restore acknowledgement missing".into());}
         self.ready(&receipt,owner,&self.journal.pending.package_digest)?;
         self.change(|j|j.phase=Phase::CommitPrepared)
     }
-    pub fn complete_commit(&mut self,selected:&str)->Result<(),String>{
+    // Durable selector publication does not grant device/data rights. The
+    // exact candidate document may still fail its local publish callback.
+    pub fn selector_published(&mut self,selected:&str)->Result<(),String>{
         if selected!=self.journal.pending.package_digest{return Err("Main hot candidate selector not committed".into());}
-        if self.journal.phase==Phase::Committed{return Ok(());}
+        if self.journal.phase==Phase::SelectorPublished{return Ok(());}
         if self.journal.phase!=Phase::CommitPrepared{return Err("Main hot commit not verified".into());}
+        self.change(|j|j.phase=Phase::SelectorPublished)
+    }
+    pub fn complete_commit(&mut self,owner:&MainOwner,ticket:&str,checkpoint_receipt:&str,selected:&str)->Result<(),String>{
+        if selected!=self.journal.pending.package_digest||self.journal.new_main.as_ref()!=Some(owner)||ticket!=self.journal.ticket||checkpoint_receipt!=self.journal.checkpoint_receipt{
+            return Err("Main hot publication ACK scope stale".into());
+        }
+        if self.journal.phase==Phase::Committed{return Ok(());}
+        if self.journal.phase!=Phase::SelectorPublished{return Err("Main hot publication not verified".into());}
         self.change(|j|j.phase=Phase::Committed)
     }
     pub fn abort_before_reload(&mut self,old:&MainOwner,selected:&str)->Result<(),String>{
@@ -258,7 +269,7 @@ impl Transaction{
         self.change(|j|{j.navigation_nonce=None;j.phase=Phase::Aborted;})
     }
     pub fn arm_rollback(&mut self,current:&MainOwner,selected:&str)->Result<String,String>{
-        if !matches!(self.journal.phase,Phase::Reloading|Phase::CommitPrepared)||self.journal.new_main.as_ref()!=Some(current)||
+        if !matches!(self.journal.phase,Phase::Reloading|Phase::CommitPrepared|Phase::SelectorPublished)||self.journal.new_main.as_ref()!=Some(current)||
             selected!=self.journal.old_package_digest{return Err("Main hot rollback is not safe after selector publication".into());}
         let nonce=token()?;self.change(|j|{j.navigation_nonce=Some(nonce.clone());j.phase=Phase::RollbackArmed;})?;Ok(nonce)
     }
@@ -274,7 +285,7 @@ impl Transaction{
     pub fn finish_rollback(&mut self,receipt:ReadyReceipt,selected:&str)->Result<(),String>{
         if self.journal.phase!=Phase::RollingBack||selected!=self.journal.old_package_digest{return Err("Main hot rollback selector changed".into());}
         let owner=self.journal.rollback_main.as_ref().ok_or("Rollback main document missing")?;
-        if receipt.restored!=Some(true){return Err("Main rollback acknowledgement missing".into());}
+        if receipt.restored!=Some(true)||receipt.artifact_revision.is_none(){return Err("Main rollback acknowledgement missing".into());}
         self.ready(&receipt,owner,&self.journal.old_package_digest)?;
         self.change(|j|j.phase=Phase::RolledBack)
     }
@@ -282,7 +293,8 @@ impl Transaction{
     // immutable archive independently. No unrecognized digest is activated.
     pub fn recover(&self,selected:&str)->Recovery{
         match self.journal.phase{
-            Phase::CommitPrepared|Phase::Committed if selected==self.journal.pending.package_digest=>Recovery::Committed,
+            Phase::CommitPrepared|Phase::SelectorPublished if selected==self.journal.pending.package_digest=>Recovery::ResumePublicationDenied,
+            Phase::Committed if selected==self.journal.pending.package_digest=>Recovery::Committed,
             Phase::Committed=>Recovery::ReconcileRequired,
             _ if selected==self.journal.old_package_digest=>Recovery::RestoreOldCheckpoint,
             _=>Recovery::ReconcileRequired,
@@ -308,7 +320,7 @@ mod tests{
     }
     fn receipt(t:&Transaction,owner:MainOwner,digest:&str)->ReadyReceipt{
         ReadyReceipt{ticket:t.journal.ticket.clone(),owner,package_digest:digest.into(),checkpoint_receipt:t.journal.checkpoint_receipt.clone(),
-            checkpoint_digest:t.journal.checkpoint_digest.clone(),restored:Some(true),snapshot:t.checkpoint.clone()}
+            checkpoint_digest:t.journal.checkpoint_digest.clone(),restored:Some(true),artifact_revision:Some(3),snapshot:t.checkpoint.clone()}
     }
     fn reach_reload(t:&mut Transaction)->MainOwner{
         let preview=receipt(t,owner("dkds-main-hot-preview",'b',"1.1.0"),&"b".repeat(64));
@@ -325,10 +337,15 @@ mod tests{
         let ticket=t.journal.ticket.clone();drop(t);
         let mut reopened=Transaction::open(dir.path(),&ticket).unwrap();
         assert_eq!(reopened.recover(&"a".repeat(64)),Recovery::RestoreOldCheckpoint);
-        assert_eq!(reopened.recover(&"b".repeat(64)),Recovery::Committed);
+        assert_eq!(reopened.recover(&"b".repeat(64)),Recovery::ResumePublicationDenied);
         assert_eq!(reopened.recover(&"c".repeat(64)),Recovery::ReconcileRequired);
-        reopened.complete_commit(&"b".repeat(64)).unwrap();
-        reopened.complete_commit(&"b".repeat(64)).unwrap();
+        let new=reopened.journal.new_main.clone().unwrap();let ticket=reopened.journal.ticket.clone();let receipt=reopened.journal.checkpoint_receipt.clone();
+        assert!(reopened.complete_commit(&new,&ticket,&receipt,&"b".repeat(64)).is_err());
+        reopened.selector_published(&"b".repeat(64)).unwrap();
+        assert_eq!(reopened.recover(&"b".repeat(64)),Recovery::ResumePublicationDenied);
+        assert!(reopened.complete_commit(&new,&ticket,"wrong",&"b".repeat(64)).is_err());
+        reopened.complete_commit(&new,&ticket,&receipt,&"b".repeat(64)).unwrap();
+        reopened.complete_commit(&new,&ticket,&receipt,&"b".repeat(64)).unwrap();
         assert_eq!(reopened.checkpoint(),&snapshot());
         assert_eq!(reopened.recover(&"a".repeat(64)),Recovery::ReconcileRequired);
     }
