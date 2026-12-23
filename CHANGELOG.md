@@ -1,3 +1,9 @@
+# 3.72.95
+
+- Apply a signed plugin update only after the user confirms it, and never hold back a confirmed one. When the page cannot hand over directly, close with the usual measurement and project checks and start again in the new version.
+- Keep an approved update across a restart: it is selected for the next start only once the workspace agreed to close.
+- An idle MCP server or LAN web service no longer blocks a plugin update. MCP requests are refused while the page is being replaced.
+
 # 3.72.94
 
 - Add verified Electron hot-update lifecycle for cooperative plugins, including the dedicated signed DKTS route, without restarting the desktop application when all affected work is idle.
