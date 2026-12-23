@@ -56,21 +56,57 @@ fn text_field<'a>(m: &'a Value, field: &str) -> Result<&'a str, String> {
         .ok_or_else(|| format!("ZIP 插件缺少有效清单字段：{field}"))
 }
 
-pub fn prepare(path: &Path, bundled_ids: &BTreeSet<String>) -> Result<Candidate, String> {
+fn read_archive(path: &Path) -> Result<Vec<u8>, String> {
     if !path.extension().and_then(|s| s.to_str()).is_some_and(|s| ["dkplugin", "zip"].iter().any(|ext| s.eq_ignore_ascii_case(ext))) {
         return Err("请选择 SDK Format 2 的 ZIP 插件包（.dkplugin 或 .zip）。".into());
     }
-    let bytes = read_local_bounded(path, CAP)?;
-    verify(bytes,bundled_ids)
+    read_local_bounded(path, CAP)
+}
+
+pub fn prepare(path: &Path, bundled_ids: &BTreeSet<String>) -> Result<Candidate, String> {
+    verify(read_archive(path)?, bundled_ids)
+}
+
+// Only the normal, native local-install picker can route the exact bundled
+// DKTS identity to its separate signed-channel verifier. Other candidate
+// readers (including installed-registry scan and authoring) stay external-only.
+pub(crate) enum PreparedInstall { External(Candidate), OfficialDkts(Vec<u8>) }
+
+pub(crate) fn prepare_install(path: &Path, bundled_ids: &BTreeSet<String>) -> Result<PreparedInstall, String> {
+    classify_install(read_archive(path)?, bundled_ids)
+}
+
+fn classify_install(bytes: Vec<u8>, bundled_ids: &BTreeSet<String>) -> Result<PreparedInstall, String> {
+    let pkg = plugin_zip::read(&bytes)?;
+    classify_decoded(bytes,pkg,bundled_ids)
+}
+
+fn classify_decoded(bytes:Vec<u8>,pkg:plugin_zip::PluginZip,bundled_ids:&BTreeSet<String>)->Result<PreparedInstall,String> {
+    if pkg.manifest["id"].as_str()==Some("com.dkts.keithley-4200") &&
+       bundled_ids.contains("com.dkts.keithley-4200") {
+        return Ok(PreparedInstall::OfficialDkts(bytes));
+    }
+    verify_decoded(bytes,pkg,bundled_ids).map(PreparedInstall::External)
 }
 
 pub fn verify(bytes: Vec<u8>, bundled_ids: &BTreeSet<String>) -> Result<Candidate, String> {
     let pkg = plugin_zip::read(&bytes)?;
+    verify_decoded(bytes,pkg,bundled_ids)
+}
+
+fn verify_decoded(bytes:Vec<u8>,pkg:plugin_zip::PluginZip,bundled_ids:&BTreeSet<String>)->Result<Candidate,String> {
     let m = &pkg.manifest;
     let id = text_field(m, "id")?;
     let lower = id.to_ascii_lowercase();
-    if !wire_id(id) || lower.starts_with("builtin.") || lower == "com.dkds.keithley-4200" || bundled_ids.contains(&lower) {
-        return Err("独立 Tauri 预览不接收内置插件覆盖或保留 ID。".into());
+    if !wire_id(id) { return Err("插件 ID 格式无效。".into()); }
+    if lower == "com.dkds.keithley-4200" {
+        return Err("此文件使用旧版 4200A 插件 ID（com.dkds.keithley-4200）。请使用当前正式 DKTS 插件包（com.dkts.keithley-4200）；旧工程的数据迁移不依赖覆盖安装。".into());
+    }
+    if bundled_ids.contains(&lower) && lower=="com.dkts.keithley-4200" {
+        return Err("这是内置 DKTS 插件，请通过插件管理器的本地 ZIP 安装或官方检查更新入口进行签名验证。".into());
+    }
+    if lower.starts_with("builtin.") || bundled_ids.contains(&lower) {
+        return Err(format!("插件 ID {id} 属于此程序的内置插件；此内置插件暂不支持本地 ZIP 覆盖，请使用完整程序更新。"));
     }
     let summary = PackageSummary {
         id: id.into(), name: text_field(m, "name")?.into(), version: text_field(m, "version")?.into(),
@@ -149,6 +185,28 @@ mod tests {
         let app = root.path().join("app");
         commit(&app, candidate).unwrap();
         assert_eq!(fs::read(app.join("plugin-staging").join(format!("{id}.dkplugin"))).unwrap(), raw);
+    }
+
+    #[test]
+    fn only_exact_bundled_dkts_identity_routes_native_picker_to_official_verification() {
+        let ids=BTreeSet::from(["com.dkts.keithley-4200".to_owned(),"org.example.bundle".to_owned()]);
+        let pkg=|id|plugin_zip::PluginZip{
+            manifest:serde_json::json!({"id":id,"name":"Test","version":"0.8.259","apiVersion":"1.19.0"}),
+            files:Default::default(),
+        };
+        // Routing is not installing or trusting: all other readers still deny
+        // this exact bundled identity, and the original ZIP goes to signature verification.
+        let raw=vec![1,2,3];
+        assert!(matches!(classify_decoded(raw.clone(),pkg("com.dkts.keithley-4200"),&ids).unwrap(),
+            PreparedInstall::OfficialDkts(bytes) if bytes==raw));
+        assert!(verify_decoded(vec![],pkg("com.dkts.keithley-4200"),&ids).is_err());
+        for id in ["COM.DKTS.KEITHLEY-4200","com.dkds.keithley-4200","builtin.other","org.example.bundle"] {
+            assert!(classify_decoded(vec![],pkg(id),&ids).is_err(),"{id}");
+        }
+        // Canonical DKTS on a host without the bundled plugin remains the
+        // existing external plugin install path, not the dedicated updater.
+        assert!(matches!(classify_decoded(vec![],pkg("com.dkts.keithley-4200"),&BTreeSet::new()).unwrap(),
+            PreparedInstall::External(_)));
     }
 
     #[cfg(unix)]

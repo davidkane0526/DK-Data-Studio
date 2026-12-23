@@ -20,6 +20,25 @@ pub async fn official_dkts_plugin(app:AppHandle,window:WebviewWindow,request:Req
     { let _=(app,request); Err("此宿主未配置 DKTS 官方插件更新。".into()) }
 }
 
+// Capture before displaying the local picker; never substitute a later
+// document generation after a chooser or network request.
+pub(crate) fn local_install_generation(app:&AppHandle)->Option<u64> {
+    #[cfg(all(windows,target_arch="x86_64",feature="preview-updater"))]
+    return crate::preview_update::host_document_generation(app);
+    #[cfg(not(all(windows,target_arch="x86_64",feature="preview-updater")))]
+    { let _=app; None }
+}
+
+// Native bytes only, from the same trusted local ZIP picker. This is not a
+// renderer command and accepts no URL, arbitrary path, or manifest override.
+pub(crate) async fn install_local(app:AppHandle,window:WebviewWindow,generation:Option<u64>,bytes:Vec<u8>)
+    -> Result<Option<Value>,String> {
+    #[cfg(all(windows,target_arch="x86_64",feature="preview-updater"))]
+    return signed::install_local(app,window,generation,bytes).await;
+    #[cfg(not(all(windows,target_arch="x86_64",feature="preview-updater")))]
+    { let _=(app,window,generation,bytes); Err("此宿主未配置 DKTS 官方插件更新，请使用正式 DKTS 桌面版。".into()) }
+}
+
 #[cfg(all(windows,target_arch="x86_64",feature="preview-updater"))]
 pub use signed::State;
 
@@ -458,6 +477,16 @@ mod signed {
                 ("packageFormat",json!(1)),("extra",json!(true))
             ]{let mut bad=row.clone();bad[key]=value;assert!(parse_index(&bytes(&bad)).is_err(),"{key}");}
         }
+        #[test]fn local_same_bundled_version_is_noop_and_older_release_cannot_install(){
+            let row=parse_index(&bytes(&fixture())).unwrap();
+            let mut host=HostVersion{plugin:version("0.8.259").unwrap(),core:version("3.72.86").unwrap()};
+            let state=Selection::default();
+            assert!(local_notice(&row,&host,&state,"bad-key").unwrap().unwrap().contains("无需重复安装"));
+            host.plugin=version("0.8.260").unwrap();
+            assert!(local_notice(&row,&host,&state,"bad-key").is_err());
+            host.plugin=version("0.8.258").unwrap();
+            assert!(local_notice(&row,&host,&state,"bad-key").unwrap().is_none());
+        }
         #[test]fn stale_native_document_cannot_publish_a_prepared_update(){
             let folder=tempfile::tempdir().unwrap();
             save_locked(folder.path(),&Selection::default()).unwrap();
@@ -519,6 +548,83 @@ mod signed {
         }
         Ok(())
     }
+    fn local_notice(row:&Index,floor:&HostVersion,selected:&Selection,key:&str)->Result<Option<String>,String>{
+        let requested=version(&row.version).ok_or("官方插件版本无效。")?;
+        if requested<floor.plugin {
+            return Err(format!("所选插件 v{} 低于发行版内置版本 v{}，不需要覆盖安装。",row.version,floor.plugin));
+        }
+        if requested==floor.plugin {
+            return Ok(Some(format!("官方插件 v{} 与发行版内置版本相同，无需重复安装；现有插件状态不变。",row.version)));
+        }
+        if let Some((current,_))=selected.selected.as_ref().and_then(|record|record.verify(key,floor).ok()) {
+            if current.version==row.version && current.sha256==row.sha256 {
+                return Ok(Some(format!("官方插件 v{} 已保存在本机，无需重复安装。若尚未生效，请重启程序。",row.version)));
+            }
+        }
+        Ok(None)
+    }
+
+    async fn review_install(app:AppHandle,window:WebviewWindow,generation:u64,base:PathBuf,key:String,
+        floor:HostVersion,index:Vec<u8>,signature:String,row:Index,bytes:Vec<u8>,local:bool)
+        -> Result<Value,String> {
+        native_document(&app,&window,generation)?;
+        check_core(&row,&floor)?;
+        let host=app.clone();
+        let (row,record)=tauri::async_runtime::spawn_blocking(move||{
+            let zip=verify_zip(&row,&bytes).map_err(|error|if local {
+                format!("所选 ZIP 与当前 DKTS 官方签名发布不一致：{error}。请下载当前官方包或使用插件的检查更新。")
+            } else {error})?;
+            compatible_top(&host,&zip)?;
+            Ok::<_,String>((row,Record{index:STANDARD.encode(index),signature,archive:STANDARD.encode(bytes)}))
+        }).await.map_err(|_|"不能校验官方插件更新。")??;
+        let gate=app.state::<State>();
+        let _serial=gate.mutation.lock().await;
+        native_document(&app,&window,generation)?;
+        if local {
+            // Handle exact already-present release identities as no-op before
+            // asking to install. No version floor, watermark or file is changed.
+            let notice_base=base.clone();
+            let notice_row=row.clone();
+            let notice_key=key.clone();
+            let notice_floor=HostVersion{plugin:floor.plugin.clone(),core:floor.core.clone()};
+            let notice=tauri::async_runtime::spawn_blocking(move||local_notice(&notice_row,&notice_floor,&read(&notice_base)?,&notice_key))
+                .await.map_err(|_|"不能核对本机官方插件版本。")??;
+            native_document(&app,&window,generation)?;
+            if let Some(notice)=notice {
+                app.dialog().message(notice).parent(&window).title("无需安装官方 DKTS 插件")
+                    .kind(MessageDialogKind::Info).blocking_show();
+                return Ok(json!({"unchanged":true}));
+            }
+        }
+        let review=format!("已验证 DKTS 官方发布的插件 v{}。重启后生效，当前测量和工程不会改变。",row.version);
+        if !app.dialog().message(review).parent(&window).title("安装官方 DKTS 插件更新")
+            .kind(MessageDialogKind::Info).buttons(MessageDialogButtons::OkCancel).blocking_show(){
+            return Ok(json!({"cancelled":true}));
+        }
+        native_document(&app,&window,generation)?;
+        let host=app.clone();
+        tauri::async_runtime::spawn_blocking(move||{
+            native_document(&host,&window,generation)?;
+            install(&base,&key,&floor,&row,record,||native_document(&host,&window,generation))
+        }).await.map_err(|_|"不能保存官方插件更新。")?
+    }
+
+    pub(super) async fn install_local(app:AppHandle,window:WebviewWindow,generation:Option<u64>,bytes:Vec<u8>)
+        -> Result<Option<Value>,String> {
+        let generation=generation.ok_or("没有可用的 DKTS 主窗口，请重新选择插件 ZIP。")?;
+        native_document(&app,&window,generation)?;
+        let setup=app.clone();
+        let (base,key,floor)=tauri::async_runtime::spawn_blocking(move||configured(&setup)).await
+            .map_err(|_|"不能读取官方插件配置。")??;
+        native_document(&app,&window,generation)?;
+        // Only the existing pinned URL and trusted signing key. No ZIP-supplied
+        // metadata can select a URL, version or digest.
+        let (index,signature,row)=latest(&client()?,&key).await?;
+        native_document(&app,&window,generation)?;
+        let result=review_install(app,window,generation,base,key,floor,index,signature,row,bytes,true).await?;
+        if result["cancelled"]==true || result["unchanged"]==true {Ok(None)} else {Ok(Some(result))}
+    }
+
     pub async fn dispatch(app:AppHandle,window:WebviewWindow,request:Request)->Result<Value,String>{
         let generation=crate::preview_update::host_document_generation(&app).ok_or("没有可用的 DKTS 主窗口。")?;
         native_document(&app,&window,generation)?;
@@ -552,25 +658,7 @@ mod signed {
                 }
                 let bytes=fetch(&http,&row.url,row.bytes).await?;
                 native_document(&app,&window,generation)?;
-                let host=app.clone();
-                let (row,record)=tauri::async_runtime::spawn_blocking(move||{
-                    compatible_top(&host,&verify_zip(&row,&bytes)?)?;
-                    Ok::<_,String>((row,Record{index:STANDARD.encode(index),signature,archive:STANDARD.encode(bytes)}))
-                }).await.map_err(|_|"不能校验官方插件更新。")??;
-                let gate=app.state::<State>();
-                let _serial=gate.mutation.lock().await;
-                native_document(&app,&window,generation)?;
-                let review=format!("已验证 DKTS 官方发布的插件 v{}。重启后生效，当前测量和工程不会改变。",row.version);
-                if !app.dialog().message(review).parent(&window).title("安装官方 DKTS 插件更新")
-                    .kind(MessageDialogKind::Info).buttons(MessageDialogButtons::OkCancel).blocking_show(){
-                    return Ok(json!({"cancelled":true}));
-                }
-                native_document(&app,&window,generation)?;
-                let host=app.clone();
-                tauri::async_runtime::spawn_blocking(move||{
-                    native_document(&host,&window,generation)?;
-                    install(&base,&key,&floor,&row,record,||native_document(&host,&window,generation))
-                }).await.map_err(|_|"不能保存官方插件更新。")?
+                review_install(app,window,generation,base,key,floor,index,signature,row,bytes,false).await
             }
             Request::Settle{version,keep}=>{
                 let gate=app.state::<State>();

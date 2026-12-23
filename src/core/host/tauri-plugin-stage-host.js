@@ -99,6 +99,12 @@
   }
   async function finishPackageInstall(pkg,core){
     if(!pkg)return null;
+    if(pkg.requiresRestart===true&&pkg.installationKind==='override'){
+      if(!supportsDkts()||typeof pkg.pendingVersion!=='string'||!/^\d+\.\d+\.\d+$/.test(pkg.pendingVersion))throw Error('官方插件更新回复无效。');
+      const def=core.definitionById(dkts);
+      const current=def?core.pluginStateRow(def):{id:dkts,name:'DKTS 4200A',pluginType:'workbench',source:'builtin'};
+      return {...current,pendingVersion:pkg.pendingVersion,requiresRestart:true,installationKind:'override'};
+    }
     if(pkg.restartRequired===true)return {pendingVersion:pkg.pendingVersion,requiresRestart:true,installationKind:'external'};
     const id=pkg.manifest?.id;
     try{

@@ -47,12 +47,13 @@ pub async fn plugin_zip_stage(
 #[tauri::command]
 pub async fn plugin_zip_install(
     app: AppHandle, window: WebviewWindow, picker: State<'_, PackagePickerBusy>,
-) -> Result<Option<InstallResult>, String> {
+) -> Result<Option<serde_json::Value>, String> {
     local_main(&window)?;
     if !cfg!(windows) { return Err("插件 ZIP 安装目前仅在 Windows Tauri 预览开放。".into()); }
     let flag = &picker.inner().0;
     if flag.swap(true, Ordering::AcqRel) { return Err("插件 ZIP 选择窗口已经打开。".into()); }
     let _guard = Guard(flag);
+    let owner_generation=crate::official_dkts_plugin::local_install_generation(&app);
     let pick=app.dialog().file().set_parent(&window).set_title("安装本地 DKDS 插件 ZIP")
         .add_filter("DKDS Format 2 ZIP", &["dkplugin","zip"]).blocking_pick_file();
     let Some(pick)=pick else { return Ok(None); };
@@ -60,10 +61,16 @@ pub async fn plugin_zip_install(
     let path=pick.into_path().map_err(|_| "请选择本地 ZIP 文件。".to_owned())?;
     let builtins=BUNDLED_IDS.lines().map(String::from).collect::<BTreeSet<_>>();
     let candidates_for= builtins.clone();
-    let candidate=tauri::async_runtime::spawn_blocking(move || plugin_stage::prepare(&path,&candidates_for))
+    let candidate=tauri::async_runtime::spawn_blocking(move || plugin_stage::prepare_install(&path,&candidates_for))
         .await.map_err(|_| "检查插件 ZIP 时出错。".to_owned())??;
     local_main(&window)?;
-    install_reviewed(app, window, candidate, builtins, || Ok(())).await
+    match candidate {
+        plugin_stage::PreparedInstall::OfficialDkts(bytes)=>
+            crate::official_dkts_plugin::install_local(app,window,owner_generation,bytes).await,
+        plugin_stage::PreparedInstall::External(candidate)=>
+            install_reviewed(app,window,candidate,builtins,||Ok(())).await
+                .and_then(|result|result.map(serde_json::to_value).transpose().map_err(|_|"不能返回插件安装结果。".into())),
+    }
 }
 
 pub(crate) async fn install_reviewed<F>(

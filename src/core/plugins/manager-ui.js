@@ -316,7 +316,7 @@
     const installBtn=$('#pluginManagerInstallBtn');if(installBtn){
       const stage=!!window.DKDSTauriPluginStageHost;
       installBtn.disabled=!installSupported&&!stage;
-      if(stage){installBtn.textContent='安装 / 更新 ZIP';installBtn.dataset.dkdsTooltip='安装或更新外部 ZIP 插件';}
+      if(stage){installBtn.textContent='安装 / 更新 ZIP';installBtn.dataset.dkdsTooltip=window.DKDSTauriPluginStageHost.officialDkts?'安装或更新外部 ZIP，也可验证并安装正式 DKTS 插件更新':'安装或更新外部 ZIP 插件';}
       else installBtn.dataset.dkdsTooltip=installSupported?'安装 ZIP 插件包（.dkplugin）':'当前运行环境不允许安装可执行插件包';
     }
     const folderSupported=window.DKDSPlugins?.external?.folderAvailable?.()===true;
@@ -325,7 +325,11 @@
     const note=$('#pluginManagerNote');
     if(note)note.innerHTML=externalErrors.length
       ? `<strong>本地插件加载警告：</strong>${externalErrors.map(row=>`${escapeHtml(row.file)}：${escapeHtml(row.error)}`).join('<br>')}`
-      : '发行版内置插件是可回退的基线；安装<strong>同 ID、版本更高</strong>的 <code>.dkplugin</code> 会建立本地更新层，重启后生效，并可随时恢复内置版本。普通外部插件仍可直接安装、更新与卸载。';
+      : window.DKDSTauriPluginStageHost
+        ? (window.DKDSTauriPluginStageHost.officialDkts
+          ? '正式 DKTS 插件可通过检查更新或选择当前官方签名发布的 <code>.dkplugin</code> 建立可回退的更新层，重启后生效。其他内置插件请随程序更新；普通外部插件可直接安装、更新与卸载。'
+          : '普通外部插件可直接安装、更新与卸载。其他内置插件请随程序更新。')
+        : '发行版内置插件是可回退的基线；安装<strong>同 ID、版本更高</strong>的 <code>.dkplugin</code> 会建立本地更新层，重启后生效，并可随时恢复内置版本。普通外部插件仍可直接安装、更新与卸载。';
     const readResourceStatus=window.electronAPI?.pluginResourceStatus||window.DKDSTauriPluginStageHost?.resourceStatus;
     if(note&&typeof readResourceStatus==='function'){
       const base=note.innerHTML;

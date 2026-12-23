@@ -73,3 +73,26 @@ test('unready list is bounded; other native errors and all mutating calls are ne
  assert.equal(ops.calls.length,3);
  assert.deepEqual(ops.delays,[]);
 });
+
+
+test('trusted native ZIP picker reports official update pending without activating scripts',async()=>{
+ const click={type:'click',currentTarget:{id:'pluginManagerInstallBtn'},isTrusted:true};
+ const result={pendingVersion:'0.8.259',requiresRestart:true,installationKind:'override'};
+ const existing={id:ID,name:'4200A',pluginType:'workbench',version:'0.8.258'};
+ const core={definitionById(id){assert.equal(id,ID);return existing;},pluginStateRow(def){return def;},
+   loadExternalEntries(){assert.fail('must not load official update before restart');}};
+ const {adapter,calls}=setup(bundle,async(command,args)=>{
+   assert.equal(command,'plugin_zip_install');assert.equal(args,undefined);return result;
+ });
+ assert.equal(await adapter.finishInstall({...click,isTrusted:false},core),null);
+ assert.deepEqual(calls,[]);
+ const pending=await adapter.finishInstall(click,core);
+ assert.equal(pending.id,ID);assert.equal(pending.version,'0.8.258');
+ assert.equal(pending.pendingVersion,result.pendingVersion);assert.equal(pending.requiresRestart,true);
+ assert.equal(pending.installationKind,'override');
+ assert.equal(calls.length,1);
+ const separate=setup([],async()=>result);
+ await assert.rejects(separate.adapter.finishInstall(click,core),/官方插件更新回复无效/);
+ const cancelled=setup(bundle,async()=>null);
+ assert.equal(await cancelled.adapter.finishInstall(click,core),null);
+});
