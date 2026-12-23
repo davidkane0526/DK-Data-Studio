@@ -48,13 +48,17 @@ impl Plan {
 struct Loaded { token: String, digest: String, declared: BTreeSet<String>, package: Package }
 
 #[derive(Default)]
-struct Session { rows: BTreeMap<String, Loaded>, errors: Option<Vec<EntryError>>, document_token: Option<String>, hot: Option<HotTrial>, top_fixture: Option<TopFixtureTrial> }
+struct Session { rows: BTreeMap<String, Loaded>, errors: Option<Vec<EntryError>>, document_token: Option<String>, hot: Option<HotTrial>, top_fixture: Option<TopFixtureTrial>, #[cfg(all(windows,feature="top-ci"))] main_fixture:Option<MainFixtureTrial> }
 
 struct TopFixtureTrial {
     ticket:String,
     previous_digest:String,
     candidate:Loaded,
     _store_lock:fs::File,
+}
+#[cfg(all(windows,feature="top-ci"))]
+struct MainFixtureTrial{
+    previous_digest:String,candidate:Loaded,visible:bool,selector_published:bool,_store_lock:fs::File,
 }
 struct HotTrial {
     ticket: String,
@@ -105,6 +109,14 @@ impl InstalledPlugins {
             |b| b.is_ascii_alphanumeric() || matches!(b, b'/' | b'.' | b'-' | b'_'),
         ) { return None; }
         let session = self.0.lock().ok()?;
+        #[cfg(all(windows,feature="top-ci"))]
+        if let Some(trial)=session.main_fixture.as_ref().filter(|t|t.visible){
+            if trial.candidate.token==token && trial.candidate.declared.contains(name){
+                return trial.candidate.package.files.get(name).cloned();
+            }
+            // A reloaded renderer must not obtain the superseded main package.
+            if session.rows.get("org.dkds.fixture.mainhot").is_some_and(|old|old.token==token){return None;}
+        }
         let p = session.rows.values().chain(session.hot.iter().map(|trial| &trial.candidate))
             .find(|p| p.token == token && p.declared.contains(name))?;
         p.package.files.get(name).cloned()
@@ -151,8 +163,13 @@ impl InstalledPlugins {
 
     pub fn list(&self, app_dir: &Path, builtins: &BTreeSet<String>) -> Result<Catalog, String> {
         let session=self.catalog_session(app_dir,builtins)?;
-        Ok(Catalog { packages:session.rows.values().map(|p|p.package.clone()).collect(),
-            errors:session.errors.clone().unwrap_or_default() })
+        let mut packages=session.rows.values().map(|p|p.package.clone()).collect::<Vec<_>>();
+        #[cfg(all(windows,feature="top-ci"))]
+        if let Some(trial)=session.main_fixture.as_ref().filter(|t|t.visible){
+            let row=packages.iter_mut().find(|p|p.manifest["id"]=="org.dkds.fixture.mainhot").ok_or("Missing previous main fixture package")?;
+            *row=trial.candidate.package.clone();
+        }
+        Ok(Catalog { packages,errors:session.errors.clone().unwrap_or_default() })
     }
 
     // Host-owned recipe lookup only, not a renderer command or general asset path.
@@ -189,6 +206,8 @@ impl InstalledPlugins {
     pub fn install(&self, app_dir: &Path, candidate: Candidate, builtins: &BTreeSet<String>, approved: &Plan) -> Result<InstallResult, String> {
         self.list(app_dir,builtins)?;
         let mut session = self.lock()?;
+        #[cfg(all(windows,feature="top-ci"))]
+        if session.main_fixture.is_some(){return Err("Main fixture update holds plugin lifecycle".into());}
         let root = create_store(app_dir)?;
         let _lock = plugin_revision::lock(&root)?;
         let actual = plan(&root,&candidate,builtins)?;
@@ -346,6 +365,74 @@ impl InstalledPlugins {
         Ok(())
     }
 
+    #[cfg(all(windows,feature="top-ci"))]
+    pub fn main_fixture_begin(&self,app_dir:&Path,builtins:&BTreeSet<String>,next:Candidate)->Result<(String,String,String),String>{
+        const ID:&str="org.dkds.fixture.mainhot";
+        if !crate::main_hot_fixture::selected(){return Err("Main hot fixture denied".into());}
+        let mut session=self.catalog_session(app_dir,builtins)?;
+        if session.hot.is_some()||session.top_fixture.is_some()||session.main_fixture.is_some(){return Err("Competing plugin update".into());}
+        let previous=session.rows.get(ID).ok_or("Old main fixture missing")?;
+        let manifest=&next.files().manifest;
+        if next.summary().id!=ID||previous.package.manifest["version"]!="1.0.0"||next.summary().version!="1.1.0"||
+            manifest["workspace"]!=previous.package.manifest["workspace"]||
+            manifest["window"]!=previous.package.manifest["window"]||manifest["tasks"]!=previous.package.manifest["tasks"]||
+            manifest["pluginDependencies"]!=previous.package.manifest["pluginDependencies"]{
+            return Err("Main fixture immutable scope changed".into());
+        }
+        let previous_digest=previous.digest.clone();
+        let root=create_store(app_dir)?;
+        let store_lock=plugin_revision::lock(&root)?;
+        let dir=root.join(ID);
+        let old=plugin_revision::read(&dir,ID,builtins)?.ok_or("Old main selector missing")?;
+        if old.summary().sha256!=previous_digest{return Err("Old main selector changed".into());}
+        let candidate=checked(next.summary(),next.files().clone(),builtins,&session.rows.keys().cloned().collect())?;
+        plugin_revision::retain(&dir,&next,builtins)?;
+        let result=(previous_digest.clone(),candidate.digest.clone(),candidate.package.manifest["version"].as_str().ok_or("Candidate version missing")?.to_owned());
+        session.main_fixture=Some(MainFixtureTrial{previous_digest,candidate,visible:false,selector_published:false,_store_lock:store_lock});
+        Ok(result)
+    }
+    #[cfg(all(windows,feature="top-ci"))]
+    pub fn main_fixture_visibility(&self,visible:bool)->Result<(),String>{
+        let mut state=self.lock()?;let trial=state.main_fixture.as_mut().ok_or("Main fixture trial absent")?;
+        trial.visible=visible;Ok(())
+    }
+    #[cfg(all(windows,feature="top-ci"))]
+    pub fn main_fixture_selected(&self,app_dir:&Path,builtins:&BTreeSet<String>)->Result<String,String>{
+        let session=self.lock()?;
+        let trial=session.main_fixture.as_ref().ok_or("Main fixture trial absent")?;
+        let dir=app_dir.join(STORE).join("org.dkds.fixture.mainhot");
+        let c=plugin_revision::read(&dir,"org.dkds.fixture.mainhot",builtins)?.ok_or("Main fixture selector missing")?;
+        if c.summary().sha256!=trial.previous_digest&&c.summary().sha256!=trial.candidate.digest{return Err("Unexpected main fixture selector".into());}
+        Ok(c.summary().sha256.clone())
+    }
+    #[cfg(all(windows,feature="top-ci"))]
+    pub fn main_fixture_publish(&self,app_dir:&Path,builtins:&BTreeSet<String>,keep:bool)->Result<String,String>{
+        const ID:&str="org.dkds.fixture.mainhot";
+        let mut state=self.lock()?;let trial=state.main_fixture.as_mut().ok_or("Main fixture trial absent")?;
+        let dir=app_dir.join(STORE).join(ID);
+        let old=plugin_revision::read(&dir,ID,builtins)?.ok_or("Main fixture selector missing")?;
+        let expected=if trial.selector_published{&trial.candidate.digest}else{&trial.previous_digest};
+        if old.summary().sha256!=*expected{return Err("Main fixture selector changed".into());}
+        let target=if keep{&trial.candidate.digest}else{&trial.previous_digest};
+        if keep&&!trial.visible{return Err("Main fixture candidate not visible to exact reload".into());}
+        let next=plugin_revision::locked_revision(&dir,ID,target,builtins)?;
+        plugin_revision::select(&dir,Some(&next),builtins)?;
+        trial.selector_published=keep;Ok(next.summary().sha256.clone())
+    }
+    #[cfg(all(windows,feature="top-ci"))]
+    pub fn main_fixture_finish(&self,app_dir:&Path,builtins:&BTreeSet<String>,keep:bool)->Result<(),String>{
+        const ID:&str="org.dkds.fixture.mainhot";
+        let mut state=self.lock()?;let trial=state.main_fixture.as_ref().ok_or("Main fixture trial absent")?;
+        let dir=app_dir.join(STORE).join(ID);
+        let selected=plugin_revision::read(&dir,ID,builtins)?.ok_or("Main fixture selector missing")?;
+        if keep!=trial.selector_published||selected.summary().sha256!=*(if keep{&trial.candidate.digest}else{&trial.previous_digest}){
+            return Err("Main fixture final selector mismatch".into());
+        }
+        let trial=state.main_fixture.take().expect("same lock");
+        if keep{state.rows.insert(ID.into(),trial.candidate);}
+        Ok(())
+    }
+
     pub fn invalidate_hot(&self) {
         if let Ok(mut session)=self.lock() { session.document_token=None; session.hot=None; session.top_fixture=None; }
     }
@@ -354,6 +441,8 @@ impl InstalledPlugins {
     pub fn with_update_idle<T>(&self,f:impl FnOnce()->Result<T,String>)->Result<T,String>{
         let session=self.0.try_lock().map_err(|_|"插件正在更新。".to_owned())?;
         if session.hot.is_some()||session.top_fixture.is_some(){return Err("插件正在热更新。".into());}
+        #[cfg(all(windows,feature="top-ci"))]
+        if session.main_fixture.is_some(){return Err("Main fixture update holds plugin lifecycle".into());}
         f()
     }
 

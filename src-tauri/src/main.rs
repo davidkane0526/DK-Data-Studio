@@ -72,6 +72,7 @@ mod activity_hot_owner;
 mod activity_hot_candidate;
 #[cfg(any(test, feature = "top-ci"))]
 mod main_hot_transaction;
+mod main_hot_fixture;
 mod activity_windows;
 mod external_activity;
 mod device_fixture;
@@ -126,6 +127,8 @@ fn local_main(window: &WebviewWindow) -> Result<(), String> {
     if window.label() != "main" || !local || url.path() != "/src/index.html" {
         return Err("Project access is limited to the bundled main window.".into());
     }
+    #[cfg(all(windows,feature="top-ci"))]
+    if main_hot_fixture::rights_denied(window.app_handle(),window){return Err("Main hot staged or preview owner has no native data/device rights".into());}
     Ok(())
 }
 
@@ -314,6 +317,7 @@ fn main() {
         })
         .manage(plugin_stage_ipc::PackagePickerBusy::default())
         .manage(activity_windows::ActivityWindows::default())
+        .manage(main_hot_fixture::Host::default())
         .manage(activity_observation::Broker::default())
         .manage(activity_presentation_action::Broker::default())
         .manage(Projects::default())
@@ -328,6 +332,8 @@ fn main() {
                 webview.state::<activity_presentation_action::Broker>().invalidate();
             }
             if webview.label() == "main" && matches!(payload.event(), tauri::webview::PageLoadEvent::Started) {
+                #[cfg(all(windows,feature="top-ci"))]
+                main_hot_fixture::page_started(webview.app_handle(),webview.label(),payload.url());
                 if payload.url().path() == "/src/index.html" {
                     webview.state::<main_window_chrome::StartupChrome>().mark_document_start();
                 }
@@ -423,6 +429,10 @@ fn main() {
                             include_str!("../../scripts/smoke-tauri-authoring-worker.js")))
                             .expect("launch isolated authored Worker fixture");
                     }
+                    return;
+                }
+                if phase=="native-main-hot-proof" {
+                    if webview.label()=="main" {webview.eval(include_str!("../../scripts/smoke-tauri-main-hot.js")).expect("launch main hot fixture");}
                     return;
                 }
                 if phase=="native-top-hot-registry-proof" {
@@ -532,7 +542,7 @@ fn main() {
             plugin_authoring_ipc::plugin_authoring_preflight, plugin_authoring_ipc::plugin_authoring_select_source,
             plugin_authoring_ipc::plugin_js_draft_stage, plugin_authoring_ipc::plugin_js_draft_export,
             plugin_authoring_ipc::plugin_authoring_build, plugin_authoring_ipc::plugin_authoring_export, plugin_authoring_ipc::plugin_authoring_install,
-            window_catalog::activity_window_catalog, top_fixture_report, plugin_stage_ipc::plugin_zip_stage,
+            window_catalog::activity_window_catalog, top_fixture_report, main_hot_fixture::main_hot_fixture_rpc, plugin_stage_ipc::plugin_zip_stage,
             official_dkts_plugin::official_dkts_plugin,
             plugin_stage_ipc::plugin_zip_install, plugin_stage_ipc::plugin_zip_list, plugin_hot_ipc::plugin_hot_scope, plugin_hot_ipc::plugin_hot_begin, plugin_hot_ipc::plugin_hot_finish, plugin_resource::plugin_resource_status, plugin_stage_ipc::plugin_zip_uninstall, plugin_stage_ipc::plugin_zip_open_folder, plugin_export::plugin_zip_export, algorithm_catalog::plugin_algorithm_manifest_catalog,
             activity_windows::activity_window_open, activity_windows::activity_window_bootstrap,

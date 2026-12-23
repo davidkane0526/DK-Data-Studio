@@ -139,7 +139,11 @@ pub async fn plugin_zip_uninstall(
 
 #[tauri::command]
 pub async fn plugin_zip_list(app: AppHandle, window: WebviewWindow) -> Result<crate::plugin_install::Catalog,String> {
-    local_main(&window)?;
+    #[cfg(all(windows,feature="top-ci"))]
+    let fixture_catalog=crate::main_hot_fixture::allowed_catalog(&app,&window);
+    #[cfg(not(all(windows,feature="top-ci")))]
+    let fixture_catalog=false;
+    if !fixture_catalog{local_main(&window)?;}
     if !cfg!(windows) {return Ok(crate::plugin_install::Catalog::default());}
     let dir=installed_dir(&app)?;
     tauri::async_runtime::spawn_blocking(move || {
@@ -214,6 +218,12 @@ pub fn seed_ci_zip(app:&AppHandle) -> Result<(),Box<dyn std::error::Error>> {
             && std::env::var("RUNNER_ENVIRONMENT").as_deref()==Ok("github-hosted")
             && app.config().identifier=="com.dk.datastudio.tauripreview" => {
             let candidate=fixture(include_str!("../../tests/fixtures/tauri-format2-hot-owner-sample.b64"))?;
+            state.install(&dir,candidate,&known,&Plan::New)?;
+        },
+        #[cfg(windows)]
+        "native-main-hot-proof" if crate::main_hot_fixture::selected() && app.config().identifier=="com.dk.datastudio.tauripreview" => {
+            let candidate=plugin_stage::prepare(&dir.join("main-hot-original.dkplugin"),&known)?;
+            if candidate.summary().id!="org.dkds.fixture.mainhot"||candidate.summary().version!="1.0.0"{return Err("Unexpected main fixture package".into());}
             state.install(&dir,candidate,&known,&Plan::New)?;
         },
         #[cfg(windows)]

@@ -78,6 +78,13 @@ try{
   }
   for(const name of ['src/generated/runtime/app.js','src/generated/plugin-index.js','src/core/host/tauri-project-host.js','src/core/host/tauri-data-host.js','src/core/host/tauri-close-host.js','src/core/host/tauri-preview-update-host.js','src/core/host/tauri-main-window-chrome.js','src/core/host/tauri-export-host.js','src/core/host/tauri-clipboard-host.js','src/core/host/tauri-appearance-host.js'])
     if(!fs.statSync(path.join(temp,name)).isFile())throw Error('Missing staged renderer '+name);
+  // Deliberately minimal hosted fixture only: every active executable must
+  // explicitly cooperate. Do not suppress real builtin leases in a normal build.
+  if(process.env.DKDS_MAIN_HOT_FIXTURE_MINIMAL==='1'){
+    if(process.platform!=='win32'||process.env.GITHUB_ACTIONS!=='true'||process.env.RUNNER_ENVIRONMENT!=='github-hosted'||process.env.DKDS_TAURI_TOP_PREVIEW!=='1')throw Error('Main hot fixture requires isolated hosted Windows TOP build');
+    const meta={schema:1,appVersion:String(JSON.parse(fs.readFileSync(path.join(root,'package.json'))).version),count:0,catalogDigest:createHash('sha256').update('[]').digest('hex')};
+    fs.writeFileSync(path.join(temp,'src/generated/plugin-index.js'),'// Hosted minimal main-hot fixture, not a product catalog\nObject.defineProperty(window,"DKDS_EXTERNAL_UPGRADES",{value:Object.freeze([])});\nwindow.DKDS_BUILTIN_PLUGIN_INDEX_META=Object.freeze('+JSON.stringify(meta)+');\nwindow.DKDS_BUILTIN_PLUGINS=[];window.DKDS_BUILTIN_PLUGIN_ENTRIES=[];\n');
+  }
   stageBuiltinWindowCatalog(root,temp,dist);
   stageBuiltinPluginExports(root,temp,dist);
   const seal=path.join(temp,'tauri-sdk-export.sha256');

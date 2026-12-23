@@ -4,6 +4,8 @@ use serde_json::Value;
 use tauri::{Manager,WebviewWindow};
 
 fn scope(window:&WebviewWindow)->Result<String,String>{
+    #[cfg(all(windows,feature="top-ci"))]
+    if crate::main_hot_fixture::rights_denied(window.app_handle(),window){return Err("Main hot staged or preview owner has no native data/device rights".into());}
     if !cfg!(windows){return Err("Native TCP is currently available on Windows.".into());}
     if window.label()=="main"{local_main(window)?;}else{crate::activity_windows::validate_tcp_child(window)?;}
     // Capability IDs are random and issued by this one host process. Main and
