@@ -43,6 +43,9 @@ pub(crate) async fn install_local(app:AppHandle,window:WebviewWindow,generation:
 pub use signed::State;
 
 #[cfg(all(windows,target_arch="x86_64",feature="preview-updater"))]
+pub(crate) use signed::{MainHotPin, pin_main_hot, verify_main_hot_pin, MainHotSelector,SignedMainSelector};
+
+#[cfg(all(windows,target_arch="x86_64",feature="preview-updater"))]
 pub fn script(app:&AppHandle,label:&str,path:&str)->Option<String>{
     signed::script(app,label,path)
 }
@@ -105,7 +108,7 @@ mod signed {
         schema:String,id:String,version:String,api_version:String,package_format:u8,bytes:usize,
         sha256:String,file:String,url:String,commit:String,published_at:String,minimum_core_version:String,
     }
-    #[derive(Deserialize,Serialize)]
+    #[derive(Clone,PartialEq,Eq,Deserialize,Serialize)]
     #[serde(deny_unknown_fields)]
     struct Record { index:String,signature:String,archive:String }
     #[derive(Deserialize,Serialize)]
@@ -125,7 +128,7 @@ mod signed {
     struct HostVersion { plugin:Version,core:Version }
     struct Loaded { package:Package, digest:String, trial:bool }
     #[derive(Default)]
-    struct Session { checked:bool,loaded:Option<Loaded>,fallback:Option<&'static str> }
+    struct Session { checked:bool,loaded:Option<Loaded>,fallback:Option<&'static str>,hot_ticket:Option<String> }
     #[derive(Default)]
     pub struct State { session:Mutex<Session>, mutation:tokio::sync::Mutex<()> }
 
@@ -239,7 +242,7 @@ mod signed {
         let (_,_,floor)=configured(app).ok()?;
         let state=app.state::<State>();
         let session=state.session.lock().ok()?;
-        if !session.checked||session.loaded.as_ref().is_some_and(|row|row.trial){return None;}
+        if !session.checked||session.hot_ticket.is_some()||session.loaded.as_ref().is_some_and(|row|row.trial){return None;}
         let v=match &session.loaded{Some(row)=>version(row.package.manifest["version"].as_str()?)?,None=>floor.plugin};
         Some([u16::try_from(v.major).ok()?,u16::try_from(v.minor).ok()?,u16::try_from(v.patch).ok()?])
     }
@@ -282,9 +285,10 @@ mod signed {
             s.checked=true;
         }
         Ok(json!({"packages":s.loaded.iter().map(|r|&r.package).collect::<Vec<_>>(),
-            "trialIds":if s.loaded.as_ref().is_some_and(|r|r.trial){vec![ID]}else{vec![]},
+            "trialIds":if s.hot_ticket.is_none()&&s.loaded.as_ref().is_some_and(|r|r.trial){vec![ID]}else{vec![]},
             "fallback":s.fallback}))
     }
+    include!("official_dkts_main_hot.rs");
     fn route<'a>(package:&Package,path:&'a str)->Option<&'a str>{
         let name=path.strip_prefix(package.script_base.strip_prefix(crate::external_activity::ORIGIN)?)?;
         let declared=package.manifest["entry"].as_str()==Some(name)||
@@ -304,7 +308,7 @@ mod signed {
         let state=app.state::<State>();
         let session=state.session.lock().map_err(|_|"官方 DKTS 插件状态不可用。")?;
         let Some(loaded)=session.loaded.as_ref() else {return Ok(None);};
-        if loaded.trial {return Err("DKTS 正在确认更新后的首次启动，确认完成后可打开独立窗口。".into());}
+        if loaded.trial||session.hot_ticket.is_some() {return Err("DKTS 正在确认更新后的首次启动，确认完成后可打开独立窗口。".into());}
         crate::external_activity::ExternalActivity::make_official_dkts(
             &loaded.package.manifest,&loaded.package.files,token,baseline)
             .map(Some).ok_or_else(||"官方 DKTS 更新的独立窗口声明不能加载。请使用主窗口或恢复发行版内置版本。".into())
@@ -320,7 +324,7 @@ mod signed {
 
     fn kult_resource(session: &Session) -> Result<super::KultResource,String> {
         const ASSET: &str = "resources/kult-v1.json";
-        if !session.checked || session.loaded.as_ref().is_some_and(|loaded| loaded.trial) {
+        if !session.checked || session.hot_ticket.is_some() || session.loaded.as_ref().is_some_and(|loaded| loaded.trial) {
             return Ok(super::KultResource::Pending);
         }
         let Some(loaded) = session.loaded.as_ref() else {
@@ -455,6 +459,30 @@ mod signed {
             }
         }
 
+        #[test]
+        fn main_hot_pin_compares_entire_approved_selection_and_actual_running_bytes(){
+            let floor=HostVersion{plugin:version("0.8.258").unwrap(),core:version("3.72.86").unwrap()};
+            let mut live=Session{checked:true,..Session::default()};
+            let old=running_identity(&live,&floor,b"exact bundled ZIP").unwrap();
+            assert_eq!(old.0,"0.8.258");
+            assert_ne!(old.1,running_identity(&live,&floor,b"different ZIP").unwrap().1);
+            live.checked=false;
+            assert!(running_identity(&live,&floor,b"exact bundled ZIP").is_err());
+            let record=Record{index:"index".into(),signature:"signature".into(),archive:"archive".into()};
+            let pin=MainHotPin{old_version:old.0,old_digest:old.1,candidate_version:"0.8.259".into(),
+                candidate_digest:"b".repeat(64),candidate_record:record.clone(),previous_record:None,
+                watermark:None,document_generation:27};
+            let mut selection=Selection{selected:Some(record.clone()),trial:true,..Selection::default()};
+            assert!(exact_pin_selection(&selection,&pin));
+            selection.selected.as_mut().unwrap().archive.push('x');
+            assert!(!exact_pin_selection(&selection,&pin));
+            selection.selected=Some(record.clone());selection.previous=Some(record);
+            assert!(!exact_pin_selection(&selection,&pin));
+            selection.previous=None;selection.watermark=Some(Watermark{index:"changed".into(),signature:"sig".into()});
+            assert!(!exact_pin_selection(&selection,&pin));
+            selection.watermark=None;selection.trial=false;
+            assert!(!exact_pin_selection(&selection,&pin));
+        }
         fn fixture()->Value{
             json!({"schema":"dkts-plugin-channel-v1","id":ID,"version":"0.8.259","apiVersion":API,
                 "packageFormat":2,"bytes":100,"sha256":"a".repeat(64),"commit":"b".repeat(40),
@@ -579,6 +607,7 @@ mod signed {
         }).await.map_err(|_|"不能校验官方插件更新。")??;
         let gate=app.state::<State>();
         let _serial=gate.mutation.lock().await;
+        ordinary_mutation_allowed(&gate)?;
         native_document(&app,&window,generation)?;
         if local {
             // Handle exact already-present release identities as no-op before
@@ -663,6 +692,7 @@ mod signed {
             Request::Settle{version,keep}=>{
                 let gate=app.state::<State>();
                 let _serial=gate.mutation.lock().await;
+        ordinary_mutation_allowed(&gate)?;
                 native_document(&app,&window,generation)?;
                 let native=app.clone();
                 tauri::async_runtime::spawn_blocking(move||{
@@ -678,6 +708,7 @@ mod signed {
                 native_document(&app,&window,generation)?;
                 let gate=app.state::<State>();
                 let _serial=gate.mutation.lock().await;
+        ordinary_mutation_allowed(&gate)?;
                 let native=app.clone();
                 tauri::async_runtime::spawn_blocking(move||{
                     native_document(&native,&window,generation)?;

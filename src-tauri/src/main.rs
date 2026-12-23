@@ -70,8 +70,10 @@ mod activity_observation_registry;
 mod activity_session;
 mod activity_hot_owner;
 mod activity_hot_candidate;
-#[cfg(any(test, feature = "top-ci"))]
+#[cfg(any(test, feature = "top-ci", all(windows,target_arch="x86_64",feature="preview-updater")))]
 mod main_hot_transaction;
+#[cfg(any(test, all(windows,target_arch="x86_64",feature="preview-updater")))]
+mod main_hot_callbacks;
 mod main_hot_fixture;
 mod activity_windows;
 mod external_activity;

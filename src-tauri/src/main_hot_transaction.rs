@@ -43,6 +43,7 @@ fn token()->Result<String,String>{
     let mut bytes=[0u8;24];getrandom::fill(&mut bytes).map_err(|_|"Main hot token unavailable")?;
     Ok(bytes.iter().map(|b|format!("{b:02x}")).collect())
 }
+fn is_false(value:&bool)->bool{!*value}
 fn version(value:&str)->bool{semver::Version::parse(value).is_ok()}
 impl MainOwner{
     fn valid(&self)->bool{
@@ -115,17 +116,34 @@ impl WorkspaceSnapshot{
 #[derive(Clone,Debug,PartialEq,Eq,Serialize,Deserialize)]
 #[serde(rename_all="kebab-case")]
 pub enum Phase{Prepared,PreviewReady,ReloadArmed,Reloading,CommitPrepared,SelectorPublished,Committed,RollbackArmed,RollingBack,RollbackReady,RollbackLocalCommitted,RolledBack,Aborted}
+#[derive(Clone,Debug,PartialEq,Eq,Serialize,Deserialize)]
+#[serde(rename_all="camelCase",deny_unknown_fields)]
+pub struct SignedSelectorEvidence{pub original_watermark:Option<String>,pub candidate_watermark:String}
 #[derive(Clone,Debug,Serialize,Deserialize)]
 #[serde(rename_all="camelCase",deny_unknown_fields)]
 pub struct Journal{
+    #[serde(default,skip_serializing_if="Option::is_none")]
+    pub signed_selector:Option<SignedSelectorEvidence>,
+    #[serde(default,skip_serializing_if="is_false")]
+    pub native_authority_published:bool,
     pub ticket:String,pub old:MainOwner,pub old_package_digest:String,pub pending:Pending,
     pub lease_id:String,pub checkpoint_receipt:String,pub checkpoint_digest:String,pub phase:Phase,
     pub preview:Option<MainOwner>,pub preview_label:Option<String>,pub new_main:Option<MainOwner>,pub rollback_main:Option<MainOwner>,
     pub navigation_nonce:Option<String>,pub rollback_ticket:Option<String>,
 }
+#[derive(Clone,Debug,PartialEq,Eq,Deserialize)]
+#[serde(rename_all="camelCase",deny_unknown_fields)]
+pub struct ProviderReady {
+    pub provider:ReadyProvider,pub lease_id:String,pub connection_lease_id:String,
+    pub session_id:String,pub ticket:String,pub checkpoint_receipt:String,pub owner:MainOwner,
+}
+#[derive(Clone,Debug,PartialEq,Eq,Deserialize)]
+#[serde(rename_all="camelCase",deny_unknown_fields)]
+pub struct ReadyProvider {pub plugin_id:String,pub version:String}
 #[derive(Clone,Debug,Deserialize)]
 #[serde(rename_all="camelCase",deny_unknown_fields)]
 pub struct ReadyReceipt{
+    #[serde(default)] pub provider_ready:Option<ProviderReady>,
     pub ticket:String,pub owner:MainOwner,pub package_digest:String,
     pub checkpoint_receipt:String,#[serde(rename="workspaceDigest")] pub checkpoint_digest:String,
     #[serde(default)] pub restored:Option<bool>,
@@ -159,6 +177,8 @@ fn store_dir(root:&Path)->Result<PathBuf,String>{
 impl Journal{
     fn validate(&self)->Result<(),String>{
         let invalid=||Err("Main hot journal identity/phase invalid".into());
+        if self.native_authority_published&&(self.signed_selector.is_none()||!matches!(self.phase,Phase::Committed|Phase::RolledBack)){return invalid();}
+        if self.signed_selector.as_ref().is_some_and(|e|!hex(&e.candidate_watermark,64)||e.original_watermark.as_ref().is_some_and(|w|!hex(w,64))){return invalid();}
         if !hex(&self.ticket,48)||!hex(&self.checkpoint_digest,64)||!hex(&self.old_package_digest,64)||!hex(&self.pending.package_digest,64)||self.pending.package_digest==self.old_package_digest||!self.old.valid()||!bounded(&self.lease_id,128)||!bounded(&self.checkpoint_receipt,128)||!semver::Version::parse(&self.pending.version).ok().zip(semver::Version::parse(&self.old.version).ok()).is_some_and(|(n,o)|n.cmp_precedence(&o).is_gt()){return invalid();}
         let version_new=|o:&MainOwner|o.valid()&&o.same_scope(&self.old)&&o.version==self.pending.version&&!o.same_generation(&self.old);
         if self.preview.is_some()!=self.preview_label.is_some()||self.preview_label.as_ref().is_some_and(|s|!s.starts_with("dkds-main-hot-")||!bounded(s,100))||self.preview.as_ref().is_some_and(|o|!version_new(o))||self.new_main.as_ref().is_some_and(|o|!version_new(o)||self.preview.as_ref().is_none_or(|p|p.same_generation(o)))||self.rollback_main.as_ref().is_some_and(|o|!o.valid()||!o.same_scope(&self.old)||o.version!=self.old.version||o.same_generation(&self.old)||self.preview.as_ref().is_none_or(|p|p.same_generation(o))||self.new_main.as_ref().is_none_or(|p|p.same_generation(o))){return invalid();}
@@ -195,7 +215,7 @@ impl Transaction{
         let path=dir.join(format!("{checkpoint_digest}.checkpoint.json"));
         let mut file=fs::OpenOptions::new().write(true).create_new(true).open(path).map_err(|e|e.to_string())?;
         file.write_all(&bytes).and_then(|_|file.sync_all()).map_err(|e|e.to_string())?;
-        let journal=Journal{ticket,old,old_package_digest:old_digest,pending,lease_id,checkpoint_receipt,checkpoint_digest,
+        let journal=Journal{signed_selector:None,native_authority_published:false,ticket,old,old_package_digest:old_digest,pending,lease_id,checkpoint_receipt,checkpoint_digest,
             phase:Phase::Prepared,preview:None,preview_label:None,new_main:None,rollback_main:None,navigation_nonce:None,rollback_ticket:None};
         persist_journal(&dir,&journal)?;
         Ok(Self{dir,journal,checkpoint})
@@ -231,6 +251,15 @@ impl Transaction{
             receipt.checkpoint_digest!=self.journal.checkpoint_digest||
             digest(&receipt.snapshot.bytes()?)!=self.journal.checkpoint_digest{
             return Err("Main hot restored workspace receipt mismatch".into());
+        }
+        if let Some(provider)=&receipt.provider_ready{
+            if self.journal.phase==Phase::Prepared||expected.plugin_id!="com.dkts.keithley-4200"||
+                provider.provider.plugin_id!="builtin.connectivity-center"||provider.provider.version!="1.2.12"||
+                provider.owner!=*expected||provider.ticket!=expected_ticket||provider.checkpoint_receipt!=self.journal.checkpoint_receipt||
+                ![&provider.lease_id,&provider.connection_lease_id,&provider.session_id].iter().all(|x|bounded(x,128))||
+                provider.lease_id==provider.connection_lease_id||provider.lease_id==self.journal.lease_id||provider.connection_lease_id==self.journal.lease_id{
+                return Err("Connected provider readiness scope mismatch".into());
+            }
         }
         Ok(())
     }
@@ -323,6 +352,85 @@ impl Transaction{
     }
     // Read-only restart reconciliation. The caller must verify the selected
     // immutable archive independently. No unrecognized digest is activated.
+    #[allow(dead_code)]
+    pub fn bind_signed_selector(&mut self,evidence:SignedSelectorEvidence)->Result<(),String>{
+        if self.journal.phase!=Phase::Prepared||self.journal.signed_selector.is_some(){return Err("Signed selector evidence already bound".into());}
+        self.change(|j|j.signed_selector=Some(evidence))
+    }
+    #[allow(dead_code)]
+    pub fn finish_native_authority(&mut self,owner:&MainOwner,ticket:&str,checkpoint_receipt:&str)->Result<(),String>{
+        let j=&self.journal;
+        let expected=match j.phase{
+            Phase::Committed=>j.new_main.as_ref().map(|o|(o,j.ticket.as_str())),
+            Phase::RolledBack=>j.rollback_main.as_ref().zip(j.rollback_ticket.as_deref()),
+            _=>None,
+        };
+        if j.signed_selector.is_none()||expected!=Some((owner,ticket))||j.checkpoint_receipt!=checkpoint_receipt{return Err("Native final authority publication scope mismatch".into());}
+        if j.native_authority_published{return Ok(());}
+        self.change(|j|j.native_authority_published=true)
+    }
+    /// Locate the sole interrupted native transaction, without accepting a
+    /// caller path, opening project files, or selecting a plugin. Other
+    /// transactions (completed or explicitly aborted) are retained as evidence.
+    /// An unreadable or ambiguous private journal requires reconciliation.
+    #[allow(dead_code)]
+    pub fn interrupted(root:&Path)->Result<Option<Self>,String>{
+        let root=canonical_ordinary_dir(root)?;
+        let path=root.join(STORE);
+        match fs::symlink_metadata(&path){
+            Err(e) if e.kind()==std::io::ErrorKind::NotFound=>return Ok(None),
+            Err(e)=>return Err(e.to_string()),
+            Ok(_)=>(),
+        }
+        let path=canonical_ordinary_dir(&path)?;
+        let mut found=None;
+        let mut count=0usize;
+        for entry in fs::read_dir(&path).map_err(|e|e.to_string())?{
+            let entry=entry.map_err(|e|e.to_string())?;
+            count+=1;if count>4096{return Err("Too many native hot transaction journals".into());}
+            let ticket=entry.file_name().into_string().map_err(|_|"Invalid native transaction journal name")?;
+            if !hex(&ticket,48){return Err("Unknown native transaction journal entry".into());}
+            let row=Self::open(&root,&ticket)?;
+            if row.journal.phase==Phase::Aborted||matches!(row.journal.phase,Phase::Committed|Phase::RolledBack)&&(row.journal.signed_selector.is_none()||row.journal.native_authority_published){continue;}
+            if found.is_some(){return Err("Multiple interrupted native hot transactions".into());}
+            found=Some(row);
+        }
+        Ok(found)
+    }
+    /// Classify a signed selector recovered from disk. The caller must attest
+    /// both exact selected/previous identities using the signed store, and
+    /// distinguish approved-but-unpublished trial from durable publication.
+    /// Both watermark fingerprints are pinned before reload (including an
+    /// already-accepted candidate watermark when retrying a prior release).
+    /// A watermark can advance only after native final ACK. An interrupted
+    /// transaction never enables hardware, data writes, or normal startup.
+    #[allow(dead_code)]
+    pub fn recover_signed_selector(&self,selected:&str,previous:Option<&str>,trial:bool,watermark:Option<&str>)->Recovery{
+        let j=&self.journal;
+        let Some(evidence)=j.signed_selector.as_ref()else{return Recovery::ReconcileRequired};
+        let watermark_old=watermark==evidence.original_watermark.as_deref();
+        let watermark_candidate=watermark==Some(evidence.candidate_watermark.as_str());
+        let selected_new=selected==j.pending.package_digest;
+        let selected_old=selected==j.old_package_digest;
+        // The exact old identity is mandatory while candidate is selected;
+        // even a bundled-old state must be attested with its embedded digest.
+        let previous_old=previous==Some(j.old_package_digest.as_str());
+        if selected_new&&!previous_old{return Recovery::ReconcileRequired;}
+        match j.phase{
+            Phase::Prepared|Phase::PreviewReady|Phase::ReloadArmed|Phase::Reloading|Phase::CommitPrepared
+                if selected_new&&trial&&watermark_old=>Recovery::RestoreOldCheckpoint,
+            Phase::CommitPrepared|Phase::SelectorPublished
+                if selected_new&&!trial&&watermark_old=>Recovery::ResumePublicationDenied,
+            Phase::RollbackArmed|Phase::RollingBack|Phase::RollbackReady|Phase::RollbackLocalCommitted
+                if selected_old&&!trial&&watermark_old=>Recovery::RestoreOldCheckpoint,
+            Phase::Committed if selected_new&&!trial&&(watermark_old||watermark_candidate)=>if j.native_authority_published{Recovery::Committed}else{Recovery::ResumePublicationDenied},
+            Phase::RolledBack|Phase::Aborted
+                if selected_old&&!trial&&watermark_old=>Recovery::RestoreOldCheckpoint,
+            // Candidate cannot be durably finalized before the exact native
+            // final ACK; an advanced watermark before Committed is suspect.
+            _=>Recovery::ReconcileRequired,
+        }
+    }
     pub fn recover(&self,selected:&str)->Recovery{
         match self.journal.phase{
             Phase::CommitPrepared|Phase::SelectorPublished if selected==self.journal.pending.package_digest=>Recovery::ResumePublicationDenied,
@@ -352,7 +460,7 @@ mod tests{
     }
     fn receipt(t:&Transaction,owner:MainOwner,digest:&str)->ReadyReceipt{
         let rollback=t.journal.phase==Phase::RollingBack;
-        ReadyReceipt{ticket:if rollback{t.journal.rollback_ticket.clone().unwrap()}else{t.journal.ticket.clone()},owner,package_digest:digest.into(),checkpoint_receipt:t.journal.checkpoint_receipt.clone(),
+        ReadyReceipt{provider_ready:None,ticket:if rollback{t.journal.rollback_ticket.clone().unwrap()}else{t.journal.ticket.clone()},owner,package_digest:digest.into(),checkpoint_receipt:t.journal.checkpoint_receipt.clone(),
             checkpoint_digest:t.journal.checkpoint_digest.clone(),restored:Some(true),artifact_revision:Some(3),rollback_of_ticket:rollback.then(||t.journal.ticket.clone()),snapshot:t.checkpoint.clone()}
     }
     fn reach_reload(t:&mut Transaction)->MainOwner{
@@ -381,6 +489,42 @@ mod tests{
         reopened.complete_commit(&new,&ticket,&receipt,&"b".repeat(64)).unwrap();
         assert_eq!(reopened.checkpoint(),&snapshot());
         assert_eq!(reopened.recover(&"a".repeat(64)),Recovery::ReconcileRequired);
+    }
+    #[test]
+    fn signed_selector_crash_recovery_is_exact_and_never_enables_unacknowledged_candidate(){
+        let dir=tempfile::tempdir().unwrap();let mut t=begin(dir.path());
+        let old="a".repeat(64);let candidate="b".repeat(64);let old_watermark="c".repeat(64);let next_watermark="d".repeat(64);
+        t.bind_signed_selector(SignedSelectorEvidence{original_watermark:Some(old_watermark.clone()),candidate_watermark:next_watermark.clone()}).unwrap();
+        assert!(t.bind_signed_selector(SignedSelectorEvidence{original_watermark:None,candidate_watermark:next_watermark.clone()}).is_err());
+        assert_eq!(t.recover_signed_selector(&candidate,Some(&old),true,Some(&old_watermark)),Recovery::RestoreOldCheckpoint);
+        assert_eq!(t.recover_signed_selector(&candidate,Some(&old),false,Some(&old_watermark)),Recovery::ReconcileRequired);
+        let new=reach_reload(&mut t);
+        let r=receipt(&t,new.clone(),&candidate);t.prepare_commit(r,&old).unwrap();
+        let ticket=t.journal.ticket.clone();drop(t);
+        let mut t=Transaction::interrupted(dir.path()).unwrap().unwrap();
+        assert_eq!(t.journal.ticket,ticket);
+        assert_eq!(t.recover_signed_selector(&candidate,Some(&old),true,Some(&old_watermark)),Recovery::RestoreOldCheckpoint);
+        // Crash between selector CAS and phase journal update is still held.
+        assert_eq!(t.recover_signed_selector(&candidate,Some(&old),false,Some(&old_watermark)),Recovery::ResumePublicationDenied);
+        assert_eq!(t.recover_signed_selector(&candidate,Some(&old),false,Some(&next_watermark)),Recovery::ReconcileRequired);
+        assert_eq!(t.recover_signed_selector(&candidate,None,false,Some(&old_watermark)),Recovery::ReconcileRequired);
+        t.selector_published(&candidate).unwrap();drop(t);
+        let mut t=Transaction::interrupted(dir.path()).unwrap().unwrap();
+        assert_eq!(t.recover_signed_selector(&candidate,Some(&old),false,Some(&old_watermark)),Recovery::ResumePublicationDenied);
+        assert_eq!(t.recover_signed_selector(&candidate,Some(&old),false,Some(&next_watermark)),Recovery::ReconcileRequired);
+        let checkpoint=t.journal.checkpoint_receipt.clone();
+        t.complete_commit(&new,&ticket,&checkpoint,&candidate).unwrap();drop(t);
+        let mut t=Transaction::interrupted(dir.path()).unwrap().unwrap();
+        assert_eq!(t.recover_signed_selector(&candidate,Some(&old),false,Some(&old_watermark)),Recovery::ResumePublicationDenied);
+        assert_eq!(t.recover_signed_selector(&candidate,Some(&old),false,Some(&next_watermark)),Recovery::ResumePublicationDenied);
+        assert!(t.finish_native_authority(&new,&ticket,"wrong").is_err());
+        t.finish_native_authority(&new,&ticket,&checkpoint).unwrap();drop(t);
+        assert!(Transaction::interrupted(dir.path()).unwrap().is_none());
+        let t=Transaction::open(dir.path(),&ticket).unwrap();
+        assert_eq!(t.recover_signed_selector(&candidate,Some(&old),false,Some(&old_watermark)),Recovery::Committed);
+        assert_eq!(t.recover_signed_selector(&candidate,Some(&old),false,Some(&next_watermark)),Recovery::Committed);
+        assert_eq!(t.recover_signed_selector(&candidate,Some(&old),false,Some(&"e".repeat(64))),Recovery::ReconcileRequired);
+        assert_eq!(t.checkpoint(),&snapshot());
     }
     #[test]
     fn failed_new_main_restores_old_generation_and_full_workspace(){

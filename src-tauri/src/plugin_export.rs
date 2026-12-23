@@ -40,7 +40,7 @@ impl ExportPackage {
     }
 }
 
-fn builtin_zip(id:&str) -> Result<Option<(&'static [u8],plugin_zip::PluginZip)>,String> {
+pub(crate) fn builtin_zip(id:&str) -> Result<Option<(&'static [u8],plugin_zip::PluginZip)>,String> {
     let Some((_,start,end))=BUILTINS.iter().find(|(name,_,_)|*name==id) else { return Ok(None); };
     let bytes=ARCHIVE.get(*start..*end).ok_or("内置插件 ZIP 位置无效。")?;
     let decoded=plugin_zip::read(bytes)?;
