@@ -48,6 +48,7 @@ public static class JsNativeProof {
   public static string RootTitle="DKDS Disposable Folder Main";
   [StructLayout(LayoutKind.Sequential)] struct POINT { public int x,y; }
   [StructLayout(LayoutKind.Sequential)] struct RECT { public int left,top,right,bottom; }
+  [StructLayout(LayoutKind.Sequential)] struct MONITORINFO { public uint cbSize; public RECT monitor,work; public uint flags; }
   [StructLayout(LayoutKind.Sequential)] struct COMBOBOXINFO {
     public uint cbSize; public RECT rcItem,rcButton; public uint stateButton;
     public IntPtr hwndCombo,hwndItem,hwndList;
@@ -91,6 +92,8 @@ public static class JsNativeProof {
   [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr h,StringBuilder t,int n);
   [DllImport("user32.dll",EntryPoint="GetWindowLongW")] static extern int GetWindowLong(IntPtr h,int index);
   [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h,out RECT rect);
+  [DllImport("user32.dll")] static extern IntPtr MonitorFromWindow(IntPtr h,uint flags);
+  [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern bool GetMonitorInfo(IntPtr monitor,ref MONITORINFO info);
   [DllImport("user32.dll",EntryPoint="SendMessageTimeoutW",CharSet=CharSet.Unicode)] static extern IntPtr SendEditSet(IntPtr h,uint msg,UIntPtr w,string text,uint flags,uint timeout,out UIntPtr result);
   [DllImport("user32.dll",EntryPoint="SendMessageTimeoutW",CharSet=CharSet.Unicode)] static extern IntPtr SendTextGet(IntPtr h,uint msg,UIntPtr w,[Out] StringBuilder text,uint flags,uint timeout,out UIntPtr result);
   public static uint Pid(IntPtr h){uint p;return GetWindowThreadProcessId(h,out p)==0?0:p;}
@@ -386,6 +389,24 @@ public static class JsNativeProof {
   }
   // Physical click on the one rectangle reported by the original accessible
   // button. Focus and exact root hit must survive positioning. No keyboard injection.
+  public static string PhysicalMainBounds(IntPtr root,uint pid){
+    var old=SetThreadDpiAwarenessContext(new IntPtr(-4));
+    if(old==IntPtr.Zero)throw new InvalidOperationException("Physical DPI mapping unavailable.");
+    try{
+      if(Pid(root)!=pid||!IsWindowVisible(root)||Text(root,false)!=RootTitle||GetAncestor(root,2)!=root)
+        throw new InvalidOperationException("Original main identity changed.");
+      RECT bounds;
+      var monitor=MonitorFromWindow(root,2);
+      var info=new MONITORINFO{cbSize=(uint)Marshal.SizeOf<MONITORINFO>()};
+      if(monitor==IntPtr.Zero||!GetMonitorInfo(monitor,ref info)||!GetWindowRect(root,out bounds))
+        throw new InvalidOperationException("Physical original window/work area query failed.");
+      string record="window="+bounds.left+","+bounds.top+","+bounds.right+","+bounds.bottom+
+        " work="+info.work.left+","+info.work.top+","+info.work.right+","+info.work.bottom;
+      if(bounds.left<info.work.left||bounds.top<info.work.top||bounds.right>info.work.right||bounds.bottom>info.work.bottom)
+        throw new InvalidOperationException("Original main window is not physically within usable display: "+record);
+      return record;
+    }finally{SetThreadDpiAwarenessContext(old);}
+  }
   public static void Focus(IntPtr root,uint pid){
     if(Pid(root)!=pid||!IsWindowVisible(root)||Text(root,false)!=RootTitle||GetAncestor(root,2)!=root)throw new InvalidOperationException("Owned main identity changed.");
     if(GetForegroundWindow()!=root)SetForegroundWindow(root);
@@ -696,6 +717,9 @@ try {
   WaitMarker 'ready'
   [JsNativeProof]::RootTitle='DKDS Disposable Folder Main'
   $main=Await { Main } 30
+  $script:phase='original production physical geometry'
+  $initialPhysical=[JsNativeProof]::PhysicalMainBounds($main,[uint32]$process.Id)
+  Write-Output ('Original production physical geometry: '+$initialPhysical)
   $script:phase='actual Core import CTA'
   ClickFixtureButton $main 'openBtn'
   $script:phase='import source menu'
@@ -710,9 +734,14 @@ try {
   ClickFixtureButton $main 'importCommitBtn'
   $script:phase='B-only append 70 source rows'
   WaitMarker 'done'
+  $script:phase='unchanged original production geometry'
+  if((Main) -ne $main){throw 'Original main window changed.'}
+  $finalPhysical=[JsNativeProof]::PhysicalMainBounds($main,[uint32]$process.Id)
+  if($initialPhysical -cne $finalPhysical){throw 'Original native window bounds changed during import.'}
+  Write-Output ('Unchanged production physical geometry: '+$finalPhysical)
   if((Get-FileHash -LiteralPath $a -Algorithm SHA256).Hash -cne $hashA -or (Get-FileHash -LiteralPath $b -Algorithm SHA256).Hash -cne $hashB){throw 'Import unexpectedly wrote project files.'}
   foreach($name in $sourceHashes.Keys){if((Get-FileHash -LiteralPath (Join-Path $fixtureFolder $name) -Algorithm SHA256).Hash -cne $sourceHashes[$name]){throw 'Import modified source file.'}}
-  Write-Output 'PASS Electron native Folder Import: actual picker and Core action, 70 paged items one initial preview, all numeric sources imported only to B; projects and source files unchanged.'
+  Write-Output 'PASS Electron production geometry and native Folder Import: actual original window fits usable display with unchanged bounds and minimum, actual picker and Core action, 70 paged items one initial preview, all numeric sources imported only to B; projects and source files unchanged.'
 } catch {
   Write-Output "Folder proof failed at $script:phase."
   if($script:chooserProbe){Write-Output ("Native chooser evidence: "+$script:chooserProbe)}

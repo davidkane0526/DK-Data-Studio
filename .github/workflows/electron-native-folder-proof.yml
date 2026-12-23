@@ -17,7 +17,7 @@ jobs:
           path: fixture
       - uses: actions/checkout@v4
         with:
-          ref: 99e10194a11e095f9374572be9ca9d05362ce9df
+          ref: 9df89a91fa9580428e007e0178a3439d4a732e96
           persist-credentials: false
           path: folder-electron-app
       - uses: actions/setup-node@v4
