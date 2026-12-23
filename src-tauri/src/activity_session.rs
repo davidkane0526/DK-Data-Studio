@@ -60,6 +60,10 @@ pub struct Session {
     plugin_id: String,
     hot_owner: Option<crate::activity_hot_owner::Owner>,
     hot: crate::activity_hot_owner::Broker,
+    fixture_seed: Option<Value>,
+    candidate_reserved: Option<String>,
+    candidate: Option<crate::activity_hot_candidate::Trial>,
+    retired: bool,
     persistence: String,
     bootstrap: Value,
     phase: Phase,
@@ -140,7 +144,7 @@ impl Session {
         let hot_owner=if cfg!(feature="top-ci")
             && std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true")
             && std::env::var("RUNNER_ENVIRONMENT").as_deref()==Ok("github-hosted")
-            && std::env::var("DKDS_TOP_QA_PHASE").as_deref()==Ok("native-top-hot-owner-proof")
+            && matches!(std::env::var("DKDS_TOP_QA_PHASE").as_deref(),Ok("native-top-hot-owner-proof"|"native-top-hot-candidate-proof"))
             && plugin_id=="org.dkds.fixture.nativetop" {
             match (observation_project.as_ref(),spec["version"].as_str()) {
                 (Some(project),Some(version))=>Some(crate::activity_hot_owner::Owner{
@@ -163,6 +167,8 @@ impl Session {
             "prewarm": false
         });
         limit_json(&bootstrap, BOOTSTRAP_LIMIT)?;
+        let fixture_seed=hot_owner.as_ref().filter(|_|std::env::var("DKDS_TOP_QA_PHASE").as_deref()==Ok("native-top-hot-candidate-proof")
+            &&bootstrap["artifactSnapshot"].as_array().is_some_and(Vec::is_empty)).map(|_|bootstrap.clone());
         Ok(Self {
             label,
             external:None,
@@ -171,7 +177,7 @@ impl Session {
             activity_id: request.activity_id,
             tab_id: request.project_tab_id,
             plugin_id,
-            hot_owner,hot:Default::default(),
+            hot_owner,hot:Default::default(),fixture_seed,candidate_reserved:None,candidate:None,retired:false,
             persistence,
             bootstrap,
             phase: Phase::Loading,
@@ -196,6 +202,53 @@ impl Session {
 
     pub fn owns_plugin(&self,id:&str)->bool { self.plugin_id.eq_ignore_ascii_case(id) }
 
+    pub fn candidate_staged(&self)->bool{self.candidate.as_ref().is_some_and(|t|t.staged())}
+    pub fn live_permission(&self)->bool{!self.retired&&!self.candidate_staged()}
+    pub fn native_io_allowed(&self)->bool{self.live_permission()&&!self.hot.lease_held()}
+    pub fn hot_owner_identity(&self)->Option<crate::activity_hot_owner::Owner>{self.hot_owner.clone()}
+    pub fn fixture_checkpoint(&self,receipt:&str,revision:u64)->Option<Value>{
+        if self.retired||self.candidate_staged()||self.candidate_reserved.is_some(){return None;}
+        self.hot.checkpoint(receipt,revision)
+    }
+    pub fn fixture_verified(&self,ticket:&str,receipt:&str,revision:u64)->bool{
+        self.candidate_reserved.as_deref()==Some(ticket)&&!self.retired&&self.hot.verified_checkpoint(receipt,revision)
+    }
+    pub fn fixture_candidate_request(&self,checkpoint:&Value)->Result<OpenRequest,String>{
+        let seed=self.fixture_seed.as_ref().ok_or("Fixture has no empty scoped seed")?;
+        let owner=self.hot_owner.as_ref().ok_or("Fixture owner unavailable")?;
+        if checkpoint["owner"]!=serde_json::to_value(owner).map_err(|_|"invalid fixture owner")?{
+            return Err("Fixture checkpoint scope changed".into());
+        }
+        let revision=checkpoint["artifactRevision"].as_u64().ok_or("Fixture revision invalid")?;
+        let mut project=seed["project"].clone();
+        let plugins=project["plugins"].as_object_mut().ok_or("Fixture plugin namespace invalid")?;
+        plugins.insert(owner.plugin_id.clone(),checkpoint["pluginState"].clone());
+        Ok(OpenRequest{activity_id:owner.activity_id.clone(),project_tab_id:owner.tab_id.clone(),
+            title:seed["title"].as_str().unwrap_or("Fixture").to_owned(),project,
+            artifact_snapshot:Some(vec![]),artifact_revision:revision})
+    }
+    pub fn reserve_candidate(&mut self,ticket:&str){self.candidate_reserved=Some(ticket.to_owned());}
+    pub fn clear_candidate_reservation(&mut self,ticket:&str){if self.candidate_reserved.as_deref()==Some(ticket){self.candidate_reserved=None;}}
+    pub fn retire_exact(&mut self,ticket:&str){self.clear_candidate_reservation(ticket);self.retired=true;}
+    pub fn attach_candidate(&mut self,trial:crate::activity_hot_candidate::Trial)->Result<(),String>{
+        if self.hot_owner.as_ref()!=Some(&trial.descriptor.owner)||self.phase!=Phase::Loading{
+            return Err("Candidate native bootstrap owner mismatch".into());
+        }
+        self.bootstrap["hotUpdateCandidate"]=serde_json::to_value(&trial.descriptor).map_err(|_|"Candidate descriptor invalid")?;
+        limit_json(&self.bootstrap,BOOTSTRAP_LIMIT)?;self.candidate=Some(trial);Ok(())
+    }
+    pub fn candidate_trial(&self)->Option<&crate::activity_hot_candidate::Trial>{self.candidate.as_ref()}
+    pub fn candidate_trial_mut(&mut self)->Option<&mut crate::activity_hot_candidate::Trial>{self.candidate.as_mut()}
+    pub fn accept_candidate_ready(&mut self,receipt:crate::activity_hot_candidate::Ready)->Result<bool,String>{
+        let trial=self.candidate.as_mut().ok_or("Not a native candidate")?;
+        let result=trial.ready(receipt)?;
+        self.bootstrap=Value::Null;self.external=None;Ok(result)
+    }
+    pub fn publish_candidate(&mut self)->bool{
+        if self.candidate.as_mut().is_some_and(|trial|trial.publish()){
+            self.phase=Phase::Ready;self.bootstrap=Value::Null;self.external=None;true
+        }else{false}
+    }
     fn hot_checkpoint_idle(&self)->bool {
         self.phase==Phase::Ready && self.pending.is_none() && self.checkpoint.is_none()
             && self.checkpoint_receipt.is_none() && self.owner_import.is_none()
@@ -203,10 +256,13 @@ impl Session {
     }
     pub fn hot_scope(&self)->Option<Value>{
         let owner=self.hot_owner.as_ref()?;
+        if self.candidate_staged(){return None;}
         Some(json!({"owner":owner,"checkpointIdle":self.hot_checkpoint_idle()}))
     }
     pub fn hot_request(&mut self,owner:&crate::activity_hot_owner::Owner,op:crate::activity_hot_owner::Operation,args:Value,request_id:&str)->Result<String,String>{
-        if self.hot_owner.as_ref()!=Some(owner)||!self.hot_checkpoint_idle(){
+        if self.hot_owner.as_ref()!=Some(owner)||!self.hot_checkpoint_idle()||self.candidate_staged()
+            ||(self.retired&&op!=crate::activity_hot_owner::Operation::Release)
+            ||(self.candidate_reserved.is_some()&&op!=crate::activity_hot_owner::Operation::VerifyCheckpoint){
             return Err("TOP owner or checkpoint is not current".into());
         }
         self.hot.request(owner,op,args,request_id)
@@ -232,24 +288,24 @@ impl Session {
     }
 
     pub fn script(&self,path:&str)->Option<String>{
-        if self.phase!=Phase::Loading {return None;}
+        if self.phase!=Phase::Loading||self.candidate.as_ref().is_some_and(|t|t.phase!=crate::activity_hot_candidate::Phase::Loading) {return None;}
         self.external.as_ref()?.script(path)
     }
 
     #[cfg(feature="top-ci")]
     pub fn fixture_device_owner(&self)->Option<&str>{
-        (self.phase==Phase::Ready&&self.plugin_id=="org.dkds.fixture.nativetop").then_some(self.tab_id.as_str())
+        (self.phase==Phase::Ready&&self.native_io_allowed()&&self.plugin_id=="org.dkds.fixture.nativetop").then_some(self.tab_id.as_str())
     }
 
     // A detached window may use its manual file action only after its
     // bootstrap completed. Clipboard (which has no native chooser) is
     // restricted to bundled or verified official override code.
     pub fn manual_io_ready(&self, signed_only:bool)->bool {
-        self.phase==Phase::Ready && (!signed_only||self.observation_bundled)
+        self.phase==Phase::Ready && self.native_io_allowed() && (!signed_only||self.observation_bundled)
     }
 
     pub fn observation_identity(&self) -> Option<(&str,&str,&str)> {
-        if self.phase != Phase::Ready || !self.observation_bundled { return None; }
+        if self.phase != Phase::Ready || !self.live_permission() || !self.observation_bundled { return None; }
         Some((self.tab_id.as_str(),self.observation_project.as_deref()?,self.activity_id.as_str()))
     }
 
@@ -259,20 +315,24 @@ impl Session {
     }
 
     pub fn can_reopen(&self) -> bool {
-        !self.hot.blocked()&&matches!(self.phase, Phase::Loading | Phase::Ready)
+        self.live_permission()&&!self.hot.blocked()&&self.candidate_reserved.is_none()&&matches!(self.phase, Phase::Loading | Phase::Ready)
     }
 
     pub fn corresponds_to(&self, request: &OpenRequest) -> bool {
-        self.activity_id == request.activity_id() && self.tab_id == request.project_tab_id()
+        self.live_permission()&&self.activity_id == request.activity_id() && self.tab_id == request.project_tab_id()
     }
 
     pub fn bootstrap(&self) -> Result<&Value, String> {
-        if self.phase != Phase::Loading { return Err("Bootstrap is no longer available".into()); }
+        if self.phase != Phase::Loading||self.bootstrap.is_null() { return Err("Bootstrap is no longer available".into()); }
         Ok(&self.bootstrap)
     }
 
     pub fn start_result(&mut self, ok: bool) -> bool {
         if self.phase != Phase::Loading { return false; }
+        if let Some(trial)=self.candidate.as_mut(){
+            if ok{return false;} // candidate Ready has a separate exact receipt
+            trial.phase=crate::activity_hot_candidate::Phase::Failed;
+        }
         self.phase = if ok { Phase::Ready } else { Phase::Failed };
         // Do not keep a second full copy of the owner project's artifacts.
         self.bootstrap = Value::Null;
@@ -281,7 +341,8 @@ impl Session {
     }
 
     pub fn close(&mut self, now: Instant) -> CloseAction {
-        if self.hot.blocked(){return CloseAction::Wait;}
+        if self.candidate_staged()||self.hot.blocked()||self.candidate_reserved.is_some(){return CloseAction::Wait;}
+        if self.retired{return CloseAction::DestroyLoading;}
         if self.checkpoint.is_some() || self.checkpoint_receipt.is_some() || self.owner_import.is_some() || self.owner_import_receipt.is_some() {
             self.close_after_checkpoint = true;
             return CloseAction::Wait;
@@ -339,7 +400,7 @@ impl Session {
     }
     pub fn submit_checkpoint(&mut self, sequence:u64, token:String, snapshot: FinalSnapshot, save: bool) -> Result<(), String> {
         use sha2::{Digest,Sha256};
-        if self.hot.blocked() || sequence==0 || token.len()!=32 || !token.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        if !self.live_permission()||self.hot.blocked() || sequence==0 || token.len()!=32 || !token.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
             || self.phase != Phase::Ready || snapshot.final_ || self.persistence != "project"
             || snapshot.artifact_delta.as_ref().is_some_and(|d| {
                 !d.is_object() || !d.get("upserts").is_some_and(Value::is_array)
@@ -410,7 +471,7 @@ impl Session {
           ||self.owner_import_last.as_ref().is_some_and(|r|r.0==nonce&&r.3==sequence))
     }
     pub fn request_owner_import(&mut self,sequence:u64,nonce:String)->Result<(),String>{
-        if self.hot.blocked()||self.phase!=Phase::Ready||sequence==0||nonce.len()!=32||!nonce.bytes().all(|b|b.is_ascii_digit()||(b'a'..=b'f').contains(&b)){
+        if !self.live_permission()||self.hot.blocked()||self.phase!=Phase::Ready||sequence==0||nonce.len()!=32||!nonce.bytes().all(|b|b.is_ascii_digit()||(b'a'..=b'f').contains(&b)){
             return Err("Invalid TOP import action".into());
         }
         if self.owner_import_replay(sequence,&nonce){return Ok(());}
@@ -451,7 +512,7 @@ impl Session {
     }
 
     pub fn push_owner_artifact(&mut self, sequence: u64, artifact: Value) -> Result<(), String> {
-        if self.hot.blocked() || self.phase != Phase::Ready || !self.live_owner_artifacts || self.owner_pending.is_some()
+        if !self.live_permission()||self.hot.blocked() || self.phase != Phase::Ready || !self.live_owner_artifacts || self.owner_pending.is_some()
             || sequence == 0 || self.owner_ack.checked_add(1) != Some(sequence)
             || artifact["transient"] == true
             || !artifact["id"].as_str().is_some_and(|id| !id.is_empty() && id.len() <= 1024 && !id.chars().any(char::is_control))
@@ -464,7 +525,7 @@ impl Session {
     }
 
     pub fn pull_owner_artifact(&mut self, applied: u64) -> Result<Value, String> {
-        if !self.live_owner_artifacts || self.phase != Phase::Ready { return Ok(Value::Null); }
+        if !self.live_permission()||!self.live_owner_artifacts || self.phase != Phase::Ready { return Ok(Value::Null); }
         if self.owner_pending.as_ref().is_some_and(|(sequence, _)| *sequence == applied) {
             self.owner_ack = applied;
             self.owner_pending = None;
@@ -477,6 +538,8 @@ impl Session {
     }
 
     pub fn take(&self) -> Value {
+        if self.retired{return json!({"state":"retired"});}
+        if self.candidate_staged(){return json!({"state":"candidate"});}
         if let Some((token, snapshot)) = &self.pending {
             return json!({ "state":"pending", "token":token, "snapshot":snapshot });
         }

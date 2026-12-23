@@ -48,8 +48,14 @@ impl Plan {
 struct Loaded { token: String, digest: String, declared: BTreeSet<String>, package: Package }
 
 #[derive(Default)]
-struct Session { rows: BTreeMap<String, Loaded>, errors: Option<Vec<EntryError>>, document_token: Option<String>, hot: Option<HotTrial> }
+struct Session { rows: BTreeMap<String, Loaded>, errors: Option<Vec<EntryError>>, document_token: Option<String>, hot: Option<HotTrial>, top_fixture: Option<TopFixtureTrial> }
 
+struct TopFixtureTrial {
+    ticket:String,
+    previous_digest:String,
+    candidate:Loaded,
+    _store_lock:fs::File,
+}
 struct HotTrial {
     ticket: String,
     document_token: String,
@@ -109,7 +115,7 @@ impl InstalledPlugins {
         let mut matches=session.rows.values().filter(|row|
             crate::external_activity::manifest_activity(&row.package.manifest)==Some(activity));
         let row=matches.next()?;
-        if matches.next().is_some() || session.hot.as_ref().is_some_and(|trial|
+        if matches.next().is_some() || session.top_fixture.as_ref().is_some_and(|_|row.package.manifest["id"]=="org.dkds.fixture.nativetop") || session.hot.as_ref().is_some_and(|trial|
             row.package.manifest["id"].as_str()==Some(trial.id.as_str())) {return None;}
         crate::external_activity::ExternalActivity::make(&row.package.manifest,&row.package.files,token)
     }
@@ -221,7 +227,7 @@ impl InstalledPlugins {
         }
         let mut session=self.catalog_session(app_dir,builtins)?;
         if session.document_token.as_deref()!=Some(document_token) {return Err("热更新文档已失效。".into());}
-        if session.hot.is_some(){return Err("另一个插件正在热更新。".into());}
+        if session.hot.is_some()||session.top_fixture.is_some(){return Err("另一个插件正在热更新。".into());}
         let key=id.to_ascii_lowercase();
         let previous=session.rows.get(&key).filter(|row|
             row.package.manifest["id"].as_str()==Some(id) &&
@@ -284,14 +290,68 @@ impl InstalledPlugins {
         Ok(true)
     }
 
+    // Hosted-only versioned TOP candidate. Unlike dormant main registration,
+    // its scripts never enter the main script-grant namespace.
+    #[cfg(all(windows,feature="top-ci"))]
+    pub fn top_fixture_begin(&self,app_dir:&Path,builtins:&BTreeSet<String>,next:Candidate,old_version:&str,
+        grant:String)->Result<(String,String,crate::external_activity::ExternalActivity),String>{
+        const ID:&str="org.dkds.fixture.nativetop";
+        if std::env::var("GITHUB_ACTIONS").as_deref()!=Ok("true")||
+            std::env::var("RUNNER_ENVIRONMENT").as_deref()!=Ok("github-hosted")||
+            std::env::var("DKDS_TOP_QA_PHASE").as_deref()!=Ok("native-top-hot-candidate-proof"){
+            return Err("TOP candidate is hosted-fixture only".into());
+        }
+        let mut session=self.catalog_session(app_dir,builtins)?;
+        if session.hot.is_some()||session.top_fixture.is_some(){return Err("Plugin trial already open".into());}
+        let previous=session.rows.get(ID).filter(|p|p.package.manifest["version"].as_str()==Some(old_version))
+            .ok_or("Exact old fixture version unavailable")?;
+        if next.summary().id!=ID||!semver::Version::parse(&next.summary().version).ok()
+            .zip(semver::Version::parse(old_version).ok()).is_some_and(|(n,o)|n.cmp_precedence(&o).is_gt())
+            || previous.package.manifest["window"]!=next.files().manifest["window"]
+            || previous.package.manifest["pluginDependencies"]!=next.files().manifest["pluginDependencies"]
+            || previous.package.manifest["tasks"]!=next.files().manifest["tasks"]{
+            return Err("Fixture candidate package scope changed".into());
+        }
+        let previous_digest=previous.digest.clone();
+        let root=create_store(app_dir)?;
+        let store_lock=plugin_revision::lock(&root)?;
+        let dir=root.join(ID);
+        let old=plugin_revision::read(&dir,ID,builtins)?.ok_or("Fixture old selector missing")?;
+        if old.summary().sha256!=previous_digest{return Err("Fixture selector is not old version".into());}
+        let candidate=checked(next.summary(),next.files().clone(),builtins,&session.rows.keys().cloned().collect())?;
+        let external=crate::external_activity::ExternalActivity::make(&candidate.package.manifest,&candidate.package.files,grant)
+            .ok_or("Fixture candidate has no scoped TOP grant")?;
+        // Retain bytes without changing .next-start. Crash/abort still uses old.
+        plugin_revision::retain(&dir,&next,builtins)?;
+        let digest=candidate.digest.clone();let ticket=hot_token()?;
+        session.top_fixture=Some(TopFixtureTrial{ticket:ticket.clone(),previous_digest,candidate,_store_lock:store_lock});
+        Ok((ticket,digest,external))
+    }
+    #[cfg(all(windows,feature="top-ci"))]
+    pub fn top_fixture_finish(&self,app_dir:&Path,builtins:&BTreeSet<String>,ticket:&str,keep:bool)->Result<(),String>{
+        const ID:&str="org.dkds.fixture.nativetop";
+        let mut session=self.lock()?;
+        let trial=session.top_fixture.as_ref().filter(|t|t.ticket==ticket).ok_or("Fixture trial stale")?;
+        if !keep{session.top_fixture=None;return Ok(());}
+        let dir=app_dir.join(STORE).join(ID);
+        let old=plugin_revision::read(&dir,ID,builtins)?.ok_or("Fixture old selector missing")?;
+        if old.summary().sha256!=trial.previous_digest||
+            session.rows.get(ID).is_none_or(|p|p.digest!=trial.previous_digest){return Err("Fixture old package changed".into());}
+        let next=plugin_revision::locked_revision(&dir,ID,&trial.candidate.digest,builtins)?;
+        plugin_revision::select(&dir,Some(&next),builtins)?;
+        let committed=session.top_fixture.take().expect("exact fixture trial");
+        session.rows.insert(ID.to_owned(),committed.candidate);
+        Ok(())
+    }
+
     pub fn invalidate_hot(&self) {
-        if let Ok(mut session)=self.lock() { session.document_token=None; session.hot=None; }
+        if let Ok(mut session)=self.lock() { session.document_token=None; session.hot=None; session.top_fixture=None; }
     }
 
     #[cfg(all(windows,target_arch="x86_64",feature="preview-updater"))]
     pub fn with_update_idle<T>(&self,f:impl FnOnce()->Result<T,String>)->Result<T,String>{
         let session=self.0.try_lock().map_err(|_|"插件正在更新。".to_owned())?;
-        if session.hot.is_some(){return Err("插件正在热更新。".into());}
+        if session.hot.is_some()||session.top_fixture.is_some(){return Err("插件正在热更新。".into());}
         f()
     }
 

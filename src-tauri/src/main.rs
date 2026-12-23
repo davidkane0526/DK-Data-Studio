@@ -69,6 +69,7 @@ mod activity_standard_owner;
 mod activity_observation_registry;
 mod activity_session;
 mod activity_hot_owner;
+mod activity_hot_candidate;
 mod activity_windows;
 mod external_activity;
 mod device_fixture;
@@ -422,6 +423,11 @@ fn main() {
                     }
                     return;
                 }
+                if phase=="native-top-hot-candidate-proof" {
+                    webview.eval(include_str!("../../scripts/smoke-tauri-top-hot-candidate.js"))
+                        .expect("launch isolated TOP candidate fixture");
+                    return;
+                }
                 if phase=="native-top-hot-owner-proof" {
                     webview.eval(include_str!("../../scripts/smoke-tauri-top-hot-owner.js"))
                         .expect("launch isolated TOP hot owner fixture");
@@ -518,6 +524,9 @@ fn main() {
             activity_windows::activity_window_open, activity_windows::activity_window_bootstrap,
             activity_windows::activity_hot_main_scope, activity_windows::activity_hot_current, activity_windows::activity_hot_request,
             activity_windows::activity_hot_result, activity_windows::activity_hot_take, activity_windows::activity_hot_reply,
+            activity_windows::activity_hot_candidate_stage, activity_windows::activity_hot_candidate_ready, activity_windows::activity_hot_candidate_probe,
+            activity_windows::activity_hot_candidate_take, activity_windows::activity_hot_candidate_status, activity_windows::activity_hot_candidate_commit,
+            activity_windows::activity_hot_candidate_reply, activity_windows::activity_hot_candidate_discard,
             activity_windows::activity_controls_inspect, activity_windows::activity_controls_take,
             activity_windows::activity_controls_reply,
             activity_windows::activity_presentation_enable, activity_windows::activity_presentation_disable, activity_windows::activity_presentation_take,

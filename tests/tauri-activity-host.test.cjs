@@ -474,3 +474,48 @@ test('lost main request and result responses replay only the exact native transa
   assert.equal(results.length,2);assert.deepEqual(results[0],results[1]);
   assert.equal(value.leaseId,'lease');
 });
+
+test('isolated candidate stays locally unpublished until native publish ACK and replays lost ACK without repeating hook',async()=>{
+ const owner={sessionId:'candidate',documentGeneration:'g2'},descriptor={ticket:'t',owner};
+ const receipt={ticket:'t',owner,checkpointReceipt:'r',restored:true},calls=[];
+ let phase='commit',lost=false;
+ const {host,poll}=fixture('/src/plugin-window/index.html',async(name,args)=>{
+  if(name==='activity_window_bootstrap')return {hotUpdateCandidate:descriptor};
+  if(name==='activity_hot_candidate_ready')return true;
+  if(name==='activity_hot_candidate_take'){
+   if(phase==='published')return {status:{state:'published',ticket:'t'},job:null};
+   return {status:{state:phase==='commit'?'commit-reserved':'publish-reserved'},job:{operation:phase,request:{ticket:'t',owner,checkpointReceipt:'r'}}};
+  }
+  if(name==='activity_hot_candidate_reply'){
+   if(args.operation==='commit'){phase='publish';return false;}
+   phase='published';if(!lost){lost=true;throw Error('lost native publish response');}
+   return true;
+  }
+ });
+ await host.getActivityWindowBootstrap();
+ assert.deepEqual(json(host.currentHotUpdateCandidate()),descriptor);
+ host.configureHotUpdateCandidate({commit(){calls.push('commit');return true;},publish(){calls.push('publish');return true;},rollback(){calls.push('rollback');return true;}},()=>{assert.equal(host.isHotUpdateCandidatePublished(),true);calls.push('local-published');return true;});
+ await host.reportHotUpdateCandidateReady(receipt);
+ assert.equal(host.isHotUpdateCandidatePublished(),false);
+ await poll();assert.equal(host.isHotUpdateCandidatePublished(),false);
+ await poll();assert.equal(host.isHotUpdateCandidatePublished(),false);
+ await poll();assert.equal(host.isHotUpdateCandidatePublished(),true);
+ assert.deepEqual(calls,['commit','publish','local-published']);
+});
+test('retarget live owner polling only after exact candidate publication',async()=>{
+ const old={sessionId:'old',tabId:'tab'},candidate={owner:{sessionId:'new',tabId:'tab'},ticket:'candidate-ticket'},labels=[];
+ let published=false;
+ const {host,poll}=fixture('/src/index.html',async(name,args)=>{
+  if(name==='activity_window_open')return {label:'old',reused:false};
+  if(name==='activity_hot_main_scope')return 'doc';
+  if(name==='activity_hot_current')return {owner:old,checkpointIdle:true};
+  if(name==='activity_hot_candidate_status')return {state:published?'published':'ready',...candidate,previousOwner:old};
+  if(name==='activity_window_take_snapshot'){labels.push(args.label);return {state:'open'};}
+ },{enabled:true});
+ await host.connect({projectTabId:'tab'},()=>true);
+ await host.hotOwnerCurrent('old');
+ await assert.rejects(host.retargetHotCandidate('old',candidate),/尚未正式接管/);
+ await poll();assert.deepEqual(labels,['old']);
+ published=true;assert.equal(await host.retargetHotCandidate('old',candidate),true);
+ await poll();assert.deepEqual(labels,['old','new']);assert.equal(host.hasTab('tab'),true);
+});

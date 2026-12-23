@@ -1,0 +1,87 @@
+'use strict';
+const {state,active,projectSlices}=require('./context');
+const {definitionById}=require('./bootstrap');
+const {restorePluginProjectState}=require('./lifecycle');
+const {capturePluginSlice}=require('./hot-update-owner');
+const keys=['pluginId','ownerId','projectId','tabId','activityId','sessionId','documentGeneration','version'];
+const valid=o=>!!o&&keys.every(k=>typeof o[k]==='string'&&o[k]);
+const same=(a,b)=>valid(a)&&valid(b)&&keys.every(k=>a[k]===b[k]);
+function canonical(value){
+ if(value===null||typeof value==='string'||typeof value==='boolean'||typeof value==='number'&&Number.isFinite(value))return JSON.stringify(value);
+ if(Array.isArray(value))return '['+value.map(canonical).join(',')+']';
+ if(value&&typeof value==='object'&&(Object.getPrototypeOf(value)===Object.prototype||Object.getPrototypeOf(value)===null))return '{'+Object.keys(value).sort().map(k=>JSON.stringify(k)+':'+canonical(value[k])).join(',')+'}';
+ throw Error('Candidate checkpoint is not plain JSON.');
+}
+function create({descriptor,inspect,readProject,restore,capture,release}){
+ const {ticket,owner,previousOwner,pending,checkpoint}=JSON.parse(canonical(descriptor));
+ if(typeof ticket!=='string'||!ticket||!valid(owner)||!valid(previousOwner)||!keys.slice(0,5).every(k=>owner[k]===previousOwner[k])||
+ owner.sessionId===previousOwner.sessionId||owner.documentGeneration===previousOwner.documentGeneration||owner.version===previousOwner.version||
+ pending?.version!==owner.version||!/^[a-f0-9]{64}$/.test(pending?.packageDigest||'')||!same(checkpoint?.owner,previousOwner)||
+ typeof checkpoint.receipt!=='string'||!checkpoint.receipt||!Number.isSafeInteger(checkpoint.artifactRevision)||checkpoint.artifactRevision<0)throw Error('Candidate identity/checkpoint invalid.');
+ const expected=canonical(checkpoint.pluginState),identity=Object.freeze({...owner});
+ const hookArgs=Object.freeze({owner:identity,checkpointReceipt:checkpoint.receipt});
+ let phase='staged',readyReceipt=null;
+ const current=()=>{const t=readProject();return t?.projectId===identity.projectId&&t?.id===identity.tabId&&canonical(t.pluginState?.[identity.pluginId]??null)===expected;};
+ const instance=()=>{const row=inspect(identity);if(!row||row.version!==identity.version)throw Error('Candidate plugin registration is not exact.');return row.instance;};
+ function restoreCheckpoint(){
+  if(phase!=='staged'||!current())throw Error('Candidate snapshot does not match owner checkpoint.');
+  instance();
+  if(restore(identity,JSON.parse(expected))!==true||canonical(capture(identity))!==expected)throw Error('Candidate restore did not preserve exact checkpoint.');
+  phase='restored';return true;
+ }
+ function ready(){
+  if(phase==='ready'&&readyReceipt&&current()&&canonical(capture(identity))===expected)return readyReceipt;
+  if(phase!=='restored'||!current()||canonical(capture(identity))!==expected)throw Error('Candidate checkpoint changed before Ready.');
+  if(typeof instance()?.publishHotUpdate!=='function'||instance()?.hotUpdateReady?.(hookArgs)!==true||!current()||canonical(capture(identity))!==expected)throw Error('Candidate plugin is not cooperatively ready.');
+  phase='ready';
+  readyReceipt=Object.freeze({ticket,owner:identity,packageDigest:pending.packageDigest,checkpointReceipt:checkpoint.receipt,artifactRevision:checkpoint.artifactRevision,restored:true});
+  return readyReceipt;
+ }
+ function matches(request){return request?.ticket===ticket&&same(request.owner,identity)&&request.checkpointReceipt===checkpoint.receipt;}
+ function commit(request){
+  // Reserved CAS/local preparation acknowledgement is idempotent, but does
+  // NOT make the renderer live or lift the staged acquisition barrier.
+  if(phase==='locally-committed'||phase==='published')return matches(request);
+  if(phase!=='ready'||!matches(request)||!current()||canonical(capture(identity))!==expected)return false;
+  phase='committing';
+  try{if(instance()?.commitHotUpdate?.(hookArgs)!==true||!current()||canonical(capture(identity))!==expected){phase='reconcile-required';return false;}}
+  catch(error){phase='reconcile-required';return false;}
+  phase='locally-committed';return true;
+ }
+ function publish(request){
+  // Native has selected this exact candidate durably, but must STILL keep
+  // device/data authority denied until receiving this acknowledgement.
+  if(phase==='published')return matches(request);
+  if(phase!=='locally-committed'||!matches(request)||!current()||canonical(capture(identity))!==expected)return false;
+  phase='publishing';
+  try{
+   if(instance()?.publishHotUpdate?.(hookArgs)!==true||!current()||canonical(capture(identity))!==expected||release()!==true){phase='reconcile-required';return false;}
+  }catch(error){phase='reconcile-required';return false;}
+  phase='published';return true;
+ }
+ function rollback(request){
+  if(!matches(request)||phase==='published')return false;
+  if(phase==='rolled-back')return true;
+  const hook=inspect(identity)?.instance?.rollbackHotUpdate;
+  if(typeof hook==='function'&&hook.call(inspect(identity).instance,hookArgs)!==true)return false;
+  phase='rolled-back';return true;
+ }
+ return Object.freeze({staged:()=>phase!=='published',restoreCheckpoint,ready,commit,publish,rollback});
+}
+function bind(host){
+ const descriptor=host?.readHotUpdateCandidate?.();
+ if(descriptor==null)return false;
+ if(!host.isAuxiliaryWindow||typeof host.registerHotUpdateCandidate!=='function'||typeof host.releaseHotUpdateCandidate!=='function')throw Error('Candidate transport unavailable.');
+ const inspect=owner=>{
+  if(state.host!==host)return null;
+  const definition=definitionById(owner.pluginId),row=active.get(owner.pluginId);
+  if(!definition||row?.manifest!==definition.manifest||definition.manifest.window?.activity!==owner.activityId)return null;
+  return {instance:row.instance,version:definition.manifest.version};
+ };
+ const controller=create({descriptor,inspect,readProject:()=>host.getActiveProjectTab?.(),
+  restore:(owner,value)=>projectSlices.get(owner.pluginId)?.size?restorePluginProjectState(owner.pluginId,{[owner.pluginId]:value},{strict:true,requireSynchronous:true}):value===null,
+  capture:owner=>capturePluginSlice(owner,host),release:()=>host.releaseHotUpdateCandidate()});
+ host.registerHotUpdateCandidate(controller);
+ return true;
+}
+module.exports=Object.freeze({create,bind});

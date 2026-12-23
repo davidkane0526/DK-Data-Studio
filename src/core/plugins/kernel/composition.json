@@ -120,6 +120,10 @@
       "path": "src/core/plugins/kernel/modules/hot-update-transaction.js"
     },
     {
+      "id": "kernel/hot-update-candidate",
+      "path": "src/core/plugins/kernel/modules/hot-update-candidate.js"
+    },
+    {
       "id": "kernel/hot-update-owner",
       "path": "src/core/plugins/kernel/modules/hot-update-owner.js"
     },

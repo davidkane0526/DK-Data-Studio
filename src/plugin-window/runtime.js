@@ -59,6 +59,9 @@
   });
 
   let bootstrap = null;
+  let hotCandidate=null;
+  const candidateStaged=()=>hotCandidate?.staged()===true;
+  const assertCandidateWritable=()=>hotCandidate?.assertWritable();
   let project = {};
   let artifactStore = null;
   let pluginRuntime = null;
@@ -230,7 +233,7 @@
       status:setStatus,
       zones:{overlay:'#app',main:'#app',left:'#pluginWindowLeftDock',right:'#pluginWindowRightDock',bottom:'#pluginWindowBottomDock'}
     });
-    window.DKDSCapabilities?.importRemote?.(bootstrap?.capabilitySnapshot||null, payload=>window.electronAPI?.invokeOwnerCapability?.(payload));
+    window.DKDSCapabilities?.importRemote?.(bootstrap?.capabilitySnapshot||null, payload=>{assertCandidateWritable();return window.electronAPI?.invokeOwnerCapability?.(payload);});
   }
 
   function beginDeclaredChartPreload() {}
@@ -273,6 +276,7 @@
   }
 
   async function reconcileOwnerArtifactStore({force=false,reason='owner-reconcile'}={}) {
+    if(candidateStaged())return false;
     if(bootstrap?.prewarm||bootstrap?.pluginWindow?.artifactHydration!=='live')return false;
     if(ownerPull)return ownerPull;
     const cap=window.DKDSCapabilities,remote=cap?.proxy?.('core.project-artifacts');
@@ -425,6 +429,7 @@
   }
 
   function applyOwnerArtifactDelta(payload={}) {
+    if(candidateStaged())return false;
     if (!projectHydrated || !artifactStore) return false;
     const delta=payload?.artifactDelta&&typeof payload.artifactDelta==='object'?payload.artifactDelta:null;
     if(!delta)return false;
@@ -463,36 +468,42 @@
     children: id => artifactStore?.children?.(id) || [],
     lineage: id => artifactStore?.lineage?.(id) || null,
     add(artifact, options) {
+      assertCandidateWritable();
       if (!artifactStore) throw new Error('当前插件窗口未加载数据对象存储。');
       const id = artifactStore.add(artifact, options);
       emitArtifactsChanged({type:'add', artifact:artifactStore.get(id)});
       return id;
     },
     upsert(artifact) {
+      assertCandidateWritable();
       if (!artifactStore) throw new Error('当前插件窗口未加载数据对象存储。');
       const id = artifactStore.upsert(artifact);
       emitArtifactsChanged({type:'upsert', artifact:artifactStore.get(id)});
       return id;
     },
     publish(artifact, options={}) {
+      assertCandidateWritable();
       if (!artifactStore) throw new Error('当前插件窗口未加载数据对象存储。');
       const result=artifactStore.publish?.(artifact,options)||{id:artifactStore.upsert(artifact),changed:true};
       if(result.changed)emitArtifactsChanged({type:'publish',artifact:artifactStore.get(result.id)});
       return result;
     },
-    transactColumn(buffer,mutate,options={}){const r=artifactStore.transactColumn(buffer,mutate,options);if(r.changed)emitArtifactsChanged({type:'upsert',artifact:artifactStore.get(r.artifactId)});return r;},
+    transactColumn(buffer,mutate,options={}){assertCandidateWritable();const r=artifactStore.transactColumn(buffer,mutate,options);if(r.changed)emitArtifactsChanged({type:'upsert',artifact:artifactStore.get(r.artifactId)});return r;},
     batch(fn) {
+      assertCandidateWritable();
       if (!artifactStore) throw new Error('当前插件窗口未加载数据对象存储。');
       const events=[];
       const batchApi={...artifactsApi,add(artifact,options){const id=artifactStore.add(artifact,options);events.push({type:'add',artifact:artifactStore.get(id)});return id;},upsert(artifact){const id=artifactStore.upsert(artifact);events.push({type:'upsert',artifact:artifactStore.get(id)});return id;},publish(artifact,options={}){const result=artifactStore.publish?.(artifact,options)||{id:artifactStore.upsert(artifact),changed:true};if(result.changed)events.push({type:'publish',artifact:artifactStore.get(result.id)});return result;},transactColumn(buffer,mutate,options={}){const r=artifactStore.transactColumn(buffer,mutate,options);if(r.changed)events.push({type:'upsert',artifact:artifactStore.get(r.artifactId)});return r;},remove(id){const ok=artifactStore.remove(id);if(ok)events.push({type:'remove',id});return ok;}};
       const result=artifactStore.batch?artifactStore.batch(()=>fn?.(batchApi)):fn?.(batchApi);if(events.length)emitArtifactsChanged({type:'batch',events});return result;
     },
     remove(id) {
+      assertCandidateWritable();
       const ok = artifactStore?.remove?.(id) || false;
       if (ok) emitArtifactsChanged({type:'remove', id});
       return ok;
     },
     clear() {
+      assertCandidateWritable();
       const ids=(artifactStore?.list?.({includeTransient:true})||[]).map(a=>a.id).filter(Boolean);
       artifactStore?.clear?.();
       emitArtifactsChanged({type:'clear',ids});
@@ -518,11 +529,13 @@
   }
 
   function closeAnalysisPage() {
+    if(candidateStaged())return false;
     pushSnapshot(false,{includeArtifacts:false,includeProject:false,reason:'hide'});
     return (window.electronAPI||T)?.closeCurrentWindow?.();
   }
 
   async function copyTextToClipboard(text, label='文本') {
+    assertCandidateWritable();
     const value = String(text ?? '');
     if (!value) return false;
     const ok = await window.DKDSIO?.clipboard?.writeText?.(value);
@@ -531,6 +544,7 @@
   }
 
   async function saveChartImage(plotId, defaultName, format='png') {
+    assertCandidateWritable();
     if(typeof window.DKDSCharts?.saveImage!=='function')throw new Error('Scientific Chart export runtime unavailable.');
     return window.DKDSCharts.saveImage(plotId,defaultName,format);
   }
@@ -565,6 +579,7 @@
   }
 
   function buildSnapshotPayload(final=false,options={}) {
+    if(candidateStaged())return null;
     if (!bootstrap) return null;
     const persistence=bootstrap?.pluginWindow?.persistence||'project';
     if(persistence!=='project')return null;
@@ -583,6 +598,7 @@
   }
 
   function pushSnapshot(final=false,options={}) {
+    if(candidateStaged())return;
     clearTimeout(snapshotTimer);
     snapshotTimer = null;
     if (!bootstrap || bootstrap.prewarm === true || roleTransitionSnapshotTaken) return;
@@ -597,17 +613,21 @@
   }
 
   function scheduleSnapshot() {
+    if(candidateStaged())return;
     clearTimeout(snapshotTimer);
     snapshotTimer = setTimeout(() => pushSnapshot(false), T?350:120);
   }
+
+  function guardCandidateTcp(tcp){if(!hotCandidate)return tcp;return Object.freeze({...tcp,open:p=>{assertCandidateWritable();return tcp.open(p);},exchange:p=>{assertCandidateWritable();return tcp.exchange(p);},close:p=>{assertCandidateWritable();return tcp.close(p);}});}
 
   function baseHost() {
     return {
       appVersion:'3.72.87',
       isAuxiliaryWindow:true,
       isWebClient:false,
+      ...hotCandidate?.host,
       ...window.DKDSPluginWindowHotUpdateOwner?.host({bridge:T||window.electronAPI,body:()=>document.body,readScope:()=>({
-        ready:ready&&activityOpened&&projectHydrated&&!bootstrap?.prewarm&&!roleTransitionSnapshotTaken,
+        ready:!candidateStaged()&&ready&&activityOpened&&projectHydrated&&!bootstrap?.prewarm&&!roleTransitionSnapshotTaken,
         pluginId:bootstrap?.pluginWindow?.pluginId,version:bootstrap?.pluginWindow?.version,
         projectId:project.host?.projectId,tabId:bootstrap?.projectTabId,activityId:bootstrap?.activityId,
         identity:[bootstrap,project,artifactStore],artifactRevision:artifactStore?.revision?.(),
@@ -617,6 +637,7 @@
       closeCurrentWindow:closeAnalysisPage,
       openActivityWindow:()=>false,
       openImportWorkbench:options=>{
+        assertCandidateWritable();
         if(T)return T.requestOwnerImport(options||{});
         if(!window.electronAPI?.requestOwnerImportWorkbench)return false;
         window.electronAPI.requestOwnerImportWorkbench({options:clone(options||{})});
@@ -636,7 +657,7 @@
       makeFloating:()=>{},
       artifacts:artifactsApi,
       panels:{},
-      services:{runtime:Object.freeze({getStatus:()=>window.electronAPI?.getRuntimeStatus?.(),getDevToolsState:()=>window.electronAPI?.getDevToolsState?.(),toggleDevTools:()=>window.electronAPI?.toggleDevTools?.(),releaseActivityWindow:payload=>window.electronAPI?.releaseActivityWindow?.(payload||{})}),tcp:window.DKDSTauriTcpHost||Object.freeze({supportsRelay:!T,open:p=>window.electronAPI.tcpOpen(p||{}),exchange:p=>window.electronAPI.tcpExchange(p||{}),close:p=>window.electronAPI.tcpClose(p||{})})}
+      services:{runtime:Object.freeze({getStatus:()=>window.electronAPI?.getRuntimeStatus?.(),getDevToolsState:()=>window.electronAPI?.getDevToolsState?.(),toggleDevTools:()=>{assertCandidateWritable();return window.electronAPI?.toggleDevTools?.();},releaseActivityWindow:payload=>{assertCandidateWritable();return window.electronAPI?.releaseActivityWindow?.(payload||{});}}),tcp:guardCandidateTcp(window.DKDSTauriTcpHost||Object.freeze({supportsRelay:!T,open:p=>window.electronAPI.tcpOpen(p||{}),exchange:p=>window.electronAPI.tcpExchange(p||{}),close:p=>window.electronAPI.tcpClose(p||{})}))}
     };
   }
 
@@ -650,7 +671,7 @@
     artifactStorePrimedForBootstrap=false;
     await measure(`${reason}:owner-artifact-reconcile`,()=>reconcileOwnerArtifactStore({force:true,reason:`${reason}:pre-mount`}));
     await measure(`${reason}:plugin-project-set`,()=>pluginRuntime?.setProject?.(project));
-    await measure(`${reason}:project-restore`,()=>window.DKDSPlugins.project.restore(project.plugins || {}));
+    await measure(`${reason}:project-restore`,()=>{if(candidateStaged()){if(!hotCandidate.restore())throw Error('Candidate checkpoint restore failed.');}else return window.DKDSPlugins.project.restore(project.plugins || {});});
     projectHydrated=true;
     const opened=await measure(`${reason}:activity-open`,()=>window.DKDSPlugins.activities.set(bootstrap.activityId));
     if(!opened){
@@ -809,13 +830,15 @@
       startupProfile.algorithmProviders.unshift({pluginId:self.pluginId,version:self.version,categories:[...categories],source:self.source||spec.source||'builtin',local:true});
     }
     startupProfile.chartRuntime=window.DKDSCharts?.runtimeState?.()||null;
-    if(T)await T.markActivityWindowReady(spec.artifactHydration==='live'?appendTauriOwnerArtifact:null);
+    if(candidateStaged())await hotCandidate.reportReady(T&&spec.artifactHydration==='live'?appendTauriOwnerArtifact:null);
+    else if(T)await T.markActivityWindowReady(spec.artifactHydration==='live'?appendTauriOwnerArtifact:null);
     else window.electronAPI?.markActivityWindowReady?.({startupProfile});
     scheduleDeclaredChartWarmup();
   }
 
 
   async function replaceProjectFromBootstrap(nextBootstrap) {
+    if(candidateStaged())throw Error('Staged candidate cannot change its checkpoint.');
     if (!nextBootstrap?.project) throw new Error('没有收到主窗口项目快照。');
     const previousBootstrap=bootstrap;
     const sameProject = previousBootstrap?.projectDigest
@@ -826,7 +849,7 @@
     const promoteFromPrewarm=previousBootstrap?.prewarm===true&&nextBootstrap.prewarm!==true;
     bootstrap = nextBootstrap;
     DKDSPluginWindowChrome?.configure?.(bootstrap);
-    window.DKDSCapabilities?.importRemote?.(bootstrap?.capabilitySnapshot||null, payload=>window.electronAPI?.invokeOwnerCapability?.(payload));
+    window.DKDSCapabilities?.importRemote?.(bootstrap?.capabilitySnapshot||null, payload=>{assertCandidateWritable();return window.electronAPI?.invokeOwnerCapability?.(payload);});
     if(nextBootstrap.prewarm===true)return;
     if(promoteFromPrewarm||!projectHydrated||!activityOpened){
       await hydrateProjectAndOpenActivity(nextBootstrap.project,{reason:promoteFromPrewarm?'prewarm-open':'project-hydrate'});
@@ -861,6 +884,7 @@
       if (!bootstrap?.project) throw new Error('没有收到主窗口项目快照。');
       if (!bootstrap?.pluginWindow) throw new Error('当前插件没有独立窗口定义。');
 
+      hotCandidate=window.DKDSPluginWindowHotUpdateCandidate?.create({bridge:T||window.electronAPI,bootstrap,body:()=>document.body})||null;
       project = ensureProjectShape(bootstrap.project);
       DKDSPluginWindowChrome?.configure?.(bootstrap);
       await measure('window-chrome-ready',()=>window.DKDSPluginWindowChrome?.ready?.()||true);
@@ -870,11 +894,12 @@
         isProjectHydrated:()=>projectHydrated,reconcileOwnerArtifacts:reconcileOwnerArtifactStore,
         projectTabId:()=>bootstrap?.projectTabId,applyOwnerArtifactDelta,pushSnapshot,buildSnapshotPayload,
         onRoleSnapshot:()=>{roleTransitionSnapshotTaken=true;},isReady:()=>ready,
-        actionScope:()=>ready&&activityOpened&&!roleTransitionSnapshotTaken&&[bootstrap,project]
+        actionScope:()=>!candidateStaged()&&ready&&activityOpened&&!roleTransitionSnapshotTaken&&[bootstrap,project]
       });
 
-      T?.configureClose(()=>buildSnapshotPayload(true,{includeProject:false}),setStatus);
+      T?.configureClose(()=>candidateStaged()?null:buildSnapshotPayload(true,{includeProject:false}),setStatus);
       T?.configureCheckpoint(save=>{
+        if(candidateStaged())return null;
         const snapshot=buildSnapshotPayload(false,{includeProject:false,includeArtifacts:false});
         if(!snapshot)return null;
         // DKTS finalized run tables have a deterministic run ID and finishedAt.

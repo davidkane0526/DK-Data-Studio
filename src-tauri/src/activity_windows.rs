@@ -9,7 +9,7 @@ use tauri::{AppHandle, Manager, State, WebviewUrl, WebviewWindow, WebviewWindowB
 use tauri::webview::NewWindowResponse;
 
 #[derive(Default)]
-pub struct ActivityWindows(Mutex<BTreeMap<String, Session>>,Mutex<Option<String>>);
+pub struct ActivityWindows(Mutex<BTreeMap<String, Session>>,Mutex<Option<String>>,Mutex<Option<(String,String)>>);
 
 // Keep WebView2 processes and pending snapshots bounded in this preview.
 const MAX_WINDOWS: usize = 8;
@@ -56,7 +56,15 @@ impl ActivityWindows {
     pub fn invalidate_hot_main(&self){
         if let Ok(mut doc)=self.1.lock(){
             *doc=None;
-            if let Ok(mut slots)=self.lock(){for session in slots.values_mut(){session.hot_orphan();}}
+            if let Ok(mut slots)=self.lock(){
+                let candidates=slots.values().filter_map(|session|session.candidate_trial().filter(|t|t.staged())
+                    .map(|t|(t.descriptor.previous_owner.session_id.clone(),t.descriptor.ticket.clone()))).collect::<Vec<_>>();
+                for (old,ticket) in candidates{if let Some(s)=slots.get_mut(&old){s.clear_candidate_reservation(&ticket);}}
+                for session in slots.values_mut(){
+                    if let Some(trial)=session.candidate_trial_mut(){if trial.staged(){trial.phase=crate::activity_hot_candidate::Phase::Failed;}}
+                    session.hot_orphan();
+                }
+            }
         }
     }
     pub fn forget(&self, label: &str) {
@@ -88,7 +96,10 @@ fn local_child(window: &WebviewWindow) -> Result<(), String> {
 }
 
 pub fn validate_tcp_child(window:&WebviewWindow)->Result<(),String>{
-    validate_owned_child(window)
+    local_child(window)?;
+    let windows=window.state::<ActivityWindows>();let mut slot=windows.lock()?;
+    if !child_session(window.label(),&mut slot)?.native_io_allowed(){return Err("TOP staged or retired owner has no TCP rights".into());}
+    Ok(())
 }
 
 pub fn validate_owned_child(window:&WebviewWindow)->Result<(),String>{
@@ -261,6 +272,234 @@ pub fn activity_hot_reply(window:WebviewWindow,windows:State<'_,ActivityWindows>
     child_session(window.label(),&mut slot)?.hot_reply(&owner,&ticket,value)
 }
 
+// The first versioned handoff is intentionally synthetic hosted CI only.
+// It is never enabled for a real DKTS activity or a user's profile.
+fn candidate_fixture_enabled()->bool{
+    cfg!(all(windows,feature="top-ci"))&&std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true")&&
+        std::env::var("RUNNER_ENVIRONMENT").as_deref()==Ok("github-hosted")&&
+        std::env::var("DKDS_TOP_QA_PHASE").as_deref()==Ok("native-top-hot-candidate-proof")
+}
+#[cfg(all(windows,feature="top-ci"))]
+fn candidate_builtins()->std::collections::BTreeSet<String>{
+    include_str!(concat!(env!("OUT_DIR"),"/tauri-builtin-plugin-ids.txt")).lines().map(str::to_owned).collect()
+}
+#[tauri::command]
+pub async fn activity_hot_candidate_stage(app:AppHandle,window:WebviewWindow,windows:State<'_,ActivityWindows>,
+    installed:State<'_,crate::plugin_install::InstalledPlugins>,label:String,document_token:String,owner:crate::activity_hot_owner::Owner,
+    checkpoint_receipt:String,artifact_revision:u64)->Result<Value,String>{
+    local_main(&window)?;
+    #[cfg(all(windows,feature="top-ci"))]
+    {
+        use base64::{engine::general_purpose::STANDARD,Engine};
+        use crate::activity_hot_candidate::{Descriptor,Trial};
+        if !candidate_fixture_enabled()||owner.plugin_id!="org.dkds.fixture.nativetop"||owner.session_id!=label{
+            return Err("Native candidate fixture scope invalid".into());
+        }
+        if let Some(existing)=windows.hot_main(&document_token,||{
+            let slot=windows.lock()?;
+            Ok(slot.values().filter_map(Session::candidate_trial).find(|trial|trial.staged()&&
+                trial.descriptor.previous_owner==owner&&trial.descriptor.checkpoint["receipt"].as_str()==Some(checkpoint_receipt.as_str())&&
+                trial.descriptor.checkpoint["artifactRevision"].as_u64()==Some(artifact_revision)).map(|trial|trial.status()))
+        })?{return Ok(existing);}
+        let mut profile=[0_u8;16];getrandom::fill(&mut profile).map_err(|_|"Candidate profile ID unavailable")?;
+        let root=crate::plugin_stage_ipc::installed_dir(&app)?;
+        let builtins=candidate_builtins();
+        let bytes=STANDARD.decode(include_str!("../../tests/fixtures/tauri-format2-hot-candidate-sample.b64").trim()).map_err(|_|"fixture ZIP encoding")?;
+        let next=crate::plugin_stage::verify(bytes,&builtins)?;
+        if next.summary().sha256!="d4cad5c4b1d2299e786b49c6bf5c43e7e4eba496966638bca3e1fbb239f414b9"{return Err("Fixture ZIP digest mismatch".into());}
+        let (new_label,ticket,spec,status)=windows.hot_main(&document_token,||{
+            let mut slot=windows.lock()?;
+            if slot.len()>=MAX_WINDOWS{return Err("TOP candidate capacity reached".into());}
+            let old=child_session(&label,&mut slot)?;
+            if old.hot_owner_identity().as_ref()!=Some(&owner){return Err("Old TOP owner changed".into());}
+            let checkpoint=old.fixture_checkpoint(&checkpoint_receipt,artifact_revision).ok_or("Exact old checkpoint unavailable")?;
+            let request=old.fixture_candidate_request(&checkpoint)?;
+            let new_label=format!("{LABEL_PREFIX}{}",token()?);
+            let grant=format!("{}{}",token()?,&token()?[..16]);
+            let (ticket,digest,external)=installed.top_fixture_begin(&root,&builtins,next,&owner.version,grant)?;
+            let spec=external.spec.clone();
+            let result=(||->Result<(Session,Value),String>{
+                let mut candidate=Session::new(new_label.clone(),request,spec.clone())?;
+                let candidate_owner=candidate.hot_owner_identity().ok_or("Candidate native identity unavailable")?;
+                candidate.attach_external(Some(external));
+                let trial=Trial::new(Descriptor{ticket:ticket.clone(),owner:candidate_owner,previous_owner:owner.clone(),
+                    pending:json!({"version":spec["version"],"packageDigest":digest}),checkpoint})?;
+                let status=trial.status();candidate.attach_candidate(trial)?;Ok((candidate,status))
+            })();
+            match result{
+                Ok((candidate,status))=>{
+                    old.reserve_candidate(&ticket);
+                    slot.insert(new_label.clone(),candidate);
+                    Ok((new_label,ticket,spec,status))
+                },
+                Err(error)=>{installed.top_fixture_finish(&root,&builtins,&ticket,false)?;Err(error)}
+            }
+        })?;
+        let data_dir=root.join(format!("candidate-webview-{new_label}"));
+        let dimension=|key:&str|spec[key].as_u64().unwrap_or(0) as f64;
+        let first_navigation=AtomicBool::new(true);
+        let (builder,theme_revision)=crate::appearance_ipc::configure_child(&app,
+            WebviewWindowBuilder::new(&app,new_label.clone(),WebviewUrl::App(PAGE.into())));
+        // Distinct WebView2 profile even when the disposable CI process has
+        // WEBVIEW2_USER_DATA_FOLDER set. No user persistent web data is shared.
+        let result=builder.title("DKDS isolated candidate").inner_size(dimension("width"),dimension("height"))
+            .min_inner_size(dimension("minWidth"),dimension("minHeight")).visible(false).focused(false)
+            .decorations(false).disable_drag_drop_handler().profile_identifier(profile).data_directory(data_dir).incognito(true)
+            .on_navigation(move|url|local_child_url(url)&&first_navigation.swap(false,Ordering::AcqRel))
+            .on_new_window(|_,_|NewWindowResponse::Deny).build();
+        match result{
+            Ok(child)=>crate::appearance_ipc::reconcile_child(&child,theme_revision),
+            Err(error)=>{
+                windows.hot_main(&document_token,||{
+                    let mut slot=windows.lock()?;slot.remove(&new_label);
+                    if let Some(old)=slot.get_mut(&label){old.clear_candidate_reservation(&ticket);}
+                    installed.top_fixture_finish(&root,&builtins,&ticket,false)
+                })?;
+                return Err(error.to_string());
+            }
+        }
+        return Ok(status);
+    }
+    #[cfg(not(all(windows,feature="top-ci")))]
+    {let _=(app,windows,installed,label,document_token,owner,checkpoint_receipt,artifact_revision);Err("Native candidate fixture disabled".into())}
+}
+#[tauri::command]
+pub fn activity_hot_candidate_ready(window:WebviewWindow,windows:State<'_,ActivityWindows>,
+    receipt:crate::activity_hot_candidate::Ready)->Result<bool,String>{
+    local_child(&window)?;
+    if !candidate_fixture_enabled(){return Err("Native candidate fixture disabled".into());}
+    let mut slot=windows.lock()?;
+    child_session(window.label(),&mut slot)?.accept_candidate_ready(receipt)
+}
+#[tauri::command]
+pub fn activity_hot_candidate_probe(window:WebviewWindow,windows:State<'_,ActivityWindows>,ticket:String,
+    owner:crate::activity_hot_owner::Owner,isolated:bool,tcp_denied:bool)->Result<bool,String>{
+    local_child(&window)?;
+    if !candidate_fixture_enabled()||!isolated||!tcp_denied{return Err("Candidate fixture isolation proof rejected".into());}
+    let mut slot=windows.lock()?;
+    let trial=child_session(window.label(),&mut slot)?.candidate_trial_mut().ok_or("Not a candidate")?;
+    if trial.descriptor.ticket!=ticket||trial.descriptor.owner!=owner||!trial.staged(){return Err("Candidate fixture probe stale".into());}
+    trial.isolation_proven=true;Ok(true)
+}
+#[tauri::command]
+pub fn activity_hot_candidate_take(window:WebviewWindow,windows:State<'_,ActivityWindows>)->Result<Value,String>{
+    local_child(&window)?;
+    if !candidate_fixture_enabled(){return Err("Native candidate fixture disabled".into());}
+    let mut slot=windows.lock()?;
+    let trial=child_session(window.label(),&mut slot)?.candidate_trial().ok_or("Not a candidate")?;
+    Ok(json!({"status":trial.status(),"job":trial.command()}))
+}
+#[tauri::command]
+pub fn activity_hot_candidate_status(app:AppHandle,window:WebviewWindow,windows:State<'_,ActivityWindows>,label:String,
+    document_token:String,ticket:String)->Result<Value,String>{
+    local_main(&window)?;
+    windows.hot_main(&document_token,||{
+        let mut slot=windows.lock()?;
+        let mut status=if let Some(trial)=slot.get_mut(&label).and_then(Session::candidate_trial_mut).filter(|t|t.descriptor.ticket==ticket){
+            trial.status()
+        }else{
+            let terminal=windows.2.lock().map_err(|_|"Candidate terminal unavailable")?;
+            if terminal.as_ref().is_some_and(|(l,t)|l==&label&&t==&ticket){json!({"state":"discarded","ticket":ticket})}
+            else{return Err("Native candidate ticket stale".into());}
+        };
+        #[cfg(all(windows,feature="top-ci"))]
+        {
+            let root=crate::plugin_stage_ipc::installed_dir(&app)?;
+            let selected=crate::plugin_revision::read(&root.join("plugin-installed").join("org.dkds.fixture.nativetop"),
+                "org.dkds.fixture.nativetop",&candidate_builtins())?.ok_or("Fixture selector unavailable")?;
+            status["selectorDigest"]=json!(selected.summary().sha256);
+            status["selectorVersion"]=json!(selected.summary().version);
+        }
+        let _=&app;
+        Ok(status)
+    })
+}
+#[tauri::command]
+pub fn activity_hot_candidate_commit(window:WebviewWindow,windows:State<'_,ActivityWindows>,label:String,
+    document_token:String,ticket:String)->Result<Value,String>{
+    local_main(&window)?;
+    windows.hot_main(&document_token,||{
+        let mut slot=windows.lock()?;
+        let trial=slot.get(&label).and_then(Session::candidate_trial).filter(|t|t.descriptor.ticket==ticket)
+            .ok_or("Native candidate ticket stale")?;
+        if trial.phase==crate::activity_hot_candidate::Phase::Published{return Ok(trial.status());}
+        let old=&trial.descriptor.previous_owner;
+        let receipt=trial.descriptor.checkpoint["receipt"].as_str().ok_or("Missing checkpoint")?;
+        let revision=trial.descriptor.checkpoint["artifactRevision"].as_u64().ok_or("Missing artifact revision")?;
+        if !trial.isolation_proven||!slot.get(&old.session_id).is_some_and(|s|s.hot_owner_identity().as_ref()==Some(old)&&s.fixture_verified(&ticket,receipt,revision)){
+            return Err("Exact old checkpoint not verified for candidate CAS".into());
+        }
+        let trial=slot.get_mut(&label).and_then(Session::candidate_trial_mut).expect("validated candidate");
+        trial.reserve_commit()?;Ok(trial.status())
+    })
+}
+#[tauri::command]
+pub fn activity_hot_candidate_reply(app:AppHandle,window:WebviewWindow,windows:State<'_,ActivityWindows>,
+    installed:State<'_,crate::plugin_install::InstalledPlugins>,ticket:String,owner:crate::activity_hot_owner::Owner,
+    operation:String,checkpoint_receipt:String,ok:bool)->Result<bool,String>{
+    local_child(&window)?;
+    #[cfg(all(windows,feature="top-ci"))]
+    {
+        use crate::activity_hot_candidate::Phase;
+        if !candidate_fixture_enabled(){return Err("Native candidate fixture disabled".into());}
+        let mut slot=windows.lock()?;
+        let trial=child_session(window.label(),&mut slot)?.candidate_trial_mut().ok_or("Not a candidate")?;
+        trial.reply(&operation,&ticket,&owner,&checkpoint_receipt,ok)?;
+        if trial.phase==Phase::CommitAck{trial.reserve_publish()?;return Ok(false);}
+        if trial.phase==Phase::Published{return Ok(true);}
+        if trial.phase!=Phase::PublishAck{return Ok(false);}
+        let old=trial.descriptor.previous_owner.clone();
+        let revision=trial.descriptor.checkpoint["artifactRevision"].as_u64().ok_or("Missing artifact revision")?;
+        if !slot.get(&old.session_id).is_some_and(|s|s.hot_owner_identity().as_ref()==Some(&old)&&s.fixture_verified(&ticket,&checkpoint_receipt,revision)){
+            return Err("Old checkpoint changed before candidate publication".into());
+        }
+        // Final durable publication only after the exact Core publish ACK.
+        // Both original and candidate were denied new acquisition until here.
+        installed.top_fixture_finish(&crate::plugin_stage_ipc::installed_dir(&app)?,&candidate_builtins(),&ticket,true)?;
+        slot.get_mut(&old.session_id).expect("validated owner").retire_exact(&ticket);
+        assert!(slot.get_mut(window.label()).expect("validated candidate").publish_candidate());
+        drop(slot);
+        if let Some(original)=app.get_webview_window(&old.session_id){let _=original.hide();}
+        let _=window.show();
+        return Ok(true);
+    }
+    #[cfg(not(all(windows,feature="top-ci")))]
+    {let _=(app,windows,installed,ticket,owner,operation,checkpoint_receipt,ok);Err("Native candidate fixture disabled".into())}
+}
+#[tauri::command]
+pub fn activity_hot_candidate_discard(app:AppHandle,window:WebviewWindow,windows:State<'_,ActivityWindows>,
+    installed:State<'_,crate::plugin_install::InstalledPlugins>,label:String,document_token:String,ticket:String)->Result<Value,String>{
+    local_main(&window)?;
+    #[cfg(all(windows,feature="top-ci"))]
+    {
+        use crate::activity_hot_candidate::Phase;
+        let result=windows.hot_main(&document_token,||{
+            let mut slot=windows.lock()?;
+            let mut terminal=windows.2.lock().map_err(|_|"Candidate terminal unavailable")?;
+            if terminal.as_ref().is_some_and(|(l,t)|l==&label&&t==&ticket){return Ok(json!({"state":"discarded","ticket":ticket}));}
+            let trial=slot.get_mut(&label).and_then(Session::candidate_trial_mut).filter(|t|t.descriptor.ticket==ticket)
+                .ok_or("Native candidate ticket stale")?;
+            if matches!(trial.phase,Phase::Ready|Phase::CommitRejected|Phase::PublishRejected|Phase::RollbackReserved){
+                trial.reserve_rollback()?;return Ok(trial.status());
+            }
+            if !matches!(trial.phase,Phase::Loading|Phase::Failed|Phase::RollbackAck|Phase::RollbackRejected|Phase::CommitReserved|Phase::PublishReserved|Phase::PublishAck){
+                return Err("Candidate cannot be discarded in this phase".into());
+            }
+            let old=trial.descriptor.previous_owner.session_id.clone();
+            // A never-published candidate has no device/data rights. Its
+            // isolated renderer may be discarded without touching old runtime.
+            installed.top_fixture_finish(&crate::plugin_stage_ipc::installed_dir(&app)?,&candidate_builtins(),&ticket,false)?;
+            if let Some(s)=slot.get_mut(&old){s.clear_candidate_reservation(&ticket);}
+            slot.remove(&label);*terminal=Some((label.clone(),ticket.clone()));
+            Ok(json!({"state":"discarded","ticket":ticket}))
+        })?;
+        if result["state"]=="discarded"{if let Some(child)=app.get_webview_window(&label){let _=child.destroy();}}
+        return Ok(result);
+    }
+    #[cfg(not(all(windows,feature="top-ci")))]
+    {let _=(app,windows,installed,label,document_token,ticket);Err("Native candidate fixture disabled".into())}
+}
+
 #[tauri::command]
 pub async fn activity_window_bootstrap(window: WebviewWindow, windows: State<'_, ActivityWindows>) -> Result<Value, String> {
     local_child(&window)?;
@@ -292,7 +531,8 @@ pub async fn activity_window_control(window: WebviewWindow, windows: State<'_, A
     local_child(&window)?;
     {
         let mut slot = windows.lock()?;
-        child_session(window.label(), &mut slot)?;
+        let session=child_session(window.label(),&mut slot)?;
+        if action!="state"&&!session.live_permission(){return Err("TOP staged or retired owner cannot control the window".into());}
     }
     match action.as_str() {
         "state" => Ok(()),

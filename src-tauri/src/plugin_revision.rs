@@ -104,28 +104,32 @@ fn stage(dir: &Path, bytes: &[u8]) -> Result<NamedTempFile, String> {
 }
 
 // The caller holds the store-wide lock, and has revalidated the expected revision.
+pub fn retain(dir: &Path, package: &Candidate, builtins: &BTreeSet<String>) -> Result<(), String> {
+    plugin_stage::ordinary_dir(dir)?;
+    let summary=package.summary();
+    let revisions=dir.join(REVISIONS);
+    match fs::create_dir(&revisions) {
+        Ok(()) => (),
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => (),
+        Err(e) => return Err(e.to_string()),
+    }
+    plugin_stage::ordinary_dir(&revisions)?;
+    let path=revisions.join(format!("{}.dkplugin",summary.sha256));
+    if exists(&path)? { verified(&path,&summary.id,builtins)?; }
+    else {
+        if fs::read_dir(&revisions).map_err(|e|e.to_string())?.take(33).count()>=32 {
+            return Err("此插件保留的历史 ZIP 已达预览上限（32 个）。".into());
+        }
+        stage(&revisions,package.bytes())?.persist_noclobber(path).map_err(|e|e.error.to_string())?;
+    }
+    Ok(())
+}
 pub fn select(dir: &Path, package: Option<&Candidate>, builtins: &BTreeSet<String>) -> Result<(), String> {
     plugin_stage::ordinary_dir(dir)?;
-    let next = if let Some(package) = package {
-        let summary = package.summary();
-        let revisions = dir.join(REVISIONS);
-        match fs::create_dir(&revisions) {
-            Ok(()) => (),
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => (),
-            Err(e) => return Err(e.to_string()),
-        }
-        plugin_stage::ordinary_dir(&revisions)?;
-        let path = revisions.join(format!("{}.dkplugin", summary.sha256));
-        if exists(&path)? {
-            verified(&path, &summary.id, builtins)?;
-        } else {
-            if fs::read_dir(&revisions).map_err(|e| e.to_string())?.take(33).count() >= 32 {
-                return Err("此插件保留的历史 ZIP 已达预览上限（32 个）。".into());
-            }
-            stage(&revisions, package.bytes())?.persist_noclobber(path).map_err(|e| e.error.to_string())?;
-        }
-        summary.sha256.as_str()
+    let next=if let Some(package)=package {
+        retain(dir,package,builtins)?;
+        package.summary().sha256.as_str()
     } else { "removed" };
-    stage(dir, next.as_bytes())?.persist(dir.join(SELECTOR)).map_err(|e| e.error.to_string())?;
+    stage(dir,next.as_bytes())?.persist(dir.join(SELECTOR)).map_err(|e|e.error.to_string())?;
     Ok(())
 }

@@ -35,15 +35,17 @@
         // A reuse request can resolve before the first native open. Only
         // that first request owns its project baseline and final callback.
         if(response.reused===true||sessions.has(label))return response;
-        const row={tabId,processed:null,processedImport:null,timer:null};
+        const row={label,tabId,processed:null,processedImport:null,timer:null};
         const known=new Set((request.artifactSnapshot||[]).map(record=>record.id));
         let sent=null,seenRevision=request.artifactRevision;
         sessions.set(label,row);
         const schedule=()=>{row.timer=setTimeout(poll,350);};
         async function poll(){
+          const polledLabel=row.label;
           try{
-            const next=await invoke('activity_window_take_snapshot',{label});
-            if(next?.state==='closed'){sessions.delete(label);return;}
+            const next=await invoke('activity_window_take_snapshot',{label:polledLabel});
+            if(row.label!==polledLabel){schedule();return;}
+            if(next?.state==='closed'){sessions.delete(polledLabel);return;}
             if(next?.state==='open'&&readAppendedArtifact){
               if(sent&&next.ownerArtifactAck===sent.sequence){known.add(sent.id);sent=null;}
               if(next.canSendOwnerArtifact===true){
@@ -51,7 +53,7 @@
                 if(update?.artifact){
                   const artifact=update.artifact,sequence=next.ownerArtifactAck+1;
                   sent={sequence,id:artifact.id};
-                  await invoke('activity_window_push_owner_artifact',{label,sequence,artifact});
+                  await invoke('activity_window_push_owner_artifact',{label:polledLabel,sequence,artifact});
                 }else if(update)seenRevision=update.revision;
               }
             }
@@ -62,7 +64,8 @@
                 catch(err){status?.(`无法打开原工程导入工作台：${err?.message||err}`);}
                 row.processedImport={token:next.token,applied};
               }
-              await invoke('activity_window_ack_owner_import',{label,...row.processedImport});
+              if(row.label!==polledLabel){schedule();return;}
+              await invoke('activity_window_ack_owner_import',{label:polledLabel,...row.processedImport});
             }
             if(next?.state==='checkpoint'&&typeof next?.token==='string'&&next.token){
               if(row.processed?.token!==next.token){
@@ -76,7 +79,8 @@
                 }catch(err){status?.(`独立窗口的改动未同步或保存：${err?.message||err}`);}
                 row.processed={token:next.token,applied,saved};
               }
-              await invoke('activity_window_ack_checkpoint',{label,...row.processed});
+              if(row.label!==polledLabel){schedule();return;}
+              await invoke('activity_window_ack_checkpoint',{label:polledLabel,...row.processed});
             }
             if(next?.state==='pending'&&typeof next?.token==='string'&&next.token){
               if(row.processed?.token!==next.token){
@@ -85,12 +89,13 @@
                 catch(err){status?.(`独立窗口的改动未同步：${err?.message||err}`);}
                 row.processed={token:next.token,applied};
               }
-              await invoke('activity_window_ack_snapshot',{label,...row.processed});
+              if(row.label!==polledLabel){schedule();return;}
+              await invoke('activity_window_ack_snapshot',{label:polledLabel,...row.processed});
             }
           }catch(err){
             if(!row.lastError){row.lastError=true;status?.(`独立窗口同步暂不可用：${err?.message||err}`);}
           }
-          if(sessions.has(label))schedule();
+          if(sessions.has(row.label))schedule();
         }
         schedule();
         return response;
@@ -146,8 +151,30 @@
         }
       }finally{flight.running=false;}
     }
+    async function hotCandidateStage(label,owner,checkpoint){
+      if(!sessions.has(label)||!hotDocumentToken||owner?.sessionId!==label)throw Error('候选窗口归属无效。');
+      const args={label,owner,documentToken:hotDocumentToken,checkpointReceipt:checkpoint.receipt,artifactRevision:checkpoint.artifactRevision};
+      // Stage replay is resolved natively by the exact old owner/checkpoint.
+      let error;for(let i=0;i<3;i++){try{return await hotInvoke('activity_hot_candidate_stage',args);}catch(e){error=e;}}
+      throw error;
+    }
+    function hotCandidateAction(action,candidate){
+      if(!hotDocumentToken||!candidate?.owner?.sessionId||typeof candidate.ticket!=='string')throw Error('候选窗口凭证无效。');
+      return hotInvoke('activity_hot_candidate_'+action,{label:candidate.owner.sessionId,ticket:candidate.ticket,documentToken:hotDocumentToken});
+    }
+    const hotCandidateStatus=candidate=>hotCandidateAction('status',candidate);
+    const hotCandidateCommit=candidate=>hotCandidateAction('commit',candidate);
+    const hotCandidateDiscard=candidate=>hotCandidateAction('discard',candidate);
+    async function retargetHotCandidate(oldLabel,candidate){
+      const row=sessions.get(oldLabel);
+      const status=await hotCandidateStatus(candidate);
+      if(!row||status?.state!=='published'||status.owner?.sessionId!==candidate.owner.sessionId||status.owner.documentGeneration!==candidate.owner.documentGeneration||status.previousOwner?.sessionId!==oldLabel||status.owner.tabId!==row.tabId)
+        throw Error('候选窗口尚未正式接管。');
+      sessions.delete(oldLabel);row.label=status.owner.sessionId;row.processed=null;row.processedImport=null;sessions.set(row.label,row);
+      return true;
+    }
     return {
-      main:true,hotOwnerCurrent,hotOwnerRequest,experimentalEnabled,hasTab,hasSessions:()=>opening.size>0||sessions.size>0,connect,
+      main:true,hotCandidateStage,hotCandidateStatus,hotCandidateCommit,hotCandidateDiscard,retargetHotCandidate,hotOwnerCurrent,hotOwnerRequest,experimentalEnabled,hasTab,hasSessions:()=>opening.size>0||sessions.size>0,connect,
       blockMainClose:()=>report?.('请先关闭独立窗口，让改动同步回主工程。'),
       listPluginWindows:()=>invoke('activity_window_catalog')
     };
@@ -156,6 +183,63 @@
   function childHost(){
     let capture=null,report=null,pending=false,ready=false,protectedIds=new Set();
     let hotController=null,hotReceipt=null,hotReply=null,hotProofEnabled=false,hotSupported=false;
+    let candidateDescriptor=null,candidateController=null,candidateReply=null,candidateAppend=null,candidatePublished=false,candidateFinalized=false,candidateOnNativePublished=null;
+    function immutableWire(value){
+      const copy=JSON.parse(JSON.stringify(value));
+      const freeze=row=>{if(row&&typeof row==='object'){for(const value of Object.values(row))freeze(value);Object.freeze(row);}return row;};
+      return freeze(copy);
+    }
+    function currentHotUpdateCandidate(){return candidateDescriptor;}
+    function isHotUpdateCandidatePublished(){return candidatePublished===true;}
+    function configureHotUpdateCandidate(controller,onNativePublished){
+      if(!candidateDescriptor||candidateController||typeof onNativePublished!=='function'||!['commit','publish','rollback'].every(k=>typeof controller?.[k]==='function'))
+        throw Error('候选控制器无效。');
+      candidateController=controller;candidateOnNativePublished=onNativePublished;return true;
+    }
+    function finishCandidatePublication(){
+      if(candidateFinalized)return;
+      // Native has affirmatively published this exact candidate. The local
+      // Core callback checks that marker before releasing its staged UI gate.
+      candidatePublished=true;
+      if(candidateOnNativePublished()!==true)throw Error('候选窗口本地发布接管未确认。');
+      candidateFinalized=true;ready=true;resolveObservationEligible(false);
+      if(content())content().inert=false;
+      if(document.body?.dataset)document.body.dataset.dkdsNativeTopReady='true';
+      if(typeof candidateAppend==='function')startOwnerArtifactSync(candidateAppend);
+      if(queued)void requestCheckpoint();
+    }
+    async function pollCandidate(){
+      if(candidateFinalized)return;
+      try{
+        const response=await hotInvoke('activity_hot_candidate_take');
+        const status=response?.status,job=response?.job;
+        if(status?.state==='published'){
+          if(candidateReply?.operation==='publish'&&candidateReply.ok===true&&status.ticket===candidateDescriptor.ticket)finishCandidatePublication();
+          return;
+        }
+        if(!job||!candidateController)return;
+        const {operation,request}=job;
+        if(!['commit','publish','rollback'].includes(operation)||request?.ticket!==candidateDescriptor.ticket)return;
+        if(candidateReply?.operation!==operation||candidateReply.ticket!==request.ticket){
+          let ok=false;
+          try{ok=candidateController[operation](request)===true;}catch(error){ok=false;}
+          candidateReply={operation,ticket:request.ticket,owner:request.owner,checkpointReceipt:request.checkpointReceipt,ok};
+        }
+        const published=await hotInvoke('activity_hot_candidate_reply',candidateReply);
+        if(published===true&&operation==='publish'&&candidateReply.ok)finishCandidatePublication();
+      }catch(error){/* Exact operation receipt retained across IPC response loss. */}
+      finally{if(!candidateFinalized)setTimeout(pollCandidate,100);}
+    }
+    async function reportHotUpdateCandidateReady(receipt,appendOwnerArtifact){
+      if(!candidateDescriptor||!candidateController||receipt?.ticket!==candidateDescriptor.ticket)throw Error('候选 Ready 凭证无效。');
+      candidateAppend=appendOwnerArtifact;
+      let error;
+      for(let i=0;i<3;i++){
+        try{if(await hotInvoke('activity_hot_candidate_ready',{receipt})===true){setTimeout(pollCandidate,0);return true;}}
+        catch(e){error=e;}
+      }
+      throw error||Error('候选 Ready 回执被拒绝。');
+    }
     function configureHotUpdateOwner(controller){
       if(hotController||!controller||!['prepare','checkpoint','verifyCheckpoint','release'].every(k=>typeof controller[k]==='function'))return false;
       hotController=controller;return true;
@@ -433,10 +517,11 @@
       });
     }
     return {
-      child:true,configureHotUpdateOwner,currentHotUpdateOwner,observationEligible,configureClose,configureCheckpoint,requestCheckpoint,resumeCheckpoint,requestOwnerImport,resumeOwnerImport,requestClose,rejectClose,protectArtifacts,loadPackageScript,
+      child:true,currentHotUpdateCandidate,isHotUpdateCandidatePublished,configureHotUpdateCandidate,reportHotUpdateCandidateReady,configureHotUpdateOwner,currentHotUpdateOwner,observationEligible,configureClose,configureCheckpoint,requestCheckpoint,resumeCheckpoint,requestOwnerImport,resumeOwnerImport,requestClose,rejectClose,protectArtifacts,loadPackageScript,
       serializeProject: (base,pluginId)=>win.DKDSPlugins.project.serialize(base,{onlyPlugin:pluginId,strict:true}),
       async getActivityWindowBootstrap(){
         const bootstrap=await invoke('activity_window_bootstrap');
+        candidateDescriptor=bootstrap?.hotUpdateCandidate?immutableWire(bootstrap.hotUpdateCandidate):null;
         hotProofEnabled=bootstrap?.pluginWindow?.pluginId==='org.dkds.fixture.nativetop';
         protectedIds=new Set((bootstrap?.artifactSnapshot||[]).filter(row=>row?.id).map(row=>row.id));
         return bootstrap;

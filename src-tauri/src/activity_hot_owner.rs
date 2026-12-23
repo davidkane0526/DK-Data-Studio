@@ -20,7 +20,7 @@ pub struct Job {
 }
 #[derive(Default)]
 pub struct Broker {
-    pending:Option<Job>,leased:Option<String>,checkpoint:Option<(String,u64)>,
+    pending:Option<Job>,leased:Option<String>,checkpoint:Option<Value>,verified:bool,
     result:Option<(String,Value)>,last_request:Option<Job>,last_result:Option<(String,Value)>,used_requests:BTreeSet<String>,taken:bool,orphaned:bool,
 }
 fn id(v:&Value)->Option<&str>{v.as_str().filter(|s|!s.is_empty()&&s.len()<=128&&!s.chars().any(char::is_control))}
@@ -29,6 +29,16 @@ pub fn token()->Result<String,String>{
     Ok(bytes.iter().map(|b|format!("{b:02x}")).collect())
 }
 impl Broker {
+    pub fn checkpoint(&self,receipt:&str,revision:u64)->Option<Value>{
+        let row=self.checkpoint.as_ref()?;
+        if self.leased.as_deref()!=id(&row["leaseId"])||id(&row["receipt"])!=Some(receipt)||
+            row["artifactRevision"].as_u64()!=Some(revision)||self.pending.is_some()||self.result.is_some(){return None;}
+        Some(row.clone())
+    }
+    pub fn verified_checkpoint(&self,receipt:&str,revision:u64)->bool{
+        self.verified&&self.checkpoint(receipt,revision).is_some()
+    }
+    pub fn lease_held(&self)->bool{self.leased.is_some()}
     pub fn blocked(&self)->bool{self.pending.is_some()||self.leased.is_some()||self.result.is_some()}
     pub fn request(&mut self,owner:&Owner,op:Operation,args:Value,request_id:&str)->Result<String,String>{
         if request_id.len()!=32||!request_id.bytes().all(|b|b.is_ascii_digit()||(b'a'..=b'f').contains(&b)){
@@ -49,7 +59,7 @@ impl Broker {
                 && args.as_object().is_some_and(|o|o.len()==2)=>(),
             Operation::VerifyCheckpoint if self.leased.as_deref()==lease&&lease.is_some()
                 && args.as_object().is_some_and(|o|o.len()==4)
-                && self.checkpoint.as_ref().is_some_and(|(r,v)|id(&args["receipt"])==Some(r.as_str())&&args["artifactRevision"].as_u64()==Some(*v))=>(),
+                && self.checkpoint.as_ref().is_some_and(|row|id(&args["receipt"])==id(&row["receipt"])&&args["artifactRevision"].as_u64()==row["artifactRevision"].as_u64())=>(),
             _=>return Err("TOP hot owner lease or checkpoint receipt invalid".into()),
         }
         let ticket=token()?;
@@ -90,16 +100,17 @@ impl Broker {
             },
             Operation::Checkpoint=>{
                 if !same||lease!=self.leased{return Err("Invalid TOP hot owner checkpoint lease".into());}
-                let receipt=id(&value["receipt"]).ok_or("Missing checkpoint receipt")?.to_owned();
-                let revision=value["artifactRevision"].as_u64().filter(|n|*n<=9_007_199_254_740_991).ok_or("Invalid artifact revision")?;
+                let _receipt=id(&value["receipt"]).ok_or("Missing checkpoint receipt")?;
+                let _revision=value["artifactRevision"].as_u64().filter(|n|*n<=9_007_199_254_740_991).ok_or("Invalid artifact revision")?;
                 if value.get("pluginState").is_none(){return Err("Missing plugin state".into());}
-                self.checkpoint=Some((receipt,revision));
+                self.checkpoint=Some(value.clone());self.verified=false;
             },
             Operation::VerifyCheckpoint=>{
                 if !value.is_boolean(){return Err("Invalid checkpoint verification".into());}
+                self.verified=value==true;
             },
             Operation::Release=>{
-                if value["state"]=="released"{self.leased=None;self.checkpoint=None;}
+                if value["state"]=="released"{self.leased=None;self.checkpoint=None;self.verified=false;}
                 else if !matches!(value["state"].as_str(),Some("stale"|"reconcile-required")){
                     return Err("Invalid TOP hot owner release reply".into());
                 }

@@ -14,7 +14,7 @@ const {addStyle, addPage, addPanel, addPanelToggle}=require('./pages/panels');
 const {deactivate, setPluginEnabled, reloadPlugin}=require('./lifecycle');
 const {replaceExternalPluginPackage,loadExternalEntries}=require('./package-runtime');
 const {requirePluginType}=require('./manifest');
-const {pluginHostView}=require('./host-facade');
+const {pluginHostView,runtimeFacts}=require('./host-facade');
 const {packagesFor}=require('./package-scope');
   function createApi(definition) {
     const pluginId = definition.manifest.id;
@@ -170,12 +170,7 @@ const {packagesFor}=require('./package-scope');
       apiVersion: API_VERSION,
       contract: Object.freeze({version:window.DKDSPluginContract?.VERSION||'',requirements:window.DKDSPluginContract?.requirements||[]}),
       manifest: Object.freeze({ ...definition.manifest }),
-      runtime: Object.freeze({
-        appVersion:String(state.host?.appVersion||''),
-        isAuxiliaryWindow:!!state.host?.isAuxiliaryWindow,
-        isWebClient:!!state.host?.isWebClient,
-        supportsExistingDataProtection:typeof window.DKDSAutomationDataPolicy?.allows==='function'
-      }),
+      runtime: runtimeFacts(),
       status: Object.freeze({set:text=>state.host?.setStatus?.(String(text??''))}),
       events: {
         on: (name, fn) => addCleanup(pluginId, eventOn(name, fn, pluginId)),
