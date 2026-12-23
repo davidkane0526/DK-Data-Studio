@@ -1,3 +1,7 @@
+# 3.72.92
+
+- Fit the initial Electron main window within the active display work area, preserving the default 1680×1040 and minimum dimensions when available. Leave existing windows and project data unchanged.
+
 # 3.72.91
 
 - Correct import-workbench composition exports and extract native runtime status collection from the desktop entry, preserving the folder import behavior and framework module budget.
