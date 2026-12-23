@@ -688,7 +688,10 @@ fn main() {
             startup_trace::mark("close-runtime-exit-requested");
             app.state::<close_ipc::PendingWindowClose>().mark_exit_requested();
         },
-        tauri::RunEvent::Exit=>startup_trace::mark("close-runtime-exit"),
+        tauri::RunEvent::Exit=>{
+            startup_trace::mark("close-runtime-exit");
+            if app.state::<close_ipc::PendingWindowClose>().restart_approved(){tauri::process::restart(&app.env());}
+        },
         _=>(),
     });
     startup_trace::mark("close-runtime-returned");

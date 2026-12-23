@@ -7,6 +7,9 @@ const CLOSE_TIMEOUT: Duration = Duration::from_millis(CLOSE_TIMEOUT_MS);
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CloseIntent {
     Quit,
+    /// The ordinary quit, then a new start in the plugin already selected.
+    #[cfg(any(test, feature = "official-hot-main"))]
+    Restart,
     #[cfg(any(
         test,
         all(windows, target_arch = "x86_64", feature = "preview-updater")

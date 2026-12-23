@@ -742,16 +742,16 @@ mod signed {
                 drop(_serial);
                 #[cfg(feature="official-hot-main")]
                 {
-                    if crate::main_hot_official_host::schedule(&app,&window,&row.version,&row.sha256)? {
-                        return Ok(json!({"ok":true,"version":row.version,"pendingVersion":row.version,"requiresRestart":false,"hotPending":true,"installationKind":"official-signed"}));
+                    if !crate::main_hot_official_host::schedule(&app,&window,&row.version,&row.sha256)? {
+                        crate::main_hot_official_host::restart_into_pending(&app);
                     }
-                    return Err("官方插件已暂存；当前主窗口热更新权限已变化，请稍后重试。".into());
+                    return Ok(json!({"ok":true,"version":row.version,"pendingVersion":row.version,"requiresRestart":false,"hotPending":true,"installationKind":"official-signed"}));
                 }
                 #[cfg(not(feature="official-hot-main"))]
                 return Err("官方插件已暂存。".into());
             }
         }
-        let review=if hot_supported{format!("已验证 DKTS 官方发布的插件 v{}。当前工作区和仪器空闲时热更新，无需退出主程序；忙碌时延期。",row.version)}
+        let review=if hot_supported{format!("已验证 DKTS 官方发布的插件 v{}。优先直接切换，不重启。不能直接切换时，会按正常退出步骤关闭并自动重启，正在运行的测量会先安全停止。",row.version)}
             else{format!("已验证 DKTS 官方发布的插件 v{}。重启后生效，当前测量和工程不会改变。",row.version)};
         if !app.dialog().message(review).parent(&window).title("安装官方 DKTS 插件更新")
             .kind(MessageDialogKind::Info).buttons(MessageDialogButtons::OkCancel).blocking_show(){
@@ -768,10 +768,10 @@ mod signed {
         drop(_serial);
         #[cfg(feature="official-hot-main")]
         if hot_supported{
-            if crate::main_hot_official_host::schedule(&app,&window,&approved.0,&approved.1)?{
-                return Ok(json!({"ok":true,"version":approved.0,"pendingVersion":approved.0,"requiresRestart":false,"hotPending":true,"installationKind":"official-signed"}));
+            if !crate::main_hot_official_host::schedule(&app,&window,&approved.0,&approved.1)?{
+                crate::main_hot_official_host::restart_into_pending(&app);
             }
-            return Err("官方插件已暂存；当前主窗口热更新权限已变化，请稍后重试。".into());
+            return Ok(json!({"ok":true,"version":approved.0,"pendingVersion":approved.0,"requiresRestart":false,"hotPending":true,"installationKind":"official-signed"}));
         }
         Ok(result)
     }

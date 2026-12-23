@@ -115,6 +115,26 @@ fn finite_code(value:Option<&Value>)->Option<String>{
  value.and_then(Value::as_str).filter(|v|!v.is_empty()&&v.len()<=64&&v.bytes().all(|b|b.is_ascii_alphabetic()||b==b'-'||b==b'_')).map(str::to_owned)
 }
 pub(crate) fn public_status(app:&AppHandle)->Option<PublicStatus>{if !enabled(app){return None;}state(app).row.lock().ok()?.status.read()}
+/// The user approved this version and it is already selected on disk. What
+/// keeps the page from handing over (a service, an open window, a draft) must
+/// not keep the update waiting: close as usual, with the usual measurement and
+/// project checks, and start again in the new version.
+pub(crate) fn restart_into_pending(app:&AppHandle){
+ let app=app.clone();
+ tauri::async_runtime::spawn(async move{
+   // Let the page finish releasing the attempt first.
+   tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+   for (label,window) in app.webview_windows(){if label!="main"{let _=window.close();}}
+   for _ in 0..60{
+     if app.webview_windows().keys().all(|label|label=="main")&&!app.state::<crate::activity_windows::ActivityWindows>().busy(){break;}
+     tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+   }
+   if let Some(main)=app.get_webview_window("main"){
+     crate::startup_trace::mark("official-hot-restart-requested");
+     let _=crate::close_ipc::request_renderer(&main,crate::close_guard::CloseIntent::Restart);
+   }
+ });
+}
 /// Cancel only a still-queued approval in the same actual native document.
 /// No source lease, native resource hold, transaction or unrelated token can
 /// be canceled by this delivery watchdog. Signed pending archive stays intact.
@@ -122,7 +142,7 @@ fn cancel_queued_delivery(app:&AppHandle,w:&WebviewWindow,token:&str,reason:Reas
  let _url=normal_url(w)?;let g=generation(app)?;let host=state(app);
  let mut row=host.row.lock().map_err(|_|"Native official hot state unavailable")?;
  let Some(view)=row.cancel_unconsumed(token,g,host.denied.load(Ordering::Acquire),reason)? else{return Ok(false)};
- drop(row);crate::startup_trace::mark("official-hot-queued-delivery-deferred");emit_status(app,&view);Ok(true)
+ drop(row);crate::startup_trace::mark("official-hot-queued-delivery-deferred");emit_status(app,&view);restart_into_pending(app);Ok(true)
 }
 impl Inner{
  fn cancel_unconsumed(&mut self,token:&str,g:u64,denied:bool,reason:Reason)->Result<Option<PublicStatus>,String>{

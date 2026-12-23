@@ -55,12 +55,12 @@ pub(crate) async fn rpc(app:AppHandle,w:WebviewWindow,operation:String,request:V
     let a=&queued.approval;
     if row.source.is_some()||row.active.is_some()||row.recovery.is_some()||row.visible.is_some()||row.recovery_failed||g!=a.native_generation||selected.version!=a.owner.version||selected.digest!=a.old_digest||
        supplied.plugin_id!=ID||supplied.version!=a.owner.version||supplied.activity_id!=ACTIVITY||supplied.project_id!=a.owner.project_id||supplied.tab_id!=a.owner.tab_id{
-       row.queued=None;let v=row.status.defer(a,Reason::OwnerChanged)?;drop(row);emit_status(&app,&v);return Ok(Value::Null);
+       row.queued=None;let v=row.status.defer(a,Reason::OwnerChanged)?;drop(row);emit_status(&app,&v);restart_into_pending(&app);return Ok(Value::Null);
     }
     let deferred=if app.webview_windows().keys().any(|k|k!="main"){Some(Reason::NativeResourcesBusy)}
       else if !external_empty(&app)?{Some(Reason::ExternalCatalogUnsupported)}
       else if unknown_resources(&app){Some(Reason::UnknownResourceScope)}else{None};
-    if let Some(reason)=deferred{row.queued=None;let v=row.status.defer(a,reason)?;drop(row);emit_status(&app,&v);return Ok(Value::Null);}
+    if let Some(reason)=deferred{row.queued=None;let v=row.status.defer(a,reason)?;drop(row);emit_status(&app,&v);restart_into_pending(&app);return Ok(Value::Null);}
     let source=row.query.live.source_scope(g,&url,&selected.version,&supplied.project_id,&supplied.tab_id,&supplied.activity_id)?;
     if source!=queued.source{return Err("Native exact queued owner generation changed".into());}
     crate::startup_trace::mark("official-hot-native-signed-pin-start");
@@ -150,6 +150,7 @@ pub(crate) async fn rpc(app:AppHandle,w:WebviewWindow,operation:String,request:V
        row.source=None;let next_token=next.as_ref().map(|q|q.token.clone());row.queued=next;
        let view=row.status.defer(&approval,reason)?;drop(row);emit_status(&app,&view);
        if let Some(token)=next_token.as_ref(){watch_queued_delivery(&w,token.clone());}
+       else if reason!=Reason::Reconciliation{restart_into_pending(&app);}
        return Ok(if let Some(next)=next_token{json!({"released":true,"retryToken":next})}else{json!(true)})
     }
     let Inner{query,status,active,..}=&mut *row;let a=active.as_mut().ok_or("Native hot source absent")?;
@@ -158,7 +159,7 @@ pub(crate) async fn rpc(app:AppHandle,w:WebviewWindow,operation:String,request:V
     a.callbacks.defer(&owner,&receipt)?;query.live.defer(&owner,&a.witness,app.state::<Gate>().inner())?;
     let selected=selected(&app)?;let view=status.abort_before_reload(&a.approval,a.callbacks.transaction(),&owner,g,&selected.digest)?;
     let label=a.label.clone();*active=None;host.denied.store(false,Ordering::Release);drop(row);
-    if let Some(preview)=app.get_webview_window(&label){let _=preview.destroy();}emit_status(&app,&view);Ok(json!(true))
+    if let Some(preview)=app.get_webview_window(&label){let _=preview.destroy();}emit_status(&app,&view);restart_into_pending(&app);Ok(json!(true))
   },
   "source-witnesses"=>{
     let _url=normal_url(&w)?;let g=generation(&app)?;let mut row=host.row.lock().map_err(|_|"Native official hot state unavailable")?;
