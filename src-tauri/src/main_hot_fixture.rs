@@ -222,6 +222,22 @@ pub async fn rpc(app:AppHandle,window:WebviewWindow,op:String,request:Value)->Re
         let witness=row.connectivity.as_ref().ok_or("Connectivity witness absent")?;
         app.state::<crate::connectivity_hot_idle::Gate>().abort(witness)?;Ok(json!(true))
       },
+      "connectivity-retry"=>{
+        if !connectivity_mode()||window.label()!="main"{return Err("Connectivity retry scope denied".into());}
+        let mut row=state.0.lock().map_err(|_|"Main fixture lock poisoned")?;
+        if row.tx.is_some()||row.failure.is_some()||row.connection.is_some(){return Err("Connectivity retry not on original idle document".into());}
+        let prior:crate::connectivity_hot_idle::Witness=serde_json::from_value(request).map_err(error)?;
+        if row.old.as_ref()!=Some(&prior.owner)||row.connectivity.as_ref()!=Some(&prior){return Err("Connectivity retry witness stale".into());}
+        let gate=app.state::<crate::connectivity_hot_idle::Gate>();
+        if gate.release_outcome(&prior)!=crate::connectivity_hot_idle::Release::AbortResume{return Err("Connectivity source was not released before retry".into());}
+        let next=match gate.reserve(&prior.owner,&prior.provider,||crate::connectivity_hot_idle::hosted_snapshot(&app))?{
+          crate::connectivity_hot_idle::Reservation::Ready(w)=>w,
+          crate::connectivity_hot_idle::Reservation::Deferred=>return Err("Hosted connectivity resources not idle".into()),
+        };
+        if next.lease_id==prior.lease_id{return Err("Connectivity retry nonce reused".into());}
+        row.connectivity=Some(next.clone());println!("MAIN_HOT_CONNECTIVITY fresh native zero-resource admission held");
+        Ok(json!({"owner":prior.owner,"connectivityWitness":next}))
+      },
       "connection-witness"=>{
         if window.label()!="main"||!receipt_mode(){return Err("Private witness source refused".into());}
         let mut row=state.0.lock().map_err(|_|"Main fixture lock poisoned")?;

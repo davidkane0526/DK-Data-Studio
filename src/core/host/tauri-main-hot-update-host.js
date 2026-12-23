@@ -70,6 +70,32 @@ async function runFixture(scope){
    if(window.__dkdsMainFixture?.bindConnection?.(clone(sourceConnection))!==true)throw Error('Synthetic old connection facade missing');}
  let lease=dispatchOwner(owner,()=>ownerController.prepare(owner));
  if(lease?.ready===false&&!sourceConnection&&!connectivityWitness)lease=dispatchOwner(owner,()=>ownerController.prepare(owner));
+ // Local startup asynchronous work may legitimately trail native idle counts.
+ // Abort the precise native reservation, wait for that old Core lease to
+ // release, and acquire a *fresh* reservation only on explicit transient
+ // provider reasons. Never retry unknown scope, draft or active measurement.
+ const transientProviderBusy=value=>value?.ready===false&&value.reason==='deferred-active'&&
+   /builtin\.connectivity-center/.test(String(value.error||''))&&
+   /local-operations-in-flight|local-callbacks-pending/.test(String(value.error||''));
+ for(let i=0;connectivityWitness&&transientProviderBusy(lease)&&i<25;i++){
+   if(await rpc('connectivity-abort')!==true)throw Error('Native connectivity retry could not release source');
+   connectivityOutcome='abort';
+   if(lease.leaseId){
+      const result=dispatchOwner(owner,()=>ownerController.release({owner,leaseId:lease.leaseId}));
+      if(result?.state!=='released')throw Error('Old Core lease not released for connectivity retry');
+   }
+   await new Promise(resolve=>setTimeout(resolve,120));
+   let fresh=null;
+   for(let j=0;j<20;j++){try{fresh=await rpc('connectivity-retry',connectivityWitness);break;}catch(error){
+      if(!String(error?.message||error).includes('Hosted connectivity resources not idle')||j===19)throw error;
+      await new Promise(resolve=>setTimeout(resolve,100));
+   }}
+   if(!fresh||!same(fresh.owner,owner)||!fresh.connectivityWitness||fresh.connectivityWitness.leaseId===connectivityWitness.leaseId)throw Error('Fresh native connectivity lease missing');
+   connectivityWitness=clone(fresh.connectivityWitness);connectivityOutcome=null;
+   trace('connectivity-retry',i+1);
+   lease=dispatchOwner(owner,()=>ownerController.prepare(owner));
+ }
+
  if(!lease?.ready||!same(lease.owner,owner)){
    if(sourceConnection)try{if(await rpc('connection-abort')===true){sourceOutcome='abort';if(lease?.leaseId)dispatchOwner(owner,()=>ownerController.release({owner,leaseId:lease.leaseId}));}}catch{}
    if(connectivityWitness)try{if(await rpc('connectivity-abort')===true){connectivityOutcome='abort';if(lease?.leaseId)dispatchOwner(owner,()=>ownerController.release({owner,leaseId:lease.leaseId}));}}catch{}

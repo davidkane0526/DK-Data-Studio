@@ -25,14 +25,14 @@ async function fixture({staged=false,autoMcp=false,allowConnected=false,candidat
 }
 test('actual connectivity foundation refuses active transport, MCP, visible SMB/chat and missing native receipt; idle lease blocks new work without closing resources',async()=>{
  const f=await fixture(),p=f.plugin,tcp=f.registered.get('network.tcp.interactive');assert.equal(f.manifest.id,provider.pluginId);
- assert.equal(p.prepareMainHotUpdate(request).ready,false);f.grant();const lease=p.prepareMainHotUpdate(request);assert.equal(lease.ready,true);assert.equal(lease.verify(),true);assert.equal(lease.connectivityWitness.leaseId,witness.leaseId);
+ assert.equal(p.prepareMainHotUpdate(request).reason,'native-receipt-unavailable');f.grant();const lease=p.prepareMainHotUpdate(request);assert.equal(lease.ready,true);assert.equal(lease.verify(),true);assert.equal(lease.connectivityWitness.leaseId,witness.leaseId);
  await assert.rejects(tcp.open({settings:{host:'fixture',port:1234},owner:owner.pluginId}),/paused|staged/);assert.throws(()=>f.services.get('communication.tcp').open({}),/paused/);assert.equal(f.counts().closeCalls,0);
  f.setNativeIdle(false);assert.equal(lease.verify(),false);assert.equal(lease.release(),true);f.setNativeIdle(true);
- const opening=tcp.open({settings:{host:'fixture',port:1234,networkMode:'auto',interfaceName:''},owner:owner.pluginId});await new Promise(setImmediate);assert.equal(p.prepareMainHotUpdate(request).ready,false);f.resolveOpen();await opening;assert.equal(p.prepareMainHotUpdate(request).ready,false);assert.equal(f.counts().closeCalls,0);
+ const opening=tcp.open({settings:{host:'fixture',port:1234,networkMode:'auto',interfaceName:''},owner:owner.pluginId});await new Promise(setImmediate);assert.equal(p.prepareMainHotUpdate(request).reason,'local-operations-in-flight');f.resolveOpen();await opening;assert.equal(p.prepareMainHotUpdate(request).ready,false);assert.equal(f.counts().closeCalls,0);
  await tcp.close({sessionId:'fixture-session',owner:owner.pluginId});assert.equal(f.counts().closeCalls,1);
  f.setMcp(true);await f.refresh();assert.equal(p.prepareMainHotUpdate(request).ready,false);assert.equal(f.counts().stopCalls,0);f.setMcp(false);await f.refresh();
- f.commands.get('connectivity.smb.open')();assert.equal(p.prepareMainHotUpdate(request).ready,false);f.handlers.get(f.query('#dksmbClose'))();
- f.commands.get('connectivity.ai.chat')();assert.equal(p.prepareMainHotUpdate(request).ready,false);f.handlers.get(f.query('#dkaiChatClose'))();await new Promise(setImmediate);await new Promise(setImmediate);
+ f.commands.get('connectivity.smb.open')();assert.equal(p.prepareMainHotUpdate(request).reason,'local-smb-task-or-draft');f.handlers.get(f.query('#dksmbClose'))();
+ f.commands.get('connectivity.ai.chat')();assert.equal(p.prepareMainHotUpdate(request).reason,'local-operations-in-flight');f.handlers.get(f.query('#dkaiChatClose'))();await new Promise(setImmediate);await new Promise(setImmediate);
  const final=p.prepareMainHotUpdate(request);assert.equal(final.ready,true);assert.equal(final.release(),true);
 });
 test('actual staged connectivity foundation suppresses automatic status/MCP startup and device access until native publication',async()=>{
@@ -131,4 +131,23 @@ test('Core connected candidate rejects unbound provider lease, wrong grant and s
   const candidate=tamper(clone(wire.providerReceipt)),host={hotUpdateStaged:()=>true,readHotUpdateCandidate:()=>wire.descriptor,readCandidateHotUpdateConnectionReceipt:()=>({readCandidate:()=>wire.targetReceipt}),readCandidateMainHotUpdateConnectivityReceipt:()=>({readCandidate:()=>candidate,verifyCandidate:()=>true})};
   assert.equal(connectivityRuntimeFacade(host,provider.pluginId,provider.version),null);
  }
+});
+
+test('transient provider operations and queued callbacks expose safe retry reasons, not raw draft or credentials',async()=>{
+ const {create}=require('../src/plugins/connectivity-center/hot-admission.js');
+ let settle,callback;const native={readIdle:()=>witness,verifyIdle:()=>true,canRelease:()=>true};
+ const gate=create({native:()=>native,localIdle:()=>true});
+ const work=gate.operation(()=>new Promise(r=>settle=r))();assert.equal(gate.prepare(request).reason,'local-operations-in-flight');settle();await work;
+ const dom=gate.guardedDom({frame:fn=>{callback=fn;return 1;}});dom.frame(()=>{});assert.equal(gate.prepare(request).reason,'local-callbacks-pending');callback();const lease=gate.prepare(request);assert.equal(lease.ready,true);assert.equal(lease.release(),true);
+ const draft=create({native:()=>native,localIdle:()=>false,localReason:()=> 'secret-credential-text'});assert.equal(draft.prepare(request).reason,'local-state-unavailable');
+});
+
+test('Core propagates only the allowed connectivity defer enum for native fresh-reservation retry',()=>{
+ const {create}=require('../src/core/plugins/kernel/modules/main-hot-update-owner');let providerReason='local-operations-in-flight';
+ const target={hotUpdateReady:()=>true,commitHotUpdate:()=>true,publishHotUpdate:()=>true,rollbackHotUpdate:()=>true,prepareHotUpdate:o=>({ready:true,owner:o,release:()=>true})};
+ const foundation={prepareMainHotUpdate:()=>({ready:false,reason:providerReason})};
+ const rows=[{id:owner.pluginId,version:owner.version,instance:target,definition:{}},{id:provider.pluginId,version:provider.version,instance:foundation,definition:{}}];
+ let nonce=0;const ctl=create({readOwner:()=>owner,inspectActive:()=>rows,lock:()=>()=>true,freeze:()=>()=>{},capture:()=>{throw Error('not idle');},nonce:()=>String(++nonce)});
+ const busy=ctl.prepare(owner);assert.equal(busy.reason,'deferred-active');assert.equal(busy.providerReason,'local-operations-in-flight');assert.match(busy.error,/builtin\.connectivity-center \(local-operations-in-flight\)/);
+ providerReason='secret-credential-text';const unknown=ctl.prepare(owner);assert.equal(unknown.providerReason,undefined);assert.equal(JSON.stringify(unknown).includes(providerReason),false);
 });

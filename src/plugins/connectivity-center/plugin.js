@@ -2,7 +2,7 @@
   const requiresCore=['runtime','status','io','services','capabilities','data.import-workbench','ui.dom','ui.menus','ui.status-bar','ui.workspace','events','modules'];
   const platformPresentation={desktop:{mode:'shared'},mobile:{mode:'adaptive'}};
   DKDSPlugins.define({"id":"builtin.connectivity-center","name":"Communication & Connectivity","version":"1.2.12","apiVersion":"1.19.0","requiresCore":["runtime","status","io","services","capabilities","data.import-workbench","ui.dom","ui.menus","ui.status-bar","ui.workspace","events","modules"],"entry":"plugin.js","scripts":["hot-admission.js","interactive-tcp.js","interactive-tcp-panel.js","agent-message.js","agent-documents.js","agent-settings.js","smb-panel.js","plugin.js"],"enabled":true,"order":34,"description":"Built-in generic TCP/IP communication interface, Ethernet/Wi-Fi transport, SMB browser and AI services. No instrument-specific protocol.","capabilities":["network.smb","ai.agent.kernel","ai.chat.mentions","mcp.kernel-server","ui.status-bar","network.tcp","network.interface.generic","network.tcp.interactive"],"pluginType":"foundation","styles":["plugin.css"],"platformPresentation":{"desktop":{"mode":"shared"},"mobile":{"mode":"adaptive"}}}, async ctx => {
-    const hot=ctx.modules.require('hotAdmission').create({staged:()=>ctx.runtime.hotUpdateStaged===true,native:()=>ctx.runtime.hotUpdateConnectivityReceipt,localIdle:witness=>localHotIdle(witness),acquire:(owner,witness,receipt)=>tcpPanel.acquireHotUpdate(owner,witness,receipt)});
+    const hot=ctx.modules.require('hotAdmission').create({staged:()=>ctx.runtime.hotUpdateStaged===true,native:()=>ctx.runtime.hotUpdateConnectivityReceipt,localIdle:witness=>localHotReason(witness)===null,localReason:localHotReason,acquire:(owner,witness,receipt)=>tcpPanel.acquireHotUpdate(owner,witness,receipt)});
     const dom=hot.guardedDom(ctx.ui.dom);
     const connectivity=hot.guardedServices(ctx.services.require('connectivity'));
     const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -300,12 +300,19 @@ ${docModule.panel}
     const cancelStatusPoll=dom.interval(()=>void refreshAiStatus(),10000);
     void refreshAiStatus();
     const mcpSettings=connectivity.mcp.loadSettings?.();if(!hot.blocked()&&!connectivity.mcp.nativeCredentials&&mcpSettings?.enabled&&mcpSettings.token)void hot.run(async()=>{const state=await connectivity.mcp.status();if(!state?.running)await connectivity.mcp.start(mcpSettings.token);await refreshAiStatus();}).catch(()=>{});
-    function localHotIdle(witness){
-      return ctx.runtime.isAuxiliaryWindow!==true&&settingsOverlay.classList.contains('hidden')&&chat.classList.contains('hidden')&&
-       (!settingsTouched||!!settingsBaseline&&JSON.stringify(settingsBaseline)===JSON.stringify(settingsDraft()))&&
-       !aiBusy&&!['starting','waiting'].includes(aiPhase)&&lastMcp?.running!==true&&!pendingAiCompletions.size&&
-       !selectedRefs.length&&!String($('#dkaiInput')?.value||'').trim()&&!conversation.some(row=>row.pdfTurn||row.referenceTurn||typeof row.save==='function')&&
-       tcpPanel.hotUpdateIdle(witness)===true&&smbPanel.hotUpdateIdle()===true&&documents.hotUpdateIdle()===true;
+    function localHotReason(witness){
+      if(ctx.runtime.isAuxiliaryWindow===true)return 'local-auxiliary-context';
+      if(!settingsOverlay.classList.contains('hidden'))return 'local-settings-visible';
+      if(!chat.classList.contains('hidden'))return 'local-chat-visible';
+      if(settingsTouched&&(!settingsBaseline||JSON.stringify(settingsBaseline)!==JSON.stringify(settingsDraft())))return 'local-settings-draft';
+      if(aiBusy||['starting','waiting'].includes(aiPhase))return 'local-ai-task-active';
+      if(lastMcp?.running===true)return 'local-mcp-active';
+      if(pendingAiCompletions.size)return 'local-ai-completion-pending';
+      if(selectedRefs.length||String($('#dkaiInput')?.value||'').trim()||conversation.some(row=>row.pdfTurn||row.referenceTurn||typeof row.save==='function'))return 'local-chat-draft-or-private-turn';
+      if(tcpPanel.hotUpdateIdle(witness)!==true)return 'local-tcp-session-or-draft';
+      if(smbPanel.hotUpdateIdle()!==true)return 'local-smb-task-or-draft';
+      if(documents.hotUpdateIdle()!==true)return 'local-document-task-or-draft';
+      return null;
     }
     return {prepareMainHotUpdate:owner=>hot.prepare(owner),verifyMainHotUpdateConnectionCandidate:()=>tcpPanel.verifyCandidate(),publishMainHotUpdateConnectionCandidate:()=>tcpPanel.publishCandidate(),rollbackMainHotUpdateConnectionCandidate:()=>tcpPanel.rollbackCandidate(),deactivate(){documents.dispose();void tcpPanel.dispose().catch(()=>{});tcpOverlay.remove();cancelStatusPoll?.();smbPanel.dispose();settingsOverlay.remove();chat.remove();}};
   });

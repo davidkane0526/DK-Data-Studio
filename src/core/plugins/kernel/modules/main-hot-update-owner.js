@@ -3,6 +3,7 @@ const {state,active,definitions}=require('./context');
 const {lockMainHotUpdate}=require('./lifecycle');
 const {sourceLease,verifySourceConnection,verifyConnectivityIdle,matchingProviderConnection,validateConnectivityAdoption}=require('./hot-update-connection');
 const keys=['pluginId','ownerId','projectId','tabId','activityId','sessionId','documentGeneration','version'];
+const providerReasons=new Set(['local-admission-held-or-staged','local-operations-in-flight','local-callbacks-pending','provider-owner-invalid','native-receipt-unavailable','native-idle-witness-invalid','local-state-unavailable','local-interactive-lease-refused','local-interactive-session-unavailable','local-post-lease-verification-refused','local-auxiliary-context','local-settings-visible','local-chat-visible','local-settings-draft','local-ai-task-active','local-mcp-active','local-ai-completion-pending','local-chat-draft-or-private-turn','local-tcp-session-or-draft','local-smb-task-or-draft','local-document-task-or-draft']);
 const valid=o=>!!o&&keys.every(k=>typeof o[k]==='string'&&o[k]);
 const same=(a,b)=>valid(a)&&valid(b)&&keys.every(k=>a[k]===b[k]);
 const sync=v=>{if(v&&typeof v.then==='function')throw Error('Main hot update requires a synchronous lease.');return v;};
@@ -29,7 +30,7 @@ function create({readOwner,inspectActive,lock,freeze,capture,nonce,verifyConnect
   // this contract requires installation of a compatible baseline first.
   if(!['hotUpdateReady','commitHotUpdate','publishHotUpdate','rollbackHotUpdate'].every(key=>typeof target.instance?.[key]==='function'))return {ready:false,reason:'old-target-rollback-unsupported'};
   const leaseId=nonce();const unlock=lock();if(typeof unlock!=='function')return {ready:false,reason:'main-lifecycle-busy'};
-  const row=held={owner:Object.freeze({...owner}),leaseId,activeRows,releases:[unlock],checkpoint:null,connection:null,privateConnectionRequested:false,verifiers:[],connectivityWitness:null,connectivityAdoption:null};
+  const row=held={owner:Object.freeze({...owner}),leaseId,activeRows,releases:[unlock],checkpoint:null,connection:null,privateConnectionRequested:false,verifiers:[],connectivityWitness:null,connectivityAdoption:null,providerReason:null};
   try{
    const releaseUi=sync(freeze(owner));if(typeof releaseUi!=='function')throw Error('Main UI cannot be frozen.');
    // UI callback returns void; explicit false from actual plugin/lifecycle
@@ -42,7 +43,7 @@ function create({readOwner,inspectActive,lock,freeze,capture,nonce,verifyConnect
     const lease=sync(prepareHook.call(runtime.instance,request));
     if(typeof lease?.release==='function')row.releases.push(()=>lease.release());
     if(lease?.connectionAdoption!=null){row.privateConnectionRequested=true;if(runtime.id!==owner.pluginId||row.connection)throw Error('Private connection scope is not the target owner.');row.connection=sourceLease(lease,owner,verifyConnection);}
-    if(lease?.ready!==true||!same(lease.owner,request)||typeof lease.release!=='function')throw Error('Main plugin is busy: '+runtime.id);
+    if(lease?.ready!==true||!same(lease.owner,request)||typeof lease.release!=='function'){if(runtime.id==='builtin.connectivity-center'&&providerReasons.has(lease?.reason))row.providerReason=lease.reason;throw Error('Main plugin is busy: '+runtime.id+(row.providerReason?' ('+row.providerReason+')':''));}
     if(runtime.id==='builtin.connectivity-center'){
      const provider={pluginId:runtime.id,version:runtime.version},witness=lease.connectivityWitness;
      if(!witness||typeof lease.verify!=='function'||typeof verifyConnectivity!=='function'||sync(verifyConnectivity(owner,provider,witness))!==true)throw Error('Main connectivity native idle receipt is unavailable.');
@@ -55,7 +56,7 @@ function create({readOwner,inspectActive,lock,freeze,capture,nonce,verifyConnect
    if(!stillCurrent(row))throw Error('Main owner changed.');
    return {ready:true,owner:row.owner,leaseId:row.leaseId,...(row.connection?{connectionAdoption:row.connection.copy()}:{}),...(row.connectivityAdoption?{connectivityAdoption:JSON.parse(JSON.stringify(row.connectivityAdoption))}:{})};
   }catch(error){
-   const result=releaseSteps(row);return result.state==='released'?{ready:false,reason:'deferred-active',error:row.privateConnectionRequested?'Private connection adoption deferred.':String(error)}:{ready:false,owner:row.owner,leaseId:row.leaseId,...result};
+   const result=releaseSteps(row);return result.state==='released'?{ready:false,reason:'deferred-active',...(row.providerReason?{providerReason:row.providerReason}:{}),error:row.privateConnectionRequested?'Private connection adoption deferred.':String(error)}:{ready:false,owner:row.owner,leaseId:row.leaseId,...(row.providerReason?{providerReason:row.providerReason}:{}),...result};
   }
  }
  function compatibleConnection(row){const target=row.connection?.copy()??null;if(row.connectivityWitness)return matchingProviderConnection(row.connectivityWitness,target);return target?.nativeGrant==null;}
