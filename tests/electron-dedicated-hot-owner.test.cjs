@@ -119,3 +119,27 @@ test('native repeated source identity is exact previously published document, no
  wc.emit('did-start-navigation');assert.notEqual(transport.owner(win).documentGeneration,seed.documentGeneration);
  const invalid=makeTransport({bootstrapFor:()=>bootstrap,isReady:()=>true,expectedUrl,initialDocumentIdentity:()=>({...seed,version:'0.8.999'})});assert.equal(invalid.owner(win),null);
 });
+
+test('native pure supports query has exact source frame, no record/witness/gate and timeout cleanup',async()=>{
+ const wc=new EventEmitter();wc.id=9;wc.mainFrame={url:expectedUrl};wc.isDestroyed=()=>false;
+ const win=new EventEmitter();win.webContents=wc;win.isDestroyed=()=>false;
+ const bootstrap={ownerWebContentsId:9,projectTabId:'t',project:{host:{projectId:'p'}},activityId:'top',pluginWindow:{pluginId:'plugin',version:'1'}};
+ let packet,holds=0;wc.send=(_channel,p)=>{packet=p;};const transport=makeTransport({bootstrapFor:()=>bootstrap,isReady:()=>true,expectedUrl,timeoutMs:10,dispatchWitness:()=>{holds++;throw Error('support must not hold');}});
+ const event={sender:wc,senderFrame:wc.mainFrame},reply=(result,e=event)=>transport.reply(e,{requestId:packet.requestId,method:packet.method,owner:packet.owner,result});
+ const query=transport.call(win,'supports');assert.equal(packet.supportOnly,true);assert.equal(packet.checkpointIdle,false);assert.equal(packet.witness,null);assert.equal(transport.reserved(win),false);assert.equal(transport.localPending(win),false);
+ assert.equal(reply({supported:true},{sender:wc,senderFrame:{url:expectedUrl}}),false);assert.equal(reply({supported:true}),true);assert.deepEqual(await query,{supported:true});assert.equal(holds,0);
+ const scopeFields={pluginId:'plugin',version:'1',projectId:'p',tabId:'t',activityId:'top'};const current=transport.call(win,'currentScope');assert.equal(packet.checkpointIdle,false);assert.equal(reply(scopeFields),true);assert.deepEqual(await current,scopeFields);const mismatch=transport.call(win,'currentScope');assert.equal(reply({...scopeFields,projectId:'foreign'}),true);assert.equal(await mismatch,null);
+ const wrong=transport.call(win,'supports');assert.equal(reply({supported:true,ready:true}),true);assert.equal(await wrong,null);
+ const timeout=transport.call(win,'supports');assert.equal(await timeout,null);assert.equal(transport.reserved(win),false);assert.equal(transport.localPending(win),false);
+ const nav=transport.call(win,'supports');wc.emit('did-start-navigation');assert.equal(await nav,null);assert.equal(holds,0);
+ transport.dispose(win);assert.equal(wc.listenerCount('did-start-navigation'),0);
+});
+test('main-only private preload supports query never advertises checkpoint idle or invokes prepare',()=>{
+ const {createBridge}=require('../desktop/preload-modules/auxiliary-hot-owner-bridge'),ipc=new EventEmitter(),out=[];
+ ipc.send=(_channel,p)=>out.push(p);
+ const owner={pluginId:'plugin',ownerId:'9',projectId:'p',tabId:'t',activityId:'top',sessionId:'s',documentGeneration:'d',version:'1'};
+ let called=0;const bridge=createBridge(ipc,{allowPreflight:true});assert.equal(bridge.configureHotUpdateOwner({prepare(){throw Error('must not prepare');},checkpoint(){},verifyCheckpoint(){},release(){},supports(scope){called++;assert.deepEqual(scope,owner);assert.equal(bridge.currentHotUpdateOwner().checkpointIdle,false);return {supported:true};},currentScope(){assert.equal(bridge.currentHotUpdateOwner().checkpointIdle,false);return {pluginId:'plugin',version:'1',projectId:'p',tabId:'t',activityId:'top'};}}),true);
+ const packet={requestId:'q',method:'supports',owner,supportOnly:true,checkpointIdle:false,witness:null,args:{owner}};ipc.emit('windows:activityHotOwnerRequest',{},packet);assert.equal(called,1);assert.deepEqual(out[0].result,{supported:true});assert.equal(bridge.currentHotUpdateOwner(),null);
+ ipc.emit('windows:activityHotOwnerRequest',{},{...packet,method:'currentScope'});assert.equal(out[1].result.projectId,'p');ipc.emit('windows:activityHotOwnerRequest',{},{...packet,checkpointIdle:true});assert.equal(called,1);
+ const other=new EventEmitter(),dedicated=createBridge(other);other.send=()=>{throw Error('dedicated must not reply');};assert.equal(dedicated.configureHotUpdateOwner({prepare(){},checkpoint(){},verifyCheckpoint(){},release(){},supports(){throw Error('must not supports');}}),true);other.emit('windows:activityHotOwnerRequest',{},packet);
+});

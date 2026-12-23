@@ -392,9 +392,10 @@ async function initializePluginArchitecture(candidate=null){
     captureMainHotUpdateTabs:full=>deps.projectTabs.captureMainHotUpdateTabs(full),
     ...(window.electronAPI?.configureMainHotUpdateOwner?{
       registerMainHotUpdateOwner:controller=>window.electronAPI.configureMainHotUpdateOwner(controller),
+      readMainHotUpdateScope:()=>deps.projectTabs.readMainHotUpdateScope(),
       readMainHotUpdateOwner:()=>window.electronAPI.currentMainHotUpdateOwner?.()||null,
-      readSourceHotUpdateConnectionReceipt:scope=>window.electronAPI.readMainHotUpdateConnectionReceipt?.(scope)||null,
-      readMainHotUpdateConnectivityReceipt:scope=>window.electronAPI.readMainHotUpdateConnectivityReceipt?.(scope)||null,
+      readSourceHotUpdateConnectionReceipt:scope=>{const bridge=window.electronAPI,owner=bridge.currentMainHotUpdateOwner?.(),keys=['pluginId','ownerId','projectId','tabId','activityId','sessionId','documentGeneration','version'];return scope?.role==='source'&&owner&&keys.every(k=>typeof owner[k]==='string'&&owner[k]&&owner[k]===scope.owner?.[k])?bridge.readMainHotUpdateConnectionReceipt?.(scope):null;},
+      readMainHotUpdateConnectivityReceipt:scope=>{const bridge=window.electronAPI,owner=bridge.currentMainHotUpdateOwner?.(),keys=['pluginId','ownerId','projectId','tabId','activityId','sessionId','documentGeneration','version'];return scope?.role==='main-connectivity'&&owner&&keys.every(k=>typeof owner[k]==='string'&&owner[k]&&owner[k]===scope.owner?.[k])?bridge.readMainHotUpdateConnectivityReceipt?.(scope):null;},
       freezeMainHotUpdate:()=>{if(document.body.inert||state.mainHotWorkspaceOperations||state.importDraft?.loading||state.importDraft?.fileDialogOpen)return null;state.mainHotUpdateHeld=true;document.body.inert=true;return()=>{state.mainHotUpdateHeld=false;document.body.inert=false;};}
     }:{}),
     captureDeferredPluginBaseline:(tab,id)=>deps.projectTabs.captureDeferredPluginBaseline(tab,id),

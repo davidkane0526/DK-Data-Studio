@@ -192,3 +192,83 @@ test('connected main exact preflight upgrade preserves native reservation throug
  const prep=ctl.prepare(owner,{preflightId:next.preflightId});assert.equal(prep.ready,true);assert.equal(prep.connectionAdoption.nativeGrant.sessionId,grant.sessionId);assert.equal(ctl.verifyCheckpoint(ctl.checkpoint(prep)),true);
  nativeAborted=true;assert.equal(ctl.release(prep).state,'released');assert.equal(targetHeld||providerHeld||locked,false);
 });
+
+test('private main support query checks exact current structural capability only (never reserves or probes idle)',()=>{
+ let current=owner,mode='offline',running=false,called=0,reads=0;
+ const forbidden=()=>{called++;throw Error('capability query must not execute a runtime hook or reserve a resource');};
+ const target={hotUpdateReady:forbidden,commitHotUpdate:forbidden,publishHotUpdate:forbidden,rollbackHotUpdate:forbidden,prepareMainHotUpdatePreflight:forbidden,prepareHotUpdate:forbidden};
+ const provider={prepareMainHotUpdatePreflight:forbidden,prepareMainHotUpdate:forbidden};
+ const other={prepareMainHotUpdate:forbidden};
+ const targetRow={id:owner.pluginId,version:owner.version,activityId:owner.activityId,instance:target,definition:{}},providerRow={id:'builtin.connectivity-center',version:'1.2.12',instance:provider,definition:{}},otherRow={id:'builtin.other',version:'1',instance:other,definition:{}};
+ let rows=[providerRow,targetRow,otherRow];
+ const make=()=>createMain({readOwner(){reads++;return current;},readScope:()=>owner,inspectActive:()=>rows,lock:forbidden,freeze:forbidden,capture:forbidden,nonce:forbidden,verifyConnection:forbidden,verifyConnectivity:forbidden});
+ const ctl=make();
+ for(const simulated of ['offline','connected','active-between-exchanges']){
+  mode=simulated;running=mode==='active-between-exchanges';
+  assert.deepEqual(ctl.supports(owner),{supported:true},'structural support is not an idle claim in '+mode);
+ }
+ assert.equal(running,true);assert.equal(called,0);assert.ok(reads>=6);
+ for(const field of ['pluginId','ownerId','projectId','tabId','activityId','sessionId','documentGeneration','version']){
+  assert.deepEqual(ctl.supports({...owner,[field]:'stale'}),{supported:false,reason:'main-owner-not-current'});
+ }
+ current=null;assert.equal(ctl.supports(owner).reason,'main-owner-not-current');current=owner;
+ targetRow.activityId='wrong';assert.equal(ctl.supports(owner).reason,'target-not-active');targetRow.activityId=owner.activityId;
+ targetRow.version='wrong';assert.equal(ctl.supports(owner).reason,'target-not-active');targetRow.version=owner.version;
+ delete target.rollbackHotUpdate;assert.equal(ctl.supports(owner).reason,'old-target-rollback-unsupported');target.rollbackHotUpdate=forbidden;
+ delete target.prepareMainHotUpdatePreflight;assert.equal(ctl.supports(owner).reason,'local-preflight-unsupported');target.prepareMainHotUpdatePreflight=forbidden;
+ delete provider.prepareMainHotUpdatePreflight;assert.equal(ctl.supports(owner).reason,'local-preflight-unsupported');provider.prepareMainHotUpdatePreflight=forbidden;
+ rows=[targetRow,otherRow];assert.equal(ctl.supports(owner).reason,'local-preflight-unsupported');rows=[providerRow,targetRow,otherRow];
+ delete other.prepareMainHotUpdate;assert.equal(ctl.supports(owner).reason,'cooperative-lease-unsupported');other.prepareMainHotUpdate=forbidden;
+ delete target.prepareHotUpdate;assert.equal(ctl.supports(owner).reason,'cooperative-lease-unsupported');target.prepareHotUpdate=forbidden;
+ delete provider.prepareMainHotUpdate;assert.equal(ctl.supports(owner).reason,'cooperative-lease-unsupported');provider.prepareMainHotUpdate=forbidden;
+ rows.push({id:'unknown-live-plugin',version:'9',instance:{},definition:{}});assert.equal(ctl.supports(owner).reason,'cooperative-lease-unsupported');rows.pop();
+ assert.deepEqual(ctl.supports(owner),{supported:true});assert.equal(called,0);
+ const stale=createMain({readOwner:()=>current,readScope:()=>owner,inspectActive:()=>{current={...owner,documentGeneration:'revoked'};return rows;},lock:forbidden,freeze:forbidden,capture:forbidden,nonce:forbidden});
+ assert.deepEqual(stale.supports(owner),{supported:false,reason:'main-owner-not-current'});
+ const failed=createMain({readOwner:()=>{throw Error('private-token');},inspectActive:forbidden,lock:forbidden,freeze:forbidden,capture:forbidden,nonce:forbidden});
+ assert.deepEqual(failed.supports(owner),{supported:false,reason:'main-support-unavailable'});assert.equal(called,0);
+});
+
+test('private currentScope derives independently from actual app mount and kernel SUPER registry; stale or forged native scope cannot prepare',()=>{
+ const fs=require('node:fs'),vm=require('node:vm'),path=require('node:path');
+ const store={rows:[1,2]},otherStore={rows:[3]},tab={id:owner.tabId,projectId:owner.projectId,artifactStore:store,privateTitle:'never-return'},other={id:'tab2',projectId:'project2',artifactStore:otherStore};
+ const app={projectTabs:[tab,other],activeProjectTabId:tab.id,artifactStore:store};
+ const mod={exports:{}},window={};
+ vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../src/app/modules/project-tabs-history.js'),'utf8'),{module:mod,window,require:id=>id==='./context'?{state:app}:{}});
+ const readTabScope=mod.exports.readMainHotUpdateScope;
+ const previousHost=ctx.state.host,previousSuper=ctx.state.superPluginId,previousActivity=ctx.state.activeActivityId;
+ const targetManifest={id:owner.pluginId,version:owner.version,workspace:{role:'top',activity:owner.activityId},window:{activity:owner.activityId}},providerManifest={id:'builtin.connectivity-center',version:'1.2.12'};
+ let nativeOwner=null,staged=false,controller,reads=0,called=0;
+ const forbidden=()=>{called++;throw Error('scope query must not invoke mutation or lease');};
+ const target={hotUpdateReady:forbidden,commitHotUpdate:forbidden,publishHotUpdate:forbidden,rollbackHotUpdate:forbidden,prepareMainHotUpdatePreflight:forbidden,prepareHotUpdate:forbidden};
+ const provider={prepareMainHotUpdatePreflight:forbidden,prepareMainHotUpdate:forbidden};
+ const definition={manifest:targetManifest},providerDefinition={manifest:providerManifest};
+ const savedRegistries=new Map();for(const key of ['ui.topWorkspaces','ui.activities'])savedRegistries.set(key,ctx.registries.get(key));
+ const contract={pluginId:owner.pluginId,id:owner.activityId,value:{activity:owner.activityId}},activity={pluginId:owner.pluginId,id:owner.activityId,value:{id:owner.activityId}};
+ const host={isAuxiliaryWindow:false,hotUpdateStaged:()=>staged,readMainHotUpdateScope:readTabScope,readMainHotUpdateOwner:()=>{reads++;return nativeOwner;},registerMainHotUpdateOwner:value=>controller=value,freezeMainHotUpdate:forbidden,captureMainHotUpdateTabs:forbidden};
+ ctx.definitions.push(definition,providerDefinition);ctx.active.set(owner.pluginId,{manifest:targetManifest,instance:target});ctx.active.set(providerManifest.id,{manifest:providerManifest,instance:provider});
+ ctx.state.host=host;ctx.state.superPluginId=owner.pluginId;ctx.state.activeActivityId=owner.activityId;
+ ctx.registries.set('ui.topWorkspaces',new Map([['target',contract]]));ctx.registries.set('ui.activities',new Map([['target',activity]]));
+ try{
+  const {bind}=require(base+'main-hot-update-owner');assert.equal(bind(host),true);
+  const expected={pluginId:owner.pluginId,version:owner.version,projectId:owner.projectId,tabId:owner.tabId,activityId:owner.activityId};
+  assert.deepEqual(controller.currentScope(),expected);assert.equal(reads,0,'scope discovery must not require a native owner nonce yet');assert.equal(Object.keys(controller.currentScope()).length,5);
+  assert.equal(controller.supports(owner).supported,false);nativeOwner=owner;assert.deepEqual(controller.supports(owner),{supported:true});
+  nativeOwner={...owner,projectId:'forged'};assert.equal(controller.supports(nativeOwner).supported,false);assert.equal(controller.prepare(nativeOwner).ready,false);assert.equal(controller.preflight(nativeOwner).ready,false);nativeOwner=owner;
+  app.activeProjectTabId=other.id;app.artifactStore=otherStore;assert.deepEqual(controller.currentScope(),{...expected,projectId:other.projectId,tabId:other.id});assert.equal(controller.supports(owner).supported,false);assert.equal(controller.preflight(owner).ready,false);
+  app.activeProjectTabId=tab.id;app.artifactStore=otherStore;assert.equal(controller.currentScope(),null);app.artifactStore=store;
+  app.projectTabs.push({...tab});assert.equal(controller.currentScope(),null);app.projectTabs.pop();
+  app.projectTabs.push({...other,id:'tab3',projectId:tab.projectId});assert.equal(controller.currentScope(),null);app.projectTabs.pop();
+  ctx.state.activeActivityId='different';assert.equal(controller.currentScope(),null);ctx.state.activeActivityId=owner.activityId;
+  ctx.registries.get('ui.activities').set('duplicate',{...activity,pluginId:'other'});assert.equal(controller.currentScope(),null);ctx.registries.get('ui.activities').delete('duplicate');
+  ctx.definitions.push({manifest:{...targetManifest}});assert.equal(controller.currentScope(),null);ctx.definitions.pop();
+  ctx.active.get(owner.pluginId).manifest={...targetManifest};assert.equal(controller.currentScope(),null);ctx.active.get(owner.pluginId).manifest=targetManifest;
+  ctx.registries.delete('ui.topWorkspaces');assert.equal(controller.currentScope(),null);assert.equal(ctx.registries.has('ui.topWorkspaces'),false,'pure query must not create registry');
+  ctx.registries.set('ui.topWorkspaces',new Map([['target',contract]]));staged=true;assert.equal(controller.currentScope(),null);staged=false;
+  assert.deepEqual(controller.currentScope(),expected);assert.deepEqual(controller.supports(owner),{supported:true});assert.equal(called,0);assert.deepEqual(store.rows,[1,2]);assert.deepEqual(otherStore.rows,[3]);
+ }finally{
+  ctx.state.host=previousHost;ctx.state.superPluginId=previousSuper;ctx.state.activeActivityId=previousActivity;ctx.active.delete(owner.pluginId);ctx.active.delete(providerManifest.id);
+  for(const def of [definition,providerDefinition]){const i=ctx.definitions.indexOf(def);if(i>=0)ctx.definitions.splice(i,1);}
+  for(const [kind,value]of savedRegistries){if(value)ctx.registries.set(kind,value);else ctx.registries.delete(kind);}
+ }
+});

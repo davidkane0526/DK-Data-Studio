@@ -19,16 +19,17 @@ function legacyOverride(userData,readPackage){
 function create({baselineVersion,signedSelection,legacy,readPackage,writer}){
  if(!signedSelection||!legacy||typeof readPackage!=='function')throw Error('Verified signed startup selection missing.');
  const signed=readPackage(signedSelection.bytes);
- if(signed?.manifest?.id!==ID||signed.manifest.version!==signedSelection.revision?.version||!generation(signed)||compare(signed.manifest.version,baselineVersion)<0)throw Error('Signed startup package identity mismatch.');
+ const recovering=signedSelection.recoveryRequired===true;
+ if(signed?.manifest?.id!==ID||signed.manifest.version!==signedSelection.revision?.version||!generation(signed)||compare(signed.manifest.version,baselineVersion)<0&&(!recovering||writer!==true))throw Error('Signed startup package identity mismatch or historical recovery owner unavailable.');
  const legacyVersion=legacy.pkg?.manifest?.version;
- let mode=legacy.state==='unverified'?'legacy-unverified':'signed',current=signed;
+ let mode=!recovering&&legacy.state==='unverified'?'legacy-unverified':'signed',current=signed;
  // Preserve any effective newer unsigned override exactly. A same-version
  // differing override is also not silently replaced by a different signed
  // archive when it was newer than the bundled version.
- if(legacy.state==='valid'&&compare(legacyVersion,baselineVersion)>0&&
+ if(!recovering&&legacy.state==='valid'&&compare(legacyVersion,baselineVersion)>0&&
    (compare(legacyVersion,signed.manifest.version)>0||legacyVersion===signed.manifest.version&&generation(legacy.pkg)!==generation(signed))){mode='legacy-active';current=legacy.pkg;}
  const initialMode=mode;
- const selectedOverride=()=>compare(current.manifest.version,baselineVersion)>0?current:null;
+ const selectedOverride=()=>compare(current.manifest.version,baselineVersion)!==0?current:null;
  function publish(pkg,selected){
   if(mode!=='signed'||writer!==true||pkg?.manifest?.id!==ID||!selected||selected.revision?.version!==pkg.manifest.version)return false;
   const verified=readPackage(selected.bytes);if(generation(verified)!==generation(pkg))return false;current=verified;return true;

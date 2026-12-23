@@ -8,15 +8,16 @@ function createBridge(ipcRenderer,{allowPreflight=false}={}){
   if(controller||!next||!['prepare','checkpoint','verifyCheckpoint','release'].every(k=>typeof next[k]==='function'))return false;
   controller=next;
   ipcRenderer.on('windows:activityHotOwnerRequest',(_event,payload={})=>{
-   const {requestId,method,owner,args,checkpointIdle,witness}=payload;
-   if(current||checkpointIdle!==true||typeof requestId!=='string'||!requestId||
-      !(['prepare','checkpoint','verifyCheckpoint','release',...(allowPreflight?['preflight','cancelPreflight']:[])].includes(method))||
+   const {requestId,method,owner,args,checkpointIdle,witness,supportOnly}=payload;
+   const support=allowPreflight&&['supports','currentScope'].includes(method);
+   if(current||(support?!(supportOnly===true&&checkpointIdle===false&&witness==null):checkpointIdle!==true)||typeof requestId!=='string'||!requestId||
+      !(['prepare','checkpoint','verifyCheckpoint','release',...(allowPreflight?['preflight','cancelPreflight','supports','currentScope']:[])].includes(method))||
       !owner||!OWNER_FIELDS.every(k=>typeof owner[k]==='string'&&owner[k]))return;
    const scope=Object.freeze(Object.fromEntries(OWNER_FIELDS.map(k=>[k,owner[k]])));
-   current=Object.freeze({owner:scope,checkpointIdle:true,method,witness:witness?JSON.parse(JSON.stringify(witness)):null});
+   current=Object.freeze({owner:scope,checkpointIdle:!support,method,witness:witness?JSON.parse(JSON.stringify(witness)):null});
    let result=null;
    try{
-    const value=method==='prepare'?controller.prepare(scope,{preflightId:args?.preflightId}):method==='preflight'?controller.preflight?.(scope):controller[method]?.({...args,owner:scope});
+    const value=support?(method==='currentScope'?controller.currentScope?.():controller.supports?.(scope)):method==='prepare'?controller.prepare(scope,{preflightId:args?.preflightId}):method==='preflight'?controller.preflight?.(scope):controller[method]?.({...args,owner:scope});
     if(value&&typeof value.then==='function')throw Error('Owner hot-update controller must be synchronous.');
     result=value;
    }catch{}

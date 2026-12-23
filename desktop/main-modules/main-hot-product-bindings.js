@@ -1,6 +1,6 @@
 'use strict';
 // Real main native plugin updater wiring kept outside the main entry boundary.
-const proof=require('./main-hot-product-adapter');
+const proof=require('./main-hot-product-adapter'),path=require('node:path');
 function createGate({ipcMain,get,listWindows,installedOverrides}){
  return require('./main-hot-ipc-gate').create({ipcMain,mode:event=>get()?.mode(event)||'ordinary',stagedExternalPackages:event=>get().external(event),
   stagedOverridePackages:(event,ordinary)=>get().overrides?get().overrides(event):ordinary(),
@@ -15,20 +15,21 @@ function bind({rawIpcMain,ipcMain,get,auxiliaryOwner}){
 async function start(env,{lanUpdater,lanWebServer,defaultSession,loadOrdinary}){
  const {app,appRoot,productAppId,BrowserWindow,ipcMain,primary,packageRuntime,tcp,mcp,pendingMcpRequests,pendingCapabilityInvocations,get,set}=env;
  if(!get()&&app.isPackaged){
+  const runtimeModule=require('./official-dkts-product-runtime'),existing=()=>productAppId==='studio.dk.test'&&runtimeModule.hasExistingSelector(path.join(app.getPath('userData'),'official-dkts-verified-selector-v1'));
   try{
-   const official=await require('./official-dkts-product-runtime').create({app,appRoot,productAppId,BrowserWindow,primary,packageRuntime,defaultSession,loadOrdinary,tcpRuntime:tcp,hasOtherWindows:()=>BrowserWindow.getAllWindows().some(w=>w!==primary()&&!w.isDestroyed()),resourceSnapshot:()=>{
+   const official=await runtimeModule.create({app,appRoot,productAppId,BrowserWindow,primary,packageRuntime,defaultSession,loadOrdinary,tcpRuntime:tcp,hasOtherWindows:()=>BrowserWindow.getAllWindows().some(w=>w!==primary()&&!w.isDestroyed()),resourceSnapshot:()=>{
     const s=ipcMain.counts(),c=s.counts;
     return {resourceEpoch:s.resourceEpoch,counts:{tcpSessions:tcp()?.sessionCount()??-1,tcpOperations:c.tcpOperations||0,smbOperations:c.smbOperations||0,mcpServers:mcp()?.status?.().running?1:0,mcpClients:0,mcpRequests:(c.mcpRequests||0)+pendingMcpRequests.size,aiRequests:c.aiRequests||0,other:(c.other||0)+pendingCapabilityInvocations.size+(lanWebServer?.getStatus()?.running?1:0)}};
    }});
-   if(official&&!official.unavailable)set(official);else if(official?.unavailable)console.warn('[DKTS signed plugin channel]',official.reason);
-  }catch(error){console.warn('[DKTS signed plugin channel]',error);}
+   if(official&&!official.unavailable)set(official);else if(existing())set(runtimeModule.blockedRecovery(app,'原签名选择记录需要核对。'));else if(official?.unavailable)console.warn('[DKTS signed plugin channel]',official.reason);
+  }catch(error){if(existing())set(runtimeModule.blockedRecovery(app,'原签名选择记录需要核对。'));else console.warn('[DKTS signed plugin channel]',error);}
  }
  let nativeServicesStarted=false;const startServices=()=>{if(nativeServicesStarted)return;nativeServicesStarted=true;lanUpdater.start();if(lanWebServer.getSettings().enabled)lanWebServer.start(false).catch(err=>console.error('LAN web server:',err));};
  if(!get()||(get().production&&!get().deferNativeStartup))startServices();
  return startServices;
 }
 function loadWindow(runtime,win,startServices,dialog,ordinary){
- if(runtime?.production)void runtime.loadWindow(win).then(()=>{if(runtime.deferNativeStartup)startServices();}).catch(error=>{console.error('[DKTS signed startup recovery]',error);dialog.showErrorBox('DKTS 插件恢复待处理','已保留原工程恢复记录。'+String(error?.message||error));});
+ if(runtime?.production)void runtime.loadWindow(win).then(()=>{if(runtime.deferNativeStartup)startServices();}).catch(error=>{console.error('[DKTS signed startup recovery]',error);dialog.showErrorBox('DKTS 插件恢复待处理','已保留原工程恢复记录。'+String(error?.message||error));if(runtime.recoveryBlocked)runtime.exitBlocked();});
  else if(runtime)runtime.loadWindow(win);else ordinary();
 }
 module.exports=Object.freeze({createGate,bind,start,loadWindow,offlineEntry:proof.offlineEntry});

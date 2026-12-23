@@ -2,7 +2,7 @@
 // Native packaged official DKTS host. All packages come from signed immutable
 // archive selection; the legacy file is preserved, never used to certify hot
 // authority. Connected scope requires one exact origin plus target/provider receipts.
-const path=require('node:path'),crypto=require('node:crypto');
+const path=require('node:path'),crypto=require('node:crypto'),fs=require('node:fs');
 const {pathToFileURL,fileURLToPath}=require('node:url');
 const {load:loadSeal}=require('./official-dkts-product-seal');
 const {acquire}=require('./official-selector-process-lock');
@@ -20,23 +20,36 @@ const ACTIVITY='dkts-keithley-4200';
 const counts=['tcpSessions','tcpOperations','smbOperations','mcpServers','mcpClients','mcpRequests','aiRequests','other'];
 const idle=row=>row&&Number.isSafeInteger(row.resourceEpoch)&&counts.every(k=>row.counts?.[k]===0);
 const targetTransient=new Set(['RECOVERY_LOADING','RECOVERY_WRITE_PENDING','RECOVERY_JOURNAL_PENDING','INSTRUMENT_UI_BUSY','RUNTIME_BUSY']);
+const selectorPointer=directory=>path.join(directory,'selection-'+crypto.createHash('sha256').update(ID).digest('hex')+'.json');
+function hasSelectorPointer(directory){try{const dir=fs.lstatSync(directory);if(!dir.isDirectory()||dir.isSymbolicLink())return false;const file=fs.lstatSync(selectorPointer(directory));return file.isFile()&&!file.isSymbolicLink();}catch{return false;}}
+function hasExistingSelector(directory){
+ try{const st=fs.lstatSync(directory);if(!st.isDirectory()||st.isSymbolicLink())return true;
+  return hasSelectorPointer(directory)||fs.readdirSync(directory).some(name=>/^((recovery|journal)-[a-f0-9]{64}\.checkpoint|selection-[a-f0-9]{64}\.json)$/.test(name));
+ }catch(error){return error?.code!=='ENOENT';}
+}
+function blockedRecovery(app,reason){
+ const message='已保留已签名插件和原工程恢复记录，未打开空白工程。请使用兼容的 DKTS 版本完成恢复。';
+ return Object.freeze({production:true,deferNativeStartup:true,recoveryBlocked:true,availability:()=>false,mode:()=> 'denied',protectWindow:()=>{},loadWindow:()=>Promise.reject(Error(message+' '+String(reason||'').slice(0,160))),exitBlocked:()=>app.exit(1),certifyHotSocket:()=>false,credentialFor:()=>null,ownerReply:()=>false,bootstrap:()=>null,previewReady:()=>false,ready:()=>false,decisionReply:()=>false,canWrite:()=>false});
+}
 async function create({app,appRoot,productAppId,BrowserWindow,primary,packageRuntime,resourceSnapshot,hasOtherWindows,defaultSession,loadOrdinary,tcpRuntime}){
- let seal;try{seal=loadSeal({app,appRoot,productAppId,readPackage,readBuiltinPlugin:packageRuntime.readBuiltinPluginPackage});}catch(error){return {unavailable:true,reason:String(error.message||error)};}
- if(!seal)return null;
+ const directory=path.join(app.getPath('userData'),'official-dkts-verified-selector-v1'),existing=app?.isPackaged===true&&productAppId==='studio.dk.test'&&hasExistingSelector(directory);
+ if(existing&&!hasSelectorPointer(directory))return blockedRecovery(app,'原恢复记录的签名选择指针缺失。');
+ let seal;try{seal=loadSeal({app,appRoot,productAppId,readPackage,readBuiltinPlugin:packageRuntime.readBuiltinPluginPackage});}catch(error){return existing?blockedRecovery(app,'原签名基线校验失败。'):{unavailable:true,reason:String(error.message||error)};}
+ if(!seal)return existing?blockedRecovery(app,'原签名基线不可用。'):null;
  const baselineWindow=resolvePluginWindow(appRoot,ACTIVITY,[],[]);
  const compatibleTop=pkg=>{const w=resolvePluginWindow(appRoot,ACTIVITY,[],[pkg]);return !!baselineWindow&&!!w&&w.pluginId===ID&&w.activity===ACTIVITY&&w.version===pkg.manifest.version&&['mode','persistence','artifactHydration','prewarm','reuse'].every(k=>w[k]===baselineWindow[k]);};
  const lease=await acquire(app.getPath('userData'));
  let channel,selection;
  try{
-  channel=makeChannel({...seal,directory:path.join(app.getPath('userData'),'official-dkts-verified-selector-v1'),readPackage,compatibleTop,verifyCheckpoint,readOnly:!lease?.held(),proveExclusiveNativeProcess:()=>lease?.held()===true});
+  channel=makeChannel({...seal,directory,readPackage,compatibleTop,verifyCheckpoint,readOnly:!lease?.held(),proveExclusiveNativeProcess:()=>lease?.held()===true});
   selection=chooseSelection({baselineVersion:seal.baselineVersion,signedSelection:channel.selected(),legacy:packageRuntime.readOfficialLegacyOverride(),readPackage,writer:channel.writer===true});
- }catch(error){await lease?.close().catch(()=>{});return {unavailable:true,reason:String(error.message||error)};}
+ }catch(error){await lease?.close().catch(()=>{});return existing?blockedRecovery(app,'原签名选择记录需要核对。'):{unavailable:true,reason:String(error.message||error)};}
  packageRuntime.configureOfficialSelection(selection);
  const startup=selection.writer&&channel.recover().state==='recovery-required'?createStartup({channel,readPackage,verifyNative}):null;
  // If a newer legacy runtime is active, never overwrite it or replay an
  // incompatible signed checkpoint into its ordinary workspace.
- const blockedRecovery=selection.writer!==true&&channel.selected().recoveryRequired===true;
- let active=null,transport=null,ownerRegistry=null,pending=null,retry=null,scheduled=null,inProgress=false,startupResult=null,lastOutcome=null,bootstrap=null,connectivityWitness=null,connectedSource=false;
+ const secondaryRecoveryPending=selection.writer!==true&&channel.selected().recoveryRequired===true;
+ let active=null,transport=null,ownerRegistry=null,pending=null,retry=null,scheduled=null,inProgress=false,startupResult=null,lastOutcome=null,bootstrap=null,connectivityWitness=null,connectedSource=false,supportQuery=null;
  const connection=makeConnection({primary,tcpRuntime,resourceSnapshot});
  const entry=path.join(appRoot,'src','index.html'),preload=path.join(appRoot,'desktop','preload.js'),expected=pathToFileURL(entry);
  function verifyNative(phase,c){return c?.authorization===phase&&lease?.held()===true;}
@@ -45,10 +58,20 @@ async function create({app,appRoot,productAppId,BrowserWindow,primary,packageRun
  }
  function currentScope(event,scope){return exactMain(event)&&scope?.pluginId===ID&&scope.activityId===ACTIVITY&&scope.version===selection.current().manifest.version&&typeof scope.tabId==='string'&&typeof scope.projectId==='string'&&scope.tabId&&scope.projectId&&['ordinary','live'].includes(mode(event));}
  function mode(event){return active?.requestMode(event)||(startup&&event?.sender===primary()?.webContents?'denied':'ordinary');}
+ async function hotSupported(event,scope,still){
+  if(!still())return null;
+  const win=primary(),frame=event.senderFrame;
+  if(supportQuery){const q=supportQuery;return q.frame===frame&&['pluginId','version','activityId','tabId','projectId'].every(k=>q.scope[k]===scope[k])?q.promise:null;}
+  const bootstrap={ownerWebContentsId:win.webContents.id,projectTabId:scope.tabId,project:{host:{projectId:scope.projectId}},activityId:scope.activityId,pluginWindow:{pluginId:ID,version:scope.version}};
+  const query=makeOwner({bootstrapFor:w=>w===win?bootstrap:null,isReady:w=>w===win&&w.webContents.mainFrame===frame&&still(),expectedUrl:expected.href,timeoutMs:4000});
+  const row={transport:query,scope,frame,promise:null};supportQuery=row;
+  row.promise=Promise.resolve().then(async()=>{const observed=await query.call(win,'currentScope');if(!observed||!still())return null;return query.call(win,'supports');}).then(result=>still()&&result?.supported===true?result:result?.supported===false?result:null).finally(()=>{query.dispose(win);if(supportQuery===row)supportQuery=null;});
+  return row.promise;
+ }
  function rawCandidate(event){const next=active?.stagedExternal(event);if(!next||next.manifest.id!==ID)throw Error('Exact staged official archive unavailable.');return next;}
  function overrides(event){const next=rawCandidate(event),rows=packageRuntime.readInstalledPluginOverrides();return {...rows,packages:[...rows.packages.filter(p=>p.manifest?.id!==ID),next]};}
  function external(){return packageRuntime.readInstalledExternalPlugins();}
- const supported=()=>selection.writer&&lease?.held()===true&&!blockedRecovery;
+ const supported=()=>selection.writer&&lease?.held()===true&&!secondaryRecoveryPending;
  const scopeCopy=s=>({pluginId:ID,version:s.version,activityId:ACTIVITY,tabId:s.tabId,projectId:s.projectId});
  const registry=()=>makeRegistry({directory:path.join(app.getPath('userData'),'official-dkts-native-owner-v1',crypto.randomUUID())});
  function dispatchWitness(win,method,owner){
@@ -109,14 +132,16 @@ async function create({app,appRoot,productAppId,BrowserWindow,primary,packageRun
   }
   const nativeScope=scopeCopy(scope),frame=event.senderFrame,still=()=>lease?.held()===true&&currentScope(event,nativeScope)&&event.senderFrame===frame&&primary()?.webContents.mainFrame===frame;
   if(input.operation==='check'){
-   const row=await channel.check(still);return {...row,pendingVersion:pending?.staged.revision.version||'',hotUpdate:true,...(pending?{hotState:inProgress?'applying':pending.result?.state||'staged'}:lastOutcome?{hotState:lastOutcome.state}:{})};
+   const eligibility=await hotSupported(event,nativeScope,still);if(eligibility?.supported!==true)throw Error('当前工作区不支持已签名的协作热更新，请先更新 DKTS 主程序。');
+   const row=await channel.check(still);if(!still()||(await hotSupported(event,nativeScope,still))?.supported!==true)throw Error('Official update source project changed.');return {...row,pendingVersion:pending?.staged.revision.version||'',hotUpdate:true,...(pending?{hotState:inProgress?'applying':pending.result?.state||'staged'}:lastOutcome?{hotState:lastOutcome.state}:{})};
   }
   if(input.operation==='install'){
    if(typeof input.version!=='string'||!/^[a-f0-9]{64}$/.test(input.sha256||'')||inProgress)throw Error('Exact official update request unavailable.');
+   const eligibility=await hotSupported(event,nativeScope,still);if(eligibility?.supported!==true||!still())throw Error('当前工作区尚不支持已签名的协作热更新。');
    if(pending?.result?.state==='reconcile-required')throw Error('上次插件更新需要恢复确认，现有工程已保留。');
    if(retry&&pending?.staged.revision.version!==input.version)throw Error('Previous native update awaits reconciliation.');
    if(!pending||pending.staged.revision.version!==input.version||pending.staged.revision.digest!==input.sha256){
-    const staged=await channel.stage({version:input.version,sha256:input.sha256},still);if(!still())throw Error('Official update source document changed.');
+    const staged=await channel.stage({version:input.version,sha256:input.sha256},still);if(!still()||(await hotSupported(event,nativeScope,still))?.supported!==true)throw Error('Official update source document or project changed.');
     pending={scope:nativeScope,frame,staged,attempts:0,result:null};retry=null;
    }else{
     const changed=pending.frame!==frame||pending.scope.tabId!==nativeScope.tabId||pending.scope.projectId!==nativeScope.projectId;
@@ -145,7 +170,7 @@ async function create({app,appRoot,productAppId,BrowserWindow,primary,packageRun
  });
  const protectWindow=win=>{win.webContents.on('will-navigate',event=>{if(!['ordinary','live'].includes(mode({sender:win.webContents,senderFrame:win.webContents.mainFrame})))event.preventDefault();});win.webContents.setWindowOpenHandler(()=>({action:['ordinary','live'].includes(mode({sender:win.webContents,senderFrame:win.webContents.mainFrame}))?'allow':'deny'}));};
  return Object.freeze({production:true,deferNativeStartup:!!startup,supported,availability:event=>selection.mode()==='signed'&&exactMain(event)&&['ordinary','live'].includes(mode(event)),request,mode,external,overrides,loadWindow,protectWindow,certifyHotSocket:(owner,row)=>supported()&&owner?.version===selection.current().manifest.version&&connection.certify(owner,row),credentialFor:e=>exactMain(e)&&['ordinary','live'].includes(mode(e))?connection.credentialFor(e):null,
-  ownerReply:(e,p)=>transport?.reply?.(e,p),bootstrap:e=>active?.nativeBootstrap(e)||null,previewReady:(e,p)=>active?.previewReady(e,p)||false,ready:(e,p)=>active?.ready(e,p)||false,decisionReply:(e,p)=>active?.decisionReply(e,p)||false,
-  legacyMode:selection.mode(),recoveryPending:blockedRecovery});
+  ownerReply:(e,p)=>transport?.reply?.(e,p)===true||supportQuery?.transport.reply(e,p)===true,bootstrap:e=>active?.nativeBootstrap(e)||null,previewReady:(e,p)=>active?.previewReady(e,p)||false,ready:(e,p)=>active?.ready(e,p)||false,decisionReply:(e,p)=>active?.decisionReply(e,p)||false,
+  legacyMode:selection.mode(),recoveryPending:secondaryRecoveryPending});
 }
-module.exports=Object.freeze({create});
+module.exports=Object.freeze({create,hasExistingSelector,blockedRecovery});

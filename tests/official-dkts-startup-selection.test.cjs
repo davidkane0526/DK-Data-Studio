@@ -18,3 +18,10 @@ test('signed selection only changes in exact writer publication, secondary remai
  assert.equal(secondary.publish(next,signed(next)),false);assert.equal(secondary.selectedOverride(),null);
  assert.equal(secondary.blockUnsigned(),true);
 });
+
+test('historical lower signed version is recovery-only writer, never an ordinary downgrade or shadowed by legacy',()=>{
+ const old=pkg('0.8.264'),legacy={state:'valid',pkg:pkg('0.8.267','legacy')},opts={baselineVersion:'0.8.266',signedSelection:{...signed(old),recoveryRequired:true},legacy,readPackage:reader};
+ const recovery=create({...opts,writer:true});assert.equal(recovery.mode(),'signed');assert.equal(recovery.selectedOverride().manifest.version,'0.8.264');assert.equal(recovery.preserveLegacy,true);
+ assert.throws(()=>create({...opts,writer:false}),/historical recovery owner unavailable/);
+ assert.throws(()=>create({...opts,signedSelection:signed(old),writer:true}),/historical recovery owner unavailable/);
+});

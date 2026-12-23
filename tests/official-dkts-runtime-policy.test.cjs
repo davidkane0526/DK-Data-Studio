@@ -32,3 +32,16 @@ test('actual native legacy newer user package stays selected, never migrated or 
  const f=fixture(t,'0.8.266'),r=f.runtime,l=r.readOfficialLegacyOverride(),p=policy({baselineVersion:'0.8.264',signedSelection:signed(f.next),legacy:l,readPackage,writer:true});
  assert.equal(p.mode(),'legacy-active');assert.equal(p.writer,false);r.configureOfficialSelection(p);assert.equal(r.currentPluginPackage(ID).manifest.version,'0.8.266');assert.deepEqual(fs.readFileSync(f.file),f.bytes);
 });
+
+test('existing unreadable signed recovery record blocks ordinary startup and leaves original bytes untouched',async t=>{
+ const {create:product}=require('../desktop/main-modules/official-dkts-product-runtime'),crypto=require('node:crypto');
+ const profile=fs.mkdtempSync(path.join(os.tmpdir(),'dkds-existing-recovery-')),appRoot=path.join(profile,'app.asar'),selector=path.join(profile,'official-dkts-verified-selector-v1');
+ t.after(()=>fs.rmSync(profile,{recursive:true,force:true}));fs.mkdirSync(selector,{recursive:true});
+ const archive=path.join(selector,'recovery-'+'a'.repeat(64)+'.checkpoint'),original=Buffer.from('protected original project checkpoint');fs.writeFileSync(archive,original);
+ const ptr=path.join(selector,'selection-'+crypto.createHash('sha256').update(ID).digest('hex')+'.json');fs.writeFileSync(ptr,'unreadable original pointer');
+ let exitCode=null;const app={isPackaged:true,getPath:()=>profile,getAppPath:()=>appRoot,exit:code=>{exitCode=code;}};
+ const runtime=await product({app,appRoot,productAppId:'studio.dk.test',packageRuntime:{readBuiltinPluginPackage:()=>{throw Error('no ordinary plugin access');}}});
+ assert.equal(runtime.recoveryBlocked,true);assert.equal(runtime.deferNativeStartup,true);assert.equal(runtime.mode({}),'denied');assert.equal(runtime.availability(),false);
+ await assert.rejects(runtime.loadWindow({}),/未打开空白工程/);assert.deepEqual(fs.readFileSync(archive),original);assert.equal(fs.readFileSync(ptr,'utf8'),'unreadable original pointer');
+ runtime.exitBlocked();assert.equal(exitCode,1);
+});

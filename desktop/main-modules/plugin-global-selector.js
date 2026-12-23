@@ -8,8 +8,8 @@ const canonical=x=>JSON.stringify(x,(_k,v)=>v&&typeof v==='object'&&!Array.isArr
 const clone=x=>JSON.parse(canonical(x));
 const sha=b=>crypto.createHash('sha256').update(b).digest('hex');
 const validTicket=t=>typeof t==='string'&&t.length>0&&t.length<=256;
-function create({directory,verifyArchive,verifyBaseline,verifyCheckpoint,isNewer,fsImpl=fs,nonce=crypto.randomUUID,maxCheckpointBytes=512*1024*1024,readOnly=false,canWrite=()=>true}){
- if(!path.isAbsolute(directory)||typeof verifyArchive!=='function'||typeof verifyBaseline!=='function'||typeof verifyCheckpoint!=='function'||typeof isNewer!=='function')throw Error('Native package selector requires independent trusted readers.');
+function create({directory,verifyArchive,verifyHistoricalArchive=verifyArchive,verifyBaseline,verifyCurrentBaseline=verifyBaseline,verifyCheckpoint,isNewer,fsImpl=fs,nonce=crypto.randomUUID,maxCheckpointBytes=512*1024*1024,readOnly=false,canWrite=()=>true}){
+ if(!path.isAbsolute(directory)||typeof verifyArchive!=='function'||typeof verifyHistoricalArchive!=='function'||typeof verifyBaseline!=='function'||typeof verifyCurrentBaseline!=='function'||typeof verifyCheckpoint!=='function'||typeof isNewer!=='function')throw Error('Native package selector requires independent trusted readers.');
  if(!readOnly)fsImpl.mkdirSync(directory,{recursive:true});const root=fsImpl.realpathSync(directory);
  const stat=fsImpl.lstatSync(root);if(!stat.isDirectory()||stat.isSymbolicLink()||fsImpl.lstatSync(directory).isSymbolicLink())throw Error('Native package selector directory is not private regular storage.');
  const under=name=>path.join(root,name),activeLocks=new Set();
@@ -35,7 +35,7 @@ function create({directory,verifyArchive,verifyBaseline,verifyCheckpoint,isNewer
   // Only the host's actual exclusive-process startup authority can reconcile
   // abandoned private locks. Never infer ownership from age or PID alone.
   if(readOnly||canWrite()!==true||activeLocks.size||typeof proveExclusiveNativeProcess!=='function'||proveExclusiveNativeProcess()!==true)return false;
-  for(const name of fsImpl.readdirSync(root)){if(!/^(pointer|package|recovery)-[a-f0-9]{64}\.lock$/.test(name))continue;const file=under(name);let row;try{row=JSON.parse(readRegular(file,4096).toString('utf8'));}catch{continue;}if(row.schema===1&&row.kind==='dkds-global-selector-lock'&&row.name+'.lock'===name&&Number.isSafeInteger(row.processId))fsImpl.unlinkSync(file);}
+  for(const name of fsImpl.readdirSync(root)){if(!/^(pointer|package|recovery|journal)-[a-f0-9]{64}\.lock$/.test(name))continue;const file=under(name);let row;try{row=JSON.parse(readRegular(file,4096).toString('utf8'));}catch{continue;}if(row.schema===1&&row.kind==='dkds-global-selector-lock'&&row.name+'.lock'===name&&Number.isSafeInteger(row.processId))fsImpl.unlinkSync(file);}
   return true;
  }
  function stageImmutable(kind,bytes,limit){
@@ -47,13 +47,13 @@ function create({directory,verifyArchive,verifyBaseline,verifyCheckpoint,isNewer
   if(!revision||!validTicket(revision.version)||!hex.test(revision.digest||''))throw Error('Invalid package revision.');
   const bytes=readRegular(immutable('package',revision.digest),10*1024*1024);
   if(sha(bytes)!==revision.digest)throw Error('Selected immutable package changed.');
-  const verifier=revision.trust==='baseline'?verifyBaseline:revision.trust==='official'?verifyArchive:null;
+  const verifier=revision.trust==='baseline'?verifyBaseline:revision.trust==='official'?verifyHistoricalArchive:null;
   const pkg=verifier?.(bytes,clone(revision.witness));
   if(!pkg||pkg.id!==revision.id||pkg.version!==revision.version||pkg.digest!==revision.digest)throw Error('Selected package trust/identity verification failed.');
   return {bytes,pkg};
  }
  function revision(bytes,witness,trust){
-  const verifier=trust==='baseline'?verifyBaseline:verifyArchive;
+  const verifier=trust==='baseline'?verifyCurrentBaseline:verifyArchive;
   const verified=verifier(bytes,clone(witness));
   if(!verified||!pluginId.test(verified.id||'')||!validTicket(verified.version)||verified.digest!==sha(bytes))throw Error('Package signature/baseline identity not verified.');
   const digest=stageImmutable('package',bytes,10*1024*1024);
@@ -72,10 +72,28 @@ function create({directory,verifyArchive,verifyBaseline,verifyCheckpoint,isNewer
   const r=revision(bytes,witness,'baseline');
   return lock('pointer-'+key(r.id),()=>{if(read(r.id))return false;write(r.id,{schema:1,id:r.id,revision:1,phase:'published',selected:r,transaction:null,recoveryRequired:false});return true;});
  }
+ // A new trusted bundled baseline may advance a previously acknowledged
+ // selection. Historical archives/checkpoints and exact old pointer metadata
+ // stay append-only. A pending journal is NEVER advanced by app version.
+ function promoteBaseline(bytes,witness){
+  const baseline=revision(bytes,witness,'baseline');
+  return lock('pointer-'+key(baseline.id),()=>{
+   const row=read(baseline.id);if(!row||row.recoveryRequired||!['published','aborted'].includes(row.phase))return false;
+   readArchive(row.selected);
+   const newer=isNewer(baseline.version,row.selected.version),older=isNewer(row.selected.version,baseline.version);
+   if(!newer&&!older&&baseline.digest!==row.selected.digest)throw Error('Same-version bundled package identity changed.');
+   if(!newer&&!row.transaction)return true;
+   // Save the exact acknowledged pointer independently before replacing it.
+   stageImmutable('journal',Buffer.from(canonical(row)),1024*1024);
+   const next=newer?baseline:row.selected;
+   write(row.id,{schema:1,id:row.id,revision:row.revision+1,phase:'published',selected:next,transaction:null,recoveryRequired:false});return true;
+  });
+ }
  function stageOfficial(bytes,witness){return clone(revision(bytes,witness,'official'));}
  function begin({id,expectDigest,candidate,ticket,checkpoint,checkpointWitness}){
   if(!validTicket(ticket)||candidate?.id!==id||candidate.trust!=='official'||!Buffer.isBuffer(checkpoint)||verifyCheckpoint(checkpoint,clone(checkpointWitness))!==true)return null;
-  readArchive(candidate);const digest=stageImmutable('recovery',checkpoint,maxCheckpointBytes);
+  const archived=readArchive(candidate),verified=verifyArchive(archived.bytes,clone(candidate.witness));if(!verified||verified.id!==candidate.id||verified.version!==candidate.version||verified.digest!==candidate.digest)return null;
+  const digest=stageImmutable('recovery',checkpoint,maxCheckpointBytes);
   return lock('pointer-'+key(id),()=>{
    const current=read(id,true);if(!current||!['published','aborted'].includes(current.phase)||current.recoveryRequired||current.selected.digest!==expectDigest||current.selected.digest===candidate.digest||!isNewer(candidate.version,current.selected.version))return null;
    const transaction={ticket,old:current.selected,candidate:clone(candidate),checkpointDigest:digest,checkpointWitness:clone(checkpointWitness),ack:null};
@@ -118,6 +136,6 @@ function create({directory,verifyArchive,verifyBaseline,verifyCheckpoint,isNewer
   return {old:{revision:clone(row.transaction.old),...readArchive(row.transaction.old)},candidate:{revision:clone(row.transaction.candidate),...readArchive(row.transaction.candidate)}};
  }
  function selectedPackage(id){const row=read(id);return row?{revision:clone(row.selected),phase:row.phase,recoveryRequired:row.recoveryRequired===true,...readArchive(row.selected)}:null;}
- return Object.freeze({initialize,stageOfficial,begin,arm,finalize,abort,recover,acknowledgeRecovery,selectedPackage,recoveryArchives,reconcileAbandonedLocks});
+ return Object.freeze({initialize,promoteBaseline,stageOfficial,begin,arm,finalize,abort,recover,acknowledgeRecovery,selectedPackage,recoveryArchives,reconcileAbandonedLocks});
 }
 module.exports=Object.freeze({create});

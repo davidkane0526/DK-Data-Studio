@@ -18,19 +18,24 @@ async function readBounded(fetcher,url,limit){
   if(!length)throw Error('Empty official DKTS response.');return Buffer.concat(chunks,length);
  }finally{clearTimeout(timer);}
 }
-function create({directory,encodedPublicKey,expectedKeySha256,coreVersion,baselineVersion,baselineArchive,baselineArchiveSha256,readPackage,compatibleTop,verifyCheckpoint,fetcher=globalThis.fetch,fsImpl,proveExclusiveNativeProcess,readOnly=false}){
+function create({directory,encodedPublicKey,expectedKeySha256,coreVersion,baselineVersion,baselineArchive,baselineArchiveSha256,historicalBaselines=[],readPackage,compatibleTop,verifyCheckpoint,fetcher=globalThis.fetch,fsImpl,proveExclusiveNativeProcess,readOnly=false}){
  if(!Buffer.isBuffer(baselineArchive)||!baselineArchive.length||!/^[a-f0-9]{64}$/.test(baselineArchiveSha256)||sha(baselineArchive)!==baselineArchiveSha256||typeof fetcher!=='function')throw Error('Packaged DKTS baseline is not sealed.');
  const baselineManifest=readPackage(baselineArchive)?.manifest;
  if(baselineManifest?.id!==ID||baselineManifest.version!==baselineVersion||baselineManifest.apiVersion!=='1.19.0'||baselineManifest.pluginType!=='workbench'||baselineManifest.window?.activity!==ACTIVITY||baselineManifest.workspace?.activity!==ACTIVITY||baselineManifest.systemCritical===true||compatibleTop(readPackage(baselineArchive))!==true)throw Error('Packaged DKTS baseline identity mismatch.');
  const verifier=makeVerifier({encodedPublicKey,expectedKeySha256,coreVersion,baselineVersion,readPackage,compatibleTop});
+ const trustedBaselines=new Map([[baselineArchiveSha256,baselineVersion]]);
+ if(!Array.isArray(historicalBaselines)||historicalBaselines.length>128)throw Error('Invalid sealed historical baseline list.');
+ const versions=new Set([baselineVersion]);for(const row of historicalBaselines){if(!row||Object.keys(row).length!==2||!/^[a-f0-9]{64}$/.test(row.sha256||'')||compare(row.version,baselineVersion)>=0||versions.has(row.version)||trustedBaselines.has(row.sha256))throw Error('Invalid sealed historical baseline identity.');versions.add(row.version);trustedBaselines.set(row.sha256,row.version);}
+ function verifyBaseline(bytes,witness){const digest=sha(bytes),version=trustedBaselines.get(digest),pkg=version?readPackage(bytes):null;return witness?.digest===digest&&pkg?.manifest?.id===ID&&pkg.manifest.version===version&&pkg.manifest.apiVersion==='1.19.0'&&pkg.manifest.pluginType==='workbench'&&pkg.manifest.workspace?.activity===ACTIVITY&&pkg.manifest.window?.activity===ACTIVITY&&pkg.manifest.systemCritical!==true&&compatibleTop(pkg)===true?{id:ID,version,digest}:null;}
  const baseline=()=>({revision:{id:ID,version:baselineVersion,digest:baselineArchiveSha256,trust:'baseline',witness:{digest:baselineArchiveSha256}},phase:'published',recoveryRequired:false,bytes:Buffer.from(baselineArchive),pkg:{id:ID,version:baselineVersion,digest:baselineArchiveSha256}});
  const readerResult=selected=>Object.freeze({writer:false,selected:()=>({...selected,bytes:Buffer.from(selected.bytes),revision:JSON.parse(JSON.stringify(selected.revision)),pkg:JSON.parse(JSON.stringify(selected.pkg))})});
  if(readOnly&&!(fsImpl||fs).existsSync(directory))return readerResult(baseline());
- const selector=makeSelector({directory,fsImpl,readOnly,canWrite:()=>!readOnly&&typeof proveExclusiveNativeProcess==='function'&&proveExclusiveNativeProcess()===true,verifyBaseline:(bytes,witness)=>witness?.digest===baselineArchiveSha256&&sha(bytes)===baselineArchiveSha256?{id:ID,version:baselineVersion,digest:baselineArchiveSha256}:null,
+ const selector=makeSelector({directory,fsImpl,readOnly,canWrite:()=>!readOnly&&typeof proveExclusiveNativeProcess==='function'&&proveExclusiveNativeProcess()===true,verifyBaseline,verifyCurrentBaseline:(bytes,witness)=>sha(bytes)===baselineArchiveSha256?verifyBaseline(bytes,witness):null,verifyHistoricalArchive:verifier.verifyHistoricalArchive,
   verifyArchive:verifier.verifyArchive,verifyCheckpoint,isNewer:(a,b)=>compare(a,b)>0});
  if(readOnly)return readerResult(selector.selectedPackage(ID)||baseline());
  if(!selector.reconcileAbandonedLocks(proveExclusiveNativeProcess))throw Error('Exclusive native selector authority unavailable.');
- if(!selector.recover(ID))selector.initialize(baselineArchive,{digest:baselineArchiveSha256});
+ const previous=selector.recover(ID);if(!previous)selector.initialize(baselineArchive,{digest:baselineArchiveSha256});
+ else if(previous.state==='ready'&&!selector.promoteBaseline(baselineArchive,{digest:baselineArchiveSha256}))throw Error('Acknowledged historical selector migration refused.');
  async function catalog(){
   const [raw,signatureBytes]=await Promise.all([readBounded(fetcher,URL+'latest-recovery.json',INDEX_MAX),readBounded(fetcher,URL+'latest-recovery.json.sig',SIG_MAX*2)]);
   const signature=signatureBytes.toString('utf8').trim();const row=verifier.index(raw,signature);
@@ -41,13 +46,14 @@ function create({directory,encodedPublicKey,expectedKeySha256,coreVersion,baseli
  const selected=()=>selector.selectedPackage(ID);
  async function check(stillCurrent){
   return exclusive(async()=>{if(typeof stillCurrent!=='function'||stillCurrent()!==true)throw Error('Owner changed.');const before=selector.recover(ID);if(before.state!=='ready')throw Error('Exact workspace recovery is pending.');
+   if(compare(before.selected.version,baselineVersion)<0)throw Error('已恢复旧版工程；下次正常启动将使用新主程序内置插件。');
    const {row}=await catalog();if(stillCurrent()!==true||selector.recover(ID).row.revision!==before.row.revision)throw Error('Owner/selection changed.');
    return {version:row.version,sha256:row.sha256,bytes:row.bytes,installedVersion:before.selected.version,available:compare(row.version,before.selected.version)>0};
   });
  }
  async function stage({version,sha256},stillCurrent){
   return exclusive(async()=>{if(typeof stillCurrent!=='function'||stillCurrent()!==true)throw Error('Owner changed.');const before=selector.recover(ID);if(before.state!=='ready')throw Error('Exact workspace recovery is pending.');
-   const {row,witness}=await catalog();if(row.version!==version||row.sha256!==sha256||compare(row.version,before.selected.version)<=0)throw Error('Official DKTS candidate changed or is not newer.');
+   const {row,witness}=await catalog();if(row.version!==version||row.sha256!==sha256||compare(row.version,before.selected.version)<=0||compare(row.version,baselineVersion)<=0)throw Error('Official DKTS candidate changed or is not newer.');
    const bytes=await readBounded(fetcher,row.url,Math.min(row.bytes,ARCHIVE_MAX));
    if(stillCurrent()!==true||selector.recover(ID).row.revision!==before.row.revision)throw Error('Owner/selection changed.');
    const revision=selector.stageOfficial(bytes,witness);

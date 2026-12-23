@@ -39,7 +39,7 @@ function fixture(){
  const responseMap=new Map([[URL+'latest-recovery.json',raw],[URL+'latest-recovery.json.sig',Buffer.from(sig)],[index.url,candidate]]);
  const fetcher=async(url,opts)=>{assert.equal(opts.redirect,'error');calls.push(url);const bytes=responseMap.get(url);assert.ok(bytes);return {ok:true,url,redirected:false,headers:{get:()=>String(bytes.length)},body:new ReadableStream({start(controller){controller.enqueue(new Uint8Array(bytes));controller.close();}})};};
  const opts={directory,fsImpl:mem,encodedPublicKey:key,expectedKeySha256:sha(key),coreVersion:'3.72.93',baselineVersion:'0.8.264',baselineArchive:baseline,baselineArchiveSha256:sha(baseline),readPackage:readValidatedPluginPackageBytes,compatibleTop:pkg=>pkg.manifest.window?.activity===ACTIVITY,verifyCheckpoint:(bytes,w)=>sha(bytes)===w.digest,proveExclusiveNativeProcess:()=>true,fetcher};
- return {opts,calls,mem,index,baseline,candidate,responseMap,channel:create(opts)};
+ return {opts,calls,mem,index,baseline,candidate,archive,responseMap,channel:create(opts)};
 }
 test('official bounded signature channel stages exact native ZIP only, then durable CAS and fresh crash recovery',async()=>{
  const f=fixture(),c=f.channel,good=()=>true;
@@ -129,4 +129,45 @@ test('exclusive signed startup recovery recreates exact selected old or candidat
   assert.equal(startup.hooks.authorityAllows(context('native-publication')),true);assert.equal(startup.hooks.acknowledgeLive(context('live-ack')),true);assert.equal(reboot.recover().state,'ready');
   assert.equal(createStartup({channel:reboot,readPackage:readValidatedPluginPackageBytes,verifyNative}),null);
  }
+});
+test('higher packaged baseline authenticates historical pending journal and only promotes after exact recovery ACK',async()=>{
+ const f=fixture(),c=f.channel,staged=await c.stage({version:f.index.version,sha256:f.index.sha256},()=>true);
+ const checkpoint=Buffer.from('original protected workspace including unfinished exact handoff'),checkpointWitness={digest:sha(checkpoint)};
+ const args={ticket:'migration-reserved',oldDigest:staged.oldDigest,candidateDigest:staged.revision.digest,checkpointDigest:sha(checkpoint),ack:{owner:'fresh'}};
+ assert.ok(c.begin({expectDigest:staged.oldDigest,candidate:staged.revision,ticket:args.ticket,checkpoint,checkpointWitness}));
+ const bundled=f.archive('0.8.266'),base={...f.opts,baselineVersion:'0.8.266',baselineArchive:bundled,baselineArchiveSha256:sha(bundled)};
+ const saved=[...f.mem.files].map(([k,v])=>[k,Buffer.from(v.bytes)]);
+ assert.throws(()=>create(base),/trust\/identity verification failed/);
+ for(const [name,bytes] of saved)assert.deepEqual(f.mem.files.get(name)?.bytes,bytes,'unverifiable pending journal untouched');
+ const historical={...base,historicalBaselines:[{version:'0.8.264',sha256:sha(f.baseline)}]},reboot=create(historical);
+ assert.equal(reboot.recover().state,'recovery-required');assert.equal(reboot.selected().revision.version,'0.8.264');assert.deepEqual(reboot.recover().checkpoint,checkpoint);
+ assert.deepEqual(reboot.recoveryArchives().old.bytes,f.baseline);assert.deepEqual(reboot.recoveryArchives().candidate.bytes,f.candidate);
+ await assert.rejects(reboot.check(()=>true),/recovery is pending/);
+ assert.equal(reboot.arm(args,()=>true),true);assert.equal(reboot.finalize(args,()=>true),true);
+ const published=create(historical);assert.equal(published.recover().state,'recovery-required');assert.equal(published.selected().revision.version,'0.8.265');assert.deepEqual(published.recover().checkpoint,checkpoint);
+ assert.equal(published.acknowledgeRecovery({...args,selectedDigest:staged.revision.digest},()=>true),true);
+ await assert.rejects(published.check(()=>true),/已恢复旧版工程/);
+ const acknowledged=[...f.mem.files].map(([k,v])=>[k,Buffer.from(v.bytes)]),oldPointer=acknowledged.find(([k])=>path.basename(k).startsWith('selection-'))[1];
+ const promoted=create(historical);assert.equal(promoted.recover().state,'ready');assert.equal(promoted.selected().revision.version,'0.8.266');assert.equal(promoted.recover().row.transaction,null);
+ for(const [name,bytes] of acknowledged.filter(([k])=>!path.basename(k).startsWith('selection-')))assert.deepEqual(f.mem.files.get(name)?.bytes,bytes,'historical archive/checkpoint untouched');
+ assert.ok([...f.mem.files].some(([k,v])=>path.basename(k).startsWith('journal-')&&v.bytes.equals(oldPointer)),'exact acknowledged pointer retained as immutable journal');
+ assert.equal((await promoted.check(()=>true)).available,false);await assert.rejects(promoted.stage({version:f.index.version,sha256:f.index.sha256},()=>true),/not newer/);
+});
+test('acknowledged historical signed selection can promote without old baseline witness, and newer installed archive never downgraded',async()=>{
+ const f=fixture(),c=f.channel,staged=await c.stage({version:f.index.version,sha256:f.index.sha256},()=>true),checkpoint=Buffer.from('preserved historical project'),checkpointWitness={digest:sha(checkpoint)};
+ const args={ticket:'acknowledged',oldDigest:staged.oldDigest,candidateDigest:staged.revision.digest,checkpointDigest:sha(checkpoint),ack:{owner:'ack'}};
+ assert.ok(c.begin({expectDigest:staged.oldDigest,candidate:staged.revision,ticket:args.ticket,checkpoint,checkpointWitness}));assert.equal(c.arm(args,()=>true),true);assert.equal(c.finalize(args,()=>true),true);assert.equal(c.acknowledgeRecovery({...args,selectedDigest:staged.revision.digest},()=>true),true);
+ const unchanged=create(f.opts);assert.equal(unchanged.selected().revision.version,'0.8.265','newer signed selection retained over old packaged baseline');assert.equal(unchanged.recover().row.transaction,null);
+ const bundled=f.archive('0.8.266'),promoted=create({...f.opts,baselineVersion:'0.8.266',baselineArchive:bundled,baselineArchiveSha256:sha(bundled)});assert.equal(promoted.selected().revision.version,'0.8.266');
+});
+
+test('historical signature proves recovery only and cannot begin a newly staged obsolete candidate even from restored older owner',async()=>{
+ const f=fixture(),c=f.channel,staged=await c.stage({version:f.index.version,sha256:f.index.sha256},()=>true),checkpoint=Buffer.from('protected previous owner'),checkpointWitness={digest:sha(checkpoint)};
+ const args={ticket:'old-reserved',oldDigest:staged.oldDigest,candidateDigest:staged.revision.digest,checkpointDigest:sha(checkpoint),ack:{owner:'ack'}};
+ assert.ok(c.begin({expectDigest:staged.oldDigest,candidate:staged.revision,ticket:args.ticket,checkpoint,checkpointWitness}));
+ const bundled=f.archive('0.8.266'),higher=create({...f.opts,baselineVersion:'0.8.266',baselineArchive:bundled,baselineArchiveSha256:sha(bundled),historicalBaselines:[{version:'0.8.264',sha256:sha(f.baseline)}]});
+ assert.equal(higher.abort(args,()=>true),true);assert.equal(higher.acknowledgeRecovery({...args,selectedDigest:staged.oldDigest},()=>true),true);
+ assert.equal(higher.selected().revision.version,'0.8.264');
+ assert.throws(()=>higher.begin({expectDigest:staged.oldDigest,candidate:staged.revision,ticket:'obsolete-new',checkpoint,checkpointWitness}),/Invalid official DKTS plugin signature/);
+ assert.equal(higher.selected().revision.version,'0.8.264');assert.equal(higher.recover().state,'ready');
 });

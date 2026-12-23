@@ -10,6 +10,7 @@ function create({bootstrapFor,isReady,expectedUrl,nonce=crypto.randomUUID,timeou
   try{const u=new URL(wc.mainFrame.url);return u.protocol===expected.protocol&&u.host===expected.host&&u.pathname===expected.pathname;}catch{return false;}
  }
  function revoke(win){
+  for(const [id,pending] of requests)if(pending.win===win&&['supports','currentScope'].includes(pending.method)){clearTimeout(pending.timer);requests.delete(id);pending.resolve(null);}
   const row=records.get(win);if(!row)return;
   records.delete(win);
   if(row.request){const pending=requests.get(row.request);if(pending){clearTimeout(pending.timer);requests.delete(row.request);pending.resolve(null);}}
@@ -20,12 +21,14 @@ function create({bootstrapFor,isReady,expectedUrl,nonce=crypto.randomUUID,timeou
   if(seed&&(!sameOwner(seed,seed)||seed.ownerId!==String(win.webContents.id)))throw Error('Invalid native live document identity.');
   doc=seed?{sessionId:seed.sessionId,documentGeneration:seed.documentGeneration,seed:{...seed}}:{sessionId:nonce(),documentGeneration:nonce()};documents.set(win,doc);
   const invalidate=()=>{revoke(win);doc.seed=null;doc.documentGeneration=nonce();};
+  const onClosed=()=>revoke(win);doc.invalidate=invalidate;doc.onClosed=onClosed;
   win.webContents.on('did-start-navigation',invalidate);
   win.webContents.on('render-process-gone',invalidate);
   win.webContents.on('destroyed',invalidate);
-  win.on('closed',()=>revoke(win));
+  win.on('closed',onClosed);
   return doc;
  }
+ function dispose(win){revoke(win);const doc=documents.get(win);if(!doc)return;try{for(const name of ['did-start-navigation','render-process-gone','destroyed'])win.webContents.removeListener?.(name,doc.invalidate);win.removeListener?.('closed',doc.onClosed);}catch{}documents.delete(win);}
  function owner(win){
   if(!win||win.isDestroyed()||!trusted(win.webContents)||!isReady(win))return null;
   const bootstrap=bootstrapFor(win);
@@ -46,8 +49,20 @@ function create({bootstrapFor,isReady,expectedUrl,nonce=crypto.randomUUID,timeou
  }
  const bounded=value=>typeof value==='string'?value.replace(/[\u0000-\u001f]/g,' ').slice(0,240):undefined;
  function status(win){const row=records.get(win),last=lastStatus.get(win);return {phase:row?.phase||last?.phase||'idle',reserved:reserved(win),localPending:localPending(win),requestPending:!!row?.request,reason:last?.reason,error:last?.error};}
+ const supportReasons=new Set(['main-owner-not-current','target-not-active','old-target-rollback-unsupported','local-preflight-unsupported','cooperative-lease-unsupported','main-support-unavailable']);
+ function support(win,scope,method){
+  if(records.has(win)||[...requests.values()].some(x=>x.win===win&&['supports','currentScope'].includes(x.method)))return Promise.resolve(null);
+  const requestId=nonce(),row={owner:scope,bootstrap:bootstrapFor(win)};
+  return new Promise(resolve=>{
+   const pending={win,row,method,resolve,timer:null};
+   pending.timer=setTimeout(()=>{requests.delete(requestId);resolve(null);},timeoutMs);requests.set(requestId,pending);
+   try{win.webContents.send('windows:activityHotOwnerRequest',{requestId,method,owner:scope,supportOnly:true,checkpointIdle:false,witness:null,args:{owner:scope}});}
+   catch{clearTimeout(pending.timer);requests.delete(requestId);resolve(null);}
+  });
+ }
  function call(win,method,args={}){
   const scope=owner(win);
+  if(['supports','currentScope'].includes(method))return scope?support(win,scope,method):Promise.resolve(null);
   if(!scope||!['preflight','cancelPreflight','prepare','checkpoint','verifyCheckpoint','release'].includes(method))return Promise.resolve(null);
   let row=records.get(win);
   if(method==='preflight'){
@@ -88,6 +103,11 @@ function create({bootstrapFor,isReady,expectedUrl,nonce=crypto.randomUUID,timeou
   const {win,row,method}=pending,wc=win.webContents;
   const current=owner(win);
   if(event?.sender!==wc||event.senderFrame!==wc.mainFrame||!trusted(wc)||!sameOwner(current,row.owner)||bootstrapFor(win)!==row.bootstrap||!sameOwner(payload.owner,row.owner)||payload.method!==method)return false;
+  if(['supports','currentScope'].includes(method)){
+   clearTimeout(pending.timer);requests.delete(String(payload.requestId));const result=payload.result;
+   if(method==='currentScope'){const fields=['pluginId','version','projectId','tabId','activityId'];pending.resolve(result&&Object.keys(result).length===fields.length&&fields.every(k=>typeof result[k]==='string'&&result[k]===row.owner[k])?Object.fromEntries(fields.map(k=>[k,result[k]])):null);}
+   else pending.resolve(result?.supported===true&&Object.keys(result).length===1?{supported:true}:result?.supported===false&&Object.keys(result).length===2&&supportReasons.has(result.reason)?{supported:false,reason:result.reason}:null);return true;
+  }
   clearTimeout(pending.timer);requests.delete(row.request);row.request=null;
   const result=payload.result;
   lastStatus.set(win,{phase:row.phase,reason:bounded(result?.reason),error:bounded(result?.error)});
@@ -115,6 +135,6 @@ function create({bootstrapFor,isReady,expectedUrl,nonce=crypto.randomUUID,timeou
   if(!pending.expired)pending.resolve((row.phase==='reconcile-required'||row.phase==='local-reconcile-required')&&!row.preflight?null:result);
   return true;
  }
- return Object.freeze({owner,reserved,localPending,restoreOrdinary,status,call,reply,revoke,leaseFor:win=>records.get(win)?.leaseId||null,preflightFor:win=>records.get(win)?.preflightId||null});
+ return Object.freeze({owner,reserved,localPending,restoreOrdinary,status,call,reply,revoke,dispose,leaseFor:win=>records.get(win)?.leaseId||null,preflightFor:win=>records.get(win)?.preflightId||null});
 }
 module.exports=Object.freeze({create,sameOwner});

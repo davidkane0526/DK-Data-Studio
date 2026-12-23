@@ -18,16 +18,18 @@ if(worker<0){
   });
  }
  async function main(){
-  for(const phase of ['reserved','published']){
+  for(const higher of [false,true])for(const phase of ['reserved','published']){
    const profile=fs.mkdtempSync(path.join(process.env.RUNNER_TEMP,'dkds-electron-main-product-'));profiles.push(profile);
    const killed=await run(profile,phase);assert.notEqual(killed.code,0,'old Electron process must actually die');assert.ok(killed.output.includes('WINDOWS ELECTRON SIGNED GLOBAL CRASH '+phase.toUpperCase()),'old exact journal phase marker required');
-   const resumed=await run(profile,'recover-'+phase);assert.equal(resumed.code,0,resumed.errors);assert.ok(resumed.output.includes('WINDOWS ELECTRON SIGNED GLOBAL RECOVER '+phase.toUpperCase()+' PASS'),'fresh actual recovery marker required');
+   const resumed=await run(profile,(higher?'recover-higher-':'recover-')+phase);assert.equal(resumed.code,0,resumed.errors);assert.ok(resumed.output.includes('WINDOWS ELECTRON SIGNED GLOBAL '+(higher?'HIGHER APP ':'')+'RECOVER '+phase.toUpperCase()+' PASS'),'fresh actual recovery marker required');
+   if(higher){const promoted=await run(profile,'promote-higher');assert.equal(promoted.code,0,promoted.errors);assert.ok(promoted.output.includes('WINDOWS ELECTRON HIGHER APP BASELINE PROMOTION PASS:'),'fresh acknowledged higher baseline marker required');}
   }
+  console.log('WINDOWS ELECTRON SIGNED GLOBAL HIGHER APP MIGRATION PROOF PASS: old/new exact historical signed checkpoint after actual process death, new baseline only after native recovery ACK, immutable project snapshot preserved.');
   console.log('WINDOWS ELECTRON SIGNED GLOBAL STARTUP RECOVERY PROOF PASS: two actual process deaths before/after publication; fresh exact owner, signed old/new archive, two original tabs, raw/transient data and protected sentinel, real native live ACK.');
  }
  const finish=(code,error)=>{if(error)console.error(error);for(const profile of profiles)try{fs.rmSync(profile,{recursive:true,force:true});}catch{}app.exit(code);};main().then(()=>finish(0),error=>finish(1,error));
 }else{
- const profile=process.argv[worker+1],phase=process.argv[worker+2],recovering=phase.startsWith('recover-'),selectedOld=phase.endsWith('reserved');
+ const profile=process.argv[worker+1],phase=process.argv[worker+2],recovering=phase.startsWith('recover-'),higher=phase.includes('higher'),promoting=phase==='promote-higher',selectedOld=phase.endsWith('reserved');
  assert.ok(/^dkds-electron-main-product-[A-Za-z0-9]+$/.test(path.relative(process.env.RUNNER_TEMP,profile)));app.setAppPath(root);app.setPath('userData',profile);
  const format=require('../../desktop/plugin-package-reader'),{generation}=require('../../desktop/main-modules/plugin-hot-runtime');
 const sample=format.readPluginPackageBytes(Buffer.from(fs.readFileSync(path.join(__dirname,'electron-main-product-sample.b64'),'utf8').trim(),'base64'));
@@ -53,7 +55,7 @@ function packageFor(version){
  return format.readValidatedPluginPackageBytes(format.writePluginPackage({...sample,manifest,files:{...sample.files,[manifest.entry]:body}}));
 }
 
- const old=packageFor('0.8.264'),next=packageFor('0.8.265'),baseline=format.writePluginPackage(old),candidate=format.writePluginPackage(next),sha=b=>crypto.createHash('sha256').update(b).digest('hex'),b64=x=>Buffer.from(x).toString('base64');
+ const old=packageFor('0.8.264'),next=packageFor('0.8.265'),baseline=format.writePluginPackage(old),candidate=format.writePluginPackage(next),higherBaseline=format.writePluginPackage(packageFor('0.8.266')),sha=b=>crypto.createHash('sha256').update(b).digest('hex'),b64=x=>Buffer.from(x).toString('base64');
  const {digest:blake2b}=require('../../desktop/main-modules/official-blake2b');
  // Independent RFC7693 test vector in the actual Electron/BoringSSL runtime.
  assert.equal(blake2b(Buffer.from('abc')).toString('hex'),'ba80a53f981c4d0d6a2797b69f12f6e94c212f14685ac4b74b12bb6fdbffa2d17d87c5392aab792dc252d5de4533cc9518d38aa8dbf1925ab92386edd4009923');
@@ -65,7 +67,7 @@ function packageFor(version){
  const {create:makeChannel}=require('../../desktop/main-modules/official-dkts-plugin-channel'),{verifyCheckpoint}=require('../../desktop/main-modules/official-dkts-main-publication'),{acquire}=require('../../desktop/main-modules/official-selector-process-lock'),URL='https://davidkane0526.github.io/DK-Test-Studio/plugin-2/';
  const configPath=path.join(profile,'disposable-signed-catalog.json'),sentinel=path.join(profile,'raw-existing.json'),sentinelBytes='{"rows":[-7,29],"protected":true}',expectedPath=path.join(profile,'proof-expected.json');
  let config;
- if(!recovering){
+ if(!recovering&&!promoting){
   const {privateKey,publicKey}=crypto.generateKeyPairSync('ed25519'),kid=crypto.randomBytes(8),key=b64('untrusted comment: disposable signer\n'+b64(Buffer.concat([Buffer.from('Ed'),kid,publicKey.export({type:'spki',format:'der'}).subarray(-32)]))+'\n');
   const file='DKTS-4200A-native-v0.8.265.dkplugin',index={schema:'dkts-plugin-channel-v1',id,version:'0.8.265',apiVersion:'1.19.0',minimumCoreVersion:'3.72.93',packageFormat:2,bytes:candidate.length,sha256:sha(candidate),file,url:URL+file,commit:'a'.repeat(40),publishedAt:'2026-12-23T00:00:00.000Z'};
   const raw=Buffer.from(JSON.stringify(index,null,2)+'\n'),sig=crypto.sign(null,blake2b(raw),privateKey),comment='disposable fixture only';
@@ -75,8 +77,12 @@ function packageFor(version){
  }else config=JSON.parse(fs.readFileSync(configPath,'utf8'));
  assert.equal(config.index.sha256,sha(candidate));const map=new Map([[URL+'latest-recovery.json',Buffer.from(config.raw,'base64')],[URL+'latest-recovery.json.sig',Buffer.from(config.signature)],[config.index.url,candidate]]);
  const channelPromise=acquire(profile).then(lease=>{if(!lease?.held())throw Error('Disposable signed native writer lock unavailable.');
-  return makeChannel({directory:path.join(profile,'official-signed-global-proof'),encodedPublicKey:config.key,expectedKeySha256:sha(config.key),coreVersion:'3.72.93',baselineVersion:'0.8.264',baselineArchive:baseline,baselineArchiveSha256:sha(baseline),readPackage:format.readValidatedPluginPackageBytes,compatibleTop:p=>p.manifest.window.activity===activity,verifyCheckpoint,proveExclusiveNativeProcess:()=>lease.held(),fetcher:async(url,opts)=>{assert.equal(opts.redirect,'error');const b=map.get(url);assert.ok(b);return {ok:true,url,redirected:false,headers:{get:()=>String(b.length)},body:new ReadableStream({start(controller){controller.enqueue(new Uint8Array(b));controller.close();}})};}});
+  const channel=makeChannel({directory:path.join(profile,'official-signed-global-proof'),encodedPublicKey:config.key,expectedKeySha256:sha(config.key),coreVersion:'3.72.93',baselineVersion:higher?'0.8.266':'0.8.264',baselineArchive:higher?higherBaseline:baseline,baselineArchiveSha256:sha(higher?higherBaseline:baseline),historicalBaselines:higher?[{version:'0.8.264',sha256:sha(baseline)}]:[],readPackage:format.readValidatedPluginPackageBytes,compatibleTop:p=>p.manifest.window.activity===activity,verifyCheckpoint,proveExclusiveNativeProcess:()=>lease.held(),fetcher:async(url,opts)=>{assert.equal(opts.redirect,'error');const b=map.get(url);assert.ok(b);return {ok:true,url,redirected:false,headers:{get:()=>String(b.length)},body:new ReadableStream({start(controller){controller.enqueue(new Uint8Array(b));controller.close();}})};}});
+  if(higher&&recovering){const r=channel.recover();assert.equal(r.state,'recovery-required');const hashes={checkpoint:sha(r.checkpoint),old:r.row.transaction.old.digest,candidate:r.row.transaction.candidate.digest};fs.writeFileSync(path.join(profile,'proof-migration-expected.json'),JSON.stringify(hashes),{flag:'wx'});}
+  return channel;
  });
+ if(promoting){channelPromise.then(channel=>{const r=channel.recover(),expected=JSON.parse(fs.readFileSync(path.join(profile,'proof-migration-expected.json'),'utf8')),dir=path.join(profile,'official-signed-global-proof');assert.equal(r.state,'ready');assert.equal(r.selected.version,'0.8.266');assert.equal(r.row.transaction,null);for(const [kind,digest] of [['recovery',expected.checkpoint],['package',expected.old],['package',expected.candidate]]){const file=path.join(dir,kind+'-'+digest+(kind==='package'?'.dkplugin':'.checkpoint'));assert.equal(sha(fs.readFileSync(file)),digest);}assert.ok(fs.readdirSync(dir).some(name=>/^journal-[a-f0-9]{64}\.checkpoint$/.test(name)));assert.equal(fs.readFileSync(sentinel,'utf8'),sentinelBytes);console.log('WINDOWS ELECTRON HIGHER APP BASELINE PROMOTION PASS: exact .266 only after acknowledged historical restore; immutable old archives and recovery checkpoint intact.');app.exit(0);}).catch(error=>{console.error(error);app.exit(1);});}
+ else{
  let stage=null;
  const product=require('../../desktop/main').enableOfflineMainHotProof(new Set([generation(old),generation(next)]),{targetId:id,officialFixture:{recovering,crashPhase:recovering?null:phase,channel:()=>channelPromise,staged:()=>stage}});
  if(!recovering)product.install(old);
@@ -115,7 +121,8 @@ async function evaluate(wc,source){const result=await wc.executeJavaScript('(asy
   const actual=await wait('exact recovered tab',async()=>{const row=await evaluate(wc,'window.__dkdsMainProduct.read()');return row.tabId===view.tabId?row:null;});assert.deepEqual(actual,{...view,version});
  }
  assert.equal(fs.readFileSync(sentinel,'utf8'),sentinelBytes);assert.ok((await evaluate(wc,'electronAPI.pluginExternalList()')).packages.some(p=>p.manifest.id===id&&p.manifest.version===version));
- console.log('WINDOWS ELECTRON SIGNED GLOBAL RECOVER '+(selectedOld?'RESERVED':'PUBLISHED')+' PASS: fresh process, new exact owner, signed archive and original project state.');
+ console.log('WINDOWS ELECTRON SIGNED GLOBAL '+(higher?'HIGHER APP ':'')+'RECOVER '+(selectedOld?'RESERVED':'PUBLISHED')+' PASS: fresh process, new exact owner, signed archive and original project state.');
  clearTimeout(timeout);app.exit(0);
  }).catch(fail);
+ }
 }

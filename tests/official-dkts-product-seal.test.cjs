@@ -23,3 +23,10 @@ test('non-DKTS packaged app has no official DKTS seal route, tampered archive re
  const f=fixture();f.product.build.appId='com.dk.datastudio';f.put();assert.equal(f.loader.load(f.opts),null);
  f.product.build.appId='studio.dk.test';f.put();f.map.set(path.join(f.root,'src/generated/dkts-official-baseline.dkplugin'),Buffer.from('tampered'));assert.throws(()=>f.loader.load(f.opts),/archive seal mismatch/);
 });
+
+test('historical baseline identities authenticated only from bounded packaged seal, duplicates/higher versions refused',()=>{
+ const f=fixture(),old={version:'0.8.263',sha256:'a'.repeat(64)};f.seal.historicalBaselines=[old];f.put();
+ const sealed=f.loader.load(f.opts);assert.equal(sealed.historicalBaselines[0].version,old.version);assert.equal(sealed.historicalBaselines[0].sha256,old.sha256);
+ f.seal.historicalBaselines=[old,{version:'0.8.265',sha256:'b'.repeat(64)}];f.put();assert.throws(()=>f.loader.load(f.opts),/historical baseline identity/);
+ f.seal.historicalBaselines=[old,{...old,sha256:'b'.repeat(64)}];f.put();assert.throws(()=>f.loader.load(f.opts),/historical baseline identity/);
+});

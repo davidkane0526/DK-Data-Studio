@@ -56,14 +56,14 @@ function create({encodedPublicKey,expectedKeySha256,coreVersion,baselineVersion,
   verifySignature(raw,signature,key);const row=parseIndex(raw);
   if(compare(row.minimumCoreVersion,coreVersion)>0)bad();return row;
  }
- function verifyArchive(bytes,witness){
+ function validateArchive(bytes,witness,historical){
   if(!Buffer.isBuffer(bytes)||!witness||Object.keys(witness).length!==2||typeof witness.signature!=='string')bad();
   const row=index(decode(witness.index,INDEX_MAX),witness.signature);
-  if(compare(row.version,baselineVersion)<=0||bytes.length!==row.bytes||crypto.createHash('sha256').update(bytes).digest('hex')!==row.sha256)bad();
+  if(!historical&&compare(row.version,baselineVersion)<=0||bytes.length!==row.bytes||crypto.createHash('sha256').update(bytes).digest('hex')!==row.sha256)bad();
   const pkg=readPackage(bytes),m=pkg?.manifest;
   if(m?.id!==ID||m.version!==row.version||m.apiVersion!==API||m.pluginType!=='workbench'||m.workspace?.activity!==ACTIVITY||m.window?.activity!==ACTIVITY||m.systemCritical===true||compatibleTop(pkg)!==true)bad();
   return Object.freeze({id:ID,version:row.version,digest:row.sha256});
  }
- return Object.freeze({index,verifyArchive});
+ return Object.freeze({index,verifyArchive:(bytes,witness)=>validateArchive(bytes,witness,false),verifyHistoricalArchive:(bytes,witness)=>validateArchive(bytes,witness,true)});
 }
 module.exports=Object.freeze({verifyMinisign:(raw,signature,encodedPublicKey)=>{verifySignature(raw,signature,publicKey(encodedPublicKey));return true;},create,compare,URL,INDEX_MAX,SIG_MAX,ARCHIVE_MAX});

@@ -33,6 +33,17 @@ function activeProjectTab(){
   return state.projectTabs.find(t=>t.id===state.activeProjectTabId)||null;
 }
 
+// Private native hot-update owner discovery: only the actually mounted tab.
+// No project metadata/data, storage read, mount, synchronization or mutation.
+function readMainHotUpdateScope(){
+  const tabs=state.projectTabs,id=state.activeProjectTabId;
+  if(!Array.isArray(tabs)||typeof id!=='string'||!id)return null;
+  const found=tabs.filter(tab=>tab?.id===id);if(found.length!==1)return null;
+  const tab=found[0],projectId=tab.projectId;
+  if(typeof projectId!=='string'||!projectId||!tab.artifactStore||state.artifactStore!==tab.artifactStore||tabs.filter(row=>row?.projectId===projectId).length!==1)return null;
+  return Object.freeze({projectId,tabId:id});
+}
+
 // Restore only into the still-active, empty session observed before asynchronous loading.
 function restoreProjectIdentity(projectId,tabId){
   const tab=activeProjectTab();
@@ -350,4 +361,4 @@ function renderProjectTabs(){
   window.dispatchEvent(new CustomEvent('dkds:project-changed',{detail:{id:active?.id||'',title:active?.title||''}}));
 }
 
-module.exports=Object.freeze({configure, blankProjectTab, activeProjectTab, restoreProjectIdentity, withRestoredProjectIdentity, activeProjectHistory, projectHistorySnapshot, projectFingerprint, captureProjectCheckpoint, captureMainHotUpdateTabs, restoreMainHotUpdateTabs, readRestoredMainHotUpdateSnapshot, captureDeferredPluginBaseline, markProjectClean, refreshProjectDirty, scheduleProjectDirtyCheck, notifySystemHistory, recordProjectHistory, undoProjectHistory, redoProjectHistory, captureActiveProjectTab, captureProjectScope, mountProjectTab, createProjectTab, switchProjectTab, closeProjectTab, renderProjectTabs, projectDirtyTimers});
+module.exports=Object.freeze({configure, blankProjectTab, activeProjectTab, readMainHotUpdateScope, restoreProjectIdentity, withRestoredProjectIdentity, activeProjectHistory, projectHistorySnapshot, projectFingerprint, captureProjectCheckpoint, captureMainHotUpdateTabs, restoreMainHotUpdateTabs, readRestoredMainHotUpdateSnapshot, captureDeferredPluginBaseline, markProjectClean, refreshProjectDirty, scheduleProjectDirtyCheck, notifySystemHistory, recordProjectHistory, undoProjectHistory, redoProjectHistory, captureActiveProjectTab, captureProjectScope, mountProjectTab, createProjectTab, switchProjectTab, closeProjectTab, renderProjectTabs, projectDirtyTimers});

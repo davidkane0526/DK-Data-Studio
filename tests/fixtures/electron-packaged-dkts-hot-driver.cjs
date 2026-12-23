@@ -11,7 +11,8 @@ const {app,BrowserWindow}=require('electron');
 if(!app?.isPackaged||path.basename(app.getAppPath())!=='app.asar'){trace('PACKAGED_IDENTITY_UNAVAILABLE');throw Error('Real app.asar required.');}
 trace('App packaged identity accepted');app.setPath('userData',profile);
 const mode=process.env.DKTS_PACKAGED_PROOF_MODE;assert.ok(['baseline','success','connected'].includes(mode));
-const id='com.dkts.keithley-4200',activity='dkts-keithley-4200';
+const id='com.dkts.keithley-4200',activity='dkts-keithley-4200',mandatory=['builtin.data-center','builtin.connectivity-center','builtin.status-monitor','builtin.shell-navigation','builtin.scientific-data-contracts','builtin.workspace-safeguards'];
+ const mandatoryActive=JSON.stringify(mandatory)+'.every(id=>DKDSPlugins.manager.get(id)?.active===true)';
 const sentinel=path.join(profile,'measurement-existing.json'),saved='{"userMeasurement":[17,-2],"unchanged":true}';fs.writeFileSync(sentinel,saved,{flag:'wx'});
 try{require('./main.js');trace('Actual production main loaded');}catch(error){trace('MAIN_LOAD_FAILED '+String(error?.stack||error));app.exit(1);throw error;}
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
@@ -24,7 +25,7 @@ process.on('unhandledRejection',fail);process.on('uncaughtException',fail);
 app.whenReady().then(async()=>{
  const main=await wait('actual primary BrowserWindow',()=>BrowserWindow.getAllWindows().find(w=>!w.isDestroyed()&&/\/src\/index\.html(?:$|\?)/.test(w.webContents.getURL().replaceAll('\\','/')))),wc=main.webContents,pid=process.pid;
  trace('Actual primary BrowserWindow '+wc.id);wc.on('console-message',(_event,details,message)=>{const text=typeof details?.message==='string'?details.message:typeof message==='string'?message:'';if(/DKTS recovery|Recovery data unreadable|DKDS startup|DKTS signed plugin channel/i.test(text)){trace('PACKAGED DKTS LOG: '+text);console.error('PACKAGED DKTS LOG:',text);}});
- await wait('actual bundled .264 plus deferred providers',()=>evaluate(wc,`DKDSPlugins.manager.get('${id}')?.version==='0.8.264'&&DKDSPlugins.manager.get('${id}')?.active&&!DKDSPlugins.startupState().deferredPending`));
+ await wait('actual bundled .264 plus deferred providers',()=>evaluate(wc,`DKDSPlugins.manager.get('${id}')?.version==='0.8.264'&&DKDSPlugins.manager.get('${id}')?.active&&!DKDSPlugins.startupState().deferredPending&&(${mandatoryActive})`));
  trace('Actual bundled plugin active');assert.equal(await evaluate(wc,'electronAPI.officialDktsUpdateAvailable()'),true,'real packaged native signer and exact baseline must pass');
  assert.equal(await evaluate(wc,`DKDSPlugins.workspace.super().pluginId==='${id}'`),true);
  if(mode==='baseline'){
@@ -114,7 +115,7 @@ const server=net.createServer(socket=>{
   const initial=await evaluate(wc,action);trace('PACKAGED DKTS CHECK ACTION: '+initial);console.log('PACKAGED DKTS CHECK ACTION:',initial);
   assert.match(initial,/已验证并暂存|verified and staged|正在热更新|applying hot update/);
   try{await wait('exact native publication '+version+' and live startup',()=>evaluate(wc,`DKDSPlugins.manager.get('${id}')?.version==='${version}'&&electronAPI.isMainHotUpdateLive()&&!document.body.inert`),70000);}catch(error){try{const status=await evaluate(wc,`(async()=>{const version=DKDSPlugins.manager.get('${id}')?.version;let native=null;try{const r=await electronAPI.officialDktsUpdate({operation:'check',scope:{pluginId:'${id}',activityId:'${activity}',version,tabId:${JSON.stringify(seeded[1].tabId)},projectId:${JSON.stringify(seeded[1].projectId)}}});native={version:r.version,installedVersion:r.installedVersion,pendingVersion:r.pendingVersion,hotState:r.hotState};}catch(e){native={error:String(e)};}return {version,status:document.getElementById('statusBarMessage')?.textContent,live:electronAPI.isMainHotUpdateLive(),inert:document.body.inert,native};})()`);trace('PACKAGED HOT TIMEOUT STATE '+JSON.stringify(status));}catch{}throw error;}
-  assert.equal(main.webContents,wc);assert.equal(process.pid,pid);
+  assert.equal(main.webContents,wc);assert.equal(process.pid,pid);assert.equal(await evaluate(wc,mandatoryActive),true,'mandatory builtins active after native publication');
   assert.deepEqual(await evaluate(wc,'DKDSKernel.call("project.list")'),beforeTabs);
   for(let i=0;i<seeded.length;i++)assert.deepEqual(await readCurrent(seeded[i]),before[i]);
   if(connectedProof){const row=await evaluate(wc,`DKDSCapabilities.invoke('network.tcp.interactive','current',{})`);assert.equal(row.owner,id);assert.equal(row.sessionId,connectedProof.sessionId);assert.equal(connectedProof.count(),1);assert.deepEqual(connectedProof.unexpected,[]);assert.ok(await evaluate(wc,connectedProof.identified),'actual DKTS connected state after publication');}
