@@ -1,0 +1,80 @@
+// Actual packaged DKTS .264 -> .265 hosted signed main update; disposable only.
+(async()=>{
+'use strict';
+const id='com.dkts.keithley-4200',activity='dkts-keithley-4200',bridge=window.DKDSTauriMainHotUpdateHost;
+const invoke=(op,request={})=>window.__TAURI__.core.invoke('main_hot_product_rpc',{op,request});
+const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+async function wait(label,fn,ms=45000){const until=Date.now()+ms;let last;while(Date.now()<until){try{const v=await fn();if(v)return v;}catch(e){last=e;}await sleep(150);}throw Error(label+' timed out '+String(last||''));}
+const canonical=v=>v===null||typeof v!=='object'?JSON.stringify(v):Array.isArray(v)?'['+v.map(canonical).join(',')+']':'{'+Object.keys(v).sort().map(k=>JSON.stringify(k)+':'+canonical(v[k])).join(',')+'}';
+const equal=(a,b)=>canonical(a)===canonical(b);
+const assert=(ok,label)=>{if(!ok)throw Error(label);};
+const transient=new Set(['RECOVERY_LOADING','RECOVERY_WRITE_PENDING','RECOVERY_JOURNAL_PENDING','INSTRUMENT_UI_BUSY','RUNTIME_BUSY']);
+async function recovery(label){
+ let prior;
+ const status=await wait(label,async()=>{
+    const row=await DKDSKernel.call('dkts.status',{});
+    const encoded=JSON.stringify({blocker:row.workspaceEditBlocker,connection:row.connection});
+    if(encoded!==prior){prior=encoded;bridge.trace('dkts-recovery',label+' '+encoded);}
+    if(transient.has(row.workspaceEditBlocker))return null;return row;
+ });
+ assert(status.workspaceEditBlocker===null,label+' stable blocker: '+String(status.workspaceEditBlocker));
+ assert(status.connection==='disconnected',label+' unexpectedly connected');
+}
+async function select(view){
+ const el=[...document.querySelectorAll('#projectTabs [data-tab-id]')].find(e=>e.dataset.tabId===view.tabId);assert(el,'Original tab absent');
+ el.click();await wait('exact current project tab',async()=> (await DKDSKernel.call('project.list')).some(x=>x.id===view.tabId&&x.active));
+ await recovery('tab '+view.suffix+' recovery');
+}
+async function read(view){
+ await select(view);
+ const rows=await DKDSCapabilities.invoke('core.project-artifacts','list',{includeTransient:true});
+ const artifact=rows.find(a=>a.id==='dkts-proof-'+view.suffix);
+ assert(artifact?.y?.[0]===view.value&&Number(artifact?.y?.[1])===view.value+1&&!!artifact.transient===view.transient,'Actual DKTS raw/transient row differs');
+ return DKDSPlugins.project.serialize({}, {strict:true});
+}
+try{
+ assert(bridge,'Signed main native bridge unavailable');
+ const proof=window.__DKDS_SIGNED_MAIN_PROOF;
+ assert(proof?.pendingVersion==='0.8.265'&&/^[a-f0-9]{64}$/.test(proof.packageDigest),'Exact signed successor proof identity absent');
+ const reloaded=new URLSearchParams(location.search).has('dkdsMainHot');
+ await wait('actual DKTS + audited connectivity provider',()=>DKDSPlugins?.manager?.get(id)?.active&&DKDSPlugins.manager.get('builtin.connectivity-center')?.active&&!DKDSPlugins.startupState().deferredPending);
+ if(!reloaded){
+   assert(DKDSPlugins.manager.get(id).version==='0.8.264','Actual embedded DKTS baseline version mismatch');
+   for(const row of DKDSPlugins.manager.list())if(row.window?.activity)await DKDSPlugins.manager.setPrewarm(row.id,false);
+   const selected=await DKDSPlugins.workspace.setSuper(id);assert(selected.available&&selected.activityId===activity,'Actual DKTS main SUPER not selected');
+   await recovery('initial project before import');
+   const D=window.DKDSData,seeded=[];
+   for(const [suffix,value,transientFlag] of [['a',31,false],['b',41,true]]){
+     await recovery('before canonical project '+suffix);
+     const plugins=DKDSPlugins.project.serialize({}, {strict:true}),store=D.createStore();
+     store.add({...D.createSeries({id:'dkts-proof-'+suffix,x:[0,1],y:[value,value+1]}),transient:transientFlag});
+     const project={format:'dk-data-studio-project',schemaVersion:3,version:'3.72.93',dataModel:D.serializeStore(store,{includeTransient:true}),plugins,host:{projectId:'project-'+(suffix==='a'?'1':'2').repeat(32)}};
+     const bytes=new TextEncoder().encode(JSON.stringify(project)),base64=btoa(Array.from(bytes,b=>String.fromCharCode(b)).join(''));
+     const ok=await DKDSCapabilities.invoke('core.project-loader','openBase64',{base64,path:'fixture-'+suffix+'.dkds.json'});assert(ok===true,'Actual SDK canonical project import failed');
+     const tab=(await DKDSKernel.call('project.list')).find(t=>t.active);assert(tab?.id,'Imported tab identity missing');
+     seeded.push({tabId:tab.id,projectId:project.host.projectId,suffix,value,transient:transientFlag});
+     await recovery('imported project '+suffix);
+   }
+   assert(seeded[0].tabId!==seeded[1].tabId,'Two actual distinct DKDS projects not restored');
+   const before=[];for(const v of seeded)before.push(await read(v));
+   const tabs=await DKDSKernel.call('project.list');assert(tabs.length>=2,'Actual project tabs absent');
+   await recovery('current imported project before native lease');
+   sessionStorage.setItem('dkds-signed-main-proof-snapshot',JSON.stringify({seeded,before,tabs}));
+   const selectedView=seeded[1];
+   await bridge.runFixture({projectId:selectedView.projectId,tabId:selectedView.tabId,activityId:activity,pendingVersion:proof.pendingVersion,packageDigest:proof.packageDigest});
+   return;
+ }
+ await wait('native signed final ACK and ordinary UI admission',()=>bridge.isMainHotUpdatePublished()&&!document.body.inert);
+ const restored=window.DKDSPlugins.workspace.super();assert(restored.available&&restored.pluginId===id&&restored.activityId===activity,'Actual DKTS SUPER not restored');
+ assert(DKDSPlugins.manager.get(id).version==='0.8.265','Native signed successor version mismatch');
+ const expected=JSON.parse(sessionStorage.getItem('dkds-signed-main-proof-snapshot')||'null');assert(expected?.seeded?.length===2,'Original workspace witness missing');
+ assert(equal(await DKDSKernel.call('project.list'),expected.tabs),'Actual tab identities/active project changed');
+ for(let i=0;i<expected.seeded.length;i++){
+   const state=await read(expected.seeded[i]);assert(equal(state,expected.before[i]),'Exact actual DKTS per-tab plugin state changed');
+ }
+ await recovery('restored current actual DKTS offline');
+ await invoke('proof-complete',{workspaceVerified:true,noDeviceOperations:true});
+}catch(error){
+ try{await invoke('failure',{message:String(error?.stack||error)});}catch{}
+}
+})();

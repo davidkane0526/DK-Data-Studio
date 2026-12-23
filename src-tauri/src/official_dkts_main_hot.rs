@@ -3,6 +3,7 @@
     /// record. Selection remains staged for an ordinary restart until the outer
     /// owner transaction has proved all-tab checkpoint and isolation.
     #[allow(dead_code)]
+    #[derive(Clone)]
     pub(crate) struct MainHotPin {
         old_version:String, old_digest:String,
         candidate_version:String,candidate_digest:String,
@@ -351,4 +352,41 @@
         fn defer(&mut self,tx:&crate::main_hot_transaction::Transaction)->Result<(),String>{self.inner.defer(&self.app,tx)}
         fn stage_rollback(&mut self,tx:&crate::main_hot_transaction::Transaction)->Result<String,String>{self.inner.stage_rollback(&self.app,tx)}
         fn finish_rollback(&mut self,tx:&crate::main_hot_transaction::Transaction)->Result<(),String>{self.inner.finish_rollback(&self.app,tx)}
+    }
+
+    // Hosted fixture only: stage exact disposable signed successor AFTER the
+    // old baseline session is confirmed. This deliberately does not pretend
+    // to be a user-approved production install; production approval remains
+    // the existing signed/native picker flow.
+    #[cfg(all(windows,feature="top-ci",feature="preview-updater"))]
+    pub(crate) fn stage_disposable_pending(app:&AppHandle,window:&WebviewWindow,expected_version:&str,expected_digest:&str)->Result<(),String>{
+        if !crate::main_hot_product_fixture::selected(){return Err("Disposable signed main fixture disabled".into());}
+        let generation=crate::preview_update::host_document_generation(app).ok_or("Native main fixture document unavailable")?;
+        native_document(app,window,generation)?;
+        let (base,key,floor)=configured(app)?;
+        let state=app.state::<State>();
+        let _serial=state.mutation.try_lock().map_err(|_|"Official fixture update already processing")?;
+        ordinary_mutation_allowed(&state)?;
+        {
+            let session=state.session.lock().map_err(|_|"Official fixture session unavailable")?;
+            if !session.checked||session.loaded.is_some()||session.fallback.is_some(){
+                return Err("Actual embedded baseline did not initialize before staging successor".into());
+            }
+        }
+        let root=fs::canonicalize(crate::plugin_stage_ipc::installed_dir(app)?).map_err(|_|"Disposable signed fixture directory unavailable")?;
+        ordinary_dir(&root)?;
+        let (builtin,zip)=crate::plugin_export::builtin_zip(ID)?.ok_or("Actual embedded DKTS baseline missing")?;
+        let expected_old=std::env::var("DKDS_SIGNED_MAIN_BASELINE_DIGEST").ok().filter(|d|hex(d,64)).ok_or("Exact disposable baseline digest missing")?;
+        if zip.manifest["version"]!="0.8.264"||format!("{:x}",Sha256::digest(builtin))!=expected_old{return Err("Actual embedded DKTS baseline SHA differs".into());}
+        let raw=read_local_bounded(&root.join("signed-candidate.json"),MAX_RECORD)?;
+        let record:Record=serde_json::from_slice(&raw).map_err(|_|"Disposable signed fixture record invalid")?;
+        let (index,zip)=record.verify(&key,&floor)?;
+        compatible_top(app,&zip)?;
+        if index.version!=expected_version||index.sha256!=expected_digest{return Err("Disposable successor identity changed".into());}
+        let existing=read(&base)?;
+        if existing.trial&&existing.selected.as_ref()==Some(&record)&&existing.previous.is_none(){return Ok(());}
+        if existing.selected.is_some()||existing.previous.is_some()||existing.watermark.is_some(){
+            return Err("Disposable fixture expected empty prior official selection".into());
+        }
+        install(&base,&key,&floor,&index,record,||native_document(app,window,generation))?;Ok(())
     }

@@ -8,6 +8,8 @@ const stageLanQr=require('./stage-tauri-lan-qr.cjs');
 const root=path.resolve(__dirname,'..'),dist=path.join(root,'dist'),out=path.join(dist,'tauri-web');
 const minimalMainHot=process.env.DKDS_MAIN_HOT_FIXTURE_MINIMAL==='1';
 const mainHotConnectivity=process.env.DKDS_MAIN_HOT_CONNECTIVITY_PROOF==='1';
+const signedMainHot=process.env.DKDS_MAIN_HOT_SIGNED_PROOF==='1';
+if(signedMainHot&&(!minimalMainHot||!mainHotConnectivity))throw Error('Signed main proof needs isolated actual offline provider fixture');
 if(mainHotConnectivity&&!minimalMainHot)throw Error('Connectivity proof requires isolated minimal main fixture');
 if(minimalMainHot&&(process.platform!=='win32'||process.env.GITHUB_ACTIONS!=='true'||process.env.RUNNER_ENVIRONMENT!=='github-hosted'||process.env.DKDS_TAURI_TOP_PREVIEW!=='1'))throw Error('Main hot fixture requires isolated hosted Windows TOP build');
 const mainHotBridge=path.join(root,'src/core/host/tauri-main-hot-update-host.js');
@@ -81,6 +83,7 @@ try{
       const anchor='<script src="core/host/tauri-plugin-stage-host.js"></script>';
       if(!markup.includes(anchor)||!fs.statSync(path.join(temp,'src/core/host/tauri-main-hot-update-host.js')).isFile())throw Error('Missing isolated main fixture bridge.');
       markup=markup.replace(anchor,anchor+'\n  <script src="core/host/tauri-main-hot-update-host.js"></script>');
+      if(signedMainHot)markup=markup.replace(/<html\b/i,'<html data-dkds-main-hot-signed="1"');
     }
     if(entry==='src/index.html'&&process.env.DKDS_TAURI_TOP_PREVIEW==='1')
       markup=markup.replace(/<html\b/i,'<html data-dkds-tauri-top="enabled"');
@@ -93,8 +96,24 @@ try{
   if(minimalMainHot){
     // Include the actual audited connectivity provider only for the separate
     // zero-resource native proof; all other synthetic proofs remain empty.
-    const rows=mainHotConnectivity?require('./generate-plugin-index').buildPluginIndexSource().plugins.filter(row=>row.id==='builtin.connectivity-center'):[];
-    if(mainHotConnectivity&&(rows.length!==1||rows[0].manifest.version!=='1.2.12'))throw Error('Exact connectivity fixture provider version missing');
+    const rows=mainHotConnectivity?require('./generate-plugin-index').buildPluginIndexSource().plugins.filter(row=>row.id==='builtin.connectivity-center'||(signedMainHot&&row.id==='com.dkts.keithley-4200')):[];
+    if(mainHotConnectivity&&(rows.length!==(signedMainHot?2:1)||rows.find(row=>row.id==='builtin.connectivity-center')?.manifest.version!=='1.2.12'))throw Error('Exact connectivity fixture provider version missing');
+    if(signedMainHot&&rows.find(row=>row.id==='com.dkts.keithley-4200')?.manifest.version!=='0.8.264')throw Error('Actual DKTS .264 baseline missing');
+    if(signedMainHot){
+      // Only the isolated hosted staged copy gains a direct native catalog
+      // path. Ordinary product stage-host code is never changed. The native
+      // command validates the actual current window/document/ticket.
+      const target=path.join(temp,'src/core/host/tauri-plugin-stage-host.js');
+      let source=fs.readFileSync(target,'utf8');
+      const first='  async function listOfficial(){\n    for';
+      const second="preflight,loadScript,list:()=>invoke('plugin_zip_list')";
+      if(source.split(first).length!==2||source.split(second).length!==2)throw Error('Hosted signed catalog seam changed');
+      const scope="const c=win.DKDSTauriMainHotUpdateHost?.currentMainHotUpdateCandidate?.();";
+      const active="['restore','rollback'].includes(c?.phase)";
+      source=source.replace(first,"  async function listOfficial(){\n    "+scope+"if("+active+")return rememberOfficial(await invoke('main_hot_product_rpc',{op:'catalog',request:{owner:c.owner}}));\n    for");
+      source=source.replace(second,"preflight,loadScript,list:()=>{"+scope+"return "+active+"?invoke('main_hot_product_rpc',{op:'external-catalog',request:{owner:c.owner}}):invoke('plugin_zip_list');}");
+      fs.writeFileSync(target,source,'utf8');
+    }
     const entries=rows.map(row=>row.entry);
     const meta={schema:1,appVersion:String(JSON.parse(fs.readFileSync(path.join(root,'package.json'))).version),count:rows.length,catalogDigest:createHash('sha256').update(JSON.stringify(rows)).digest('hex')};
     fs.writeFileSync(path.join(temp,'src/generated/plugin-index.js'),'// Hosted minimal main-hot fixture, not a product catalog\nObject.defineProperty(window,"DKDS_EXTERNAL_UPGRADES",{value:Object.freeze([])});\nwindow.DKDS_BUILTIN_PLUGIN_INDEX_META=Object.freeze('+JSON.stringify(meta)+');\nwindow.DKDS_BUILTIN_PLUGINS='+JSON.stringify(rows)+';window.DKDS_BUILTIN_PLUGIN_ENTRIES='+JSON.stringify(entries)+';\n');

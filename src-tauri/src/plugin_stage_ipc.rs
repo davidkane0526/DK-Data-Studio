@@ -220,6 +220,8 @@ pub fn seed_ci_zip(app:&AppHandle) -> Result<(),Box<dyn std::error::Error>> {
             let candidate=fixture(include_str!("../../tests/fixtures/tauri-format2-hot-owner-sample.b64"))?;
             state.install(&dir,candidate,&known,&Plan::New)?;
         },
+        #[cfg(all(windows,target_arch="x86_64",feature="preview-updater"))]
+        "native-main-hot-signed-proof" if crate::main_hot_product_fixture::selected()&&app.config().identifier=="studio.dk.test.tauripreview" => (),
         #[cfg(windows)]
         "native-main-hot-proof" if crate::main_hot_fixture::selected() && app.config().identifier=="com.dk.datastudio.tauripreview" => {
             let candidate=plugin_stage::prepare(&dir.join("main-hot-original.dkplugin"),&known)?;

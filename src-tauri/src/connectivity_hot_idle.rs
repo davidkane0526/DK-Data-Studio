@@ -103,7 +103,7 @@ impl Gate{
  pub fn revoke(&self){if let Ok(mut row)=self.0.lock(){row.phase=Phase::Revoked;row.last=None;}}
 }
 #[cfg(all(windows,feature="top-ci"))]
-pub fn selected()->bool{crate::main_hot_fixture::selected()&&std::env::var("DKDS_MAIN_HOT_CONNECTIVITY_PROOF").as_deref()==Ok("1")}
+pub fn selected()->bool{(crate::main_hot_fixture::selected()&&std::env::var("DKDS_MAIN_HOT_CONNECTIVITY_PROOF").as_deref()==Ok("1"))||crate::main_hot_product_fixture::selected()}
 #[cfg(all(windows,feature="top-ci"))]
 pub fn hosted_admit(window:&tauri::WebviewWindow,operation:Operation)->Result<Option<OperationGuard>,String>{
  use tauri::Manager;

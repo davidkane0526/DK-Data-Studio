@@ -44,6 +44,8 @@ pub use signed::State;
 
 #[cfg(all(windows,target_arch="x86_64",feature="preview-updater"))]
 pub(crate) use signed::{MainHotPin, pin_main_hot, verify_main_hot_pin, MainHotSelector,SignedMainSelector,MainHotRecoverySelector};
+#[cfg(all(windows,target_arch="x86_64",feature="preview-updater",feature="top-ci"))]
+pub(crate) use signed::stage_disposable_pending;
 
 #[cfg(all(windows,target_arch="x86_64",feature="preview-updater"))]
 pub fn script(app:&AppHandle,label:&str,path:&str)->Option<String>{
@@ -253,6 +255,17 @@ mod signed {
         let plugin=seal.next().and_then(version).ok_or("发行版插件版本无效。")?;
         let core=seal.next().and_then(version).ok_or("发行版 Core 版本无效。")?;
         if seal.next().is_some(){return Err("发行版宿主身份无效。".into());}
+        #[cfg(all(windows,feature="top-ci",feature="preview-updater"))]
+        if crate::main_hot_product_fixture::selected(){
+            let root=crate::plugin_stage_ipc::installed_dir(app)?;
+            let root=fs::canonicalize(&root).map_err(|_|"Disposable signed fixture directory unavailable")?;
+            let runner=std::env::var_os("RUNNER_TEMP").map(PathBuf::from).ok_or("Missing hosted runner directory")?;
+            let runner=fs::canonicalize(runner).map_err(|_|"Hosted runner directory unavailable")?;
+            if !root.starts_with(&runner){return Err("Disposable signed fixture root escaped hosted runner directory".into());}
+            let base=root.join("official-product-proof-profile");
+            fs::create_dir_all(&base).map_err(|_|"Cannot create disposable signed profile")?;ordinary_dir(&base)?;
+            return Ok((base,key,HostVersion{plugin,core}));
+        }
         Ok((app.path().app_local_data_dir().map_err(|_|"不能打开本机插件目录。")?,key,HostVersion{plugin,core}))
     }
     fn compatible_top(app:&AppHandle,zip:&plugin_zip::PluginZip)->Result<(),String>{

@@ -1,7 +1,8 @@
 (()=>{'use strict';
 const invoke=window.__TAURI__?.core?.invoke;
 if(!invoke)return;
-const rpc=(op,request={})=>invoke('main_hot_fixture_rpc',{op,request});
+const signedProof=document.documentElement.dataset.dkdsMainHotSigned==='1';
+const rpc=(op,request={})=>invoke(signedProof?'main_hot_product_rpc':'main_hot_fixture_rpc',{op,request});
 const key='dkds-main-hot-isolated-profile-sentinel';
 const trace=(stage,detail='')=>{void rpc('trace',{stage,detail:String(detail).slice(0,240)}).catch(()=>{});};
 window.addEventListener('error',event=>trace('script-error',event.message||'unidentified'));
@@ -74,9 +75,10 @@ async function runFixture(scope){
  // Abort the precise native reservation, wait for that old Core lease to
  // release, and acquire a *fresh* reservation only on explicit transient
  // provider reasons. Never retry unknown scope, draft or active measurement.
- const transientProviderBusy=value=>value?.ready===false&&value.reason==='deferred-active'&&
-   /builtin\.connectivity-center/.test(String(value.error||''))&&
-   /local-operations-in-flight|local-callbacks-pending/.test(String(value.error||''));
+ const allowedTargetRetries=new Set(['RECOVERY_LOADING','RECOVERY_WRITE_PENDING','RECOVERY_JOURNAL_PENDING','INSTRUMENT_UI_BUSY','RUNTIME_BUSY']);
+ const transientProviderBusy=value=>value?.ready===false&&value.reason==='deferred-active'&&(
+   /builtin\.connectivity-center/.test(String(value.error||''))&&/local-operations-in-flight|local-callbacks-pending/.test(String(value.error||''))||
+   signedProof&&value.targetRetryable===true&&!value.connectionAdoption&&allowedTargetRetries.has(value.targetReason));
  for(let i=0;connectivityWitness&&transientProviderBusy(lease)&&i<25;i++){
    if(await rpc('connectivity-abort')!==true)throw Error('Native connectivity retry could not release source');
    connectivityOutcome='abort';

@@ -74,8 +74,9 @@ mod activity_hot_candidate;
 mod main_hot_transaction;
 #[cfg(any(test, all(windows,target_arch="x86_64",feature="preview-updater")))]
 mod main_hot_callbacks;
-#[cfg(test)]
+#[cfg(any(test, all(windows,target_arch="x86_64",feature="top-ci",feature="preview-updater")))]
 mod main_hot_native_documents;
+mod main_hot_product_fixture;
 mod main_hot_fixture;
 mod activity_windows;
 mod external_activity;
@@ -139,6 +140,8 @@ fn local_main(window: &WebviewWindow) -> Result<(), String> {
     }
     #[cfg(all(windows,feature="top-ci"))]
     if main_hot_fixture::rights_denied(window.app_handle(),window){return Err("Main hot staged or preview owner has no native data/device rights".into());}
+    #[cfg(all(windows,target_arch="x86_64",feature="top-ci",feature="preview-updater"))]
+    if main_hot_product_fixture::rights_denied(window.app_handle(),window){return Err("Main hot staged or preview owner has no native data/device rights".into());}
     Ok(())
 }
 
@@ -250,6 +253,8 @@ fn main() {
     let builder = tauri::Builder::default();
     #[cfg(all(windows,feature="top-ci"))]
     let builder = builder.manage(connectivity_hot_idle::Gate::default());
+    #[cfg(all(windows,target_arch="x86_64",feature="top-ci",feature="preview-updater"))]
+    let builder = builder.manage(main_hot_product_fixture::Host::default());
     #[cfg(all(windows, target_arch = "x86_64", feature = "preview-updater"))]
     let builder = builder.manage(preview_update::DownloadStage::default()).manage(ui_hot_ipc::UiHotState::default());
     #[cfg(windows)]
@@ -268,6 +273,14 @@ fn main() {
                     .permission("allow-main-hot-fixture-rpc")
                     .permission("allow-tcp-open"))?;
                 println!("MAIN_HOT_SETUP exact hosted fixture capability registered");
+            }
+            #[cfg(all(windows,target_arch="x86_64",feature="top-ci",feature="preview-updater"))]
+            if main_hot_product_fixture::selected()&&app.config().identifier=="studio.dk.test.tauripreview"{
+                app.add_capability(tauri::ipc::CapabilityBuilder::new("hosted-main-hot-signed-fixture")
+                    .windows(["main","dkds-main-hot-preview-*"])
+                    .permission("allow-main-hot-product-rpc")
+                    .permission("allow-tcp-open"))?;
+                println!("MAIN_SIGNED_NATIVE hosted proof capability registered");
             }
             #[cfg(all(windows, target_arch = "x86_64", feature = "preview-updater"))]
             preview_update::register_if_configured(app.handle())?;
@@ -349,6 +362,10 @@ fn main() {
         .manage(tcp_runtime::TcpRuntime::default())
         .manage(close_ipc::PendingWindowClose::default())
         .on_page_load(|webview, payload| {
+            #[cfg(all(windows,target_arch="x86_64",feature="top-ci",feature="preview-updater"))]
+            if matches!(payload.event(),tauri::webview::PageLoadEvent::Started){
+                main_hot_product_fixture::page_started(webview.app_handle(),webview.label(),payload.url());
+            }
             #[cfg(all(windows,feature="top-ci"))]
             if main_hot_fixture::selected(){println!("MAIN_HOT_LOAD {} {:?} {}",if webview.label()=="main"{"main"}else{"preview"},payload.event(),payload.url().path());}
             if matches!(payload.event(), tauri::webview::PageLoadEvent::Started)
@@ -429,9 +446,20 @@ fn main() {
                     return;
                 }
             }
+            #[cfg(all(windows,target_arch="x86_64",feature="top-ci",feature="preview-updater"))]
+            if main_hot_product_fixture::selected()&&webview.app_handle().config().identifier=="studio.dk.test.tauripreview"
+                && matches!(payload.event(),tauri::webview::PageLoadEvent::Finished)&&webview.label()=="main"
+                && payload.url().path()=="/src/index.html" {
+                let digest=std::env::var("DKDS_SIGNED_MAIN_CANDIDATE_DIGEST").ok().filter(|x|x.len()==64&&x.bytes().all(|b|b.is_ascii_digit()||(b'a'..=b'f').contains(&b)))
+                    .expect("Exact disposable signed successor digest required");
+                let proof=serde_json::json!({"pendingVersion":"0.8.265","packageDigest":digest});
+                webview.eval(format!("window.__DKDS_SIGNED_MAIN_PROOF={proof};")+include_str!("../../scripts/smoke-tauri-main-hot-signed.js"))
+                    .expect("launch actual hosted signed DKTS main proof");
+                return;
+            }
             #[cfg(all(windows,feature = "dkts-shadow-ci"))]
             if matches!(payload.event(),tauri::webview::PageLoadEvent::Finished)
-                && webview.label()=="main" && webview.app_handle().config().identifier=="studio.dk.test.tauripreview"
+                && !main_hot_product_fixture::selected() && webview.label()=="main" && webview.app_handle().config().identifier=="studio.dk.test.tauripreview"
                 && payload.url().path()=="/src/index.html"
                 && matches!((payload.url().scheme(),payload.url().host_str()),
                     ("tauri",Some("localhost")) | ("http" | "https", Some("tauri.localhost"))) {
@@ -555,7 +583,7 @@ fn main() {
             plugin_authoring_ipc::plugin_authoring_preflight, plugin_authoring_ipc::plugin_authoring_select_source,
             plugin_authoring_ipc::plugin_js_draft_stage, plugin_authoring_ipc::plugin_js_draft_export,
             plugin_authoring_ipc::plugin_authoring_build, plugin_authoring_ipc::plugin_authoring_export, plugin_authoring_ipc::plugin_authoring_install,
-            window_catalog::activity_window_catalog, top_fixture_report, main_hot_fixture::main_hot_fixture_rpc, plugin_stage_ipc::plugin_zip_stage,
+            window_catalog::activity_window_catalog, top_fixture_report, main_hot_fixture::main_hot_fixture_rpc, main_hot_product_fixture::main_hot_product_rpc, plugin_stage_ipc::plugin_zip_stage,
             official_dkts_plugin::official_dkts_plugin,
             plugin_stage_ipc::plugin_zip_install, plugin_stage_ipc::plugin_zip_list, plugin_hot_ipc::plugin_hot_scope, plugin_hot_ipc::plugin_hot_begin, plugin_hot_ipc::plugin_hot_finish, plugin_resource::plugin_resource_status, plugin_stage_ipc::plugin_zip_uninstall, plugin_stage_ipc::plugin_zip_open_folder, plugin_export::plugin_zip_export, algorithm_catalog::plugin_algorithm_manifest_catalog,
             activity_windows::activity_window_open, activity_windows::activity_window_bootstrap,
