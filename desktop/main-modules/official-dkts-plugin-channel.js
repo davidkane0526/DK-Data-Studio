@@ -1,7 +1,7 @@
 'use strict';
 // Existing signed official channel only. The native main owner coordinator
 // consumes staged archives; no renderer can mutate the global selection.
-const crypto=require('node:crypto');
+const crypto=require('node:crypto'),fs=require('node:fs');
 const {create:makeVerifier,compare,URL,INDEX_MAX,SIG_MAX,ARCHIVE_MAX}=require('./official-dkts-plugin-verifier');
 const {create:makeSelector}=require('./plugin-global-selector');
 const ID='com.dkts.keithley-4200',ACTIVITY='dkts-keithley-4200';
@@ -18,13 +18,17 @@ async function readBounded(fetcher,url,limit){
   if(!length)throw Error('Empty official DKTS response.');return Buffer.concat(chunks,length);
  }finally{clearTimeout(timer);}
 }
-function create({directory,encodedPublicKey,expectedKeySha256,coreVersion,baselineVersion,baselineArchive,baselineArchiveSha256,readPackage,compatibleTop,verifyCheckpoint,fetcher=globalThis.fetch,fsImpl,proveExclusiveNativeProcess}){
+function create({directory,encodedPublicKey,expectedKeySha256,coreVersion,baselineVersion,baselineArchive,baselineArchiveSha256,readPackage,compatibleTop,verifyCheckpoint,fetcher=globalThis.fetch,fsImpl,proveExclusiveNativeProcess,readOnly=false}){
  if(!Buffer.isBuffer(baselineArchive)||!baselineArchive.length||!/^[a-f0-9]{64}$/.test(baselineArchiveSha256)||sha(baselineArchive)!==baselineArchiveSha256||typeof fetcher!=='function')throw Error('Packaged DKTS baseline is not sealed.');
  const baselineManifest=readPackage(baselineArchive)?.manifest;
  if(baselineManifest?.id!==ID||baselineManifest.version!==baselineVersion||baselineManifest.apiVersion!=='1.19.0'||baselineManifest.pluginType!=='workbench'||baselineManifest.window?.activity!==ACTIVITY||baselineManifest.workspace?.activity!==ACTIVITY||baselineManifest.systemCritical===true||compatibleTop(readPackage(baselineArchive))!==true)throw Error('Packaged DKTS baseline identity mismatch.');
  const verifier=makeVerifier({encodedPublicKey,expectedKeySha256,coreVersion,baselineVersion,readPackage,compatibleTop});
- const selector=makeSelector({directory,fsImpl,verifyBaseline:(bytes,witness)=>witness?.digest===baselineArchiveSha256&&sha(bytes)===baselineArchiveSha256?{id:ID,version:baselineVersion,digest:baselineArchiveSha256}:null,
+ const baseline=()=>({revision:{id:ID,version:baselineVersion,digest:baselineArchiveSha256,trust:'baseline',witness:{digest:baselineArchiveSha256}},phase:'published',recoveryRequired:false,bytes:Buffer.from(baselineArchive),pkg:{id:ID,version:baselineVersion,digest:baselineArchiveSha256}});
+ const readerResult=selected=>Object.freeze({writer:false,selected:()=>({...selected,bytes:Buffer.from(selected.bytes),revision:JSON.parse(JSON.stringify(selected.revision)),pkg:JSON.parse(JSON.stringify(selected.pkg))})});
+ if(readOnly&&!(fsImpl||fs).existsSync(directory))return readerResult(baseline());
+ const selector=makeSelector({directory,fsImpl,readOnly,canWrite:()=>!readOnly&&typeof proveExclusiveNativeProcess==='function'&&proveExclusiveNativeProcess()===true,verifyBaseline:(bytes,witness)=>witness?.digest===baselineArchiveSha256&&sha(bytes)===baselineArchiveSha256?{id:ID,version:baselineVersion,digest:baselineArchiveSha256}:null,
   verifyArchive:verifier.verifyArchive,verifyCheckpoint,isNewer:(a,b)=>compare(a,b)>0});
+ if(readOnly)return readerResult(selector.selectedPackage(ID)||baseline());
  if(!selector.reconcileAbandonedLocks(proveExclusiveNativeProcess))throw Error('Exclusive native selector authority unavailable.');
  if(!selector.recover(ID))selector.initialize(baselineArchive,{digest:baselineArchiveSha256});
  async function catalog(){
@@ -33,7 +37,7 @@ function create({directory,encodedPublicKey,expectedKeySha256,coreVersion,baseli
   return {row,witness:{index:raw.toString('base64'),signature}};
  }
  let admitted=false;
- async function exclusive(operation){if(admitted)throw Error('Official DKTS channel operation already active.');admitted=true;try{return await operation();}finally{admitted=false;}}
+ async function exclusive(operation){if(typeof proveExclusiveNativeProcess!=='function'||proveExclusiveNativeProcess()!==true)throw Error('Exclusive native selector authority unavailable.');if(admitted)throw Error('Official DKTS channel operation already active.');admitted=true;try{return await operation();}finally{admitted=false;}}
  const selected=()=>selector.selectedPackage(ID);
  async function check(stillCurrent){
   return exclusive(async()=>{if(typeof stillCurrent!=='function'||stillCurrent()!==true)throw Error('Owner changed.');const before=selector.recover(ID);if(before.state!=='ready')throw Error('Exact workspace recovery is pending.');
@@ -52,6 +56,6 @@ function create({directory,encodedPublicKey,expectedKeySha256,coreVersion,baseli
  }
  // All selector mutation methods retained inside native coordinator; check/stage
  // do not install or switch a version.
- return Object.freeze({check,stage,selected,recover:()=>selector.recover(ID),begin:args=>selector.begin({...args,id:ID}),arm:(args,verify)=>selector.arm(ID,args,verify),finalize:(args,verify)=>selector.finalize(ID,args,verify),abort:(args,verify)=>selector.abort(ID,args,verify),acknowledgeRecovery:(args,verify)=>selector.acknowledgeRecovery(ID,args,verify)});
+ return Object.freeze({writer:true,check,stage,selected,recover:()=>selector.recover(ID),begin:args=>selector.begin({...args,id:ID}),arm:(args,verify)=>selector.arm(ID,args,verify),finalize:(args,verify)=>selector.finalize(ID,args,verify),abort:(args,verify)=>selector.abort(ID,args,verify),acknowledgeRecovery:(args,verify)=>selector.acknowledgeRecovery(ID,args,verify)});
 }
 module.exports=Object.freeze({create});

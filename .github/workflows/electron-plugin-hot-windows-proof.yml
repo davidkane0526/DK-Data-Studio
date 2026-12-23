@@ -59,3 +59,4 @@ jobs:
           Invoke-Proof 'tests/fixtures/electron-main-product-hot-proof.cjs' 'WINDOWS ELECTRON REAL MAIN PRODUCT HOT PROOF PASS: rollback' '--rollback'
           Invoke-Proof 'tests/fixtures/electron-main-connected-product-hot-proof.cjs' 'WINDOWS ELECTRON REAL CONNECTED MAIN PRODUCT HOT PROOF PASS: success'
           Invoke-Proof 'tests/fixtures/electron-main-connected-product-hot-proof.cjs' 'WINDOWS ELECTRON REAL CONNECTED MAIN PRODUCT HOT PROOF PASS: rollback' '--rollback'
+          Invoke-Proof 'tests/fixtures/electron-native-selector-lock-proof.cjs' 'WINDOWS ELECTRON SELECTOR PROCESS LOCK PROOF PASS:'

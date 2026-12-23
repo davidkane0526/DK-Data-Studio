@@ -8,9 +8,9 @@ const canonical=x=>JSON.stringify(x,(_k,v)=>v&&typeof v==='object'&&!Array.isArr
 const clone=x=>JSON.parse(canonical(x));
 const sha=b=>crypto.createHash('sha256').update(b).digest('hex');
 const validTicket=t=>typeof t==='string'&&t.length>0&&t.length<=256;
-function create({directory,verifyArchive,verifyBaseline,verifyCheckpoint,isNewer,fsImpl=fs,nonce=crypto.randomUUID,maxCheckpointBytes=512*1024*1024}){
+function create({directory,verifyArchive,verifyBaseline,verifyCheckpoint,isNewer,fsImpl=fs,nonce=crypto.randomUUID,maxCheckpointBytes=512*1024*1024,readOnly=false,canWrite=()=>true}){
  if(!path.isAbsolute(directory)||typeof verifyArchive!=='function'||typeof verifyBaseline!=='function'||typeof verifyCheckpoint!=='function'||typeof isNewer!=='function')throw Error('Native package selector requires independent trusted readers.');
- fsImpl.mkdirSync(directory,{recursive:true});const root=fsImpl.realpathSync(directory);
+ if(!readOnly)fsImpl.mkdirSync(directory,{recursive:true});const root=fsImpl.realpathSync(directory);
  const stat=fsImpl.lstatSync(root);if(!stat.isDirectory()||stat.isSymbolicLink()||fsImpl.lstatSync(directory).isSymbolicLink())throw Error('Native package selector directory is not private regular storage.');
  const under=name=>path.join(root,name),activeLocks=new Set();
  const validId=id=>{if(typeof id!=='string'||!pluginId.test(id))throw Error('Invalid package identity.');return id;};
@@ -23,16 +23,18 @@ function create({directory,verifyArchive,verifyBaseline,verifyCheckpoint,isNewer
   const equivalent=(a,b)=>['dev','ino','size','mtimeMs','ctimeMs'].every(k=>a[k]===b[k]);
   try{const open=fsImpl.fstatSync(fd);if(!open.isFile()||!equivalent(before,open))throw Error('Selector member changed before read.');const bytes=fsImpl.readFileSync(fd);if(bytes.length!==open.size||!equivalent(open,fsImpl.fstatSync(fd)))throw Error('Selector member changed during read.');return bytes;}finally{fsImpl.closeSync(fd);}
  }
+ function authority(){if(readOnly||canWrite()!==true)throw Error('Native selector write authority unavailable.');}
  function atomic(file,bytes){
+  authority();
   const tmp=file+'.tmp-'+nonce();let fd=null;
   try{fd=fsImpl.openSync(tmp,'wx');fsImpl.writeFileSync(fd,bytes);fsImpl.fsyncSync(fd);fsImpl.closeSync(fd);fd=null;fsImpl.renameSync(tmp,file);}
   catch(error){try{if(fd!==null)fsImpl.closeSync(fd);}finally{try{if(fsImpl.existsSync(tmp))fsImpl.unlinkSync(tmp);}catch{}}throw error;}
  }
- function lock(name,operation){const lockPath=under(name+'.lock');const fd=fsImpl.openSync(lockPath,'wx');activeLocks.add(name);try{fsImpl.writeFileSync(fd,Buffer.from(canonical({schema:1,kind:'dkds-global-selector-lock',name,processId:process.pid})));fsImpl.fsyncSync(fd);return operation();}finally{activeLocks.delete(name);try{fsImpl.closeSync(fd);}finally{fsImpl.unlinkSync(lockPath);}}}
+ function lock(name,operation){authority();const lockPath=under(name+'.lock');const fd=fsImpl.openSync(lockPath,'wx');activeLocks.add(name);try{fsImpl.writeFileSync(fd,Buffer.from(canonical({schema:1,kind:'dkds-global-selector-lock',name,processId:process.pid})));fsImpl.fsyncSync(fd);authority();return operation();}finally{activeLocks.delete(name);try{fsImpl.closeSync(fd);}finally{fsImpl.unlinkSync(lockPath);}}}
  function reconcileAbandonedLocks(proveExclusiveNativeProcess){
   // Only the host's actual exclusive-process startup authority can reconcile
   // abandoned private locks. Never infer ownership from age or PID alone.
-  if(activeLocks.size||typeof proveExclusiveNativeProcess!=='function'||proveExclusiveNativeProcess()!==true)return false;
+  if(readOnly||canWrite()!==true||activeLocks.size||typeof proveExclusiveNativeProcess!=='function'||proveExclusiveNativeProcess()!==true)return false;
   for(const name of fsImpl.readdirSync(root)){if(!/^(pointer|package|recovery)-[a-f0-9]{64}\.lock$/.test(name))continue;const file=under(name);let row;try{row=JSON.parse(readRegular(file,4096).toString('utf8'));}catch{continue;}if(row.schema===1&&row.kind==='dkds-global-selector-lock'&&row.name+'.lock'===name&&Number.isSafeInteger(row.processId))fsImpl.unlinkSync(file);}
   return true;
  }
@@ -111,7 +113,7 @@ function create({directory,verifyArchive,verifyBaseline,verifyCheckpoint,isNewer
    write(id,{...row,revision:row.revision+1,recoveryRequired:false});return true;
   });
  }
- function selectedPackage(id){const row=read(id);return row?{revision:clone(row.selected),...readArchive(row.selected)}:null;}
+ function selectedPackage(id){const row=read(id);return row?{revision:clone(row.selected),phase:row.phase,recoveryRequired:row.recoveryRequired===true,...readArchive(row.selected)}:null;}
  return Object.freeze({initialize,stageOfficial,begin,arm,finalize,abort,recover,acknowledgeRecovery,selectedPackage,reconcileAbandonedLocks});
 }
 module.exports=Object.freeze({create});

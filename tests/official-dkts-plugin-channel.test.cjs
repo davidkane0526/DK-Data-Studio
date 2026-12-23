@@ -86,3 +86,22 @@ test('old global package remains selected during failed future and fresh rollbac
  assert.equal(pub.begin(row('restore','source-checkpoint')),true);assert.equal(pub.arm(row('rollback','local-publication-ack',true)),false);assert.equal(pub.arm(row('rollback','local-publication-ack')),true);
  assert.equal(pub.finalize(row('rollback','native-publication')),true);assert.equal(c.selected().revision.version,'0.8.264');assert.equal(pub.authorityAllows(row('rollback','native-publication',true)),false);assert.equal(pub.acknowledgeLive(row('rollback','live-ack')),true);assert.equal(c.recover().state,'ready');
 });
+
+test('secondary signed reader pins stable selected archive and never writes or reads recovery checkpoint',async()=>{
+ const f=fixture(),c=f.channel,good=()=>true,staged=await c.stage({version:f.index.version,sha256:f.index.sha256},good);
+ const before=()=>JSON.stringify([...f.mem.files].map(([p,n])=>[p,n.bytes.toString('base64')]));
+ const checkpoint=Buffer.from('private recovery fixture'),w={digest:sha(checkpoint)};assert.ok(c.begin({expectDigest:staged.oldDigest,candidate:staged.revision,ticket:'fresh',checkpoint,checkpointWitness:w}));
+ const oldFiles=before(),readStart=f.mem.reads.length,r=create({...f.opts,readOnly:true,proveExclusiveNativeProcess:()=>false});
+ assert.equal(r.writer,false);assert.equal(r.selected().revision.version,'0.8.264');assert.equal(r.selected().recoveryRequired,true);assert.equal(r.stage,undefined);assert.equal(r.recover,undefined);
+ assert.equal(before(),oldFiles);assert.equal(f.mem.reads.slice(readStart).some(p=>p.endsWith('.checkpoint')),false);
+ const args={ticket:'fresh',oldDigest:staged.oldDigest,candidateDigest:staged.revision.digest,checkpointDigest:sha(checkpoint),ack:{owner:'fresh'}};
+ assert.equal(c.arm(args,()=>true),true);assert.equal(c.finalize(args,()=>true),true);
+ const committed=create({...f.opts,readOnly:true});assert.equal(committed.selected().revision.version,'0.8.265');assert.equal(r.selected().revision.version,'0.8.264');
+ const missing=path.resolve('missing-selector');const absent=create({...f.opts,directory:missing,readOnly:true,proveExclusiveNativeProcess:()=>false});assert.equal(absent.selected().revision.version,'0.8.264');assert.equal(f.mem.existsSync(missing),false);
+});
+
+test('lost native writer authority cannot mutate or check shared selector',async()=>{
+ const f=fixture();let live=true;const c=create({...f.opts,proveExclusiveNativeProcess:()=>live}),before=JSON.stringify([...f.mem.files].map(([p,n])=>[p,n.bytes.toString('base64')]));
+ live=false;await assert.rejects(c.check(()=>true),/authority unavailable/);await assert.rejects(c.stage({version:f.index.version,sha256:f.index.sha256},()=>true),/authority unavailable/);
+ assert.equal(JSON.stringify([...f.mem.files].map(([p,n])=>[p,n.bytes.toString('base64')])),before);
+});
