@@ -178,6 +178,27 @@ try{
    observeNativeStatus();const api=window.DKDSTauriPluginStageHost.officialDkts,checked=await api.check();
    assert(checked.hotUpdate===true&&checked.version===result.next.pendingVersion&&checked.sha256===result.next.packageDigest,'Actual repeated signed product capability missing');
    const staged=await api.install({version:checked.version,sha256:checked.sha256});assert(staged.hotPending===true&&staged.requiresRestart===false,'Actual second signed product stage not hot');
+   // The newly restored DKTS can still be flushing its passive recovery
+   // state. Actual product refuses before native socket hold, then exposes
+   // an already-approved pending package. Exercise the same ordinary manual
+   // Check/Install retry that the UI offers (no second native confirmation
+   // for the exact approved archive). Local plugin preflight remains final.
+   const retryRequest={currentVersion:version,pendingVersion:result.next.pendingVersion,sessionId:expectedConnectionWitness.sessionId};
+   for(let attempt=0;attempt<=4;attempt++){
+      // If a real update proceeds, this old document is retired and the
+      // fresh .266 document performs the terminal workspace/socket proof.
+      await wait('exact native repeated pending deferral without any hold',async()=>await invoke('repeat-retry-ready',retryRequest)===true,45000);
+      if(attempt===4)throw Error('Actual repeated signed stage remained deferred after four exact idle retries');
+      await sleep(900);await recovery('repeated exact pending recovery before manual retry');
+      const provider=await providerCurrent(),stats=await invoke('simulator-stats');
+      assert(provider?.sessionId===retryRequest.sessionId&&provider.owner===id&&stats.accepted===1&&stats.active===1&&stats.rejected===0,'Actual repeated pending retry original socket changed');
+      assert(await invoke('repeat-retry-ready',retryRequest)===true,'Native repeated pending retry no longer idle');
+      const pending=await api.check();
+      assert(pending.hotUpdate===true&&pending.hotState==='deferred-active'&&pending.installedVersion===version&&pending.pendingVersion===result.next.pendingVersion&&pending.version===result.next.pendingVersion&&pending.sha256===result.next.packageDigest,'Exact staged native repeat retry identity changed');
+      await trace('actual manual retry of exact previously approved repeated pending archive '+(attempt+1));
+      const again=await api.install({version:pending.version,sha256:pending.sha256});
+      assert(again.hotPending===true&&again.requiresRestart===false&&again.pendingVersion===result.next.pendingVersion,'Exact repeated pending retry not admitted');
+   }
  }
 }catch(error){
  console.error('PRODUCT_MAIN_E2E FAILED',String(error?.stack||error));try{await bounded('diagnostic failure',()=>invoke('failure',{message:String(error?.stack||error)}),3000);}catch{}

@@ -104,6 +104,15 @@ pub(crate) fn capability(app:&AppHandle,w:&WebviewWindow)->bool{
  state(app).row.lock().is_ok_and(|r|r.queued.is_none()&&r.source.is_none()&&r.active.is_none()&&r.recovery.is_none()&&!r.recovery_failed&&r.query.read(g,&url,&selected).is_some_and(|s|s.result.supported))
 }
 pub(crate) fn public_status(app:&AppHandle)->Option<PublicStatus>{if !enabled(app){return None;}state(app).row.lock().ok()?.status.read()}
+/// Hosted proof read-back only: an exact already-approved connected stage
+/// deferred BEFORE any native resource hold, and no delivery/transaction is
+/// current. Never grant a retry or infer local plugin/recovery idleness here.
+#[cfg(feature="official-hot-main-proof")]
+pub(crate) fn proof_pending_idle(app:&AppHandle,current:&str,pending:&str)->bool{
+ if !enabled(app){return false;}
+ let host=state(app);let idle=host.row.lock().is_ok_and(|r|r.queued.is_none()&&r.source.is_none()&&r.active.is_none()&&r.recovery.is_none()&&r.visible.is_none()&&r.retiring.is_none()&&!r.recovery_failed&&!host.denied.load(Ordering::Acquire)&&
+   r.status.read().is_some_and(|v|v.state==crate::main_hot_status::Status::DeferredActive&&v.current_version==current&&v.pending_version.as_deref()==Some(pending)));idle
+}
 /// Cancel only a still-queued approval in the same actual native document.
 /// No source lease, native resource hold, transaction or unrelated token can
 /// be canceled by this delivery watchdog. Signed pending archive stays intact.

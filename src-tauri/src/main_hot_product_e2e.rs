@@ -46,6 +46,13 @@ pub(crate) async fn report(app:AppHandle,w:WebviewWindow,op:&str,request:Value)-
   "simulator-endpoint" if connected(&app)=>{let peer=app.state::<crate::device_fixture::Fixture>().peer();Ok(json!({"host":"127.0.0.1","port":peer.port()}))},
   "simulator-arm-delay" if connected(&app)=>Ok(json!(app.state::<crate::device_fixture::Fixture>().arm_connected_delay())),
   "simulator-stats" if connected(&app)=>{let mut row=app.state::<crate::device_fixture::Fixture>().connected_witness();row["nativeUnbound"]=json!(app.state::<crate::connectivity_hot_idle::Gate>().unbound_live());Ok(row)},
+  "repeat-retry-ready" if connected(&app)=>{
+    if request["currentVersion"]!="0.8.265"||request["pendingVersion"]!="0.8.266"{return Err("Hosted repeated retry exact versions refused".into());}
+    let ids=app.state::<crate::tcp_runtime::TcpRuntime>().owner_session_ids("desktop")?;
+    let stats=app.state::<crate::device_fixture::Fixture>().connected_witness();
+    if ids.len()!=1||request["sessionId"].as_str()!=Some(ids[0].as_str())||stats["accepted"]!=1||stats["active"]!=1||stats["rejected"]!=0{return Err("Hosted repeat retry original native simulator session changed".into());}
+    Ok(json!(crate::main_hot_official_host::proof_pending_idle(&app,"0.8.265","0.8.266")))
+  },
   "lan-scope"=>crate::lan_project_native::hot_projection_witness(&w).await,
   "lan-owner"=>{println!("PRODUCT_MAIN_E2E native LAN witness requested");if w.url().map_err(|e|e.to_string())?.as_str()!=crate::lan_project_native::TARGET{return Err("Actual native sharing base URL absent".into());}Ok(json!(crate::lan_project_native::hot_document_witness(&app).ok_or("Native COM sharing document not attested")?))},
   "trace"=>{println!("PRODUCT_MAIN_E2E {}",request["message"].as_str().unwrap_or("").chars().take(300).collect::<String>());Ok(json!(true))},
