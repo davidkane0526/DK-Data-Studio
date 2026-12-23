@@ -23,7 +23,12 @@ test('exact endpoint/window/pattern/shape allowlist, all other commands retain T
  child.__TAURI_INTERNALS__.__TAURI_PATTERN__.pattern='brownfield';child.top={};assert.equal(stage.selectStartupRoute(child,msg('appearance_get')),null);
 });
 test('native stage is exact hosted-only; negative checks happen after measured child Ready/frame',()=>{
- const s=stage.native(wry.mainPollNative(wry.native(phase.native(read('src-tauri/src/main.rs')))));
+ const source=read('src-tauri/src/main.rs'),marks=['fn top_benchmark_root(', 'struct MainPoll{', 'top_wry_ipc_observer::install()'];
+ const staged=marks.filter(m=>source.includes(m)).length;
+ assert.ok(staged===0||staged===marks.length,'Partially staged native source');
+ const baseline=staged===marks.length?source:wry.mainPollNative(wry.native(phase.native(source)));
+ for(const m of marks)assert.equal(baseline.split(m).length,2,'Duplicate baseline stage seam');
+ const s=stage.native(baseline);
  assert.ok(s.includes('builder.invoke_system(include_str!("top-post-message-template.js"))'));assert.ok(s.includes('Hosted transport fixture only'));
  assert.ok(s.includes('p.negative_checks!=[true;3]'));assert.ok(s.includes('local_main(&window)?;top_benchmark_root(&app)?;'));
  const generated='({\n'+['dedicated-plugin-windows','startup','floating-docks'].map(id=>'    '+JSON.stringify('app/'+id)+':function(module,exports,require){\n'+read('src/app/modules/'+id+'.js').replace(/\n$/,'').split('\n').map(r=>'      '+r).join('\n')+'\n    },').join('\n')+'\n});';
