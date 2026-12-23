@@ -217,3 +217,27 @@ test('durable visibility Core requires both exact nonlive preparation phases bef
  visibility=true;assert.equal(controller.prepareVisibilityPublication(),true);assert.equal(controller.prepareVisibilityPublication(),true);assert.equal(prep,1);visibility=false;
  assert.equal(controller.finalizeConnectionPublication(),false);finalization=true;assert.equal(controller.prepareVisibilityFinalization(),true);assert.equal(controller.prepareVisibilityFinalization(),true);assert.equal(fin,1);finalization=false;assert.equal(controller.finalizeConnectionPublication(),true);
 });
+
+test('isolated preview diagnostics report fixed stages only and never acknowledge a mismatched checkpoint',async()=>{
+ const fs=require('node:fs'),vm=require('node:vm'),path=require('node:path');
+ const source=fs.readFileSync(path.join(__dirname,'../src/app/modules/main-hot-update-entry.js'),'utf8');
+ const previousOwner={pluginId:'fixture',ownerId:'main',projectId:'p',tabId:'t',activityId:'act',sessionId:'old',documentGeneration:'g1',version:'1'},owner={...previousOwner,version:'2',sessionId:'new',documentGeneration:'g2'};
+ const descriptor={kind:'main-workspace',phase:'preview',publicationProtocol:'private-ack-v1',visibilityProtocol:'durable-ui-v1',ticket:'ticket',owner,previousOwner,pending:{version:'2',packageDigest:'a'.repeat(64)},checkpoint:{owner:previousOwner,digest:'b'.repeat(64),receipt:'checkpoint',leaseId:'lease',snapshot:{activeTabId:'t',activityId:'act',tabs:[{id:'t',projectId:'p',artifactRevision:1,pluginState:{fixture:{privateValue:'never log'}}}]}}};
+ for(const mode of ['success','missing','invalid','tabs','mismatch','untrusted-field','ready']){
+  const marks=[],module={exports:{}},state={},body={inert:false};let acknowledged=0;
+  const actual=mode==='invalid'?{...descriptor,visibilityProtocol:'bad'}:descriptor;
+  const bridge={getMainHotUpdateBootstrap:async()=>mode==='missing'?null:actual,currentMainHotUpdateCandidate:()=>actual,
+   reportMainHotUpdateDiagnostic:(stage,field)=>{marks.push([stage,field]);return Promise.reject(Error('diagnostic IPC failure'));},
+   reportMainHotUpdatePreviewReady:async()=>{acknowledged++;return mode!=='ready';}};
+  vm.runInNewContext(source,{module,window:{DKDSTauriMainHotUpdateHost:bridge},document:{body},require:id=>id==='./context'?{state}:{
+   restoreMainHotUpdateTabs:()=>mode!=='tabs',readRestoredMainHotUpdateSnapshot:()=>['mismatch','untrusted-field'].includes(mode)?null:descriptor.checkpoint.snapshot,
+   readRestoredMainHotUpdateFailure:()=>mode==='mismatch'?'dataModel':'secret/private/path'}});
+  const result=module.exports.begin();
+  if(mode==='success'){assert.equal((await result).preview,true);assert.equal(body.inert,true);assert.equal(state.mainHotUpdateStaged,true);assert.equal(acknowledged,1);assert.equal(marks.at(-1)[0],'preview-ready-ack');}
+  else if(mode==='missing'){assert.equal(await result,null);assert.equal(marks.at(-1)[0],'preview-bootstrap-missing');}
+  else{await assert.rejects(result);assert.equal(acknowledged,mode==='ready'?1:0);const expected={invalid:'preview-bootstrap-invalid',tabs:'preview-tabs-refused',mismatch:'preview-snapshot-mismatch','untrusted-field':'preview-snapshot-mismatch',ready:'preview-ready-refused'};assert.equal(marks.at(-1)[0],expected[mode]);}
+  assert.equal(marks[0][0],'preview-entry');
+  assert.equal(marks.at(-1)[1],mode==='mismatch'?'dataModel':undefined);
+  assert.equal(JSON.stringify(marks).includes('secret'),false);assert.equal(JSON.stringify(marks).includes('never log'),false);
+ }
+});

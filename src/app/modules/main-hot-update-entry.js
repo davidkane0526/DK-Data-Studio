@@ -4,11 +4,23 @@ const {restoreMainHotUpdateTabs,readRestoredMainHotUpdateSnapshot,readRestoredMa
 const ownerKeys=['pluginId','ownerId','projectId','tabId','activityId','sessionId','documentGeneration','version'];
 const same=(a,b)=>!!a&&!!b&&ownerKeys.every(k=>typeof a[k]==='string'&&a[k]&&a[k]===b[k]);
 const digest=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+const previewFields=new Set(['snapshot','activityId','activeTabId','tabCount','tabIdentity','projectId','title','projectPath','dirty','mainView','pluginState','host','artifactRevision','savedProject','dataModel','capture']);
+function previewDiagnostic(bridge,stage,field){
+ // A diagnostic is never an acknowledgement or an authority grant. Native
+ // authenticates the isolated preview document and accepts only fixed enums.
+ try{const result=bridge?.reportMainHotUpdateDiagnostic?.(stage,previewFields.has(field)?field:undefined);if(result&&typeof result.catch==='function')void result.catch(()=>{});}catch{}
+}
 async function begin(){
  const bridge=window.DKDSTauriMainHotUpdateHost||window.electronAPI;
  if(typeof bridge?.getMainHotUpdateBootstrap!=='function')return null;
- const authenticated=await bridge.getMainHotUpdateBootstrap();
- if(authenticated==null)return null;
+ previewDiagnostic(bridge,'preview-entry');
+ let authenticated;
+ try{authenticated=await bridge.getMainHotUpdateBootstrap();}catch(error){previewDiagnostic(bridge,'preview-bootstrap-invalid');throw error;}
+ if(authenticated==null){previewDiagnostic(bridge,'preview-bootstrap-missing');return null;}
+ // The bridge recognizes preview identity natively; an ordinary main call
+ // cannot manufacture a preview diagnostic simply by supplying a stage.
+ let diagnosticStage='preview-bootstrap-invalid';
+ try{
  const descriptor=JSON.parse(JSON.stringify(authenticated));
  const privateProtocol=descriptor.publicationProtocol==='private-ack-v1',visibilityProtocol=descriptor.visibilityProtocol==='durable-ui-v1';
  if(descriptor.publicationProtocol!==undefined&&!privateProtocol||descriptor.visibilityProtocol!==undefined&&(!visibilityProtocol||!privateProtocol))throw Error('Main hot-update publication protocol invalid.');
@@ -23,6 +35,8 @@ async function begin(){
   return current?.ticket===descriptor.ticket&&current.phase===descriptor.phase&&current.publicationProtocol===descriptor.publicationProtocol&&current.visibilityProtocol===descriptor.visibilityProtocol&&current.rollbackOfTicket===descriptor.rollbackOfTicket&&same(current.owner,descriptor.owner)&&same(current.previousOwner,descriptor.previousOwner)&&current.pending?.packageDigest===descriptor.pending.packageDigest&&current.checkpoint?.digest===descriptor.checkpoint.digest&&current.checkpoint?.oldPackageDigest===descriptor.checkpoint.oldPackageDigest&&current.checkpoint?.receipt===descriptor.checkpoint.receipt&&current.checkpoint?.leaseId===descriptor.checkpoint.leaseId&&current.connectionLeaseId===descriptor.connectionLeaseId&&current.connectivityLeaseId===descriptor.connectivityLeaseId;
  };
  if(!authorized())throw Error('Main hot-update native document not authenticated.');
+ if(descriptor.phase==='preview')previewDiagnostic(bridge,'preview-bootstrap-authenticated');
+ diagnosticStage='preview-tabs-refused';
  // Classify only the authenticated product route; this grants nothing on the
  // dual-query candidate. The projection itself requires the exact base URL
  // and the native one-use key after terminal delivery.
@@ -31,10 +45,17 @@ async function begin(){
  if(!restoreMainHotUpdateTabs(snapshot,authorized))throw Error('Main hot-update snapshot restore refused.');
  const basicReceipt={ticket:descriptor.ticket,owner:descriptor.owner,checkpointReceipt:descriptor.checkpoint.receipt,workspaceDigest:descriptor.checkpoint.digest,packageDigest:descriptor.pending.packageDigest};
  if(descriptor.phase==='preview'){
+  previewDiagnostic(bridge,'preview-tabs-restored');
+  diagnosticStage='preview-snapshot-mismatch';
   const restored=readRestoredMainHotUpdateSnapshot(true);
-  if(!restored||await bridge.reportMainHotUpdatePreviewReady?.({...basicReceipt,snapshot:restored})!==true)throw Error('Main hot-update preview checkpoint not acknowledged.');
+  if(!restored){previewDiagnostic(bridge,diagnosticStage,readRestoredMainHotUpdateFailure?.());diagnosticStage=null;throw Error('Main hot-update preview checkpoint not acknowledged.');}
+  previewDiagnostic(bridge,'preview-snapshot-verified');
+  diagnosticStage='preview-ready-refused';
+  if(await bridge.reportMainHotUpdatePreviewReady?.({...basicReceipt,snapshot:restored})!==true)throw Error('Main hot-update preview checkpoint not acknowledged.');
+  previewDiagnostic(bridge,'preview-ready-ack');
   return Object.freeze({preview:true});
  }
+ diagnosticStage=null;
  if(typeof bridge.configureMainHotUpdateCandidate!=='function'||typeof bridge.reportMainHotUpdateReady!=='function'||typeof bridge.isMainHotUpdatePublished!=='function'||privateProtocol&&typeof bridge.isMainHotUpdatePrivateMarker!=='function'||visibilityProtocol&&['isMainHotUpdateVisibilityAuthorized','isMainHotUpdateUiFinalized','isMainHotUpdateUiRevealed','isMainHotUpdateUiDelivered'].some(key=>typeof bridge[key]!=='function'))throw Error('Main hot-update publication transport unavailable.');
  let controller=null,localApproved=false,nativeReleased=false,nativeEverPublished=false,after=null,afterFailed=false,privateCallActive=false,privatePrepared=false,visibilityCallActive=false,visibilityFinalizationCallActive=false,visibilityPrepared=false,visibilityFinalized=false,deliverySucceeded=false,authorityRevoked=false,lanProjectionEnabled=false;
  const nativePublished=()=>{try{return authorized()&&bridge.isMainHotUpdatePublished()===true;}catch{return false;}};
@@ -140,5 +161,6 @@ async function begin(){
    const receipt=controller.ready(),restored=readRestoredMainHotUpdateSnapshot(false);
    if(!restored||await bridge.reportMainHotUpdateReady({...receipt,workspaceDigest:descriptor.checkpoint.digest,snapshot:restored})!==true)throw Error('Main hot-update restored workspace not acknowledged.');
   }});
+ }catch(error){if(diagnosticStage&&(!authenticated?.phase||authenticated.phase==='preview'))previewDiagnostic(bridge,diagnosticStage);throw error;}
 }
 module.exports=Object.freeze({begin});

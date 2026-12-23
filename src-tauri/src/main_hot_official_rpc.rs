@@ -36,7 +36,7 @@ pub(crate) async fn rpc(app:AppHandle,w:WebviewWindow,operation:String,request:V
     let Some(a)=row.active.as_ref()else{return Ok(Value::Null)};
     if a.failed{return Err("Native official hot document requires reconciliation".into());}
     let j=a.callbacks.transaction().journal();
-    if w.label()==a.label&&j.phase==Phase::Prepared&&exact(a,&w,&a.preview){return descriptor(a,&a.preview,"preview");}
+    if w.label()==a.label&&j.phase==Phase::Prepared&&exact(a,&w,&a.preview){crate::startup_trace::mark("official-hot-preview-bootstrap-authenticated");return descriptor(a,&a.preview,"preview");}
     if j.phase==Phase::Reloading&&exact(a,&w,&a.next){return descriptor(a,&a.next,"restore");}
     if j.phase==Phase::RollingBack{if let Some(old)=a.rollback.as_ref(){if exact(a,&w,old){return descriptor(a,old,"rollback");}}}
     Err("Native official bootstrap owner stale".into())
@@ -196,19 +196,49 @@ pub(crate) async fn rpc(app:AppHandle,w:WebviewWindow,operation:String,request:V
       (label,profile,dir,view)
     };
     emit_status(&app,&view);
+    // The explicit application capability list selects only main-project and
+    // dedicated-activity. The static preview capability file is therefore not
+    // loaded. Register exactly this native-generated one-use label before
+    // WebView creation / initial navigation, with only the scoped hot RPC.
+    // Old labels are never reused, and every actual RPC still authenticates
+    // the current transaction/document; ordinary device/data rights are absent.
+    let cap_id=format!("official-hot-preview-{}",label.strip_prefix(PREFIX).ok_or("Native isolated preview label invalid")?);
+    app.add_capability(tauri::ipc::CapabilityBuilder::new(cap_id).local(true).window(label.clone()).permission("allow-official-main-hot-rpc")).map_err(|e|{
+       crate::startup_trace::mark("official-hot-preview-acl-refused");error(e)
+    })?;
+    crate::startup_trace::mark("official-hot-preview-acl-registered");
     let first=AtomicBool::new(true);
     let child=WebviewWindowBuilder::new(&app,label,WebviewUrl::App("src/index.html".into())).title("DKTS 插件更新准备")
       .inner_size(1200.,760.).visible(false).focused(false).decorations(false).disable_drag_drop_handler()
       .profile_identifier(profile).data_directory(dir).incognito(true)
       .on_navigation(move|url|url.path()=="/src/index.html"&&matches!((url.scheme(),url.host_str()),("tauri",Some("localhost"))|("http"|"https",Some("tauri.localhost")))&&first.swap(false,Ordering::AcqRel))
-      .on_new_window(|_,_|NewWindowResponse::Deny).build().map_err(error)?;
-    Ok(json!({"label":child.label()}))
+      .on_new_window(|_,_|NewWindowResponse::Deny).build().map_err(|e|{crate::startup_trace::mark("official-hot-preview-window-failed");error(e)})?;
+    crate::startup_trace::mark("official-hot-preview-window-created");Ok(json!({"label":child.label()}))
+  },
+  "preview-diagnostic"=>{
+    let row=host.row.lock().map_err(|_|"Native official hot state unavailable")?;
+    let a=row.active.as_ref().ok_or("Native hot preview diagnostic scope absent")?;
+    if a.failed||w.label()!=a.label||!exact(a,&w,&a.preview){return Err("Native isolated preview diagnostic scope stale".into());}
+    let stage=match request["stage"].as_str(){
+      Some("preview-entry")=>"official-hot-core-preview-entry",Some("preview-bootstrap-authenticated")=>"official-hot-core-preview-bootstrap",
+      Some("preview-tabs-restored")=>"official-hot-core-preview-tabs-restored",Some("preview-snapshot-verified")=>"official-hot-core-preview-snapshot-verified",
+      Some("preview-ready-ack")=>"official-hot-core-preview-ready-ack",Some("preview-bootstrap-invalid")=>"official-hot-core-preview-bootstrap-invalid",
+      Some("preview-bootstrap-missing")=>"official-hot-core-preview-bootstrap-missing",Some("preview-tabs-refused")=>"official-hot-core-preview-tabs-refused",Some("preview-snapshot-mismatch")=>"official-hot-core-preview-snapshot-mismatch",
+      Some("preview-ready-refused")=>"official-hot-core-preview-ready-refused",_=>return Err("Native preview diagnostic stage refused".into())
+    };
+    crate::startup_trace::mark(stage);
+    if let Some(field)=request["field"].as_str(){
+      let field_stage=match field{"snapshot"=>"official-hot-preview-mismatch-snapshot","activityId"=>"official-hot-preview-mismatch-activity","activeTabId"=>"official-hot-preview-mismatch-active-tab","tabCount"=>"official-hot-preview-mismatch-tab-count","tabIdentity"=>"official-hot-preview-mismatch-tab-identity","projectId"=>"official-hot-preview-mismatch-project","title"=>"official-hot-preview-mismatch-title","projectPath"=>"official-hot-preview-mismatch-path","dirty"=>"official-hot-preview-mismatch-dirty","mainView"=>"official-hot-preview-mismatch-main-view","pluginState"=>"official-hot-preview-mismatch-plugin-state","host"=>"official-hot-preview-mismatch-host","artifactRevision"=>"official-hot-preview-mismatch-artifact-revision","savedProject"=>"official-hot-preview-mismatch-saved-project","dataModel"=>"official-hot-preview-mismatch-data-model","capture"=>"official-hot-preview-mismatch-capture",_=>return Err("Native preview diagnostic field refused".into())};
+      if request["stage"]!="preview-snapshot-mismatch"{return Err("Native preview diagnostic field phase refused".into());}
+      crate::startup_trace::mark(field_stage);
+    }
+    Ok(json!(true))
   },
   "preview-ready"=>{
     let receipt:ReadyReceipt=serde_json::from_value(request["receipt"].clone()).map_err(error)?;
     let mut row=host.row.lock().map_err(|_|"Native official hot state unavailable")?;let a=row.active.as_mut().ok_or("Native hot transaction absent")?;
     if !exact(a,&w,&a.preview)||a.failed||w.label()!=a.label{return Err("Native isolated preview scope stale".into());}
-    a.callbacks.preview_ready(&a.label,&a.preview,receipt)?;Ok(json!(true))
+    a.callbacks.preview_ready(&a.label,&a.preview,receipt)?;crate::startup_trace::mark("official-hot-native-preview-ready-accepted");Ok(json!(true))
   },
   "status"=>{
     let row=host.row.lock().map_err(|_|"Native official hot state unavailable")?;let a=row.active.as_ref().ok_or("Native hot transaction absent")?;

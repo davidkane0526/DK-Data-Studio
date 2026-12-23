@@ -29,6 +29,14 @@ async function supports(){
    return await rpc('query-confirm',{token:q.token,owner,support:result})===true;
  }catch{return false;}
 }
+const previewDiagnosticStages=new Set(['preview-entry','preview-bootstrap-invalid','preview-bootstrap-missing','preview-bootstrap-authenticated','preview-tabs-refused','preview-tabs-restored','preview-snapshot-mismatch','preview-snapshot-verified','preview-ready-refused','preview-ready-ack']);
+const previewDiagnosticFields=new Set(['snapshot','activityId','activeTabId','tabCount','tabIdentity','projectId','title','projectPath','dirty','mainView','pluginState','host','artifactRevision','savedProject','dataModel','capture']);
+function reportPreviewDiagnostic(stage,field){
+ const label=T.window?.getCurrentWindow?.()?.label;
+ if(typeof label!=='string'||!/^dkds-main-hot-preview-[a-f0-9]{48}$/.test(label)||!previewDiagnosticStages.has(stage)||
+    field!==undefined&&(stage!=='preview-snapshot-mismatch'||!previewDiagnosticFields.has(field)))return false;
+ return rpc('preview-diagnostic',{stage,...(field!==undefined?{field}:{})}).catch(()=>false);
+}
 async function reportPreview(receipt){
  if(!bootstrap||bootstrap.phase!=='preview'||!same(receipt.owner,bootstrap.owner))return false;
  return await rpc('preview-ready',{receipt})===true;
@@ -180,7 +188,7 @@ const host=Object.freeze({
  officialProduct:true,acceptNativeStatus(p){if(!p||typeof p.version!=='string'||typeof p.state!=='string'||T.window?.getCurrentWindow?.()?.label!=='main')return;statusQueued={version:p.version,state:p.state};flushStatus();},acceptNativeApply:token=>{setTimeout(()=>void apply(token),0);},getMainHotUpdateBootstrap:getBootstrap,currentMainHotUpdateCandidate:()=>bootstrap,currentMainHotUpdateOwner:()=>currentOwner,
  configureMainHotUpdateOwner(c){if(ownerController)throw Error('Native main owner already configured.');ownerController=c;},
  configureMainHotUpdateCandidate(c,onPublished,onPrivateMarker,onVisibility){if(candidateController||!bootstrap)throw Error('Native main candidate scope unavailable.');candidateController=c;uiCallback=onPublished;privateMarkerCallback=onPrivateMarker;visibilityCallback=onVisibility;},
- isMainHotUpdatePrivateMarker:()=>privateMarker,isMainHotUpdatePublished:()=>published,isMainHotUpdateVisibilityAuthorized:()=>visibilityAuthorized,isMainHotUpdateUiFinalized:()=>uiFinalized,isMainHotUpdateUiRevealed:()=>uiRevealed,isMainHotUpdateUiDelivered:()=>uiDelivered,reportMainHotUpdatePreviewReady:reportPreview,reportMainHotUpdateReady:reportReady,
+ isMainHotUpdatePrivateMarker:()=>privateMarker,isMainHotUpdatePublished:()=>published,isMainHotUpdateVisibilityAuthorized:()=>visibilityAuthorized,isMainHotUpdateUiFinalized:()=>uiFinalized,isMainHotUpdateUiRevealed:()=>uiRevealed,isMainHotUpdateUiDelivered:()=>uiDelivered,reportMainHotUpdateDiagnostic:reportPreviewDiagnostic,reportMainHotUpdatePreviewReady:reportPreview,reportMainHotUpdateReady:reportReady,
  readMainHotUpdateConnectionReceipt:readConnection,readMainHotUpdateConnectivityReceipt:readConnectivity,
  signedCapability:supports,
  readStagedOfficialCatalog(){if(!bootstrap||!['restore','rollback'].includes(bootstrap.phase)||published)throw Error('Native staged official catalog unavailable.');return rpc('catalog',{owner:bootstrap.owner});},

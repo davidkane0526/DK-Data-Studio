@@ -84,3 +84,21 @@ test('once exact native source returned, local preflight refusal uses source abo
  c.bridge.acceptNativeApply('source-owned');await waitCalls(c,2);
  assert.deepEqual(c.calls.map(x=>x.operation),['source','abort-source']);const request=c.calls[1].request;assert.equal(request.token,'source-owned');assert.equal(request.owner.sessionId,before.sessionId);assert.equal(request.reason,'local-active');assert.equal(request.diagnostic.phase,'preflight');assert.equal(request.diagnostic.blockedPluginId,'builtin.status-monitor');assert.equal(request.retry.providerReason,'STATUS_POLL_INFLIGHT');
 });
+
+test('preview diagnostics are exact native label and finite stage/field codes only',async()=>{
+ const calls=[];
+ function bridge(label){
+   const window={__TAURI__:{core:{invoke:async(name,args)=>{calls.push({name,args});return true;}},window:{getCurrentWindow:()=>({label})}}};
+   vm.runInNewContext(source,{window,setTimeout,queueMicrotask,URLSearchParams});return window.DKDSTauriMainHotUpdateHost;
+ }
+ assert.equal(bridge('main').reportMainHotUpdateDiagnostic('preview-entry'),false);
+ assert.equal(bridge('dkds-main-hot-preview-forged').reportMainHotUpdateDiagnostic('preview-entry'),false);
+ const p=bridge('dkds-main-hot-preview-'+'a'.repeat(48));
+ assert.equal(p.reportMainHotUpdateDiagnostic('raw-path'),false);
+ assert.equal(p.reportMainHotUpdateDiagnostic('preview-entry','dataModel'),false);
+ assert.equal(p.reportMainHotUpdateDiagnostic('preview-snapshot-mismatch','/raw/path'),false);
+ assert.equal(await p.reportMainHotUpdateDiagnostic('preview-entry'),true);
+ assert.equal(await p.reportMainHotUpdateDiagnostic('preview-snapshot-mismatch','dataModel'),true);
+ assert.equal(calls.length,2);assert.equal(calls[0].name,'official_main_hot_rpc');assert.equal(calls[0].args.operation,'preview-diagnostic');
+ assert.equal(calls[1].args.request.stage,'preview-snapshot-mismatch');assert.equal(calls[1].args.request.field,'dataModel');
+});

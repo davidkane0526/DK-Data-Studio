@@ -192,7 +192,7 @@ pub(crate) fn page_started(app:&AppHandle,label:&str,url:&tauri::Url)->bool{
  if !enabled(app){return false;}
  let host=state(app);let Ok(mut row)=host.row.lock()else{return false};
  if let Some(a)=row.active.as_mut(){
-   if label==a.label{if a.docs.preview_started(label,url.as_str(),1,true).is_ok(){a.preview_started=true;}else{a.failed=true;}return false;}
+   if label==a.label{if a.docs.preview_started(label,url.as_str(),1,true).is_ok(){a.preview_started=true;crate::startup_trace::mark("official-hot-preview-native-start-attested");}else{a.failed=true;crate::startup_trace::mark("official-hot-preview-native-start-refused");}return false;}
    if label!="main"{return false;}
    let preserve=matches!(a.callbacks.admission(),Admission::Connected(_));
    let result=(||{
@@ -253,6 +253,15 @@ pub(crate) fn page_started(app:&AppHandle,label:&str,url:&tauri::Url)->bool{
    }
  }
  false
+}
+pub(crate) fn preview_finished(app:&AppHandle,label:&str,url:&tauri::Url){
+ if !label.starts_with(PREFIX)||!enabled(app){return;}
+ let host=state(app);let Ok(row)=host.row.lock()else{return};
+ if let Some(a)=row.active.as_ref().filter(|a|a.label==label){
+   if !a.failed&&a.preview_started&&a.docs.scope(label,1,&a.preview)&&url.path()=="/src/index.html"&&url.query().is_none()&&url.fragment().is_none()&&url.port().is_none()&&url.username().is_empty()&&url.password().is_none()&&matches!((url.scheme(),url.host_str()),("tauri",Some("localhost"))|("http"|"https",Some("tauri.localhost"))){
+      crate::startup_trace::mark("official-hot-preview-native-finished");
+   }else{crate::startup_trace::mark("official-hot-preview-native-finish-refused");}
+ }
 }
 /// Call AFTER existing normal navigation cleanup and actual delegate
 /// PageLoad finished. No generic session termination is performed here.

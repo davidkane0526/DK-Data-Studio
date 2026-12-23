@@ -403,7 +403,7 @@ fn main() {
         .manage(close_ipc::PendingWindowClose::default())
         .on_page_load(|webview, payload| {
             #[cfg(all(windows,target_arch="x86_64",feature="official-hot-main"))]
-            let keep_product_socket=if matches!(payload.event(),tauri::webview::PageLoadEvent::Started){main_hot_official_host::page_started(webview.app_handle(),webview.label(),payload.url())}else{false};
+            let keep_product_socket=if matches!(payload.event(),tauri::webview::PageLoadEvent::Started){main_hot_official_host::page_started(webview.app_handle(),webview.label(),payload.url())}else{main_hot_official_host::preview_finished(webview.app_handle(),webview.label(),payload.url());false};
             #[cfg(not(all(windows,target_arch="x86_64",feature="official-hot-main")))]
             let keep_product_socket=false;
             #[cfg(all(windows,target_arch="x86_64",feature="top-ci",feature="preview-updater"))]
