@@ -42,9 +42,10 @@ const reconcileTimeout=setTimeout(()=>{console.error("Owner reconcile timed out"
   };
   check.equal(await windows.openPluginActivityWindow('test-live'),false,'stale live-window open during manifest preflight');
   check.equal(opened.length,0);
-  const rt=require(path.join(root,'desktop/main-modules/auxiliary-window-runtime')).createAuxiliaryWindowRuntime({resolveConfiguredPluginWindow:()=>({pluginId:'test'})});
   const cached={activityId:'test-live',projectTabId:a.id,project:{},artifactRevision:1};
   const messages=[],child={isDestroyed:()=>false,isMinimized:()=>false,webContents:{id:2,send:channel=>messages.push(channel)}};
+  // The runtime queries real window ownership before reusing the existing child.
+  const rt=require(path.join(root,'desktop/main-modules/auxiliary-window-runtime')).createAuxiliaryWindowRuntime({BrowserWindow:{getAllWindows:()=>[child]},resolveConfiguredPluginWindow:()=>({pluginId:'test'})});
   rt.auxiliaryWindows.set(rt.auxiliaryWindowKey(1,a.id,cached.activityId),child);
   rt.auxiliaryBootstrap.set(2,rt.makeAuxiliaryBootstrap(1,cached,{pluginId:'test'}));
   rt.createOrFocusAuxiliaryWindow({webContents:{id:1}},{...cached,projectTabId:b.id});
