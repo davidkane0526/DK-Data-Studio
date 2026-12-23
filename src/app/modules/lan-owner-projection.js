@@ -40,10 +40,44 @@ const mappedIv=new Map([['Vd',['V','x']],['Id',['A','y']],['Vg',['V','group']],[
 const sensitive=/rawkxci|(?:^|[^a-z])command|response|serial|credential|password|secret|token|apikey|statusraw|raw(?:status|command|journal|trace)|metadata|settings/i;
 const looksLikePathOrSecret=value=>/(?:[a-z][a-z0-9+.-]*:\/\/|[a-z]:[\\/]|\\\\|(?:^|\s)\/(?:[^\s/]+\/)|(?:password|token|api[ _-]?key|secret)\s*[:=]|-----BEGIN )/i.test(String(value??''));
 const display=(v,len,fallback)=>looksLikePathOrSecret(v)?fallback:label(v,len)||fallback;
-function publicHeader(header) {
+// Only names already eligible for the public workflow index may label a
+// result. Match both exact owner-local IDs, never duplicate names, stale
+// captured acquisition labels or missing/ambiguous/deleted workflow records.
+function resultLabels(settings,headers){
+ const wanted=new Set(headers.filter(h=>h?.type?.startsWith('dkts-')&&id(h.workflowScope?.pageId)&&id(h.workflowScope?.routineId)&&
+  !looksLikePathOrSecret(h.workflowScope.pageId)&&!looksLikePathOrSecret(h.workflowScope.routineId)).map(h=>h.workflowScope.pageId));
+ const result=new Map();
+ if(!wanted.size||!Array.isArray(settings?.pages)||!Array.isArray(settings?.routines))return result;
+ // The workflow index has the same 50k per-list publication bound. Skip
+ // label association for larger catalogs instead of assuming uniqueness.
+ if(settings.pages.length>50000||settings.routines.length>50000)return result;
+ const tests=new Map(),flows=new Map();
+ for(const row of settings.pages){
+  if(!wanted.has(row?.id))continue;
+  if(tests.has(row.id)){tests.set(row.id,null);continue;}
+  tests.set(row.id,row);
+ }
+ const routines=new Set([...tests.values()].filter(Boolean).map(row=>row.routineId));
+ for(const row of settings.routines){
+  if(!routines.has(row?.id))continue;
+  if(flows.has(row.id)){flows.set(row.id,null);continue;}
+  flows.set(row.id,row);
+ }
+ for(const header of headers){
+  if(!header?.type?.startsWith('dkts-')||!wanted.has(header.workflowScope?.pageId))continue;
+  const scope=header.workflowScope,test=tests.get(scope.pageId),flow=flows.get(scope.routineId);
+  if(!test||!flow||test.routineId!==scope.routineId||!id(flow.id)||looksLikePathOrSecret(flow.id)||
+    !display(test.template||test.testType||test.type||test.kind,64,'').trim())continue;
+  const title=display(test.name||test.id,76,'未命名测试');
+  const routine=display(flow.name||flow.id,34,'未命名流程');
+  result.set(header.id,label(routine+' · '+title+' · 4200A',120));
+ }
+ return result;
+}
+function publicHeader(header,resultName) {
  if(!header||header.type==='unsupported'||sensitive.test(header.id)||looksLikePathOrSecret(header.id))return null;
  const dkts=header.type.startsWith('dkts-');
- const projected=table({...header,name:dkts?'4200A 数值表':'导入 I–V 表',columns:header.columns.map(c=>{
+ const projected=table({...header,name:dkts?(resultName||'4200A 数值表'):'导入 I–V 表',columns:header.columns.map(c=>{
    const iv=mappedIv.get(c.key);
    const allowed=dkts?(dktsLegacyScientific.has(c.key)&&dktsLegacyScientific.get(c.key)===c.unit)||(header.type==='dkts-committed'&&c.publicMeasurement===true):
      header.type==='legacy-iv'&&iv?.[0]===c.unit&&iv?.[1]===c.role;
@@ -133,7 +167,7 @@ function createOwnerProjection({readScope,store,current,settings}){
    const page=store.readOnlyTableIndexPage(request);
    if(!still()||!page)return null;
    if(page.unavailable)return {unavailable:'index-limit',revision:page.revision,total:page.total};
-   const tables=page.entries.map(publicHeader).filter(Boolean);
+   const tables=labelledHeaders(page.entries);
    const result={projectId:scope.projectId,revision:page.revision,total:page.total,offset:page.offset,
      nextOffset:page.nextOffset,omittedTableCount:page.entries.length-tables.length,
      legacyTableCount:tables.filter(t=>['dkts-legacy','legacy-iv'].includes(t.classification)).length,tables};
@@ -141,6 +175,8 @@ function createOwnerProjection({readScope,store,current,settings}){
   },
   publicTableHeader(artifactId){
    if(!still()||!id(artifactId))return null;
+   // Row authority is independent of mutable presentation labels. Keep
+   // this immutable acquisition header stable before/after native range read.
    const head=publicHeader(store.readOnlyCommittedTableCandidate?.(artifactId));
    return still()?head:null;
   },
@@ -174,6 +210,14 @@ function createOwnerProjection({readScope,store,current,settings}){
    return readRange(query,table(header));
   }
  });
+ function labelledHeaders(headers){
+   // A failed/expired workflow read must not suppress independently valid
+   // numerical tables. Scope is checked again by each caller.
+   let labels;
+   try{labels=headers.some(h=>h?.workflowScope)?resultLabels(settings(),headers):new Map();}
+   catch{labels=new Map();}
+   return headers.map(header=>publicHeader(header,labels.get(header?.id))).filter(Boolean);
+ }
  function readRange({artifactId,revision,start,limit}={},entry){
    if(!still()||!id(artifactId)||![revision,start,limit].every(int)||limit<1||limit>MAX_ROWS)return null;
    if(!entry||entry.revision!==revision||start>entry.rowCount)return null;

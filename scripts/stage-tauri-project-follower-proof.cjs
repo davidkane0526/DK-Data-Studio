@@ -58,11 +58,17 @@ function instrument(runtime){
     }};
     const store=state.artifactStore,D=window.DKDSData,rows=103;
     const specimen=(i)=>D.createTable({id:'proof-iv-'+i,name:'Synthetic I-V '+i,semanticType:'science.transport.iv',
-      metadata:{importedSource:true,importerId:'flexible-text'},
+      // Hosted-only canonical-shape fixture for the committed DKTS legacy
+      // reader. No actual instrument, persisted user data or settings source.
+      metadata:i===8?{fixtureOnly:true,instrument:'KI4200A',rawInstrumentResponse:true,
+        acquisition:{provenance:'source',runId:'proof-run'},
+        dktsRun:{provenance:'kxci-native-acquisition'},
+        dktsScope:{pageId:'test-34',routineId:'f',pageName:'PRIVATE_CAPTURED_NAME',settingsSummary:'PRIVATE_CAPTURED_SETTINGS'}
+      }:{importedSource:true,importerId:'flexible-text'},
       lineage:{producer:'builtin.flexible-import',role:'source',operation:'import'},
       columns:[
-        {id:'voltage',key:'Vd',unit:'V',role:'x',values:Array.from({length:rows},(_,n)=>i*1000+n)},
-        {id:'current',key:'Id',unit:'A',role:'y',values:Array.from({length:rows},(_,n)=>-(n+1))},
+        {id:'voltage',key:i===8?'drainVoltageV':'Vd',unit:'V',role:'x',values:Array.from({length:rows},(_,n)=>i*1000+n)},
+        {id:'current',key:i===8?'drainCurrentA':'Id',unit:'A',role:'y',values:Array.from({length:rows},(_,n)=>-(n+1))},
         {id:'serial-private',key:'sourceLine',unit:'',role:'index',name:'Hidden sentinel',metadata:{visibility:'private'},values:Array.from({length:rows},()=>663919)}
       ]});
     for(let i=0;i<9;i++)store.upsert(specimen(i));

@@ -368,6 +368,10 @@ async function main(){
   await awaitFollowerWorkflow(view,base,'Fixture test 34 · pmu-smu-hybrid',12000,'Second bounded workflow page',traceFile);
   await browserClick('#tables-next');
   await until(()=>view.value('Array.from(document.querySelector("#choose-table").options).length===1&&document.querySelector("#choose-table option")?.textContent.includes("103 行（9）")'),12000,'Second committed table group');
+  await until(()=>view.value('document.querySelector("#samples h3")?.textContent==="Fixture workflow · Fixture test 34 · 4200A"'),12000,
+    'Exact current workflow/test label on committed DKTS-shaped fixture');
+  assert.equal(await actualText('PRIVATE_CAPTURED_NAME'),false,'Never expose captured acquisition label');
+  assert.equal(await actualText('PRIVATE_CAPTURED_SETTINGS'),false,'Never expose captured settings');
   await browserClick('#next');
   await until(()=>actualText('8102'),12000,'Historical numeric page two, real Core Store');
   assert.equal(await actualText('663919'),false,'Private table column must be omitted');

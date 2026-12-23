@@ -174,6 +174,11 @@
           panel('数据刚刚更新，正在重新核对…');return;
         }
         renderRows(page);shown=identity;
+      } else {
+        // The test/workflow may be renamed without altering any measurement.
+        // Keep the verified rows and refresh only their already-public title.
+        const heading=byId('samples').children[0];
+        if(heading&&heading.textContent!==table.name)heading.textContent=table.name;
       }
       panel(wholeProject&&!workflowPage?'已连接桌面端 · 数值表只读，流程暂时不可用':'已连接桌面端 · 只读');
     } catch { if(!stopped){

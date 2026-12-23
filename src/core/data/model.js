@@ -606,7 +606,14 @@
            a.provenance?.some(step=>step?.type==='import'&&step.pluginId==='builtin.flexible-import'&&step.providerId==='flexible-text'));
         const type=sharePrivate(m)?'unsupported':canonical?(tableOrigins.get(id)?'dkts-committed':'dkts-legacy'):
           flexible?'legacy-iv':'unsupported';
+        // For the owner projection only: link an eligible result to exact existing
+        // workflow/test IDs. Never return the acquisition's captured labels,
+        // settings summary, instrument/resource or other opaque scope fields.
+        const s=m.dktsScope;
+        const workflowScope=type.startsWith('dkts-')&&typeof s?.pageId==='string'&&s.pageId.length<=160&&
+          typeof s.routineId==='string'&&s.routineId.length<=160?{pageId:s.pageId,routineId:s.routineId}:null;
         return {id:a.id,name:a.name,rowCount:a.rowCount,lifetime:tableLifetimes.get(id),revision:artifactRevisions.get(id)||0,type,
+          ...(workflowScope?{workflowScope}:{}),
           columns:a.columns.map(({id,key,name,role,unit,dtype,metadata})=>({id,key,name,role,unit,dtype,
            private:sharePrivate(metadata),
            publicMeasurement:metadata?.scientificOutput?.visibility==='public'&&['measured','timing','index','derived'].includes(metadata.scientificOutput.kind)}))};

@@ -14,7 +14,7 @@ class El{
 const response=(status,data)=>({status,ok:status===200,headers:{get:()=>null},json:async()=>data});
 const token='a'.repeat(48);
 const flow=(revision,name,projectId='project-A',offset=0,nextOffset=null)=>({projectId,revision,offset,total:1,omitted:0,nextOffset,rows:[{workflowId:'routine',workflowName:name,test:{id:'test',name:'Pulse',testType:'smu-list-pulse'}}]});
-const index=(revision,rowCount,projectId='project-A')=>({projectId,revision,total:1,offset:0,nextOffset:null,omittedTableCount:0,legacyTableCount:0,tables:[{id:'table',lifetime:'life',revision,rowCount,name:'Measured',columns:[{name:'Id',unit:'A'}]}]});
+const index=(revision,rowCount,projectId='project-A',name='Measured')=>({projectId,revision,total:1,offset:0,nextOffset:null,omittedTableCount:0,legacyTableCount:0,tables:[{id:'table',lifetime:'life',revision,rowCount,name,columns:[{name:'Id',unit:'A'}]}]});
 const page=(revision,values)=>({artifactId:'table',revision,start:0,values});
 async function harness(){
  let pending=[],timer=null,calls=[],max=0,active=0;
@@ -36,6 +36,13 @@ async function harness(){
 (async()=>{
  const h=await harness(),{byId,enqueue,run,calls}=h;
  assert.match(byId('flows').text,/Before/);assert.match(byId('samples').text,/1/);
+ // Rename a live workflow/test label without changing acquisition revision.
+ const rowQueries=calls.filter(url=>url.startsWith('/api/desktop-project/rows')).length;
+ const renderedRows=byId('samples').children[1];
+ enqueue(['/api/desktop-project/workflows',response(200,flow(8,'Current name'))],['/api/desktop-project/index',response(200,index(1,1,'project-A','Current name · Pulse · 4200A'))]);
+ await run();assert.match(byId('samples').text,/Current name · Pulse · 4200A/);assert.match(byId('samples').text,/1/);
+ assert.equal(byId('samples').children[1],renderedRows,'original measurement rows stay mounted');
+ assert.equal(calls.filter(url=>url.startsWith('/api/desktop-project/rows')).length,rowQueries);
  // A live unsaved rename must be seen even when the numerical index fails.
  enqueue(['/api/desktop-project/workflows',response(200,flow(2,'Unsaved rename'))],['/api/desktop-project/index',response(503)]);
  await run();assert.match(byId('flows').text,/Unsaved rename/,'table index failure must not prevent a live unsaved rename from appearing');assert.equal(byId('samples').text,'');assert.match(byId('table-status').text,/暂时不可用/);

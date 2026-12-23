@@ -229,3 +229,53 @@ test('native workflow script preserves the hosted fixture uint32 cursor as canon
  assert.equal(run({offset:0,revision:null},undefined),'workflow-bridge-missing');
  assert.equal(run({offset:0,revision:null},()=>{throw Error('fixture');}),'workflow-projection-exception');
 });
+
+test('committed results use only exact current public workflow names, retain measurements across rename and revoke',()=>{
+ const data=window.DKDSData,store=data.createStore();
+ const base={instrument:'KI4200A',rawInstrumentResponse:true,dktsRun:{provenance:'kxci-native-acquisition'},
+  acquisition:{provenance:'source',runId:'run'},instrumentSerial:'PRIVATE_SERIAL',dktsSettings:{x:'PRIVATE_SETTINGS'}};
+ const add=(id,pageId,routineId,extra={})=>store.publish(data.createTable({id,name:'PRIVATE_CAPTURED_TITLE',
+  semanticType:'science.transport.iv',metadata:{...base,dktsScope:{pageId,routineId,pageName:'PRIVATE_CAPTURED_NAME',settingsSummary:'PRIVATE_SUMMARY'},...extra},
+  columns:[{id:'vg',key:'gateVoltageV',name:'Vg',unit:'V',values:[-1,2]}]}),{},'dkts-kxci-publish');
+ add('first','p1','r1');add('second','p2','r2');add('wrong','p1','r2');add('deleted','gone','r1');
+ add('private','p1','r1',{visibility:'private'});add('protected-label','p3','r3');add('duplicate','p4','r1');
+ let settingsReads=0,throws=false;
+ let scope={projectId:'P',tabId:'T',mount:1},settings={
+  routines:[{id:'r1',name:'Routine One'},{id:'r2',name:'Routine Two'},{id:'r3',name:'C:\\Laboratory\\archive'}],
+  pages:[{id:'p1',routineId:'r1',name:'Same name',template:'smu-list-pulse'},
+   {id:'p2',routineId:'r2',name:'Same name',template:'time'},
+   {id:'p3',routineId:'r3',name:'token=private-name',template:'time'},
+   {id:'p4',routineId:'r1',name:'Duplicate 1',template:'time'},
+   {id:'p4',routineId:'r1',name:'Duplicate 2',template:'time'}]};
+ const owner=createOwnerProjection({store,readScope:()=>scope,current:()=>true,settings:()=>{settingsReads++;if(throws)throw Error('temporary workflow failure');return settings;}});
+ const initial=owner.committedIndexPage();const map=new Map(initial.tables.map(t=>[t.id,t]));
+ assert.equal(map.get('first').name,'Routine One · Same name · 4200A');
+ assert.equal(map.get('second').name,'Routine Two · Same name · 4200A');
+ for(const id of ['wrong','deleted','duplicate'])assert.equal(map.get(id).name,'4200A 数值表');
+ assert.ok(!map.has('private'));
+ assert.equal(map.get('protected-label').name,'未命名流程 · 未命名测试 · 4200A');
+ assert.doesNotMatch(JSON.stringify(initial),/PRIVATE_|Laboratory|token=|workflowScope|pageId|routineId/);
+ const before=map.get('first'),range={artifactId:'first',lifetime:before.lifetime,revision:before.revision,start:0,limit:2};
+ const original=serial(store.get('first'));
+ assert.deepEqual(serial(owner.publicTableRange(range).values),[[-1],[2]]);
+ settings.pages[0].name='Unsaved rename';
+ const refreshed=owner.committedIndexPage().tables.find(t=>t.id==='first');
+ assert.equal(refreshed.name,'Routine One · Unsaved rename · 4200A');
+ assert.equal(refreshed.revision,before.revision);assert.equal(refreshed.lifetime,before.lifetime);
+ const reads=settingsReads;
+ assert.equal(owner.publicTableHeader('first').name,'4200A 数值表');
+ assert.equal(owner.publicTableHeader('first').revision,refreshed.revision);
+ assert.deepEqual(serial(owner.publicTableRange(range).values),[[-1],[2]]);
+ assert.equal(settingsReads,reads,'immutable row authority does not serialize settings');
+ assert.deepEqual(serial(store.get('first')),original);
+ settings.routines.push({id:'r1',name:'Duplicate routine'});
+ assert.equal(owner.committedIndexPage().tables.find(t=>t.id==='first').name,'4200A 数值表');
+ settings=null;
+ assert.equal(owner.committedIndexPage().tables.find(t=>t.id==='first').name,'4200A 数值表');
+ throws=true;
+ assert.equal(owner.committedIndexPage().tables.find(t=>t.id==='first').name,'4200A 数值表');
+ scope={...scope,mount:2};
+ assert.equal(owner.publicTableHeader('first'),null);
+ assert.equal(owner.committedIndexPage(),null);
+ assert.equal(owner.publicTableRange(range),null);
+});
