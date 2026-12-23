@@ -298,7 +298,7 @@ impl InstalledPlugins {
         const ID:&str="org.dkds.fixture.nativetop";
         if std::env::var("GITHUB_ACTIONS").as_deref()!=Ok("true")||
             std::env::var("RUNNER_ENVIRONMENT").as_deref()!=Ok("github-hosted")||
-            std::env::var("DKDS_TOP_QA_PHASE").as_deref()!=Ok("native-top-hot-candidate-proof"){
+            !matches!(std::env::var("DKDS_TOP_QA_PHASE").as_deref(),Ok("native-top-hot-candidate-proof"|"native-top-hot-registry-proof")){
             return Err("TOP candidate is hosted-fixture only".into());
         }
         let mut session=self.catalog_session(app_dir,builtins)?;

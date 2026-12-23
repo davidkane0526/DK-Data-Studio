@@ -19,11 +19,11 @@
   Object.defineProperty(win,'DKDSTauriActivityHost',{value:Object.freeze(host)});
 
   function ownerHost(){
-    const sessions=new Map(),opening=new Map();
+    const sessions=new Map(),opening=new Map(),retiredSessions=new Map();
     const experimentalEnabled=document.documentElement.dataset.dkdsTauriTop==='enabled';
     let report=null;
     const hasTab=id=>opening.has(id)||[...sessions.values()].some(row=>row.tabId===id);
-    async function connect(request,apply,status,readAppendedArtifact,saveOwner,openOwnerImport){
+    async function connect(request,apply,status,readAppendedArtifact,saveOwner,openOwnerImport,readHandoffWorkspace){
       if(!experimentalEnabled)return false;
       report=status;
       const tabId=request.projectTabId;
@@ -35,7 +35,7 @@
         // A reuse request can resolve before the first native open. Only
         // that first request owns its project baseline and final callback.
         if(response.reused===true||sessions.has(label))return response;
-        const row={label,tabId,processed:null,processedImport:null,timer:null};
+        const row={label,tabId,processed:null,processedImport:null,timer:null,readHandoffWorkspace};
         const known=new Set((request.artifactSnapshot||[]).map(record=>record.id));
         let sent=null,seenRevision=request.artifactRevision;
         sessions.set(label,row);
@@ -113,7 +113,7 @@
       return hotInvoke('activity_hot_current',{label,documentToken:hotDocumentToken});
     }
     async function hotOwnerRequest(label,owner,operation,args){
-      if(!sessions.has(label)||!hotDocumentToken||owner?.sessionId!==label||
+      if((!sessions.has(label)&&!(operation==='release'&&retiredSessions.has(label)))||!hotDocumentToken||owner?.sessionId!==label||
         !['prepare','checkpoint','verify-checkpoint','release'].includes(operation))throw Error('独立窗口热更新归属无效。');
       // One client nonce, one native ticket, one exact envelope. A timed-out
       // transport may be resumed only with this same operation and scope.
@@ -143,6 +143,7 @@
           }
           if(result!==null&&result!==undefined){
             hotFlights.delete(label);
+            if(operation==='release'&&result?.state==='released')retiredSessions.delete(label);
             if(result&&typeof result.error==='string'&&Object.keys(result).length===1)throw Error(result.error);
             return result;
           }
@@ -151,9 +152,14 @@
         }
       }finally{flight.running=false;}
     }
+    function hotCandidateWorkspace(label){
+      const row=sessions.get(label);if(!row||typeof row.readHandoffWorkspace!=='function')return null;
+      return row.readHandoffWorkspace();
+    }
     async function hotCandidateStage(label,owner,checkpoint){
       if(!sessions.has(label)||!hotDocumentToken||owner?.sessionId!==label)throw Error('候选窗口归属无效。');
-      const args={label,owner,documentToken:hotDocumentToken,checkpointReceipt:checkpoint.receipt,artifactRevision:checkpoint.artifactRevision};
+      const args={label,owner,documentToken:hotDocumentToken,checkpointReceipt:checkpoint.receipt,artifactRevision:checkpoint.artifactRevision,
+        workspace:hotCandidateWorkspace(label)};
       // Stage replay is resolved natively by the exact old owner/checkpoint.
       let error;for(let i=0;i<3;i++){try{return await hotInvoke('activity_hot_candidate_stage',args);}catch(e){error=e;}}
       throw error;
@@ -165,16 +171,56 @@
     const hotCandidateStatus=candidate=>hotCandidateAction('status',candidate);
     const hotCandidateCommit=candidate=>hotCandidateAction('commit',candidate);
     const hotCandidateDiscard=candidate=>hotCandidateAction('discard',candidate);
+    async function hotCandidatePublish(oldLabel,candidate){
+      const row=sessions.get(oldLabel),status=await hotCandidateStatus(candidate);
+      if(!row||status?.state!=='publish-ack'||status.previousOwner?.sessionId!==oldLabel||
+        status.owner?.sessionId!==candidate.owner.sessionId||status.owner.documentGeneration!==candidate.owner.documentGeneration||status.owner.version!==candidate.owner.version||status.owner.tabId!==row.tabId)
+        throw Error('候选窗口尚未获得准确的发布回执。');
+      const workspace=hotCandidateWorkspace(oldLabel);
+      if(!workspace)throw Error('原工程归属快照不可用。');
+      const newLabel=status.owner.sessionId;
+      // Reserve the existing Core transfer callback for this exact candidate
+      // BEFORE the native publication enables device/data rights.
+      sessions.delete(oldLabel);row.label=newLabel;row.processed=null;row.processedImport=null;
+      sessions.set(newLabel,row);retiredSessions.set(oldLabel,row);
+      const payload={label:newLabel,ticket:candidate.ticket,documentToken:hotDocumentToken,workspace};
+      try{
+        let last;
+        for(let i=0;i<3;i++){
+          try{
+            const result=await hotInvoke('activity_hot_candidate_publish',payload);
+            if(result?.state==='published'&&result.owner?.sessionId===newLabel)return result;
+            throw Error('候选窗口原生发布回执无效。');
+          }catch(e){last=e;}
+        }
+        throw last;
+      }catch(error){
+        // An IPC error is not a failed CAS. Only reverse the reserved row
+        // after native confirms the old authority is still retained.
+        let current;
+        try{current=await hotCandidateStatus(candidate);}catch(e){throw Error('候选窗口发布未确认，保留准确归属。');}
+        if(current?.state==='published'&&current.owner?.sessionId===newLabel)return current;
+        if(current?.state==='publish-ack'){
+          sessions.delete(newLabel);row.label=oldLabel;sessions.set(oldLabel,row);retiredSessions.delete(oldLabel);
+        }
+        throw error;
+      }
+    }
+    function retireHotOriginal(oldLabel,candidate){
+      if(!hotDocumentToken||!candidate?.ticket)throw Error('原窗口退出凭证无效。');
+      return hotInvoke('activity_hot_retire_original',{label:oldLabel,ticket:candidate.ticket,documentToken:hotDocumentToken});
+    }
     async function retargetHotCandidate(oldLabel,candidate){
       const row=sessions.get(oldLabel);
       const status=await hotCandidateStatus(candidate);
+      if(!row&&sessions.has(candidate.owner.sessionId)&&status?.state==='published'&&status.previousOwner?.sessionId===oldLabel)return true;
       if(!row||status?.state!=='published'||status.owner?.sessionId!==candidate.owner.sessionId||status.owner.documentGeneration!==candidate.owner.documentGeneration||status.previousOwner?.sessionId!==oldLabel||status.owner.tabId!==row.tabId)
         throw Error('候选窗口尚未正式接管。');
       sessions.delete(oldLabel);row.label=status.owner.sessionId;row.processed=null;row.processedImport=null;sessions.set(row.label,row);
       return true;
     }
     return {
-      main:true,hotCandidateStage,hotCandidateStatus,hotCandidateCommit,hotCandidateDiscard,retargetHotCandidate,hotOwnerCurrent,hotOwnerRequest,experimentalEnabled,hasTab,hasSessions:()=>opening.size>0||sessions.size>0,connect,
+      main:true,hotCandidateWorkspace,hotCandidateStage,hotCandidateStatus,hotCandidateCommit,hotCandidateDiscard,hotCandidatePublish,retireHotOriginal,retargetHotCandidate,hotOwnerCurrent,hotOwnerRequest,experimentalEnabled,hasTab,hasSessions:()=>opening.size>0||sessions.size>0,connect,
       blockMainClose:()=>report?.('请先关闭独立窗口，让改动同步回主工程。'),
       listPluginWindows:()=>invoke('activity_window_catalog')
     };

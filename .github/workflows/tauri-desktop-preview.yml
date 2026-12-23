@@ -155,7 +155,7 @@ jobs:
   native-hot-experimental-proof:
     # Independent of ordinary startup/close smoke. Both jobs retain their
     # own strict result; a smoke failure cannot suppress this isolated proof.
-    if: github.ref == 'refs/heads/feat/tauri-rust-desktop' && github.event_name == 'push' && (contains(github.event.head_commit.message, '[tauri-plugin-hot-proof]') || contains(github.event.head_commit.message, '[tauri-top-hot-owner-proof]') || contains(github.event.head_commit.message, '[tauri-top-hot-candidate-proof]'))
+    if: github.ref == 'refs/heads/feat/tauri-rust-desktop' && github.event_name == 'push' && (contains(github.event.head_commit.message, '[tauri-plugin-hot-proof]') || contains(github.event.head_commit.message, '[tauri-top-hot-owner-proof]') || contains(github.event.head_commit.message, '[tauri-top-hot-candidate-proof]') || contains(github.event.head_commit.message, '[tauri-top-hot-registry-proof]'))
     runs-on: windows-latest
     timeout-minutes: 20
     env:
@@ -184,6 +184,9 @@ jobs:
       - name: Prove isolated synthetic TOP candidate rollback and publication
         if: always() && !cancelled() && steps.hot-proof-build.outcome == 'success' && contains(github.event.head_commit.message, '[tauri-top-hot-candidate-proof]')
         run: node scripts/prove-tauri-top-hot-candidate.cjs
+      - name: Prove authoritative TOP registry handback and project Save As/reopen
+        if: always() && !cancelled() && steps.hot-proof-build.outcome == 'success' && contains(github.event.head_commit.message, '[tauri-top-hot-registry-proof]')
+        run: node scripts/prove-tauri-top-hot-registry.cjs
   startup-order-experiment:
     if: always() && !cancelled() && needs.windows.outputs.startup-exe-sha256 != '' && needs.windows.outputs.startup-exe-artifact-id != '' && github.ref == 'refs/heads/feat/tauri-rust-desktop' && ((github.event_name == 'workflow_dispatch' && inputs.startup_order_experiment) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[startup-ab-once]')))
     needs: windows

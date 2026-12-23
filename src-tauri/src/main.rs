@@ -423,6 +423,11 @@ fn main() {
                     }
                     return;
                 }
+                if phase=="native-top-hot-registry-proof" {
+                    webview.eval(include_str!("../../scripts/smoke-tauri-top-hot-registry.js"))
+                        .expect("launch isolated authoritative TOP registry fixture");
+                    return;
+                }
                 if phase=="native-top-hot-candidate-proof" {
                     webview.eval(include_str!("../../scripts/smoke-tauri-top-hot-candidate.js"))
                         .expect("launch isolated TOP candidate fixture");
@@ -533,7 +538,7 @@ fn main() {
             activity_windows::activity_hot_result, activity_windows::activity_hot_take, activity_windows::activity_hot_reply,
             activity_windows::activity_hot_candidate_stage, activity_windows::activity_hot_candidate_ready, activity_windows::activity_hot_candidate_probe,
             activity_windows::activity_hot_candidate_take, activity_windows::activity_hot_candidate_status, activity_windows::activity_hot_candidate_commit,
-            activity_windows::activity_hot_candidate_reply, activity_windows::activity_hot_candidate_discard,
+            activity_windows::activity_hot_candidate_reply, activity_windows::activity_hot_candidate_discard, activity_windows::activity_hot_candidate_publish, activity_windows::activity_hot_retire_original, activity_windows::activity_hot_registry_event,
             activity_windows::activity_controls_inspect, activity_windows::activity_controls_take,
             activity_windows::activity_controls_reply,
             activity_windows::activity_presentation_enable, activity_windows::activity_presentation_disable, activity_windows::activity_presentation_take,

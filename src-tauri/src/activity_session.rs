@@ -64,6 +64,7 @@ pub struct Session {
     candidate_reserved: Option<String>,
     candidate: Option<crate::activity_hot_candidate::Trial>,
     retired: bool,
+    retired_ticket: Option<String>,
     persistence: String,
     bootstrap: Value,
     phase: Phase,
@@ -144,7 +145,7 @@ impl Session {
         let hot_owner=if cfg!(feature="top-ci")
             && std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true")
             && std::env::var("RUNNER_ENVIRONMENT").as_deref()==Ok("github-hosted")
-            && matches!(std::env::var("DKDS_TOP_QA_PHASE").as_deref(),Ok("native-top-hot-owner-proof"|"native-top-hot-candidate-proof"))
+            && matches!(std::env::var("DKDS_TOP_QA_PHASE").as_deref(),Ok("native-top-hot-owner-proof"|"native-top-hot-candidate-proof"|"native-top-hot-registry-proof"))
             && plugin_id=="org.dkds.fixture.nativetop" {
             match (observation_project.as_ref(),spec["version"].as_str()) {
                 (Some(project),Some(version))=>Some(crate::activity_hot_owner::Owner{
@@ -167,8 +168,11 @@ impl Session {
             "prewarm": false
         });
         limit_json(&bootstrap, BOOTSTRAP_LIMIT)?;
-        let fixture_seed=hot_owner.as_ref().filter(|_|std::env::var("DKDS_TOP_QA_PHASE").as_deref()==Ok("native-top-hot-candidate-proof")
-            &&bootstrap["artifactSnapshot"].as_array().is_some_and(Vec::is_empty)).map(|_|bootstrap.clone());
+        let fixture_seed=hot_owner.as_ref().filter(|_|{
+            let phase=std::env::var("DKDS_TOP_QA_PHASE");
+            (phase.as_deref()==Ok("native-top-hot-candidate-proof")&&bootstrap["artifactSnapshot"].as_array().is_some_and(Vec::is_empty))||
+            (phase.as_deref()==Ok("native-top-hot-registry-proof")&&bootstrap["artifactSnapshot"].is_array())
+        }).map(|_|bootstrap.clone());
         Ok(Self {
             label,
             external:None,
@@ -177,7 +181,7 @@ impl Session {
             activity_id: request.activity_id,
             tab_id: request.project_tab_id,
             plugin_id,
-            hot_owner,hot:Default::default(),fixture_seed,candidate_reserved:None,candidate:None,retired:false,
+            hot_owner,hot:Default::default(),fixture_seed,candidate_reserved:None,candidate:None,retired:false,retired_ticket:None,
             persistence,
             bootstrap,
             phase: Phase::Loading,
@@ -213,23 +217,45 @@ impl Session {
     pub fn fixture_verified(&self,ticket:&str,receipt:&str,revision:u64)->bool{
         self.candidate_reserved.as_deref()==Some(ticket)&&!self.retired&&self.hot.verified_checkpoint(receipt,revision)
     }
-    pub fn fixture_candidate_request(&self,checkpoint:&Value)->Result<OpenRequest,String>{
+    pub fn fixture_validate_workspace(&self,checkpoint:&Value,witness:&crate::activity_hot_candidate::WorkspaceWitness)->Result<(),String>{
+        let seed=self.fixture_seed.as_ref().ok_or("Fixture has no authoritative seed")?;
+        let owner=self.hot_owner.as_ref().ok_or("Fixture owner unavailable")?;
+        if witness.project_id!=owner.project_id||witness.project_tab_id!=owner.tab_id||witness.plugin_id!=owner.plugin_id||
+            witness.activity_id!=owner.activity_id||witness.artifact_revision>9_007_199_254_740_991||
+            seed["artifactRevision"].as_u64()!=Some(witness.artifact_revision)||
+            seed["artifactSnapshot"].as_array()!=Some(&witness.artifact_snapshot)||
+            &seed["project"]["plugins"][owner.plugin_id.as_str()]!=&witness.plugin_state||
+            checkpoint["pluginState"]!=witness.plugin_state||
+            self.owner_pending.is_some()||self.owner_ack!=0 {
+            return Err("Fixture authoritative workspace changed".into());
+        }
+        let encoded=serde_json::to_value(&witness.artifact_snapshot).map_err(|_|"Invalid fixture artifact snapshot")?;
+        limit_json(&encoded,BOOTSTRAP_LIMIT)?;
+        Ok(())
+    }
+    pub fn fixture_candidate_request(&self,checkpoint:&Value,workspace:Option<&crate::activity_hot_candidate::WorkspaceWitness>)->Result<OpenRequest,String>{
         let seed=self.fixture_seed.as_ref().ok_or("Fixture has no empty scoped seed")?;
         let owner=self.hot_owner.as_ref().ok_or("Fixture owner unavailable")?;
         if checkpoint["owner"]!=serde_json::to_value(owner).map_err(|_|"invalid fixture owner")?{
             return Err("Fixture checkpoint scope changed".into());
         }
         let revision=checkpoint["artifactRevision"].as_u64().ok_or("Fixture revision invalid")?;
+        let artifact_snapshot=if std::env::var("DKDS_TOP_QA_PHASE").as_deref()==Ok("native-top-hot-registry-proof"){
+            let witness=workspace.ok_or("Fixture authoritative workspace missing")?;
+            self.fixture_validate_workspace(checkpoint,witness)?;
+            witness.artifact_snapshot.clone()
+        }else{vec![]};
         let mut project=seed["project"].clone();
         let plugins=project["plugins"].as_object_mut().ok_or("Fixture plugin namespace invalid")?;
         plugins.insert(owner.plugin_id.clone(),checkpoint["pluginState"].clone());
         Ok(OpenRequest{activity_id:owner.activity_id.clone(),project_tab_id:owner.tab_id.clone(),
             title:seed["title"].as_str().unwrap_or("Fixture").to_owned(),project,
-            artifact_snapshot:Some(vec![]),artifact_revision:revision})
+            artifact_snapshot:Some(artifact_snapshot),artifact_revision:revision})
     }
     pub fn reserve_candidate(&mut self,ticket:&str){self.candidate_reserved=Some(ticket.to_owned());}
     pub fn clear_candidate_reservation(&mut self,ticket:&str){if self.candidate_reserved.as_deref()==Some(ticket){self.candidate_reserved=None;}}
-    pub fn retire_exact(&mut self,ticket:&str){self.clear_candidate_reservation(ticket);self.retired=true;}
+    pub fn retire_exact(&mut self,ticket:&str){self.clear_candidate_reservation(ticket);self.retired=true;self.retired_ticket=Some(ticket.to_owned());}
+    pub fn can_retire_exact(&self,ticket:&str)->bool{self.retired&&self.retired_ticket.as_deref()==Some(ticket)&&!self.hot.blocked()}
     pub fn attach_candidate(&mut self,trial:crate::activity_hot_candidate::Trial)->Result<(),String>{
         if self.hot_owner.as_ref()!=Some(&trial.descriptor.owner)||self.phase!=Phase::Loading{
             return Err("Candidate native bootstrap owner mismatch".into());
@@ -589,6 +615,29 @@ mod tests {
             artifact_delta: Some(json!({"upserts": [], "removedIds": if removed {vec!["previous"]} else {vec![]} })),
             final_: true,
         }
+    }
+    #[test]
+    fn authoritative_fixture_rejects_missing_or_changed_owner_rows(){
+        use crate::activity_hot_owner::Owner;
+        use crate::activity_hot_candidate::WorkspaceWitness;
+        let mut session=sample();
+        let owner=Owner{plugin_id:"builtin.pulse".into(),owner_id:"tab-1".into(),project_id:"p".into(),
+            tab_id:"tab-1".into(),activity_id:"pulse".into(),session_id:"dkds-top-001".into(),
+            document_generation:"generation".into(),version:"1.0.0".into()};
+        session.hot_owner=Some(owner.clone());
+        let prior=json!({"id":"prior","x":[0,1],"y":[31,32]});
+        session.fixture_seed=Some(json!({"artifactRevision":7,"artifactSnapshot":[prior],
+            "project":{"plugins":{"builtin.pulse":{"qa":{"value":1}}}}}));
+        let checkpoint=json!({"owner":owner,"pluginState":{"qa":{"value":1}},"artifactRevision":1});
+        let witness=WorkspaceWitness{project_id:"p".into(),project_tab_id:"tab-1".into(),plugin_id:"builtin.pulse".into(),
+            activity_id:"pulse".into(),artifact_revision:7,artifact_snapshot:vec![prior],plugin_state:json!({"qa":{"value":1}})};
+        assert!(session.fixture_validate_workspace(&checkpoint,&witness).is_ok());
+        let mut changed=witness.clone();changed.artifact_snapshot.clear();
+        assert!(session.fixture_validate_workspace(&checkpoint,&changed).is_err());
+        let mut changed=witness.clone();changed.artifact_revision+=1;
+        assert!(session.fixture_validate_workspace(&checkpoint,&changed).is_err());
+        let mut changed=witness;changed.plugin_state=json!({"qa":{"value":2}});
+        assert!(session.fixture_validate_workspace(&checkpoint,&changed).is_err());
     }
     #[test]
     fn cooperative_hot_lease_blocks_close_and_regular_checkpoint_without_stopping() {

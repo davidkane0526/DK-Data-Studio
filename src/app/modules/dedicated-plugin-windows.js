@@ -135,6 +135,19 @@ async function openTauriActivityWindow(host,tab,activityId){
     const candidate=artifactStore.listMetadata({includeTransient:false}).find(row=>!known.has(row.id));
     return {revision,artifact:candidate?artifactStore.get(candidate.id):null};
   }:null;
+  // The live owner callback stays bound to the original tab/store, never
+  // whichever sibling happens to be selected later. The fixture handoff
+  // rechecks this exact snapshot immediately before native publication.
+  const readHandoffWorkspace=()=>{
+    if(!stillBound()||!live)throw new Error('原工程已更换或不支持独立窗口热更新。');
+    const artifactRevision=Number(artifactStore.revision?.()||0);
+    const artifactSnapshot=artifactStore.list({includeTransient:true});
+    const pluginState=readPluginState();
+    if(!stillBound()||Number(artifactStore.revision?.()||0)!==artifactRevision)
+      throw new Error('原工程数据在热更新读取期间变化。');
+    return {projectId,projectTabId:tab.id,pluginId,activityId,artifactRevision,
+      artifactSnapshot:cloneAuxSnapshot(artifactSnapshot),pluginState:pluginState===undefined?null:cloneAuxSnapshot(pluginState)};
+  };
   return host.connect({
     activityId,projectTabId:tab.id,title:tab.title,project,
     artifactSnapshot:live?artifactStore.list({includeTransient:true}):null,
@@ -147,7 +160,7 @@ async function openTauriActivityWindow(host,tab,activityId){
     if(!stillBound()||tab!==activeProjectTab())return false;
     openImportWorkbench({mode:'scoped',consumerId:pluginId,consumerLabel:scope.label,consumerIcon:scope.icon,accepts:scope.accepts,targets:[pluginId]});
     return !!$('#importPanel')&&!$('#importPanel').classList.contains('hidden');
-  });
+  },readHandoffWorkspace);
 }
 
 async function openPluginActivityWindow(activityId){

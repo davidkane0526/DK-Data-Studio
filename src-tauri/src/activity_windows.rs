@@ -284,7 +284,10 @@ pub fn activity_hot_reply(window:WebviewWindow,windows:State<'_,ActivityWindows>
 fn candidate_fixture_enabled()->bool{
     cfg!(all(windows,feature="top-ci"))&&std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true")&&
         std::env::var("RUNNER_ENVIRONMENT").as_deref()==Ok("github-hosted")&&
-        std::env::var("DKDS_TOP_QA_PHASE").as_deref()==Ok("native-top-hot-candidate-proof")
+        matches!(std::env::var("DKDS_TOP_QA_PHASE").as_deref(),Ok("native-top-hot-candidate-proof"|"native-top-hot-registry-proof"))
+}
+fn candidate_registry_fixture()->bool{
+    candidate_fixture_enabled()&&std::env::var("DKDS_TOP_QA_PHASE").as_deref()==Ok("native-top-hot-registry-proof")
 }
 #[cfg(all(windows,feature="top-ci"))]
 fn candidate_builtins()->std::collections::BTreeSet<String>{
@@ -293,7 +296,7 @@ fn candidate_builtins()->std::collections::BTreeSet<String>{
 #[tauri::command]
 pub async fn activity_hot_candidate_stage(app:AppHandle,window:WebviewWindow,windows:State<'_,ActivityWindows>,
     installed:State<'_,crate::plugin_install::InstalledPlugins>,label:String,document_token:String,owner:crate::activity_hot_owner::Owner,
-    checkpoint_receipt:String,artifact_revision:u64)->Result<Value,String>{
+    checkpoint_receipt:String,artifact_revision:u64,workspace:Option<crate::activity_hot_candidate::WorkspaceWitness>)->Result<Value,String>{
     local_main(&window)?;
     #[cfg(all(windows,feature="top-ci"))]
     {
@@ -304,9 +307,17 @@ pub async fn activity_hot_candidate_stage(app:AppHandle,window:WebviewWindow,win
         }
         if let Some(existing)=windows.hot_main(&document_token,||{
             let slot=windows.lock()?;
-            Ok(slot.values().filter_map(Session::candidate_trial).find(|trial|trial.staged()&&
+            let existing=slot.values().filter_map(Session::candidate_trial).find(|trial|trial.staged()&&
                 trial.descriptor.previous_owner==owner&&trial.descriptor.checkpoint["receipt"].as_str()==Some(checkpoint_receipt.as_str())&&
-                trial.descriptor.checkpoint["artifactRevision"].as_u64()==Some(artifact_revision)).map(|trial|trial.status()))
+                trial.descriptor.checkpoint["artifactRevision"].as_u64()==Some(artifact_revision));
+            if let Some(trial)=existing{
+                if candidate_registry_fixture(){
+                    slot.get(&label).ok_or("Old TOP owner missing")?.fixture_validate_workspace(&trial.descriptor.checkpoint,
+                        workspace.as_ref().ok_or("Fixture authoritative workspace missing")?)?;
+                }
+                return Ok(Some(trial.status()));
+            }
+            Ok(None)
         })?{return Ok(existing);}
         let mut profile=[0_u8;16];getrandom::fill(&mut profile).map_err(|_|"Candidate profile ID unavailable")?;
         let root=crate::plugin_stage_ipc::installed_dir(&app)?;
@@ -320,7 +331,7 @@ pub async fn activity_hot_candidate_stage(app:AppHandle,window:WebviewWindow,win
             let old=child_session(&label,&mut slot)?;
             if old.hot_owner_identity().as_ref()!=Some(&owner){return Err("Old TOP owner changed".into());}
             let checkpoint=old.fixture_checkpoint(&checkpoint_receipt,artifact_revision).ok_or("Exact old checkpoint unavailable")?;
-            let request=old.fixture_candidate_request(&checkpoint)?;
+            let request=old.fixture_candidate_request(&checkpoint,workspace.as_ref())?;
             let new_label=format!("{LABEL_PREFIX}{}",token()?);
             let grant=format!("{}{}",token()?,&token()?[..16]);
             let (ticket,digest,external)=installed.top_fixture_begin(&root,&builtins,next,&owner.version,grant)?;
@@ -368,7 +379,7 @@ pub async fn activity_hot_candidate_stage(app:AppHandle,window:WebviewWindow,win
         return Ok(status);
     }
     #[cfg(not(all(windows,feature="top-ci")))]
-    {let _=(app,windows,installed,label,document_token,owner,checkpoint_receipt,artifact_revision);Err("Native candidate fixture disabled".into())}
+    {let _=(app,windows,installed,label,document_token,owner,checkpoint_receipt,artifact_revision,workspace);Err("Native candidate fixture disabled".into())}
 }
 #[tauri::command]
 pub fn activity_hot_candidate_ready(window:WebviewWindow,windows:State<'_,ActivityWindows>,
@@ -455,6 +466,9 @@ pub fn activity_hot_candidate_reply(app:AppHandle,window:WebviewWindow,windows:S
         if trial.phase==Phase::CommitAck{trial.reserve_publish()?;return Ok(false);}
         if trial.phase==Phase::Published{return Ok(true);}
         if trial.phase!=Phase::PublishAck{return Ok(false);}
+        // Registry fixture: local publish approval is NOT live authority yet.
+        // The bound main callback must first rekey and attest current data.
+        if candidate_registry_fixture(){return Ok(false);}
         let old=trial.descriptor.previous_owner.clone();
         let revision=trial.descriptor.checkpoint["artifactRevision"].as_u64().ok_or("Missing artifact revision")?;
         if !slot.get(&old.session_id).is_some_and(|s|s.hot_owner_identity().as_ref()==Some(&old)&&s.fixture_verified(&ticket,&checkpoint_receipt,revision)){
@@ -472,6 +486,73 @@ pub fn activity_hot_candidate_reply(app:AppHandle,window:WebviewWindow,windows:S
     }
     #[cfg(not(all(windows,feature="top-ci")))]
     {let _=(app,windows,installed,ticket,owner,operation,checkpoint_receipt,ok);Err("Native candidate fixture disabled".into())}
+}
+#[tauri::command]
+pub fn activity_hot_candidate_publish(app:AppHandle,window:WebviewWindow,windows:State<'_,ActivityWindows>,
+    installed:State<'_,crate::plugin_install::InstalledPlugins>,label:String,document_token:String,ticket:String,
+    workspace:crate::activity_hot_candidate::WorkspaceWitness)->Result<Value,String>{
+    local_main(&window)?;
+    #[cfg(all(windows,feature="top-ci"))]
+    {
+        use crate::activity_hot_candidate::Phase;
+        if !candidate_registry_fixture(){return Err("Authoritative registry fixture disabled".into());}
+        let (status,old_label)=windows.hot_main(&document_token,||{
+            let mut slot=windows.lock()?;
+            let trial=slot.get(&label).and_then(Session::candidate_trial).filter(|t|t.descriptor.ticket==ticket)
+                .ok_or("Native candidate ticket stale")?;
+            if trial.phase==Phase::Published{return Ok((trial.status(),None));}
+            if trial.phase!=Phase::PublishAck||!trial.isolation_proven{return Err("Candidate local publication not acknowledged".into());}
+            let old=trial.descriptor.previous_owner.clone();
+            let receipt=trial.descriptor.checkpoint["receipt"].as_str().ok_or("Missing checkpoint")?;
+            let revision=trial.descriptor.checkpoint["artifactRevision"].as_u64().ok_or("Missing artifact revision")?;
+            let old_session=slot.get(&old.session_id).filter(|s|s.hot_owner_identity().as_ref()==Some(&old)&&s.fixture_verified(&ticket,receipt,revision))
+                .ok_or("Exact old owner checkpoint changed before registry publication")?;
+            old_session.fixture_validate_workspace(&trial.descriptor.checkpoint,&workspace)?;
+            // Main has rebound the exact original transfer callback; native
+            // commits the durable selector only now, never on child ACK alone.
+            installed.top_fixture_finish(&crate::plugin_stage_ipc::installed_dir(&app)?,&candidate_builtins(),&ticket,true)?;
+            slot.get_mut(&old.session_id).expect("validated original owner").retire_exact(&ticket);
+            let candidate=slot.get_mut(&label).expect("validated candidate");
+            assert!(candidate.publish_candidate());
+            Ok((candidate.candidate_trial().expect("published candidate").status(),Some(old.session_id)))
+        })?;
+        if let Some(old)=old_label{
+            if let Some(original)=app.get_webview_window(&old){let _=original.hide();}
+            if let Some(candidate)=app.get_webview_window(&label){let _=candidate.show();}
+        }
+        return Ok(status);
+    }
+    #[cfg(not(all(windows,feature="top-ci")))]
+    {let _=(app,windows,installed,label,document_token,ticket,workspace);Err("Authoritative registry fixture disabled".into())}
+}
+#[tauri::command]
+pub fn activity_hot_registry_event(window:WebviewWindow,windows:State<'_,ActivityWindows>,message:String)->Result<(),String>{
+    local_child(&window)?;
+    if !candidate_registry_fixture()||message.len()>512||message.chars().any(char::is_control){return Err("Registry fixture event invalid".into());}
+    let mut slot=windows.lock()?;
+    let session=child_session(window.label(),&mut slot)?;
+    if session.hot_owner_identity().is_none_or(|owner|owner.plugin_id!="org.dkds.fixture.nativetop"){
+        return Err("Registry fixture event owner invalid".into());
+    }
+    println!("DKDS_HOT_REGISTRY_CHILD {message}");Ok(())
+}
+#[tauri::command]
+pub fn activity_hot_retire_original(app:AppHandle,window:WebviewWindow,windows:State<'_,ActivityWindows>,
+    label:String,document_token:String,ticket:String)->Result<bool,String>{
+    local_main(&window)?;
+    if !candidate_registry_fixture(){return Err("Authoritative registry fixture disabled".into());}
+    let child=windows.hot_main(&document_token,||{
+        let slot=windows.lock()?;
+        if !slot.get(&label).is_some_and(|session|session.can_retire_exact(&ticket)){
+            return Err("Original owner retirement not acknowledged".into());
+        }
+        let child=app.get_webview_window(&label).ok_or("Original owner window absent")?;
+        local_child(&child)?;Ok(child)
+    })?;
+    // Normal native CloseRequested. The retired synthetic owner has already
+    // released its cooperative lease, cannot touch device/data rights, and
+    // its exact checkpoint was transferred; never close an active old owner.
+    child.close().map_err(|e|e.to_string())?;Ok(true)
 }
 #[tauri::command]
 pub fn activity_hot_candidate_discard(app:AppHandle,window:WebviewWindow,windows:State<'_,ActivityWindows>,

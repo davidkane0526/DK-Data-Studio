@@ -6,6 +6,15 @@ use crate::activity_hot_owner::Owner;
 use serde::{Deserialize,Serialize};
 use serde_json::{json,Value};
 
+// Current authoritative main tab witness, not child-supplied data. In
+// the first registry fixture the native initial snapshot must still match
+// exactly; a changed artifact epoch defers rather than losing data.
+#[derive(Clone,Debug,Deserialize)]
+#[serde(rename_all="camelCase",deny_unknown_fields)]
+pub struct WorkspaceWitness {
+    pub project_id:String,pub project_tab_id:String,pub plugin_id:String,pub activity_id:String,
+    pub artifact_revision:u64,pub artifact_snapshot:Vec<Value>,pub plugin_state:Value,
+}
 #[derive(Clone,Debug,Serialize)]
 #[serde(rename_all="camelCase")]
 pub struct Descriptor {

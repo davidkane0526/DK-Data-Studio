@@ -519,3 +519,39 @@ test('retarget live owner polling only after exact candidate publication',async(
  published=true;assert.equal(await host.retargetHotCandidate('old',candidate),true);
  await poll();assert.deepEqual(labels,['old','new']);assert.equal(host.hasTab('tab'),true);
 });
+
+test('authoritative main owner rekeys BEFORE native publication and restores exact callback on known failure',async()=>{
+ const old={sessionId:'old',tabId:'tab',projectId:'p',pluginId:'plugin',activityId:'activity'};
+ const candidate={owner:{...old,sessionId:'new',documentGeneration:'g2'},ticket:'candidate-ticket'};
+ const workspace={projectId:'p',projectTabId:'tab',pluginId:'plugin',activityId:'activity',artifactRevision:7,
+  artifactSnapshot:[{id:'existing',x:[0],y:[31]}],pluginState:{qa:{value:1}}};
+ const labels=[],payloads=[];let published=false,fail=true,polls;
+ const {host,poll}=fixture('/src/index.html',async(name,args)=>{
+  if(name==='activity_window_open')return {label:'old',reused:false};
+  if(name==='activity_hot_main_scope')return 'doc';
+  if(name==='activity_hot_current')return {owner:old,checkpointIdle:true};
+  if(name==='activity_hot_candidate_stage'){assert.deepEqual(json(args.workspace),workspace);return candidate;}
+  if(name==='activity_hot_candidate_status')return {state:published?'published':'publish-ack',...candidate,previousOwner:old};
+  if(name==='activity_hot_candidate_publish'){
+    payloads.push(json(args));await polls(); // owner polling already moved before native grant
+    if(fail)throw Error('known fixture publication failure');
+    published=true;return {state:'published',...candidate,previousOwner:old};
+  }
+  if(name==='activity_window_take_snapshot'){labels.push(args.label);return {state:'open'};}
+  if(name==='activity_hot_request')return 'release-ticket';
+  if(name==='activity_hot_result')return {state:'released'};
+ },{enabled:true});
+ polls=poll;
+ await host.connect({projectTabId:'tab'},()=>true,()=>{},null,null,null,()=>workspace);
+ await host.hotOwnerCurrent('old');
+ assert.deepEqual(json(await host.hotCandidateStage('old',old,{receipt:'r',artifactRevision:1})),candidate);
+ await assert.rejects(host.hotCandidatePublish('old',candidate),/known fixture publication failure/);
+ assert.ok(labels.every(label=>label==='new'));
+ await poll();assert.equal(labels.at(-1),'old');
+ fail=false;
+ assert.equal((await host.hotCandidatePublish('old',candidate)).state,'published');
+ assert.equal(labels.at(-1),'new');
+ assert.ok(payloads.every(args=>JSON.stringify(args.workspace)===JSON.stringify(workspace)));
+ assert.equal((await host.hotOwnerRequest('old',old,'release',{owner:old,leaseId:'lease'})).state,'released');
+ assert.equal(host.hasTab('tab'),true);
+});

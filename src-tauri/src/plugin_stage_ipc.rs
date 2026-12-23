@@ -210,7 +210,7 @@ pub fn seed_ci_zip(app:&AppHandle) -> Result<(),Box<dyn std::error::Error>> {
             state.removal(&dir,id,&known,Some(&meta.sha256))?;
         }
         #[cfg(windows)]
-        "native-top-hot-owner-proof" | "native-top-hot-candidate-proof" if std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true")
+        "native-top-hot-owner-proof" | "native-top-hot-candidate-proof" | "native-top-hot-registry-proof" if std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true")
             && std::env::var("RUNNER_ENVIRONMENT").as_deref()==Ok("github-hosted")
             && app.config().identifier=="com.dk.datastudio.tauripreview" => {
             let candidate=fixture(include_str!("../../tests/fixtures/tauri-format2-hot-owner-sample.b64"))?;
