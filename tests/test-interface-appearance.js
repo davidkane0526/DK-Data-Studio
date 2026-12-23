@@ -67,6 +67,13 @@ async function settingsTest(){
       global.__DKDS_HOST_KIND__=kind;assert.equal(installInterfaceAppearance().available,false);
     }
     global.__DKDS_HOST_KIND__='desktop';window.electronAPI.interfaceLayout=bridge;
+    window.electronAPI.interfaceLayout={...bridge,request:async(action,value)=>{
+      if(action==='project'&&value.uiScale>1.2)throw 'INTERFACE_WINDOW_TOO_SMALL:120';
+      return bridge.request(action,value);
+    }};
+    const limited=installInterfaceAppearance();await limited.ready;
+    await assert.rejects(limited.open().preview({percent:125,density:'default'}),/最高支持 120%。请放大最小的窗口/);
+    window.electronAPI.interfaceLayout=bridge;
     const rows=installTableRows(),controller=installInterfaceAppearance(rows);
     await controller.ready;
     const form=controller.open(),draft={percent:125,density:'compact'};

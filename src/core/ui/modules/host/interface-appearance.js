@@ -13,6 +13,8 @@ function describeError(error,en){
   const message=String(error?.message||error);
   if(message.includes('INTERFACE_WINDOW_TOO_SMALL')){
     const max=/INTERFACE_WINDOW_TOO_SMALL:(\d{3})/.exec(message)?.[1];
+    if(max&&globalThis.__DKDS_HOST_KIND__!=='mobile')return en?`Open windows support up to ${max}%. Enlarge the smallest window or choose a lower scale.`:
+      `已打开的窗口最高支持 ${max}%。请放大最小的窗口或调低缩放比例。`;
     if(max)return en?`This window supports up to ${max}%. Choose a lower scale or rotate the device.`:
       `当前窗口最高支持 ${max}%。请调低缩放比例或旋转设备。`;
     return en?'Enlarge the app windows or select a lower scale.':'窗口过小，请放大窗口或调低缩放比例。';

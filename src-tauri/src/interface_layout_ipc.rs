@@ -91,9 +91,11 @@ fn authorized(window: &WebviewWindow) -> bool {
 }
 fn alive(app: &AppHandle, label: &str) -> Option<WebviewWindow> { app.get_webview_window(label).filter(authorized) }
 
-fn too_small(width: u32, height: u32, factor: f64, scale: f64) -> bool {
-    let real=factor*scale;
-    scale>1.0 && (f64::from(width)/real<600.0 || f64::from(height)/real<360.0)
+// Highest whole percentage that still leaves the page 600 x 360. A window that
+// is already smaller at 100% keeps 100%.
+fn highest_percent(width: u32, height: u32, factor: f64) -> u32 {
+    let fit=(f64::from(width)/factor/600.0).min(f64::from(height)/factor/360.0);
+    (fit*100.0+1e-6).floor().clamp(100.0,150.0) as u32
 }
 
 async fn exchange(app: &AppHandle, label: &str, phase: Phase, value: Profile) -> Result<(),String> {
@@ -162,13 +164,15 @@ async fn request(window: WebviewWindow, action: Action, value: Profile) -> Resul
         (value,labels,rows.active)
     };
     if action==Action::Project {
+        let mut highest=150;
         for name in &labels {
             let Some(row)=alive(&app,name) else { continue; };
             if row.is_minimized().unwrap_or(false) { continue; }
             if let (Ok(size),Ok(factor))=(row.inner_size(),row.scale_factor()) {
-                if too_small(size.width,size.height,factor,value.ui_scale) { return Err("INTERFACE_WINDOW_TOO_SMALL".into()); }
+                highest=highest.min(highest_percent(size.width,size.height,factor));
             }
         }
+        if (value.ui_scale*100.0).round() as u32>highest { return Err(format!("INTERFACE_WINDOW_TOO_SMALL:{highest}")); }
     }
     if let Err(error)=project(&app,&labels,value).await {
         // Restore every surviving window, even when one page has stopped.
@@ -225,12 +229,12 @@ mod tests {
     }
     #[test]
     fn magnified_windows_keep_the_minimum_page_size_on_any_monitor() {
-        assert!(!too_small(1200,760,1.0,1.5));
-        assert!(!too_small(1800,1140,1.5,1.5));
-        assert!(too_small(1200,760,1.5,1.5));
-        assert!(too_small(1200,500,1.0,1.5));
-        assert!(!too_small(400,300,1.0,1.0));
-        assert!(!too_small(400,300,1.0,0.8));
+        assert_eq!(highest_percent(1200,760,1.0),150);
+        assert_eq!(highest_percent(1800,1140,1.5),150);
+        assert_eq!(highest_percent(1200,760,1.5),133);
+        assert_eq!(highest_percent(1200,500,1.0),138);
+        assert_eq!(highest_percent(750,900,1.0),125);
+        assert_eq!(highest_percent(400,300,1.0),100);
     }
     #[test]
     fn a_message_is_taken_once_and_answered_only_by_its_own_window() {
