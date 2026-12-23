@@ -1,6 +1,6 @@
 (() => {
   'use strict';
-  function mount({ctx,dom,connectivity,esc,fmt,$,setText,setBusy,show,hide}){
+  function mount({ctx,dom,connectivity,esc,fmt,$,setText,setBusy,show,hide,hot={blocked:()=>false,run:fn=>fn()}}){
     const basename=value=>String(value||'').replaceAll('\\','/').split('/').filter(Boolean).pop()||'remote.dat';
     const parentPath=value=>String(value||'').replaceAll('\\','/').replace(/^\/+|\/+$/g,'').split('/').slice(0,-1).join('/');
     const prefsKey='dkds.smb.browser.v1';
@@ -58,7 +58,7 @@
       setText('#dksmbFootNote','在 Windows 窗口中输入 \\\\服务器\\共享，也可选择已连接的映射网络驱动器。使用系统 SMB 登录。');
     }
     let nativeFolder='';
-    async function refreshShares(){
+    async function refreshShares(){return hot.run(async()=>{
       if(nativeSmbPicker){
         const chosen=await connectivity.smb.pickFolder();
         if(!chosen)return;
@@ -67,12 +67,12 @@
         servers=[{address:chosen.server,name:chosen.server}];renderSmbNav();await refreshSmb();return;
       }
       const c=connection();if(!c.server)throw new Error('请输入 SMB 服务器地址。');persistSmb();shares=await connectivity.smb.listShares(c)||[];renderSmbNav();ctx.status.set(`SMB：发现 ${shares.length} 个共享。`);
-    }
-    async function refreshSmb(){
+    });}
+    async function refreshSmb(){return hot.run(async()=>{
       const c=connection();if(!c.server||!c.share)throw new Error('请先选择服务器和共享。');persistSmb();smbBusy=true;renderSmbFiles();try{smbEntries=await connectivity.smb.list(c,smbPath)||[];selectedPaths=new Set([...selectedPaths].filter(path=>smbEntries.some(row=>row.path===path)));}finally{smbBusy=false;renderSmbFiles();}
-    }
-    async function discover(){const found=await connectivity.smb.discover()||[];servers=(Array.isArray(found)?found:[]).map(row=>typeof row==='string'?{name:row,address:row}:{name:String(row.name||row.address||''),address:String(row.address||row.name||'')}).filter(row=>row.address);renderSmbNav();ctx.status.set(`SMB：扫描到 ${servers.length} 台设备。`);}
-    function openSmb(mode='auto'){smbMode=mode==='auto'?'auto':'data';selectedPaths.clear();show(smbOverlay);dom.frame(()=>smbMove.clamp({persist:false}));renderSmbNav();renderSmbFiles();if(connection().server&&connection().share)void refreshSmb().catch(err=>ctx.status.set(`SMB：${err.message}`));}
+    });}
+    async function discover(){return hot.run(async()=>{const found=await connectivity.smb.discover()||[];servers=(Array.isArray(found)?found:[]).map(row=>typeof row==='string'?{name:row,address:row}:{name:String(row.name||row.address||''),address:String(row.address||row.name||'')}).filter(row=>row.address);renderSmbNav();ctx.status.set(`SMB：扫描到 ${servers.length} 台设备。`);});}
+    function openSmb(mode='auto'){if(hot.blocked())return false;smbMode=mode==='auto'?'auto':'data';selectedPaths.clear();show(smbOverlay);dom.frame(()=>smbMove.clamp({persist:false}));renderSmbNav();renderSmbFiles();if(connection().server&&connection().share)void refreshSmb().catch(err=>ctx.status.set(`SMB：${err.message}`));}
     function closeSmb(){hide(smbOverlay);}
     dom.on($('#dksmbClose'),'click',closeSmb);dom.on($('#dksmbCancel'),'click',closeSmb);dom.on(smbOverlay,'click',event=>{if(event.target===smbOverlay)closeSmb();});
     dom.on($('#dksmbDiscover'),'click',()=>{ctx.status.set('SMB：正在扫描局域网设备…');return setBusy('#dksmbDiscover',discover,'扫描中').catch(err=>ctx.status.set(`SMB 扫描失败：${err.message}`));});
@@ -104,7 +104,8 @@
       ctx.data.importWorkbench.open({files,source:'smb'});closeSmb();ctx.status.set(`已将 ${files.length} 个 SMB 文件送入导入工作台。`);
     }).catch(err=>ctx.status.set(`SMB 读取失败：${err.message}`)));
 
-    return Object.freeze({openSmb,dispose:()=>smbOverlay.remove()});
+    function hotUpdateIdle(){if(smbBusy||!smbOverlay.classList.contains('hidden')||$('#dksmbPassword')?.value)return false;if(nativeSmbPicker)return true;const saved=loadPrefs(),c=connection();return ['server','share','domain','username'].every(id=>String(c[id]||'')===String(saved.guest&&['domain','username'].includes(id)?'':saved[id]||''))&&!!$('#dksmbGuest').checked===!!saved.guest;}
+    return Object.freeze({openSmb,hotUpdateIdle,dispose:()=>smbOverlay.remove()});
   }
   window.DKDSPluginModules.define('builtin.connectivity-center','smbPanel',Object.freeze({mount}),{replace:true});
 })();

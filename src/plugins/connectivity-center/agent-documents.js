@@ -54,23 +54,23 @@
         <button type="button" id="dkaiUploadPdf" title="选择本机 PDF、图片、CSV 或 TXT">上传文件</button>`;
   // One active File, one project mount, one provider target. Follow-up is
   // explicit on every request and never enters automatic Agent history.
-  function mount({dom,$,esc,fmt,agent,aiWorkspace,openSession,busy,setBusy,hasRefs,hideMentions,append,resume}){
+  function mount({dom,$,esc,fmt,agent,aiWorkspace,openSession,busy,setBusy,hasRefs,hideMentions,append,resume,operation=fn=>fn}){
     const message=(sel,value)=>{$(sel).textContent=String(value??'');};
     const show=(sel,visible)=>$(sel).classList.toggle('hidden',!visible);
     const status=value=>message('#dkaiPdfStatus',value);
     const feedback=value=>message('#dkaiDocFeedback',value);
     const on=(selector,event,fn)=>dom.on($(selector),event,fn);
-    const click=(selector,fn)=>on(selector,'click',e=>{if(e.isTrusted)fn(e);});
+    const click=(selector,fn)=>on(selector,'click',e=>{if(e.isTrusted)return fn(e);});
     const initialHint=$('#dkaiChatHint').textContent;
     const pageImage=part=>part?.source==='pdf-page-image';
     let previous,draftChanged=false,pendingPicker,attachment,request,reading=0,view,imageView,previewUrl,searchTerm='',tables=[],prior,excerpt,selection;
     const answers=new Map();
     const advanced=agent.renderAdvancedControls?.($('#dkaiAdvanced'),{
-      saveResult:async file=>{
+      saveResult:operation(async file=>{
         const row=answers.get(file.responseId);
         if(!row)throw Error('找不到原始输入版本，请在当前工程重新生成。');
         return row.transfer.saveResult({...file,...row.evidence});
-      }
+      })
     });
     function handles(){return !!(pendingPicker||attachment||request||advanced?.options()?.active);}
     function targetKey(){
@@ -438,7 +438,7 @@
         receipt:(result.coverage?.kind==='provider-preview'?'仅文件预览（至多 1,000 行） · ':'')+'已取回云端结果 · '+row.evidence.provider+' · '+row.evidence.model+' · AI 生成，非实测',
         save:()=>row.transfer.saveResult({...row.evidence,text:result.text})});
     }
-    return Object.freeze({handles,send,reset,targetChanged,present,hasAttachment:()=>!!attachment,
+    return Object.freeze({handles,send,reset,targetChanged,present,hasAttachment:()=>!!attachment,hotUpdateIdle:()=>!handles()&&!previous&&!draftChanged&&!pendingPicker&&!attachment&&!request&&!view&&!imageView&&!previewUrl&&!prior&&!excerpt&&!selection&&!answers.size,
       meter:result=>advanced?.present?.(result),dispose(){reset({project:true});advanced?.dispose?.();}});
   }
   window.DKDSPluginModules.define('builtin.connectivity-center','agentDocuments',Object.freeze({mount,panel,chip,picker}),{replace:true});

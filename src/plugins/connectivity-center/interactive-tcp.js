@@ -2,7 +2,7 @@
  'use strict';
  // One TCP session shared by the communication panel and one controlling workspace at a time.
  // It knows no instrument protocol.
- function createInteractiveTcp(tcp, changed, hotTransport=null) { 
+ function createInteractiveTcp(tcp, changed, hotTransport=null, admission=()=>true) { 
    let session=null,opening=null,closing=null,exchangeBusy=false; 
    let hotPhase=hotTransport?.staged===true?'staged':'live',held=null,candidate=null;
    const keys=['pluginId','ownerId','projectId','tabId','activityId','sessionId','documentGeneration','version'];
@@ -13,7 +13,7 @@
    const sameJson=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
    const copy=v=>v===null?null:JSON.parse(JSON.stringify(v));
    function admitted(){
-     if(hotPhase!=='live'||(candidate&&hotTransport?.isPublished?.(candidate)!==true))throw Error('TCP owner is staged, held or retired for hot update.');
+     if(admission()!==true||hotPhase!=='live'||(candidate&&hotTransport?.isPublished?.(candidate)!==true))throw Error('TCP owner is staged, held or retired for hot update.');
    }
    const current=()=>session?{...session,settings:{...session.settings}}:null; 
    const notify=(event,detail=current())=>changed(event,detail); 
@@ -82,12 +82,12 @@
    async function dispose(){ 
      // A held old renderer or staged candidate must not close the retained
      // native socket during teardown. Ordinary live dispose is unchanged.
-     if(hotPhase!=='live'||candidate&&hotTransport?.isPublished?.(candidate)!==true)return false;
+     if(admission()!==true||hotPhase!=='live'||candidate&&hotTransport?.isPublished?.(candidate)!==true)return false;
      if(opening){try{await opening;}catch{}} 
      return close({force:true}); 
    } 
   
-   const normal={open,current,claim,release,close,exchange,dispose};
+   const normal={open,current,claim,release,close,exchange,dispose,isIdle:()=>!session&&!opening&&!closing&&!exchangeBusy};
    if(!hotTransport)return normal;
    // Optional native-authenticated cooperative contract, currently fixture
    // only. No product caller supplies it. The actual native admission lease

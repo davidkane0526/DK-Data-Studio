@@ -110,4 +110,39 @@ function runtimeFacade(host,pluginId,version,isCurrent=()=>true){
   readCandidate:()=>null,isPublished:()=>false
  });
 }
-module.exports=Object.freeze({sourceLease,verifySourceConnection,verifyCandidateConnection,runtimeFacade});
+// Foundation connectivity has no target socket in the first production
+// handoff. Native reserves zero-resource admission before dispatching prepare.
+const connectivityId='builtin.connectivity-center';
+const resourceKeys=Object.freeze(['tcpSessions','tcpOperations','smbOperations','mcpServers','mcpClients','mcpRequests','aiRequests','other']);
+const providerValid=p=>p?.pluginId===connectivityId&&str(p.version);
+const sameProvider=(a,b)=>providerValid(a)&&providerValid(b)&&a.pluginId===b.pluginId&&a.version===b.version;
+function validIdle(w,owner,provider){
+ return !!w&&w.schema===1&&sameOwner(w.owner,owner)&&sameProvider(w.provider,provider)&&str(w.leaseId)&&
+ (str(w.resourceEpoch)||Number.isSafeInteger(w.resourceEpoch)&&w.resourceEpoch>=0)&&!!w.counts&&Object.keys(w.counts).length===resourceKeys.length&&resourceKeys.every(k=>Object.hasOwn(w.counts,k)&&w.counts[k]===0);
+}
+function connectivityNative(host,owner,provider){
+ try{
+  if(!providerValid(provider)||!sameOwner(host?.readMainHotUpdateOwner?.(),owner))return null;
+  return sync(host.readMainHotUpdateConnectivityReceipt?.({role:'main-connectivity',owner:copy(owner),provider:copy(provider)}))||null;
+ }catch{return null;}
+}
+function verifyConnectivityIdle(host,owner,provider,witness){
+ try{const native=connectivityNative(host,owner,provider),fresh=sync(native?.readIdle?.());return validIdle(witness,owner,provider)&&validIdle(fresh,owner,provider)&&equal(fresh,witness)&&sync(native.verifyIdle?.(copy(witness)))===true;}catch{return false;}
+}
+function connectivityRuntimeFacade(host,pluginId,version,isCurrent=()=>true){
+ if(pluginId!==connectivityId||!str(version)||!isCurrent())return null;
+ let owner;try{owner=host?.readMainHotUpdateOwner?.();}catch{return null;}
+ if(!validOwner(owner))return null;
+ owner=copy(owner);const provider={pluginId,version},initial=connectivityNative(host,owner,provider);
+ if(!initial)return null;
+ let witness;try{const first=sync(initial.readIdle?.());if(!validIdle(first,owner,provider)||sync(initial.verifyIdle?.(copy(first)))!==true)return null;witness=copy(first);}catch{return null;}
+ const current=()=>isCurrent()?connectivityNative(host,owner,provider):null;
+ const exact=w=>witness&&validIdle(w,owner,provider)&&equal(w,witness);
+ return Object.freeze({
+  readIdle(){try{const native=current(),next=sync(native?.readIdle?.());if(!validIdle(next,owner,provider)||witness&&!exact(next)||sync(native.verifyIdle?.(copy(next)))!==true)return null;if(!witness)witness=copy(next);return copy(witness);}catch{return null;}},
+  verifyIdle(w){return !!(isCurrent()&&exact(w)&&verifyConnectivityIdle(host,owner,provider,w));},
+  canRelease(w){try{return !!exact(w)&&sync(current()?.canRelease?.(copy(w)))===true;}catch{return false;}},
+  canRetire(w){try{return !!exact(w)&&sync(current()?.canRetire?.(copy(w)))===true;}catch{return false;}}
+ });
+}
+module.exports=Object.freeze({sourceLease,verifySourceConnection,verifyCandidateConnection,runtimeFacade,verifyConnectivityIdle,connectivityRuntimeFacade});

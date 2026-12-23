@@ -19,6 +19,7 @@
   ],
   "entry": "plugin.js",
   "scripts": [
+    "hot-admission.js",
     "interactive-tcp.js",
     "interactive-tcp-panel.js",
     "agent-message.js",

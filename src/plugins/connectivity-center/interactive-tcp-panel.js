@@ -2,9 +2,10 @@
  'use strict';
  // The TCP panel of the communication center, working on the shared session.
  // A session controlled by a workspace can be watched here, but not written to.
- function attach({ctx,dom,te,tcp,tcpOverlay}){
+ function attach({ctx,dom,te,tcp,tcpOverlay,admission=()=>true}){
   const {createInteractiveTcp}=ctx.modules.require('interactiveTcp');
-  let tcpBusy=false,transportOpening=false;
+  let tcpBusy=false,transportOpening=false,lastAccepted=null;
+  const draft=()=>['dktcpHost','dktcpPort','dktcpMode','dktcpInterface'].map(id=>String(te(id)?.value||'').trim());
   const tcpState=msg=>{const label=te('dktcpState');if(label)label.textContent=String(msg||'').slice(0,160)};
   const refreshTcpPanel=()=>{
     if(!te('dktcpToggle'))return;
@@ -25,13 +26,14 @@
   const interactive=createInteractiveTcp(tcp,(event,session)=>{
     transportOpening=event==='opening';
     refreshTcpPanel();
+    if(event==='opened')lastAccepted=draft();
     if(event==='opening')tcpState('正在连接…');
     else if(event==='open-failed')tcpState('连接失败');
     else if(event==='closed')tcpState('未连接');
     else if(session?.owner)tcpState('TCP 已连接 · 由设备工作区管理');
     else if(session)tcpState('TCP 已连接 · '+String(session.localAddress||session.interfaceName||session.remoteAddress||''));
     ctx.events.emit('communication:interactive-tcp',{event,session});
-  });
+  },null,admission);
   ctx.capabilities.register('network.tcp.interactive',{kind:'network.transport',title:'Interactive TCP session',remote:false,
     methods:{
       current:()=>interactive.current(),
@@ -41,7 +43,7 @@
       exchange:value=>interactive.exchange(value),
       close:({sessionId,owner})=>interactive.close({sessionId,owner})
     }});
-  const openTcp=()=>{refreshTcpPanel();tcpOverlay.classList.remove('hidden');};
+  const openTcp=()=>{if(admission()!==true)return false;refreshTcpPanel();tcpOverlay.classList.remove('hidden');};
   const hideTcp=()=>tcpOverlay.classList.add('hidden');
   dom.on(te('dktcpClose'),'click',hideTcp);
   dom.on(tcpOverlay,'click',event=>{if(event.target===tcpOverlay)hideTcp();});
@@ -85,7 +87,7 @@
       tcpState('传输失败：'+String(error?.message||error));
     }finally{tcpBusy=false;refreshTcpPanel();}
   });
-  return Object.freeze({openTcp,dispose:()=>interactive.dispose()});
+  return Object.freeze({openTcp,dispose:()=>interactive.dispose(),hotUpdateIdle:()=>interactive.isIdle()&&!tcpBusy&&!transportOpening&&tcpOverlay.classList.contains('hidden')&&['dktcpPayload','dktcpResponse'].every(id=>!String(te(id)?.value||'').trim())&&(!draft()[0]&&!draft()[1]&&!draft()[3]&&(!draft()[2]||draft()[2]==='auto')||!!lastAccepted&&JSON.stringify(draft())===JSON.stringify(lastAccepted))});
  }
  window.DKDSPluginModules.define('builtin.connectivity-center','interactiveTcpPanel',Object.freeze({attach}),{replace:true});
 })();

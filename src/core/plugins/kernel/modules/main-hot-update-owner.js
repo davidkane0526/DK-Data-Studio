@@ -1,7 +1,7 @@
 'use strict';
 const {state,active,definitions}=require('./context');
 const {lockMainHotUpdate}=require('./lifecycle');
-const {sourceLease,verifySourceConnection}=require('./hot-update-connection');
+const {sourceLease,verifySourceConnection,verifyConnectivityIdle}=require('./hot-update-connection');
 const keys=['pluginId','ownerId','projectId','tabId','activityId','sessionId','documentGeneration','version'];
 const valid=o=>!!o&&keys.every(k=>typeof o[k]==='string'&&o[k]);
 const same=(a,b)=>valid(a)&&valid(b)&&keys.every(k=>a[k]===b[k]);
@@ -9,7 +9,7 @@ const sync=v=>{if(v&&typeof v.then==='function')throw Error('Main hot update req
 // Whole main renderer is the unit being replaced. All active executables
 // must cooperate; an unrelated running plugin may not be stopped to update
 // the target. Unsupported runtimes defer rather than close the main window.
-function create({readOwner,inspectActive,lock,freeze,capture,nonce,verifyConnection}){
+function create({readOwner,inspectActive,lock,freeze,capture,nonce,verifyConnection,verifyConnectivity}){
  let held=null,last=null;
  const matches=(owner,leaseId)=>held&&same(owner,held.owner)&&held.leaseId===leaseId;
  function releaseSteps(row){
@@ -29,7 +29,7 @@ function create({readOwner,inspectActive,lock,freeze,capture,nonce,verifyConnect
   // this contract requires installation of a compatible baseline first.
   if(!['hotUpdateReady','commitHotUpdate','publishHotUpdate','rollbackHotUpdate'].every(key=>typeof target.instance?.[key]==='function'))return {ready:false,reason:'old-target-rollback-unsupported'};
   const leaseId=nonce();const unlock=lock();if(typeof unlock!=='function')return {ready:false,reason:'main-lifecycle-busy'};
-  const row=held={owner:Object.freeze({...owner}),leaseId,activeRows,releases:[unlock],checkpoint:null,connection:null,privateConnectionRequested:false};
+  const row=held={owner:Object.freeze({...owner}),leaseId,activeRows,releases:[unlock],checkpoint:null,connection:null,privateConnectionRequested:false,verifiers:[]};
   try{
    const releaseUi=sync(freeze(owner));if(typeof releaseUi!=='function')throw Error('Main UI cannot be frozen.');
    // UI callback returns void; explicit false from actual plugin/lifecycle
@@ -43,6 +43,12 @@ function create({readOwner,inspectActive,lock,freeze,capture,nonce,verifyConnect
     if(typeof lease?.release==='function')row.releases.push(()=>lease.release());
     if(lease?.connectionAdoption!=null){row.privateConnectionRequested=true;if(runtime.id!==owner.pluginId||row.connection)throw Error('Private connection scope is not the target owner.');row.connection=sourceLease(lease,owner,verifyConnection);}
     if(lease?.ready!==true||!same(lease.owner,request)||typeof lease.release!=='function')throw Error('Main plugin is busy: '+runtime.id);
+    if(runtime.id==='builtin.connectivity-center'){
+     const provider={pluginId:runtime.id,version:runtime.version},witness=lease.connectivityWitness;
+     if(!witness||typeof lease.verify!=='function'||typeof verifyConnectivity!=='function'||sync(verifyConnectivity(owner,provider,witness))!==true)throw Error('Main connectivity native idle receipt is unavailable.');
+     const retained=JSON.parse(JSON.stringify(witness));
+     row.verifiers.push(()=>sync(lease.verify())===true&&sync(verifyConnectivity(owner,provider,retained))===true);
+    }else if(typeof lease.verify==='function'&&!lease.connectionAdoption)row.verifiers.push(()=>sync(lease.verify())===true);
    }
    if(!stillCurrent(row))throw Error('Main owner changed.');
    return {ready:true,owner:row.owner,leaseId:row.leaseId,...(row.connection?{connectionAdoption:row.connection.copy()}:{})};
@@ -52,7 +58,7 @@ function create({readOwner,inspectActive,lock,freeze,capture,nonce,verifyConnect
  }
  function stillCurrent(row){
   const now=inspectActive();
-  return same(readOwner(),row.owner)&&now.length===row.activeRows.length&&now.every((item,i)=>item.id===row.activeRows[i].id&&item.instance===row.activeRows[i].instance&&item.definition===row.activeRows[i].definition&&item.version===row.activeRows[i].version)&&(!row.connection||row.connection.verify()===true);
+  return same(readOwner(),row.owner)&&now.length===row.activeRows.length&&now.every((item,i)=>item.id===row.activeRows[i].id&&item.instance===row.activeRows[i].instance&&item.definition===row.activeRows[i].definition&&item.version===row.activeRows[i].version)&&(!row.connection||row.connection.verify()===true)&&row.verifiers.every(fn=>{try{return fn()===true;}catch{return false;}});
  }
  function checkpoint({owner,leaseId}={}){
   if(!matches(owner,leaseId)||!stillCurrent(held))throw Error('Main owner lease is stale.');
@@ -79,7 +85,7 @@ function bind(host){
  const inspectActive=()=>definitions.filter(def=>active.has(def.manifest.id)).map(def=>({definition:def,id:def.manifest.id,version:def.manifest.version,
   activityId:def.manifest.window?.activity||def.manifest.workspace?.activity,instance:active.get(def.manifest.id).instance}));
  const controller=create({readOwner:()=>state.host===host?host.readMainHotUpdateOwner():null,inspectActive,lock:lockMainHotUpdate,
- freeze:owner=>host.freezeMainHotUpdate(owner),capture:full=>host.captureMainHotUpdateTabs(full),nonce:()=>window.crypto.randomUUID(),verifyConnection:(owner,witness)=>state.host===host&&verifySourceConnection(host,owner,witness)});
+ freeze:owner=>host.freezeMainHotUpdate(owner),capture:full=>host.captureMainHotUpdateTabs(full),nonce:()=>window.crypto.randomUUID(),verifyConnection:(owner,witness)=>state.host===host&&verifySourceConnection(host,owner,witness),verifyConnectivity:(owner,provider,witness)=>state.host===host&&verifyConnectivityIdle(host,owner,provider,witness)});
  host.registerMainHotUpdateOwner(controller);return true;
 }
 module.exports=Object.freeze({create,bind});
