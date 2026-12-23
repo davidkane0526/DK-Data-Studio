@@ -24,6 +24,24 @@ function create({readOwner,inspectActive,lock,freeze,capture,nonce,verifyConnect
  const officialTarget=(row,runtime)=>runtime.id===row.owner.pluginId&&runtime.id==='com.dkts.keithley-4200';
  const targetFor=(owner,rows)=>rows.find(item=>item.id===owner.pluginId&&item.version===owner.version);
  const supportsRollback=target=>['hotUpdateReady','commitHotUpdate','publishHotUpdate','rollbackHotUpdate'].every(key=>typeof target.instance?.[key]==='function');
+ // Capability is a private pure query, not an idle/activation receipt.
+ // Native authenticates the exact current document/owner before dispatch
+ // and separately verifies signed package/transport eligibility. Reading
+ // this result must not invoke a plugin hook or reserve a device.
+ function supports(owner){
+  const no=reason=>({supported:false,reason});
+  try{
+   if(!same(readOwner(),owner))return no('main-owner-not-current');
+   const rows=inspectActive(),target=targetFor(owner,rows);
+   if(!target||target.activityId!==owner.activityId||rows.filter(item=>item.id===owner.pluginId).length!==1)return no('target-not-active');
+   if(!supportsRollback(target))return no('old-target-rollback-unsupported');
+   const providers=rows.filter(item=>item.id==='builtin.connectivity-center'),provider=providers[0];
+   if(providers.length!==1||typeof target.instance?.prepareMainHotUpdatePreflight!=='function'||typeof provider.instance?.prepareMainHotUpdatePreflight!=='function')return no('local-preflight-unsupported');
+   if(new Set(rows.map(item=>item.id)).size!==rows.length||rows.some(runtime=>typeof normalHook({owner},runtime)!=='function'))return no('cooperative-lease-unsupported');
+   if(!same(readOwner(),owner))return no('main-owner-not-current');
+   return {supported:true};
+  }catch{return no('main-support-unavailable');}
+ }
  function createRow(owner,activeRows,phase){
   return {owner:Object.freeze({...owner}),phase,leaseId:phase==='preflight'?null:nonce(),preflightId:phase==='preflight'?nonce():null,activeRows,releases:[],slots:new Map(),checkpoint:null,connection:null,privateConnectionRequested:false,verifiers:[],connectivityWitness:null,connectivityAdoption:null,providerReason:null,providerId:null,targetReason:null,blockedPluginId:null};
  }
@@ -197,7 +215,7 @@ function create({readOwner,inspectActive,lock,freeze,capture,nonce,verifyConnect
   if(!matches(owner,leaseId))return typeof leaseId==='string'&&!!leaseId&&last?.leaseId===leaseId&&same(owner,last.owner)?{state:'released'}:{state:'stale'};
   return releaseSteps(held);
  }
- return Object.freeze({preflight,cancelPreflight,prepare,checkpoint,verifyCheckpoint:verify,release});
+ return Object.freeze({supports,preflight,cancelPreflight,prepare,checkpoint,verifyCheckpoint:verify,release});
 }
 function bind(host){
  if(host?.isAuxiliaryWindow!==false||typeof host.registerMainHotUpdateOwner!=='function'||typeof host.readMainHotUpdateOwner!=='function'||

@@ -192,3 +192,39 @@ test('connected main exact preflight upgrade preserves native reservation throug
  const prep=ctl.prepare(owner,{preflightId:next.preflightId});assert.equal(prep.ready,true);assert.equal(prep.connectionAdoption.nativeGrant.sessionId,grant.sessionId);assert.equal(ctl.verifyCheckpoint(ctl.checkpoint(prep)),true);
  nativeAborted=true;assert.equal(ctl.release(prep).state,'released');assert.equal(targetHeld||providerHeld||locked,false);
 });
+
+test('private main support query checks exact current structural capability only (never reserves or probes idle)',()=>{
+ let current=owner,mode='offline',running=false,called=0,reads=0;
+ const forbidden=()=>{called++;throw Error('capability query must not execute a runtime hook or reserve a resource');};
+ const target={hotUpdateReady:forbidden,commitHotUpdate:forbidden,publishHotUpdate:forbidden,rollbackHotUpdate:forbidden,prepareMainHotUpdatePreflight:forbidden,prepareHotUpdate:forbidden};
+ const provider={prepareMainHotUpdatePreflight:forbidden,prepareMainHotUpdate:forbidden};
+ const other={prepareMainHotUpdate:forbidden};
+ const targetRow={id:owner.pluginId,version:owner.version,activityId:owner.activityId,instance:target,definition:{}},providerRow={id:'builtin.connectivity-center',version:'1.2.12',instance:provider,definition:{}},otherRow={id:'builtin.other',version:'1',instance:other,definition:{}};
+ let rows=[providerRow,targetRow,otherRow];
+ const make=()=>createMain({readOwner(){reads++;return current;},inspectActive:()=>rows,lock:forbidden,freeze:forbidden,capture:forbidden,nonce:forbidden,verifyConnection:forbidden,verifyConnectivity:forbidden});
+ const ctl=make();
+ for(const simulated of ['offline','connected','active-between-exchanges']){
+  mode=simulated;running=mode==='active-between-exchanges';
+  assert.deepEqual(ctl.supports(owner),{supported:true},'structural support is not an idle claim in '+mode);
+ }
+ assert.equal(running,true);assert.equal(called,0);assert.ok(reads>=6);
+ for(const field of ['pluginId','ownerId','projectId','tabId','activityId','sessionId','documentGeneration','version']){
+  assert.deepEqual(ctl.supports({...owner,[field]:'stale'}),{supported:false,reason:'main-owner-not-current'});
+ }
+ current=null;assert.equal(ctl.supports(owner).reason,'main-owner-not-current');current=owner;
+ targetRow.activityId='wrong';assert.equal(ctl.supports(owner).reason,'target-not-active');targetRow.activityId=owner.activityId;
+ targetRow.version='wrong';assert.equal(ctl.supports(owner).reason,'target-not-active');targetRow.version=owner.version;
+ delete target.rollbackHotUpdate;assert.equal(ctl.supports(owner).reason,'old-target-rollback-unsupported');target.rollbackHotUpdate=forbidden;
+ delete target.prepareMainHotUpdatePreflight;assert.equal(ctl.supports(owner).reason,'local-preflight-unsupported');target.prepareMainHotUpdatePreflight=forbidden;
+ delete provider.prepareMainHotUpdatePreflight;assert.equal(ctl.supports(owner).reason,'local-preflight-unsupported');provider.prepareMainHotUpdatePreflight=forbidden;
+ rows=[targetRow,otherRow];assert.equal(ctl.supports(owner).reason,'local-preflight-unsupported');rows=[providerRow,targetRow,otherRow];
+ delete other.prepareMainHotUpdate;assert.equal(ctl.supports(owner).reason,'cooperative-lease-unsupported');other.prepareMainHotUpdate=forbidden;
+ delete target.prepareHotUpdate;assert.equal(ctl.supports(owner).reason,'cooperative-lease-unsupported');target.prepareHotUpdate=forbidden;
+ delete provider.prepareMainHotUpdate;assert.equal(ctl.supports(owner).reason,'cooperative-lease-unsupported');provider.prepareMainHotUpdate=forbidden;
+ rows.push({id:'unknown-live-plugin',version:'9',instance:{},definition:{}});assert.equal(ctl.supports(owner).reason,'cooperative-lease-unsupported');rows.pop();
+ assert.deepEqual(ctl.supports(owner),{supported:true});assert.equal(called,0);
+ const stale=createMain({readOwner:()=>current,inspectActive:()=>{current={...owner,documentGeneration:'revoked'};return rows;},lock:forbidden,freeze:forbidden,capture:forbidden,nonce:forbidden});
+ assert.deepEqual(stale.supports(owner),{supported:false,reason:'main-owner-not-current'});
+ const failed=createMain({readOwner:()=>{throw Error('private-token');},inspectActive:forbidden,lock:forbidden,freeze:forbidden,capture:forbidden,nonce:forbidden});
+ assert.deepEqual(failed.supports(owner),{supported:false,reason:'main-support-unavailable'});assert.equal(called,0);
+});
