@@ -2,13 +2,19 @@ use crate::{
     close_guard::{CloseGuard, CloseIntent, CLOSE_TIMEOUT_MS},
     local_main, startup_trace,
 };
-use std::{sync::Mutex, time::Instant};
+use std::{sync::{Mutex,atomic::{AtomicBool,Ordering}}, time::Instant};
 use tauri::{Manager, WebviewWindow, Window};
 
 #[derive(Default)]
-pub struct PendingWindowClose(Mutex<CloseGuard>);
+pub struct PendingWindowClose(Mutex<CloseGuard>,AtomicBool,AtomicBool,AtomicBool);
 
 impl PendingWindowClose {
+    pub fn quit_authorized(&self)->bool{self.1.load(Ordering::Acquire)}
+    fn arm_quit(&self)->bool{!self.1.swap(true,Ordering::AcqRel)}
+    fn cancel_quit(&self){self.1.store(false,Ordering::Release);self.3.store(false,Ordering::Release);}
+    pub fn take_approved_destroy(&self)->bool{self.quit_authorized()&&!self.3.swap(true,Ordering::AcqRel)}
+    pub fn mark_exit_requested(&self){self.2.store(true,Ordering::Release);}
+    fn exit_requested(&self)->bool{self.2.load(Ordering::Acquire)}
     #[cfg(all(windows, target_arch = "x86_64", feature = "preview-updater"))]
     pub fn pending_install(&self) -> bool {
         self.0
@@ -47,6 +53,7 @@ pub fn request(window: &Window) {
 
 pub fn request_renderer(main: &WebviewWindow, intent: CloseIntent) -> Result<(), String> {
     startup_trace::mark("close-request");
+    if main.state::<PendingWindowClose>().quit_authorized(){return Err("退出请求已经批准。".into());}
     if local_main(main).is_err() {
         startup_trace::mark("close-request-origin-denied");
         return Err("当前窗口不能退出。".into());
@@ -131,6 +138,13 @@ pub async fn project_close_response(
                 return;
             }
 
+            // Reserve the final quit under the same native window registry
+            // lock used by TOP open, so a new child cannot slip in between the
+            // approved idle recheck and native destroy.
+            if !target.state::<crate::activity_windows::ActivityWindows>().reserve_main_quit(||state.arm_quit()){
+                startup_trace::mark("close-response-context-denied");
+                return;
+            }
             startup_trace::mark("close-authorized");
             // The renderer has approved this one close. Retire MCP pending
             // requests before destroying WebView2, not while asking consent.
@@ -142,6 +156,7 @@ pub async fn project_close_response(
             // Reentering Window::close would emit a second CloseRequested.
             startup_trace::mark("close-destroy-requested");
             if let Err(error) = target.destroy() {
+                state.cancel_quit();
                 startup_trace::mark("close-destroy-failed");
                 eprintln!("[DKDS Tauri close] {error}");
             } else {
@@ -151,4 +166,40 @@ pub async fn project_close_response(
             startup_trace::mark("close-response-not-authorized");
         }
     }).map_err(|error| error.to_string())
+}
+
+// Complete a normal, already-approved quit if the last native window was
+// destroyed but the runtime did not request its usual last-window exit.
+// Never use a process kill and never exit while any registered window exists.
+pub fn complete_approved_destroy(app:&tauri::AppHandle){
+    let state=app.state::<PendingWindowClose>();
+    if !state.take_approved_destroy(){return;}
+    let app=app.clone();
+    tauri::async_runtime::spawn(async move {
+        // Let Tauri process its ordinary last-window event first.
+        for _ in 0..10{
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            if app.state::<PendingWindowClose>().exit_requested(){return;}
+            if app.state::<crate::activity_windows::ActivityWindows>().busy(){return;}
+            if app.webview_windows().is_empty(){
+                startup_trace::mark("close-approved-empty-runtime-exit");
+                app.exit(0);
+                return;
+            }
+        }
+        startup_trace::mark("close-approved-runtime-windows-remain");
+    });
+}
+
+#[cfg(test)]
+mod tests{
+    use super::*;
+    #[test]
+    fn approved_destroy_completion_is_single_use(){
+        let state=PendingWindowClose::default();
+        assert!(!state.take_approved_destroy());assert!(state.arm_quit());
+        assert!(state.quit_authorized());assert!(!state.arm_quit());
+        state.cancel_quit();assert!(!state.take_approved_destroy());
+        assert!(state.arm_quit());assert!(state.take_approved_destroy());assert!(state.quit_authorized());assert!(!state.take_approved_destroy());
+    }
 }

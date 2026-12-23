@@ -39,6 +39,10 @@ impl ActivityWindows {
         sessions.get(label)?.script(path)
     }
 
+    pub fn reserve_main_quit(&self,arm:impl FnOnce()->bool)->bool{
+        self.lock().ok().is_some_and(|slot|slot.is_empty()&&arm())
+    }
+
     pub fn busy(&self) -> bool {
         self.lock().map(|guard| !guard.is_empty()).unwrap_or(true)
     }
@@ -152,6 +156,9 @@ pub async fn activity_window_open(
     }
     let (label,spec) = {
         let mut slot = windows.lock()?;
+        if window.state::<crate::close_ipc::PendingWindowClose>().quit_authorized(){
+            return Err("主窗口正在退出，不能打开新的独立窗口。".into());
+        }
         if let Some(session) = slot.values().find(|session| session.corresponds_to(&request)) {
             if !session.can_reopen() {
                 return Err("该独立窗口正在关闭或启动失败，请先关闭后再打开。".into());

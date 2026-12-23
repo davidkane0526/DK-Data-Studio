@@ -114,7 +114,11 @@ $closeTraceStages = @(
   "close-token-unavailable", "close-request-armed", "close-request-eval-failed",
   "close-request-eval-queued", "close-response-ipc", "close-response-main",
   "close-response-context-denied", "close-response-not-authorized", "close-authorized",
-  "close-destroy-requested", "close-destroy-failed", "close-destroy-returned"
+  "close-destroy-requested", "close-destroy-failed", "close-destroy-returned",
+  "close-destroyed-event-enter", "close-destroyed-precleanup-complete",
+  "close-cleanup-before-workers", "close-cleanup-workers-complete", "close-cleanup-mcp-complete",
+  "close-destroyed-cleanup-complete", "close-approved-empty-runtime-exit", "close-approved-runtime-windows-remain",
+  "close-runtime-exit-requested", "close-runtime-exit", "close-runtime-returned"
 )
 $allowedTraceStages = $requiredStages + @("native-cover-shown", "native-cover-cleared", "native-cover-transparent-owner-hidden") + $closeTraceStages
 # External stages are omitted when the optional startup external scan was skipped.

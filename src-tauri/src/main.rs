@@ -475,6 +475,7 @@ fn main() {
                 activity_windows::on_native_close(window);
             }
             tauri::WindowEvent::Destroyed => {
+                if window.label()=="main" {startup_trace::mark("close-destroyed-event-enter");}
                 if window.label()=="main" || window.label().starts_with(activity_session::LABEL_PREFIX) {
                     window.state::<activity_observation::Broker>().invalidate();
                 window.state::<activity_presentation_action::Broker>().invalidate();
@@ -482,20 +483,26 @@ fn main() {
                 window.state::<activity_windows::ActivityWindows>().forget(window.label());
                 window.state::<DataReads>().release_owner(window.label());
                 if window.label() == "main" {
+                    startup_trace::mark("close-destroyed-precleanup-complete");
                     window.state::<plugin_install::InstalledPlugins>().invalidate_hot();
                     window.state::<activity_windows::ActivityWindows>().invalidate_hot_main();
                     window.state::<screenshot_ipc::CaptureState>().reset();
                     window.state::<close_ipc::PendingWindowClose>().invalidate();
                     #[cfg(all(windows, target_arch = "x86_64", feature = "preview-updater"))]
                     if let Some(stage) = window.try_state::<preview_update::DownloadStage>() { stage.invalidate(); }
+                    startup_trace::mark("close-cleanup-before-workers");
                     window.state::<tcp_runtime::TcpRuntime>().close_all();
                     window.state::<agent_transport::AgentTransport>().close_all();
+                    startup_trace::mark("close-cleanup-workers-complete");
                     window.state::<mcp_host::McpHost>().invalidate();
                     window.state::<mcp_peer_ipc::PeerHost>().invalidate();
+                    startup_trace::mark("close-cleanup-mcp-complete");
                     window.state::<lan_web_ipc::LanWeb>().retire();
                     #[cfg(windows)]
                     if lan_project_native::selected() { lan_project_native::retire(window.app_handle()); }
                     else if activity_standard_owner::selected() { activity_standard_owner::retire(window.app_handle()); }
+                    startup_trace::mark("close-destroyed-cleanup-complete");
+                    close_ipc::complete_approved_destroy(window.app_handle());
                 }
             }
             _ => {}
@@ -550,5 +557,13 @@ fn main() {
     startup_trace::mark("before-tauri-run");
     let app = builder.build(context).expect("build native DKDS Tauri preview");
     startup_trace::mark("tauri-builder-returned");
-    app.run(|_, _| {});
+    app.run(|app,event|match event{
+        tauri::RunEvent::ExitRequested {..}=>{
+            startup_trace::mark("close-runtime-exit-requested");
+            app.state::<close_ipc::PendingWindowClose>().mark_exit_requested();
+        },
+        tauri::RunEvent::Exit=>startup_trace::mark("close-runtime-exit"),
+        _=>(),
+    });
+    startup_trace::mark("close-runtime-returned");
 }

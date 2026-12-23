@@ -120,21 +120,6 @@ jobs:
           node scripts/prepare-tauri-desktop.cjs
           cargo +stable build --locked --release --manifest-path src-tauri/Cargo.toml --features custom-protocol,top-ci
           node scripts/smoke-tauri-top-windows.cjs
-      - name: Prove dormant extension hot update through actual native chooser
-        if: github.event_name == 'push' && contains(github.event.head_commit.message, '[tauri-plugin-hot-proof]')
-        env:
-          RUNNER_ENVIRONMENT: ${{ runner.environment }}
-        run: node scripts/prove-tauri-plugin-hot-update.cjs
-      - name: Prove synthetic TOP cooperative hot owner lease
-        if: github.event_name == 'push' && contains(github.event.head_commit.message, '[tauri-top-hot-owner-proof]')
-        env:
-          RUNNER_ENVIRONMENT: ${{ runner.environment }}
-        run: node scripts/prove-tauri-top-hot-owner.cjs
-      - name: Prove isolated synthetic TOP candidate rollback and publication
-        if: github.event_name == 'push' && contains(github.event.head_commit.message, '[tauri-top-hot-candidate-proof]')
-        env:
-          RUNNER_ENVIRONMENT: ${{ runner.environment }}
-        run: node scripts/prove-tauri-top-hot-candidate.cjs
       - name: Build preview without the QA fixture
         run: cargo +stable build --locked --release --manifest-path src-tauri/Cargo.toml --features custom-protocol,experimental-top
       - uses: actions/upload-artifact@v4
@@ -167,6 +152,38 @@ jobs:
           name: DKDS-Tauri-Windows-unsigned-branch-installer
           path: src-tauri/target/release/bundle/nsis/*-setup.exe
           if-no-files-found: error
+  native-hot-experimental-proof:
+    # Independent of ordinary startup/close smoke. Both jobs retain their
+    # own strict result; a smoke failure cannot suppress this isolated proof.
+    if: github.ref == 'refs/heads/feat/tauri-rust-desktop' && github.event_name == 'push' && (contains(github.event.head_commit.message, '[tauri-plugin-hot-proof]') || contains(github.event.head_commit.message, '[tauri-top-hot-owner-proof]') || contains(github.event.head_commit.message, '[tauri-top-hot-candidate-proof]'))
+    runs-on: windows-latest
+    timeout-minutes: 20
+    env:
+      DKDS_TAURI_TOP_PREVIEW: '1'
+      DKDS_TOP_FOCUS_RUNNER: ${{ runner.environment }}
+      RUNNER_ENVIRONMENT: ${{ runner.environment }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Build isolated native hot proof host
+        id: hot-proof-build
+        run: |
+          npm install --ignore-scripts --no-package-lock --no-audit --no-fund
+          node scripts/prepare-tauri-desktop.cjs
+          cargo +stable build --locked --release --manifest-path src-tauri/Cargo.toml --features custom-protocol,top-ci
+      - name: Prove dormant extension hot update through actual native chooser
+        if: always() && !cancelled() && steps.hot-proof-build.outcome == 'success' && contains(github.event.head_commit.message, '[tauri-plugin-hot-proof]')
+        run: node scripts/prove-tauri-plugin-hot-update.cjs
+      - name: Prove synthetic TOP cooperative hot owner lease
+        if: always() && !cancelled() && steps.hot-proof-build.outcome == 'success' && contains(github.event.head_commit.message, '[tauri-top-hot-owner-proof]')
+        run: node scripts/prove-tauri-top-hot-owner.cjs
+      - name: Prove isolated synthetic TOP candidate rollback and publication
+        if: always() && !cancelled() && steps.hot-proof-build.outcome == 'success' && contains(github.event.head_commit.message, '[tauri-top-hot-candidate-proof]')
+        run: node scripts/prove-tauri-top-hot-candidate.cjs
   startup-order-experiment:
     if: always() && !cancelled() && needs.windows.outputs.startup-exe-sha256 != '' && needs.windows.outputs.startup-exe-artifact-id != '' && github.ref == 'refs/heads/feat/tauri-rust-desktop' && ((github.event_name == 'workflow_dispatch' && inputs.startup_order_experiment) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[startup-ab-once]')))
     needs: windows
