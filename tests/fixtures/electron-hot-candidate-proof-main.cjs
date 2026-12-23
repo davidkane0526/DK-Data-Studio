@@ -7,13 +7,27 @@ const {pathToFileURL}=require('node:url');
 const {create:makeOwner,sameOwner}=require('../../desktop/main-modules/auxiliary-hot-owner-transport');
 const {create:makeCandidate}=require('../../desktop/main-modules/auxiliary-hot-candidate-runtime');
 const {normalizePluginPackage}=require('../../desktop/plugin-package');
+const {create:makeRegistry}=require('../../desktop/main-modules/auxiliary-hot-durable-registry');
 const root=path.resolve(__dirname,'../..'),oldHtml=path.join(__dirname,'electron-dedicated-owner-proof.html'),entry=path.join(__dirname,'electron-hot-candidate-proof.html');
 const dir=fs.mkdtempSync(path.join(os.tmpdir(),'dkds-electron-candidate-proof-'));app.setPath('userData',dir);
 const id='org.dkds.synthetic-candidate',bootstrap={ownerWebContentsId:987,activityId:'synthetic-top',projectTabId:'synthetic-tab',project:{host:{projectId:'synthetic-project'}},pluginWindow:{pluginId:id,version:'1.0.0'}};
 const ownerTransport=makeOwner({bootstrapFor:()=>bootstrap,isReady:()=>true,expectedUrl:pathToFileURL(oldHtml).href,timeoutMs:2500});
-let selected=null,dropFirstCommit=false,dropped=0,droppedPublication=0;
+const registryDir=path.join(dir,'native-selection'),registry=makeRegistry({directory:registryDir});
+const sentinel=path.join(dir,'measurement-existing.json'),sentinelBytes='{"rows":[11,22],"preserve":true}';fs.writeFileSync(sentinel,sentinelBytes);
+let scopeOwner=null,dropFirstCommit=false,dropped=0,droppedPublication=0,recoveryChecks=0;
+const syntheticArtifacts=new Map([['synthetic-existing',{rows:[11,22]}]]);
 const service=makeCandidate({BrowserWindow,appRoot:root,entry,preload:path.join(__dirname,'electron-hot-candidate-proof-preload.cjs'),
- ownerTransport,currentOwner:()=>selected,compareAndSwap:(old,next)=>{if(!sameOwner(selected,old))return false;selected=next;return true;},allowSynthetic:m=>m.id===id,timeoutMs:1500});
+ ownerTransport,currentOwner:()=>scopeOwner&&registry.currentOwner(scopeOwner),
+ compareAndSwap:(old,next,info)=>info.phase==='reserve'?registry.reserve(old,next,info):registry.rollback(old,next,info),
+ canonicalize:pkg=>registry.stagePackage(pkg).package,
+ armAuthority:(owner,info)=>{
+  const result=registry.arm(owner,info);
+  if(result){const restarted=makeRegistry({directory:registryDir}),recovery=restarted.recover(owner);assert.equal(recovery.state,'reconcile-required');assert.equal(recovery.record.phase,'armed');assert.equal(restarted.authorityAllows(owner,info.publicationId),false);recoveryChecks++;}
+  return result;
+ },finalizeAuthority:(owner,info)=>registry.finalize(owner,info),authorityAllows:(owner,pub)=>registry.authorityAllows(owner,pub),
+ authorizeSyntheticAction:(_owner,request)=>request.operation==='read-existing'?syntheticArtifacts.has(request.artifactId):
+   /^synthetic-[a-z0-9-]+$/.test(request.artifactId)&&!syntheticArtifacts.has(request.artifactId),
+ allowSynthetic:m=>m.id===id,timeoutMs:1500});
 const timeout=setTimeout(()=>{console.error('Candidate proof timed out');app.exit(1);},45000);
 function pkg(version,failPublish){
  const manifest={id,name:'Synthetic candidate',version,apiVersion:'1.19.0',entry:'plugin.js',pluginType:'workbench',window:{activity:bootstrap.activityId,runtime:'runtime.js',prewarm:false,reuse:true,persistence:'project'},platformPresentation:{desktop:{mode:'shared'},mobile:{mode:'shared'}}};
@@ -39,9 +53,15 @@ app.whenReady().then(async()=>{
   service.publicationReply(event,payload);
  });
  ipcMain.handle('proof:candidateWriteAllowed',event=>service.canWrite(event));
+ ipcMain.handle('proof:candidateScopedAction',(event,request)=>{
+  if(!service.authorizeBoundAction(event,request))return false;
+  if(request.operation==='append-new')syntheticArtifacts.set(request.artifactId,{synthetic:true});
+  return true;
+ });
  const oldWin=new BrowserWindow({show:false,webPreferences:{preload:path.join(__dirname,'electron-dedicated-owner-proof-preload.cjs'),contextIsolation:true,nodeIntegration:false,sandbox:false}});
  await oldWin.loadFile(oldHtml);
- const owner=ownerTransport.owner(oldWin);assert.ok(owner);selected=owner;
+ const owner=ownerTransport.owner(oldWin);assert.ok(owner);scopeOwner=owner;
+ const baseline=registry.stagePackage(pkg('1.0.0',false));assert.equal(registry.initialize(owner,baseline.packageDigest),true);
  const oldWc=oldWin.webContents;
  const oldSetup=`(()=>{
   const module={exports:{}},require=id=>({'./context':{},'./bootstrap':{},'./lifecycle':{}}[id]);
@@ -89,22 +109,37 @@ app.whenReady().then(async()=>{
   assert.equal(await execute(wc,setup),true);
   assert.equal((await service.waitReady(row)).restored,true);
   assert.equal(await wc.executeJavaScript('window.electronAPI.probeWriteAllowed()'),false);
+  const blocked={capability:'synthetic.artifacts',operation:'append-new',artifactId:'synthetic-new',pluginId:id,projectId:owner.projectId,tabId:owner.tabId};
+  assert.equal(await wc.executeJavaScript('window.electronAPI.probeScopedAction('+JSON.stringify(blocked)+')'),false);
   return row;
  }
  const cp1=await hold(),failed=await stage('2.0.0',true,cp1);
- assert.equal((await service.commit(failed)).state,'rollback');assert.equal(sameOwner(selected,owner),true);assert.equal(failed.win.isDestroyed(),true);assert.equal(oldWin.isDestroyed(),false);
+ assert.equal((await service.commit(failed)).state,'rollback');assert.equal(sameOwner(registry.currentOwner(owner),owner),true);assert.equal(failed.win.isDestroyed(),true);assert.equal(oldWin.isDestroyed(),false);
  assert.equal((await ownerTransport.call(oldWin,'release',{leaseId:cp1.leaseId})).state,'released');
  const cp2=await hold();dropFirstCommit=true;const good=await stage('3.0.0',false,cp2);
- assert.equal((await service.commit(good)).state,'applied');assert.equal(dropped,1);assert.equal(droppedPublication,1);assert.equal(sameOwner(selected,good.owner),true);
+ assert.equal((await service.commit(good)).state,'applied');assert.equal(dropped,1);assert.equal(droppedPublication,1);assert.equal(sameOwner(registry.currentOwner(owner),good.owner),true);
  assert.equal(await good.win.webContents.executeJavaScript('window.electronAPI.probeWriteAllowed()'),true);
  const after=await good.win.webContents.executeJavaScript('window.proofCandidate()');
  assert.equal(after.inert,false);assert.equal(after.staged,false);assert.equal(after.nativePublished,true);assert.deepEqual(after.counts,{commit:1,publish:1});
+ const action={capability:'synthetic.artifacts',operation:'append-new',artifactId:'synthetic-new',pluginId:id,projectId:owner.projectId,tabId:owner.tabId};
+ const run=request=>good.win.webContents.executeJavaScript('window.electronAPI.probeScopedAction('+JSON.stringify(request)+')');
+ assert.equal(await run({...action,projectId:'wrong-project'}),false);
+ assert.equal(await run({...action,operation:'delete',artifactId:'synthetic-existing'}),false);
+ assert.equal(await run({...action,artifactId:'synthetic-existing'}),false);
+ assert.equal(await run({...action,operation:'read-existing',artifactId:'synthetic-existing'}),true);
+ assert.equal(await run(action),true);assert.equal(await run(action),false);
+ assert.deepEqual(syntheticArtifacts.get('synthetic-existing'),{rows:[11,22]});
+
  assert.equal(oldWin.isDestroyed(),false);assert.equal((await oldWc.executeJavaScript('window.proofOld()')).locked,true);assert.equal(ownerTransport.reserved(oldWin),true);
+ const restarted=makeRegistry({directory:registryDir}),recovery=restarted.recover(good.owner);
+ assert.equal(recovery.state,'published-needs-rebind');assert.equal(recovery.record.current.version,'3.0.0');assert.equal(restarted.authorityAllows(good.owner,recovery.record.publicationId),false);
+ assert.equal(registry.readPackageByDigest(recovery.record.packageDigest).manifest.version,'3.0.0');assert.equal(recoveryChecks,1);
+ assert.equal(fs.readFileSync(sentinel,'utf8'),sentinelBytes);
  assert.equal(service.revoke(good),true);
  const revoked=await good.win.webContents.executeJavaScript('(async()=>{for(let i=0;i<100;i++){const row=window.proofCandidate();if(!row.nativePublished)return row;await new Promise(r=>setTimeout(r,10));}return window.proofCandidate();})()');
  assert.equal(revoked.inert,true);assert.equal(revoked.staged,true);assert.equal(revoked.nativePublished,false);
  assert.equal(await good.win.webContents.executeJavaScript('window.electronAPI.probeWriteAllowed()'),false);
- console.log('WINDOWS ELECTRON ISOLATED CANDIDATE PROOF PASS: failed publish rollback, exact CAS, commit and affirmative replay, native marker revoked; old owner retained.');
+ console.log('WINDOWS ELECTRON ISOLATED CANDIDATE PROOF PASS: failed publish rollback, exact CAS, commit and affirmative replay, native marker revoked; durable restart recovery, owner-bound append-only proof and old measurement sentinel preserved.');
  clearTimeout(timeout);good.win.destroy();oldWin.destroy();app.exit(0);
 }).catch(error=>{console.error(error);clearTimeout(timeout);app.exit(1);});
 app.on('will-quit',()=>{try{fs.rmSync(dir,{recursive:true,force:true});}catch{}});

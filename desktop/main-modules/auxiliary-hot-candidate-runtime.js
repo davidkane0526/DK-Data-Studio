@@ -21,7 +21,7 @@ function isolatedSession(session,root){
  session.setPermissionRequestHandler((_wc,_permission,callback)=>callback(false));
  session.setPermissionCheckHandler(()=>false);
 }
-function create({BrowserWindow,appRoot,entry,preload,ownerTransport,currentOwner,compareAndSwap,allowSynthetic=()=>false,canonicalize=canonicalizeStoredPackage,nonce=crypto.randomUUID,timeoutMs=5000}){
+function create({BrowserWindow,appRoot,entry,preload,ownerTransport,currentOwner,compareAndSwap,armAuthority=()=>true,finalizeAuthority=()=>true,authorityAllows=()=>true,authorizeSyntheticAction=()=>false,allowSynthetic=()=>false,canonicalize=canonicalizeStoredPackage,nonce=crypto.randomUUID,timeoutMs=5000}){
  const byWindow=new Map(),expected=pathToFileURL(entry);
  function exact(event,row){
   if(!row||row.invalid||row.win.isDestroyed()||event?.sender!==row.win.webContents||event.senderFrame!==row.win.webContents.mainFrame)return false;
@@ -43,6 +43,7 @@ function create({BrowserWindow,appRoot,entry,preload,ownerTransport,currentOwner
   if(!sameOwner(owner,ownerTransport.owner(oldWindow))||!ownerTransport.reserved(oldWindow)||ownerTransport.leaseFor(oldWindow)!==checkpoint?.leaseId||
     !sameOwner(checkpoint?.owner,owner)||!sameOwner(currentOwner(owner.pluginId),owner)||typeof checkpoint.receipt!=='string'||!checkpoint.receipt||
     !Number.isSafeInteger(checkpoint.artifactRevision)||checkpoint.artifactRevision<0)throw Error('Candidate requires an exact held owner checkpoint.');
+  if(allowSynthetic(pkg?.manifest)!==true||pkg?.manifest?.window?.artifactHydration==='live')throw Error('Synthetic candidate admission required.');
   const packageView=canonicalize(pkg),manifest=packageView.manifest,digest=generation(packageView);
   // This tranche is synthetic only: the production owner artifact snapshot,
   // live capability routing and final ownership registry have not been wired.
@@ -52,7 +53,7 @@ function create({BrowserWindow,appRoot,entry,preload,ownerTransport,currentOwner
   const descriptor=clone({ticket:nonce(),owner:next,previousOwner:owner,pending:{version:next.version,packageDigest:digest},checkpoint});
   const partition='dkds-hot-trial-'+nonce();
   const win=new BrowserWindow({show:false,webPreferences:{preload,contextIsolation:true,nodeIntegration:false,sandbox:false,partition,webSecurity:true,allowRunningInsecureContent:false}});
-  const row={win,oldWindow,descriptor,packageView,owner:next,ready:null,readyWait:null,decision:null,publication:null,publicationId:null,phase:'staged',invalid:false,loaded:false,bootstrapRead:false,acknowledged:false,everPublished:false};
+  const row={win,oldWindow,descriptor,packageView,owner:next,ready:null,readyWait:null,decision:null,publication:null,publicationId:nonce(),phase:'staged',invalid:false,loaded:false,bootstrapRead:false,acknowledged:false,everPublished:false};
   const childId=win.webContents.id;byWindow.set(childId,row);
   isolatedSession(win.webContents.session,appRoot);
   win.webContents.setWindowOpenHandler(()=>({action:'deny'}));
@@ -133,7 +134,22 @@ function create({BrowserWindow,appRoot,entry,preload,ownerTransport,currentOwner
  }
  function canWrite(event){
   const row=lookup(event);
-  return exact(event,row)&&row.phase==='committed'&&row.acknowledged===true&&sameOwner(currentOwner(row.owner.pluginId),row.owner);
+  if(!exact(event,row)||row.phase!=='committed'||row.acknowledged!==true)return false;
+  let allowed=false;
+  try{allowed=sameOwner(currentOwner(row.owner.pluginId),row.owner)&&authorityAllows(row.owner,row.publicationId)===true;}catch{}
+  if(!allowed)revoke(row);
+  return allowed;
+ }
+ // Executable proof of the future SDK authority boundary: use a fixed host
+ // operation/capability and the exact native owner scope, never a generic
+ // write Boolean or caller-supplied authority token. Existing-result mutation
+ // and deletion are deliberately not representable even in this proof.
+ function authorizeBoundAction(event,request={}){
+  const row=lookup(event);
+  if(!canWrite(event)||!row||request.capability!=='synthetic.artifacts'||
+    !['read-existing','append-new'].includes(request.operation)||typeof request.artifactId!=='string'||!request.artifactId||
+    request.pluginId!==row.owner.pluginId||request.projectId!==row.owner.projectId||request.tabId!==row.owner.tabId)return false;
+  try{return authorizeSyntheticAction(Object.freeze({...row.owner}),Object.freeze({capability:request.capability,operation:request.operation,artifactId:request.artifactId}))===true;}catch{return false;}
  }
  function discard(row){
   if(!row||row.everPublished||row.acknowledged||row.phase==='committed')return false;
@@ -142,6 +158,10 @@ function create({BrowserWindow,appRoot,entry,preload,ownerTransport,currentOwner
   // on an aborted trial. Destroy only that candidate, never the old owner.
   if(!row.win.isDestroyed())row.win.destroy();
   return true;
+ }
+ function authorityInfo(row,phase){
+  const d=row.descriptor;
+  return {phase,ticket:d.ticket,packageDigest:d.pending.packageDigest,publicationId:row.publicationId,checkpointReceipt:d.checkpoint.receipt,artifactRevision:d.checkpoint.artifactRevision};
  }
  function oldPinned(row){
   const d=row.descriptor;
@@ -155,7 +175,8 @@ function create({BrowserWindow,appRoot,entry,preload,ownerTransport,currentOwner
   if(verified!==true||row.invalid||!oldPinned(row)||!sameOwner(currentOwner(owner.pluginId),previousOwner)){discard(row);return {state:'rollback'};}
   // Host CAS is provisional: old owner stays pinned and candidate cannot
   // write until the exact local commit acknowledgement has arrived.
-  if(compareAndSwap(previousOwner,owner)!==true){discard(row);return {state:'rollback'};}
+  try{if(compareAndSwap(previousOwner,owner,authorityInfo(row,'reserve'))!==true){discard(row);return {state:'rollback'};}}
+  catch(error){row.phase='reconcile-required';return {state:'reconcile-required',error:String(error)};}
   row.phase='committing';
   let ack=await ask(row,'commit');
   if(!ack&&!row.invalid)ack=await ask(row,'commit'); // exact replay, no hook replay in preload
@@ -164,21 +185,33 @@ function create({BrowserWindow,appRoot,entry,preload,ownerTransport,currentOwner
    let published=await ask(row,'publish');
    if(!published&&!row.invalid)published=await ask(row,'publish');
    if(published&&sameOwner(currentOwner(owner.pluginId),owner)&&!row.invalid&&oldPinned(row)){
+    let armed=false;
+    try{armed=armAuthority(owner,authorityInfo(row,'arm'))===true;}catch(error){row.phase='reconcile-required';return {state:'reconcile-required',error:String(error)};}
     row.phase='affirming';
-    let affirmative=await affirm(row);
-    if(!affirmative&&!row.invalid)affirmative=await affirm(row);
+    let affirmative=armed?await affirm(row):false;
+    if(armed&&!affirmative&&!row.invalid)affirmative=await affirm(row);
     if(affirmative&&sameOwner(currentOwner(owner.pluginId),owner)&&!row.invalid&&oldPinned(row)){
-     row.acknowledged=true;row.everPublished=true;row.phase='committed';
-     return {state:'applied',owner,packageDigest:row.descriptor.pending.packageDigest};
+     let durable=false;
+     try{
+      finalizeAuthority(owner,authorityInfo(row,'finalize'));
+      durable=authorityAllows(owner,row.publicationId)===true;
+     }catch(error){
+      // Lost durable write acknowledgement is not proof of failure. Query
+      // the exact persisted authority before deciding whether to rollback.
+      try{durable=authorityAllows(owner,row.publicationId)===true;}catch{}
+      if(!durable){revokePublication(row);row.phase='reconcile-required';return {state:'reconcile-required',error:String(error)};}
+     }
+     if(durable){row.acknowledged=true;row.everPublished=true;row.phase='committed';return {state:'applied',owner,packageDigest:row.descriptor.pending.packageDigest};}
     }
     revokePublication(row);
    }
   }
   // No native capability was enabled. Revert only our exact provisional CAS;
   // uncertain authority remains inhibited, never silently reopened.
-  if(!oldPinned(row)||compareAndSwap(owner,previousOwner)!==true){row.phase='reconcile-required';return {state:'reconcile-required'};}
+  try{if(!oldPinned(row)||compareAndSwap(owner,previousOwner,authorityInfo(row,'rollback'))!==true){row.phase='reconcile-required';return {state:'reconcile-required'};}}
+  catch(error){row.phase='reconcile-required';return {state:'reconcile-required',error:String(error)};}
   discard(row);return {state:'rollback'};
  }
- return Object.freeze({stage,bootstrap,ready,waitReady,decisionReply,publicationReply,commit,discard,revoke,canWrite});
+ return Object.freeze({stage,bootstrap,ready,waitReady,decisionReply,publicationReply,commit,discard,revoke,canWrite,authorizeBoundAction});
 }
 module.exports=Object.freeze({create,isolatedSession});

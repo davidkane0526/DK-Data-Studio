@@ -4,11 +4,11 @@ const {create}=require('../desktop/main-modules/auxiliary-hot-candidate-runtime'
 const {createBridge}=require('../desktop/preload-modules/hot-candidate-bridge');
 const {sameOwner}=require('../desktop/main-modules/auxiliary-hot-owner-transport');
 const root=process.cwd(),entry=path.join(root,'tests','fixtures','candidate.html');
-function fixture({publish=true,dropCommit=false,dropPublication=false,affirm=true,verify=true}={}){
+function fixture({publish=true,dropCommit=false,dropPublication=false,affirm=true,verify=true,arm=true,finalize=true,lostFinalize=false}={}){
  const owner={pluginId:'org.dkds.synthetic-candidate',ownerId:'1',projectId:'project',tabId:'tab',activityId:'top',sessionId:'old',documentGeneration:'old-document',version:'1'};
  const checkpoint={owner,leaseId:'lease',receipt:'checkpoint',artifactRevision:7,pluginState:{rows:[1,2]}};
  const oldWindow={destroyed:false};
- let selected=owner,commits=0,publishes=0,affirmations=0,dropped=false,droppedPublication=false,cas=0;
+ let selected=owner,commits=0,publishes=0,affirmations=0,dropped=false,droppedPublication=false,cas=0,authorized=false;const artifacts=new Map([['existing',{rows:[1,2]}]]);
  class Window extends EventEmitter{
   constructor(options){super();this.options=options;this.destroyed=false;this.webContents=new EventEmitter();this.webContents.id=34+cas;this.webContents.mainFrame={url:pathToFileURL(entry).href};
    this.webContents.session={webRequest:{onBeforeRequest:fn=>{this.policy=fn}},setPermissionRequestHandler:()=>{},setPermissionCheckHandler:()=>{}};
@@ -19,8 +19,10 @@ function fixture({publish=true,dropCommit=false,dropPublication=false,affirm=tru
  }
  const svc=create({BrowserWindow:Window,appRoot:root,entry,preload:'restricted-preload',timeoutMs:20,
   ownerTransport:{owner:()=>owner,reserved:()=>true,leaseFor:()=>checkpoint.leaseId,call:async()=>verify},
-  currentOwner:()=>selected,compareAndSwap:(expected,next)=>{if(!sameOwner(selected,expected))return false;selected=next;cas++;return true;},
-  canonicalize:p=>p,allowSynthetic:m=>m.id===owner.pluginId});
+  currentOwner:()=>selected,compareAndSwap:(expected,next)=>{if(!sameOwner(selected,expected))return false;selected=next;authorized=false;cas++;return true;},
+  armAuthority:()=>arm,finalizeAuthority:()=>{authorized=finalize;if(lostFinalize)throw Error('lost durable ACK');return finalize;},authorityAllows:()=>authorized,
+  canonicalize:p=>p,allowSynthetic:m=>m.id===owner.pluginId,
+  authorizeSyntheticAction:(_owner,request)=>request.operation==='read-existing'?artifacts.has(request.artifactId):!artifacts.has(request.artifactId)});
  const pkg={manifest:{id:owner.pluginId,version:'2',pluginType:'workbench',window:{activity:'top'}},files:{'plugin.js':'candidate'}};
  const row=svc.stage({oldWindow,owner,checkpoint,pkg});
  const event={sender:row.win.webContents,senderFrame:row.win.webContents.mainFrame};
@@ -48,7 +50,7 @@ function fixture({publish=true,dropCommit=false,dropPublication=false,affirm=tru
   assert.equal(await bridge.reportHotUpdateCandidateReady(receipt),true);
   return svc.waitReady(row);
  }
- return {svc,row,oldWindow,owner,checkpoint,event,ready,bridge,get selected(){return selected;},get commits(){return commits;},get publishes(){return publishes;},get affirmations(){return affirmations;},get cas(){return cas;}};
+ return {svc,row,oldWindow,owner,checkpoint,event,ready,bridge,artifacts,get selected(){return selected;},get commits(){return commits;},get publishes(){return publishes;},get affirmations(){return affirmations;},get cas(){return cas;}};
 }
 test('isolated fresh candidate denies writes until exact CAS and commit/publish ACK including replay',async()=>{
  const f=fixture({dropCommit:true,dropPublication:true});assert.equal(f.row.win.options.show,false);assert.match(f.row.win.options.webPreferences.partition,/^dkds-hot-trial-/);
@@ -98,4 +100,27 @@ test('negative native publication callback keeps candidate denied and restores e
  const f=fixture({affirm:false});await f.ready();assert.equal((await f.svc.commit(f.row)).state,'rollback');
  assert.equal(f.commits,1);assert.equal(f.publishes,1);assert.equal(f.affirmations,2);assert.equal(f.cas,2);
  assert.equal(f.bridge.isHotUpdateCandidatePublished(),false);assert.equal(f.svc.canWrite(f.event),false);assert.equal(f.row.win.destroyed,true);assert.equal(sameOwner(f.selected,f.owner),true);
+});
+
+test('durable arm/finalize failure never grants candidate writes; exact lost finalize ACK reconciles',async()=>{
+ for(const options of [{arm:false},{finalize:false}]){
+  const f=fixture(options);await f.ready();assert.equal((await f.svc.commit(f.row)).state,'rollback');
+  assert.equal(f.svc.canWrite(f.event),false);assert.equal(f.bridge.isHotUpdateCandidatePublished(),false);
+  assert.equal(sameOwner(f.selected,f.owner),true);assert.equal(f.row.win.destroyed,true);
+ }
+ const f=fixture({lostFinalize:true});await f.ready();assert.equal((await f.svc.commit(f.row)).state,'applied');
+ assert.equal(f.commits,1);assert.equal(f.publishes,1);assert.equal(f.svc.canWrite(f.event),true);
+});
+
+test('native owner-bound synthetic SDK route denies wrong scope and existing-data mutation',async()=>{
+ const f=fixture(),action={capability:'synthetic.artifacts',operation:'append-new',artifactId:'new',pluginId:f.owner.pluginId,projectId:f.owner.projectId,tabId:f.owner.tabId};
+ await f.ready();assert.equal(f.svc.authorizeBoundAction(f.event,action),false);
+ assert.equal((await f.svc.commit(f.row)).state,'applied');
+ assert.equal(f.svc.authorizeBoundAction(f.event,{...action,tabId:'wrong'}),false);
+ assert.equal(f.svc.authorizeBoundAction(f.event,{...action,operation:'delete',artifactId:'existing'}),false);
+ assert.equal(f.svc.authorizeBoundAction(f.event,{...action,artifactId:'existing'}),false);
+ assert.equal(f.svc.authorizeBoundAction(f.event,{...action,operation:'read-existing',artifactId:'existing'}),true);
+ assert.equal(f.svc.authorizeBoundAction(f.event,action),true);f.artifacts.set('new',{synthetic:true});
+ assert.equal(f.svc.authorizeBoundAction(f.event,action),false);assert.deepEqual(f.artifacts.get('existing'),{rows:[1,2]});
+ assert.equal(f.svc.revoke(f.row),true);assert.equal(f.svc.authorizeBoundAction(f.event,{...action,artifactId:'another'}),false);
 });
