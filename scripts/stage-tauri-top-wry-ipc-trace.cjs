@@ -57,8 +57,7 @@ function verifyLock(before,after){
  const allowed={
   'dkds-tauri-desktop':['wry','tracing','tracing-attributes'],
   wry:['tracing'],
-  tracing:['tracing-attributes'],
-  'tracing-core':['once_cell']
+  tracing:['tracing-attributes']
  };
  for(const [key,old] of Object.entries(before)){
   const now=after[key];if(!now||now.checksum!==old.checksum)throw Error('Existing dependency version/source/checksum changed: '+old.name);

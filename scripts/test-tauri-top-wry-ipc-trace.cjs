@@ -5,9 +5,10 @@ const read=p=>fs.readFileSync(p,'utf8').replace(/\r\n/g,'\n');
 test('Wry trace feature overlay pins existing versions and permits only explicit tracing graph edges',()=>{
  const before=stage.parseLock(read('src-tauri/Cargo.lock'));stage.checkPins(before);
  const after=JSON.parse(JSON.stringify(before)),add=(name,deps)=>{const p=Object.values(after).find(r=>r.name===name);p.deps=[...new Set([...p.deps,...deps])].sort();};
- add('dkds-tauri-desktop',['wry','tracing','tracing-attributes']);add('wry',['tracing']);add('tracing',['tracing-attributes']);add('tracing-core',['once_cell']);
+ add('dkds-tauri-desktop',['wry','tracing','tracing-attributes']);add('wry',['tracing']);add('tracing',['tracing-attributes']);
  after['tracing-attributes|0.1.32|registry+https://github.com/rust-lang/crates.io-index']={name:'tracing-attributes',version:'0.1.32',source:'registry+https://github.com/rust-lang/crates.io-index',checksum:'a'.repeat(64),deps:['proc-macro2','quote','syn 3.0.10']};
  assert.equal(stage.verifyLock(before,after),true);
+ const badCore=JSON.parse(JSON.stringify(after));Object.values(badCore).find(r=>r.name==='tracing-core').deps.push('once_cell');assert.throws(()=>stage.verifyLock(before,badCore));
  const badMacro=JSON.parse(JSON.stringify(after));Object.values(badMacro).find(r=>r.name==='tracing-attributes').deps=['proc-macro2','quote','syn 2.0.119'];assert.throws(()=>stage.verifyLock(before,badMacro));
  const bad=JSON.parse(JSON.stringify(after));Object.values(bad).find(r=>r.name==='wry').checksum='b'.repeat(64);assert.throws(()=>stage.verifyLock(before,bad));
  const badEdge=JSON.parse(JSON.stringify(after));Object.values(badEdge).find(r=>r.name==='wry').deps.push('unrelated');assert.throws(()=>stage.verifyLock(before,badEdge));
