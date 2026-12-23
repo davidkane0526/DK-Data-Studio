@@ -236,7 +236,7 @@ test('normal Windows quit requests runtime Exit only after the exact approved so
   assert.match(ipc,/GITHUB_ACTIONS[\s\S]*RUNNER_ENVIRONMENT[\s\S]*github-hosted[\s\S]*diagnose-approved-destroy-first/);
   assert.doesNotMatch(ipc,/std::process::exit|taskkill|TerminateProcess/);
   assert.match(main,/fn local_main\(window: &WebviewWindow\)[\s\S]*quit_authorized\(\)[\s\S]*return Err\("Application quit has already been approved\."/);
-  assert.match(main,/RunEvent::ExitRequested[\s\S]*mark_exit_requested\(\)[\s\S]*RunEvent::Exit=>startup_trace::mark\("close-runtime-exit"\)/);
+  assert.match(main,/RunEvent::ExitRequested[\s\S]*mark_exit_requested\(\)[\s\S]*RunEvent::Exit=>\{\s*startup_trace::mark\("close-runtime-exit"\);\s*if app\.state::<close_ipc::PendingWindowClose>\(\)\.restart_approved\(\)\{tauri::process::restart\(&app\.env\(\)\);\}\s*\}/);
   assert.match(smoke,/CloseMethod = "production"/);
   assert.match(smoke,/-not \$stages\.ContainsKey\("close-authorized"\) -and \$process\.CloseMainWindow\(\)/);
   assert.match(smoke,/-not \$process\.HasExited -or \$process\.ExitCode -ne 0/);
