@@ -2181,6 +2181,7 @@ module.exports = {
     { "file": "tests/test-installed-plugin-package-cache.js", "args": [] },
     { "file": "tests/test-dedicated-prewarm-coalescing.js", "args": [] },
     { "file": "tests/electron-plugin-update-live-window.test.cjs", "args": [] },
+    { "file": "tests/electron-plugin-hot-transaction.test.cjs", "args": [] },
     {
       "file": "tests/test-v36710-r7j-integrated-chrome-startup.js",
       "args": []
@@ -4399,6 +4400,7 @@ module.exports = {
     { "file": "tests/test-installed-plugin-package-cache.js", "args": [] },
     { "file": "tests/test-dedicated-prewarm-coalescing.js", "args": [] },
     { "file": "tests/electron-plugin-update-live-window.test.cjs", "args": [] },
+    { "file": "tests/electron-plugin-hot-transaction.test.cjs", "args": [] },
     {
       "file": "tests/test-v36710-r7j-integrated-chrome-startup.js",
       "args": []

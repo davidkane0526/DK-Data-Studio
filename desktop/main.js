@@ -103,6 +103,17 @@ const {
   runDiagnosticActivitySmoke,diagnosticsDirectory,diagnosticEnvironment,requestAuxiliaryRoleSnapshot,wrapAuxiliaryRoleSnapshot,routeArtifactDelta,createOrFocusAuxiliaryWindow
 }=auxiliaryWindowRuntime;
 
+const pluginHotModule=require('./main-modules/plugin-hot-runtime');
+const identifyPluginDocument=pluginHotModule.createOwnerIdentity({
+  primary:()=>primaryWindow,expectedUrl:require('node:url').pathToFileURL(path.join(APP_ROOT,'src','index.html')).href,
+  revoke:wc=>pluginHotRuntime.revoke(wc)
+});
+const pluginHotRuntime=pluginHotModule.create({
+  identify:identifyPluginDocument,
+  lookup:id=>installedExternalPluginPackages().find(pkg=>pkg.manifest?.id===id)||null,
+  planFor:pluginInstallPlan,commit:commitPluginInstall,
+  hasWindow:id=>[...auxiliaryBootstrap.values()].some(row=>row.pluginWindow?.pluginId===id)
+});
 const visualClosureRuntime=createVisualClosureRuntime({app,appRoot:APP_ROOT,diagnosticsDirectory});
 const nativeDialogBroker=createNativeDialogBroker({BrowserWindow,logger:console});
 const nativeSaveRuntime=createNativeSaveRuntime({session,nativeDialogBroker});
@@ -421,25 +432,36 @@ app.whenReady().then(() => {
     return lanUpdater?.installNow() || false;
   });
 
-  ipcMain.handle('plugins:listExternal', async () => readInstalledExternalPlugins());
+  ipcMain.handle('plugins:listExternal', async () => {const result=readInstalledExternalPlugins();return {...result,packages:(result.packages||[]).map(pluginHotModule.exposed)};});
+  ipcMain.handle('plugins:hotBegin', (event,args)=>pluginHotRuntime.begin(event,args));
+  ipcMain.handle('plugins:hotFinish', (event,args)=>pluginHotRuntime.finish(event,args));
   ipcMain.handle('plugins:listOverrides', async () => {const result=readInstalledPluginOverrides();return {...result,packages:(result.packages||[]).map(pkg=>({...pkg,effective:true})),shadowed:[]};});
   const installPlanError=(err,manifest=null,fallbackCode='PLUGIN_PACKAGE_INVALID',fallbackTitle='无法读取插件包')=>pluginInstallErrorPayload(err,{code:String(err?.code||fallbackCode),title:String(err?.title||fallbackTitle),manifest});
-  ipcMain.handle('plugins:selectPackage', async () => {
-    sweepPendingPluginInstalls();let manifest=null;
+  ipcMain.handle('plugins:selectPackage', async event => {
+    sweepPendingPluginInstalls();let manifest=null;const hotOwner=identifyPluginDocument(event);
     try{
       const result=await dialog.showOpenDialog({title:'选择 DK Data Studio 插件',properties:['openFile'],filters:[{name:'DK Data Studio Plugin (ZIP)',extensions:['dkplugin','zip']}]});
       if(result.canceled||!result.filePaths.length)return {ok:true,canceled:true};
       const raw=readPluginPackageFile(result.filePaths[0]);manifest=raw?.manifest||null;const plan=pluginInstallPlan(raw);manifest=plan.manifest;
-      const token=crypto.randomUUID();pendingPluginInstalls.set(token,{...plan,createdAt:Date.now()});
+      const token=crypto.randomUUID();pendingPluginInstalls.set(token,{...plan,hotOwner,createdAt:Date.now()});
       return {ok:true,canceled:false,token,manifest,exists:plan.exists,installationKind:plan.installationKind,requiresRestart:plan.requiresRestart,previousVersion:plan.previousVersion,bundledVersion:plan.bundledVersion};
     }catch(err){return {ok:false,error:installPlanError(err,manifest)};}
   });
   ipcMain.handle('plugins:cancelInstall', async (_event, token) => {pendingPluginInstalls.delete(String(token||''));return true;});
-  ipcMain.handle('plugins:installPackage', async (_event, token) => {
+  ipcMain.handle('plugins:installPackage', async (event, token) => {
     sweepPendingPluginInstalls();const key=String(token||''),pending=pendingPluginInstalls.get(key);
     if(!pending)return {ok:false,error:pluginInstallErrorPayload('安装会话已失效，请重新选择插件包。',{code:'PLUGIN_INSTALL_SESSION_EXPIRED',title:'安装会话已失效'})};
     pendingPluginInstalls.delete(key);const manifest=pending.pkg.manifest;
-    try{const plan=pluginInstallPlan(pending.pkg),installed=commitPluginInstall(plan,{confirmedPlan:pending});return {ok:true,package:installed,installationKind:plan.installationKind,requiresRestart:plan.requiresRestart};}
+    try{
+      const plan=pluginInstallPlan(pending.pkg);
+      if(plan.installationKind==='external'&&plan.previousPackage&&pluginHotModule.ordinary(plan.previousPackage.manifest)&&pluginHotModule.ordinary(plan.manifest)){
+        const owner=identifyPluginDocument(event);
+        if(!owner||owner.owner!==pending.hotOwner?.owner||owner.document!==pending.hotOwner?.document)throw Error('Plugin selection document changed.');
+        const staged=pluginHotRuntime.stage(event,plan,pending);
+        if(staged)return staged;
+      }
+      const installed=commitPluginInstall(plan,{confirmedPlan:pending});return {ok:true,package:plan.installationKind==='external'?pluginHotModule.exposed(installed):installed,installationKind:plan.installationKind,requiresRestart:plan.requiresRestart};
+    }
     catch(err){
       return {ok:false,error:installPlanError(err,manifest,'PLUGIN_INSTALL_FAILED','插件安装失败')};
     }
@@ -449,7 +471,7 @@ app.whenReady().then(() => {
     catch(err){return {ok:false,error:installPlanError(err,manifest,'PLUGIN_PACKAGE_INVALID','生成插件包无效')};}
   });
   ipcMain.handle('plugins:installGeneratedPackage', async (_event, payload={}) => {
-    let manifest=null;try{const raw=payload?.package||payload,serialized=JSON.stringify(raw||{});if(Buffer.byteLength(serialized,'utf8')>10*1024*1024)throw new Error('插件包超过 10 MB 限制。');manifest=raw?.manifest||null;const plan=pluginInstallPlan(raw);manifest=plan.manifest;const installed=commitPluginInstall(plan,{generatedBy:String(payload?.source||'studio-kernel'),expectedPrevious:payload?.expectedPrevious});return {ok:true,package:installed,installationKind:plan.installationKind,requiresRestart:plan.requiresRestart};}
+    let manifest=null;try{const raw=payload?.package||payload,serialized=JSON.stringify(raw||{});if(Buffer.byteLength(serialized,'utf8')>10*1024*1024)throw new Error('插件包超过 10 MB 限制。');manifest=raw?.manifest||null;const plan=pluginInstallPlan(raw);manifest=plan.manifest;const installed=commitPluginInstall(plan,{generatedBy:String(payload?.source||'studio-kernel'),expectedPrevious:payload?.expectedPrevious});return {ok:true,package:plan.installationKind==='external'?pluginHotModule.exposed(installed):installed,installationKind:plan.installationKind,requiresRestart:plan.requiresRestart};}
     catch(err){return {ok:false,error:installPlanError(err,manifest,'PLUGIN_GENERATED_INSTALL_FAILED','生成插件安装失败')};}
   });
   ipcMain.handle('plugins:algorithmCatalog', async (_event, ref) => algorithmPackageCatalog(ref||{}));

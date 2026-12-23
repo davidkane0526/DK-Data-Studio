@@ -9,10 +9,11 @@ const {bindShellOnce}=require('./shortcuts/menu');
 const {runCommand,reserveUiCommand,commandList,commandGet,commandHistory,replayCommand}=require('./commands/toolbar');
 const {listContributions, listProvidersWithCapabilities}=require('./contributions/typed');
 const {serializeProject, restoreProject, resetProjectSlices, statusBar}=require('./project/status');
-const {runInstall, restorePluginProjectState, activateDefinition, deactivate, pluginTypeForManifest, pluginStateRow, listPluginStates, setPluginEnabled, setPluginPrewarm, reloadPlugin, resetPluginPreferences}=require('./lifecycle');
+const {runInstall, lockHotUpdate, assertHotUnlocked, restorePluginProjectState, activateDefinition, deactivate, pluginTypeForManifest, pluginStateRow, listPluginStates, setPluginEnabled, setPluginPrewarm, reloadPlugin, resetPluginPreferences}=require('./lifecycle');
 const {pluginHostView,resetPluginHostView}=require('./host-facade');
 const {addStyle}=require('./pages/panels');
 const {warmBundledScriptWindow}=require('./bundled-script-preload');
+const {loadInlinePluginScript,pluginInstallRendererError}=require('./package-script-helpers');
 const upgrades=require('./package-upgrade').create({active,externalPackages,commandGet,runCommand,reserveUiCommand,validateGeneratedPluginPackage,installGeneratedPluginPackage});
 const overrides=require('./override-startup').create({loadOverridePackage,loadBundledRow});
 
@@ -163,6 +164,7 @@ purgeRetiredPluginPreferences();
   let deferredActivationPromise=null;
   async function completeDeferredPlugins({includeExternal=true,reason='runtime'}={}){
     if(deferredActivationPromise)return deferredActivationPromise;
+    if(hotPackageLock)return [...active.keys()];
     // Reconcile against the generated current catalog itself, not only the
     // mutable deferred queue. A renderer may consume/clear that queue while a
     // script silently fails to register its definition; the catalog remains
@@ -227,23 +229,6 @@ purgeRetiredPluginPreferences();
     return [...active.keys()];
   }
 
-  function loadInlinePluginScript(source,label,packageSource='builtin'){
-    return new Promise((resolve,reject)=>{
-      const script=document.createElement('script');
-      script.async=false;
-      script.dataset.dkdsExternalPlugin=label;
-      script.dataset.dkdsPackageSource=packageSource;
-      script.textContent=`${String(source||'')}\n//# sourceURL=dkds-plugin://${encodeURIComponent(label)}`;
-      let runtimeError=null;
-      const onError=event=>{runtimeError=event?.error||new Error(event?.message||`External plugin script failed: ${label}`);};
-      window.addEventListener?.('error',onError);
-      try{document.head.appendChild(script);}
-      catch(err){runtimeError=err;}
-      finally{window.removeEventListener?.('error',onError);script.remove?.();}
-      if(runtimeError)reject(runtimeError);else resolve(label);
-    });
-  }
-
   function materializeTaskSources(manifest={},files={}){
     const out={};
     for(const task of (Array.isArray(manifest?.tasks)?manifest.tasks:[])){
@@ -277,7 +262,14 @@ purgeRetiredPluginPreferences();
     return definition;
   }
 
-  async function loadPackagedPlugin(pkg,source='external'){
+  let packageLoads=0,hotPackageLock=false;
+  async function loadPackagedPlugin(pkg,source='external',{hot=false}={}){
+    if(hotPackageLock&&!hot)throw Error('插件正在热更新。');
+    packageLoads++;
+    try{return await loadPackagedPluginInternal(pkg,source);}
+    finally{packageLoads--;}
+  }
+  async function loadPackagedPluginInternal(pkg,source='external'){
     const manifest=pkg?.manifest||{};
     assertId(manifest.id);
     if(definitionById(manifest.id))throw new Error(`Plugin id already loaded: ${manifest.id}`);
@@ -354,7 +346,7 @@ purgeRetiredPluginPreferences();
 
   async function replaceExternalPluginPackage(pkg,{statusPrefix='已安装插件'}={}){
     if(!pkg?.manifest?.id)throw new Error('插件包缺少 manifest.id。');
-    const id=pkg.manifest.id;const existing=definitionById(id);
+    const id=pkg.manifest.id;assertHotUnlocked(id);const existing=definitionById(id);
     const oldPackage=externalPackages.get(id)||pkg.previousPackage||null;
     const oldEnabled=existing?isDefinitionEnabled(existing):null;const oldPreference=preferenceFor(id);
     try{
@@ -393,10 +385,14 @@ purgeRetiredPluginPreferences();
     return {...current,pendingVersion:version,installationKind:'override',requiresRestart:true};
   }
 
-  function pluginInstallRendererError(payload,fallback='插件安装失败。'){
-    const row=payload&&typeof payload==='object'?payload:{message:String(payload||fallback)},error=new Error(String(row.message||fallback)),plugin=row.plugin||null,versionContext=row.versionContext||null;
-    error.dkdsDialog={tone:'error',title:String(row.title||'插件安装失败'),message:String(row.message||fallback),meta:[plugin?.name?{label:'插件',value:`${plugin.name}${plugin.version?` v${plugin.version}`:''}`}:null,plugin?.id?{label:'插件 ID',value:plugin.id}:null,versionContext?.currentVersion?{label:'当前有效版本',value:versionContext.currentVersion}:null,versionContext?.bundledVersion?{label:'内置基线版本',value:versionContext.bundledVersion}:null].filter(Boolean),detail:String(row.code||''),detailLabel:'技术详情'};return error;
-  }
+  const {managedPluginState,listManagedPluginStates,applyPendingHotUpdate,stagePendingHotUpdate}=require('./hot-update-adapter').create({
+    loadPackagedPlugin,
+    lockPackage(id){
+      if(packageLoads||hotPackageLock||deferredEntryLoadPromise||deferredActivationPromise||deferredBuiltinRows.length||missingBuiltinCatalogRows().length)return null;
+      const unlock=lockHotUpdate(id);if(!unlock)return null;
+      hotPackageLock=true;return()=>{hotPackageLock=false;unlock();};
+    }
+  });
   async function installExternalPlugin(){
     if(!window.electronAPI?.pluginSelectPackage||!window.electronAPI?.pluginInstallPackage||window.electronAPI?.isWebClient)throw new Error('当前运行环境不支持安装可执行插件。');
     const selection=await window.electronAPI.pluginSelectPackage();
@@ -419,9 +415,15 @@ purgeRetiredPluginPreferences();
     });
     if(!confirmed){await window.electronAPI?.pluginCancelInstall?.(selection.token);return null;}
     return runInstall(manifest.id,selection.token,async()=>{
+      assertHotUnlocked(manifest.id);
       const committed=await window.electronAPI.pluginInstallPackage(selection.token);
       if(!committed?.ok)throw pluginInstallRendererError(committed?.error);
       const pkg=committed.package;if(!pkg)return null;
+      if(committed.stagedHotUpdate){
+        const result=await stagePendingHotUpdate(pkg.manifest.id,pkg.manifest.version);
+        state.host?.setStatus?.(result?.hotUpdateState==='applied'?`插件 ${pkg.manifest.name||pkg.manifest.id} v${pkg.manifest.version} 已热更新。`:'插件更新暂存于本次应用会话；当前插件未被停用。');
+        return result;
+      }
       if(committed.requiresRestart||pkg.requiresRestart||committed.installationKind==='override'||pkg.installationKind==='override')return stagedOverrideState(pkg,'内置插件更新已安装');
       return replaceExternalPluginPackage(pkg,{statusPrefix:isUpdate?'已更新插件':'已安装插件'});
     });
@@ -437,6 +439,7 @@ purgeRetiredPluginPreferences();
     if(!window.electronAPI?.pluginInstallGeneratedPackage)throw new Error('当前运行环境不支持安装生成插件。');
     const validated=await validateGeneratedPluginPackage(pkg);
     return runInstall((validated.package||pkg)?.manifest?.id,null,async()=>{
+      assertHotUnlocked((validated.package||pkg)?.manifest?.id);
       const guard=upgrades.pendingFor(pkg)?await upgrades.beforeCommit(pkg,validated.package||pkg):{};
       const committed=await window.electronAPI.pluginInstallGeneratedPackage({package:validated.package||pkg,source:'studio-kernel',...guard});
       if(!committed?.ok)throw pluginInstallRendererError(committed?.error,'生成插件安装失败。');
@@ -449,6 +452,7 @@ purgeRetiredPluginPreferences();
   }
 
   async function uninstallExternalPlugin(id){
+    assertHotUnlocked(id);
     const definition=definitionById(id);
     if(!definition)throw new Error(`Plugin not found: ${id}`);
     const source=String(definition.packageSource||'builtin');
@@ -682,17 +686,18 @@ purgeRetiredPluginPreferences();
       errors:()=>[...overrideLoadErrors.map(row=>({...row,source:'override'})),...externalLoadErrors.map(row=>({...row,source:'external'}))]
     },
     manager: {
-      list:listPluginStates,
+      list:listManagedPluginStates,
+      applyPendingUpdate:applyPendingHotUpdate,
       upgradeAction:upgrades.action,
       refresh:options=>completeDeferredPlugins({includeExternal:true,reason:'plugin-manager-refresh',...(options||{})}),
-      get:id=>{ const def=definitionById(id); return def?pluginStateRow(def):null; },
+      get:id=>{ const def=definitionById(id); return def?managedPluginState(def):null; },
       setEnabled:setPluginEnabled,
       enable:id=>setPluginEnabled(id,true),
       disable:id=>setPluginEnabled(id,false),
       reload:reloadPlugin,
       setPrewarm:setPluginPrewarm,
       resetPreferences:resetPluginPreferences,
-      clearPreference(id){ clearPreference(id); return this.get(id); },
+      clearPreference(id){ assertHotUnlocked(id);clearPreference(id); return this.get(id); },
       clearPrewarmPreference(id){ clearPrewarmPreference(id); return this.get(id); },
       storageKey:preferenceStorageKey,
       prewarmStorageKey:prewarmPreferenceStorageKey,

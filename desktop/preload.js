@@ -188,6 +188,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   respondCapabilityInvoke: payload => ipcRenderer.send('capabilities:invokeResponse', payload),
   pluginInstallSupportsSnapshot: true,
   pluginExternalList: () => ipcRenderer.invoke('plugins:listExternal'),
+  pluginHotBegin: args => ipcRenderer.invoke('plugins:hotBegin', args || {}),
+  pluginHotFinish: args => ipcRenderer.invoke('plugins:hotFinish', args || {}),
   pluginOverrideList: () => ipcRenderer.invoke('plugins:listOverrides'),
   pluginReadPackage: (bytes, pin) => require('./plugin-package-reader').readPinnedPluginPackage(bytes, pin),
   pluginSelectPackage: () => ipcRenderer.invoke('plugins:selectPackage'),

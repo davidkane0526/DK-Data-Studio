@@ -1,0 +1,77 @@
+'use strict';
+const crypto=require('node:crypto');
+function ordinary(m={}){
+ return m.pluginType==='extension'&&!m.window&&!m.defaultSuper&&!m.workspace&&!m.tasks?.length
+  &&!m.algorithmProvides?.length&&!m.dependencies?.length&&!m.pluginDependencies?.length&&!m.systemCritical;
+}
+function generation(pkg){
+ if(!pkg?.manifest||!pkg.files)return '';
+ const canonical=x=>Array.isArray(x)?x.map(canonical):x&&typeof x==='object'?Object.fromEntries(Object.keys(x).sort().map(k=>[k,canonical(x[k])])):x;
+ return crypto.createHash('sha256').update(JSON.stringify(canonical({manifest:pkg.manifest,files:pkg.files}))).digest('hex');
+}
+function exposed(pkg){
+ return {...pkg,packageGeneration:generation(pkg)};
+}
+function createOwnerIdentity({primary,expectedUrl,revoke,nonce=crypto.randomUUID}){
+ const documents=new WeakMap(),expected=new URL(expectedUrl);
+ return event=>{
+  const wc=primary()?.webContents,frame=event?.senderFrame;
+  if(!wc||wc.isDestroyed()||event.sender!==wc||!frame||frame!==wc.mainFrame)return null;
+  try{
+   const actual=new URL(frame.url);
+   if(actual.protocol!==expected.protocol||actual.pathname!==expected.pathname||actual.host!==expected.host)return null;
+  }catch{return null;}
+  let doc=documents.get(wc);
+  if(!doc){
+   doc={document:nonce()};documents.set(wc,doc);
+   const invalidate=()=>{revoke(wc);doc.document=nonce();};
+   wc.on('did-start-navigation',invalidate);wc.on('render-process-gone',invalidate);wc.on('destroyed',invalidate);
+  }
+  return {document:doc.document,owner:wc};
+ };
+}
+function create({identify,lookup,planFor,commit,hasWindow,now=Date.now,nonce=crypto.randomUUID}){
+ const pending=new Map(),tickets=new Map();
+ const same=(a,b)=>!!a&&!!b&&a.document===b.document&&a.owner===b.owner;
+ function sweep(){
+  for(const [id,row] of pending)if(now()-row.createdAt>10*60*1000){pending.delete(id);if(row.ticket)tickets.delete(row.ticket);}
+ }
+ function stage(event,plan,confirmedPlan){
+  sweep();
+  const owner=identify(event),id=String(plan?.manifest?.id||'');
+  if(!id||plan.installationKind!=='external'||!plan.previousPackage||!ordinary(plan.previousPackage.manifest)||!ordinary(plan.manifest))return null;
+  if(!owner)throw Error('Plugin hot update requires the current main document.');
+  if(pending.has(id)&&pending.get(id).ticket)throw Error('Plugin hot update is already processing.');
+  // No old package is modified while awaiting the renderer's idle lock.
+  const old=lookup(id),before=generation(old);
+  if(!before||before!==generation(plan.previousPackage)||confirmedPlan.previousVersion!==plan.previousVersion||generation(confirmedPlan.previousPackage)!==before)throw Error('Plugin selection changed.');
+  const candidate=exposed(plan.pkg);
+  if(candidate.manifest.version===old.manifest.version||candidate.packageGeneration===before)throw Error('Plugin hot update requires a different version.');
+  pending.set(id,{owner,createdAt:now(),id,before,plan,confirmedPlan,candidate});
+  return {ok:true,installationKind:'external',requiresRestart:false,stagedHotUpdate:true,package:candidate};
+ }
+ function begin(event,args={}){
+  sweep();const row=pending.get(String(args.id||''));
+  if(!row||row.ticket||!same(row.owner,identify(event))||row.candidate.manifest.version!==args.version||row.before!==args.expectedPackageGeneration
+      ||generation(lookup(row.id))!==row.before||hasWindow(row.id))return null;
+  const ticket=nonce();row.ticket=ticket;tickets.set(ticket,row);
+  return {ticket,package:row.candidate};
+ }
+ function finish(event,args={}){
+  sweep();const row=tickets.get(String(args.ticket||''));
+  if(!row||!same(row.owner,identify(event)))return false;
+  // One-use authorization; rollback only discards staged bytes, never writes old data.
+  if(args.keep!==true){tickets.delete(row.ticket);row.ticket=null;return true;}
+  if(generation(lookup(row.id))!==row.before||hasWindow(row.id))return false;
+  const plan=planFor(row.plan.pkg);
+  if(generation(plan.previousPackage)!==row.before||generation(plan.pkg)!==row.candidate.packageGeneration)return false;
+  const result=commit(plan,{confirmedPlan:row.confirmedPlan});
+  if(generation(result)!==row.candidate.packageGeneration)throw Error('Plugin publication identity mismatch.');
+  tickets.delete(row.ticket);row.ticket=null;pending.delete(row.id);return true;
+ }
+ function revoke(owner){
+  for(const [id,row] of pending)if(row.owner.owner===owner){pending.delete(id);if(row.ticket)tickets.delete(row.ticket);}
+ }
+ return Object.freeze({stage,begin,finish,revoke,exposed});
+}
+module.exports=Object.freeze({create,createOwnerIdentity,ordinary,generation,exposed});
