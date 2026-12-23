@@ -62,13 +62,24 @@ function prepare(mode){
  for(const script of ['runtime:build','plugin:index','plugin:validate'])run('npm.cmd',['run',script],dir);
  run('npx.cmd',['--yes','--package=electron-builder@26.15.7','electron-builder','--dir','--win','--x64','--publish','never','--config.electronVersion='+electronVersion],dir,{CSC_IDENTITY_AUTO_DISCOVERY:'false'});
  const exe=path.join(dir,'proof-dist/win-unpacked/DK Test Studio.exe'),asar=path.join(path.dirname(exe),'resources/app.asar');assert.ok(fs.existsSync(exe)&&fs.statSync(asar).size>1000000);
+ // Read actual packed metadata using the same installed Electron runtime's
+ // asar-aware fs, before launching the application. This is not the proof receipt.
+ const inspect=path.join(dir,'inspect-packed-entry.cjs'),report=path.join(dir,'inspect-packed-entry.json');
+ fs.writeFileSync(inspect,`const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');const root=process.argv[2],pkg=JSON.parse(fs.readFileSync(path.join(root,'package.json'),'utf8')),driver=fs.readFileSync(path.join(root,pkg.main));fs.writeFileSync(process.argv[3],JSON.stringify({name:pkg.name,main:pkg.main,driverSha:crypto.createHash('sha256').update(driver).digest('hex')}));`);
+ const inspected=spawnSync(executable,[inspect,asar,report],{env:{...process.env,ELECTRON_RUN_AS_NODE:'1'},encoding:'utf8',windowsHide:true,timeout:30000});
+ if(inspected.stderr)process.stderr.write(inspected.stderr);if(inspected.error)throw inspected.error;assert.equal(inspected.status,0,'actual packed entry inspection');assert.ok(fs.existsSync(report),'packed entry inspection receipt missing');const packed=JSON.parse(fs.readFileSync(report,'utf8'));assert.equal(packed.name,'dk-test-studio-host');assert.equal(packed.main,'desktop/dkts-packaged-hot-proof.cjs');assert.equal(packed.driverSha,sha(fs.readFileSync(path.join(dir,packed.main))));console.log('ACTUAL ASAR ENTRY VERIFIED:',mode,packed.main);
  return exe;
 }
 for(const mode of ['baseline','success']){
  const exe=prepare(mode),profile=fs.mkdtempSync(path.join(runner,'dkts-packaged-hot-profile-'));
- const output=run(exe,[],path.dirname(exe),{DKTS_PACKAGED_PROOF_PROFILE:profile,DKTS_PACKAGED_PROOF_MODE:mode},210000);
  const marker=mode==='baseline'?'WINDOWS ELECTRON PACKAGED OFFICIAL DKTS BASELINE SEAL PASS:':'WINDOWS ELECTRON PACKAGED ACTUAL DKTS SIGNED HOT UI PASS:';
- assert.equal(output.split(marker).length,2,'exact packaged proof marker required');fs.rmSync(profile,{recursive:true,force:true});
+ const env={...process.env,DKTS_PACKAGED_PROOF_PROFILE:profile,DKTS_PACKAGED_PROOF_MODE:mode,ELECTRON_ENABLE_LOGGING:'1'};for(const name of ['ELECTRON_RUN_AS_NODE','ELECTRON_NO_ASAR','ELECTRON_OVERRIDE_DIST_PATH'])delete env[name];
+ const child=spawnSync(exe,['--enable-logging=stderr'],{cwd:path.dirname(exe),env,encoding:'utf8',stdio:['ignore','pipe','pipe'],windowsHide:true,timeout:210000,maxBuffer:64*1024*1024});
+ if(child.stdout)process.stdout.write(child.stdout);if(child.stderr)process.stderr.write(child.stderr);
+ const traceFile=path.join(profile,'proof-trace.log'),receiptFile=path.join(profile,'proof-receipt.json');
+ if(fs.existsSync(traceFile))process.stdout.write(fs.readFileSync(traceFile,'utf8'));else console.error('Packaged driver trace absent: '+mode);
+ if(child.error)throw child.error;assert.equal(child.status,0,'actual packaged Electron exit');assert.ok(fs.existsSync(receiptFile),'actual packaged proof receipt missing');
+ const receipt=JSON.parse(fs.readFileSync(receiptFile,'utf8'));assert.equal(receipt.schema,1);assert.equal(receipt.mode,mode);assert.equal(receipt.packaged,true);assert.ok(Number.isSafeInteger(receipt.pid)&&receipt.pid>0);assert.ok(receipt.marker.startsWith(marker),'actual exact packaged proof marker required');fs.rmSync(profile,{recursive:true,force:true});
 }
 assert.equal(sha(fs.readFileSync(coreSeal)),beforeSeal);assert.equal(sha(fs.readFileSync(coreRuntime)),beforeRuntime);
 console.log('WINDOWS ELECTRON PACKAGED REAL SIGNED ROUTE PROOF PASS: actual app.asar native official key baseline and separate disposable signed actual DKTS UI hot update. Upstream Core source unchanged.');

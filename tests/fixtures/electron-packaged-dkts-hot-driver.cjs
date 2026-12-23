@@ -1,31 +1,37 @@
 'use strict';
 // Disposable hosted packaged derivative only. Runs the real branded host and
 // actual DKTS check-update contribution, not enableOfflineMainHotProof.
-const {app,BrowserWindow}=require('electron'),fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
-if(process.env.GITHUB_ACTIONS!=='true'||process.env.RUNNER_ENVIRONMENT!=='github-hosted'||!process.env.RUNNER_TEMP||process.platform!=='win32'||!app.isPackaged||path.basename(app.getAppPath())!=='app.asar')throw Error('Packaged hosted DKTS proof only.');
+const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
+if(process.env.GITHUB_ACTIONS!=='true'||process.env.RUNNER_ENVIRONMENT!=='github-hosted'||!process.env.RUNNER_TEMP||process.platform!=='win32')throw Error('Packaged hosted DKTS proof only.');
 const profile=path.resolve(process.env.DKTS_PACKAGED_PROOF_PROFILE||''),base=path.resolve(process.env.RUNNER_TEMP);
-assert.match(path.relative(base,profile),/^dkts-packaged-hot-profile-[a-zA-Z0-9]+$/);fs.mkdirSync(profile,{recursive:true});app.setPath('userData',profile);
+assert.match(path.relative(base,profile),/^dkts-packaged-hot-profile-[a-zA-Z0-9]+$/);fs.mkdirSync(profile,{recursive:true});
+const traceFile=path.join(profile,'proof-trace.log'),receiptFile=path.join(profile,'proof-receipt.json');
+const trace=message=>fs.appendFileSync(traceFile,String(message)+'\n');trace('Actual packaged driver entry PID '+process.pid);
+const {app,BrowserWindow}=require('electron');
+if(!app?.isPackaged||path.basename(app.getAppPath())!=='app.asar'){trace('PACKAGED_IDENTITY_UNAVAILABLE');throw Error('Real app.asar required.');}
+trace('App packaged identity accepted');app.setPath('userData',profile);
 const mode=process.env.DKTS_PACKAGED_PROOF_MODE;assert.ok(['baseline','success'].includes(mode));
 const id='com.dkts.keithley-4200',activity='dkts-keithley-4200';
 const sentinel=path.join(profile,'measurement-existing.json'),saved='{"userMeasurement":[17,-2],"unchanged":true}';fs.writeFileSync(sentinel,saved,{flag:'wx'});
-require('./main.js');
+try{require('./main.js');trace('Actual production main loaded');}catch(error){trace('MAIN_LOAD_FAILED '+String(error?.stack||error));app.exit(1);throw error;}
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 async function wait(label,fn,ms=60000){let last;const end=Date.now()+ms;while(Date.now()<end){try{const r=await fn();if(r)return r;}catch(e){last=e;}await sleep(180);}throw Error(label+' timed out '+String(last||''));}
 async function evaluate(wc,source){const result=await wc.executeJavaScript('(async()=>{try{return {value:await ('+source+')}}catch(error){return {error:String(error),stack:error?.stack}}})()');assert.equal(Object.hasOwn(result,'value'),true,JSON.stringify(result));return result.value;}
-const fail=e=>{console.error('PACKAGED REAL DKTS PROOF FAILURE',e);process.exitCode=1;app.exit(1);};
+const fail=e=>{trace('PACKAGED REAL DKTS PROOF FAILURE '+String(e?.stack||e));console.error('PACKAGED REAL DKTS PROOF FAILURE',e);process.exitCode=1;app.exit(1);};
+function confirm(marker){fs.writeFileSync(receiptFile,JSON.stringify({schema:1,mode,pid:process.pid,packaged:app.isPackaged,marker}),{flag:'wx'});trace(marker);console.log(marker);}
 const timeout=setTimeout(()=>fail(Error('Packaged actual DKTS proof timeout')),180000);
 process.on('unhandledRejection',fail);process.on('uncaughtException',fail);
 app.whenReady().then(async()=>{
  const main=await wait('actual primary BrowserWindow',()=>BrowserWindow.getAllWindows().find(w=>!w.isDestroyed()&&/\/src\/index\.html(?:$|\?)/.test(w.webContents.getURL().replaceAll('\\','/')))),wc=main.webContents,pid=process.pid;
- wc.on('console-message',(_event,details,message)=>{const text=typeof details?.message==='string'?details.message:typeof message==='string'?message:'';if(/DKTS recovery|Recovery data unreadable|DKDS startup|DKTS signed plugin channel/i.test(text))console.error('PACKAGED DKTS LOG:',text);});
+ trace('Actual primary BrowserWindow '+wc.id);wc.on('console-message',(_event,details,message)=>{const text=typeof details?.message==='string'?details.message:typeof message==='string'?message:'';if(/DKTS recovery|Recovery data unreadable|DKDS startup|DKTS signed plugin channel/i.test(text)){trace('PACKAGED DKTS LOG: '+text);console.error('PACKAGED DKTS LOG:',text);}});
  await wait('actual bundled .264 plus deferred providers',()=>evaluate(wc,`DKDSPlugins.manager.get('${id}')?.version==='0.8.264'&&DKDSPlugins.manager.get('${id}')?.active&&!DKDSPlugins.startupState().deferredPending`));
- assert.equal(await evaluate(wc,'electronAPI.officialDktsUpdateAvailable()'),true,'real packaged native signer and exact baseline must pass');
+ trace('Actual bundled plugin active');assert.equal(await evaluate(wc,'electronAPI.officialDktsUpdateAvailable()'),true,'real packaged native signer and exact baseline must pass');
  assert.equal(await evaluate(wc,`DKDSPlugins.workspace.super().pluginId==='${id}'`),true);
  if(mode==='baseline'){
   const seal=JSON.parse(fs.readFileSync(path.join(app.getAppPath(),'config/dkts-official-plugin-seal.json'),'utf8'));
   assert.equal(seal.expectedKeySha256,'0b934e8cdf5b98d3700a95d0c67aed1d71ab3b4eb6b43e11bcfff7a8b0472a2e');
   assert.equal(fs.readFileSync(sentinel,'utf8'),saved);
-  console.log('WINDOWS ELECTRON PACKAGED OFFICIAL DKTS BASELINE SEAL PASS: actual app.asar, pinned official recovery public key and exact bundled .264 package, real native signed route available.');
+  confirm('WINDOWS ELECTRON PACKAGED OFFICIAL DKTS BASELINE SEAL PASS: actual app.asar, pinned official recovery public key and exact bundled .264 package, real native signed route available.');
   clearTimeout(timeout);app.exit(0);return;
  }
  await evaluate(wc,`(async()=>{for(const row of DKDSPlugins.manager.list())if(row.window?.activity)await DKDSPlugins.manager.setPrewarm(row.id,false);return true;})()`);
@@ -64,6 +70,6 @@ app.whenReady().then(async()=>{
  const result=await evaluate(wc,action);assert.match(result,/已热更新，无需重启|applied without restart/);
  const installed=await evaluate(wc,'electronAPI.pluginOverrideList()');assert.ok(installed.packages.some(p=>p.manifest.id===id&&p.manifest.version==='0.8.265'));
  assert.equal(fs.readFileSync(sentinel,'utf8'),saved);
- console.log('WINDOWS ELECTRON PACKAGED ACTUAL DKTS SIGNED HOT UI PASS: real production adapter, exact .264/.265 package, native signed check/install, same process/window, two original tabs/artifacts, no restart and no real device.');
+ confirm('WINDOWS ELECTRON PACKAGED ACTUAL DKTS SIGNED HOT UI PASS: real production adapter, exact .264/.265 package, native signed check/install, same process/window, two original tabs/artifacts, no restart and no real device.');
  clearTimeout(timeout);app.exit(0);
 }).catch(fail);
