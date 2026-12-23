@@ -1,0 +1,136 @@
+//! Experimental native capture foundation. Compiled only under the
+//! explicit proof feature; never exposed as a Tauri command or release path.
+#[path="native_recording_frames.rs"] mod frames;
+#[path="native_recording_encoder.rs"] mod encoder;
+use frames::{bgra_to_nv12,frame_bytes};
+use std::{sync::mpsc::{sync_channel,Receiver},slice};
+use windows::{
+    core::{HSTRING,IInspectable,Interface},
+    Foundation::TypedEventHandler,
+    Graphics::{Capture::{Direct3D11CaptureFrame,Direct3D11CaptureFramePool,GraphicsCaptureItem,GraphicsCaptureSession},
+        DirectX::{DirectXPixelFormat,Direct3D11::IDirect3DDevice},SizeInt32},
+    Win32::{Foundation::{HWND,HMODULE,E_POINTER},Graphics::{
+        Direct3D::{D3D_DRIVER_TYPE_HARDWARE,D3D_DRIVER_TYPE_WARP},
+        Direct3D11::{D3D11CreateDevice,ID3D11Device,ID3D11DeviceContext,ID3D11Texture2D,
+            D3D11_CREATE_DEVICE_BGRA_SUPPORT,D3D11_CPU_ACCESS_READ,D3D11_MAP_READ,D3D11_MAPPED_SUBRESOURCE,
+            D3D11_SDK_VERSION,D3D11_TEXTURE2D_DESC,D3D11_USAGE_STAGING},
+        Dxgi::{IDXGIAdapter,IDXGIDevice,Common::DXGI_FORMAT_B8G8R8A8_UNORM}},
+        System::{Threading::GetCurrentProcessId,WinRT::{RoInitialize,RoUninitialize,RoGetActivationFactory,RO_INIT_MULTITHREADED,
+            Direct3D11::{CreateDirect3D11DeviceFromDXGIDevice,IDirect3DDxgiInterfaceAccess},
+            Graphics::Capture::IGraphicsCaptureItemInterop}},
+        UI::WindowsAndMessaging::{GetWindowThreadProcessId,IsIconic,IsWindow,IsWindowVisible}}
+};
+type R<T>=Result<T,String>;
+fn err(e:windows::core::Error)->String{format!("Windows Graphics Capture: {e}")}
+struct Apartment;
+impl Apartment{fn start()->R<Self>{unsafe{RoInitialize(RO_INIT_MULTITHREADED)}.map_err(err)?;Ok(Self)}}
+impl Drop for Apartment{fn drop(&mut self){unsafe{RoUninitialize()};}}
+// Private target from this module's synthetic proof window constructor only.
+// Production adapter must construct an exact local-main native grant; no
+// arbitrary raw HWND or remote inputs may reach this type.
+struct OwnedTarget{hwnd:HWND}
+impl OwnedTarget{
+    fn check(&self)->R<()>{
+        let mut pid=0;
+        unsafe{
+            let thread=GetWindowThreadProcessId(self.hwnd,Some(&mut pid));
+            if thread==0||pid!=GetCurrentProcessId()||!IsWindow(Some(self.hwnd)).as_bool()||
+                !IsWindowVisible(self.hwnd).as_bool()||IsIconic(self.hwnd).as_bool(){
+                return Err("capture target is not the live visible owned window".into());
+            }
+        }
+        Ok(())
+    }
+}
+struct Capture{
+    target:OwnedTarget,session:GraphicsCaptureSession,pool:Direct3D11CaptureFramePool,
+    _device:ID3D11Device,context:ID3D11DeviceContext,staging:ID3D11Texture2D,
+    ready:Receiver<()>,token:i64,size:SizeInt32,software_device:bool,
+}
+impl Capture{
+    fn start(target:OwnedTarget)->R<Self>{
+        target.check()?;
+        if !GraphicsCaptureSession::IsSupported().map_err(err)?{return Err("WGC unavailable".into());}
+        let factory:IGraphicsCaptureItemInterop=unsafe{RoGetActivationFactory(&HSTRING::from("Windows.Graphics.Capture.GraphicsCaptureItem"))}.map_err(err)?;
+        let item:GraphicsCaptureItem=unsafe{factory.CreateForWindow(target.hwnd)}.map_err(err)?;
+        let size=item.Size().map_err(err)?;
+        let w=usize::try_from(size.Width).map_err(|_|"invalid width")?;
+        let h=usize::try_from(size.Height).map_err(|_|"invalid height")?;
+        frame_bytes(w,h)?;
+        let mut device=None;let mut context=None;
+        let mut software_device=false;
+        unsafe{
+            if D3D11CreateDevice(None::<&IDXGIAdapter>,D3D_DRIVER_TYPE_HARDWARE,HMODULE::default(),
+                D3D11_CREATE_DEVICE_BGRA_SUPPORT,None,D3D11_SDK_VERSION,Some(&mut device),None,Some(&mut context)).is_err(){
+                software_device=true;device=None;context=None;
+                D3D11CreateDevice(None::<&IDXGIAdapter>,D3D_DRIVER_TYPE_WARP,HMODULE::default(),
+                    D3D11_CREATE_DEVICE_BGRA_SUPPORT,None,D3D11_SDK_VERSION,Some(&mut device),None,Some(&mut context)).map_err(err)?;
+            }
+        }
+        let device=device.ok_or("missing D3D device")?;let context=context.ok_or("missing D3D context")?;
+        let dxgi:IDXGIDevice=device.cast().map_err(err)?;
+        let winrt:IDirect3DDevice=unsafe{CreateDirect3D11DeviceFromDXGIDevice(&dxgi)}.map_err(err)?.cast().map_err(err)?;
+        let pool=Direct3D11CaptureFramePool::CreateFreeThreaded(&winrt,DirectXPixelFormat::B8G8R8A8UIntNormalized,2,size).map_err(err)?;
+        let session=pool.CreateCaptureSession(&item).map_err(err)?;
+        // Cursor disabled; never request border removal, secondary windows,
+        // display/monitor capture, or audio.
+        session.SetIsCursorCaptureEnabled(false).map_err(err)?;
+        let (tx,ready)=sync_channel(1);
+        let handler=TypedEventHandler::<Direct3D11CaptureFramePool,IInspectable>::new(move|_,_|{let _=tx.try_send(());Ok(())});
+        let token=pool.FrameArrived(&handler).map_err(err)?;
+        let mut desc=D3D11_TEXTURE2D_DESC::default();
+        desc.Width=w as u32;desc.Height=h as u32;desc.MipLevels=1;desc.ArraySize=1;
+        desc.Format=DXGI_FORMAT_B8G8R8A8_UNORM;desc.SampleDesc.Count=1;
+        desc.Usage=D3D11_USAGE_STAGING;desc.CPUAccessFlags=D3D11_CPU_ACCESS_READ.0 as u32;
+        let mut staging=None;unsafe{device.CreateTexture2D(&desc,None,Some(&mut staging))}.map_err(err)?;
+        let capture=Self{target,session,pool,_device:device,context,staging:staging.ok_or("missing D3D staging texture")?,ready,token,size,software_device};
+        capture.session.StartCapture().map_err(err)?;Ok(capture)
+    }
+    fn frame(&self)->R<Option<Direct3D11CaptureFrame>>{
+        self.target.check()?;
+        if self.ready.try_recv().is_err(){return Ok(None)}
+        let mut latest=None;
+        // Frame pool bounded at two; only keep latest available surface.
+        for _ in 0..2 {
+            match self.pool.TryGetNextFrame(){
+                Ok(frame)=>{if let Some(previous)=latest.replace(frame){let _:windows::core::Result<()>=Direct3D11CaptureFrame::Close(&previous);}},
+                Err(error) if error.code()==E_POINTER=>break,
+                Err(error)=>return Err(err(error)),
+            }
+        }
+        Ok(latest)
+    }
+    fn read_nv12(&self,frame:&Direct3D11CaptureFrame)->R<Vec<u8>>{
+        let size=frame.ContentSize().map_err(err)?;
+        if size.Width!=self.size.Width||size.Height!=self.size.Height{return Err("capture resized; controlled restart required in this prototype".into());}
+        let w=size.Width as usize;let h=size.Height as usize;
+        let surface=frame.Surface().map_err(err)?;
+        let access:IDirect3DDxgiInterfaceAccess=surface.cast().map_err(err)?;
+        let texture:ID3D11Texture2D=unsafe{access.GetInterface()}.map_err(err)?;
+        let mut desc=D3D11_TEXTURE2D_DESC::default();unsafe{texture.GetDesc(&mut desc);}
+        if desc.Width!=w as u32||desc.Height!=h as u32||desc.Format!=DXGI_FORMAT_B8G8R8A8_UNORM{
+            return Err("unexpected D3D frame format".into());
+        }
+        let mut out=vec![0;frame_bytes(w,h)?];
+        unsafe{
+            self.context.CopyResource(&self.staging,&texture);
+            let mut map=D3D11_MAPPED_SUBRESOURCE::default();
+            self.context.Map(&self.staging,0,D3D11_MAP_READ,0,Some(&mut map)).map_err(err)?;
+            let pitch=map.RowPitch as usize;
+            let converted=(||->R<()>{
+                let bytes=pitch.checked_mul(h-1).and_then(|n|n.checked_add(w*4)).ok_or("invalid readback pitch")?;
+                if pitch<w*4||pitch>16384||map.pData.is_null(){return Err("invalid D3D mapping".into());}
+                let source=slice::from_raw_parts(map.pData.cast::<u8>(),bytes);
+                bgra_to_nv12(source,pitch,w,h,&mut out)
+            })();
+            self.context.Unmap(&self.staging,0);
+            converted?;
+        }
+        Ok(out)
+    }
+}
+impl Drop for Capture{
+    fn drop(&mut self){let _=self.pool.RemoveFrameArrived(self.token);let _=self.session.Close();let _=self.pool.Close();}
+}
+#[cfg(test)]
+#[path="native_window_recording_proof.rs"] mod proof;

@@ -60,3 +60,14 @@ official-hot-main = ["preview-updater"]
 
 # Disposable hosted full-catalog product proof, never a release feature.
 official-hot-main-proof = ["official-hot-main", "top-ci", "native-project-sharing"]
+
+# Disposable WGC native encoding proof. Only compiled with cfg(test), never
+# enabled by signed preview/production workflows and no invoke handler.
+native-window-recording-proof = [
+ "windows/Foundation", "windows/Graphics_Capture", "windows/Graphics_DirectX_Direct3D11",
+ "windows/Win32_Graphics_Direct3D","windows/Win32_Graphics_Direct3D11",
+ "windows/Win32_Graphics_Dxgi","windows/Win32_Graphics_Dxgi_Common",
+ "windows/Win32_System_WinRT","windows/Win32_System_WinRT_Direct3D11",
+ "windows/Win32_System_WinRT_Graphics_Capture","windows/Win32_System_LibraryLoader",
+ "windows/Win32_Media_MediaFoundation"
+]

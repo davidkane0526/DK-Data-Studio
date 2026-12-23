@@ -37,6 +37,8 @@ mod mcp_ipc;
 mod clipboard;
 mod screenshot_file;
 mod screenshot_ipc;
+#[cfg(all(test,windows,feature="native-window-recording-proof"))]
+mod native_window_recording;
 mod smb_files;
 mod smb_files_ipc;
 mod close_guard;

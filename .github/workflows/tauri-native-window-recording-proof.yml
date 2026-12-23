@@ -1,0 +1,33 @@
+name: Native owned-window recording proof
+on:
+  push:
+    branches: ['feat/tauri-native-window-recording-proof*']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows-native-own-window:
+    if: startsWith(github.ref_name, 'feat/tauri-native-window-recording-proof')
+    runs-on: windows-latest
+    timeout-minutes: 35
+    env:
+      DKDS_NATIVE_CAPTURE_PROOF: '1'
+      DKDS_TAURI_TOP_PREVIEW: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-audit --no-fund
+      - run: node scripts/prepare-tauri-desktop.cjs
+      - name: Exact owned synthetic HWND capture and native encode/decode
+        shell: pwsh
+        run: |
+          $lines = @(& cargo +stable test --locked --release --manifest-path src-tauri/Cargo.toml --features native-window-recording-proof,top-ci,preview-updater,native-project-sharing native_window_recording -- --nocapture --test-threads=1)
+          $exit = $LASTEXITCODE
+          $lines | Write-Host
+          if ($exit -ne 0) { throw "Native recording proof failed: $exit" }
+          $markers = @($lines | Where-Object { $_.StartsWith('WINDOWS OWN HWND WGC NATIVE MP4 PROOF PASS:', [StringComparison]::Ordinal) })
+          if ($markers.Count -ne 1) { throw 'Exact positive native recording proof marker missing.' }
