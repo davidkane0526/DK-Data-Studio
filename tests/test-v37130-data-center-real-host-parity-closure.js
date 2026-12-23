@@ -21,7 +21,7 @@ assert(atLeast(dcManifest.version,'1.15.25'),'Data Center 1.15.25+ required.');
 assert(unitSpec.includes("variants:['quiet','selected','danger','info']"),'Public Chip variants must remain explicit.');
 assert(!presentation.includes("variant:'interactive',className:'dc-ref-chip'"),'Formula refs must never request the nonexistent interactive Chip variant.');
 assert(presentation.includes("variant:'quiet',className:'dc-ref-chip',text:key,interactive:true"),'Formula refs must use a valid quiet Chip plus independent interactive semantics.');
-assert(feature.includes("function renderAllUi(){renderArtifacts();renderPreview();renderFormula();refreshProviderSelect();renderSteps();renderSavedRecipes();renderProvenance();renderChartControls();scheduleChartPreview('auto')"),'Regression chain must remain guarded: formula rendering precedes chart control/render scheduling.');
+assert(feature.includes("function renderAllUi(){if(hot.held())return;renderArtifacts();renderPreview();renderFormula();refreshProviderSelect();renderSteps();renderSavedRecipes();renderProvenance();renderChartControls();scheduleChartPreview('auto')"),'Regression chain must remain guarded: formula rendering precedes chart control/render scheduling.');
 
 // A Plot Unit header must expose the canonical title class so PlotView adopts
 // the existing title instead of inserting a second copy.

@@ -13,7 +13,7 @@ const chartSource=read('src/core/scientific/chart-runtime.js');
 const dataCenterFeatureSource=read('src/plugins/data-center/feature-runtime.js');
 const dataCenterChartSource=read('src/plugins/data-center/chart-runtime.js');
 const indexSource=read('src/index.html');
-const dedicatedSource=read('src/plugin-window/runtime.js');
+const dedicatedSource=(read('src/plugin-window/dependency-scripts.js')+'\n'+read('src/plugin-window/runtime.js'));
 
 const globalEventNames=[...new Set([...(`${interactionSource}\n${scopeSource}`).matchAll(/['"](dkds:[^'"]+changed)['"]/g)].map(match=>match[1]))];
 assert.deepStrictEqual(globalEventNames,['dkds:selection-changed'],'legend linking must reuse the single cross-scope Interaction bridge');

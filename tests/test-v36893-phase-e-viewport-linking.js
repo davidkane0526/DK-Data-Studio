@@ -11,7 +11,7 @@ const viewportSource=read('src/core/scientific/viewport-link-runtime.js');
 const plotSource=read('src/core/scientific/plot-runtime.js');
 const terSource=read('src/plugins/ter-analysis/feature-runtime.js');
 const indexSource=read('src/index.html');
-const dedicatedSource=read('src/plugin-window/runtime.js');
+const dedicatedSource=(read('src/plugin-window/dependency-scripts.js')+'\n'+read('src/plugin-window/runtime.js'));
 
 const globalEventNames=[...new Set([...(`${interactionSource}\n${scopeSource}`).matchAll(/['"](dkds:[^'"]+changed)['"]/g)].map(match=>match[1]))];
 assert.deepStrictEqual(globalEventNames,['dkds:selection-changed'],'viewport linking must reuse the existing single cross-scope Interaction bridge instead of creating a viewport event bus');

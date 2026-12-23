@@ -36,13 +36,17 @@ for(const token of [
 for(const token of [
   'contextActions:context=>dataActionItems(contextArtifacts(context.artifact))',
   'selectionRuntime.focusContext(a)',
-  'async function setArtifactsExcluded(rows,value)',
-  'async function deleteArtifacts(rows,{confirm=true}={})',
-  'async function setArtifactAssignments(rows,ids)',
-  'async function toggleAssignmentForArtifacts(rows,targetId)',
+  'async function setArtifactsExcludedImpl(rows,value)',
+  'async function deleteArtifactsImpl(rows,{confirm=true}={})',
+  'async function setArtifactAssignmentsImpl(rows,ids)',
+  'async function toggleAssignmentForArtifactsImpl(rows,targetId)',
   '删除选中（${count}）',
   '排除选中（${count}）'
 ])assert(dc.includes(token),`Data Center batch context contract missing: ${token}`);
+assert(dc.includes('setArtifactsExcluded=hot.wrap(setArtifactsExcludedImpl)'),'Batch context command must remain bound through the active admission owner: setArtifactsExcluded');
+assert(dc.includes('deleteArtifacts=hot.wrap(deleteArtifactsImpl)'),'Batch context command must remain bound through the active admission owner: deleteArtifacts');
+assert(dc.includes('setArtifactAssignments=hot.wrap(setArtifactAssignmentsImpl)'),'Batch context command must remain bound through the active admission owner: setArtifactAssignments');
+assert(dc.includes('toggleAssignmentForArtifacts=hot.wrap(toggleAssignmentForArtifactsImpl)'),'Batch context command must remain bound through the active admission owner: toggleAssignmentForArtifacts');
 assert(selection.includes("controller.selection?.select?.(selectionItem(a),{additive:true,source:'data-center-context-focus'})"),'Right-clicking an already-selected row must preserve the multi-selection.');
 assert(!dc.includes("contextActions:context=>dataActionItems(context.artifact)"),'Right-click must not collapse batch actions back to the single context artifact.');
 

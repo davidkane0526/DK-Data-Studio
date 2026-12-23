@@ -9,7 +9,7 @@ const read=rel=>fs.readFileSync(path.join(root,rel),'utf8');
 const displayCode=read('src/core/scientific/display-runtime.js');
 const renderer=read('src/core/scientific/d3-chart-renderer.js');
 const index=read('src/index.html');
-const dedicated=read('src/plugin-window/runtime.js');
+const dedicated=(read('src/plugin-window/dependency-scripts.js')+'\n'+read('src/plugin-window/runtime.js'));
 
 assert(index.includes('core/scientific/display-runtime.js')&&index.indexOf('core/scientific/display-runtime.js')<index.indexOf('core/scientific/d3-chart-renderer.js'),'Scientific Display Runtime must load before the D3 renderer.');
 assert(dedicated.includes("'scientific-display-runtime':'../core/scientific/display-runtime.js'")&&dedicated.indexOf("'scientific-display-runtime'")<dedicated.indexOf("'heatmap-canvas-runtime'")&&dedicated.indexOf("'heatmap-canvas-runtime'")<dedicated.indexOf("'d3-chart-renderer'"),'Dedicated plugin windows must load Scientific Display and Canvas Heatmap owners before D3.');

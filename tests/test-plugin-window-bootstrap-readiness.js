@@ -195,7 +195,7 @@ async function shell({canOpen=true,earlyClick=false}={}){
   };
   window.window=window;
   const context=vm.createContext(window);
-  for(const file of ['lifecycle','runtime']){
+  for(const file of ['lifecycle','artifact-input-runtime','hot-update-owner','hot-update-candidate','dependency-scripts','runtime']){
     const src=fs.readFileSync(require.resolve('../src/plugin-window/'+file+'.js'),'utf8');
     vm.runInContext(src,context);
   }

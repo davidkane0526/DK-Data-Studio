@@ -8,6 +8,12 @@ const tuple=v=>String(v).split('.').slice(0,3).map(Number);
 const atLeast=(a,b)=>{for(let i=0;i<3;i++){if(a[i]!==b[i])return a[i]>b[i];}return true;};
 const html=read('src/index.html');
 const connectivity=read('src/plugins/connectivity-center/plugin.js');
+const smb=read('src/plugins/connectivity-center/smb-panel.js');
+const connectivityManifest=JSON.parse(read('src/plugins/connectivity-center/plugin.json'));
+assert(connectivityManifest.scripts.includes('smb-panel.js')&&connectivityManifest.scripts.indexOf('smb-panel.js')<connectivityManifest.scripts.indexOf('plugin.js')&&
+  connectivity.includes("ctx.modules.require('smbPanel').mount(")&&smb.includes("DKDSPluginModules.define('builtin.connectivity-center','smbPanel'"),
+  'Connectivity must mount the declared SMB panel module before its workbench entry.');
+
 const actionRuntime=read('src/core/ui/modules/interaction/context-actions.js');
 const pageRuntime=read('src/core/plugins/kernel/modules/pages/panels.js');
 const componentCss=read('src/styles/theme/component-appearance.css');
@@ -29,9 +35,9 @@ assert(atLeast(tuple(pkg.version),[3,66,6]),'UI integration ownership closure re
 // SMB is one dialog surface. Internal regions may use muted fills for functional
 // grouping, but must not instantiate nested surface/toolbar cards with their own
 // radius and outline.
-assert(connectivity.includes('dksmb-window dkds-dialog-shell'),'SMB must keep one Core-owned outer dialog surface.');
-for(const forbidden of ['dksmb-browser dkds-surface','dksmb-toolbar dkds-toolbar','dksmb-connection dkds-action-row','dksmb-foot dkds-toolbar'])assert(!connectivity.includes(forbidden),`SMB internal card shell must stay removed: ${forbidden}`);
-assert(connectivity.includes('dksmb-nav dkds-material-role-sidebar')&&connectivity.includes('dksmb-browser dkds-material-role-surface')&&connectivity.includes('dksmb-toolbar dkds-material-role-chrome')&&connectivity.includes('dksmb-connection dkds-material-role-sidebar')&&connectivity.includes('dksmb-foot dkds-material-role-chrome'),'SMB functional regions should declare generic Core material roles rather than domain-specific paint or nested cards.');
+assert(smb.includes('dksmb-window dkds-dialog-shell'),'SMB must keep one Core-owned outer dialog surface.');
+for(const forbidden of ['dksmb-browser dkds-surface','dksmb-toolbar dkds-toolbar','dksmb-connection dkds-action-row','dksmb-foot dkds-toolbar'])assert(!smb.includes(forbidden),`SMB internal card shell must stay removed: ${forbidden}`);
+assert(smb.includes('dksmb-nav dkds-material-role-sidebar')&&smb.includes('dksmb-browser dkds-material-role-surface')&&smb.includes('dksmb-toolbar dkds-material-role-chrome')&&smb.includes('dksmb-connection dkds-material-role-sidebar')&&smb.includes('dksmb-foot dkds-material-role-chrome'),'SMB functional regions should declare generic Core material roles rather than domain-specific paint or nested cards.');
 assert(visualStaticAudit.includes('SMB browser must not create a rounded nested Core surface')&&visualStaticAudit.includes('SMB path strip must declare the shared Core chrome role'),'Static visual contract audit must protect flat SMB composition and semantic Core material-role consumption.');
 
 // Header actions are canonical ToolbarActions. Separated actions explicitly own

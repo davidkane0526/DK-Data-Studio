@@ -6,7 +6,7 @@ const main=fs.readFileSync(path.join(root,'desktop','main.js'),'utf8');
 const auxiliary=fs.readFileSync(path.join(root,'desktop','main-modules','auxiliary-window-runtime.js'),'utf8');
 const pkg=JSON.parse(fs.readFileSync(path.join(root,'package.json'),'utf8'));
 
-const closeStart=auxiliary.indexOf('function closeAuxiliaryWindowForReal(win)');
+const closeStart=auxiliary.indexOf('function closeAuxiliaryWindowForReal(win,{forceLifecycle=false}={})');
 const closeEnd=auxiliary.indexOf('function waitForAuxiliaryWindowClosed',closeStart);
 assert(closeStart>=0&&closeEnd>closeStart,'Dedicated close helpers must exist.');
 const closeBody=auxiliary.slice(closeStart,closeEnd);

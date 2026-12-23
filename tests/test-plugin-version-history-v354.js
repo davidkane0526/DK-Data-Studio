@@ -34,7 +34,7 @@ const { readPluginPackageFile } = require('../desktop/plugin-package-reader');
 const { minimal } = require('../tools/sdk/format2-lab/examples');
 const id = minimal.manifest.id;
 const sample = (version, label = version) => ({
-  schema: 1, manifest: { ...minimal.manifest, version }, files: { 'plugin.js': '/* ' + label + ' */' }
+  schema: 1, manifest: { ...minimal.manifest, pluginType:'tool', version }, files: { 'plugin.js': '/* ' + label + ' */' }
 });
 
 function setup(t, bundled = false) {
@@ -43,7 +43,7 @@ function setup(t, bundled = false) {
   if (bundled) {
     const base = path.join(dir, 'src', 'plugins', 'example');
     fs.mkdirSync(base, { recursive: true });
-    fs.writeFileSync(path.join(base, 'plugin.json'), JSON.stringify(minimal.manifest));
+    fs.writeFileSync(path.join(base, 'plugin.json'), JSON.stringify({...minimal.manifest,pluginType:'tool'}));
     fs.writeFileSync(path.join(base, 'plugin.js'), minimal.files['plugin.js']);
   }
   const app = { getPath: () => path.join(dir, 'profile'), getAppPath: () => dir };
@@ -58,7 +58,12 @@ function setup(t, bundled = false) {
   const ipcMain = { handle: (name, fn) => { handlers[name] = fn; } };
   // Register the shipped Desktop handlers with only a temporary picker/profile.
   const source = main.slice(main.indexOf('  const installPlanError='), main.indexOf("  ipcMain.handle('plugins:algorithmCatalog'"));
+  // Non-hot tool fixtures preserve the existing ordinary install/activation rollback contract.
+  // Ordinary extension hot-stage and CAS are covered by electron-plugin-hot-transaction.
+  const pluginHotModule=require('../desktop/main-modules/plugin-hot-runtime');
   vm.runInNewContext(source, { ...host, ipcMain, readPluginPackageFile, crypto, Buffer,
+    identifyPluginDocument:()=>({owner:'fixture',document:'fixture'}),pluginHotModule,
+    pluginHotRuntime:{stage(){throw Error('Non-hot tool must not enter staged route');}},
     dialog: { showOpenDialog: async () => ({ filePaths: [chosen] }) } });
   const authoring = createPluginAuthoringRuntime({ ...host, app });
   const select = async () => {

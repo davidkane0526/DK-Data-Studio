@@ -29,8 +29,8 @@ for(const recipe of ['clear','thin-glass','soft-glass']){
 // Startup ownership: page onOpen owns T.render(); linked data refresh must not
 // reapply unchanged grid geometry, and heavy primary heatmap drawing yields to
 // the first frame.
-assert(ter.includes("onActivate:()=>ctx.workspace.openPage('terMaxPage')"),'TER activity activation must leave render synchronization to page onOpen');
-assert(!ter.includes("onActivate:()=>{ctx.workspace.openPage('terMaxPage');T.render();}"),'TER activation must not retain the historical duplicate render path');
+assert(ter.includes("onActivate:()=>{if(allowed())ctx.workspace.openPage('terMaxPage');}"),'TER activity activation must leave render synchronization to page onOpen');
+assert(!ter.match(/onActivate:\s*\(\)\s*=>\s*\{[^}]*\bT\.render\s*\(/),'TER activation must not retain the historical duplicate render path');
 const linked=ter.match(/function renderLinkedUi\(\)\{([\s\S]*?)\n    \}/)?.[1]||'';
 assert(linked&&!linked.includes('applyLayoutSettings()'),'TER linked data render must not reapply unchanged layout geometry');
 assert(linked.includes('renderResistanceBase();')&&!linked.includes('renderResistanceBase();applyResistanceSelection();'),'R–V selection styling must wait for the frame-priority base render promise');

@@ -84,7 +84,20 @@ const tick=()=>new Promise(resolve=>setImmediate(resolve));
   assert(resonanceData.includes("artifacts.list({kind:'data.table',includeTransient:true})"),'Resonance data owner must filter source tables before materialization');
   assert(resonance.includes('DataRuntime.materialize({artifacts,dataModel:D,workspace})'),'Resonance must materialize full source rows only through the dedicated data owner');
   assert(resonance.includes('datasets=DataRuntime.catalog(sourceDatasets)')&&resonanceData.includes('const {points:_points,...metadata}=dataset'),'Resonance must release the full object-per-row source dataset after sweep construction');
-  assert(resonance.includes('signature===derivedArtifactsSignature'),'derived sweep artifacts must not be republished on every UI render');
+  const resonanceContext=fs.readFileSync(path.resolve(__dirname,'../src/plugins/resonance-workbench/feature-context.js'),'utf8');
+  assert(resonance.includes('FeatureContext.createDerivedArtifactSync({artifacts,D,blocked:hot.blocked')&&resonance.includes('syncEntities();syncDerivedArtifacts();'),'render must delegate derived publication to the single guarded owner');
+  assert(resonanceContext.includes('signature===derivedArtifactsSignature'),'derived sweep artifacts must not be republished on every UI render');
+  // Execute the moved owner: unchanged views publish once, new scientific state
+  // publishes exactly one new batch, and held admission cannot mutate artifacts.
+  const derivedModules=new Map(),derivedWindow={DKDSPluginModules:{define(_id,key,value){derivedModules.set(key,value);}}};
+  require('vm').runInNewContext(resonanceContext,{window:derivedWindow},{filename:'feature-context.js'});
+  const derivedWorkspace={peaks:[],activeDetector:'a',activeMetricAlgorithm:'b'},derivedSweeps=[{id:'s',datasetPath:'source',points:[{v:1,i:2}]}];
+  let derivedBatches=0,derivedRows=0,derivedHeld=false;
+  const derivedArtifactsApi={list:()=>[],publish(){derivedRows++;},batch(fn){derivedBatches++;fn(this);}};
+  const syncDerived=derivedModules.get('feature-context').createDerivedArtifactSync({artifacts:derivedArtifactsApi,D:{createSweep:x=>x,createPeakSet:x=>x},blocked:()=>derivedHeld,getWorkspace:()=>derivedWorkspace,getSweeps:()=>derivedSweeps,directionName:String});
+  assert.strictEqual(syncDerived(),true);assert.strictEqual(syncDerived(),false);assert.strictEqual(derivedBatches,1);assert.strictEqual(derivedRows,2);
+  derivedWorkspace.peaks.push({id:'p',sweepId:'s'});derivedHeld=true;assert.strictEqual(syncDerived(),false);assert.strictEqual(derivedBatches,1);
+  derivedHeld=false;assert.strictEqual(syncDerived(),true);assert.strictEqual(syncDerived(),false);assert.strictEqual(derivedBatches,2);assert.strictEqual(derivedRows,4);
   const terService=fs.readFileSync(path.resolve(__dirname,'../src/plugins/ter-analysis/analysis-service.js'),'utf8');
   assert(terService.includes("list?.({kind:'data.table',includeTransient:true})"),'TER input materialization must be bounded to source tables');
   const status=fs.readFileSync(path.resolve(__dirname,'../src/plugins/status-monitor/plugin.js'),'utf8');

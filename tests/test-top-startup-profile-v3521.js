@@ -4,7 +4,7 @@ const path=require('path');
 const root=path.resolve(__dirname,'..');
 const read=file=>fs.readFileSync(path.join(root,file),'utf8');
 const {readBuiltinPluginWindows,normalizeDependencies}=require('../desktop/plugin-window-manager');
-const runtime=read('src/plugin-window/runtime.js');
+const runtime=(read('src/plugin-window/dependency-scripts.js')+'\n'+read('src/plugin-window/runtime.js'));
 const preload=read('desktop/preload.js');
 const main=read('desktop/main.js');
 const auxiliary=read('desktop/main-modules/auxiliary-window-runtime.js');

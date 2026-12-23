@@ -52,7 +52,11 @@ function create({identify,lookup,planFor,commit,hasWindow,canonicalize=canonical
   if(pending.has(id)&&pending.get(id).ticket)throw Error('Plugin hot update is already processing.');
   // No old package is modified while awaiting the renderer's idle lock.
   const old=lookup(id),before=generation(old);
-  if(!before||before!==generation(plan.previousPackage)||confirmedPlan.previousVersion!==plan.previousVersion||generation(confirmedPlan.previousPackage)!==before)throw Error('Plugin selection changed.');
+  if(!before||before!==generation(plan.previousPackage)||!confirmedPlan||confirmedPlan.target!==plan.target||confirmedPlan.previousVersion!==plan.previousVersion||generation(confirmedPlan.previousPackage)!==before){
+   // Preserve the install-confirmation conflict contract across the new
+   // dormant hot staging path. Do not mutate the competing installation.
+   throw Object.assign(Error('等待确认时插件已变更，请重新选择插件包并确认当前版本。'),{code:'PLUGIN_INSTALL_STATE_CHANGED',title:'插件版本已变更'});
+  }
   const candidate=exposed(canonicalize(plan.pkg));
   if(!ordinary(candidate.manifest))throw Error('Stored plugin candidate is outside the hot-update scope.');
   if(candidate.manifest.version===old.manifest.version||candidate.packageGeneration===before)throw Error('Plugin hot update requires a different version.');

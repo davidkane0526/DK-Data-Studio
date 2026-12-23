@@ -22,7 +22,8 @@ assert(!/(?:^|[;{}]\s*)(?:background(?:-color)?|color|border(?:-[\w-]+)?|box-sha
 assert(!/--dkds-(?:grid-(?:gap|align-items|auto-rows|columns)|plot-content-(?:flex|min-height|height))\s*:/.test(terCss),'TER source-detail CSS must not reclaim Unit-managed PlotGroup/PlotView geometry.');
 assert(!fs.existsSync('src/plugins/data-center/mobile-presentation.js'),'Data Center production Unit cutover must remove the obsolete Mobile-only presentation source.');
 const crossLayer=require('../tools/quality/unit-runtime-style-ownership').audit();assert.strictEqual(crossLayer.violations.length,0,'Migrated Unit plugin geometry must be protected by cross-layer single ownership rather than byte-freezing presentation CSS.');
-assert.strictEqual(treeDigest(['src/plugins/aurora-pop-theme/plugin.js']),'bf14445b1d22378bd07d6dba6d3523fe3812c9762e8fa2b50d41078f8ad5e4f9','Production Unit cutovers must not alter the remaining accepted Aurora visual template source.');
+// Reviewed static provider hot-lease only; Aurora visual template body is byte-identical.
+assert.strictEqual(treeDigest(['src/plugins/aurora-pop-theme/plugin.js']),'5838b09773ae545ee4ea3b4c407885fad3573488fe8221dcc86b578d8e46cca5','Production Unit cutovers must not alter the remaining accepted Aurora visual template source.');
 assert(!fs.existsSync('src/plugins/ter-analysis/shared-views.js'),'TER production Unit cutover must remove the legacy shared-views template.');
 // SDK 1.49 is an abstraction of the accepted pre-1.49 UI, not a new visual system.
 for(const root of ['src/styles/structure','src/styles/presentation','src/styles/theme'])for(const name of fs.readdirSync(root)){if(!name.endsWith('.css'))continue;const css=read(path.join(root,name));for(const selector of ['.dkds-scientific-card','.dkds-scientific-primary-flow','.dkds-plot-group'])assert(!css.includes(selector),`${root}/${name} must not let SDK 1.49 semantic markers become visual owners (${selector})`);}

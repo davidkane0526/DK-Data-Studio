@@ -252,6 +252,9 @@ const views={pageHtml:()=>'',attach:()=>presentationStub};
   const runtime=read('src/plugin-window/runtime.js'),dedicated={window:{DKDSPlugins:{}},startupProfile:{},measure:(_id,fn)=>fn()};
   const scriptNames=[];
   vm.createContext(dedicated);
+  const dedicatedHtml=read('src/plugin-window/index.html');
+  strict.ok(dedicatedHtml.indexOf('./dependency-scripts.js')>=0&&dedicatedHtml.indexOf('./dependency-scripts.js')<dedicatedHtml.indexOf('./runtime.js'),'Dependency allowlist must be loaded before the dedicated runtime.');
+  vm.runInContext(read('src/plugin-window/dependency-scripts.js'),dedicated,{filename:'dedicated/dependency-scripts.js'});
   dedicated.loadScript=src=>{
     if(!src.startsWith('../core/data/'))return;
     scriptNames.push(src);

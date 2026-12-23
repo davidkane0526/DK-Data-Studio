@@ -34,7 +34,8 @@ assert(feature.includes("onResolved:()=>{groupRuntime?.invalidate?.();if($('#res
 // TER startup: page-open owns control/table sync; the immediately-following
 // analysis:refresh consumes that open marker instead of running T.render twice.
 assert(terUnits.includes('onOpen:()=>handlers.onPageOpen?.()??T.render()'),'TER page open must keep one presentation synchronization owner.');
-assert(terFeature.includes('pageOpenRenderPendingRefresh=false')&&terFeature.includes('syncPageOpen=()=>{T.render();pageOpenRenderPendingRefresh=true;return true;}'),'TER runtime must mark the page-open render for refresh coalescing.');
+assert(terFeature.includes('pageOpenRenderPendingRefresh=false')&&terFeature.includes('syncPageOpen=()=>{if(!allowed())return false;T.render();pageOpenRenderPendingRefresh=true;return true;}'),'TER runtime must mark the page-open render for refresh coalescing.');
+assert(terFeature.includes("onActivate:()=>{if(allowed())ctx.workspace.openPage('terMaxPage');}"),'TER activation must retain page-only synchronization and respect hot-update admission.');
 assert(terFeature.includes('if(pageOpenRenderPendingRefresh)pageOpenRenderPendingRefresh=false;else T.render();'),'TER analysis refresh must consume the page-open render marker instead of duplicating first-start synchronization.');
 
 // Core grid proof: preferredColumns is re-read on each apply, so a direct

@@ -16,7 +16,7 @@ function fixture(){
   remove:()=>{observed=null;removed++;},load:async next=>{if(next.manifest.version==='2'&&loadFails)throw Error('bad registration');observed={manifest:next.manifest,package:next};},changed:()=>{}});
  return {native,core,event,owner,pkg,planFor,get selected(){return selected;},get commits(){return commits;},get removed(){return removed;},get observed(){return observed;},
   stage(){const p=planFor(pkg('2'));const r=native.stage(event,p,p);core.stage('example.extension','2');return r;},
-  active(){active=true;},window(){windowOpen=true;},navigate(){document='doc-b';native.revoke(owner);},fail(){loadFails=true;},otherVersion(){selected=pkg('3');}};
+  active(){active=true;},window(){windowOpen=true;},navigate(){document='doc-b';native.revoke(owner);},fail(){loadFails=true;},otherVersion(){selected=pkg('3');},compete(next){selected=next;}};
 }
 test('inactive ordinary package activates exact validated generation without application restart',async()=>{
  const f=fixture();f.stage();assert.equal(f.selected.manifest.version,'1');assert.equal(f.commits,0);
@@ -119,4 +119,15 @@ test('real format2 ZIP projection pins each persisted generation across repeat u
  assert.equal(observed.package.packageGeneration,generation(selected));
  assert.equal((await update(pkg('4.0.0',[]))).hotUpdateState,'applied');
  assert.equal(selected.manifest.version,'4.0.0');assert.equal(observed.package.packageGeneration,generation(selected));assert.equal(commits,2);
+});
+
+test('native dormant stage reports exact install-confirmation conflict for competing same/different-version package, never writes',()=>{
+ for(const version of ['1','3']){
+  const f=fixture(),candidate=f.pkg('2'),confirmed=f.planFor(candidate);
+  f.compete({...f.pkg(version),files:{'index.js':'competing bytes'}});
+  const competing=f.selected,current=f.planFor(candidate);
+  assert.throws(()=>f.native.stage(f.event,current,confirmed),{code:'PLUGIN_INSTALL_STATE_CHANGED',title:'插件版本已变更'});
+  assert.equal(f.selected,competing);assert.equal(f.commits,0);
+  assert.equal(f.native.begin(f.event,{id:'example.extension',version:'2',expectedPackageGeneration:generation(competing)}),null);
+ }
 });

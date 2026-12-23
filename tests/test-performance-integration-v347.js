@@ -4,7 +4,7 @@ const assert=require('assert');
 const root=path.resolve(__dirname,'..');
 const read=file=>fs.readFileSync(path.join(root,file),'utf8');
 const index=read('src/index.html');
-const windowRuntime=read('src/plugin-window/runtime.js');
+const windowRuntime=(read('src/plugin-window/dependency-scripts.js')+'\n'+read('src/plugin-window/runtime.js'));
 const scientific=read('src/core/scientific/plot-runtime.js');
 const ui=read('src/generated/runtime/ui-infrastructure.js');
 const ter=read('src/plugins/ter-analysis/analysis-service.js');

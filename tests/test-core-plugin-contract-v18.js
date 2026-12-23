@@ -61,7 +61,7 @@ const kernel=read('src/generated/runtime/plugin-kernel.js');
 for(const token of ['io: ioScope','science: window.DKDSScience','services: serviceScope','modules: moduleScope','flow: dataFlowScope','reactive: scientificReactiveScope','pipeline: scientificPipelineScope','entities: infrastructureScope?.entities','scientificPlot: infrastructureScope?.scientificPlot','dom: componentScope','providers: Object.freeze','status: Object.freeze','workspace: Object.freeze','DKDSPluginContract?.assertApi']){
   assert(kernel.includes(token),`Kernel v1.8 surface missing ${token}`);
 }
-const dedicated=read('src/plugin-window/runtime.js');
+const dedicated=(read('src/plugin-window/dependency-scripts.js')+'\n'+read('src/plugin-window/runtime.js'));
 for(const id of ['entity-runtime','scientific-reactive-runtime','io-runtime','chart-runtime','scientific-plot-runtime','component-runtime','data-flow-runtime','scientific-pipeline-runtime','service-runtime','plugin-contract-runtime','plugin-module-runtime'])assert(dedicated.includes(id),`Dedicated TOP host must load ${id}.`);
 assert(dedicated.includes('DKDSServices?.register?.'),'Dedicated TOP runtime services must enter Core Service Registry.');
 

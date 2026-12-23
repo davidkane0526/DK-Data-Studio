@@ -241,7 +241,7 @@ assert(resonanceTerTask.includes('computeResonantTerForLabel'),'Resonance dedica
 // Persistence contract: reuse preserves renderer/Plotly memory; restart-safe
 // results live in namespaced project slices and artifact deltas.
 assert(pulseService.includes('result:item.result ? cloneSerializable(item.result) : null'),'Pulse window project slice must persist computed result payloads.');
-assert(pulseService.includes('if(source.analyzed && !item.result)reanalyzeIds.add(String(item.id))')&&pulseService.includes('if(!reanalyzeIds.has(String(item.id))||item.result)continue'),'Pulse restore must recompute only legacy projects without cached results, after current state/source hydration is complete.');
+assert(pulseService.includes('if(!blocked()&&source.analyzed && !item.result)reanalyzeIds.add(String(item.id))')&&pulseService.includes('if(!reanalyzeIds.has(String(item.id))||item.result)continue'),'Pulse restore must recompute only legacy projects without cached results, after current state/source hydration is complete.');
 assert(terFeature.includes("ctx.project.registerSlice('workspace'"),'TER must use the same namespaced project-slice contract as other independent plugins.');
 assert(terService.includes('serialize:()=>({schema:3,settings:cloneSerializable(settings)'),'TER window must serialize its expensive result into the namespaced slice.');
 assert(terService.includes('result=source.result?cloneSerializable(source.result):null'),'TER restore must reuse cached result payloads rather than recompute.');

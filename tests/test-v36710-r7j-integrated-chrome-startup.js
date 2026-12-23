@@ -42,7 +42,7 @@ assert(packageRuntime.includes('async function activateStartup()')&&packageRunti
   'Main renderer startup must support first-paint activation staging.');
 assert(packageRuntime.includes('builtinStartupCriticalIds')&&packageRuntime.includes('deferredBuiltinRows')&&packageRuntime.includes('async function loadDeferredEntries'),
   'Cold start must stage non-critical built-in entry scripts as well as activation.');
-assert(appRuntime.includes('loadBuiltinEntries(undefined,{startupOnly:!visualClosure})')&&appRuntime.includes('startupRequiresExternal')&&appRuntime.includes('window.DKDSPlugins.activateStartup?.()'),
+assert(appRuntime.includes('loadBuiltinEntries(undefined,{startupOnly:!visualClosure&&!candidate})')&&appRuntime.includes('startupRequiresExternal')&&appRuntime.includes('if(visualClosure||candidate||window.DKDSPlugins.startupRequiresExternal?.())')&&appRuntime.includes('window.DKDSPlugins.activateStartup?.()'),
   'Normal startup must load only critical built-ins before first paint while preserving an external SUPER preference.');
 assert(appRuntime.includes('visualClosure')&&appRuntime.includes('window.DKDSPlugins.activateAll()'),
   'Deterministic visual closure must keep full synchronous plugin loading/activation.');

@@ -7,7 +7,7 @@ const component=read('src/styles/theme/component-appearance.css');
 const runtime=read('src/core/theme/runtime.js');
 const thin=read('src/plugins/thin-glass-theme/plugin.js');
 const aurora=read('src/plugins/aurora-pop-theme/plugin.js');
-const updater=read('desktop/update-client.js'),main=read('desktop/main.js');
+const updater=read('desktop/update-client.js'),main=read('desktop/main.js'),bindings=read('desktop/main-modules/main-hot-product-bindings.js');
 const version=JSON.parse(read('package.json')).version;{const [major,minor,patch]=String(version).split('.').map(Number);assert(major>3||(major===3&&(minor>67||(minor===67&&patch>=11))),'R7N+ must remain available from 3.67.11 onward.');}
 for(const asset of ['core/theme/settings-ui.js','core/theme/coverage-runtime.js','core/theme/debug-runtime.js','core/theme/test-gallery.js'])assert(!index.includes(`<script src="${asset}"></script>`),`${asset} must not block first-paint Theme bootstrap.`);
 assert(optional.includes('async function ensureThemeTooling()')&&optional.includes("loadScript('core/theme/coverage-runtime.js')")&&optional.includes('await ensureThemeTooling();'),'Theme authoring/coverage/debug/gallery tooling must be lazy but automation-deterministic.');
@@ -19,5 +19,5 @@ assert(runtime.includes("surfaceHover:'#303640',surfaceActive:'#3a4049',surfaceS
 assert(thin.includes("shadowHover:'0 0 8px rgba(180,202,238,.11)'")&&thin.includes("shadowActive:'0 0 10px rgba(77,125,232,.16)'"),'Thin Glass dark controls must use a restrained cool glow.');
 assert(aurora.includes("shadowHover:'0 0 9px rgba(126,90,232,.16)'")&&aurora.includes("shadowActive:'0 0 10px rgba(36,211,217,.17)'")&&aurora.includes("shadow:'0 3px 12px rgba(35,40,70,.10)'"),'Aurora dark hover depth must be coherent and the light toolbar group must not carry a persistent violet halo.');
 assert(updater.includes("networkConsent: user.networkConsent === true")&&updater.includes("ensureNetworkActive(reason='user-network')")&&updater.includes("更新网络按需启动；首次“检查更新”时才访问局域网")&&updater.includes("this.ensureNetworkActive('manual-check')"),'Fresh startup must not bind UDP/update sockets before explicit network use.');
-assert(main.includes('lanUpdater.start();'),'Desktop boot may initialize the updater state object, but network binding must be consent-gated inside LanUpdateClient.');
+assert(bindings.includes('lanUpdater.start();')&&main.includes('main-hot-product-bindings'),'Desktop boot may initialize the updater state object, but network binding must be consent-gated inside LanUpdateClient.');
 console.log('v3.67.11 R7N segmented shell + centered compact commands + neutral Default dark contract PASS.');

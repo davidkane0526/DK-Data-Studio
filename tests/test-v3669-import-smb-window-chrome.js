@@ -14,6 +14,12 @@ const shellSchemaStructure=read('src/styles/structure/schema-and-plugin-ui.css')
 const semanticStructure=read('src/styles/structure/sdk-semantic-surfaces.css');
 const componentAppearance=read('src/styles/theme/component-appearance.css');
 const connectivity=read('src/plugins/connectivity-center/plugin.js');
+const smb=read('src/plugins/connectivity-center/smb-panel.js');
+const connectivityManifest=JSON.parse(read('src/plugins/connectivity-center/plugin.json'));
+assert(connectivityManifest.scripts.includes('smb-panel.js')&&connectivityManifest.scripts.indexOf('smb-panel.js')<connectivityManifest.scripts.indexOf('plugin.js')&&
+  connectivity.includes("ctx.modules.require('smbPanel').mount(")&&smb.includes("DKDSPluginModules.define('builtin.connectivity-center','smbPanel'"),
+  'Connectivity must mount the declared SMB panel module before its workbench entry.');
+
 const connectivityCss=read('src/plugins/connectivity-center/plugin.css');
 const connectivityPresentation=read('src/styles/presentation/connectivity.css');
 const theme=read('src/plugins/aurora-pop-theme/plugin.js');
@@ -26,10 +32,10 @@ assert(desktop.includes("title: '选择数据 / 项目文件'")&&desktop.include
 assert(html.includes('id="importChooseFilesBtn"')&&html.includes('>导入数据/项目</button>')&&html.includes('点击“导入数据/项目”选择本地数据或项目文件'),'Import Workbench must describe the unified data/project action consistently.');
 
 assert(semanticStructure.includes('.dkds-overlay[data-dkds-overlay-stack="foreground"]{z-index:1600}'),'Core must own a reusable foreground nested-overlay layer.');
-assert(connectivity.includes("dkdsOverlayStack:'foreground'")&&connectivity.includes("dkdsOverlayEffect:'dim'"),'SMB browser must request the Core foreground overlay layer and current dim effect when launched from another modal.');
+assert(smb.includes("dkdsOverlayStack:'foreground'")&&smb.includes("dkdsOverlayEffect:'dim'"),'SMB browser must request the Core foreground overlay layer and current dim effect when launched from another modal.');
 assert(!connectivityCss.includes('z-index:920'),'Connectivity plugin must not privately own Core overlay stacking.');
 
-assert(connectivity.includes('dksmb-browser dkds-material-role-surface')&&connectivity.includes('dksmb-nav dkds-material-role-sidebar')&&connectivity.includes('dksmb-toolbar dkds-material-role-chrome')&&connectivity.includes('dksmb-connection dkds-material-role-sidebar')&&connectivity.includes('dksmb-foot dkds-material-role-chrome'),'SMB must remain one outer dialog while declaring generic Core material roles for flat internal zoning.');
+assert(smb.includes('dksmb-browser dkds-material-role-surface')&&smb.includes('dksmb-nav dkds-material-role-sidebar')&&smb.includes('dksmb-toolbar dkds-material-role-chrome')&&smb.includes('dksmb-connection dkds-material-role-sidebar')&&smb.includes('dksmb-foot dkds-material-role-chrome'),'SMB must remain one outer dialog while declaring generic Core material roles for flat internal zoning.');
 for(const selector of ['.dksmb-window{','.dksmb-window>.dksvc-head{','.dksmb-nav{','.dksmb-browser{','.dksmb-toolbar{','.dksmb-list-head{','.dksmb-list{','.dksmb-connection{','.dksmb-foot{']){
   assert(!connectivityPresentation.includes(selector),`Core Connectivity presentation must stay domain-blind and must not paint SMB identity: ${selector}`);
 }

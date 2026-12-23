@@ -55,7 +55,7 @@ assert(gateway.includes('DOMAIN_ROOT_FIELDS'),'Historical domain roots must live
 assert(gateway.includes("plugins['builtin.resonance-workbench']")&&gateway.includes("plugins['builtin.ter-analysis']")&&gateway.includes("plugins['builtin.pulse-analysis']"),'Compatibility Gateway must terminate historical domain migration in plugin namespaces outside Core.');
 assert(!fs.existsSync(path.join(root,'src/migrations')),'Runtime src/migrations tree must be removed after the Legacy-Free Cut.');
 
-assert(app.includes("window.DKDSPlugins.project.restore(t.pluginState||{})")&&app.includes("restore?.(pr.plugins||{})"),'Live main-host restore must consume plugin slices only.');
+assert(app.includes("window.DKDSPlugins.project.restore(clonePluginTabState(t.pluginState||{}))")&&app.includes("restore?.(pr.plugins||{})"),'Live main-host restore must consume plugin slices only.');
 const dedicated=read('src/plugin-window/runtime.js');
 assert(dedicated.includes("window.DKDSPlugins.project.restore(project.plugins || {})"),'Dedicated TOP restore must consume plugin slices only.');
 for(const rel of ['src/plugins/resonance-workbench/workbench-shared.js','src/plugins/resonance-workbench/feature-runtime.js','src/plugins/ter-analysis/analysis-service.js','src/plugins/ter-analysis/plugin.js']){

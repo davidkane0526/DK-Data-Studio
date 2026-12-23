@@ -32,10 +32,11 @@ assert(resonance.includes('closeSelector:\'[data-respar-close="inspect"]\'')&&re
 
 const index=read('src/index.html');
 const connectivity=read('src/plugins/connectivity-center/plugin.js');
+const smb=read('src/plugins/connectivity-center/smb-panel.js');
 const themeSettings=read('src/core/theme/settings-ui.js');
 assert(index.includes('class="panel-close dkds-panel-close-button" data-target="updatePanel"'),'The remaining app-owned Update panel must consume the shared close-button contract.');
 for(const target of ['inspectorPanel','groupPanel','zoomPanel'])assert(!index.includes(`id="${target}"`),`Retired app-owned shell panel ${target} must not return.`);
-assert(connectivity.includes('id="dksmbClose" class="dksvc-close dkds-icon-button dkds-panel-close-button"')&&connectivity.includes('id="dkaiSettingsClose" class="dksvc-close dkds-icon-button dkds-panel-close-button"'),'Connectivity dialogs must consume the shared close-button contract.');
+assert(smb.includes('id="dksmbClose" class="dksvc-close dkds-icon-button dkds-panel-close-button"')&&connectivity.includes('id="dkaiSettingsClose" class="dksvc-close dkds-icon-button dkds-panel-close-button"'),'Connectivity dialogs must consume the shared close-button contract.');
 assert(themeSettings.includes('class="dkds-icon-button dkds-panel-close-button" data-close'),'Theme settings dialog must consume the shared close-button contract.');
 
 const schema=read('src/styles/structure/schema-and-plugin-ui.css');
