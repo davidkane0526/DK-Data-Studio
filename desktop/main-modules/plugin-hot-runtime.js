@@ -30,7 +30,15 @@ function createOwnerIdentity({primary,expectedUrl,revoke,nonce=crypto.randomUUID
   return {document:doc.document,owner:wc};
  };
 }
-function create({identify,lookup,planFor,commit,hasWindow,now=Date.now,nonce=crypto.randomUUID}){
+// The stored ZIP profile adds canonical defaults (for example requiresCore:[]).
+// Trial and subsequent renderer generations must identify that persisted model,
+// not the pre-write input manifest. Only the explicit update path pays this
+// extra validation; ordinary startup/enumeration hashes the model already read.
+function canonicalizeStoredPackage(pkg){
+ const {writePluginPackage,readValidatedPluginPackageBytes}=require('../plugin-package-reader');
+ return readValidatedPluginPackageBytes(writePluginPackage(pkg));
+}
+function create({identify,lookup,planFor,commit,hasWindow,canonicalize=canonicalizeStoredPackage,now=Date.now,nonce=crypto.randomUUID}){
  const pending=new Map(),tickets=new Map();
  const same=(a,b)=>!!a&&!!b&&a.document===b.document&&a.owner===b.owner;
  function sweep(){
@@ -45,7 +53,8 @@ function create({identify,lookup,planFor,commit,hasWindow,now=Date.now,nonce=cry
   // No old package is modified while awaiting the renderer's idle lock.
   const old=lookup(id),before=generation(old);
   if(!before||before!==generation(plan.previousPackage)||confirmedPlan.previousVersion!==plan.previousVersion||generation(confirmedPlan.previousPackage)!==before)throw Error('Plugin selection changed.');
-  const candidate=exposed(plan.pkg);
+  const candidate=exposed(canonicalize(plan.pkg));
+  if(!ordinary(candidate.manifest))throw Error('Stored plugin candidate is outside the hot-update scope.');
   if(candidate.manifest.version===old.manifest.version||candidate.packageGeneration===before)throw Error('Plugin hot update requires a different version.');
   pending.set(id,{owner,createdAt:now(),id,before,plan,confirmedPlan,candidate});
   return {ok:true,installationKind:'external',requiresRestart:false,stagedHotUpdate:true,package:candidate};
@@ -64,9 +73,11 @@ function create({identify,lookup,planFor,commit,hasWindow,now=Date.now,nonce=cry
   if(args.keep!==true){tickets.delete(row.ticket);row.ticket=null;return true;}
   if(generation(lookup(row.id))!==row.before||hasWindow(row.id))return false;
   const plan=planFor(row.plan.pkg);
-  if(generation(plan.previousPackage)!==row.before||generation(plan.pkg)!==row.candidate.packageGeneration)return false;
-  const result=commit(plan,{confirmedPlan:row.confirmedPlan});
-  if(generation(result)!==row.candidate.packageGeneration)throw Error('Plugin publication identity mismatch.');
+  if(generation(plan.previousPackage)!==row.before||generation(plan.pkg)!==generation(row.plan.pkg))return false;
+  commit(plan,{confirmedPlan:row.confirmedPlan});
+  // Read back the actual selected native package, not the pre-write return
+  // object, before declaring the committed generation to Core.
+  if(generation(lookup(row.id))!==row.candidate.packageGeneration)throw Error('Plugin publication identity mismatch.');
   tickets.delete(row.ticket);row.ticket=null;pending.delete(row.id);return true;
  }
  function revoke(owner){
@@ -74,4 +85,4 @@ function create({identify,lookup,planFor,commit,hasWindow,now=Date.now,nonce=cry
  }
  return Object.freeze({stage,begin,finish,revoke,exposed});
 }
-module.exports=Object.freeze({create,createOwnerIdentity,ordinary,generation,exposed});
+module.exports=Object.freeze({create,createOwnerIdentity,ordinary,generation,exposed,canonicalizeStoredPackage});

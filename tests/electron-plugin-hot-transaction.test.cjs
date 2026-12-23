@@ -1,6 +1,6 @@
 'use strict';
 const {test}=require('node:test'),assert=require('node:assert/strict');
-const {create,createOwnerIdentity,generation}=require('../desktop/main-modules/plugin-hot-runtime');
+const {create,createOwnerIdentity,generation,canonicalizeStoredPackage}=require('../desktop/main-modules/plugin-hot-runtime');
 const {create:transaction}=require('../src/core/plugins/kernel/modules/hot-update-transaction');
 function fixture(){
  const pkg=version=>({manifest:{id:'example.extension',version,pluginType:'extension',enabled:false},files:{'index.js':version}});
@@ -8,7 +8,7 @@ function fixture(){
  let observed={manifest:selected.manifest,package:{...selected,packageGeneration:generation(selected)}},owner={};
  const event={owner};
  const planFor=next=>({manifest:next.manifest,pkg:next,previousPackage:selected,previousVersion:selected.manifest.version,installationKind:'external'});
- const native=create({identify:e=>e?.owner===owner?{owner,document}:null,lookup:()=>selected,planFor,commit:plan=>{selected=plan.pkg;commits++;return selected;},hasWindow:()=>windowOpen});
+ const native=create({canonicalize:p=>p,identify:e=>e?.owner===owner?{owner,document}:null,lookup:()=>selected,planFor,commit:plan=>{selected=plan.pkg;commits++;return selected;},hasWindow:()=>windowOpen});
  let removed=0;
  const core=transaction({inspect:()=>observed&&({...observed,active}),eligible:row=>!row.active&&row.manifest.pluginType==='extension'&&!row.manifest.window,
   lock:()=>{assert.equal(locked,false);locked=true;return()=>{locked=false;};},begin:args=>native.begin(event,args),
@@ -83,4 +83,40 @@ test('Core adapter routes only disabled ordinary package through real native sta
  },lockPackage:()=>{assert.equal(lock,false);lock=true;return()=>{lock=false;};}});
  f.stage();enabled=true;assert.equal((await adapter.stagePendingHotUpdate(id,'2')).hotUpdateState,'deferred-unsupported');assert.equal(f.commits,0);
  enabled=false;assert.equal((await adapter.applyPendingHotUpdate(id)).hotUpdateState,'applied');assert.equal(f.commits,1);assert.equal(adapter.managedPluginState(definition).version,'2');
+});
+
+test('real format2 ZIP projection pins each persisted generation across repeat updates and rollback',async()=>{
+ const {normalizePluginPackage}=require('../desktop/plugin-package');
+ const {writePluginPackage,readValidatedPluginPackageBytes}=require('../desktop/plugin-package-reader');
+ const id='com.example.zip-hot';
+ function pkg(version,requiresCore){
+  return normalizePluginPackage({schema:1,manifest:{id,name:'ZIP hot proof',version,apiVersion:'1.19.0',entry:'plugin.js',pluginType:'extension',enabled:false,...(requiresCore===undefined?{}:{requiresCore})},
+   files:{'plugin.js':'DKDSPlugins.define('+JSON.stringify({id,name:'ZIP hot proof',version,apiVersion:'1.19.0',pluginType:'extension',enabled:false})+',async()=>({}));'}});
+ }
+ const persisted=p=>readValidatedPluginPackageBytes(writePluginPackage(p));
+ let selected=persisted(pkg('1.0.0')),commits=0,failedVersion=null,observed={manifest:selected.manifest,package:{...selected,packageGeneration:generation(selected)}};
+ const owner={},event={};
+ const planFor=p=>({pkg:p,manifest:p.manifest,installationKind:'external',previousPackage:selected,previousVersion:selected.manifest.version});
+ const native=create({identify:()=>({owner,document:'doc'}),lookup:()=>selected,planFor,
+  commit:plan=>{selected=persisted(plan.pkg);commits++;return plan.pkg;},hasWindow:()=>false});
+ const core=transaction({inspect:()=>observed,eligible:()=>true,lock:()=>()=>{},begin:args=>native.begin(event,args),finish:args=>native.finish(event,args),
+  published:()=>({...selected,packageGeneration:generation(selected)}),remove:()=>{observed=null;},
+  load:async p=>{if(p.manifest.version===failedVersion)throw Error('fixture failure');observed={manifest:p.manifest,package:p};},changed:()=>{}});
+ async function update(candidate){
+  const plan=planFor(candidate),staged=native.stage(event,plan,plan);
+  assert.equal(staged.package.packageGeneration,generation(persisted(candidate)));
+  core.stage(id,candidate.manifest.version);return core.apply(id);
+ }
+ const second=pkg('2.0.0');assert.equal(Object.hasOwn(second.manifest,'requiresCore'),false);
+ assert.deepEqual(canonicalizeStoredPackage(second).manifest.requiresCore,[]);
+ assert.notEqual(generation(second),generation(persisted(second)));
+ assert.equal((await update(second)).hotUpdateState,'applied');
+ assert.equal(observed.package.packageGeneration,generation(selected));assert.equal(commits,1);
+ failedVersion='3.0.0';const third=pkg(failedVersion,[]);
+ assert.equal(Object.hasOwn(third.manifest,'requiresCore'),true);
+ assert.equal((await update(third)).hotUpdateState,'rollback');
+ assert.equal(selected.manifest.version,'2.0.0');assert.equal(commits,1);
+ assert.equal(observed.package.packageGeneration,generation(selected));
+ assert.equal((await update(pkg('4.0.0',[]))).hotUpdateState,'applied');
+ assert.equal(selected.manifest.version,'4.0.0');assert.equal(observed.package.packageGeneration,generation(selected));assert.equal(commits,2);
 });
