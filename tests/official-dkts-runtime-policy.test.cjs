@@ -45,3 +45,50 @@ test('existing unreadable signed recovery record blocks ordinary startup and lea
  await assert.rejects(runtime.loadWindow({}),/未打开空白工程/);assert.deepEqual(fs.readFileSync(archive),original);assert.equal(fs.readFileSync(ptr,'utf8'),'unreadable original pointer');
  runtime.exitBlocked();assert.equal(exitCode,1);
 });
+
+test('signed hot retry keeps exact passive recovery pending longer, but stable undo and active logical work never bypass preflight',()=>{
+ const {retryDelay,publicOutcome}=require('../desktop/main-modules/official-dkts-product-runtime');
+ const passive={state:'deferred-active',targetReason:'RECOVERY_WRITE_PENDING',targetRetryable:true},run={state:'deferred-active',targetReason:'RUNTIME_BUSY',targetRetryable:true},undo={state:'deferred-active',targetReason:'UNDO_HISTORY',targetRetryable:true};
+ const job={attempts:0,retryStartedAt:1000};for(let i=0;i<16;i++)assert.ok(retryDelay(job,passive,1000+i*1000)>0);
+ assert.equal(retryDelay(job,passive,61000),null);assert.equal(retryDelay(job,undo,1000),null);
+ assert.equal(retryDelay({attempts:8,retryStartedAt:1000},run,1001),null);
+ assert.equal(retryDelay({attempts:0,retryStartedAt:1000},{...passive,targetRetryable:false},1001),null);
+ assert.equal(retryDelay({attempts:0,retryStartedAt:1000},{...passive,state:'reconcile-required'},1001),null);
+ assert.deepEqual(publicOutcome(undo),{state:'deferred-active',deferredReason:'UNDO_HISTORY',targetReason:'UNDO_HISTORY'});
+ assert.deepEqual(publicOutcome({state:'deferred-active',reason:'secret-private-path',targetReason:'private',providerId:'builtin.connectivity-center',providerReason:'private-token'}),{state:'deferred-active',deferredReason:'hot-update-deferred'});
+ assert.deepEqual(publicOutcome({state:'reconcile-required',error:'private project data'}),{state:'reconcile-required',deferredReason:'reconciliation-required'});
+ assert.deepEqual(publicOutcome({state:'applied'}),{state:'applied'});
+});
+
+test('native official request persists approval before staged receipt and rehydrates exact approved bytes offline on a fresh document',async()=>{
+ const vm=require('node:vm'),runtime=fs.readFileSync(path.join(__dirname,'../desktop/main-modules/official-dkts-product-runtime.js'),'utf8');
+ const policy=runtime.slice(runtime.indexOf('const targetTransient='),runtime.indexOf('const selectorPointer='));
+ const request=runtime.slice(runtime.indexOf(' async function request(event,input){'),runtime.indexOf(' async function loadWindow('));
+ const id='com.dkts.keithley-4200',oldDigest='a'.repeat(64),digest='b'.repeat(64),stage={revision:{id,version:'0.8.265',digest},pkg:{manifest:{id,version:'0.8.265'}},oldDigest,bytes:123};
+ let durable=null,failApproval=false,network=0,stageReads=0,events=[];
+ const channel={approved:()=>durable,approve:row=>{events.push('approve');if(failApproval)return false;durable=row;return true;},
+  check:()=>{network++;throw Error('offline');},stage:async()=>{stageReads++;events.push('stage');return stage;},recover:()=>({state:'ready'})};
+ function documentHarness(projectId,frame,scopeValid=true){
+  const scope={pluginId:id,activityId:'dkts-keithley-4200',version:'0.8.264',tabId:'tab',projectId};
+  const wc={mainFrame:frame},event={senderFrame:frame};
+  const sandbox={ID:id,channel,selection:{mode:()=> 'signed',current:()=>({manifest:{version:scope.version}})},supported:()=>true,currentScope:()=>scopeValid,
+   scopeCopy:value=>({...value}),lease:{held:()=>true},primary:()=>({webContents:wc}),hotSupported:async()=>({supported:true}),
+   setTimeout:()=>1,clearTimeout:()=>{},schedule:(event,job)=>events.push(['schedule',job.scope.projectId,job.staged.revision.digest]),module:{exports:{}}};
+  vm.runInNewContext(policy+'\nlet pending=null,retry=null,scheduled=null,inProgress=false,lastOutcome=null,transport=null;'+request+'\nmodule.exports={request,pending:()=>pending};',sandbox);
+  return {scope,event,...sandbox.module.exports};
+ }
+ const first=documentHarness('original-project',{});
+ failApproval=true;await assert.rejects(first.request(first.event,{scope:first.scope,operation:'install',version:stage.revision.version,sha256:digest}),/approval not acknowledged/);
+ assert.equal(durable,null);assert.equal(first.pending(),null);assert.deepEqual(events,['stage','approve']);
+ failApproval=false;events=[];const outcome=await first.request(first.event,{scope:first.scope,operation:'install',version:stage.revision.version,sha256:digest});
+ assert.equal(outcome.hotPending,true);assert.deepEqual(events,['stage','approve',['schedule','original-project',digest]]);
+ assert.equal(durable,stage);assert.equal(network,0);
+ // Simulate full native runtime recreation with fresh actual owner/project and
+ // no network. No approval or staging action runs again.
+ events=[];const second=documentHarness('fresh-project',{}),recovered=await second.request(second.event,{scope:second.scope,operation:'check'});
+ assert.equal(recovered.pendingVersion,stage.revision.version);assert.equal(recovered.sha256,digest);assert.equal(recovered.hotStateVersion,stage.revision.version);assert.equal(recovered.installedVersion,'0.8.264');
+ assert.deepEqual(events,[['schedule','fresh-project',digest]]);assert.equal(stageReads,2);assert.equal(network,0);
+ await second.request(second.event,{scope:second.scope,operation:'check'});assert.equal(events.length,1);
+ const stale=documentHarness('invalid-project',{},false);await assert.rejects(stale.request(stale.event,{scope:stale.scope,operation:'check'}),/owner unavailable/);assert.equal(stale.pending(),null);
+ durable={...stage,bytes:0};const invalid=documentHarness('fresh-project',{});await assert.rejects(invalid.request(invalid.event,{scope:invalid.scope,operation:'check'}),/approval unavailable/);assert.equal(invalid.pending(),null);
+});

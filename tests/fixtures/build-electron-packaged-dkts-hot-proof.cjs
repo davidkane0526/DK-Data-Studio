@@ -57,7 +57,7 @@ function prepare(mode){
  // Baseline product seal is intact and exact real public key, but no public
  // catalog read is needed. Only test product's channel fetch transport changes.
  const maps=mode==='baseline'?{}:catalogs;
- fs.writeFileSync(path.join(dir,'desktop/dkts-packaged-hot-fetch.cjs'),"'use strict';\nconst fs=require('node:fs'),path=require('node:path'),maps="+JSON.stringify(maps)+";\nmodule.exports=async(url,options)=>{const profile=path.resolve(process.env.DKTS_PACKAGED_PROOF_PROFILE||''),base=path.resolve(process.env.RUNNER_TEMP||'');if(process.env.GITHUB_ACTIONS!=='true'||process.env.RUNNER_ENVIRONMENT!=='github-hosted'||!/^dkts-packaged-hot-profile-[a-zA-Z0-9]+$/.test(path.relative(base,profile)))throw Error('Disposable offline catalog only.');const phase=fs.existsSync(path.join(profile,'fixture-catalog-phase'))?fs.readFileSync(path.join(profile,'fixture-catalog-phase'),'utf8'):'265',map=maps[phase];if(options.redirect!=='error'||!map||!Object.hasOwn(map,url))throw Error('Disposable offline catalog only.');const b=Buffer.from(map[url],'base64');return {ok:true,url,redirected:false,headers:{get:()=>String(b.length)},body:new ReadableStream({start(c){c.enqueue(new Uint8Array(b));c.close();}})};};\n");
+ fs.writeFileSync(path.join(dir,'desktop/dkts-packaged-hot-fetch.cjs'),"'use strict';\nconst fs=require('node:fs'),path=require('node:path'),maps="+JSON.stringify(maps)+";\nmodule.exports=async(url,options)=>{const profile=path.resolve(process.env.DKTS_PACKAGED_PROOF_PROFILE||''),base=path.resolve(process.env.RUNNER_TEMP||'');if(process.env.GITHUB_ACTIONS!=='true'||process.env.RUNNER_ENVIRONMENT!=='github-hosted'||!/^dkts-packaged-hot-profile-[a-zA-Z0-9]+$/.test(path.relative(base,profile)))throw Error('Disposable offline catalog only.');if(fs.existsSync(path.join(profile,'fixture-offline')))throw Error('Disposable restart proof catalog offline.');const phase=fs.existsSync(path.join(profile,'fixture-catalog-phase'))?fs.readFileSync(path.join(profile,'fixture-catalog-phase'),'utf8'):'265',map=maps[phase];if(options.redirect!=='error'||!map||!Object.hasOwn(map,url))throw Error('Disposable offline catalog only.');const b=Buffer.from(map[url],'base64');return {ok:true,url,redirected:false,headers:{get:()=>String(b.length)},body:new ReadableStream({start(c){c.enqueue(new Uint8Array(b));c.close();}})};};\n");
  patchExact(path.join(dir,'desktop/main-modules/official-dkts-product-runtime.js'),'makeChannel({...seal,',"makeChannel({...seal,fetcher:require('../dkts-packaged-hot-fetch.cjs'),");
  if(mode!=='baseline')patchExact(path.join(dir,'desktop/main-modules/official-dkts-product-seal.js'),realPin,pin);
  else assert.equal(sha(fs.readFileSync(path.join(dir,'desktop/main-modules/official-dkts-product-seal.js'))),beforeSeal);
@@ -76,16 +76,19 @@ function prepare(mode){
  return exe;
 }
 const executables={baseline:prepare('baseline'),success:prepare('success')};
-for(const mode of ['baseline','success','connected']){
- const exe=mode==='baseline'?executables.baseline:executables.success,profile=fs.mkdtempSync(path.join(runner,'dkts-packaged-hot-profile-'));
- const marker=mode==='baseline'?'WINDOWS ELECTRON PACKAGED OFFICIAL DKTS BASELINE SEAL PASS:':mode==='connected'?'WINDOWS ELECTRON PACKAGED ACTUAL DKTS CONNECTED REPEAT HOT UI PASS:':'WINDOWS ELECTRON PACKAGED ACTUAL DKTS SIGNED HOT UI PASS:';
+let restartProfile=null;
+for(const mode of ['baseline','success','connected','restart-stage','restart-resume']){
+ const exe=mode==='baseline'?executables.baseline:executables.success,profile=mode==='restart-resume'?restartProfile:fs.mkdtempSync(path.join(runner,'dkts-packaged-hot-profile-'));
+ if(mode==='restart-stage')restartProfile=profile;
+ if(mode==='restart-resume')fs.writeFileSync(path.join(profile,'fixture-offline'),'offline',{flag:'wx'});
+ const marker=mode==='baseline'?'WINDOWS ELECTRON PACKAGED OFFICIAL DKTS BASELINE SEAL PASS:':mode==='connected'?'WINDOWS ELECTRON PACKAGED ACTUAL DKTS CONNECTED REPEAT HOT UI PASS:':mode==='restart-stage'?'WINDOWS ELECTRON PACKAGED APPROVED RESTART STAGE PASS:':mode==='restart-resume'?'WINDOWS ELECTRON PACKAGED APPROVED RESTART RESUME PASS:':'WINDOWS ELECTRON PACKAGED ACTUAL DKTS SIGNED HOT UI PASS:';
  const env={...process.env,DKTS_PACKAGED_PROOF_PROFILE:profile,DKTS_PACKAGED_PROOF_MODE:mode,ELECTRON_ENABLE_LOGGING:'1'};for(const name of ['ELECTRON_RUN_AS_NODE','ELECTRON_NO_ASAR','ELECTRON_OVERRIDE_DIST_PATH'])delete env[name];
  const child=spawnSync(exe,['--enable-logging=stderr'],{cwd:path.dirname(exe),env,encoding:'utf8',stdio:['ignore','pipe','pipe'],windowsHide:true,timeout:250000,maxBuffer:64*1024*1024});
  if(child.stdout)process.stdout.write(child.stdout);if(child.stderr)process.stderr.write(child.stderr);
- const traceFile=path.join(profile,'proof-trace.log'),receiptFile=path.join(profile,'proof-receipt.json');
+ const traceFile=path.join(profile,'proof-trace.log'),receiptFile=path.join(profile,mode==='restart-resume'?'proof-receipt-resume.json':'proof-receipt.json');
  if(fs.existsSync(traceFile))process.stdout.write(fs.readFileSync(traceFile,'utf8'));else console.error('Packaged driver trace absent: '+mode);
  if(child.error)throw child.error;assert.equal(child.status,0,'actual packaged Electron exit');assert.ok(fs.existsSync(receiptFile),'actual packaged proof receipt missing');
- const receipt=JSON.parse(fs.readFileSync(receiptFile,'utf8'));assert.equal(receipt.schema,1);assert.equal(receipt.mode,mode);assert.equal(receipt.packaged,true);assert.ok(Number.isSafeInteger(receipt.pid)&&receipt.pid>0);assert.ok(receipt.marker.startsWith(marker),'actual exact packaged proof marker required');fs.rmSync(profile,{recursive:true,force:true});
+ const receipt=JSON.parse(fs.readFileSync(receiptFile,'utf8'));assert.equal(receipt.schema,1);assert.equal(receipt.mode,mode);assert.equal(receipt.packaged,true);assert.ok(Number.isSafeInteger(receipt.pid)&&receipt.pid>0);assert.ok(receipt.marker.startsWith(marker),'actual exact packaged proof marker required');if(mode!=='restart-stage')fs.rmSync(profile,{recursive:true,force:true});
 }
 assert.equal(sha(fs.readFileSync(coreSeal)),beforeSeal);assert.equal(sha(fs.readFileSync(coreRuntime)),beforeRuntime);
-console.log('WINDOWS ELECTRON PACKAGED REAL SIGNED ROUTE PROOF PASS: actual app.asar native official key baseline, disposable signed actual DKTS offline UI hot update and twice on same connected native socket. Upstream Core source unchanged.');
+console.log('WINDOWS ELECTRON PACKAGED REAL SIGNED ROUTE PROOF PASS: actual app.asar native official key baseline, disposable signed actual DKTS offline UI hot update, twice on same connected native socket, and durable deferred approval across ordinary close/fresh offline process. Upstream Core source unchanged.');

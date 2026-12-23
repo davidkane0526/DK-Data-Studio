@@ -11,9 +11,11 @@ const workspaceDigest=x=>crypto.createHash('sha256').update(canonical(x)).digest
 const sameWorkspace=(a,b)=>['pluginId','ownerId','projectId','tabId','activityId'].every(k=>typeof a?.[k]==='string'&&a[k]===b?.[k]);
 const targetReasons=new Set(['OWNER_SCOPE','RECOVERY_UNAVAILABLE','RECOVERY_FAILED','RECOVERY_LOADING','RECOVERY_PENDING_OTHER_PROJECT','RECOVERY_WRITE_PENDING','RECOVERY_JOURNAL_PENDING','UNARCHIVED_RUN','AI_SESSION','EDITOR_TRANSACTION','UNDO_HISTORY','INSTRUMENT_UI_BUSY','DIRTY_DRAFT','FOCUSED_EDIT','RUNTIME_BUSY']);
 const transientTargetReasons=new Set(['RECOVERY_LOADING','RECOVERY_WRITE_PENDING','RECOVERY_JOURNAL_PENDING','INSTRUMENT_UI_BUSY','RUNTIME_BUSY']);
+const providerReasons=new Map([['builtin.status-monitor',new Set(['STATUS_POLL_INFLIGHT'])],['builtin.connectivity-center',new Set(['local-admission-held-or-staged','local-operations-in-flight','local-callbacks-pending','provider-owner-invalid','native-receipt-unavailable','native-idle-witness-invalid','local-state-unavailable','local-interactive-lease-refused','local-interactive-session-unavailable','local-post-lease-verification-refused','local-auxiliary-context','local-settings-visible','local-chat-visible','local-settings-draft','local-ai-task-active','local-mcp-active','local-ai-completion-pending','local-chat-draft-or-private-turn','local-tcp-session-or-draft','local-smb-task-or-draft','local-document-task-or-draft'])]]);
 function providerRefusal(lease,status){
- const known=lease?.providerId==='builtin.status-monitor'&&lease.providerReason==='STATUS_POLL_INFLIGHT'||lease?.providerId==='builtin.connectivity-center'&&['local-operations-in-flight','local-callbacks-pending'].includes(lease.providerReason);
- return known?{providerId:lease.providerId,providerReason:lease.providerReason,providerRetryable:lease.providerRetryable===true&&status?.reserved===false&&!status?.localPending}:{};
+ const known=providerReasons.get(lease?.providerId)?.has(lease?.providerReason);
+ const transient=lease?.providerId==='builtin.status-monitor'&&lease.providerReason==='STATUS_POLL_INFLIGHT'||lease?.providerId==='builtin.connectivity-center'&&['local-operations-in-flight','local-callbacks-pending'].includes(lease.providerReason);
+ return known?{providerId:lease.providerId,providerReason:lease.providerReason,providerRetryable:transient&&lease.providerRetryable===true&&status?.reserved===false&&!status?.localPending}:{};
 }
 function targetRefusal(owner,lease,status){
  if(owner?.pluginId!=='com.dkts.keithley-4200'||!targetReasons.has(lease?.targetReason))return {};

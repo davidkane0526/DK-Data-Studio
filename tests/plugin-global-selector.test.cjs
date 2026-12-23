@@ -33,10 +33,14 @@ function flow(directory,fsImpl,testRename=false){
  assert.equal(selector.initialize(baseline,old),true);
  assert.throws(()=>selector.stageOfficial(candidate,signed(baseline)),/not verified/);
  const staged=selector.stageOfficial(candidate,signed(candidate));assert.equal(selector.selectedPackage(id).revision.version,'1.0.0');
+ assert.equal(create(opts).approvedPending(id),null);assert.equal(selector.approvePending({id,expectDigest:'a'.repeat(64),candidate:staged}),false);
+ assert.equal(selector.approvePending({id,expectDigest:oldDigest,candidate:staged}),true);
+ const approved=create(opts).approvedPending(id);assert.equal(approved.oldDigest,oldDigest);assert.deepEqual(approved.bytes,candidate);assert.equal(approved.revision.digest,staged.digest);
+ assert.equal(create({...opts,readOnly:true}).approvedPending(id),null);
  assert.equal(selector.begin({id,expectDigest:'a'.repeat(64),candidate:staged,ticket:'stale',checkpoint,checkpointWitness}),null);
  const begun=selector.begin({id,expectDigest:oldDigest,candidate:staged,ticket:'current',checkpoint,checkpointWitness});assert.equal(begun.phase,'reserved');
  const args={ticket:'current',oldDigest,candidateDigest:staged.digest,checkpointDigest:digest(checkpoint),ack:{provider:'exact',owner:'fresh'}};
- let reopened=create(opts),recover=reopened.recover(id);assert.equal(recover.state,'recovery-required');assert.equal(recover.selected.version,'1.0.0');assert.deepEqual(recover.checkpoint,checkpoint);
+ let reopened=create(opts),recover=reopened.recover(id);assert.equal(recover.state,'recovery-required');assert.equal(recover.selected.version,'1.0.0');assert.deepEqual(recover.checkpoint,checkpoint);assert.equal(reopened.approvedPending(id),null);
  assert.equal(reopened.arm(id,args,()=>false),false);assert.equal(reopened.arm(id,args,(_tx,a)=>a.provider==='exact'),true);
  assert.equal(reopened.finalize(id,{...args,ack:{provider:'wrong'}},()=>true),false);
  if(testRename){fsImpl.failNextRename();assert.throws(()=>reopened.finalize(id,args,()=>true),/sharing violation/);reopened=create(opts);assert.equal(reopened.recover(id).selected.version,'1.0.0');}
@@ -44,7 +48,7 @@ function flow(directory,fsImpl,testRename=false){
  reopened=create(opts);recover=reopened.recover(id);assert.equal(recover.selected.version,'2.0.0');assert.equal(recover.state,'recovery-required');assert.deepEqual(recover.checkpoint,checkpoint);
  assert.equal(reopened.acknowledgeRecovery(id,{...args,selectedDigest:oldDigest},()=>true),false);
  assert.equal(reopened.acknowledgeRecovery(id,{...args,selectedDigest:staged.digest},()=>true),true);
- assert.equal(reopened.recover(id).state,'ready');
+ assert.equal(reopened.recover(id).state,'ready');assert.equal(reopened.approvedPending(id),null);
  const readStart=fsImpl.reads?.length;assert.equal(reopened.selectedPackage(id).pkg.version,'2.0.0');
  if(readStart!=null)assert.equal(fsImpl.reads.slice(readStart).some(p=>p.endsWith('.checkpoint')),false);
  assert.deepEqual(fsImpl.readFileSync(sentinel),before);
@@ -54,13 +58,13 @@ test('global selector actual signed ZIP, crash/atomic CAS, recovery checkpoint a
 });
 test('aborted global selector never chooses failed candidate; exact old checkpoint retained and stale ACK rejected',()=>{
  const mem=memory(),dir=path.resolve('other-selector-dir');mem.mkdirSync(dir);const opts=options(dir,mem),s=create(opts);
- assert.equal(s.initialize(baseline,{digest:oldDigest}),true);const staged=s.stageOfficial(candidate,signed(candidate));
+ assert.equal(s.initialize(baseline,{digest:oldDigest}),true);const staged=s.stageOfficial(candidate,signed(candidate));assert.equal(s.approvePending({id,expectDigest:oldDigest,candidate:staged}),true);
  const begin=s.begin({id,expectDigest:oldDigest,candidate:staged,ticket:'abort',checkpoint,checkpointWitness});assert.ok(begin);
  const args={ticket:'abort',oldDigest,candidateDigest:staged.digest,checkpointDigest:digest(checkpoint)};
  assert.equal(s.abort(id,args,()=>false),false);assert.equal(s.abort(id,args,()=>true),true);
  const reopened=create(opts),r=reopened.recover(id);assert.equal(r.selected.version,'1.0.0');assert.deepEqual(r.checkpoint,checkpoint);
  assert.equal(reopened.acknowledgeRecovery(id,{...args,selectedDigest:oldDigest},()=>true),true);
- assert.equal(reopened.selectedPackage(id).revision.digest,oldDigest);
+ assert.equal(reopened.selectedPackage(id).revision.digest,oldDigest);assert.equal(reopened.approvedPending(id),null);
  const name='pointer-'+digest(Buffer.from(id)),lock=path.join(dir,name+'.lock');mem.writeFileSync(lock,Buffer.from(JSON.stringify({schema:1,kind:'dkds-global-selector-lock',name,processId:123})));
  assert.equal(reopened.reconcileAbandonedLocks(()=>false),false);assert.equal(mem.existsSync(lock),true);
  assert.equal(reopened.reconcileAbandonedLocks(()=>true),true);assert.equal(mem.existsSync(lock),false);

@@ -63,8 +63,17 @@ function create({directory,encodedPublicKey,expectedKeySha256,coreVersion,baseli
    return Object.freeze({revision,pkg:readPackage(bytes),oldDigest:before.selected.digest});
   });
  }
+ function approve(staged){
+  if(!staged?.revision||!selector.approvePending({id:ID,expectDigest:staged.oldDigest,candidate:staged.revision}))throw Error('Exact official update approval could not be persisted.');
+  return true;
+ }
+ function approved(){
+  const value=selector.approvedPending(ID);if(!value)return null;
+  if(compare(value.revision.version,baselineVersion)<=0)return null;
+  return Object.freeze({revision:value.revision,pkg:readPackage(value.bytes),oldDigest:value.oldDigest,bytes:value.bytes.length});
+ }
  // All selector mutation methods retained inside native coordinator; check/stage
  // do not install or switch a version.
- return Object.freeze({writer:true,check,stage,selected,recover:()=>selector.recover(ID),recoveryArchives:()=>selector.recoveryArchives(ID),begin:args=>selector.begin({...args,id:ID}),arm:(args,verify)=>selector.arm(ID,args,verify),finalize:(args,verify)=>selector.finalize(ID,args,verify),abort:(args,verify)=>selector.abort(ID,args,verify),acknowledgeRecovery:(args,verify)=>selector.acknowledgeRecovery(ID,args,verify)});
+ return Object.freeze({writer:true,check,stage,approve,approved,selected,recover:()=>selector.recover(ID),recoveryArchives:()=>selector.recoveryArchives(ID),begin:args=>selector.begin({...args,id:ID}),arm:(args,verify)=>selector.arm(ID,args,verify),finalize:(args,verify)=>selector.finalize(ID,args,verify),abort:(args,verify)=>selector.abort(ID,args,verify),acknowledgeRecovery:(args,verify)=>selector.acknowledgeRecovery(ID,args,verify)});
 }
 module.exports=Object.freeze({create});

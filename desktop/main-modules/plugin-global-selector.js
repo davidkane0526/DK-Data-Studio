@@ -86,16 +86,49 @@ function create({directory,verifyArchive,verifyHistoricalArchive=verifyArchive,v
    // Save the exact acknowledged pointer independently before replacing it.
    stageImmutable('journal',Buffer.from(canonical(row)),1024*1024);
    const next=newer?baseline:row.selected;
-   write(row.id,{schema:1,id:row.id,revision:row.revision+1,phase:'published',selected:next,transaction:null,recoveryRequired:false});return true;
+   write(row.id,{schema:1,id:row.id,revision:row.revision+1,phase:'published',selected:next,transaction:null,recoveryRequired:false,...(!newer&&row.approved?{approved:row.approved}:{})});return true;
   });
  }
  function stageOfficial(bytes,witness){return clone(revision(bytes,witness,'official'));}
+ // Only an explicit native install action supplies the authenticated signed
+ // candidate and exact old digest. Merely finding an immutable archive after
+ // restart grants no approval. The approved pending record does not select it.
+ function validateApproved(id,current,candidate){
+  if(!current||current.recoveryRequired||!['published','aborted'].includes(current.phase)||
+      candidate?.id!==id||candidate.trust!=='official'||!isNewer(candidate.version,current.selected.version))return null;
+  const stored=readArchive(candidate),verified=verifyArchive(stored.bytes,clone(candidate.witness));
+  if(!verified||verified.id!==id||verified.version!==candidate.version||verified.digest!==candidate.digest)return null;
+  return stored;
+ }
+ function approvePending({id,expectDigest,candidate}){
+  if(!hex.test(expectDigest||''))return false;
+  return lock('pointer-'+key(id),()=>{
+   const current=read(id,true);
+   if(!current||current.selected.digest!==expectDigest)return false;
+   readArchive(current.selected);if(!validateApproved(id,current,candidate))return false;
+   const approved={schema:1,oldDigest:expectDigest,candidate:clone(candidate)};
+   if(canonical(current.approved)===canonical(approved))return true;
+   write(id,{...current,revision:current.revision+1,approved});return true;
+  });
+ }
+ function approvedPending(id){
+  if(readOnly)return null;
+  const current=read(id);if(!current||current.recoveryRequired||!current.approved)return null;
+  const row=current.approved;
+  if(row.schema!==1||Object.keys(row).length!==3||!hex.test(row.oldDigest||'')||!row.candidate)throw Error('Invalid durable official update approval.');
+  if(row.oldDigest!==current.selected.digest)return null;
+  readArchive(current.selected);
+  const stored=validateApproved(id,current,row.candidate);
+  if(!stored)return null;
+  return {revision:clone(row.candidate),oldDigest:row.oldDigest,...stored};
+ }
+
  function begin({id,expectDigest,candidate,ticket,checkpoint,checkpointWitness}){
   if(!validTicket(ticket)||candidate?.id!==id||candidate.trust!=='official'||!Buffer.isBuffer(checkpoint)||verifyCheckpoint(checkpoint,clone(checkpointWitness))!==true)return null;
   const archived=readArchive(candidate),verified=verifyArchive(archived.bytes,clone(candidate.witness));if(!verified||verified.id!==candidate.id||verified.version!==candidate.version||verified.digest!==candidate.digest)return null;
   const digest=stageImmutable('recovery',checkpoint,maxCheckpointBytes);
   return lock('pointer-'+key(id),()=>{
-   const current=read(id,true);if(!current||!['published','aborted'].includes(current.phase)||current.recoveryRequired||current.selected.digest!==expectDigest||current.selected.digest===candidate.digest||!isNewer(candidate.version,current.selected.version))return null;
+   const current=read(id,true);if(!current||!['published','aborted'].includes(current.phase)||current.recoveryRequired||current.selected.digest!==expectDigest||current.selected.digest===candidate.digest||!isNewer(candidate.version,current.selected.version)||current.approved&&current.approved.candidate?.digest!==candidate.digest)return null;
    const transaction={ticket,old:current.selected,candidate:clone(candidate),checkpointDigest:digest,checkpointWitness:clone(checkpointWitness),ack:null};
    return clone(write(id,{...current,revision:current.revision+1,phase:'reserved',transaction,recoveryRequired:true}));
   });
@@ -112,13 +145,13 @@ function create({directory,verifyArchive,verifyHistoricalArchive=verifyArchive,v
   return lock('pointer-'+key(id),()=>{const row=read(id,true);if(!exact(row,args)||typeof verifyAck!=='function'||canonical(row.transaction.ack)!==canonical(args.ack)||verifyAck(clone(row.transaction),clone(args.ack))!==true)return false;
    if(row.phase==='published'&&row.selected.digest===row.transaction.candidate.digest)return true;
    if(row.phase!=='armed'||row.selected.digest!==row.transaction.old.digest)return false;
-   write(id,{...row,revision:row.revision+1,phase:'published',selected:row.transaction.candidate,recoveryRequired:true});return true;
+   write(id,{...row,revision:row.revision+1,phase:'published',selected:row.transaction.candidate,recoveryRequired:true,approved:null});return true;
   });
  }
  function abort(id,args,verifyOld){
   return lock('pointer-'+key(id),()=>{const row=read(id,true);if(!exact(row,args)||!['reserved','armed'].includes(row.phase)||typeof verifyOld!=='function'||verifyOld(clone(row.transaction))!==true)return false;
    if(row.selected.digest!==row.transaction.old.digest)return false;
-   write(id,{...row,revision:row.revision+1,phase:'aborted',selected:row.transaction.old,recoveryRequired:true});return true;
+   write(id,{...row,revision:row.revision+1,phase:'aborted',selected:row.transaction.old,recoveryRequired:true,approved:null});return true;
   });
  }
  function recover(id){const row=read(id);if(!row)return null;readArchive(row.selected);if(row.recoveryRequired)read(id,true);
@@ -136,6 +169,6 @@ function create({directory,verifyArchive,verifyHistoricalArchive=verifyArchive,v
   return {old:{revision:clone(row.transaction.old),...readArchive(row.transaction.old)},candidate:{revision:clone(row.transaction.candidate),...readArchive(row.transaction.candidate)}};
  }
  function selectedPackage(id){const row=read(id);return row?{revision:clone(row.selected),phase:row.phase,recoveryRequired:row.recoveryRequired===true,...readArchive(row.selected)}:null;}
- return Object.freeze({initialize,promoteBaseline,stageOfficial,begin,arm,finalize,abort,recover,acknowledgeRecovery,selectedPackage,recoveryArchives,reconcileAbandonedLocks});
+ return Object.freeze({initialize,promoteBaseline,stageOfficial,approvePending,approvedPending,begin,arm,finalize,abort,recover,acknowledgeRecovery,selectedPackage,recoveryArchives,reconcileAbandonedLocks});
 }
 module.exports=Object.freeze({create});

@@ -179,3 +179,34 @@ test('ordinary already-exact selected startup verifies archive once without redu
  for(const [name,bytes] of before)assert.deepEqual(f.mem.files.get(name)?.bytes,bytes);
  assert.equal(reopened.selected().revision.version,'0.8.264');
 });
+
+test('only exact explicit official approval survives fresh host without network; old selection remains until native transaction ACK',async()=>{
+ const f=fixture(),c=f.channel,good=()=>true,staged=await c.stage({version:f.index.version,sha256:f.index.sha256},good);
+ let reboot=create(f.opts);assert.equal(reboot.approved(),null,'immutable archive alone is not approval');
+ assert.throws(()=>c.approve({...staged,oldDigest:'a'.repeat(64)}),/could not be persisted/);
+ f.mem.failNextRename();assert.throws(()=>c.approve(staged),/sharing violation/);
+ assert.equal(create(f.opts).approved(),null);assert.equal(c.selected().revision.version,'0.8.264');
+ assert.equal(c.approve(staged),true);assert.equal(c.approve(staged),true);
+ const networkBefore=f.calls.length;
+ const offline={...f.opts,fetcher:async()=>{throw Error('network must not be needed for approved archive');}};
+ reboot=create(offline);const recovered=reboot.approved();
+ assert.equal(recovered.revision.digest,staged.revision.digest);assert.equal(recovered.oldDigest,staged.oldDigest);
+ assert.equal(recovered.bytes,f.candidate.length);assert.equal(recovered.pkg.manifest.version,'0.8.265');assert.equal(f.calls.length,networkBefore);
+ assert.equal(reboot.selected().revision.version,'0.8.264','approval cannot select before checkpoint/ACK');
+ assert.equal(typeof create({...offline,readOnly:true}).approved,'undefined','secondary reader cannot use approval');
+ const checkpoint=Buffer.from('synthetic exact workspace for approved restart'),checkpointWitness={digest:sha(checkpoint)};
+ const args={ticket:'pending-reboot-ticket',oldDigest:staged.oldDigest,candidateDigest:staged.revision.digest,checkpointDigest:sha(checkpoint)};
+ assert.ok(reboot.begin({expectDigest:recovered.oldDigest,candidate:recovered.revision,ticket:args.ticket,checkpoint,checkpointWitness}));
+ reboot=create(offline);assert.equal(reboot.approved(),null,'in-flight journal blocks approved restart');
+ assert.equal(reboot.abort(args,()=>true),true);assert.equal(reboot.acknowledgeRecovery({...args,selectedDigest:staged.oldDigest},()=>true),true);
+ reboot=create(offline);assert.equal(reboot.approved(),null,'activation rollback consumes failed approval, no automatic repeated trial');
+ assert.equal(reboot.selected().revision.version,'0.8.264');
+});
+test('explicit approved signed archive tampering cannot be restored or selected',async()=>{
+ const f=fixture(),c=f.channel,staged=await c.stage({version:f.index.version,sha256:f.index.sha256},()=>true);
+ assert.equal(c.approve(staged),true);
+ const archive=path.join(f.opts.directory,'package-'+staged.revision.digest+'.dkplugin');
+ f.mem.writeFileSync(archive,Buffer.from('tampered bytes'));
+ const reboot=create(f.opts);assert.equal(reboot.selected().revision.version,'0.8.264');
+ assert.throws(()=>reboot.approved(),/immutable package changed/i);
+});

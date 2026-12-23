@@ -20,6 +20,39 @@ const ACTIVITY='dkts-keithley-4200';
 const counts=['tcpSessions','tcpOperations','smbOperations','mcpServers','mcpClients','mcpRequests','aiRequests','other'];
 const idle=row=>row&&Number.isSafeInteger(row.resourceEpoch)&&counts.every(k=>row.counts?.[k]===0);
 const targetTransient=new Set(['RECOVERY_LOADING','RECOVERY_WRITE_PENDING','RECOVERY_JOURNAL_PENDING','INSTRUMENT_UI_BUSY','RUNTIME_BUSY']);
+const passiveTarget=new Set(['RECOVERY_LOADING','RECOVERY_WRITE_PENDING','RECOVERY_JOURNAL_PENDING']);
+const targetReasons=new Set([...targetTransient,'OWNER_SCOPE','RECOVERY_UNAVAILABLE','RECOVERY_FAILED','RECOVERY_PENDING_OTHER_PROJECT','UNARCHIVED_RUN','AI_SESSION','EDITOR_TRANSACTION','UNDO_HISTORY','DIRTY_DRAFT','FOCUSED_EDIT']);
+const providerReasons=new Map([['builtin.status-monitor',new Set(['STATUS_POLL_INFLIGHT'])],['builtin.connectivity-center',new Set(['local-admission-held-or-staged','local-operations-in-flight','local-callbacks-pending','provider-owner-invalid','native-receipt-unavailable','native-idle-witness-invalid','local-state-unavailable','local-interactive-lease-refused','local-interactive-session-unavailable','local-post-lease-verification-refused','local-auxiliary-context','local-settings-visible','local-chat-visible','local-settings-draft','local-ai-task-active','local-mcp-active','local-ai-completion-pending','local-chat-draft-or-private-turn','local-tcp-session-or-draft','local-smb-task-or-draft','local-document-task-or-draft'])]]);
+const generalReasons=new Set(['native-resources-busy','native-resources-busy-or-owner-changed','project-document-changed','native-tcp-owner-unavailable','official-native-owner-unavailable','native-resource-scope-changed','local-preflight-refused','owner-lease-unavailable','connected-native-admission-refused','connected-local-preflight-unavailable','deferred-active','local-preflight-unsupported','old-target-rollback-unsupported','cooperative-lease-unsupported','target-not-active']);
+function publicOutcome(result){
+ const state=['applied','rollback','deferred-active','reconcile-required'].includes(result?.state)?result.state:'deferred-active';
+ const targetReason=targetReasons.has(result?.targetReason)?result.targetReason:null,providerReason=providerReasons.get(result?.providerId)?.has(result?.providerReason)?result.providerReason:null;
+ const deferredReason=state==='deferred-active'?(targetReason||providerReason||(generalReasons.has(result?.reason)?result.reason:generalReasons.has(result?.deferredReason)?result.deferredReason:'hot-update-deferred')):state==='reconcile-required'?'reconciliation-required':null;
+ return {state,...(deferredReason?{deferredReason}:{}),...(targetReason?{targetReason}:{}),...(providerReason?{providerId:result.providerId,providerReason}:{})};
+}
+function publicDetails(result){const {state,...details}=publicOutcome(result);return details;}
+function retryDelay(job,result,now=Date.now()){
+ if(result?.state!=='deferred-active')return null;
+ const provider=result.providerRetryable===true&&(result.providerId==='builtin.status-monitor'&&result.providerReason==='STATUS_POLL_INFLIGHT'||result.providerId==='builtin.connectivity-center'&&['local-operations-in-flight','local-callbacks-pending'].includes(result.providerReason));
+ const target=result.targetRetryable===true&&targetTransient.has(result.targetReason);
+ if(!provider&&!target)return null;
+ // Only passive recovery/poll conditions get a longer bounded window. A
+ // genuine logical run is never interrupted: each attempt re-enters the
+ // authenticated cooperative preflight before native reservation.
+ const passive=provider||passiveTarget.has(result.targetReason),limit=passive?40:8;
+ if(job.attempts>=limit||now-job.retryStartedAt>=60000)return null;
+ job.attempts++;
+ return Math.min(2000,300+job.attempts*200);
+}
+
+function pendingJob(staged,scope,frame,now=Date.now()){
+ return {staged,scope,frame,attempts:0,retryStartedAt:now,result:null};
+}
+function approvedCheck(staged,installedVersion){
+ const revision=staged?.revision,version=revision?.version,sha256=revision?.digest,bytes=staged?.bytes;
+ if(revision?.id!==ID||!/^(?:0|[1-9]\d{0,7})(?:\.(?:0|[1-9]\d{0,7})){2}$/.test(version||'')||!/^[a-f0-9]{64}$/.test(sha256||'')||!Number.isSafeInteger(bytes)||bytes<=0||bytes>10*1024*1024||!staged.pkg||staged.pkg.manifest?.id!==ID||staged.pkg.manifest?.version!==version||!/^[a-f0-9]{64}$/.test(staged.oldDigest||''))throw Error('Durable exact signed approval unavailable.');
+ return {version,sha256,bytes,installedVersion,available:true};
+}
 const selectorPointer=directory=>path.join(directory,'selection-'+crypto.createHash('sha256').update(ID).digest('hex')+'.json');
 function hasSelectorPointer(directory){try{const dir=fs.lstatSync(directory);if(!dir.isDirectory()||dir.isSymbolicLink())return false;const file=fs.lstatSync(selectorPointer(directory));return file.isFile()&&!file.isSymbolicLink();}catch{return false;}}
 function hasExistingSelector(directory){
@@ -90,7 +123,9 @@ async function create({app,appRoot,productAppId,BrowserWindow,primary,packageRun
   if(inProgress||!pending||!supported()||startup&&startupResult?.state!=='recovered')return {state:'pending',reason:'official-native-owner-unavailable'};
   if(hasOtherWindows())return {state:'deferred-active',reason:'native-resources-busy'};
   const win=primary();if(!win||win.isDestroyed()||win.webContents.mainFrame!==pending.frame||selection.current().manifest.version!==pending.scope.version)return {state:'deferred-active',reason:'project-document-changed'};
-  const job=pending,plan=connection.preparePlan(win,job.scope);if(!plan)return {state:'deferred-active',reason:'native-resources-busy-or-owner-changed'};
+  const job=pending,approved=channel.approved();
+  if(!approved||approved.revision?.id!==ID||approved.revision.version!==job.staged.revision.version||approved.revision.digest!==job.staged.revision.digest||approved.oldDigest!==job.staged.oldDigest)return {state:'reconcile-required',reason:'durable-approval-changed'};
+  const plan=connection.preparePlan(win,job.scope);if(!plan)return {state:'deferred-active',reason:'native-resources-busy-or-owner-changed'};
   if(retry&&retry.connected!==(plan.kind==='connected')){if(transport?.reserved(win))return {state:'reconcile-required',reason:'native-resource-scope-changed'};retry=null;}
   inProgress=true;
   try{
@@ -111,18 +146,20 @@ async function create({app,appRoot,productAppId,BrowserWindow,primary,packageRun
    return result;
   }finally{inProgress=false;}
  }
- function schedule(event,job){
+ function schedule(event,job,delay=300){
   if(scheduled)return;
   scheduled=setTimeout(async()=>{scheduled=null;if(pending!==job)return;
    let result;try{result=await applyPending();}catch(error){result={state:'reconcile-required',reason:String(error.message||error)};}
    // The old source keeps an active measurement or unsupported resource live.
    // Retry only exact bounded transient read/recovery reasons; no busy loop.
-   if(result.state==='deferred-active'&&((result.providerRetryable===true&&(result.providerId==='builtin.status-monitor'&&result.providerReason==='STATUS_POLL_INFLIGHT'||result.providerId==='builtin.connectivity-center'&&['local-operations-in-flight','local-callbacks-pending'].includes(result.providerReason)))||(result.targetRetryable===true&&targetTransient.has(result.targetReason)))&&job.attempts++<8){schedule(event,job);return;}
-   const state=['applied','rollback','deferred-active','reconcile-required'].includes(result.state)?result.state:'deferred-active';
-   lastOutcome={version:job.staged.revision.version,state};if(pending===job)job.result={...result,state};
+   const outcome=publicOutcome(result),state=outcome.state;
+   if(pending===job)job.result={...result,...outcome};
+   const nextDelay=retryDelay(job,result);
+   if(nextDelay!==null){schedule(event,job,nextDelay);return;}
+   lastOutcome={version:job.staged.revision.version,...outcome};
    if(state!=='applied'){const finite=v=>typeof v==='string'&&/^[A-Za-z0-9_.-]{1,80}$/.test(v)?v:null;console.warn('[DKTS signed hot outcome]',JSON.stringify({version:job.staged.revision.version,state,reason:finite(result.reason),targetReason:finite(result.targetReason),providerId:finite(result.providerId),providerReason:finite(result.providerReason),localPending:transport?.localPending?.(primary())===true,nativeHeld:transport?.reserved?.(primary())===true,connection:connection.diagnostics(job.scope)}));}
-   const target=primary()?.webContents;if(target&&!target.isDestroyed())try{target.send('plugins:officialDktsHotStatus',{version:job.staged.revision.version,state});}catch{}
-  },Math.min(2000,300+(job.attempts||0)*200));
+   const target=primary()?.webContents;if(target&&!target.isDestroyed())try{target.send('plugins:officialDktsHotStatus',{version:job.staged.revision.version,...outcome});}catch{}
+  },delay);
  }
  async function request(event,input){
   const scope=input?.scope;if(selection.mode()!=='signed'||!currentScope(event,scope))throw Error('Official DKTS update owner unavailable.');
@@ -133,7 +170,29 @@ async function create({app,appRoot,productAppId,BrowserWindow,primary,packageRun
   const nativeScope=scopeCopy(scope),frame=event.senderFrame,still=()=>lease?.held()===true&&currentScope(event,nativeScope)&&event.senderFrame===frame&&primary()?.webContents.mainFrame===frame;
   if(input.operation==='check'){
    const eligibility=await hotSupported(event,nativeScope,still);if(eligibility?.supported!==true)throw Error('当前工作区不支持已签名的协作热更新，请先更新 DKTS 主程序。');
-   const row=await channel.check(still);if(!still()||(await hotSupported(event,nativeScope,still))?.supported!==true)throw Error('Official update source project changed.');return {...row,pendingVersion:pending?.staged.revision.version||'',hotUpdate:true,...(pending?{hotState:inProgress?'applying':pending.result?.state||'staged'}:lastOutcome?{hotState:lastOutcome.state}:{})};
+   if(!still())throw Error('Official update source project changed.');
+   // Exact native approval survives a normal process exit. Startup's existing
+   // automatic check binds it to the freshly authenticated actual project and
+   // schedules the ordinary cooperative handoff, without network or a second
+   // user approval. No old renderer, hardware or checkpoint is assumed idle.
+   let row;
+   const approved=channel.approved();
+   if(approved&&!inProgress){
+    row=approvedCheck(approved,selection.current().manifest.version);
+    if(!pending){pending=pendingJob(approved,nativeScope,frame);retry=null;schedule(event,pending);}
+    else if(pending.staged.revision.digest!==approved.revision.digest)throw Error('Durable approved stage differs from current pending transaction.');
+   }else if(pending){
+    // An active signed transaction already owns the immutable archive.
+    const version=pending.staged.revision.version,sha256=pending.staged.revision.digest;
+    row={version,sha256,installedVersion:selection.current().manifest.version,available:true};
+   }else{
+    try{row=await channel.check(still);}catch(error){
+     if(!lastOutcome||!['applied','rollback'].includes(lastOutcome.state))throw error;
+     row={version:lastOutcome.version,installedVersion:selection.current().manifest.version,available:false};
+    }
+    if(!still()||(await hotSupported(event,nativeScope,still))?.supported!==true||!still())throw Error('Official update source project changed.');
+   }
+   return {...row,pendingVersion:pending?.staged.revision.version||'',hotUpdate:true,...(pending?{hotState:inProgress||scheduled?'applying':pending.result?.state||'staged',hotStateVersion:pending.staged.revision.version,...(pending.result?publicDetails(pending.result):{})}:lastOutcome?{hotState:lastOutcome.state,hotStateVersion:lastOutcome.version,...publicDetails(lastOutcome)}:{})};
   }
   if(input.operation==='install'){
    if(typeof input.version!=='string'||!/^[a-f0-9]{64}$/.test(input.sha256||'')||inProgress)throw Error('Exact official update request unavailable.');
@@ -141,12 +200,21 @@ async function create({app,appRoot,productAppId,BrowserWindow,primary,packageRun
    if(pending?.result?.state==='reconcile-required')throw Error('上次插件更新需要恢复确认，现有工程已保留。');
    if(retry&&pending?.staged.revision.version!==input.version)throw Error('Previous native update awaits reconciliation.');
    if(!pending||pending.staged.revision.version!==input.version||pending.staged.revision.digest!==input.sha256){
-    const staged=await channel.stage({version:input.version,sha256:input.sha256},still);if(!still()||(await hotSupported(event,nativeScope,still))?.supported!==true)throw Error('Official update source document or project changed.');
-    pending={scope:nativeScope,frame,staged,attempts:0,result:null};retry=null;
+    const approved=channel.approved(),sameApproved=approved?.revision?.version===input.version&&approved.revision.digest===input.sha256;
+    const staged=sameApproved?approved:await channel.stage({version:input.version,sha256:input.sha256},still);
+    if(!still()||(await hotSupported(event,nativeScope,still))?.supported!==true||!still())throw Error('Official update source document or project changed.');
+    // Never report staging or schedule a candidate until the native selector
+    // atomically persists this exact approved signed revision and old digest.
+    if(channel.approve(staged)!==true)throw Error('Durable signed approval not acknowledged.');
+    if(scheduled){clearTimeout(scheduled);scheduled=null;}
+    pending=pendingJob(staged,nativeScope,frame);retry=null;
    }else{
+    const approved=channel.approved();
+    if(!approved||approved.revision.version!==input.version||approved.revision.digest!==input.sha256||approved.oldDigest!==pending.staged.oldDigest)throw Error('Durable signed approval changed.');
     const changed=pending.frame!==frame||pending.scope.tabId!==nativeScope.tabId||pending.scope.projectId!==nativeScope.projectId;
     if(changed&&retry){if(transport?.reserved?.(primary())||channel.recover().state!=='ready'||pending.result?.state!=='deferred-active')throw Error('前次更新仍在恢复确认。');retry=null;}
-    if(!retry){pending.scope=nativeScope;pending.frame=frame;pending.attempts=0;}
+    if(!retry){pending.scope=nativeScope;pending.frame=frame;}
+    if(!scheduled){pending.attempts=0;pending.retryStartedAt=Date.now();}
    }
    schedule(event,pending);return {ok:true,version:pending.staged.revision.version,pendingVersion:pending.staged.revision.version,requiresRestart:false,hotPending:true,installationKind:'official-signed'};
   }
@@ -173,4 +241,4 @@ async function create({app,appRoot,productAppId,BrowserWindow,primary,packageRun
   ownerReply:(e,p)=>transport?.reply?.(e,p)===true||supportQuery?.transport.reply(e,p)===true,bootstrap:e=>active?.nativeBootstrap(e)||null,previewReady:(e,p)=>active?.previewReady(e,p)||false,ready:(e,p)=>active?.ready(e,p)||false,decisionReply:(e,p)=>active?.decisionReply(e,p)||false,
   legacyMode:selection.mode(),recoveryPending:secondaryRecoveryPending});
 }
-module.exports=Object.freeze({create,hasExistingSelector,blockedRecovery});
+module.exports=Object.freeze({create,hasExistingSelector,blockedRecovery,publicOutcome,retryDelay,pendingJob,approvedCheck});

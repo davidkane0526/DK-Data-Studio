@@ -55,7 +55,7 @@ async function startApplication(){
   updateMainModeButtons();
   renderAll();
   initializeLanWebUi();
-  window.electronAPI?.onOfficialDktsHotStatus?.(info=>{if(typeof info?.version==='string'&&['applied','rollback','deferred-active','reconcile-required'].includes(info.state))window.DKDSPlugins?.events?.emit?.('plugin:official-hot-status',{version:info.version,state:info.state});});
+  window.electronAPI?.onOfficialDktsHotStatus?.(info=>{if(typeof info?.version==='string'&&['applied','rollback','deferred-active','reconcile-required'].includes(info.state)){const details={};for(const key of ['deferredReason','targetReason','providerReason','providerId'])if(typeof info[key]==='string'&&/^[A-Za-z0-9_.-]{1,80}$/.test(info[key]))details[key]=info[key];window.DKDSPlugins?.events?.emit?.('plugin:official-hot-status',{version:info.version,state:info.state,...details});}});
   window.electronAPI?.onPluginLanUpdate?.(info=>{
     setStatus(`插件 ${info?.name||info?.id||''} v${info?.version||'?'} 已通过局域网接收；重启软件后启用新版本。`);
   });
