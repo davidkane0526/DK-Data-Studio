@@ -323,6 +323,12 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Previous native build/test command failed.' }
           cargo +stable build --locked --release --manifest-path src-tauri/Cargo.toml --features custom-protocol,preview-updater
           if ($LASTEXITCODE -ne 0) { throw 'Previous native build/test command failed.' }
+      - name: Prove exact signed pending official selector with disposable signer
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          node scripts/prove-tauri-signed-plugin-selector.cjs
+          if ($LASTEXITCODE -ne 0) { throw 'Native disposable signed selector proof failed.' }
       - name: Smoke unsigned opt-in host
         shell: pwsh
         run: ./scripts/smoke-tauri-startup.ps1

@@ -483,6 +483,42 @@ mod signed {
             selection.watermark=None;selection.trial=false;
             assert!(!exact_pin_selection(&selection,&pin));
         }
+        #[test]
+        fn hosted_disposable_signed_main_selector_pin_and_record_tamper(){
+            // Real generated disposable signer; ordinary unit runs intentionally
+            // do not fabricate a signature witness or use a production key.
+            let Some(dir)=std::env::var_os("DKDS_SIGNED_MAIN_SELECTOR_FIXTURE")else{return};
+            assert_eq!(std::env::var("GITHUB_ACTIONS").as_deref(),Ok("true"));
+            assert_eq!(std::env::var("RUNNER_ENVIRONMENT").as_deref(),Ok("github-hosted"));
+            let dir=PathBuf::from(dir);
+            let raw=fs::read(dir.join("fixture.json")).unwrap();
+            let input:Value=serde_json::from_slice(&raw).unwrap();
+            let key=input["publicKey"].as_str().unwrap();
+            let record:Record=serde_json::from_value(input["record"].clone()).unwrap();
+            let temp=tempfile::tempdir().unwrap();
+            let base=fs::canonicalize(temp.path()).unwrap();
+            let folder=initialise_dir(&base).unwrap();
+            let selection=Selection{selected:Some(record.clone()),previous:None,trial:true,watermark:None};
+            save_locked(&folder,&selection).unwrap();
+            let host=HostVersion{plugin:version("0.8.258").unwrap(),core:version("3.72.86").unwrap()};
+            let state=State::default();state.session.lock().unwrap().checked=true;
+            let bytes=b"exact synthetic embedded old plugin archive";
+            let index=catalog(key,&decode(&record.index,INDEX).unwrap(),&record.signature).unwrap();
+            let check_top=|zip:&plugin_zip::PluginZip|{
+                if zip.manifest["workspace"]["activity"]!=ACTIVITY||zip.manifest["window"]["activity"]!=ACTIVITY{Err("fixture TOP shape changed".into())}else{Ok(())}
+            };
+            let pin=pin_from_verified(&state,&base,key,&host,7,&index.version,&index.sha256,bytes,check_top).unwrap();
+            assert_eq!(pin.old_version(),"0.8.258");
+            assert_eq!(pin.old_digest(),format!("{:x}",Sha256::digest(bytes)));
+            assert_eq!(pin.candidate_digest(),index.sha256);
+            assert!(exact_pin_selection(&read(&base).unwrap(),&pin));
+            assert!(pin_from_verified(&state,&base,key,&host,7,&index.version,&"9".repeat(64),bytes,check_top).is_err());
+            let mut changed=record;let mut archive=decode(&changed.archive,plugin_zip::MAX_INPUT_BYTES).unwrap();archive[0]^=1;changed.archive=STANDARD.encode(archive);
+            save_locked(&folder,&Selection{selected:Some(changed),previous:None,trial:true,watermark:None}).unwrap();
+            assert!(!exact_pin_selection(&read(&base).unwrap(),&pin));
+            assert!(pin_from_verified(&state,&base,key,&host,7,&index.version,&index.sha256,bytes,check_top).is_err());
+            println!("PASS actual disposable official signature and exact native signed pending selector pin; archive tamper rejected.");
+        }
         fn fixture()->Value{
             json!({"schema":"dkts-plugin-channel-v1","id":ID,"version":"0.8.259","apiVersion":API,
                 "packageFormat":2,"bytes":100,"sha256":"a".repeat(64),"commit":"b".repeat(40),
