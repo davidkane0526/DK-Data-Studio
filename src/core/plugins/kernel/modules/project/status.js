@@ -148,12 +148,16 @@ const {pluginHostView}=require('../host-facade');
     }
     return out;
   }
-  function restoreProject(data={}) {
+  function restoreProject(data={},options={}) {
     // Project-format migration resolves historical root fields before the plugin
     // kernel sees a project. Runtime restoration therefore consumes namespaced
     // plugin slices only; a missing slice is a fresh/reset state.
-    for (const pluginId of projectSlices.keys()) restorePluginProjectState(pluginId, data);
+    for (const pluginId of projectSlices.keys()){
+      const restored=restorePluginProjectState(pluginId,data,options);
+      if(options.strict&&restored!==true)throw Error('Strict project slice restore incomplete: '+pluginId);
+    }
     eventEmit('project:restored', { data });
+    return true;
   }
   function resetProjectSlices() {
     for (const [pluginId, slices] of projectSlices) {

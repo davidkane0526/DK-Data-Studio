@@ -340,8 +340,9 @@ pub async fn activity_hot_candidate_stage(app:AppHandle,window:WebviewWindow,win
                 let mut candidate=Session::new(new_label.clone(),request,spec.clone())?;
                 let candidate_owner=candidate.hot_owner_identity().ok_or("Candidate native identity unavailable")?;
                 candidate.attach_external(Some(external));
-                let trial=Trial::new(Descriptor{ticket:ticket.clone(),owner:candidate_owner,previous_owner:owner.clone(),
+                let mut trial=Trial::new(Descriptor{ticket:ticket.clone(),owner:candidate_owner,previous_owner:owner.clone(),
                     pending:json!({"version":spec["version"],"packageDigest":digest}),checkpoint})?;
+                trial.bind_manifest(spec["packageManifest"].clone())?;
                 let status=trial.status();candidate.attach_candidate(trial)?;Ok((candidate,status))
             })();
             match result{

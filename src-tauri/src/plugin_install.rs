@@ -117,7 +117,9 @@ impl InstalledPlugins {
         let row=matches.next()?;
         if matches.next().is_some() || session.top_fixture.as_ref().is_some_and(|_|row.package.manifest["id"]=="org.dkds.fixture.nativetop") || session.hot.as_ref().is_some_and(|trial|
             row.package.manifest["id"].as_str()==Some(trial.id.as_str())) {return None;}
-        crate::external_activity::ExternalActivity::make(&row.package.manifest,&row.package.files,token)
+        let mut scope=crate::external_activity::ExternalActivity::make(&row.package.manifest,&row.package.files,token)?;
+        scope.spec["packageDigest"]=serde_json::json!(row.digest);
+        Some(scope)
     }
 
     pub fn external_window_ids(&self) -> Vec<String> {

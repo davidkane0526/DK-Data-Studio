@@ -14,8 +14,10 @@ async function startApplication(){
   const timings=chrome?Array(13).fill(null):null;
   const mark=timings?(stage)=>{timings[stage]=Math.round(performance.now());}:undefined;
   mark?.(0); // JS application entry, not the start of document loading.
-  void initializeWindowChrome();
-  const visualClosure=new URLSearchParams(window.location.search).get('dkdsAutomation')==='visual-closure';
+  const mainCandidate=await require('./main-hot-update-entry').begin();
+  if(mainCandidate?.preview)return;
+  if(!mainCandidate)void initializeWindowChrome();
+  const visualClosure=!mainCandidate&&new URLSearchParams(window.location.search).get('dkdsAutomation')==='visual-closure';
   if(visualClosure)await window.DKDSOptionalRuntime?.ensureAutomationRuntime?.();
   const automationButton=$('#automationTestBtn');
   automationButton?.addEventListener('click',async event=>{
@@ -24,7 +26,7 @@ async function startApplication(){
     const runtime=await window.DKDSOptionalRuntime?.ensureAutomationRuntime?.();
     configureAutomationTests();runtime?.open?.();
   },true);
-  await initializePluginArchitecture(mark);
+  await initializePluginArchitecture(mark,mainCandidate);
   const interfaceButton=$('#interfaceIndexBtn'),interfaceHost=window.DKDSUI?.host;
   if(interfaceButton&&interfaceHost?.interfaceIndex&&['desktop','web'].includes(globalThis.__DKDS_HOST_KIND__)){
     interfaceButton.classList.remove('hidden');
@@ -38,11 +40,16 @@ async function startApplication(){
   applySuperWorkspace(window.DKDSPlugins?.workspace?.super?.());
   syncAnalysisPageViewport();
   // Start with exactly one isolated project after plugin slices are ready.
-  const initialTab=blankProjectTab('项目 1');
-  state.projectTabs.push(initialTab);
-  state.activeProjectTabId=initialTab.id;
-  mountProjectTab(initialTab);
+  if(mainCandidate){if(!mainCandidate.restore())throw Error('Main hot-update staged project restore failed.');}
+  else{const initialTab=blankProjectTab('项目 1');state.projectTabs.push(initialTab);state.activeProjectTabId=initialTab.id;mountProjectTab(initialTab);}
   mark?.(9);
+  renderProjectTabs();
+  updateMainModeButtons();
+  mark?.(10);
+  renderAll();
+  mark?.(11);
+  function finishNormalStartup(){
+    if(mainCandidate)void initializeWindowChrome();
   window.electronAPI?.onOwnerProjectSaveRequest?.(payload=>{applyActivityProjectSnapshot(payload);saveProject();});
   window.electronAPI?.onOwnerImportWorkbenchRequest?.(payload=>{
     const tabId=String(payload?.projectTabId||'');
@@ -56,11 +63,6 @@ async function startApplication(){
     setStatus(`工作区 ${activity} 打开失败：${error}`);
     console.error('[DKDS activity-window startup]',payload);
   });
-  renderProjectTabs();
-  updateMainModeButtons();
-  mark?.(10);
-  renderAll();
-  mark?.(11);
   initializeLanWebUi();
   window.electronAPI?.onPluginLanUpdate?.(info=>{
     setStatus(`插件 ${info?.name||info?.id||''} v${info?.version||'?'} 已通过局域网接收；重启软件后启用新版本。`);
@@ -70,6 +72,9 @@ async function startApplication(){
   window.DKDSTauriCloseHost?.install(prepareApplicationClose);
   mark?.(12);
   void chrome?.workspaceReady?.(timings).catch(()=>{});
+  }
+  if(mainCandidate){mainCandidate.afterPublished(finishNormalStartup);await mainCandidate.reportReady();}
+  else finishNormalStartup();
 }
 startApplication().catch(err=>{
   console.error('[DKDS startup]',err);

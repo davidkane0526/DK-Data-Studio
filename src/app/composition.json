@@ -19,6 +19,14 @@
       "path": "src/app/modules/lan-owner-projection.js"
     },
     {
+      "id": "app/main-hot-update-entry",
+      "path": "src/app/modules/main-hot-update-entry.js"
+    },
+    {
+      "id": "app/main-hot-update-workspace",
+      "path": "src/app/modules/main-hot-update-workspace.js"
+    },
+    {
       "id": "app/project-tabs-history",
       "path": "src/app/modules/project-tabs-history.js"
     },

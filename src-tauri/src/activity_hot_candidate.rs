@@ -29,7 +29,7 @@ pub struct Ready {
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 pub enum Phase{Loading,Ready,CommitReserved,CommitAck,CommitRejected,PublishReserved,PublishAck,PublishRejected,RollbackReserved,RollbackAck,RollbackRejected,Published,Failed}
 pub struct Trial {
-    pub descriptor:Descriptor,pub phase:Phase,ready:Option<Ready>,pub isolation_proven:bool,
+    pub descriptor:Descriptor,pub phase:Phase,ready:Option<Ready>,pub isolation_proven:bool,manifest:Value,
 }
 impl Trial {
     pub fn new(descriptor:Descriptor)->Result<Self,String>{
@@ -42,7 +42,17 @@ impl Trial {
             descriptor.checkpoint["receipt"].as_str().is_none()||descriptor.checkpoint["artifactRevision"].as_u64().is_none(){
             return Err("Candidate owner/checkpoint mismatch".into());
         }
-        Ok(Self{descriptor,phase:Phase::Loading,ready:None,isolation_proven:false})
+        Ok(Self{descriptor,phase:Phase::Loading,ready:None,isolation_proven:false,manifest:Value::Null})
+    }
+    pub fn bind_manifest(&mut self,manifest:Value)->Result<(),String>{
+        let owner=&self.descriptor.owner;
+        if !self.manifest.is_null()||manifest["id"].as_str()!=Some(owner.plugin_id.as_str())||
+            manifest["version"].as_str()!=Some(owner.version.as_str())||
+            manifest["window"]["activity"].as_str()!=Some(owner.activity_id.as_str())||
+            manifest["defaultSuper"]==true||manifest["workspace"]["defaultSuper"]==true{
+            return Err("Native staged candidate manifest identity mismatch".into());
+        }
+        self.manifest=manifest;Ok(())
     }
     pub fn staged(&self)->bool{self.phase!=Phase::Published}
     pub fn ready(&mut self,receipt:Ready)->Result<bool,String>{
@@ -104,7 +114,7 @@ impl Trial {
             Phase::RollbackReserved=>"rollback-reserved",Phase::RollbackAck=>"rollback-ack",
             Phase::RollbackRejected=>"rollback-rejected",Phase::Published=>"published",Phase::Failed=>"failed",
         };
-        json!({"state":state,"owner":self.descriptor.owner,"previousOwner":self.descriptor.previous_owner,"ready":self.ready,"ticket":self.descriptor.ticket,"isolationProven":self.isolation_proven,"packageDigest":self.descriptor.pending["packageDigest"]})
+        json!({"state":state,"owner":self.descriptor.owner,"previousOwner":self.descriptor.previous_owner,"ready":self.ready,"ticket":self.descriptor.ticket,"isolationProven":self.isolation_proven,"packageDigest":self.descriptor.pending["packageDigest"],"checkpointReceipt":self.descriptor.checkpoint["receipt"],"artifactRevision":self.descriptor.checkpoint["artifactRevision"],"manifest":self.manifest})
     }
 }
 #[cfg(test)]

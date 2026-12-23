@@ -28,6 +28,10 @@ pub struct WindowSummary {
     plugin_id: String,
     artifact_hydration: String,
     persistence: String,
+    #[serde(skip_serializing_if="Option::is_none")]
+    version:Option<String>,
+    #[serde(skip_serializing_if="Option::is_none")]
+    package_digest:Option<String>,
 }
 
 pub struct WindowCatalog(BTreeMap<String, (WindowSummary, Value)>);
@@ -72,6 +76,7 @@ impl WindowCatalog {
                 plugin_id: row.plugin_id,
                 artifact_hydration: row.artifact_hydration,
                 persistence: row.persistence,
+                version:None,package_digest:None,
             };
             if result.insert(row.activity, (summary, value)).is_some() {
                 return Err("Duplicate bundled TOP activity");
@@ -103,7 +108,9 @@ pub async fn activity_window_catalog(
             let Some(scope)=installed.external_activity(&activity,String::new()) else {continue;};
             let row=ManifestRow::deserialize(&scope.spec).map_err(|_| "Invalid external TOP description")?;
             rows.push(WindowSummary {activity,plugin_id:row.plugin_id,artifact_hydration:row.artifact_hydration,
-                persistence:row.persistence});
+                persistence:row.persistence,
+                version:scope.spec["version"].as_str().map(str::to_owned),
+                package_digest:scope.spec["packageDigest"].as_str().filter(|d|d.len()==64&&d.bytes().all(|b|b.is_ascii_digit()||(b'a'..=b'f').contains(&b))).map(str::to_owned)});
         }
     }
     Ok(rows)

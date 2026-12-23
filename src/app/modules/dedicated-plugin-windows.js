@@ -5,7 +5,9 @@ const {openDocumentSession}=require('./document-session');
 const {createTransfer}=require('./tauri-activity-project');
 const style=createOwner('app.dedicated-plugin-windows','runtime-dedicated-window');
 const {copyTextToClipboard, hideLanWebPanel, pushArtifactDeltaToActivityWindows, setStatus, showLanWebPanel, snapshotArtifactRows}=require('./foundation');
-let deps=null;
+let deps=null,mainCandidateRuntime=null;
+const mainCandidateStaged=()=>mainCandidateRuntime?.staged()===true;
+const assertMainCandidateWritable=()=>mainCandidateRuntime?.assertWritable();
 function configure(next){deps=next;return module.exports;}
 const activeProjectTab=(...args)=>deps.projectTabs.activeProjectTab(...args);
 const captureActiveProjectTab=(...args)=>deps.projectTabs.captureActiveProjectTab(...args);
@@ -63,6 +65,7 @@ function capabilitySnapshotForWindows(){
 }
 
 async function publishCapabilitySnapshot(){
+  if(mainCandidateStaged())return null;
   if(!window.electronAPI?.publishCapabilitySnapshot)return null;
   const snapshot=capabilitySnapshotForWindows();
   try{return await window.electronAPI.publishCapabilitySnapshot({snapshot,revision:Number(snapshot?.revision)||0});}
@@ -92,6 +95,8 @@ function lightweightActivityProject(tab,pluginId='',options={}){
 async function openTauriActivityWindow(host,tab,activityId){
   const stillCurrent=deps.projectTabs.captureProjectScope();
   const spec=(await host.listPluginWindows()).find(row=>row.activity===activityId);
+  const registered=window.DKDSPlugins?.manager?.get?.(spec?.pluginId);
+  if(registered?.workspaceVersion&&(spec?.version!==registered.workspaceVersion||spec?.packageDigest!==registered.workspacePackageDigest))throw Error('独立工作区注册版本与原生包不一致。');
   if(!stillCurrent())return false;
   if(!spec||spec.persistence!=='project')return window.DKDSPlugins?.activities?.set?.(activityId,{forceEmbedded:true})??false;
   captureActiveProjectTab();
@@ -164,6 +169,7 @@ async function openTauriActivityWindow(host,tab,activityId){
 }
 
 async function openPluginActivityWindow(activityId){
+  if(mainCandidateStaged())return false;
   const tab=activeProjectTab();
   if(!tab)return false;
   const native=window.DKDSTauriActivityHost;
@@ -212,6 +218,7 @@ async function openPluginActivityWindow(activityId){
 let dedicatedPrewarmToken=0;
 
 async function prewarmDedicatedPluginWindows(){
+  if(mainCandidateStaged())return;
   if(!window.electronAPI?.prewarmActivityWindow||!window.electronAPI?.listPluginWindows)return;
   const token=++dedicatedPrewarmToken;
   let specs=[];
@@ -362,6 +369,7 @@ function applyDedicatedActivitySnapshot(payload,tab,{restoreRuntime=false}={}){
 }
 
 function applyActivityProjectSnapshot(payload){
+  if(mainCandidateStaged())return false;
   const projectTabId=String(payload?.projectTabId||'');
   if(!projectTabId)return;
   const tab=state.projectTabs.find(t=>t.id===projectTabId);
@@ -387,7 +395,14 @@ function configureAutomationTests(){
   return window.DKDSAutomationTests?.configure?.({openAnalysisPage,closeAnalysisPage,syncAnalysisPageViewport,setStatus});
 }
 
-async function initializePluginArchitecture(mark){
+function guardMainCandidateMethods(api,mutators){
+  if(!mainCandidateRuntime)return api;
+  return Object.freeze({...api,...Object.fromEntries(mutators.filter(k=>typeof api?.[k]==='function').map(k=>[k,(...args)=>{assertMainCandidateWritable();return api[k](...args);}]))});
+}
+const guardMainCandidateArtifacts=api=>guardMainCandidateMethods(api,['add','upsert','publish','transactColumn','batch','remove','clear','replace']);
+const guardMainCandidateTcp=api=>guardMainCandidateMethods(api,['open','exchange','close','claim','release']);
+async function initializePluginArchitecture(mark,candidate=null){
+  mainCandidateRuntime=candidate;
   if(!window.DKDSPlugins)return;
 
   window.DKDSUI?.host?.configure?.({
@@ -424,6 +439,7 @@ async function initializePluginArchitecture(mark){
   window.DKDSPlugins.configure({
     appVersion:'3.72.87',
     isAuxiliaryWindow:false,
+    ...mainCandidateRuntime?.host,
     // Layout authority for audited bundled indicators only. This is host
     // policy, not project state or a permission granted to an override.
     statusIndicators:{
@@ -441,6 +457,16 @@ async function initializePluginArchitecture(mark){
     openImportWorkbench:options=>openImportWorkbench(options||{}),
     makeProject:()=>makeProject(),
     getActiveProjectTab:()=>activeProjectTab(),
+    ...(typeof window.DKDSTauriActivityHost?.configureMainWorkspaceHotUpdate==='function'?{
+      registerMainWorkspaceHotUpdate:controller=>window.DKDSTauriActivityHost.configureMainWorkspaceHotUpdate(controller),
+      mainHotUpdateNativeStatus:candidate=>window.DKDSTauriActivityHost.hotCandidateStatus(candidate)
+    }:{}),
+    captureMainHotUpdateTabs:full=>deps.projectTabs.captureMainHotUpdateTabs(full),
+    ...((window.DKDSTauriMainHotUpdateHost||window.electronAPI)?.configureMainHotUpdateOwner?{
+      registerMainHotUpdateOwner:controller=>(window.DKDSTauriMainHotUpdateHost||window.electronAPI).configureMainHotUpdateOwner(controller),
+      readMainHotUpdateOwner:()=>((window.DKDSTauriMainHotUpdateHost||window.electronAPI).currentMainHotUpdateOwner?.()||null),
+      freezeMainHotUpdate:()=>{if(document.body.inert)return null;document.body.inert=true;return()=>{document.body.inert=false;};}
+    }:{}),
     captureDeferredPluginBaseline:(tab,id)=>deps.projectTabs.captureDeferredPluginBaseline(tab,id),
     restoreProjectIdentity:(id,tabId)=>deps.projectTabs.restoreProjectIdentity(id,tabId),
     withRestoredProjectIdentity:(id,tabId,commit)=>deps.projectTabs.withRestoredProjectIdentity(id,tabId,commit),
@@ -457,12 +483,12 @@ async function initializePluginArchitecture(mark){
     copyTextToClipboard,
     saveChartImage,
     makeFloating,
-    artifacts:artifactHostApi(),
-    services:{runtime:Object.freeze({getStatus:readMonitorStatus,getDevToolsState:()=>window.electronAPI?.getDevToolsState?.(),toggleDevTools:()=>window.electronAPI?.toggleDevTools?.(),releaseActivityWindow:payload=>window.electronAPI?.releaseActivityWindow?.(payload||{})}),lanWeb:Object.freeze({available:!tauriPreview||!!window.DKDSTauriLanWebHost,getStatus:getLanWebStatus,openPanel:showLanWebPanel,hidePanel:hideLanWebPanel}),connectivity:window.DKDSConnectivity,tcp:window.DKDSTauriTcpHost||Object.freeze({supportsRelay:!!window.electronAPI?.isElectronApp,
+    artifacts:guardMainCandidateArtifacts(artifactHostApi()),
+    services:{runtime:Object.freeze({getStatus:readMonitorStatus,getDevToolsState:()=>window.electronAPI?.getDevToolsState?.(),toggleDevTools:()=>window.electronAPI?.toggleDevTools?.(),releaseActivityWindow:payload=>window.electronAPI?.releaseActivityWindow?.(payload||{})}),lanWeb:Object.freeze({available:!tauriPreview||!!window.DKDSTauriLanWebHost,getStatus:getLanWebStatus,openPanel:showLanWebPanel,hidePanel:hideLanWebPanel}),connectivity:window.DKDSConnectivity,tcp:guardMainCandidateTcp(window.DKDSTauriTcpHost||Object.freeze({supportsRelay:!!window.electronAPI?.isElectronApp,
       open:payload=>{const fn=window.electronAPI?.tcpOpen;if(typeof fn!=='function')return Promise.reject(new Error('TCP Host service unavailable.'));return fn(payload||{});},
       exchange:payload=>{const fn=window.electronAPI?.tcpExchange;if(typeof fn!=='function')return Promise.reject(new Error('TCP Host service unavailable.'));return fn(payload||{});},
       close:payload=>{const fn=window.electronAPI?.tcpClose;return typeof fn==='function'?fn(payload||{}):Promise.resolve(false);}
-    })}
+    }))}
   });
 
   // Platform presentation state is owned by Core registries and app state, not by
@@ -515,6 +541,7 @@ async function initializePluginArchitecture(mark){
 
   const kernelArtifactApi=()=>artifactHostApi();
   const kernelArtifactUpsert=(artifact,label='AI 修改数据对象')=>{
+    assertMainCandidateWritable();
     if(!artifact?.id)throw new Error('Artifact id is required.');
     const api=kernelArtifactApi(),previous=api.get(artifact.id),next=window.DKDSData.deepClone(artifact);
     const before=previous?{upserts:[window.DKDSData.deepClone(previous)],removedIds:[]}:{upserts:[],removedIds:[String(artifact.id)]};
@@ -525,6 +552,7 @@ async function initializePluginArchitecture(mark){
   const tableTools=require('./ai-table-tools');
   tableTools.register(window.DKDSKernel,kernelArtifactApi,kernelArtifactUpsert,()=>deps.projectTabs.captureProjectScope());
   const kernelArtifactRemove=(id,label='AI 删除数据对象')=>{
+    assertMainCandidateWritable();
     const api=kernelArtifactApi(),previous=api.get(id);if(!previous)return false;
     projectHistoryHostApi().commitArtifactMutation({label,before:{upserts:[window.DKDSData.deepClone(previous)],removedIds:[]},after:{upserts:[],removedIds:[String(id)]}});return true;
   };

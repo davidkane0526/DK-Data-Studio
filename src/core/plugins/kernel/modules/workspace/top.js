@@ -74,6 +74,7 @@ const {pluginHostView}=require('../host-facade');
     return ok;
   }
   async function setSuperPlugin(pluginId,{persist=true,invoke=true}={}) {
+    if(state.mainHotUpdateHeld)throw Error('主界面正在热更新。');
     const id=String(pluginId||'').trim();
     if(!id)throw new Error('必须选择一个 TOP 插件作为主界面。');
     const definition=definitionById(id);
@@ -89,6 +90,7 @@ const {pluginHostView}=require('../host-facade');
     // SUPER, the state.host must flush and retire any dedicated renderer of that
     // same plugin so two live instances can never own the same project state.
     await state.host?.prepareSuperTransition?.({previous,pluginId:id,activityId});
+    if(state.mainHotUpdateHeld)throw Error('主界面正在热更新。');
     state.superPluginId=id;
     try{
       const activated=await activateSuperWorkspace({invoke});

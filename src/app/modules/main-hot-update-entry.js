@@ -1,0 +1,56 @@
+'use strict';
+const {state}=require('./context');
+const {restoreMainHotUpdateTabs,readRestoredMainHotUpdateSnapshot}=require('./project-tabs-history');
+const ownerKeys=['pluginId','ownerId','projectId','tabId','activityId','sessionId','documentGeneration','version'];
+const same=(a,b)=>!!a&&!!b&&ownerKeys.every(k=>typeof a[k]==='string'&&a[k]&&a[k]===b[k]);
+const digest=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+async function begin(){
+ const bridge=window.DKDSTauriMainHotUpdateHost||window.electronAPI;
+ if(typeof bridge?.getMainHotUpdateBootstrap!=='function')return null;
+ const descriptor=await bridge.getMainHotUpdateBootstrap();
+ if(descriptor==null)return null;
+ if(descriptor.kind!=='main-workspace'||!['preview','restore'].includes(descriptor.phase)||typeof descriptor.ticket!=='string'||!descriptor.ticket||
+ !same(descriptor.previousOwner,descriptor.checkpoint?.owner)||!digest(descriptor.checkpoint?.digest)||!digest(descriptor.pending?.packageDigest)||
+ descriptor.owner?.version!==descriptor.pending.version||descriptor.owner?.documentGeneration===descriptor.previousOwner?.documentGeneration)throw Error('Main hot-update authenticated bootstrap invalid.');
+ const snapshot=descriptor.checkpoint.snapshot,activeTab=snapshot?.tabs?.find(row=>row.id===snapshot.activeTabId);
+ if(!activeTab||activeTab.projectId!==descriptor.owner.projectId||activeTab.id!==descriptor.owner.tabId||snapshot.activityId!==descriptor.owner.activityId)throw Error('Main hot-update active tab mismatch.');
+ const authorized=()=>{
+  const current=bridge.currentMainHotUpdateCandidate?.();
+  return current?.ticket===descriptor.ticket&&same(current.owner,descriptor.owner)&&current.checkpoint?.digest===descriptor.checkpoint.digest;
+ };
+ if(!authorized())throw Error('Main hot-update native document not authenticated.');
+ document.body.inert=true;
+ if(!restoreMainHotUpdateTabs(snapshot,authorized))throw Error('Main hot-update snapshot restore refused.');
+ const basicReceipt={ticket:descriptor.ticket,owner:descriptor.owner,checkpointReceipt:descriptor.checkpoint.receipt,workspaceDigest:descriptor.checkpoint.digest,packageDigest:descriptor.pending.packageDigest};
+ if(descriptor.phase==='preview'){
+  const restored=readRestoredMainHotUpdateSnapshot(true);
+  if(!restored||await bridge.reportMainHotUpdatePreviewReady?.({...basicReceipt,snapshot:restored})!==true)throw Error('Main hot-update preview checkpoint not acknowledged.');
+  return Object.freeze({preview:true});
+ }
+ if(typeof bridge.configureMainHotUpdateCandidate!=='function'||typeof bridge.reportMainHotUpdateReady!=='function'||typeof bridge.isMainHotUpdatePublished!=='function')throw Error('Main hot-update publication transport unavailable.');
+ let controller=null,localApproved=false,nativeReleased=false,after=null;
+ const nativePublished=()=>{try{return bridge.isMainHotUpdatePublished()===true;}catch{return false;}};
+ const staged=()=>{if(nativeReleased&&!nativePublished()){document.body.inert=true;nativeReleased=false;}return !controller||controller.staged()!==false||!localApproved||!nativeReleased||!nativePublished();};
+ const assertWritable=()=>{if(staged())throw Error('Main candidate is not the published owner.');};
+ const target=descriptor.owner.pluginId;
+ const coreDescriptor={kind:'main-workspace',ticket:descriptor.ticket,owner:descriptor.owner,previousOwner:descriptor.previousOwner,pending:descriptor.pending,
+  checkpoint:{owner:descriptor.previousOwner,receipt:descriptor.checkpoint.receipt,leaseId:descriptor.checkpoint.leaseId,artifactRevision:activeTab.artifactRevision,pluginState:activeTab.pluginState?.[target]??null}};
+ function onNativePublished(){
+  if(!authorized()||!controller||controller.staged()!==false||!localApproved||!nativePublished())return false;
+  if(!nativeReleased){nativeReleased=true;document.body.inert=false;after?.();}
+  return true;
+ }
+ const host={hotUpdateStaged:staged,readHotUpdateCandidate:()=>coreDescriptor,
+  registerHotUpdateCandidate(next){if(controller)throw Error('Main candidate controller already registered.');controller=next;bridge.configureMainHotUpdateCandidate(next,onNativePublished);},
+  releaseHotUpdateCandidate:()=>{localApproved=true;return true;},
+  verifyMainCandidateWorkspace:()=>!!readRestoredMainHotUpdateSnapshot(false),
+  restoreMainCandidateCheckpoint(){const tab=state.projectTabs.find(row=>row.id===state.activeProjectTabId);return window.DKDSPlugins.project.restore(tab.pluginState,{strict:true,requireSynchronous:true})===true;}
+ };
+ return Object.freeze({preview:false,host,staged,assertWritable,restore:()=>controller?.restoreCheckpoint()===true,
+  afterPublished:fn=>{after=fn;},async reportReady(){
+   if(!controller)throw Error('Main candidate controller unavailable.');
+   const receipt=controller.ready(),restored=readRestoredMainHotUpdateSnapshot(false);
+   if(!restored||await bridge.reportMainHotUpdateReady({...receipt,workspaceDigest:descriptor.checkpoint.digest,snapshot:restored})!==true)throw Error('Main hot-update restored workspace not acknowledged.');
+  }});
+}
+module.exports=Object.freeze({begin});

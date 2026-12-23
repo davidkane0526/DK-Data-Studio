@@ -12,7 +12,7 @@ function canonical(value){
  if(value&&typeof value==='object'&&(Object.getPrototypeOf(value)===Object.prototype||Object.getPrototypeOf(value)===null))return '{'+Object.keys(value).sort().map(k=>JSON.stringify(k)+':'+canonical(value[k])).join(',')+'}';
  throw Error('Candidate checkpoint is not plain JSON.');
 }
-function create({descriptor,inspect,readProject,restore,capture,release}){
+function create({descriptor,inspect,readProject,restore,capture,release,verifyWorkspace=()=>true}){
  const {ticket,owner,previousOwner,pending,checkpoint}=JSON.parse(canonical(descriptor));
  if(typeof ticket!=='string'||!ticket||!valid(owner)||!valid(previousOwner)||!keys.slice(0,5).every(k=>owner[k]===previousOwner[k])||
  owner.sessionId===previousOwner.sessionId||owner.documentGeneration===previousOwner.documentGeneration||owner.version===previousOwner.version||
@@ -26,13 +26,13 @@ function create({descriptor,inspect,readProject,restore,capture,release}){
  function restoreCheckpoint(){
   if(phase!=='staged'||!current())throw Error('Candidate snapshot does not match owner checkpoint.');
   instance();
-  if(restore(identity,JSON.parse(expected))!==true||canonical(capture(identity))!==expected)throw Error('Candidate restore did not preserve exact checkpoint.');
+  if(restore(identity,JSON.parse(expected))!==true||canonical(capture(identity))!==expected||verifyWorkspace()!==true)throw Error('Candidate restore did not preserve exact checkpoint.');
   phase='restored';return true;
  }
  function ready(){
-  if(phase==='ready'&&readyReceipt&&current()&&canonical(capture(identity))===expected)return readyReceipt;
-  if(phase!=='restored'||!current()||canonical(capture(identity))!==expected)throw Error('Candidate checkpoint changed before Ready.');
-  if(typeof instance()?.publishHotUpdate!=='function'||instance()?.hotUpdateReady?.(hookArgs)!==true||!current()||canonical(capture(identity))!==expected)throw Error('Candidate plugin is not cooperatively ready.');
+  if(phase==='ready'&&readyReceipt&&current()&&canonical(capture(identity))===expected&&verifyWorkspace()===true)return readyReceipt;
+  if(phase!=='restored'||!current()||canonical(capture(identity))!==expected||verifyWorkspace()!==true)throw Error('Candidate checkpoint changed before Ready.');
+  if(typeof instance()?.publishHotUpdate!=='function'||instance()?.hotUpdateReady?.(hookArgs)!==true||!current()||canonical(capture(identity))!==expected||verifyWorkspace()!==true)throw Error('Candidate plugin is not cooperatively ready.');
   phase='ready';
   readyReceipt=Object.freeze({ticket,owner:identity,packageDigest:pending.packageDigest,checkpointReceipt:checkpoint.receipt,artifactRevision:checkpoint.artifactRevision,restored:true});
   return readyReceipt;
@@ -42,9 +42,9 @@ function create({descriptor,inspect,readProject,restore,capture,release}){
   // Reserved CAS/local preparation acknowledgement is idempotent, but does
   // NOT make the renderer live or lift the staged acquisition barrier.
   if(phase==='locally-committed'||phase==='published')return matches(request);
-  if(phase!=='ready'||!matches(request)||!current()||canonical(capture(identity))!==expected)return false;
+  if(phase!=='ready'||!matches(request)||!current()||canonical(capture(identity))!==expected||verifyWorkspace()!==true)return false;
   phase='committing';
-  try{if(instance()?.commitHotUpdate?.(hookArgs)!==true||!current()||canonical(capture(identity))!==expected){phase='reconcile-required';return false;}}
+  try{if(instance()?.commitHotUpdate?.(hookArgs)!==true||!current()||canonical(capture(identity))!==expected||verifyWorkspace()!==true){phase='reconcile-required';return false;}}
   catch(error){phase='reconcile-required';return false;}
   phase='locally-committed';return true;
  }
@@ -52,10 +52,10 @@ function create({descriptor,inspect,readProject,restore,capture,release}){
   // Native has selected this exact candidate durably, but must STILL keep
   // device/data authority denied until receiving this acknowledgement.
   if(phase==='published')return matches(request);
-  if(phase!=='locally-committed'||!matches(request)||!current()||canonical(capture(identity))!==expected)return false;
+  if(phase!=='locally-committed'||!matches(request)||!current()||canonical(capture(identity))!==expected||verifyWorkspace()!==true)return false;
   phase='publishing';
   try{
-   if(instance()?.publishHotUpdate?.(hookArgs)!==true||!current()||canonical(capture(identity))!==expected||release()!==true){phase='reconcile-required';return false;}
+   if(instance()?.publishHotUpdate?.(hookArgs)!==true||!current()||canonical(capture(identity))!==expected||verifyWorkspace()!==true||release()!==true){phase='reconcile-required';return false;}
   }catch(error){phase='reconcile-required';return false;}
   phase='published';return true;
  }
@@ -71,7 +71,7 @@ function create({descriptor,inspect,readProject,restore,capture,release}){
 function bind(host){
  const descriptor=host?.readHotUpdateCandidate?.();
  if(descriptor==null)return false;
- if(!host.isAuxiliaryWindow||typeof host.registerHotUpdateCandidate!=='function'||typeof host.releaseHotUpdateCandidate!=='function')throw Error('Candidate transport unavailable.');
+ if((!host.isAuxiliaryWindow&&!(descriptor.kind==='main-workspace'&&typeof host.restoreMainCandidateCheckpoint==='function'))||typeof host.registerHotUpdateCandidate!=='function'||typeof host.releaseHotUpdateCandidate!=='function')throw Error('Candidate transport unavailable.');
  const inspect=owner=>{
   if(state.host!==host)return null;
   const definition=definitionById(owner.pluginId),row=active.get(owner.pluginId);
@@ -79,8 +79,9 @@ function bind(host){
   return {instance:row.instance,version:definition.manifest.version};
  };
  const controller=create({descriptor,inspect,readProject:()=>host.getActiveProjectTab?.(),
-  restore:(owner,value)=>projectSlices.get(owner.pluginId)?.size?restorePluginProjectState(owner.pluginId,{[owner.pluginId]:value},{strict:true,requireSynchronous:true}):value===null,
-  capture:owner=>capturePluginSlice(owner,host),release:()=>host.releaseHotUpdateCandidate()});
+  restore:(owner,value)=>descriptor.kind==='main-workspace'?host.restoreMainCandidateCheckpoint(owner,value):(projectSlices.get(owner.pluginId)?.size?restorePluginProjectState(owner.pluginId,{[owner.pluginId]:value},{strict:true,requireSynchronous:true}):value===null),
+  capture:owner=>capturePluginSlice(owner,host),release:()=>host.releaseHotUpdateCandidate(),
+  verifyWorkspace:()=>descriptor.kind==='main-workspace'?host.verifyMainCandidateWorkspace?.()===true:true});
  host.registerHotUpdateCandidate(controller);
  return true;
 }
