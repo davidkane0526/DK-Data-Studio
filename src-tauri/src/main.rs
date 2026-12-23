@@ -84,6 +84,8 @@ mod tcp_routes;
 mod tcp_runtime;
 #[cfg(any(test, feature = "top-ci"))]
 mod tcp_hot_adoption;
+#[cfg(any(test, feature = "top-ci"))]
+mod tcp_hot_receipt;
 mod tcp_ipc;
 mod plugin_stage;
 mod plugin_stage_ipc;

@@ -66,6 +66,11 @@ impl Gateway{
   let lease=Lease{ticket:nonce()?,owner:owner.clone(),sessions:self.ids()?};
   row.last=None;row.phase=Phase::Held(lease.clone());Ok(Preparation::Held(lease))
  }
+ pub fn verify_reserved(&self,lease:&Lease)->bool{
+  let Ok(row)=self.registry.lock()else{return false};
+  matches!(&row.phase,Phase::Held(held)|Phase::Candidate{lease:held,..}|Phase::Rollback{lease:held,..} if held==lease)&&
+    row.current==lease.owner&&row.inflight==0&&self.ids().is_ok_and(|ids|ids==lease.sessions)
+ }
  pub fn abort_before_navigation(&self,lease:&Lease)->Result<(),String>{
   let mut row=self.registry.lock().map_err(|_|"TCP owner registry unavailable")?;
   if !matches!(&row.phase,Phase::Held(held) if held==lease)||row.current!=lease.owner||row.inflight!=0||self.ids()?!=lease.sessions{return Err("TCP lease stale before navigation".into());}
