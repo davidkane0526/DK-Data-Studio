@@ -206,6 +206,8 @@ function connectivityCandidateFacade(host,pluginId,version,isCurrent){
   get staged(){try{return !current()||host.hotUpdateStaged?.()!==false;}catch{return true;}},
   readCandidate(){const row=current();return row?copy(row.receipt):null;},
   verifyCandidate(receipt){const row=current();return !!row&&equal(receipt,row.receipt);},
+  get privatePublicationRequired(){return host.hotUpdatePrivatePublicationRequired?.()===true;},
+  isPrivatePublicationAuthorized(receipt){try{const row=current();return !!row&&equal(receipt,row.receipt)&&host.hotUpdateStaged?.()===true&&host.isHotUpdatePrivateMarker?.()===true&&sync(row.native.isPrivatePublicationAuthorized?.(copy(row.receipt)))===true;}catch{return false;}},
   isPublished(receipt){try{const row=current();return !!row&&equal(receipt,row.receipt)&&host.hotUpdateStaged?.()===false&&sync(row.native.isPublished?.(copy(row.receipt)))===true;}catch{return false;}}
  });
 }

@@ -7,7 +7,7 @@ const rpc=(operation,request={})=>invoke('official_main_hot_rpc',{operation,requ
 const clone=v=>JSON.parse(JSON.stringify(v)),canonical=v=>v===null||typeof v!=='object'?JSON.stringify(v):Array.isArray(v)?'['+v.map(canonical).join(',')+']':'{'+Object.keys(v).sort().map(k=>JSON.stringify(k)+':'+canonical(v[k])).join(',')+'}';
 const equal=(a,b)=>{try{return canonical(a)===canonical(b);}catch{return false;}};
 const same=(a,b)=>!!a&&!!b&&['pluginId','ownerId','projectId','tabId','activityId','sessionId','documentGeneration','version'].every(key=>a[key]===b[key]);
-let ownerController=null,candidateController=null,uiCallback=null,privateMarkerCallback=null,currentOwner=null,bootstrap=null,published=false;
+let ownerController=null,candidateController=null,uiCallback=null,privateMarkerCallback=null,currentOwner=null,bootstrap=null,published=false,privateMarker=false;
 let sourceConnection=null,sourceAccepted=null,sourceLeaseId=null,sourceOutcome=null,connectivityWitness=null,connectivityOutcome=null;
 let connectionReceipt=null,providerReceipt=null,applyRunning=false,statusQueued=null;
 function dispatch(owner,callback){if(currentOwner)throw Error('Native official owner dispatch already active');currentOwner=owner;try{return callback();}finally{currentOwner=null;}}
@@ -48,9 +48,10 @@ async function reportReady(receipt){
  if(await rpc('publish-ack',{...request,ack:true,...(providerReady?{providerReady}:{})})!==true)return false;
  // Native staged selector and provider handoff exists, but ordinary native
  // data/device admission remains denied and journal authority marker false.
- published=true;let local=false;try{local=privateMarkerCallback()===true;}catch{}
+ privateMarker=true;let local=false;try{local=privateMarkerCallback()===true;}catch{}finally{privateMarker=false;}
  if(!local){published=false;await rpc('ui-release-failure',request).catch(()=>{});return false;}
  if(await rpc('ui-release-ack',{...request,ack:true})!==true){published=false;await rpc('ui-release-failure',request).catch(()=>{});return false;}
+  published=true;
  // Keep the fixed native bundled document URL, not one-use staging nonce.
  if(new URLSearchParams(location.search).has('dkdsMainHot'))history.replaceState(history.state,'',location.pathname);
  if(uiCallback()!==true){published=false;return false;}
@@ -130,7 +131,7 @@ function readConnection(scope){
 }
 function readConnectivity(scope){
  const candidate=providerReceipt,match=()=>candidate&&scope?.role==='main-connectivity-candidate'&&bootstrap&&same(scope.owner,candidate.owner)&&same(scope.previousOwner,candidate.previousOwner)&&equal(scope.provider,candidate.provider)&&scope.ticket===candidate.ticket&&scope.checkpointReceipt===candidate.checkpointReceipt&&scope.connectionLeaseId===candidate.connectionLeaseId&&scope.connectivityLeaseId===candidate.leaseId&&(scope.rollbackOfTicket??null)===(candidate.rollbackOfTicket??null);
- if(match())return Object.freeze({readCandidate:()=>match()?clone(candidate):null,verifyCandidate:r=>!!match()&&equal(candidate,r),isPublished:r=>!!match()&&published&&equal(candidate,r)});
+ if(match())return Object.freeze({readCandidate:()=>match()?clone(candidate):null,verifyCandidate:r=>!!match()&&equal(candidate,r),isPrivatePublicationAuthorized:r=>!!match()&&privateMarker&&equal(candidate,r),isPublished:r=>!!match()&&published&&equal(candidate,r)});
  const w=connectivityWitness,current=()=>w&&currentOwner&&scope?.role==='main-connectivity'&&same(scope.owner,currentOwner)&&same(w.owner,currentOwner)&&equal(scope.provider,w.provider);
  if(!current())return null;
  return Object.freeze({readIdle:()=>current()?clone(w):null,verifyIdle:r=>!!current()&&equal(w,r),canRelease:r=>connectivityOutcome==='abort'&&!!current()&&equal(w,r),canRetire:()=>false});
@@ -141,17 +142,14 @@ function flushStatus(){
  queueMicrotask(()=>window.DKDSPlugins?.events?.emit?.('plugin:official-hot-status',payload));
 }
 const host=Object.freeze({
- officialProduct:true,acceptNativeApply:token=>{void apply(token);},getMainHotUpdateBootstrap:getBootstrap,currentMainHotUpdateCandidate:()=>bootstrap,currentMainHotUpdateOwner:()=>currentOwner,
+ officialProduct:true,acceptNativeStatus(p){if(!p||typeof p.version!=='string'||typeof p.state!=='string'||T.window?.getCurrentWindow?.()?.label!=='main')return;statusQueued={version:p.version,state:p.state};flushStatus();},acceptNativeApply:token=>{void apply(token);},getMainHotUpdateBootstrap:getBootstrap,currentMainHotUpdateCandidate:()=>bootstrap,currentMainHotUpdateOwner:()=>currentOwner,
  configureMainHotUpdateOwner(c){if(ownerController)throw Error('Native main owner already configured.');ownerController=c;},
  configureMainHotUpdateCandidate(c,onPublished,onPrivateMarker){if(candidateController||!bootstrap)throw Error('Native main candidate scope unavailable.');candidateController=c;uiCallback=onPublished;privateMarkerCallback=onPrivateMarker;},
- isMainHotUpdatePublished:()=>published,reportMainHotUpdatePreviewReady:reportPreview,reportMainHotUpdateReady:reportReady,
+ isMainHotUpdatePrivateMarker:()=>privateMarker,isMainHotUpdatePublished:()=>published,reportMainHotUpdatePreviewReady:reportPreview,reportMainHotUpdateReady:reportReady,
  readMainHotUpdateConnectionReceipt:readConnection,readMainHotUpdateConnectivityReceipt:readConnectivity,
  signedCapability:supports,
  readStagedOfficialCatalog(){if(!bootstrap||!['restore','rollback'].includes(bootstrap.phase)||published)throw Error('Native staged official catalog unavailable.');return rpc('catalog',{owner:bootstrap.owner});},
  readStagedExternalCatalog(){if(!bootstrap||!['restore','rollback'].includes(bootstrap.phase)||published)throw Error('Native staged external catalog unavailable.');return rpc('external-catalog',{owner:bootstrap.owner});}
 });
 window.DKDSTauriMainHotUpdateHost=host;
-if(T.window?.getCurrentWindow?.()?.label==='main'){
- void T.event?.listen?.('plugin:official-hot-status',event=>{const p=event?.payload;if(!p||typeof p.version!=='string'||typeof p.state!=='string')return;statusQueued={version:p.version,state:p.state};flushStatus();}).catch(()=>{});
-}
 })(); 

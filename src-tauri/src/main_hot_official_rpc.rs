@@ -23,7 +23,7 @@ pub(crate) async fn rpc(app:AppHandle,w:WebviewWindow,operation:String,request:V
   "bootstrap"=>{
     let row=host.row.lock().map_err(|_|"Native official hot state unavailable")?;
     if row.recovery_failed{return Err("Native official interrupted update requires reconciliation".into());}
-    if let Some(r)=row.recovery.as_ref(){return if recovery_exact(r,&w,&r.owner){r.selector.bootstrap()}else{Err("Native recovery owner stale".into())};}
+    if let Some(r)=row.recovery.as_ref(){return if recovery_exact(r,&w,&r.owner){let mut v=r.selector.bootstrap()?;v["publicationProtocol"]=json!("private-ack-v1");Ok(v)}else{Err("Native recovery owner stale".into())};}
     let Some(a)=row.active.as_ref()else{return Ok(Value::Null)};
     if a.failed{return Err("Native official hot document requires reconciliation".into());}
     let j=a.callbacks.transaction().journal();

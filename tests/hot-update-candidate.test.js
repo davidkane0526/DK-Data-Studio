@@ -125,3 +125,45 @@ test('strict restore reports bounded workspace field only and never grants Ready
   assert.throws(()=>ctl.ready(),/checkpoint changed/);assert.equal(ctl.staged(),true);
  }
 });
+
+test('product main private marker callback is exact, fails closed and never enables generic writes or UI before final native ACK',async()=>{
+ const fs=require('node:fs'),vm=require('node:vm'),path=require('node:path');
+ const previousOwner={pluginId:'fixture',ownerId:'main',projectId:'p',tabId:'t',activityId:'act',sessionId:'old',documentGeneration:'g1',version:'1'},owner={...previousOwner,version:'2',sessionId:'new',documentGeneration:'g2'};
+ const descriptor={kind:'main-workspace',phase:'restore',publicationProtocol:'private-ack-v1',ticket:'ticket',owner,previousOwner,pending:{version:'2',packageDigest:'a'.repeat(64)},checkpoint:{owner:previousOwner,digest:'b'.repeat(64),receipt:'checkpoint',leaseId:'lease',snapshot:{activeTabId:'t',activityId:'act',tabs:[{id:'t',projectId:'p',artifactRevision:1,pluginState:{fixture:{}}}]}}};
+ const app={projectTabs:descriptor.checkpoint.snapshot.tabs,activeProjectTabId:'t'},body={inert:false};
+ let current=descriptor,privateMarker=false,finalMarker=false,localStaged=true,prepareOk=false,prepares=0,finalizes=0,ordinary=0,callbacks;
+ const bridge={getMainHotUpdateBootstrap:async()=>descriptor,currentMainHotUpdateCandidate:()=>current,isMainHotUpdatePrivateMarker:()=>privateMarker,isMainHotUpdatePublished:()=>finalMarker,
+  configureMainHotUpdateCandidate:(...args)=>callbacks=args,reportMainHotUpdateReady:async()=>true};
+ const module={exports:{}},window={DKDSTauriMainHotUpdateHost:bridge};
+ vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../src/app/modules/main-hot-update-entry.js'),'utf8'),{module,window,document:{body},require:id=>id==='./context'?{state:app}:{restoreMainHotUpdateTabs:()=>true}});
+ const candidate=await module.exports.begin();assert.equal(body.inert,true);assert.equal(candidate.staged(),true);
+ const ctl={staged:()=>localStaged,prepareConnectionPublication:()=>{prepares++;assert.equal(candidate.host.isHotUpdatePrivateMarker(),true);assert.equal(candidate.staged(),true);assert.equal(app.mainHotUpdateStaged,true);assert.equal(body.inert,true);assert.throws(()=>candidate.assertWritable(),/not the published owner/);return prepareOk;},finalizeConnectionPublication:()=>{finalizes++;return true;}};
+ candidate.host.registerHotUpdateCandidate(ctl);candidate.afterPublished(()=>ordinary++);
+ const [,published,privatelyPrepared]=callbacks;assert.equal(callbacks.length,3);assert.equal(typeof privatelyPrepared,'function');
+ assert.equal(privatelyPrepared(),false);privateMarker=true;assert.equal(privatelyPrepared(),false);assert.equal(prepares,0);
+ localStaged=false;candidate.host.releaseHotUpdateCandidate();
+ finalMarker=true;assert.equal(published(),false,'final marker alone cannot skip private phase');assert.equal(body.inert,true);assert.equal(ordinary,0);finalMarker=false;
+ current={...descriptor,owner:{...owner,documentGeneration:'stale'}};assert.equal(privatelyPrepared(),false);current=descriptor;
+ assert.equal(privatelyPrepared(),false);assert.equal(prepares,1);assert.equal(body.inert,true);assert.equal(finalizes,0);assert.equal(candidate.host.isHotUpdatePrivateMarker(),false);
+ prepareOk=true;assert.equal(privatelyPrepared(),true);assert.equal(privatelyPrepared(),true);assert.equal(prepares,3);
+ // Crash/restart before the final native acknowledgement must still look
+ // staged: the private callback is not itself a publication receipt.
+ assert.equal(candidate.staged(),true);assert.equal(candidate.host.canRollbackHotUpdateCandidate(),true);assert.equal(published(),false);assert.equal(ordinary,0);
+ privateMarker=false;finalMarker=true;assert.equal(published(),true);assert.equal(finalizes,1);assert.equal(ordinary,1);assert.equal(body.inert,false);assert.equal(candidate.staged(),false);assert.equal(candidate.host.canRollbackHotUpdateCandidate(),false);
+ assert.doesNotThrow(()=>candidate.assertWritable());assert.equal(published(),true);assert.equal(ordinary,1);
+ finalMarker=false;assert.equal(published(),false);assert.equal(body.inert,true);assert.equal(candidate.staged(),true);assert.throws(()=>candidate.assertWritable(),/not the published owner/);
+});
+test('product Core private preparation is not final publication; local publish can roll back before native ACK even offline',()=>{
+ const previousOwner={pluginId:'fixture',ownerId:'main',projectId:'p',tabId:'t',activityId:'act',sessionId:'old',documentGeneration:'g1',version:'1'},owner={...previousOwner,version:'2',sessionId:'new',documentGeneration:'g2'},saved={settings:{value:1}};
+ const descriptor={kind:'main-workspace',ticket:'ticket',owner,previousOwner,pending:{version:'2',packageDigest:'a'.repeat(64)},checkpoint:{owner:previousOwner,receipt:'checkpoint',artifactRevision:1,pluginState:saved}};
+ let marker=false,canRollback=true,prepares=0,rolled=0,captured=null,fail=false;
+ const controller=create({descriptor,inspect:()=>({version:'2',instance:{hotUpdateReady:()=>true,commitHotUpdate:()=>true,publishHotUpdate:()=>true,rollbackHotUpdate:()=>{rolled++;return true;}}}),
+  readProject:()=>({id:'t',projectId:'p',pluginState:{fixture:saved}}),restore:(_o,v)=>{captured=v;return true;},capture:()=>captured,release:()=>true,privatePublicationRequired:true,privateMarker:()=>marker,
+  prepareConnection:()=>{prepares++;return !fail;},canRollbackPublished:()=>canRollback});
+ const request={ticket:'ticket',owner,checkpointReceipt:'checkpoint'};
+ assert.equal(controller.prepareConnectionPublication(),false);assert.equal(controller.restoreCheckpoint(),true);controller.ready();assert.equal(controller.commit(request),true);assert.equal(controller.publish(request),true);
+ assert.equal(controller.finalizeConnectionPublication(),false);assert.equal(controller.prepareConnectionPublication(),false);
+ marker=true;fail=true;assert.equal(controller.prepareConnectionPublication(),false);assert.equal(controller.finalizeConnectionPublication(),false);
+ fail=false;assert.equal(controller.prepareConnectionPublication(),true);assert.equal(controller.prepareConnectionPublication(),true);assert.equal(prepares,2);
+ marker=false;assert.equal(controller.prepareConnectionPublication(),false);assert.equal(controller.rollback({...request,ticket:'wrong'}),false);assert.equal(controller.rollback(request),true);assert.equal(rolled,1);assert.equal(controller.finalizeConnectionPublication(),false);
+});

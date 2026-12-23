@@ -71,7 +71,12 @@ fn external_empty(app:&AppHandle)->Result<bool,String>{
  let rows=app.state::<crate::plugin_install::InstalledPlugins>().list(&root(app)?,&known)?;
  Ok(rows.packages.is_empty()&&rows.errors.is_empty())
 }
-fn emit_status(app:&AppHandle,view:&PublicStatus){let _=app.emit_to("main","plugin:official-hot-status",view);}
+fn emit_status(app:&AppHandle,view:&PublicStatus){
+ // Scope to the existing native main window, no generic renderer event permission.
+ if let (Some(w),Ok(value))=(app.get_webview_window("main"),serde_json::to_string(view)){
+   let _=w.eval(format!("window.DKDSTauriMainHotUpdateHost?.acceptNativeStatus({value})"));
+ }
+}
 fn provider()->connectivity::Provider{connectivity::Provider{plugin_id:"builtin.connectivity-center".into(),version:"1.2.12".into()}}
 fn unknown_resources(app:&AppHandle)->bool{connectivity::hosted_snapshot(app).is_err()}
 pub(crate) fn rights_denied(app:&AppHandle,w:&WebviewWindow)->bool{
@@ -120,10 +125,10 @@ fn exact(a:&Active,w:&WebviewWindow,o:&MainOwner)->bool{
 }
 fn descriptor(a:&Active,owner:&MainOwner,phase:&str)->Result<Value,String>{
  let j=a.callbacks.transaction().journal();let mut value=if phase=="rollback"{
-   json!({"kind":"main-workspace","phase":phase,"ticket":j.rollback_ticket,"rollbackOfTicket":j.ticket,"owner":owner,"previousOwner":j.old,
+   json!({"kind":"main-workspace","publicationProtocol":"private-ack-v1","phase":phase,"ticket":j.rollback_ticket,"rollbackOfTicket":j.ticket,"owner":owner,"previousOwner":j.old,
    "pending":{"version":j.old.version,"packageDigest":j.old_package_digest},"checkpoint":{"owner":j.old,"oldPackageDigest":j.old_package_digest,
    "leaseId":j.lease_id,"receipt":j.checkpoint_receipt,"digest":j.checkpoint_digest,"snapshot":a.callbacks.transaction().checkpoint()}})
- }else{json!({"kind":"main-workspace","phase":phase,"ticket":j.ticket,"owner":owner,"previousOwner":j.old,"pending":j.pending,
+ }else{json!({"kind":"main-workspace","publicationProtocol":"private-ack-v1","phase":phase,"ticket":j.ticket,"owner":owner,"previousOwner":j.old,"pending":j.pending,
     "checkpoint":{"owner":j.old,"leaseId":j.lease_id,"receipt":j.checkpoint_receipt,"digest":j.checkpoint_digest,"snapshot":a.callbacks.transaction().checkpoint()}})};
  if phase!="preview"{if let Admission::Connected(admission)=a.callbacks.admission(){
    let p=admission.candidate(owner).ok_or("Native connected candidate receipt unavailable")?;

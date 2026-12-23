@@ -337,6 +337,6 @@ ${docModule.panel}
       if(documents.hotUpdateIdle()!==true)return 'local-document-task-or-draft';
       return null;
     }
-    return {prepareMainHotUpdatePreflight:(request,context)=>hot.preflight(request,context),prepareMainHotUpdate:(owner,preflightId)=>hot.prepare(owner,preflightId),verifyMainHotUpdateConnectionCandidate:()=>tcpPanel.verifyCandidate(),publishMainHotUpdateConnectionCandidate:()=>tcpPanel.publishCandidate(),rollbackMainHotUpdateConnectionCandidate:()=>tcpPanel.rollbackCandidate(),deactivate(){documents.dispose();void tcpPanel.dispose().catch(()=>{});tcpOverlay.remove();cancelStatusPoll?.();smbPanel.dispose();settingsOverlay.remove();chat.remove();}};
+    return {prepareMainHotUpdatePreflight:(request,context)=>hot.preflight(request,context),prepareMainHotUpdate:(owner,preflightId)=>hot.prepare(owner,preflightId),verifyMainHotUpdateConnectionCandidate:()=>tcpPanel.verifyCandidate(),prepareMainHotUpdateConnectionPublication:()=>tcpPanel.prepareCandidatePublication(),publishMainHotUpdateConnectionCandidate:()=>tcpPanel.publishCandidate(),rollbackMainHotUpdateConnectionCandidate:()=>tcpPanel.rollbackCandidate(),deactivate(){documents.dispose();void tcpPanel.dispose().catch(()=>{});tcpOverlay.remove();cancelStatusPoll?.();smbPanel.dispose();settingsOverlay.remove();chat.remove();}};
   });
 })();
