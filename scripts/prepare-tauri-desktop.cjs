@@ -97,7 +97,7 @@ try{
       markup=markup.replace(/<html\b/i,'<html data-dkds-tauri-top="enabled"');
     fs.writeFileSync(html,markup,'utf8');
   }
-  for(const name of ['src/generated/runtime/app.js','src/generated/plugin-index.js','src/core/host/tauri-project-host.js','src/core/host/tauri-data-host.js','src/core/host/tauri-close-host.js','src/core/host/tauri-preview-update-host.js','src/core/host/tauri-main-window-chrome.js','src/core/host/tauri-export-host.js','src/core/host/tauri-clipboard-host.js','src/core/host/tauri-appearance-host.js'])
+  for(const name of ['src/generated/runtime/app.js','src/generated/plugin-index.js','src/core/host/tauri-project-host.js','src/core/host/tauri-data-host.js','src/core/host/tauri-close-host.js','src/core/host/tauri-preview-update-host.js','src/core/host/tauri-main-window-chrome.js','src/core/host/tauri-export-host.js','src/core/host/tauri-clipboard-host.js','src/core/host/tauri-appearance-host.js','src/core/host/tauri-interface-layout-host.js'])
     if(!fs.statSync(path.join(temp,name)).isFile())throw Error('Missing staged renderer '+name);
   // Deliberately minimal hosted fixture only: every active executable must
   // explicitly cooperate. Do not suppress real builtin leases in a normal build.

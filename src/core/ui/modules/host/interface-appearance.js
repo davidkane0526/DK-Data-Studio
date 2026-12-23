@@ -59,7 +59,7 @@ function projectOnScreen(tableRows){
   };
 }
 function installInterfaceAppearance(tableRows,register){
-  const host=globalThis.__DKDS_HOST_KIND__,bridge=globalThis.window?.electronAPI?.interfaceLayout;
+  const host=globalThis.__DKDS_HOST_KIND__,page=globalThis.window,bridge=page?.electronAPI?.interfaceLayout||page?.DKDSTauriInterfaceLayout;
   const mobile=host==='mobile'&&bridge?.coordinatedMobile===true&&typeof bridge.projectOnScreen==='function';
   const scale=!(mobile&&bridge.supportsScale===false);
   if((host!=='desktop'&&!mobile)||typeof bridge?.request!=='function'||typeof bridge?.listen!=='function'){

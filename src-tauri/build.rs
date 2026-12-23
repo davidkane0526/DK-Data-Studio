@@ -171,6 +171,7 @@ fn main() {
         tauri_build::Attributes::new().app_manifest(
             tauri_build::AppManifest::new().commands(&[
                 "appearance_get", "appearance_set",
+                "interface_layout_request", "interface_layout_next", "interface_layout_ack",
                 "official_dkts_plugin", "official_main_hot_rpc",
                 "lan_web_service", "preview_update_status", "preview_update_download", "preview_update_request_install", "ui_hot_status", "ui_hot_check", "ui_hot_css", "diagnostics_save_report", "diagnostics_open_folder", "mcp_bind", "mcp_next", "mcp_status", "mcp_start", "mcp_stop", "mcp_claim", "mcp_respond", "mcp_fixture_probe", "paired_peer",
                 "agent_secret_status", "agent_secret_save", "agent_request", "agent_cancel",

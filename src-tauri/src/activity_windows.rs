@@ -222,6 +222,7 @@ pub async fn activity_window_open(
             return Err(error.to_string());
         }
     }
+    if let Some(child)=app.get_webview_window(&label) { crate::interface_layout_ipc::configure_child(&child); }
     Ok(json!({"label":label,"reused":false}))
 }
 

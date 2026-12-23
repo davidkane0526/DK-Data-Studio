@@ -286,6 +286,16 @@
         if(status?.includes('独立窗口同步暂不可用'))throw Error('Owner could not send its data: '+status);
         return events.has('dc-top-owner-sync');
       });
+      // Three real windows take one scale. Each page answers only after its own
+      // viewport has the new size, so an accepted request is the native proof.
+      const layout=window.DKDSTauriInterfaceLayout,wide=window.innerWidth,plain={schema:1,uiScale:1,density:'default'};
+      if(!window.DKDSUI.host.interfaceAppearance.available)throw Error('Interface scale is unavailable in the native host');
+      const zoomed=await layout.request('project',{...plain,uiScale:1.25});
+      if(zoomed.windows!==3||Math.abs(window.innerWidth*1.25-wide)>2||document.documentElement.dataset.dkdsInterfaceScale!=='1.25')
+        throw Error('Native interface scale was not applied: '+JSON.stringify({zoomed,wide,now:window.innerWidth}));
+      await mustReject(layout.request('project',{...plain,uiScale:1.6}),'Native interface scale accepted a value above 150%');
+      await layout.request('project',plain);
+      if(Math.abs(window.innerWidth-wide)>2||document.documentElement.dataset.dkdsInterfaceScale)throw Error('Native interface scale was not restored');
       if(await get(resultId))throw Error('TOP result leaked into the active unrelated tab before close');
       if((await list()).length!==0)throw Error('Unrelated tab received owner data');
       channel.postMessage({type:'dc-top-close'});

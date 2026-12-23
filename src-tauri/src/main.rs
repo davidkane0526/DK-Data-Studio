@@ -49,6 +49,7 @@ mod ui_hot_payload;
 mod preview_update_payload;
 mod main_window_chrome;
 mod appearance_ipc;
+mod interface_layout_ipc;
 mod startup_trace;
 #[cfg(windows)]
 mod initial_geometry;
@@ -364,6 +365,7 @@ fn main() {
         .manage(lan_web_ipc::LanWeb::default())
         .manage(main_window_chrome::StartupChrome::new(launched))
         .manage(appearance_ipc::NativeAppearance::default())
+        .manage(interface_layout_ipc::InterfaceLayout::default())
         .manage(screenshot_ipc::CaptureState::default())
         .manage(smb_files_ipc::SmbFiles::default())
         .manage(windows)
@@ -628,6 +630,7 @@ fn main() {
         .plugin(tauri_plugin_clipboard_manager::init())
         .invoke_handler(tauri::generate_handler![
             appearance_ipc::appearance_get, appearance_ipc::appearance_set,
+            interface_layout_ipc::interface_layout_request, interface_layout_ipc::interface_layout_next, interface_layout_ipc::interface_layout_ack,
             lan_web_ipc::lan_web_service, preview_update::preview_update_status, preview_update::preview_update_download, preview_update::preview_update_request_install,
             ui_hot_ipc::ui_hot_status, ui_hot_ipc::ui_hot_check, ui_hot_ipc::ui_hot_css,
             diagnostics::diagnostics_save_report, diagnostics::diagnostics_open_folder,
