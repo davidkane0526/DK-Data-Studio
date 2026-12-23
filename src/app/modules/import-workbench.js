@@ -2,7 +2,8 @@
 const {$, state}=require('./context');
 const importStream=require('./import-stream-runtime');
 const importDirectory=require('./import-directory-runtime');
-const {base64ImportBytes,decodeImportSeed}=importDirectory;
+const base64ImportBytes=importDirectory.base64ImportBytes;
+const decodeImportSeed=importDirectory.decodeImportSeed;
 const {availableImportProviders, chooseImportProvider, diffArtifactRows, escapeHtml, flexibleImportProvider, importActiveItem, importProvider, importScope, providerForImportItem, pushArtifactDeltaToActivityWindows, setStatus, snapshotArtifactRows}=require('./foundation');
 let deps=null;
 function configure(next){deps=next;return module.exports;}

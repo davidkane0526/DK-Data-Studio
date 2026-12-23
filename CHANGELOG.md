@@ -1,3 +1,7 @@
+# 3.72.91
+
+- Correct import-workbench composition exports and extract native runtime status collection from the desktop entry, preserving the folder import behavior and framework module budget.
+
 # 3.72.90
 
 - Add native desktop folder import with bounded metadata paging, lazy file previews and a stable source identity. Import selected numerical datasets into the active project without modifying source files or existing datasets.
