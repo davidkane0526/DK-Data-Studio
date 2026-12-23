@@ -464,6 +464,7 @@ async function initializePluginArchitecture(mark,candidate=null){
     captureMainHotUpdateTabs:full=>deps.projectTabs.captureMainHotUpdateTabs(full),
     ...((window.DKDSTauriMainHotUpdateHost||window.electronAPI)?.configureMainHotUpdateOwner?{
       registerMainHotUpdateOwner:controller=>(window.DKDSTauriMainHotUpdateHost||window.electronAPI).configureMainHotUpdateOwner(controller),
+      readMainHotUpdateScope:()=>deps.projectTabs.readMainHotUpdateScope(),
       readMainHotUpdateOwner:()=>((window.DKDSTauriMainHotUpdateHost||window.electronAPI).currentMainHotUpdateOwner?.()||null),
       readSourceHotUpdateConnectionReceipt:scope=>{const bridge=window.DKDSTauriMainHotUpdateHost||window.electronAPI,owner=bridge.currentMainHotUpdateOwner?.(),keys=['pluginId','ownerId','projectId','tabId','activityId','sessionId','documentGeneration','version'];return scope?.role==='source'&&owner&&keys.every(k=>typeof owner[k]==='string'&&owner[k]&&owner[k]===scope.owner?.[k])?bridge.readMainHotUpdateConnectionReceipt?.(scope):null;},
       readMainHotUpdateConnectivityReceipt:scope=>{const bridge=window.DKDSTauriMainHotUpdateHost||window.electronAPI,owner=bridge.currentMainHotUpdateOwner?.(),keys=['pluginId','ownerId','projectId','tabId','activityId','sessionId','documentGeneration','version'];return scope?.role==='main-connectivity'&&owner&&keys.every(k=>typeof owner[k]==='string'&&owner[k]&&owner[k]===scope.owner?.[k])?bridge.readMainHotUpdateConnectivityReceipt?.(scope):null;},

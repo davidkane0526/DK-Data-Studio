@@ -1,6 +1,7 @@
 'use strict';
-const {state,active,definitions}=require('./context');
+const {state,active,definitions,registries}=require('./context');
 const {lockMainHotUpdate}=require('./lifecycle');
+const {isSuperEligibleDefinition}=require('./bootstrap');
 const {sourceLease,verifySourceConnection,verifyConnectivityIdle,matchingProviderConnection,validateConnectivityAdoption}=require('./hot-update-connection');
 const keys=['pluginId','ownerId','projectId','tabId','activityId','sessionId','documentGeneration','version'];
 const providerReasons=new Set(['local-admission-held-or-staged','local-operations-in-flight','local-callbacks-pending','provider-owner-invalid','native-receipt-unavailable','native-idle-witness-invalid','local-state-unavailable','local-interactive-lease-refused','local-interactive-session-unavailable','local-post-lease-verification-refused','local-auxiliary-context','local-settings-visible','local-chat-visible','local-settings-draft','local-ai-task-active','local-mcp-active','local-ai-completion-pending','local-chat-draft-or-private-turn','local-tcp-session-or-draft','local-smb-task-or-draft','local-document-task-or-draft']);
@@ -9,14 +10,19 @@ const providerReasons=new Set(['local-admission-held-or-staged','local-operation
 const targetReasons=new Set(['OWNER_SCOPE','RECOVERY_UNAVAILABLE','RECOVERY_FAILED','RECOVERY_LOADING','RECOVERY_PENDING_OTHER_PROJECT','RECOVERY_WRITE_PENDING','RECOVERY_JOURNAL_PENDING','UNARCHIVED_RUN','AI_SESSION','EDITOR_TRANSACTION','UNDO_HISTORY','INSTRUMENT_UI_BUSY','DIRTY_DRAFT','FOCUSED_EDIT','RUNTIME_BUSY']);
 const transientProviderReasons=new Set(['local-operations-in-flight','local-callbacks-pending']);
 const transientTargetReasons=new Set(['RECOVERY_LOADING','RECOVERY_WRITE_PENDING','RECOVERY_JOURNAL_PENDING','INSTRUMENT_UI_BUSY','RUNTIME_BUSY']);
+const scopeKeys=['pluginId','version','projectId','tabId','activityId'];
+const validScope=o=>!!o&&scopeKeys.every(k=>typeof o[k]==='string'&&o[k]);
+const sameScope=(scope,owner)=>validScope(scope)&&validScope(owner)&&scopeKeys.every(k=>scope[k]===owner[k]);
 const valid=o=>!!o&&keys.every(k=>typeof o[k]==='string'&&o[k]);
 const same=(a,b)=>valid(a)&&valid(b)&&keys.every(k=>a[k]===b[k]);
 const sync=v=>{if(v&&typeof v.then==='function')throw Error('Main hot update requires a synchronous lease.');return v;};
 // Whole main renderer is the unit being replaced. All active executables
 // must cooperate; an unrelated running plugin may not be stopped to update
 // the target. Unsupported runtimes defer rather than close the main window.
-function create({readOwner,inspectActive,lock,freeze,capture,nonce,verifyConnection,verifyConnectivity}){
+function create({readOwner,readScope,inspectActive,lock,freeze,capture,nonce,verifyConnection,verifyConnectivity}){
  let held=null,last=null;
+ function currentScope(){try{const value=readScope?.();return validScope(value)?Object.freeze(Object.fromEntries(scopeKeys.map(k=>[k,value[k]]))):null;}catch{return null;}}
+ const scopeCurrent=owner=>typeof readScope!=='function'||sameScope(currentScope(),owner);
  const matches=(owner,leaseId)=>typeof leaseId==='string'&&!!leaseId&&held&&held.phase!=='preflight'&&same(owner,held.owner)&&held.leaseId===leaseId;
  const preflightMatches=(owner,preflightId)=>typeof preflightId==='string'&&!!preflightId&&held?.phase==='preflight'&&same(owner,held.owner)&&held.preflightId===preflightId;
  const safeVerify=fn=>{try{return sync(fn())===true;}catch{return false;}};
@@ -31,7 +37,7 @@ function create({readOwner,inspectActive,lock,freeze,capture,nonce,verifyConnect
  function supports(owner){
   const no=reason=>({supported:false,reason});
   try{
-   if(!same(readOwner(),owner))return no('main-owner-not-current');
+   if(!same(readOwner(),owner)||!sameScope(currentScope(),owner))return no('main-owner-not-current');
    const rows=inspectActive(),target=targetFor(owner,rows);
    if(!target||target.activityId!==owner.activityId||rows.filter(item=>item.id===owner.pluginId).length!==1)return no('target-not-active');
    if(!supportsRollback(target))return no('old-target-rollback-unsupported');
@@ -104,7 +110,7 @@ function create({readOwner,inspectActive,lock,freeze,capture,nonce,verifyConnect
  }
  function currentRows(row){
   const now=inspectActive();
-  return same(readOwner(),row.owner)&&now.length===row.activeRows.length&&now.every((item,i)=>item.id===row.activeRows[i].id&&item.instance===row.activeRows[i].instance&&item.definition===row.activeRows[i].definition&&item.version===row.activeRows[i].version);
+  return same(readOwner(),row.owner)&&scopeCurrent(row.owner)&&now.length===row.activeRows.length&&now.every((item,i)=>item.id===row.activeRows[i].id&&item.instance===row.activeRows[i].instance&&item.definition===row.activeRows[i].definition&&item.version===row.activeRows[i].version);
  }
  function preflightCurrent(row){
   return currentRows(row)&&row.activeRows.every(runtime=>{
@@ -116,7 +122,7 @@ function create({readOwner,inspectActive,lock,freeze,capture,nonce,verifyConnect
  // acquisition between native exchanges therefore sees neither denied TCP
  // nor denied artifact writes. No native receipt or socket operation here.
  function preflight(owner){
-  if(held||!same(readOwner(),owner))return {ready:false,reason:'main-owner-not-current'};
+  if(held||!same(readOwner(),owner)||!scopeCurrent(owner))return {ready:false,reason:'main-owner-not-current'};
   const rows=inspectActive(),target=targetFor(owner,rows);
   if(!target)return {ready:false,reason:'target-not-active'};
   if(!supportsRollback(target))return {ready:false,reason:'old-target-rollback-unsupported'};
@@ -151,7 +157,7 @@ function create({readOwner,inspectActive,lock,freeze,capture,nonce,verifyConnect
   return {ready:true,owner:row.owner,leaseId:row.leaseId,...(row.connection?{connectionAdoption:row.connection.copy()}:{}),...(row.connectivityAdoption?{connectivityAdoption:JSON.parse(JSON.stringify(row.connectivityAdoption))}:{})};
  }
  function upgrade(owner,preflightId){
-  if(!preflightMatches(owner,preflightId)||!same(readOwner(),owner))return {ready:false,reason:'main-preflight-not-current'};
+  if(!preflightMatches(owner,preflightId)||!same(readOwner(),owner)||!scopeCurrent(owner))return {ready:false,reason:'main-preflight-not-current'};
   const row=held;row.phase='upgrading';row.leaseId=nonce();
   // Native reservation already exists. Do NOT release any local gate on
   // upgrade failure: native must abort first, then release this exact lease.
@@ -175,7 +181,7 @@ function create({readOwner,inspectActive,lock,freeze,capture,nonce,verifyConnect
  }
  function prepare(owner,options){
   if(options?.preflightId!==undefined)return upgrade(owner,options.preflightId);
-  if(held||!same(readOwner(),owner))return {ready:false,reason:'main-owner-not-current'};
+  if(held||!same(readOwner(),owner)||!scopeCurrent(owner))return {ready:false,reason:'main-owner-not-current'};
   const rows=inspectActive(),target=targetFor(owner,rows);
   if(!target)return {ready:false,reason:'target-not-active'};
   if(!supportsRollback(target))return {ready:false,reason:'old-target-rollback-unsupported'};
@@ -215,14 +221,31 @@ function create({readOwner,inspectActive,lock,freeze,capture,nonce,verifyConnect
   if(!matches(owner,leaseId))return typeof leaseId==='string'&&!!leaseId&&last?.leaseId===leaseId&&same(owner,last.owner)?{state:'released'}:{state:'stale'};
   return releaseSteps(held);
  }
- return Object.freeze({supports,preflight,cancelPreflight,prepare,checkpoint,verifyCheckpoint:verify,release});
+ return Object.freeze({currentScope,supports,preflight,cancelPreflight,prepare,checkpoint,verifyCheckpoint:verify,release});
+}
+// The app supplies only its actual mounted tab identity. Kernel independently
+// resolves the active SUPER definition/activity from live registries. This is
+// private to the controller wired to a native-authenticated document query;
+// it grants no IPC capability, reserves no resource and never returns data.
+function readKernelScope(host){
+ if(state.host!==host||host.isAuxiliaryWindow!==false||host.hotUpdateStaged?.()===true)return null;
+ const tab=host.readMainHotUpdateScope?.(),pluginId=state.superPluginId,activityId=state.activeActivityId;
+ if(!tab||!pluginId||!activityId)return null;
+ const rows=definitions.filter(row=>row.manifest.id===pluginId),runtime=active.get(pluginId);
+ if(rows.length!==1||!runtime?.instance||runtime.manifest!==rows[0].manifest||!isSuperEligibleDefinition(rows[0]))return null;
+ const contracts=[...(registries.get('ui.topWorkspaces')?.values()||[])].filter(row=>row.pluginId===pluginId),activities=[...(registries.get('ui.activities')?.values()||[])].filter(row=>row.value?.id===activityId);
+ const manifest=rows[0].manifest;
+ if(contracts.length!==1||contracts[0].value?.activity!==activityId||activities.length!==1||activities[0].pluginId!==pluginId||
+    (manifest.window?.activity||manifest.workspace?.activity)!==activityId)return null;
+ const scope={pluginId,version:manifest.version,projectId:tab.projectId,tabId:tab.tabId,activityId};
+ return validScope(scope)?scope:null;
 }
 function bind(host){
  if(host?.isAuxiliaryWindow!==false||typeof host.registerMainHotUpdateOwner!=='function'||typeof host.readMainHotUpdateOwner!=='function'||
  typeof host.freezeMainHotUpdate!=='function'||typeof host.captureMainHotUpdateTabs!=='function')return false;
  const inspectActive=()=>definitions.filter(def=>active.has(def.manifest.id)).map(def=>({definition:def,id:def.manifest.id,version:def.manifest.version,
   activityId:def.manifest.window?.activity||def.manifest.workspace?.activity,instance:active.get(def.manifest.id).instance}));
- const controller=create({readOwner:()=>state.host===host?host.readMainHotUpdateOwner():null,inspectActive,lock:lockMainHotUpdate,
+ const controller=create({readOwner:()=>state.host===host?host.readMainHotUpdateOwner():null,...(typeof host.readMainHotUpdateScope==='function'?{readScope:()=>readKernelScope(host)}:{}),inspectActive,lock:lockMainHotUpdate,
  freeze:owner=>host.freezeMainHotUpdate(owner),capture:full=>host.captureMainHotUpdateTabs(full),nonce:()=>window.crypto.randomUUID(),verifyConnection:(owner,witness)=>state.host===host&&verifySourceConnection(host,owner,witness),verifyConnectivity:(owner,provider,witness)=>state.host===host&&verifyConnectivityIdle(host,owner,provider,witness)});
  host.registerMainHotUpdateOwner(controller);return true;
 }
