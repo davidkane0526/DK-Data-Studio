@@ -58,6 +58,8 @@ pub struct Session {
     observation_project: Option<String>,
     observation_bundled: bool,
     plugin_id: String,
+    hot_owner: Option<crate::activity_hot_owner::Owner>,
+    hot: crate::activity_hot_owner::Broker,
     persistence: String,
     bootstrap: Value,
     phase: Phase,
@@ -133,6 +135,23 @@ impl Session {
             && request.artifact_snapshot.is_some();
         let observation_project = request.project["host"]["projectId"].as_str()
             .filter(|p| bounded_project_key(p)).map(str::to_owned);
+        // Explicitly restrict the first transport proof to the synthetic
+        // hosted TOP plugin. Production candidate handoff is not wired yet.
+        let hot_owner=if cfg!(feature="top-ci")
+            && std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true")
+            && std::env::var("RUNNER_ENVIRONMENT").as_deref()==Ok("github-hosted")
+            && std::env::var("DKDS_TOP_QA_PHASE").as_deref()==Ok("native-top-hot-owner-proof")
+            && plugin_id=="org.dkds.fixture.nativetop" {
+            match (observation_project.as_ref(),spec["version"].as_str()) {
+                (Some(project),Some(version))=>Some(crate::activity_hot_owner::Owner{
+                    plugin_id:plugin_id.clone(),owner_id:request.project_tab_id.clone(),
+                    project_id:project.clone(),tab_id:request.project_tab_id.clone(),
+                    activity_id:request.activity_id.clone(),session_id:label.clone(),
+                    document_generation:crate::activity_hot_owner::token()?,version:version.to_owned(),
+                }),
+                _=>None,
+            }
+        }else{None};
         let bootstrap = json!({
             "activityId": request.activity_id,
             "projectTabId": request.project_tab_id,
@@ -152,6 +171,7 @@ impl Session {
             activity_id: request.activity_id,
             tab_id: request.project_tab_id,
             plugin_id,
+            hot_owner,hot:Default::default(),
             persistence,
             bootstrap,
             phase: Phase::Loading,
@@ -175,6 +195,35 @@ impl Session {
     }
 
     pub fn owns_plugin(&self,id:&str)->bool { self.plugin_id.eq_ignore_ascii_case(id) }
+
+    fn hot_checkpoint_idle(&self)->bool {
+        self.phase==Phase::Ready && self.pending.is_none() && self.checkpoint.is_none()
+            && self.checkpoint_receipt.is_none() && self.owner_import.is_none()
+            && self.owner_import_receipt.is_none() && self.owner_pending.is_none()
+    }
+    pub fn hot_scope(&self)->Option<Value>{
+        let owner=self.hot_owner.as_ref()?;
+        Some(json!({"owner":owner,"checkpointIdle":self.hot_checkpoint_idle()}))
+    }
+    pub fn hot_request(&mut self,owner:&crate::activity_hot_owner::Owner,op:crate::activity_hot_owner::Operation,args:Value,request_id:&str)->Result<String,String>{
+        if self.hot_owner.as_ref()!=Some(owner)||!self.hot_checkpoint_idle(){
+            return Err("TOP owner or checkpoint is not current".into());
+        }
+        self.hot.request(owner,op,args,request_id)
+    }
+    pub fn hot_take(&mut self)->Option<crate::activity_hot_owner::Job>{
+        let owner=self.hot_owner.as_ref()?;
+        self.hot.take(owner)
+    }
+    pub fn hot_reply(&mut self,owner:&crate::activity_hot_owner::Owner,ticket:&str,value:Value)->Result<(),String>{
+        if self.hot_owner.as_ref()!=Some(owner){return Err("TOP owner generation changed".into());}
+        limit_json(&value,TRANSFER_LIMIT)?;
+        self.hot.reply(owner,ticket,value)
+    }
+    pub fn hot_result(&mut self,ticket:&str)->Result<Option<Value>,String>{self.hot.result(ticket)}
+    pub fn hot_orphan(&mut self){
+        if let Some(owner)=&self.hot_owner{let _=self.hot.orphan(owner);}
+    }
 
     pub fn attach_external(&mut self, external: Option<crate::external_activity::ExternalActivity>) {
         self.observation_bundled = external.as_ref().is_none_or(|scope|
@@ -210,7 +259,7 @@ impl Session {
     }
 
     pub fn can_reopen(&self) -> bool {
-        matches!(self.phase, Phase::Loading | Phase::Ready)
+        !self.hot.blocked()&&matches!(self.phase, Phase::Loading | Phase::Ready)
     }
 
     pub fn corresponds_to(&self, request: &OpenRequest) -> bool {
@@ -232,6 +281,7 @@ impl Session {
     }
 
     pub fn close(&mut self, now: Instant) -> CloseAction {
+        if self.hot.blocked(){return CloseAction::Wait;}
         if self.checkpoint.is_some() || self.checkpoint_receipt.is_some() || self.owner_import.is_some() || self.owner_import_receipt.is_some() {
             self.close_after_checkpoint = true;
             return CloseAction::Wait;
@@ -289,7 +339,7 @@ impl Session {
     }
     pub fn submit_checkpoint(&mut self, sequence:u64, token:String, snapshot: FinalSnapshot, save: bool) -> Result<(), String> {
         use sha2::{Digest,Sha256};
-        if sequence==0 || token.len()!=32 || !token.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        if self.hot.blocked() || sequence==0 || token.len()!=32 || !token.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
             || self.phase != Phase::Ready || snapshot.final_ || self.persistence != "project"
             || snapshot.artifact_delta.as_ref().is_some_and(|d| {
                 !d.is_object() || !d.get("upserts").is_some_and(Value::is_array)
@@ -360,7 +410,7 @@ impl Session {
           ||self.owner_import_last.as_ref().is_some_and(|r|r.0==nonce&&r.3==sequence))
     }
     pub fn request_owner_import(&mut self,sequence:u64,nonce:String)->Result<(),String>{
-        if self.phase!=Phase::Ready||sequence==0||nonce.len()!=32||!nonce.bytes().all(|b|b.is_ascii_digit()||(b'a'..=b'f').contains(&b)){
+        if self.hot.blocked()||self.phase!=Phase::Ready||sequence==0||nonce.len()!=32||!nonce.bytes().all(|b|b.is_ascii_digit()||(b'a'..=b'f').contains(&b)){
             return Err("Invalid TOP import action".into());
         }
         if self.owner_import_replay(sequence,&nonce){return Ok(());}
@@ -401,7 +451,7 @@ impl Session {
     }
 
     pub fn push_owner_artifact(&mut self, sequence: u64, artifact: Value) -> Result<(), String> {
-        if self.phase != Phase::Ready || !self.live_owner_artifacts || self.owner_pending.is_some()
+        if self.hot.blocked() || self.phase != Phase::Ready || !self.live_owner_artifacts || self.owner_pending.is_some()
             || sequence == 0 || self.owner_ack.checked_add(1) != Some(sequence)
             || artifact["transient"] == true
             || !artifact["id"].as_str().is_some_and(|id| !id.is_empty() && id.len() <= 1024 && !id.chars().any(char::is_control))
@@ -436,7 +486,7 @@ impl Session {
         if let Some((token,snapshot,_))=&self.checkpoint {
             return json!({"state":"checkpoint","token":token,"snapshot":snapshot});
         }
-        let can_send = self.live_owner_artifacts && self.phase == Phase::Ready && self.owner_pending.is_none()
+        let can_send = !self.hot.blocked() && self.live_owner_artifacts && self.phase == Phase::Ready && self.owner_pending.is_none()
             && self.checkpoint_receipt.is_none() && self.owner_import_receipt.is_none();
         json!({ "state":"open", "canSendOwnerArtifact":can_send, "ownerArtifactAck":self.owner_ack })
     }
@@ -476,6 +526,27 @@ mod tests {
             artifact_delta: Some(json!({"upserts": [], "removedIds": if removed {vec!["previous"]} else {vec![]} })),
             final_: true,
         }
+    }
+    #[test]
+    fn cooperative_hot_lease_blocks_close_and_regular_checkpoint_without_stopping() {
+        use crate::activity_hot_owner::{Owner,Operation};
+        let mut session=sample();assert!(session.start_result(true));
+        let owner=Owner{plugin_id:"builtin.pulse".into(),owner_id:"tab-1".into(),project_id:"p".into(),
+            tab_id:"tab-1".into(),activity_id:"pulse".into(),session_id:"dkds-top-001".into(),
+            document_generation:"generation".into(),version:"1.0.0".into()};
+        session.hot_owner=Some(owner.clone());
+        let prepare=session.hot_request(&owner,Operation::Prepare,json!({"owner":owner}),&"a".repeat(32)).unwrap();
+        assert_eq!(session.close(Instant::now()),CloseAction::Wait);
+        assert!(!session.can_reopen());
+        assert!(session.submit_checkpoint(1,"a".repeat(32),FinalSnapshot{final_:false,..output(false)},false).is_err());
+        assert!(session.hot_take().is_some());
+        session.hot_reply(&owner,&prepare,json!({"ready":true,"owner":owner,"leaseId":"lease"})).unwrap();
+        session.hot_result(&prepare).unwrap();
+        assert_eq!(session.close(Instant::now()),CloseAction::Wait);
+        let release=session.hot_request(&owner,Operation::Release,json!({"owner":owner,"leaseId":"lease"}),&"b".repeat(32)).unwrap();
+        session.hot_take();session.hot_reply(&owner,&release,json!({"state":"released"})).unwrap();
+        session.hot_result(&release).unwrap();
+        assert_eq!(session.close(Instant::now()),CloseAction::Capture);
     }
     #[test]
     fn non_final_checkpoint_binds_tab_ack_and_close_to_the_same_session() {

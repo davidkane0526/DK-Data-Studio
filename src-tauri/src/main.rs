@@ -68,6 +68,7 @@ mod activity_presentation_action;
 mod activity_standard_owner;
 mod activity_observation_registry;
 mod activity_session;
+mod activity_hot_owner;
 mod activity_windows;
 mod external_activity;
 mod device_fixture;
@@ -328,6 +329,7 @@ fn main() {
                     webview.state::<main_window_chrome::StartupChrome>().mark_document_start();
                 }
                 webview.state::<plugin_install::InstalledPlugins>().invalidate_hot();
+                webview.state::<activity_windows::ActivityWindows>().invalidate_hot_main();
                 webview.state::<lan_web_ipc::LanWeb>().project_navigation_started();
                 webview.state::<close_ipc::PendingWindowClose>().invalidate();
                 #[cfg(all(windows, target_arch = "x86_64", feature = "preview-updater"))]
@@ -420,6 +422,11 @@ fn main() {
                     }
                     return;
                 }
+                if phase=="native-top-hot-owner-proof" {
+                    webview.eval(include_str!("../../scripts/smoke-tauri-top-hot-owner.js"))
+                        .expect("launch isolated TOP hot owner fixture");
+                    return;
+                }
                 if phase=="native-extension-hot-proof" {
                     if webview.label()=="main" {
                         webview.eval(include_str!("../../scripts/smoke-tauri-plugin-hot-fixture.js"))
@@ -470,6 +477,7 @@ fn main() {
                 window.state::<DataReads>().release_owner(window.label());
                 if window.label() == "main" {
                     window.state::<plugin_install::InstalledPlugins>().invalidate_hot();
+                    window.state::<activity_windows::ActivityWindows>().invalidate_hot_main();
                     window.state::<screenshot_ipc::CaptureState>().reset();
                     window.state::<close_ipc::PendingWindowClose>().invalidate();
                     #[cfg(all(windows, target_arch = "x86_64", feature = "preview-updater"))]
@@ -508,6 +516,8 @@ fn main() {
             official_dkts_plugin::official_dkts_plugin,
             plugin_stage_ipc::plugin_zip_install, plugin_stage_ipc::plugin_zip_list, plugin_hot_ipc::plugin_hot_scope, plugin_hot_ipc::plugin_hot_begin, plugin_hot_ipc::plugin_hot_finish, plugin_resource::plugin_resource_status, plugin_stage_ipc::plugin_zip_uninstall, plugin_stage_ipc::plugin_zip_open_folder, plugin_export::plugin_zip_export, algorithm_catalog::plugin_algorithm_manifest_catalog,
             activity_windows::activity_window_open, activity_windows::activity_window_bootstrap,
+            activity_windows::activity_hot_main_scope, activity_windows::activity_hot_current, activity_windows::activity_hot_request,
+            activity_windows::activity_hot_result, activity_windows::activity_hot_take, activity_windows::activity_hot_reply,
             activity_windows::activity_controls_inspect, activity_windows::activity_controls_take,
             activity_windows::activity_controls_reply,
             activity_windows::activity_presentation_enable, activity_windows::activity_presentation_disable, activity_windows::activity_presentation_take,

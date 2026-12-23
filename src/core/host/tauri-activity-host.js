@@ -7,6 +7,14 @@
      !((hostname==='localhost'&&protocol==='tauri:')||
        (hostname==='tauri.localhost'&&['http:','https:'].includes(protocol))))return;
 
+  // Bound each IPC wait; an expired invoke is not cancellation.
+  function hotInvoke(command,args){
+    if(typeof globalThis.clearTimeout!=='function')return invoke(command,args);
+    let timer;
+    return Promise.race([invoke(command,args),new Promise((_,reject)=>{
+      timer=setTimeout(()=>reject(Error('native hot owner IPC timeout')),3000);
+    })]).finally(()=>globalThis.clearTimeout(timer));
+  }
   const host=main?ownerHost():childHost();
   Object.defineProperty(win,'DKDSTauriActivityHost',{value:Object.freeze(host)});
 
@@ -92,8 +100,54 @@
         else opening.delete(tabId);
       }
     }
+    let hotDocumentToken=null;
+    const hotFlights=new Map();
+    async function hotOwnerCurrent(label){
+      if(!sessions.has(label))return null;
+      if(!hotDocumentToken)hotDocumentToken=await hotInvoke('activity_hot_main_scope');
+      return hotInvoke('activity_hot_current',{label,documentToken:hotDocumentToken});
+    }
+    async function hotOwnerRequest(label,owner,operation,args){
+      if(!sessions.has(label)||!hotDocumentToken||owner?.sessionId!==label||
+        !['prepare','checkpoint','verify-checkpoint','release'].includes(operation))throw Error('独立窗口热更新归属无效。');
+      // One client nonce, one native ticket, one exact envelope. A timed-out
+      // transport may be resumed only with this same operation and scope.
+      const key=JSON.stringify([owner,operation,args]);
+      let flight=hotFlights.get(label);
+      if(flight&&flight.key!==key)throw Error('独立窗口热更新仍有未确认回执。');
+      if(flight?.running)throw Error('独立窗口热更新正在处理。');
+      if(!flight){
+        flight={key,documentToken:hotDocumentToken,requestId:win.crypto.randomUUID().replaceAll('-','').toLowerCase(),ticket:null,running:false};
+        hotFlights.set(label,flight);
+      }
+      flight.running=true;
+      const deadline=Date.now()+15000;
+      try{
+        for(;;){
+          let result=null;
+          try{
+            if(!flight.ticket)flight.ticket=await hotInvoke('activity_hot_request',{
+              label,owner,operation,args,requestId:flight.requestId,documentToken:flight.documentToken
+            });
+            result=await hotInvoke('activity_hot_result',{label,ticket:flight.ticket,documentToken:flight.documentToken});
+          }catch(error){
+            // Native scope/argument rejection is definitive; transport
+            // ambiguity is retried with the same nonce and ticket only.
+            const message=String(error?.message||error);
+            if(!flight.ticket&&message.startsWith('TOP ')){hotFlights.delete(label);throw error;}
+          }
+          if(result!==null&&result!==undefined){
+            hotFlights.delete(label);
+            if(result&&typeof result.error==='string'&&Object.keys(result).length===1)throw Error(result.error);
+            return result;
+          }
+          if(Date.now()>=deadline)throw Error('独立窗口热更新回执未确认，可重试同一操作。');
+          await new Promise(resolve=>setTimeout(resolve,100));
+        }
+      }finally{flight.running=false;}
+    }
     return {
-      main:true,experimentalEnabled,hasTab,hasSessions:()=>opening.size>0||sessions.size>0,connect,
+      main:true,hotOwnerCurrent,hotOwnerRequest,experimentalEnabled,hasTab,hasSessions:()=>opening.size>0||sessions.size>0,connect,
       blockMainClose:()=>report?.('请先关闭独立窗口，让改动同步回主工程。'),
       listPluginWindows:()=>invoke('activity_window_catalog')
     };
@@ -101,6 +155,40 @@
 
   function childHost(){
     let capture=null,report=null,pending=false,ready=false,protectedIds=new Set();
+    let hotController=null,hotReceipt=null,hotReply=null,hotProofEnabled=false,hotSupported=false;
+    function configureHotUpdateOwner(controller){
+      if(hotController||!controller||!['prepare','checkpoint','verifyCheckpoint','release'].every(k=>typeof controller[k]==='function'))return false;
+      hotController=controller;return true;
+    }
+    function currentHotUpdateOwner(){return hotReceipt;}
+    async function pollHotOwner(){
+      let supported=false;
+      try{
+        const response=await hotInvoke('activity_hot_take');
+        supported=!!response?.scope?.owner;hotSupported=supported;
+        if(!supported)return;
+        const job=response.job;if(!job)return;
+        // The native receipt is affirmative only when both host schedulers
+        // have no outstanding checkpoint/import/close. The Core additionally
+        // verifies the actual project and artifact-store references.
+        hotReceipt=Object.freeze({owner:Object.freeze({...response.scope.owner}),
+          checkpointIdle:response.scope.checkpointIdle===true&&!checkpointRunning&&!inFlight&&!queued&&!queuedSave&&!ownerImportRunning&&!ownerImportFlight&&!pending});
+        const method=job.operation==='verify-checkpoint'?'verifyCheckpoint':job.operation;
+        if(!hotController||!['prepare','checkpoint','verifyCheckpoint','release'].includes(method))return;
+        if(hotReply?.ticket!==job.ticket){
+          let value;
+          try{value=hotController[method](method==='prepare'?job.owner:job.args);}
+          catch(error){value={error:String(error?.message||error).slice(0,1024)};}
+          // The Core callbacks are synchronous. Do not accept a promise
+          // and do not execute the same controller action twice on retry.
+          if(value&&typeof value.then==='function')value={error:'异步热更新回执无效。'};
+          hotReply={ticket:job.ticket,owner:job.owner,value};
+        }
+        await hotInvoke('activity_hot_reply',hotReply);
+        hotReply=null;
+      }catch(error){/* Preserve exact reply for the next poll. */}
+      finally{hotReceipt=null;if(supported||hotSupported)setTimeout(pollHotOwner,100);}
+    }
     let checkpointCapture=null,checkpointAck=null,checkpointRunning=false,queued=false,queuedSave=false;
     const lockedIds=new Set();
     let lastCheckpointState,checkpointSequence=0,inFlight=null;
@@ -345,10 +433,11 @@
       });
     }
     return {
-      child:true,observationEligible,configureClose,configureCheckpoint,requestCheckpoint,resumeCheckpoint,requestOwnerImport,resumeOwnerImport,requestClose,rejectClose,protectArtifacts,loadPackageScript,
+      child:true,configureHotUpdateOwner,currentHotUpdateOwner,observationEligible,configureClose,configureCheckpoint,requestCheckpoint,resumeCheckpoint,requestOwnerImport,resumeOwnerImport,requestClose,rejectClose,protectArtifacts,loadPackageScript,
       serializeProject: (base,pluginId)=>win.DKDSPlugins.project.serialize(base,{onlyPlugin:pluginId,strict:true}),
       async getActivityWindowBootstrap(){
         const bootstrap=await invoke('activity_window_bootstrap');
+        hotProofEnabled=bootstrap?.pluginWindow?.pluginId==='org.dkds.fixture.nativetop';
         protectedIds=new Set((bootstrap?.artifactSnapshot||[]).filter(row=>row?.id).map(row=>row.id));
         return bootstrap;
       },
@@ -359,6 +448,7 @@
         if(content())content().inert=false;
         if(document.body?.dataset)document.body.dataset.dkdsNativeTopReady='true';
         if(typeof applyOwnerArtifact==='function')startOwnerArtifactSync(applyOwnerArtifact);
+        if(hotController&&hotProofEnabled)setTimeout(pollHotOwner,0);
         if(queued)void requestCheckpoint();
       },
       markActivityWindowFailed:()=>{resolveObservationEligible(false);return invoke('activity_window_failed');},

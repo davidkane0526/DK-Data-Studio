@@ -125,6 +125,11 @@ jobs:
         env:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
         run: node scripts/prove-tauri-plugin-hot-update.cjs
+      - name: Prove synthetic TOP cooperative hot owner lease
+        if: github.event_name == 'push' && contains(github.event.head_commit.message, '[tauri-top-hot-owner-proof]')
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: node scripts/prove-tauri-top-hot-owner.cjs
       - name: Build preview without the QA fixture
         run: cargo +stable build --locked --release --manifest-path src-tauri/Cargo.toml --features custom-protocol,experimental-top
       - uses: actions/upload-artifact@v4
