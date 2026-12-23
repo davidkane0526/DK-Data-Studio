@@ -33,7 +33,7 @@ function patchExact(file,anchor,value){
 }
 function prepare(mode){
  const dir=path.join(out,mode);fs.mkdirSync(dir,{recursive:true});
- for(const rel of ['desktop','src','assets','sdk','services','scripts','tools','config','build-info.json','package.json']){
+ for(const rel of ['desktop','src','assets','sdk','services','scripts','tools','config','docs','release-catalog','build-info.json','package.json']){
   const input=path.join(root,rel);if(fs.existsSync(input))fs.cpSync(input,path.join(dir,rel),{recursive:true});
  }
  for(const row of fixtureProfile.excluded)fs.rmSync(path.join(dir,'src/plugins',row.directory),{recursive:true,force:true});
