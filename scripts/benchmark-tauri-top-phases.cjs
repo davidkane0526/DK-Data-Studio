@@ -261,7 +261,28 @@ function outputFingerprint(buf){
  ])if(pattern.test(s))classes.push(id);
  return {tailBytes:buf.length,classes,sha256:require('node:crypto').createHash('sha256').update(buf).digest('hex')};
 }
-async function sample(exe,temp,mode,pair,aggregate=false,inlinePair=false,ipcBaseline=false,occlusionPair=false,wryTrace=false){
+function verifyPostPair(mode,value,pre,raw){
+ const p=value.mainPoll,mark=raw.split(/\r?\n/).filter(l=>/^top-post-message-treatment\t[0-9]{1,9}\t[0-9]{1,16}$/.test(l)).length;
+ if(!p||!Array.isArray(p.negativeChecks)||p.negativeChecks.length!==3||p.negativeChecks.some(x=>x!==true)||
+    !Number.isSafeInteger(p.negativeMs)||p.negativeMs<0||p.negativeMs>120000||!Number.isSafeInteger(pre.nativeWorkspaceToReadyMs)||
+    pre.wry.main.stateMarks.entry.length<1||!pre.wry.main.poll||pre.ipc.rows.some(row=>row.nativeEntryMs===null||row.nativeAuthMs===null||row.jsRoundTripMs===null))throw Error('Incomplete transport/negative/native witness');
+ if(mode==='A'){
+   if(mark!==0||p.postStateCount!==0||p.postModeCount!==0||pre.wry.child.some(r=>!r.event.length||!r.prepared.length)||
+      !pre.wry.main.routes['main-mode'].event.length||!pre.wry.main.routes['main-chrome'].event.length)throw Error('Control did not use expected native HTTP IPC');
+ }else if(mode==='B'){
+   if(mark!==1||!Number.isSafeInteger(p.postStateCount)||p.postStateCount<p.stateCalls||p.postStateCount>150||p.postModeCount!==1||
+      pre.wry.child.some(r=>r.event.length||r.prepared.length||r.return.length)||pre.wry.main.routes['main-mode'].event.length||
+      pre.nativeAppearanceEntries!==0||pre.nativeControlEntries!==0||pre.ipc.rows.some(r=>r.requestStartMs!==null||r.responseStartMs!==null))throw Error('Treatment did not use exact authenticated message-only child routes');
+ }else throw Error('Invalid post transport mode');
+}
+function postPairSummary(rows){
+ const byMode={};
+ for(const mode of ['A','B']){const a=rows.filter(r=>r.mode===mode);byMode[mode]={wholeReadyMedianMs:median(a.map(r=>r.preRuntime.nativeWorkspaceToReadyMs)),processToReadyMedianMs:median(a.map(r=>r.preRuntime.nativeReadyFromProcessMs)),firstOpenFrameMedianMs:median(a.map(r=>r.phases.firstOpenReadyFrameMs)),mainWorkspaceMedianMs:median(a.map(r=>r.phases.mainWorkspaceMs)),mainHostSetupMedianMs:median(a.map(r=>r.preRuntime.mainHostSetupMs)),bootstrapJsMedianMs:median(a.map(r=>r.preRuntime.ipc.rows.find(v=>v.kind==='bootstrap').jsRoundTripMs))};}
+ const pairs=Array.from({length:5},(_,i)=>{const a=rows.find(r=>r.pair===i+1&&r.mode==='A'),b=rows.find(r=>r.pair===i+1&&r.mode==='B');return {pair:i+1,order:i%2===0?'AB':'BA',wholeReadyDifferenceMs:a.preRuntime.nativeWorkspaceToReadyMs-b.preRuntime.nativeWorkspaceToReadyMs,processReadyDifferenceMs:a.preRuntime.nativeReadyFromProcessMs-b.preRuntime.nativeReadyFromProcessMs,hostSetupA:a.preRuntime.mainHostSetupMs,hostSetupB:b.preRuntime.mainHostSetupMs};});
+ const diff=pairs.map(r=>r.wholeReadyDifferenceMs);
+ return {byMode,pairs,medianWholeReadyDifferenceMs:median(diff),positivePairs:diff.filter(x=>x>0).length,excludingFirstPairMedianMs:median(diff.slice(1)),wallToSampleExcluded:'post-ready negative checks'};
+}
+async function sample(exe,temp,mode,pair,aggregate=false,inlinePair=false,ipcBaseline=false,occlusionPair=false,wryTrace=false,postPair=false){
  const root=fs.mkdtempSync(path.join(temp,'dkds-top-benchmark-')),home=name=>{const p=path.join(root,name);fs.mkdirSync(p);return p;};
  const traceDir=home('trace');
  const spawnAt=Date.now();
@@ -300,7 +321,8 @@ async function sample(exe,temp,mode,pair,aggregate=false,inlinePair=false,ipcBas
     if(preRuntime.nativeResourceRuntimeMs!==null)throw Error('IPC inline baseline unexpectedly requested external runtime');
     if(IPC_NATIVE_MARKS.some(k=>!ipc.counts[k])||ipc.rows.some(row=>row.jsBeginMs===null||row.jsReplyMs===null||row.nativeAuthMs===null||row.nativeHandlerMs===null))throw Error('Incomplete IPC phase witness');
   }
-  if(wryTrace&&(wry.child.some(row=>!row.event.length||!row.prepared.length)||!wry.main.poll||!wry.main.routes['main-mode'].event.length||!wry.main.routes['main-mode'].prepared.length||!wry.main.routes['main-chrome'].event.length||!wry.main.stateMarks.entry.length))throw Error('Missing fixed Wry main/child dispatch witness');
+  if(postPair)verifyPostPair(mode,value,preRuntime,rawTrace);
+  if(wryTrace&&!postPair&&(wry.child.some(row=>!row.event.length||!row.prepared.length)||!wry.main.poll||!wry.main.routes['main-mode'].event.length||!wry.main.routes['main-mode'].prepared.length||!wry.main.routes['main-chrome'].event.length||!wry.main.stateMarks.entry.length))throw Error('Missing fixed Wry main/child dispatch witness');
   if(inlinePair&&mode==='B'&&preRuntime.nativeResourceRuntimeMs!==null)throw Error('Inline treatment unexpectedly requested native runtime asset');
   const memory=workingSet(proc.pid);
   let flagWitness=null;
@@ -360,7 +382,8 @@ async function main(){
  if(path.dirname(build).toLowerCase()!==temp.toLowerCase()||!/^dkds-top-benchmark-build-[a-f0-9]{32}$/i.test(path.basename(build))||
     path.relative(build,exe).toLowerCase()!==path.join('target','release','dkds-tauri-desktop.exe').toLowerCase())throw Error('Unexpected benchmark binary');
  const occlusionPair=process.argv.length===4&&process.argv[3]==='--occlusion-inline-pair';
- const wryTrace=process.argv.length===4&&process.argv[3]==='--wry-inline-baseline';
+ const postPair=process.argv.length===4&&process.argv[3]==='--post-message-inline-pair';
+ const wryTrace=postPair||process.argv.length===4&&process.argv[3]==='--wry-inline-baseline';
  const ipcBaseline=occlusionPair||wryTrace||process.argv.length===4&&process.argv[3]==='--ipc-inline-baseline';
  if(occlusionPair&&process.env.WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS)throw Error('Pre-existing WebView2 additional arguments; refuse mixed treatment');
  const aggregate=process.argv.length>=4&&!ipcBaseline,inlinePair=process.argv.length===5;
@@ -370,9 +393,10 @@ async function main(){
  // A is the unaltered phase benchmark; B is identical unless an explicit
  // separately compiled hosted aggregate binary is provided.
  for(let pair=1;pair<=5;pair++){
-  for(const mode of pair%2?['A','B']:['B','A'])rows.push(await sample(mode==='A'?exe:variant,temp,mode,pair,aggregate,inlinePair,ipcBaseline,occlusionPair,wryTrace));
+  for(const mode of pair%2?['A','B']:['B','A'])rows.push(await sample(mode==='A'?exe:variant,temp,mode,pair,aggregate,inlinePair,ipcBaseline,occlusionPair,wryTrace,postPair));
  }
  console.log('TOP_PHASE_MEDIANS '+JSON.stringify(summarize(rows)));
+ if(postPair){console.log('TOP_POST_MESSAGE_RESULTS '+JSON.stringify(postPairSummary(rows)));console.log('PASS five fresh matched authenticated Tauri transport pairs; actual native Ready/frame and post-ready negative checks. No production default.');return;}
  if(occlusionPair){
   const byMode={};
   for(const mode of ['A','B']){const subset=rows.filter(r=>r.mode===mode);byMode[mode]={wholeReadyMedianMs:median(subset.map(r=>r.preRuntime.nativeWorkspaceToReadyMs)),processToReadyMedianMs:median(subset.map(r=>r.preRuntime.nativeReadyFromProcessMs)),wallToSampleMedianMs:median(subset.map(r=>r.preRuntime.wallToSampleMs)),firstOpenFrameMedianMs:median(subset.map(r=>r.phases.firstOpenReadyFrameMs)),bootstrapJsMedianMs:median(subset.map(r=>r.preRuntime.ipc.rows.find(v=>v.kind==='bootstrap').jsRoundTripMs)),controllerVisible:subset.filter(r=>r.preRuntime.visibility.state.controller==='visible').length,foreground:subset.filter(r=>r.preRuntime.visibility.state.foreground==='yes').length};}
@@ -398,4 +422,4 @@ async function main(){
  console.log('PASS five paired fresh WebView profiles, fixed local pre-runtime resource/script timings, actual native Ready accepted + visible DOM frame witness; baseline variability only (no optimization, no OS reboot, no physical compositor proof).');
 }
 if(require.main===module)main().catch(err=>{console.error(err.message);process.exitCode=1;});
-module.exports={median,parseNativeTrace,parseMainTrace,parseResourceTrace,parseIpcTrace,derivePhases,summarize,verifyAggregateDelivery,partialFailureTrace,outputFingerprint,parseVisibilityTrace,validateFlagWitness,parseWryTrace};
+module.exports={median,parseNativeTrace,parseMainTrace,parseResourceTrace,parseIpcTrace,derivePhases,summarize,verifyAggregateDelivery,partialFailureTrace,outputFingerprint,parseVisibilityTrace,validateFlagWitness,parseWryTrace,verifyPostPair,postPairSummary};
