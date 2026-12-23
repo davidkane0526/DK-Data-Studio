@@ -2,7 +2,7 @@ use crate::{
     local_main,
     smb_files::{Entry, RemoteFile, Share},
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::{
     path::{Path, PathBuf},
     sync::{
@@ -58,6 +58,49 @@ pub struct Chosen {
     server: String,
     share: String,
     folder: String,
+}
+
+// A user-entered suggestion is only a native dialog starting location.
+// It never grants a Share and is never opened by the application itself.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SmbFolderHint {
+    server: String,
+    share: String,
+    #[serde(default)]
+    folder: String,
+}
+
+fn typed_hint_path(hint:&SmbFolderHint)->Result<PathBuf>{
+    let server=hint.server.as_str();
+    let valid_label=|label:&str| !label.is_empty()&&label.len()<=63
+        &&label.as_bytes().first().is_some_and(u8::is_ascii_alphanumeric)
+        &&label.as_bytes().last().is_some_and(u8::is_ascii_alphanumeric)
+        &&label.bytes().all(|b|b.is_ascii_alphanumeric()||b==b'-');
+    let numeric_ipv4=server.contains('.')&&server.bytes().all(|b|b.is_ascii_digit()||b==b'.');
+    if server.len()>253||!server.split('.').all(valid_label)
+        ||(numeric_ipv4&&server.parse::<std::net::Ipv4Addr>().is_err()){
+        return Err("请输入有效的 SMB 服务器名称或 IPv4 地址。".into());
+    }
+    fn ordinary_part(value:&str)->bool{
+        if !crate::smb_files::valid_part(value)||value.trim()!=value{return false;}
+        // Device aliases and IPC namespaces are not file-share hints.
+        let key=value.split('.').next().unwrap_or_default().trim_end().to_ascii_uppercase();
+        !matches!(key.as_str(),"CON"|"PRN"|"AUX"|"NUL"|"CONIN$"|"CONOUT$"|"CLOCK$"|"IPC$"|"PIPE"|"MAILSLOT")
+            && !((key.starts_with("COM")||key.starts_with("LPT"))&&key.get(3..).is_some_and(|tail|matches!(tail,"1"|"2"|"3"|"4"|"5"|"6"|"7"|"8"|"9"|"¹"|"²"|"³")))
+    }
+    if !ordinary_part(&hint.share)||hint.folder.len()>2048{
+        return Err("SMB 共享或目录名称无效。".into());
+    }
+    let mut path=format!(r"\\{}\{}",server,hint.share);
+    if !hint.folder.is_empty(){
+        let parts=hint.folder.split('/').collect::<Vec<_>>();
+        if parts.len()>64||parts.iter().any(|part|!ordinary_part(part)){
+            return Err("SMB 收藏目录包含无效路径部分。".into());
+        }
+        for part in parts{path.push('\\');path.push_str(part);}
+    }
+    Ok(PathBuf::from(path))
 }
 
 #[cfg(windows)]
@@ -265,6 +308,7 @@ pub async fn smb_pick_folder(
     app: AppHandle,
     window: WebviewWindow,
     smb: State<'_, SmbFiles>,
+    hint: Option<SmbFolderHint>,
 ) -> Result<Option<Chosen>> {
     #[cfg(all(windows,any(feature="top-ci",all(target_arch="x86_64",feature="official-hot-main"))))]
     let _connectivity_admission=crate::connectivity_hot_idle::hosted_admit(&window,crate::connectivity_hot_idle::Operation::Smb)?;
@@ -272,15 +316,12 @@ pub async fn smb_pick_folder(
     if !cfg!(windows) {
         return Err("系统 SMB 文件选择仅支持 Windows。".into());
     }
+    let suggested=hint.as_ref().map(typed_hint_path).transpose()?;
     let guard = smb.start()?;
     let page = smb.0.generation.load(Ordering::Acquire);
-    let Some(picked) = app
-        .dialog()
-        .file()
-        .set_parent(&window)
-        .set_title("选取 SMB 共享或映射网络目录")
-        .blocking_pick_folder()
-    else {
+    let dialog=app.dialog().file().set_parent(&window).set_title("选取 SMB 共享或映射网络目录");
+    let dialog=match suggested{Some(path)=>dialog.set_directory(path),None=>dialog};
+    let Some(picked) = dialog.blocking_pick_folder() else {
         return Ok(None);
     };
     let path = picked.into_path().map_err(|_| "无效的 SMB 共享位置。")?;
@@ -469,6 +510,20 @@ mod tests {
             assert_eq!(files[0].base64,"eCx5CjEsMgo=");
             assert!(share.read(vec!["../not-selected.csv".into()]).is_err());
         }
+        // Synthetic positive picker selection of the exact typed hint: use
+        // the actual SMB handle and same scoped read path. Construction alone grants nothing.
+        let fresh=SmbFiles::default();
+        let typed=typed_hint_path(&SmbFolderHint{server:expected.server.clone(),share:expected.share.clone(),folder:"OrdinalSample".into()}).unwrap();
+        assert!(fresh.current().is_err());
+        let (scoped,chosen)=open_picked(&typed).expect("Windows SMB/LanMan typed UNC selection");
+        assert_eq!(chosen.server,expected.server);
+        assert_eq!(chosen.share,expected.share);
+        assert_eq!(chosen.folder,"OrdinalSample");
+        assert!(scoped.list("").unwrap().iter().any(|e|e.name=="sample.csv"&&!e.directory));
+        assert_eq!(scoped.read(vec!["sample.csv".into()]).unwrap()[0].base64,"eCx5CjEsMgo=");
+        assert!(scoped.list("..").is_err());
+        assert!(scoped.read(vec!["../not-selected.csv".into()]).is_err());
+        println!("PASS SMB typed UNC loopback: explicit chosen path, verified SMB/LanMan read and no parent access.");
         // NTFS does not need a case policy change. Replay the real Windows
         // provider path with one ordinal change: this is not the chosen suffix.
         let canonical=resolve_mapped_network_path(&picked,drive.as_bytes()[0]).expect("native provider identity");
@@ -477,4 +532,32 @@ mod tests {
         println!("PASS SMB loopback: Windows reported SMB/LanMan, mapped uppercase/lowercase import and ordinal folder isolation.");
     }
 
+}
+
+#[cfg(test)]
+mod typed_hint_tests{
+    use super::*;
+    fn hint(server:&str,share:&str,folder:&str)->SmbFolderHint{
+        SmbFolderHint{server:server.into(),share:share.into(),folder:folder.into()}
+    }
+    #[test]
+    fn typed_unc_hint_is_pure_and_allows_host_ipv4_unicode_folder(){
+        assert_eq!(typed_hint_path(&hint("nas-01.local","Data","")).unwrap().to_string_lossy(),r"\\nas-01.local\Data");
+        assert_eq!(typed_hint_path(&hint("127.0.0.1","实验 数据","2026/扫描")).unwrap().to_string_lossy(),r"\\127.0.0.1\实验 数据\2026\扫描");
+        assert!(typed_hint_path(&hint("100-1-2-3.ipv6-literal.net","C$","folder")).is_ok());
+    }
+    #[test]
+    fn typed_hint_rejects_raw_unc_url_credentials_ads_device_names_traversal(){
+        for bad in ["",r"\\server",r"\\?\UNC", "http://nas", "user@nas", "nas:445", "nas/other", ".", "-nas", "nas.", "a..b","999.0.0.1","nas\0"]{
+            assert!(typed_hint_path(&hint(bad,"Data","")).is_err(),"{bad:?}");
+        }
+        for bad in ["", ".", "..", r"a\b", "a/b", "a:stream","a?","IPC$","pipe","mailslot","NUL","COM1","share."," share","share ","a\0"]{
+            assert!(typed_hint_path(&hint("nas",bad,"")).is_err(),"{bad:?}");
+        }
+        for bad in ["/root","root/","a//b","../x","a/../b","a/./b",r"a\b","a:stream","a/NUL","a/COM1","a/COM¹","NUL .txt","a\0"]{
+            assert!(typed_hint_path(&hint("nas","Data",bad)).is_err(),"{bad:?}");
+        }
+        assert!(serde_json::from_str::<SmbFolderHint>(r#"{"server":"nas","share":"Data","password":"secret"}"#).is_err());
+        assert!(serde_json::from_str::<SmbFolderHint>(r#"{"server":"nas","share":"Data"}"#).is_ok());
+    }
 }

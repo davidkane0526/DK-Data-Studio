@@ -42,7 +42,7 @@
     exchange:params=>window.DKDSTauriTcpHost?window.DKDSTauriTcpHost.exchange(params||{}):api('tcpExchange',params||{}),
     close:params=>window.DKDSTauriTcpHost?window.DKDSTauriTcpHost.close(params||{}):api('tcpClose',params||{})
   });
-  const smb=Object.freeze({nativePicker:!!window.DKDSTauriSmbHost,pickFolder:()=>api('smbPickFolder'),discover:()=>api('smbDiscover'),listShares:connection=>api('smbListShares',normalizeConnection(connection)),list:(connection,path='')=>api('smbList',{connection:normalizeConnection(connection),path:String(path||'')}),read:(connection,paths)=>api('smbRead',{connection:normalizeConnection(connection),paths:Array.isArray(paths)?paths:[]})});
+  const smb=Object.freeze({nativePicker:!!window.DKDSTauriSmbHost,pickFolder:hint=>hint==null?api('smbPickFolder'):api('smbPickFolder',hint),discover:()=>api('smbDiscover'),listShares:connection=>api('smbListShares',normalizeConnection(connection)),list:(connection,path='')=>api('smbList',{connection:normalizeConnection(connection),path:String(path||'')}),read:(connection,paths)=>api('smbRead',{connection:normalizeConnection(connection),paths:Array.isArray(paths)?paths:[]})});
   function loadMcpSettings(){try{return {enabled:false,token:'',...JSON.parse(localStorage.getItem(mcpSettingsKey)||'{}')};}catch{return {enabled:false,token:''};}}
   function saveMcpSettings(value={}){const current=loadMcpSettings(),token=String(value.token??current.token??'').replace(/[\r\n]/g,'');const next={...current,...value,token,enabled:!!value.enabled};localStorage.setItem(mcpSettingsKey,JSON.stringify(next));return next;}
   const mcp=Object.freeze({

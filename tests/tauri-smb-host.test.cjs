@@ -13,7 +13,7 @@ function setup({path='/src/index.html',hostname='tauri.localhost',agent='Windows
       if(name==='smb_pick_folder')return cancel?null:{server:'NAS',share:'实验',folder:'data'};
       return [];
     }}}};
-  vm.runInNewContext(source,{window});
+  vm.runInNewContext(source,{window,TextEncoder});
   return {host:window.DKDSTauriSmbHost,calls};
 }
 test('SMB browsing starts with a Windows folder pick and uses only scoped relative inputs',async()=>{
@@ -45,4 +45,37 @@ test('cancel, remote browser, activity windows and non-Windows do not acquire SM
     assert.ok(main.permissions.includes(permission));
     assert.ok(!child.permissions.includes(permission));
   }
+});
+
+test('typed UNC is only a dialog hint, no grant until positive Windows selection',async()=>{
+  const {host,calls}=setup();
+  const typed={server:'127.0.0.1',share:'实验 数据',folder:'2026/扫描'};
+  await assert.rejects(host.smbList({connection:typed,path:''}),/选取/);
+  assert.deepEqual(calls,[]);
+  await host.smbPickFolder(typed);
+  assert.deepEqual(calls,[['smb_pick_folder',{hint:typed}]]);
+  // The OS may choose a different authorized location; the hint is not granted.
+  await assert.rejects(host.smbRead({connection:typed,paths:['a.csv']}),/选取/);
+  await host.smbList({connection:{server:'NAS',share:'实验'},path:''});
+  assert.deepEqual(calls[1],['smb_list_folder',{path:''}]);
+});
+test('reject hostile or malformed hints before any native invocation',async()=>{
+ const {host,calls}=setup();
+ for(const server of ['', '\\\\?\\UNC','\\\\server','user@nas','nas:445','http://nas','nas/evil','nas.','a..b','999.0.0.1']){
+   await assert.rejects(host.smbPickFolder({server,share:'Data'}),/SMB/);
+ }
+ for(const share of ['', '.', '..','a/b','a\\b','a:secret','IPC$','pipe','NUL','share.','share ','COM¹']){
+   await assert.rejects(host.smbPickFolder({server:'nas',share}),/SMB/);
+ }
+ for(const folder of ['../x','a/../b','/root','a//b','a\\b','a:secret','a/NUL','a/COM¹','root/']){
+   await assert.rejects(host.smbPickFolder({server:'nas',share:'Data',folder}),/SMB/);
+ }
+ await assert.rejects(host.smbPickFolder({server:'nas',share:'Data',password:'should never cross IPC'}),/SMB/);
+ assert.deepEqual(calls,[]);
+});
+test('canceled typed chooser never grants hinted endpoint',async()=>{
+ const {host,calls}=setup({cancel:true}),hint={server:'NAS',share:'Data',folder:'x'};
+ assert.equal(await host.smbPickFolder(hint),null);
+ await assert.rejects(host.smbRead({connection:hint,paths:['a.csv']}),/选取/);
+ assert.deepEqual(calls,[['smb_pick_folder',{hint}]]);
 });

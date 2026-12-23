@@ -5,13 +5,32 @@
     !((hostname==='localhost'&&protocol==='tauri:')||
       (hostname==='tauri.localhost'&&['http:','https:'].includes(protocol))))return;
   let selected=null;
+  // Strict preflight only: no fetch, network discovery or grant by typing.
+  // Native validates the same hint before opening the OS folder chooser.
+  function checkedHint(value){
+    if(value==null)return null;
+    if(typeof value!=='object'||Array.isArray(value)||Object.keys(value).some(k=>!['server','share','folder'].includes(k)))throw Error('无效的 SMB 地址。');
+    const {server,share,folder=''}=value,labels=typeof server==='string'?server.split('.'):[];
+    const ipv4=typeof server==='string'&&server.includes('.')&&/^[0-9.]+$/.test(server);
+    if(!labels.length||server.length>253||labels.some(l=>!/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$/.test(l))||
+       (ipv4&&(labels.length!==4||labels.some(l=>! /^(?:0|[1-9]\d{0,2})$/.test(l)||Number(l)>255))))throw Error('请输入有效的 SMB 服务器名称或 IPv4 地址。');
+    const encoder=new TextEncoder();
+    const ordinary=part=>{
+      if(typeof part!=='string'||!part||part==='.'||part==='..'||part.trim()!==part||part.endsWith('.')||encoder.encode(part).length>255||/[\u0000-\u001f\u007f-\u009f\\/:*?"<>|]/u.test(part))return false;
+      const key=part.split('.')[0].trimEnd().toUpperCase();
+      return !/^(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|CLOCK\$|IPC\$|PIPE|MAILSLOT|(?:COM|LPT)[1-9¹²³])$/u.test(key);
+    };
+    if(!ordinary(share)||typeof folder!=='string'||encoder.encode(folder).length>2048||(folder&&(folder.split('/').length>64||folder.split('/').some(part=>!ordinary(part)))))throw Error('SMB 共享或目录名称无效。');
+    return {server,share,folder};
+  }
   const checked=connection=>{
-    if(!selected||connection.server.toLowerCase()!==selected.server.toLowerCase()||
+    if(!selected||typeof connection?.server!=='string'||typeof connection?.share!=='string'||connection.server.toLowerCase()!==selected.server.toLowerCase()||
       connection.share.toLowerCase()!==selected.share.toLowerCase())throw Error('请先使用 Windows 选取共享目录。');
   };
   const host=Object.freeze({
-    async smbPickFolder(){
-      const row=await invoke('smb_pick_folder');
+    async smbPickFolder(hint=null){
+      const suggestion=checkedHint(hint);
+      const row=await (suggestion?invoke('smb_pick_folder',{hint:suggestion}):invoke('smb_pick_folder'));
       if(row){
         if(![row.server,row.share,row.folder].every(field=>typeof field==='string')||!row.server||!row.share)
           throw Error('Windows 返回了无效的 SMB 位置。');
