@@ -1,4 +1,4 @@
-const { app, BrowserWindow, dialog, ipcMain, clipboard, Menu, shell, nativeTheme, session } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, clipboard, Menu, shell, nativeTheme, session, screen } = require('electron');
 const { safeStorage } = require('electron');
 const { LanUpdateClient } = require('./update-client');
 const {installOnlineUpdateIpc}=require('./main-modules/online-update-ipc');
@@ -30,6 +30,7 @@ const { createShutdownRuntime } = require('./main-modules/shutdown-runtime');
 const { installScreenCaptureIpc } = require('./main-modules/screen-capture-runtime');
 const {installFolderIpc}=require('./main-modules/data-folder-grants');
 const {collectRuntimeStatus}=require('./main-modules/runtime-status');
+const {initialMainWindowOptions}=require('./main-modules/initial-main-window-options');
 
 const DKDSProjectFormat = require('../src/core/project/format');
 require('../src/project-importers/compatibility-gateway').register(DKDSProjectFormat);
@@ -131,10 +132,7 @@ function dispatchMcpToRenderer(request){
 
 function createWindow() {
   const win = new BrowserWindow({
-    width: 1680,
-    height: 1040,
-    minWidth: 1200,
-    minHeight: 760,
+    ...initialMainWindowOptions(screen),
     frame: false,
     backgroundColor: nativeWindowBackground(),
     title: APP_NAME,
