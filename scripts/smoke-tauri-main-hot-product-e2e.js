@@ -72,6 +72,7 @@ try{
    const api=window.DKDSTauriPluginStageHost.officialDkts;
    await trace('before official signed Check');
    const checked=await bounded('official signed Check',()=>api.check(),25000);await trace('official Check result: '+JSON.stringify({hotUpdate:checked?.hotUpdate===true,installedVersion:checked?.installedVersion||null,version:checked?.version||null}));assert(checked.hotUpdate===true&&checked.installedVersion==='0.8.264'&&checked.version===proof.pendingVersion&&checked.sha256===proof.packageDigest,'Actual full-catalog product hot capability missing');
+   window.DKDSPlugins.events.on('plugin:official-hot-status',v=>{if(typeof v?.state==='string'&&typeof v?.version==='string')void invoke('trace',{message:'actual native status '+v.version+' '+v.state});});
    await trace('before official signed Install');
    const installed=await bounded('official signed Install',()=>api.install({version:checked.version,sha256:checked.sha256}),120000);await trace('official Install returned: '+JSON.stringify({hotPending:installed?.hotPending===true,requiresRestart:installed?.requiresRestart===true,pendingVersion:installed?.pendingVersion||null}));
    assert(installed.hotPending===true&&installed.requiresRestart===false&&installed.pendingVersion===proof.pendingVersion,'Actual signed product stage did not admit hot update');

@@ -303,3 +303,23 @@ test('actual restored native owner LAN projection waits for exact normalized bas
  app.mainHotUpdateStaged=true;assert.equal(window.__DKDSNativeIntakeRead(key,request),null);assert.equal(window.__DKDSNativeProjectScope(),null);
  app.mainHotUpdateStaged=false;app.activeProjectTabId='not-mounted';assert.equal(window.__DKDSNativeIntakeRead(key,request),null);assert.equal(reads,1);
 });
+
+test('preflight diagnostics identify finite audited owner or global freeze phase without expanding retries or holding old state',()=>{
+ for(const mode of ['data-center','unknown-plugin','global-freeze','global-lock','local-recheck']){
+  let locked=false,frozen=false,targetHeld=false,providerHeld=false,otherHeld=false,seq=0,verifies=0;
+  const target={hotUpdateReady:()=>true,commitHotUpdate:()=>true,publishHotUpdate:()=>true,rollbackHotUpdate:()=>true,prepareMainHotUpdatePreflight:o=>{targetHeld=true;return {ready:true,owner:o,preflightId:'target',verify:()=>targetHeld,release:()=>{targetHeld=false;return true;}};},prepareHotUpdate(){throw Error('must not reserve native');}};
+  const foundation={prepareMainHotUpdatePreflight:o=>{providerHeld=true;return {ready:true,owner:o,preflightId:'provider',verify:()=>providerHeld,release:()=>{providerHeld=false;return true;}};},prepareMainHotUpdate(){throw Error('must not reserve native');}};
+  const other={prepareMainHotUpdate:o=>{
+   if(mode==='data-center'||mode==='unknown-plugin')return {ready:false,reason:'private-draft-token'};
+   otherHeld=true;return {ready:true,owner:o,verify:()=>mode!=='local-recheck'||++verifies<2,release:()=>{otherHeld=false;return true;}};
+  }};
+  const rows=[{id:owner.pluginId,version:owner.version,definition:{},instance:target},{id:'builtin.connectivity-center',version:'1.2.12',definition:{},instance:foundation},{id:mode==='unknown-plugin'?'external.private-id':'builtin.data-center',version:'1',definition:{},instance:other}];
+  const ctl=createMain({readOwner:()=>owner,inspectActive:()=>rows,lock:()=>{if(mode==='global-lock')return null;locked=true;return()=>{locked=false;return true;};},freeze:()=>{if(mode==='global-freeze')return null;frozen=true;return()=>{frozen=false;};},capture:()=>{throw Error('no capture');},nonce:()=>String(++seq)});
+  const result=ctl.preflight(owner);assert.equal(result.ready,false);assert.equal(result.reason,'deferred-active');
+  const expected=mode==='data-center'||mode==='unknown-plugin'?'plugin-preflight':mode==='local-recheck'?'local-lease-recheck':mode;
+  assert.equal(result.deferPhase,expected);
+  assert.equal(result.blockedPluginId,mode==='data-center'||mode==='local-recheck'?'builtin.data-center':undefined);
+  assert.equal(result.targetRetryable,undefined);assert.equal(result.providerRetryable,undefined);assert.equal(result.retryAfterNativeAbort,undefined);
+  assert.equal(targetHeld||providerHeld||otherHeld||locked||frozen,false);
+ }
+});

@@ -84,6 +84,20 @@ if(process.argv[2]==='--prepare'){
    // Only the spawned isolated hosted fixture process, never a user app.
    if(child?.exitCode===null){try{child.kill();}catch{}}
    for(const file of [stdout,stderr,nativeTrace].filter(Boolean))if(fs.existsSync(file))process.stdout.write(fs.readFileSync(file,'utf8'));
+   if(failure){
+     try{
+       const folder=path.join(proof.qa,'official-product-proof-profile','official-dkts-plugin-v1'),selector=JSON.parse(fs.readFileSync(path.join(folder,'selected.json'),'utf8'));
+       const readVersion=record=>record?.index?JSON.parse(Buffer.from(record.index,'base64')).version:null;
+       console.log('PRODUCT_SELECTION_DIAGNOSTIC '+JSON.stringify({trial:selector.trial,selected:readVersion(selector.selected),previous:readVersion(selector.previous),watermark:readVersion(selector.watermark)}));
+     }catch{}
+     try{
+       const txRoot=path.join(proof.qa,'main-hot-transactions');
+       for(const ticket of fs.readdirSync(txRoot).filter(x=>/^[a-f0-9]{48}$/.test(x))){
+         const j=JSON.parse(fs.readFileSync(path.join(txRoot,ticket,'journal.json'),'utf8'));
+         console.log('PRODUCT_TRANSACTION_DIAGNOSTIC '+JSON.stringify({phase:j.phase,oldVersion:j.old?.version,pendingVersion:j.pending?.version,nativeAuthorityPublished:j.nativeAuthorityPublished,uiVisibilityAuthorized:j.uiVisibilityAuthorized,uiFinalizationAuthorized:j.uiFinalizationAuthorized,uiDeliveryAuthorized:j.uiDeliveryAuthorized,uiVisibleAcknowledged:j.uiVisibleAcknowledged,crashRecoveryPhase:j.crashRecovery?.phase}));
+       }
+     }catch{}
+   }
    cleanup(dir,failure);
  }
  })().catch(e=>{console.error(e);process.exitCode=1;});

@@ -1,5 +1,13 @@
 pub(crate) async fn rpc(app:AppHandle,w:WebviewWindow,operation:String,request:Value)->Result<Value,String>{
  scoped_window(&app,&w)?;let host=state(&app);
+ if let Some(stage)=match operation.as_str(){
+   "source"=>Some("official-hot-rpc-source"),"cancel-queued"=>Some("official-hot-rpc-cancel-queued"),"reserve"=>Some("official-hot-rpc-reserve"),
+   "abort-source"=>Some("official-hot-rpc-abort-source"),"source-witnesses"=>Some("official-hot-rpc-source-witnesses"),"checkpoint"=>Some("official-hot-rpc-checkpoint"),
+   "preview-ready"=>Some("official-hot-rpc-preview-ready"),"reload"=>Some("official-hot-rpc-reload"),"ready"=>Some("official-hot-rpc-ready"),
+   "commit-ack"=>Some("official-hot-rpc-commit-ack"),"publish-ack"=>Some("official-hot-rpc-publish-ack"),"ui-release-ack"=>Some("official-hot-rpc-ui-release-ack"),
+   "ui-visibility-authorize"=>Some("official-hot-rpc-visibility-authorize"),"ui-finalized-authorize"=>Some("official-hot-rpc-finalized-authorize"),
+   "ui-reveal-authorize"=>Some("official-hot-rpc-reveal-authorize"),"ui-delivery-ack"=>Some("official-hot-rpc-delivery-ack"),"rollback"=>Some("official-hot-rpc-rollback"),_=>None
+ }{crate::startup_trace::mark(stage);}
  match operation.as_str(){
   "query"=>{
     if crate::lan_project_native::selected()&&!crate::lan_project_native::hot_document_attested(&app){return Err("Native project-sharing document not attested".into());}
@@ -33,6 +41,11 @@ pub(crate) async fn rpc(app:AppHandle,w:WebviewWindow,operation:String,request:V
     if j.phase==Phase::RollingBack{if let Some(old)=a.rollback.as_ref(){if exact(a,&w,old){return descriptor(a,old,"rollback");}}}
     Err("Native official bootstrap owner stale".into())
   },
+  "cancel-queued"=>{
+    let token=request["token"].as_str().ok_or("Native queued approval token absent")?;
+    let reason=match request["reason"].as_str(){Some("owner-changed")=>Reason::OwnerChanged,Some("unknown-resource-scope")=>Reason::UnknownResourceScope,_=>return Err("Native queued delivery reason refused".into())};
+    Ok(json!(cancel_queued_delivery(&app,&w,token,reason)?))
+  },
   "source"=>{
     let url=normal_url(&w)?;let g=generation(&app)?;let selected=selected(&app)?;
     let supplied:CoreScope=serde_json::from_value(request["scope"].clone()).map_err(error)?;
@@ -50,10 +63,13 @@ pub(crate) async fn rpc(app:AppHandle,w:WebviewWindow,operation:String,request:V
     if let Some(reason)=deferred{row.queued=None;let v=row.status.defer(a,reason)?;drop(row);emit_status(&app,&v);return Ok(Value::Null);}
     let source=row.query.live.source_scope(g,&url,&selected.version,&supplied.project_id,&supplied.tab_id,&supplied.activity_id)?;
     if source!=queued.source{return Err("Native exact queued owner generation changed".into());}
+    crate::startup_trace::mark("official-hot-native-signed-pin-start");
     let pin=pin_main_hot(&app,&w,&a.version,&a.package_digest)?;
+    crate::startup_trace::mark("official-hot-native-signed-pin-ready");
     if pin.old_version()!=a.owner.version||pin.old_digest()!=a.old_digest{return Err("Native signed pending/source identity differs".into());}
     let docs=NativeDocuments::new(a.owner.clone(),g,&url)?;
     row.queued=None;row.source=Some(Source{queued:queued.clone(),pin,docs,witness:None,lease:None,pair:None});
+    crate::startup_trace::mark("official-hot-native-source-ready");
     Ok(json!({"owner":a.owner}))
   },
   "reserve"=>{
@@ -91,6 +107,24 @@ pub(crate) async fn rpc(app:AppHandle,w:WebviewWindow,operation:String,request:V
   "abort-source"=>{
     let _url=normal_url(&w)?;let g=generation(&app)?;
     let owner:MainOwner=serde_json::from_value(request["owner"].clone()).map_err(error)?;
+    // Diagnostic-only fixed labels. Never grant, retry or alter authority
+    // on this separate renderer-reported diagnostic object.
+    if let Some(d)=request["diagnostic"].as_object(){
+      if let Some(stage)=match d.get("phase").and_then(Value::as_str){Some("preflight")=>Some("official-hot-local-preflight-refused"),Some("prepare")=>Some("official-hot-local-prepare-refused"),Some("checkpoint")=>Some("official-hot-local-checkpoint-refused"),_=>None}{crate::startup_trace::mark(stage);}
+      if let Some(stage)=match d.get("deferPhase").and_then(Value::as_str){Some("target-preflight")=>Some("official-hot-defer-target-preflight"),Some("connectivity-preflight")=>Some("official-hot-defer-connectivity-preflight"),Some("plugin-preflight")=>Some("official-hot-defer-plugin-preflight"),Some("scope-recheck")=>Some("official-hot-defer-scope-recheck"),Some("local-lease-recheck")=>Some("official-hot-defer-local-lease-recheck"),Some("global-lock")=>Some("official-hot-defer-global-lock"),Some("global-freeze")=>Some("official-hot-defer-global-freeze"),Some("native-upgrade")=>Some("official-hot-defer-native-upgrade"),Some("source-recheck")=>Some("official-hot-defer-source-recheck"),_=>None}{crate::startup_trace::mark(stage);}
+      if let Some(stage)=match d.get("blockedPluginId").and_then(Value::as_str){
+       Some("com.dkts.keithley-4200")=>Some("official-hot-blocked-dkts"),Some("builtin.connectivity-center")=>Some("official-hot-blocked-connectivity"),Some("builtin.status-monitor")=>Some("official-hot-blocked-status-monitor"),
+       Some("builtin.data-center")=>Some("official-hot-blocked-data-center"),Some("builtin.workspace-safeguards")=>Some("official-hot-blocked-workspace-safeguards"),Some("builtin.shell-navigation")=>Some("official-hot-blocked-shell-navigation"),Some("builtin.scientific-data-contracts")=>Some("official-hot-blocked-scientific-data"),
+       Some("com.dkds.theme.aurora-pop")=>Some("official-hot-blocked-aurora-pop"),Some("com.dkds.theme.liquid-glass")=>Some("official-hot-blocked-liquid-glass"),Some("builtin.flexible-import")=>Some("official-hot-blocked-flexible-import"),
+       Some("builtin.pulse-import")=>Some("official-hot-blocked-pulse-import"),Some("builtin.resonance-detector-robust")=>Some("official-hot-blocked-resonance-detector"),Some("builtin.standard-transport-algorithms")=>Some("official-hot-blocked-transport-algorithms"),
+       Some("builtin.resonance-workbench")=>Some("official-hot-blocked-resonance-workbench"),Some("builtin.ter-analysis")=>Some("official-hot-blocked-ter-analysis"),Some("builtin.pulse-analysis")=>Some("official-hot-blocked-pulse-analysis"),
+       Some("com.dkds.tools.pulse-sampler")=>Some("official-hot-blocked-pulse-sampler"),Some("com.dkds.transfer-vth-lab")=>Some("official-hot-blocked-transfer-vth"),_=>None}{crate::startup_trace::mark(stage);}
+      if let Some(stage)=match d.get("targetReason").and_then(Value::as_str){
+       Some("RECOVERY_LOADING")=>Some("official-hot-dkts-recovery-loading"),Some("RECOVERY_WRITE_PENDING")=>Some("official-hot-dkts-recovery-write"),Some("RECOVERY_JOURNAL_PENDING")=>Some("official-hot-dkts-recovery-journal"),
+       Some("RUNTIME_BUSY")=>Some("official-hot-dkts-runtime-busy"),Some("INSTRUMENT_UI_BUSY")=>Some("official-hot-dkts-instrument-ui-busy"),Some("DIRTY_DRAFT"|"FOCUSED_EDIT"|"UNDO_HISTORY"|"EDITOR_TRANSACTION")=>Some("official-hot-dkts-edit-held"),
+       Some("AI_SESSION")=>Some("official-hot-dkts-ai-session"),Some("UNARCHIVED_RUN")=>Some("official-hot-dkts-unarchived-run"),Some("RECOVERY_PENDING_OTHER_PROJECT"|"RECOVERY_FAILED"|"RECOVERY_UNAVAILABLE"|"OWNER_SCOPE")=>Some("official-hot-dkts-scope-unavailable"),_=>None}{crate::startup_trace::mark(stage);}
+      if let Some(stage)=match d.get("providerReason").and_then(Value::as_str){Some("STATUS_POLL_INFLIGHT")=>Some("official-hot-status-poll-inflight"),Some("local-operations-in-flight")=>Some("official-hot-provider-operations-inflight"),Some("local-callbacks-pending")=>Some("official-hot-provider-callbacks-pending"),_=>None}{crate::startup_trace::mark(stage);}
+    }
     let reason=match request["reason"].as_str(){Some("local-unsupported")=>Reason::LocalUnsupported,Some("native-resources-busy")=>Reason::NativeResourcesBusy,
        Some("local-active")=>Reason::LocalActive,_=>Reason::Reconciliation};
     let mut row=host.row.lock().map_err(|_|"Native official hot state unavailable")?;
@@ -113,6 +147,7 @@ pub(crate) async fn rpc(app:AppHandle,w:WebviewWindow,operation:String,request:V
        if let Some(witness)=s.witness.as_ref(){s.abort(&app)?;let witness=witness.clone();row.query.live.defer(&owner,&witness,app.state::<Gate>().inner())?;}
        row.source=None;let next_token=next.as_ref().map(|q|q.token.clone());row.queued=next;
        let view=row.status.defer(&approval,reason)?;drop(row);emit_status(&app,&view);
+       if let Some(token)=next_token.as_ref(){watch_queued_delivery(&w,token.clone());}
        return Ok(if let Some(next)=next_token{json!({"released":true,"retryToken":next})}else{json!(true)})
     }
     let Inner{query,status,active,..}=&mut *row;let a=active.as_mut().ok_or("Native hot source absent")?;

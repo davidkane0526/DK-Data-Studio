@@ -85,12 +85,17 @@ async function reportReady(receipt){
 }
 function resetSource(){sourceConnection=null;sourceAccepted=null;sourceLeaseId=null;sourceOutcome=null;connectivityWitness=null;connectivityOutcome=null;}
 async function apply(token){
- if(applyRunning||typeof token!=='string'||!ownerController||bootstrap&&!uiDelivered)return;
+ if(applyRunning||typeof token!=='string'||!token)return;
+ // Exact native token, no owner/session/lease yet. Clearing this finite
+ // queued delivery cannot cancel an active or previously started apply.
+ const cancelQueued=reason=>rpc('cancel-queued',{token,reason}).catch(()=>false);
+ if(!ownerController||bootstrap&&!uiDelivered){await cancelQueued('owner-changed');return;}
  applyRunning=true;resetSource();
- let owner=null,preflight=null,lease=null,navRequested=false;
- const abort=async(reason,retry)=>{
+ let owner=null,preflight=null,lease=null,navRequested=false,phase='source',detail=null;
+ const diagnostic=(p,row)=>({phase:p,...(row?.deferPhase?{deferPhase:row.deferPhase}:{}),...(row?.blockedPluginId?{blockedPluginId:row.blockedPluginId}:{}),...(row?.targetReason?{targetReason:row.targetReason}:{}),...(row?.providerReason?{providerReason:row.providerReason}:{})});
+ const abort=async(reason,retry,details)=>{
    if(!owner)return;
-   const result=await rpc('abort-source',{token,owner,reason,...(retry?{retry}:{})});
+   const result=await rpc('abort-source',{token,owner,reason,...(retry?{retry}:{}),...(details?{diagnostic:details}:{})});
    if(result!==true&&result?.released!==true)throw Error('Exact native old owner release failed.');
    sourceOutcome='abort';connectivityOutcome='abort';
    const released=dispatch(owner,()=>lease?.leaseId?ownerController.release({owner,leaseId:lease.leaseId}):preflight?.preflightId?ownerController.cancelPreflight({owner,preflightId:preflight.preflightId}):{state:'released'});
@@ -98,33 +103,33 @@ async function apply(token){
    if(typeof result?.retryToken==='string'&&result.retryToken)setTimeout(()=>void apply(result.retryToken),750);
  };
  try{
-   const scope=ownerController.currentScope?.();if(!scope)return;
-   const source=await rpc('source',{token,scope});if(!source)return;
+   const scope=ownerController.currentScope?.();if(!scope){await cancelQueued('owner-changed');return;}
+   const source=await rpc('source',{token,scope});if(!source){await cancelQueued('owner-changed');return;}
    owner=source.owner;
    if(!owner||owner.projectId!==scope.projectId||owner.tabId!==scope.tabId||owner.activityId!==scope.activityId||owner.pluginId!==scope.pluginId||owner.version!==scope.version)throw Error('Native official exact source differs.');
    const session=await window.DKDSCapabilities.invoke('network.tcp.interactive','current',{});
    // Local authenticated preflight MUST happen before any native provider
    // reservation; active work between exchanges remains entirely admitted.
-   preflight=dispatch(owner,()=>ownerController.preflight(owner));
+   phase='preflight';preflight=dispatch(owner,()=>ownerController.preflight(owner));detail=diagnostic(phase,preflight);
    if(preflight?.ready!==true||!same(preflight.owner,owner)||typeof preflight.preflightId!=='string'||!preflight.preflightId){
       const unsupported=['local-preflight-unsupported','old-target-rollback-unsupported','cooperative-lease-unsupported','target-not-active'].includes(preflight?.reason);
       const retry=!session&&!unsupported&&preflight?.state!=='reconcile-required'?{targetReason:preflight?.targetReason,targetRetryable:preflight?.targetRetryable,providerId:preflight?.providerId,providerReason:preflight?.providerReason,providerRetryable:preflight?.providerRetryable}:null;
-      await abort(unsupported?'local-unsupported':'local-active',retry);return;
+      await abort(unsupported?'local-unsupported':'local-active',retry,detail);return;
    }
-   let native;
+   phase='reserve';detail=null;let native;
    try{native=await rpc('reserve',{token,owner,preflightId:preflight.preflightId,...(session?{session}:{})});}
    catch{await abort('native-resources-busy');return;}
    if(native?.deferred===true){await abort('native-resources-busy');return;}
    if(!same(native?.owner,owner)||!native.connectivityWitness){await abort('native-resources-busy');return;}
    connectivityWitness=clone(native.connectivityWitness);
    if(native.connectionProof){sourceConnection=clone(native.connectionProof);sourceLeaseId=sourceConnection.leaseId;if(!sourceLeaseId)throw Error('Native exact source socket lease missing.');}
-   lease=dispatch(owner,()=>ownerController.prepare(owner,{preflightId:preflight.preflightId}));
-   if(!lease?.ready||!same(lease.owner,owner)){await abort('local-active');return;}
+   phase='prepare';lease=dispatch(owner,()=>ownerController.prepare(owner,{preflightId:preflight.preflightId}));detail=diagnostic(phase,lease);
+   if(!lease?.ready||!same(lease.owner,owner)){await abort('local-active',null,detail);return;}
    if(sourceConnection){
      if(!lease.connectionAdoption||!lease.connectivityAdoption||await rpc('source-witnesses',{token,target:lease.connectionAdoption,provider:lease.connectivityAdoption})!==true)throw Error('Native paired source witness refused.');
      sourceAccepted=clone(lease.connectionAdoption);
    }else if(lease.connectionAdoption||lease.connectivityAdoption)throw Error('Unexpected native source connection witness.');
-   const args={owner,leaseId:lease.leaseId},checkpoint=dispatch(owner,()=>ownerController.checkpoint(args));
+   phase='checkpoint';detail=diagnostic(phase,null);const args={owner,leaseId:lease.leaseId},checkpoint=dispatch(owner,()=>ownerController.checkpoint(args));
    // Existing bounded transaction format; oversized actual workspace defers
    // rather than truncating raw data (streamed native checkpoint follows).
    if(new TextEncoder().encode(JSON.stringify(checkpoint.snapshot)).length>16*1024*1024){await abort('local-unsupported');return;}
@@ -137,7 +142,8 @@ async function apply(token){
    // never asked to stop or disconnect an instrument to admit the update.
    navRequested=true;await rpc('reload',{...proof,token,verified:true});
  }catch{
-   if(owner){try{await abort(navRequested?'reconciliation':'local-active');}catch{}}
+   if(owner){try{await abort(navRequested?'reconciliation':'local-active',null,detail||diagnostic(phase,null));}catch{}}
+   else await cancelQueued('unknown-resource-scope');
  }finally{applyRunning=false;}
 }
 function sourceCurrent(scope){return sourceConnection&&currentOwner&&scope?.role==='source'&&same(scope.owner,currentOwner);}

@@ -8,6 +8,9 @@ const providerReasons=new Set(['local-admission-held-or-staged','local-operation
 // Only the official DKTS target's bounded refusal codes are forwarded.
 // Do not forward plugin-provided text, draft/measurement contents or identifiers.
 const targetReasons=new Set(['OWNER_SCOPE','RECOVERY_UNAVAILABLE','RECOVERY_FAILED','RECOVERY_LOADING','RECOVERY_PENDING_OTHER_PROJECT','RECOVERY_WRITE_PENDING','RECOVERY_JOURNAL_PENDING','UNARCHIVED_RUN','AI_SESSION','EDITOR_TRANSACTION','UNDO_HISTORY','INSTRUMENT_UI_BUSY','DIRTY_DRAFT','FOCUSED_EDIT','RUNTIME_BUSY']);
+// Public diagnostic IDs only for the audited built-in owners and official
+// target. Never reflect arbitrary extension IDs, raw values or error details.
+const diagnosticOwners=new Set(['com.dkts.keithley-4200','builtin.connectivity-center','builtin.status-monitor','builtin.data-center','builtin.workspace-safeguards','builtin.shell-navigation','builtin.scientific-data-contracts','com.dkds.theme.aurora-pop','com.dkds.theme.liquid-glass','builtin.flexible-import','builtin.pulse-import','builtin.resonance-detector-robust','builtin.standard-transport-algorithms','builtin.resonance-workbench','builtin.ter-analysis','builtin.pulse-analysis','com.dkds.tools.pulse-sampler','com.dkds.transfer-vth-lab']);
 const transientProviderReasons=new Set(['local-operations-in-flight','local-callbacks-pending']);
 const transientTargetReasons=new Set(['RECOVERY_LOADING','RECOVERY_WRITE_PENDING','RECOVERY_JOURNAL_PENDING','INSTRUMENT_UI_BUSY','RUNTIME_BUSY']);
 const scopeKeys=['pluginId','version','projectId','tabId','activityId'];
@@ -49,7 +52,7 @@ function create({readOwner,readScope,inspectActive,lock,freeze,capture,nonce,ver
   }catch{return no('main-support-unavailable');}
  }
  function createRow(owner,activeRows,phase){
-  return {owner:Object.freeze({...owner}),phase,leaseId:phase==='preflight'?null:nonce(),preflightId:phase==='preflight'?nonce():null,activeRows,releases:[],slots:new Map(),checkpoint:null,connection:null,privateConnectionRequested:false,verifiers:[],connectivityWitness:null,connectivityAdoption:null,providerReason:null,providerId:null,targetReason:null,blockedPluginId:null};
+  return {owner:Object.freeze({...owner}),phase,leaseId:phase==='preflight'?null:nonce(),preflightId:phase==='preflight'?nonce():null,activeRows,releases:[],slots:new Map(),checkpoint:null,connection:null,privateConnectionRequested:false,verifiers:[],connectivityWitness:null,connectivityAdoption:null,providerReason:null,providerId:null,targetReason:null,blockedPluginId:null,deferPhase:null};
  }
  function releaseSteps(row){
   while(row.releases.length){
@@ -59,16 +62,18 @@ function create({readOwner,readScope,inspectActive,lock,freeze,capture,nonce,ver
   last={owner:row.owner,leaseId:row.leaseId,preflightId:row.phase==='preflight'?row.preflightId:null};held=null;return {state:'released'};
  }
  function acquireGlobal(row){
+  row.deferPhase='global-lock';row.blockedPluginId=null;
   const unlock=lock();if(typeof unlock!=='function')return false;
   // Put global gate last in LIFO release, even when local preflight leases
   // were acquired first. A failed provider release keeps the renderer held.
   row.releases.unshift(unlock);
+  row.deferPhase='global-freeze';
   const releaseUi=sync(freeze(row.owner));if(typeof releaseUi!=='function')throw Error('Main UI cannot be frozen.');
   row.releases.splice(1,0,()=>{releaseUi();});return true;
  }
  function refused(row,runtime,lease){
   const official=officialTarget(row,runtime);
-  if(official||runtime.id==='builtin.connectivity-center'||runtime.id==='builtin.status-monitor')row.blockedPluginId=runtime.id;
+  row.blockedPluginId=diagnosticOwners.has(runtime.id)?runtime.id:null;
   if(lease?.ready===false){
    if(runtime.id==='builtin.connectivity-center'&&providerReasons.has(lease.reason)){row.providerId=runtime.id;row.providerReason=lease.reason;}
    if(runtime.id==='builtin.status-monitor'&&lease.reason==='STATUS_POLL_INFLIGHT'){row.providerId=runtime.id;row.providerReason=lease.reason;}
@@ -103,7 +108,7 @@ function create({readOwner,readScope,inspectActive,lock,freeze,capture,nonce,ver
   const released=result.state==='released',noPrivateConnection=!nativeReserved&&!row.privateConnectionRequested&&!row.connectivityWitness?.counts?.tcpSessions;
   const retryTarget=noPrivateConnection&&transientTargetReasons.has(row.targetReason);
   const retryProvider=noPrivateConnection&&((row.providerId==='builtin.connectivity-center'&&transientProviderReasons.has(row.providerReason))||(row.providerId==='builtin.status-monitor'&&row.providerReason==='STATUS_POLL_INFLIGHT'));
-  const fields={...(row.blockedPluginId?{blockedPluginId:row.blockedPluginId}:{}),...(row.providerReason?{providerId:row.providerId,providerReason:row.providerReason,providerRetryable:released&&retryProvider}:{}),...(row.targetReason?{targetReason:row.targetReason,targetRetryable:released&&retryTarget}:{}),
+  const fields={...(row.deferPhase?{deferPhase:row.deferPhase}:{}),...(row.blockedPluginId?{blockedPluginId:row.blockedPluginId}:{}),...(row.providerReason?{providerId:row.providerId,providerReason:row.providerReason,providerRetryable:released&&retryProvider}:{}),...(row.targetReason?{targetReason:row.targetReason,targetRetryable:released&&retryTarget}:{}),
    ...(!released&&(retryProvider||retryTarget)&&row.phase!=='preflight'?{retryAfterNativeAbort:true}:{})};
   const message=row.privateConnectionRequested?'Private connection adoption deferred.':String(error);
   return released?{ready:false,reason:'deferred-active',...fields,error:message}:{ready:false,owner:row.owner,...(row.phase==='preflight'?{preflightId:row.preflightId}:{leaseId:row.leaseId}),...fields,...result};
@@ -113,9 +118,16 @@ function create({readOwner,readScope,inspectActive,lock,freeze,capture,nonce,ver
   return same(readOwner(),row.owner)&&scopeCurrent(row.owner)&&now.length===row.activeRows.length&&now.every((item,i)=>item.id===row.activeRows[i].id&&item.instance===row.activeRows[i].instance&&item.definition===row.activeRows[i].definition&&item.version===row.activeRows[i].version);
  }
  function preflightCurrent(row){
-  return currentRows(row)&&row.activeRows.every(runtime=>{
-   const slot=row.slots.get(runtime.id);return !!slot&&(!slot.twoPhase||typeof slot.lease.verify==='function')&&(!slot.lease.verify||safeVerify(()=>slot.lease.verify()));
-  });
+  row.deferPhase='scope-recheck';row.blockedPluginId=null;
+  if(!currentRows(row))return false;
+  row.deferPhase='local-lease-recheck';
+  for(const runtime of row.activeRows){
+   const slot=row.slots.get(runtime.id);
+   if(!slot||slot.twoPhase&&typeof slot.lease.verify!=='function'||slot.lease.verify&&!safeVerify(()=>slot.lease.verify())){
+    row.blockedPluginId=diagnosticOwners.has(runtime.id)?runtime.id:null;return false;
+   }
+  }
+  return true;
  }
  // Local synchronous start inhibition only. The target is checked FIRST,
  // before any global project gate or provider admission is closed. An active
@@ -132,6 +144,8 @@ function create({readOwner,readScope,inspectActive,lock,freeze,capture,nonce,ver
   try{
    for(const runtime of [target,...rows.filter(item=>item!==target)]){
     const request=requestFor(row,runtime),twoPhase=runtime===target||runtime===connectivity;
+    row.deferPhase=runtime===target?'target-preflight':runtime===connectivity?'connectivity-preflight':'plugin-preflight';
+    row.blockedPluginId=diagnosticOwners.has(runtime.id)?runtime.id:null;
     const hook=twoPhase?runtime.instance.prepareMainHotUpdatePreflight:normalHook(row,runtime);
     if(typeof hook!=='function')throw Error('Main plugin lacks cooperative preflight: '+runtime.id);
     const lease=callHook(row,runtime,hook,twoPhase?[request,{targetOwner:row.owner}]:[request]);
@@ -152,6 +166,7 @@ function create({readOwner,readScope,inspectActive,lock,freeze,capture,nonce,ver
   return releaseSteps(held);
  }
  function finishPrepared(row){
+  row.deferPhase='source-recheck';row.blockedPluginId=null;
   if(!stillCurrent(row))throw Error('Main owner changed.');
   row.phase='prepared';
   return {ready:true,owner:row.owner,leaseId:row.leaseId,...(row.connection?{connectionAdoption:row.connection.copy()}:{}),...(row.connectivityAdoption?{connectivityAdoption:JSON.parse(JSON.stringify(row.connectivityAdoption))}:{})};
@@ -165,6 +180,7 @@ function create({readOwner,readScope,inspectActive,lock,freeze,capture,nonce,ver
    if(!preflightCurrent(row))throw Error('Main local preflight proof changed.');
    for(const runtime of row.activeRows){
     const slot=row.slots.get(runtime.id),request=slot.request,original=slot.lease;
+    row.deferPhase='native-upgrade';row.blockedPluginId=diagnosticOwners.has(runtime.id)?runtime.id:null;
     if(!slot.twoPhase){acceptNativeLease(row,runtime,request,original);continue;}
     const hook=normalHook(row,runtime);if(typeof hook!=='function')throw Error('Main native upgrade hook missing.');
     const lease=callHook(row,runtime,hook,[request,original.preflightId]);
@@ -192,6 +208,7 @@ function create({readOwner,readScope,inspectActive,lock,freeze,capture,nonce,ver
    if(!acquireGlobal(row)){releaseSteps(row);return {ready:false,reason:'main-lifecycle-busy'};}
    for(const runtime of rows){
     const request=requestFor(row,runtime),hook=normalHook(row,runtime);
+    row.deferPhase='native-upgrade';row.blockedPluginId=diagnosticOwners.has(runtime.id)?runtime.id:null;
     if(typeof hook!=='function')throw Error('Main plugin lacks cooperative lease: '+runtime.id);
     const lease=callHook(row,runtime,hook,[request]);
     if(typeof lease?.release==='function')releaseSlot(row,runtime,lease);

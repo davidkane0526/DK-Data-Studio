@@ -47,3 +47,40 @@ test('ordinary startup finalization failure never persists terminal visible ACK 
 test('actual ordinary startup delivery failure leaves native final authorization but no terminal visibility ack or reveal',async()=>{const c=context({fail:'deliver-visible'});await c.bridge.getMainHotUpdateBootstrap();c.configure();assert.equal(await c.bridge.reportMainHotUpdateReady({owner}),false);assert.ok(c.calls.includes('ui-reveal-authorize'));assert.ok(c.calls.includes('ui-visible-failure'));assert.ok(!c.calls.includes('ui-delivery-ack'));assert.ok(!c.calls.includes('reveal'));});
 
 test('shipping native-project-sharing base query survives one-use hot nonce normalization',async()=>{const c=context({shipping:true});await c.bridge.getMainHotUpdateBootstrap();c.configure();assert.equal(await c.bridge.reportMainHotUpdateReady({owner}),true);assert.equal(c.state.url,'/src/index.html?dkdsNativeOwner=1');});
+
+function queuedContext({scope=null,sourceReply=null,sourceError=false,preflightReply=null,configure=true}={}){
+ const calls=[];let resolveSource;
+ const sourceWait=sourceReply==='pending'?new Promise(resolve=>{resolveSource=resolve;}):null;
+ const invoke=async(name,{operation,request})=>{assert.equal(name,'official_main_hot_rpc');calls.push({operation,request});
+   if(operation==='source'){if(sourceError)throw Error('source failed before owner');if(sourceWait)return sourceWait;return sourceReply;}
+   if(operation==='cancel-queued'||operation==='abort-source')return true;
+   throw Error('Unexpected native queued operation: '+operation);
+ };
+ const window={__TAURI__:{core:{invoke},window:{getCurrentWindow:()=>({label:'main'})}},DKDSPlugins:{events:{emit(){}}},DKDSCapabilities:{invoke:async()=>null}};
+ vm.runInNewContext(source,{window,location:{search:'',pathname:'/src/index.html'},history:{},URLSearchParams,TextEncoder,queueMicrotask,setTimeout});
+ let bridge=window.DKDSTauriMainHotUpdateHost;
+ if(configure)bridge.configureMainHotUpdateOwner({currentScope:()=>scope,preflight:()=>preflightReply,cancelPreflight:()=>({state:'released'})});
+ return {bridge,calls,resolveSource};
+}
+async function waitCalls(c,n){const deadline=Date.now()+1000;while(c.calls.length<n&&Date.now()<deadline)await new Promise(resolve=>setTimeout(resolve,5));assert.equal(c.calls.length,n);}
+const queuedScope={pluginId:before.pluginId,version:before.version,projectId:before.projectId,tabId:before.tabId,activityId:before.activityId};
+test('undelivered exact queued approval defers when owner controller or current source scope is unavailable',async()=>{
+ for(const config of [{configure:false},{scope:null}]){
+   const c=queuedContext(config);c.bridge.acceptNativeApply('old-token');await waitCalls(c,1);
+   assert.equal(c.calls[0].operation,'cancel-queued');assert.equal(c.calls[0].request.token,'old-token');assert.equal(c.calls[0].request.reason,'owner-changed');
+ }
+});
+test('source rejection before owner assignment cannot leave queued hotPending forever',async()=>{
+ const c=queuedContext({scope:queuedScope,sourceError:true});c.bridge.acceptNativeApply('source-token');await waitCalls(c,2);
+ assert.deepEqual(c.calls.map(x=>x.operation),['source','cancel-queued']);assert.equal(c.calls[1].request.token,'source-token');assert.equal(c.calls[1].request.reason,'unknown-resource-scope');
+});
+test('duplicate native delivery cannot cancel an already running apply; null native source only closes same queued token',async()=>{
+ const c=queuedContext({scope:queuedScope,sourceReply:'pending'});c.bridge.acceptNativeApply('first');await waitCalls(c,1);
+ c.bridge.acceptNativeApply('duplicate');await new Promise(resolve=>setTimeout(resolve,25));assert.equal(c.calls.length,1);
+ c.resolveSource(null);await waitCalls(c,2);assert.deepEqual(c.calls.map(x=>x.operation),['source','cancel-queued']);assert.equal(c.calls[1].request.token,'first');
+});
+test('once exact native source returned, local preflight refusal uses source abort not queued cancellation or reserve',async()=>{
+ const c=queuedContext({scope:queuedScope,sourceReply:{owner:before},preflightReply:{ready:false,reason:'deferred-active',blockedPluginId:'builtin.status-monitor',providerId:'builtin.status-monitor',providerReason:'STATUS_POLL_INFLIGHT',providerRetryable:true}});
+ c.bridge.acceptNativeApply('source-owned');await waitCalls(c,2);
+ assert.deepEqual(c.calls.map(x=>x.operation),['source','abort-source']);const request=c.calls[1].request;assert.equal(request.token,'source-owned');assert.equal(request.owner.sessionId,before.sessionId);assert.equal(request.reason,'local-active');assert.equal(request.diagnostic.phase,'preflight');assert.equal(request.diagnostic.blockedPluginId,'builtin.status-monitor');assert.equal(request.retry.providerReason,'STATUS_POLL_INFLIGHT');
+});

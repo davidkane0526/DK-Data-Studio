@@ -83,6 +83,9 @@ fn external_empty(app:&AppHandle)->Result<bool,String>{
  Ok(rows.packages.is_empty()&&rows.errors.is_empty())
 }
 fn emit_status(app:&AppHandle,view:&PublicStatus){
+ use crate::main_hot_status::Status;
+ crate::startup_trace::mark(match view.state{Status::Staged=>"official-hot-staged",Status::DeferredActive=>"official-hot-deferred-active",Status::DeferredUnsupported=>"official-hot-deferred-unsupported",Status::Applying=>"official-hot-applying",Status::Applied=>"official-hot-applied",Status::Rollback=>"official-hot-rollback",Status::ReconcileRequired=>"official-hot-reconcile"});
+ if let Some(reason)=view.reason{crate::startup_trace::mark(match reason{Reason::LocalActive=>"official-hot-reason-local-active",Reason::LocalUnsupported=>"official-hot-reason-local-unsupported",Reason::NativeResourcesBusy=>"official-hot-reason-native-resources-busy",Reason::UnknownResourceScope=>"official-hot-reason-unknown-resource-scope",Reason::ExternalCatalogUnsupported=>"official-hot-reason-external-catalog-unsupported",Reason::OwnerChanged=>"official-hot-reason-owner-changed",Reason::Reconciliation=>"official-hot-reason-reconciliation"});}
  // Scope to the existing native main window, no generic renderer event permission.
  if let (Some(w),Ok(value))=(app.get_webview_window("main"),serde_json::to_string(view)){
    let _=w.eval(format!("window.DKDSTauriMainHotUpdateHost?.acceptNativeStatus({value})"));
@@ -101,6 +104,29 @@ pub(crate) fn capability(app:&AppHandle,w:&WebviewWindow)->bool{
  state(app).row.lock().is_ok_and(|r|r.queued.is_none()&&r.source.is_none()&&r.active.is_none()&&r.recovery.is_none()&&!r.recovery_failed&&r.query.read(g,&url,&selected).is_some_and(|s|s.result.supported))
 }
 pub(crate) fn public_status(app:&AppHandle)->Option<PublicStatus>{if !enabled(app){return None;}state(app).row.lock().ok()?.status.read()}
+/// Cancel only a still-queued approval in the same actual native document.
+/// No source lease, native resource hold, transaction or unrelated token can
+/// be canceled by this delivery watchdog. Signed pending archive stays intact.
+fn cancel_queued_delivery(app:&AppHandle,w:&WebviewWindow,token:&str,reason:Reason)->Result<bool,String>{
+ let _url=normal_url(w)?;let g=generation(app)?;let host=state(app);
+ let mut row=host.row.lock().map_err(|_|"Native official hot state unavailable")?;
+ let Some(view)=row.cancel_unconsumed(token,g,host.denied.load(Ordering::Acquire),reason)? else{return Ok(false)};
+ drop(row);crate::startup_trace::mark("official-hot-queued-delivery-deferred");emit_status(app,&view);Ok(true)
+}
+impl Inner{
+ fn cancel_unconsumed(&mut self,token:&str,g:u64,denied:bool,reason:Reason)->Result<Option<PublicStatus>,String>{
+   if self.source.is_some()||self.active.is_some()||self.recovery.is_some()||self.visible.is_some()||self.recovery_failed||denied{return Ok(None);}
+   let Some(approval)=self.queued.as_ref().filter(|q|q.token==token&&q.approval.native_generation==g).map(|q|q.approval.clone())else{return Ok(None)};
+   let view=self.status.defer(&approval,reason)?;self.queued=None;Ok(Some(view))
+ }
+}
+fn watch_queued_delivery(w:&WebviewWindow,token:String){
+ let expiry=w.clone();
+ tauri::async_runtime::spawn(async move{
+   tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+   let _=cancel_queued_delivery(expiry.app_handle(),&expiry,&token,Reason::OwnerChanged);
+ });
+}
 /// Invoked solely by successful existing native signed Install, not renderer
 /// IPC. The authorized exact pending archive remains staged until Core idle.
 pub(crate) fn schedule(app:&AppHandle,w:&WebviewWindow,v:&str,digest:&str)->Result<bool,String>{
@@ -116,15 +142,19 @@ pub(crate) fn schedule(app:&AppHandle,w:&WebviewWindow,v:&str,digest:&str)->Resu
  };
  emit_status(app,&queued.1);
  let w=w.clone();let nonce=queued.0.token;
+ // Exact queued-delivery watchdog only: after any Source/lease acquisition
+ // it is powerless. Never stop an active plugin/project/measurement.
+ watch_queued_delivery(&w,nonce.clone());
  // The signed Install Promise returns first. Actual local preflight is still
  // mandatory and may defer if a UI callback or measurement remains active.
  tauri::async_runtime::spawn(async move{tokio::time::sleep(std::time::Duration::from_millis(120)).await;
-    // Native eval receives the opaque one-use token in the already-loaded
-    // frozen product bridge closure, not a public renderer event payload.
-    if normal_url(&w).is_ok(){
-       let token=serde_json::to_string(&nonce).unwrap_or_default();
-       if !token.is_empty(){let _=w.eval(format!("window.DKDSTauriMainHotUpdateHost?.acceptNativeApply({token});"));}
-    }});
+    if normal_url(&w).is_err(){return;}
+    let token=serde_json::to_string(&nonce).unwrap_or_default();
+    if token.is_empty()||w.eval(format!("window.DKDSTauriMainHotUpdateHost?.acceptNativeApply({token});")).is_err(){
+       crate::startup_trace::mark("official-hot-native-apply-eval-failed");
+       let _=cancel_queued_delivery(w.app_handle(),&w,&nonce,Reason::OwnerChanged);
+    }else{crate::startup_trace::mark("official-hot-native-apply-dispatched");}
+ });
  Ok(true)
 }
 fn exact(a:&Active,w:&WebviewWindow,o:&MainOwner)->bool{
@@ -233,4 +263,28 @@ pub(crate) fn navigation_finished(app:&AppHandle){
  }
 }
 
+#[cfg(test)]
+mod queued_delivery_tests{
+ use super::*;
+ #[test]
+ fn only_exact_unconsumed_delivery_can_defer_and_keep_signed_pending_version(){
+   use crate::main_hot_status::Status;
+   let mut row=Inner::default();let gate=Gate::default();
+   let url="tauri://localhost/src/index.html";let selection=Selected{version:"0.8.264".into(),digest:"a".repeat(64)};
+   let q=row.query.issue(1,url,selection.clone(),&gate).unwrap();
+   let scope=CoreScope{plugin_id:ID.into(),version:selection.version.clone(),project_id:"p".into(),tab_id:"t".into(),activity_id:ACTIVITY.into()};
+   let owner=row.query.bind(&q.token,1,url,&selection,scope).unwrap();
+   row.query.confirm(&q.token,1,url,&selection,&owner,SupportResult{supported:true,reason:None}).unwrap();
+   let source=row.query.consume(1,url,&selection).unwrap().source;
+   let approval=Approval{owner,native_generation:1,old_digest:selection.digest,version:"0.8.265".into(),package_digest:"b".repeat(64)};
+   row.status.stage(approval.clone()).unwrap();row.queued=Some(Queued{token:"one-use".into(),approval,source,retries:0});
+   assert!(row.cancel_unconsumed("another",1,false,Reason::OwnerChanged).unwrap().is_none());
+   assert!(row.cancel_unconsumed("one-use",2,false,Reason::OwnerChanged).unwrap().is_none());
+   assert!(row.cancel_unconsumed("one-use",1,true,Reason::OwnerChanged).unwrap().is_none());
+   assert_eq!(row.status.read().unwrap().state,Status::Staged);
+   let view=row.cancel_unconsumed("one-use",1,false,Reason::OwnerChanged).unwrap().unwrap();
+   assert_eq!(view.state,Status::DeferredUnsupported);assert_eq!(view.current_version,"0.8.264");assert_eq!(view.pending_version.as_deref(),Some("0.8.265"));
+   assert!(row.queued.is_none());assert!(row.cancel_unconsumed("one-use",1,false,Reason::OwnerChanged).unwrap().is_none());assert!(gate.unbound_live());
+ }
+}
 include!("main_hot_official_rpc.rs");
