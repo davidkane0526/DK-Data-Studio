@@ -10,6 +10,9 @@ pub fn selected()->bool{
 mod hosted{
 use super::*;
 use crate::main_hot_transaction::{MainOwner,WorkspaceSnapshot,ReadyReceipt,Transaction,Pending,Phase};
+use crate::tcp_hot_receipt::{Broker,NativeGrant,Witness,Receipt,SourceAdmission,SourceRelease};
+use base64::{engine::general_purpose::STANDARD,Engine};
+use std::{net::{TcpListener,Ipv4Addr},io::{Read,Write},thread,time::Duration};
 use serde_json::json;
 use std::{sync::Mutex,collections::BTreeSet,path::PathBuf};
 use tauri::{WebviewUrl,WebviewWindowBuilder,webview::NewWindowResponse};
@@ -18,7 +21,47 @@ const PREFIX:&str="dkds-main-hot-preview-";
 #[derive(Default)]
 pub struct Host(Mutex<Inner>);
 #[derive(Default)]
-struct Inner{old:Option<MainOwner>,preview:Option<MainOwner>,next:Option<MainOwner>,rollback:Option<MainOwner>,tx:Option<Transaction>,preview_label:Option<String>,nonce:Option<String>,failure:Option<String>}
+struct Inner{old:Option<MainOwner>,preview:Option<MainOwner>,next:Option<MainOwner>,rollback:Option<MainOwner>,tx:Option<Transaction>,preview_label:Option<String>,nonce:Option<String>,failure:Option<String>,connection:Option<ConnectionProof>}
+struct ConnectionProof{
+ broker:Broker,grant:NativeGrant,opened:Value,settings:Value,witness:Option<Witness>,candidate:Option<Receipt>,server:Option<thread::JoinHandle<Vec<String>>>,probed:bool,
+}
+fn receipt_mode()->bool{std::env::var("DKDS_MAIN_HOT_RECEIPT_PROOF").as_deref()==Ok("1")}
+fn synthetic_exchange(id:&str,word:&str)->Result<crate::tcp_runtime::Exchange,String>{
+ serde_json::from_value(json!({"sessionId":id,"base64":STANDARD.encode(format!("{word}\0")),"responseTerminator":"nul","readTimeoutMs":4000,"maxBytes":128})).map_err(error)
+}
+fn same_reply(value:Value,word:&str)->bool{
+ value["base64"].as_str().and_then(|s|STANDARD.decode(s).ok()).is_some_and(|bytes|bytes==format!("{word}\0").as_bytes())
+}
+impl ConnectionProof{
+ fn create(owner:&MainOwner)->Result<Self,String>{
+  let listener=TcpListener::bind((Ipv4Addr::LOCALHOST,0)).map_err(error)?;let peer=listener.local_addr().map_err(error)?;
+  let server=thread::spawn(move||{
+   let mut rows=Vec::new();
+   let Ok((mut io,_))=listener.accept()else{return rows};
+   let _=io.set_read_timeout(Some(Duration::from_secs(145)));
+   loop{let mut bytes=Vec::new();loop{let mut b=[0u8;1];match io.read(&mut b){Ok(1) if b[0]==0=>break,Ok(1)=>bytes.push(b[0]),_=>return rows,}}
+    let Ok(word)=String::from_utf8(bytes)else{return rows};if !matches!(word.as_str(),"before"|"after"){return rows;}
+    rows.push(word.clone());if io.write_all(format!("{word}\0").as_bytes()).is_err(){return rows;}
+   }
+  });
+  let broker=Broker::new(owner.clone(),peer)?;let settings=json!({"host":"127.0.0.1","port":peer.port()});
+  let request=serde_json::from_value(json!({"host":"127.0.0.1","port":peer.port(),"localAddress":"127.0.0.1","connectTimeoutMs":1000})).map_err(error)?;
+  let (opened,grant)=broker.open(owner,request)?;
+  if !same_reply(broker.exchange(owner,&grant,synthetic_exchange(&grant.session_id,"before")?)?,"before"){return Err("Synthetic native source socket echo failed".into());}
+  if broker.prepare(owner)?!=(SourceAdmission::Ready{owner:owner.clone(),grant:grant.clone()}){return Err("Synthetic native source socket not idle".into());}
+  Ok(Self{broker,grant,opened,settings,witness:None,candidate:None,server:Some(server),probed:false})
+ }
+ fn source_descriptor(&self)->Value{json!({"nativeGrant":self.grant,"connection":self.opened,"settings":self.settings})}
+ fn verify(&self)->bool{self.witness.as_ref().is_some_and(|w|self.broker.verify_old_witness(w))}
+ fn attach_private(&self,mut descriptor:Value)->Result<Value,String>{
+  let receipt=self.candidate.as_ref().ok_or("Synthetic candidate receipt missing")?;
+  let actual=self.broker.read_candidate(&receipt.owner,&receipt.ticket,&receipt.checkpoint_receipt,&receipt.lease_id).ok_or("Native private receipt no longer current")?;
+  if &actual!=receipt{return Err("Native private receipt changed".into());}
+  descriptor["connectionLeaseId"]=json!(receipt.lease_id);descriptor["privateConnectionReceipt"]=json!(receipt);Ok(descriptor)
+ }
+ fn published(&self)->bool{self.candidate.as_ref().is_some_and(|r|self.broker.is_published(r))}
+}
+
 fn generation()->Result<String,String>{
     let mut bytes=[0_u8;24];getrandom::fill(&mut bytes).map_err(|_|"Fixture random generation unavailable")?;
     Ok(bytes.iter().map(|b|format!("{b:02x}")).collect())
@@ -65,7 +108,8 @@ pub fn rights_denied(app:&AppHandle,window:&WebviewWindow)->bool{
     if !selected(){return false;}
     let state=state(app);let Ok(row)=state.0.lock()else{return true};
     if window.label().starts_with(PREFIX){return true;}
-    window.label()=="main"&&row.tx.as_ref().is_some_and(|tx|matches!(tx.journal().phase,Phase::Prepared|Phase::PreviewReady|Phase::ReloadArmed|Phase::Reloading|Phase::CommitPrepared|Phase::SelectorPublished|Phase::RollbackArmed|Phase::RollingBack|Phase::RollbackReady|Phase::RollbackLocalCommitted))
+    window.label()=="main"&&row.tx.as_ref().is_some_and(|tx|matches!(tx.journal().phase,Phase::Prepared|Phase::PreviewReady|Phase::ReloadArmed|Phase::Reloading|Phase::CommitPrepared|Phase::SelectorPublished|Phase::RollbackArmed|Phase::RollingBack|Phase::RollbackReady|Phase::RollbackLocalCommitted)||
+      row.connection.as_ref().is_some_and(|proof|!proof.published()))
 }
 pub fn allowed_catalog(app:&AppHandle,window:&WebviewWindow)->bool{
     if !selected()||window.label()!="main"{return false;}
@@ -75,10 +119,14 @@ pub fn allowed_catalog(app:&AppHandle,window:&WebviewWindow)->bool{
 pub fn page_started(app:&AppHandle,label:&str,url:&tauri::Url){
     if !selected()||label!="main"{return;}
     let state=state(app);let Ok(mut row)=state.0.lock()else{return};
-    let Some(tx)=row.tx.as_ref()else{return};
+    let Some(tx)=row.tx.as_ref()else{
+        if let Some(proof)=row.connection.as_ref(){proof.broker.revoke();row.failure=Some("Unexpected main navigation during source socket reservation".into());}
+        return;
+    };
     if !matches!(tx.journal().phase,Phase::ReloadArmed|Phase::RollbackArmed){
        if !matches!(tx.journal().phase,Phase::Committed|Phase::Aborted|Phase::RolledBack){
           row.failure=Some("Unexpected native main navigation".into());
+          if let Some(proof)=row.connection.as_ref(){proof.broker.revoke();}
           let _=app.state::<crate::plugin_install::InstalledPlugins>().main_fixture_visibility(false);
        }
        return;
@@ -86,7 +134,8 @@ pub fn page_started(app:&AppHandle,label:&str,url:&tauri::Url){
     let rolling_back=tx.journal().phase==Phase::RollbackArmed;
     let nonce=tx.journal().navigation_nonce.clone().unwrap_or_default();
     if url.path()!="/src/index.html"||url.query_pairs().find(|(k,_)|k=="dkdsMainHot").is_none_or(|(_,v)|v!=nonce.as_str()){
-       row.failure=Some("Wrong native main navigation nonce".into());return;
+       row.failure=Some("Wrong native main navigation nonce".into());
+       if let Some(proof)=row.connection.as_ref(){proof.broker.revoke();}return;
     }
     let result=(||{
         let old=row.old.clone().ok_or("Old main missing")?;let new=row.next.clone().ok_or("Successor missing")?;
@@ -98,6 +147,16 @@ pub fn page_started(app:&AppHandle,label:&str,url:&tauri::Url){
         }
         let installed=app.state::<crate::plugin_install::InstalledPlugins>();
         if rolling_back{installed.main_fixture_restore_old_grant(&root(app)?,&builtins())?;}else{installed.main_fixture_visibility(true)?;}
+        let journal=row.tx.as_ref().ok_or("Main transaction missing")?.journal().clone();
+        if let Some(proof)=row.connection.as_mut(){
+          let receipt=if rolling_back{
+            let failed=proof.candidate.as_ref().ok_or("Failed private receipt missing")?;
+            proof.broker.stage_rollback(failed,journal.rollback_main.clone().ok_or("Rollback main missing")?,journal.rollback_ticket.clone().ok_or("Rollback ticket missing")?)?
+          }else{
+            proof.broker.stage_candidate(proof.witness.as_ref().ok_or("Source private witness missing")?,journal.new_main.clone().ok_or("Main successor missing")?,journal.ticket,journal.checkpoint_receipt)?
+          };
+          proof.candidate=Some(receipt);
+        }
         Ok::<_,String>(())
     })();
     if let Err(e)=result{row.failure=Some(e);}
@@ -114,11 +173,13 @@ pub async fn rpc(app:AppHandle,window:WebviewWindow,op:String,request:Value)->Re
           return Ok(descriptor(tx,row.preview.as_ref().ok_or("Preview identity missing")?,"preview"));
         }
         if window.label()=="main"&&tx.journal().phase==Phase::Reloading{
-          exact_new(&window,&row)?;return Ok(descriptor(tx,row.next.as_ref().ok_or("Successor missing")?,"restore"));
+          exact_new(&window,&row)?;let d=descriptor(tx,row.next.as_ref().ok_or("Successor missing")?,"restore");
+          return if let Some(proof)=row.connection.as_ref(){proof.attach_private(d)}else{Ok(d)};
         }
         if window.label()=="main"&&tx.journal().phase==Phase::RollingBack{
           exact_new(&window,&row)?;
-          return Ok(rollback_descriptor(tx,row.rollback.as_ref().ok_or("Rollback owner missing")?));
+          let d=rollback_descriptor(tx,row.rollback.as_ref().ok_or("Rollback owner missing")?);
+          return if let Some(proof)=row.connection.as_ref(){proof.attach_private(d)}else{Ok(d)};
         }
         Err("Unexpected duplicate main bootstrap".into())
       },
@@ -128,14 +189,37 @@ pub async fn rpc(app:AppHandle,window:WebviewWindow,op:String,request:Value)->Re
         let field=|k:&str|request[k].as_str().filter(|s|!s.is_empty()&&s.len()<=128&&!s.chars().any(char::is_control)).map(str::to_owned).ok_or("Invalid old main fixture scope");
         let owner=MainOwner{plugin_id:ID.into(),owner_id:"main-workspace".into(),project_id:field("projectId")?,tab_id:field("tabId")?,
            activity_id:field("activityId")?,session_id:generation()?,document_generation:generation()?,version:"1.0.0".into()};
-        row.old=Some(owner.clone());Ok(json!(owner))
+        row.old=Some(owner.clone());
+        if receipt_mode(){
+          let proof=ConnectionProof::create(&owner)?;
+          let descriptor=proof.source_descriptor();row.connection=Some(proof);
+          Ok(json!({"owner":owner,"connectionProof":descriptor}))
+        }else{Ok(json!(owner))}
+      },
+      "connection-witness"=>{
+        if window.label()!="main"||!receipt_mode(){return Err("Private witness source refused".into());}
+        let mut row=state.0.lock().map_err(|_|"Main fixture lock poisoned")?;
+        if row.tx.is_some(){return Err("Private witness must precede all-tab checkpoint".into());}
+        let witness:Witness=serde_json::from_value(request).map_err(error)?;
+        let proof=row.connection.as_mut().ok_or("Source native socket missing")?;
+        proof.broker.accept_witness(witness.clone())?;
+        proof.witness=Some(witness);if !proof.verify(){return Err("Native source witness not independently verified".into());}
+        println!("MAIN_HOT_CONNECTION native source witness verified");Ok(json!(true))
+      },
+      "connection-abort"=>{
+        if window.label()!="main"||!receipt_mode(){return Err("Private witness abort source refused".into());}
+        let mut row=state.0.lock().map_err(|_|"Main fixture lock poisoned")?;
+        let old=row.old.clone().ok_or("Old main missing")?;
+        let proof=row.connection.as_mut().ok_or("Source native socket missing")?;
+        if let Some(w)=proof.witness.as_ref(){proof.broker.abort(w)?;}else{proof.broker.defer_unbound(&old,&proof.grant)?;}
+        Ok(json!(true))
       },
       "checkpoint"=>{
         if window.label()!="main"||app.webview_windows().keys().any(|k|k!="main"){return Err("Exclusive old native main required".into());}
         let root=root(&app)?;let builtins=builtins();
         let (label,profile,data_dir)={
           let mut row=state.0.lock().map_err(|_|"Main fixture lock poisoned")?;
-          if row.tx.is_some(){return Err("Duplicate main checkpoint".into());}
+          if row.tx.is_some()||row.connection.as_ref().is_some_and(|proof|!proof.verify()){return Err("Duplicate main checkpoint or private socket witness stale".into());}
           let old=row.old.clone().ok_or("Old owner missing")?;
           if serde_json::from_value::<MainOwner>(request["owner"].clone()).ok().as_ref()!=Some(&old){return Err("Old owner checkpoint stale".into());}
           let lease=request["leaseId"].as_str().ok_or("Lease missing")?.to_owned();let receipt=request["receipt"].as_str().ok_or("Checkpoint receipt missing")?.to_owned();
@@ -189,6 +273,7 @@ pub async fn rpc(app:AppHandle,window:WebviewWindow,op:String,request:Value)->Re
         let nonce={
           let mut row=state.0.lock().map_err(|_|"Main fixture lock poisoned")?;
           let old=row.old.clone().ok_or("Old scope missing")?;
+          if row.connection.as_ref().is_some_and(|proof|!proof.verify()){return Err("Native private witness stale before reload".into());}
           let tx=row.tx.as_mut().ok_or("Main transaction missing")?;
           if request["receipt"].as_str()!=Some(tx.journal().checkpoint_receipt.as_str())||request["leaseId"].as_str()!=Some(tx.journal().lease_id.as_str())||
             serde_json::from_value::<MainOwner>(request["owner"].clone()).ok().as_ref()!=Some(&old)||request["verified"]!=true{return Err("Old main checkpoint verification stale".into());}
@@ -237,7 +322,12 @@ pub async fn rpc(app:AppHandle,window:WebviewWindow,op:String,request:Value)->Re
             if tx.journal().phase!=Phase::SelectorPublished{return Err("Candidate publish phase stale".into());}
             tx.complete_commit(&owner,request["ticket"].as_str().unwrap_or(""),request["checkpointReceipt"].as_str().unwrap_or(""),&selected)?;true
           };
-          installed.main_fixture_finish(&root,&builtins,keep)?;row.preview_label.clone()
+          installed.main_fixture_finish(&root,&builtins,keep)?;
+          if let Some(proof)=row.connection.as_ref(){
+            let receipt=proof.candidate.as_ref().ok_or("Private publication receipt missing")?;
+            proof.broker.publish_ack(receipt)?;
+          }
+          row.preview_label.clone()
         };
         if let Some(child)=preview.and_then(|label|app.get_webview_window(&label)){child.destroy().map_err(error)?;}
         Ok(json!(true))
@@ -261,6 +351,24 @@ pub async fn rpc(app:AppHandle,window:WebviewWindow,op:String,request:Value)->Re
         };
         let mut url=window.url().map_err(error)?;url.set_query(None);url.query_pairs_mut().append_pair("dkdsMainHot",&nonce).append_pair("rollback","1");
         window.navigate(url).map_err(error)?;Ok(json!(true))
+      },
+      "connection-probe"=>{
+        let mut row=state.0.lock().map_err(|_|"Main fixture lock poisoned")?;exact_new(&window,&row)?;
+        let tx=row.tx.as_ref().ok_or("Main transaction missing")?;
+        if !matches!(tx.journal().phase,Phase::Committed|Phase::RolledBack){return Err("Native connection publication not complete".into());}
+        let proof=row.connection.as_mut().ok_or("Synthetic private socket missing")?;
+        if proof.probed{return Err("Synthetic private socket probe already consumed".into());}
+        let receipt=proof.candidate.as_ref().ok_or("Private publication receipt missing")?;
+        if serde_json::from_value::<Receipt>(request).ok().as_ref()!=Some(receipt)||!proof.broker.is_published(receipt)||
+          proof.broker.source_release(proof.witness.as_ref().ok_or("Source witness absent")?)!=SourceRelease::TransferredRetire{return Err("Private native publication receipt stale".into());}
+        let grant=&receipt.native_grant;
+        if !same_reply(proof.broker.exchange(&receipt.owner,grant,synthetic_exchange(&grant.session_id,"after")?)?,"after")||!proof.broker.close(&receipt.owner,grant)?{
+          return Err("Synthetic adopted same-socket echo failed".into());
+        }
+        let observed=proof.server.take().ok_or("Synthetic server witness missing")?.join().map_err(|_|"Synthetic server failed")?;
+        if observed!=vec!["before","after"]{return Err("Synthetic native same socket failed before/after witness".into());}
+        proof.probed=true;println!("PASS native private same-socket source/candidate receipt and exact publication ACK");
+        Ok(json!(true))
       },
       "trace"=>{
          let stage=request["stage"].as_str().filter(|s|!s.is_empty()&&s.len()<=80&&s.bytes().all(|b|b.is_ascii_alphanumeric()||b==b'-'||b==b'_')).ok_or("Invalid fixture trace stage")?;

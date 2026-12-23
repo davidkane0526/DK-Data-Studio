@@ -8,6 +8,10 @@ window.addEventListener('error',event=>trace('script-error',event.message||'unid
 window.addEventListener('unhandledrejection',event=>trace('unhandled-rejection',event.reason?.message||event.reason||'unidentified'));
 trace('bridge-loaded');
 let ownerController=null,candidateController=null,callback=null,currentOwner=null,bootstrap=null,published=false;
+let sourceConnection=null,sourceAccepted=null,sourceLeaseId=null,sourceOutcome=null,connectionReceipt=null;
+const canonical=value=>value===null||typeof value!=='object'?JSON.stringify(value):Array.isArray(value)?'['+value.map(canonical).join(',')+']':'{'+Object.keys(value).sort().map(k=>JSON.stringify(k)+':'+canonical(value[k])).join(',')+'}';
+const equal=(a,b)=>{try{return canonical(a)===canonical(b);}catch{return false;}};
+const clone=value=>JSON.parse(JSON.stringify(value));
 const same=(a,b)=>!!a&&!!b&&['pluginId','ownerId','projectId','tabId','activityId','sessionId','documentGeneration','version'].every(k=>a[k]===b[k]);
 function dispatchOwner(owner,f){if(currentOwner)throw Error('Main owner dispatch already active');currentOwner=owner;try{return f();}finally{currentOwner=null;}}
 async function denied(){
@@ -16,7 +20,12 @@ async function denied(){
 }
 async function getBootstrap(){
  trace('bootstrap-start');
- try{bootstrap=await rpc('bootstrap');trace('bootstrap-complete',bootstrap?.phase||'ordinary-original');return bootstrap;}
+ try{
+  const result=await rpc('bootstrap');
+  if(result?.privateConnectionReceipt){const {privateConnectionReceipt,...descriptor}=result;connectionReceipt=clone(privateConnectionReceipt);bootstrap=descriptor;}
+  else bootstrap=result;
+  trace('bootstrap-complete',bootstrap?.phase||'ordinary-original');return bootstrap;
+ }
  catch(error){trace('bootstrap-error',error?.message||error);throw error;}
 }
 async function reportPreview(receipt){
@@ -46,12 +55,21 @@ async function reportReady(receipt){
 }
 async function runFixture(scope){
  if(!ownerController||bootstrap)throw Error('Main owner controller unavailable');
- trace('original-scope-start');const owner=await rpc('old-scope',scope);
+ trace('original-scope-start');const original=await rpc('old-scope',scope),owner=original?.owner||original;
+ if(original?.connectionProof){sourceConnection=clone(original.connectionProof);sourceLeaseId=crypto.randomUUID();
+   if(window.__dkdsMainFixture?.bindConnection?.(clone(sourceConnection))!==true)throw Error('Synthetic old connection facade missing');}
  let lease=dispatchOwner(owner,()=>ownerController.prepare(owner));
- if(lease?.ready===false)lease=dispatchOwner(owner,()=>ownerController.prepare(owner));
- if(!lease?.ready||!same(lease.owner,owner))throw Error('Main cooperative lease refused '+JSON.stringify(lease));
+ if(lease?.ready===false&&!sourceConnection)lease=dispatchOwner(owner,()=>ownerController.prepare(owner));
+ if(!lease?.ready||!same(lease.owner,owner)){
+   if(sourceConnection)try{if(await rpc('connection-abort')===true){sourceOutcome='abort';if(lease?.leaseId)dispatchOwner(owner,()=>ownerController.release({owner,leaseId:lease.leaseId}));}}catch{}
+   throw Error('Main cooperative lease refused '+JSON.stringify(lease));
+ }
  const args={owner,leaseId:lease.leaseId};
  try{
+    if(sourceConnection){
+      if(!lease.connectionAdoption||await rpc('connection-witness',lease.connectionAdoption)!==true)throw Error('Native connection witness refused');
+      sourceAccepted=clone(lease.connectionAdoption);
+    }else if(lease.connectionAdoption)throw Error('Unexpected private connection witness');
     const checkpoint=dispatchOwner(owner,()=>ownerController.checkpoint(args));trace('old-checkpoint-captured');
     localStorage.setItem(key,'original-profile');
     await rpc('checkpoint',checkpoint);
@@ -66,13 +84,50 @@ async function runFixture(scope){
     if(dispatchOwner(owner,()=>ownerController.verifyCheckpoint(proof))!==true)throw Error('Main pre-reload checkpoint changed');
     trace('reload-request');await rpc('reload',{...proof,verified:true});
  }catch(error){
+    if(sourceConnection)try{if(await rpc('connection-abort')===true)sourceOutcome='abort';}catch{}
     dispatchOwner(owner,()=>ownerController.release(args));throw error;
  }
+}
+function sourceCurrent(scope){return sourceConnection&&currentOwner&&scope?.role==='source'&&same(scope.owner,currentOwner);}
+function verifySource(scope,witness){
+ if(!sourceCurrent(scope)||!witness||witness.schema!==1||!same(witness.owner,currentOwner)||witness.leaseId!==sourceLeaseId)return false;
+ const native=sourceConnection,grant=native.nativeGrant;
+ if(!equal(witness.nativeGrant,grant)||witness.state?.phase!=='connected'||!equal(witness.state.connection,native.connection)||
+    !equal(witness.state.settings,native.settings)||!equal(witness.runtimeState?.sharedSessionIds,[grant.sessionId]))return false;
+ return !sourceAccepted||equal(sourceAccepted,witness);
+}
+function candidateCurrent(scope){
+ const r=connectionReceipt;
+ return !!r&&scope?.role==='candidate'&&bootstrap&&same(scope.owner,r.owner)&&same(scope.previousOwner,r.previousOwner)&&
+   scope.ticket===r.ticket&&scope.checkpointReceipt===r.checkpointReceipt&&scope.connectionLeaseId===r.leaseId&&
+   (scope.rollbackOfTicket??null)===(r.rollbackOfTicket??null);
+}
+function readConnectionReceipt(scope){
+ if(sourceCurrent(scope))return Object.freeze({
+  readOldOwner:()=>sourceCurrent(scope)?clone(currentOwner):null,
+  canLease:(owner,id)=>sourceCurrent(scope)&&same(owner,currentOwner)&&id===sourceConnection.nativeGrant.sessionId?clone(sourceConnection.nativeGrant):null,
+  nonce:()=>sourceCurrent(scope)?sourceLeaseId:null,
+  verifyOldWitness:witness=>verifySource(scope,witness),
+  canRelease:witness=>sourceOutcome==='abort'&&verifySource(scope,witness),
+  canRetire:()=>false // same-main original document retired by proved navigation
+ });
+ if(candidateCurrent(scope))return Object.freeze({
+  readCandidate:()=>candidateCurrent(scope)?clone(connectionReceipt):null,
+  isPublished:receipt=>candidateCurrent(scope)&&published&&equal(connectionReceipt,receipt)
+ });
+ return null;
+}
+async function probeConnection(){
+ if(!connectionReceipt||!published)return false;
+ return await rpc('connection-probe',connectionReceipt)===true;
 }
 window.DKDSTauriMainHotUpdateHost=Object.freeze({
  getMainHotUpdateBootstrap:getBootstrap,
  currentMainHotUpdateCandidate:()=>bootstrap,
  currentMainHotUpdateOwner:()=>currentOwner,
+ readMainHotUpdateConnectionReceipt:readConnectionReceipt,
+ probeFixtureConnection:probeConnection,
+ hasFixtureConnection:()=>connectionReceipt!==null,
  configureMainHotUpdateOwner(c){if(ownerController)throw Error('Duplicate main owner controller');ownerController=c;},
  configureMainHotUpdateCandidate(c,onPublished){if(candidateController||!bootstrap)throw Error('Main candidate scope unavailable');candidateController=c;callback=onPublished;},
  trace,reportMainHotUpdatePreviewReady:reportPreview,reportMainHotUpdateReady:reportReady,

@@ -44,6 +44,9 @@ try{
  tabs().find(el=>el.dataset.tabId===saved[1].tabId)?.click();
  await wait('second original project selected',()=>fixture.read().tabId===saved[1].tabId);
  compare(saved[1]);
+ if(bridge.hasFixtureConnection?.()){
+   if(!fixture.read().connectionAdopted||await bridge.probeFixtureConnection?.()!==true)throw Error('Private native connection adoption proof failed');
+ }
  await invoke('top_fixture_report',{passed:true,message:rollback?'PASS native same-main rollback: failed candidate publication reverted exact selector, reloaded original version and all tabs under fresh native generation, rights denied through original-version ACK.':'PASS native same-main hot update: isolated preview; exact all-tab raw/transient restore in same app process; old package retained until verified successor; staged native TCP denied; exact publication ACK.'});
 }catch(error){
  try{await invoke('main_hot_fixture_rpc',{op:'failure',request:{message:String(error?.stack||error)}});}
