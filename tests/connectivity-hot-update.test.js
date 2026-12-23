@@ -221,3 +221,19 @@ test('actual AI provider settles an ambiguous append reply by exact grant; retri
  const first=j.entries[0],grant={token:first.token,turnId:first.turnId};
  assert.deepEqual(j.calls.filter(x=>x.method==='settleTurn').map(x=>clone(x.arg)),[grant,grant]);
 });
+
+test('actual connected provider local preflight freezes only idle exact owner without native receipt or socket pause, upgrades same lease',async()=>{
+ const f=await fixture({allowConnected:true}),p=f.plugin,tcp=f.registered.get('network.tcp.interactive');
+ const opening=tcp.open({settings:{host:'fixture',port:1234,networkMode:'auto',interfaceName:''},owner:owner.pluginId});await new Promise(setImmediate);
+ assert.equal(p.prepareMainHotUpdatePreflight(request,{targetOwner:owner}).ready,false);
+ f.resolveOpen();await opening;assert.equal(await tcp.exchange({sessionId:'fixture-session',owner:owner.pluginId}).then(()=>true),true);
+ const local=p.prepareMainHotUpdatePreflight(request,{targetOwner:owner});assert.equal(local.ready,true);assert.equal(local.verify(),true);assert.ok(local.preflightId);assert.equal(local.connectivityWitness,undefined);
+ assert.equal(f.counts().closeCalls,0);await assert.rejects(tcp.exchange({sessionId:'fixture-session',owner:owner.pluginId}),/paused|held/);
+ assert.equal(p.prepareMainHotUpdate(request,'wrong-preflight').ready,false);assert.equal(p.prepareMainHotUpdate(request,local.preflightId).reason,'native-receipt-unavailable');assert.equal(local.verify(),true);
+ // Native reserve refused; local cancellation restores the same socket, no open/close.
+ assert.equal(local.release(),true);assert.equal(await tcp.exchange({sessionId:'fixture-session',owner:owner.pluginId}).then(()=>true),true);
+ const second=p.prepareMainHotUpdatePreflight(request,{targetOwner:owner});assert.equal(second.ready,true);assert.notEqual(second.preflightId,local.preflightId);f.grant();
+ const nativeLease=p.prepareMainHotUpdate(request,second.preflightId);assert.equal(nativeLease.ready,true);assert.equal(nativeLease.preflightId,second.preflightId);assert.equal(nativeLease.verify(),true);assert.equal(second.release(),false);
+ f.setRelease(false);assert.equal(nativeLease.release(),false);await assert.rejects(tcp.exchange({sessionId:'fixture-session',owner:owner.pluginId}),/paused|held/);
+ f.setRelease(true);assert.equal(nativeLease.release(),true);assert.equal(tcp.current().sessionId,'fixture-session');await tcp.exchange({sessionId:'fixture-session',owner:owner.pluginId});assert.equal(f.counts().closeCalls,0);
+});

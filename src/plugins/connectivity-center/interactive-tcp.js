@@ -88,7 +88,7 @@
      return close({force:true}); 
    } 
   
-   const normal={open,current,claim,release,close,exchange,dispose,isIdle:()=>!session&&!opening&&!closing&&!exchangeBusy,isQuiescent:grant=>!opening&&!closing&&!exchangeBusy&&(grant?!!session&&session.sessionId===grant.sessionId&&session.owner===grant.claimedPluginId:!session)};
+   const normal={open,current,claim,release,close,exchange,dispose,isIdle:()=>!session&&!opening&&!closing&&!exchangeBusy,isLocallyQuiescent:pluginId=>typeof pluginId==='string'&&!!pluginId&&!opening&&!closing&&!exchangeBusy&&(!session||session.owner===pluginId),isQuiescent:grant=>!opening&&!closing&&!exchangeBusy&&(grant?!!session&&session.sessionId===grant.sessionId&&session.owner===grant.claimedPluginId:!session)};
    if(!hotTransport)return normal;
    // Optional native-authenticated cooperative contract, currently fixture
    // only. No product caller supplies it. The actual native admission lease

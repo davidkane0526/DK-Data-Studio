@@ -98,7 +98,16 @@
       tcpState('传输失败：'+String(error?.message||error));
     }finally{tcpBusy=false;refreshTcpPanel();}
   });
-  return Object.freeze({openTcp,dispose:()=>interactive.dispose(),hotUpdateIdle:witness=>interactive.isQuiescent(witness?.allowedSession??null)&&!tcpBusy&&!transportOpening&&tcpOverlay.classList.contains('hidden')&&['dktcpPayload','dktcpResponse'].every(id=>!String(te(id)?.value||'').trim())&&(!draft()[0]&&!draft()[1]&&!draft()[3]&&(!draft()[2]||draft()[2]==='auto')||!!lastAccepted&&JSON.stringify(draft())===JSON.stringify(lastAccepted)),
+  const panelIdle=()=>!tcpBusy&&!transportOpening&&tcpOverlay.classList.contains('hidden')&&['dktcpPayload','dktcpResponse'].every(id=>!String(te(id)?.value||'').trim())&&(!draft()[0]&&!draft()[1]&&!draft()[3]&&(!draft()[2]||draft()[2]==='auto')||!!lastAccepted&&JSON.stringify(draft())===JSON.stringify(lastAccepted));
+  const localPreflightIdle=target=>interactive.isLocallyQuiescent(target?.pluginId)&&panelIdle();
+  return Object.freeze({openTcp,dispose:()=>interactive.dispose(),hotUpdateIdle:witness=>interactive.isQuiescent(witness?.allowedSession??null)&&panelIdle(),
+   hotUpdatePreflightIdle:localPreflightIdle,
+   captureHotUpdatePreflight(target){
+     if(!localPreflightIdle(target))return null;
+     const owner=JSON.parse(JSON.stringify(target)),session=JSON.parse(JSON.stringify(interactive.current()));
+     // Local-only witness: no native grant, token or socket pause.
+     return {verify:()=>localPreflightIdle(owner)&&sameJson(session,interactive.current())};
+   },
    acquireHotUpdate(request,witness,receipt){
      if(sourceScope||!interactive.isQuiescent(witness.allowedSession??null))return {ready:false};
      sourceScope={request:JSON.parse(JSON.stringify(request)),witness:JSON.parse(JSON.stringify(witness)),receipt};
