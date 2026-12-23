@@ -282,7 +282,41 @@ function postPairSummary(rows){
  const diff=pairs.map(r=>r.wholeReadyDifferenceMs);
  return {byMode,pairs,medianWholeReadyDifferenceMs:median(diff),positivePairs:diff.filter(x=>x>0).length,excludingFirstPairMedianMs:median(diff.slice(1)),wallToSampleExcluded:'post-ready negative checks'};
 }
-async function sample(exe,temp,mode,pair,aggregate=false,inlinePair=false,ipcBaseline=false,occlusionPair=false,wryTrace=false,postPair=false){
+function startActualUiClick(pid,traceDir){
+ const proc=spawn('powershell.exe',['-NoLogo','-NoProfile','-NonInteractive','-File',path.join(__dirname,'tauri-top-actual-ui-click.ps1'),'-TargetProcessId',String(pid),'-TracePath',path.join(traceDir,'dkds-startup-'+pid+'.tsv')],{windowsHide:true,stdio:['ignore','pipe','pipe']});
+ let bytes=0,data='',failed=false;
+ proc.on('error',()=>{failed=true;});
+ proc.stdout.on('data',chunk=>{bytes+=chunk.length;if(bytes<=4096)data+=chunk.toString('utf8');else failed=true;});
+ proc.stderr.on('data',()=>{}); // Never publish arbitrary UIA/PowerShell text.
+ const done=new Promise(resolve=>{proc.on('close',code=>{if(code!==0)failed=true;let value=null;try{value=JSON.parse(data.trim());}catch{}resolve({failed,value,code});});});
+ const failureStage=()=>{try{const v=JSON.parse(data.trim()).failureStage;return ['init','trace-ready','window','foreground','uia','find-tool','click-tool','find-ter','click-ter'].includes(v)?v:null;}catch{return null;}};
+ return {proc,done,failed:()=>failed,failureStage};
+}
+function verifyActualUiClick(value,raw,native,workspaceNative,witness){
+ if(value.trustedUiClick!==true||!Number.isSafeInteger(value.menuClicks)||value.menuClicks<0||value.menuClicks>1||
+   witness?.failed||witness?.code!==0||witness?.value?.ownerPidVerified!==true||witness?.value?.rootHitVerified!==true)throw Error('Missing actual Windows UI input witness');
+ const w=witness.value;
+ if(typeof w.focusRequested!=='boolean'||!Number.isSafeInteger(w.terClickUnixMs)||!Number.isSafeInteger(w.menuClickUnixMs)||
+   (value.menuClicks===1)!==(w.menuClickUnixMs>0))throw Error('Native click/DOM click route mismatch');
+ const rows=raw.split(/\r?\n/).filter(x=>/^workspace-ready\t[0-9]{1,9}\t[0-9]{1,16}$/.test(x));
+ if(rows.length!==1||!Number.isSafeInteger(workspaceNative))throw Error('Missing coherent native workspace anchor');
+ const [_,ms,epoch]=rows[0].split('\t');if(Number(ms)!==workspaceNative||!Number.isSafeInteger(Number(epoch)))throw Error('Invalid actual UI clock anchor');
+ const anchor=Number(epoch),workspaceUnix=anchor+workspaceNative,openUnix=anchor+native['open-entry'],readyUnix=anchor+native['ready-window-visible'];
+ const modeEntries=raw.split(/\r?\n/).filter(x=>/^top-fixture-mode-enter\t[0-9]{1,9}\t[0-9]{1,16}$/.test(x));
+ if(modeEntries.length!==2||modeEntries.some(x=>Number(x.split('\t')[1])<native['ready-window-visible']))throw Error('Observer mode IPC ran before actual Ready');
+ if(w.terClickUnixMs<workspaceUnix-3||w.terClickUnixMs>openUnix+3||w.terClickUnixMs>readyUnix||
+   w.menuClickUnixMs>0&&(w.menuClickUnixMs<workspaceUnix-3||w.menuClickUnixMs>w.terClickUnixMs)||
+   readyUnix-w.terClickUnixMs>120000)throw Error('Native input/Ready clock not monotone');
+ return {workspaceToActualClickMs:w.terClickUnixMs-workspaceUnix,actualClickToNativeOpenMs:openUnix-w.terClickUnixMs,actualClickToNativeReadyMs:readyUnix-w.terClickUnixMs,menuClicks:value.menuClicks,menuToTerMs:w.menuClickUnixMs>0?w.terClickUnixMs-w.menuClickUnixMs:null,focusRequested:w.focusRequested,ownerPidVerified:true,rootHitVerified:true,trustedUiClick:true};
+}
+function actualUiSummary(rows){
+ if(rows.length!==10)throw Error('Incomplete actual UI baseline');
+ const fields={inputToReady:r=>r.actualUi.actualClickToNativeReadyMs,workspaceToInput:r=>r.actualUi.workspaceToActualClickMs,workspaceToReady:r=>r.preRuntime.nativeWorkspaceToReadyMs,nativeOpenToReady:r=>r.phases.nativeOpenToAcceptedReadyMs,domClickToFrame:r=>r.phases.firstOpenReadyFrameMs,processToReady:r=>r.preRuntime.nativeReadyFromProcessMs,mainHostSetup:r=>r.preRuntime.mainHostSetupMs};
+ const report=items=>Object.fromEntries(Object.entries(fields).map(([k,f])=>{const v=items.map(f);return [k,{median:median(v),range:[Math.min(...v),Math.max(...v)]}];}));
+ const diffs=Array.from({length:5},(_,i)=>{const a=rows.find(r=>r.pair===i+1&&r.mode==='A'),b=rows.find(r=>r.pair===i+1&&r.mode==='B');return a.actualUi.actualClickToNativeReadyMs-b.actualUi.actualClickToNativeReadyMs;});
+ return {all:report(rows),excludingFirstProcess:report(rows.slice(1)),menuRouteCount:rows.filter(r=>r.actualUi.menuClicks===1).length,focusRequestedCount:rows.filter(r=>r.actualUi.focusRequested).length,pairedInputReadyNoiseMs:diffs,medianAbsolutePairedNoiseMs:median(diffs.map(Math.abs)),note:'Same binary and original transport in every profile; no intervention or claimed improvement.'};
+}
+async function sample(exe,temp,mode,pair,aggregate=false,inlinePair=false,ipcBaseline=false,occlusionPair=false,wryTrace=false,postPair=false,actualUiClick=false){
  const root=fs.mkdtempSync(path.join(temp,'dkds-top-benchmark-')),home=name=>{const p=path.join(root,name);fs.mkdirSync(p);return p;};
  const traceDir=home('trace');
  const spawnAt=Date.now();
@@ -290,13 +324,14 @@ async function sample(exe,temp,mode,pair,aggregate=false,inlinePair=false,ipcBas
    env:{...process.env,APPDATA:home('roam'),LOCALAPPDATA:home('local'),WEBVIEW2_USER_DATA_FOLDER:home('webview'),
      TEMP:traceDir,TMP:traceDir,DKDS_TOP_BENCH_ROOT:root,DKDS_TOP_BENCH_MODE:mode,
      ...(occlusionPair&&mode==='B'?{WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS:OCCLUSION_ARG}:{})},stdio:['ignore','pipe','pipe']});
+ const ui=actualUiClick?startActualUiClick(proc.pid,traceDir):null;
  let failure=false,out=Buffer.alloc(0),err=Buffer.alloc(0),stdoutBytes=0,stderrBytes=0;proc.on('error',()=>{failure=true;});
  const tail=(prev,chunk)=>{const b=Buffer.concat([prev,chunk]);return b.subarray(Math.max(0,b.length-8192));};
  proc.stdout.on('data',c=>{stdoutBytes+=c.length;out=tail(out,c);});proc.stderr.on('data',c=>{stderrBytes+=c.length;err=tail(err,c);});
  try{
   let value=null;const until=Date.now()+120000;
   while(Date.now()<until){
-   if(failure||proc.exitCode!==null||proc.signalCode!==null||fs.existsSync(path.join(root,'failed.flag')))throw Error('Fixture failed');
+   if(failure||ui?.failed()||proc.exitCode!==null||proc.signalCode!==null||fs.existsSync(path.join(root,'failed.flag')))throw Error('Fixture failed');
    try{value=JSON.parse(fs.readFileSync(path.join(root,'sample.json'),'utf8'));break;}catch(e){if(e.code!=='ENOENT'&&!(e instanceof SyntaxError))throw e;}
    await pause(50);
   }
@@ -315,6 +350,8 @@ async function sample(exe,temp,mode,pair,aggregate=false,inlinePair=false,ipcBas
   const nativeWorkspaceToReadyMs=Number.isSafeInteger(workspaceNative)&&native['ready-window-visible']>=workspaceNative?native['ready-window-visible']-workspaceNative:null;
   const preRuntime={...diagnose(value.child.preRuntime,phases.childNavigationToRuntimeEntryMs),...mainNativeStartup,...resource,ipc,visibility,wry,nativeWorkspaceToReadyMs,nativeReadyFromProcessMs:native['ready-window-visible'],wallToSampleMs};
   console.log('TOP_PRERUNTIME_SAMPLE '+JSON.stringify({pair,mode,summary:preRuntime,timings:value.child.preRuntime}));
+  const actualUi=actualUiClick?verifyActualUiClick(value,rawTrace,native,workspaceNative,await ui.done):null;
+  if(actualUiClick)verifyAggregateDelivery('A',value.child.preRuntime,false);
   if(aggregate)verifyAggregateDelivery(mode,value.child.preRuntime,inlinePair);
   if(ipcBaseline){
     verifyAggregateDelivery('B',value.child.preRuntime,true);
@@ -331,16 +368,18 @@ async function sample(exe,temp,mode,pair,aggregate=false,inlinePair=false,ipcBas
     flagWitness=validateFlagWitness(memory,mode);
     if(Object.keys(visibility.state).length!==4||nativeWorkspaceToReadyMs===null||ipc.rows.some(row=>row.rendererVisibility===null))throw Error('Incomplete passive visibility or whole-startup timing witness');
   }
-  const row={pair,mode,phases,preRuntime,workingSetBytes:memory?.bytes??null,processes:memory?.processes??null,flagWitness};
+  const row={pair,mode,phases,preRuntime,workingSetBytes:memory?.bytes??null,processes:memory?.processes??null,flagWitness,actualUi};
   console.log('TOP_PHASE_SAMPLE '+JSON.stringify(row));
   return row;
  }catch(error){
   console.error('TOP_PHASE_FAILED '+mode+' pair '+pair);
   const trace=Number.isSafeInteger(proc.pid)&&proc.pid>0?boundedTrace(path.join(traceDir,'dkds-startup-'+proc.pid+'.tsv')):{present:false,code:'NO_PID'};
   console.error('TOP_PHASE_FAILURE_DIAGNOSTICS '+JSON.stringify({mode,pair,spawnFailed:failure,exitCode:proc.exitCode,signalPresent:proc.signalCode!==null,
+     actualUiFailure:ui?{stage:ui.failureStage(),exitCode:ui.proc.exitCode}:null,
      failedFlag:fs.existsSync(path.join(root,'failed.flag')),sampleExists:fs.existsSync(path.join(root,'sample.json')),
      nativeTrace:trace,stdout:{totalBytes:stdoutBytes,...outputFingerprint(out)},stderr:{totalBytes:stderrBytes,...outputFingerprint(err)}}));throw error;
  }finally{
+  if(ui&&ui.proc.exitCode===null)ui.proc.kill();
   if(proc.exitCode===null)spawnSync('taskkill.exe',['/PID',String(proc.pid),'/T','/F'],{timeout:8000,stdio:'ignore'});
   for(let i=0;i<60&&proc.exitCode===null;i++)await pause(100);
   if(proc.exitCode!==null&&path.dirname(root).toLowerCase()===temp.toLowerCase()){
@@ -382,20 +421,22 @@ async function main(){
  if(path.dirname(build).toLowerCase()!==temp.toLowerCase()||!/^dkds-top-benchmark-build-[a-f0-9]{32}$/i.test(path.basename(build))||
     path.relative(build,exe).toLowerCase()!==path.join('target','release','dkds-tauri-desktop.exe').toLowerCase())throw Error('Unexpected benchmark binary');
  const occlusionPair=process.argv.length===4&&process.argv[3]==='--occlusion-inline-pair';
+ const actualUiClick=process.argv.length===4&&process.argv[3]==='--actual-ui-click';
  const postPair=process.argv.length===4&&process.argv[3]==='--post-message-inline-pair';
  const wryTrace=postPair||process.argv.length===4&&process.argv[3]==='--wry-inline-baseline';
  const ipcBaseline=occlusionPair||wryTrace||process.argv.length===4&&process.argv[3]==='--ipc-inline-baseline';
  if(occlusionPair&&process.env.WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS)throw Error('Pre-existing WebView2 additional arguments; refuse mixed treatment');
- const aggregate=process.argv.length>=4&&!ipcBaseline,inlinePair=process.argv.length===5;
+ const aggregate=process.argv.length>=4&&!ipcBaseline&&!actualUiClick,inlinePair=process.argv.length===5;
  const variant=aggregate?fs.realpathSync(process.argv[3]):exe;
  if(aggregate&&(path.relative(build,variant).toLowerCase()!==path.join('aggregate','release','dkds-tauri-desktop.exe').toLowerCase()||variant===exe))throw Error('Unexpected aggregate binary');
  const rows=[];
  // A is the unaltered phase benchmark; B is identical unless an explicit
  // separately compiled hosted aggregate binary is provided.
  for(let pair=1;pair<=5;pair++){
-  for(const mode of pair%2?['A','B']:['B','A'])rows.push(await sample(mode==='A'?exe:variant,temp,mode,pair,aggregate,inlinePair,ipcBaseline,occlusionPair,wryTrace,postPair));
+  for(const mode of pair%2?['A','B']:['B','A'])rows.push(await sample(mode==='A'?exe:variant,temp,mode,pair,aggregate,inlinePair,ipcBaseline,occlusionPair,wryTrace,postPair,actualUiClick));
  }
  console.log('TOP_PHASE_MEDIANS '+JSON.stringify(summarize(rows)));
+ if(actualUiClick){console.log('TOP_ACTUAL_UI_RESULTS '+JSON.stringify(actualUiSummary(rows)));console.log('PASS ten fresh actual hosted native user click samples with original product transport, trusted DOM click and native Ready/frame. No production change.');return;}
  if(postPair){console.log('TOP_POST_MESSAGE_RESULTS '+JSON.stringify(postPairSummary(rows)));console.log('PASS five fresh matched authenticated Tauri transport pairs; actual native Ready/frame and post-ready negative checks. No production default.');return;}
  if(occlusionPair){
   const byMode={};
@@ -422,4 +463,4 @@ async function main(){
  console.log('PASS five paired fresh WebView profiles, fixed local pre-runtime resource/script timings, actual native Ready accepted + visible DOM frame witness; baseline variability only (no optimization, no OS reboot, no physical compositor proof).');
 }
 if(require.main===module)main().catch(err=>{console.error(err.message);process.exitCode=1;});
-module.exports={median,parseNativeTrace,parseMainTrace,parseResourceTrace,parseIpcTrace,derivePhases,summarize,verifyAggregateDelivery,partialFailureTrace,outputFingerprint,parseVisibilityTrace,validateFlagWitness,parseWryTrace,verifyPostPair,postPairSummary};
+module.exports={median,parseNativeTrace,parseMainTrace,parseResourceTrace,parseIpcTrace,derivePhases,summarize,verifyAggregateDelivery,partialFailureTrace,outputFingerprint,parseVisibilityTrace,validateFlagWitness,parseWryTrace,verifyPostPair,postPairSummary,verifyActualUiClick,actualUiSummary};
