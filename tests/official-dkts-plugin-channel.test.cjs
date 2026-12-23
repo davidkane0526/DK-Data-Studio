@@ -171,3 +171,11 @@ test('historical signature proves recovery only and cannot begin a newly staged 
  assert.throws(()=>higher.begin({expectDigest:staged.oldDigest,candidate:staged.revision,ticket:'obsolete-new',checkpoint,checkpointWitness}),/Invalid official DKTS plugin signature/);
  assert.equal(higher.selected().revision.version,'0.8.264');assert.equal(higher.recover().state,'ready');
 });
+
+test('ordinary already-exact selected startup verifies archive once without redundant baseline promotion',()=>{
+ const f=fixture(),before=[...f.mem.files].map(([k,v])=>[k,Buffer.from(v.bytes)]);f.mem.reads.length=0;
+ const reopened=create(f.opts),packageReads=f.mem.reads.filter(p=>path.basename(p).startsWith('package-'));
+ assert.equal(packageReads.length,1,'actual immutable selected archive still verified; no redundant read/lock');
+ for(const [name,bytes] of before)assert.deepEqual(f.mem.files.get(name)?.bytes,bytes);
+ assert.equal(reopened.selected().revision.version,'0.8.264');
+});

@@ -525,7 +525,7 @@ app.whenReady().then(async () => {
   ipcMain.handle('smb:list', async (_event, payload={}) => SmbService.safeSmbOperation(()=>SmbService.listDesktopSmb(payload.connection||{},payload.path||''),'SMB 目录读取失败'));
   ipcMain.handle('smb:read', async (_event, payload={}) => SmbService.safeSmbOperation(()=>SmbService.readDesktopSmb(payload.connection||{},Array.isArray(payload.paths)?payload.paths:[]),'SMB 文件读取失败'));
 
-  tcpIpcRuntime=installTcpIpc(ipcMain,require('./main-modules/main-hot-product-adapter').tcpOptions(()=>mainHotProduct));
+  tcpIpcRuntime=installTcpIpc(ipcMain,hotBindings.tcpOptions(()=>mainHotProduct));
 
   ipcMain.handle('agent:getSecret', async (_event,key) => loadAgentSecret(key));
   ipcMain.handle('agent:setSecret', async (_event,payload={}) => storeAgentSecret(payload.key,payload.value));
@@ -764,4 +764,4 @@ app.on('window-all-closed', () => {
 app.on('before-quit', event => shutdownRuntime.beforeQuit(event));
 
 function hotEnvironment(){return {app,appRoot:APP_ROOT,productAppId:APP_ID,BrowserWindow,rawIpcMain,ipcMain,primary:()=>primaryWindow,packageRuntime:pluginPackageRuntime,lookupExternal:id=>installedExternalPluginPackages().find(p=>p.manifest?.id===id),listExternal:readInstalledExternalPlugins,planFor:pluginInstallPlan,commit:commitPluginInstall,tcp:()=>tcpIpcRuntime,mcp:()=>mcpServer,pendingMcpRequests,pendingCapabilityInvocations,get:()=>mainHotProduct,set:value=>{mainHotProduct=value;}};}
-module.exports=hotBindings.offlineEntry(hotEnvironment());
+module.exports=app.isPackaged?Object.freeze({}):hotBindings.offlineEntry(hotEnvironment());

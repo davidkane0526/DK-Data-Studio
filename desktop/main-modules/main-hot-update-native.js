@@ -1,6 +1,6 @@
 'use strict';
-// Synthetic same-main WebContents handoff. No ordinary Electron preload,
-// real project file, TCP service or production ownership registry is enabled.
+// Native same-main WebContents transactional handoff. Production package
+// admission and private resource authority are supplied by the signed host.
 const crypto=require('node:crypto');
 const {pathToFileURL}=require('node:url');
 const {sameOwner}=require('./auxiliary-hot-owner-transport');
@@ -19,7 +19,7 @@ function targetRefusal(owner,lease,status){
  if(owner?.pluginId!=='com.dkts.keithley-4200'||!targetReasons.has(lease?.targetReason))return {};
  return {targetReason:lease.targetReason,targetRetryable:lease.targetRetryable===true&&status?.reserved===false&&!status?.localPending&&transientTargetReasons.has(lease.targetReason)};
 }
-function create({BrowserWindow,mainWindow,entry,preload,appRoot,ownerTransport,registry,allowSynthetic=()=>false,bootDocument=async()=>{},commitSelection=()=>true,beforeFinalize=()=>true,connectionHooks=null,publicationHooks=null,requiresLocalPreflight=false,nonce=crypto.randomUUID,timeoutMs=5000}){
+function create({BrowserWindow,mainWindow,entry,preload,appRoot,ownerTransport,registry,admitPackage=null,allowSynthetic=null,bootDocument=async()=>{},commitSelection=()=>true,beforeFinalize=()=>true,connectionHooks=null,publicationHooks=null,requiresLocalPreflight=false,nonce=crypto.randomUUID,timeoutMs=5000}){
  if(publicationHooks&& !['begin','arm','finalize','authorityAllows','acknowledgeLive','cancelOld','acknowledgeOld'].every(k=>typeof publicationHooks[k]==='function'))throw Error('Incomplete signed global publication hooks.');
  const records=new Map(),expected=pathToFileURL(entry);
  function record(event){return records.get(event?.sender?.id);}
@@ -50,7 +50,7 @@ function create({BrowserWindow,mainWindow,entry,preload,appRoot,ownerTransport,r
  }
  function checkedPackage(packageDigest,owner){
   const pkg=registry.readPackageByDigest(packageDigest);
-  if(pkg.manifest.id!==owner.pluginId||pkg.manifest.version!==owner.version||allowSynthetic(pkg.manifest)!==true)throw Error('Main candidate package not admitted.');
+  if(pkg.manifest.id!==owner.pluginId||pkg.manifest.version!==owner.version||(admitPackage||allowSynthetic||(()=>false))(pkg.manifest)!==true)throw Error('Main candidate package not admitted.');
   return pkg;
  }
  function descriptor(phase,previousOwner,checkpoint,pending,opts={}){

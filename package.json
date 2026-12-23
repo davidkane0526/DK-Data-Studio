@@ -1,6 +1,6 @@
 {
   "name": "dk-data-studio",
-  "version": "3.72.93",
+  "version": "3.72.94",
   "description": "Plugin-oriented interactive scientific data analysis studio",
   "main": "desktop/main.js",
   "author": {
@@ -144,7 +144,8 @@
       "!node_modules/d3/dist/*.map",
       "!node_modules/d3-*/src/**/*",
       "!node_modules/d3-*/dist/**/*",
-      "!node_modules/d3-*/locale/**/*"
+      "!node_modules/d3-*/locale/**/*",
+      "!desktop/main-modules/main-hot-product-adapter.js"
     ],
     "win": {
       "target": [

@@ -83,7 +83,7 @@ async function create({app,appRoot,productAppId,BrowserWindow,primary,packageRun
   return {connectivity:connectivityWitness,allowRelease:false};
  }
  function nativeMain(win,publicationHooks,connected=false){
-  return makeMain({BrowserWindow,mainWindow:win,entry,preload,appRoot,ownerTransport:transport,registry:ownerRegistry,allowSynthetic:m=>m.id===ID,timeoutMs:20000,publicationHooks,requiresLocalPreflight:true,...(connected?{connectionHooks:connection.hooks(ownerRegistry)}:{}),
+  return makeMain({BrowserWindow,mainWindow:win,entry,preload,appRoot,ownerTransport:transport,registry:ownerRegistry,admitPackage:m=>m.id===ID,timeoutMs:20000,publicationHooks,requiresLocalPreflight:true,...(connected?{connectionHooks:connection.hooks(ownerRegistry)}:{}),
    commitSelection:({pkg,packageDigest})=>generation(pkg)===packageDigest&&selection.publish(pkg,channel.selected())===true});
  }
  async function applyPending(){

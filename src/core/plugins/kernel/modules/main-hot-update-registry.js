@@ -1,7 +1,7 @@
 'use strict';
 const {state,active}=require('./context');
 const {definitionById}=require('./bootstrap');
-const {lockHotUpdate}=require('./lifecycle');
+const {eventEmit}=require('./events/history');
 const ownerKeys=['pluginId','ownerId','projectId','tabId','activityId','sessionId','documentGeneration','version'];
 const valid=o=>!!o&&ownerKeys.every(k=>typeof o[k]==='string'&&o[k]);
 const same=(a,b)=>valid(a)&&valid(b)&&ownerKeys.every(k=>a[k]===b[k]);
@@ -70,11 +70,11 @@ function create({inspect,captureTabs,lock,nativeStatus,changed=()=>{}}){
  return Object.freeze({stage,verify,commit,rollback,current,pending});
 }
 let registry=null;
-function bind(host){
- if(host?.isAuxiliaryWindow!==false||typeof host.registerMainWorkspaceHotUpdate!=='function'||typeof host.captureMainHotUpdateTabs!=='function'||typeof host.mainHotUpdateNativeStatus!=='function')return false;
+function bind(host,lockHotUpdate){
+ if(typeof lockHotUpdate!=='function'||host?.isAuxiliaryWindow!==false||typeof host.registerMainWorkspaceHotUpdate!=='function'||typeof host.captureMainHotUpdateTabs!=='function'||typeof host.mainHotUpdateNativeStatus!=='function')return false;
  const inspect=id=>{const definition=definitionById(id);return definition&&{definition,manifest:definition.manifest,active:active.has(id),super:state.superPluginId===id};};
  registry=create({inspect,captureTabs:()=>host.captureMainHotUpdateTabs(false),lock:lockHotUpdate,nativeStatus:candidate=>host.mainHotUpdateNativeStatus(candidate),
- changed:()=>require('./events/history').eventEmit('plugin:manager-changed',{})});
+ changed:()=>eventEmit('plugin:manager-changed',{})});
  host.registerMainWorkspaceHotUpdate(registry);return true;
 }
 function workspaceRoute(id){return registry?.current(id)||null;}

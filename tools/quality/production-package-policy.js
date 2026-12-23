@@ -4,6 +4,7 @@
 const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
 const root=path.resolve(__dirname,'../..');
 const WINDOWS_LOCALES=Object.freeze(['en-US','en-GB','zh-CN','zh-TW']);
+const WINDOWS_PROOF_ONLY=['desktop/main-modules/main-hot-product-adapter.js'];
 const D3_EXCLUSIONS=Object.freeze(["!node_modules/d3/src/**/*","!node_modules/d3/dist/d3.js","!node_modules/d3/dist/*.map","!node_modules/d3-*/src/**/*","!node_modules/d3-*/dist/**/*","!node_modules/d3-*/locale/**/*"]);
 function redundantD3(file){
   const rel=normalize(file);
@@ -36,7 +37,7 @@ function walk(dir){
 function validate(){
   const pkg=JSON.parse(fs.readFileSync(path.join(root,'package.json'),'utf8'));
   assert.deepEqual([...pkg.build.win.electronLanguages].sort(),[...WINDOWS_LOCALES].sort(),'Windows production locales must retain both supported language families and English fallback.');
-  for(const pattern of [...EXCLUSIONS,...D3_EXCLUSIONS])assert(pkg.build.files.includes(pattern),'Missing Windows package exclusion: '+pattern);
+  for(const pattern of [...EXCLUSIONS,...D3_EXCLUSIONS,...WINDOWS_PROOF_ONLY.map(file=>'!'+file)])assert(pkg.build.files.includes(pattern),'Missing Windows package exclusion: '+pattern);
   const {buildCompositionSource}=require('../../scripts/generate-runtime-compositions');
   for(const row of COMPOSITIONS){
     const built=buildCompositionSource(row.dir);
@@ -55,7 +56,7 @@ function validate(){
   for(const dir of ['src','desktop','services']){
     for(const file of walk(path.join(root,dir))){
       const rel=dir+'/'+file.path;
-      if(excluded(rel)||rel.startsWith('src/generated/'))continue;
+      if(excluded(rel)||WINDOWS_PROOF_ONLY.includes(rel)||rel.startsWith('src/generated/'))continue;
       if(!/\.(?:html|[cm]?js)$/i.test(rel))continue;
       const source=fs.readFileSync(path.join(root,rel),'utf8');
       if(!rel.endsWith('.html')){
@@ -95,6 +96,7 @@ function verifyInventory(rows,platform){
   }else{
     for(const rel of ['desktop/main.js','sdk/contract.json','sdk/python/dkds_plugin_gen.py','node_modules/d3/dist/d3.min.js'])assert(names.has(rel),'Packaged Windows runtime missing: '+rel);
     for(const row of rows){
+      assert(!WINDOWS_PROOF_ONLY.includes(normalize(row.path)),'Hosted proof adapter present in production ASAR: '+row.path);
       assert(!excluded(row.path),'Build-only asset present in ASAR: '+row.path);
       assert(!redundantD3(row.path),'Redundant D3 module asset present in ASAR: '+row.path);
     }

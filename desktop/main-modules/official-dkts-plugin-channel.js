@@ -35,7 +35,10 @@ function create({directory,encodedPublicKey,expectedKeySha256,coreVersion,baseli
  if(readOnly)return readerResult(selector.selectedPackage(ID)||baseline());
  if(!selector.reconcileAbandonedLocks(proveExclusiveNativeProcess))throw Error('Exclusive native selector authority unavailable.');
  const previous=selector.recover(ID);if(!previous)selector.initialize(baselineArchive,{digest:baselineArchiveSha256});
- else if(previous.state==='ready'&&!selector.promoteBaseline(baselineArchive,{digest:baselineArchiveSha256}))throw Error('Acknowledged historical selector migration refused.');
+ else if(previous.state==='ready'){
+  const order=compare(baselineVersion,previous.selected.version),needed=order>0||order===0&&previous.selected.digest!==baselineArchiveSha256||!!previous.row.transaction;
+  if(needed&&!selector.promoteBaseline(baselineArchive,{digest:baselineArchiveSha256}))throw Error('Acknowledged historical selector migration refused.');
+ }
  async function catalog(){
   const [raw,signatureBytes]=await Promise.all([readBounded(fetcher,URL+'latest-recovery.json',INDEX_MAX),readBounded(fetcher,URL+'latest-recovery.json.sig',SIG_MAX*2)]);
   const signature=signatureBytes.toString('utf8').trim();const row=verifier.index(raw,signature);

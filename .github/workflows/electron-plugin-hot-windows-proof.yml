@@ -7,6 +7,7 @@ permissions:
   contents: read
 jobs:
   electron-hot-proof:
+    if: startsWith(github.ref_name, 'feat/electron-plugin-hot') && github.ref_name != 'feat/electron-plugin-hot-release-check'
     runs-on: windows-latest
     timeout-minutes: 12
     steps:
@@ -63,6 +64,7 @@ jobs:
           Invoke-Proof 'tests/fixtures/electron-official-startup-recovery-proof.cjs' 'WINDOWS ELECTRON SIGNED GLOBAL STARTUP RECOVERY PROOF PASS:'
 
   electron-packaged-hot-proof:
+    if: startsWith(github.ref_name, 'feat/electron-plugin-hot') && github.ref_name != 'feat/electron-plugin-hot-release-check'
     runs-on: windows-latest
     timeout-minutes: 25
     steps:
@@ -98,3 +100,33 @@ jobs:
           $markers = @($lines | Where-Object { $_.StartsWith('WINDOWS ELECTRON PACKAGED REAL SIGNED ROUTE PROOF PASS:', [StringComparison]::Ordinal) })
           if ($markers.Count -ne 1) { throw 'Exact packaged proof marker missing.' }
           Remove-Item -LiteralPath $proofRoot,$stage -Recurse -Force
+
+  electron-production-release-check:
+    if: github.ref_name == 'feat/electron-plugin-hot-release-check'
+    runs-on: windows-latest
+    timeout-minutes: 40
+    env:
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-audit --no-fund
+      - name: Exact committed DKDS source pin for derived DKTS
+        run: node tests/fixtures/dkts-core-pin-proof.cjs
+      - name: Real normal project checks
+        run: npm run check
+      - name: Ordinary Windows NSIS and Portable packaging (no publish)
+        run: npm run dist
+      - name: Actual ordinary packaged DKDS launch, no signed/synthetic route
+        shell: pwsh
+        run: |
+          $lines = @(& node tests/fixtures/electron-ordinary-packaged-smoke.cjs)
+          $exit = $LASTEXITCODE
+          $lines | Write-Host
+          if ($exit -ne 0) { throw "Ordinary packaged proof failed: $exit" }
+          $markers = @($lines | Where-Object { $_.StartsWith('WINDOWS ORDINARY PACKAGED DKDS HOT ROUTE ISOLATION PASS:', [StringComparison]::Ordinal) })
+          if ($markers.Count -ne 1) { throw 'Exact ordinary packaged proof marker missing.' }
