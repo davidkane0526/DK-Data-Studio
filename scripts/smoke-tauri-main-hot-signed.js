@@ -49,7 +49,7 @@ async function connectedControl(){
  }
  await wait('Actual DKTS recognized local identity',()=>['已识别','Identified'].includes(document.getElementById('dkts-workspace-connect')?.textContent.trim()));
  const provider=await providerCurrent();assert(provider.owner===id&&provider.sessionId===opened.sessionId,'Actual provider claim identity changed');
- const stats=await invoke('simulator-stats');assert(stats.accepted===1&&stats.active===1&&stats.rejected===0&&stats.queries>0&&stats.inventories>0,'Actual local deterministic inventory transcript absent');
+ const stats=await wait('Actual native read-only inventory transcript',async()=>{const x=await invoke('simulator-stats');return x.accepted===1&&x.active===1&&x.rejected===0&&x.queries>0&&x.inventories>0?x:null;});
  return provider.sessionId;
 }
 try{
@@ -87,10 +87,11 @@ try{
       // Real read-only provider exchange is held by the local simulator. A
       // local preflight refusal must leave it undisturbed and not reserve TCP.
       assert(await invoke('simulator-arm-delay')===true,'Local delayed identity test arm failed');
-      const delayed=DKDSCapabilities.invoke('network.tcp.interactive','exchange',{sessionId,owner:id,base64:btoa('*IDN?\0'),responseTerminator:'nul',readTimeoutMs:5000,maxBytes:8192});
+      const delayed=DKDSCapabilities.invoke('network.tcp.interactive','exchange',{sessionId,owner:id,base64:btoa('*IDN?\0'),responseTerminator:'nul',readTimeoutMs:10000,maxBytes:8192});
       await wait('actual local identity exchange delayed',async()=> (await invoke('simulator-stats')).delaying===true,3000);
       const refused=await bridge.runFixture(scope,{expectDeferred:true});
-      assert(refused?.deferred===true,'Actual local connected busy preflight not deferred');
+      assert(refused?.deferred===true&&refused.blocked==='builtin.connectivity-center'&&['local-operations-in-flight','local-tcp-session-or-draft'].includes(refused.providerReason),'Actual local connected busy preflight not deferred by exact active provider');
+      assert((await invoke('simulator-stats')).delaying===true,'Actual delayed native exchange finished before preflight refusal');
       const reply=await delayed;assert(atob(reply.base64).includes('DKTS-LOCAL-SIM-4200'),'Existing in-flight identity exchange interrupted');
       const after=await providerCurrent(),stats=await invoke('simulator-stats');assert(after.sessionId===sessionId&&after.owner===id&&stats.accepted===1&&stats.active===1&&stats.rejected===0,'Active preflight disturbed native connection');
       bridge.trace('actual-active-preflight-deferred-no-native-hold');

@@ -303,7 +303,7 @@ pub(crate) async fn rpc(app:AppHandle,w:WebviewWindow,op:String,request:Value)->
         let s=row.source.as_ref().ok_or("Native preflight source absent")?;
         if row.active.is_some()||w.label()!="main"||native_generation(&app)?!=s.generation||
            serde_json::from_value::<MainOwner>(request["owner"].clone()).ok().as_ref()!=Some(&s.owner){return Err("Native preflight cancel scope stale".into());}
-        if s.witness.is_some(){s.abort(&app)?;}
+        if s.witness.is_some(){s.abort(&app)?;}else{println!("MAIN_SIGNED_NATIVE local-preflight-rejected-before-native-reservation");}
         row.source.take();println!("MAIN_SIGNED_NATIVE exact deferred source released");Ok(json!(true))
       },
       "connection-witnesses"=>{

@@ -54,6 +54,7 @@ if(process.argv[2]==='--prepare'){
       encoding:'utf8',stdio:['ignore','pipe','pipe'],timeout:220000,windowsHide:false,maxBuffer:8*1024*1024});
    if(proc.stdout)process.stdout.write(proc.stdout);if(proc.stderr)process.stderr.write(proc.stderr);
    if(proc.error||proc.status!==0)throw Error('Actual hosted signed connected DKTS process failed');
+   assert.match(proc.stdout,/MAIN_SIGNED_NATIVE local-preflight-rejected-before-native-reservation/);
    assert.match(proc.stdout,/MAIN_SIGNED_NATIVE actual-active-preflight-deferred-no-native-hold/);
    assert.equal((proc.stdout.match(/PASS actual signed DKTS native connected publication same existing one local simulator socket and workspace/g)||[]).length,2);
    assert.match(proc.stdout,/PASS hosted signed DKTS actual connected native repeated main update, all tabs preserved and one simulator socket/);

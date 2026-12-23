@@ -109,7 +109,7 @@ mod native {
                                 b"*IDN?"=>{identified=true;stats.queries.fetch_add(1,Ordering::AcqRel);
                                     if stats.delay_next.swap(false,Ordering::AcqRel){
                                         stats.delaying.store(true,Ordering::Release);
-                                        thread::sleep(Duration::from_millis(2000));
+                                        thread::sleep(Duration::from_millis(5000));
                                         stats.delaying.store(false,Ordering::Release);
                                     }
                                     b"KI4200A,DKTS-LOCAL-SIM-4200,V1.14-SIM\0"},

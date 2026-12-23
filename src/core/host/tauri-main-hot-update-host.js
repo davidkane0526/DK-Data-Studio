@@ -94,10 +94,15 @@ async function runFixture(scope,options={}){
           }
           break;
       }
-      if(options.expectDeferred===true||!localTransient(preflight)||attempt===24){
+      const exactActiveProvider=preflight?.ready===false&&preflight.reason==='deferred-active'&&preflight.providerId==='builtin.connectivity-center'&&
+         ['local-operations-in-flight','local-tcp-session-or-draft'].includes(preflight.providerReason);
+      if(options.expectDeferred===true&&exactActiveProvider){
+         if(await rpc('preflight-cancel-source',{owner})!==true)throw Error('Native refused active source cancellation failed');
+         return {deferred:true,blocked:preflight.providerId,providerReason:preflight.providerReason};
+      }
+      if(!localTransient(preflight)||attempt===24){
          if(await rpc('preflight-cancel-source',{owner})!==true)throw Error('Native refused preflight source cancellation failed');
          if(preflight?.preflightId&&dispatchOwner(owner,()=>ownerController.cancelPreflight({owner,preflightId:preflight.preflightId}))?.state!=='released')throw Error('Local refused preflight could not release');
-         if(options.expectDeferred===true&&preflight?.ready===false&&preflight?.reason==='deferred-active')return {deferred:true,blocked:preflight.blockedPluginId||null,targetReason:preflight.targetReason||null,providerReason:preflight.providerReason||null};
          throw Error('Local preflight deferred '+JSON.stringify({reason:preflight?.reason,provider:preflight?.providerReason,target:preflight?.targetReason,blocked:preflight?.blockedPluginId}));
       }
       await new Promise(resolve=>setTimeout(resolve,120));
