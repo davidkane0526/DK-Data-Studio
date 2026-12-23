@@ -43,6 +43,8 @@ pub(crate) struct ProjectOwner {
 }
 
 impl ProjectOwner {
+    /// No pending native consent or active/retained transport approval.
+    pub(crate) fn hot_update_idle(&self)->bool{self.pending.is_none()&&self.approval.is_none()}
     pub(crate) fn navigation_started(&mut self) {
         *self = Self {
             awaiting_finish: true,
@@ -239,4 +241,12 @@ mod tests {
             .finish_native_consent(&ticket, false, now + CONSENT_LIFETIME)
             .is_none());
     }
+    #[test]
+    fn hot_update_idle_means_no_pending_consent_or_transport_approval(){
+        let (mut owner,_)=mounted();assert!(owner.hot_update_idle());let now=Instant::now();
+        let ticket=owner.begin_consent(now).unwrap();assert!(!owner.hot_update_idle());
+        assert!(owner.finish_native_consent(&ticket,true,now).is_some());assert!(!owner.hot_update_idle());
+        owner.revoke_transport();assert!(owner.hot_update_idle());
+    }
+
 }

@@ -195,6 +195,8 @@ pub fn seed_ci_zip(app:&AppHandle) -> Result<(),Box<dyn std::error::Error>> {
     let state=app.state::<InstalledPlugins>();
     let fixture=|q:&str|plugin_stage::verify(STANDARD.decode(q.trim()).map_err(|e|e.to_string())?,&known);
     match std::env::var("DKDS_TOP_QA_PHASE")?.as_str() {
+        #[cfg(feature="official-hot-main-proof")]
+        "native-main-hot-product-e2e" if crate::main_hot_product_e2e::selected(app)=>{crate::main_hot_product_e2e::root(app)?;},
         "install" => {
             let c=fixture(include_str!("../../tests/fixtures/tauri-format2-active-sample.b64"))?;
             state.install(&dir,c,&known,&Plan::New)?;

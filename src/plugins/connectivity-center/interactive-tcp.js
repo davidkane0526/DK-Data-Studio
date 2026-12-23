@@ -13,7 +13,7 @@
    const sameJson=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
    const copy=v=>v===null?null:JSON.parse(JSON.stringify(v));
    function admitted(){
-     if(['candidate-ack','candidate-publication-prepared'].includes(hotPhase)&&candidate&&admission()===true&&hotTransport?.isPublished?.(candidate)===true)publishHotUpdate(candidate);
+     if(['candidate-ack','candidate-publication-prepared','candidate-visibility-ready','candidate-visibility-finalized'].includes(hotPhase)&&candidate&&admission()===true&&hotTransport?.isPublished?.(candidate)===true)publishHotUpdate(candidate);
      if(admission()!==true||hotPhase!=='live'||(candidate&&hotTransport?.isPublished?.(candidate)!==true))throw Error('TCP owner is staged, held or retired for hot update.');
    }
    const current=()=>session?{...session,settings:{...session.settings}}:null; 
@@ -145,20 +145,28 @@
      if(!hotTransport.privateRequired||!['candidate-ack','candidate-publication-prepared'].includes(hotPhase)||!sameJson(candidate,descriptor)||!matchesCandidate(descriptor)||!sameJson(session,descriptor.session)||hotTransport.isPrivatePublicationAuthorized?.(descriptor)!==true)return false;
      hotPhase='candidate-publication-prepared';return true;
    }
+   function prepareVisibilityPublication(descriptor){
+     if(!hotTransport.visibilityRequired||!['candidate-publication-prepared','candidate-visibility-ready'].includes(hotPhase)||!sameJson(candidate,descriptor)||!matchesCandidate(descriptor)||!sameJson(session,descriptor.session)||hotTransport.isVisibilityAuthorized?.(descriptor)!==true)return false;
+     hotPhase='candidate-visibility-ready';return true;
+   }
+   function prepareVisibilityFinalization(descriptor){
+     if(!hotTransport.visibilityRequired||!['candidate-visibility-ready','candidate-visibility-finalized'].includes(hotPhase)||!sameJson(candidate,descriptor)||!matchesCandidate(descriptor)||!sameJson(session,descriptor.session)||hotTransport.isFinalizationAuthorized?.(descriptor)!==true)return false;
+     hotPhase='candidate-visibility-finalized';return true;
+   }
    function publishHotUpdate(descriptor){
      if(hotPhase==='live'&&sameJson(candidate,descriptor)&&hotTransport.isPublished?.(descriptor)===true)return true;
-     if((hotTransport.privateRequired?hotPhase!=='candidate-publication-prepared':!['candidate-ack','candidate-publication-prepared'].includes(hotPhase))||!sameJson(candidate,descriptor)||!matchesCandidate(descriptor)||hotTransport.isPublished?.(descriptor)!==true)return false;
+     if((hotTransport.visibilityRequired?hotPhase!=='candidate-visibility-finalized':hotTransport.privateRequired?hotPhase!=='candidate-publication-prepared':!['candidate-ack','candidate-publication-prepared'].includes(hotPhase))||!sameJson(candidate,descriptor)||!matchesCandidate(descriptor)||hotTransport.isPublished?.(descriptor)!==true)return false;
      hotPhase='live';return true;
    }
-   function verifyHotUpdateCandidate(descriptor){return ['candidate-restored','candidate-ack','candidate-publication-prepared','live'].includes(hotPhase)&&sameJson(candidate,descriptor)&&sameJson(session,descriptor.session)&&matchesCandidate(descriptor);}
+   function verifyHotUpdateCandidate(descriptor){return ['candidate-restored','candidate-ack','candidate-publication-prepared','candidate-visibility-ready','candidate-visibility-finalized','live'].includes(hotPhase)&&sameJson(candidate,descriptor)&&sameJson(session,descriptor.session)&&matchesCandidate(descriptor);}
    function rollbackHotUpdate(descriptor){
      // Exact retained candidate metadata can be discarded even after native
      // authority is revoked; this never opens or closes the socket.
      if(hotPhase==='retired'&&candidate===null)return !!discarded&&sameJson(discarded,descriptor);
-     if(!['candidate-restored','candidate-ack','candidate-publication-prepared'].includes(hotPhase)||!sameJson(candidate,descriptor))return false;
+     if(!['candidate-restored','candidate-ack','candidate-publication-prepared','candidate-visibility-ready','candidate-visibility-finalized'].includes(hotPhase)||!sameJson(candidate,descriptor))return false;
      discarded=copy(candidate);session=null;candidate=null;hotPhase='retired';return true;
    }
-   return {...normal,prepareHotUpdate,checkpointHotUpdate,releaseHotUpdate,retireHotUpdate,restoreHotUpdate,acknowledgeHotUpdate,preparePublication,publishHotUpdate,verifyHotUpdateCandidate,rollbackHotUpdate}; 
+   return {...normal,prepareHotUpdate,checkpointHotUpdate,releaseHotUpdate,retireHotUpdate,restoreHotUpdate,acknowledgeHotUpdate,preparePublication,prepareVisibilityPublication,prepareVisibilityFinalization,publishHotUpdate,verifyHotUpdateCandidate,rollbackHotUpdate}; 
  }
  const api=Object.freeze({createInteractiveTcp});
  if(typeof module!=='undefined'&&module.exports)module.exports=api;

@@ -5,6 +5,8 @@ pub(crate) struct MainHotRecoverySelector {
     tx:crate::main_hot_transaction::Transaction,
     selection:Selection,
     old_record:Option<Record>,
+    archived_builtin:bool,
+    restore_selected:bool,
     selected_digest:String,
     previous_digest:Option<String>,
     watermark_digest:Option<String>,
@@ -39,16 +41,19 @@ impl MainHotRecoverySelector{
         let folder=initialise_dir(&base)?;
         let _lock=crate::plugin_revision::lock(&folder)?;
         let selection=read(&base)?;
-        let (builtin,zip)=crate::plugin_export::builtin_zip(ID)?.ok_or("找不到原始内置 DKTS 插件。")?;
-        if zip.manifest["version"].as_str()!=Some(floor.plugin.to_string().as_str()){return Err("原始内置版本封印不符。".into());}
-        let builtin_digest=format!("{:x}",Sha256::digest(builtin));
-        let actual=|record:&Record|->Result<(String,String),String>{
-            let (index,zip)=record.verify(&key,&floor)?;compatible_top(app,&zip)?;Ok((index.version,index.sha256))
+        // None means the old transaction's builtin, not automatically
+        // the newly upgraded executable's builtin. Verify historical bytes.
+        let prior_builtin=||->Result<(String,String,bool),String>{
+            let (zip,historical)=historical_builtin(&folder,&floor,&j.old.version,&j.old_package_digest)?;
+            compatible_top(app,&zip)?;Ok((j.old.version.clone(),j.old_package_digest.clone(),historical))
         };
-        let (selected_version,selected_digest)=match selection.selected.as_ref(){Some(r)=>actual(r)?,None=>(floor.plugin.to_string(),builtin_digest.clone())};
+        let actual=|record:&Record|->Result<(String,String),String>{
+            let (index,zip)=record.verify_historical(&key,&floor)?;compatible_top(app,&zip)?;Ok((index.version,index.sha256))
+        };
+        let (selected_version,selected_digest)=match selection.selected.as_ref(){Some(r)=>actual(r)?,None=>{let(v,d,_)=prior_builtin()?;(v,d)}};
         let previous=selection.previous.as_ref().map(actual).transpose()?;
         let (old_record,previous_digest)=if selected_version==j.pending.version&&selected_digest==j.pending.package_digest{
-            let (old_version,old_digest)=previous.unwrap_or((floor.plugin.to_string(),builtin_digest));
+            let (old_version,old_digest)=match previous{Some(pair)=>pair,None=>{let(v,d,_)=prior_builtin()?;(v,d)}};
             if old_version!=j.old.version||old_digest!=j.old_package_digest{return Err("中断事务的原始回退版本不符。".into());}
             (selection.previous.clone(),Some(old_digest))
         }else if selected_version==j.old.version&&selected_digest==j.old_package_digest{
@@ -59,14 +64,19 @@ impl MainHotRecoverySelector{
             w.verify(&key)?;Ok(signed_watermark_digest(&w.index,&w.signature))
         }).transpose()?;
         use crate::main_hot_transaction::Recovery;
-        if !matches!(tx.recover_signed_selector(&selected_digest,previous_digest.as_deref(),selection.trial,watermark_digest.as_deref()),
-            Recovery::RestoreOldCheckpoint|Recovery::ResumePublicationDenied){
+        let recovery=tx.recover_signed_selector(&selected_digest,previous_digest.as_deref(),selection.trial,watermark_digest.as_deref());
+        if !matches!(recovery,Recovery::RestoreOldCheckpoint|Recovery::ResumePublicationDenied|Recovery::ResumeSelectedCheckpoint){
             return Err("中断事务的签名版本与持久状态不能自动恢复。".into());
         }
-        Ok(Some(Self{tx,selection,old_record,selected_digest,previous_digest,watermark_digest}))
+        let restore_selected=recovery==Recovery::ResumeSelectedCheckpoint;
+        let old_record=if restore_selected{Some(selection.selected.clone().ok_or("已发布候选签名包缺失。")?)}else{old_record};
+        let archived_builtin=if old_record.is_none(){prior_builtin()?.2}else{false};
+        Ok(Some(Self{tx,selection,old_record,archived_builtin,restore_selected,selected_digest,previous_digest,watermark_digest}))
     }
     #[allow(dead_code)]
     pub(crate) fn original(&self)->&crate::main_hot_transaction::MainOwner{&self.tx.journal().old}
+    #[allow(dead_code)] pub(crate) fn target_version(&self)->&str{self.tx.journal().recovery_version()}
+    #[allow(dead_code)] pub(crate) fn transaction_ticket(&self)->&str{&self.tx.journal().ticket}
     /// Fresh owner identity comes only from native current-document attestation.
     /// Retains the exact all-tab checkpoint; does not touch or rewrite a project.
     #[allow(dead_code)]
@@ -91,24 +101,29 @@ impl MainHotRecoverySelector{
         let _lock=crate::plugin_revision::lock(&folder)?;
         let selection=read(&base)?;
         if !signed_selection_equal(&selection,&self.selection){return Err("官方插件恢复选择已变化。".into());}
-        let old=self.tx.journal().old.clone();
-        let digest=self.tx.journal().old_package_digest.clone();
+        let target_version=self.tx.journal().recovery_version().to_owned();
+        let digest=self.tx.journal().recovery_digest().to_owned();
         let loaded=if let Some(record)=self.old_record.as_ref(){
-            let (index,zip)=record.verify(&key,&floor)?;compatible_top(app,&zip)?;
-            if index.version!=old.version||index.sha256!=digest{return Err("原始签名插件不符。".into());}
+            let (index,zip)=record.verify_historical(&key,&floor)?;compatible_top(app,&zip)?;
+            if index.version!=target_version||index.sha256!=digest{return Err("原始签名插件不符。".into());}
             Some(build_loaded(index,zip,false)?)
         }else{
-            let (bytes,zip)=crate::plugin_export::builtin_zip(ID)?.ok_or("找不到原始内置 DKTS 插件。")?;
-            if zip.manifest["version"].as_str()!=Some(old.version.as_str())||format!("{:x}",Sha256::digest(bytes))!=digest{return Err("原始内置插件不符。".into());}
-            None
+            let (zip,archived)=historical_builtin(&folder,&floor,&target_version,&digest)?;
+            compatible_top(app,&zip)?;
+            if archived!=self.archived_builtin{return Err("历史内置插件恢复来源变化。".into());}
+            if archived{Some(build_loaded_digest(digest.clone(),zip,false)?)}else{None}
         };
         let mut live=state.session.lock().map_err(|_|"官方插件启动状态不可用。")?;
         if live.checked||live.hot_ticket.is_some(){return Err("普通插件启动已开始，不能在现有文档恢复。".into());}
-        let recovered=Selection{selected:self.old_record.clone(),previous:None,trial:false,watermark:selection.watermark};
-        save_locked(&folder,&recovered)?;
+        #[cfg(feature="official-hot-main")]
+        preserve_signed_selection(&folder,&selection)?;
+        let recovered=if self.restore_selected{selection}else{
+            let reverted=Selection{selected:self.old_record.clone(),previous:None,trial:false,watermark:selection.watermark};
+            save_locked(&folder,&reverted)?;reverted
+        };
         self.tx.observe_crash_selector(owner,ticket,&digest,self.watermark_digest.as_deref())?;
         live.hot_ticket=Some(ticket.to_owned());live.loaded=loaded;live.checked=true;live.fallback=None;
-        self.selected_digest=digest;self.previous_digest=None;self.selection=recovered;
+        self.selected_digest=digest;if !self.restore_selected{self.previous_digest=None;}self.selection=recovered;
         Ok(())
     }
     #[allow(dead_code)]
@@ -118,6 +133,11 @@ impl MainHotRecoverySelector{
         if r.phase!=CrashRecoveryPhase::Restoring{return Err("原生恢复事务尚未装载原始版本。".into());}
         // Standard Core rollback bootstrap; private transport grant omitted
         // because a process interruption cannot preserve the old socket.
+        if self.restore_selected{
+            return Ok(json!({"kind":"main-workspace","phase":"restore","ticket":r.ticket,
+              "owner":r.owner,"previousOwner":j.old,"pending":j.pending,
+              "checkpoint":{"owner":j.old,"leaseId":j.lease_id,"receipt":j.checkpoint_receipt,"digest":j.checkpoint_digest,"snapshot":self.tx.checkpoint()}}))
+        }
         Ok(json!({"kind":"main-workspace","phase":"rollback","ticket":r.ticket,"rollbackOfTicket":j.ticket,
             "owner":r.owner,"previousOwner":j.old,"pending":{"version":j.old.version,"packageDigest":j.old_package_digest},
             "checkpoint":{"owner":j.old,"oldPackageDigest":j.old_package_digest,"leaseId":j.lease_id,"receipt":j.checkpoint_receipt,
@@ -129,7 +149,7 @@ impl MainHotRecoverySelector{
         let r=self.tx.journal().crash_recovery.as_ref().ok_or("原生恢复事务不存在。")?;
         if !matches!(r.phase,CrashRecoveryPhase::Restoring|CrashRecoveryPhase::Ready|CrashRecoveryPhase::LocalCommitted){return Err("原生恢复目录不属于当前文档。".into());}
         let state=app.state::<State>();let live=state.session.lock().map_err(|_|"官方插件启动状态不可用。")?;
-        if live.hot_ticket.as_deref()!=Some(r.ticket.as_str())||live.loaded.as_ref().map(|p|p.digest.as_str())!=self.old_record.as_ref().map(|_|self.selected_digest.as_str()){
+        if live.hot_ticket.as_deref()!=Some(r.ticket.as_str())||live.loaded.as_ref().map(|p|p.digest.as_str())!=(self.old_record.is_some()||self.archived_builtin).then_some(self.selected_digest.as_str()){
             return Err("原始恢复插件目录身份不符。".into());
         }
         Ok(json!({"packages":live.loaded.iter().map(|r|&r.package).collect::<Vec<_>>(),"trialIds":[],"fallback":Value::Null}))
@@ -151,7 +171,7 @@ impl MainHotRecoverySelector{
         let current=read(&base)?;
         if !signed_selection_equal(&current,&self.selection){return Err("原始恢复选择已变化。".into());}
         let mut live=state.session.lock().map_err(|_|"官方插件启动状态不可用。")?;
-        if live.hot_ticket.as_deref()!=Some(ticket)||live.loaded.as_ref().map(|p|p.digest.as_str())!=self.old_record.as_ref().map(|_|self.selected_digest.as_str())||
+        if live.hot_ticket.as_deref()!=Some(ticket)||live.loaded.as_ref().map(|p|p.digest.as_str())!=(self.old_record.is_some()||self.archived_builtin).then_some(self.selected_digest.as_str())||
           (live.loaded.is_none()&&floor.plugin.to_string()!=owner.version){return Err("恢复后的原始插件身份不符。".into());}
         self.tx.crash_complete(owner,ticket,receipt)?;
         live.hot_ticket=None;Ok(())

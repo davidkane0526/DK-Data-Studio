@@ -19,7 +19,7 @@ pub(crate) struct PublicStatus{
 }
 #[derive(Clone,Debug,PartialEq,Eq)]
 pub(crate) struct Approval{pub owner:MainOwner,pub native_generation:u64,pub old_digest:String,pub version:String,pub package_digest:String}
-struct Record{approval:Approval,view:PublicStatus,ticket:Option<String>,published:Option<(MainOwner,u64)>}
+struct Record{approval:Approval,view:PublicStatus,ticket:Option<String>,published:Option<(MainOwner,u64)>,terminal:Option<PublicStatus>}
 #[derive(Default)]
 pub(crate) struct MainHotStatus{row:Option<Record>}
 impl MainHotStatus{
@@ -58,7 +58,7 @@ impl MainHotStatus{
      }
   }
   let view=PublicStatus{state:Status::Staged,version:approval.version.clone(),current_version:approval.owner.version.clone(),pending_version:Some(approval.version.clone()),reason:None};
-  self.row=Some(Record{approval,view:view.clone(),ticket:None,published:None});Ok(view)
+  self.row=Some(Record{approval,view:view.clone(),ticket:None,published:None,terminal:None});Ok(view)
  }
  pub(crate) fn read(&self)->Option<PublicStatus>{self.row.as_ref().map(|r|r.view.clone())}
  fn exact(&mut self,a:&Approval)->Result<&mut Record,String>{self.row.as_mut().filter(|r|&r.approval==a).ok_or("Exact native update approval stale".into())}
@@ -83,22 +83,28 @@ impl MainHotStatus{
  /// The authoritative native durable SELECTOR + ACK, not a renderer
  /// callback return, determines final public state. Retain exact transaction
  /// history privately; do not expose ticket, grant, artifact or user paths.
- pub(crate) fn settle(&mut self,a:&Approval,tx:&Transaction,current:&MainOwner,actual_generation:u64,selected_digest:&str)->Result<PublicStatus,String>{
+ pub(crate) fn attest_terminal(&mut self,a:&Approval,tx:&Transaction,current:&MainOwner,actual_generation:u64,selected_digest:&str)->Result<(),String>{
   let r=self.exact(a)?;let j=tx.journal();
-  if r.view.state!=Status::Applying||r.ticket.as_ref()!=Some(&j.ticket)||j.old!=a.owner||
+  if r.terminal.is_some()||r.view.state!=Status::Applying||r.ticket.as_ref()!=Some(&j.ticket)||j.old!=a.owner||
      !j.native_authority_published||actual_generation<=a.native_generation||current.session_id==a.owner.session_id||current.document_generation==a.owner.document_generation{
       return Err("Native signed terminal authority not published".into());}
-  match j.phase{
+  let mut terminal=r.view.clone();match j.phase{
    Phase::Committed if j.new_main.as_ref()==Some(current)&&current.version==a.version&&selected_digest==a.package_digest=>{
-      r.view.state=Status::Applied;r.view.current_version=a.version.clone();r.view.pending_version=None;
+      terminal.state=Status::Applied;terminal.current_version=a.version.clone();terminal.pending_version=None;
    },
    Phase::RolledBack if j.rollback_main.as_ref()==Some(current)&&current.version==a.owner.version&&selected_digest==a.old_digest=>{
-      r.view.state=Status::Rollback;r.view.current_version=a.owner.version.clone();r.view.pending_version=None;
+      terminal.state=Status::Rollback;terminal.current_version=a.owner.version.clone();terminal.pending_version=None;
    },
    _=>return Err("Native signed terminal selection differs".into()),
   }
-  r.published=Some((current.clone(),actual_generation));r.view.reason=None;Ok(r.view.clone())
+  r.published=Some((current.clone(),actual_generation));terminal.reason=None;r.terminal=Some(terminal);Ok(())
  }
+ pub(crate) fn confirm_ui_visible(&mut self,a:&Approval,owner:&MainOwner,generation:u64)->Result<PublicStatus,String>{
+   let r=self.exact(a)?;if r.view.state!=Status::Applying||r.published.as_ref()!=Some(&(owner.clone(),generation)){return Err("Native final UI receipt stale".into());}
+   r.view=r.terminal.take().ok_or("Native final authority not attested")?;Ok(r.view.clone())
+ }
+ #[cfg(test)]
+ pub(crate) fn settle(&mut self,a:&Approval,tx:&Transaction,current:&MainOwner,generation:u64,digest:&str)->Result<PublicStatus,String>{self.attest_terminal(a,tx,current,generation,digest)?;self.confirm_ui_visible(a,current,generation)}
  /// Native abort before main document navigation retained the exact old
  /// selector/owner and restored native admission, so the same verified
  /// pending package may be retried with a fresh source lease.
@@ -108,9 +114,15 @@ impl MainHotStatus{
       selected_digest!=a.old_digest{return Err("Native signed source abort not attested".into());}
    r.ticket=None;r.view.state=Status::DeferredActive;r.view.reason=Some(Reason::LocalActive);Ok(r.view.clone())
  }
+ pub(crate) fn reconcile_visible_failure(&mut self,a:&Approval,owner:&MainOwner,generation:u64)->Result<PublicStatus,String>{
+   let r=self.exact(a)?;if !matches!(r.view.state,Status::Applied|Status::Rollback)||r.published.as_ref()!=Some(&(owner.clone(),generation)){return Err("Native terminal reveal failure receipt stale".into());}
+   // Selector stays committed; this explicitly reports local UI failure,
+   // rather than falsely claiming the published runtime became usable.
+   r.view.state=Status::ReconcileRequired;r.view.reason=Some(Reason::Reconciliation);Ok(r.view.clone())
+ }
  pub(crate) fn reconcile(&mut self,a:&Approval)->Result<PublicStatus,String>{
   let r=self.exact(a)?;if matches!(r.view.state,Status::Applied|Status::Rollback){return Err("Native terminal publication cannot be relabeled".into());}
-  r.view.state=Status::ReconcileRequired;r.view.reason=Some(Reason::Reconciliation);Ok(r.view.clone())
+  r.terminal=None;r.view.state=Status::ReconcileRequired;r.view.reason=Some(Reason::Reconciliation);Ok(r.view.clone())
  }
 }
 #[cfg(test)]
@@ -131,11 +143,12 @@ mod tests{
    use crate::main_hot_transaction::{Pending,SignedSelectorEvidence,WorkspaceSnapshot,ReadyReceipt};
    use serde_json::json;
    let dir=tempfile::tempdir().unwrap();let a=approval();let mut status=MainHotStatus::default();status.stage(a.clone()).unwrap();
+   let mut failure=MainHotStatus::default();failure.stage(a.clone()).unwrap();let mut reveal=MainHotStatus::default();reveal.stage(a.clone()).unwrap();
    let snapshot:WorkspaceSnapshot=serde_json::from_value(json!({"schema":1,"activeTabId":"t","activityId":a.owner.activity_id,
     "tabs":[{"id":"t","projectId":"p","title":"A","projectPath":null,"dirty":true,"mainView":{},"pluginState":{},"host":{"projectId":"p"},
       "dataModel":{"schema":2,"artifacts":[{"id":"raw","x":[0],"y":[31]}]},"artifactRevision":3,"savedProject":null}]})).unwrap();
    let mut tx=Transaction::begin(dir.path(),a.owner.clone(),a.old_digest.clone(),Pending{version:a.version.clone(),package_digest:a.package_digest.clone()},"lease".into(),"checkpoint".into(),snapshot).unwrap();
-   assert!(status.applying(&a,&tx).is_err());tx.bind_signed_selector(SignedSelectorEvidence{original_watermark:None,candidate_watermark:"c".repeat(64)}).unwrap();status.applying(&a,&tx).unwrap();
+   assert!(status.applying(&a,&tx).is_err());tx.bind_signed_selector(SignedSelectorEvidence{original_watermark:None,candidate_watermark:"c".repeat(64)}).unwrap();status.applying(&a,&tx).unwrap();failure.applying(&a,&tx).unwrap();reveal.applying(&a,&tx).unwrap();
    let mut preview=a.owner.clone();preview.version=a.version.clone();preview.document_generation="b".repeat(48);preview.session_id="preview".into();
    let ready=|tx:&Transaction,owner:MainOwner|ReadyReceipt{provider_ready:None,ticket:tx.journal().ticket.clone(),owner,package_digest:a.package_digest.clone(),checkpoint_receipt:tx.journal().checkpoint_receipt.clone(),
       checkpoint_digest:tx.journal().checkpoint_digest.clone(),restored:Some(true),artifact_revision:Some(3),rollback_of_ticket:None,snapshot:tx.checkpoint().clone()};
@@ -145,7 +158,11 @@ mod tests{
    assert!(status.settle(&a,&tx,&new,2,&a.package_digest).is_err());let ticket=tx.journal().ticket.clone();
    tx.complete_commit(&new,&ticket,"checkpoint",&a.package_digest).unwrap();assert!(status.settle(&a,&tx,&new,2,&a.package_digest).is_err());
    tx.finish_native_authority(&new,&ticket,"checkpoint").unwrap();assert!(status.settle(&a,&tx,&new,2,&a.old_digest).is_err());assert!(status.settle(&a,&tx,&new,1,&a.package_digest).is_err());
-   let applied=status.settle(&a,&tx,&new,2,&a.package_digest).unwrap();assert_eq!(applied.state,Status::Applied);assert_eq!(applied.current_version,a.version);assert!(applied.pending_version.is_none());
+   failure.attest_terminal(&a,&tx,&new,2,&a.package_digest).unwrap();assert_eq!(failure.read().unwrap().state,Status::Applying);
+   assert_eq!(failure.reconcile(&a).unwrap().state,Status::ReconcileRequired);assert!(failure.confirm_ui_visible(&a,&new,2).is_err());
+   reveal.attest_terminal(&a,&tx,&new,2,&a.package_digest).unwrap();reveal.confirm_ui_visible(&a,&new,2).unwrap();assert!(reveal.reconcile_visible_failure(&a,&new,3).is_err());assert_eq!(reveal.reconcile_visible_failure(&a,&new,2).unwrap().state,Status::ReconcileRequired);
+   status.attest_terminal(&a,&tx,&new,2,&a.package_digest).unwrap();assert_eq!(status.read().unwrap().state,Status::Applying);
+   assert!(status.confirm_ui_visible(&a,&new,3).is_err());let applied=status.confirm_ui_visible(&a,&new,2).unwrap();assert_eq!(applied.state,Status::Applied);assert_eq!(applied.current_version,a.version);assert!(applied.pending_version.is_none());
    let mut next=Approval{owner:new.clone(),native_generation:2,old_digest:a.package_digest,version:"0.8.266".into(),package_digest:"d".repeat(64)};
    next.owner.session_id="forged".into();assert!(status.stage(next.clone()).is_err());next.owner=new;assert_eq!(status.stage(next).unwrap().state,Status::Staged);
  }

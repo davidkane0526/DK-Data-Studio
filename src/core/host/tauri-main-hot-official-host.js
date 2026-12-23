@@ -7,7 +7,7 @@ const rpc=(operation,request={})=>invoke('official_main_hot_rpc',{operation,requ
 const clone=v=>JSON.parse(JSON.stringify(v)),canonical=v=>v===null||typeof v!=='object'?JSON.stringify(v):Array.isArray(v)?'['+v.map(canonical).join(',')+']':'{'+Object.keys(v).sort().map(k=>JSON.stringify(k)+':'+canonical(v[k])).join(',')+'}';
 const equal=(a,b)=>{try{return canonical(a)===canonical(b);}catch{return false;}};
 const same=(a,b)=>!!a&&!!b&&['pluginId','ownerId','projectId','tabId','activityId','sessionId','documentGeneration','version'].every(key=>a[key]===b[key]);
-let ownerController=null,candidateController=null,uiCallback=null,privateMarkerCallback=null,currentOwner=null,bootstrap=null,published=false,privateMarker=false;
+let ownerController=null,candidateController=null,uiCallback=null,privateMarkerCallback=null,visibilityCallback=null,currentOwner=null,bootstrap=null,published=false,privateMarker=false,visibilityAuthorized=false,uiFinalized=false,uiRevealed=false,uiDelivered=false;
 let sourceConnection=null,sourceAccepted=null,sourceLeaseId=null,sourceOutcome=null,connectivityWitness=null,connectivityOutcome=null;
 let connectionReceipt=null,providerReceipt=null,applyRunning=false,statusQueued=null;
 function dispatch(owner,callback){if(currentOwner)throw Error('Native official owner dispatch already active');currentOwner=owner;try{return callback();}finally{currentOwner=null;}}
@@ -15,10 +15,11 @@ async function getBootstrap(){
  let result;try{result=await rpc('bootstrap');}catch(error){if(String(error?.message??error)==='Official native hot update disabled')return null;throw error;}
  if(result?.privateConnectionReceipt){const {privateConnectionReceipt,privateConnectivityReceipt,...descriptor}=result;connectionReceipt=clone(privateConnectionReceipt);providerReceipt=privateConnectivityReceipt?clone(privateConnectivityReceipt):null;bootstrap=descriptor;}
  else bootstrap=result;
+ if(bootstrap&&(bootstrap.publicationProtocol!=='private-ack-v1'||bootstrap.visibilityProtocol!=='durable-ui-v1')){bootstrap=null;connectionReceipt=null;providerReceipt=null;throw Error('Native main private publication protocol unavailable.');}
  return bootstrap;
 }
 async function supports(){
- if(!ownerController||bootstrap&&!published||applyRunning)return false;
+ if(!ownerController||bootstrap&&!uiDelivered||applyRunning)return false;
  try{
    const scope=ownerController.currentScope?.();if(!scope)return false;
    const q=await rpc('query');if(!q||typeof q.token!=='string'||q.version!==scope.version)return false;
@@ -33,7 +34,7 @@ async function reportPreview(receipt){
  return await rpc('preview-ready',{receipt})===true;
 }
 async function reportReady(receipt){
- if(!bootstrap||!['restore','rollback'].includes(bootstrap.phase)||!same(receipt.owner,bootstrap.owner)||!candidateController||typeof uiCallback!=='function'||typeof privateMarkerCallback!=='function')return false;
+ if(!bootstrap||!['restore','rollback'].includes(bootstrap.phase)||!same(receipt.owner,bootstrap.owner)||!candidateController||typeof uiCallback!=='function'||typeof privateMarkerCallback!=='function'||typeof visibilityCallback!=='function')return false;
  if(await rpc('ready',{receipt})!==true)return false;
  const request={owner:bootstrap.owner,ticket:bootstrap.ticket,checkpointReceipt:bootstrap.checkpoint.receipt,...(bootstrap.phase==='rollback'?{rollbackOfTicket:bootstrap.rollbackOfTicket}:{})};
  const rollback=async()=>{
@@ -50,24 +51,51 @@ async function reportReady(receipt){
  // data/device admission remains denied and journal authority marker false.
  privateMarker=true;let local=false;try{local=privateMarkerCallback()===true;}catch{}finally{privateMarker=false;}
  if(!local){published=false;await rpc('ui-release-failure',request).catch(()=>{});return false;}
- if(await rpc('ui-release-ack',{...request,ack:true})!==true){published=false;await rpc('ui-release-failure',request).catch(()=>{});return false;}
+ let acknowledged=false;for(let attempt=0;attempt<3&&!acknowledged;attempt++){try{acknowledged=await rpc('ui-release-ack',{...request,ack:true})===true;}catch{}if(!acknowledged)await new Promise(resolve=>setTimeout(resolve,100));}
+ if(!acknowledged){published=false;await rpc('ui-release-failure',request).catch(()=>{});return false;}
   published=true;
  // Keep the fixed native bundled document URL, not one-use staging nonce.
- if(new URLSearchParams(location.search).has('dkdsMainHot'))history.replaceState(history.state,'',location.pathname);
- if(uiCallback()!==true){published=false;return false;}
+ const navigation=new URLSearchParams(location.search);if(navigation.has('dkdsMainHot'))history.replaceState(history.state,'',location.pathname+(navigation.get('dkdsNativeOwner')==='1'?'?dkdsNativeOwner=1':''));
+ let previsible=false;try{previsible=uiCallback()===true;}catch{}
+ if(!previsible){published=false;await rpc('ui-visible-failure',request).catch(()=>{});return false;}
+ const replay=async op=>{for(let attempt=0;attempt<3;attempt++){try{if(await rpc(op,{...request,ack:true})===true)return true;}catch{}await new Promise(resolve=>setTimeout(resolve,100));}return false;};
+ if(!await replay('ui-visibility-authorize')){published=false;await rpc('ui-visible-failure',request).catch(()=>{});return false;}
+ visibilityAuthorized=true;
+ let localVisible=false;try{localVisible=visibilityCallback()===true;}catch{}
+ if(!localVisible){published=false;visibilityAuthorized=false;await rpc('ui-visible-failure',request).catch(()=>{});return false;}
+ if(!await replay('ui-finalized-authorize')){published=false;visibilityAuthorized=false;return false;}
+ uiFinalized=true;
+ // The second exact callback finalizes the provider and ordinary startup,
+ // while the main body remains inert. Native status/journal still pending.
+ let finalized=false;try{finalized=visibilityCallback()===true;}catch{}
+ if(!finalized){published=false;visibilityAuthorized=false;uiFinalized=false;await rpc('ui-visible-failure',request).catch(()=>{});return false;}
+ if(!await replay('ui-reveal-authorize')){published=false;visibilityAuthorized=false;uiFinalized=false;return false;}
+ uiRevealed=true;
+ // Third exact callback now activates the provider and normal startup.
+ // Native final authorization is durable, but delivery remains interrupted
+ // until this success. Core body is still inert until terminal ACK.
+ let delivered=false;try{delivered=visibilityCallback()===true;}catch{}
+ if(!delivered){published=false;visibilityAuthorized=false;uiFinalized=false;uiRevealed=false;await rpc('ui-visible-failure',request).catch(()=>{});return false;}
+ if(!await replay('ui-delivery-ack')){published=false;visibilityAuthorized=false;uiFinalized=false;uiRevealed=false;return false;}
+ uiDelivered=true;
+ // Fourth exact callback is pure body reveal only; no local hook replay.
+ let revealed=false;try{revealed=visibilityCallback()===true;}catch{}
+ if(!revealed){published=false;visibilityAuthorized=false;uiFinalized=false;uiRevealed=false;uiDelivered=false;await rpc('ui-reveal-failure',request).catch(()=>{});return false;}
  flushStatus();return true;
 }
 function resetSource(){sourceConnection=null;sourceAccepted=null;sourceLeaseId=null;sourceOutcome=null;connectivityWitness=null;connectivityOutcome=null;}
 async function apply(token){
- if(applyRunning||typeof token!=='string'||!ownerController||bootstrap&&!published)return;
+ if(applyRunning||typeof token!=='string'||!ownerController||bootstrap&&!uiDelivered)return;
  applyRunning=true;resetSource();
  let owner=null,preflight=null,lease=null,navRequested=false;
- const abort=async reason=>{
+ const abort=async(reason,retry)=>{
    if(!owner)return;
-   if(await rpc('abort-source',{token,owner,reason})!==true)throw Error('Exact native old owner release failed.');
+   const result=await rpc('abort-source',{token,owner,reason,...(retry?{retry}:{})});
+   if(result!==true&&result?.released!==true)throw Error('Exact native old owner release failed.');
    sourceOutcome='abort';connectivityOutcome='abort';
    const released=dispatch(owner,()=>lease?.leaseId?ownerController.release({owner,leaseId:lease.leaseId}):preflight?.preflightId?ownerController.cancelPreflight({owner,preflightId:preflight.preflightId}):{state:'released'});
    if(released?.state!=='released')throw Error('Exact local old owner release failed.');
+   if(typeof result?.retryToken==='string'&&result.retryToken)setTimeout(()=>void apply(result.retryToken),750);
  };
  try{
    const scope=ownerController.currentScope?.();if(!scope)return;
@@ -80,7 +108,8 @@ async function apply(token){
    preflight=dispatch(owner,()=>ownerController.preflight(owner));
    if(preflight?.ready!==true||!same(preflight.owner,owner)||typeof preflight.preflightId!=='string'||!preflight.preflightId){
       const unsupported=['local-preflight-unsupported','old-target-rollback-unsupported','cooperative-lease-unsupported','target-not-active'].includes(preflight?.reason);
-      await abort(unsupported?'local-unsupported':'local-active');return;
+      const retry=!session&&!unsupported&&preflight?.state!=='reconcile-required'?{targetReason:preflight?.targetReason,targetRetryable:preflight?.targetRetryable,providerId:preflight?.providerId,providerReason:preflight?.providerReason,providerRetryable:preflight?.providerRetryable}:null;
+      await abort(unsupported?'local-unsupported':'local-active',retry);return;
    }
    let native;
    try{native=await rpc('reserve',{token,owner,preflightId:preflight.preflightId,...(session?{session}:{})});}
@@ -131,21 +160,21 @@ function readConnection(scope){
 }
 function readConnectivity(scope){
  const candidate=providerReceipt,match=()=>candidate&&scope?.role==='main-connectivity-candidate'&&bootstrap&&same(scope.owner,candidate.owner)&&same(scope.previousOwner,candidate.previousOwner)&&equal(scope.provider,candidate.provider)&&scope.ticket===candidate.ticket&&scope.checkpointReceipt===candidate.checkpointReceipt&&scope.connectionLeaseId===candidate.connectionLeaseId&&scope.connectivityLeaseId===candidate.leaseId&&(scope.rollbackOfTicket??null)===(candidate.rollbackOfTicket??null);
- if(match())return Object.freeze({readCandidate:()=>match()?clone(candidate):null,verifyCandidate:r=>!!match()&&equal(candidate,r),isPrivatePublicationAuthorized:r=>!!match()&&privateMarker&&equal(candidate,r),isPublished:r=>!!match()&&published&&equal(candidate,r)});
+ if(match())return Object.freeze({readCandidate:()=>match()?clone(candidate):null,verifyCandidate:r=>!!match()&&equal(candidate,r),isPrivatePublicationAuthorized:r=>!!match()&&privateMarker&&equal(candidate,r),isVisibilityAuthorized:r=>!!match()&&visibilityAuthorized&&equal(candidate,r),isFinalizationAuthorized:r=>!!match()&&visibilityAuthorized&&uiFinalized&&equal(candidate,r),isPublished:r=>!!match()&&published&&uiRevealed&&equal(candidate,r)});
  const w=connectivityWitness,current=()=>w&&currentOwner&&scope?.role==='main-connectivity'&&same(scope.owner,currentOwner)&&same(w.owner,currentOwner)&&equal(scope.provider,w.provider);
  if(!current())return null;
  return Object.freeze({readIdle:()=>current()?clone(w):null,verifyIdle:r=>!!current()&&equal(w,r),canRelease:r=>connectivityOutcome==='abort'&&!!current()&&equal(w,r),canRetire:()=>false});
 }
 function flushStatus(){
- if(!statusQueued||bootstrap&&!published)return;
+ if(!statusQueued||bootstrap&&!uiDelivered)return;
  const payload=statusQueued;statusQueued=null;
  queueMicrotask(()=>window.DKDSPlugins?.events?.emit?.('plugin:official-hot-status',payload));
 }
 const host=Object.freeze({
- officialProduct:true,acceptNativeStatus(p){if(!p||typeof p.version!=='string'||typeof p.state!=='string'||T.window?.getCurrentWindow?.()?.label!=='main')return;statusQueued={version:p.version,state:p.state};flushStatus();},acceptNativeApply:token=>{void apply(token);},getMainHotUpdateBootstrap:getBootstrap,currentMainHotUpdateCandidate:()=>bootstrap,currentMainHotUpdateOwner:()=>currentOwner,
+ officialProduct:true,acceptNativeStatus(p){if(!p||typeof p.version!=='string'||typeof p.state!=='string'||T.window?.getCurrentWindow?.()?.label!=='main')return;statusQueued={version:p.version,state:p.state};flushStatus();},acceptNativeApply:token=>{setTimeout(()=>void apply(token),0);},getMainHotUpdateBootstrap:getBootstrap,currentMainHotUpdateCandidate:()=>bootstrap,currentMainHotUpdateOwner:()=>currentOwner,
  configureMainHotUpdateOwner(c){if(ownerController)throw Error('Native main owner already configured.');ownerController=c;},
- configureMainHotUpdateCandidate(c,onPublished,onPrivateMarker){if(candidateController||!bootstrap)throw Error('Native main candidate scope unavailable.');candidateController=c;uiCallback=onPublished;privateMarkerCallback=onPrivateMarker;},
- isMainHotUpdatePrivateMarker:()=>privateMarker,isMainHotUpdatePublished:()=>published,reportMainHotUpdatePreviewReady:reportPreview,reportMainHotUpdateReady:reportReady,
+ configureMainHotUpdateCandidate(c,onPublished,onPrivateMarker,onVisibility){if(candidateController||!bootstrap)throw Error('Native main candidate scope unavailable.');candidateController=c;uiCallback=onPublished;privateMarkerCallback=onPrivateMarker;visibilityCallback=onVisibility;},
+ isMainHotUpdatePrivateMarker:()=>privateMarker,isMainHotUpdatePublished:()=>published,isMainHotUpdateVisibilityAuthorized:()=>visibilityAuthorized,isMainHotUpdateUiFinalized:()=>uiFinalized,isMainHotUpdateUiRevealed:()=>uiRevealed,isMainHotUpdateUiDelivered:()=>uiDelivered,reportMainHotUpdatePreviewReady:reportPreview,reportMainHotUpdateReady:reportReady,
  readMainHotUpdateConnectionReceipt:readConnection,readMainHotUpdateConnectivityReceipt:readConnectivity,
  signedCapability:supports,
  readStagedOfficialCatalog(){if(!bootstrap||!['restore','rollback'].includes(bootstrap.phase)||published)throw Error('Native staged official catalog unavailable.');return rpc('catalog',{owner:bootstrap.owner});},

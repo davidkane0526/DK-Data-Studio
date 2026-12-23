@@ -89,6 +89,10 @@ mod main_hot_status;
 #[cfg(all(windows,target_arch="x86_64",feature="official-hot-main"))]
 mod main_hot_official_scope;
 #[cfg(all(windows,target_arch="x86_64",feature="official-hot-main"))]
+mod official_dkts_baseline_history;
+#[cfg(all(windows,target_arch="x86_64",feature="official-hot-main-proof"))]
+mod main_hot_product_e2e;
+#[cfg(all(windows,target_arch="x86_64",feature="official-hot-main"))]
 mod main_hot_official_host;
 mod main_hot_product_fixture;
 mod main_hot_fixture;
@@ -307,6 +311,12 @@ fn main() {
                     .permission("allow-tcp-open"))?;
                 println!("MAIN_SIGNED_NATIVE hosted proof capability registered");
             }
+            #[cfg(all(windows,target_arch="x86_64",feature="official-hot-main-proof"))]
+            if main_hot_product_e2e::selected(app.handle()){
+                main_hot_product_e2e::root(app.handle())?;
+                app.add_capability(tauri::ipc::CapabilityBuilder::new("hosted-full-product-proof-report")
+                    .windows(["main"]).permission("allow-main-hot-product-rpc"))?;
+            }
             #[cfg(all(windows, target_arch = "x86_64", feature = "preview-updater"))]
             preview_update::register_if_configured(app.handle())?;
             startup_trace::mark("host-setup");
@@ -480,6 +490,12 @@ fn main() {
                         .expect("launch isolated authoring resource fixture");
                     return;
                 }
+            }
+            #[cfg(all(windows,target_arch="x86_64",feature="official-hot-main-proof"))]
+            if main_hot_product_e2e::selected(webview.app_handle())&&matches!(payload.event(),tauri::webview::PageLoadEvent::Finished)&&webview.label()=="main"&&payload.url().path()=="/src/index.html"{
+                let proof=serde_json::json!({"pendingVersion":"0.8.265","packageDigest":"4dd782a8975724bd7d70477658f236bdfa94a18eff87424c0c62b15f1e2d3870"});
+                webview.eval(format!("window.__DKDS_SIGNED_MAIN_PROOF={proof};")+include_str!("../../scripts/smoke-tauri-main-hot-product-e2e.js")).expect("launch actual full product signed hot proof");
+                return;
             }
             #[cfg(all(windows,target_arch="x86_64",feature="top-ci",feature="preview-updater"))]
             if main_hot_product_fixture::selected()&&webview.app_handle().config().identifier=="studio.dk.test.tauripreview"

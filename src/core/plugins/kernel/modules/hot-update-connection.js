@@ -207,7 +207,10 @@ function connectivityCandidateFacade(host,pluginId,version,isCurrent){
   readCandidate(){const row=current();return row?copy(row.receipt):null;},
   verifyCandidate(receipt){const row=current();return !!row&&equal(receipt,row.receipt);},
   get privatePublicationRequired(){return host.hotUpdatePrivatePublicationRequired?.()===true;},
+  get visibilityRequired(){return host.hotUpdateVisibilityRequired?.()===true;},
   isPrivatePublicationAuthorized(receipt){try{const row=current();return !!row&&equal(receipt,row.receipt)&&host.hotUpdateStaged?.()===true&&host.isHotUpdatePrivateMarker?.()===true&&sync(row.native.isPrivatePublicationAuthorized?.(copy(row.receipt)))===true;}catch{return false;}},
+  isVisibilityAuthorized(receipt){try{const row=current();return !!row&&equal(receipt,row.receipt)&&host.hotUpdateStaged?.()===true&&host.isHotUpdateVisibilityMarker?.()===true&&sync(row.native.isVisibilityAuthorized?.(copy(row.receipt)))===true;}catch{return false;}},
+  isFinalizationAuthorized(receipt){try{const row=current();return !!row&&equal(receipt,row.receipt)&&host.hotUpdateStaged?.()===true&&host.isHotUpdateVisibilityFinalizationMarker?.()===true&&sync(row.native.isFinalizationAuthorized?.(copy(row.receipt)))===true;}catch{return false;}},
   isPublished(receipt){try{const row=current();return !!row&&equal(receipt,row.receipt)&&host.hotUpdateStaged?.()===false&&sync(row.native.isPublished?.(copy(row.receipt)))===true;}catch{return false;}}
  });
 }

@@ -37,6 +37,7 @@ struct NativeState {
     scope: Option<(Scope, Mount)>,
     bridge_key: Option<String>,
     viewer: ViewerSlot,
+    hot_reads:u32,
 }
 
 #[derive(Clone, PartialEq, Eq, Deserialize, Serialize)]
@@ -75,12 +76,17 @@ pub(crate) fn presentation_fixture_selected() -> bool {
 fn production_mode(compiled: bool, top_ci: bool, shadow_ci: bool, hosted_top: bool) -> bool {
     compiled && !shadow_ci && (!top_ci || hosted_top)
 }
+fn full_product_hot_proof()->bool{
+    cfg!(feature="official-hot-main-proof")&&std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true")&&
+    std::env::var("RUNNER_ENVIRONMENT").as_deref()==Ok("github-hosted")&&
+    std::env::var("DKDS_TOP_QA_PHASE").as_deref()==Ok("native-main-hot-product-e2e")
+}
 pub(crate) fn production_selected() -> bool {
     production_mode(
         cfg!(feature="native-project-sharing"),
         cfg!(feature="top-ci"),
         cfg!(feature="dkts-shadow-ci"),
-        presentation_fixture_selected(),
+        presentation_fixture_selected()||full_product_hot_proof(),
     )
 }
 
@@ -105,9 +111,41 @@ fn invalidate_event(state: &Shared) {
     }
 }
 
+
+// Native sharing capability alone is not a running external viewer. Strict
+// idle witness combines consent/modal serialization, exact approval slot,
+// outstanding renderer reads and the separate LanWeb server ledger.
+#[cfg(feature="official-hot-main")]
+pub(crate) fn hot_zero_other(app:&AppHandle)->Result<u32,String>{
+    let native=app.state::<NativeProjectOwner>();let _modal=native.inner().1.try_lock().map_err(|_|"Native sharing consent in flight")?;
+    let s=native.inner().0.try_lock().map_err(|_|"Native sharing state busy")?;
+    s.hot_reads.checked_add(u32::from(!s.owner.hot_update_idle())+u32::from(!s.viewer.hot_update_idle())).ok_or("Native sharing read inventory overflow".into())
+}
+#[cfg(feature="official-hot-main")]
+pub(crate) fn hot_document_attested(app:&AppHandle)->bool{
+    app.state::<NativeProjectOwner>().inner().0.try_lock().is_ok_and(|s|s.document.is_some()&&(!mirror_selected()||s.bridge_key.is_some()))
+}
+#[cfg(feature="official-hot-main-proof")]
+pub(crate) fn hot_document_witness(app:&AppHandle)->Option<String>{
+    if !hot_document_attested(app){return None;}
+    app.state::<NativeProjectOwner>().inner().0.try_lock().ok()?.document.as_ref().map(Document::presentation_id)
+}
+struct HotRead(Shared);
+impl HotRead {
+    fn begin(state:&Shared)->Result<Self,String>{let mut s=state.lock().map_err(|_|"Native sharing read state unavailable")?;s.hot_reads=s.hot_reads.checked_add(1).ok_or("Native sharing read counter exhausted")?;Ok(Self(state.clone()))}
+}
+impl Drop for HotRead{fn drop(&mut self){if let Ok(mut s)=self.0.lock(){s.hot_reads=s.hot_reads.saturating_sub(1);}}}
+fn hot_native_navigation(app:&AppHandle,url:&str)->bool{
+    #[cfg(all(target_arch="x86_64",feature="official-hot-main"))]
+    {return crate::main_hot_official_host::lan_hot_navigation_authorized(app,url);}
+    #[cfg(not(all(target_arch="x86_64",feature="official-hot-main")))]
+    {let _=(app,url);false}
+}
+
 pub(crate) fn start(app: &AppHandle) -> tauri::Result<()> {
     let window = app.get_webview_window("main").expect("main window");
     let state = app.state::<NativeProjectOwner>().inner().0.clone();
+    let hot_app=app.clone();
     window.with_webview(move |platform| {
         let result = (|| -> windows::core::Result<()> {
             let core = unsafe { platform.controller().CoreWebView2()? };
@@ -123,7 +161,7 @@ pub(crate) fn start(app: &AppHandle) -> tauri::Result<()> {
                     0x80004005u32 as i32,
                 )));
             }
-            let starting_state = state.clone();
+            let starting_state = state.clone();let starting_app=hot_app.clone();
             let start = NavigationStartingEventHandler::create(Box::new(move |_, args| {
                 // Invalidate before any COM getter: malformed/missing metadata
                 // must never leave a previously attested document active.
@@ -136,13 +174,13 @@ pub(crate) fn start(app: &AppHandle) -> tauri::Result<()> {
                     args.NavigationId(&mut id)?;
                     args.Uri(&mut raw)?;
                 }
-                let exact = CoTaskMemPWSTR::from(raw).to_string() == TARGET;
+                let actual=CoTaskMemPWSTR::from(raw).to_string();let exact=actual==TARGET||hot_native_navigation(&starting_app,&actual);
                 if let Ok(mut s) = starting_state.lock() {
                     s.owner.started(id, exact);
                 }
                 Ok(())
             }));
-            let completion_state = state.clone();
+            let completion_state = state.clone();let completion_app=hot_app.clone();
             let finish = NavigationCompletedEventHandler::create(Box::new(move |sender, args| {
                 let (Some(sender), Some(args)) = (sender, args) else {
                     invalidate_event(&completion_state);
@@ -161,7 +199,7 @@ pub(crate) fn start(app: &AppHandle) -> tauri::Result<()> {
                     invalidate_event(&completion_state);
                     return Err(error);
                 }
-                let exact = CoTaskMemPWSTR::from(raw).to_string() == TARGET;
+                let actual=CoTaskMemPWSTR::from(raw).to_string();let exact=actual==TARGET||hot_native_navigation(&completion_app,&actual);
                 if let Ok(mut s) = completion_state.lock() {
                     if let Some(doc) = s.owner.completed(id, exact, success.as_bool()) {
                         s.document = Some(doc);
@@ -199,7 +237,11 @@ pub(crate) fn start(app: &AppHandle) -> tauri::Result<()> {
                 return unsafe { core.Navigate(*url.as_ref().as_pcwstr()) };
             }
             let key: String=entropy.iter().map(|n| format!("{n:02x}")).collect();
-            let js = format!("(()=>{{if(window!==window.top||location.href!=='{TARGET}')return;let key='{key}';Object.defineProperty(window,'__DKDSConsumeNativeIntake',{{value:()=>{{const once=key;key=null;return once;}}}});}})()");
+            // Candidate dual query is syntax-restricted; actual readback
+            // still requires native COM one-use owner attestation, fixed
+            // normalized URL, project mount and independent approval.
+            let hot=cfg!(all(target_arch="x86_64",feature="official-hot-main"))&&hot_app.config().identifier=="studio.dk.test.tauripreview";
+            let js = format!("(()=>{{const base='{TARGET}',url=location.href,prefix=base+'&dkdsMainHot=';const candidate={hot}&&url.startsWith(prefix)&&/^[a-f0-9]{{48}}$/.test(url.slice(prefix.length));if(window!==window.top||(url!==base&&!candidate))return;let key='{key}';Object.defineProperty(window,'__DKDSConsumeNativeIntake',{{value:()=>{{const once=key;key=null;return once;}}}});}})()");
             let next = core.clone();
             let boot = state.clone();
             let done = AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(move |status,_| {
@@ -258,6 +300,7 @@ async fn read_attested_scope(
     state: &Shared,
     timeout: Duration,
 ) -> Result<(Document, Scope), String> {
+    let _read=HotRead::begin(state)?;
     let initial = state
         .lock()
         .ok()
@@ -501,6 +544,7 @@ async fn projection_read(
     cmd: serde_json::Value,
     cap: usize,
 ) -> Result<String, String> {
+    let _read=HotRead::begin(state)?;
     let key = {
         let s = state.lock().map_err(|_| "无法检查当前项目")?;
         if s.document.as_ref() != Some(doc) || s.scope.as_ref().map(|(seen, _)| seen) != Some(scope)
@@ -1050,6 +1094,8 @@ async fn open_native_view(
     if !mirror_selected() || (whole_project && !project_wide_selected()) {
         return Err("本机当前工程共享未启用。".into());
     }
+    #[cfg(all(target_arch="x86_64",feature="official-hot-main"))]
+    let _hot=crate::connectivity_hot_idle::hosted_admit(window,crate::connectivity_hot_idle::Operation::Other)?;
     let host = app.state::<NativeProjectOwner>();
     let _single = host
         .inner()
@@ -1294,6 +1340,8 @@ pub(crate) async fn prepare(
     if !selected() {
         return Err("当前项目共享未启用".into());
     }
+    #[cfg(all(target_arch="x86_64",feature="official-hot-main"))]
+    let _hot=crate::connectivity_hot_idle::hosted_admit(window,crate::connectivity_hot_idle::Operation::Other)?;
     let host = app.state::<NativeProjectOwner>();
     let _modal = host
         .inner()

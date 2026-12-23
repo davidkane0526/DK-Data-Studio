@@ -2,9 +2,10 @@ pub(crate) async fn rpc(app:AppHandle,w:WebviewWindow,operation:String,request:V
  scoped_window(&app,&w)?;let host=state(&app);
  match operation.as_str(){
   "query"=>{
+    if crate::lan_project_native::selected()&&!crate::lan_project_native::hot_document_attested(&app){return Err("Native project-sharing document not attested".into());}
     let url=normal_url(&w)?;let g=generation(&app)?;let selected=selected(&app)?;
     let mut row=host.row.lock().map_err(|_|"Native official hot state unavailable")?;
-    if row.active.is_some()||row.source.is_some()||row.recovery.is_some()||row.recovery_failed||row.retiring.is_some()||host.denied.load(Ordering::Acquire){return Err("Native official main not available".into());}
+    if row.active.is_some()||row.source.is_some()||row.recovery.is_some()||row.visible.is_some()||row.recovery_failed||row.retiring.is_some()||host.denied.load(Ordering::Acquire){return Err("Native official main not available".into());}
     Ok(json!(row.query.issue(g,&url,selected,app.state::<Gate>().inner())?))
   },
   "query-bind"=>{
@@ -23,7 +24,7 @@ pub(crate) async fn rpc(app:AppHandle,w:WebviewWindow,operation:String,request:V
   "bootstrap"=>{
     let row=host.row.lock().map_err(|_|"Native official hot state unavailable")?;
     if row.recovery_failed{return Err("Native official interrupted update requires reconciliation".into());}
-    if let Some(r)=row.recovery.as_ref(){return if recovery_exact(r,&w,&r.owner){let mut v=r.selector.bootstrap()?;v["publicationProtocol"]=json!("private-ack-v1");Ok(v)}else{Err("Native recovery owner stale".into())};}
+    if let Some(r)=row.recovery.as_ref(){return if recovery_exact(r,&w,&r.owner){let mut v=r.selector.bootstrap()?;v["publicationProtocol"]=json!("private-ack-v1");v["visibilityProtocol"]=json!("durable-ui-v1");Ok(v)}else{Err("Native recovery owner stale".into())};}
     let Some(a)=row.active.as_ref()else{return Ok(Value::Null)};
     if a.failed{return Err("Native official hot document requires reconciliation".into());}
     let j=a.callbacks.transaction().journal();
@@ -39,7 +40,7 @@ pub(crate) async fn rpc(app:AppHandle,w:WebviewWindow,operation:String,request:V
     let mut row=host.row.lock().map_err(|_|"Native official hot state unavailable")?;
     let queued=row.queued.as_ref().filter(|q|q.token==token).cloned().ok_or("Native queued approval stale")?;
     let a=&queued.approval;
-    if row.source.is_some()||row.active.is_some()||row.recovery.is_some()||row.recovery_failed||g!=a.native_generation||selected.version!=a.owner.version||selected.digest!=a.old_digest||
+    if row.source.is_some()||row.active.is_some()||row.recovery.is_some()||row.visible.is_some()||row.recovery_failed||g!=a.native_generation||selected.version!=a.owner.version||selected.digest!=a.old_digest||
        supplied.plugin_id!=ID||supplied.version!=a.owner.version||supplied.activity_id!=ACTIVITY||supplied.project_id!=a.owner.project_id||supplied.tab_id!=a.owner.tab_id{
        row.queued=None;let v=row.status.defer(a,Reason::OwnerChanged)?;drop(row);emit_status(&app,&v);return Ok(Value::Null);
     }
@@ -96,8 +97,23 @@ pub(crate) async fn rpc(app:AppHandle,w:WebviewWindow,operation:String,request:V
     if let Some(s)=row.source.as_ref(){
        if request["token"].as_str()!=Some(s.queued.token.as_str())||s.owner()!=&owner||s.queued.approval.native_generation!=g{return Err("Native old source abort stale".into());}
        let approval=s.queued.approval.clone();
+       // Retry only before native reservation, exact same idle zero-session
+       // owner, finite trusted Core transient reason and bounded attempts.
+       // Active/unknown reasons and any existing socket are never auto retried.
+       let retry=request["retry"].as_object().is_some_and(|r|{
+          let target=r.get("targetReason").and_then(Value::as_str);
+          let provider=r.get("providerReason").and_then(Value::as_str);
+          let provider_id=r.get("providerId").and_then(Value::as_str);
+          (r.get("targetRetryable")==Some(&json!(true))&&matches!(target,Some("RECOVERY_LOADING"|"RECOVERY_WRITE_PENDING"|"RECOVERY_JOURNAL_PENDING"|"INSTRUMENT_UI_BUSY"|"RUNTIME_BUSY")))||
+          (r.get("providerRetryable")==Some(&json!(true))&&matches!((provider_id,provider),(Some("builtin.connectivity-center"),Some("local-operations-in-flight"|"local-callbacks-pending"))|(Some("builtin.status-monitor"),Some("STATUS_POLL_INFLIGHT"))))
+       });
+       let next=if reason==Reason::LocalActive&&retry&&s.witness.is_none()&&s.queued.retries<4&&app.state::<TcpRuntime>().hot_zero_sessions()==Ok(0){
+           let mut q=s.queued.clone();q.retries+=1;q.token=token()?;Some(q)
+       }else{None};
        if let Some(witness)=s.witness.as_ref(){s.abort(&app)?;let witness=witness.clone();row.query.live.defer(&owner,&witness,app.state::<Gate>().inner())?;}
-       row.source=None;let view=row.status.defer(&approval,reason)?;drop(row);emit_status(&app,&view);return Ok(json!(true))
+       row.source=None;let next_token=next.as_ref().map(|q|q.token.clone());row.queued=next;
+       let view=row.status.defer(&approval,reason)?;drop(row);emit_status(&app,&view);
+       return Ok(if let Some(next)=next_token{json!({"released":true,"retryToken":next})}else{json!(true)})
     }
     let Inner{query,status,active,..}=&mut *row;let a=active.as_mut().ok_or("Native hot source absent")?;
     if request["token"].as_str()!=Some(a.source_token.as_str())||a.old!=owner||a.approval.native_generation!=g||!exact(a,&w,&owner){return Err("Native transaction source no longer current".into());}
@@ -127,8 +143,7 @@ pub(crate) async fn rpc(app:AppHandle,w:WebviewWindow,operation:String,request:V
       let receipt=request["receipt"].as_str().ok_or("Core checkpoint receipt missing")?.to_owned();
       let snapshot:WorkspaceSnapshot=serde_json::from_value(request["snapshot"].clone()).map_err(error)?;
       let pending=Pending{version:s.pin.candidate_version().into(),package_digest:s.pin.candidate_digest().into()};
-      let mut tx=Transaction::begin(&root(&app)?,s.owner().clone(),s.pin.old_digest().into(),pending.clone(),lease,receipt.clone(),snapshot)?;
-      tx.bind_signed_selector(s.pin.signed_evidence())?;
+      let mut tx=Transaction::begin_signed_product(&root(&app)?,s.owner().clone(),s.pin.old_digest().into(),pending.clone(),lease,receipt.clone(),snapshot,s.pin.signed_evidence())?;
       let ticket=tx.journal().ticket.clone();s.docs.bind(&ticket,&receipt)?;
       let preview=fresh(s.owner(),&pending.version)?;let next=fresh(s.owner(),&pending.version)?;
       let label=format!("{PREFIX}{}",token()?);let mut profile=[0u8;16];getrandom::fill(&mut profile).map_err(|_|"Native preview profile unavailable")?;
@@ -178,7 +193,7 @@ pub(crate) async fn rpc(app:AppHandle,w:WebviewWindow,operation:String,request:V
       (nonce,a.label.clone())
     };
     if let Some(p)=app.get_webview_window(&label){p.destroy().map_err(error)?;}
-    let mut url=w.url().map_err(error)?;url.set_query(Some(&format!("dkdsMainHot={nonce}")));w.navigate(url).map_err(error)?;Ok(json!(true))
+    let mut url=w.url().map_err(error)?;let query=if crate::lan_project_native::selected(){format!("dkdsNativeOwner=1&dkdsMainHot={nonce}")}else{format!("dkdsMainHot={nonce}")};url.set_query(Some(&query));w.navigate(url).map_err(error)?;Ok(json!(true))
   },
   "catalog"=>{
     let row=host.row.lock().map_err(|_|"Native official hot state unavailable")?;let owner:MainOwner=serde_json::from_value(request["owner"].clone()).map_err(error)?;
@@ -238,24 +253,75 @@ pub(crate) async fn rpc(app:AppHandle,w:WebviewWindow,operation:String,request:V
   "ui-release-ack"=>{
     let(owner,ticket,receipt)=args(&request)?;if request["ack"]!=true{return Err("Native Core private release callback ACK absent".into());}
     let mut row=host.row.lock().map_err(|_|"Native official hot state unavailable")?;
+    if let Some(v)=row.visible.as_ref(){
+       if v.owner==owner&&v.ticket==ticket&&v.receipt==receipt&&generation(&app)?==v.generation&&w.label()=="main"&&w.url().map_err(error)?.as_str()==v.native_url{return Ok(json!(true));}
+       return Err("Native final ACK replay differs".into());
+    }
     if let Some(r)=row.recovery.as_mut(){
       if !recovery_exact(r,&w,&owner)||r.generation.is_none()||ticket!=r.ticket||r.publish_pending.as_deref()!=Some(receipt.as_str())||
          !app.state::<Gate>().verify_idle(&r.witness,||connectivity::hosted_snapshot(&app)){return Err("Native recovery final local ACK stale".into());}
       r.selector.finish(&app,&owner,&ticket,&receipt)?;app.state::<Gate>().abort(&r.witness)?;
-      let g=r.generation.ok_or("Native recovered page missing")?;row.query.live.adopt_recovered(owner,g,&normal_url(&w)?,app.state::<Gate>().inner())?;
-      row.recovery=None;host.denied.store(false,Ordering::Release);return Ok(json!(true))
+      let g=r.generation.ok_or("Native recovered page missing")?;row.query.live.adopt_recovered(owner.clone(),g,&normal_url(&w)?,app.state::<Gate>().inner())?;
+      row.visible=Some(Visible{approval:None,owner:owner.clone(),generation:g,ticket:ticket.clone(),receipt:receipt.clone(),native_url:w.url().map_err(error)?.to_string(),journal_ticket:r.selector.transaction_ticket().into(),connected:false});
+      row.recovery=None;return Ok(json!(true))
     }
-    let Inner{query,status,active,..}=&mut *row;let a=active.as_mut().ok_or("Native hot transaction absent")?;
+    let Inner{query,status,active,visible,..}=&mut *row;let a=active.as_mut().ok_or("Native hot transaction absent")?;
     if a.failed||!exact(a,&w,&owner)||generation(&app)?!=a.generation{return Err("Native final Core callback ACK stale".into());}
     a.callbacks.finish_publication(&owner,&ticket,&receipt)?;
     a.docs.release(&owner)?;let selected=selected(&app)?;
     let authoritative=query.live.publish(a.generation,&selected.version,&a.docs,app.state::<Gate>().inner())?;
     if authoritative!=owner{return Err("Native final published owner differs".into());}
-    let view=status.settle(&a.approval,a.callbacks.transaction(),&owner,a.generation,&selected.digest)?;
-    query.invalidate_queries();*active=None;host.denied.store(false,Ordering::Release);drop(row);emit_status(&app,&view);Ok(json!(true))
+    status.attest_terminal(&a.approval,a.callbacks.transaction(),&owner,a.generation,&selected.digest)?;
+    *visible=Some(Visible{approval:Some(a.approval.clone()),owner:owner.clone(),generation:a.generation,ticket,receipt,native_url:w.url().map_err(error)?.to_string(),journal_ticket:a.callbacks.transaction().journal().ticket.clone(),connected:matches!(a.callbacks.admission(),Admission::Connected(_))});
+    query.invalidate_queries();*active=None;Ok(json!(true))
+  },
+  "ui-visibility-authorize"|"ui-finalized-authorize"|"ui-reveal-authorize"|"ui-delivery-ack"|"ui-visible-failure"=>{
+    let(owner,ticket,receipt)=args(&request)?;let mut row=host.row.lock().map_err(|_|"Native official hot state unavailable")?;
+    if matches!(operation.as_str(),"ui-visibility-authorize"|"ui-finalized-authorize"|"ui-reveal-authorize"|"ui-delivery-ack")&&request["ack"]==true&&row.visible.is_none()&&row.last_visible.as_ref().is_some_and(|v|v.owner==owner&&v.ticket==ticket&&v.receipt==receipt&&generation(&app).ok()==Some(v.generation))&&normal_url(&w).is_ok(){return Ok(json!(true));}
+    let v=row.visible.as_ref().ok_or("Native visible update receipt absent")?;
+    if v.owner!=owner||v.ticket!=ticket||v.receipt!=receipt||generation(&app)?!=v.generation||normal_url(&w).is_err(){return Err("Native visible update receipt stale".into());}
+    let g=v.generation;let approval=v.approval.clone();
+    if operation=="ui-visibility-authorize"{
+       if request["ack"]!=true{return Err("Native UI previsibility acknowledgement absent".into());}
+       let mut journal=Transaction::open(&root(&app)?,&v.journal_ticket)?;journal.authorize_ui_visibility(&owner,&ticket,&receipt)?;return Ok(json!(true))
+    }
+    if operation=="ui-finalized-authorize"{
+       if request["ack"]!=true{return Err("Native UI finalization preparation acknowledgement absent".into());}
+       let mut journal=Transaction::open(&root(&app)?,&v.journal_ticket)?;journal.authorize_ui_finalization(&owner,&ticket,&receipt)?;return Ok(json!(true))
+    }
+    if operation=="ui-reveal-authorize"{
+       if crate::lan_project_native::selected()&&!crate::lan_project_native::hot_document_attested(&app){return Err("Native successor project-sharing document not attested".into());}
+       if request["ack"]!=true{return Err("Native local final authorization acknowledgement absent".into());}
+       let mut journal=Transaction::open(&root(&app)?,&v.journal_ticket)?;journal.authorize_ui_delivery(&owner,&ticket,&receipt)?;
+       // Actual provider and ordinary startup can begin only after this
+       // durable final authorization; UI remains inert until delivery ACK.
+       host.denied.store(false,Ordering::Release);return Ok(json!(true))
+    }
+    if operation=="ui-delivery-ack"{
+       if request["ack"]!=true{return Err("Native visible acknowledgement absent".into());}
+       let mut journal=Transaction::open(&root(&app)?,&v.journal_ticket)?;journal.finish_ui_visibility(&owner,&ticket,&receipt)?;
+       let view=approval.as_ref().map(|a|row.status.confirm_ui_visible(a,&owner,g)).transpose()?;
+       row.last_visible=row.visible.take();drop(row);if let Some(view)=view.as_ref(){emit_status(&app,view);}return Ok(json!(true))
+    }
+    let view=approval.as_ref().map(|a|row.status.reconcile(a)).transpose()?;
+    row.visible=None;row.recovery_failed=true;host.denied.store(true,Ordering::Release);drop(row);
+    if let Some(view)=view.as_ref(){emit_status(&app,view);}Ok(json!(true))
+  },
+  "ui-reveal-failure"=>{
+    let(owner,ticket,receipt)=args(&request)?;let mut row=host.row.lock().map_err(|_|"Native official hot state unavailable")?;
+    let v=row.last_visible.as_ref().ok_or("Native terminal reveal receipt absent")?;
+    if v.owner!=owner||v.ticket!=ticket||v.receipt!=receipt||generation(&app)?!=v.generation||normal_url(&w).is_err(){return Err("Native terminal reveal failure scope stale".into());}
+    let g=v.generation;let approval=v.approval.clone();let view=approval.as_ref().map(|a|row.status.reconcile_visible_failure(a,&owner,g)).transpose()?;
+    row.recovery_failed=true;host.denied.store(true,Ordering::Release);drop(row);
+    if let Some(view)=view.as_ref(){emit_status(&app,view);}Ok(json!(true))
   },
   "ui-release-failure"=>{
     let(owner,ticket,receipt)=args(&request)?;let mut row=host.row.lock().map_err(|_|"Native official hot state unavailable")?;
+    if let Some(v)=row.visible.as_ref(){
+      if v.owner!=owner||v.ticket!=ticket||v.receipt!=receipt||generation(&app)?!=v.generation||w.label()!="main"||w.url().map_err(error)?.as_str()!=v.native_url{return Err("Native committed-but-invisible failure receipt stale".into());}
+      let approval=v.approval.clone();let view=approval.as_ref().map(|a|row.status.reconcile(a)).transpose()?;
+      row.recovery_failed=true;host.denied.store(true,Ordering::Release);drop(row);if let Some(view)=view.as_ref(){emit_status(&app,view);}return Ok(json!(true))
+    }
     if let Some(r)=row.recovery.as_ref(){
        if !recovery_exact(r,&w,&owner)||r.ticket!=ticket||r.publish_pending.as_deref()!=Some(receipt.as_str()){return Err("Native recovery failure receipt stale".into());}
        row.recovery_failed=true;return Ok(json!(true))
@@ -275,7 +341,7 @@ pub(crate) async fn rpc(app:AppHandle,w:WebviewWindow,operation:String,request:V
       let rt=a.callbacks.transaction().journal().rollback_ticket.as_deref().ok_or("Native rollback ticket absent")?;
       a.docs.arm_main(&owner,restored.clone(),&nonce,&restored.version,true)?;a.docs.bind_rollback_ticket(&ticket,rt)?;a.rollback=Some(restored);nonce
     };
-    let mut url=w.url().map_err(error)?;url.set_query(Some(&format!("dkdsMainHot={nonce}")));w.navigate(url).map_err(error)?;Ok(json!(true))
+    let mut url=w.url().map_err(error)?;let query=if crate::lan_project_native::selected(){format!("dkdsNativeOwner=1&dkdsMainHot={nonce}")}else{format!("dkdsMainHot={nonce}")};url.set_query(Some(&query));w.navigate(url).map_err(error)?;Ok(json!(true))
   },
   _=>Err("Unknown native official hot update action".into()),
  }

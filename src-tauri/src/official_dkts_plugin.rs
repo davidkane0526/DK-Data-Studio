@@ -48,6 +48,8 @@ pub(crate) use signed::{MainHotPin, pin_main_hot, verify_main_hot_pin, MainHotSe
 pub(crate) fn current_signed_main_identity(app:&AppHandle)->Result<(String,String),String>{signed::current_signed_main_identity(app)}
 #[cfg(all(windows,target_arch="x86_64",feature="preview-updater",feature="top-ci"))]
 pub(crate) use signed::stage_disposable_pending;
+#[cfg(all(windows,target_arch="x86_64",feature="official-hot-main"))]
+pub(crate) fn promote_higher_baseline(app:&AppHandle)->Result<(),String>{signed::promote_higher_baseline(app)}
 
 #[cfg(all(windows,target_arch="x86_64",feature="preview-updater"))]
 pub fn script(app:&AppHandle,label:&str,path:&str)->Option<String>{
@@ -191,11 +193,16 @@ mod signed {
     }
     impl Record {
         fn verify(&self,key:&str,floor:&HostVersion)->Result<(Index,plugin_zip::PluginZip),String>{
-            let row=catalog(key,&decode(&self.index,INDEX)?,&self.signature)?;
-            check_core(&row,floor)?;
+            let (row,zip)=self.verify_historical(key,floor)?;
             if version(&row.version).is_none_or(|v|v<=floor.plugin){
                 return Err("插件版本不高于发行版内置版本。".into());
             }
+            Ok((row,zip))
+        }
+        // Recovery-only signed read. Never used for staging a candidate.
+        fn verify_historical(&self,key:&str,floor:&HostVersion)->Result<(Index,plugin_zip::PluginZip),String>{
+            let row=catalog(key,&decode(&self.index,INDEX)?,&self.signature)?;
+            check_core(&row,floor)?;
             let bytes=decode(&self.archive,plugin_zip::MAX_INPUT_BYTES)?;
             let zip=verify_zip(&row,&bytes)?;
             Ok((row,zip))
@@ -234,11 +241,13 @@ mod signed {
         temp.persist(folder.join(STORE)).map_err(|_|"不能原子更换官方插件状态。")?;
         Ok(())
     }
-    fn build_loaded(row:Index,zip:plugin_zip::PluginZip,trial:bool)->Result<Loaded,String>{
+    include!("official_dkts_baseline_migration.rs");
+    fn build_loaded(row:Index,zip:plugin_zip::PluginZip,trial:bool)->Result<Loaded,String>{build_loaded_digest(row.sha256,zip,trial)}
+    fn build_loaded_digest(digest:String,zip:plugin_zip::PluginZip,trial:bool)->Result<Loaded,String>{
         let mut bytes=[0_u8;24];
         getrandom::fill(&mut bytes).map_err(|_|"不能建立官方插件脚本授权。")?;
         let token=bytes.iter().map(|b|format!("{b:02x}")).collect::<String>();
-        Ok(Loaded{digest:row.sha256,trial,package:Package{manifest:zip.manifest,files:zip.files,
+        Ok(Loaded{digest,trial,package:Package{manifest:zip.manifest,files:zip.files,
             script_base:format!("{}{token}/",crate::external_activity::ORIGIN)}})
     }
     #[cfg(feature="paired-peer")]
@@ -261,6 +270,7 @@ mod signed {
         if let Some(row)=live.loaded.as_ref(){
             if row.trial||!hex(&row.digest,64){return Err("官方插件当前版本尚未确认。".into());}
             let active=row.package.manifest["version"].as_str().and_then(version).ok_or("官方插件当前版本无效。")?;
+            if active<floor.plugin{return Err("已恢复历史插件，当前发行版基线待下次普通启动。".into());}
             return Ok((active.to_string(),row.digest.clone()));
         }
         let (bytes,zip)=crate::plugin_export::builtin_zip(ID)?.ok_or("发行版内置官方插件缺失。")?;
@@ -274,6 +284,11 @@ mod signed {
         let plugin=seal.next().and_then(version).ok_or("发行版插件版本无效。")?;
         let core=seal.next().and_then(version).ok_or("发行版 Core 版本无效。")?;
         if seal.next().is_some(){return Err("发行版宿主身份无效。".into());}
+        #[cfg(feature="official-hot-main-proof")]
+        if crate::main_hot_product_e2e::selected(app){
+            let base=crate::main_hot_product_e2e::root(app)?.join("official-product-proof-profile");
+            fs::create_dir_all(&base).map_err(|e|e.to_string())?;ordinary_dir(&base)?;return Ok((base,key,HostVersion{plugin,core}));
+        }
         #[cfg(all(windows,feature="top-ci",feature="preview-updater"))]
         if crate::main_hot_product_fixture::selected(){
             let root=crate::plugin_stage_ipc::installed_dir(app)?;
@@ -661,6 +676,27 @@ mod signed {
         Ok(None)
     }
 
+    // Exact hosted disposable source is compiled only for separate proof
+    // builds; actual production uses the existing pinned network channel.
+    async fn latest_for(app:&AppHandle,client:&reqwest::Client,key:&str)->Result<(Vec<u8>,String,Index),String>{
+        #[cfg(feature="official-hot-main-proof")]
+        if crate::main_hot_product_e2e::selected(app){
+            let record:Record=serde_json::from_slice(&crate::main_hot_product_e2e::record(app)?).map_err(|_|"无效测试签名记录")?;
+            let index=decode(&record.index,INDEX)?;let row=catalog(key,&index,&record.signature)?;
+            return Ok((index,record.signature,row));
+        }
+        let _=app;latest(client,key).await
+    }
+    async fn package_for(app:&AppHandle,client:&reqwest::Client,key:&str,row:&Index)->Result<Vec<u8>,String>{
+        #[cfg(feature="official-hot-main-proof")]
+        if crate::main_hot_product_e2e::selected(app){
+            let record:Record=serde_json::from_slice(&crate::main_hot_product_e2e::record(app)?).map_err(|_|"无效测试签名记录")?;
+            let signed=catalog(key,&decode(&record.index,INDEX)?,&record.signature)?;
+            if signed.version!=row.version||signed.sha256!=row.sha256||signed.bytes!=row.bytes{return Err("测试签名源已变化".into());}
+            let bytes=decode(&record.archive,plugin_zip::MAX_INPUT_BYTES)?;verify_zip(&signed,&bytes)?;return Ok(bytes);
+        }
+        let _=(app,key);fetch(client,&row.url,row.bytes).await
+    }
     async fn review_install(app:AppHandle,window:WebviewWindow,generation:u64,base:PathBuf,key:String,
         floor:HostVersion,index:Vec<u8>,signature:String,row:Index,bytes:Vec<u8>,local:bool)
         -> Result<Value,String> {
@@ -750,7 +786,7 @@ mod signed {
         native_document(&app,&window,generation)?;
         // Only the existing pinned URL and trusted signing key. No ZIP-supplied
         // metadata can select a URL, version or digest.
-        let (index,signature,row)=latest(&client()?,&key).await?;
+        let (index,signature,row)=latest_for(&app,&client()?,&key).await?;
         native_document(&app,&window,generation)?;
         let result=review_install(app,window,generation,base,key,floor,index,signature,row,bytes,true).await?;
         if result["cancelled"]==true || result["unchanged"]==true {Ok(None)} else {Ok(Some(result))}
@@ -765,7 +801,7 @@ mod signed {
         native_document(&app,&window,generation)?;
         match request {
             Request::Check => {
-                let (_,_,row)=latest(&client()?,&key).await?;
+                let (_,_,row)=latest_for(&app,&client()?,&key).await?;
                 check_core(&row,&floor)?;
                 let pending=tauri::async_runtime::spawn_blocking(move || {
                     let state=read(&base).ok()?;
@@ -791,13 +827,13 @@ mod signed {
             Request::Install{version:expected_version,sha256}=>{
                 if version(&expected_version).is_none()||!hex(&sha256,64){return Err("缺少已确认的准确插件版本。".into());}
                 let http=client()?;
-                let (index,signature,row)=latest(&http,&key).await?;
+                let (index,signature,row)=latest_for(&app,&http,&key).await?;
                 native_document(&app,&window,generation)?;
                 check_core(&row,&floor)?;
                 if row.version!=expected_version||row.sha256!=sha256||version(&row.version).is_none_or(|v|v<=floor.plugin){
                     return Err("官方插件目录已变更，请重新检查更新。".into());
                 }
-                let bytes=fetch(&http,&row.url,row.bytes).await?;
+                let bytes=package_for(&app,&http,&key,&row).await?;
                 native_document(&app,&window,generation)?;
                 review_install(app,window,generation,base,key,floor,index,signature,row,bytes,false).await
             }

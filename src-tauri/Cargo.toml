@@ -57,3 +57,6 @@ dkts-shadow-ci = ["experimental-top"]
 preview-updater = ["dep:tauri-plugin-updater", "dep:updater-http", "dep:minisign-verify"]
 # Opt-in signed official DKTS product hot-update transport; not a default.
 official-hot-main = ["preview-updater"]
+
+# Disposable hosted full-catalog product proof, never a release feature.
+official-hot-main-proof = ["official-hot-main", "top-ci", "native-project-sharing"]

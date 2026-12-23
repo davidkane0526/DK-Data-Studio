@@ -1,0 +1,49 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict'),vm=require('node:vm'),fs=require('node:fs'),path=require('node:path');
+const source=fs.readFileSync(path.resolve(__dirname,'../src/core/host/tauri-main-hot-official-host.js'),'utf8');
+const owner={pluginId:'com.dkts.keithley-4200',ownerId:'main',projectId:'p',tabId:'t',activityId:'dkts-keithley-4200',sessionId:'new',documentGeneration:'new-doc',version:'0.8.265'};
+const before={...owner,sessionId:'old',documentGeneration:'old-doc',version:'0.8.264'};
+const descriptor={kind:'main-workspace',phase:'restore',publicationProtocol:'private-ack-v1',visibilityProtocol:'durable-ui-v1',ticket:'ticket',owner,previousOwner:before,pending:{version:owner.version,packageDigest:'b'.repeat(64)},checkpoint:{owner:before,leaseId:'lease',receipt:'checkpoint',digest:'d'.repeat(64),snapshot:{}}};
+function context({protocol=descriptor.publicationProtocol,fail='',lost=[],shipping=false}={}){
+ const calls=[],markers=[],seen=new Set(),state={};
+ const invoke=async(name,{operation,request})=>{
+   assert.equal(name,'official_main_hot_rpc');calls.push(operation);
+   if(operation==='bootstrap')return {...descriptor,publicationProtocol:protocol};
+   if(lost.includes(operation)&&!seen.has(operation)){seen.add(operation);throw Error('lost native reply');}
+   if(operation===fail)return false;
+   return true;
+ };
+ const window={__TAURI__:{core:{invoke},window:{getCurrentWindow:()=>({label:'main'})}},DKDSPlugins:{events:{emit(){}}}};
+ const sandbox={window,location:{search:shipping?'?dkdsNativeOwner=1&dkdsMainHot=nonce':'?dkdsMainHot=nonce',pathname:'/src/index.html'},history:{state:{},replaceState(_state,_unused,url){calls.push('normalize');state.url=url;}},URLSearchParams,TextEncoder,queueMicrotask,setTimeout:fn=>global.setTimeout(fn,0)};
+ vm.runInNewContext(source,sandbox);const bridge=window.DKDSTauriMainHotUpdateHost;
+ const mark=label=>{calls.push(label);markers.push([label,bridge.isMainHotUpdatePrivateMarker(),bridge.isMainHotUpdatePublished(),bridge.isMainHotUpdateVisibilityAuthorized(),bridge.isMainHotUpdateUiFinalized(),bridge.isMainHotUpdateUiRevealed(),bridge.isMainHotUpdateUiDelivered()]);};
+ const ctrl={commit(){calls.push('commit-local');return true;},publish(){calls.push('publish-local');return true;},rollback(){calls.push('rollback-local');return true;}};
+ const configure=()=>bridge.configureMainHotUpdateCandidate(ctrl,()=>{mark('previsible');return fail!=='previsible';},()=>{mark('private');return fail!=='private';},()=>{const label=bridge.isMainHotUpdateUiDelivered()?'reveal':bridge.isMainHotUpdateUiRevealed()?'deliver-visible':bridge.isMainHotUpdateUiFinalized()?'finalize-visible':'prepare-visible';mark(label);return fail!==label;});
+ return {bridge,calls,markers,configure,state};
+}
+test('exact private, native publication, visibility authorization and final acknowledgement remain distinct; lost replies do not replay local callbacks',async()=>{
+ const c=context({lost:['ui-release-ack','ui-visibility-authorize','ui-finalized-authorize','ui-reveal-authorize','ui-delivery-ack']});await c.bridge.getMainHotUpdateBootstrap();c.configure();
+ assert.equal(await c.bridge.reportMainHotUpdateReady({owner}),true);
+ assert.deepEqual(c.markers,[['private',true,false,false,false,false,false],['previsible',false,true,false,false,false,false],['prepare-visible',false,true,true,false,false,false],['finalize-visible',false,true,true,true,false,false],['deliver-visible',false,true,true,true,true,false],['reveal',false,true,true,true,true,true]]);
+ for(const name of ['ui-release-ack','ui-visibility-authorize','ui-finalized-authorize','ui-reveal-authorize','ui-delivery-ack'])assert.equal(c.calls.filter(x=>x===name).length,2);
+ assert.ok(c.calls.indexOf('private')<c.calls.indexOf('ui-release-ack')&&c.calls.indexOf('previsible')<c.calls.indexOf('ui-visibility-authorize')&&c.calls.indexOf('prepare-visible')<c.calls.indexOf('ui-finalized-authorize')&&c.calls.indexOf('finalize-visible')>c.calls.lastIndexOf('ui-finalized-authorize')&&c.calls.indexOf('finalize-visible')<c.calls.indexOf('ui-reveal-authorize')&&c.calls.indexOf('deliver-visible')>c.calls.lastIndexOf('ui-reveal-authorize')&&c.calls.indexOf('deliver-visible')<c.calls.indexOf('ui-delivery-ack')&&c.calls.indexOf('reveal')>c.calls.lastIndexOf('ui-delivery-ack'));
+});
+test('private callback refusal never emits native final ACK or local reveal',async()=>{
+ const c=context({fail:'private'});await c.bridge.getMainHotUpdateBootstrap();c.configure();assert.equal(await c.bridge.reportMainHotUpdateReady({owner}),false);
+ assert.ok(c.calls.includes('ui-release-failure'));assert.ok(!c.calls.includes('ui-release-ack'));assert.ok(!c.calls.includes('reveal'));assert.equal(c.bridge.isMainHotUpdatePublished(),false);
+});
+test('visibility prepare failure remains nonterminal and reports reconciliation; no visible ACK or reveal',async()=>{
+ const c=context({fail:'prepare-visible'});await c.bridge.getMainHotUpdateBootstrap();c.configure();assert.equal(await c.bridge.reportMainHotUpdateReady({owner}),false);
+ assert.ok(c.calls.includes('ui-visible-failure'));assert.ok(!c.calls.includes('ui-delivery-ack'));assert.equal(c.bridge.isMainHotUpdatePublished(),false);assert.equal(c.bridge.isMainHotUpdateUiFinalized(),false);
+});
+test('missing or unknown authenticated private publication protocol refuses bootstrap',async()=>{
+ const c=context({protocol:'legacy'});await assert.rejects(()=>c.bridge.getMainHotUpdateBootstrap(),/private publication protocol/);assert.equal(c.bridge.currentMainHotUpdateCandidate(),null);
+});
+
+test('exact final reveal failure reports reconciliation without replaying provider hooks',async()=>{const c=context({fail:'reveal'});await c.bridge.getMainHotUpdateBootstrap();c.configure();assert.equal(await c.bridge.reportMainHotUpdateReady({owner}),false);assert.ok(c.calls.includes('ui-finalized-authorize','ui-reveal-authorize','ui-delivery-ack'));assert.ok(c.calls.includes('ui-reveal-failure'));assert.equal(c.calls.filter(x=>x==='prepare-visible').length,1);assert.equal(c.bridge.isMainHotUpdateUiFinalized(),false);});
+
+test('ordinary startup finalization failure never persists terminal visible ACK or reveals',async()=>{const c=context({fail:'finalize-visible'});await c.bridge.getMainHotUpdateBootstrap();c.configure();assert.equal(await c.bridge.reportMainHotUpdateReady({owner}),false);assert.ok(c.calls.includes('ui-finalized-authorize'));assert.ok(c.calls.includes('ui-visible-failure'));assert.ok(!c.calls.includes('ui-delivery-ack'));assert.ok(!c.calls.includes('reveal'));});
+
+test('actual ordinary startup delivery failure leaves native final authorization but no terminal visibility ack or reveal',async()=>{const c=context({fail:'deliver-visible'});await c.bridge.getMainHotUpdateBootstrap();c.configure();assert.equal(await c.bridge.reportMainHotUpdateReady({owner}),false);assert.ok(c.calls.includes('ui-reveal-authorize'));assert.ok(c.calls.includes('ui-visible-failure'));assert.ok(!c.calls.includes('ui-delivery-ack'));assert.ok(!c.calls.includes('reveal'));});
+
+test('shipping native-project-sharing base query survives one-use hot nonce normalization',async()=>{const c=context({shipping:true});await c.bridge.getMainHotUpdateBootstrap();c.configure();assert.equal(await c.bridge.reportMainHotUpdateReady({owner}),true);assert.equal(c.state.url,'/src/index.html?dkdsNativeOwner=1');});

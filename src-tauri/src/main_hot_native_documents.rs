@@ -6,11 +6,14 @@ use crate::{main_hot_transaction::{MainOwner,ReadyReceipt},main_hot_callbacks::N
 use std::sync::{Arc,Mutex};
 const MAIN:&str="main";
 const PAGE:&str="/src/index.html";
+pub(crate) const NATIVE_SHARING_MAIN_URL:&str="http://tauri.localhost/src/index.html?dkdsNativeOwner=1";
 fn token(value:&str)->bool{value.len()==48&&value.bytes().all(|x|x.is_ascii_digit()||(b'a'..=b'f').contains(&x))}
 fn local_page(url:&str,nonce:Option<&str>)->bool{
     let suffix=nonce.map(|n|format!("{PAGE}?dkdsMainHot={n}")).unwrap_or(PAGE.to_owned());
     ["tauri://localhost","http://tauri.localhost","https://tauri.localhost"].iter().any(|p|url==format!("{p}{suffix}"))
 }
+fn main_base(url:&str)->bool{local_page(url,None)||url==NATIVE_SHARING_MAIN_URL}
+fn successor_url(base:&str,nonce:&str)->String{format!("{base}{}dkdsMainHot={nonce}",if base==NATIVE_SHARING_MAIN_URL{"&"}else{"?"})}
 fn fresh(old:&MainOwner,new:&MainOwner,version:&str)->bool{
     new.plugin_id==old.plugin_id&&new.owner_id==old.owner_id&&new.project_id==old.project_id&&new.tab_id==old.tab_id&&new.activity_id==old.activity_id&&
     new.version==version&&token(&new.document_generation)&&new.document_generation!=old.document_generation&&new.session_id!=old.session_id
@@ -20,18 +23,18 @@ struct Document{owner:MainOwner,label:String,generation:u64}
 #[derive(Clone)]
 struct Arm{owner:MainOwner,nonce:String,from_generation:u64,rollback:bool}
 struct State{
-    old:Document,current:Option<Document>,preview:Option<Document>,expected_preview:Option<(String,MainOwner)>,
+    base_url:String,last_navigation_url:Option<String>,old:Document,current:Option<Document>,preview:Option<Document>,expected_preview:Option<(String,MainOwner)>,
     arm:Option<Arm>,revoked:bool,held:bool,ticket:Option<String>,checkpoint:Option<String>,
 }
 #[derive(Clone)]
 pub(crate) struct NativeDocuments(Arc<Mutex<State>>);
 impl NativeDocuments{
     pub(crate) fn new(old:MainOwner,generation:u64,url:&str)->Result<Self,String>{
-        if old.plugin_id!="com.dkts.keithley-4200"||old.activity_id!="dkts-keithley-4200"||!token(&old.document_generation)||generation==0||!local_page(url,None){
+        if old.plugin_id!="com.dkts.keithley-4200"||old.activity_id!="dkts-keithley-4200"||!token(&old.document_generation)||generation==0||!main_base(url){
             return Err("Native original main document not attested".into());
         }
         let doc=Document{owner:old,label:MAIN.into(),generation};
-        Ok(Self(Arc::new(Mutex::new(State{old:doc.clone(),current:Some(doc),preview:None,expected_preview:None,arm:None,revoked:false,held:true,ticket:None,checkpoint:None}))))
+        Ok(Self(Arc::new(Mutex::new(State{base_url:url.into(),last_navigation_url:None,old:doc.clone(),current:Some(doc),preview:None,expected_preview:None,arm:None,revoked:false,held:true,ticket:None,checkpoint:None}))))
     }
     pub(crate) fn bind(&self,ticket:&str,checkpoint:&str)->Result<(),String>{
         if !token(ticket)||checkpoint.is_empty()||checkpoint.len()>128||checkpoint.chars().any(char::is_control){return Err("Native main transaction identity invalid".into());}
@@ -71,10 +74,17 @@ impl NativeDocuments{
     pub(crate) fn main_started(&self,url:&str,generation:u64)->Result<(MainOwner,bool),String>{
         let mut s=self.0.lock().map_err(|_|"Native document state unavailable")?;
         let Some(arm)=s.arm.take()else{s.revoked=true;s.current=None;return Err("Unarmed main navigation".into());};
-        if s.revoked||!s.held||generation<=arm.from_generation||!local_page(url,Some(&arm.nonce)){
+        if s.revoked||!s.held||generation<=arm.from_generation||url!=successor_url(&s.base_url,&arm.nonce){
             s.revoked=true;s.current=None;return Err("Native one-use navigation nonce or document generation stale".into());
         }
-        s.current=Some(Document{owner:arm.owner.clone(),label:MAIN.into(),generation});Ok((arm.owner,arm.rollback))
+        s.current=Some(Document{owner:arm.owner.clone(),label:MAIN.into(),generation});s.last_navigation_url=Some(url.into());Ok((arm.owner,arm.rollback))
+    }
+    pub(crate) fn base_url(&self)->Option<String>{self.0.lock().ok().map(|s|s.base_url.clone())}
+    // Native COM observer may run before or after Tauri PageLoadStarted.
+    // This is a peek at exactly armed or consumed nonce, never a new grant.
+    pub(crate) fn authorized_native_sharing_navigation(&self,url:&str)->bool{
+       self.0.lock().is_ok_and(|s|!s.revoked&&s.base_url==NATIVE_SHARING_MAIN_URL&&
+           (s.arm.as_ref().is_some_and(|a|url==successor_url(&s.base_url,&a.nonce))||s.last_navigation_url.as_deref()==Some(url)))
     }
     pub(crate) fn revoke(&self){if let Ok(mut s)=self.0.lock(){s.revoked=true;s.arm=None;s.current=None;s.preview=None;}}
     /// Native IPC dispatch must check the caller label and actual current
@@ -200,4 +210,16 @@ mod tests{
   admission.publish(&restored,&rollback,"checkpoint").unwrap();docs.release(&restored).unwrap();
   assert!(gate.admit(Operation::Tcp).is_ok());
  }
+ #[test]fn shipping_native_sharing_main_preserves_fixed_base_and_exact_nonce(){
+   let old=owner('a',"1.0.0");let docs=NativeDocuments::new(old.clone(),1,NATIVE_SHARING_MAIN_URL).unwrap();docs.bind(&"b".repeat(48),"checkpoint").unwrap();
+   let p=owner('c',"1.1.0");let label=format!("dkds-main-hot-preview-{}","d".repeat(48));docs.expect_preview(&label,p.clone(),"1.1.0").unwrap();
+   docs.preview_started(&label,"http://tauri.localhost/src/index.html",1,true).unwrap();
+   let next=owner('e',"1.1.0");let nonce="f".repeat(48);docs.arm_main(&old,next.clone(),&nonce,"1.1.0",false).unwrap();
+   let url=format!("{NATIVE_SHARING_MAIN_URL}&dkdsMainHot={nonce}");
+   assert!(docs.authorized_native_sharing_navigation(&url));assert!(!docs.authorized_native_sharing_navigation(&format!("{url}&extra=1")));
+   assert!(!docs.authorized_native_sharing_navigation(&format!("http://tauri.localhost/src/index.html?dkdsMainHot={nonce}")));
+   docs.main_started(&url,2).unwrap();assert!(docs.authorized_native_sharing_navigation(&url));assert_eq!(docs.base_url().as_deref(),Some(NATIVE_SHARING_MAIN_URL));
+   assert!(docs.main_started(&url,3).is_err());assert!(!docs.authorized_native_sharing_navigation(&url));
+ }
+
 }

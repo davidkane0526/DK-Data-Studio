@@ -11,10 +11,10 @@
   if(stagedRequired&&!candidateReceipt)throw Error('Native connected provider receipt unavailable.');
   const sameJson=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
   const sourceMatches=local=>!!sourceScope&&local.leaseId===sourceScope.witness.leaseId&&sameJson(local.providerOwner,sourceScope.request)&&sameJson(local.targetOwner,sourceScope.witness.owner);
-  const hotTransport={staged:stagedRequired,privateRequired:candidateHost?.privatePublicationRequired===true,readOwner:()=>sourceScope?{providerOwner:sourceScope.request,targetOwner:sourceScope.witness.owner}:null,nonce:()=>sourceScope?.witness.leaseId,
+  const hotTransport={staged:stagedRequired,privateRequired:candidateHost?.privatePublicationRequired===true,visibilityRequired:candidateHost?.visibilityRequired===true,readOwner:()=>sourceScope?{providerOwner:sourceScope.request,targetOwner:sourceScope.witness.owner}:null,nonce:()=>sourceScope?.witness.leaseId,
    canRelease:local=>sourceMatches(local)&&sourceScope.receipt.canRelease(sourceScope.witness)===true,
    canRetire:local=>sourceMatches(local)&&sourceScope.receipt.canRetire(sourceScope.witness)===true,
-   readCandidate:()=>candidateHost?.readCandidate?.(),isPrivatePublicationAuthorized:descriptor=>candidateHost?.isPrivatePublicationAuthorized?.(descriptor)===true,isPublished:descriptor=>candidateHost?.isPublished?.(descriptor)===true};
+   readCandidate:()=>candidateHost?.readCandidate?.(),isPrivatePublicationAuthorized:descriptor=>candidateHost?.isPrivatePublicationAuthorized?.(descriptor)===true,isVisibilityAuthorized:descriptor=>candidateHost?.isVisibilityAuthorized?.(descriptor)===true,isFinalizationAuthorized:descriptor=>candidateHost?.isFinalizationAuthorized?.(descriptor)===true,isPublished:descriptor=>candidateHost?.isPublished?.(descriptor)===true};
   const draft=()=>['dktcpHost','dktcpPort','dktcpMode','dktcpInterface'].map(id=>String(te(id)?.value||'').trim());
   const tcpState=msg=>{const label=te('dktcpState');if(label)label.textContent=String(msg||'').slice(0,160)};
   const refreshTcpPanel=()=>{
@@ -122,6 +122,8 @@
    },
    verifyCandidate:()=>!!candidateReceipt&&interactive.verifyHotUpdateCandidate(candidateReceipt)===true&&candidateHost.verifyCandidate?.(candidateReceipt)===true,
    prepareCandidatePublication:()=>!!candidateReceipt&&interactive.preparePublication(candidateReceipt)===true,
+   prepareCandidateVisibility:()=>!!candidateReceipt&&interactive.prepareVisibilityPublication(candidateReceipt)===true,
+   prepareCandidateVisibilityFinalization:()=>!!candidateReceipt&&interactive.prepareVisibilityFinalization(candidateReceipt)===true,
    publishCandidate:()=>!!candidateReceipt&&interactive.publishHotUpdate(candidateReceipt)===true,
    rollbackCandidate:()=>!candidateReceipt||interactive.rollbackHotUpdate(candidateReceipt)===true
   });

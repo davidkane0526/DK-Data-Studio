@@ -167,3 +167,51 @@ test('product Core private preparation is not final publication; local publish c
  fail=false;assert.equal(controller.prepareConnectionPublication(),true);assert.equal(controller.prepareConnectionPublication(),true);assert.equal(prepares,2);
  marker=false;assert.equal(controller.prepareConnectionPublication(),false);assert.equal(controller.rollback({...request,ticket:'wrong'}),false);assert.equal(controller.rollback(request),true);assert.equal(rolled,1);assert.equal(controller.finalizeConnectionPublication(),false);
 });
+
+test('durable visibility product phases keep body/staged closed until final delivery authorization and reveal only after terminal receipt',async()=>{
+ const fs=require('node:fs'),vm=require('node:vm'),path=require('node:path');
+ const source=fs.readFileSync(path.join(__dirname,'../src/app/modules/main-hot-update-entry.js'),'utf8');
+ const previousOwner={pluginId:'fixture',ownerId:'main',projectId:'p',tabId:'t',activityId:'act',sessionId:'old',documentGeneration:'g1',version:'1'},owner={...previousOwner,version:'2',sessionId:'new',documentGeneration:'g2'};
+ const descriptor={kind:'main-workspace',phase:'restore',publicationProtocol:'private-ack-v1',visibilityProtocol:'durable-ui-v1',ticket:'ticket',owner,previousOwner,pending:{version:'2',packageDigest:'a'.repeat(64)},checkpoint:{owner:previousOwner,digest:'b'.repeat(64),receipt:'checkpoint',leaseId:'lease',snapshot:{activeTabId:'t',activityId:'act',tabs:[{id:'t',projectId:'p',artifactRevision:1,pluginState:{fixture:{}}}]}}};
+ for(const failStartup of [false,true]){
+  const app={projectTabs:descriptor.checkpoint.snapshot.tabs,activeProjectTabId:'t'},body={inert:false};
+  let current=descriptor,privateMarker=false,finalMarker=false,visibility=false,finalized=false,reveal=false,delivered=false,localStaged=false,verifyOk=true,visibilityOk=false,finalizationOk=false,callbacks,prepares=0,finishes=0,startups=0;
+  const bridge={getMainHotUpdateBootstrap:async()=>descriptor,currentMainHotUpdateCandidate:()=>current,isMainHotUpdatePrivateMarker:()=>privateMarker,isMainHotUpdatePublished:()=>finalMarker,
+   isMainHotUpdateVisibilityAuthorized:()=>visibility,isMainHotUpdateUiFinalized:()=>finalized,isMainHotUpdateUiRevealed:()=>reveal,isMainHotUpdateUiDelivered:()=>delivered,
+   configureMainHotUpdateCandidate:(...args)=>callbacks=args,reportMainHotUpdateReady:async()=>true};
+  const mod={exports:{}};
+  vm.runInNewContext(source,{module:mod,window:{DKDSTauriMainHotUpdateHost:bridge},document:{body},require:id=>id==='./context'?{state:app}:{restoreMainHotUpdateTabs:()=>true}});
+  const candidate=await mod.exports.begin();const closed=()=>{assert.equal(candidate.staged(),true);assert.equal(app.mainHotUpdateStaged,true);assert.equal(body.inert,true);assert.throws(()=>candidate.assertWritable(),/not the published owner/);};
+  const ctl={staged:()=>localStaged,prepareConnectionPublication:()=>{closed();return true;},verifyPrivatePublication:()=>{closed();return verifyOk;},
+   prepareVisibilityPublication:()=>{closed();assert.equal(candidate.host.isHotUpdateVisibilityMarker(),true);prepares++;return visibilityOk;},
+   prepareVisibilityFinalization:()=>{closed();assert.equal(candidate.host.isHotUpdateVisibilityFinalizationMarker(),true);finishes++;return finalizationOk;},
+   finalizeConnectionPublication:()=>{assert.equal(reveal,true);assert.equal(body.inert,true);return true;}};
+  candidate.host.registerHotUpdateCandidate(ctl);candidate.host.releaseHotUpdateCandidate();candidate.afterPublished(()=>{startups++;assert.equal(reveal,true);assert.equal(body.inert,true);if(failStartup)throw Error('actual startup failure');});
+  const [,published,privatelyPrepared,onVisibility]=callbacks;assert.equal(callbacks.length,4);
+  closed();assert.equal(onVisibility(),false);privateMarker=true;assert.equal(privatelyPrepared(),true);privateMarker=false;closed();
+  finalMarker=true;verifyOk=false;assert.equal(published(),false);closed();verifyOk=true;assert.equal(published(),true);closed();assert.equal(onVisibility(),false);
+  visibility=true;current={...descriptor,owner:{...owner,documentGeneration:'stale'}};assert.equal(onVisibility(),false);current=descriptor;assert.equal(onVisibility(),false);closed();
+  visibilityOk=true;assert.equal(onVisibility(),true);assert.equal(onVisibility(),true);assert.equal(prepares,3);closed();assert.equal(startups,0);
+  finalized=true;assert.equal(onVisibility(),false);closed();finalizationOk=true;assert.equal(onVisibility(),true);assert.equal(onVisibility(),true);assert.equal(finishes,3);closed();assert.equal(startups,0);
+  // Forged terminal marker cannot skip the actual delivery callback.
+  delivered=true;assert.equal(onVisibility(),false);delivered=false;closed();
+  reveal=true;assert.equal(onVisibility(),!failStartup);assert.equal(startups,1);assert.equal(body.inert,true);
+  if(failStartup){closed();delivered=true;assert.equal(onVisibility(),false);assert.equal(startups,1);}
+  else{assert.equal(onVisibility(),true);assert.equal(startups,1);assert.equal(body.inert,true);delivered=true;assert.equal(onVisibility(),true);assert.equal(onVisibility(),true);assert.equal(body.inert,false);assert.equal(startups,1);assert.doesNotThrow(()=>candidate.assertWritable());reveal=false;assert.equal(onVisibility(),false);closed();}
+ }
+ // Missing or unrecognized authenticated visibility protocol cannot fall back.
+ const mod={exports:{}},body={inert:false},bad={...descriptor,visibilityProtocol:'unknown'};
+ vm.runInNewContext(source,{module:mod,window:{DKDSTauriMainHotUpdateHost:{getMainHotUpdateBootstrap:async()=>bad}},document:{body},require:id=>id==='./context'?{state:{}}:{}});
+ await assert.rejects(mod.exports.begin(),/publication protocol invalid/);
+});
+test('durable visibility Core requires both exact nonlive preparation phases before final provider publication',()=>{
+ const previousOwner={pluginId:'fixture',ownerId:'main',projectId:'p',tabId:'t',activityId:'act',sessionId:'old',documentGeneration:'g1',version:'1'},owner={...previousOwner,version:'2',sessionId:'new',documentGeneration:'g2'},saved={settings:{value:1}};
+ const descriptor={kind:'main-workspace',ticket:'ticket',owner,previousOwner,pending:{version:'2',packageDigest:'a'.repeat(64)},checkpoint:{owner:previousOwner,receipt:'checkpoint',artifactRevision:1,pluginState:saved}};
+ let marker=false,visibility=false,finalization=false,prep=0,fin=0,captured=null;
+ const controller=create({descriptor,inspect:()=>({version:'2',instance:{hotUpdateReady:()=>true,commitHotUpdate:()=>true,publishHotUpdate:()=>true,rollbackHotUpdate:()=>true}}),readProject:()=>({id:'t',projectId:'p',pluginState:{fixture:saved}}),restore:(_o,v)=>{captured=v;return true;},capture:()=>captured,release:()=>true,privatePublicationRequired:true,privateMarker:()=>marker,visibilityRequired:true,visibilityMarker:()=>visibility,visibilityFinalizationMarker:()=>finalization,prepareVisibilityConnection:()=>{prep++;return true;},prepareVisibilityFinalizationConnection:()=>{fin++;return true;}});
+ const req={ticket:'ticket',owner,checkpointReceipt:'checkpoint'};assert.equal(controller.restoreCheckpoint(),true);controller.ready();assert.equal(controller.commit(req),true);assert.equal(controller.publish(req),true);
+ marker=true;assert.equal(controller.prepareConnectionPublication(),true);marker=false;assert.equal(controller.verifyPrivatePublication(),true);assert.equal(controller.finalizeConnectionPublication(),false);
+ finalization=true;assert.equal(controller.prepareVisibilityFinalization(),false);finalization=false;
+ visibility=true;assert.equal(controller.prepareVisibilityPublication(),true);assert.equal(controller.prepareVisibilityPublication(),true);assert.equal(prep,1);visibility=false;
+ assert.equal(controller.finalizeConnectionPublication(),false);finalization=true;assert.equal(controller.prepareVisibilityFinalization(),true);assert.equal(controller.prepareVisibilityFinalization(),true);assert.equal(fin,1);finalization=false;assert.equal(controller.finalizeConnectionPublication(),true);
+});

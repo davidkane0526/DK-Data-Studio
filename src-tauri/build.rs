@@ -50,7 +50,7 @@ fn prepare_builtin_plugin_exports() {
     println!("cargo:rerun-if-changed={}",dkts.display());
     let version=fs::read_to_string(dkts).expect("stage the exact DKTS plugin identity");
     assert!(version.len()<=54 && version.bytes().all(|b| b.is_ascii_digit()||b==b'.'||b==b'\n'),"invalid DKTS plugin version seal");
-    fs::write(out.join("tauri-dkts-plugin-version.txt"),version).expect("embed the bundled DKTS plugin floor");
+    fs::write(out.join("tauri-dkts-plugin-version.txt"),&version).expect("embed the bundled DKTS plugin floor");
     for path in [&archive,&catalog,&registry] {
         println!("cargo:rerun-if-changed={}",path.display());
     }
@@ -62,6 +62,7 @@ fn prepare_builtin_plugin_exports() {
     let mut seen=std::collections::BTreeSet::new();
     let mut offset=0_usize;
     let mut entries=String::from("&[\n");
+    let mut dkts_digest=None;
     for row in fs::read_to_string(catalog).expect("read bundled plugin export index").lines() {
         let fields=row.split('\t').collect::<Vec<_>>();
         assert_eq!(fields.len(),3,"malformed bundled plugin export index");
@@ -75,13 +76,48 @@ fn prepare_builtin_plugin_exports() {
         let package=bytes.get(offset..end).expect("missing bundled plugin export bytes");
         assert!(package.starts_with(b"PK\x03\x04")&&format!("{:x}",Sha256::digest(package))==fields[2],
             "bundled plugin export SHA mismatch");
+        if id=="com.dkts.keithley-4200" { dkts_digest=Some(fields[2].to_owned()); }
         entries.push_str(&format!("    ({id:?}, {offset}, {end}),\n"));
         offset=end;
     }
     assert!(offset==bytes.len()&&seen.len()==known.len(),"bundled plugin export inventory mismatch");
+    prepare_baseline_history(&out,&version,dkts_digest.as_deref());
     entries.push_str("]\n");
     fs::write(out.join("tauri-builtin-plugin-export.rs"),entries).expect("write bundled plugin export index");
     fs::write(out.join("tauri-builtin-plugin-export.bin"),bytes).expect("embed bundled plugin exports");
+}
+
+
+// Current digest comes from the final canonical bundled export inventory, after
+// DKTS branding has independently checked publisher ZIP byte equality. History
+// must originate in release-tracked DKTS source, then be embedded in this image.
+fn prepare_baseline_history(out:&std::path::Path,seal:&str,current_digest:Option<&str>){
+    let target=out.join("dkts-bundled-baseline-history.tsv");
+    let Some(current_digest)=current_digest else { fs::write(target,"").expect("write absent DKTS baseline history");return; };
+    let current=seal.lines().next().expect("DKTS baseline version missing");
+    let history=PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("dkts-official-baseline-history.json");
+    println!("cargo:rerun-if-changed={}",history.display());
+    if env::var_os("CARGO_FEATURE_OFFICIAL_HOT_MAIN").is_none(){
+        fs::write(target,format!("{current}\t{current_digest}\n")).expect("seal current bundled baseline");return;
+    }
+    let raw=fs::read(&history).expect("official hot DKTS build needs release-tracked baseline-history.json");
+    assert!(raw.len()<=32*1024,"DKTS historical seal oversized");
+    let rows:Vec<serde_json::Value>=serde_json::from_slice(&raw).expect("DKTS historical baseline array");
+    assert!(rows.len()<=128,"DKTS historical seal oversized");
+    let parse=|s:&str|{
+        let parts:Vec<u32>=s.split('.').map(|n|{assert!(!n.is_empty()&&(n=="0"||!n.starts_with('0'))&&n.len()<=8,"invalid historical baseline");n.parse::<u32>().expect("invalid historical version")}).collect();
+        assert_eq!(parts.len(),3,"invalid historical version");parts
+    };
+    let floor=parse(current);let mut versions=std::collections::BTreeSet::new();let mut digests=std::collections::BTreeSet::new();let mut text=String::new();let mut found=false;
+    for row in rows{
+        assert_eq!(row.as_object().expect("historical baseline object").len(),2,"unexpected history fields");
+        let v=row["version"].as_str().expect("historical baseline version");let d=row["sha256"].as_str().expect("historical baseline digest");
+        assert!(parse(v)<=floor&&versions.insert(v.to_owned())&&digests.insert(d.to_owned())&&d.len()==64&&d.bytes().all(|b|b.is_ascii_digit()||(b'a'..=b'f').contains(&b)),"ambiguous historical baseline");
+        if v==current{assert_eq!(d,current_digest,"release history current digest differs from actual canonical bundle");found=true;}
+        text.push_str(&format!("{v}\t{d}\n"));
+    }
+    assert!(found,"release history missing exact current canonical archive");
+    fs::write(target,text).expect("seal authenticated bundled historical baselines");
 }
 
 // Bind UI patch compatibility to the exact product/Core and inline icons

@@ -13,7 +13,7 @@ function canonical(value){
  if(value&&typeof value==='object'&&(Object.getPrototypeOf(value)===Object.prototype||Object.getPrototypeOf(value)===null))return '{'+Object.keys(value).sort().map(k=>JSON.stringify(k)+':'+canonical(value[k])).join(',')+'}';
  throw Error('Candidate checkpoint is not plain JSON.');
 }
-function create({descriptor,inspect,readProject,restore,capture,release,verifyWorkspace=()=>true,workspaceFailure=()=>null,verifyConnection=()=>false,rollbackConnection=()=>true,canRollbackPublished=()=>false,finalizeConnection=()=>true,prepareConnection=()=>true,privatePublicationRequired=false,privateMarker=()=>false,requireProviderAck=false,connectionProviderAck=()=>null}){
+function create({descriptor,inspect,readProject,restore,capture,release,verifyWorkspace=()=>true,workspaceFailure=()=>null,verifyConnection=()=>false,rollbackConnection=()=>true,canRollbackPublished=()=>false,finalizeConnection=()=>true,prepareConnection=()=>true,privatePublicationRequired=false,privateMarker=()=>false,visibilityRequired=false,visibilityMarker=()=>false,prepareVisibilityConnection=()=>true,visibilityFinalizationMarker=()=>false,prepareVisibilityFinalizationConnection=()=>true,requireProviderAck=false,connectionProviderAck=()=>null}){
  const {kind,ticket,owner,previousOwner,pending,checkpoint,rollbackOfTicket,connectionLeaseId}=JSON.parse(canonical(descriptor));
  const isRollback=kind==='main-rollback';
  if(typeof ticket!=='string'||!ticket||!valid(owner)||!valid(previousOwner)||!keys.slice(0,5).every(k=>owner[k]===previousOwner[k])||
@@ -25,7 +25,7 @@ function create({descriptor,inspect,readProject,restore,capture,release,verifyWo
  const connectionCurrent=()=>connectionLeaseId==null||verifyConnection()===true;
  const expected=canonical(checkpoint.pluginState),identity=Object.freeze(Object.fromEntries(keys.map(k=>[k,owner[k]])));
  const hookArgs=Object.freeze({owner:identity,checkpointReceipt:checkpoint.receipt});
- let phase='staged',readyReceipt=null,connectionFinalized=false,privatePrepared=false;
+ let phase='staged',readyReceipt=null,connectionFinalized=false,privatePrepared=false,visibilityPrepared=false,visibilityFinalized=false;
  const current=()=>{const t=readProject();return connectionCurrent()&&t?.projectId===identity.projectId&&t?.id===identity.tabId&&canonical(t.pluginState?.[identity.pluginId]??null)===expected;};
  const instance=()=>{const row=inspect(identity);if(!row||row.version!==identity.version)throw Error('Candidate plugin registration is not exact.');return row.instance;};
  function restoreCheckpoint(){
@@ -94,7 +94,27 @@ function create({descriptor,inspect,readProject,restore,capture,release,verifyWo
    privatePrepared=true;return true;
   }catch{return false;}
  }
+ function verifyPrivatePublication(){
+  try{return privatePublicationRequired&&privatePrepared&&phase==='published'&&current()&&canonical(capture(identity))===expected&&verifyWorkspace()===true&&(!requireProviderAck||!!connectionProviderAcknowledgement());}catch{return false;}
+ }
+ function prepareVisibilityPublication(){
+  try{
+   if(!visibilityRequired||visibilityMarker()!==true||!verifyPrivatePublication())return false;
+   if(visibilityPrepared)return true;
+   if(prepareVisibilityConnection()!==true||visibilityMarker()!==true||!verifyPrivatePublication())return false;
+   visibilityPrepared=true;return true;
+  }catch{return false;}
+ }
+ function prepareVisibilityFinalization(){
+  try{
+   if(!visibilityRequired||!visibilityPrepared||visibilityFinalizationMarker()!==true||!verifyPrivatePublication())return false;
+   if(visibilityFinalized)return true;
+   if(prepareVisibilityFinalizationConnection()!==true||visibilityFinalizationMarker()!==true||!verifyPrivatePublication())return false;
+   visibilityFinalized=true;return true;
+  }catch{return false;}
+ }
  function finalizeConnectionPublication(){
+  if(visibilityRequired&&(!visibilityPrepared||!visibilityFinalized))return false;
   if(privatePublicationRequired){try{if(!privatePrepared||phase!=='published'||!current()||canonical(capture(identity))!==expected||verifyWorkspace()!==true)return false;}catch{return false;}}
   if(connectionLeaseId==null)return true;
   if(phase!=='published'||!connectionCurrent()||requireProviderAck&&!connectionProviderAcknowledgement())return false;
@@ -102,7 +122,7 @@ function create({descriptor,inspect,readProject,restore,capture,release,verifyWo
   try{if(finalizeConnection()!==true)return false;}catch{return false;}
   connectionFinalized=true;return true;
  }
- return Object.freeze({staged:()=>phase!=='published',restoreCheckpoint,ready,commit,publish,rollback,connectionProviderAcknowledgement,prepareConnectionPublication,finalizeConnectionPublication});
+ return Object.freeze({staged:()=>phase!=='published',restoreCheckpoint,ready,commit,publish,rollback,connectionProviderAcknowledgement,prepareConnectionPublication,verifyPrivatePublication,prepareVisibilityPublication,prepareVisibilityFinalization,finalizeConnectionPublication});
 }
 function bind(host){
  const descriptor=host?.readHotUpdateCandidate?.();
@@ -126,7 +146,7 @@ function bind(host){
  const controller=create({descriptor,inspect,readProject:()=>host.getActiveProjectTab?.(),
   restore:(owner,value)=>['main-workspace','main-rollback'].includes(descriptor.kind)?host.restoreMainCandidateCheckpoint(owner,value):(projectSlices.get(owner.pluginId)?.size?restorePluginProjectState(owner.pluginId,{[owner.pluginId]:value},{strict:true,requireSynchronous:true}):value===null),
   capture:owner=>capturePluginSlice(owner,host),release:()=>host.releaseHotUpdateCandidate(),verifyConnection,rollbackConnection:()=>{if(!mainConnected)return true;const row=provider();return !row||row.instance?.rollbackMainHotUpdateConnectionCandidate?.()===true;},canRollbackPublished:()=>state.host===host&&host.canRollbackHotUpdateCandidate?.()===true,finalizeConnection:()=>!mainConnected||provider()?.instance?.publishMainHotUpdateConnectionCandidate?.()===true,
-  prepareConnection:()=>!mainConnected||provider()?.instance?.prepareMainHotUpdateConnectionPublication?.()===true,privatePublicationRequired:host.hotUpdatePrivatePublicationRequired?.()===true,privateMarker:()=>state.host===host&&host.isHotUpdatePrivateMarker?.()===true,requireProviderAck:mainConnected,connectionProviderAck:()=>{const row=provider();return row&&row.instance?.verifyMainHotUpdateConnectionCandidate?.()===true?providerAcknowledgement(host,descriptor,row.version):null;},
+  prepareConnection:()=>!mainConnected||provider()?.instance?.prepareMainHotUpdateConnectionPublication?.()===true,privatePublicationRequired:host.hotUpdatePrivatePublicationRequired?.()===true,privateMarker:()=>state.host===host&&host.isHotUpdatePrivateMarker?.()===true,visibilityRequired:host.hotUpdateVisibilityRequired?.()===true,visibilityMarker:()=>state.host===host&&host.isHotUpdateVisibilityMarker?.()===true,prepareVisibilityConnection:()=>!mainConnected||provider()?.instance?.prepareMainHotUpdateConnectionVisibility?.()===true,visibilityFinalizationMarker:()=>state.host===host&&host.isHotUpdateVisibilityFinalizationMarker?.()===true,prepareVisibilityFinalizationConnection:()=>!mainConnected||provider()?.instance?.prepareMainHotUpdateConnectionVisibilityFinalization?.()===true,requireProviderAck:mainConnected,connectionProviderAck:()=>{const row=provider();return row&&row.instance?.verifyMainHotUpdateConnectionCandidate?.()===true?providerAcknowledgement(host,descriptor,row.version):null;},
   verifyWorkspace:()=>['main-workspace','main-rollback'].includes(descriptor.kind)?host.verifyMainCandidateWorkspace?.()===true:true,
   workspaceFailure:()=>host.readMainCandidateWorkspaceFailure?.()});
  host.registerHotUpdateCandidate(controller);

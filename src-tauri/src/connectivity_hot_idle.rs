@@ -159,14 +159,16 @@ pub fn hosted_snapshot(app:&tauri::AppHandle)->Result<Counts,String>{
  use tauri::Manager;
  // Optional network transports have not supplied a complete idle witness
  // yet. Never equate absence of a bookkeeping row to device quiescence.
- if cfg!(feature="paired-peer")||crate::lan_project_native::selected(){
-   return Err("Optional native connectivity scope not known idle".into());
- }
+ if cfg!(feature="paired-peer"){return Err("Optional native connectivity scope not known idle".into());}
+ #[cfg(not(feature="official-hot-main"))]
+ if crate::lan_project_native::selected(){return Err("Optional native sharing scope not known idle".into());}
  let tcp_sessions=app.state::<crate::tcp_runtime::TcpRuntime>().hot_zero_sessions()?;
  let (mcp_servers,mcp_requests)=app.state::<crate::mcp_host::McpHost>().hot_zero_counts()?;
  let ai_requests=app.state::<crate::agent_transport::AgentTransport>().hot_zero_requests()?;
  let smb_operations=app.state::<crate::smb_files_ipc::SmbFiles>().hot_zero_operations();
  let other=app.state::<crate::lan_web_ipc::LanWeb>().hot_zero_other()?;
+ #[cfg(feature="official-hot-main")]
+ let other=other.checked_add(if crate::lan_project_native::selected(){crate::lan_project_native::hot_zero_other(app)?}else{0}).ok_or("Native sharing inventory overflow")?;
  Ok(Counts{tcp_sessions,smb_operations,mcp_servers,mcp_requests,ai_requests,other,..Counts::default()})
 }
 #[cfg(test)]
@@ -224,6 +226,20 @@ mod tests{
   assert!(!g.retire_live_document(&v3,||Ok(Counts{mcp_servers:1,..Counts::default()})).unwrap());assert_eq!(g.live_owner(),Some(v3.clone()));
   assert!(g.retire_live_document(&v3,empty).unwrap());assert_eq!(g.live_owner(),None);
   let new=owner('e',"1.2.0");assert!(matches!(g.reserve(&new,&p,empty).unwrap(),Reservation::Ready(_)));
+ }
+
+ #[test]
+ fn lan_server_consent_or_active_read_defers_without_revoking_existing_owner(){
+   use std::sync::atomic::{AtomicU32,Ordering};
+   let gate=Gate::default();let o=owner('a',"1.0.0");let p=provider();let active=AtomicU32::new(0);
+   let snapshot=||Ok(Counts{other:active.load(Ordering::Acquire),..Counts::default()});
+   let opening=gate.admit(Operation::Other).unwrap();
+   assert_eq!(gate.reserve(&o,&p,snapshot).unwrap(),Reservation::Deferred);
+   active.store(3,Ordering::Release);drop(opening);
+   assert_eq!(gate.reserve(&o,&p,snapshot).unwrap(),Reservation::Deferred);assert_eq!(active.load(Ordering::Acquire),3);
+   active.store(0,Ordering::Release);let w=match gate.reserve(&o,&p,snapshot).unwrap(){Reservation::Ready(w)=>w,_=>panic!("idle native sharing should reserve")};
+   assert!(gate.admit(Operation::Other).is_err());assert!(gate.verify_idle(&w,snapshot));gate.abort(&w).unwrap();
+   assert!(gate.admit(Operation::Other).is_ok());
  }
 
 }

@@ -10,8 +10,8 @@ async function begin(){
  const authenticated=await bridge.getMainHotUpdateBootstrap();
  if(authenticated==null)return null;
  const descriptor=JSON.parse(JSON.stringify(authenticated));
- const privateProtocol=descriptor.publicationProtocol==='private-ack-v1';
- if(descriptor.publicationProtocol!==undefined&&!privateProtocol)throw Error('Main hot-update publication protocol invalid.');
+ const privateProtocol=descriptor.publicationProtocol==='private-ack-v1',visibilityProtocol=descriptor.visibilityProtocol==='durable-ui-v1';
+ if(descriptor.publicationProtocol!==undefined&&!privateProtocol||descriptor.visibilityProtocol!==undefined&&(!visibilityProtocol||!privateProtocol))throw Error('Main hot-update publication protocol invalid.');
  if(descriptor.kind!=='main-workspace'||!['preview','restore','rollback'].includes(descriptor.phase)||typeof descriptor.ticket!=='string'||!descriptor.ticket||
  !same(descriptor.previousOwner,descriptor.checkpoint?.owner)||!digest(descriptor.checkpoint?.digest)||!digest(descriptor.pending?.packageDigest)||
  descriptor.owner?.version!==descriptor.pending.version||descriptor.owner?.documentGeneration===descriptor.previousOwner?.documentGeneration||
@@ -20,7 +20,7 @@ async function begin(){
  if(!activeTab||activeTab.projectId!==descriptor.owner.projectId||activeTab.id!==descriptor.owner.tabId||snapshot.activityId!==descriptor.owner.activityId)throw Error('Main hot-update active tab mismatch.');
  const authorized=()=>{
   const current=bridge.currentMainHotUpdateCandidate?.();
-  return current?.ticket===descriptor.ticket&&current.phase===descriptor.phase&&current.publicationProtocol===descriptor.publicationProtocol&&current.rollbackOfTicket===descriptor.rollbackOfTicket&&same(current.owner,descriptor.owner)&&same(current.previousOwner,descriptor.previousOwner)&&current.pending?.packageDigest===descriptor.pending.packageDigest&&current.checkpoint?.digest===descriptor.checkpoint.digest&&current.checkpoint?.oldPackageDigest===descriptor.checkpoint.oldPackageDigest&&current.checkpoint?.receipt===descriptor.checkpoint.receipt&&current.checkpoint?.leaseId===descriptor.checkpoint.leaseId&&current.connectionLeaseId===descriptor.connectionLeaseId&&current.connectivityLeaseId===descriptor.connectivityLeaseId;
+  return current?.ticket===descriptor.ticket&&current.phase===descriptor.phase&&current.publicationProtocol===descriptor.publicationProtocol&&current.visibilityProtocol===descriptor.visibilityProtocol&&current.rollbackOfTicket===descriptor.rollbackOfTicket&&same(current.owner,descriptor.owner)&&same(current.previousOwner,descriptor.previousOwner)&&current.pending?.packageDigest===descriptor.pending.packageDigest&&current.checkpoint?.digest===descriptor.checkpoint.digest&&current.checkpoint?.oldPackageDigest===descriptor.checkpoint.oldPackageDigest&&current.checkpoint?.receipt===descriptor.checkpoint.receipt&&current.checkpoint?.leaseId===descriptor.checkpoint.leaseId&&current.connectionLeaseId===descriptor.connectionLeaseId&&current.connectivityLeaseId===descriptor.connectivityLeaseId;
  };
  if(!authorized())throw Error('Main hot-update native document not authenticated.');
  document.body.inert=true;state.mainHotUpdateStaged=true;
@@ -31,11 +31,17 @@ async function begin(){
   if(!restored||await bridge.reportMainHotUpdatePreviewReady?.({...basicReceipt,snapshot:restored})!==true)throw Error('Main hot-update preview checkpoint not acknowledged.');
   return Object.freeze({preview:true});
  }
- if(typeof bridge.configureMainHotUpdateCandidate!=='function'||typeof bridge.reportMainHotUpdateReady!=='function'||typeof bridge.isMainHotUpdatePublished!=='function'||privateProtocol&&typeof bridge.isMainHotUpdatePrivateMarker!=='function')throw Error('Main hot-update publication transport unavailable.');
- let controller=null,localApproved=false,nativeReleased=false,nativeEverPublished=false,after=null,afterFailed=false,privateCallActive=false,privatePrepared=false;
+ if(typeof bridge.configureMainHotUpdateCandidate!=='function'||typeof bridge.reportMainHotUpdateReady!=='function'||typeof bridge.isMainHotUpdatePublished!=='function'||privateProtocol&&typeof bridge.isMainHotUpdatePrivateMarker!=='function'||visibilityProtocol&&['isMainHotUpdateVisibilityAuthorized','isMainHotUpdateUiFinalized','isMainHotUpdateUiRevealed','isMainHotUpdateUiDelivered'].some(key=>typeof bridge[key]!=='function'))throw Error('Main hot-update publication transport unavailable.');
+ let controller=null,localApproved=false,nativeReleased=false,nativeEverPublished=false,after=null,afterFailed=false,privateCallActive=false,privatePrepared=false,visibilityCallActive=false,visibilityFinalizationCallActive=false,visibilityPrepared=false,visibilityFinalized=false,deliverySucceeded=false,authorityRevoked=false;
  const nativePublished=()=>{try{return authorized()&&bridge.isMainHotUpdatePublished()===true;}catch{return false;}};
  const nativePrivateMarker=()=>{try{return privateProtocol&&authorized()&&!nativePublished()&&bridge.isMainHotUpdatePrivateMarker()===true;}catch{return false;}};
- const staged=()=>{if(nativeReleased&&!nativePublished()){document.body.inert=true;nativeReleased=false;}const value=!controller||controller.staged()!==false||!localApproved||!nativeReleased||!nativePublished();state.mainHotUpdateStaged=value;return value;};
+ const visibilityMarkersConsistent=()=>{try{if(!visibilityProtocol||!authorized())return false;const visible=bridge.isMainHotUpdateVisibilityAuthorized()===true,finalized=bridge.isMainHotUpdateUiFinalized()===true,reveal=bridge.isMainHotUpdateUiRevealed()===true,delivered=bridge.isMainHotUpdateUiDelivered()===true;return (!finalized||visible)&&(!reveal||finalized)&&(!delivered||reveal);}catch{return false;}};
+ const nativeVisibility=()=>{try{return visibilityProtocol&&nativePublished()&&bridge.isMainHotUpdateVisibilityAuthorized()===true;}catch{return false;}};
+ const nativeFinalization=()=>{try{return nativeVisibility()&&bridge.isMainHotUpdateUiFinalized()===true;}catch{return false;}};
+ const nativeReveal=()=>{try{return nativeFinalization()&&bridge.isMainHotUpdateUiRevealed()===true;}catch{return false;}};
+ const nativeDelivered=()=>{try{return nativeReveal()&&bridge.isMainHotUpdateUiDelivered()===true;}catch{return false;}};
+ const nativeLive=()=>visibilityProtocol?nativeReveal():nativePublished();
+ const staged=()=>{if(nativeReleased&&!nativeLive()){document.body.inert=true;nativeReleased=false;authorityRevoked=true;}const value=!controller||controller.staged()!==false||!localApproved||!nativeReleased||!nativeLive()||authorityRevoked;state.mainHotUpdateStaged=value;return value;};
  const assertWritable=()=>{if(staged())throw Error('Main candidate is not the published owner.');};
  const target=descriptor.owner.pluginId;
  const isRollback=descriptor.phase==='rollback';
@@ -51,18 +57,67 @@ async function begin(){
    privatePrepared=true;return true;
   }catch{return false;}finally{privateCallActive=false;}
  }
+ function releaseNativeStartup({keepInert=false}={}){
+  if(!nativeLive()||authorityRevoked){staged();return false;}
+  if(afterFailed||!authorized()||!controller||controller.staged()!==false||!localApproved||privateProtocol&&!privatePrepared||visibilityProtocol&&(!visibilityPrepared||!visibilityFinalized))return false;
+  nativeEverPublished=true;
+  if(nativeReleased)return deliverySucceeded;
+  if(visibilityProtocol&&typeof after!=='function')return false;
+  if(keepInert)document.body.inert=true;
+  nativeReleased=true;state.mainHotUpdateStaged=false;
+  try{
+   const finalized=controller.finalizeConnectionPublication?.();if(visibilityProtocol?finalized!==true:finalized===false)throw Error('Connected provider publication not acknowledged.');
+   const started=after?.();if(started&&typeof started.then==='function')throw Error('Main delivery requires synchronous startup acknowledgement.');
+   if(!nativeLive())throw Error('Main native delivery marker changed.');
+   deliverySucceeded=true;
+   document.body.inert=!!keepInert;
+   return true;
+  }catch(error){afterFailed=true;nativeReleased=false;state.mainHotUpdateStaged=true;document.body.inert=true;return false;}
+ }
  function onNativePublished(){
   if(!nativePublished()){staged();return false;}
-  if(afterFailed||!authorized()||!controller||controller.staged()!==false||!localApproved||privateProtocol&&!privatePrepared)return false;
-  nativeEverPublished=true;if(!nativeReleased){nativeReleased=true;state.mainHotUpdateStaged=false;try{if(controller.finalizeConnectionPublication?.()===false)throw Error('Connected provider publication not acknowledged.');after?.();document.body.inert=false;}catch(error){afterFailed=true;nativeReleased=false;state.mainHotUpdateStaged=true;document.body.inert=true;return false;}}
-  return true;
+  if(!visibilityProtocol)return releaseNativeStartup();
+  // Selected generation is durable; visibility and delivery still pending.
+  if(afterFailed||authorityRevoked||!authorized()||!visibilityMarkersConsistent()||!controller||controller.staged()!==false||!localApproved||!privatePrepared)return false;
+  if(deliverySucceeded)return nativeLive();
+  try{if(controller.verifyPrivatePublication?.()!==true)return false;}catch{return false;}
+  nativeEverPublished=true;return true;
+ }
+ function onNativeVisibility(){
+  if(!visibilityProtocol||!visibilityMarkersConsistent()||!nativeVisibility()||authorityRevoked){staged();return false;}
+  if(afterFailed||!controller||controller.staged()!==false||!localApproved||!privatePrepared||!nativeEverPublished)return false;
+  if(nativeDelivered()){
+   // Acknowledge only the already-successful delivery; no repeated plugin
+   // hook or startup. Native has durably recorded the actual receipt.
+   if(!deliverySucceeded||!nativeReleased||!nativeLive())return false;
+   document.body.inert=false;return true;
+  }
+  if(nativeReveal()){
+   if(!visibilityPrepared||!visibilityFinalized)return false;
+   return releaseNativeStartup({keepInert:true});
+  }
+  if(nativeFinalization()){
+   if(!visibilityPrepared||visibilityFinalizationCallActive)return false;
+   visibilityFinalizationCallActive=true;
+   try{
+    if(controller.prepareVisibilityFinalization?.()!==true||!nativeFinalization()||nativeReveal())return false;
+    visibilityFinalized=true;return true;
+   }catch{return false;}finally{visibilityFinalizationCallActive=false;}
+  }
+  if(visibilityCallActive)return false;
+  visibilityCallActive=true;
+  try{
+   if(controller.prepareVisibilityPublication?.()!==true||!nativeVisibility()||nativeFinalization())return false;
+   visibilityPrepared=true;return true;
+  }catch{return false;}finally{visibilityCallActive=false;}
  }
  const host={hotUpdateStaged:staged,readHotUpdateCandidate:()=>authorized()?coreDescriptor:null,
   hotUpdatePrivatePublicationRequired:()=>privateProtocol&&authorized(),isHotUpdatePrivateMarker:()=>privateCallActive&&nativePrivateMarker(),
+  hotUpdateVisibilityRequired:()=>visibilityProtocol&&authorized(),isHotUpdateVisibilityMarker:()=>visibilityCallActive&&nativeVisibility()&&!nativeFinalization(),isHotUpdateVisibilityFinalizationMarker:()=>visibilityFinalizationCallActive&&nativeFinalization()&&!nativeReveal(),
   readCandidateHotUpdateConnectionReceipt:scope=>authorized()&&scope?.role==='candidate'&&same(scope.owner,descriptor.owner)&&scope.ticket===descriptor.ticket&&scope.checkpointReceipt===descriptor.checkpoint.receipt&&scope.connectionLeaseId===descriptor.connectionLeaseId?bridge.readMainHotUpdateConnectionReceipt?.(scope):null,
   readCandidateMainHotUpdateConnectivityReceipt:scope=>authorized()&&scope?.role==='main-connectivity-candidate'&&same(scope.owner,descriptor.owner)&&scope.ticket===descriptor.ticket&&scope.checkpointReceipt===descriptor.checkpoint.receipt&&scope.connectionLeaseId===descriptor.connectionLeaseId&&scope.connectivityLeaseId===descriptor.connectivityLeaseId?bridge.readMainHotUpdateConnectivityReceipt?.(scope):null,
   canRollbackHotUpdateCandidate:()=>!nativeEverPublished,
-  registerHotUpdateCandidate(next){if(controller)throw Error('Main candidate controller already registered.');controller=next;if(privateProtocol)bridge.configureMainHotUpdateCandidate(next,onNativePublished,onNativePrivateMarker);else bridge.configureMainHotUpdateCandidate(next,onNativePublished);},
+  registerHotUpdateCandidate(next){if(controller)throw Error('Main candidate controller already registered.');controller=next;if(visibilityProtocol)bridge.configureMainHotUpdateCandidate(next,onNativePublished,onNativePrivateMarker,onNativeVisibility);else if(privateProtocol)bridge.configureMainHotUpdateCandidate(next,onNativePublished,onNativePrivateMarker);else bridge.configureMainHotUpdateCandidate(next,onNativePublished);},
   releaseHotUpdateCandidate:()=>{localApproved=true;return true;},
   verifyMainCandidateWorkspace:()=>!!readRestoredMainHotUpdateSnapshot(false),
   readMainCandidateWorkspaceFailure:()=>readRestoredMainHotUpdateFailure(),

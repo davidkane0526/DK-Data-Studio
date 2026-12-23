@@ -62,8 +62,13 @@ struct RecoveryActive{selector:MainHotRecoverySelector,owner:MainOwner,ticket:St
 struct Inner{source:Option<Source>,active:Option<Active>,recovery:Option<RecoveryActive>,recovery_error:Option<String>,live:Option<(MainOwner,u64)>}
 fn state(app:&AppHandle)->tauri::State<'_,Host>{app.state::<Host>()}
 pub(crate) fn record_device_operation(app:&AppHandle){
-    if selected()&&app.config().identifier==APP{state(app).device_ops.fetch_add(1,std::sync::atomic::Ordering::AcqRel);}
+    let enabled=selected();
+    #[cfg(feature="official-hot-main-proof")]
+    let enabled=enabled||crate::main_hot_product_e2e::selected(app);
+    if enabled&&app.config().identifier==APP{state(app).device_ops.fetch_add(1,std::sync::atomic::Ordering::AcqRel);}
 }
+#[cfg(feature="official-hot-main-proof")]
+pub(crate) fn device_operation_count(app:&AppHandle)->u64{state(app).device_ops.load(std::sync::atomic::Ordering::Acquire)}
 fn error(e:impl std::fmt::Display)->String{e.to_string()}
 fn nonce()->Result<String,String>{
     let mut b=[0u8;24];getrandom::fill(&mut b).map_err(|_|"Native signed main nonce unavailable")?;Ok(b.iter().map(|x|format!("{x:02x}")).collect())
@@ -549,8 +554,12 @@ pub(crate) async fn rpc(app:AppHandle,w:WebviewWindow,op:String,request:Value)->
 pub(crate) use enabled::{Host,selected,rights_denied,page_started,record_device_operation,preserve_tcp_on_page_start};
 #[cfg(not(all(windows,target_arch="x86_64",feature="top-ci",feature="preview-updater")))]
 pub(crate) fn selected()->bool{false}
+#[cfg(all(windows,target_arch="x86_64",feature="official-hot-main-proof"))]
+pub(crate) use enabled::device_operation_count;
 #[tauri::command]
 pub async fn main_hot_product_rpc(app:tauri::AppHandle,window:tauri::WebviewWindow,op:String,request:serde_json::Value)->Result<serde_json::Value,String>{
+    #[cfg(all(windows,target_arch="x86_64",feature="official-hot-main-proof"))]
+    if crate::main_hot_product_e2e::selected(&app){return crate::main_hot_product_e2e::report(app,window,&op,request);}
     #[cfg(all(windows,target_arch="x86_64",feature="top-ci",feature="preview-updater"))]
     return enabled::rpc(app,window,op,request).await;
     #[cfg(not(all(windows,target_arch="x86_64",feature="top-ci",feature="preview-updater")))]

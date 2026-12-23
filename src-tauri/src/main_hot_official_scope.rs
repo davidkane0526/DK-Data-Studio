@@ -7,7 +7,7 @@ const ID:&str="com.dkts.keithley-4200";const ACTIVITY:&str="dkts-keithley-4200";
 fn token()->Result<String,String>{let mut b=[0u8;24];getrandom::fill(&mut b).map_err(|_|"Native capability query unavailable")?;Ok(b.iter().map(|x|format!("{x:02x}")).collect())}
 fn hex(v:&str,n:usize)->bool{v.len()==n&&v.bytes().all(|x|x.is_ascii_digit()||(b'a'..=b'f').contains(&x))}
 fn version(v:&str)->bool{semver::Version::parse(v).is_ok_and(|p|p.pre.is_empty()&&p.build.is_empty()&&p.to_string()==v)}
-fn valid_url(url:&str)->bool{["tauri://localhost/src/index.html","http://tauri.localhost/src/index.html","https://tauri.localhost/src/index.html"].contains(&url)}
+fn valid_url(url:&str)->bool{url==crate::main_hot_native_documents::NATIVE_SHARING_MAIN_URL||["tauri://localhost/src/index.html","http://tauri.localhost/src/index.html","https://tauri.localhost/src/index.html"].contains(&url)}
 #[derive(Clone,Debug,PartialEq,Eq)]
 pub(crate) struct Selected{pub version:String,pub digest:String}
 #[derive(Clone,Debug,PartialEq,Eq,Deserialize)]

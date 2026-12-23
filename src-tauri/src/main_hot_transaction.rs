@@ -121,7 +121,7 @@ pub enum Phase{Prepared,PreviewReady,ReloadArmed,Reloading,CommitPrepared,Select
 pub struct SignedSelectorEvidence{pub original_watermark:Option<String>,pub candidate_watermark:String}
 #[derive(Clone,Debug,PartialEq,Eq,Serialize,Deserialize)]
 #[serde(rename_all="kebab-case")]
-pub enum CrashRecoveryPhase{Armed,Restoring,Ready,LocalCommitted,Completed}
+pub enum CrashRecoveryPhase{Armed,Restoring,Ready,LocalCommitted,NativeCommitted,Completed}
 #[derive(Clone,Debug,PartialEq,Eq,Serialize,Deserialize)]
 #[serde(rename_all="camelCase",deny_unknown_fields)]
 pub struct CrashRecovery {
@@ -136,6 +136,11 @@ pub struct Journal{
     pub signed_selector:Option<SignedSelectorEvidence>,
     #[serde(default,skip_serializing_if="is_false")]
     pub native_authority_published:bool,
+    #[serde(default,skip_serializing_if="is_false")] pub ui_visibility_required:bool,
+    #[serde(default,skip_serializing_if="is_false")] pub ui_visibility_authorized:bool,
+    #[serde(default,skip_serializing_if="is_false")] pub ui_finalization_authorized:bool,
+    #[serde(default,skip_serializing_if="is_false")] pub ui_delivery_authorized:bool,
+    #[serde(default,skip_serializing_if="is_false")] pub ui_visible_acknowledged:bool,
     pub ticket:String,pub old:MainOwner,pub old_package_digest:String,pub pending:Pending,
     pub lease_id:String,pub checkpoint_receipt:String,pub checkpoint_digest:String,pub phase:Phase,
     pub preview:Option<MainOwner>,pub preview_label:Option<String>,pub new_main:Option<MainOwner>,pub rollback_main:Option<MainOwner>,
@@ -164,7 +169,7 @@ pub struct ReadyReceipt{
     pub snapshot:WorkspaceSnapshot,
 }
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
-pub enum Recovery{RestoreOldCheckpoint,ResumePublicationDenied,Committed,ReconcileRequired}
+pub enum Recovery{RestoreOldCheckpoint,ResumePublicationDenied,ResumeSelectedCheckpoint,Committed,ReconcileRequired}
 pub struct Transaction{
     dir:PathBuf,journal:Journal,checkpoint:WorkspaceSnapshot,
 }
@@ -185,14 +190,21 @@ fn store_dir(root:&Path)->Result<PathBuf,String>{
     canonical_ordinary_dir(&dir)
 }
 impl Journal{
+    pub(crate) fn visibility_pending(&self)->bool{self.ui_visibility_required&&!self.ui_visible_acknowledged}
+    pub(crate) fn recovery_selected(&self)->bool{self.native_authority_published&&self.ui_visibility_required&&self.phase==Phase::Committed}
+    pub(crate) fn recovery_version(&self)->&str{if self.recovery_selected(){&self.pending.version}else{&self.old.version}}
+    pub(crate) fn recovery_digest(&self)->&str{if self.recovery_selected(){&self.pending.package_digest}else{&self.old_package_digest}}
     fn validate(&self)->Result<(),String>{
         let invalid=||Err("Main hot journal identity/phase invalid".into());
         if self.native_authority_published&&(self.signed_selector.is_none()||!matches!(self.phase,Phase::Committed|Phase::RolledBack)){return invalid();}
+        if self.ui_visibility_authorized&&!self.native_authority_published&&!self.crash_recovery.as_ref().is_some_and(|r|matches!(r.phase,CrashRecoveryPhase::NativeCommitted|CrashRecoveryPhase::Completed)){return invalid();}
+        if self.ui_visibility_required&&self.signed_selector.is_none()||self.ui_visibility_authorized&&!self.ui_visibility_required||self.ui_finalization_authorized&&!self.ui_visibility_authorized||self.ui_delivery_authorized&&!self.ui_finalization_authorized||self.ui_visible_acknowledged&&(!self.ui_visibility_required||!self.ui_delivery_authorized||!self.native_authority_published){return invalid();}
         if let Some(r)=self.crash_recovery.as_ref(){
             let Some(e)=self.signed_selector.as_ref()else{return invalid()};
-            if self.native_authority_published||self.phase==Phase::Aborted||!hex(&r.ticket,48)||r.ticket==self.ticket||
+            if r.phase==CrashRecoveryPhase::NativeCommitted&&!self.ui_visibility_required{return invalid();}
+            if (self.native_authority_published&&(!self.ui_visibility_required||self.ui_visible_acknowledged&&r.phase!=CrashRecoveryPhase::Completed))||self.phase==Phase::Aborted||!hex(&r.ticket,48)||r.ticket==self.ticket||
                 self.rollback_ticket.as_ref()==Some(&r.ticket)||!r.owner.valid()||!r.owner.same_scope(&self.old)||
-                r.owner.version!=self.old.version||r.owner.same_generation(&self.old)||
+                r.owner.version!=self.recovery_version()||r.owner.same_generation(&self.old)||
                 [&self.preview,&self.new_main,&self.rollback_main].iter().any(|o|o.as_ref().is_some_and(|x|r.owner.same_generation(x)))||
                 !(r.retained_watermark==e.original_watermark||r.retained_watermark.as_deref()==Some(e.candidate_watermark.as_str())){return invalid();}
         }
@@ -222,6 +234,12 @@ impl Transaction{
     // Native caller must already hold the exact cooperative all-scope idle
     // lease and a verified package pin. This constructor grants no authority.
     pub fn begin(root:&Path,old:MainOwner,old_digest:String,pending:Pending,lease_id:String,checkpoint_receipt:String,checkpoint:WorkspaceSnapshot)->Result<Self,String>{
+        Self::begin_with(root,old,old_digest,pending,lease_id,checkpoint_receipt,checkpoint,None,false)
+    }
+    pub(crate) fn begin_signed_product(root:&Path,old:MainOwner,old_digest:String,pending:Pending,lease_id:String,checkpoint_receipt:String,checkpoint:WorkspaceSnapshot,evidence:SignedSelectorEvidence)->Result<Self,String>{
+        Self::begin_with(root,old,old_digest,pending,lease_id,checkpoint_receipt,checkpoint,Some(evidence),true)
+    }
+    fn begin_with(root:&Path,old:MainOwner,old_digest:String,pending:Pending,lease_id:String,checkpoint_receipt:String,checkpoint:WorkspaceSnapshot,signed_selector:Option<SignedSelectorEvidence>,ui_visibility_required:bool)->Result<Self,String>{
         if !old.valid()||!bounded(&lease_id,128)||!bounded(&checkpoint_receipt,128)||checkpoint.active_tab_id!=old.tab_id||checkpoint.activity_id!=old.activity_id||
             !checkpoint.tabs.iter().any(|tab|tab.id==old.tab_id&&tab.project_id==old.project_id)||!hex(&old_digest,64)||!hex(&pending.package_digest,64)||old_digest==pending.package_digest||
             !semver::Version::parse(&pending.version).ok().zip(semver::Version::parse(&old.version).ok()).is_some_and(|(n,o)|n.cmp_precedence(&o).is_gt()){
@@ -233,7 +251,7 @@ impl Transaction{
         let path=dir.join(format!("{checkpoint_digest}.checkpoint.json"));
         let mut file=fs::OpenOptions::new().write(true).create_new(true).open(path).map_err(|e|e.to_string())?;
         file.write_all(&bytes).and_then(|_|file.sync_all()).map_err(|e|e.to_string())?;
-        let journal=Journal{crash_recovery:None,signed_selector:None,native_authority_published:false,ticket,old,old_package_digest:old_digest,pending,lease_id,checkpoint_receipt,checkpoint_digest,
+        let journal=Journal{crash_recovery:None,signed_selector,native_authority_published:false,ui_visibility_required,ui_visibility_authorized:false,ui_finalization_authorized:false,ui_delivery_authorized:false,ui_visible_acknowledged:false,ticket,old,old_package_digest:old_digest,pending,lease_id,checkpoint_receipt,checkpoint_digest,
             phase:Phase::Prepared,preview:None,preview_label:None,new_main:None,rollback_main:None,navigation_nonce:None,rollback_ticket:None};
         persist_journal(&dir,&journal)?;
         Ok(Self{dir,journal,checkpoint})
@@ -394,6 +412,39 @@ impl Transaction{
         if j.native_authority_published{return Ok(());}
         self.change(|j|j.native_authority_published=true)
     }
+    pub(crate) fn authorize_ui_visibility(&mut self,owner:&MainOwner,ticket:&str,checkpoint_receipt:&str)->Result<(),String>{
+        let j=&self.journal;if !j.ui_visibility_required||j.checkpoint_receipt!=checkpoint_receipt{return Err("Native UI visibility scope mismatch".into());}
+        let expected=if let Some(r)=j.crash_recovery.as_ref(){
+            matches!(r.phase,CrashRecoveryPhase::NativeCommitted|CrashRecoveryPhase::Completed).then_some((&r.owner,r.ticket.as_str()))
+        }else if j.native_authority_published{match j.phase{Phase::Committed=>j.new_main.as_ref().map(|o|(o,j.ticket.as_str())),Phase::RolledBack=>j.rollback_main.as_ref().zip(j.rollback_ticket.as_deref()),_=>None}}else{None};
+        if expected!=Some((owner,ticket)){return Err("Native UI visibility authorization stale".into());}
+        if j.ui_visibility_authorized{return Ok(());}
+        self.change(|j|j.ui_visibility_authorized=true)
+    }
+    pub(crate) fn authorize_ui_finalization(&mut self,owner:&MainOwner,ticket:&str,checkpoint_receipt:&str)->Result<(),String>{
+        if !self.journal.ui_visibility_authorized{return Err("Native UI finalization not authorized".into());}
+        self.authorize_ui_visibility(owner,ticket,checkpoint_receipt)?;
+        if self.journal.ui_finalization_authorized{return Ok(());}
+        self.change(|j|j.ui_finalization_authorized=true)
+    }
+    pub(crate) fn authorize_ui_delivery(&mut self,owner:&MainOwner,ticket:&str,checkpoint_receipt:&str)->Result<(),String>{
+        if !self.journal.ui_finalization_authorized{return Err("Native UI delivery not authorized".into());}
+        self.authorize_ui_finalization(owner,ticket,checkpoint_receipt)?;
+        if self.journal.ui_delivery_authorized{return Ok(());}
+        self.change(|j|j.ui_delivery_authorized=true)
+    }
+    pub(crate) fn finish_ui_visibility(&mut self,owner:&MainOwner,ticket:&str,checkpoint_receipt:&str)->Result<(),String>{
+        let j=&self.journal;if !j.ui_visibility_required||!j.ui_delivery_authorized||j.checkpoint_receipt!=checkpoint_receipt{return Err("Native UI visibility scope not authorized or mismatched".into());}
+        if let Some(r)=j.crash_recovery.as_ref(){
+            if &r.owner!=owner||r.ticket!=ticket||!matches!(r.phase,CrashRecoveryPhase::NativeCommitted|CrashRecoveryPhase::Completed){return Err("Native recovered UI visibility ACK stale".into());}
+            if r.phase==CrashRecoveryPhase::Completed{return Ok(());}
+            return self.change(|j|{j.crash_recovery.as_mut().unwrap().phase=CrashRecoveryPhase::Completed;if j.native_authority_published{j.ui_visible_acknowledged=true;}});
+        }
+        let expected=match j.phase{Phase::Committed=>j.new_main.as_ref().map(|o|(o,j.ticket.as_str())),Phase::RolledBack=>j.rollback_main.as_ref().zip(j.rollback_ticket.as_deref()),_=>None};
+        if !j.native_authority_published||expected!=Some((owner,ticket)){return Err("Native UI visibility authority stale".into());}
+        if j.ui_visible_acknowledged{return Ok(());}
+        self.change(|j|j.ui_visible_acknowledged=true)
+    }
     /// Locate the sole interrupted native transaction, without accepting a
     /// caller path, opening project files, or selecting a plugin. Other
     /// transactions (completed or explicitly aborted) are retained as evidence.
@@ -419,7 +470,7 @@ impl Transaction{
             // a possibly 16 MiB checkpoint decode on every startup.
             let (dir,journal)=Self::read_journal(&root,&ticket)?;
             if journal.crash_recovery.as_ref().is_some_and(|r|r.phase==CrashRecoveryPhase::Completed)||
-               journal.crash_recovery.is_none()&&(journal.phase==Phase::Aborted||matches!(journal.phase,Phase::Committed|Phase::RolledBack)&&(journal.signed_selector.is_none()||journal.native_authority_published)){continue;}
+               journal.crash_recovery.is_none()&&(journal.phase==Phase::Aborted||matches!(journal.phase,Phase::Committed|Phase::RolledBack)&&(journal.signed_selector.is_none()||journal.native_authority_published&&!journal.visibility_pending())){continue;}
             if found.is_some(){return Err("Multiple interrupted native hot transactions".into());}
             found=Some(Self::open_checkpoint(dir,journal)?);
         }
@@ -446,6 +497,9 @@ impl Transaction{
         if selected_new&&!previous_old{return Recovery::ReconcileRequired;}
         if let Some(r)=j.crash_recovery.as_ref(){
             if watermark!=r.retained_watermark.as_deref(){return Recovery::ReconcileRequired;}
+            if j.recovery_selected(){
+                return if selected_new&&!trial{if r.phase==CrashRecoveryPhase::Completed{Recovery::Committed}else{Recovery::ResumeSelectedCheckpoint}}else{Recovery::ReconcileRequired};
+            }
             if r.phase==CrashRecoveryPhase::Completed{return if selected_old&&!trial{Recovery::Committed}else{Recovery::ReconcileRequired};}
             return if (selected_old&&!trial)||(r.phase==CrashRecoveryPhase::Armed&&selected_new){Recovery::RestoreOldCheckpoint}else{Recovery::ReconcileRequired};
         }
@@ -456,7 +510,7 @@ impl Transaction{
                 if selected_new&&!trial&&watermark_old=>Recovery::ResumePublicationDenied,
             Phase::RollbackArmed|Phase::RollingBack|Phase::RollbackReady|Phase::RollbackLocalCommitted
                 if selected_old&&!trial&&watermark_old=>Recovery::RestoreOldCheckpoint,
-            Phase::Committed if selected_new&&!trial&&(watermark_old||watermark_candidate)=>if j.native_authority_published{Recovery::Committed}else{Recovery::ResumePublicationDenied},
+            Phase::Committed if selected_new&&!trial&&(watermark_old||watermark_candidate)=>if j.native_authority_published{if j.visibility_pending(){Recovery::ResumeSelectedCheckpoint}else{Recovery::Committed}}else{Recovery::ResumePublicationDenied},
             Phase::RolledBack|Phase::Aborted
                 if selected_old&&!trial&&watermark_old=>Recovery::RestoreOldCheckpoint,
             // Candidate cannot be durably finalized before the exact native
@@ -633,4 +687,51 @@ mod tests{
         let mut s=snapshot();s.tabs[0].data_model["artifacts"].as_array_mut().unwrap().push(json!({"id":"raw"}));assert!(s.bytes().is_err());
         let mut s=snapshot();s.tabs[0].project_id="p2".into();assert!(s.bytes().is_err());
     }
+    fn product_begin(root:&Path)->Transaction{
+        Transaction::begin_signed_product(root,owner("main",'a',"1.0.0"),"a".repeat(64),Pending{version:"1.1.0".into(),package_digest:"b".repeat(64)},"lease".into(),"checkpoint-receipt".into(),snapshot(),SignedSelectorEvidence{original_watermark:None,candidate_watermark:"d".repeat(64)}).unwrap()
+    }
+    #[test]
+    fn product_crash_after_native_ack_before_visible_restores_selected_candidate_and_same_checkpoint(){
+        let dir=tempfile::tempdir().unwrap();let mut t=product_begin(dir.path());let old="a".repeat(64);let candidate="b".repeat(64);let watermark="d".repeat(64);
+        let new=reach_reload(&mut t);let original=t.journal.ticket.clone();let r=receipt(&t,new.clone(),&candidate);t.prepare_commit(r,&old).unwrap();
+        t.selector_published(&candidate).unwrap();t.complete_commit(&new,&original,"checkpoint-receipt",&candidate).unwrap();
+        assert_eq!(t.recover_signed_selector(&candidate,Some(&old),false,Some(&watermark)),Recovery::ResumePublicationDenied);
+        assert!(t.authorize_ui_visibility(&new,&original,"checkpoint-receipt").is_err());assert!(t.finish_ui_visibility(&new,&original,"checkpoint-receipt").is_err());
+        t.finish_native_authority(&new,&original,"checkpoint-receipt").unwrap();drop(t);
+        let mut t=Transaction::interrupted(dir.path()).unwrap().unwrap();
+        assert_eq!(t.recover_signed_selector(&candidate,Some(&old),false,Some(&watermark)),Recovery::ResumeSelectedCheckpoint);
+        assert_eq!(t.checkpoint(),&snapshot());assert!(t.arm_crash_recovery(owner("bad",'d',"1.0.0"),&candidate,Some(&old),false,Some(&watermark)).is_err());
+        let recovered=owner("fresh",'e',"1.1.0");let first=t.arm_crash_recovery(recovered.clone(),&candidate,Some(&old),false,Some(&watermark)).unwrap();
+        assert!(t.observe_crash_selector(&recovered,&first,&old,Some(&watermark)).is_err());
+        t.observe_crash_selector(&recovered,&first,&candidate,Some(&watermark)).unwrap();
+        let mut ready=receipt(&t,recovered.clone(),&candidate);ready.ticket=first.clone();ready.rollback_of_ticket=None;
+        t.crash_ready(ready).unwrap();t.crash_local_ack(&recovered,&first,"checkpoint-receipt").unwrap();t.crash_complete(&recovered,&first,"checkpoint-receipt").unwrap();drop(t);
+        let mut t=Transaction::interrupted(dir.path()).unwrap().unwrap();assert_eq!(t.journal.crash_recovery.as_ref().unwrap().phase,CrashRecoveryPhase::NativeCommitted);
+        assert_eq!(t.recover_signed_selector(&candidate,Some(&old),false,Some(&watermark)),Recovery::ResumeSelectedCheckpoint);
+        let fresh=owner("fresh-again",'f',"1.1.0");let second=t.arm_crash_recovery(fresh.clone(),&candidate,Some(&old),false,Some(&watermark)).unwrap();
+        assert_ne!(first,second);t.observe_crash_selector(&fresh,&second,&candidate,Some(&watermark)).unwrap();
+        let mut ready=receipt(&t,fresh.clone(),&candidate);ready.ticket=second.clone();ready.rollback_of_ticket=None;
+        t.crash_ready(ready).unwrap();t.crash_local_ack(&fresh,&second,"checkpoint-receipt").unwrap();t.crash_complete(&fresh,&second,"checkpoint-receipt").unwrap();
+        assert!(t.finish_ui_visibility(&recovered,&first,"checkpoint-receipt").is_err());
+        assert!(t.finish_ui_visibility(&fresh,&second,"checkpoint-receipt").is_err());t.authorize_ui_visibility(&fresh,&second,"checkpoint-receipt").unwrap();t.authorize_ui_visibility(&fresh,&second,"checkpoint-receipt").unwrap();drop(t);
+        let mut t=Transaction::interrupted(dir.path()).unwrap().unwrap();assert!(t.journal.ui_visibility_authorized);assert!(!t.journal.ui_visible_acknowledged);
+        assert!(t.finish_ui_visibility(&fresh,&second,"checkpoint-receipt").is_err());t.authorize_ui_finalization(&fresh,&second,"checkpoint-receipt").unwrap();drop(t);
+        let mut t=Transaction::interrupted(dir.path()).unwrap().unwrap();assert!(t.journal.ui_finalization_authorized);assert!(!t.journal.ui_visible_acknowledged);
+        assert!(t.finish_ui_visibility(&fresh,&second,"checkpoint-receipt").is_err());t.authorize_ui_delivery(&fresh,&second,"checkpoint-receipt").unwrap();drop(t);
+        let mut t=Transaction::interrupted(dir.path()).unwrap().unwrap();assert!(t.journal.ui_delivery_authorized);assert!(!t.journal.ui_visible_acknowledged);t.finish_ui_visibility(&fresh,&second,"checkpoint-receipt").unwrap();t.finish_ui_visibility(&fresh,&second,"checkpoint-receipt").unwrap();drop(t);
+        assert!(Transaction::interrupted(dir.path()).unwrap().is_none());let t=Transaction::open(dir.path(),&original).unwrap();
+        assert!(t.journal.ui_visible_acknowledged);assert_eq!(t.checkpoint(),&snapshot());
+    }
+    #[test]
+    fn product_crash_before_native_ack_restores_old_until_recovered_ui_visibility(){
+        let dir=tempfile::tempdir().unwrap();let t=product_begin(dir.path());let original=t.journal.ticket.clone();drop(t);
+        let mut t=Transaction::interrupted(dir.path()).unwrap().unwrap();let old="a".repeat(64);let candidate="b".repeat(64);
+        let fresh=owner("fresh",'f',"1.0.0");let ticket=t.arm_crash_recovery(fresh.clone(),&candidate,Some(&old),true,None).unwrap();
+        t.observe_crash_selector(&fresh,&ticket,&old,None).unwrap();let mut ready=receipt(&t,fresh.clone(),&old);ready.ticket=ticket.clone();ready.rollback_of_ticket=Some(original.clone());
+        t.crash_ready(ready).unwrap();t.crash_local_ack(&fresh,&ticket,"checkpoint-receipt").unwrap();t.crash_complete(&fresh,&ticket,"checkpoint-receipt").unwrap();drop(t);
+        let mut t=Transaction::interrupted(dir.path()).unwrap().unwrap();assert_eq!(t.journal.crash_recovery.as_ref().unwrap().phase,CrashRecoveryPhase::NativeCommitted);
+        t.authorize_ui_visibility(&fresh,&ticket,"checkpoint-receipt").unwrap();t.authorize_ui_finalization(&fresh,&ticket,"checkpoint-receipt").unwrap();t.authorize_ui_delivery(&fresh,&ticket,"checkpoint-receipt").unwrap();t.finish_ui_visibility(&fresh,&ticket,"checkpoint-receipt").unwrap();drop(t);assert!(Transaction::interrupted(dir.path()).unwrap().is_none());
+        let t=Transaction::open(dir.path(),&original).unwrap();assert_eq!(t.checkpoint(),&snapshot());assert!(!t.journal.native_authority_published);
+    }
+
 }

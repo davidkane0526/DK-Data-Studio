@@ -39,6 +39,7 @@ pub(crate) struct ProjectTransport {
 }
 
 impl ProjectTransport {
+    pub(crate) fn hot_update_idle(&self)->bool{self.owner.hot_update_idle()}
     // Native COM adapter only. Every top-level start retires the owner even
     // when it is not the production document.
     pub(crate) fn started(&mut self, id: u64, exact_target: bool) {

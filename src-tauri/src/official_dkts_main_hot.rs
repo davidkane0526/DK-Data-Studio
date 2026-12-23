@@ -99,6 +99,14 @@
             return Err("发行版 DKTS 插件版本封印不符。".into());
         }
         let pin=pin_from_verified(&state,&base,&key,&floor,generation,requested_version,requested_digest,bytes,|zip|compatible_top(app,zip))?;
+        #[cfg(feature="official-hot-main")]
+        {
+            // Archive actual embedded old baseline before any durable owner checkpoint exists.
+            let digest=format!("{:x}",Sha256::digest(bytes));
+            let folder=initialise_dir(&base)?;let _lock=crate::plugin_revision::lock(&folder)?;
+            let history=baseline_history(&floor.plugin.to_string(),&digest)?;
+            crate::official_dkts_baseline_history::preserve(&folder,&history,&floor.plugin.to_string(),&digest,bytes)?;
+        }
         native_document(app,window,generation)?;
         Ok(pin)
     }

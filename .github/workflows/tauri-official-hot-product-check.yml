@@ -1,0 +1,37 @@
+name: Tauri private official hot product type check (unpublished)
+on:
+  push:
+    branches: [feat/tauri-rust-desktop]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  exact-feature-check:
+    if: github.repository == 'davidkane0526/DK-Data-Studio' && github.ref == 'refs/heads/feat/tauri-rust-desktop' && (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[tauri-product-check]'))
+    runs-on: windows-latest
+    timeout-minutes: 15
+    env:
+      DKDS_TAURI_OFFICIAL_HOT_MAIN: '1'
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Stage real generic Core catalog and compile opt-in product feature
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          npm install --ignore-scripts --no-package-lock --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { throw 'Renderer dependencies failed.' }
+          node --test tests/tauri-main-hot-official-host.test.cjs
+          if ($LASTEXITCODE -ne 0) { throw 'Exact product bridge marker tests failed.' }
+          node scripts/prepare-tauri-desktop.cjs
+          if ($LASTEXITCODE -ne 0) { throw 'Private product renderer stage failed.' }
+          rustup toolchain install stable --profile minimal
+          if ($LASTEXITCODE -ne 0) { throw 'Rust setup failed.' }
+          cargo +stable check --locked --manifest-path src-tauri/Cargo.toml --features custom-protocol,official-hot-main,native-project-sharing
+          if ($LASTEXITCODE -ne 0) { throw 'Private product native feature type check failed.' }

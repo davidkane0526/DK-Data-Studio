@@ -24,6 +24,7 @@ pub(crate) enum ViewerAudience {
 #[derive(Default)]
 pub(crate) struct ViewerSlot(Option<([u8; 24], ViewerAudience, Option<watch::Sender<bool>>)>);
 impl ViewerSlot {
+    pub(crate) fn hot_update_idle(&self)->bool{self.0.is_none()}
     pub(crate) fn matches(&self, grant: [u8; 24], audience: ViewerAudience) -> bool {
         self.0
             .as_ref()
