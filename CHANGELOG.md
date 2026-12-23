@@ -1,3 +1,7 @@
+# 3.72.90
+
+- Add native desktop folder import with bounded metadata paging, lazy file previews and a stable source identity. Import selected numerical datasets into the active project without modifying source files or existing datasets.
+
 # 3.72.89
 
 - Load the canonical existing-data protection policy in dedicated desktop plugin windows so DKTS and other protected plugin contracts can activate.
