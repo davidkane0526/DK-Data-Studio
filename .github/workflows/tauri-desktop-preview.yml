@@ -239,6 +239,38 @@ jobs:
         env:
           DKDS_TOP_FOCUS_RUNNER: ${{ runner.environment }}
         run: node scripts/prove-tauri-main-hot.cjs
+  approved-native-close-experiment:
+    # Same production-feature EXE, two independent disposable profiles.
+    # Both strict clean-close gates report actual results even if first fails.
+    if: github.ref == 'refs/heads/feat/tauri-rust-desktop' && github.event_name == 'push' && contains(github.event.head_commit.message, '[tauri-close-experiment]')
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Build same production-feature close A/B executable
+        id: close-ab-build
+        shell: pwsh
+        run: |
+          npm install --ignore-scripts --no-package-lock --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { throw 'Close experiment dependencies failed.' }
+          node scripts/prepare-tauri-desktop.cjs
+          if ($LASTEXITCODE -ne 0) { throw 'Close experiment renderer failed.' }
+          cargo +stable build --locked --release --manifest-path src-tauri/Cargo.toml --features custom-protocol
+          if ($LASTEXITCODE -ne 0) { throw 'Close experiment build failed.' }
+          Get-FileHash -Algorithm SHA256 src-tauri/target/release/dkds-tauri-desktop.exe
+      - name: A - guarded destroy-first clean close
+        if: always() && !cancelled() && steps.close-ab-build.outcome == 'success'
+        shell: pwsh
+        run: ./scripts/smoke-tauri-startup.ps1 -SingleIsolated -CloseMethod destroy-first
+      - name: B - guarded ordinary runtime-exit-first clean close
+        if: always() && !cancelled() && steps.close-ab-build.outcome == 'success'
+        shell: pwsh
+        run: ./scripts/smoke-tauri-startup.ps1 -SingleIsolated -CloseMethod api-exit-first
   startup-order-experiment:
     if: always() && !cancelled() && needs.windows.outputs.startup-exe-sha256 != '' && needs.windows.outputs.startup-exe-artifact-id != '' && github.ref == 'refs/heads/feat/tauri-rust-desktop' && ((github.event_name == 'workflow_dispatch' && inputs.startup_order_experiment) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[startup-ab-once]')))
     needs: windows

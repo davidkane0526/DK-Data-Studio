@@ -6,13 +6,14 @@ use std::{sync::{Mutex,atomic::{AtomicBool,Ordering}}, time::Instant};
 use tauri::{Manager, WebviewWindow, Window};
 
 #[derive(Default)]
-pub struct PendingWindowClose(Mutex<CloseGuard>,AtomicBool,AtomicBool,AtomicBool);
+pub struct PendingWindowClose(Mutex<CloseGuard>,AtomicBool,AtomicBool,AtomicBool,AtomicBool);
 
 impl PendingWindowClose {
     pub fn quit_authorized(&self)->bool{self.1.load(Ordering::Acquire)}
     fn arm_quit(&self)->bool{!self.1.swap(true,Ordering::AcqRel)}
     fn cancel_quit(&self){self.1.store(false,Ordering::Release);self.3.store(false,Ordering::Release);}
     pub fn take_approved_destroy(&self)->bool{self.quit_authorized()&&!self.3.swap(true,Ordering::AcqRel)}
+    fn take_resource_cleanup(&self)->bool{!self.4.swap(true,Ordering::AcqRel)}
     pub fn mark_exit_requested(&self){self.2.store(true,Ordering::Release);}
     fn exit_requested(&self)->bool{self.2.load(Ordering::Acquire)}
     #[cfg(all(windows, target_arch = "x86_64", feature = "preview-updater"))]
@@ -153,6 +154,16 @@ pub async fn project_close_response(
             if std::env::var("DKDS_TOP_QA_PHASE").as_deref() == Ok("mcp-close") {
                 println!("Native MCP close: project guard authorized shutdown and listener was retired.");
             }
+            // Hosted A/B only: ordinary app exit is requested before any
+            // native window destruction, after the same exact project guard
+            // and registered-window reservation. No process kill.
+            if approved_api_exit_experiment(){
+                let app=target.app_handle().clone();
+                retire_main_resources(&app);
+                startup_trace::mark("close-approved-api-exit-requested");
+                tauri::async_runtime::spawn(async move{app.exit(0);});
+                return;
+            }
             // Reentering Window::close would emit a second CloseRequested.
             startup_trace::mark("close-destroy-requested");
             if let Err(error) = target.destroy() {
@@ -166,6 +177,41 @@ pub async fn project_close_response(
             startup_trace::mark("close-response-not-authorized");
         }
     }).map_err(|error| error.to_string())
+}
+
+// Shared exact native resource retirement, called once per main lifetime.
+// The ordinary Destroyed path uses the same cleanup as before; the hosted
+// explicit-exit experiment invokes it before requesting Tauri's normal exit.
+pub fn retire_main_resources(app:&tauri::AppHandle){
+    let state=app.state::<PendingWindowClose>();
+    if !state.take_resource_cleanup(){return;}
+    startup_trace::mark("close-main-resource-cleanup-start");
+    app.state::<crate::activity_observation::Broker>().invalidate();
+    app.state::<crate::activity_presentation_action::Broker>().invalidate();
+    app.state::<crate::activity_windows::ActivityWindows>().forget("main");
+    app.state::<crate::data_read::DataReads>().release_owner("main");
+    app.state::<crate::plugin_install::InstalledPlugins>().invalidate_hot();
+    app.state::<crate::activity_windows::ActivityWindows>().invalidate_hot_main();
+    app.state::<crate::screenshot_ipc::CaptureState>().reset();
+    state.invalidate();
+    #[cfg(all(windows,target_arch="x86_64",feature="preview-updater"))]
+    if let Some(stage)=app.try_state::<crate::preview_update::DownloadStage>(){stage.invalidate();}
+    startup_trace::mark("close-cleanup-before-workers");
+    app.state::<crate::tcp_runtime::TcpRuntime>().close_all();
+    app.state::<crate::agent_transport::AgentTransport>().close_all();
+    startup_trace::mark("close-cleanup-workers-complete");
+    app.state::<crate::mcp_host::McpHost>().invalidate();
+    app.state::<crate::mcp_peer_ipc::PeerHost>().invalidate();
+    startup_trace::mark("close-cleanup-mcp-complete");
+    app.state::<crate::lan_web_ipc::LanWeb>().retire();
+    #[cfg(windows)]
+    if crate::lan_project_native::selected(){crate::lan_project_native::retire(app);}
+    else if crate::activity_standard_owner::selected(){crate::activity_standard_owner::retire(app);}
+    startup_trace::mark("close-main-resource-cleanup-complete");
+}
+fn approved_api_exit_experiment()->bool{
+    cfg!(windows)&&std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true")&&std::env::var("RUNNER_ENVIRONMENT").as_deref()==Ok("github-hosted")&&
+      std::env::args().any(|a|a=="--diagnose-startup")&&std::env::args().any(|a|a=="--diagnose-approved-api-exit")
 }
 
 // Complete a normal, already-approved quit if the last native window was
@@ -196,6 +242,7 @@ mod tests{
     use super::*;
     #[test]
     fn approved_destroy_completion_is_single_use(){
+        let cleanup=PendingWindowClose::default();assert!(cleanup.take_resource_cleanup());assert!(!cleanup.take_resource_cleanup());
         let state=PendingWindowClose::default();
         assert!(!state.take_approved_destroy());assert!(state.arm_quit());
         assert!(state.quit_authorized());assert!(!state.arm_quit());

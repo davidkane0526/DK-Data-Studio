@@ -1,7 +1,8 @@
 param(
   [ValidateSet("isolated-first", "default-first")] [string]$Order = "isolated-first",
   [switch]$WaitForObservedChildren,
-  [switch]$SingleIsolated
+  [switch]$SingleIsolated,
+  [ValidateSet("destroy-first", "api-exit-first")] [string]$CloseMethod = "destroy-first"
 )
 $ErrorActionPreference = "Stop"
 
@@ -118,7 +119,8 @@ $closeTraceStages = @(
   "close-destroyed-event-enter", "close-destroyed-precleanup-complete",
   "close-cleanup-before-workers", "close-cleanup-workers-complete", "close-cleanup-mcp-complete",
   "close-destroyed-cleanup-complete", "close-approved-empty-runtime-exit", "close-approved-runtime-windows-remain",
-  "close-runtime-exit-requested", "close-runtime-exit", "close-runtime-returned"
+  "close-runtime-exit-requested", "close-runtime-exit", "close-runtime-returned",
+  "close-main-resource-cleanup-start", "close-main-resource-cleanup-complete", "close-approved-api-exit-requested"
 )
 $allowedTraceStages = $requiredStages + @("native-cover-shown", "native-cover-cleared", "native-cover-transparent-owner-hidden") + $closeTraceStages
 # External stages are omitted when the optional startup external scan was skipped.
@@ -131,7 +133,12 @@ try {
     [Environment]::SetEnvironmentVariable("WEBVIEW2_USER_DATA_FOLDER", $profileOverride, "Process")
     $launchUtcMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
     $elapsed = [System.Diagnostics.Stopwatch]::StartNew()
-    $process = Start-Process -PassThru -FilePath "src-tauri/target/release/dkds-tauri-desktop.exe" -ArgumentList "--diagnose-startup"
+    $startupArgs = @("--diagnose-startup")
+    if ($CloseMethod -eq "api-exit-first") {
+      if ($env:GITHUB_ACTIONS -cne "true" -or $env:RUNNER_ENVIRONMENT -cne "github-hosted") { throw "Hosted close experiment only." }
+      $startupArgs += "--diagnose-approved-api-exit"
+    }
+    $process = Start-Process -PassThru -FilePath "src-tauri/target/release/dkds-tauri-desktop.exe" -ArgumentList $startupArgs
     $stages = @{}
     $webStages = @{}
     $entryUtcMs = $null
@@ -252,6 +259,9 @@ try {
         if ($stages.ContainsKey($stage)) { $closeStages[$stage] = $stages[$stage] }
       }
       Write-Output ("Production native close trace " + ($closeStages | ConvertTo-Json -Compress))
+      if ($CloseMethod -eq "api-exit-first" -and (-not $stages.ContainsKey("close-approved-api-exit-requested") -or -not $stages.ContainsKey("close-main-resource-cleanup-complete") -or -not $stages.ContainsKey("close-runtime-exit") -or $stages.ContainsKey("close-destroy-requested"))) {
+        throw "Explicit native exit did not complete exact approved cleanup/runtime Exit before process exit."
+      }
       if ($WaitForObservedChildren) {
         foreach ($child in $webView2Sample.directChildren) {
           try {
@@ -273,6 +283,7 @@ try {
       $partial = [ordered]@{
         profileCase = $profileCase
         startupOrder = $Order
+        closeMethod = $CloseMethod
         status = "failed"
         complete = $false
         failurePhase = $failurePhase
