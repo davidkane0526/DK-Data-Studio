@@ -117,7 +117,7 @@ function create({BrowserWindow,mainWindow,entry,preload,appRoot,ownerTransport,r
  }
  async function loadRow(row){
   const old=records.get(row.win.webContents.id);if(old&&old!==row){revoke(old);old.detach?.();}
-  bindWindow(row.win,row);await row.win.loadFile(entry,{query:{dkdsMainHotTicket:row.descriptor.ticket}});await bootDocument(row.win,row.descriptor.phase);return waitReady(row);
+  bindWindow(row.win,row);const url=pathToFileURL(entry);url.searchParams.set('dkdsMainHotTicket',row.descriptor.ticket);await row.win.loadURL(url.href);await bootDocument(row.win,row.descriptor.phase);return waitReady(row);
  }
  async function apply(oldOwner,pending,oldPackageDigest){
   if(!sameOwner(ownerTransport.owner(mainWindow),oldOwner)||!sameOwner(registry.currentOwner(oldOwner),oldOwner))return {state:'pending',reason:'old-owner-unavailable'};

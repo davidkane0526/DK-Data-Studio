@@ -41,7 +41,10 @@ async function evaluate(wc,source){
  const result=await wc.executeJavaScript(`(async()=>{try{return {ok:await (${source})}}catch(error){return {error:String(error),stack:error?.stack}}})()`);
  assert.equal(Object.hasOwn(result,'ok'),true,JSON.stringify(result));return result.ok;
 }
-const timeout=setTimeout(()=>{console.error('Main hot proof timed out');app.exit(1);},90000);
+let passed=false;
+function fail(error){console.error('MAIN HOT PROOF FAILURE:',error);process.exitCode=1;clearTimeout(timeout);app.exit(1);}
+const timeout=setTimeout(()=>fail(Error('Main hot proof timed out')),90000);
+process.on('uncaughtException',fail);process.on('unhandledRejection',fail);
 let activeService=null,activeOwnerTransport=null;
 app.whenReady().then(async()=>{
  ipcMain.on('windows:activityHotOwnerReply',(event,payload)=>activeOwnerTransport?.reply(event,payload));
@@ -59,7 +62,7 @@ app.whenReady().then(async()=>{
   const nativeBoot={ownerWebContentsId:wc.id,activityId:activity,projectTabId:label+'-tab-a',project:{host:{projectId:label+'-project-a'}},pluginWindow:{pluginId:id,version:'1.0.0'}};
   let owner;
   activeOwnerTransport=makeOwner({bootstrapFor:()=>nativeBoot,isReady:()=>true,expectedUrl:pathToFileURL(entry).href,timeoutMs:4000});
-  await main.loadFile(entry);owner=activeOwnerTransport.owner(main);assert.ok(owner);assert.equal(registry.initialize(owner,oldPkg.packageDigest),true);
+  await main.loadURL(pathToFileURL(entry).href);owner=activeOwnerTransport.owner(main);assert.ok(owner);assert.equal(registry.initialize(owner,oldPkg.packageDigest),true);
   assert.equal(await evaluate(wc,setup),true);
   const oldSetup=`(()=>{
    const {state,tabs,load}=window.proofSetup,owner=${JSON.stringify(owner)};
@@ -120,6 +123,7 @@ app.whenReady().then(async()=>{
  await runCase('rollback',badPkg,'rollback','1.0.0');
  await runCase('success',goodPkg,'applied','3.0.0');
  console.log('WINDOWS ELECTRON MAIN SAME-WEBCONTENTS HOT PROOF PASS: isolated preview, exact two-tab raw/transient/dirty restore, failed publish fresh old rollback, success without app restart; sentinel preserved.');
- clearTimeout(timeout);app.exit(0);
-}).catch(error=>{console.error(error);clearTimeout(timeout);app.exit(1);});
+ passed=true;clearTimeout(timeout);app.exit(0);
+}).catch(fail);
+app.on('window-all-closed',()=>{/* Intermediate synthetic case destroys its window; timeout owns failure. */});
 app.on('will-quit',()=>{try{fs.rmSync(dir,{recursive:true,force:true});}catch{}});

@@ -12,7 +12,7 @@ function fixture({busy=false,badPreview=false,failPublish=false,changed=false}={
  class W extends EventEmitter{
   constructor(){super();this.destroyed=false;this.loads=0;this.webContents=new EventEmitter();this.webContents.id=++winSeq;this.webContents.mainFrame={url:pathToFileURL(entry).href};
    this.webContents.session={webRequest:{onBeforeRequest(){}},setPermissionRequestHandler(){},setPermissionCheckHandler(){}};this.webContents.setWindowOpenHandler=()=>{};}
-  isDestroyed(){return this.destroyed;}loadFile(_entry,opts){this.loads++;loads++;this.webContents.emit('did-start-navigation');const url=new URL(pathToFileURL(entry));if(opts?.query?.dkdsMainHotTicket)url.searchParams.set('dkdsMainHotTicket',opts.query.dkdsMainHotTicket);this.webContents.mainFrame={url:url.href};return Promise.resolve();}
+  isDestroyed(){return this.destroyed;}loadURL(href){this.loads++;loads++;this.webContents.emit('did-start-navigation');const url=new URL(href);assert.equal(url.pathname,pathToFileURL(entry).pathname);assert.equal(url.protocol,'file:');assert.ok(url.searchParams.get('dkdsMainHotTicket'));assert.equal(href.includes('\\'),false);this.webContents.mainFrame={url:url.href};return Promise.resolve();}
   destroy(){this.destroyed=true;previewDestroyed++;this.emit('closed');}
  }
  const main=new W(),packages={a:{manifest:{id,version:'1.0.0'},files:{}},b:{manifest:{id,version:'2.0.0'},files:{}}};
