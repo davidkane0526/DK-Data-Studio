@@ -17,6 +17,8 @@ pub(crate) struct SourceScope{pub(crate) previous:Option<MainOwner>,pub(crate) o
 #[derive(Default)]
 pub(crate) struct LiveAuthority{current:Option<Live>,held:Option<Held>,last_generation:u64,invalidated:bool}
 impl LiveAuthority{
+ pub(crate) fn current_generation(&self)->Option<u64>{self.current.as_ref().map(|v|v.generation).filter(|_|!self.invalidated)}
+ pub(crate) fn busy(&self)->bool{self.held.is_some()||self.invalidated}
  /// Native ordinary PageLoad finished only, actual fixed bundled URL and
  /// verified selected package version. Existing ordinary teardown must have
  /// retired the previous Gate owner. No user/process/device termination.
@@ -58,6 +60,21 @@ impl LiveAuthority{
       gate.read_idle(&source.owner,provider).as_ref()!=Some(&witness){return Err("Native source hold not attested".into());}
    self.current.as_mut().ok_or("Native live main vanished")?.bound=Some(source.owner.clone());
    self.held=Some(Held{owner:source.owner,witness});Ok(())
+ }
+ pub(crate) fn hold_connected(&mut self,source:SourceScope,witness:Witness,gate:&Gate,provider:&Provider,runtime:&crate::tcp_runtime::TcpRuntime,lease:&crate::tcp_runtime::ExistingLease,snapshot:impl FnOnce()->Result<crate::connectivity_hot_idle::Counts,String>)->Result<(),String>{
+   if !self.matches_source(&source)||witness.owner!=source.owner||&witness.provider!=provider||
+      !gate.verify_connected(&witness,runtime,lease,snapshot){return Err("Native connected source hold not attested".into());}
+   self.current.as_mut().ok_or("Native live main vanished")?.bound=Some(source.owner.clone());self.held=Some(Held{owner:source.owner,witness});Ok(())
+ }
+ /// Native fresh-process journal recovery already produced the exact
+ /// restored owner, signed selector and final Gate live authority. No prior
+ /// device grant or old process/native identity is accepted.
+ pub(crate) fn adopt_recovered(&mut self,owner:MainOwner,generation:u64,url:&str,gate:&Gate)->Result<(),String>{
+   if self.invalidated||self.held.is_some()||self.current.is_some()||generation<=self.last_generation||!fixed_origin(url)||
+      owner.plugin_id!=ID||owner.owner_id!=OWNER||owner.activity_id!=ACTIVITY||!version(&owner.version)||gate.live_owner().as_ref()!=Some(&owner){
+      return Err("Native fresh-process restored live authority mismatch".into());}
+   self.current=Some(Live{generation,version:owner.version.clone(),session:owner.session_id.clone(),document:owner.document_generation.clone(),bound:Some(owner)});
+   self.last_generation=generation;Ok(())
  }
  pub(crate) fn defer(&mut self,owner:&MainOwner,witness:&Witness,gate:&Gate)->Result<(),String>{
    let held=self.held.as_ref().ok_or("Native live owner lease absent")?;

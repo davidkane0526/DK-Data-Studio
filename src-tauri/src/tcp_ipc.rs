@@ -18,7 +18,7 @@ fn scope(window:&WebviewWindow)->Result<String,String>{
 #[tauri::command]
 pub async fn tcp_open(window:WebviewWindow,request:Open)->Result<Value,String>{
     let scope=scope(&window)?;
-    #[cfg(all(windows,feature="top-ci"))]
+    #[cfg(all(windows,any(feature="top-ci",all(target_arch="x86_64",feature="official-hot-main"))))]
     let _connectivity_admission=crate::connectivity_hot_idle::hosted_admit(&window,crate::connectivity_hot_idle::Operation::Tcp)?;
     #[cfg(all(windows,target_arch="x86_64",feature="top-ci",feature="preview-updater"))]
     crate::main_hot_product_fixture::record_device_operation(window.app_handle());
@@ -34,7 +34,7 @@ pub async fn tcp_open(window:WebviewWindow,request:Open)->Result<Value,String>{
 #[tauri::command]
 pub async fn tcp_exchange(window:WebviewWindow,request:Exchange)->Result<Value,String>{
     let scope=scope(&window)?;
-    #[cfg(all(windows,feature="top-ci"))]
+    #[cfg(all(windows,any(feature="top-ci",all(target_arch="x86_64",feature="official-hot-main"))))]
     let _connectivity_admission=crate::connectivity_hot_idle::hosted_admit(&window,crate::connectivity_hot_idle::Operation::Tcp)?;
     #[cfg(all(windows,target_arch="x86_64",feature="top-ci",feature="preview-updater"))]
     crate::main_hot_product_fixture::record_device_operation(window.app_handle());
@@ -50,7 +50,7 @@ pub struct Close{session_id:String}
 #[tauri::command]
 pub async fn tcp_close(window:WebviewWindow,request:Close)->Result<bool,String>{
     let scope=scope(&window)?;
-    #[cfg(all(windows,feature="top-ci"))]
+    #[cfg(all(windows,any(feature="top-ci",all(target_arch="x86_64",feature="official-hot-main"))))]
     let _connectivity_admission=crate::connectivity_hot_idle::hosted_admit(&window,crate::connectivity_hot_idle::Operation::Tcp)?;
     #[cfg(all(windows,target_arch="x86_64",feature="top-ci",feature="preview-updater"))]
     crate::main_hot_product_fixture::record_device_operation(window.app_handle());

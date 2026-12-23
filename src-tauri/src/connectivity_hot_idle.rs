@@ -140,10 +140,18 @@ impl Gate{
 include!("connectivity_hot_connected.rs");
 #[cfg(all(windows,feature="top-ci"))]
 pub fn selected()->bool{(crate::main_hot_fixture::selected()&&std::env::var("DKDS_MAIN_HOT_CONNECTIVITY_PROOF").as_deref()==Ok("1"))||crate::main_hot_product_fixture::selected()}
-#[cfg(all(windows,feature="top-ci"))]
+#[cfg(all(windows,any(feature="top-ci",all(target_arch="x86_64",feature="official-hot-main"))))]
 pub fn hosted_admit(window:&tauri::WebviewWindow,operation:Operation)->Result<Option<OperationGuard>,String>{
  use tauri::Manager;
- if !selected(){return Ok(None);}
+ #[cfg(feature="top-ci")] let fixture=selected();
+ #[cfg(not(feature="top-ci"))] let fixture=false;
+ #[cfg(all(target_arch="x86_64",feature="official-hot-main"))]
+ let product=crate::main_hot_official_host::enabled(window.app_handle());
+ #[cfg(not(all(target_arch="x86_64",feature="official-hot-main")))]
+ let product=false;
+ #[cfg(all(target_arch="x86_64",feature="official-hot-main"))]
+ if product&&crate::main_hot_official_host::rights_denied(window.app_handle(),window){return Err("Main hot staged owner has no native rights".into());}
+ if !fixture&&!product{return Ok(None);}
  window.state::<Gate>().admit(operation).map(Some)
 }
 #[cfg(all(windows,any(feature="top-ci",all(target_arch="x86_64",feature="preview-updater"))))]

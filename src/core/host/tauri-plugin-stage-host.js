@@ -7,6 +7,10 @@
   const dkts='com.dkts.keithley-4200',officialPackages=new WeakSet();
   const supportsDkts=()=>win.DKDS_BUILTIN_PLUGINS?.some(row=>(row?.id||row?.manifest?.id)===dkts)===true;
   const officialInvoke=(operation,args={})=>invoke('official_dkts_plugin',{request:{operation,...args}});
+  const officialHotHost=()=>win.DKDSTauriMainHotUpdateHost?.officialProduct===true?win.DKDSTauriMainHotUpdateHost:null;
+  const stagedOfficialHost=()=>{const h=officialHotHost(),c=h?.currentMainHotUpdateCandidate?.();return h&&['restore','rollback'].includes(c?.phase)&&!h.isMainHotUpdatePublished()?h:null;};
+  const listExternal=()=>{const h=stagedOfficialHost();return h?h.readStagedExternalCatalog():invoke('plugin_zip_list');};
+  const queryOfficialSupport=async()=>{const h=officialHotHost();if(h)await h.signedCapability();};
   function rememberOfficial(result){
     if(!result||typeof result!=='object')throw Error('官方插件回复无效。');
     for(const pkg of result.packages||[result.package].filter(Boolean)){
@@ -22,6 +26,7 @@
   const pendingDocument='没有可用的 DKTS 主窗口。';
   const startupRetryDelays=Object.freeze([50,100,200,400,800,1000,1000,1000]);
   async function listOfficial(){
+    const h=stagedOfficialHost();if(h)return rememberOfficial(await h.readStagedOfficialCatalog());
     for(let attempt=0;;attempt++){
       try{return rememberOfficial(await officialInvoke('list'));}
       catch(error){
@@ -32,7 +37,7 @@
     }
   }
   const officialDkts=Object.freeze({
-    check:()=>officialInvoke('check'),install:({version,sha256})=>officialInvoke('install',{version,sha256}),
+    check:async()=>{await queryOfficialSupport();return officialInvoke('check');},install:async({version,sha256})=>{await queryOfficialSupport();return officialInvoke('install',{version,sha256});},
     list:listOfficial,
     settle:async(version,keep)=>rememberOfficial(await officialInvoke('settle',{version,keep}))
   });
@@ -139,6 +144,6 @@
     if(result===true)hotTokens.delete(ticket);
     return result;
   }
-  const bridge=Object.freeze({get officialDkts(){return supportsDkts()?officialDkts:null;},resourceStatus:()=>invoke('plugin_resource_status'),hotBegin,hotFinish,choose,finishInstall,finishAuthoringInstall,uninstall,openFolder,exportZip,algorithmCatalog,preflight,loadScript,list:()=>invoke('plugin_zip_list')});
+  const bridge=Object.freeze({get officialDkts(){return supportsDkts()?officialDkts:null;},resourceStatus:()=>invoke('plugin_resource_status'),hotBegin,hotFinish,choose,finishInstall,finishAuthoringInstall,uninstall,openFolder,exportZip,algorithmCatalog,preflight,loadScript,list:listExternal});
   Object.defineProperty(win,'DKDSTauriPluginStageHost',{value:bridge});
 })();

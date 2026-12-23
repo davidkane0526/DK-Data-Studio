@@ -1,0 +1,11 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "official-hot-main-preview",
+  "description": "Native-created isolated signed official main preview only; no ordinary project/device permissions.",
+  "windows": [
+    "dkds-main-hot-preview-*"
+  ],
+  "permissions": [
+    "allow-official-main-hot-rpc"
+  ]
+}

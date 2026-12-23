@@ -31,14 +31,30 @@ impl MainHotStatus{
      !digest(&approval.package_digest)||approval.old_digest==approval.package_digest{return Err("Native signed update approval identity invalid".into());}
   if let Some(row)=self.row.as_ref(){
      if row.approval==approval&&!matches!(row.view.state,Status::Applied|Status::Rollback|Status::ReconcileRequired){return Ok(row.view.clone());}
-     if !matches!(row.view.state,Status::Applied|Status::Rollback){return Err("Another exact native signed update is unresolved".into());}
-     // A new staged approval must originate from the actual successor owner
-     // and current native generation after the previous publication.
-     let (live,generation)=row.published.as_ref().ok_or("Native signed last publication owner missing")?;
-     if row.view.current_version!=approval.owner.version||approval.native_generation<*generation||
-       (approval.native_generation==*generation&&(approval.owner.session_id!=live.session_id||approval.owner.document_generation!=live.document_generation))||
-       (approval.native_generation>*generation&&(approval.owner.session_id==live.session_id||approval.owner.document_generation==live.document_generation)){
-         return Err("Native signed successor origin stale".into());
+     if matches!(row.view.state,Status::Applied|Status::Rollback){
+       // A new staged approval must originate from the actual successor
+       // native document, or a fresh verified ordinary native generation.
+       let (live,generation)=row.published.as_ref().ok_or("Native signed last publication owner missing")?;
+       if row.view.current_version!=approval.owner.version||approval.native_generation<*generation||
+         (approval.native_generation==*generation&&(approval.owner.session_id!=live.session_id||approval.owner.document_generation!=live.document_generation))||
+         (approval.native_generation>*generation&&(approval.owner.session_id==live.session_id||approval.owner.document_generation==live.document_generation)){
+           return Err("Native signed successor origin stale".into());
+       }
+     }else{
+       // The native signed installer may re-authorize the exact same pending
+       // archive, or a strictly newer signed archive, from a fresh actual
+       // current Core scope after a preflight-only deferral. No transaction
+       // ticket, held owner or reconciliation may be superseded.
+       let old=&row.approval;
+       let same_pending=old.version==approval.version&&old.package_digest==approval.package_digest;
+       let newer=semver::Version::parse(&approval.version).ok()>semver::Version::parse(&old.version).ok();
+       if row.ticket.is_some()||!matches!(row.view.state,Status::DeferredActive|Status::DeferredUnsupported)||
+          old.owner.version!=approval.owner.version||old.old_digest!=approval.old_digest||(!same_pending&&!newer)||
+          approval.native_generation<old.native_generation||
+          (approval.native_generation==old.native_generation&&(approval.owner.session_id!=old.owner.session_id||approval.owner.document_generation!=old.owner.document_generation))||
+          (approval.native_generation>old.native_generation&&(approval.owner.session_id==old.owner.session_id||approval.owner.document_generation==old.owner.document_generation)){
+          return Err("Another exact native signed update is unresolved".into());
+       }
      }
   }
   let view=PublicStatus{state:Status::Staged,version:approval.version.clone(),current_version:approval.owner.version.clone(),pending_version:Some(approval.version.clone()),reason:None};
@@ -82,6 +98,15 @@ impl MainHotStatus{
    _=>return Err("Native signed terminal selection differs".into()),
   }
   r.published=Some((current.clone(),actual_generation));r.view.reason=None;Ok(r.view.clone())
+ }
+ /// Native abort before main document navigation retained the exact old
+ /// selector/owner and restored native admission, so the same verified
+ /// pending package may be retried with a fresh source lease.
+ pub(crate) fn abort_before_reload(&mut self,a:&Approval,tx:&Transaction,current:&MainOwner,generation:u64,selected_digest:&str)->Result<PublicStatus,String>{
+   let r=self.exact(a)?;let j=tx.journal();
+   if r.ticket.as_ref()!=Some(&j.ticket)||r.view.state!=Status::Applying||j.phase!=Phase::Aborted||current!=&a.owner||generation!=a.native_generation||
+      selected_digest!=a.old_digest{return Err("Native signed source abort not attested".into());}
+   r.ticket=None;r.view.state=Status::DeferredActive;r.view.reason=Some(Reason::LocalActive);Ok(r.view.clone())
  }
  pub(crate) fn reconcile(&mut self,a:&Approval)->Result<PublicStatus,String>{
   let r=self.exact(a)?;if matches!(r.view.state,Status::Applied|Status::Rollback){return Err("Native terminal publication cannot be relabeled".into());}

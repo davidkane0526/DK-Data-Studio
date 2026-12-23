@@ -47,7 +47,7 @@ impl TcpRuntime {
     }
 
     pub fn open(&self,scope:String,args:Open,fixture:Option<SocketAddr>)->Result<Value,String>{
-        #[cfg(any(test,feature="top-ci"))] let _admission=self.admit_existing_operation()?;
+        #[cfg(any(test,feature="top-ci",all(windows,target_arch="x86_64",feature="official-hot-main")))] let _admission=self.admit_existing_operation()?;
         let _opening=self.1.try_lock().map_err(|_|"Another TCP connection is opening.".to_owned())?;
         let epoch=self.2.load(Ordering::Acquire);
         if self.0.lock().map_err(|_|"TCP state unavailable.")?.len()>=MAX_SESSIONS{return Err("Too many TCP sessions.".into());}
@@ -84,7 +84,7 @@ impl TcpRuntime {
             .cloned().ok_or_else(||"TCP session is unavailable or closed.".into())
     }
     pub fn close(&self,scope:&str,id:&str)->Result<bool,String>{
-        #[cfg(any(test,feature="top-ci"))] let _admission=self.admit_existing_operation()?;
+        #[cfg(any(test,feature="top-ci",all(windows,target_arch="x86_64",feature="official-hot-main")))] let _admission=self.admit_existing_operation()?;
         self.close_inner(scope,id)
     }
     fn close_inner(&self,scope:&str,id:&str)->Result<bool,String>{
@@ -94,7 +94,7 @@ impl TcpRuntime {
         Ok(true)
     }
     pub fn close_all(&self){
-        #[cfg(any(test,feature="top-ci"))]
+        #[cfg(any(test,feature="top-ci",all(windows,target_arch="x86_64",feature="official-hot-main")))]
         if let Ok(mut state)=self.3.try_write(){*state=ExistingHotState::default();}
         if let Ok(mut rows)=self.0.lock(){
             self.2.fetch_add(1,Ordering::AcqRel);
@@ -102,7 +102,7 @@ impl TcpRuntime {
         }
     }
     pub fn exchange(&self,scope:&str,args:Exchange)->Result<Value,String>{
-        #[cfg(any(test,feature="top-ci"))] let _admission=self.admit_existing_operation()?;
+        #[cfg(any(test,feature="top-ci",all(windows,target_arch="x86_64",feature="official-hot-main")))] let _admission=self.admit_existing_operation()?;
         if args.no_reply{return Err("This TCP host requires a response for exchanges.".into());}
         let row=self.session(scope,&args.session_id)?;
         let mut io=row.io.try_lock().map_err(|_|"TCP session already has an active exchange.")?;

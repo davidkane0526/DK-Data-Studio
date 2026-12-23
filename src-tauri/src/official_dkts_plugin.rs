@@ -44,6 +44,8 @@ pub use signed::State;
 
 #[cfg(all(windows,target_arch="x86_64",feature="preview-updater"))]
 pub(crate) use signed::{MainHotPin, pin_main_hot, verify_main_hot_pin, MainHotSelector,SignedMainSelector,MainHotRecoverySelector};
+#[cfg(all(windows,target_arch="x86_64",feature="preview-updater"))]
+pub(crate) fn current_signed_main_identity(app:&AppHandle)->Result<(String,String),String>{signed::current_signed_main_identity(app)}
 #[cfg(all(windows,target_arch="x86_64",feature="preview-updater",feature="top-ci"))]
 pub(crate) use signed::stage_disposable_pending;
 
@@ -247,6 +249,23 @@ mod signed {
         if !session.checked||session.hot_ticket.is_some()||session.loaded.as_ref().is_some_and(|row|row.trial){return None;}
         let v=match &session.loaded{Some(row)=>version(row.package.manifest["version"].as_str()?)?,None=>floor.plugin};
         Some([u16::try_from(v.major).ok()?,u16::try_from(v.minor).ok()?,u16::try_from(v.patch).ok()?])
+    }
+    /// Native-only structural support query. No fetch, selection mutation or
+    /// activation. Current in-memory verified signed session is authority;
+    /// a staged archive or unconfirmed trial cannot claim to be current.
+    pub(super) fn current_signed_main_identity(app:&AppHandle)->Result<(String,String),String>{
+        let (_,_,floor)=configured(app)?;
+        let state=app.state::<State>();
+        let live=state.session.lock().map_err(|_|"官方插件当前运行身份不可用。")?;
+        if !live.checked||live.hot_ticket.is_some()||live.fallback.is_some(){return Err("官方插件当前运行身份尚未确认。".into());}
+        if let Some(row)=live.loaded.as_ref(){
+            if row.trial||!hex(&row.digest,64){return Err("官方插件当前版本尚未确认。".into());}
+            let active=row.package.manifest["version"].as_str().and_then(version).ok_or("官方插件当前版本无效。")?;
+            return Ok((active.to_string(),row.digest.clone()));
+        }
+        let (bytes,zip)=crate::plugin_export::builtin_zip(ID)?.ok_or("发行版内置官方插件缺失。")?;
+        if zip.manifest["version"].as_str()!=Some(floor.plugin.to_string().as_str()){return Err("发行版内置官方插件身份变化。".into());}
+        Ok((floor.plugin.to_string(),format!("{:x}",Sha256::digest(bytes))))
     }
     fn configured(app:&AppHandle)->Result<(PathBuf,String,HostVersion),String>{
         if app.config().identifier!=APP{return Err("仅 DKTS 官方宿主可更新此插件。".into());}
@@ -675,17 +694,50 @@ mod signed {
                 return Ok(json!({"unchanged":true}));
             }
         }
-        let review=format!("已验证 DKTS 官方发布的插件 v{}。重启后生效，当前测量和工程不会改变。",row.version);
+        #[cfg(feature="official-hot-main")]
+        let hot_supported=!local&&crate::main_hot_official_host::capability(&app,&window);
+        #[cfg(not(feature="official-hot-main"))]
+        let hot_supported=false;
+        if hot_supported {
+            // Exact prior native-approved pending identity: retry from idle
+            // without a second dialog, download or selector mutation.
+            let prior=read(&base)?;
+            if prior.trial&&prior.selected.as_ref().is_some_and(|old|old==&record){
+                drop(_serial);
+                #[cfg(feature="official-hot-main")]
+                {
+                    if crate::main_hot_official_host::schedule(&app,&window,&row.version,&row.sha256)? {
+                        return Ok(json!({"ok":true,"version":row.version,"pendingVersion":row.version,"requiresRestart":false,"hotPending":true,"installationKind":"official-signed"}));
+                    }
+                    return Err("官方插件已暂存；当前主窗口热更新权限已变化，请稍后重试。".into());
+                }
+                #[cfg(not(feature="official-hot-main"))]
+                return Err("官方插件已暂存。".into());
+            }
+        }
+        let review=if hot_supported{format!("已验证 DKTS 官方发布的插件 v{}。当前工作区和仪器空闲时热更新，无需退出主程序；忙碌时延期。",row.version)}
+            else{format!("已验证 DKTS 官方发布的插件 v{}。重启后生效，当前测量和工程不会改变。",row.version)};
         if !app.dialog().message(review).parent(&window).title("安装官方 DKTS 插件更新")
             .kind(MessageDialogKind::Info).buttons(MessageDialogButtons::OkCancel).blocking_show(){
             return Ok(json!({"cancelled":true}));
         }
         native_document(&app,&window,generation)?;
-        let host=app.clone();
-        tauri::async_runtime::spawn_blocking(move||{
-            native_document(&host,&window,generation)?;
-            install(&base,&key,&floor,&row,record,||native_document(&host,&window,generation))
-        }).await.map_err(|_|"不能保存官方插件更新。")?
+        let host=app.clone();let install_window=window.clone();
+        #[cfg(feature="official-hot-main")]
+        let approved=(row.version.clone(),row.sha256.clone());
+        let result=tauri::async_runtime::spawn_blocking(move||{
+            native_document(&host,&install_window,generation)?;
+            install(&base,&key,&floor,&row,record,||native_document(&host,&install_window,generation))
+        }).await.map_err(|_|"不能保存官方插件更新。")??;
+        drop(_serial);
+        #[cfg(feature="official-hot-main")]
+        if hot_supported{
+            if crate::main_hot_official_host::schedule(&app,&window,&approved.0,&approved.1)?{
+                return Ok(json!({"ok":true,"version":approved.0,"pendingVersion":approved.0,"requiresRestart":false,"hotPending":true,"installationKind":"official-signed"}));
+            }
+            return Err("官方插件已暂存；当前主窗口热更新权限已变化，请稍后重试。".into());
+        }
+        Ok(result)
     }
 
     pub(super) async fn install_local(app:AppHandle,window:WebviewWindow,generation:Option<u64>,bytes:Vec<u8>)
@@ -722,6 +774,16 @@ mod signed {
                 }).await.map_err(|_|"不能读取待启用插件版本。")?;
                 let mut result=json!(row);
                 result["pendingVersion"]=json!(pending.unwrap_or_default());
+                #[cfg(feature="official-hot-main")]
+                if let Ok((installed,_))=current_signed_main_identity(&app){
+                    let state=crate::main_hot_official_host::public_status(&app);
+                    let supported=crate::main_hot_official_host::capability(&app,&window)||state.is_some();
+                    if supported{
+                        result["hotUpdate"]=json!(true);result["installedVersion"]=json!(installed);
+                        if let Some(state)=state{result["hotState"]=json!(state.state);result["hotStateVersion"]=json!(state.version);
+                           if let Some(v)=state.pending_version{result["pendingVersion"]=json!(v);}}
+                    }
+                }
                 Ok(result)
             }
             Request::List=>tauri::async_runtime::spawn_blocking(move||verified_session(&app.state::<State>(),&base,&key,&floor,|zip|compatible_top(&app,zip)))

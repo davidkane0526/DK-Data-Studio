@@ -228,7 +228,7 @@ pub async fn lan_web_service(
     lan: State<'_, LanWeb>,
     request: Request,
 ) -> Result<Status, String> {
-    #[cfg(all(windows,feature="top-ci"))]
+    #[cfg(all(windows,any(feature="top-ci",all(target_arch="x86_64",feature="official-hot-main"))))]
     let _connectivity_admission=crate::connectivity_hot_idle::hosted_admit(&window,crate::connectivity_hot_idle::Operation::Other)?;
     local_main(&window)?;
     let mut private_project_link_copied=false;

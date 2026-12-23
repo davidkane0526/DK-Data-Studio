@@ -22,7 +22,7 @@ pub(crate) trait NativeAdmission {
     fn defer(&mut self,old:&MainOwner)->Result<(),String>;
 }
 pub(crate) struct MainCallbacks<S:Selector,A:NativeAdmission>{
-    tx:Transaction,selector:S,admission:A,rights_published:bool,
+    tx:Transaction,selector:S,admission:A,rights_published:bool,publication_prepared:bool,
 }
 impl<S:Selector,A:NativeAdmission>MainCallbacks<S,A>{
     pub(crate) fn new(tx:Transaction,selector:S,admission:A)->Result<Self,String>{
@@ -30,7 +30,7 @@ impl<S:Selector,A:NativeAdmission>MainCallbacks<S,A>{
             !admission.still_held(&tx.journal().old)||!admission.exact_document(&tx.journal().old){
             return Err("Native main owner or signed checkpoint not held".into());
         }
-        Ok(Self{tx,selector,admission,rights_published:false})
+        Ok(Self{tx,selector,admission,rights_published:false,publication_prepared:false})
     }
     pub(crate) fn transaction(&self)->&Transaction{&self.tx}
     pub(crate) fn selector(&self)->&S{&self.selector}
@@ -65,18 +65,26 @@ impl<S:Selector,A:NativeAdmission>MainCallbacks<S,A>{
         let actual=self.selector.publish_selector(&self.tx)?;
         self.tx.selector_published(&actual)
     }
-    pub(crate) fn publication_ack(&mut self,owner:&MainOwner,ticket:&str,checkpoint_receipt:&str)->Result<(),String>{
+    /// Actual native selector and provider handoff, while the OUTER product
+    /// data/device admission remains denied. Product caller must obtain the
+    /// exact private Core publication callback ACK before finish_publication.
+    pub(crate) fn prepare_publication_ack(&mut self,owner:&MainOwner,ticket:&str,checkpoint_receipt:&str)->Result<(),String>{
         let j=self.tx.journal();
-        if !self.admission.exact_document(owner)||!self.admission.can_publish(owner,ticket,checkpoint_receipt){return Err("Native publication authority not attested".into());}
+        if self.publication_prepared||self.rights_published||!self.admission.exact_document(owner)||!self.admission.can_publish(owner,ticket,checkpoint_receipt){return Err("Native publication authority not attested".into());}
         let actual=j.pending.package_digest.clone();
-        // Persist terminal journal BEFORE watermark advance; never advance the
-        // watermark for a failed local publish. The native admission remains
-        // denied until every durable and private identity has been confirmed.
         self.tx.complete_commit(owner,ticket,checkpoint_receipt,&actual)?;
         self.selector.finish(&self.tx)?;
         self.admission.publish(owner,ticket,checkpoint_receipt)?;
+        self.publication_prepared=true;Ok(())
+    }
+    pub(crate) fn finish_publication(&mut self,owner:&MainOwner,ticket:&str,checkpoint_receipt:&str)->Result<(),String>{
+        if !self.publication_prepared||self.rights_published||!self.admission.exact_document(owner){return Err("Native final publication acknowledgement stale".into());}
         self.tx.finish_native_authority(owner,ticket,checkpoint_receipt)?;
         self.rights_published=true;Ok(())
+    }
+    pub(crate) fn publication_ack(&mut self,owner:&MainOwner,ticket:&str,checkpoint_receipt:&str)->Result<(),String>{
+        self.prepare_publication_ack(owner,ticket,checkpoint_receipt)?;
+        self.finish_publication(owner,ticket,checkpoint_receipt)
     }
     pub(crate) fn defer(&mut self,old:&MainOwner,checkpoint_receipt:&str)->Result<(),String>{
         let j=self.tx.journal();if &j.old!=old||j.checkpoint_receipt!=checkpoint_receipt||!self.admission.still_held(old)||!self.admission.exact_document(old){return Err("Native original owner is no longer current".into());}
@@ -104,14 +112,17 @@ impl<S:Selector,A:NativeAdmission>MainCallbacks<S,A>{
         let j=self.tx.journal();if !self.admission.still_held(&j.old)||!self.admission.exact_document(owner){return Err("Native original-version local commit stale".into());}
         let selected=j.old_package_digest.clone();self.tx.rollback_local_commit(owner,ticket,checkpoint_receipt,&selected)
     }
-    pub(crate) fn rollback_publication_ack(&mut self,owner:&MainOwner,ticket:&str,checkpoint_receipt:&str)->Result<(),String>{
-        if !self.admission.exact_document(owner)||!self.admission.can_publish(owner,ticket,checkpoint_receipt){return Err("Native rollback publication not attested".into());}
+    pub(crate) fn prepare_rollback_publication_ack(&mut self,owner:&MainOwner,ticket:&str,checkpoint_receipt:&str)->Result<(),String>{
+        if self.publication_prepared||self.rights_published||!self.admission.exact_document(owner)||!self.admission.can_publish(owner,ticket,checkpoint_receipt){return Err("Native rollback publication not attested".into());}
         let selected=self.tx.journal().old_package_digest.clone();
         self.tx.complete_rollback(owner,ticket,checkpoint_receipt,&selected)?;
         self.selector.finish_rollback(&self.tx)?;
         self.admission.publish(owner,ticket,checkpoint_receipt)?;
-        self.tx.finish_native_authority(owner,ticket,checkpoint_receipt)?;
-        self.rights_published=true;Ok(())
+        self.publication_prepared=true;Ok(())
+    }
+    pub(crate) fn rollback_publication_ack(&mut self,owner:&MainOwner,ticket:&str,checkpoint_receipt:&str)->Result<(),String>{
+        self.prepare_rollback_publication_ack(owner,ticket,checkpoint_receipt)?;
+        self.finish_publication(owner,ticket,checkpoint_receipt)
     }
 }
 
@@ -188,4 +199,16 @@ fn reach_reload(c:&mut MainCallbacks<S,A>)->MainOwner{
  let dir=tempfile::tempdir().unwrap();let mut c=session(dir.path());let old=c.admission.old.clone();
  c.defer(&old,"checkpoint").unwrap();assert!(!c.rights_published());assert_eq!(*c.admission.log.borrow(),vec!["defer-selector","defer-owner"]);
 }
+#[test]fn product_local_ui_ack_split_never_marks_native_authority_before_exact_callback(){
+ let dir=tempfile::tempdir().unwrap();let mut c=session(dir.path());let new=reach_reload(&mut c);
+ c.ready(receipt(&c,new.clone(),false)).unwrap();let ticket=c.tx.journal().ticket.clone();c.local_commit_ack(&new,&ticket,"checkpoint").unwrap();
+ c.admission.can_publish=true;c.prepare_publication_ack(&new,&ticket,"checkpoint").unwrap();
+ assert!(!c.rights_published());assert!(!c.tx.journal().native_authority_published);assert_eq!(c.tx.journal().phase,Phase::Committed);
+ // Process interruption or failed local UI callback is still recoverable.
+ let journal=Transaction::interrupted(dir.path()).unwrap().unwrap();assert_eq!(journal.journal().ticket,ticket);assert!(!journal.journal().native_authority_published);drop(journal);
+ assert!(c.finish_publication(&new,"wrong","checkpoint").is_err());assert!(c.finish_publication(&new,&ticket,"wrong").is_err());assert!(!c.rights_published());
+ c.finish_publication(&new,&ticket,"checkpoint").unwrap();assert!(c.rights_published());assert!(c.tx.journal().native_authority_published);
+ assert!(Transaction::interrupted(dir.path()).unwrap().is_none());
+}
+
 }

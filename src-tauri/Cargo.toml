@@ -55,3 +55,5 @@ top-ci = ["experimental-top", "windows/Win32_UI_Input_KeyboardAndMouse"]
 dkts-shadow-ci = ["experimental-top"]
 
 preview-updater = ["dep:tauri-plugin-updater", "dep:updater-http", "dep:minisign-verify"]
+# Opt-in signed official DKTS product hot-update transport; not a default.
+official-hot-main = ["preview-updater"]

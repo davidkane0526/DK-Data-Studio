@@ -31,7 +31,7 @@ pub async fn mcp_bind(
     window: WebviewWindow,
     host: State<'_, McpHost>,
 ) -> Result<Status, String> {
-    #[cfg(all(windows,feature="top-ci"))]
+    #[cfg(all(windows,any(feature="top-ci",all(target_arch="x86_64",feature="official-hot-main"))))]
     let _connectivity_admission=crate::connectivity_hot_idle::hosted_admit(&window,crate::connectivity_hot_idle::Operation::McpRequest)?;
     let path = config_path(&app, &window)?;
     host.attach()?;
@@ -64,7 +64,7 @@ pub async fn mcp_start(
     token: String,
     remote_url: Option<String>,
 ) -> Result<Status, String> {
-    #[cfg(all(windows,feature="top-ci"))]
+    #[cfg(all(windows,any(feature="top-ci",all(target_arch="x86_64",feature="official-hot-main"))))]
     let _connectivity_admission=crate::connectivity_hot_idle::hosted_admit(&window,crate::connectivity_hot_idle::Operation::McpRequest)?;
     host.start(&config_path(&app, &window)?, &token, remote_url.as_deref())
         .await
@@ -76,7 +76,7 @@ pub async fn mcp_stop(
     window: WebviewWindow,
     host: State<'_, McpHost>,
 ) -> Result<Status, String> {
-    #[cfg(all(windows,feature="top-ci"))]
+    #[cfg(all(windows,any(feature="top-ci",all(target_arch="x86_64",feature="official-hot-main"))))]
     let _connectivity_admission=crate::connectivity_hot_idle::hosted_admit(&window,crate::connectivity_hot_idle::Operation::McpRequest)?;
     host.stop(&config_path(&app, &window)?).await
 }
@@ -87,7 +87,7 @@ pub async fn mcp_claim(
     host: State<'_, McpHost>,
     id: String,
 ) -> Result<bool, String> {
-    #[cfg(all(windows,feature="top-ci"))]
+    #[cfg(all(windows,any(feature="top-ci",all(target_arch="x86_64",feature="official-hot-main"))))]
     let _connectivity_admission=crate::connectivity_hot_idle::hosted_admit(&window,crate::connectivity_hot_idle::Operation::McpRequest)?;
     crate::local_main(&window)?;
     Ok(host.claim(&id))
@@ -100,7 +100,7 @@ pub async fn mcp_respond(
     id: String,
     value: Option<Value>,
 ) -> Result<bool, String> {
-    #[cfg(all(windows,feature="top-ci"))]
+    #[cfg(all(windows,any(feature="top-ci",all(target_arch="x86_64",feature="official-hot-main"))))]
     let _connectivity_admission=crate::connectivity_hot_idle::hosted_admit(&window,crate::connectivity_hot_idle::Operation::McpRequest)?;
     crate::local_main(&window)?;
     let reply = value
@@ -118,7 +118,7 @@ pub async fn mcp_fixture_probe(
     host: State<'_, McpHost>,
     probe: String,
 ) -> Result<Value, String> {
-    #[cfg(all(windows,feature="top-ci"))]
+    #[cfg(all(windows,any(feature="top-ci",all(target_arch="x86_64",feature="official-hot-main"))))]
     let _connectivity_admission=crate::connectivity_hot_idle::hosted_admit(&window,crate::connectivity_hot_idle::Operation::McpRequest)?;
     let path = config_path(&app, &window)?;
     if !cfg!(feature = "top-ci") {

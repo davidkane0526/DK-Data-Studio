@@ -9,10 +9,13 @@ const root=path.resolve(__dirname,'..'),dist=path.join(root,'dist'),out=path.joi
 const minimalMainHot=process.env.DKDS_MAIN_HOT_FIXTURE_MINIMAL==='1';
 const mainHotConnectivity=process.env.DKDS_MAIN_HOT_CONNECTIVITY_PROOF==='1';
 const signedMainHot=process.env.DKDS_MAIN_HOT_SIGNED_PROOF==='1';
+const officialMainHot=process.env.DKDS_TAURI_OFFICIAL_HOT_MAIN==='1';
+if(officialMainHot&&minimalMainHot)throw Error('Product official hot-update renderer cannot use a minimal fixture catalog');
 if(signedMainHot&&(!minimalMainHot||!mainHotConnectivity))throw Error('Signed main proof needs isolated actual offline provider fixture');
 if(mainHotConnectivity&&!minimalMainHot)throw Error('Connectivity proof requires isolated minimal main fixture');
 if(minimalMainHot&&(process.platform!=='win32'||process.env.GITHUB_ACTIONS!=='true'||process.env.RUNNER_ENVIRONMENT!=='github-hosted'||process.env.DKDS_TAURI_TOP_PREVIEW!=='1'))throw Error('Main hot fixture requires isolated hosted Windows TOP build');
 const mainHotBridge=path.join(root,'src/core/host/tauri-main-hot-update-host.js');
+const officialMainBridge=path.join(root,'src/core/host/tauri-main-hot-official-host.js');
 if(fs.existsSync(dist)&&fs.lstatSync(dist).isSymbolicLink())throw Error('Refusing a symbolic-link build directory.');
 if(fs.existsSync(out)&&fs.lstatSync(out).isSymbolicLink())throw Error('Refusing a symbolic-link renderer output.');
 const prep=spawnSync(process.execPath,[path.join(__dirname,'prepare-dev-start.js')],{cwd:root,stdio:'inherit'});
@@ -31,7 +34,7 @@ try{
   // The native shell embeds the ZIP. The renderer must not ship a second,
   // browser-downloadable copy as an accidental fallback.
   for(const folder of ['src','assets'])fs.cpSync(path.join(root,folder),path.join(temp,folder),{
-    recursive:true,filter:source=>source!==sdkArchive&&(minimalMainHot||source!==mainHotBridge)
+    recursive:true,filter:source=>source!==sdkArchive&&(minimalMainHot||source!==mainHotBridge)&&(officialMainHot||source!==officialMainBridge)
   });
   // The main renderer imports only these distributable SDK runtime contracts.
   // Do not serve the SDK authoring tools, schemas or source templates as web assets.
@@ -79,6 +82,11 @@ try{
       markup=markup.replace(anchor,anchor+'\n  <script src="core/host/tauri-js-authoring-codec.js"></script>\n  <script src="core/host/tauri-js-authoring-ui.js"></script>');
       markup=markup.replace('</head>',hints+'\n</head>').replace('<script src="core/host/tauri-lan-web-host.js"></script>','<script src="core/host/tauri-lan-qr.js"></script>\n  $&');
     }
+    if(entry==='src/index.html'&&officialMainHot){
+      const anchor='<script src="core/host/tauri-plugin-stage-host.js"></script>';
+      if(!markup.includes(anchor)||!fs.statSync(path.join(temp,'src/core/host/tauri-main-hot-official-host.js')).isFile())throw Error('Missing official native main product bridge.');
+      markup=markup.replace(anchor,anchor+'\n  <script src="core/host/tauri-main-hot-official-host.js"></script>');
+    }
     if(entry==='src/index.html'&&minimalMainHot){
       const anchor='<script src="core/host/tauri-plugin-stage-host.js"></script>';
       if(!markup.includes(anchor)||!fs.statSync(path.join(temp,'src/core/host/tauri-main-hot-update-host.js')).isFile())throw Error('Missing isolated main fixture bridge.');
@@ -105,12 +113,12 @@ try{
       // command validates the actual current window/document/ticket.
       const target=path.join(temp,'src/core/host/tauri-plugin-stage-host.js');
       let source=fs.readFileSync(target,'utf8');
-      const first='  async function listOfficial(){\n    for';
-      const second="preflight,loadScript,list:()=>invoke('plugin_zip_list')";
+      const first='  async function listOfficial(){\n';
+      const second="preflight,loadScript,list:listExternal";
       if(source.split(first).length!==2||source.split(second).length!==2)throw Error('Hosted signed catalog seam changed');
       const scope="const c=win.DKDSTauriMainHotUpdateHost?.currentMainHotUpdateCandidate?.();";
       const active="['restore','rollback'].includes(c?.phase)";
-      source=source.replace(first,"  async function listOfficial(){\n    "+scope+"if("+active+")return rememberOfficial(await invoke('main_hot_product_rpc',{op:'catalog',request:{owner:c.owner}}));\n    for");
+      source=source.replace(first,"  async function listOfficial(){\n    "+scope+"if("+active+")return rememberOfficial(await invoke('main_hot_product_rpc',{op:'catalog',request:{owner:c.owner}}));\n");
       source=source.replace(second,"preflight,loadScript,list:()=>{"+scope+"return "+active+"?invoke('main_hot_product_rpc',{op:'external-catalog',request:{owner:c.owner}}):invoke('plugin_zip_list');}");
       fs.writeFileSync(target,source,'utf8');
     }

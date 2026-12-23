@@ -24,6 +24,13 @@ impl MainHotRecoverySelector{
     pub(crate) fn open(app:&AppHandle)->Result<Option<Self>,String>{
         let (base,key,floor)=configured(app)?;
         let journal_root=crate::plugin_stage_ipc::installed_dir(app)?;
+        // A fresh ordinary product has never created a transaction root.
+        // Missing is no interruption; an existing malformed/link root is
+        // still fail-closed, never silently opened as an empty workspace.
+        match fs::symlink_metadata(&journal_root){
+            Err(e) if e.kind()==ErrorKind::NotFound=>return Ok(None),
+            Err(e)=>return Err(e.to_string()),Ok(_)=>(),
+        }
         let Some(tx)=crate::main_hot_transaction::Transaction::interrupted(&journal_root)?else{return Ok(None)};
         let j=tx.journal();
         if j.old.plugin_id!=ID||j.old.activity_id!=ACTIVITY||j.signed_selector.is_none(){

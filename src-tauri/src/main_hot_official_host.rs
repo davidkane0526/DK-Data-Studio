@@ -1,0 +1,209 @@
+//! Native official DKTS main hot-update coordinator. Opt-in signed Windows
+//! product feature; no hosted simulator, test marker, arbitrary URL, shell,
+//! hardware probe or local package-path authority. Actual signed installer
+//! must queue an approved exact package, Core must locally preflight BEFORE
+//! this coordinator can reserve native resources.
+use crate::{connectivity_hot_idle::{self as connectivity,Gate,Witness},main_hot_callbacks::{MainCallbacks,NativeAdmission},
+ main_hot_native_documents::{NativeDocuments,OfflineAdmission},main_hot_connected_admission::{ConnectedAdmission,RuntimeAccess},
+ main_hot_transaction::{MainOwner,Pending,Phase,ReadyReceipt,ProviderReady,Transaction,WorkspaceSnapshot},
+ main_hot_official_scope::{QueryBroker,Selected,CoreScope,SupportResult},main_hot_live_owner::SourceScope,
+ main_hot_status::{MainHotStatus,Approval,Reason,PublicStatus},tcp_runtime::{TcpRuntime,ExistingLease},
+ tcp_existing_hot_receipts::ExistingReceiptPair,tcp_hot_wire::{NativeGrant,Witness as TargetWitness,ProviderWitness},
+ official_dkts_plugin::{MainHotPin,SignedMainSelector,MainHotRecoverySelector,pin_main_hot,verify_main_hot_pin}};
+use serde_json::{Value,json};
+use std::{path::PathBuf,sync::{Mutex,atomic::{AtomicBool,Ordering}}};
+use tauri::{AppHandle,Manager,Emitter,WebviewWindow,WebviewWindowBuilder,WebviewUrl,webview::NewWindowResponse};
+const APP:&str="studio.dk.test.tauripreview";const ID:&str="com.dkts.keithley-4200";const ACTIVITY:&str="dkts-keithley-4200";const PREFIX:&str="dkds-main-hot-preview-";
+type Probe=Box<dyn Fn()->Result<connectivity::Counts,String>+Send+Sync>;
+struct RuntimeHandle(AppHandle);
+impl RuntimeAccess for RuntimeHandle{fn with<T>(&self,cb:impl FnOnce(&TcpRuntime)->T)->T{cb(self.0.state::<TcpRuntime>().inner())}}
+type Connected=ConnectedAdmission<RuntimeHandle,Probe>;
+enum Admission{Offline(OfflineAdmission<Probe>),Connected(Connected)}
+impl NativeAdmission for Admission{
+ fn still_held(&self,o:&MainOwner)->bool{match self{Self::Offline(a)=>a.still_held(o),Self::Connected(a)=>a.still_held(o)}}
+ fn exact_document(&self,o:&MainOwner)->bool{match self{Self::Offline(a)=>a.exact_document(o),Self::Connected(a)=>a.exact_document(o)}}
+ fn accepts_provider_ready(&self,r:&ReadyReceipt)->bool{match self{Self::Offline(a)=>a.accepts_provider_ready(r),Self::Connected(a)=>a.accepts_provider_ready(r)}}
+ fn can_publish(&self,o:&MainOwner,t:&str,c:&str)->bool{match self{Self::Offline(a)=>a.can_publish(o,t,c),Self::Connected(a)=>a.can_publish(o,t,c)}}
+ fn publish(&mut self,o:&MainOwner,t:&str,c:&str)->Result<(),String>{match self{Self::Offline(a)=>a.publish(o,t,c),Self::Connected(a)=>a.publish(o,t,c)}}
+ fn defer(&mut self,o:&MainOwner)->Result<(),String>{match self{Self::Offline(a)=>a.defer(o),Self::Connected(a)=>a.defer(o)}}
+}
+type Callback=MainCallbacks<SignedMainSelector,Admission>;
+#[derive(Clone)]
+struct Queued{token:String,approval:Approval,source:SourceScope}
+struct Source{queued:Queued,pin:MainHotPin,docs:NativeDocuments,witness:Option<Witness>,lease:Option<ExistingLease>,pair:Option<ExistingReceiptPair>}
+impl Source{
+ fn owner(&self)->&MainOwner{&self.queued.approval.owner}
+ fn witness(&self)->Result<&Witness,String>{self.witness.as_ref().ok_or("Native hot source not reserved".into())}
+ fn verified(&self,app:&AppHandle)->bool{let Ok(w)=self.witness()else{return false};match self.lease.as_ref(){Some(l)=>app.state::<Gate>().verify_connected(w,app.state::<TcpRuntime>().inner(),l,||connectivity::hosted_snapshot(app)),None=>app.state::<Gate>().verify_idle(w,||connectivity::hosted_snapshot(app))}}
+ fn abort(&self,app:&AppHandle)->Result<(),String>{let w=self.witness()?;match self.lease.as_ref(){Some(l)=>app.state::<Gate>().abort_connected(w,app.state::<TcpRuntime>().inner(),l),None=>app.state::<Gate>().abort(w)}}
+}
+struct Active{approval:Approval,source_token:String,witness:Witness,callbacks:Callback,docs:NativeDocuments,old:MainOwner,preview:MainOwner,next:MainOwner,rollback:Option<MainOwner>,label:String,generation:u64,preview_started:bool,nonce:Option<String>,failed:bool}
+struct Recovery{selector:MainHotRecoverySelector,owner:MainOwner,ticket:String,witness:Witness,generation:Option<u64>,publish_pending:Option<String>}
+#[derive(Default)]
+struct Inner{query:QueryBroker,status:MainHotStatus,queued:Option<Queued>,source:Option<Source>,active:Option<Active>,recovery:Option<Recovery>,recovery_failed:bool,retiring:Option<MainOwner>}
+#[derive(Default)]
+pub(crate) struct Host{row:Mutex<Inner>,denied:AtomicBool}
+pub(crate) fn enabled(app:&AppHandle)->bool{
+    #[cfg(feature="top-ci")]
+    if crate::main_hot_product_fixture::selected()||crate::main_hot_fixture::selected(){return false;}
+    app.config().identifier==APP&&crate::preview_update::ui_hot_key(app).is_some()
+}
+fn state(app:&AppHandle)->tauri::State<'_,Host>{app.state::<Host>()}
+fn error(e:impl std::fmt::Display)->String{e.to_string()}
+fn token()->Result<String,String>{let mut b=[0u8;24];getrandom::fill(&mut b).map_err(|_|"Native official owner nonce unavailable")?;Ok(b.iter().map(|x|format!("{x:02x}")).collect())}
+fn fresh(old:&MainOwner,v:&str)->Result<MainOwner,String>{let mut o=old.clone();o.version=v.into();o.session_id=token()?;o.document_generation=token()?;Ok(o)}
+fn generation(app:&AppHandle)->Result<u64,String>{crate::preview_update::host_document_generation(app).ok_or("Native main document not ready".into())}
+fn selected(app:&AppHandle)->Result<Selected,String>{let(v,d)=crate::official_dkts_plugin::current_signed_main_identity(app)?;Ok(Selected{version:v,digest:d})}
+fn normal_url(w:&WebviewWindow)->Result<String,String>{
+ let u=w.url().map_err(error)?;
+ if w.label()!="main"||u.query().is_some()||u.fragment().is_some()||u.port().is_some()||!u.username().is_empty()||u.password().is_some()||u.path()!="/src/index.html"||
+ !matches!((u.scheme(),u.host_str()),("tauri",Some("localhost"))|("http"|"https",Some("tauri.localhost"))){return Err("Native official main document refused".into());}Ok(u.to_string())
+}
+fn scoped_window(app:&AppHandle,w:&WebviewWindow)->Result<(),String>{
+ if !enabled(app){return Err("Official native hot update disabled".into());}let u=w.url().map_err(error)?;
+ if u.path()!="/src/index.html"||u.fragment().is_some()||u.port().is_some()||!u.username().is_empty()||u.password().is_some()||
+ !matches!((u.scheme(),u.host_str()),("tauri",Some("localhost"))|("http"|"https",Some("tauri.localhost")))||
+ (w.label()!="main"&&!w.label().starts_with(PREFIX)){return Err("Native official hot document refused".into());}Ok(())
+}
+fn root(app:&AppHandle)->Result<PathBuf,String>{crate::plugin_stage_ipc::installed_dir(app)}
+fn external_empty(app:&AppHandle)->Result<bool,String>{
+ let known=include_str!(concat!(env!("OUT_DIR"),"/tauri-builtin-plugin-ids.txt")).lines().map(str::to_owned).collect::<std::collections::BTreeSet<_>>();
+ let rows=app.state::<crate::plugin_install::InstalledPlugins>().list(&root(app)?,&known)?;
+ Ok(rows.packages.is_empty()&&rows.errors.is_empty())
+}
+fn emit_status(app:&AppHandle,view:&PublicStatus){let _=app.emit_to("main","plugin:official-hot-status",view);}
+fn provider()->connectivity::Provider{connectivity::Provider{plugin_id:"builtin.connectivity-center".into(),version:"1.2.12".into()}}
+fn unknown_resources(app:&AppHandle)->bool{connectivity::hosted_snapshot(app).is_err()}
+pub(crate) fn rights_denied(app:&AppHandle,w:&WebviewWindow)->bool{
+ enabled(app)&&(w.label().starts_with(PREFIX)||w.label()=="main"&&state(app).denied.load(Ordering::Acquire))
+}
+/// Native official Check only, after private Core query confirmation.
+pub(crate) fn capability(app:&AppHandle,w:&WebviewWindow)->bool{
+ if !enabled(app)||rights_denied(app,w){return false;}
+ let Ok(url)=normal_url(w)else{return false};let Ok(g)=generation(app)else{return false};let Ok(selected)=selected(app)else{return false};
+ state(app).row.lock().is_ok_and(|r|r.queued.is_none()&&r.source.is_none()&&r.active.is_none()&&r.recovery.is_none()&&!r.recovery_failed&&r.query.read(g,&url,&selected).is_some_and(|s|s.result.supported))
+}
+pub(crate) fn public_status(app:&AppHandle)->Option<PublicStatus>{if !enabled(app){return None;}state(app).row.lock().ok()?.status.read()}
+/// Invoked solely by successful existing native signed Install, not renderer
+/// IPC. The authorized exact pending archive remains staged until Core idle.
+pub(crate) fn schedule(app:&AppHandle,w:&WebviewWindow,v:&str,digest:&str)->Result<bool,String>{
+ if !capability(app,w){return Ok(false);}
+ let url=normal_url(w)?;let g=generation(app)?;let selected=selected(app)?;let state=state(app);
+ let queued={
+   let mut row=state.row.lock().map_err(|_|"Native official hot state unavailable")?;
+   if row.queued.is_some()||row.source.is_some()||row.active.is_some(){return Ok(false);}
+   let support=row.query.consume(g,&url,&selected)?;
+   let approval=Approval{owner:support.source.owner.clone(),native_generation:g,old_digest:selected.digest,version:v.into(),package_digest:digest.into()};
+   let view=row.status.stage(approval.clone())?;
+   let queued=Queued{token:token()?,approval,source:support.source};row.queued=Some(queued.clone());(queued,view)
+ };
+ emit_status(app,&queued.1);
+ let w=w.clone();let nonce=queued.0.token;
+ // The signed Install Promise returns first. Actual local preflight is still
+ // mandatory and may defer if a UI callback or measurement remains active.
+ tauri::async_runtime::spawn(async move{tokio::time::sleep(std::time::Duration::from_millis(120)).await;
+    // Native eval receives the opaque one-use token in the already-loaded
+    // frozen product bridge closure, not a public renderer event payload.
+    if normal_url(&w).is_ok(){
+       let token=serde_json::to_string(&nonce).unwrap_or_default();
+       if !token.is_empty(){let _=w.eval(format!("window.DKDSTauriMainHotUpdateHost?.acceptNativeApply({token});"));}
+    }});
+ Ok(true)
+}
+fn exact(a:&Active,w:&WebviewWindow,o:&MainOwner)->bool{
+ if w.label()==a.label{return a.preview_started&&a.docs.scope(&a.label,1,o);}
+ if w.label()!="main"{return false;}
+ let Ok(url)=w.url()else{return false};
+ let query=a.nonce.as_ref().map(|n|format!("dkdsMainHot={n}"));
+ if url.query()!=query.as_deref()||generation(w.app_handle()).ok().is_some_and(|g|g!=a.generation){return false;}
+ a.docs.scope("main",a.generation,o)
+}
+fn descriptor(a:&Active,owner:&MainOwner,phase:&str)->Result<Value,String>{
+ let j=a.callbacks.transaction().journal();let mut value=if phase=="rollback"{
+   json!({"kind":"main-workspace","phase":phase,"ticket":j.rollback_ticket,"rollbackOfTicket":j.ticket,"owner":owner,"previousOwner":j.old,
+   "pending":{"version":j.old.version,"packageDigest":j.old_package_digest},"checkpoint":{"owner":j.old,"oldPackageDigest":j.old_package_digest,
+   "leaseId":j.lease_id,"receipt":j.checkpoint_receipt,"digest":j.checkpoint_digest,"snapshot":a.callbacks.transaction().checkpoint()}})
+ }else{json!({"kind":"main-workspace","phase":phase,"ticket":j.ticket,"owner":owner,"previousOwner":j.old,"pending":j.pending,
+    "checkpoint":{"owner":j.old,"leaseId":j.lease_id,"receipt":j.checkpoint_receipt,"digest":j.checkpoint_digest,"snapshot":a.callbacks.transaction().checkpoint()}})};
+ if phase!="preview"{if let Admission::Connected(admission)=a.callbacks.admission(){
+   let p=admission.candidate(owner).ok_or("Native connected candidate receipt unavailable")?;
+   value["connectionLeaseId"]=json!(p.target.lease_id);value["connectivityLeaseId"]=json!(p.provider.lease_id);
+   value["privateConnectionReceipt"]=json!(p.target);value["privateConnectivityReceipt"]=json!(p.provider);
+ }}
+ Ok(value)
+}
+fn args(request:&Value)->Result<(MainOwner,String,String),String>{
+ Ok((serde_json::from_value(request["owner"].clone()).map_err(error)?,request["ticket"].as_str().ok_or("Native hot ticket missing")?.into(),
+ request["checkpointReceipt"].as_str().ok_or("Native checkpoint receipt missing")?.into()))
+}
+fn recovery_exact(r:&Recovery,w:&WebviewWindow,owner:&MainOwner)->bool{
+ &r.owner==owner&&normal_url(w).is_ok()&&r.generation.is_none_or(|g|generation(w.app_handle()).ok()==Some(g))
+}
+/// Actual native page-start observer. true means the native existing socket
+/// is still privately held and may not be closed by generic navigation.
+pub(crate) fn page_started(app:&AppHandle,label:&str,url:&tauri::Url)->bool{
+ if !enabled(app){return false;}
+ let host=state(app);let Ok(mut row)=host.row.lock()else{return false};
+ if let Some(a)=row.active.as_mut(){
+   if label==a.label{if a.docs.preview_started(label,url.as_str(),1,true).is_ok(){a.preview_started=true;}else{a.failed=true;}return false;}
+   if label!="main"{return false;}
+   let preserve=matches!(a.callbacks.admission(),Admission::Connected(_));
+   let result=(||{
+      let g=a.generation.checked_add(1).ok_or("Native document generation exhausted")?;
+      let(owner,rollback)=a.docs.main_started(url.as_str(),g)?;
+      let nonce=url.query_pairs().find(|(k,_)|k=="dkdsMainHot").map(|(_,v)|v.into_owned()).ok_or("Native hot navigation nonce absent")?;
+      if rollback{
+         let ticket=a.callbacks.transaction().journal().rollback_ticket.clone().ok_or("Native rollback ticket absent")?;
+         if let Admission::Connected(c)=a.callbacks.admission_mut(){c.observe_rollback(owner.clone(),&ticket)?;}
+         a.callbacks.observe_rollback(&nonce,&a.next,owner)?;
+      }else{
+         let ticket=a.callbacks.transaction().journal().ticket.clone();
+         if let Admission::Connected(c)=a.callbacks.admission_mut(){c.observe(&owner,&ticket,&nonce)?;}
+         a.callbacks.observe_reload(&nonce,&a.old,owner)?;
+      }
+      a.generation=g;a.nonce=Some(nonce);Ok::<(),String>(())
+   })();
+   if result.is_err(){
+      // Unknown document cannot act. Keep any already-held idle socket
+      // reserved rather than silently disconnect it; require reconciliation.
+      a.failed=true;a.docs.revoke();let approval=a.approval.clone();let _=row.status.reconcile(&approval).map(|v|emit_status(app,&v));
+   }
+   return preserve;
+ }
+ if label!="main"{return false;}
+ if row.source.as_ref().is_some_and(|s|s.witness.is_none()){row.source.take();}
+ if row.source.is_some()||row.recovery.is_some(){
+    host.denied.store(true,Ordering::Release);row.recovery_failed=true;row.query.invalidate_queries();return row.source.as_ref().is_some_and(|s|s.lease.is_some());
+ }
+ if let Some(q)=row.queued.take(){let _=row.status.defer(&q.approval,Reason::OwnerChanged).map(|v|emit_status(app,&v));}
+ let next=row.query.live.current_generation().unwrap_or(0).saturating_add(1);
+ if let Ok(old)=row.query.ordinary_started(next){row.retiring=old;}
+ // On a fresh process, automatically inspect the native signed interruption
+ // journal before ordinary Core startup. No socket from an old process is
+ // inherited and no device reconnect is attempted.
+ if row.query.live.current_generation().is_none()&&row.retiring.is_none()&&!row.recovery_failed{
+   match MainHotRecoverySelector::open(app){
+    Ok(None)=>(),
+    Ok(Some(mut selector))=>{
+      host.denied.store(true,Ordering::Release);
+      let result=(||{let old=selector.original().clone();let owner=fresh(&old,&old.version)?;let ticket=selector.arm(owner.clone())?;
+        let w=match app.state::<Gate>().reserve(&owner,&provider(),||connectivity::hosted_snapshot(app))?{connectivity::Reservation::Ready(w)=>w,_=>return Err("Native recovery resources not idle".into())};
+        selector.install_original(app,&owner,&ticket)?;Ok(Recovery{selector,owner,ticket,witness:w,generation:None,publish_pending:None})
+      })();
+      match result{Ok(r)=>row.recovery=Some(r),Err(_)=>row.recovery_failed=true}
+    },
+    Err(_)=>{host.denied.store(true,Ordering::Release);row.recovery_failed=true;}
+   }
+ }
+ false
+}
+/// Call AFTER existing normal navigation cleanup and actual delegate
+/// PageLoad finished. No generic session termination is performed here.
+pub(crate) fn navigation_finished(app:&AppHandle){
+ if !enabled(app){return;}let host=state(app);let Ok(mut row)=host.row.lock()else{return};
+ if let Some(old)=row.retiring.as_ref(){
+   if app.state::<Gate>().retire_live_document(old,||connectivity::hosted_snapshot(app)).unwrap_or(false){row.retiring=None;}
+ }
+}
+
+include!("main_hot_official_rpc.rs");

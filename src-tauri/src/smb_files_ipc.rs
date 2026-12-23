@@ -266,7 +266,7 @@ pub async fn smb_pick_folder(
     window: WebviewWindow,
     smb: State<'_, SmbFiles>,
 ) -> Result<Option<Chosen>> {
-    #[cfg(all(windows,feature="top-ci"))]
+    #[cfg(all(windows,any(feature="top-ci",all(target_arch="x86_64",feature="official-hot-main"))))]
     let _connectivity_admission=crate::connectivity_hot_idle::hosted_admit(&window,crate::connectivity_hot_idle::Operation::Smb)?;
     local_main(&window)?;
     if !cfg!(windows) {
@@ -297,7 +297,7 @@ pub async fn smb_list_folder(
     smb: State<'_, SmbFiles>,
     path: String,
 ) -> Result<Vec<Entry>> {
-    #[cfg(all(windows,feature="top-ci"))]
+    #[cfg(all(windows,any(feature="top-ci",all(target_arch="x86_64",feature="official-hot-main"))))]
     let _connectivity_admission=crate::connectivity_hot_idle::hosted_admit(&window,crate::connectivity_hot_idle::Operation::Smb)?;
     local_main(&window)?;
     let guard = smb.start()?;
@@ -318,7 +318,7 @@ pub async fn smb_read_files(
     smb: State<'_, SmbFiles>,
     paths: Vec<String>,
 ) -> Result<Vec<RemoteFile>> {
-    #[cfg(all(windows,feature="top-ci"))]
+    #[cfg(all(windows,any(feature="top-ci",all(target_arch="x86_64",feature="official-hot-main"))))]
     let _connectivity_admission=crate::connectivity_hot_idle::hosted_admit(&window,crate::connectivity_hot_idle::Operation::Smb)?;
     local_main(&window)?;
     let guard = smb.start()?;

@@ -86,6 +86,10 @@ mod tcp_existing_hot_receipts;
 mod tcp_hot_wire;
 #[cfg(any(test,all(windows,target_arch="x86_64",feature="preview-updater")))]
 mod main_hot_status;
+#[cfg(all(windows,target_arch="x86_64",feature="official-hot-main"))]
+mod main_hot_official_scope;
+#[cfg(all(windows,target_arch="x86_64",feature="official-hot-main"))]
+mod main_hot_official_host;
 mod main_hot_product_fixture;
 mod main_hot_fixture;
 mod activity_windows;
@@ -142,12 +146,21 @@ struct SaveRequest {
     content: String,
 }
 
+#[tauri::command]
+async fn official_main_hot_rpc(app:AppHandle,window:WebviewWindow,operation:String,request:serde_json::Value)->Result<serde_json::Value,String>{
+    #[cfg(all(windows,target_arch="x86_64",feature="official-hot-main"))]
+    return main_hot_official_host::rpc(app,window,operation,request).await;
+    #[cfg(not(all(windows,target_arch="x86_64",feature="official-hot-main")))]
+    {let _=(app,window,operation,request);Err("Official native hot update disabled".into())}
+}
 fn local_main(window: &WebviewWindow) -> Result<(), String> {
     let url = window.url().map_err(|e| e.to_string())?;
     let local = matches!((url.scheme(), url.host_str()), ("tauri", Some("localhost")) | ("http" | "https", Some("tauri.localhost")));
     if window.label() != "main" || !local || url.path() != "/src/index.html" {
         return Err("Project access is limited to the bundled main window.".into());
     }
+    #[cfg(all(windows,target_arch="x86_64",feature="official-hot-main"))]
+    if main_hot_official_host::rights_denied(window.app_handle(),window){return Err("Main hot staged or preview owner has no native data/device rights".into());}
     #[cfg(all(windows,feature="top-ci"))]
     if main_hot_fixture::rights_denied(window.app_handle(),window){return Err("Main hot staged or preview owner has no native data/device rights".into());}
     #[cfg(all(windows,target_arch="x86_64",feature="top-ci",feature="preview-updater"))]
@@ -263,6 +276,8 @@ fn main() {
     let builder = tauri::Builder::default();
     #[cfg(all(windows,any(feature="top-ci",all(target_arch="x86_64",feature="preview-updater"))))]
     let builder = builder.manage(connectivity_hot_idle::Gate::default());
+    #[cfg(all(windows,target_arch="x86_64",feature="official-hot-main"))]
+    let builder=builder.manage(main_hot_official_host::Host::default());
     #[cfg(all(windows,target_arch="x86_64",feature="top-ci",feature="preview-updater"))]
     let builder = builder.manage(main_hot_product_fixture::Host::default());
     #[cfg(all(windows, target_arch = "x86_64", feature = "preview-updater"))]
@@ -372,6 +387,10 @@ fn main() {
         .manage(tcp_runtime::TcpRuntime::default())
         .manage(close_ipc::PendingWindowClose::default())
         .on_page_load(|webview, payload| {
+            #[cfg(all(windows,target_arch="x86_64",feature="official-hot-main"))]
+            let keep_product_socket=if matches!(payload.event(),tauri::webview::PageLoadEvent::Started){main_hot_official_host::page_started(webview.app_handle(),webview.label(),payload.url())}else{false};
+            #[cfg(not(all(windows,target_arch="x86_64",feature="official-hot-main")))]
+            let keep_product_socket=false;
             #[cfg(all(windows,target_arch="x86_64",feature="top-ci",feature="preview-updater"))]
             if matches!(payload.event(),tauri::webview::PageLoadEvent::Started){
                 main_hot_product_fixture::page_started(webview.app_handle(),webview.label(),payload.url());
@@ -400,7 +419,7 @@ fn main() {
                 let keep_signed_socket=main_hot_product_fixture::preserve_tcp_on_page_start(webview.app_handle(),webview.label(),payload.url());
                 #[cfg(not(all(windows,target_arch="x86_64",feature="top-ci",feature="preview-updater")))]
                 let keep_signed_socket=false;
-                if !keep_signed_socket{webview.state::<tcp_runtime::TcpRuntime>().close_all();}
+                if !keep_signed_socket&&!keep_product_socket{webview.state::<tcp_runtime::TcpRuntime>().close_all();}
                 webview.state::<agent_transport::AgentTransport>().close_all();
                 webview.state::<mcp_host::McpHost>().invalidate();
                 webview.state::<mcp_peer_ipc::PeerHost>().invalidate();
@@ -415,6 +434,8 @@ fn main() {
                 webview.state::<lan_web_ipc::LanWeb>().project_navigation_finished();
                 #[cfg(all(windows, target_arch = "x86_64", feature = "preview-updater"))]
                 if let Some(stage) = webview.try_state::<preview_update::DownloadStage>() { stage.document_finished(); }
+                #[cfg(all(windows,target_arch="x86_64",feature="official-hot-main"))]
+                main_hot_official_host::navigation_finished(webview.app_handle());
             }
             #[cfg(all(windows, feature = "top-ci"))]
             if matches!(payload.event(), tauri::webview::PageLoadEvent::Finished)
@@ -601,7 +622,7 @@ fn main() {
             plugin_authoring_ipc::plugin_js_draft_stage, plugin_authoring_ipc::plugin_js_draft_export,
             plugin_authoring_ipc::plugin_authoring_build, plugin_authoring_ipc::plugin_authoring_export, plugin_authoring_ipc::plugin_authoring_install,
             window_catalog::activity_window_catalog, top_fixture_report, main_hot_fixture::main_hot_fixture_rpc, main_hot_product_fixture::main_hot_product_rpc, plugin_stage_ipc::plugin_zip_stage,
-            official_dkts_plugin::official_dkts_plugin,
+            official_dkts_plugin::official_dkts_plugin, official_main_hot_rpc,
             plugin_stage_ipc::plugin_zip_install, plugin_stage_ipc::plugin_zip_list, plugin_hot_ipc::plugin_hot_scope, plugin_hot_ipc::plugin_hot_begin, plugin_hot_ipc::plugin_hot_finish, plugin_resource::plugin_resource_status, plugin_stage_ipc::plugin_zip_uninstall, plugin_stage_ipc::plugin_zip_open_folder, plugin_export::plugin_zip_export, algorithm_catalog::plugin_algorithm_manifest_catalog,
             activity_windows::activity_window_open, activity_windows::activity_window_bootstrap,
             activity_windows::activity_hot_main_scope, activity_windows::activity_hot_current, activity_windows::activity_hot_request,
