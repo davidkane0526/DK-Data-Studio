@@ -81,6 +81,7 @@ public static class JsNativeProof {
   [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
   [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] static extern bool SetCursorPos(int x,int y);
+  [DllImport("user32.dll")] static extern bool GetCursorPos(out POINT p);
   [DllImport("user32.dll")] static extern uint SendInput(uint n,INPUT[] input,int size);
   [DllImport("user32.dll",EntryPoint="SendInput")] static extern uint SendKeyboardInput(uint n,KEYINPUT[] input,int size);
   [DllImport("user32.dll")] static extern short GetAsyncKeyState(int key);
@@ -389,20 +390,35 @@ public static class JsNativeProof {
     if(GetForegroundWindow()!=root)SetForegroundWindow(root);
     if(GetForegroundWindow()!=root)throw new InvalidOperationException("Owned main could not receive focus.");
   }
+  static void RequireMainPoint(IntPtr root,uint pid,POINT p){
+    if(Pid(root)!=pid||!IsWindowVisible(root)||Text(root,false)!=RootTitle||GetAncestor(root,2)!=root||
+      GetForegroundWindow()!=root||GetAncestor(WindowFromPoint(p),2)!=root)throw new InvalidOperationException("Owned main point changed.");
+  }
+  static void RequireCursor(POINT p){
+    POINT actual;
+    if(!GetCursorPos(out actual)||actual.x!=p.x||actual.y!=p.y)throw new InvalidOperationException("Physical cursor changed.");
+  }
+  public static void Move(IntPtr root,uint pid,int x,int y){
+    var old=SetThreadDpiAwarenessContext(new IntPtr(-4));
+    if(old==IntPtr.Zero)throw new InvalidOperationException("Physical DPI mapping unavailable.");
+    try{
+      var p=new POINT{x=x,y=y};
+      RequireMainPoint(root,pid,p);
+      if(!SetCursorPos(x,y))throw new InvalidOperationException("Native cursor move failed.");
+      RequireCursor(p);
+      RequireMainPoint(root,pid,p);
+    }finally{SetThreadDpiAwarenessContext(old);}
+  }
   public static void Click(IntPtr root,uint pid,int x,int y){
     var old=SetThreadDpiAwarenessContext(new IntPtr(-4));
     if(old==IntPtr.Zero)throw new InvalidOperationException("Physical DPI mapping unavailable.");
-    try {
-      if(Pid(root)!=pid||!IsWindowVisible(root)||Text(root,false)!=RootTitle||GetAncestor(root,2)!=root)throw new InvalidOperationException("Owned main root changed.");
-      if(GetForegroundWindow()!=root)throw new InvalidOperationException("Owned main focus changed.");
+    try{
       var p=new POINT{x=x,y=y};
-      if(GetForegroundWindow()!=root||GetAncestor(WindowFromPoint(p),2)!=root||!SetCursorPos(x,y))
-        throw new InvalidOperationException("Foreground input is not the exact owned main root.");
-      if(Pid(root)!=pid||GetForegroundWindow()!=root||GetAncestor(WindowFromPoint(p),2)!=root)
-        throw new InvalidOperationException("Owned input root changed.");
+      RequireMainPoint(root,pid,p);
+      RequireCursor(p);
       if(SendInput(2,new[]{new INPUT{mouse=new MOUSE{flags=2}},new INPUT{mouse=new MOUSE{flags=4}}},Marshal.SizeOf<INPUT>())!=2)
         throw new InvalidOperationException("Native click was incomplete.");
-    } finally {SetThreadDpiAwarenessContext(old);}
+    }finally{SetThreadDpiAwarenessContext(old);}
   }
 }
 '@
@@ -484,8 +500,9 @@ function ClickFixtureButton([IntPtr]$main,[string]$id) {
   [JsNativeProof]::Focus($main,[uint32]$process.Id)
   $request=Join-Path $root ($id+'.request')
   $geometry=Join-Path $root ($id+'.geometry')
+  $hover=Join-Path $root ($id+'.hover')
   $receipt=Join-Path $root ($id+'.trusted')
-  if((Test-Path -LiteralPath $request) -or (Test-Path -LiteralPath $geometry) -or (Test-Path -LiteralPath $receipt)){throw 'Duplicate fixture click request.'}
+  if((Test-Path -LiteralPath $request) -or (Test-Path -LiteralPath $geometry) -or (Test-Path -LiteralPath $hover) -or (Test-Path -LiteralPath $receipt)){throw 'Duplicate fixture click request.'}
   [IO.File]::WriteAllText($request,'ok',$utf8)
   $point=Await {
     if(Test-Path -LiteralPath $geometry){return ConvertFrom-Json ([IO.File]::ReadAllText($geometry))}
@@ -493,7 +510,13 @@ function ClickFixtureButton([IntPtr]$main,[string]$id) {
   } 30
   $age=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()-[long]$point.time
   if($point.id -cne $id -or $age -lt 0 -or $age -gt 1500 -or (Main) -ne $main){throw 'Original fixture target geometry is stale or mismatched.'}
+  [JsNativeProof]::Move($main,[uint32]$process.Id,[int]$point.x,[int]$point.y)
+  Write-Output ('Native physical move: '+$id)
+  $null=Await {if(Test-Path -LiteralPath $hover){return $true};return $null} 10
+  Write-Output ('Trusted original hover: '+$id)
+  if((Main) -ne $main){throw 'Original fixture main changed before click.'}
   [JsNativeProof]::Click($main,[uint32]$process.Id,[int]$point.x,[int]$point.y)
+  Write-Output ('Native physical click: '+$id)
   $null=Await {if(Test-Path -LiteralPath $receipt){return $true};return $null} 10
   Write-Output ('Trusted original CTA: '+$id)
 }
