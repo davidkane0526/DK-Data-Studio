@@ -2182,6 +2182,9 @@ module.exports = {
     { "file": "tests/test-dedicated-prewarm-coalescing.js", "args": [] },
     { "file": "tests/electron-plugin-update-live-window.test.cjs", "args": [] },
     { "file": "tests/electron-plugin-hot-transaction.test.cjs", "args": [] },
+    { "file": "tests/electron-dedicated-hot-owner.test.cjs", "args": [] },
+    { "file": "tests/hot-update-owner.test.js", "args": [] },
+    { "file": "tests/dedicated-hot-update-contract.test.js", "args": [] },
     {
       "file": "tests/test-v36710-r7j-integrated-chrome-startup.js",
       "args": []
@@ -4401,6 +4404,9 @@ module.exports = {
     { "file": "tests/test-dedicated-prewarm-coalescing.js", "args": [] },
     { "file": "tests/electron-plugin-update-live-window.test.cjs", "args": [] },
     { "file": "tests/electron-plugin-hot-transaction.test.cjs", "args": [] },
+    { "file": "tests/electron-dedicated-hot-owner.test.cjs", "args": [] },
+    { "file": "tests/hot-update-owner.test.js", "args": [] },
+    { "file": "tests/dedicated-hot-update-contract.test.js", "args": [] },
     {
       "file": "tests/test-v36710-r7j-integrated-chrome-startup.js",
       "args": []

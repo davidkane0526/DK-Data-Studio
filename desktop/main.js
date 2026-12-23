@@ -314,6 +314,8 @@ app.whenReady().then(() => {
     if (!ownerId) return 0;
     return auxiliaryWindowRuntime.syncPluginActivityWindows(ownerId,payload,currentPluginPackage);
   });
+  // Owner hot-update replies are admitted only by the expected child WebContents/document.
+  ipcMain.on('windows:activityHotOwnerReply',(event,payload={})=>{auxiliaryWindowRuntime.hotOwner.reply(event,payload);});
   ipcMain.on('windows:activityReady', (event,payload={}) => {
     markAuxiliaryWindowReady(BrowserWindow.fromWebContents(event.sender),payload);
   });

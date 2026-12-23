@@ -116,6 +116,14 @@
       "path": "src/core/plugins/kernel/modules/hot-update-adapter.js"
     },
     {
+      "id": "kernel/dedicated-hot-update-contract",
+      "path": "src/core/plugins/kernel/modules/dedicated-hot-update-contract.js"
+    },
+    {
+      "id": "kernel/hot-update-owner",
+      "path": "src/core/plugins/kernel/modules/hot-update-owner.js"
+    },
+    {
       "id": "kernel/package-runtime",
       "path": "src/core/plugins/kernel/modules/package-runtime.js"
     },

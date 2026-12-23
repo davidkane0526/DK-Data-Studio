@@ -1,0 +1,84 @@
+'use strict';
+const crypto=require('node:crypto');
+const OWNER_FIELDS=['pluginId','ownerId','projectId','tabId','activityId','sessionId','documentGeneration','version'];
+const sameOwner=(a,b)=>!!a&&!!b&&OWNER_FIELDS.every(k=>typeof a[k]==='string'&&a[k]&&a[k]===b[k]);
+function create({bootstrapFor,isReady,expectedUrl,nonce=crypto.randomUUID,timeoutMs=2000}){
+ const documents=new WeakMap(),requests=new Map(),records=new Map();
+ const expected=new URL(expectedUrl);
+ function trusted(wc){
+  if(!wc||wc.isDestroyed?.()||!wc.mainFrame)return false;
+  try{const u=new URL(wc.mainFrame.url);return u.protocol===expected.protocol&&u.host===expected.host&&u.pathname===expected.pathname;}catch{return false;}
+ }
+ function revoke(win){
+  const row=records.get(win);if(!row)return;
+  records.delete(win);
+  if(row.request){const pending=requests.get(row.request);if(pending){clearTimeout(pending.timer);requests.delete(row.request);pending.resolve(null);}}
+ }
+ function documentFor(win){
+  let doc=documents.get(win);if(doc)return doc;
+  doc={sessionId:nonce(),documentGeneration:nonce()};documents.set(win,doc);
+  const invalidate=()=>{revoke(win);doc.documentGeneration=nonce();};
+  win.webContents.on('did-start-navigation',invalidate);
+  win.webContents.on('render-process-gone',invalidate);
+  win.webContents.on('destroyed',invalidate);
+  win.on('closed',()=>revoke(win));
+  return doc;
+ }
+ function owner(win){
+  if(!win||win.isDestroyed()||!trusted(win.webContents)||!isReady(win))return null;
+  const bootstrap=bootstrapFor(win);
+  if(!bootstrap||bootstrap.prewarm===true)return null;
+  const doc=documentFor(win);
+  const scope={pluginId:String(bootstrap.pluginWindow?.pluginId||''),ownerId:String(bootstrap.ownerWebContentsId||''),
+   projectId:String(bootstrap.project?.host?.projectId||''),tabId:String(bootstrap.projectTabId||''),
+   activityId:String(bootstrap.activityId||''),sessionId:doc.sessionId,documentGeneration:doc.documentGeneration,version:String(bootstrap.pluginWindow?.version||'')};
+  return OWNER_FIELDS.every(k=>scope[k])?scope:null;
+ }
+ function reserved(win){return records.has(win);}
+ function call(win,method,args={}){
+  const scope=owner(win);
+  if(!scope||!['prepare','checkpoint','verifyCheckpoint','release'].includes(method))return Promise.resolve(null);
+  let row=records.get(win);
+  if(method==='prepare'){
+   if(row)return Promise.resolve(null);
+   row={owner:scope,bootstrap:bootstrapFor(win),phase:'preparing',leaseId:null,request:null};records.set(win,row);
+  }else if(!row||row.request||!sameOwner(row.owner,scope)||bootstrapFor(win)!==row.bootstrap||!row.leaseId||args.leaseId!==row.leaseId||(row.phase==='reconcile-required'&&method!=='release'))return Promise.resolve(null);
+  const requestId=nonce();row.request=requestId;
+  return new Promise(resolve=>{
+   const pending={win,row,method,resolve,expired:false,timer:null};
+   pending.timer=setTimeout(()=>{
+    // The child might already own the lease even though the reply is late.
+    // Hold the reservation; never rehydrate/close on unknown outcome.
+    pending.expired=true;row.phase='reconcile-required';resolve(null);
+   },timeoutMs);
+   requests.set(requestId,pending);
+   try{win.webContents.send('windows:activityHotOwnerRequest',{requestId,method,owner:scope,checkpointIdle:true,args:{...args,owner:scope}});}
+   catch{clearTimeout(pending.timer);requests.delete(requestId);row.request=null;row.phase='reconcile-required';resolve(null);}
+  });
+ }
+ function reply(event,payload={}){
+  const pending=requests.get(String(payload.requestId||''));
+  if(!pending)return false;
+  const {win,row,method}=pending,wc=win.webContents;
+  const current=owner(win);
+  if(event?.sender!==wc||event.senderFrame!==wc.mainFrame||!trusted(wc)||!sameOwner(current,row.owner)||bootstrapFor(win)!==row.bootstrap||!sameOwner(payload.owner,row.owner)||payload.method!==method)return false;
+  clearTimeout(pending.timer);requests.delete(row.request);row.request=null;
+  const result=payload.result;
+  if(method==='prepare'){
+   if(result?.ready===true&&sameOwner(result.owner,row.owner)&&typeof result.leaseId==='string'&&result.leaseId){
+    row.leaseId=result.leaseId;row.phase=pending.expired?'reconcile-required':'leased';
+   }else if(result?.ready===false&&result.state==='reconcile-required'&&sameOwner(result.owner,row.owner)&&typeof result.leaseId==='string'&&result.leaseId){
+    row.leaseId=result.leaseId;row.phase='reconcile-required';
+   }else if(result?.ready===false&&result.state!=='reconcile-required'){records.delete(win);}
+   else row.phase='reconcile-required';
+  }else if(method==='release'){
+   if(result?.state==='released'){row.phase='released';records.delete(win);}else row.phase='reconcile-required';
+  }else if(method==='checkpoint'){
+   if(!sameOwner(result?.owner,row.owner)||result.leaseId!==row.leaseId||!result.receipt)row.phase='reconcile-required';
+  }else if(method==='verifyCheckpoint'&&result!==true)row.phase='reconcile-required';
+  if(!pending.expired)pending.resolve(row.phase==='reconcile-required'?null:result);
+  return true;
+ }
+ return Object.freeze({owner,reserved,call,reply,revoke,leaseFor:win=>records.get(win)?.leaseId||null});
+}
+module.exports=Object.freeze({create,sameOwner});

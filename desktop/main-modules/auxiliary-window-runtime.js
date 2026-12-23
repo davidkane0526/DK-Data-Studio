@@ -4,6 +4,8 @@ const fs=require('fs');
 const path=require('path');
 const crypto=require('crypto');
 const os=require('os');
+const {pathToFileURL}=require('node:url');
+const {create:createHotOwnerTransport}=require('./auxiliary-hot-owner-transport');
 
 function createAuxiliaryWindowRuntime({app,BrowserWindow,appRoot,resolveConfiguredPluginWindow,listConfiguredPluginWindows,nativeWindowBackground,commonWindowPreferences,isAppQuitting}){
   const APP_ROOT=appRoot;
@@ -16,6 +18,7 @@ function createAuxiliaryWindowRuntime({app,BrowserWindow,appRoot,resolveConfigur
   const forcedAuxiliaryClose=new WeakSet();
   const pendingAuxiliaryRoleSnapshots=new Map();
   let auxiliaryRoleSnapshotSeq=0;
+  const hotOwner=createHotOwnerTransport({bootstrapFor:win=>auxiliaryBootstrap.get(win.webContents.id),isReady:win=>auxiliaryReady.has(win.webContents.id)&&![...pendingAuxiliaryRoleSnapshots.values()].some(row=>row.webContentsId===win.webContents.id),expectedUrl:pathToFileURL(path.join(APP_ROOT||'.','src','plugin-window','index.html')).href});
 
 function auxiliaryWindowKey(ownerWebContentsId, projectTabId, activityId, {reuse=true} = {}) {
   // Reusable TOP/Tool windows are renderer singletons per owner + activity. Project
@@ -95,21 +98,23 @@ function routeArtifactDelta(event,payload={}) {
 }
 
 function hideDedicatedAuxiliaryWindow(win) {
-  if (!win || win.isDestroyed()) return false;
+  if (!win || win.isDestroyed()||hotOwner.reserved(win)) return false;
   try { win.webContents.send('windows:activityWillHide'); } catch {}
   win.hide();
   return true;
 }
 
-function closeAuxiliaryWindowForReal(win) {
-  if (!win || win.isDestroyed()) return;
+function closeAuxiliaryWindowForReal(win,{forceLifecycle=false}={}) {
+  if (!win || win.isDestroyed()) return false;
+  if(hotOwner.reserved(win)&&!forceLifecycle&&!isAppQuitting?.())return false;
+  hotOwner.revoke(win);
   // Once Core has committed to a real close, the window must leave the reuse
   // registry synchronously. BrowserWindow.close() completes asynchronously on
   // Windows; leaving the entry mapped until the `closed` event lets an
   // immediately following open reuse a renderer that is already closing.
   removeAuxiliaryWindowReferences(win);
   forcedAuxiliaryClose.add(win);
-  win.close();
+  win.close();return true;
 }
 
 function closeAuxiliaryWindowsForOwner(ownerWebContentsId) {
@@ -120,21 +125,19 @@ function closeAuxiliaryWindowsForOwner(ownerWebContentsId) {
     const bootstrap=auxiliaryBootstrap.get(win.webContents.id);
     return (Number(bootstrap?.ownerWebContentsId)||0)===ownerId;
   });
-  for(const win of windows)closeAuxiliaryWindowForReal(win);
-  return windows.length;
+  return windows.filter(win=>closeAuxiliaryWindowForReal(win)).length;
 }
 
 function closeAllAuxiliaryWindows() {
   const windows=[...new Set(auxiliaryWindows.values())].filter(win=>win&&!win.isDestroyed());
-  for(const win of windows)closeAuxiliaryWindowForReal(win);
-  return windows.length;
+  return windows.filter(win=>closeAuxiliaryWindowForReal(win)).length;
 }
 
 async function drainAllAuxiliaryWindows(timeoutMs=1800) {
   const windows=[...new Set(auxiliaryWindows.values())].filter(win=>win&&!win.isDestroyed());
   if(!windows.length)return {requested:0,closed:0,pending:0};
   const waits=windows.map(win=>waitForAuxiliaryWindowClosed(win,timeoutMs));
-  for(const win of windows)closeAuxiliaryWindowForReal(win);
+  for(const win of windows)closeAuxiliaryWindowForReal(win,{forceLifecycle:true});
   const closed=await Promise.all(waits);
   const count=closed.filter(Boolean).length;
   return {requested:windows.length,closed:count,pending:Math.max(0,windows.length-count)};
@@ -169,8 +172,7 @@ function syncPluginActivityWindows(ownerId,payload,getCurrentPackage){
       doomed.push(win);
     }catch{}
   }
-  for(const win of doomed)closeAuxiliaryWindowForReal(win);
-  return doomed.length;
+  return doomed.filter(win=>closeAuxiliaryWindowForReal(win)).length;
 }
 
 function waitForAuxiliaryWindowClosed(win, timeoutMs=1800) {
@@ -370,7 +372,7 @@ function diagnosticEnvironment(){
 }
 
 function requestAuxiliaryRoleSnapshot(win, reason='host-role-change', timeoutMs=1800) {
-  if (!win || win.isDestroyed()) return Promise.resolve(null);
+  if (!win || win.isDestroyed()||hotOwner.reserved(win)) return Promise.resolve(null);
   const webContentsId=win.webContents.id;
   if(!auxiliaryReady.has(webContentsId)||auxiliaryFailures.has(webContentsId))return Promise.resolve(null);
   const bootstrap=auxiliaryBootstrap.get(webContentsId)||null;
@@ -437,13 +439,13 @@ function createOrFocusAuxiliaryWindow(ownerWindow, payload = {},resolvedPluginWi
     const definitionChanged=!pluginWindow||oldSpec.pluginId!==pluginWindow.pluginId
       ||oldSpec.source!==pluginWindow.source||oldSpec.revision!==pluginWindow.revision
       ||oldSpec.version!==pluginWindow.version;
-    if(definitionChanged)conflicts.push({win,bootstrap,oldSpec,sameActivity});
+    if(definitionChanged||hotOwner.reserved(win))conflicts.push({win,bootstrap,oldSpec,sameActivity});
   }
   if(conflicts.length){
     // Only focus a previously hydrated renderer belonging to the exact
     // requester/project. Do not send a new bootstrap or promote old prewarm.
     const eligible=payload.prewarm!==true&&conflicts.find(({win,bootstrap,sameActivity})=>
-      sameActivity&&bootstrap.projectTabId===projectTabId&&!bootstrap.prewarm&&!forcedAuxiliaryClose.has(win));
+      sameActivity&&bootstrap.projectTabId===projectTabId&&!bootstrap.prewarm&&!forcedAuxiliaryClose.has(win)&&!hotOwner.reserved(win));
     const relevant=eligible||conflicts[0];
     const result={pendingUpdate:true,reason:'plugin-update-awaiting-quiescence',reused:!!eligible,
       dedicated:true,ready:false,currentVersion:String(relevant.oldSpec.version||''),
@@ -551,13 +553,14 @@ function createOrFocusAuxiliaryWindow(ownerWindow, payload = {},resolvedPluginWi
     auxiliaryWebContentsId,
     makeAuxiliaryBootstrap(ownerWebContentsId, payload, pluginWindow)
   );
-  if (pluginWindow?.reuse !== false) {
-    win.on('close', event => {
-      if (isAppQuitting() || forcedAuxiliaryClose.has(win)) return;
+  win.on('close', event => {
+    if (isAppQuitting?.() || forcedAuxiliaryClose.has(win)) return;
+    if(hotOwner.reserved(win)){event.preventDefault();return;}
+    if(pluginWindow?.reuse !== false){
       event.preventDefault();
       hideDedicatedAuxiliaryWindow(win);
-    });
-  }
+    }
+  });
   win.on('closed', () => {
     removeAuxiliaryWindowReferences(win);
     auxiliaryBootstrap.delete(auxiliaryWebContentsId);
@@ -572,7 +575,7 @@ function createOrFocusAuxiliaryWindow(ownerWindow, payload = {},resolvedPluginWi
       pending.resolve(null);
     }
   });
-  ownerWindow.once('closed', () => closeAuxiliaryWindowForReal(win));
+  ownerWindow.once('closed', () => closeAuxiliaryWindowForReal(win,{forceLifecycle:true}));
   win.webContents.on('render-process-gone', (_event, details={}) => {
     if(isAppQuitting()||forcedAuxiliaryClose.has(win)||win.isDestroyed())return;
     const reason=String(details?.reason||'unknown');
@@ -589,7 +592,7 @@ function createOrFocusAuxiliaryWindow(ownerWindow, payload = {},resolvedPluginWi
     if(bootstrap.diagnosticRun)auxiliaryFailures.set(auxiliaryWebContentsId,failure);
     else auxiliaryFailures.delete(auxiliaryWebContentsId);
     auxiliaryPendingShow.delete(auxiliaryWebContentsId);
-    closeAuxiliaryWindowForReal(win);
+    closeAuxiliaryWindowForReal(win,{forceLifecycle:true});
   });
 
   const navigationStartedAtMs=Date.now();
@@ -605,7 +608,7 @@ function createOrFocusAuxiliaryWindow(ownerWindow, payload = {},resolvedPluginWi
 
 
   return Object.freeze({
-    auxiliaryWindows,auxiliaryBootstrap,auxiliaryReady,auxiliaryFailures,auxiliaryPendingShow,auxiliaryStartupProfiles,pendingAuxiliaryRoleSnapshots,
+    auxiliaryWindows,auxiliaryBootstrap,auxiliaryReady,auxiliaryFailures,auxiliaryPendingShow,auxiliaryStartupProfiles,pendingAuxiliaryRoleSnapshots,hotOwner,
     auxiliaryWindowKey,removeAuxiliaryWindowReferences,projectSnapshotDigest,makeAuxiliaryBootstrap,hideDedicatedAuxiliaryWindow,closeAuxiliaryWindowForReal,closeAuxiliaryWindowsForOwner,closeAllAuxiliaryWindows,drainAllAuxiliaryWindows,syncPluginActivityWindows,waitForAuxiliaryWindowClosed,
     markAuxiliaryWindowReady,markAuxiliaryWindowFailed,diagnosticRendererLifecycleSnapshot,diagnosticRendererProjectSnapshot,waitForRendererLifecycleContract,waitForAuxiliaryDiagnosticOutcome,
     runDiagnosticActivitySmoke,diagnosticsDirectory,diagnosticEnvironment,requestAuxiliaryRoleSnapshot,wrapAuxiliaryRoleSnapshot,routeArtifactDelta,createOrFocusAuxiliaryWindow
