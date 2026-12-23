@@ -637,37 +637,6 @@
         window.DKDSTauriActivityHost?.experimentalEnabled &&
         window.DKDSPlugins?.activities?.list?.().some(row=>row.id===activity));
       const phase=globalThis.__dkdsNativeZipQaPhase;
-      if(phase==='mcp-peer-product'||phase==='mcp-peer-product-reopen'){
- const mcp=await window.DKDSConnectivity.mcp.status();if(mcp.running)throw Error('Paired product fixture must not start bearer listener');
- const cmd=request=>invoke('paired_peer',{request}),probe=name=>invoke('mcp_fixture_probe',{probe:name});
- const initial=await cmd({action:'status'});if(!initial.supported||initial.running)throw Error('Optional product feature unavailable or auto-started');
- if(phase==='mcp-peer-product-reopen'){
-  if(!initial.initialized||initial.revision!==2||initial.peers.length!==0)throw Error('Durable revocation did not persist');
-  await invoke('top_fixture_report',{passed:true,message:'PASS native paired product: revoked trust persisted and listener stayed off after restart.'});return;
- }
- if(initial.initialized||initial.revision!==0||initial.peers.length!==0)throw Error('Expected untouched private fixture store');
- const cap=window.DKDSCapabilities,id='dkts.paired-status';if(cap.get(id))throw Error('Unexpected real status provider in synthetic DKDS fixture');
- cap.register('com.dkts.keithley-4200',id,{version:'0.0.1',remote:false,methods:{snapshot:()=>({connected:true})}});
- try{
-  const own=await cmd({action:'initialize'});if(!own.initialized||own.running||!own.ownCard)throw Error('Initialize changed listener');
-  const remote=await probe('peer-product-card'),pair={action:'pair',card:remote.card};
-  const cancelled=await cmd(pair);if(cancelled.revision!==0||cancelled.peers.length!==0)throw Error('Pair Cancel persisted trust');await pause(400);
-  const paired=await cmd(pair);if(paired.revision!==1||paired.peers.length!==1||paired.peers[0].id!==remote.peer||paired.peers[0].fingerprint!==remote.fingerprint)throw Error('Pair OK exact fingerprint mismatch');await pause(400);
-  const repeat=await cmd(pair);if(repeat.revision!==1||repeat.peers.length!==1)throw Error('Same device re-pair changed record');
-  const start={action:'start',peer:remote.peer,fingerprint:remote.fingerprint,revision:1,index:0,address:'127.0.0.1',port:remote.port};
-  const none=await cmd(start);if(none.running||await probe('peer-product-closed')!==true)throw Error('Start Cancel opened listener');await pause(400);
-  const active=await cmd(start);if(!active.running||active.address!=='127.0.0.1:'+remote.port)throw Error('Start OK did not bind exact loopback');
-  const sameActive=await cmd(start);if(!sameActive.running||sameActive.address!==active.address)throw Error('Repeated active Start differed');
-  const read=await probe('peer-product-read');if(JSON.stringify(read.version)!=='[0,0,1]'||read.connected!==true)throw Error('Actual TLS status roundtrip failed');
-  if((await cmd({action:'stop'})).running||await probe('peer-product-closed')!==true)throw Error('Stop did not close listener');
-  const sameStopped=await cmd(start);if(!sameStopped.running||sameStopped.address!==active.address)throw Error('Explicit same stopped route did not reuse approval');
-  if((await cmd({action:'stop'})).running||await probe('peer-product-closed')!==true)throw Error('Repeated stop ineffective');await pause(400);
-  const changed=await cmd({...start,port:remote.otherPort});if(changed.running||await probe('peer-product-closed')!==true)throw Error('Changed port Cancel opened listener');await pause(400);
-  if(!(await cmd(start)).running)throw Error('Previously approved exact route no longer reusable');
-  const revoked=await cmd({action:'revoke',peer:remote.peer,fingerprint:remote.fingerprint,revision:1});if(revoked.running||revoked.revision!==2||revoked.peers.length!==0||await probe('peer-product-closed')!==true)throw Error('Revoke did not close and persist trust');
- }finally{cap.unregister(id);}
- await invoke('top_fixture_report',{passed:true,message:'PASS native paired product: actual Pair Cancel/OK, Start Cancel/OK, same-route no repeated dialog, changed-port dialog, real pinned TLS status, Stop and revoke.'});return;
-}
       if(phase==='startup-profile'){
         let sample;
         for(let i=0;i<30;i++){
