@@ -6,6 +6,8 @@ const keys=['pluginId','ownerId','projectId','tabId','activityId','sessionId','d
 const valid=o=>!!o&&keys.every(k=>typeof o[k]==='string'&&o[k]);
 const same=(a,b)=>valid(a)&&valid(b)&&keys.every(k=>a[k]===b[k]);
 const sync=v=>{if(v&&typeof v.then==='function')throw Error('Main hot update requires a synchronous lease.');return v;};
+const targetReasons=new Set(['OWNER_SCOPE','RECOVERY_UNAVAILABLE','RECOVERY_FAILED','RECOVERY_LOADING','RECOVERY_PENDING_OTHER_PROJECT','RECOVERY_WRITE_PENDING','RECOVERY_JOURNAL_PENDING','UNARCHIVED_RUN','AI_SESSION','EDITOR_TRANSACTION','UNDO_HISTORY','INSTRUMENT_UI_BUSY','DIRTY_DRAFT','FOCUSED_EDIT','RUNTIME_BUSY']);
+const transientTargetReasons=new Set(['RECOVERY_LOADING','RECOVERY_WRITE_PENDING','RECOVERY_JOURNAL_PENDING','INSTRUMENT_UI_BUSY','RUNTIME_BUSY']);
 // Whole main renderer is the unit being replaced. All active executables
 // must cooperate; an unrelated running plugin may not be stopped to update
 // the target. Unsupported runtimes defer rather than close the main window.
@@ -29,7 +31,7 @@ function create({readOwner,inspectActive,lock,freeze,capture,nonce,verifyConnect
   // this contract requires installation of a compatible baseline first.
   if(!['hotUpdateReady','commitHotUpdate','publishHotUpdate','rollbackHotUpdate'].every(key=>typeof target.instance?.[key]==='function'))return {ready:false,reason:'old-target-rollback-unsupported'};
   const leaseId=nonce();const unlock=lock();if(typeof unlock!=='function')return {ready:false,reason:'main-lifecycle-busy'};
-  const row=held={owner:Object.freeze({...owner}),leaseId,activeRows,releases:[unlock],checkpoint:null,connection:null,privateConnectionRequested:false,verifiers:[]};
+  const row=held={owner:Object.freeze({...owner}),leaseId,activeRows,releases:[unlock],checkpoint:null,connection:null,privateConnectionRequested:false,verifiers:[],targetReason:null};
   try{
    const releaseUi=sync(freeze(owner));if(typeof releaseUi!=='function')throw Error('Main UI cannot be frozen.');
    // UI callback returns void; explicit false from actual plugin/lifecycle
@@ -39,10 +41,13 @@ function create({readOwner,inspectActive,lock,freeze,capture,nonce,verifyConnect
     const request=Object.freeze({...owner,pluginId:runtime.id,version:runtime.version,activityId:runtime.activityId||owner.activityId});
     const prepareHook=runtime.instance?.prepareMainHotUpdate||(runtime.id===owner.pluginId?runtime.instance?.prepareHotUpdate:null);
     if(typeof prepareHook!=='function')throw Error('Main plugin lacks cooperative lease: '+runtime.id);
-    const lease=sync(prepareHook.call(runtime.instance,request));
-    if(typeof lease?.release==='function')row.releases.push(()=>lease.release());
+    const officialTarget=runtime.id===owner.pluginId&&runtime.id==='com.dkts.keithley-4200';
+    let lease;
+    try{lease=sync(prepareHook.call(runtime.instance,request));}
+    catch(error){if(officialTarget)throw Error('DKTS cooperative lease failed.');throw error;}
+    if(typeof lease?.release==='function')row.releases.push(()=>{try{return lease.release();}catch(error){if(officialTarget)throw Error('DKTS cooperative lease release failed.');throw error;}});
     if(lease?.connectionAdoption!=null){row.privateConnectionRequested=true;if(runtime.id!==owner.pluginId||row.connection)throw Error('Private connection scope is not the target owner.');row.connection=sourceLease(lease,owner,verifyConnection);}
-    if(lease?.ready!==true||!same(lease.owner,request)||typeof lease.release!=='function')throw Error('Main plugin is busy: '+runtime.id);
+    if(lease?.ready!==true||!same(lease.owner,request)||typeof lease.release!=='function'){if(officialTarget&&lease?.ready===false&&targetReasons.has(lease.reason))row.targetReason=lease.reason;throw Error('Main plugin is busy: '+runtime.id);}
     if(runtime.id==='builtin.connectivity-center'){
      const provider={pluginId:runtime.id,version:runtime.version},witness=lease.connectivityWitness;
      if(!witness||typeof lease.verify!=='function'||typeof verifyConnectivity!=='function'||sync(verifyConnectivity(owner,provider,witness))!==true)throw Error('Main connectivity native idle receipt is unavailable.');
@@ -53,7 +58,7 @@ function create({readOwner,inspectActive,lock,freeze,capture,nonce,verifyConnect
    if(!stillCurrent(row))throw Error('Main owner changed.');
    return {ready:true,owner:row.owner,leaseId:row.leaseId,...(row.connection?{connectionAdoption:row.connection.copy()}:{})};
   }catch(error){
-   const result=releaseSteps(row);return result.state==='released'?{ready:false,reason:'deferred-active',error:row.privateConnectionRequested?'Private connection adoption deferred.':String(error)}:{ready:false,owner:row.owner,leaseId:row.leaseId,...result};
+   const result=releaseSteps(row);return result.state==='released'?{ready:false,reason:'deferred-active',...(row.targetReason?{targetReason:row.targetReason,targetRetryable:!row.privateConnectionRequested&&transientTargetReasons.has(row.targetReason)}:{}),error:row.privateConnectionRequested?'Private connection adoption deferred.':String(error)}:{ready:false,owner:row.owner,leaseId:row.leaseId,...(row.targetReason?{targetReason:row.targetReason,targetRetryable:false}:{}),...result};
   }
  }
  function stillCurrent(row){

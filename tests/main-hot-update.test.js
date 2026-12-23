@@ -81,3 +81,19 @@ test('full checkpoint detects raw in-place change even without revision and fail
   assert.equal(installs,0);assert.deepEqual(f.data1.artifacts[0].rows,[-1,2]);assert.deepEqual(f.data2.artifacts[0].rows,[3]);
  }finally{f.clean();}
 });
+
+test('real main owner refuses only exact official target enum and retries only after clean lease release',()=>{
+ const {create}=require('../src/core/plugins/kernel/modules/main-hot-update-owner');
+ for(const [id,reason,release,expected,retryable] of [
+  ['com.dkts.keithley-4200','RECOVERY_LOADING',()=>true,'RECOVERY_LOADING',true],
+  ['com.dkts.keithley-4200','DIRTY_DRAFT',()=>true,'DIRTY_DRAFT',false],
+  ['com.dkts.keithley-4200','RECOVERY_LOADING',()=>false,'RECOVERY_LOADING',false],
+  ['com.dkts.keithley-4200','not-allowlisted',()=>true,undefined,undefined],
+  ['org.dkds.fixture','RECOVERY_LOADING',()=>true,undefined,undefined]
+ ]){
+  const owner={pluginId:id,ownerId:'owner',projectId:'p',tabId:'t',activityId:'a',sessionId:'s',documentGeneration:'d',version:'1'};
+  const instance={hotUpdateReady(){},commitHotUpdate(){},publishHotUpdate(){},rollbackHotUpdate(){},prepareMainHotUpdate:()=>({ready:false,reason,release})};
+  const controller=create({readOwner:()=>owner,inspectActive:()=>[{id,version:'1',activityId:'a',instance}],lock:()=>()=>true,freeze:()=>()=>true,nonce:()=> 'n'});
+  const result=controller.prepare(owner);assert.equal(result.targetReason,expected);assert.equal(result.targetRetryable,retryable);
+ }
+});

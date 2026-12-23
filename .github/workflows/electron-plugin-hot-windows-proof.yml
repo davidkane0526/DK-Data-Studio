@@ -23,7 +23,7 @@ jobs:
       - name: Prepare exact actual DKTS no-device fixture packages
         shell: pwsh
         run: |
-          $dktsSha = '09e94ab17a13ab04ab235c7a64ef88d785e86320'
+          $dktsSha = 'e097bd3d8a1bcba9ff2c4ab66df750c2960655a0'
           $proofRoot = Join-Path $env:RUNNER_TEMP ('dkts-hot-proof-' + [guid]::NewGuid().ToString('N'))
           New-Item -ItemType Directory -Path $proofRoot | Out-Null
           $archive = Join-Path $proofRoot 'source.tar.gz'

@@ -2,8 +2,8 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),{EventEmitter}=require('node:events'),path=require('node:path'),{pathToFileURL}=require('node:url');
 const {create,workspaceDigest}=require('../desktop/main-modules/main-hot-update-native');
 const {sameOwner}=require('../desktop/main-modules/auxiliary-hot-owner-transport');
-function fixture({busy=false,badPreview=false,failPublish=false,changed=false,failLive=false}={}){
- const root=process.cwd(),entry=path.join(root,'tests/fixtures/main.html'),id='org.dkds.synthetic-main',old={pluginId:id,ownerId:'owner',projectId:'A',tabId:'a',activityId:'top',sessionId:'old',documentGeneration:'old-doc',version:'1.0.0'};
+function fixture({busy=false,badPreview=false,failPublish=false,changed=false,failLive=false,id='org.dkds.synthetic-main',reserved=false}={}){
+ const root=process.cwd(),entry=path.join(root,'tests/fixtures/main.html'),old={pluginId:id,ownerId:'owner',projectId:'A',tabId:'a',activityId:'top',sessionId:'old',documentGeneration:'old-doc',version:'1.0.0'};
  const snapshot={schema:1,activeTabId:'a',activityId:'top',tabs:[
   {id:'a',projectId:'A',title:'A',dirty:true,host:{projectId:'A'},artifactRevision:1,dataModel:{artifacts:[{id:'raw',rows:[1]},{id:'transient',transient:true}]},pluginState:{[id]:{settings:1}}},
   {id:'b',projectId:'B',title:'B',dirty:false,host:{projectId:'B'},artifactRevision:2,dataModel:{artifacts:[{id:'raw-b',rows:[2]}]},pluginState:{[id]:{settings:2}}}
@@ -22,7 +22,7 @@ function fixture({busy=false,badPreview=false,failPublish=false,changed=false,fa
  arm:()=>{phase='armed';return true;},finalize:()=>{phase='published';return true;},
  authorityAllows:(o,p)=>phase==='published'&&sameOwner(selected,o)&&p===(selectedInfo?.publicationId||'baseline'),
  beginMainRollback:(failed,fresh,_failedInfo,recoveryInfo)=>{if(!sameOwner(failed,selected))return false;selected=fresh;phase='reserved';selectedInfo=recoveryInfo;return true;}};
- const oldTransport={owner:()=>old,call:async(_w,method)=>{if(method==='prepare'){if(busy)return {ready:false};held=true;return {ready:true,owner:old,leaseId:'lease'};}if(method==='checkpoint')return checkpoint;if(method==='verifyCheckpoint')return !changed;if(method==='release'){releases++;held=false;return {state:'released'};}}};
+ const oldTransport={owner:()=>old,status:()=>({reserved}),call:async(_w,method)=>{if(method==='prepare'){if(busy)return typeof busy==='object'?busy:{ready:false};held=true;return {ready:true,owner:old,leaseId:'lease'};}if(method==='checkpoint')return checkpoint;if(method==='verifyCheckpoint')return !changed;if(method==='release'){releases++;held=false;return {state:'released'};}}};
  const svc=create({BrowserWindow:W,mainWindow:main,entry,preload:'restricted',appRoot:root,ownerTransport:oldTransport,registry,allowSynthetic:m=>m.id===id,timeoutMs:15,
  bootDocument:async(win,phase)=>{
   const event={sender:win.webContents,senderFrame:win.webContents.mainFrame};assert.equal(svc.nativeBootstrap({...event,senderFrame:{url:pathToFileURL(entry).href}}),null);const d=svc.nativeBootstrap(event);
@@ -58,4 +58,15 @@ test('busy main, bad preview, or checkpoint drift never navigate old WebContents
 test('lost post-finalization live acknowledgement preserves durable selected owner without old rollback',async()=>{
  const f=fixture({failLive:true}),wc=f.main.webContents,result=await f.svc.apply(f.old,f.pending,f.oldDigest);
  assert.equal(result.state,'reconcile-required');assert.equal(result.owner.version,'2.0.0');assert.equal(f.main.loads,1);assert.equal(f.main.webContents,wc);assert.equal(f.selected.version,'2.0.0');assert.equal(f.releases,0);
+});
+
+test('native reports only finite exact DKTS refusal and accepts retry flag only after clean release',async()=>{
+ const id='com.dkts.keithley-4200';
+ for(const [options,reason,retry] of [
+  [{id,busy:{ready:false,targetReason:'RECOVERY_LOADING',targetRetryable:true}},'RECOVERY_LOADING',true],
+  [{id,busy:{ready:false,targetReason:'DIRTY_DRAFT',targetRetryable:true}},'DIRTY_DRAFT',false],
+  [{id,reserved:true,busy:{ready:false,targetReason:'RECOVERY_LOADING',targetRetryable:true}},'RECOVERY_LOADING',false],
+  [{id,busy:{ready:false,targetReason:'private data',targetRetryable:true}},undefined,undefined],
+  [{busy:{ready:false,targetReason:'RECOVERY_LOADING',targetRetryable:true}},undefined,undefined]
+ ]){const f=fixture(options),result=await f.svc.apply(f.old,f.pending,f.oldDigest);assert.equal(result.targetReason,reason);assert.equal(result.targetRetryable,retry);assert.equal(f.main.loads,0);}
 });

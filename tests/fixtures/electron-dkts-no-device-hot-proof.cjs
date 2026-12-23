@@ -7,7 +7,7 @@ const root=path.resolve(__dirname,'../..'),mode=process.argv.includes('--rollbac
 if(process.env.GITHUB_ACTIONS!=='true'||process.env.RUNNER_ENVIRONMENT!=='github-hosted'||!process.env.RUNNER_TEMP||!process.env.DKDS_DKTS_PROOF_PACKAGES||process.platform!=='win32')throw Error('Hosted actual DKTS no-device proof only.');
 const profile=fs.mkdtempSync(path.join(process.env.RUNNER_TEMP,'dkds-electron-main-product-'));app.setAppPath(root);app.setPath('userData',profile);
 const {readValidatedPluginPackageBytes}=require('../../desktop/plugin-package-reader'),{generation}=require('../../desktop/main-modules/plugin-hot-runtime');
-const id='com.dkts.keithley-4200',activity='dkts-keithley-4200',hashes={'0.8.264':'6d8e7223650b28456b4ea95e801aa4122ea03b3b8d651ed5e874d86955a9f6e1','0.8.265':'7ae986321f1880c98b55eee1b855d02ca2e2d9d3ecfc32b03ab4072334a5b05d'};
+const id='com.dkts.keithley-4200',activity='dkts-keithley-4200',hashes={'0.8.264':'2b1e1da6fe05a90382280db52f3e9ddc0f2c78ee54cfc011a859b47b4087d46b','0.8.265':'8ea2456f333acf02acbbb38932ce44c536bf1b95957db402abf2d11c77fe9cb8'};
 function read(v){const bytes=fs.readFileSync(path.join(process.env.DKDS_DKTS_PROOF_PACKAGES,'dkts-'+v+'.dkplugin'));assert.equal(crypto.createHash('sha256').update(bytes).digest('hex'),hashes[v]);const pkg=readValidatedPluginPackageBytes(bytes);assert.equal(pkg.manifest.id,id);assert.equal(pkg.manifest.version,v);return pkg;}
 const old=read('0.8.264'),next=read('0.8.265');
 const product=require('../../desktop/main').enableOfflineMainHotProof(new Set([generation(old),generation(next)]),{targetId:id,failCandidatePublication:mode==='rollback'});product.install(old);
@@ -20,11 +20,13 @@ const timeout=setTimeout(()=>fail(Error('Real DKTS no-device proof timeout')),15
 process.on('unhandledRejection',fail);process.on('uncaughtException',fail);
 app.whenReady().then(async()=>{
  const main=await wait('actual primary BrowserWindow',()=>product.primary()),wc=main.webContents,pid=process.pid;
- wc.on('console-message',(_event,details)=>{if(details?.level==='error'||details?.level==='warning')console.error('renderer:',details.message);});
+ wc.on('console-message',(_event,details,message)=>{const text=typeof details?.message==='string'?details.message:typeof message==='string'?message:'';if(/DKTS recovery|Recovery data unreadable|project switched during history restore/i.test(text))console.error('DKTS recovery diagnostic:',text);});
  await wait('actual DKTS plus mandatory Core providers',()=>evaluate(wc,`DKDSPlugins.manager.get('${id}')?.active&&!DKDSPlugins.startupState().deferredPending`));
  await evaluate(wc,`(async()=>{for(const row of DKDSPlugins.manager.list())if(row.window?.activity)await DKDSPlugins.manager.setPrewarm(row.id,false);return true;})()`);
  const selected=await evaluate(wc,`DKDSPlugins.workspace.setSuper('${id}')`);assert.equal(selected.available,true);assert.equal(selected.activityId,activity);
  await wait('primary only after ordinary prewarm reconciliation',()=>BrowserWindow.getAllWindows().length===1);
+ async function waitRecovery(label){let observed;const status=await wait(label,async()=>{const row=await evaluate(wc,'DKDSKernel.call("dkts.status",{})');const state={workspaceEditBlocker:row.workspaceEditBlocker,connection:row.connection};const encoded=JSON.stringify(state);if(encoded!==observed){observed=encoded;console.log('REAL DKTS READONLY RECOVERY:',label,encoded);}return row.workspaceEditBlocker!=='RECOVERY_LOADING'?row:null;});assert.equal(status.workspaceEditBlocker,null,JSON.stringify({workspaceEditBlocker:status.workspaceEditBlocker}));assert.equal(status.connection,'disconnected');}
+ await waitRecovery('initial project recovery before any import/switch');
  // Import two disposable canonical project records at the real project-loader
  // SDK seam. This intentionally does not create unresolved undo/draft state.
  const seeded=await evaluate(wc,`(async()=>{
@@ -49,9 +51,11 @@ app.whenReady().then(async()=>{
  const beforeTabs=await evaluate(wc,'DKDSKernel.call("project.list")');assert.ok(beforeTabs.length>=2);
  // Recovery and current-project scheduling are actual DKTS code. Allow their
  // ordinary idle transition; never falsify recoveryReady or cancel edits.
- await sleep(3000);let result;
- const transientDenial=r=>r.state==='deferred-active'&&(r.reason==='native-resources-busy'||r.reason==='deferred-active'&&/Main plugin is busy:|Main UI cannot be frozen/.test(r.error||''));
- for(let attempt=0;attempt<20;attempt++){const v=seeded[1];result=await product.apply({pluginId:id,projectId:v.projectId,tabId:v.tabId,activityId:activity},next);console.log('ACTUAL DKTS NO-DEVICE ATTEMPT:',result?.state,result?.reason||'',result?.error||'');if(!transientDenial(result))break;await sleep(400+(attempt*137)%900);}
+ await waitRecovery('current imported project recovery before native lease');
+ await sleep(1200);let result;
+ const transientTargetReasons=new Set(['RECOVERY_LOADING','RECOVERY_WRITE_PENDING','RECOVERY_JOURNAL_PENDING','INSTRUMENT_UI_BUSY','RUNTIME_BUSY']);
+ const transientDenial=r=>r.state==='deferred-active'&&r.targetRetryable===true&&transientTargetReasons.has(r.targetReason);
+ for(let attempt=0;attempt<20;attempt++){const v=seeded[1];result=await product.apply({pluginId:id,projectId:v.projectId,tabId:v.tabId,activityId:activity},next);console.log('ACTUAL DKTS NO-DEVICE ATTEMPT:',result?.state,result?.reason||'',result?.error||'',result?.targetReason||'',result?.targetRetryable===true);if(!transientDenial(result))break;await sleep(400+(attempt*137)%900);}
  assert.equal(result.state,mode==='rollback'?'rollback':'applied',JSON.stringify(result));assert.equal(main.webContents,wc);assert.equal(process.pid,pid);
  await wait('exact native publication and live startup',()=>evaluate(wc,'electronAPI.isMainHotUpdateLive()&&!document.body.inert'));
  const version=mode==='rollback'?'0.8.264':'0.8.265';assert.equal(await evaluate(wc,`DKDSPlugins.manager.get('${id}').version`),version);
