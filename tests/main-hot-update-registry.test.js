@@ -20,7 +20,7 @@ function fixture(){
  const candidate={state:'ready',owner:next,previousOwner:owner,ticket:'ticket',packageDigest:'a'.repeat(64),checkpointReceipt:'checkpoint',artifactRevision:7,manifest:{...manifest,version:'2'},isolationProven:true};
  let nativeStatus=candidate,registry;
  const host={isAuxiliaryWindow:false,registerMainWorkspaceHotUpdate:c=>registry=c,captureMainHotUpdateTabs:capture,mainHotUpdateNativeStatus:async()=>nativeStatus};
- ctx.state.host=host;bindRoute(host);
+ ctx.state.host=host;assert.equal(bindRoute(host),false);bindRoute(host,lifecycle.lockHotUpdate);
  return {id,manifest,definition,owner,next,tabs,candidate,capture,registry,data1,data2,get factoryCalls(){return factoryCalls},status:row=>nativeStatus=row,clean(){ctx.definitions.splice(ctx.definitions.indexOf(definition),1);ctx.active.delete(id);ctx.state.superPluginId=null;ctx.state.host=null;}};
 }
 test('main registration-only route stages no factory and commits only exact published native manifest, keeping old main definition',async()=>{
