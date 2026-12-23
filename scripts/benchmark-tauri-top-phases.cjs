@@ -45,6 +45,63 @@ function parseNativeTrace(raw){
 // Native hook fires once Tauri has a response; it does not instrument the
 // start of its asset lookup. Keep this distinction explicit.
 const IPC_NATIVE_MARKS=['appearance-entry','appearance-auth','appearance-reply','state-entry','state-auth','state-lock','state-query','state-reply','bootstrap-command','ready-command','reconcile-enqueue','reconcile-enter','reconcile-exit','reconcile-enqueued'];
+const CHILD_WRY_ROUTES=['appearance','state','bootstrap','ready'];
+const WRY_ROUTES=[...CHILD_WRY_ROUTES,'main-chrome','main-mode'];
+const WRY_MARKS=WRY_ROUTES.flatMap(k=>['event','prepared','return'].map(p=>'top-wry-'+k+'-'+p));
+function parseWryTrace(raw,native,ipc,resource,pre,mainPoll=null,workspaceNative=null,modeFirst=null){
+ const marks=Object.fromEntries(WRY_ROUTES.map(k=>[k,{event:[],prepared:[],return:[]}]));
+ for(const row of raw.split(/\r?\n/)){
+  if(!row.startsWith('top-wry-'))continue;
+  const m=/^top-wry-(appearance|state|bootstrap|ready|main-chrome|main-mode)-(event|prepared|return)\t([0-9]{1,9})\t([0-9]{1,16})$/.exec(row);
+  if(!m||Number(m[3])>180000)throw Error('Invalid fixed Wry phase mark');
+  const ms=Number(m[3]),main=m[1].startsWith('main-');
+  if(main?(ms>native['open-entry']):(ms<native['nav-accepted']||ms>native['ready-window-visible']+100))continue;
+  const slot=marks[m[1]][m[2]];if(slot.length>=(m[1]==='main-chrome'?64:16))throw Error('Wry phase mark count exceeded');slot.push(ms);
+ }
+ const rows=[];
+ for(const kind of CHILD_WRY_ROUTES){
+   const group=marks[kind];for(const k of Object.keys(group))group[k].sort((a,b)=>a-b);
+   const phase=ipc.rows.find(x=>x.kind===kind),paired=group.event.length===group.prepared.length&&group.event.every((v,i)=>group.prepared[i]>=v)
+       &&group.prepared.every((v,i)=>i+1===group.event.length||v<=group.event[i+1]);
+   const pairs=paired?group.event.map((e,i)=>({event:e,prepared:group.prepared[i],prepareMs:group.prepared[i]-e})):[];
+   // Wry spans do not carry HTTP method. A preflight and a POST may share
+   // an exact URL, so keep all fixed events. Nearest callback before the
+   // command entry is an association to inspect, not proof of POST identity.
+   const candidate=pairs.filter(p=>Number.isFinite(phase?.nativeEntryMs)&&p.prepared<=phase.nativeEntryMs).at(-1);
+   const nativeEventFromDoc=candidate&&Number.isFinite(resource.nativeResourceDocumentMs)?candidate.event-resource.nativeResourceDocumentMs:null;
+   const jsFromDoc=Number.isFinite(phase?.jsBeginMs)&&pre.nav[3]>0?phase.jsBeginMs-pre.nav[3]:null;
+   rows.push({kind,...group,pairs,nearestPreparedToEntryMs:candidate?phase.nativeEntryMs-candidate.prepared:null,
+     nearestPrepareMs:candidate?.prepareMs??null,anchoredJsToEventMs:Number.isFinite(nativeEventFromDoc)&&Number.isFinite(jsFromDoc)?nativeEventFromDoc-jsFromDoc:null});
+ }
+ const mainRoutes={};
+ for(const kind of ['main-chrome','main-mode']){
+   const group=marks[kind];for(const k of Object.keys(group))group[k].sort((a,b)=>a-b);
+   const paired=group.event.length===group.prepared.length&&group.event.every((v,i)=>group.prepared[i]>=v)
+      &&group.prepared.every((v,i)=>i+1===group.event.length||v<=group.event[i+1]);
+   mainRoutes[kind]={...group,pairs:paired?group.event.map((e,i)=>({event:e,prepared:group.prepared[i],prepareMs:group.prepared[i]-e})):[]};
+ }
+ const stateMarks={entry:[],auth:[],reply:[]};
+ for(const line of raw.split(/\r?\n/)){
+   if(!line.startsWith('top-main-state-'))continue;
+   const m=/^top-main-state-(entry|auth|reply)\t([0-9]{1,9})\t([0-9]{1,16})$/.exec(line);
+   if(!m||Number(m[2])>180000)throw Error('Invalid fixed main state mark');
+   const ms=Number(m[2]);if(ms>native['open-entry'])continue;
+   if(stateMarks[m[1]].length>=160)throw Error('Main state trace exceeds bound');stateMarks[m[1]].push(ms);
+ }
+ const delta=(end,start)=>Number.isFinite(end)&&Number.isFinite(start)&&end>=start?end-start:null;
+ const mainPairs=stateMarks.entry.length===stateMarks.auth.length&&stateMarks.entry.length===stateMarks.reply.length?
+   stateMarks.entry.map((entry,i)=>({entry,auth:stateMarks.auth[i],reply:stateMarks.reply[i],authMs:delta(stateMarks.auth[i],entry),handlerMs:delta(stateMarks.reply[i],entry)})):[];
+ const modePair=mainRoutes['main-mode'].pairs.filter(p=>Number.isFinite(modeFirst)&&p.prepared<=modeFirst).at(-1);
+ return {child:rows,main:{routes:mainRoutes,stateMarks,mainPairs,poll:mainPoll,
+   rendererStatePollMs:mainPoll?delta(mainPoll.lastStateEnd,mainPoll.firstStateBegin):null,
+   rendererFirstStateMs:mainPoll?delta(mainPoll.firstStateEnd,mainPoll.firstStateBegin):null,
+   rendererLastStateMs:mainPoll?delta(mainPoll.lastStateEnd,mainPoll.lastStateBegin):null,
+   rendererModeMs:mainPoll?delta(mainPoll.modeEnd,mainPoll.modeBegin):null,
+   nativeWorkspaceToModeEntryMs:delta(modeFirst,workspaceNative),
+   nativeWorkspaceToModeEventMs:modePair?delta(modePair.event,workspaceNative):null,
+   modeNearestPrepareMs:modePair?.prepareMs??null,
+   modePreparedToEntryMs:modePair?delta(modeFirst,modePair.prepared):null}};
+}
 const VIS_VALUES={controller:['visible','hidden','unknown'],hwnd:['visible','hidden','unknown'],foreground:['yes','no','unknown'],minimized:['yes','no','unknown']};
 function parseVisibilityTrace(raw){
  const state={},times={};let modeFirst=null;
@@ -169,7 +226,7 @@ function verifyAggregateDelivery(mode,pre,inlinePair=false){
 // Only fixed known stages and bounded numeric clocks leave the hosted fixture.
 const FAILURE_TRACE_MARKS=new Set(['rust-entry','before-tauri-run','tauri-builder-returned','host-setup','entry-navigation','custom-frame-shown','fallback-frame-shown','workspace-ready',
  'web-js-entry','web-builtin-start','web-builtin-end','web-external-start','web-external-end','web-critical-activation-end','web-super-selection-end','web-activation-end','web-snapshot-end','web-project-mounted','web-first-render-start','web-first-render-end','web-workspace-ready',
- 'top-resource-document','top-resource-runtime',...Object.entries(VIS_VALUES).flatMap(([k,v])=>v.map(x=>'top-vis-'+k+'-'+x)),...MARKS.map(k=>'top-probe-'+k),...IPC_NATIVE_MARKS.map(k=>'top-ipc-'+k),
+ 'top-resource-document','top-resource-runtime',...Object.entries(VIS_VALUES).flatMap(([k,v])=>v.map(x=>'top-vis-'+k+'-'+x)),...WRY_MARKS,'top-main-state-entry','top-main-state-auth','top-main-state-reply',...MARKS.map(k=>'top-probe-'+k),...IPC_NATIVE_MARKS.map(k=>'top-ipc-'+k),
  'top-fixture-mode-enter','top-fixture-mode-authorized','top-fixture-report-enter','top-fixture-report-validated','top-fixture-report-written',
  'top-fixture-failed-main-wait','top-fixture-failed-mode','top-fixture-failed-open','top-fixture-failed-child','top-fixture-failed-sample','top-fixture-failed-report']);
 function partialFailureTrace(raw){
@@ -204,7 +261,7 @@ function outputFingerprint(buf){
  ])if(pattern.test(s))classes.push(id);
  return {tailBytes:buf.length,classes,sha256:require('node:crypto').createHash('sha256').update(buf).digest('hex')};
 }
-async function sample(exe,temp,mode,pair,aggregate=false,inlinePair=false,ipcBaseline=false,occlusionPair=false){
+async function sample(exe,temp,mode,pair,aggregate=false,inlinePair=false,ipcBaseline=false,occlusionPair=false,wryTrace=false){
  const root=fs.mkdtempSync(path.join(temp,'dkds-top-benchmark-')),home=name=>{const p=path.join(root,name);fs.mkdirSync(p);return p;};
  const traceDir=home('trace');
  const spawnAt=Date.now();
@@ -232,9 +289,10 @@ async function sample(exe,temp,mode,pair,aggregate=false,inlinePair=false,ipcBas
   const resource=parseResourceTrace(rawTrace,native,value.child.preRuntime);
   const ipc=parseIpcTrace(rawTrace,native,value.child.preRuntime,resource);
   const visibility=parseVisibilityTrace(rawTrace);
+  const wry=parseWryTrace(rawTrace,native,ipc,resource,value.child.preRuntime,value.mainPoll??null,mainNativeStartup.mainNativeWorkspaceReadyMs,visibility.modeFirst);
   const workspaceNative=mainNativeStartup.mainNativeWorkspaceReadyMs;
   const nativeWorkspaceToReadyMs=Number.isSafeInteger(workspaceNative)&&native['ready-window-visible']>=workspaceNative?native['ready-window-visible']-workspaceNative:null;
-  const preRuntime={...diagnose(value.child.preRuntime,phases.childNavigationToRuntimeEntryMs),...mainNativeStartup,...resource,ipc,visibility,nativeWorkspaceToReadyMs,nativeReadyFromProcessMs:native['ready-window-visible'],wallToSampleMs};
+  const preRuntime={...diagnose(value.child.preRuntime,phases.childNavigationToRuntimeEntryMs),...mainNativeStartup,...resource,ipc,visibility,wry,nativeWorkspaceToReadyMs,nativeReadyFromProcessMs:native['ready-window-visible'],wallToSampleMs};
   console.log('TOP_PRERUNTIME_SAMPLE '+JSON.stringify({pair,mode,summary:preRuntime,timings:value.child.preRuntime}));
   if(aggregate)verifyAggregateDelivery(mode,value.child.preRuntime,inlinePair);
   if(ipcBaseline){
@@ -242,6 +300,7 @@ async function sample(exe,temp,mode,pair,aggregate=false,inlinePair=false,ipcBas
     if(preRuntime.nativeResourceRuntimeMs!==null)throw Error('IPC inline baseline unexpectedly requested external runtime');
     if(IPC_NATIVE_MARKS.some(k=>!ipc.counts[k])||ipc.rows.some(row=>row.jsBeginMs===null||row.jsReplyMs===null||row.nativeAuthMs===null||row.nativeHandlerMs===null))throw Error('Incomplete IPC phase witness');
   }
+  if(wryTrace&&(wry.child.some(row=>!row.event.length||!row.prepared.length)||!wry.main.poll||!wry.main.routes['main-mode'].event.length||!wry.main.routes['main-mode'].prepared.length||!wry.main.routes['main-chrome'].event.length||!wry.main.stateMarks.entry.length))throw Error('Missing fixed Wry main/child dispatch witness');
   if(inlinePair&&mode==='B'&&preRuntime.nativeResourceRuntimeMs!==null)throw Error('Inline treatment unexpectedly requested native runtime asset');
   const memory=workingSet(proc.pid);
   let flagWitness=null;
@@ -301,7 +360,8 @@ async function main(){
  if(path.dirname(build).toLowerCase()!==temp.toLowerCase()||!/^dkds-top-benchmark-build-[a-f0-9]{32}$/i.test(path.basename(build))||
     path.relative(build,exe).toLowerCase()!==path.join('target','release','dkds-tauri-desktop.exe').toLowerCase())throw Error('Unexpected benchmark binary');
  const occlusionPair=process.argv.length===4&&process.argv[3]==='--occlusion-inline-pair';
- const ipcBaseline=occlusionPair||process.argv.length===4&&process.argv[3]==='--ipc-inline-baseline';
+ const wryTrace=process.argv.length===4&&process.argv[3]==='--wry-inline-baseline';
+ const ipcBaseline=occlusionPair||wryTrace||process.argv.length===4&&process.argv[3]==='--ipc-inline-baseline';
  if(occlusionPair&&process.env.WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS)throw Error('Pre-existing WebView2 additional arguments; refuse mixed treatment');
  const aggregate=process.argv.length>=4&&!ipcBaseline,inlinePair=process.argv.length===5;
  const variant=aggregate?fs.realpathSync(process.argv[3]):exe;
@@ -310,7 +370,7 @@ async function main(){
  // A is the unaltered phase benchmark; B is identical unless an explicit
  // separately compiled hosted aggregate binary is provided.
  for(let pair=1;pair<=5;pair++){
-  for(const mode of pair%2?['A','B']:['B','A'])rows.push(await sample(mode==='A'?exe:variant,temp,mode,pair,aggregate,inlinePair,ipcBaseline,occlusionPair));
+  for(const mode of pair%2?['A','B']:['B','A'])rows.push(await sample(mode==='A'?exe:variant,temp,mode,pair,aggregate,inlinePair,ipcBaseline,occlusionPair,wryTrace));
  }
  console.log('TOP_PHASE_MEDIANS '+JSON.stringify(summarize(rows)));
  if(occlusionPair){
@@ -326,7 +386,8 @@ async function main(){
   const phaseMedians={};
   for(const kind of ['appearance','state','bootstrap','ready']){const values=rows.map(r=>r.preRuntime.ipc.rows.find(x=>x.kind===kind));phaseMedians[kind]=Object.fromEntries(['jsRoundTripMs','jsToBrowserRequestMs','browserRequestToResponseMs','nativeAuthMs','nativeAfterAuthMs','nativeHandlerMs','anchoredEntryGapMs'].map(k=>[k,med(values.map(v=>v[k]))]));}
   console.log('TOP_IPC_PHASE_BASELINE '+JSON.stringify({phaseMedians,reconcileQueueMedianMs:med(rows.map(r=>r.preRuntime.ipc.reconcileQueueMs)),stateWindowQueryMedianMs:med(rows.map(r=>r.preRuntime.ipc.stateNativeWindowQueryMs))}));
-  console.log('PASS ten fresh same-treatment inline profiles, exact local IPC timing and native handler/auth/reply witnesses; no claimed speedup.');return;
+  if(wryTrace){const groups={};for(const kind of CHILD_WRY_ROUTES){const values=rows.map(r=>r.preRuntime.wry.child.find(x=>x.kind===kind));groups[kind]=Object.fromEntries(['nearestPreparedToEntryMs','nearestPrepareMs','anchoredJsToEventMs'].map(k=>[k,med(values.map(v=>v[k]))]));}const main=Object.fromEntries(['rendererStatePollMs','rendererFirstStateMs','rendererLastStateMs','rendererModeMs','nativeWorkspaceToModeEntryMs','nativeWorkspaceToModeEventMs','modeNearestPrepareMs','modePreparedToEntryMs'].map(k=>[k,med(rows.map(r=>r.preRuntime.wry.main[k]))]));console.log('TOP_WRY_PHASE_BASELINE '+JSON.stringify({child:groups,main}));}
+  console.log(wryTrace?'PASS ten fresh same-treatment inline profiles with exact Wry request/call-handler and native IPC witnesses; no claimed speedup.':'PASS ten fresh same-treatment inline profiles, exact local IPC timing and native handler/auth/reply witnesses; no claimed speedup.');return;
  }
  if(aggregate){
   const byMode={};
@@ -337,4 +398,4 @@ async function main(){
  console.log('PASS five paired fresh WebView profiles, fixed local pre-runtime resource/script timings, actual native Ready accepted + visible DOM frame witness; baseline variability only (no optimization, no OS reboot, no physical compositor proof).');
 }
 if(require.main===module)main().catch(err=>{console.error(err.message);process.exitCode=1;});
-module.exports={median,parseNativeTrace,parseMainTrace,parseResourceTrace,parseIpcTrace,derivePhases,summarize,verifyAggregateDelivery,partialFailureTrace,outputFingerprint,parseVisibilityTrace,validateFlagWitness};
+module.exports={median,parseNativeTrace,parseMainTrace,parseResourceTrace,parseIpcTrace,derivePhases,summarize,verifyAggregateDelivery,partialFailureTrace,outputFingerprint,parseVisibilityTrace,validateFlagWitness,parseWryTrace};
