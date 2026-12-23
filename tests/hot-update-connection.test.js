@@ -93,3 +93,28 @@ test('actual dedicated host bridge keeps native connection getters scoped to exa
  runtime.host.registerHotUpdateCandidate({staged:()=>false});runtime.host.releaseHotUpdateCandidate();published=true;assert.equal(callback(),true);assert.equal(runtime.staged(),false);assert.equal(element.inert,false);
  descriptor={...descriptor,owner:{...successor,documentGeneration:'revoked'}};assert.equal(runtime.host.readHotUpdateCandidate(),null);assert.equal(runtime.host.readCandidateHotUpdateConnectionReceipt(scope),null);assert.equal(runtime.staged(),true);assert.equal(element.inert,true);
 });
+
+test('main owner only forwards bounded DKTS refusal codes; transient retry requires clean release',()=>{
+ function refusal({reason,pluginId=owner.pluginId,release,throws=false,ready=false}={}){
+  let count=0;const scope={...owner,pluginId};
+  const instance={hotUpdateReady:()=>true,commitHotUpdate:()=>true,publishHotUpdate:()=>true,rollbackHotUpdate:()=>true,
+   prepareHotUpdate:()=>{if(throws)throw Error('secret-device-token');return {ready,reason,details:'secret-device-token',release};}};
+  const ctl=createMain({readOwner:()=>scope,inspectActive:()=>[{id:pluginId,version:owner.version,activityId:owner.activityId,instance,definition:{}}],lock:()=>()=>{count++;return true;},freeze:()=>()=>{},capture:()=>{throw Error('unexpected checkpoint');},nonce:()=>String(++count)});
+  const result=ctl.prepare(scope);assert.equal(result.ready,false);assert.equal(JSON.stringify(result).includes('secret-device-token'),false);
+  return {result,ctl,scope,count};
+ }
+ for(const reason of ['RECOVERY_LOADING','RECOVERY_WRITE_PENDING','RECOVERY_JOURNAL_PENDING','INSTRUMENT_UI_BUSY','RUNTIME_BUSY']){
+  const {result,count}=refusal({reason});assert.equal(result.targetReason,reason);assert.equal(result.targetRetryable,true);assert.equal(count,2);
+ }
+ for(const reason of ['OWNER_SCOPE','RECOVERY_UNAVAILABLE','RECOVERY_FAILED','RECOVERY_PENDING_OTHER_PROJECT','UNARCHIVED_RUN','AI_SESSION','EDITOR_TRANSACTION','UNDO_HISTORY','DIRTY_DRAFT','FOCUSED_EDIT']){
+  const {result}=refusal({reason});assert.equal(result.targetReason,reason);assert.equal(result.targetRetryable,false);
+ }
+ for(const opts of [{reason:'secret-device-token'},{reason:'RUNTIME_BUSY',pluginId:'unrelated-plugin'},{reason:'RUNTIME_BUSY',ready:true},{throws:true}]){
+  const {result}=refusal(opts);assert.equal(result.targetReason,undefined);assert.equal(result.targetRetryable,undefined);
+ }
+ let permitsRelease=false;
+ const {result,ctl,scope,count}=refusal({reason:'RUNTIME_BUSY',release:()=>{if(!permitsRelease)throw Error('secret-device-token');return true;}});
+ assert.equal(result.state,'reconcile-required');assert.equal(result.targetReason,'RUNTIME_BUSY');assert.equal(result.targetRetryable,false);assert.equal(count,1);
+ assert.equal(ctl.prepare(scope).reason,'main-owner-not-current');
+ permitsRelease=true;assert.equal(ctl.release({owner:scope,leaseId:result.leaseId}).state,'released');
+});

@@ -66,7 +66,11 @@ function create({authority,owner,nativeGrant,resourceSnapshot}){
   if(authority.publish(source,candidate,exact=>same(exact.owner,candidate.owner)&&nativeAuthority(exact)===true)!==true)return false;
   phase='published';return true;
  }
- function abort(nativeOldStillCurrent){if(!source||!authority.abort(source,nativeOldStillCurrent))return false;phase='aborted';return true;}
+ function abort(nativeOldStillCurrent){
+  if(typeof nativeOldStillCurrent!=='function'||nativeOldStillCurrent(owner)!==true)return false;
+  if(!source||phase==='aborted')return ['unprepared','aborted'].includes(phase)&&authority.allow(nativeGrant.sessionId,{owner,grant:nativeGrant})===true;
+  if(!authority.abort(source,nativeOldStillCurrent))return false;phase='aborted';return true;
+ }
  return Object.freeze({prepare,sourceDispatch,verifySource,exactTarget,exactProvider,bindPreparation,reserve,candidateReceipts,expectedReady,verifyProviderReady:r=>equal(r,expectedReady()),acknowledgeProvider,publish,abort,credentialFor:requested=>phase==='published'&&same(requested,candidate.owner)?{owner:copy(candidate.owner),grant:copy(candidate.nativeGrant)}:['aborted','unprepared'].includes(phase)&&same(requested,owner)&&authority.allow(nativeGrant.sessionId,{owner,grant:nativeGrant})?{owner:copy(owner),grant:copy(nativeGrant)}:null});
 }
 module.exports=Object.freeze({create});

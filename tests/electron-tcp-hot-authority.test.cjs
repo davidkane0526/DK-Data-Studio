@@ -108,3 +108,11 @@ test('private receipt broker failure rollback pins original provider metadata an
  await assert.rejects(f.exchange('failed',{owner:next,grant:failed.target.nativeGrant}),/no exact live/);
  assert.equal(await f.exchange('fresh-old-receipt',broker.credentialFor(fresh)),'echo:fresh-old-receipt');assert.equal(f.connections,1);
 });
+
+test('native broker abort without source lease is safe only with exact old live grant; repeated clean abort remains exact',async t=>{
+ const f=await fixture(t),{create}=require('../desktop/main-modules/tcp-hot-private-receipt'),grant=f.auth.claim(f.sessionId,old,f.origin);
+ const broker=create({authority:f.auth,owner:old,nativeGrant:grant,resourceSnapshot:()=>({resourceEpoch:1,counts:{tcpSessions:1,tcpOperations:0,smbOperations:0,mcpServers:0,mcpClients:0,mcpRequests:0,aiRequests:0,other:0}})});
+ assert.equal(broker.abort(()=>false),false);assert.equal(broker.abort(owner=>owner.documentGeneration===old.documentGeneration),true);
+ assert.ok(broker.sourceDispatch('prepare'));assert.equal(broker.abort(()=>true),true);assert.equal(broker.abort(()=>true),true);
+ assert.equal(await f.exchange('old-safe',broker.credentialFor(old)),'echo:old-safe');assert.equal(f.connections,1);
+});

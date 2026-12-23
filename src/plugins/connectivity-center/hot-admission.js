@@ -4,7 +4,8 @@
  const valid=o=>!!o&&keys.every(k=>typeof o[k]==='string'&&o[k]);
  const sameRenderer=(a,b)=>valid(a)&&valid(b)&&['ownerId','projectId','tabId','sessionId','documentGeneration'].every(k=>a[k]===b[k]);
  const copy=v=>JSON.parse(JSON.stringify(v));
- function create({staged=()=>false,native=()=>null,localIdle=()=>false,acquire=()=>null}={}){
+ const localReasons=new Set(['local-auxiliary-context','local-settings-visible','local-chat-visible','local-settings-draft','local-ai-task-active','local-mcp-active','local-ai-completion-pending','local-chat-draft-or-private-turn','local-tcp-session-or-draft','local-smb-task-or-draft','local-document-task-or-draft']);
+ function create({staged=()=>false,native=()=>null,localIdle=()=>false,localReason=()=>null,acquire=()=>null}={}){
    let held=null,retired=false,operations=0,queued=0;
    const blocked=()=>retired||!!held||staged();
    const operation=fn=>function(...args){
@@ -35,14 +36,21 @@
      }
      return new Proxy({}, {get(_target,key){return groups[key]||source[key];}});
    };
-   const idle=witness=>!retired&&!operations&&!queued&&localIdle(witness)===true;
+   const idle=witness=>{try{return !retired&&!operations&&!queued&&localIdle(witness)===true;}catch{return false;}};
    function prepare(request){
-     if(blocked()||operations||queued||request?.pluginId!=='builtin.connectivity-center'||!valid(request))return {ready:false};
-     const receipt=native(),witness=receipt?.readIdle?.();
-     if(!witness||witness.provider?.pluginId!==request.pluginId||witness.provider?.version!==request.version||!sameRenderer(witness.owner,request)||receipt.verifyIdle?.(witness)!==true||!idle(witness))return {ready:false};
+     const defer=reason=>({ready:false,reason});
+     if(blocked())return defer('local-admission-held-or-staged');
+     if(operations)return defer('local-operations-in-flight');
+     if(queued)return defer('local-callbacks-pending');
+     if(request?.pluginId!=='builtin.connectivity-center'||!valid(request))return defer('provider-owner-invalid');
+     let receipt,witness;
+     try{receipt=native();witness=receipt?.readIdle?.();}catch{return defer('native-receipt-unavailable');}
+     if(!receipt||!witness)return defer('native-receipt-unavailable');
+     try{if(witness.provider?.pluginId!==request.pluginId||witness.provider?.version!==request.version||!sameRenderer(witness.owner,request)||receipt.verifyIdle?.(witness)!==true)return defer('native-idle-witness-invalid');}catch{return defer('native-idle-witness-invalid');}
+     if(!idle(witness)){let reason;try{reason=localReason(witness);}catch{}return defer(localReasons.has(reason)?reason:'local-state-unavailable');}
      const local=acquire(request,witness,receipt);
-     if(local&&local.ready!==true)return {ready:false};
-     if(witness.allowedSession&&!local)return {ready:false};
+     if(local&&local.ready!==true)return defer('local-interactive-lease-refused');
+     if(witness.allowedSession&&!local)return defer('local-interactive-session-unavailable');
      const row=held={owner:copy(request),witness:copy(witness),receipt,local};
      const verify=()=>{try{return held===row&&idle(row.witness)&&receipt.verifyIdle?.(copy(row.witness))===true&&(!local||local.verify()===true);}catch{return false;}};
      const result={ready:true,owner:row.owner,connectivityWitness:copy(row.witness),...(row.witness.allowedSession&&local?.witness?{connectivityAdoption:copy(local.witness)}:{}),verify,
@@ -54,7 +62,7 @@
        }};
      // A refused post-acquire check must retain the handle until the native
      // abort path releases the exact provider lease. Core receives release.
-     if(!verify()||row.witness.allowedSession&&!local?.witness)result.ready=false;
+     if(!verify()||row.witness.allowedSession&&!local?.witness){result.ready=false;result.reason='local-post-lease-verification-refused';}
      return result;
    }
    return Object.freeze({blocked,operation,run,guardedDom,guardedServices,prepare,debug:()=>({operations,queued,retired,held:!!held})});

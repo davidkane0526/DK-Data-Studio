@@ -2,7 +2,7 @@
   const requiresCore=['runtime','status','io','services','capabilities','data.import-workbench','ui.dom','ui.menus','ui.status-bar','ui.workspace','events','modules'];
   const platformPresentation={desktop:{mode:'shared'},mobile:{mode:'adaptive'}};
   DKDSPlugins.define({"id":"builtin.connectivity-center","name":"Communication & Connectivity","version":"1.2.12","apiVersion":"1.19.0","requiresCore":["runtime","status","io","services","capabilities","data.import-workbench","ui.dom","ui.menus","ui.status-bar","ui.workspace","events","modules"],"entry":"plugin.js","scripts":["hot-admission.js","interactive-tcp.js","interactive-tcp-panel.js","agent-message.js","agent-documents.js","agent-settings.js","smb-panel.js","plugin.js"],"enabled":true,"order":34,"description":"Built-in generic TCP/IP communication interface, Ethernet/Wi-Fi transport, SMB browser and AI services. No instrument-specific protocol.","capabilities":["network.smb","ai.agent.kernel","ai.chat.mentions","mcp.kernel-server","ui.status-bar","network.tcp","network.interface.generic","network.tcp.interactive"],"pluginType":"foundation","styles":["plugin.css"],"platformPresentation":{"desktop":{"mode":"shared"},"mobile":{"mode":"adaptive"}}}, async ctx => {
-    const hot=ctx.modules.require('hotAdmission').create({staged:()=>ctx.runtime.hotUpdateStaged===true,native:()=>ctx.runtime.hotUpdateConnectivityReceipt,localIdle:witness=>localHotIdle(witness),acquire:(owner,witness,receipt)=>tcpPanel.acquireHotUpdate(owner,witness,receipt)});
+    const hot=ctx.modules.require('hotAdmission').create({staged:()=>ctx.runtime.hotUpdateStaged===true,native:()=>ctx.runtime.hotUpdateConnectivityReceipt,localIdle:witness=>localHotReason(witness)===null,localReason:localHotReason,acquire:(owner,witness,receipt)=>tcpPanel.acquireHotUpdate(owner,witness,receipt)});
     const dom=hot.guardedDom(ctx.ui.dom);
     const connectivity=hot.guardedServices(ctx.services.require('connectivity'));
     const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -239,11 +239,32 @@ ${docModule.panel}
       const referenceGrant=referenceItems.length?{scope:refs.find(row=>row.type==='reference')?.scope,items:referenceItems}:null;
       const referenceTurn=!!referenceGrant,journaled=!!saved&&!referenceTurn;
       const userTurn={role:'user',content:modelContent,display:text,refs:refs.map(({scope,...row})=>row),automatic:!!completion,referenceTurn};
-      if(journaled&&await aiJournal('appendTurn',{token:saved.token,row:userTurn})!==true){
+      // A history read supplies a passive token. Only actual posted journal
+      // turns opt in to the versioned lifecycle; older providers retain their
+      // existing append contract. Keep the original grant even after tab change.
+      const tracked=journaled&&saved.journalTurnLifecycle===1,journalToken=saved?.token;
+      let turnId=null,appendAttempted=false,settled=false;
+      if(tracked){
+        try{turnId=window.crypto.randomUUID();if(typeof journalToken!=='string'||!journalToken||!turnId)throw Error('Missing journal turn identity.');}
+        catch{aiBusy=false;aiPhase='error';ctx.status.set('无法创建 AI 消息标识。');await refreshAiStatus();return;}
+      }
+      const appendJournal=row=>aiJournal('appendTurn',{token:journalToken,...(tracked?{turnId}:{}),row});
+      const settleJournal=async()=>{
+        if(!tracked||!appendAttempted||settled)return;
+        settled=true;
+        const grant={token:journalToken,turnId};
+        // A lost response can be retried once with precisely the same grant.
+        // A definite refusal is not retried or treated as a completed turn.
+        try{if(await aiJournal('settleTurn',grant)===null)await aiJournal('settleTurn',grant);}catch{}
+      };
+      try{
+      if(journaled){appendAttempted=true;}
+      if(journaled&&await appendJournal(userTurn)!==true){
+        await settleJournal();
         if(completion)await aiWorkspace('finishCompletion',{runId:completion.runId,token:completion.token,ok:false}).catch(()=>{});
         aiBusy=false;aiPhase='idle';await refreshAiStatus();return;
       }
-      if(!mounted()){aiBusy=false;aiPhase='idle';return;}
+      if(!mounted()){await settleJournal();aiBusy=false;aiPhase='idle';return;}
       conversation.push(userTurn);if(!completion){input.value='';selectedRefs=[];renderRefs();setText('#dkaiPdfStatus','');}renderMessages();aiBusy=true;
       $('#dkaiSend').disabled=true;
       try{
@@ -255,29 +276,31 @@ ${docModule.panel}
         if(memory)history.unshift({role:'user',content:'历史工程记录（仅供参考）\n'+JSON.stringify(memory).slice(0,22500)});
         if(referenceTurn&&!conversation.includes(userTurn))throw Error('工程上下文已切换，请重新选择文档引用。');
         if(!mounted())throw Error('工程已切换。');
-        const result=await connectivity.agent.chat(history,{projectToken:saved?.token,referenceGrant});
+        const result=await connectivity.agent.chat(history,{projectToken:journalToken,referenceGrant});
         if(!mounted())throw Error('工程已切换。');
         if(result?.usage&&result?.provider)documents.meter(result);
         if(completion)await aiWorkspace('finishCompletion',{runId:completion.runId,token:completion.token,ok:true}).catch(()=>{});
         const answer={role:'assistant',content:String(result?.text||'AI 已完成操作，但没有返回文字摘要。'),
           runId:result?.runId,tools:result?.audit,referenceTurn};
-        if(journaled)await aiJournal('appendTurn',{token:saved.token,row:answer});
+        if(journaled)await appendJournal(answer);
         else if(mounted()&&(!referenceTurn||conversation.includes(userTurn)))conversation.push(answer);
         aiHealth='ok';aiPhase='done';
       }catch(err){
         if(completion)await aiWorkspace('finishCompletion',{runId:completion.runId,token:completion.token,ok:false}).catch(()=>{});
         if(!mounted()){aiPhase='idle';return;}
         const answer={role:'assistant',content:String(err.message||err),error:true,referenceTurn};
-        if(journaled)await aiJournal('appendTurn',{token:saved.token,row:answer});
+        if(journaled)await appendJournal(answer);
         else if(mounted()&&(!referenceTurn||conversation.includes(userTurn)))conversation.push(answer);
         else ctx.status.set('工程上下文已切换，请重新选择文档引用。');
         aiHealth='error';aiPhase='error';
       }finally{
+        await settleJournal();
         aiBusy=false;$('#dkaiSend').disabled=false;const current=journaled?await restoreConversation():saved;
         if(!journaled)renderMessages();
         await refreshAiStatus();resumeCompletion(current);
         if(aiPhase==='done')dom.timeout(()=>{if(aiPhase!=='done')return;aiPhase='idle';void refreshAiStatus();},3500);
       }
+      }finally{await settleJournal();}
     });}
     function toggleChat(force){if(hot.blocked())return;const open=force===undefined?chat.classList.contains('hidden'):!!force;chat.classList.toggle('hidden',!open);if(open){chat.classList.toggle('dkai-external-bar',!$('.dkai-status')?.getClientRects().length);if(!chatScope?.())chatScope=connectivity.agent.captureProjectScope();void restoreConversation().then(resumeCompletion);void refreshAiStatus();dom.timeout(()=>$('#dkaiInput')?.focus(),0);}}
     dom.on($('#dkaiChatClose'),'click',()=>toggleChat(false));dom.on($('#dkaiChatSettings'),'click',openSettings);dom.on($('#dkaiSend'),'click',event=>documents.handles()?documents.send(event):sendChat());
@@ -300,12 +323,19 @@ ${docModule.panel}
     const cancelStatusPoll=dom.interval(()=>void refreshAiStatus(),10000);
     void refreshAiStatus();
     const mcpSettings=connectivity.mcp.loadSettings?.();if(!hot.blocked()&&!connectivity.mcp.nativeCredentials&&mcpSettings?.enabled&&mcpSettings.token)void hot.run(async()=>{const state=await connectivity.mcp.status();if(!state?.running)await connectivity.mcp.start(mcpSettings.token);await refreshAiStatus();}).catch(()=>{});
-    function localHotIdle(witness){
-      return ctx.runtime.isAuxiliaryWindow!==true&&settingsOverlay.classList.contains('hidden')&&chat.classList.contains('hidden')&&
-       (!settingsTouched||!!settingsBaseline&&JSON.stringify(settingsBaseline)===JSON.stringify(settingsDraft()))&&
-       !aiBusy&&!['starting','waiting'].includes(aiPhase)&&lastMcp?.running!==true&&!pendingAiCompletions.size&&
-       !selectedRefs.length&&!String($('#dkaiInput')?.value||'').trim()&&!conversation.some(row=>row.pdfTurn||row.referenceTurn||typeof row.save==='function')&&
-       tcpPanel.hotUpdateIdle(witness)===true&&smbPanel.hotUpdateIdle()===true&&documents.hotUpdateIdle()===true;
+    function localHotReason(witness){
+      if(ctx.runtime.isAuxiliaryWindow===true)return 'local-auxiliary-context';
+      if(!settingsOverlay.classList.contains('hidden'))return 'local-settings-visible';
+      if(!chat.classList.contains('hidden'))return 'local-chat-visible';
+      if(settingsTouched&&(!settingsBaseline||JSON.stringify(settingsBaseline)!==JSON.stringify(settingsDraft())))return 'local-settings-draft';
+      if(aiBusy||['starting','waiting'].includes(aiPhase))return 'local-ai-task-active';
+      if(lastMcp?.running===true)return 'local-mcp-active';
+      if(pendingAiCompletions.size)return 'local-ai-completion-pending';
+      if(selectedRefs.length||String($('#dkaiInput')?.value||'').trim()||conversation.some(row=>row.pdfTurn||row.referenceTurn||typeof row.save==='function'))return 'local-chat-draft-or-private-turn';
+      if(tcpPanel.hotUpdateIdle(witness)!==true)return 'local-tcp-session-or-draft';
+      if(smbPanel.hotUpdateIdle()!==true)return 'local-smb-task-or-draft';
+      if(documents.hotUpdateIdle()!==true)return 'local-document-task-or-draft';
+      return null;
     }
     return {prepareMainHotUpdate:owner=>hot.prepare(owner),verifyMainHotUpdateConnectionCandidate:()=>tcpPanel.verifyCandidate(),publishMainHotUpdateConnectionCandidate:()=>tcpPanel.publishCandidate(),rollbackMainHotUpdateConnectionCandidate:()=>tcpPanel.rollbackCandidate(),deactivate(){documents.dispose();void tcpPanel.dispose().catch(()=>{});tcpOverlay.remove();cancelStatusPoll?.();smbPanel.dispose();settingsOverlay.remove();chat.remove();}};
   });

@@ -9,6 +9,17 @@ const clone=x=>JSON.parse(JSON.stringify(x));
 const canonical=x=>JSON.stringify(x,(_k,v)=>v&&typeof v==='object'&&!Array.isArray(v)?Object.fromEntries(Object.keys(v).sort().map(k=>[k,v[k]])):v);
 const workspaceDigest=x=>crypto.createHash('sha256').update(canonical(x)).digest('hex');
 const sameWorkspace=(a,b)=>['pluginId','ownerId','projectId','tabId','activityId'].every(k=>typeof a?.[k]==='string'&&a[k]===b?.[k]);
+const targetReasons=new Set(['OWNER_SCOPE','RECOVERY_UNAVAILABLE','RECOVERY_FAILED','RECOVERY_LOADING','RECOVERY_PENDING_OTHER_PROJECT','RECOVERY_WRITE_PENDING','RECOVERY_JOURNAL_PENDING','UNARCHIVED_RUN','AI_SESSION','EDITOR_TRANSACTION','UNDO_HISTORY','INSTRUMENT_UI_BUSY','DIRTY_DRAFT','FOCUSED_EDIT','RUNTIME_BUSY']);
+const transientTargetReasons=new Set(['RECOVERY_LOADING','RECOVERY_WRITE_PENDING','RECOVERY_JOURNAL_PENDING','INSTRUMENT_UI_BUSY','RUNTIME_BUSY']);
+const providerReasons=new Set(['local-admission-held-or-staged','local-operations-in-flight','local-callbacks-pending','provider-owner-invalid','native-receipt-unavailable','native-idle-witness-invalid','local-state-unavailable','local-interactive-lease-refused','local-interactive-session-unavailable','local-post-lease-verification-refused','local-auxiliary-context','local-settings-visible','local-chat-visible','local-settings-draft','local-ai-task-active','local-mcp-active','local-ai-completion-pending','local-chat-draft-or-private-turn','local-tcp-session-or-draft','local-smb-task-or-draft','local-document-task-or-draft']);
+function providerRefusal(lease,status){
+ if(providerReasons.has(lease?.providerReason))return {providerId:'builtin.connectivity-center',providerReason:lease.providerReason,providerRetryable:false};
+ return lease?.providerId==='builtin.status-monitor'&&lease?.providerReason==='STATUS_POLL_INFLIGHT'?{providerId:lease.providerId,providerReason:lease.providerReason,providerRetryable:lease.providerRetryable===true&&status?.reserved===false}:{};
+}
+function targetRefusal(owner,lease,status){
+ if(owner?.pluginId!=='com.dkts.keithley-4200'||!targetReasons.has(lease?.targetReason))return {};
+ return {targetReason:lease.targetReason,targetRetryable:lease.targetRetryable===true&&status?.reserved===false&&transientTargetReasons.has(lease.targetReason)};
+}
 function create({BrowserWindow,mainWindow,entry,preload,appRoot,ownerTransport,registry,allowSynthetic=()=>false,bootDocument=async()=>{},commitSelection=()=>true,beforeFinalize=()=>true,connectionHooks=null,nonce=crypto.randomUUID,timeoutMs=5000}){
  const records=new Map(),expected=pathToFileURL(entry);
  function record(event){return records.get(event?.sender?.id);}
@@ -139,7 +150,7 @@ function create({BrowserWindow,mainWindow,entry,preload,appRoot,ownerTransport,r
   const selected=registry.recover(oldOwner);
   if(selected?.record?.phase!=='published'||selected.record.packageDigest!==oldPackageDigest||!registry.authorityAllows(oldOwner,selected.record.publicationId))return {state:'pending',reason:'old-package-not-exact'};
   const lease=await ownerTransport.call(mainWindow,'prepare');
-  if(lease?.ready!==true){const status=ownerTransport.status?.(mainWindow);if(connectionHooks&&!ownerTransport.reserved?.(mainWindow))connectionHooks.abortOld(oldOwner);return {state:status?.reserved?'reconcile-required':'deferred-active',reason:lease?.reason||status?.reason||'owner-lease-unavailable',...(lease?.error||status?.error?{error:String(lease?.error||status.error).slice(0,240)}:{})};}
+  if(lease?.ready!==true){const status=ownerTransport.status?.(mainWindow);if(connectionHooks&&!ownerTransport.reserved?.(mainWindow)&&connectionHooks.abortOld(oldOwner)!==true)return {state:'reconcile-required',reason:'private-native-source-reconciliation'};return {state:status?.reserved?'reconcile-required':'deferred-active',reason:lease?.reason||status?.reason||'owner-lease-unavailable',...targetRefusal(oldOwner,lease,status),...providerRefusal(lease,status),...(lease?.error||status?.error?{error:String(lease?.error||status.error).slice(0,240)}:{})};}
   let preview=null,restore=null,checkpoint=null,navigated=false,connectionFields=null;
   const release=async()=>{const result=await ownerTransport.call(mainWindow,'release',{leaseId:lease.leaseId});if(result?.state==='released'&&connectionHooks&&connectionHooks.abortOld(oldOwner)!==true)return {state:'reconcile-required'};return result;};
   try{
