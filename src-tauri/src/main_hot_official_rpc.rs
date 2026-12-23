@@ -127,6 +127,7 @@ pub(crate) async fn rpc(app:AppHandle,w:WebviewWindow,operation:String,request:V
     }
     let reason=match request["reason"].as_str(){Some("local-unsupported")=>Reason::LocalUnsupported,Some("native-resources-busy")=>Reason::NativeResourcesBusy,
        Some("local-active")=>Reason::LocalActive,_=>Reason::Reconciliation};
+    let detail=request["diagnostic"].as_object().and_then(|d|finite_code(d.get("targetReason")).or_else(||finite_code(d.get("providerReason"))));
     let mut row=host.row.lock().map_err(|_|"Native official hot state unavailable")?;
     if let Some(s)=row.source.as_ref(){
        if request["token"].as_str()!=Some(s.queued.token.as_str())||s.owner()!=&owner||s.queued.approval.native_generation!=g{return Err("Native old source abort stale".into());}
@@ -145,6 +146,7 @@ pub(crate) async fn rpc(app:AppHandle,w:WebviewWindow,operation:String,request:V
            let mut q=s.queued.clone();q.retries+=1;q.token=token()?;Some(q)
        }else{None};
        if let Some(witness)=s.witness.as_ref(){s.abort(&app)?;let witness=witness.clone();row.query.live.defer(&owner,&witness,app.state::<Gate>().inner())?;}
+       row.defer_detail=detail;
        row.source=None;let next_token=next.as_ref().map(|q|q.token.clone());row.queued=next;
        let view=row.status.defer(&approval,reason)?;drop(row);emit_status(&app,&view);
        if let Some(token)=next_token.as_ref(){watch_queued_delivery(&w,token.clone());}

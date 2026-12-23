@@ -4,8 +4,10 @@ const read=name=>fs.readFileSync(path.join(__dirname,'..','src',name),'utf8');
 function bind(location={protocol:'http:',hostname:'tauri.localhost',pathname:'/src/index.html'}){
   const calls=[],writes=[],toolCalls=[];
   let waiter,rejectWaiter,claim=true,running=false,remoteUrl;let presentation;
+  const failures={};
   const invoke=async(name,args)=>{
     calls.push([name,args]);
+    if(failures[name])throw failures[name];
     if(name==='mcp_bind')return {running:false};
     if(name==='mcp_next')return new Promise((resolve,reject)=>{waiter=resolve;rejectWaiter=reject;});
     if(name==='mcp_claim')return claim;
@@ -17,7 +19,7 @@ function bind(location={protocol:'http:',hostname:'tauri.localhost',pathname:'/s
   const window={__TAURI__:{core:{invoke}},navigator:{userAgent:'Windows'},location,DKDSPluginModules:{define(_id,_module,api){presentation=api.mcpPresentation;}}};
   const ctx=vm.createContext({window,TextEncoder,structuredClone,setTimeout,localStorage:{getItem:()=>null,setItem:(...args)=>writes.push(args)}});
   for(const name of ['core/host/tauri-mcp-host.js','core/services/connectivity-runtime.js','core/services/mcp-runtime.js','plugins/connectivity-center/agent-settings.js'])vm.runInContext(read(name),ctx);
-  return {window,calls,writes,toolCalls,presentation,deliver:payload=>{const next=waiter;waiter=null;rejectWaiter=null;next(payload);},failPoll:()=>{const fail=rejectWaiter;waiter=null;rejectWaiter=null;fail(Error('fixture native mailbox failed'));},revoke:()=>{claim=false;}};
+  return {window,failures,calls,writes,toolCalls,presentation,deliver:payload=>{const next=waiter;waiter=null;rejectWaiter=null;next(payload);},failPoll:()=>{const fail=rejectWaiter;waiter=null;rejectWaiter=null;fail(Error('fixture native mailbox failed'));},revoke:()=>{claim=false;}};
 }
 test('MCP Tauri bridge is only in the bundled main window',()=>{
   for(const location of [
@@ -114,4 +116,24 @@ test('late rejected long poll from previous explicit start cannot disable new li
   assert.equal(presentation(await mcp.status()).copyUrl,remoteUrl);
   assert.equal(calls.filter(([name])=>name==='mcp_next').length,2);
   await mcp.stop();deliver(null);await turn();
+});
+
+test('a refused start or bind reports the native text and the next status or start binds again',async()=>{
+  const {window,failures,calls,deliver}=bind();
+  // Native commands reject with plain text, not an Error.
+  failures.mcp_bind='Main hot staged owner has no native rights';
+  window.DKDSMcpRuntime.configure({kernel:{list:()=>[]}});
+  const mcp=window.DKDSConnectivity.mcp,binds=()=>calls.filter(([name])=>name==='mcp_bind').length;
+  await assert.rejects(mcp.start('key'),error=>error.message==='Main hot staged owner has no native rights');
+  assert.equal(calls.some(([name])=>name==='mcp_start'),false);
+  delete failures.mcp_bind;
+  const before=binds();
+  assert.equal((await mcp.status()).error,undefined);
+  assert.equal(binds(),before+1,'one new bind after the refusal');
+  failures.mcp_start='MCP 端口 8766 已被占用。';
+  await assert.rejects(mcp.start('key'),error=>error.message==='MCP 端口 8766 已被占用。');
+  delete failures.mcp_start;
+  assert.equal((await mcp.start('key')).running,true);
+  assert.equal(binds(),before+1,'a successful bind is kept');
+  await mcp.stop();deliver(null);
 });

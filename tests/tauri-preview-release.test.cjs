@@ -22,8 +22,9 @@ test('disposable and protected releases share the locked native build and bundle
  const build=fs.readFileSync(path.join(root,'scripts/build-tauri-preview-release.ps1'),'utf8');
  assert.equal((workflow.match(/\.\/scripts\/build-tauri-preview-release\.ps1 -Overlay/g)||[]).length,2);
  assert.match(build,/\$env:TAURI_CONFIG = \[IO.File\]::ReadAllText\(\$overlayPath\)/);
- assert.match(build,/cargo \+stable build --locked --release .*--features custom-protocol,experimental-top,preview-updater,native-project-sharing/);
- assert.match(build,/tauri bundle --ci --no-sign --no-binary-patching .*--config \$overlayPath/);
+ assert.match(build,/\$features = 'custom-protocol,experimental-top,preview-updater,native-project-sharing'/);
+ assert.match(build,/cargo \+stable build --locked --release .*--features \$features/);
+ assert.match(build,/tauri bundle --ci --no-sign --no-binary-patching --features \$features .*--config \$overlayPath/);
  assert.doesNotMatch(workflow,/tauri build --ci/);
 });
 test('only explicitly known pre-baseline Tauri releases can recover without both signed UI assets',()=>{

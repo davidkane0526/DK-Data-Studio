@@ -1,10 +1,12 @@
 (() => {
   'use strict';
-  const win=window,{invoke}=win.__TAURI__?.core||{},{protocol,hostname,pathname}=win.location;
-  if(typeof invoke!=='function'||!/Windows/i.test(win.navigator?.userAgent||'')||
+  const win=window,{invoke:rawInvoke}=win.__TAURI__?.core||{},{protocol,hostname,pathname}=win.location;
+  if(typeof rawInvoke!=='function'||!/Windows/i.test(win.navigator?.userAgent||'')||
      pathname!=='/src/index.html'||!((protocol==='tauri:'&&hostname==='localhost')||
      (['http:','https:'].includes(protocol)&&hostname==='tauri.localhost')))return;
 
+  // Native commands reject with plain text. Callers read error.message.
+  const invoke=(...args)=>rawInvoke(...args).catch(error=>{throw error instanceof Error?error:Error(String(error?.message||error||'MCP 命令失败。'));});
   let ready,handler,attachError,pump,enabled=false,epoch=0;
   async function handle(payload){
     try{
@@ -40,27 +42,32 @@
     const mailboxAvailable=!!(state?.running&&enabled&&handler&&!attachError);
     return {...state,mailboxAvailable,...(attachError?{error:attachError}:{})};
   }
+  // A document may load while native access is held, such as during a plugin
+  // update. Never cache that refusal: the next status poll or Start rebinds.
+  function bind(){
+    if(ready)return ready;
+    const attempt=ready=invoke('mcp_bind').then(state=>{
+      attachError=state?.error||null;
+      receive(!!state?.running);
+      return state;
+    }).catch(error=>{if(ready===attempt)ready=null;attachError=error.message;throw error;});
+    void attempt.catch(()=>{});
+    return attempt;
+  }
   Object.defineProperty(win,'DKDSTauriMcpHost',{value:Object.freeze({
     onMcpRequest(callback){
       handler=callback;
-      if(!ready){
-        ready=invoke('mcp_bind').then(state=>{
-          attachError=state?.error||null;
-          receive(!!state?.running);
-          return state;
-        }).catch(error=>{attachError=String(error?.message||error);throw error;});
-        void ready.catch(()=>{});
-      }
+      void bind().catch(()=>{});
       return ()=>{if(handler===callback)handler=null;};
     },
     async mcpGetStatus(){
-      if(ready)await ready.catch(()=>{});
+      if(handler)await bind().catch(()=>{});
       const state=await invoke('mcp_status');
       return statusWithMailbox(state);
     },
     async mcpStart({token,remoteUrl}={}){
-      if(!ready)throw Error('Studio MCP Core 尚未就绪。');
-      await ready;
+      if(!handler)throw Error('Studio MCP Core 尚未就绪。');
+      await bind();
       const state=await invoke('mcp_start',{token:token||'',...(remoteUrl?{remoteUrl}:{})});
       attachError=null;
       receive(!!state.running);

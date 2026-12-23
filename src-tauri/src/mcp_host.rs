@@ -19,6 +19,9 @@ use tokio::{
 };
 
 type Sender = Arc<dyn Fn(Delivery) -> Result<(), String> + Send + Sync>;
+/// Returns a guard for one request, or refuses it while a plugin update holds
+/// the native services. The guard keeps an update from starting meanwhile.
+type Admission = Arc<dyn Fn() -> Result<Box<dyn Send + Sync>, String> + Send + Sync>;
 const MAX_PENDING: usize = 8;
 
 #[derive(Serialize)]
@@ -61,6 +64,7 @@ struct Bridge {
     pending: Mutex<HashMap<String, Pending>>,
     capacity: Semaphore,
     send: Sender,
+    admission: Option<Admission>,
 }
 struct Ticket<'a> {
     bridge: &'a Bridge,
@@ -75,7 +79,7 @@ impl Drop for Ticket<'_> {
 }
 
 impl Bridge {
-    fn new(send: Sender) -> Result<Self, String> {
+    fn new(send: Sender, admission: Option<Admission>) -> Result<Self, String> {
         let mut seed = [0u8; 16];
         getrandom::fill(&mut seed).map_err(|_| "无法生成 MCP 会话标识。")?;
         let prefix = seed.iter().map(|b| format!("{b:02x}")).collect();
@@ -85,6 +89,7 @@ impl Bridge {
             pending: Mutex::new(HashMap::new()),
             capacity: Semaphore::new(MAX_PENDING),
             send,
+            admission,
         })
     }
     async fn dispatch(&self, parcel: Parcel) -> Result<Value, String> {
@@ -92,6 +97,12 @@ impl Bridge {
             .capacity
             .try_acquire()
             .map_err(|_| "MCP 正在处理其他请求。")?;
+        let _admitted = self
+            .admission
+            .as_ref()
+            .map(|admit| admit())
+            .transpose()
+            .map_err(|_| "插件正在更新，请稍后重试。")?;
         let id = format!(
             "mcp-{}-{}",
             self.prefix,
@@ -170,6 +181,7 @@ struct Main {
 pub struct McpHost {
     state: Mutex<Main>,
     serial: tokio::sync::Mutex<()>,
+    admission: std::sync::OnceLock<Admission>,
 }
 
 #[derive(Serialize)]
@@ -198,7 +210,10 @@ impl McpHost {
         let state=self.state.try_lock().map_err(|_|"Native MCP state not idle")?;
         if let Some(active)=state.active.as_ref(){
             let pending=active.bridge.pending.try_lock().map_err(|_|"Native MCP requests not idle")?;
-            return Ok((1,u32::try_from(pending.len()).map_err(|_|"Native MCP request count overflow")?));
+            // Replacing the main document stops this listener and the new one
+            // starts it again from the saved setting. Only a private remote
+            // address, which is not saved, or a request in progress must wait.
+            return Ok((active.remote.is_some() as u32,u32::try_from(pending.len()).map_err(|_|"Native MCP request count overflow")?));
         }
         Ok((0,0))
     }
@@ -211,6 +226,11 @@ impl McpHost {
         let _permit = state.active.as_ref().map(|a|a.bridge.capacity.try_acquire_many(MAX_PENDING as u32))
             .transpose().map_err(|_|"请先结束正在执行的 MCP 请求。".to_owned())?;
         f()
+    }
+
+    #[cfg(all(windows,any(feature="top-ci",all(target_arch="x86_64",feature="preview-updater"))))]
+    pub(crate) fn admit_requests_with(&self, admission: Admission) {
+        let _ = self.admission.set(admission);
     }
 
     pub fn attach(&self) -> Result<(), String> {
@@ -295,6 +315,9 @@ impl McpHost {
         } else {
             token.into()
         };
+        if token.trim_matches(' ').is_empty() {
+            return Err("首次启动请先填写访问 Token（任意非空字符），保存后可留空。".into());
+        }
         let token = mcp_http::validate_token(&token)?.to_owned();
         let remote = remote_url
             .map(mcp_http::private_host)
@@ -343,9 +366,9 @@ impl McpHost {
         let port = 0;
         #[cfg(not(feature = "top-ci"))]
         let port = mcp_http::PORT;
-        let listener = mcp_http::bind(port).await?;
+        let listener = mcp_http::bind(port, remote.is_some()).await?;
         let address = listener.local_addr().map_err(|_| unavailable())?;
-        let bridge = Arc::new(Bridge::new(sender)?);
+        let bridge = Arc::new(Bridge::new(sender, self.admission.get().cloned())?);
         let mut state = self.state.lock().map_err(|_| unavailable())?;
         if state.revision != revision {
             return Err(unavailable());
@@ -446,8 +469,8 @@ mod tests {
     async fn channel_ticket_requires_single_claim_and_only_live_generation_can_reply() {
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
         let sender: Sender = Arc::new(move |delivery| tx.send(delivery).map_err(|_| unavailable()));
-        let first = Arc::new(Bridge::new(sender.clone()).unwrap());
-        let second = Bridge::new(sender).unwrap();
+        let first = Arc::new(Bridge::new(sender.clone(), None).unwrap());
+        let second = Bridge::new(sender, None).unwrap();
         let bridge = first.clone();
         let task = tokio::spawn(async move { bridge.dispatch(Parcel::test_request()).await });
         let delivery = rx.recv().await.unwrap();
@@ -464,5 +487,33 @@ mod tests {
         first.cancel_pending();
         assert!(task.await.unwrap().is_err());
         assert!(!first.claim(&delivery.id));
+    }
+
+    #[tokio::test]
+    async fn request_is_refused_before_delivery_while_an_update_holds_native_services() {
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let sender: Sender = Arc::new(move |delivery| tx.send(delivery).map_err(|_| unavailable()));
+        let held = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let active = Arc::new(());
+        let (gate, count) = (held.clone(), active.clone());
+        let admission: Admission = Arc::new(move || {
+            if gate.load(Ordering::Acquire) {
+                return Err("held".into());
+            }
+            Ok(Box::new(count.clone()) as Box<dyn Send + Sync>)
+        });
+        let bridge = Arc::new(Bridge::new(sender, Some(admission)).unwrap());
+        let refused = bridge.dispatch(Parcel::test_request()).await.unwrap_err();
+        assert!(refused.contains("插件正在更新"));
+        assert!(rx.try_recv().is_err());
+        held.store(false, Ordering::Release);
+        let runner = bridge.clone();
+        let task = tokio::spawn(async move { runner.dispatch(Parcel::test_request()).await });
+        let delivery = rx.recv().await.unwrap();
+        // One guard lives for the whole request, so an update waits for it.
+        assert_eq!(Arc::strong_count(&active), 3);
+        assert!(bridge.claim(&delivery.id) && bridge.respond(&delivery.id, Ok(json!(1))));
+        assert_eq!(task.await.unwrap().unwrap(), json!(1));
+        assert_eq!(Arc::strong_count(&active), 2);
     }
 }

@@ -21,6 +21,8 @@ use subtle::ConstantTimeEq;
 use tokio::{net::TcpListener, sync::Semaphore, task::JoinSet};
 
 pub const PORT: u16 = 8766;
+// 8767 belongs to paired devices.
+const FALLBACK_PORTS: std::ops::RangeInclusive<u16> = 8768..=8775;
 pub const PATH: &str = "/mcp";
 pub const TOKEN: &str = "x-dkds-token";
 pub const VERSION: &str = "2025-06-18";
@@ -45,16 +47,34 @@ impl Parcel {
     }
 }
 
-pub async fn bind(port: u16) -> Result<TcpListener, String> {
-    TcpListener::bind((Ipv4Addr::LOCALHOST, port))
-        .await
-        .map_err(|e| {
-            if e.kind() == std::io::ErrorKind::AddrInUse {
-                format!("MCP 端口 {port} 已被占用。")
-            } else {
-                "无法启动本机 MCP 服务。".into()
+async fn listen(port: u16) -> std::io::Result<TcpListener> {
+    TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await
+}
+
+/// Another Studio edition may already serve the usual port. A local-only
+/// service then takes the next free one and reports it. A private remote
+/// address is forwarded to the usual port, so `fixed` never moves it.
+pub async fn bind(port: u16, fixed: bool) -> Result<TcpListener, String> {
+    let error = match listen(port).await {
+        Ok(listener) => return Ok(listener),
+        Err(error) => error,
+    };
+    if !fixed && port != 0 {
+        for next in FALLBACK_PORTS {
+            if let Ok(listener) = listen(next).await {
+                return Ok(listener);
             }
-        })
+        }
+    }
+    Err(match error.kind() {
+        std::io::ErrorKind::AddrInUse => {
+            format!("MCP 端口 {port} 已被占用，请关闭另一个正在运行 MCP 的 Studio 后重试。")
+        }
+        std::io::ErrorKind::PermissionDenied => {
+            format!("Windows 不允许使用 MCP 端口 {port}，它可能被系统保留或被其他程序独占。")
+        }
+        _ => format!("无法启动本机 MCP 服务：{error}"),
+    })
 }
 
 pub async fn serve<F, Fut>(
@@ -355,8 +375,18 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     #[tokio::test]
+    async fn occupied_port_moves_a_local_service_but_never_a_forwarded_one() {
+        let first = bind(0, false).await.unwrap();
+        let taken = first.local_addr().unwrap().port();
+        let second = bind(taken, false).await.unwrap();
+        let moved = second.local_addr().unwrap().port();
+        assert!(moved != taken && FALLBACK_PORTS.contains(&moved));
+        assert!(bind(taken, true).await.unwrap_err().contains("已被占用"));
+    }
+
+    #[tokio::test]
     async fn loopback_checks_auth_origin_protocol_and_notification_before_dispatch() {
-        let listener = bind(0).await.unwrap();
+        let listener = bind(0, false).await.unwrap();
         let addr = listener.local_addr().unwrap();
         assert!(addr.ip().is_loopback());
         let calls = Arc::new(AtomicUsize::new(0));
@@ -457,7 +487,7 @@ mod tests {
     #[tokio::test]
     async fn tailnet_https_is_opt_in_and_still_requires_token() {
         for enabled in [false, true] {
-            let listener = bind(0).await.unwrap();
+            let listener = bind(0, false).await.unwrap();
             let addr = listener.local_addr().unwrap();
             assert!(addr.ip().is_loopback());
             let remote = enabled.then(|| Arc::<str>::from("node.network.ts.net"));
@@ -607,7 +637,7 @@ mod tests {
 
     #[tokio::test]
     async fn oversized_request_is_not_dispatched() {
-        let listener = bind(0).await.unwrap();
+        let listener = bind(0, false).await.unwrap();
         let addr = listener.local_addr().unwrap();
         let task = tokio::spawn(serve(listener, addr, "t".into(), None, |_| async {
             panic!("oversized payload reached the Core")

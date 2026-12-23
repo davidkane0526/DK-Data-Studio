@@ -325,6 +325,12 @@ fn main() {
             }
             #[cfg(all(windows, target_arch = "x86_64", feature = "preview-updater"))]
             preview_update::register_if_configured(app.handle())?;
+            #[cfg(all(windows,any(feature="top-ci",all(target_arch="x86_64",feature="preview-updater"))))]
+            {
+                let gate=app.state::<connectivity_hot_idle::Gate>().inner().clone();
+                app.state::<mcp_host::McpHost>().admit_requests_with(std::sync::Arc::new(move||
+                    gate.admit(connectivity_hot_idle::Operation::McpRequest).map(|guard|Box::new(guard) as Box<dyn Send+Sync>)));
+            }
             startup_trace::mark("host-setup");
             appearance_ipc::initialize(app.handle());
             plugin_resource::start(app.handle().clone());

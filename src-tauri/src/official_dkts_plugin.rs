@@ -817,7 +817,8 @@ mod signed {
                     if supported{
                         result["hotUpdate"]=json!(true);result["installedVersion"]=json!(installed);
                         if let Some(state)=state{result["hotState"]=json!(state.state);result["hotStateVersion"]=json!(state.version);
-                           if let Some(v)=state.pending_version{result["pendingVersion"]=json!(v);}}
+                           if let Some(v)=state.pending_version{result["pendingVersion"]=json!(v);}
+                           if let Some(v)=crate::main_hot_official_host::deferred_reason(&app){result["hotReason"]=json!(v);}}
                     }
                 }
                 Ok(result)

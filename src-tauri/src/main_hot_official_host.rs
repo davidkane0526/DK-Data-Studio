@@ -42,7 +42,7 @@ struct Active{approval:Approval,source_token:String,witness:Witness,callbacks:Ca
 struct Visible{approval:Option<Approval>,owner:MainOwner,generation:u64,ticket:String,receipt:String,native_url:String,journal_ticket:String,connected:bool}
 struct Recovery{selector:MainHotRecoverySelector,owner:MainOwner,ticket:String,witness:Witness,generation:Option<u64>,publish_pending:Option<String>}
 #[derive(Default)]
-struct Inner{query:QueryBroker,status:MainHotStatus,queued:Option<Queued>,source:Option<Source>,active:Option<Active>,recovery:Option<Recovery>,visible:Option<Visible>,last_visible:Option<Visible>,recovery_failed:bool,retiring:Option<MainOwner>}
+struct Inner{query:QueryBroker,status:MainHotStatus,queued:Option<Queued>,source:Option<Source>,active:Option<Active>,recovery:Option<Recovery>,visible:Option<Visible>,last_visible:Option<Visible>,recovery_failed:bool,retiring:Option<MainOwner>,defer_detail:Option<String>}
 #[derive(Default)]
 pub(crate) struct Host{row:Mutex<Inner>,denied:AtomicBool}
 pub(crate) fn enabled(app:&AppHandle)->bool{
@@ -103,6 +103,17 @@ pub(crate) fn capability(app:&AppHandle,w:&WebviewWindow)->bool{
  if crate::lan_project_native::selected()&&!crate::lan_project_native::hot_document_attested(app){return false;}
  state(app).row.lock().is_ok_and(|r|r.queued.is_none()&&r.source.is_none()&&r.active.is_none()&&r.recovery.is_none()&&!r.recovery_failed&&r.query.read(g,&url,&selected).is_some_and(|s|s.result.supported))
 }
+/// Finite code naming what deferred the last attempt, so the user can end it.
+pub(crate) fn deferred_reason(app:&AppHandle)->Option<String>{
+ use crate::main_hot_status::Status;
+ if !enabled(app){return None;}
+ let host=state(app);let row=host.row.lock().ok()?;let view=row.status.read()?;
+ if !matches!(view.state,Status::DeferredActive|Status::DeferredUnsupported){return None;}
+ row.defer_detail.clone().or_else(||serde_json::to_value(view.reason?).ok()?.as_str().map(str::to_owned))
+}
+fn finite_code(value:Option<&Value>)->Option<String>{
+ value.and_then(Value::as_str).filter(|v|!v.is_empty()&&v.len()<=64&&v.bytes().all(|b|b.is_ascii_alphabetic()||b==b'-'||b==b'_')).map(str::to_owned)
+}
 pub(crate) fn public_status(app:&AppHandle)->Option<PublicStatus>{if !enabled(app){return None;}state(app).row.lock().ok()?.status.read()}
 /// Cancel only a still-queued approval in the same actual native document.
 /// No source lease, native resource hold, transaction or unrelated token can
@@ -137,7 +148,7 @@ pub(crate) fn schedule(app:&AppHandle,w:&WebviewWindow,v:&str,digest:&str)->Resu
    if row.queued.is_some()||row.source.is_some()||row.active.is_some(){return Ok(false);}
    let support=row.query.consume(g,&url,&selected)?;
    let approval=Approval{owner:support.source.owner.clone(),native_generation:g,old_digest:selected.digest,version:v.into(),package_digest:digest.into()};
-   let view=row.status.stage(approval.clone())?;
+   let view=row.status.stage(approval.clone())?;row.defer_detail=None;
    let queued=Queued{token:token()?,approval,source:support.source,retries:0};row.queued=Some(queued.clone());(queued,view)
  };
  emit_status(app,&queued.1);
