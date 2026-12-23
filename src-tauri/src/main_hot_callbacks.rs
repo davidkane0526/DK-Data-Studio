@@ -33,6 +33,7 @@ impl<S:Selector,A:NativeAdmission>MainCallbacks<S,A>{
         Ok(Self{tx,selector,admission,rights_published:false})
     }
     pub(crate) fn transaction(&self)->&Transaction{&self.tx}
+    pub(crate) fn selector(&self)->&S{&self.selector}
     pub(crate) fn rights_published(&self)->bool{self.rights_published}
     pub(crate) fn preview_ready(&mut self,label:&str,owner:&MainOwner,receipt:ReadyReceipt)->Result<(),String>{
         if !self.admission.still_held(&self.tx.journal().old)||!self.admission.exact_document(owner){return Err("Native preview scope stale".into());}

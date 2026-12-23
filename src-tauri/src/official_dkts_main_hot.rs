@@ -239,6 +239,26 @@
             live.loaded.as_mut().ok_or("候选插件不存在。")?.trial=false;
             live.hot_ticket=None;self.phase=MainHotSelectorPhase::Finished;Ok(())
         }
+        /// Dedicated native candidate catalog. Caller must first authenticate
+        /// the exact staged main document/nonce; never route ordinary List
+        /// or another window through this method.
+        #[allow(dead_code)]
+        pub(crate) fn staged_catalog(&self,app:&AppHandle,tx:&crate::main_hot_transaction::Transaction)->Result<Value,String>{
+            use crate::main_hot_transaction::Phase;
+            let valid=match self.phase{
+                MainHotSelectorPhase::Candidate=>[Phase::Reloading,Phase::CommitPrepared].as_slice().contains(&tx.journal().phase),
+                MainHotSelectorPhase::Published=>tx.journal().phase==Phase::SelectorPublished,
+                MainHotSelectorPhase::Rollback=>[Phase::RollingBack,Phase::RollbackReady,Phase::RollbackLocalCommitted].as_slice().contains(&tx.journal().phase),
+                _=>false,
+            };
+            if !valid||tx.journal().ticket!=self.ticket||!self.pin.matches_journal(tx.journal()){return Err("候选插件目录不属于当前原生事务。".into());}
+            let state=app.state::<State>();
+            let live=state.session.lock().map_err(|_|"官方插件启动状态不可用。")?;
+            self.check_ticket(&live)?;
+            let expected=if self.phase==MainHotSelectorPhase::Rollback{self.pin.previous_record.as_ref().map(|_|self.pin.old_digest.as_str())}else{Some(self.pin.candidate_digest.as_str())};
+            if live.loaded.as_ref().map(|p|p.digest.as_str())!=expected{return Err("候选插件目录身份不符。".into());}
+            Ok(json!({"packages":live.loaded.iter().map(|r|&r.package).collect::<Vec<_>>(),"trialIds":[],"fallback":Value::Null}))
+        }
         fn matches_published(&self,selection:&Selection)->bool{
             !selection.trial&&selection.selected.as_ref()==Some(&self.pin.candidate_record)&&
               selection.previous==self.pin.previous_record&&watermark_identity(selection)==self.pin.watermark
@@ -321,6 +341,8 @@
         pub(crate) fn reserve(app:&AppHandle,window:&WebviewWindow,pin:MainHotPin,tx:&crate::main_hot_transaction::Transaction)->Result<Self,String>{
             Ok(Self{app:app.clone(),inner:MainHotSelector::reserve(app,window,pin,tx)?})
         }
+        #[allow(dead_code)]
+        pub(crate) fn staged_catalog(&self,tx:&crate::main_hot_transaction::Transaction)->Result<Value,String>{self.inner.staged_catalog(&self.app,tx)}
     }
     impl crate::main_hot_callbacks::Selector for SignedMainSelector{
         fn stage_candidate(&mut self,tx:&crate::main_hot_transaction::Transaction)->Result<(),String>{self.inner.stage_candidate(&self.app,tx)}

@@ -119,9 +119,19 @@ pub enum Phase{Prepared,PreviewReady,ReloadArmed,Reloading,CommitPrepared,Select
 #[derive(Clone,Debug,PartialEq,Eq,Serialize,Deserialize)]
 #[serde(rename_all="camelCase",deny_unknown_fields)]
 pub struct SignedSelectorEvidence{pub original_watermark:Option<String>,pub candidate_watermark:String}
+#[derive(Clone,Debug,PartialEq,Eq,Serialize,Deserialize)]
+#[serde(rename_all="kebab-case")]
+pub enum CrashRecoveryPhase{Armed,Restoring,Ready,LocalCommitted,Completed}
+#[derive(Clone,Debug,PartialEq,Eq,Serialize,Deserialize)]
+#[serde(rename_all="camelCase",deny_unknown_fields)]
+pub struct CrashRecovery {
+    pub ticket:String,pub owner:MainOwner,pub retained_watermark:Option<String>,pub phase:CrashRecoveryPhase,
+}
 #[derive(Clone,Debug,Serialize,Deserialize)]
 #[serde(rename_all="camelCase",deny_unknown_fields)]
 pub struct Journal{
+    #[serde(default,skip_serializing_if="Option::is_none")]
+    pub crash_recovery:Option<CrashRecovery>,
     #[serde(default,skip_serializing_if="Option::is_none")]
     pub signed_selector:Option<SignedSelectorEvidence>,
     #[serde(default,skip_serializing_if="is_false")]
@@ -178,6 +188,14 @@ impl Journal{
     fn validate(&self)->Result<(),String>{
         let invalid=||Err("Main hot journal identity/phase invalid".into());
         if self.native_authority_published&&(self.signed_selector.is_none()||!matches!(self.phase,Phase::Committed|Phase::RolledBack)){return invalid();}
+        if let Some(r)=self.crash_recovery.as_ref(){
+            let Some(e)=self.signed_selector.as_ref()else{return invalid()};
+            if self.native_authority_published||self.phase==Phase::Aborted||!hex(&r.ticket,48)||r.ticket==self.ticket||
+                self.rollback_ticket.as_ref()==Some(&r.ticket)||!r.owner.valid()||!r.owner.same_scope(&self.old)||
+                r.owner.version!=self.old.version||r.owner.same_generation(&self.old)||
+                [&self.preview,&self.new_main,&self.rollback_main].iter().any(|o|o.as_ref().is_some_and(|x|r.owner.same_generation(x)))||
+                !(r.retained_watermark==e.original_watermark||r.retained_watermark.as_deref()==Some(e.candidate_watermark.as_str())){return invalid();}
+        }
         if self.signed_selector.as_ref().is_some_and(|e|!hex(&e.candidate_watermark,64)||e.original_watermark.as_ref().is_some_and(|w|!hex(w,64))){return invalid();}
         if !hex(&self.ticket,48)||!hex(&self.checkpoint_digest,64)||!hex(&self.old_package_digest,64)||!hex(&self.pending.package_digest,64)||self.pending.package_digest==self.old_package_digest||!self.old.valid()||!bounded(&self.lease_id,128)||!bounded(&self.checkpoint_receipt,128)||!semver::Version::parse(&self.pending.version).ok().zip(semver::Version::parse(&self.old.version).ok()).is_some_and(|(n,o)|n.cmp_precedence(&o).is_gt()){return invalid();}
         let version_new=|o:&MainOwner|o.valid()&&o.same_scope(&self.old)&&o.version==self.pending.version&&!o.same_generation(&self.old);
@@ -215,18 +233,25 @@ impl Transaction{
         let path=dir.join(format!("{checkpoint_digest}.checkpoint.json"));
         let mut file=fs::OpenOptions::new().write(true).create_new(true).open(path).map_err(|e|e.to_string())?;
         file.write_all(&bytes).and_then(|_|file.sync_all()).map_err(|e|e.to_string())?;
-        let journal=Journal{signed_selector:None,native_authority_published:false,ticket,old,old_package_digest:old_digest,pending,lease_id,checkpoint_receipt,checkpoint_digest,
+        let journal=Journal{crash_recovery:None,signed_selector:None,native_authority_published:false,ticket,old,old_package_digest:old_digest,pending,lease_id,checkpoint_receipt,checkpoint_digest,
             phase:Phase::Prepared,preview:None,preview_label:None,new_main:None,rollback_main:None,navigation_nonce:None,rollback_ticket:None};
         persist_journal(&dir,&journal)?;
         Ok(Self{dir,journal,checkpoint})
     }
-    pub fn open(root:&Path,ticket:&str)->Result<Self,String>{
+    fn read_journal(root:&Path,ticket:&str)->Result<(PathBuf,Journal),String>{
         if !hex(ticket,48){return Err("Main hot transaction ticket invalid".into());}
         let dir=canonical_ordinary_dir(&store_dir(root)?.join(ticket))?;
         let bytes=crate::data_read::read_local_bounded(&dir.join("journal.json"),JOURNAL_LIMIT)?;
         let journal:Journal=serde_json::from_slice(&bytes).map_err(|e|e.to_string())?;
         if journal.ticket!=ticket{return Err("Main hot journal ticket mismatched".into());}
         journal.validate()?;
+        Ok((dir,journal))
+    }
+    pub fn open(root:&Path,ticket:&str)->Result<Self,String>{
+        let (dir,journal)=Self::read_journal(root,ticket)?;
+        Self::open_checkpoint(dir,journal)
+    }
+    fn open_checkpoint(dir:PathBuf,journal:Journal)->Result<Self,String>{
         let bytes=crate::data_read::read_local_bounded(&dir.join(format!("{}.checkpoint.json",journal.checkpoint_digest)),LIMIT as u64)?;
         if digest(&bytes)!=journal.checkpoint_digest{return Err("Main hot checkpoint digest mismatch".into());}
         let checkpoint:WorkspaceSnapshot=serde_json::from_slice(&bytes).map_err(|e|e.to_string())?;
@@ -390,10 +415,13 @@ impl Transaction{
             count+=1;if count>4096{return Err("Too many native hot transaction journals".into());}
             let ticket=entry.file_name().into_string().map_err(|_|"Invalid native transaction journal name")?;
             if !hex(&ticket,48){return Err("Unknown native transaction journal entry".into());}
-            let row=Self::open(&root,&ticket)?;
-            if row.journal.phase==Phase::Aborted||matches!(row.journal.phase,Phase::Committed|Phase::RolledBack)&&(row.journal.signed_selector.is_none()||row.journal.native_authority_published){continue;}
+            // Terminal history needs only its bounded native journal, not
+            // a possibly 16 MiB checkpoint decode on every startup.
+            let (dir,journal)=Self::read_journal(&root,&ticket)?;
+            if journal.crash_recovery.as_ref().is_some_and(|r|r.phase==CrashRecoveryPhase::Completed)||
+               journal.crash_recovery.is_none()&&(journal.phase==Phase::Aborted||matches!(journal.phase,Phase::Committed|Phase::RolledBack)&&(journal.signed_selector.is_none()||journal.native_authority_published)){continue;}
             if found.is_some(){return Err("Multiple interrupted native hot transactions".into());}
-            found=Some(row);
+            found=Some(Self::open_checkpoint(dir,journal)?);
         }
         Ok(found)
     }
@@ -416,6 +444,11 @@ impl Transaction{
         // even a bundled-old state must be attested with its embedded digest.
         let previous_old=previous==Some(j.old_package_digest.as_str());
         if selected_new&&!previous_old{return Recovery::ReconcileRequired;}
+        if let Some(r)=j.crash_recovery.as_ref(){
+            if watermark!=r.retained_watermark.as_deref(){return Recovery::ReconcileRequired;}
+            if r.phase==CrashRecoveryPhase::Completed{return if selected_old&&!trial{Recovery::Committed}else{Recovery::ReconcileRequired};}
+            return if (selected_old&&!trial)||(r.phase==CrashRecoveryPhase::Armed&&selected_new){Recovery::RestoreOldCheckpoint}else{Recovery::ReconcileRequired};
+        }
         match j.phase{
             Phase::Prepared|Phase::PreviewReady|Phase::ReloadArmed|Phase::Reloading|Phase::CommitPrepared
                 if selected_new&&trial&&watermark_old=>Recovery::RestoreOldCheckpoint,
@@ -441,6 +474,7 @@ impl Transaction{
         }
     }
 }
+include!("main_hot_crash_recovery.rs");
 #[cfg(test)]
 mod tests{
     use super::*;
@@ -525,6 +559,38 @@ mod tests{
         assert_eq!(t.recover_signed_selector(&candidate,Some(&old),false,Some(&next_watermark)),Recovery::Committed);
         assert_eq!(t.recover_signed_selector(&candidate,Some(&old),false,Some(&"e".repeat(64))),Recovery::ReconcileRequired);
         assert_eq!(t.checkpoint(),&snapshot());
+    }
+    #[test]
+    fn fresh_process_recovery_never_reuses_candidate_or_prior_document_and_keeps_full_checkpoint(){
+        let dir=tempfile::tempdir().unwrap();let mut t=begin(dir.path());
+        let old="a".repeat(64);let candidate="b".repeat(64);let watermark="d".repeat(64);
+        t.bind_signed_selector(SignedSelectorEvidence{original_watermark:None,candidate_watermark:watermark.clone()}).unwrap();
+        let old_owner=t.journal.old.clone();
+        assert!(t.arm_crash_recovery(old_owner,&candidate,Some(&old),true,None).is_err());
+        let first=owner("recovery",'e',"1.0.0");
+        let first_ticket=t.arm_crash_recovery(first.clone(),&candidate,Some(&old),true,None).unwrap();
+        assert!(t.observe_crash_selector(&first,&first_ticket,&candidate,None).is_err());
+        t.observe_crash_selector(&first,&first_ticket,&old,None).unwrap();drop(t);
+        let mut t=Transaction::interrupted(dir.path()).unwrap().unwrap();
+        assert!(t.arm_crash_recovery(first.clone(),&old,None,false,None).is_err());
+        let second=owner("recovery",'f',"1.0.0");
+        let ticket=t.arm_crash_recovery(second.clone(),&old,None,false,None).unwrap();
+        assert_ne!(ticket,first_ticket);
+        assert!(t.observe_crash_selector(&first,&first_ticket,&old,None).is_err());
+        t.observe_crash_selector(&second,&ticket,&old,None).unwrap();
+        let original_ticket=t.journal.ticket.clone();
+        let mut r=receipt(&t,second.clone(),&old);r.ticket=ticket.clone();r.rollback_of_ticket=Some(original_ticket.clone());r.restored=Some(true);
+        r.snapshot.tabs[0].data_model["artifacts"][0]["y"][0]=json!(999);
+        assert!(t.crash_ready(r.clone()).is_err());
+        r.snapshot=snapshot();t.crash_ready(r).unwrap();
+        assert!(t.crash_complete(&second,&ticket,"checkpoint-receipt").is_err());
+        t.crash_local_ack(&second,&ticket,"checkpoint-receipt").unwrap();
+        assert!(t.crash_complete(&first,&first_ticket,"checkpoint-receipt").is_err());
+        t.crash_complete(&second,&ticket,"checkpoint-receipt").unwrap();drop(t);
+        assert!(Transaction::interrupted(dir.path()).unwrap().is_none());
+        let t=Transaction::open(dir.path(),&original_ticket).unwrap();
+        assert_eq!(t.checkpoint(),&snapshot());
+        assert_eq!(t.recover_signed_selector(&old,None,false,None),Recovery::Committed);
     }
     #[test]
     fn failed_new_main_restores_old_generation_and_full_workspace(){

@@ -43,7 +43,7 @@ pub(crate) async fn install_local(app:AppHandle,window:WebviewWindow,generation:
 pub use signed::State;
 
 #[cfg(all(windows,target_arch="x86_64",feature="preview-updater"))]
-pub(crate) use signed::{MainHotPin, pin_main_hot, verify_main_hot_pin, MainHotSelector,SignedMainSelector};
+pub(crate) use signed::{MainHotPin, pin_main_hot, verify_main_hot_pin, MainHotSelector,SignedMainSelector,MainHotRecoverySelector};
 
 #[cfg(all(windows,target_arch="x86_64",feature="preview-updater"))]
 pub fn script(app:&AppHandle,label:&str,path:&str)->Option<String>{
@@ -289,6 +289,7 @@ mod signed {
             "fallback":s.fallback}))
     }
     include!("official_dkts_main_hot.rs");
+    include!("official_dkts_recovery.rs");
     fn route<'a>(package:&Package,path:&'a str)->Option<&'a str>{
         let name=path.strip_prefix(package.script_base.strip_prefix(crate::external_activity::ORIGIN)?)?;
         let declared=package.manifest["entry"].as_str()==Some(name)||

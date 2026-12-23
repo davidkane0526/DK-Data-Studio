@@ -74,6 +74,8 @@ mod activity_hot_candidate;
 mod main_hot_transaction;
 #[cfg(any(test, all(windows,target_arch="x86_64",feature="preview-updater")))]
 mod main_hot_callbacks;
+#[cfg(test)]
+mod main_hot_native_documents;
 mod main_hot_fixture;
 mod activity_windows;
 mod external_activity;
