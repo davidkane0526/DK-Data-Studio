@@ -14,6 +14,7 @@ const timeout=setTimeout(()=>{console.error('Dedicated owner proof timed out');a
 app.whenReady().then(async()=>{
  ipcMain.on('windows:activityHotOwnerReply',(event,payload)=>transport.reply(event,payload));
  const win=new BrowserWindow({show:false,webPreferences:{preload:path.join(__dirname,'electron-dedicated-owner-proof-preload.cjs'),contextIsolation:true,nodeIntegration:false,sandbox:false}});
+ win.webContents.on('console-message',(_event,level,message,line,sourceId)=>{if(typeof message==='string')console.log('OWNER RENDERER:',message);});
  await win.loadFile(html);
  const scope=transport.owner(win);assert.ok(scope?.documentGeneration);
  const controllerSource=fs.readFileSync(path.join(root,'src/core/plugins/kernel/modules/hot-update-owner.js'),'utf8');
@@ -21,18 +22,19 @@ app.whenReady().then(async()=>{
    const module={exports:{}};
    const require=id=>({'./context':{},'./bootstrap':{},'./lifecycle':{}}[id]);
    ${controllerSource}
-   const owner=${JSON.stringify(scope)},identity=[{},{}],state={busy:true,rows:[11,22],locked:false,releases:0};
+   const owner=${JSON.stringify(scope)},identity=[{},{}],proofState={busy:true,rows:[11,22],locked:false,releases:0};
    const host=window.DKDSPluginWindowHotUpdateOwner.host({bridge:window.electronAPI,body:()=>document.body,readScope:()=>({
       ready:true,pluginId:owner.pluginId,version:owner.version,projectId:owner.projectId,tabId:owner.tabId,activityId:owner.activityId,identity,artifactRevision:7,pendingArtifacts:false})});
-   const instance={prepareHotUpdate(request){ return state.busy?{ready:false}:{ready:true,owner:request,release(){state.releases++;}};}};
+   const instance={prepareHotUpdate(request){ return proofState.busy?{ready:false}:{ready:true,owner:request,release(){proofState.releases++;}};}};
    const controller=module.exports.create({readBinding:host.readHotUpdateOwner,inspect:()=>({instance,version:owner.version}),
-     lock:()=>{if(state.locked)return null;state.locked=true;return()=>{state.locked=false;}},freeze:host.freezeHotUpdateOwner,
-     snapshot:()=>({rows:state.rows.slice()}),nonce:()=>crypto.randomUUID()});
+     lock:()=>{if(proofState.locked)return null;proofState.locked=true;return()=>{proofState.locked=false;}},freeze:host.freezeHotUpdateOwner,
+     snapshot:()=>({rows:proofState.rows.slice()}),nonce:()=>crypto.randomUUID()});
    if(!host.registerHotUpdateOwner(controller))throw Error('Core owner bridge registration failed.');
-   window.ownerProof={setBusy:v=>state.busy=v,alter:()=>state.rows.push(33),read:()=>({inert:document.body.inert,locked:state.locked,releases:state.releases,scope:window.electronAPI.currentHotUpdateOwner()})};
+   window.ownerProof={setBusy:v=>proofState.busy=v,alter:()=>proofState.rows.push(33),read:()=>({inert:document.body.inert,locked:proofState.locked,releases:proofState.releases,scope:window.electronAPI.currentHotUpdateOwner()})};
    return true;
  })()`;
- assert.equal(await win.webContents.executeJavaScript(setup),true);
+ const setupResult=await win.webContents.executeJavaScript(`(()=>{try{return {ok:(${setup})}}catch(error){return {error:String(error)}}})()`);
+ assert.equal(setupResult?.ok,true,JSON.stringify(setupResult));
  const busy=await transport.call(win,'prepare');assert.equal(busy.ready,false);assert.equal(transport.reserved(win),false);
  await win.webContents.executeJavaScript('window.ownerProof.setBusy(false)');
  const lease=await transport.call(win,'prepare');assert.equal(lease.ready,true);assert.equal(transport.reserved(win),true);
