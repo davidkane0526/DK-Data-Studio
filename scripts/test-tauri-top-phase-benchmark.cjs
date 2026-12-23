@@ -1,6 +1,6 @@
 'use strict';
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs');
-const {parseNativeTrace,parseMainTrace,parseResourceTrace,parseIpcTrace,derivePhases,summarize,verifyAggregateDelivery}=require('./benchmark-tauri-top-phases.cjs');
+const {parseNativeTrace,parseMainTrace,parseResourceTrace,parseIpcTrace,derivePhases,summarize,verifyAggregateDelivery,partialFailureTrace,outputFingerprint}=require('./benchmark-tauri-top-phases.cjs');
 const stage=require('./stage-tauri-top-phase-benchmark.cjs');
 const native=[['open-entry',100],['session-begin',110],['session-stored',112],['builder-begin',113],
  ['nav-accepted',180],['bootstrap-entry',195],['bootstrap-start',196],['bootstrap-cloned',198],
@@ -186,4 +186,28 @@ test('IPC timing distinguishes JS wait, native authorization and main-thread exe
  assert.equal(r.rows[2].anchoredEntryGapMs,1270);assert.equal(r.rows[2].jsToBrowserRequestMs,1);
  assert.equal(r.reconcileQueueMs,400);assert.equal(r.stateNativeWindowQueryMs,10);
  assert.throws(()=>parseIpcTrace(trace+'top-ipc-bad\t1\t'+epoch+'\n',native,pre,{nativeResourceDocumentMs:400}));
+});
+
+test('failure diagnostic retains partial fixed native stages without leaking paths or payloads',()=>{
+ const trace='rust-entry\t0\t1798000000000\n'+'host-setup\t420\t1798000000000\n'+'top-fixture-failed-child\t950\t1798000000000\n'+'https://private.example/token\t10\t1798000000000\n'+'top-resource-document\t180001\t1798000000000\n'+'private-path C:\\token';
+ const result=partialFailureTrace(trace);
+ assert.deepEqual(result.accepted,[['rust-entry',0],['host-setup',420],['top-fixture-failed-child',950]]);
+ assert.equal(result.ignored,3);assert(!JSON.stringify(result).includes('private'));
+ const capped=partialFailureTrace('rust-entry\t1\t1798000000000\n'.repeat(300));
+ assert.equal(capped.accepted.length,256);assert.equal(capped.overflow,44);
+ const fingerprint=outputFingerprint(Buffer.from('TypeError: Failed to fetch https://private.example/token'));
+ assert.deepEqual(fingerprint.classes,['fetch','js-error']);assert.equal(fingerprint.sha256.length,64);assert(!JSON.stringify(fingerprint).includes('private'));
+});
+test('normal TOP fixture excludes isolated main-hot renderer bridge and preserves owner stage',()=>{
+ const read=p=>fs.readFileSync(p,'utf8').replace(/\r\n/g,'\n');
+ const prepare=read('scripts/prepare-tauri-desktop.cjs'),html=read('src/index.html').replace(/<html\b/i,'<html data-dkds-tauri-top="enabled"');
+ assert.ok(prepare.includes('minimalMainHot||source!==mainHotBridge'));assert.ok(prepare.includes("entry==='src/index.html'&&minimalMainHot"));
+ assert.doesNotThrow(()=>stage.assertNormalStaging(html,false,undefined));
+ assert.throws(()=>stage.assertNormalStaging(html,true,undefined),/normal product staging/);
+ assert.throws(()=>stage.assertNormalStaging(html,false,'1'),/normal product staging/);
+ assert.throws(()=>stage.assertNormalStaging(html+'<script src="tauri-main-hot-update-host.js"></script>',false,undefined),/normal product staging/);
+ assert.throws(()=>stage.assertNormalStaging(read('src/index.html'),false,undefined),/normal product staging/);
+ const native=stage.native(read('src-tauri/src/main.rs'));
+ assert.ok(native.includes('top-fixture-report-enter'));assert.ok(native.includes('top-fixture-report-written'));assert.ok(native.includes('top-fixture-failed-child'));
+ assert.ok(stage.mainJS.includes('phase:fixturePhase'));assert.ok(stage.mainJS.includes('fixturePhase=5'));
 });

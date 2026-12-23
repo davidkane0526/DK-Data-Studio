@@ -146,15 +146,54 @@ function verifyAggregateDelivery(mode,pre,inlinePair=false){
       externalHttpEntries:pre.externalHttpEntries,otherSameOriginEntries:pre.otherSameOriginEntries,nativeAppearanceEntries:pre.nativeAppearanceEntries,nativeControlEntries:pre.nativeControlEntries,controlStateReads:pre.controlStateReads,unexpectedControlCalls:pre.unexpectedControlCalls,latePublishedIds:pre.latePublishedIds}));
  }
 }
+// Failure paths do not require a complete, monotone successful trace.
+// Only fixed known stages and bounded numeric clocks leave the hosted fixture.
+const FAILURE_TRACE_MARKS=new Set(['rust-entry','before-tauri-run','tauri-builder-returned','host-setup','entry-navigation','custom-frame-shown','fallback-frame-shown','workspace-ready',
+ 'web-js-entry','web-builtin-start','web-builtin-end','web-external-start','web-external-end','web-critical-activation-end','web-super-selection-end','web-activation-end','web-snapshot-end','web-project-mounted','web-first-render-start','web-first-render-end','web-workspace-ready',
+ 'top-resource-document','top-resource-runtime',...MARKS.map(k=>'top-probe-'+k),...IPC_NATIVE_MARKS.map(k=>'top-ipc-'+k),
+ 'top-fixture-mode-enter','top-fixture-mode-authorized','top-fixture-report-enter','top-fixture-report-validated','top-fixture-report-written',
+ 'top-fixture-failed-main-wait','top-fixture-failed-mode','top-fixture-failed-open','top-fixture-failed-child','top-fixture-failed-sample','top-fixture-failed-report']);
+function partialFailureTrace(raw){
+ const accepted=[];let ignored=0,overflow=0;
+ for(const line of raw.split(/\r?\n/)){
+   if(!line)continue;
+   const m=/^([a-z-]+)\t([0-9]{1,9})\t([0-9]{1,16})$/.exec(line);
+   if(!m||!FAILURE_TRACE_MARKS.has(m[1])||Number(m[2])>180000){ignored++;continue;}
+   if(accepted.length>=256){overflow++;continue;}
+   accepted.push([m[1],Number(m[2])]);
+ }
+ return {accepted,ignored,overflow};
+}
+function boundedTrace(file){
+ let fd;
+ try{
+   fd=fs.openSync(file,'r');const stat=fs.fstatSync(fd),limit=Math.min(stat.size,65536),buf=Buffer.alloc(limit);
+   const n=fs.readSync(fd,buf,0,limit,0);
+   return {present:true,bytes:stat.size,truncated:stat.size>limit,...partialFailureTrace(buf.subarray(0,n).toString('utf8'))};
+ }catch(e){return {present:false,code:['ENOENT','EACCES','EPERM'].includes(e.code)?e.code:'READ_ERROR'};}
+ finally{if(fd!==undefined)fs.closeSync(fd);}
+}
+function outputFingerprint(buf){
+ // Public CI logs must not print arbitrary renderer URLs, paths or payloads.
+ // Retain actual bounded stream length and fixed error signatures for triage.
+ const s=buf.toString('utf8'),classes=[];
+ for(const [id,pattern] of [
+   ['panic',/panic(?:ked)? at|thread .* panicked/i],['csp',/Content.Security.Policy|refused to execute|blocked by CSP/i],
+   ['ipc',/IPC custom protocol failed|Invalid phase benchmark sample|Native appearance is limited/i],['fetch',/Failed to fetch|ERR_CONNECTION/i],
+   ['js-error',/Uncaught|TypeError|ReferenceError|SyntaxError/i],['hot-fixture',/MAIN_HOT_SETUP|MAIN_HOT_LOAD/i],
+   ['plugin-window-error',/DKDS plugin-window chrome|插件窗口启动失败/i],['permission',/permission denied|access denied/i]
+ ])if(pattern.test(s))classes.push(id);
+ return {tailBytes:buf.length,classes,sha256:require('node:crypto').createHash('sha256').update(buf).digest('hex')};
+}
 async function sample(exe,temp,mode,pair,aggregate=false,inlinePair=false,ipcBaseline=false){
  const root=fs.mkdtempSync(path.join(temp,'dkds-top-benchmark-')),home=name=>{const p=path.join(root,name);fs.mkdirSync(p);return p;};
  const traceDir=home('trace');
  const proc=spawn(exe,['--diagnose-startup'],{windowsHide:false,
    env:{...process.env,APPDATA:home('roam'),LOCALAPPDATA:home('local'),WEBVIEW2_USER_DATA_FOLDER:home('webview'),
      TEMP:traceDir,TMP:traceDir,DKDS_TOP_BENCH_ROOT:root,DKDS_TOP_BENCH_MODE:mode},stdio:['ignore','pipe','pipe']});
- let failure=false,out=Buffer.alloc(0),err=Buffer.alloc(0);proc.on('error',()=>{failure=true;});
+ let failure=false,out=Buffer.alloc(0),err=Buffer.alloc(0),stdoutBytes=0,stderrBytes=0;proc.on('error',()=>{failure=true;});
  const tail=(prev,chunk)=>{const b=Buffer.concat([prev,chunk]);return b.subarray(Math.max(0,b.length-8192));};
- proc.stdout.on('data',c=>{out=tail(out,c);});proc.stderr.on('data',c=>{err=tail(err,c);});
+ proc.stdout.on('data',c=>{stdoutBytes+=c.length;out=tail(out,c);});proc.stderr.on('data',c=>{stderrBytes+=c.length;err=tail(err,c);});
  try{
   let value=null;const until=Date.now()+120000;
   while(Date.now()<until){
@@ -185,7 +224,10 @@ async function sample(exe,temp,mode,pair,aggregate=false,inlinePair=false,ipcBas
   return row;
  }catch(error){
   console.error('TOP_PHASE_FAILED '+mode+' pair '+pair);
-  if(out.length)console.error(out.toString('utf8'));if(err.length)console.error(err.toString('utf8'));throw error;
+  const trace=Number.isSafeInteger(proc.pid)&&proc.pid>0?boundedTrace(path.join(traceDir,'dkds-startup-'+proc.pid+'.tsv')):{present:false,code:'NO_PID'};
+  console.error('TOP_PHASE_FAILURE_DIAGNOSTICS '+JSON.stringify({mode,pair,spawnFailed:failure,exitCode:proc.exitCode,signalPresent:proc.signalCode!==null,
+     failedFlag:fs.existsSync(path.join(root,'failed.flag')),sampleExists:fs.existsSync(path.join(root,'sample.json')),
+     nativeTrace:trace,stdout:{totalBytes:stdoutBytes,...outputFingerprint(out)},stderr:{totalBytes:stderrBytes,...outputFingerprint(err)}}));throw error;
  }finally{
   if(proc.exitCode===null)spawnSync('taskkill.exe',['/PID',String(proc.pid),'/T','/F'],{timeout:8000,stdio:'ignore'});
   for(let i=0;i<60&&proc.exitCode===null;i++)await pause(100);
@@ -254,4 +296,4 @@ async function main(){
  console.log('PASS five paired fresh WebView profiles, fixed local pre-runtime resource/script timings, actual native Ready accepted + visible DOM frame witness; baseline variability only (no optimization, no OS reboot, no physical compositor proof).');
 }
 if(require.main===module)main().catch(err=>{console.error(err.message);process.exitCode=1;});
-module.exports={median,parseNativeTrace,parseMainTrace,parseResourceTrace,parseIpcTrace,derivePhases,summarize,verifyAggregateDelivery};
+module.exports={median,parseNativeTrace,parseMainTrace,parseResourceTrace,parseIpcTrace,derivePhases,summarize,verifyAggregateDelivery,partialFailureTrace,outputFingerprint};
