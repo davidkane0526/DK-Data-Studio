@@ -118,6 +118,8 @@ jobs:
       - name: Exact committed DKDS source pin for derived DKTS
         run: node tests/fixtures/dkts-core-pin-proof.cjs
       - name: Real normal project checks
+        env:
+          DKDS_TESTS_COLLECT_FAILURES: '1'
         run: npm run check
       - name: Ordinary Windows NSIS and Portable packaging (no publish)
         run: npm run dist
