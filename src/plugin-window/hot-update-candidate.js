@@ -30,6 +30,7 @@
   // or local writes until the exact native bridge confirms final publication.
   function release(){localReleaseApproved=true;return true;}
   function onNativePublished(){
+   if(!nativePublished()){staged();return false;}
    if(!controller||controller.staged()!==false||!localReleaseApproved||!nativePublished())return false;
    if(!nativeReleaseCompleted){element.inert=initialInert;nativeReleaseCompleted=true;}
    return true;
