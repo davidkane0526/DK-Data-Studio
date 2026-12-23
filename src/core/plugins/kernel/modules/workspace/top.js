@@ -126,6 +126,18 @@ const {pluginHostView}=require('../host-facade');
   }
   async function initializeSuperSelection({persistFallback=true,preferredId=''}={}) {
     if(state.host?.isAuxiliaryWindow)return false;
+    const candidate=state.host?.hotUpdateStaged?.()===true?state.host.readHotUpdateCandidate?.():null;
+    if(candidate&&['main-workspace','main-rollback'].includes(candidate.kind)){
+      const owner=candidate.owner,id=owner?.pluginId,definition=definitionById(id);
+      // A fresh process may have lost the old renderer's recently written
+      // SUPER preference. Only the exact authenticated checkpoint owns the
+      // staged main's activity; never select a saved/default fallback or
+      // overwrite preferences before native publication.
+      if(!id||!owner.activityId||!definition||definition.manifest.version!==owner.version||!isSuperEligibleDefinition(definition)||!topDefinitionReady(id)||topActivityIdForPlugin(id)!==owner.activityId)throw Error('Main candidate SUPER checkpoint identity unavailable.');
+      state.superPluginId=id;
+      if(await activateSuperWorkspace({invoke:true})!==true||state.activeActivityId!==owner.activityId)throw Error('Main candidate SUPER checkpoint activity not restored.');
+      return true;
+    }
     const saved=readSuperPreference();
     const selected=String(saved||preferredId||globalThis.window?.DKDSProduct?.defaultWorkspace||defaultSuperCandidate()||'').trim();
     state.superPluginId=selected||null;

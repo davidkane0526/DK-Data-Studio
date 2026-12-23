@@ -191,13 +191,16 @@ function restoreMainHotUpdateTabs(snapshot,authorized){
 
 function readRestoredMainHotUpdateSnapshot(preview=false){
   const witness=restoredMainWorkspace;if(!witness||state.projectTabs.length!==witness.rows.length||
-     witness.rows.some((row,i)=>state.projectTabs[i]!==row.tab||row.tab.artifactStore!==row.store||row.store.revision?.()!==row.localRevision))return null;
+     witness.rows.some((row,i)=>state.projectTabs[i]!==row.tab||row.tab.artifactStore!==row.store||row.store.revision?.()!==row.localRevision)){console.warn('[DKDS main hot restore] STORE_REVISION_OR_TAB_IDENTITY');return null;}
   const actual=captureMainHotUpdateTabs(true)?.snapshot;
-  if(!actual)return null;
+  if(!actual){console.warn('[DKDS main hot restore] CAPTURE_UNAVAILABLE');return null;}
   if(preview)actual.activityId=witness.snapshot.activityId; // requested selection; preview has no executable workspace
   for(let i=0;i<actual.tabs.length;i++)actual.tabs[i].artifactRevision=witness.snapshot.tabs[i].artifactRevision; // old logical witness, not the new store's revision
   const canonical=value=>JSON.stringify(value,(key,row)=>row&&typeof row==='object'&&!Array.isArray(row)?Object.fromEntries(Object.keys(row).sort().map(k=>[k,row[k]])):row);
-  return canonical(actual)===canonical(witness.snapshot)?actual:null;
+  if(canonical(actual)===canonical(witness.snapshot))return actual;
+  const fields=[];for(const key of ['schema','activeTabId','activityId'])if(canonical(actual[key])!==canonical(witness.snapshot[key]))fields.push(key);
+  for(let i=0;i<actual.tabs.length;i++){const got=actual.tabs[i],want=witness.snapshot.tabs[i];for(const key of Object.keys(want))if(canonical(got[key])!==canonical(want[key]))fields.push('tab['+i+'].'+key);}
+  console.warn('[DKDS main hot restore] CHECKPOINT_FIELDS '+fields.slice(0,20).join(','));return null;
 }
 function captureActiveProjectTab(){
   const t=activeProjectTab();

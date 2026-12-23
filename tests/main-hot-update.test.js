@@ -107,3 +107,26 @@ test('main owner reports only explicit status monitor polling transient after al
  const result=c.prepare(owner);assert.equal(result.providerRetryable,expected);
  }
 });
+
+test('fresh main candidate restores exact authenticated SUPER instead of stale preference',async()=>{
+ const fs=require('node:fs'),vm=require('node:vm'),path=require('node:path');
+ const source=fs.readFileSync(path.join(__dirname,'../src/core/plugins/kernel/modules/workspace/top.js'),'utf8');
+ const id='com.dkts.keithley-4200',manifest={id,version:'0.8.264'};
+ const state={host:{hotUpdateStaged:()=>true,readHotUpdateCandidate:()=>({kind:'main-rollback',owner:{pluginId:id,activityId:'dkts',version:'0.8.264'}})}};
+ const definitions=new Map([[id,{manifest}],['other',{manifest:{id:'other',version:'1'}}]]);
+ let preferenceReads=0,preferenceWrites=0,activations=[];
+ const dependencies={
+  '../context':{state,definitions,active:new Map([[id,{}],['other',{}]])},
+  '../bootstrap':{isDefinitionEnabled:()=>true,definitionById:id=>definitions.get(id),isSuperEligibleDefinition:()=>true,readSuperPreference:()=>{preferenceReads++;return 'other';},writeSuperPreference:()=>preferenceWrites++,topWorkspaceForPlugin:()=>({}),topActivityIdForPlugin:id=>id==='other'?'other-activity':'dkts',superState:()=>({available:true,activityId:state.superPluginId==='other'?'other-activity':'dkts'})},
+  '../events/history':{eventEmit:()=>{}},'../activity/shell':{setActiveActivity:async(activity,options)=>{assert.equal(options.forceEmbedded,true);state.activeActivityId=activity;activations.push(activity);return true;}},
+  '../contributions/typed':{},'../lifecycle':{},'../../../../contracts/presentation':{},'../host-facade':{}
+ };
+ const module={exports:{}};vm.runInNewContext(source,{module,require:name=>dependencies[name],console});
+ const {initializeSuperSelection}=module.exports;
+ assert.equal(await initializeSuperSelection(),true);assert.equal(state.superPluginId,id);assert.equal(state.activeActivityId,'dkts');assert.equal(preferenceReads,0);assert.equal(preferenceWrites,0);
+ state.host.readHotUpdateCandidate=()=>({kind:'main-workspace',owner:{pluginId:id,activityId:'wrong',version:'0.8.264'}});
+ await assert.rejects(initializeSuperSelection(),/checkpoint identity unavailable/);assert.equal(activations.length,1);
+ state.host.readHotUpdateCandidate=()=>({kind:'main-workspace',owner:{pluginId:id,activityId:'dkts',version:'0.8.999'}});
+ await assert.rejects(initializeSuperSelection(),/checkpoint identity unavailable/);assert.equal(activations.length,1);
+ state.host.hotUpdateStaged=()=>false;assert.equal(await initializeSuperSelection(),true);assert.equal(state.superPluginId,'other');assert.equal(preferenceReads,1);assert.equal(preferenceWrites,0);
+});

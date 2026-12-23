@@ -31,7 +31,9 @@ function create({descriptor,inspect,readProject,restore,capture,release,verifyWo
  function restoreCheckpoint(){
   if(phase!=='staged'||!current())throw Error('Candidate snapshot does not match owner checkpoint.');
   instance();
-  if(restore(identity,JSON.parse(expected))!==true||canonical(capture(identity))!==expected||verifyWorkspace()!==true)throw Error('Candidate restore did not preserve exact checkpoint.');
+  if(restore(identity,JSON.parse(expected))!==true)throw Error('Candidate restore did not preserve exact checkpoint: RESTORE_REFUSED');
+  if(canonical(capture(identity))!==expected)throw Error('Candidate restore did not preserve exact checkpoint: TARGET_SLICE');
+  if(verifyWorkspace()!==true)throw Error('Candidate restore did not preserve exact checkpoint: MAIN_WORKSPACE');
   phase='restored';return true;
  }
  function ready(){
