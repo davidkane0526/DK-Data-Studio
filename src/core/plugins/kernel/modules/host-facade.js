@@ -1,6 +1,6 @@
 'use strict';
 const {state}=require('./context');
-const {runtimeFacade,connectivityRuntimeFacade}=require('./hot-update-connection');
+const {runtimeFacade,connectivityRuntimeFacade,providerCandidateRequired}=require('./hot-update-connection');
 
 // Plugin callbacks receive only stable runtime facts and platform-neutral host services.
 // A native-client boolean is an environment fact; presentation identity, zones and
@@ -33,6 +33,7 @@ function runtimeFacts(pluginId,version){const host=state.host;return Object.free
         get hotUpdateStaged(){return !!state.host?.hotUpdateStaged?.()},
         get hotUpdateConnectionReceipt(){return runtimeFacade(host,pluginId,version,()=>state.host===host);},
         get hotUpdateConnectivityReceipt(){return connectivityRuntimeFacade(host,pluginId,version,()=>state.host===host);},
+        get hotUpdateConnectivityCandidateRequired(){return state.host===host&&providerCandidateRequired(host,pluginId,version);},
         supportsExistingDataProtection:typeof globalThis.window?.DKDSAutomationDataPolicy?.allows==='function'
       });}
 module.exports=Object.freeze({pluginHostView,resetPluginHostView,runtimeFacts});

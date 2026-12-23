@@ -4,7 +4,17 @@
  // A session controlled by a workspace can be watched here, but not written to.
  function attach({ctx,dom,te,tcp,tcpOverlay,admission=()=>true}){
   const {createInteractiveTcp}=ctx.modules.require('interactiveTcp');
-  let tcpBusy=false,transportOpening=false,lastAccepted=null;
+  let tcpBusy=false,transportOpening=false,lastAccepted=null,sourceScope=null;
+  const stagedRequired=ctx.runtime?.hotUpdateConnectivityCandidateRequired===true;
+  const candidateHost=stagedRequired?ctx.runtime.hotUpdateConnectivityReceipt:null;
+  const candidateReceipt=candidateHost?.readCandidate?.();
+  if(stagedRequired&&!candidateReceipt)throw Error('Native connected provider receipt unavailable.');
+  const sameJson=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+  const sourceMatches=local=>!!sourceScope&&local.leaseId===sourceScope.witness.leaseId&&sameJson(local.providerOwner,sourceScope.request)&&sameJson(local.targetOwner,sourceScope.witness.owner);
+  const hotTransport={staged:stagedRequired,readOwner:()=>sourceScope?{providerOwner:sourceScope.request,targetOwner:sourceScope.witness.owner}:null,nonce:()=>sourceScope?.witness.leaseId,
+   canRelease:local=>sourceMatches(local)&&sourceScope.receipt.canRelease(sourceScope.witness)===true,
+   canRetire:local=>sourceMatches(local)&&sourceScope.receipt.canRetire(sourceScope.witness)===true,
+   readCandidate:()=>candidateHost?.readCandidate?.(),isPublished:descriptor=>candidateHost?.isPublished?.(descriptor)===true};
   const draft=()=>['dktcpHost','dktcpPort','dktcpMode','dktcpInterface'].map(id=>String(te(id)?.value||'').trim());
   const tcpState=msg=>{const label=te('dktcpState');if(label)label.textContent=String(msg||'').slice(0,160)};
   const refreshTcpPanel=()=>{
@@ -33,7 +43,8 @@
     else if(session?.owner)tcpState('TCP 已连接 · 由设备工作区管理');
     else if(session)tcpState('TCP 已连接 · '+String(session.localAddress||session.interfaceName||session.remoteAddress||''));
     ctx.events.emit('communication:interactive-tcp',{event,session});
-  },null,admission);
+  },hotTransport,admission);
+  if(stagedRequired){if(!interactive.restoreHotUpdate(candidateReceipt)||!interactive.acknowledgeHotUpdate(candidateReceipt))throw Error('Connected provider local restore unavailable.');refreshTcpPanel();lastAccepted=draft();tcpState('TCP 已连接 · 由设备工作区管理');}
   ctx.capabilities.register('network.tcp.interactive',{kind:'network.transport',title:'Interactive TCP session',remote:false,
     methods:{
       current:()=>interactive.current(),
@@ -87,7 +98,23 @@
       tcpState('传输失败：'+String(error?.message||error));
     }finally{tcpBusy=false;refreshTcpPanel();}
   });
-  return Object.freeze({openTcp,dispose:()=>interactive.dispose(),hotUpdateIdle:()=>interactive.isIdle()&&!tcpBusy&&!transportOpening&&tcpOverlay.classList.contains('hidden')&&['dktcpPayload','dktcpResponse'].every(id=>!String(te(id)?.value||'').trim())&&(!draft()[0]&&!draft()[1]&&!draft()[3]&&(!draft()[2]||draft()[2]==='auto')||!!lastAccepted&&JSON.stringify(draft())===JSON.stringify(lastAccepted))});
+  return Object.freeze({openTcp,dispose:()=>interactive.dispose(),hotUpdateIdle:witness=>interactive.isQuiescent(witness?.allowedSession??null)&&!tcpBusy&&!transportOpening&&tcpOverlay.classList.contains('hidden')&&['dktcpPayload','dktcpResponse'].every(id=>!String(te(id)?.value||'').trim())&&(!draft()[0]&&!draft()[1]&&!draft()[3]&&(!draft()[2]||draft()[2]==='auto')||!!lastAccepted&&JSON.stringify(draft())===JSON.stringify(lastAccepted)),
+   acquireHotUpdate(request,witness,receipt){
+     if(sourceScope||!interactive.isQuiescent(witness.allowedSession??null))return {ready:false};
+     sourceScope={request:JSON.parse(JSON.stringify(request)),witness:JSON.parse(JSON.stringify(witness)),receipt};
+     const lease=interactive.prepareHotUpdate(request);
+     if(!lease?.ready){sourceScope=null;return {ready:false};}
+     const query={providerOwner:request,leaseId:lease.leaseId};
+     let initial;try{initial=interactive.checkpointHotUpdate(query);}catch{}
+     const verify=()=>{try{return !!initial&&sameJson(initial,interactive.checkpointHotUpdate(query));}catch{return false;}};
+     const release=()=>{if(interactive.releaseHotUpdate(query)!==true)return false;sourceScope=null;return true;};
+     const retire=()=>{if(interactive.retireHotUpdate(query)!==true)return false;sourceScope=null;return true;};
+     return {ready:true,witness:initial,verify,release,retire};
+   },
+   verifyCandidate:()=>!!candidateReceipt&&interactive.verifyHotUpdateCandidate(candidateReceipt)===true&&candidateHost.verifyCandidate?.(candidateReceipt)===true,
+   publishCandidate:()=>!!candidateReceipt&&interactive.publishHotUpdate(candidateReceipt)===true,
+   rollbackCandidate:()=>!candidateReceipt||interactive.rollbackHotUpdate(candidateReceipt)===true
+  });
  }
  window.DKDSPluginModules.define('builtin.connectivity-center','interactiveTcpPanel',Object.freeze({attach}),{replace:true});
 })();

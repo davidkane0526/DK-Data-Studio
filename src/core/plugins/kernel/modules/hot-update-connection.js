@@ -118,7 +118,8 @@ const providerValid=p=>p?.pluginId===connectivityId&&str(p.version);
 const sameProvider=(a,b)=>providerValid(a)&&providerValid(b)&&a.pluginId===b.pluginId&&a.version===b.version;
 function validIdle(w,owner,provider){
  return !!w&&w.schema===1&&sameOwner(w.owner,owner)&&sameProvider(w.provider,provider)&&str(w.leaseId)&&
- (str(w.resourceEpoch)||Number.isSafeInteger(w.resourceEpoch)&&w.resourceEpoch>=0)&&!!w.counts&&Object.keys(w.counts).length===resourceKeys.length&&resourceKeys.every(k=>Object.hasOwn(w.counts,k)&&w.counts[k]===0);
+ (str(w.resourceEpoch)||Number.isSafeInteger(w.resourceEpoch)&&w.resourceEpoch>=0)&&!!w.counts&&Object.keys(w.counts).length===resourceKeys.length&&resourceKeys.every(k=>Object.hasOwn(w.counts,k)&& (k==='tcpSessions'?w.counts[k]===0||w.counts[k]===1:w.counts[k]===0))&&
+ (w.counts.tcpSessions===0?w.allowedSession==null:owner.pluginId==='com.dkts.keithley-4200'&&grantValid(w.allowedSession,owner,w.allowedSession?.sessionId));
 }
 function connectivityNative(host,owner,provider){
  try{
@@ -129,12 +130,38 @@ function connectivityNative(host,owner,provider){
 function verifyConnectivityIdle(host,owner,provider,witness){
  try{const native=connectivityNative(host,owner,provider),fresh=sync(native?.readIdle?.());return validIdle(witness,owner,provider)&&validIdle(fresh,owner,provider)&&equal(fresh,witness)&&sync(native.verifyIdle?.(copy(witness)))===true;}catch{return false;}
 }
+const sessionKeys=new Set(['sessionId','owner','settings','localAddress','localPort','remoteAddress','remotePort','interfaceName','networkMode','routeStrategy']);
+const settingKeys=new Set(['host','port','networkMode','interfaceName','localAddress','connectTimeoutMs','preferLinkLocalEthernet','readTimeoutMs','idleTimeoutMs','maxBytes']);
+const scalar=v=>v===null||typeof v==='boolean'||typeof v==='string'&&v.length<=4096||typeof v==='number'&&Number.isFinite(v);
+function safeSession(row,grant,owner){
+ try{
+  return !!row&&typeof row==='object'&&!Array.isArray(row)&&row.sessionId===grant.sessionId&&row.owner===owner.pluginId&&
+   Object.keys(row).every(k=>sessionKeys.has(k)&&(k==='settings'||scalar(row[k])))&&!!row.settings&&typeof row.settings==='object'&&!Array.isArray(row.settings)&&
+   Object.keys(row.settings).every(k=>settingKeys.has(k)&&scalar(row.settings[k]))&&typeof row.settings.host==='string'&&!!row.settings.host&&Number.isInteger(row.settings.port)&&row.settings.port>0&&row.settings.port<=65535&&!!canonical(row);
+ }catch{return false;}
+}
+function validateConnectivityAdoption(witness,local,providerOwner){
+ try{
+  if(witness?.counts?.tcpSessions===0)return local==null;
+  return witness?.counts?.tcpSessions===1&&!!local&&sameOwner(local.providerOwner,providerOwner)&&sameOwner(local.targetOwner,witness.owner)&&local.leaseId===witness.leaseId&&
+   safeSession(local.session,witness.allowedSession,witness.owner)&&Object.keys(local).every(k=>['providerOwner','targetOwner','leaseId','session'].includes(k));
+ }catch{return false;}
+}
+function matchingProviderConnection(witness,targetWitness){
+ try{
+  if(!witness||!validIdle(witness,witness.owner,witness.provider))return false;
+  const grant=targetWitness?.nativeGrant??null;
+  if(witness.counts.tcpSessions===0)return grant==null;
+  return validWitness(targetWitness,witness.owner)&&grantValid(grant,witness.owner,witness.allowedSession.sessionId)&&
+   grant.token===witness.allowedSession.token&&grant.claimedPluginId===witness.allowedSession.claimedPluginId;
+ }catch{return false;}
+}
 function connectivityRuntimeFacade(host,pluginId,version,isCurrent=()=>true){
  if(pluginId!==connectivityId||!str(version)||!isCurrent())return null;
  let owner;try{owner=host?.readMainHotUpdateOwner?.();}catch{return null;}
- if(!validOwner(owner))return null;
+ if(!validOwner(owner))return connectivityCandidateFacade(host,pluginId,version,isCurrent);
  owner=copy(owner);const provider={pluginId,version},initial=connectivityNative(host,owner,provider);
- if(!initial)return null;
+ if(!initial)return connectivityCandidateFacade(host,pluginId,version,isCurrent);
  let witness;try{const first=sync(initial.readIdle?.());if(!validIdle(first,owner,provider)||sync(initial.verifyIdle?.(copy(first)))!==true)return null;witness=copy(first);}catch{return null;}
  const current=()=>isCurrent()?connectivityNative(host,owner,provider):null;
  const exact=w=>witness&&validIdle(w,owner,provider)&&equal(w,witness);
@@ -145,4 +172,41 @@ function connectivityRuntimeFacade(host,pluginId,version,isCurrent=()=>true){
   canRetire(w){try{return !!exact(w)&&sync(current()?.canRetire?.(copy(w)))===true;}catch{return false;}}
  });
 }
-module.exports=Object.freeze({sourceLease,verifySourceConnection,verifyCandidateConnection,runtimeFacade,verifyConnectivityIdle,connectivityRuntimeFacade});
+const providerPinned=new WeakMap();
+function providerCandidateRequired(host,pluginId,version){
+ if(pluginId!==connectivityId||!str(version))return false;
+ try{const d=host?.readHotUpdateCandidate?.();return !!d&&['main-workspace','main-rollback'].includes(d.kind)&&str(d.connectionLeaseId);}catch{return false;}
+}
+function nativeConnectivityCandidate(host,descriptor,provider){
+ try{
+  if(!providerValid(provider)||!['main-workspace','main-rollback'].includes(descriptor.kind)||!str(descriptor.connectivityLeaseId)||descriptor.owner?.pluginId!=='com.dkts.keithley-4200')return null;
+  const target=candidateNative(host,descriptor),now=host.readHotUpdateCandidate?.();
+  if(!target||now?.connectivityLeaseId!==descriptor.connectivityLeaseId||!target.receipt.nativeGrant)return null;
+  const scope={role:'main-connectivity-candidate',owner:copy(descriptor.owner),previousOwner:copy(descriptor.previousOwner),provider:copy(provider),ticket:descriptor.ticket,checkpointReceipt:descriptor.checkpoint.receipt,connectionLeaseId:descriptor.connectionLeaseId,connectivityLeaseId:descriptor.connectivityLeaseId,...(descriptor.rollbackOfTicket?{rollbackOfTicket:descriptor.rollbackOfTicket}:{})};
+  const native=sync(host.readCandidateMainHotUpdateConnectivityReceipt?.(scope)),receipt=sync(native?.readCandidate?.());
+  const grant=target.receipt.nativeGrant,session=receipt?.session;
+  if(!receipt||receipt.schema!==1||!sameOwner(receipt.owner,descriptor.owner)||!sameOwner(receipt.previousOwner,descriptor.previousOwner)||!sameProvider(receipt.provider,provider)||
+   receipt.ticket!==descriptor.ticket||receipt.checkpointReceipt!==descriptor.checkpoint.receipt||receipt.leaseId!==descriptor.connectivityLeaseId||receipt.connectionLeaseId!==descriptor.connectionLeaseId||
+   (receipt.rollbackOfTicket??null)!==(descriptor.rollbackOfTicket??null)||!grantValid(receipt.nativeGrant,descriptor.owner,grant.sessionId)||receipt.nativeGrant.token!==grant.token||receipt.nativeGrant.claimedPluginId!==grant.claimedPluginId||
+   !safeSession(session,grant,descriptor.owner)||sync(native.verifyCandidate?.(copy(receipt)))!==true)return null;
+  const wire=copy(receipt),prior=providerPinned.get(host);
+  if(prior&&(!sameOwner(prior.owner,descriptor.owner)||prior.ticket!==descriptor.ticket||!equal(prior.receipt,wire)))return null;
+  if(!prior)providerPinned.set(host,{owner:copy(descriptor.owner),ticket:descriptor.ticket,receipt:wire});
+  return {native,receipt:wire};
+ }catch{return null;}
+}
+function verifyConnectedMainProvider(host,descriptor,version){return !!nativeConnectivityCandidate(host,descriptor,{pluginId:connectivityId,version});}
+function providerAcknowledgement(host,descriptor,version){const row=nativeConnectivityCandidate(host,descriptor,{pluginId:connectivityId,version});if(!row)return null;const r=row.receipt;return Object.freeze({provider:Object.freeze({pluginId:r.provider.pluginId,version:r.provider.version}),leaseId:r.leaseId,connectionLeaseId:r.connectionLeaseId,sessionId:r.session.sessionId,ticket:r.ticket,checkpointReceipt:r.checkpointReceipt,owner:Object.freeze(Object.fromEntries(keys.map(k=>[k,r.owner[k]])))});}
+function connectivityCandidateFacade(host,pluginId,version,isCurrent){
+ if(!providerCandidateRequired(host,pluginId,version))return null;
+ const d=host.readHotUpdateCandidate?.(),provider={pluginId,version};
+ if(!nativeConnectivityCandidate(host,d,provider))return null;
+ const current=()=>isCurrent()?nativeConnectivityCandidate(host,d,provider):null;
+ return Object.freeze({
+  get staged(){try{return !current()||host.hotUpdateStaged?.()!==false;}catch{return true;}},
+  readCandidate(){const row=current();return row?copy(row.receipt):null;},
+  verifyCandidate(receipt){const row=current();return !!row&&equal(receipt,row.receipt);},
+  isPublished(receipt){try{const row=current();return !!row&&equal(receipt,row.receipt)&&host.hotUpdateStaged?.()===false&&sync(row.native.isPublished?.(copy(row.receipt)))===true;}catch{return false;}}
+ });
+}
+module.exports=Object.freeze({sourceLease,verifySourceConnection,verifyCandidateConnection,runtimeFacade,verifyConnectivityIdle,connectivityRuntimeFacade,matchingProviderConnection,validateConnectivityAdoption,providerCandidateRequired,verifyConnectedMainProvider,providerAcknowledgement});

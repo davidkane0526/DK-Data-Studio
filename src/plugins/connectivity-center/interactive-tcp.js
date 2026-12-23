@@ -4,7 +4,7 @@
  // It knows no instrument protocol.
  function createInteractiveTcp(tcp, changed, hotTransport=null, admission=()=>true) { 
    let session=null,opening=null,closing=null,exchangeBusy=false; 
-   let hotPhase=hotTransport?.staged===true?'staged':'live',held=null,candidate=null;
+   let hotPhase=hotTransport?.staged===true?'staged':'live',held=null,candidate=null,discarded=null;
    const keys=['pluginId','ownerId','projectId','tabId','activityId','sessionId','documentGeneration','version'];
    const validOwner=o=>!!o&&keys.every(k=>typeof o[k]==='string'&&o[k]);
    const sameOwner=(a,b)=>validOwner(a)&&validOwner(b)&&keys.every(k=>a[k]===b[k]);
@@ -13,6 +13,7 @@
    const sameJson=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
    const copy=v=>v===null?null:JSON.parse(JSON.stringify(v));
    function admitted(){
+     if(hotPhase==='candidate-ack'&&candidate&&admission()===true&&hotTransport?.isPublished?.(candidate)===true)publishHotUpdate(candidate);
      if(admission()!==true||hotPhase!=='live'||(candidate&&hotTransport?.isPublished?.(candidate)!==true))throw Error('TCP owner is staged, held or retired for hot update.');
    }
    const current=()=>session?{...session,settings:{...session.settings}}:null; 
@@ -87,7 +88,7 @@
      return close({force:true}); 
    } 
   
-   const normal={open,current,claim,release,close,exchange,dispose,isIdle:()=>!session&&!opening&&!closing&&!exchangeBusy};
+   const normal={open,current,claim,release,close,exchange,dispose,isIdle:()=>!session&&!opening&&!closing&&!exchangeBusy,isQuiescent:grant=>!opening&&!closing&&!exchangeBusy&&(grant?!!session&&session.sessionId===grant.sessionId&&session.owner===grant.claimedPluginId:!session)};
    if(!hotTransport)return normal;
    // Optional native-authenticated cooperative contract, currently fixture
    // only. No product caller supplies it. The actual native admission lease
@@ -145,11 +146,15 @@
      if(hotPhase!=='candidate-ack'||!sameJson(candidate,descriptor)||!matchesCandidate(descriptor)||hotTransport.isPublished?.(descriptor)!==true)return false;
      hotPhase='live';return true;
    }
+   function verifyHotUpdateCandidate(descriptor){return ['candidate-restored','candidate-ack','live'].includes(hotPhase)&&sameJson(candidate,descriptor)&&sameJson(session,descriptor.session)&&matchesCandidate(descriptor);}
    function rollbackHotUpdate(descriptor){
-     if(!['candidate-restored','candidate-ack'].includes(hotPhase)||!sameJson(candidate,descriptor)||!matchesCandidate(descriptor))return false;
-     session=null;candidate=null;hotPhase='retired';return true;
+     // Exact retained candidate metadata can be discarded even after native
+     // authority is revoked; this never opens or closes the socket.
+     if(hotPhase==='retired'&&candidate===null)return !!discarded&&sameJson(discarded,descriptor);
+     if(!['candidate-restored','candidate-ack'].includes(hotPhase)||!sameJson(candidate,descriptor))return false;
+     discarded=copy(candidate);session=null;candidate=null;hotPhase='retired';return true;
    }
-   return {...normal,prepareHotUpdate,checkpointHotUpdate,releaseHotUpdate,retireHotUpdate,restoreHotUpdate,acknowledgeHotUpdate,publishHotUpdate,rollbackHotUpdate}; 
+   return {...normal,prepareHotUpdate,checkpointHotUpdate,releaseHotUpdate,retireHotUpdate,restoreHotUpdate,acknowledgeHotUpdate,publishHotUpdate,verifyHotUpdateCandidate,rollbackHotUpdate}; 
  }
  const api=Object.freeze({createInteractiveTcp});
  if(typeof module!=='undefined'&&module.exports)module.exports=api;

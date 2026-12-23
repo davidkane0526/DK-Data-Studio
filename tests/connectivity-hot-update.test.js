@@ -1,25 +1,27 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
 const base='../src/plugins/connectivity-center/';
-const owner={pluginId:'org.dkds.target',ownerId:'main',projectId:'p',tabId:'t',activityId:'a',sessionId:'s',documentGeneration:'g',version:'2'};
+const owner={pluginId:'com.dkts.keithley-4200',ownerId:'main',projectId:'p',tabId:'t',activityId:'a',sessionId:'s',documentGeneration:'g',version:'2'};
 const provider={pluginId:'builtin.connectivity-center',version:'1.2.12'},request={...owner,...provider};
 const counts={tcpSessions:0,tcpOperations:0,smbOperations:0,mcpServers:0,mcpClients:0,mcpRequests:0,aiRequests:0,other:0};
 const witness={schema:1,owner,provider,leaseId:'native-idle',resourceEpoch:'epoch-1',counts};
 const clone=x=>JSON.parse(JSON.stringify(x));
 function node(className=''){const classes=new Set(className.split(' '));return {value:'',checked:false,disabled:false,dataset:{},selectedOptions:[],options:[],innerHTML:'',textContent:'',classList:{add(...args){args.forEach(v=>classes.add(v));},remove(...args){args.forEach(v=>classes.delete(v));},contains:v=>classes.has(v),toggle(v,on){if(on===undefined)on=!classes.has(v);if(on)classes.add(v);else classes.delete(v);return on;}},closest:()=>null,getClientRects:()=>[],replaceChildren(){},setAttribute(){},removeAttribute(){},focus(){},remove(){}};}
-async function fixture({staged=false,autoMcp=false}={}){
- const modules=new Map(),nodes=new Map(),registered=new Map(),commands=new Map(),events=new Map(),services=new Map(),handlers=new Map();let activate,manifest,receipt=null,interval,openResolve,openPending=false,session=false,mcpRunning=false,statusCalls=0,startCalls=0,stopCalls=0,closeCalls=0,nativeIdle=true;
+async function fixture({staged=false,autoMcp=false,allowConnected=false,candidateReceipt=null}={}){
+ const modules=new Map(),nodes=new Map(),registered=new Map(),commands=new Map(),events=new Map(),services=new Map(),handlers=new Map();let activate,manifest,receipt=null,interval,openResolve,openPending=false,session=false,mcpRunning=false,statusCalls=0,startCalls=0,stopCalls=0,closeCalls=0,nativeIdle=true,canRelease=true,canRetire=false,candidatePublished=false,candidateRevoked=false,exchangeCalls=0;
  const window={DKDSPluginModules:{define(_owner,name,value){modules.set(name,value);}}},scope={window,DKDSPlugins:{define(m,f){manifest=m;activate=f;}},localStorage:{getItem:()=>null,setItem(){}},console,structuredClone};vm.createContext(scope);
  for(const file of ['hot-admission.js','interactive-tcp.js','interactive-tcp-panel.js','agent-message.js','agent-documents.js','agent-settings.js','smb-panel.js','plugin.js'])vm.runInContext(fs.readFileSync(path.join(__dirname,base,file),'utf8'),scope,{filename:file});
  const query=key=>{if(!nodes.has(key))nodes.set(key,node());return nodes.get(key);};
  const dom={query,create:(_tag,opts={})=>node(opts.className),append(){},on(target,event,callback){handlers.set(target,event==='click'?callback:handlers.get(target));return()=>{};},frame:fn=>{fn();return 1;},microtask:fn=>{fn();return 1;},timeout:fn=>{fn();return 1;},interval:fn=>{interval=fn;return()=>{};}};
- const tcp={open:()=>{openPending=true;return new Promise(r=>{openResolve=()=>{openPending=false;session=true;r({sessionId:'fixture-session'});};});},close:async()=>{closeCalls++;session=false;return true;},exchange:async()=>({})};
+ const tcp={open:()=>{openPending=true;return new Promise(r=>{openResolve=()=>{openPending=false;session=true;r({sessionId:'fixture-session'});};});},close:async()=>{closeCalls++;session=false;return true;},exchange:async()=>{exchangeCalls++;return {bytesRead:1};}};
  const connectivity={tcp,smb:{nativePicker:true},agent:{presets:()=>[{id:'openai',label:'OpenAI'}],loadSettings:()=>({}),hasSecret:async()=>false,captureProjectScope:()=>()=>true},mcp:{nativeCredentials:false,loadSettings:()=>autoMcp?{enabled:true,token:'fixture'}:{},status:async()=>{statusCalls++;return {running:mcpRunning};},start:async()=>{startCalls++;mcpRunning=true;},stop:async()=>{stopCalls++;mcpRunning=false;}}};
- const runtime={isAuxiliaryWindow:false,get hotUpdateStaged(){return staged;},get hotUpdateConnectivityReceipt(){return receipt;}};
+ const candidateHost=candidateReceipt?{readCandidate:()=>candidateRevoked?null:clone(candidateReceipt),verifyCandidate:r=>!candidateRevoked&&JSON.stringify(r)===JSON.stringify(candidateReceipt),isPublished:r=>candidatePublished&&!staged&&!candidateRevoked&&JSON.stringify(r)===JSON.stringify(candidateReceipt)}:null;
+ const runtime={isAuxiliaryWindow:false,get hotUpdateStaged(){return staged;},get hotUpdateConnectivityCandidateRequired(){return !!candidateReceipt;},get hotUpdateConnectivityReceipt(){return candidateHost||receipt;}};
  const ctx={runtime,modules:{require:id=>modules.get(id)},ui:{dom,layout:{move:()=>({clamp(){}})},statusBar:{add:()=>({update(){}})},menus:{add(){}}},services:{require:()=>connectivity,register:(id,value)=>services.set(id,value)},capabilities:{register:(id,value)=>registered.set(id,value.methods),invoke:async()=>null},commands:{register:(id,fn)=>commands.set(id,fn)},events:{on:(id,fn)=>events.set(id,fn),emit(){}},io:{clipboard:{writeText:async()=>true}},status:{set(){}}};
  const plugin=await activate(ctx);await new Promise(setImmediate);await new Promise(setImmediate);
- const native={readIdle:()=>{const w=clone(witness);if(!nativeIdle||session||openPending||mcpRunning)w.counts.tcpSessions=1;return w;},verifyIdle:w=>nativeIdle&&!session&&!openPending&&!mcpRunning&&Object.values(w.counts).every(v=>v===0),canRelease:()=>true,canRetire:()=>false};
- return {plugin,manifest,query,commands,registered,services,handlers,events,native,setStaged:v=>staged=v,grant:()=>receipt=native,revoke:()=>receipt=null,setNativeIdle:v=>nativeIdle=v,resolveOpen:()=>openResolve(),setMcp:v=>mcpRunning=v,refresh:async()=>{await interval();await new Promise(setImmediate);},counts:()=>({statusCalls,startCalls,stopCalls,closeCalls})};
+ const nativeGrant={token:'old-fixture-grant',sessionId:'fixture-session',claimedPluginId:owner.pluginId};
+ const native={readIdle:()=>{const w=clone(witness);if(!nativeIdle||session||openPending||mcpRunning)w.counts.tcpSessions=1;if(allowConnected&&session&&!openPending&&!mcpRunning&&nativeIdle)w.allowedSession=clone(nativeGrant);return w;},verifyIdle:w=>nativeIdle&&!openPending&&!mcpRunning&&JSON.stringify(w)===JSON.stringify(native.readIdle())&&(!session||allowConnected&&!!w.allowedSession),canRelease:()=>canRelease,canRetire:()=>canRetire};
+ return {plugin,manifest,query,commands,registered,services,handlers,events,native,setStaged:v=>staged=v,grant:()=>receipt=native,revoke:()=>receipt=null,setNativeIdle:v=>nativeIdle=v,setRelease:v=>canRelease=v,setRetire:v=>canRetire=v,approveCandidate:()=>candidatePublished=true,revokeCandidate:()=>candidateRevoked=true,get exchangeCalls(){return exchangeCalls;},resolveOpen:()=>openResolve(),setMcp:v=>mcpRunning=v,refresh:async()=>{await interval();await new Promise(setImmediate);},counts:()=>({statusCalls,startCalls,stopCalls,closeCalls})};
 }
 test('actual connectivity foundation refuses active transport, MCP, visible SMB/chat and missing native receipt; idle lease blocks new work without closing resources',async()=>{
  const f=await fixture(),p=f.plugin,tcp=f.registered.get('network.tcp.interactive');assert.equal(f.manifest.id,provider.pluginId);
@@ -60,4 +62,73 @@ test('actual Core main lease requires native foundation idle witness, repeats ex
   rows[1].instance={prepareMainHotUpdate:o=>({ready:true,owner:o,release:()=>true,verify:()=>true})};assert.equal(make().prepare(owner).ready,false,'foundation no-op must not bypass native proof');
   currentOwner=null;assert.equal(runtime.hotUpdateConnectivityReceipt,null);
  }finally{state.host=prior;}
+});
+
+test('connected provider leases only exact claimed idle DKTS session; retains native handle on abort or retirement',async()=>{
+ const f=await fixture({allowConnected:true}),p=f.plugin,tcp=f.registered.get('network.tcp.interactive');f.grant();
+ const opening=tcp.open({settings:{host:'fixture',port:1234,networkMode:'auto',interfaceName:'',preferLinkLocalEthernet:true},owner:owner.pluginId});await new Promise(setImmediate);assert.equal(p.prepareMainHotUpdate(request).ready,false);f.resolveOpen();await opening;
+ const lease=p.prepareMainHotUpdate(request);assert.equal(lease.ready,true);assert.equal(lease.connectivityWitness.counts.tcpSessions,1);assert.equal(lease.connectivityAdoption.session.sessionId,'fixture-session');assert.equal(JSON.stringify(lease.connectivityAdoption.session).includes('grant'),false);assert.equal(lease.verify(),true);
+ await assert.rejects(tcp.exchange({sessionId:'fixture-session',owner:owner.pluginId}),/held|paused/);assert.equal(f.counts().closeCalls,0);f.setRelease(false);assert.equal(lease.release(),false);f.setRelease(true);assert.equal(lease.release(),true);
+ assert.equal(tcp.current().sessionId,'fixture-session');await tcp.exchange({sessionId:'fixture-session',owner:owner.pluginId});assert.equal(f.exchangeCalls,1);
+ const second=p.prepareMainHotUpdate(request);assert.equal(second.ready,true);f.setRetire(true);assert.equal(second.release(),true);await assert.rejects(tcp.exchange({sessionId:'fixture-session',owner:owner.pluginId}),/retired|paused/);assert.equal(f.counts().closeCalls,0);
+ const wrong=await fixture({allowConnected:true});wrong.grant();const a=wrong.registered.get('network.tcp.interactive').open({settings:{host:'fixture',port:1234},owner:'some-other-plugin'});await new Promise(setImmediate);wrong.resolveOpen();await a;assert.equal(wrong.plugin.prepareMainHotUpdate(request).ready,false);
+});
+function connectedCandidate(){
+ const successor={...owner,sessionId:'new',documentGeneration:'g2',version:'3'};
+ const grant={token:'fresh-fixture-grant',sessionId:'fixture-session',claimedPluginId:owner.pluginId},cp='checkpoint';
+ const descriptor={kind:'main-workspace',ticket:'ticket',owner:successor,previousOwner:owner,pending:{version:successor.version,packageDigest:'b'.repeat(64)},connectionLeaseId:'target-lease',connectivityLeaseId:'provider-lease',checkpoint:{owner,receipt:cp,leaseId:'core-lease',artifactRevision:4,pluginState:{}}};
+ const targetReceipt={schema:1,ticket:descriptor.ticket,owner:successor,previousOwner:owner,checkpointReceipt:cp,leaseId:descriptor.connectionLeaseId,nativeGrant:grant,state:{phase:'connected',connection:{sessionId:grant.sessionId},identity:{id:'fixture'},settings:{},inventory:{}},runtimeState:{sharedSessionIds:[grant.sessionId],topologyProfile:{},corunReceipt:null}};
+ const providerReceipt={schema:1,ticket:descriptor.ticket,owner:successor,previousOwner:owner,provider,checkpointReceipt:cp,leaseId:descriptor.connectivityLeaseId,connectionLeaseId:descriptor.connectionLeaseId,nativeGrant:grant,session:{sessionId:grant.sessionId,owner:owner.pluginId,settings:{host:'fixture',port:1234,networkMode:'auto',interfaceName:'',preferLinkLocalEthernet:true},remoteAddress:'fixture',remotePort:1234}};
+ return {successor,descriptor,targetReceipt,providerReceipt};
+}
+test('candidate actual interactive facade restores same metadata, blocks native I/O until both markers and exact final publication, rollback never closes',async()=>{
+ const wire=connectedCandidate(),f=await fixture({staged:true,candidateReceipt:wire.providerReceipt}),p=f.plugin,tcp=f.registered.get('network.tcp.interactive');
+ assert.equal(tcp.current().sessionId,'fixture-session');assert.equal(p.verifyMainHotUpdateConnectionCandidate(),true);assert.equal(JSON.stringify(tcp.current()).includes('fresh-fixture-grant'),false);
+ await assert.rejects(tcp.exchange({sessionId:'fixture-session',owner:owner.pluginId}),/paused|staged/);assert.equal(p.publishMainHotUpdateConnectionCandidate(),false);
+ f.setStaged(false);await assert.rejects(tcp.exchange({sessionId:'fixture-session',owner:owner.pluginId}),/staged/);f.approveCandidate();assert.equal(p.publishMainHotUpdateConnectionCandidate(),true);
+ await tcp.exchange({sessionId:'fixture-session',owner:owner.pluginId});assert.equal(f.exchangeCalls,1);assert.equal(f.counts().closeCalls,0);
+ const failed=await fixture({staged:true,candidateReceipt:wire.providerReceipt});failed.revokeCandidate();assert.equal(failed.plugin.verifyMainHotUpdateConnectionCandidate(),false);assert.equal(failed.plugin.rollbackMainHotUpdateConnectionCandidate(),true);assert.equal(failed.registered.get('network.tcp.interactive').current(),null);assert.equal(failed.counts().closeCalls,0);
+});
+
+test('Core rejects individually attested but mismatched provider and DKTS native grants before checkpoint',()=>{
+ const {create}=require('../src/core/plugins/kernel/modules/main-hot-update-owner');
+ const targetGrant={token:'target-token',sessionId:'fixture-session',claimedPluginId:owner.pluginId};
+ const targetWitness={schema:1,owner,leaseId:'target-lease',nativeGrant:targetGrant,state:{phase:'connected',connection:{sessionId:targetGrant.sessionId},identity:{},settings:{},inventory:{}},runtimeState:{sharedSessionIds:[targetGrant.sessionId],topologyProfile:{},corunReceipt:null}};
+ const connected={...clone(witness),counts:{...counts,tcpSessions:1},allowedSession:{...targetGrant,token:'different-provider-token'}};
+ const local={providerOwner:request,targetOwner:owner,leaseId:connected.leaseId,session:{sessionId:targetGrant.sessionId,owner:owner.pluginId,settings:{host:'fixture',port:1234}}};
+ let releases=0,seq=0;const target={hotUpdateReady:()=>true,commitHotUpdate:()=>true,publishHotUpdate:()=>true,rollbackHotUpdate:()=>true,prepareHotUpdate:o=>({ready:true,owner:o,connectionAdoption:targetWitness,verify:()=>true,release:()=>{releases++;return true;}})};
+ const foundation={prepareMainHotUpdate:o=>({ready:true,owner:o,connectivityWitness:connected,connectivityAdoption:local,verify:()=>true,release:()=>{releases++;return true;}})};
+ const rows=[{definition:{},id:provider.pluginId,version:provider.version,activityId:owner.activityId,instance:foundation},{definition:{},id:owner.pluginId,version:owner.version,activityId:owner.activityId,instance:target}];
+ const ctl=create({readOwner:()=>owner,inspectActive:()=>rows,lock:()=>()=>true,freeze:()=>()=>{},capture:()=>{throw Error('must not checkpoint');},nonce:()=>String(++seq),verifyConnection:()=>true,verifyConnectivity:()=>true});
+ assert.equal(ctl.prepare(owner).ready,false);assert.equal(releases,2);
+});
+test('actual Core candidate requires both exact provider/target native receipts, emits nonsecret provider Ready and post-local publish ACK, finalizes provider only after native marker',async()=>{
+ const kernel='../src/core/plugins/kernel/modules/',ctx=require(kernel+'context'),{bind}=require(kernel+'hot-update-candidate'),{runtimeFacts}=require(kernel+'host-facade');
+ for(const abort of [false,true]){
+  const wire=connectedCandidate(),f=await fixture({staged:true,candidateReceipt:wire.providerReceipt});
+  const targetManifest={id:owner.pluginId,version:wire.successor.version,window:{activity:owner.activityId}},providerManifest={id:provider.pluginId,version:provider.version};const targetDef={manifest:targetManifest},providerDef={manifest:providerManifest};
+  const targetInstance={hotUpdateReady:()=>true,commitHotUpdate:()=>true,publishHotUpdate:()=>true,rollbackHotUpdate:()=>true};
+  let localPublished=false,revoked=false,providerWire=clone(wire.providerReceipt),controller;
+  const targetNative={readCandidate:()=>revoked?null:clone(wire.targetReceipt),isPublished:()=>localPublished};
+  const providerNative={readCandidate:()=>revoked?null:providerWire,verifyCandidate:()=>!revoked,isPublished:()=>localPublished&&!revoked};
+  const host={isAuxiliaryWindow:false,hotUpdateStaged:()=>!localPublished||revoked,readHotUpdateCandidate:()=>wire.descriptor,readCandidateHotUpdateConnectionReceipt:()=>targetNative,readCandidateMainHotUpdateConnectivityReceipt:()=>providerNative,getActiveProjectTab:()=>({id:owner.tabId,projectId:owner.projectId,pluginState:{[owner.pluginId]:{},[provider.pluginId]:{}}}),registerHotUpdateCandidate:c=>controller=c,releaseHotUpdateCandidate:()=>true,restoreMainCandidateCheckpoint:()=>true,verifyMainCandidateWorkspace:()=>true,canRollbackHotUpdateCandidate:()=>!localPublished};
+  const prior=ctx.state.host;ctx.state.host=host;ctx.definitions.push(targetDef,providerDef);ctx.active.set(owner.pluginId,{manifest:targetManifest,instance:targetInstance});ctx.active.set(provider.pluginId,{manifest:providerManifest,instance:f.plugin});
+  try{
+   assert.ok(bind(host));assert.equal(controller.restoreCheckpoint(),true);const ready=controller.ready();assert.equal(ready.providerReady.sessionId,'fixture-session');assert.equal(ready.providerReady.leaseId,'provider-lease');assert.equal(JSON.stringify(ready).includes('fresh-fixture-grant'),false);
+   assert.equal(controller.connectionProviderAcknowledgement(),null);const req={ticket:wire.descriptor.ticket,owner:wire.successor,checkpointReceipt:wire.descriptor.checkpoint.receipt};
+   assert.equal(controller.commit(req),true);assert.equal(controller.publish(req),true);assert.deepEqual(controller.connectionProviderAcknowledgement(),ready.providerReady);assert.equal(controller.finalizeConnectionPublication(),false);
+   const runtime=runtimeFacts(provider.pluginId,provider.version);assert.ok(runtime.hotUpdateConnectivityReceipt);assert.equal(runtimeFacts(provider.pluginId,'wrong').hotUpdateConnectivityReceipt,null);
+   if(abort){revoked=true;f.revokeCandidate();assert.equal(controller.connectionProviderAcknowledgement(),null);assert.equal(controller.rollback(req),true);assert.equal(f.registered.get('network.tcp.interactive').current(),null);}
+   else{localPublished=true;f.setStaged(false);f.approveCandidate();assert.equal(controller.finalizeConnectionPublication(),true);assert.equal(controller.finalizeConnectionPublication(),true);await f.registered.get('network.tcp.interactive').exchange({sessionId:'fixture-session',owner:owner.pluginId});assert.equal(f.exchangeCalls,1);providerWire={...providerWire,nativeGrant:{...providerWire.nativeGrant,token:'replayed'}};assert.equal(runtime.hotUpdateConnectivityReceipt,null);assert.equal(controller.publish(req),false);assert.equal(controller.rollback(req),false);}
+   assert.equal(f.counts().closeCalls,0);
+  }finally{ctx.state.host=prior;ctx.active.delete(owner.pluginId);ctx.active.delete(provider.pluginId);for(const d of [targetDef,providerDef]){const i=ctx.definitions.indexOf(d);if(i>=0)ctx.definitions.splice(i,1);}}
+ }
+});
+test('Core connected candidate rejects unbound provider lease, wrong grant and secret fields in session presentation',()=>{
+ const {connectivityRuntimeFacade}=require('../src/core/plugins/kernel/modules/hot-update-connection');
+ const wire=connectedCandidate();
+ for(const tamper of [r=>({...r,leaseId:'wrong'}),r=>({...r,nativeGrant:{...r.nativeGrant,token:'wrong'}}),r=>({...r,session:{...r.session,token:'hidden-grant'}}),r=>({...r,session:{...r.session,settings:{...r.session.settings,password:'not-allowed'}}})]){
+  const candidate=tamper(clone(wire.providerReceipt)),host={hotUpdateStaged:()=>true,readHotUpdateCandidate:()=>wire.descriptor,readCandidateHotUpdateConnectionReceipt:()=>({readCandidate:()=>wire.targetReceipt}),readCandidateMainHotUpdateConnectivityReceipt:()=>({readCandidate:()=>candidate,verifyCandidate:()=>true})};
+  assert.equal(connectivityRuntimeFacade(host,provider.pluginId,provider.version),null);
+ }
 });
