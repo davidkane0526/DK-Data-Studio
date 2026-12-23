@@ -1,0 +1,347 @@
+{
+  "output": "src/generated/runtime/ui-infrastructure.js",
+  "preludeScripts": [
+    "src/core/theme/style-ownership-gate-runtime.js"
+  ],
+  "moduleRuntimeName": "DKDSUIRuntimeModules",
+  "importableModules": [
+    {
+      "id": "ui/frame-scheduler",
+      "path": "src/core/ui/frame-scheduler.js"
+    },
+    {
+      "id": "ui/dom-mutation-hub",
+      "path": "src/core/ui/dom-mutation-hub.js"
+    },
+    {
+      "id": "ui/style-ownership-gate",
+      "path": "src/core/ui/style-ownership-gate.js"
+    },
+    {
+      "id": "contracts/style-ownership",
+      "path": "src/core/contracts/style-ownership.js"
+    },
+    {
+      "id": "contracts/style-ownership-semantics",
+      "path": "src/core/contracts/style-ownership-semantics.js"
+    },
+    {
+      "id": "contracts/presentation",
+      "path": "src/core/contracts/presentation.js"
+    },
+    {
+      "id": "host/platform-boundary",
+      "path": "src/core/host/platform-boundary.js"
+    },
+    {
+      "id": "ui/foundation/shortcuts",
+      "path": "src/core/ui/modules/foundation/shortcuts.js"
+    },
+    {
+      "id": "ui/selection/data-interaction",
+      "path": "src/core/ui/modules/selection/data-interaction.js"
+    },
+    {
+      "id": "ui/selection/view-binding",
+      "path": "src/core/ui/modules/selection/view-binding.js"
+    },
+    {
+      "id": "ui/series/primitives",
+      "path": "src/core/ui/modules/series/primitives.js"
+    },
+    {
+      "id": "ui/series/layout",
+      "path": "src/core/ui/modules/series/layout.js"
+    },
+    {
+      "id": "host/native-touch-drag",
+      "path": "src/core/host/native-touch-drag.js"
+    },
+    {
+      "id": "ui/interaction/transient-registry",
+      "path": "src/core/ui/modules/interaction/transient-registry.js"
+    },
+    {
+      "id": "ui/interaction/context-actions",
+      "path": "src/core/ui/modules/interaction/context-actions.js"
+    },
+    {
+      "id": "ui/interaction/intent",
+      "path": "src/core/ui/modules/interaction/intent.js"
+    },
+    {
+      "id": "ui/interaction/adapters",
+      "path": "src/core/ui/modules/interaction/adapters.js"
+    },
+    {
+      "id": "ui/controls/select-popup",
+      "path": "src/core/ui/modules/controls/select-popup.js"
+    },
+    {
+      "id": "ui/interaction/sortable",
+      "path": "src/core/ui/modules/interaction/sortable.js"
+    },
+    {
+      "id": "ui/interaction/behavior",
+      "path": "src/core/ui/modules/interaction/behavior.js"
+    },
+    {
+      "id": "ui/layout/docking",
+      "path": "src/core/ui/modules/layout/docking.js"
+    },
+    {
+      "id": "ui/layout/portable-view",
+      "path": "src/core/ui/modules/layout/portable-view.js"
+    },
+    {
+      "id": "ui/layout/workspace",
+      "path": "src/core/ui/modules/layout/workspace.js"
+    },
+    {
+      "id": "ui/layout/state-resolver",
+      "path": "src/core/ui/modules/layout/state-resolver.js"
+    },
+    {
+      "id": "ui/plot-view/data-export",
+      "path": "src/core/ui/modules/plot-view/data-export.js"
+    },
+    {
+      "id": "ui/plot-view/chart",
+      "path": "src/core/ui/modules/plot-view/chart.js"
+    },
+    {
+      "id": "ui/workbench/view-host",
+      "path": "src/core/ui/modules/workbench/view-host.js"
+    },
+    {
+      "id": "ui/grid/controller",
+      "path": "src/core/ui/modules/grid/controller.js"
+    },
+    {
+      "id": "ui/dialog/settings",
+      "path": "src/core/ui/modules/dialog/settings.js"
+    },
+    {
+      "id": "ui/table/surfaces",
+      "path": "src/core/ui/modules/table/surfaces.js"
+    },
+    {
+      "id": "ui/tooltip/group-plot",
+      "path": "src/core/ui/modules/tooltip/group-plot.js"
+    },
+    {
+      "id": "ui/scientific-curve/surface",
+      "path": "src/core/ui/modules/scientific-curve/surface.js"
+    },
+    {
+      "id": "ui/workbench/analysis",
+      "path": "src/core/ui/modules/workbench/analysis.js"
+    },
+    {
+      "id": "ui/workbench/plugin",
+      "path": "src/core/ui/modules/workbench/plugin.js"
+    },
+    {
+      "id": "ui/composition/scientific",
+      "path": "src/core/ui/modules/composition/scientific.js"
+    },
+    {
+      "id": "ui/composition/unit-geometry-constraints",
+      "path": "src/core/ui/modules/composition/unit-geometry-constraints.js"
+    },
+    {
+      "id": "ui/composition/unit-content-width",
+      "path": "src/core/ui/modules/composition/unit-content-width.js"
+    },
+    {
+      "id": "ui/composition/unit-field-inline-size",
+      "path": "src/core/ui/modules/composition/unit-field-inline-size.js"
+    },
+    {
+      "id": "ui/composition/unit-control-chrome",
+      "path": "src/core/ui/modules/composition/unit-control-chrome.js"
+    },
+    {
+      "id": "ui/composition/unit-field-presentation",
+      "path": "src/core/ui/modules/composition/unit-field-presentation.js"
+    },
+    {
+      "id": "ui/composition/unit-field-container-fit",
+      "path": "src/core/ui/modules/composition/unit-field-container-fit.js"
+    },
+    {
+      "id": "ui/composition/unit-editor-flow",
+      "path": "src/core/ui/modules/composition/unit-editor-flow.js"
+    },
+    {
+      "id": "ui/composition/unit-panel-chrome",
+      "path": "src/core/ui/modules/composition/unit-panel-chrome.js"
+    },
+    {
+      "id": "ui/composition/unit-navigation-chrome",
+      "path": "src/core/ui/modules/composition/unit-navigation-chrome.js"
+    },
+    {
+      "id": "ui/composition/unit-template-layout-spec",
+      "path": "src/core/ui/modules/composition/unit-template-layout-spec.js"
+    },
+    {
+      "id": "ui/composition/unit-template-presets",
+      "path": "src/core/ui/modules/composition/unit-template-presets.js"
+    },
+    {
+      "id": "ui/composition/unit-template-geometry-values",
+      "path": "src/core/ui/modules/composition/unit-template-geometry-values.js"
+    },
+    {
+      "id": "ui/composition/unit-template-metric-provenance",
+      "path": "src/core/ui/modules/composition/unit-template-metric-provenance.js"
+    },
+    {
+      "id": "ui/composition/unit-template-spec",
+      "path": "src/core/ui/modules/composition/unit-template-spec.js"
+    },
+    {
+      "id": "ui/composition/unit-template-common",
+      "path": "src/core/ui/modules/composition/unit-template-common.js"
+    },
+    {
+      "id": "ui/composition/unit-direct-action-route",
+      "path": "src/core/ui/modules/composition/unit-direct-action-route.js"
+    },
+    {
+      "id": "ui/composition/unit-template-foundation",
+      "path": "src/core/ui/modules/composition/unit-template-foundation.js"
+    },
+    {
+      "id": "ui/composition/unit-template-layout",
+      "path": "src/core/ui/modules/composition/unit-template-layout.js"
+    },
+    {
+      "id": "ui/composition/unit-template-behavior",
+      "path": "src/core/ui/modules/composition/unit-template-behavior.js"
+    },
+    {
+      "id": "ui/composition/unit-template-services",
+      "path": "src/core/ui/modules/composition/unit-template-services.js"
+    },
+    {
+      "id": "ui/composition/unit-template-scientific",
+      "path": "src/core/ui/modules/composition/unit-template-scientific.js"
+    },
+    {
+      "id": "ui/composition/unit-templates",
+      "path": "src/core/ui/modules/composition/unit-templates.js"
+    },
+    {
+      "id": "ui/scope/plugin-scope",
+      "path": "src/core/ui/modules/scope/plugin-scope.js"
+    },
+    {
+      "id": "ui/presentation/model",
+      "path": "src/core/ui/modules/presentation/model.js"
+    },
+    {
+      "id": "ui/presentation/presenters",
+      "path": "src/core/ui/modules/presentation/presenters.js"
+    },
+    {
+      "id": "ui/presentation/desktop-shell",
+      "path": "src/core/ui/modules/presentation/desktop-shell.js"
+    },
+    {
+      "id": "ui/presentation/mobile-web-surface-geometry",
+      "path": "src/core/ui/modules/presentation/mobile-web-surface-geometry.js"
+    },
+    {
+      "id": "ui/presentation/mobile-web-projection-contract",
+      "path": "src/core/ui/modules/presentation/mobile-web-projection-contract.js"
+    },
+    {
+      "id": "ui/presentation/mobile-web-surface",
+      "path": "src/core/ui/modules/presentation/mobile-web-surface.js"
+    },
+    {
+      "id": "ui/host/interface-index",
+      "path": "src/core/ui/modules/host/interface-index.js"
+    },
+    {
+      "id": "ui/host/workspace-profiles",
+      "path": "src/core/ui/modules/host/workspace-profiles.js"
+    },
+    {
+      "id": "ui/host/navigation-sorter",
+      "path": "src/core/ui/modules/host/navigation-sorter.js"
+    },
+    {
+      "id": "ui/host/interface-navigation",
+      "path": "src/core/ui/modules/host/interface-navigation.js"
+    },
+    {
+      "id": "ui/host/interface-layout",
+      "path": "src/core/ui/modules/host/interface-layout.js"
+    },
+    {
+      "id": "ui/host/table-rows",
+      "path": "src/core/ui/modules/host/table-rows.js"
+    },
+    {
+      "id": "ui/host/interface-appearance",
+      "path": "src/core/ui/modules/host/interface-appearance.js"
+    },
+    {
+      "id": "ui/host/status-direct-edit",
+      "path": "src/core/ui/modules/host/status-direct-edit.js"
+    },
+    {
+      "id": "ui/host/status-overflow",
+      "path": "src/core/ui/modules/host/status-overflow.js"
+    },
+    {
+      "id": "ui/host/api",
+      "path": "src/core/ui/modules/host/api.js"
+    },
+    {
+      "id": "ui/scientific-curve/model",
+      "path": "src/core/ui/modules/scientific-curve/model.js"
+    },
+    {
+      "id": "ui/scientific-curve/navigation",
+      "path": "src/core/ui/modules/scientific-curve/navigation.js"
+    },
+    {
+      "id": "ui/scientific-curve/point-tip",
+      "path": "src/core/ui/modules/scientific-curve/point-tip.js"
+    },
+    {
+      "id": "ui/scientific-curve/marker-input",
+      "path": "src/core/ui/modules/scientific-curve/marker-input.js"
+    },
+    {
+      "id": "ui/scientific-curve/axis-layout",
+      "path": "src/core/ui/modules/scientific-curve/axis-layout.js"
+    },
+    {
+      "id": "ui/scientific-curve/render",
+      "path": "src/core/ui/modules/scientific-curve/render.js"
+    },
+    {
+      "id": "ui/runtime",
+      "path": "src/core/ui/modules/runtime.js"
+    },
+    {
+      "id": "ui/composition/unit-template-anatomy",
+      "path": "src/core/ui/modules/composition/unit-template-anatomy.js"
+    },
+    {
+      "id": "ui/composition/unit-template-presentation-blueprints",
+      "path": "src/core/ui/modules/composition/unit-template-presentation-blueprints.js"
+    },
+    {
+      "id": "ui/composition/unit-template-state",
+      "path": "src/core/ui/modules/composition/unit-template-state.js"
+    }
+  ],
+  "entryModule": "ui/runtime",
+  "modules": []
+}

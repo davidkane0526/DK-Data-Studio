@@ -1,0 +1,75 @@
+name: DKDS native signed cached CSS proof (unpublished)
+on:
+  push:
+    branches: [feat/tauri-rust-desktop]
+permissions:
+  contents: read
+jobs:
+  cached-native:
+    if: github.repository == 'davidkane0526/DK-Data-Studio' && contains(github.event.head_commit.message, '[native-ui-css-proof]')
+    runs-on: windows-latest
+    timeout-minutes: 32
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Build the actual signed-channel host on a disposable key
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          npm install --ignore-scripts --no-package-lock --no-audit --no-fund
+          node scripts/prepare-tauri-desktop.cjs
+          $root = Join-Path $env:RUNNER_TEMP ('dkds-native-css-' + [Guid]::NewGuid().ToString('N'))
+          node scripts/stage-tauri-native-css-proof.cjs $root
+          $env:TAURI_CONFIG = Get-Content -LiteralPath (Join-Path $root 'overlay.json') -Raw
+          rustup toolchain install stable --profile minimal
+          cargo +stable build --locked --release --manifest-path src-tauri/Cargo.toml --features custom-protocol,top-ci,preview-updater --target-dir (Join-Path $root 'target')
+          "DKDS_NATIVE_CSS_WORK=$root" >> $env:GITHUB_ENV
+      - name: Prove verified computed CSS and tamper fallback in real WebView2
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted') { throw 'Disposable runner only.' }
+          $root = $env:DKDS_NATIVE_CSS_WORK
+          $known = [Environment]::GetFolderPath([Environment+SpecialFolder]::LocalApplicationData)
+          if (-not $known -or -not [IO.Path]::IsPathFullyQualified($known)) { throw 'Missing Windows LocalAppData known folder.' }
+          $appRoot = Join-Path $known 'com.dk.datastudio.tauripreview'
+          if (Test-Path -LiteralPath $appRoot) { throw 'Refusing existing native DKDS profile.' }
+          $version = (Get-Content -LiteralPath (Join-Path $root 'app-version.txt') -Raw).Trim()
+          if ($version -cnotmatch '^\d+\.\d+\.\d+$') { throw 'Unexpected app version.' }
+          $cache = Join-Path $appRoot "verified-tauri-ui-v1/$version"
+          New-Item -ItemType Directory -Path $cache | Out-Null
+          $exe = Join-Path $root 'target/release/dkds-tauri-desktop.exe'
+          try {
+            foreach ($case in @('valid','tamper')) {
+              $env:DKDS_TOP_QA_PHASE = 'native-ui-css-proof'
+              $env:DKDS_TOP_QA_DIR = Join-Path $root "$case/native-zip-fixture"
+              $env:WEBVIEW2_USER_DATA_FOLDER = Join-Path $root "$case/webview"
+              New-Item -ItemType Directory -Path @($env:DKDS_TOP_QA_DIR,$env:WEBVIEW2_USER_DATA_FOLDER) | Out-Null
+              $ownedFile = Join-Path $cache 'build-9001.json'
+              if (Test-Path -LiteralPath $ownedFile) { Remove-Item -LiteralPath $ownedFile }
+              Copy-Item -LiteralPath (Join-Path $root "$case/build-9001.json") -Destination $ownedFile
+              $stdout = Join-Path $root "$case.stdout"
+              $stderr = Join-Path $root "$case.stderr"
+              $p = Start-Process -FilePath $exe -ArgumentList "--native-ui-css-$case" -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+              try {
+                if (-not $p.WaitForExit(60000)) { throw "Native CSS fixture timed out ($case)." }
+                $out = Get-Content -LiteralPath $stdout
+                $out | Write-Output
+                if ($p.ExitCode -ne 0 -or -not ($out -match "^PASS native UI CSS ${case}:") -or
+                    -not ($out -match [regex]::Escape("PASS signed updater DOM idle v$version (no check or install)"))) {
+                  Get-Content -LiteralPath $stderr | Write-Output
+                  throw "Native CSS fixture failed ($case)."
+                }
+              } finally {
+                if (-not $p.HasExited) { $p.Kill(); $p.WaitForExit() }
+                $p.Dispose()
+              }
+            }
+          } finally {
+            Remove-Item -LiteralPath (Join-Path $cache 'build-9001.json') -ErrorAction SilentlyContinue
+          }

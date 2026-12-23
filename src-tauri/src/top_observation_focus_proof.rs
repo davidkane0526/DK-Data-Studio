@@ -1,0 +1,386 @@
+// Hosted top-ci only. No SetForegroundWindow, coordinates from IPC, arbitrary
+// script, process information outside this fixture, or production focus change.
+#[path = "top_observation_focus_policy.rs"]
+mod focus_policy;
+
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::{mem::size_of, time::Duration};
+use tauri::{AppHandle, Manager, WebviewWindow};
+use webview2_com::{CoTaskMemPWSTR, ExecuteScriptCompletedHandler};
+use windows::{
+    core::PWSTR,
+    Win32::{
+        Foundation::{HWND, POINT, RECT},
+        Graphics::Gdi::ClientToScreen,
+        UI::{
+            HiDpi::{
+                GetDpiForWindow, SetThreadDpiAwarenessContext,
+                DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+            },
+            Input::KeyboardAndMouse::{
+                SendInput, INPUT, INPUT_0, INPUT_MOUSE, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP,
+                MOUSEINPUT,
+            },
+            WindowsAndMessaging::{
+                GetAncestor, GetClientRect, GetForegroundWindow, GetWindowThreadProcessId,
+                IsIconic, IsWindow, IsWindowVisible, SetCursorPos, WindowFromPoint, GA_ROOT,
+            },
+        },
+    },
+};
+
+const MAIN: &str = "http://tauri.localhost/src/index.html";
+const CHILD: &str = "http://tauri.localhost/src/plugin-window/index.html";
+const CAPTION: &str = r#"(() => {
+  if(window!==window.top)return null;
+  const main=location.href==='http://tauri.localhost/src/index.html'||location.href==='http://tauri.localhost/src/index.html?dkdsNativeOwner=1';
+  if(!main&&location.href!=='http://tauri.localhost/src/plugin-window/index.html')return null;
+  if(document.visibilityState!=='visible')return null;
+  const caption=document.querySelector(main?'.topbar-primary':'#pluginWindowTitlebar');
+  const selectors=main?['.brand-mark','.brand-full']:['#pluginWindowDragSpacer','#pluginWindowTitle'];
+  const interactive='button,a,input,select,textarea,label,[tabindex],[contenteditable],[role="button"],[role="menuitem"],.window-commandbar,.menu-anchor';
+  const points=[];
+  for(const key of selectors){
+   const all=document.querySelectorAll(key);
+   if(all.length!==1)continue;
+   const node=all[0];
+   if(!caption?.contains(node)||node.closest(interactive))continue;
+   const b=node.getBoundingClientRect();
+   if(b.width<8||b.height<8)continue;
+   for(const fraction of [.5,.25,.75]){
+    const x=b.x+b.width*fraction,y=b.y+b.height*.5;
+    if(x<2||y<2||x>innerWidth-2||y>innerHeight-2)continue;
+    const item=document.elementFromPoint(x,y);
+    if(item===node&&!item.closest(interactive))points.push({x,y});
+   }
+  }
+  const vv=window.visualViewport;
+  if(vv&&(vv.scale!==1||vv.offsetLeft!==0||vv.offsetTop!==0))return null;
+  return {points,width:innerWidth,height:innerHeight,dpr:devicePixelRatio,focus:document.hasFocus()};
+})()"#;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CssPoint {
+    x: f64,
+    y: f64,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Caption {
+    points: Vec<CssPoint>,
+    width: f64,
+    height: f64,
+    dpr: f64,
+    focus: bool,
+}
+
+fn is_own(hwnd: HWND) -> bool {
+    if hwnd.is_invalid() {
+        return false;
+    }
+    let mut pid = 0;
+    // PID is compared locally; it is not included in logs or the reply.
+    (unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) != 0 }) && pid == std::process::id()
+}
+fn owned_root(hwnd: HWND) -> bool {
+    is_own(hwnd)
+        && unsafe {
+            IsWindow(Some(hwnd)).as_bool()
+                && IsWindowVisible(hwnd).as_bool()
+                && !IsIconic(hwnd).as_bool()
+                && GetAncestor(hwnd, GA_ROOT) == hwnd
+        }
+}
+fn main_route() -> &'static str {
+    if crate::lan_project_native::presentation_fixture_selected() {
+        crate::lan_project_native::TARGET
+    } else { MAIN }
+}
+fn route(window: &WebviewWindow, role: &str) -> bool {
+    window
+        .url()
+        .ok()
+        .is_some_and(|url| url.as_str() == if role == "main" { main_route() } else { CHILD })
+}
+fn read_focus(app: &AppHandle, target: &WebviewWindow) -> Value {
+    let foreground = unsafe { GetForegroundWindow() };
+    let target_hwnd = target.hwnd().ok();
+    let mut windows=app.webview_windows().into_iter().map(|(label,w)|{
+        let hwnd=w.hwnd().ok();
+        let role=if label=="main"{"main"}else if label==target.label(){"target-child"}else{"other-child"};
+        json!({"role":role,"target":label==target.label(),"osForeground":hwnd==Some(foreground)&&!foreground.is_invalid(),
+         "ownRoot":hwnd.is_some_and(owned_root),"tauriFocused":w.is_focused().ok(),"visible":w.is_visible().ok(),
+         "minimized":w.is_minimized().ok()})
+    }).collect::<Vec<_>>();
+    windows.sort_by_key(|w| w["role"].as_str().unwrap_or_default().to_string());
+    json!({"anyForeground":!foreground.is_invalid(),"foregroundOwned":is_own(foreground),
+        "targetForeground":target_hwnd==Some(foreground)&&!foreground.is_invalid(),"windows":windows})
+}
+async fn caption(window: &WebviewWindow, role: &str) -> Option<Caption> {
+    if !route(window, role) {
+        return None;
+    }
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let expected = if role == "main" { main_route() } else { CHILD };
+    window
+        .with_webview(move |platform| {
+            let Ok(core) = (unsafe { platform.controller().CoreWebView2() }) else {
+                return;
+            };
+            let mut raw = PWSTR::null();
+            if unsafe { core.Source(&mut raw) }.is_err()
+                || CoTaskMemPWSTR::from(raw).to_string() != expected
+            {
+                return;
+            }
+            let handler = ExecuteScriptCompletedHandler::create(Box::new(move |status, text| {
+                let result = if status.is_ok() && text.len() <= 2048 {
+                    serde_json::from_str::<Caption>(&text).ok()
+                } else {
+                    None
+                };
+                let _ = tx.send(result);
+                Ok(())
+            }));
+            let script = CoTaskMemPWSTR::from(CAPTION);
+            unsafe {
+                let _ = core.ExecuteScript(*script.as_ref().as_pcwstr(), &handler);
+            }
+        })
+        .ok()?;
+    let result = tokio::time::timeout(Duration::from_millis(600), rx)
+        .await
+        .ok()?
+        .ok()??;
+    route(window, role).then_some(result)
+}
+struct DpiGuard(windows::Win32::UI::HiDpi::DPI_AWARENESS_CONTEXT);
+impl Drop for DpiGuard {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = SetThreadDpiAwarenessContext(self.0);
+        }
+    }
+}
+fn confirmed_hit(hwnd: HWND, pt: POINT) -> bool {
+    owned_root(hwnd) && unsafe { GetAncestor(WindowFromPoint(pt), GA_ROOT) == hwnd }
+}
+fn click(hwnd: HWND, c: Caption) -> Result<(), String> {
+    if !owned_root(hwnd)
+        || !(0.8..=3.0).contains(&c.dpr)
+        || !(320.0..=4000.0).contains(&c.width)
+        || !(200.0..=4000.0).contains(&c.height)
+        || c.points.is_empty()
+        || c.points.len() > 6
+    {
+        return Err("invalid owned caption geometry".into());
+    }
+    let prior = unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+    if prior.is_invalid() {
+        return Err("physical DPI mapping unavailable".into());
+    }
+    let _dpi = DpiGuard(prior);
+    let mut rect = RECT::default();
+    unsafe {
+        GetClientRect(hwnd, &mut rect).map_err(|_| "native client rectangle unavailable")?;
+    }
+    let dpi = unsafe { GetDpiForWindow(hwnd) } as f64 / 96.0;
+    if (dpi - c.dpr).abs() > 0.02
+        || (f64::from(rect.right - rect.left) - c.width * c.dpr).abs() >= 8.0
+        || (f64::from(rect.bottom - rect.top) - c.height * c.dpr).abs() >= 8.0
+    {
+        return Err("DOM/Win32 client or DPI mismatch".into());
+    }
+    let pt = c
+        .points
+        .into_iter()
+        .filter_map(|p| {
+            if !(2.0..=(c.width - 2.0)).contains(&p.x) || !(2.0..=(c.height - 2.0)).contains(&p.y) {
+                return None;
+            }
+            let mut pt = POINT {
+                x: (p.x * c.dpr).round() as i32,
+                y: (p.y * c.dpr).round() as i32,
+            };
+            (unsafe { ClientToScreen(hwnd, &mut pt).as_bool() } && confirmed_hit(hwnd, pt))
+                .then_some(pt)
+        })
+        .next()
+        .ok_or("verified neutral titlebar is not physically exposed")?;
+    unsafe {
+        SetCursorPos(pt.x, pt.y).map_err(|_| "cursor move failed")?;
+    }
+    if !confirmed_hit(hwnd, pt) {
+        return Err("physical titlebar target moved before SendInput".into());
+    }
+    let inputs = [MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP].map(|flag| INPUT {
+        r#type: INPUT_MOUSE,
+        Anonymous: INPUT_0 {
+            mi: MOUSEINPUT {
+                dwFlags: flag,
+                ..Default::default()
+            },
+        },
+    });
+    if unsafe { SendInput(&inputs, size_of::<INPUT>() as i32) } != 2 {
+        return Err("SendInput did not submit exactly the native click pair".into());
+    }
+    Ok(())
+}
+
+async fn click_current_caption(
+    window: &WebviewWindow,
+    role: &str,
+    expected_handle: isize,
+) -> Result<(), String> {
+    if !route(window, role) || window.hwnd().ok().map(|h| h.0 as isize) != Some(expected_handle) {
+        return Err("Target document or HWND changed before native click".into());
+    }
+    let expected = if role == "main" { main_route() } else { CHILD };
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    window
+        .with_webview(move |platform| {
+            if tx.is_closed() {
+                return;
+            }
+            let Ok(core) = (unsafe { platform.controller().CoreWebView2() }) else {
+                return;
+            };
+            if !exact_source(&core, expected) {
+                return;
+            }
+            let current = core.clone();
+            let handler = ExecuteScriptCompletedHandler::create(Box::new(move |status, text| {
+                // Only the fixed compiled DOM proof, no caller-provided selector
+                // or coordinate. Re-attest current native source on completion.
+                if tx.is_closed() {
+                    return Ok(());
+                }
+                let receipt = (|| {
+                    if !status.is_ok() || !exact_source(&current, expected) || text.len() > 2048 {
+                        return Err("Native document changed during caption proof".into());
+                    }
+                    let css = serde_json::from_str::<Caption>(&text)
+                        .map_err(|_| "Fixed neutral caption unavailable")?;
+                    click(HWND(expected_handle as _), css)
+                })();
+                let _ = tx.send(receipt);
+                Ok(())
+            }));
+            let script = CoTaskMemPWSTR::from(CAPTION);
+            unsafe {
+                let _ = core.ExecuteScript(*script.as_ref().as_pcwstr(), &handler);
+            }
+        })
+        .map_err(|_| "Dispatch exact WebView2 caption proof failed")?;
+    tokio::time::timeout(Duration::from_millis(700), rx)
+        .await
+        .map_err(|_| "Native caption proof timed out")?
+        .map_err(|_| "Exact caption was no longer available")?
+}
+
+fn exact_source(
+    core: &webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2,
+    expected: &str,
+) -> bool {
+    let mut raw = PWSTR::null();
+    (unsafe { core.Source(&mut raw) }).is_ok() && CoTaskMemPWSTR::from(raw).to_string() == expected
+}
+
+pub(crate) async fn run(app: &AppHandle, role: &str) -> Result<Value, String> {
+    let phase = std::env::var("DKDS_TOP_QA_PHASE").ok();
+    let presentation_selected = cfg!(feature = "experimental-top")
+        && ((crate::lan_project_native::presentation_fixture_selected()
+            && crate::lan_project_native::selected())
+            || crate::activity_standard_owner::selected());
+    if std::env::var("GITHUB_ACTIONS").as_deref() != Ok("true")
+        || std::env::var("DKDS_TOP_FOCUS_RUNNER").as_deref() != Ok("github-hosted")
+        || app.config().identifier != "com.dk.datastudio.tauripreview"
+        || !focus_policy::allowed(phase.as_deref(), role, presentation_selected)
+    {
+        return Err("Hosted observation/presentation focus fixture only".into());
+    }
+    let target = crate::activity_windows::focus_fixture_window(app, role)
+        .ok_or("No unique owned Ready caption target")?;
+    let before = read_focus(app, &target);
+    let css = caption(&target, role).await;
+    eprintln!(
+        "DKDS native focus witness {role} before {before}, documentFocus={:?}, verifiedCaption={}",
+        css.as_ref().map(|c| c.focus),
+        css.as_ref().map_or(0, |c| c.points.len())
+    );
+    let clicked_handle = {
+        let hwnd = target.hwnd().map_err(|_| "owned HWND unavailable")?;
+        let matches = app
+            .webview_windows()
+            .values()
+            .filter(|w| w.hwnd().ok() == Some(hwnd))
+            .count();
+        if matches != 1 || !route(&target, role) {
+            return Err("Target is no longer unique owned caption".into());
+        }
+        hwnd.0 as isize
+    };
+    let mut click_error = None;
+    for attempt in 0..8 {
+        let Some(current) = crate::activity_windows::focus_fixture_window(app, role) else {
+            click_error = Some("No longer one Ready caption target".to_string());
+            break;
+        };
+        if current.label() != target.label()
+            || current.hwnd().ok().map(|h| h.0 as isize) != Some(clicked_handle)
+        {
+            click_error = Some("Native caption identity changed".to_string());
+            break;
+        }
+        match click_current_caption(&current, role, clicked_handle).await {
+            Ok(()) => {
+                click_error = None;
+                break;
+            }
+            Err(err) => {
+                // Real supported open/reuse is asynchronous and z-order can
+                // settle after Ready. Only retry known *pre-input* occlusion.
+                let wait =
+                    err == "verified neutral titlebar is not physically exposed" && attempt < 7;
+                click_error = Some(err);
+                if !wait {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(120)).await;
+            }
+        }
+    }
+    if let Some(error) = click_error {
+        let after = read_focus(app, &target);
+        return Err(format!(
+            "Native click withheld for {role}: {error}; Win32/Tauri {after}"
+        ));
+    }
+    for _ in 0..15 {
+        tokio::time::sleep(Duration::from_millis(90)).await;
+        let foreground_matches = {
+            let hwnd = unsafe { GetForegroundWindow() };
+            hwnd.0 as isize == clicked_handle && owned_root(hwnd)
+        };
+        if !foreground_matches {
+            continue;
+        }
+        if caption(&target, role).await.is_some_and(|c| c.focus) {
+            let after = read_focus(app, &target);
+            if after["targetForeground"] != true {
+                continue;
+            }
+            eprintln!("DKDS native focus witness {role} after {after}, documentFocus=true");
+            // Do not turn the fixture witness into a substitute for the real
+            // production observation predicate: JavaScript calls that next.
+            return Ok(json!({"foreground":true,"documentFocus":true}));
+        }
+    }
+    let after = read_focus(app, &target);
+    Err(format!(
+        "Native focus witness {role} did not acquire Win32 and DOM focus: {after}"
+    ))
+}

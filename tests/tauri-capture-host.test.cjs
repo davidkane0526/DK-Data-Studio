@@ -1,0 +1,145 @@
+'use strict';
+const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
+const root=path.join(__dirname,'..');
+const read=file=>fs.readFileSync(path.join(root,file),'utf8');
+function load(pathname='/src/index.html',recording=false,options={}){
+  const calls=[],window={
+    location:{hostname:'tauri.localhost',protocol:'http:',pathname},
+    navigator:{userAgent:'Windows NT 10.0'},DKDSPlatform:{isTauriPreview:()=>true},
+    __TAURI__:{core:{invoke:async(cmd,args)=>{
+      calls.push({cmd,args});
+      if(cmd==='capture_recording_frame')return options.onFrame?options.onFrame():Uint8Array.from([137,80,78,71]).buffer;
+      if(cmd==='capture_recording_session'){
+        if(options.onRequest)await options.onRequest(args.request);
+        if(args.request.action==='begin')return {id:'session'};
+        if(args.request.action==='finish')return {path:'C:/test/recording.webm'};
+        return true;
+      }
+      if(cmd==='capture_pick_directory')return options.cancelFolder?null:{id:'opaque-dir',name:'Picked'};
+      return {path:'C:/test/screenshot.png'};
+    }}}
+  };
+  class MediaRecorder {
+    constructor(){this.state='inactive';}
+    static isTypeSupported(type){return type==='video/webm;codecs=vp8';}
+    start(){this.state='recording';}
+    pause(){this.state='paused';}
+    resume(){this.state='recording';}
+    stop(){this.state='inactive';this.ondataavailable({data:new Blob([Uint8Array.from([26,69,223,163])])});this.onstop();}
+  }
+  const track={stops:0,stop(){this.stops++;},addEventListener(){}};
+  if(recording)Object.assign(window,{MediaRecorder,btoa,performance,setTimeout,clearTimeout,
+    createImageBitmap:async()=>({width:1680,height:1000,close(){}}),
+    document:{createElement:()=>({getContext:()=>({fillRect(){},drawImage(){}}),
+      captureStream:()=>({getTracks:()=>[track],getVideoTracks:()=>[track]})})}});
+  Object.assign(window,options.window);
+  const ctx=vm.createContext({window,navigator:{},Blob,Uint8Array,MediaRecorder,
+    requestAnimationFrame:callback=>queueMicrotask(callback)});
+  for(const file of ['src/core/host/tauri-capture-host.js','src/core/host/io-runtime.js'])vm.runInContext(read(file),ctx);
+  return {window,calls,capture:window.DKDSIO.capture,track};
+}
+test('the original capture surface uses a scoped native screenshot, not desktop recording or browser picker',async()=>{
+  const {calls,capture}=load();
+  const support=capture.support();
+  assert.equal(support.screenshot,'');
+  assert.match(support.recording,/不支持录屏/);
+  assert.equal(support.directory,true);
+  const folder=await capture.chooseDirectory();
+  assert.deepEqual(Object.keys(folder),['name']);
+  assert.equal(await capture.screenshot({directory:folder}).then(v=>v.path),'C:/test/screenshot.png');
+  assert.equal(calls[0].cmd,'capture_pick_directory');
+  assert.equal(calls[1].cmd,'capture_screenshot');
+  assert.equal(calls[1].args.directoryId,'opaque-dir');
+  await assert.rejects(capture.screenshot({directory:{name:'foreign'}}),/重新选择/);
+  await assert.rejects(capture.startRecording(()=>{}),/不支持录屏/);
+  assert.equal(calls.length,2);
+});
+test('Tauri recording uses only own-window frames, opaque folder and existing controls',async()=>{
+  const {capture,calls,track}=load('/src/index.html',true);
+  const support=capture.support();
+  assert.equal(support.recording,'');
+  assert.deepEqual(Array.from(support.recordingFrameRates),[4,8]);
+  const directory=await capture.chooseDirectory();
+  assert.equal(await capture.startRecording(null,{directory,frameRate:8}),true);
+  assert.equal(capture.recording().state,'recording');
+  assert.equal(capture.pauseRecording(),true);
+  assert.equal(capture.recording().state,'paused');
+  assert.equal(capture.resumeRecording(),true);
+  assert.equal((await capture.stopRecording()).path,'C:/test/recording.webm');
+  assert.ok(track.stops>0);
+  const requests=calls.filter(row=>row.cmd==='capture_recording_session').map(row=>row.args.request);
+  assert.deepEqual(requests.map(row=>row.action),['begin','append','finish']);
+  assert.equal(requests[0].directoryId,'opaque-dir');
+  assert.match(requests[0].name,/^录屏-.*\.webm$/);
+  assert.equal(requests[1].sequence,0);
+  assert.equal(requests[2].count,1);
+  assert.equal(await capture.startRecording(null,{frameRate:8}),true);
+  assert.equal(await capture.stopRecording({discard:true}),null);
+  assert.equal(calls.filter(row=>row.args?.request?.action==='finish').length,1);
+  assert.equal(calls.at(-1).args.request.action,'abort');
+});
+test('a stopped recording drains an in-flight frame before allowing another capture',async()=>{
+  let resolveFrame,frameCount=0,timerId=0;
+  const waitingFrame=new Promise(resolve=>{resolveFrame=resolve;});
+  const timers=new Map();
+  const bytes=Uint8Array.from([137,80,78,71]).buffer;
+  const {capture,calls}=load('/src/index.html',true,{
+    onFrame:()=>++frameCount===2?waitingFrame:bytes,
+    window:{setTimeout:callback=>{timers.set(++timerId,callback);return timerId;},clearTimeout:id=>timers.delete(id)}
+  });
+  assert.equal(await capture.startRecording(null,{frameRate:8}),true);
+  const pump=timers.get(1);
+  timers.delete(1);
+  void pump();
+  assert.equal(frameCount,2);
+  let stopped=false;
+  const end=capture.stopRecording({discard:true}).then(result=>{stopped=true;return result;});
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(stopped,false);
+  assert.equal(capture.recording().state,'aborting');
+  assert.equal(await capture.startRecording(null,{frameRate:8}),false);
+  resolveFrame(bytes);
+  assert.equal(await end,null);
+  assert.equal(await capture.startRecording(null,{frameRate:8}),true);
+  assert.equal(await capture.stopRecording({discard:true}),null);
+  assert.equal(calls.filter(row=>row.cmd==='capture_recording_frame').length,3);
+});
+test('cancelling the folder chooser leaves recording on its native default',async()=>{
+  const {capture,calls}=load('/src/index.html',true,{cancelFolder:true});
+  const folder=await capture.chooseDirectory();
+  assert.equal(folder,null);
+  assert.equal(await capture.startRecording(null,{directory:folder,frameRate:8}),true);
+  assert.equal((await capture.stopRecording()).path,'C:/test/recording.webm');
+  const save=calls.find(row=>row.args?.request?.action==='begin');
+  assert.ok(save);
+  assert.equal(save.args.request.directoryId,undefined);
+});
+test('recording sink caps pending bytes, waits for the ordered chunk queue and finishes once',async()=>{
+  let release;
+  const wait=new Promise(resolve=>{release=resolve;});
+  const {window,calls}=load('/src/index.html',true,{onRequest:async req=>{
+    if(req.action==='append'&&req.sequence===0)await wait;
+  }});
+  const sink=await window.DKDSTauriCaptureHost.beginRecordingFile('clip.webm');
+  const first=sink.push(new Blob([new Uint8Array(3*1024*1024)]));
+  const second=sink.push(new Blob([new Uint8Array(4*1024*1024)]));
+  await assert.rejects(sink.push(new Blob([new Uint8Array(2*1024*1024)])),/写盘跟不上/);
+  const done=sink.finish();
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.ok(!calls.some(row=>row.args.request.action==='finish'));
+  release();
+  await Promise.all([first,second,done]);
+  const rows=calls.map(row=>row.args.request);
+  assert.deepEqual(rows.map(row=>row.action),['begin','append','append','append','append','finish']);
+  assert.deepEqual(rows.slice(1,-1).map(row=>row.sequence),[0,1,2,3]);
+  assert.ok(rows.slice(1,-1).every(row=>Buffer.from(row.base64,'base64').length<=2*1024*1024));
+  assert.equal(rows.at(-1).count,4);
+  await assert.rejects(sink.finish(),/已结束/);
+});
+test('independent and untrusted origins have no Tauri screenshot capability',()=>{
+  const {window,capture}=load('/src/plugin-window/index.html');
+  assert.equal(window.DKDSTauriCaptureHost,undefined);
+  assert.equal(capture.support().hostUnavailable,true);
+  const caps=JSON.parse(read('src-tauri/capabilities/dedicated-activity.json'));
+  for(const command of ['screenshot','recording-frame','save-recording','recording-session'])assert.ok(!caps.permissions.includes('allow-capture-'+command));
+});

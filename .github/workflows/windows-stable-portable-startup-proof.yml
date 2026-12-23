@@ -1,0 +1,83 @@
+name: Stable Windows Portable startup proof
+on:
+  workflow_dispatch:
+  push:
+    branches: [feat/tauri-rust-desktop]
+    paths:
+      - '.github/workflows/windows-stable-portable-startup-proof.yml'
+      - 'scripts/windows-stable-startup/**'
+permissions:
+  contents: read
+jobs:
+  verify-signatures:
+    if: github.repository == 'davidkane0526/DK-Data-Studio' && github.ref == 'refs/heads/feat/tauri-rust-desktop' && (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[portable-startup-proof]'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install Ubuntu repository Authenticode verifier
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends osslsigncode
+      - name: Verify pinned PE signatures and timestamp chains without launching
+        shell: bash
+        env:
+          # Ephemeral workflow read token, used only on the exact GitHub API
+          # release metadata calls; binary downloads still anonymous.
+          BENCHMARK_METADATA_TOKEN: ${{ github.token }}
+        run: |
+          python3 -m unittest discover -s scripts/windows-stable-startup -p 'test_signature_preflight.py'
+          python3 scripts/windows-stable-startup/Verify-StableAuthenticode.py \
+            --manifest scripts/windows-stable-startup/stable-releases.json \
+            --output "$RUNNER_TEMP/dkds-stable-signatures.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: stable-startup-signatures-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/dkds-stable-signatures.json
+          if-no-files-found: error
+          retention-days: 4
+  paired:
+    needs: verify-signatures
+    if: github.repository == 'davidkane0526/DK-Data-Studio' && github.ref == 'refs/heads/feat/tauri-rust-desktop' && (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[portable-startup-proof]'))
+    runs-on: windows-2025
+    timeout-minutes: 16
+    strategy:
+      fail-fast: false
+      matrix:
+        product: [DKDS, DKTS]
+        pair: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: stable-startup-signatures-${{ github.run_attempt }}
+          path: signature-evidence
+      - id: bench
+        name: Measure exact stable Portable and installed Setup
+        shell: pwsh
+        run: ./scripts/windows-stable-startup/Measure-StableStartup.ps1 -Product '${{ matrix.product }}' -Pair '${{ matrix.pair }}' -SignatureEvidence signature-evidence/dkds-stable-signatures.json -DisposableRunner
+      - uses: actions/upload-artifact@v4
+        with:
+          name: stable-startup-${{ matrix.product }}-${{ matrix.pair }}
+          path: ${{ steps.bench.outputs.result }}
+          if-no-files-found: error
+          retention-days: 4
+  summary:
+    needs: paired
+    runs-on: windows-2025
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: stable-startup-{DKDS,DKTS}-*
+          path: stable-evidence
+      - shell: pwsh
+        run: ./scripts/windows-stable-startup/Summary-StableStartup.ps1 -Directory stable-evidence

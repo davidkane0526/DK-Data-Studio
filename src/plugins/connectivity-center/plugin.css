@@ -1,0 +1,50 @@
+/* Connectivity Center owns service-window layout; Core owns surfaces, controls, chrome and Theme Material paint. */
+.dksvc-overlay{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;padding:24px}
+.dksvc-window{min-width:0;overflow:hidden}.dksvc-head{display:flex;align-items:center;gap:10px}.dksvc-sub{margin-left:4px}.dksvc-close{margin-left:auto;cursor:pointer}
+.dksmb-window{width:min(960px,92vw);height:min(670px,82vh);display:grid;grid-template-rows:48px minmax(0,1fr) auto}.dksmb-layout{display:grid;grid-template-columns:235px minmax(0,1fr);min-height:0}.dksmb-nav{padding:12px 10px;overflow:auto}.dksmb-nav-title{display:flex;align-items:center;justify-content:space-between;padding:3px 7px 8px}.dksmb-nav-row{width:100%;padding:8px 9px;text-align:left;cursor:pointer;display:flex;gap:8px;align-items:center}.dksmb-nav-row small{display:block;overflow:hidden;text-overflow:ellipsis}.dksmb-nav-row span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.dksmb-browser{display:grid;grid-template-rows:auto auto minmax(0,1fr) auto;min-width:0;min-height:0}.dksmb-toolbar{display:flex;gap:7px;align-items:center;padding:10px 12px}.dksmb-btn{cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:6px;white-space:nowrap;flex:0 0 auto}.dksmb-path{flex:1;min-width:0;padding:7px 10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.dksmb-list-head,.dksmb-row{display:grid;grid-template-columns:34px minmax(170px,1fr) 90px 105px;align-items:center;min-height:36px;padding:0 10px;column-gap:8px}.dksmb-list{overflow:auto;min-height:0}.dksmb-row{cursor:default}.dksmb-name{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.dksmb-empty{padding:42px 18px;text-align:center}.dksmb-connection{display:grid;grid-template-columns:repeat(6,minmax(80px,1fr));gap:7px;padding:9px 12px 11px}.dksmb-connection input{min-width:0}.dksmb-connection input::placeholder{opacity:.82}.dksmb-guest{display:flex;align-items:center;gap:5px;white-space:nowrap}.dksmb-foot{display:flex;align-items:center;gap:8px;padding:10px 12px}.dksmb-foot-note{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.dksmb-primary{cursor:pointer}.dksmb-primary:disabled{opacity:.45;cursor:default}
+.dkai-window{width:min(760px,calc(100vw - 32px));max-height:min(690px,88vh);display:grid;grid-template-rows:48px minmax(0,1fr)}.dkai-settings-body{min-width:0;overflow:auto;padding:14px 18px 16px}.dkai-section{min-width:0;padding:8px 0}.dkai-section:first-child{padding-top:0}.dkai-section-title{margin-bottom:6px}.dkai-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px 12px}.dkai-field{display:grid;gap:5px;min-width:0}.dkai-field.full{grid-column:1/-1}.dkai-field input,.dkai-field select{width:100%;min-width:0;box-sizing:border-box}.dkai-actions{display:flex;gap:7px;align-items:center;min-width:0;margin-top:11px;padding-right:2px}.dkai-actions button{cursor:pointer;flex:0 0 auto}.dkai-statusline{margin-left:auto;margin-right:2px;min-width:0;max-width:min(46%,260px);min-height:24px;padding:3px 8px;display:inline-flex;align-items:center;justify-content:center;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:center;flex:0 1 auto}.dkai-mcp-state{padding-inline:8px}.dkai-help{line-height:1.55;overflow-wrap:anywhere}.dkai-line{display:flex;flex-wrap:wrap;align-items:center;gap:4px 7px;min-width:0}.dkai-line>.dkai-actions{margin-top:2px;flex:1 1 auto}.dkai-row-grow{flex:1 1 180px;min-width:0;width:auto}.dkai-inline-field{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}.dkai-inline-field select{width:auto;min-width:72px}
+.dkai-chat{position:fixed;right:14px;bottom:calc(var(--dkds-statusbar-height,28px) + var(--dkds-status-popover-gap,8px));z-index:915;width:min(430px,calc(100vw - 28px));height:min(575px,calc(100vh - 92px));display:grid;grid-template-rows:46px minmax(0,1fr) auto auto;overflow:hidden}.dkai-chat-head{display:flex;align-items:center;gap:8px}.dkai-chat-dot{width:8px;height:8px}.dkai-chat-head button{margin-left:0;cursor:pointer;display:inline-flex;align-items:center;justify-content:center}.dkai-chat-head #dkaiChatSettings{margin-left:auto}.dkai-messages{overflow:auto;padding:12px;display:flex;flex-direction:column;gap:9px}.dkai-msg{white-space:pre-wrap;word-break:break-word}.dkai-msg.user{align-self:flex-end;}.dkai-msg.assistant{align-self:flex-start}.dkai-msg.error{align-self:flex-start}.dkai-msg-meta{margin-bottom:3px}.dkai-refbar{display:flex;gap:5px;flex-wrap:wrap;padding:0 10px 6px}.dkai-refbar:empty{display:none}.dkai-ref{cursor:pointer}.dkai-compose{position:relative;padding:8px 10px 10px}.dkai-compose-row{display:grid;grid-template-columns:minmax(0,1fr) 34px;gap:7px}.dkai-input{resize:none}.dkai-send{cursor:pointer}.dkai-send:disabled{opacity:.45}.dkai-compose-hint{margin-top:5px}.dkai-mentions{position:absolute;left:10px;right:51px;bottom:82px;max-height:240px;overflow:auto;padding:5px;z-index:3}.dkai-mention{width:100%;display:grid;grid-template-columns:54px minmax(0,1fr);gap:7px;text-align:left;cursor:pointer}.dkai-mention-label{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.dkai-mention-detail{grid-column:2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+@media(max-width:760px){.dksvc-overlay{padding:8px}.dksmb-window{width:100%;height:calc(100vh - 18px)}.dksmb-layout{grid-template-columns:150px minmax(0,1fr)}.dksmb-connection{grid-template-columns:1fr 1fr}.dksmb-list-head,.dksmb-row{grid-template-columns:30px minmax(120px,1fr) 70px}.dksmb-list-head>:last-child,.dksmb-row>:last-child{display:none}.dkai-window{width:calc(100vw - 16px)}.dkai-settings-body{padding:12px}.dkai-grid{grid-template-columns:minmax(0,1fr)}.dkai-field.full{grid-column:auto}.dkai-statusline{max-width:42%}.dkai-chat{right:7px;width:calc(100vw - 14px);height:min(540px,calc(100vh - var(--dkds-statusbar-height,28px) - var(--dkds-status-popover-gap,8px) - 10px))}}
+
+/* AI composer and answer formatting stay local to the chat panel. */
+.dkai-chat .dkai-compose-hint,.dkai-chat .dkai-pdf-row{display:flex;align-items:center;gap:8px}
+.dkai-chat .dkai-compose-hint button,.dkai-chat .dkai-pdf-row button{flex:none;cursor:pointer}
+.dkai-chat .dkai-compose-hint span,.dkai-chat .dkai-pdf-status{line-height:1.5;overflow-wrap:anywhere}
+.dkai-chat .dkai-pdf-file{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dkai-chat .dkai-pdf-status:not(:empty){margin:6px 0}
+.dkai-chat .dkai-messages,.dkai-chat .dkai-msg,.dkai-chat .dkai-compose{min-width:0}
+.dkai-chat .dkai-reply{overflow-wrap:anywhere;line-height:1.55}
+.dkai-chat .dkai-reply :is(h1,h2,h3,h4,h5,h6){line-height:1.34;margin:8px 0}
+.dkai-chat .dkai-reply :is(p,ol,ul,pre,blockquote,.dkai-table-scroll){margin:6px 0}
+.dkai-chat .dkai-reply :is(ol,ul){padding-inline-start:1.6em}
+.dkai-chat .dkai-reply ul{list-style:disc}
+.dkai-chat .dkai-reply ol{list-style:decimal}
+.dkai-chat .dkai-reply blockquote{padding-inline-start:.7em}
+.dkai-chat .dkai-reply :is(pre,:not(pre)>code){padding:0 4px}
+.dkai-chat .dkai-reply :is(pre,.dkai-table-scroll){max-width:100%;overflow-x:auto}
+.dkai-chat .dkai-reply pre{padding:7px;word-break:normal;overflow-wrap:normal}
+.dkai-chat .dkai-reply>:is(:first-child,:last-child){margin:0}
+/* Native shell owns the status bar outside the WebView. Desktop, even if
+   narrow, must leave room for its in-document status bar. */
+@media(max-width:760px){.dkai-external-bar.dkai-chat{bottom:var(--dkds-status-popover-gap,8px)}}
+
+.dkai-chat .dkai-document-panel{position:absolute;inset:0;z-index:4;display:grid;grid-template-rows:auto minmax(0,1fr) auto;gap:8px;padding:12px;overflow-wrap:anywhere}
+.dkai-chat .dkai-doc-body{min-width:0;display:grid;grid-template-columns:minmax(0,1fr);align-content:start;gap:10px;overflow:auto}
+.dkai-chat .dkai-doc-feedback{display:flex;align-items:center;gap:8px;padding-block:6px}
+.dkai-chat .dkai-doc-feedback button{margin-inline-start:auto;flex:none}
+.dkai-chat .dkai-doc-page{width:72px;min-width:0}
+.dkai-chat .dkai-doc-select{min-width:0;width:100%}
+.dkai-chat .dkai-doc-preview{min-width:0;max-height:240px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;margin:0}
+.dkai-chat .dkai-doc-preview:not(:empty){padding:8px}
+.dkai-chat .dkai-doc-image{max-width:100%;max-height:240px;object-fit:contain;justify-self:start}
+/* Leave room for the fixed popover header, query box and Send row when the
+   visual viewport shrinks. Only the open options area scrolls on short screens. */
+.dkai-chat .dkai-doc-advanced{min-width:0;max-height:clamp(180px,42dvh,340px);overflow:auto;overflow-wrap:anywhere}
+/* The popup grid gives its composer the remaining height. At keyboard or
+   landscape heights, only its scrollable options may shrink; keep Send intact. */
+@media(max-height:420px){
+  .dkai-chat .dkai-compose{display:flex;flex-direction:column;min-height:0}
+  .dkai-chat .dkai-compose>:not(.dkai-doc-advanced){flex:none}
+}
+.dkai-chat .dkai-chat-model{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dkai-chat .dkai-msg-meta{overflow-wrap:anywhere}

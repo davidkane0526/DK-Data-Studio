@@ -1,0 +1,25 @@
+{
+  "schema": 1,
+  "upgrades": [
+    {
+      "appId": "com.dk.datastudio",
+      "minimumCore": "3.72.43",
+      "id": "com.dkts.keithley-4200",
+      "from": "0.8.106",
+      "domain": "dkts",
+      "idle": {
+        "connection": "disconnected",
+        "shutdownUnknown": false,
+        "run": null
+      },
+      "apiVersion": "1.19.0",
+      "version": "0.8.206",
+      "url": "https://davidkane0526.github.io/DK-Test-Studio/plugin-2/DKTS-4200A-native-v0.8.206.dkplugin",
+      "bytes": 1502122,
+      "sha256": "59187efc28be8d90a0fdb83e053be6679bc57db8782d7a287c4c9c46dc06fc83",
+      "availability": "available",
+      "notice": "本次更新统一使用 ZIP 插件包。保留原生采样时序和超限保护。请先保存工程，升级后离线核对设置与方案，再连接仪器。",
+      "packageFormat": 2
+    }
+  ]
+}

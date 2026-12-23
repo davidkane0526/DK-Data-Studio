@@ -1,0 +1,35 @@
+{
+  "expo": {
+    "name": "DK Data Studio",
+    "slug": "dk-data-studio",
+    "version": "3.72.87",
+    "orientation": "default",
+    "android": {
+      "package": "com.dk.datastudio",
+      "versionCode": 353,
+      "softwareKeyboardLayoutMode": "resize",
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#F7FAFF"
+      }
+    },
+    "plugins": [
+      "./plugins/withDkdsWebAssets.js",
+      [
+        "expo-navigation-bar",
+        {
+          "enforceContrast": false,
+          "hidden": true,
+          "style": "dark"
+        }
+      ],
+      "./plugins/withDkdsAndroidNativeHost.js",
+      "./plugins/withDkdsReleaseSigning.js",
+      "./plugins/withDkdsReleaseShrink.js"
+    ],
+    "icon": "./assets/icon.png",
+    "androidStatusBar": {
+      "hidden": true
+    }
+  }
+}

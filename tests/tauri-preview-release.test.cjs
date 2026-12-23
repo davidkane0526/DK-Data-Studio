@@ -1,0 +1,36 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict'),crypto=require('node:crypto');
+const r=require('../scripts/tauri-preview-release.cjs');
+test('release request pins the exact dedicated public key and numeric monotonic version',()=>{
+ const key=Buffer.from('public fixture'),fp=crypto.createHash('sha256').update(key).digest('hex');
+ assert.equal(r.validateRequest({version:'0.1.1',publicKeySha256:fp},key,'0.1.0'),'0.1.1');
+ assert.throws(()=>r.validateRequest({version:'0.1.1',publicKeySha256:fp},Buffer.from('another key'),'0.1.0'));
+ for(const version of ['0.1.0','0.0.1','3.72.83-a1','1.02.3','0.1.1-beta'])
+   assert.throws(()=>r.validateRequest({version,publicKeySha256:fp},key,'0.1.0'));
+});
+test('existing index must be the same channel and strictly older',()=>{
+ const old={version:'0.1.1',platforms:{'windows-x86_64':{url:'https://github.com/davidkane0526/DK-Data-Studio/releases/download/dkds-tauri-preview-v0.1.1/DK-Data-Studio-Tauri-Preview-Setup-0.1.1-x64.exe'}}};
+ r.validatePrior(null,'0.1.1');r.validatePrior(old,'0.1.2');
+ assert.throws(()=>r.validatePrior(old,'0.1.1'));
+ assert.throws(()=>r.validatePrior(old,'0.1.0'));
+ assert.throws(()=>r.validatePrior({...old,platforms:{'windows-x86_64':{url:'https://github.com/davidkane0526/DK-Test-Studio/releases/download/foreign.exe'}}},'0.1.2'));
+});
+test('disposable and protected releases share the locked native build and bundle recipe',()=>{
+ const fs=require('node:fs'),path=require('node:path');
+ const root=path.join(__dirname,'..');
+ const workflow=fs.readFileSync(path.join(root,'.github/workflows/tauri-preview-release.yml'),'utf8');
+ const build=fs.readFileSync(path.join(root,'scripts/build-tauri-preview-release.ps1'),'utf8');
+ assert.equal((workflow.match(/\.\/scripts\/build-tauri-preview-release\.ps1 -Overlay/g)||[]).length,2);
+ assert.match(build,/\$env:TAURI_CONFIG = \[IO.File\]::ReadAllText\(\$overlayPath\)/);
+ assert.match(build,/cargo \+stable build --locked --release .*--features custom-protocol,experimental-top,preview-updater,native-project-sharing/);
+ assert.match(build,/tauri bundle --ci --no-sign --no-binary-patching .*--config \$overlayPath/);
+ assert.doesNotMatch(workflow,/tauri build --ci/);
+});
+test('only explicitly known pre-baseline Tauri releases can recover without both signed UI assets',()=>{
+ const {verifiedBaselinePair}=require('../scripts/tauri-preview-release.cjs');
+ const baseline='DKDS-Tauri-UI-baseline.json';
+ for(const version of ['0.1.1','0.1.2','0.1.3'])assert.deepEqual(verifiedBaselinePair([],version),[]);
+ assert.throws(()=>verifiedBaselinePair([],'0.1.4'),/incomplete/);
+ assert.throws(()=>verifiedBaselinePair([{name:baseline}],'0.1.3'),/incomplete/);
+ assert.deepEqual(verifiedBaselinePair([{name:baseline},{name:baseline+'.sig'}],'0.1.4'),[baseline,baseline+'.sig']);
+});

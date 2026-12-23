@@ -1,0 +1,44 @@
+name: DKDS native LAN browser open proof
+on:
+  push:
+    branches: [feat/tauri-rust-desktop]
+    paths: [".github/workflows/tauri-lan-native-open-proof.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  proof:
+    if: github.ref == 'refs/heads/feat/tauri-rust-desktop'
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Prepare Tauri test assets
+        env:
+          DKDS_TAURI_TOP_PREVIEW: '1'
+        run: |
+          npm install --ignore-scripts --no-package-lock --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { throw 'Dependency installation failed' }
+          node scripts/prepare-tauri-desktop.cjs
+          if ($LASTEXITCODE -ne 0) { throw 'Renderer preparation failed' }
+      - name: Observe actual browser GET on owned loopback service
+        env:
+          DKDS_TAURI_LAN_NATIVE_OPEN_PROOF: '1'
+        run: |
+          if ('${{ runner.environment }}' -ne 'github-hosted' -or '${{ runner.os }}' -ne 'Windows') {
+            throw 'Browser proof requires disposable GitHub-hosted Windows'
+          }
+          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'Runtime runner identity unavailable' }
+          rustup toolchain install stable --profile minimal
+          if ($LASTEXITCODE -ne 0) { throw 'Rust toolchain failed' }
+          $proof = cargo +stable test --locked --manifest-path src-tauri/Cargo.toml --features custom-protocol lan_web_ipc::native_browser_open_proof::receives_browser_navigation -- --exact --ignored --nocapture
+          $code = $LASTEXITCODE
+          $proof | Write-Host
+          if ($code -ne 0 -or -not ($proof -match '^PASS Windows native LAN browser opener: exact fixture asset GET observed$')) {
+            throw 'The native browser launch did not complete the GET witness'
+          }

@@ -1,0 +1,138 @@
+name: DKDS Windows Python authoring proof (unpublished)
+on:
+  workflow_dispatch:
+    inputs:
+      native_source_picker:
+        description: Observe and cancel the real source picker through scoped UIA
+        type: boolean
+        default: false
+      preview_installer:
+        description: Build and exercise the isolated unsigned authoring installer
+        type: boolean
+        default: false
+  push:
+    branches: [feat/tauri-rust-desktop]
+
+permissions:
+  contents: read
+
+jobs:
+  authoring-proof:
+    if: github.ref == 'refs/heads/feat/tauri-rust-desktop' && (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[python-authoring-proof-once]') || contains(github.event.head_commit.message, '[python-authoring-installer-once]') || contains(github.event.head_commit.message, '[python-authoring-picker-once]'))
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Stage the exact offline PSF resource for the fixture
+        shell: pwsh
+        run: |
+          $dest = Join-Path $env:RUNNER_TEMP ('dkds-authoring-proof-' + [Guid]::NewGuid())
+          ./scripts/fixtures/tauri-python-authoring/stage-official-python.ps1 -Destination $dest -EnvironmentFile $env:GITHUB_ENV
+      - name: Prepare the existing renderer for native Cargo tests
+        shell: pwsh
+        run: |
+          npm install --ignore-scripts --no-package-lock --no-audit --no-fund
+          node scripts/prepare-tauri-desktop.cjs
+      - name: Run real native Analyze, Build, ZIP and Export acceptance
+        shell: pwsh
+        run: |
+          rustup toolchain install stable --profile minimal
+          cargo +stable test --locked --manifest-path src-tauri/Cargo.toml --features top-ci plugin_authoring_source::tests::windows_pinned_resource_authoring_export_acceptance -- --ignored --nocapture --exact 2>&1 | Tee-Object -Variable result
+          if ($LASTEXITCODE -ne 0 -or -not ($result -match '^PASS native Windows Python/Jupyter authoring:')) { throw 'Native authoring fixture did not complete.' }
+      - name: Compile the isolated native window proof executable
+        id: native-window-build
+        shell: pwsh
+        run: cargo +stable build --locked --manifest-path src-tauri/Cargo.toml --features custom-protocol,top-ci
+      - name: Verify the original Plugin Manager button at the real native resource root
+        shell: pwsh
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP ('dkds-native-authoring-window-' + [Guid]::NewGuid())
+          $exeDir = Join-Path $root 'app'
+          New-Item -ItemType Directory -Path $exeDir | Out-Null
+          $exe = Join-Path $exeDir 'dkds-tauri-desktop.exe'
+          Copy-Item -LiteralPath src-tauri/target/debug/dkds-tauri-desktop.exe -Destination $exe
+          $env:DKDS_TOP_QA_PHASE = 'authoring-resource'
+          foreach ($case in @('absent', 'present')) {
+            $caseRoot = Join-Path $root $case
+            # top-ci also uses this exact absolute leaf for plugin/AI fixture state.
+            $env:DKDS_TOP_QA_DIR = Join-Path $caseRoot 'native-zip-fixture'
+            $env:APPDATA = Join-Path $caseRoot 'roaming'
+            $env:LOCALAPPDATA = Join-Path $caseRoot 'local'
+            $env:WEBVIEW2_USER_DATA_FOLDER = Join-Path $caseRoot 'webview'
+            New-Item -ItemType Directory -Path @($env:DKDS_TOP_QA_DIR, $env:APPDATA, $env:LOCALAPPDATA, $env:WEBVIEW2_USER_DATA_FOLDER) | Out-Null
+            if ($case -eq 'present') {
+              # Tauri resource_dir on Windows is the running executable's parent.
+              Copy-Item -LiteralPath (Join-Path $env:DKDS_TOP_CI_PYTHON_RESOURCE_ROOT 'dkds-python-embed') -Destination $exeDir -Recurse
+            }
+            $output = Join-Path $root "$case.out"
+            $errors = Join-Path $root "$case.err"
+            $process = Start-Process -FilePath $exe -ArgumentList "--authoring-resource-proof-$case" -PassThru -RedirectStandardOutput $output -RedirectStandardError $errors
+            try {
+              if (-not $process.WaitForExit(60000)) { throw "Native CTA fixture timed out ($case)." }
+              $logs = Get-Content -LiteralPath $output
+              $logs | Write-Output
+              if ($process.ExitCode -ne 0 -or -not ($logs -match '^PASS native WebView2 authoring CTA')) {
+                Get-Content -LiteralPath $errors | Write-Output
+                throw "Native CTA fixture did not complete ($case)."
+              }
+            } finally {
+              if (-not $process.HasExited) { $process.Kill(); $process.WaitForExit() }
+              $process.Dispose()
+            }
+          }
+      - name: Run the authored plugin through the original native registry Worker and reopen
+        if: ${{ !cancelled() && steps.native-window-build.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          # This separately tests real registration/Worker dispatch from a
+          # preseeded disposable registry. It is not a native consent test.
+          $root = Join-Path $env:RUNNER_TEMP ('dkds-native-authoring-worker-' + [Guid]::NewGuid())
+          $exeDir = Join-Path $root 'app'
+          $env:DKDS_TOP_QA_DIR = Join-Path $root 'native-zip-fixture'
+          $env:APPDATA = Join-Path $root 'roaming'
+          $env:LOCALAPPDATA = Join-Path $root 'local'
+          $env:WEBVIEW2_USER_DATA_FOLDER = Join-Path $root 'webview'
+          New-Item -ItemType Directory -Path @($exeDir, $env:DKDS_TOP_QA_DIR, $env:APPDATA, $env:LOCALAPPDATA, $env:WEBVIEW2_USER_DATA_FOLDER) | Out-Null
+          $exe = Join-Path $exeDir 'dkds-tauri-desktop.exe'
+          Copy-Item -LiteralPath src-tauri/target/debug/dkds-tauri-desktop.exe -Destination $exe
+          Copy-Item -LiteralPath (Join-Path $env:DKDS_TOP_CI_PYTHON_RESOURCE_ROOT 'dkds-python-embed') -Destination $exeDir -Recurse
+          $registry = Join-Path $env:DKDS_TOP_QA_DIR 'plugin-installed/generated.authored_worker.twice'
+          $seedHash = $null
+          foreach ($case in @('seed', 'reopen')) {
+            $env:DKDS_TOP_QA_PHASE = "authoring-worker-$case"
+            $output = Join-Path $root "$case.out"
+            $errors = Join-Path $root "$case.err"
+            $process = Start-Process -FilePath $exe -PassThru -RedirectStandardOutput $output -RedirectStandardError $errors
+            try {
+              if (-not $process.WaitForExit(60000)) { throw "Native authored Worker fixture timed out ($case)." }
+              $logs = Get-Content -LiteralPath $output
+              $logs | Select-String '^PASS native authored plugin registry Worker' | ForEach-Object { $_.Line }
+              $expected = if ($case -eq 'seed') { 'first load from the generated package' } else { 'reopened from the persisted package' }
+              if ($process.ExitCode -ne 0 -or -not ($logs -match ('^PASS native authored plugin registry Worker.*' + $expected))) {
+                Get-Content -LiteralPath $errors -Tail 12 | ForEach-Object { $_.Substring(0, [Math]::Min(600, $_.Length)) }
+                throw "Native authored Worker fixture did not complete ($case)."
+              }
+              $packages = @(Get-ChildItem -LiteralPath $registry -File -Filter '*.dkplugin')
+              if ($packages.Count -ne 1) { throw 'Authored fixture must persist exactly one ZIP.' }
+              $hash = (Get-FileHash -LiteralPath $packages[0].FullName -Algorithm SHA256).Hash
+              if ($null -eq $seedHash) { $seedHash = $hash }
+              elseif ($hash -cne $seedHash) { throw 'Reopening changed the persisted authored package.' }
+            } finally {
+              if (-not $process.HasExited) { $process.Kill(); $process.WaitForExit() }
+              $process.Dispose()
+            }
+          }
+      - name: Exercise the optional unsigned authoring preview installer (no upload)
+        if: ${{ !cancelled() && steps.native-window-build.outcome == 'success' && ((github.event_name == 'workflow_dispatch' && inputs.preview_installer) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[python-authoring-installer-once]'))) }}
+        shell: pwsh
+        run: ./scripts/fixtures/tauri-python-authoring/prove-preview-installer.ps1
+      - name: Observe and cancel the optional actual native source picker (no upload)
+        timeout-minutes: 3
+        if: ${{ !cancelled() && steps.native-window-build.outcome == 'success' && ((github.event_name == 'workflow_dispatch' && inputs.native_source_picker) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[python-authoring-picker-once]'))) }}
+        shell: pwsh
+        run: ./scripts/fixtures/tauri-python-authoring/prove-native-source-picker.ps1

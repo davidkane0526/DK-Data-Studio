@@ -1,0 +1,39 @@
+{
+  "id": "example.plugin",
+  "name": "Example Plugin",
+  "version": "0.5.0",
+  "apiVersion": "1.19.0",
+  "entry": "plugin.js",
+  "enabled": true,
+  "order": 900,
+  "description": "Unit-first Plugin API 1.19 template. Domain logic is plugin-owned; complete default presentation is composed from public Unit Templates.",
+  "capabilities": [
+    "ui.page",
+    "ui.interaction",
+    "ui.interaction-behavior",
+    "data.types",
+    "state.store",
+    "workflow.processor",
+    "ui.plugin-workspace"
+  ],
+  "requiresCore": [
+    "status",
+    "capabilities",
+    "state",
+    "data.types",
+    "data.model",
+    "data.formula",
+    "workflow",
+    "ui.workspace",
+    "ui.unit-templates",
+    "ui.actions",
+    "ui.interaction",
+    "ui.interaction-behavior",
+    "ui.pages"
+  ],
+  "pluginType": "developer",
+  "platformPresentation": {
+    "desktop": {"mode": "shared"},
+    "mobile": {"mode": "adaptive"}
+  }
+}

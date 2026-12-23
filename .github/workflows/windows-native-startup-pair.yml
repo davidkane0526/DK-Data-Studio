@@ -1,0 +1,28 @@
+name: Windows signed native startup matched pairs
+on:
+  push:
+    branches: [feat/tauri-rust-desktop]
+permissions:
+  contents: read
+jobs:
+  matched:
+    if: github.repository == 'davidkane0526/DK-Data-Studio' && contains(github.event.head_commit.message, '[native-startup-paired-proof]')
+    runs-on: windows-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        product: [DKTS]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Compare exact public installed preview pairs
+        shell: pwsh
+        run: ./scripts/windows-native-startup/Measure-NativeStartup.ps1 -Product '${{ matrix.product }}' -Pins ./scripts/windows-native-startup/pins.json -DisposableRunner
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-startup-${{ matrix.product }}
+          path: ${{ runner.temp }}/native-startup-${{ matrix.product }}.json
+          if-no-files-found: warn
