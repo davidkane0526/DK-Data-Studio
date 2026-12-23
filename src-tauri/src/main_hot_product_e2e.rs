@@ -33,10 +33,11 @@ pub(crate) fn record(app:&AppHandle)->Result<Vec<u8>,String>{
  read(app,file,30*1024*1024)
 }
 pub(crate) fn report(app:AppHandle,w:WebviewWindow,op:&str,request:Value)->Result<Value,String>{
+ if op=="lan-owner"{println!("PRODUCT_MAIN_E2E native LAN report entered");}
  root(&app)?;
  if w.label()!="main"||!w.url().is_ok_and(|u|u.path()=="/src/index.html"&&matches!((u.scheme(),u.host_str()),("tauri",Some("localhost"))|("http"|"https",Some("tauri.localhost")))&&u.port().is_none()&&u.username().is_empty()&&u.password().is_none()){return Err("Hosted product proof report window refused".into());}
  match op{
-  "lan-owner"=>{if w.url().map_err(|e|e.to_string())?.as_str()!=crate::lan_project_native::TARGET{return Err("Actual native sharing base URL absent".into());}Ok(json!(crate::lan_project_native::hot_document_witness(&app).ok_or("Native COM sharing document not attested")?))},
+  "lan-owner"=>{println!("PRODUCT_MAIN_E2E native LAN witness requested");if w.url().map_err(|e|e.to_string())?.as_str()!=crate::lan_project_native::TARGET{return Err("Actual native sharing base URL absent".into());}Ok(json!(crate::lan_project_native::hot_document_witness(&app).ok_or("Native COM sharing document not attested")?))},
   "trace"=>{println!("PRODUCT_MAIN_E2E {}",request["message"].as_str().unwrap_or("").chars().take(300).collect::<String>());Ok(json!(true))},
   "failure"=>{eprintln!("FAIL actual product route: {}",request["message"].as_str().unwrap_or("").chars().take(600).collect::<String>());app.exit(1);Ok(json!(false))},
   "proof-complete"=>{

@@ -51,15 +51,16 @@ if(process.argv[2]==='--prepare'){
  const proofPath=path.resolve(process.argv[3]),dir=safe(path.dirname(proofPath)),proof=JSON.parse(fs.readFileSync(proofPath,'utf8'));
  assert.equal(path.basename(proofPath),'proof.json');assert.equal(proof.qa,path.join(dir,'native-zip-fixture'));assert.deepEqual(proof.pins,pins);
  const exe=path.resolve(process.argv[4]);assert.equal(path.basename(exe),'dkds-tauri-desktop.exe');let failure,child;
- const stdout=path.join(dir,'product.stdout'),stderr=path.join(dir,'product.stderr');
+ const stdout=path.join(dir,'product.stdout'),stderr=path.join(dir,'product.stderr');let nativeTrace;
  try{
    const out=fs.openSync(stdout,'wx'),err=fs.openSync(stderr,'wx');
    try{child=spawn(exe,['--diagnose-startup'],{env:{...process.env,WEBVIEW2_USER_DATA_FOLDER:path.join(dir,'webview'),DKDS_TOP_QA_DIR:proof.qa,
      DKDS_TOP_QA_PHASE:'native-main-hot-product-e2e'},stdio:['ignore',out,err],windowsHide:false});}finally{fs.closeSync(out);fs.closeSync(err);}
+   nativeTrace=path.join(require('node:os').tmpdir(),'dkds-startup-'+child.pid+'.tsv');
    const exited=new Promise((resolve,reject)=>{child.once('error',reject);child.once('exit',(code,signal)=>resolve({code,signal}));});
    const modal=spawnSync('powershell.exe',['-NoProfile','-ExecutionPolicy','Bypass','-File',path.join(__dirname,'prove-tauri-product-hot-approval.ps1'),'-ProcessId',String(child.pid),'-Exe',exe],{encoding:'utf8',timeout:105000,windowsHide:true});
    if(modal.stdout)process.stdout.write(modal.stdout);if(modal.stderr)process.stderr.write(modal.stderr);
-   if(modal.status!==0||modal.error)throw Error('Actual product owned native approval proof failed');
+   if(modal.status!==0||modal.error)throw Error('Actual product owned native approval proof failed: '+JSON.stringify({status:modal.status,signal:modal.signal,error:modal.error?.message,stdout:modal.stdout?.slice(-2000),stderr:modal.stderr?.slice(-2000)}));
    let timeout;const result=await Promise.race([exited,new Promise((_,reject)=>{timeout=setTimeout(()=>reject(Error('Actual product process timeout')),170000);timeout.unref();})]).finally(()=>clearTimeout(timeout));
    if(result.code!==0||result.signal)throw Error('Actual full-catalog product native process failed');
    const output=fs.readFileSync(stdout,'utf8');assert.match(output,/PASS actual full product official signed hot transport \+ visible UI \+ no device operations/);
@@ -82,7 +83,7 @@ if(process.argv[2]==='--prepare'){
  finally{
    // Only the spawned isolated hosted fixture process, never a user app.
    if(child?.exitCode===null){try{child.kill();}catch{}}
-   for(const file of [stdout,stderr])if(fs.existsSync(file))process.stdout.write(fs.readFileSync(file,'utf8'));
+   for(const file of [stdout,stderr,nativeTrace].filter(Boolean))if(fs.existsSync(file))process.stdout.write(fs.readFileSync(file,'utf8'));
    cleanup(dir,failure);
  }
  })().catch(e=>{console.error(e);process.exitCode=1;});

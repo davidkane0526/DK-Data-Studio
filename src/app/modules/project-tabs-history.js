@@ -194,6 +194,9 @@ function restoreMainHotUpdateTabs(snapshot,authorized){
       const tab=tabs.find(row=>row.id===id);if(!tab||activityId!==snapshot.activityId)return false;
       state.projectTabs=tabs;state.activeProjectTabId=id;state.artifactStore=tab.artifactStore;
       state.importDraft=tab.importDraft;state.projectPath=tab.projectPath;state.mainView=tab.mainView;
+      // A restored tab is a real fresh mount even without mountProjectTab().
+      // Change only the in-memory ownership witness; never rewrite data.
+      activation={};ownerMount++;
       restoredMainWorkspace={snapshot:JSON.parse(JSON.stringify(snapshot)),rows:tabs.map(tab=>({tab,store:tab.artifactStore,localRevision:tab.artifactStore.revision?.()}))};
       return true;
     }
@@ -251,31 +254,45 @@ if(window===window.top&&window.location?.href==='http://tauri.localhost/src/inde
     return tab&&current()?{projectId:tab.projectId,tabId:tab.id,mount:ownerMount}:null;
   }});
 }
-if(window===window.top&&window.location?.href==='http://tauri.localhost/src/index.html?dkdsNativeOwner=1'){
-  Object.defineProperty(window,'__DKDSNativeProjectScope',{value:()=>{
-    const tab=activeProjectTab(),current=captureProjectScope();
-    return tab&&current()?{projectId:tab.projectId,tabId:tab.id,mount:ownerMount}:null;
-  }});
-  const intakeKey=window.__DKDSConsumeNativeIntake?.();
-  if(typeof intakeKey==='string'&&/^[a-f0-9]{48}$/.test(intakeKey)){
-    // Fixed read commands, no app mutations, no native authorization token.
-    // This closure guard is not isolation from arbitrary main-world scripts.
-    Object.defineProperty(window,'__DKDSNativeIntakeRead',{value:(key,request)=>{
-      if(key!==intakeKey||!request||typeof request!=='object')return null;
-      const scope=window.__DKDSNativeProjectScope(),expected=request.scope;
-      if(!scope||scope.projectId!==expected?.projectId||scope.tabId!==expected?.tabId||scope.mount!==expected?.mount)return null;
-      const owner=captureLanOwnerProjection();
-      if(request.kind==='catalog')return owner?.catalog()??null;
-      if(request.kind==='range')return owner?.range(request.range)??null;
-      if(request.kind==='header')return owner?.tableHeader(request.artifactId)??null;
-      if(request.kind==='project-index')return owner?.committedIndexPage(request.cursor)??null;
-      if(request.kind==='project-workflows')return owner?.workflowIndex(request.cursor)??null;
-      if(request.kind==='project-header')return owner?.publicTableHeader(request.artifactId)??null;
-      if(request.kind==='project-range')return owner?.publicTableRange(request.range)??null;
-      return null;
+// Native ownership can be delivered after a staged main document normalizes
+// its URL. Only the exact base route may install the fixed read-only bridge;
+// dual-query candidate/preview documents never consume the native key.
+let nativeOwnerScopeEnabled=false,nativeOwnerIntakeEnabled=false;
+const nativeOwnerBase=()=>window===window.top&&window.location?.href==='http://tauri.localhost/src/index.html?dkdsNativeOwner=1';
+function enableNativeOwnerProjection(){
+  if(!nativeOwnerBase()||state.mainHotUpdateStaged)return false;
+  if(!nativeOwnerScopeEnabled){
+    if(Object.hasOwn(window,'__DKDSNativeProjectScope'))return false;
+    Object.defineProperty(window,'__DKDSNativeProjectScope',{value:()=>{
+      if(!nativeOwnerBase()||state.mainHotUpdateStaged)return null;
+      const tab=activeProjectTab(),current=captureProjectScope();
+      return tab&&current()?{projectId:tab.projectId,tabId:tab.id,mount:ownerMount}:null;
     }});
+    nativeOwnerScopeEnabled=true;
   }
+  if(nativeOwnerIntakeEnabled)return true;
+  if(Object.hasOwn(window,'__DKDSNativeIntakeRead'))return false;
+  let intakeKey;try{intakeKey=window.__DKDSConsumeNativeIntake?.();}catch{return false;}
+  if(typeof intakeKey!=='string'||!/^[a-f0-9]{48}$/.test(intakeKey))return false;
+  // Fixed read commands, no app mutations, no native authorization token.
+  // This closure guard is not isolation from arbitrary main-world scripts.
+  Object.defineProperty(window,'__DKDSNativeIntakeRead',{value:(key,request)=>{
+    if(!nativeOwnerBase()||state.mainHotUpdateStaged||key!==intakeKey||!request||typeof request!=='object')return null;
+    const scope=window.__DKDSNativeProjectScope(),expected=request.scope;
+    if(!scope||scope.projectId!==expected?.projectId||scope.tabId!==expected?.tabId||scope.mount!==expected?.mount)return null;
+    const owner=captureLanOwnerProjection();
+    if(request.kind==='catalog')return owner?.catalog()??null;
+    if(request.kind==='range')return owner?.range(request.range)??null;
+    if(request.kind==='header')return owner?.tableHeader(request.artifactId)??null;
+    if(request.kind==='project-index')return owner?.committedIndexPage(request.cursor)??null;
+    if(request.kind==='project-workflows')return owner?.workflowIndex(request.cursor)??null;
+    if(request.kind==='project-header')return owner?.publicTableHeader(request.artifactId)??null;
+    if(request.kind==='project-range')return owner?.publicTableRange(request.range)??null;
+    return null;
+  }});
+  nativeOwnerIntakeEnabled=true;return true;
 }
+enableNativeOwnerProjection();
 // Future native caller only. There is no global registration or share
 // activation. The captured closure denies calls across actual store remount.
 function captureLanOwnerProjection(){
@@ -473,4 +490,4 @@ function renderProjectTabs(){
   window.dispatchEvent(new CustomEvent('dkds:project-changed',{detail:{id:active?.id||'',title:active?.title||''}}));
 }
 
-module.exports=Object.freeze({configure, blankProjectTab, activeProjectTab, readMainHotUpdateScope, restoreProjectIdentity, withRestoredProjectIdentity, activeProjectHistory, projectHistorySnapshot, projectFingerprint, captureProjectCheckpoint, captureMainHotUpdateTabs, restoreMainHotUpdateTabs, readRestoredMainHotUpdateSnapshot, readRestoredMainHotUpdateFailure, captureDeferredPluginBaseline, markProjectClean, refreshProjectDirty, scheduleProjectDirtyCheck, notifySystemHistory, recordProjectHistory, undoProjectHistory, redoProjectHistory, captureActiveProjectTab, captureProjectScope, captureLanOwnerProjection, mountProjectTab, createProjectTab, switchProjectTab, prepareApplicationClose, closeProjectTab, renderProjectTabs, projectDirtyTimers});
+module.exports=Object.freeze({configure, blankProjectTab, activeProjectTab, readMainHotUpdateScope, restoreProjectIdentity, withRestoredProjectIdentity, activeProjectHistory, projectHistorySnapshot, projectFingerprint, captureProjectCheckpoint, captureMainHotUpdateTabs, restoreMainHotUpdateTabs, readRestoredMainHotUpdateSnapshot, readRestoredMainHotUpdateFailure, captureDeferredPluginBaseline, markProjectClean, refreshProjectDirty, scheduleProjectDirtyCheck, notifySystemHistory, recordProjectHistory, undoProjectHistory, redoProjectHistory, captureActiveProjectTab, captureProjectScope, enableNativeOwnerProjection, captureLanOwnerProjection, mountProjectTab, createProjectTab, switchProjectTab, prepareApplicationClose, closeProjectTab, renderProjectTabs, projectDirtyTimers});

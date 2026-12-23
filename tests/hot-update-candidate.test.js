@@ -173,14 +173,14 @@ test('durable visibility product phases keep body/staged closed until final deli
  const source=fs.readFileSync(path.join(__dirname,'../src/app/modules/main-hot-update-entry.js'),'utf8');
  const previousOwner={pluginId:'fixture',ownerId:'main',projectId:'p',tabId:'t',activityId:'act',sessionId:'old',documentGeneration:'g1',version:'1'},owner={...previousOwner,version:'2',sessionId:'new',documentGeneration:'g2'};
  const descriptor={kind:'main-workspace',phase:'restore',publicationProtocol:'private-ack-v1',visibilityProtocol:'durable-ui-v1',ticket:'ticket',owner,previousOwner,pending:{version:'2',packageDigest:'a'.repeat(64)},checkpoint:{owner:previousOwner,digest:'b'.repeat(64),receipt:'checkpoint',leaseId:'lease',snapshot:{activeTabId:'t',activityId:'act',tabs:[{id:'t',projectId:'p',artifactRevision:1,pluginState:{fixture:{}}}]}}};
- for(const failStartup of [false,true]){
+ for(const {failStartup,failProjection} of [{failStartup:false,failProjection:false},{failStartup:true,failProjection:false},{failStartup:false,failProjection:true}]){
   const app={projectTabs:descriptor.checkpoint.snapshot.tabs,activeProjectTabId:'t'},body={inert:false};
-  let current=descriptor,privateMarker=false,finalMarker=false,visibility=false,finalized=false,reveal=false,delivered=false,localStaged=false,verifyOk=true,visibilityOk=false,finalizationOk=false,callbacks,prepares=0,finishes=0,startups=0;
+  let current=descriptor,privateMarker=false,finalMarker=false,visibility=false,finalized=false,reveal=false,delivered=false,localStaged=false,verifyOk=true,visibilityOk=false,finalizationOk=false,callbacks,prepares=0,finishes=0,startups=0,projectionCalls=0;
   const bridge={getMainHotUpdateBootstrap:async()=>descriptor,currentMainHotUpdateCandidate:()=>current,isMainHotUpdatePrivateMarker:()=>privateMarker,isMainHotUpdatePublished:()=>finalMarker,
    isMainHotUpdateVisibilityAuthorized:()=>visibility,isMainHotUpdateUiFinalized:()=>finalized,isMainHotUpdateUiRevealed:()=>reveal,isMainHotUpdateUiDelivered:()=>delivered,
    configureMainHotUpdateCandidate:(...args)=>callbacks=args,reportMainHotUpdateReady:async()=>true};
-  const mod={exports:{}};
-  vm.runInNewContext(source,{module:mod,window:{DKDSTauriMainHotUpdateHost:bridge},document:{body},require:id=>id==='./context'?{state:app}:{restoreMainHotUpdateTabs:()=>true}});
+  const mod={exports:{}},baseUrl='http://tauri.localhost/src/index.html?dkdsNativeOwner=1',location={href:baseUrl+'&dkdsMainHot=exact-ticket'};
+  vm.runInNewContext(source,{module:mod,window:{DKDSTauriMainHotUpdateHost:bridge,location},URL,document:{body},require:id=>id==='./context'?{state:app}:{restoreMainHotUpdateTabs:()=>true,enableNativeOwnerProjection:()=>{projectionCalls++;assert.equal(delivered,true);assert.equal(location.href,baseUrl);assert.equal(body.inert,true);return !failProjection;}}});
   const candidate=await mod.exports.begin();const closed=()=>{assert.equal(candidate.staged(),true);assert.equal(app.mainHotUpdateStaged,true);assert.equal(body.inert,true);assert.throws(()=>candidate.assertWritable(),/not the published owner/);};
   const ctl={staged:()=>localStaged,prepareConnectionPublication:()=>{closed();return true;},verifyPrivatePublication:()=>{closed();return verifyOk;},
    prepareVisibilityPublication:()=>{closed();assert.equal(candidate.host.isHotUpdateVisibilityMarker(),true);prepares++;return visibilityOk;},
@@ -189,15 +189,17 @@ test('durable visibility product phases keep body/staged closed until final deli
   candidate.host.registerHotUpdateCandidate(ctl);candidate.host.releaseHotUpdateCandidate();candidate.afterPublished(()=>{startups++;assert.equal(reveal,true);assert.equal(body.inert,true);if(failStartup)throw Error('actual startup failure');});
   const [,published,privatelyPrepared,onVisibility]=callbacks;assert.equal(callbacks.length,4);
   closed();assert.equal(onVisibility(),false);privateMarker=true;assert.equal(privatelyPrepared(),true);privateMarker=false;closed();
-  finalMarker=true;verifyOk=false;assert.equal(published(),false);closed();verifyOk=true;assert.equal(published(),true);closed();assert.equal(onVisibility(),false);
+  location.href=baseUrl;finalMarker=true;verifyOk=false;assert.equal(published(),false);closed();verifyOk=true;assert.equal(published(),true);closed();assert.equal(onVisibility(),false);
   visibility=true;current={...descriptor,owner:{...owner,documentGeneration:'stale'}};assert.equal(onVisibility(),false);current=descriptor;assert.equal(onVisibility(),false);closed();
   visibilityOk=true;assert.equal(onVisibility(),true);assert.equal(onVisibility(),true);assert.equal(prepares,3);closed();assert.equal(startups,0);
   finalized=true;assert.equal(onVisibility(),false);closed();finalizationOk=true;assert.equal(onVisibility(),true);assert.equal(onVisibility(),true);assert.equal(finishes,3);closed();assert.equal(startups,0);
   // Forged terminal marker cannot skip the actual delivery callback.
   delivered=true;assert.equal(onVisibility(),false);delivered=false;closed();
-  reveal=true;assert.equal(onVisibility(),!failStartup);assert.equal(startups,1);assert.equal(body.inert,true);
+  reveal=true;assert.equal(onVisibility(),!failStartup);assert.equal(startups,1);assert.equal(body.inert,true);assert.equal(projectionCalls,0);
   if(failStartup){closed();delivered=true;assert.equal(onVisibility(),false);assert.equal(startups,1);}
-  else{assert.equal(onVisibility(),true);assert.equal(startups,1);assert.equal(body.inert,true);delivered=true;assert.equal(onVisibility(),true);assert.equal(onVisibility(),true);assert.equal(body.inert,false);assert.equal(startups,1);assert.doesNotThrow(()=>candidate.assertWritable());reveal=false;assert.equal(onVisibility(),false);closed();}
+  else{assert.equal(onVisibility(),true);assert.equal(startups,1);assert.equal(body.inert,true);assert.equal(projectionCalls,0);delivered=true;assert.equal(onVisibility(),!failProjection);
+   if(failProjection){closed();assert.equal(projectionCalls,1);assert.equal(onVisibility(),false);}
+   else{assert.equal(onVisibility(),true);assert.equal(body.inert,false);assert.equal(startups,1);assert.equal(projectionCalls,1);assert.doesNotThrow(()=>candidate.assertWritable());reveal=false;assert.equal(onVisibility(),false);closed();}}
  }
  // Missing or unrecognized authenticated visibility protocol cannot fall back.
  const mod={exports:{}},body={inert:false},bad={...descriptor,visibilityProtocol:'unknown'};

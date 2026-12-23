@@ -1,6 +1,7 @@
 param([Parameter(Mandatory=$true)][int]$ProcessId,[Parameter(Mandatory=$true)][string]$Exe)
 $ErrorActionPreference='Stop'
 if($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted'){throw 'Hosted disposable product modal witness only'}
+Write-Output 'Native approval witness process started'
 $actual=Get-Process -Id $ProcessId -ErrorAction Stop
 if([IO.Path]::GetFullPath($actual.Path) -ne [IO.Path]::GetFullPath($Exe)-or [IO.Path]::GetFileName($Exe) -ne 'dkds-tauri-desktop.exe'){throw 'Actual disposable executable identity mismatch'}
 Add-Type -TypeDefinition @'
@@ -22,10 +23,14 @@ public static class ExactProductApproval {
  [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
  [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
  [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern bool PostMessage(IntPtr h,uint msg,IntPtr wp,IntPtr lp);
+ public static string Describe(int pid){
+ var found=new List<string>();EnumWindows((h,p)=>{uint actual;GetWindowThreadProcessId(h,out actual);
+ if(actual==(uint)pid&&IsWindowVisible(h))found.Add(Text(h,true)+":"+String.Join("-",Array.ConvertAll(Text(h,false).ToCharArray(),c=>((int)c).ToString("x4"))));return true;},IntPtr.Zero);
+ return String.Join(";",found.ToArray());}
  static string Text(IntPtr h,bool cls){var s=new StringBuilder(512);if(cls)GetClassName(h,s,s.Capacity);else GetWindowText(h,s,s.Capacity);return s.ToString();}
  public static bool Approve(int pid){
   var hits=new List<IntPtr>();EnumWindows((h,p)=>{uint actual;GetWindowThreadProcessId(h,out actual);
-    if(actual==(uint)pid&&IsWindowVisible(h)&&Text(h,true)=="#32770"&&Text(h,false)=="安装官方 DKTS 插件更新")hits.Add(h);return true;},IntPtr.Zero);
+    if(actual==(uint)pid&&IsWindowVisible(h)&&Text(h,true)=="#32770"&&Text(h,false)=="\u5b89\u88c5\u5b98\u65b9 DKTS \u63d2\u4ef6\u66f4\u65b0")hits.Add(h);return true;},IntPtr.Zero);
   if(hits.Count==0)return false;if(hits.Count!=1)throw new Exception("Ambiguous signed product native dialog");
   var dialog=hits[0];var owner=GetWindow(dialog,4);uint ownerPid;GetWindowThreadProcessId(owner,out ownerPid);
   if(owner==IntPtr.Zero||ownerPid!=(uint)pid||!IsWindowVisible(owner))throw new Exception("Native product dialog owner mismatch");
@@ -37,10 +42,11 @@ public static class ExactProductApproval {
  }
 }
 '@
+Write-Output 'Native approval witness executable identity confirmed and compiled'
 $deadline=[DateTime]::UtcNow.AddSeconds(95)
 do {
   if(-not (Get-Process -Id $ProcessId -ErrorAction SilentlyContinue)){throw 'Actual product process exited before native approval dialog'}
   if([ExactProductApproval]::Approve($ProcessId)){Write-Output 'PASS actual exact owned signed product native approval dialog';exit 0}
   Start-Sleep -Milliseconds 150
 } while([DateTime]::UtcNow -lt $deadline)
-throw 'Actual native product approval dialog timed out'
+throw ('Actual native product approval dialog timed out; visible owned windows: '+[ExactProductApproval]::Describe($ProcessId))

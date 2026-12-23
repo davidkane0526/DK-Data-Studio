@@ -1,6 +1,6 @@
 'use strict';
 const {state}=require('./context');
-const {restoreMainHotUpdateTabs,readRestoredMainHotUpdateSnapshot,readRestoredMainHotUpdateFailure}=require('./project-tabs-history');
+const {restoreMainHotUpdateTabs,readRestoredMainHotUpdateSnapshot,readRestoredMainHotUpdateFailure,enableNativeOwnerProjection}=require('./project-tabs-history');
 const ownerKeys=['pluginId','ownerId','projectId','tabId','activityId','sessionId','documentGeneration','version'];
 const same=(a,b)=>!!a&&!!b&&ownerKeys.every(k=>typeof a[k]==='string'&&a[k]&&a[k]===b[k]);
 const digest=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
@@ -23,6 +23,10 @@ async function begin(){
   return current?.ticket===descriptor.ticket&&current.phase===descriptor.phase&&current.publicationProtocol===descriptor.publicationProtocol&&current.visibilityProtocol===descriptor.visibilityProtocol&&current.rollbackOfTicket===descriptor.rollbackOfTicket&&same(current.owner,descriptor.owner)&&same(current.previousOwner,descriptor.previousOwner)&&current.pending?.packageDigest===descriptor.pending.packageDigest&&current.checkpoint?.digest===descriptor.checkpoint.digest&&current.checkpoint?.oldPackageDigest===descriptor.checkpoint.oldPackageDigest&&current.checkpoint?.receipt===descriptor.checkpoint.receipt&&current.checkpoint?.leaseId===descriptor.checkpoint.leaseId&&current.connectionLeaseId===descriptor.connectionLeaseId&&current.connectivityLeaseId===descriptor.connectivityLeaseId;
  };
  if(!authorized())throw Error('Main hot-update native document not authenticated.');
+ // Classify only the authenticated product route; this grants nothing on the
+ // dual-query candidate. The projection itself requires the exact base URL
+ // and the native one-use key after terminal delivery.
+ const nativeOwnerProjectionExpected=visibilityProtocol&&bridge===window.DKDSTauriMainHotUpdateHost&&(()=>{try{const url=new URL(window.location?.href);return url.origin==='http://tauri.localhost'&&url.pathname==='/src/index.html'&&url.searchParams.getAll('dkdsNativeOwner').length===1&&url.searchParams.get('dkdsNativeOwner')==='1';}catch{return false;}})();
  document.body.inert=true;state.mainHotUpdateStaged=true;
  if(!restoreMainHotUpdateTabs(snapshot,authorized))throw Error('Main hot-update snapshot restore refused.');
  const basicReceipt={ticket:descriptor.ticket,owner:descriptor.owner,checkpointReceipt:descriptor.checkpoint.receipt,workspaceDigest:descriptor.checkpoint.digest,packageDigest:descriptor.pending.packageDigest};
@@ -32,7 +36,7 @@ async function begin(){
   return Object.freeze({preview:true});
  }
  if(typeof bridge.configureMainHotUpdateCandidate!=='function'||typeof bridge.reportMainHotUpdateReady!=='function'||typeof bridge.isMainHotUpdatePublished!=='function'||privateProtocol&&typeof bridge.isMainHotUpdatePrivateMarker!=='function'||visibilityProtocol&&['isMainHotUpdateVisibilityAuthorized','isMainHotUpdateUiFinalized','isMainHotUpdateUiRevealed','isMainHotUpdateUiDelivered'].some(key=>typeof bridge[key]!=='function'))throw Error('Main hot-update publication transport unavailable.');
- let controller=null,localApproved=false,nativeReleased=false,nativeEverPublished=false,after=null,afterFailed=false,privateCallActive=false,privatePrepared=false,visibilityCallActive=false,visibilityFinalizationCallActive=false,visibilityPrepared=false,visibilityFinalized=false,deliverySucceeded=false,authorityRevoked=false;
+ let controller=null,localApproved=false,nativeReleased=false,nativeEverPublished=false,after=null,afterFailed=false,privateCallActive=false,privatePrepared=false,visibilityCallActive=false,visibilityFinalizationCallActive=false,visibilityPrepared=false,visibilityFinalized=false,deliverySucceeded=false,authorityRevoked=false,lanProjectionEnabled=false;
  const nativePublished=()=>{try{return authorized()&&bridge.isMainHotUpdatePublished()===true;}catch{return false;}};
  const nativePrivateMarker=()=>{try{return privateProtocol&&authorized()&&!nativePublished()&&bridge.isMainHotUpdatePrivateMarker()===true;}catch{return false;}};
  const visibilityMarkersConsistent=()=>{try{if(!visibilityProtocol||!authorized())return false;const visible=bridge.isMainHotUpdateVisibilityAuthorized()===true,finalized=bridge.isMainHotUpdateUiFinalized()===true,reveal=bridge.isMainHotUpdateUiRevealed()===true,delivered=bridge.isMainHotUpdateUiDelivered()===true;return (!finalized||visible)&&(!reveal||finalized)&&(!delivered||reveal);}catch{return false;}};
@@ -90,6 +94,13 @@ async function begin(){
    // Acknowledge only the already-successful delivery; no repeated plugin
    // hook or startup. Native has durably recorded the actual receipt.
    if(!deliverySucceeded||!nativeReleased||!nativeLive())return false;
+   // Native normalized the exact owner URL before visibility. Only the final
+   // authenticated delivery callback may install its read-only LAN projection.
+   if(nativeOwnerProjectionExpected&&!lanProjectionEnabled){
+    let enabled=false;try{enabled=enableNativeOwnerProjection()===true;}catch{}
+    if(!enabled){afterFailed=true;nativeReleased=false;state.mainHotUpdateStaged=true;document.body.inert=true;return false;}
+    lanProjectionEnabled=true;
+   }
    document.body.inert=false;return true;
   }
   if(nativeReveal()){

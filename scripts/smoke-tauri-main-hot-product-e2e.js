@@ -4,7 +4,9 @@
 const id='com.dkts.keithley-4200',activity='dkts-keithley-4200',bridge=window.DKDSTauriMainHotUpdateHost;
 const invoke=(op,request={})=>window.__TAURI__.core.invoke('main_hot_product_rpc',{op,request});
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
-async function wait(label,fn,ms=45000){const until=Date.now()+ms;let last;while(Date.now()<until){try{const v=await fn();if(v)return v;}catch(e){last=e;}await sleep(150);}throw Error(label+' timed out '+String(last||''));}
+const bounded=async(label,fn,ms=12000)=>{let timer;try{return await Promise.race([Promise.resolve().then(fn),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error(label+' IPC timed out')),ms);})]);}finally{clearTimeout(timer);}};
+const trace=message=>bounded('diagnostic trace',()=>invoke('trace',{message}),3000);
+async function wait(label,fn,ms=45000){const until=Date.now()+ms;let last;while(Date.now()<until){try{const v=await bounded(label,fn,5000);if(v)return v;}catch(e){if(String(e?.message||e).includes(' IPC timed out'))throw e;last=e;}await sleep(150);}throw Error(label+' timed out '+String(last||''));}
 const canonical=v=>v===null||typeof v!=='object'?JSON.stringify(v):Array.isArray(v)?'['+v.map(canonical).join(',')+']':'{'+Object.keys(v).sort().map(k=>JSON.stringify(k)+':'+canonical(v[k])).join(',')+'}';
 const equal=(a,b)=>canonical(a)===canonical(b);
 const assert=(ok,label)=>{if(!ok)throw Error(label);};
@@ -63,11 +65,15 @@ try{
    await recovery('current imported project before native lease');
    const selectedView=seeded[1],scope={projectId:selectedView.projectId,tabId:selectedView.tabId,activityId:activity,pendingVersion:proof.pendingVersion,packageDigest:proof.packageDigest};
    const sessionId=null;
+   await trace('before native LAN document witness');
    const lanOwner=await wait('actual native sharing COM owner',()=>invoke('lan-owner'));assert(typeof lanOwner==='string'&&/^[a-f0-9]{32}$/.test(lanOwner),'Native sharing owner witness missing');
+   await trace('native LAN document witness obtained');
    sessionStorage.setItem('dkds-signed-main-proof-snapshot',JSON.stringify({seeded,before,tabs,sessionId,lanOwner}));
    const api=window.DKDSTauriPluginStageHost.officialDkts;
-   const checked=await api.check();assert(checked.hotUpdate===true&&checked.installedVersion==='0.8.264'&&checked.version===proof.pendingVersion&&checked.sha256===proof.packageDigest,'Actual full-catalog product hot capability missing');
-   const installed=await api.install({version:checked.version,sha256:checked.sha256});
+   await trace('before official signed Check');
+   const checked=await bounded('official signed Check',()=>api.check(),25000);await trace('official Check result: '+JSON.stringify({hotUpdate:checked?.hotUpdate===true,installedVersion:checked?.installedVersion||null,version:checked?.version||null}));assert(checked.hotUpdate===true&&checked.installedVersion==='0.8.264'&&checked.version===proof.pendingVersion&&checked.sha256===proof.packageDigest,'Actual full-catalog product hot capability missing');
+   await trace('before official signed Install');
+   const installed=await bounded('official signed Install',()=>api.install({version:checked.version,sha256:checked.sha256}),120000);await trace('official Install returned: '+JSON.stringify({hotPending:installed?.hotPending===true,requiresRestart:installed?.requiresRestart===true,pendingVersion:installed?.pendingVersion||null}));
    assert(installed.hotPending===true&&installed.requiresRestart===false&&installed.pendingVersion===proof.pendingVersion,'Actual signed product stage did not admit hot update');
    return;
  }
@@ -106,6 +112,6 @@ try{
  await wait('actual native visible publication status',async()=>{const result=await window.DKDSTauriPluginStageHost.officialDkts.check();return result.hotState==='applied'&&result.installedVersion===version;});
  await invoke('proof-complete',{workspaceVerified:true,noDeviceOperations:true});
 }catch(error){
- try{await invoke('failure',{message:String(error?.stack||error)});}catch{}
+ console.error('PRODUCT_MAIN_E2E FAILED',String(error?.stack||error));try{await bounded('diagnostic failure',()=>invoke('failure',{message:String(error?.stack||error)}),3000);}catch{}
 }
 })();

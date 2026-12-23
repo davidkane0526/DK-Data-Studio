@@ -272,3 +272,34 @@ test('private currentScope derives independently from actual app mount and kerne
   for(const [kind,value]of savedRegistries){if(value)ctx.registries.set(kind,value);else ctx.registries.delete(kind);}
  }
 });
+
+test('actual restored native owner LAN projection waits for exact normalized base and final delivery, then reuses one key',()=>{
+ const fs=require('node:fs'),vm=require('node:vm'),path=require('node:path');
+ const read=p=>fs.readFileSync(path.join(__dirname,'../'+p),'utf8');
+ const load=(p,globals={})=>{const module={exports:{}};vm.runInNewContext(read(p),{module,...globals});return module.exports;};
+ const projection=load('src/app/modules/lan-owner-projection.js',{TextEncoder}),workspace=load('src/app/modules/main-hot-update-workspace.js');
+ let consumed=0,reads=0;const key='a'.repeat(48);
+ const source={schema:2,artifacts:[{id:'raw',rows:[1,2]}]},before=JSON.stringify(source);
+ const store={revision:()=>1,readOnlyTableIndexPage:()=>{reads++;return {revision:1,total:0,offset:0,nextOffset:null,entries:[]};}};
+ const app={projectTabs:[],projectTabSeq:0,activeProjectTabId:null,artifactStore:null,mainHotUpdateStaged:true};
+ const baseUrl='http://tauri.localhost/src/index.html?dkdsNativeOwner=1',dual=baseUrl+'&dkdsMainHot=exact-ticket';
+ const location={href:dual,protocol:'http:',hostname:'tauri.localhost',pathname:'/src/index.html'};
+ const window={location,DKDSData:{createStore:()=>store,restoreStore:data=>{assert.equal(JSON.stringify(data),before);return store;}},__DKDSConsumeNativeIntake:()=>++consumed===1?key:null};window.top=window;
+ const mod={exports:{}};vm.runInNewContext(read('src/app/modules/project-tabs-history.js'),{module:mod,window,require:id=>id==='./context'?{state:app}:id==='./lan-owner-projection'?projection:id==='./main-hot-update-workspace'?workspace:{},console});
+ const api=mod.exports;
+ assert.equal(typeof window.__DKDSNativeProjectScope,'undefined');assert.equal(consumed,0);assert.equal(api.enableNativeOwnerProjection(),false);
+ const tab={id:'t1',projectId:'p1',title:'one',mainView:{xDomain:null,yDomain:null,mode:'select'},pluginState:{},host:{projectId:'p1'},artifactRevision:1,dataModel:source};
+ assert.equal(api.restoreMainHotUpdateTabs({schema:1,activeTabId:'t1',activityId:'fixture',tabs:[tab]},()=>true),true);
+ assert.equal(consumed,0);assert.equal(api.enableNativeOwnerProjection(),false);
+ location.href=baseUrl;assert.equal(api.enableNativeOwnerProjection(),false,'normalization alone is not delivery');assert.equal(consumed,0);
+ app.mainHotUpdateStaged=false;
+ assert.equal(api.enableNativeOwnerProjection(),true);assert.equal(api.enableNativeOwnerProjection(),true);assert.equal(consumed,1);
+ const mounted=window.__DKDSNativeProjectScope();assert.equal(JSON.stringify(mounted),JSON.stringify({projectId:'p1',tabId:'t1',mount:1}));
+ const request={kind:'project-index',scope:mounted,cursor:{}};
+ assert.equal(window.__DKDSNativeIntakeRead('wrong',request),null);assert.equal(window.__DKDSNativeIntakeRead(key,{...request,scope:{...mounted,mount:0}}),null);
+ const page=window.__DKDSNativeIntakeRead(key,request);assert.equal(page.projectId,'p1');assert.equal(page.total,0);assert.equal(reads,1);assert.equal(JSON.stringify(source),before);
+ location.href=dual;assert.equal(window.__DKDSNativeProjectScope(),null);assert.equal(window.__DKDSNativeIntakeRead(key,request),null);assert.equal(api.enableNativeOwnerProjection(),false);
+ location.href=baseUrl;assert.equal(api.enableNativeOwnerProjection(),true);assert.equal(consumed,1);
+ app.mainHotUpdateStaged=true;assert.equal(window.__DKDSNativeIntakeRead(key,request),null);assert.equal(window.__DKDSNativeProjectScope(),null);
+ app.mainHotUpdateStaged=false;app.activeProjectTabId='not-mounted';assert.equal(window.__DKDSNativeIntakeRead(key,request),null);assert.equal(reads,1);
+});
