@@ -55,6 +55,7 @@ async function startApplication(){
   updateMainModeButtons();
   renderAll();
   initializeLanWebUi();
+  window.electronAPI?.onOfficialDktsHotStatus?.(info=>{if(typeof info?.version==='string'&&['applied','rollback','deferred-active','reconcile-required'].includes(info.state))window.DKDSPlugins?.events?.emit?.('plugin:official-hot-status',{version:info.version,state:info.state});});
   window.electronAPI?.onPluginLanUpdate?.(info=>{
     setStatus(`插件 ${info?.name||info?.id||''} v${info?.version||'?'} 已通过局域网接收；重启软件后启用新版本。`);
   });

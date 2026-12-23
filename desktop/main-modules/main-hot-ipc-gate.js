@@ -4,7 +4,7 @@
 // is unchanged. A staged renderer gets only an audited immutable read set;
 // the private handshake itself is installed on the raw IPC separately.
 const STAGED_READS=new Set(['plugins:listExternal','plugins:listOverrides','plugins:readBuiltinScript','windows:listPluginWindows','system:getAppearanceTheme','system:getRuntimeStatus','system:getDevToolsState']);
-function create({ipcMain,mode,stagedExternalPackages,stagedPluginWindows}){
+function create({ipcMain,mode,stagedExternalPackages,stagedOverridePackages,stagedPluginWindows}){
  const wrappers=new Map(),inflight=new Map();let resourceEpoch=0;
  const kind=channel=>channel.startsWith('tcp:')?'tcpOperations':channel.startsWith('smb:')?'smbOperations':channel.startsWith('mcp:')?'mcpRequests':channel.startsWith('agent:')?'aiRequests':channel.startsWith('lanweb:')?'other':null;
  function tracked(channel,invoke){const k=kind(channel);if(!k)return invoke();resourceEpoch++;inflight.set(k,(inflight.get(k)||0)+1);try{const value=invoke();if(value&&typeof value.then==='function')return Promise.resolve(value).finally(()=>inflight.set(k,inflight.get(k)-1));inflight.set(k,inflight.get(k)-1);return value;}catch(error){inflight.set(k,inflight.get(k)-1);throw error;}}
@@ -14,6 +14,7 @@ function create({ipcMain,mode,stagedExternalPackages,stagedPluginWindows}){
   if(state==='ordinary'||state==='live')return tracked(channel,invoke);
   if(state==='staged'&&STAGED_READS.has(channel)){
    if(channel==='plugins:listExternal')return stagedExternalPackages(event);
+   if(channel==='plugins:listOverrides'&&stagedOverridePackages)return stagedOverridePackages(event,invoke);
    if(channel==='windows:listPluginWindows'&&stagedPluginWindows)return stagedPluginWindows(event);
    return invoke();
   }

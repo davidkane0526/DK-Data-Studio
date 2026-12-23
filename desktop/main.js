@@ -1,7 +1,8 @@
 const { app, BrowserWindow, dialog, ipcMain:rawIpcMain, clipboard, Menu, shell, nativeTheme, session, screen } = require('electron');
 const { safeStorage } = require('electron');
-let mainHotProduct=null,tcpIpcRuntime=null;
-const ipcMain=require('./main-modules/main-hot-ipc-gate').create({ipcMain:rawIpcMain,mode:event=>mainHotProduct?.mode(event)||'ordinary',stagedExternalPackages:event=>mainHotProduct.external(event),stagedPluginWindows:event=>listPluginWindows(app.getAppPath(),mainHotProduct.external(event).packages,installedPluginOverridePackages()).map(spec=>({pluginId:spec.pluginId,mode:spec.mode||'dedicated',version:spec.version,revision:spec.revision,activity:spec.activity,title:spec.title,prewarm:spec.prewarm,reuse:spec.reuse,persistence:spec.persistence,artifactHydration:spec.artifactHydration}))});
+let mainHotProduct=null,tcpIpcRuntime=null,startProductionServices=()=>{};
+const hotBindings=require('./main-modules/main-hot-product-bindings');
+const ipcMain=hotBindings.createGate({ipcMain:rawIpcMain,get:()=>mainHotProduct,listWindows:(ext,ov)=>listPluginWindows(app.getAppPath(),ext,ov),installedOverrides:()=>installedPluginOverridePackages()});
 const { LanUpdateClient } = require('./update-client');
 const {installOnlineUpdateIpc}=require('./main-modules/online-update-ipc');
 const {decodeTextBuffer}=require('./main-modules/text-buffer-decoder');
@@ -168,12 +169,11 @@ function createWindow() {
     shutdownRuntime.requestQuit('primary-window-close');
   });
   win.on('closed',()=>{ if(primaryWindow===win) primaryWindow=null; });
-  if(mainHotProduct)mainHotProduct.loadWindow(win);
-  else win.loadFile(path.join(APP_ROOT, 'src', 'index.html'),visualClosureRuntime.loadFileOptions());
+  hotBindings.loadWindow(mainHotProduct,win,startProductionServices,dialog,()=>win.loadFile(path.join(APP_ROOT,'src','index.html'),visualClosureRuntime.loadFileOptions()));
   return win;
 }
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
   require('./main-modules/interface-layout-runtime').installInterfaceLayout({ipcMain,primary:()=>primaryWindow,auxiliaryBootstrap,BrowserWindow});
   nativeSaveRuntime.installRendererDownloadGuard();
   enforcePackagedExpiry();
@@ -320,8 +320,7 @@ app.whenReady().then(() => {
     return auxiliaryWindowRuntime.syncPluginActivityWindows(ownerId,payload,currentPluginPackage);
   });
   // Exact native hot-owner reply guard.
-  rawIpcMain.on('windows:activityHotOwnerReply',(event,payload={})=>{if(mainHotProduct?.ownerReply(event,payload)!==true)auxiliaryWindowRuntime.hotOwner.reply(event,payload);});
-  require('./main-modules/main-hot-product-adapter').bindRaw(rawIpcMain,()=>mainHotProduct);
+  hotBindings.bind({rawIpcMain,ipcMain,get:()=>mainHotProduct,auxiliaryOwner:(e,p)=>auxiliaryWindowRuntime.hotOwner.reply(e,p)});
   ipcMain.on('windows:activityReady', (event,payload={}) => {
     markAuxiliaryWindowReady(BrowserWindow.fromWebContents(event.sender),payload);
   });
@@ -749,9 +748,8 @@ app.whenReady().then(() => {
   });
 
   lanUpdater = new LanUpdateClient({ app, BrowserWindow, installPluginPackage:installLanPluginPackage });
-  if(!mainHotProduct)lanUpdater.start();
   lanWebServer = new LanWebServer({ app, BrowserWindow });
-  if (!mainHotProduct&&lanWebServer.getSettings().enabled) lanWebServer.start(false).catch(err => console.error('LAN web server:', err));
+  startProductionServices=await hotBindings.start(hotEnvironment(),{lanUpdater,lanWebServer,defaultSession:session.defaultSession,loadOrdinary:win=>win.loadFile(path.join(APP_ROOT,'src','index.html'),visualClosureRuntime.loadFileOptions())});
 
   createWindow();
   app.on('activate', () => {
@@ -765,4 +763,5 @@ app.on('window-all-closed', () => {
 
 app.on('before-quit', event => shutdownRuntime.beforeQuit(event));
 
-module.exports=require('./main-modules/main-hot-product-adapter').offlineEntry({app,appRoot:APP_ROOT,BrowserWindow,rawIpcMain,ipcMain,primary:()=>primaryWindow,lookupExternal:id=>installedExternalPluginPackages().find(p=>p.manifest?.id===id),listExternal:readInstalledExternalPlugins,planFor:pluginInstallPlan,commit:commitPluginInstall,tcp:()=>tcpIpcRuntime,mcp:()=>mcpServer,pendingMcpRequests,pendingCapabilityInvocations,get:()=>mainHotProduct,set:value=>{mainHotProduct=value;}});
+function hotEnvironment(){return {app,appRoot:APP_ROOT,productAppId:APP_ID,BrowserWindow,rawIpcMain,ipcMain,primary:()=>primaryWindow,packageRuntime:pluginPackageRuntime,lookupExternal:id=>installedExternalPluginPackages().find(p=>p.manifest?.id===id),listExternal:readInstalledExternalPlugins,planFor:pluginInstallPlan,commit:commitPluginInstall,tcp:()=>tcpIpcRuntime,mcp:()=>mcpServer,pendingMcpRequests,pendingCapabilityInvocations,get:()=>mainHotProduct,set:value=>{mainHotProduct=value;}};}
+module.exports=hotBindings.offlineEntry(hotEnvironment());

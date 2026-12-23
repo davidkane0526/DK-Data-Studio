@@ -1,0 +1,142 @@
+'use strict';
+// Native packaged official DKTS host. All packages come from signed immutable
+// archive selection; the legacy file is preserved, never used to certify hot
+// authority. Actual connected scope is admitted separately after native proof.
+const path=require('node:path'),crypto=require('node:crypto');
+const {pathToFileURL,fileURLToPath}=require('node:url');
+const {load:loadSeal}=require('./official-dkts-product-seal');
+const {acquire}=require('./official-selector-process-lock');
+const {create:makeChannel}=require('./official-dkts-plugin-channel');
+const {create:chooseSelection,ID}=require('./official-dkts-startup-selection');
+const {create:makePublication,createStartup,verifyCheckpoint}=require('./official-dkts-main-publication');
+const {create:makeOwner,sameOwner}=require('./auxiliary-hot-owner-transport');
+const {create:makeRegistry}=require('./auxiliary-hot-durable-registry');
+const {create:makeMain}=require('./main-hot-update-native');
+const {generation,exposed}=require('./plugin-hot-runtime');
+const {readValidatedPluginPackageBytes:readPackage}=require('../plugin-package-reader');
+const {resolvePluginWindow}=require('../plugin-window-manager');
+const ACTIVITY='dkts-keithley-4200';
+const counts=['tcpSessions','tcpOperations','smbOperations','mcpServers','mcpClients','mcpRequests','aiRequests','other'];
+const idle=row=>row&&Number.isSafeInteger(row.resourceEpoch)&&counts.every(k=>row.counts?.[k]===0);
+const targetTransient=new Set(['RECOVERY_LOADING','RECOVERY_WRITE_PENDING','RECOVERY_JOURNAL_PENDING','INSTRUMENT_UI_BUSY','RUNTIME_BUSY']);
+async function create({app,appRoot,productAppId,BrowserWindow,primary,packageRuntime,resourceSnapshot,hasOtherWindows,defaultSession,loadOrdinary}){
+ let seal;try{seal=loadSeal({app,appRoot,productAppId,readPackage,readBuiltinPlugin:packageRuntime.readBuiltinPluginPackage});}catch(error){return {unavailable:true,reason:String(error.message||error)};}
+ if(!seal)return null;
+ const baselineWindow=resolvePluginWindow(appRoot,ACTIVITY,[],[]);
+ const compatibleTop=pkg=>{const w=resolvePluginWindow(appRoot,ACTIVITY,[],[pkg]);return !!baselineWindow&&!!w&&w.pluginId===ID&&w.activity===ACTIVITY&&w.version===pkg.manifest.version&&['mode','persistence','artifactHydration','prewarm','reuse'].every(k=>w[k]===baselineWindow[k]);};
+ const lease=await acquire(app.getPath('userData'));
+ let channel,selection;
+ try{
+  channel=makeChannel({...seal,directory:path.join(app.getPath('userData'),'official-dkts-verified-selector-v1'),readPackage,compatibleTop,verifyCheckpoint,readOnly:!lease?.held(),proveExclusiveNativeProcess:()=>lease?.held()===true});
+  selection=chooseSelection({baselineVersion:seal.baselineVersion,signedSelection:channel.selected(),legacy:packageRuntime.readOfficialLegacyOverride(),readPackage,writer:channel.writer===true});
+ }catch(error){await lease?.close().catch(()=>{});return {unavailable:true,reason:String(error.message||error)};}
+ packageRuntime.configureOfficialSelection(selection);
+ const startup=selection.writer&&channel.recover().state==='recovery-required'?createStartup({channel,readPackage,verifyNative}):null;
+ // If a newer legacy runtime is active, never overwrite it or replay an
+ // incompatible signed checkpoint into its ordinary workspace.
+ const blockedRecovery=selection.writer!==true&&channel.selected().recoveryRequired===true;
+ let active=null,transport=null,ownerRegistry=null,pending=null,retry=null,scheduled=null,inProgress=false,startupResult=null,lastOutcome=null,bootstrap=null,connectivityWitness=null;
+ const entry=path.join(appRoot,'src','index.html'),preload=path.join(appRoot,'desktop','preload.js'),expected=pathToFileURL(entry);
+ function verifyNative(phase,c){return c?.authorization===phase&&lease?.held()===true;}
+ function exactMain(event){
+  const win=primary(),wc=win?.webContents;try{const u=new URL(event?.senderFrame?.url);return !!wc&&!win.isDestroyed()&&event.sender===wc&&event.senderFrame===wc.mainFrame&&u.protocol===expected.protocol&&u.host===expected.host&&u.pathname===expected.pathname;}catch{return false;}
+ }
+ function currentScope(event,scope){return exactMain(event)&&scope?.pluginId===ID&&scope.activityId===ACTIVITY&&scope.version===selection.current().manifest.version&&typeof scope.tabId==='string'&&typeof scope.projectId==='string'&&scope.tabId&&scope.projectId&&['ordinary','live'].includes(mode(event));}
+ function mode(event){return active?.requestMode(event)||(startup&&event?.sender===primary()?.webContents?'denied':'ordinary');}
+ function rawCandidate(event){const next=active?.stagedExternal(event);if(!next||next.manifest.id!==ID)throw Error('Exact staged official archive unavailable.');return next;}
+ function overrides(event){const next=rawCandidate(event),rows=packageRuntime.readInstalledPluginOverrides();return {...rows,packages:[...rows.packages.filter(p=>p.manifest?.id!==ID),next]};}
+ function external(){return packageRuntime.readInstalledExternalPlugins();}
+ const supported=()=>selection.writer&&lease?.held()===true&&!blockedRecovery;
+ const scopeCopy=s=>({pluginId:ID,version:s.version,activityId:ACTIVITY,tabId:s.tabId,projectId:s.projectId});
+ const registry=()=>makeRegistry({directory:path.join(app.getPath('userData'),'official-dkts-native-owner-v1',crypto.randomUUID())});
+ function dispatchWitness(_win,method,owner){
+  const state=resourceSnapshot();if(!idle(state))return null;
+  if(method==='prepare')connectivityWitness={schema:1,owner,provider:{pluginId:'builtin.connectivity-center',version:'1.2.12'},leaseId:crypto.randomUUID(),resourceEpoch:state.resourceEpoch,counts:state.counts};
+  if(!connectivityWitness||state.resourceEpoch!==connectivityWitness.resourceEpoch)return null;
+  return {connectivity:connectivityWitness,allowRelease:['prepare','release'].includes(method)};
+ }
+ function nativeMain(win,publicationHooks){
+  return makeMain({BrowserWindow,mainWindow:win,entry,preload,appRoot,ownerTransport:transport,registry:ownerRegistry,allowSynthetic:m=>m.id===ID,timeoutMs:20000,publicationHooks,
+   commitSelection:({pkg,packageDigest})=>generation(pkg)===packageDigest&&selection.publish(pkg,channel.selected())===true});
+ }
+ async function applyPending(){
+  if(inProgress||!pending||!supported()||startup&&startupResult?.state!=='recovered')return {state:'pending',reason:'official-native-owner-unavailable'};
+  if(hasOtherWindows()||!idle(resourceSnapshot()))return {state:'deferred-active',reason:'native-resources-busy'};
+  const win=primary();if(!win||win.isDestroyed()||win.webContents.mainFrame!==pending.frame||selection.current().manifest.version!==pending.scope.version)return {state:'deferred-active',reason:'project-document-changed'};
+  const job=pending;inProgress=true;
+  try{
+   if(!retry){
+    ownerRegistry=registry();const old=ownerRegistry.stagePackage(selection.current()),next=ownerRegistry.stagePackage(job.staged.pkg);
+    if(old.packageDigest!==generation(selection.current())||next.packageDigest!==generation(job.staged.pkg))throw Error('Native signed package generation mismatch.');
+    bootstrap={ownerWebContentsId:win.webContents.id,projectTabId:job.scope.tabId,project:{host:{projectId:job.scope.projectId}},activityId:ACTIVITY,pluginWindow:{pluginId:ID,version:job.scope.version}};
+    transport=makeOwner({bootstrapFor:w=>w===win?bootstrap:null,isReady:w=>w===win,expectedUrl:expected.href,timeoutMs:12000,dispatchWitness});
+    const owner=transport.owner(win);if(!owner||!ownerRegistry.initialize(owner,old.packageDigest))throw Error('Exact native source owner unavailable.');
+    const publication=makePublication({channel,staged:job.staged,oldPackage:old.package,verifyNative});active=nativeMain(win,publication);
+    retry={owner,oldDigest:old.packageDigest,next:{version:job.staged.revision.version,packageDigest:next.packageDigest}};
+   }
+   const result=await active.apply(retry.owner,retry.next,retry.oldDigest);
+   if(result.state==='applied'||result.state==='rollback'){pending=null;retry=null;}
+   else if(result.state==='reconcile-required'||transport.reserved(win))retry=null;
+   return result;
+  }finally{inProgress=false;}
+ }
+ function schedule(event,job){
+  if(scheduled)return;
+  scheduled=setTimeout(async()=>{scheduled=null;if(pending!==job)return;
+   let result;try{result=await applyPending();}catch(error){result={state:'reconcile-required',reason:String(error.message||error)};}
+   // The old source keeps an active measurement or unsupported resource live.
+   // Retry only exact bounded transient read/recovery reasons; no busy loop.
+   if(result.state==='deferred-active'&&((result.providerId==='builtin.status-monitor'&&result.providerReason==='STATUS_POLL_INFLIGHT'&&result.providerRetryable===true)||(result.targetRetryable===true&&targetTransient.has(result.targetReason)))&&job.attempts++<8){schedule(event,job);return;}
+   const state=['applied','rollback','deferred-active','reconcile-required'].includes(result.state)?result.state:'deferred-active';
+   lastOutcome={version:job.staged.revision.version,state};if(pending===job)job.result={...result,state};
+   const target=primary()?.webContents;if(target&&!target.isDestroyed())try{target.send('plugins:officialDktsHotStatus',{version:job.staged.revision.version,state});}catch{}
+  },Math.min(2000,300+(job.attempts||0)*200));
+ }
+ async function request(event,input){
+  const scope=input?.scope;if(selection.mode()!=='signed'||!currentScope(event,scope))throw Error('Official DKTS update owner unavailable.');
+  if(!supported()){
+   if(input.operation==='check')return {version:selection.current().manifest.version,installedVersion:selection.current().manifest.version,pendingVersion:'',available:false,hotUpdate:true,deferredReason:'official-writer-unavailable'};
+   throw Error('另一 DKTS 进程正在持有官方更新权限。');
+  }
+  const nativeScope=scopeCopy(scope),frame=event.senderFrame,still=()=>lease?.held()===true&&currentScope(event,nativeScope)&&event.senderFrame===frame&&primary()?.webContents.mainFrame===frame;
+  if(input.operation==='check'){
+   const row=await channel.check(still);return {...row,pendingVersion:pending?.staged.revision.version||'',hotUpdate:true,...(pending?{hotState:inProgress?'applying':pending.result?.state||'staged'}:lastOutcome?{hotState:lastOutcome.state}:{})};
+  }
+  if(input.operation==='install'){
+   if(typeof input.version!=='string'||!/^[a-f0-9]{64}$/.test(input.sha256||'')||inProgress)throw Error('Exact official update request unavailable.');
+   if(pending?.result?.state==='reconcile-required')throw Error('上次插件更新需要恢复确认，现有工程已保留。');
+   if(retry&&pending?.staged.revision.version!==input.version)throw Error('Previous native update awaits reconciliation.');
+   if(!pending||pending.staged.revision.version!==input.version||pending.staged.revision.digest!==input.sha256){
+    const staged=await channel.stage({version:input.version,sha256:input.sha256},still);if(!still())throw Error('Official update source document changed.');
+    pending={scope:nativeScope,frame,staged,attempts:0,result:null};retry=null;
+   }else{
+    const changed=pending.frame!==frame||pending.scope.tabId!==nativeScope.tabId||pending.scope.projectId!==nativeScope.projectId;
+    if(changed&&retry){if(transport?.reserved?.(primary())||channel.recover().state!=='ready'||pending.result?.state!=='deferred-active')throw Error('前次更新仍在恢复确认。');retry=null;}
+    if(!retry){pending.scope=nativeScope;pending.frame=frame;pending.attempts=0;}
+   }
+   schedule(event,pending);return {ok:true,version:pending.staged.revision.version,pendingVersion:pending.staged.revision.version,requiresRestart:false,hotPending:true,installationKind:'official-signed'};
+  }
+  throw Error('Unknown official plugin update operation.');
+ }
+ async function loadWindow(win){
+  if(!startup)return typeof loadOrdinary==='function'?loadOrdinary(win):win.loadFile(entry);
+  ownerRegistry=registry();const old=ownerRegistry.stagePackage(startup.oldPackage),next=ownerRegistry.stagePackage(startup.candidatePackage);
+  if(old.packageDigest!==startup.plan.oldPending.packageDigest||next.packageDigest!==startup.plan.candidatePending.packageDigest||!ownerRegistry.initialize(startup.plan.oldOwner,old.packageDigest))throw Error('Fresh official startup baseline registry unavailable.');
+  transport={owner:()=>null,reserved:()=>false};active=nativeMain(win,startup.hooks);
+  startupResult=await active.restoreStartup(startup.plan);if(startupResult.state!=='recovered')throw Error('Official exact workspace recovery not acknowledged.');return startupResult;
+ }
+ // Scope staged network/file requests to immutable application assets. Ordinary
+ // sessions remain untouched; this host installs the one defaultSession rule.
+ if(defaultSession?.webRequest)defaultSession.webRequest.onBeforeRequest((details,done)=>{
+  let deny=false;try{
+   const win=primary(),wc=win?.webContents;
+   const restricted=!!wc&&!win.isDestroyed()&&['held','staged','denied'].includes(mode({sender:wc,senderFrame:wc.mainFrame}));
+   if(restricted){const u=new URL(details.url);if(u.protocol==='file:'){const file=path.resolve(fileURLToPath(u)),base=path.resolve(appRoot);deny=file!==base&&!file.toLowerCase().startsWith(base.toLowerCase()+path.sep);}else deny=!['data:','blob:','about:'].includes(u.protocol);}
+  }catch{deny=true;}done({cancel:deny});
+ });
+ const protectWindow=win=>{win.webContents.on('will-navigate',event=>{if(!['ordinary','live'].includes(mode({sender:win.webContents,senderFrame:win.webContents.mainFrame})))event.preventDefault();});win.webContents.setWindowOpenHandler(()=>({action:['ordinary','live'].includes(mode({sender:win.webContents,senderFrame:win.webContents.mainFrame}))?'allow':'deny'}));};
+ return Object.freeze({production:true,deferNativeStartup:!!startup,supported,availability:event=>selection.mode()==='signed'&&exactMain(event)&&['ordinary','live'].includes(mode(event)),request,mode,external,overrides,loadWindow,protectWindow,certifyHotSocket:()=>false,credentialFor:()=>null,
+  ownerReply:(e,p)=>transport?.reply?.(e,p),bootstrap:e=>active?.nativeBootstrap(e)||null,previewReady:(e,p)=>active?.previewReady(e,p)||false,ready:(e,p)=>active?.ready(e,p)||false,decisionReply:(e,p)=>active?.decisionReply(e,p)||false,
+  legacyMode:selection.mode(),recoveryPending:blockedRecovery});
+}
+module.exports=Object.freeze({create});

@@ -70,3 +70,12 @@ test('connected private receipts never leave bootstrap, only exact native connec
  ipc.emit('windows:mainHotUpdateConnectionLive',{}, {...base,requestId:'retry',method:'connection-live'});assert.equal(finalized,1);
  ipc.emit('windows:mainHotUpdateRevoked',{},base);assert.equal(targetFacade.isPublished(target),false);
 });
+
+test('actual gated override catalog serves exact staged signed package and never legacy ordinary pointer',()=>{
+ const raw=new EventEmitter(),handlers=new Map();raw.handle=(c,h)=>handlers.set(c,h);let ordinaryReads=0;
+ const api=create({ipcMain:raw,mode:e=>e.mode,stagedExternalPackages:()=>({packages:[]}),stagedOverridePackages:(e,legacy)=>({packages:[{id:'com.dkts.keithley-4200',version:'0.8.265',scope:e.scope}]})});
+ api.handle('plugins:listOverrides',()=>{ordinaryReads++;return {packages:[{id:'com.dkts.keithley-4200',version:'0.8.264'}]};});
+ assert.equal(handlers.get('plugins:listOverrides')({mode:'ordinary'}).packages[0].version,'0.8.264');
+ assert.deepEqual(handlers.get('plugins:listOverrides')({mode:'staged',scope:'candidate'}),{packages:[{id:'com.dkts.keithley-4200',version:'0.8.265',scope:'candidate'}]});
+ assert.equal(ordinaryReads,1);assert.throws(()=>handlers.get('plugins:listOverrides')({mode:'held'}),/no authority/);
+});

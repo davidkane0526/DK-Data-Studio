@@ -17,7 +17,11 @@ const {wirePluginResourceRuntime}=require('./plugin-resource-runtime');
 // under com.dkts.keithley-4200; never revive the old DKDS bundle identity.
 const RETIRED_BUILTIN_PLUGIN_IDS=new Set(['com.dkds.keithley-4200']);
 
+const OFFICIAL_DKTS_ID='com.dkts.keithley-4200';
 function createPluginPackageRuntime({app,BrowserWindow,ipcMain}){
+  let officialSelection=null;
+  function configureOfficialSelection(policy){if(officialSelection||!policy||policy.preserveLegacy!==true||typeof policy.selectedOverride!=='function'||typeof policy.blockUnsigned!=='function')throw Error('Invalid official DKTS native selection.');officialSelection=policy;}
+  function assertUnsignedAllowed(id){if(id===OFFICIAL_DKTS_ID&&officialSelection?.blockUnsigned()===true){const error=Error('此 DKTS 已使用官方签名插件通道。请通过插件检查更新；现有旧包已保留。');error.code='OFFICIAL_DKTS_SIGNED_CHANNEL_REQUIRED';throw error;}}
   const resources=ipcMain?wirePluginResourceRuntime({app,ipcMain,getPackage:currentPluginPackage}):null;
   function externalPluginDirectory(){return path.join(app.getPath('userData'),'plugins');}
   function ensureExternalPluginDirectory(){const dir=externalPluginDirectory();fs.mkdirSync(dir,{recursive:true});return dir;}
@@ -149,6 +153,7 @@ function createPluginPackageRuntime({app,BrowserWindow,ipcMain}){
       const filePath=path.join(dir,name);let parsed=null,id='';
       try{
         const entry=readInstalledPackage(filePath);parsed=entry.model;id=String(parsed?.manifest?.id||'').trim();
+        if(officialSelection&&id===OFFICIAL_DKTS_ID)continue;
         if(RETIRED_BUILTIN_PLUGIN_IDS.has(id)){
           fs.rmSync(filePath,{force:true});removed.push({file:name,id,reason:'retired-dkds-builtin-migrated-to-dkts'});continue;
         }
@@ -163,11 +168,28 @@ function createPluginPackageRuntime({app,BrowserWindow,ipcMain}){
   }
   function installedExternalPluginPackages(){return readInstalledExternalPlugins().packages||[];}
 
+  // Read the exact effective legacy selection without migration/deletion.
+  // The ordinary scanner's order is preserved, and malformed legacy files
+  // are left untouched for explicit recovery rather than silently overwritten.
+  function readOfficialLegacyOverride(){
+    const dir=pluginOverrideDirectory(),bundled=bundledManifest(OFFICIAL_DKTS_ID);if(!bundled||!fs.existsSync(dir))return {state:'absent'};
+    let fallback=null,unverified=false;
+    for(const name of fs.readdirSync(dir).filter(n=>n.toLowerCase().endsWith('.dkplugin')).sort()){
+      const exactName=name.toLowerCase()===pluginPackageFileName(OFFICIAL_DKTS_ID).toLowerCase();try{
+        const entry=readInstalledPackage(path.join(dir,name));if(entry.model?.manifest?.id!==OFFICIAL_DKTS_ID){if(exactName)unverified=true;continue;}
+        const pkg=entry.normalized?entry.model:normalizePluginPackage(entry.model,{allowBuiltinId:true});
+        if(pkg.manifest.id!==OFFICIAL_DKTS_ID){unverified=true;continue;}
+        if(PluginOverridePolicy.isNewerVersion(pkg.manifest.version,bundled.version))return {state:'valid',pkg};fallback||=pkg;
+      }catch{if(exactName)unverified=true;}
+    }
+    return unverified?{state:'unverified'}:fallback?{state:'valid',pkg:fallback}:{state:'absent'};
+  }
   function readInstalledPluginOverrides(){
     const dir=ensurePluginOverrideDirectory(),packages=[],errors=[],removed=[];
     for(const name of fs.readdirSync(dir).filter(n=>n.toLowerCase().endsWith('.dkplugin')).sort()){
+      if(officialSelection&&name.toLowerCase()===pluginPackageFileName(OFFICIAL_DKTS_ID).toLowerCase())continue;
       const filePath=path.join(dir,name);let id=name.replace(/\.dkplugin$/i,'');try{
-        const {model:raw,migrate,normalized}=readInstalledPackage(filePath);id=String(raw?.manifest?.id||'').trim();if(RETIRED_BUILTIN_PLUGIN_IDS.has(id)){fs.rmSync(filePath,{force:true});removed.push({file:name,id,reason:'retired-dkds-builtin-migrated-to-dkts'});continue;}const bundled=id?bundledManifest(id):null;
+        const {model:raw,migrate,normalized}=readInstalledPackage(filePath);id=String(raw?.manifest?.id||'').trim();if(officialSelection&&id===OFFICIAL_DKTS_ID)continue;if(RETIRED_BUILTIN_PLUGIN_IDS.has(id)){fs.rmSync(filePath,{force:true});removed.push({file:name,id,reason:'retired-dkds-builtin-migrated-to-dkts'});continue;}const bundled=id?bundledManifest(id):null;
         let pkg;try{pkg=normalized?raw:normalizePluginPackage(raw,{allowBuiltinId:true});}
         catch(err){
           if(bundled&&retiredContractPackageError(err)){fs.rmSync(filePath,{force:true});removed.push({file:name,id,reason:'non-current-contract'});continue;}
@@ -179,6 +201,7 @@ function createPluginPackageRuntime({app,BrowserWindow,ipcMain}){
         packages.push({...adoptInstalledPackage(filePath,pkg,migrate),installedPath:filePath});
       }catch(err){errors.push({file:name,...(id?{id}:{}),error:err?.message||String(err)});}
     }
+    const official=officialSelection?.selectedOverride();if(official)packages.push(official);
     return {packages,errors,removed,directory:dir};
   }
   function installedPluginOverridePackages(){return readInstalledPluginOverrides().packages||[];}
@@ -206,7 +229,7 @@ function createPluginPackageRuntime({app,BrowserWindow,ipcMain}){
   function installedOverridePackage(id){return readInstalledPluginOverrides().packages.find(pkg=>String(pkg?.manifest?.id||'')===String(id||''))||null;}
   function installedExternalPackage(id){return readInstalledExternalPlugins().packages.find(pkg=>String(pkg?.manifest?.id||'')===String(id||''))||null;}
   function pluginInstallPlan(raw){
-    const pkg=normalizeInstallCandidate(raw),manifest=pkg.manifest,id=String(manifest.id||'');assertPluginDependencies(manifest,'install');
+    const pkg=normalizeInstallCandidate(raw),manifest=pkg.manifest,id=String(manifest.id||'');assertUnsignedAllowed(id);assertPluginDependencies(manifest,'install');
     const bundled=isBundledPluginId(id),bundledRow=bundled?bundledManifest(id):null;
     if(bundled){
       const activeOverride=installedPluginOverridePackages().find(row=>String(row?.manifest?.id||'')===id)||null,effectiveVersion=String(activeOverride?.manifest?.version||bundledRow?.version||'0.0.0');
@@ -216,7 +239,7 @@ function createPluginPackageRuntime({app,BrowserWindow,ipcMain}){
     const previousPackage=installedExternalPackage(id);return {pkg,manifest,installationKind:'external',requiresRestart:false,target:path.join(ensureExternalPluginDirectory(),pluginPackageFileName(id)),exists:!!previousPackage,previousPackage,previousVersion:String(previousPackage?.manifest?.version||''),bundledVersion:''};
   }
   function commitPluginInstall(plan,{generatedBy='',confirmedPlan=null,expectedPrevious}={}){
-    const {pkg,target,previousPackage,installationKind,requiresRestart}=plan||{};if(!pkg?.manifest?.id||!target)throw new Error('无效的插件安装计划。');
+    const {pkg,target,previousPackage,installationKind,requiresRestart}=plan||{};if(!pkg?.manifest?.id||!target)throw new Error('无效的插件安装计划。');assertUnsignedAllowed(pkg.manifest.id);
     // The user's confirmation covers the package that was actually shown,
     // not a different version or replacement installed while the dialog was open.
     const staleExternal=expectedPrevious!==undefined&&(installationKind!=='external'||!previousPackage||
@@ -230,7 +253,7 @@ function createPluginPackageRuntime({app,BrowserWindow,ipcMain}){
     const installed={...pkg,installedAt:new Date().toISOString(),...(generatedBy?{generatedBy:String(generatedBy)}:{})};atomicWritePluginPackage(target,installed);resources?.committed(installed.manifest.id);return {...installed,installedPath:target,previousPackage,installationKind,requiresRestart:!!requiresRestart};
   }
   function restoreInstalledPackage(id,pkg=null){
-    const pluginId=String(id||pkg?.manifest?.id||'');if(!validPluginId(pluginId))throw new Error('无效的插件恢复 ID。');
+    const pluginId=String(id||pkg?.manifest?.id||'');if(!validPluginId(pluginId))throw new Error('无效的插件恢复 ID。');assertUnsignedAllowed(pluginId);
     if(RETIRED_BUILTIN_PLUGIN_IDS.has(pluginId)){
       for(const dir of [ensureExternalPluginDirectory(),ensurePluginOverrideDirectory()]){
         const stale=path.join(dir,pluginPackageFileName(pluginId));if(fs.existsSync(stale))fs.rmSync(stale,{force:true});
@@ -246,7 +269,7 @@ function createPluginPackageRuntime({app,BrowserWindow,ipcMain}){
     const raw=Buffer.isBuffer(buffer)?buffer:Buffer.from(buffer||'');if(!raw.length)throw new Error('LAN plugin package is empty.');
     const sha256=crypto.createHash('sha256').update(raw).digest('hex');if(metadata.sha256&&String(metadata.sha256).toLowerCase()!==sha256)throw new Error('LAN plugin package SHA256 mismatch.');
     const parsed=readPluginPackageBytes(raw),id=String(parsed?.manifest?.id||'');if(metadata.id&&String(metadata.id)!==id)throw new Error(`LAN plugin id mismatch: ${id} != ${metadata.id}`);
-    const isBuiltin=isBundledPluginId(id),pkg=normalizePluginPackage(parsed,{allowBuiltinId:isBuiltin});assertPluginDependencies(pkg.manifest,'LAN update');
+    assertUnsignedAllowed(id);const isBuiltin=isBundledPluginId(id),pkg=normalizePluginPackage(parsed,{allowBuiltinId:isBuiltin});assertPluginDependencies(pkg.manifest,'LAN update');
     const state=readPluginLanState();if(state[id]?.sha256===sha256)return {installed:false,skipped:true,id,version:pkg.manifest.version,sha256};
     let target,kind;
     if(isBuiltin){
@@ -265,7 +288,7 @@ function createPluginPackageRuntime({app,BrowserWindow,ipcMain}){
     readPluginLanState,writePluginLanState,atomicWritePluginPackage,builtinPluginIds,pluginInstallErrorPayload,sweepPendingPluginInstalls,
     readBuiltinPluginManifests,readBuiltinPluginPackage,currentPluginPackage,installedPluginIds,assertPluginDependencies,algorithmPackageCatalog,
     readInstalledExternalPlugins,installedExternalPluginPackages,readInstalledPluginOverrides,installedPluginOverridePackages,isBundledPluginId,
-    normalizeInstallCandidate,pluginInstallPlan,commitPluginInstall,restoreInstalledPackage,installLanPluginPackage
+    normalizeInstallCandidate,pluginInstallPlan,commitPluginInstall,restoreInstalledPackage,installLanPluginPackage,configureOfficialSelection,readOfficialLegacyOverride
   });
 }
 module.exports={createPluginPackageRuntime};

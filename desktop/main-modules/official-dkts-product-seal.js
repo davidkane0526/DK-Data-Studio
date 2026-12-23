@@ -14,12 +14,12 @@ function readBounded(root,relative,max){
  if(!Number.isSafeInteger(size)||size<1||size>max)throw Error('Packaged official DKTS trust file is out of bounds.');
  const bytes=fs.readFileSync(file);if(bytes.length!==size)throw Error('Packaged official DKTS trust file changed.');return bytes;
 }
-function load({app,appRoot,readPackage,readBuiltinPlugin}){
+function load({app,appRoot,productAppId,readPackage,readBuiltinPlugin}){
  // DKDS and portable developer source trees retain their ordinary host routes.
  // An actual installed/portable packaged DKTS uses exactly the immutable asar.
- if(app?.isPackaged!==true||typeof appRoot!=='string'||path.resolve(appRoot)!==path.resolve(app.getAppPath())||path.basename(appRoot).toLowerCase()!=='app.asar')return null;
+ if(app?.isPackaged!==true||productAppId!==APP_ID||typeof appRoot!=='string'||path.resolve(appRoot)!==path.resolve(app.getAppPath())||path.basename(appRoot).toLowerCase()!=='app.asar')return null;
  const product=JSON.parse(readBounded(appRoot,'package.json',1024*1024).toString('utf8'));
- if(product.build?.appId!==APP_ID||!product.sdkExportIdentity?.coreVersion)return null;
+ if(product.name!=='dk-test-studio-host'||(product.build?.appId&&product.build.appId!==APP_ID)||product.sdkExportIdentity?.appName!=='DK Test Studio'||!product.sdkExportIdentity?.coreVersion)return null;
  const seal=JSON.parse(readBounded(appRoot,'config/dkts-official-plugin-seal.json',16*1024).toString('utf8'));
  const fields=['schema','appId','encodedPublicKey','expectedKeySha256','coreVersion','baselineVersion','baselineArchiveSha256'];
  if(Object.keys(seal).length!==fields.length||!fields.every(k=>Object.hasOwn(seal,k))||seal.schema!==1||seal.appId!==APP_ID||seal.coreVersion!==product.sdkExportIdentity.coreVersion||seal.expectedKeySha256!==KEY_SHA256||!hex(seal.baselineArchiveSha256)||typeof seal.encodedPublicKey!=='string'||sha(Buffer.from(seal.encodedPublicKey))!==seal.expectedKeySha256)throw Error('Packaged official DKTS public seal mismatch.');

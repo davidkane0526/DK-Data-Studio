@@ -1,5 +1,5 @@
 'use strict';
-const {active,definitions,mobilePackageRecovery}=require('./context');
+const {state,active,definitions,mobilePackageRecovery}=require('./context');
 const confirming=new WeakMap();
 
 function activeDefinition(definition){
@@ -22,7 +22,16 @@ function noteActivation(definition){
 function packagesFor(definition){
   const {id,version}=definition.manifest,layer=definition.packageSource;
   const original=window.DKDSPackageCheck?.forPlugin(id)||null;
-  if(!original||!mobilePackageRecovery)return original;
+  if(!original)return original;
+  const native=window.electronAPI;
+  if(id==='com.dkts.keithley-4200'&&typeof native?.officialDktsUpdateAvailable==='function'&&typeof native?.officialDktsUpdate==='function'){
+    const scope=()=>{const tab=state.host?.getActiveProjectTab?.();return activeDefinition(definition)&&state.host?.isAuxiliaryWindow===false&&tab?.projectId&&tab?.id?{pluginId:id,version,activityId:'dkts-keithley-4200',projectId:tab.projectId,tabId:tab.id}:null;};
+    const invoke=(operation,args={})=>{const current=scope();if(!current||native.officialDktsUpdateAvailable()!==true)throw Error('Official DKTS update owner unavailable.');return native.officialDktsUpdate({operation,scope:current,...(operation==='install'?{version:args.version,sha256:args.sha256}:{})});};
+    const descriptors=Object.getOwnPropertyDescriptors(original);
+    descriptors.officialDktsUpdate={enumerable:true,get:()=>scope()&&native.officialDktsUpdateAvailable()===true?Object.freeze({check:()=>invoke('check'),install:args=>invoke('install',args)}):null};
+    return Object.freeze(Object.defineProperties({},descriptors));
+  }
+  if(!mobilePackageRecovery)return original;
   async function getRollbackReceipt(...args){
     if(args.length||!activeDefinition(definition))return null;
     try{
