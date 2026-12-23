@@ -397,6 +397,18 @@ impl InstalledPlugins {
         trial.visible=visible;Ok(())
     }
     #[cfg(all(windows,feature="top-ci"))]
+    pub fn main_fixture_restore_old_grant(&self,app_dir:&Path,builtins:&BTreeSet<String>)->Result<(),String>{
+        const ID:&str="org.dkds.fixture.mainhot";
+        let mut state=self.lock()?;
+        let previous=state.main_fixture.as_ref().filter(|t|!t.selector_published).ok_or("Old fixture selector not restored")?.previous_digest.clone();
+        let dir=app_dir.join(STORE).join(ID);
+        let original=plugin_revision::locked_revision(&dir,ID,&previous,builtins)?;
+        let old=checked(original.summary(),original.files().clone(),builtins,&state.rows.keys().cloned().collect())?;
+        if state.rows.get(ID).is_none_or(|p|p.digest!=previous||p.token==old.token){return Err("Old fixture grant did not rotate".into());}
+        state.rows.insert(ID.into(),old);
+        state.main_fixture.as_mut().ok_or("Main fixture trial missing")?.visible=false;Ok(())
+    }
+    #[cfg(all(windows,feature="top-ci"))]
     pub fn main_fixture_selected(&self,app_dir:&Path,builtins:&BTreeSet<String>)->Result<String,String>{
         let session=self.lock()?;
         let trial=session.main_fixture.as_ref().ok_or("Main fixture trial absent")?;

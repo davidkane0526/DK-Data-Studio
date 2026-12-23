@@ -114,14 +114,14 @@ impl WorkspaceSnapshot{
 }
 #[derive(Clone,Debug,PartialEq,Eq,Serialize,Deserialize)]
 #[serde(rename_all="kebab-case")]
-pub enum Phase{Prepared,PreviewReady,ReloadArmed,Reloading,CommitPrepared,SelectorPublished,Committed,RollbackArmed,RollingBack,RolledBack,Aborted}
+pub enum Phase{Prepared,PreviewReady,ReloadArmed,Reloading,CommitPrepared,SelectorPublished,Committed,RollbackArmed,RollingBack,RollbackReady,RollbackLocalCommitted,RolledBack,Aborted}
 #[derive(Clone,Debug,Serialize,Deserialize)]
 #[serde(rename_all="camelCase",deny_unknown_fields)]
 pub struct Journal{
     pub ticket:String,pub old:MainOwner,pub old_package_digest:String,pub pending:Pending,
     pub lease_id:String,pub checkpoint_receipt:String,pub checkpoint_digest:String,pub phase:Phase,
     pub preview:Option<MainOwner>,pub preview_label:Option<String>,pub new_main:Option<MainOwner>,pub rollback_main:Option<MainOwner>,
-    pub navigation_nonce:Option<String>,
+    pub navigation_nonce:Option<String>,pub rollback_ticket:Option<String>,
 }
 #[derive(Clone,Debug,Deserialize)]
 #[serde(rename_all="camelCase",deny_unknown_fields)]
@@ -130,6 +130,7 @@ pub struct ReadyReceipt{
     pub checkpoint_receipt:String,#[serde(rename="workspaceDigest")] pub checkpoint_digest:String,
     #[serde(default)] pub restored:Option<bool>,
     #[serde(default)] pub artifact_revision:Option<u64>,
+    #[serde(default)] pub rollback_of_ticket:Option<String>,
     // Actual restored workspace re-captured by the private Core controller,
     // not merely the expected digest echoed by candidate bootstrap.
     pub snapshot:WorkspaceSnapshot,
@@ -139,11 +140,21 @@ pub enum Recovery{RestoreOldCheckpoint,ResumePublicationDenied,Committed,Reconci
 pub struct Transaction{
     dir:PathBuf,journal:Journal,checkpoint:WorkspaceSnapshot,
 }
+fn canonical_ordinary_dir(path:&Path)->Result<PathBuf,String>{
+    if !path.is_absolute()||path.components().any(|c|c==std::path::Component::ParentDir){return Err("Main hot journal root not absolute".into());}
+    // Native-owned journal root only. Validate every ancestor before resolving
+    // Windows long-path aliases (e.g. runner's 8.3 TEMP spelling). Never
+    // canonicalize a renderer-supplied data path or bypass its identity check.
+    for parent in path.ancestors(){crate::plugin_stage::ordinary_dir(parent)?;}
+    let canonical=fs::canonicalize(path).map_err(|e|e.to_string())?;
+    for parent in canonical.ancestors(){crate::plugin_stage::ordinary_dir(parent)?;}
+    Ok(canonical)
+}
 fn store_dir(root:&Path)->Result<PathBuf,String>{
-    crate::plugin_stage::ordinary_dir(root)?;
+    let root=canonical_ordinary_dir(root)?;
     let dir=root.join(STORE);
     match fs::create_dir(&dir){Ok(())=>(),Err(e) if e.kind()==std::io::ErrorKind::AlreadyExists=>(),Err(e)=>return Err(e.to_string())}
-    crate::plugin_stage::ordinary_dir(&dir)?;Ok(dir)
+    canonical_ordinary_dir(&dir)
 }
 impl Journal{
     fn validate(&self)->Result<(),String>{
@@ -155,9 +166,11 @@ impl Journal{
         let valid=match self.phase{
             Phase::Prepared=>flags==(false,false,false,false),Phase::PreviewReady=>flags==(true,false,false,false),Phase::ReloadArmed=>flags==(true,false,false,true),
             Phase::Reloading|Phase::CommitPrepared|Phase::SelectorPublished|Phase::Committed=>flags==(true,true,false,false),Phase::RollbackArmed=>flags==(true,true,false,true),
-            Phase::RollingBack|Phase::RolledBack=>flags==(true,true,true,false),Phase::Aborted=>!flags.1&&!flags.2&&!flags.3,
+            Phase::RollingBack|Phase::RollbackReady|Phase::RollbackLocalCommitted|Phase::RolledBack=>flags==(true,true,true,false),Phase::Aborted=>!flags.1&&!flags.2&&!flags.3,
         };
-        if !valid||self.navigation_nonce.as_ref().is_some_and(|n|!hex(n,48)){return invalid();}Ok(())
+        let rollback=matches!(self.phase,Phase::RollbackArmed|Phase::RollingBack|Phase::RollbackReady|Phase::RollbackLocalCommitted|Phase::RolledBack);
+        if !valid||self.navigation_nonce.as_ref().is_some_and(|n|!hex(n,48))||rollback!=self.rollback_ticket.is_some()||
+          self.rollback_ticket.as_ref().is_some_and(|t|!hex(t,48)||t==&self.ticket){return invalid();}Ok(())
     }
 }
 fn persist_journal(dir:&Path,journal:&Journal)->Result<(),String>{
@@ -183,13 +196,13 @@ impl Transaction{
         let mut file=fs::OpenOptions::new().write(true).create_new(true).open(path).map_err(|e|e.to_string())?;
         file.write_all(&bytes).and_then(|_|file.sync_all()).map_err(|e|e.to_string())?;
         let journal=Journal{ticket,old,old_package_digest:old_digest,pending,lease_id,checkpoint_receipt,checkpoint_digest,
-            phase:Phase::Prepared,preview:None,preview_label:None,new_main:None,rollback_main:None,navigation_nonce:None};
+            phase:Phase::Prepared,preview:None,preview_label:None,new_main:None,rollback_main:None,navigation_nonce:None,rollback_ticket:None};
         persist_journal(&dir,&journal)?;
         Ok(Self{dir,journal,checkpoint})
     }
     pub fn open(root:&Path,ticket:&str)->Result<Self,String>{
         if !hex(ticket,48){return Err("Main hot transaction ticket invalid".into());}
-        let dir=store_dir(root)?.join(ticket);crate::plugin_stage::ordinary_dir(&dir)?;
+        let dir=canonical_ordinary_dir(&store_dir(root)?.join(ticket))?;
         let bytes=crate::data_read::read_local_bounded(&dir.join("journal.json"),JOURNAL_LIMIT)?;
         let journal:Journal=serde_json::from_slice(&bytes).map_err(|e|e.to_string())?;
         if journal.ticket!=ticket{return Err("Main hot journal ticket mismatched".into());}
@@ -210,7 +223,10 @@ impl Transaction{
             !owner.same_generation(&self.journal.old)
     }
     fn ready(&self,receipt:&ReadyReceipt,expected:&MainOwner,digest_expected:&str)->Result<(),String>{
-        if receipt.ticket!=self.journal.ticket||&receipt.owner!=expected||receipt.restored==Some(false)||receipt.artifact_revision.is_some_and(|r|self.checkpoint.tabs.iter().find(|t|t.id==self.checkpoint.active_tab_id).is_none_or(|t|t.artifact_revision!=r))||
+        let rollback=self.journal.phase==Phase::RollingBack;
+        let expected_ticket=if rollback{self.journal.rollback_ticket.as_deref().ok_or("Rollback ticket missing")?}else{self.journal.ticket.as_str()};
+        let expected_origin=rollback.then_some(self.journal.ticket.as_str());
+        if receipt.ticket!=expected_ticket||receipt.rollback_of_ticket.as_deref()!=expected_origin||&receipt.owner!=expected||receipt.restored==Some(false)||receipt.artifact_revision.is_some_and(|r|self.checkpoint.tabs.iter().find(|t|t.id==self.checkpoint.active_tab_id).is_none_or(|t|t.artifact_revision!=r))||
             receipt.package_digest!=digest_expected||receipt.checkpoint_receipt!=self.journal.checkpoint_receipt||
             receipt.checkpoint_digest!=self.journal.checkpoint_digest||
             digest(&receipt.snapshot.bytes()?)!=self.journal.checkpoint_digest{
@@ -271,7 +287,8 @@ impl Transaction{
     pub fn arm_rollback(&mut self,current:&MainOwner,selected:&str)->Result<String,String>{
         if !matches!(self.journal.phase,Phase::Reloading|Phase::CommitPrepared|Phase::SelectorPublished)||self.journal.new_main.as_ref()!=Some(current)||
             selected!=self.journal.old_package_digest{return Err("Main hot rollback is not safe after selector publication".into());}
-        let nonce=token()?;self.change(|j|{j.navigation_nonce=Some(nonce.clone());j.phase=Phase::RollbackArmed;})?;Ok(nonce)
+        let nonce=token()?;let rollback_ticket=token()?;if rollback_ticket==self.journal.ticket{return Err("Rollback ticket collided".into());}
+        self.change(|j|{j.navigation_nonce=Some(nonce.clone());j.rollback_ticket=Some(rollback_ticket);j.phase=Phase::RollbackArmed;})?;Ok(nonce)
     }
     pub fn observe_rollback(&mut self,nonce:&str,current:&MainOwner,restored:MainOwner)->Result<(),String>{
         if self.journal.phase!=Phase::RollbackArmed||self.journal.navigation_nonce.as_deref()!=Some(nonce)||
@@ -282,11 +299,26 @@ impl Transaction{
         }
         self.change(|j|{j.navigation_nonce=None;j.rollback_main=Some(restored);j.phase=Phase::RollingBack;})
     }
-    pub fn finish_rollback(&mut self,receipt:ReadyReceipt,selected:&str)->Result<(),String>{
+    pub fn prepare_rollback_ready(&mut self,receipt:ReadyReceipt,selected:&str)->Result<(),String>{
         if self.journal.phase!=Phase::RollingBack||selected!=self.journal.old_package_digest{return Err("Main hot rollback selector changed".into());}
         let owner=self.journal.rollback_main.as_ref().ok_or("Rollback main document missing")?;
         if receipt.restored!=Some(true)||receipt.artifact_revision.is_none(){return Err("Main rollback acknowledgement missing".into());}
         self.ready(&receipt,owner,&self.journal.old_package_digest)?;
+        self.change(|j|j.phase=Phase::RollbackReady)
+    }
+    fn rollback_ack_matches(&self,owner:&MainOwner,ticket:&str,receipt:&str,selected:&str)->bool{
+        selected==self.journal.old_package_digest&&self.journal.rollback_main.as_ref()==Some(owner)&&self.journal.rollback_ticket.as_deref()==Some(ticket)&&receipt==self.journal.checkpoint_receipt
+    }
+    pub fn rollback_local_commit(&mut self,owner:&MainOwner,ticket:&str,receipt:&str,selected:&str)->Result<(),String>{
+        if !self.rollback_ack_matches(owner,ticket,receipt,selected){return Err("Main rollback local commit scope stale".into());}
+        if self.journal.phase==Phase::RollbackLocalCommitted{return Ok(());}
+        if self.journal.phase!=Phase::RollbackReady{return Err("Main rollback Ready not verified".into());}
+        self.change(|j|j.phase=Phase::RollbackLocalCommitted)
+    }
+    pub fn complete_rollback(&mut self,owner:&MainOwner,ticket:&str,receipt:&str,selected:&str)->Result<(),String>{
+        if !self.rollback_ack_matches(owner,ticket,receipt,selected){return Err("Main rollback publication scope stale".into());}
+        if self.journal.phase==Phase::RolledBack{return Ok(());}
+        if self.journal.phase!=Phase::RollbackLocalCommitted{return Err("Main rollback local commit not verified".into());}
         self.change(|j|j.phase=Phase::RolledBack)
     }
     // Read-only restart reconciliation. The caller must verify the selected
@@ -319,8 +351,9 @@ mod tests{
         Transaction::begin(root,owner("main",'a',"1.0.0"),"a".repeat(64),Pending{version:"1.1.0".into(),package_digest:"b".repeat(64)},"lease".into(),"checkpoint-receipt".into(),snapshot()).unwrap()
     }
     fn receipt(t:&Transaction,owner:MainOwner,digest:&str)->ReadyReceipt{
-        ReadyReceipt{ticket:t.journal.ticket.clone(),owner,package_digest:digest.into(),checkpoint_receipt:t.journal.checkpoint_receipt.clone(),
-            checkpoint_digest:t.journal.checkpoint_digest.clone(),restored:Some(true),artifact_revision:Some(3),snapshot:t.checkpoint.clone()}
+        let rollback=t.journal.phase==Phase::RollingBack;
+        ReadyReceipt{ticket:if rollback{t.journal.rollback_ticket.clone().unwrap()}else{t.journal.ticket.clone()},owner,package_digest:digest.into(),checkpoint_receipt:t.journal.checkpoint_receipt.clone(),
+            checkpoint_digest:t.journal.checkpoint_digest.clone(),restored:Some(true),artifact_revision:Some(3),rollback_of_ticket:rollback.then(||t.journal.ticket.clone()),snapshot:t.checkpoint.clone()}
     }
     fn reach_reload(t:&mut Transaction)->MainOwner{
         let preview=receipt(t,owner("dkds-main-hot-preview",'b',"1.1.0"),&"b".repeat(64));
@@ -355,7 +388,12 @@ mod tests{
         assert!(t.arm_rollback(&new,&"b".repeat(64)).is_err());
         let nonce=t.arm_rollback(&new,&"a".repeat(64)).unwrap();let old=owner("main",'d',"1.0.0");
         t.observe_rollback(&nonce,&new,old.clone()).unwrap();
-        let r=receipt(&t,old,&"a".repeat(64));t.finish_rollback(r,&"a".repeat(64)).unwrap();
+        let r=receipt(&t,old.clone(),&"a".repeat(64));t.prepare_rollback_ready(r,&"a".repeat(64)).unwrap();
+        let ticket=t.journal.rollback_ticket.clone().unwrap();let checkpoint=t.journal.checkpoint_receipt.clone();
+        assert!(t.complete_rollback(&old,&ticket,&checkpoint,&"a".repeat(64)).is_err());
+        t.rollback_local_commit(&old,&ticket,&checkpoint,&"a".repeat(64)).unwrap();
+        assert!(t.complete_rollback(&new,&ticket,&checkpoint,&"a".repeat(64)).is_err());
+        t.complete_rollback(&old,&ticket,&checkpoint,&"a".repeat(64)).unwrap();
         assert_eq!(t.journal.phase,Phase::RolledBack);assert_eq!(t.checkpoint(),&snapshot());
     }
     #[test]

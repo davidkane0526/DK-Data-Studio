@@ -82,6 +82,8 @@ mod device_transport;
 mod kxci_identity;
 mod tcp_routes;
 mod tcp_runtime;
+#[cfg(any(test, feature = "top-ci"))]
+mod tcp_hot_adoption;
 mod tcp_ipc;
 mod plugin_stage;
 mod plugin_stage_ipc;

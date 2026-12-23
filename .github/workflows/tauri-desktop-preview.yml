@@ -37,15 +37,23 @@ jobs:
       - name: Stage and test the existing renderer
         run: |
           npm install --ignore-scripts --no-package-lock --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { throw 'Previous native build/test command failed.' }
           node scripts/prepare-tauri-desktop.cjs
+          if ($LASTEXITCODE -ne 0) { throw 'Previous native build/test command failed.' }
           node --test tests/plugin-hot-update-transaction.test.js tests/dedicated-hot-update-contract.test.js tests/hot-update-owner.test.js tests/hot-update-candidate.test.js tests/main-hot-update-registry.test.js tests/main-hot-update-builtins.test.js tests/tauri-project-host.test.cjs tests/tauri-data-host.test.cjs tests/tauri-diagnostics-host.test.cjs tests/tauri-async-scientific-diagnostics.test.cjs tests/tauri-context-overflow-diagnostics.test.cjs tests/test-project-document-references.js tests/tauri-export-host.test.cjs tests/tauri-close-host.test.cjs tests/tauri-preview-update-host.test.cjs tests/tauri-clipboard-host.test.cjs tests/tauri-window-catalog-host.test.cjs tests/tauri-activity-host.test.cjs tests/tauri-plugin-stage-host.test.cjs tests/tauri-official-dkts-plugin-host.test.cjs tests/test-recovery-deferred.js tests/test-recovery-project-identity.js tests/test-bundled-script-preload.js tests/tauri-main-window-chrome.test.cjs tests/tauri-tcp-host.test.cjs tests/tauri-agent-host.test.cjs tests/tauri-mcp-host.test.cjs tests/tauri-capture-host.test.cjs
+          if ($LASTEXITCODE -ne 0) { throw 'Previous native build/test command failed.' }
           node --test tests/lan-owner-projection.test.cjs tests/tauri-lan-web-host.test.cjs tests/lan-project-viewer-exit.test.cjs tests/tauri-top-observation.test.cjs tests/tauri-appearance-host.test.cjs
+          if ($LASTEXITCODE -ne 0) { throw 'Previous native build/test command failed.' }
           node tests/test-startup-visual-perf.js
+          if ($LASTEXITCODE -ne 0) { throw 'Previous native build/test command failed.' }
       - name: Test and compile the production Rust host
         run: |
           rustup toolchain install stable --profile minimal
+          if ($LASTEXITCODE -ne 0) { throw 'Previous native build/test command failed.' }
           cargo +stable test --locked --manifest-path src-tauri/Cargo.toml
+          if ($LASTEXITCODE -ne 0) { throw 'Previous native build/test command failed.' }
           cargo +stable build --locked --release --manifest-path src-tauri/Cargo.toml --features custom-protocol
+          if ($LASTEXITCODE -ne 0) { throw 'Previous native build/test command failed.' }
       - uses: actions/checkout@v4
         if: github.event_name == 'push' && contains(github.event.head_commit.message, '[tauri-resource-proof]')
         with:
@@ -118,8 +126,11 @@ jobs:
           DKDS_TOP_FOCUS_RUNNER: ${{ runner.environment }}
         run: |
           node scripts/prepare-tauri-desktop.cjs
+          if ($LASTEXITCODE -ne 0) { throw 'Previous native build/test command failed.' }
           cargo +stable build --locked --release --manifest-path src-tauri/Cargo.toml --features custom-protocol,top-ci
+          if ($LASTEXITCODE -ne 0) { throw 'Previous native build/test command failed.' }
           node scripts/smoke-tauri-top-windows.cjs
+          if ($LASTEXITCODE -ne 0) { throw 'Previous native build/test command failed.' }
       - name: Build preview without the QA fixture
         run: cargo +stable build --locked --release --manifest-path src-tauri/Cargo.toml --features custom-protocol,experimental-top
       - uses: actions/upload-artifact@v4
@@ -173,8 +184,11 @@ jobs:
         id: hot-proof-build
         run: |
           npm install --ignore-scripts --no-package-lock --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { throw 'Previous native build/test command failed.' }
           node scripts/prepare-tauri-desktop.cjs
+          if ($LASTEXITCODE -ne 0) { throw 'Previous native build/test command failed.' }
           cargo +stable build --locked --release --manifest-path src-tauri/Cargo.toml --features custom-protocol,top-ci
+          if ($LASTEXITCODE -ne 0) { throw 'Previous native build/test command failed.' }
       - name: Prove dormant extension hot update through actual native chooser
         env:
           DKDS_TOP_FOCUS_RUNNER: ${{ runner.environment }}
@@ -216,8 +230,11 @@ jobs:
           DKDS_TOP_FOCUS_RUNNER: ${{ runner.environment }}
         run: |
           npm install --ignore-scripts --no-package-lock --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { throw 'Previous native build/test command failed.' }
           node scripts/prepare-tauri-desktop.cjs
+          if ($LASTEXITCODE -ne 0) { throw 'Previous native build/test command failed.' }
           cargo +stable build --locked --release --manifest-path src-tauri/Cargo.toml --features custom-protocol,top-ci
+          if ($LASTEXITCODE -ne 0) { throw 'Previous native build/test command failed.' }
       - name: Prove isolated preview and actual same-main generation reload
         env:
           DKDS_TOP_FOCUS_RUNNER: ${{ runner.environment }}
@@ -263,10 +280,15 @@ jobs:
       - name: Stage renderer and build opt-in native updater with no key
         run: |
           npm install --ignore-scripts --no-package-lock --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { throw 'Previous native build/test command failed.' }
           node scripts/prepare-tauri-desktop.cjs
+          if ($LASTEXITCODE -ne 0) { throw 'Previous native build/test command failed.' }
           rustup toolchain install stable --profile minimal
+          if ($LASTEXITCODE -ne 0) { throw 'Previous native build/test command failed.' }
           cargo +stable test --locked --manifest-path src-tauri/Cargo.toml --features preview-updater
+          if ($LASTEXITCODE -ne 0) { throw 'Previous native build/test command failed.' }
           cargo +stable build --locked --release --manifest-path src-tauri/Cargo.toml --features custom-protocol,preview-updater
+          if ($LASTEXITCODE -ne 0) { throw 'Previous native build/test command failed.' }
       - name: Smoke unsigned opt-in host
         shell: pwsh
         run: ./scripts/smoke-tauri-startup.ps1

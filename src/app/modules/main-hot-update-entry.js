@@ -9,14 +9,15 @@ async function begin(){
  if(typeof bridge?.getMainHotUpdateBootstrap!=='function')return null;
  const descriptor=await bridge.getMainHotUpdateBootstrap();
  if(descriptor==null)return null;
- if(descriptor.kind!=='main-workspace'||!['preview','restore'].includes(descriptor.phase)||typeof descriptor.ticket!=='string'||!descriptor.ticket||
+ if(descriptor.kind!=='main-workspace'||!['preview','restore','rollback'].includes(descriptor.phase)||typeof descriptor.ticket!=='string'||!descriptor.ticket||
  !same(descriptor.previousOwner,descriptor.checkpoint?.owner)||!digest(descriptor.checkpoint?.digest)||!digest(descriptor.pending?.packageDigest)||
- descriptor.owner?.version!==descriptor.pending.version||descriptor.owner?.documentGeneration===descriptor.previousOwner?.documentGeneration)throw Error('Main hot-update authenticated bootstrap invalid.');
+ descriptor.owner?.version!==descriptor.pending.version||descriptor.owner?.documentGeneration===descriptor.previousOwner?.documentGeneration||
+ (descriptor.phase==='rollback'?(descriptor.owner.version!==descriptor.previousOwner.version||typeof descriptor.rollbackOfTicket!=='string'||!descriptor.rollbackOfTicket||descriptor.rollbackOfTicket===descriptor.ticket||descriptor.checkpoint.oldPackageDigest!==descriptor.pending.packageDigest):descriptor.owner.version===descriptor.previousOwner.version))throw Error('Main hot-update authenticated bootstrap invalid.');
  const snapshot=descriptor.checkpoint.snapshot,activeTab=snapshot?.tabs?.find(row=>row.id===snapshot.activeTabId);
  if(!activeTab||activeTab.projectId!==descriptor.owner.projectId||activeTab.id!==descriptor.owner.tabId||snapshot.activityId!==descriptor.owner.activityId)throw Error('Main hot-update active tab mismatch.');
  const authorized=()=>{
   const current=bridge.currentMainHotUpdateCandidate?.();
-  return current?.ticket===descriptor.ticket&&same(current.owner,descriptor.owner)&&current.checkpoint?.digest===descriptor.checkpoint.digest;
+  return current?.ticket===descriptor.ticket&&current.phase===descriptor.phase&&current.rollbackOfTicket===descriptor.rollbackOfTicket&&same(current.owner,descriptor.owner)&&same(current.previousOwner,descriptor.previousOwner)&&current.pending?.packageDigest===descriptor.pending.packageDigest&&current.checkpoint?.digest===descriptor.checkpoint.digest&&current.checkpoint?.oldPackageDigest===descriptor.checkpoint.oldPackageDigest;
  };
  if(!authorized())throw Error('Main hot-update native document not authenticated.');
  document.body.inert=true;state.mainHotUpdateStaged=true;
@@ -33,8 +34,9 @@ async function begin(){
  const staged=()=>{if(nativeReleased&&!nativePublished()){document.body.inert=true;nativeReleased=false;}const value=!controller||controller.staged()!==false||!localApproved||!nativeReleased||!nativePublished();state.mainHotUpdateStaged=value;return value;};
  const assertWritable=()=>{if(staged())throw Error('Main candidate is not the published owner.');};
  const target=descriptor.owner.pluginId;
- const coreDescriptor={kind:'main-workspace',ticket:descriptor.ticket,owner:descriptor.owner,previousOwner:descriptor.previousOwner,pending:descriptor.pending,
-  checkpoint:{owner:descriptor.previousOwner,receipt:descriptor.checkpoint.receipt,leaseId:descriptor.checkpoint.leaseId,artifactRevision:activeTab.artifactRevision,pluginState:activeTab.pluginState?.[target]??null}};
+ const isRollback=descriptor.phase==='rollback';
+ const coreDescriptor={kind:isRollback?'main-rollback':'main-workspace',...(isRollback?{rollbackOfTicket:descriptor.rollbackOfTicket}:{}),ticket:descriptor.ticket,owner:descriptor.owner,previousOwner:descriptor.previousOwner,pending:descriptor.pending,
+  checkpoint:{owner:descriptor.previousOwner,...(isRollback?{oldPackageDigest:descriptor.checkpoint.oldPackageDigest}:{}),receipt:descriptor.checkpoint.receipt,leaseId:descriptor.checkpoint.leaseId,artifactRevision:activeTab.artifactRevision,pluginState:activeTab.pluginState?.[target]??null}};
  function onNativePublished(){
   if(afterFailed||!authorized()||!controller||controller.staged()!==false||!localApproved||!nativePublished())return false;
   if(!nativeReleased){nativeReleased=true;state.mainHotUpdateStaged=false;try{after?.();document.body.inert=false;}catch(error){afterFailed=true;nativeReleased=false;state.mainHotUpdateStaged=true;document.body.inert=true;return false;}}

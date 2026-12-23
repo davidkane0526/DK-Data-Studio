@@ -43,13 +43,15 @@ test('active main/SUPER refuses dedicated registration path; global main idle le
  const f=fixture();let controller,frozen=false,released=0,blocked=false;const other={manifest:{id:'org.other',version:'1'},packageSource:'builtin'};
  ctx.definitions.push(other);
  const lease=request=>({ready:!blocked,owner:request,release:()=>{released++;return true;}});
- ctx.active.set(f.id,{manifest:f.manifest,instance:{prepareHotUpdate:lease}});
+ const target={prepareHotUpdate:lease};ctx.active.set(f.id,{manifest:f.manifest,instance:target});
  ctx.active.set(other.manifest.id,{manifest:other.manifest,instance:{prepareMainHotUpdate:lease}});
  ctx.state.superPluginId=f.id;
  assert.equal((await f.registry.stage(f.candidate)).state,'deferred-active');
  const host={isAuxiliaryWindow:false,registerMainHotUpdateOwner:c=>controller=c,readMainHotUpdateOwner:()=>f.owner,freezeMainHotUpdate:()=>{frozen=true;return()=>{frozen=false;}},captureMainHotUpdateTabs:f.capture};
  ctx.state.host=host;bindMainOwner(host);
  try{
+  assert.equal(controller.prepare(f.owner).reason,'old-target-rollback-unsupported');
+  Object.assign(target,{hotUpdateReady:()=>true,commitHotUpdate:()=>true,publishHotUpdate:()=>true,rollbackHotUpdate:()=>true});
   assert.equal(controller.prepare({...f.owner,documentGeneration:'stale'}).ready,false);
   const held=controller.prepare(f.owner);assert.equal(held.ready,true);assert.equal(frozen,true);
   assert.throws(()=>lifecycle.assertHotUnlocked('unrelated-new-plugin'),/热更新/);

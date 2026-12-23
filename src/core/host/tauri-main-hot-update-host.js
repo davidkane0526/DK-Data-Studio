@@ -20,13 +20,18 @@ async function reportPreview(receipt){
  return await rpc('preview-ready',{receipt,isolated,tcpDenied:await denied()})===true;
 }
 async function reportReady(receipt){
- if(!bootstrap||bootstrap.phase!=='restore'||!same(receipt.owner,bootstrap.owner)||!candidateController||!callback)return false;
+ if(!bootstrap||!['restore','rollback'].includes(bootstrap.phase)||!same(receipt.owner,bootstrap.owner)||!candidateController||!callback)return false;
  if(await rpc('ready',{receipt,oldProfile:localStorage.getItem(key)==='original-profile',tcpDenied:await denied(),inert:document.body.inert})!==true)return false;
- const request={owner:bootstrap.owner,ticket:bootstrap.ticket,checkpointReceipt:bootstrap.checkpoint.receipt};
- if(candidateController.commit(request)!==true)return false;
+ const request={owner:bootstrap.owner,ticket:bootstrap.ticket,checkpointReceipt:bootstrap.checkpoint.receipt,...(bootstrap.phase==='rollback'?{rollbackOfTicket:bootstrap.rollbackOfTicket}:{})};
+ const rollback=async()=>{
+   if(bootstrap.phase==='rollback'||candidateController.rollback(request)!==true)return false;
+   if(await denied()!==true||document.body.inert!==true)return false;
+   return await rpc('rollback',{...request,ack:true})===true;
+ };
+ if(candidateController.commit(request)!==true)return rollback();
  if(await rpc('commit-ack',{...request,ack:true})!==true)return false;
  if(await denied()!==true||document.body.inert!==true)return false;
- if(candidateController.publish(request)!==true)return false;
+ if(candidateController.publish(request)!==true)return rollback();
  if(await denied()!==true||document.body.inert!==true)return false;
  if(await rpc('publish-ack',{...request,ack:true})!==true)return false;
  published=true;

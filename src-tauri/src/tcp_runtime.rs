@@ -57,6 +57,12 @@ impl TcpRuntime {
             "remoteAddress":remote.ip().to_string(),"remotePort":remote.port(),"interfaceName":binding.name,
             "networkMode":binding.mode,"routeStrategy":binding.strategy}))
     }
+    #[cfg(any(test,feature="top-ci"))]
+    pub(crate) fn owner_session_ids(&self,scope:&str)->Result<Vec<String>,String>{
+        let rows=self.0.lock().map_err(|_|"TCP state unavailable.")?;
+        let mut ids=rows.iter().filter(|(_,s)|s.scope==scope&&!s.closed.load(Ordering::Acquire)).map(|(id,_)|id.clone()).collect::<Vec<_>>();
+        ids.sort_unstable();Ok(ids)
+    }
     fn session(&self,scope:&str,id:&str)->Result<Arc<Session>,String>{
         self.0.lock().map_err(|_|"TCP state unavailable.")?.get(id).filter(|s|s.scope==scope)
             .cloned().ok_or_else(||"TCP session is unavailable or closed.".into())

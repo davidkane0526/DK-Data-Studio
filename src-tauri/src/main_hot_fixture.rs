@@ -18,7 +18,7 @@ const PREFIX:&str="dkds-main-hot-preview-";
 #[derive(Default)]
 pub struct Host(Mutex<Inner>);
 #[derive(Default)]
-struct Inner{old:Option<MainOwner>,preview:Option<MainOwner>,next:Option<MainOwner>,tx:Option<Transaction>,preview_label:Option<String>,nonce:Option<String>,failure:Option<String>}
+struct Inner{old:Option<MainOwner>,preview:Option<MainOwner>,next:Option<MainOwner>,rollback:Option<MainOwner>,tx:Option<Transaction>,preview_label:Option<String>,nonce:Option<String>,failure:Option<String>}
 fn generation()->Result<String,String>{
     let mut bytes=[0_u8;24];getrandom::fill(&mut bytes).map_err(|_|"Fixture random generation unavailable")?;
     Ok(bytes.iter().map(|b|format!("{b:02x}")).collect())
@@ -41,8 +41,17 @@ fn descriptor(tx:&Transaction,owner:&MainOwner,phase:&str)->Value{
     json!({"kind":"main-workspace","phase":phase,"ticket":j.ticket,"owner":owner,"previousOwner":j.old,"pending":j.pending,
         "checkpoint":{"owner":j.old,"leaseId":j.lease_id,"receipt":j.checkpoint_receipt,"digest":j.checkpoint_digest,"snapshot":tx.checkpoint()}})
 }
+fn rollback_descriptor(tx:&Transaction,owner:&MainOwner)->Value{
+    let j=tx.journal();
+    json!({"kind":"main-workspace","phase":"rollback","ticket":j.rollback_ticket,"rollbackOfTicket":j.ticket,"owner":owner,"previousOwner":j.old,
+      "pending":{"version":j.old.version,"packageDigest":j.old_package_digest},
+      "checkpoint":{"owner":j.old,"oldPackageDigest":j.old_package_digest,"leaseId":j.lease_id,"receipt":j.checkpoint_receipt,"digest":j.checkpoint_digest,"snapshot":tx.checkpoint()}})
+}
 fn exact_request(args:&Value,tx:&Transaction,owner:&MainOwner)->bool{
-    args["ticket"].as_str()==Some(tx.journal().ticket.as_str())&&args["checkpointReceipt"].as_str()==Some(tx.journal().checkpoint_receipt.as_str())&&
+    let rollback=matches!(tx.journal().phase,Phase::RollingBack|Phase::RollbackReady|Phase::RollbackLocalCommitted|Phase::RolledBack);
+    let ticket=if rollback{tx.journal().rollback_ticket.as_deref()}else{Some(tx.journal().ticket.as_str())};
+    let origin=rollback.then_some(tx.journal().ticket.as_str());
+    args["ticket"].as_str()==ticket&&args["rollbackOfTicket"].as_str()==origin&&args["checkpointReceipt"].as_str()==Some(tx.journal().checkpoint_receipt.as_str())&&
       serde_json::from_value::<MainOwner>(args["owner"].clone()).ok().as_ref()==Some(owner)
 }
 fn exact_new(window:&WebviewWindow,row:&Inner)->Result<(),String>{
@@ -56,32 +65,39 @@ pub fn rights_denied(app:&AppHandle,window:&WebviewWindow)->bool{
     if !selected(){return false;}
     let state=state(app);let Ok(row)=state.0.lock()else{return true};
     if window.label().starts_with(PREFIX){return true;}
-    window.label()=="main"&&row.tx.as_ref().is_some_and(|tx|matches!(tx.journal().phase,Phase::Prepared|Phase::PreviewReady|Phase::ReloadArmed|Phase::Reloading|Phase::CommitPrepared|Phase::SelectorPublished|Phase::RollbackArmed|Phase::RollingBack))
+    window.label()=="main"&&row.tx.as_ref().is_some_and(|tx|matches!(tx.journal().phase,Phase::Prepared|Phase::PreviewReady|Phase::ReloadArmed|Phase::Reloading|Phase::CommitPrepared|Phase::SelectorPublished|Phase::RollbackArmed|Phase::RollingBack|Phase::RollbackReady|Phase::RollbackLocalCommitted))
 }
 pub fn allowed_catalog(app:&AppHandle,window:&WebviewWindow)->bool{
     if !selected()||window.label()!="main"{return false;}
     let state=state(app);let Ok(row)=state.0.lock()else{return false};
-    row.tx.as_ref().is_some_and(|tx|matches!(tx.journal().phase,Phase::Reloading|Phase::CommitPrepared|Phase::SelectorPublished))&&exact_new(window,&row).is_ok()
+    row.tx.as_ref().is_some_and(|tx|matches!(tx.journal().phase,Phase::Reloading|Phase::CommitPrepared|Phase::SelectorPublished|Phase::RollingBack|Phase::RollbackReady|Phase::RollbackLocalCommitted))&&exact_new(window,&row).is_ok()
 }
 pub fn page_started(app:&AppHandle,label:&str,url:&tauri::Url){
     if !selected()||label!="main"{return;}
     let state=state(app);let Ok(mut row)=state.0.lock()else{return};
     let Some(tx)=row.tx.as_ref()else{return};
-    if tx.journal().phase!=Phase::ReloadArmed{
+    if !matches!(tx.journal().phase,Phase::ReloadArmed|Phase::RollbackArmed){
        if !matches!(tx.journal().phase,Phase::Committed|Phase::Aborted|Phase::RolledBack){
           row.failure=Some("Unexpected native main navigation".into());
           let _=app.state::<crate::plugin_install::InstalledPlugins>().main_fixture_visibility(false);
        }
        return;
     }
+    let rolling_back=tx.journal().phase==Phase::RollbackArmed;
     let nonce=tx.journal().navigation_nonce.clone().unwrap_or_default();
     if url.path()!="/src/index.html"||url.query_pairs().find(|(k,_)|k=="dkdsMainHot").is_none_or(|(_,v)|v!=nonce.as_str()){
        row.failure=Some("Wrong native main navigation nonce".into());return;
     }
     let result=(||{
         let old=row.old.clone().ok_or("Old main missing")?;let new=row.next.clone().ok_or("Successor missing")?;
-        row.tx.as_mut().ok_or("Main transaction missing")?.observe_reload(&nonce,&old,new)?;
-        app.state::<crate::plugin_install::InstalledPlugins>().main_fixture_visibility(true)?;
+        if rolling_back{
+          let rollback=row.rollback.clone().ok_or("Rollback successor missing")?;
+          row.tx.as_mut().ok_or("Main transaction missing")?.observe_rollback(&nonce,&new,rollback)?;
+        }else{
+          row.tx.as_mut().ok_or("Main transaction missing")?.observe_reload(&nonce,&old,new)?;
+        }
+        let installed=app.state::<crate::plugin_install::InstalledPlugins>();
+        if rolling_back{installed.main_fixture_restore_old_grant(&root(app)?,&builtins())?;}else{installed.main_fixture_visibility(true)?;}
         Ok::<_,String>(())
     })();
     if let Err(e)=result{row.failure=Some(e);}
@@ -99,6 +115,10 @@ pub async fn rpc(app:AppHandle,window:WebviewWindow,op:String,request:Value)->Re
         }
         if window.label()=="main"&&tx.journal().phase==Phase::Reloading{
           exact_new(&window,&row)?;return Ok(descriptor(tx,row.next.as_ref().ok_or("Successor missing")?,"restore"));
+        }
+        if window.label()=="main"&&tx.journal().phase==Phase::RollingBack{
+          exact_new(&window,&row)?;
+          return Ok(rollback_descriptor(tx,row.rollback.as_ref().ok_or("Rollback owner missing")?));
         }
         Err("Unexpected duplicate main bootstrap".into())
       },
@@ -133,8 +153,10 @@ pub async fn rpc(app:AppHandle,window:WebviewWindow,op:String,request:Value)->Re
           let tx=Transaction::begin(&root,old.clone(),old_digest,Pending{version:version.clone(),package_digest:new_digest},lease,receipt,snapshot);
           let tx=match tx{Ok(t)=>t,Err(e)=>{installed.main_fixture_finish(&root,&builtins,false)?;return Err(e);}};
           let preview=child_owner(&old,&version)?;let successor=child_owner(&old,&version)?;
-          let label=format!("{PREFIX}{}",generation()?);let profile=format!("mainhot-{}",generation()?);
-          let data_dir=root.join(format!("preview-webview-{profile}"));
+          let label=format!("{PREFIX}{}",generation()?);
+          let mut profile=[0_u8;16];getrandom::fill(&mut profile).map_err(|_|"Preview profile nonce unavailable")?;
+          let profile_key=profile.iter().map(|b|format!("{b:02x}")).collect::<String>();
+          let data_dir=root.join(format!("preview-webview-{profile_key}"));
           row.preview=Some(preview);row.next=Some(successor);row.preview_label=Some(label.clone());row.tx=Some(tx);
           (label,profile,data_dir)
         };
@@ -182,27 +204,63 @@ pub async fn rpc(app:AppHandle,window:WebviewWindow,op:String,request:Value)->Re
         let mut row=state.0.lock().map_err(|_|"Main fixture lock poisoned")?;exact_new(&window,&row)?;
         let tx=row.tx.as_mut().ok_or("Main transaction missing")?;
         let selected=app.state::<crate::plugin_install::InstalledPlugins>().main_fixture_selected(&root(&app)?,&builtins())?;
-        tx.prepare_commit(receipt,&selected)?;Ok(json!(true))
+        if tx.journal().phase==Phase::RollingBack{tx.prepare_rollback_ready(receipt,&selected)?;}
+        else{tx.prepare_commit(receipt,&selected)?;}Ok(json!(true))
       },
       "commit-ack"=>{
         let mut row=state.0.lock().map_err(|_|"Main fixture lock poisoned")?;exact_new(&window,&row)?;
-        let owner=row.next.clone().ok_or("Successor missing")?;let tx=row.tx.as_mut().ok_or("Main transaction missing")?;
-        if !exact_request(&request,tx,&owner)||request["ack"]!=true||tx.journal().phase!=Phase::CommitPrepared{return Err("Local commit acknowledgement refused".into());}
-        let selected=app.state::<crate::plugin_install::InstalledPlugins>().main_fixture_publish(&root(&app)?,&builtins(),true)?;
-        tx.selector_published(&selected)?;Ok(json!(true))
+        let owner=row.rollback.as_ref().or(row.next.as_ref()).ok_or("Successor missing")?.clone();
+        let tx=row.tx.as_mut().ok_or("Main transaction missing")?;
+        if !exact_request(&request,tx,&owner)||request["ack"]!=true{return Err("Local commit acknowledgement refused".into());}
+        let installed=app.state::<crate::plugin_install::InstalledPlugins>();let root=root(&app)?;let builtins=builtins();
+        if tx.journal().phase==Phase::RollbackReady{
+          let selected=installed.main_fixture_selected(&root,&builtins)?;
+          tx.rollback_local_commit(&owner,request["ticket"].as_str().unwrap_or(""),request["checkpointReceipt"].as_str().unwrap_or(""),&selected)?;
+        }else{
+          if tx.journal().phase!=Phase::CommitPrepared{return Err("Candidate commit phase stale".into());}
+          let selected=installed.main_fixture_publish(&root,&builtins,true)?;
+          tx.selector_published(&selected)?;
+        }
+        Ok(json!(true))
       },
       "publish-ack"=>{
         let preview={
           let mut row=state.0.lock().map_err(|_|"Main fixture lock poisoned")?;exact_new(&window,&row)?;
-          let owner=row.next.clone().ok_or("Successor missing")?;let tx=row.tx.as_mut().ok_or("Main transaction missing")?;
-          if !exact_request(&request,tx,&owner)||request["ack"]!=true||tx.journal().phase!=Phase::SelectorPublished{return Err("Local publish acknowledgement refused".into());}
+          let owner=row.rollback.as_ref().or(row.next.as_ref()).ok_or("Successor missing")?.clone();
+          let tx=row.tx.as_mut().ok_or("Main transaction missing")?;
+          if !exact_request(&request,tx,&owner)||request["ack"]!=true{return Err("Local publish acknowledgement refused".into());}
           let installed=app.state::<crate::plugin_install::InstalledPlugins>();let root=root(&app)?;let builtins=builtins();
           let selected=installed.main_fixture_selected(&root,&builtins)?;
-          tx.complete_commit(&owner,request["ticket"].as_str().unwrap_or(""),request["checkpointReceipt"].as_str().unwrap_or(""),&selected)?;
-          installed.main_fixture_finish(&root,&builtins,true)?;row.preview_label.clone()
+          let keep=if tx.journal().phase==Phase::RollbackLocalCommitted{
+            tx.complete_rollback(&owner,request["ticket"].as_str().unwrap_or(""),request["checkpointReceipt"].as_str().unwrap_or(""),&selected)?;false
+          }else{
+            if tx.journal().phase!=Phase::SelectorPublished{return Err("Candidate publish phase stale".into());}
+            tx.complete_commit(&owner,request["ticket"].as_str().unwrap_or(""),request["checkpointReceipt"].as_str().unwrap_or(""),&selected)?;true
+          };
+          installed.main_fixture_finish(&root,&builtins,keep)?;row.preview_label.clone()
         };
         if let Some(child)=preview.and_then(|label|app.get_webview_window(&label)){child.destroy().map_err(error)?;}
         Ok(json!(true))
+      },
+      "rollback"=>{
+        let nonce={
+          let mut row=state.0.lock().map_err(|_|"Main fixture lock poisoned")?;exact_new(&window,&row)?;
+          if row.rollback.is_some(){return Err("Repeated rollback request refused".into());}
+          let failed=row.next.clone().ok_or("Failed candidate missing")?;
+          let old=row.old.clone().ok_or("Old main owner missing")?;
+          let tx=row.tx.as_mut().ok_or("Main transaction missing")?;
+          if !exact_request(&request,tx,&failed)||request["ack"]!=true||!matches!(tx.journal().phase,Phase::CommitPrepared|Phase::SelectorPublished){
+            return Err("Failed candidate rollback request refused".into());
+          }
+          let installed=app.state::<crate::plugin_install::InstalledPlugins>();let root=root(&app)?;let builtins=builtins();
+          // Restore only the old package selector with the exact held revision
+          // lock. Device/data rights remain denied through native rollback reload.
+          let selected=installed.main_fixture_publish(&root,&builtins,false)?;
+          let nonce=tx.arm_rollback(&failed,&selected)?;
+          row.rollback=Some(child_owner(&old,&old.version)?);row.nonce=Some(nonce.clone());nonce
+        };
+        let mut url=window.url().map_err(error)?;url.set_query(None);url.query_pairs_mut().append_pair("dkdsMainHot",&nonce).append_pair("rollback","1");
+        window.navigate(url).map_err(error)?;Ok(json!(true))
       },
       "failure"=>{
          if window.label()!="main"{return Err("Fixture failure scope refused".into());}

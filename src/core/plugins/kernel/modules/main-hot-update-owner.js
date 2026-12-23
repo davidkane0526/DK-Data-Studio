@@ -21,7 +21,12 @@ function create({readOwner,inspectActive,lock,freeze,capture,nonce}){
  function prepare(owner){
   if(held||!same(readOwner(),owner))return {ready:false,reason:'main-owner-not-current'};
   const activeRows=inspectActive();
-  if(!activeRows.some(row=>row.id===owner.pluginId&&row.version===owner.version))return {ready:false,reason:'target-not-active'};
+  const target=activeRows.find(row=>row.id===owner.pluginId&&row.version===owner.version);
+  if(!target)return {ready:false,reason:'target-not-active'};
+  // The old document may be retired only if the exact old package can be
+  // restored into a fresh staged document on failure. A legacy plugin without
+  // this contract requires installation of a compatible baseline first.
+  if(!['hotUpdateReady','commitHotUpdate','publishHotUpdate','rollbackHotUpdate'].every(key=>typeof target.instance?.[key]==='function'))return {ready:false,reason:'old-target-rollback-unsupported'};
   const leaseId=nonce();const unlock=lock();if(typeof unlock!=='function')return {ready:false,reason:'main-lifecycle-busy'};
   const row=held={owner:Object.freeze({...owner}),leaseId,activeRows,releases:[unlock],checkpoint:null};
   try{

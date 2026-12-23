@@ -24,11 +24,12 @@ try{
    return;
  }
  await wait('exact native publication acknowledgement',()=>bridge.isMainHotUpdatePublished()&&document.body.inert===false);
+ const rollback=new URLSearchParams(location.search).get('rollback')==='1',version=rollback?'1.0.0':'1.1.0';
  const saved=JSON.parse(sessionStorage.getItem('dkds-main-hot-fixture-tabs')||'null');
- if(saved?.length!==2||fixture.read().version!=='1.1.0'||tabs().length!==2)throw Error('All-tab reload identity/version not restored');
+ if(saved?.length!==2||fixture.read().version!==version||tabs().length!==2)throw Error('All-tab reload identity/version not restored');
  function compare(expected){
     const actual=fixture.read();
-    if(actual.tabId!==expected.tabId||actual.projectId!==expected.projectId||actual.reading!==expected.reading||actual.value!==expected.value||actual.transient!==expected.transient||actual.version!=='1.1.0')throw Error('Restored tab data differs '+JSON.stringify({expected,actual}));
+    if(actual.tabId!==expected.tabId||actual.projectId!==expected.projectId||actual.reading!==expected.reading||actual.value!==expected.value||actual.transient!==expected.transient||actual.version!==version)throw Error('Restored tab data differs '+JSON.stringify({expected,actual}));
  }
  compare(saved[1]);
  tabs().find(el=>el.dataset.tabId===saved[0].tabId)?.click();
@@ -37,7 +38,7 @@ try{
  tabs().find(el=>el.dataset.tabId===saved[1].tabId)?.click();
  await wait('second original project selected',()=>fixture.read().tabId===saved[1].tabId);
  compare(saved[1]);
- await invoke('top_fixture_report',{passed:true,message:'PASS native same-main hot update: isolated preview; exact all-tab raw/transient restore in same app process; old package retained until verified successor; staged native TCP denied; exact publication ACK.'});
+ await invoke('top_fixture_report',{passed:true,message:rollback?'PASS native same-main rollback: failed candidate publication reverted exact selector, reloaded original version and all tabs under fresh native generation, rights denied through original-version ACK.':'PASS native same-main hot update: isolated preview; exact all-tab raw/transient restore in same app process; old package retained until verified successor; staged native TCP denied; exact publication ACK.'});
 }catch(error){
  try{await invoke('main_hot_fixture_rpc',{op:'failure',request:{message:String(error?.stack||error)}});}catch{}
 }

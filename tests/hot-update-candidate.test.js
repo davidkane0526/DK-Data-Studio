@@ -1,7 +1,7 @@
 'use strict';
 const assert=require('node:assert/strict'),test=require('node:test');
 const ctx=require('../src/core/plugins/kernel/modules/context'),{runtimeFacts}=require('../src/core/plugins/kernel/modules/host-facade');
-const {bind}=require('../src/core/plugins/kernel/modules/hot-update-candidate');
+const {bind,create}=require('../src/core/plugins/kernel/modules/hot-update-candidate');
 function fixture(){
  const id='org.dkds.synthetic-candidate',previousOwner={pluginId:id,ownerId:'parent',projectId:'project',tabId:'tab',activityId:'activity',sessionId:'old',documentGeneration:'one',version:'1'};
  const owner={...previousOwner,version:'2',sessionId:'candidate',documentGeneration:'two'},ticket='native-ticket';
@@ -93,4 +93,21 @@ test('actual renderer candidate host denies protected operations until exact com
  assert.equal(onNativePublished(),true);assert.equal(onNativePublished(),true);write();assert.equal(operations,1);assert.equal(element.inert,false);
  // Marker loss makes access fail closed, never infer publication from local ACK.
  native=false;assert.equal(candidate.staged(),true);assert.equal(element.inert,true);assert.throws(write,/not the active owner/);assert.equal(operations,1);
+});
+test('authenticated fresh-main rollback restores exact old version only with old package digest and distinct rollback ticket',()=>{
+ const previousOwner={pluginId:'old-main',ownerId:'main',projectId:'p',tabId:'t',activityId:'act',sessionId:'old',documentGeneration:'old-doc',version:'1'};
+ const owner={...previousOwner,sessionId:'rollback',documentGeneration:'fresh-doc'},oldDigest='c'.repeat(64),saved={settings:{artifactId:'raw',voltage:-2}};
+ const descriptor={kind:'main-rollback',ticket:'rollback-ticket',rollbackOfTicket:'failed-candidate-ticket',owner,previousOwner,pending:{version:'1',packageDigest:oldDigest},checkpoint:{owner:previousOwner,receipt:'old-checkpoint',artifactRevision:7,oldPackageDigest:oldDigest,pluginState:saved}};
+ let staged=null,commits=0,publishes=0,releases=0;
+ const options={descriptor,inspect:()=>({version:'1',instance:{hotUpdateReady:()=>true,commitHotUpdate:()=>{commits++;return true;},publishHotUpdate:()=>{publishes++;return true;},rollbackHotUpdate:()=>true}}),
+ readProject:()=>({id:'t',projectId:'p',pluginState:{'old-main':saved}}),restore:(_owner,value)=>{staged=value;return true;},capture:()=>staged,release:()=>{releases++;return true;}};
+ assert.throws(()=>create({...options,descriptor:{...descriptor,kind:'main-workspace'}}),/identity\/checkpoint/);
+ assert.throws(()=>create({...options,descriptor:{...descriptor,rollbackOfTicket:descriptor.ticket}}),/identity\/checkpoint/);
+ assert.throws(()=>create({...options,descriptor:{...descriptor,checkpoint:{...descriptor.checkpoint,oldPackageDigest:'d'.repeat(64)}}}),/identity\/checkpoint/);
+ assert.throws(()=>create({...options,descriptor:{...descriptor,owner:previousOwner}}),/identity\/checkpoint/);
+ const controller=create(options);assert.equal(controller.restoreCheckpoint(),true);const ready=controller.ready();
+ assert.equal(ready.rollbackOfTicket,'failed-candidate-ticket');assert.equal(ready.packageDigest,oldDigest);assert.deepEqual(ready.owner,owner);
+ const request={ticket:descriptor.ticket,owner,checkpointReceipt:descriptor.checkpoint.receipt};
+ assert.equal(controller.commit({...request,ticket:descriptor.rollbackOfTicket}),false);assert.equal(controller.commit(request),true);assert.equal(controller.staged(),true);
+ assert.equal(controller.publish(request),true);assert.equal(controller.staged(),false);assert.equal(commits,1);assert.equal(publishes,1);assert.equal(releases,1);assert.deepEqual(saved,{settings:{artifactId:'raw',voltage:-2}});assert.notStrictEqual(staged,saved);
 });
