@@ -262,6 +262,11 @@ pub async fn rpc(app:AppHandle,window:WebviewWindow,op:String,request:Value)->Re
         let mut url=window.url().map_err(error)?;url.set_query(None);url.query_pairs_mut().append_pair("dkdsMainHot",&nonce).append_pair("rollback","1");
         window.navigate(url).map_err(error)?;Ok(json!(true))
       },
+      "trace"=>{
+         let stage=request["stage"].as_str().filter(|s|!s.is_empty()&&s.len()<=80&&s.bytes().all(|b|b.is_ascii_alphanumeric()||b==b'-'||b==b'_')).ok_or("Invalid fixture trace stage")?;
+         let detail=request["detail"].as_str().unwrap_or("").chars().filter(|c|!c.is_control()).take(240).collect::<String>();
+         println!("MAIN_HOT_JS {} {stage} {detail}",if window.label()=="main"{"main"}else{"preview"});Ok(json!(true))
+      },
       "failure"=>{
          if window.label()!="main"{return Err("Fixture failure scope refused".into());}
          eprintln!("FAIL native main hot fixture: {}",request["message"].as_str().unwrap_or("unknown"));
@@ -279,7 +284,17 @@ pub struct Host;
 #[tauri::command]
 pub async fn main_hot_fixture_rpc(app:AppHandle,window:WebviewWindow,op:String,request:Value)->Result<Value,String>{
     #[cfg(all(windows,feature="top-ci"))]
-    if selected(){return hosted::rpc(app,window,op,request).await;}
+    if selected(){
+        let label=if window.label()=="main"{"main"}else{"preview"};
+        let operation=op.chars().filter(|c|c.is_ascii_alphanumeric()||*c=='-').take(48).collect::<String>();
+        if operation!="trace"{println!("MAIN_HOT_RPC {label} {operation} begin");}
+        let result=hosted::rpc(app,window,op,request).await;
+        match &result{
+          Err(e)=>eprintln!("MAIN_HOT_RPC {label} {operation} error {}",e.chars().filter(|c|!c.is_control()).take(240).collect::<String>()),
+          Ok(_)=>if operation!="trace"{println!("MAIN_HOT_RPC {label} {operation} ok");},
+        }
+        return result;
+    }
     let _=(app,window,request);
     if op=="bootstrap"{Ok(Value::Null)}else{Err("Native main hot fixture disabled".into())}
 }

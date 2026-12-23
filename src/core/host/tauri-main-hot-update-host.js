@@ -3,6 +3,10 @@ const invoke=window.__TAURI__?.core?.invoke;
 if(!invoke)return;
 const rpc=(op,request={})=>invoke('main_hot_fixture_rpc',{op,request});
 const key='dkds-main-hot-isolated-profile-sentinel';
+const trace=(stage,detail='')=>{void rpc('trace',{stage,detail:String(detail).slice(0,240)}).catch(()=>{});};
+window.addEventListener('error',event=>trace('script-error',event.message||'unidentified'));
+window.addEventListener('unhandledrejection',event=>trace('unhandled-rejection',event.reason?.message||event.reason||'unidentified'));
+trace('bridge-loaded');
 let ownerController=null,candidateController=null,callback=null,currentOwner=null,bootstrap=null,published=false;
 const same=(a,b)=>!!a&&!!b&&['pluginId','ownerId','projectId','tabId','activityId','sessionId','documentGeneration','version'].every(k=>a[k]===b[k]);
 function dispatchOwner(owner,f){if(currentOwner)throw Error('Main owner dispatch already active');currentOwner=owner;try{return f();}finally{currentOwner=null;}}
@@ -11,7 +15,9 @@ async function denied(){
  catch(error){return String(error?.message||error).includes('Main hot staged or preview owner has no native data/device rights');}
 }
 async function getBootstrap(){
- bootstrap=await rpc('bootstrap');return bootstrap;
+ trace('bootstrap-start');
+ try{bootstrap=await rpc('bootstrap');trace('bootstrap-complete',bootstrap?.phase||'ordinary-original');return bootstrap;}
+ catch(error){trace('bootstrap-error',error?.message||error);throw error;}
 }
 async function reportPreview(receipt){
  if(!bootstrap||bootstrap.phase!=='preview'||!same(receipt.owner,bootstrap.owner))return false;
@@ -40,13 +46,13 @@ async function reportReady(receipt){
 }
 async function runFixture(scope){
  if(!ownerController||bootstrap)throw Error('Main owner controller unavailable');
- const owner=await rpc('old-scope',scope);
+ trace('original-scope-start');const owner=await rpc('old-scope',scope);
  let lease=dispatchOwner(owner,()=>ownerController.prepare(owner));
  if(lease?.ready===false)lease=dispatchOwner(owner,()=>ownerController.prepare(owner));
  if(!lease?.ready||!same(lease.owner,owner))throw Error('Main cooperative lease refused '+JSON.stringify(lease));
  const args={owner,leaseId:lease.leaseId};
  try{
-    const checkpoint=dispatchOwner(owner,()=>ownerController.checkpoint(args));
+    const checkpoint=dispatchOwner(owner,()=>ownerController.checkpoint(args));trace('old-checkpoint-captured');
     localStorage.setItem(key,'original-profile');
     await rpc('checkpoint',checkpoint);
     const deadline=Date.now()+30000;
@@ -58,7 +64,7 @@ async function runFixture(scope){
     }
     const proof={...args,receipt:checkpoint.receipt};
     if(dispatchOwner(owner,()=>ownerController.verifyCheckpoint(proof))!==true)throw Error('Main pre-reload checkpoint changed');
-    await rpc('reload',{...proof,verified:true});
+    trace('reload-request');await rpc('reload',{...proof,verified:true});
  }catch(error){
     dispatchOwner(owner,()=>ownerController.release(args));throw error;
  }
@@ -69,7 +75,7 @@ window.DKDSTauriMainHotUpdateHost=Object.freeze({
  currentMainHotUpdateOwner:()=>currentOwner,
  configureMainHotUpdateOwner(c){if(ownerController)throw Error('Duplicate main owner controller');ownerController=c;},
  configureMainHotUpdateCandidate(c,onPublished){if(candidateController||!bootstrap)throw Error('Main candidate scope unavailable');candidateController=c;callback=onPublished;},
- reportMainHotUpdatePreviewReady:reportPreview,reportMainHotUpdateReady:reportReady,
+ trace,reportMainHotUpdatePreviewReady:reportPreview,reportMainHotUpdateReady:reportReady,
  isMainHotUpdatePublished:()=>published,
  // The native endpoint refuses every operation outside the isolated hosted fixture.
  runFixture

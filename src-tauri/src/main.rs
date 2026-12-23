@@ -262,6 +262,7 @@ fn main() {
             #[cfg(feature = "top-ci")]
             {
                 plugin_stage_ipc::seed_ci_zip(app.handle())?;
+                if main_hot_fixture::selected(){println!("MAIN_HOT_SETUP native package seeded");}
                 #[cfg(windows)]
                 if lan_main_mount_proof::selected() {
                     lan_main_mount_proof::start(app.handle())?;
@@ -328,6 +329,8 @@ fn main() {
         .manage(tcp_runtime::TcpRuntime::default())
         .manage(close_ipc::PendingWindowClose::default())
         .on_page_load(|webview, payload| {
+            #[cfg(all(windows,feature="top-ci"))]
+            if main_hot_fixture::selected(){println!("MAIN_HOT_LOAD {} {:?} {}",if webview.label()=="main"{"main"}else{"preview"},payload.event(),payload.url().path());}
             if matches!(payload.event(), tauri::webview::PageLoadEvent::Started)
                 && (webview.label()=="main" || webview.label().starts_with(activity_session::LABEL_PREFIX)) {
                 webview.state::<activity_observation::Broker>().invalidate();
@@ -434,7 +437,11 @@ fn main() {
                     return;
                 }
                 if phase=="native-main-hot-proof" {
-                    if webview.label()=="main" {webview.eval(include_str!("../../scripts/smoke-tauri-main-hot.js")).expect("launch main hot fixture");}
+                    if webview.label()=="main" {
+                        println!("MAIN_HOT_LOAD evaluate main smoke");
+                        webview.eval(include_str!("../../scripts/smoke-tauri-main-hot.js")).expect("launch main hot fixture");
+                        println!("MAIN_HOT_LOAD main smoke queued");
+                    }
                     return;
                 }
                 if phase=="native-top-hot-registry-proof" {

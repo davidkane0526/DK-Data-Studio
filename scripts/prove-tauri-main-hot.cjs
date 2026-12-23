@@ -1,6 +1,6 @@
 'use strict';
 // Exact two immutable synthetic packages, disposable hosted Windows profile.
-const fs=require('node:fs'),path=require('node:path'),{spawnSync}=require('node:child_process'),{createHash}=require('node:crypto'),assert=require('node:assert/strict');
+const fs=require('node:fs'),path=require('node:path'),os=require('node:os'),{spawnSync}=require('node:child_process'),{createHash}=require('node:crypto'),assert=require('node:assert/strict');
 if(process.platform!=='win32'||process.env.GITHUB_ACTIONS!=='true'||process.env.RUNNER_ENVIRONMENT!=='github-hosted'||!process.env.RUNNER_TEMP||process.env.DKDS_MAIN_HOT_FIXTURE_MINIMAL!=='1')throw Error('Hosted main hot fixture only.');
 const pkg=require('../desktop/plugin-package-reader.js');
 const original=pkg.readPluginPackageBytes(Buffer.from(fs.readFileSync('tests/fixtures/tauri-format2-hot-owner-sample.b64','utf8').trim(),'base64'));
@@ -43,9 +43,21 @@ fs.writeFileSync(path.join(qa,'main-hot-original.dkplugin'),old,{flag:'wx'});
 fs.writeFileSync(path.join(qa,'main-hot-candidate.dkplugin'),next,{flag:'wx'});
 try{
  const app=path.resolve('src-tauri/target/release/dkds-tauri-desktop.exe');
- const proc=spawnSync(app,[],{env:{...process.env,WEBVIEW2_USER_DATA_FOLDER:path.join(root,'webview'),DKDS_TOP_QA_DIR:qa,DKDS_TOP_QA_PHASE:'native-main-hot-proof'},encoding:'utf8',stdio:['ignore','pipe','pipe'],timeout:150000});
+ const proc=spawnSync(app,['--diagnose-startup'],{env:{...process.env,WEBVIEW2_USER_DATA_FOLDER:path.join(root,'webview'),DKDS_TOP_QA_DIR:qa,DKDS_TOP_QA_PHASE:'native-main-hot-proof'},encoding:'utf8',stdio:['ignore','pipe','pipe'],timeout:150000});
  if(proc.stdout)process.stdout.write(proc.stdout);if(proc.stderr)process.stderr.write(proc.stderr);
- if(proc.error)throw proc.error;assert.equal(proc.status,0);assert.match(proc.stdout,mode==='rollback'?/PASS native same-main rollback:/:/PASS native same-main hot update:/);
+ const traceFile=Number.isInteger(proc.pid)&&proc.pid>0?path.join(os.tmpdir(),'dkds-startup-'+proc.pid+'.tsv'):null;
+ if(traceFile&&fs.existsSync(traceFile)&&fs.statSync(traceFile).size<=128*1024){
+   console.log('MAIN_HOT_STARTUP_TRACE '+mode+'\\n'+fs.readFileSync(traceFile,'utf8'));
+   fs.rmSync(traceFile,{force:true});
+ }else console.log('MAIN_HOT_STARTUP_TRACE missing '+mode+' pid='+proc.pid);
+ if(proc.error){
+   const journalRoot=path.join(qa,'main-hot-transactions');
+   if(fs.existsSync(journalRoot))for(const ticket of fs.readdirSync(journalRoot).slice(0,4)){
+      const file=path.join(journalRoot,ticket,'journal.json');
+      if(fs.existsSync(file)&&fs.statSync(file).size<=64*1024)try{const j=JSON.parse(fs.readFileSync(file));console.log('MAIN_HOT_JOURNAL_PHASE '+String(j.phase));}catch{}
+   }
+   throw proc.error;
+ }assert.equal(proc.status,0);assert.match(proc.stdout,mode==='rollback'?/PASS native same-main rollback:/:/PASS native same-main hot update:/);
  const store=path.join(qa,'plugin-installed',ID);
  assert.equal(fs.readFileSync(path.join(store,'.next-start'),'utf8'),hash(mode==='rollback'?old:next));
  assert.equal(hash(fs.readFileSync(path.join(store,hash(old)+'.dkplugin'))),hash(old));

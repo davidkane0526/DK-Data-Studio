@@ -6,6 +6,9 @@ const {stageBuiltinWindowCatalog}=require('./tauri-window-catalog.cjs');
 const {stageBuiltinPluginExports}=require('./tauri-plugin-export.cjs');
 const stageLanQr=require('./stage-tauri-lan-qr.cjs');
 const root=path.resolve(__dirname,'..'),dist=path.join(root,'dist'),out=path.join(dist,'tauri-web');
+const minimalMainHot=process.env.DKDS_MAIN_HOT_FIXTURE_MINIMAL==='1';
+if(minimalMainHot&&(process.platform!=='win32'||process.env.GITHUB_ACTIONS!=='true'||process.env.RUNNER_ENVIRONMENT!=='github-hosted'||process.env.DKDS_TAURI_TOP_PREVIEW!=='1'))throw Error('Main hot fixture requires isolated hosted Windows TOP build');
+const mainHotBridge=path.join(root,'src/core/host/tauri-main-hot-update-host.js');
 if(fs.existsSync(dist)&&fs.lstatSync(dist).isSymbolicLink())throw Error('Refusing a symbolic-link build directory.');
 if(fs.existsSync(out)&&fs.lstatSync(out).isSymbolicLink())throw Error('Refusing a symbolic-link renderer output.');
 const prep=spawnSync(process.execPath,[path.join(__dirname,'prepare-dev-start.js')],{cwd:root,stdio:'inherit'});
@@ -24,7 +27,7 @@ try{
   // The native shell embeds the ZIP. The renderer must not ship a second,
   // browser-downloadable copy as an accidental fallback.
   for(const folder of ['src','assets'])fs.cpSync(path.join(root,folder),path.join(temp,folder),{
-    recursive:true,filter:source=>source!==sdkArchive
+    recursive:true,filter:source=>source!==sdkArchive&&(minimalMainHot||source!==mainHotBridge)
   });
   // The main renderer imports only these distributable SDK runtime contracts.
   // Do not serve the SDK authoring tools, schemas or source templates as web assets.
@@ -72,6 +75,11 @@ try{
       markup=markup.replace(anchor,anchor+'\n  <script src="core/host/tauri-js-authoring-codec.js"></script>\n  <script src="core/host/tauri-js-authoring-ui.js"></script>');
       markup=markup.replace('</head>',hints+'\n</head>').replace('<script src="core/host/tauri-lan-web-host.js"></script>','<script src="core/host/tauri-lan-qr.js"></script>\n  $&');
     }
+    if(entry==='src/index.html'&&minimalMainHot){
+      const anchor='<script src="core/host/tauri-plugin-stage-host.js"></script>';
+      if(!markup.includes(anchor)||!fs.statSync(path.join(temp,'src/core/host/tauri-main-hot-update-host.js')).isFile())throw Error('Missing isolated main fixture bridge.');
+      markup=markup.replace(anchor,anchor+'\n  <script src="core/host/tauri-main-hot-update-host.js"></script>');
+    }
     if(entry==='src/index.html'&&process.env.DKDS_TAURI_TOP_PREVIEW==='1')
       markup=markup.replace(/<html\b/i,'<html data-dkds-tauri-top="enabled"');
     fs.writeFileSync(html,markup,'utf8');
@@ -80,8 +88,7 @@ try{
     if(!fs.statSync(path.join(temp,name)).isFile())throw Error('Missing staged renderer '+name);
   // Deliberately minimal hosted fixture only: every active executable must
   // explicitly cooperate. Do not suppress real builtin leases in a normal build.
-  if(process.env.DKDS_MAIN_HOT_FIXTURE_MINIMAL==='1'){
-    if(process.platform!=='win32'||process.env.GITHUB_ACTIONS!=='true'||process.env.RUNNER_ENVIRONMENT!=='github-hosted'||process.env.DKDS_TAURI_TOP_PREVIEW!=='1')throw Error('Main hot fixture requires isolated hosted Windows TOP build');
+  if(minimalMainHot){
     const meta={schema:1,appVersion:String(JSON.parse(fs.readFileSync(path.join(root,'package.json'))).version),count:0,catalogDigest:createHash('sha256').update('[]').digest('hex')};
     fs.writeFileSync(path.join(temp,'src/generated/plugin-index.js'),'// Hosted minimal main-hot fixture, not a product catalog\nObject.defineProperty(window,"DKDS_EXTERNAL_UPGRADES",{value:Object.freeze([])});\nwindow.DKDS_BUILTIN_PLUGIN_INDEX_META=Object.freeze('+JSON.stringify(meta)+');\nwindow.DKDS_BUILTIN_PLUGINS=[];window.DKDS_BUILTIN_PLUGIN_ENTRIES=[];\n');
   }
