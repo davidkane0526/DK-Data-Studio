@@ -28,7 +28,7 @@ if(process.argv[2]==='--prepare'){
  const dir=fs.mkdtempSync(path.join(runner,'dkds-signed-main-proof-')),qa=path.join(dir,'native-zip-fixture');fs.mkdirSync(qa);
  try{
    const manifest=pkg.readPluginPackageBytes(next).manifest;
-   assert.ok(Array.isArray(manifest.requiresCore)&&manifest.requiresCore.length===35,'Exact actual DKTS SDK capability declaration absent');
+   assert.ok(Array.isArray(manifest.requiresCore)&&manifest.requiresCore.length===36,'Exact actual DKTS SDK capability declaration absent');
    const hostPackage=JSON.parse(fs.readFileSync(path.resolve(__dirname,'../package.json'),'utf8'));
    const minimumCoreVersion=hostPackage.sdkExportIdentity?.coreVersion||hostPackage.version;
    assert.match(minimumCoreVersion,/^[0-9]+\.[0-9]+\.[0-9]+$/);
