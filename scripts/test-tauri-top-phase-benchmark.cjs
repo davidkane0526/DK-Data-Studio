@@ -44,9 +44,9 @@ test('fixture seams stay exact in real authored sources and JS is valid',()=>{
   owner=stage.ownerBridge(read('src/core/host/tauri-activity-host.js')),
   rust=stage.activity(read('src-tauri/src/activity_windows.rs')),main=stage.native(read('src-tauri/src/main.rs'));
  for(const s of [g,child,owner])assert.doesNotThrow(()=>new Function(s));
- assert(child.includes('await T.markActivityWindowReady'));assert(child.indexOf('await T.markActivityWindowReady')<child.indexOf('bus.postMessage({activity:'));
+ assert(child.includes('await T.markActivityWindowReady'));assert(child.includes('if(candidateStaged())await hotCandidate.reportReady'));assert(child.indexOf('await T.markActivityWindowReady')<child.indexOf('bus.postMessage({activity:'));
  assert(child.includes("dataset.dkdsNativeTopReady!=='true'"));assert(g.includes("catalogStart"));
- assert(owner.includes("window.__DKDSTopPhaseMark?.('ipcSend')"));assert(rust.includes('first_navigation.swap(false, Ordering::AcqRel)'));
+ assert(owner.includes("window.__DKDSTopPhaseMark?.('ipcSend')"));assert(owner.includes('window.__DKDSTopPreRuntimeProbe?.markControl(action)'));assert(rust.includes('first_navigation.swap(false, Ordering::AcqRel)'));
  assert.equal((rust.match(/top-probe-[a-z-]+/g)||[]).length,13);assert(main.includes('Hosted top benchmark only'));
  assert.throws(()=>stage.activity(''));assert.throws(()=>stage.child(''));
 });
@@ -57,15 +57,16 @@ test('known static asset plan retains URLs/order; observer never logs arbitrary 
  const staged=authored.replace(/<script>([\s\S]*?)<\/script>/g,'<script src="tauri-bootstrap-1.js"></script>');
  const css=fs.readFileSync('src/core.css','utf8');
  const plan=probe.planResources(staged,css);
- assert.equal(plan.scripts.length,47);assert.equal(plan.imports.length,37);assert.equal(plan.assets.length,86);
+ assert.equal(plan.scripts.length,48);assert.equal(plan.imports.length,37);assert.equal(plan.assets.length,87);
  assert.equal(plan.assets[0],'/src/core.css');assert.equal(plan.assets[39],'/src/plugin-window/tauri-bootstrap-1.js');
  assert.equal(plan.assets[84],'/src/plugin-window/hot-update-owner.js');
- assert.equal(plan.assets[85],'/src/plugin-window/runtime.js');
+ assert.equal(plan.assets[85],'/src/plugin-window/hot-update-candidate.js');
+ assert.equal(plan.assets[86],'/src/plugin-window/runtime.js');
  assert.throws(()=>probe.planResources(staged.replace('../core.css','https://example.test/private.css'),css));
  assert.throws(()=>probe.planResources(staged,css.replace('./styles/foundation/foundation.css','https://example.test/private.css')));
  const shared="'use strict';\nvoid 0;";
  assert.ok(probe.patchScript(shared,1,plan).startsWith(shared));
- assert.throws(()=>probe.patchScript(shared,0,plan));assert.throws(()=>probe.patchScript(shared,46,plan));
+ assert.throws(()=>probe.patchScript(shared,0,plan));assert.throws(()=>probe.patchScript(shared,47,plan));
  const bootstrap=authored.match(/<script>([\s\S]*?)<\/script>/)[1];
  new Function(probe.patchScript(bootstrap,0,plan));
  const files=new Map([['/fixture/src/plugin-window/index.html',staged],['/fixture/src/core.css',css]]);
@@ -77,13 +78,20 @@ test('known static asset plan retains URLs/order; observer never logs arbitrary 
  const mockFs={readFileSync:p=>{const k=key(p);assert.ok(files.has(k),'Missing mock asset: '+k);return files.get(k);},
    writeFileSync:(p,s)=>{const k=key(p);writes.push(k);files.set(k,s);}};
  probe.instrumentStaged(mockFs,'/fixture');
- assert.equal(writes.length,46);assert.equal(files.get('/fixture/src/plugin-window/runtime.js'),shared);
+ assert.equal(writes.length,47);assert.equal(files.get('/fixture/src/plugin-window/runtime.js'),shared);
  assert.ok(!writes.some(p=>/\.html$|\.css$/.test(p)));
  let clock=10,listener=null;
  const loc={href:'http://tauri.localhost/src/plugin-window/index.html',origin:'http://tauri.localhost'};
  const asset=(id,start,end)=>({name:loc.origin+plan.assets[id],startTime:start,fetchStart:start,requestStart:start,responseStart:end,responseEnd:end,transferSize:0});
  const entries=[asset(0,5,20),asset(2,20,2700),asset(40,25,100),{...asset(2,20,2000),name:'http://tauri.localhost/private/settings?secret=private'},
-   {...asset(2,20,2000),name:'https://external.test'+plan.assets[2]}];
+   {...asset(2,20,2000),name:'https://external.test'+plan.assets[2]},
+   {...asset(2,20,2000),name:'http://ipc.localhost/appearance_get'},
+   {...asset(2,21,2001),name:'http://ipc.localhost/appearance_get'},
+   {...asset(2,22,2002),name:'http://ipc.localhost/activity_window_control'},
+   {...asset(2,20,2000),name:'http://ipc.localhost/activity_window_control?private=secret'},
+   {...asset(2,20,2000),name:'http://ipc.localhost/appearance_get?private=secret'},
+   {...asset(2,20,2000),name:'http://ipc.localhost/anything_else'},
+   {...asset(2,20,2000),name:'http://ipc.localhost.external.test/appearance_get'}];
  const context={window:{},location:loc,URL,document:{addEventListener:(name,fn,capture)=>{assert.equal(name,'load');assert.equal(capture,true);listener=fn;},
    querySelectorAll:selector=>selector==='script[src]'?plan.scripts.map(p=>({src:loc.origin+p})):
     selector==='link[rel="stylesheet"]'?plan.styles.map((p,i)=>({href:loc.origin+p,sheet:{cssRules:i===0?plan.imports.map(q=>({type:3,href:loc.origin+q})):[]}})):[]},
@@ -92,28 +100,28 @@ test('known static asset plan retains URLs/order; observer never logs arbitrary 
  const obs=context.window.__DKDSTopPreRuntimeProbe;
  clock=12;obs.complete(0);
  clock=2700;listener({target:{tagName:'LINK',rel:'stylesheet',href:loc.origin+plan.styles[0]}});
- clock=2702;obs.complete(1);
- for(let i=2;i<46;i++){clock+=1;obs.complete(i);}
+ clock=2702;obs.complete(1);obs.markControl('state');obs.markControl('not-a-state-private');
+ for(let i=2;i<47;i++){clock+=1;obs.complete(i);}
  clock=2750;
  const sample=JSON.parse(JSON.stringify(obs.snapshot()));const evidence=probe.diagnose(sample,2750);
  // Browser can publish the runtime ResourceTiming row only after execution.
  // Settle once at the real frame and exclude requests begun after cutoff.
- entries.push(asset(85,25,2749),asset(41,2800,2850),
+ entries.push(asset(86,25,2749),asset(41,2800,2850),
    {...asset(2,2800,2850),name:'https://external.test/late-private'});
  clock=2850;
  const settled=JSON.parse(JSON.stringify(obs.finalize(sample)));
- assert.deepEqual(settled.latePublishedIds,[85]);assert.equal(settled.settledAt,2850);
- assert.equal(settled.resources.length,4);assert.equal(settled.externalHttpEntries,1);assert.equal(settled.otherSameOriginEntries,1);
- assert.deepEqual(settled.dom.scriptIds,Array.from({length:47},(_,i)=>39+i));
+ assert.deepEqual(settled.latePublishedIds,[86]);assert.equal(settled.settledAt,2850);
+ assert.equal(settled.resources.length,4);assert.equal(settled.externalHttpEntries,5);assert.equal(settled.nativeControlEntries,1);assert.equal(settled.controlStateReads,1);assert.equal(settled.unexpectedControlCalls,1);assert.equal(settled.nativeAppearanceEntries,2);assert.equal(settled.otherSameOriginEntries,1);
+ assert.deepEqual(settled.dom.scriptIds,Array.from({length:48},(_,i)=>39+i));
  assert.deepEqual(settled.dom.importIds,Array.from({length:37},(_,i)=>2+i));
  assert.equal(probe.diagnose(settled,2750).resourceSettlementMs,100);
  assert.throws(()=>probe.diagnose({...settled,latePublishedIds:[41]},2750));
- assert.equal(sample.resources.length,3);assert.equal(sample.externalHttpEntries,1);assert.equal(sample.otherSameOriginEntries,1);assert(!JSON.stringify(sample).includes('private'));
+ assert.equal(sample.resources.length,3);assert.equal(sample.externalHttpEntries,5);assert.equal(sample.nativeControlEntries,1);assert.equal(sample.controlStateReads,1);assert.equal(sample.unexpectedControlCalls,1);assert.equal(sample.nativeAppearanceEntries,2);assert.equal(sample.otherSameOriginEntries,1);assert(!JSON.stringify(sample).includes('private'));
  assert.equal(evidence.coreCssImportLastResponseMs,2700);assert.equal(evidence.coreStyleLoadEventMs,2700);
  assert.equal(evidence.firstBlockingScriptGapMs,2690);assert.equal(evidence.maxScriptGaps[0].script,1);
  assert.equal(evidence.slowAssets[0].asset,2);assert.equal(evidence.slowAssets[0].ms,2680);
  assert.doesNotThrow(()=>obs.complete(1));assert.throws(()=>obs.snapshot());
- assert.throws(()=>probe.diagnose({...sample,resources:[[86,0,0,0,0,0,0]]},2750));
+ assert.throws(()=>probe.diagnose({...sample,resources:[[87,0,0,0,0,0,0]]},2750));
  assert.throws(()=>probe.diagnose({...sample,scripts:sample.scripts.slice(1)},2750));
  assert.throws(()=>probe.diagnose({...sample,snapshotAt:4000},2750));
  const phases=derivePhases(value,parseNativeTrace(valid()));
@@ -127,14 +135,18 @@ test('known static asset plan retains URLs/order; observer never logs arbitrary 
 test('aggregate resource delivery keeps exact A/B plan and all expected rows, rejects every unknown or missing asset',()=>{
  const range=(a,b)=>Array.from({length:b-a+1},(_,i)=>a+i);
  const asset=id=>[id,1,1,1,2,2,0];
- const a={externalHttpEntries:0,otherSameOriginEntries:0,latePublishedIds:[],resources:range(0,85).map(asset),
-  dom:{scriptIds:range(39,85),linkIds:[0,1],importIds:range(2,38),inlineStyles:[]}};
- const b={externalHttpEntries:0,otherSameOriginEntries:0,latePublishedIds:[85],resources:[asset(85)],
-  dom:{scriptIds:[85],linkIds:[],importIds:[],inlineStyles:[0,1]}};
+ const a={externalHttpEntries:0,otherSameOriginEntries:0,nativeAppearanceEntries:2,nativeControlEntries:1,controlStateReads:1,unexpectedControlCalls:0,latePublishedIds:[],resources:range(0,86).map(asset),
+  dom:{scriptIds:range(39,86),linkIds:[0,1],importIds:range(2,38),inlineStyles:[]}};
+ const b={externalHttpEntries:0,otherSameOriginEntries:0,nativeAppearanceEntries:2,nativeControlEntries:1,controlStateReads:1,unexpectedControlCalls:0,latePublishedIds:[86],resources:[asset(86)],
+  dom:{scriptIds:[86],linkIds:[],importIds:[],inlineStyles:[0,1]}};
  assert.doesNotThrow(()=>verifyAggregateDelivery('A',a));assert.doesNotThrow(()=>verifyAggregateDelivery('B',b));
- assert.throws(()=>verifyAggregateDelivery('A',{...a,resources:a.resources.slice(0,-1)}),/"missing":\[85\]/);
+ assert.throws(()=>verifyAggregateDelivery('A',{...a,resources:a.resources.slice(0,-1)}),/"missing":\[86\]/);
  assert.throws(()=>verifyAggregateDelivery('B',{...b,resources:[...b.resources,asset(0)]}),/"extra":\[0\]/);
  assert.throws(()=>verifyAggregateDelivery('A',{...a,externalHttpEntries:1}),/"externalHttpEntries":1/);
  assert.throws(()=>verifyAggregateDelivery('B',{...b,otherSameOriginEntries:1}),/"otherSameOriginEntries":1/);
+ assert.throws(()=>verifyAggregateDelivery('B',{...b,nativeAppearanceEntries:5}),/"nativeAppearanceEntries":5/);
+ assert.throws(()=>verifyAggregateDelivery('B',{...b,nativeControlEntries:3}),/"nativeControlEntries":3/);
+ assert.throws(()=>verifyAggregateDelivery('A',{...a,controlStateReads:0}),/"controlStateReads":0/);
+ assert.throws(()=>verifyAggregateDelivery('A',{...a,unexpectedControlCalls:1}),/"unexpectedControlCalls":1/);
  assert.throws(()=>verifyAggregateDelivery('A',{...a,dom:{...a.dom,importIds:[]}}),/"badDom":\["importIds"\]/);
 });

@@ -33,7 +33,7 @@ function aggregate(html,read){
      return '<style data-dkds-fixture-style="'+id+'">'+(id===0?flat:style)+'</style>';
    }
    const id=script++;
-   if(id===46){if(tag!=='<script defer src="./runtime.js"></script>')throw Error('Deferred runtime seam drift');return tag;}
+   if(id===47){if(tag!=='<script defer src="./runtime.js"></script>')throw Error('Deferred runtime seam drift');return tag;}
    const file=plan.scripts[id],bytes=get(file);
    if(!file||!/^<script src="[^"]+"><\/script>$/.test(tag)||
       /<\/?script\b|<!--|document\s*\.\s*(?:currentScript|scripts|write(?:ln)?)\b|import\.meta/i.test(bytes))
@@ -43,9 +43,9 @@ function aggregate(html,read){
    // global declarations, error isolation and separate script execution.
    return '<script>'+bytes+'</script>';
  });
- if(script!==47||styleIndex!==2||sourceTags.length!==46)throw Error('Unexpected parser asset counts');
+ if(script!==48||styleIndex!==2||sourceTags.length!==47)throw Error('Unexpected parser asset counts');
  const inline=[...output.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m=>m[1]);
- if(inline.length!==46||inline.some((s,i)=>s!==sourceTags[i])||!output.includes('<script defer src="./runtime.js"></script>'))throw Error('Aggregate script bytes/order changed');
+ if(inline.length!==47||inline.some((s,i)=>s!==sourceTags[i])||!output.includes('<script defer src="./runtime.js"></script>'))throw Error('Aggregate script bytes/order changed');
  const styles=[...output.matchAll(/<style data-dkds-fixture-style="[01]">([\s\S]*?)<\/style>/g)].map(m=>m[1]);
  if(styles.length!==2||styles[0]!==flat||styles[1]!==style)throw Error('Aggregate stylesheet bytes changed');
  // Verify the same original non-resource HTML, including titlebar/docks and
@@ -53,7 +53,7 @@ function aggregate(html,read){
  const originalSkeleton=html.replace(/<link\b[^>]*?\brel="stylesheet"[^>]*?\bhref="[^"]+"[^>]*>|<script\b[^>]*?\bsrc="[^"]+"[^>]*><\/script>/g,'[fixture-static-asset]');
  const outputSkeleton=output.replace(/<style data-dkds-fixture-style="[01]">[\s\S]*?<\/style>|<script>[\s\S]*?<\/script>|<script defer src="\.\/runtime\.js"><\/script>/g,'[fixture-static-asset]');
  if(originalSkeleton!==outputSkeleton)throw Error('Aggregate parser skeleton changed');
- return {html:output,manifest:{classicCount:46,layerCount:37,stylesheets:2,deferredCount:1,scriptSha256:sourceTags.map(hash),cssSha256:styles.map(hash),htmlSha256:hash(output)}};
+ return {html:output,manifest:{classicCount:47,layerCount:37,stylesheets:2,deferredCount:1,scriptSha256:sourceTags.map(hash),cssSha256:styles.map(hash),htmlSha256:hash(output)}};
 }
 function main(){
  if(process.platform!=='win32'||process.env.GITHUB_ACTIONS!=='true'||process.env.RUNNER_ENVIRONMENT!=='github-hosted'||process.argv.length!==2)throw Error('Hosted aggregate fixture only');

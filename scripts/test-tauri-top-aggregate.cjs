@@ -10,9 +10,9 @@ test('aggregate exact authored assets preserves individual script bytes, parser 
  const patched=new Map(plan.scripts.slice(0,-1).map((p,i)=>[p,probe.patchScript(i===0?bootstrap:read(p),i,plan)]));
  const get=p=>patched.has(p)?patched.get(p):read(p);
  const result=aggregate(html,get),manifest=result.manifest;
- assert.equal(manifest.classicCount,46);assert.equal(manifest.layerCount,37);assert.equal(manifest.deferredCount,1);
+ assert.equal(manifest.classicCount,47);assert.equal(manifest.layerCount,37);assert.equal(manifest.deferredCount,1);
  assert.equal((result.html.match(/<script\b[^>]*src=|<link\b[^>]*href=/g)||[]).length,1);
- assert.equal(manifest.scriptSha256.length,46);
+ assert.equal(manifest.scriptSha256.length,47);
  const digest=s=>createHash('sha256').update(s).digest('hex');
  assert.deepEqual(manifest.scriptSha256,[...patched.values()].map(digest));assert.equal(manifest.htmlSha256,digest(result.html));
  const inline=[...result.html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m=>m[1]);

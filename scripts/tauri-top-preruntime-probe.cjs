@@ -15,21 +15,27 @@ function planResources(html,css){
  const links=[...html.matchAll(/<link\b[^>]*?\brel="stylesheet"[^>]*?\bhref="([^"]+)"[^>]*>/g)].map(m=>local(ROOT,m[1]));
  const imports=[...css.matchAll(/@import\s+url\("([^"]+)"\)\s+layer\([^)]*\);/g)].map(m=>local('/src/core.css',m[1]));
  const assets=[...links,...imports,...scripts];
- if(scripts.length!==47||scripts[0]!=='/src/plugin-window/tauri-bootstrap-1.js'||scripts.at(-2)!=='/src/plugin-window/hot-update-owner.js'||scripts.at(-1)!=='/src/plugin-window/runtime.js'||
+ if(scripts.length!==48||scripts[0]!=='/src/plugin-window/tauri-bootstrap-1.js'||scripts.at(-3)!=='/src/plugin-window/hot-update-owner.js'||scripts.at(-2)!=='/src/plugin-window/hot-update-candidate.js'||scripts.at(-1)!=='/src/plugin-window/runtime.js'||
     !html.includes('<script defer src="./runtime.js"></script>')||links.join('|')!=='/src/core.css|/src/plugin-window/style.css'||
     imports.length!==37||[...css.matchAll(/@import\b/g)].length!==imports.length||
-    assets.length!==86||new Set(assets).size!==assets.length)throw Error('Unexpected TOP parser asset contract; review observer allowlist');
+    assets.length!==87||new Set(assets).size!==assets.length)throw Error('Unexpected TOP parser asset contract; review observer allowlist');
  return Object.freeze({scripts,styles:links,imports,assets});
 }
 function probeSource(plan){
- if(plan.scripts.length!==47||plan.assets.length!==86)throw Error('Unexpected observer plan');
+ if(plan.scripts.length!==48||plan.assets.length!==87)throw Error('Unexpected observer plan');
  return `(()=>{
  const paths=${JSON.stringify(plan.assets)},stylePaths=paths.slice(0,2),scriptsDone=[],styles=[null,null],probeStart=Math.round(performance.now());
- let capturing=true,cutoff=0;
+ let capturing=true,cutoff=0,controlStateReads=0,unexpectedControlCalls=0;
  performance.setResourceTimingBufferSize?.(512);
  const good=v=>Number.isFinite(v)&&v>=0&&v<=120000?Math.round(v):0;
  const bytes=v=>Number.isFinite(v)&&v>=0&&v<=67108864?Math.round(v):0;
  const indexOf=raw=>{try{const u=new URL(raw,location.href);return u.origin===location.origin&&!u.search&&!u.hash?paths.indexOf(u.pathname):-1;}catch{return -1;}};
+ // The packaged Windows native CSP explicitly authorizes Tauri IPC. Only
+ // appearance read and the witnessed window-state read are expected before
+ // runtime; every other origin/path remains unknown; no request name is logged.
+ const isAppearanceIpc=raw=>{try{return new URL(raw,location.href).href==='http://ipc.localhost/appearance_get';}catch{return false;}};
+ const isControlIpc=raw=>{try{return new URL(raw,location.href).href==='http://ipc.localhost/activity_window_control';}catch{return false;}};
+ const markControl=action=>{if(!capturing)return;if(action==='state')controlStateReads++;else unexpectedControlCalls++;};
  document.addEventListener('load',event=>{
    if(!capturing)return;
    const target=event.target;
@@ -37,7 +43,7 @@ function probeSource(plan){
    const index=indexOf(target.href);
    if(index>=0&&index<2&&stylePaths[index]===paths[index]&&styles[index]===null)styles[index]=good(performance.now());
  },true);
- const complete=index=>{if(!capturing)return;if(!Number.isInteger(index)||index!==scriptsDone.length||index<0||index>=46)throw Error('Unexpected static script order');scriptsDone.push(good(performance.now()));};
+ const complete=index=>{if(!capturing)return;if(!Number.isInteger(index)||index!==scriptsDone.length||index<0||index>=47)throw Error('Unexpected static script order');scriptsDone.push(good(performance.now()));};
  const domWitness=()=>{
    const scriptIds=Array.from(document.querySelectorAll('script[src]'),s=>indexOf(s.src)).filter(id=>id>=0);
    const links=Array.from(document.querySelectorAll('link[rel="stylesheet"]')).filter(s=>indexOf(s.href)>=0);
@@ -49,13 +55,15 @@ function probeSource(plan){
    return {scriptIds,linkIds,importIds,inlineStyles};
  };
  const snapshot=()=>{
-   if(!capturing||scriptsDone.length!==46)throw Error('Missing static script completion witness');
+   if(!capturing||scriptsDone.length!==47)throw Error('Missing static script completion witness');
    capturing=false;cutoff=performance.now();
    const nav=performance.getEntriesByType('navigation')[0]||{};
-   const resources=[];let externalHttpEntries=0,otherSameOriginEntries=0;
+   const resources=[];let externalHttpEntries=0,otherSameOriginEntries=0,nativeAppearanceEntries=0,nativeControlEntries=0;
    for(const p of performance.getEntriesByType('resource')){
      const id=indexOf(p.name);
      if(id<0){
+       if(isAppearanceIpc(p.name)){nativeAppearanceEntries++;continue;}
+       if(isControlIpc(p.name)){nativeControlEntries++;continue;}
        try{const u=new URL(p.name,location.href);if(/^https?:$/.test(u.protocol)){if(u.origin===location.origin)otherSameOriginEntries++;else externalHttpEntries++;}}catch{}
        continue;
      }
@@ -64,7 +72,7 @@ function probeSource(plan){
    }
    const dom=domWitness(),snapshotAt=good(performance.now());
    return {probeStart,snapshotAt,settledAt:snapshotAt,latePublishedIds:[],dom,nav:[good(nav.fetchStart),good(nav.requestStart),good(nav.responseStart),good(nav.responseEnd),good(nav.domInteractive)],
-     scripts:scriptsDone.slice(),styles:styles.slice(),resources,assetCount:paths.length,externalHttpEntries,otherSameOriginEntries};
+     scripts:scriptsDone.slice(),styles:styles.slice(),resources,assetCount:paths.length,externalHttpEntries,otherSameOriginEntries,nativeAppearanceEntries,nativeControlEntries,controlStateReads,unexpectedControlCalls};
  };
  // Resource timing publication can trail script execution. Re-read once at
  // the real visible-frame witness, without sleeping or broadening the cutoff.
@@ -72,11 +80,13 @@ function probeSource(plan){
  const finalize=pre=>{
    if(capturing||!pre||pre.settledAt!==pre.snapshotAt)throw Error('Invalid timing settlement');
    const resources=pre.resources.slice(),seen=new Set(resources.map(r=>r[0])),latePublishedIds=[];
-   let externalHttpEntries=0,otherSameOriginEntries=0;
+   let externalHttpEntries=0,otherSameOriginEntries=0,nativeAppearanceEntries=0,nativeControlEntries=0;
    for(const p of performance.getEntriesByType('resource')){
      if(!Number.isFinite(p.startTime)||p.startTime>cutoff)continue;
      const id=indexOf(p.name);
      if(id<0){
+       if(isAppearanceIpc(p.name)){nativeAppearanceEntries++;continue;}
+       if(isControlIpc(p.name)){nativeControlEntries++;continue;}
        try{const u=new URL(p.name,location.href);if(/^https?:$/.test(u.protocol)){if(u.origin===location.origin)otherSameOriginEntries++;else externalHttpEntries++;}}catch{}
        continue;
      }
@@ -87,13 +97,15 @@ function probeSource(plan){
    }
    return {...pre,resources,latePublishedIds,settledAt:good(performance.now()),
       externalHttpEntries:Math.max(pre.externalHttpEntries,externalHttpEntries),
-      otherSameOriginEntries:Math.max(pre.otherSameOriginEntries,otherSameOriginEntries)};
+      otherSameOriginEntries:Math.max(pre.otherSameOriginEntries,otherSameOriginEntries),
+      nativeAppearanceEntries:Math.max(pre.nativeAppearanceEntries,nativeAppearanceEntries),
+      nativeControlEntries:Math.max(pre.nativeControlEntries,nativeControlEntries)};
  };
- Object.defineProperty(window,'__DKDSTopPreRuntimeProbe',{value:Object.freeze({complete,snapshot,finalize}),configurable:false});
+ Object.defineProperty(window,'__DKDSTopPreRuntimeProbe',{value:Object.freeze({complete,snapshot,finalize,markControl}),configurable:false});
  })();\n`;
 }
 function patchScript(source,index,plan){
- if(typeof source!=='string'||!Number.isInteger(index)||index<0||index>=46)throw Error('Invalid static script patch');
+ if(typeof source!=='string'||!Number.isInteger(index)||index<0||index>=47)throw Error('Invalid static script patch');
  // Bootstrap is staged from the only inline initial host-kind script.
  // Do not prepend a statement to any shared script's strict-mode prologue.
  if(index===0){
@@ -110,23 +122,23 @@ function instrumentStaged(fs,root){
  }
  return plan;
 }
-// Data consists only of 86 fixed authored asset ordinals, bounded monotonic
+// Data consists only of 87 fixed authored asset ordinals, bounded monotonic
 // timestamps and transfer sizes. Zero timing/size can mean unavailable, not cache.
 function checkSample(pre,runtimeEntry){
- if(!pre||pre.assetCount!==86||![pre.externalHttpEntries,pre.otherSameOriginEntries].every(v=>Number.isSafeInteger(v)&&v>=0&&v<=1024)||!Number.isSafeInteger(runtimeEntry)||runtimeEntry<0||runtimeEntry>120000||
-    !Array.isArray(pre.nav)||pre.nav.length!==5||!Array.isArray(pre.scripts)||pre.scripts.length!==46||
+ if(!pre||pre.assetCount!==87||![pre.externalHttpEntries,pre.otherSameOriginEntries,pre.nativeAppearanceEntries,pre.nativeControlEntries,pre.controlStateReads,pre.unexpectedControlCalls].every(v=>Number.isSafeInteger(v)&&v>=0&&v<=1024)||!Number.isSafeInteger(runtimeEntry)||runtimeEntry<0||runtimeEntry>120000||
+    !Array.isArray(pre.nav)||pre.nav.length!==5||!Array.isArray(pre.scripts)||pre.scripts.length!==47||
     !Array.isArray(pre.styles)||pre.styles.length!==2||!Array.isArray(pre.resources)||pre.resources.length>128||
     !Number.isSafeInteger(pre.settledAt)||pre.settledAt<pre.snapshotAt||pre.settledAt>120000||
-    !pre.dom||!Array.isArray(pre.dom.scriptIds)||pre.dom.scriptIds.length>47||!Array.isArray(pre.dom.linkIds)||pre.dom.linkIds.length>2||
+    !pre.dom||!Array.isArray(pre.dom.scriptIds)||pre.dom.scriptIds.length>48||!Array.isArray(pre.dom.linkIds)||pre.dom.linkIds.length>2||
     !Array.isArray(pre.dom.importIds)||pre.dom.importIds.length>37||!Array.isArray(pre.dom.inlineStyles)||pre.dom.inlineStyles.length>2||
-    !Array.isArray(pre.latePublishedIds)||pre.latePublishedIds.length>86)throw Error('Invalid pre-runtime observer sample');
+    !Array.isArray(pre.latePublishedIds)||pre.latePublishedIds.length>87)throw Error('Invalid pre-runtime observer sample');
  if(!Number.isSafeInteger(pre.snapshotAt)||pre.snapshotAt<runtimeEntry||pre.snapshotAt>runtimeEntry+1000)throw Error('Invalid probe overhead');
  const bounded=v=>Number.isSafeInteger(v)&&v>=0&&v<=pre.snapshotAt+3;
  const ids=(v,min,max)=>v.every(x=>Number.isSafeInteger(x)&&x>=min&&x<=max)&&new Set(v).size===v.length;
- if(!ids(pre.dom.scriptIds,39,85)||!ids(pre.dom.linkIds,0,1)||!ids(pre.dom.importIds,2,38)||!ids(pre.dom.inlineStyles,0,1)||!ids(pre.latePublishedIds,0,85)||pre.latePublishedIds.some(id=>!pre.resources.some(r=>r[0]===id)))throw Error('Invalid fixed resource witness');
+ if(!ids(pre.dom.scriptIds,39,86)||!ids(pre.dom.linkIds,0,1)||!ids(pre.dom.importIds,2,38)||!ids(pre.dom.inlineStyles,0,1)||!ids(pre.latePublishedIds,0,86)||pre.latePublishedIds.some(id=>!pre.resources.some(r=>r[0]===id)))throw Error('Invalid fixed resource witness');
  if(!bounded(pre.probeStart)||!pre.nav.every(bounded)||!pre.scripts.every(bounded)||
     !pre.styles.every(v=>v===null||bounded(v))||pre.scripts.some((v,i)=>v<(i?pre.scripts[i-1]:pre.probeStart))||
-    pre.resources.some(r=>!Array.isArray(r)||r.length!==7||!Number.isSafeInteger(r[0])||r[0]<0||r[0]>=86||
+    pre.resources.some(r=>!Array.isArray(r)||r.length!==7||!Number.isSafeInteger(r[0])||r[0]<0||r[0]>=87||
       !r.slice(1,6).every(bounded)||!Number.isSafeInteger(r[6])||r[6]<0||r[6]>67108864))throw Error('Invalid pre-runtime observer timing');
  return pre;
 }
@@ -142,6 +154,6 @@ function diagnose(pre,runtimeEntry){
    coreCssImportLastResponseMs:css.find(r=>r[0]>=2)?.[5]??null,knownCssLastResponseMs:css[0]?.[5]??null,
    lastStaticScriptDoneMs:pre.scripts.at(-1),runtimeEntryAfterStaticMs:runtimeEntry-pre.scripts.at(-1),
    maxScriptGaps:gap.slice(0,3),slowAssets:slow.slice(0,5),resourceRows:pre.resources.length,
-   distinctAssets:new Set(pre.resources.map(r=>r[0])).size,resourceSettlementMs:pre.settledAt-pre.snapshotAt,latePublishedIds:pre.latePublishedIds,dom:pre.dom,externalHttpEntries:pre.externalHttpEntries,otherSameOriginEntries:pre.otherSameOriginEntries};
+   distinctAssets:new Set(pre.resources.map(r=>r[0])).size,resourceSettlementMs:pre.settledAt-pre.snapshotAt,latePublishedIds:pre.latePublishedIds,dom:pre.dom,externalHttpEntries:pre.externalHttpEntries,otherSameOriginEntries:pre.otherSameOriginEntries,nativeAppearanceEntries:pre.nativeAppearanceEntries,nativeControlEntries:pre.nativeControlEntries,controlStateReads:pre.controlStateReads,unexpectedControlCalls:pre.unexpectedControlCalls};
 }
 module.exports={planResources,probeSource,patchScript,instrumentStaged,checkSample,diagnose};

@@ -80,15 +80,15 @@ function verifyValue(value,mode){
 function verifyAggregateDelivery(mode,pre){
  const range=(min,max)=>Array.from({length:max-min+1},(_,i)=>min+i);
  if(mode!=='A'&&mode!=='B')throw Error('Invalid treatment mode');
- const expected=mode==='A'?range(0,85):[85],ids=new Set(pre.resources.map(r=>r[0]));
+ const expected=mode==='A'?range(0,86):[86],ids=new Set(pre.resources.map(r=>r[0]));
  const missing=expected.filter(id=>!ids.has(id)),extra=[...ids].filter(id=>!expected.includes(id));
- const actualDom=pre.dom,expectedDom=mode==='A'?{scriptIds:range(39,85),linkIds:[0,1],importIds:range(2,38),inlineStyles:[]}:
-   {scriptIds:[85],linkIds:[],importIds:[],inlineStyles:[0,1]};
+ const actualDom=pre.dom,expectedDom=mode==='A'?{scriptIds:range(39,86),linkIds:[0,1],importIds:range(2,38),inlineStyles:[]}:
+   {scriptIds:[86],linkIds:[],importIds:[],inlineStyles:[0,1]};
  const same=(a,b)=>Array.isArray(a)&&a.length===b.length&&a.every((x,i)=>x===b[i]);
  const badDom=Object.keys(expectedDom).filter(k=>!same(actualDom[k],expectedDom[k]));
- if(pre.externalHttpEntries!==0||pre.otherSameOriginEntries!==0||missing.length||extra.length||badDom.length){
+ if(pre.externalHttpEntries!==0||pre.otherSameOriginEntries!==0||!Number.isSafeInteger(pre.nativeAppearanceEntries)||pre.nativeAppearanceEntries<0||pre.nativeAppearanceEntries>4||pre.controlStateReads!==1||pre.unexpectedControlCalls!==0||!Number.isSafeInteger(pre.nativeControlEntries)||pre.nativeControlEntries<0||pre.nativeControlEntries>2*pre.controlStateReads||missing.length||extra.length||badDom.length){
    throw Error('Unexpected control/treatment resource delivery '+JSON.stringify({mode,missing,extra,badDom,
-      externalHttpEntries:pre.externalHttpEntries,otherSameOriginEntries:pre.otherSameOriginEntries,latePublishedIds:pre.latePublishedIds}));
+      externalHttpEntries:pre.externalHttpEntries,otherSameOriginEntries:pre.otherSameOriginEntries,nativeAppearanceEntries:pre.nativeAppearanceEntries,nativeControlEntries:pre.nativeControlEntries,controlStateReads:pre.controlStateReads,unexpectedControlCalls:pre.unexpectedControlCalls,latePublishedIds:pre.latePublishedIds}));
  }
 }
 async function sample(exe,temp,mode,pair,aggregate=false){
