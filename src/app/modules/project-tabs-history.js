@@ -173,14 +173,14 @@ function captureMainHotUpdateTabs(full=false){
     serializeData:store=>window.DKDSData.serializeStore(store,{includeTransient:true}),full
   });
 }
-let restoredMainWorkspace=null;
+let restoredMainWorkspace=null,restoredMainWorkspaceFailure=null;
 function restoreMainHotUpdateTabs(snapshot,authorized){
   if(typeof authorized!=='function'||authorized()!==true)return false;
   return require('./main-hot-update-workspace').restore(snapshot,{
     makeTab:blankProjectTab,restoreStore:model=>window.DKDSData.restoreStore(model),
     fresh:()=>state.projectTabs.length===0&&authorized()===true,
-    install(tabs,id){
-      const tab=tabs.find(row=>row.id===id);if(!tab)return false;
+    install(tabs,id,activityId){
+      const tab=tabs.find(row=>row.id===id);if(!tab||activityId!==snapshot.activityId)return false;
       state.projectTabs=tabs;state.activeProjectTabId=id;state.artifactStore=tab.artifactStore;
       state.importDraft=tab.importDraft;state.projectPath=tab.projectPath;state.mainView=tab.mainView;
       restoredMainWorkspace={snapshot:JSON.parse(JSON.stringify(snapshot)),rows:tabs.map(tab=>({tab,store:tab.artifactStore,localRevision:tab.artifactStore.revision?.()}))};
@@ -190,15 +190,20 @@ function restoreMainHotUpdateTabs(snapshot,authorized){
 }
 
 function readRestoredMainHotUpdateSnapshot(preview=false){
-  const witness=restoredMainWorkspace;if(!witness||state.projectTabs.length!==witness.rows.length||
-     witness.rows.some((row,i)=>state.projectTabs[i]!==row.tab||row.tab.artifactStore!==row.store||row.store.revision?.()!==row.localRevision))return null;
+  restoredMainWorkspaceFailure=null;
+  const fail=field=>{restoredMainWorkspaceFailure=field;return null;};
+  const witness=restoredMainWorkspace;if(!witness)return fail('snapshot');
+  if(state.projectTabs.length!==witness.rows.length)return fail('tabCount');
+  if(witness.rows.some((row,i)=>state.projectTabs[i]!==row.tab||row.tab.artifactStore!==row.store))return fail('tabIdentity');
+  if(witness.rows.some(row=>row.store.revision?.()!==row.localRevision))return fail('artifactRevision');
   const actual=captureMainHotUpdateTabs(true)?.snapshot;
-  if(!actual)return null;
+  if(!actual)return fail('capture');
   if(preview)actual.activityId=witness.snapshot.activityId; // requested selection; preview has no executable workspace
   for(let i=0;i<actual.tabs.length;i++)actual.tabs[i].artifactRevision=witness.snapshot.tabs[i].artifactRevision; // old logical witness, not the new store's revision
-  const canonical=value=>JSON.stringify(value,(key,row)=>row&&typeof row==='object'&&!Array.isArray(row)?Object.fromEntries(Object.keys(row).sort().map(k=>[k,row[k]])):row);
-  return canonical(actual)===canonical(witness.snapshot)?actual:null;
+  const mismatch=require('./main-hot-update-workspace').snapshotMismatch(witness.snapshot,actual);
+  return mismatch?fail(mismatch):actual;
 }
+function readRestoredMainHotUpdateFailure(){return restoredMainWorkspaceFailure;}
 function captureActiveProjectTab(){
   const t=activeProjectTab();
   if(!t)return;
@@ -457,4 +462,4 @@ function renderProjectTabs(){
   window.dispatchEvent(new CustomEvent('dkds:project-changed',{detail:{id:active?.id||'',title:active?.title||''}}));
 }
 
-module.exports=Object.freeze({configure, blankProjectTab, activeProjectTab, restoreProjectIdentity, withRestoredProjectIdentity, activeProjectHistory, projectHistorySnapshot, projectFingerprint, captureProjectCheckpoint, captureMainHotUpdateTabs, restoreMainHotUpdateTabs, readRestoredMainHotUpdateSnapshot, captureDeferredPluginBaseline, markProjectClean, refreshProjectDirty, scheduleProjectDirtyCheck, notifySystemHistory, recordProjectHistory, undoProjectHistory, redoProjectHistory, captureActiveProjectTab, captureProjectScope, captureLanOwnerProjection, mountProjectTab, createProjectTab, switchProjectTab, prepareApplicationClose, closeProjectTab, renderProjectTabs, projectDirtyTimers});
+module.exports=Object.freeze({configure, blankProjectTab, activeProjectTab, restoreProjectIdentity, withRestoredProjectIdentity, activeProjectHistory, projectHistorySnapshot, projectFingerprint, captureProjectCheckpoint, captureMainHotUpdateTabs, restoreMainHotUpdateTabs, readRestoredMainHotUpdateSnapshot, readRestoredMainHotUpdateFailure, captureDeferredPluginBaseline, markProjectClean, refreshProjectDirty, scheduleProjectDirtyCheck, notifySystemHistory, recordProjectHistory, undoProjectHistory, redoProjectHistory, captureActiveProjectTab, captureProjectScope, captureLanOwnerProjection, mountProjectTab, createProjectTab, switchProjectTab, prepareApplicationClose, closeProjectTab, renderProjectTabs, projectDirtyTimers});

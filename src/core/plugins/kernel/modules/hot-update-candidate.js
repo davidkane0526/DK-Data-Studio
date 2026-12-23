@@ -13,7 +13,7 @@ function canonical(value){
  if(value&&typeof value==='object'&&(Object.getPrototypeOf(value)===Object.prototype||Object.getPrototypeOf(value)===null))return '{'+Object.keys(value).sort().map(k=>JSON.stringify(k)+':'+canonical(value[k])).join(',')+'}';
  throw Error('Candidate checkpoint is not plain JSON.');
 }
-function create({descriptor,inspect,readProject,restore,capture,release,verifyWorkspace=()=>true,verifyConnection=()=>false,rollbackConnection=()=>true,canRollbackPublished=()=>false,finalizeConnection=()=>true,requireProviderAck=false,connectionProviderAck=()=>null}){
+function create({descriptor,inspect,readProject,restore,capture,release,verifyWorkspace=()=>true,workspaceFailure=()=>null,verifyConnection=()=>false,rollbackConnection=()=>true,canRollbackPublished=()=>false,finalizeConnection=()=>true,requireProviderAck=false,connectionProviderAck=()=>null}){
  const {kind,ticket,owner,previousOwner,pending,checkpoint,rollbackOfTicket,connectionLeaseId}=JSON.parse(canonical(descriptor));
  const isRollback=kind==='main-rollback';
  if(typeof ticket!=='string'||!ticket||!valid(owner)||!valid(previousOwner)||!keys.slice(0,5).every(k=>owner[k]===previousOwner[k])||
@@ -31,7 +31,13 @@ function create({descriptor,inspect,readProject,restore,capture,release,verifyWo
  function restoreCheckpoint(){
   if(phase!=='staged'||!current())throw Error('Candidate snapshot does not match owner checkpoint.');
   instance();
-  if(restore(identity,JSON.parse(expected))!==true||canonical(capture(identity))!==expected||verifyWorkspace()!==true)throw Error('Candidate restore did not preserve exact checkpoint.');
+  const mismatch=field=>{throw Error('Candidate restore did not preserve exact checkpoint ('+field+').');};
+  if(restore(identity,JSON.parse(expected))!==true)mismatch('restore');
+  if(canonical(capture(identity))!==expected)mismatch('pluginState');
+  if(verifyWorkspace()!==true){
+   let field;try{field=workspaceFailure();}catch{}
+   mismatch(['snapshot','capture','activityId','activeTabId','tabCount','tabIdentity','projectId','title','projectPath','dirty','mainView','pluginState','host','artifactRevision','savedProject','dataModel'].includes(field)?field:'workspace');
+  }
   phase='restored';return true;
  }
  function ready(){
@@ -109,7 +115,8 @@ function bind(host){
  const controller=create({descriptor,inspect,readProject:()=>host.getActiveProjectTab?.(),
   restore:(owner,value)=>['main-workspace','main-rollback'].includes(descriptor.kind)?host.restoreMainCandidateCheckpoint(owner,value):(projectSlices.get(owner.pluginId)?.size?restorePluginProjectState(owner.pluginId,{[owner.pluginId]:value},{strict:true,requireSynchronous:true}):value===null),
   capture:owner=>capturePluginSlice(owner,host),release:()=>host.releaseHotUpdateCandidate(),verifyConnection,rollbackConnection:()=>{if(!mainConnected)return true;const row=provider();return !row||row.instance?.rollbackMainHotUpdateConnectionCandidate?.()===true;},canRollbackPublished:()=>state.host===host&&host.canRollbackHotUpdateCandidate?.()===true,finalizeConnection:()=>!mainConnected||provider()?.instance?.publishMainHotUpdateConnectionCandidate?.()===true,requireProviderAck:mainConnected,connectionProviderAck:()=>{const row=provider();return row&&row.instance?.verifyMainHotUpdateConnectionCandidate?.()===true?providerAcknowledgement(host,descriptor,row.version):null;},
-  verifyWorkspace:()=>['main-workspace','main-rollback'].includes(descriptor.kind)?host.verifyMainCandidateWorkspace?.()===true:true});
+  verifyWorkspace:()=>['main-workspace','main-rollback'].includes(descriptor.kind)?host.verifyMainCandidateWorkspace?.()===true:true,
+  workspaceFailure:()=>host.readMainCandidateWorkspaceFailure?.()});
  host.registerHotUpdateCandidate(controller);
  return true;
 }

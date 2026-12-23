@@ -81,3 +81,40 @@ test('full checkpoint detects raw in-place change even without revision and fail
   assert.equal(installs,0);assert.deepEqual(f.data1.artifacts[0].rows,[-1,2]);assert.deepEqual(f.data2.artifacts[0].rows,[3]);
  }finally{f.clean();}
 });
+
+test('fresh main candidate SUPER selects only authenticated exact owner, not empty/stale profile preferences',async()=>{
+ const fs=require('node:fs'),vm=require('node:vm'),path=require('node:path');
+ const source=fs.readFileSync(path.join(__dirname,'../src/core/plugins/kernel/modules/workspace/top.js'),'utf8');
+ for(const phase of ['main-workspace','main-rollback']){
+  const target={pluginId:'fixture.exact',ownerId:'main',projectId:'p',tabId:'t',activityId:'fixture-activity',sessionId:'new',documentGeneration:'fresh',version:'2'};
+  const state={superPluginId:null,activeActivityId:null},def={manifest:{id:target.pluginId,version:target.version}},fallback={manifest:{id:'fallback',version:'1'}},rows=[{pluginId:target.pluginId,value:{id:target.activityId}}],calls=[];
+  let descriptor={kind:phase,ticket:'native-ticket',owner:target},reads=0,writes=0,retired=false;
+  const bootstrap={isDefinitionEnabled:()=>true,isSuperEligibleDefinition:()=>true,definitionById:id=>id===target.pluginId?def:fallback,
+   topWorkspaceForPlugin:id=>id===target.pluginId?{activity:target.activityId}:null,topActivityIdForPlugin:id=>id===target.pluginId?target.activityId:'wrong',
+   superState:()=>({available:state.superPluginId===target.pluginId,activityId:target.activityId}),readSuperPreference:()=>{reads++;return 'fallback';},writeSuperPreference:()=>{writes++;}};
+  state.host={hotUpdateStaged:()=>true,readHotUpdateCandidate:()=>descriptor,prepareSuperTransition:()=>{retired=true;throw Error('old owner transition');}};
+  const module={exports:{}},req=id=>id==='../context'?{state,definitions:[fallback,def],active:new Map([[target.pluginId,{}]])}:id==='../bootstrap'?bootstrap:id==='../activity/shell'?{
+    renderActivityBar(){},refreshActivityVisibility(){},setActiveActivity:async(id,options)=>{calls.push({id,options});state.activeActivityId=id;return true;}}:id==='../events/history'?{eventEmit(){}}:id==='../contributions/typed'?{listContributions:()=>rows}:{};
+  vm.runInNewContext(source,{module,require:req,window:{DKDSProduct:{defaultWorkspace:'fallback'}},console});
+  const api=module.exports;
+  assert.equal(await api.initializeSuperSelection({preferredId:'fallback',persistFallback:true}),true);
+  assert.equal(state.superPluginId,target.pluginId);assert.equal(state.activeActivityId,target.activityId);assert.equal(calls.length,1);assert.equal(calls[0].options.forceEmbedded,true);
+  assert.equal(reads,0);assert.equal(writes,0);assert.equal(retired,false);
+  for(const mismatch of [{...target,version:'wrong'},{...target,activityId:'wrong'}]){
+   descriptor={kind:phase,ticket:'native-ticket',owner:mismatch};await assert.rejects(api.initializeSuperSelection(),/SUPER identity mismatch/);
+  }
+  descriptor=null;await assert.rejects(api.initializeSuperSelection(),/SUPER owner unavailable/);assert.equal(calls.length,1);
+  descriptor={kind:phase,ticket:'native-ticket',owner:target};rows.push({pluginId:'other',value:{id:target.activityId}});
+  await assert.rejects(api.initializeSuperSelection(),/SUPER identity mismatch/);assert.equal(calls.length,1);assert.equal(reads,0);assert.equal(writes,0);
+ }
+});
+test('all-tab restore mismatch reports only bounded field name (never IDs, paths, or data)',()=>{
+ const f=fixture();try{
+  const before=f.capture(true).snapshot,clone=x=>JSON.parse(JSON.stringify(x));
+  assert.equal(workspace.snapshotMismatch(before,clone(before)),null);
+  for(const [field,edit] of [['activityId',s=>s.activityId='secret-activity'],['projectPath',s=>s.tabs[1].projectPath='secret-path'],['dataModel',s=>s.tabs[0].dataModel.artifacts[0].rows[0]=999],['pluginState',s=>s.tabs[1].pluginState={secret:'value'}],['tabIdentity',s=>s.tabs[0].id='secret-tab'],['snapshot',s=>s.extra='secret']]){
+   const after=clone(before);edit(after);assert.equal(workspace.snapshotMismatch(before,after),field);
+  }
+  let actualActivity=null;assert.equal(workspace.restore(before,{fresh:()=>true,makeTab:()=>({}),restoreStore:data=>({data}),install:(_tabs,_id,activity)=>{actualActivity=activity;return true;}}),true);assert.equal(actualActivity,before.activityId);
+ }finally{f.clean();}
+});

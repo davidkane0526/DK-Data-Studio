@@ -128,6 +128,28 @@ const {pluginHostView}=require('../host-facade');
   }
   async function initializeSuperSelection({persistFallback=true,preferredId=''}={}) {
     if(state.host?.isAuxiliaryWindow)return false;
+    // A fresh/recovered candidate may have an empty or stale preference
+    // profile. Its activity is selected only by the authenticated native
+    // descriptor, never by storage, product defaults or fallback.
+    if(state.host?.hotUpdateStaged?.()===true){
+      const host=state.host,descriptor=host.readHotUpdateCandidate?.(),owner=descriptor?.owner;
+      const valid=(value)=>!!value&&['main-workspace','main-rollback'].includes(value.kind)&&typeof value.ticket==='string'&&!!value.ticket&&
+        ['pluginId','ownerId','projectId','tabId','activityId','sessionId','documentGeneration','version'].every(key=>typeof value.owner?.[key]==='string'&&!!value.owner[key]);
+      const same=()=>{const current=host.readHotUpdateCandidate?.();return state.host===host&&host.hotUpdateStaged()===true&&valid(current)&&current.ticket===descriptor.ticket&&
+        ['pluginId','ownerId','projectId','tabId','activityId','sessionId','documentGeneration','version'].every(key=>current.owner[key]===owner[key]);};
+      if(!valid(descriptor))throw Error('Main candidate SUPER owner unavailable.');
+      const definition=definitionById(owner.pluginId);
+      const activities=listContributions('ui.activities').filter(row=>row.value?.id===owner.activityId);
+      if(activities.length!==1||activities[0].pluginId!==owner.pluginId||!definition||definition.manifest.version!==owner.version||!isSuperEligibleDefinition(definition)||!topDefinitionReady(owner.pluginId)||
+         topActivityIdForPlugin(owner.pluginId)!==owner.activityId||topWorkspaceForPlugin(owner.pluginId)?.activity!==owner.activityId||!same())
+        throw Error('Main candidate SUPER identity mismatch.');
+      // No host-role transition or preference write: candidate is already
+      // isolated, and native owns the decision to publish or discard it.
+      state.superPluginId=owner.pluginId;
+      const ok=await activateSuperWorkspace({invoke:true});
+      if(!ok||!same()||state.activeActivityId!==owner.activityId||state.superPluginId!==owner.pluginId)throw Error('Main candidate SUPER activation mismatch.');
+      return true;
+    }
     const saved=readSuperPreference();
     const selected=String(saved||preferredId||globalThis.window?.DKDSProduct?.defaultWorkspace||defaultSuperCandidate()||'').trim();
     state.superPluginId=selected||null;

@@ -112,3 +112,16 @@ test('authenticated fresh-main rollback restores exact old version only with old
  assert.equal(controller.commit({...request,ticket:descriptor.rollbackOfTicket}),false);assert.equal(controller.commit(request),true);assert.equal(controller.staged(),true);
  assert.equal(controller.publish(request),true);assert.equal(controller.staged(),false);assert.equal(commits,1);assert.equal(publishes,1);assert.equal(releases,1);assert.deepEqual(saved,{settings:{artifactId:'raw',voltage:-2}});assert.notStrictEqual(staged,saved);
 });
+
+test('strict restore reports bounded workspace field only and never grants Ready on mismatch',()=>{
+ const previousOwner={pluginId:'fixture',ownerId:'main',projectId:'p',tabId:'t',activityId:'act',sessionId:'old',documentGeneration:'old-doc',version:'1'};
+ const owner={...previousOwner,sessionId:'new',documentGeneration:'fresh-doc',version:'2'},saved={settings:{artifact:'secret-data'}};
+ const descriptor={kind:'main-workspace',ticket:'ticket',owner,previousOwner,pending:{version:'2',packageDigest:'c'.repeat(64)},checkpoint:{owner:previousOwner,receipt:'old-checkpoint',artifactRevision:7,pluginState:saved}};
+ for(const field of ['activityId','dataModel','secret-path']){
+  let captured=null;
+  const ctl=create({descriptor,inspect:()=>({version:'2',instance:{hotUpdateReady:()=>true}}),readProject:()=>({id:'t',projectId:'p',pluginState:{fixture:saved}}),
+   restore:(_o,v)=>{captured=v;return true;},capture:()=>captured,release:()=>{throw Error('must not release');},verifyWorkspace:()=>false,workspaceFailure:()=>field});
+  assert.throws(()=>ctl.restoreCheckpoint(),error=>error.message===('Candidate restore did not preserve exact checkpoint ('+(field==='secret-path'?'workspace':field)+').'));
+  assert.throws(()=>ctl.ready(),/checkpoint changed/);assert.equal(ctl.staged(),true);
+ }
+});

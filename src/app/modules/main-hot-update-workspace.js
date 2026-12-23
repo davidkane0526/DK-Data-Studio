@@ -4,6 +4,23 @@
 // one isolated snapshot only after all cooperative leases have been held.
 const clone=v=>JSON.parse(JSON.stringify(v));
 const sameJson=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+const canonical=value=>JSON.stringify(value,(_key,row)=>row&&typeof row==='object'&&!Array.isArray(row)?Object.fromEntries(Object.keys(row).sort().map(k=>[k,row[k]])):row);
+// Fixed field-only mismatch labels. Never include a title, path, ID, data
+// row, key supplied by a plugin or actual/expected value in diagnostics.
+function snapshotMismatch(expected,actual){
+ if(!expected||!actual||expected.schema!==actual.schema)return 'snapshot';
+ if(expected.activityId!==actual.activityId)return 'activityId';
+ if(expected.activeTabId!==actual.activeTabId)return 'activeTabId';
+ if(!Array.isArray(expected.tabs)||!Array.isArray(actual.tabs)||expected.tabs.length!==actual.tabs.length)return 'tabCount';
+ for(let i=0;i<expected.tabs.length;i++){
+  const before=expected.tabs[i],after=actual.tabs[i];
+  if(!before||!after||before.id!==after.id)return 'tabIdentity';
+  for(const field of ['projectId','title','projectPath','dirty','mainView','pluginState','host','artifactRevision','savedProject','dataModel']){
+   if(canonical(before[field])!==canonical(after[field]))return field;
+  }
+ }
+ return canonical(expected)===canonical(actual)?null:'snapshot';
+}
 function capture({readTabs,readActive,readActivity,readRow,serializeData,full=false}){
  const refs=readTabs().slice(),activeTabId=readActive(),activityId=readActivity();
  if(!refs.length||!refs.some(tab=>tab.id===activeTabId))return null;
@@ -32,7 +49,7 @@ function capture({readTabs,readActive,readActivity,readRow,serializeData,full=fa
 // Restore into a FRESH isolated renderer only; caller must validate native
 // candidate ticket/digest and ensure old main remains leased. No save/write.
 function restore(snapshot,{makeTab,restoreStore,fresh,install}){
- if(!fresh()||snapshot?.schema!==1||typeof snapshot.activeTabId!=='string'||!Array.isArray(snapshot.tabs)||!snapshot.tabs.length||
+ if(!fresh()||snapshot?.schema!==1||typeof snapshot.activeTabId!=='string'||typeof snapshot.activityId!=='string'||!snapshot.activityId||!Array.isArray(snapshot.tabs)||!snapshot.tabs.length||
  !snapshot.tabs.some(tab=>tab.id===snapshot.activeTabId)||new Set(snapshot.tabs.map(tab=>tab.id)).size!==snapshot.tabs.length||
  new Set(snapshot.tabs.map(tab=>tab.projectId)).size!==snapshot.tabs.length)throw Error('Main workspace candidate snapshot invalid.');
  const tabs=snapshot.tabs.map(row=>{
@@ -46,4 +63,4 @@ function restore(snapshot,{makeTab,restoreStore,fresh,install}){
  if(!fresh())throw Error('Main workspace candidate is no longer isolated.');
  return install(tabs,snapshot.activeTabId,snapshot.activityId)===true;
 }
-module.exports=Object.freeze({capture,restore});
+module.exports=Object.freeze({capture,restore,snapshotMismatch});

@@ -1,6 +1,6 @@
 'use strict';
 const {state}=require('./context');
-const {restoreMainHotUpdateTabs,readRestoredMainHotUpdateSnapshot}=require('./project-tabs-history');
+const {restoreMainHotUpdateTabs,readRestoredMainHotUpdateSnapshot,readRestoredMainHotUpdateFailure}=require('./project-tabs-history');
 const ownerKeys=['pluginId','ownerId','projectId','tabId','activityId','sessionId','documentGeneration','version'];
 const same=(a,b)=>!!a&&!!b&&ownerKeys.every(k=>typeof a[k]==='string'&&a[k]&&a[k]===b[k]);
 const digest=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
@@ -50,6 +50,7 @@ async function begin(){
   registerHotUpdateCandidate(next){if(controller)throw Error('Main candidate controller already registered.');controller=next;bridge.configureMainHotUpdateCandidate(next,onNativePublished);},
   releaseHotUpdateCandidate:()=>{localApproved=true;return true;},
   verifyMainCandidateWorkspace:()=>!!readRestoredMainHotUpdateSnapshot(false),
+  readMainCandidateWorkspaceFailure:()=>readRestoredMainHotUpdateFailure(),
   restoreMainCandidateCheckpoint(){const tab=state.projectTabs.find(row=>row.id===state.activeProjectTabId);return window.DKDSPlugins.project.restore(tab.pluginState,{strict:true,requireSynchronous:true})===true;}
  };
  return Object.freeze({preview:false,host,staged,assertWritable,restore:()=>controller?.restoreCheckpoint()===true,
