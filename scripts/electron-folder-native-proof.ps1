@@ -82,6 +82,7 @@ public static class JsNativeProof {
   [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] static extern bool SetCursorPos(int x,int y);
   [DllImport("user32.dll")] static extern bool GetCursorPos(out POINT p);
+  [DllImport("user32.dll")] static extern bool GetClipCursor(out RECT rect);
   [DllImport("user32.dll")] static extern uint SendInput(uint n,INPUT[] input,int size);
   [DllImport("user32.dll",EntryPoint="SendInput")] static extern uint SendKeyboardInput(uint n,KEYINPUT[] input,int size);
   [DllImport("user32.dll")] static extern short GetAsyncKeyState(int key);
@@ -396,7 +397,12 @@ public static class JsNativeProof {
   }
   static void RequireCursor(POINT p){
     POINT actual;
-    if(!GetCursorPos(out actual)||actual.x!=p.x||actual.y!=p.y)throw new InvalidOperationException("Physical cursor changed.");
+    if(!GetCursorPos(out actual))throw new InvalidOperationException("Physical cursor query failed.");
+    if(actual.x!=p.x||actual.y!=p.y){
+      RECT clip;
+      var clipText=GetClipCursor(out clip)?clip.left+","+clip.top+","+clip.right+","+clip.bottom:"unavailable";
+      throw new InvalidOperationException("Physical cursor changed; requested="+p.x+","+p.y+" actual="+actual.x+","+actual.y+" clip="+clipText);
+    }
   }
   public static void Move(IntPtr root,uint pid,int x,int y){
     var old=SetThreadDpiAwarenessContext(new IntPtr(-4));
