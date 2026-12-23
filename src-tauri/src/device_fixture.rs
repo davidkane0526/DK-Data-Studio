@@ -75,8 +75,12 @@ mod native {
         pub fn start(shadow:bool)->Result<Self,Box<dyn std::error::Error>>{
             // This exact connected signed proof is separately selected in a
             // GitHub-hosted disposable Tauri build. No other fixture changes.
+            #[cfg(all(windows,target_arch="x86_64",feature="official-hot-main-proof"))]
+            let product_connected=std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true")&&std::env::var("RUNNER_ENVIRONMENT").as_deref()==Ok("github-hosted")&&std::env::var("DKDS_TOP_QA_PHASE").as_deref()==Ok("native-main-hot-product-e2e")&&std::env::var("DKDS_PRODUCT_E2E_CONNECTED").as_deref()==Ok("1");
+            #[cfg(not(all(windows,target_arch="x86_64",feature="official-hot-main-proof")))]
+            let product_connected=false;
             #[cfg(all(windows,target_arch="x86_64",feature="top-ci",feature="preview-updater"))]
-            let connected=crate::main_hot_product_fixture::selected()&&std::env::var("DKDS_SIGNED_MAIN_CONNECTED_PROOF").as_deref()==Ok("1");
+            let connected=product_connected||(crate::main_hot_product_fixture::selected()&&std::env::var("DKDS_SIGNED_MAIN_CONNECTED_PROOF").as_deref()==Ok("1"));
             #[cfg(not(all(windows,target_arch="x86_64",feature="top-ci",feature="preview-updater")))]
             let connected=false;
             let listener=TcpListener::bind((Ipv4Addr::LOCALHOST,0))?;
@@ -109,7 +113,7 @@ mod native {
                                 b"*IDN?"=>{identified=true;stats.queries.fetch_add(1,Ordering::AcqRel);
                                     if stats.delay_next.swap(false,Ordering::AcqRel){
                                         stats.delaying.store(true,Ordering::Release);
-                                        thread::sleep(Duration::from_millis(5000));
+                                        thread::sleep(Duration::from_millis(if product_connected{12000}else{5000}));
                                         stats.delaying.store(false,Ordering::Release);
                                     }
                                     b"KI4200A,DKTS-LOCAL-SIM-4200,V1.14-SIM\0"},

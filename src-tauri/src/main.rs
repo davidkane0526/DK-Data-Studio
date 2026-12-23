@@ -498,7 +498,9 @@ fn main() {
             }
             #[cfg(all(windows,target_arch="x86_64",feature="official-hot-main-proof"))]
             if main_hot_product_e2e::selected(webview.app_handle())&&matches!(payload.event(),tauri::webview::PageLoadEvent::Finished)&&webview.label()=="main"&&payload.url().path()=="/src/index.html"{
-                let proof=serde_json::json!({"pendingVersion":"0.8.265","packageDigest":"4dd782a8975724bd7d70477658f236bdfa94a18eff87424c0c62b15f1e2d3870"});
+                let mode=std::env::var("DKDS_PRODUCT_E2E_MODE").unwrap_or_else(|_|"normal".into());
+                let recovery_version=match mode.as_str(){"recover-old"=>Some("0.8.264"),"recover-selected"=>Some("0.8.265"),_=>None};
+                let proof=serde_json::json!({"pendingVersion":"0.8.265","packageDigest":"4dd782a8975724bd7d70477658f236bdfa94a18eff87424c0c62b15f1e2d3870","recovering":recovery_version.is_some(),"recoveryVersion":recovery_version,"promotion":mode=="promote","connected":main_hot_product_e2e::connected(webview.app_handle())});
                 webview.eval(format!("window.__DKDS_SIGNED_MAIN_PROOF={proof};")+include_str!("../../scripts/smoke-tauri-main-hot-product-e2e.js")).expect("launch actual full product signed hot proof");
                 return;
             }

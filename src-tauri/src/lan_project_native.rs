@@ -130,6 +130,15 @@ pub(crate) fn hot_document_witness(app:&AppHandle)->Option<String>{
     if !hot_document_attested(app){return None;}
     app.state::<NativeProjectOwner>().inner().0.try_lock().ok()?.document.as_ref().map(Document::presentation_id)
 }
+#[cfg(feature="official-hot-main-proof")]
+pub(crate) async fn hot_projection_witness(window:&WebviewWindow)->Result<serde_json::Value,String>{
+    let app=window.app_handle();if !crate::main_hot_product_e2e::selected(app)||window.label()!="main"||window.url().map_err(|e|e.to_string())?.as_str()!=TARGET{return Err("Hosted exact native projection witness unavailable".into());}
+    let state=app.state::<NativeProjectOwner>().inner().0.clone();let (doc,scope,_mount)=observe(window,&state).await?;
+    let raw=projection_read(window,&state,&doc,&scope,serde_json::json!({"kind":"project-index","cursor":{"offset":0}}),256*1024).await?;
+    let value:serde_json::Value=serde_json::from_str(&raw).map_err(|_|"Hosted actual native projection invalid")?;
+    if !value.is_object(){return Err("Hosted actual native projection absent".into());}
+    Ok(serde_json::json!({"document":doc.presentation_id(),"projectId":scope.project_id,"tabId":scope.tab_id,"mount":scope.mount,"projection":true}))
+}
 struct HotRead(Shared);
 impl HotRead {
     fn begin(state:&Shared)->Result<Self,String>{let mut s=state.lock().map_err(|_|"Native sharing read state unavailable")?;s.hot_reads=s.hot_reads.checked_add(1).ok_or("Native sharing read counter exhausted")?;Ok(Self(state.clone()))}

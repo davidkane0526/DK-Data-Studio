@@ -310,6 +310,8 @@ pub(crate) async fn rpc(app:AppHandle,w:WebviewWindow,operation:String,request:V
     }
     if a.callbacks.transaction().journal().phase==Phase::RollbackLocalCommitted{a.callbacks.prepare_rollback_publication_ack(&owner,&ticket,&receipt)?;}
     else{a.callbacks.prepare_publication_ack(&owner,&ticket,&receipt)?;}
+    #[cfg(feature="official-hot-main-proof")]
+    crate::main_hot_product_e2e::interrupt(&app,"before-native");
     // Outer native IPC rights and terminal public state remain denied. The
     // private Core marker may finalize its local provider synchronously, but
     // normal application startup/UI release is not yet authorized.
@@ -338,7 +340,10 @@ pub(crate) async fn rpc(app:AppHandle,w:WebviewWindow,operation:String,request:V
     if authoritative!=owner{return Err("Native final published owner differs".into());}
     status.attest_terminal(&a.approval,a.callbacks.transaction(),&owner,a.generation,&selected.digest)?;
     *visible=Some(Visible{approval:Some(a.approval.clone()),owner:owner.clone(),generation:a.generation,ticket,receipt,native_url:w.url().map_err(error)?.to_string(),journal_ticket:a.callbacks.transaction().journal().ticket.clone(),connected:matches!(a.callbacks.admission(),Admission::Connected(_))});
-    query.invalidate_queries();*active=None;Ok(json!(true))
+    query.invalidate_queries();*active=None;
+    #[cfg(feature="official-hot-main-proof")]
+    crate::main_hot_product_e2e::interrupt(&app,"after-native");
+    Ok(json!(true))
   },
   "ui-visibility-authorize"|"ui-finalized-authorize"|"ui-reveal-authorize"|"ui-delivery-ack"|"ui-visible-failure"=>{
     let(owner,ticket,receipt)=args(&request)?;let mut row=host.row.lock().map_err(|_|"Native official hot state unavailable")?;

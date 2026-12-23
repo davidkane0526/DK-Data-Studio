@@ -559,7 +559,7 @@ pub(crate) use enabled::device_operation_count;
 #[tauri::command]
 pub async fn main_hot_product_rpc(app:tauri::AppHandle,window:tauri::WebviewWindow,op:String,request:serde_json::Value)->Result<serde_json::Value,String>{
     #[cfg(all(windows,target_arch="x86_64",feature="official-hot-main-proof"))]
-    if crate::main_hot_product_e2e::selected(&app){return crate::main_hot_product_e2e::report(app,window,&op,request);}
+    if crate::main_hot_product_e2e::selected(&app){return crate::main_hot_product_e2e::report(app,window,&op,request).await;}
     #[cfg(all(windows,target_arch="x86_64",feature="top-ci",feature="preview-updater"))]
     return enabled::rpc(app,window,op,request).await;
     #[cfg(not(all(windows,target_arch="x86_64",feature="top-ci",feature="preview-updater")))]

@@ -50,6 +50,7 @@ if(process.argv[2]==='--prepare'){
  (async()=>{
  const proofPath=path.resolve(process.argv[3]),dir=safe(path.dirname(proofPath)),proof=JSON.parse(fs.readFileSync(proofPath,'utf8'));
  assert.equal(path.basename(proofPath),'proof.json');assert.equal(proof.qa,path.join(dir,'native-zip-fixture'));assert.deepEqual(proof.pins,pins);
+ const connected=process.env.DKDS_PRODUCT_E2E_CONNECTED==='1';
  const exe=path.resolve(process.argv[4]);assert.equal(path.basename(exe),'dkds-tauri-desktop.exe');let failure,child;
  const stdout=path.join(dir,'product.stdout'),stderr=path.join(dir,'product.stderr');let nativeTrace;
  try{
@@ -58,7 +59,7 @@ if(process.argv[2]==='--prepare'){
      DKDS_TOP_QA_PHASE:'native-main-hot-product-e2e'},stdio:['ignore',out,err],windowsHide:false});}finally{fs.closeSync(out);fs.closeSync(err);}
    nativeTrace=path.join(require('node:os').tmpdir(),'dkds-startup-'+child.pid+'.tsv');
    const exited=new Promise((resolve,reject)=>{child.once('error',reject);child.once('exit',(code,signal)=>resolve({code,signal}));});
-   const modal=spawnSync('powershell.exe',['-NoProfile','-ExecutionPolicy','Bypass','-File',path.join(__dirname,'prove-tauri-product-hot-approval.ps1'),'-ProcessId',String(child.pid),'-Exe',exe],{encoding:'utf8',timeout:105000,windowsHide:true});
+   const modal=spawnSync('powershell.exe',['-NoProfile','-ExecutionPolicy','Bypass','-File',path.join(__dirname,'prove-tauri-product-hot-approval.ps1'),'-ProcessId',String(child.pid),'-Exe',exe,'-ExpectedDialogs',connected?'2':'1'],{encoding:'utf8',timeout:connected?190000:105000,windowsHide:true});
    if(modal.stdout)process.stdout.write(modal.stdout);if(modal.stderr)process.stderr.write(modal.stderr);
    if(modal.status!==0||modal.error)throw Error('Actual product owned native approval proof failed: '+JSON.stringify({status:modal.status,signal:modal.signal,error:modal.error?.message,stdout:modal.stdout?.slice(-2000),stderr:modal.stderr?.slice(-2000)}));
    let timeout;const result=await Promise.race([exited,new Promise((_,reject)=>{timeout=setTimeout(()=>reject(Error('Actual product process timeout')),170000);timeout.unref();})]).finally(()=>clearTimeout(timeout));
@@ -66,15 +67,24 @@ if(process.argv[2]==='--prepare'){
    const output=fs.readFileSync(stdout,'utf8');assert.match(output,/PASS actual full product official signed hot transport \+ visible UI \+ no device operations/);
    const officialFolder=path.join(proof.qa,'official-product-proof-profile','official-dkts-plugin-v1');
    const official=JSON.parse(fs.readFileSync(path.join(officialFolder,'selected.json'),'utf8')),expected=JSON.parse(fs.readFileSync(path.join(proof.qa,'signed-candidate.json'),'utf8'));
-   assert.equal(official.trial,false);assert.equal(official.previous,null);assert.deepEqual(official.selected,expected);assert.deepEqual(official.watermark,{index:expected.index,signature:expected.signature});
-   const txRoot=path.join(proof.qa,'main-hot-transactions'),tickets=fs.readdirSync(txRoot);assert.equal(tickets.length,1);
-   const dirTx=path.join(txRoot,tickets[0]),j=JSON.parse(fs.readFileSync(path.join(dirTx,'journal.json'),'utf8'));
-   assert.equal(j.phase,'committed');assert.equal(j.nativeAuthorityPublished,true);assert.equal(j.uiVisibilityRequired,true);assert.equal(j.uiVisibilityAuthorized,true);assert.equal(j.uiFinalizationAuthorized,true);assert.equal(j.uiDeliveryAuthorized,true);assert.equal(j.uiVisibleAcknowledged,true);assert.equal(j.old.version,'0.8.264');assert.equal(j.pending.version,'0.8.265');assert.equal(j.oldPackageDigest,pins['0.8.264']);assert.equal(j.pending.packageDigest,pins['0.8.265']);
-   assert.notEqual(j.old.documentGeneration,j.newMain.documentGeneration);assert.notEqual(j.old.sessionId,j.newMain.sessionId);
-   const raw=fs.readFileSync(path.join(dirTx,j.checkpointDigest+'.checkpoint.json'));assert.equal(hash(raw),j.checkpointDigest);
-   const snapshot=JSON.parse(raw),artifacts=snapshot.tabs.flatMap(t=>t.dataModel.artifacts);
-   for(const [suffix,value,transient] of [['a',31,false],['b',41,true]]){
-     const row=artifacts.find(a=>a.id==='dkts-proof-'+suffix);assert.ok(row);assert.deepEqual(row.y,[value,value+1]);assert.equal(!!row.transient,transient);
+   assert.equal(official.trial,false);
+   if(connected){const repeat=JSON.parse(fs.readFileSync(path.join(proof.qa,'signed-candidate-266.json'),'utf8'));assert.deepEqual(official.previous,expected);assert.deepEqual(official.selected,repeat);assert.deepEqual(official.watermark,{index:repeat.index,signature:repeat.signature});}
+   else{assert.equal(official.previous,null);assert.deepEqual(official.selected,expected);assert.deepEqual(official.watermark,{index:expected.index,signature:expected.signature});}
+   const txRoot=path.join(proof.qa,'main-hot-transactions'),tickets=fs.readdirSync(txRoot);assert.equal(tickets.length,connected?2:1);
+   const history=tickets.map(t=>{const dir=path.join(txRoot,t),j=JSON.parse(fs.readFileSync(path.join(dir,'journal.json'),'utf8'));return {dir,j};}).sort((a,b)=>a.j.pending.version.localeCompare(b.j.pending.version));
+   let prior;
+   for(const [i,{dir,j}] of history.entries()){
+      const old=['0.8.264','0.8.265'][i],next=['0.8.265','0.8.266'][i];
+      assert.equal(j.phase,'committed');assert.equal(j.nativeAuthorityPublished,true);assert.equal(j.uiVisibilityRequired,true);assert.equal(j.uiVisibilityAuthorized,true);assert.equal(j.uiFinalizationAuthorized,true);assert.equal(j.uiDeliveryAuthorized,true);assert.equal(j.uiVisibleAcknowledged,true);
+      assert.equal(j.old.version,old);assert.equal(j.pending.version,next);assert.equal(j.oldPackageDigest,pins[old]);assert.equal(j.pending.packageDigest,pins[next]);
+      assert.notEqual(j.old.documentGeneration,j.newMain.documentGeneration);assert.notEqual(j.old.sessionId,j.newMain.sessionId);
+      if(prior)assert.deepEqual(j.old,prior);prior=j.newMain;
+      const raw=fs.readFileSync(path.join(dir,j.checkpointDigest+'.checkpoint.json'));assert.equal(hash(raw),j.checkpointDigest);
+      const snapshot=JSON.parse(raw),artifacts=snapshot.tabs.flatMap(t=>t.dataModel.artifacts);
+      for(const [suffix,value,transient] of [['a',31,false],['b',41,true]]){
+        const row=artifacts.find(a=>a.id==='dkts-proof-'+suffix);assert.ok(row);assert.deepEqual(row.y,[value,value+1]);assert.equal(!!row.transient,transient);
+      }
+      const serialized=raw.toString('utf8');assert.ok(!serialized.includes('nativeGrant')&&!serialized.includes('sharedSessionIds')&&!serialized.includes('connectionAdoption'));
    }
    assert.equal(hash(fs.readFileSync(path.join(officialFolder,'historical-bundled-v1','0.8.264-'+pins['0.8.264']+'.dkplugin'))),pins['0.8.264']);
    assert.equal(hash(fs.readFileSync(path.join(proof.qa,'existing-measurement.json'))),proof.sentinelDigest);
