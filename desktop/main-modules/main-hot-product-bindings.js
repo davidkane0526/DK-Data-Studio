@@ -16,7 +16,7 @@ async function start(env,{lanUpdater,lanWebServer,defaultSession,loadOrdinary}){
  const {app,appRoot,productAppId,BrowserWindow,ipcMain,primary,packageRuntime,tcp,mcp,pendingMcpRequests,pendingCapabilityInvocations,get,set}=env;
  if(!get()&&app.isPackaged){
   try{
-   const official=await require('./official-dkts-product-runtime').create({app,appRoot,productAppId,BrowserWindow,primary,packageRuntime,defaultSession,loadOrdinary,hasOtherWindows:()=>BrowserWindow.getAllWindows().some(w=>w!==primary()&&!w.isDestroyed()),resourceSnapshot:()=>{
+   const official=await require('./official-dkts-product-runtime').create({app,appRoot,productAppId,BrowserWindow,primary,packageRuntime,defaultSession,loadOrdinary,tcpRuntime:tcp,hasOtherWindows:()=>BrowserWindow.getAllWindows().some(w=>w!==primary()&&!w.isDestroyed()),resourceSnapshot:()=>{
     const s=ipcMain.counts(),c=s.counts;
     return {resourceEpoch:s.resourceEpoch,counts:{tcpSessions:tcp()?.sessionCount()??-1,tcpOperations:c.tcpOperations||0,smbOperations:c.smbOperations||0,mcpServers:mcp()?.status?.().running?1:0,mcpClients:0,mcpRequests:(c.mcpRequests||0)+pendingMcpRequests.size,aiRequests:c.aiRequests||0,other:(c.other||0)+pendingCapabilityInvocations.size+(lanWebServer?.getStatus()?.running?1:0)}};
    }});

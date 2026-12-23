@@ -15,6 +15,6 @@ function installTcpIpc(ipcMain,options={}){
  ipcMain.handle('tcp:open',(event,payload={})=>tcpRuntime.open(payload,currentOrigin(event?.sender,event?.senderFrame,true)?.opaque||null));
  ipcMain.handle('tcp:exchange',(event,payload={})=>tcpRuntime.exchange(payload,options.credentialFor?.(event)||null));
  ipcMain.handle('tcp:close',(event,payload={})=>tcpRuntime.close(payload,options.credentialFor?.(event)||null));
- return Object.freeze({closeAll:()=>tcpRuntime.closeAll(),sessionCount:()=>tcpRuntime.sessionCount(),hotAuthority:tcpRuntime.hotAuthority,nativeOrigin:wc=>currentOrigin(wc,wc?.mainFrame)?.opaque||null});
+ return Object.freeze({closeAll:()=>tcpRuntime.closeAll(),sessionCount:()=>tcpRuntime.sessionCount(),hotAuthority:tcpRuntime.hotAuthority,soleSessionId:origin=>tcpRuntime.soleSessionId(origin),nativeOrigin:wc=>currentOrigin(wc,wc?.mainFrame)?.opaque||null});
 }
 module.exports={installTcpIpc};

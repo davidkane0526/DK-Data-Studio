@@ -1,7 +1,7 @@
 'use strict';
 // Native packaged official DKTS host. All packages come from signed immutable
 // archive selection; the legacy file is preserved, never used to certify hot
-// authority. Actual connected scope is admitted separately after native proof.
+// authority. Connected scope requires one exact origin plus target/provider receipts.
 const path=require('node:path'),crypto=require('node:crypto');
 const {pathToFileURL,fileURLToPath}=require('node:url');
 const {load:loadSeal}=require('./official-dkts-product-seal');
@@ -15,11 +15,12 @@ const {create:makeMain}=require('./main-hot-update-native');
 const {generation,exposed}=require('./plugin-hot-runtime');
 const {readValidatedPluginPackageBytes:readPackage}=require('../plugin-package-reader');
 const {resolvePluginWindow}=require('../plugin-window-manager');
+const {create:makeConnection}=require('./official-dkts-hot-connection');
 const ACTIVITY='dkts-keithley-4200';
 const counts=['tcpSessions','tcpOperations','smbOperations','mcpServers','mcpClients','mcpRequests','aiRequests','other'];
 const idle=row=>row&&Number.isSafeInteger(row.resourceEpoch)&&counts.every(k=>row.counts?.[k]===0);
 const targetTransient=new Set(['RECOVERY_LOADING','RECOVERY_WRITE_PENDING','RECOVERY_JOURNAL_PENDING','INSTRUMENT_UI_BUSY','RUNTIME_BUSY']);
-async function create({app,appRoot,productAppId,BrowserWindow,primary,packageRuntime,resourceSnapshot,hasOtherWindows,defaultSession,loadOrdinary}){
+async function create({app,appRoot,productAppId,BrowserWindow,primary,packageRuntime,resourceSnapshot,hasOtherWindows,defaultSession,loadOrdinary,tcpRuntime}){
  let seal;try{seal=loadSeal({app,appRoot,productAppId,readPackage,readBuiltinPlugin:packageRuntime.readBuiltinPluginPackage});}catch(error){return {unavailable:true,reason:String(error.message||error)};}
  if(!seal)return null;
  const baselineWindow=resolvePluginWindow(appRoot,ACTIVITY,[],[]);
@@ -35,7 +36,8 @@ async function create({app,appRoot,productAppId,BrowserWindow,primary,packageRun
  // If a newer legacy runtime is active, never overwrite it or replay an
  // incompatible signed checkpoint into its ordinary workspace.
  const blockedRecovery=selection.writer!==true&&channel.selected().recoveryRequired===true;
- let active=null,transport=null,ownerRegistry=null,pending=null,retry=null,scheduled=null,inProgress=false,startupResult=null,lastOutcome=null,bootstrap=null,connectivityWitness=null;
+ let active=null,transport=null,ownerRegistry=null,pending=null,retry=null,scheduled=null,inProgress=false,startupResult=null,lastOutcome=null,bootstrap=null,connectivityWitness=null,connectedSource=false;
+ const connection=makeConnection({primary,tcpRuntime,resourceSnapshot});
  const entry=path.join(appRoot,'src','index.html'),preload=path.join(appRoot,'desktop','preload.js'),expected=pathToFileURL(entry);
  function verifyNative(phase,c){return c?.authorization===phase&&lease?.held()===true;}
  function exactMain(event){
@@ -50,30 +52,35 @@ async function create({app,appRoot,productAppId,BrowserWindow,primary,packageRun
  const scopeCopy=s=>({pluginId:ID,version:s.version,activityId:ACTIVITY,tabId:s.tabId,projectId:s.projectId});
  const registry=()=>makeRegistry({directory:path.join(app.getPath('userData'),'official-dkts-native-owner-v1',crypto.randomUUID())});
  function dispatchWitness(_win,method,owner){
+  if(connectedSource)return connection.sourceDispatch(method);
   const state=resourceSnapshot();if(!idle(state))return null;
   if(method==='prepare')connectivityWitness={schema:1,owner,provider:{pluginId:'builtin.connectivity-center',version:'1.2.12'},leaseId:crypto.randomUUID(),resourceEpoch:state.resourceEpoch,counts:state.counts};
   if(!connectivityWitness||state.resourceEpoch!==connectivityWitness.resourceEpoch)return null;
   return {connectivity:connectivityWitness,allowRelease:['prepare','release'].includes(method)};
  }
- function nativeMain(win,publicationHooks){
-  return makeMain({BrowserWindow,mainWindow:win,entry,preload,appRoot,ownerTransport:transport,registry:ownerRegistry,allowSynthetic:m=>m.id===ID,timeoutMs:20000,publicationHooks,
+ function nativeMain(win,publicationHooks,connected=false){
+  return makeMain({BrowserWindow,mainWindow:win,entry,preload,appRoot,ownerTransport:transport,registry:ownerRegistry,allowSynthetic:m=>m.id===ID,timeoutMs:20000,publicationHooks,...(connected?{connectionHooks:connection.hooks(ownerRegistry)}:{}),
    commitSelection:({pkg,packageDigest})=>generation(pkg)===packageDigest&&selection.publish(pkg,channel.selected())===true});
  }
  async function applyPending(){
   if(inProgress||!pending||!supported()||startup&&startupResult?.state!=='recovered')return {state:'pending',reason:'official-native-owner-unavailable'};
-  if(hasOtherWindows()||!idle(resourceSnapshot()))return {state:'deferred-active',reason:'native-resources-busy'};
+  if(hasOtherWindows())return {state:'deferred-active',reason:'native-resources-busy'};
   const win=primary();if(!win||win.isDestroyed()||win.webContents.mainFrame!==pending.frame||selection.current().manifest.version!==pending.scope.version)return {state:'deferred-active',reason:'project-document-changed'};
-  const job=pending;inProgress=true;
+  const job=pending,plan=connection.preparePlan(win,job.scope);if(!plan)return {state:'deferred-active',reason:'native-resources-busy-or-owner-changed'};
+  if(retry&&retry.connected!==(plan.kind==='connected')){if(transport?.reserved(win))return {state:'reconcile-required',reason:'native-resource-scope-changed'};retry=null;}
+  inProgress=true;
   try{
    if(!retry){
     ownerRegistry=registry();const old=ownerRegistry.stagePackage(selection.current()),next=ownerRegistry.stagePackage(job.staged.pkg);
     if(old.packageDigest!==generation(selection.current())||next.packageDigest!==generation(job.staged.pkg))throw Error('Native signed package generation mismatch.');
     bootstrap={ownerWebContentsId:win.webContents.id,projectTabId:job.scope.tabId,project:{host:{projectId:job.scope.projectId}},activityId:ACTIVITY,pluginWindow:{pluginId:ID,version:job.scope.version}};
-    transport=makeOwner({bootstrapFor:w=>w===win?bootstrap:null,isReady:w=>w===win,expectedUrl:expected.href,timeoutMs:12000,dispatchWitness});
+    connectedSource=plan.kind==='connected';
+    transport=makeOwner({bootstrapFor:w=>w===win?bootstrap:null,isReady:w=>w===win,expectedUrl:expected.href,timeoutMs:12000,dispatchWitness,initialDocumentIdentity:w=>w===win&&w.webContents.mainFrame===plan.frame?plan.seed:null});
     const owner=transport.owner(win);if(!owner||!ownerRegistry.initialize(owner,old.packageDigest))throw Error('Exact native source owner unavailable.');
-    const publication=makePublication({channel,staged:job.staged,oldPackage:old.package,verifyNative});active=nativeMain(win,publication);
-    retry={owner,oldDigest:old.packageDigest,next:{version:job.staged.revision.version,packageDigest:next.packageDigest}};
-   }
+    if(connectedSource&&!connection.bind(plan,owner,ownerRegistry))return {state:'deferred-active',reason:'native-tcp-owner-unavailable'};
+    const publication=makePublication({channel,staged:job.staged,oldPackage:old.package,verifyNative});active=nativeMain(win,publication,connectedSource);
+    retry={owner,oldDigest:old.packageDigest,next:{version:job.staged.revision.version,packageDigest:next.packageDigest},connected:connectedSource};
+   }else if(retry.connected&&!connection.bind(plan,retry.owner,ownerRegistry))return {state:'deferred-active',reason:'native-tcp-owner-unavailable'};
    const result=await active.apply(retry.owner,retry.next,retry.oldDigest);
    if(result.state==='applied'||result.state==='rollback'){pending=null;retry=null;}
    else if(result.state==='reconcile-required'||transport.reserved(win))retry=null;
@@ -135,7 +142,7 @@ async function create({app,appRoot,productAppId,BrowserWindow,primary,packageRun
   }catch{deny=true;}done({cancel:deny});
  });
  const protectWindow=win=>{win.webContents.on('will-navigate',event=>{if(!['ordinary','live'].includes(mode({sender:win.webContents,senderFrame:win.webContents.mainFrame})))event.preventDefault();});win.webContents.setWindowOpenHandler(()=>({action:['ordinary','live'].includes(mode({sender:win.webContents,senderFrame:win.webContents.mainFrame}))?'allow':'deny'}));};
- return Object.freeze({production:true,deferNativeStartup:!!startup,supported,availability:event=>selection.mode()==='signed'&&exactMain(event)&&['ordinary','live'].includes(mode(event)),request,mode,external,overrides,loadWindow,protectWindow,certifyHotSocket:()=>false,credentialFor:()=>null,
+ return Object.freeze({production:true,deferNativeStartup:!!startup,supported,availability:event=>selection.mode()==='signed'&&exactMain(event)&&['ordinary','live'].includes(mode(event)),request,mode,external,overrides,loadWindow,protectWindow,certifyHotSocket:(owner,row)=>supported()&&owner?.version===selection.current().manifest.version&&connection.certify(owner,row),credentialFor:e=>exactMain(e)&&['ordinary','live'].includes(mode(e))?connection.credentialFor(e):null,
   ownerReply:(e,p)=>transport?.reply?.(e,p),bootstrap:e=>active?.nativeBootstrap(e)||null,previewReady:(e,p)=>active?.previewReady(e,p)||false,ready:(e,p)=>active?.ready(e,p)||false,decisionReply:(e,p)=>active?.decisionReply(e,p)||false,
   legacyMode:selection.mode(),recoveryPending:blockedRecovery});
 }

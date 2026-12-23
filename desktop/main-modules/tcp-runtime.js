@@ -282,7 +282,8 @@ function createTcpRuntime(options={}){
   async function close(payload={},credential=null){if(!hotAuthority.allow(String(payload.sessionId||'').trim(),credential))throw Error('TCP session has no exact live hot-update authority.');return closeSession(payload.sessionId);}
   function closeAll(){for(const id of [...sessions.keys()])closeSession(id);}
 
-  return Object.freeze({open,exchange,close,closeAll,sessionCount:()=>sessions.size,hotAuthority});
+  function soleSessionId(origin){if(!origin||sessions.size!==1)return null;const row=sessions.values().next().value;return row?.origin===origin&&!row.socket.destroyed&&!row.busy&&!row.lastError&&row.socket.readableLength===0?row.id:null;}
+  return Object.freeze({open,exchange,close,closeAll,sessionCount:()=>sessions.size,soleSessionId,hotAuthority});
 }
 
 module.exports={createTcpRuntime,resolveLocalAddress,resolveLocalCandidates};

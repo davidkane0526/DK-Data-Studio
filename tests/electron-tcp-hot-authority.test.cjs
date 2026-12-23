@@ -6,14 +6,14 @@ const old={pluginId:id,ownerId:'native-main',projectId:'P',tabId:'T',activityId:
 const next={...old,sessionId:'next',documentGeneration:'next-doc',version:'2'};
 const fresh={...old,sessionId:'fresh-old',documentGeneration:'fresh-old-doc'};
 function scope(owner,ticket,rollbackOfTicket){return {owner,ticket,checkpointReceipt:'cp',connectionLeaseId:'cx',connectivityLeaseId:'provider',...(rollbackOfTicket?{rollbackOfTicket}:{})};}
-async function fixture(t){
+async function fixture(t,certify=null){
  let connections=0,requests=[],clients=new Set();const server=net.createServer(socket=>{connections++;clients.add(socket);socket.on('close',()=>clients.delete(socket));socket.on('data',data=>{const value=data.toString();requests.push(value);setTimeout(()=>{if(!socket.destroyed)socket.write('echo:'+value);},value==='delayed'?60:0);});});
  await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve);});
- const runtime=createTcpRuntime({networkInterfaces:{},certifiedHotOwner:(owner,row)=>owner.pluginId===id&&row.socket.remoteAddress==='127.0.0.1'}),origin={nativeFrame:Symbol('exact')};
+ const runtime=createTcpRuntime({networkInterfaces:{},certifiedHotOwner:certify||((owner,row)=>owner.pluginId===id&&row.socket.remoteAddress==='127.0.0.1')}),origin={nativeFrame:Symbol('exact')};
  t.after(async()=>{runtime.closeAll();for(const c of clients)c.destroy();await new Promise(resolve=>server.close(resolve));});
  const opened=await runtime.open({host:'127.0.0.1',port:server.address().port,localAddress:'127.0.0.1'},origin),sessionId=opened.sessionId,auth=runtime.hotAuthority;
  const exchange=(value,credential)=>runtime.exchange({sessionId,base64:Buffer.from(value).toString('base64'),idleTimeoutMs:20,readTimeoutMs:600},credential).then(r=>Buffer.from(r.base64,'base64').toString());
- return {runtime,auth,sessionId,origin,exchange,requests,clients,get connections(){return connections;}};
+ return {runtime,auth,sessionId,origin,opened,exchange,requests,clients,get connections(){return connections;}};
 }
 test('actual TCP socket stays connected across exact native reserve+publish; both documents denied until native ACK',async t=>{
  const f=await fixture(t),{auth,sessionId,origin}=f;
@@ -107,4 +107,45 @@ test('private receipt broker failure rollback pins original provider metadata an
  const ack=broker.expectedReady();assert.equal(broker.acknowledgeProvider(ack),true);assert.equal(broker.publish(ack,()=>true),true);
  await assert.rejects(f.exchange('failed',{owner:next,grant:failed.target.nativeGrant}),/no exact live/);
  assert.equal(await f.exchange('fresh-old-receipt',broker.credentialFor(fresh)),'echo:fresh-old-receipt');assert.equal(f.connections,1);
+});
+
+test('production connected admission uses one exact native origin, real retained socket and fresh published owner for a second update',async t=>{
+ const {create}=require('../desktop/main-modules/official-dkts-hot-connection');
+ let connection;const f=await fixture(t,(owner,row)=>connection?.certify(owner,row)===true);
+ const frame1={},frame2={},frame3={},wc={id:17,mainFrame:frame1,isDestroyed:()=>false},win={webContents:wc,isDestroyed:()=>false};
+ let counts={tcpSessions:1,tcpOperations:0,smbOperations:0,mcpServers:0,mcpClients:0,mcpRequests:0,aiRequests:0,other:0};
+ const native={nativeOrigin:w=>w===wc?f.origin:null,soleSessionId:o=>f.runtime.soleSessionId(o),hotAuthority:f.auth};
+ connection=create({primary:()=>win,tcpRuntime:()=>native,resourceSnapshot:()=>({resourceEpoch:1,counts})});
+ const owner={pluginId:'com.dkts.keithley-4200',ownerId:'17',projectId:'p',tabId:'t',activityId:'dkts-keithley-4200',sessionId:'s1',documentGeneration:'d1',version:'0.8.264'};
+ const next={...owner,sessionId:'s2',documentGeneration:'d2',version:'0.8.265'},third={...next,sessionId:'s3',documentGeneration:'d3',version:'0.8.266'};
+ let current=owner;const registry={currentOwner:()=>current,recover:()=>({record:{publicationId:'pub'}}),authorityAllows:(o,p)=>o.documentGeneration===current.documentGeneration&&p==='pub'};
+ assert.equal(f.runtime.soleSessionId({}),null);assert.equal(f.runtime.soleSessionId(f.origin),f.sessionId);
+ assert.equal(f.auth.claim(f.sessionId,owner,f.origin),null,'no standalone production native claim');
+ counts={...counts,aiRequests:1};assert.equal(connection.preparePlan(win,owner),null);counts={...counts,aiRequests:0};
+ const plan=connection.preparePlan(win,owner);assert.equal(plan.sessionId,f.sessionId);assert.equal(connection.bind(plan,owner,registry),true);
+ const original=connection.credentialFor({sender:wc,senderFrame:frame1});assert.ok(original);assert.equal(connection.credentialFor({sender:wc,senderFrame:{}}),null);
+ async function transfer(from,to,newFrame,ticket){
+  const witness=connection.sourceDispatch('prepare'),hooks=connection.hooks(registry);assert.ok(witness);
+  const target={schema:1,owner:from,leaseId:witness.leaseId,nativeGrant:witness.nativeGrant,state:{connection:{sessionId:f.sessionId}},runtimeState:{sharedSessionIds:[f.sessionId]}};
+  const foundation={targetOwner:from,providerOwner:{...from,pluginId:'builtin.connectivity-center',version:'1.2.12',activityId:'connectivity'},leaseId:witness.connectivity.leaseId,session:{...f.opened,settings:{host:'127.0.0.1',port:f.opened.remotePort,localAddress:'127.0.0.1'},owner:from.pluginId}};
+  assert.equal(hooks.bindLease({...{connectionAdoption:target,connectivityAdoption:foundation},connectionAdoption:{...target,nativeGrant:{...target.nativeGrant,token:'wrong'}}}),null);
+  const leases=hooks.bindLease({connectionAdoption:target,connectivityAdoption:foundation});assert.ok(leases);
+  const descriptor={owner:to,previousOwner:from,checkpoint:{owner:from,receipt:'receipt-'+ticket},ticket,...leases};
+  const reserved=hooks.reserve(descriptor);assert.ok(reserved);
+  const ready={provider:{pluginId:'builtin.connectivity-center',version:'1.2.12'},leaseId:leases.connectivityLeaseId,connectionLeaseId:leases.connectionLeaseId,sessionId:f.sessionId,ticket,checkpointReceipt:descriptor.checkpoint.receipt,owner:to};
+  assert.equal(hooks.verifyReady(ready),true);assert.equal(hooks.acknowledgeProvider(ready),true);
+  assert.equal(connection.credentialFor({sender:wc,senderFrame:wc.mainFrame}),null);
+  wc.mainFrame=newFrame;current=to;
+  assert.equal(hooks.publishProvider(ready,{...descriptor,publicationId:'pub'}),true);
+ }
+ await transfer(owner,next,frame2,'one');assert.equal(connection.credentialFor({sender:wc,senderFrame:frame1}),null);
+ const live=connection.credentialFor({sender:wc,senderFrame:frame2});assert.ok(live);assert.notEqual(live.grant.token,original.grant.token);
+ assert.equal(connection.preparePlan(win,{...next,tabId:'other'}),null);assert.equal(connection.preparePlan(win,{...next,projectId:'other'}),null);
+ const second=connection.preparePlan(win,next);assert.deepEqual(second.seed,next);assert.equal(connection.bind(second,{...next,documentGeneration:'invented'},registry),false);
+ assert.equal(connection.bind(second,next,registry),true);await transfer(next,third,frame3,'two');
+ const latest=connection.credentialFor({sender:wc,senderFrame:frame3});assert.ok(latest);assert.notEqual(latest.grant.token,live.grant.token);
+ assert.equal(f.connections,1);assert.equal(f.runtime.sessionCount(),1);assert.deepEqual(f.requests,[],'hot path must not emit TCP payloads');
+ const thirdPlan=connection.preparePlan(win,third);assert.equal(connection.bind(thirdPlan,third,registry),true);
+ assert.equal(connection.hooks(registry).abortOld(third),true,'unprepared native abort leaves exact live credential');
+ assert.deepEqual(connection.credentialFor({sender:wc,senderFrame:frame3}),latest);
 });

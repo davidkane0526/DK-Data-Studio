@@ -2,7 +2,7 @@
 const crypto=require('node:crypto');
 const OWNER_FIELDS=['pluginId','ownerId','projectId','tabId','activityId','sessionId','documentGeneration','version'];
 const sameOwner=(a,b)=>!!a&&!!b&&OWNER_FIELDS.every(k=>typeof a[k]==='string'&&a[k]&&a[k]===b[k]);
-function create({bootstrapFor,isReady,expectedUrl,nonce=crypto.randomUUID,timeoutMs=2000,dispatchWitness=null}){
+function create({bootstrapFor,isReady,expectedUrl,nonce=crypto.randomUUID,timeoutMs=2000,dispatchWitness=null,initialDocumentIdentity=null}){
  const documents=new WeakMap(),requests=new Map(),records=new Map(),lastStatus=new WeakMap();
  const expected=new URL(expectedUrl);
  function trusted(wc){
@@ -16,8 +16,10 @@ function create({bootstrapFor,isReady,expectedUrl,nonce=crypto.randomUUID,timeou
  }
  function documentFor(win){
   let doc=documents.get(win);if(doc)return doc;
-  doc={sessionId:nonce(),documentGeneration:nonce()};documents.set(win,doc);
-  const invalidate=()=>{revoke(win);doc.documentGeneration=nonce();};
+  const seed=typeof initialDocumentIdentity==='function'?initialDocumentIdentity(win):null;
+  if(seed&&(!sameOwner(seed,seed)||seed.ownerId!==String(win.webContents.id)))throw Error('Invalid native live document identity.');
+  doc=seed?{sessionId:seed.sessionId,documentGeneration:seed.documentGeneration,seed:{...seed}}:{sessionId:nonce(),documentGeneration:nonce()};documents.set(win,doc);
+  const invalidate=()=>{revoke(win);doc.seed=null;doc.documentGeneration=nonce();};
   win.webContents.on('did-start-navigation',invalidate);
   win.webContents.on('render-process-gone',invalidate);
   win.webContents.on('destroyed',invalidate);
@@ -32,7 +34,7 @@ function create({bootstrapFor,isReady,expectedUrl,nonce=crypto.randomUUID,timeou
   const scope={pluginId:String(bootstrap.pluginWindow?.pluginId||''),ownerId:String(bootstrap.ownerWebContentsId||''),
    projectId:String(bootstrap.project?.host?.projectId||''),tabId:String(bootstrap.projectTabId||''),
    activityId:String(bootstrap.activityId||''),sessionId:doc.sessionId,documentGeneration:doc.documentGeneration,version:String(bootstrap.pluginWindow?.version||'')};
-  return OWNER_FIELDS.every(k=>scope[k])?scope:null;
+  return OWNER_FIELDS.every(k=>scope[k])&&(!doc.seed||sameOwner(doc.seed,scope))?scope:null;
  }
  function reserved(win){return records.has(win);}
  const bounded=value=>typeof value==='string'?value.replace(/[\u0000-\u001f]/g,' ').slice(0,240):undefined;

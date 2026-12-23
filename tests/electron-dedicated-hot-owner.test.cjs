@@ -107,3 +107,15 @@ test('native resource witness is computed under owner reservation and changed ep
  assert.equal((await prep).ready,true);busy=true;
  assert.equal(await h.call(f.child,'verifyCheckpoint',{leaseId:'hold',receipt:'cp'}),null);assert.equal(h.reserved(f.child),true);
 });
+
+
+test('native repeated source identity is exact previously published document, not inferred from a fresh or wrong project',()=>{
+ const wc=new EventEmitter();wc.id=17;wc.mainFrame={url:expectedUrl};wc.isDestroyed=()=>false;
+ const win=new EventEmitter();win.webContents=wc;win.isDestroyed=()=>false;
+ const seed={pluginId:'com.dkts.keithley-4200',ownerId:'17',projectId:'p',tabId:'t',activityId:'dkts-keithley-4200',sessionId:'published-session',documentGeneration:'published-document',version:'0.8.265'};
+ const bootstrap={ownerWebContentsId:17,projectTabId:'t',project:{host:{projectId:'p'}},activityId:seed.activityId,pluginWindow:{pluginId:seed.pluginId,version:seed.version}};
+ const transport=makeTransport({bootstrapFor:()=>bootstrap,isReady:()=>true,expectedUrl,initialDocumentIdentity:()=>seed});
+ assert.deepEqual(transport.owner(win),seed);bootstrap.projectTabId='different';assert.equal(transport.owner(win),null);bootstrap.projectTabId='t';
+ wc.emit('did-start-navigation');assert.notEqual(transport.owner(win).documentGeneration,seed.documentGeneration);
+ const invalid=makeTransport({bootstrapFor:()=>bootstrap,isReady:()=>true,expectedUrl,initialDocumentIdentity:()=>({...seed,version:'0.8.999'})});assert.equal(invalid.owner(win),null);
+});
