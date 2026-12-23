@@ -9,9 +9,26 @@ module.exports=async function verify(page){
     window.testProviderCalls=[];
     electronAPI.agentProviderRequest=()=>{testProviderCalls.push('request');throw Error('fixture cannot contact a provider');};
     document.querySelector('.dkai-status').click();
-    const details=document.querySelector('#dkaiAdvanced details');details.querySelector('summary').click();
     await new Promise(r=>setTimeout(r,50));
   });
+  for(const width of [1280,360,320]){
+    await page.size(width,width<480?720:800);
+    const collapsed=await page.evaluate(()=>{
+      const area=document.querySelector('#dkaiAdvanced'),details=area.querySelector('details'),summary=details.querySelector('summary');
+      document.querySelector('#dkaiChatSettings').click();
+      const settings=document.querySelector('.dkai-settings-body'),text=settings.textContent;
+      const result={closed:!details.open,compact:details.getBoundingClientRect().width<area.clientWidth-8,
+        clickable:summary.getBoundingClientRect().height>=30,placeholder:document.querySelector('#dkaiInput').placeholder,
+        text,privateHelp:!!settings.querySelector('#dkaiMcpPrivate .dkai-help'),
+        controls:['dkaiPreset','dkaiModel','dkaiEndpoint','dkaiKey','dkaiAccess','dkaiMcpToken','dkaiMcpPrivateUrl','dkaiMcpStart','dkaiMcpStop','dkaiGrantRuns','dkaiGrantMinutes','dkaiGrantStart','dkaiGrantStop'].every(id=>!!document.getElementById(id))};
+      document.querySelector('#dkaiSettingsClose').click();return result;
+    });
+    assert(collapsed.closed&&collapsed.compact&&collapsed.clickable,width+': closed disclosure must be compact, not a full-width strip');
+    assert(['发送消息','Send a message'].includes(collapsed.placeholder));
+    assert(!collapsed.privateHelp&&!/AI Agent 与 MCP 共用 Studio Kernel Registry|The AI agent and MCP share the Studio Kernel Registry/.test(collapsed.text));
+    assert(collapsed.controls,'configuration and measurement-authorization controls remain');
+  }
+  await page.evaluate(()=>document.querySelector('#dkaiAdvanced details>summary').click());
   for(const width of [1280,360,320]){
     await page.size(width,width<480?720:800);
     for(const theme of ['dark','light']){

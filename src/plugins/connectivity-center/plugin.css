@@ -40,6 +40,9 @@
 /* Leave room for the fixed popover header, query box and Send row when the
    visual viewport shrinks. Only the open options area scrolls on short screens. */
 .dkai-chat .dkai-doc-advanced{min-width:0;max-height:clamp(180px,42dvh,340px);overflow:auto;overflow-wrap:anywhere}
+/* Keep the closed standard Unit disclosure compact; the open form retains
+   the full available width, standard header hit area, and existing scrolling. */
+.dkai-chat .dkai-doc-advanced>details:not([open]){inline-size:fit-content;max-inline-size:100%}
 /* The popup grid gives its composer the remaining height. At keyboard or
    landscape heights, only its scrollable options may shrink; keep Send intact. */
 @media(max-height:420px){

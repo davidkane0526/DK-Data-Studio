@@ -1,6 +1,6 @@
 (() => {
   'use strict';
-  const privateMcpMarkup=`<div id="dkaiMcpPrivate" class="dkai-field dkds-field hidden"><label for="dkaiMcpPrivateUrl">跨电脑（Tailscale Serve HTTPS，可选）</label><input id="dkaiMcpPrivateUrl" type="url" maxlength="270" autocomplete="off" placeholder="https://computer.network.ts.net/mcp"><span class="dkai-help dkds-note">留空则仅限本机。请先在本机配置 Tailscale Serve（不用 Funnel）转发至 127.0.0.1:8766，再填写 HTTPS 地址。跨电脑模式需随机 Token（至少 32 字符），重启后恢复本机模式。</span></div>
+  const privateMcpMarkup=`<div id="dkaiMcpPrivate" class="dkai-field dkds-field hidden"><label for="dkaiMcpPrivateUrl">跨电脑（Tailscale Serve HTTPS，可选）</label><input id="dkaiMcpPrivateUrl" type="url" maxlength="270" autocomplete="off" placeholder="https://computer.network.ts.net/mcp"></div>
 <div id="dkaiPeerPairing" class="dkai-field dkds-field hidden">
  <label>设备配对连接（仅 DKTS 连接状态）</label><span class="dkai-help dkds-note">仅指定局域网网卡，设备密钥双向验证，与上面的 Token 模式独立。不会自动启动。</span>
  <div class="dkai-line"><div class="dkai-actions dkds-toolbar"><button id="dkaiPeerInit">生成本机配对卡</button><button id="dkaiPeerCopy" data-dkds-native-copy="clipboard">复制配对卡</button><button id="dkaiPeerRefresh">刷新</button></div></div>
