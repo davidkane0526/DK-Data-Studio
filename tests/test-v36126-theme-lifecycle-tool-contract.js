@@ -43,7 +43,40 @@ const main=read('desktop/main.js');
 const auxiliary=read('desktop/main-modules/auxiliary-window-runtime.js');
 assert(auxiliary.includes("reuse !== false ? '__reusable__'"),'Reusable TOP/Tool renderers must be keyed by owner+activity, not duplicated per project tab.');
 assert(auxiliary.includes('payload.prewarm === true && cachedBootstrap?.prewarm !== true')&&auxiliary.includes('prewarmSkipped:true'),'Prewarm must never downgrade a hydrated hidden reusable renderer back to an empty prewarm lifecycle.');
-assert(main.includes("bootstrap.prewarm===true?'预热':(win.isVisible()?'已打开':'已隐藏')"),'Memory inspection must expose reusable plugin renderer lifecycle instead of presenting duplicate-looking anonymous rows.');
+const metricsSource=read('desktop/main-modules/runtime-status.js');
+const {collectRuntimeStatus}=require('../desktop/main-modules/runtime-status');
+assert(main.includes("require('./main-modules/runtime-status')")&&
+  /ipcMain\.handle\('system:getRuntimeStatus',\s*async\s*\(\)\s*=>\s*\(\{\s*\.\.\.collectRuntimeStatus\(\{app,BrowserWindow,auxiliaryBootstrap,APP_NAME\}\),\s*nativeDialogs:nativeDialogBroker\.diagnostics\(\)/.test(main),
+  'Desktop status IPC must delegate to the canonical native metrics owner and preserve dialog diagnostics.');
+assert(metricsSource.includes("bootstrap.prewarm===true?'预热':(win.isVisible()?'已打开':'已隐藏')"),'Memory inspection must expose reusable plugin renderer lifecycle instead of presenting duplicate-looking anonymous rows.');
+const makeWindow=(id,pid,visible,destroyed=false)=>({
+  isDestroyed:()=>destroyed,isVisible:()=>visible,getTitle:()=>'Window '+id,webContents:{id,getOSProcessId:()=>pid}
+});
+const bootstrap=(title,prewarm)=>({pluginWindow:{pluginId:'test.tool',activity:'tool',title:'Tool'},projectTabId:'project-A',title,prewarm});
+const lifecycleStatus=collectRuntimeStatus({
+  app:{isPackaged:false,getAppMetrics:()=>[31,32,33,34,35].map(pid=>({pid,type:'Tab',memory:{workingSetSize:1}}))},
+  BrowserWindow:{getAllWindows:()=>[
+    makeWindow(101,31,true),makeWindow(102,32,false),makeWindow(103,33,false),makeWindow(104,34,true),makeWindow(105,35,true,true)
+  ]},
+  auxiliaryBootstrap:new Map([
+    [101,bootstrap('Project A',false)],[102,bootstrap('Project B',false)],[103,bootstrap('Project C',true)],[105,bootstrap('Destroyed',true)]
+  ]),
+  APP_NAME:'DKDS'
+});
+const byPid=new Map(lifecycleStatus.components.map(row=>[row.pid,row]));
+assert.equal(lifecycleStatus.processCount,5);
+for(const [pid,lifecycle,visible,prewarm,projectTitle] of [
+  [31,'已打开',true,false,'Project A'],[32,'已隐藏',false,false,'Project B'],[33,'预热',false,true,'Project C']
+]){
+  const row=byPid.get(pid);
+  assert.deepStrictEqual([row.pluginId,row.activityId,row.lifecycle,row.visible,row.prewarm,row.projectTitle],['test.tool','tool',lifecycle,visible,prewarm,projectTitle]);
+  assert.equal(row.label,`插件 · Tool · ${projectTitle} · ${lifecycle}`);
+}
+assert.equal(new Set([31,32,33].map(pid=>byPid.get(pid).label)).size,3,'Reusable windows in distinct lifecycle states must display distinguishable memory rows.');
+assert.equal(byPid.get(34).lifecycle,'主界面');
+assert.equal(byPid.get(34).pluginId,'');
+assert.equal(byPid.get(35).lifecycle,'','Destroyed renderer window metadata must not leak into process metrics.');
+assert.equal(byPid.get(35).pluginId,'');
 
 const pulseImport=json('src/plugins/pulse-import/plugin.json');
 assert.equal(pulseImport.pluginType,'data','Pulse Text Import is intentionally a Data plugin and must not be relabeled as the user Tool plugin.');
