@@ -134,7 +134,10 @@
     // Tauri rotates the native lease token after accepted root selection.
     // Electron keeps its existing token; the shared UI supports both.
     if(typeof result.token==='string'&&result.token)current.token=result.token;
-    current.report=result.report;current.build=null;render();
+    current.report=result.report;current.build=null;
+    const nextWorkflow=current.report?.sourceModel?.workflow;
+    if(current.functionId==='workflow:multi-action'&&!nextWorkflow?.composition)current.functionId=nextWorkflow?.blueprint?.candidateId||'';
+    render();
     const slice=current.report?.sourceModel?.workflow?.tableTransformPlan?.workflowSlice||{};
     host?.setStatus?.(`Workflow Root 已更新：${(slice.selectedRootIds||[]).length} 个 Root，保留 ${(slice.includedCells||[]).length} 个 Cell。`);
   }

@@ -359,6 +359,92 @@ fn read_output(path: &Path, limit: usize) -> Result<Vec<u8>, &'static str> {
 }
 
 const TABLE_WORKFLOW: &str = "workflow:table-transform";
+const MULTI_WORKFLOW: &str = "workflow:multi-action";
+const COMPOSITION: &str = "/sourceModel/workflow/composition";
+
+// Accept only the sealed compiler's pure, bounded table-stage graph. This
+// adds no interpreter or host I/O and never reads the selected data sources.
+fn pure_composition(analysis: &serde_json::Value) -> Option<&serde_json::Value> {
+    use std::collections::BTreeSet;
+    let c = analysis.pointer(COMPOSITION)?;
+    if !supports_table_workflow(analysis)
+        || c["schema"] != "dkds.workflow-composition.v1"
+        || c["candidateId"] != MULTI_WORKFLOW
+        || c["buildable"] != true
+        || !c["diagnostics"].as_array()?.is_empty()
+        || c["stageExecutionPlan"]["schema"] != "dkds.stage-execution-plan.v1" { return None; }
+    let roots = slice_ids(analysis)?;
+    let stages = c["stages"].as_array()?;
+    let plan = c["stageExecutionPlan"]["stages"].as_array()?;
+    let actions = c["spec"]["actions"].as_array()?;
+    if !(2..=8).contains(&stages.len()) || roots.len()!=stages.len()
+        || plan.len()!=stages.len() || actions.len()!=stages.len()
+        || c["preview"]["selectedRootIds"] != serde_json::json!(roots) { return None; }
+    let mut seen_roots = BTreeSet::new();
+    let mut seen_stages = BTreeSet::new();
+    let mut seen_tasks = BTreeSet::new();
+    for (i, stage) in stages.iter().enumerate() {
+        let row = &plan[i];
+        let root = stage["rootId"].as_str()?;
+        let id = stage["id"].as_str()?;
+        let action = stage["actionId"].as_str()?;
+        let task = stage["taskId"].as_str()?;
+        if !roots.iter().any(|r| r==root) || !seen_roots.insert(root)
+            || id.is_empty() || id.len()>160 || !id.bytes().all(|b| b.is_ascii_alphanumeric()||b==b'-')
+            || seen_stages.contains(id) || !seen_tasks.insert(task)
+            || action!=format!("run-{id}") || task!=format!("task-{id}")
+            || actions[i]["id"]!=action || stage["task"]["actionId"]!=action || stage["task"]["id"]!=task
+            || stage["order"]!=serde_json::json!(i+1) || stage["valueKind"]!="table"
+            || stage["buildable"]!=true || !stage["hostEffects"].as_array()?.is_empty()
+            || !stage["task"]["hostEffects"].as_array()?.is_empty()
+            || row["stageId"]!=id || row["actionId"]!=action || row["taskId"]!=task { return None; }
+        let parents = row["prerequisiteStageIds"].as_array()?;
+        let parent_tasks = row["prerequisiteTaskIds"].as_array()?;
+        let deps = stage["artifactDependencies"].as_array()?;
+        if parents.len()!=parent_tasks.len() || parents.len()!=deps.len() { return None; }
+        for (j, parent) in parents.iter().enumerate() {
+            let parent_id = parent.as_str()?;
+            if !seen_stages.contains(parent_id) || parent_tasks[j]!=format!("task-{parent_id}")
+                || deps[j]["producerStageId"]!=parent_id { return None; }
+            let producer = stages[..i].iter().find(|s|s["id"]==parent_id)?;
+            let artifact = &producer["publishedArtifact"];
+            if deps[j]["artifactId"]!=artifact["artifactId"] || deps[j]["semanticType"]!=artifact["semanticType"]
+                || deps[j]["artifactKind"]!="data.table" { return None; }
+        }
+        seen_stages.insert(id);
+        let published=&stage["publishedArtifact"];
+        let expected=row["expectedArtifacts"].as_array()?;
+        if expected.len()!=1 || expected[0]["artifactId"]!=published["artifactId"]
+            || expected[0]["kind"]!="data.table" || expected[0]["semanticType"]!=published["semanticType"] { return None; }
+    }
+    Some(c)
+}
+
+fn verify_composition_archive(analysis:&serde_json::Value, report:&serde_json::Value,
+    zip:&crate::plugin_zip::PluginZip) -> bool {
+    let Some(c)=pure_composition(analysis) else { return false; };
+    let Some(stages)=c["stages"].as_array() else { return false; };
+    let Some(tasks)=zip.manifest["tasks"].as_array() else { return false; };
+    if tasks.len()!=stages.len() || report["blueprint"]!=*c
+        || report["sourceExecuted"]!=false || report["pythonRuntimeRequiredByPlugin"]!=false
+        || report["source"]["candidateId"]!=MULTI_WORKFLOW
+        || report["source"]["selectedRootIds"]!=c["preview"]["selectedRootIds"]
+        || zip.manifest["id"]!=c["spec"]["plugin"]["id"] || zip.manifest["entry"]!="plugin.js"
+        || zip.manifest["scripts"]!=serde_json::json!(["plugin.js"]) { return false; }
+    let Some(core)=zip.manifest["requiresCore"].as_array() else { return false; };
+    if core.iter().any(|v| !matches!(v.as_str(),Some("status"|"ui.workspace"|"ui.unit-templates"|"ui.pages"|"workspace"|"ui.activities"|"ui.top-workspace"|"ui.scientific-plot"|"ui.group-area"|"ui.plot-views"|"ui.portable"|"ui.table"|"parameters"|"execution.tasks"|"data.artifacts"|"data.sources"|"data.model"))) { return false; }
+    let Some(caps)=zip.manifest["capabilities"].as_array() else { return false; };
+    if caps.iter().any(|v| !matches!(v.as_str(),Some("ui.page"|"ui.plugin-workspace"|"ui.top-workspace"|"ui.scientific-plot"|"ui.group-area"|"ui.portable"|"ui.table"|"data.scoped-sources"))) { return false; }
+    if zip.manifest.get("pluginDependencies").is_some() || zip.files.len()!=tasks.len()+2
+        || !zip.files.contains_key("plugin.js") || !zip.files.contains_key("README.md") { return false; }
+    for (stage,task) in stages.iter().zip(tasks) {
+        let Some(id)=stage["taskId"].as_str() else { return false; };
+        let entry=format!("generated-table-transform-{id}.js");
+        if task!=&serde_json::json!({"id":id,"entry":&entry}) || !zip.files.get(&entry).is_some_and(|body|body.contains("DKDSTaskDefinition")) { return false; }
+    }
+    true
+}
+
 const WORKFLOW_SLICE: &str = "/sourceModel/workflow/tableTransformPlan/workflowSlice";
 
 pub(crate) struct RootSelection {
@@ -366,8 +452,7 @@ pub(crate) struct RootSelection {
     analysis: serde_json::Value,
 }
 
-// Deliberately retain the already verified pure-table boundary. No
-// multi-action or Host effects are added by this root-selection change.
+// Retain the verified pure-table boundary for every candidate.
 fn pure_table_slice(analysis: &serde_json::Value) -> bool {
     let Some(workflow) = analysis.pointer("/sourceModel/workflow") else { return false; };
     workflow.get("sourceExecuted").and_then(serde_json::Value::as_bool) == Some(false)
@@ -439,10 +524,7 @@ impl AuthoringSession {
     fn public_report(&self, analysis:&serde_json::Value) -> serde_json::Value {
         let mut report=analysis.clone();
         if let Some(workflow)=report.pointer_mut("/sourceModel/workflow").and_then(serde_json::Value::as_object_mut) {
-            // The protected Tauri compiler still accepts only a pre-existing
-            // pure single-table workflow. Explicit selections may display
-            // their static diagnostic blockers, but never advertise an
-            // unsupported host effect or multi-action package.
+            // Preserve single-table reports and expose only validated pure composition.
             if !supports_table_workflow(&self.analysis)||!pure_table_slice(analysis) {
                 workflow.remove("blueprint");
             } else if !supports_table_workflow(analysis) {
@@ -450,8 +532,10 @@ impl AuthoringSession {
                     blueprint.insert("buildable".into(),serde_json::Value::Bool(false));
                 }
             }
-            workflow.remove("composition");
-            workflow.remove("compositionCandidate");
+            if !supports_table_workflow(&self.analysis) || pure_composition(analysis).is_none() {
+                workflow.remove("composition");
+                workflow.remove("compositionCandidate");
+            }
         }
         report
     }
@@ -522,10 +606,10 @@ impl AuthoringSession {
             rows.iter().any(|row|row.get("id").and_then(serde_json::Value::as_str)==Some(function)
                 &&row.pointer("/blueprint/buildable").and_then(serde_json::Value::as_bool)==Some(true))
         });
-        let workflow=function==TABLE_WORKFLOW;
+        let workflow=matches!(function,TABLE_WORKFLOW|MULTI_WORKFLOW);
         let analysis=selection.map(|selected|&selected.analysis).unwrap_or(&self.analysis);
         let roots=if workflow{selection.and_then(|selected|selected.ids.as_ref())}else{None};
-        let allowed=if function.starts_with("workflow:"){workflow&&supports_table_workflow(&self.analysis)&&supports_table_workflow(analysis)}else{listed};
+        let allowed=if function.starts_with("workflow:"){workflow&&supports_table_workflow(&self.analysis)&&supports_table_workflow(analysis)&&(function!=MULTI_WORKFLOW||pure_composition(analysis).is_some())}else{listed};
         if !allowed||function.len()>256||function.starts_with('-')||function.chars().any(char::is_control){
             return Err("Select a supported function from this analysis.");
         }
@@ -543,6 +627,11 @@ impl AuthoringSession {
         let bytes = read_output(&archive, crate::plugin_zip::MAX_INPUT_BYTES)?;
         let validated = crate::plugin_zip::read(&bytes)
             .map_err(|_| "Generated ZIP failed native package validation.")?;
+        if function==MULTI_WORKFLOW {
+            let generated_report=serde_json::from_slice(&read_output(&report,8*1024*1024)?).map_err(|_|"Compiler build report is invalid.")?;
+            if !verify_composition_archive(analysis,&generated_report,&validated){return Err("Generated composition failed native task validation.");}
+            return Ok(bytes);
+        }
         if !validated
             .manifest
             .get("tasks")
@@ -785,6 +874,7 @@ mod tests {
                 .is_none()
         );
         assert!(effect.build(TABLE_WORKFLOW).is_err());
+        assert!(effect.build(MULTI_WORKFLOW).is_err());
     }
 
     #[test]
@@ -823,13 +913,35 @@ mod tests {
         assert!(supports_table_workflow(&selection.analysis));
         let report=session.public_selection(&selection);
         assert_eq!(report.pointer(&format!("{WORKFLOW_SLICE}/selectionMode")).and_then(serde_json::Value::as_str),Some("explicit"));
-        assert!(report.pointer("/sourceModel/workflow/composition").is_none());
+        assert!(pure_composition(&selection.analysis).is_some());
+        assert_eq!(report.pointer("/sourceModel/workflow/composition/candidateId").and_then(serde_json::Value::as_str),Some(MULTI_WORKFLOW));
         assert!(report.pointer(&format!("{WORKFLOW_SLICE}/prunedCells")).and_then(serde_json::Value::as_array).is_some_and(|rows|!rows.is_empty()));
         let bytes=session.build_selected(TABLE_WORKFLOW,Some(&selection)).unwrap();
         let zip=crate::plugin_zip::read(&bytes).unwrap();
         assert_eq!(zip.manifest["tasks"].as_array().unwrap().len(),1);
         assert!(zip.files.values().all(|body|!body.contains("MUST_NEVER_EXECUTE_CHANGED_SOURCE")));
-        assert!(session.build_selected("workflow:multi-action",Some(&selection)).is_err());
+        let composition=session.build_selected(MULTI_WORKFLOW,Some(&selection)).unwrap();
+        let composed=crate::plugin_zip::read(&composition).unwrap();
+        assert_eq!(composed.manifest["tasks"].as_array().unwrap().len(),2);
+        assert!(composed.files.values().all(|body|!body.contains("MUST_NEVER_EXECUTE_CHANGED_SOURCE")));
+        assert!(!composed.files["plugin.js"].contains("ctx.io."));
+        let mut rejected=selection.analysis.clone();
+        rejected["sourceModel"]["workflow"]["composition"]["stages"][0]["hostEffects"]=serde_json::json!([{"kind":"write"}]);
+        assert!(pure_composition(&rejected).is_none());
+        let mut wrong_plan=selection.analysis.clone();
+        wrong_plan["sourceModel"]["workflow"]["composition"]["stageExecutionPlan"]["stages"][0]["taskId"]=serde_json::json!("forged");
+        assert!(pure_composition(&wrong_plan).is_none());
+        let automatic=session.build(MULTI_WORKFLOW).unwrap();
+        assert_eq!(crate::plugin_zip::read(&automatic).unwrap().manifest["tasks"].as_array().unwrap().len(),3);
+        let single=session.select_roots(Some(vec!["root:left".into()])).unwrap();
+        assert!(session.build_selected(MULTI_WORKFLOW,Some(&single)).is_err());
+        let chained=session.select_roots(Some(vec!["root:clean".into(),"root:left".into()])).unwrap();
+        let chain=pure_composition(&chained.analysis).unwrap();
+        assert_eq!(chain["stageExecutionPlan"]["stages"][1]["prerequisiteStageIds"],serde_json::json!(["stage-1-clean"]));
+        assert_eq!(chain["stages"][1]["artifactDependencies"][0]["artifactId"],chain["stages"][0]["publishedArtifact"]["artifactId"]);
+        let chain_zip=crate::plugin_zip::read(&session.build_selected(MULTI_WORKFLOW,Some(&chained)).unwrap()).unwrap();
+        assert_eq!(chain_zip.manifest["tasks"].as_array().unwrap().len(),2);
+        assert!(!chain_zip.files["plugin.js"].contains("ctx.io."));
         let auto=session.select_roots(None).unwrap();
         assert!(auto.ids.is_none());
         assert_eq!(slice_ids(&auto.analysis).unwrap(),baseline);

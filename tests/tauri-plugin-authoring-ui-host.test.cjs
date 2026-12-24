@@ -178,3 +178,20 @@ test('authoring root IPC permission belongs to the trusted bundled main window o
     assert(!JSON.parse(read('src-tauri/capabilities/'+name+'.json')).permissions.includes('allow-plugin-authoring-select-roots'));
   }
 });
+
+ test('native pure multi-action uses the same root-authority lease and falls back to single candidate after a one-root selection',async()=>{
+  const calls=[];const api=helper(calls);
+  const report=(roots=null)=>{const r=rootReport(roots);if(roots===null||roots.length>=2){r.sourceModel.workflow.composition={candidateId:'workflow:multi-action',buildable:true,preview:{stageCount:roots?.length||3}};r.sourceModel.workflow.compositionCandidate={id:'workflow:multi-action',buildable:true};}return r;};
+  api.pluginAuthoringSelectSource=async()=>({ok:true,token:'multi-first',name:'multiple.ipynb',report:report()});
+  api.pluginAuthoringSelectRoots=async args=>{calls.push(JSON.stringify(args));return {ok:true,token:'multi-second',report:report(args.rootIds)};};
+  const f=fixture({DKDSTauriPluginAuthoringHost:{...api,preflight:async()=>({available:true,resourceVerified:true,automaticTableWorkflow:true,explicitTableRoots:true})}});
+  await f.configure();await f.api.open();
+  assert.match(f.panel.innerHTML,/Multi-action Workflow/);
+  const select=f.buttons.get('[data-authoring-function]');select.value='workflow:multi-action';select.onchange();
+  f.buttons.get('[data-authoring-build]').onclick();await settle();
+  assert.equal(calls.at(-1),'{"token":"multi-first","functionId":"workflow:multi-action","rootIds":null}');
+  f.setChecked(['root:left']);f.buttons.get('[data-authoring-roots-apply]').onclick();await settle();
+  assert.doesNotMatch(f.panel.innerHTML,/workflow:multi-action/);assert.match(f.panel.innerHTML,/data-authoring-roots-apply/);
+  f.buttons.get('[data-authoring-build]').onclick();await settle();
+  assert.equal(calls.at(-1),'{"token":"multi-second","functionId":"workflow:table-transform","rootIds":["root:left"]}');
+ });

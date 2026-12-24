@@ -390,7 +390,7 @@ pub(crate) async fn plugin_authoring_build(
     let (bytes, manifest) = blocking(move || {
         // A renderer cannot silently build different roots than the last
         // accepted native analysis. Non-workflow scalar builds use no root.
-        let expected=if function_id=="workflow:table-transform"{selection.as_ref().and_then(|row|row.ids.clone())}else{None};
+        let expected=if matches!(function_id.as_str(),"workflow:table-transform"|"workflow:multi-action"){selection.as_ref().and_then(|row|row.ids.clone())}else{None};
         let requested=session.canonical_root_ids(root_ids).map_err(str::to_owned)?;
         if requested!=expected{return Err("Workflow Root 已变化，请重新应用选择后构建。".into());}
         let bytes = session.build_selected(&function_id,selection.as_deref()).map_err(str::to_owned)?;
