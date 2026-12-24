@@ -40,7 +40,7 @@ fn proof_root(app:&AppHandle)->Result<Option<PathBuf>,String>{
  let tmp=fs::canonicalize(std::env::var_os("RUNNER_TEMP").ok_or_else(deny)?).map_err(|_|deny())?;
  let root=fs::canonicalize(std::env::var_os("DKDS_TOP_QA_DIR").ok_or_else(deny)?).map_err(|_|deny())?;
  let parent=root.parent().ok_or_else(deny)?;let name=parent.file_name().and_then(|x|x.to_str()).ok_or_else(deny)?;let prefix="dkds-peer-product-";
- if root.file_name().and_then(|x|x.to_str())!=Some("native-pair-qa")||parent.parent()!=Some(tmp.as_path())||!name.starts_with(prefix)||name.len()!=prefix.len()+32||!name[prefix.len()..].bytes().all(|x|x.is_ascii_hexdigit()){return Err(deny());}Ok(Some(root))
+ if root.file_name().and_then(|x|x.to_str())!=Some("native-zip-fixture")||parent.parent()!=Some(tmp.as_path())||!name.starts_with(prefix)||name.len()!=prefix.len()+32||!name[prefix.len()..].bytes().all(|x|x.is_ascii_hexdigit()){return Err(deny());}Ok(Some(root))
 }
 #[cfg(not(feature="top-ci"))]fn proof_root(_: &AppHandle)->Result<Option<PathBuf>,String>{Ok(None)}
 fn active_version(app:&AppHandle)->Result<Option<[u16;3]>,String>{
@@ -60,6 +60,8 @@ impl Drop for Active{fn drop(&mut self){self.cache.invalidate();self.poll.abort(
 pub(crate) struct Host{state:Mutex<State>,serial:tokio::sync::Mutex<()>,epoch:watch::Sender<u64>,#[cfg(feature="top-ci")] fixture_ports:Mutex<Option<[u16;2]>>}
 impl Default for Host{fn default()->Self{let(epoch,_)=watch::channel(1);Self{state:Mutex::new(State::default()),serial:tokio::sync::Mutex::new(()),epoch,#[cfg(feature="top-ci")] fixture_ports:Mutex::new(None)}}}
 impl Host{
+ #[cfg(feature="top-ci")]
+ pub(crate) fn fixture_selected(app:&AppHandle)->Result<bool,String>{Ok(proof_root(app)?.is_some())}
  fn epoch(&self)->u64{*self.epoch.borrow()}
  fn check(&self,app:&AppHandle,window:&WebviewWindow,owner:u64,epoch:u64)->Result<(),String>{if self.epoch()!=epoch||generation(app,window)?!=owner{return Err(deny());}Ok(())}
  fn take_active(&self)->Option<Active>{self.epoch.send_modify(|x|*x=x.wrapping_add(1));self.state.lock().ok()?.active.take()}

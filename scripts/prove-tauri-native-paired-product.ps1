@@ -3,7 +3,7 @@ $ErrorActionPreference='Stop'
 if($env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or !$env:RUNNER_TEMP){throw 'Native paired product proof requires isolated hosted Windows runner.'}
 $exe=(Resolve-Path 'src-tauri/target/release/dkds-tauri-desktop.exe').Path
 $base=Join-Path ([IO.Path]::GetFullPath($env:RUNNER_TEMP)) ('dkds-peer-product-'+[Guid]::NewGuid().ToString('N'))
-$qa=Join-Path $base 'native-pair-qa';$profile=Join-Path $base 'webview';New-Item -ItemType Directory -Path $qa,$profile|Out-Null
+$qa=Join-Path $base 'native-zip-fixture';$profile=Join-Path $base 'webview';New-Item -ItemType Directory -Path $qa,$profile|Out-Null
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
 Add-Type -TypeDefinition @'
 using System;
