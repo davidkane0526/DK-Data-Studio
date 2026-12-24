@@ -39,3 +39,9 @@ jobs:
           $pattern = '^(?:' + [regex]::Escape($identity) + ')?' + [regex]::Escape($marker) + ' captured=[0-9]+ decoded=[0-9]+ dropped=[0-9]+ actualQpcDuration100ns=[0-9]+ dimensions=[0-9]+x[0-9]+ softwareD3D=(?:true|false) noAudio=true noOverwrite=true\z'
 
           if ($markers.Count -ne 1 -or $identityLines.Count -ne 1 -or $markers[0] -cnotmatch $pattern) { throw 'Exact positive native recording proof marker missing.' }
+          $identity30 = 'test native_window_recording::proof::actual_owned_hwnd_wgc_to_native_mp4_30fps ... '
+          $marker30 = 'WINDOWS OWN HWND WGC NATIVE MP4 30FPS PROOF PASS:'
+          $markers30 = @($lines | Where-Object { $_.Contains($marker30, [StringComparison]::Ordinal) })
+          $identityLines30 = @($lines | Where-Object { $_.StartsWith($identity30, [StringComparison]::Ordinal) })
+          $pattern30 = '^(?:' + [regex]::Escape($identity30) + ')?' + [regex]::Escape($marker30) + ' captured=[0-9]+ decoded=[0-9]+ dropped=[0-9]+ actualQpcDuration100ns=[0-9]+ dimensions=[0-9]+x[0-9]+ softwareD3D=(?:true|false) noAudio=true noOverwrite=true\z'
+          if ($markers30.Count -ne 1 -or $identityLines30.Count -ne 1 -or $markers30[0] -cnotmatch $pattern30) { throw 'Exact positive 30fps native recording proof marker missing.' }

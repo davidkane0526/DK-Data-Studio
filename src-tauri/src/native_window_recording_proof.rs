@@ -50,14 +50,21 @@ impl FixtureWindow{
 }
 impl Drop for FixtureWindow{fn drop(&mut self){let _=unsafe{DestroyWindow(self.hwnd)};}}
 #[test]
-fn actual_owned_hwnd_wgc_to_native_mp4(){
+fn actual_owned_hwnd_wgc_to_native_mp4(){ run_owned_hwnd_wgc_to_native_mp4(15); }
+#[test]
+fn actual_owned_hwnd_wgc_to_native_mp4_30fps(){ run_owned_hwnd_wgc_to_native_mp4(30); }
+fn run_owned_hwnd_wgc_to_native_mp4(fps:u32){
     let root=require_hosted_fixture();
     let output=tempfile::tempdir_in(root).unwrap();
     let _apartment=Apartment::start().unwrap();
     let _mf=encoder::Mf::start().unwrap();
     let instance=HINSTANCE(unsafe{GetModuleHandleW(windows::core::PCWSTR::null())}.unwrap().0);
     let class=WNDCLASSW{lpfnWndProc:Some(fixture_proc),hInstance:instance,lpszClassName:w!("DKDS.NativeRecording.Proof"),..Default::default()};
-    assert_ne!(unsafe{RegisterClassW(&class)},0);
+    // The two independent tests run sequentially in the same test process.
+    // Window class registration is process-local; each test still creates and
+    // destroys its own fixture windows, apartment, writer and output folder.
+    static REGISTER:std::sync::Once=std::sync::Once::new();
+    REGISTER.call_once(||assert_ne!(unsafe{RegisterClassW(&class)},0));
     let main=FixtureWindow::create(instance,&w!("DKDS synthetic recording target"),40,40,640,360).unwrap();
     // A differently painted companion remains visible (may be partially
     // occluded); never give its handle to the capture interface.
@@ -65,14 +72,19 @@ fn actual_owned_hwnd_wgc_to_native_mp4(){
     main.paint(32);decoy.paint(128);FixtureWindow::pump();thread::sleep(Duration::from_millis(200));
     let capture=Capture::start(OwnedTarget{hwnd:main.hwnd}).unwrap();
     let w=capture.size.Width as usize;let h=capture.size.Height as usize;
-    let mut clock=frames::FrameClock::new(15).unwrap();
-    let mut writer=encoder::Encoder::new(output.path(),w,h,15,clock.period()).unwrap();
+    let mut clock=frames::FrameClock::new(fps).unwrap();
+    let mut writer=encoder::Encoder::new(output.path(),w,h,fps,clock.period()).unwrap();
     let began=Instant::now();let mut last_paint=999u64;let mut accepted=0u32;
     let mut low=false;let mut high=false;
     let(mut poll_time,mut read_time,mut encode_time)=(Duration::ZERO,Duration::ZERO,Duration::ZERO);
     let(mut polls,mut reads)=(0u32,0u32);
+    let(mut first_offer,mut last_offer)=(None::<i64>,None::<i64>);
+    let mut last_accepted=0i64;
+    // 15fps keeps the proven existing fixture cadence. Give 30fps capture
+    // enough genuine compositor changes rather than synthesize missing samples.
+    let paint_ms=if fps==30{16}else{33};
     while began.elapsed()<Duration::from_secs(5){
-        let slot=(began.elapsed().as_millis()/33) as u64;
+        let slot=(began.elapsed().as_millis()/paint_ms) as u64;
         if slot!=last_paint{
             last_paint=slot;
             let gray=if (slot/8)%2==0 {32+slot%8} else {216+slot%8};
@@ -95,7 +107,9 @@ fn actual_owned_hwnd_wgc_to_native_mp4(){
                 if accepted>0{panic!("non-fixture pixels detected; abort without output");}
                 thread::sleep(Duration::from_millis(5));continue;
             }
+            first_offer.get_or_insert(stamp);last_offer=Some(stamp);
             if let Some(time)=clock.offer(stamp).unwrap(){
+                last_accepted=time;
                 low|=is_low;high|=is_high;
                 let phase=Instant::now();
                 writer.push(time,data).unwrap();encode_time+=phase.elapsed();accepted+=1;
@@ -111,12 +125,28 @@ fn actual_owned_hwnd_wgc_to_native_mp4(){
     let actual=fs::read(&file).unwrap();assert!(actual.len()>1024 && actual.get(4..8)==Some(b"ftyp".as_slice()));
     let (decoded,min,max,last)=encoder::decode_luma(&file,w,h).unwrap();
     assert_eq!(decoded,written);assert!(min<65&&max>180&&last>20_000_000);
+    let offers=u64::from(accepted)+clock.dropped;
+    let source_span=last_offer.unwrap()-first_offer.unwrap();
+    assert!(source_span>=40_000_000&&last_accepted>=40_000_000);
+    // Independent real rates from authentic accepted QPC timestamps and
+    // decoded MP4 timestamps. N frames contain N-1 inter-frame intervals.
+    let captured_millifps=(i64::from(accepted)-1)*frames::TICKS_PER_SECOND*1000/last_accepted;
+    let decoded_millifps=(i64::from(decoded)-1)*frames::TICKS_PER_SECOND*1000/last;
+    if fps==30{
+        assert!(accepted>=130&&captured_millifps>=27_000&&decoded_millifps>=27_000,
+            "30fps proof insufficient: offers={offers} sourceSpan={source_span} captured={accepted} captureMilliFps={captured_millifps} decodedMilliFps={decoded_millifps}");
+    }
     // Native encoder collision must leave an already committed recording alone.
-    let mut duplicate=encoder::Encoder::new(output.path(),w,h,15,clock.period()).unwrap();
+    let mut duplicate=encoder::Encoder::new(output.path(),w,h,fps,clock.period()).unwrap();
     let mut blank=vec![128;frames::frame_bytes(w,h).unwrap()];blank[..w*h].fill(64);
     duplicate.push(0,blank.clone()).unwrap();duplicate.push(clock.period(),blank).unwrap();
     assert!(duplicate.finish().is_err());assert_eq!(fs::read(&file).unwrap(),actual);
     drop(decoy);drop(main);
-    println!("WGC OWN HWND PHASE TIMING: wallMs={} polls={polls} pollUs={} reads={reads} readConvertUs={} accepted={accepted} encoderPushUs={}",elapsed.as_millis(),poll_time.as_micros(),read_time.as_micros(),encode_time.as_micros());
-    println!("WINDOWS OWN HWND WGC NATIVE MP4 PROOF PASS: captured={accepted} decoded={decoded} dropped={} actualQpcDuration100ns={last} dimensions={}x{} softwareD3D={software} noAudio=true noOverwrite=true",clock.dropped,w,h);
+    println!("WGC OWN HWND PHASE TIMING: wallMs={} polls={polls} pollUs={} reads={reads} readConvertUs={} accepted={accepted} encoderPushUs={} requestedFps={fps}",elapsed.as_millis(),poll_time.as_micros(),read_time.as_micros(),encode_time.as_micros());
+    println!("WGC OWN HWND QPC COVERAGE: requestedFps={fps} sourceOffers={offers} sourceSpan100ns={source_span} acceptedSpan100ns={last_accepted} captureMilliFps={captured_millifps} decodedMilliFps={decoded_millifps}");
+    if fps==15{
+        println!("WINDOWS OWN HWND WGC NATIVE MP4 PROOF PASS: captured={accepted} decoded={decoded} dropped={} actualQpcDuration100ns={last} dimensions={}x{} softwareD3D={software} noAudio=true noOverwrite=true",clock.dropped,w,h);
+    }else{
+        println!("WINDOWS OWN HWND WGC NATIVE MP4 30FPS PROOF PASS: captured={accepted} decoded={decoded} dropped={} actualQpcDuration100ns={last} dimensions={}x{} softwareD3D={software} noAudio=true noOverwrite=true",clock.dropped,w,h);
+    }
 }
