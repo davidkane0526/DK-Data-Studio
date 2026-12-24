@@ -17,7 +17,7 @@
         var roots=OwnedConfirmRoots(pid,title,owner);
         return roots.Length==1&&roots[0]==dialog&&!IsWindowEnabled(owner)&&LiveRoot(dialog,pid);
       };
-      RECT bounds;
+      RECT bounds=new RECT();
       Require(verified()&&GetForegroundWindow()==dialog&&GetWindowRect(dialog,out bounds),"Owned framework confirmation changed.");
       Require(w>=12&&h>=10&&l>=bounds.L&&t>=bounds.T&&l+w<=bounds.R&&t+h<=bounds.B,
         "Unsafe framework confirmation button bounds.");
