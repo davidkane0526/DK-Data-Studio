@@ -220,9 +220,8 @@ impl Selector<'_>{
         }
         Ok(StagedBundledTool{verified,ticket:ticket.into(),previous_version})
     }
-    // Until native publication also has the actual main factory registry CAS,
-    // production cannot call even this internal proof-only selector settlement.
-    #[cfg(test)]
+    // Private atomic selector CAS. Production publication is only reachable
+    // through Authority::commit after exact main and child acknowledgements.
     fn settle(&self,ticket:&str,digest:&str,publish:bool)->Result<(),String>{
         ordinary_dir(&self.root)?;
         let _lock=plugin_revision::lock(&self.root)?;
@@ -234,6 +233,90 @@ impl Selector<'_>{
         let pending=state.pending.take().ok_or("Bundled-tool ticket stale")?;
         if publish{state.selected=Some(pending.record);}
         self.save(&state)
+    }
+}
+
+// Native provider owns trust configuration, never supplied by renderer.
+// The default is deliberately empty until an independently provisioned
+// channel is available. The same implementation is exercised with a hosted
+// disposable provider; staging/restoring a pending record never changes the
+// durable selection.
+#[derive(Default)]
+pub(crate) struct Authority(std::sync::Mutex<Option<Provider>>);
+struct Provider{root:PathBuf,key:String,baseline:Baseline}
+impl Provider{
+    fn selector(&self)->Selector<'_>{Selector{root:self.root.clone(),key:&self.key,baseline:&self.baseline}}
+}
+pub(crate) struct PublishedBundledTool{ticket:String,digest:String}
+impl PublishedBundledTool{
+    pub(crate) fn matches(&self,ticket:&str,digest:&str)->bool{self.ticket==ticket&&self.digest==digest}
+}
+impl Authority{
+    // Proof-only provisioning accepts a disposable signed fixture on a
+    // hosted runner, never an environment-provided production key. The
+    // actual native provider methods and selector used below are identical.
+    #[cfg(feature="top-ci")]
+    pub(crate) fn hosted_fixture()->Result<Self,String>{
+        if std::env::var("DKDS_TOP_QA_PHASE").as_deref()!=Ok("signed-bundled-pulse-proof"){
+            return Ok(Self::default());
+        }
+        if std::env::var("GITHUB_ACTIONS").as_deref()!=Ok("true")||std::env::var("RUNNER_ENVIRONMENT").as_deref()!=Ok("github-hosted"){
+            return Err("Disposable signed bundled proof requires hosted runner".into());
+        }
+        let runner=fs::canonicalize(PathBuf::from(std::env::var_os("RUNNER_TEMP").ok_or("Missing runner temp")?)).map_err(|e|e.to_string())?;
+        let root=fs::canonicalize(PathBuf::from(std::env::var_os("DKDS_SIGNED_BUNDLED_TOOL_FIXTURE").ok_or("Missing signed proof fixture")?)).map_err(|e|e.to_string())?;
+        if !root.starts_with(&runner)||root==runner{return Err("Signed bundled proof outside runner temp".into());}
+        ordinary_dir(&root)?;
+        let fixture:Value=serde_json::from_slice(&read_local_bounded(&root.join("fixture.json"),MAX_STATE)?).map_err(|_|"Invalid disposable signed proof")?;
+        let key=fixture["publicKey"].as_str().ok_or("Missing disposable public key")?.to_owned();
+        let record:Record=serde_json::from_value(fixture["valid"].clone()).map_err(|_|"Invalid disposable signed record")?;
+        let provider=Provider{root:root.join("host-selector"),key,baseline:Baseline::embedded("3.72.87")?};
+        fs::create_dir(&provider.root).map_err(|e|e.to_string())?;
+        provider.selector().stage(record)?;
+        Ok(Self(std::sync::Mutex::new(Some(provider))))
+    }
+    fn with_provider<T>(&self,f:impl FnOnce(&Selector<'_>)->Result<T,String>)->Result<T,String>{
+        let held=self.0.lock().map_err(|_|"Signed bundled authority unavailable")?;
+        let provider=held.as_ref().ok_or("Independent signed bundled channel unavailable")?;
+        f(&provider.selector())
+    }
+    pub(crate) fn pending(&self,version:&str,digest:&str)->Result<StagedBundledTool,String>{
+        self.with_provider(|selector|{
+            let state=selector.load()?;
+            let pending=state.pending.as_ref().ok_or("No approved signed bundled revision")?;
+            let staged=selector.pending_embedded_trial(&pending.ticket,digest)?;
+            if staged.verified.manifest()["version"].as_str()!=Some(version){return Err("Signed bundled approved version changed".into());}
+            Ok(staged)
+        })
+    }
+    pub(crate) fn discard(&self,ticket:&str,digest:&str)->Result<(),String>{
+        self.with_provider(|selector|selector.settle(ticket,digest,false))
+    }
+    // Exact native owner CAS; called under ActivityWindows registry lock.
+    // All fallible checks precede the single durable selector write. The
+    // publication receipt cannot be constructed by renderer or generic TOP.
+    pub(crate) fn commit(&self,host:&crate::signed_bundled_main_factory::Host,document:&str,ticket:&str,
+        old:&crate::activity_session::Session,candidate:&crate::activity_session::Session,
+        workspace:&crate::activity_hot_candidate::WorkspaceWitness)->Result<PublishedBundledTool,String>{
+        use crate::activity_hot_candidate::Phase;
+        let trial=candidate.candidate_trial().filter(|t|candidate.signed_bundled_candidate()&&t.product&&t.phase==Phase::PublishAck&&t.isolation_proven&&t.descriptor.ticket==ticket)
+            .ok_or("Exact signed child publication not acknowledged")?;
+        let previous=&trial.descriptor.previous_owner;
+        let digest=trial.descriptor.pending["packageDigest"].as_str().ok_or("Missing signed digest")?;
+        let receipt=trial.descriptor.checkpoint["receipt"].as_str().ok_or("Missing signed checkpoint")?;
+        let revision=trial.descriptor.checkpoint["artifactRevision"].as_u64().ok_or("Missing signed revision")?;
+        if old.hot_owner_identity().as_ref()!=Some(previous)||!old.hot_verified(ticket,receipt,revision){return Err("Exact old signed checkpoint changed".into());}
+        old.live_hot_workspace(&trial.descriptor.checkpoint,workspace)?;
+        let mut main=previous.clone();main.session_id="main".into();main.document_generation=document.into();
+        let mut next=main.clone();next.version=trial.descriptor.owner.version.clone();
+        host.with_exact_ack(ticket,document,&main,&next,digest,||{
+            self.with_provider(|selector|{
+                let staged=selector.pending_embedded_trial(ticket,digest)?;
+                if staged.old_version()!=previous.version||staged.verified.manifest()["version"].as_str()!=Some(next.version.as_str()){return Err("Exact signed selector owner drift".into());}
+                selector.settle(ticket,digest,true)?;
+                Ok(PublishedBundledTool{ticket:ticket.into(),digest:digest.into()})
+            })
+        })
     }
 }
 
@@ -362,21 +445,42 @@ mod tests{
         let trial=candidate.candidate_trial_mut().unwrap();trial.reserve_commit().unwrap();
         trial.reply("commit",&ticket,&candidate_owner,"r",true).unwrap();trial.reserve_publish().unwrap();
         trial.reply("publish",&ticket,&candidate_owner,"r",true).unwrap();
-        // Even a local candidate ACK cannot publish the bundled native
-        // owner without the future separate main factory registry CAS.
+        // Generic publication still cannot enable signed bundled rights.
         assert!(!candidate.publish_candidate());assert!(!candidate.live_permission());
         assert_eq!(selector.current(&selector.load().unwrap()).unwrap().1,baseline.digest);
-        println!("PASS exact signed bundled native candidate and authoritative owner witness; publication remains closed.");
+        let authority=Authority(std::sync::Mutex::new(Some(Provider{root:dir.path().to_owned(),key:f.public_key.clone(),baseline:Baseline::embedded("3.72.87").unwrap()})));
+        assert!(Authority::default().pending(valid.manifest()["version"].as_str().unwrap(),&target).is_err());
+        assert!(authority.pending("0.0.0",&target).is_err());
+        assert!(authority.pending(valid.manifest()["version"].as_str().unwrap(),&"c".repeat(64)).is_err());
+        assert_eq!(authority.pending(valid.manifest()["version"].as_str().unwrap(),&target).unwrap().ticket(),ticket);
+        assert!(authority.commit(&host,"main-document",&ticket,&old,&candidate,&witness).is_err());
+        old.reserve_candidate(&ticket);
+        let job=old.hot_request(&owner,Operation::VerifyCheckpoint,json!({"owner":owner,"leaseId":"lease","receipt":"r","artifactRevision":4}),&"c".repeat(32)).unwrap();
+        old.hot_take();old.hot_reply(&owner,&job,json!(true)).unwrap();old.hot_result(&job).unwrap();
+        candidate.candidate_trial_mut().unwrap().isolation_proven=true;
+        assert!(authority.commit(&host,"main-document",&ticket,&old,&candidate,&witness).is_err());
+        let grant=host.reserve(&staged,&main_owner,"main-document").unwrap();
+        let receipt=grant["checkpointReceipt"].as_str().unwrap();
+        assert!(host.acknowledge(&ticket,"main-document",&main_candidate,receipt));
+        assert!(authority.commit(&host,"wrong-document",&ticket,&old,&candidate,&witness).is_err());
+        assert!(authority.commit(&host,"main-document","wrong-ticket",&old,&candidate,&witness).is_err());
+        assert!(authority.commit(&host,"main-document",&ticket,&old,&candidate,&changed).is_err());
+        assert_eq!(selector.current(&selector.load().unwrap()).unwrap().1,baseline.digest);
         assert!(selector.settle(&ticket,&"a".repeat(64),true).is_err());
         assert!(selector.settle("stale",&target,true).is_err());
-        selector.settle(&ticket,&target,false).unwrap();
-        assert_eq!(selector.current(&selector.load().unwrap()).unwrap().1,baseline.digest);
-        let (ticket,target)=selector.stage(f.valid).unwrap();
-        selector.settle(&ticket,&target,true).unwrap();
+        let proof=authority.commit(&host,"main-document",&ticket,&old,&candidate,&witness).unwrap();
         assert_eq!(selector.current(&selector.load().unwrap()).unwrap().1,target);
+        old.retire_exact(&ticket);assert!(candidate.publish_signed_bundled_candidate(&proof));
+        assert!(!candidate.live_permission());assert!(!old.live_permission());
+        candidate.candidate_trial_mut().unwrap().presentation_ready=true;
+        assert!(candidate.live_permission());assert!(candidate.native_io_allowed());
+        assert!(!candidate.publish_signed_bundled_candidate(&proof));
+        assert!(authority.commit(&host,"main-document",&ticket,&old,&candidate,&witness).is_err());
+        assert!(host.finish(&ticket,"main-document"));
+        println!("PASS exact signed bundled native candidate and durable main-child CAS; generic publication remains closed.");
         let (second_ticket,second)=selector.stage(f.next.clone()).unwrap();
         assert_eq!(selector.current(&selector.load().unwrap()).unwrap().1,target);
-        selector.settle(&second_ticket,&second,false).unwrap();
+        authority.discard(&second_ticket,&second).unwrap();
         assert_eq!(selector.current(&selector.load().unwrap()).unwrap().1,target);
         let (second_ticket,second)=selector.stage(f.next).unwrap();selector.settle(&second_ticket,&second,true).unwrap();
         assert_eq!(selector.current(&selector.load().unwrap()).unwrap().1,second);

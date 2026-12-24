@@ -400,10 +400,19 @@ impl Session {
         let result=trial.ready(receipt)?;
         self.bootstrap=Value::Null;self.external=None;Ok(result)
     }
+    #[cfg(all(windows,target_arch="x86_64",feature="preview-updater"))]
+    pub(crate) fn publish_signed_bundled_candidate(&mut self,receipt:&crate::signed_bundled_tool::PublishedBundledTool)->bool{
+        if !self.signed_bundled_candidate||!self.candidate.as_ref().is_some_and(|trial|
+            receipt.matches(&trial.descriptor.ticket,trial.descriptor.pending["packageDigest"].as_str().unwrap_or(""))){return false;}
+        self.publish_candidate_inner()
+    }
     pub fn publish_candidate(&mut self)->bool{
         // Do not let generic TOP caller settle a separate signed bundled
         // owner. Main factory publication is not wired for that authority.
         if self.signed_bundled_candidate{return false;}
+        self.publish_candidate_inner()
+    }
+    fn publish_candidate_inner(&mut self)->bool{
         if self.candidate.as_mut().is_some_and(|trial|trial.publish()){
             self.phase=Phase::Ready;self.bootstrap=Value::Null;self.external=None;true
         }else{false}

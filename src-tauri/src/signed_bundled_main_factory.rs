@@ -63,9 +63,20 @@ impl Host{
     pub(crate) fn acknowledged(&self,ticket:&str,document:&str)->bool{
         self.0.lock().ok().is_some_and(|held|held.as_ref().is_some_and(|g|g.ticket==ticket&&g.document==document&&g.acknowledged))
     }
+    pub(crate) fn with_exact_ack<T>(&self,ticket:&str,document:&str,previous:&crate::activity_hot_owner::Owner,next:&crate::activity_hot_owner::Owner,digest:&str,f:impl FnOnce()->Result<T,String>)->Result<T,String>{
+        let held=self.0.lock().map_err(|_|"Main factory grant unavailable")?;
+        let grant=held.as_ref().filter(|g|g.ticket==ticket&&g.document==document&&g.acknowledged&&
+            g.metadata["previousMainOwner"]==json!(previous)&&g.metadata["mainOwner"]==json!(next)&&g.metadata["packageDigest"].as_str()==Some(digest))
+            .ok_or("Exact signed main acknowledgement missing")?;
+        let _=grant;
+        f()
+    }
     pub(crate) fn finish(&self,ticket:&str,document:&str)->bool{
         let Ok(mut held)=self.0.lock()else{return false;};
         if held.as_ref().is_some_and(|r|r.ticket==ticket&&r.document==document){*held=None;true}else{false}
+    }
+    pub(crate) fn abandon(&self,ticket:&str){
+        if let Ok(mut held)=self.0.lock(){if held.as_ref().is_some_and(|r|r.ticket==ticket){*held=None;}}
     }
     pub(crate) fn invalidate(&self){if let Ok(mut held)=self.0.lock(){*held=None;}}
 }

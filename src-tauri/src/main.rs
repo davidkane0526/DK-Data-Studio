@@ -316,6 +316,10 @@ fn main() {
     startup_trace::start(launched);
     let windows = window_catalog::WindowCatalog::bundled().expect("validate the bundled TOP catalog");
     let builder = tauri::Builder::default();
+    #[cfg(all(windows,target_arch="x86_64",feature="preview-updater",not(feature="top-ci")))]
+    let builder=builder.manage(signed_bundled_tool::Authority::default());
+    #[cfg(all(windows,target_arch="x86_64",feature="preview-updater",feature="top-ci"))]
+    let builder=builder.manage(signed_bundled_tool::Authority::hosted_fixture().expect("initialize disposable signed bundled proof"));
     #[cfg(all(windows,any(feature="top-ci",all(target_arch="x86_64",feature="preview-updater"))))]
     let builder = builder.manage(connectivity_hot_idle::Gate::default());
     #[cfg(all(windows,target_arch="x86_64",feature="official-hot-main"))]
@@ -691,7 +695,11 @@ fn main() {
                 window.state::<activity_presentation_action::Broker>().invalidate();
                 }
                 if let Some((ticket,owner))=window.state::<activity_windows::ActivityWindows>().forget(window.label()){
-                    window.state::<plugin_install::InstalledPlugins>().abandon_product_top_trial(&ticket,&owner);
+                    if owner.plugin_id=="com.dkds.tools.pulse-sampler"{
+                        // Keep exact persisted pending revision available for
+                        // retry; a destroyed trial grants no main script access.
+                        window.state::<signed_bundled_main_factory::Host>().abandon(&ticket);
+                    }else{window.state::<plugin_install::InstalledPlugins>().abandon_product_top_trial(&ticket,&owner);}
                 }
                 window.state::<DataReads>().release_owner(window.label());
                 if window.label() == "main" {

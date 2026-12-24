@@ -338,7 +338,8 @@ pub async fn activity_hot_candidate_stage(app:AppHandle,window:WebviewWindow,win
                 }else if candidate_registry_fixture(){
                     old.fixture_validate_workspace(&trial.descriptor.checkpoint,workspace.as_ref().ok_or("Fixture authoritative workspace missing")?)?;
                 }
-                return Ok(Some(trial.status()));
+                let mut status=trial.status();if slot.values().any(|s|s.signed_bundled_candidate()&&s.candidate_trial().is_some_and(|t|t.descriptor.ticket==trial.descriptor.ticket)){status["signedBundledFactory"]=json!(true);}
+                return Ok(Some(status));
             }
             Ok(None)
         })?{return Ok(existing);}
@@ -356,6 +357,24 @@ pub async fn activity_hot_candidate_stage(app:AppHandle,window:WebviewWindow,win
                 else{old.fixture_candidate_request(&checkpoint,workspace.as_ref())?};
             let new_label=format!("{LABEL_PREFIX}{}",token()?);
             let grant=format!("{}{}",token()?,&token()?[..16]);
+            if owner.plugin_id=="com.dkds.tools.pulse-sampler" {
+                #[cfg(all(windows,target_arch="x86_64",feature="preview-updater"))]
+                {
+                    let stage=app.state::<crate::signed_bundled_tool::Authority>().pending(
+                        pending_version.as_deref().ok_or("Missing signed version")?,pending_digest.as_deref().ok_or("Missing signed digest")?)?;
+                    let mut main_owner=owner.clone();main_owner.session_id="main".into();main_owner.document_generation=document_token.clone();
+                    let candidate=old.signed_bundled_staged_candidate(new_label.clone(),&stage,grant,&checkpoint_receipt,artifact_revision,
+                        workspace.as_ref().ok_or("Live signed TOP workspace unavailable")?)?;
+                    let ticket=stage.ticket().to_owned();
+                    let spec=stage.verified().baseline().clone();
+                    let mut status=candidate.candidate_trial().expect("verified candidate").status();status["signedBundledFactory"]=json!(true);
+                    app.state::<crate::signed_bundled_main_factory::Host>().reserve(&stage,&main_owner,&document_token)?;
+                    old.reserve_candidate(&ticket);slot.insert(new_label.clone(),candidate);
+                    return Ok((new_label,ticket,spec,status));
+                }
+                #[cfg(not(all(windows,target_arch="x86_64",feature="preview-updater")))]
+                {return Err("Independent signed bundled channel unavailable".into());}
+            }
             let (ticket,digest,external)=if product{
                 installed.begin_approved_top_trial(&root,&builtins,&owner,pending_version.as_deref().ok_or("Missing approved version")?,pending_digest.as_deref().ok_or("Missing approved digest")?,grant)?
             }else{
@@ -410,7 +429,7 @@ pub async fn activity_hot_candidate_stage(app:AppHandle,window:WebviewWindow,win
                     let marked=windows.hot_main(&document_token,||{
                         let mut slot=windows.lock()?;
                         let trial=slot.get_mut(&new_label).and_then(Session::candidate_trial_mut).filter(|t|t.descriptor.ticket==ticket&&t.product).ok_or("Candidate native owner retired")?;
-                        trial.isolation_proven=true;Ok(trial.status())
+                        trial.isolation_proven=true;let mut value=trial.status();if status["signedBundledFactory"]==true{value["signedBundledFactory"]=json!(true);}Ok(value)
                     });
                     if marked.is_err(){let _=child.destroy();}
                     return marked;
@@ -420,7 +439,7 @@ pub async fn activity_hot_candidate_stage(app:AppHandle,window:WebviewWindow,win
                 windows.hot_main(&document_token,||{
                     let mut slot=windows.lock()?;slot.remove(&new_label);
                     if let Some(old)=slot.get_mut(&label){old.clear_candidate_reservation(&ticket);}
-                    installed.finish_approved_top_trial(&root,&builtins,&ticket,&owner,false,false)
+                    if status["signedBundledFactory"]==true{app.state::<crate::signed_bundled_main_factory::Host>().finish(&ticket,&document_token);Ok(())}else{installed.finish_approved_top_trial(&root,&builtins,&ticket,&owner,false,false)}
                 })?;
                 return Err(error.to_string());
             }
@@ -579,7 +598,7 @@ pub fn activity_hot_candidate_publish(app:AppHandle,window:WebviewWindow,windows
         use crate::activity_hot_candidate::Phase;
         let (status,old_label)=windows.hot_main(&document_token,||{
             let mut slot=windows.lock()?;
-            if slot.get(&label).is_some_and(Session::signed_bundled_candidate){return Err("Signed bundled main factory publication unavailable".into());}
+            let signed=slot.get(&label).is_some_and(Session::signed_bundled_candidate);
             let trial=slot.get(&label).and_then(Session::candidate_trial).filter(|t|t.descriptor.ticket==ticket)
                 .ok_or("Native candidate ticket stale")?;
             if !trial.product&&!candidate_registry_fixture(){return Err("Authoritative registry disabled".into());}
@@ -593,6 +612,20 @@ pub fn activity_hot_candidate_publish(app:AppHandle,window:WebviewWindow,windows
             if trial.product{old_session.live_hot_workspace(&trial.descriptor.checkpoint,&workspace)?;}else{old_session.fixture_validate_workspace(&trial.descriptor.checkpoint,&workspace)?;}
             // Main has rebound the exact original transfer callback; native
             // commits the durable selector only now, never on child ACK alone.
+            if signed{
+                #[cfg(all(windows,target_arch="x86_64",feature="preview-updater"))]
+                {
+                    let host=app.state::<crate::signed_bundled_main_factory::Host>();
+                    let proof=app.state::<crate::signed_bundled_tool::Authority>().commit(&host,&document_token,&ticket,old_session,slot.get(&label).expect("validated candidate"),&workspace)?;
+                    slot.get_mut(&old.session_id).expect("validated original owner").retire_exact(&ticket);
+                    let candidate=slot.get_mut(&label).expect("validated candidate");
+                    assert!(candidate.publish_signed_bundled_candidate(&proof));
+                    host.finish(&ticket,&document_token);
+                    return Ok((candidate.candidate_trial().expect("published candidate").status(),Some(old.session_id)));
+                }
+                #[cfg(not(all(windows,target_arch="x86_64",feature="preview-updater")))]
+                {return Err("Independent signed bundled channel unavailable".into());}
+            }
             installed.finish_approved_top_trial(&crate::plugin_stage_ipc::installed_dir(&app)?,&candidate_builtins(),&ticket,&old,true,false)?;
             slot.get_mut(&old.session_id).expect("validated original owner").retire_exact(&ticket);
             let candidate=slot.get_mut(&label).expect("validated candidate");
@@ -672,6 +705,7 @@ pub fn activity_hot_candidate_discard(app:AppHandle,window:WebviewWindow,windows
             let mut slot=windows.lock()?;
             let mut terminal=windows.2.lock().map_err(|_|"Candidate terminal unavailable")?;
             if let Some((_,_,status))=terminal.as_ref().filter(|(l,t,_)|l==&label&&t==&ticket){return Ok(status.clone());}
+            let signed=slot.get(&label).is_some_and(Session::signed_bundled_candidate);
             let trial=slot.get_mut(&label).and_then(Session::candidate_trial_mut).filter(|t|t.descriptor.ticket==ticket)
                 .ok_or("Native candidate ticket stale")?;
             if !trial.product&&!candidate_fixture_enabled(){return Err("Native candidate disabled".into());}
@@ -684,7 +718,16 @@ pub fn activity_hot_candidate_discard(app:AppHandle,window:WebviewWindow,windows
             let old=trial.descriptor.previous_owner.clone();
             // A never-published candidate has no device/data rights. Its
             // isolated renderer may be discarded without touching old runtime.
-            installed.finish_approved_top_trial(&crate::plugin_stage_ipc::installed_dir(&app)?,&candidate_builtins(),&ticket,&old,false,false)?;
+            if signed{
+                #[cfg(all(windows,target_arch="x86_64",feature="preview-updater"))]
+                {
+                    let digest=trial.descriptor.pending["packageDigest"].as_str().ok_or("Missing signed digest")?;
+                    app.state::<crate::signed_bundled_tool::Authority>().discard(&ticket,digest)?;
+                    app.state::<crate::signed_bundled_main_factory::Host>().finish(&ticket,&document_token);
+                }
+                #[cfg(not(all(windows,target_arch="x86_64",feature="preview-updater")))]
+                {return Err("Independent signed bundled channel unavailable".into());}
+            }else{installed.finish_approved_top_trial(&crate::plugin_stage_ipc::installed_dir(&app)?,&candidate_builtins(),&ticket,&old,false,false)?;}
             let mut status=trial.status();status["state"]=json!("discarded");
             if let Some(s)=slot.get_mut(&old.session_id){s.clear_candidate_reservation(&ticket);}
             slot.remove(&label);*terminal=Some((label.clone(),ticket.clone(),status.clone()));
