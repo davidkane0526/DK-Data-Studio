@@ -50,9 +50,9 @@ const NATIVE_PLUGIN_STATE_BLUEPRINTS=Object.freeze({
       'Enter'
     ],
     'counts': {
-      'states': 45,
+      'states': 42,
       'roles': 7,
-      'a11y': 21,
+      'a11y': 14,
       'keyboard': 4,
       'unmapped': 0
     }

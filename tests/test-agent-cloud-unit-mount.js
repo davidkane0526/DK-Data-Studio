@@ -1,7 +1,20 @@
 'use strict';
 const assert=require('node:assert/strict');
 const {run}=require('./helpers/host-unit-renderer.cjs');
+const vm=require('node:vm'),fs=require('node:fs');const read=p=>fs.readFileSync(p,'utf8');
+async function verifyPairingUnavailable(){
+ let mod;const ctx=vm.createContext({window:{DKDSPluginModules:{define:(_a,_b,m)=>{mod=m}}},console});
+ vm.runInContext(read('src/plugins/connectivity-center/agent-settings.js'),ctx);
+ assert(!/dkaiPeer|设备配对连接/.test(mod.privateMcpMarkup));assert.match(mod.privateMcpMarkup,/dkaiMcpPrivateUrl/);assert.equal(mod.mountPeer,undefined);
+ const elements=new Map(),ids=[],calls=[],$=id=>{ids.push(id);assert(!id.startsWith('#dkaiPeer'));if(!elements.has(id))elements.set(id,{value:'',classList:{remove(){},toggle(){}},disabled:false});return elements.get(id)};
+ const base={presetId:'openai',model:'fixture',endpoint:'https://example.invalid',accessMode:'full'};
+ const connectivity={agent:{loadSettings:()=>base,getSecret:async()=>'',saveSettings:x=>(calls.push('save'),x),setSecret:async()=>{calls.push('secret');}},mcp:{privateServe:true,loadSettings:()=>({token:'fixture-token'}),pairedPeer:async()=>{throw Error('pairing RPC must never run')}}};
+ const controller=mod.mount({$,dom:{on(){}},setText(){},setBusy:async(_id,fn)=>fn(),connectivity,presetById:()=>({id:'openai',provider:'openai'}),fillPreset(){},targetChanged(){},refreshMcp:async()=>{calls.push('mcp');},refreshAiStatus:async()=>{calls.push('ai');},resetHealth(){},copyText:async()=>{}});
+ await controller.load();assert.equal($('#dkaiModel').value,'fixture');assert.equal($('#dkaiMcpToken').value,'fixture-token');assert.deepEqual(calls,['mcp']);
+ await controller.save();assert.deepEqual(calls,['mcp','save','secret','ai']);assert(!ids.some(id=>id.startsWith('#dkaiPeer')));
+}
 module.exports=async function verify(page){
+  await verifyPairingUnavailable();
   await page.evaluate(async()=>{
     const agent=DKDSConnectivity.agent;
     const p=agent.presets().find(x=>x.id==='openai');
@@ -19,7 +32,7 @@ module.exports=async function verify(page){
       const settings=document.querySelector('.dkai-settings-body'),text=settings.textContent;
       const result={closed:!details.open,compact:details.getBoundingClientRect().width<area.clientWidth-8,
         clickable:summary.getBoundingClientRect().height>=30,placeholder:document.querySelector('#dkaiInput').placeholder,
-        text,privateHelp:settings.querySelector('#dkaiMcpPrivate .dkai-help')?.textContent||'',
+        text,pairingAbsent:!settings.querySelector('[id^="dkaiPeer"]'),privateHelp:settings.querySelector('#dkaiMcpPrivate .dkai-help')?.textContent||'',
         controls:['dkaiPreset','dkaiModel','dkaiEndpoint','dkaiKey','dkaiAccess','dkaiMcpToken','dkaiMcpPrivateUrl','dkaiMcpStart','dkaiMcpStop','dkaiGrantRuns','dkaiGrantMinutes','dkaiGrantStart','dkaiGrantStop'].every(id=>!!document.getElementById(id))};
       document.querySelector('#dkaiSettingsClose').click();return result;
     });
@@ -28,6 +41,7 @@ module.exports=async function verify(page){
     // Electron retains the actionable private-Serve prerequisites; only the redundant registry summary is removed.
     assert(collapsed.privateHelp.includes('127.0.0.1:8766')&&collapsed.privateHelp.includes('32'),'Electron private MCP setup prerequisites remain available');
     assert(!/AI Agent 与 MCP 共用 Studio Kernel Registry|The AI agent and MCP share the Studio Kernel Registry/.test(collapsed.text),'redundant registry summary must remain absent');
+    assert(collapsed.pairingAbsent,'DKTS peer status entry must not be mounted');
     assert(collapsed.controls,'configuration and measurement-authorization controls remain');
   }
   await page.evaluate(()=>document.querySelector('#dkaiAdvanced details>summary').click());

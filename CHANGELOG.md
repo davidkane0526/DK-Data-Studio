@@ -1,3 +1,7 @@
+# 3.72.98
+
+- Remove the unused device-pairing status panel from connectivity settings without changing normal MCP or instrument connections.
+
 # 3.72.97
 
 - Use the original titlebar logo artwork without extra backing, border, radius or shadow, preserving its dimensions.
