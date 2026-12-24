@@ -53,8 +53,21 @@ impl Drop for FixtureWindow{fn drop(&mut self){let _=unsafe{DestroyWindow(self.h
 fn actual_owned_hwnd_wgc_to_native_mp4(){ run_owned_hwnd_wgc_to_native_mp4(15); }
 #[test]
 fn actual_owned_hwnd_wgc_to_native_mp4_30fps(){ run_owned_hwnd_wgc_to_native_mp4(30); }
+#[test]
+fn actual_owned_hwnd_wgc_repeated_same_thread(){
+    let pid=std::process::id();
+    let tid=unsafe{windows::Win32::System::Threading::GetCurrentThreadId()};
+    println!("WGC REPEATED OWN HWND: pid={pid} tid={tid} phase=first-session");
+    run_owned_hwnd_wgc_to_native_mp4(15);
+    assert_eq!(unsafe{windows::Win32::System::Threading::GetCurrentThreadId()},tid);
+    println!("WGC REPEATED OWN HWND: pid={pid} tid={tid} phase=second-session");
+    run_owned_hwnd_wgc_to_native_mp4(30);
+    assert_eq!(unsafe{windows::Win32::System::Threading::GetCurrentThreadId()},tid);
+    println!("WINDOWS OWN HWND WGC REPEATED SESSION PROOF PASS: pid={pid} tid={tid} sessions=2");
+}
 fn run_owned_hwnd_wgc_to_native_mp4(fps:u32){
-    let phase_log=|name:&str|println!("WGC OWN HWND LIFECYCLE: requestedFps={fps} pid={} phase={name}",std::process::id());
+    let tid=unsafe{windows::Win32::System::Threading::GetCurrentThreadId()};
+    let phase_log=|name:&str|println!("WGC OWN HWND LIFECYCLE: requestedFps={fps} pid={} tid={tid} phase={name}",std::process::id());
     phase_log("entry");
     let root=require_hosted_fixture();
     let output=tempfile::tempdir_in(root).unwrap();
@@ -65,9 +78,11 @@ fn run_owned_hwnd_wgc_to_native_mp4(fps:u32){
     phase_log("before-window-class");
     let instance=HINSTANCE(unsafe{GetModuleHandleW(windows::core::PCWSTR::null())}.unwrap().0);
     let class=WNDCLASSW{lpfnWndProc:Some(fixture_proc),hInstance:instance,lpszClassName:w!("DKDS.NativeRecording.Proof"),..Default::default()};
-    // Each hosted proof is invoked in a fresh test process. A separate
-    // repeated-session proof must establish safe in-process reuse later.
-    assert_ne!(unsafe{RegisterClassW(&class)},0);
+    // This process-owned Win32 fixture class outlives individual HWNDs.
+    // Both sessions still create/destroy their own windows, COM/MF lifetime,
+    // captures, encoders, and disposable files. Never reuse a live HWND.
+    static REGISTER:std::sync::Once=std::sync::Once::new();
+    REGISTER.call_once(||assert_ne!(unsafe{RegisterClassW(&class)},0));
     phase_log("before-window-create");
     let main=FixtureWindow::create(instance,&w!("DKDS synthetic recording target"),40,40,640,360).unwrap();
     // A differently painted companion remains visible (may be partially

@@ -56,3 +56,17 @@ jobs:
           $identityLines30 = @($lines | Where-Object { $_.StartsWith($identity30, [StringComparison]::Ordinal) })
           $pattern30 = '^(?:' + [regex]::Escape($identity30) + ')?' + [regex]::Escape($marker30) + ' captured=[0-9]+ decoded=[0-9]+ dropped=[0-9]+ actualQpcDuration100ns=[0-9]+ dimensions=[0-9]+x[0-9]+ softwareD3D=(?:true|false) noAudio=true noOverwrite=true\z'
           if ($markers30.Count -ne 1 -or $identityLines30.Count -ne 1 -or $markers30[0] -cnotmatch $pattern30) { throw 'Exact positive 30fps native recording proof marker missing.' }
+          # The isolated rates above remain independently gated. Run both
+          # actual sessions on one Windows thread inside a separate executable.
+          $repeat = @(& cargo +stable test --locked --release --manifest-path src-tauri/Cargo.toml --features native-window-recording-proof,top-ci,preview-updater,native-project-sharing native_window_recording::proof::actual_owned_hwnd_wgc_repeated_same_thread -- --exact --nocapture --test-threads=1)
+          $repeatExit = $LASTEXITCODE
+          $repeat | Write-Host
+          if ($repeatExit -ne 0) { throw "Native repeated recording proof failed: $repeatExit" }
+          $repeatIdentity = 'test native_window_recording::proof::actual_owned_hwnd_wgc_repeated_same_thread ... '
+          $repeatIdentities = @($repeat | Where-Object { $_.StartsWith($repeatIdentity, [StringComparison]::Ordinal) })
+          $repeatMarker = 'WINDOWS OWN HWND WGC REPEATED SESSION PROOF PASS:'
+          $repeatMarkers = @($repeat | Where-Object { $_.Contains($repeatMarker, [StringComparison]::Ordinal) })
+          $repeat15 = @($repeat | Where-Object { $_.Contains($marker, [StringComparison]::Ordinal) })
+          $repeat30 = @($repeat | Where-Object { $_.Contains($marker30, [StringComparison]::Ordinal) })
+          $repeatPattern = '^' + [regex]::Escape($repeatMarker) + ' pid=[0-9]+ tid=[0-9]+ sessions=2\z'
+          if ($repeatIdentities.Count -ne 1 -or $repeatMarkers.Count -ne 1 -or $repeatMarkers[0] -cnotmatch $repeatPattern -or $repeat15.Count -ne 1 -or $repeat15[0] -cnotmatch $pattern -or $repeat30.Count -ne 1 -or $repeat30[0] -cnotmatch $pattern30) { throw 'Exact repeated native recording proof markers missing.' }
