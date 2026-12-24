@@ -25,6 +25,7 @@
     chip:{surface:'surfaceSoft',surfaceHover:'surfaceHover',surfaceActive:'activeSurface',surfaceSelected:'selectionSurface',text:'textSoft',textSoft:'muted',textActive:'activeText',textSelected:'selectionText',border:'transparent',borderHover:'controlBorder',borderActive:'selectionBorder',indicator:'accentAlt',...DEPTH_FALLBACK},
     statusBar:{surface:'role.chrome.surface',surfaceHover:'surfaceHover',surfaceActive:'activeSurface',surfaceSelected:'selectionSurface',text:'role.chrome.text',textSoft:'muted',textActive:'activeText',textSelected:'selectionText',border:'role.chrome.border',borderHover:'controlBorder',borderActive:'selectionBorder',indicator:'accent',...DEPTH_FALLBACK},
     floatingChrome:{surface:'role.floating.surface',surfaceHover:'surfaceHover',surfaceActive:'activeSurface',surfaceSelected:'selectionSurface',text:'role.floating.text',textSoft:'muted',textActive:'activeText',textSelected:'selectionText',border:'role.floating.border',borderHover:'controlBorder',borderActive:'selectionBorder',indicator:'accentAlt',shadow:'var(--dkui-shadow-1)',shadowHover:'var(--dkui-shadow-1)',shadowActive:'var(--dkui-shadow-1)',shadowSelected:'var(--dkui-shadow-1)',radius:'var(--dkui-radius)'},
+    treeRow:{surface:'transparent',surfaceHover:'controlHover',surfaceActive:'activeSurface',surfaceSelected:'selectionSurface',text:'text',textSoft:'textSoft',textActive:'activeText',textSelected:'selectionText',border:'transparent',borderHover:'transparent',borderActive:'selectionBorder',indicator:'accent',...DEPTH_FALLBACK},
     field:{surface:'controlBg',surfaceHover:'controlHover',surfaceActive:'controlBg',surfaceSelected:'controlBg',text:'text',textSoft:'muted',textActive:'text',textSelected:'text',border:'controlBorder',borderHover:'controlBorderHover',borderActive:'accent',indicator:'focus',...DEPTH_FALLBACK}
   });
   const kebabCache=new Map();
@@ -72,6 +73,7 @@
     ownedTokenNames.add(cssVar(component,slot));
     for(const variant of VARIANTS)ownedTokenNames.add(variantCssVar(component,variant,slot));
   }
+  for(const component of ['tab','toolbarAction'])for(const state of ['idle','hover','active','selected'])ownedTokenNames.add(`--dkui-component-${kebab(component)}-contrast-${state}`);
   function reconcileElementVars(target,desired){
     if(!target?.style)return;
     const tracked=appliedTokens.get(target);
@@ -84,11 +86,122 @@
   }
   const setData=(target,key,value)=>{const next=String(value??'');if(String(target?.dataset?.[key]??'')===next)return false;target.dataset[key]=next;return true;};
   const clearData=(target,key)=>{if(!target?.dataset||target.dataset[key]===undefined)return false;delete target.dataset[key];return true;};
+  // Only literal colors admitted by Theme Contract are considered. No CSS
+  // probe, DOM paint reads, eval or dynamic property lookup is involved.
+  function contrastRgba(value){
+    const s=String(value??'').trim().toLowerCase();if(!s)return null;
+    if(s==='transparent')return [0,0,0,0];
+    const clamp=(n,max)=>Math.max(0,Math.min(max,n));
+    const hex=s.match(/^#([0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/);
+    if(hex){const h=hex[1].length<5?[...hex[1]].map(c=>c+c).join(''):hex[1];return [0,2,4].map(i=>parseInt(h.slice(i,i+2),16)).concat(h.length===8?parseInt(h.slice(6),16)/255:1);}
+    const m=s.match(/^(rgba?|hsla?)\(([^()]*)\)$/);if(!m)return null;
+    const parts=m[2].split(',').map(v=>v.trim());if(parts.length<3||parts.length>4||parts.some(v=>!/^[-+]?(?:\d+(?:\.\d*)?|\.\d+)%?$/.test(v)))return null;
+    const number=(v,max)=>clamp(parseFloat(v)*(v.endsWith('%')?max/100:1),max);
+    const alpha=parts.length===4?number(parts[3],1):1;
+    if(m[1].startsWith('rgb'))return parts.slice(0,3).map(v=>number(v,255)).concat(alpha);
+    if(!parts[1].endsWith('%')||!parts[2].endsWith('%'))return null;
+    const h=((parseFloat(parts[0])%360)+360)%360/60,c=(1-Math.abs(2*number(parts[2],1)-1))*number(parts[1],1),x=c*(1-Math.abs(h%2-1)),n=number(parts[2],1)-c/2;
+    const rgb=h<1?[c,x,0]:h<2?[x,c,0]:h<3?[0,c,x]:h<4?[0,x,c]:h<5?[x,0,c]:[c,0,x];return rgb.map(v=>(v+n)*255).concat(alpha);
+  }
+  const contrastOver=(fg,bg)=>fg.slice(0,3).map((v,i)=>v*fg[3]+bg[i]*(1-fg[3])).concat(1);
+  const contrastLum=c=>c.slice(0,3).map(v=>{const n=v/255;return n<=.04045?n/12.92:Math.pow((n+.055)/1.055,2.4);}).reduce((sum,v,i)=>sum+v*[.2126,.7152,.0722][i],0);
+  const contrastRatio=(a,b)=>{const x=contrastLum(a),y=contrastLum(b);return (Math.max(x,y)+.05)/(Math.min(x,y)+.05);};
+  const contrastCache=new Map();
+  function chooseDarkForeground(authored,fill,backdrops){
+    const fg=contrastRgba(authored),bg=contrastRgba(fill);if(!fg||!bg)return '';
+    const actual=backdrops.map(parent=>contrastOver(bg,parent));
+    if(!actual.length)return '';
+    const cacheKey=JSON.stringify([authored,fill,backdrops]);if(contrastCache.has(cacheKey))return contrastCache.get(cacheKey);
+    const worst=c=>Math.min(...actual.map(surface=>contrastRatio(contrastOver(c,surface),surface)));
+    const white=contrastRgba('#fff'),black=contrastRgba('#000');
+    const chosen=worst(fg)>=4.5?String(authored):worst(white)>=worst(black)?'#fff':'#000';
+    if(contrastCache.size>=256)contrastCache.clear();contrastCache.set(cacheKey,chosen);return chosen;
+  }
+  function contrastVariant(profile,id,role,context,variant){
+    const component=profile.appearance?.components?.[id]||{},roles=component.roles?.[role]||{},contexts=component.contexts?.[context]||{},roleContext=roles.contexts?.[context]||{};
+    return {...component.variants?.[variant],...roles.variants?.[variant],...contexts.variants?.[variant],...roleContext.variants?.[variant]};
+  }
+  function appendDarkContrast(target,id,variant,resolved,desired){
+    // Preserve the historical white fallback for profiles that never author
+    // component foreground slots. CSS only consumes these tokens on its
+    // already-scoped dark filled/active/selected controls.
+    if(!['toolbarAction','tab'].includes(id)||resolved.profile?.mode!=='dark')return;
+    const forced=id==='toolbarAction'?'.primary,.strong,.active,.selected,[aria-pressed="true"],[aria-selected="true"],[data-dkds-component-variant="primary"],[data-dkds-component-variant="active"],[data-dkds-component-variant="selected"]':'.active,.selected,[aria-pressed="true"],[aria-selected="true"]';
+    if(!target.matches?.(forced))return;
+    const profile=resolved.profile,t=profile.tokens||{},r=resolved.baseRow||{},v=contrastVariant(profile,id,resolved.role,resolved.context,variant);
+    const roleSlot={chrome:'surfaceElevated',sidebar:'surfaceSidebar',surface:'surface',elevated:'surfaceElevated',popover:'surfaceElevated',control:'controlBg',floating:'surfaceElevated'}[resolved.role]||'surface';
+    const canvas=contrastRgba(t.canvas),bases=canvas?[contrastOver(canvas,[17,24,39,1])]:[[17,24,39,1],[48,59,73,1]],roleColor=contrastRgba(profile.appearance?.roles?.[resolved.role]?.surface||t[roleSlot]||t.surface);
+    let parents=roleColor?bases.map(bg=>contrastOver(roleColor,bg)):bases;
+    if(roleColor&&['thin-glass','soft-glass','liquid-glass'].includes(profile.recipes?.[resolved.role])){
+      // The role may be translucent over its canvas. Evaluate both the nominal
+      // role color and its bounded material-fill composition, not a guessed
+      // single opaque backdrop. The Core readability floors remain authoritative.
+      const material=ThemeContract.resolveMaterialContext(profile.material||{},resolved.role,resolved.materialContext),raw=String(material.materialTintOpacity??'1'),fraction=Number.parseFloat(raw)/(raw.endsWith('%')?100:1),floor={chrome:.58,sidebar:.62,surface:1,elevated:.72,popover:.78,control:1,floating:.58}[resolved.role]||0;
+      if(Number.isFinite(fraction)){const translucent=[...roleColor.slice(0,3),roleColor[3]*Math.max(floor,Math.min(1,Math.max(0,fraction)))];parents=parents.concat(bases.map(bg=>contrastOver(translucent,bg)));}
+    }
+    const p=target.parentElement,segmented=id==='toolbarAction'&&(p?.classList?.contains?.('dkds-segmented-command-group')||p?.classList?.contains?.('menu-anchor')&&p.parentElement?.classList?.contains?.('dkds-segmented-command-group'));
+    // Group-owned command strips use group paint, not the child's variant fill.
+    const group=segmented?ThemeContract.resolveComponentAppearance(profile.appearance||{},'toolbarGroup',{role:resolved.role,context:resolved.context}):null;
+    if(group){const groupFill=contrastRgba(group.surface||t.surfaceSoft);if(groupFill)parents=parents.map(bg=>contrastOver(groupFill,bg));}
+    const mode=variant==='active'||variant==='selected'?variant:'idle',primary=variant==='primary';
+    const baseText=state=>state==='idle'?r.text:state==='active'?r.textActive:r.textSelected;
+    const baseSurface=state=>state==='idle'?r.surface:state==='hover'?r.surfaceHover:state==='active'?r.surfaceActive:r.surfaceSelected;
+    const fallback=state=>state==='active'?t.activeSurface:state==='selected'?t.selectionSurface:state==='hover'?(id==='tab'?t.surfaceHover:t.controlHover):'transparent';
+    for(const state of ['idle','hover','active','selected']){
+      const textState=state==='hover'?mode:state,styleState=state==='idle'?mode:state;
+      const cap=x=>x[0].toUpperCase()+x.slice(1);
+      const textSlot=textState==='idle'?'text':'text'+cap(textState),surfaceSlot=state==='idle'?'surface':'surface'+cap(state);
+      let authored,fill;
+      if(group){
+        const groupText=state==='active'||state==='selected'?'text'+cap(state):'text';
+        authored=group[groupText]||baseText(state==='active'||state==='selected'?state:'idle');
+        fill=state==='idle'?'transparent':group[surfaceSlot]||baseSurface(state)||fallback(state);
+      }else if(primary){
+        // The real primary selector defaults to white, not the unrelated base text.
+        authored=(state==='active'||state==='selected'?v[textSlot]:null)||v.text;
+        fill=(state!=='idle'?v[surfaceSlot]:null)||v.surface||(state==='hover'?t.accentHover:t.accent);
+      }else{
+        authored=(state==='active'||state==='selected'?v[textSlot]:null)||v.text||baseText(textState);
+        fill=(state!=='idle'?v[surfaceSlot]:null)||v.surface||baseSurface(styleState)||fallback(styleState);
+      }
+      const chosen=chooseDarkForeground(authored,fill,parents);
+      if(chosen)desired.set(`--dkui-component-${kebab(id)}-contrast-${state}`,chosen);
+    }
+  }
+  const chromeDepthKeys=['dkdsComponentDepth','dkdsComponentRadius','dkdsComponentStatePaint','dkdsComponentDepthStates'];
+  function clearChromeMarkers(target){for(const key of chromeDepthKeys)clearData(target,key);}
+  function chromeAppearanceMarkers(target,row={}){
+    const has=key=>Object.prototype.hasOwnProperty.call(row,key);
+    const paint=[],depth=[];
+    for(const [state,keys,shadow] of [['hover',['surfaceHover','borderHover'],'shadowHover'],['active',['surfaceActive','textActive','borderActive'],'shadowActive'],['selected',['surfaceSelected','textSelected','borderActive'],'shadowSelected']]){
+      if(keys.some(has))paint.push(state);
+      if(has(shadow))depth.push(state);
+    }
+    if(has('shadow'))setData(target,'dkdsComponentDepth','true');else clearData(target,'dkdsComponentDepth');
+    if(has('radius'))setData(target,'dkdsComponentRadius','true');else clearData(target,'dkdsComponentRadius');
+    if(paint.length)setData(target,'dkdsComponentStatePaint',paint.join(' '));else clearData(target,'dkdsComponentStatePaint');
+    if(depth.length)setData(target,'dkdsComponentDepthStates',depth.join(' '));else clearData(target,'dkdsComponentDepthStates');
+  }
   function applyElement(target){
-    const match=Semantic.resolveComponent(target);if(!match||match.target!==target){if(appliedTokens.has(target))reconcileElementVars(target,new Map());return false;}
+    const match=Semantic.resolveComponent(target);if(!match||match.target!==target){if(appliedTokens.has(target))reconcileElementVars(target,new Map());clearData(target,'dkdsTreeRowAppearance');clearChromeMarkers(target);return false;}
     const id=match.id,variant=Semantic.variantOf(target,id),resolved=themeResolved(target,id,variant),desired=new Map();
+    // Gallery resolves each preview mode locally, not the currently active profile.
+    if(['treeRow','statusBar','floatingChrome'].includes(id)&&target.closest?.('[data-gallery-mode]')){reconcileElementVars(target,new Map());return true;}
     for(const slot of SLOT_KEYS){const value=resolved.baseRow?.[slot];if(value!==undefined&&value!=='')desired.set(cssVar(id,slot),String(value));}
-    if(variant)for(const slot of SLOT_KEYS){const value=resolved.variantRow?.[slot];if(value!==undefined&&value!=='')desired.set(variantCssVar(id,variant,slot),String(value));}
+    if(id==='treeRow'){
+      // Only explicit TreeRow declarations opt in. Do not turn Core defaults or
+      // unrelated MenuItem declarations into a new paint owner for old themes.
+      for(const state of ThemeContract.componentVariantMap?.().treeRow||[]){
+        const delta=themeResolved(target,id,state).variantRow;
+        for(const slot of SLOT_KEYS){const value=delta?.[slot];if(value!==undefined&&value!=='')desired.set(variantCssVar(id,state,slot),String(value));}
+      }
+      if(desired.size)setData(target,'dkdsTreeRowAppearance','true');else clearData(target,'dkdsTreeRowAppearance');
+    }else{
+      clearData(target,'dkdsTreeRowAppearance');
+      if(variant)for(const slot of SLOT_KEYS){const value=resolved.variantRow?.[slot];if(value!==undefined&&value!=='')desired.set(variantCssVar(id,variant,slot),String(value));}
+    }
+    if(id==='statusBar'||id==='floatingChrome')chromeAppearanceMarkers(target,resolved.row);else clearChromeMarkers(target);
+    appendDarkContrast(target,id,variant,resolved,desired);
     reconcileElementVars(target,desired);
     setData(target,'dkdsComponentContext',resolved.context||'standalone');setData(target,'dkdsComponentContextOwner','core-runtime');
     if(resolved.role)setData(target,'dkdsComponentMaterialRole',resolved.role);else clearData(target,'dkdsComponentMaterialRole');
@@ -161,5 +274,5 @@
   }
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',start,{once:true});else start();
   const performanceSnapshot=()=>Object.freeze({...PERF,pendingRoots:pendingAppearanceRoots.size,framePending:!!appearanceFrame});
-  window.DKDSThemeComponentAppearance=Object.freeze({version:VERSION,performance:performanceSnapshot,components:()=>Object.fromEntries(Object.entries(COMPONENTS).map(([k,v])=>[k,{...v}])),componentOf:Semantic.resolveComponent,stateOf:Semantic.stateOf,variantOf:Semantic.variantOf,contextOf:Semantic.componentContextOf,materialRoleOf:Semantic.nearestMaterialRole,materialContextOf:Semantic.nearestMaterialContext,inspect,assign,scan,consumption,authoredUsage,cssVar,variantCssVar});
+  window.DKDSThemeComponentAppearance=Object.freeze({version:VERSION,contrastPolicy:Object.freeze({chooseDarkForeground,contrastRgba}),performance:performanceSnapshot,components:()=>Object.fromEntries(Object.entries(COMPONENTS).map(([k,v])=>[k,{...v}])),componentOf:Semantic.resolveComponent,stateOf:Semantic.stateOf,variantOf:Semantic.variantOf,contextOf:Semantic.componentContextOf,materialRoleOf:Semantic.nearestMaterialRole,materialContextOf:Semantic.nearestMaterialContext,inspect,assign,scan,consumption,authoredUsage,cssVar,variantCssVar});
 })();

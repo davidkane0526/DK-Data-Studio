@@ -75,7 +75,8 @@ function validate(){
   const contractCss=read('src/styles/theme/contract.css');
   const materialRoles=read('src/styles/theme/material-roles.css');
   const thinGlass=read('src/plugins/thin-glass-theme/plugin.js');
-  const connectivity=read('src/plugins/connectivity-center/plugin.js');
+  // SMB markup now lives in smb-panel.js; check the actual semantic owner.
+  const connectivity=read('src/plugins/connectivity-center/smb-panel.js');
   const devtools=read('src/core/plugins/devtools.js');
   const projectTabs=read('src/app/modules/project-tabs-history.js');
   const pluginManager=read('src/core/plugins/manager-ui.js');
@@ -275,7 +276,7 @@ function validate(){
   }
   requireRegex(workspaceStructure,/\.main-plot-tools\{[\s\S]*?padding:3px;[\s\S]*?height:34px/,'HARD-15: main plot tools must use the 34 px / 3 px compact-strip geometry.');
   requireRegex(workspaceStructure,/\.main-legend-bar\{[\s\S]*?height:34px;[\s\S]*?padding:3px/,'HARD-15: main legend must use the same 34 px / 3 px compact-strip geometry.');
-  requireRegex(materialCss,/#mainPlotTools\.dkds-material-role-control,[\s\S]*?#mainLegendBar\.dkds-material-role-control[\s\S]*?border-radius:9px/,'HARD-15: main tools and legend must share one Material edge contract.');
+  requireRegex(materialCss,/#mainPlotTools\.dkds-material-role-control,[\s\S]*?#mainLegendBar\.dkds-material-role-control[\s\S]*?border-radius:var\(--dkds-material-radius,9px\)/,'HARD-15: main tools and legend must share one Material edge contract.');
 
   // HARD-16: nested headers may own a tonal Component band, but never an
   // independent optical material layer. Check the header element itself, not a
@@ -294,7 +295,8 @@ function validate(){
   // Material Renderer must not add a second independent control surface.
   requireText(semanticRegistry,"const CANONICAL_CONTROL_COMPONENTS=new Set(['toolbarAction','tab','menuItem','chip','field'])",'HARD-17: canonical control paint-owner set must remain explicit.');
   requireText(materialRenderer,'Semantic.semanticControlOwnsPaint','HARD-17: Material Renderer must respect canonical control paint ownership.');
-  requireRegex(componentCss,/\[data-dkds-component-identity="field"\]\{[\s\S]*?background:[^;]+;[\s\S]*?border:1px[^;]+;[\s\S]*?box-shadow:none/,'HARD-17: Field Component Appearance must be the canonical field paint owner.');
+  requireRegex(componentCss,/\[data-dkds-component-identity="field"\]\{[\s\S]*?background:[^;]+;[\s\S]*?border:1px[^;]+;[\s\S]*?box-shadow:var\(--dkui-component-field-shadow,none\)/,'HARD-17: Field Component Appearance must consume the canonical semantic depth slot.');
+  requireRegex(componentCss,/\[data-dkds-component-identity="field"\]\[data-dkds-field-layout="integrated"\]\{[^}]*box-shadow:none/,'HARD-17: Integrated field retains its single surrounding paint owner.');
 
 
 
@@ -450,7 +452,7 @@ function validate(){
       if(canonicalIdlePaint.test(match[2]))failures.push(`HARD-28: presentation/${file} repaints canonical Chip/ToolbarAction appearance: ${selector}`);
     }
   }
-  requireRegex(componentCss,/\[data-dkds-component-identity="chip"\]\{[^}]*border:1px solid var\(--dkui-component-chip-border,transparent\)[^}]*border-radius:999px[^}]*background:/s,'HARD-28: canonical Chip border/radius/idle paint must live together in Component Appearance.');
+  requireRegex(componentCss,/\[data-dkds-component-identity="chip"\]\{[^}]*--dkds-ca-chip-border:var\(--dkui-component-chip-border,transparent\)[^}]*--dkds-ca-chip-radius:var\(--dkui-component-chip-radius,999px\)[^}]*border:1px solid var\(--dkds-ca-chip-border\);border-radius:var\(--dkds-ca-chip-radius\);background:var\(--dkds-ca-chip-surface\)/s,'HARD-28: canonical Chip border/radius/idle paint must live together in Component Appearance.');
 
   // HARD-29: public Design System elevated/floating helpers and the memory
   // breakdown panel are semantic Material owners, never Presentation-painted
@@ -461,7 +463,7 @@ function validate(){
   requireText(semanticRegistry,".dkds-theme-settings-dialog,.dkds-surface-elevated'))return 'elevated'",'HARD-29: runtime role inference must classify dkds-surface-elevated as elevated.');
   forbidRegex(read('src/styles/presentation/shell.css'),/\.dkds-(?:surface-elevated|floating-surface)\s*\{[^}]*(?:background|border|box-shadow|color)\s*:/s,'HARD-29: Presentation must not repaint public elevated/floating semantic Material primitives.');
   forbidRegex(read('src/styles/presentation/plugin-chrome.css'),/\.dkds-memory-panel\s*\{[^}]*(?:background|border|box-shadow|color)\s*:/s,'HARD-29: Memory panel outer Material paint must stay out of Presentation.');
-  requireRegex(materialCss,/\.dkds-memory-panel\.dkds-material-role-floating\{[^}]*border-width:1px[^}]*border-radius:13px/s,'HARD-29: Material Renderer must own memory-panel edge/radius geometry.');
+  requireRegex(materialCss,/\.dkds-memory-panel\.dkds-material-role-floating\{[^}]*border-width:1px[^}]*border-radius:var\(--dkds-material-radius,13px\)/s,'HARD-29: Material Renderer must own memory-panel edge/radius geometry.');
 
   // HARD-30: generic semantic Surface and Dialog shells are Material owners.
   // Presentation may style their content, but not repeat outer text/radius/edge
@@ -473,8 +475,8 @@ function validate(){
   forbidRegex(dialogPresentation,/\.dkds-dialog(?:,\.dkds-dialog-shell)?\s*\{[^}]*(?:color|background|border-radius|box-shadow)\s*:/s,'HARD-30: Dialog outer Material appearance must stay out of Presentation.');
   forbidRegex(dialogPresentation,/\.dkds-settings-dialog\s*\{[^}]*(?:color|background|border|box-shadow)\s*:/s,'HARD-30: Settings Dialog outer Material appearance must stay out of Presentation.');
   forbidRegex(read('src/styles/presentation/import-workbench.css'),/\.import-workbench\s*\{[^}]*color\s*:/s,'HARD-30: Import Workbench outer text must come from its semantic Surface role.');
-  requireRegex(materialCss,/\.dkds-surface\.dkds-material-role-surface\{[^}]*border-radius:var\(--dkds-visual-radius\)/s,'HARD-30: Material Renderer must own generic Surface radius.');
-  requireRegex(materialCss,/:where\(\.dkds-dialog,\.dkds-dialog-shell\)\.dkds-material-role-elevated\{[^}]*border-radius:14px/s,'HARD-30: Material Renderer must own Dialog shell radius.');
+  requireRegex(materialCss,/\.dkds-surface\.dkds-material-role-surface\{[^}]*border-radius:var\(--dkds-material-radius,var\(--dkds-visual-radius\)\)/s,'HARD-30: Material Renderer must own generic Surface radius.');
+  requireRegex(materialCss,/:where\(\.dkds-dialog,\.dkds-dialog-shell\)\.dkds-material-role-elevated\{[^}]*border-radius:var\(--dkds-material-radius,14px\)/s,'HARD-30: Material Renderer must own Dialog shell radius.');
 
   // HARD-31: semantic workspace/header/table hosts inherit Material text, and
   // the range action menu is a real popover Material rather than a transparent
@@ -487,7 +489,7 @@ function validate(){
   forbidRegex(pluginPresentation,/\.dkds-plugin-workspace\s*\{[^}]*color\s*:/s,'HARD-31: Plugin Workspace text must inherit surface Material role.');
   forbidRegex(read('src/styles/presentation/scientific.css'),/\.dkds-table-surface-host\s*\{[^}]*color\s*:/s,'HARD-31: TableSurface host text must inherit its surface Material role.');
   forbidRegex(shellPresentation,/\.range-action-menu\s*\{[^}]*(?:background|border|box-shadow)\s*:/s,'HARD-31: Range action popover must not be repainted by Presentation.');
-  requireRegex(materialCss,/\.range-action-menu\.dkds-material-role-popover\{[^}]*border-width:1px[^}]*border-radius:10px/s,'HARD-31: Material Renderer must own range-action popover edge/radius.');
+  requireRegex(materialCss,/\.range-action-menu\.dkds-material-role-popover\{[^}]*border-width:1px[^}]*border-radius:var\(--dkds-material-radius,10px\)/s,'HARD-31: Material Renderer must own range-action popover edge/radius.');
 
   // HARD-32: outer edge geometry for portable/floating/popover Material owners
   // belongs to Material Renderer. Presentation may position or animate these
@@ -495,11 +497,11 @@ function validate(){
   forbidRegex(pluginPresentation,/\.dkds-portable-view(?:\.is-docked)?\s*\{[^}]*border-radius\s*:/s,'HARD-32: PortableView outer radius must stay out of Presentation.');
   forbidRegex(dialogPresentation,/(?:\.command-menu|\.dkds-context-menu)\s*\{[^}]*border-radius\s*:/s,'HARD-32: Popover outer radius must stay out of Presentation.');
   forbidRegex(shellPresentation,/\.floating-panel\s*\{[^}]*border-radius\s*:/s,'HARD-32: floating-panel outer radius must stay out of Presentation.');
-  requireRegex(materialCss,/\.command-menu\.dkds-material-role-popover\{[^}]*border-radius:9px/s,'HARD-32: Material Renderer must own command-menu radius.');
-  requireRegex(materialCss,/\.dkds-context-menu\.dkds-material-role-popover\{[^}]*border-radius:10px/s,'HARD-32: Material Renderer must own context-menu radius.');
-  requireRegex(materialCss,/\.dkds-portable-view\.dkds-material-role-floating\{[^}]*border-radius:10px/s,'HARD-32: Material Renderer must own floating PortableView radius.');
-  requireRegex(materialCss,/\.dkds-portable-view:is\(\.dkds-material-role-surface,\.dkds-material-role-sidebar\)[^{]*\{[^}]*border-radius:8px/s,'HARD-32: Material Renderer must own docked PortableView radius.');
-  requireRegex(materialCss,/\.floating-panel:is\(\.dkds-material-role-floating,\.dkds-material-role-elevated\)\{[^}]*border-radius:var\(--ui-panel-radius\)/s,'HARD-32: Material Renderer must own floating-panel radius.');
+  requireRegex(materialCss,/\.command-menu\.dkds-material-role-popover\{[^}]*border-radius:var\(--dkds-material-radius,9px\)/s,'HARD-32: Material Renderer must own command-menu radius.');
+  requireRegex(materialCss,/\.dkds-context-menu\.dkds-material-role-popover\{[^}]*border-radius:var\(--dkds-material-radius,10px\)/s,'HARD-32: Material Renderer must own context-menu radius.');
+  requireRegex(materialCss,/\.dkds-portable-view\.dkds-material-role-floating\{[^}]*border-radius:var\(--dkds-material-radius,10px\)/s,'HARD-32: Material Renderer must own floating PortableView radius.');
+  requireRegex(materialCss,/\.dkds-portable-view:is\(\.dkds-material-role-surface,\.dkds-material-role-sidebar\)[^{]*\{[^}]*border-radius:var\(--dkds-material-radius,8px\)/s,'HARD-32: Material Renderer must own docked PortableView radius.');
+  requireRegex(materialCss,/\.floating-panel:is\(\.dkds-material-role-floating,\.dkds-material-role-elevated\)\{[^}]*border-radius:var\(--dkds-material-radius,var\(--ui-panel-radius\)\)/s,'HARD-32: Material Renderer must own floating-panel radius.');
 
   // HARD-33: a Trend Card is the scientific Material owner; its legend is a
   // transparent content region. Registering both produces nested optical
@@ -582,7 +584,7 @@ function validate(){
   requireText(indexHtml,'class="import-workbench dkds-material-role-elevated" data-dkds-material-context="workspace-modal"','HARD-40: Import Workbench must declare elevated + workspace-modal semantics.');
   requireRegex(semanticRegistry,/id:'elevated'[^\n]*\.import-workbench/,'HARD-40: semantic elevated coverage must include Import Workbench.');
   requireText(semanticRegistry,"if(matches(el,'.import-workbench'))return 'workspace-modal'",'HARD-40: Import Workbench must resolve workspace-modal Material Context.');
-  requireRegex(materialCss,/\.import-workbench\.dkds-material-role-elevated\{[^}]*border-width:1px[^}]*border-radius:12px/s,'HARD-40: Material Renderer must own Import Workbench edge geometry.');
+  requireRegex(materialCss,/\.import-workbench\.dkds-material-role-elevated\{[^}]*border-width:1px[^}]*border-radius:var\(--dkds-material-radius,12px\)/s,'HARD-40: Material Renderer must own Import Workbench edge geometry.');
 
   // HARD-41: Theme Contract 3.10 exposes bounded composition axes. Theme
   // authors may express depth/context, but Core remains the only final painter.
@@ -725,7 +727,7 @@ function validate(){
   // HARD-58: dense scientific metadata is a quiet semantic Chip variant across
   // all built-in Theme providers, not a row of heavy default pills.
   requireText(terAnalysisService,'dkds-summary-chip dkds-chip quiet','HARD-58: TER summary values must use the quiet metadata Chip variant.');
-  requireText(componentCss,'component-variant="quiet"]{background:var(--dkui-component-chip-variant-quiet-surface,transparent)','HARD-58: Core Component Appearance must render quiet Chips as lightweight metadata.');
+  requireRegex(componentCss,/\[data-dkds-component-identity="chip"\]\[data-dkds-component-variant="quiet"\]\{[^}]*--dkds-ca-chip-surface:var\(--dkui-component-chip-variant-quiet-surface,transparent\)[^}]*--dkds-ca-chip-shadow:var\(--dkui-component-chip-variant-quiet-shadow,none\)/s,'HARD-58: Core Component Appearance must render quiet Chips as lightweight metadata unless explicitly authored.');
   requireText(thinGlass,"chip:{variants:{quiet:",'HARD-58: Thin Glass must declare quiet Chip appearance.');
   requireText(auroraTheme,"quiet:{surface:'transparent',text:'#747B8E'",'HARD-58: Aurora Pop must declare light quiet Chip appearance.');
 

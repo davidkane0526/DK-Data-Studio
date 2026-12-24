@@ -18,5 +18,26 @@ assert.match(parts,/function createDisplayField\(units,host,spec\)\{\s*return cr
 assert.match(parts,/createCompactField,createDisplayField,/);
 const text=read('src/core/ui/look.js');
 assert.match(text,/'radius-field':'border-radius:var\(--dkui-component-field-radius,7px\)'/);
-assert.match(read('src/styles/theme/component-appearance.css'),/border-radius:var\(--dkui-component-field-radius,7px\);box-shadow:none\}/,'fields and radius-field share one radius');
+assert.match(read('src/styles/theme/component-appearance.css'),/border-radius:var\(--dkui-component-field-radius,7px\);box-shadow:var\(--dkui-component-field-shadow,none\)\}/,'fields and radius-field share one radius');
+// Theme Contract 3.10 declares depth on all fields. The Core consumer must
+// distinguish the color-valued indicator from the literal shadow layer(s).
+const fieldCss=read('src/styles/theme/component-appearance.css');
+const base='body.dkds-modern-ui [data-dkds-component-identity="field"]';
+const fieldBlock=suffix=>{const start=fieldCss.indexOf(base+suffix+'{');assert(start>=0,suffix);return fieldCss.slice(start,fieldCss.indexOf('}',start)+1);};
+const slot='var(--dkui-component-field-shadow,none)';
+assert(fieldBlock('').includes('box-shadow:'+slot));
+assert(fieldBlock(':hover:not(:disabled)').includes('box-shadow:var(--dkui-component-field-shadow-hover,'+slot+')'));
+assert(fieldBlock(':is(.active,[aria-pressed="true"],[data-state="active"],[data-selected="true"]):not(:disabled)').includes('box-shadow:var(--dkui-component-field-shadow-active,'+slot+')'));
+assert(fieldBlock(':is(.selected,[aria-selected="true"],[aria-checked="true"]):not(:disabled)').includes('box-shadow:var(--dkui-component-field-shadow-selected,'+slot+')'));
+const focused=fieldBlock(':focus-visible');
+assert(focused.includes('outline:2px solid var(--dkui-component-field-indicator,var(--dkui-accent))'));
+assert(focused.includes('box-shadow:var(--dkui-component-field-shadow-active,'+slot+')'));
+assert(!focused.includes('box-shadow:var(--dkui-component-field-indicator'));
+const integrated='[data-dkds-field-layout="integrated"]';
+assert(fieldBlock(integrated).includes('border-radius:0;box-shadow:none'));
+assert(fieldBlock(integrated+':focus-visible').includes('box-shadow:none;outline-offset:-2px'));
+const owner=require('../src/core/contracts/style-ownership-semantics');
+for(const state of ['hover','pressed','selected','focus-visible']){
+ assert(owner.EXPECTATIONS.some(row=>row.identity==='field'&&row.state===state&&row.slot==='box-shadow'&&row.owner==='src/styles/theme/component-appearance.css'),state+' field depth owner');
+}
 console.log('display field: ok');

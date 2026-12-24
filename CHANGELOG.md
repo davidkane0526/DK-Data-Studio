@@ -1,3 +1,9 @@
+# 3.72.99
+
+- Let themes own standalone field relief, row states, material edges and depth, and Chip/chrome appearance while preserving existing layout and legacy fallback.
+- Respect readable theme foregrounds on dark filled controls and retain the default contrast policy when no foreground was authored.
+- Strengthen the semantic ownership and visual audits; consume Popover theme styling for drag previews.
+
 # 3.72.98
 
 - Remove the unused device-pairing status panel from connectivity settings without changing normal MCP or instrument connections.

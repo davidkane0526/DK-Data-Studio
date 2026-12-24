@@ -16,7 +16,7 @@ assert.equal(Theme.version,'3.10.0');
 for(const historical of ['contract:3.6.0','contract:3.7.0','contract:3.8.0','contract:3.9.0','contract:4.0.0','contract:2.9.0']) assert.equal(Theme.supports(historical),false,`Theme Contract 3.10 must not negotiate version capabilities: ${historical}`);
 assert(Theme.supports('contract.appearance.components')&&Theme.supports('contract.appearance.components.tab'));
 assert(Theme.supports('contract.scientific.precedence'));
-assert.deepEqual(Theme.componentAppearanceComponents(),['tab','toolbarAction','toolbarGroup','panelHeader','inspectorHeader','menuItem','chip','statusBar','floatingChrome','field']);
+assert.deepEqual(Theme.componentAppearanceComponents(),['tab','toolbarAction','toolbarGroup','panelHeader','inspectorHeader','menuItem','chip','statusBar','floatingChrome','field','treeRow']);
 assert(Theme.componentAppearanceKeys().includes('surfaceSelected')&&Theme.componentAppearanceKeys().includes('indicator'));
 
 const sample=Theme.validateProfile({
@@ -81,3 +81,137 @@ assert(/\.dkds-plot-view-actions\{[^}]*height:100%[^}]*display:flex/s.test(deskt
 const coreIdentity=[read('src/core/theme/runtime.js'),read('src/core/theme/component-appearance.js'),read('src/styles/theme/component-appearance.css')].join('\n').toLowerCase();
 assert(!coreIdentity.includes('aurora-pop')&&!coreIdentity.includes('aurora pop'),'Theme 3.8 Core must remain profile-identity neutral.');
 console.log('v3.64.0 Theme Contract 3.8 component appearance / consumption / gallery and Pulse PlotView ownership PASS');
+
+// Optional TreeRow is an additive, explicit paint contract. Older themes
+// never inherit it from menuItem or from Core fallback values.
+assert(Theme.supports('contract.appearance.components.treeRow'));
+assert(!Theme.resolveProfile(sample,'light').appearance.components.treeRow);
+const treeProfile=Theme.validateProfile({modes:{
+ light:{appearance:{components:{treeRow:{surface:'#e5edf5',surfaceHover:'#dce7f0',radius:7,shadow:'2px 2px 4px #a7b8c8',shadowSelected:'inset 2px 2px 4px #a7b8c8',variants:{selected:{surface:'#c7d9e9',text:'#203040'}}}}}},
+ dark:{appearance:{components:{treeRow:{surface:'#29333e',surfaceHover:'#324252',radius:7,shadow:'2px 2px 4px #111820',shadowSelected:'inset 2px 2px 4px #111820',variants:{selected:{surface:'#3b5770',text:'#ffffff'}}}}}}
+}});
+assert.throws(()=>Theme.validateProfile({modes:{light:{appearance:{components:{treeRow:{padding:99}}}},dark:{}}}),/unknown|padding/i);
+const vm=require('node:vm');
+const styleValues=new Map(),style={get length(){return styleValues.size;},item:i=>[...styleValues.keys()][i],getPropertyValue:k=>styleValues.get(k)||''};
+const row={dataset:{dkdsComponentIdentity:'treeRow'},style,matches:()=>true,querySelectorAll:()=>[],closest:()=>null};
+let activeProfile=sample,mode='light';
+const sandbox={console,document:{readyState:'loading',addEventListener(){}},DKDSThemeContract:Theme,DKDSSemanticUI:{
+ components:()=>[{id:'treeRow',label:'Tree Row',selector:'.dkds-tree-row',expectedRole:''}],
+ resolveComponent:el=>el===row?{id:'treeRow',target:row}:null,variantOf:()=>'',componentContextOf:()=> 'standalone',nearestMaterialRole:()=>'',nearestMaterialContext:()=>'',assign(){}
+ },DKDSTheme:{preview:()=>Theme.resolveProfile(activeProfile,mode)},DKDSFrameScheduler:{schedule(){}},DKDSStyleGate:{KINDS:{CONFIG_TOKEN:'token'},setToken:(_el,k,v)=>styleValues.set(k,v),remove:(_el,k)=>styleValues.delete(k)}};
+sandbox.window=sandbox;
+vm.runInNewContext(components,sandbox);
+const appearance=sandbox.DKDSThemeComponentAppearance;
+appearance.assign(row,{syncSemantic:false});
+assert(!row.dataset.dkdsTreeRowAppearance,'legacy theme has no opt-in marker');
+assert(!styleValues.has('--dkui-component-tree-row-shadow'));
+activeProfile=treeProfile;
+for(const [current,fill,shadow] of [['light','#c7d9e9','inset 2px 2px 4px #a7b8c8'],['dark','#3b5770','inset 2px 2px 4px #111820']]){
+ mode=current;appearance.assign(row,{syncSemantic:false});
+ assert.equal(row.dataset.dkdsTreeRowAppearance,'true');
+ assert.equal(styleValues.get('--dkui-component-tree-row-variant-selected-surface'),fill);
+ assert.equal(styleValues.get('--dkui-component-tree-row-shadow-selected'),shadow);
+}
+activeProfile=sample;appearance.assign(row,{syncSemantic:false});
+assert(!row.dataset.dkdsTreeRowAppearance);assert.equal(styleValues.size,0,'switching away removes authored TreeRow values');
+assert(semantic.includes("id:'treeRow'")&&semantic.includes('.dkds-tree-row:has(>.dkds-list>.dkds-list-item'));
+const legacyTreeCss=read('src/styles/unit/parts-base.css')+read('src/styles/unit/parts-state.css')+read('src/styles/unit/parts-look.css');
+assert(legacyTreeCss.includes('not([data-dkds-tree-row-appearance="true"])'));
+assert(componentCss.includes('[data-dkds-component-identity="treeRow"][data-dkds-tree-row-appearance="true"]'));
+assert(componentCss.includes('var(--dkui-component-tree-row-variant-selected-shadow,var(--dkui-component-tree-row-shadow-selected,'));
+assert(componentCss.includes(':has(>.dkds-list>.dkds-list-item:focus-visible)'));
+assert(read('src/core/ui/parts-runtime.js').includes("className:'dkds-tree-leaf dkds-tree-row'"));
+assert(dts.includes("'treeRow'"));
+assert(gallery.includes('Tree Row')&&gallery.includes('treeAppearance'));
+console.log('Optional TreeRow explicit light/dark paint, cleanup, direct-state and legacy fallback contract: passed');
+
+// Optional independent role depth and existing chrome/chip slots are
+// validated and consumed without changing the old profile fallback.
+assert(Theme.supports('contract.appearance.role-depth'));
+assert(Theme.roleDepthRoles().includes('surface')&&!Theme.roleDepthRoles().includes('control'));
+assert(!Theme.resolveProfile(sample,'light').appearance.roles.surface?.shadow);
+const relief=Theme.validateProfile({modes:{
+ light:{appearance:{roles:{surface:{surface:'#e8edf4',border:'#c3cfdd',shadow:'3px 3px 8px #aabbcc',radius:12},elevated:{shadow:'none',radius:9}},components:{chip:{radius:6,shadow:'inset 2px 2px 4px #aabbcc',variants:{success:{shadow:'none',radius:5}}},statusBar:{shadow:'none',radius:4,surfaceHover:'#dce7ef'},floatingChrome:{shadow:'3px 3px 8px #aabbcc',radius:10,shadowActive:'inset 2px 2px 4px #aabbcc',variants:{active:{shadow:'none',radius:8}}}}}},
+ dark:{appearance:{roles:{surface:{surface:'#27313e',border:'#42526a',shadow:'3px 3px 8px #101824',radius:10}},components:{chip:{radius:7,shadow:'inset 2px 2px 4px #111820'},statusBar:{shadow:'0 1px 3px #101824',radius:3},floatingChrome:{shadow:'3px 3px 8px #101824',radius:9}}}}
+}});
+assert.throws(()=>Theme.validateProfile({modes:{light:{appearance:{roles:{control:{shadow:'none'}}}},dark:{}}}),/independent material roles/);
+assert.throws(()=>Theme.validateProfile({modes:{light:{appearance:{roles:{surface:{radius:65}}}},dark:{}}}),/between/);
+assert.throws(()=>Theme.validateProfile({modes:{light:{appearance:{roles:{surface:{shadow:'url(x)'}}}},dark:{}}}),/shadow/);
+for(const [current,shadow,radius] of [['light','3px 3px 8px #aabbcc','12px'],['dark','3px 3px 8px #101824','10px']]){
+ const role=Theme.resolveProfile(relief,current).appearance.roles.surface;
+ assert.equal(role.shadow,shadow);assert.equal(role.radius,radius);assert(role.border&&role.surface);
+}
+const chromeRows=['statusBar','floatingChrome','chip'].map(id=>{
+ const values=new Map();const style={get length(){return values.size;},item:i=>[...values.keys()][i],getPropertyValue:k=>values.get(k)||''};
+ return {dataset:{dkdsComponentIdentity:id},style,values,matches:()=>true,querySelectorAll:()=>[],closest:()=>null};
+});
+let chromeProfile=sample,chromeMode='light',chromeVariant='';
+const chromeSandbox={...sandbox,DKDSSemanticUI:{
+ components:()=>chromeRows.map(el=>({id:el.dataset.dkdsComponentIdentity,label:el.dataset.dkdsComponentIdentity,selector:'fixture',expectedRole:''})),
+ resolveComponent:el=>chromeRows.includes(el)?{id:el.dataset.dkdsComponentIdentity,target:el}:null,variantOf:el=>el===chromeRows[1]?chromeVariant:'',componentContextOf:()=> 'standalone',nearestMaterialRole:()=>'',nearestMaterialContext:()=>'',assign(){}
+},DKDSTheme:{preview:()=>Theme.resolveProfile(chromeProfile,chromeMode)},DKDSStyleGate:{KINDS:{CONFIG_TOKEN:'token'},setToken:(el,k,v)=>el.values.set(k,v),remove:(el,k)=>el.values.delete(k)}};
+chromeSandbox.window=chromeSandbox;
+vm.runInNewContext(components,chromeSandbox);
+const chromeAppearance=chromeSandbox.DKDSThemeComponentAppearance;
+const [status,floating,chip]=chromeRows;
+const applyChrome=()=>chromeRows.forEach(el=>chromeAppearance.assign(el,{syncSemantic:false}));
+applyChrome();assert(!status.dataset.dkdsComponentDepth&&!floating.dataset.dkdsComponentDepth);
+chromeProfile=relief;applyChrome();
+assert.equal(status.dataset.dkdsComponentDepth,'true');assert.equal(status.dataset.dkdsComponentRadius,'true');
+assert.equal(status.dataset.dkdsComponentStatePaint,'hover');assert(!status.dataset.dkdsComponentDepthStates);
+assert.equal(floating.dataset.dkdsComponentDepthStates,'active');
+assert.equal(chip.values.get('--dkui-component-chip-radius'),'6px');assert(!chip.dataset.dkdsComponentDepth);
+chromeVariant='active';applyChrome();assert.equal(floating.values.get('--dkui-component-floating-chrome-variant-active-shadow'),'none');
+assert.equal(floating.values.get('--dkui-component-floating-chrome-variant-active-radius'),'8px');
+chromeMode='dark';chromeVariant='';applyChrome();assert(!floating.dataset.dkdsComponentDepthStates&&!status.dataset.dkdsComponentStatePaint);
+assert.equal(chip.values.get('--dkui-component-chip-radius'),'7px');
+chromeProfile=sample;applyChrome();assert(!status.dataset.dkdsComponentDepth&&!floating.dataset.dkdsComponentRadius);assert(chromeRows.every(el=>el.values.size===0));
+assert(componentCss.includes('--dkds-ca-chip-shadow-selected:var(--dkui-component-chip-shadow-selected,'));
+assert(componentCss.includes('--dkui-component-chip-variant-success-shadow'));
+assert(componentCss.includes('[data-dkds-component-depth-states~="active"]'));
+assert(componentCss.includes('--dkui-role-floating-shadow,0 0 var(--dkui-effect-glow-radius'));
+const roleCss=read('src/styles/theme/material-roles.css'),rendererCss=read('src/styles/theme/material-renderer.css');
+assert(roleCss.includes('--dkds-material-shadow:var(--dkui-role-surface-shadow,var(--dkui-shadow-1))'));
+assert(roleCss.includes('--dkds-material-radius:var(--dkui-role-surface-radius,initial)'));
+assert(rendererCss.includes('border-radius:var(--dkds-material-radius,var(--dkds-visual-radius))'));
+assert(rendererCss.includes('var(--dkds-material-shadow-layer,var(--dkds-material-shadow'));
+assert(rendererCss.includes('[data-dkds-surface-edge="none"]{border-width:0;outline:none;box-shadow:none}'));
+assert(runtime.includes("value==='none'?'0 0 0 rgba(0,0,0,0)':value"));
+assert(api.includes('supports: feature => window.DKDSTheme?.supports?.(feature)===true'));
+assert(read('sdk/tools/dkds-plugin.js').includes('supports:ThemeContract.supports'));
+console.log('Independent material relief, chrome/chip state consumption, feature detection and legacy cleanup: passed');
+
+// Dark contrast guard uses literal, validated colors only and keeps legacy
+// fallback white when no component foreground is authored.
+const contrastRows=['toolbarAction','tab'].map(id=>{
+ const values=new Map(),style={get length(){return values.size;},item:i=>[...values.keys()][i],getPropertyValue:k=>values.get(k)||''};
+ return {dataset:{dkdsComponentIdentity:id},style,values,matches:()=>true,querySelectorAll:()=>[],closest:()=>null};
+});
+const darkProfile=Theme.validateProfile({modes:{light:{},dark:{tokens:{canvas:'#18212b',surface:'#29333e',accent:'#8cc7ed',accentHover:'#b1dfff'},appearance:{roles:{surface:{surface:'#29333e'}},components:{
+ toolbarAction:{variants:{primary:{surface:'#8cc7ed',text:'#18384d',surfaceHover:'#112233',surfaceActive:'#112233',textActive:'#142536',surfaceSelected:'#b1dfff',textSelected:'#ffffff'}}},
+ tab:{surfaceSelected:'rgba(255,255,255,.70)',textSelected:'#ffffff'}
+}}}}});
+let contrastProfile=sample,contrastMode='dark';
+const contrastSandbox={...chromeSandbox,DKDSSemanticUI:{
+ components:()=>contrastRows.map(el=>({id:el.dataset.dkdsComponentIdentity,label:el.dataset.dkdsComponentIdentity,selector:'fixture',expectedRole:''})),
+ resolveComponent:el=>contrastRows.includes(el)?{id:el.dataset.dkdsComponentIdentity,target:el}:null,variantOf:el=>el===contrastRows[0]?'primary':'selected',componentContextOf:()=> 'standalone',nearestMaterialRole:()=> 'surface',nearestMaterialContext:()=>'',assign(){}
+},DKDSTheme:{preview:()=>({...Theme.resolveProfile(contrastProfile,contrastMode),mode:contrastMode})}};
+contrastSandbox.window=contrastSandbox;
+vm.runInNewContext(components,contrastSandbox);
+const safe=contrastSandbox.DKDSThemeComponentAppearance,policy=safe.contrastPolicy;
+const [action,tab]=contrastRows,applyContrast=()=>contrastRows.forEach(el=>safe.assign(el,{syncSemantic:false}));
+applyContrast();assert(!action.values.has('--dkui-component-toolbar-action-contrast-idle'),'legacy white fallback is not overridden');
+contrastProfile=darkProfile;applyContrast();
+assert.equal(action.values.get('--dkui-component-toolbar-action-contrast-idle'),'#18384d','Soft Relief bright fill keeps dark authored text');
+assert.equal(action.values.get('--dkui-component-toolbar-action-contrast-hover'),'#fff','bad dark text on dark hover fill gets white');
+assert.equal(action.values.get('--dkui-component-toolbar-action-contrast-active'),'#fff');
+assert.equal(action.values.get('--dkui-component-toolbar-action-contrast-selected'),'#000','low contrast white on bright fill gets black');
+assert.equal(tab.values.get('--dkui-component-tab-contrast-selected'),'#000','alpha fill is composited against the role surface');
+assert.equal(policy.chooseDarkForeground('hsl(210,30%,15%)','#f0f5f9',[[20,30,40,1]]),'hsl(210,30%,15%)');
+assert.equal(policy.chooseDarkForeground('rgba(255,255,255,.1)','#103050',[[20,30,40,1]]),'#fff');
+assert.equal(policy.chooseDarkForeground('#fff','url(unsafe)',[[20,30,40,1]]),'');
+assert.equal(policy.chooseDarkForeground('var(--unsafe)','#fff',[[20,30,40,1]]),'');
+contrastMode='light';applyContrast();assert(!action.values.has('--dkui-component-toolbar-action-contrast-idle'),'light mode removes derived dark token');
+assert(componentCss.includes('--dkds-ca-dark-contrast:var(--dkui-component-toolbar-action-contrast-idle,#fff)'));
+assert(componentCss.includes('--dkds-ca-dark-contrast:var(--dkui-component-tab-contrast-selected,#fff)'));
+console.log('Dark adaptive contrast preserves authored readable text; literal alpha and black/white fallback passed');

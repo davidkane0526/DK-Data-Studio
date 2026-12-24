@@ -83,7 +83,7 @@ body.dkds-modern-ui [data-dkds-unit-template="tabs-v2"][data-dkds-unit-variant="
 }
 
 body.dkds-modern-ui [data-dkds-component-identity="toolbarGroup"]{
-  --dkds-material-base:var(--dkui-component-toolbar-group-surface,var(--dkui-surface-soft));--dkds-material-border:var(--dkui-component-toolbar-group-border,var(--dkui-divider));--dkds-material-shadow:var(--dkui-component-toolbar-group-shadow,var(--dkui-shadow-1));color:var(--dkui-component-toolbar-group-text,var(--dkui-text))
+  --dkds-material-base:var(--dkui-component-toolbar-group-surface,var(--dkui-surface-soft));--dkds-material-border:var(--dkui-component-toolbar-group-border,var(--dkui-divider));--dkds-material-shadow:var(--dkui-component-toolbar-group-shadow,var(--dkui-shadow-1));--dkds-material-shadow-layer:var(--dkds-material-shadow);color:var(--dkui-component-toolbar-group-text,var(--dkui-text))
 }
 body.dkds-modern-ui [data-dkds-component-identity="toolbarGroup"]:not(:is(
   [data-dkds-material-role],.dkds-material-role-chrome,.dkds-material-role-sidebar,.dkds-material-role-surface,.dkds-material-role-elevated,.dkds-material-role-popover,.dkds-material-role-control,.dkds-material-role-floating,.dkds-surface,.dkds-surface-elevated,.dkds-floating-surface
@@ -370,25 +370,326 @@ body.dkds-modern-ui :where(.dkds-legend-item,.dkds-plot-legend-item)[data-dkds-c
   background:color-mix(in srgb,var(--dkui-selection-surface) 72%,transparent);border-color:transparent;box-shadow:none
 }
 
-body.dkds-modern-ui [data-dkds-component-identity="chip"]{border:1px solid var(--dkui-component-chip-border,transparent);border-radius:999px;background:var(--dkui-component-chip-surface,var(--dkui-surface-soft));color:var(--dkui-component-chip-text,var(--dkui-text-soft))}
-body.dkds-modern-ui [data-dkds-component-identity="chip"]:hover{background:var(--dkui-component-chip-surface-hover,var(--dkui-surface-hover));border-color:var(--dkui-component-chip-border-hover,var(--dkui-control-border))}
-body.dkds-modern-ui [data-dkds-component-identity="chip"]:is(.active,[aria-pressed="true"]){background:var(--dkui-component-chip-surface-active,var(--dkui-active-surface));color:var(--dkui-component-chip-text-active,var(--dkui-active-text));border-color:var(--dkui-component-chip-border-active,var(--dkui-selection-border))}
-body.dkds-modern-ui [data-dkds-component-identity="chip"]:is(.selected,[aria-selected="true"]){background:var(--dkui-component-chip-surface-selected,var(--dkui-selection-surface));color:var(--dkui-component-chip-text-selected,var(--dkui-selection-text));border-color:var(--dkui-component-chip-border-active,var(--dkui-selection-border))}
-body.dkds-modern-ui [data-dkds-component-identity="chip"][data-dkds-component-variant="success"]{background:var(--dkui-component-chip-variant-success-surface,var(--dkui-success-soft));color:var(--dkui-component-chip-variant-success-text,var(--dkui-success))}
-body.dkds-modern-ui [data-dkds-component-identity="chip"][data-dkds-component-variant="warning"]{background:var(--dkui-component-chip-variant-warning-surface,var(--dkui-warning-soft));color:var(--dkui-component-chip-variant-warning-text,var(--dkui-warning))}
-body.dkds-modern-ui [data-dkds-component-identity="chip"][data-dkds-component-variant="danger"]{background:var(--dkui-component-chip-variant-danger-surface,var(--dkui-danger-soft));color:var(--dkui-component-chip-variant-danger-text,var(--dkui-danger))}
-body.dkds-modern-ui [data-dkds-component-identity="chip"][data-dkds-component-variant="info"]{background:var(--dkui-component-chip-variant-info-surface,var(--dkui-info-soft));color:var(--dkui-component-chip-variant-info-text,var(--dkui-info))}
-body.dkds-modern-ui [data-dkds-component-identity="chip"][data-dkds-component-variant="quiet"]{background:var(--dkui-component-chip-variant-quiet-surface,transparent);color:var(--dkui-component-chip-variant-quiet-text,var(--dkui-text-soft));border-color:var(--dkui-component-chip-variant-quiet-border,transparent);box-shadow:none}
+/* Chip appearance: the semantic chip is the sole paint owner. */
+body.dkds-modern-ui [data-dkds-component-identity="chip"]{
+  --dkds-ca-chip-surface:var(--dkui-component-chip-surface,var(--dkui-surface-soft));
+  --dkds-ca-chip-surface-hover:var(--dkui-component-chip-surface-hover,var(--dkui-surface-hover));
+  --dkds-ca-chip-surface-active:var(--dkui-component-chip-surface-active,var(--dkui-active-surface));
+  --dkds-ca-chip-surface-selected:var(--dkui-component-chip-surface-selected,var(--dkui-selection-surface));
+  --dkds-ca-chip-text:var(--dkui-component-chip-text,var(--dkui-text-soft));
+  --dkds-ca-chip-text-active:var(--dkui-component-chip-text-active,var(--dkui-active-text));
+  --dkds-ca-chip-text-selected:var(--dkui-component-chip-text-selected,var(--dkui-selection-text));
+  --dkds-ca-chip-border:var(--dkui-component-chip-border,transparent);
+  --dkds-ca-chip-border-hover:var(--dkui-component-chip-border-hover,var(--dkui-control-border));
+  --dkds-ca-chip-border-active:var(--dkui-component-chip-border-active,var(--dkui-selection-border));
+  --dkds-ca-chip-indicator:var(--dkui-component-chip-indicator,var(--dkui-accent-alt));
+  --dkds-ca-chip-shadow:var(--dkui-component-chip-shadow,none);
+  --dkds-ca-chip-shadow-hover:var(--dkui-component-chip-shadow-hover,var(--dkds-ca-chip-shadow));
+  --dkds-ca-chip-shadow-active:var(--dkui-component-chip-shadow-active,var(--dkds-ca-chip-shadow));
+  --dkds-ca-chip-shadow-selected:var(--dkui-component-chip-shadow-selected,var(--dkds-ca-chip-shadow));
+  --dkds-ca-chip-radius:var(--dkui-component-chip-radius,999px);
+  border:1px solid var(--dkds-ca-chip-border);border-radius:var(--dkds-ca-chip-radius);background:var(--dkds-ca-chip-surface);color:var(--dkds-ca-chip-text);box-shadow:var(--dkds-ca-chip-shadow);
+}
+body.dkds-modern-ui [data-dkds-component-identity="chip"][data-dkds-component-variant="active"]{
+  --dkds-ca-chip-surface:var(--dkui-component-chip-variant-active-surface,var(--dkui-component-chip-surface-active,var(--dkui-active-surface)));
+  --dkds-ca-chip-text:var(--dkui-component-chip-variant-active-text,var(--dkui-component-chip-text-active,var(--dkui-active-text)));
+  --dkds-ca-chip-border:var(--dkui-component-chip-variant-active-border,var(--dkui-component-chip-border-active,var(--dkui-selection-border)));
+  --dkds-ca-chip-indicator:var(--dkui-component-chip-variant-active-indicator,var(--dkui-component-chip-indicator,var(--dkui-accent-alt)));
+  --dkds-ca-chip-radius:var(--dkui-component-chip-variant-active-radius,var(--dkui-component-chip-radius,999px));
+  --dkds-ca-chip-shadow:var(--dkui-component-chip-variant-active-shadow,var(--dkui-component-chip-shadow-active,var(--dkui-component-chip-shadow,none)));
+  --dkds-ca-chip-surface-hover:var(--dkui-component-chip-variant-active-surface-hover,var(--dkds-ca-chip-surface));
+  --dkds-ca-chip-shadow-hover:var(--dkui-component-chip-variant-active-shadow-hover,var(--dkui-component-chip-shadow-hover,var(--dkds-ca-chip-shadow)));
+  --dkds-ca-chip-surface-active:var(--dkui-component-chip-variant-active-surface-active,var(--dkds-ca-chip-surface));
+  --dkds-ca-chip-shadow-active:var(--dkui-component-chip-variant-active-shadow-active,var(--dkui-component-chip-shadow-active,var(--dkds-ca-chip-shadow)));
+  --dkds-ca-chip-surface-selected:var(--dkui-component-chip-variant-active-surface-selected,var(--dkds-ca-chip-surface));
+  --dkds-ca-chip-shadow-selected:var(--dkui-component-chip-variant-active-shadow-selected,var(--dkui-component-chip-shadow-selected,var(--dkds-ca-chip-shadow)));
+  --dkds-ca-chip-text-active:var(--dkui-component-chip-variant-active-text-active,var(--dkds-ca-chip-text));
+  --dkds-ca-chip-text-selected:var(--dkui-component-chip-variant-active-text-selected,var(--dkds-ca-chip-text));
+  --dkds-ca-chip-border-hover:var(--dkui-component-chip-variant-active-border-hover,var(--dkds-ca-chip-border));
+  --dkds-ca-chip-border-active:var(--dkui-component-chip-variant-active-border-active,var(--dkds-ca-chip-border));
+}
+body.dkds-modern-ui [data-dkds-component-identity="chip"][data-dkds-component-variant="selected"]{
+  --dkds-ca-chip-surface:var(--dkui-component-chip-variant-selected-surface,var(--dkui-component-chip-surface-selected,var(--dkui-selection-surface)));
+  --dkds-ca-chip-text:var(--dkui-component-chip-variant-selected-text,var(--dkui-component-chip-text-selected,var(--dkui-selection-text)));
+  --dkds-ca-chip-border:var(--dkui-component-chip-variant-selected-border,var(--dkui-component-chip-border-active,var(--dkui-selection-border)));
+  --dkds-ca-chip-indicator:var(--dkui-component-chip-variant-selected-indicator,var(--dkui-component-chip-indicator,var(--dkui-accent-alt)));
+  --dkds-ca-chip-radius:var(--dkui-component-chip-variant-selected-radius,var(--dkui-component-chip-radius,999px));
+  --dkds-ca-chip-shadow:var(--dkui-component-chip-variant-selected-shadow,var(--dkui-component-chip-shadow-selected,var(--dkui-component-chip-shadow,none)));
+  --dkds-ca-chip-surface-hover:var(--dkui-component-chip-variant-selected-surface-hover,var(--dkds-ca-chip-surface));
+  --dkds-ca-chip-shadow-hover:var(--dkui-component-chip-variant-selected-shadow-hover,var(--dkui-component-chip-shadow-hover,var(--dkds-ca-chip-shadow)));
+  --dkds-ca-chip-surface-active:var(--dkui-component-chip-variant-selected-surface-active,var(--dkds-ca-chip-surface));
+  --dkds-ca-chip-shadow-active:var(--dkui-component-chip-variant-selected-shadow-active,var(--dkui-component-chip-shadow-active,var(--dkds-ca-chip-shadow)));
+  --dkds-ca-chip-surface-selected:var(--dkui-component-chip-variant-selected-surface-selected,var(--dkds-ca-chip-surface));
+  --dkds-ca-chip-shadow-selected:var(--dkui-component-chip-variant-selected-shadow-selected,var(--dkui-component-chip-shadow-selected,var(--dkds-ca-chip-shadow)));
+  --dkds-ca-chip-text-active:var(--dkui-component-chip-variant-selected-text-active,var(--dkds-ca-chip-text));
+  --dkds-ca-chip-text-selected:var(--dkui-component-chip-variant-selected-text-selected,var(--dkds-ca-chip-text));
+  --dkds-ca-chip-border-hover:var(--dkui-component-chip-variant-selected-border-hover,var(--dkds-ca-chip-border));
+  --dkds-ca-chip-border-active:var(--dkui-component-chip-variant-selected-border-active,var(--dkds-ca-chip-border));
+}
+body.dkds-modern-ui [data-dkds-component-identity="chip"][data-dkds-component-variant="quiet"]{
+  --dkds-ca-chip-surface:var(--dkui-component-chip-variant-quiet-surface,transparent);
+  --dkds-ca-chip-text:var(--dkui-component-chip-variant-quiet-text,var(--dkui-text-soft));
+  --dkds-ca-chip-border:var(--dkui-component-chip-variant-quiet-border,transparent);
+  --dkds-ca-chip-indicator:var(--dkui-component-chip-variant-quiet-indicator,var(--dkui-component-chip-indicator,var(--dkui-accent-alt)));
+  --dkds-ca-chip-radius:var(--dkui-component-chip-variant-quiet-radius,var(--dkui-component-chip-radius,999px));
+  --dkds-ca-chip-shadow:var(--dkui-component-chip-variant-quiet-shadow,none);
+  --dkds-ca-chip-surface-hover:var(--dkui-component-chip-variant-quiet-surface-hover,var(--dkds-ca-chip-surface));
+  --dkds-ca-chip-shadow-hover:var(--dkui-component-chip-variant-quiet-shadow-hover,none);
+  --dkds-ca-chip-surface-active:var(--dkui-component-chip-variant-quiet-surface-active,var(--dkds-ca-chip-surface));
+  --dkds-ca-chip-shadow-active:var(--dkui-component-chip-variant-quiet-shadow-active,none);
+  --dkds-ca-chip-surface-selected:var(--dkui-component-chip-variant-quiet-surface-selected,var(--dkds-ca-chip-surface));
+  --dkds-ca-chip-shadow-selected:var(--dkui-component-chip-variant-quiet-shadow-selected,none);
+  --dkds-ca-chip-text-active:var(--dkui-component-chip-variant-quiet-text-active,var(--dkds-ca-chip-text));
+  --dkds-ca-chip-text-selected:var(--dkui-component-chip-variant-quiet-text-selected,var(--dkds-ca-chip-text));
+  --dkds-ca-chip-border-hover:var(--dkui-component-chip-variant-quiet-border-hover,var(--dkds-ca-chip-border));
+  --dkds-ca-chip-border-active:var(--dkui-component-chip-variant-quiet-border-active,var(--dkds-ca-chip-border));
+}
+body.dkds-modern-ui [data-dkds-component-identity="chip"][data-dkds-component-variant="success"]{
+  --dkds-ca-chip-surface:var(--dkui-component-chip-variant-success-surface,var(--dkui-success-soft));
+  --dkds-ca-chip-text:var(--dkui-component-chip-variant-success-text,var(--dkui-success));
+  --dkds-ca-chip-border:var(--dkui-component-chip-variant-success-border,var(--dkui-component-chip-border,transparent));
+  --dkds-ca-chip-indicator:var(--dkui-component-chip-variant-success-indicator,var(--dkui-component-chip-indicator,var(--dkui-accent-alt)));
+  --dkds-ca-chip-radius:var(--dkui-component-chip-variant-success-radius,var(--dkui-component-chip-radius,999px));
+  --dkds-ca-chip-shadow:var(--dkui-component-chip-variant-success-shadow,var(--dkui-component-chip-shadow,none));
+  --dkds-ca-chip-surface-hover:var(--dkui-component-chip-variant-success-surface-hover,var(--dkds-ca-chip-surface));
+  --dkds-ca-chip-shadow-hover:var(--dkui-component-chip-variant-success-shadow-hover,var(--dkui-component-chip-shadow-hover,var(--dkds-ca-chip-shadow)));
+  --dkds-ca-chip-surface-active:var(--dkui-component-chip-variant-success-surface-active,var(--dkds-ca-chip-surface));
+  --dkds-ca-chip-shadow-active:var(--dkui-component-chip-variant-success-shadow-active,var(--dkui-component-chip-shadow-active,var(--dkds-ca-chip-shadow)));
+  --dkds-ca-chip-surface-selected:var(--dkui-component-chip-variant-success-surface-selected,var(--dkds-ca-chip-surface));
+  --dkds-ca-chip-shadow-selected:var(--dkui-component-chip-variant-success-shadow-selected,var(--dkui-component-chip-shadow-selected,var(--dkds-ca-chip-shadow)));
+  --dkds-ca-chip-text-active:var(--dkui-component-chip-variant-success-text-active,var(--dkds-ca-chip-text));
+  --dkds-ca-chip-text-selected:var(--dkui-component-chip-variant-success-text-selected,var(--dkds-ca-chip-text));
+  --dkds-ca-chip-border-hover:var(--dkui-component-chip-variant-success-border-hover,var(--dkui-component-chip-variant-success-border,var(--dkui-component-chip-border-hover,var(--dkui-control-border))));
+  --dkds-ca-chip-border-active:var(--dkui-component-chip-variant-success-border-active,var(--dkui-component-chip-variant-success-border,var(--dkui-component-chip-border-active,var(--dkui-selection-border))));
+}
+body.dkds-modern-ui [data-dkds-component-identity="chip"][data-dkds-component-variant="warning"]{
+  --dkds-ca-chip-surface:var(--dkui-component-chip-variant-warning-surface,var(--dkui-warning-soft));
+  --dkds-ca-chip-text:var(--dkui-component-chip-variant-warning-text,var(--dkui-warning));
+  --dkds-ca-chip-border:var(--dkui-component-chip-variant-warning-border,var(--dkui-component-chip-border,transparent));
+  --dkds-ca-chip-indicator:var(--dkui-component-chip-variant-warning-indicator,var(--dkui-component-chip-indicator,var(--dkui-accent-alt)));
+  --dkds-ca-chip-radius:var(--dkui-component-chip-variant-warning-radius,var(--dkui-component-chip-radius,999px));
+  --dkds-ca-chip-shadow:var(--dkui-component-chip-variant-warning-shadow,var(--dkui-component-chip-shadow,none));
+  --dkds-ca-chip-surface-hover:var(--dkui-component-chip-variant-warning-surface-hover,var(--dkds-ca-chip-surface));
+  --dkds-ca-chip-shadow-hover:var(--dkui-component-chip-variant-warning-shadow-hover,var(--dkui-component-chip-shadow-hover,var(--dkds-ca-chip-shadow)));
+  --dkds-ca-chip-surface-active:var(--dkui-component-chip-variant-warning-surface-active,var(--dkds-ca-chip-surface));
+  --dkds-ca-chip-shadow-active:var(--dkui-component-chip-variant-warning-shadow-active,var(--dkui-component-chip-shadow-active,var(--dkds-ca-chip-shadow)));
+  --dkds-ca-chip-surface-selected:var(--dkui-component-chip-variant-warning-surface-selected,var(--dkds-ca-chip-surface));
+  --dkds-ca-chip-shadow-selected:var(--dkui-component-chip-variant-warning-shadow-selected,var(--dkui-component-chip-shadow-selected,var(--dkds-ca-chip-shadow)));
+  --dkds-ca-chip-text-active:var(--dkui-component-chip-variant-warning-text-active,var(--dkds-ca-chip-text));
+  --dkds-ca-chip-text-selected:var(--dkui-component-chip-variant-warning-text-selected,var(--dkds-ca-chip-text));
+  --dkds-ca-chip-border-hover:var(--dkui-component-chip-variant-warning-border-hover,var(--dkui-component-chip-variant-warning-border,var(--dkui-component-chip-border-hover,var(--dkui-control-border))));
+  --dkds-ca-chip-border-active:var(--dkui-component-chip-variant-warning-border-active,var(--dkui-component-chip-variant-warning-border,var(--dkui-component-chip-border-active,var(--dkui-selection-border))));
+}
+body.dkds-modern-ui [data-dkds-component-identity="chip"][data-dkds-component-variant="danger"]{
+  --dkds-ca-chip-surface:var(--dkui-component-chip-variant-danger-surface,var(--dkui-danger-soft));
+  --dkds-ca-chip-text:var(--dkui-component-chip-variant-danger-text,var(--dkui-danger));
+  --dkds-ca-chip-border:var(--dkui-component-chip-variant-danger-border,var(--dkui-component-chip-border,transparent));
+  --dkds-ca-chip-indicator:var(--dkui-component-chip-variant-danger-indicator,var(--dkui-component-chip-indicator,var(--dkui-accent-alt)));
+  --dkds-ca-chip-radius:var(--dkui-component-chip-variant-danger-radius,var(--dkui-component-chip-radius,999px));
+  --dkds-ca-chip-shadow:var(--dkui-component-chip-variant-danger-shadow,var(--dkui-component-chip-shadow,none));
+  --dkds-ca-chip-surface-hover:var(--dkui-component-chip-variant-danger-surface-hover,var(--dkds-ca-chip-surface));
+  --dkds-ca-chip-shadow-hover:var(--dkui-component-chip-variant-danger-shadow-hover,var(--dkui-component-chip-shadow-hover,var(--dkds-ca-chip-shadow)));
+  --dkds-ca-chip-surface-active:var(--dkui-component-chip-variant-danger-surface-active,var(--dkds-ca-chip-surface));
+  --dkds-ca-chip-shadow-active:var(--dkui-component-chip-variant-danger-shadow-active,var(--dkui-component-chip-shadow-active,var(--dkds-ca-chip-shadow)));
+  --dkds-ca-chip-surface-selected:var(--dkui-component-chip-variant-danger-surface-selected,var(--dkds-ca-chip-surface));
+  --dkds-ca-chip-shadow-selected:var(--dkui-component-chip-variant-danger-shadow-selected,var(--dkui-component-chip-shadow-selected,var(--dkds-ca-chip-shadow)));
+  --dkds-ca-chip-text-active:var(--dkui-component-chip-variant-danger-text-active,var(--dkds-ca-chip-text));
+  --dkds-ca-chip-text-selected:var(--dkui-component-chip-variant-danger-text-selected,var(--dkds-ca-chip-text));
+  --dkds-ca-chip-border-hover:var(--dkui-component-chip-variant-danger-border-hover,var(--dkui-component-chip-variant-danger-border,var(--dkui-component-chip-border-hover,var(--dkui-control-border))));
+  --dkds-ca-chip-border-active:var(--dkui-component-chip-variant-danger-border-active,var(--dkui-component-chip-variant-danger-border,var(--dkui-component-chip-border-active,var(--dkui-selection-border))));
+}
+body.dkds-modern-ui [data-dkds-component-identity="chip"][data-dkds-component-variant="info"]{
+  --dkds-ca-chip-surface:var(--dkui-component-chip-variant-info-surface,var(--dkui-info-soft));
+  --dkds-ca-chip-text:var(--dkui-component-chip-variant-info-text,var(--dkui-info));
+  --dkds-ca-chip-border:var(--dkui-component-chip-variant-info-border,var(--dkui-component-chip-border,transparent));
+  --dkds-ca-chip-indicator:var(--dkui-component-chip-variant-info-indicator,var(--dkui-component-chip-indicator,var(--dkui-accent-alt)));
+  --dkds-ca-chip-radius:var(--dkui-component-chip-variant-info-radius,var(--dkui-component-chip-radius,999px));
+  --dkds-ca-chip-shadow:var(--dkui-component-chip-variant-info-shadow,var(--dkui-component-chip-shadow,none));
+  --dkds-ca-chip-surface-hover:var(--dkui-component-chip-variant-info-surface-hover,var(--dkds-ca-chip-surface));
+  --dkds-ca-chip-shadow-hover:var(--dkui-component-chip-variant-info-shadow-hover,var(--dkui-component-chip-shadow-hover,var(--dkds-ca-chip-shadow)));
+  --dkds-ca-chip-surface-active:var(--dkui-component-chip-variant-info-surface-active,var(--dkds-ca-chip-surface));
+  --dkds-ca-chip-shadow-active:var(--dkui-component-chip-variant-info-shadow-active,var(--dkui-component-chip-shadow-active,var(--dkds-ca-chip-shadow)));
+  --dkds-ca-chip-surface-selected:var(--dkui-component-chip-variant-info-surface-selected,var(--dkds-ca-chip-surface));
+  --dkds-ca-chip-shadow-selected:var(--dkui-component-chip-variant-info-shadow-selected,var(--dkui-component-chip-shadow-selected,var(--dkds-ca-chip-shadow)));
+  --dkds-ca-chip-text-active:var(--dkui-component-chip-variant-info-text-active,var(--dkds-ca-chip-text));
+  --dkds-ca-chip-text-selected:var(--dkui-component-chip-variant-info-text-selected,var(--dkds-ca-chip-text));
+  --dkds-ca-chip-border-hover:var(--dkui-component-chip-variant-info-border-hover,var(--dkui-component-chip-variant-info-border,var(--dkui-component-chip-border-hover,var(--dkui-control-border))));
+  --dkds-ca-chip-border-active:var(--dkui-component-chip-variant-info-border-active,var(--dkui-component-chip-variant-info-border,var(--dkui-component-chip-border-active,var(--dkui-selection-border))));
+}
+body.dkds-modern-ui [data-dkds-component-identity="chip"]:hover{background:var(--dkds-ca-chip-surface-hover);border-color:var(--dkds-ca-chip-border-hover);box-shadow:var(--dkds-ca-chip-shadow-hover)}
+body.dkds-modern-ui [data-dkds-component-identity="chip"]:is(.active,[aria-pressed="true"]){background:var(--dkds-ca-chip-surface-active);color:var(--dkds-ca-chip-text-active);border-color:var(--dkds-ca-chip-border-active);box-shadow:var(--dkds-ca-chip-shadow-active)}
+body.dkds-modern-ui [data-dkds-component-identity="chip"]:is(.selected,[aria-selected="true"]){background:var(--dkds-ca-chip-surface-selected);color:var(--dkds-ca-chip-text-selected);border-color:var(--dkds-ca-chip-border-active);box-shadow:var(--dkds-ca-chip-shadow-selected)}
+body.dkds-modern-ui [data-dkds-component-identity="chip"]:focus-visible{outline:2px solid var(--dkds-ca-chip-indicator);outline-offset:1px}
 
-body.dkds-modern-ui [data-dkds-component-identity="statusBar"]{--dkds-material-base:var(--dkui-component-status-bar-surface,var(--dkui-role-chrome-surface,var(--dkui-surface-elevated)));--dkds-material-border:var(--dkui-component-status-bar-border,var(--dkui-role-chrome-border,var(--dkui-divider)));color:var(--dkui-component-status-bar-text,var(--dkui-role-chrome-text,var(--dkui-text)))}
-body.dkds-modern-ui [data-dkds-component-identity="floatingChrome"]{--dkds-material-base:var(--dkui-component-floating-chrome-surface,var(--dkui-role-floating-surface,var(--dkui-surface-elevated)));--dkds-material-border:var(--dkui-component-floating-chrome-border,var(--dkui-role-floating-border,var(--dkui-divider)));color:var(--dkui-component-floating-chrome-text,var(--dkui-role-floating-text,var(--dkui-text)))}
-body.dkds-modern-ui [data-dkds-component-identity="floatingChrome"]{box-shadow:0 0 var(--dkui-effect-glow-radius,0px) color-mix(in srgb,var(--dkui-effect-accent-glow,transparent) var(--dkui-effect-glow-intensity,0%),transparent)}
+/* Chrome remains one material surface. Optional component relief never creates a child surface. */
+body.dkds-modern-ui [data-dkds-component-identity="statusBar"]{
+  --dkds-ca-status-bar-surface:var(--dkui-component-status-bar-surface,var(--dkui-role-chrome-surface,var(--dkui-surface-elevated)));
+  --dkds-ca-status-bar-border:var(--dkui-component-status-bar-border,var(--dkui-role-chrome-border,var(--dkui-divider)));
+  --dkds-ca-status-bar-text:var(--dkui-component-status-bar-text,var(--dkui-role-chrome-text,var(--dkui-text)));
+  --dkds-ca-status-bar-radius:var(--dkui-component-status-bar-radius,var(--dkds-material-radius,var(--dkui-radius)));
+  --dkds-ca-status-bar-shadow:var(--dkui-component-status-bar-shadow,var(--dkds-material-shadow,var(--dkui-shadow-1)));
+  --dkds-ca-status-bar-indicator:var(--dkui-component-status-bar-indicator,var(--dkui-accent));
+  --dkds-ca-status-bar-surface-hover:var(--dkui-component-status-bar-surface-hover,var(--dkds-ca-status-bar-surface));
+  --dkds-ca-status-bar-surface-active:var(--dkui-component-status-bar-surface-active,var(--dkds-ca-status-bar-surface));
+  --dkds-ca-status-bar-surface-selected:var(--dkui-component-status-bar-surface-selected,var(--dkds-ca-status-bar-surface));
+  --dkds-ca-status-bar-border-hover:var(--dkui-component-status-bar-border-hover,var(--dkds-ca-status-bar-border));
+  --dkds-ca-status-bar-border-active:var(--dkui-component-status-bar-border-active,var(--dkds-ca-status-bar-border));
+  --dkds-ca-status-bar-text-active:var(--dkui-component-status-bar-text-active,var(--dkds-ca-status-bar-text));
+  --dkds-ca-status-bar-text-selected:var(--dkui-component-status-bar-text-selected,var(--dkds-ca-status-bar-text));
+  --dkds-ca-status-bar-shadow-hover:var(--dkui-component-status-bar-shadow-hover,var(--dkds-ca-status-bar-shadow));
+  --dkds-ca-status-bar-shadow-active:var(--dkui-component-status-bar-shadow-active,var(--dkds-ca-status-bar-shadow));
+  --dkds-ca-status-bar-shadow-selected:var(--dkui-component-status-bar-shadow-selected,var(--dkds-ca-status-bar-shadow));
+  --dkds-material-base:var(--dkds-ca-status-bar-surface);--dkds-material-border:var(--dkds-ca-status-bar-border);color:var(--dkds-ca-status-bar-text);
+}
+body.dkds-modern-ui [data-dkds-component-identity="statusBar"][data-dkds-component-variant="quiet"]{
+  --dkds-ca-status-bar-surface:var(--dkui-component-status-bar-variant-quiet-surface,var(--dkui-component-status-bar-surface,var(--dkui-role-chrome-surface,var(--dkui-surface-elevated))));
+  --dkds-ca-status-bar-border:var(--dkui-component-status-bar-variant-quiet-border,var(--dkui-component-status-bar-border,var(--dkui-role-chrome-border,var(--dkui-divider))));
+  --dkds-ca-status-bar-text:var(--dkui-component-status-bar-variant-quiet-text,var(--dkui-component-status-bar-text,var(--dkui-role-chrome-text,var(--dkui-text))));
+  --dkds-ca-status-bar-radius:var(--dkui-component-status-bar-variant-quiet-radius,var(--dkui-component-status-bar-radius,var(--dkds-material-radius,var(--dkui-radius))));
+  --dkds-ca-status-bar-shadow:var(--dkui-component-status-bar-variant-quiet-shadow,var(--dkui-component-status-bar-shadow,var(--dkds-material-shadow,var(--dkui-shadow-1))));
+  --dkds-ca-status-bar-indicator:var(--dkui-component-status-bar-variant-quiet-indicator,var(--dkui-component-status-bar-indicator,var(--dkui-accent)));
+  --dkds-ca-status-bar-surface-hover:var(--dkui-component-status-bar-variant-quiet-surface-hover,var(--dkui-component-status-bar-surface-hover,var(--dkds-ca-status-bar-surface)));
+  --dkds-ca-status-bar-surface-active:var(--dkui-component-status-bar-variant-quiet-surface-active,var(--dkui-component-status-bar-surface-active,var(--dkds-ca-status-bar-surface)));
+  --dkds-ca-status-bar-surface-selected:var(--dkui-component-status-bar-variant-quiet-surface-selected,var(--dkui-component-status-bar-surface-selected,var(--dkds-ca-status-bar-surface)));
+  --dkds-ca-status-bar-border-hover:var(--dkui-component-status-bar-variant-quiet-border-hover,var(--dkui-component-status-bar-border-hover,var(--dkds-ca-status-bar-border)));
+  --dkds-ca-status-bar-border-active:var(--dkui-component-status-bar-variant-quiet-border-active,var(--dkui-component-status-bar-border-active,var(--dkds-ca-status-bar-border)));
+  --dkds-ca-status-bar-text-active:var(--dkui-component-status-bar-variant-quiet-text-active,var(--dkui-component-status-bar-text-active,var(--dkds-ca-status-bar-text)));
+  --dkds-ca-status-bar-text-selected:var(--dkui-component-status-bar-variant-quiet-text-selected,var(--dkui-component-status-bar-text-selected,var(--dkds-ca-status-bar-text)));
+  --dkds-ca-status-bar-shadow-hover:var(--dkui-component-status-bar-variant-quiet-shadow-hover,var(--dkui-component-status-bar-shadow-hover,var(--dkds-ca-status-bar-shadow)));
+  --dkds-ca-status-bar-shadow-active:var(--dkui-component-status-bar-variant-quiet-shadow-active,var(--dkui-component-status-bar-shadow-active,var(--dkds-ca-status-bar-shadow)));
+  --dkds-ca-status-bar-shadow-selected:var(--dkui-component-status-bar-variant-quiet-shadow-selected,var(--dkui-component-status-bar-shadow-selected,var(--dkds-ca-status-bar-shadow)));
+}
+body.dkds-modern-ui [data-dkds-component-identity="statusBar"][data-dkds-component-depth="true"]{box-shadow:var(--dkds-ca-status-bar-shadow)}
+body.dkds-modern-ui [data-dkds-component-identity="statusBar"][data-dkds-component-radius="true"]{border-radius:var(--dkds-ca-status-bar-radius)}
+body.dkds-modern-ui [data-dkds-component-identity="statusBar"][data-dkds-component-state-paint~="hover"]:hover{--dkds-material-base:var(--dkds-ca-status-bar-surface-hover);--dkds-material-border:var(--dkds-ca-status-bar-border-hover);color:var(--dkds-ca-status-bar-text)}
+body.dkds-modern-ui [data-dkds-component-identity="statusBar"][data-dkds-component-depth-states~="hover"]:hover{box-shadow:var(--dkds-ca-status-bar-shadow-hover)}
+body.dkds-modern-ui [data-dkds-component-identity="statusBar"][data-dkds-component-state-paint~="active"]:is(.active,[aria-pressed="true"]){--dkds-material-base:var(--dkds-ca-status-bar-surface-active);--dkds-material-border:var(--dkds-ca-status-bar-border-active);color:var(--dkds-ca-status-bar-text-active)}
+body.dkds-modern-ui [data-dkds-component-identity="statusBar"][data-dkds-component-depth-states~="active"]:is(.active,[aria-pressed="true"]){box-shadow:var(--dkds-ca-status-bar-shadow-active)}
+body.dkds-modern-ui [data-dkds-component-identity="statusBar"][data-dkds-component-state-paint~="selected"]:is(.selected,[aria-selected="true"]){--dkds-material-base:var(--dkds-ca-status-bar-surface-selected);--dkds-material-border:var(--dkds-ca-status-bar-border-active);color:var(--dkds-ca-status-bar-text-selected)}
+body.dkds-modern-ui [data-dkds-component-identity="statusBar"][data-dkds-component-depth-states~="selected"]:is(.selected,[aria-selected="true"]){box-shadow:var(--dkds-ca-status-bar-shadow-selected)}
+body.dkds-modern-ui [data-dkds-component-identity="statusBar"]:focus-visible{outline:2px solid var(--dkds-ca-status-bar-indicator);outline-offset:-2px}
+body.dkds-modern-ui [data-dkds-component-identity="floatingChrome"]{
+  --dkds-ca-floating-chrome-surface:var(--dkui-component-floating-chrome-surface,var(--dkui-role-floating-surface,var(--dkui-surface-elevated)));
+  --dkds-ca-floating-chrome-border:var(--dkui-component-floating-chrome-border,var(--dkui-role-floating-border,var(--dkui-divider)));
+  --dkds-ca-floating-chrome-text:var(--dkui-component-floating-chrome-text,var(--dkui-role-floating-text,var(--dkui-text)));
+  --dkds-ca-floating-chrome-radius:var(--dkui-component-floating-chrome-radius,var(--dkds-material-radius,var(--dkui-radius)));
+  --dkds-ca-floating-chrome-shadow:var(--dkui-component-floating-chrome-shadow,var(--dkui-role-floating-shadow,0 0 var(--dkui-effect-glow-radius,0px) color-mix(in srgb,var(--dkui-effect-accent-glow,transparent) var(--dkui-effect-glow-intensity,0%),transparent)));
+  --dkds-ca-floating-chrome-indicator:var(--dkui-component-floating-chrome-indicator,var(--dkui-accent));
+  --dkds-ca-floating-chrome-surface-hover:var(--dkui-component-floating-chrome-surface-hover,var(--dkds-ca-floating-chrome-surface));
+  --dkds-ca-floating-chrome-surface-active:var(--dkui-component-floating-chrome-surface-active,var(--dkds-ca-floating-chrome-surface));
+  --dkds-ca-floating-chrome-surface-selected:var(--dkui-component-floating-chrome-surface-selected,var(--dkds-ca-floating-chrome-surface));
+  --dkds-ca-floating-chrome-border-hover:var(--dkui-component-floating-chrome-border-hover,var(--dkds-ca-floating-chrome-border));
+  --dkds-ca-floating-chrome-border-active:var(--dkui-component-floating-chrome-border-active,var(--dkds-ca-floating-chrome-border));
+  --dkds-ca-floating-chrome-text-active:var(--dkui-component-floating-chrome-text-active,var(--dkds-ca-floating-chrome-text));
+  --dkds-ca-floating-chrome-text-selected:var(--dkui-component-floating-chrome-text-selected,var(--dkds-ca-floating-chrome-text));
+  --dkds-ca-floating-chrome-shadow-hover:var(--dkui-component-floating-chrome-shadow-hover,var(--dkds-ca-floating-chrome-shadow));
+  --dkds-ca-floating-chrome-shadow-active:var(--dkui-component-floating-chrome-shadow-active,var(--dkds-ca-floating-chrome-shadow));
+  --dkds-ca-floating-chrome-shadow-selected:var(--dkui-component-floating-chrome-shadow-selected,var(--dkds-ca-floating-chrome-shadow));
+  --dkds-material-base:var(--dkds-ca-floating-chrome-surface);--dkds-material-border:var(--dkds-ca-floating-chrome-border);color:var(--dkds-ca-floating-chrome-text);box-shadow:var(--dkds-ca-floating-chrome-shadow);
+}
+body.dkds-modern-ui [data-dkds-component-identity="floatingChrome"][data-dkds-component-variant="active"]{
+  --dkds-ca-floating-chrome-surface:var(--dkui-component-floating-chrome-variant-active-surface,var(--dkui-component-floating-chrome-surface,var(--dkui-role-floating-surface,var(--dkui-surface-elevated))));
+  --dkds-ca-floating-chrome-border:var(--dkui-component-floating-chrome-variant-active-border,var(--dkui-component-floating-chrome-border,var(--dkui-role-floating-border,var(--dkui-divider))));
+  --dkds-ca-floating-chrome-text:var(--dkui-component-floating-chrome-variant-active-text,var(--dkui-component-floating-chrome-text,var(--dkui-role-floating-text,var(--dkui-text))));
+  --dkds-ca-floating-chrome-radius:var(--dkui-component-floating-chrome-variant-active-radius,var(--dkui-component-floating-chrome-radius,var(--dkds-material-radius,var(--dkui-radius))));
+  --dkds-ca-floating-chrome-shadow:var(--dkui-component-floating-chrome-variant-active-shadow,var(--dkui-component-floating-chrome-shadow,var(--dkui-role-floating-shadow,0 0 var(--dkui-effect-glow-radius,0px) color-mix(in srgb,var(--dkui-effect-accent-glow,transparent) var(--dkui-effect-glow-intensity,0%),transparent))));
+  --dkds-ca-floating-chrome-indicator:var(--dkui-component-floating-chrome-variant-active-indicator,var(--dkui-component-floating-chrome-indicator,var(--dkui-accent)));
+  --dkds-ca-floating-chrome-surface-hover:var(--dkui-component-floating-chrome-variant-active-surface-hover,var(--dkui-component-floating-chrome-surface-hover,var(--dkds-ca-floating-chrome-surface)));
+  --dkds-ca-floating-chrome-surface-active:var(--dkui-component-floating-chrome-variant-active-surface-active,var(--dkui-component-floating-chrome-surface-active,var(--dkds-ca-floating-chrome-surface)));
+  --dkds-ca-floating-chrome-surface-selected:var(--dkui-component-floating-chrome-variant-active-surface-selected,var(--dkui-component-floating-chrome-surface-selected,var(--dkds-ca-floating-chrome-surface)));
+  --dkds-ca-floating-chrome-border-hover:var(--dkui-component-floating-chrome-variant-active-border-hover,var(--dkui-component-floating-chrome-border-hover,var(--dkds-ca-floating-chrome-border)));
+  --dkds-ca-floating-chrome-border-active:var(--dkui-component-floating-chrome-variant-active-border-active,var(--dkui-component-floating-chrome-border-active,var(--dkds-ca-floating-chrome-border)));
+  --dkds-ca-floating-chrome-text-active:var(--dkui-component-floating-chrome-variant-active-text-active,var(--dkui-component-floating-chrome-text-active,var(--dkds-ca-floating-chrome-text)));
+  --dkds-ca-floating-chrome-text-selected:var(--dkui-component-floating-chrome-variant-active-text-selected,var(--dkui-component-floating-chrome-text-selected,var(--dkds-ca-floating-chrome-text)));
+  --dkds-ca-floating-chrome-shadow-hover:var(--dkui-component-floating-chrome-variant-active-shadow-hover,var(--dkui-component-floating-chrome-shadow-hover,var(--dkds-ca-floating-chrome-shadow)));
+  --dkds-ca-floating-chrome-shadow-active:var(--dkui-component-floating-chrome-variant-active-shadow-active,var(--dkui-component-floating-chrome-shadow-active,var(--dkds-ca-floating-chrome-shadow)));
+  --dkds-ca-floating-chrome-shadow-selected:var(--dkui-component-floating-chrome-variant-active-shadow-selected,var(--dkui-component-floating-chrome-shadow-selected,var(--dkds-ca-floating-chrome-shadow)));
+}
+body.dkds-modern-ui [data-dkds-component-identity="floatingChrome"][data-dkds-component-variant="quiet"]{
+  --dkds-ca-floating-chrome-surface:var(--dkui-component-floating-chrome-variant-quiet-surface,var(--dkui-component-floating-chrome-surface,var(--dkui-role-floating-surface,var(--dkui-surface-elevated))));
+  --dkds-ca-floating-chrome-border:var(--dkui-component-floating-chrome-variant-quiet-border,var(--dkui-component-floating-chrome-border,var(--dkui-role-floating-border,var(--dkui-divider))));
+  --dkds-ca-floating-chrome-text:var(--dkui-component-floating-chrome-variant-quiet-text,var(--dkui-component-floating-chrome-text,var(--dkui-role-floating-text,var(--dkui-text))));
+  --dkds-ca-floating-chrome-radius:var(--dkui-component-floating-chrome-variant-quiet-radius,var(--dkui-component-floating-chrome-radius,var(--dkds-material-radius,var(--dkui-radius))));
+  --dkds-ca-floating-chrome-shadow:var(--dkui-component-floating-chrome-variant-quiet-shadow,var(--dkui-component-floating-chrome-shadow,var(--dkui-role-floating-shadow,0 0 var(--dkui-effect-glow-radius,0px) color-mix(in srgb,var(--dkui-effect-accent-glow,transparent) var(--dkui-effect-glow-intensity,0%),transparent))));
+  --dkds-ca-floating-chrome-indicator:var(--dkui-component-floating-chrome-variant-quiet-indicator,var(--dkui-component-floating-chrome-indicator,var(--dkui-accent)));
+  --dkds-ca-floating-chrome-surface-hover:var(--dkui-component-floating-chrome-variant-quiet-surface-hover,var(--dkui-component-floating-chrome-surface-hover,var(--dkds-ca-floating-chrome-surface)));
+  --dkds-ca-floating-chrome-surface-active:var(--dkui-component-floating-chrome-variant-quiet-surface-active,var(--dkui-component-floating-chrome-surface-active,var(--dkds-ca-floating-chrome-surface)));
+  --dkds-ca-floating-chrome-surface-selected:var(--dkui-component-floating-chrome-variant-quiet-surface-selected,var(--dkui-component-floating-chrome-surface-selected,var(--dkds-ca-floating-chrome-surface)));
+  --dkds-ca-floating-chrome-border-hover:var(--dkui-component-floating-chrome-variant-quiet-border-hover,var(--dkui-component-floating-chrome-border-hover,var(--dkds-ca-floating-chrome-border)));
+  --dkds-ca-floating-chrome-border-active:var(--dkui-component-floating-chrome-variant-quiet-border-active,var(--dkui-component-floating-chrome-border-active,var(--dkds-ca-floating-chrome-border)));
+  --dkds-ca-floating-chrome-text-active:var(--dkui-component-floating-chrome-variant-quiet-text-active,var(--dkui-component-floating-chrome-text-active,var(--dkds-ca-floating-chrome-text)));
+  --dkds-ca-floating-chrome-text-selected:var(--dkui-component-floating-chrome-variant-quiet-text-selected,var(--dkui-component-floating-chrome-text-selected,var(--dkds-ca-floating-chrome-text)));
+  --dkds-ca-floating-chrome-shadow-hover:var(--dkui-component-floating-chrome-variant-quiet-shadow-hover,var(--dkui-component-floating-chrome-shadow-hover,var(--dkds-ca-floating-chrome-shadow)));
+  --dkds-ca-floating-chrome-shadow-active:var(--dkui-component-floating-chrome-variant-quiet-shadow-active,var(--dkui-component-floating-chrome-shadow-active,var(--dkds-ca-floating-chrome-shadow)));
+  --dkds-ca-floating-chrome-shadow-selected:var(--dkui-component-floating-chrome-variant-quiet-shadow-selected,var(--dkui-component-floating-chrome-shadow-selected,var(--dkds-ca-floating-chrome-shadow)));
+}
+body.dkds-modern-ui [data-dkds-component-identity="floatingChrome"][data-dkds-component-radius="true"]{border-radius:var(--dkds-ca-floating-chrome-radius)}
+body.dkds-modern-ui [data-dkds-component-identity="floatingChrome"][data-dkds-component-state-paint~="hover"]:hover{--dkds-material-base:var(--dkds-ca-floating-chrome-surface-hover);--dkds-material-border:var(--dkds-ca-floating-chrome-border-hover);color:var(--dkds-ca-floating-chrome-text)}
+body.dkds-modern-ui [data-dkds-component-identity="floatingChrome"][data-dkds-component-depth-states~="hover"]:hover{box-shadow:var(--dkds-ca-floating-chrome-shadow-hover)}
+body.dkds-modern-ui [data-dkds-component-identity="floatingChrome"][data-dkds-component-state-paint~="active"]:is(.active,[aria-pressed="true"]){--dkds-material-base:var(--dkds-ca-floating-chrome-surface-active);--dkds-material-border:var(--dkds-ca-floating-chrome-border-active);color:var(--dkds-ca-floating-chrome-text-active)}
+body.dkds-modern-ui [data-dkds-component-identity="floatingChrome"][data-dkds-component-depth-states~="active"]:is(.active,[aria-pressed="true"]){box-shadow:var(--dkds-ca-floating-chrome-shadow-active)}
+body.dkds-modern-ui [data-dkds-component-identity="floatingChrome"][data-dkds-component-state-paint~="selected"]:is(.selected,[aria-selected="true"]){--dkds-material-base:var(--dkds-ca-floating-chrome-surface-selected);--dkds-material-border:var(--dkds-ca-floating-chrome-border-active);color:var(--dkds-ca-floating-chrome-text-selected)}
+body.dkds-modern-ui [data-dkds-component-identity="floatingChrome"][data-dkds-component-depth-states~="selected"]:is(.selected,[aria-selected="true"]){box-shadow:var(--dkds-ca-floating-chrome-shadow-selected)}
+body.dkds-modern-ui [data-dkds-component-identity="floatingChrome"]:focus-visible{outline:2px solid var(--dkds-ca-floating-chrome-indicator);outline-offset:-2px}
 
-body.dkds-modern-ui [data-dkds-component-identity="field"]{box-sizing:border-box;background:var(--dkui-component-field-surface,var(--dkui-control-bg));background-image:none;color:var(--dkui-component-field-text,var(--dkui-text));border:1px solid var(--dkui-component-field-border,var(--dkui-control-border));border-radius:var(--dkui-component-field-radius,7px);box-shadow:none}
+/* Optional TreeRow paint: the existing SDK row wrapper owns a single
+   silhouette; the item and inline action geometry/behavior stay unchanged. */
+body.dkds-modern-ui [data-dkds-component-identity="treeRow"][data-dkds-tree-row-appearance="true"]{
+  background:var(--dkui-component-tree-row-surface,transparent);
+  color:var(--dkui-component-tree-row-text,var(--dkui-text));
+  border-radius:var(--dkui-component-tree-row-radius,var(--dkui-radius));
+  outline:1px solid var(--dkui-component-tree-row-border,transparent);outline-offset:-1px;
+  box-shadow:var(--dkui-component-tree-row-shadow,none)
+}
+body.dkds-modern-ui [data-dkds-component-identity="treeRow"][data-dkds-tree-row-appearance="true"]:hover{
+  background:var(--dkui-component-tree-row-surface-hover,var(--dkui-control-hover));
+  outline-color:var(--dkui-component-tree-row-border-hover,transparent);
+  box-shadow:var(--dkui-component-tree-row-shadow-hover,var(--dkui-component-tree-row-shadow,none))
+}
+body.dkds-modern-ui [data-dkds-component-identity="treeRow"][data-dkds-tree-row-appearance="true"]:is([data-dkds-component-variant="quiet"]){
+  background:var(--dkui-component-tree-row-variant-quiet-surface,var(--dkui-component-tree-row-surface,transparent));
+  color:var(--dkui-component-tree-row-variant-quiet-text,var(--dkui-component-tree-row-text,var(--dkui-text)));
+  outline-color:var(--dkui-component-tree-row-variant-quiet-border,var(--dkui-component-tree-row-border,transparent));
+  box-shadow:var(--dkui-component-tree-row-variant-quiet-shadow,var(--dkui-component-tree-row-shadow,none));
+  border-radius:var(--dkui-component-tree-row-variant-quiet-radius,var(--dkui-component-tree-row-radius,var(--dkui-radius)))
+}
+body.dkds-modern-ui [data-dkds-component-identity="treeRow"][data-dkds-tree-row-appearance="true"]:is(:is(.active,[aria-pressed="true"],[data-state="active"],[data-selected="true"]),:has(>.dkds-list>.dkds-list-item:is(.active,[aria-pressed="true"],[data-state="active"],[data-selected="true"]))){
+  background:var(--dkui-component-tree-row-variant-active-surface,var(--dkui-component-tree-row-surface-active,var(--dkui-active-surface)));
+  color:var(--dkui-component-tree-row-variant-active-text,var(--dkui-component-tree-row-text-active,var(--dkui-active-text)));
+  outline-color:var(--dkui-component-tree-row-variant-active-border,var(--dkui-component-tree-row-border-active,var(--dkui-selection-border)));
+  box-shadow:var(--dkui-component-tree-row-variant-active-shadow,var(--dkui-component-tree-row-shadow-active,var(--dkui-component-tree-row-shadow,none)));
+  border-radius:var(--dkui-component-tree-row-variant-active-radius,var(--dkui-component-tree-row-radius,var(--dkui-radius)))
+}
+body.dkds-modern-ui [data-dkds-component-identity="treeRow"][data-dkds-tree-row-appearance="true"]:is(:is(.selected,[aria-selected="true"],[aria-checked="true"]),:has(>.dkds-list>.dkds-list-item:is(.selected,[aria-selected="true"],[aria-checked="true"]))){
+  background:var(--dkui-component-tree-row-variant-selected-surface,var(--dkui-component-tree-row-surface-selected,var(--dkui-selection-surface)));
+  color:var(--dkui-component-tree-row-variant-selected-text,var(--dkui-component-tree-row-text-selected,var(--dkui-selection-text)));
+  outline-color:var(--dkui-component-tree-row-variant-selected-border,var(--dkui-component-tree-row-border-active,var(--dkui-selection-border)));
+  box-shadow:var(--dkui-component-tree-row-variant-selected-shadow,var(--dkui-component-tree-row-shadow-selected,var(--dkui-component-tree-row-shadow,none)));
+  border-radius:var(--dkui-component-tree-row-variant-selected-radius,var(--dkui-component-tree-row-radius,var(--dkui-radius)))
+}
+/* Transparent content, including selected/hover state, never paints a second
+   row. Inline run/view/more controls remain their own ToolbarAction owner. */
+body.dkds-modern-ui [data-dkds-component-identity="treeRow"][data-dkds-tree-row-appearance="true"]>.dkds-list>.dkds-list-item,
+body.dkds-modern-ui [data-dkds-component-identity="treeRow"][data-dkds-tree-row-appearance="true"]>.dkds-list>.dkds-list-item:is(:hover,:active,:focus-visible,.active,.selected,[aria-pressed="true"],[aria-selected="true"],[aria-checked="true"],[data-state="active"],[data-selected="true"]){
+  background:transparent;border-color:transparent;border-radius:0;box-shadow:none;color:inherit;-webkit-text-fill-color:currentColor
+}
+body.dkds-modern-ui [data-dkds-component-identity="treeRow"][data-dkds-tree-row-appearance="true"]:has(>.dkds-list>.dkds-list-item:focus-visible){
+  outline:2px solid var(--dkui-component-tree-row-indicator,var(--dkui-accent));outline-offset:-2px
+}
+body.dkds-modern-ui [data-dkds-component-identity="treeRow"][data-dkds-tree-row-appearance="true"]>.dkds-list>.dkds-list-item:focus-visible{outline:none}
+
+/* Field depth belongs to semantic appearance. A color-valued indicator is
+   a keyboard outline, not a replacement for the declared field shadow. */
+body.dkds-modern-ui [data-dkds-component-identity="field"]{box-sizing:border-box;background:var(--dkui-component-field-surface,var(--dkui-control-bg));background-image:none;color:var(--dkui-component-field-text,var(--dkui-text));border:1px solid var(--dkui-component-field-border,var(--dkui-control-border));border-radius:var(--dkui-component-field-radius,7px);box-shadow:var(--dkui-component-field-shadow,none)}
+body.dkds-modern-ui [data-dkds-component-identity="field"]:hover:not(:disabled){background:var(--dkui-component-field-surface-hover,var(--dkui-control-hover));border-color:var(--dkui-component-field-border-hover,var(--dkui-control-border-hover));box-shadow:var(--dkui-component-field-shadow-hover,var(--dkui-component-field-shadow,none))}
+body.dkds-modern-ui [data-dkds-component-identity="field"]:is(.active,[aria-pressed="true"],[data-state="active"],[data-selected="true"]):not(:disabled){background:var(--dkui-component-field-surface-active,var(--dkui-control-bg));color:var(--dkui-component-field-text-active,var(--dkui-text));border-color:var(--dkui-component-field-border-active,var(--dkui-accent));box-shadow:var(--dkui-component-field-shadow-active,var(--dkui-component-field-shadow,none))}
+body.dkds-modern-ui [data-dkds-component-identity="field"]:is(.selected,[aria-selected="true"],[aria-checked="true"]):not(:disabled){background:var(--dkui-component-field-surface-selected,var(--dkui-control-bg));color:var(--dkui-component-field-text-selected,var(--dkui-text));border-color:var(--dkui-component-field-border-active,var(--dkui-accent));box-shadow:var(--dkui-component-field-shadow-selected,var(--dkui-component-field-shadow,none))}
+body.dkds-modern-ui [data-dkds-component-identity="field"]:focus-visible{background:var(--dkui-component-field-surface-active,var(--dkui-control-bg));color:var(--dkui-component-field-text-active,var(--dkui-text));border-color:var(--dkui-component-field-border-active,var(--dkui-accent));outline:2px solid var(--dkui-component-field-indicator,var(--dkui-accent));outline-offset:1px;box-shadow:var(--dkui-component-field-shadow-active,var(--dkui-component-field-shadow,none))}
+/* An integrated field is painted by its surrounding field shell. It never
+   creates a second border or relief; the inner keyboard outline is in-bounds. */
 body.dkds-modern-ui [data-dkds-component-identity="field"][data-dkds-field-layout="integrated"]{background:transparent;border-color:transparent;border-radius:0;box-shadow:none}
-body.dkds-modern-ui [data-dkds-component-identity="field"][data-dkds-field-layout="integrated"]:hover:not(:disabled),body.dkds-modern-ui [data-dkds-component-identity="field"][data-dkds-field-layout="integrated"]:focus-visible{background:transparent;border-color:transparent;box-shadow:none}
-body.dkds-modern-ui [data-dkds-component-identity="field"]:hover:not(:disabled){background:var(--dkui-component-field-surface-hover,var(--dkui-control-hover));border-color:var(--dkui-component-field-border-hover,var(--dkui-control-border-hover))}
-body.dkds-modern-ui [data-dkds-component-identity="field"]:focus-visible{background:var(--dkui-component-field-surface-active,var(--dkui-control-bg));color:var(--dkui-component-field-text-active,var(--dkui-text));border-color:var(--dkui-component-field-border-active,var(--dkui-accent));outline:none;box-shadow:var(--dkui-component-field-indicator,var(--dkui-focus))}
+body.dkds-modern-ui [data-dkds-component-identity="field"][data-dkds-field-layout="integrated"]:hover:not(:disabled),body.dkds-modern-ui [data-dkds-component-identity="field"][data-dkds-field-layout="integrated"]:is(.active,[aria-pressed="true"],[data-state="active"],[data-selected="true"]):not(:disabled),body.dkds-modern-ui [data-dkds-component-identity="field"][data-dkds-field-layout="integrated"]:is(.selected,[aria-selected="true"],[aria-checked="true"]):not(:disabled){background:transparent;border-color:transparent;box-shadow:none}
+body.dkds-modern-ui [data-dkds-component-identity="field"][data-dkds-field-layout="integrated"]:focus-visible{background:transparent;border-color:transparent;box-shadow:none;outline-offset:-2px}
 body.dkds-modern-ui :where([data-dkds-material-recipe="thin-glass"],[data-dkds-material-recipe="soft-glass"],[data-dkds-material-recipe="liquid-glass"]) [data-dkds-component-identity="field"]{background-color:color-mix(in srgb,var(--dkui-role-control-surface,var(--dkui-surface)) 30%,transparent);border-color:color-mix(in srgb,var(--dkui-role-control-border,var(--dkui-divider)) 48%,transparent)}
 body.dkds-modern-ui :where([data-dkds-material-recipe="thin-glass"],[data-dkds-material-recipe="soft-glass"],[data-dkds-material-recipe="liquid-glass"]) [data-dkds-component-identity="field"]:hover:not(:disabled){border-color:color-mix(in srgb,var(--dkui-divider-hover) 82%,transparent)}
 /* ParameterSchema owns one canonical disclosure shell for both native select
@@ -419,17 +720,17 @@ body.dkds-modern-ui [data-dkds-component-identity="toolbarAction"][data-dkds-com
 /* Header composition intentionally has no action-specific paint. Component
    identity, variant and state remain authoritative inside every surface. */
 
-/* Dark-theme action contrast policy. Filled/active application commands use a
-   single high-contrast label color across every Theme profile. Themes still
-   own fill, border and indicator colors; Core owns legibility. */
-html[data-dkds-theme="dark"] body.dkds-modern-ui [data-dkds-component-identity="toolbarAction"]:is(
-  .primary,.strong,.active,.selected,[aria-pressed="true"],[aria-selected="true"],
-  [data-dkds-component-variant="primary"],
-  [data-dkds-component-variant="active"],[data-dkds-component-variant="selected"]
-){color:#fff;-webkit-text-fill-color:#fff}
-html[data-dkds-theme="dark"] body.dkds-modern-ui [data-dkds-component-identity="tab"]:is(
-  .active,.selected,[aria-pressed="true"],[aria-selected="true"]
-){color:#fff;-webkit-text-fill-color:#fff}
+/* Dark-theme action contrast policy. Authored semantic foreground is kept
+   when it contrasts with its literal fill/composited role; otherwise use the
+   derived black/white fallback. Missing authored colors retain legacy white. */
+html[data-dkds-theme="dark"] body.dkds-modern-ui [data-dkds-component-identity="toolbarAction"]:is(.primary,.strong,.active,.selected,[aria-pressed="true"],[aria-selected="true"],[data-dkds-component-variant="primary"],[data-dkds-component-variant="active"],[data-dkds-component-variant="selected"]){--dkds-ca-dark-contrast:var(--dkui-component-toolbar-action-contrast-idle,#fff);color:var(--dkds-ca-dark-contrast);-webkit-text-fill-color:currentColor}
+html[data-dkds-theme="dark"] body.dkds-modern-ui [data-dkds-component-identity="toolbarAction"]:is(.primary,.strong,.active,.selected,[aria-pressed="true"],[aria-selected="true"],[data-dkds-component-variant="primary"],[data-dkds-component-variant="active"],[data-dkds-component-variant="selected"]):hover:not(:disabled){--dkds-ca-dark-contrast:var(--dkui-component-toolbar-action-contrast-hover,#fff)}
+html[data-dkds-theme="dark"] body.dkds-modern-ui [data-dkds-component-identity="toolbarAction"]:is(.primary,.strong,.active,.selected,[aria-pressed="true"],[aria-selected="true"],[data-dkds-component-variant="primary"],[data-dkds-component-variant="active"],[data-dkds-component-variant="selected"]):is(.active,[aria-pressed="true"]){--dkds-ca-dark-contrast:var(--dkui-component-toolbar-action-contrast-active,#fff)}
+html[data-dkds-theme="dark"] body.dkds-modern-ui [data-dkds-component-identity="toolbarAction"]:is(.primary,.strong,.active,.selected,[aria-pressed="true"],[aria-selected="true"],[data-dkds-component-variant="primary"],[data-dkds-component-variant="active"],[data-dkds-component-variant="selected"]):is(.selected,[aria-selected="true"]){--dkds-ca-dark-contrast:var(--dkui-component-toolbar-action-contrast-selected,#fff)}
+html[data-dkds-theme="dark"] body.dkds-modern-ui [data-dkds-component-identity="tab"]:is(.active,.selected,[aria-pressed="true"],[aria-selected="true"]){--dkds-ca-dark-contrast:var(--dkui-component-tab-contrast-idle,#fff);color:var(--dkds-ca-dark-contrast);-webkit-text-fill-color:currentColor}
+html[data-dkds-theme="dark"] body.dkds-modern-ui [data-dkds-component-identity="tab"]:is(.active,.selected,[aria-pressed="true"],[aria-selected="true"]):hover:not(:disabled){--dkds-ca-dark-contrast:var(--dkui-component-tab-contrast-hover,#fff)}
+html[data-dkds-theme="dark"] body.dkds-modern-ui [data-dkds-component-identity="tab"]:is(.active,.selected,[aria-pressed="true"],[aria-selected="true"]):is(.active,[aria-pressed="true"]){--dkds-ca-dark-contrast:var(--dkui-component-tab-contrast-active,#fff)}
+html[data-dkds-theme="dark"] body.dkds-modern-ui [data-dkds-component-identity="tab"]:is(.active,.selected,[aria-pressed="true"],[aria-selected="true"]):is(.selected,[aria-selected="true"]){--dkds-ca-dark-contrast:var(--dkui-component-tab-contrast-selected,#fff)}
 
 /* Segmented command surfaces own one silhouette. Both file commands and
    system commands use this exact contract, including buttons wrapped by a

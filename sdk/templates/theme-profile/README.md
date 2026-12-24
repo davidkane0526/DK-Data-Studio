@@ -19,7 +19,7 @@ A profile may provide light/dark appearance tokens, a shared `material` block, a
 
 The Plugin Manager lists Theme plugins in their own category and lets users activate any registered profile owned by that plugin.
 
-This template targets the **exact current Theme Contract 3.10.0**. Do not add a `compatibility` range and do not probe old contract capabilities at runtime. If the host contract changes, migrate the package to the new SDK contract.
+This template targets the **exact current Theme Contract 3.10.0**. Do not add a `compatibility` range or probe historical contract versions; external themes may feature-query only the additive optional role depth and TreeRow slots before registering. If the host contract changes, migrate the package to the new SDK contract.
 
 
 
@@ -40,7 +40,7 @@ scientific: {
 }
 ```
 
-The role fields remain limited to `surface / border / text`. Theme 3.10 provides bounded `appearance.components` slots for `tab`, `toolbarAction`, `toolbarGroup`, `panelHeader`, `inspectorHeader`, `menuItem`, `chip`, `statusBar`, `floatingChrome`, and `field`. Use `ctx.ui.theme.consumption()` and Theme Test Gallery to inspect which Core component consumes each slot. `scientific.mode` must be `fallback-only`; explicit user/plugin/project scientific colors always precede the Theme palette.
+Roles always support `surface / border / text`. When `ctx.ui.theme.supports?.('contract.appearance.role-depth') === true`, independent material roles also support optional `shadow` and `radius`; the `control` role retains component-owned depth. Theme 3.10 provides bounded `appearance.components` slots for `tab`, `toolbarAction`, `toolbarGroup`, `panelHeader`, `inspectorHeader`, `menuItem`, `chip`, `statusBar`, `floatingChrome`, `field`, and optional `treeRow`. An explicitly declared `treeRow` paints the existing TreeView row wrapper, including selected state relayed from the direct list item, while old profiles keep legacy row paint. It does not change indentation or interaction. Use `ctx.ui.theme.consumption()` and Theme Test Gallery to inspect which Core component consumes each slot. `scientific.mode` must be `fallback-only`; explicit user/plugin/project scientific colors always precede the Theme palette.
 
 Theme 3.10 also supports a Core-owned fixed component-variant vocabulary (`primary`, `secondary`, `selected`, `active`, `quiet`, `destructive`, `info`, `success`, `warning`, `danger`) and bounded `effects` (`headerGradientStart/End`, `accentGlow`, `edgeGlow`, `ambientTint`, `glowIntensity`, `glowRadius`, `gradientDirection`). These values are interpreted by Core; Theme packages still cannot pass selectors, CSS gradient strings, box-shadow/filter strings, pseudo-elements, or keyframes.
 

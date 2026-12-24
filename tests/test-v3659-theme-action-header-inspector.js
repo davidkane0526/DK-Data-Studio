@@ -17,7 +17,8 @@ assert(parts[0]>3||(parts[0]===3&&(parts[1]>65||(parts[1]===65&&parts[2]>=9))),'
 
 // Filled/active command labels use canonical component state paint; dark mode also has a Core readability fallback.
 assert(components.includes('Dark-theme action contrast policy'),'Core must define the dark action-contrast policy.');
-assert(components.includes('[data-dkds-component-identity="toolbarAction"]:is(')&&components.includes('color:#fff;-webkit-text-fill-color:#fff'),'Dark toolbar actions must render high-contrast white labels.');
+assert(components.includes('[data-dkds-component-identity="toolbarAction"]:is(')&&components.includes('--dkds-ca-dark-contrast:var(--dkui-component-toolbar-action-contrast-idle,#fff);color:var(--dkds-ca-dark-contrast);-webkit-text-fill-color:currentColor'),'Dark toolbar actions use the derived accessible label with legacy white fallback.');
+assert(components.includes('--dkds-ca-dark-contrast:var(--dkui-component-tab-contrast-selected,#fff)'),'Dark selected tabs use the state-specific contrast slot and white fallback.');
 assert(components.includes('[data-dkds-component-identity="tab"]:is('),'Dark active/selected tabs must use the same high-contrast label policy.');
 assert(components.includes('[data-dkds-component-identity="tab"][data-dkds-component-variant="selected"]')&&components.includes('[data-dkds-component-identity="toolbarAction"][data-dkds-component-variant="active"]'),'Core must render Theme-authored selected/active component variants.');
 assert(!/\.dkds-surface-header[^{}]*\[data-dkds-component-identity="(?:tab|toolbarAction)"\][^{]*\{/.test(components),'Surface/header context must never redefine canonical Tab or ToolbarAction paint.');

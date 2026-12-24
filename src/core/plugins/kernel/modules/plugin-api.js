@@ -552,6 +552,7 @@ const {packagesFor}=require('./package-scope');
         },
         theme: Object.freeze({
           contractVersion: window.DKDSTheme?.contractVersion||window.DKDSTheme?.version||'0.0.0',
+          supports: feature => window.DKDSTheme?.supports?.(feature)===true,
           register: (id, spec={}) => {
             const localId=String(id||'').trim();
             if(!localId) throw new Error('Theme id required.');
