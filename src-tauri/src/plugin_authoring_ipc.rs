@@ -1,7 +1,7 @@
 use crate::{
     js_authoring_draft::{self as js, Ticket},
     local_main,
-    plugin_authoring_source::{self as source, AuthoringSession, TrustedPython},
+    plugin_authoring_source::{self as source, AuthoringSession, RootSelection, TrustedPython},
     plugin_install::InstallResult,
     plugin_stage, plugin_stage_ipc,
 };
@@ -34,6 +34,7 @@ struct Lease {
     token: String,
     until: Instant,
     analysis: Arc<AuthoringSession>,
+    selection: Option<Arc<RootSelection>>,
     archive: Option<Arc<Vec<u8>>>,
 }
 struct Busy<'a>(&'a AtomicBool);
@@ -80,6 +81,23 @@ impl Store {
             .filter(|row| token.len() == 48 && row.token == token)
             .ok_or_else(|| ERROR.into())
     }
+    fn begin_selection(&mut self,token:&str)->Result<(u64,Instant,Arc<AuthoringSession>),String>{
+        let epoch=self.epoch;
+        self.check(token)?;
+        let lease=self.lease.as_mut().ok_or_else(||ERROR.to_owned())?;
+        lease.archive=None;
+        Ok((epoch,lease.until,Arc::clone(&lease.analysis)))
+    }
+    fn commit_selection(&mut self,epoch:u64,until:Instant,old_token:&str,next_token:String,selection:Arc<RootSelection>)->Result<(),String>{
+        if self.epoch!=epoch||Instant::now()>=until{return Err(ERROR.into());}
+        self.check(old_token)?;
+        let lease=self.lease.as_mut().ok_or_else(||ERROR.to_owned())?;
+        if next_token.len()!=48||next_token==lease.token{return Err(ERROR.into());}
+        lease.token=next_token;
+        lease.selection=Some(selection);
+        lease.archive=None;
+        Ok(())
+    }
     fn save(&mut self, epoch: u64, lease: Lease) -> Result<(), String> {
         if self.epoch != epoch || lease.until <= Instant::now() {
             return Err(ERROR.into());
@@ -124,7 +142,7 @@ pub(crate) async fn plugin_authoring_preflight(
     let copy = app.clone();
     let ready = blocking(move || Ok(python(&copy).is_ok())).await?;
     local_main(&window)?;
-    Ok(json!({"available":ready,"resourceVerified":ready,"automaticTableWorkflow":ready}))
+    Ok(json!({"available":ready,"resourceVerified":ready,"automaticTableWorkflow":ready,"explicitTableRoots":ready}))
 }
 
 // A locally selected SDK draft supplies canonical ZIP bytes only. A successful
@@ -309,17 +327,45 @@ pub(crate) async fn plugin_authoring_select_source(
     let mut entropy = [0_u8; 24];
     getrandom::fill(&mut entropy).map_err(|_| "无法建立源码会话。")?;
     let token: String = entropy.iter().map(|n| format!("{n:02x}")).collect();
-    let result = json!({"ok":true,"token":token,"name":name,"python":{"version":"3.14.11"},"report":session.public_analysis()});
+    let result = json!({"ok":true,"token":token,"name":name,"python":{"version":"3.14.11"},"report":session.public_analysis(),"rootIds":null});
     host.store()?.save(
         epoch,
         Lease {
             token,
             until: session.expires,
             analysis: Arc::new(session),
+            selection: None,
             archive: None,
         },
     )?;
     Ok(result)
+}
+
+// Change the roots of the exact native lease, never the underlying file
+// selection. Clear any stale built bytes before the expensive analysis.
+// Success rotates the token so delayed build/export/install calls from the
+// earlier selection cannot act on a successor lease.
+#[tauri::command]
+pub(crate) async fn plugin_authoring_select_roots(
+    window: WebviewWindow,
+    host: State<'_, AuthoringHost>,
+    token: String,
+    root_ids: Option<Vec<String>>,
+) -> Result<Value,String>{
+    local_main(&window)?;
+    let _busy=host.begin()?;
+    let (epoch,until,session)=host.store()?.begin_selection(&token)?;
+    let (selection,report)=blocking(move||{
+        let selection=session.select_roots(root_ids).map_err(str::to_owned)?;
+        let report=session.public_selection(&selection);
+        Ok((Arc::new(selection),report))
+    }).await?;
+    local_main(&window)?;
+    let mut entropy=[0u8;24];
+    getrandom::fill(&mut entropy).map_err(|_|"无法更新源码会话。")?;
+    let next_token:String=entropy.iter().map(|n|format!("{n:02x}")).collect();
+    host.store()?.commit_selection(epoch,until,&token,next_token.clone(),selection.clone())?;
+    Ok(json!({"ok":true,"token":next_token,"rootIds":&selection.ids,"report":report}))
 }
 
 #[tauri::command]
@@ -328,20 +374,26 @@ pub(crate) async fn plugin_authoring_build(
     host: State<'_, AuthoringHost>,
     token: String,
     function_id: String,
+    root_ids: Option<Vec<String>>,
 ) -> Result<Value, String> {
     local_main(&window)?;
     let _busy = host.begin()?;
-    let (epoch, until, session) = {
+    let (epoch, until, session, selection) = {
         let mut store = host.store()?;
         let epoch = store.epoch;
         store.check(&token)?;
         let lease = store.lease.as_mut().ok_or_else(|| ERROR.to_owned())?;
         // Invalidate the previous artifact before attempting another build.
         lease.archive = None;
-        (epoch, lease.until, Arc::clone(&lease.analysis))
+        (epoch, lease.until, Arc::clone(&lease.analysis),lease.selection.clone())
     };
     let (bytes, manifest) = blocking(move || {
-        let bytes = session.build(&function_id).map_err(str::to_owned)?;
+        // A renderer cannot silently build different roots than the last
+        // accepted native analysis. Non-workflow scalar builds use no root.
+        let expected=if function_id=="workflow:table-transform"{selection.as_ref().and_then(|row|row.ids.clone())}else{None};
+        let requested=session.canonical_root_ids(root_ids).map_err(str::to_owned)?;
+        if requested!=expected{return Err("Workflow Root 已变化，请重新应用选择后构建。".into());}
+        let bytes = session.build_selected(&function_id,selection.as_deref()).map_err(str::to_owned)?;
         let candidate = plugin_stage::verify(bytes, &builtins())?;
         let manifest = candidate.files().manifest.clone();
         Ok((Arc::new(candidate.into_bytes()), manifest))
@@ -431,4 +483,28 @@ pub(crate) async fn plugin_authoring_install(
         Ok(())
     })
     .await
+}
+
+
+// Called by the actual trusted-compiler fixture, not an IPC or substitute
+// for package validation. Exercise the exact native lease transaction with
+// an inert archive witness, including an invalidated in-flight selection.
+#[cfg(test)]
+pub(crate) fn prove_root_selection_lease(session:AuthoringSession,selection:RootSelection){
+    let first="a".repeat(48);let second="b".repeat(48);let third="c".repeat(48);
+    let until=session.expires;
+    let mut store=Store::default();
+    store.save(0,Lease{token:first.clone(),until,analysis:Arc::new(session),selection:None,
+        archive:Some(Arc::new(vec![1,2,3]))}).unwrap();
+    let(epoch,deadline,_)=store.begin_selection(&first).unwrap();
+    assert!(store.check(&first).unwrap().archive.is_none());
+    let selection=Arc::new(selection);
+    store.commit_selection(epoch,deadline,&first,second.clone(),selection.clone()).unwrap();
+    assert!(store.check(&first).is_err());
+    let lease=store.check(&second).unwrap();
+    assert!(lease.archive.is_none()&&Arc::ptr_eq(lease.selection.as_ref().unwrap(),&selection));
+    assert!(store.begin_selection(&first).is_err());
+    let(epoch,deadline,_)=store.begin_selection(&second).unwrap();
+    store.epoch+=1;store.lease=None;
+    assert!(store.commit_selection(epoch,deadline,&second,third,selection).is_err());
 }

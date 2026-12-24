@@ -22,7 +22,9 @@
       try{
         const readiness=await native.preflight();
         if(readiness?.available!==true||readiness?.resourceVerified!==true)return null;
-        return Object.freeze({...native,automaticTableWorkflow:readiness.automaticTableWorkflow===true});
+        const verified={...native,automaticTableWorkflow:readiness.automaticTableWorkflow===true};
+        if(readiness.explicitTableRoots!==true)delete verified.pluginAuthoringSelectRoots;
+        return Object.freeze(verified);
       }catch{return null;}
     }
     return complete(window.electronAPI)?window.electronAPI:null;
@@ -82,12 +84,12 @@
     const stagePreview=(preview.stages||[]).length?`<span>Actions：${esc((preview.stages||[]).map(row=>`${row.rootSymbol||row.rootId} → ${row.actionId}`).join('、'))}</span>`:'';
     const artifactEdges=(preview.stageDependencies||[]).filter(row=>row.mode==='artifact');
     const dependencyPreview=artifactEdges.length?`<span>Artifact 链：${esc(artifactEdges.map(row=>`${row.symbol||row.fromRootId} → ${(preview.stages||[]).find(stage=>stage.id===row.toStageId)?.rootSymbol||row.toRootId}`).join('、'))}</span>`:'';
-    const rootPicker=fn?.workflowCandidate&&typeof adapter?.pluginAuthoringSelectRoots==='function'&&rootCandidates.length?`<div class="plugin-manager-authoring-roots"><strong>Workflow Root</strong><div class="plugin-manager-authoring-root-options">${rootCandidates.map(row=>`<label><input data-authoring-root type="checkbox" value="${esc(row.id)}" ${selectedRootSet.has(row.id)?'checked':''}><span>${esc(row.symbol||row.id)} · ${esc(row.valueKind||'value')} · ${row.boundaryOnly?'Stage Boundary · ':''}${esc((row.reasons||[]).join(' + ')||'result')}</span></label>`).join('')}</div><div class="plugin-manager-authoring-root-actions"><button data-authoring-roots-apply type="button">应用 Root</button><button data-authoring-roots-auto type="button" ${workflowSlice.selectionMode==='all-observable'?'disabled':''}>恢复自动全部</button><span>${esc(String(selectedRootSet.size))} / ${esc(String(rootCandidates.length))} 个 Root</span></div></div>`:'';
+    const rootPicker=fn?.workflowCandidate&&typeof adapter?.pluginAuthoringSelectRoots==='function'&&rootCandidates.length?`<div class="plugin-manager-authoring-roots"><strong>Workflow Root</strong><div class="plugin-manager-authoring-root-options">${rootCandidates.map(row=>`<label><input data-authoring-root type="checkbox" value="${esc(row.id)}" ${selectedRootSet.has(row.id)?'checked':''} ${state.rootPending?'disabled':''}><span>${esc(row.symbol||row.id)} · ${esc(row.valueKind||'value')} · ${row.boundaryOnly?'Stage Boundary · ':''}${esc((row.reasons||[]).join(' + ')||'result')}</span></label>`).join('')}</div><div class="plugin-manager-authoring-root-actions"><button data-authoring-roots-apply type="button" ${state.rootPending?'disabled':''}>应用 Root</button><button data-authoring-roots-auto type="button" ${state.rootPending||workflowSlice.selectionMode==='all-observable'?'disabled':''}>恢复自动全部</button><span>${esc(String(selectedRootSet.size))} / ${esc(String(rootCandidates.length))} 个 Root</span></div></div>`:'';
     panel.innerHTML=`<div class="plugin-manager-authoring-head"><div><strong>Python / Jupyter 插件生成器</strong><span>${esc(state.name)} · Python ${esc(state.python?.version||'?')} · 静态解析，不执行源码</span></div><button data-authoring-close type="button">关闭</button></div>
-      ${workflowSummary}\n      <div class="plugin-manager-authoring-grid"><section><label>候选函数<select data-authoring-function>${options||'<option>未发现顶层函数</option>'}</select></label><div class="plugin-manager-authoring-signature"><strong>${fn?.workflowCandidate?'候选':'签名'}</strong><code>${esc(fn?.workflowCandidate?(fn.name||'Workflow'):fn?`${fn.name}(${args})${fn.returnAnnotation?` -> ${fn.returnAnnotation}`:''}`:'—')}</code></div>${rootPicker}<div class="plugin-manager-authoring-diagnostics">${issues}</div></section>
+      ${workflowSummary}\n      <div class="plugin-manager-authoring-grid"><section><label>候选函数<select data-authoring-function ${state.rootPending?'disabled':''}>${options||'<option>未发现顶层函数</option>'}</select></label><div class="plugin-manager-authoring-signature"><strong>${fn?.workflowCandidate?'候选':'签名'}</strong><code>${esc(fn?.workflowCandidate?(fn.name||'Workflow'):fn?`${fn.name}(${args})${fn.returnAnnotation?` -> ${fn.returnAnnotation}`:''}`:'—')}</code></div>${rootPicker}<div class="plugin-manager-authoring-diagnostics">${issues}</div></section>
       <section><strong>Declarative Blueprint 预览</strong><div class="plugin-manager-authoring-preview"><span>参数：${esc((preview.parameters||[]).map(row=>row.label).join('、')||'无')}</span><span>数据输入：${esc((preview.artifactInputs||preview.sourceInputs||[]).join('、')||'无')}</span><span>输出：${esc((preview.resultSymbols||[]).join('、')||outputs)}</span>${stagePreview}${dependencyPreview}<span>Unit-first：${preview.unitFirst?'是':'—'} · 私有 CSS：${preview.privateCss?'是':'否'}</span></div><details><summary>查看 Blueprint JSON</summary><pre>${esc(JSON.stringify(fn?.blueprint?.spec||{},null,2))}</pre></details></section></div>
-      <div class="plugin-manager-authoring-actions"><button data-authoring-build class="primary" type="button" ${fn?.blueprint?.buildable?'':'disabled'}>Build + Validate</button><button data-authoring-export data-dkds-native-save="export" type="button" ${state.build?'':'disabled'}>导出 .dkplugin</button><button data-authoring-install type="button" ${state.build?'':'disabled'}>直接安装</button><span>${state.build?`已验证 ${esc(state.build.manifest?.id||'')}@${esc(state.build.manifest?.version||'')}`:'尚未构建'}</span></div>`;
-    const select=panel.querySelector('[data-authoring-function]');if(select)select.onchange=()=>{state.functionId=select.value;state.build=null;render();};
+      <div class="plugin-manager-authoring-actions"><button data-authoring-build class="primary" type="button" ${fn?.blueprint?.buildable&&!state.rootPending?'':'disabled'}>Build + Validate</button><button data-authoring-export data-dkds-native-save="export" type="button" ${state.build?'':'disabled'}>导出 .dkplugin</button><button data-authoring-install type="button" ${state.build?'':'disabled'}>直接安装</button><span>${state.build?`已验证 ${esc(state.build.manifest?.id||'')}@${esc(state.build.manifest?.version||'')}`:'尚未构建'}</span></div>`;
+    const select=panel.querySelector('[data-authoring-function]');if(select)select.onchange=()=>{if(state.rootPending)return;state.functionId=select.value;state.build=null;render();};
     panel.querySelector('[data-authoring-close]').onclick=close;
     const applyRoots=panel.querySelector('[data-authoring-roots-apply]');if(applyRoots)applyRoots.onclick=()=>void applyRootSelection();
     const autoRoots=panel.querySelector('[data-authoring-roots-auto]');if(autoRoots)autoRoots.onclick=()=>void applyRootSelection(null);
@@ -114,32 +116,44 @@
     host?.setStatus?.(`已分析 ${result.name}：${funcs.length} 个函数，${result.report?.buildableFunctionCount||0} 个函数可构建${workflowBlueprint?.buildable?'，Workflow 可构建':''}。`);
   }
   async function applyRootSelection(forced){
-    if(!state?.token||!['workflow:table-transform','workflow:multi-action'].includes(state.functionId)||typeof adapter?.pluginAuthoringSelectRoots!=='function')return;
+    if(!state?.token||state.rootPending||!['workflow:table-transform','workflow:multi-action'].includes(state.functionId)||typeof adapter?.pluginAuthoringSelectRoots!=='function')return;
+    const current=state,currentAdapter=adapter;
     const rootIds=forced===null?null:Array.from(document.querySelectorAll('[data-authoring-root]:checked')).map(node=>node.value);
     if(rootIds!==null&&!rootIds.length){host?.setStatus?.('请至少选择一个 Workflow Root。');return;}
+    // Native selection revokes any previous built artifact before analysis.
+    // Keep the old report visible but disable competing actions while pending.
+    current.rootPending=true;current.build=null;render();
     host?.setStatus?.(rootIds===null?'正在恢复全部可观察 Root…':'正在重新计算选中 Root 的依赖切片…');
-    const result=await adapter.pluginAuthoringSelectRoots({token:state.token,rootIds});
-    if(!result?.ok){host?.setStatus?.(`Root 选择失败：${result?.error?.message||'未知错误'}`);return;}
-    state.report=result.report;state.build=null;render();
-    const slice=state.report?.sourceModel?.workflow?.tableTransformPlan?.workflowSlice||{};
+    const requestToken=current.token;
+    let result;
+    try{result=await currentAdapter.pluginAuthoringSelectRoots({token:requestToken,rootIds});}
+    catch(error){result={error:{message:String(error?.message||error||'Root 选择失败。')}};}
+    if(state!==current||adapter!==currentAdapter||current.token!==requestToken)return;
+    current.rootPending=false;
+    if(!result?.ok){render();host?.setStatus?.(`Root 选择失败：${result?.error?.message||'未知错误'}`);return;}
+    // Tauri rotates the native lease token after accepted root selection.
+    // Electron keeps its existing token; the shared UI supports both.
+    if(typeof result.token==='string'&&result.token)current.token=result.token;
+    current.report=result.report;current.build=null;render();
+    const slice=current.report?.sourceModel?.workflow?.tableTransformPlan?.workflowSlice||{};
     host?.setStatus?.(`Workflow Root 已更新：${(slice.selectedRootIds||[]).length} 个 Root，保留 ${(slice.includedCells||[]).length} 个 Cell。`);
   }
   async function buildSelected(){
-    if(!adapter||!state?.token||!state.functionId)return;host?.setStatus?.('正在生成、构建并执行生产插件合同验证…');
+    if(!adapter||!state?.token||!state.functionId||state.rootPending)return;host?.setStatus?.('正在生成、构建并执行生产插件合同验证…');
     const slice=state.report?.sourceModel?.workflow?.tableTransformPlan?.workflowSlice||{};
     const workflowCandidate=['workflow:table-transform','workflow:multi-action'].includes(state.functionId);
     const rootIds=workflowCandidate&&slice.selectionMode==='explicit'?slice.selectedRootIds:null;
-    const current=state,currentAdapter=adapter;
-    let result;try{result=await currentAdapter.pluginAuthoringBuild({token:state.token,functionId:state.functionId,rootIds});}catch{result={error:{message:'宿主未能完成构建。'}};}
-    if(state!==current||adapter!==currentAdapter)return;
+    const current=state,currentAdapter=adapter,requestToken=state.token,requestFunction=state.functionId;
+    let result;try{result=await currentAdapter.pluginAuthoringBuild({token:requestToken,functionId:requestFunction,rootIds});}catch{result={error:{message:'宿主未能完成构建。'}};}
+    if(state!==current||adapter!==currentAdapter||current.token!==requestToken||current.functionId!==requestFunction||current.rootPending)return;
     if(!result?.ok){state.build=null;render();host?.setStatus?.(`构建失败：${result?.error?.message||'未知错误'}`);return;}
     state.build=result;render();host?.setStatus?.(`Build + Validate 通过：${result.manifest.id}@${result.manifest.version}`);
   }
   async function exportPackage(){
-    if(!adapter||!state?.build)return;try{const saved=await adapter.pluginAuthoringExport({token:state.token});if(saved)host?.setStatus?.(`已导出 ${saved.name}`);}catch(err){host?.setStatus?.(`导出失败：${err.message}`);}
+    if(!adapter||!state?.build||state.rootPending)return;try{const saved=await adapter.pluginAuthoringExport({token:state.token});if(saved)host?.setStatus?.(`已导出 ${saved.name}`);}catch(err){host?.setStatus?.(`导出失败：${err.message}`);}
   }
   async function installPackage(){
-    if(!adapter||!state?.build)return;const current=state,currentAdapter=adapter,manifest=state.build.manifest||{};
+    if(!adapter||!state?.build||state.rootPending)return;const current=state,currentAdapter=adapter,manifest=state.build.manifest||{};
     const yes=currentAdapter.nativeInstallConsent===true||await window.DKDSUI?.dialogs?.confirm?.({title:'安装生成的插件',message:`安装 ${manifest.name||manifest.id} v${manifest.version||''}？该包已经通过生产 Plugin Manager 合同验证。`,cancelLabel:'取消',confirmLabel:'安装'});if(!yes||state!==current||adapter!==currentAdapter)return;
     const result=await currentAdapter.pluginAuthoringInstall({token:state.token});if(result?.canceled)return;if(!result?.ok){host?.setStatus?.(`安装失败：${result?.error?.message||'未知错误'}`);return;}
     await refreshManager({silent:true});window.DKDSPlugins?.activities?.refresh?.();host?.setStatus?.(result.requiresRestart?'插件已安装；重启后启用。':'插件已安装并载入。');

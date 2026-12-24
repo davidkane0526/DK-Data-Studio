@@ -690,7 +690,7 @@ fn main() {
             project_open, project_save, close_ipc::project_close_response, main_window_chrome::main_window_chrome, export::export_save, sdk_export::sdk_export, clipboard::clipboard_write_text,
             data_read_ipc::data_pick_files, data_read_ipc::data_pick_folder, data_read_ipc::data_folder_page, data_read_ipc::data_folder_read_open, data_read_ipc::data_release_folder, data_read_ipc::data_pick_pdf_reference, data_read_ipc::data_read_open, data_read_ipc::data_read_chunk,
             data_read_ipc::data_read_close, data_read_ipc::data_release_pick,
-            plugin_authoring_ipc::plugin_authoring_preflight, plugin_authoring_ipc::plugin_authoring_select_source,
+            plugin_authoring_ipc::plugin_authoring_preflight, plugin_authoring_ipc::plugin_authoring_select_source, plugin_authoring_ipc::plugin_authoring_select_roots,
             plugin_authoring_ipc::plugin_js_draft_stage, plugin_authoring_ipc::plugin_js_draft_export,
             plugin_authoring_ipc::plugin_authoring_build, plugin_authoring_ipc::plugin_authoring_export, plugin_authoring_ipc::plugin_authoring_install,
             window_catalog::activity_window_catalog, top_fixture_report, main_hot_fixture::main_hot_fixture_rpc, main_hot_product_fixture::main_hot_product_rpc, plugin_stage_ipc::plugin_zip_stage,

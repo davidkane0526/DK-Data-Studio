@@ -359,35 +359,30 @@ fn read_output(path: &Path, limit: usize) -> Result<Vec<u8>, &'static str> {
 }
 
 const TABLE_WORKFLOW: &str = "workflow:table-transform";
+const WORKFLOW_SLICE: &str = "/sourceModel/workflow/tableTransformPlan/workflowSlice";
 
+pub(crate) struct RootSelection {
+    pub(crate) ids: Option<Vec<String>>,
+    analysis: serde_json::Value,
+}
+
+// Deliberately retain the already verified pure-table boundary. No
+// multi-action or Host effects are added by this root-selection change.
+fn pure_table_slice(analysis: &serde_json::Value) -> bool {
+    let Some(workflow) = analysis.pointer("/sourceModel/workflow") else { return false; };
+    workflow.get("sourceExecuted").and_then(serde_json::Value::as_bool) == Some(false)
+        && workflow.pointer("/blueprint/candidateId").and_then(serde_json::Value::as_str) == Some(TABLE_WORKFLOW)
+        && matches!(workflow.pointer("/tableTransformPlan/workflowSlice/selectionMode").and_then(serde_json::Value::as_str), Some("all-observable" | "explicit"))
+        && workflow.pointer("/tableTransformPlan/execution/hostEffects").and_then(serde_json::Value::as_array).is_some_and(Vec::is_empty)
+}
 fn supports_table_workflow(analysis: &serde_json::Value) -> bool {
-    let Some(workflow) = analysis.pointer("/sourceModel/workflow") else {
-        return false;
-    };
-    workflow
-        .get("sourceExecuted")
-        .and_then(serde_json::Value::as_bool)
-        == Some(false)
-        && workflow
-            .pointer("/blueprint/candidateId")
-            .and_then(serde_json::Value::as_str)
-            == Some(TABLE_WORKFLOW)
-        && workflow
-            .pointer("/blueprint/buildable")
-            .and_then(serde_json::Value::as_bool)
-            == Some(true)
-        && workflow
-            .pointer("/tableTransformPlan/workflowSlice/selectionMode")
-            .and_then(serde_json::Value::as_str)
-            == Some("all-observable")
-        && workflow
-            .pointer("/tableTransformPlan/execution/executable")
-            .and_then(serde_json::Value::as_bool)
-            == Some(true)
-        && workflow
-            .pointer("/tableTransformPlan/execution/hostEffects")
-            .and_then(serde_json::Value::as_array)
-            .is_some_and(Vec::is_empty)
+    pure_table_slice(analysis)
+        && analysis.pointer("/sourceModel/workflow/blueprint/buildable").and_then(serde_json::Value::as_bool) == Some(true)
+        && analysis.pointer("/sourceModel/workflow/tableTransformPlan/execution/executable").and_then(serde_json::Value::as_bool) == Some(true)
+}
+fn slice_ids(analysis: &serde_json::Value) -> Option<Vec<String>> {
+    analysis.pointer(&format!("{WORKFLOW_SLICE}/selectedRootIds"))?.as_array()?
+        .iter().map(|row| row.as_str().map(str::to_owned)).collect()
 }
 
 impl AuthoringSession {
@@ -434,15 +429,26 @@ impl AuthoringSession {
     }
 
     pub(crate) fn public_analysis(&self) -> serde_json::Value {
-        let mut report = self.analysis.clone();
-        if let Some(workflow) = report
-            .pointer_mut("/sourceModel/workflow")
-            .and_then(serde_json::Value::as_object_mut)
-        {
-            // The desktop slice deliberately offers no explicit roots, multi-action,
-            // or host effect workflows. Advertise only what this session may build.
-            if !supports_table_workflow(&self.analysis) {
+        self.public_report(&self.analysis)
+    }
+
+    pub(crate) fn public_selection(&self, selection: &RootSelection) -> serde_json::Value {
+        self.public_report(&selection.analysis)
+    }
+
+    fn public_report(&self, analysis:&serde_json::Value) -> serde_json::Value {
+        let mut report=analysis.clone();
+        if let Some(workflow)=report.pointer_mut("/sourceModel/workflow").and_then(serde_json::Value::as_object_mut) {
+            // The protected Tauri compiler still accepts only a pre-existing
+            // pure single-table workflow. Explicit selections may display
+            // their static diagnostic blockers, but never advertise an
+            // unsupported host effect or multi-action package.
+            if !supports_table_workflow(&self.analysis)||!pure_table_slice(analysis) {
                 workflow.remove("blueprint");
+            } else if !supports_table_workflow(analysis) {
+                if let Some(blueprint)=workflow.get_mut("blueprint").and_then(serde_json::Value::as_object_mut) {
+                    blueprint.insert("buildable".into(),serde_json::Value::Bool(false));
+                }
             }
             workflow.remove("composition");
             workflow.remove("compositionCandidate");
@@ -450,36 +456,77 @@ impl AuthoringSession {
         report
     }
 
-    pub(crate) fn build(&self, function: &str) -> Result<Vec<u8>, &'static str> {
-        use std::ffi::OsStr;
-        if std::time::Instant::now() >= self.expires {
-            return Err("Authoring session expired.");
+    // All root authority comes from the *immutable original* compiler
+    // analysis, including bounded stage-boundary candidates. The caller
+    // cannot create a root by sending a path, arbitrary command or ID.
+    pub(crate) fn canonical_root_ids(&self, requested: Option<Vec<String>>) -> Result<Option<Vec<String>>, &'static str> {
+        let Some(requested)=requested else { return Ok(None); };
+        if requested.is_empty()||requested.len()>64{return Err("Select between 1 and 64 Workflow Roots.");}
+        if !supports_table_workflow(&self.analysis){return Err("Select a supported pure table workflow.");}
+        use std::collections::BTreeSet;
+        let mut wanted=BTreeSet::new();
+        for raw in requested {
+            let id=raw.trim();
+            if id.is_empty()||id.len()>256||id.chars().any(char::is_control){return Err("Invalid Workflow Root ID.");}
+            wanted.insert(id.to_owned());
         }
-        // The native compiler accepts only analyzed scalar functions and the
-        // exact pure single table workflow with the automatic root plan.
-        let listed = self
-            .analysis
-            .pointer("/sourceModel/functions")
-            .and_then(serde_json::Value::as_array)
-            .is_some_and(|rows| {
-                rows.iter().any(|row| {
-                    row.get("id").and_then(serde_json::Value::as_str) == Some(function)
-                        && row
-                            .pointer("/blueprint/buildable")
-                            .and_then(serde_json::Value::as_bool)
-                            == Some(true)
-                })
-            });
-        let allowed = if function.starts_with("workflow:") {
-            function == TABLE_WORKFLOW && supports_table_workflow(&self.analysis)
-        } else {
-            listed
-        };
-        if !allowed
-            || function.len() > 256
-            || function.starts_with('-')
-            || function.chars().any(char::is_control)
-        {
+        let mut ordered=Vec::new();
+        for key in ["rootCandidates","stageBoundaryCandidates"] {
+            let Some(rows)=self.analysis.pointer(&format!("{WORKFLOW_SLICE}/{key}")).and_then(serde_json::Value::as_array) else {continue};
+            for row in rows {
+                if let Some(id)=row.get("id").and_then(serde_json::Value::as_str) {
+                    if wanted.remove(id){ordered.push(id.to_owned());}
+                }
+            }
+        }
+        if !wanted.is_empty()||ordered.is_empty(){return Err("Workflow Root is not in this source analysis.");}
+        Ok(Some(ordered))
+    }
+
+    pub(crate) fn select_roots(&self,requested:Option<Vec<String>>) -> Result<RootSelection,&'static str>{
+        use std::ffi::OsStr;
+        if std::time::Instant::now()>=self.expires{return Err("Authoring session expired.");}
+        if !supports_table_workflow(&self.analysis){return Err("Select a supported pure table workflow.");}
+        let ids=self.canonical_root_ids(requested)?;
+        let Some(ref roots)=ids else {return Ok(RootSelection{ids,analysis:self.analysis.clone()});};
+        // Reuse only the sealed private source and embedded SDK. The
+        // original selected path is never reopened. Every analysis gets
+        // a separate private directory and bounded report.
+        let analysis_dir=tempfile::Builder::new().prefix("root-analysis-").tempdir_in(self.work.path())
+            .map_err(|_|"Cannot prepare the private compiler workspace.")?;
+        let report=analysis_dir.path().join("analysis.json");
+        let sdk=self.work.path().join("sdk");
+        let mut args=vec![OsStr::new("analyze"),self.source.as_os_str(),OsStr::new("--output"),report.as_os_str()];
+        for id in roots {args.push(OsStr::new("--root-id"));args.push(OsStr::new(id));}
+        self.interpreter.run(&sdk,&args)?;
+        let analysis=serde_json::from_slice(&read_output(&report,8*1024*1024)?)
+            .map_err(|_|"Compiler analysis report is invalid.")?;
+        // Compiler re-slices the original immutable graph. Verify its
+        // canonical result matches the exact requested authority.
+        if !pure_table_slice(&analysis)
+            || analysis.pointer(&format!("{WORKFLOW_SLICE}/selectionMode")).and_then(serde_json::Value::as_str)!=Some("explicit")
+            || slice_ids(&analysis).as_ref()!=Some(roots) {
+            return Err("Compiler rejected the selected pure workflow roots.");
+        }
+        Ok(RootSelection{ids,analysis})
+    }
+
+    pub(crate) fn build(&self, function: &str) -> Result<Vec<u8>, &'static str> {
+        self.build_selected(function,None)
+    }
+
+    pub(crate) fn build_selected(&self,function:&str,selection:Option<&RootSelection>)->Result<Vec<u8>,&'static str>{
+        use std::ffi::OsStr;
+        if std::time::Instant::now() >= self.expires { return Err("Authoring session expired."); }
+        let listed=self.analysis.pointer("/sourceModel/functions").and_then(serde_json::Value::as_array).is_some_and(|rows|{
+            rows.iter().any(|row|row.get("id").and_then(serde_json::Value::as_str)==Some(function)
+                &&row.pointer("/blueprint/buildable").and_then(serde_json::Value::as_bool)==Some(true))
+        });
+        let workflow=function==TABLE_WORKFLOW;
+        let analysis=selection.map(|selected|&selected.analysis).unwrap_or(&self.analysis);
+        let roots=if workflow{selection.and_then(|selected|selected.ids.as_ref())}else{None};
+        let allowed=if function.starts_with("workflow:"){workflow&&supports_table_workflow(&self.analysis)&&supports_table_workflow(analysis)}else{listed};
+        if !allowed||function.len()>256||function.starts_with('-')||function.chars().any(char::is_control){
             return Err("Select a supported function from this analysis.");
         }
         let build = tempfile::Builder::new()
@@ -489,19 +536,10 @@ impl AuthoringSession {
         let archive = build.path().join("generated.dkplugin");
         let report = build.path().join("build.json");
         let sdk = self.work.path().join("sdk");
-        self.interpreter.run(
-            &sdk,
-            &[
-                OsStr::new("build"),
-                self.source.as_os_str(),
-                OsStr::new("--function-id"),
-                OsStr::new(function),
-                OsStr::new("--package"),
-                archive.as_os_str(),
-                OsStr::new("--report"),
-                report.as_os_str(),
-            ],
-        )?;
+        let mut args=vec![OsStr::new("build"),self.source.as_os_str(),OsStr::new("--function-id"),OsStr::new(function),
+            OsStr::new("--package"),archive.as_os_str(),OsStr::new("--report"),report.as_os_str()];
+        if let Some(roots)=roots{for id in roots{args.push(OsStr::new("--root-id"));args.push(OsStr::new(id));}}
+        self.interpreter.run(&sdk,&args)?;
         let bytes = read_output(&archive, crate::plugin_zip::MAX_INPUT_BYTES)?;
         let validated = crate::plugin_zip::read(&bytes)
             .map_err(|_| "Generated ZIP failed native package validation.")?;
@@ -750,6 +788,57 @@ mod tests {
     }
 
     #[test]
+    fn private_compiler_explicit_root_multiselect_preserves_immutable_source_and_native_lease(){
+        let Some(path)=std::env::var_os("DKDS_TEST_TRUSTED_PYTHON") else {
+            eprintln!("Skipping root compiler fixture: no explicit trusted interpreter configured.");
+            return;
+        };
+        let interpreter=TrustedPython::from_vetted_path(Path::new(&path)).unwrap();
+        prove_explicit_root_workflow(&interpreter);
+    }
+    fn prove_explicit_root_workflow(interpreter:&TrustedPython){
+        let dir=TestDir::new();
+        let source=dir.path().join("multiple-roots.ipynb");
+        let cell=|script:&str|serde_json::json!({"cell_type":"code","metadata":{},"execution_count":null,"outputs":[],"source":script});
+        let original=serde_json::json!({"nbformat":4,"nbformat_minor":5,"metadata":{},"cells":[
+            cell("import pandas as pd\nraw = pd.read_csv(\"must-never-open.csv\")\n"),
+            cell("clean = raw.abs()\n"),
+            cell("left = clean.diff()\n"),
+            cell("right = raw.dropna()\n"),
+            cell("third = raw.abs()\n")
+        ]});
+        fs::write(&source,serde_json::to_vec(&original).unwrap()).unwrap();
+        let session=AuthoringSession::analyze(interpreter,snapshot_picked_source(&source).unwrap()).unwrap();
+        assert!(supports_table_workflow(&session.analysis));
+        let baseline=slice_ids(&session.analysis).unwrap();
+        assert_eq!(baseline,vec!["root:left","root:right","root:third"]);
+        assert!(session.select_roots(Some(vec![])).is_err());
+        assert!(session.select_roots(Some(vec!["root:unknown".into()])).is_err());
+        // Deliberately replace the real picked file. Re-analysis and build
+        // must use only the captured immutable source; never reopen or execute.
+        fs::write(&source,b"raise RuntimeError('MUST_NEVER_EXECUTE_CHANGED_SOURCE')\n").unwrap();
+        let selection=session.select_roots(Some(vec!["root:right".into()," root:left ".into(),"root:right".into()])).unwrap();
+        assert_eq!(selection.ids.as_ref().unwrap(),&vec!["root:left".to_owned(),"root:right".to_owned()]);
+        assert_eq!(slice_ids(&selection.analysis).unwrap(),vec!["root:left","root:right"]);
+        assert!(supports_table_workflow(&selection.analysis));
+        let report=session.public_selection(&selection);
+        assert_eq!(report.pointer(&format!("{WORKFLOW_SLICE}/selectionMode")).and_then(serde_json::Value::as_str),Some("explicit"));
+        assert!(report.pointer("/sourceModel/workflow/composition").is_none());
+        assert!(report.pointer(&format!("{WORKFLOW_SLICE}/prunedCells")).and_then(serde_json::Value::as_array).is_some_and(|rows|!rows.is_empty()));
+        let bytes=session.build_selected(TABLE_WORKFLOW,Some(&selection)).unwrap();
+        let zip=crate::plugin_zip::read(&bytes).unwrap();
+        assert_eq!(zip.manifest["tasks"].as_array().unwrap().len(),1);
+        assert!(zip.files.values().all(|body|!body.contains("MUST_NEVER_EXECUTE_CHANGED_SOURCE")));
+        assert!(session.build_selected("workflow:multi-action",Some(&selection)).is_err());
+        let auto=session.select_roots(None).unwrap();
+        assert!(auto.ids.is_none());
+        assert_eq!(slice_ids(&auto.analysis).unwrap(),baseline);
+        assert_eq!(auto.analysis,session.analysis);
+        assert_eq!(fs::read(&source).unwrap(),b"raise RuntimeError('MUST_NEVER_EXECUTE_CHANGED_SOURCE')\n");
+        crate::plugin_authoring_ipc::prove_root_selection_lease(session,selection);
+    }
+
+    #[test]
     fn private_compiler_analyzes_and_builds_a_rust_validated_zip() {
         let Some(path) = std::env::var_os("DKDS_TEST_TRUSTED_PYTHON") else {
             eprintln!(
@@ -900,6 +989,7 @@ mod tests {
         let interpreter = installed_python(Path::new(&root))
             .expect("verify production embedded inventory against official resource");
         prove_pure_table_workflow(&interpreter);
+        prove_explicit_root_workflow(&interpreter);
         let workspace = TestDir::new();
 
         const SOURCE: &str = "raise RuntimeError('SOURCE_MUST_NOT_EXECUTE')\ndef twice(value: float=1.0) -> dict:\n    return {'result': value*2}\n";
