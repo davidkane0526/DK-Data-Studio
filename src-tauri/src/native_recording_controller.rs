@@ -1,6 +1,6 @@
 //! Local native capture controller. Renderer can open a real Windows menu;
 //! only its native selection may reserve a start. Worker COM never runs on UI.
-use super::{CaptureState,local_main,CaptureDestination,default_root};
+use super::{CaptureState,NativeTarget,local_main,CaptureDestination,default_root};
 use super::native_recording_engine::{HostWorker,HostCommand,HostReply,Stats,Phase};
 use std::sync::{atomic::Ordering,mpsc::{Receiver,TryRecvError}};
 use tauri::{AppHandle,Manager,WebviewWindow};
@@ -44,6 +44,14 @@ impl Session{
 #[derive(Default)]
 pub(super) struct Controller{worker:Option<HostWorker>,current:Option<Session>}
 impl Controller{
+    // Metadata-only probe of the exact owned native target. Runs on the
+    // persistent native worker and never starts capture or creates output.
+    pub(super) fn preflight(&mut self,target:NativeTarget)->R<(usize,usize,bool)>{
+        if self.worker.is_none(){self.worker=Some(HostWorker::spawn()?);}
+        let reply=self.worker.as_ref().unwrap().request(HostCommand::Preflight(target))?
+            .recv_timeout(std::time::Duration::from_secs(5)).map_err(|_|"原生录屏尺寸检测未完成。")??;
+        match reply{HostReply::Preflight{width,height,supported}=>Ok((width,height,supported)),_=>Err("原生录屏尺寸检测响应无效。".into())}
+    }
     // Only called on blocking executor after the trusted native selection.
     pub(super) fn begin(&mut self,command:HostCommand,id:u64,page:u64)->R<NativeReply>{
         // Start ticket ACKs any early failure.
@@ -92,7 +100,7 @@ impl Controller{
 
 #[derive(Clone,Copy,PartialEq)]
 enum Choice{Native(u32),Fallback,Dismissed}
-fn native_menu(window:&WebviewWindow)->R<Choice>{
+fn native_menu(window:&WebviewWindow,geometry:Option<(usize,usize,bool)>)->R<Choice>{
     use windows::{core::w,Win32::{Foundation::{POINT,HWND},UI::WindowsAndMessaging::*}};
     local_main(window)?;
     let hwnd=HWND(window.hwnd().map_err(|e|e.to_string())?.0 as *mut _);
@@ -101,8 +109,14 @@ fn native_menu(window:&WebviewWindow)->R<Choice>{
     impl Drop for Menu{fn drop(&mut self){let _=unsafe{DestroyMenu(self.0)};}}
     let menu=Menu(unsafe{CreatePopupMenu()}.map_err(|e|e.to_string())?);
     unsafe{
-        AppendMenuW(menu.0,MF_STRING,15,w!("MP4 · 15 FPS")).map_err(|e|e.to_string())?;
-        AppendMenuW(menu.0,MF_STRING,30,w!("MP4 · 30 FPS")).map_err(|e|e.to_string())?;
+        if geometry.is_some_and(|(_,_,supported)|supported){
+            AppendMenuW(menu.0,MF_STRING,15,w!("MP4 · 15 FPS")).map_err(|e|e.to_string())?;
+            AppendMenuW(menu.0,MF_STRING,30,w!("MP4 · 30 FPS")).map_err(|e|e.to_string())?;
+        }else{
+            let label=if let Some((width,height,_))=geometry{format!("MP4 · 暂不支持 {width}×{height}")}else{"MP4 · 当前不可用".into()};
+            let label:Vec<u16>=label.encode_utf16().chain([0]).collect();
+            AppendMenuW(menu.0,MF_STRING|MF_GRAYED,0,windows::core::PCWSTR(label.as_ptr())).map_err(|e|e.to_string())?;
+        }
         AppendMenuW(menu.0,MF_STRING,1,w!("WebM · 兼容模式")).map_err(|e|e.to_string())?;
     }
     let mut pos=POINT::default();unsafe{GetCursorPos(&mut pos)}.map_err(|e|e.to_string())?;
@@ -111,7 +125,17 @@ fn native_menu(window:&WebviewWindow)->R<Choice>{
     let selected=unsafe{TrackPopupMenuEx(menu.0,(TPM_RETURNCMD|TPM_NONOTIFY).0,pos.x,pos.y,hwnd,None)}.0;
     local_main(window)?;
     if unsafe{GetForegroundWindow()}!=hwnd{return Ok(Choice::Dismissed);}
-    Ok(match selected{15=>Choice::Native(15),30=>Choice::Native(30),1=>Choice::Fallback,_=>Choice::Dismissed})
+    Ok(match selected{15|30 if geometry.is_some_and(|(_,_,supported)|supported)=>Choice::Native(selected as u32),1=>Choice::Fallback,_=>Choice::Dismissed})
+}
+
+// Check the actual physical WGC size without blocking the UI thread.
+async fn preflight(app:AppHandle,target:NativeTarget,page:u64)->R<(usize,usize,bool)>{
+    tauri::async_runtime::spawn_blocking(move||{
+        let state=app.state::<CaptureState>();
+        if state.page.load(Ordering::Acquire)!=page{return Err("窗口已切换。".into());}
+        let mut controller=state.native_controller.lock().map_err(|_|"原生录屏控制器不可用。".to_owned())?;
+        controller.preflight(target)
+    }).await.map_err(|_|"原生录屏尺寸检测未完成。")?
 }
 
 pub(super) async fn choose(app:AppHandle,window:WebviewWindow,name:String,directory_id:Option<String>)->R<NativeReply>{
@@ -129,6 +153,9 @@ pub(super) async fn choose(app:AppHandle,window:WebviewWindow,name:String,direct
     }
     // Validate exact existing chooser grant before menu, or default native
     // directory only if it already exists. Legacy remains available.
+    let default_snapshot=if directory_id.is_none(){
+        state.folder.lock().map_err(|_|"文件夹授权不可用。")?.as_ref().map(|grant|grant.id.clone())
+    }else{None};
     let folder=if let Some(ref id)=directory_id{
         if state.native_recording_grant(id,page).is_err(){let mut r=NativeReply::state("unsupported",None);r.error=Some("所选目录不支持原生 MP4 录屏。".into());return Ok(r);}
         None
@@ -139,9 +166,12 @@ pub(super) async fn choose(app:AppHandle,window:WebviewWindow,name:String,direct
             Err(_)=>{let mut r=NativeReply::state("unsupported",None);r.error=Some("请选择本机录屏文件夹，或使用 WebM 兼容模式。".into());return Ok(r);},
         }
     };
+    let target=state.native_main_target(&window)?;
+    let geometry=preflight(app.clone(),target,page).await.ok();
+    if state.page.load(Ordering::Acquire)!=page{return Err("窗口已切换。".into());}
     let (send,recv)=tokio::sync::oneshot::channel();
     let menu_window=window.clone();
-    window.run_on_main_thread(move||{let _=send.send((native_menu(&menu_window),chooser));}).map_err(|e|e.to_string())?;
+    window.run_on_main_thread(move||{let _=send.send((native_menu(&menu_window,geometry),chooser));}).map_err(|e|e.to_string())?;
     let (choice,_chooser)=recv.await.map_err(|_|"录屏菜单未完成。")?;
     let choice=choice?;
     if state.page.load(Ordering::Acquire)!=page{return Err("窗口已切换。".into());}
@@ -149,12 +179,22 @@ pub(super) async fn choose(app:AppHandle,window:WebviewWindow,name:String,direct
         Choice::Fallback=>Ok(NativeReply::state("fallback",None)),
         Choice::Dismissed=>Ok(NativeReply::state("dismissed",None)),
         Choice::Native(fps)=>{
+            // A resize while the native menu was visible cannot start an
+            // out-of-bound capture. Check exact WGC metadata again before
+            // reservation. The encoder's own start repeats the same bound.
+            let target=state.native_main_target(&window)?;
+            match preflight(app.clone(),target,page).await{
+                Ok((_,_,true))=>{},
+                Ok((width,height,false))=>{let mut r=NativeReply::state("unsupported",None);r.error=Some(format!("当前窗口 {width}×{height} 暂不支持原生 MP4，请使用 WebM 兼容模式。"));return Ok(r);},
+                Err(error)=>{let mut r=NativeReply::state("unsupported",None);r.error=Some(error);return Ok(r);}
+            }
+            if state.page.load(Ordering::Acquire)!=page{return Err("窗口已切换。".into());}
             // Preserve native menu start authority across dispatch: no call
             // to this branch accepts renderer FPS or raw HWND.
             let reservation=if let Some(id)=directory_id{
                 state.reserve_native(&window,page,&id)?
             }else{
-                state.reserve_default_native(&window,page,folder.ok_or("默认录屏文件夹不可用。")?)?
+                state.reserve_default_native(&window,page,default_snapshot.as_deref(),folder.ok_or("默认录屏文件夹不可用。")?)?
             };
             let id=reservation.session_id();
             let command=HostCommand::start(reservation,name,fps);

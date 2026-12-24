@@ -18,6 +18,7 @@ jobs:
           node-version: '22'
       - run: npm install --no-audit --no-fund
       - run: node scripts/prepare-tauri-desktop.cjs
+        id: prepare_native_ui
       - name: Existing panel with optional native recording adapter
         shell: pwsh
         run: |
@@ -56,3 +57,33 @@ jobs:
           $out | Write-Host
           $marker = '^(test screenshot_ipc::native_recording_engine::proof::actual_product_native_recording_controller \.\.\. )?PRODUCT NATIVE CONTROLLER PROOF PASS: decoded=[1-9][0-9]* pause=true cancel=true reset-revoke=true exact-id=true no-overwrite=true\z'
           if ($exit -ne 0 -or @($out | Where-Object { $_.StartsWith('test result: ok. 1 passed; 0 failed;', [StringComparison]::Ordinal) }).Count -ne 1 -or @($out | Where-Object { $_ -cmatch $marker }).Count -ne 1) { throw "Actual product native controller fixture failed: $exit" }
+      - name: Actual hosted WebView2 native recording panel and popup
+        if: ${{ !cancelled() && steps.prepare_native_ui.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          & cargo +stable build --locked --release --manifest-path src-tauri/Cargo.toml --features top-ci,preview-updater,native-project-sharing,native-window-recording-internal
+          if ($LASTEXITCODE -ne 0) { throw "Native recording UI proof binary build failed" }
+          $out = @(node scripts/prove-tauri-native-recording-ui.cjs)
+          $exit = $LASTEXITCODE
+          $out | Write-Host
+          $marker = 'PRODUCT NATIVE WEBVIEW2 RECORDING UI PASS: native-menu-30=true trusted-start-stop=true mp4-decoded=true panel-restore=true explicit-webm-fallback=true unrelated-preserved=true'
+          if ($exit -ne 0 -or @($out | Where-Object { $_ -ceq $marker }).Count -ne 1) { throw "Actual WebView2 recording panel proof failed: $exit" }
+      - name: Exact physical own-window WGC size preflight without capture
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        env:
+          DKDS_NATIVE_CAPTURE_PROOF: '1'
+        run: |
+          $out = @(& cargo +stable test --locked --release --manifest-path src-tauri/Cargo.toml --features top-ci,preview-updater,native-project-sharing,native-window-recording-internal screenshot_ipc::native_recording_engine::proof::actual_product_native_recording_geometry_preflight -- --exact --nocapture --test-threads=1)
+          $exit = $LASTEXITCODE
+          $out | Write-Host
+          $marker = '^(test screenshot_ipc::native_recording_engine::proof::actual_product_native_recording_geometry_preflight \.\.\. )?PRODUCT NATIVE GEOMETRY PREFLIGHT PASS: supported=640x360 rejected=1922x1080 noCapture=true noFile=true\z'
+          if ($exit -ne 0 -or @($out | Where-Object { $_.StartsWith('test result: ok. 1 passed; 0 failed;', [StringComparison]::Ordinal) }).Count -ne 1 -or @($out | Where-Object { $_ -cmatch $marker }).Count -ne 1) { throw "Actual native physical geometry preflight failed: $exit" }
+      - name: Trusted default recording directory scope and revocation
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          $out = @(& cargo +stable test --locked --release --manifest-path src-tauri/Cargo.toml --features top-ci,preview-updater,native-project-sharing,native-window-recording-internal screenshot_ipc::native_default_scope_tests::trusted_default_scope_is_fresh_and_revoked_by_folder_change_or_reset -- --exact --nocapture --test-threads=1)
+          $exit = $LASTEXITCODE
+          $out | Write-Host
+          if ($exit -ne 0 -or @($out | Where-Object { $_.StartsWith('test result: ok. 1 passed; 0 failed;', [StringComparison]::Ordinal) }).Count -ne 1) { throw "Native default recording scope failed: $exit" }

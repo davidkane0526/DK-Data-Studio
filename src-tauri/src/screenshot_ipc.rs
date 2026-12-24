@@ -153,6 +153,17 @@ impl FolderGrant {
     }
 }
 
+#[cfg(all(windows,feature="native-window-recording-internal"))]
+struct DefaultNativeGrant {
+    id:String,
+    page:u64,
+    lease:std::sync::Arc<native_recording_directory::NativeDirectoryLease>,
+}
+fn fresh_folder_id()->Result<String,String>{
+    let mut seed=[0u8;16];
+    getrandom::fill(&mut seed).map_err(|_|"无法生成文件夹授权。")?;
+    Ok(seed.iter().map(|b|format!("{b:02x}")).collect())
+}
 
 #[derive(Default)]
 pub struct CaptureState {
@@ -165,6 +176,10 @@ pub struct CaptureState {
     native_controller: Mutex<native_recording_controller::Controller>,
     #[cfg(all(windows,feature="native-window-recording-internal"))]
     native_chooser_busy: std::sync::Arc<AtomicBool>,
+    // Access only while holding folder. Separate from the renderer's
+    // explicitly selected legacy/native destination grant.
+    #[cfg(all(windows,feature="native-window-recording-internal"))]
+    native_default:Mutex<Option<DefaultNativeGrant>>,
 }
 impl CaptureState {
     #[cfg(all(windows, target_arch="x86_64", feature="preview-updater"))]
@@ -184,6 +199,8 @@ impl CaptureState {
             grant.revoke();
             return Err("窗口已切换，请重新选择截屏文件夹。".into());
         }
+        #[cfg(all(windows,feature="native-window-recording-internal"))]
+        self.revoke_default_under_folder_lock();
         if let Some(old)=folder.take(){
             // The old scope loses publication authority before its lease
             // is revoked. The folder lock also serializes reservation.
@@ -226,17 +243,48 @@ impl CaptureState {
     }
     #[cfg(all(windows,feature="native-window-recording-internal"))]
     fn reserve_default_native(&self,window:&WebviewWindow,expected_page:u64,
-        lease:std::sync::Arc<native_recording_directory::NativeDirectoryLease>)->Result<NativeReservation,String>{
-        let target=self.native_main_target(window)?;
+        expected_folder:Option<&str>,lease:std::sync::Arc<native_recording_directory::NativeDirectoryLease>)->Result<NativeReservation,String>{
+        self.reserve_default_selected_native(expected_page,expected_folder,lease,self.native_main_target(window)?)
+    }
+    #[cfg(all(windows,feature="native-window-recording-internal"))]
+    fn reserve_default_selected_native(&self,expected_page:u64,expected_folder:Option<&str>,
+        lease:std::sync::Arc<native_recording_directory::NativeDirectoryLease>,target:NativeTarget)->Result<NativeReservation,String>{
         if self.busy.swap(true,Ordering::AcqRel){return Err("正在截取窗口。".into());}
         let _busy=Capturing(&self.busy);
         let recording=self.recording.lock().map_err(|_|"录屏会话不可用。")?;
         if recording.is_some(){return Err("已有窗口录屏会话。".into());}
         if self.page.load(Ordering::Acquire)!=expected_page{return Err("窗口已切换。".into());}
+        // Keep the same folder-lock interval as explicit selected native
+        // reservation and replacement. The default grant is a separate,
+        // native-only capability, not ambient authority or legacy selection.
+        let folder=self.folder.lock().map_err(|_|"文件夹授权不可用。")?;
+        if folder.as_ref().map(|grant|grant.id.as_str())!=expected_folder{
+            return Err("文件夹已切换，请重新开始录屏。".into());
+        }
+        let mut default=self.native_default.lock().map_err(|_|"默认录屏授权不可用。")?;
+        let id=fresh_folder_id()?;
+        if folder.as_ref().is_some_and(|g|g.id==id)||
+           default.as_ref().is_some_and(|g|g.id==id||std::sync::Arc::ptr_eq(&g.lease,&lease)){
+            return Err("无法生成独立的默认录屏授权。".into());
+        }
         lease.with_live(expected_page,|_|Ok(()))?;
         target.check()?;
-        let token=self.native.reserve(native_recording_lifecycle::Scope{page:expected_page,folder_id:"native-default".into()})?;
+        let token=self.native.reserve(native_recording_lifecycle::Scope{page:expected_page,folder_id:id.clone()})?;
+        // Reservation succeeds only after previous worker cleanup ACK.
+        // Retire an older default lease; no selected/legacy grant changes.
+        if let Some(old)=default.replace(DefaultNativeGrant{id,page:expected_page,lease:lease.clone()}){
+            old.lease.revoke();
+        }
         Ok(NativeReservation{token,lease,gate:self.native.clone(),target,page:expected_page})
+    }
+
+    #[cfg(all(windows,feature="native-window-recording-internal"))]
+    fn revoke_default_under_folder_lock(&self){
+        let mut default=self.native_default.lock().unwrap_or_else(|p|p.into_inner());
+        if let Some(old)=default.take(){
+            self.native.invalidate_scope(old.page,&old.id);
+            old.lease.revoke();
+        }
     }
 
     // The trusted main resize path catches minimization immediately, without
@@ -285,6 +333,8 @@ impl CaptureState {
 
     fn revoke_folder(&self) {
         let mut folder=self.folder.lock().unwrap_or_else(|poisoned|poisoned.into_inner());
+        #[cfg(all(windows,feature="native-window-recording-internal"))]
+        self.revoke_default_under_folder_lock();
         if let Some(grant)=folder.take(){grant.revoke();}
     }
 
@@ -412,9 +462,7 @@ pub async fn capture_pick_directory(
     if !folder.is_dir() {
         return Err("所选位置不是文件夹。".into());
     }
-    let mut seed = [0u8; 16];
-    getrandom::fill(&mut seed).map_err(|_| "无法生成文件夹授权。")?;
-    let id: String = seed.iter().map(|b| format!("{b:02x}")).collect();
+    let id=fresh_folder_id()?;
     let name = folder.to_string_lossy().into_owned();
     #[cfg(windows)]
     let native=native.filter(|lease|lease.matches_display_path(page,&folder));
@@ -906,4 +954,60 @@ mod native_lifecycle_tests{
         state.reset();
     }
 
+}
+
+#[cfg(all(test,windows,feature="native-window-recording-internal"))]
+mod native_default_scope_tests{
+    use super::*;
+    use std::sync::Arc;
+    #[test]
+    fn trusted_default_scope_is_fresh_and_revoked_by_folder_change_or_reset(){
+        let root=tempfile::tempdir().unwrap();
+        let default_path=root.path().join("default");
+        let selected_path=root.path().join("selected");
+        std::fs::create_dir(&default_path).unwrap();
+        std::fs::create_dir(&selected_path).unwrap();
+        let state=CaptureState::default();
+        let lease=Arc::new(native_recording_directory::NativeDirectoryLease::open(&default_path,0).unwrap());
+        let first=state.reserve_default_selected_native(0,None,lease.clone(),NativeTarget::DummyStateOnly).unwrap();
+        let first_id={
+            let folder=state.folder.lock().unwrap();assert!(folder.is_none());
+            let slot=state.native_default.lock().unwrap();
+            let grant=slot.as_ref().unwrap();
+            assert_eq!(grant.id.len(),32);assert!(grant.id.bytes().all(|b|b.is_ascii_hexdigit()));
+            assert_eq!(grant.page,0);assert!(Arc::ptr_eq(&grant.lease,&lease));grant.id.clone()
+        };
+        first.started().unwrap();first.begin_stop().unwrap();
+        let id="a".repeat(32);
+        let selected=Arc::new(native_recording_directory::NativeDirectoryLease::open(&selected_path,0).unwrap());
+        state.install_folder(FolderGrant{id:id.clone(),path:selected_path,page:0,native:Some(selected.clone())}).unwrap();
+        assert!(first.revoked());assert!(lease.with_live(0,|_|Ok(())).is_err());
+        assert!(!state.native.idle());
+        assert!(first.publish(|_|->Result<(),String>{panic!("revoked default rename")}).is_err());
+        assert!(state.native_default.lock().unwrap().is_none());
+        assert!(state.reserve_selected_native(0,&id,NativeTarget::DummyStateOnly).is_err());
+        first.worker_done().unwrap();
+        let stale=Arc::new(native_recording_directory::NativeDirectoryLease::open(&default_path,0).unwrap());
+        // The folder chooser completed after an older default menu request.
+        assert!(state.reserve_default_selected_native(0,None,stale,NativeTarget::DummyStateOnly).is_err());
+        let chosen=state.reserve_selected_native(0,&id,NativeTarget::DummyStateOnly).unwrap();
+        assert!(Arc::ptr_eq(&chosen.lease,&selected));
+        chosen.cancel().unwrap();chosen.worker_done().unwrap();
+        let second_lease=Arc::new(native_recording_directory::NativeDirectoryLease::open(&default_path,0).unwrap());
+        let second=state.reserve_default_selected_native(0,Some(&id),second_lease.clone(),NativeTarget::DummyStateOnly).unwrap();
+        {
+            let folder=state.folder.lock().unwrap();
+            assert_eq!(folder.as_ref().unwrap().id,id);
+            let slot=state.native_default.lock().unwrap();
+            let grant=slot.as_ref().unwrap();
+            assert_ne!(grant.id,first_id);assert_ne!(grant.id,id);
+        }
+        assert!(selected.with_live(0,|_|Ok(())).is_ok());
+        second.started().unwrap();state.reset();
+        assert!(second.revoked());assert!(!state.native.idle());
+        assert!(second_lease.with_live(0,|_|Ok(())).is_err());
+        assert!(selected.with_live(0,|_|Ok(())).is_err());
+        assert!(state.folder.lock().unwrap().is_none());assert!(state.native_default.lock().unwrap().is_none());
+        second.worker_done().unwrap();assert!(state.native.idle());
+    }
 }

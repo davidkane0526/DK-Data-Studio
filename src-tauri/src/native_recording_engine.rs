@@ -43,13 +43,9 @@ impl OwnedTarget{
         Ok(())
     }
 }
-struct Capture{
-    target:OwnedTarget,session:GraphicsCaptureSession,pool:Direct3D11CaptureFramePool,
-    _device:ID3D11Device,context:ID3D11DeviceContext,staging:ID3D11Texture2D,
-    ready:Receiver<()>,token:i64,size:SizeInt32,software_device:bool,
-}
-impl Capture{
-    fn start(target:OwnedTarget)->R<Self>{
+// An exact own-window item and its physical WGC dimensions. No D3D
+// resources, frame pool, capture session or recording output is created here.
+fn capture_item(target:&OwnedTarget)->R<(GraphicsCaptureItem,SizeInt32)>{
         println!("WGC START NATIVE PHASE: target-check");
         target.check()?;
         println!("WGC START NATIVE PHASE: winrt-is-supported");
@@ -60,6 +56,23 @@ impl Capture{
         let item:GraphicsCaptureItem=unsafe{factory.CreateForWindow(target.hwnd)}.map_err(err)?;
         println!("WGC START NATIVE PHASE: winrt-item-size");
         let size=item.Size().map_err(err)?;
+        target.check()?;
+    Ok((item,size))
+}
+fn target_preflight(target:&OwnedTarget)->R<(usize,usize,bool)>{
+    let (_item,size)=capture_item(target)?;
+    let width=usize::try_from(size.Width).map_err(|_|"invalid width")?;
+    let height=usize::try_from(size.Height).map_err(|_|"invalid height")?;
+    Ok((width,height,frame_bytes(width,height).is_ok()))
+}
+struct Capture{
+    target:OwnedTarget,session:GraphicsCaptureSession,pool:Direct3D11CaptureFramePool,
+    _device:ID3D11Device,context:ID3D11DeviceContext,staging:ID3D11Texture2D,
+    ready:Receiver<()>,token:i64,size:SizeInt32,software_device:bool,
+}
+impl Capture{
+    fn start(target:OwnedTarget)->R<Self>{
+        let (item,size)=capture_item(&target)?;
         let w=usize::try_from(size.Width).map_err(|_|"invalid width")?;
         let h=usize::try_from(size.Height).map_err(|_|"invalid height")?;
         frame_bytes(w,h)?;

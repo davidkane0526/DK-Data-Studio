@@ -254,6 +254,21 @@ async fn top_fixture_report(app: AppHandle, window: WebviewWindow, passed: bool,
         return Err("Native test fixture disabled".into());
     }
     if let Some(role)=focus_role {
+        #[cfg(all(windows,feature="top-ci",feature="native-window-recording-internal"))]
+        if role=="native-recording-ui-click" && !passed
+            && std::env::var("DKDS_TOP_QA_PHASE").as_deref()==Ok("native-recording-ui-proof")
+            && std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true")
+            && std::env::var("RUNNER_ENVIRONMENT").as_deref()==Ok("github-hosted") {
+            let row:serde_json::Value=serde_json::from_str(&message).map_err(|_|"invalid capture fixture geometry")?;
+            let finite=|key:&str|row[key].as_f64().filter(|v|v.is_finite());
+            if row.as_object().is_none_or(|obj|obj.len()!=6)
+                || !matches!(row["stage"].as_str(),Some("native-start"|"native-stop"|"fallback-start"|"fallback-stop"))
+                || finite("x").is_none()||finite("y").is_none()||finite("width").is_none()||finite("height").is_none()||finite("scale").is_none(){
+                return Err("invalid capture fixture geometry".into());
+            }
+            println!("DKDS_RECORDING_UI_READY {}",row);
+            return Ok(serde_json::Value::Null);
+        }
         #[cfg(all(windows,feature="top-ci"))]
         if role=="hot-update-click" && !passed
             && std::env::var("DKDS_TOP_QA_PHASE").as_deref()==Ok("native-extension-hot-proof")
@@ -353,6 +368,16 @@ fn main() {
                 if std::env::var("DKDS_TOP_QA_PHASE").as_deref()==Ok("native-extension-hot-proof") {
                     let main=app.get_webview_window("main").ok_or("Missing disposable hot update window")?;
                     main.set_title("DKDS Disposable Hot Update Witness")?;
+                }
+                #[cfg(all(windows,feature="native-window-recording-internal"))]
+                if std::env::var("DKDS_TOP_QA_PHASE").as_deref()==Ok("native-recording-ui-proof"){
+                    if !(std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true")
+            && std::env::var("RUNNER_ENVIRONMENT").as_deref()==Ok("github-hosted")){return Err("Hosted recording UI proof only.".into());}
+                    let main=app.get_webview_window("main").ok_or("Missing disposable recording UI window")?;
+                    main.set_title("DKDS Disposable Recording UI Witness")?;
+                    main.set_min_size(Some(tauri::PhysicalSize::new(640u32,360u32)))?;
+                    main.set_size(tauri::PhysicalSize::new(960u32,600u32))?;
+                    main.center()?;
                 }
                 if std::env::var("DKDS_TOP_QA_PHASE").as_deref() == Ok("shell-parity") {
                     let main = app.get_webview_window("main").ok_or("Missing main comparison window")?;
@@ -574,6 +599,15 @@ fn main() {
                 if phase=="native-top-hot-owner-proof" {
                     webview.eval(include_str!("../../scripts/smoke-tauri-top-hot-owner.js"))
                         .expect("launch isolated TOP hot owner fixture");
+                    return;
+                }
+                #[cfg(all(windows,feature="native-window-recording-internal"))]
+                if phase=="native-recording-ui-proof" {
+                    if webview.label()=="main" && std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true")
+            && std::env::var("RUNNER_ENVIRONMENT").as_deref()==Ok("github-hosted") {
+                        webview.eval(include_str!("../../scripts/smoke-tauri-native-recording-ui.js"))
+                            .expect("launch isolated native recording UI smoke");
+                    }
                     return;
                 }
                 if phase=="native-extension-hot-proof" {

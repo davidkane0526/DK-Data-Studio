@@ -414,7 +414,7 @@ fn actual_product_native_recording_controller(){
     let target=FixtureWindow::create(instance,&w!("DKDS product controller fixture"),40,40,640,360).unwrap();
     target.paint(32);FixtureWindow::pump();thread::sleep(Duration::from_millis(200));
     let capture=CaptureState::default();
-    let folder="synthetic-owned-folder".to_string();
+    let folder="d".repeat(32); // exact synthetic native grant ID (32 hex)
     let install=|page|capture.install_folder(FolderGrant{id:folder.clone(),path:output.path().to_owned(),page,
         native:Some(Arc::new(NativeDirectoryLease::open(output.path(),page).unwrap()))}).unwrap();
     install(0);
@@ -473,4 +473,68 @@ fn actual_product_native_recording_controller(){
     let (decoded,min,max,last)=encoder::decode_luma(&path,saved.width.unwrap(),saved.height.unwrap()).unwrap();
     assert_eq!(decoded,saved.accepted.unwrap());assert!(min<65&&max>180&&last>20_000_000);
     println!("PRODUCT NATIVE CONTROLLER PROOF PASS: decoded={decoded} pause=true cancel=true reset-revoke=true exact-id=true no-overwrite=true");
+}
+
+
+// Decode exactly the actual UI smoke's completed MP4. The runner supplies
+// only a validated scratch-root basename and returned video filename, not
+// an arbitrary absolute output path. Existing coverage remains independent.
+#[cfg(feature="native-window-recording-internal")]
+#[test]
+fn actual_product_ui_saved_mp4_decode(){
+    use std::os::windows::fs::MetadataExt;
+    let runner=require_hosted_fixture().canonicalize().unwrap();
+    let name=env::var("DKDS_CAPTURE_UI_ROOT").expect("UI proof root basename");
+    let prefix="dkds-native-recording-ui-";
+    let suffix=name.strip_prefix(prefix).expect("UI proof root prefix");
+    assert_eq!(suffix.len(),32);assert!(suffix.bytes().all(|b|b.is_ascii_hexdigit()));
+    let directory=runner.join(&name).join("native-zip-fixture").join("recordings");
+    let mut current=runner.clone();
+    for part in [&name[..],"native-zip-fixture","recordings"]{
+        current.push(part);
+        let info=fs::symlink_metadata(&current).unwrap();
+        assert!(info.is_dir()&&info.file_attributes()&0x400==0,"UI proof directory reparse point");
+    }
+    assert_eq!(directory.canonicalize().unwrap(),directory);
+    let basename=env::var("DKDS_CAPTURE_UI_FILE").expect("UI proof file basename");
+    let path_part=std::path::Path::new(&basename);
+    assert!(basename.len()<220&&basename.ends_with(".mp4")&&path_part.components().count()==1&&
+        path_part.file_name().and_then(|p|p.to_str())==Some(basename.as_str()));
+    let path=directory.join(path_part);
+    let info=fs::symlink_metadata(&path).unwrap();
+    assert!(info.is_file()&&info.file_attributes()&0x400==0&&info.len()>512&&info.len()<64*1024*1024);
+    assert_eq!(path.canonicalize().unwrap(),path);
+    let w=env::var("DKDS_CAPTURE_UI_WIDTH").unwrap().parse::<usize>().unwrap();
+    let h=env::var("DKDS_CAPTURE_UI_HEIGHT").unwrap().parse::<usize>().unwrap();
+    let accepted=env::var("DKDS_CAPTURE_UI_ACCEPTED").unwrap().parse::<u32>().unwrap();
+    frames::frame_bytes(w,h).unwrap();assert!((25..600).contains(&accepted));
+    let _apartment=Apartment::start().unwrap();let _mf=encoder::Mf::start().unwrap();
+    let (decoded,min,max,last)=encoder::decode_luma(&path,w,h).unwrap();
+    assert_eq!(decoded,accepted);
+    assert!(min<65&&max>180&&last>20_000_000,"UI proof did not decode genuine changing center marker: {min}/{max}, duration {last}");
+    println!("PRODUCT NATIVE UI MP4 DECODE PASS: decoded={decoded} dimensions={w}x{h} noAudio=true changingMarker=true duration100ns={last}");
+}
+
+#[test]
+fn actual_product_native_recording_geometry_preflight(){
+    use super::super::{AttestedMainWindow,NativeTarget,native_recording_controller::Controller};
+    let root=require_hosted_fixture();
+    let output=tempfile::tempdir_in(root).unwrap();
+    let instance=HINSTANCE(unsafe{GetModuleHandleW(windows::core::PCWSTR::null())}.unwrap().0);
+    let class=WNDCLASSW{lpfnWndProc:Some(fixture_proc),hInstance:instance,lpszClassName:w!("DKDS.NativeRecording.Proof"),..Default::default()};
+    assert_ne!(unsafe{RegisterClassW(&class)},0);
+    let ordinary=FixtureWindow::create(instance,&w!("DKDS native preflight fixture"),40,40,640,360).unwrap();
+    let oversized=FixtureWindow::create(instance,&w!("DKDS native oversized preflight fixture"),0,0,1922,1080).unwrap();
+    ordinary.paint(32);oversized.paint(200);FixtureWindow::pump();
+    let mut controller=Controller::default();
+    let observe=|window:&FixtureWindow|NativeTarget::OwnMain(AttestedMainWindow::observe(window.hwnd.0 as usize).unwrap());
+    let small=controller.preflight(observe(&ordinary)).unwrap();
+    let large=controller.preflight(observe(&oversized)).unwrap();
+    assert_eq!(small,(640,360,true));
+    // This remains above either confirmed 720p or prospective 1080p bound.
+    assert_eq!(large,(1922,1080,false));
+    assert!(controller.current(0).is_none());
+    assert_eq!(fs::read_dir(output.path()).unwrap().count(),0);
+    controller.shutdown().unwrap();
+    println!("PRODUCT NATIVE GEOMETRY PREFLIGHT PASS: supported=640x360 rejected=1922x1080 noCapture=true noFile=true");
 }

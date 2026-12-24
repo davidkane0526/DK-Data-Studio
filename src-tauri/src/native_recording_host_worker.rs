@@ -1,8 +1,8 @@
 //! Unexposed product-owned native recording worker. All WinRT/MF resources
 //! belong to one dedicated thread. The only start authority is the exact
 //! native reservation from CaptureState; no raw renderer handle or path.
-use super::{Apartment,Capture,OwnedTarget,R,encoder,frames};
-use super::super::NativeReservation;
+use super::{Apartment,Capture,OwnedTarget,R,encoder,frames,target_preflight};
+use super::super::{NativeReservation,NativeTarget};
 use std::{path::PathBuf,sync::{Arc,atomic::{AtomicBool,Ordering},
     mpsc::{self,Receiver,SyncSender,RecvTimeoutError,TrySendError}},thread::{self,JoinHandle},time::{Duration,Instant}};
 use windows::Win32::{Foundation::HWND,System::Threading::GetCurrentThreadId};
@@ -27,6 +27,7 @@ pub(in crate::screenshot_ipc) struct PublishedPath{
 pub(in crate::screenshot_ipc) enum HostReply{
     Started(Stats),Active(Stats),Finished(Stats,PublishedPath,u32),
     Cancelled(u64),Idle,Failed(u64,String),Shutdown,
+    Preflight{width:usize,height:usize,supported:bool},
 }
 pub(in crate::screenshot_ipc) struct StartTicket{reservation:Option<NativeReservation>}
 impl StartTicket{
@@ -39,6 +40,7 @@ impl Drop for StartTicket{fn drop(&mut self){let _=self.discard();}}
 pub(in crate::screenshot_ipc) enum HostCommand{
     Start{ticket:StartTicket,name:String,fps:u32},
     Pause(u64),Resume(u64),Stop(u64),Cancel(u64),Status,Shutdown,
+    Preflight(NativeTarget),
 }
 impl HostCommand{
     pub(in crate::screenshot_ipc) fn start(reservation:NativeReservation,name:String,fps:u32)->Self{
@@ -185,6 +187,13 @@ fn run(rx:Receiver<Request>,started:SyncSender<R<()>>,live:Arc<AtomicBool>){
                             let session=Session::start(ticket.take(),name,fps)?;
                             let stats=session.stats.clone();active=Some(session);
                             failed=None;unclaimed_start=true;Ok(HostReply::Started(stats))
+                        }
+                        HostCommand::Preflight(target)=>{
+                            if active.is_some(){return Err("已有原生录屏。".into());}
+                            let hwnd=HWND(target.hwnd()? as *mut _);
+                            let (width,height,supported)=target_preflight(&OwnedTarget{hwnd})?;
+                            target.check()?;
+                            Ok(HostReply::Preflight{width,height,supported})
                         }
                         HostCommand::Status=>Ok(if let Some(s)=active.as_ref(){HostReply::Active(s.stats.clone())}
                             else if let Some((id,e))=failed.as_ref(){HostReply::Failed(*id,e.clone())}else{HostReply::Idle}),
