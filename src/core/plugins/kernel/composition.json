@@ -20,6 +20,10 @@
       "path": "src/core/plugins/kernel/modules/registry.js"
     },
     {
+      "id": "kernel/route-only",
+      "path": "src/core/plugins/kernel/modules/route-only.js"
+    },
+    {
       "id": "kernel/bootstrap",
       "path": "src/core/plugins/kernel/modules/bootstrap.js"
     },
