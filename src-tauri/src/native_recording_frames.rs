@@ -52,14 +52,20 @@ impl FrameClock {
         if qpc<0{return Err("invalid capture timestamp".into());}
         if self.seen.is_some_and(|seen|qpc<seen){return Err("capture time reversed".into());}
         self.seen=Some(qpc);
+        let first=*self.first.get_or_insert(qpc);
+        let elapsed=qpc.checked_sub(first).ok_or("capture time overflow")?;
+        // At most one authentic source frame per nominal time slot. The
+        // deadline is anchored to first capture, not the last accepted frame:
+        // near-boundary source jitter must not accumulate long-term drift.
         if let Some(last)=self.last {
-            let delta=qpc.checked_sub(last).ok_or("capture time overflow")?;
-            if delta<0{return Err("capture time reversed".into());}
-            if delta<self.period {self.dropped=self.dropped.checked_add(1).ok_or("drop count overflow")?;return Ok(None);}
+            let previous=last.checked_sub(first).ok_or("capture time overflow")?;
+            if elapsed/self.period<=previous/self.period {
+                self.dropped=self.dropped.checked_add(1).ok_or("drop count overflow")?;
+                return Ok(None);
+            }
         }
         self.last=Some(qpc);
-        let first=*self.first.get_or_insert(qpc);
-        Ok(Some(qpc.checked_sub(first).ok_or("capture time overflow")?))
+        Ok(Some(elapsed))
     }
 }
 #[cfg(test)]
@@ -82,5 +88,17 @@ mod tests {
         assert_eq!(c.offer(t+3*p+42).unwrap(),Some(3*p+42));
         assert!(c.offer(t).is_err());assert_eq!(c.dropped,1);
         assert!(FrameClock::new(0).is_err());
+    }
+    #[test]fn jittered_source_retains_anchored_deadlines(){
+        let mut c=FrameClock::new(15).unwrap();let t=90_000_000;let p=c.period();
+        let mut accepted=Vec::new();
+        // 30 Hz source with one frame just before and one just after the
+        // original time boundaries. The real timestamp is never rewritten.
+        for elapsed in [0,p/2,p-1,p+100,p+p/2,2*p+1,2*p+p/2,3*p-10,3*p+10] {
+            if let Some(stamp)=c.offer(t+elapsed).unwrap(){accepted.push(stamp);}
+        }
+        assert_eq!(accepted,[0,p+100,2*p+1,3*p+10]);
+        assert_eq!(c.dropped,5);
+        assert_eq!(c.offer(t+10*p+25).unwrap(),Some(10*p+25));
     }
 }

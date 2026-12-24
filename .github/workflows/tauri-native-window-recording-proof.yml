@@ -29,5 +29,13 @@ jobs:
           $exit = $LASTEXITCODE
           $lines | Write-Host
           if ($exit -ne 0) { throw "Native recording proof failed: $exit" }
-          $markers = @($lines | Where-Object { $_.StartsWith('WINDOWS OWN HWND WGC NATIVE MP4 PROOF PASS:', [StringComparison]::Ordinal) })
-          if ($markers.Count -ne 1) { throw 'Exact positive native recording proof marker missing.' }
+          # Rust's single-threaded test harness can prepend the running test
+          # identity to stdout when --nocapture is used. Validate that exact
+          # identity and marker fields, while accepting standalone stdout too.
+          $identity = 'test native_window_recording::proof::actual_owned_hwnd_wgc_to_native_mp4 ... '
+          $marker = 'WINDOWS OWN HWND WGC NATIVE MP4 PROOF PASS:'
+          $markers = @($lines | Where-Object { $_.Contains($marker, [StringComparison]::Ordinal) })
+          $identityLines = @($lines | Where-Object { $_.StartsWith($identity, [StringComparison]::Ordinal) })
+          $pattern = '^(?:' + [regex]::Escape($identity) + ')?' + [regex]::Escape($marker) + ' captured=[0-9]+ decoded=[0-9]+ dropped=[0-9]+ actualQpcDuration100ns=[0-9]+ dimensions=[0-9]+x[0-9]+ softwareD3D=(?:true|false) noAudio=true noOverwrite=true
+
+          if ($markers.Count -ne 1 -or $identityLines.Count -ne 1 -or $markers[0] -cnotmatch $pattern) { throw 'Exact positive native recording proof marker missing.' }

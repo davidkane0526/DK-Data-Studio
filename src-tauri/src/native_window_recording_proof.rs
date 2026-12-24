@@ -69,6 +69,8 @@ fn actual_owned_hwnd_wgc_to_native_mp4(){
     let mut writer=encoder::Encoder::new(output.path(),w,h,15,clock.period()).unwrap();
     let began=Instant::now();let mut last_paint=999u64;let mut accepted=0u32;
     let mut low=false;let mut high=false;
+    let(mut poll_time,mut read_time,mut encode_time)=(Duration::ZERO,Duration::ZERO,Duration::ZERO);
+    let(mut polls,mut reads)=(0u32,0u32);
     while began.elapsed()<Duration::from_secs(5){
         let slot=(began.elapsed().as_millis()/33) as u64;
         if slot!=last_paint{
@@ -77,9 +79,13 @@ fn actual_owned_hwnd_wgc_to_native_mp4(){
             main.paint(gray as u32);
         }
         FixtureWindow::pump();
-        if let Some(frame)=capture.frame().unwrap(){
+        let phase=Instant::now();
+        let frame=capture.frame().unwrap();poll_time+=phase.elapsed();polls+=1;
+        if let Some(frame)=frame{
             let stamp=frame.SystemRelativeTime().unwrap().Duration;
+            let phase=Instant::now();
             let data=capture.read_nv12(&frame).unwrap();frame.Close().unwrap();
+            read_time+=phase.elapsed();reads+=1;
             // Uniform known-source light/dark pattern. Mid-gray decoy, blank
             // compositor startup, and unrelated pixels are never encoded.
             let points=[data[(h/2)*w+w/2],data[(h/4)*w+w/4],data[(3*h/4)*w+3*w/4]];
@@ -91,11 +97,13 @@ fn actual_owned_hwnd_wgc_to_native_mp4(){
             }
             if let Some(time)=clock.offer(stamp).unwrap(){
                 low|=is_low;high|=is_high;
-                writer.push(time,data).unwrap();accepted+=1;
+                let phase=Instant::now();
+                writer.push(time,data).unwrap();encode_time+=phase.elapsed();accepted+=1;
             }
         }
         thread::sleep(Duration::from_millis(5));
     }
+    let elapsed=began.elapsed();
     let software=capture.software_device;drop(capture);
     assert!(accepted>=10&&low&&high,"insufficient real animated WGC frames: {accepted}");
     let (file,written)=writer.finish().unwrap();
@@ -109,5 +117,6 @@ fn actual_owned_hwnd_wgc_to_native_mp4(){
     duplicate.push(0,blank.clone()).unwrap();duplicate.push(clock.period(),blank).unwrap();
     assert!(duplicate.finish().is_err());assert_eq!(fs::read(&file).unwrap(),actual);
     drop(decoy);drop(main);
+    println!("WGC OWN HWND PHASE TIMING: wallMs={} polls={polls} pollUs={} reads={reads} readConvertUs={} accepted={accepted} encoderPushUs={}",elapsed.as_millis(),poll_time.as_micros(),read_time.as_micros(),encode_time.as_micros());
     println!("WINDOWS OWN HWND WGC NATIVE MP4 PROOF PASS: captured={accepted} decoded={decoded} dropped={} actualQpcDuration100ns={last} dimensions={}x{} softwareD3D={software} noAudio=true noOverwrite=true",clock.dropped,w,h);
 }
