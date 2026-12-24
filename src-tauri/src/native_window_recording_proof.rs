@@ -54,26 +54,33 @@ fn actual_owned_hwnd_wgc_to_native_mp4(){ run_owned_hwnd_wgc_to_native_mp4(15); 
 #[test]
 fn actual_owned_hwnd_wgc_to_native_mp4_30fps(){ run_owned_hwnd_wgc_to_native_mp4(30); }
 fn run_owned_hwnd_wgc_to_native_mp4(fps:u32){
+    let phase_log=|name:&str|println!("WGC OWN HWND LIFECYCLE: requestedFps={fps} pid={} phase={name}",std::process::id());
+    phase_log("entry");
     let root=require_hosted_fixture();
     let output=tempfile::tempdir_in(root).unwrap();
+    phase_log("before-apartment");
     let _apartment=Apartment::start().unwrap();
+    phase_log("before-mf-start");
     let _mf=encoder::Mf::start().unwrap();
+    phase_log("before-window-class");
     let instance=HINSTANCE(unsafe{GetModuleHandleW(windows::core::PCWSTR::null())}.unwrap().0);
     let class=WNDCLASSW{lpfnWndProc:Some(fixture_proc),hInstance:instance,lpszClassName:w!("DKDS.NativeRecording.Proof"),..Default::default()};
-    // The two independent tests run sequentially in the same test process.
-    // Window class registration is process-local; each test still creates and
-    // destroys its own fixture windows, apartment, writer and output folder.
-    static REGISTER:std::sync::Once=std::sync::Once::new();
-    REGISTER.call_once(||assert_ne!(unsafe{RegisterClassW(&class)},0));
+    // Each hosted proof is invoked in a fresh test process. A separate
+    // repeated-session proof must establish safe in-process reuse later.
+    assert_ne!(unsafe{RegisterClassW(&class)},0);
+    phase_log("before-window-create");
     let main=FixtureWindow::create(instance,&w!("DKDS synthetic recording target"),40,40,640,360).unwrap();
     // A differently painted companion remains visible (may be partially
     // occluded); never give its handle to the capture interface.
     let decoy=FixtureWindow::create(instance,&w!("DKDS synthetic non-target"),680,40,160,120).unwrap();
     main.paint(32);decoy.paint(128);FixtureWindow::pump();thread::sleep(Duration::from_millis(200));
+    phase_log("before-wgc-start");
     let capture=Capture::start(OwnedTarget{hwnd:main.hwnd}).unwrap();
+    phase_log("after-wgc-start");
     let w=capture.size.Width as usize;let h=capture.size.Height as usize;
     let mut clock=frames::FrameClock::new(fps).unwrap();
     let mut writer=encoder::Encoder::new(output.path(),w,h,fps,clock.period()).unwrap();
+    phase_log("before-frame-loop");
     let began=Instant::now();let mut last_paint=999u64;let mut accepted=0u32;
     let mut low=false;let mut high=false;
     let(mut poll_time,mut read_time,mut encode_time)=(Duration::ZERO,Duration::ZERO,Duration::ZERO);
@@ -118,12 +125,17 @@ fn run_owned_hwnd_wgc_to_native_mp4(fps:u32){
         thread::sleep(Duration::from_millis(5));
     }
     let elapsed=began.elapsed();
-    let software=capture.software_device;drop(capture);
+    let software=capture.software_device;
+    phase_log("before-wgc-drop");drop(capture);phase_log("after-wgc-drop");
     assert!(accepted>=10&&low&&high,"insufficient real animated WGC frames: {accepted}");
+    phase_log("before-encoder-finish");
     let (file,written)=writer.finish().unwrap();
+    phase_log("after-encoder-finish");
     assert_eq!(written,accepted);
     let actual=fs::read(&file).unwrap();assert!(actual.len()>1024 && actual.get(4..8)==Some(b"ftyp".as_slice()));
+    phase_log("before-native-decode");
     let (decoded,min,max,last)=encoder::decode_luma(&file,w,h).unwrap();
+    phase_log("after-native-decode");
     assert_eq!(decoded,written);assert!(min<65&&max>180&&last>20_000_000);
     let offers=u64::from(accepted)+clock.dropped;
     let source_span=last_offer.unwrap()-first_offer.unwrap();
@@ -137,11 +149,15 @@ fn run_owned_hwnd_wgc_to_native_mp4(fps:u32){
             "30fps proof insufficient: offers={offers} sourceSpan={source_span} captured={accepted} captureMilliFps={captured_millifps} decodedMilliFps={decoded_millifps}");
     }
     // Native encoder collision must leave an already committed recording alone.
+    phase_log("before-collision-proof");
     let mut duplicate=encoder::Encoder::new(output.path(),w,h,fps,clock.period()).unwrap();
     let mut blank=vec![128;frames::frame_bytes(w,h).unwrap()];blank[..w*h].fill(64);
     duplicate.push(0,blank.clone()).unwrap();duplicate.push(clock.period(),blank).unwrap();
     assert!(duplicate.finish().is_err());assert_eq!(fs::read(&file).unwrap(),actual);
-    drop(decoy);drop(main);
+    phase_log("after-collision-proof");
+    drop(decoy);drop(main);phase_log("after-window-destroy");
+    drop(_mf);phase_log("after-mf-shutdown");
+    drop(_apartment);phase_log("after-apartment-uninitialize");
     println!("WGC OWN HWND PHASE TIMING: wallMs={} polls={polls} pollUs={} reads={reads} readConvertUs={} accepted={accepted} encoderPushUs={} requestedFps={fps}",elapsed.as_millis(),poll_time.as_micros(),read_time.as_micros(),encode_time.as_micros());
     println!("WGC OWN HWND QPC COVERAGE: requestedFps={fps} sourceOffers={offers} sourceSpan100ns={source_span} acceptedSpan100ns={last_accepted} captureMilliFps={captured_millifps} decodedMilliFps={decoded_millifps}");
     if fps==15{

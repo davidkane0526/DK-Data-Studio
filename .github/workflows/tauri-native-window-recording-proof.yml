@@ -25,10 +25,21 @@ jobs:
       - name: Exact owned synthetic HWND capture and native encode/decode
         shell: pwsh
         run: |
-          $lines = @(& cargo +stable test --locked --release --manifest-path src-tauri/Cargo.toml --features native-window-recording-proof,top-ci,preview-updater,native-project-sharing native_window_recording -- --nocapture --test-threads=1)
-          $exit = $LASTEXITCODE
-          $lines | Write-Host
-          if ($exit -ne 0) { throw "Native recording proof failed: $exit" }
+          # Cargo launches a new test executable for each filter. Preserve
+          # separate real exit codes; this does not establish same-process reuse.
+          $model = @(& cargo +stable test --locked --release --manifest-path src-tauri/Cargo.toml --features native-window-recording-proof,top-ci,preview-updater,native-project-sharing native_window_recording::frames::tests -- --nocapture --test-threads=1)
+          $modelExit = $LASTEXITCODE
+          $model | Write-Host
+          if ($modelExit -ne 0 -or @($model | Where-Object { $_.StartsWith('test result: ok. 3 passed; 0 failed;', [StringComparison]::Ordinal) }).Count -ne 1) { throw "Native recording model proof failed: $modelExit" }
+          $lines15 = @(& cargo +stable test --locked --release --manifest-path src-tauri/Cargo.toml --features native-window-recording-proof,top-ci,preview-updater,native-project-sharing native_window_recording::proof::actual_owned_hwnd_wgc_to_native_mp4 -- --exact --nocapture --test-threads=1)
+          $exit15 = $LASTEXITCODE
+          $lines15 | Write-Host
+          if ($exit15 -ne 0) { throw "Native 15fps recording proof failed: $exit15" }
+          $lines30 = @(& cargo +stable test --locked --release --manifest-path src-tauri/Cargo.toml --features native-window-recording-proof,top-ci,preview-updater,native-project-sharing native_window_recording::proof::actual_owned_hwnd_wgc_to_native_mp4_30fps -- --exact --nocapture --test-threads=1)
+          $exit30 = $LASTEXITCODE
+          $lines30 | Write-Host
+          if ($exit30 -ne 0) { throw "Native 30fps recording proof failed: $exit30" }
+          $lines = @($lines15) + @($lines30)
           # Rust's single-threaded test harness can prepend the running test
           # identity to stdout when --nocapture is used. Validate that exact
           # identity and marker fields, while accepting standalone stdout too.
