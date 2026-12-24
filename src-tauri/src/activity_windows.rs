@@ -548,6 +548,7 @@ pub fn activity_hot_candidate_publish(app:AppHandle,window:WebviewWindow,windows
         use crate::activity_hot_candidate::Phase;
         let (status,old_label)=windows.hot_main(&document_token,||{
             let mut slot=windows.lock()?;
+            if slot.get(&label).is_some_and(Session::signed_bundled_candidate){return Err("Signed bundled main factory publication unavailable".into());}
             let trial=slot.get(&label).and_then(Session::candidate_trial).filter(|t|t.descriptor.ticket==ticket)
                 .ok_or("Native candidate ticket stale")?;
             if !trial.product&&!candidate_registry_fixture(){return Err("Authoritative registry disabled".into());}

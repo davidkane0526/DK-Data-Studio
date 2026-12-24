@@ -62,6 +62,22 @@ fn matches_worker_sources(spec:&Value,files:&std::collections::BTreeMap<String,S
         tasks.get("steady-state-task.js").and_then(Value::as_str)==Some(source.as_str()))&&
         spec["taskCoreSources"].as_object().is_some_and(|core|core.is_empty())
 }
+// The trusted baseline must really contain the cooperative lifecycle before
+// its entry. No generic task-bearing external package gains an owner lease.
+fn cooperative_scripts(manifest:&Value)->bool {
+    let Some(scripts)=manifest["scripts"].as_array() else{return false;};
+    let helper=serde_json::json!("cooperative-hot-lifecycle.js");
+    let Some(entry)=scripts.iter().position(|v|v==&manifest["entry"]) else{return false;};
+    entry>0&&scripts[entry-1]==helper&&scripts.iter().filter(|v|*v==&helper).count()==1
+}
+pub(crate) fn is_embedded_cooperative_owner(spec:&Value)->bool {
+    if spec["source"]!="builtin"||spec["pluginId"]!=ID||spec["activity"]!=ACTIVITY{return false;}
+    let Ok(catalog)=crate::window_catalog::WindowCatalog::bundled() else{return false;};
+    if catalog.spec(ACTIVITY)!=Some(spec){return false;}
+    let Ok(Some((_,zip)))=crate::plugin_export::builtin_zip(ID) else{return false;};
+    cooperative_scripts(&zip.manifest)&&zip.files.contains_key("cooperative-hot-lifecycle.js")&&
+        matches_catalog_manifest(&spec["packageManifest"],&zip.manifest)&&matches_worker_sources(spec,&zip.files)
+}
 impl Baseline{
     fn embedded(core:&str)->Result<Self,String>{
         let (bytes,zip)=crate::plugin_export::builtin_zip(ID)?.ok_or("Bundled Pulse contract missing")?;
@@ -91,12 +107,17 @@ impl Baseline{
         // All authority metadata must remain byte-for-byte equivalent as
         // canonical JSON values, including task IDs/entry/imports, Core
         // requirements, capabilities, window roles and data permissions.
-        // One explicitly reviewed helper asset may be appended; no arbitrary
-        // script/dependency/worker declaration is admitted by this policy.
+        // A reviewed helper may only be inserted immediately before entry;
+        // an already cooperative baseline must keep its exact script order.
         let scripts=before_obj.remove("scripts");let proposed=after_obj.remove("scripts");
         let allowed=scripts.as_ref().and_then(Value::as_array).is_some_and(|old|
-            proposed.as_ref().and_then(Value::as_array).is_some_and(|new|new==old||
-                new.len()==old.len()+1&&new.starts_with(old)&&!old.iter().any(|v|v=="cooperative-hot-lifecycle.js")&&new.last().is_some_and(|v|v=="cooperative-hot-lifecycle.js")));
+            proposed.as_ref().and_then(Value::as_array).is_some_and(|new|{
+                if new==old{return true;}
+                let helper=serde_json::json!("cooperative-hot-lifecycle.js");
+                if old.contains(&helper){return false;}
+                let Some(entry)=old.iter().position(|v|v==&self.manifest["entry"])else{return false;};
+                let mut expected=old.clone();expected.insert(entry,helper);new==&expected
+            }));
         allowed&&before==after
     }
 }
@@ -125,8 +146,18 @@ fn verify(record:&Record,key:&str,baseline:&Baseline)->Result<VerifiedBundledToo
     let bytes=decode(&record.archive,plugin_zip::MAX_INPUT_BYTES)?;
     if bytes.len()!=index.bytes||sha(&bytes)!=index.sha256{return Err("Signed bundled-tool ZIP identity mismatch".into());}
     let zip=plugin_zip::read(&bytes)?;
-    if zip.manifest["version"]!=index.version||!baseline.compatible(&zip.manifest){return Err("Signed bundled-tool ownership/worker contract changed".into());}
+    if zip.manifest["version"]!=index.version||!baseline.compatible(&zip.manifest)||
+        !cooperative_scripts(&zip.manifest)||!zip.files.contains_key("cooperative-hot-lifecycle.js"){return Err("Signed bundled-tool ownership/worker contract changed".into());}
     Ok(VerifiedBundledTool{index,zip,baseline_spec:baseline.spec.clone()})
+}
+// Only a revalidated exact signed pending selector can construct this native
+// token. First adoption is from the embedded cooperative baseline; switching
+// already-updated main factories requires the future authoritative registry.
+pub(crate) struct StagedBundledTool { verified:VerifiedBundledTool,ticket:String,previous_version:Version }
+impl StagedBundledTool {
+    pub(crate) fn verified(&self)->&VerifiedBundledTool{&self.verified}
+    pub(crate) fn ticket(&self)->&str{&self.ticket}
+    pub(crate) fn old_version(&self)->String{self.previous_version.to_string()}
 }
 #[derive(Default,Deserialize,Serialize)]
 #[serde(deny_unknown_fields)]
@@ -177,6 +208,21 @@ impl Selector<'_>{
         state.pending=Some(Pending{record,ticket:ticket.clone(),previous_digest});self.save(&state)?;
         Ok((ticket,digest))
     }
+    fn pending_embedded_trial(&self,ticket:&str,digest:&str)->Result<StagedBundledTool,String>{
+        ordinary_dir(&self.root)?;
+        let _lock=plugin_revision::lock(&self.root)?;
+        let state=self.load()?;
+        let pending=state.pending.as_ref().filter(|p|p.ticket==ticket).ok_or("Bundled-tool ticket stale")?;
+        let verified=verify(&pending.record,self.key,self.baseline)?;
+        let (previous_version,before)=self.current(&state)?;
+        if state.selected.is_some()||before!=self.baseline.digest||pending.previous_digest!=before||verified.digest()!=digest{
+            return Err("Bundled-tool staged owner identity changed".into());
+        }
+        Ok(StagedBundledTool{verified,ticket:ticket.into(),previous_version})
+    }
+    // Until native publication also has the actual main factory registry CAS,
+    // production cannot call even this internal proof-only selector settlement.
+    #[cfg(test)]
     fn settle(&self,ticket:&str,digest:&str,publish:bool)->Result<(),String>{
         ordinary_dir(&self.root)?;
         let _lock=plugin_revision::lock(&self.root)?;
@@ -196,7 +242,7 @@ mod tests{
     use super::*;
     #[derive(Deserialize)]
     #[serde(rename_all="camelCase",deny_unknown_fields)]
-    struct Fixture {public_key:String,wrong_key:String,valid:Record,next:Record,wrong_id:Record,wrong_digest:Record,task_drift:Record,permission_drift:Record}
+    struct Fixture {public_key:String,wrong_key:String,valid:Record,next:Record,wrong_id:Record,wrong_digest:Record,task_drift:Record,permission_drift:Record,script_drift:Record}
     #[test]
     fn embedded_pulse_catalog_normalizes_only_missing_window_scripts_and_seals_worker(){
         let baseline=Baseline::embedded("3.72.87").unwrap();
@@ -232,6 +278,7 @@ mod tests{
         assert!(verify(&f.wrong_digest,&f.public_key,&baseline).is_err());
         assert!(verify(&f.task_drift,&f.public_key,&baseline).is_err());
         assert!(verify(&f.permission_drift,&f.public_key,&baseline).is_err());
+        assert!(verify(&f.script_drift,&f.public_key,&baseline).is_err());
         let mut tampered=f.valid.clone();let mut bytes=decode(&tampered.archive,plugin_zip::MAX_INPUT_BYTES).unwrap();let pos=bytes.len()/2;bytes[pos]^=1;tampered.archive=STANDARD.encode(bytes);
         assert!(verify(&tampered,&f.public_key,&baseline).is_err());
         // Existing ordinary local ZIP and task-backed external scope remain
@@ -254,6 +301,48 @@ mod tests{
         assert_eq!(selector.current(&initial).unwrap().1,baseline.digest);
         let (ticket,target)=selector.stage(f.valid.clone()).unwrap();
         assert_eq!(selector.current(&selector.load().unwrap()).unwrap().1,baseline.digest);
+        // The real production Session constructor now gives the exact
+        // embedded cooperative baseline its native owner. Its first signed
+        // candidate can only be prepared from the authoritative checkpoint.
+        use crate::activity_session::Session;
+        use crate::activity_hot_candidate::{WorkspaceWitness,Ready};
+        use crate::activity_hot_owner::Operation;
+        use serde_json::json;
+        let mut old=Session::new("dkds-top-pulse-old".into(),serde_json::from_value(json!({
+            "activityId":ACTIVITY,"projectTabId":"tab","title":"Pulse owner",
+            "project":{"format":"dk-data-studio-project","schemaVersion":3,"host":{"projectId":"project"},"plugins":{(ID):{"wave":[1,2]}}},
+            "artifactSnapshot":[{"id":"old","y":[1,2]}],"artifactRevision":4
+        })).unwrap(),baseline.spec.clone()).unwrap();
+        assert!(old.start_result(true));
+        let owner=old.hot_owner_identity().unwrap();
+        let lease=old.hot_request(&owner,Operation::Prepare,json!({"owner":owner}),&"a".repeat(32)).unwrap();old.hot_take();
+        old.hot_reply(&owner,&lease,json!({"ready":true,"owner":owner,"leaseId":"lease"})).unwrap();old.hot_result(&lease).unwrap();
+        let job=old.hot_request(&owner,Operation::Checkpoint,json!({"owner":owner,"leaseId":"lease"}),&"b".repeat(32)).unwrap();old.hot_take();
+        old.hot_reply(&owner,&job,json!({"owner":owner,"leaseId":"lease","receipt":"r","artifactRevision":4,"pluginState":{"wave":[1,2]}})).unwrap();old.hot_result(&job).unwrap();
+        let witness=WorkspaceWitness{project_id:"project".into(),project_tab_id:"tab".into(),plugin_id:ID.into(),activity_id:ACTIVITY.into(),
+            artifact_revision:4,artifact_snapshot:vec![json!({"id":"old","y":[1,2]})],plugin_state:json!({"wave":[1,2]})};
+        assert!(selector.pending_embedded_trial(&ticket,&"a".repeat(64)).is_err());
+        let staged=selector.pending_embedded_trial(&ticket,&target).unwrap();
+        let mut changed=witness.clone();changed.artifact_snapshot[0]["y"]=json!([9,9]);
+        assert!(old.signed_bundled_staged_candidate("dkds-top-mutated".into(),&staged,"pulse-proof-grant".into(),"r",4,&changed).is_err());
+        let mut candidate=old.signed_bundled_staged_candidate("dkds-top-pulse-new".into(),&staged,"pulse-proof-grant".into(),"r",4,&witness).unwrap();
+        assert!(candidate.signed_bundled_candidate());
+        assert_eq!(candidate.bootstrap().unwrap()["artifactSnapshot"],json!(witness.artifact_snapshot));
+        assert_eq!(candidate.bootstrap().unwrap()["project"]["plugins"][ID],witness.plugin_state);
+        assert_eq!(candidate.bootstrap().unwrap()["pluginWindow"]["packageDigest"],target);
+        assert!(candidate.script("/pulse-proof-grant/cooperative-hot-lifecycle.js").is_some());
+        assert!(!candidate.live_permission()&&!candidate.native_io_allowed());
+        let candidate_owner=candidate.hot_owner_identity().unwrap();
+        candidate.accept_candidate_ready(Ready{ticket:ticket.clone(),owner:candidate_owner.clone(),package_digest:target.clone(),
+            checkpoint_receipt:"r".into(),artifact_revision:4,restored:true}).unwrap();
+        let trial=candidate.candidate_trial_mut().unwrap();trial.reserve_commit().unwrap();
+        trial.reply("commit",&ticket,&candidate_owner,"r",true).unwrap();trial.reserve_publish().unwrap();
+        trial.reply("publish",&ticket,&candidate_owner,"r",true).unwrap();
+        // Even a local candidate ACK cannot publish the bundled native
+        // owner without the future separate main factory registry CAS.
+        assert!(!candidate.publish_candidate());assert!(!candidate.live_permission());
+        assert_eq!(selector.current(&selector.load().unwrap()).unwrap().1,baseline.digest);
+        println!("PASS exact signed bundled native candidate and authoritative owner witness; publication remains closed.");
         assert!(selector.settle(&ticket,&"a".repeat(64),true).is_err());
         assert!(selector.settle("stale",&target,true).is_err());
         selector.settle(&ticket,&target,false).unwrap();

@@ -1,5 +1,5 @@
 (() => {
-  const manifest={"id":"com.dkds.tools.pulse-sampler","name":"脉冲与采样处理","version":"1.9.31","apiVersion":"1.19.0","entry":"plugin.js","scripts":["live-domain.js","domain-adapter.js","unit-presentation.js","plugin.js"],"styles":[],"enabled":true,"order":360,"description":"三路 Vd/Vs/Vg 脉冲序列生成、拼接、预览，以及按脉冲时间轴对工程测量数据进行分段稳态平均和读写电流提取。","pluginType":"tool","requiresCore":["runtime","events","status","services","modules","project","io","workspace","data.sources","data.artifacts","data.model","ui.dom","ui.workspace","ui.scientific-plot","ui.series","ui.table","ui.activities","ui.top-workspace","ui.pages","execution.tasks","ui.unit-templates"],"capabilities":["ui.page","ui.top-workspace","ui.plugin-workspace","ui.scientific-plot","ui.table","data.scoped-sources","ui.unit-templates"],"workspace":{"role":"top","activity":"pulse-sampler-tool","icon":"⌁","title":"脉冲与采样处理"},"window":{"activity":"pulse-sampler-tool","title":"脉冲与采样处理","width":1320,"height":860,"minWidth":960,"minHeight":640,"dependencies":["scientific-renderer"],"prewarm":false,"reuse":true,"persistence":"project","artifactHydration":"live"},"data":{"accepts":["data.table","science.transport.iv","science.transport.transfer"]},"platformPresentation":{"desktop":{"mode":"shared"},"mobile":{"mode":"adaptive"}},"tasks":[{"id":"extract-steady-state","entry":"steady-state-task.js"}]};
+  const manifest={"id":"com.dkds.tools.pulse-sampler","name":"脉冲与采样处理","version":"1.9.32","apiVersion":"1.19.0","entry":"plugin.js","scripts":["live-domain.js","domain-adapter.js","unit-presentation.js","cooperative-hot-lifecycle.js","plugin.js"],"styles":[],"enabled":true,"order":360,"description":"三路 Vd/Vs/Vg 脉冲序列生成、拼接、预览，以及按脉冲时间轴对工程测量数据进行分段稳态平均和读写电流提取。","pluginType":"tool","requiresCore":["runtime","events","status","services","modules","project","io","workspace","data.sources","data.artifacts","data.model","ui.dom","ui.workspace","ui.scientific-plot","ui.series","ui.table","ui.activities","ui.top-workspace","ui.pages","execution.tasks","ui.unit-templates"],"capabilities":["ui.page","ui.top-workspace","ui.plugin-workspace","ui.scientific-plot","ui.table","data.scoped-sources","ui.unit-templates"],"workspace":{"role":"top","activity":"pulse-sampler-tool","icon":"⌁","title":"脉冲与采样处理"},"window":{"activity":"pulse-sampler-tool","title":"脉冲与采样处理","width":1320,"height":860,"minWidth":960,"minHeight":640,"dependencies":["scientific-renderer"],"prewarm":false,"reuse":true,"persistence":"project","artifactHydration":"live"},"data":{"accepts":["data.table","science.transport.iv","science.transport.transfer"]},"platformPresentation":{"desktop":{"mode":"shared"},"mobile":{"mode":"adaptive"}},"tasks":[{"id":"extract-steady-state","entry":"steady-state-task.js"}]};
 
   const EPS=1e-10;
   const CHANNELS=['Vd','Vs','Vg'];
@@ -222,19 +222,18 @@
     let liveDomain=null;
     let model=initialState();
     let workbench=null,waveSurface=null,resultSurface=null,waveTable=null,resultTable=null,segmentTable=null,presentation=null;
-    let mounted=false,hotLease=null,pendingOperations=0;
-    const hotBlocked=()=>!!hotLease||ctx.runtime?.hotUpdateStaged===true;
+    let mounted=false,pendingOperations=0;
+    const el={};
+    const persistable=()=>({activeChannel:model.activeChannel,channels:model.channels,analysis:{...model.analysis},result:null});
+    const lifecycle=ctx.modules.require('cooperative-hot-lifecycle').create({
+      pluginId:manifest.id,version:manifest.version,activityId:manifest.window.activity,
+      isDedicated:()=>ctx.runtime.isAuxiliaryWindow===true,isStaged:()=>ctx.runtime.hotUpdateStaged===true,
+      idle:()=>{const p=model.channels[model.activeChannel].params;const draft=mounted&&Object.keys(p).some(key=>el[key]&&String(el[key].value)!==String(p[key]));return pendingOperations===0&&!model.result&&!draft;},
+      snapshot:persistable,onRelease:()=>refreshSources()
+    });
+    const hotBlocked=lifecycle.blocked;
     const admit=()=>{if(hotBlocked())throw new Error('Pulse sampler is paused for a plugin update.');};
     async function operation(run){admit();pendingOperations++;try{return await run();}finally{pendingOperations--;}}
-    function prepareMainHotUpdate(owner){
-      const activeParams=model.channels[model.activeChannel].params;
-      const draft=mounted&&Object.keys(activeParams).some(key=>el[key]&&String(el[key].value)!==String(activeParams[key]));
-      if(hotBlocked()||pendingOperations||model.result||draft||owner?.pluginId!==manifest.id||owner?.version!==manifest.version)return {ready:false};
-      const token={};hotLease=token;return {ready:true,owner,release(){if(hotLease!==token)return false;hotLease=null;refreshSources();return true;}};
-    }
-    const el={};
-
-    const persistable=()=>({activeChannel:model.activeChannel,channels:model.channels,analysis:{...model.analysis},result:null});
     ctx.project.registerSlice('pulse-sampler-tool',{
       serialize:()=>persistable(),
       restore:data=>{if(data&&typeof data==='object'){
@@ -328,7 +327,7 @@
     }
 
     function refreshSources(){
-      if(hotLease)return;
+      if(hotBlocked())return;
       const sources=ctx.data.sources.list();
       const old=model.analysis.sourceId;
       if(sources.length){
@@ -456,7 +455,7 @@
       snapshot:liveSnapshot,
       actions:{
         setChannel,setParameters,generate,addSegment,clearChannel,removeSegment,setAnalysis,extract:runExtraction,
-        exportWave:()=>downloadText('pulse-waveform.csv',csvFromMerged()),copyResult,exportResult:()=>downloadText('pulse-sampling-result.csv',csvFromResult())
+        exportWave:()=>{admit();return downloadText('pulse-waveform.csv',csvFromMerged());},copyResult,exportResult:()=>{admit();return downloadText('pulse-sampling-result.csv',csvFromResult());}
       }
     });
     if(!ctx.runtime.isAuxiliaryWindow)ctx.modules.require('domain-adapter')?.provide?.(ctx,liveDomain);
@@ -478,6 +477,6 @@
 
     ctx.ui.topWorkspace.register({id:'pulse-sampler-tool',activity:'pulse-sampler-tool',label:'脉冲与采样处理',icon:'⌁',layout:{mode:'native',root:{selector:'#pulseSamplerToolPage .dkds-plugin-workspace'},primary:{id:'main',role:'analysis-primary',presentationRole:'utility-primary',priority:100,collapsible:false},prime:[{id:'parameters',label:'参数',semanticKind:'panel',presentationPurpose:'parameters',presentationRole:'data-control',priority:96,collapsible:true}],sub:[]}});
     const off=ctx.events.on('data:artifacts-changed',event=>{if(hotBlocked())return;refreshSources();liveDomain?.notify?.('data:artifacts-changed',event);});
-    return{prepareMainHotUpdate,deactivate(){off?.();mounted=false;presentation?.dispose?.();presentation=null;waveSurface=resultSurface=waveTable=resultTable=segmentTable=workbench=null;}};
+    return{prepareMainHotUpdate:lifecycle.prepareMainHotUpdate,prepareHotUpdate:lifecycle.prepareHotUpdate,hotUpdateReady:lifecycle.hotUpdateReady,commitHotUpdate:lifecycle.commitHotUpdate,publishHotUpdate:lifecycle.publishHotUpdate,rollbackHotUpdate:lifecycle.rollbackHotUpdate,deactivate(){lifecycle.dispose();off?.();mounted=false;presentation?.dispose?.();presentation=null;waveSurface=resultSurface=waveTable=resultTable=segmentTable=workbench=null;}};
   });
 })();

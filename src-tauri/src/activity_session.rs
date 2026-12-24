@@ -59,6 +59,8 @@ pub struct Session {
     observation_bundled: bool,
     plugin_id: String,
     hot_owner: Option<crate::activity_hot_owner::Owner>,
+    signed_bundled_owner: bool,
+    signed_bundled_candidate: bool,
     hot: crate::activity_hot_owner::Broker,
     fixture_seed: Option<Value>,
     live_hot_baseline: Option<LiveHotBaseline>,
@@ -190,6 +192,9 @@ impl LiveHotBaseline {
 
 impl Session {
     pub fn new(label: String, request: OpenRequest, spec: Value) -> Result<Self, String> {
+        Self::new_inner(label,request,spec,false)
+    }
+    fn new_inner(label: String, request: OpenRequest, spec: Value,signed_bundled_candidate:bool) -> Result<Self, String> {
         let plugin_id = spec["pluginId"].as_str().ok_or("Missing bundled plugin ID")?.to_owned();
         if spec["activity"].as_str() != Some(request.activity_id.as_str())
             || !bounded_project_key(&request.project_tab_id)
@@ -213,7 +218,11 @@ impl Session {
             && std::env::var("RUNNER_ENVIRONMENT").as_deref()==Ok("github-hosted")
             && matches!(std::env::var("DKDS_TOP_QA_PHASE").as_deref(),Ok("native-top-hot-owner-proof"|"native-top-hot-candidate-proof"|"native-top-hot-registry-proof"))
             && plugin_id=="org.dkds.fixture.nativetop";
-        let live_hot=cooperative_external(&spec)&&live_owner_artifacts;
+        #[cfg(all(windows,target_arch="x86_64",feature="preview-updater"))]
+        let signed_bundled_owner=crate::signed_bundled_tool::is_embedded_cooperative_owner(&spec);
+        #[cfg(not(all(windows,target_arch="x86_64",feature="preview-updater")))]
+        let signed_bundled_owner=false;
+        let live_hot=(cooperative_external(&spec)||signed_bundled_owner||signed_bundled_candidate)&&live_owner_artifacts;
         let mut hot_owner=if fixture||live_hot {
             match (observation_project.as_ref(),spec["version"].as_str()) {
                 (Some(project),Some(version))=>Some(crate::activity_hot_owner::Owner{
@@ -252,7 +261,7 @@ impl Session {
             activity_id: request.activity_id,
             tab_id: request.project_tab_id,
             plugin_id,
-            hot_owner,hot:Default::default(),fixture_seed,live_hot_baseline,candidate_reserved:None,candidate:None,retired:false,retired_ticket:None,
+            hot_owner,signed_bundled_owner,signed_bundled_candidate,hot:Default::default(),fixture_seed,live_hot_baseline,candidate_reserved:None,candidate:None,retired:false,retired_ticket:None,
             persistence,
             bootstrap,
             phase: Phase::Loading,
@@ -275,6 +284,29 @@ impl Session {
         })
     }
 
+    // Internal native candidate path: a signed pending selector and the
+    // original verified owner's current acknowledged workspace are required.
+    // No unbound candidate, renderer-selected manifest or new rights escape.
+    #[cfg(all(windows,target_arch="x86_64",feature="preview-updater"))]
+    pub(crate) fn signed_bundled_staged_candidate(&self,label:String,stage:&crate::signed_bundled_tool::StagedBundledTool,
+        grant:String,receipt:&str,revision:u64,witness:&crate::activity_hot_candidate::WorkspaceWitness)->Result<Self,String>{
+        use crate::activity_hot_candidate::{Descriptor,Trial};
+        if !self.signed_bundled_owner{return Err("Exact embedded bundled owner required".into());}
+        let old=self.hot_owner_identity().filter(|o|o.version==stage.old_version()).ok_or("Bundled owner version changed")?;
+        let checkpoint=self.hot_checkpoint(receipt,revision).ok_or("Exact bundled owner checkpoint required")?;
+        let request=self.live_candidate_request(&checkpoint,witness)?;
+        let scope=crate::external_activity::ExternalActivity::make_verified_bundled_tool(stage.verified(),grant).ok_or("Signed bundled worker scope invalid")?;
+        let spec=scope.spec.clone();
+        let mut candidate=Self::new_inner(label,request,spec.clone(),true)?;
+        let owner=candidate.hot_owner_identity().ok_or("Signed bundled candidate lost owner")?;
+        candidate.attach_external(Some(scope));
+        let mut trial=Trial::new_product(Descriptor{ticket:stage.ticket().into(),owner,previous_owner:old,
+            pending:json!({"version":spec["version"],"packageDigest":stage.verified().digest()}),checkpoint})?;
+        trial.bind_manifest(spec["packageManifest"].clone())?;
+        candidate.attach_candidate(trial)?;
+        Ok(candidate)
+    }
+    pub(crate) fn signed_bundled_candidate(&self)->bool{self.signed_bundled_candidate}
     pub fn owns_plugin(&self,id:&str)->bool { self.plugin_id.eq_ignore_ascii_case(id) }
 
     pub fn candidate_staged(&self)->bool{self.candidate.as_ref().is_some_and(|t|t.staged()||t.product&&!t.presentation_ready)}
@@ -369,6 +401,9 @@ impl Session {
         self.bootstrap=Value::Null;self.external=None;Ok(result)
     }
     pub fn publish_candidate(&mut self)->bool{
+        // Do not let generic TOP caller settle a separate signed bundled
+        // owner. Main factory publication is not wired for that authority.
+        if self.signed_bundled_candidate{return false;}
         if self.candidate.as_mut().is_some_and(|trial|trial.publish()){
             self.phase=Phase::Ready;self.bootstrap=Value::Null;self.external=None;true
         }else{false}

@@ -22,6 +22,8 @@ try{
  assert.equal(offset,archive.length);assert.ok(baseline);
  const original=pkg.readPluginPackageBytes(baseline),floor=original.manifest.version,parts=floor.split('.').map(Number);
  assert.deepEqual(original.manifest.tasks,[{id:'extract-steady-state',entry:'steady-state-task.js'}]);
+ assert.equal(original.manifest.scripts.at(-2),'cooperative-hot-lifecycle.js');assert.equal(original.manifest.scripts.at(-1),original.manifest.entry);
+ assert.ok(original.files['cooperative-hot-lifecycle.js']);
  const version=increment=>[parts[0],parts[1],parts[2]+increment].join('.');
  function candidate(increment,mutate=()=>{}){
   const manifest=structuredClone(original.manifest);manifest.version=version(increment);mutate(manifest);
@@ -30,7 +32,7 @@ try{
   const bytes=pkg.writePluginPackage({...original,manifest,files:{...original.files,[manifest.entry]:source}});
   const checked=pkg.readPluginPackageBytes(bytes);assert.deepEqual(checked.manifest,manifest);return {bytes,manifest};
  }
- const first=candidate(1),next=candidate(2),task=candidate(1,m=>{m.tasks[0].id='wrong-worker';}),permission=candidate(1,m=>{m.capabilities.push('fixture.extra-permission');});
+ const first=candidate(1),next=candidate(2),task=candidate(1,m=>{m.tasks[0].id='wrong-worker';}),permission=candidate(1,m=>{m.capabilities.push('fixture.extra-permission');}),scriptDrift=candidate(1,m=>{m.scripts=m.scripts.filter(s=>s!=='cooperative-hot-lifecycle.js');m.scripts.push('cooperative-hot-lifecycle.js');});
  const privateKey=path.join(dir,'pulse-disposable.key'),wrong=path.join(dir,'wrong-disposable.key');
  const password='dkds-disposable-bundled-tool-test';
  for(const file of [privateKey,wrong])cli(['signer','generate','--ci','-p',password,'-w',file]);
@@ -43,7 +45,7 @@ try{
   return {index:fs.readFileSync(file).toString('base64'),signature:fs.readFileSync(file+'.sig','utf8').trim(),archive:source.bytes.toString('base64')};
  }
  const fixture={publicKey:key,wrongKey,valid:record('valid',first),next:record('next',next),wrongId:record('wrong-id',first,i=>{i.id='com.dkds.fixture.wrong';}),
-  wrongDigest:record('wrong-digest',first,i=>{i.sha256='0'.repeat(64);}),taskDrift:record('task-drift',task),permissionDrift:record('permission-drift',permission)};
+  wrongDigest:record('wrong-digest',first,i=>{i.sha256='0'.repeat(64);}),taskDrift:record('task-drift',task),permissionDrift:record('permission-drift',permission),scriptDrift:record('script-drift',scriptDrift)};
  const bytes=Buffer.from(JSON.stringify(fixture));assert.ok(bytes.length<32*1024*1024);
  fs.writeFileSync(path.join(dir,'fixture.json'),bytes,{flag:'wx'});
  for(const file of [privateKey,privateKey+'.pub',wrong,wrong+'.pub'])fs.rmSync(file);
@@ -51,5 +53,6 @@ try{
   {cwd:root,env:{...process.env,DKDS_SIGNED_BUNDLED_TOOL_FIXTURE:dir},encoding:'utf8',windowsHide:true,timeout:180000});
  if(run.stdout)process.stdout.write(run.stdout);if(run.stderr)process.stderr.write(run.stderr);
  if(run.error||run.status!==0)throw Error('Native signed bundled Pulse test failed');
+ assert.match(run.stdout,/PASS exact signed bundled native candidate and authoritative owner witness; publication remains closed\./);
  assert.match(run.stdout,/PASS actual disposable signed bundled Pulse worker contract, separate key\/ID\/digest\/task\/permission rejection, exact old and rollback selector\./);
 }finally{fs.rmSync(dir,{recursive:true,force:true});}
