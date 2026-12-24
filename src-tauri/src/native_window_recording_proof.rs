@@ -55,7 +55,7 @@ fn actual_owned_hwnd_wgc_to_native_mp4(){ run_owned_hwnd_wgc_to_native_mp4(15,No
 fn actual_owned_hwnd_wgc_to_native_mp4_30fps(){ run_owned_hwnd_wgc_to_native_mp4(30,None); }
 #[test]
 fn actual_owned_hwnd_wgc_to_native_mp4_hd_30fps(){
-    run_owned_hwnd_wgc_to_native_mp4_size(30,None,1280,720);
+    run_owned_hwnd_wgc_to_native_mp4_size(30,None,1280,720,false);
 }
 #[test]
 fn actual_owned_hwnd_wgc_repeated_same_thread(){
@@ -78,9 +78,13 @@ fn actual_owned_hwnd_wgc_repeated_same_thread(){
     println!("WINDOWS OWN HWND WGC REPEATED SESSION PROOF PASS: pid={pid} tid={tid} sessions=2");
 }
 fn run_owned_hwnd_wgc_to_native_mp4(fps:u32,worker:Option<(&Apartment,&encoder::Mf)>){
-    run_owned_hwnd_wgc_to_native_mp4_size(fps,worker,640,360);
+    run_owned_hwnd_wgc_to_native_mp4_size(fps,worker,640,360,false);
 }
-fn run_owned_hwnd_wgc_to_native_mp4_size(fps:u32,worker:Option<(&Apartment,&encoder::Mf)>,width:i32,height:i32){
+#[test]
+fn actual_owned_hwnd_wgc_handle_destination(){
+    run_owned_hwnd_wgc_to_native_mp4_size(15,None,640,360,true);
+}
+fn run_owned_hwnd_wgc_to_native_mp4_size(fps:u32,worker:Option<(&Apartment,&encoder::Mf)>,width:i32,height:i32,handle_backed:bool){
     assert!((width,height)==(640,360)||((width,height)==(1280,720)&&fps==30));
     let hd=(width,height)==(1280,720);
     let tid=unsafe{windows::Win32::System::Threading::GetCurrentThreadId()};
@@ -114,7 +118,8 @@ fn run_owned_hwnd_wgc_to_native_mp4_size(fps:u32,worker:Option<(&Apartment,&enco
     let w=capture.size.Width as usize;let h=capture.size.Height as usize;
     assert_eq!((w,h),(width as usize,height as usize),"native WGC did not provide the exact requested fixture size");
     let mut clock=frames::FrameClock::new(fps).unwrap();
-    let mut writer=encoder::Encoder::new(output.path(),w,h,fps,clock.period()).unwrap();
+    let create=if handle_backed{encoder::Encoder::new_handle}else{encoder::Encoder::new};
+    let mut writer=create(output.path(),w,h,fps,clock.period()).unwrap();
     phase_log("before-frame-loop");
     let began=Instant::now();let mut last_paint=999u64;let mut accepted=0u32;
     let mut low=false;let mut high=false;
@@ -185,10 +190,24 @@ fn run_owned_hwnd_wgc_to_native_mp4_size(fps:u32,worker:Option<(&Apartment,&enco
     }
     // Native encoder collision must leave an already committed recording alone.
     phase_log("before-collision-proof");
-    let mut duplicate=encoder::Encoder::new(output.path(),w,h,fps,clock.period()).unwrap();
+    let mut duplicate=create(output.path(),w,h,fps,clock.period()).unwrap();
     let mut blank=vec![128;frames::frame_bytes(w,h).unwrap()];blank[..w*h].fill(64);
     duplicate.push(0,blank.clone()).unwrap();duplicate.push(clock.period(),blank).unwrap();
-    assert!(duplicate.finish().is_err());assert_eq!(fs::read(&file).unwrap(),actual);
+    if handle_backed {
+        let (suffix,duplicate_frames)=duplicate.finish().unwrap();
+        assert_eq!(suffix.file_name().unwrap(),"synthetic-own-window-2.mp4");
+        assert_eq!(duplicate_frames,2);
+        assert_eq!(encoder::decode_luma(&suffix,w,h).unwrap().0,2);
+        // Cancel a real initialized native sink with a pending sample.
+        let mut cancel=create(output.path(),w,h,fps,clock.period()).unwrap();
+        cancel.push(0,vec![128;frames::frame_bytes(w,h).unwrap()]).unwrap();
+        drop(cancel);
+        assert_eq!(fs::read_dir(output.path()).unwrap().count(),2);
+        println!("WGC HANDLE DESTINATION PROOF PASS: pathless sink, decoded collision suffix, cancelled file removed");
+    }else{
+        assert!(duplicate.finish().is_err());
+    }
+    assert_eq!(fs::read(&file).unwrap(),actual);
     phase_log("after-collision-proof");
     drop(decoy);drop(main);phase_log("after-window-destroy");
     if worker.is_none(){

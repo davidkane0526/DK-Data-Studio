@@ -3,6 +3,8 @@
 use super::frames::frame_bytes;
 use std::{os::windows::ffi::OsStrExt,path::{Path,PathBuf},ptr};
 use tempfile::TempPath;
+#[path="native_recording_handle_stream.rs"] mod handle_stream;
+use handle_stream::HandleOutput;
 use windows::{core::PCWSTR,Win32::Media::MediaFoundation::*};
 type R<T>=Result<T,String>;
 fn err(e:windows::core::Error)->String{format!("Media Foundation: {e}")}
@@ -20,20 +22,41 @@ unsafe fn video_type(width:usize,height:usize,fps:u32,subtype:&windows::core::GU
     media.SetUINT32(&MF_MT_INTERLACE_MODE,MFVideoInterlace_Progressive.0 as u32).map_err(err)?;
     Ok(media)
 }
+enum Output{Legacy{private:TempPath,root:PathBuf},Handle(HandleOutput)}
+impl Output{
+    fn sink(&self)->R<IMFSinkWriter>{match self{
+        Self::Legacy{private,..}=>{let name=wide(private.as_ref());unsafe{MFCreateSinkWriterFromURL(PCWSTR(name.as_ptr()),None::<&IMFByteStream>,None::<&IMFAttributes>)}.map_err(err)}
+        Self::Handle(file)=>file.sink(),
+    }}
+    fn finish(self)->R<PathBuf>{match self{
+        Self::Legacy{private,root}=>{
+            let output=root.join("synthetic-own-window.mp4");
+            std::fs::OpenOptions::new().write(true).open(&private).and_then(|f|f.sync_all()).map_err(|e|e.to_string())?;
+            private.persist_noclobber(&output).map_err(|e|e.to_string())?;
+            Ok(output)
+        }
+        Self::Handle(file)=>file.finish(),
+    }}
+}
 pub(super) struct Encoder{
-    writer:Option<IMFSinkWriter>,stream:u32,private:Option<TempPath>,
-    length:usize,period:i64,pending:Option<(i64,Vec<u8>)>,written:u32,root:PathBuf,
+    writer:Option<IMFSinkWriter>,stream:u32,private:Option<Output>,
+    length:usize,period:i64,pending:Option<(i64,Vec<u8>)>,written:u32,
 }
 impl Encoder{
     // No caller-specified output filename. The proof supplies its exclusively
     // owned directory and the native writer receives an unshared temp file.
     pub(super) fn new(root:&Path,width:usize,height:usize,fps:u32,period:i64)->R<Self>{
-        let length=frame_bytes(width,height)?;
         let private=tempfile::Builder::new().prefix(".dkds-wgc-").suffix(".mp4")
             .tempfile_in(root).map_err(|e|e.to_string())?.into_temp_path();
-        let name=wide(&private);let (writer,stream)=unsafe{
-            let writer=MFCreateSinkWriterFromURL(PCWSTR(name.as_ptr()),None::<&IMFByteStream>,
-                None::<&IMFAttributes>).map_err(err)?;
+        Self::open(Output::Legacy{private,root:root.to_owned()},width,height,fps,period)
+    }
+    pub(super) fn new_handle(root:&Path,width:usize,height:usize,fps:u32,period:i64)->R<Self>{
+        Self::open(Output::Handle(HandleOutput::create(root)?),width,height,fps,period)
+    }
+    fn open(private:Output,width:usize,height:usize,fps:u32,period:i64)->R<Self>{
+        let length=frame_bytes(width,height)?;
+        let (writer,stream)=unsafe{
+            let writer=private.sink()?;
             let out=video_type(width,height,fps,&MFVideoFormat_H264)?;
             out.SetUINT32(&MF_MT_AVG_BITRATE,2_000_000).map_err(err)?;
             let stream=writer.AddStream(&out).map_err(err)?;
@@ -42,7 +65,7 @@ impl Encoder{
             writer.BeginWriting().map_err(err)?;
             (writer,stream)
         };
-        Ok(Self{writer:Some(writer),stream,private:Some(private),length,period,pending:None,written:0,root:root.to_owned()})
+        Ok(Self{writer:Some(writer),stream,private:Some(private),length,period,pending:None,written:0})
     }
     fn write(&mut self,time:i64,duration:i64,bytes:&[u8])->R<()>{
         if duration<=0||bytes.len()!=self.length{return Err("invalid video sample".into());}
@@ -78,9 +101,7 @@ impl Encoder{
         let writer=self.writer.take().ok_or("encoder closed")?;
         unsafe{writer.Finalize()}.map_err(err)?;drop(writer);
         let private=self.private.take().ok_or("missing native output")?;
-        let output=self.root.join("synthetic-own-window.mp4");
-        std::fs::OpenOptions::new().write(true).open(&private).and_then(|f|f.sync_all()).map_err(|e|e.to_string())?;
-        private.persist_noclobber(&output).map_err(|e|e.to_string())?;
+        let output=private.finish()?;
         Ok((output,self.written))
     }
 }

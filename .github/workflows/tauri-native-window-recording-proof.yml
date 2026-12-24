@@ -83,3 +83,16 @@ jobs:
           $hdIdentities = @($hd | Where-Object { $_.StartsWith($hdIdentity, [StringComparison]::Ordinal) })
           $hdPattern = '^(?:' + [regex]::Escape($hdIdentity) + ')?' + [regex]::Escape($hdMarker) + ' captured=[0-9]+ decoded=[0-9]+ dropped=[0-9]+ actualQpcDuration100ns=[0-9]+ dimensions=1280x720 softwareD3D=(?:true|false) noAudio=true noOverwrite=true\z'
           if ($hdMarkers.Count -ne 1 -or $hdIdentities.Count -ne 1 -or $hdMarkers[0] -cnotmatch $hdPattern) { throw 'Exact positive 1280x720 30fps native recording proof marker missing.' }
+      - name: Handle-backed native sink and no-replace handle publication
+        shell: pwsh
+        run: |
+          $stream = @(& cargo +stable test --locked --release --manifest-path src-tauri/Cargo.toml --features native-window-recording-proof,top-ci,preview-updater,native-project-sharing native_window_recording::encoder::handle_stream::tests::bounded_owned_file_stream_cursor_clone_stat_flush_and_cancel -- --exact --nocapture --test-threads=1)
+          $streamExit = $LASTEXITCODE
+          $stream | Write-Host
+          if ($streamExit -ne 0 -or @($stream | Where-Object { $_.StartsWith('test result: ok. 1 passed; 0 failed;', [StringComparison]::Ordinal) }).Count -ne 1) { throw "Native file-handle IStream proof failed: $streamExit" }
+          $handleLines = @(& cargo +stable test --locked --release --manifest-path src-tauri/Cargo.toml --features native-window-recording-proof,top-ci,preview-updater,native-project-sharing native_window_recording::proof::actual_owned_hwnd_wgc_handle_destination -- --exact --nocapture --test-threads=1)
+          $handleExit = $LASTEXITCODE
+          $handleLines | Write-Host
+          if ($handleExit -ne 0 -or @($handleLines | Where-Object { $_.StartsWith('test result: ok. 1 passed; 0 failed;', [StringComparison]::Ordinal) }).Count -ne 1) { throw "Handle-backed actual native recording proof failed: $handleExit" }
+          $handleMarker = 'WGC HANDLE DESTINATION PROOF PASS: pathless sink, decoded collision suffix, cancelled file removed'
+          if (@($handleLines | Where-Object { $_ -ceq $handleMarker }).Count -ne 1) { throw 'Exact handle-backed native recording destination marker missing.' }
