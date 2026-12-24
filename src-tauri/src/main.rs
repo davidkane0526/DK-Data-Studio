@@ -284,7 +284,7 @@ async fn top_fixture_report(app: AppHandle, window: WebviewWindow, passed: bool,
         }
         #[cfg(all(windows,feature="top-ci"))]
         if role=="hot-update-click" && !passed
-            && std::env::var("DKDS_TOP_QA_PHASE").as_deref()==Ok("native-extension-hot-proof")
+            && matches!(std::env::var("DKDS_TOP_QA_PHASE").as_deref(),Ok("native-extension-hot-proof"|"native-cooperative-route-proof"))
             && std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true")
             && std::env::var("RUNNER_ENVIRONMENT").as_deref()==Ok("github-hosted") {
             let row:serde_json::Value=serde_json::from_str(&message).map_err(|_|"invalid fixture geometry")?;
@@ -378,7 +378,7 @@ fn main() {
                 }
 
                 #[cfg(windows)]
-                if std::env::var("DKDS_TOP_QA_PHASE").as_deref()==Ok("native-extension-hot-proof") {
+                if matches!(std::env::var("DKDS_TOP_QA_PHASE").as_deref(),Ok("native-extension-hot-proof"|"native-cooperative-route-proof")) {
                     let main=app.get_webview_window("main").ok_or("Missing disposable hot update window")?;
                     main.set_title("DKDS Disposable Hot Update Witness")?;
                 }
@@ -472,7 +472,10 @@ fn main() {
                     webview.state::<main_window_chrome::StartupChrome>().mark_document_start();
                 }
                 webview.state::<plugin_install::InstalledPlugins>().invalidate_hot();
-                webview.state::<activity_windows::ActivityWindows>().invalidate_hot_main();
+                let retired_candidates=webview.state::<activity_windows::ActivityWindows>().invalidate_hot_main();
+                if !retired_candidates.is_empty(){let app=webview.app_handle().clone();tauri::async_runtime::spawn(async move{
+                    for label in retired_candidates{if let Some(candidate)=app.get_webview_window(&label){let _=candidate.destroy();}}
+                });}
                 webview.state::<lan_web_ipc::LanWeb>().project_navigation_started();
                 webview.state::<close_ipc::PendingWindowClose>().invalidate();
                 #[cfg(all(windows, target_arch = "x86_64", feature = "preview-updater"))]
@@ -599,6 +602,10 @@ fn main() {
                     }
                     return;
                 }
+                if phase=="native-cooperative-route-proof" {
+                    webview.eval(include_str!("../../scripts/smoke-tauri-cooperative-route.js")).expect("launch isolated cooperative route fixture");
+                    return;
+                }
                 if phase=="native-top-hot-registry-proof" {
                     webview.eval(include_str!("../../scripts/smoke-tauri-top-hot-registry.js"))
                         .expect("launch isolated authoritative TOP registry fixture");
@@ -677,7 +684,9 @@ fn main() {
                     window.state::<activity_observation::Broker>().invalidate();
                 window.state::<activity_presentation_action::Broker>().invalidate();
                 }
-                window.state::<activity_windows::ActivityWindows>().forget(window.label());
+                if let Some((ticket,owner))=window.state::<activity_windows::ActivityWindows>().forget(window.label()){
+                    window.state::<plugin_install::InstalledPlugins>().abandon_product_top_trial(&ticket,&owner);
+                }
                 window.state::<DataReads>().release_owner(window.label());
                 if window.label() == "main" {
                     startup_trace::mark("close-destroyed-precleanup-complete");

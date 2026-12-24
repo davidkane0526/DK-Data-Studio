@@ -29,7 +29,7 @@ pub struct Ready {
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 pub enum Phase{Loading,Ready,CommitReserved,CommitAck,CommitRejected,PublishReserved,PublishAck,PublishRejected,RollbackReserved,RollbackAck,RollbackRejected,Published,Failed}
 pub struct Trial {
-    pub descriptor:Descriptor,pub phase:Phase,ready:Option<Ready>,pub isolation_proven:bool,manifest:Value,
+    pub descriptor:Descriptor,pub phase:Phase,ready:Option<Ready>,pub isolation_proven:bool,pub product:bool,pub presentation_ready:bool,manifest:Value,
 }
 impl Trial {
     pub fn new(descriptor:Descriptor)->Result<Self,String>{
@@ -42,8 +42,9 @@ impl Trial {
             descriptor.checkpoint["receipt"].as_str().is_none()||descriptor.checkpoint["artifactRevision"].as_u64().is_none(){
             return Err("Candidate owner/checkpoint mismatch".into());
         }
-        Ok(Self{descriptor,phase:Phase::Loading,ready:None,isolation_proven:false,manifest:Value::Null})
+        Ok(Self{descriptor,phase:Phase::Loading,ready:None,isolation_proven:false,product:false,presentation_ready:false,manifest:Value::Null})
     }
+    pub fn new_product(descriptor:Descriptor)->Result<Self,String>{let mut t=Self::new(descriptor)?;t.product=true;Ok(t)}
     pub fn bind_manifest(&mut self,manifest:Value)->Result<(),String>{
         let owner=&self.descriptor.owner;
         if !self.manifest.is_null()||manifest["id"].as_str()!=Some(owner.plugin_id.as_str())||
@@ -114,7 +115,9 @@ impl Trial {
             Phase::RollbackReserved=>"rollback-reserved",Phase::RollbackAck=>"rollback-ack",
             Phase::RollbackRejected=>"rollback-rejected",Phase::Published=>"published",Phase::Failed=>"failed",
         };
-        json!({"state":state,"owner":self.descriptor.owner,"previousOwner":self.descriptor.previous_owner,"ready":self.ready,"ticket":self.descriptor.ticket,"isolationProven":self.isolation_proven,"packageDigest":self.descriptor.pending["packageDigest"],"checkpointReceipt":self.descriptor.checkpoint["receipt"],"artifactRevision":self.descriptor.checkpoint["artifactRevision"],"manifest":self.manifest})
+        let mut status=json!({"state":state,"owner":self.descriptor.owner,"previousOwner":self.descriptor.previous_owner,"ready":self.ready,"ticket":self.descriptor.ticket,"isolationProven":self.isolation_proven,"packageDigest":self.descriptor.pending["packageDigest"],"checkpointReceipt":self.descriptor.checkpoint["receipt"],"artifactRevision":self.descriptor.checkpoint["artifactRevision"],"manifest":self.manifest});
+        if self.product{status["presentationReady"]=json!(self.presentation_ready);}
+        status
     }
 }
 #[cfg(test)]

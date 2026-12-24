@@ -110,7 +110,7 @@
       const current=def?core.pluginStateRow(def):{id:dkts,name:'DKTS 4200A',pluginType:'workbench',source:'builtin'};
       return {...current,pendingVersion:pkg.pendingVersion,requiresRestart:true,installationKind:'override'};
     }
-    if(pkg.restartRequired===true&&pkg.id&&typeof core.stagePendingHotUpdate==='function')return core.stagePendingHotUpdate(pkg.id,pkg.pendingVersion);
+    if(pkg.restartRequired===true&&pkg.id&&typeof core.stagePendingHotUpdate==='function')return /^[a-f0-9]{64}$/.test(pkg.packageDigest||'')?core.stagePendingHotUpdate(pkg.id,pkg.pendingVersion,pkg.packageDigest):core.stagePendingHotUpdate(pkg.id,pkg.pendingVersion);
     if(pkg.restartRequired===true)return {pendingVersion:pkg.pendingVersion,requiresRestart:true,installationKind:'external'};
     const id=pkg.manifest?.id;
     try{

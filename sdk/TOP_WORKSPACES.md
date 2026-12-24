@@ -207,3 +207,27 @@ For new workspaces, `safe` is the default Primary scroll policy. The standalone 
 - `PluginWorkspace` owns viewport safety and records overflow/containment risks before recovering unsafe regions with scrolling.
 - Multi-series `ScientificPlot` legends are Core-owned by default; Core reserves their measured/estimated footprint and exposes legend metrics. Do not add a second plugin legend unless domain semantics genuinely require one.
 - `TableSurface` owns table CSS. Style the host only; use TableSurface `appearance` for supported variations. Direct internal table CSS is a validator error unless a narrow row override is declared.
+
+## Tauri registration-only external Tool (opt-in)
+
+An ordinary task-free external Tool may declare `workspace.routeOnly: true` and
+the capability label `top.cooperative-hot-update`. Use a matching TOP activity,
+`window.persistence: "project"`, and `window.artifactHydration: "live"`.
+This subtype cannot be SUPER, a system-critical plugin, an algorithm provider,
+or a task/dependency owner. On a supporting native Tauri main host, Core registers
+the manifest's opener without invoking the plugin's runtime factory. The
+dedicated window still activates the real factory with its normal Plugin API,
+complete TOP UI contract, and project lifecycle. On other hosts the original
+activation contract applies, so existing plugins are unchanged.
+
+The dedicated runtime implements synchronous `prepareHotUpdate(owner)`
+(return an exact owner, readiness and an idempotent release callback), and
+`hotUpdateReady`, `commitHotUpdate`, `publishHotUpdate`, and
+`rollbackHotUpdate` callbacks. These callbacks must not start work or mutate
+existing data during a staged candidate lease. This declaration is not blanket
+approval or a guarantee of hot replacement: the exact local ZIP authorization,
+native owner checkpoint, isolated candidate and publication must all succeed.
+If publication support is unavailable, the approved update is retained for
+normal installation on restart. See the cooperative-route-tool SDK template.
+
+Keep cooperative Tool state in the owner project's bounded slice. A staged WebView uses a separate private browser profile; the protocol does not migrate arbitrary localStorage, external private services, or host-global state. A failure after actual candidate activation preserves the old durable selector. The exact approved ZIP remains available for an explicit retry in the current trusted process; a mid-trial crash retains the old selection. A pre-render defer preserves the approved normal-restart selection. No other project is rewritten.

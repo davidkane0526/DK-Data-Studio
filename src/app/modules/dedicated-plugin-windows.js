@@ -140,9 +140,17 @@ async function openTauriActivityWindow(host,tab,activityId){
     const candidate=artifactStore.listMetadata({includeTransient:false}).find(row=>!known.has(row.id));
     return {revision,artifact:candidate?artifactStore.get(candidate.id):null};
   }:null;
-  // The live owner callback stays bound to the original tab/store, never
-  // whichever sibling happens to be selected later. The fixture handoff
-  // rechecks this exact snapshot immediately before native publication.
+  // Read the exact same owner/store for the lightweight main registration
+  // CAS, without retaining a second copy of all measurement rows.
+  const readRouteWitness=()=>{
+    if(!stillBound()||!live)throw new Error('原工程已更换或不支持独立窗口热更新。');
+    const artifactRevision=Number(artifactStore.revision?.()||0),pluginState=readPluginState();
+    if(!stillBound()||Number(artifactStore.revision?.()||0)!==artifactRevision)throw new Error('原工程数据在热更新读取期间变化。');
+    return {projectId,projectTabId:tab.id,pluginId,activityId,artifactRevision,
+      pluginState:pluginState===undefined?null:cloneAuxSnapshot(pluginState)};
+  };
+  // Native verifies full row content at stage/publication; the main route
+  // witness tracks only the owned project identity, revision and plugin slice.
   const readHandoffWorkspace=()=>{
     if(!stillBound()||!live)throw new Error('原工程已更换或不支持独立窗口热更新。');
     const artifactRevision=Number(artifactStore.revision?.()||0);
@@ -165,7 +173,7 @@ async function openTauriActivityWindow(host,tab,activityId){
     if(!stillBound()||tab!==activeProjectTab())return false;
     openImportWorkbench({mode:'scoped',consumerId:pluginId,consumerLabel:scope.label,consumerIcon:scope.icon,accepts:scope.accepts,targets:[pluginId]});
     return !!$('#importPanel')&&!$('#importPanel').classList.contains('hidden');
-  },readHandoffWorkspace);
+  },readHandoffWorkspace,readRouteWitness);
 }
 
 async function openPluginActivityWindow(activityId){
@@ -465,7 +473,9 @@ async function initializePluginArchitecture(mark,candidate=null){
     makeProject:()=>makeProject(),
     getActiveProjectTab:()=>activeProjectTab(),
     ...(typeof window.DKDSTauriActivityHost?.configureMainWorkspaceHotUpdate==='function'?{
+      dedicatedRouteOnlySupported:window.DKDSTauriActivityHost.experimentalEnabled===true,
       registerMainWorkspaceHotUpdate:controller=>window.DKDSTauriActivityHost.configureMainWorkspaceHotUpdate(controller),
+      captureMainWorkspaceRoute:descriptor=>window.DKDSTauriActivityHost.captureMainWorkspaceRoute(descriptor),
       mainHotUpdateNativeStatus:candidate=>window.DKDSTauriActivityHost.hotCandidateStatus(candidate)
     }:{}),
     captureMainHotUpdateTabs:full=>deps.projectTabs.captureMainHotUpdateTabs(full),

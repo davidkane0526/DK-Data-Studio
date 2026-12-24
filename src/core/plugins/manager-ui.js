@@ -372,7 +372,7 @@
       const localizedCaps=(plugin.capabilities||[]).map(capabilityLabel).join('、')||'—';
       card.innerHTML=`
         <div class="plugin-card-head">
-          ${plugin.workspaceRole==='top'&&!plugin.systemLocked
+          ${plugin.workspaceRole==='top'&&!plugin.systemLocked&&!plugin.registrationOnly
             ? `<button id="${titleId}-super" aria-label="${plugin.isSuper?'当前主界面（SUPER）':'设为主界面（SUPER）'}" aria-labelledby="${titleId}-super ${titleId}" class="plugin-card-icon plugin-super-selector ${plugin.isSuper?'selected':''}" type="button" aria-pressed="${plugin.isSuper?'true':'false'}" data-dkds-tooltip="${plugin.isSuper?'当前主界面（SUPER）':'设为主界面（SUPER）'}" ${(!plugin.active||busy||!plugin.topContractReady)?'disabled':''}>${escapeHtml(plugin.workspaceIcon||'⌂')}<span class="plugin-super-home-mark">⌂</span></button>`
             : `<div class="plugin-card-icon" aria-hidden="true">${escapeHtml(plugin.icon||plugin.workspaceIcon||'⬡')}</div>`}
           <div class="plugin-card-title-wrap">
@@ -432,7 +432,7 @@
 
       const superSelector=card.querySelector('.plugin-super-selector');
       if(superSelector)superSelector.onclick=async()=>{
-        if(plugin.isSuper||!plugin.active||!plugin.topContractReady||state.busy.has(plugin.id))return;
+        if(plugin.isSuper||plugin.registrationOnly||!plugin.active||!plugin.topContractReady||state.busy.has(plugin.id))return;
         state.busy.add(plugin.id);renderList({anchorPluginId:plugin.id});
         try{
           await window.DKDSPlugins.manager.setSuper(plugin.id);
@@ -496,7 +496,7 @@
         try{
           if(plugin.pendingVersion){
             const result=await window.DKDSPlugins.manager.applyPendingUpdate(plugin.id);
-            state.host?.setStatus?.(result?.hotUpdateState==='applied'?'插件热更新已生效。':result?.hotUpdateState==='deferred-active'?'插件生命周期操作尚未结束，更新已暂存。':result?.hotUpdateState==='rollback'?'热更新未通过，已恢复旧版本。':'该插件未实现安全卸载或热更新生命周期，已暂存，正常重启后启用。');
+            state.host?.setStatus?.(hotUpdateMessage(result));
           }else if(plugin.active)await window.DKDSPlugins.manager.reload(plugin.id);
           else await window.DKDSPlugins.manager.enable(plugin.id);
         }catch(err){
@@ -641,6 +641,17 @@
     void refreshManager({silent:true});
   }
 
+  function hotUpdateMessage(result){
+    if(result?.hotUpdateState==='applied')return '插件热更新已生效。';
+    if(result?.hotUpdateState==='reconcile-required')return '热更新回执尚未确认，请重试当前更新。';
+    if(result?.hotUpdateState==='rollback')return result?.hotUpdateReason?'热更新未通过，已保留旧版本；可重试已授权的 ZIP。':'热更新未通过，已恢复旧版本。';
+    if(result?.hotUpdateReason==='no-open-owner')return '该独立工具尚未打开；打开后可重试，或正常重启启用已暂存更新。';
+    if(result?.hotUpdateReason==='multiple-owners')return '同一工具存在多个独立窗口，更新已暂存；关闭多余窗口后可重试。';
+    if(result?.hotUpdateReason==='owner-unavailable')return '独立工具的归属尚未确认，更新已暂存。';
+    if(result?.hotUpdateReason==='native-preflight-deferred')return '未能建立候选窗口，更新已暂存，正常重启后启用。';
+    if(result?.hotUpdateReason==='owner-busy'||result?.hotUpdateState==='deferred-active')return '插件生命周期操作尚未结束，更新已暂存。';
+    return '该插件未实现安全卸载或热更新生命周期，已暂存，正常重启后启用。';
+  }
   function bind(){
     if(state.bound)return;
     state.bound=true;
@@ -654,7 +665,7 @@
         const installed=window.DKDSTauriPluginStageHost?await external.install(event):await external.install();
         if(installed){
           if(installed.hotUpdateState){
-            state.host?.setStatus?.(installed.hotUpdateState==='applied'?'插件热更新已生效。':installed.hotUpdateState==='deferred-active'?'插件生命周期操作尚未结束，更新已暂存。':installed.hotUpdateState==='rollback'?'热更新未通过，已恢复旧版本。':'该插件未实现安全卸载或热更新生命周期，已暂存，正常重启后启用。');
+            state.host?.setStatus?.(hotUpdateMessage(installed));
             renderList();return;
           }
           if(installed.requiresRestart&&installed.installationKind==='external'){

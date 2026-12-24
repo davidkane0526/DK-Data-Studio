@@ -65,9 +65,27 @@ function configure(next){deps=next;return module.exports;}
       return null;
     }
     disabled.delete(manifest.id);
-    const api = deps.pluginApi.createApi(definition);
     const baseCleanupCount=(cleanupByPlugin.get(manifest.id)||[]).length;
     try {
+      const route=require('./route-only');
+      if(route.requested(definition,state.host)){
+        if(!route.valid(manifest))throw Error('Invalid dedicated registration-only tool contract.');
+        const workspace=workspaceMeta(manifest),activity=workspace.activity;
+        // Real Core route registration. No plugin factory, project state,
+        // worker, file or device service is started in the main renderer.
+        require('./contributions/typed').registerTypedContribution(manifest.id,'ui.topWorkspaces',activity,Object.freeze({
+          id:activity,activity,label:workspace.title,icon:workspace.icon,pluginId:manifest.id,routeOnly:true
+        }));
+        require('./contributions/ui').registerActivity(manifest.id,activity,{
+          label:workspace.title,icon:workspace.icon,description:manifest.description||'',order:Number(manifest.order)||100,
+          primary:true,openMode:'window',artifactHydration:'live',role:'top',routeOnly:true
+        });
+        const row={manifest,instance:null,baseCleanupCount,registrationOnly:true};
+        active.set(manifest.id,row);noteActivation(definition);
+        eventEmit('plugin:activated',{id:manifest.id,manifest});eventEmit('plugin:state-changed',{id:manifest.id,reason:'activated'});
+        return null;
+      }
+      const api = deps.pluginApi.createApi(definition);
       window.DKDSPluginContract?.assertApi?.(api,manifest);
       // Project the already-loaded project data into the Core Entity graph before
       // plugin activation. Plugins can therefore bind views to canonical artifact
@@ -149,9 +167,10 @@ function configure(next){deps=next;return module.exports;}
     const topContract=topWorkspaceForPlugin(m.id);
     return {
       ...m,
-      ...(route?{workspaceVersion:route.workspaceVersion,workspacePackageDigest:route.packageDigest,mainRuntimeVersion:m.version}:{}),...(pending?{workspacePendingVersion:pending.workspacePendingVersion}:{}),
+      ...(route?{workspaceVersion:route.workspaceVersion,workspacePackageDigest:route.packageDigest,mainRuntimeVersion:m.version,...(active.get(m.id)?.registrationOnly===true?{version:route.workspaceVersion}:{})}:{}),...(pending?{workspacePendingVersion:pending.workspacePendingVersion}:{}),
       enabled,
       active:isActive,
+      ...(active.get(m.id)?.registrationOnly===true?{registrationOnly:true}:{}),
       status,
       error,
       source:definition.packageSource || 'builtin',

@@ -93,7 +93,7 @@ where F: Fn() -> Result<(),String> + Send + Sync + 'static {
     let info=candidate.summary();
     let (title,accept,change)=match &plan {
         Plan::New => ("安装插件","安装",String::new()),
-        Plan::Update(current) => ("更新插件","更新",format!("从 v{} 更新到 v{}，重启后生效。",current.version,info.version)),
+        Plan::Update(current) => ("更新插件","更新",if candidate.files().manifest["workspace"]["routeOnly"]==true{format!("从 v{} 更新到 v{}，尝试热更新。",current.version,info.version)}else{format!("从 v{} 更新到 v{}，重启后生效。",current.version,info.version)}),
         Plan::Reinstall => ("重新安装插件","安装","重启后恢复此插件。".to_owned()),
     };
     let prompt=Prompt::new(title,format!("{change}插件包含可执行 JavaScript，只安装你信任的插件。"),accept).warning()
@@ -234,7 +234,7 @@ pub fn seed_ci_zip(app:&AppHandle) -> Result<(),Box<dyn std::error::Error>> {
             && std::env::var("RUNNER_ENVIRONMENT").as_deref()==Ok("github-hosted")
             && app.config().identifier=="com.dk.datastudio.tauripreview" => (),
         #[cfg(windows)]
-        "native-extension-hot-proof" if std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true")
+        "native-extension-hot-proof" | "native-cooperative-route-proof" if std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true")
             && std::env::var("RUNNER_ENVIRONMENT").as_deref()==Ok("github-hosted")
             && app.config().identifier=="com.dk.datastudio.tauripreview" => (),
         #[cfg(windows)]

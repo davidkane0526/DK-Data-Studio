@@ -61,6 +61,7 @@ pub struct Session {
     hot_owner: Option<crate::activity_hot_owner::Owner>,
     hot: crate::activity_hot_owner::Broker,
     fixture_seed: Option<Value>,
+    live_hot_baseline: Option<LiveHotBaseline>,
     candidate_reserved: Option<String>,
     candidate: Option<crate::activity_hot_candidate::Trial>,
     retired: bool,
@@ -90,7 +91,7 @@ fn bounded_project_key(value: &str) -> bool {
     !value.is_empty() && value.len() <= 128 && !value.chars().any(char::is_control)
 }
 
-fn limit_json(value: &Value, cap: usize) -> Result<(), String> {
+fn limit_json<T:Serialize+?Sized>(value: &T, cap: usize) -> Result<(), String> {
     struct Counter(usize);
     impl std::io::Write for Counter {
         fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
@@ -122,6 +123,71 @@ fn owner_import_contract(spec:&Value,plugin_id:&str)->Option<Value>{
     Some(json!({"consumerId":plugin_id,"label":label,"icon":icon,"accepts":accepts}))
 }
 
+// Only a verified native external descriptor can opt into the cooperative
+// protocol. This grants no new data, device, worker or filesystem authority.
+fn cooperative_external(spec:&Value)->bool {
+    let manifest=&spec["packageManifest"];
+    spec["source"]=="external"&&spec["artifactHydration"]=="live"&&spec["persistence"]=="project"&&
+        manifest["id"]==spec["pluginId"]&&manifest["version"]==spec["version"]&&
+        manifest["workspace"]["role"]=="top"&&manifest["workspace"]["routeOnly"]==true&&manifest["workspace"]["activity"]==spec["activity"]&&
+        manifest["systemCritical"]!=true&&manifest["defaultSuper"]!=true&&manifest["workspace"]["defaultSuper"]!=true&&
+        manifest["pluginType"]=="tool"&&
+        crate::external_activity::manifest_activity(manifest)==spec["activity"].as_str()&&
+        manifest["capabilities"].as_array().is_some_and(|v|v.iter().any(|x|x=="top.cooperative-hot-update"))
+}
+fn hot_digest(value:&Value)->Result<[u8;32],String>{
+    use sha2::{Digest,Sha256};
+    struct Sink(Sha256);
+    impl std::io::Write for Sink {
+        fn write(&mut self,bytes:&[u8])->std::io::Result<usize>{self.0.update(bytes);Ok(bytes.len())}
+        fn flush(&mut self)->std::io::Result<()>{Ok(())}
+    }
+    let mut sink=Sink(Sha256::new());
+    serde_json::to_writer(&mut sink,value).map_err(|_|"TOP witness encoding failed")?;
+    Ok(sink.0.finalize().into())
+}
+// Native-owned witness, not a second project snapshot. Advance only on the
+// existing exact acknowledged main<->TOP transfer. Any unsupported mutation
+// is detected by the next all-row witness comparison and must defer.
+struct LiveHotBaseline {
+    initial_revision:u64, title:String, plugin_state:[u8;32], artifacts:Vec<(String,[u8;32])>,
+}
+impl LiveHotBaseline {
+    fn row(row:&Value)->Result<(String,[u8;32]),String>{
+        let id=row["id"].as_str().filter(|id|!id.is_empty()&&id.len()<=1024&&!id.chars().any(char::is_control))
+            .ok_or("TOP witness artifact identity invalid")?;
+        Ok((id.to_owned(),hot_digest(row)?))
+    }
+    fn new(bootstrap:&Value,id:&str)->Result<Self,String>{
+        let mut witness=Self{initial_revision:bootstrap["artifactRevision"].as_u64().ok_or("TOP witness revision invalid")?,title:bootstrap["title"].as_str().unwrap_or("").to_owned(),
+            plugin_state:hot_digest(&bootstrap["project"]["plugins"][id])?,artifacts:vec![]};
+        for row in bootstrap["artifactSnapshot"].as_array().ok_or("TOP owner artifacts unavailable")? {
+            witness.append(row)?;
+        }
+        Ok(witness)
+    }
+    fn append(&mut self,row:&Value)->Result<(),String>{
+        let row=Self::row(row)?;
+        if self.artifacts.iter().any(|old|old.0==row.0){return Err("TOP witness duplicate artifact".into());}
+        self.artifacts.push(row);Ok(())
+    }
+    fn acknowledge(&mut self,snapshot:&Value)->Result<(),String>{
+        if !snapshot["pluginState"].is_null(){self.plugin_state=hot_digest(&snapshot["pluginState"])?;}
+        if !snapshot["artifactDelta"].is_null(){
+            for row in snapshot["artifactDelta"]["upserts"].as_array().ok_or("TOP witness checkpoint invalid")? {self.append(row)?;}
+        }
+        Ok(())
+    }
+    fn matches(&self,witness:&crate::activity_hot_candidate::WorkspaceWitness)->Result<bool,String>{
+        if witness.artifact_revision<self.initial_revision||witness.artifact_revision>9_007_199_254_740_991||
+            hot_digest(&witness.plugin_state)?!=self.plugin_state||witness.artifact_snapshot.len()!=self.artifacts.len(){return Ok(false);}
+        for (row,prior) in witness.artifact_snapshot.iter().zip(self.artifacts.iter()){
+            if &Self::row(row)?!=prior{return Ok(false);}
+        }
+        Ok(true)
+    }
+}
+
 impl Session {
     pub fn new(label: String, request: OpenRequest, spec: Value) -> Result<Self, String> {
         let plugin_id = spec["pluginId"].as_str().ok_or("Missing bundled plugin ID")?.to_owned();
@@ -142,11 +208,13 @@ impl Session {
             .filter(|p| bounded_project_key(p)).map(str::to_owned);
         // Explicitly restrict the first transport proof to the synthetic
         // hosted TOP plugin. Production candidate handoff is not wired yet.
-        let hot_owner=if cfg!(feature="top-ci")
+        let fixture=cfg!(feature="top-ci")
             && std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true")
             && std::env::var("RUNNER_ENVIRONMENT").as_deref()==Ok("github-hosted")
             && matches!(std::env::var("DKDS_TOP_QA_PHASE").as_deref(),Ok("native-top-hot-owner-proof"|"native-top-hot-candidate-proof"|"native-top-hot-registry-proof"))
-            && plugin_id=="org.dkds.fixture.nativetop" {
+            && plugin_id=="org.dkds.fixture.nativetop";
+        let live_hot=cooperative_external(&spec)&&live_owner_artifacts;
+        let mut hot_owner=if fixture||live_hot {
             match (observation_project.as_ref(),spec["version"].as_str()) {
                 (Some(project),Some(version))=>Some(crate::activity_hot_owner::Owner{
                     plugin_id:plugin_id.clone(),owner_id:request.project_tab_id.clone(),
@@ -157,7 +225,7 @@ impl Session {
                 _=>None,
             }
         }else{None};
-        let bootstrap = json!({
+        let mut bootstrap = json!({
             "activityId": request.activity_id,
             "projectTabId": request.project_tab_id,
             "title": request.title,
@@ -165,14 +233,17 @@ impl Session {
             "artifactSnapshot": request.artifact_snapshot,
             "artifactRevision": request.artifact_revision,
             "pluginWindow": spec,
-            "prewarm": false
+            "prewarm": false,
+            "hotUpdateOwnerSupported":hot_owner.is_some()
         });
         limit_json(&bootstrap, BOOTSTRAP_LIMIT)?;
-        let fixture_seed=hot_owner.as_ref().filter(|_|{
+        let fixture_seed=hot_owner.as_ref().filter(|_|fixture).filter(|_|{
             let phase=std::env::var("DKDS_TOP_QA_PHASE");
             (phase.as_deref()==Ok("native-top-hot-candidate-proof")&&bootstrap["artifactSnapshot"].as_array().is_some_and(Vec::is_empty))||
             (phase.as_deref()==Ok("native-top-hot-registry-proof")&&bootstrap["artifactSnapshot"].is_array())
         }).map(|_|bootstrap.clone());
+        let live_hot_baseline=if live_hot&&hot_owner.is_some(){LiveHotBaseline::new(&bootstrap,&plugin_id).ok()}else{None};
+        if !fixture&&live_hot_baseline.is_none(){hot_owner=None;bootstrap["hotUpdateOwnerSupported"]=json!(false);}
         Ok(Self {
             label,
             external:None,
@@ -181,7 +252,7 @@ impl Session {
             activity_id: request.activity_id,
             tab_id: request.project_tab_id,
             plugin_id,
-            hot_owner,hot:Default::default(),fixture_seed,candidate_reserved:None,candidate:None,retired:false,retired_ticket:None,
+            hot_owner,hot:Default::default(),fixture_seed,live_hot_baseline,candidate_reserved:None,candidate:None,retired:false,retired_ticket:None,
             persistence,
             bootstrap,
             phase: Phase::Loading,
@@ -206,15 +277,42 @@ impl Session {
 
     pub fn owns_plugin(&self,id:&str)->bool { self.plugin_id.eq_ignore_ascii_case(id) }
 
-    pub fn candidate_staged(&self)->bool{self.candidate.as_ref().is_some_and(|t|t.staged())}
+    pub fn candidate_staged(&self)->bool{self.candidate.as_ref().is_some_and(|t|t.staged()||t.product&&!t.presentation_ready)}
     pub fn live_permission(&self)->bool{!self.retired&&!self.candidate_staged()}
     pub fn native_io_allowed(&self)->bool{self.live_permission()&&!self.hot.lease_held()}
     pub fn hot_owner_identity(&self)->Option<crate::activity_hot_owner::Owner>{self.hot_owner.clone()}
-    pub fn fixture_checkpoint(&self,receipt:&str,revision:u64)->Option<Value>{
+    pub fn live_hot_workspace(&self,checkpoint:&Value,witness:&crate::activity_hot_candidate::WorkspaceWitness)->Result<(),String>{
+        let owner=self.hot_owner.as_ref().ok_or("Live TOP owner unavailable")?;
+        let baseline=self.live_hot_baseline.as_ref().ok_or("Live TOP witness unavailable")?;
+        let receipt=checkpoint["receipt"].as_str().ok_or("Live TOP checkpoint receipt missing")?;
+        let revision=checkpoint["artifactRevision"].as_u64().ok_or("Live TOP checkpoint revision missing")?;
+        if self.hot.checkpoint(receipt,revision).as_ref()!=Some(checkpoint){return Err("Native TOP checkpoint is stale".into());}
+        limit_json(&witness.artifact_snapshot,BOOTSTRAP_LIMIT)?;
+        if self.retired||self.candidate_staged()||!self.hot_checkpoint_idle()||
+            witness.project_id!=owner.project_id||witness.project_tab_id!=owner.tab_id||witness.plugin_id!=owner.plugin_id||
+            witness.activity_id!=owner.activity_id||checkpoint["owner"]!=serde_json::to_value(owner).map_err(|_|"Invalid TOP owner")?||
+            checkpoint["pluginState"]!=witness.plugin_state||!baseline.matches(witness)?{
+            return Err("Live TOP owner workspace changed or contains a separate draft".into());
+        }
+        Ok(())
+    }
+    pub fn product_hot_owner(&self)->bool{self.live_hot_baseline.is_some()}
+    pub fn live_candidate_request(&self,checkpoint:&Value,witness:&crate::activity_hot_candidate::WorkspaceWitness)->Result<OpenRequest,String>{
+        self.live_hot_workspace(checkpoint,witness)?;
+        let owner=self.hot_owner.as_ref().ok_or("TOP owner unavailable")?;
+        let title=self.live_hot_baseline.as_ref().ok_or("TOP witness unavailable")?.title.clone();
+        // Main supplied the authoritative exact rows and plugin-owned state.
+        // No other plugin namespace or path is carried into the candidate.
+        let mut plugins=serde_json::Map::new();plugins.insert(owner.plugin_id.clone(),checkpoint["pluginState"].clone());
+        let project=json!({"format":"dk-data-studio-project","schemaVersion":3,"dataModel":{"schema":2,"artifacts":[]},"plugins":plugins,"host":{"projectId":owner.project_id}});
+        Ok(OpenRequest{activity_id:owner.activity_id.clone(),project_tab_id:owner.tab_id.clone(),title,project,
+            artifact_snapshot:Some(witness.artifact_snapshot.clone()),artifact_revision:witness.artifact_revision})
+    }
+    pub fn hot_checkpoint(&self,receipt:&str,revision:u64)->Option<Value>{
         if self.retired||self.candidate_staged()||self.candidate_reserved.is_some(){return None;}
         self.hot.checkpoint(receipt,revision)
     }
-    pub fn fixture_verified(&self,ticket:&str,receipt:&str,revision:u64)->bool{
+    pub fn hot_verified(&self,ticket:&str,receipt:&str,revision:u64)->bool{
         self.candidate_reserved.as_deref()==Some(ticket)&&!self.retired&&self.hot.verified_checkpoint(receipt,revision)
     }
     pub fn fixture_validate_workspace(&self,checkpoint:&Value,witness:&crate::activity_hot_candidate::WorkspaceWitness)->Result<(),String>{
@@ -470,6 +568,9 @@ impl Session {
             return Err("Invalid TOP save acknowledgment".into());
         }
         let digest=*digest;
+        if applied {
+            if let Some(witness)=self.live_hot_baseline.as_mut(){if witness.acknowledge(snapshot).is_err(){self.live_hot_baseline=None;}}
+        }
         self.checkpoint=None;
         self.checkpoint_focus_pending=false;
         self.checkpoint_receipt=Some((token.to_owned(),applied,saved,digest));
@@ -554,6 +655,9 @@ impl Session {
         if !self.live_permission()||!self.live_owner_artifacts || self.phase != Phase::Ready { return Ok(Value::Null); }
         if self.owner_pending.as_ref().is_some_and(|(sequence, _)| *sequence == applied) {
             self.owner_ack = applied;
+            if let (Some(witness),Some((_,artifact)))=(self.live_hot_baseline.as_mut(),self.owner_pending.as_ref()){
+                if witness.append(artifact).is_err(){self.live_hot_baseline=None;}
+            }
             self.owner_pending = None;
         } else if applied != self.owner_ack {
             return Err("Stale or mismatched owner artifact acknowledgment".into());
@@ -615,6 +719,65 @@ mod tests {
             artifact_delta: Some(json!({"upserts": [], "removedIds": if removed {vec!["previous"]} else {vec![]} })),
             final_: true,
         }
+    }
+    #[test]
+    fn durable_product_publication_does_not_enable_native_rights_before_visibility_ack(){
+        use crate::activity_hot_owner::Owner;
+        use crate::activity_hot_candidate::{Descriptor,Trial,Ready};
+        let old=Owner{plugin_id:"builtin.pulse".into(),owner_id:"tab-1".into(),project_id:"p".into(),tab_id:"tab-1".into(),
+            activity_id:"pulse".into(),session_id:"old".into(),document_generation:"g1".into(),version:"1.0.0".into()};
+        let mut owner=old.clone();owner.session_id="dkds-top-001".into();owner.document_generation="g2".into();owner.version="1.1.0".into();
+        let mut session=sample();session.hot_owner=Some(owner.clone());
+        let trial=Trial::new_product(Descriptor{ticket:"ticket".into(),owner:owner.clone(),previous_owner:old.clone(),
+            pending:json!({"version":"1.1.0","packageDigest":"a".repeat(64)}),checkpoint:json!({"owner":old,"receipt":"r","artifactRevision":1,"pluginState":null})}).unwrap();
+        session.attach_candidate(trial).unwrap();
+        session.accept_candidate_ready(Ready{ticket:"ticket".into(),owner:owner.clone(),package_digest:"a".repeat(64),checkpoint_receipt:"r".into(),artifact_revision:1,restored:true}).unwrap();
+        let trial=session.candidate_trial_mut().unwrap();trial.reserve_commit().unwrap();trial.reply("commit","ticket",&owner,"r",true).unwrap();
+        trial.reserve_publish().unwrap();trial.reply("publish","ticket",&owner,"r",true).unwrap();
+        assert!(session.publish_candidate());assert!(session.candidate_staged());assert!(!session.native_io_allowed());assert!(session.hot_scope().is_none());
+        session.candidate_trial_mut().unwrap().presentation_ready=true;
+        assert!(!session.candidate_staged());assert!(session.native_io_allowed());assert!(session.hot_scope().is_some());
+    }
+    #[test]
+    fn ordinary_external_live_owner_registration_and_acknowledged_witness_are_exact(){
+        use crate::activity_hot_owner::Operation;
+        use crate::activity_hot_candidate::WorkspaceWitness;
+        let spec=json!({"source":"external","activity":"ordinary","pluginId":"external.ordinary","version":"1.0.0","artifactHydration":"live","persistence":"project",
+            "packageManifest":{"id":"external.ordinary","version":"1.0.0","pluginType":"tool","workspace":{"role":"top","activity":"ordinary","routeOnly":true},
+                "capabilities":["top.cooperative-hot-update"],"window":{"activity":"ordinary","artifactHydration":"live","persistence":"project"}}});
+        let request=||serde_json::from_value(json!({"activityId":"ordinary","projectTabId":"tab","title":"Test",
+            "project":{"format":"dk-data-studio-project","schemaVersion":3,"host":{"projectId":"project"},"plugins":{"external.ordinary":{"a":1}}},
+            "artifactSnapshot":[{"id":"old","y":[1,2]}],"artifactRevision":4})).unwrap();
+        let mut unmarked=spec.clone();unmarked["packageManifest"]["capabilities"]=json!([]);
+        assert!(Session::new("old".into(),request(),unmarked).unwrap().hot_owner_identity().is_none());
+        let mut task=spec.clone();task["packageManifest"]["tasks"]=json!([{"id":"t"}]);
+        assert!(Session::new("old".into(),request(),task).unwrap().hot_owner_identity().is_none());
+        let mut alternate=spec.clone();alternate["source"]=json!("override");
+        assert!(Session::new("old".into(),request(),alternate).unwrap().hot_owner_identity().is_none());
+        let mut session=Session::new("dkds-top-old".into(),request(),spec).unwrap();
+        assert_eq!(session.bootstrap().unwrap()["hotUpdateOwnerSupported"],true);
+        let owner=session.hot_owner_identity().unwrap();assert_eq!(owner.project_id,"project");assert!(session.start_result(true));
+        assert!(session.bootstrap().is_err());
+        let appended=json!({"id":"new","y":[3,4]});
+        session.push_owner_artifact(1,appended.clone()).unwrap();
+        session.pull_owner_artifact(0).unwrap();
+        session.pull_owner_artifact(1).unwrap();
+        let next=FinalSnapshot{plugin_state:json!({"a":2}),artifact_delta:Some(json!({"upserts":[{"id":"child","y":[5,6]}],"removedIds":[]})),final_:false};
+        let nonce="c".repeat(32);session.submit_checkpoint(1,nonce.clone(),next,false).unwrap();
+        session.ack_checkpoint(&nonce,true,false).unwrap();session.checkpoint_result(&nonce,true).unwrap();
+        let prepare=session.hot_request(&owner,Operation::Prepare,json!({"owner":owner}),&"a".repeat(32)).unwrap();session.hot_take();
+        session.hot_reply(&owner,&prepare,json!({"ready":true,"owner":owner,"leaseId":"l"})).unwrap();session.hot_result(&prepare).unwrap();
+        let ticket=session.hot_request(&owner,Operation::Checkpoint,json!({"owner":owner,"leaseId":"l"}),&"b".repeat(32)).unwrap();session.hot_take();
+        let checkpoint=json!({"owner":owner,"leaseId":"l","receipt":"r","artifactRevision":3,"pluginState":{"a":2}});
+        session.hot_reply(&owner,&ticket,checkpoint.clone()).unwrap();session.hot_result(&ticket).unwrap();
+        let witness=WorkspaceWitness{project_id:"project".into(),project_tab_id:"tab".into(),plugin_id:"external.ordinary".into(),activity_id:"ordinary".into(),
+            artifact_revision:6,artifact_snapshot:vec![json!({"id":"old","y":[1,2]}),appended,json!({"id":"child","y":[5,6]})],plugin_state:json!({"a":2})};
+        assert!(session.live_hot_workspace(&checkpoint,&witness).is_ok());
+        let mut changed=witness.clone();changed.artifact_snapshot[0]["y"]=json!([0,0]);assert!(session.live_hot_workspace(&checkpoint,&changed).is_err());
+        let mut changed=witness.clone();changed.artifact_snapshot.pop();assert!(session.live_hot_workspace(&checkpoint,&changed).is_err());
+        let mut changed=witness.clone();changed.plugin_state=json!({"a":3});assert!(session.live_hot_workspace(&checkpoint,&changed).is_err());
+        let mut changed=witness.clone();changed.project_tab_id="sibling".into();assert!(session.live_hot_workspace(&checkpoint,&changed).is_err());
+        let mut stale=checkpoint.clone();stale["receipt"]=json!("wrong");assert!(session.live_hot_workspace(&stale,&witness).is_err());
     }
     #[test]
     fn authoritative_fixture_rejects_missing_or_changed_owner_rows(){

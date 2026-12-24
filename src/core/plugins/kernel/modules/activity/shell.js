@@ -96,6 +96,7 @@ const {pluginHostView}=require('../host-facade');
   async function setActiveActivity(id,{invoke=true,forceEmbedded=false}={}) {
     const row=activityRows().find(x=>x.value?.id===id);
     if(!row) return false;
+    if(row.value?.routeOnly===true&&!state.host?.isAuxiliaryWindow&&forceEmbedded)return false;
     const top=row.value?.role==='top'||isTopDefinition(definitionById(row.pluginId));
     if(top&&!forceEmbedded&&!state.host?.isAuxiliaryWindow&&row.pluginId!==state.superPluginId){
       try{

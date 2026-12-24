@@ -20,7 +20,7 @@ function matchesDescriptor(a,b){
 }
 // A dedicated route is registration metadata ONLY. It does not execute or
 // replace the main renderer's registered definition/factory/instance.
-function create({inspect,captureTabs,lock,nativeStatus,changed=()=>{}}){
+function create({inspect,captureTabs,captureRoute,lock,nativeStatus,changed=()=>{}}){
  const staged=new Map(),published=new Map();
  function notify(id){try{changed(id);}catch{}}
  async function stage(candidate){
@@ -39,14 +39,16 @@ function create({inspect,captureTabs,lock,nativeStatus,changed=()=>{}}){
   try{
    const status=await nativeStatus(descriptor);
    if(!matchesDescriptor(descriptor,status)||!['staged','ready','commit-reserved','publish-reserved'].includes(status.state)||status.isolationProven!==true)throw Error('Native candidate reservation is not exact.');
-   if(inspect(id)?.definition!==old.definition||inspect(id)?.active)throw Error('Main definition changed.');
-   const witness=captureTabs();if(!witness||typeof witness.verify!=='function'||witness.verify()!==true||!witness.tabs?.some(tab=>tab.id===descriptor.previousOwner.tabId&&tab.projectId===descriptor.previousOwner.projectId))throw Error('Main workspace checkpoint unavailable.');
+   if(inspect(id)?.definition!==old.definition||inspect(id)?.active||inspect(id)?.projection!==old.projection)throw Error('Main definition changed.');
+   // Native TOP publication needs only this owner route. Unrelated tabs
+   // are not part of a registration-only metadata CAS.
+   const witness=typeof captureRoute==='function'?captureRoute(descriptor):captureTabs();if(!witness||typeof witness.verify!=='function'||witness.verify()!==true||!witness.tabs?.some(tab=>tab.id===descriptor.previousOwner.tabId&&tab.projectId===descriptor.previousOwner.projectId))throw Error('Main workspace checkpoint unavailable.');
    record.witness=witness;notify(id);return {state:'ready',ticket:descriptor.ticket,workspaceVersion:descriptor.owner.version};
   }catch(error){staged.delete(id);unlock();notify(id);return {state:'deferred-unsupported',error:String(error)};}
  }
  function verify(id,ticket){
   const row=staged.get(id),current=inspect(id);
-  return !!row&&row.descriptor.ticket===ticket&&!!row.witness&&current?.definition===row.old.definition&&!current.active&&!current.super&&row.witness.verify()===true;
+  return !!row&&row.descriptor.ticket===ticket&&!!row.witness&&current?.definition===row.old.definition&&current.projection===row.old.projection&&!current.active&&!current.super&&row.witness.verify()===true;
  }
  async function commit(id,ticket){
   const row=staged.get(id);
@@ -71,8 +73,8 @@ function create({inspect,captureTabs,lock,nativeStatus,changed=()=>{}}){
 let registry=null;
 function bind(host,lockHotUpdate){
  if(host?.isAuxiliaryWindow!==false||typeof host.registerMainWorkspaceHotUpdate!=='function'||typeof host.captureMainHotUpdateTabs!=='function'||typeof host.mainHotUpdateNativeStatus!=='function'||typeof lockHotUpdate!=='function')return false;
- const inspect=id=>{const definition=definitionById(id);return definition&&{definition,manifest:definition.manifest,active:active.has(id),super:state.superPluginId===id};};
- registry=create({inspect,captureTabs:()=>host.captureMainHotUpdateTabs(false),lock:lockHotUpdate,nativeStatus:candidate=>host.mainHotUpdateNativeStatus(candidate),
+ const inspect=id=>{const definition=definitionById(id),row=active.get(id),projection=row?.registrationOnly===true?row:null;return definition&&{definition,manifest:definition.manifest,active:!!row&&!projection,projection,super:state.superPluginId===id};};
+ registry=create({inspect,captureTabs:()=>host.captureMainHotUpdateTabs(false),captureRoute:typeof host.captureMainWorkspaceRoute==='function'?descriptor=>host.captureMainWorkspaceRoute(descriptor):undefined,lock:lockHotUpdate,nativeStatus:candidate=>host.mainHotUpdateNativeStatus(candidate),
  changed:()=>require('./events/history').eventEmit('plugin:manager-changed',{})});
  host.registerMainWorkspaceHotUpdate(registry);return true;
 }

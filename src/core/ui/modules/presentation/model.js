@@ -83,6 +83,7 @@ class PresentationModel {
   contractFor(activity={}){return this.contracts().find(row=>text(row?.activity)===text(activity.id)||text(row?.pluginId)===text(activity.pluginId))||null;}
   surfaces(activity,contract){
     const declared=[];
+    if(contract?.routeOnly===true&&activity?.routeOnly===true)return Object.freeze([]);
     if(contract){
       const primary=contractSurface(contract.layout?.primary||{id:'main',label:'主界面'},'primary');
       if(primary)declared.push(primary);
@@ -101,22 +102,22 @@ class PresentationModel {
   }
   workspaces(){
     return Object.freeze((window.DKDSPlugins?.activities?.list?.()||[]).filter(row=>row?.id&&(this.contractFor(row)||text(row.navigation)==='system')).map(row=>{
-      const contract=this.contractFor(row),system=text(row.navigation)==='system';
+      const contract=this.contractFor(row),system=text(row.navigation)==='system',routeOnly=contract?.routeOnly===true&&row.routeOnly===true;
       const surfaces=this.surfaces(row,contract);
       const primary=surfaces.find(surface=>surface.kind==='primary')||contractSurface({id:'main',label:row.label||row.name||'系统工具'},'primary');
       const presentationIssues=[];
-      if(!system){
+      if(!system&&!routeOnly){
         if(!contract)presentationIssues.push('missing-top-workspace-contract');
         if(!surfaces.length)presentationIssues.push('missing-surfaces');
         for(const surface of surfaces){
           if(surface.presentationDeclared!==true)presentationIssues.push(`undeclared-role:${surface.kind}:${surface.surfaceId}`);
         }
       }
-      const presentationComplete=!!contract&&surfaces.length>0&&presentationIssues.length===0;
+      const presentationComplete=!!contract&&(routeOnly||surfaces.length>0)&&presentationIssues.length===0;
       return Object.freeze({
         id:text(row.id),activityId:text(row.id),pluginId:text(row.pluginId),label:text(row.label||row.name||row.id),contextLabel:text(row.contextLabel||row.label||row.name||row.id),icon:text(row.icon||contract?.icon),description:text(row.description),
         order:number(row.order,100),primaryNavigation:row.primary===true,default:row.default===true,navigation:text(row.navigation),openMode:text(row.openMode),pluginType:text(row.pluginType),toolMenuIconName:text(row.toolMenuIconName),
-        role:contract?'top':'system',system,isSuper:!!row.isSuper,presentationComplete,presentationIssues:Object.freeze(presentationIssues),
+        role:contract?'top':'system',system,...(routeOnly?{routeOnly:true}:{}),isSuper:!!row.isSuper,presentationComplete,presentationIssues:Object.freeze(presentationIssues),
         primary,primes:Object.freeze(surfaces.filter(surface=>surface.kind==='prime')),subs:Object.freeze(surfaces.filter(surface=>surface.kind==='sub')),
         surfaces,actions:Object.freeze(actionRows(text(row.id)))
       });
@@ -125,7 +126,7 @@ class PresentationModel {
 
   presentationAudit(){
     const rows=this.workspaces().filter(row=>!row.system);
-    const items=rows.map(row=>Object.freeze({activityId:row.activityId,pluginId:row.pluginId,label:row.label,complete:row.presentationComplete===true,issues:Object.freeze([...(row.presentationIssues||[])])}));
+    const items=rows.map(row=>Object.freeze({activityId:row.activityId,pluginId:row.pluginId,label:row.label,...(row.routeOnly===true?{routeOnly:true}:{}),complete:row.presentationComplete===true,issues:Object.freeze([...(row.presentationIssues||[])])}));
     const incomplete=items.filter(row=>!row.complete);
     return Object.freeze({total:items.length,complete:items.length-incomplete.length,incomplete:incomplete.length,items:Object.freeze(items),invalid:Object.freeze(incomplete)});
   }

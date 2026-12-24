@@ -140,6 +140,13 @@ async function validate(folder){
     if(!usesThemeRegister(rawSource))errors.push('Theme plugins must register at least one profile through ctx.ui.theme.register(...) or a stable ctx.ui.theme alias.');
   }
   const topWorkspace=m?.workspace?.role==='top';
+  if(m?.workspace?.routeOnly===true){
+    const valid=m.pluginType==='tool'&&topWorkspace&&m.workspace.activity===m.window?.activity&&m.window?.persistence==='project'&&m.window?.artifactHydration==='live'&&
+      m.workspace.defaultSuper!==true&&m.defaultSuper!==true&&m.systemCritical!==true&&m.algorithmProvider!==true&&!m.tasks?.length&&!m.algorithmProvides?.length&&!m.algorithmCategories?.length&&!m.pluginDependencies?.length&&
+      m.capabilities?.includes('top.cooperative-hot-update');
+    if(!valid)errors.push('routeOnly requires a task-free ordinary cooperative Tool, exact live project TOP and no SUPER/provider contract.');
+    if(!['prepareHotUpdate','hotUpdateReady','commitHotUpdate','publishHotUpdate','rollbackHotUpdate'].every(name=>new RegExp('\\b'+name+'\\s*\\(').test(source)))errors.push('routeOnly cooperative Tool must implement all five lifecycle hooks.');
+  }
   if(m.pluginType==='tool'&&!topWorkspace){
     if(!declared.has('ui.menus'))errors.push('Command-only Tool plugins must declare ui.menus so Core can place them in the top Tools menu.');
     if(!/ctx\.ui\.menus\.add\s*\(/.test(source))errors.push('Command-only Tool plugins must contribute at least one action through ctx.ui.menus.add(...).');

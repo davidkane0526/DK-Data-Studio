@@ -35,7 +35,7 @@ pub enum InstallResult { Immediate(Package), Pending(Pending) }
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct Pending { pub id: String, pub pending_version: String, pub restart_required: bool }
+pub struct Pending { pub id: String, pub pending_version: String, pub package_digest:String, pub restart_required: bool }
 
 pub enum Plan { New, Update(PackageSummary), Reinstall }
 
@@ -48,9 +48,12 @@ impl Plan {
 struct Loaded { token: String, digest: String, declared: BTreeSet<String>, package: Package }
 
 #[derive(Default)]
-struct Session { rows: BTreeMap<String, Loaded>, errors: Option<Vec<EntryError>>, document_token: Option<String>, hot: Option<HotTrial>, top_fixture: Option<TopFixtureTrial>, #[cfg(all(windows,feature="top-ci"))] main_fixture:Option<MainFixtureTrial> }
+struct Session { rows: BTreeMap<String, Loaded>, errors: Option<Vec<EntryError>>, document_token: Option<String>, hot: Option<HotTrial>, top_trial: Option<ApprovedTopTrial>, top_retry:BTreeMap<String,(String,String,String)>, #[cfg(all(windows,feature="top-ci"))] main_fixture:Option<MainFixtureTrial> }
 
-struct TopFixtureTrial {
+struct ApprovedTopTrial {
+    previous_owner:crate::activity_hot_owner::Owner,
+    product:bool,
+    id:String,
     ticket:String,
     previous_digest:String,
     candidate:Loaded,
@@ -134,7 +137,7 @@ impl InstalledPlugins {
         let mut matches=session.rows.values().filter(|row|
             crate::external_activity::manifest_activity(&row.package.manifest)==Some(activity));
         let row=matches.next()?;
-        if matches.next().is_some() || session.top_fixture.as_ref().is_some_and(|_|row.package.manifest["id"]=="org.dkds.fixture.nativetop") || session.hot.as_ref().is_some_and(|trial|
+        if matches.next().is_some() || session.top_trial.as_ref().is_some_and(|trial|row.package.manifest["id"].as_str().is_some_and(|id|id.eq_ignore_ascii_case(&trial.id))) || session.hot.as_ref().is_some_and(|trial|
             row.package.manifest["id"].as_str()==Some(trial.id.as_str())) {return None;}
         let mut scope=crate::external_activity::ExternalActivity::make(&row.package.manifest,&row.package.files,token)?;
         scope.spec["packageDigest"]=serde_json::json!(row.digest);
@@ -228,7 +231,7 @@ impl InstalledPlugins {
             Plan::New => persist(&root, &candidate)?,
             Plan::Update(_) | Plan::Reinstall => {
                 plugin_revision::select(&root.join(id),Some(&candidate),builtins)?;
-                return Ok(InstallResult::Pending(Pending {id:candidate.summary().id.clone(),pending_version:candidate.summary().version.clone(),restart_required:true}));
+                return Ok(InstallResult::Pending(Pending {id:candidate.summary().id.clone(),pending_version:candidate.summary().version.clone(),package_digest:candidate.summary().sha256.clone(),restart_required:true}));
             }
         }
         let package = prepared.package.clone();
@@ -255,7 +258,7 @@ impl InstalledPlugins {
         }
         let mut session=self.catalog_session(app_dir,builtins)?;
         if session.document_token.as_deref()!=Some(document_token) {return Err("热更新文档已失效。".into());}
-        if session.hot.is_some()||session.top_fixture.is_some(){return Err("另一个插件正在热更新。".into());}
+        if session.hot.is_some()||session.top_trial.is_some(){return Err("另一个插件正在热更新。".into());}
         let key=id.to_ascii_lowercase();
         let previous=session.rows.get(&key).filter(|row|
             row.package.manifest["id"].as_str()==Some(id) &&
@@ -322,7 +325,7 @@ impl InstalledPlugins {
     // Hosted-only versioned TOP candidate. Unlike dormant main registration,
     // its scripts never enter the main script-grant namespace.
     #[cfg(all(windows,feature="top-ci"))]
-    pub fn top_fixture_begin(&self,app_dir:&Path,builtins:&BTreeSet<String>,next:Candidate,old_version:&str,
+    pub fn top_fixture_begin(&self,app_dir:&Path,builtins:&BTreeSet<String>,next:Candidate,owner:&crate::activity_hot_owner::Owner,
         grant:String)->Result<(String,String,crate::external_activity::ExternalActivity),String>{
         const ID:&str="org.dkds.fixture.nativetop";
         if std::env::var("GITHUB_ACTIONS").as_deref()!=Ok("true")||
@@ -330,47 +333,93 @@ impl InstalledPlugins {
             !matches!(std::env::var("DKDS_TOP_QA_PHASE").as_deref(),Ok("native-top-hot-candidate-proof"|"native-top-hot-registry-proof")){
             return Err("TOP candidate is hosted-fixture only".into());
         }
-        let mut session=self.catalog_session(app_dir,builtins)?;
-        if session.hot.is_some()||session.top_fixture.is_some(){return Err("Plugin trial already open".into());}
-        let previous=session.rows.get(ID).filter(|p|p.package.manifest["version"].as_str()==Some(old_version))
-            .ok_or("Exact old fixture version unavailable")?;
-        if next.summary().id!=ID||!semver::Version::parse(&next.summary().version).ok()
-            .zip(semver::Version::parse(old_version).ok()).is_some_and(|(n,o)|n.cmp_precedence(&o).is_gt())
-            || previous.package.manifest["window"]!=next.files().manifest["window"]
-            || previous.package.manifest["pluginDependencies"]!=next.files().manifest["pluginDependencies"]
-            || previous.package.manifest["tasks"]!=next.files().manifest["tasks"]{
-            return Err("Fixture candidate package scope changed".into());
+        // This fixture uses the exact same approved durable selector as a
+        // local ZIP update, rather than admitting raw candidate bytes into
+        // the isolated TOP loader. The caller is still the fixed hosted proof.
+        let digest=next.summary().sha256.clone();
+        let version=next.summary().version.clone();
+        if next.summary().id!=ID||owner.plugin_id!=ID{return Err("Fixture ZIP identity mismatch".into());}
+        let approval=self.plan(app_dir,&next,builtins)?;
+        if !matches!(self.install(app_dir,next,builtins,&approval)?,InstallResult::Pending(_)){
+            return Err("Fixture candidate did not stage an update".into());
         }
+        self.begin_approved_top_trial(app_dir,builtins,owner,&version,&digest,grant)
+    }
+
+    // Internal selector seam. Not a production command: the hosted fixture
+    // and native tests exercise the exact already-approved ZIP only. A future
+    // real owner route must prove its owner/checkpoint and isolation first.
+    pub(crate) fn begin_approved_top_trial(&self,app_dir:&Path,builtins:&BTreeSet<String>,owner:&crate::activity_hot_owner::Owner,
+        approved_version:&str,approved_digest:&str,grant:String)
+        ->Result<(String,String,crate::external_activity::ExternalActivity),String>{
+        let id=owner.plugin_id.as_str();let old_version=owner.version.as_str();
+        if !plugin_stage::wire_id(id)||builtins.contains(&id.to_ascii_lowercase()){
+            return Err("TOP trial requires an ordinary approved external ID".into());
+        }
+        let key=id.to_ascii_lowercase();
+        let mut session=self.catalog_session(app_dir,builtins)?;
+        if session.hot.is_some()||session.top_trial.is_some(){return Err("Plugin trial already open".into());}
+        let previous=session.rows.get(&key).filter(|p|p.package.manifest["id"]==id&&p.package.manifest["version"]==old_version&&crate::external_activity::manifest_activity(&p.package.manifest)==Some(owner.activity_id.as_str()))
+            .ok_or("Exact old TOP version unavailable")?;
         let previous_digest=previous.digest.clone();
         let root=create_store(app_dir)?;
         let store_lock=plugin_revision::lock(&root)?;
-        let dir=root.join(ID);
-        let old=plugin_revision::read(&dir,ID,builtins)?.ok_or("Fixture old selector missing")?;
-        if old.summary().sha256!=previous_digest{return Err("Fixture selector is not old version".into());}
+        let dir=root.join(&key);
+        let selected=plugin_revision::read(&dir,id,builtins)?.ok_or("No approved TOP selector")?;
+        let product=id!="org.dkds.fixture.nativetop";
+        let next=if selected.summary().sha256==approved_digest{selected}else if product&&selected.summary().sha256==previous_digest&&
+            session.top_retry.get(&key).is_some_and(|(old,version,digest)|old==&previous_digest&&version==approved_version&&digest==approved_digest){
+            plugin_revision::locked_revision(&dir,id,approved_digest,builtins)?
+        }else{return Err("No exact approved TOP update or retry".into());};
+        if next.summary().id!=id||next.summary().version!=approved_version||next.summary().sha256!=approved_digest
+            ||next.summary().sha256==previous_digest||!semver::Version::parse(approved_version).ok()
+                .zip(semver::Version::parse(old_version).ok()).is_some_and(|(n,o)|n.cmp_precedence(&o).is_gt()){
+            return Err("Approved TOP selector does not match exact requested update".into());
+        }
+        let old=plugin_revision::locked_revision(&dir,id,&previous_digest,builtins)?;
+        // Strict first subtype: all ownership/capability/window/worker and
+        // dependency metadata identical; only the version may change. Ordinary
+        // task-backed TOP stays prohibited by ExternalActivity::make.
+        let mut before=old.files().manifest.clone();
+        let mut after=next.files().manifest.clone();
+        before.as_object_mut().ok_or("Previous manifest invalid")?.remove("version");
+        after.as_object_mut().ok_or("Candidate manifest invalid")?.remove("version");
+        if before!=after||!matches!(after["pluginType"].as_str(),Some("tool"|"workbench"))||
+            product&&!(after["pluginType"]=="tool"&&after["workspace"]["routeOnly"]==true&&after["capabilities"].as_array().is_some_and(|a|a.iter().any(|v|v=="top.cooperative-hot-update"))){
+            return Err("TOP candidate ownership contract changed".into());
+        }
         let candidate=checked(next.summary(),next.files().clone(),builtins,&session.rows.keys().cloned().collect())?;
         let external=crate::external_activity::ExternalActivity::make(&candidate.package.manifest,&candidate.package.files,grant)
-            .ok_or("Fixture candidate has no scoped TOP grant")?;
-        // Retain bytes without changing .next-start. Crash/abort still uses old.
-        plugin_revision::retain(&dir,&next,builtins)?;
+            .ok_or("Approved candidate has no permitted scoped TOP grant")?;
         let digest=candidate.digest.clone();let ticket=hot_token()?;
-        session.top_fixture=Some(TopFixtureTrial{ticket:ticket.clone(),previous_digest,candidate,_store_lock:store_lock});
+        // Start/crash/abort all resolve the old selector until exact candidate
+        // publication. The approved bytes remain immutable in the revision store.
+        plugin_revision::select(&dir,Some(&old),builtins)?;
+        if product{session.top_retry.insert(key.clone(),(previous_digest.clone(),approved_version.to_owned(),approved_digest.to_owned()));}
+        session.top_trial=Some(ApprovedTopTrial{previous_owner:owner.clone(),product,id:key,ticket:ticket.clone(),previous_digest,candidate,_store_lock:store_lock});
         Ok((ticket,digest,external))
     }
-    #[cfg(all(windows,feature="top-ci"))]
-    pub fn top_fixture_finish(&self,app_dir:&Path,builtins:&BTreeSet<String>,ticket:&str,keep:bool)->Result<(),String>{
-        const ID:&str="org.dkds.fixture.nativetop";
+    pub(crate) fn finish_approved_top_trial(&self,app_dir:&Path,builtins:&BTreeSet<String>,ticket:&str,owner:&crate::activity_hot_owner::Owner,keep:bool,defer_restart:bool)->Result<(),String>{
         let mut session=self.lock()?;
-        let trial=session.top_fixture.as_ref().filter(|t|t.ticket==ticket).ok_or("Fixture trial stale")?;
-        if !keep{session.top_fixture=None;return Ok(());}
-        let dir=app_dir.join(STORE).join(ID);
-        let old=plugin_revision::read(&dir,ID,builtins)?.ok_or("Fixture old selector missing")?;
+        let trial=session.top_trial.as_ref().filter(|t|t.ticket==ticket&&&t.previous_owner==owner).ok_or("TOP trial stale")?;
+        if !keep&&!defer_restart{session.top_trial=None;return Ok(());}
+        if defer_restart&&(!trial.product||keep){return Err("Invalid TOP restart defer".into());}
+        let id=trial.candidate.package.manifest["id"].as_str().ok_or("TOP trial identity missing")?;
+        let key=trial.id.clone();
+        let dir=app_dir.join(STORE).join(&key);
+        let old=plugin_revision::read(&dir,id,builtins)?.ok_or("TOP old selector missing")?;
         if old.summary().sha256!=trial.previous_digest||
-            session.rows.get(ID).is_none_or(|p|p.digest!=trial.previous_digest){return Err("Fixture old package changed".into());}
-        let next=plugin_revision::locked_revision(&dir,ID,&trial.candidate.digest,builtins)?;
+            session.rows.get(&key).is_none_or(|p|p.digest!=trial.previous_digest){return Err("TOP old package changed".into());}
+        let next=plugin_revision::locked_revision(&dir,id,&trial.candidate.digest,builtins)?;
         plugin_revision::select(&dir,Some(&next),builtins)?;
-        let committed=session.top_fixture.take().expect("exact fixture trial");
-        session.rows.insert(ID.to_owned(),committed.candidate);
+        let committed=session.top_trial.take().expect("exact TOP trial");
+        if keep{session.rows.insert(key.clone(),committed.candidate);}
+        session.top_retry.remove(&key);
         Ok(())
+    }
+
+    pub fn abandon_product_top_trial(&self,ticket:&str,owner:&crate::activity_hot_owner::Owner){
+        if let Ok(mut session)=self.lock(){if session.top_trial.as_ref().is_some_and(|t|t.product&&t.ticket==ticket&&&t.previous_owner==owner){session.top_trial=None;}}
     }
 
     #[cfg(all(windows,feature="top-ci"))]
@@ -378,7 +427,7 @@ impl InstalledPlugins {
         const ID:&str="org.dkds.fixture.mainhot";
         if !crate::main_hot_fixture::selected(){return Err("Main hot fixture denied".into());}
         let mut session=self.catalog_session(app_dir,builtins)?;
-        if session.hot.is_some()||session.top_fixture.is_some()||session.main_fixture.is_some(){return Err("Competing plugin update".into());}
+        if session.hot.is_some()||session.top_trial.is_some()||session.main_fixture.is_some(){return Err("Competing plugin update".into());}
         let previous=session.rows.get(ID).ok_or("Old main fixture missing")?;
         let manifest=&next.files().manifest;
         if next.summary().id!=ID||previous.package.manifest["version"]!="1.0.0"||next.summary().version!="1.1.0"||
@@ -454,13 +503,13 @@ impl InstalledPlugins {
     }
 
     pub fn invalidate_hot(&self) {
-        if let Ok(mut session)=self.lock() { session.document_token=None; session.hot=None; session.top_fixture=None; }
+        if let Ok(mut session)=self.lock() { session.document_token=None; session.hot=None; session.top_trial=None; }
     }
 
     #[cfg(all(windows,target_arch="x86_64",feature="preview-updater"))]
     pub fn with_update_idle<T>(&self,f:impl FnOnce()->Result<T,String>)->Result<T,String>{
         let session=self.0.try_lock().map_err(|_|"插件正在更新。".to_owned())?;
-        if session.hot.is_some()||session.top_fixture.is_some(){return Err("插件正在热更新。".into());}
+        if session.hot.is_some()||session.top_trial.is_some(){return Err("插件正在热更新。".into());}
         #[cfg(all(windows,feature="top-ci"))]
         if session.main_fixture.is_some(){return Err("Main fixture update holds plugin lifecycle".into());}
         f()
@@ -751,6 +800,94 @@ mod tests {
         assert_eq!(store.list(&root,&known).unwrap().packages[0].manifest["version"],"1.1.0");
         assert_eq!(InstalledPlugins::default().list(&root,&known).unwrap().packages[0].manifest["version"],"1.1.0");
     }
+    #[test]
+    fn approved_external_top_selector_retains_exact_owner_and_rolls_back_or_commits_without_main_candidate_grant(){
+        let app=tempfile::tempdir().unwrap();
+        let root=fs::canonicalize(app.path()).unwrap();
+        let known=BTreeSet::new();
+        let read=|s:&str|plugin_stage::verify(STANDARD.decode(s.trim()).unwrap(),&known).unwrap();
+        let old=||read(include_str!("../../tests/fixtures/tauri-format2-hot-owner-sample.b64"));
+        let new=||read(include_str!("../../tests/fixtures/tauri-format2-hot-candidate-sample.b64"));
+        let id=old().summary().id.clone();
+        let digest=new().summary().sha256.clone();
+        let owner=crate::activity_hot_owner::Owner{plugin_id:id.clone(),owner_id:"tab".into(),project_id:"project".into(),
+            tab_id:"tab".into(),activity_id:"fixture-native-top".into(),session_id:"dkds-top-old".into(),
+            document_generation:"old-generation".into(),version:"1.0.0".into()};
+        let version=|store:&InstalledPlugins|store.list(&root,&known).unwrap().packages[0].manifest["version"].as_str().unwrap().to_owned();
+        let store=InstalledPlugins::default();
+        store.install(&root,old(),&known,&Plan::New).unwrap();
+        let old_grant=store.external_activity("fixture-native-top","old-grant".to_owned()).unwrap();
+        let prior_script=old_grant.script("/old-grant/plugin.js").unwrap();
+        let acknowledge=|store:&InstalledPlugins|{
+            let plan=store.plan(&root,&new(),&known).unwrap();
+            assert!(matches!(store.install(&root,new(),&known,&plan).unwrap(),InstallResult::Pending(_)));
+        };
+        let marker=root.join("unrelated-project");
+        fs::write(&marker,b"preserve").unwrap();
+        acknowledge(&store);
+        assert_eq!(version(&store),"1.0.0");
+        assert_eq!(version(&InstalledPlugins::default()),"1.1.0");
+        assert!(store.begin_approved_top_trial(&root,&known,&owner,"1.1.0","wrong-digest","candidate-grant".into()).is_err());
+        // Wrong request must not discard the already approved restart choice.
+        assert_eq!(version(&InstalledPlugins::default()),"1.1.0");
+        let (ticket,granted,candidate)=store.begin_approved_top_trial(&root,&known,&owner,"1.1.0",&digest,"candidate-grant".into()).unwrap();
+        assert_eq!(granted,digest);
+        assert_eq!(candidate.spec["version"],"1.1.0");
+        assert_eq!(candidate.script("/candidate-grant/plugin.js").unwrap(),new().files().files["plugin.js"]);
+        assert!(candidate.script("/old-grant/plugin.js").is_none());
+        assert!(old_grant.script("/candidate-grant/plugin.js").is_none());
+        assert_eq!(old_grant.script("/old-grant/plugin.js").unwrap(),prior_script);
+        assert!(store.script("main","/candidate-grant/plugin.js").is_none());
+        assert!(store.external_activity("fixture-native-top","another-grant".to_owned()).is_none());
+        assert_eq!(version(&store),"1.0.0");
+        assert_eq!(version(&InstalledPlugins::default()),"1.0.0");
+        assert!(store.finish_approved_top_trial(&root,&known,"wrong-ticket",&owner,true,false).is_err());
+        let mut foreign=owner.clone();foreign.document_generation="reloaded".into();
+        assert!(store.finish_approved_top_trial(&root,&known,&ticket,&foreign,true,false).is_err());
+        assert!(store.finish_approved_top_trial(&root,&known,&ticket,&foreign,false,false).is_err());
+        store.finish_approved_top_trial(&root,&known,&ticket,&owner,false,false).unwrap();
+        assert_eq!(version(&InstalledPlugins::default()),"1.0.0");
+        assert!(store.external_activity("fixture-native-top","fresh-old".to_owned()).is_some());
+        // A separate reviewed trial can commit only its own exact ticket.
+        acknowledge(&store);
+        let (ticket,_,_)=store.begin_approved_top_trial(&root,&known,&owner,"1.1.0",&digest,"next-grant".into()).unwrap();
+        store.finish_approved_top_trial(&root,&known,&ticket,&owner,true,false).unwrap();
+        assert!(store.finish_approved_top_trial(&root,&known,&ticket,&owner,true,false).is_err());
+        assert_eq!(version(&store),"1.1.0");
+        assert_eq!(version(&InstalledPlugins::default()),"1.1.0");
+        assert_eq!(fs::read(marker).unwrap(),b"preserve");
+        // Do not accidentally enable a task-backed ordinary TOP descriptor.
+        let mut manifest=new().files().manifest.clone();
+        manifest["tasks"]=serde_json::json!([{"id":"worker","entry":"plugin.js"}]);
+        assert!(crate::external_activity::ExternalActivity::make(&manifest,&new().files().files,"denied".into()).is_none());
+    }
+
+    #[test]
+    fn ordinary_route_exact_approved_failure_retry_and_restart_defer(){
+        let app=tempfile::tempdir().unwrap();let root=fs::canonicalize(app.path()).unwrap();let known=BTreeSet::new();
+        let read=|s:&str|plugin_stage::verify(STANDARD.decode(s.trim()).unwrap(),&known).unwrap();
+        let old=||read(include_str!("../../tests/fixtures/tauri-format2-cooperative-route-old.b64"));
+        let next=||read(include_str!("../../tests/fixtures/tauri-format2-cooperative-route-good.b64"));
+        let owner=crate::activity_hot_owner::Owner{plugin_id:"com.example.cooperative-route-tool".into(),owner_id:"tab".into(),project_id:"p".into(),tab_id:"tab".into(),
+            activity_id:"sdk-cooperative-route-tool".into(),session_id:"old".into(),document_generation:"g".into(),version:"1.0.0".into()};
+        let store=InstalledPlugins::default();store.install(&root,old(),&known,&Plan::New).unwrap();
+        let plan=store.plan(&root,&next(),&known).unwrap();let digest=next().summary().sha256.clone();
+        assert!(matches!(store.install(&root,next(),&known,&plan).unwrap(),InstallResult::Pending(Pending{package_digest,..}) if package_digest==digest));
+        let version=|s:&InstalledPlugins|s.list(&root,&known).unwrap().packages[0].manifest["version"].as_str().unwrap().to_owned();
+        let (ticket,grant,candidate)=store.begin_approved_top_trial(&root,&known,&owner,"1.2.0",&digest,"grant".into()).unwrap();
+        assert_eq!(grant,digest);assert_eq!(candidate.spec["version"],"1.2.0");
+        assert_eq!(version(&InstalledPlugins::default()),"1.0.0");
+        store.finish_approved_top_trial(&root,&known,&ticket,&owner,false,false).unwrap(); // actual activation failure
+        assert_eq!(version(&store),"1.0.0");assert_eq!(version(&InstalledPlugins::default()),"1.0.0");
+        assert!(store.begin_approved_top_trial(&root,&known,&owner,"1.2.0",&"a".repeat(64),"wrong".into()).is_err());
+        let (ticket,_,_)=store.begin_approved_top_trial(&root,&known,&owner,"1.2.0",&digest,"retry".into()).unwrap(); // exact reviewed ZIP, no plan/install again
+        store.finish_approved_top_trial(&root,&known,&ticket,&owner,false,true).unwrap(); // not executed; approved restart
+        assert_eq!(version(&store),"1.0.0");assert_eq!(version(&InstalledPlugins::default()),"1.2.0");
+        let (ticket,_,_)=store.begin_approved_top_trial(&root,&known,&owner,"1.2.0",&digest,"next".into()).unwrap();
+        store.finish_approved_top_trial(&root,&known,&ticket,&owner,true,false).unwrap();
+        assert_eq!(version(&store),"1.2.0");assert_eq!(version(&InstalledPlugins::default()),"1.2.0");
+    }
+
     #[test]
     fn ordinary_theme_approved_zip_restart_and_hot_trial_are_exact() {
         use base64::{Engine as _,engine::general_purpose::STANDARD};

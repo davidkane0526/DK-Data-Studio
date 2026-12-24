@@ -23,7 +23,7 @@
     const experimentalEnabled=document.documentElement.dataset.dkdsTauriTop==='enabled';
     let report=null;
     const hasTab=id=>opening.has(id)||[...sessions.values()].some(row=>row.tabId===id);
-    async function connect(request,apply,status,readAppendedArtifact,saveOwner,openOwnerImport,readHandoffWorkspace){
+    async function connect(request,apply,status,readAppendedArtifact,saveOwner,openOwnerImport,readHandoffWorkspace,readRouteWitness){
       if(!experimentalEnabled)return false;
       report=status;
       const tabId=request.projectTabId;
@@ -35,9 +35,15 @@
         // A reuse request can resolve before the first native open. Only
         // that first request owns its project baseline and final callback.
         if(response.reused===true||sessions.has(label))return response;
-        const row={label,tabId,processed:null,processedImport:null,timer:null,readHandoffWorkspace};
+        const row={label,tabId,processed:null,processedImport:null,timer:null,readHandoffWorkspace,readRouteWitness};
         const known=new Set((request.artifactSnapshot||[]).map(record=>record.id));
         let sent=null,seenRevision=request.artifactRevision;
+        row.rebaseOwnerArtifacts=workspace=>{
+          const previous={known:[...known],sent,seenRevision};
+          known.clear();for(const artifact of workspace.artifactSnapshot||[])known.add(artifact.id);
+          sent=null;seenRevision=workspace.artifactRevision;
+          return()=>{known.clear();for(const id of previous.known)known.add(id);sent=previous.sent;seenRevision=previous.seenRevision;};
+        };
         sessions.set(label,row);
         const schedule=()=>{row.timer=setTimeout(poll,350);};
         async function poll(){
@@ -45,7 +51,13 @@
           try{
             const next=await invoke('activity_window_take_snapshot',{label:polledLabel});
             if(row.label!==polledLabel){schedule();return;}
-            if(next?.state==='closed'){sessions.delete(polledLabel);return;}
+            if(next?.state==='closed'){
+              // A lost publication response may still own the original
+              // transfer callback. Keep it until native terminal status
+              // unambiguously confirms publication or rollback.
+              if([...pendingRekeys.values()].some(record=>record.row===row&&record.newLabel===polledLabel)){schedule();return;}
+              sessions.delete(polledLabel);return;
+            }
             if(next?.state==='open'&&readAppendedArtifact){
               if(sent&&next.ownerArtifactAck===sent.sequence){known.add(sent.id);sent=null;}
               if(next.canSendOwnerArtifact===true){
@@ -107,6 +119,13 @@
     }
     let hotDocumentToken=null;
     const hotFlights=new Map();
+    let mainWorkspaceRegistry=null;
+    function configureMainWorkspaceHotUpdate(controller){
+      if(mainWorkspaceRegistry||!['stage','verify','commit','rollback','current','pending'].every(k=>typeof controller?.[k]==='function'))return false;
+      mainWorkspaceRegistry=controller;return true;
+    }
+    // Private Core registry attachment only. Native production candidate
+    // publication is intentionally not enabled by registration alone.
     async function hotOwnerCurrent(label){
       if(!sessions.has(label))return null;
       if(!hotDocumentToken)hotDocumentToken=await hotInvoke('activity_hot_main_scope');
@@ -156,14 +175,33 @@
       const row=sessions.get(label);if(!row||typeof row.readHandoffWorkspace!=='function')return null;
       return row.readHandoffWorkspace();
     }
-    async function hotCandidateStage(label,owner,checkpoint){
+    function captureMainWorkspaceRoute(descriptor){
+      const old=descriptor?.previousOwner,next=descriptor?.owner;
+      const oldLabel=old?.sessionId,newLabel=next?.sessionId,row=sessions.get(oldLabel);
+      if(!row||!newLabel||newLabel===oldLabel||row.tabId!==old.tabId||old.pluginId!==next.pluginId||old.projectId!==next.projectId||
+          old.tabId!==next.tabId||typeof row.readRouteWitness!=='function')return null;
+      const canonical=value=>JSON.stringify(value,(_key,node)=>node&&typeof node==='object'&&!Array.isArray(node)?Object.fromEntries(Object.keys(node).sort().map(k=>[k,node[k]])):node);
+      const validWorkspace=value=>value?.projectId===old.projectId&&value?.projectTabId===old.tabId&&value?.pluginId===old.pluginId&&value?.activityId===old.activityId&&
+        Number.isSafeInteger(value.artifactRevision)&&value.artifactRevision>=0;
+      let baseline,key;
+      try{baseline=row.readRouteWitness();if(!validWorkspace(baseline))return null;key=canonical(baseline);}catch{return null;}
+      function verify(){
+        // Exact original callback or exact candidate rekey, never a sibling
+        // tab, newly opened window or unrelated replacement.
+        if(sessions.get(oldLabel)!==row&&!(retiredSessions.get(oldLabel)===row&&sessions.get(newLabel)===row))return false;
+        try{const current=row.readRouteWitness();return validWorkspace(current)&&canonical(current)===key;}catch{return false;}
+      }
+      return Object.freeze({tabs:[Object.freeze({id:old.tabId,projectId:old.projectId,artifactRevision:baseline.artifactRevision})],verify});
+    }
+    async function hotCandidateStage(label,owner,checkpoint,pending){
       if(!sessions.has(label)||!hotDocumentToken||owner?.sessionId!==label)throw Error('候选窗口归属无效。');
       const args={label,owner,documentToken:hotDocumentToken,checkpointReceipt:checkpoint.receipt,artifactRevision:checkpoint.artifactRevision,
-        workspace:hotCandidateWorkspace(label)};
+        workspace:hotCandidateWorkspace(label),...(pending?{pendingVersion:pending.version,pendingDigest:pending.packageDigest}:{})};
       // Stage replay is resolved natively by the exact old owner/checkpoint.
-      let error;for(let i=0;i<3;i++){try{return await hotInvoke('activity_hot_candidate_stage',args);}catch(e){error=e;}}
+      let error;for(let i=0;i<3;i++){try{return await hotInvoke('activity_hot_candidate_stage',args);}catch(e){error=e;if(pending&&!uncertain(e))break;}}
       throw error;
     }
+    const uncertain=error=>/timeout|lost|network|transport|IPC.*(?:closed|unavailable)/i.test(String(error?.message||error));
     function hotCandidateAction(action,candidate){
       if(!hotDocumentToken||!candidate?.owner?.sessionId||typeof candidate.ticket!=='string')throw Error('候选窗口凭证无效。');
       return hotInvoke('activity_hot_candidate_'+action,{label:candidate.owner.sessionId,ticket:candidate.ticket,documentToken:hotDocumentToken});
@@ -171,6 +209,33 @@
     const hotCandidateStatus=candidate=>hotCandidateAction('status',candidate);
     const hotCandidateCommit=candidate=>hotCandidateAction('commit',candidate);
     const hotCandidateDiscard=candidate=>hotCandidateAction('discard',candidate);
+    const pendingRekeys=new Map();
+    function exactRekey(record,status){
+      return !!record&&status?.ticket===record.candidate.ticket&&status.owner?.sessionId===record.newLabel&&
+        status.owner?.documentGeneration===record.candidate.owner.documentGeneration&&status.previousOwner?.sessionId===record.oldLabel;
+    }
+    function confirmRekey(candidate,status){
+      const record=pendingRekeys.get(candidate.ticket);
+      if(!record)return true;
+      if(!exactRekey(record,status)||status.state!=='published'||status.presentationReady===false)return false;
+      pendingRekeys.delete(candidate.ticket);return true;
+    }
+    function rollbackRekey(candidate,status){
+      const record=pendingRekeys.get(candidate.ticket);
+      if(!record)return true;
+      if(!exactRekey(record,status)||!['publish-ack','discarded','failed','rollback-ack','rollback-rejected'].includes(status.state)||
+         sessions.get(record.newLabel)!==record.row||retiredSessions.get(record.oldLabel)!==record.row)return false;
+      record.restoreOwnerArtifacts();sessions.delete(record.newLabel);record.row.label=record.oldLabel;
+      sessions.set(record.oldLabel,record.row);retiredSessions.delete(record.oldLabel);pendingRekeys.delete(candidate.ticket);return true;
+    }
+    async function ensurePublishedPresentation(candidate,status){
+      if(status?.state!=='published')return false;
+      if(status.presentationReady!==false)return confirmRekey(candidate,status);
+      const record=pendingRekeys.get(candidate.ticket);
+      if(!exactRekey(record,status))return false;
+      const retried=await hotInvoke('activity_hot_candidate_publish',record.payload);
+      return retried?.presentationReady===true&&confirmRekey(candidate,retried);
+    }
     async function hotCandidatePublish(oldLabel,candidate){
       const row=sessions.get(oldLabel),status=await hotCandidateStatus(candidate);
       if(!row||status?.state!=='publish-ack'||status.previousOwner?.sessionId!==oldLabel||
@@ -181,15 +246,17 @@
       const newLabel=status.owner.sessionId;
       // Reserve the existing Core transfer callback for this exact candidate
       // BEFORE the native publication enables device/data rights.
+      const restoreOwnerArtifacts=row.rebaseOwnerArtifacts(workspace);
       sessions.delete(oldLabel);row.label=newLabel;row.processed=null;row.processedImport=null;
       sessions.set(newLabel,row);retiredSessions.set(oldLabel,row);
       const payload={label:newLabel,ticket:candidate.ticket,documentToken:hotDocumentToken,workspace};
+      pendingRekeys.set(candidate.ticket,{row,oldLabel,newLabel,candidate,restoreOwnerArtifacts,payload});
       try{
         let last;
         for(let i=0;i<3;i++){
           try{
             const result=await hotInvoke('activity_hot_candidate_publish',payload);
-            if(result?.state==='published'&&result.owner?.sessionId===newLabel)return result;
+            if(result?.state==='published'&&result.owner?.sessionId===newLabel&&result.presentationReady!==false&&confirmRekey(candidate,result))return result;
             throw Error('候选窗口原生发布回执无效。');
           }catch(e){last=e;}
         }
@@ -199,10 +266,11 @@
         // after native confirms the old authority is still retained.
         let current;
         try{current=await hotCandidateStatus(candidate);}catch(e){throw Error('候选窗口发布未确认，保留准确归属。');}
-        if(current?.state==='published'&&current.owner?.sessionId===newLabel)return current;
-        if(current?.state==='publish-ack'){
-          sessions.delete(newLabel);row.label=oldLabel;sessions.set(oldLabel,row);retiredSessions.delete(oldLabel);
-        }
+        if(current?.state==='published'&&current.owner?.sessionId===newLabel&&current.presentationReady!==false&&confirmRekey(candidate,current))return current;
+        // If status is still unavailable or published-but-not-visible,
+        // retain the exact rekey record. A later authoritative status may
+        // finish publication or restore the original callback after discard.
+        if(current?.state!=='published')rollbackRekey(candidate,current);
         throw error;
       }
     }
@@ -219,8 +287,131 @@
       sessions.delete(oldLabel);row.label=status.owner.sessionId;row.processed=null;row.processedImport=null;sessions.set(row.label,row);
       return true;
     }
+    const dedicatedFlights=new Map();
+    const result=(state,reason)=>({state,reason});
+    async function findDedicatedOwner(id){
+      const rows=[];
+      for(const row of sessions.values()){
+        try{if(row.readRouteWitness?.()?.pluginId===id)rows.push(row);}catch{}
+      }
+      if(rows.length!==1)return {reason:rows.length?'multiple-owners':'no-open-owner'};
+      const native=await hotOwnerCurrent(rows[0].label);
+      return native?.owner?.pluginId===id&&native.owner.sessionId===rows[0].label?{owner:native.owner}:{reason:'owner-unavailable'};
+    }
+    async function waitCandidate(candidate,predicate){
+      const deadline=Date.now()+20000;
+      for(;;){
+        const status=await hotCandidateStatus(candidate);
+        if(predicate(status))return status;
+        if(['failed','commit-rejected','publish-rejected','rollback-rejected','discarded'].includes(status?.state))return status;
+        if(Date.now()>=deadline)throw Error('native candidate status timeout');
+        await new Promise(resolve=>setTimeout(resolve,100));
+      }
+    }
+    async function releaseDedicated(flight){
+      if(!flight.lease?.leaseId||flight.released)return true;
+      const response=await hotOwnerRequest(flight.owner.sessionId,flight.owner,'release',{owner:flight.owner,leaseId:flight.lease.leaseId});
+      if(response?.state!=='released')return false;
+      flight.released=true;return true;
+    }
+    async function dedicatedOwnerOperation(flight,operation,args){
+      flight.ownerOperation={operation,args};
+      try{const value=await hotOwnerRequest(flight.owner.sessionId,flight.owner,operation,args);flight.ownerOperation=null;return value;}
+      catch(error){if(!hotFlights.has(flight.owner.sessionId))flight.ownerOperation=null;throw error;}
+    }
+    async function settleDedicated(flight,reason){
+      const {id,owner}=flight;
+      if(flight.ownerOperation){
+        const op=flight.ownerOperation;
+        try{
+          const recovered=await dedicatedOwnerOperation(flight,op.operation,op.args);
+          if(op.operation==='prepare')flight.lease=recovered;
+          if(op.operation==='checkpoint')flight.checkpoint=recovered;
+        }catch{if(flight.ownerOperation)return result('reconcile-required','owner-receipt-unavailable');}
+      }
+      if(!flight.candidate&&flight.stageUnknown){
+        // Resume only the exact reviewed ZIP/owner/receipt. Product stage
+        // replay is native-idempotent and never selects a different archive.
+        try{flight.candidate=await hotCandidateStage(owner.sessionId,owner,flight.checkpoint,flight.pending);flight.stageUnknown=false;}
+        catch(error){if(uncertain(error))return result('reconcile-required','stage-receipt-unavailable');flight.stageUnknown=false;}
+      }
+      let published=false,registryOk=true;
+      if(flight.candidate?.ticket){
+        let status=await hotCandidateStatus(flight.candidate);
+        if(status?.state==='published'){
+          if(!await ensurePublishedPresentation(flight.candidate,status))return result('reconcile-required','candidate-presentation-unconfirmed');
+          published=true;
+          if(!flight.registryCommitted){
+            const committed=await mainWorkspaceRegistry?.commit(id,flight.candidate.ticket);
+            flight.registryCommitted=committed?.state==='applied';
+          }
+          registryOk=flight.registryCommitted===true;
+        }else{
+          if(status?.state!=='discarded'){
+            status=await hotCandidateDiscard(flight.candidate);
+            if(status?.state!=='discarded'){
+              status=await waitCandidate(flight.candidate,row=>['rollback-ack','rollback-rejected','discarded'].includes(row?.state));
+              if(status?.state!=='discarded')status=await hotCandidateDiscard(flight.candidate);
+            }
+          }
+          if(status?.state!=='discarded'||!rollbackRekey(flight.candidate,status))return result('reconcile-required','candidate-rollback-unconfirmed');
+          if(flight.registryStaged&&!flight.registryRolledBack){
+            flight.registryRolledBack=await mainWorkspaceRegistry?.rollback(id,flight.candidate.ticket)===true;
+          }
+          registryOk=!flight.registryStaged||flight.registryRolledBack;
+        }
+      }
+      if(!await releaseDedicated(flight))return result('reconcile-required','owner-release-unconfirmed');
+      if(published&&!flight.retired){
+        if(await retireHotOriginal(owner.sessionId,flight.candidate)!==true)return result('reconcile-required','old-owner-retirement-unconfirmed');
+        flight.retired=true;
+      }
+      if(!registryOk)return result('reconcile-required','registry-receipt-unconfirmed');
+      dedicatedFlights.delete(id);
+      return published?result('applied'):result(flight.candidate?.ticket||flight.stageAttempted?'rollback':reason==='owner-busy'?'deferred-active':'deferred-unsupported',reason||'candidate-rolled-back');
+    }
+    async function updateDedicatedPlugin(id,pending){
+      if(!mainWorkspaceRegistry||typeof pending?.version!=='string'||!/^[a-f0-9]{64}$/.test(pending.packageDigest||''))return result('deferred-unsupported','exact-update-unavailable');
+      let flight=dedicatedFlights.get(id);
+      if(flight&&(flight.pending.version!==pending.version||flight.pending.packageDigest!==pending.packageDigest))return result('reconcile-required','different-update-pending');
+      if(!flight){
+        let found;try{found=await findDedicatedOwner(id);}catch{return result('deferred-unsupported','owner-unavailable');}
+        if(!found.owner)return result('deferred-unsupported',found.reason);
+        flight={id,owner:found.owner,pending:Object.freeze({...pending}),running:false,lease:null,checkpoint:null,candidate:null};
+        dedicatedFlights.set(id,flight);
+      }
+      if(flight.running)return result('pending','transaction-in-flight');
+      flight.running=true;
+      const {owner}=flight;
+      try{
+        if(flight.recover)return await settleDedicated(flight,flight.reason);
+        if(!flight.lease){
+          flight.lease=await dedicatedOwnerOperation(flight,'prepare',{owner});
+          if(flight.lease?.ready!==true){flight.reason=flight.lease?.reason==='cooperative-lease-unsupported'?'unsupported-lifecycle':'owner-busy';flight.recover=true;return await settleDedicated(flight,flight.reason);}
+        }
+        flight.checkpoint=await dedicatedOwnerOperation(flight,'checkpoint',{owner,leaseId:flight.lease.leaseId});
+        flight.stageAttempted=true;
+        try{flight.candidate=await hotCandidateStage(owner.sessionId,owner,flight.checkpoint,flight.pending);}
+        catch(error){if(String(error?.message||error).includes('TOP_DEFER_RESTART')){flight.stageAttempted=false;flight.reason='native-preflight-deferred';}flight.stageUnknown=uncertain(error);throw error;}
+        if(!flight.candidate?.ticket)throw Error('native candidate reservation unavailable');
+        const ready=await waitCandidate(flight.candidate,row=>row?.state==='ready'&&row.isolationProven===true);
+        if(ready?.state!=='ready'||ready.isolationProven!==true)throw Error('candidate activation not ready');
+        if((await mainWorkspaceRegistry.stage(ready))?.state!=='ready')throw Error('exact main route reservation unavailable');
+        flight.registryStaged=true;
+        const verified=await dedicatedOwnerOperation(flight,'verify-checkpoint',{owner,leaseId:flight.lease.leaseId,receipt:flight.checkpoint.receipt,artifactRevision:flight.checkpoint.artifactRevision});
+        if(verified!==true||mainWorkspaceRegistry.verify(id,flight.candidate.ticket)!==true)throw Error('owner checkpoint changed');
+        await hotCandidateCommit(flight.candidate);
+        const acknowledged=await waitCandidate(flight.candidate,row=>row?.state==='publish-ack');
+        if(acknowledged?.state!=='publish-ack'||mainWorkspaceRegistry.verify(id,flight.candidate.ticket)!==true)throw Error('candidate publication checkpoint changed');
+        await hotCandidatePublish(owner.sessionId,flight.candidate);
+        return await settleDedicated(flight);
+      }catch(error){
+        flight.recover=true;flight.reason=flight.reason||(flight.stageUnknown?'stage-receipt-unavailable':'candidate-failed');
+        try{return await settleDedicated(flight,flight.reason);}catch{return result('reconcile-required','native-receipt-unavailable');}
+      }finally{flight.running=false;}
+    }
     return {
-      main:true,hotCandidateWorkspace,hotCandidateStage,hotCandidateStatus,hotCandidateCommit,hotCandidateDiscard,hotCandidatePublish,retireHotOriginal,retargetHotCandidate,hotOwnerCurrent,hotOwnerRequest,experimentalEnabled,hasTab,hasSessions:()=>opening.size>0||sessions.size>0,connect,
+      main:true,updateDedicatedPlugin,configureMainWorkspaceHotUpdate,captureMainWorkspaceRoute,hotCandidateWorkspace,hotCandidateStage,hotCandidateStatus,hotCandidateCommit,hotCandidateDiscard,hotCandidatePublish,retireHotOriginal,retargetHotCandidate,hotOwnerCurrent,hotOwnerRequest,experimentalEnabled,hasTab,hasSessions:()=>opening.size>0||sessions.size>0,connect,
       blockMainClose:()=>report?.('请先关闭独立窗口，让改动同步回主工程。'),
       listPluginWindows:()=>invoke('activity_window_catalog')
     };
@@ -252,6 +443,7 @@
       if(content())content().inert=false;
       if(document.body?.dataset)document.body.dataset.dkdsNativeTopReady='true';
       if(typeof candidateAppend==='function')startOwnerArtifactSync(candidateAppend);
+      if(hotController&&hotProofEnabled)setTimeout(pollHotOwner,0);
       if(queued)void requestCheckpoint();
     }
     async function pollCandidate(){
@@ -260,6 +452,7 @@
         const response=await hotInvoke('activity_hot_candidate_take');
         const status=response?.status,job=response?.job;
         if(status?.state==='published'){
+          if(status.presentationReady===false)return;
           if(candidateReply?.operation==='publish'&&candidateReply.ok===true&&status.ticket===candidateDescriptor.ticket)finishCandidatePublication();
           return;
         }
@@ -568,7 +761,7 @@
       async getActivityWindowBootstrap(){
         const bootstrap=await invoke('activity_window_bootstrap');
         candidateDescriptor=bootstrap?.hotUpdateCandidate?immutableWire(bootstrap.hotUpdateCandidate):null;
-        hotProofEnabled=bootstrap?.pluginWindow?.pluginId==='org.dkds.fixture.nativetop';
+        hotProofEnabled=bootstrap?.hotUpdateOwnerSupported===true;
         protectedIds=new Set((bootstrap?.artifactSnapshot||[]).filter(row=>row?.id).map(row=>row.id));
         return bootstrap;
       },

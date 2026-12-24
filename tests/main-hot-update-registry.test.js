@@ -6,7 +6,7 @@ const {bind:bindRoute,workspaceRoute}=require('../src/core/plugins/kernel/module
 const {bind:bindMainOwner}=require('../src/core/plugins/kernel/modules/main-hot-update-owner');
 const workspace=require('../src/app/modules/main-hot-update-workspace');
 global.window={crypto:{randomUUID:()=>Math.random().toString()}};
-function fixture(){
+function fixture({scoped=false}={}){
  const id='org.dkds.top.route',manifest={id,name:'Fixture',version:'1',pluginType:'workbench',window:{activity:'act',persistence:'project'},workspace:{role:'top',activity:'act'}};
  let factoryCalls=0;const definition={manifest,activate:()=>{factoryCalls++;},packageSource:'external'};
  ctx.definitions.push(definition);
@@ -20,6 +20,10 @@ function fixture(){
  const candidate={state:'ready',owner:next,previousOwner:owner,ticket:'ticket',packageDigest:'a'.repeat(64),checkpointReceipt:'checkpoint',artifactRevision:7,manifest:{...manifest,version:'2'},isolationProven:true};
  let nativeStatus=candidate,registry;
  const host={isAuxiliaryWindow:false,registerMainWorkspaceHotUpdate:c=>registry=c,captureMainHotUpdateTabs:capture,mainHotUpdateNativeStatus:async()=>nativeStatus};
+ if(scoped)host.captureMainWorkspaceRoute=descriptor=>{
+  const tab=tabs.find(row=>row.id===descriptor.previousOwner.tabId&&row.projectId===descriptor.previousOwner.projectId),revision=tab.store.revision,pluginState=JSON.stringify(tab.pluginState[id]);
+  return {tabs:[{id:tab.id,projectId:tab.projectId}],verify:()=>tabs.includes(tab)&&tab.store.revision===revision&&JSON.stringify(tab.pluginState[id])===pluginState};
+ };
  ctx.state.host=host;assert.equal(bindRoute(host),false);bindRoute(host,lifecycle.lockHotUpdate);
  return {id,manifest,definition,owner,next,tabs,candidate,capture,registry,data1,data2,get factoryCalls(){return factoryCalls},status:row=>nativeStatus=row,clean(){ctx.definitions.splice(ctx.definitions.indexOf(definition),1);ctx.active.delete(id);ctx.state.superPluginId=null;ctx.state.host=null;}};
 }
@@ -37,6 +41,18 @@ test('all-tab revision changes defer route and exact native discard releases old
   assert.equal((await f.registry.stage(f.candidate)).state,'ready');f.tabs[1].store.revision++;
   assert.equal(f.registry.verify(f.id,'ticket'),false);f.status({...f.candidate,state:'published'});assert.equal((await f.registry.commit(f.id,'ticket')).state,'reconcile-required');
   f.status({...f.candidate,state:'discarded'});assert.equal(await f.registry.rollback(f.id,'ticket'),true);assert.equal(workspaceRoute(f.id),null);assert.equal(f.definition.manifest.version,'1');assert.equal(f.factoryCalls,0);
+ }finally{f.clean();}
+});
+test('scoped native registration CAS ignores sibling edits and refuses changed owning slice',async()=>{
+ const f=fixture({scoped:true});try{
+  assert.equal((await f.registry.stage(f.candidate)).state,'ready');
+  f.tabs[1].store.revision++;f.tabs[1].pluginState[f.id].settings.v=9;
+  assert.equal(f.registry.verify(f.id,'ticket'),true);
+  f.tabs[0].pluginState[f.id].settings.v=5;
+  assert.equal(f.registry.verify(f.id,'ticket'),false);
+  f.status({...f.candidate,state:'published'});assert.equal((await f.registry.commit(f.id,'ticket')).state,'reconcile-required');
+  f.status({...f.candidate,state:'discarded'});assert.equal(await f.registry.rollback(f.id,'ticket'),true);
+  assert.equal(f.definition.manifest.version,'1');assert.equal(f.factoryCalls,0);lifecycle.assertHotUnlocked(f.id);
  }finally{f.clean();}
 });
 test('active main/SUPER refuses dedicated registration path; global main idle lease covers all active runtimes',async()=>{

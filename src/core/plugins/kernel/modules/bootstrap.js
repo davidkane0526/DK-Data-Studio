@@ -112,7 +112,7 @@ const {pluginTypeOf}=require('./manifest');
   function isTopDefinition(definition) {
     return workspaceMeta(definition?.manifest).role==='top';
   }
-  function isSuperEligibleDefinition(definition){return isTopDefinition(definition)&&!isSystemLockedDefinition(definition);}
+  function isSuperEligibleDefinition(definition){return isTopDefinition(definition)&&!isSystemLockedDefinition(definition)&&!require('./route-only').requested(definition,state.host);}
 
   function readSuperPreference() {
     try {

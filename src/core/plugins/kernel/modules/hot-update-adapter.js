@@ -49,13 +49,35 @@ function create({loadPackagedPlugin,lockPackage}){
     },
     changed:()=>eventEmit('plugin:manager-changed',{plugins:listManagedPluginStates()})
   });
-  function managedPluginState(def){return {...pluginStateRow(def),...hotUpdate.state(def.manifest.id)};}
-  function listManagedPluginStates(){return listPluginStates().map(row=>({...row,...hotUpdate.state(row.id)}));}
+  const dedicatedPending=new Map();
+  const dedicatedState=id=>{
+    const row=dedicatedPending.get(id);return row?{pendingVersion:row.version,hotUpdateState:row.state,hotUpdateReason:row.reason}:{};
+  };
+  function managedPluginState(def){return {...pluginStateRow(def),...hotUpdate.state(def.manifest.id),...dedicatedState(def.manifest.id)};}
+  function listManagedPluginStates(){return listPluginStates().map(row=>({...row,...hotUpdate.state(row.id),...dedicatedState(row.id)}));}
+  async function applyDedicated(id){
+    const pending=dedicatedPending.get(id),d=definitionById(id);
+    if(!pending||!d)return null;
+    const host=window.DKDSTauriActivityHost;
+    let answer;try{answer=await host.updateDedicatedPlugin(id,{version:pending.version,packageDigest:pending.digest});}
+    catch{answer={state:'reconcile-required',reason:'native-receipt-unavailable'};}
+    if(answer?.state==='applied'){dedicatedPending.delete(id);eventEmit('plugin:manager-changed',{plugins:listManagedPluginStates()});return {...managedPluginState(d),hotUpdateState:'applied'};}
+    pending.state=answer?.state||'deferred-unsupported';pending.reason=answer?.reason||'exact-update-unavailable';
+    eventEmit('plugin:manager-changed',{plugins:listManagedPluginStates()});return managedPluginState(d);
+  }
   async function applyPendingHotUpdate(id){
+    if(dedicatedPending.has(id))return applyDedicated(id);
     const result=await hotUpdate.apply(id),d=definitionById(id);
     return result&&d?{...managedPluginState(d),...result}:result;
   }
-  async function stagePendingHotUpdate(id,version){hotUpdate.stage(id,version);return applyPendingHotUpdate(id);}
+  async function stagePendingHotUpdate(id,version,packageDigest){
+    if(active.get(id)?.registrationOnly===true&&typeof window.DKDSTauriActivityHost?.updateDedicatedPlugin==='function'&&/^[a-f0-9]{64}$/.test(packageDigest||'')){
+      const old=dedicatedPending.get(id);
+      if(old?.state==='reconcile-required'&&(old.version!==version||old.digest!==packageDigest))return {...managedPluginState(definitionById(id)),hotUpdateReason:'different-update-pending'};
+      dedicatedPending.set(id,{version,digest:packageDigest,state:'pending'});return applyDedicated(id);
+    }
+    hotUpdate.stage(id,version);return applyPendingHotUpdate(id);
+  }
   return Object.freeze({managedPluginState,listManagedPluginStates,applyPendingHotUpdate,stagePendingHotUpdate});
 }
 module.exports=Object.freeze({create});

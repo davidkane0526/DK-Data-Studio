@@ -120,3 +120,10 @@ test('Tauri locates exact algorithm versions by querying native manifest-only in
   assert.equal((await host.algorithmCatalog({category:'peak',algorithmId:'measurement',algorithmVersion:'9.9.9'})).count,0);
   assert.deepEqual(calls,[['plugin_algorithm_manifest_catalog'],['plugin_algorithm_manifest_catalog']]);
 });
+
+test('native reviewed pending package forwards exact SHA-256 identity to cooperative Core update',async()=>{
+ const pkg={id:'external.tool',pendingVersion:'1.1.0',packageDigest:'a'.repeat(64),restartRequired:true};
+ const {host,calls}=fixture(true,pkg);let seen;
+ await host.finishInstall(click,{stagePendingHotUpdate(...args){seen=args;return {hotUpdateState:'pending'};}});
+ assert.deepEqual(seen,[pkg.id,pkg.pendingVersion,pkg.packageDigest]);assert.deepEqual(calls,[['plugin_zip_install']]);
+});

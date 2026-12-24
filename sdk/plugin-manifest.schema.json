@@ -162,6 +162,9 @@
         },
         "defaultSuper": {
           "type": "boolean"
+        },
+        "routeOnly": {
+          "type": "boolean"
         }
       }
     },

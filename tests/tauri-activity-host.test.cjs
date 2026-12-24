@@ -412,12 +412,12 @@ test('child owner import consumes one trusted Core CTA, sends no target or file 
   assert.deepEqual(calls.filter(row=>row[0]==='activity_window_owner_import_result').map(row=>row[1].consume),[false,true]);
 });
 
-test('hosted child owner dispatch uses authoritative native scope and retries reply without replaying controller',async()=>{
-  const owner={pluginId:'org.dkds.fixture.nativetop',ownerId:'tab',projectId:'p',tabId:'tab',activityId:'act',sessionId:'top',documentGeneration:'g',version:'1.0.0'};
+test('cooperative ordinary child owner dispatch uses native support marker and retries reply without replaying controller',async()=>{
+  const owner={pluginId:'external.cooperative.tool',ownerId:'tab',projectId:'p',tabId:'tab',activityId:'act',sessionId:'top',documentGeneration:'g',version:'1.0.0'};
   const job={ticket:'t',operation:'prepare',owner,args:{owner}};
   const receipts=[],calls=[];let lost=true;
   const {host,poll}=fixture('/src/plugin-window/index.html',async(name,payload)=>{
-    if(name==='activity_window_bootstrap')return {pluginWindow:{pluginId:owner.pluginId}};
+    if(name==='activity_window_bootstrap')return {pluginWindow:{pluginId:owner.pluginId},hotUpdateOwnerSupported:true};
     if(name==='activity_window_ready')return true;
     if(name==='activity_hot_take')return {scope:{owner,checkpointIdle:true},job};
     if(name==='activity_hot_reply'){receipts.push(json(payload));if(lost){lost=false;throw Error('lost reply');}return true;}
@@ -431,6 +431,29 @@ test('hosted child owner dispatch uses authoritative native scope and retries re
   await poll();await poll();
   assert.equal(calls.length,1);assert.deepEqual(receipts[0],receipts[1]);
   assert.equal(host.currentHotUpdateOwner(),null);
+});
+test('ordinary main Core registry can attach once without initiating native update',()=>{
+  const calls=[],{host}=fixture('/src/index.html',name=>calls.push(name),{enabled:true});
+  assert.equal(host.configureMainWorkspaceHotUpdate({}),false);
+  const registry=Object.fromEntries(['stage','verify','commit','rollback','current','pending'].map(k=>[k,()=>{throw Error('must not run at registration');}]));
+  assert.equal(host.configureMainWorkspaceHotUpdate(registry),true);
+  assert.equal(host.configureMainWorkspaceHotUpdate(registry),false);
+  assert.deepEqual(calls,[]);
+});
+test('main route witness is exact to the owning callback, not an unrelated project',async()=>{
+  const {host}=fixture('/src/index.html',async(name,args)=>{
+    if(name==='activity_window_open')return {label:args.request.projectTabId,reused:false};
+  },{enabled:true});
+  const old={sessionId:'bound',pluginId:'external.ordinary',projectId:'p',tabId:'bound',activityId:'a'};
+  let bound={projectId:'p',projectTabId:'bound',pluginId:'external.ordinary',activityId:'a',artifactRevision:4,artifactSnapshot:[{id:'prior',y:[1,2]}],pluginState:{v:1}};
+  let sibling=1;
+  await host.connect({projectTabId:'bound'},()=>true,()=>{},null,null,null,()=>bound,()=>({projectId:bound.projectId,projectTabId:bound.projectTabId,pluginId:bound.pluginId,activityId:bound.activityId,artifactRevision:bound.artifactRevision,pluginState:bound.pluginState}));
+  await host.connect({projectTabId:'sibling'},()=>true,()=>{},null,null,null,()=>({pluginState:sibling}),()=>({pluginState:sibling}));
+  const witness=host.captureMainWorkspaceRoute({previousOwner:old,owner:{...old,sessionId:'candidate'}});
+  assert.equal(witness.verify(),true);
+  sibling=2;assert.equal(witness.verify(),true);
+  bound={...bound,artifactRevision:5,artifactSnapshot:[{id:'prior',y:[0,2]}]};assert.equal(witness.verify(),false);
+  assert.equal(host.captureMainWorkspaceRoute({previousOwner:{...old,projectId:'other'},owner:{...old,sessionId:'candidate'}}),null);
 });
 test('main hot owner transport uses exact native document token and label',async()=>{
   const owner={sessionId:'top-example',documentGeneration:'g'},seen=[];
@@ -554,4 +577,91 @@ test('authoritative main owner rekeys BEFORE native publication and restores exa
  assert.ok(payloads.every(args=>JSON.stringify(args.workspace)===JSON.stringify(workspace)));
  assert.equal((await host.hotOwnerRequest('old',old,'release',{owner:old,leaseId:'lease'})).state,'released');
  assert.equal(host.hasTab('tab'),true);
+});
+
+test('ordinary dedicated coordinator uses exact reviewed digest, rolls back activation failure and retries same ZIP',async()=>{
+ const id='external.cooperative.tool',old={pluginId:id,ownerId:'tab',projectId:'p',tabId:'tab',activityId:'act',sessionId:'old',documentGeneration:'g1',version:'1.0.0'};
+ const pending={version:'1.1.0',packageDigest:'a'.repeat(64)},checkpoint={owner:old,leaseId:'lease',receipt:'r',artifactRevision:1,pluginState:null};
+ const manifest={id,version:pending.version},workspace={projectId:'p',projectTabId:'tab',pluginId:id,activityId:'act',artifactRevision:2,artifactSnapshot:[{id:'prior',y:[1,2]}],pluginState:null};
+ let phase='failed',operation,receipt=0,candidate,retired=false,stages=0,releaseCount=0,commitCount=0,registryStage=0,registryCommit=0;
+ const calls=[];
+ const {host}=fixture('/src/index.html',async(name,args)=>{
+   calls.push(json([name,args]));
+   if(name==='activity_window_open')return {label:'old'};
+   if(name==='activity_hot_main_scope')return 'doc';
+   if(name==='activity_hot_current')return {owner:old,checkpointIdle:true};
+   if(name==='activity_hot_request'){operation=args.operation;return 'owner-'+(++receipt);}
+   if(name==='activity_hot_result'){
+     if(operation==='prepare')return {ready:true,owner:old,leaseId:'lease'};
+     if(operation==='checkpoint')return checkpoint;
+     if(operation==='verify-checkpoint')return true;
+     if(operation==='release'){releaseCount++;return {state:'released'};}
+   }
+   if(name==='activity_hot_candidate_stage'){
+     stages++;assert.equal(args.pendingVersion,pending.version);assert.equal(args.pendingDigest,pending.packageDigest);
+     candidate={state:phase,owner:{...old,sessionId:'new-'+stages,documentGeneration:'g'+(stages+1),version:pending.version},previousOwner:old,
+       ticket:'candidate-'+stages,packageDigest:pending.packageDigest,checkpointReceipt:'r',artifactRevision:1,isolationProven:true,manifest};
+     return candidate;
+   }
+   if(name==='activity_hot_candidate_status')return {...candidate,state:phase};
+   if(name==='activity_hot_candidate_discard'){phase='discarded';return {...candidate,state:phase};}
+   if(name==='activity_hot_candidate_commit'){commitCount++;phase='publish-ack';return {...candidate,state:phase};}
+   if(name==='activity_hot_candidate_publish'){phase='published';return {...candidate,state:phase};}
+   if(name==='activity_hot_retire_original'){retired=true;return true;}
+ },{enabled:true});
+ assert.equal(host.configureMainWorkspaceHotUpdate({stage:async()=>{registryStage++;return {state:'ready'};},verify:()=>true,commit:async()=>{registryCommit++;return {state:'applied'};},rollback:async()=>true,current:()=>null,pending:()=>null}),true);
+ assert.equal((await host.updateDedicatedPlugin(id,pending)).reason,'no-open-owner');
+ await host.connect({projectTabId:'tab',artifactSnapshot:workspace.artifactSnapshot,artifactRevision:2},()=>true,()=>{},null,null,null,()=>workspace,()=>({...workspace,artifactSnapshot:undefined}));
+ const failed=await host.updateDedicatedPlugin(id,pending);assert.equal(failed.state,'rollback');assert.equal(stages,1);assert.equal(releaseCount,1);assert.equal(commitCount,0);assert.equal(registryStage,0);
+ phase='ready';
+ const success=await host.updateDedicatedPlugin(id,pending);assert.equal(success.state,'applied');
+ assert.equal(stages,2);assert.equal(releaseCount,2);assert.equal(commitCount,1);assert.equal(registryStage,1);assert.equal(registryCommit,1);assert.equal(retired,true);
+ assert.equal(calls.filter(([name])=>name==='activity_hot_candidate_publish').length,1);
+});
+
+test('lost product publication status preserves exact callback through terminal rollback or visibility retry',async()=>{
+ for(const mode of ['rollback','visibility']){
+  const id='external.cooperative.tool',old={pluginId:id,ownerId:'tab',projectId:'p',tabId:'tab',activityId:'act',sessionId:'old',documentGeneration:'g1',version:'1.0.0'};
+  const pending={version:'1.1.0',packageDigest:'a'.repeat(64)},checkpoint={owner:old,leaseId:'lease',receipt:'r',artifactRevision:1,pluginState:null};
+  const workspace={projectId:'p',projectTabId:'tab',pluginId:id,activityId:'act',artifactRevision:2,artifactSnapshot:[{id:'prior',y:[1,2]}],pluginState:null};
+  const descriptor={owner:{...old,sessionId:'new',documentGeneration:'g2',version:pending.version},previousOwner:old,
+   ticket:'candidate',packageDigest:pending.packageDigest,checkpointReceipt:'r',artifactRevision:1,isolationProven:true,manifest:{id,version:pending.version}};
+  let phase='ready',presentationReady=false,operation,receipt=0,publishAttempts=0,lostStatus=false,polls,registryCommits=0,registryRollbacks=0,releaseCount=0;
+  const labels=[];
+  const {host,poll}=fixture('/src/index.html',async(name,args)=>{
+   if(name==='activity_window_open')return {label:'old'};
+   if(name==='activity_hot_main_scope')return 'doc';
+   if(name==='activity_hot_current')return {owner:old,checkpointIdle:true};
+   if(name==='activity_hot_request'){operation=args.operation;return 'owner-'+(++receipt);}
+   if(name==='activity_hot_result'){
+    if(operation==='prepare')return {ready:true,owner:old,leaseId:'lease'};
+    if(operation==='checkpoint')return checkpoint;if(operation==='verify-checkpoint')return true;
+    if(operation==='release'){releaseCount++;return {state:'released'};}
+   }
+   if(name==='activity_hot_candidate_stage')return {...descriptor,state:phase};
+   if(name==='activity_hot_candidate_status'){
+    if(mode==='rollback'&&publishAttempts===3&&!lostStatus){lostStatus=true;throw Error('lost status');}
+    return {...descriptor,state:phase,presentationReady};
+   }
+   if(name==='activity_hot_candidate_commit'){phase='publish-ack';return {...descriptor,state:phase};}
+   if(name==='activity_hot_candidate_publish'){
+    publishAttempts++;await polls();
+    if(mode==='rollback')throw Error('lost native publication response');
+    phase='published';if(publishAttempts<=3)throw Error('visibility unconfirmed');
+    presentationReady=true;return {...descriptor,state:phase,presentationReady};
+   }
+   if(name==='activity_hot_candidate_discard'){phase='discarded';return {...descriptor,state:phase};}
+   if(name==='activity_window_take_snapshot'){labels.push(args.label);return {state:args.label==='new'&&mode==='rollback'?'closed':'open'};}
+   if(name==='activity_hot_retire_original')return true;
+  },{enabled:true});
+  polls=poll;
+  host.configureMainWorkspaceHotUpdate({stage:async()=>({state:'ready'}),verify:()=>true,
+    commit:async()=>{assert.equal(presentationReady,true);registryCommits++;return {state:'applied'};},
+    rollback:async()=>{registryRollbacks++;return true;},current:()=>null,pending:()=>null});
+  await host.connect({projectTabId:'tab',artifactRevision:2,artifactSnapshot:workspace.artifactSnapshot},()=>true,()=>{},null,null,null,()=>workspace,()=>({...workspace,artifactSnapshot:undefined}));
+  const result=await host.updateDedicatedPlugin(id,pending);
+  assert.equal(releaseCount,1);
+  if(mode==='rollback'){assert.equal(result.state,'rollback');assert.equal(registryRollbacks,1);assert.equal(registryCommits,0);await poll();assert.equal(labels.at(-1),'old');}
+  else{assert.equal(result.state,'applied');assert.equal(registryCommits,1);assert.equal(registryRollbacks,0);assert.equal(publishAttempts,4);assert.ok(labels.every(label=>label==='new'));}
+ }
 });

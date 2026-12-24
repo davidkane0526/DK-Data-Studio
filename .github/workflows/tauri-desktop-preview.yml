@@ -71,7 +71,9 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Previous native build/test command failed.' }
           node scripts/prepare-tauri-desktop.cjs
           if ($LASTEXITCODE -ne 0) { throw 'Previous native build/test command failed.' }
-          node --test tests/plugin-hot-update-transaction.test.js tests/plugin-active-theme-hot-update.test.cjs tests/dedicated-hot-update-contract.test.js tests/hot-update-owner.test.js tests/hot-update-candidate.test.js tests/main-hot-update-registry.test.js tests/main-hot-update-builtins.test.js tests/main-hot-update-additional-providers.test.js tests/pulse-sampler-hot-update.test.js tests/vth-hot-update.test.js tests/pulse-analysis-hot-update.test.js tests/ter-analysis-hot-update.test.js tests/resonance-hot-update.test.js tests/interactive-tcp-hot-adoption.test.cjs tests/hot-update-connection.test.js tests/connectivity-hot-update.test.js tests/tauri-project-host.test.cjs tests/tauri-data-host.test.cjs tests/tauri-diagnostics-host.test.cjs tests/tauri-async-scientific-diagnostics.test.cjs tests/tauri-context-overflow-diagnostics.test.cjs tests/test-project-document-references.js tests/tauri-export-host.test.cjs tests/tauri-close-host.test.cjs tests/tauri-preview-update-host.test.cjs tests/tauri-clipboard-host.test.cjs tests/tauri-window-catalog-host.test.cjs tests/tauri-activity-host.test.cjs tests/tauri-plugin-stage-host.test.cjs tests/tauri-official-dkts-plugin-host.test.cjs tests/test-recovery-deferred.js tests/test-recovery-project-identity.js tests/test-bundled-script-preload.js tests/tauri-main-window-chrome.test.cjs tests/tauri-tcp-host.test.cjs tests/tauri-agent-host.test.cjs tests/tauri-mcp-host.test.cjs tests/tauri-capture-host.test.cjs
+          node --test tests/plugin-hot-update-transaction.test.js tests/plugin-active-theme-hot-update.test.cjs tests/dedicated-hot-update-contract.test.js tests/hot-update-owner.test.js tests/hot-update-candidate.test.js tests/main-hot-update-registry.test.js tests/main-hot-update-builtins.test.js tests/main-hot-update-additional-providers.test.js tests/pulse-sampler-hot-update.test.js tests/vth-hot-update.test.js tests/pulse-analysis-hot-update.test.js tests/ter-analysis-hot-update.test.js tests/resonance-hot-update.test.js tests/interactive-tcp-hot-adoption.test.cjs tests/hot-update-connection.test.js tests/connectivity-hot-update.test.js tests/tauri-project-host.test.cjs tests/tauri-data-host.test.cjs tests/tauri-diagnostics-host.test.cjs tests/tauri-async-scientific-diagnostics.test.cjs tests/tauri-context-overflow-diagnostics.test.cjs tests/test-project-document-references.js tests/tauri-export-host.test.cjs tests/tauri-close-host.test.cjs tests/tauri-preview-update-host.test.cjs tests/tauri-clipboard-host.test.cjs tests/tauri-window-catalog-host.test.cjs tests/tauri-activity-host.test.cjs tests/cooperative-route-tool.test.cjs tests/tauri-plugin-stage-host.test.cjs tests/tauri-official-dkts-plugin-host.test.cjs tests/test-recovery-deferred.js tests/test-recovery-project-identity.js tests/test-bundled-script-preload.js tests/tauri-main-window-chrome.test.cjs tests/tauri-tcp-host.test.cjs tests/tauri-agent-host.test.cjs tests/tauri-mcp-host.test.cjs tests/tauri-capture-host.test.cjs
+          if ($LASTEXITCODE -ne 0) { throw 'Previous native build/test command failed.' }
+          node sdk/tools/dkds-plugin.js validate sdk/templates/cooperative-route-tool
           if ($LASTEXITCODE -ne 0) { throw 'Previous native build/test command failed.' }
           node --test tests/lan-owner-projection.test.cjs tests/tauri-lan-web-host.test.cjs tests/lan-project-viewer-exit.test.cjs tests/tauri-top-observation.test.cjs tests/tauri-appearance-host.test.cjs tests/tauri-interface-layout-host.test.cjs tests/test-popover-select-list.js
           if ($LASTEXITCODE -ne 0) { throw 'Previous native build/test command failed.' }
@@ -197,7 +199,7 @@ jobs:
   native-hot-experimental-proof:
     # Independent of ordinary startup/close smoke. Both jobs retain their
     # own strict result; a smoke failure cannot suppress this isolated proof.
-    if: github.ref == 'refs/heads/feat/tauri-rust-desktop' && github.event_name == 'push' && (contains(github.event.head_commit.message, '[tauri-plugin-hot-proof]') || contains(github.event.head_commit.message, '[tauri-top-hot-owner-proof]') || contains(github.event.head_commit.message, '[tauri-top-hot-candidate-proof]') || contains(github.event.head_commit.message, '[tauri-top-hot-registry-proof]'))
+    if: github.ref == 'refs/heads/feat/tauri-rust-desktop' && github.event_name == 'push' && (contains(github.event.head_commit.message, '[tauri-plugin-hot-proof]') || contains(github.event.head_commit.message, '[tauri-top-hot-owner-proof]') || contains(github.event.head_commit.message, '[tauri-top-hot-candidate-proof]') || contains(github.event.head_commit.message, '[tauri-top-hot-registry-proof]') || contains(github.event.head_commit.message, '[tauri-cooperative-route-proof]'))
     runs-on: windows-latest
     timeout-minutes: 20
     env:
@@ -225,6 +227,11 @@ jobs:
           DKDS_TOP_FOCUS_RUNNER: ${{ runner.environment }}
         if: always() && !cancelled() && steps.hot-proof-build.outcome == 'success' && contains(github.event.head_commit.message, '[tauri-plugin-hot-proof]')
         run: node scripts/prove-tauri-plugin-hot-update.cjs
+      - name: Prove real SDK cooperative route with native chooser
+        env:
+          DKDS_TOP_FOCUS_RUNNER: ${{ runner.environment }}
+        if: always() && !cancelled() && steps.hot-proof-build.outcome == 'success' && contains(github.event.head_commit.message, '[tauri-cooperative-route-proof]')
+        run: node scripts/prove-tauri-cooperative-route.cjs
       - name: Prove synthetic TOP cooperative hot owner lease
         env:
           DKDS_TOP_FOCUS_RUNNER: ${{ runner.environment }}
