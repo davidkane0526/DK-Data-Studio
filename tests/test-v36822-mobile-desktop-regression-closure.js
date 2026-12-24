@@ -73,7 +73,7 @@ assert(mainPlot.includes("const legendScale=surface.colorScaleState?.scale;")&&m
 const resonanceCss=read('src/plugins/resonance-workbench/plugin.css');
 assert(resonanceCss.includes('.respar-left-panel:not([data-dkds-mobile-region]) .respar-data-list-title'),'Data-list title optical adjustment must stay on the non-projected plugin rail.');
 const material=read('src/styles/theme/material-renderer.css');
-assert(material.includes('.plugin-manager-card{border-radius:11px;border-color:color-mix(in srgb,var(--dkui-divider) 55%,transparent)}'),'Plugin Manager cards must use a subtle semantic divider instead of the bright generic material edge.');
+assert(material.includes('.plugin-manager-card{border-radius:var(--dkds-material-radius,11px);border-color:var(--dkui-role-surface-border,color-mix(in srgb,var(--dkui-divider) 55%,transparent))}'),'Plugin Manager cards must use a subtle semantic divider instead of the bright generic material edge.');
 
 const host=read('src/core/host/mobile-host-runtime.js'),presentationModel=read('src/core/ui/modules/presentation/model.js'),presentationPresenters=read('src/core/ui/modules/presentation/presenters.js'),appComposition=read('src/app/modules/dedicated-plugin-windows.js'),sheet=read('mobile/src/sheets/ShellActionSheet.tsx'),types=read('mobile/src/model/shell-types.ts');
 assert(!host.includes('querySelector')&&presentationModel.includes('appVersion:text(this.configured.appVersion)')&&presentationPresenters.includes('appVersion:core.appVersion')&&appComposition.includes(`appVersion:'${app.version}'`),'Mobile version must flow from Core Presentation state without reverse-reading Desktop DOM.');

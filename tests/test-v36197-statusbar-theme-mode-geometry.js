@@ -22,7 +22,7 @@ assert(/\.statusbar-command-cluster\{[\s\S]*?gap:8px;/.test(status),
 assert(status.includes('--dkds-statusbar-zone-gap:8px;')&&read('src/styles/structure/super-top-contract.css').includes('gap:var(--dkds-statusbar-zone-gap);'),
   'Status buttons within each zone must keep the configured 8px inter-command gap through the single Structure owner.');
 
-assert(/#dkdsThemePanel \.dkds-theme-mode-switch\{[^}]*padding:2px/.test(structure)&&material.includes('.dkds-integrated-action-group.dkds-material-role-control')&&material.includes('border-radius:9px'),
+assert(/#dkdsThemePanel \.dkds-theme-mode-switch\{[^}]*padding:2px/.test(structure)&&material.match(/:where\(\s*\.dkds-integrated-action-group\.dkds-material-role-control,\s*\.dkds-scientific-nav-tools\.dkds-material-role-floating,\s*#mainPlotTools\.dkds-material-role-control,\s*#mainLegendBar\.dkds-material-role-control\s*\)\{border-width:1px;border-style:solid;border-radius:var\(--dkds-material-radius,9px\);overflow:hidden\}/),
   'Appearance segmented control must keep a 2px structural inset and canonical 9px Material shell.');
 assert(component.includes('border-radius:var(--dkui-component-toolbar-action-radius,var(--ui-control-radius,8px))'),
   'Appearance segments must consume the Theme 3.10 toolbarAction radius instead of restoring a Theme-panel-specific rectangular block.');

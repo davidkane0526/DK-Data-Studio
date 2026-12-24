@@ -27,7 +27,7 @@ vm.createContext(context);vm.runInContext(chartExportCode,context,{filename:'cha
   assert(!/\.(?:dkds-tooltip|hover-tip)\{[^}]*(?:background|border(?:-color)?|box-shadow|color)\s*:/.test(structureCss),'custom tooltip structure must remain paint-free');
   assert(!/\.(?:dkds-tooltip|hover-tip)\{[^}]*(?:background|border(?:-color)?|box-shadow|color)\s*:/.test(dialogCss),'custom tooltip presentation must remain optical-paint free');
   const materialCss=fs.readFileSync(path.join(root,'src/styles/theme/material-renderer.css'),'utf8');
-  assert(materialCss.includes('.dkds-tooltip,.hover-tip,.dkds-core-tooltip,.dkds-d3-chart-tooltip')&&materialCss.includes('border-width:1px;border-style:solid;border-radius:7px'),'Tooltip edge/material geometry must have one Core Material Renderer owner.');
+  assert(materialCss.includes(':where(.dkds-tooltip,.hover-tip,.dkds-core-tooltip,.dkds-d3-chart-tooltip){border-width:1px;border-style:solid;border-radius:var(--dkds-material-radius,7px)}'),'Tooltip edge/material geometry must have one Core Material Renderer owner.');
   assert(!fs.readFileSync(path.join(root,'src/styles/presentation/shell.css'),'utf8').match(/\.dkds-d3-chart-tooltip\s*\{[^}]*(?:background|border|box-shadow|color)/s),'D3 tooltip presentation must not repaint the Material surface.');
   const semantic=fs.readFileSync(path.join(root,'src/core/theme/semantic-registry.js'),'utf8');
   assert(semantic.includes('.dkds-d3-chart-tooltip')&&semantic.includes("id:'popover'")&&semantic.includes("role:'popover'"),'D3 tooltip must be classified by the canonical Semantic Registry as the Core popover Material Role');
