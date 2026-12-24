@@ -100,6 +100,7 @@ mod main_hot_official_host;
 mod main_hot_product_fixture;
 mod main_hot_fixture;
 mod activity_windows;
+mod signed_bundled_main_factory;
 mod external_activity;
 mod device_fixture;
 #[cfg(any(test,feature="top-ci"))]
@@ -417,6 +418,7 @@ fn main() {
         .manage(smb_files_ipc::SmbFiles::default())
         .manage(windows)
         .manage(plugin_install::InstalledPlugins::default())
+        .manage(signed_bundled_main_factory::Host::default())
         .manage(plugin_resource::ResourceRuntime::default())
         .manage(plugin_authoring_ipc::AuthoringHost::default())
         .register_uri_scheme_protocol("dkds-plugin", |context,request| {
@@ -426,7 +428,8 @@ fn main() {
                 let label=context.webview_label();
                 if label=="main" {
                     official_dkts_plugin::script(context.app_handle(),label,request.uri().path()).or_else(||
-                        context.app_handle().state::<plugin_install::InstalledPlugins>().script(label,request.uri().path()))
+                        context.app_handle().state::<plugin_install::InstalledPlugins>().script(label,request.uri().path())).or_else(||
+                        context.app_handle().state::<signed_bundled_main_factory::Host>().script(label,request.uri().path()))
                 } else {
                     context.app_handle().state::<activity_windows::ActivityWindows>().script(label,request.uri().path())
                 }
@@ -474,6 +477,7 @@ fn main() {
                     webview.state::<main_window_chrome::StartupChrome>().mark_document_start();
                 }
                 webview.state::<plugin_install::InstalledPlugins>().invalidate_hot();
+                webview.state::<signed_bundled_main_factory::Host>().invalidate();
                 let retired_candidates=webview.state::<activity_windows::ActivityWindows>().invalidate_hot_main();
                 if !retired_candidates.is_empty(){let app=webview.app_handle().clone();tauri::async_runtime::spawn(async move{
                     for label in retired_candidates{if let Some(candidate)=app.get_webview_window(&label){let _=candidate.destroy();}}
@@ -727,7 +731,7 @@ fn main() {
             activity_windows::activity_hot_main_scope, activity_windows::activity_hot_current, activity_windows::activity_hot_request,
             activity_windows::activity_hot_result, activity_windows::activity_hot_take, activity_windows::activity_hot_reply,
             activity_windows::activity_hot_candidate_stage, activity_windows::activity_hot_candidate_ready, activity_windows::activity_hot_candidate_probe,
-            activity_windows::activity_hot_candidate_take, activity_windows::activity_hot_candidate_status, activity_windows::activity_hot_candidate_commit,
+            activity_windows::activity_hot_candidate_take, activity_windows::activity_hot_candidate_status, activity_windows::activity_signed_bundled_main_package, activity_windows::activity_signed_bundled_main_ack, activity_windows::activity_hot_candidate_commit,
             activity_windows::activity_hot_candidate_reply, activity_windows::activity_hot_candidate_discard, activity_windows::activity_hot_candidate_publish, activity_windows::activity_hot_retire_original, activity_windows::activity_hot_registry_event,
             activity_windows::activity_controls_inspect, activity_windows::activity_controls_take,
             activity_windows::activity_controls_reply,

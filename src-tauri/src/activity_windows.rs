@@ -463,6 +463,7 @@ pub fn activity_hot_candidate_status(app:AppHandle,window:WebviewWindow,windows:
     local_main(&window)?;
     windows.hot_main(&document_token,||{
         let mut slot=windows.lock()?;
+        let signed_bundled=slot.get(&label).is_some_and(Session::signed_bundled_candidate);
         let mut status=if let Some(trial)=slot.get_mut(&label).and_then(Session::candidate_trial_mut).filter(|t|t.descriptor.ticket==ticket){
             trial.status()
         }else{
@@ -470,6 +471,7 @@ pub fn activity_hot_candidate_status(app:AppHandle,window:WebviewWindow,windows:
             if let Some((_,_,status))=terminal.as_ref().filter(|(l,t,_)|l==&label&&t==&ticket){status.clone()}
             else{return Err("Native candidate ticket stale".into());}
         };
+        if signed_bundled{status["signedBundledFactory"]=json!(true);}
         #[cfg(all(windows,feature="top-ci"))]
         if status["owner"]["pluginId"]=="org.dkds.fixture.nativetop" {
             let root=crate::plugin_stage_ipc::installed_dir(&app)?;
@@ -480,6 +482,35 @@ pub fn activity_hot_candidate_status(app:AppHandle,window:WebviewWindow,windows:
         }
         let _=&app;
         Ok(status)
+    })
+}
+// Read-only metadata for an already reserved exact signed main factory.
+// No IPC can construct a signed grant; the separate native selector owns it.
+#[tauri::command]
+pub fn activity_signed_bundled_main_package(app:AppHandle,window:WebviewWindow,windows:State<'_,ActivityWindows>,label:String,document_token:String,ticket:String)->Result<Value,String>{
+    local_main(&window)?;
+    windows.hot_main(&document_token,||{
+        let slot=windows.lock()?;
+        let session=slot.get(&label).filter(|s|s.signed_bundled_candidate()).ok_or("Signed bundled candidate unavailable")?;
+        let trial=session.candidate_trial().filter(|t|t.descriptor.ticket==ticket&&t.phase==crate::activity_hot_candidate::Phase::Ready&&t.isolation_proven)
+            .ok_or("Signed bundled candidate not ready")?;
+        let grant=app.state::<crate::signed_bundled_main_factory::Host>().read(&ticket,&document_token).ok_or("Signed bundled main grant unavailable")?;
+        if grant["packageDigest"]!=trial.descriptor.pending["packageDigest"]||grant["mainOwner"]["version"]!=trial.descriptor.pending["version"]{
+            return Err("Signed bundled main grant changed".into());
+        }
+        Ok(grant)
+    })
+}
+#[tauri::command]
+pub fn activity_signed_bundled_main_ack(app:AppHandle,window:WebviewWindow,windows:State<'_,ActivityWindows>,label:String,document_token:String,ticket:String,
+    owner:crate::activity_hot_owner::Owner,checkpoint_receipt:String)->Result<bool,String>{
+    local_main(&window)?;
+    windows.hot_main(&document_token,||{
+        let slot=windows.lock()?;
+        let session=slot.get(&label).filter(|s|s.signed_bundled_candidate()).ok_or("Signed bundled candidate unavailable")?;
+        let _trial=session.candidate_trial().filter(|t|t.descriptor.ticket==ticket&&t.phase==crate::activity_hot_candidate::Phase::Ready&&t.isolation_proven)
+            .ok_or("Signed bundled candidate not ready")?;
+        Ok(app.state::<crate::signed_bundled_main_factory::Host>().acknowledge(&ticket,&document_token,&owner,&checkpoint_receipt))
     })
 }
 #[tauri::command]

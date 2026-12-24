@@ -87,6 +87,10 @@
       "path": "src/app/modules/tauri-activity-project.js"
     },
     {
+      "id": "app/main-bundled-factory-workspace",
+      "path": "src/app/modules/main-bundled-factory-workspace.js"
+    },
+    {
       "id": "app/dedicated-plugin-windows",
       "path": "src/app/modules/dedicated-plugin-windows.js"
     },

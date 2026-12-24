@@ -26,6 +26,8 @@ const disabled=new Map();
 const registries=new Map();
 const projectSlices=new Map();
 const cleanupByPlugin=new Map();
+// Only this kernel-owned transaction may stage a task-bearing main factory.
+const stagedMainFactories=new Set();
 const themeRegistrationCleanups=new WeakSet();
 const eventListeners=new Map();
 const externalPackages=new Map();
@@ -70,5 +72,6 @@ module.exports=Object.freeze({
   builtinLoadErrors,
   commandMenuPortals,
   mobilePackageRecovery,
-  removeDefinition
+  removeDefinition,stagedMainFactories,
+  beginModuleReplacement:id=>moduleHost?.beginReplacement?.(id)||null
 });

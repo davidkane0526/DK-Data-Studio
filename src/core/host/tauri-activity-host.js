@@ -119,7 +119,34 @@
     }
     let hotDocumentToken=null;
     const hotFlights=new Map();
-    let mainWorkspaceRegistry=null;
+    let mainWorkspaceRegistry=null,bundledMainFactory=null;
+    const signedMainPackages=new WeakSet();
+    function configureSignedBundledMainFactory(controller){
+      if(bundledMainFactory||!['stage','verify','commit','rollback','pending'].every(k=>typeof controller?.[k]==='function'))return false;
+      bundledMainFactory=controller;return true;
+    }
+    async function readSignedBundledMainFactoryPackage(candidate){
+      if(!hotDocumentToken||candidate?.owner?.pluginId!=='com.dkds.tools.pulse-sampler'||typeof candidate.ticket!=='string')throw Error('Signed bundled candidate unavailable.');
+      const raw=await hotInvoke('activity_signed_bundled_main_package',{label:candidate.owner.sessionId,ticket:candidate.ticket,documentToken:hotDocumentToken});
+      if(raw?.ticket!==candidate.ticket||raw?.packageDigest!==candidate.packageDigest||raw?.mainOwner?.documentGeneration!==hotDocumentToken||
+        !/^http:\/\/dkds-plugin\.localhost\/[a-f0-9]{48}\/$/.test(raw?.scriptBase||''))throw Error('Native signed bundled main grant unavailable.');
+      const freeze=value=>{if(value&&typeof value==='object'){for(const v of Object.values(value))freeze(v);Object.freeze(value);}return value;};
+      const exact=freeze(JSON.parse(JSON.stringify(raw)));signedMainPackages.add(exact);return exact;
+    }
+    function loadSignedBundledMainScript(grant,file){
+      if(!signedMainPackages.has(grant)||!grant.manifest?.scripts?.includes(file)||!/^[A-Za-z0-9_.-]+\.js$/.test(file))throw Error('Signed main script is not in the native grant.');
+      const source=grant.scriptBase+encodeURIComponent(file);
+      return new Promise((resolve,reject)=>{
+        const script=win.document.createElement('script');script.async=false;script.crossOrigin='anonymous';script.src=source;
+        script.dataset.dkdsPackageSource='override';script.dataset.dkdsExternalPlugin=file;
+        let failure=null;
+        const onError=event=>{if(event.filename===source)failure=event.error||Error(event.message);};
+        const done=error=>{win.removeEventListener('error',onError);script.remove();if(error)reject(error);else resolve(file);};
+        script.onload=()=>done(failure);script.onerror=()=>done(Error('Signed main script unavailable.'));
+        win.addEventListener('error',onError);try{win.document.head.appendChild(script);}catch(error){done(error);}
+      });
+    }
+
     function configureMainWorkspaceHotUpdate(controller){
       if(mainWorkspaceRegistry||!['stage','verify','commit','rollback','current','pending'].every(k=>typeof controller?.[k]==='function'))return false;
       mainWorkspaceRegistry=controller;return true;
@@ -342,7 +369,7 @@
           if(!await ensurePublishedPresentation(flight.candidate,status))return result('reconcile-required','candidate-presentation-unconfirmed');
           published=true;
           if(!flight.registryCommitted){
-            const committed=await mainWorkspaceRegistry?.commit(id,flight.candidate.ticket);
+            const committed=await (flight.registry||mainWorkspaceRegistry)?.commit(id,flight.candidate.ticket);
             flight.registryCommitted=committed?.state==='applied';
           }
           registryOk=flight.registryCommitted===true;
@@ -356,7 +383,7 @@
           }
           if(status?.state!=='discarded'||!rollbackRekey(flight.candidate,status))return result('reconcile-required','candidate-rollback-unconfirmed');
           if(flight.registryStaged&&!flight.registryRolledBack){
-            flight.registryRolledBack=await mainWorkspaceRegistry?.rollback(id,flight.candidate.ticket)===true;
+            flight.registryRolledBack=await (flight.registry||mainWorkspaceRegistry)?.rollback(id,flight.candidate.ticket)===true;
           }
           registryOk=!flight.registryStaged||flight.registryRolledBack;
         }
@@ -396,13 +423,18 @@
         if(!flight.candidate?.ticket)throw Error('native candidate reservation unavailable');
         const ready=await waitCandidate(flight.candidate,row=>row?.state==='ready'&&row.isolationProven===true);
         if(ready?.state!=='ready'||ready.isolationProven!==true)throw Error('candidate activation not ready');
-        if((await mainWorkspaceRegistry.stage(ready))?.state!=='ready')throw Error('exact main route reservation unavailable');
-        flight.registryStaged=true;
+        flight.registry=ready.signedBundledFactory===true?bundledMainFactory:mainWorkspaceRegistry;
+        if(!flight.registry)throw Error('Signed main factory registry unavailable');
+        let reservation;
+        try{reservation=await flight.registry.stage(ready);}
+        finally{flight.registryStaged=reservation?.state==='ready'||!!flight.registry.pending(id);}
+        if(reservation?.state!=='ready')throw Error('exact main route reservation unavailable');
+        if(ready.signedBundledFactory===true&&await hotInvoke('activity_signed_bundled_main_ack',{label:flight.candidate.owner.sessionId,ticket:flight.candidate.ticket,documentToken:hotDocumentToken,owner:reservation.mainOwner,checkpointReceipt:reservation.mainCheckpointReceipt})!==true)throw Error('Signed bundled main factory acknowledgement unavailable');
         const verified=await dedicatedOwnerOperation(flight,'verify-checkpoint',{owner,leaseId:flight.lease.leaseId,receipt:flight.checkpoint.receipt,artifactRevision:flight.checkpoint.artifactRevision});
-        if(verified!==true||mainWorkspaceRegistry.verify(id,flight.candidate.ticket)!==true)throw Error('owner checkpoint changed');
+        if(verified!==true||flight.registry.verify(id,flight.candidate.ticket)!==true)throw Error('owner checkpoint changed');
         await hotCandidateCommit(flight.candidate);
         const acknowledged=await waitCandidate(flight.candidate,row=>row?.state==='publish-ack');
-        if(acknowledged?.state!=='publish-ack'||mainWorkspaceRegistry.verify(id,flight.candidate.ticket)!==true)throw Error('candidate publication checkpoint changed');
+        if(acknowledged?.state!=='publish-ack'||flight.registry.verify(id,flight.candidate.ticket)!==true)throw Error('candidate publication checkpoint changed');
         await hotCandidatePublish(owner.sessionId,flight.candidate);
         return await settleDedicated(flight);
       }catch(error){
@@ -411,7 +443,7 @@
       }finally{flight.running=false;}
     }
     return {
-      main:true,updateDedicatedPlugin,configureMainWorkspaceHotUpdate,captureMainWorkspaceRoute,hotCandidateWorkspace,hotCandidateStage,hotCandidateStatus,hotCandidateCommit,hotCandidateDiscard,hotCandidatePublish,retireHotOriginal,retargetHotCandidate,hotOwnerCurrent,hotOwnerRequest,experimentalEnabled,hasTab,hasSessions:()=>opening.size>0||sessions.size>0,connect,
+      main:true,updateDedicatedPlugin,configureMainWorkspaceHotUpdate,configureSignedBundledMainFactory,readSignedBundledMainFactoryPackage,loadSignedBundledMainScript,captureMainWorkspaceRoute,hotCandidateWorkspace,hotCandidateStage,hotCandidateStatus,hotCandidateCommit,hotCandidateDiscard,hotCandidatePublish,retireHotOriginal,retargetHotCandidate,hotOwnerCurrent,hotOwnerRequest,experimentalEnabled,hasTab,hasSessions:()=>opening.size>0||sessions.size>0,connect,
       blockMainClose:()=>report?.('请先关闭独立窗口，让改动同步回主工程。'),
       listPluginWindows:()=>invoke('activity_window_catalog')
     };

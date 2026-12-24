@@ -53,6 +53,7 @@ try{
   {cwd:root,env:{...process.env,DKDS_SIGNED_BUNDLED_TOOL_FIXTURE:dir},encoding:'utf8',windowsHide:true,timeout:180000});
  if(run.stdout)process.stdout.write(run.stdout);if(run.stderr)process.stderr.write(run.stderr);
  if(run.error||run.status!==0)throw Error('Native signed bundled Pulse test failed');
+ assert.match(run.stdout,/PASS exact signed bundled main factory grant and native document invalidation\./);
  assert.match(run.stdout,/PASS exact signed bundled native candidate and authoritative owner witness; publication remains closed\./);
  assert.match(run.stdout,/PASS actual disposable signed bundled Pulse worker contract, separate key\/ID\/digest\/task\/permission rejection, exact old and rollback selector\./);
 }finally{fs.rmSync(dir,{recursive:true,force:true});}

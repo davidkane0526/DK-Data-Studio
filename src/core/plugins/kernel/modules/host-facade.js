@@ -1,5 +1,5 @@
 'use strict';
-const {state}=require('./context');
+const {state,stagedMainFactories}=require('./context');
 const {runtimeFacade,connectivityRuntimeFacade,providerCandidateRequired}=require('./hot-update-connection');
 
 // Plugin callbacks receive only stable runtime facts and platform-neutral host services.
@@ -30,7 +30,7 @@ function runtimeFacts(pluginId,version){const host=state.host;return Object.free
         appVersion:String(state.host?.appVersion||''),
         isAuxiliaryWindow:!!state.host?.isAuxiliaryWindow,
         isWebClient:!!state.host?.isWebClient,
-        get hotUpdateStaged(){return !!state.host?.hotUpdateStaged?.()},
+        get hotUpdateStaged(){return stagedMainFactories.has(pluginId)||!!state.host?.hotUpdateStaged?.()},
         get hotUpdateConnectionReceipt(){return runtimeFacade(host,pluginId,version,()=>state.host===host);},
         get hotUpdateConnectivityReceipt(){return connectivityRuntimeFacade(host,pluginId,version,()=>state.host===host);},
         get hotUpdateConnectivityCandidateRequired(){return state.host===host&&providerCandidateRequired(host,pluginId,version);},

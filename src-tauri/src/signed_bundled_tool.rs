@@ -323,6 +323,30 @@ mod tests{
             artifact_revision:4,artifact_snapshot:vec![json!({"id":"old","y":[1,2]})],plugin_state:json!({"wave":[1,2]})};
         assert!(selector.pending_embedded_trial(&ticket,&"a".repeat(64)).is_err());
         let staged=selector.pending_embedded_trial(&ticket,&target).unwrap();
+        // The same exact signed selector supplies a private protocol grant
+        // for the main factory; no renderer-callable constructor or key.
+        let host=crate::signed_bundled_main_factory::Host::default();
+        let mut main_owner=owner.clone();main_owner.session_id="main".into();main_owner.document_generation="main-document".into();
+        assert!(host.reserve(&staged,&main_owner,"wrong-document").is_err());
+        let grant=host.reserve(&staged,&main_owner,"main-document").unwrap();
+        let base=grant["scriptBase"].as_str().unwrap().strip_prefix("http://dkds-plugin.localhost").unwrap();
+        assert_eq!(grant["ticket"],ticket);assert_eq!(grant["packageDigest"],target);
+        assert_eq!(grant["mainOwner"]["sessionId"],"main");
+        assert_eq!(host.script("main",&format!("{base}cooperative-hot-lifecycle.js")).as_deref(),staged.verified().files().get("cooperative-hot-lifecycle.js").map(String::as_str));
+        assert!(host.script("main",&format!("{base}../plugin.js")).is_none());
+        assert!(host.script("dkds-top-pulse-new",&format!("{base}plugin.js")).is_none());
+        assert_eq!(host.reserve(&staged,&main_owner,"main-document").unwrap(),grant);
+        assert!(!host.finish(&ticket,"wrong-document"));
+        let main_candidate:crate::activity_hot_owner::Owner=serde_json::from_value(grant["mainOwner"].clone()).unwrap();
+        let receipt=grant["checkpointReceipt"].as_str().unwrap();
+        assert!(!host.acknowledge(&ticket,"wrong-document",&main_candidate,receipt));
+        assert!(!host.acknowledge(&ticket,"main-document",&main_owner,receipt));
+        assert!(!host.acknowledge(&ticket,"main-document",&main_candidate,"wrong"));
+        assert!(!host.acknowledged(&ticket,"main-document"));
+        assert!(host.acknowledge(&ticket,"main-document",&main_candidate,receipt));
+        assert!(host.acknowledged(&ticket,"main-document"));
+        host.invalidate();assert!(!host.acknowledged(&ticket,"main-document"));assert!(host.script("main",&format!("{base}plugin.js")).is_none());
+        println!("PASS exact signed bundled main factory grant and native document invalidation.");
         let mut changed=witness.clone();changed.artifact_snapshot[0]["y"]=json!([9,9]);
         assert!(old.signed_bundled_staged_candidate("dkds-top-mutated".into(),&staged,"pulse-proof-grant".into(),"r",4,&changed).is_err());
         let mut candidate=old.signed_bundled_staged_candidate("dkds-top-pulse-new".into(),&staged,"pulse-proof-grant".into(),"r",4,&witness).unwrap();

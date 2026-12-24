@@ -14,6 +14,9 @@ function lockHotUpdate(id){
   const assert=()=>{if(!held||!hotLocks.has(id))throw Error('插件热更新凭证已失效。');};
   const unlock=()=>{if(held){held=false;hotLocks.delete(id);}};
   unlock.activate=definition=>{assert();if(definition.manifest.id!==id)throw Error('插件热更新身份不匹配。');return activateDefinitionInternal(definition,{restoreCurrentProject:false,presentationOnly:true});};
+  // Full API activation is used only by the private audited bundled factory
+  // transaction. The staged runtime bit keeps its actual operations paused.
+  unlock.activateFactory=definition=>{assert();if(definition.manifest.id!==id||id!=='com.dkds.tools.pulse-sampler'||!require('./context').stagedMainFactories.has(id))throw Error('Invalid staged main factory.');return activateDefinitionInternal(definition,{restoreCurrentProject:false});};
   unlock.deactivate=()=>{assert();return deactivateInternal(id,{captureProject:false,strict:true});};
   return unlock;
 }

@@ -412,14 +412,12 @@ purgeRetiredPluginPreferences();
     return {...current,pendingVersion:version,installationKind:'override',requiresRestart:true};
   }
 
-  const {managedPluginState,listManagedPluginStates,applyPendingHotUpdate,stagePendingHotUpdate}=require('./hot-update-adapter').create({
-    loadPackagedPlugin,
-    lockPackage(id){
-      if(packageLoads||hotPackageLock)return null;
-      const unlock=lockHotUpdate(id);if(!unlock)return null;
-      hotPackageLock=true;const release=()=>{hotPackageLock=false;unlock();};release.activate=unlock.activate;release.deactivate=unlock.deactivate;return release;
-    }
-  });
+  function lockPackage(id){
+    if(packageLoads||hotPackageLock)return null;
+    const unlock=lockHotUpdate(id);if(!unlock)return null;
+    hotPackageLock=true;const release=()=>{hotPackageLock=false;unlock();};release.activate=unlock.activate;release.activateFactory=unlock.activateFactory;release.deactivate=unlock.deactivate;return release;
+  }
+  const {managedPluginState,listManagedPluginStates,applyPendingHotUpdate,stagePendingHotUpdate}=require('./hot-update-adapter').create({loadPackagedPlugin,lockPackage});
   const nativePluginContext=()=>({stagePendingHotUpdate,loadExternalEntries,externalPackages,definitionById,loadPackagedPlugin,isDefinitionEnabled,activateDefinition,active,disabled,chooseFallbackActivity,eventEmit,listPluginStates,pluginStateRow});
   async function installExternalPlugin(event){
     const native=window.DKDSTauriPluginStageHost;
@@ -615,18 +613,20 @@ purgeRetiredPluginPreferences();
       const contractCheck=window.DKDSPluginContract?.validateManifest?.(manifest);
       if(contractCheck&&!contractCheck.ok)throw new Error(`Plugin ${manifest.id}: ${contractCheck.errors.join(' ')}`);
       pluginTypeForManifest(manifest);
-      if (definitions.some(d => d.manifest.id === manifest.id)) throw new Error(`Duplicate plugin id: ${manifest.id}`);
+      const factoryAdapter=require('./main-bundled-factory-adapter');
+      if (!factoryAdapter.drafting()&&definitions.some(d => d.manifest.id === manifest.id)) throw new Error(`Duplicate plugin id: ${manifest.id}`);
       if (typeof activate !== 'function') throw new Error(`Plugin ${manifest.id} must provide activate(api).`);
       const declaredSource=String(document.currentScript?.dataset?.dkdsPackageSource||'builtin');
       const packageSource=['external','override'].includes(declaredSource)?declaredSource:'builtin';
       const definition={manifest:{apiVersion:API_VERSION,order:100,...manifest},activate,packageSource,sourceIdentity:currentPluginSource(manifest)};
+      if(factoryAdapter.captureDefinition(definition,document.currentScript))return;
       if(isBundledPluginScript(document.currentScript))bundledDefinitions.add(definition);
       definitions.push(definition);
     },
     configure(nextHost) {
       state.host = nextHost || {};resetPluginHostView();
       window.DKDSIO?.configure?.(state.host);window.DKDSServices?.configure?.(state.host?.services);bindShellOnce();
-      require('./hot-update-owner').bind(state.host);require('./hot-update-candidate').bind(state.host);require('./main-hot-update-registry').bind(state.host,lockHotUpdate);require('./main-hot-update-owner').bind(state.host);
+      require('./hot-update-owner').bind(state.host);require('./hot-update-candidate').bind(state.host);require('./main-hot-update-registry').bind(state.host,lockHotUpdate);require('./main-hot-update-owner').bind(state.host);require('./main-bundled-factory-adapter').bind(state.host,lockPackage);
     },
     services: {
       registerRuntime:(owner,id,service,options)=>window.DKDSServices?.register?.(owner,id,service,options),

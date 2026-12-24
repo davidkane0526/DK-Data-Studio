@@ -476,7 +476,8 @@ async function initializePluginArchitecture(mark,candidate=null){
       dedicatedRouteOnlySupported:window.DKDSTauriActivityHost.experimentalEnabled===true,
       registerMainWorkspaceHotUpdate:controller=>window.DKDSTauriActivityHost.configureMainWorkspaceHotUpdate(controller),
       captureMainWorkspaceRoute:descriptor=>window.DKDSTauriActivityHost.captureMainWorkspaceRoute(descriptor),
-      mainHotUpdateNativeStatus:candidate=>window.DKDSTauriActivityHost.hotCandidateStatus(candidate)
+      mainHotUpdateNativeStatus:candidate=>window.DKDSTauriActivityHost.hotCandidateStatus(candidate),
+      ...require('./main-bundled-factory-workspace').bindings({state,activeProjectTab,projectTabs:deps.projectTabs,bridge:window.DKDSTauriActivityHost})
     }:{}),
     captureMainHotUpdateTabs:full=>deps.projectTabs.captureMainHotUpdateTabs(full),
     ...((window.DKDSTauriMainHotUpdateHost||window.electronAPI)?.configureMainHotUpdateOwner?{

@@ -665,3 +665,26 @@ test('lost product publication status preserves exact callback through terminal 
   else{assert.equal(result.state,'applied');assert.equal(registryCommits,1);assert.equal(registryRollbacks,0);assert.equal(publishAttempts,4);assert.ok(labels.every(label=>label==='new'));}
  }
 });
+
+test('signed main factory scripts require exact native pending grant and current document',async()=>{
+  const id='com.dkds.tools.pulse-sampler',ticket='exact-ticket',owner={pluginId:id,sessionId:'top-signed'},nativeGrant={ticket,packageDigest:'c'.repeat(64),mainOwner:{documentGeneration:'owner-document'},manifest:{scripts:['cooperative-hot-lifecycle.js','plugin.js']},scriptBase:'http://dkds-plugin.localhost/'+'d'.repeat(48)+'/'};
+  const calls=[],loaded=[];
+  const f=fixture('/src/index.html',async(name,payload)=>{calls.push(json([name,payload]));
+    if(name==='activity_window_open')return {label:'top-old',reused:false};
+    if(name==='activity_hot_main_scope')return 'owner-document';
+    if(name==='activity_hot_current')return {};
+    if(name==='activity_signed_bundled_main_package')return nativeGrant;
+  },{enabled:true});
+  f.window.document=f.document;f.window.addEventListener=()=>{};f.window.removeEventListener=()=>{};
+  f.document.createElement=()=>({dataset:{},remove(){}});
+  f.document.head={appendChild(script){loaded.push({src:script.src,source:script.dataset.dkdsPackageSource});script.onload();}};
+  await f.host.connect({projectTabId:'tab'},()=>true);await f.host.hotOwnerCurrent('top-old');
+  const descriptor={ticket,owner,packageDigest:nativeGrant.packageDigest};
+  await assert.rejects(()=>f.host.readSignedBundledMainFactoryPackage({...descriptor,owner:{...owner,pluginId:'wrong'}}),/unavailable/);
+  const grant=await f.host.readSignedBundledMainFactoryPackage(descriptor);
+  assert.throws(()=>f.host.loadSignedBundledMainScript({...grant},'plugin.js'),/not in/);
+  assert.throws(()=>f.host.loadSignedBundledMainScript(grant,'../plugin.js'),/not in/);
+  assert.equal(await f.host.loadSignedBundledMainScript(grant,'cooperative-hot-lifecycle.js'),'cooperative-hot-lifecycle.js');
+  assert.deepEqual(loaded,[{src:nativeGrant.scriptBase+'cooperative-hot-lifecycle.js',source:'override'}]);
+  assert.deepEqual(calls.filter(([name])=>name==='activity_signed_bundled_main_package').map(row=>row[1]),[{label:'top-signed',ticket,documentToken:'owner-document'}]);
+});

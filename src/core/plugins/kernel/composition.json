@@ -20,6 +20,14 @@
       "path": "src/core/plugins/kernel/modules/registry.js"
     },
     {
+      "id": "kernel/main-bundled-factory-adapter",
+      "path": "src/core/plugins/kernel/modules/main-bundled-factory-adapter.js"
+    },
+    {
+      "id": "kernel/main-bundled-factory",
+      "path": "src/core/plugins/kernel/modules/main-bundled-factory.js"
+    },
+    {
       "id": "kernel/route-only",
       "path": "src/core/plugins/kernel/modules/route-only.js"
     },
