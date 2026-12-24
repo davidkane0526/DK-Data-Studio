@@ -19,13 +19,14 @@ module.exports=async function verify(page){
       const settings=document.querySelector('.dkai-settings-body'),text=settings.textContent;
       const result={closed:!details.open,compact:details.getBoundingClientRect().width<area.clientWidth-8,
         clickable:summary.getBoundingClientRect().height>=30,placeholder:document.querySelector('#dkaiInput').placeholder,
-        text,privateHelp:!!settings.querySelector('#dkaiMcpPrivate .dkai-help'),
+        text,pairingAbsent:!settings.querySelector('[id^="dkaiPeer"]'),privateHelp:!!settings.querySelector('#dkaiMcpPrivate .dkai-help'),
         controls:['dkaiPreset','dkaiModel','dkaiEndpoint','dkaiKey','dkaiAccess','dkaiMcpToken','dkaiMcpPrivateUrl','dkaiMcpStart','dkaiMcpStop','dkaiGrantRuns','dkaiGrantMinutes','dkaiGrantStart','dkaiGrantStop'].every(id=>!!document.getElementById(id))};
       document.querySelector('#dkaiSettingsClose').click();return result;
     });
     assert(collapsed.closed&&collapsed.compact&&collapsed.clickable,width+': closed disclosure must be compact, not a full-width strip');
     assert(['发送消息','Send a message'].includes(collapsed.placeholder));
     assert(!collapsed.privateHelp&&!/AI Agent 与 MCP 共用 Studio Kernel Registry|The AI agent and MCP share the Studio Kernel Registry/.test(collapsed.text));
+    assert(collapsed.pairingAbsent,'DKTS peer status entry must not be mounted');
     assert(collapsed.controls,'configuration and measurement-authorization controls remain');
   }
   await page.evaluate(()=>document.querySelector('#dkaiAdvanced details>summary').click());
