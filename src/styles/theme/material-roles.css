@@ -20,7 +20,9 @@ body.dkds-modern-ui :where([data-dkds-material-role="chrome"],.dkds-material-rol
   --dkds-material-inner:var(--dkui-material-chrome-inner-highlight,var(--dkui-inner-highlight));
   --dkds-material-edge:var(--dkui-material-chrome-glass-edge,var(--dkui-glass-edge));
   --dkds-material-noise:var(--dkui-material-chrome-noise-opacity,var(--dkui-material-noise-opacity));
-  --dkds-material-shadow:var(--dkui-shadow-1);
+  --dkds-material-shadow:var(--dkui-role-chrome-shadow,var(--dkui-shadow-1));
+  --dkds-material-shadow-layer:var(--dkui-role-chrome-shadow-layer,var(--dkds-material-shadow));
+  --dkds-material-radius:var(--dkui-role-chrome-radius,initial);
 }
 body.dkds-modern-ui :where([data-dkds-material-role="sidebar"],.dkds-material-role-sidebar){
   --dkds-material-role:sidebar;
@@ -37,7 +39,9 @@ body.dkds-modern-ui :where([data-dkds-material-role="sidebar"],.dkds-material-ro
   --dkds-material-inner:var(--dkui-material-sidebar-inner-highlight,var(--dkui-inner-highlight));
   --dkds-material-edge:var(--dkui-material-sidebar-glass-edge,var(--dkui-glass-edge));
   --dkds-material-noise:var(--dkui-material-sidebar-noise-opacity,var(--dkui-material-noise-opacity));
-  --dkds-material-shadow:none;
+  --dkds-material-shadow:var(--dkui-role-sidebar-shadow,none);
+  --dkds-material-shadow-layer:var(--dkui-role-sidebar-shadow-layer,var(--dkds-material-shadow));
+  --dkds-material-radius:var(--dkui-role-sidebar-radius,initial);
 }
 body.dkds-modern-ui :where([data-dkds-material-role="surface"],.dkds-material-role-surface){
   --dkds-material-role:surface;
@@ -54,7 +58,9 @@ body.dkds-modern-ui :where([data-dkds-material-role="surface"],.dkds-material-ro
   --dkds-material-inner:var(--dkui-material-surface-inner-highlight,var(--dkui-inner-highlight));
   --dkds-material-edge:var(--dkui-material-surface-glass-edge,var(--dkui-glass-edge));
   --dkds-material-noise:var(--dkui-material-surface-noise-opacity,var(--dkui-material-noise-opacity));
-  --dkds-material-shadow:var(--dkui-shadow-1);
+  --dkds-material-shadow:var(--dkui-role-surface-shadow,var(--dkui-shadow-1));
+  --dkds-material-shadow-layer:var(--dkui-role-surface-shadow-layer,var(--dkds-material-shadow));
+  --dkds-material-radius:var(--dkui-role-surface-radius,initial);
 }
 body.dkds-modern-ui :where([data-dkds-material-role="elevated"],.dkds-material-role-elevated){
   --dkds-material-role:elevated;
@@ -71,7 +77,9 @@ body.dkds-modern-ui :where([data-dkds-material-role="elevated"],.dkds-material-r
   --dkds-material-inner:var(--dkui-material-elevated-inner-highlight,var(--dkui-inner-highlight));
   --dkds-material-edge:var(--dkui-material-elevated-glass-edge,var(--dkui-glass-edge));
   --dkds-material-noise:var(--dkui-material-elevated-noise-opacity,var(--dkui-material-noise-opacity));
-  --dkds-material-shadow:var(--dkui-shadow-2);
+  --dkds-material-shadow:var(--dkui-role-elevated-shadow,var(--dkui-shadow-2));
+  --dkds-material-shadow-layer:var(--dkui-role-elevated-shadow-layer,var(--dkds-material-shadow));
+  --dkds-material-radius:var(--dkui-role-elevated-radius,initial);
 }
 body.dkds-modern-ui :where([data-dkds-material-role="popover"],.dkds-material-role-popover){
   --dkds-material-role:popover;
@@ -88,7 +96,9 @@ body.dkds-modern-ui :where([data-dkds-material-role="popover"],.dkds-material-ro
   --dkds-material-inner:var(--dkui-material-popover-inner-highlight,var(--dkui-inner-highlight));
   --dkds-material-edge:var(--dkui-material-popover-glass-edge,var(--dkui-glass-edge));
   --dkds-material-noise:var(--dkui-material-popover-noise-opacity,var(--dkui-material-noise-opacity));
-  --dkds-material-shadow:var(--dkui-shadow-float);
+  --dkds-material-shadow:var(--dkui-role-popover-shadow,var(--dkui-shadow-float));
+  --dkds-material-shadow-layer:var(--dkui-role-popover-shadow-layer,var(--dkds-material-shadow));
+  --dkds-material-radius:var(--dkui-role-popover-radius,initial);
 }
 body.dkds-modern-ui :where([data-dkds-material-role="control"],.dkds-material-role-control){
   --dkds-material-role:control;
@@ -106,6 +116,8 @@ body.dkds-modern-ui :where([data-dkds-material-role="control"],.dkds-material-ro
   --dkds-material-edge:var(--dkui-material-control-glass-edge,var(--dkui-glass-edge));
   --dkds-material-noise:var(--dkui-material-control-noise-opacity,var(--dkui-material-noise-opacity));
   --dkds-material-shadow:none;
+  --dkds-material-shadow-layer:var(--dkds-material-shadow);
+  --dkds-material-radius:initial;
 }
 body.dkds-modern-ui :where([data-dkds-material-role="floating"],.dkds-material-role-floating){
   --dkds-material-role:floating;
@@ -122,7 +134,9 @@ body.dkds-modern-ui :where([data-dkds-material-role="floating"],.dkds-material-r
   --dkds-material-inner:var(--dkui-material-floating-inner-highlight,var(--dkui-inner-highlight));
   --dkds-material-edge:var(--dkui-material-floating-glass-edge,var(--dkui-glass-edge));
   --dkds-material-noise:var(--dkui-material-floating-noise-opacity,var(--dkui-material-noise-opacity));
-  --dkds-material-shadow:var(--dkui-shadow-float);
+  --dkds-material-shadow:var(--dkui-role-floating-shadow,var(--dkui-shadow-float));
+  --dkds-material-shadow-layer:var(--dkui-role-floating-shadow-layer,var(--dkds-material-shadow));
+  --dkds-material-radius:var(--dkui-role-floating-radius,initial);
 }
 
 /* Semantic Material state overlays. Runtime surfaces opt in through

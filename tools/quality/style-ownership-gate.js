@@ -66,6 +66,15 @@ function semanticContextsOf(selector){
     variant:values(/data-dkds-component-variant\s*=\s*["']([^"']+)["']/g),
     layout:values(/data-dkds-(?:field|action)-layout\s*=\s*["']([^"']+)["']/g)
   };
+  // Opt-in TreeRow and Chrome depth/radius attributes are explicit layout
+  // contexts, not generic unscoped paint. A depth selector matches depth-only
+  // and depth+radius elements; a radius selector matches the mirror cases.
+  const tail=rightmostCompound(text);
+  if(/data-dkds-tree-row-appearance\s*=\s*["']true["']/.test(tail))rows.layout=['tree-themed'];
+  const chromeDepth=/data-dkds-component-depth\s*=\s*["']true["']|data-dkds-component-depth-states\s*~=/.test(tail),chromeRadius=/data-dkds-component-radius\s*=\s*["']true["']/.test(tail);
+  if(chromeDepth&&chromeRadius)rows.layout=['chrome-depth-radius'];
+  else if(chromeDepth)rows.layout=['chrome-depth','chrome-depth-radius'];
+  else if(chromeRadius)rows.layout=['chrome-radius','chrome-depth-radius'];
   if(!rows.component.length&&/(?:\.dkds-segmented-command-group|\.dkds-integrated-action-group|\.panel-header-actions|\.trend-header-actions|\.dkds-plot-view-actions|\.dkds-chart-actions|\.statusbar-command-cluster|\.toolbar-group|\.primary-activity-cluster|\.system-core-tools-group|\.dkds-mode-group|\.dkds-scientific-nav-tools|data-dkds-material-integrated\s*=\s*["']true["'])/.test(text))rows.component=['grouped'];
   let contexts=[{}];
   for(const axis of gateSemantics.CONTEXT_AXES){
@@ -109,15 +118,15 @@ const SEMANTIC_EXPECTATIONS=gateSemantics.EXPECTATIONS;
 
 function claimManagedSemanticSlots(registry){
   const wanted=new Map();
-  for(const row of SEMANTIC_EXPECTATIONS){const key=[row.identity,row.state,row.slot].join('\u0000');if(!wanted.has(key))wanted.set(key,[]);wanted.get(key).push(row);registry.expect({component:`semantic:${row.identity}`,slot:row.slot,kind:KINDS.FINAL_PROPERTY,state:row.state,context:row.context||gateSemantics.ANY_CONTEXT,platform:'all',scope:'semantic-managed',expectedOwner:row.owner});}
+  for(const row of SEMANTIC_EXPECTATIONS){const kind=row.kind||KINDS.FINAL_PROPERTY,key=[row.identity,row.state,kind,row.slot].join('\u0000');if(!wanted.has(key))wanted.set(key,[]);wanted.get(key).push(row);registry.expect({component:`semantic:${row.identity}`,slot:row.slot,kind,state:row.state,context:row.context||gateSemantics.ANY_CONTEXT,platform:'all',scope:'semantic-managed',expectedOwner:row.owner});}
   for(const file of style.collectCssFiles()){
     const fileRel=rel(file),text=fs.readFileSync(file,'utf8');
     for(const block of style.ruleBlocks(text))for(const raw of style.splitSelectorList(block.selector)){
       if(/::(?:before|after)\b/.test(raw))continue;
       const identities=targetIdentities(raw);if(!identities.length)continue;const state=stateOf(raw),selectorContexts=semanticContextsOf(raw);
-      for(const identity of identities)for(const [property,value] of block.declarations){if(property.startsWith('--'))continue;for(const slot of style.propertySlots(property)){
-        const specs=wanted.get([identity,state,slot].join('\u0000'))||[];
-        for(const spec of specs){if(!selectorContexts.some(context=>gateSemantics.matchesContext(context,spec.context)))continue;registry.claim({component:`semantic:${identity}`,slot,kind:KINDS.FINAL_PROPERTY,state,context:spec.context||gateSemantics.ANY_CONTEXT,platform:'all',scope:'semantic-managed',owner:fileRel,source:sourceAt(fileRel,block,raw,property,value)});}
+      for(const identity of identities)for(const [property,value] of block.declarations){const kind=kindOf(property);for(const slot of kind===KINDS.FINAL_PROPERTY?style.propertySlots(property):[property]){
+        const specs=wanted.get([identity,state,kind,slot].join('\u0000'))||[];
+        for(const spec of specs){if(!selectorContexts.some(context=>gateSemantics.matchesContext(context,spec.context)))continue;registry.claim({component:`semantic:${identity}`,slot,kind,state,context:spec.context||gateSemantics.ANY_CONTEXT,platform:'all',scope:'semantic-managed',owner:fileRel,source:sourceAt(fileRel,block,raw,property,value)});}
       }}
     }
   }

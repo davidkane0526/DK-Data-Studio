@@ -465,7 +465,7 @@ input.dkds-numeric-active{
  background:transparent;
  box-shadow:none
 }
-.dkds-tree-row.dkds-tree-row:has(>.dkds-list>.dkds-list-item.selected){
+.dkds-tree-row.dkds-tree-row:not([data-dkds-tree-row-appearance="true"]):has(>.dkds-list>.dkds-list-item.selected){
  background:color-mix(in srgb,var(--accent-primary,#3666bf) 18%,transparent);
  box-shadow:inset 3px 0 var(--accent-primary,#3666bf)
 }
@@ -493,7 +493,7 @@ input.dkds-numeric-active{
 [data-dkds-nav-rail="true"] .dkds-tree-leaves{
  background:color-mix(in srgb,var(--accent-primary,rgb(54 102 191)) 21%,var(--surface-primary,white))
 }
-[data-dkds-nav-rail="true"] .dkds-tree-row.dkds-tree-row:has(>.dkds-list>.dkds-list-item.selected){
+[data-dkds-nav-rail="true"] .dkds-tree-row.dkds-tree-row:not([data-dkds-tree-row-appearance="true"]):has(>.dkds-list>.dkds-list-item.selected){
  background:color-mix(in srgb,var(--accent-primary,rgb(54 102 191)) 36%,var(--surface-primary,white))
 }
 .dkds-grouped-columns{

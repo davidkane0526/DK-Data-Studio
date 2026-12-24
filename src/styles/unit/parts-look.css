@@ -11,7 +11,7 @@
  border-top:1px solid color-mix(in srgb,var(--divider-subtle) 55%,var(--border-strong));
  pointer-events:none
 }
-.dkds-tree-row .dkds-list-item.selected{
+.dkds-tree-row:not([data-dkds-tree-row-appearance="true"]) .dkds-list-item.selected{
  background:color-mix(in srgb,var(--accent-primary) 13%,var(--surface-primary))
 }
 .dkds-tree-row .dkds-list-item{
@@ -21,7 +21,7 @@
  border-color:transparent;
  box-shadow:none
 }
-.dkds-tree-row .dkds-list-item.selected{
+.dkds-tree-row:not([data-dkds-tree-row-appearance="true"]) .dkds-list-item.selected{
  background:color-mix(in srgb,var(--accent-primary) 13%,var(--surface-primary));
  border-color:transparent
 }

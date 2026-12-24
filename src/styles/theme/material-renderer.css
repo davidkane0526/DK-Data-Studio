@@ -19,7 +19,7 @@ body.dkds-modern-ui [data-dkds-material-recipe="thin-glass"]{
   background-color:color-mix(in srgb,var(--dkds-material-base,var(--dkui-surface-elevated)) var(--dkds-material-fill-opacity,var(--dkds-material-authored-opacity,var(--dkui-material-tint-opacity))),transparent);
   background-image:var(--dkds-material-theme-overlay,linear-gradient(transparent,transparent)),linear-gradient(145deg,color-mix(in srgb,var(--dkds-material-inner,var(--dkui-inner-highlight)) 42%,transparent),transparent 30%,transparent 72%,color-mix(in srgb,var(--dkds-material-specular,var(--dkui-specular-highlight)) 24%,transparent));
   border-color:var(--dkds-material-border,var(--dkui-divider));
-  box-shadow:inset 0 1px 0 color-mix(in srgb,var(--dkds-material-inner,var(--dkui-inner-highlight)) 48%,transparent),var(--dkds-material-shadow,var(--dkui-shadow-1));
+  box-shadow:inset 0 1px 0 color-mix(in srgb,var(--dkds-material-inner,var(--dkui-inner-highlight)) 48%,transparent),var(--dkds-material-shadow-layer,var(--dkds-material-shadow,var(--dkui-shadow-1)));
   filter:none;
 }
 body.dkds-modern-ui [data-dkds-material-recipe="soft-glass"]{
@@ -29,7 +29,7 @@ body.dkds-modern-ui [data-dkds-material-recipe="soft-glass"]{
   background-image:var(--dkds-material-theme-overlay,linear-gradient(transparent,transparent)),radial-gradient(circle at 1px 1px,color-mix(in srgb,var(--dkui-text) var(--dkds-material-noise,var(--dkui-material-noise-opacity)),transparent) .45px,transparent .55px);
   background-size:3px 3px;
   border-color:var(--dkds-material-border,var(--dkui-divider));
-  box-shadow:inset 0 1px 0 color-mix(in srgb,var(--dkds-material-inner,var(--dkui-inner-highlight)) 62%,transparent),var(--dkds-material-shadow,var(--dkui-shadow-1));
+  box-shadow:inset 0 1px 0 color-mix(in srgb,var(--dkds-material-inner,var(--dkui-inner-highlight)) 62%,transparent),var(--dkds-material-shadow-layer,var(--dkds-material-shadow,var(--dkui-shadow-1)));
 }
 body.dkds-modern-ui [data-dkds-material-recipe="liquid-glass"]{
   --dkds-optical-x:50%;--dkds-optical-y:18%;--dkds-optical-shift-x:0px;--dkds-optical-shift-y:0px;
@@ -40,7 +40,7 @@ body.dkds-modern-ui [data-dkds-material-recipe="liquid-glass"]{
   background-image:var(--dkds-material-theme-overlay,linear-gradient(transparent,transparent)),radial-gradient(circle at 1px 1px,color-mix(in srgb,var(--dkui-text) var(--dkds-material-noise,var(--dkui-material-noise-opacity)),transparent) .42px,transparent .55px);
   background-size:3px 3px;
   border-color:color-mix(in srgb,var(--dkds-material-border,var(--dkui-divider)) 82%,transparent);
-  box-shadow:inset 0 1px 0 color-mix(in srgb,var(--dkds-material-inner,var(--dkui-inner-highlight)) 66%,transparent),var(--dkds-material-shadow,var(--dkui-shadow-float));
+  box-shadow:inset 0 1px 0 color-mix(in srgb,var(--dkds-material-inner,var(--dkui-inner-highlight)) 66%,transparent),var(--dkds-material-shadow-layer,var(--dkds-material-shadow,var(--dkui-shadow-float)));
 }
 
 body.dkds-modern-ui .dkds-optical-position-anchor{position:relative}
@@ -100,29 +100,29 @@ body.dkds-modern-ui :where(
   .dkds-scientific-nav-tools.dkds-material-role-floating,
   #mainPlotTools.dkds-material-role-control,
   #mainLegendBar.dkds-material-role-control
-){border-width:1px;border-style:solid;border-radius:9px;overflow:hidden}
-body.dkds-modern-ui [data-dkds-component-identity="toolbarGroup"]:is(.dkds-material-role-surface,.dkds-material-role-floating){border-width:1px;border-style:solid;border-radius:var(--dkui-radius)}
-body.dkds-modern-ui .dkds-theme-panel.dkds-material-role-popover{border-width:1px;border-style:solid;border-radius:12px}
-body.dkds-modern-ui .range-action-menu.dkds-material-role-popover{border-width:1px;border-style:solid;border-radius:10px}
-body.dkds-modern-ui .command-menu.dkds-material-role-popover{border-radius:9px}
-body.dkds-modern-ui .dkds-context-menu.dkds-material-role-popover{border-radius:10px}
-body.dkds-modern-ui .dkds-portable-view.dkds-material-role-floating{border-radius:10px}
-body.dkds-modern-ui .dkds-portable-view:is(.dkds-material-role-surface,.dkds-material-role-sidebar):not(.is-floating):not(.is-global-floating){border-radius:8px}
-body.dkds-modern-ui .floating-panel:is(.dkds-material-role-floating,.dkds-material-role-elevated){border-radius:var(--ui-panel-radius)}
-body.dkds-modern-ui .floating-panel.dkds-material-role-popover{border-radius:var(--ui-panel-radius)}
-body.dkds-modern-ui .dkds-memory-panel.dkds-material-role-floating{border-width:1px;border-style:solid;border-radius:13px}
-body.dkds-modern-ui .dkds-floating-surface.dkds-material-role-floating{border-width:1px;border-style:solid;border-radius:var(--dkds-visual-radius)}
-body.dkds-modern-ui .dkds-surface.dkds-material-role-surface{border-radius:var(--dkds-visual-radius)}
+){border-width:1px;border-style:solid;border-radius:var(--dkds-material-radius,9px);overflow:hidden}
+body.dkds-modern-ui [data-dkds-component-identity="toolbarGroup"]:is(.dkds-material-role-surface,.dkds-material-role-floating){border-width:1px;border-style:solid;border-radius:var(--dkds-material-radius,var(--dkui-radius))}
+body.dkds-modern-ui .dkds-theme-panel.dkds-material-role-popover{border-width:1px;border-style:solid;border-radius:var(--dkds-material-radius,12px)}
+body.dkds-modern-ui .range-action-menu.dkds-material-role-popover{border-width:1px;border-style:solid;border-radius:var(--dkds-material-radius,10px)}
+body.dkds-modern-ui .command-menu.dkds-material-role-popover{border-radius:var(--dkds-material-radius,9px)}
+body.dkds-modern-ui .dkds-context-menu.dkds-material-role-popover{border-radius:var(--dkds-material-radius,10px)}
+body.dkds-modern-ui .dkds-portable-view.dkds-material-role-floating{border-radius:var(--dkds-material-radius,10px)}
+body.dkds-modern-ui .dkds-portable-view:is(.dkds-material-role-surface,.dkds-material-role-sidebar):not(.is-floating):not(.is-global-floating){border-radius:var(--dkds-material-radius,8px)}
+body.dkds-modern-ui .floating-panel:is(.dkds-material-role-floating,.dkds-material-role-elevated){border-radius:var(--dkds-material-radius,var(--ui-panel-radius))}
+body.dkds-modern-ui .floating-panel.dkds-material-role-popover{border-radius:var(--dkds-material-radius,var(--ui-panel-radius))}
+body.dkds-modern-ui .dkds-memory-panel.dkds-material-role-floating{border-width:1px;border-style:solid;border-radius:var(--dkds-material-radius,13px)}
+body.dkds-modern-ui .dkds-floating-surface.dkds-material-role-floating{border-width:1px;border-style:solid;border-radius:var(--dkds-material-radius,var(--dkds-visual-radius))}
+body.dkds-modern-ui .dkds-surface.dkds-material-role-surface{border-radius:var(--dkds-material-radius,var(--dkds-visual-radius))}
 body.dkds-modern-ui [data-dkds-surface-edge="none"]{border-width:0;outline:none;box-shadow:none}
-body.dkds-modern-ui .import-workbench.dkds-material-role-elevated{border-width:1px;border-style:solid;border-radius:12px}
-body.dkds-modern-ui :where(.dkds-dialog,.dkds-dialog-shell).dkds-material-role-elevated{border-radius:14px}
-body.dkds-modern-ui .dkds-settings-dialog.dkds-material-role-elevated{border-width:1px;border-style:solid;border-radius:12px}
-body.dkds-modern-ui :where(.dkds-tooltip,.hover-tip,.dkds-core-tooltip,.dkds-d3-chart-tooltip){border-width:1px;border-style:solid;border-radius:7px}
+body.dkds-modern-ui .import-workbench.dkds-material-role-elevated{border-width:1px;border-style:solid;border-radius:var(--dkds-material-radius,12px)}
+body.dkds-modern-ui :where(.dkds-dialog,.dkds-dialog-shell).dkds-material-role-elevated{border-radius:var(--dkds-material-radius,14px)}
+body.dkds-modern-ui .dkds-settings-dialog.dkds-material-role-elevated{border-width:1px;border-style:solid;border-radius:var(--dkds-material-radius,12px)}
+body.dkds-modern-ui :where(.dkds-tooltip,.hover-tip,.dkds-core-tooltip,.dkds-d3-chart-tooltip){border-width:1px;border-style:solid;border-radius:var(--dkds-material-radius,7px)}
 body.dkds-modern-ui :where(.plugin-manager-card,.plugin-manager-stat,.plugin-manager-toolbar-card){border-width:1px;border-style:solid}
-body.dkds-modern-ui .plugin-manager-card{border-radius:11px;border-color:color-mix(in srgb,var(--dkui-divider) 55%,transparent)}
-body.dkds-modern-ui :where(.plugin-manager-stat,.plugin-manager-toolbar-card){border-radius:10px}
+body.dkds-modern-ui .plugin-manager-card{border-radius:var(--dkds-material-radius,11px);border-color:var(--dkui-role-surface-border,color-mix(in srgb,var(--dkui-divider) 55%,transparent))}
+body.dkds-modern-ui :where(.plugin-manager-stat,.plugin-manager-toolbar-card){border-radius:var(--dkds-material-radius,10px)}
 body.dkds-modern-ui :where(.analysis-control-card,.analysis-large-plot,.analysis-table-wrap,.dkds-analysis-prime-panel){
-  border-width:1px;border-style:solid;border-radius:9px;
+  border-width:1px;border-style:solid;border-radius:var(--dkds-material-radius,9px);
 }
 
 /* Header-owned command wrappers are transparent composition only. */

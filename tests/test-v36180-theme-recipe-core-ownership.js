@@ -39,10 +39,10 @@ for(const recipe of ['thin-glass','soft-glass','liquid-glass']){
 const componentAppearance=read('src/styles/theme/component-appearance.css');
 assert(renderer.includes('Popover surfaces own the optical material')&&componentAppearance.includes('[data-dkds-component-identity="menuItem"]'),'Popover Material Renderer must leave menu-row paint to canonical Component Appearance instead of class-based opaque-action exceptions.');
 assert(componentAppearance.includes(':where([data-dkds-material-recipe="thin-glass"],[data-dkds-material-recipe="soft-glass"],[data-dkds-material-recipe="liquid-glass"]) [data-dkds-component-identity="field"]'),'Glass field appearance must remain recipe-aware while Component Appearance is the sole field-paint owner.');
-assert(componentAppearance.includes('[data-dkds-component-identity="field"]{box-sizing:border-box')&&componentAppearance.includes('box-shadow:none'),'Canonical field appearance must suppress legacy recessed paint.');
+assert(componentAppearance.includes('[data-dkds-component-identity="field"]{box-sizing:border-box')&&componentAppearance.includes('box-shadow:var(--dkui-component-field-shadow,none)'),'Canonical field appearance must consume theme depth without reintroducing legacy recessed paint.');
 
 const integrated=read('src/styles/theme/integrated-command-chrome.css');
-assert(renderer.includes('.dkds-integrated-action-group.dkds-material-role-control')&&renderer.includes('border-radius:9px'),'Material Renderer must own the standalone integrated command shell.');
+assert(renderer.includes('.dkds-integrated-action-group.dkds-material-role-control')&&renderer.includes('border-radius:var(--dkds-material-radius,9px)'),'Material Renderer must own the standalone integrated command shell.');
 assert(componentAppearance.includes('[data-dkds-component-identity="toolbarAction"]'),'Component Appearance must remain the sole integrated action-paint owner.');
 assert(!integrated.includes('background:var(--dkds-material-base,var(--dkui-control-bg));')&&!integrated.includes('var(--dkui-accent) var(--dkds-material-tint'),'Integrated-command Theme CSS must not re-own semantic Material fill or misuse fill opacity as accent tint.');
 

@@ -34,8 +34,10 @@
     ['menuItem','hover',['background','border-top-color','border-right-color','border-bottom-color','border-left-color','box-shadow']],
     ['menuItem','selected',['background','color','border-top-color','border-right-color','border-bottom-color','border-left-color','box-shadow']],
     ['field','base',['background','color','border-top','border-right','border-bottom','border-left','border-top-left-radius','border-top-right-radius','border-bottom-right-radius','border-bottom-left-radius','box-shadow']],
-    ['field','hover',['background','border-top-color','border-right-color','border-bottom-color','border-left-color']],
-    ['field','focus-visible',['background','color','border-top-color','border-right-color','border-bottom-color','border-left-color','box-shadow','outline']],
+    ['field','hover',['background','border-top-color','border-right-color','border-bottom-color','border-left-color','box-shadow']],
+    ['field','pressed',['background','color','border-top-color','border-right-color','border-bottom-color','border-left-color','box-shadow']],
+    ['field','selected',['background','color','border-top-color','border-right-color','border-bottom-color','border-left-color','box-shadow']],
+    ['field','focus-visible',['background','color','border-top-color','border-right-color','border-bottom-color','border-left-color','box-shadow','outline','outline-offset']],
     ['panelHeader','base',['background-color','border-bottom','color','box-shadow']],
     ['inspectorHeader','base',['background-color','border-bottom','color','box-shadow']],
     ['toolbarAction','pressed',['background','color','border-top-color','border-right-color','border-bottom-color','border-left-color','box-shadow']],
@@ -43,15 +45,28 @@
     ['toolbarAction','focus-visible',['outline','outline-offset']],
     ['tab','pressed',['background','color','border-top-color','border-right-color','border-bottom-color','border-left-color','box-shadow']],
     ['menuItem','pressed',['background','color','border-top-color','border-right-color','border-bottom-color','border-left-color','box-shadow']],
-    ['chip','base',['background','color','border-top','border-right','border-bottom','border-left','border-top-left-radius','border-top-right-radius','border-bottom-right-radius','border-bottom-left-radius']],
-    ['chip','hover',['background','border-top-color','border-right-color','border-bottom-color','border-left-color']],
-    ['chip','pressed',['background','color','border-top-color','border-right-color','border-bottom-color','border-left-color']],
-    ['chip','selected',['background','color','border-top-color','border-right-color','border-bottom-color','border-left-color']],
+    ['chip','base',['background','color','border-top','border-right','border-bottom','border-left','border-top-left-radius','border-top-right-radius','border-bottom-right-radius','border-bottom-left-radius','box-shadow']],
+    ['chip','hover',['background','border-top-color','border-right-color','border-bottom-color','border-left-color','box-shadow']],
+    ['chip','pressed',['background','color','border-top-color','border-right-color','border-bottom-color','border-left-color','box-shadow']],
+    ['chip','selected',['background','color','border-top-color','border-right-color','border-bottom-color','border-left-color','box-shadow']],
     ['toolbarGroup','base',['background','color','border-top','border-right','border-bottom','border-left','box-shadow']],
+    ['chip','focus-visible',['outline','outline-offset']],
     ['statusBar','base',['color']],
-    ['floatingChrome','base',['color','box-shadow']]
+    ['statusBar','focus-visible',['outline','outline-offset']],
+    ['floatingChrome','base',['color','box-shadow']],
+    ['floatingChrome','focus-visible',['outline','outline-offset']]
   ]);
   const CONTEXT_ROWS=Object.freeze([
+    ['statusBar','base','layout=chrome-depth',['box-shadow']],
+    ['statusBar','base','layout=chrome-depth-radius',['box-shadow','border-top-left-radius','border-top-right-radius','border-bottom-left-radius','border-bottom-right-radius']],
+    ['statusBar','base','layout=chrome-radius',['border-top-left-radius','border-top-right-radius','border-bottom-left-radius','border-bottom-right-radius']],
+    ['floatingChrome','base','layout=chrome-radius',['border-top-left-radius','border-top-right-radius','border-bottom-left-radius','border-bottom-right-radius']],
+    ['floatingChrome','base','layout=chrome-depth-radius',['border-top-left-radius','border-top-right-radius','border-bottom-left-radius','border-bottom-right-radius']],
+    ['treeRow','base','layout=tree-themed',['background','color','outline','outline-offset','border-top-left-radius','border-top-right-radius','border-bottom-right-radius','border-bottom-left-radius','box-shadow']],
+    ['treeRow','hover','layout=tree-themed',['background','outline-color','box-shadow']],
+    ['treeRow','pressed','layout=tree-themed',['background','color','outline-color','box-shadow','border-top-left-radius','border-top-right-radius','border-bottom-right-radius','border-bottom-left-radius']],
+    ['treeRow','selected','layout=tree-themed',['background','color','outline-color','box-shadow','border-top-left-radius','border-top-right-radius','border-bottom-right-radius','border-bottom-left-radius']],
+    ['treeRow','focus-visible','layout=tree-themed',['outline','outline-offset']],
     ['toolbarAction','base','component=grouped',['border-top-left-radius','border-top-right-radius','border-bottom-right-radius','border-bottom-left-radius','box-shadow']],
     ['toolbarAction','focus-visible','component=grouped',['outline','box-shadow']],
 
@@ -60,17 +75,20 @@
     // intentionally flattened into the surrounding command chrome.
     ['field','base','layout=integrated',['background','border-top-color','border-right-color','border-bottom-color','border-left-color','border-top-left-radius','border-top-right-radius','border-bottom-right-radius','border-bottom-left-radius','box-shadow']],
     ['field','hover','layout=integrated',['background','border-top-color','border-right-color','border-bottom-color','border-left-color','box-shadow']],
-    ['field','focus-visible','layout=integrated',['background','border-top-color','border-right-color','border-bottom-color','border-left-color','box-shadow']],
+    ['field','pressed','layout=integrated',['background','border-top-color','border-right-color','border-bottom-color','border-left-color','box-shadow']],
+    ['field','selected','layout=integrated',['background','border-top-color','border-right-color','border-bottom-color','border-left-color','box-shadow']],
+    ['field','focus-visible','layout=integrated',['background','border-top-color','border-right-color','border-bottom-color','border-left-color','box-shadow','outline-offset']],
 
-    // Chip variants directly own final properties (unlike ToolbarAction
-    // variants, which only specialize configuration tokens consumed by the
-    // generic final-property rule). These are therefore safe canonical
-    // context expectations.
-    ['chip','base','variant=success',['background','color']],
-    ['chip','base','variant=warning',['background','color']],
-    ['chip','base','variant=danger',['background','color']],
-    ['chip','base','variant=info',['background','color']],
-    ['chip','base','variant=quiet',['background','color','border-top-color','border-right-color','border-bottom-color','border-left-color','box-shadow']],
+    // Chip variants specialize configuration tokens; the canonical Chip
+    // base and state selectors own all final properties. Count both layers
+    // separately rather than requiring duplicate variant final paint.
+    ['chip','base','variant=active',["--dkds-ca-chip-surface","--dkds-ca-chip-surface-hover","--dkds-ca-chip-surface-active","--dkds-ca-chip-surface-selected","--dkds-ca-chip-text","--dkds-ca-chip-text-active","--dkds-ca-chip-text-selected","--dkds-ca-chip-border","--dkds-ca-chip-border-hover","--dkds-ca-chip-border-active","--dkds-ca-chip-indicator","--dkds-ca-chip-shadow","--dkds-ca-chip-shadow-hover","--dkds-ca-chip-shadow-active","--dkds-ca-chip-shadow-selected","--dkds-ca-chip-radius"],'src/styles/theme/component-appearance.css','configuration-token'],
+    ['chip','base','variant=selected',["--dkds-ca-chip-surface","--dkds-ca-chip-surface-hover","--dkds-ca-chip-surface-active","--dkds-ca-chip-surface-selected","--dkds-ca-chip-text","--dkds-ca-chip-text-active","--dkds-ca-chip-text-selected","--dkds-ca-chip-border","--dkds-ca-chip-border-hover","--dkds-ca-chip-border-active","--dkds-ca-chip-indicator","--dkds-ca-chip-shadow","--dkds-ca-chip-shadow-hover","--dkds-ca-chip-shadow-active","--dkds-ca-chip-shadow-selected","--dkds-ca-chip-radius"],'src/styles/theme/component-appearance.css','configuration-token'],
+    ['chip','base','variant=quiet',["--dkds-ca-chip-surface","--dkds-ca-chip-surface-hover","--dkds-ca-chip-surface-active","--dkds-ca-chip-surface-selected","--dkds-ca-chip-text","--dkds-ca-chip-text-active","--dkds-ca-chip-text-selected","--dkds-ca-chip-border","--dkds-ca-chip-border-hover","--dkds-ca-chip-border-active","--dkds-ca-chip-indicator","--dkds-ca-chip-shadow","--dkds-ca-chip-shadow-hover","--dkds-ca-chip-shadow-active","--dkds-ca-chip-shadow-selected","--dkds-ca-chip-radius"],'src/styles/theme/component-appearance.css','configuration-token'],
+    ['chip','base','variant=success',["--dkds-ca-chip-surface","--dkds-ca-chip-surface-hover","--dkds-ca-chip-surface-active","--dkds-ca-chip-surface-selected","--dkds-ca-chip-text","--dkds-ca-chip-text-active","--dkds-ca-chip-text-selected","--dkds-ca-chip-border","--dkds-ca-chip-border-hover","--dkds-ca-chip-border-active","--dkds-ca-chip-indicator","--dkds-ca-chip-shadow","--dkds-ca-chip-shadow-hover","--dkds-ca-chip-shadow-active","--dkds-ca-chip-shadow-selected","--dkds-ca-chip-radius"],'src/styles/theme/component-appearance.css','configuration-token'],
+    ['chip','base','variant=warning',["--dkds-ca-chip-surface","--dkds-ca-chip-surface-hover","--dkds-ca-chip-surface-active","--dkds-ca-chip-surface-selected","--dkds-ca-chip-text","--dkds-ca-chip-text-active","--dkds-ca-chip-text-selected","--dkds-ca-chip-border","--dkds-ca-chip-border-hover","--dkds-ca-chip-border-active","--dkds-ca-chip-indicator","--dkds-ca-chip-shadow","--dkds-ca-chip-shadow-hover","--dkds-ca-chip-shadow-active","--dkds-ca-chip-shadow-selected","--dkds-ca-chip-radius"],'src/styles/theme/component-appearance.css','configuration-token'],
+    ['chip','base','variant=danger',["--dkds-ca-chip-surface","--dkds-ca-chip-surface-hover","--dkds-ca-chip-surface-active","--dkds-ca-chip-surface-selected","--dkds-ca-chip-text","--dkds-ca-chip-text-active","--dkds-ca-chip-text-selected","--dkds-ca-chip-border","--dkds-ca-chip-border-hover","--dkds-ca-chip-border-active","--dkds-ca-chip-indicator","--dkds-ca-chip-shadow","--dkds-ca-chip-shadow-hover","--dkds-ca-chip-shadow-active","--dkds-ca-chip-shadow-selected","--dkds-ca-chip-radius"],'src/styles/theme/component-appearance.css','configuration-token'],
+    ['chip','base','variant=info',["--dkds-ca-chip-surface","--dkds-ca-chip-surface-hover","--dkds-ca-chip-surface-active","--dkds-ca-chip-surface-selected","--dkds-ca-chip-text","--dkds-ca-chip-text-active","--dkds-ca-chip-text-selected","--dkds-ca-chip-border","--dkds-ca-chip-border-hover","--dkds-ca-chip-border-active","--dkds-ca-chip-indicator","--dkds-ca-chip-shadow","--dkds-ca-chip-shadow-hover","--dkds-ca-chip-shadow-active","--dkds-ca-chip-shadow-selected","--dkds-ca-chip-radius"],'src/styles/theme/component-appearance.css','configuration-token'],
 
     // Glass recipes directly repaint Field final properties. The static Gate
     // expands :where(recipe A, B, C) into three semantic contexts so each live
@@ -96,15 +114,15 @@
   ]);
   const EXPECTATIONS=Object.freeze([
     ...ROWS.flatMap(([identity,state,slots])=>slots.map(slot=>Object.freeze({identity,state,slot,context:ANY_CONTEXT,owner:'src/styles/theme/component-appearance.css'}))),
-    ...CONTEXT_ROWS.flatMap(([identity,state,context,slots,owner='src/styles/theme/component-appearance.css'])=>slots.map(slot=>Object.freeze({identity,state,slot,context:normalizeContext(context),owner})))
+    ...CONTEXT_ROWS.flatMap(([identity,state,context,slots,owner='src/styles/theme/component-appearance.css',kind='final-property'])=>slots.map(slot=>Object.freeze({identity,state,slot,context:normalizeContext(context),owner,kind})))
   ]);
   function statesForElement(el){
     const states=['base'];if(!el?.matches)return Object.freeze(states);
     const matches=selector=>{try{return !!el.matches(selector);}catch{return false;}};
     if(matches(':disabled,[aria-disabled="true"],.disabled'))states.push('disabled');
-    if(matches('.selected,[aria-selected="true"],[aria-checked="true"]'))states.push('selected');
-    if(matches('.active,[aria-pressed="true"],[data-state="active"],[data-selected="true"]'))states.push('pressed');
-    if(matches(':focus-visible'))states.push('focus-visible');
+    if(matches('.selected,[aria-selected="true"],[aria-checked="true"]')||matches('.dkds-tree-row:has(>.dkds-list>.dkds-list-item:is(.selected,[aria-selected="true"],[aria-checked="true"]))'))states.push('selected');
+    if(matches('.active,[aria-pressed="true"],[data-state="active"],[data-selected="true"]')||matches('.dkds-tree-row:has(>.dkds-list>.dkds-list-item:is(.active,[aria-pressed="true"],[data-state="active"],[data-selected="true"]))'))states.push('pressed');
+    if(matches(':focus-visible')||matches('.dkds-tree-row:has(>.dkds-list>.dkds-list-item:focus-visible)'))states.push('focus-visible');
     if(matches(':hover'))states.push('hover');
     return Object.freeze([...new Set(states)]);
   }
@@ -116,7 +134,8 @@
     const role=clean(Semantic?.nearestMaterialRole?.(el)||el.dataset?.dkdsComponentMaterialRole||el.dataset?.dkdsMaterialRole);
     const resolved=Semantic?.resolveComponent?.(el),variant=clean(Appearance?.variantOf?.(resolved?.target||el,resolved?.id||'')||el.dataset?.dkdsComponentVariant);
     const recipeTarget=el.closest?.('[data-dkds-material-recipe]'),recipe=clean(recipeTarget?.dataset?.dkdsMaterialRecipe);
-    const layout=clean(el.dataset?.dkdsFieldLayout||el.dataset?.dkdsActionLayout);
+    const depthStates=String(el.dataset?.dkdsComponentDepthStates||'').split(/\s+/),chromeDepth=el.dataset?.dkdsComponentDepth==='true'||statesForElement(el).some(state=>depthStates.includes(state==='pressed'?'active':state)),chromeRadius=el.dataset?.dkdsComponentRadius==='true';
+    const layout=clean(el.dataset?.dkdsTreeRowAppearance==='true'?'tree-themed':chromeDepth&&chromeRadius?'chrome-depth-radius':chromeDepth?'chrome-depth':chromeRadius?'chrome-radius':el.dataset?.dkdsFieldLayout||el.dataset?.dkdsActionLayout);
     return normalizeContext({component,material,role,recipe,variant,layout});
   }
   function expectedFor(identity,states=['base'],context=ANY_CONTEXT){const stateSet=new Set((Array.isArray(states)?states:[states]).map(clean).filter(Boolean));return Object.freeze(EXPECTATIONS.filter(row=>row.identity===clean(identity)&&stateSet.has(row.state)&&matchesContext(context,row.context)));}

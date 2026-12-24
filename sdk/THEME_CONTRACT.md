@@ -18,7 +18,7 @@ A new Theme package declares only the current runtime contract:
 }
 ```
 
-Theme packages target the host's exact current Theme Contract **3.10.0**. There is no Theme semver range, compatibility negotiation, downgrade path, or capability-probing bridge for older contracts. A non-current package is rejected before activation. Theme plugins still may not ship arbitrary Core-targeting CSS, choose application selectors, mutate Core DOM, own layout, or provide pseudo-elements/keyframes/filter strings. Theme 3.10 does allow bounded literal shadow/radius depth slots, which Core validates and paints.
+Theme packages target the host's exact current Theme Contract **3.10.0**. There is no Theme semver range, downgrade path, or historical contract-version negotiation. Early 3.10 hosts may lack additive optional fields; external providers can query `ctx.ui.theme.supports?.('contract.appearance.role-depth') === true` and `ctx.ui.theme.supports?.('contract.appearance.components.treeRow') === true` before including those fields. The base profile must still validate on exact 3.10; unknown fields are rejected, not silently ignored. A non-current package is rejected before activation. Theme plugins still may not ship arbitrary Core-targeting CSS, choose application selectors, mutate Core DOM, own layout, or provide pseudo-elements/keyframes/filter strings. Theme 3.10 does allow bounded literal shadow/radius depth slots, which Core validates and paints.
 
 ## Ownership model
 
@@ -53,7 +53,7 @@ floating
 
 `floating` means a temporary surface that is physically over content. Persistent inspectors, docks, workspaces and pages are not floating merely because they are visually separate.
 
-**Role-specific appearance** stays bounded to `surface / border / text`. Core chooses the role and recipe.
+**Role-specific appearance** always supports `surface / border / text`. On hosts advertising `contract.appearance.role-depth`, the independent roles `chrome`, `sidebar`, `surface`, `elevated`, `popover`, and `floating` additionally accept optional bounded literal `shadow` and logical `radius`. The `control` role continues to leave depth to the semantic control. Core chooses which role and recipe paint; only existing radius-owning cards, panels and material surfaces consume role radius, retaining their previous radius when absent. The recipe composes one shadow layer (with its existing glass optical highlight); nested content and edge-less surfaces cannot introduce a second outer shadow.
 
 ## 3. Component Appearance
 
@@ -70,7 +70,10 @@ chip
 statusBar
 floatingChrome
 field
+treeRow
 ```
+
+`treeRow` is optional: only a profile that declares `appearance.components.treeRow` style slots opts into TreeRow paint. Existing themes retain the legacy tree appearance. A row is the existing SDK TreeView layout wrapper, with state forwarded from its direct list item; the inline Run/View/More actions retain their own ToolbarAction paint. `surface`, hover/active/selected surface, `text`, border, radius, shadow and indicator slots apply without modifying indentation, row height, hit targets, drag or keyboard navigation. The row edge uses an in-bounds outline (not a layout-changing border); child list content is transparent. Selected/active/quiet variants and component/material contexts are supported.
 
 Supported base fields are:
 
@@ -114,6 +117,8 @@ radius
 Material profiles may declare `contexts` and per-role `contexts`, while recipe policy may declare `recipes.contexts`. Core resolves the final composition in this order and projects one final set of CSS variables. Themes never select DOM locations themselves. This allows, for example, an expressive Aurora `toolbarAction` to use different depth when grouped on chrome versus grouped on a floating Material, and allows Thin Glass to use different optics for a compact popover versus a near-fullscreen `workspace-modal`.
 
 Literal shadow slots are validated and do not accept dynamic/executable CSS functions such as `url()`, `var()`, `calc()`, `env()`, `attr()` or `expression()`.
+
+For the existing dark filled/active/selected ToolbarAction and Tab controls, Core preserves an explicitly authored literal text color when its contrast against the resolved literal state fill (including conservative alpha/role composition) is at least 4.5:1. Otherwise it chooses the higher-contrast black or white fallback. Missing or unresolvable authored colors retain the historical white fallback. No additional Theme access or geometry is introduced.
 
 ## 4.1 Integrated floating chrome hard rule
 

@@ -15,6 +15,7 @@
     Object.freeze({id:'toolbarGroup',label:'Toolbar Group',expectedRole:'',priority:60,selector:'.toolbar-group,.system-core-tools-group,.dkds-toolbar,.dkds-action-row'}),
     // Overflow storage keeps the original toolbar controls; Core ContextMenu owns the visible menu items.
     Object.freeze({id:'menuItem',label:'Menu Item',expectedRole:'',priority:75,selector:'.plugin-menu-item,[role="menuitem"],[role="option"],.menu-item,.command-menu:not(.context-overflow-menu)>button,.dkds-context-item,button.dkds-list-item,.dkds-list-item[role="menuitem"],.dkds-list-item[role="option"],.dkds-plot-legend-item,.dkds-legend-item,.main-legend-chip,.trend-legend-chip'}),
+    Object.freeze({id:'treeRow',label:'Tree Row',expectedRole:'',priority:76,selector:'.dkds-tree-row'}),
     Object.freeze({id:'chip',label:'Chip / Tag',expectedRole:'',priority:40,selector:'.dkds-chip,.plugin-capability-chip,.plugin-status-badge,.plugin-type-badge,.plugin-role-badge,.plugin-owned-badge,.dkds-summary-chip'}),
     Object.freeze({id:'statusBar',label:'Status Bar',expectedRole:'chrome',priority:100,selector:'#statusBar.statusbar,.statusbar'}),
     Object.freeze({id:'floatingChrome',label:'Floating Chrome',expectedRole:'floating',priority:30,selector:'.dkds-scientific-nav-tools,[data-dkds-floating-chrome]'}),
@@ -53,8 +54,8 @@
   function stateOf(el){
     if(!el)return 'idle';
     if(matches(el,':disabled,[aria-disabled="true"],.disabled'))return 'disabled';
-    if(matches(el,'.selected,[aria-selected="true"],[aria-checked="true"]'))return 'selected';
-    if(matches(el,'.active,[aria-pressed="true"],[data-state="active"],[data-selected="true"]'))return 'active';
+    if(matches(el,'.selected,[aria-selected="true"],[aria-checked="true"]')||matches(el,'.dkds-tree-row:has(>.dkds-list>.dkds-list-item:is(.selected,[aria-selected="true"],[aria-checked="true"]))'))return 'selected';
+    if(matches(el,'.active,[aria-pressed="true"],[data-state="active"],[data-selected="true"]')||matches(el,'.dkds-tree-row:has(>.dkds-list>.dkds-list-item:is(.active,[aria-pressed="true"],[data-state="active"],[data-selected="true"]))'))return 'active';
     try{if(el.matches(':hover'))return 'hover';}catch{}
     return 'idle';
   }

@@ -19,8 +19,9 @@
   ]);
   const MOTION_KEYS=Object.freeze(['motionFast','motionNormal','motionSlow','easeStandard','easeEmphasized','hoverLift','pressScale']);
   const MATERIAL_KEYS=Object.freeze(['materialBlur','materialBlurStrong','materialSaturation','materialTintOpacity','specularHighlight','innerHighlight','glassEdge','materialNoiseOpacity']);
-  const ROLE_APPEARANCE_KEYS=Object.freeze(['surface','border','text']);
-  const COMPONENT_APPEARANCE_COMPONENTS=Object.freeze(['tab','toolbarAction','toolbarGroup','panelHeader','inspectorHeader','menuItem','chip','statusBar','floatingChrome','field']);
+  const ROLE_APPEARANCE_KEYS=Object.freeze(['surface','border','text','shadow','radius']);
+  const ROLE_DEPTH_ROLES=Object.freeze(MATERIAL_ROLES.filter(role=>role!=='control'));
+  const COMPONENT_APPEARANCE_COMPONENTS=Object.freeze(['tab','toolbarAction','toolbarGroup','panelHeader','inspectorHeader','menuItem','chip','statusBar','floatingChrome','field','treeRow']);
   const COMPONENT_APPEARANCE_COLOR_KEYS=Object.freeze(['surface','surfaceHover','surfaceActive','surfaceSelected','text','textSoft','textActive','textSelected','border','borderHover','borderActive','indicator']);
   const COMPONENT_APPEARANCE_DEPTH_KEYS=Object.freeze(['shadow','shadowHover','shadowActive','shadowSelected','radius']);
   const COMPONENT_APPEARANCE_KEYS=Object.freeze([...COMPONENT_APPEARANCE_COLOR_KEYS,...COMPONENT_APPEARANCE_DEPTH_KEYS]);
@@ -35,7 +36,8 @@
     chip:Object.freeze(['selected','active','quiet','info','success','warning','danger']),
     statusBar:Object.freeze(['quiet']),
     floatingChrome:Object.freeze(['active','quiet']),
-    field:Object.freeze(['active','quiet'])
+    field:Object.freeze(['active','quiet']),
+    treeRow:Object.freeze(['active','selected','quiet'])
   });
   const EFFECT_KEYS=Object.freeze(['headerGradientStart','headerGradientEnd','accentGlow','edgeGlow','ambientTint','glowIntensity','glowRadius','gradientDirection']);
   const SCIENTIFIC_KEYS=Object.freeze(['seriesPalette','mode']);
@@ -160,7 +162,7 @@
     const roles={};
     if(obj.roles!==undefined){
       const roleObj=object(obj.roles,`${path}.roles`);rejectUnknown(roleObj,new Set(MATERIAL_ROLES),`${path}.roles`);
-      for(const role of MATERIAL_ROLES){if(roleObj[role]===undefined)continue;const row=object(roleObj[role],`${path}.roles.${role}`);rejectUnknown(row,new Set(ROLE_APPEARANCE_KEYS),`${path}.roles.${role}`);const out={};for(const key of ROLE_APPEARANCE_KEYS)if(row[key]!==undefined)out[key]=parseColor(row[key],`${path}.roles.${role}.${key}`);roles[role]=Object.freeze(out);}
+      for(const role of MATERIAL_ROLES){if(roleObj[role]===undefined)continue;const row=object(roleObj[role],`${path}.roles.${role}`);rejectUnknown(row,new Set(ROLE_APPEARANCE_KEYS),`${path}.roles.${role}`);const out={};for(const key of ROLE_APPEARANCE_KEYS)if(row[key]!==undefined){const p=`${path}.roles.${role}.${key}`;if((key==='shadow'||key==='radius')&&!ROLE_DEPTH_ROLES.includes(role))fail('depth belongs to independent material roles, not control component paint',p);out[key]=key==='shadow'?parseShadow(row[key],p):key==='radius'?parseLength(row[key],p,{min:0,max:64}):parseColor(row[key],p);}roles[role]=Object.freeze(out);}
     }
     const components={};
     if(obj.components!==undefined){
@@ -263,7 +265,7 @@
     if(!key.startsWith('contract.'))return false;
     const scoped=key.slice('contract.'.length);
     if(TOKEN_KEYS.includes(scoped))return true;
-    if(['theme','theme.profile','theme.settings','material.recipes','motion','material','material.roles','modes.tokens','modes.motion','modes.material','platform.logical-units','platform.native-projection','theme.coverage','theme.render-coverage','theme.style-audit','appearance.roles','appearance.components','appearance.variants','appearance.component-contexts','appearance.material-role-composition','material.contexts','material.context-recipes','effects','effects.controlled','scientific','scientific.seriesPalette','scientific.precedence'].includes(scoped))return true;
+    if(['theme','theme.profile','theme.settings','material.recipes','motion','material','material.roles','modes.tokens','modes.motion','modes.material','platform.logical-units','platform.native-projection','theme.coverage','theme.render-coverage','theme.style-audit','appearance.roles','appearance.role-depth','appearance.components','appearance.variants','appearance.component-contexts','appearance.material-role-composition','material.contexts','material.context-recipes','effects','effects.controlled','scientific','scientific.seriesPalette','scientific.precedence'].includes(scoped))return true;
     if(scoped.startsWith('material.roles.'))return MATERIAL_ROLES.includes(scoped.slice('material.roles.'.length));
     if(scoped.startsWith('appearance.roles.'))return MATERIAL_ROLES.includes(scoped.slice('appearance.roles.'.length));
     if(scoped.startsWith('appearance.components.'))return COMPONENT_APPEARANCE_COMPONENTS.includes(scoped.slice('appearance.components.'.length).split('.')[0]);
@@ -293,5 +295,5 @@
     const add=source=>{if(!source)return;for(const key of COMPONENT_APPEARANCE_KEYS)if(source[key]!==undefined)out[key]=source[key];};
     add(row);add(row.roles?.[role]);if(variant){add(row.variants?.[variant]);add(row.roles?.[role]?.variants?.[variant]);}add(row.contexts?.[context]);if(variant)add(row.contexts?.[context]?.variants?.[variant]);add(row.roles?.[role]?.contexts?.[context]);if(variant)add(row.roles?.[role]?.contexts?.[context]?.variants?.[variant]);return Object.freeze(out);
   }
-  return Object.freeze({version:VERSION,appearanceKeys:()=>APPEARANCE_KEYS.slice(),roleAppearanceKeys:()=>ROLE_APPEARANCE_KEYS.slice(),componentAppearanceKeys:()=>COMPONENT_APPEARANCE_KEYS.slice(),componentAppearanceComponents:()=>COMPONENT_APPEARANCE_COMPONENTS.slice(),componentVariants:()=>COMPONENT_VARIANTS.slice(),componentVariantMap:()=>Object.freeze(Object.fromEntries(Object.entries(COMPONENT_VARIANT_MAP).map(([k,v])=>[k,v.slice()]))),effectKeys:()=>EFFECT_KEYS.slice(),scientificKeys:()=>SCIENTIFIC_KEYS.slice(),motionKeys:()=>MOTION_KEYS.slice(),materialKeys:()=>MATERIAL_KEYS.slice(),tokenKeys:()=>TOKEN_KEYS.slice(),materialRoles:()=>MATERIAL_ROLES.slice(),materialRecipes:()=>MATERIAL_RECIPES.slice(),materialContexts:()=>MATERIAL_CONTEXTS.slice(),componentContexts:()=>COMPONENT_CONTEXTS.slice(),parseToken,validateProfile,resolveProfile,projectMaterial,resolveMaterialContext,resolveComponentAppearance,supports,platformUnits:Object.freeze({length:'logical-unit: web 1 unit = 1 CSS px; Android 1 unit = 1 dp before native blur/material projection',duration:'milliseconds',opacity:'0..1 canonical',saturation:'multiplier 0..3',scale:'unitless 0.8..1.2'})});
+  return Object.freeze({version:VERSION,appearanceKeys:()=>APPEARANCE_KEYS.slice(),roleAppearanceKeys:()=>ROLE_APPEARANCE_KEYS.slice(),roleDepthRoles:()=>ROLE_DEPTH_ROLES.slice(),componentAppearanceKeys:()=>COMPONENT_APPEARANCE_KEYS.slice(),componentAppearanceComponents:()=>COMPONENT_APPEARANCE_COMPONENTS.slice(),componentVariants:()=>COMPONENT_VARIANTS.slice(),componentVariantMap:()=>Object.freeze(Object.fromEntries(Object.entries(COMPONENT_VARIANT_MAP).map(([k,v])=>[k,v.slice()]))),effectKeys:()=>EFFECT_KEYS.slice(),scientificKeys:()=>SCIENTIFIC_KEYS.slice(),motionKeys:()=>MOTION_KEYS.slice(),materialKeys:()=>MATERIAL_KEYS.slice(),tokenKeys:()=>TOKEN_KEYS.slice(),materialRoles:()=>MATERIAL_ROLES.slice(),materialRecipes:()=>MATERIAL_RECIPES.slice(),materialContexts:()=>MATERIAL_CONTEXTS.slice(),componentContexts:()=>COMPONENT_CONTEXTS.slice(),parseToken,validateProfile,resolveProfile,projectMaterial,resolveMaterialContext,resolveComponentAppearance,supports,platformUnits:Object.freeze({length:'logical-unit: web 1 unit = 1 CSS px; Android 1 unit = 1 dp before native blur/material projection',duration:'milliseconds',opacity:'0..1 canonical',saturation:'multiplier 0..3',scale:'unitless 0.8..1.2'})});
 });
