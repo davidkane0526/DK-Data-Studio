@@ -1,3 +1,8 @@
+# 3.72.97
+
+- Use the original titlebar logo artwork without extra backing, border, radius or shadow, preserving its dimensions.
+- Simplify the AI composer placeholder and keep collapsed advanced controls compact while retaining all configuration controls.
+
 # 3.72.96
 
 - Remove explanatory text the layout already conveys: page subtitles, tooltips that repeat a label, and standing notes. Keep units, errors, blocked reasons and safety notes.
