@@ -1,0 +1,34 @@
+name: Native recording product lifecycle seam (unpublished)
+on:
+  push:
+    branches: [feat/tauri-native-recording-product-proof]
+permissions:
+  contents: read
+jobs:
+  windows:
+    if: github.repository == 'davidkane0526/DK-Data-Studio' && github.ref == 'refs/heads/feat/tauri-native-recording-product-proof'
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-audit --no-fund
+      - run: node scripts/prepare-tauri-desktop.cjs
+      - name: Native selected-directory and recording state lifecycle
+        shell: pwsh
+        run: |
+          $out = @(& cargo +stable test --locked --release --manifest-path src-tauri/Cargo.toml --features top-ci,preview-updater,native-project-sharing screenshot_ipc::native -- --nocapture --test-threads=1)
+          $exit = $LASTEXITCODE
+          $out | Write-Host
+          if ($exit -ne 0 -or @($out | Where-Object { $_.StartsWith('test result: ok. 11 passed; 0 failed;', [StringComparison]::Ordinal) }).Count -ne 1) { throw "Native recording lifecycle and directory tests failed: $exit" }
+      - name: Existing capture file regression
+        shell: pwsh
+        run: |
+          $out = @(& cargo +stable test --locked --release --manifest-path src-tauri/Cargo.toml --features top-ci,preview-updater,native-project-sharing screenshot_file::tests -- --nocapture --test-threads=1)
+          $exit = $LASTEXITCODE
+          $out | Write-Host
+          if ($exit -ne 0 -or @($out | Where-Object { $_.StartsWith('test result: ok. 5 passed; 0 failed;', [StringComparison]::Ordinal) }).Count -ne 1) { throw "Existing screenshot/WebM file regression failed: $exit" }

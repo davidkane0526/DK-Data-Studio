@@ -10,12 +10,43 @@ use std::{
 use tauri::{AppHandle, Manager, State, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 
+#[cfg(windows)]
+#[path="native_recording_directory.rs"]
+pub(crate) mod native_recording_directory;
+
+#[path="native_recording_lifecycle.rs"]
+mod native_recording_lifecycle;
+
+// Owned only by a future trusted native adapter, never an IPC request.
+#[cfg(windows)]
+struct NativeReservation {
+    token: native_recording_lifecycle::Token,
+    lease: std::sync::Arc<native_recording_directory::NativeDirectoryLease>,
+    page: u64,
+}
+
+struct FolderGrant {
+    id: String,
+    path: PathBuf,
+    page: u64,
+    #[cfg(windows)]
+    native: Option<std::sync::Arc<native_recording_directory::NativeDirectoryLease>>,
+}
+impl FolderGrant {
+    fn revoke(&self) {
+        #[cfg(windows)]
+        if let Some(lease)=&self.native { lease.revoke(); }
+    }
+}
+
+
 #[derive(Default)]
 pub struct CaptureState {
-    folder: Mutex<Option<(String, PathBuf)>>,
+    folder: Mutex<Option<FolderGrant>>,
     busy: AtomicBool,
     page: AtomicU64,
     recording: Mutex<Option<RecordingOwner>>,
+    native: native_recording_lifecycle::Lifecycle,
 }
 impl CaptureState {
     #[cfg(all(windows, target_arch="x86_64", feature="preview-updater"))]
@@ -23,18 +54,98 @@ impl CaptureState {
         if self.busy.swap(true,Ordering::AcqRel) { return Err("截图正在保存。".into()); }
         let _busy = Capturing(&self.busy);
         let _recording = self.recording.try_lock().map_err(|_|"录屏正在处理。".to_owned())?;
-        if _recording.is_some() { return Err("请先完成录屏。".into()); }
+        if _recording.is_some() || !self.native.idle() { return Err("请先完成录屏。".into()); }
         f()
     }
 
-    pub fn reset(&self) {
-        if let Ok(mut recording) = self.recording.lock() {
-            self.page.fetch_add(1, Ordering::AcqRel);
-            recording.take();
-            if let Ok(mut folder) = self.folder.lock() {
-                *folder = None;
-            }
+    fn install_folder(&self, grant: FolderGrant) -> Result<(),String> {
+        let mut folder=self.folder.lock().map_err(|_|"文件夹授权不可用。")?;
+        // Serialize the final generation check with reset's folder clear.
+        // A native modal may have stayed open across document navigation.
+        if self.page.load(Ordering::Acquire)!=grant.page{
+            grant.revoke();
+            return Err("窗口已切换，请重新选择截屏文件夹。".into());
         }
+        if let Some(old)=folder.take(){
+            // The old scope loses publication authority before its lease
+            // is revoked. The folder lock also serializes reservation.
+            self.native.invalidate_scope(old.page,&old.id);
+            old.revoke();
+        }
+        *folder=Some(grant);
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn native_recording_grant(&self,id:&str,page:u64)
+        ->Result<std::sync::Arc<native_recording_directory::NativeDirectoryLease>,String>{
+        let folder=self.folder.lock().map_err(|_|"原生录屏文件夹授权不可用。")?;
+        if self.page.load(Ordering::Acquire)!=page{return Err("原生录屏文件夹授权已失效。".into());}
+        folder.as_ref().filter(|f|f.page==page&&f.id==id)
+            .and_then(|f|f.native.clone()).ok_or_else(||"请通过本机选择可用于原生录屏的文件夹。".into())
+        // Not exposed via IPC. Future native controller must additionally
+        // validate its own trusted session, then use the lease's with_live.
+    }
+
+    // Inactive seam, never a Tauri command. Future trusted native UI
+    // must provide the current native owner/page and exact chooser grant.
+    #[cfg(windows)]
+    #[allow(dead_code)]
+    fn reserve_native(&self,window:&WebviewWindow,expected_page:u64,folder_id:&str)
+        ->Result<NativeReservation,String>{
+        local_main(window)?;
+        if !window.is_visible().map_err(|e|e.to_string())?||window.is_minimized().map_err(|e|e.to_string())?{
+            return Err("请先还原 DKDS 主窗口。".into());
+        }
+        self.reserve_selected_native(expected_page,folder_id)
+    }
+
+    // Also used by dummy state tests, without any window/worker. Lookup
+    // and registration MUST stay in one folder-lock interval: a separate
+    // native_recording_grant lookup followed by reserve would race replacement.
+    #[cfg(windows)]
+    fn reserve_selected_native(&self,expected_page:u64,folder_id:&str)
+        ->Result<NativeReservation,String>{
+        if self.busy.swap(true,Ordering::AcqRel){return Err("正在截取窗口。".into());}
+        let _busy=Capturing(&self.busy);
+        let recording=self.recording.lock().map_err(|_|"录屏会话不可用。")?;
+        if recording.is_some(){return Err("已有窗口录屏会话。".into());}
+        if self.page.load(Ordering::Acquire)!=expected_page{return Err("窗口已切换。".into());}
+        let folder=self.folder.lock().map_err(|_|"文件夹授权不可用。")?;
+        let lease=folder.as_ref().filter(|f|f.page==expected_page&&f.id==folder_id)
+            .and_then(|f|f.native.clone()).ok_or("请通过本机选择可用于原生录屏的文件夹。")?;
+        // Test liveness now; publication MUST check again under the shared
+        // gate. No handle is opened from a pathname after authorization.
+        lease.with_live(expected_page,|_|Ok(()))?;
+        let token=self.native.reserve(native_recording_lifecycle::Scope{page:expected_page,folder_id:folder_id.to_owned()})?;
+        Ok(NativeReservation{token,lease,page:expected_page})
+    }
+
+    // Only after the actual worker completed private finalization. Closure
+    // must do the short native handle-relative no-replace rename only,
+    // without waiting on UI/worker/COM or accessing CaptureState.
+    #[cfg(windows)]
+    #[allow(dead_code)]
+    fn publish_native<T>(&self,reservation:&NativeReservation,
+        rename_once:impl FnOnce(&std::fs::File)->Result<T,String>)->Result<T,String>{
+        self.native.publish(&reservation.token,||reservation.lease.with_live(reservation.page,rename_once))
+    }
+
+    fn revoke_folder(&self) {
+        let mut folder=self.folder.lock().unwrap_or_else(|poisoned|poisoned.into_inner());
+        if let Some(grant)=folder.take(){grant.revoke();}
+    }
+
+    pub fn reset(&self) {
+        // Existing navigation and approved close paths call reset; revoke
+        // under the legacy admission lock before advancing the generation.
+        // The lifecycle gate releases before folder/lease cleanup. Never join
+        // an active worker here. A poisoned legacy slot must still revoke.
+        let mut recording=self.recording.lock().unwrap_or_else(|p|p.into_inner());
+        self.native.invalidate();
+        self.page.fetch_add(1, Ordering::AcqRel);
+        recording.take();
+        self.revoke_folder();
     }
 }
 struct Capturing<'a>(&'a AtomicBool);
@@ -72,9 +183,13 @@ pub async fn capture_pick_directory(
     else {
         return Ok(None);
     };
-    let folder = folder
-        .into_path()
-        .map_err(|e| e.to_string())?
+    let selected = folder.into_path().map_err(|e| e.to_string())?;
+    // Keep a native owned directory lease when available. This does not
+    // restrict existing screenshot or WebM selection (e.g. network folders).
+    #[cfg(windows)]
+    let native = native_recording_directory::NativeDirectoryLease::open(&selected,page)
+        .ok().map(std::sync::Arc::new);
+    let folder = selected
         .canonicalize()
         .map_err(|_| "无法读取所选文件夹。")?;
     if capture.page.load(Ordering::Acquire) != page {
@@ -87,7 +202,13 @@ pub async fn capture_pick_directory(
     getrandom::fill(&mut seed).map_err(|_| "无法生成文件夹授权。")?;
     let id: String = seed.iter().map(|b| format!("{b:02x}")).collect();
     let name = folder.to_string_lossy().into_owned();
-    *capture.folder.lock().map_err(|_| "文件夹授权不可用。")? = Some((id.clone(), folder));
+    #[cfg(windows)]
+    let native=native.filter(|lease|lease.matches_display_path(page,&folder));
+    capture.install_folder(FolderGrant{
+        id:id.clone(),path:folder,page,
+        #[cfg(windows)]
+        native,
+    })?;
     Ok(Some(Folder { id, name }))
 }
 
@@ -148,8 +269,8 @@ fn capture_root(
             .lock()
             .map_err(|_| "文件夹授权不可用。")?
             .as_ref()
-            .filter(|(known, _)| *known == id)
-            .map(|(_, path)| path.clone())
+            .filter(|grant| grant.id==id && grant.page==capture.page.load(Ordering::Acquire))
+            .map(|grant| grant.path.clone())
             .ok_or_else(|| "请重新选择采集保存文件夹。".into())
     } else {
         default_root(app, destination)
@@ -174,6 +295,7 @@ async fn capture_frame(window: WebviewWindow, capture: &CaptureState) -> Result<
         return Err("正在截取窗口。".into());
     }
     let _busy = Capturing(&capture.busy);
+    if !capture.native.idle(){return Err("请先完成原生录屏。".into());}
     let page = capture.page.load(Ordering::Acquire);
     let bytes = own_webview_png(window.clone()).await?;
     local_main(&window)?;
@@ -256,7 +378,7 @@ pub async fn capture_recording_session(
         }
         let id = match request {
             RecordingRequest::Begin { name, directory_id } => {
-                if slot.is_some() {
+                if slot.is_some() || !capture.native.idle() {
                     return Err("已有窗口录屏会话。".into());
                 }
                 let root =
@@ -394,4 +516,130 @@ async fn own_webview_png(window: WebviewWindow) -> Result<Vec<u8>, String> {
 #[cfg(not(windows))]
 async fn own_webview_png(_window: WebviewWindow) -> Result<Vec<u8>, String> {
     Err("仅支持 Windows 窗口截屏。".into())
+}
+
+#[cfg(all(windows,test))]
+mod native_directory_grant_tests {
+    use super::*;
+    use std::sync::Arc;
+
+    fn grant(path:&std::path::Path,id:&str,page:u64)->(FolderGrant,Arc<native_recording_directory::NativeDirectoryLease>){
+        let lease=Arc::new(native_recording_directory::NativeDirectoryLease::open(path,page).unwrap());
+        (FolderGrant{id:id.into(),path:path.to_owned(),page,native:Some(lease.clone())},lease)
+    }
+
+    #[test]
+    fn native_capture_folder_grant_exact_id_generation_replace_and_reset(){
+        let root=tempfile::tempdir().unwrap();
+        let first=root.path().join("first");
+        let second=root.path().join("second");
+        std::fs::create_dir(&first).unwrap();
+        std::fs::create_dir(&second).unwrap();
+        let state=CaptureState::default();
+        let (one,old)=grant(&first,"one",0);
+        state.install_folder(one).unwrap();
+        assert!(state.native_recording_grant("wrong",0).is_err());
+        assert!(state.native_recording_grant("one",1).is_err());
+        let active=state.native_recording_grant("one",0).unwrap();
+        assert!(Arc::ptr_eq(&active,&old));
+
+        let (two,new)=grant(&second,"two",0);
+        state.install_folder(two).unwrap();
+        assert!(active.with_live(0,|_|Ok(())).is_err());
+        assert!(state.native_recording_grant("one",0).is_err());
+        assert!(Arc::ptr_eq(&state.native_recording_grant("two",0).unwrap(),&new));
+
+        state.reset();
+        assert!(new.with_live(0,|_|Ok(())).is_err());
+        let (stale,stale_lease)=grant(&first,"stale",0);
+        assert!(state.install_folder(stale).is_err());
+        assert!(stale_lease.with_live(0,|_|Ok(())).is_err());
+        assert!(state.native_recording_grant("stale",1).is_err());
+
+        // A plain legacy folder is still valid even when native open was
+        // unavailable (no new permission requirement for WebM/screenshots).
+        state.install_folder(FolderGrant{id:"legacy".into(),path:first.clone(),page:1,native:None}).unwrap();
+        assert_eq!(state.folder.lock().unwrap().as_ref().unwrap().path,first);
+        assert!(state.native_recording_grant("legacy",1).is_err());
+        state.reset();
+        assert!(state.folder.lock().unwrap().is_none());
+    }
+}
+
+#[cfg(test)]
+mod native_lifecycle_tests{
+    use super::*;
+    fn dummy_folder(id:&str,page:u64)->FolderGrant{
+        FolderGrant{id:id.into(),path:PathBuf::from("dummy-only"),page,
+            #[cfg(windows)] native:None}
+    }
+    #[test]
+    fn capture_reset_revokes_native_reservation_without_releasing_worker_slot(){
+        let state=CaptureState::default();
+        let token=state.native.reserve(native_recording_lifecycle::Scope{
+            page:state.page.load(Ordering::Acquire),folder_id:"a".repeat(32)
+        }).unwrap();
+        *state.folder.lock().unwrap()=Some(dummy_folder(&"a".repeat(32),0));
+        state.native.started(&token).unwrap();
+        state.reset();
+        assert_eq!(state.page.load(Ordering::Acquire),1);
+        assert!(state.folder.lock().unwrap().is_none());
+        assert!(token.revoked());assert!(!state.native.idle());
+        state.native.worker_done(&token).unwrap();
+        assert!(state.native.idle());
+    }
+    #[test]
+    fn poisoned_legacy_slot_cannot_prevent_native_revocation_and_folder_clear(){
+        let state=CaptureState::default();
+        let token=state.native.reserve(native_recording_lifecycle::Scope{
+            page:0,folder_id:"b".repeat(32)
+        }).unwrap();
+        *state.folder.lock().unwrap()=Some(dummy_folder(&"b".repeat(32),0));
+        let _=std::panic::catch_unwind(std::panic::AssertUnwindSafe(||{
+            let _slot=state.recording.lock().unwrap();
+            panic!("dummy-only poison");
+        }));
+        assert!(state.recording.is_poisoned());state.reset();
+        assert!(token.revoked());assert!(!state.native.idle());
+        assert!(state.folder.lock().unwrap().is_none());
+        state.native.worker_done(&token).unwrap();
+    }
+    #[cfg(windows)]
+    #[test]
+    fn exact_native_reservation_suppresses_publication_after_folder_replacement(){
+        use std::sync::Arc;
+        let root=tempfile::tempdir().unwrap();
+        let first=root.path().join("first");let second=root.path().join("second");
+        std::fs::create_dir(&first).unwrap();std::fs::create_dir(&second).unwrap();
+        let a="a".repeat(32);let b="b".repeat(32);
+        let old=Arc::new(native_recording_directory::NativeDirectoryLease::open(&first,0).unwrap());
+        let new=Arc::new(native_recording_directory::NativeDirectoryLease::open(&second,0).unwrap());
+        let state=CaptureState::default();
+        state.install_folder(FolderGrant{id:a.clone(),path:first,page:0,native:Some(old.clone())}).unwrap();
+        assert!(state.reserve_selected_native(1,&a).is_err());
+        assert!(state.reserve_selected_native(0,&b).is_err());
+        let reservation=state.reserve_selected_native(0,&a).unwrap();
+        assert!(Arc::ptr_eq(&reservation.lease,&old));
+        state.native.started(&reservation.token).unwrap();
+        state.native.begin_stop(&reservation.token).unwrap();
+        // User selects another directory, before private output publication.
+        state.install_folder(FolderGrant{id:b.clone(),path:second,page:0,native:Some(new.clone())}).unwrap();
+        assert!(reservation.token.revoked());
+        assert!(old.with_live(0,|_|Ok(())).is_err());
+        assert!(!state.native.idle());
+        assert!(state.publish_native(&reservation,|_|->Result<(),String>{panic!("revoked folder rename")}).is_err());
+        assert!(state.reserve_selected_native(0,&b).is_err());
+        state.native.worker_done(&reservation.token).unwrap();
+        let successor=state.reserve_selected_native(0,&b).unwrap();
+        assert!(Arc::ptr_eq(&successor.lease,&new));
+        state.native.started(&successor.token).unwrap();state.native.begin_stop(&successor.token).unwrap();
+        // Even independent lease revocation must fail closed inside publish,
+        // despite the lifecycle token still being current before the call.
+        new.revoke();assert!(!successor.token.revoked());
+        assert!(state.publish_native(&successor,|_|->Result<(),String>{panic!("invalid lease rename")}).is_err());
+        assert!(successor.token.revoked());assert!(!state.native.idle());
+        state.native.worker_done(&successor.token).unwrap();
+        assert!(state.native.idle());
+        state.reset();
+    }
 }
