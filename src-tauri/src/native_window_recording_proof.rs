@@ -42,7 +42,7 @@ struct CompletedSurface{
 }
 impl CompletedSurface{
     fn new(width:i32,height:i32)->R<Self>{
-        if (width,height)!=(1280,720){return Err("invalid HD fixture surface".into());}
+        if !matches!((width,height),(1280,720)|(1920,1080)){return Err("invalid HD fixture surface".into());}
         unsafe{
             let dc=CreateCompatibleDC(None);
             if dc.0.is_null(){return Err("HD fixture memory DC failed".into());}
@@ -91,7 +91,7 @@ impl Drop for CompletedSurface{
 struct FixtureWindow{hwnd:HWND,surface:Option<CompletedSurface>}
 impl FixtureWindow{
     fn create(instance:HINSTANCE,title:&windows::core::PCWSTR,x:i32,y:i32,w:i32,h:i32)->R<Self>{
-        let surface=if (w,h)==(1280,720){Some(CompletedSurface::new(w,h)?)}else{None};
+        let surface=if matches!((w,h),(1280,720)|(1920,1080)){Some(CompletedSurface::new(w,h)?)}else{None};
         let style=if surface.is_some(){WS_EX_LAYERED}else{WINDOW_EX_STYLE(0)};
         let hwnd=unsafe{CreateWindowExW(style,w!("DKDS.NativeRecording.Proof"),*title,
             WS_POPUP|WS_VISIBLE,x,y,w,h,None,None,Some(instance),None)}.map_err(err)?;
@@ -122,6 +122,12 @@ fn actual_owned_hwnd_wgc_to_native_mp4_hd_30fps(){
     run_owned_hwnd_wgc_to_native_mp4_size(30,None,1280,720,false);
 }
 #[test]
+fn actual_owned_hwnd_wgc_to_native_mp4_fullhd_30fps(){
+    // Exact 1080p source, actual pathless sink, decoded collision and
+    // cancellation: no extrapolation from the smaller fixture.
+    run_owned_hwnd_wgc_to_native_mp4_size(30,None,1920,1080,true);
+}
+#[test]
 fn actual_owned_hwnd_wgc_repeated_same_thread(){
     let pid=std::process::id();
     let tid=unsafe{windows::Win32::System::Threading::GetCurrentThreadId()};
@@ -149,8 +155,9 @@ fn actual_owned_hwnd_wgc_handle_destination(){
     run_owned_hwnd_wgc_to_native_mp4_size(15,None,640,360,true);
 }
 fn run_owned_hwnd_wgc_to_native_mp4_size(fps:u32,worker:Option<(&Apartment,&encoder::Mf)>,width:i32,height:i32,handle_backed:bool){
-    assert!((width,height)==(640,360)||((width,height)==(1280,720)&&fps==30));
-    let hd=(width,height)==(1280,720);
+    assert!((width,height)==(640,360)||(matches!((width,height),(1280,720)|(1920,1080))&&fps==30));
+    let hd=matches!((width,height),(1280,720)|(1920,1080));
+    let fullhd=(width,height)==(1920,1080);
     let tid=unsafe{windows::Win32::System::Threading::GetCurrentThreadId()};
     let phase_log=|name:&str|println!("WGC OWN HWND LIFECYCLE: requestedFps={fps} pid={} tid={tid} phase={name}",std::process::id());
     phase_log("entry");
@@ -289,7 +296,9 @@ fn run_owned_hwnd_wgc_to_native_mp4_size(fps:u32,worker:Option<(&Apartment,&enco
     }else{phase_log("session-released-worker-runtime-retained");}
     println!("WGC OWN HWND PHASE TIMING: wallMs={} polls={polls} pollUs={} reads={reads} readConvertUs={} accepted={accepted} encoderPushUs={} requestedFps={fps}",elapsed.as_millis(),poll_time.as_micros(),read_time.as_micros(),encode_time.as_micros());
     println!("WGC OWN HWND QPC COVERAGE: requestedFps={fps} sourceOffers={offers} sourceSpan100ns={source_span} acceptedSpan100ns={last_accepted} captureMilliFps={captured_millifps} decodedMilliFps={decoded_millifps}");
-    if hd{
+    if fullhd{
+        println!("WINDOWS OWN HWND WGC NATIVE MP4 FULLHD 30FPS PROOF PASS: captured={accepted} decoded={decoded} dropped={} actualQpcDuration100ns={last} dimensions={}x{} softwareD3D={software} noAudio=true noOverwrite=true",clock.dropped,w,h);
+    }else if hd{
         println!("WINDOWS OWN HWND WGC NATIVE MP4 HD 30FPS PROOF PASS: captured={accepted} decoded={decoded} dropped={} actualQpcDuration100ns={last} dimensions={}x{} softwareD3D={software} noAudio=true noOverwrite=true",clock.dropped,w,h);
     }else if fps==15{
         println!("WINDOWS OWN HWND WGC NATIVE MP4 PROOF PASS: captured={accepted} decoded={decoded} dropped={} actualQpcDuration100ns={last} dimensions={}x{} softwareD3D={software} noAudio=true noOverwrite=true",clock.dropped,w,h);

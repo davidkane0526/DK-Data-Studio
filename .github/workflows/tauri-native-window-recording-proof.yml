@@ -85,6 +85,22 @@ jobs:
           $hdIdentities = @($hd | Where-Object { $_.StartsWith($hdIdentity, [StringComparison]::Ordinal) })
           $hdPattern = '^(?:' + [regex]::Escape($hdIdentity) + ')?' + [regex]::Escape($hdMarker) + ' captured=[0-9]+ decoded=[0-9]+ dropped=[0-9]+ actualQpcDuration100ns=[0-9]+ dimensions=1280x720 softwareD3D=(?:true|false) noAudio=true noOverwrite=true\z'
           if ($hdMarkers.Count -ne 1 -or $hdIdentities.Count -ne 1 -or $hdMarkers[0] -cnotmatch $hdPattern) { throw 'Exact positive 1280x720 30fps native recording proof marker missing.' }
+      - name: Exact 1920x1080 owned synthetic HWND 30fps pathless MP4 proof
+        if: ${{ !cancelled() && steps.prepare_native_fixture.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          $fullhd = @(& cargo +stable test --locked --release --manifest-path src-tauri/Cargo.toml --features native-window-recording-proof,top-ci,preview-updater,native-project-sharing native_window_recording::proof::actual_owned_hwnd_wgc_to_native_mp4_fullhd_30fps -- --exact --nocapture --test-threads=1)
+          $fullhdExit = $LASTEXITCODE
+          $fullhd | Write-Host
+          if ($fullhdExit -ne 0 -or @($fullhd | Where-Object { $_.StartsWith('test result: ok. 1 passed; 0 failed;', [StringComparison]::Ordinal) }).Count -ne 1) { throw "Native 1920x1080 30fps proof failed: $fullhdExit" }
+          $identity = 'test native_window_recording::proof::actual_owned_hwnd_wgc_to_native_mp4_fullhd_30fps ... '
+          $marker = 'WINDOWS OWN HWND WGC NATIVE MP4 FULLHD 30FPS PROOF PASS:'
+          $markers = @($fullhd | Where-Object { $_.Contains($marker, [StringComparison]::Ordinal) })
+          $identities = @($fullhd | Where-Object { $_.StartsWith($identity, [StringComparison]::Ordinal) })
+          $pattern = '^(?:' + [regex]::Escape($identity) + ')?' + [regex]::Escape($marker) + ' captured=[0-9]+ decoded=[0-9]+ dropped=[0-9]+ actualQpcDuration100ns=[0-9]+ dimensions=1920x1080 softwareD3D=(?:true|false) noAudio=true noOverwrite=true\z'
+          if ($markers.Count -ne 1 -or $identities.Count -ne 1 -or $markers[0] -cnotmatch $pattern) { throw 'Exact positive 1920x1080 30fps native recording proof marker missing.' }
+          $handleMarker = 'WGC HANDLE DESTINATION PROOF PASS: pathless sink, decoded collision suffix, cancelled file removed'
+          if (@($fullhd | Where-Object { $_ -ceq $handleMarker }).Count -ne 1) { throw 'Exact 1920x1080 handle destination marker missing.' }
       - name: Exact selected-directory handle-relative creation proof
         if: ${{ !cancelled() && steps.prepare_native_fixture.outcome == 'success' }}
         shell: pwsh

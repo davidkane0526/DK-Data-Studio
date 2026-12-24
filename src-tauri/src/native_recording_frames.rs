@@ -1,7 +1,8 @@
 //! Bounded native recording frame/timestamp model. No capture or I/O here.
-pub(super) const MAX_PIXELS: usize = 1280 * 720;
+pub(super) const MAX_PIXELS: usize = 1920 * 1080;
 pub(super) const TICKS_PER_SECOND: i64 = 10_000_000;
 pub(super) fn frame_bytes(width: usize, height: usize) -> Result<usize, String> {
+    if width.max(height)>1920 || width.min(height)>1080{return Err("recording dimensions exceed the prototype bound".into());}
     let pixels=width.checked_mul(height).filter(|n| *n>0 && *n<=MAX_PIXELS)
         .ok_or("recording dimensions exceed the prototype bound")?;
     if width%2!=0 || height%2!=0 {return Err("NV12 requires even dimensions".into());}
@@ -79,6 +80,9 @@ mod tests {
         assert!(bgra_to_nv12(&pixels[..19],12,2,2,&mut out).is_err());
         assert!(bgra_to_nv12(&pixels,7,2,2,&mut out).is_err());
         assert!(frame_bytes(1281,720).is_err());assert!(frame_bytes(3,2).is_err());
+        assert_eq!(frame_bytes(1920,1080).unwrap(),3_110_400);
+        assert!(frame_bytes(1922,1080).is_err());assert!(frame_bytes(1920,1082).is_err());
+        assert!(frame_bytes(2048,480).is_err());
     }
     #[test]fn qpc_throttle_without_fake_fps(){
         let mut c=FrameClock::new(15).unwrap();let t=90000000;let p=c.period();
