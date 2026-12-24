@@ -94,7 +94,10 @@ impl Capture{
         for _ in 0..2 {
             match self.pool.TryGetNextFrame(){
                 Ok(frame)=>{if let Some(previous)=latest.replace(frame){let _:windows::core::Result<()>=Direct3D11CaptureFrame::Close(&previous);}},
-                // TryGetNextFrame legitimately returns a null result when empty.\n                // windows-rs maps the successful null ABI to Err with S_OK.\n                // Do not swallow real failing HRESULTs.\n                Err(error) if error.code()==S_OK=>break,
+                // TryGetNextFrame legitimately returns a null result when empty.
+                // windows-rs maps the successful null ABI to Err with S_OK.
+                // Do not swallow real failing HRESULTs.
+                Err(error) if error.code()==S_OK=>break,
                 Err(error)=>return Err(err(error)),
             }
         }
