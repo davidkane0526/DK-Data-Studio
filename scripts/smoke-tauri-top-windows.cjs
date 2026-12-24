@@ -10,6 +10,8 @@ const compat=require('./tauri-project-compat-fixture.cjs');
 if(process.platform!=='win32')throw Error('The native TOP gate runs only on Windows.');
 const runnerTemp=process.env.GITHUB_ACTIONS==='true'&&process.env.RUNNER_TEMP;
 const profile=mkdtempSync(join(runnerTemp||tmpdir(),'dkds-top-qa-'));
+const traceOnly=process.argv[2]==='--data-center-top-trace';
+if(traceOnly&&!(runnerTemp&&process.env.RUNNER_ENVIRONMENT==='github-hosted'))throw Error('Hosted Data Center TOP trace only.');
 let testFailed=false;
 try{
   const app=resolve('src-tauri/target/release/dkds-tauri-desktop.exe');
@@ -37,10 +39,13 @@ try{
     }
   }
   compat.prepare(compatDir);
-  for(const phase of ['install','restore','upgrade','updated','uninstall','removed','mcp-close','project-compat','data-center-top','top-observation','status-profile-apply','status-profile-reopen']){
+  const phases=['install','restore','upgrade','updated','uninstall','removed','mcp-close','project-compat','data-center-top','top-observation','status-profile-apply','status-profile-reopen'];
+  for(const phase of traceOnly?phases.slice(0,9):phases){
+    const started=Date.now();console.log('Native TOP phase start '+phase);
     const child=spawnSync(app,[],{env:{...process.env,WEBVIEW2_USER_DATA_FOLDER:profile,DKDS_TOP_QA_DIR:qa,DKDS_TOP_QA_PHASE:phase},stdio:['ignore','pipe','pipe'],encoding:'utf8',timeout:115000});
   if(child.stdout)process.stdout.write(child.stdout);
   if(child.stderr)process.stderr.write(child.stderr);
+  console.log('Native TOP phase end '+phase+' elapsedMs='+(Date.now()-started)+' status='+String(child.status)+' error='+String(child.error?.code||''));
   if(child.error)throw child.error;
   if(child.status!==0)throw Error('Native TOP test exited: '+(child.status??child.signal));
   if(phase==='status-profile-apply'||phase==='status-profile-reopen'){

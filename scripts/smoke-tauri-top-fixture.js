@@ -8,18 +8,33 @@
   const channel=new BroadcastChannel('dkds-native-top-ci');
   const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
   const events=new Map();
-  channel.onmessage=({data})=>{if(data?.type)events.set(data.type,data.message||true);};
+  channel.onmessage=({data})=>{if(data?.type==='dc-top-trace'){if(main)sendDcTrace(data.message);return;}if(data?.type)events.set(data.type,data.message||true);};
   const invoke=(command,args)=>window.__TAURI__.core.invoke(command,args);
+  // Hosted top-ci diagnostic only. All values are fixed control-flow labels;
+  // no project contents, filenames or native handles leave the fixture.
+  const isDcTrace=()=>globalThis.__dkdsNativeZipQaPhase==='data-center-top';
+  const traceLabels=Object.freeze({"owner project":"owner-tab-ready","Pulse project slice activated before setting a baseline":"pulse-baseline-ready","Data Center separate window initial data":"data-center-hydrated","child produced a local draft before owner adds data":"child-result-ready","distinct second TOP has a local draft":"pulse-draft-ready","open Data Center displayed owner addition and preserved its local draft":"owner-sync-ready","Data Center close acknowledged without closing its sibling":"data-close-ack","second workspace closed":"pulse-close-ack","reopened TOP hydrated all three tables":"reopen-ack","Data Center native project hydration":"child-hydration","visible source IV row":"source-row","source table preview":"source-preview","owner requested draft before append":"derive-request","child store receives owner artifact":"child-owner-append","owner addition appears without reopening":"child-append-visible","owner table preview renders":"child-later-preview","owner confirmed no handback before close":"child-close-request","Data Center owner project ready":"owner-ready","native TOP activity identification":"child-activity-ready","second TOP parameter editor":"pulse-editor","second TOP pre-close draft state":"pulse-edit-done","first window finished its own handback":"pulse-close-request"});
+  function sendDcTrace(message){
+    if(isDcTrace())void invoke('top_fixture_report',{passed:false,focusRole:'data-center-top-trace',message}).catch(()=>{});
+  }
+  function dcTrace(message){
+    if(!isDcTrace())return;
+    if(main)sendDcTrace(message);else channel.postMessage({type:'dc-top-trace',message});
+  }
+  async function traceStep(label,call){
+    dcTrace(label+':before');const result=await call();dcTrace(label+':after');return result;
+  }
   let presentationFixtureStage='entry';
   const device=(action,options={})=>invoke('device_fixture',{request:{action,...options}});
   async function mustReject(task,text){if(await task.then(()=>true,()=>false))throw Error(text);}
   const voltage=()=>window.DKDSPlugins?.project?.serialize?.({})?.[plugin]?.[activity]?.channels?.Vd?.params?.voltageMax;
   async function waitFor(label, read, timeout=25000){
-    const deadline=Date.now()+timeout;
+    const deadline=Date.now()+timeout,trace=traceLabels[label];
+    if(trace)dcTrace(trace+':before');
     while(Date.now()<deadline){
       if(events.has('failed'))throw Error(String(events.get('failed')));
       const result=read();
-      if(result)return result;
+      if(result){if(trace)dcTrace(trace+':after');return result;}
       await pause(100);
     }
     throw Error(label+' timed out');
@@ -262,21 +277,21 @@
         const actual=voltage();
         if(actual!==expected)throw Error(where+': expected pulse '+expected+', got '+String(actual));
       };
-      await seedPulse(originalVoltage);
-      await call('data.artifacts.upsert',{artifact:seed(primary,'QA source IV',[1,3,5])});
-      query('#dataCenterSystemBtn').click();
+      await traceStep('seed-owner',()=>seedPulse(originalVoltage));
+      await traceStep('seed-table',()=>call('data.artifacts.upsert',{artifact:seed(primary,'QA source IV',[1,3,5])}));
+      dcTrace('open-data-center:before');query('#dataCenterSystemBtn').click();dcTrace('open-data-center:after');
       await waitFor('Data Center separate window initial data',()=>events.has('dc-top-hydrated')&&window.DKDSTauriActivityHost.hasSessions());
-      await mustReject(invoke('activity_window_pull_owner_artifact',{applied:0}),'Main unexpectedly has permission to pull child owner data');
+      await traceStep('owner-acl',()=>mustReject(invoke('activity_window_pull_owner_artifact',{applied:0}),'Main unexpectedly has permission to pull child owner data'));
       channel.postMessage({type:'dc-top-derive'});
       const resultId=await waitFor('child produced a local draft before owner adds data',()=>events.get('dc-top-result'));
-      if(await get(resultId))throw Error('TOP result was not local before the owner append');
-      await call('data.artifacts.upsert',{artifact:seed(second,'QA later IV',[21,22,23])});
-      await call('project.new',{title:'QA separate tab'});
+      if(await traceStep('owner-get-result',()=>get(resultId)))throw Error('TOP result was not local before the owner append');
+      await traceStep('owner-append',()=>call('data.artifacts.upsert',{artifact:seed(second,'QA later IV',[21,22,23])}));
+      await traceStep('new-sibling',()=>call('project.new',{title:'QA separate tab'}));
       const sibling=query('#projectTabs .project-tab.selected')?.dataset.tabId;
       if(!sibling||sibling===owner)throw Error('Owner tab did not switch');
-      await seedPulse(siblingVoltage);
+      await traceStep('seed-sibling',()=>seedPulse(siblingVoltage));
       const openPulse=()=>window.DKDSPlugins.activities.set(activity);
-      const both=await Promise.all([openPulse(),openPulse()]);
+      const both=await traceStep('open-reuse-pulse',()=>Promise.all([openPulse(),openPulse()]));
       if(both.some(result=>result!=='window'))throw Error('Could not open and reuse a second independent workspace');
       await waitFor('distinct second TOP has a local draft',()=>events.has('multi-pulse-edited')&&
         window.DKDSTauriActivityHost.hasTab(owner)&&window.DKDSTauriActivityHost.hasTab(sibling));
@@ -290,33 +305,33 @@
       // viewport has the new size, so an accepted request is the native proof.
       const layout=window.DKDSTauriInterfaceLayout,wide=window.innerWidth,plain={schema:1,uiScale:1,density:'default'};
       if(!window.DKDSUI.host.interfaceAppearance.available)throw Error('Interface scale is unavailable in the native host');
-      const zoomed=await layout.request('project',{...plain,uiScale:1.25});
+      const zoomed=await traceStep('zoom-in',()=>layout.request('project',{...plain,uiScale:1.25}));
       if(zoomed.windows!==3||Math.abs(window.innerWidth*1.25-wide)>2||document.documentElement.dataset.dkdsInterfaceScale!=='1.25')
         throw Error('Native interface scale was not applied: '+JSON.stringify({zoomed,wide,now:window.innerWidth}));
-      await mustReject(layout.request('project',{...plain,uiScale:1.6}),'Native interface scale accepted a value above 150%');
-      await layout.request('project',plain);
+      await traceStep('zoom-reject',()=>mustReject(layout.request('project',{...plain,uiScale:1.6}),'Native interface scale accepted a value above 150%'));
+      await traceStep('zoom-restore',()=>layout.request('project',plain));
       if(Math.abs(window.innerWidth-wide)>2||document.documentElement.dataset.dkdsInterfaceScale)throw Error('Native interface scale was not restored');
-      if(await get(resultId))throw Error('TOP result leaked into the active unrelated tab before close');
-      if((await list()).length!==0)throw Error('Unrelated tab received owner data');
+      if(await traceStep('owner-get-result',()=>get(resultId)))throw Error('TOP result leaked into the active unrelated tab before close');
+      if((await traceStep('list-owner',()=>list())).length!==0)throw Error('Unrelated tab received owner data');
       channel.postMessage({type:'dc-top-close'});
       await waitFor('Data Center close acknowledged without closing its sibling',()=>!window.DKDSTauriActivityHost.hasTab(owner)&&
         window.DKDSTauriActivityHost.hasTab(sibling));
-      if((await list()).length!==0)throw Error('First TOP close affected its sibling artifacts');
+      if((await traceStep('list-owner',()=>list())).length!==0)throw Error('First TOP close affected its sibling artifacts');
       checkPulse(siblingVoltage,'First TOP close changed the sibling pulse settings');
-      await call('project.switch',{id:owner});
+      await traceStep('switch-owner',()=>call('project.switch',{id:owner}));
       checkPulse(originalVoltage,'Switch back to original project while second TOP is still open');
       channel.postMessage({type:'multi-pulse-close'});
       await waitFor('second workspace closed',()=>!window.DKDSTauriActivityHost.hasSessions());
       checkPulse(originalVoltage,'Second TOP closed while original project was active');
-      await call('project.switch',{id:sibling});
+      await traceStep('switch-sibling',()=>call('project.switch',{id:sibling}));
       checkPulse(7.25,'Second TOP result did not return to its owning tab');
-      if((await list()).length!==0)throw Error('Second project received artifacts from the original project');
-      await call('project.switch',{id:owner});
-      const original=await get(primary),later=await get(second),derived=await get(resultId);
+      if((await traceStep('list-owner',()=>list())).length!==0)throw Error('Second project received artifacts from the original project');
+      await traceStep('switch-owner',()=>call('project.switch',{id:owner}));
+      const original=await traceStep('get-primary',()=>get(primary)),later=await traceStep('get-later',()=>get(second)),derived=await traceStep('owner-get-result',()=>get(resultId));
       if(!equal(original?.columns?.[1]?.values,[1,3,5])||!equal(later?.columns?.[1]?.values,[21,22,23])||
-        !equal(derived?.columns?.find(c=>c.name==='TwiceVd')?.values,[0,2,4])||(await list()).length!==3)
+        !equal(derived?.columns?.find(c=>c.name==='TwiceVd')?.values,[0,2,4])||(await traceStep('list-owner',()=>list())).length!==3)
         throw Error('TOP handback did not preserve the original tab and exactly one derived table');
-      query('#dataCenterSystemBtn').click();
+      dcTrace('open-data-center:before');query('#dataCenterSystemBtn').click();dcTrace('open-data-center:after');
       await waitFor('reopened TOP hydrated all three tables',()=>events.has('dc-top-reopened')&&!window.DKDSTauriActivityHost.hasSessions());
       return;
     }
@@ -327,14 +342,14 @@
       return document.body?.dataset.dkdsNativeTopReady==='true'&&d?.projectHydrated&&d?.activityOpened&&
         d.activeActivityId==='data-center'&&d.visiblePagePluginId==='builtin.data-center'&&d.topWorkspaceRegistered;
     });
-    await mustReject(invoke('activity_window_push_owner_artifact',{
+    await traceStep('child-acl',()=>mustReject(invoke('activity_window_push_owner_artifact',{
       label:'dkds-top-invalid-fixture',sequence:1,artifact:{id:'must-not-be-added'}
-    }),'Child unexpectedly has permission to push owner data');
+    }),'Child unexpectedly has permission to push owner data'));
     const info=window.DKDSPluginWindowDiagnostics.snapshot();
     if(info.dataTableCount===3&&info.totalTableRows===9&&info.renderedArtifactRows===3&&
        query('[data-artifact-id="'+second+'"]')){
       channel.postMessage({type:'dc-top-reopened'});
-      query('#pluginWindowCloseBtn').click();
+      dcTrace('close-data-center:before');query('#pluginWindowCloseBtn').click();dcTrace('close-data-center:after');
       return;
     }
     if(info.dataTableCount!==1||info.totalTableRows!==3||info.renderedArtifactRows!==1)
@@ -346,9 +361,9 @@
     if(!query('#dcTablePreview tbody')?.innerText.includes('5'))throw Error('TOP did not render the source values');
     channel.postMessage({type:'dc-top-hydrated'});
     await waitFor('owner requested draft before append',()=>events.has('dc-top-derive'));
-    const out=await window.DKDSPlugins.commands.run('builtin.data-center.derive-column',{
+    const out=await traceStep('child-derive',()=>window.DKDSPlugins.commands.run('builtin.data-center.derive-column',{
       artifactId:primary,parameters:{name:'TwiceVd',formula:'[Vd] * 2',unit:'V',role:'derived',replace:false}
-    },{source:'view'});
+    },{source:'view'}));
     if(!out?.id||out.id===primary||out.id===second||
       !equal(out.columns?.find(c=>c.name==='TwiceVd')?.values,[0,2,4]))throw Error('Data Center formula result incomplete');
     channel.postMessage({type:'dc-top-result',message:out.id});
@@ -370,7 +385,7 @@
       query('#dcTablePreview tbody')?.rows.length===3&&query('#dcTablePreview tbody')?.innerText.includes('23'));
     channel.postMessage({type:'dc-top-owner-sync'});
     await waitFor('owner confirmed no handback before close',()=>events.has('dc-top-close'));
-    query('#pluginWindowCloseBtn').click();
+    dcTrace('close-data-center:before');query('#pluginWindowCloseBtn').click();dcTrace('close-data-center:after');
   }
   async function testFocusedTopPresentation(){
     const button=()=>document.querySelector('#dcMultiSelectBtn');
@@ -613,6 +628,7 @@
       return;
     }
     if(globalThis.__dkdsNativeZipQaPhase==='data-center-top'){
+      dcTrace(main?'main-entry':'child-entry');
       if(main)await waitFor('Data Center owner project ready',()=>window.DKDSKernel&&
         window.DKDSTauriActivityHost?.experimentalEnabled&&document.querySelector('#projectTabs .project-tab.selected')&&
         window.DKDSPlugins?.activities?.list?.().some(row=>row.id==='data-center'));
@@ -634,12 +650,12 @@
           channel.postMessage({type:'multi-pulse-edited'});
           await waitFor('first window finished its own handback',()=>events.has('multi-pulse-close'));
           if(voltage()!==7.25)throw Error('Second TOP lost its draft after its sibling closed');
-          document.querySelector('#pluginWindowCloseBtn').click();
+          dcTrace('close-pulse:before');document.querySelector('#pluginWindowCloseBtn').click();dcTrace('close-pulse:after');
           return;
         }
       }
       await testDataCenterTop(main);
-      if(main)await invoke('top_fixture_report',{passed:true,message:'PASS native Data Center TOP: live owner append, preserved local draft, original tab handback and fresh reopen.\nPASS native DKDS multi-TOP: two simultaneous workspaces, reuse, independent draft handback and close.'});
+      if(main){dcTrace('final-report');await invoke('top_fixture_report',{passed:true,message:'PASS native Data Center TOP: live owner append, preserved local draft, original tab handback and fresh reopen.\nPASS native DKDS multi-TOP: two simultaneous workspaces, reuse, independent draft handback and close.'});}
       return;
     }
     if(main){

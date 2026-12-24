@@ -12,6 +12,10 @@ on:
         description: Build and smoke-test the isolated minimal WebView2 control
         type: boolean
         default: false
+      data_center_top_trace:
+        description: Run only the hosted Data Center TOP diagnostic prefix
+        type: boolean
+        default: false
       preview_update_channel_proof:
         description: Verify the isolated preview installer with a disposable updater key
         type: boolean
@@ -20,8 +24,35 @@ on:
 permissions:
   contents: read
 jobs:
+  data-center-top-trace:
+    if: github.ref == 'refs/heads/feat/tauri-rust-desktop' && github.event_name == 'workflow_dispatch' && inputs.data_center_top_trace
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Build exact hosted TOP fixture once
+        env:
+          DKDS_TAURI_TOP_PREVIEW: '1'
+          DKDS_TOP_FOCUS_RUNNER: ${{ runner.environment }}
+        shell: pwsh
+        run: |
+          npm install --ignore-scripts --no-package-lock --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { throw "Dependency staging failed." }
+          node scripts/prepare-tauri-desktop.cjs
+          if ($LASTEXITCODE -ne 0) { throw "TOP staging failed." }
+          rustup toolchain install stable --profile minimal
+          if ($LASTEXITCODE -ne 0) { throw "Rust setup failed." }
+          cargo +stable build --locked --release --manifest-path src-tauri/Cargo.toml --features custom-protocol,top-ci
+          if ($LASTEXITCODE -ne 0) { throw "TOP build failed." }
+          node scripts/smoke-tauri-top-windows.cjs --data-center-top-trace
+          if ($LASTEXITCODE -ne 0) { throw "Data Center TOP trace failed." }
   windows:
-    if: github.ref == 'refs/heads/feat/tauri-rust-desktop'
+    if: github.ref == 'refs/heads/feat/tauri-rust-desktop' && !(github.event_name == 'workflow_dispatch' && inputs.data_center_top_trace)
     runs-on: windows-latest
     timeout-minutes: 25
     outputs:

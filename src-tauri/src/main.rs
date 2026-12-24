@@ -255,6 +255,18 @@ async fn top_fixture_report(app: AppHandle, window: WebviewWindow, passed: bool,
         return Err("Native test fixture disabled".into());
     }
     if let Some(role)=focus_role {
+        #[cfg(all(windows,feature="top-ci"))]
+        if role=="data-center-top-trace" && !passed
+            && std::env::var("DKDS_TOP_QA_PHASE").as_deref()==Ok("data-center-top")
+            && std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true")
+            && std::env::var("RUNNER_ENVIRONMENT").as_deref()==Ok("github-hosted") {
+            let valid = matches!(message.as_str(),"main-entry"|"child-entry"|"final-report")
+                || message.rsplit_once(':').is_some_and(|(stage,edge)| matches!(edge,"before"|"after")
+                    && matches!(stage,"open-data-center"|"close-data-center"|"close-pulse"|"child-acl"|"child-activity-ready"|"child-append-visible"|"child-close-request"|"child-derive"|"child-hydration"|"child-later-preview"|"child-owner-append"|"child-result-ready"|"data-center-hydrated"|"data-close-ack"|"derive-request"|"get-later"|"get-primary"|"list-owner"|"new-sibling"|"open-reuse-pulse"|"owner-acl"|"owner-append"|"owner-get-result"|"owner-ready"|"owner-sync-ready"|"owner-tab-ready"|"pulse-baseline-ready"|"pulse-close-ack"|"pulse-close-request"|"pulse-draft-ready"|"pulse-edit-done"|"pulse-editor"|"reopen-ack"|"seed-owner"|"seed-sibling"|"seed-table"|"source-preview"|"source-row"|"switch-owner"|"switch-sibling"|"zoom-in"|"zoom-reject"|"zoom-restore"));
+            if !valid { return Err("Invalid Data Center fixture trace label.".into()); }
+            eprintln!("DKDS_DC_TOP_TRACE {message}");
+            return Ok(serde_json::Value::Null);
+        }
         #[cfg(all(windows,feature="top-ci",feature="native-window-recording-internal"))]
         if role=="native-recording-ui-click" && !passed
             && std::env::var("DKDS_TOP_QA_PHASE").as_deref()==Ok("native-recording-ui-proof")
@@ -626,6 +638,9 @@ fn main() {
                             .expect("launch isolated shell parity fixture");
                     }
                     return;
+                }
+                if phase=="data-center-top" && std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true") && std::env::var("RUNNER_ENVIRONMENT").as_deref()==Ok("github-hosted") {
+                    eprintln!("DKDS_DC_TOP_TRACE native-page-load-{}",if webview.label()=="main"{"main"}else{"child"});
                 }
                 let agent_fixture = webview.state::<agent_transport::AgentTransport>().fixture.base.clone();
                 let standard_presentation = phase=="top-presentation" &&
