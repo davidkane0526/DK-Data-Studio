@@ -135,7 +135,8 @@ impl PrivateEncoded{
 impl Drop for Encoder{fn drop(&mut self){self.writer.take();self.private.take();}}
 #[cfg(test)]
 pub(super) fn decode_luma(path:&Path,width:usize,height:usize)->R<(u32,u8,u8,i64)>{
-    let name=wide(path);unsafe{
+    let (local_path,_identity_witness)=handle_stream::decoder_local_path(path)?;
+    let name=wide(&local_path);unsafe{
         let reader=MFCreateSourceReaderFromURL(PCWSTR(name.as_ptr()),None::<&IMFAttributes>).map_err(err)?;
         let stream=MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32;
         if reader.GetNativeMediaType(MF_SOURCE_READER_FIRST_AUDIO_STREAM.0 as u32,0).is_ok(){return Err("unexpected audio track".into());}

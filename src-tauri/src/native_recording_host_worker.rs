@@ -196,8 +196,18 @@ fn run(rx:Receiver<Request>,started:SyncSender<R<()>>,live:Arc<AtomicBool>){
                         HostCommand::Pause(id)|HostCommand::Resume(id)|HostCommand::Stop(id)|HostCommand::Cancel(id)=>{
                             if active.as_ref().map(|s|s.stats.id)!=Some(id){return Err("录屏会话已失效。".into());}
                             match command{
-                                HostCommand::Pause(_)=>Ok(HostReply::Active(active.as_mut().unwrap().pause()?)),
-                                HostCommand::Resume(_)=>Ok(HostReply::Active(active.as_mut().unwrap().resume()?)),
+                                HostCommand::Pause(_)|HostCommand::Resume(_)=>{
+                                    let outcome=if matches!(command,HostCommand::Pause(_)){active.as_mut().unwrap().pause()}else{active.as_mut().unwrap().resume()};
+                                    match outcome{
+                                        Ok(s)=>Ok(HostReply::Active(s)),
+                                        Err(e)=>{
+                                            let cleanup=active.take().unwrap().cleanup();
+                                            let reason=match cleanup{Ok(())=>e,Err(cleanup)=>format!("{e}; 录屏清理确认失败：{cleanup}")};
+                                            failed=Some((id,reason.clone()));
+                                            Err(reason)
+                                        }
+                                    }
+                                },
                                 HostCommand::Stop(_)=>active.take().unwrap().stop(),
                                 HostCommand::Cancel(_)=>active.take().unwrap().cancel(),
                                 _=>unreachable!(),

@@ -350,6 +350,12 @@
       directory:typeof captureBridge().pickCaptureDirectory==='function'||typeof window.showDirectoryPicker==='function'
     };
   }
+  async function nativeRecordingCapability(){
+    if(captureHostRestriction())return {supported:false};
+    const host=captureBridge();
+    return typeof host.nativeRecordingCapability==='function'?host.nativeRecordingCapability():{supported:false};
+  }
+  async function nativeRecordingSupport(){return (await nativeRecordingCapability()).supported===true;}
   async function displayStream(frameRate=30){
     const reason=displayUnavailable();
     if(reason)throw new Error(reason);
@@ -385,10 +391,10 @@
     return saveCaptureBlob(blob,name,session.target.handle);
   }
   // onEnd(result,error) is also called when the capture ends outside the app (for example the browser's stop button).
-  async function startRecording(onEnd,{frameRate=30,videoBitsPerSecond=4000000,directory}={}){
+  async function startRecording(onEnd,{frameRate=30,videoBitsPerSecond=4000000,directory,nativeMode=false}={}){
     if(active||starting)return false;
     const reason=captureSupport().recording;
-    if(reason)throw new Error(reason);
+    if(reason&&!nativeMode)throw new Error(reason);
     if(!Number.isFinite(frameRate)||frameRate<1||frameRate>60)throw new RangeError('Invalid capture frame rate.');
     if(!Number.isInteger(videoBitsPerSecond)||videoBitsPerSecond<1||videoBitsPerSecond>20000000)throw new RangeError('Invalid video bit rate.');
     const target=captureDirectory(directory);
@@ -396,6 +402,33 @@
     let stream,source,sink;
     const native=captureBridge().recordingSource?captureBridge():null;
     try{
+      if(nativeMode){
+        const capability=await nativeRecordingCapability();
+        if(!capability.supported||typeof native?.chooseNativeRecording!=='function')throw new Error('当前环境不支持原生 MP4 录屏。');
+        await frames(2);
+        let choice=capability.active;
+        if(!liveNativeReply(choice)){
+          try{choice=await native.chooseNativeRecording({name:`录屏-${stamp()}.mp4`,directoryId:target.id});}
+          catch(error){
+            // The menu callback may have started before transport failed.
+            // Reattach only to the exact current-page native session; never
+            // issue another start or start WebM on ambiguous errors.
+            choice=(await nativeRecordingCapability()).active;
+            if(!liveNativeReply(choice))throw error;
+          }
+        }
+        if(choice?.state==='dismissed')return false;
+        if(choice?.state==='unsupported')throw new Error(choice.error||'当前保存位置不可用于原生录屏，请选择本地文件夹。');
+        if(liveNativeReply(choice)){
+          beginNativeRecording(native,choice,onEnd);
+          return true;
+        }
+        // Only a deliberate WebM menu choice permits fallback, before any
+        // native session exists. An error/invalid reply cannot start WebM.
+        if(choice?.state!=='fallback')throw new Error('原生录屏未开始，未切换录屏方式。');
+        if(reason)throw new Error(reason);
+        frameRate=frameRate===4?4:8;
+      }
       if(native){
         await frames(2);
         source=await native.recordingSource(frameRate,()=>{if(active?.source===source)void stopRecording().catch(()=>{});});
@@ -461,7 +494,89 @@
     active=session;
     if(native)session.limitTimer=window.setTimeout(()=>{if(active===session)void stopRecording().catch(()=>{});},native.recordingLimitMs?.(videoBitsPerSecond)??270000);
   }
+
+  const nativeLiveStates=new Set(['starting','recording','paused','pausing','resuming','stopping','cancelling']);
+  const nativeStates=new Set([...nativeLiveStates,'saved','cancelled','failed']);
+  const liveNativeReply=reply=>typeof reply?.id==='string'&&!!reply.id&&nativeLiveStates.has(reply.state);
+  function beginNativeRecording(host,choice,onEnd){
+    let resolve,reject;
+    const done=new Promise((ok,fail)=>{resolve=ok;reject=fail;});
+    const session={nativeSession:true,host,id:choice.id,state:'starting',startedAt:Date.now(),startTime:null,
+      pausedAt:null,pausedDuration:0,finishTime:null,discard:false,done,resolve,reject,tail:Promise.resolve(),poll:null,transportError:null};
+    active=session;
+    done.then(result=>onEnd?.(result,null),error=>onEnd?.(null,error)).catch(console.error);
+    applyNativeStatus(session,choice);
+    scheduleNativeStatus(session,0);
+  }
+  function completeNative(session,reply){
+    if(active!==session)return;
+    window.clearTimeout(session.poll);
+    active=null;
+    if(reply.state==='failed')session.reject(new Error(reply.error||'原生录屏失败，未保存。'));
+    else if(reply.state==='saved'){
+      // A committed file remains saved even if querying its full display
+      // path failed. Never invent a path or treat this as an unsaved file.
+      session.resolve({committed:true,path:typeof reply.path==='string'?reply.path:null,
+        name:typeof reply.name==='string'?reply.name:null,cleanupError:reply.cleanupError||null});
+    }else session.resolve(null);
+  }
+  function applyNativeStatus(session,reply){
+    if(active!==session)return;
+    if(reply?.id!==session.id||!nativeStates.has(reply.state))throw new Error('原生录屏状态不匹配。');
+    session.transportError=null;
+    const now=clock();
+    if(reply.state==='recording'){
+      if(session.startTime===null){session.startTime=now;session.startedAt=Date.now();}
+      if(session.pausedAt!==null){session.pausedDuration+=now-session.pausedAt;session.pausedAt=null;}
+    }else if(reply.state==='paused'&&session.pausedAt===null){session.pausedAt=now;}
+    if(['stopping','cancelling'].includes(reply.state)&&session.finishTime===null)session.finishTime=now;
+    session.state=reply.state;
+    if(['saved','cancelled','failed'].includes(reply.state))completeNative(session,reply);
+  }
+  function nativeExchange(session,action){
+    const request=session.tail.then(async()=>{
+      if(active!==session)return;
+      try{
+        const reply=await session.host.nativeRecordingControl(action,session.id);
+        applyNativeStatus(session,reply);
+      }catch(error){
+        if(active===session)session.transportError=String(error?.message||error);
+        throw error;
+      }
+    });
+    session.tail=request.catch(()=>{});
+    return request;
+  }
+  function scheduleNativeStatus(session,delay=250){
+    if(active!==session)return;
+    session.poll=window.setTimeout(async()=>{
+      try{await nativeExchange(session,'status');}catch{/* Do not assume stopped; poll exact ID again. */}
+      scheduleNativeStatus(session);
+    },delay);
+  }
+  function nativePause(session,pause){
+    if(session.finishTime!==null||session.state!==(pause?'recording':'paused'))return false;
+    session.state=pause?'pausing':'resuming';
+    void nativeExchange(session,pause?'pause':'resume').catch(()=>{});
+    return true;
+  }
+  function nativeStop(session,discard){
+    if(!['stopping','cancelling'].includes(session.state)){
+      session.finishTime=clock();session.discard=discard;
+      session.state=discard?'cancelling':'stopping';
+      return nativeExchange(session,discard?'cancel':'stop').catch(error=>{
+        // No terminal ACK means admission remains held. User may retry
+        // Stop/Cancel while status polling attempts to recover.
+        if(active===session&&session.transportError)session.state='unknown';
+        throw error;
+      }).then(()=>session.done);
+    }else if(session.transportError){
+      return nativeExchange(session,discard?'cancel':'stop').then(()=>session.done);
+    }
+    return session.done;
+  }
   function pauseRecording(){
+    if(active?.nativeSession)return nativePause(active,true);
     if(!active||active.finishTime!==null||active.pausedAt!==null)return false;
     active.recorder.pause();
     active.source?.pause(true);
@@ -469,6 +584,7 @@
     return true;
   }
   function resumeRecording(){
+    if(active?.nativeSession)return nativePause(active,false);
     if(!active||active.finishTime!==null||active.pausedAt===null)return false;
     active.recorder.resume();
     active.source?.pause(false);
@@ -478,6 +594,7 @@
   }
   function stopRecording({discard=false}={}){
     const session=active;if(!session)return Promise.resolve(null);
+    if(session.nativeSession)return nativeStop(session,discard);
     if(session.finishTime===null&&session.recorder.state!=='inactive'){
       session.finishTime=clock();
       session.discard=discard;
@@ -489,6 +606,12 @@
   }
   function recording(){
     if(!active)return null;
+    if(active.nativeSession){
+      const {startedAt,startTime,pausedAt,pausedDuration,finishTime,state,transportError}=active;
+      return {startedAt,elapsedMs:startTime===null?0:Math.max(0,(pausedAt??finishTime??clock())-startTime-pausedDuration),
+        state:state==='stopping'?'saving':state==='cancelling'?'aborting':state,
+        native:true,transportError};
+    }
     const {startedAt,startTime,pausedAt,pausedDuration,finishTime,discard}=active;
     return {
       startedAt,elapsedMs:Math.max(0,(pausedAt??finishTime??clock())-startTime-pausedDuration),
@@ -496,7 +619,7 @@
     };
   }
   const capture=Object.freeze({
-    support:captureSupport,chooseDirectory:chooseCaptureDirectory,screenshot,startRecording,
+    support:captureSupport,nativeRecordingSupport,chooseDirectory:chooseCaptureDirectory,screenshot,startRecording,
     pauseRecording,resumeRecording,stopRecording,recording
   });
 

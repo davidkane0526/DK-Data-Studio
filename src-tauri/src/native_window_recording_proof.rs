@@ -392,3 +392,85 @@ fn actual_persistent_native_recording_worker(){
     assert_eq!(first_bytes,fs::read(&first_path).unwrap());
     println!("WINDOWS OWN HWND WGC PERSISTENT WORKER PROOF PASS: thread={} first={first_frames} firstCaptureMilliFps={a} firstDecodeMilliFps={ad} second={second_frames} secondCaptureMilliFps={b} secondDecodeMilliFps={bd} pause=true cancel=true revoke=true noAudio=true noOverwrite=true",first_stats.thread);
 }
+
+#[test]
+fn actual_product_native_recording_controller(){
+    use super::super::{CaptureState,FolderGrant,AttestedMainWindow,NativeTarget,NativeAction,native_recording_controller::Controller,native_recording_directory::NativeDirectoryLease};
+    use super::HostCommand;
+    use std::sync::Arc;
+    fn paint_for(window:&FixtureWindow,duration:Duration){
+        let began=Instant::now();let mut prior=u128::MAX;
+        while began.elapsed()<duration{
+            let slot=began.elapsed().as_millis()/16;
+            if slot!=prior{prior=slot;let gray=if (slot/8)%2==0{32+slot%8}else{216+slot%8};window.paint(gray as u32);}
+            FixtureWindow::pump();thread::sleep(Duration::from_millis(5));
+        }
+    }
+    let root=require_hosted_fixture();
+    let output=tempfile::tempdir_in(root).unwrap();
+    let instance=HINSTANCE(unsafe{GetModuleHandleW(windows::core::PCWSTR::null())}.unwrap().0);
+    let class=WNDCLASSW{lpfnWndProc:Some(fixture_proc),hInstance:instance,lpszClassName:w!("DKDS.NativeRecording.Proof"),..Default::default()};
+    assert_ne!(unsafe{RegisterClassW(&class)},0);
+    let target=FixtureWindow::create(instance,&w!("DKDS product controller fixture"),40,40,640,360).unwrap();
+    target.paint(32);FixtureWindow::pump();thread::sleep(Duration::from_millis(200));
+    let capture=CaptureState::default();
+    let folder="synthetic-owned-folder".to_string();
+    let install=|page|capture.install_folder(FolderGrant{id:folder.clone(),path:output.path().to_owned(),page,
+        native:Some(Arc::new(NativeDirectoryLease::open(output.path(),page).unwrap()))}).unwrap();
+    install(0);
+    let mut controller=Controller::default();
+    // Test-only fixture authority. Product IPC cannot supply this HWND;
+    // real product start obtains reservation after native menu selection.
+    let begin=|controller:&mut Controller,page| {
+        let reservation=capture.reserve_selected_native(page,&folder,NativeTarget::OwnMain(AttestedMainWindow::observe(target.hwnd.0 as usize).unwrap())).unwrap();
+        let id=reservation.session_id();
+        let command=HostCommand::start(reservation,"synthetic-controller".into(),15);
+        assert_eq!(controller.begin(command,id,page).unwrap().state,"starting");id
+    };
+    let wait=|controller:&mut Controller,page,id,expected:&str|{
+        let deadline=Instant::now()+Duration::from_secs(20);
+        loop{
+            let reply=controller.control(page,id,NativeAction::Status).unwrap();
+            if reply.state==expected{return reply;}
+            assert_ne!(reply.state,"failed","controller failed: {:?}",reply);
+            assert!(Instant::now()<deadline,"controller timed out: {:?}",reply);
+            paint_for(&target,Duration::from_millis(20));
+        }
+    };
+    let first=begin(&mut controller,0);
+    wait(&mut controller,0,first,"recording");
+    paint_for(&target,Duration::from_secs(3));
+    controller.control(0,first,NativeAction::Stop).unwrap();
+    let saved=wait(&mut controller,0,first,"saved");
+    assert_eq!(controller.control(0,first,NativeAction::Status).unwrap().state,"saved");
+    let path=PathBuf::from(saved.path.unwrap());let first_bytes=fs::read(&path).unwrap();
+    assert_eq!(fs::read_dir(output.path()).unwrap().count(),1);
+    assert!(saved.accepted.unwrap()>=30);
+    assert!(capture.native.idle());
+    let second=begin(&mut controller,0);assert_ne!(first,second);
+    assert!(controller.control(0,first,NativeAction::Cancel).is_err());
+    wait(&mut controller,0,second,"recording");
+    paint_for(&target,Duration::from_secs(1));
+    controller.control(0,second,NativeAction::Pause).unwrap();
+    let paused=wait(&mut controller,0,second,"paused");
+    paint_for(&target,Duration::from_millis(400));
+    assert_eq!(wait(&mut controller,0,second,"paused").accepted,paused.accepted);
+    controller.control(0,second,NativeAction::Resume).unwrap();
+    wait(&mut controller,0,second,"recording");
+    paint_for(&target,Duration::from_millis(300));
+    controller.control(0,second,NativeAction::Cancel).unwrap();
+    wait(&mut controller,0,second,"cancelled");
+    assert!(capture.native.idle());assert_eq!(fs::read_dir(output.path()).unwrap().count(),1);
+    let third=begin(&mut controller,0);wait(&mut controller,0,third,"recording");
+    paint_for(&target,Duration::from_millis(300));
+    capture.reset();
+    assert!(controller.control(1,third,NativeAction::Status).is_err());
+    let deadline=Instant::now()+Duration::from_secs(20);
+    while !capture.native.idle(){paint_for(&target,Duration::from_millis(20));assert!(Instant::now()<deadline);}
+    assert_eq!(fs::read_dir(output.path()).unwrap().count(),1);assert_eq!(fs::read(&path).unwrap(),first_bytes);
+    controller.shutdown().unwrap();
+    let _apartment=Apartment::start().unwrap();let _mf=encoder::Mf::start().unwrap();
+    let (decoded,min,max,last)=encoder::decode_luma(&path,saved.width.unwrap(),saved.height.unwrap()).unwrap();
+    assert_eq!(decoded,saved.accepted.unwrap());assert!(min<65&&max>180&&last>20_000_000);
+    println!("PRODUCT NATIVE CONTROLLER PROOF PASS: decoded={decoded} pause=true cancel=true reset-revoke=true exact-id=true no-overwrite=true");
+}

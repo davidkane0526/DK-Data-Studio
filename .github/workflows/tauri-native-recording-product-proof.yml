@@ -18,6 +18,13 @@ jobs:
           node-version: '22'
       - run: npm install --no-audit --no-fund
       - run: node scripts/prepare-tauri-desktop.cjs
+      - name: Existing panel with optional native recording adapter
+        shell: pwsh
+        run: |
+          node --test tests/tauri-capture-host.test.cjs
+          if ($LASTEXITCODE -ne 0) { throw "Capture host adapter tests failed" }
+          node tests/test-screen-capture-window-restore.js
+          if ($LASTEXITCODE -ne 0) { throw "Capture panel restore test failed" }
       - name: Native selected-directory and recording state lifecycle
         shell: pwsh
         run: |
@@ -39,3 +46,13 @@ jobs:
           $exit = $LASTEXITCODE
           $out | Write-Host
           if ($exit -ne 0 -or @($out | Where-Object { $_.StartsWith('test result: ok. 1 passed; 0 failed;', [StringComparison]::Ordinal) }).Count -ne 1) { throw "Internal native worker/private publication test failed: $exit" }
+      - name: Actual product native recording controller fixture
+        shell: pwsh
+        env:
+          DKDS_NATIVE_CAPTURE_PROOF: '1'
+        run: |
+          $out = @(& cargo +stable test --locked --release --manifest-path src-tauri/Cargo.toml --features top-ci,preview-updater,native-project-sharing,native-window-recording-internal screenshot_ipc::native_recording_engine::proof::actual_product_native_recording_controller -- --nocapture --test-threads=1)
+          $exit = $LASTEXITCODE
+          $out | Write-Host
+          $marker = '^(test screenshot_ipc::native_recording_engine::proof::actual_product_native_recording_controller \.\.\. )?PRODUCT NATIVE CONTROLLER PROOF PASS: decoded=[1-9][0-9]* pause=true cancel=true reset-revoke=true exact-id=true no-overwrite=true\z'
+          if ($exit -ne 0 -or @($out | Where-Object { $_.StartsWith('test result: ok. 1 passed; 0 failed;', [StringComparison]::Ordinal) }).Count -ne 1 -or @($out | Where-Object { $_ -cmatch $marker }).Count -ne 1) { throw "Actual product native controller fixture failed: $exit" }

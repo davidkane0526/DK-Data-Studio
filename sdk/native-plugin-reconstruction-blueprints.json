@@ -5823,6 +5823,7 @@
       },
       "state": {
         "channels": [
+          "enabled",
           "expanded",
           "visible"
         ],
@@ -5833,7 +5834,7 @@
         ],
         "keys": [],
         "counts": {
-          "states": 4,
+          "states": 7,
           "roles": 0,
           "a11y": 2,
           "keyboard": 0,
@@ -5863,7 +5864,7 @@
         "states": [
           {
             "file": "src/plugins/screen-capture/plugin.js",
-            "line": 150,
+            "line": 157,
             "kind": "aria",
             "raw": "aria-expanded",
             "state": "expanded",
@@ -5871,12 +5872,36 @@
           },
           {
             "file": "src/plugins/screen-capture/plugin.js",
-            "line": 159,
+            "line": 166,
             "kind": "aria",
             "raw": "aria-expanded",
             "state": "expanded",
             "attribute": "aria-expanded",
             "value": "true"
+          },
+          {
+            "file": "src/plugins/screen-capture/plugin.js",
+            "line": 211,
+            "kind": "property",
+            "raw": "disabled",
+            "state": "enabled",
+            "property": "disabled"
+          },
+          {
+            "file": "src/plugins/screen-capture/plugin.js",
+            "line": 212,
+            "kind": "property",
+            "raw": "disabled",
+            "state": "enabled",
+            "property": "disabled"
+          },
+          {
+            "file": "src/plugins/screen-capture/plugin.js",
+            "line": 226,
+            "kind": "property",
+            "raw": "disabled",
+            "state": "enabled",
+            "property": "disabled"
           },
           {
             "file": "src/plugins/screen-capture/plugin.js",
@@ -5889,7 +5914,7 @@
           },
           {
             "file": "src/plugins/screen-capture/plugin.js",
-            "line": 147,
+            "line": 154,
             "kind": "class",
             "raw": "hidden",
             "state": "visible",
@@ -5901,13 +5926,13 @@
         "a11y": [
           {
             "file": "src/plugins/screen-capture/plugin.js",
-            "line": 149,
+            "line": 156,
             "name": "aria-label",
             "kind": "dynamic-aria"
           },
           {
             "file": "src/plugins/screen-capture/plugin.js",
-            "line": 157,
+            "line": 164,
             "name": "aria-label",
             "value": "缩小窗口",
             "kind": "dynamic-aria"
@@ -5915,7 +5940,7 @@
         ],
         "keyboard": [],
         "counts": {
-          "states": 4,
+          "states": 7,
           "roles": 0,
           "a11y": 2,
           "keyboard": 0,

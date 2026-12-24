@@ -20,6 +20,9 @@ mod native_recording_lifecycle;
 #[cfg(all(windows,feature="native-window-recording-internal"))]
 #[path="native_recording_engine.rs"]
 mod native_recording_engine;
+#[cfg(all(windows,feature="native-window-recording-internal"))]
+#[path="native_recording_controller.rs"]
+mod native_recording_controller;
 
 // Never accepted from renderer/IPC. A real target is constructed only
 // from the current, trusted bundled main WebviewWindow and checked by
@@ -158,6 +161,10 @@ pub struct CaptureState {
     page: AtomicU64,
     recording: Mutex<Option<RecordingOwner>>,
     native: std::sync::Arc<native_recording_lifecycle::Lifecycle>,
+    #[cfg(all(windows,feature="native-window-recording-internal"))]
+    native_controller: Mutex<native_recording_controller::Controller>,
+    #[cfg(all(windows,feature="native-window-recording-internal"))]
+    native_chooser_busy: std::sync::Arc<AtomicBool>,
 }
 impl CaptureState {
     #[cfg(all(windows, target_arch="x86_64", feature="preview-updater"))]
@@ -198,23 +205,38 @@ impl CaptureState {
         // validate its own trusted session, then use the lease's with_live.
     }
 
-    // Inactive seam, never a Tauri command. Future trusted native UI
-    // must provide the current native owner/page and exact chooser grant.
+    // Only native menu choice may call this start target constructor.
     #[cfg(windows)]
-    #[allow(dead_code)]
-    fn reserve_native(&self,window:&WebviewWindow,expected_page:u64,folder_id:&str)
-        ->Result<NativeReservation,String>{
+    fn native_main_target(&self,window:&WebviewWindow)->Result<NativeTarget,String>{
         local_main(window)?;
         if !window.is_visible().map_err(|e|e.to_string())?||window.is_minimized().map_err(|e|e.to_string())?{
             return Err("请先还原 DKDS 主窗口。".into());
         }
         let registered=window.app_handle().get_webview_window("main").ok_or("主窗口不可用。")?;
         let hwnd=window.hwnd().map_err(|e|e.to_string())?.0 as usize;
-        if registered.hwnd().map_err(|e|e.to_string())?.0 as usize!=hwnd{
-            return Err("原生录屏要求当前主窗口。".into());
+        if registered.hwnd().map_err(|e|e.to_string())?.0 as usize!=hwnd ||
+           unsafe{windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow()}.0 as usize!=hwnd{
+            return Err("原生录屏要求当前激活主窗口。".into());
         }
-        let target=NativeTarget::OwnMain(AttestedMainWindow::observe(hwnd)?);
-        self.reserve_selected_native(expected_page,folder_id,target)
+        Ok(NativeTarget::OwnMain(AttestedMainWindow::observe(hwnd)?))
+    }
+    #[cfg(windows)]
+    fn reserve_native(&self,window:&WebviewWindow,expected_page:u64,folder_id:&str)->Result<NativeReservation,String>{
+        self.reserve_selected_native(expected_page,folder_id,self.native_main_target(window)?)
+    }
+    #[cfg(all(windows,feature="native-window-recording-internal"))]
+    fn reserve_default_native(&self,window:&WebviewWindow,expected_page:u64,
+        lease:std::sync::Arc<native_recording_directory::NativeDirectoryLease>)->Result<NativeReservation,String>{
+        let target=self.native_main_target(window)?;
+        if self.busy.swap(true,Ordering::AcqRel){return Err("正在截取窗口。".into());}
+        let _busy=Capturing(&self.busy);
+        let recording=self.recording.lock().map_err(|_|"录屏会话不可用。")?;
+        if recording.is_some(){return Err("已有窗口录屏会话。".into());}
+        if self.page.load(Ordering::Acquire)!=expected_page{return Err("窗口已切换。".into());}
+        lease.with_live(expected_page,|_|Ok(()))?;
+        target.check()?;
+        let token=self.native.reserve(native_recording_lifecycle::Scope{page:expected_page,folder_id:"native-default".into()})?;
+        Ok(NativeReservation{token,lease,gate:self.native.clone(),target,page:expected_page})
     }
 
     // The trusted main resize path catches minimization immediately, without
@@ -284,6 +306,68 @@ impl Drop for Capturing<'_> {
         self.0.store(false, Ordering::Release);
     }
 }
+
+#[derive(Clone,Serialize,Debug)]
+#[serde(rename_all="camelCase")]
+pub struct NativeReply{
+    state:&'static str,
+    #[serde(skip_serializing_if="Option::is_none")] id:Option<String>,
+    #[serde(skip_serializing_if="Option::is_none")] accepted:Option<u32>,
+    #[serde(skip_serializing_if="Option::is_none")] dropped:Option<u64>,
+    #[serde(skip_serializing_if="Option::is_none")] width:Option<usize>,
+    #[serde(skip_serializing_if="Option::is_none")] height:Option<usize>,
+    #[serde(skip_serializing_if="Option::is_none")] path:Option<String>,
+    #[serde(skip_serializing_if="Option::is_none")] name:Option<String>,
+    #[serde(skip_serializing_if="Option::is_none")] error:Option<String>,
+    #[serde(skip_serializing_if="Option::is_none")] cleanup_error:Option<String>,
+}
+impl NativeReply{
+    fn state(state:&'static str,id:Option<u64>)->Self{
+        Self{state,id:id.map(|id|id.to_string()),accepted:None,dropped:None,width:None,height:None,path:None,name:None,error:None,cleanup_error:None}
+    }
+    fn failed(id:u64,error:String)->Self{let mut r=Self::state("failed",Some(id));r.error=Some(error);r}
+}
+#[derive(Deserialize,Clone,Copy)]
+#[serde(rename_all="camelCase")]
+pub enum NativeAction{Status,Pause,Resume,Stop,Cancel}
+#[derive(Deserialize)]
+#[serde(rename_all="camelCase",deny_unknown_fields)]
+pub struct NativeRequest{action:NativeAction,id:String}
+
+
+#[tauri::command]
+pub async fn capture_native_recording_support(window:WebviewWindow)->Result<serde_json::Value,String>{
+    local_main(&window)?;
+    let supported=cfg!(all(windows,feature="native-window-recording-internal"));
+    let mut reply=serde_json::json!({"supported":supported,"frameRates":if supported{vec![15,30]}else{vec![]}});
+    #[cfg(all(windows,feature="native-window-recording-internal"))]
+    {
+        let state=window.state::<CaptureState>();
+        if let Ok(controller)=state.native_controller.try_lock(){
+            if let Some(active)=controller.current(state.page.load(Ordering::Acquire)){
+                reply["active"]=serde_json::to_value(active).map_err(|e|e.to_string())?;
+            }
+        };
+    }
+    Ok(reply)
+}
+#[tauri::command]
+pub async fn capture_native_recording_choose(app:AppHandle,window:WebviewWindow,name:String,directory_id:Option<String>)->Result<NativeReply,String>{
+    local_main(&window)?;
+    #[cfg(all(windows,feature="native-window-recording-internal"))]
+    {native_recording_controller::choose(app,window,name,directory_id).await}
+    #[cfg(not(all(windows,feature="native-window-recording-internal")))]
+    {let _=(app,name,directory_id);Ok(NativeReply::state("unsupported",None))}
+}
+#[tauri::command]
+pub async fn capture_native_recording_control(app:AppHandle,window:WebviewWindow,request:NativeRequest)->Result<NativeReply,String>{
+    local_main(&window)?;
+    #[cfg(all(windows,feature="native-window-recording-internal"))]
+    {native_recording_controller::control(app,window,request).await}
+    #[cfg(not(all(windows,feature="native-window-recording-internal")))]
+    {let _=(app,request);Err("原生录屏不可用。".into())}
+}
+
 #[derive(Serialize)]
 pub struct Folder {
     id: String,
