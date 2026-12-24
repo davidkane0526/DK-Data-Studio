@@ -371,6 +371,13 @@ jobs:
         run: |
           node scripts/prove-tauri-signed-plugin-selector.cjs
           if ($LASTEXITCODE -ne 0) { throw 'Native disposable signed selector proof failed.' }
+      - name: Prove separate bundled Pulse signer and worker contract with disposable key
+        if: contains(github.event.head_commit.message, '[tauri-bundled-tool-proof]')
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          node scripts/prove-tauri-signed-bundled-tool.cjs
+          if ($LASTEXITCODE -ne 0) { throw 'Native disposable bundled Pulse proof failed.' }
       - name: Smoke unsigned opt-in host
         shell: pwsh
         run: ./scripts/smoke-tauri-startup.ps1

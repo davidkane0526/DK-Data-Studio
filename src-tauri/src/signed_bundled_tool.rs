@@ -1,0 +1,232 @@
+//! Separate, unopened signed distribution authority for the exact bundled
+//! Pulse Sampler worker contract. No endpoint, public signer, IPC or renderer
+//! key input. Future product wiring must obtain its own trusted release key
+//! and exact local approval before calling this native-only selector.
+#![cfg(all(windows,target_arch="x86_64",feature="preview-updater"))]
+use crate::{data_read::read_local_bounded,plugin_stage::ordinary_dir,plugin_zip,plugin_revision};
+use base64::{Engine,engine::general_purpose::STANDARD};
+use minisign_verify::{PublicKey,Signature};
+use semver::Version;
+use serde::{Deserialize,Serialize};
+use serde_json::Value;
+use sha2::{Digest,Sha256};
+use std::{fs,io::{ErrorKind,Write},path::{Path,PathBuf}};
+
+const ID:&str="com.dkds.tools.pulse-sampler";
+const ACTIVITY:&str="pulse-sampler-tool";
+const API:&str="1.19.0";
+const SCHEMA:&str="dkds-bundled-tool-channel-v1";
+const MAX_INDEX:usize=16*1024;
+const MAX_SIGNATURE:usize=4096;
+const MAX_STATE:u64=32*1024*1024;
+const SELECTOR:&str="selected.json";
+fn sha(bytes:&[u8])->String{format!("{:x}",Sha256::digest(bytes))}
+fn hex(value:&str,len:usize)->bool{value.len()==len&&value.bytes().all(|b|b.is_ascii_digit()||(b'a'..=b'f').contains(&b))}
+fn version(value:&str)->Option<Version>{
+    let v=Version::parse(value).ok()?;
+    (value.len()<=26&&v.pre.is_empty()&&v.build.is_empty()&&v.to_string()==value).then_some(v)
+}
+fn decode(raw:&str,max:usize)->Result<Vec<u8>,String>{
+    if raw.len()>(max+2)/3*4{return Err("Signed bundled tool record exceeds limit".into());}
+    let bytes=STANDARD.decode(raw).map_err(|_|"Invalid bundled tool encoding")?;
+    if bytes.len()>max{return Err("Signed bundled tool record exceeds limit".into());}
+    Ok(bytes)
+}
+#[derive(Clone,Deserialize)]
+#[serde(rename_all="camelCase",deny_unknown_fields)]
+struct Index {
+    schema:String,id:String,activity:String,version:String,api_version:String,package_format:u8,
+    bytes:usize,sha256:String,baseline_version:String,baseline_sha256:String,commit:String,
+    minimum_core_version:String,
+}
+#[derive(Clone,Deserialize,Serialize)]
+#[serde(deny_unknown_fields)]
+struct Record { index:String,signature:String,archive:String }
+struct Baseline { manifest:Value,spec:Value,digest:String,version:Version,core:Version }
+impl Baseline{
+    fn embedded(core:&str)->Result<Self,String>{
+        let (bytes,zip)=crate::plugin_export::builtin_zip(ID)?.ok_or("Bundled Pulse contract missing")?;
+        let m=zip.manifest;
+        if m["id"]!=ID||m["pluginType"]!="tool"||m["apiVersion"]!=API||
+            m["workspace"]["role"]!="top"||m["workspace"]["activity"]!=ACTIVITY||m["window"]["activity"]!=ACTIVITY||
+            m["window"]["persistence"]!="project"||m["window"]["artifactHydration"]!="live"||
+            m["systemCritical"]==true||m["defaultSuper"]==true||m["workspace"]["defaultSuper"]==true||
+            m["tasks"].as_array().is_none_or(|t|t.len()!=1||t[0]["id"]!="extract-steady-state"||t[0]["entry"]!="steady-state-task.js"){
+            return Err("Bundled Pulse worker contract mismatch".into());
+        }
+        let baseline_version=m["version"].as_str().and_then(version).ok_or("Invalid bundled Pulse floor")?;
+        let catalog=crate::window_catalog::WindowCatalog::bundled()?;
+        let spec=catalog.spec(ACTIVITY).ok_or("Bundled Pulse window missing")?.clone();
+        if spec["source"]!="builtin"||spec["pluginId"]!=ID||spec["version"]!=m["version"]||spec["packageManifest"]!=m||!spec["taskCoreSources"].is_object(){
+            return Err("Bundled Pulse window and sealed worker sources disagree".into());
+        }
+        Ok(Self{manifest:m,spec,digest:sha(bytes),version:baseline_version,core:version(core).ok_or("Invalid Core floor")?})
+    }
+    fn compatible(&self,next:&Value)->bool{
+        let mut before=self.manifest.clone();let mut after=next.clone();
+        let Some(before_obj)=before.as_object_mut() else{return false;};
+        let Some(after_obj)=after.as_object_mut() else{return false;};
+        before_obj.remove("version");after_obj.remove("version");
+        // All authority metadata must remain byte-for-byte equivalent as
+        // canonical JSON values, including task IDs/entry/imports, Core
+        // requirements, capabilities, window roles and data permissions.
+        // One explicitly reviewed helper asset may be appended; no arbitrary
+        // script/dependency/worker declaration is admitted by this policy.
+        let scripts=before_obj.remove("scripts");let proposed=after_obj.remove("scripts");
+        let allowed=scripts.as_ref().and_then(Value::as_array).is_some_and(|old|
+            proposed.as_ref().and_then(Value::as_array).is_some_and(|new|new==old||
+                new.len()==old.len()+1&&new.starts_with(old)&&!old.iter().any(|v|v=="cooperative-hot-lifecycle.js")&&new.last().is_some_and(|v|v=="cooperative-hot-lifecycle.js")));
+        allowed&&before==after
+    }
+}
+// Only this module can construct a verified bundled-tool token. No public
+// command accepts a key, manifest, source bytes or a baseline from renderer.
+pub(crate) struct VerifiedBundledTool { index:Index,zip:plugin_zip::PluginZip,baseline_spec:Value }
+impl VerifiedBundledTool {
+    pub(crate) fn manifest(&self)->&Value{&self.zip.manifest}
+    pub(crate) fn files(&self)->&std::collections::BTreeMap<String,String>{&self.zip.files}
+    pub(crate) fn digest(&self)->&str{&self.index.sha256}
+    pub(crate) fn baseline(&self)->&Value{&self.baseline_spec}
+}
+fn verify(record:&Record,key:&str,baseline:&Baseline)->Result<VerifiedBundledTool,String>{
+    let raw=decode(&record.index,MAX_INDEX)?;
+    let key=String::from_utf8(decode(key,MAX_SIGNATURE)?).map_err(|_|"Invalid bundled-tool public key")?;
+    let sig=String::from_utf8(decode(&record.signature,MAX_SIGNATURE)?).map_err(|_|"Invalid bundled-tool signature")?;
+    PublicKey::decode(&key).map_err(|_|"Invalid bundled-tool key")?.verify(&raw,&Signature::decode(&sig).map_err(|_|"Invalid bundled-tool signature")?,false)
+        .map_err(|_|"Bundled-tool signature rejected")?;
+    let index:Index=serde_json::from_slice(&raw).map_err(|_|"Invalid signed bundled-tool descriptor")?;
+    if index.schema!=SCHEMA||index.id!=ID||index.activity!=ACTIVITY||index.api_version!=API||index.package_format!=2||
+        index.baseline_version!=baseline.version.to_string()||index.baseline_sha256!=baseline.digest||
+        version(&index.version).is_none_or(|v|v<=baseline.version)||version(&index.minimum_core_version).is_none_or(|v|v>baseline.core)||
+        !hex(&index.commit,40)||!hex(&index.sha256,64)||!(1..=plugin_zip::MAX_INPUT_BYTES).contains(&index.bytes){
+        return Err("Signed bundled-tool descriptor identity mismatch".into());
+    }
+    let bytes=decode(&record.archive,plugin_zip::MAX_INPUT_BYTES)?;
+    if bytes.len()!=index.bytes||sha(&bytes)!=index.sha256{return Err("Signed bundled-tool ZIP identity mismatch".into());}
+    let zip=plugin_zip::read(&bytes)?;
+    if zip.manifest["version"]!=index.version||!baseline.compatible(&zip.manifest){return Err("Signed bundled-tool ownership/worker contract changed".into());}
+    Ok(VerifiedBundledTool{index,zip,baseline_spec:baseline.spec.clone()})
+}
+#[derive(Default,Deserialize,Serialize)]
+#[serde(deny_unknown_fields)]
+struct State {
+    selected:Option<Record>,pending:Option<Pending>,
+}
+#[derive(Deserialize,Serialize)]
+#[serde(deny_unknown_fields)]
+struct Pending { record:Record,ticket:String,previous_digest:String }
+struct Selector<'a>{root:PathBuf,key:&'a str,baseline:&'a Baseline}
+impl Selector<'_>{
+    fn load(&self)->Result<State,String>{
+        ordinary_dir(&self.root)?;
+        let file=self.root.join(SELECTOR);
+        match fs::symlink_metadata(&file){
+            Err(e) if e.kind()==ErrorKind::NotFound=>Ok(State::default()),
+            Err(e)=>Err(e.to_string()),
+            Ok(_)=>serde_json::from_slice(&read_local_bounded(&file,MAX_STATE)?).map_err(|_|"Invalid bundled-tool selector".into()),
+        }
+    }
+    fn save(&self,state:&State)->Result<(),String>{
+        ordinary_dir(&self.root)?;
+        let mut temp=tempfile::NamedTempFile::new_in(&self.root).map_err(|e|e.to_string())?;
+        serde_json::to_writer(temp.as_file_mut(),state).map_err(|e|e.to_string())?;
+        temp.flush().and_then(|_|temp.as_file().sync_all()).map_err(|e|e.to_string())?;
+        temp.persist(self.root.join(SELECTOR)).map_err(|e|e.error.to_string())?;Ok(())
+    }
+    fn current(&self,state:&State)->Result<(Version,String),String>{
+        match state.selected.as_ref(){
+            Some(record)=>{let v=verify(record,self.key,self.baseline)?;Ok((version(&v.index.version).ok_or("Invalid selected bundled-tool version")?,v.index.sha256))},
+            None=>Ok((self.baseline.version.clone(),self.baseline.digest.clone())),
+        }
+    }
+    // Internal trusted-call seam. Future UI must bind this exact verified
+    // record to the user's native approval before staging it. No such public
+    // production caller or endpoint is introduced here.
+    fn stage(&self,record:Record)->Result<(String,String),String>{
+        let verified=verify(&record,self.key,self.baseline)?;
+        ordinary_dir(&self.root)?;
+        let _lock=plugin_revision::lock(&self.root)?;
+        let mut state=self.load()?;
+        if state.pending.is_some(){return Err("Bundled-tool trial already staged".into());}
+        let (current,previous_digest)=self.current(&state)?;
+        if version(&verified.index.version).is_none_or(|v|v<=current){return Err("Bundled-tool version not newer".into());}
+        let mut random=[0u8;24];getrandom::fill(&mut random).map_err(|_|"Bundled-tool nonce unavailable")?;
+        let ticket=random.iter().map(|b|format!("{b:02x}")).collect::<String>();
+        let digest=verified.index.sha256;
+        state.pending=Some(Pending{record,ticket:ticket.clone(),previous_digest});self.save(&state)?;
+        Ok((ticket,digest))
+    }
+    fn settle(&self,ticket:&str,digest:&str,publish:bool)->Result<(),String>{
+        ordinary_dir(&self.root)?;
+        let _lock=plugin_revision::lock(&self.root)?;
+        let mut state=self.load()?;
+        let pending=state.pending.as_ref().filter(|p|p.ticket==ticket).ok_or("Bundled-tool ticket stale")?;
+        let candidate=verify(&pending.record,self.key,self.baseline)?;
+        let (_,before)=self.current(&state)?;
+        if candidate.index.sha256!=digest||before!=pending.previous_digest{return Err("Bundled-tool selector CAS rejected".into());}
+        let pending=state.pending.take().ok_or("Bundled-tool ticket stale")?;
+        if publish{state.selected=Some(pending.record);}
+        self.save(&state)
+    }
+}
+
+#[cfg(test)]
+mod tests{
+    use super::*;
+    #[derive(Deserialize)]
+    #[serde(rename_all="camelCase",deny_unknown_fields)]
+    struct Fixture {public_key:String,wrong_key:String,valid:Record,next:Record,wrong_id:Record,wrong_digest:Record,task_drift:Record,permission_drift:Record}
+    #[test]
+    fn hosted_disposable_signed_pulse_exact_worker_selector_and_rollback(){
+        let Some(root)=std::env::var_os("DKDS_SIGNED_BUNDLED_TOOL_FIXTURE").map(PathBuf::from) else{return;};
+        assert_eq!(std::env::var("GITHUB_ACTIONS").as_deref(),Ok("true"));
+        assert_eq!(std::env::var("RUNNER_ENVIRONMENT").as_deref(),Ok("github-hosted"));
+        let runner=fs::canonicalize(PathBuf::from(std::env::var_os("RUNNER_TEMP").unwrap())).unwrap();
+        let root=fs::canonicalize(root).unwrap();assert!(root.starts_with(&runner));ordinary_dir(&root).unwrap();
+        let f:Fixture=serde_json::from_slice(&read_local_bounded(&root.join("fixture.json"),MAX_STATE).unwrap()).unwrap();
+        let baseline=Baseline::embedded("3.72.87").unwrap();
+        let valid=verify(&f.valid,&f.public_key,&baseline).unwrap();
+        assert_eq!(valid.manifest()["id"],ID);
+        assert!(verify(&f.valid,&f.wrong_key,&baseline).is_err());
+        assert!(verify(&f.wrong_id,&f.public_key,&baseline).is_err());
+        assert!(verify(&f.wrong_digest,&f.public_key,&baseline).is_err());
+        assert!(verify(&f.task_drift,&f.public_key,&baseline).is_err());
+        assert!(verify(&f.permission_drift,&f.public_key,&baseline).is_err());
+        let mut tampered=f.valid.clone();let mut bytes=decode(&tampered.archive,plugin_zip::MAX_INPUT_BYTES).unwrap();let pos=bytes.len()/2;bytes[pos]^=1;tampered.archive=STANDARD.encode(bytes);
+        assert!(verify(&tampered,&f.public_key,&baseline).is_err());
+        // Existing ordinary local ZIP and task-backed external scope remain
+        // denied. The typed signed scope uses only embedded worker preludes.
+        let known=std::collections::BTreeSet::from([ID.to_owned()]);
+        assert!(crate::plugin_stage::verify(decode(&f.valid.archive,plugin_zip::MAX_INPUT_BYTES).unwrap(),&known).is_err());
+        assert!(crate::external_activity::ExternalActivity::make(valid.manifest(),valid.files(),"ordinary".into()).is_none());
+        let scope=crate::external_activity::ExternalActivity::make_verified_bundled_tool(&valid,"pulse-proof-grant".into()).unwrap();
+        assert_eq!(scope.spec["source"],"override");assert_eq!(scope.spec["pluginId"],ID);
+        assert_eq!(scope.spec["packageDigest"],valid.digest());
+        assert_eq!(scope.spec["taskCoreSources"],baseline.spec["taskCoreSources"]);
+        assert_eq!(scope.spec["packageFiles"]["steady-state-task.js"].as_str(),valid.files().get("steady-state-task.js").map(String::as_str));
+        assert!(scope.script("/pulse-proof-grant/plugin.js").is_some());
+        assert!(scope.script("/wrong-grant/plugin.js").is_none());
+        assert!(scope.script("/pulse-proof-grant/../steady-state-task.js").is_none());
+        // Disposable selector, exactly old selection until explicit CAS.
+        let dir=tempfile::tempdir_in(&root).unwrap();
+        let selector=Selector{root:dir.path().to_owned(),key:&f.public_key,baseline:&baseline};
+        let initial=selector.load().unwrap();
+        assert_eq!(selector.current(&initial).unwrap().1,baseline.digest);
+        let (ticket,target)=selector.stage(f.valid.clone()).unwrap();
+        assert_eq!(selector.current(&selector.load().unwrap()).unwrap().1,baseline.digest);
+        assert!(selector.settle(&ticket,&"a".repeat(64),true).is_err());
+        assert!(selector.settle("stale",&target,true).is_err());
+        selector.settle(&ticket,&target,false).unwrap();
+        assert_eq!(selector.current(&selector.load().unwrap()).unwrap().1,baseline.digest);
+        let (ticket,target)=selector.stage(f.valid).unwrap();
+        selector.settle(&ticket,&target,true).unwrap();
+        assert_eq!(selector.current(&selector.load().unwrap()).unwrap().1,target);
+        let (second_ticket,second)=selector.stage(f.next.clone()).unwrap();
+        assert_eq!(selector.current(&selector.load().unwrap()).unwrap().1,target);
+        selector.settle(&second_ticket,&second,false).unwrap();
+        assert_eq!(selector.current(&selector.load().unwrap()).unwrap().1,target);
+        let (second_ticket,second)=selector.stage(f.next).unwrap();selector.settle(&second_ticket,&second,true).unwrap();
+        assert_eq!(selector.current(&selector.load().unwrap()).unwrap().1,second);
+        println!("PASS actual disposable signed bundled Pulse worker contract, separate key/ID/digest/task/permission rejection, exact old and rollback selector.");
+    }
+}

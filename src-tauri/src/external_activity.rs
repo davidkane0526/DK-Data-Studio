@@ -75,6 +75,15 @@ impl ExternalActivity {
         Self::make_scope(manifest,files,token,Some(baseline))
     }
 
+    // No public generic bundled override path. Only the separate signed
+    // Pulse descriptor token can use the exact embedded worker contract.
+    #[cfg(all(windows,target_arch="x86_64",feature="preview-updater"))]
+    pub(crate) fn make_verified_bundled_tool(verified:&crate::signed_bundled_tool::VerifiedBundledTool,token:String)->Option<Self>{
+        let mut activity=Self::make_scope(verified.manifest(),verified.files(),token,Some(verified.baseline()))?;
+        activity.spec["packageDigest"]=json!(verified.digest());
+        Some(activity)
+    }
+
     fn make_scope(manifest:&Value,files:&BTreeMap<String,String>,token:String,baseline:Option<&Value>)->Option<Self>{
         let capture=!token.is_empty();
         let activity=if baseline.is_some(){manifest["window"]["activity"].as_str()?}else{manifest_activity(manifest)?};

@@ -123,6 +123,8 @@ mod plugin_hot_ipc;
 mod plugin_resource;
 mod plugin_export;
 mod official_dkts_plugin;
+#[cfg(all(windows,target_arch="x86_64",feature="preview-updater"))]
+mod signed_bundled_tool;
 mod algorithm_catalog;
 mod diagnostics;
 #[cfg(windows)]
