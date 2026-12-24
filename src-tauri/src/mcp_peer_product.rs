@@ -53,6 +53,18 @@ fn scope_for(app:&AppHandle,index:u32,ip:Ipv4Addr)->Result<NetScope,String>{
  if proof_root(app)?.is_some(){return if index==0&&ip==Ipv4Addr::LOCALHOST{Ok(NetScope::Loopback)}else{Err(deny())};}
  let _=app;NetScope::select_lan(index,ip).map_err(|_|deny())
 }
+// Only used by the isolated loopback proof and its tests. Windows may take
+// longer than 400ms to report WSAECONNREFUSED. Never count a timed-out or
+// otherwise failed connection as proof of a closed listener.
+#[cfg(any(test,feature="top-ci"))]
+async fn prove_fixture_port_closed(port:u16)->Result<(),String>{
+ match tokio::time::timeout(Duration::from_secs(3),tokio::net::TcpStream::connect((Ipv4Addr::LOCALHOST,port))).await {
+  Ok(Err(e)) if e.kind()==std::io::ErrorKind::ConnectionRefused=>Ok(()),
+  Ok(Err(e))=>Err(format!("Fixture closed probe returned unexpected error {:?}, OS {:?}.",e.kind(),e.raw_os_error())),
+  Ok(Ok(_))=>Err("Fixture closed probe connected to a listener.".into()),
+  Err(_)=>Err("Fixture closed probe timed out before explicit refusal.".into()),
+ }
+}
 struct Active{peer:Identity,choice:EnabledChoice,endpoint:Option<Endpoint>,cache:Arc<StatusCache>,poll:JoinHandle<()>}
 impl Active{async fn stop(mut self){self.cache.invalidate();self.poll.abort();if let Some(e)=self.endpoint.take(){e.stop().await;}}}
 impl Drop for Active{fn drop(&mut self){self.cache.invalidate();self.poll.abort();self.endpoint.take();}}
@@ -104,7 +116,7 @@ pub(crate) async fn product_fixture(&self,app:&AppHandle,window:&WebviewWindow,a
   }
   "peer-product-closed"=>{
    let ports=self.fixture_ports.lock().map_err(|_|deny())?.ok_or_else(deny)?;
-   for port in ports{match tokio::time::timeout(Duration::from_millis(400),tokio::net::TcpStream::connect((Ipv4Addr::LOCALHOST,port))).await{Ok(Err(e))if e.kind()==std::io::ErrorKind::ConnectionRefused=>{},_=>return Err("Fixture listener still reachable or close not proved.".into())}}
+   for (slot,port) in ports.into_iter().enumerate(){prove_fixture_port_closed(port).await.map_err(|e|format!("Fixture slot {slot}: {e}"))?;}
    Ok(json!(true))
   }
   _=>Err(deny())
@@ -134,6 +146,13 @@ pub(crate) async fn product_fixture(&self,app:&AppHandle,window:&WebviewWindow,a
 #[cfg(test)]
 mod tests{
  use super::*;
+ #[tokio::test]async fn fixture_closed_probe_requires_real_refusal_and_rejects_live_listener(){
+  let listener=std::net::TcpListener::bind((Ipv4Addr::LOCALHOST,0)).unwrap();
+  let port=listener.local_addr().unwrap().port();
+  assert_eq!(prove_fixture_port_closed(port).await.unwrap_err(),"Fixture closed probe connected to a listener.");
+  drop(listener);
+  prove_fixture_port_closed(port).await.expect("exact loopback TCP closure must be explicit refusal");
+ }
  #[test]fn default_host_no_listener_or_store(){let h=Host::default();let s=h.state.lock().unwrap();assert!(s.active.is_none()&&s.store.is_none()&&s.approval.is_none());}
  #[test]fn exact_choice_reuses_only_same_peer_key_route_port_owner(){let base=EnabledChoice{scope:NetScope::Loopback,port:8767,peer:lan_id([7;32]),fingerprint:[8;32],owner:9};let mut next=base.clone();assert!(base==next);next.port=8768;assert!(base!=next);next=base.clone();next.fingerprint=[9;32];assert!(base!=next);next=base.clone();next.owner=10;assert!(base!=next);let h=Host::default();h.state.lock().unwrap().approval=Some(base);h.take_active();assert!(h.state.lock().unwrap().approval.is_some());h.invalidate();assert!(h.state.lock().unwrap().approval.is_none());}
 }
