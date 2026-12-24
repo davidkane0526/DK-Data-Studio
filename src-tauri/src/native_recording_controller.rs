@@ -111,8 +111,8 @@ fn native_menu(window:&WebviewWindow,geometry:Option<(usize,usize,bool)>)->R<Cho
     let menu=Menu(unsafe{CreatePopupMenu()}.map_err(|e|e.to_string())?);
     unsafe{
         if geometry.is_some_and(|(_,_,supported)|supported){
-            AppendMenuW(menu.0,MF_STRING,15,w!("MP4 · 15 FPS")).map_err(|e|e.to_string())?;
             AppendMenuW(menu.0,MF_STRING,30,w!("MP4 · 30 FPS")).map_err(|e|e.to_string())?;
+            AppendMenuW(menu.0,MF_STRING,15,w!("MP4 · 15 FPS")).map_err(|e|e.to_string())?;
         }else{
             let label=if let Some((width,height,_))=geometry{format!("MP4 · 暂不支持 {width}×{height}")}else{"MP4 · 当前不可用".into()};
             let label:Vec<u16>=label.encode_utf16().chain([0]).collect();

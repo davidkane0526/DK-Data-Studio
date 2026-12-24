@@ -8,7 +8,7 @@
     const units=ctx.ui.unitTemplates;
     const frameRates=supportAtActivation.recordingFrameRates||[15,30,60];
     const defaultFrameRate=frameRates.includes(30)?30:frameRates.at(-1);
-    let prefix='',frameRate=defaultFrameRate,bitRate=4,directory=null,nativeMode=false,nativeAvailable=false;
+    let prefix='',frameRate=defaultFrameRate,bitRate=4,directory=null,nativeMode=false,nativeAvailable=false,preferWebm=false,capabilityChecking=false;
     let panel=null,move=null,cancelTick=null;
     let starting=false,ownsRecording=false,disposed=false,screenshotPending=false,directoryPending=false,finishing=false,hotLease=null;
     const blocked=()=>!!hotLease||ctx.runtime.hotUpdateStaged===true;
@@ -50,7 +50,7 @@
     }
 
     async function startRecording(){
-      if(blocked()||starting||ownsRecording||screenshotPending||finishing)return;
+      if(blocked()||starting||ownsRecording||screenshotPending||finishing||(capabilityChecking&&!preferWebm))return;
       starting=true;
       showPanel(false);
       try{
@@ -144,7 +144,7 @@
       let collapsed=false;
       const popover=units.popover.detached({
         variant:'picker',title,point:{x:bounds.left,y:bounds.bottom+4},actionHost:true,dismissOnOutside:false,
-        onClose(){move?.dispose();move=null;panel=null;}
+        onClose(){move?.dispose();move=null;panel=null;capabilityChecking=false;}
       });
       move=units.movableWindow.adopt(popover.element,{id:'capture-window',handle:popover.header.element,persist:false});
       const minimizeIcon=ctx.ui.dom.create('span',{attrs:{'data-dkds-command-icon':'minimize','aria-hidden':'true'}});
@@ -183,17 +183,18 @@
 
       const recording=units.panel.create(body,{title:'录屏'});
       units.layout.apply(recording.body,{variant:'stack',geometry:{padding:'10px',gap:'8px'}});
-      // Keep the original 4/8 WebM selection and quality unchanged.
-      // The single extra MP4 choice appears only after a positive native
-      // host capability, and actual 15/30 FPS selection is a native menu.
+      // Use native MP4 by default when the host proves availability. An
+      // explicit WebM selection remains in force across later probes.
+      // The actual FPS still comes from a real native menu selection.
       const rateOptions=()=>frameRates.map(value=>({value:String(value),label:`${value} fps`,disabled:nativeAvailable&&!!support.recording}))
-        .concat(nativeAvailable?[{value:'native-mp4',label:'MP4 · 15/30 fps'}]:[]);
+        .concat(nativeAvailable?[{value:'native-mp4',label:'MP4 · 30/15 fps'}]:[]);
       const rates=units.field.create(recording.body,{
         id:'screenCaptureFrameRate',label:'帧率',kind:'select',value:nativeMode?'native-mp4':String(frameRate),disabled:!!support.recording&&!nativeAvailable,
         options:rateOptions(),
         onChange:event=>{
           if(blocked())return;
           nativeMode=nativeAvailable&&event.target.value==='native-mp4';
+          preferWebm=!nativeMode;
           if(!nativeMode)frameRate=Number(event.target.value);
           refreshMode();
         }
@@ -209,23 +210,26 @@
       const info=support.recording||support.recordingInfo?units.note.create(recording.body,{variant:'meta',text:support.recording||support.recordingInfo}):null;
       function refreshMode(){
         if(quality?.control)quality.control.disabled=!!support.recording||nativeMode;
-        if(start?.button)start.button.disabled=!!support.recording&&!nativeMode;
+        if(start?.button)start.button.disabled=(!!support.recording&&!nativeMode)||(capabilityChecking&&!preferWebm);
         if(info)info.textContent=nativeMode?'原生 MP4 · 不含声音':support.recording||support.recordingInfo;
       }
       // Old hosts render the original controls immediately. Do not rebuild
       // the panel or change selected user settings when an async probe ends.
       if(typeof capture.nativeRecordingSupport==='function'){
         const currentPanel=panel;
-        void capture.nativeRecordingSupport().then(available=>{
-          if(disposed||panel!==currentPanel||blocked()||starting||ownsRecording)return;
-          if(!available&&!nativeAvailable)return;
+        capabilityChecking=true;refreshMode();
+        const settle=available=>{
+          if(disposed||panel!==currentPanel)return;
+          capabilityChecking=false;
+          if(blocked()||((starting||ownsRecording)&&!preferWebm))return;
           nativeAvailable=available===true;
           if(!nativeAvailable)nativeMode=false;
-          else if(support.recording)nativeMode=true;
+          else nativeMode=!!support.recording||!preferWebm;
           rates?.setOptions?.(rateOptions(),{value:nativeMode?'native-mp4':String(frameRate)});
           if(rates?.control)rates.control.disabled=!!support.recording&&!nativeAvailable;
           refreshMode();
-        }).catch(()=>{});
+        };
+        void capture.nativeRecordingSupport().then(settle,()=>settle(false));
       }
       const destination=units.panel.create(body,{title:'保存位置'});
       units.layout.apply(destination.body,{variant:'stack',geometry:{padding:'10px',gap:'8px'}});
@@ -238,7 +242,7 @@
     ctx.ui.menus.add({id:'screen-capture-tool',menu:'tools',iconName:'screen-capture',label:title,order:380,onClick:open});
     return {
       prepareMainHotUpdate(owner){
-        if(blocked()||owner?.pluginId!==manifest.id||owner?.version!==manifest.version||starting||ownsRecording||screenshotPending||directoryPending||finishing||capture.recording()||directory||prefix||frameRate!==defaultFrameRate||nativeMode||bitRate!==4||(panel&&!panel.element.classList.contains('hidden')))return {ready:false};
+        if(blocked()||owner?.pluginId!==manifest.id||owner?.version!==manifest.version||starting||ownsRecording||screenshotPending||directoryPending||finishing||capture.recording()||directory||prefix||frameRate!==defaultFrameRate||(nativeAvailable&&preferWebm)||bitRate!==4||(panel&&!panel.element.classList.contains('hidden')))return {ready:false};
         const ticket=hotLease={};cancelTick?.();cancelTick=null;
         return {ready:true,owner,release(){if(hotLease!==ticket)return false;hotLease=null;return true;}};
       },

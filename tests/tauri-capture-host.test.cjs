@@ -252,28 +252,28 @@ test('native cancel terminal and asynchronous failure are reported without fallb
   assert.ok(!calls.some(row=>row.cmd==='capture_recording_frame'));
 });
 
-test('capture panel adds one framework field option only after positive support and preserves legacy controls otherwise',async()=>{
-  const setup=supported=>{
+test('capture panel prefers native MP4 after positive support, preserving explicit WebM and legacy controls',async()=>{
+  const setup=(supported,frameRates=[4,8])=>{
     const fields=new Map(),actions=new Map(),statuses=[];
     const element=()=>({dataset:{},classList:{toggle(){},contains(){return false;}},setAttribute(){}});
     const slot=()=>({value:{},update(){}});
-    let activate,open,startOptions;
+    let activate,open,startOptions,close;
     const units={
-      popover:{detached(spec){return {header:{element:element(),actionHost:element()},element:element(),body:element(),reposition(){},close:spec.onClose};}},
+      popover:{detached(spec){close=spec.onClose;return {header:{element:element(),actionHost:element()},element:element(),body:element(),reposition(){},close};}},
       movableWindow:{adopt(){return {dispose(){},clamp(){}};}},
       action:{create(_host,spec){const button=element();actions.set(spec.id,{button,spec});return {button};}},
       layout:{create:element,apply(){}},panel:{create:()=>({body:element()})},note:{create:element},
       field:{create(_host,spec){
-        const row={spec,options:spec.options,control:{disabled:spec.disabled},setOptions(options){row.options=options;}};
+        const row={spec,options:spec.options,control:{disabled:spec.disabled},setOptions(options,value){row.options=options;row.selected=value?.value;}};
         fields.set(spec.id,row);return row;
       }}
     };
     vm.runInNewContext(read('src/plugins/screen-capture/plugin.js'),{DKDSPlugins:{define(_m,fn){activate=fn;}}});
-    activate({runtime:{},io:{capture:{support:()=>({recordingFrameRates:[4,8],recording:'',recordingInfo:'WebM'}),
-      nativeRecordingSupport:async()=>supported,startRecording:async(_callback,options)=>{startOptions=options;return false;}}},
+    const provider=activate({runtime:{},io:{capture:{support:()=>({recordingFrameRates:frameRates,recording:'',recordingInfo:'WebM'}),
+      nativeRecordingSupport:async()=>supported,recording:()=>null,startRecording:async(_callback,options)=>{startOptions=options;return false;}}},
       status:{set(value){statuses.push(value);}},ui:{unitTemplates:units,dom:{create:element,append(){},query:()=>null},
         statusBar:{add:slot},menus:{add(spec){open=()=>spec.onClick({currentTarget:{getBoundingClientRect:()=>({left:24,bottom:42})}});}}}});
-    open();return {fields,actions,statuses,get startOptions(){return startOptions;}};
+    open();return {fields,actions,statuses,provider,open:()=>open(),close:()=>close(),get startOptions(){return startOptions;}};
   };
   const old=setup(false);
   const oldRates=old.fields.get('screenCaptureFrameRate');
@@ -283,15 +283,40 @@ test('capture panel adds one framework field option only after positive support 
   assert.equal(old.fields.get('screenCaptureQuality').control.disabled,false);
   const current=setup(true),rates=current.fields.get('screenCaptureFrameRate');
   assert.deepEqual(Array.from(rates.options,x=>x.value),['4','8']);
+  assert.equal(current.actions.get('screen-capture-recording').button.disabled,true);
+  await current.actions.get('screen-capture-recording').spec.onInvoke();assert.equal(current.startOptions,undefined,'no premature fallback before native capability is known');
   await new Promise(resolve=>setImmediate(resolve));
   assert.deepEqual(Array.from(rates.options,x=>x.value),['4','8','native-mp4']);
   const quality=current.fields.get('screenCaptureQuality').control;
-  rates.spec.onChange({target:{value:'native-mp4'}});assert.equal(quality.disabled,true);
+  assert.equal(rates.selected,'native-mp4');assert.equal(quality.disabled,true);assert.equal(current.actions.get('screen-capture-recording').button.disabled,false);
   await current.actions.get('screen-capture-recording').spec.onInvoke();
   assert.equal(current.startOptions.nativeMode,true);assert.equal(current.startOptions.frameRate,8);
   rates.spec.onChange({target:{value:'4'}});assert.equal(quality.disabled,false);
   await current.actions.get('screen-capture-recording').spec.onInvoke();
   assert.equal(current.startOptions.nativeMode,false);assert.equal(current.startOptions.frameRate,4);
+  // A user may choose WebM before the asynchronous native capability arrives.
+  const defaultNative=setup(true);
+  await new Promise(resolve=>setImmediate(resolve));
+  defaultNative.close();
+  const update=defaultNative.provider.prepareMainHotUpdate({pluginId:'builtin.screen-capture',version:'1.1.3'});
+  assert.equal(update.ready,true,'automatic native default must not block idle hot updates');assert.equal(update.release(),true);
+  const explicit=setup(true),explicitRates=explicit.fields.get('screenCaptureFrameRate');
+  explicitRates.spec.onChange({target:{value:'4'}});
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(explicitRates.selected,'4');
+  assert.equal(explicit.fields.get('screenCaptureQuality').control.disabled,false);
+  await explicit.actions.get('screen-capture-recording').spec.onInvoke();
+  assert.equal(explicit.startOptions.nativeMode,false);assert.equal(explicit.startOptions.frameRate,4);
+  explicit.close();explicit.open();await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(explicit.fields.get('screenCaptureFrameRate').selected,'4');
+  await explicit.actions.get('screen-capture-recording').spec.onInvoke();
+  assert.equal(explicit.startOptions.nativeMode,false);assert.equal(explicit.startOptions.frameRate,4);
+  // Electron has no native-MP4 capability; its 30 fps default is unchanged.
+  const electron=setup(false,[15,30,60]);
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(electron.fields.get('screenCaptureFrameRate').spec.value,'30');
+  await electron.actions.get('screen-capture-recording').spec.onInvoke();
+  assert.equal(electron.startOptions.nativeMode,false);assert.equal(electron.startOptions.frameRate,30);
 });
 
 test('lost native chooser response reattaches exact same-page active session without a second start',async()=>{
