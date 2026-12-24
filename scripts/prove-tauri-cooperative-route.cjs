@@ -45,14 +45,11 @@ let helper=read('scripts/tauri-project-follower-native-input.ps1');
 helper=one(helper,"'VerifyDebugListener')][string]$Action","'VerifyDebugListener','PickHotZip')][string]$Action");
 helper=one(helper,'[int]$Port,[string]$Profile','[int]$Port,[string]$Profile,[ValidateSet("old","bad","good")][string]$Stage');
 helper=helper.replaceAll('DKDS Disposable LAN Witness','DKDS Disposable Hot Update Witness');
-helper=helper.replaceAll('Roots(pid,"共享当前工程",root)','Roots(pid,title,root)');
-helper=one(helper,'IntPtr okPane,IntPtr cancelPane,bool confirm){','IntPtr okPane,IntPtr cancelPane,bool confirm,string title){');
-helper=helper.replaceAll("'共享当前工程'","$dialogTitle");
-helper=one(helper,"$deadline=[DateTime]::UtcNow.AddSeconds(10)","$dialogTitle=if($Stage -ceq 'old'){'安装插件 ZIP'}else{'更新插件 ZIP'}\n$expectedVersion=if($Stage -ceq 'old'){'1.0.0'}elseif($Stage -ceq 'bad'){'1.1.0'}else{'1.2.0'}\n$deadline=[DateTime]::UtcNow.AddSeconds(15)");
-helper=helper.replaceAll("'*已识别公开科学数值表*'","('*Artifact Counter v'+$expectedVersion+'*')").replaceAll("'*其他工程*'","'*com.example.cooperative-route-tool*'");
-helper=one(helper,"($Action -eq 'ConfirmShare'))","($Action -eq 'ConfirmShare'),$dialogTitle)");
-helper=one(helper,'  private const int MaxDepth=5,MaxRows=32;',read('scripts/tauri-hot-proof-picker.cs')+'\n  private const int MaxDepth=5,MaxRows=32;');
+// The local install confirmation is a separate owned WebViewWindow, NOT a
+// Windows TaskDialog. Keep the existing #32770 chooser guard intact.
+helper=one(helper,'  private const int MaxDepth=5,MaxRows=32;',read('scripts/tauri-hot-proof-picker.cs')+'\n'+read('scripts/tauri-route-proof-confirm.cs')+'\n  private const int MaxDepth=5,MaxRows=32;');
 helper=one(helper,'$root=$roots[0]','$root=$roots[0]\n'+read('scripts/tauri-hot-proof-picker.ps1'));
+helper=one(helper,"$deadline=[DateTime]::UtcNow.AddSeconds(10)",read('scripts/tauri-route-proof-confirm.ps1')+"\n$deadline=[DateTime]::UtcNow.AddSeconds(10)");
 const input=path.join(root,'input.ps1');fs.writeFileSync(input,helper,{flag:'wx'});
 const app=path.resolve('src-tauri/target/release/dkds-tauri-desktop.exe');
 const child=spawn(app,[],{env:{...process.env,WEBVIEW2_USER_DATA_FOLDER:profile,
