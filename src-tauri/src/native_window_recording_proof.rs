@@ -424,7 +424,7 @@ fn actual_product_native_recording_controller(){
     let begin=|controller:&mut Controller,page| {
         let reservation=capture.reserve_selected_native(page,&folder,NativeTarget::OwnMain(AttestedMainWindow::observe(target.hwnd.0 as usize).unwrap())).unwrap();
         let id=reservation.session_id();
-        let command=HostCommand::start(reservation,"synthetic-controller".into(),15);
+        let command=HostCommand::start(reservation,"synthetic-controller.mp4".into(),15);
         assert_eq!(controller.begin(command,id,page).unwrap().state,"starting");id
     };
     let wait=|controller:&mut Controller,page,id,expected:&str|{

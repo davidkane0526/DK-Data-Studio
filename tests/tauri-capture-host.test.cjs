@@ -142,7 +142,7 @@ test('independent and untrusted origins have no Tauri screenshot capability',()=
   assert.equal(window.DKDSTauriCaptureHost,undefined);
   assert.equal(capture.support().hostUnavailable,true);
   const caps=JSON.parse(read('src-tauri/capabilities/dedicated-activity.json'));
-  for(const command of ['screenshot','recording-frame','save-recording','recording-session'])assert.ok(!caps.permissions.includes('allow-capture-'+command));
+  for(const command of ['screenshot','recording-frame','save-recording','recording-session','native-recording-support','native-recording-choose','native-recording-control'])assert.ok(!caps.permissions.includes('allow-capture-'+command));
 });
 
 const nativeSupport={supported:true,frameRates:[15,30]};
@@ -308,4 +308,23 @@ test('lost native chooser response reattaches exact same-page active session wit
   assert.equal(chooses,1);
   assert.equal((await capture.stopRecording()).name,'native.mp4');
   assert.ok(!calls.some(row=>row.cmd==='capture_recording_frame'));
+});
+
+test('native recording ACL grants exactly capability probe, real popup choice and session control to bundled MAIN only',()=>{
+  const expected=['capture_native_recording_support','capture_native_recording_choose','capture_native_recording_control'].sort();
+  const manifest=read('src-tauri/build.rs');
+  const declared=Array.from(manifest.matchAll(/"([a-z_]*capture_native_recording_[a-z_]*)"/g),row=>row[1]).sort();
+  assert.deepEqual(declared,expected,'application command manifest must register exact IPC commands');
+  const handlers=read('src-tauri/src/main.rs');
+  const registered=Array.from(handlers.matchAll(/screenshot_ipc::(capture_native_recording_[a-z_]+)/g),row=>row[1]).sort();
+  assert.deepEqual(registered,expected,'exact native recording handlers; no direct start command');
+  const main=JSON.parse(read('src-tauri/capabilities/main-project.json'));
+  assert.deepEqual(main.windows,['main']);
+  assert.equal(main.remote,undefined);assert.notEqual(main.local,false);
+  assert.deepEqual(main.permissions.filter(p=>p.startsWith('allow-capture-native-recording-')).sort(),
+    expected.map(command=>'allow-'+command.replaceAll('_','-')).sort());
+  for(const name of ['dedicated-activity','confirm-dialog','official-hot-main-preview']){
+    const scope=JSON.parse(read('src-tauri/capabilities/'+name+'.json'));
+    assert.ok(!scope.permissions.some(p=>p.startsWith('allow-capture-native-recording-')),name+' must not receive native recording rights');
+  }
 });
