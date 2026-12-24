@@ -433,7 +433,12 @@ fn main() {
                 if label=="main" {
                     official_dkts_plugin::script(context.app_handle(),label,request.uri().path()).or_else(||
                         context.app_handle().state::<plugin_install::InstalledPlugins>().script(label,request.uri().path())).or_else(||
-                        context.app_handle().state::<signed_bundled_main_factory::Host>().script(label,request.uri().path()))
+                        context.app_handle().state::<signed_bundled_main_factory::Host>().script(label,request.uri().path())).or_else(||{
+                        #[cfg(all(windows,target_arch="x86_64",feature="preview-updater"))]
+                        {return context.app_handle().state::<signed_bundled_tool::Authority>().startup_script(label,request.uri().path());}
+                        #[cfg(not(all(windows,target_arch="x86_64",feature="preview-updater")))]
+                        {None}
+                    })
                 } else {
                     context.app_handle().state::<activity_windows::ActivityWindows>().script(label,request.uri().path())
                 }
@@ -481,6 +486,8 @@ fn main() {
                     webview.state::<main_window_chrome::StartupChrome>().mark_document_start();
                 }
                 webview.state::<plugin_install::InstalledPlugins>().invalidate_hot();
+                #[cfg(all(windows,target_arch="x86_64",feature="preview-updater"))]
+                webview.state::<signed_bundled_tool::Authority>().invalidate_startup();
                 webview.state::<signed_bundled_main_factory::Host>().invalidate();
                 let retired_candidates=webview.state::<activity_windows::ActivityWindows>().invalidate_hot_main();
                 if !retired_candidates.is_empty(){let app=webview.app_handle().clone();tauri::async_runtime::spawn(async move{
@@ -612,6 +619,14 @@ fn main() {
                     }
                     return;
                 }
+                #[cfg(all(windows,target_arch="x86_64",feature="preview-updater"))]
+                if phase=="signed-bundled-pulse-proof" {
+                    if webview.label()=="main" {
+                        let identity=webview.state::<signed_bundled_tool::Authority>().fixture_identity().expect("verified disposable Pulse identity");
+                        webview.eval(format!("globalThis.__DKDS_SIGNED_PULSE_PROOF={identity};\n{}",include_str!("../../scripts/smoke-tauri-signed-bundled-pulse.js"))).expect("launch isolated signed Pulse fixture");
+                    }
+                    return;
+                }
                 if phase=="native-cooperative-route-proof" {
                     webview.eval(include_str!("../../scripts/smoke-tauri-cooperative-route.js")).expect("launch isolated cooperative route fixture");
                     return;
@@ -739,7 +754,7 @@ fn main() {
             activity_windows::activity_hot_main_scope, activity_windows::activity_hot_current, activity_windows::activity_hot_request,
             activity_windows::activity_hot_result, activity_windows::activity_hot_take, activity_windows::activity_hot_reply,
             activity_windows::activity_hot_candidate_stage, activity_windows::activity_hot_candidate_ready, activity_windows::activity_hot_candidate_probe,
-            activity_windows::activity_hot_candidate_take, activity_windows::activity_hot_candidate_status, activity_windows::activity_signed_bundled_main_package, activity_windows::activity_signed_bundled_main_ack, activity_windows::activity_hot_candidate_commit,
+            activity_windows::activity_hot_candidate_take, activity_windows::activity_hot_candidate_status, activity_windows::activity_signed_bundled_main_package, activity_windows::activity_signed_bundled_main_ack, activity_windows::activity_signed_bundled_startup, activity_windows::activity_hot_candidate_commit,
             activity_windows::activity_hot_candidate_reply, activity_windows::activity_hot_candidate_discard, activity_windows::activity_hot_candidate_publish, activity_windows::activity_hot_retire_original, activity_windows::activity_hot_registry_event,
             activity_windows::activity_controls_inspect, activity_windows::activity_controls_take,
             activity_windows::activity_controls_reply,

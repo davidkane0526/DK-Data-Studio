@@ -18,7 +18,7 @@ const API:&str="1.19.0";
 const SCHEMA:&str="dkds-bundled-tool-channel-v1";
 const MAX_INDEX:usize=16*1024;
 const MAX_SIGNATURE:usize=4096;
-const MAX_STATE:u64=32*1024*1024;
+const MAX_STATE:u64=48*1024*1024; // three bounded signed ZIP records
 const SELECTOR:&str="selected.json";
 fn sha(bytes:&[u8])->String{format!("{:x}",Sha256::digest(bytes))}
 fn hex(value:&str,len:usize)->bool{value.len()==len&&value.bytes().all(|b|b.is_ascii_digit()||(b'a'..=b'f').contains(&b))}
@@ -163,6 +163,7 @@ impl StagedBundledTool {
 #[serde(deny_unknown_fields)]
 struct State {
     selected:Option<Record>,pending:Option<Pending>,
+    #[serde(default)] previous:Option<Record>,
 }
 #[derive(Deserialize,Serialize)]
 #[serde(deny_unknown_fields)]
@@ -231,7 +232,7 @@ impl Selector<'_>{
         let (_,before)=self.current(&state)?;
         if candidate.index.sha256!=digest||before!=pending.previous_digest{return Err("Bundled-tool selector CAS rejected".into());}
         let pending=state.pending.take().ok_or("Bundled-tool ticket stale")?;
-        if publish{state.selected=Some(pending.record);}
+        if publish{state.previous=state.selected.take();state.selected=Some(pending.record);}
         self.save(&state)
     }
 }
@@ -243,7 +244,25 @@ impl Selector<'_>{
 // durable selection.
 #[derive(Default)]
 pub(crate) struct Authority(std::sync::Mutex<Option<Provider>>);
-struct Provider{root:PathBuf,key:String,baseline:Baseline}
+struct Provider{root:PathBuf,key:String,baseline:Baseline,startup:std::sync::Mutex<Option<Loaded>>}
+struct Loaded{digest:String,package:crate::plugin_install::Package,trial:bool}
+impl Loaded{
+    fn new(value:&VerifiedBundledTool,trial:bool)->Result<Self,String>{
+        let mut bytes=[0u8;24];getrandom::fill(&mut bytes).map_err(|_|"Signed startup grant unavailable")?;
+        let token=bytes.iter().map(|b|format!("{b:02x}")).collect::<String>();
+        Ok(Self{digest:value.digest().into(),package:crate::plugin_install::Package{
+            manifest:value.manifest().clone(),files:value.files().clone(),script_base:format!("{}{token}/",crate::external_activity::ORIGIN)},trial})
+    }
+    fn same(&self,version:&str,digest:&str,script_base:&str)->bool{
+        self.digest==digest&&self.package.manifest["version"].as_str()==Some(version)&&self.package.script_base==script_base
+    }
+    fn response(&self)->Value{serde_json::json!({"packages":[self.package],"trialIds":if self.trial{vec![ID]}else{vec![]},"digest":self.digest})}
+    fn script(&self,path:&str)->Option<String>{
+        let name=path.strip_prefix('/')?.strip_prefix(self.package.script_base.strip_prefix(crate::external_activity::ORIGIN)?)?;
+        if !self.package.manifest["scripts"].as_array()?.iter().any(|v|v.as_str()==Some(name)){return None;}
+        self.package.files.get(name).cloned()
+    }
+}
 impl Provider{
     fn selector(&self)->Selector<'_>{Selector{root:self.root.clone(),key:&self.key,baseline:&self.baseline}}
 }
@@ -270,15 +289,94 @@ impl Authority{
         let fixture:Value=serde_json::from_slice(&read_local_bounded(&root.join("fixture.json"),MAX_STATE)?).map_err(|_|"Invalid disposable signed proof")?;
         let key=fixture["publicKey"].as_str().ok_or("Missing disposable public key")?.to_owned();
         let record:Record=serde_json::from_value(fixture["valid"].clone()).map_err(|_|"Invalid disposable signed record")?;
-        let provider=Provider{root:root.join("host-selector"),key,baseline:Baseline::embedded("3.72.87")?};
-        fs::create_dir(&provider.root).map_err(|e|e.to_string())?;
-        provider.selector().stage(record)?;
+        let provider=Provider{root:root.join("host-selector"),key,baseline:Baseline::embedded("3.72.87")?,startup:Default::default()};
+        match fs::create_dir(&provider.root){
+            Ok(())=>{provider.selector().stage(record)?;},
+            Err(e) if e.kind()==ErrorKind::AlreadyExists=>{
+                ordinary_dir(&provider.root)?;
+                let selector=provider.selector();let state=selector.load()?;
+                if state.selected.is_none(){return Err("Hosted restart requires successful signed selector publication".into());}
+                selector.current(&state)?;
+            }
+            Err(e)=>return Err(e.to_string())
+        }
         Ok(Self(std::sync::Mutex::new(Some(provider))))
+    }
+    #[cfg(feature="top-ci")]
+    pub(crate) fn fixture_identity(&self)->Result<Value,String>{
+        if std::env::var("DKDS_TOP_QA_PHASE").as_deref()!=Ok("signed-bundled-pulse-proof")||std::env::var("GITHUB_ACTIONS").as_deref()!=Ok("true")||std::env::var("RUNNER_ENVIRONMENT").as_deref()!=Ok("github-hosted"){return Err("Signed Pulse fixture disabled".into());}
+        self.with_provider(|selector|{
+            let state=selector.load()?;
+            if let Some(row)=state.pending.as_ref(){let value=verify(&row.record,selector.key,selector.baseline)?;return Ok(serde_json::json!({"version":value.manifest()["version"],"packageDigest":value.digest(),"reopen":false}));}
+            let (version,digest)=selector.current(&state)?;Ok(serde_json::json!({"version":version.to_string(),"packageDigest":digest,"reopen":true}))
+        })
     }
     fn with_provider<T>(&self,f:impl FnOnce(&Selector<'_>)->Result<T,String>)->Result<T,String>{
         let held=self.0.lock().map_err(|_|"Signed bundled authority unavailable")?;
         let provider=held.as_ref().ok_or("Independent signed bundled channel unavailable")?;
         f(&provider.selector())
+    }
+    // Startup consumes only previously selected, independently verified ZIP.
+    // No pending record is promoted by navigation or startup.
+    pub(crate) fn startup_list(&self)->Result<Value,String>{
+        let held=self.0.lock().map_err(|_|"Signed bundled authority unavailable")?;
+        let Some(provider)=held.as_ref()else{return Ok(serde_json::json!({"packages":[],"trialIds":[]}));};
+        let mut pin=provider.startup.lock().map_err(|_|"Signed bundled startup unavailable")?;
+        if let Some(loaded)=pin.as_ref(){return Ok(loaded.response());}
+        let selector=provider.selector();
+        let _lock=plugin_revision::lock(&selector.root)?;
+        let mut state=selector.load()?;
+        let Some(record)=state.selected.as_ref()else{return Ok(serde_json::json!({"packages":[],"trialIds":[]}));};
+        match verify(record,selector.key,selector.baseline){
+            Ok(value)=>{let loaded=Loaded::new(&value,true)?;let response=loaded.response();*pin=Some(loaded);Ok(response)},
+            Err(_)=>{
+                let previous=state.previous.take();
+                let verified=previous.as_ref().and_then(|r|verify(r,selector.key,selector.baseline).ok());
+                state.selected=if verified.is_some(){previous}else{None};state.pending=None;
+                let loaded=verified.as_ref().map(|r|Loaded::new(r,true)).transpose()?;
+                selector.save(&state)?;*pin=loaded;
+                let mut response=pin.as_ref().map(Loaded::response).unwrap_or_else(||serde_json::json!({"packages":[],"trialIds":[]}));
+                response["fallback"]=serde_json::json!("Signed Pulse revision failed verification; recovered previous trusted revision.");
+                Ok(response)
+            }
+        }
+    }
+    pub(crate) fn startup_settle(&self,version:&str,digest:&str,script_base:&str,keep:bool)->Result<Value,String>{
+        let held=self.0.lock().map_err(|_|"Signed bundled authority unavailable")?;
+        let provider=held.as_ref().ok_or("Independent signed bundled channel unavailable")?;
+        let mut pin=provider.startup.lock().map_err(|_|"Signed bundled startup unavailable")?;
+        let loaded=pin.as_mut().filter(|r|r.same(version,digest,script_base)).ok_or("Signed bundled startup receipt stale")?;
+        if !loaded.trial{return if keep{Ok(serde_json::json!({"ok":true}))}else{Err("Signed bundled startup already confirmed".into())};}
+        let selector=provider.selector();let _lock=plugin_revision::lock(&selector.root)?;
+        let mut state=selector.load()?;
+        if selector.current(&state)?.1!=digest{return Err("Signed bundled startup selector changed".into());}
+        if keep{loaded.trial=false;return Ok(serde_json::json!({"ok":true}));}
+        let previous=state.previous.take();
+        let verified=previous.as_ref().and_then(|r|verify(r,selector.key,selector.baseline).ok());
+        let replacement=verified.as_ref().map(|r|Loaded::new(r,true)).transpose()?;
+        state.selected=if replacement.is_some(){previous}else{None};state.pending=None;selector.save(&state)?;
+        *pin=replacement;
+        Ok(serde_json::json!({"ok":true,"package":pin.as_ref().map(|r|&r.package),"digest":pin.as_ref().map(|r|&r.digest)}))
+    }
+    pub(crate) fn startup_script(&self,label:&str,path:&str)->Option<String>{
+        if label!="main"{return None;}
+        let held=self.0.lock().ok()?;let pin=held.as_ref()?.startup.lock().ok()?;
+        pin.as_ref()?.script(path)
+    }
+    pub(crate) fn invalidate_startup(&self){
+        if let Ok(held)=self.0.lock(){if let Some(provider)=held.as_ref(){if let Ok(mut pin)=provider.startup.lock(){*pin=None;}}}
+    }
+    pub(crate) fn selected_activity(&self,baseline:&Value,token:String)->Result<Option<crate::external_activity::ExternalActivity>,String>{
+        if baseline["pluginId"]!=ID||baseline["activity"]!=ACTIVITY{return Ok(None);}
+        let held=self.0.lock().map_err(|_|"Signed bundled authority unavailable")?;
+        let Some(provider)=held.as_ref()else{return Ok(None);};
+        let pin=provider.startup.lock().map_err(|_|"Signed bundled startup unavailable")?;
+        let selector=provider.selector();let _lock=plugin_revision::lock(&selector.root)?;
+        let state=selector.load()?;
+        let Some(record)=state.selected.as_ref()else{return Ok(None);};
+        let selected=verify(record,selector.key,selector.baseline)?;
+        if !pin.as_ref().is_some_and(|r|!r.trial&&r.digest==selected.digest()){return Err("Signed Pulse main factory activation not confirmed".into());}
+        crate::external_activity::ExternalActivity::make_verified_bundled_tool(&selected,token).map(Some).ok_or("Signed Pulse selected owner invalid".into())
     }
     pub(crate) fn pending(&self,version:&str,digest:&str)->Result<StagedBundledTool,String>{
         self.with_provider(|selector|{
@@ -310,12 +408,16 @@ impl Authority{
         let mut main=previous.clone();main.session_id="main".into();main.document_generation=document.into();
         let mut next=main.clone();next.version=trial.descriptor.owner.version.clone();
         host.with_exact_ack(ticket,document,&main,&next,digest,||{
-            self.with_provider(|selector|{
-                let staged=selector.pending_embedded_trial(ticket,digest)?;
-                if staged.old_version()!=previous.version||staged.verified.manifest()["version"].as_str()!=Some(next.version.as_str()){return Err("Exact signed selector owner drift".into());}
-                selector.settle(ticket,digest,true)?;
-                Ok(PublishedBundledTool{ticket:ticket.into(),digest:digest.into()})
-            })
+            let held=self.0.lock().map_err(|_|"Signed bundled authority unavailable")?;
+            let provider=held.as_ref().ok_or("Independent signed bundled channel unavailable")?;
+            let mut pin=provider.startup.lock().map_err(|_|"Signed bundled startup unavailable")?;
+            let selector=provider.selector();
+            let staged=selector.pending_embedded_trial(ticket,digest)?;
+            if staged.old_version()!=previous.version||staged.verified.manifest()["version"].as_str()!=Some(next.version.as_str()){return Err("Exact signed selector owner drift".into());}
+            let loaded=Loaded::new(staged.verified(),false)?;
+            selector.settle(ticket,digest,true)?;
+            *pin=Some(loaded);
+            Ok(PublishedBundledTool{ticket:ticket.into(),digest:digest.into()})
         })
     }
 }
@@ -448,7 +550,7 @@ mod tests{
         // Generic publication still cannot enable signed bundled rights.
         assert!(!candidate.publish_candidate());assert!(!candidate.live_permission());
         assert_eq!(selector.current(&selector.load().unwrap()).unwrap().1,baseline.digest);
-        let authority=Authority(std::sync::Mutex::new(Some(Provider{root:dir.path().to_owned(),key:f.public_key.clone(),baseline:Baseline::embedded("3.72.87").unwrap()})));
+        let authority=Authority(std::sync::Mutex::new(Some(Provider{root:dir.path().to_owned(),key:f.public_key.clone(),baseline:Baseline::embedded("3.72.87").unwrap(),startup:Default::default()})));
         assert!(Authority::default().pending(valid.manifest()["version"].as_str().unwrap(),&target).is_err());
         assert!(authority.pending("0.0.0",&target).is_err());
         assert!(authority.pending(valid.manifest()["version"].as_str().unwrap(),&"c".repeat(64)).is_err());
@@ -477,6 +579,19 @@ mod tests{
         assert!(!candidate.publish_signed_bundled_candidate(&proof));
         assert!(authority.commit(&host,"main-document",&ticket,&old,&candidate,&witness).is_err());
         assert!(host.finish(&ticket,"main-document"));
+        assert!(authority.selected_activity(&baseline.spec,"fresh-child".into()).unwrap().is_some());
+        authority.invalidate_startup();assert!(authority.selected_activity(&baseline.spec,"fresh-child".into()).is_err());
+        let startup=authority.startup_list().unwrap();let startup_package=&startup["packages"][0];let startup_base=startup_package["scriptBase"].as_str().unwrap();
+        let version=startup_package["manifest"]["version"].as_str().unwrap();
+        assert_eq!(startup["digest"],target);assert_eq!(startup["trialIds"],json!([ID]));
+        let path=startup_base.strip_prefix("http://dkds-plugin.localhost").unwrap();
+        assert!(authority.startup_script("main",&format!("{path}plugin.js")).is_some());
+        assert!(authority.startup_script("child",&format!("{path}plugin.js")).is_none());
+        assert!(authority.startup_script("main",&format!("{path}../plugin.js")).is_none());
+        assert!(authority.startup_settle(version,&target,"wrong",true).is_err());
+        assert!(authority.selected_activity(&baseline.spec,"fresh-child".into()).is_err());
+        authority.startup_settle(version,&target,startup_base,true).unwrap();
+        assert!(authority.selected_activity(&baseline.spec,"fresh-child".into()).unwrap().is_some());
         println!("PASS exact signed bundled native candidate and durable main-child CAS; generic publication remains closed.");
         let (second_ticket,second)=selector.stage(f.next.clone()).unwrap();
         assert_eq!(selector.current(&selector.load().unwrap()).unwrap().1,target);
@@ -484,6 +599,16 @@ mod tests{
         assert_eq!(selector.current(&selector.load().unwrap()).unwrap().1,target);
         let (second_ticket,second)=selector.stage(f.next).unwrap();selector.settle(&second_ticket,&second,true).unwrap();
         assert_eq!(selector.current(&selector.load().unwrap()).unwrap().1,second);
+        authority.invalidate_startup();let startup=authority.startup_list().unwrap();
+        let selected=&startup["packages"][0];let version=selected["manifest"]["version"].as_str().unwrap();
+        let base=selected["scriptBase"].as_str().unwrap();
+        let recovered=authority.startup_settle(version,&second,base,false).unwrap();
+        assert_eq!(recovered["digest"],target);assert_eq!(selector.current(&selector.load().unwrap()).unwrap().1,target);
+        let fallback=&recovered["package"];let fallback_version=fallback["manifest"]["version"].as_str().unwrap();
+        assert!(authority.selected_activity(&baseline.spec,"fresh-child".into()).is_err());
+        authority.startup_settle(fallback_version,&target,fallback["scriptBase"].as_str().unwrap(),true).unwrap();
+        assert!(authority.selected_activity(&baseline.spec,"fresh-child".into()).unwrap().is_some());
+        println!("PASS verified startup selector, main activation gating, and previous signed revision rollback.");
         println!("PASS actual disposable signed bundled Pulse worker contract, separate key/ID/digest/task/permission rejection, exact old and rollback selector.");
     }
 }

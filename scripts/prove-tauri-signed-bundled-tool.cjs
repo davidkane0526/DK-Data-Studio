@@ -13,6 +13,11 @@ function cli(args,env={}){
  if(run.status!==0||run.error)throw Error('Disposable bundled Pulse signing failed: '+args.slice(0,2).join(' '));
 }
 try{
+ const webview=process.env.DKDS_BUNDLED_HOSTED_WEBVIEW==='1';
+ if(webview){
+  const prepare=spawnSync(process.execPath,['scripts/prepare-tauri-desktop.cjs'],{cwd:root,env:{...process.env,DKDS_TAURI_TOP_PREVIEW:'1'},encoding:'utf8',timeout:120000});
+  if(prepare.status!==0||prepare.error)throw Error('Hosted signed Pulse renderer preparation failed');
+ }
  const inventory=fs.readFileSync(path.join(root,'dist/tauri-builtin-plugin-export.tsv'),'utf8').trim().split(/\r?\n/);
  const archive=fs.readFileSync(path.join(root,'dist/tauri-builtin-plugin-export.bin'));
  let offset=0,baseline=null,baselineSha=null;
@@ -56,4 +61,25 @@ try{
  assert.match(run.stdout,/PASS exact signed bundled main factory grant and native document invalidation\./);
  assert.match(run.stdout,/PASS exact signed bundled native candidate and durable main-child CAS; generic publication remains closed\./);
  assert.match(run.stdout,/PASS actual disposable signed bundled Pulse worker contract, separate key\/ID\/digest\/task\/permission rejection, exact old and rollback selector\./);
-}finally{fs.rmSync(dir,{recursive:true,force:true});}
+ assert.match(run.stdout,/PASS verified startup selector, main activation gating, and previous signed revision rollback\./);
+ if(webview){
+  const build=spawnSync('cargo.exe',['+stable','build','--locked','--release','--manifest-path','src-tauri/Cargo.toml','--features','custom-protocol,preview-updater,top-ci'],{cwd:root,encoding:'utf8',timeout:600000});
+  if(build.stdout)process.stdout.write(build.stdout);if(build.stderr)process.stderr.write(build.stderr);
+  if(build.status!==0||build.error)throw Error('Hosted signed Pulse WebView build failed');
+  const qa=path.join(dir,'native-zip-fixture'),profile=path.join(dir,'webview'),sentinel=path.join(qa,'protected-synthetic-data.txt');
+  fs.mkdirSync(qa);fs.writeFileSync(sentinel,'original synthetic bytes',{flag:'wx'});
+  const app=path.join(root,'src-tauri/target/release/dkds-tauri-desktop.exe');
+  const env={...process.env,WEBVIEW2_USER_DATA_FOLDER:profile,DKDS_TOP_QA_DIR:qa,DKDS_TOP_QA_PHASE:'signed-bundled-pulse-proof',DKDS_SIGNED_BUNDLED_TOOL_FIXTURE:dir};
+  for(const reopen of [false,true]){
+   const host=spawnSync(app,[],{cwd:root,env,encoding:'utf8',timeout:120000});
+   if(host.stdout)process.stdout.write(host.stdout);if(host.stderr)process.stderr.write(host.stderr);
+   if(host.status!==0||host.error)throw Error('Hosted signed Pulse WebView proof failed: '+(reopen?'restart':'candidate'));
+   assert.match(host.stdout,reopen?/PASS real signed Pulse startup main activation and selected native child open\./:/PASS real signed Pulse isolated native child and main factory CAS, protected synthetic data unchanged\./);
+   const state=JSON.parse(fs.readFileSync(path.join(dir,'host-selector','selected.json'),'utf8'));
+   assert.equal(sha(Buffer.from(state.selected.archive,'base64')),sha(first.bytes));assert.equal(state.pending,null);
+   assert.equal(fs.readFileSync(sentinel,'utf8'),'original synthetic bytes');
+   if(reopen)assert.ok(host.stdout.includes('DKDS_SIGNED_PULSE_CHILD_READY '+first.manifest.version+' '+sha(first.bytes)),'actual selected native child must complete Ready');
+  }
+  console.log('PASS hosted actual signed Pulse isolated candidate, main factory and durable restart.');
+ }
+}finally{try{fs.rmSync(dir,{recursive:true,force:true,maxRetries:5,retryDelay:200});}catch(error){if(!['ENOTEMPTY','EPERM','EBUSY'].includes(error.code))throw error;}}

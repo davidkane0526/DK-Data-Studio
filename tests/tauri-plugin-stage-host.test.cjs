@@ -4,9 +4,9 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
 const root=path.resolve(__dirname,'..');
 const source=fs.readFileSync(path.join(root,'src/core/host/tauri-plugin-stage-host.js'),'utf8');
-function fixture(main,result){
+function fixture(main,result,catalog=[]){
   const calls=[];
-  const window={...(main?{DKDSTauriProjectHost:{}}:{}),__TAURI__:{core:{invoke(...args){calls.push(args);return Promise.resolve(result);}}}};
+  const window={DKDS_BUILTIN_PLUGINS:catalog,...(main?{DKDSTauriProjectHost:{}}:{}),__TAURI__:{core:{invoke(...args){calls.push(args);return Promise.resolve(result);}}}};
   const added=[];
   window.addEventListener=window.removeEventListener=()=>{};
   window.DKDSPluginContract={validateManifest:()=>({ok:true})};
@@ -126,4 +126,22 @@ test('native reviewed pending package forwards exact SHA-256 identity to coopera
  const {host,calls}=fixture(true,pkg);let seen;
  await host.finishInstall(click,{stagePendingHotUpdate(...args){seen=args;return {hotUpdateState:'pending'};}});
  assert.deepEqual(seen,[pkg.id,pkg.pendingVersion,pkg.packageDigest]);assert.deepEqual(calls,[['plugin_zip_install']]);
+});
+
+test('signed Pulse startup admits only exact native package and receipt, never generic bundled override',async()=>{
+ const id='com.dkds.tools.pulse-sampler',digest='d'.repeat(64),scriptBase='http://dkds-plugin.localhost/'+ 'a'.repeat(48)+'/';
+ const pkg={manifest:{id,version:'2.0.0',scripts:['plugin.js']},files:{'plugin.js':'sealed'},scriptBase};
+ const {host,calls,added}=fixture(true,{packages:[pkg],trialIds:[id],digest},[{id}]);
+ assert.throws(()=>host.preflight(pkg,[id],new Set(),'override'));
+ const result=await host.signedPulse.list();
+ assert.equal(result.packages[0],pkg);assert.ok(Object.isFrozen(pkg.manifest)&&Object.isFrozen(pkg.files));
+ assert.doesNotThrow(()=>host.preflight(pkg,[id],new Set(),'override'));
+ assert.throws(()=>host.preflight({...pkg},[id],new Set(),'override'));
+ assert.throws(()=>host.preflight(pkg,[id],new Set(),'external'));
+ await host.loadScript(pkg,'plugin.js');assert.equal(added[0].dataset.dkdsPackageSource,'override');
+ await assert.rejects(host.signedPulse.settle('9.0.0',true),/receipt stale/);
+ await host.signedPulse.settle('2.0.0',true);
+ assert.deepEqual(JSON.parse(JSON.stringify(calls)),[
+ ['activity_signed_bundled_startup',{request:{operation:'list'}}],
+ ['activity_signed_bundled_startup',{request:{operation:'settle',version:'2.0.0',digest,scriptBase,keep:true}}]]);
 });

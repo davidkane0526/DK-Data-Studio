@@ -199,6 +199,12 @@ pub async fn activity_window_open(
             let official=if builtin["pluginId"]=="com.dkts.keithley-4200"{
                 let grant=format!("{}{}",token()?,&token()?[..16]);
                 crate::official_dkts_plugin::activity(&app,builtin,grant)?
+            }else if builtin["pluginId"]=="com.dkds.tools.pulse-sampler"{
+                #[cfg(all(windows,target_arch="x86_64",feature="preview-updater"))]
+                {let grant=format!("{}{}",token()?,&token()?[..16]);
+                    app.state::<crate::signed_bundled_tool::Authority>().selected_activity(builtin,grant)?}
+                #[cfg(not(all(windows,target_arch="x86_64",feature="preview-updater")))]
+                {None}
             }else{None};
             if let Some(official)=official{(official.spec.clone(),Some(official))}
             else{(builtin.clone(),None)}
@@ -503,6 +509,21 @@ pub fn activity_hot_candidate_status(app:AppHandle,window:WebviewWindow,windows:
         Ok(status)
     })
 }
+#[derive(serde::Deserialize)]
+#[serde(tag="operation",rename_all="camelCase",deny_unknown_fields)]
+pub enum SignedBundledStartupRequest{List,Settle{version:String,digest:String,#[serde(rename="scriptBase")]script_base:String,keep:bool}}
+#[tauri::command]
+pub fn activity_signed_bundled_startup(app:AppHandle,window:WebviewWindow,request:SignedBundledStartupRequest)->Result<Value,String>{
+    local_main(&window)?;
+    #[cfg(all(windows,target_arch="x86_64",feature="preview-updater"))]
+    {let authority=app.state::<crate::signed_bundled_tool::Authority>();match request{
+        SignedBundledStartupRequest::List=>authority.startup_list(),
+        SignedBundledStartupRequest::Settle{version,digest,script_base,keep}=>authority.startup_settle(&version,&digest,&script_base,keep)
+    }}
+    #[cfg(not(all(windows,target_arch="x86_64",feature="preview-updater")))]
+    {let _=app;match request{SignedBundledStartupRequest::List=>Ok(json!({"packages":[],"trialIds":[]})),_=>Err("Signed bundled startup unavailable".into())}}
+}
+
 // Read-only metadata for an already reserved exact signed main factory.
 // No IPC can construct a signed grant; the separate native selector owns it.
 #[tauri::command]
@@ -752,9 +773,15 @@ pub async fn activity_window_ready(window: WebviewWindow, windows: State<'_, Act
     local_child(&window)?;
     let mut slot = windows.lock()?;
     let session=child_session(window.label(), &mut slot)?;
+    #[cfg(all(windows,feature="top-ci",feature="preview-updater"))]
+    let proof_identity=if std::env::var("DKDS_TOP_QA_PHASE").as_deref()==Ok("signed-bundled-pulse-proof")&&std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true")&&std::env::var("RUNNER_ENVIRONMENT").as_deref()==Ok("github-hosted"){
+        session.bootstrap().ok().and_then(|b|{let p=&b["pluginWindow"];(p["pluginId"]=="com.dkds.tools.pulse-sampler"&&p["source"]=="override").then(||(p["version"].clone(),p["packageDigest"].clone()))})
+    }else{None};
     if !session.start_result(true) {
         return Err("Repeated dedicated window ready signal".into());
     }
+    #[cfg(all(windows,feature="top-ci",feature="preview-updater"))]
+    if let Some((version,digest))=proof_identity{println!("DKDS_SIGNED_PULSE_CHILD_READY {} {}",version.as_str().unwrap_or(""),digest.as_str().unwrap_or(""));}
     Ok(session.observation_identity().is_some())
 }
 

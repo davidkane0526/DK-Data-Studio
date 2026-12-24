@@ -8,6 +8,8 @@ function create({loadOverridePackage,loadBundledRow}) {
   const packages=new Map(), errors=new Map(), trials=new Set(), rows=new Map();
   const loading=new Map(),activating=new Map(),recoveries=new Map(),recoveryFailed=new Set();
   let settleTrial;
+  const pulseId='com.dkds.tools.pulse-sampler';
+  let signedPulse=null;
 
   function once(jobs,id,run){
     if(jobs.has(id))return jobs.get(id);
@@ -17,6 +19,19 @@ function create({loadOverridePackage,loadBundledRow}) {
   }
   async function scan(){
     const host=window.electronAPI,native=window.DKDSTauriPluginStageHost?.officialDkts;
+    signedPulse=window.DKDSTauriPluginStageHost?.signedPulse||null;
+    if(signedPulse){
+      try{
+        const result=await signedPulse.list();
+        if(result?.fallback)overrideLoadErrors.push({file:pulseId,error:result.fallback});
+        for(const pkg of result?.packages||[])packages.set(pkg.manifest.id,pkg);
+        for(const id of result?.trialIds||[])if(id===pulseId&&packages.has(id))trials.add(id);
+      }catch(err){
+        // A signed authority failure cannot silently select an unverified
+        // package or open a differently versioned native child.
+        errors.set(pulseId,{error:err.message});overrideLoadErrors.push({file:pulseId,error:err.message});
+      }
+    }
     if(!native&&(!host?.pluginOverrideList||host.isWebClient))return;
     try{
       const result=native?await native.list():await host.pluginOverrideList();
@@ -32,6 +47,8 @@ function create({loadOverridePackage,loadBundledRow}) {
     }catch(err){overrideLoadErrors.push({file:'<override directory>',error:err.message});}
   }
 
+  function settle(id,action,version){return id===pulseId&&signedPulse?signedPulse.settle(version,action==='keep'):settleTrial(id,action,version);}
+
   async function restore(id,error){
     const version=packages.get(id)?.manifest?.version;
     const row=rows.get(id);
@@ -40,7 +57,7 @@ function create({loadOverridePackage,loadBundledRow}) {
     removeDefinition(id);
     overridePackages.delete(id);
     try{
-      const result=await settleTrial(id,'restore',version);
+      const result=await settle(id,'restore',version);
       if(!result?.ok)throw Error('安装记录已改变，请重启后重试。');
       if(result.package){
         packages.set(id,result.package);
@@ -80,6 +97,9 @@ function create({loadOverridePackage,loadBundledRow}) {
       if(!isDefinitionEnabled(fallback.definition)){report(id,fallback,false);return null;}
       const result=await activateDefinition(fallback.definition,options);
       if(!active.has(id))throw Error(disabled.get(id)||'之前的版本未能启用。');
+      if(id===pulseId&&signedPulse&&fallback.definition.packageSource==='override'){
+        if(!(await settle(id,'keep',fallback.definition.manifest.version))?.ok)throw Error('Recovered signed Pulse activation not acknowledged.');
+      }
       report(id,fallback,true);
       return result;
     }catch(err){
@@ -126,7 +146,7 @@ function create({loadOverridePackage,loadBundledRow}) {
     if(active.has(id)){
       trials.delete(id);
       try{
-        if(!((await settleTrial(id,'keep',definition.manifest.version))?.ok))throw Error('安装记录已改变。');
+        if(!((await settle(id,'keep',definition.manifest.version))?.ok))throw Error('安装记录已改变。');
       }catch(err){overrideLoadErrors.push({file:id,error:`无法确认新的本地更新记录：${err.message}`});}
       return result;
     }

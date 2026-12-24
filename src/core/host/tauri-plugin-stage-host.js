@@ -4,7 +4,8 @@
   if(!win.DKDSTauriProjectHost||typeof invoke!=='function')return;
   const basePattern=/^http:\/\/dkds-plugin\.localhost\/[a-f0-9]{48}\/$/;
   const segment=/^[A-Za-z0-9_-][A-Za-z0-9_.-]*$/;
-  const dkts='com.dkts.keithley-4200',officialPackages=new WeakSet();
+  const dkts='com.dkts.keithley-4200',pulse='com.dkds.tools.pulse-sampler',officialPackages=new WeakSet(),pulsePackages=new WeakSet();
+  let pulseReceipt=null;
   const supportsDkts=()=>win.DKDS_BUILTIN_PLUGINS?.some(row=>(row?.id||row?.manifest?.id)===dkts)===true;
   const officialInvoke=(operation,args={})=>invoke('official_dkts_plugin',{request:{operation,...args}});
   const officialHotHost=()=>win.DKDSTauriMainHotUpdateHost?.officialProduct===true?win.DKDSTauriMainHotUpdateHost:null;
@@ -41,10 +42,31 @@
     list:listOfficial,
     settle:async(version,keep)=>rememberOfficial(await officialInvoke('settle',{version,keep}))
   });
+  function rememberPulse(result){
+    if(!result||typeof result!=='object')throw Error('Signed Pulse startup response invalid.');
+    const rows=result.packages||[result.package].filter(Boolean);
+    if(rows.length>1)throw Error('Signed Pulse startup package count invalid.');
+    pulseReceipt=null;
+    for(const pkg of rows){
+      if(pkg?.manifest?.id!==pulse||!basePattern.test(pkg.scriptBase)||!/^[a-f0-9]{64}$/.test(result.digest||''))throw Error('Signed Pulse startup identity invalid.');
+      const freeze=value=>{if(value&&typeof value==='object'&&!Object.isFrozen(value)){for(const key of Object.keys(value))freeze(value[key]);Object.freeze(value);}return value;};
+      freeze(pkg);pulsePackages.add(pkg);pulseReceipt={version:pkg.manifest.version,digest:result.digest,scriptBase:pkg.scriptBase};
+    }
+    return result;
+  }
+  const pulseInvoke=(operation,args={})=>invoke('activity_signed_bundled_startup',{request:{operation,...args}});
+  const signedPulse=Object.freeze({
+    list:async()=>rememberPulse(await pulseInvoke('list')),
+    settle:async(version,keep)=>{
+      if(!pulseReceipt||pulseReceipt.version!==version)throw Error('Signed Pulse startup receipt stale.');
+      const result=await pulseInvoke('settle',{...pulseReceipt,keep});
+      return keep?result:rememberPulse(result);
+    }
+  });
   function preflight(pkg,bundled,retired,source="external"){
     const manifest=pkg?.manifest,id=String(manifest?.id||'');
     if(!segment.test(id)||id.endsWith('.')||id.toLowerCase().startsWith('builtin.')||(bundled.some(x=>String(x).toLowerCase()===id.toLowerCase())&&
-       !(id===dkts&&source==='override'&&officialPackages.has(pkg)))||retired.has(id))throw Error('此 ZIP 不能替换内置插件。');
+       !(source==='override'&&((id===dkts&&officialPackages.has(pkg))||(id===pulse&&pulsePackages.has(pkg)))))||retired.has(id))throw Error('此 ZIP 不能替换内置插件。');
     if(!basePattern.test(pkg?.scriptBase)||!pkg.files||typeof pkg.files!=='object'||Array.isArray(pkg.files))throw Error('无效的原生插件资源。');
     const result=win.DKDSPluginContract?.validateManifest(manifest);
     if(!result?.ok)throw Error(result?.errors?.join(' ')||'插件声明校验不可用。');
@@ -58,7 +80,7 @@
       script.crossOrigin='anonymous';
       script.src=source;
       script.dataset.dkdsExternalPlugin=file;
-      script.dataset.dkdsPackageSource=officialPackages.has(pkg)?'override':'external';
+      script.dataset.dkdsPackageSource=officialPackages.has(pkg)||pulsePackages.has(pkg)?'override':'external';
       let failure=null;
       const onRuntimeError=event=>{if(event.filename===source)failure=event.error||Error(event.message);};
       const done=error=>{
@@ -144,6 +166,6 @@
     if(result===true)hotTokens.delete(ticket);
     return result;
   }
-  const bridge=Object.freeze({get officialDkts(){return supportsDkts()?officialDkts:null;},resourceStatus:()=>invoke('plugin_resource_status'),hotBegin,hotFinish,choose,finishInstall,finishAuthoringInstall,uninstall,openFolder,exportZip,algorithmCatalog,preflight,loadScript,list:listExternal});
+  const bridge=Object.freeze({get officialDkts(){return supportsDkts()?officialDkts:null;},get signedPulse(){return win.DKDS_BUILTIN_PLUGINS?.some(row=>(row?.id||row?.manifest?.id)===pulse)?signedPulse:null;},resourceStatus:()=>invoke('plugin_resource_status'),hotBegin,hotFinish,choose,finishInstall,finishAuthoringInstall,uninstall,openFolder,exportZip,algorithmCatalog,preflight,loadScript,list:listExternal});
   Object.defineProperty(win,'DKDSTauriPluginStageHost',{value:bridge});
 })();
