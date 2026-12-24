@@ -308,14 +308,25 @@
       const zoomed=await traceStep('zoom-in',()=>layout.request('project',{...plain,uiScale:1.25}));
       if(zoomed.windows!==3||Math.abs(window.innerWidth*1.25-wide)>2||document.documentElement.dataset.dkdsInterfaceScale!=='1.25')
         throw Error('Native interface scale was not applied: '+JSON.stringify({zoomed,wide,now:window.innerWidth}));
-      await traceStep('zoom-reject',()=>mustReject(layout.request('project',{...plain,uiScale:1.6}),'Native interface scale accepted a value above 150%'));
+      await traceStep('zoom-reject',async()=>{
+        let error=null;try{await layout.request('project',{...plain,uiScale:1.6});}catch(reason){error=String(reason?.message||reason);}
+        if(error!=='INTERFACE_INVALID_PROFILE')throw Error('Native invalid scale did not return its exact validation error: '+String(error));
+      });
       await traceStep('zoom-restore',()=>layout.request('project',plain));
       if(Math.abs(window.innerWidth-wide)>2||document.documentElement.dataset.dkdsInterfaceScale)throw Error('Native interface scale was not restored');
       if(await traceStep('owner-get-result',()=>get(resultId)))throw Error('TOP result leaked into the active unrelated tab before close');
       if((await traceStep('list-owner',()=>list())).length!==0)throw Error('Unrelated tab received owner data');
       channel.postMessage({type:'dc-top-close'});
+      // A valid projection can overlap a child retirement. Either it applies
+      // to surviving windows or it returns a finite retryable not-ready error.
+      await traceStep('zoom-close',async()=>{
+        try{await layout.request('project',{...plain,uiScale:1.10});}
+        catch(reason){if(String(reason?.message||reason)!=='INTERFACE_WINDOW_NOT_READY')throw reason;}
+      });
       await waitFor('Data Center close acknowledged without closing its sibling',()=>!window.DKDSTauriActivityHost.hasTab(owner)&&
         window.DKDSTauriActivityHost.hasTab(sibling));
+      await traceStep('zoom-close-retry',()=>layout.request('project',plain));
+      if(Math.abs(window.innerWidth-wide)>2||document.documentElement.dataset.dkdsInterfaceScale)throw Error('Native interface scale was not restored after concurrent TOP close');
       if((await traceStep('list-owner',()=>list())).length!==0)throw Error('First TOP close affected its sibling artifacts');
       checkPulse(siblingVoltage,'First TOP close changed the sibling pulse settings');
       await traceStep('switch-owner',()=>call('project.switch',{id:owner}));

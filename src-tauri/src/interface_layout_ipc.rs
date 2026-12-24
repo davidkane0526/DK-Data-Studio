@@ -32,6 +32,23 @@ impl Profile {
 #[serde(rename_all = "lowercase")]
 pub enum Action { Register, Project }
 
+// Validate caller-controlled values without touching native windows, state or
+// the serial projection lock. A secondary Register still inherits the host's
+// active profile; it cannot choose its own scale.
+fn requested_profile(action:Action, primary:bool, value:Profile)->Result<Profile,String>{
+    if action==Action::Project||primary { value.checked() } else { Ok(value) }
+}
+
+fn trace(stage:&str){
+    #[cfg(all(windows,feature="top-ci"))]
+    if std::env::var("DKDS_TOP_QA_PHASE").as_deref()==Ok("data-center-top")
+        && std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true")
+        && std::env::var("RUNNER_ENVIRONMENT").as_deref()==Ok("github-hosted") {
+        eprintln!("DKDS_TOP_LAYOUT_TRACE {stage}");
+    }
+    let _=stage;
+}
+
 #[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 enum Phase { Prepare, Settle }
@@ -149,16 +166,26 @@ async fn project(app: &AppHandle, labels: &[String], value: Profile) -> Result<(
 async fn request(window: WebviewWindow, action: Action, value: Profile) -> Result<Outcome,String> {
     let app=window.app_handle().clone();
     let state=app.state::<InterfaceLayout>();
+    trace("serial-before");
     let _serial=state.serial.lock().await;
+    trace("serial-after");
     if !authorized(&window) { return Err("INTERFACE_NOT_AN_APP_WINDOW".into()); }
+    trace("authorized");
     let label=window.label().to_owned();
     let primary=label=="main";
+    // URL/window liveness may cross to the WebView event loop and take the
+    // ActivityWindows lock. Never run it under the Rows mutex. The serial
+    // lease excludes Register/Project/configure_child while inspecting this
+    // snapshot; native child labels are unique per created window.
+    let snapshot=state.rows()?.surfaces.iter().cloned().collect::<Vec<_>>();
+    trace("liveness-before");
+    let gone=snapshot.into_iter().filter(|name|alive(&app,name).is_none()).collect::<Vec<_>>();
+    trace("liveness-after");
     let (value,labels,previous)={
         let mut rows=state.rows()?;
-        let gone=rows.surfaces.iter().filter(|name|alive(&app,name).is_none()).cloned().collect::<Vec<_>>();
         for name in gone { rows.forget(&name); }
         if action==Action::Project && (!primary||!rows.surfaces.contains(&label)) { return Err("INTERFACE_MAIN_ONLY".into()); }
-        let value=if action==Action::Register&&!primary { rows.active } else { value.checked()? };
+        let value=if action==Action::Register&&!primary { rows.active } else { value };
         rows.surfaces.insert(label.clone());
         let labels=if primary { rows.surfaces.iter().cloned().collect() } else { vec![label] };
         (value,labels,rows.active)
@@ -174,6 +201,7 @@ async fn request(window: WebviewWindow, action: Action, value: Profile) -> Resul
         }
         if (value.ui_scale*100.0).round() as u32>highest { return Err(format!("INTERFACE_WINDOW_TOO_SMALL:{highest}")); }
     }
+    trace("projection-before");
     if let Err(error)=project(&app,&labels,value).await {
         // Restore every surviving window, even when one page has stopped.
         let mut restored=true;
@@ -181,20 +209,31 @@ async fn request(window: WebviewWindow, action: Action, value: Profile) -> Resul
         return Err(if restored {error} else {"INTERFACE_RESTORE_FAILED".into()});
     }
     state.rows()?.active=value;
+    trace("projection-after");
     Ok(Outcome{primary,windows:labels.len(),value})
 }
 
 // A new dedicated window starts at the active scale, before its page registers.
-pub fn configure_child(window: &WebviewWindow) {
+pub async fn configure_child(window: &WebviewWindow) {
     let state=window.state::<InterfaceLayout>();
-    let Ok(mut rows)=state.rows() else { return; };
-    rows.forget(window.label());
-    let scale=rows.active.ui_scale;
-    if scale!=1.0 && window.set_zoom(scale).is_ok() { rows.applied.insert(window.label().into(),scale); }
+    let _serial=state.serial.lock().await;
+    let scale={
+        let Ok(mut rows)=state.rows() else { return; };
+        // A fast child may already have completed Register while the builder
+        // was returning. That projection owns its zoom; don't overwrite it.
+        if rows.surfaces.contains(window.label()) { return; }
+        rows.forget(window.label());
+        rows.active.ui_scale
+    };
+    if scale!=1.0 && window.set_zoom(scale).is_ok() {
+        if let Ok(mut rows)=state.rows(){rows.applied.insert(window.label().into(),scale);}
+    }
 }
 
 #[tauri::command]
 pub async fn interface_layout_request(window: WebviewWindow, action: Action, value: Profile) -> Result<Outcome,String> {
+    trace("request-entry");
+    let value=requested_profile(action,window.label()=="main",value).map_err(|error|{trace("invalid-profile-rejected");error})?;
     // Detached, so a reloading caller cannot stop a half-applied projection.
     tauri::async_runtime::spawn(request(window,action,value)).await.map_err(|_| "INTERFACE_WINDOW_NOT_READY".to_owned())?
 }
@@ -226,6 +265,15 @@ mod tests {
             r#"{"schema":1,"uiScale":1,"density":"huge"}"#,r#"{"schema":1,"uiScale":1,"density":"default","extra":1}"#,r#"{"schema":1,"uiScale":1}"#] {
             assert!(read(text).is_err(),"{text}");
         }
+    }
+    #[test]
+    fn invalid_project_or_primary_register_is_rejected_before_projection() {
+        let invalid=Profile {schema:1,ui_scale:1.6,density:Density::Default};
+        assert_eq!(requested_profile(Action::Project,true,invalid).unwrap_err(),"INTERFACE_INVALID_PROFILE");
+        assert_eq!(requested_profile(Action::Project,false,invalid).unwrap_err(),"INTERFACE_INVALID_PROFILE");
+        assert_eq!(requested_profile(Action::Register,true,invalid).unwrap_err(),"INTERFACE_INVALID_PROFILE");
+        // Secondary registration never uses the proposed value.
+        assert_eq!(requested_profile(Action::Register,false,invalid).unwrap(),invalid);
     }
     #[test]
     fn magnified_windows_keep_the_minimum_page_size_on_any_monitor() {

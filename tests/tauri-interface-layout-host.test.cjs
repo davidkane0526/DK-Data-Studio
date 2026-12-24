@@ -84,3 +84,19 @@ test('both documents load the bridge before the UI runtime and hold only its sco
   assert.match(read('src/core/ui/modules/host/interface-appearance.js'),/electronAPI\?\.interfaceLayout\|\|page\?\.DKDSTauriInterfaceLayout/);
   assert.match(read('src-tauri/src/activity_windows.rs'),/interface_layout_ipc::configure_child/);
 });
+
+test('native invalid profile validation precedes any projection and Rows never wraps native window operations',()=>{
+  const native=read('src-tauri/src/interface_layout_ipc.rs');
+  const command=native.slice(native.indexOf('pub async fn interface_layout_request'),native.indexOf('pub fn interface_layout_next'));
+  assert(command.indexOf('requested_profile(action,window.label()=="main",value)')>=0);
+  assert(command.indexOf('requested_profile(action,window.label()=="main",value)')<command.indexOf('tauri::async_runtime::spawn'));
+  const request=native.slice(native.indexOf('async fn request('),native.indexOf('pub async fn configure_child'));
+  const snapshot=request.indexOf('let snapshot=state.rows()?.surfaces'),query=request.indexOf('let gone=snapshot.into_iter()'),locked=request.indexOf('let (value,labels,previous)={');
+  assert(snapshot>=0&&query>snapshot&&locked>query);
+  assert.doesNotMatch(request.slice(locked,request.indexOf('    if action==Action::Project {',locked)),/alive\(|set_zoom\(/);
+  const configure=native.slice(native.indexOf('pub async fn configure_child'),native.indexOf('pub async fn interface_layout_request'));
+  assert(configure.indexOf('state.serial.lock().await')<configure.indexOf('let scale={'));
+  const drop=configure.indexOf('rows.active.ui_scale\n    };'),zoom=configure.indexOf('window.set_zoom(scale)');
+  assert(drop>=0&&zoom>drop);
+  assert.match(read('src-tauri/src/activity_windows.rs'),/interface_layout_ipc::configure_child\(&child\)\.await/);
+});
