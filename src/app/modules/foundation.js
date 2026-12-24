@@ -158,9 +158,7 @@ async function renderLanWebQr(status=state.lanWebStatusState){
   const img=$('#lanWebQrImage');
   const placeholder=$('#lanWebQrPlaceholder');
   const selected=$('#lanWebSelectedUrl');
-  const hint=$('#lanWebQrHint');
   const badge=$('#lanWebQrModeBadge');
-  const security=$('#lanWebQrSecurityText');
   if(!img||!placeholder||!selected)return;
 
   const shareUrl=lanWebShareUrl(status);
@@ -177,10 +175,8 @@ async function renderLanWebQr(status=state.lanWebStatusState){
     img.removeAttribute('src');
     placeholder.classList.remove('hidden');
     placeholder.querySelector('small').textContent=status?.running?'仅限本机浏览器':'启动后可在本机浏览器打开';
-    hint.textContent='Android 安装包使用本机回环地址，不向局域网暴露服务。';
     badge.textContent='本机回环';
     badge.className='lan-web-mode-badge ready';
-    security.textContent='该地址只允许当前 Android 设备访问；网页版在系统浏览器中独立运行，不复用原生壳窗口。';
     return;
   }
 
@@ -189,21 +185,13 @@ async function renderLanWebQr(status=state.lanWebStatusState){
     img.removeAttribute('src');
     placeholder.classList.remove('hidden');
     placeholder.querySelector('small').textContent=status?.running?'请选择一个可用地址':'服务启动后显示';
-    hint.textContent='启动服务后自动生成二维码。';
     badge.textContent=status?.running?'等待地址':'等待服务';
     badge.className='lan-web-mode-badge';
-    security.textContent='启用 Key 时，二维码会把本次 4 位 Key 一并带入链接，扫码后自动配对；Key 更新后旧二维码立即失效。';
     return;
   }
 
-  hint.textContent=status.noKey
-    ? '二维码对应当前选中的局域网地址，扫码后直接进入网页版。'
-    : '二维码已经包含本次 4 位 Key，扫码后会自动配对并直接进入网页版。';
   badge.textContent=status.noKey?'免 Key 直连':'QR 自动配对';
   badge.className=`lan-web-mode-badge ready ${status.noKey?'':'key'}`;
-  security.textContent=status.noKey
-    ? '当前为免 Key 模式：任何能访问该局域网地址的设备都可直接进入网页版。'
-    : '二维码内含本次临时配对 Key。重新生成 Key 或重启网页版服务后，旧二维码中的 Key 将失效。';
 
   const token=++lanWebQrRenderToken;
   placeholder.classList.remove('hidden');
@@ -236,27 +224,18 @@ function renderLanWebStatus(status){
   panel?.classList.toggle('native-local-only',localOnly);
   const title=panel?.querySelector('.lan-web-panel-title>span');
   const mobileTitle=panel?.querySelector('[data-lan-web-mobile-title]');
-  const subtitle=panel?.querySelector('.lan-web-panel-title>small');
   const resolvedTitle=localOnly?'本机独立网页版':'局域网网页版';
   if(title)title.textContent=resolvedTitle;
   if(mobileTitle)mobileTitle.textContent=resolvedTitle;
-  if(subtitle)subtitle.textContent=localOnly?'在 Android 系统浏览器中运行完整网页版':'手机 / 平板 / 其他电脑扫码或输入地址即可访问';
   $('#lanWebStatusTitle').textContent=localOnly?(running?'本机网页版运行中':'本机网页版未启动'):(running?'网页版服务运行中':'网页版服务未启动');
-  $('#lanWebStatusText').textContent=status.error
-    ? `启动失败：${status.error}`
-    : localOnly
-      ? (running?'可随时在系统浏览器中打开独立网页版。':'启动后可在系统浏览器中打开独立网页版。')
-    : running
-      ? (status.noKey?'当前无需 Key，局域网设备可直接进入。':'浏览器可手动输入 4 位 Key，也可直接扫描右侧二维码自动配对。')
-      : '启动后，同一局域网中的电脑、平板和手机可直接使用浏览器运行完整分析界面。';
+  const statusText=$('#lanWebStatusText');
+  statusText.textContent=status.error?`启动失败：${status.error}`:'';
+  statusText.classList.toggle('hidden',!status.error);
 
   $('#lanWebKey').textContent=status.noKey?'无需 Key':(status.key||'----');
   const mobileService=document.documentElement?.dataset?.dkdsHost==='mobile'&&document.documentElement?.classList?.contains('react-native-client');
   const newKeyBtn=$('#lanWebNewKeyBtn');
   if(newKeyBtn){newKeyBtn.textContent=mobileService?'↻':'换一个 Key';newKeyBtn.setAttribute('aria-label',mobileService?'刷新 Key':'换一个 Key');newKeyBtn.title=mobileService?'刷新 Key':'换一个 Key';newKeyBtn.classList.toggle('dkds-mobile-key-refresh',mobileService);}
-  $('#lanWebKeyHint').textContent=status.noKey
-    ? '当前不需要配对 Key；二维码和复制链接均为普通局域网地址。'
-    : '二维码会自动携带本次 Key；手动输入普通地址时仍可使用此 Key 配对。';
   $('#lanWebClientCount').textContent=String(status.pairedClients||0);
 
   const list=(status.urls?.length?status.urls:(running&&status.localhostUrl?[status.localhostUrl]:[]))
@@ -292,8 +271,7 @@ function renderLanWebStatus(status){
   $('#lanWebPrivateRow')?.classList.toggle('hidden',!canStartPrivate);
   $('#lanWebStartPrivateBtn')?.classList.toggle('hidden',!canStartPrivate);
   if(privateMode){
-    $('#lanWebStatusText').textContent=status.error||'在另一台已连接 Tailnet 的电脑打开 HTTPS 地址，输入 4 位配对码。';
-    $('#lanWebKeyHint').textContent='私有 HTTPS 配对码不会写入链接或二维码。';
+    statusText.textContent=status.error||'在另一台已连接 Tailnet 的电脑打开 HTTPS 地址，输入 4 位配对码。';statusText.classList.remove('hidden');
   }
   $('#lanWebStopBtn').disabled=!running;
   $('#lanWebOpenBtn').classList.toggle('hidden',!localOnly&&status.canOpenBrowser!==true);
@@ -320,7 +298,6 @@ async function loadLanWebSettings(){
   if(window.DKDSTauriLanWebHost){
     const selector=$('#lanWebBindAddress'),previous=s.bindAddress||selector.value;
     $('#lanWebBindRow')?.classList.remove('hidden');
-    const hint=$('#lanWebEnabledHint');if(hint)hint.textContent='每次启动软件后手动开启。';
     selector.replaceChildren(...(s.interfaces||[]).map(address=>{
       const option=document.createElement('option');option.value=address;
       option.textContent=address==='127.0.0.1'?'127.0.0.1（仅本机）':address;

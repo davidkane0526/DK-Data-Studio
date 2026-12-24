@@ -150,7 +150,7 @@
     const showMemoryPanel=()=>{renderMemoryPanel();panel.classList.remove('hidden');scheduleMemoryHide();};
 
     const memoryItem=ctx.ui.statusBar.add({
-      id:'memory',side:'right',order:20,icon:'▤',label:'内存 —',state:'',className:'compact memory-status-item',title:'实时内存占用；点击查看组件明细',
+      id:'memory',side:'right',order:20,icon:'▤',label:'内存 —',state:'',className:'compact memory-status-item',title:'内存占用',
       onClick:()=>operation(()=>{if(panel.classList.contains('hidden'))showMemoryPanel();else hideMemoryPanel();})
     });
 
@@ -163,7 +163,7 @@
     const lanItem=lanService.available===false?null:ctx.ui.statusBar.add({
       id:'lan-web',side:'right',order:30,icon:'●',colorPolicy:'semantic',
       label:ctx.runtime.isWebClient?'网页版 已连接':'网页版 检查中',state:ctx.runtime.isWebClient?'running':'checking',
-      title:'局域网网页版状态；点击打开/恢复面板',
+      title:'局域网网页版',
       onClick:()=>operation(()=>{
         if(ctx.runtime.isWebClient){ctx.status.set(`当前就是局域网网页版：${location.origin}`);return;}
         return lanService.openPanel?.();
@@ -177,7 +177,7 @@
       const m=status.memory||{};
       const used=primaryMemoryBytes(status,m);
       const desktop=String(status.runtime||'')==='desktop';
-      memoryItem.update({label:`内存 ${formatBytes(used)}`,state:'',title:desktop?`应用私有内存 ${formatBytes(used)}；工作集包含共享页，不直接跨进程相加。点击查看 ${Number(status.processCount)||0} 个组件 / 进程明细`:status.runtime==='tauri'?`Tauri 预览；WebView JS 堆近似值 ${formatBytes(used)}，不含原生进程`:`运行时内存近似值 ${formatBytes(used)}；点击查看组件明细`});
+      memoryItem.update({label:`内存 ${formatBytes(used)}`,state:'',title:desktop?`应用私有内存 ${formatBytes(used)}`:status.runtime==='tauri'?`WebView JS 堆约 ${formatBytes(used)}，不含原生进程`:`运行时内存约 ${formatBytes(used)}`});
       if(!panel.classList.contains('hidden'))renderMemoryPanel();
       if(!ctx.runtime.isWebClient&&typeof runtimeService.getDevToolsState==='function')void operation(()=>Promise.resolve(runtimeService.getDevToolsState()).then(state=>{if(available())devToolsItem.update({hidden:state?.available===false,state:'',title:state?.open?'关闭当前窗口 DevTools':'打开当前窗口 DevTools'});}).catch(()=>{}),true);
     }
@@ -188,7 +188,7 @@
       lanStatus=status;
       const running=!!status.running,clients=Number(status.pairedClients)||0;
       const label=status.error?'网页版 异常':running?`网页版 已开启${clients?` · ${clients}`:''}`:'网页版 已关闭';
-      lanItem.update({label,state:status.error?'error':running?'running':'stopped',title:status.error?`局域网网页版启动失败：${status.error}`:running?`局域网网页版正在运行${clients?`，已配对 ${clients} 个会话`:''}；点击打开面板`:'局域网网页版未运行；点击打开面板'});
+      lanItem.update({label,state:status.error?'error':running?'running':'stopped',title:status.error?`局域网网页版启动失败：${status.error}`:running?`局域网网页版正在运行${clients?`，已配对 ${clients} 个会话`:''}`:'局域网网页版未运行'});
     }
     function refreshRuntime(){return operation(async()=>{
       try{const status=await runtimeService.getStatus?.();if(status)applyRuntime(status);}

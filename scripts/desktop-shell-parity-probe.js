@@ -40,12 +40,9 @@
     if(!read(version).visible||!panel||read(panel).visible)
       throw Error('Version badge missing or updater opened itself at startup.');
     if(tauri){
-      const description=version.getAttribute('aria-description')||'';
-      const tip=version.querySelector('.version')?.dataset.dkdsTooltip||'';
       const check={disabled:version.disabled,noControls:!version.hasAttribute('aria-controls'),
         noUpdateBadge:!version.dataset.dkdsUpdate,noNativeTooltip:!version.hasAttribute('title'),
-        accessibleCopy:/暂不提供应用内更新|update.*unavailable|no in-app updates/i.test(description),
-        sameTooltip:tip.length>0&&tip===description};
+        noStandingNotice:!version.hasAttribute('aria-description')&&!version.querySelector('.version')?.dataset.dkdsTooltip};
       if(!Object.values(check).every(Boolean))
         throw Error('Tauri preview updater eligibility: '+JSON.stringify(check));
       version.focus();

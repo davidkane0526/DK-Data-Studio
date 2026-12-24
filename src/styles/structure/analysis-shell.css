@@ -355,7 +355,6 @@ button.success{font-weight:700;}
   font-size:var(--ui-font-size);
   font-weight:750;
 }
-.import-selection-hint{padding:5px 8px;font-size:var(--ui-font-small);}
 .import-file-item{
   padding:8px 8px;
   margin-bottom:5px;

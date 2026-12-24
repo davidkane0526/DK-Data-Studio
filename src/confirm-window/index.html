@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="zh-CN" data-dkds-host="desktop">
+<head>
+  <meta charset="utf-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src ipc: http://ipc.localhost">
+  <title>DK Data Studio</title>
+  <link rel="stylesheet" href="../core.css" />
+  <link rel="stylesheet" href="./style.css" />
+</head>
+<body class="dkds-modern-ui confirm-window">
+  <section id="confirmDialog" class="dkds-dialog dkds-material-role-elevated" role="alertdialog" aria-modal="true" aria-labelledby="confirmTitle" aria-describedby="confirmMessage">
+    <header class="dkds-dialog-header confirm-window-drag">
+      <span id="confirmIcon" class="dkds-dialog-icon" aria-hidden="true">i</span>
+      <div class="dkds-dialog-title-wrap"><strong id="confirmTitle" class="dkds-dialog-title"></strong></div>
+      <button id="confirmClose" class="dkds-dialog-close dkds-panel-close-button" type="button" aria-label="关闭"
+        data-dkds-component-identity="toolbarAction" data-dkds-component-identity-owner="core-dialog"
+        data-dkds-component-variant="quiet" data-dkds-component-variant-owner="core-dialog">×</button>
+    </header>
+    <div class="dkds-dialog-body">
+      <p id="confirmMessage" class="dkds-dialog-message"></p>
+      <dl id="confirmMeta" class="dkds-dialog-meta" hidden></dl>
+    </div>
+    <footer class="dkds-dialog-footer">
+      <button id="confirmCancel" class="dkds-dialog-action secondary" type="button"
+        data-dkds-component-identity="toolbarAction" data-dkds-component-identity-owner="core-dialog"
+        data-dkds-component-variant="secondary" data-dkds-component-variant-owner="core-dialog"></button>
+      <button id="confirmAccept" class="dkds-dialog-action primary" type="button"
+        data-dkds-component-identity="toolbarAction" data-dkds-component-identity-owner="core-dialog"
+        data-dkds-component-variant="primary" data-dkds-component-variant-owner="core-dialog"></button>
+    </footer>
+  </section>
+  <script src="./confirm.js"></script>
+</body>
+</html>

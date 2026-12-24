@@ -76,7 +76,7 @@
   <div id="app">
     <header class="topbar dkds-material-role-chrome">
       <div class="topbar-primary">
-        <div class="brand"><img class="brand-mark" src="../assets/dkds-mark.svg" alt="" aria-hidden="true"><span class="brand-full">DK Data Studio</span><button id="appVersionBtn" class="dkds-version-trigger" type="button" title="点击检查界面热更新和程序更新" aria-controls="updatePanel"><span class="version">v3.72.87</span></button></div>
+        <div class="brand"><img class="brand-mark" src="../assets/dkds-mark.svg" alt="" aria-hidden="true"><span class="brand-full">DK Data Studio</span><button id="appVersionBtn" class="dkds-version-trigger" type="button" aria-label="软件更新" aria-controls="updatePanel"><span class="version">v3.72.87</span></button></div>
 
         <div class="global-commandbar" aria-label="全局命令">
           <div class="toolbar-group file-command-group dkds-segmented-command-group" role="group" aria-label="文件操作">
@@ -171,7 +171,6 @@
       <div class="super-empty-card">
         <div class="super-empty-icon">⌂</div>
         <h2>尚未指定 / 当前主界面不可用</h2>
-        <p>请选择一个已启用且完成 TOP 工作区契约的插件作为 SUPER。若当前 SUPER 加载失败，程序会保留该选择并停留在此页，不会自动切换到其他 TOP。</p>
         <button id="superEmptyOpenManagerBtn" class="primary" type="button">打开插件管理</button>
       </div>
     </section>
@@ -180,7 +179,6 @@
       <div class="analysis-page-header plugin-manager-header">
         <div>
           <h2>插件管理</h2>
-          <div class="analysis-subtitle">启用、停用、重新加载和诊断插件。插件开关属于本机全局设置，不随工程切换。</div>
         </div>
         <div class="plugin-manager-header-actions">
           <button id="pluginManagerExportSdkBtn" data-dkds-native-save="export">导出SDK</button>
@@ -224,9 +222,7 @@
           <button id="pluginManagerAuthorPythonBtn" type="button" hidden>从 Python / Jupyter 创建</button>
           <button id="pluginManagerOpenFolderBtn">插件目录</button>
         </div>
-        <div id="pluginManagerNote" class="plugin-manager-note">
-          停用插件只移除其功能入口和运行时贡献，不会删除保存在工程中的插件数据；再次启用时会恢复当前工程的对应状态。
-        </div>
+        <div id="pluginManagerNote" class="plugin-manager-note hidden"></div>
         <div id="pluginManagerAuthoringStatus" class="plugin-manager-note" role="status" hidden>当前安装的 Python / Jupyter 离线编译器不可用。请使用正式 DKDS 更新恢复。</div>
         <div id="pluginManagerAuthoringPanel" class="plugin-manager-authoring hidden dkds-material-role-surface" aria-live="polite"></div>
         <div id="pluginManagerList" class="plugin-manager-list"></div>
@@ -243,7 +239,6 @@
       <div class="analysis-page-header automation-test-header">
         <div>
           <h2>自动化测试</h2>
-          <div class="analysis-subtitle">在当前构建出的真实运行环境中检查 Core、插件、数据契约、绘图和 TOP 独立窗口。测试日志不包含当前工程的实验数据。</div>
         </div>
         <div class="automation-test-header-actions">
           <button id="automationTestCopyBtn" data-dkds-native-copy="clipboard" disabled>复制日志</button>
@@ -255,11 +250,10 @@
         <div class="automation-test-hero">
           <div>
             <strong>构建后验收</strong>
-            <p id="automationTestSummary">测试不会读取或导出当前工程中的实验数据。</p>
+            <p id="automationTestSummary">尚未运行</p>
           </div>
           <button id="automationTestRunBtn" class="primary">运行全部自动化测试</button>
         </div>
-        <div class="automation-test-note">桌面版会逐个创建已启用 TOP 的独立 renderer，等待其真正进入 ready / failed，再自动关闭测试窗口。测试结束后 JSON 日志会自动保存到应用诊断目录。</div>
         <div id="automationTestResults" class="automation-test-results"><div class="automation-empty">尚未运行测试。</div></div>
         <div id="automationTestLogPath" class="automation-test-log-path"></div>
       </div>
@@ -270,7 +264,6 @@
         <div class="import-workbench-header">
           <div>
             <h2>数据导入工作台</h2>
-            <div class="import-workbench-subtitle">默认自动识别；特殊仪器格式可逐文件调整编码、跳行、分隔符和列映射。</div>
           </div>
           <div class="import-header-actions">
             <div class="import-data-command dkds-split-action-group dkds-separated-action-group" data-dkds-split-variant="primary">
@@ -292,7 +285,6 @@
         <div class="import-target-bar">
           <div class="import-target-heading">
             <strong>数据用途</strong>
-            <span>选择哪些分析工作台可以看到这批数据</span>
           </div>
           <div id="importTargetOptions" class="import-target-options"></div>
           <div id="importTargetHint" class="import-target-hint"></div>
@@ -301,11 +293,10 @@
         <div class="import-workbench-body">
           <aside class="import-file-pane">
             <div class="import-pane-title">待导入文件</div>
-            <div class="import-selection-hint">Shift 连选 · Ctrl/Cmd+A 全选 · Ctrl/Cmd+I 反选</div>
             <div id="importFileList" class="import-file-list" tabindex="0" aria-label="待导入文件列表"></div>
             <div class="import-file-actions">
-              <button id="importCheckAllBtn" class="dkds-action-button" data-dkds-action-layout="standalone" type="button">全选</button>
-              <button id="importInvertBtn" class="dkds-action-button" data-dkds-action-layout="standalone" type="button">反选</button>
+              <button id="importCheckAllBtn" class="dkds-action-button" data-dkds-tooltip="Ctrl/Cmd+A" data-dkds-action-layout="standalone" type="button">全选</button>
+              <button id="importInvertBtn" class="dkds-action-button" data-dkds-tooltip="Ctrl/Cmd+I" data-dkds-action-layout="standalone" type="button">反选</button>
               <button id="importUncheckAllBtn" class="dkds-action-button" data-dkds-action-layout="standalone" type="button">全不选</button>
               <button id="importRemoveBtn" class="dkds-action-button" data-dkds-action-layout="standalone" type="button">移除</button>
             </div>
@@ -313,7 +304,7 @@
 
           <main class="import-main-pane">
             <div id="importNoFile" class="import-empty">
-              点击“导入数据/项目”选择本地数据或项目文件，或使用旁边的来源按钮从 SMB 等来源导入。
+              尚未选择文件
             </div>
 
             <div id="importEditor" class="hidden">
@@ -425,7 +416,7 @@
                 </div>
 
                 <div id="importColumnFieldFilter" class="import-column-field-filter hidden">
-                  <div class="import-column-field-copy"><strong>信号列</strong><span>按实际列标题选择要导入的 Y / 信号列；X 列始终保留。</span></div>
+                  <div class="import-column-field-copy"><strong>信号列</strong></div>
                   <select id="importColumnFieldSelect">
                     <option value="">全部 / 自动</option>
                   </select>
@@ -443,7 +434,7 @@
                 <div class="import-series-vg">
                   <div class="import-y-multi-head">
                     <span>每组数据的 Vg</span>
-                    <span class="import-series-vg-hint">留空 = 按当前 Vg 来源自动识别；填写后优先使用该值</span>
+                    <span class="import-series-vg-hint">留空 = 自动</span>
                   </div>
                   <div id="importSeriesVgRows" class="import-series-vg-rows"></div>
                 </div>
@@ -477,13 +468,12 @@
     </div>
 
 
-    <div id="projectSaveChoiceDialog" class="project-save-choice-backdrop dkds-dialog-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="projectSaveChoiceTitle" aria-describedby="projectSaveChoiceHint">
+    <div id="projectSaveChoiceDialog" class="project-save-choice-backdrop dkds-dialog-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="projectSaveChoiceTitle" aria-describedby="projectSaveChoiceProjectName">
       <section class="project-save-choice-card dkds-dialog dkds-material-role-elevated">
         <header class="dkds-dialog-header project-save-choice-header">
           <div class="project-save-choice-icon dkds-dialog-icon" aria-hidden="true">▣</div>
           <div class="dkds-dialog-title-wrap">
             <strong id="projectSaveChoiceTitle" class="dkds-dialog-title">保存项目</strong>
-            <span class="dkds-dialog-subtitle">选择项目文件的保存方式</span>
           </div>
           <button id="projectSaveCloseBtn" class="dkds-dialog-close dkds-panel-close-button dkds-action-button" type="button" aria-label="关闭保存项目面板"
             data-dkds-component-identity="toolbarAction" data-dkds-component-identity-owner="core-component"
@@ -496,7 +486,6 @@
               <span id="projectSaveChoiceProjectName" class="dkds-chip"
                 data-dkds-component-identity="chip" data-dkds-component-identity-owner="core-component">未命名项目</span>
             </div>
-            <p id="projectSaveChoiceHint" class="dkds-dialog-message">请选择保存方式。</p>
           </div>
           <div class="project-save-choice-shortcuts dkds-meta" aria-hidden="true">
             <span><kbd>Enter</kbd> 保存当前</span>
@@ -521,7 +510,6 @@
       <div class="floating-header drag-handle">
         <div class="lan-web-panel-title">
           <span>局域网网页版</span>
-          <small>手机 / 平板 / 其他电脑扫码或输入地址即可访问</small>
         </div>
         <div class="panel-header-actions dkds-integrated-action-group">
           <button id="lanWebMinimizeBtn" type="button" data-dkds-tooltip="隐藏到状态栏" aria-label="隐藏到状态栏"><span class="lan-web-minimize-glyph" aria-hidden="true"></span></button>
@@ -538,9 +526,7 @@
                 <span id="lanWebStatusDot" class="lan-web-dot"></span>
                 <div>
                   <strong id="lanWebStatusTitle">未启动</strong>
-                  <div id="lanWebStatusText" class="lan-web-status-text">
-                    启动后，同一局域网中的设备可直接用浏览器运行完整分析界面。
-                  </div>
+                  <div id="lanWebStatusText" class="lan-web-status-text hidden"></div>
                 </div>
               </div>
               <div class="lan-web-session-count">
@@ -554,7 +540,6 @@
               <label class="lan-web-switch-row">
                 <span>
                   <strong>开启局域网网页版</strong>
-                  <small id="lanWebEnabledHint">保存设置后，下次启动软件继续保持</small>
                 </span>
                 <input id="lanWebEnabled" type="checkbox">
               </label>
@@ -562,19 +547,18 @@
               <label class="lan-web-switch-row">
                 <span>
                   <strong>免 Key 访问</strong>
-                  <small>仅建议在可信实验室 / 办公室局域网中使用</small>
+                  <small>仅限可信局域网</small>
                 </span>
                 <input id="lanWebNoKey" type="checkbox">
               </label>
 
               <label id="lanWebBindRow" class="lan-web-switch-row hidden">
-                <span><strong>监听地址</strong><small>仅在这个本机地址开启，不共享桌面工程</small></span>
+                <span><strong>监听地址</strong></span>
                 <select id="lanWebBindAddress" aria-label="监听地址"></select>
               </label>
               <div class="lan-web-port-row">
                 <div>
                   <strong>服务端口</strong>
-                  <small>修改端口后会自动重启网页版服务</small>
                 </div>
                 <div class="lan-web-port-control">
                   <input id="lanWebPort" type="number" min="1024" max="65535" value="45910">
@@ -588,7 +572,7 @@
               <div id="lanWebPrivateRow" class="lan-web-switch-row hidden">
                 <div>
                   <strong>跨电脑私有项目分享</strong>
-                  <small>使用已配置的 Tailscale 私有 HTTPS，不更改网络设置。</small>
+                  <small>需已配置 Tailscale</small>
                 </div>
                 <label>Tailnet 账号 <input id="lanWebPrivateLogin" type="text" autocomplete="off" maxlength="256"></label>
               </div>
@@ -596,7 +580,6 @@
               <div class="lan-web-key-card">
                 <div>
                   <span>当前 4 位配对 Key</span>
-                  <small id="lanWebKeyHint">扫码二维码可自动携带 Key；手动输入地址时使用此 Key。</small>
                 </div>
                 <strong id="lanWebKey">----</strong>
                 <button id="lanWebNewKeyBtn">换一个 Key</button>
@@ -611,14 +594,13 @@
                 <button id="lanWebStopCurrentBtn" type="button" class="hidden">停止共享工程</button>
                 <button id="lanWebStopBtn">停止服务</button>
               </div>
-              <small id="lanWebCurrentProjectHint" class="hidden">当前工程只读预览：选择 127.0.0.1，开启配对，用默认浏览器先配对，再选择“共享当前工程”。</small>
+              <small id="lanWebCurrentProjectHint" class="hidden">需先在本机浏览器配对</small>
             </div>
 
             <div class="lan-web-address-card">
               <div class="lan-web-section-title-row">
                 <div>
                   <div class="lan-web-section-title">可用局域网地址</div>
-                  <small>多网卡时选择与你同学处于同一网络的地址。</small>
                 </div>
                 <button id="lanWebCopyBaseUrlBtn" data-dkds-native-copy="clipboard">复制地址</button>
               </div>
@@ -632,7 +614,6 @@
             <div class="lan-web-share-heading">
               <div>
                 <div class="lan-web-section-title">扫码连接</div>
-                <small id="lanWebQrHint">启动服务后自动生成二维码。</small>
               </div>
               <span id="lanWebQrModeBadge" class="lan-web-mode-badge">等待服务</span>
             </div>
@@ -653,13 +634,6 @@
             <div class="lan-web-share-actions">
               <button id="lanWebCopyShareLinkBtn" class="primary" data-dkds-native-copy="clipboard">复制扫码链接</button>
               <button id="lanWebRefreshQrBtn">刷新二维码</button>
-            </div>
-
-            <div class="lan-web-share-note">
-              <strong>扫码逻辑</strong>
-              <span id="lanWebQrSecurityText">
-                启用 Key 时，二维码会把本次 4 位 Key 一并带入链接，扫码后自动配对；Key 更新后旧二维码立即失效。
-              </span>
             </div>
 
           </section>

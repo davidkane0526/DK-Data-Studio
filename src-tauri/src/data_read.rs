@@ -22,7 +22,7 @@ const MAX_FOLDER_SCAN: usize = 16384;
 pub const FOLDER_PAGE: usize = 32;
 const EXPIRED: &str = "数据文件选择或读取会话已失效，请重新选择文件。";
 const CHANGED: &str = "所选数据文件已改变，请重新选择后再导入。";
-const ONLY_LOCAL: &str = "此预览仅支持本地普通数据文件，不读取链接、网络磁盘或虚拟文件。";
+const ONLY_LOCAL: &str = "仅支持本地普通数据文件，不读取链接、网络磁盘或虚拟文件。";
 type Result<T> = std::result::Result<T, String>;
 
 struct Pinned {
@@ -107,7 +107,7 @@ fn validate_name(path: &Path) -> Result<(String, u64)> {
     }
     let extension = path.extension().and_then(|s| s.to_str()).unwrap_or("").to_ascii_lowercase();
     if !EXTENSIONS.contains(&extension.as_str()) {
-        return Err("所选文件不是此预览支持的 CSV、文本或 JSON 数据文件。".into());
+        return Err("所选文件不是支持的 CSV、文本或 JSON 数据文件。".into());
     }
     Ok((name.into(), if extension == "json" { MAX_JSON_BYTES } else { MAX_FILE_BYTES }))
 }
@@ -246,7 +246,7 @@ fn open_local_bounded(path: &Path, name: String, cap: u64) -> Result<(Pinned, Pa
     #[cfg(not(windows))]
     let identity = fs::canonicalize(path).map_err(|_| ONLY_LOCAL.to_string())?;
     if meta.len() > cap {
-        return Err(format!("所选数据文件超过 {} MiB 的预览版读取上限。", cap / (1024 * 1024)));
+        return Err(format!("所选数据文件超过 {} MiB 的读取上限。", cap / (1024 * 1024)));
     }
     let modified = meta.modified().map_err(|_| "无法验证文件修改时间。".to_string())?;
     if initial.len() != meta.len() || initial.modified().ok() != Some(modified) {

@@ -1,7 +1,8 @@
 use crate::{local_main, plugin_install::{InstalledPlugins, InstallResult, Plan}, plugin_stage::{self, PackageSummary}};
 use std::{collections::BTreeSet, sync::atomic::{AtomicBool, Ordering}};
 use tauri::{AppHandle, Manager, State, WebviewWindow};
-use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
+use crate::confirm::{ask, Prompt};
+use tauri_plugin_dialog::DialogExt;
 
 const BUNDLED_IDS: &str = include_str!(concat!(env!("OUT_DIR"), "/tauri-builtin-plugin-ids.txt"));
 
@@ -17,7 +18,7 @@ pub async fn plugin_zip_stage(
     app: AppHandle, window: WebviewWindow, picker: State<'_, PackagePickerBusy>,
 ) -> Result<Option<PackageSummary>, String> {
     local_main(&window)?;
-    if !cfg!(windows) { return Err("此插件 ZIP 暂存目前仅支持 Windows Tauri 预览。".into()); }
+    if !cfg!(windows) { return Err("插件 ZIP 暂存仅支持 Windows。".into()); }
     let flag = &picker.inner().0;
     if flag.swap(true, Ordering::AcqRel) { return Err("插件 ZIP 选择窗口已经打开。".into()); }
     let _guard = Guard(flag);
@@ -32,10 +33,10 @@ pub async fn plugin_zip_stage(
     }).await.map_err(|_| "检查插件 ZIP 时出错。".to_owned())??;
     local_main(&window)?;
     let info = candidate.summary();
-    let message = format!("{} v{}\n插件 ID：{}\nAPI：{}\n文件数：{}\n\n只保存通过检查的 ZIP，不会执行或启用插件。",
-        info.name, info.version, info.id, info.api_version, info.assets);
-    if !app.dialog().message(message).title("暂存插件 ZIP").parent(&window)
-        .kind(MessageDialogKind::Warning).buttons(MessageDialogButtons::OkCancel).blocking_show() {
+    let prompt = Prompt::new("暂存插件 ZIP", "只保存，不执行或启用。", "暂存")
+        .row("插件", format!("{} v{}", info.name, info.version)).row("ID", info.id.clone())
+        .row("API", info.api_version.to_string()).row("文件数", info.assets.to_string());
+    if !ask(&window, prompt).await? {
         return Ok(None);
     }
     local_main(&window)?;
@@ -49,7 +50,7 @@ pub async fn plugin_zip_install(
     app: AppHandle, window: WebviewWindow, picker: State<'_, PackagePickerBusy>,
 ) -> Result<Option<serde_json::Value>, String> {
     local_main(&window)?;
-    if !cfg!(windows) { return Err("插件 ZIP 安装目前仅在 Windows Tauri 预览开放。".into()); }
+    if !cfg!(windows) { return Err("插件 ZIP 安装仅支持 Windows。".into()); }
     let flag = &picker.inner().0;
     if flag.swap(true, Ordering::AcqRel) { return Err("插件 ZIP 选择窗口已经打开。".into()); }
     let _guard = Guard(flag);
@@ -90,15 +91,14 @@ where F: Fn() -> Result<(),String> + Send + Sync + 'static {
     local_main(&window)?;
     still_current()?;
     let info=candidate.summary();
-    let (title,change)=match &plan {
-        Plan::New => ("安装插件 ZIP","安装后立即尝试加载。".to_owned()),
-        Plan::Update(current) => ("更新插件 ZIP",format!("从 v{} 更新到 v{}。当前窗口仍使用旧版本，重启后启用新版本。旧包和工程数据保留。",current.version,info.version)),
-        Plan::Reinstall => ("重新安装插件 ZIP","重启后恢复此插件；工程数据不变。".to_owned()),
+    let (title,accept,change)=match &plan {
+        Plan::New => ("安装插件","安装",String::new()),
+        Plan::Update(current) => ("更新插件","更新",format!("从 v{} 更新到 v{}，重启后生效。",current.version,info.version)),
+        Plan::Reinstall => ("重新安装插件","安装","重启后恢复此插件。".to_owned()),
     };
-    let message=format!("{} v{}\n插件 ID：{}\nAPI：{}\n\n{} ZIP 包含可执行 JavaScript，只使用信任的插件。",
-        info.name,info.version,info.id,info.api_version,change);
-    if !app.dialog().message(message).title(title).parent(&window)
-        .kind(MessageDialogKind::Warning).buttons(MessageDialogButtons::OkCancel).blocking_show() {
+    let prompt=Prompt::new(title,format!("{change}插件包含可执行 JavaScript，只安装你信任的插件。"),accept).warning()
+        .row("插件",format!("{} v{}",info.name,info.version)).row("ID",info.id.clone()).row("API",info.api_version.to_string());
+    if !ask(&window,prompt).await? {
         return Ok(None);
     }
     local_main(&window)?;
@@ -114,7 +114,7 @@ pub async fn plugin_zip_uninstall(
     app: AppHandle, window: WebviewWindow, picker: State<'_, PackagePickerBusy>, id:String,
 ) -> Result<bool,String> {
     local_main(&window)?;
-    if !cfg!(windows) { return Err("插件卸载目前仅在 Windows Tauri 预览开放。".into()); }
+    if !cfg!(windows) { return Err("插件卸载仅支持 Windows。".into()); }
     let flag=&picker.inner().0;
     if flag.swap(true,Ordering::AcqRel) { return Err("另一个插件操作正在等待确认。".into()); }
     let _guard=Guard(flag);
@@ -126,9 +126,8 @@ pub async fn plugin_zip_uninstall(
         Ok::<_,String>((summary,id))
     }).await.map_err(|_| "无法读取要卸载的插件。".to_owned())??;
     local_main(&window)?;
-    let message=format!("卸载 {} v{}？\n\n插件将从下次启动起停止加载。保留原 ZIP、插件设置及所有工程数据。",summary.name,summary.version);
-    if !app.dialog().message(message).title("卸载本地插件").parent(&window)
-        .kind(MessageDialogKind::Warning).buttons(MessageDialogButtons::OkCancel).blocking_show() { return Ok(false); }
+    let prompt=Prompt::new("卸载插件",format!("卸载 {} v{}？下次启动起不再加载，插件设置和工程数据保留。",summary.name,summary.version),"卸载").warning();
+    if !ask(&window,prompt).await? { return Ok(false); }
     local_main(&window)?;
     let dir=installed_dir(&app)?;
     tauri::async_runtime::spawn_blocking(move || {

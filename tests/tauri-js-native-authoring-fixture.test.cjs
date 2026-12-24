@@ -117,10 +117,10 @@ test('native install clicks the original stage-aware manager CTA label and fresh
  assert.match(renderer,/clicks\[2\]\[0\]!=='pluginManagerInstallBtn'\|\|clicks\[2\]\[1\]!==true/);
 });
 
-test('reviewed install consent uses only the original exact native OkCancel button pair',()=>{
+test('reviewed install consent asks in the host-owned confirmation window',()=>{
  const stage=read('src-tauri/src/plugin_stage_ipc.rs');
- assert.match(stage,/Plan::New => \("安装插件 ZIP"/);
- assert.match(stage,/\.title\(title\)\.parent\(&window\)[\s\S]*MessageDialogButtons::OkCancel\)\.blocking_show/);
+ assert.match(stage,/Plan::New => \("安装插件","安装"/);
+ assert.match(stage,/if !ask\(&window,prompt\)\.await\? \{\s*return Ok\(None\);/);
  const proof=script.slice(script.indexOf('static readonly string[] InstallConsentTitle'),script.indexOf('public static IntPtr[] Dialogs('));
  assert.match(proof,/InstallConsentTitle=\{"安装插件 ZIP"\}/);
  assert.match(proof,/InstallConsentOk=\{"OK","&OK","确定","确定\(O\)","确定\(&O\)"\}/);

@@ -29,7 +29,7 @@
       <div id="dkaiMessages" class="dkai-messages"><div class="dkai-msg dkds-message assistant">可以直接让我分析、清洗、绘图、调用插件或编写插件。输入 <strong>@</strong> 可引用当前数据、数据图和插件结果。</div></div>
       <div id="dkaiRefs" class="dkai-refbar"></div>
       <div class="dkai-compose dkds-surface-muted"><div id="dkaiMentions" class="dkai-mentions dkds-surface-elevated hidden"></div>${docModule.chip}<div class="dkai-compose-row"><textarea id="dkaiInput" class="dkai-input dkds-field-control" placeholder="发送消息"></textarea><button id="dkaiSend" class="dkai-send primary" aria-label="发送">↑</button></div><div class="dkai-compose-hint dkds-meta">
-${docModule.picker}        <span id="dkaiChatHint" title="@ 数据 / 数据图 / 插件结果 / 文档引用">Enter 发送 · Shift+Enter 换行 · @ 工程对象</span></div></div>
+${docModule.picker}        <span id="dkaiChatHint" title="Shift+Enter 换行 · @ 数据 / 数据图 / 插件结果 / 文档引用">Enter 发送</span></div></div>
 ${docModule.panel}
 `});
     dom.append(dom.query('body'),chat);

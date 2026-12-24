@@ -246,9 +246,7 @@ const publishCapabilitySnapshot=(...args)=>deps.windows.publishCapabilitySnapsho
     const scope=importScope();
     if(bar)bar.classList.toggle('hidden',!!scope);
     const title=document.querySelector('.import-workbench-header h2');
-    const subtitle=document.querySelector('.import-workbench-subtitle');
     if(title)title.textContent=scope?`导入到 ${scope.label}`:'数据导入工作台';
-    if(subtitle)subtitle.textContent=scope?'仅显示与当前工作台兼容的导入器；导入完成后自动归入当前工作台。':'默认自动识别；特殊仪器格式可逐文件调整编码、跳行、分隔符和列映射。';
     const host=$('#importTargetOptions');if(!host)return;
     if(scope){host.innerHTML='';return;}
     const targets=dataConsumerTargets(),selected=new Set(ensureImportTargets());host.innerHTML='';
@@ -257,8 +255,9 @@ const publishCapabilitySnapshot=(...args)=>deps.windows.publishCapabilitySnapsho
   }
 
   function renderImportTargetHint(){
-    const hint=$('#importTargetHint');if(!hint)return;const selected=new Set(Array.isArray(state.importDraft.targets)?state.importDraft.targets:[]),targets=dataConsumerTargets(),labels=targets.filter(row=>selected.has(row.id)).map(row=>row.label);
-    hint.textContent=labels.length?`将分配给：${labels.join('、')}。同一数据仅保存一份，可同时供多个工作台使用。`:'未选择分析用途：数据将只进入数据中心，之后可再分配。';
+    const hint=$('#importTargetHint');if(!hint)return;
+    const assigned=!!state.importDraft.targets?.length;
+    hint.textContent=assigned?'':'仅进入数据中心';hint.classList.toggle('hidden',assigned);
   }
 
   function closeImportWorkbench(){if(state.mainHotUpdateHeld||state.mainHotUpdateStaged)return false;

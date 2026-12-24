@@ -5,7 +5,7 @@
 
     const header=units.pageHeader.create(page,{
       variant:'page-owned',activity:'transfer-vth-lab',title:'Vth 工作台',
-      subtitle:'恒流邻域 Vth · 双向扫描 · 交互拟合窗口',close:true,
+      close:true,
       onClose:()=>ctx.workspace.closePage?.('transferVthLabPage'),
       actions:[
         {id:'refresh',icon:'↻',label:'刷新数据',order:10,onInvoke:()=>handlers.refresh?.()},
@@ -23,7 +23,6 @@
     units.layout.apply(dataPanel.body,{variant:'stack',geometry:{padding:'10px',gap:'8px',minWidth:'0'}});
     const sourceBadge=units.chip.create(dataPanel.header.actions,{variant:'quiet',text:'—'});
     const curve=units.field.create(dataPanel.body,{variant:'select',kind:'select',label:'当前曲线',value:'',options:[]});
-    units.note.create(dataPanel.body,{variant:'meta',text:'数据导入由 Core 统一提供；这里只显示分配给 Vth 工作台的数据。'});
     units.toolbar.create(dataPanel.body,{variant:'ordinary',actions:[
       {id:'refresh',label:'刷新',onInvoke:()=>handlers.refresh?.()},
       {id:'demo',label:'示例',onInvoke:()=>handlers.demo?.()}

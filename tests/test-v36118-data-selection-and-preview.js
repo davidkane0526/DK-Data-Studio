@@ -18,7 +18,7 @@ assert(dcChart.includes("if(!a||!provider||a.kind!=='data.table'){clearPreview()
 assert(views.includes('dcInvertSelectionBtn')&&views.includes('dcSelectAllBtn')&&views.includes('dcClearSelectionBtn'),'Data Center must expose common selection actions.');
 assert(dcSelection.includes('event.shiftKey')&&dcSelection.includes('event.ctrlKey||event.metaKey'),'Data Center rows must support range/additive selection modifiers through the extracted selection owner.');
 assert(dcSelection.includes("mod&&key==='a'")&&dcSelection.includes("mod&&key==='i'"),'Data Center list must expose select-all and invert keyboard shortcuts through the current pane-scoped shortcut owner.');
-assert(html.includes('id="importInvertBtn"')&&html.includes('Shift 连选'),'Import Workbench must expose invert and range-selection guidance.');
+assert(html.includes('id="importInvertBtn"')&&html.includes('Ctrl/Cmd+I'),'Import Workbench must expose invert and its shortcut.');
 assert(app.includes('function setImportCheckedRange(')&&app.includes('function invertImportChecked('),'Import Workbench must implement shared range/invert selection operations.');
 assert(app.includes("mod&&key==='a'")&&app.includes("mod&&key==='i'"),'Import Workbench must implement Ctrl/Cmd+A and Ctrl/Cmd+I.');
 console.log('v3.61.18 Data Center stale-preview cleanup + common selection gestures passed.');

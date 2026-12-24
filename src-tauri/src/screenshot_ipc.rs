@@ -61,7 +61,7 @@ pub async fn capture_pick_directory(
 ) -> Result<Option<Folder>, String> {
     local_main(&window)?;
     if !cfg!(windows) {
-        return Err("此预览仅支持 Windows 窗口截屏。".into());
+        return Err("仅支持 Windows 窗口截屏。".into());
     }
     let page = capture.page.load(Ordering::Acquire);
     let Some(folder) = app
@@ -242,7 +242,7 @@ pub async fn capture_recording_session(
     use base64::{engine::general_purpose::STANDARD, Engine};
     local_main(&window)?;
     if !cfg!(windows) {
-        return Err("此预览仅支持 Windows 窗口录屏。".into());
+        return Err("仅支持 Windows 窗口录屏。".into());
     }
     let page = app.state::<CaptureState>().page.load(Ordering::Acquire);
     tauri::async_runtime::spawn_blocking(move || {
@@ -393,5 +393,5 @@ async fn own_webview_png(window: WebviewWindow) -> Result<Vec<u8>, String> {
 }
 #[cfg(not(windows))]
 async fn own_webview_png(_window: WebviewWindow) -> Result<Vec<u8>, String> {
-    Err("此预览仅支持 Windows 窗口截屏。".into())
+    Err("仅支持 Windows 窗口截屏。".into())
 }

@@ -10,8 +10,7 @@
 
 .super-empty-card{width:min(560px,calc(100vw - 48px));padding:30px;text-align:center;}
 .super-empty-icon{width:52px;height:52px;margin:0 auto 12px;display:grid;place-items:center;font-size:24px;font-weight:800;}
-.super-empty-card h2{margin:0 0 8px;font-size:20px;}
-.super-empty-card p{margin:0 auto 18px;max-width:460px;font-size:12px;line-height:1.7;}
+.super-empty-card h2{margin:0 0 18px;font-size:20px;}
 
 /* Plugin manager: TOP icon is the only SUPER selector; one selected at a time. */
 .plugin-card-icon.plugin-super-selector{position:relative;padding:0;cursor:pointer;}

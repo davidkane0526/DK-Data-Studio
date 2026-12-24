@@ -18,7 +18,7 @@ impl Drop for PickerGuard<'_> {
 fn local_data(window: &WebviewWindow) -> Result<()> {
     local_main(window).map_err(|_| "数据文件只能由 DKDS 主窗口读取。".to_string())?;
     if !cfg!(windows) {
-        return Err("原生数据导入目前仅在 Windows Tauri 预览版开放。".into());
+        return Err("原生数据导入仅支持 Windows。".into());
     }
     Ok(())
 }

@@ -27,7 +27,7 @@
     };
 
     const pageUnit=units.page.create(page,{variant:'tool'}),body=pageUnit.element;
-    units.pageHeader.create(body,{variant:'page-owned',title:'脉冲与采样处理',subtitle:'Pulse Generator · Vd / Vs / Vg · Steady-state Sampling',actions:[]});
+    units.pageHeader.create(body,{variant:'page-owned',title:'脉冲与采样处理',actions:[]});
     const workspaceHost=units.layout.create(body,{variant:'identity'});
     const workbench=units.workspace.create(workspaceHost,{variant:'standard',header:false,activity:'pulse-sampler-tool',primaryScroll:'safe',primaryEndInset:{mode:'content'},leftWidth:540,leftMin:520,leftReserve:520,layoutStateVersion:'pulse-sampler-unit-v1'});
 

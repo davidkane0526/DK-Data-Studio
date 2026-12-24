@@ -213,7 +213,7 @@ impl InstalledPlugins {
         let actual = plan(&root,&candidate,builtins)?;
         if actual.revision() != approved.revision() { return Err("插件已变化，请重新选择 ZIP。".into()); }
         let (known, _) = scan(app_dir,builtins)?;
-        if !matches!(&actual, Plan::Update(_)) && known.len() >= LIMIT { return Err("预览最多安装 16 个外部插件。".into()); }
+        if !matches!(&actual, Plan::Update(_)) && known.len() >= LIMIT { return Err("最多安装 16 个外部插件。".into()); }
         let ids = known.iter().map(|c|c.summary.id.to_ascii_lowercase()).collect();
         let prepared = checked(candidate.summary(),candidate.files().clone(),builtins,&ids)?;
         let id = candidate.summary().id.to_ascii_lowercase();
@@ -522,7 +522,7 @@ fn persist(root: &Path, candidate: &Candidate) -> Result<(),String> {
     let id=candidate.summary().id.to_ascii_lowercase();
     let target=root.join(id);
     match fs::symlink_metadata(&target) {
-        Ok(_) => return Err("此预览不替换已有插件。".into()),
+        Ok(_) => return Err("不能替换已有插件。".into()),
         Err(e) if e.kind()==std::io::ErrorKind::NotFound => (),
         Err(e) => return Err(e.to_string()),
     }
@@ -550,12 +550,12 @@ fn scan(app_dir: &Path,builtins: &BTreeSet<String>) -> Result<(Vec<VerifiedCatal
     let mut candidates=Vec::new();
     let mut errors=Vec::new();
     let mut dirs=entries.take(LIMIT*4+1).collect::<Result<Vec<_>,_>>().map_err(|e|e.to_string())?;
-    if dirs.len()>LIMIT*4 { return Err("本地插件目录超过预览扫描限制。".into()); }
+    if dirs.len()>LIMIT*4 { return Err("本地插件目录超过扫描限制。".into()); }
     dirs.sort_by_key(|row|row.file_name());
     for dir in dirs {
         let Some(id)=dir.file_name().to_str().map(str::to_owned) else { continue; };
         if !plugin_stage::wire_id(&id) || id!=id.to_ascii_lowercase() { continue; }
-        if candidates.len()>=LIMIT {return Err("本地已安装插件超过预览数量限制。".into());}
+        if candidates.len()>=LIMIT {return Err("本地已安装插件超过数量限制。".into());}
         match plugin_revision::read(&dir.path(),&id,builtins) {
             Ok(Some(c))=>candidates.push(c.into_catalog()),
             Ok(None)=>(),
@@ -575,7 +575,7 @@ fn checked(summary:&PackageSummary,view:PluginZip,builtins:&BTreeSet<String>,ins
             let id=id.to_ascii_lowercase();
             id==summary.id.to_ascii_lowercase() || (!builtins.contains(&id) && !installed.contains(&id))
         })
-    })) {return Err("缺少当前预览已安装的插件依赖。".into());}
+    })) {return Err("缺少已安装的插件依赖。".into());}
     let mut declared=BTreeSet::new();
     if let Some(entry)=manifest["entry"].as_str(){declared.insert(entry.to_owned());}
     for scripts in [&manifest["scripts"],&manifest["platformPresentation"]["desktop"]["scripts"]] {

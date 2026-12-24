@@ -40,7 +40,7 @@
     const controls=units.layout.create(null,{variant:'identity',className:'pulse-control-rail'});
 
     const filePanel=units.panel.create(controls,{tagName:'aside',variant:'plain',header:false,className:'pulse-card pulse-file-manager-card dkds-surface'});
-    units.header.create(filePanel.element,{tagName:'div',kind:'panel',variant:'panel',className:'pulse-card-heading pulse-file-manager-heading',stacked:true,titleTag:'h3',titleClassName:false,titleWrapperClassName:'dkds-surface-heading-stack',title:'脉冲数据文件',subtitle:'勾选决定是否参与批量分析和叠加比较；点击文件切换当前编辑对象。',actions:false});
+    units.header.create(filePanel.element,{tagName:'div',kind:'panel',variant:'panel',className:'pulse-card-heading pulse-file-manager-heading',stacked:true,titleTag:'h3',titleClassName:false,titleWrapperClassName:'dkds-surface-heading-stack',title:'脉冲数据文件',actions:false});
     const fileToolbar=units.layout.create(filePanel.element,{variant:'file-toolbar',className:'pulse-file-toolbar dkds-toolbar'});
     directAction(units,fileToolbar,{id:'pulseCheckAllBtn',label:'全选'});
     directAction(units,fileToolbar,{id:'pulseUncheckAllBtn',label:'全不选'});
@@ -50,7 +50,7 @@
     const fileSummary=units.note.create(filePanel.element,{tagName:'div',variant:'meta',className:'pulse-file-summary',text:'0 个文件'});setId(fileSummary,'pulseBatchFileSummary');
 
     const configPanel=units.panel.create(controls,{tagName:'section',variant:'plain',header:false,className:'pulse-card pulse-config-card dkds-surface'});
-    units.header.create(configPanel.element,{tagName:'div',kind:'panel',variant:'panel',className:'pulse-card-heading',stacked:true,titleTag:'h3',titleClassName:false,titleWrapperClassName:'dkds-surface-heading-stack',title:'当前文件与提取设置',subtitle:'“自动”会优先使用明确的时间协议；无协议但有电压时使用等点数分段。仅电流数据请填写写入/读取宽度。',actionsTagName:'div',actionsClassName:'pulse-current-file-actions',integratedActions:false});
+    units.header.create(configPanel.element,{tagName:'div',kind:'panel',variant:'panel',className:'pulse-card-heading',stacked:true,titleTag:'h3',titleClassName:false,titleWrapperClassName:'dkds-surface-heading-stack',title:'当前文件与提取设置',actionsTagName:'div',actionsClassName:'pulse-current-file-actions',integratedActions:false});
     const noActive=units.layout.create(configPanel.element,{variant:'identity',className:'pulse-current-empty'});setId(noActive,'pulseNoActiveFile');noActive.textContent='从左侧添加并选择一个文件。';
     const editor=units.layout.create(configPanel.element,{variant:'identity',className:'hidden'});setId(editor,'pulseActiveEditor');
     const activeHead=units.layout.create(editor,{variant:'active-file-head',className:'pulse-active-file-head',responsiveTarget:controls,geometry:{padding:'11px 14px 2px'}});
@@ -82,7 +82,6 @@
     field(units,form,{id:'pulseWindowEnd',label:'稳态窗口终点 (%)',inputType:'number',min:5,max:100,step:1,value:75});
     const analyzeCell=units.layout.create(form,{variant:'identity',className:'pulse-analyze-cell'});directAction(units,analyzeCell,{id:'pulseApplySettingsBtn',label:'当前设置应用到勾选文件'});
 
-    units.note.create(editor,{variant:'normal',className:'pulse-protocol-hint',html:'周期数据可直接使用“每周期点数”。例如你的 DataDeal 脚本 <code>segs=300</code> 对应每周期 300 点；若只想统计周期内 105–115 点，可把读取统计区间设为 105–115。留空时会结合电压跳变或读写宽度比例自动确定相位。文件名也可携带 <code>t=0.1s read=0.1 1s</code> 等时间协议。'});
     const summary=units.layout.create(editor,{variant:'identity',className:'pulse-summary pulse-summary-grid'});setId(summary,'pulseSummary');
     units.note.create(summary,{tagName:'span',variant:'normal',className:'pulse-summary-placeholder',text:'当前文件尚未分析。'});
 
@@ -96,7 +95,6 @@
     const scopeLabel=units.layout.create(compareHeader.actions,{tagName:'label',variant:'identity',className:'pulse-scope-action'});scopeLabel.appendChild(dom.create('span',{textContent:'显示范围'}));
     units.field.create(scopeLabel,{variant:'select',controlOnly:true,label:false,kind:'select',id:'pulseResultScope',options:[{value:'checked',label:'全部勾选文件'},{value:'active',label:'仅当前文件'}]});
     const compared=units.chip.create(compareHeader.actions,{tagName:'div',variant:'quiet',className:'pulse-compared-summary',text:'0 个已分析文件'});setId(compared,'pulseComparedSummary');
-    units.note.create(comparePanel.element,{variant:'normal',className:'pulse-compare-note',text:'有脉冲电压时使用电压横轴；未记录/未指定时自动改用脉冲序号。'});
 
     const resultGrid=units.layout.create(visual,{variant:'two-card-grid',className:'pulse-results-grid',responsiveTarget:primaryMain,geometry:{gridTemplateColumns:'repeat(2,minmax(0,1fr))',gap:'14px',width:'100%',minWidth:'0'},responsiveGeometry:[{maxWidth:980,geometry:{gap:'8px'}},{maxWidth:520,geometry:{gridTemplateColumns:'minmax(0,1fr)'}}]});
     const plotViews=[],scientificSurfaces=[];
@@ -119,7 +117,7 @@
     // longer make the following table/raw section resolve against a sibling
     // stack that has already collapsed its height.
     const tablePanel=units.panel.create(visual,{tagName:'section',variant:'plain',header:false,sizing:'content',className:'pulse-card pulse-results-table-card dkds-surface'});
-    const tableHeader=units.header.create(tablePanel.body,{tagName:'div',kind:'panel',variant:'panel',className:'pulse-card-heading pulse-table-heading',stacked:true,titleTag:'h3',titleClassName:false,titleWrapperClassName:'dkds-surface-heading-stack',title:'批量提取结果',subtitle:'未知电压保持为空；CSV 不会用 0 或其他数值替代未记录电压。',actionsTagName:'div',actionsClassName:'pulse-table-actions',integratedActions:false});
+    const tableHeader=units.header.create(tablePanel.body,{tagName:'div',kind:'panel',variant:'panel',className:'pulse-card-heading pulse-table-heading',stacked:true,titleTag:'h3',titleClassName:false,titleWrapperClassName:'dkds-surface-heading-stack',title:'批量提取结果',subtitle:'暂无结果',actionsTagName:'div',actionsClassName:'pulse-table-actions',integratedActions:false});
     setId(tableHeader.subtitle,'pulseResultMeta');
     directAction(units,tableHeader.actions,{id:'pulseCopyCsvBtn',label:'复制可见结果',className:'copy-btn',nativeCopy:'clipboard'});
     directAction(units,tableHeader.actions,{id:'pulseExportCsvBtn',label:'导出可见 CSV',nativeSave:'export'});

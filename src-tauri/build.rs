@@ -170,6 +170,7 @@ fn main() {
     tauri_build::try_build(
         tauri_build::Attributes::new().app_manifest(
             tauri_build::AppManifest::new().commands(&[
+                "confirm_dialog",
                 "appearance_get", "appearance_set",
                 "interface_layout_request", "interface_layout_next", "interface_layout_ack",
                 "official_dkts_plugin", "official_main_hot_rpc",

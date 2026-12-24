@@ -14,7 +14,7 @@ assert.deepStrictEqual(manifest.styles,[],'Vth default-settings fix must not res
 
 const plugin=read('src/plugins/transfer-vth-lab/plugin.js');
 assert(plugin.includes("const analysisDefaultKeys=Object.freeze(['method','branch','targetCurrent','lowCurrent','highCurrent','absoluteCurrent'])"),'Vth default settings must be limited to analysis defaults.');
-assert(plugin.includes("description:'仅影响新建或重置工程的分析参数；不会修改当前工程、数据图显示方式或界面样式。'"),'Vth settings dialog must explicitly state non-mutating current-project semantics.');
+assert(plugin.includes("description:'用于新建或重置的工程'"),'Vth settings dialog must explicitly state non-mutating current-project semantics.');
 assert(!/fields:\[[\s\S]*?id:'logY'/.test(plugin),'Vth default-settings fields must not persist presentation-only logY.');
 assert(!/fields:\[[\s\S]*?id:'showAllCurves'/.test(plugin),'Vth default-settings fields must not persist presentation-only showAllCurves.');
 assert(plugin.includes('const projectDefaultParameters=()=>'),'Vth must resolve project defaults dynamically.');

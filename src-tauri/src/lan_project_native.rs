@@ -16,7 +16,6 @@ use std::{
     time::{Duration, Instant},
 };
 use tauri::{AppHandle, Manager, WebviewWindow};
-use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
 use webview2_com::{
     AddScriptToExecuteOnDocumentCreatedCompletedHandler, CoTaskMemPWSTR,
     ExecuteScriptCompletedHandler, Microsoft::Web::WebView2::Win32::ICoreWebView2,
@@ -551,7 +550,7 @@ async fn projection_read(
         {
             return Err("当前项目已变更".into());
         }
-        s.bridge_key.clone().ok_or("未启用本地归档读取预览")?
+        s.bridge_key.clone().ok_or("未启用本地归档读取")?
     };
     let workflow = cmd.get("kind").and_then(serde_json::Value::as_str) == Some("project-workflows");
     let mark = move |stage| {
@@ -1144,7 +1143,6 @@ async fn open_native_view(
             .ok_or("项目范围已变更。")?
     };
     let mut rollback = RehearsalGrant(Some(state.clone()));
-    let (tx, rx) = tokio::sync::oneshot::channel();
     let (message, title) = if audience == ViewerAudience::Companion {
         ("通过本机回环连接向另一个 DKDS 客户端共享当前工程的流程、测试类型和公开科学数值表？客户端只读。授权最长 2 小时，期间持有本次配对凭据的客户端可重新连接，无需重复确认。此凭据不等于 Windows 用户身份。一次性邀请仅应交给你认可的客户端。工程、窗口或连接地址变化，或停止共享时，授权立即撤销。此授权不能用于浏览器或 MCP。".to_owned(),
          "授权 DKDS 客户端只读查看")
@@ -1155,15 +1153,7 @@ async fn open_native_view(
     };
         (message, "共享当前工程")
     };
-    app.dialog()
-        .message(message)
-        .title(title)
-        .parent(window)
-        .buttons(MessageDialogButtons::OkCancel)
-        .show(move |accepted| {
-            let _ = tx.send(accepted);
-        });
-    if !rx.await.unwrap_or(false) {
+    if !crate::confirm::ask(window, crate::confirm::Prompt::new(title, message, "共享")).await? {
         return Ok(None);
     }
     if !observe(window, &state)
@@ -1362,20 +1352,12 @@ pub(crate) async fn prepare(
             .ok_or("无法准备共享")?
     };
     let _grant_cleanup = RehearsalGrant(Some(state.clone()));
-    let (tx, rx) = tokio::sync::oneshot::channel();
-    app.dialog()
-        .message(if mirror_selected() {
-            "是否试用当前项目的本机归档读取？仅在内存检查一张已提交的数字表，不会向浏览器发送数据，也不会保存授权。"
-        } else {
-            "是否试用当前项目的共享确认流程？这只验证确认流程，不会分享项目数据，也不会保存授权。"
-        })
-        .title("试用共享确认")
-        .parent(window)
-        .buttons(MessageDialogButtons::OkCancel)
-        .show(move |accepted| {
-            let _ = tx.send(accepted);
-        });
-    let allowed = rx.await.unwrap_or(false);
+    let message = if mirror_selected() {
+        "是否试用当前项目的本机归档读取？仅在内存检查一张已提交的数字表，不会向浏览器发送数据，也不会保存授权。"
+    } else {
+        "是否试用当前项目的共享确认流程？这只验证确认流程，不会分享项目数据，也不会保存授权。"
+    };
+    let allowed = crate::confirm::ask(window, crate::confirm::Prompt::new("试用共享确认", message, "试用")).await?;
     let same = allowed
         && observe(window, &state)
             .await

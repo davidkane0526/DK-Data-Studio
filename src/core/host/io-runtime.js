@@ -305,7 +305,7 @@
   const captureBridge=()=>window.DKDSTauriCaptureHost||bridge();
   // Never fall back to arbitrary screen/desktop capture in the native preview.
   const captureHostRestriction=()=>window.DKDSPlatform?.isTauriPreview?.()&&!window.DKDSTauriCaptureHost
-    ?'Tauri 预览暂不支持窗口截屏和录屏。':'';
+    ?'当前环境不支持窗口截屏和录屏。':'';
   const displayUnavailable=()=>captureBridge().recordingUnsupported||captureHostRestriction()||(captureBridge().recordingSource||navigator.mediaDevices?.getDisplayMedia?'':'当前环境不支持屏幕采集');
   const captureDirectories=new WeakMap();
   async function chooseCaptureDirectory(){

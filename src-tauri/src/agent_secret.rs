@@ -134,7 +134,7 @@ pub(crate) fn protect(bytes: &[u8], encrypt: bool) -> Result<Vec<u8>, String> {
 
 #[cfg(not(windows))]
 pub(crate) fn protect(_bytes: &[u8], _encrypt: bool) -> Result<Vec<u8>, String> {
-    Err("当前预览仅支持 Windows 系统安全存储。".into())
+    Err("仅支持 Windows 系统安全存储。".into())
 }
 
 #[cfg(test)]

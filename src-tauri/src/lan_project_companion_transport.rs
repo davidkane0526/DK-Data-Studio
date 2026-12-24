@@ -643,16 +643,6 @@ pub(crate) async fn pair_imported_code(
     app: &tauri::AppHandle,
     code: &str,
 ) -> Result<Option<(ClientSession, Client)>> {
-    use std::sync::atomic::{AtomicBool, Ordering};
-    use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
-    static MODAL: AtomicBool = AtomicBool::new(false);
-    struct Modal;
-    impl Drop for Modal {
-        fn drop(&mut self) {
-            MODAL.store(false, Ordering::Release);
-        }
-    }
-
     let scope_witness = Arc::new(
         crate::lan_project_native::ReceiverScope::capture(app)
             .await
@@ -664,37 +654,22 @@ pub(crate) async fn pair_imported_code(
     } else {
         DialScope::PrivateLan
     };
-    let prompt=format!("连接 DKDS 客户端共享端 {}，只读查看它明确共享的当前工程？\n请核对分享方提供的指纹：\n{}\n请只使用分享方直接提供的配对码。授权有效期内可凭本次配对凭据重连；切换本机当前工程或关闭窗口后不会继续连接。",invite.peer,invite.fingerprint());
+    let prompt = crate::confirm::Prompt::new("连接只读工程共享",
+        "只读查看对方共享的当前工程。请与分享方核对指纹，只使用其直接提供的配对码。", "连接")
+        .row("共享端", invite.peer.to_string())
+        .row("指纹", invite.fingerprint().to_string());
     let end = Instant::now() + RECEIVER_PROMPT;
-    if MODAL
-        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-        .is_err()
-    {
-        return Err(err("receiver confirmation already open").into());
-    }
-    let modal = Modal;
     let witness = scope_witness.clone();
     let gate = ReceiverGate(Arc::new(move || {
         let witness = witness.clone();
         Box::pin(async move { witness.current().await })
     }));
     gate.check(end).await?;
-    let (tx, rx) = tokio::sync::oneshot::channel();
-    app.dialog()
-        .message(prompt)
-        .title("连接只读工程共享")
-        .parent(scope_witness.window())
-        .buttons(MessageDialogButtons::OkCancel)
-        .show(move |ok| {
-            let _ = tx.send((ok, modal));
-        });
-    // A native dialog cannot always be dismissed programmatically. Its late
-    // acknowledgement is discarded; the modal slot stays occupied until it
-    // closes so timeout cannot stack prompts or start a delayed connection.
-    let Ok(Ok((ok, _modal))) = timeout_at(end, rx).await else {
+    // Giving up closes the window, so a late click cannot start a connection.
+    let Ok(answer) = timeout_at(end, crate::confirm::ask(scope_witness.window(), prompt)).await else {
         return Ok(None);
     };
-    if !ok {
+    if !answer.map_err(|_| err("receiver confirmation unavailable"))? {
         return Ok(None);
     }
     gate.check(end).await?;

@@ -93,7 +93,6 @@ mod signed {
         Mutex,
     };
     use tauri::{AppHandle, Manager, WebviewWindow};
-    use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
     use tauri_plugin_updater::{Config, Update, UpdaterExt};
     use tokio::sync::watch;
     // At most one network check across this process, even if a renderer retries.
@@ -482,14 +481,14 @@ mod signed {
         Status::new(true, "idle", current)
     }
 
-    pub fn request_install(
+    pub async fn request_install(
         app: &AppHandle,
         window: &WebviewWindow,
         expected: u64,
     ) -> Result<Status, String> {
         // Do not forward dev/test/CLI flags into a restarting installer.
         if std::env::args_os().count() != 1 {
-            return Err("请正常启动 Tauri 预览版后安装更新。".into());
+            return Err("请正常启动软件后安装更新。".into());
         }
         let _network = CHECK
             .try_lock()
@@ -500,18 +499,11 @@ mod signed {
         }
         let (generation, version) = stage.ticket(expected).ok_or("请先下载并校验更新。")?;
         stage.clear_error();
-        // Native confirmation binds the exact verified release to a human
+        // A host-owned confirmation binds the exact verified release to a human
         // install decision. Main-world plugin scripts cannot silently restart
         // the app merely by invoking the narrow IPC.
-        if !app
-            .dialog()
-            .message(format!("安装已验签的 Tauri 预览版 v{version} 并重启？"))
-            .title("安装更新")
-            .parent(window)
-            .kind(MessageDialogKind::Info)
-            .buttons(MessageDialogButtons::OkCancel)
-            .blocking_show()
-        {
+        let prompt = crate::confirm::Prompt::new("安装更新", format!("安装 v{version} 并重启？"), "安装");
+        if !crate::confirm::ask(window, prompt).await? {
             return Ok(Status::new(true, "verified", version));
         }
         crate::local_main(window)?;
@@ -617,7 +609,7 @@ pub async fn preview_update_status(
                 enabled: true,
                 status: "error",
                 version,
-                error: Some("Tauri 预览更新索引不可用或无效。".into()),
+                error: Some("更新索引不可用或无效。".into()),
             },
         });
     }
@@ -646,7 +638,7 @@ pub async fn preview_update_download(
                 enabled: true,
                 status: "error",
                 version,
-                error: Some("Tauri 预览下载或签名校验失败。".into()),
+                error: Some("下载或签名校验失败。".into()),
             },
         });
     }
@@ -666,7 +658,7 @@ pub async fn preview_update_request_install(
     let version = app.package_info().version.to_string();
     #[cfg(all(windows, target_arch = "x86_64", feature = "preview-updater"))]
     if signed::config(&app).is_some() {
-        return signed::request_install(&app, &window, expected.ok_or("没有可用的主窗口。")?);
+        return signed::request_install(&app, &window, expected.ok_or("没有可用的主窗口。")?).await;
     }
     Ok(Status::new(false, "unsupported", version))
 }

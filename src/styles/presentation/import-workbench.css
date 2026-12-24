@@ -18,7 +18,6 @@ body.dkds-modern-ui .import-target-chip{border:1px solid transparent;border-radi
 body.dkds-modern-ui .import-target-chip:hover{background:var(--surface-hover,var(--dkui-control-hover));}
 body.dkds-modern-ui .import-target-chip:has(input:checked){background:var(--accent-soft);border-color:color-mix(in srgb,var(--accent-primary) 28%,var(--border-subtle));color:var(--text-primary,var(--dkui-text));}
 body.dkds-modern-ui .import-file-pane{border-right:1px solid var(--border-subtle,var(--dkui-divider));}
-body.dkds-modern-ui .import-selection-hint{border-bottom:1px solid var(--border-subtle,var(--dkui-divider));}
 body.dkds-modern-ui .import-file-actions{border-top:1px solid var(--border-subtle,var(--dkui-divider));}
 
 body.dkds-modern-ui :where(
@@ -26,7 +25,7 @@ body.dkds-modern-ui :where(
   .import-section-head strong,.import-column-field-copy strong
 ){color:var(--text-primary,var(--dkui-text));}
 body.dkds-modern-ui :where(
-  .import-workbench-subtitle,.import-target-heading span,.import-target-hint,
+  .import-target-heading span,.import-target-hint,
   .import-file-meta,.import-global-summary,.import-diagnosis,.import-basic-grid label,
   .import-mapping-grid label,.import-y-multi-head,.import-column-field-copy span,
   .import-series-vg-input-wrap,.import-empty

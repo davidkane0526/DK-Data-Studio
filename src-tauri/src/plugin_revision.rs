@@ -118,7 +118,7 @@ pub fn retain(dir: &Path, package: &Candidate, builtins: &BTreeSet<String>) -> R
     if exists(&path)? { verified(&path,&summary.id,builtins)?; }
     else {
         if fs::read_dir(&revisions).map_err(|e|e.to_string())?.take(33).count()>=32 {
-            return Err("此插件保留的历史 ZIP 已达预览上限（32 个）。".into());
+            return Err("此插件保留的历史 ZIP 已达上限（32 个）。".into());
         }
         stage(&revisions,package.bytes())?.persist_noclobber(path).map_err(|e|e.error.to_string())?;
     }

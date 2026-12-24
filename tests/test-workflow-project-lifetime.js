@@ -3,7 +3,7 @@
 // rendering and the delayed, synthetic analyzer are fixtures; no user projects.
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
 const read=file=>fs.readFileSync(path.resolve(__dirname,'..',file),'utf8');
-const c={structuredClone,console,dispatchEvent(){},confirm:()=>true};
+const c={structuredClone,console,dispatchEvent(){},DKDSUI:{dialogs:{show:async()=>'delete'}}};
 c.window=c;c.globalThis=c;vm.createContext(c);
 for(const file of ['data/edit-memory','data/model','project/history','workflow/engine','host/studio-kernel-runtime','services/mcp-runtime']){
   const name='src/core/'+file+'.js';vm.runInContext(read(name),c,{filename:name});

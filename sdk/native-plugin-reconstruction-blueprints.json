@@ -975,80 +975,80 @@
             "label": "上传文件"
           },
           {
-            "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 17,
+            "file": "src/plugins/connectivity-center/agent-settings.js",
+            "line": 6,
             "tag": "button",
-            "id": "dksmbClose",
+            "id": "dkaiPeerInit",
             "type": "",
-            "className": "dksvc-close dkds-icon-button dkds-panel-close-button",
-            "label": "×"
+            "className": "",
+            "label": "生成本机配对卡"
           },
           {
-            "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 19,
+            "file": "src/plugins/connectivity-center/agent-settings.js",
+            "line": 6,
             "tag": "button",
-            "id": "dksmbDiscover",
+            "id": "dkaiPeerCopy",
             "type": "",
-            "className": "dksmb-btn dkds-action-button",
-            "label": "扫描"
+            "className": "",
+            "label": "复制配对卡"
           },
           {
-            "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 21,
+            "file": "src/plugins/connectivity-center/agent-settings.js",
+            "line": 6,
             "tag": "button",
-            "id": "dksmbUp",
+            "id": "dkaiPeerRefresh",
             "type": "",
-            "className": "dksmb-btn dkds-action-button",
-            "label": "↑ 上级"
-          },
-          {
-            "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 21,
-            "tag": "button",
-            "id": "dksmbFavorite",
-            "type": "",
-            "className": "dksmb-btn dkds-action-button",
-            "label": "☆"
-          },
-          {
-            "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 21,
-            "tag": "button",
-            "id": "dksmbRefresh",
-            "type": "",
-            "className": "dksmb-btn dkds-action-button",
+            "className": "",
             "label": "刷新"
           },
           {
-            "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 26,
+            "file": "src/plugins/connectivity-center/agent-settings.js",
+            "line": 8,
             "tag": "button",
-            "id": "dksmbShares",
+            "id": "dkaiPeerPair",
             "type": "",
-            "className": "dksmb-btn dkds-action-button",
-            "label": "列出共享"
+            "className": "",
+            "label": "配对"
+          },
+          {
+            "file": "src/plugins/connectivity-center/agent-settings.js",
+            "line": 9,
+            "tag": "button",
+            "id": "dkaiPeerRevoke",
+            "type": "",
+            "className": "",
+            "label": "撤销"
+          },
+          {
+            "file": "src/plugins/connectivity-center/agent-settings.js",
+            "line": 11,
+            "tag": "button",
+            "id": "dkaiPeerStart",
+            "type": "",
+            "className": "primary",
+            "label": "启动"
+          },
+          {
+            "file": "src/plugins/connectivity-center/agent-settings.js",
+            "line": 11,
+            "tag": "button",
+            "id": "dkaiPeerStop",
+            "type": "",
+            "className": "",
+            "label": "停止"
+          },
+          {
+            "file": "src/plugins/connectivity-center/agent-settings.js",
+            "line": 12,
+            "tag": "button",
+            "id": "dkaiPeerQuery",
+            "type": "",
+            "className": "",
+            "label": "读取连接状态"
           },
           {
             "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 26,
-            "tag": "button",
-            "id": "dksmbCancel",
-            "type": "",
-            "className": "dksmb-btn dkds-action-button",
-            "label": "取消"
-          },
-          {
-            "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 26,
-            "tag": "button",
-            "id": "dksmbCommit",
-            "type": "",
-            "className": "dksmb-primary primary dkds-action-button",
-            "label": "导入所选文件"
-          },
-          {
-            "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 32,
+            "line": 12,
             "tag": "button",
             "id": "dkaiSettingsClose",
             "type": "",
@@ -1057,7 +1057,7 @@
           },
           {
             "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 38,
+            "line": 18,
             "tag": "button",
             "id": "dkaiSave",
             "type": "",
@@ -1066,7 +1066,7 @@
           },
           {
             "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 38,
+            "line": 18,
             "tag": "button",
             "id": "dkaiTest",
             "type": "",
@@ -1075,7 +1075,16 @@
           },
           {
             "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 39,
+            "line": 18,
+            "tag": "button",
+            "id": "dkaiClearKey",
+            "type": "button",
+            "className": "hidden",
+            "label": "清除 Key"
+          },
+          {
+            "file": "src/plugins/connectivity-center/plugin.js",
+            "line": 19,
             "tag": "button",
             "id": "dkaiMcpStart",
             "type": "",
@@ -1084,7 +1093,7 @@
           },
           {
             "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 39,
+            "line": 19,
             "tag": "button",
             "id": "dkaiMcpStop",
             "type": "",
@@ -1093,7 +1102,7 @@
           },
           {
             "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 39,
+            "line": 19,
             "tag": "button",
             "id": "dkaiMcpCopy",
             "type": "",
@@ -1102,7 +1111,7 @@
           },
           {
             "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 40,
+            "line": 21,
             "tag": "button",
             "id": "dkaiGrantStart",
             "type": "",
@@ -1111,7 +1120,7 @@
           },
           {
             "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 40,
+            "line": 21,
             "tag": "button",
             "id": "dkaiGrantStop",
             "type": "",
@@ -1120,7 +1129,7 @@
           },
           {
             "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 48,
+            "line": 28,
             "tag": "button",
             "id": "dkaiMemory",
             "type": "button",
@@ -1129,7 +1138,7 @@
           },
           {
             "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 48,
+            "line": 28,
             "tag": "button",
             "id": "dkaiChatSettings",
             "type": "",
@@ -1138,7 +1147,7 @@
           },
           {
             "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 48,
+            "line": 28,
             "tag": "button",
             "id": "dkaiChatClose",
             "type": "",
@@ -1147,7 +1156,7 @@
           },
           {
             "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 51,
+            "line": 31,
             "tag": "button",
             "id": "dkaiSend",
             "type": "",
@@ -1156,7 +1165,7 @@
           },
           {
             "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 70,
+            "line": 49,
             "tag": "button",
             "id": "",
             "type": "",
@@ -1165,7 +1174,7 @@
           },
           {
             "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 70,
+            "line": 49,
             "tag": "button",
             "id": "",
             "type": "",
@@ -1174,7 +1183,7 @@
           },
           {
             "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 70,
+            "line": 49,
             "tag": "button",
             "id": "",
             "type": "",
@@ -1183,34 +1192,7 @@
           },
           {
             "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 86,
-            "tag": "button",
-            "id": "",
-            "type": "",
-            "className": "dksmb-nav-row dkds-list-item",
-            "label": "★ ${…} ${…}"
-          },
-          {
-            "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 87,
-            "tag": "button",
-            "id": "",
-            "type": "",
-            "className": "dksmb-nav-row dkds-list-item ${String(row.address||row.name)===current.server?",
-            "label": "▣ ${…} ${…}"
-          },
-          {
-            "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 88,
-            "tag": "button",
-            "id": "",
-            "type": "",
-            "className": "dksmb-nav-row dkds-list-item ${name===current.share?",
-            "label": "▤ ${…}"
-          },
-          {
-            "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 271,
+            "line": 194,
             "tag": "button",
             "id": "",
             "type": "",
@@ -1219,7 +1201,7 @@
           },
           {
             "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 272,
+            "line": 195,
             "tag": "button",
             "id": "",
             "type": "button",
@@ -1228,12 +1210,129 @@
           },
           {
             "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 274,
+            "line": 197,
             "tag": "button",
             "id": "",
             "type": "",
             "className": "dkai-mention dkds-list-item",
             "label": "${…} ${…} ${…}"
+          },
+          {
+            "file": "src/plugins/connectivity-center/smb-panel.js",
+            "line": 23,
+            "tag": "button",
+            "id": "dksmbClose",
+            "type": "",
+            "className": "dksvc-close dkds-icon-button dkds-panel-close-button",
+            "label": "×"
+          },
+          {
+            "file": "src/plugins/connectivity-center/smb-panel.js",
+            "line": 25,
+            "tag": "button",
+            "id": "dksmbDiscover",
+            "type": "",
+            "className": "dksmb-btn dkds-action-button",
+            "label": "扫描"
+          },
+          {
+            "file": "src/plugins/connectivity-center/smb-panel.js",
+            "line": 27,
+            "tag": "button",
+            "id": "dksmbUp",
+            "type": "",
+            "className": "dksmb-btn dkds-action-button",
+            "label": "↑ 上级"
+          },
+          {
+            "file": "src/plugins/connectivity-center/smb-panel.js",
+            "line": 27,
+            "tag": "button",
+            "id": "dksmbFavorite",
+            "type": "",
+            "className": "dksmb-btn dkds-action-button",
+            "label": "☆"
+          },
+          {
+            "file": "src/plugins/connectivity-center/smb-panel.js",
+            "line": 27,
+            "tag": "button",
+            "id": "dksmbRefresh",
+            "type": "",
+            "className": "dksmb-btn dkds-action-button",
+            "label": "刷新"
+          },
+          {
+            "file": "src/plugins/connectivity-center/smb-panel.js",
+            "line": 32,
+            "tag": "button",
+            "id": "dksmbShares",
+            "type": "",
+            "className": "dksmb-btn dkds-action-button",
+            "label": "列出共享"
+          },
+          {
+            "file": "src/plugins/connectivity-center/smb-panel.js",
+            "line": 32,
+            "tag": "button",
+            "id": "dksmbCancel",
+            "type": "",
+            "className": "dksmb-btn dkds-action-button",
+            "label": "取消"
+          },
+          {
+            "file": "src/plugins/connectivity-center/smb-panel.js",
+            "line": 32,
+            "tag": "button",
+            "id": "dksmbCommit",
+            "type": "",
+            "className": "dksmb-primary primary dkds-action-button",
+            "label": "导入所选文件"
+          },
+          {
+            "file": "src/plugins/connectivity-center/smb-panel.js",
+            "line": 68,
+            "tag": "button",
+            "id": "",
+            "type": "",
+            "className": "dksmb-nav-row dkds-list-item",
+            "label": "★ '+esc(row.share)+' '+esc([row.server,row.folder].filter(Boolean).join('/'))+'"
+          },
+          {
+            "file": "src/plugins/connectivity-center/smb-panel.js",
+            "line": 69,
+            "tag": "button",
+            "id": "",
+            "type": "",
+            "className": "dksmb-nav-row dkds-list-item",
+            "label": "▤ '+esc(last.share)+' '+esc([last.server,last.folder].filter(Boolean).join('/'))+'"
+          },
+          {
+            "file": "src/plugins/connectivity-center/smb-panel.js",
+            "line": 72,
+            "tag": "button",
+            "id": "",
+            "type": "",
+            "className": "dksmb-nav-row dkds-list-item",
+            "label": "★ ${…} ${…}"
+          },
+          {
+            "file": "src/plugins/connectivity-center/smb-panel.js",
+            "line": 73,
+            "tag": "button",
+            "id": "",
+            "type": "",
+            "className": "dksmb-nav-row dkds-list-item ${String(row.address||row.name)===current.server?",
+            "label": "▣ ${…} ${…}"
+          },
+          {
+            "file": "src/plugins/connectivity-center/smb-panel.js",
+            "line": 74,
+            "tag": "button",
+            "id": "",
+            "type": "",
+            "className": "dksmb-nav-row dkds-list-item ${name===current.share?",
+            "label": "▤ ${…}"
           }
         ],
         "inputs": [
@@ -1283,53 +1382,62 @@
             "label": ""
           },
           {
-            "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 23,
+            "file": "src/plugins/connectivity-center/agent-settings.js",
+            "line": 3,
             "tag": "input",
-            "id": "dksmbServer",
+            "id": "dkaiMcpPrivateUrl",
+            "type": "url",
+            "className": "",
+            "label": "https://computer.network.ts.net/mcp"
+          },
+          {
+            "file": "src/plugins/connectivity-center/agent-settings.js",
+            "line": 7,
+            "tag": "input",
+            "id": "dkaiPeerOwnFp",
             "type": "",
             "className": "",
-            "label": "服务器 / IP"
+            "label": "本机设备指纹"
           },
           {
-            "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 23,
+            "file": "src/plugins/connectivity-center/agent-settings.js",
+            "line": 8,
             "tag": "input",
-            "id": "dksmbShare",
+            "id": "dkaiPeerCard",
+            "type": "text",
+            "className": "dkai-row-grow",
+            "label": "粘贴另一台电脑的配对卡"
+          },
+          {
+            "file": "src/plugins/connectivity-center/agent-settings.js",
+            "line": 10,
+            "tag": "input",
+            "id": "dkaiPeerFingerprint",
             "type": "",
             "className": "",
-            "label": "共享"
+            "label": "对方设备指纹"
           },
           {
-            "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 23,
+            "file": "src/plugins/connectivity-center/agent-settings.js",
+            "line": 11,
             "tag": "input",
-            "id": "dksmbDomain",
+            "id": "dkaiPeerPort",
+            "type": "number",
+            "className": "",
+            "label": ""
+          },
+          {
+            "file": "src/plugins/connectivity-center/agent-settings.js",
+            "line": 12,
+            "tag": "input",
+            "id": "dkaiPeerTarget",
             "type": "",
-            "className": "",
-            "label": "域（可选）"
+            "className": "dkai-row-grow",
+            "label": "对方局域网 IPv4"
           },
           {
             "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 23,
-            "tag": "input",
-            "id": "dksmbUser",
-            "type": "",
-            "className": "",
-            "label": "用户名"
-          },
-          {
-            "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 23,
-            "tag": "input",
-            "id": "dksmbPassword",
-            "type": "password",
-            "className": "",
-            "label": "密码"
-          },
-          {
-            "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 35,
+            "line": 15,
             "tag": "input",
             "id": "dkaiModel",
             "type": "",
@@ -1338,7 +1446,7 @@
           },
           {
             "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 36,
+            "line": 16,
             "tag": "input",
             "id": "dkaiEndpoint",
             "type": "",
@@ -1347,7 +1455,7 @@
           },
           {
             "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 37,
+            "line": 17,
             "tag": "input",
             "id": "dkaiKey",
             "type": "password",
@@ -1356,16 +1464,16 @@
           },
           {
             "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 39,
+            "line": 19,
             "tag": "input",
             "id": "dkaiMcpToken",
-            "type": "",
+            "type": "password",
             "className": "dkai-row-grow",
             "label": "访问 Token（任意非空）"
           },
           {
             "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 70,
+            "line": 49,
             "tag": "input",
             "id": "",
             "type": "",
@@ -1374,7 +1482,7 @@
           },
           {
             "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 70,
+            "line": 49,
             "tag": "input",
             "id": "",
             "type": "",
@@ -1383,12 +1491,57 @@
           },
           {
             "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 70,
+            "line": 49,
             "tag": "input",
             "id": "",
             "type": "",
             "className": "",
             "label": ""
+          },
+          {
+            "file": "src/plugins/connectivity-center/smb-panel.js",
+            "line": 29,
+            "tag": "input",
+            "id": "dksmbServer",
+            "type": "",
+            "className": "",
+            "label": "服务器 / IP"
+          },
+          {
+            "file": "src/plugins/connectivity-center/smb-panel.js",
+            "line": 29,
+            "tag": "input",
+            "id": "dksmbShare",
+            "type": "",
+            "className": "",
+            "label": "共享"
+          },
+          {
+            "file": "src/plugins/connectivity-center/smb-panel.js",
+            "line": 29,
+            "tag": "input",
+            "id": "dksmbDomain",
+            "type": "",
+            "className": "",
+            "label": "域（可选）"
+          },
+          {
+            "file": "src/plugins/connectivity-center/smb-panel.js",
+            "line": 29,
+            "tag": "input",
+            "id": "dksmbUser",
+            "type": "",
+            "className": "",
+            "label": "用户名"
+          },
+          {
+            "file": "src/plugins/connectivity-center/smb-panel.js",
+            "line": 29,
+            "tag": "input",
+            "id": "dksmbPassword",
+            "type": "password",
+            "className": "",
+            "label": "密码"
           }
         ],
         "selects": [
@@ -1402,8 +1555,26 @@
             "label": ""
           },
           {
+            "file": "src/plugins/connectivity-center/agent-settings.js",
+            "line": 9,
+            "tag": "select",
+            "id": "dkaiPeerSelect",
+            "type": "",
+            "className": "dkai-row-grow",
+            "label": ""
+          },
+          {
+            "file": "src/plugins/connectivity-center/agent-settings.js",
+            "line": 11,
+            "tag": "select",
+            "id": "dkaiPeerAdapter",
+            "type": "",
+            "className": "dkai-row-grow",
+            "label": ""
+          },
+          {
             "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 35,
+            "line": 15,
             "tag": "select",
             "id": "dkaiPreset",
             "type": "",
@@ -1412,7 +1583,7 @@
           },
           {
             "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 37,
+            "line": 17,
             "tag": "select",
             "id": "dkaiAccess",
             "type": "",
@@ -1421,7 +1592,7 @@
           },
           {
             "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 40,
+            "line": 21,
             "tag": "select",
             "id": "dkaiGrantRuns",
             "type": "",
@@ -1430,7 +1601,7 @@
           },
           {
             "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 40,
+            "line": 21,
             "tag": "select",
             "id": "dkaiGrantMinutes",
             "type": "",
@@ -1439,7 +1610,7 @@
           },
           {
             "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 70,
+            "line": 49,
             "tag": "select",
             "id": "",
             "type": "",
@@ -1450,7 +1621,7 @@
         "textareas": [
           {
             "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 51,
+            "line": 31,
             "tag": "textarea",
             "id": "dkaiInput",
             "type": "",
@@ -1459,7 +1630,7 @@
           },
           {
             "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 70,
+            "line": 49,
             "tag": "textarea",
             "id": "",
             "type": "",
@@ -1468,7 +1639,7 @@
           },
           {
             "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 70,
+            "line": 49,
             "tag": "textarea",
             "id": "",
             "type": "",
@@ -1498,10 +1669,10 @@
         ],
         "dynamicElements": [],
         "markers": {
-          "dkds-surface-header": 4,
-          "dkds-list": 6,
-          "dkds-list-item": 5,
           "dkds-note": 1,
+          "dkds-surface-header": 4,
+          "dkds-list": 8,
+          "dkds-list-item": 7,
           "dkds-message": 4
         },
         "checks": [
@@ -1524,8 +1695,8 @@
             "label": ""
           },
           {
-            "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 23,
+            "file": "src/plugins/connectivity-center/smb-panel.js",
+            "line": 29,
             "tag": "input",
             "id": "dksmbGuest",
             "type": "checkbox",
@@ -1533,8 +1704,8 @@
             "label": ""
           },
           {
-            "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 95,
+            "file": "src/plugins/connectivity-center/smb-panel.js",
+            "line": 82,
             "tag": "input",
             "id": "",
             "type": "checkbox",
@@ -1543,9 +1714,9 @@
           }
         ],
         "counts": {
-          "buttons": 45,
-          "inputs": 17,
-          "selects": 6,
+          "buttons": 56,
+          "inputs": 23,
+          "selects": 8,
           "textareas": 3,
           "checks": 4,
           "tables": 2,
@@ -1668,32 +1839,50 @@
             "legacy": false
           },
           {
-            "file": "src/plugins/connectivity-center/interactive-tcp-panel.js",
-            "line": 13,
+            "file": "src/plugins/connectivity-center/agent-settings.js",
+            "line": 23,
             "kind": "property",
             "raw": "disabled",
             "state": "enabled",
             "property": "disabled"
           },
           {
-            "file": "src/plugins/connectivity-center/interactive-tcp-panel.js",
-            "line": 14,
+            "file": "src/plugins/connectivity-center/agent-settings.js",
+            "line": 43,
             "kind": "property",
             "raw": "disabled",
             "state": "enabled",
             "property": "disabled"
           },
           {
-            "file": "src/plugins/connectivity-center/interactive-tcp-panel.js",
-            "line": 16,
-            "kind": "property",
-            "raw": "disabled",
-            "state": "enabled",
-            "property": "disabled"
+            "file": "src/plugins/connectivity-center/agent-settings.js",
+            "line": 23,
+            "kind": "dataset",
+            "raw": "busy",
+            "state": "busy",
+            "dataset": "busy"
           },
           {
-            "file": "src/plugins/connectivity-center/interactive-tcp-panel.js",
-            "line": 44,
+            "file": "src/plugins/connectivity-center/agent-settings.js",
+            "line": 26,
+            "kind": "class",
+            "raw": "hidden",
+            "state": "visible",
+            "className": "hidden",
+            "legacy": false
+          },
+          {
+            "file": "src/plugins/connectivity-center/agent-settings.js",
+            "line": 42,
+            "kind": "class",
+            "raw": "hidden",
+            "state": "visible",
+            "className": "hidden",
+            "legacy": false
+          },
+          {
+            "file": "src/plugins/connectivity-center/agent-settings.js",
+            "line": 51,
             "kind": "class",
             "raw": "hidden",
             "state": "visible",
@@ -1702,7 +1891,40 @@
           },
           {
             "file": "src/plugins/connectivity-center/interactive-tcp-panel.js",
-            "line": 45,
+            "line": 24,
+            "kind": "property",
+            "raw": "disabled",
+            "state": "enabled",
+            "property": "disabled"
+          },
+          {
+            "file": "src/plugins/connectivity-center/interactive-tcp-panel.js",
+            "line": 25,
+            "kind": "property",
+            "raw": "disabled",
+            "state": "enabled",
+            "property": "disabled"
+          },
+          {
+            "file": "src/plugins/connectivity-center/interactive-tcp-panel.js",
+            "line": 27,
+            "kind": "property",
+            "raw": "disabled",
+            "state": "enabled",
+            "property": "disabled"
+          },
+          {
+            "file": "src/plugins/connectivity-center/interactive-tcp-panel.js",
+            "line": 57,
+            "kind": "class",
+            "raw": "hidden",
+            "state": "visible",
+            "className": "hidden",
+            "legacy": false
+          },
+          {
+            "file": "src/plugins/connectivity-center/interactive-tcp-panel.js",
+            "line": 58,
             "kind": "class",
             "raw": "hidden",
             "state": "visible",
@@ -1711,7 +1933,7 @@
           },
           {
             "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 63,
+            "line": 42,
             "kind": "property",
             "raw": "disabled",
             "state": "enabled",
@@ -1719,7 +1941,7 @@
           },
           {
             "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 63,
+            "line": 42,
             "kind": "property",
             "raw": "disabled",
             "state": "enabled",
@@ -1727,11 +1949,19 @@
           },
           {
             "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 79,
+            "line": 69,
             "kind": "property",
-            "raw": "checked",
-            "state": "checked",
-            "property": "checked"
+            "raw": "disabled",
+            "state": "enabled",
+            "property": "disabled"
+          },
+          {
+            "file": "src/plugins/connectivity-center/plugin.js",
+            "line": 95,
+            "kind": "property",
+            "raw": "disabled",
+            "state": "enabled",
+            "property": "disabled"
           },
           {
             "file": "src/plugins/connectivity-center/plugin.js",
@@ -1743,7 +1973,7 @@
           },
           {
             "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 174,
+            "line": 142,
             "kind": "property",
             "raw": "disabled",
             "state": "enabled",
@@ -1751,7 +1981,7 @@
           },
           {
             "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 175,
+            "line": 269,
             "kind": "property",
             "raw": "disabled",
             "state": "enabled",
@@ -1759,7 +1989,7 @@
           },
           {
             "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 219,
+            "line": 298,
             "kind": "property",
             "raw": "disabled",
             "state": "enabled",
@@ -1767,23 +1997,7 @@
           },
           {
             "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 325,
-            "kind": "property",
-            "raw": "disabled",
-            "state": "enabled",
-            "property": "disabled"
-          },
-          {
-            "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 353,
-            "kind": "property",
-            "raw": "disabled",
-            "state": "enabled",
-            "property": "disabled"
-          },
-          {
-            "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 63,
+            "line": 42,
             "kind": "dataset",
             "raw": "busy",
             "state": "busy",
@@ -1791,7 +2005,7 @@
           },
           {
             "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 63,
+            "line": 42,
             "kind": "dataset",
             "raw": "busy",
             "state": "busy",
@@ -1799,7 +2013,7 @@
           },
           {
             "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 61,
+            "line": 40,
             "kind": "class",
             "raw": "hidden",
             "state": "visible",
@@ -1808,7 +2022,7 @@
           },
           {
             "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 62,
+            "line": 41,
             "kind": "class",
             "raw": "hidden",
             "state": "visible",
@@ -1817,7 +2031,7 @@
           },
           {
             "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 166,
+            "line": 87,
             "kind": "class",
             "raw": "hidden",
             "state": "visible",
@@ -1826,7 +2040,81 @@
           },
           {
             "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 359,
+            "line": 305,
+            "kind": "class",
+            "raw": "hidden",
+            "state": "visible",
+            "className": "hidden",
+            "legacy": false
+          },
+          {
+            "file": "src/plugins/connectivity-center/smb-panel.js",
+            "line": 40,
+            "kind": "property",
+            "raw": "checked",
+            "state": "checked",
+            "property": "checked"
+          },
+          {
+            "file": "src/plugins/connectivity-center/smb-panel.js",
+            "line": 83,
+            "kind": "property",
+            "raw": "disabled",
+            "state": "enabled",
+            "property": "disabled"
+          },
+          {
+            "file": "src/plugins/connectivity-center/smb-panel.js",
+            "line": 89,
+            "kind": "property",
+            "raw": "disabled",
+            "state": "enabled",
+            "property": "disabled"
+          },
+          {
+            "file": "src/plugins/connectivity-center/smb-panel.js",
+            "line": 90,
+            "kind": "property",
+            "raw": "disabled",
+            "state": "enabled",
+            "property": "disabled"
+          },
+          {
+            "file": "src/plugins/connectivity-center/smb-panel.js",
+            "line": 90,
+            "kind": "property",
+            "raw": "disabled",
+            "state": "enabled",
+            "property": "disabled"
+          },
+          {
+            "file": "src/plugins/connectivity-center/smb-panel.js",
+            "line": 90,
+            "kind": "property",
+            "raw": "disabled",
+            "state": "enabled",
+            "property": "disabled"
+          },
+          {
+            "file": "src/plugins/connectivity-center/smb-panel.js",
+            "line": 172,
+            "kind": "property",
+            "raw": "checked",
+            "state": "checked",
+            "property": "checked"
+          },
+          {
+            "file": "src/plugins/connectivity-center/smb-panel.js",
+            "line": 95,
+            "kind": "class",
+            "raw": "hidden",
+            "state": "visible",
+            "className": "hidden",
+            "legacy": false
+          },
+          {
+            "file": "src/plugins/connectivity-center/smb-panel.js",
+            "line": 96,
             "kind": "class",
             "raw": "hidden",
             "state": "visible",
@@ -1872,14 +2160,14 @@
           },
           {
             "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 16,
+            "line": 11,
             "name": "role",
             "value": "dialog",
             "kind": "static-attribute"
           },
           {
-            "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 31,
+            "file": "src/plugins/connectivity-center/smb-panel.js",
+            "line": 22,
             "name": "role",
             "value": "dialog",
             "kind": "static-attribute"
@@ -1915,73 +2203,122 @@
             "kind": "static-aria"
           },
           {
+            "file": "src/plugins/connectivity-center/agent-settings.js",
+            "line": 7,
+            "name": "aria-label",
+            "value": "本机设备指纹",
+            "kind": "static-aria"
+          },
+          {
+            "file": "src/plugins/connectivity-center/agent-settings.js",
+            "line": 8,
+            "name": "aria-label",
+            "value": "对方配对卡",
+            "kind": "static-aria"
+          },
+          {
+            "file": "src/plugins/connectivity-center/agent-settings.js",
+            "line": 9,
+            "name": "aria-label",
+            "value": "已配对设备",
+            "kind": "static-aria"
+          },
+          {
+            "file": "src/plugins/connectivity-center/agent-settings.js",
+            "line": 10,
+            "name": "aria-label",
+            "value": "所选设备完整指纹",
+            "kind": "static-aria"
+          },
+          {
+            "file": "src/plugins/connectivity-center/agent-settings.js",
+            "line": 11,
+            "name": "aria-label",
+            "value": "局域网网卡",
+            "kind": "static-aria"
+          },
+          {
+            "file": "src/plugins/connectivity-center/agent-settings.js",
+            "line": 11,
+            "name": "aria-label",
+            "value": "配对连接端口",
+            "kind": "static-aria"
+          },
+          {
+            "file": "src/plugins/connectivity-center/agent-settings.js",
+            "line": 12,
+            "name": "aria-label",
+            "value": "对方局域网 IPv4",
+            "kind": "static-aria"
+          },
+          {
             "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 16,
+            "line": 11,
             "name": "aria-modal",
             "value": "true",
             "kind": "static-aria"
           },
           {
             "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 17,
+            "line": 12,
             "name": "aria-label",
             "value": "关闭",
             "kind": "static-aria"
           },
           {
             "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 31,
-            "name": "aria-modal",
-            "value": "true",
-            "kind": "static-aria"
-          },
-          {
-            "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 32,
-            "name": "aria-label",
-            "value": "关闭",
-            "kind": "static-aria"
-          },
-          {
-            "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 39,
+            "line": 19,
             "name": "aria-label",
             "value": "访问 Token",
             "kind": "static-aria"
           },
           {
             "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 48,
+            "line": 28,
             "name": "aria-label",
             "value": "项目记忆与任务",
             "kind": "static-aria"
           },
           {
             "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 48,
+            "line": 28,
             "name": "aria-label",
             "value": "AI / MCP 设置",
             "kind": "static-aria"
           },
           {
             "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 48,
+            "line": 28,
             "name": "aria-label",
             "value": "收起",
             "kind": "static-aria"
           },
           {
             "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 51,
+            "line": 31,
             "name": "aria-label",
             "value": "发送",
             "kind": "static-aria"
           },
           {
             "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 271,
+            "line": 194,
             "name": "aria-label",
             "value": "移除引用 ${esc(row.label)}",
+            "kind": "static-aria"
+          },
+          {
+            "file": "src/plugins/connectivity-center/smb-panel.js",
+            "line": 22,
+            "name": "aria-modal",
+            "value": "true",
+            "kind": "static-aria"
+          },
+          {
+            "file": "src/plugins/connectivity-center/smb-panel.js",
+            "line": 23,
+            "name": "aria-label",
+            "value": "关闭",
             "kind": "static-aria"
           }
         ],
@@ -1993,24 +2330,24 @@
           },
           {
             "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 361,
+            "line": 307,
             "key": "Enter"
           },
           {
             "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 361,
+            "line": 307,
             "key": "Enter"
           },
           {
             "file": "src/plugins/connectivity-center/plugin.js",
-            "line": 361,
+            "line": 307,
             "key": "Enter"
           }
         ],
         "counts": {
-          "states": 34,
+          "states": 48,
           "roles": 7,
-          "a11y": 14,
+          "a11y": 21,
           "keyboard": 4,
           "unmapped": 0
         }
@@ -2606,7 +2943,7 @@
         "buttons": [
           {
             "file": "src/plugins/data-center/feature-runtime.js",
-            "line": 267,
+            "line": 271,
             "tag": "button",
             "id": "",
             "type": "",
@@ -2615,7 +2952,7 @@
           },
           {
             "file": "src/plugins/data-center/feature-runtime.js",
-            "line": 267,
+            "line": 271,
             "tag": "button",
             "id": "",
             "type": "",
@@ -2624,7 +2961,7 @@
           },
           {
             "file": "src/plugins/data-center/feature-runtime.js",
-            "line": 267,
+            "line": 271,
             "tag": "button",
             "id": "",
             "type": "",
@@ -2666,15 +3003,7 @@
           },
           {
             "file": "src/plugins/data-center/feature-runtime.js",
-            "line": 224,
-            "kind": "aria",
-            "raw": "aria-pressed",
-            "state": "pressed",
-            "attribute": "aria-pressed"
-          },
-          {
-            "file": "src/plugins/data-center/feature-runtime.js",
-            "line": 282,
+            "line": 286,
             "kind": "aria",
             "raw": "aria-selected",
             "state": "selected",
@@ -2682,7 +3011,7 @@
           },
           {
             "file": "src/plugins/data-center/feature-runtime.js",
-            "line": 164,
+            "line": 168,
             "kind": "property",
             "raw": "disabled",
             "state": "enabled",
@@ -2690,7 +3019,7 @@
           },
           {
             "file": "src/plugins/data-center/feature-runtime.js",
-            "line": 222,
+            "line": 226,
             "kind": "property",
             "raw": "checked",
             "state": "checked",
@@ -2698,16 +3027,7 @@
           },
           {
             "file": "src/plugins/data-center/feature-runtime.js",
-            "line": 224,
-            "kind": "class",
-            "raw": "selected",
-            "state": "selected",
-            "className": "selected",
-            "legacy": false
-          },
-          {
-            "file": "src/plugins/data-center/feature-runtime.js",
-            "line": 282,
+            "line": 286,
             "kind": "class",
             "raw": "hidden",
             "state": "visible",
@@ -2716,7 +3036,7 @@
           },
           {
             "file": "src/plugins/data-center/feature-runtime.js",
-            "line": 282,
+            "line": 286,
             "kind": "class",
             "raw": "selected",
             "state": "selected",
@@ -2725,7 +3045,7 @@
           },
           {
             "file": "src/plugins/data-center/unit-presentation.js",
-            "line": 31,
+            "line": 36,
             "kind": "aria",
             "raw": "aria-pressed",
             "state": "pressed",
@@ -2734,7 +3054,15 @@
           },
           {
             "file": "src/plugins/data-center/unit-presentation.js",
-            "line": 48,
+            "line": 44,
+            "kind": "aria",
+            "raw": "aria-pressed",
+            "state": "pressed",
+            "attribute": "aria-pressed"
+          },
+          {
+            "file": "src/plugins/data-center/unit-presentation.js",
+            "line": 58,
             "kind": "property",
             "raw": "disabled",
             "state": "enabled",
@@ -2742,7 +3070,16 @@
           },
           {
             "file": "src/plugins/data-center/unit-presentation.js",
-            "line": 94,
+            "line": 43,
+            "kind": "class",
+            "raw": "selected",
+            "state": "selected",
+            "className": "selected",
+            "legacy": false
+          },
+          {
+            "file": "src/plugins/data-center/unit-presentation.js",
+            "line": 104,
             "kind": "class",
             "raw": "hidden",
             "state": "visible",
@@ -2751,7 +3088,7 @@
           },
           {
             "file": "src/plugins/data-center/unit-presentation.js",
-            "line": 94,
+            "line": 104,
             "kind": "class",
             "raw": "hidden",
             "state": "visible",
@@ -2760,7 +3097,7 @@
           },
           {
             "file": "src/plugins/data-center/unit-presentation.js",
-            "line": 94,
+            "line": 104,
             "kind": "class",
             "raw": "hidden",
             "state": "visible",
@@ -2769,7 +3106,7 @@
           },
           {
             "file": "src/plugins/data-center/unit-presentation.js",
-            "line": 95,
+            "line": 105,
             "kind": "class",
             "raw": "hidden",
             "state": "visible",
@@ -2778,7 +3115,7 @@
           },
           {
             "file": "src/plugins/data-center/unit-presentation.js",
-            "line": 95,
+            "line": 105,
             "kind": "class",
             "raw": "hidden",
             "state": "visible",
@@ -2787,7 +3124,7 @@
           },
           {
             "file": "src/plugins/data-center/unit-presentation.js",
-            "line": 95,
+            "line": 105,
             "kind": "class",
             "raw": "hidden",
             "state": "visible",
@@ -2796,7 +3133,7 @@
           },
           {
             "file": "src/plugins/data-center/unit-presentation.js",
-            "line": 96,
+            "line": 106,
             "kind": "class",
             "raw": "hidden",
             "state": "visible",
@@ -2805,7 +3142,7 @@
           },
           {
             "file": "src/plugins/data-center/unit-presentation.js",
-            "line": 97,
+            "line": 107,
             "kind": "class",
             "raw": "hidden",
             "state": "visible",
@@ -2814,7 +3151,7 @@
           },
           {
             "file": "src/plugins/data-center/unit-presentation.js",
-            "line": 97,
+            "line": 107,
             "kind": "class",
             "raw": "hidden",
             "state": "visible",
@@ -2823,7 +3160,7 @@
           },
           {
             "file": "src/plugins/data-center/unit-presentation.js",
-            "line": 97,
+            "line": 107,
             "kind": "class",
             "raw": "hidden",
             "state": "visible",
@@ -2834,7 +3171,7 @@
         "roles": [
           {
             "file": "src/plugins/data-center/feature-runtime.js",
-            "line": 229,
+            "line": 233,
             "name": "tabindex",
             "value": "-1",
             "kind": "dynamic-attribute"
@@ -2849,7 +3186,7 @@
         "a11y": [
           {
             "file": "src/plugins/data-center/feature-runtime.js",
-            "line": 229,
+            "line": 233,
             "name": "aria-label",
             "kind": "dynamic-aria"
           }
@@ -3506,7 +3843,7 @@
         "checks": [
           {
             "file": "src/plugins/pulse-analysis/analysis-service.js",
-            "line": 245,
+            "line": 255,
             "tag": "input",
             "id": "",
             "type": "checkbox",
@@ -3528,7 +3865,7 @@
         "states": [
           {
             "file": "src/plugins/pulse-analysis/analysis-service.js",
-            "line": 260,
+            "line": 270,
             "kind": "property",
             "raw": "disabled",
             "state": "enabled",
@@ -3536,7 +3873,7 @@
           },
           {
             "file": "src/plugins/pulse-analysis/analysis-service.js",
-            "line": 261,
+            "line": 271,
             "kind": "property",
             "raw": "disabled",
             "state": "enabled",
@@ -3544,7 +3881,7 @@
           },
           {
             "file": "src/plugins/pulse-analysis/analysis-service.js",
-            "line": 297,
+            "line": 307,
             "kind": "property",
             "raw": "disabled",
             "state": "enabled",
@@ -3552,7 +3889,7 @@
           },
           {
             "file": "src/plugins/pulse-analysis/analysis-service.js",
-            "line": 600,
+            "line": 613,
             "kind": "property",
             "raw": "checked",
             "state": "checked",
@@ -3560,7 +3897,7 @@
           },
           {
             "file": "src/plugins/pulse-analysis/analysis-service.js",
-            "line": 601,
+            "line": 614,
             "kind": "property",
             "raw": "checked",
             "state": "checked",
@@ -3568,7 +3905,7 @@
           },
           {
             "file": "src/plugins/pulse-analysis/analysis-service.js",
-            "line": 289,
+            "line": 299,
             "kind": "class",
             "raw": "hidden",
             "state": "visible",
@@ -3577,7 +3914,7 @@
           },
           {
             "file": "src/plugins/pulse-analysis/analysis-service.js",
-            "line": 290,
+            "line": 300,
             "kind": "class",
             "raw": "hidden",
             "state": "visible",
@@ -3586,7 +3923,7 @@
           },
           {
             "file": "src/plugins/pulse-analysis/analysis-service.js",
-            "line": 406,
+            "line": 416,
             "kind": "class",
             "raw": "hidden",
             "state": "visible",
@@ -4696,7 +5033,7 @@
           "Escape"
         ],
         "counts": {
-          "states": 36,
+          "states": 37,
           "roles": 3,
           "a11y": 6,
           "keyboard": 5,
@@ -4875,7 +5212,7 @@
         "states": [
           {
             "file": "src/plugins/resonance-workbench/feature-analysis-runtime.js",
-            "line": 116,
+            "line": 118,
             "kind": "property",
             "raw": "checked",
             "state": "checked",
@@ -5054,7 +5391,7 @@
           },
           {
             "file": "src/plugins/resonance-workbench/feature-runtime.js",
-            "line": 449,
+            "line": 440,
             "kind": "class",
             "raw": "active",
             "state": "pressed",
@@ -5063,7 +5400,7 @@
           },
           {
             "file": "src/plugins/resonance-workbench/feature-runtime.js",
-            "line": 450,
+            "line": 441,
             "kind": "class",
             "raw": "active",
             "state": "pressed",
@@ -5160,7 +5497,7 @@
           },
           {
             "file": "src/plugins/resonance-workbench/view-components.js",
-            "line": 27,
+            "line": 25,
             "kind": "class",
             "raw": "hidden",
             "state": "visible",
@@ -5169,7 +5506,7 @@
           },
           {
             "file": "src/plugins/resonance-workbench/view-components.js",
-            "line": 102,
+            "line": 29,
             "kind": "class",
             "raw": "hidden",
             "state": "visible",
@@ -5179,6 +5516,15 @@
           {
             "file": "src/plugins/resonance-workbench/view-components.js",
             "line": 104,
+            "kind": "class",
+            "raw": "hidden",
+            "state": "visible",
+            "className": "hidden",
+            "legacy": false
+          },
+          {
+            "file": "src/plugins/resonance-workbench/view-components.js",
+            "line": 106,
             "kind": "class",
             "raw": "hidden",
             "state": "visible",
@@ -5256,32 +5602,32 @@
         "keyboard": [
           {
             "file": "src/plugins/resonance-workbench/view-components.js",
-            "line": 47,
+            "line": 49,
             "key": "ArrowUp"
           },
           {
             "file": "src/plugins/resonance-workbench/view-components.js",
-            "line": 47,
+            "line": 49,
             "key": "ArrowDown"
           },
           {
             "file": "src/plugins/resonance-workbench/view-components.js",
-            "line": 48,
+            "line": 50,
             "key": "ArrowLeft"
           },
           {
             "file": "src/plugins/resonance-workbench/view-components.js",
-            "line": 48,
+            "line": 50,
             "key": "ArrowRight"
           },
           {
             "file": "src/plugins/resonance-workbench/view-components.js",
-            "line": 49,
+            "line": 51,
             "key": "Escape"
           }
         ],
         "counts": {
-          "states": 36,
+          "states": 37,
           "roles": 3,
           "a11y": 6,
           "keyboard": 5,
@@ -5517,7 +5863,7 @@
         "states": [
           {
             "file": "src/plugins/screen-capture/plugin.js",
-            "line": 143,
+            "line": 150,
             "kind": "aria",
             "raw": "aria-expanded",
             "state": "expanded",
@@ -5525,7 +5871,7 @@
           },
           {
             "file": "src/plugins/screen-capture/plugin.js",
-            "line": 152,
+            "line": 159,
             "kind": "aria",
             "raw": "aria-expanded",
             "state": "expanded",
@@ -5534,7 +5880,7 @@
           },
           {
             "file": "src/plugins/screen-capture/plugin.js",
-            "line": 14,
+            "line": 17,
             "kind": "class",
             "raw": "hidden",
             "state": "visible",
@@ -5543,7 +5889,7 @@
           },
           {
             "file": "src/plugins/screen-capture/plugin.js",
-            "line": 140,
+            "line": 147,
             "kind": "class",
             "raw": "hidden",
             "state": "visible",
@@ -5555,13 +5901,13 @@
         "a11y": [
           {
             "file": "src/plugins/screen-capture/plugin.js",
-            "line": 142,
+            "line": 149,
             "name": "aria-label",
             "kind": "dynamic-aria"
           },
           {
             "file": "src/plugins/screen-capture/plugin.js",
-            "line": 150,
+            "line": 157,
             "name": "aria-label",
             "value": "缩小窗口",
             "kind": "dynamic-aria"
@@ -5881,7 +6227,7 @@
         "buttons": [
           {
             "file": "src/plugins/status-monitor/plugin.js",
-            "line": 46,
+            "line": 54,
             "tag": "button",
             "id": "dkdsThemeSettingsBtn",
             "type": "button",
@@ -5890,7 +6236,7 @@
           },
           {
             "file": "src/plugins/status-monitor/plugin.js",
-            "line": 47,
+            "line": 55,
             "tag": "button",
             "id": "dkdsThemePanelClose",
             "type": "button",
@@ -5899,7 +6245,7 @@
           },
           {
             "file": "src/plugins/status-monitor/plugin.js",
-            "line": 55,
+            "line": 63,
             "tag": "button",
             "id": "",
             "type": "button",
@@ -5908,7 +6254,7 @@
           },
           {
             "file": "src/plugins/status-monitor/plugin.js",
-            "line": 56,
+            "line": 64,
             "tag": "button",
             "id": "",
             "type": "button",
@@ -5917,7 +6263,7 @@
           },
           {
             "file": "src/plugins/status-monitor/plugin.js",
-            "line": 70,
+            "line": 78,
             "tag": "button",
             "id": "",
             "type": "button",
@@ -5926,7 +6272,7 @@
           },
           {
             "file": "src/plugins/status-monitor/plugin.js",
-            "line": 101,
+            "line": 111,
             "tag": "button",
             "id": "dkdsMemoryPanelClose",
             "type": "button",
@@ -5935,7 +6281,7 @@
           },
           {
             "file": "src/plugins/status-monitor/plugin.js",
-            "line": 131,
+            "line": 141,
             "tag": "button",
             "id": "",
             "type": "button",
@@ -5967,7 +6313,7 @@
         "states": [
           {
             "file": "src/plugins/status-monitor/plugin.js",
-            "line": 75,
+            "line": 83,
             "kind": "aria",
             "raw": "aria-pressed",
             "state": "pressed",
@@ -5975,7 +6321,7 @@
           },
           {
             "file": "src/plugins/status-monitor/plugin.js",
-            "line": 70,
+            "line": 78,
             "kind": "aria-static",
             "raw": "aria-selected=${active?",
             "state": "selected",
@@ -5984,7 +6330,7 @@
           },
           {
             "file": "src/plugins/status-monitor/plugin.js",
-            "line": 194,
+            "line": 204,
             "kind": "property",
             "raw": "disabled",
             "state": "enabled",
@@ -5992,7 +6338,7 @@
           },
           {
             "file": "src/plugins/status-monitor/plugin.js",
-            "line": 194,
+            "line": 204,
             "kind": "property",
             "raw": "disabled",
             "state": "enabled",
@@ -6000,25 +6346,7 @@
           },
           {
             "file": "src/plugins/status-monitor/plugin.js",
-            "line": 72,
-            "kind": "class",
-            "raw": "hidden",
-            "state": "visible",
-            "className": "hidden",
-            "legacy": false
-          },
-          {
-            "file": "src/plugins/status-monitor/plugin.js",
-            "line": 75,
-            "kind": "class",
-            "raw": "active",
-            "state": "pressed",
-            "className": "active",
-            "legacy": true
-          },
-          {
-            "file": "src/plugins/status-monitor/plugin.js",
-            "line": 79,
+            "line": 80,
             "kind": "class",
             "raw": "hidden",
             "state": "visible",
@@ -6029,14 +6357,14 @@
             "file": "src/plugins/status-monitor/plugin.js",
             "line": 83,
             "kind": "class",
-            "raw": "hidden",
-            "state": "visible",
-            "className": "hidden",
-            "legacy": false
+            "raw": "active",
+            "state": "pressed",
+            "className": "active",
+            "legacy": true
           },
           {
             "file": "src/plugins/status-monitor/plugin.js",
-            "line": 109,
+            "line": 87,
             "kind": "class",
             "raw": "hidden",
             "state": "visible",
@@ -6045,7 +6373,25 @@
           },
           {
             "file": "src/plugins/status-monitor/plugin.js",
-            "line": 140,
+            "line": 91,
+            "kind": "class",
+            "raw": "hidden",
+            "state": "visible",
+            "className": "hidden",
+            "legacy": false
+          },
+          {
+            "file": "src/plugins/status-monitor/plugin.js",
+            "line": 119,
+            "kind": "class",
+            "raw": "hidden",
+            "state": "visible",
+            "className": "hidden",
+            "legacy": false
+          },
+          {
+            "file": "src/plugins/status-monitor/plugin.js",
+            "line": 150,
             "kind": "class",
             "raw": "hidden",
             "state": "visible",
@@ -6056,28 +6402,28 @@
         "roles": [
           {
             "file": "src/plugins/status-monitor/plugin.js",
-            "line": 51,
+            "line": 59,
             "name": "role",
             "value": "listbox",
             "kind": "static-attribute"
           },
           {
             "file": "src/plugins/status-monitor/plugin.js",
-            "line": 54,
+            "line": 62,
             "name": "role",
             "value": "group",
             "kind": "static-attribute"
           },
           {
             "file": "src/plugins/status-monitor/plugin.js",
-            "line": 70,
+            "line": 78,
             "name": "role",
             "value": "option",
             "kind": "static-attribute"
           },
           {
             "file": "src/plugins/status-monitor/plugin.js",
-            "line": 132,
+            "line": 142,
             "name": "tabindex",
             "value": "0",
             "kind": "static-attribute"
@@ -6086,35 +6432,35 @@
         "a11y": [
           {
             "file": "src/plugins/status-monitor/plugin.js",
-            "line": 46,
+            "line": 54,
             "name": "aria-label",
             "value": "主题参数",
             "kind": "static-aria"
           },
           {
             "file": "src/plugins/status-monitor/plugin.js",
-            "line": 47,
+            "line": 55,
             "name": "aria-label",
             "value": "关闭",
             "kind": "static-aria"
           },
           {
             "file": "src/plugins/status-monitor/plugin.js",
-            "line": 51,
+            "line": 59,
             "name": "aria-label",
             "value": "主题配置",
             "kind": "static-aria"
           },
           {
             "file": "src/plugins/status-monitor/plugin.js",
-            "line": 54,
+            "line": 62,
             "name": "aria-label",
             "value": "亮暗模式",
             "kind": "static-aria"
           },
           {
             "file": "src/plugins/status-monitor/plugin.js",
-            "line": 101,
+            "line": 111,
             "name": "aria-label",
             "value": "关闭",
             "kind": "static-aria"
@@ -6123,7 +6469,7 @@
         "keyboard": [
           {
             "file": "src/plugins/status-monitor/plugin.js",
-            "line": 203,
+            "line": 213,
             "key": "Escape"
           }
         ],
@@ -6506,7 +6852,7 @@
         "states": [
           {
             "file": "src/plugins/ter-analysis/analysis-service.js",
-            "line": 140,
+            "line": 150,
             "kind": "property",
             "raw": "disabled",
             "state": "enabled",
@@ -6514,7 +6860,7 @@
           },
           {
             "file": "src/plugins/ter-analysis/analysis-service.js",
-            "line": 140,
+            "line": 150,
             "kind": "property",
             "raw": "disabled",
             "state": "enabled",
@@ -6522,7 +6868,7 @@
           },
           {
             "file": "src/plugins/ter-analysis/analysis-service.js",
-            "line": 140,
+            "line": 150,
             "kind": "property",
             "raw": "disabled",
             "state": "enabled",
@@ -6530,7 +6876,7 @@
           },
           {
             "file": "src/plugins/ter-analysis/analysis-service.js",
-            "line": 147,
+            "line": 157,
             "kind": "property",
             "raw": "checked",
             "state": "checked",
@@ -6538,7 +6884,7 @@
           },
           {
             "file": "src/plugins/ter-analysis/analysis-service.js",
-            "line": 140,
+            "line": 150,
             "kind": "class",
             "raw": "hidden",
             "state": "visible",
@@ -6834,7 +7180,7 @@
         "states": [
           {
             "file": "src/plugins/transfer-vth-lab/plugin.js",
-            "line": 42,
+            "line": 53,
             "kind": "property",
             "raw": "checked",
             "state": "checked",

@@ -11,7 +11,6 @@
   gap:20px;
   padding:15px 18px 13px;
 }
-.import-workbench-subtitle{margin-top:4px;}
 .import-file-actions{
   display:flex;gap:6px;align-items:center;
 }
@@ -48,7 +47,7 @@
 .import-workbench{
   height:min(900px,94vh);
   width:min(1480px,96vw);font-size:var(--ui-font-size);}
-.import-workbench-subtitle,.import-diagnosis{
+.import-diagnosis{
   font-size:var(--ui-font-small);line-height:1.55;
 }
 .import-preview-chip{font-size:var(--ui-font-small);}

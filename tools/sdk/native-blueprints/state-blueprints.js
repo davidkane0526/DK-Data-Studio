@@ -185,7 +185,7 @@ const NATIVE_PLUGIN_STATE_BLUEPRINTS=Object.freeze({
       'Escape'
     ],
     'counts': {
-      'states': 36,
+      'states': 37,
       'roles': 3,
       'a11y': 6,
       'keyboard': 5,

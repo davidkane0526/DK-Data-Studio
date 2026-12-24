@@ -26,7 +26,7 @@
     }
     if(!service)throw new Error('Resonance service is unavailable.');
     const pluginSettings=ctx.ui.settings?.define?.('defaults',{
-      title:'共振分析默认设置',description:'仅保存插件级默认布局，不改变科学算法或工程数据。',
+      title:'共振分析默认设置',
       defaults:{inspectPlacement:'right',groupPlacement:'bottom',groupColumns:'auto'},
       fields:[
         {id:'inspectPlacement',label:'“检查”默认位置',type:'select',options:[{value:'right',label:'右侧'},{value:'left',label:'左侧'},{value:'bottom',label:'底部'},{value:'float',label:'窗口内悬浮'},{value:'global',label:'全局悬浮'}]},

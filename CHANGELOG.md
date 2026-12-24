@@ -1,3 +1,8 @@
+# Unreleased
+
+- Remove explanatory text the layout already conveys and standing "Tauri preview" notices. Keep units, errors, blocked reasons and safety notes.
+- Replace the native message boxes with a confirmation window in the framework style. It is owned by the host, separate from the main page, so page and plugin scripts cannot approve on a person's behalf.
+
 # 3.72.87
 
 - Tauri preview Core adopts the shared 3.72.87 recovery contract, transactional project identity, bounded ordered built-in prefetch, and previously verified appearance and ZIP startup optimizations. Desktop host parity remains a separate preview effort.

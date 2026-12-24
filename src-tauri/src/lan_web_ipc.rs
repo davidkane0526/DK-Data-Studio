@@ -13,7 +13,7 @@ use std::{
         Arc, Mutex,
     },
 };
-use tauri::{AppHandle, Manager, State, WebviewWindow};
+use tauri::{AppHandle, State, WebviewWindow};
 
 #[derive(Default)]
 pub struct LanWeb {
@@ -212,13 +212,10 @@ fn reviewed_tailscale_build()->Option<&'static str>{
       .filter(|v|!v.is_empty()&&v.len()<=128)
 }
 #[cfg(windows)]
-async fn approve_private_transport(app:&AppHandle, window:&WebviewWindow,login:&str)->bool{
-    use tauri_plugin_dialog::{DialogExt,MessageDialogButtons,MessageDialogKind};
-    let (tx,rx)=tokio::sync::oneshot::channel();
-    app.dialog().message(format!("允许 Tailnet 账号 {login} 通过已配置的 Tailscale 私有 HTTPS 配对，配对有效期最多 8 小时。配对后仍需在桌面端确认共享项目；单次项目共享有效期最多 2 小时。确认共享时，私有项目链接会复制到系统剪贴板；剪贴板历史或同步可能保留该链接。"))
-        .parent(window).title("开启私有项目分享").kind(MessageDialogKind::Info)
-        .buttons(MessageDialogButtons::YesNo).show(move |answer|{let _=tx.send(answer);});
-    rx.await.unwrap_or(false)
+async fn approve_private_transport(window:&WebviewWindow,login:&str)->Result<bool,String>{
+    crate::confirm::ask(window,crate::confirm::Prompt::new("开启私有项目分享",
+        "允许此账号通过已配置的 Tailscale 私有 HTTPS 配对，最多 8 小时。配对后仍需在桌面端确认共享项目，单次最多 2 小时。确认共享时会把私有项目链接复制到剪贴板，剪贴板历史或同步可能保留它。","允许")
+        .row("Tailnet 账号",login)).await
 }
 
 #[tauri::command]
@@ -244,7 +241,7 @@ pub async fn lan_web_service(
             }
             let epoch=lan.project_pair_epoch.load(Ordering::Acquire);
             if lan.service.lock().await.is_some(){return Err("请先停止当前网页服务。".into());}
-            if !approve_private_transport(&app,&window,login).await{return Err("未开启私有分享。".into());}
+            if !approve_private_transport(&window,login).await?{return Err("未开启私有分享。".into());}
             local_main(&window)?;
             let service=Service::start_private(*port,login.clone(),version).await?;
             let mut locked=lan.service.lock().await;

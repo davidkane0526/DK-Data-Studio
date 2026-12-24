@@ -152,7 +152,7 @@ fn persist(dir: &Path, id: &str, bytes: &[u8]) -> Result<(), String> {
     tmp.write_all(bytes).and_then(|_| tmp.as_file().sync_all()).map_err(|err| err.to_string())?;
     tmp.persist_noclobber(target).map_err(|err| {
         if err.error.kind() == std::io::ErrorKind::AlreadyExists {
-            "此插件已暂存；预览暂不替换已有插件包。".into()
+            "此插件已暂存，不能替换已有插件包。".into()
         } else { err.error.to_string() }
     })?;
     Ok(())

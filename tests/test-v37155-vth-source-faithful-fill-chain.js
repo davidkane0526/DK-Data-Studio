@@ -28,7 +28,6 @@ const unit=read('src/plugins/transfer-vth-lab/unit-presentation.js');
 for(const token of [
   "const dataPanel=units.panel.create(controlsHost,{variant:'headed',title:'数据',sizing:'content'})",
   "units.layout.apply(dataPanel.body,{variant:'stack',geometry:{padding:'10px',gap:'8px',minWidth:'0'}})",
-  "units.note.create(dataPanel.body,{variant:'meta'",
   "const extraction=units.panel.create(controlsHost,{variant:'plain',header:false,sizing:'content'})",
   "units.layout.apply(extraction.body,{variant:'stack',geometry:{padding:'10px',gap:'8px',minWidth:'0'}})",
   "units.header.create(extraction.body,{kind:'content',variant:'content',title:'阈值提取',actions:false})",

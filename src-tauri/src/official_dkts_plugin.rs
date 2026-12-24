@@ -93,7 +93,7 @@ mod signed {
     use serde_json::json;
     use sha2::{Digest,Sha256};
     use std::{fs,io::{ErrorKind,Write},path::{Path,PathBuf},sync::Mutex,time::Duration};
-    use tauri_plugin_dialog::{DialogExt,MessageDialogButtons,MessageDialogKind};
+    use crate::confirm::{ask,Prompt};
 
     const APP:&str="studio.dk.test.tauripreview";
     const ID:&str="com.dkts.keithley-4200";
@@ -725,8 +725,7 @@ mod signed {
                 .await.map_err(|_|"不能核对本机官方插件版本。")??;
             native_document(&app,&window,generation)?;
             if let Some(notice)=notice {
-                app.dialog().message(notice).parent(&window).title("无需安装官方 DKTS 插件")
-                    .kind(MessageDialogKind::Info).blocking_show();
+                ask(&window,Prompt::new("无需安装官方 DKTS 插件",notice,"确定").notice()).await?;
                 return Ok(json!({"unchanged":true}));
             }
         }
@@ -751,10 +750,9 @@ mod signed {
                 return Err("官方插件已暂存。".into());
             }
         }
-        let review=if hot_supported{format!("已验证 DKTS 官方发布的插件 v{}。优先直接切换，不重启。不能直接切换时，会按正常退出步骤关闭并自动重启，正在运行的测量会先安全停止。",row.version)}
-            else{format!("已验证 DKTS 官方发布的插件 v{}。重启后生效，当前测量和工程不会改变。",row.version)};
-        if !app.dialog().message(review).parent(&window).title("安装官方 DKTS 插件更新")
-            .kind(MessageDialogKind::Info).buttons(MessageDialogButtons::OkCancel).blocking_show(){
+        let review=if hot_supported{format!("更新到 v{}？必要时会自动重启，正在运行的测量会先安全停止。",row.version)}
+            else{format!("更新到 v{}？重启后生效。",row.version)};
+        if !ask(&window,Prompt::new("更新 DKTS 插件",review,"更新")).await?{
             return Ok(json!({"cancelled":true}));
         }
         native_document(&app,&window,generation)?;
@@ -851,9 +849,7 @@ mod signed {
                     .await.map_err(|_|"不能确认官方插件启动结果。")?
             }
             Request::Restore=>{
-                if !app.dialog().message("重启后恢复发行版内置 DKTS 插件。工程和测量数据不变。")
-                    .parent(&window).title("恢复内置 DKTS 插件").kind(MessageDialogKind::Warning)
-                    .buttons(MessageDialogButtons::OkCancel).blocking_show(){return Ok(json!(false));}
+                if !ask(&window,Prompt::new("恢复内置 DKTS 插件","重启后恢复发行版内置 DKTS 插件。工程和测量数据不变。","恢复").warning()).await?{return Ok(json!(false));}
                 native_document(&app,&window,generation)?;
                 let gate=app.state::<State>();
                 let _serial=gate.mutation.lock().await;

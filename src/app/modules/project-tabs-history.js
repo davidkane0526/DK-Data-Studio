@@ -425,13 +425,13 @@ async function closeProjectTabImpl(id){
   if(t===activeProjectTab()){captureActiveProjectTab();refreshActiveDirtyNow(t);}
   const pendingBeforePrompt=projectDirtyTimers.get(t.id);if(pendingBeforePrompt){clearTimeout(pendingBeforePrompt);projectDirtyTimers.delete(t.id);}
   const hasContent=!!((t.artifactStore?.size?.()||0)||t.dirty||t.projectPath);
-  let action='delete';
+  let action='cancel';
   if(window.DKDSUI?.dialogs?.show){
     const actions=t.dirty
       ?[{id:'cancel',label:'取消'},{id:'discard',label:'不保存删除',kind:'danger'},{id:'save',label:'保存后删除',kind:'primary',autofocus:true}]
       :[{id:'cancel',label:'取消'},{id:'delete',label:'删除标签',kind:'danger',autofocus:true}];
     action=await window.DKDSUI.dialogs.show({tone:t.dirty?'warning':'info',title:'删除项目标签？',subtitle:t.title,message:t.dirty?'当前项目还有未保存修改。建议先保存，再删除项目标签。':hasContent?'项目已保存或没有检测到未保存修改。删除标签不会删除磁盘上的工程文件。':'当前项目为空。确认删除此标签？',actions,defaultAction:t.dirty?'save':'delete',cancelAction:'cancel'});
-  }else if(!window.confirm(`删除“${t.title}”项目标签？${t.dirty?' 当前有未保存修改。':''}`))action='cancel';
+  }
   if(action==='cancel'||action==='dismiss'||!state.projectTabs.includes(t)||!canClose()){scheduleProjectDirtyCheck(t);return false;}
   if(action==='save'){
     if(t.id!==state.activeProjectTabId)switchProjectTab(t.id);

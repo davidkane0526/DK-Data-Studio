@@ -35,6 +35,7 @@ mod lan_project_tailnet;
 mod mcp_http;
 mod mcp_ipc;
 mod clipboard;
+mod confirm;
 mod screenshot_file;
 mod screenshot_ipc;
 mod smb_files;
@@ -405,6 +406,7 @@ fn main() {
         .manage(activity_observation::Broker::default())
         .manage(activity_presentation_action::Broker::default())
         .manage(Projects::default())
+        .manage(confirm::Confirmations::default())
         .manage(DataReads::default())
         .manage(DataPickerBusy::default())
         .manage(tcp_runtime::TcpRuntime::default())
@@ -635,7 +637,7 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .invoke_handler(tauri::generate_handler![
-            appearance_ipc::appearance_get, appearance_ipc::appearance_set,
+            confirm::confirm_dialog, appearance_ipc::appearance_get, appearance_ipc::appearance_set,
             interface_layout_ipc::interface_layout_request, interface_layout_ipc::interface_layout_next, interface_layout_ipc::interface_layout_ack,
             lan_web_ipc::lan_web_service, preview_update::preview_update_status, preview_update::preview_update_download, preview_update::preview_update_request_install,
             ui_hot_ipc::ui_hot_status, ui_hot_ipc::ui_hot_check, ui_hot_ipc::ui_hot_css,
