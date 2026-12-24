@@ -96,6 +96,17 @@ jobs:
           $identity = 'test native_window_recording::encoder::handle_stream::tests::selected_directory_relative_create_rejects_collision_and_resists_replacement ... '
           $pattern = '^(?:' + [regex]::Escape($identity) + ')?WGC DIRECTORY RELATIVE PROOF PASS: replacement=(?:true|false) noOverwrite=true noEscape=true\z'
           if (@($directory | Where-Object { $_ -cmatch $pattern }).Count -ne 1) { throw 'Exact directory-relative proof marker missing.' }
+      - name: Same-directory handle publication collision and invalid cancel
+        if: ${{ !cancelled() && steps.prepare_native_fixture.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          $publication = @(& cargo +stable test --locked --release --manifest-path src-tauri/Cargo.toml --features native-window-recording-proof,top-ci,preview-updater,native-project-sharing native_window_recording::encoder::handle_stream::tests::same_directory_handle_publication_collision_and_invalid_cancel -- --exact --nocapture --test-threads=1)
+          $publicationExit = $LASTEXITCODE
+          $publication | Write-Host
+          if ($publicationExit -ne 0 -or @($publication | Where-Object { $_.StartsWith('test result: ok. 1 passed; 0 failed;', [StringComparison]::Ordinal) }).Count -ne 1) { throw "Handle publication proof failed: $publicationExit" }
+          $identity = 'test native_window_recording::encoder::handle_stream::tests::same_directory_handle_publication_collision_and_invalid_cancel ... '
+          $pattern = '^(?:' + [regex]::Escape($identity) + ')?WGC HANDLE PUBLICATION PROOF PASS: sameIdentity=true noOverwrite=true noPartial=true\z'
+          if (@($publication | Where-Object { $_ -cmatch $pattern }).Count -ne 1) { throw 'Exact same-directory publication proof marker missing.' }
       - name: Handle-backed native sink and no-replace handle publication
         if: ${{ !cancelled() && steps.prepare_native_fixture.outcome == 'success' }}
         shell: pwsh

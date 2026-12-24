@@ -2,8 +2,9 @@
 //! enumeration, desktop source, arbitrary handles, user files or IPC.
 use super::*;
 use std::{env,fs,path::PathBuf,thread,time::{Duration,Instant}};
-use windows::{core::w,Win32::{Foundation::{COLORREF,HINSTANCE,LPARAM,LRESULT,RECT,WPARAM},
-    Graphics::Gdi::{BeginPaint,CreateSolidBrush,DeleteObject,EndPaint,FillRect,HGDIOBJ,InvalidateRect,PAINTSTRUCT,UpdateWindow},
+use windows::{core::w,Win32::{Foundation::{COLORREF,HINSTANCE,LPARAM,LRESULT,RECT,WPARAM,POINT,SIZE},
+    Graphics::Gdi::{BeginPaint,CreateSolidBrush,DeleteObject,EndPaint,FillRect,HGDIOBJ,InvalidateRect,PAINTSTRUCT,UpdateWindow,
+        CreateCompatibleDC,CreateDIBSection,DeleteDC,SelectObject,HDC,HBITMAP,BITMAPINFO,BITMAPINFOHEADER,BI_RGB,DIB_RGB_COLORS,GdiFlush},
     System::LibraryLoader::GetModuleHandleW,UI::WindowsAndMessaging::*}};
 fn require_hosted_fixture()->PathBuf{
     assert_eq!(env::var("GITHUB_ACTIONS").ok().as_deref(),Some("true"));
@@ -17,24 +18,87 @@ unsafe extern "system" fn fixture_proc(hwnd:HWND,message:u32,wparam:WPARAM,lpara
         WM_ERASEBKGND=>LRESULT(1),
         WM_PAINT=>{
             let mut paint=PAINTSTRUCT::default();let dc=BeginPaint(hwnd,&mut paint);
-            let mut rect=RECT::default();let _=GetClientRect(hwnd,&mut rect);
-            let gray=(GetWindowLongPtrW(hwnd,GWLP_USERDATA) as u32)&0xff;
-            let brush=CreateSolidBrush(COLORREF(gray|(gray<<8)|(gray<<16)));
-            let _=FillRect(dc,&rect,brush);
-            let _=DeleteObject(HGDIOBJ(brush.0));let _=EndPaint(hwnd,&paint);
+            // HD uses a whole-window layered presentation from an already
+            // completed bitmap. Do not also draw a partial frame in WM_PAINT.
+            if (GetWindowLongPtrW(hwnd,GWL_EXSTYLE) as u32)&WS_EX_LAYERED.0==0{
+                let mut rect=RECT::default();let _=GetClientRect(hwnd,&mut rect);
+                let gray=(GetWindowLongPtrW(hwnd,GWLP_USERDATA) as u32)&0xff;
+                let brush=CreateSolidBrush(COLORREF(gray|(gray<<8)|(gray<<16)));
+                let _=FillRect(dc,&rect,brush);
+                let _=DeleteObject(HGDIOBJ(brush.0));
+            }
+            let _=EndPaint(hwnd,&paint);
             LRESULT(0)
         }
         _=>DefWindowProcW(hwnd,message,wparam,lparam),
     }
 }
-struct FixtureWindow{hwnd:HWND}
+// HD only: produce a complete opaque 32-bit surface privately, then present
+// it through one whole-window UpdateLayeredWindow call. The API explicitly
+// updates the entire window; no direct GDI tiles are exposed mid-fill.
+// A normal WGC grab must still prove actual pixels, dimensions and timing.
+struct CompletedSurface{
+    dc:HDC,bitmap:HBITMAP,original:HGDIOBJ,pixels:*mut u32,width:i32,height:i32,
+}
+impl CompletedSurface{
+    fn new(width:i32,height:i32)->R<Self>{
+        if (width,height)!=(1280,720){return Err("invalid HD fixture surface".into());}
+        unsafe{
+            let dc=CreateCompatibleDC(None);
+            if dc.0.is_null(){return Err("HD fixture memory DC failed".into());}
+            let info=BITMAPINFO{bmiHeader:BITMAPINFOHEADER{
+                biSize:std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth:width,biHeight:-height,biPlanes:1,biBitCount:32,
+                biCompression:BI_RGB.0,..Default::default()
+            },..Default::default()};
+            let mut bits=std::ptr::null_mut();
+            let bitmap=match CreateDIBSection(None,&info,DIB_RGB_COLORS,&mut bits,None,0){
+                Ok(value)=>value,Err(error)=>{let _=DeleteDC(dc);return Err(err(error));}
+            };
+            if bits.is_null()||(bits as usize)%std::mem::align_of::<u32>()!=0{
+                let _=DeleteObject(HGDIOBJ(bitmap.0));let _=DeleteDC(dc);return Err("HD fixture DIB pixels unavailable".into());
+            }
+            let original=SelectObject(dc,HGDIOBJ(bitmap.0));
+            if original.0.is_null()||original.0 as isize == -1{
+                let _=DeleteObject(HGDIOBJ(bitmap.0));let _=DeleteDC(dc);return Err("HD fixture DIB selection failed".into());
+            }
+            Ok(Self{dc,bitmap,original,pixels:bits.cast(),width,height})
+        }
+    }
+    fn present(&self,hwnd:HWND,gray:u32)->R<()>{
+        if gray>255{return Err("invalid HD fixture paint value".into());}
+        unsafe{
+            // No previous GDI operation may still be using this memory.
+            if !GdiFlush().as_bool(){return Err("HD fixture GDI flush failed".into());}
+            // 32-bit DIB has exact DWORD stride. Complete every pixel before
+            // presenting, including opaque alpha; no capture data is used.
+            let value=0xff00_0000|(gray<<16)|(gray<<8)|gray;
+            std::slice::from_raw_parts_mut(self.pixels,(self.width*self.height) as usize).fill(value);
+            let size=SIZE{cx:self.width,cy:self.height};let src=POINT{x:0,y:0};
+            UpdateLayeredWindow(hwnd,None,None,Some(&size),Some(self.dc),Some(&src),
+                COLORREF(0),None,ULW_OPAQUE).map_err(err)?;
+        }
+        Ok(())
+    }
+}
+impl Drop for CompletedSurface{
+    fn drop(&mut self){unsafe{
+        let _=SelectObject(self.dc,self.original);
+        let _=DeleteObject(HGDIOBJ(self.bitmap.0));
+        let _=DeleteDC(self.dc);
+    }}
+}
+struct FixtureWindow{hwnd:HWND,surface:Option<CompletedSurface>}
 impl FixtureWindow{
     fn create(instance:HINSTANCE,title:&windows::core::PCWSTR,x:i32,y:i32,w:i32,h:i32)->R<Self>{
-        let hwnd=unsafe{CreateWindowExW(WINDOW_EX_STYLE(0),w!("DKDS.NativeRecording.Proof"),*title,
+        let surface=if (w,h)==(1280,720){Some(CompletedSurface::new(w,h)?)}else{None};
+        let style=if surface.is_some(){WS_EX_LAYERED}else{WINDOW_EX_STYLE(0)};
+        let hwnd=unsafe{CreateWindowExW(style,w!("DKDS.NativeRecording.Proof"),*title,
             WS_POPUP|WS_VISIBLE,x,y,w,h,None,None,Some(instance),None)}.map_err(err)?;
-        Ok(Self{hwnd})
+        Ok(Self{hwnd,surface})
     }
     fn paint(&self,gray:u32){
+        if let Some(surface)=self.surface.as_ref(){surface.present(self.hwnd,gray).unwrap();return;}
         unsafe{
             SetWindowLongPtrW(self.hwnd,GWLP_USERDATA,gray as isize);
             let _=InvalidateRect(Some(self.hwnd),None,false);let _=UpdateWindow(self.hwnd);
@@ -108,7 +172,8 @@ fn run_owned_hwnd_wgc_to_native_mp4_size(fps:u32,worker:Option<(&Apartment,&enco
     let main=FixtureWindow::create(instance,&w!("DKDS synthetic recording target"),x,y,width,height).unwrap();
     // A differently painted companion remains visible (may be partially
     // occluded); never give its handle to the capture interface.
-    // The HD decoy overlaps only the outer corner rather than requiring a wider screen.
+    // The HD target presents a complete private bitmap each paint; the
+    // unchanged normal-window decoy overlaps only its outer corner.
     let (decoy_x,decoy_y)=if hd{(0,0)}else{(680,40)};
     let decoy=FixtureWindow::create(instance,&w!("DKDS synthetic non-target"),decoy_x,decoy_y,160,120).unwrap();
     main.paint(32);decoy.paint(128);FixtureWindow::pump();thread::sleep(Duration::from_millis(200));

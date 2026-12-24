@@ -15,11 +15,11 @@ use windows::Win32::{
         MFCreateAttributes,MFCreateSinkWriterFromURL,MF_TRANSCODE_CONTAINERTYPE,MFTranscodeContainerType_MPEG4},
 };
 use windows::Wdk::{Foundation::OBJECT_ATTRIBUTES,Storage::FileSystem::{
-    NtCreateFile,NTCREATEFILE_CREATE_DISPOSITION,NTCREATEFILE_CREATE_OPTIONS,
+    NtCreateFile,NtSetInformationFile,FileRenameInformation,NTCREATEFILE_CREATE_DISPOSITION,NTCREATEFILE_CREATE_OPTIONS,
 }};
-use windows_sys::Win32::{Foundation::{ERROR_ALREADY_EXISTS,ERROR_FILE_EXISTS,HANDLE},
+use windows_sys::Win32::{Foundation::HANDLE,
     Storage::FileSystem::{SetFileInformationByHandle,GetFinalPathNameByHandleW,GetFileInformationByHandle,BY_HANDLE_FILE_INFORMATION,
-        FileRenameInfo,FileDispositionInfo,FILE_DISPOSITION_INFO,
+        FileDispositionInfo,FILE_DISPOSITION_INFO,
         FILE_ATTRIBUTE_REPARSE_POINT,FILE_FLAG_BACKUP_SEMANTICS,FILE_FLAG_OPEN_REPARSE_POINT,
         FILE_SHARE_READ,FILE_SHARE_WRITE}};
 type R<T>=Result<T,String>;
@@ -192,22 +192,42 @@ fn relative_create(root:&File,name:&str)->R<File>{
 
 #[repr(C)]
 struct RenameHeader { flags:u32,root:HANDLE,length:u32,name:[u16;1] }
-fn rename(file:&File,root:&File,name:&str)->std::io::Result<()>{
-    // Fixture only: fixed trusted basename and generated suffix; never a path.
+#[derive(Debug,PartialEq,Eq)]
+enum RenameOutcome{Published,Collision}
+fn rename(file:&File,root:&File,name:&str)->R<RenameOutcome>{
+    // FILE_RENAME_INFORMATION documents a simple filename with NULL
+    // RootDirectory as a rename inside the file's existing parent.
+    // Source was created relative to the authorized directory handle and
+    // held open exclusively: never reconstruct/open a target pathname.
     if !name.starts_with("synthetic-own-window")||!name.ends_with(".mp4")
-        ||name.chars().any(|c|matches!(c,'\\'|'/'|':')){return Err(std::io::ErrorKind::InvalidInput.into());}
+        ||name.chars().any(|c|matches!(c,'\\'|'/'|':')){return Err("invalid output basename".into());}
+    let root_path=final_path(root).map_err(|e|format!("rename root identity: {e}"))?;
+    let source_path=final_path(file).map_err(|e|format!("rename source identity: {e}"))?;
+    let source_id=identity(file).map_err(|e|format!("rename source file ID: {e}"))?;
+    if source_path.parent()!=Some(root_path.as_path())||source_id.0!=identity(root)?.0{
+        return Err("rename source is outside granted directory".into());
+    }
     let utf16:Vec<u16>=name.encode_utf16().collect();
     let offset=std::mem::offset_of!(RenameHeader,name);
-    let size=(offset+(utf16.len()+1)*2).max(std::mem::size_of::<RenameHeader>());
+    // WDK contract: buffer >= sizeof(FILE_RENAME_INFORMATION) plus
+    // FileName byte length. Provide zeroed terminator and alignment.
+    let size=std::mem::size_of::<RenameHeader>()+(utf16.len()+1)*2;
     let mut aligned=vec![0u64;size.div_ceil(8)];
     let p=aligned.as_mut_ptr().cast::<RenameHeader>();
-    unsafe{
+    let mut io=IO_STATUS_BLOCK::default();
+    let status=unsafe{
         (*p).flags=0; // ReplaceIfExists=false
-        (*p).root=handle(root);(*p).length=(utf16.len()*2) as u32;
+        (*p).root=std::ptr::null_mut();
+        (*p).length=(utf16.len()*2) as u32;
         std::ptr::copy_nonoverlapping(utf16.as_ptr(),aligned.as_mut_ptr().cast::<u8>().add(offset).cast(),utf16.len());
-        if SetFileInformationByHandle(handle(file),FileRenameInfo,p.cast(),size as u32)!=0{return Ok(());}
+        NtSetInformationFile(WinHandle(handle(file)),&mut io,p.cast(),size as u32,FileRenameInformation)
+    };
+    match status.0 as u32{
+        0=>Ok(RenameOutcome::Published),
+        // STATUS_OBJECT_NAME_COLLISION, not a guessed Win32 error.
+        0xC0000035=>Ok(RenameOutcome::Collision),
+        value=>Err(format!("same-directory handle rename refused: NTSTATUS {value:#010x}")),
     }
-    Err(std::io::Error::last_os_error())
 }
 fn discard(file:&File){
     let disposition=FILE_DISPOSITION_INFO{DeleteFile:true};
@@ -241,21 +261,27 @@ impl HandleOutput {
         // Encoder and byte-stream object must be released before publication.
         if Arc::strong_count(&self.inner)!=1{return Err("native byte stream still running".into());}
         let mut data=self.inner.lock().map_err(|_|"file lock")?;
-        if !data.live()||data.file.metadata().map_err(|e|e.to_string())?.len()>CAP{return Err("recording limit exceeded".into());}
+        if !data.live()||data.file.metadata().map_err(|e|format!("publication size query: {e}"))?.len()>CAP{return Err("recording limit exceeded".into());}
         let mut header=[0u8;12];
-        data.file.seek(SeekFrom::Start(0)).and_then(|_|data.file.read_exact(&mut header)).map_err(|e|e.to_string())?;
+        data.file.seek(SeekFrom::Start(0)).and_then(|_|data.file.read_exact(&mut header)).map_err(|e|format!("publication MP4 header: {e}"))?;
         if &header[4..8]!=b"ftyp"{return Err("not an MP4".into());}
-        data.file.sync_all().map_err(|e|e.to_string())?;
+        data.file.sync_all().map_err(|e|format!("publication file flush: {e}"))?;
         for i in 1..=200{
             let name=if i==1{"synthetic-own-window.mp4".into()}else{format!("synthetic-own-window-{i}.mp4")};
             match rename(&data.file,&self.root,&name){
-                Ok(())=>{
-                    // Mark committed before asking for a display path.
+                Ok(RenameOutcome::Published)=>{
+                    // Publication succeeded; never delete the committed
+                    // recording if the subsequent display witness fails.
                     self.published=true;
-                    return final_path(&data.file);
+                    let result=final_path(&data.file).map_err(|e|format!("published file display path: {e}"))?;
+                    let parent=final_path(&self.root).map_err(|e|format!("published root display path: {e}"))?;
+                    if result.parent()!=Some(parent.as_path())||result.file_name().and_then(|n|n.to_str())!=Some(name.as_str()){
+                        return Err("published file identity/path witness changed".into());
+                    }
+                    return Ok(result);
                 }
-                Err(e) if e.raw_os_error()==Some(ERROR_ALREADY_EXISTS as i32)||e.raw_os_error()==Some(ERROR_FILE_EXISTS as i32)=>continue,
-                Err(e)=>return Err(e.to_string()),
+                Ok(RenameOutcome::Collision)=>continue,
+                Err(e)=>return Err(format!("publication rename: {e}")),
             }
         }
         Err("too many recording collisions".into())
@@ -310,11 +336,49 @@ mod tests{
             assert!(!selected.join(fresh).exists());
             assert_eq!(std::fs::read(selected.join("sentinel.txt")).unwrap(),b"unapproved");
         }
+        let opened_identity=identity(&opened).unwrap();
+        let old_output=approved.join("synthetic-own-window.mp4");
+        std::fs::write(&old_output,b"existing output").unwrap();
+        assert_eq!(rename(&opened,&retained,"synthetic-own-window.mp4").unwrap(),RenameOutcome::Collision);
+        assert_eq!(std::fs::read(&old_output).unwrap(),b"existing output");
+        assert_eq!(rename(&opened,&retained,"synthetic-own-window-2.mp4").unwrap(),RenameOutcome::Published);
+        assert_eq!(identity(&opened).unwrap(),opened_identity);
+        let committed=final_path(&opened).unwrap();
+        assert_eq!(committed.parent(),Some(final_path(&retained).unwrap().as_path()));
+        assert_eq!(committed.file_name().unwrap(),"synthetic-own-window-2.mp4");
+        if replaced{assert!(!selected.join("synthetic-own-window-2.mp4").exists());}
+        // This is a synthetic fixture; discard the renamed owned file.
         discard(&opened);drop(opened);
         assert!(!approved.join(fresh).exists());
+        assert!(!approved.join("synthetic-own-window-2.mp4").exists());
         assert_eq!(std::fs::read(approved.join(name)).unwrap(),b"existing");
         drop(retained);
         println!("WGC DIRECTORY RELATIVE PROOF PASS: replacement={} noOverwrite=true noEscape=true",replaced);
+    }
+
+    #[test]
+    fn same_directory_handle_publication_collision_and_invalid_cancel(){
+        let directory=tempfile::tempdir_in(std::env::var_os("RUNNER_TEMP").expect("hosted temp")).unwrap();
+        let original=directory.path().join("synthetic-own-window.mp4");
+        std::fs::write(&original,b"old recording").unwrap();
+        let output=HandleOutput::create(directory.path()).unwrap();
+        let mut bytes=vec![0u8;32];bytes[..4].copy_from_slice(&16u32.to_be_bytes());bytes[4..8].copy_from_slice(b"ftyp");
+        // Publication fixture only; actual WGC/MF decode is separate.
+        let source_id={
+            let mut data=output.inner.lock().unwrap();
+            data.file.write_all(&bytes).unwrap();
+            identity(&data.file).unwrap()
+        };
+        let published=output.finish().unwrap();
+        assert_eq!(published.file_name().unwrap(),"synthetic-own-window-2.mp4");
+        assert_eq!(std::fs::read(&published).unwrap(),bytes);
+        assert_eq!(identity(&File::open(&published).unwrap()).unwrap(),source_id);
+        assert_eq!(std::fs::read(&original).unwrap(),b"old recording");
+        // Invalid/aborted output may never leave a visible or partial file.
+        let failed=HandleOutput::create(directory.path()).unwrap();
+        assert!(failed.finish().is_err());
+        assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(),2);
+        println!("WGC HANDLE PUBLICATION PROOF PASS: sameIdentity=true noOverwrite=true noPartial=true");
     }
     #[test]
     fn bounded_owned_file_stream_cursor_clone_stat_flush_and_cancel(){

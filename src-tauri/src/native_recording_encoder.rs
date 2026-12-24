@@ -97,11 +97,11 @@ impl Encoder{
     }
     pub(super) fn finish(mut self)->R<(PathBuf,u32)>{
         let (time,bytes)=self.pending.take().ok_or("no recording frame")?;
-        self.write(time,self.period,&bytes)?;
+        self.write(time,self.period,&bytes).map_err(|e|format!("encoder final sample: {e}"))?;
         let writer=self.writer.take().ok_or("encoder closed")?;
-        unsafe{writer.Finalize()}.map_err(err)?;drop(writer);
+        unsafe{writer.Finalize()}.map_err(|e|format!("MF sink Finalize: {e}"))?;drop(writer);
         let private=self.private.take().ok_or("missing native output")?;
-        let output=private.finish()?;
+        let output=private.finish().map_err(|e|format!("encoder destination publication: {e}"))?;
         Ok((output,self.written))
     }
 }
