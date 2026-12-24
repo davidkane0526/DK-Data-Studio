@@ -50,37 +50,44 @@ impl FixtureWindow{
 }
 impl Drop for FixtureWindow{fn drop(&mut self){let _=unsafe{DestroyWindow(self.hwnd)};}}
 #[test]
-fn actual_owned_hwnd_wgc_to_native_mp4(){ run_owned_hwnd_wgc_to_native_mp4(15); }
+fn actual_owned_hwnd_wgc_to_native_mp4(){ run_owned_hwnd_wgc_to_native_mp4(15,None); }
 #[test]
-fn actual_owned_hwnd_wgc_to_native_mp4_30fps(){ run_owned_hwnd_wgc_to_native_mp4(30); }
+fn actual_owned_hwnd_wgc_to_native_mp4_30fps(){ run_owned_hwnd_wgc_to_native_mp4(30,None); }
 #[test]
 fn actual_owned_hwnd_wgc_repeated_same_thread(){
     let pid=std::process::id();
     let tid=unsafe{windows::Win32::System::Threading::GetCurrentThreadId()};
+    // WinRT apartment and MF platform live for the dedicated worker's
+    // complete lifetime; both captures have fresh per-session resources.
+    let apartment=Apartment::start().unwrap();
+    let mf=encoder::Mf::start().unwrap();
     println!("WGC REPEATED OWN HWND: pid={pid} tid={tid} phase=first-session");
-    run_owned_hwnd_wgc_to_native_mp4(15);
+    run_owned_hwnd_wgc_to_native_mp4(15,Some((&apartment,&mf)));
     assert_eq!(unsafe{windows::Win32::System::Threading::GetCurrentThreadId()},tid);
     println!("WGC REPEATED OWN HWND: pid={pid} tid={tid} phase=second-session");
-    run_owned_hwnd_wgc_to_native_mp4(30);
+    run_owned_hwnd_wgc_to_native_mp4(30,Some((&apartment,&mf)));
     assert_eq!(unsafe{windows::Win32::System::Threading::GetCurrentThreadId()},tid);
+    drop(mf);
+    println!("WGC REPEATED OWN HWND: pid={pid} tid={tid} phase=after-worker-mf-shutdown");
+    drop(apartment);
+    println!("WGC REPEATED OWN HWND: pid={pid} tid={tid} phase=after-worker-apartment-uninitialize");
     println!("WINDOWS OWN HWND WGC REPEATED SESSION PROOF PASS: pid={pid} tid={tid} sessions=2");
 }
-fn run_owned_hwnd_wgc_to_native_mp4(fps:u32){
+fn run_owned_hwnd_wgc_to_native_mp4(fps:u32,worker:Option<(&Apartment,&encoder::Mf)>){
     let tid=unsafe{windows::Win32::System::Threading::GetCurrentThreadId()};
     let phase_log=|name:&str|println!("WGC OWN HWND LIFECYCLE: requestedFps={fps} pid={} tid={tid} phase={name}",std::process::id());
     phase_log("entry");
     let root=require_hosted_fixture();
     let output=tempfile::tempdir_in(root).unwrap();
-    phase_log("before-apartment");
-    let _apartment=Apartment::start().unwrap();
-    phase_log("before-mf-start");
-    let _mf=encoder::Mf::start().unwrap();
+    let _apartment=if worker.is_none(){phase_log("before-apartment");Some(Apartment::start().unwrap())}else{None};
+    let _mf=if worker.is_none(){phase_log("before-mf-start");Some(encoder::Mf::start().unwrap())}else{None};
+    if worker.is_some(){phase_log("borrowed-worker-runtime");}
     phase_log("before-window-class");
     let instance=HINSTANCE(unsafe{GetModuleHandleW(windows::core::PCWSTR::null())}.unwrap().0);
     let class=WNDCLASSW{lpfnWndProc:Some(fixture_proc),hInstance:instance,lpszClassName:w!("DKDS.NativeRecording.Proof"),..Default::default()};
     // This process-owned Win32 fixture class outlives individual HWNDs.
-    // Both sessions still create/destroy their own windows, COM/MF lifetime,
-    // captures, encoders, and disposable files. Never reuse a live HWND.
+    // Both sessions still create/destroy their own windows, captures,
+    // encoders, and disposable files. Never reuse a live HWND.
     static REGISTER:std::sync::Once=std::sync::Once::new();
     REGISTER.call_once(||assert_ne!(unsafe{RegisterClassW(&class)},0));
     phase_log("before-window-create");
@@ -171,8 +178,10 @@ fn run_owned_hwnd_wgc_to_native_mp4(fps:u32){
     assert!(duplicate.finish().is_err());assert_eq!(fs::read(&file).unwrap(),actual);
     phase_log("after-collision-proof");
     drop(decoy);drop(main);phase_log("after-window-destroy");
-    drop(_mf);phase_log("after-mf-shutdown");
-    drop(_apartment);phase_log("after-apartment-uninitialize");
+    if worker.is_none(){
+        drop(_mf);phase_log("after-mf-shutdown");
+        drop(_apartment);phase_log("after-apartment-uninitialize");
+    }else{phase_log("session-released-worker-runtime-retained");}
     println!("WGC OWN HWND PHASE TIMING: wallMs={} polls={polls} pollUs={} reads={reads} readConvertUs={} accepted={accepted} encoderPushUs={} requestedFps={fps}",elapsed.as_millis(),poll_time.as_micros(),read_time.as_micros(),encode_time.as_micros());
     println!("WGC OWN HWND QPC COVERAGE: requestedFps={fps} sourceOffers={offers} sourceSpan100ns={source_span} acceptedSpan100ns={last_accepted} captureMilliFps={captured_millifps} decodedMilliFps={decoded_millifps}");
     if fps==15{

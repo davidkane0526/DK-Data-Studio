@@ -49,14 +49,20 @@ struct Capture{
 }
 impl Capture{
     fn start(target:OwnedTarget)->R<Self>{
+        println!("WGC START NATIVE PHASE: target-check");
         target.check()?;
+        println!("WGC START NATIVE PHASE: winrt-is-supported");
         if !GraphicsCaptureSession::IsSupported().map_err(err)?{return Err("WGC unavailable".into());}
+        println!("WGC START NATIVE PHASE: winrt-ro-get-activation-factory");
         let factory:IGraphicsCaptureItemInterop=unsafe{RoGetActivationFactory(&HSTRING::from("Windows.Graphics.Capture.GraphicsCaptureItem"))}.map_err(err)?;
+        println!("WGC START NATIVE PHASE: winrt-create-for-window");
         let item:GraphicsCaptureItem=unsafe{factory.CreateForWindow(target.hwnd)}.map_err(err)?;
+        println!("WGC START NATIVE PHASE: winrt-item-size");
         let size=item.Size().map_err(err)?;
         let w=usize::try_from(size.Width).map_err(|_|"invalid width")?;
         let h=usize::try_from(size.Height).map_err(|_|"invalid height")?;
         frame_bytes(w,h)?;
+        println!("WGC START NATIVE PHASE: d3d-create-device");
         let mut device=None;let mut context=None;
         let mut software_device=false;
         unsafe{
@@ -68,22 +74,30 @@ impl Capture{
             }
         }
         let device=device.ok_or("missing D3D device")?;let context=context.ok_or("missing D3D context")?;
+        println!("WGC START NATIVE PHASE: d3d-cast-dxgi-device");
         let dxgi:IDXGIDevice=device.cast().map_err(err)?;
+        println!("WGC START NATIVE PHASE: winrt-create-d3d-device");
         let winrt:IDirect3DDevice=unsafe{CreateDirect3D11DeviceFromDXGIDevice(&dxgi)}.map_err(err)?.cast().map_err(err)?;
+        println!("WGC START NATIVE PHASE: winrt-create-free-threaded-pool");
         let pool=Direct3D11CaptureFramePool::CreateFreeThreaded(&winrt,DirectXPixelFormat::B8G8R8A8UIntNormalized,2,size).map_err(err)?;
+        println!("WGC START NATIVE PHASE: winrt-create-capture-session");
         let session=pool.CreateCaptureSession(&item).map_err(err)?;
         // Cursor disabled; never request border removal, secondary windows,
         // display/monitor capture, or audio.
+        println!("WGC START NATIVE PHASE: winrt-disable-cursor");
         session.SetIsCursorCaptureEnabled(false).map_err(err)?;
         let (tx,ready)=sync_channel(1);
         let handler=TypedEventHandler::<Direct3D11CaptureFramePool,IInspectable>::new(move|_,_|{let _=tx.try_send(());Ok(())});
+        println!("WGC START NATIVE PHASE: winrt-register-frame-event");
         let token=pool.FrameArrived(&handler).map_err(err)?;
         let mut desc=D3D11_TEXTURE2D_DESC::default();
         desc.Width=w as u32;desc.Height=h as u32;desc.MipLevels=1;desc.ArraySize=1;
         desc.Format=DXGI_FORMAT_B8G8R8A8_UNORM;desc.SampleDesc.Count=1;
         desc.Usage=D3D11_USAGE_STAGING;desc.CPUAccessFlags=D3D11_CPU_ACCESS_READ.0 as u32;
+        println!("WGC START NATIVE PHASE: d3d-create-staging-texture");
         let mut staging=None;unsafe{device.CreateTexture2D(&desc,None,Some(&mut staging))}.map_err(err)?;
         let capture=Self{target,session,pool,_device:device,context,staging:staging.ok_or("missing D3D staging texture")?,ready,token,size,software_device};
+        println!("WGC START NATIVE PHASE: winrt-start-capture");
         capture.session.StartCapture().map_err(err)?;Ok(capture)
     }
     fn frame(&self)->R<Option<Direct3D11CaptureFrame>>{
