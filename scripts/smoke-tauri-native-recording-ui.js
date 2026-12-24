@@ -51,8 +51,7 @@
     const quality=panel.querySelector('#screenCaptureQuality');
     const fold=panel.querySelector('button[aria-expanded]');
     if(!quality||!fold)throw Error('Existing quality/collapse control missing');
-    rates.value='native-mp4';rates.dispatchEvent(new Event('change',{bubbles:true}));
-    if(!quality.disabled)throw Error('Native mode did not disable legacy bitrate');
+    if(rates.value!=='native-mp4'||!quality.disabled)throw Error('Native MP4 was not selected by default after capability probe');
     fold.click();if(fold.getAttribute('aria-expanded')!=='false'||visible(startButton(panel)))throw Error('Capture window did not minimize');
     const reopened=await open();
     if(reopened!==panel||fold.getAttribute('aria-expanded')!=='true'||rates.value!=='native-mp4')throw Error('Capture window did not restore existing settings');
