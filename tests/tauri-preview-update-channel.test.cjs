@@ -31,6 +31,7 @@ test('shared public-key config embeds updater but does not sign or generate arti
   fs.writeFileSync(key,Buffer.from('untrusted comment: minisign public key: fixture\nRWQfake').toString('base64'));
   const cfg=api.overlay({releaseVersion:'0.1.1',publicKeyFile:key});
   assert.equal(cfg.version,'0.1.1');assert.equal(cfg.bundle.createUpdaterArtifacts,false);
-  assert.equal(cfg.plugins.updater.requireSignedVersion,true);assert.deepEqual(cfg.plugins.updater.endpoints,[api.channel.index]);
+  assert.equal(cfg.plugins.updater.requireSignedVersion,true);assert.deepEqual(cfg.plugins.updater.windows,{installMode:'quiet'});
+  assert.equal(cfg.bundle.windows.nsis.installMode,'currentUser');assert.deepEqual(cfg.plugins.updater.endpoints,[api.channel.index]);
  }finally{fs.rmSync(dir,{recursive:true,force:true});}
 });

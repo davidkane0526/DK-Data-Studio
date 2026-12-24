@@ -25,11 +25,13 @@ function envelope(file){
 }
 function overlay({releaseVersion,publicKeyFile}){
   validateChannel(); const v=version(releaseVersion);
+  if(preview.bundle?.targets?.join(',')!=='nsis'||preview.bundle?.windows?.nsis?.installMode!=='currentUser'||preview.bundle?.windows?.allowDowngrades!==false)
+    throw Error('Quiet preview updates require current-user NSIS installation.');
   const pubkey=envelope(publicKeyFile);
   if(!/^untrusted comment: minisign public key: /i.test(Buffer.from(pubkey,'base64').toString('utf8')))
     throw Error('Expected a Tauri updater public key');
   return {version:v,build:{features:['preview-updater']},bundle:{...preview.bundle,createUpdaterArtifacts:false},
-    plugins:{updater:{pubkey,endpoints:[channel.index],requireSignedVersion:true,windows:{installMode:'passive'}}}};
+    plugins:{updater:{pubkey,endpoints:[channel.index],requireSignedVersion:true,windows:{installMode:'quiet'}}}};
 }
 function installerName(v){return channel.installerPrefix+version(v)+'-x64.exe';}
 function index({releaseVersion,artifact,signatureFile,publicKeyFile,publishedAt,notes='DK Data Studio Tauri Preview'}){

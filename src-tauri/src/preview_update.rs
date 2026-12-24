@@ -116,8 +116,10 @@ mod signed {
             || c.dangerous_insecure_transport_protocol
             || c.dangerous_accept_invalid_certs
             || c.dangerous_accept_invalid_hostnames
-            || c.windows.as_ref().is_some_and(|w| {
-                !w.installer_args.is_empty() || w.install_mode.to_string() != "passive"
+            || c.windows.as_ref().is_none_or(|w| {
+                // Only the automatic current-user NSIS update is quiet.
+                // Manual installation remains the normal installer UI.
+                !w.installer_args.is_empty() || w.install_mode.to_string() != "quiet"
             })
         {
             return None;
@@ -142,6 +144,31 @@ mod signed {
         config["dangerousAcceptInvalidCerts"] = json!(false);
         config["endpoints"] = json!(["https://example.invalid/latest.json"]);
         assert!(validate_config(DKDS.identity, Some(&config)).is_none());
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn quiet_current_user_updater_is_explicit_and_has_no_custom_arguments() {
+        use serde_json::json;
+        for channel in [DKDS, DKTS] {
+            let mut raw = json!({
+                "pubkey":"fixture-key","endpoints":[channel.index],"requireSignedVersion":true,
+                "windows":{"installMode":"quiet"}
+            });
+            let parsed=validate_config(channel.identity,Some(&raw)).expect("reviewed quiet config");
+            let windows=parsed.windows.expect("explicit mode");
+            // Actual pinned tauri-plugin-updater API, not a duplicate switch table.
+            assert_eq!(windows.install_mode.nsis_args(), &["/S"]);
+            assert!(windows.installer_args.is_empty());
+            for mode in ["passive","basicUi"] {
+                raw["windows"]["installMode"]=json!(mode);
+                assert!(validate_config(channel.identity,Some(&raw)).is_none());
+            }
+            raw["windows"]=json!({"installMode":"quiet","installerArgs":["/NCRC"]});
+            assert!(validate_config(channel.identity,Some(&raw)).is_none());
+            raw.as_object_mut().unwrap().remove("windows");
+            assert!(validate_config(channel.identity,Some(&raw)).is_none());
+        }
     }
 
     // Only this native state may hold verified bytes; no path or bytes leave IPC.

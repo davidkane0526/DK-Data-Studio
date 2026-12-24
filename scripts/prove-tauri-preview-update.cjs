@@ -29,6 +29,8 @@ try{
   const signatureFile=artifact+'.sig',base={releaseVersion:version,publicKeyFile,artifact,signatureFile,publishedAt:'2026-12-22T00:00:00Z'};
   const overlay=api.overlay(base);
   assert.equal(overlay.plugins.updater.requireSignedVersion,true);
+  assert.deepEqual(overlay.plugins.updater.windows,{installMode:'quiet'});
+  assert.equal(overlay.bundle.windows.nsis.installMode,'currentUser');
   const index=api.index(base);
   assert.equal(index.platforms['windows-x86_64'].url,'https://github.com/davidkane0526/DK-Data-Studio/releases/download/'+api.channel.releaseTagPrefix+version+'/'+api.installerName(version));
   const secondKey=path.join(dir,'unrelated.key');
