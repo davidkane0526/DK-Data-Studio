@@ -33,7 +33,7 @@ unsafe extern "system" fn fixture_proc(hwnd:HWND,message:u32,wparam:WPARAM,lpara
         _=>DefWindowProcW(hwnd,message,wparam,lparam),
     }
 }
-// HD only: produce a complete opaque 32-bit surface privately, then present
+// HD and odd geometry: produce a complete opaque 32-bit surface privately, then present
 // it through one whole-window UpdateLayeredWindow call. The API explicitly
 // updates the entire window; no direct GDI tiles are exposed mid-fill.
 // A normal WGC grab must still prove actual pixels, dimensions and timing.
@@ -42,7 +42,7 @@ struct CompletedSurface{
 }
 impl CompletedSurface{
     fn new(width:i32,height:i32)->R<Self>{
-        if (width,height)!=(1280,720){return Err("invalid HD fixture surface".into());}
+        if !matches!((width,height),(1280,720)|(994,697)|(995,697)){return Err("invalid complete fixture surface".into());}
         unsafe{
             let dc=CreateCompatibleDC(None);
             if dc.0.is_null(){return Err("HD fixture memory DC failed".into());}
@@ -80,6 +80,29 @@ impl CompletedSurface{
         }
         Ok(())
     }
+    fn present_odd_edges(&self,hwnd:HWND,gray:u32)->R<()>{
+        if !matches!((self.width,self.height),(994,697)|(995,697))||gray>255{return Err("invalid odd fixture geometry/paint".into());}
+        unsafe{
+            if !GdiFlush().as_bool(){return Err("odd fixture GDI flush failed".into());}
+            let pixel=|v:u32|0xff00_0000|(v<<16)|(v<<8)|v;
+            let w=self.width as usize;let h=self.height as usize;
+            let image=std::slice::from_raw_parts_mut(self.pixels,w*h);
+            image.fill(pixel(gray));
+            // Wide stable edge bands and a distinct *last* physical row/
+            // column. The prior row/column differs, so a crop+duplicate
+            // cannot masquerade as correct edge-replication.
+            for y in h-12..h-1{image[y*w..(y+1)*w].fill(pixel(96));}
+            image[(h-1)*w..h*w].fill(pixel(160));
+            for y in 0..h{
+                image[y*w+w-12..y*w+w-1].fill(pixel(112));
+                image[y*w+w-1]=pixel(176);
+            }
+            image[w*h-1]=pixel(224);
+            let size=SIZE{cx:self.width,cy:self.height};let src=POINT{x:0,y:0};
+            UpdateLayeredWindow(hwnd,None,None,Some(&size),Some(self.dc),Some(&src),COLORREF(0),None,ULW_OPAQUE).map_err(err)?;
+        }
+        Ok(())
+    }
 }
 impl Drop for CompletedSurface{
     fn drop(&mut self){unsafe{
@@ -91,7 +114,7 @@ impl Drop for CompletedSurface{
 struct FixtureWindow{hwnd:HWND,surface:Option<CompletedSurface>}
 impl FixtureWindow{
     fn create(instance:HINSTANCE,title:&windows::core::PCWSTR,x:i32,y:i32,w:i32,h:i32)->R<Self>{
-        let surface=if (w,h)==(1280,720){Some(CompletedSurface::new(w,h)?)}else{None};
+        let surface=if matches!((w,h),(1280,720)|(994,697)|(995,697)){Some(CompletedSurface::new(w,h)?)}else{None};
         let style=if surface.is_some(){WS_EX_LAYERED}else{WINDOW_EX_STYLE(0)};
         let hwnd=unsafe{CreateWindowExW(style,w!("DKDS.NativeRecording.Proof"),*title,
             WS_POPUP|WS_VISIBLE,x,y,w,h,None,None,Some(instance),None)}.map_err(err)?;
@@ -506,13 +529,18 @@ fn actual_product_ui_saved_mp4_decode(){
     assert_eq!(path.canonicalize().unwrap(),path);
     let w=env::var("DKDS_CAPTURE_UI_WIDTH").unwrap().parse::<usize>().unwrap();
     let h=env::var("DKDS_CAPTURE_UI_HEIGHT").unwrap().parse::<usize>().unwrap();
+    let sw=env::var("DKDS_CAPTURE_UI_SOURCE_WIDTH").unwrap().parse::<usize>().unwrap();
+    let sh=env::var("DKDS_CAPTURE_UI_SOURCE_HEIGHT").unwrap().parse::<usize>().unwrap();
     let accepted=env::var("DKDS_CAPTURE_UI_ACCEPTED").unwrap().parse::<u32>().unwrap();
+    assert!(sw%2!=0||sh%2!=0,"actual WebView2 source was not naturally odd");
+    assert_eq!(frames::encoded_dimensions(sw,sh).unwrap(),(w,h));
     frames::frame_bytes(w,h).unwrap();assert!((25..600).contains(&accepted));
     let _apartment=Apartment::start().unwrap();let _mf=encoder::Mf::start().unwrap();
-    let (decoded,min,max,last)=encoder::decode_luma(&path,w,h).unwrap();
+    let (decoded,ranges,last)=encoder::decode_luma_samples(&path,w,h,&[(sw/2,sh/2)]).unwrap();
+    let (min,max)=ranges[0];
     assert_eq!(decoded,accepted);
     assert!(min<65&&max>180&&last>20_000_000,"UI proof did not decode genuine changing center marker: {min}/{max}, duration {last}");
-    println!("PRODUCT NATIVE UI MP4 DECODE PASS: decoded={decoded} dimensions={w}x{h} noAudio=true changingMarker=true duration100ns={last}");
+    println!("PRODUCT NATIVE UI MP4 DECODE PASS: decoded={decoded} dimensions={w}x{h} source={sw}x{sh} noAudio=true changingMarker=true duration100ns={last}");
 }
 
 #[test]
@@ -537,4 +565,97 @@ fn actual_product_native_recording_geometry_preflight(){
     assert_eq!(fs::read_dir(output.path()).unwrap().count(),0);
     controller.shutdown().unwrap();
     println!("PRODUCT NATIVE GEOMETRY PREFLIGHT PASS: supported=640x360 rejected=1922x1080 noCapture=true noFile=true");
+}
+
+
+// Two independently created odd-sized own HWNDs, one odd row and then both
+// axes odd. These are genuine WGC pixels; inspect the actual conversion's
+// whole replicated final row/column and distinct physical edge witnesses
+// before encoding, then decode the two real MP4 files with native MF.
+#[test]
+fn actual_owned_odd_hwnd_wgc_padded_mp4(){
+    let root=require_hosted_fixture();
+    let output=tempfile::tempdir_in(root).unwrap();
+    let _apartment=Apartment::start().unwrap();let _mf=encoder::Mf::start().unwrap();
+    let instance=HINSTANCE(unsafe{GetModuleHandleW(windows::core::PCWSTR::null())}.unwrap().0);
+    let class=WNDCLASSW{lpfnWndProc:Some(fixture_proc),hInstance:instance,lpszClassName:w!("DKDS.NativeRecording.Proof"),..Default::default()};
+    assert_ne!(unsafe{RegisterClassW(&class)},0);
+    let mut first:Option<(PathBuf,Vec<u8>)>=None;
+    for (sw,sh,ew,eh) in [(994usize,697usize,994usize,698usize),(995,697,996,698)]{
+        let target=FixtureWindow::create(instance,&w!("DKDS synthetic odd recording target"),0,0,sw as i32,sh as i32).unwrap();
+        let decoy=FixtureWindow::create(instance,&w!("DKDS synthetic odd decoy"),0,0,160,120).unwrap();
+        let surface=target.surface.as_ref().expect("complete odd fixture surface");
+        surface.present_odd_edges(target.hwnd,32).unwrap();decoy.paint(128);
+        FixtureWindow::pump();thread::sleep(Duration::from_millis(200));
+        let capture=Capture::start(OwnedTarget{hwnd:target.hwnd}).unwrap();
+        assert_eq!((capture.size.Width as usize,capture.size.Height as usize),(sw,sh));
+        assert_eq!(capture.encoded_size,(ew,eh));
+        let mut clock=frames::FrameClock::new(30).unwrap();
+        let mut writer=encoder::Encoder::new_handle(output.path(),ew,eh,30,clock.period()).unwrap();
+        let began=Instant::now();let mut last_paint=u128::MAX;
+        let(mut count,mut last_accepted,mut low,mut high)=(0u32,0i64,false,false);
+        let(mut first_offer,mut last_offer)=(None::<i64>,None::<i64>);
+        while began.elapsed()<Duration::from_secs(5){
+            let slot=began.elapsed().as_millis()/16;
+            if slot!=last_paint{
+                last_paint=slot;
+                let gray=if (slot/8)%2==0{32+slot%8}else{216+slot%8};
+                surface.present_odd_edges(target.hwnd,gray as u32).unwrap();
+            }
+            FixtureWindow::pump();
+            if let Some(frame)=capture.frame().unwrap(){
+                let stamp=frame.SystemRelativeTime().unwrap().Duration;
+                let data=capture.read_nv12(&frame).unwrap();frame.Close().unwrap();
+                assert_eq!(data.len(),frames::frame_bytes(ew,eh).unwrap());
+                let at=|x:usize,y:usize|data[y*ew+x];
+                let points=[at(sw/2,sh/2),at(sw/4,sh/4),at(3*sw/4,3*sh/4)];
+                let is_low=points.iter().all(|v|(35..=60).contains(v));
+                let is_high=points.iter().all(|v|(185..=220).contains(v));
+                let ends=[at(sw/2,sh-2),at(sw/2,sh-1),at(sw-2,sh/2),at(sw-1,sh/2),at(sw-1,sh-1)];
+                let expected=[99u8,154,112,167,209];
+                let exact_edges=ends.iter().zip(expected).all(|(actual,expected)|actual.abs_diff(expected)<=4);
+                if (!is_low&&!is_high)||!exact_edges{
+                    if count>0{
+                        eprintln!("ODD WGC FIXTURE MISMATCH source={sw}x{sh} encoded={ew}x{eh} accepted={count} center={points:?} actualEdges={ends:?}");
+                        panic!("non-fixture or cropped physical source edge; abort without output");
+                    }
+                    thread::sleep(Duration::from_millis(5));continue;
+                }
+                // Exact full physical edge replication in the actual
+                // WGC conversion, not merely a synthetic model buffer.
+                assert_eq!(&data[(sh-1)*ew..sh*ew],&data[sh*ew..(sh+1)*ew],"physical last row was not replicated");
+                if sw%2!=0{
+                    for y in 0..eh{assert_eq!(at(sw-1,y),at(sw,y),"physical last column lost at row {y}");}
+                }
+                first_offer.get_or_insert(stamp);last_offer=Some(stamp);
+                if let Some(time)=clock.offer(stamp).unwrap(){
+                    last_accepted=time;low|=is_low;high|=is_high;
+                    writer.push(time,data).unwrap();count+=1;
+                }
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+        drop(capture);
+        assert!(count>=130&&low&&high&&last_accepted>=40_000_000);
+        assert!(last_offer.unwrap()-first_offer.unwrap()>=40_000_000);
+        let (file,written)=writer.finish().unwrap();assert_eq!(written,count);
+        let bytes=fs::read(&file).unwrap();assert!(bytes.len()>1024&&bytes.get(4..8)==Some(b"ftyp".as_slice()));
+        let samples=[(sw/2,sh/2),(sw/2,sh-1),(sw/2,eh-1),(sw-1,sh/2),(ew-1,sh/2)];
+        let (decoded,ranges,last)=encoder::decode_luma_samples(&file,ew,eh,&samples).unwrap();
+        assert_eq!(decoded,count);assert!(ranges[0].0<65&&ranges[0].1>180&&last>=40_000_000);
+        // H264 is lossy; decoded edge samples must remain within their
+        // physical bright edge bands, while the pre-encoder equality above
+        // is the exact no-crop/replication proof.
+        for range in &ranges[1..3]{assert!(range.0>105&&range.1<205,"decoded last-row edge not preserved: {ranges:?}");}
+        for range in &ranges[3..]{assert!(range.0>115&&range.1<220,"decoded last-column edge not preserved: {ranges:?}");}
+        let capture_rate=(i64::from(count)-1)*frames::TICKS_PER_SECOND*1000/last_accepted;
+        let decoded_rate=(i64::from(decoded)-1)*frames::TICKS_PER_SECOND*1000/last;
+        assert!(capture_rate>=27_000&&decoded_rate>=27_000,"actual odd 30fps proof insufficient: {capture_rate}/{decoded_rate}");
+        if let Some((prior,original))=&first{
+            assert_ne!(&file,prior);assert_eq!(fs::read(prior).unwrap(),*original);
+            assert_eq!(fs::read_dir(output.path()).unwrap().count(),2);
+        }else{assert_eq!(fs::read_dir(output.path()).unwrap().count(),1);first=Some((file,bytes));}
+        println!("PRODUCT ODD OWN HWND MP4 PASS: source={sw}x{sh} encoded={ew}x{eh} captured={count} decoded={decoded} captureMilliFps={capture_rate} decodedMilliFps={decoded_rate} exactEdges=true noAudio=true noOverwrite=true");
+        drop(decoy);drop(target);
+    }
 }

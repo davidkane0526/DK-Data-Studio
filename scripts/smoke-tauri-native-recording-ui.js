@@ -74,6 +74,9 @@
     const saved=await invoke('capture_native_recording_control',{request:{action:'status',id:active}});
     if(saved.state!=='saved'||saved.id!==active||!saved.path||!saved.name?.endsWith('.mp4')||saved.cleanupError||
        !Number.isInteger(saved.accepted)||saved.accepted<25||saved.width*saved.height>1280*720)throw Error('Native terminal output invalid: '+JSON.stringify(saved));
+    const sw=saved.sourceWidth,sh=saved.sourceHeight;
+    if(!Number.isInteger(sw)||!Number.isInteger(sh)||sw<1||sh<1||(sw%2===0&&sh%2===0)||
+       saved.width!==sw+(sw%2)||saved.height!==sh+(sh%2))throw Error('Natural odd WGC geometry not padded exactly: '+JSON.stringify(saved));
     await wait('Capture panel restored after native save',()=>visible(startButton(panel)));
     if(rates.value!=='native-mp4')throw Error('Native choice lost after save');
     // Deliberate WebM entry in the same actual native menu. Never synthesize
@@ -84,7 +87,7 @@
     await trusted('fallback-stop',await wait('Legacy stop status item',stopButton));
     await wait('Legacy session terminal',()=>!capture().recording(),30000);
     await wait('Capture panel restored after WebM',()=>visible(startButton(panel)));
-    await invoke('top_fixture_report',{passed:true,message:'DKDS_RECORDING_UI_SAVED '+JSON.stringify({name:saved.name,path:saved.path,accepted:saved.accepted,width:saved.width,height:saved.height,panelRestore:true,fallback:true})});
+    await invoke('top_fixture_report',{passed:true,message:'DKDS_RECORDING_UI_SAVED '+JSON.stringify({name:saved.name,path:saved.path,accepted:saved.accepted,width:saved.width,height:saved.height,sourceWidth:sw,sourceHeight:sh,oddSource:true,panelRestore:true,fallback:true})});
   }catch(error){
     await invoke('top_fixture_report',{passed:false,message:'Native recording UI proof: '+(error?.message||error)});
   }finally{cancelAnimationFrame(animation);marker?.remove();}

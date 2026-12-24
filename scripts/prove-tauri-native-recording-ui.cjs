@@ -56,6 +56,11 @@ function strictVerify(saved){
   assert.equal(normal(saved.path),normal(expected),'returned path is the exact disposable MP4');
   assert(Number.isInteger(saved.width)&&Number.isInteger(saved.height)&&saved.width>0&&saved.height>0&&
     saved.width%2===0&&saved.height%2===0&&saved.width*saved.height<=1280*720);
+  assert.equal(saved.oddSource,true);
+  assert(Number.isInteger(saved.sourceWidth)&&Number.isInteger(saved.sourceHeight)&&saved.sourceWidth>0&&saved.sourceHeight>0);
+  assert(saved.sourceWidth%2!==0||saved.sourceHeight%2!==0,'hosted real WebView2 must retain natural odd WGC geometry');
+  assert.equal(saved.width,saved.sourceWidth+(saved.sourceWidth%2));
+  assert.equal(saved.height,saved.sourceHeight+(saved.sourceHeight%2));
   assert(Number.isInteger(saved.accepted)&&saved.accepted>=25&&saved.accepted<600);
   const rows=fs.readdirSync(recordings);assert.equal(rows.length,3,'exact MP4, WebM and sentinel; no private output remains');
   const webms=rows.filter(name=>name.endsWith('.webm'));assert.equal(webms.length,1);
@@ -70,12 +75,13 @@ function strictVerify(saved){
     '--features','top-ci,preview-updater,native-project-sharing,native-window-recording-internal',
     'screenshot_ipc::native_recording_engine::proof::actual_product_ui_saved_mp4_decode','--','--nocapture','--test-threads=1'],
     {env:{...process.env,DKDS_NATIVE_CAPTURE_PROOF:'1',DKDS_CAPTURE_UI_ROOT:rootName,DKDS_CAPTURE_UI_FILE:saved.name,
-      DKDS_CAPTURE_UI_WIDTH:String(saved.width),DKDS_CAPTURE_UI_HEIGHT:String(saved.height),DKDS_CAPTURE_UI_ACCEPTED:String(saved.accepted)},
+      DKDS_CAPTURE_UI_WIDTH:String(saved.width),DKDS_CAPTURE_UI_HEIGHT:String(saved.height),DKDS_CAPTURE_UI_SOURCE_WIDTH:String(saved.sourceWidth),
+      DKDS_CAPTURE_UI_SOURCE_HEIGHT:String(saved.sourceHeight),DKDS_CAPTURE_UI_ACCEPTED:String(saved.accepted)},
       encoding:'utf8',timeout:180000});
   if(decoder.stdout)process.stdout.write(decoder.stdout);if(decoder.stderr)process.stderr.write(decoder.stderr);
   if(decoder.error)throw decoder.error;assert.equal(decoder.status,0);
   const proof=decoder.stdout?.split(/\r?\n/).filter(row=>row.includes('PRODUCT NATIVE UI MP4 DECODE PASS:'));
-  assert.equal(proof.length,1);assert(proof[0].includes('decoded='+saved.accepted+' dimensions='+saved.width+'x'+saved.height+' noAudio=true changingMarker=true'));
+  assert.equal(proof.length,1);assert(proof[0].includes('decoded='+saved.accepted+' dimensions='+saved.width+'x'+saved.height+' source='+saved.sourceWidth+'x'+saved.sourceHeight+' noAudio=true changingMarker=true'));
 }
 (async()=>{
   try{
@@ -93,7 +99,7 @@ function strictVerify(saved){
     const exited=await Promise.race([complete,new Promise((_,reject)=>setTimeout(()=>reject(Error('Recording UI fixture did not exit')),10000))]);
     assert.equal(exited.code,0);
     strictVerify(saved);
-    console.log('PRODUCT NATIVE WEBVIEW2 RECORDING UI PASS: native-menu-30=true trusted-start-stop=true mp4-decoded=true panel-restore=true explicit-webm-fallback=true unrelated-preserved=true');
+    console.log('PRODUCT NATIVE WEBVIEW2 RECORDING UI PASS: native-menu-30=true trusted-start-stop=true mp4-decoded=true odd-source-padded=true panel-restore=true explicit-webm-fallback=true unrelated-preserved=true');
   }finally{
     if(!result){child.kill();await Promise.race([complete,new Promise(resolve=>setTimeout(resolve,5000))]);}
     try{fs.rmSync(root,{recursive:true,force:true,maxRetries:5,retryDelay:200});}catch(error){

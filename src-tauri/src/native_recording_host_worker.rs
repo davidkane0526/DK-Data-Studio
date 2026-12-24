@@ -14,7 +14,10 @@ pub(in crate::screenshot_ipc) enum Phase{Recording,Paused}
 #[derive(Debug,Clone,PartialEq,Eq)]
 pub(in crate::screenshot_ipc) struct Stats{
     pub id:u64,pub phase:Phase,pub accepted:u32,pub last_qpc:i64,pub dropped:u64,
+    // width/height are the actual encoded MP4 dimensions; source_* is
+    // the exact physical WGC item, before at most one edge pixel padding.
     pub thread:u32,pub width:usize,pub height:usize,
+    pub source_width:usize,pub source_height:usize,
 }
 #[derive(Debug)]
 pub(in crate::screenshot_ipc) struct PublishedPath{
@@ -81,7 +84,8 @@ impl Session{
         let name=encoder::unique_output_name(&requested_name)?;
         let clock=frames::FrameClock::new(fps)?;
         let capture=Capture::start(owner.target()?)?;
-        let width=capture.size.Width as usize;let height=capture.size.Height as usize;
+        let source_width=capture.size.Width as usize;let source_height=capture.size.Height as usize;
+        let (width,height)=capture.encoded_size;
         let output=owner.get().with_directory(encoder::HandleOutput::from_directory)?;
         // Long COM initialization outside directory/lifecycle locks.
         let writer=encoder::Encoder::new_product(output,width,height,fps,clock.period())?;
@@ -90,7 +94,7 @@ impl Session{
         let id=owner.get().session_id();
         Ok(Self{capture:Some(capture),writer:Some(writer),owner,clock,name,
             stats:Stats{id,phase:Phase::Recording,accepted:0,last_qpc:0,dropped:0,
-                thread:unsafe{GetCurrentThreadId()},width,height},began:Instant::now()})
+                thread:unsafe{GetCurrentThreadId()},width,height,source_width,source_height},began:Instant::now()})
     }
     fn tick(&mut self)->R<()>{
         self.owner.target()?;
@@ -125,7 +129,8 @@ impl Session{
     fn resume(&mut self)->R<Stats>{
         if self.stats.phase!=Phase::Paused{return Err("录屏未暂停。".into());}
         let capture=Capture::start(self.owner.target()?)?;
-        if (capture.size.Width as usize,capture.size.Height as usize)!=(self.stats.width,self.stats.height){
+        if (capture.size.Width as usize,capture.size.Height as usize)!=(self.stats.source_width,self.stats.source_height)||
+           capture.encoded_size!=(self.stats.width,self.stats.height){
             return Err("录屏窗口尺寸已变化。".into());
         }
         self.capture=Some(capture);
