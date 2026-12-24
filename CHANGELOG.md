@@ -1,4 +1,4 @@
-# Unreleased
+# 3.72.96
 
 - Remove explanatory text the layout already conveys: page subtitles, tooltips that repeat a label, and standing notes. Keep units, errors, blocked reasons and safety notes.
 - Replace the native message boxes with a confirmation window in the framework style. It is owned by the host, separate from the main page, so page and plugin scripts cannot approve on a person's behalf.
