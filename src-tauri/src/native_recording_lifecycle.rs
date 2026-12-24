@@ -7,6 +7,7 @@ pub(super) struct Scope{pub(super) page:u64,pub(super) folder_id:String}
 #[derive(Clone,Debug)]
 pub(super) struct Token{ serial:u64, scope:Scope, revoked:Arc<AtomicBool> }
 impl Token{
+    pub(super) fn serial(&self)->u64{self.serial}
     pub(super) fn revoked(&self)->bool{self.revoked.load(Ordering::Acquire)}
     fn matches(&self,other:&Self)->bool{
         self.serial==other.serial&&self.scope==other.scope&&Arc::ptr_eq(&self.revoked,&other.revoked)

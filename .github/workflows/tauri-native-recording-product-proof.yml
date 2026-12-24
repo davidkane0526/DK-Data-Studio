@@ -24,7 +24,7 @@ jobs:
           $out = @(& cargo +stable test --locked --release --manifest-path src-tauri/Cargo.toml --features top-ci,preview-updater,native-project-sharing screenshot_ipc::native -- --nocapture --test-threads=1)
           $exit = $LASTEXITCODE
           $out | Write-Host
-          if ($exit -ne 0 -or @($out | Where-Object { $_.StartsWith('test result: ok. 11 passed; 0 failed;', [StringComparison]::Ordinal) }).Count -ne 1) { throw "Native recording lifecycle and directory tests failed: $exit" }
+          if ($exit -ne 0 -or @($out | Where-Object { $_.StartsWith('test result: ok. 13 passed; 0 failed;', [StringComparison]::Ordinal) }).Count -ne 1) { throw "Native recording lifecycle and directory tests failed: $exit" }
       - name: Existing capture file regression
         shell: pwsh
         run: |
@@ -32,3 +32,10 @@ jobs:
           $exit = $LASTEXITCODE
           $out | Write-Host
           if ($exit -ne 0 -or @($out | Where-Object { $_.StartsWith('test result: ok. 5 passed; 0 failed;', [StringComparison]::Ordinal) }).Count -ne 1) { throw "Existing screenshot/WebM file regression failed: $exit" }
+      - name: Compile internal native worker and test private atomic publication
+        shell: pwsh
+        run: |
+          $out = @(& cargo +stable test --locked --release --manifest-path src-tauri/Cargo.toml --features top-ci,preview-updater,native-project-sharing,native-window-recording-internal screenshot_ipc::native_recording_engine::encoder::handle_stream::tests::private_native_file_remains_unpublished_until_exact_lifecycle_gate -- --nocapture --test-threads=1)
+          $exit = $LASTEXITCODE
+          $out | Write-Host
+          if ($exit -ne 0 -or @($out | Where-Object { $_.StartsWith('test result: ok. 1 passed; 0 failed;', [StringComparison]::Ordinal) }).Count -ne 1) { throw "Internal native worker/private publication test failed: $exit" }

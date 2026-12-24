@@ -1,0 +1,394 @@
+//! Hosted disposable fixture only: creates its own paint-only HWNDs. No
+//! enumeration, desktop source, arbitrary handles, user files or IPC.
+use super::*;
+use std::{env,fs,path::PathBuf,thread,time::{Duration,Instant}};
+use windows::{core::w,Win32::{Foundation::{COLORREF,HINSTANCE,LPARAM,LRESULT,RECT,WPARAM,POINT,SIZE},
+    Graphics::Gdi::{BeginPaint,CreateSolidBrush,DeleteObject,EndPaint,FillRect,HGDIOBJ,InvalidateRect,PAINTSTRUCT,UpdateWindow,
+        CreateCompatibleDC,CreateDIBSection,DeleteDC,SelectObject,HDC,HBITMAP,BITMAPINFO,BITMAPINFOHEADER,BI_RGB,DIB_RGB_COLORS,GdiFlush},
+    System::LibraryLoader::GetModuleHandleW,UI::WindowsAndMessaging::*}};
+fn require_hosted_fixture()->PathBuf{
+    assert_eq!(env::var("GITHUB_ACTIONS").ok().as_deref(),Some("true"));
+    assert_eq!(env::var("RUNNER_ENVIRONMENT").ok().as_deref(),Some("github-hosted"));
+    assert_eq!(env::var("DKDS_NATIVE_CAPTURE_PROOF").ok().as_deref(),Some("1"));
+    let root=PathBuf::from(env::var_os("RUNNER_TEMP").expect("hosted temp missing"));
+    assert!(root.is_dir());root
+}
+unsafe extern "system" fn fixture_proc(hwnd:HWND,message:u32,wparam:WPARAM,lparam:LPARAM)->LRESULT{
+    match message{
+        WM_ERASEBKGND=>LRESULT(1),
+        WM_PAINT=>{
+            let mut paint=PAINTSTRUCT::default();let dc=BeginPaint(hwnd,&mut paint);
+            // HD uses a whole-window layered presentation from an already
+            // completed bitmap. Do not also draw a partial frame in WM_PAINT.
+            if (GetWindowLongPtrW(hwnd,GWL_EXSTYLE) as u32)&WS_EX_LAYERED.0==0{
+                let mut rect=RECT::default();let _=GetClientRect(hwnd,&mut rect);
+                let gray=(GetWindowLongPtrW(hwnd,GWLP_USERDATA) as u32)&0xff;
+                let brush=CreateSolidBrush(COLORREF(gray|(gray<<8)|(gray<<16)));
+                let _=FillRect(dc,&rect,brush);
+                let _=DeleteObject(HGDIOBJ(brush.0));
+            }
+            let _=EndPaint(hwnd,&paint);
+            LRESULT(0)
+        }
+        _=>DefWindowProcW(hwnd,message,wparam,lparam),
+    }
+}
+// HD only: produce a complete opaque 32-bit surface privately, then present
+// it through one whole-window UpdateLayeredWindow call. The API explicitly
+// updates the entire window; no direct GDI tiles are exposed mid-fill.
+// A normal WGC grab must still prove actual pixels, dimensions and timing.
+struct CompletedSurface{
+    dc:HDC,bitmap:HBITMAP,original:HGDIOBJ,pixels:*mut u32,width:i32,height:i32,
+}
+impl CompletedSurface{
+    fn new(width:i32,height:i32)->R<Self>{
+        if (width,height)!=(1280,720){return Err("invalid HD fixture surface".into());}
+        unsafe{
+            let dc=CreateCompatibleDC(None);
+            if dc.0.is_null(){return Err("HD fixture memory DC failed".into());}
+            let info=BITMAPINFO{bmiHeader:BITMAPINFOHEADER{
+                biSize:std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth:width,biHeight:-height,biPlanes:1,biBitCount:32,
+                biCompression:BI_RGB.0,..Default::default()
+            },..Default::default()};
+            let mut bits=std::ptr::null_mut();
+            let bitmap=match CreateDIBSection(None,&info,DIB_RGB_COLORS,&mut bits,None,0){
+                Ok(value)=>value,Err(error)=>{let _=DeleteDC(dc);return Err(err(error));}
+            };
+            if bits.is_null()||(bits as usize)%std::mem::align_of::<u32>()!=0{
+                let _=DeleteObject(HGDIOBJ(bitmap.0));let _=DeleteDC(dc);return Err("HD fixture DIB pixels unavailable".into());
+            }
+            let original=SelectObject(dc,HGDIOBJ(bitmap.0));
+            if original.0.is_null()||original.0 as isize == -1{
+                let _=DeleteObject(HGDIOBJ(bitmap.0));let _=DeleteDC(dc);return Err("HD fixture DIB selection failed".into());
+            }
+            Ok(Self{dc,bitmap,original,pixels:bits.cast(),width,height})
+        }
+    }
+    fn present(&self,hwnd:HWND,gray:u32)->R<()>{
+        if gray>255{return Err("invalid HD fixture paint value".into());}
+        unsafe{
+            // No previous GDI operation may still be using this memory.
+            if !GdiFlush().as_bool(){return Err("HD fixture GDI flush failed".into());}
+            // 32-bit DIB has exact DWORD stride. Complete every pixel before
+            // presenting, including opaque alpha; no capture data is used.
+            let value=0xff00_0000|(gray<<16)|(gray<<8)|gray;
+            std::slice::from_raw_parts_mut(self.pixels,(self.width*self.height) as usize).fill(value);
+            let size=SIZE{cx:self.width,cy:self.height};let src=POINT{x:0,y:0};
+            UpdateLayeredWindow(hwnd,None,None,Some(&size),Some(self.dc),Some(&src),
+                COLORREF(0),None,ULW_OPAQUE).map_err(err)?;
+        }
+        Ok(())
+    }
+}
+impl Drop for CompletedSurface{
+    fn drop(&mut self){unsafe{
+        let _=SelectObject(self.dc,self.original);
+        let _=DeleteObject(HGDIOBJ(self.bitmap.0));
+        let _=DeleteDC(self.dc);
+    }}
+}
+struct FixtureWindow{hwnd:HWND,surface:Option<CompletedSurface>}
+impl FixtureWindow{
+    fn create(instance:HINSTANCE,title:&windows::core::PCWSTR,x:i32,y:i32,w:i32,h:i32)->R<Self>{
+        let surface=if (w,h)==(1280,720){Some(CompletedSurface::new(w,h)?)}else{None};
+        let style=if surface.is_some(){WS_EX_LAYERED}else{WINDOW_EX_STYLE(0)};
+        let hwnd=unsafe{CreateWindowExW(style,w!("DKDS.NativeRecording.Proof"),*title,
+            WS_POPUP|WS_VISIBLE,x,y,w,h,None,None,Some(instance),None)}.map_err(err)?;
+        Ok(Self{hwnd,surface})
+    }
+    fn paint(&self,gray:u32){
+        if let Some(surface)=self.surface.as_ref(){surface.present(self.hwnd,gray).unwrap();return;}
+        unsafe{
+            SetWindowLongPtrW(self.hwnd,GWLP_USERDATA,gray as isize);
+            let _=InvalidateRect(Some(self.hwnd),None,false);let _=UpdateWindow(self.hwnd);
+        }
+    }
+    fn pump(){
+        let mut message=MSG::default();unsafe{
+            while PeekMessageW(&mut message,None,0,0,PM_REMOVE).as_bool(){
+                let _=TranslateMessage(&message);DispatchMessageW(&message);
+            }
+        }
+    }
+}
+impl Drop for FixtureWindow{fn drop(&mut self){let _=unsafe{DestroyWindow(self.hwnd)};}}
+#[test]
+fn actual_owned_hwnd_wgc_to_native_mp4(){ run_owned_hwnd_wgc_to_native_mp4(15,None); }
+#[test]
+fn actual_owned_hwnd_wgc_to_native_mp4_30fps(){ run_owned_hwnd_wgc_to_native_mp4(30,None); }
+#[test]
+fn actual_owned_hwnd_wgc_to_native_mp4_hd_30fps(){
+    run_owned_hwnd_wgc_to_native_mp4_size(30,None,1280,720,false);
+}
+#[test]
+fn actual_owned_hwnd_wgc_repeated_same_thread(){
+    let pid=std::process::id();
+    let tid=unsafe{windows::Win32::System::Threading::GetCurrentThreadId()};
+    // WinRT apartment and MF platform live for the dedicated worker's
+    // complete lifetime; both captures have fresh per-session resources.
+    let apartment=Apartment::start().unwrap();
+    let mf=encoder::Mf::start().unwrap();
+    println!("WGC REPEATED OWN HWND: pid={pid} tid={tid} phase=first-session");
+    run_owned_hwnd_wgc_to_native_mp4(15,Some((&apartment,&mf)));
+    assert_eq!(unsafe{windows::Win32::System::Threading::GetCurrentThreadId()},tid);
+    println!("WGC REPEATED OWN HWND: pid={pid} tid={tid} phase=second-session");
+    run_owned_hwnd_wgc_to_native_mp4(30,Some((&apartment,&mf)));
+    assert_eq!(unsafe{windows::Win32::System::Threading::GetCurrentThreadId()},tid);
+    drop(mf);
+    println!("WGC REPEATED OWN HWND: pid={pid} tid={tid} phase=after-worker-mf-shutdown");
+    drop(apartment);
+    println!("WGC REPEATED OWN HWND: pid={pid} tid={tid} phase=after-worker-apartment-uninitialize");
+    println!("WINDOWS OWN HWND WGC REPEATED SESSION PROOF PASS: pid={pid} tid={tid} sessions=2");
+}
+fn run_owned_hwnd_wgc_to_native_mp4(fps:u32,worker:Option<(&Apartment,&encoder::Mf)>){
+    run_owned_hwnd_wgc_to_native_mp4_size(fps,worker,640,360,false);
+}
+#[test]
+fn actual_owned_hwnd_wgc_handle_destination(){
+    run_owned_hwnd_wgc_to_native_mp4_size(15,None,640,360,true);
+}
+fn run_owned_hwnd_wgc_to_native_mp4_size(fps:u32,worker:Option<(&Apartment,&encoder::Mf)>,width:i32,height:i32,handle_backed:bool){
+    assert!((width,height)==(640,360)||((width,height)==(1280,720)&&fps==30));
+    let hd=(width,height)==(1280,720);
+    let tid=unsafe{windows::Win32::System::Threading::GetCurrentThreadId()};
+    let phase_log=|name:&str|println!("WGC OWN HWND LIFECYCLE: requestedFps={fps} pid={} tid={tid} phase={name}",std::process::id());
+    phase_log("entry");
+    let root=require_hosted_fixture();
+    let output=tempfile::tempdir_in(root).unwrap();
+    let _apartment=if worker.is_none(){phase_log("before-apartment");Some(Apartment::start().unwrap())}else{None};
+    let _mf=if worker.is_none(){phase_log("before-mf-start");Some(encoder::Mf::start().unwrap())}else{None};
+    if worker.is_some(){phase_log("borrowed-worker-runtime");}
+    phase_log("before-window-class");
+    let instance=HINSTANCE(unsafe{GetModuleHandleW(windows::core::PCWSTR::null())}.unwrap().0);
+    let class=WNDCLASSW{lpfnWndProc:Some(fixture_proc),hInstance:instance,lpszClassName:w!("DKDS.NativeRecording.Proof"),..Default::default()};
+    // This process-owned Win32 fixture class outlives individual HWNDs.
+    // Both sessions still create/destroy their own windows, captures,
+    // encoders, and disposable files. Never reuse a live HWND.
+    static REGISTER:std::sync::Once=std::sync::Once::new();
+    REGISTER.call_once(||assert_ne!(unsafe{RegisterClassW(&class)},0));
+    phase_log("before-window-create");
+    let (x,y)=if hd{(0,0)}else{(40,40)};
+    let main=FixtureWindow::create(instance,&w!("DKDS synthetic recording target"),x,y,width,height).unwrap();
+    // A differently painted companion remains visible (may be partially
+    // occluded); never give its handle to the capture interface.
+    // The HD target presents a complete private bitmap each paint; the
+    // unchanged normal-window decoy overlaps only its outer corner.
+    let (decoy_x,decoy_y)=if hd{(0,0)}else{(680,40)};
+    let decoy=FixtureWindow::create(instance,&w!("DKDS synthetic non-target"),decoy_x,decoy_y,160,120).unwrap();
+    main.paint(32);decoy.paint(128);FixtureWindow::pump();thread::sleep(Duration::from_millis(200));
+    phase_log("before-wgc-start");
+    let capture=Capture::start(OwnedTarget{hwnd:main.hwnd}).unwrap();
+    phase_log("after-wgc-start");
+    let w=capture.size.Width as usize;let h=capture.size.Height as usize;
+    assert_eq!((w,h),(width as usize,height as usize),"native WGC did not provide the exact requested fixture size");
+    let mut clock=frames::FrameClock::new(fps).unwrap();
+    let create=if handle_backed{encoder::Encoder::new_handle}else{encoder::Encoder::new};
+    let mut writer=create(output.path(),w,h,fps,clock.period()).unwrap();
+    phase_log("before-frame-loop");
+    let began=Instant::now();let mut last_paint=999u64;let mut accepted=0u32;
+    let mut low=false;let mut high=false;
+    let(mut poll_time,mut read_time,mut encode_time)=(Duration::ZERO,Duration::ZERO,Duration::ZERO);
+    let(mut polls,mut reads)=(0u32,0u32);
+    let(mut first_offer,mut last_offer)=(None::<i64>,None::<i64>);
+    let mut last_accepted=0i64;
+    // 15fps keeps the proven existing fixture cadence. Give 30fps capture
+    // enough genuine compositor changes rather than synthesize missing samples.
+    let paint_ms=if fps==30{16}else{33};
+    while began.elapsed()<Duration::from_secs(5){
+        let slot=(began.elapsed().as_millis()/paint_ms) as u64;
+        if slot!=last_paint{
+            last_paint=slot;
+            let gray=if (slot/8)%2==0 {32+slot%8} else {216+slot%8};
+            main.paint(gray as u32);
+        }
+        FixtureWindow::pump();
+        let phase=Instant::now();
+        let frame=capture.frame().unwrap();poll_time+=phase.elapsed();polls+=1;
+        if let Some(frame)=frame{
+            let stamp=frame.SystemRelativeTime().unwrap().Duration;
+            let phase=Instant::now();
+            let data=capture.read_nv12(&frame).unwrap();frame.Close().unwrap();
+            read_time+=phase.elapsed();reads+=1;
+            // Uniform known-source light/dark pattern. Mid-gray decoy, blank
+            // compositor startup, and unrelated pixels are never encoded.
+            let points=[data[(h/2)*w+w/2],data[(h/4)*w+w/4],data[(3*h/4)*w+3*w/4]];
+            let is_low=points.iter().all(|v|(35..=60).contains(v));
+            let is_high=points.iter().all(|v|(185..=220).contains(v));
+            if !is_low&&!is_high{
+                if accepted>0{
+                    // Capture may observe a paint/compositor transition, or
+                    // unrelated pixels. Until the values are known, neither
+                    // case is accepted. Log only this synthetic fixture's
+                    // three luma samples, never image data.
+                    let painted_gray=if (last_paint/8)%2==0 {32+last_paint%8} else {216+last_paint%8};
+                    eprintln!("WGC FIXTURE LUMA MISMATCH: dimensions={w}x{h} elapsedMs={} requestedFps={fps} paintSlot={last_paint} paintGray={painted_gray} accepted={accepted} reads={reads} qpc={stamp} centerQuarterThreeQuarter={points:?}",began.elapsed().as_millis());
+                    panic!("non-fixture pixels detected; abort without output");
+                }
+                thread::sleep(Duration::from_millis(5));continue;
+            }
+            first_offer.get_or_insert(stamp);last_offer=Some(stamp);
+            if let Some(time)=clock.offer(stamp).unwrap(){
+                last_accepted=time;
+                low|=is_low;high|=is_high;
+                let phase=Instant::now();
+                writer.push(time,data).unwrap();encode_time+=phase.elapsed();accepted+=1;
+            }
+        }
+        thread::sleep(Duration::from_millis(5));
+    }
+    let elapsed=began.elapsed();
+    let software=capture.software_device;
+    phase_log("before-wgc-drop");drop(capture);phase_log("after-wgc-drop");
+    assert!(accepted>=10&&low&&high,"insufficient real animated WGC frames: {accepted}");
+    phase_log("before-encoder-finish");
+    let (file,written)=writer.finish().unwrap();
+    phase_log("after-encoder-finish");
+    assert_eq!(written,accepted);
+    let actual=fs::read(&file).unwrap();assert!(actual.len()>1024 && actual.get(4..8)==Some(b"ftyp".as_slice()));
+    phase_log("before-native-decode");
+    let (decoded,min,max,last)=encoder::decode_luma(&file,w,h).unwrap();
+    phase_log("after-native-decode");
+    assert_eq!(decoded,written);assert!(min<65&&max>180&&last>20_000_000);
+    let offers=u64::from(accepted)+clock.dropped;
+    let source_span=last_offer.unwrap()-first_offer.unwrap();
+    assert!(source_span>=40_000_000&&last_accepted>=40_000_000);
+    // Independent real rates from authentic accepted QPC timestamps and
+    // decoded MP4 timestamps. N frames contain N-1 inter-frame intervals.
+    let captured_millifps=(i64::from(accepted)-1)*frames::TICKS_PER_SECOND*1000/last_accepted;
+    let decoded_millifps=(i64::from(decoded)-1)*frames::TICKS_PER_SECOND*1000/last;
+    if fps==30{
+        assert!(accepted>=130&&captured_millifps>=27_000&&decoded_millifps>=27_000,
+            "30fps proof insufficient: offers={offers} sourceSpan={source_span} captured={accepted} captureMilliFps={captured_millifps} decodedMilliFps={decoded_millifps}");
+    }
+    // Native encoder collision must leave an already committed recording alone.
+    phase_log("before-collision-proof");
+    let mut duplicate=create(output.path(),w,h,fps,clock.period()).unwrap();
+    let mut blank=vec![128;frames::frame_bytes(w,h).unwrap()];blank[..w*h].fill(64);
+    duplicate.push(0,blank.clone()).unwrap();duplicate.push(clock.period(),blank).unwrap();
+    if handle_backed {
+        let (suffix,duplicate_frames)=duplicate.finish().unwrap();
+        assert_eq!(suffix.file_name().unwrap(),"synthetic-own-window-2.mp4");
+        assert_eq!(duplicate_frames,2);
+        assert_eq!(encoder::decode_luma(&suffix,w,h).unwrap().0,2);
+        // Cancel a real initialized native sink with a pending sample.
+        let mut cancel=create(output.path(),w,h,fps,clock.period()).unwrap();
+        cancel.push(0,vec![128;frames::frame_bytes(w,h).unwrap()]).unwrap();
+        drop(cancel);
+        assert_eq!(fs::read_dir(output.path()).unwrap().count(),2);
+        println!("WGC HANDLE DESTINATION PROOF PASS: pathless sink, decoded collision suffix, cancelled file removed");
+    }else{
+        assert!(duplicate.finish().is_err());
+    }
+    assert_eq!(fs::read(&file).unwrap(),actual);
+    phase_log("after-collision-proof");
+    drop(decoy);drop(main);phase_log("after-window-destroy");
+    if worker.is_none(){
+        drop(_mf);phase_log("after-mf-shutdown");
+        drop(_apartment);phase_log("after-apartment-uninitialize");
+    }else{phase_log("session-released-worker-runtime-retained");}
+    println!("WGC OWN HWND PHASE TIMING: wallMs={} polls={polls} pollUs={} reads={reads} readConvertUs={} accepted={accepted} encoderPushUs={} requestedFps={fps}",elapsed.as_millis(),poll_time.as_micros(),read_time.as_micros(),encode_time.as_micros());
+    println!("WGC OWN HWND QPC COVERAGE: requestedFps={fps} sourceOffers={offers} sourceSpan100ns={source_span} acceptedSpan100ns={last_accepted} captureMilliFps={captured_millifps} decodedMilliFps={decoded_millifps}");
+    if hd{
+        println!("WINDOWS OWN HWND WGC NATIVE MP4 HD 30FPS PROOF PASS: captured={accepted} decoded={decoded} dropped={} actualQpcDuration100ns={last} dimensions={}x{} softwareD3D={software} noAudio=true noOverwrite=true",clock.dropped,w,h);
+    }else if fps==15{
+        println!("WINDOWS OWN HWND WGC NATIVE MP4 PROOF PASS: captured={accepted} decoded={decoded} dropped={} actualQpcDuration100ns={last} dimensions={}x{} softwareD3D={software} noAudio=true noOverwrite=true",clock.dropped,w,h);
+    }else{
+        println!("WINDOWS OWN HWND WGC NATIVE MP4 30FPS PROOF PASS: captured={accepted} decoded={decoded} dropped={} actualQpcDuration100ns={last} dimensions={}x{} softwareD3D={software} noAudio=true noOverwrite=true",clock.dropped,w,h);
+    }
+}
+
+// Actual actor proof: hosted UI fixture stays on this thread while the
+// persistent native recording worker owns all WGC/MF resources.
+#[test]
+fn actual_persistent_native_recording_worker(){
+    use super::worker::{Worker,Command,Reply,FixtureGrant,Phase,Stats};
+    use std::sync::{Arc,atomic::{AtomicBool,Ordering},mpsc::{Receiver,TryRecvError}};
+    fn wait(reply:Receiver<R<Reply>>)->R<Reply>{
+        let deadline=Instant::now()+Duration::from_secs(20);
+        loop{
+            FixtureWindow::pump();
+            match reply.try_recv(){
+                Ok(result)=>return result,
+                Err(TryRecvError::Disconnected)=>return Err("native actor disconnected".into()),
+                Err(TryRecvError::Empty)=>{}
+            }
+            if Instant::now()>=deadline{return Err("native actor reply deadline".into());}
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+    fn paint_for(window:&FixtureWindow,duration:Duration){
+        let began=Instant::now();let mut prior=u128::MAX;
+        while began.elapsed()<duration{
+            let slot=began.elapsed().as_millis()/16;
+            if slot!=prior{prior=slot;let gray=if (slot/8)%2==0 {32+slot%8}else{216+slot%8};window.paint(gray as u32);}
+            FixtureWindow::pump();thread::sleep(Duration::from_millis(5));
+        }
+    }
+    let root=require_hosted_fixture();
+    let output=tempfile::tempdir_in(root).unwrap();
+    let instance=HINSTANCE(unsafe{GetModuleHandleW(windows::core::PCWSTR::null())}.unwrap().0);
+    let class=WNDCLASSW{lpfnWndProc:Some(fixture_proc),hInstance:instance,lpszClassName:w!("DKDS.NativeRecording.Proof"),..Default::default()};
+    assert_ne!(unsafe{RegisterClassW(&class)},0);
+    let target=FixtureWindow::create(instance,&w!("DKDS actor fixture"),40,40,640,360).unwrap();
+    let decoy=FixtureWindow::create(instance,&w!("DKDS actor decoy"),680,40,160,120).unwrap();
+    target.paint(32);decoy.paint(128);FixtureWindow::pump();thread::sleep(Duration::from_millis(200));
+    let grant=Arc::new(AtomicBool::new(true));
+    let worker=Worker::spawn().unwrap();
+    let begin=|fps|Command::Start{grant:FixtureGrant::native_fixture(target.hwnd,grant.clone()).unwrap(),root:output.path().to_owned(),fps};
+    let ask=|command|wait(worker.request(command).unwrap());
+    let started=|reply|match reply{Reply::Started(stats)=>stats,_=>panic!("expected native start")};
+    let finished=|reply|match reply{Reply::Finished(stats,path,frames)=>(stats,path,frames),_=>panic!("expected native finish")};
+    let first=started(ask(begin(15)).unwrap());
+    assert_eq!((first.width,first.height),(640,360));
+    assert!(ask(begin(15)).is_err()); // no second active capture
+    paint_for(&target,Duration::from_secs(5));
+    let (first_stats,first_path,first_frames)=finished(ask(Command::Stop(first.id)).unwrap());
+    assert_eq!(first_stats.accepted,first_frames);assert!(first_frames>=60);
+    let first_bytes=fs::read(&first_path).unwrap();
+    let second=started(ask(begin(30)).unwrap());
+    assert_ne!(first.id,second.id);assert_eq!(first.thread,second.thread);
+    assert!(ask(Command::Cancel(first.id)).is_err()); // stale action never affects successor
+    paint_for(&target,Duration::from_millis(5200));
+    let (second_stats,second_path,second_frames)=finished(ask(Command::Stop(second.id)).unwrap());
+    assert_eq!(second_stats.accepted,second_frames);assert!(second_frames>=130);
+    assert_eq!(first_bytes,fs::read(&first_path).unwrap());
+    assert_ne!(first_path,second_path);assert_eq!(fs::read_dir(output.path()).unwrap().count(),2);
+    // Exercise pause/resume and cancel on genuine samples without publishing.
+    let third=started(ask(begin(15)).unwrap());
+    paint_for(&target,Duration::from_secs(1));
+    let paused=match ask(Command::Pause(third.id)).unwrap(){Reply::Active(s)=>s,_=>panic!("expected pause ack")};
+    assert_eq!(paused.phase,Phase::Paused);assert!(paused.accepted>=5);
+    paint_for(&target,Duration::from_millis(600));
+    let still=match ask(Command::Status).unwrap(){Reply::Active(s)=>s,_=>panic!("expected paused status")};
+    assert_eq!(paused,still); // no frame acquisition/readback while paused
+    let resumed=match ask(Command::Resume(third.id)).unwrap(){Reply::Active(s)=>s,_=>panic!("expected resume")};
+    assert_eq!(resumed.phase,Phase::Recording);
+    paint_for(&target,Duration::from_secs(1));
+    let after=match ask(Command::Status).unwrap(){Reply::Active(s)=>s,_=>panic!("expected recording status")};
+    assert!(after.accepted>paused.accepted);
+    assert!(matches!(ask(Command::Cancel(third.id)).unwrap(),Reply::Cancelled(id) if id==third.id));
+    assert_eq!(fs::read_dir(output.path()).unwrap().count(),2);
+    // Revocation while recording aborts the active private output, preserves both commits.
+    let fourth=started(ask(begin(15)).unwrap());
+    paint_for(&target,Duration::from_millis(600));
+    grant.store(false,Ordering::Release);paint_for(&target,Duration::from_millis(100));
+    match ask(Command::Status).unwrap(){Reply::Failed(id,reason)=>{assert_eq!(id,fourth.id);assert!(reason.contains("revoked"));},_=>panic!("expected revocation failure")}
+    assert_eq!(fs::read_dir(output.path()).unwrap().count(),2);
+    assert!(matches!(ask(Command::Shutdown).unwrap(),Reply::Shutdown));
+    worker.join_after_shutdown().unwrap();
+    // Decode in a separate apartment after the recording worker has exited.
+    let _apartment=Apartment::start().unwrap();let _mf=encoder::Mf::start().unwrap();
+    fn verify(stats:&Stats,path:&std::path::Path,written:u32,floor:i64)->(i64,i64){
+        let (decoded,min,max,last)=encoder::decode_luma(path,stats.width,stats.height).unwrap();
+        assert_eq!(decoded,written);assert!(min<65&&max>180&&last>20_000_000);
+        let actual=(i64::from(written)-1)*frames::TICKS_PER_SECOND*1000/stats.last_qpc;
+        let decoded_rate=(i64::from(decoded)-1)*frames::TICKS_PER_SECOND*1000/last;
+        assert!(actual>=floor&&decoded_rate>=floor,"insufficient actor real frames: {actual}/{decoded_rate}");
+        (actual,decoded_rate)
+    }
+    let (a,ad)=verify(&first_stats,&first_path,first_frames,12_000);
+    let (b,bd)=verify(&second_stats,&second_path,second_frames,27_000);
+    assert_eq!(first_bytes,fs::read(&first_path).unwrap());
+    println!("WINDOWS OWN HWND WGC PERSISTENT WORKER PROOF PASS: thread={} first={first_frames} firstCaptureMilliFps={a} firstDecodeMilliFps={ad} second={second_frames} secondCaptureMilliFps={b} secondDecodeMilliFps={bd} pause=true cancel=true revoke=true noAudio=true noOverwrite=true",first_stats.thread);
+}

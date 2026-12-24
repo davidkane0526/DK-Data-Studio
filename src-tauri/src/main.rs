@@ -603,6 +603,10 @@ fn main() {
             }
         })
         .on_window_event(|window, event| match event {
+            #[cfg(windows)]
+            tauri::WindowEvent::Resized(_) if window.label()=="main" => {
+                window.state::<screenshot_ipc::CaptureState>().native_main_visibility_changed(window);
+            }
             tauri::WindowEvent::Focused(_) if window.label()=="main" || window.label().starts_with(activity_session::LABEL_PREFIX) => {
                 window.state::<activity_observation::Broker>().invalidate();
                 window.state::<activity_presentation_action::Broker>().invalidate();

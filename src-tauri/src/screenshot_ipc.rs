@@ -17,12 +17,123 @@ pub(crate) mod native_recording_directory;
 #[path="native_recording_lifecycle.rs"]
 mod native_recording_lifecycle;
 
-// Owned only by a future trusted native adapter, never an IPC request.
+#[cfg(all(windows,feature="native-window-recording-internal"))]
+#[path="native_recording_engine.rs"]
+mod native_recording_engine;
+
+// Never accepted from renderer/IPC. A real target is constructed only
+// from the current, trusted bundled main WebviewWindow and checked by
+// Windows again on the native worker. HWND is represented as an integer
+// exclusively to cross threads; no pointer is dereferenced.
 #[cfg(windows)]
+#[derive(Clone,Copy)]
+struct AttestedMainWindow { hwnd:usize, thread:u32 }
+#[cfg(windows)]
+impl AttestedMainWindow {
+    fn observe(hwnd:usize)->Result<Self,String>{
+        use windows::Win32::{Foundation::HWND,UI::WindowsAndMessaging::{
+            GetAncestor,GetWindowThreadProcessId,IsWindow,IsWindowVisible,IsIconic,GA_ROOT,
+        }};
+        let h=HWND(hwnd as *mut std::ffi::c_void);
+        let mut pid=0u32;
+        let (thread,root,live,visible,minimized)=unsafe{
+            (GetWindowThreadProcessId(h,Some(&mut pid)),GetAncestor(h,GA_ROOT).0 as usize,
+             IsWindow(Some(h)).as_bool(),IsWindowVisible(h).as_bool(),IsIconic(h).as_bool())
+        };
+        Self::verify(hwnd,thread,root,pid,std::process::id(),live,visible,minimized)
+            .ok_or_else(||"原生录屏要求当前可见且未最小化的主窗口。".into())
+    }
+    fn verify(hwnd:usize,thread:u32,root:usize,pid:u32,own:u32,live:bool,visible:bool,minimized:bool)->Option<Self>{
+        (hwnd!=0&&thread!=0&&hwnd==root&&pid!=0&&pid==own&&live&&visible&&!minimized)
+            .then_some(Self{hwnd,thread})
+    }
+    fn check(self)->Result<usize,String>{
+        let observed=Self::observe(self.hwnd)?;
+        if observed.thread!=self.thread{return Err("原生录屏窗口身份已变化。".into());}
+        Ok(self.hwnd)
+    }
+}
+#[cfg(windows)]
+#[derive(Clone,Copy)]
+enum NativeTarget {
+    OwnMain(AttestedMainWindow),
+    #[cfg(test)] DummyStateOnly,
+}
+#[cfg(windows)]
+impl NativeTarget {
+    fn check(self)->Result<(),String>{
+        match self {
+            Self::OwnMain(target)=>target.check().map(|_|()),
+            #[cfg(test)] Self::DummyStateOnly=>Ok(()),
+        }
+    }
+    fn hwnd(self)->Result<usize,String>{
+        match self {
+            Self::OwnMain(target)=>target.check(),
+            #[cfg(test)] Self::DummyStateOnly=>Err("Unit-test model has no HWND.".into()),
+        }
+    }
+}
+
+// Worker-owned exact capability. Its methods are not commands; all
+// callbacks use the same gate pointer and token, never look up whichever
+// recording happens to be active when a delayed callback arrives.
+#[cfg(windows)]
+#[allow(dead_code)]
 struct NativeReservation {
     token: native_recording_lifecycle::Token,
     lease: std::sync::Arc<native_recording_directory::NativeDirectoryLease>,
+    gate: std::sync::Arc<native_recording_lifecycle::Lifecycle>,
+    target: NativeTarget,
     page: u64,
+}
+#[cfg(windows)]
+#[allow(dead_code)]
+impl NativeReservation {
+    fn session_id(&self)->u64{self.token.serial()}
+    fn target_hwnd(&self)->Result<usize,String>{
+        if self.revoked(){return Err("原生录屏窗口授权已失效。".into());}
+        let result=self.target.hwnd();
+        if result.is_err(){let _=self.gate.cancel(&self.token);}
+        result
+    }
+    // Called by worker before WGC, between reads and before finalization.
+    // Minimize/hidden/destroy never resumes an old recording on visibility
+    // recovery. Also checks the exact page/folder token (reset/replacement).
+    fn revoked(&self)->bool{
+        if self.token.revoked(){return true;}
+        if self.target.check().is_err(){
+            let _=self.gate.cancel(&self.token);
+            return true;
+        }
+        false
+    }
+    fn started(&self)->Result<(),String>{
+        if self.revoked(){return Err("原生录屏授权已失效。".into());}
+        self.gate.started(&self.token)
+    }
+    fn begin_stop(&self)->Result<(),String>{
+        if self.revoked(){return Err("原生录屏授权已失效。".into());}
+        self.gate.begin_stop(&self.token)
+    }
+    fn cancel(&self)->Result<(),String>{self.gate.cancel(&self.token)}
+    // For private output creation only. Closure must be short and not
+    // enter CaptureState, worker, COM or lifecycle from inside lease.
+    fn with_directory<T>(&self,f:impl FnOnce(&std::fs::File)->Result<T,String>)->Result<T,String>{
+        if self.revoked(){return Err("原生录屏授权已失效。".into());}
+        self.lease.with_live(self.page,f)
+    }
+    // Called only after genuine private finalization, while the lease
+    // and exact token still authorize the new no-replace output.
+    fn publish<T>(&self,rename_once:impl FnOnce(&std::fs::File)->Result<T,String>)->Result<T,String>{
+        self.gate.publish(&self.token,||{
+            self.target.check()?;
+            self.lease.with_live(self.page,rename_once)
+        })
+    }
+    // Actual cleanup ACK only: call after all native capture resources
+    // and private outputs have dropped; never when merely asking to cancel.
+    fn worker_done(&self)->Result<(),String>{self.gate.worker_done(&self.token)}
 }
 
 struct FolderGrant {
@@ -46,7 +157,7 @@ pub struct CaptureState {
     busy: AtomicBool,
     page: AtomicU64,
     recording: Mutex<Option<RecordingOwner>>,
-    native: native_recording_lifecycle::Lifecycle,
+    native: std::sync::Arc<native_recording_lifecycle::Lifecycle>,
 }
 impl CaptureState {
     #[cfg(all(windows, target_arch="x86_64", feature="preview-updater"))]
@@ -97,14 +208,31 @@ impl CaptureState {
         if !window.is_visible().map_err(|e|e.to_string())?||window.is_minimized().map_err(|e|e.to_string())?{
             return Err("请先还原 DKDS 主窗口。".into());
         }
-        self.reserve_selected_native(expected_page,folder_id)
+        let registered=window.app_handle().get_webview_window("main").ok_or("主窗口不可用。")?;
+        let hwnd=window.hwnd().map_err(|e|e.to_string())?.0 as usize;
+        if registered.hwnd().map_err(|e|e.to_string())?.0 as usize!=hwnd{
+            return Err("原生录屏要求当前主窗口。".into());
+        }
+        let target=NativeTarget::OwnMain(AttestedMainWindow::observe(hwnd)?);
+        self.reserve_selected_native(expected_page,folder_id,target)
+    }
+
+    // The trusted main resize path catches minimization immediately, without
+    // waiting for a worker. The worker independently polls OS visibility
+    // and identity: no dependence on webview focus/events or renderer data.
+    #[cfg(windows)]
+    pub(crate) fn native_main_visibility_changed(&self,window:&tauri::Window){
+        if window.label()=="main"&&!self.native.idle() &&
+           window.hwnd().ok().and_then(|h|AttestedMainWindow::observe(h.0 as usize).ok()).is_none(){
+            self.native.invalidate();
+        }
     }
 
     // Also used by dummy state tests, without any window/worker. Lookup
     // and registration MUST stay in one folder-lock interval: a separate
     // native_recording_grant lookup followed by reserve would race replacement.
     #[cfg(windows)]
-    fn reserve_selected_native(&self,expected_page:u64,folder_id:&str)
+    fn reserve_selected_native(&self,expected_page:u64,folder_id:&str,target:NativeTarget)
         ->Result<NativeReservation,String>{
         if self.busy.swap(true,Ordering::AcqRel){return Err("正在截取窗口。".into());}
         let _busy=Capturing(&self.busy);
@@ -117,8 +245,9 @@ impl CaptureState {
         // Test liveness now; publication MUST check again under the shared
         // gate. No handle is opened from a pathname after authorization.
         lease.with_live(expected_page,|_|Ok(()))?;
+        target.check()?;
         let token=self.native.reserve(native_recording_lifecycle::Scope{page:expected_page,folder_id:folder_id.to_owned()})?;
-        Ok(NativeReservation{token,lease,page:expected_page})
+        Ok(NativeReservation{token,lease,gate:self.native.clone(),target,page:expected_page})
     }
 
     // Only after the actual worker completed private finalization. Closure
@@ -128,7 +257,8 @@ impl CaptureState {
     #[allow(dead_code)]
     fn publish_native<T>(&self,reservation:&NativeReservation,
         rename_once:impl FnOnce(&std::fs::File)->Result<T,String>)->Result<T,String>{
-        self.native.publish(&reservation.token,||reservation.lease.with_live(reservation.page,rename_once))
+        if !std::sync::Arc::ptr_eq(&self.native,&reservation.gate){return Err("原生录屏会话不匹配。".into());}
+        reservation.publish(rename_once)
     }
 
     fn revoke_folder(&self) {
@@ -616,9 +746,9 @@ mod native_lifecycle_tests{
         let new=Arc::new(native_recording_directory::NativeDirectoryLease::open(&second,0).unwrap());
         let state=CaptureState::default();
         state.install_folder(FolderGrant{id:a.clone(),path:first,page:0,native:Some(old.clone())}).unwrap();
-        assert!(state.reserve_selected_native(1,&a).is_err());
-        assert!(state.reserve_selected_native(0,&b).is_err());
-        let reservation=state.reserve_selected_native(0,&a).unwrap();
+        assert!(state.reserve_selected_native(1,&a,NativeTarget::DummyStateOnly).is_err());
+        assert!(state.reserve_selected_native(0,&b,NativeTarget::DummyStateOnly).is_err());
+        let reservation=state.reserve_selected_native(0,&a,NativeTarget::DummyStateOnly).unwrap();
         assert!(Arc::ptr_eq(&reservation.lease,&old));
         state.native.started(&reservation.token).unwrap();
         state.native.begin_stop(&reservation.token).unwrap();
@@ -628,9 +758,9 @@ mod native_lifecycle_tests{
         assert!(old.with_live(0,|_|Ok(())).is_err());
         assert!(!state.native.idle());
         assert!(state.publish_native(&reservation,|_|->Result<(),String>{panic!("revoked folder rename")}).is_err());
-        assert!(state.reserve_selected_native(0,&b).is_err());
+        assert!(state.reserve_selected_native(0,&b,NativeTarget::DummyStateOnly).is_err());
         state.native.worker_done(&reservation.token).unwrap();
-        let successor=state.reserve_selected_native(0,&b).unwrap();
+        let successor=state.reserve_selected_native(0,&b,NativeTarget::DummyStateOnly).unwrap();
         assert!(Arc::ptr_eq(&successor.lease,&new));
         state.native.started(&successor.token).unwrap();state.native.begin_stop(&successor.token).unwrap();
         // Even independent lease revocation must fail closed inside publish,
@@ -642,4 +772,54 @@ mod native_lifecycle_tests{
         assert!(state.native.idle());
         state.reset();
     }
+    #[cfg(windows)]
+    #[test]
+    fn target_attestation_accepts_only_nonzero_visible_own_live_root(){
+        assert!(AttestedMainWindow::verify(10,2,10,77,77,true,true,false).is_some());
+        for (h,t,r,p,o,l,v,m) in [
+            (0,2,0,77,77,true,true,false),
+            (10,0,10,77,77,true,true,false),
+            (10,2,11,77,77,true,true,false),
+            (10,2,10,78,77,true,true,false),
+            (10,2,10,0,0,true,true,false),
+            (10,2,10,77,77,false,true,false),
+            (10,2,10,77,77,true,false,false),
+            (10,2,10,77,77,true,true,true),
+        ]{assert!(AttestedMainWindow::verify(h,t,r,p,o,l,v,m).is_none());}
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn worker_callbacks_bind_exact_reservation_and_stale_ack_cannot_release_new_session(){
+        use std::sync::Arc;
+        let root=tempfile::tempdir().unwrap();
+        let state=CaptureState::default();
+        let id="a".repeat(32);
+        let installed=Arc::new(native_recording_directory::NativeDirectoryLease::open(root.path(),0).unwrap());
+        state.install_folder(FolderGrant{id:id.clone(),path:root.path().to_owned(),page:0,native:Some(installed)}).unwrap();
+
+        let first=state.reserve_selected_native(0,&id,NativeTarget::DummyStateOnly).unwrap();
+        assert!(!first.revoked());first.started().unwrap();
+        first.with_directory(|_|Ok(())).unwrap();
+        first.begin_stop().unwrap();first.cancel().unwrap();
+        assert!(first.revoked());assert!(first.with_directory(|_|->Result<(),String>{panic!("revoked directory access")}).is_err());
+        assert!(first.publish(|_|->Result<(),String>{panic!("cancelled publish")}).is_err());
+        assert!(!state.native.idle());
+        first.worker_done().unwrap();
+
+        let second=state.reserve_selected_native(0,&id,NativeTarget::DummyStateOnly).unwrap();
+        assert_ne!(first.session_id(),second.session_id());
+        assert!(first.worker_done().is_err());assert!(first.started().is_err());
+        assert!(first.begin_stop().is_err());assert!(first.cancel().is_err());
+        second.started().unwrap();second.begin_stop().unwrap();
+        let unrelated=CaptureState::default();
+        assert!(unrelated.publish_native(&second,|_|->Result<(),String>{panic!("wrong lifecycle gate")}).is_err());
+        // This is only a dummy callback check, NOT a native file/worker test.
+        assert_eq!(second.publish(|_|Ok(42)).unwrap(),42);
+        assert!(second.cancel().is_err());
+        assert!(!state.native.idle());second.worker_done().unwrap();
+        assert!(state.native.idle());
+        state.reset();
+    }
+
 }

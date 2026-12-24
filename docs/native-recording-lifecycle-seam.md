@@ -16,3 +16,35 @@ Lock order is existing short capture permit → legacy slot → folder lookup (b
 ## Unit evidence
 
 Pure Rust dummy tests exercise duplicate and stale admission, late Start, stop/cancel sequencing, invalidation before rename, failed rename, failed worker Start, post-publication idempotence and linearization against a later reset. Additional CaptureState dummy/session tests verify native revocation and legacy folder clearing on reset, including legacy mutex poisoning. A Windows fixture opens two private temporary directories as actual typed leases, replaces the first while the session finalizes, verifies old lease and token revoked, busy remains until exact ACK and no rename closure executes. The successor also fails publication if its lease independently revokes even though its token remains current up to the call. Existing directory identity/rename/revoke tests are retained. The new tests use no capture, recording file, user folder or external communication; actual Windows actor and handle proofs remain separate.
+
+## Native actor-facing adapter
+
+The internal reservation is created from the host's exact registered bundled main
+`WebviewWindow`, after existing local-main/page rights checks. It holds the
+same lifecycle gate, exact folder lease, page/token, and process-owned visible
+top-level HWND with its native thread identity. There is no renderer-originating
+HWND, path, authorization token, or native route. Worker checks `target_hwnd()`
+before WGC and calls `revoked()` between reads and before private finalization.
+The Windows resize hook revokes on native minimization/visibility failure; the
+worker's independent OS checks also catch hidden/destroyed/invalid targets.
+Regained visibility cannot revive a revoked session. Navigation and approved
+close still use the existing capture reset. A user-selected exact local folder
+is required for this internal adapter, not for ordinary screenshots/WebM.
+
+The worker owns the reservation and its exact `session_id()`. On successful
+acquisition it calls `started()`, on stop `begin_stop()`; cancellation calls
+`cancel()` without releasing admission. `with_directory` allows only short
+handle-relative private preparation. After real native private finalization,
+`publish` rechecks the exact target and live directory lease inside the
+lifecycle publication gate, with a single atomic no-replace rename closure.
+`worker_done()` is reserved for actual resource/private-output cleanup, or a
+start dispatch that provably never transferred ownership. Stale callbacks never
+release a successor's slot. No lock may be held while waiting for the worker.
+
+The new unit tests exercise only the capability/state-machine callbacks
+and native-attestation predicate, using test-only dummy targets and temporary
+folders. They do not demonstrate WGC capture or MP4 output. The genuine worker
+and HD proof are separate and must pass Windows CI before any future product
+wiring. The engine module will be added with its isolated internal feature
+when its independent source is merged. Current screenshot/WebM routes,
+renderer, and UI are unchanged.
