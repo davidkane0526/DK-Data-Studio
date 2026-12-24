@@ -417,7 +417,7 @@ purgeRetiredPluginPreferences();
     lockPackage(id){
       if(packageLoads||hotPackageLock)return null;
       const unlock=lockHotUpdate(id);if(!unlock)return null;
-      hotPackageLock=true;return()=>{hotPackageLock=false;unlock();};
+      hotPackageLock=true;const release=()=>{hotPackageLock=false;unlock();};release.activate=unlock.activate;release.deactivate=unlock.deactivate;return release;
     }
   });
   const nativePluginContext=()=>({stagePendingHotUpdate,loadExternalEntries,externalPackages,definitionById,loadPackagedPlugin,isDefinitionEnabled,activateDefinition,active,disabled,chooseFallbackActivity,eventEmit,listPluginStates,pluginStateRow});

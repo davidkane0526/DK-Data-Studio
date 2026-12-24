@@ -14,9 +14,9 @@ function fixture(){
  coordinator.stage('x','2');
  return {coordinator,old,next,trace,get current(){return current},get locked(){return locked},setActive:v=>active=v,setFail:v=>fail=v,setLost:v=>lost=v,setUnknown:v=>unknown=v};
 }
-test('active plugin never begins a native trial or stops acquisition',async()=>{
+test('unsupported ownership never begins a native trial or stops acquisition',async()=>{
  const f=fixture();f.setActive(true);
- assert.equal((await f.coordinator.apply('x')).hotUpdateState,'deferred-active');
+ assert.equal((await f.coordinator.apply('x')).hotUpdateState,'deferred-unsupported');
  assert.deepEqual(f.trace,[]);assert.equal(f.current,f.old);
 });
 test('candidate registration failure aborts native selection before restoring prior definition',async()=>{

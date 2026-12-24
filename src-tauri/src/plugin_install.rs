@@ -85,13 +85,20 @@ fn hot_eligible(m: &Value) -> bool {
     // First slice only: cooperative ordinary plugin, not a task, algorithm,
     // platform provider or SUPER workspace. Require an explicit extension type.
     let empty = |v: &Value| v.is_null() || v.as_array().is_some_and(|a|a.is_empty());
-    m["pluginType"]=="extension" && m["systemCritical"]!=true && m["defaultSuper"]!=true
+    let theme=m["pluginType"]=="theme" && m["requiresCore"]==serde_json::json!(["ui.theme"])
+        && (empty(&m["capabilities"]) || m["capabilities"]==serde_json::json!(["ui.theme"]))
+        && (empty(&m["scripts"]) || m["scripts"]==serde_json::json!([m["entry"]]))
+        && empty(&m["styles"]) && empty(&m["algorithmProvides"]) && m["workspace"].is_null() && m["data"].is_null() && m["ui"].is_null()
+        && m["platformPresentation"].is_null();
+    (m["pluginType"]=="extension"||theme) && m["systemCritical"]!=true && m["defaultSuper"]!=true
         && m["workspace"]["defaultSuper"]!=true
         && m["algorithmProvider"]!=true
         && empty(&m["algorithmCategories"]) && empty(&m["tasks"])
         && empty(&m["pluginDependencies"]) && m["window"].is_null()
-        && !matches!(m["kind"].as_str(),Some("theme"|"system"|"workbench"))
-        && !matches!(m["type"].as_str(),Some("theme"|"system"|"workbench"))
+        && !matches!(m["kind"].as_str(),Some("system"|"workbench"))
+        && (theme || m["kind"]!="theme")
+        && !matches!(m["type"].as_str(),Some("system"|"workbench"))
+        && (theme || m["type"]!="theme")
         && !matches!(m["workspace"]["role"].as_str(),Some("super"|"SUPER"|"workbench"))
 }
 #[derive(Default)]
@@ -273,6 +280,7 @@ impl InstalledPlugins {
         let next=plugin_revision::read(&dir,id,builtins)?.ok_or("没有已批准的更新。")?;
         if next.summary().id!=id || next.summary().version!=version ||
             next.summary().sha256==previous_digest ||
+            next.files().manifest["pluginType"]!=previous.package.manifest["pluginType"] ||
             !hot_eligible(&next.files().manifest) {
             return Err("已批准更新不匹配，或不支持热更新。".into());
         }
@@ -743,6 +751,45 @@ mod tests {
         assert_eq!(store.list(&root,&known).unwrap().packages[0].manifest["version"],"1.1.0");
         assert_eq!(InstalledPlugins::default().list(&root,&known).unwrap().packages[0].manifest["version"],"1.1.0");
     }
+    #[test]
+    fn ordinary_theme_approved_zip_restart_and_hot_trial_are_exact() {
+        use base64::{Engine as _,engine::general_purpose::STANDARD};
+        let app=tempfile::tempdir().unwrap();
+        let root=fs::canonicalize(app.path()).unwrap();
+        let known=BTreeSet::new();
+        let read=|s:&str|plugin_stage::verify(STANDARD.decode(s.trim()).unwrap(),&known).unwrap();
+        let old=||read(include_str!("../../tests/fixtures/tauri-format2-theme-hot-12.b64"));
+        let new=||read(include_str!("../../tests/fixtures/tauri-format2-theme-hot-20.b64"));
+        let id=old().summary().id.clone();
+        assert!(hot_eligible(&old().files().manifest)&&hot_eligible(&new().files().manifest));
+        let version=|store:&InstalledPlugins|store.list(&root,&known).unwrap().packages[0].manifest["version"].as_str().unwrap().to_owned();
+        let marker=root.join("unrelated-project");
+        fs::write(&marker,b"unchanged").unwrap();
+        let store=InstalledPlugins::default();
+        store.install(&root,old(),&known,&Plan::New).unwrap();
+        let approval=store.plan(&root,&new(),&known).unwrap();
+        assert!(matches!(store.install(&root,new(),&known,&approval).unwrap(),InstallResult::Pending(_)));
+        assert_eq!(version(&store),"1.2.0");
+        assert_eq!(version(&InstalledPlugins::default()),"2.0.0");
+        let prior=store.list(&root,&known).unwrap().packages[0].clone();
+        let doc=store.hot_scope().unwrap();
+        let trial=store.hot_begin(&root,&known,&id,"2.0.0",&prior.script_base,&doc).unwrap();
+        assert_eq!(trial.package.manifest["version"],"2.0.0");
+        assert!(store.hot_finish(&root,&known,&trial.ticket,false,&doc).unwrap());
+        assert_eq!(version(&InstalledPlugins::default()),"1.2.0");
+        let approval=store.plan(&root,&new(),&known).unwrap();
+        store.install(&root,new(),&known,&approval).unwrap();
+        let trial=store.hot_begin(&root,&known,&id,"2.0.0",&prior.script_base,&doc).unwrap();
+        assert!(store.hot_finish(&root,&known,&trial.ticket,true,&doc).unwrap());
+        assert_eq!(version(&store),"2.0.0");
+        assert_eq!(version(&InstalledPlugins::default()),"2.0.0");
+        assert_eq!(store.export_loaded(&root,&id,&known).unwrap().bytes(),new().bytes());
+        assert_eq!(fs::read(marker).unwrap(),b"unchanged");
+        let mut effects=new().files().manifest.clone();
+        effects["requiresCore"]=serde_json::json!(["ui.theme","io"]);
+        assert!(!hot_eligible(&effects));
+    }
+
     #[test]
     fn hot_contract_rejects_window_super_task_theme_and_dependency_manifests() {
         let base=serde_json::json!({"pluginType":"extension"});

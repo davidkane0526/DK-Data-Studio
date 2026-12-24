@@ -496,7 +496,7 @@
         try{
           if(plugin.pendingVersion){
             const result=await window.DKDSPlugins.manager.applyPendingUpdate(plugin.id);
-            state.host?.setStatus?.(result?.hotUpdateState==='applied'?'插件热更新已生效。':result?.hotUpdateState==='deferred-active'?'插件仍在运行，更新已暂存。':'插件更新已暂存，当前运行时不支持无重启替换。');
+            state.host?.setStatus?.(result?.hotUpdateState==='applied'?'插件热更新已生效。':result?.hotUpdateState==='deferred-active'?'插件生命周期操作尚未结束，更新已暂存。':result?.hotUpdateState==='rollback'?'热更新未通过，已恢复旧版本。':'该插件未实现安全卸载或热更新生命周期，已暂存，正常重启后启用。');
           }else if(plugin.active)await window.DKDSPlugins.manager.reload(plugin.id);
           else await window.DKDSPlugins.manager.enable(plugin.id);
         }catch(err){
@@ -654,7 +654,7 @@
         const installed=window.DKDSTauriPluginStageHost?await external.install(event):await external.install();
         if(installed){
           if(installed.hotUpdateState){
-            state.host?.setStatus?.(installed.hotUpdateState==='applied'?'插件热更新已生效。':installed.hotUpdateState==='deferred-active'?'插件仍在运行，更新已暂存。':'插件更新已暂存，当前运行时不支持直接替换。');
+            state.host?.setStatus?.(installed.hotUpdateState==='applied'?'插件热更新已生效。':installed.hotUpdateState==='deferred-active'?'插件生命周期操作尚未结束，更新已暂存。':installed.hotUpdateState==='rollback'?'热更新未通过，已恢复旧版本。':'该插件未实现安全卸载或热更新生命周期，已暂存，正常重启后启用。');
             renderList();return;
           }
           if(installed.requiresRestart&&installed.installationKind==='external'){

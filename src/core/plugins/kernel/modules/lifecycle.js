@@ -10,7 +10,12 @@ const hotLocks=new Set(),inFlight=new Map();
 function assertHotUnlocked(id){if(state.mainHotUpdateHeld||hotLocks.has(id))throw Error('插件正在热更新。');}
 function lockHotUpdate(id){
   if(state.mainHotUpdateHeld||hotLocks.has(id)||inFlight.has(id))return null;
-  hotLocks.add(id);return()=>hotLocks.delete(id);
+  hotLocks.add(id);let held=true;
+  const assert=()=>{if(!held||!hotLocks.has(id))throw Error('插件热更新凭证已失效。');};
+  const unlock=()=>{if(held){held=false;hotLocks.delete(id);}};
+  unlock.activate=definition=>{assert();if(definition.manifest.id!==id)throw Error('插件热更新身份不匹配。');return activateDefinitionInternal(definition,{restoreCurrentProject:false,presentationOnly:true});};
+  unlock.deactivate=()=>{assert();return deactivateInternal(id,{captureProject:false,strict:true});};
+  return unlock;
 }
 function lockMainHotUpdate(){
   if(state.mainHotUpdateHeld||hotLocks.size||inFlight.size)return null;
@@ -51,7 +56,7 @@ function configure(next){deps=next;return module.exports;}
     return resetComplete;
   }
 
-  async function activateDefinitionInternal(definition, { restoreCurrentProject=true,baselineDeferredDefault=false }={}) {
+  async function activateDefinitionInternal(definition, { restoreCurrentProject=true,baselineDeferredDefault=false,presentationOnly=false }={}) {
     const { manifest } = definition;
     if (active.has(manifest.id)) return active.get(manifest.id)?.instance || null;
     if (String(manifest.apiVersion||'') !== '1.19.0') {
@@ -61,15 +66,18 @@ function configure(next){deps=next;return module.exports;}
     }
     disabled.delete(manifest.id);
     const api = deps.pluginApi.createApi(definition);
+    const baseCleanupCount=(cleanupByPlugin.get(manifest.id)||[]).length;
     try {
       window.DKDSPluginContract?.assertApi?.(api,manifest);
       // Project the already-loaded project data into the Core Entity graph before
       // plugin activation. Plugins can therefore bind views to canonical artifact
       // IDs immediately instead of rebuilding identity maps during mount.
-      try { api.data?.artifacts?.list?.({includeTransient:true}); }
-      catch (err) { console.warn(`[DKDS entity bootstrap:${manifest.id}]`,err); }
-      const instance = await definition.activate(api);
-      active.set(manifest.id, { manifest, instance: instance || null });
+      if(!presentationOnly){try { api.data?.artifacts?.list?.({includeTransient:true}); }
+      catch (err) { console.warn(`[DKDS entity bootstrap:${manifest.id}]`,err); }}
+      // A hot presentation-only activation cannot use project/task/data services.
+      const limited=presentationOnly&&manifest.pluginType==='theme'?Object.freeze({ui:Object.freeze({theme:Object.freeze({contractVersion:api.ui.theme.contractVersion,supports:api.ui.theme.supports,register:api.ui.theme.register})})}):Object.freeze({apiVersion:api.apiVersion,manifest:api.manifest,runtime:Object.freeze({appVersion:api.runtime?.appVersion,isAuxiliaryWindow:api.runtime?.isAuxiliaryWindow,isWebClient:api.runtime?.isWebClient}),...((manifest.requiresCore||[]).includes('status')?{status:api.status}:{})});
+      const instance = await definition.activate(presentationOnly?limited:api);
+      active.set(manifest.id, { manifest, instance: instance || null,baseCleanupCount });
       if (restoreCurrentProject) {
         const tab = state.host?.getActiveProjectTab?.();
         const snapshot=tab?.pluginState||{};
@@ -104,20 +112,22 @@ function configure(next){deps=next;return module.exports;}
     }
   }
 
-  async function deactivateInternal(id, { captureProject=true }={}) {
+  async function deactivateInternal(id, { captureProject=true,strict=false }={}) {
     const row = active.get(id);
     if (!row) return;
     if (captureProject) {
       try { state.host?.captureActiveProjectTab?.(); } catch (err) { console.error('[DKDS plugin capture before deactivate]', err); }
     }
-    try { await row.instance?.deactivate?.(); } catch (err) { console.error(err); }
+    let failure=null;
+    try { await row.instance?.deactivate?.(); } catch (err) { console.error(err);failure=err; }
     for (const fn of (cleanupByPlugin.get(id) || []).reverse()) {
-      try { fn(); } catch (err) { console.error(err); }
+      try { fn(); } catch (err) { console.error(err);failure=failure||err; }
     }
     cleanupByPlugin.delete(id);
     active.delete(id);
     eventEmit('plugin:deactivated', { id });
     eventEmit('plugin:state-changed', { id, reason:'deactivated' });
+    if(strict&&failure)throw failure;
   }
 
   const pluginTypeForManifest=requirePluginType;

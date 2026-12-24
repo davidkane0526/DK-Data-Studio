@@ -1,6 +1,6 @@
 'use strict';
 const locateAlgorithmPackage=require('./algorithm-package-host');
-const {state, active}=require('./context');
+const {state, active, themeRegistrationCleanups}=require('./context');
 const {API_VERSION, isDefinitionEnabled, definitionById, defaultPluginIcon, workspaceMeta}=require('./bootstrap');
 const {registerTopWorkspace}=require('./workspace/top');
 const {getRegistry,addCleanup}=require('./registry');
@@ -559,7 +559,7 @@ const {packagesFor}=require('./package-scope');
             if(!localId) throw new Error('Theme id required.');
             const themeId=`${pluginId}:${localId}`;
             const handle=window.DKDSTheme?.registerProfile?.(themeId,{...spec,owner:pluginId});
-            addCleanup(pluginId,()=>{try{window.DKDSTheme?.unregisterProfile?.(themeId);}catch{}});
+            themeRegistrationCleanups.add(addCleanup(pluginId,()=>{try{if(handle?.dispose)handle.dispose();else window.DKDSTheme?.unregisterProfile?.(themeId);}catch{}}));
             return handle||Object.freeze({id:themeId});
           },
           activate: id => window.DKDSTheme?.setProfile?.(String(id||'').includes(':')?String(id):`${pluginId}:${String(id||'')}`),

@@ -1,30 +1,52 @@
 'use strict';
-const {state,active,registries,projectSlices,cleanupByPlugin,externalPackages,removeDefinition}=require('./context');
+const {state,definitions,active,registries,projectSlices,cleanupByPlugin,themeRegistrationCleanups,externalPackages,removeDefinition}=require('./context');
 const {definitionById,isDefinitionEnabled}=require('./bootstrap');
 const {pluginStateRow,listPluginStates}=require('./lifecycle');
 const {eventEmit}=require('./events/history');
+const empty=v=>v==null||Array.isArray(v)&&v.length===0;
+const basicCore=v=>v==null||Array.isArray(v)&&v.every(x=>x==='runtime'||x==='status');
+const onlyTheme=v=>Array.isArray(v)&&v.length===1&&v[0]==='ui.theme';
+const simple=m=>!m.window&&!m.defaultSuper&&!m.workspace&&!m.tasks?.length&&!m.algorithmProvides?.length&&!m.algorithmCategories?.length&&!m.algorithmProvider&&!m.dependencies?.length&&!m.pluginDependencies?.length&&!m.systemCritical&&!m.styles?.length&&!m.platformPresentation&&!m.data&&!m.ui&&(!m.scripts?.length||m.scripts.length===1&&m.scripts[0]===m.entry);
+const typedTheme=m=>simple(m)&&m.pluginType==='theme'&&onlyTheme(m.requiresCore)&&(empty(m.capabilities)||onlyTheme(m.capabilities));
 function create({loadPackagedPlugin,lockPackage}){
   const hotUpdate=require('./hot-update-transaction').create({
     inspect(id){
       const d=definitionById(id),pkg=externalPackages.get(id);
       if(!d||!pkg)return null;
-      return {id,definition:d,manifest:d.manifest,package:pkg,active:active.has(id)};
+      return {id,definition:d,manifest:d.manifest,package:pkg,active:active.has(id),index:definitions.indexOf(d)};
     },
     eligible(row){
       const {id,definition,manifest}=row;
-      return definition.packageSource==='external'&&manifest.pluginType==='extension'
-        &&!manifest.window&&!manifest.defaultSuper&&!manifest.workspace&&!manifest.tasks?.length
-        &&!manifest.algorithmProvides?.length&&!manifest.dependencies?.length&&!manifest.pluginDependencies?.length&&!manifest.systemCritical
-        &&!isDefinitionEnabled({...definition,manifest})&&!active.has(id)&&state.superPluginId!==id
-        &&!projectSlices.has(id)&&!cleanupByPlugin.has(id)
-        &&![...registries.values()].some(reg=>[...reg.values()].some(item=>item.pluginId===id));
+      if(definition.packageSource!=='external'||definition.manifest.pluginType!==manifest.pluginType||state.superPluginId===id||projectSlices.has(id)
+        ||[...registries.values()].some(reg=>[...reg.values()].some(item=>item.pluginId===id)))return false;
+      // Keep the existing inactive ordinary-extension scope intact.
+      if(!row.active)return manifest.pluginType==='extension'&&!manifest.window&&!manifest.defaultSuper&&!manifest.workspace&&!manifest.tasks?.length&&!manifest.algorithmProvides?.length&&!manifest.dependencies?.length&&!manifest.pluginDependencies?.length&&!manifest.systemCritical&&!isDefinitionEnabled({...definition,manifest})&&!active.has(id)&&!cleanupByPlugin.has(id);
+      if(!isDefinitionEnabled({...definition,manifest}))return false;
+      const live=active.get(id),cleanups=cleanupByPlugin.get(id)||[];
+      if(!live||!Number.isInteger(live.baseCleanupCount)||live.baseCleanupCount>cleanups.length)return false;
+      const owned=cleanups.slice(live.baseCleanupCount);
+      if(typedTheme(manifest))return owned.length>0&&owned.every(fn=>themeRegistrationCleanups.has(fn))&&typeof window.DKDSTheme?.beginOwnerRefresh==='function'
+        && (!live.instance||Object.keys(live.instance).every(k=>k==='deactivate'&&typeof live.instance[k]==='function'));
+      // A loaded inert extension has no owned work, exported effects or lifecycle object.
+      return simple(manifest)&&manifest.pluginType==='extension'&&basicCore(manifest.requiresCore)&&empty(manifest.capabilities)&&owned.length===0&&!live.instance;
     },
     lock:lockPackage,
     begin:args=>window.DKDSTauriPluginStageHost.hotBegin(args),
     finish:args=>window.DKDSTauriPluginStageHost.hotFinish(args),
     published:async id=>(await window.DKDSTauriPluginStageHost.list())?.packages?.find(pkg=>pkg.manifest?.id===id),
-    remove(id){removeDefinition(id);externalPackages.delete(id);},
-    load:pkg=>loadPackagedPlugin(pkg,'external',window.DKDSTauriPluginStageHost,{hot:true}),
+    prepare:before=>before.active&&typedTheme(before.manifest)?window.DKDSTheme.beginOwnerRefresh(before.id):null,
+    validate:scope=>scope?.validate(),
+    commit:scope=>scope?.commit(),
+    abort:scope=>scope?.abort(),
+    async remove(id,row,lease){if(active.has(id))await lease.deactivate();removeDefinition(id);externalPackages.delete(id);},
+    async load(pkg,before,lease){const d=await loadPackagedPlugin(pkg,'external',window.DKDSTauriPluginStageHost,{hot:true});if(before.active)await lease.activate(d);},
+    async restore(before,lease){
+      if(!before.active){await loadPackagedPlugin(before.package,'external',window.DKDSTauriPluginStageHost,{hot:true});return;}
+      // Retain the old single-script callback, never execute old raw source again.
+      definitions.splice(Math.max(0,before.index),0,before.definition);externalPackages.set(before.id,before.package);
+      await lease.activate(before.definition);
+      if(!active.has(before.id))throw Error('旧插件未恢复。');
+    },
     changed:()=>eventEmit('plugin:manager-changed',{plugins:listManagedPluginStates()})
   });
   function managedPluginState(def){return {...pluginStateRow(def),...hotUpdate.state(def.manifest.id)};}
@@ -33,11 +55,7 @@ function create({loadPackagedPlugin,lockPackage}){
     const result=await hotUpdate.apply(id),d=definitionById(id);
     return result&&d?{...managedPluginState(d),...result}:result;
   }
-  async function stagePendingHotUpdate(id,version){
-    hotUpdate.stage(id,version);
-    return applyPendingHotUpdate(id);
-  }
-
+  async function stagePendingHotUpdate(id,version){hotUpdate.stage(id,version);return applyPendingHotUpdate(id);}
   return Object.freeze({managedPluginState,listManagedPluginStates,applyPendingHotUpdate,stagePendingHotUpdate});
 }
 module.exports=Object.freeze({create});

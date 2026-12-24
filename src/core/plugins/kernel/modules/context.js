@@ -26,6 +26,7 @@ const disabled=new Map();
 const registries=new Map();
 const projectSlices=new Map();
 const cleanupByPlugin=new Map();
+const themeRegistrationCleanups=new WeakSet();
 const eventListeners=new Map();
 const externalPackages=new Map();
 const overridePackages=new Map();
@@ -60,6 +61,7 @@ module.exports=Object.freeze({
   registries,
   projectSlices,
   cleanupByPlugin,
+  themeRegistrationCleanups,
   eventListeners,
   externalPackages,
   overridePackages,
