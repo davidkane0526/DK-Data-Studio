@@ -24,7 +24,7 @@ body.dkds-modern-ui{
   color:var(--dkui-text);
 }
 body.dkds-modern-ui .brand{color:var(--dkui-text)}
-body.dkds-modern-ui .brand-mark{background:var(--dkui-surface-elevated);border-color:var(--dkui-control-border);box-shadow:var(--dkui-shadow-1)}
+body.dkds-modern-ui .brand-mark{background:transparent;box-shadow:none}
 body.dkds-modern-ui :where(.analysis-page-header h2,.plugin-manager-section-head strong,.plugin-card-title-line h3,.plugin-manager-stat strong){color:var(--dkui-text)}
 body.dkds-modern-ui :where(.analysis-subtitle,.plugin-manager-section-head span,.plugin-card-description,.plugin-card-meta){color:var(--dkui-muted)}
 body.dkds-modern-ui :where(.plugin-card-footer,.plugin-card-details){background:var(--dkui-surface-soft);border-color:var(--dkui-divider);color:var(--dkui-text-soft)}

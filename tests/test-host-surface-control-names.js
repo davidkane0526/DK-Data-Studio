@@ -6,6 +6,9 @@ async function verify(page){
     const wait=async(f,msg)=>{for(let i=0;i<350;i++){if(f())return;await new Promise(r=>setTimeout(r,20));}throw Error(msg);};
     const btn=id=>document.getElementById(id),label=e=>e?.getAttribute('aria-label')||[...(e?.labels||[])].map(x=>x.textContent.trim()).join(' ')||'';
     await wait(()=>btn('projectTabs')?.querySelector('[role=tab]'),'Project not open');
+    const logo=document.querySelector('.topbar .brand-mark'),logoStyle=getComputedStyle(logo),logoRect=logo.getBoundingClientRect();
+    if(logoStyle.backgroundColor!=='rgba(0, 0, 0, 0)'||logoStyle.boxShadow!=='none'||logoStyle.borderTopWidth!=='0px'||logoStyle.borderTopLeftRadius!=='0px')throw Error('Titlebar logo must use its original artwork without a background, border, radius or shadow');
+    if(logoRect.width!==26||logoRect.height!==26||logoStyle.paddingTop!=='1px'||logo.getAttribute('aria-hidden')!=='true')throw Error('Titlebar logo must retain its 26px geometry, artwork inset and decorative semantics');
     const tab=btn('projectTabs').querySelector('[role=tab]'),close=tab.querySelector('button'),project={title:tab.querySelector('.project-tab-title').textContent,tab:label(tab),close:label(close),size:Math.round(close.getBoundingClientRect().height)};
     btn('manageMenuBtn').click();btn('pluginManagerBtn').click();
     await wait(()=>btn('pluginManagerPage').getClientRects().length>0&&btn('pluginManagerList').querySelector('.plugin-manager-card'),'Plugin Manager not mounted');
