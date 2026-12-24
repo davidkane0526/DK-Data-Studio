@@ -8,7 +8,7 @@
     const units=ctx.ui.unitTemplates;
     const frameRates=supportAtActivation.recordingFrameRates||[15,30,60];
     const defaultFrameRate=frameRates.includes(30)?30:frameRates.at(-1);
-    let prefix='',frameRate=defaultFrameRate,bitRate=4,directory=null;
+    let prefix='',frameRate=defaultFrameRate,bitRate=4,directory=null,nativeMode=false,nativeAvailable=false;
     let panel=null,move=null,cancelTick=null;
     let starting=false,ownsRecording=false,disposed=false,screenshotPending=false,directoryPending=false,finishing=false,hotLease=null;
     const blocked=()=>!!hotLease||ctx.runtime.hotUpdateStaged===true;
@@ -20,7 +20,10 @@
 
     function report(label,result){
       if(disposed||!result)return;
-      ctx.status.set(result.downloaded?`${label}已下载 ${result.path}`:`${label}已保存到 ${result.path}`);
+      if(result.committed&&!result.path){
+        ctx.status.set(`${label}已保存${result.name?`：${result.name}`:''}（无法获取完整路径）`);
+      }else ctx.status.set(result.downloaded?`${label}已下载 ${result.path}`:`${label}已保存到 ${result.path}`);
+      if(result.cleanupError)ctx.status.set(`${label}已保存${result.path||result.name?`：${result.path||result.name}`:''}，临时文件清理失败`);
     }
 
     async function takeScreenshot(){
@@ -51,7 +54,7 @@
       starting=true;
       showPanel(false);
       try{
-        ownsRecording=await capture.startRecording(recordingEnded,{directory,frameRate,videoBitsPerSecond:bitRate*1000000});
+        ownsRecording=await capture.startRecording(recordingEnded,{directory,frameRate,videoBitsPerSecond:bitRate*1000000,nativeMode});
         if(ownsRecording&&disposed)await capture.stopRecording();
         else if(ownsRecording)renderControls();
       }catch(error){
@@ -70,11 +73,13 @@
     }
 
     function finish(discard){
-      if(blocked()||finishing)return;
+      if(blocked()||(finishing&&!capture.recording()?.transportError))return;
       finishing=true;let saving;try{saving=capture.stopRecording({discard});}catch(error){finishing=false;throw error;}
       renderControls();
       // The completion callback owns save feedback.
-      void saving.catch(()=>{}).finally(()=>{finishing=false;});
+      void saving.catch(error=>{
+        if(!disposed&&capture.recording()?.native)ctx.status.set(`录屏操作未确认：${error.message||error}`);
+      }).finally(()=>{finishing=false;});
     }
 
     const joined='dkds-status-item-compact dkds-status-item-joined';
@@ -89,22 +94,24 @@
       if(blocked())return;
       const session=ownsRecording?capture.recording():null;
       const paused=session?.state==='paused';
-      const busy=session?.state==='saving'||session?.state==='aborting';
+      const transitional=['starting','pausing','resuming','saving','aborting'].includes(session?.state);
+      const busy=transitional&&!session?.transportError;
       const seconds=Math.floor((session?.elapsedMs||0)/1000);
       const elapsed=`${Math.floor(seconds/60)}:${String(seconds%60).padStart(2,'0')}`;
-      const title=busy?(session.state==='saving'?'保存中':'正在中止'):paused?`已暂停 ${elapsed}`:`录制 ${elapsed}`;
-      const timerIcon=busy?(session.state==='saving'?'stop':'abort'):paused?'pause':'record';
+      const title=session?.transportError?'录屏状态暂不可用':busy?({starting:'启动中',pausing:'暂停中',resuming:'继续中',saving:'保存中',aborting:'正在中止'})[session.state]:paused?`已暂停 ${elapsed}`:`录制 ${elapsed}`;
+      const timerIcon=busy?(session.state==='saving'?'stop':session.state==='aborting'?'abort':'record'):paused?'pause':'record';
       if(timer.value.title!==title||timer.value.hidden!==!session){
         timer.update({hidden:!session,label:elapsed,title,iconName:timerIcon});
       }
       const controlHidden=!session||busy;
       const pauseIcon=paused?'resume':'pause';
-      if(pause.value.hidden!==controlHidden||pause.value.iconName!==pauseIcon){
-        pause.update({hidden:controlHidden,iconName:pauseIcon,title:paused?'继续录屏':'暂停录屏'});
+      const pauseHidden=controlHidden||!!session?.transportError;
+      if(pause.value.hidden!==pauseHidden||pause.value.iconName!==pauseIcon){
+        pause.update({hidden:pauseHidden,iconName:pauseIcon,title:paused?'继续录屏':'暂停录屏'});
       }
       if(save.value.hidden!==controlHidden)save.update({hidden:controlHidden});
       if(abort.value.hidden!==controlHidden)abort.update({hidden:controlHidden});
-      if(session?.state==='recording')cancelTick=ctx.ui.dom.timeout(renderControls,500);
+      if(session?.state==='recording'||session?.native)cancelTick=ctx.ui.dom.timeout(renderControls,500);
     }
 
     function buildDirectoryControls(host,support){
@@ -176,20 +183,50 @@
 
       const recording=units.panel.create(body,{title:'录屏'});
       units.layout.apply(recording.body,{variant:'stack',geometry:{padding:'10px',gap:'8px'}});
-      units.field.create(recording.body,{
-        id:'screenCaptureFrameRate',label:'帧率',kind:'select',value:String(frameRate),disabled:!!support.recording,
-        options:frameRates.map(value=>({value:String(value),label:`${value} fps`})),
-        onChange:event=>{if(!blocked())frameRate=Number(event.target.value);}
+      // Keep the original 4/8 WebM selection and quality unchanged.
+      // The single extra MP4 choice appears only after a positive native
+      // host capability, and actual 15/30 FPS selection is a native menu.
+      const rateOptions=()=>frameRates.map(value=>({value:String(value),label:`${value} fps`,disabled:nativeAvailable&&!!support.recording}))
+        .concat(nativeAvailable?[{value:'native-mp4',label:'MP4 · 15/30 fps'}]:[]);
+      const rates=units.field.create(recording.body,{
+        id:'screenCaptureFrameRate',label:'帧率',kind:'select',value:nativeMode?'native-mp4':String(frameRate),disabled:!!support.recording&&!nativeAvailable,
+        options:rateOptions(),
+        onChange:event=>{
+          if(blocked())return;
+          nativeMode=nativeAvailable&&event.target.value==='native-mp4';
+          if(!nativeMode)frameRate=Number(event.target.value);
+          refreshMode();
+        }
       });
-      units.field.create(recording.body,{
-        id:'screenCaptureQuality',label:'画质',kind:'select',value:String(bitRate),disabled:!!support.recording,
+      const quality=units.field.create(recording.body,{
+        id:'screenCaptureQuality',label:'画质',kind:'select',value:String(bitRate),disabled:!!support.recording||nativeMode,
         options:[2,4,8].map(value=>({value:String(value),label:`${value} Mbps`})),
         onChange:event=>{if(!blocked())bitRate=Number(event.target.value);}
       });
-      units.action.create(recording.body,{
-        id:'screen-capture-recording',variant:'primary',direct:true,label:'开始录屏',enabled:!support.recording,onInvoke:startRecording
+      const start=units.action.create(recording.body,{
+        id:'screen-capture-recording',variant:'primary',direct:true,label:'开始录屏',enabled:!support.recording||nativeAvailable,onInvoke:startRecording
       });
-      if(support.recording||support.recordingInfo)units.note.create(recording.body,{variant:'meta',text:support.recording||support.recordingInfo});
+      const info=support.recording||support.recordingInfo?units.note.create(recording.body,{variant:'meta',text:support.recording||support.recordingInfo}):null;
+      function refreshMode(){
+        if(quality?.control)quality.control.disabled=!!support.recording||nativeMode;
+        if(start?.button)start.button.disabled=!!support.recording&&!nativeMode;
+        if(info)info.textContent=nativeMode?'原生 MP4 · 不含声音':support.recording||support.recordingInfo;
+      }
+      // Old hosts render the original controls immediately. Do not rebuild
+      // the panel or change selected user settings when an async probe ends.
+      if(typeof capture.nativeRecordingSupport==='function'){
+        const currentPanel=panel;
+        void capture.nativeRecordingSupport().then(available=>{
+          if(disposed||panel!==currentPanel||blocked()||starting||ownsRecording)return;
+          if(!available&&!nativeAvailable)return;
+          nativeAvailable=available===true;
+          if(!nativeAvailable)nativeMode=false;
+          else if(support.recording)nativeMode=true;
+          rates?.setOptions?.(rateOptions(),{value:nativeMode?'native-mp4':String(frameRate)});
+          if(rates?.control)rates.control.disabled=!!support.recording&&!nativeAvailable;
+          refreshMode();
+        }).catch(()=>{});
+      }
       const destination=units.panel.create(body,{title:'保存位置'});
       units.layout.apply(destination.body,{variant:'stack',geometry:{padding:'10px',gap:'8px'}});
       buildDirectoryControls(destination.body,support);
@@ -201,7 +238,7 @@
     ctx.ui.menus.add({id:'screen-capture-tool',menu:'tools',iconName:'screen-capture',label:title,order:380,onClick:open});
     return {
       prepareMainHotUpdate(owner){
-        if(blocked()||owner?.pluginId!==manifest.id||owner?.version!==manifest.version||starting||ownsRecording||screenshotPending||directoryPending||finishing||capture.recording()||directory||prefix||frameRate!==defaultFrameRate||bitRate!==4||(panel&&!panel.element.classList.contains('hidden')))return {ready:false};
+        if(blocked()||owner?.pluginId!==manifest.id||owner?.version!==manifest.version||starting||ownsRecording||screenshotPending||directoryPending||finishing||capture.recording()||directory||prefix||frameRate!==defaultFrameRate||nativeMode||bitRate!==4||(panel&&!panel.element.classList.contains('hidden')))return {ready:false};
         const ticket=hotLease={};cancelTick?.();cancelTick=null;
         return {ready:true,owner,release(){if(hotLease!==ticket)return false;hotLease=null;return true;}};
       },

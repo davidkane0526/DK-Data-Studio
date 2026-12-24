@@ -28,7 +28,7 @@ try {
   # than its distributable script are copied. Compile and bundle separately.
   $env:TAURI_CONFIG = [IO.File]::ReadAllText($overlayPath)
   $env:DKDS_TAURI_TOP_PREVIEW = '1'
-  $features = 'custom-protocol,experimental-top,preview-updater,native-project-sharing'
+  $features = 'custom-protocol,experimental-top,preview-updater,native-project-sharing,native-window-recording-internal'
   if ($OfficialHotMain) {
     if ($env:RUNNER_ENVIRONMENT -cne 'github-hosted') { throw 'Official DKTS main hot-update release requires the hosted signed release runner.' }
     $product = Get-Content -LiteralPath package.json -Raw | ConvertFrom-Json

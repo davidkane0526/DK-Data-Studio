@@ -93,6 +93,25 @@
       }
     };
   }
+
+  // Capability is explicit and side-effect-free. Old signed hosts may not
+  // recognize the command; they continue to expose the original WebM UI.
+  async function nativeRecordingCapability(){
+    try{
+      const result=await invoke('capture_native_recording_support');
+      const supported=result?.supported===true&&Array.isArray(result.frameRates)&&result.frameRates.length===2&&
+        result.frameRates.includes(15)&&result.frameRates.includes(30);
+      return {supported,active:supported?result.active:null};
+    }catch{return {supported:false,active:null};}
+  }
+  // This opens a native popup only. Its genuine selection is the authority
+  // to start; no renderer FPS, target HWND or raw output path is supplied.
+  function chooseNativeRecording({name,directoryId}){
+    return invoke('capture_native_recording_choose',{name,directoryId:directoryId??null});
+  }
+  function nativeRecordingControl(action,id){
+    return invoke('capture_native_recording_control',{request:{action,id}});
+  }
   Object.defineProperty(win,'DKDSTauriCaptureHost',{value:Object.freeze({
     pickCaptureDirectory:()=>invoke('capture_pick_directory'),
     captureScreenshot:({name,directoryId})=>invoke('capture_screenshot',{name,directoryId}),
@@ -102,6 +121,6 @@
     recordingFrameRates:Object.freeze([4,8]),
     recordingUnsupported:type()&&typeof win.document?.createElement('canvas').captureStream==='function'&&typeof win.createImageBitmap==='function'
       ?'':'当前 WebView2 不支持录屏编码。',
-    recordingSource,beginRecordingFile
+    recordingSource,beginRecordingFile,nativeRecordingCapability,chooseNativeRecording,nativeRecordingControl
   })});
 })();

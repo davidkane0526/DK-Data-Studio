@@ -39,6 +39,7 @@ updater-http = { package = "reqwest", version = "0.13", optional = true, default
 tauri-plugin-updater = { version = "=2.14.1", optional = true, default-features = false, features = ["native-tls", "zip"] }
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security_Cryptography", "Win32_Storage_FileSystem", "Win32_Storage_InstallableFileSystems", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis", "Win32_NetworkManagement_WNet", "Win32_Networking_WinSock", "Win32_System_Services", "Win32_System_Threading", "Win32_System_Pipes", "Win32_System_WindowsProgramming"] }
 webview2-com = "0.39"
+windows-core = { version = "=0.62.2", optional = true }
 windows = { version = "0.62", features = ["Win32_Graphics_Gdi", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_SystemServices", "Win32_System_Threading", "Win32_UI_Shell", "Win32_UI_HiDpi", "Win32_UI_WindowsAndMessaging"] }
 
 [dev-dependencies]
@@ -60,3 +61,16 @@ official-hot-main = ["preview-updater"]
 
 # Disposable hosted full-catalog product proof, never a release feature.
 official-hot-main-proof = ["official-hot-main", "top-ci", "native-project-sharing"]
+
+# Inactive internal native recorder. Do not enable in signed release until
+# native encoding, publication and owner lifecycle are verified.
+native-window-recording-internal = [
+ "dep:windows-core",
+ "windows/Foundation", "windows/Graphics_Capture", "windows/Graphics_DirectX_Direct3D11",
+ "windows/Win32_Graphics_Direct3D","windows/Win32_Graphics_Direct3D11",
+ "windows/Win32_Graphics_Dxgi","windows/Win32_Graphics_Dxgi_Common",
+ "windows/Win32_System_WinRT","windows/Win32_System_WinRT_Direct3D11",
+ "windows/Win32_System_WinRT_Graphics_Capture","windows/Win32_System_LibraryLoader",
+ "windows/Win32_Media_MediaFoundation","windows/Wdk_Storage_FileSystem","windows/Wdk_Foundation",
+ "windows/Win32_Storage_FileSystem","windows/Win32_System_IO","windows/Win32_Security"
+]

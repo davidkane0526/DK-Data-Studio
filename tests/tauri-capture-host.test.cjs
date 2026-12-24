@@ -8,6 +8,7 @@ function load(pathname='/src/index.html',recording=false,options={}){
     navigator:{userAgent:'Windows NT 10.0'},DKDSPlatform:{isTauriPreview:()=>true},
     __TAURI__:{core:{invoke:async(cmd,args)=>{
       calls.push({cmd,args});
+      if(cmd.startsWith('capture_native_recording_'))return options.onNative?options.onNative(cmd,args):{supported:false};
       if(cmd==='capture_recording_frame')return options.onFrame?options.onFrame():Uint8Array.from([137,80,78,71]).buffer;
       if(cmd==='capture_recording_session'){
         if(options.onRequest)await options.onRequest(args.request);
@@ -141,5 +142,189 @@ test('independent and untrusted origins have no Tauri screenshot capability',()=
   assert.equal(window.DKDSTauriCaptureHost,undefined);
   assert.equal(capture.support().hostUnavailable,true);
   const caps=JSON.parse(read('src-tauri/capabilities/dedicated-activity.json'));
-  for(const command of ['screenshot','recording-frame','save-recording','recording-session'])assert.ok(!caps.permissions.includes('allow-capture-'+command));
+  for(const command of ['screenshot','recording-frame','save-recording','recording-session','native-recording-support','native-recording-choose','native-recording-control'])assert.ok(!caps.permissions.includes('allow-capture-'+command));
+});
+
+const nativeSupport={supported:true,frameRates:[15,30]};
+const waitFor=async(predicate)=>{
+  for(let n=0;n<160;n++){if(predicate())return;await new Promise(resolve=>setTimeout(resolve,10));}
+  assert.fail('native state was not observed');
+};
+test('old Tauri capability probe does not expose native mode or start any capture',async()=>{
+  const {capture,calls}=load('/src/index.html',true);
+  assert.equal(await capture.nativeRecordingSupport(),false);
+  assert.deepEqual(Array.from(capture.support().recordingFrameRates),[4,8]);
+  assert.deepEqual(calls.map(row=>row.cmd),['capture_native_recording_support']);
+  await assert.rejects(capture.startRecording(null,{nativeMode:true,frameRate:8}),/不支持原生/);
+  assert.ok(!calls.some(row=>row.cmd==='capture_native_recording_choose'||row.cmd==='capture_recording_frame'));
+});
+test('native menu selects real owner session and uses only exact native control, no WebM frames',async()=>{
+  let state='starting';
+  const {capture,calls}=load('/src/index.html',true,{onNative:(cmd,args)=>{
+    if(cmd.endsWith('_support'))return nativeSupport;
+    if(cmd.endsWith('_choose')){state='recording';return {state:'starting',id:'17'};}
+    const {action,id}=args.request;assert.equal(id,'17');
+    if(action==='pause')state='paused';
+    if(action==='resume')state='recording';
+    if(action==='stop')state='saved';
+    return {id,state,...state==='saved'?{name:'clip.mp4',path:'C:/test/clip.mp4'}:{}};
+  }});
+  assert.equal(await capture.nativeRecordingSupport(),true);
+  const directory=await capture.chooseDirectory();
+  const ended=[];
+  assert.equal(await capture.startRecording((result,error)=>ended.push({result,error}),{directory,frameRate:8,nativeMode:true}),true);
+  await waitFor(()=>capture.recording()?.state==='recording');
+  assert.equal(capture.recording().native,true);
+  assert.equal(capture.pauseRecording(),true);
+  await waitFor(()=>capture.recording()?.state==='paused');
+  assert.equal(capture.resumeRecording(),true);
+  await waitFor(()=>capture.recording()?.state==='recording');
+  assert.equal((await capture.stopRecording()).path,'C:/test/clip.mp4');
+  assert.equal(capture.recording(),null);
+  await waitFor(()=>ended.length===1);
+  assert.equal(ended[0].error,null);
+  const choose=calls.find(row=>row.cmd==='capture_native_recording_choose');
+  assert.equal(choose.args.directoryId,'opaque-dir');
+  assert.match(choose.args.name,/^录屏-.*\.mp4$/);
+  assert.deepEqual(Object.keys(choose.args).sort(),['directoryId','name']);
+  assert.ok(!calls.some(row=>row.cmd==='capture_recording_frame'||row.cmd==='capture_recording_session'));
+});
+test('dismissed or unsupported native menu never silently starts WebM; only explicit fallback may',async()=>{
+  let choice={state:'dismissed'};
+  const {capture,calls}=load('/src/index.html',true,{onNative:(cmd)=>cmd.endsWith('_support')?nativeSupport:choice});
+  assert.equal(await capture.startRecording(null,{nativeMode:true,frameRate:8}),false);
+  choice={state:'unsupported',error:'请选择本地文件夹'};
+  await assert.rejects(capture.startRecording(null,{nativeMode:true,frameRate:8}),/本地文件夹/);
+  choice={state:'starting'};
+  await assert.rejects(capture.startRecording(null,{nativeMode:true,frameRate:8}),/未开始/);
+  assert.ok(!calls.some(row=>row.cmd==='capture_recording_frame'));
+  choice={state:'fallback'};
+  assert.equal(await capture.startRecording(null,{nativeMode:true,frameRate:8}),true);
+  assert.equal((await capture.stopRecording()).path,'C:/test/recording.webm');
+  assert.ok(calls.some(row=>row.cmd==='capture_recording_frame'));
+});
+test('native status mismatch and transport failure cannot release or silently replace a session; retry exact id',async()=>{
+  let stopAttempts=0,wrong=true;
+  const {capture,calls}=load('/src/index.html',true,{onNative:(cmd,args)=>{
+    if(cmd.endsWith('_support'))return nativeSupport;
+    if(cmd.endsWith('_choose'))return {state:'starting',id:'27'};
+    const {action,id}=args.request;
+    assert.equal(id,'27');
+    if(action==='status')return {state:'recording',id:wrong?'older':'27'};
+    if(action==='stop'){
+      if(++stopAttempts===1)throw Error('transport unavailable');
+      return {state:'saved',id,name:'saved.mp4',cleanupError:'cleanup warning'};
+    }
+    throw Error('unexpected action');
+  }});
+  assert.equal(await capture.startRecording(null,{nativeMode:true}),true);
+  await waitFor(()=>!!capture.recording()?.transportError);
+  assert.equal(await capture.startRecording(null,{nativeMode:true}),false);
+  wrong=false;
+  await waitFor(()=>capture.recording()?.state==='recording');
+  await assert.rejects(capture.stopRecording(),/transport unavailable/);
+  assert.ok(capture.recording());
+  assert.equal(await capture.startRecording(null,{nativeMode:true}),false);
+  const saved=await capture.stopRecording();
+  assert.equal(saved.committed,true);assert.equal(saved.path,null);assert.equal(saved.name,'saved.mp4');
+  assert.equal(saved.cleanupError,'cleanup warning');
+  assert.equal(capture.recording(),null);
+  assert.ok(!calls.some(row=>row.cmd==='capture_recording_frame'));
+});
+test('native cancel terminal and asynchronous failure are reported without fallback',async()=>{
+  let state='recording';
+  const {capture,calls}=load('/src/index.html',true,{onNative:(cmd,args)=>{
+    if(cmd.endsWith('_support'))return nativeSupport;
+    if(cmd.endsWith('_choose'))return {state:'starting',id:'44'};
+    if(args.request.action==='cancel')state='cancelled';
+    return {id:'44',state,error:state==='failed'?'窗口不可见':undefined};
+  }});
+  assert.equal(await capture.startRecording(null,{nativeMode:true}),true);
+  await waitFor(()=>capture.recording()?.state==='recording');
+  assert.equal(await capture.stopRecording({discard:true}),null);
+  state='recording';const ended=[];
+  assert.equal(await capture.startRecording((r,e)=>ended.push({r,e}),{nativeMode:true}),true);
+  await waitFor(()=>capture.recording()?.state==='recording');
+  state='failed';
+  await waitFor(()=>ended.length===1);
+  assert.match(ended[0].e.message,/窗口不可见/);
+  assert.equal(capture.recording(),null);
+  assert.ok(!calls.some(row=>row.cmd==='capture_recording_frame'));
+});
+
+test('capture panel adds one framework field option only after positive support and preserves legacy controls otherwise',async()=>{
+  const setup=supported=>{
+    const fields=new Map(),actions=new Map(),statuses=[];
+    const element=()=>({dataset:{},classList:{toggle(){},contains(){return false;}},setAttribute(){}});
+    const slot=()=>({value:{},update(){}});
+    let activate,open,startOptions;
+    const units={
+      popover:{detached(spec){return {header:{element:element(),actionHost:element()},element:element(),body:element(),reposition(){},close:spec.onClose};}},
+      movableWindow:{adopt(){return {dispose(){},clamp(){}};}},
+      action:{create(_host,spec){const button=element();actions.set(spec.id,{button,spec});return {button};}},
+      layout:{create:element,apply(){}},panel:{create:()=>({body:element()})},note:{create:element},
+      field:{create(_host,spec){
+        const row={spec,options:spec.options,control:{disabled:spec.disabled},setOptions(options){row.options=options;}};
+        fields.set(spec.id,row);return row;
+      }}
+    };
+    vm.runInNewContext(read('src/plugins/screen-capture/plugin.js'),{DKDSPlugins:{define(_m,fn){activate=fn;}}});
+    activate({runtime:{},io:{capture:{support:()=>({recordingFrameRates:[4,8],recording:'',recordingInfo:'WebM'}),
+      nativeRecordingSupport:async()=>supported,startRecording:async(_callback,options)=>{startOptions=options;return false;}}},
+      status:{set(value){statuses.push(value);}},ui:{unitTemplates:units,dom:{create:element,append(){},query:()=>null},
+        statusBar:{add:slot},menus:{add(spec){open=()=>spec.onClick({currentTarget:{getBoundingClientRect:()=>({left:24,bottom:42})}});}}}});
+    open();return {fields,actions,statuses,get startOptions(){return startOptions;}};
+  };
+  const old=setup(false);
+  const oldRates=old.fields.get('screenCaptureFrameRate');
+  assert.deepEqual(Array.from(oldRates.options,x=>x.value),['4','8']);
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.deepEqual(Array.from(oldRates.options,x=>x.value),['4','8']);
+  assert.equal(old.fields.get('screenCaptureQuality').control.disabled,false);
+  const current=setup(true),rates=current.fields.get('screenCaptureFrameRate');
+  assert.deepEqual(Array.from(rates.options,x=>x.value),['4','8']);
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.deepEqual(Array.from(rates.options,x=>x.value),['4','8','native-mp4']);
+  const quality=current.fields.get('screenCaptureQuality').control;
+  rates.spec.onChange({target:{value:'native-mp4'}});assert.equal(quality.disabled,true);
+  await current.actions.get('screen-capture-recording').spec.onInvoke();
+  assert.equal(current.startOptions.nativeMode,true);assert.equal(current.startOptions.frameRate,8);
+  rates.spec.onChange({target:{value:'4'}});assert.equal(quality.disabled,false);
+  await current.actions.get('screen-capture-recording').spec.onInvoke();
+  assert.equal(current.startOptions.nativeMode,false);assert.equal(current.startOptions.frameRate,4);
+});
+
+test('lost native chooser response reattaches exact same-page active session without a second start',async()=>{
+  let active=false,chooses=0;
+  const {capture,calls}=load('/src/index.html',true,{onNative:(cmd,args)=>{
+    if(cmd.endsWith('_support'))return {...nativeSupport,active:active?{state:'recording',id:'90'}:null};
+    if(cmd.endsWith('_choose')){chooses++;active=true;throw Error('response disconnected');}
+    assert.equal(args.request.id,'90');
+    if(args.request.action==='stop'){active=false;return {state:'saved',id:'90',name:'native.mp4'};}
+    return {state:'recording',id:'90'};
+  }});
+  assert.equal(await capture.startRecording(null,{nativeMode:true}),true);
+  assert.equal(capture.recording().state,'recording');
+  assert.equal(chooses,1);
+  assert.equal((await capture.stopRecording()).name,'native.mp4');
+  assert.ok(!calls.some(row=>row.cmd==='capture_recording_frame'));
+});
+
+test('native recording ACL grants exactly capability probe, real popup choice and session control to bundled MAIN only',()=>{
+  const expected=['capture_native_recording_support','capture_native_recording_choose','capture_native_recording_control'].sort();
+  const manifest=read('src-tauri/build.rs');
+  const declared=Array.from(manifest.matchAll(/"([a-z_]*capture_native_recording_[a-z_]*)"/g),row=>row[1]).sort();
+  assert.deepEqual(declared,expected,'application command manifest must register exact IPC commands');
+  const handlers=read('src-tauri/src/main.rs');
+  const registered=Array.from(handlers.matchAll(/screenshot_ipc::(capture_native_recording_[a-z_]+)/g),row=>row[1]).sort();
+  assert.deepEqual(registered,expected,'exact native recording handlers; no direct start command');
+  const main=JSON.parse(read('src-tauri/capabilities/main-project.json'));
+  assert.deepEqual(main.windows,['main']);
+  assert.equal(main.remote,undefined);assert.notEqual(main.local,false);
+  assert.deepEqual(main.permissions.filter(p=>p.startsWith('allow-capture-native-recording-')).sort(),
+    expected.map(command=>'allow-'+command.replaceAll('_','-')).sort());
+  for(const name of ['dedicated-activity','confirm-dialog','official-hot-main-preview']){
+    const scope=JSON.parse(read('src-tauri/capabilities/'+name+'.json'));
+    assert.ok(!scope.permissions.some(p=>p.startsWith('allow-capture-native-recording-')),name+' must not receive native recording rights');
+  }
 });

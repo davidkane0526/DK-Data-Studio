@@ -229,6 +229,10 @@ pub fn seed_ci_zip(app:&AppHandle) -> Result<(),Box<dyn std::error::Error>> {
             if candidate.summary().id!="org.dkds.fixture.mainhot"||candidate.summary().version!="1.0.0"{return Err("Unexpected main fixture package".into());}
             state.install(&dir,candidate,&known,&Plan::New)?;
         },
+        #[cfg(all(windows,feature="native-window-recording-internal"))]
+        "native-recording-ui-proof" if std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true")
+            && std::env::var("RUNNER_ENVIRONMENT").as_deref()==Ok("github-hosted")
+            && app.config().identifier=="com.dk.datastudio.tauripreview" => (),
         #[cfg(windows)]
         "native-extension-hot-proof" if std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true")
             && std::env::var("RUNNER_ENVIRONMENT").as_deref()==Ok("github-hosted")
