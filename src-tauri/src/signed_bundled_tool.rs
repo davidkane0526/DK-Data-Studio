@@ -43,6 +43,25 @@ struct Index {
 #[serde(deny_unknown_fields)]
 struct Record { index:String,signature:String,archive:String }
 struct Baseline { manifest:Value,spec:Value,digest:String,version:Version,core:Version }
+// The SDK ZIP writer supplies the documented default window.scripts=[];
+// the built-in TOP catalog carries the authored manifest. Normalize only
+// that missing field on the embedded catalog side. Explicit null/nonempty
+// scripts and every other field still require exact equality.
+fn matches_catalog_manifest(authored:&Value,packed:&Value)->bool{
+    let mut catalog=authored.clone();
+    let Some(window)=catalog.get_mut("window").and_then(Value::as_object_mut) else{return false;};
+    if !window.contains_key("scripts"){window.insert("scripts".into(),serde_json::json!([]));}
+    catalog==*packed
+}
+fn matches_worker_sources(spec:&Value,files:&std::collections::BTreeMap<String,String>)->bool{
+    // The exact current Pulse task has no declared imports; its one source
+    // must be identical to the sealed ZIP entry and no additional Core
+    // worker sources are permitted.
+    let Some(tasks)=spec["taskSources"].as_object() else{return false;};
+    tasks.len()==1&&files.get("steady-state-task.js").is_some_and(|source|
+        tasks.get("steady-state-task.js").and_then(Value::as_str)==Some(source.as_str()))&&
+        spec["taskCoreSources"].as_object().is_some_and(|core|core.is_empty())
+}
 impl Baseline{
     fn embedded(core:&str)->Result<Self,String>{
         let (bytes,zip)=crate::plugin_export::builtin_zip(ID)?.ok_or("Bundled Pulse contract missing")?;
@@ -57,7 +76,9 @@ impl Baseline{
         let baseline_version=m["version"].as_str().and_then(version).ok_or("Invalid bundled Pulse floor")?;
         let catalog=crate::window_catalog::WindowCatalog::bundled()?;
         let spec=catalog.spec(ACTIVITY).ok_or("Bundled Pulse window missing")?.clone();
-        if spec["source"]!="builtin"||spec["pluginId"]!=ID||spec["version"]!=m["version"]||spec["packageManifest"]!=m||!spec["taskCoreSources"].is_object(){
+        if spec["source"]!="builtin"||spec["pluginId"]!=ID||spec["version"]!=m["version"]||
+            !matches_catalog_manifest(&spec["packageManifest"],&m)||
+            !matches_worker_sources(&spec,&zip.files){
             return Err("Bundled Pulse window and sealed worker sources disagree".into());
         }
         Ok(Self{manifest:m,spec,digest:sha(bytes),version:baseline_version,core:version(core).ok_or("Invalid Core floor")?})
@@ -176,6 +197,25 @@ mod tests{
     #[derive(Deserialize)]
     #[serde(rename_all="camelCase",deny_unknown_fields)]
     struct Fixture {public_key:String,wrong_key:String,valid:Record,next:Record,wrong_id:Record,wrong_digest:Record,task_drift:Record,permission_drift:Record}
+    #[test]
+    fn embedded_pulse_catalog_normalizes_only_missing_window_scripts_and_seals_worker(){
+        let baseline=Baseline::embedded("3.72.87").unwrap();
+        let authored=&baseline.spec["packageManifest"];
+        assert!(matches_catalog_manifest(authored,&baseline.manifest));
+        assert_eq!(baseline.manifest["window"]["scripts"],serde_json::json!([]));
+        for bad in [serde_json::Value::Null,serde_json::json!(["extra.js"])]{
+            let mut changed=authored.clone();changed["window"]["scripts"]=bad;
+            assert!(!matches_catalog_manifest(&changed,&baseline.manifest));
+        }
+        let mut changed=authored.clone();changed["workspace"]["role"]=serde_json::json!("super");
+        assert!(!matches_catalog_manifest(&changed,&baseline.manifest));
+        let (_,zip)=crate::plugin_export::builtin_zip(ID).unwrap().unwrap();
+        assert!(matches_worker_sources(&baseline.spec,&zip.files));
+        let mut wrong=baseline.spec.clone();wrong["taskSources"]["steady-state-task.js"]=serde_json::json!("wrong");
+        assert!(!matches_worker_sources(&wrong,&zip.files));
+        let mut extra=baseline.spec.clone();extra["taskCoreSources"]["extra.js"]=serde_json::json!("wrong");
+        assert!(!matches_worker_sources(&extra,&zip.files));
+    }
     #[test]
     fn hosted_disposable_signed_pulse_exact_worker_selector_and_rollback(){
         let Some(root)=std::env::var_os("DKDS_SIGNED_BUNDLED_TOOL_FIXTURE").map(PathBuf::from) else{return;};
