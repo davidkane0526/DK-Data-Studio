@@ -677,7 +677,21 @@
       if(phase==='mcp-peer-product'||phase==='mcp-peer-product-reopen'){
  pairedFixtureStage='mcp-status';const mcp=await window.DKDSConnectivity.mcp.status();if(mcp.running)throw Error('Paired product fixture must not start bearer listener');
  const cmd=request=>invoke('paired_peer',{request}),probe=name=>invoke('mcp_fixture_probe',{probe:name});
- pairedFixtureStage='native-status';const initial=await cmd({action:'status'});if(!initial.supported||initial.running)throw Error('Optional product feature unavailable or auto-started');
+ // The real settings page refreshes paired status asynchronously on mount;
+ // an initialized DPAPI store can still hold its serial read lock on reopen.
+ // Retry only the harmless status call on that exact native contention error.
+ // Do not retry actions that could pair, start, or persist anything.
+ async function readInitialPairedStatus(){
+  for(let attempt=0;attempt<30;attempt++){
+   try{return await cmd({action:'status'});}
+   catch(error){
+    if(String(error?.message||error)!=='正在处理配对设置。'||attempt===29)throw error;
+    await pause(100);
+   }
+  }
+  throw Error('Paired status readiness exhausted');
+ }
+ pairedFixtureStage='native-status';const initial=await readInitialPairedStatus();if(!initial.supported||initial.running)throw Error('Optional product feature unavailable or auto-started');
  if(phase==='mcp-peer-product-reopen'){
   if(!initial.initialized||initial.revision!==2||initial.peers.length!==0)throw Error('Durable revocation did not persist');
   await invoke('top_fixture_report',{passed:true,message:'PASS native paired product: revoked trust persisted and listener stayed off after restart.'});return;
