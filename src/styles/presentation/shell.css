@@ -165,8 +165,9 @@ body.dkds-modern-ui ::selection{background:var(--dkui-selection-surface);color:v
 /* Shell: low-contrast surfaces with a small physical separation from the canvas. */
 body.dkds-modern-ui .version{color:var(--dkui-muted)}
 body.dkds-modern-ui .brand-mark{
-  border:1px solid color-mix(in srgb,var(--dkui-accent) 12%,var(--dkui-divider));
-  border-radius:7px;
+  border:0;
+  padding:1px;
+  border-radius:0;
 }
 
 /* Modern shell owns the default control palette. Plugin/page selectors may tune geometry, not fall back to legacy white paint. */
@@ -451,8 +452,6 @@ body.dkds-modern-ui textarea:focus-visible{
 }
 .topbar-primary .brand{
   border-right:1px solid var(--dkui-divider);
-}
-.brand-mark{border-radius:7px;
 }
 .dataset-item:hover{background:var(--surface-hover);
 }

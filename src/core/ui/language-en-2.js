@@ -280,7 +280,7 @@
   "可引用当前数据、数据图和插件结果。":"to refer to data, plots and plugin results.",
   "Enter 发送 · Shift+Enter 换行 · @ 数据 / 数据图 / 插件结果":"Enter to send · Shift+Enter for a new line · @ data / plots / plugin results",
   "AI / MCP 设置":"AI / MCP settings",
-  "给 AI Agent 发消息；输入 @ 引用 Studio 对象":"Message the AI agent; type @ to refer to Studio objects",
+  "发送消息":"Send a message",
   "发送":"Send",
   "处理中":"Working",
   "通信接口":"Communication",
