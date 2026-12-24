@@ -150,4 +150,6 @@ impl Drop for Capture{
     fn drop(&mut self){let _=self.pool.RemoveFrameArrived(self.token);let _=self.session.Close();let _=self.pool.Close();}
 }
 #[cfg(test)]
+#[path="native_recording_worker.rs"] mod worker;
+#[cfg(test)]
 #[path="native_window_recording_proof.rs"] mod proof;

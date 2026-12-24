@@ -2,17 +2,23 @@
 //! passed to Media Foundation. Existing product recording remains unchanged.
 //! Selected-root grant plumbing is deliberately not part of this fixture.
 use std::{ffi::{c_void,OsString},fs::{File,OpenOptions},io::{Read,Seek,SeekFrom,Write},
-    os::windows::{ffi::{OsStrExt,OsStringExt},fs::{MetadataExt,OpenOptionsExt},io::AsRawHandle},
+    os::windows::{ffi::{OsStrExt,OsStringExt},fs::{MetadataExt,OpenOptionsExt},io::{AsRawHandle,FromRawHandle}},
     path::{Path,PathBuf},sync::{Arc,Mutex},time::{Duration,Instant}};
-use windows::core::{implement,Error,HRESULT,Ref,Result as WinResult,PCWSTR};
+use windows::core::{implement,Error,HRESULT,Ref,Result as WinResult,PCWSTR,PWSTR};
 use windows::Win32::{
+    Foundation::{HANDLE as WinHandle,UNICODE_STRING},
+    Storage::FileSystem::{FILE_ACCESS_RIGHTS,FILE_FLAGS_AND_ATTRIBUTES,FILE_SHARE_MODE},
+    System::IO::IO_STATUS_BLOCK,
     System::Com::{ISequentialStream_Impl,IStream,IStream_Impl,LOCKTYPE,STATFLAG,STATSTG,STGC,
         STGM_READWRITE,STREAM_SEEK,STREAM_SEEK_SET,STREAM_SEEK_CUR,STREAM_SEEK_END,STGTY_STREAM},
     Media::MediaFoundation::{IMFSinkWriter,IMFAttributes,MFCreateMFByteStreamOnStream,
         MFCreateAttributes,MFCreateSinkWriterFromURL,MF_TRANSCODE_CONTAINERTYPE,MFTranscodeContainerType_MPEG4},
 };
+use windows::Wdk::{Foundation::{OBJECT_ATTRIBUTES,OBJECT_ATTRIBUTE_FLAGS},Storage::FileSystem::{
+    NtCreateFile,NTCREATEFILE_CREATE_DISPOSITION,NTCREATEFILE_CREATE_OPTIONS,
+}};
 use windows_sys::Win32::{Foundation::{ERROR_ALREADY_EXISTS,ERROR_FILE_EXISTS,HANDLE},
-    Storage::FileSystem::{SetFileInformationByHandle,GetFinalPathNameByHandleW,
+    Storage::FileSystem::{SetFileInformationByHandle,GetFinalPathNameByHandleW,GetFileInformationByHandle,BY_HANDLE_FILE_INFORMATION,
         FileRenameInfo,FileDispositionInfo,FILE_DISPOSITION_INFO,
         FILE_ATTRIBUTE_REPARSE_POINT,FILE_FLAG_BACKUP_SEMANTICS,FILE_FLAG_OPEN_REPARSE_POINT,
         FILE_SHARE_READ,FILE_SHARE_WRITE}};
@@ -112,6 +118,78 @@ fn final_path(file:&File)->R<PathBuf>{
     if len==0||len as usize>=data.len(){return Err(std::io::Error::last_os_error().to_string());}
     Ok(PathBuf::from(OsString::from_wide(&data[..len as usize])))
 }
+// The actual selected directory is represented by an owned handle. No
+// path may be used to create or open the child file after the grant.
+fn directory_handle(root:&Path,share_delete:bool)->R<File>{
+    let share=FILE_SHARE_READ|FILE_SHARE_WRITE|if share_delete{4}else{0};
+    let directory=OpenOptions::new().read(true).write(true).share_mode(share)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS|FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(root).map_err(|e|e.to_string())?;
+    let meta=directory.metadata().map_err(|e|e.to_string())?;
+    if !meta.is_dir() || meta.file_attributes()&FILE_ATTRIBUTE_REPARSE_POINT!=0{
+        return Err("invalid fixture directory".into());
+    }
+    Ok(directory)
+}
+fn identity(file:&File)->R<(u32,u32,u32)>{
+    let mut info:BY_HANDLE_FILE_INFORMATION=unsafe{std::mem::zeroed()};
+    if unsafe{GetFileInformationByHandle(handle(file),&mut info)}==0{
+        return Err(std::io::Error::last_os_error().to_string());
+    }
+    Ok((info.dwVolumeSerialNumber,info.nFileIndexHigh,info.nFileIndexLow))
+}
+fn relative_create(root:&File,name:&str)->R<File>{
+    // Exactly one random basename. No path separators, drive roots, stream
+    // names, aliases or user-provided components can reach NtCreateFile.
+    let nonce=name.strip_prefix(".dkds-handle-").and_then(|s|s.strip_suffix(".mp4"))
+        .filter(|s|s.len()==32&&s.bytes().all(|b|b.is_ascii_hexdigit())).ok_or("invalid recording basename")?;
+    assert_eq!(nonce.len(),32);
+    let root_meta=root.metadata().map_err(|e|e.to_string())?;
+    if !root_meta.is_dir()||root_meta.file_attributes()&FILE_ATTRIBUTE_REPARSE_POINT!=0{
+        return Err("directory grant is no longer a regular directory".into());
+    }
+    let root_id=identity(root)?;
+    let mut wide:Vec<u16>=name.encode_utf16().collect();
+    let len=u16::try_from(wide.len()*2).map_err(|_|"invalid basename length")?;
+    let object_name=UNICODE_STRING{Length:len,MaximumLength:len,Buffer:PWSTR(wide.as_mut_ptr())};
+    let attributes=OBJECT_ATTRIBUTES{
+        Length:std::mem::size_of::<OBJECT_ATTRIBUTES>() as u32,
+        RootDirectory:WinHandle(handle(root)),
+        ObjectName:&object_name,
+        Attributes:OBJECT_ATTRIBUTE_FLAGS(0x40), // OBJ_CASE_INSENSITIVE (documented user-mode flag)
+        SecurityDescriptor:std::ptr::null(),SecurityQualityOfService:std::ptr::null(),
+    };
+    let(mut raw,mut io)=(WinHandle::default(),IO_STATUS_BLOCK::default());
+    // GENERIC_READ|GENERIC_WRITE|DELETE|SYNCHRONIZE; no share; FILE_CREATE
+    // exclusively; regular file, synchronous, open-not-follow reparse point.
+    let status=unsafe{NtCreateFile(&mut raw,FILE_ACCESS_RIGHTS(0xC011_0000),
+        &attributes,&mut io,None,FILE_FLAGS_AND_ATTRIBUTES(0x80),FILE_SHARE_MODE(0),
+        NTCREATEFILE_CREATE_DISPOSITION(2),NTCREATEFILE_CREATE_OPTIONS(0x0020_0060),None,0)};
+    if status.0<0||raw.0.is_null(){
+        return Err(format!("exclusive directory-relative creation refused: NTSTATUS {:#010x}",status.0 as u32));
+    }
+    let file=unsafe{File::from_raw_handle(raw.0)};
+    // FILE_CREATED=2. Never delete an unexpected existing object even if a
+    // platform reports anomalous success: close it without using the handle.
+    if io.Information!=2{return Err("native creation did not report FILE_CREATED".into());}
+    let checked=(||->R<()>{
+        let meta=file.metadata().map_err(|e|e.to_string())?;
+        if !meta.is_file()||meta.file_attributes()&FILE_ATTRIBUTE_REPARSE_POINT!=0
+            ||meta.len()!=0||identity(root)?!=root_id||identity(&file)?.0!=root_id.0{
+            return Err("created object is not a new regular file on the granted volume".into());
+        }
+        // Supplemental handle-based path witness, not a path used to create.
+        let observed=final_path(&file)?;
+        let root_observed=final_path(root)?;
+        if observed.parent()!=Some(root_observed.as_path())||observed.file_name().and_then(|n|n.to_str())!=Some(name){
+            return Err("created object does not match the granted directory".into());
+        }
+        Ok(())
+    })();
+    if let Err(e)=checked{discard(&file);return Err(e);}
+    Ok(file)
+}
+
 #[repr(C)]
 struct RenameHeader { flags:u32,root:HANDLE,length:u32,name:[u16;1] }
 fn rename(file:&File,root:&File,name:&str)->std::io::Result<()>{
@@ -142,27 +220,11 @@ impl HandleOutput {
     // Fixture root only. Production must open and retain directory handle at
     // the actual authorization boundary; path-based creation is not exposed.
     pub(super) fn create(root:&Path)->R<Self>{
-        let directory=OpenOptions::new().read(true).write(true).share_mode(FILE_SHARE_READ|FILE_SHARE_WRITE)
-            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS|FILE_FLAG_OPEN_REPARSE_POINT)
-            .open(root).map_err(|e|e.to_string())?;
-        let meta=directory.metadata().map_err(|e|e.to_string())?;
-        if !meta.is_dir() || meta.file_attributes()&FILE_ATTRIBUTE_REPARSE_POINT!=0{return Err("invalid fixture directory".into());}
-        let root_path=final_path(&directory)?;
+        let directory=directory_handle(root,false)?;
         let mut nonce=[0u8;16];getrandom::fill(&mut nonce).map_err(|e|e.to_string())?;
         let stem=nonce.iter().map(|b|format!("{b:02x}")).collect::<String>();
-        let path=root_path.join(format!(".dkds-handle-{stem}.mp4"));
-        let file=OpenOptions::new().read(true).write(true).create_new(true)
-            // GENERIC_READ | GENERIC_WRITE | DELETE (for handle rename/abort).
-            .access_mode(0xC001_0000).share_mode(0).custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
-            .open(&path).map_err(|e|e.to_string())?;
-        let result=Self{root:directory,inner:Arc::new(Mutex::new(Inner{file,started:Instant::now()})),published:false};
-        {
-            let data=result.inner.lock().map_err(|_|"file lock")?;
-            if final_path(&data.file)?.parent()!=Some(root_path.as_path()){
-                return Err("fixture directory changed".into());
-            }
-        }
-        Ok(result)
+        let file=relative_create(&directory,&format!(".dkds-handle-{stem}.mp4"))?;
+        Ok(Self{root:directory,inner:Arc::new(Mutex::new(Inner{file,started:Instant::now()})),published:false})
     }
     pub(super) fn sink(&self)->R<IMFSinkWriter>{
         let source=stream(self.inner.clone());
@@ -205,6 +267,55 @@ impl Drop for HandleOutput{fn drop(&mut self){if !self.published{if let Ok(data)
 mod tests{
     use super::*;
     use windows::Win32::System::Com::{STATFLAG_NONAME,STGC_DEFAULT};
+
+    #[test]
+    fn selected_directory_relative_create_rejects_collision_and_resists_replacement(){
+        let sandbox=tempfile::tempdir_in(std::env::var_os("RUNNER_TEMP").expect("hosted temp")).unwrap();
+        let selected=sandbox.path().join("selected");
+        let moved=sandbox.path().join("selected-moved");
+        std::fs::create_dir(&selected).unwrap();
+        std::fs::write(selected.join("sentinel.txt"),b"authorized").unwrap();
+        // Production lease uses no FILE_SHARE_DELETE: verify rename refusal.
+        {
+            let retained=directory_handle(&selected,false).unwrap();
+            assert!(std::fs::rename(&selected,&moved).is_err(),"selected lease allowed directory rename");
+            assert!(!moved.exists());
+            assert_eq!(std::fs::read(selected.join("sentinel.txt")).unwrap(),b"authorized");
+            assert!(relative_create(&retained,"../escape.mp4").is_err());
+        }
+        // Synthetic adversarial namespace exercise: deliberately grant delete
+        // sharing here only, to make a replacement possible on this FS.
+        let retained=directory_handle(&selected,true).unwrap();
+        let approved_identity=identity(&retained).unwrap();
+        let replaced=std::fs::rename(&selected,&moved).is_ok();
+        let approved=if replaced{
+            std::fs::create_dir(&selected).unwrap();
+            std::fs::write(selected.join("sentinel.txt"),b"unapproved").unwrap();
+            &moved
+        }else{
+            assert!(!moved.exists());
+            &selected
+        };
+        let name=".dkds-handle-0123456789abcdef0123456789abcdef.mp4";
+        std::fs::write(approved.join(name),b"existing").unwrap();
+        assert!(relative_create(&retained,name).is_err(),"FILE_CREATE replaced an existing name");
+        assert_eq!(std::fs::read(approved.join(name)).unwrap(),b"existing");
+        let fresh=".dkds-handle-fedcba9876543210fedcba9876543210.mp4";
+        let mut opened=relative_create(&retained,fresh).unwrap();
+        assert_eq!(identity(&retained).unwrap(),approved_identity);
+        opened.write_all(b"new-only").unwrap();
+        opened.sync_all().unwrap();
+        assert_eq!(final_path(&opened).unwrap().parent(),Some(final_path(&retained).unwrap().as_path()));
+        if replaced{
+            assert!(!selected.join(fresh).exists());
+            assert_eq!(std::fs::read(selected.join("sentinel.txt")).unwrap(),b"unapproved");
+        }
+        discard(&opened);drop(opened);
+        assert!(!approved.join(fresh).exists());
+        assert_eq!(std::fs::read(approved.join(name)).unwrap(),b"existing");
+        drop(retained);
+        println!("WGC DIRECTORY RELATIVE PROOF PASS: replacement={} noOverwrite=true noEscape=true",replaced);
+    }
     #[test]
     fn bounded_owned_file_stream_cursor_clone_stat_flush_and_cancel(){
         let _apartment=super::super::super::Apartment::start().unwrap();

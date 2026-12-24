@@ -224,3 +224,98 @@ fn run_owned_hwnd_wgc_to_native_mp4_size(fps:u32,worker:Option<(&Apartment,&enco
         println!("WINDOWS OWN HWND WGC NATIVE MP4 30FPS PROOF PASS: captured={accepted} decoded={decoded} dropped={} actualQpcDuration100ns={last} dimensions={}x{} softwareD3D={software} noAudio=true noOverwrite=true",clock.dropped,w,h);
     }
 }
+
+// Actual actor proof: hosted UI fixture stays on this thread while the
+// persistent native recording worker owns all WGC/MF resources.
+#[test]
+fn actual_persistent_native_recording_worker(){
+    use super::worker::{Worker,Command,Reply,FixtureGrant,Phase,Stats};
+    use std::sync::{Arc,atomic::{AtomicBool,Ordering},mpsc::{Receiver,TryRecvError}};
+    fn wait(reply:Receiver<R<Reply>>)->R<Reply>{
+        let deadline=Instant::now()+Duration::from_secs(20);
+        loop{
+            FixtureWindow::pump();
+            match reply.try_recv(){
+                Ok(result)=>return result,
+                Err(TryRecvError::Disconnected)=>return Err("native actor disconnected".into()),
+                Err(TryRecvError::Empty)=>{}
+            }
+            if Instant::now()>=deadline{return Err("native actor reply deadline".into());}
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+    fn paint_for(window:&FixtureWindow,duration:Duration){
+        let began=Instant::now();let mut prior=u128::MAX;
+        while began.elapsed()<duration{
+            let slot=began.elapsed().as_millis()/16;
+            if slot!=prior{prior=slot;let gray=if (slot/8)%2==0 {32+slot%8}else{216+slot%8};window.paint(gray as u32);}
+            FixtureWindow::pump();thread::sleep(Duration::from_millis(5));
+        }
+    }
+    let root=require_hosted_fixture();
+    let output=tempfile::tempdir_in(root).unwrap();
+    let instance=HINSTANCE(unsafe{GetModuleHandleW(windows::core::PCWSTR::null())}.unwrap().0);
+    let class=WNDCLASSW{lpfnWndProc:Some(fixture_proc),hInstance:instance,lpszClassName:w!("DKDS.NativeRecording.Proof"),..Default::default()};
+    assert_ne!(unsafe{RegisterClassW(&class)},0);
+    let target=FixtureWindow::create(instance,&w!("DKDS actor fixture"),40,40,640,360).unwrap();
+    let decoy=FixtureWindow::create(instance,&w!("DKDS actor decoy"),680,40,160,120).unwrap();
+    target.paint(32);decoy.paint(128);FixtureWindow::pump();thread::sleep(Duration::from_millis(200));
+    let grant=Arc::new(AtomicBool::new(true));
+    let worker=Worker::spawn().unwrap();
+    let begin=|fps|Command::Start{grant:FixtureGrant::native_fixture(target.hwnd,grant.clone()).unwrap(),root:output.path().to_owned(),fps};
+    let ask=|command|wait(worker.request(command).unwrap());
+    let started=|reply|match reply{Reply::Started(stats)=>stats,_=>panic!("expected native start")};
+    let finished=|reply|match reply{Reply::Finished(stats,path,frames)=>(stats,path,frames),_=>panic!("expected native finish")};
+    let first=started(ask(begin(15)).unwrap());
+    assert_eq!((first.width,first.height),(640,360));
+    assert!(ask(begin(15)).is_err()); // no second active capture
+    paint_for(&target,Duration::from_secs(5));
+    let (first_stats,first_path,first_frames)=finished(ask(Command::Stop(first.id)).unwrap());
+    assert_eq!(first_stats.accepted,first_frames);assert!(first_frames>=60);
+    let first_bytes=fs::read(&first_path).unwrap();
+    let second=started(ask(begin(30)).unwrap());
+    assert_ne!(first.id,second.id);assert_eq!(first.thread,second.thread);
+    assert!(ask(Command::Cancel(first.id)).is_err()); // stale action never affects successor
+    paint_for(&target,Duration::from_millis(5200));
+    let (second_stats,second_path,second_frames)=finished(ask(Command::Stop(second.id)).unwrap());
+    assert_eq!(second_stats.accepted,second_frames);assert!(second_frames>=130);
+    assert_eq!(first_bytes,fs::read(&first_path).unwrap());
+    assert_ne!(first_path,second_path);assert_eq!(fs::read_dir(output.path()).unwrap().count(),2);
+    // Exercise pause/resume and cancel on genuine samples without publishing.
+    let third=started(ask(begin(15)).unwrap());
+    paint_for(&target,Duration::from_secs(1));
+    let paused=match ask(Command::Pause(third.id)).unwrap(){Reply::Active(s)=>s,_=>panic!("expected pause ack")};
+    assert_eq!(paused.phase,Phase::Paused);assert!(paused.accepted>=5);
+    paint_for(&target,Duration::from_millis(600));
+    let still=match ask(Command::Status).unwrap(){Reply::Active(s)=>s,_=>panic!("expected paused status")};
+    assert_eq!(paused,still); // no frame acquisition/readback while paused
+    let resumed=match ask(Command::Resume(third.id)).unwrap(){Reply::Active(s)=>s,_=>panic!("expected resume")};
+    assert_eq!(resumed.phase,Phase::Recording);
+    paint_for(&target,Duration::from_secs(1));
+    let after=match ask(Command::Status).unwrap(){Reply::Active(s)=>s,_=>panic!("expected recording status")};
+    assert!(after.accepted>paused.accepted);
+    assert!(matches!(ask(Command::Cancel(third.id)).unwrap(),Reply::Cancelled(id) if id==third.id));
+    assert_eq!(fs::read_dir(output.path()).unwrap().count(),2);
+    // Revocation while recording aborts the active private output, preserves both commits.
+    let fourth=started(ask(begin(15)).unwrap());
+    paint_for(&target,Duration::from_millis(600));
+    grant.store(false,Ordering::Release);paint_for(&target,Duration::from_millis(100));
+    match ask(Command::Status).unwrap(){Reply::Failed(id,reason)=>{assert_eq!(id,fourth.id);assert!(reason.contains("revoked"));},_=>panic!("expected revocation failure")}
+    assert_eq!(fs::read_dir(output.path()).unwrap().count(),2);
+    assert!(matches!(ask(Command::Shutdown).unwrap(),Reply::Shutdown));
+    worker.join_after_shutdown().unwrap();
+    // Decode in a separate apartment after the recording worker has exited.
+    let _apartment=Apartment::start().unwrap();let _mf=encoder::Mf::start().unwrap();
+    fn verify(stats:&Stats,path:&std::path::Path,written:u32,floor:i64)->(i64,i64){
+        let (decoded,min,max,last)=encoder::decode_luma(path,stats.width,stats.height).unwrap();
+        assert_eq!(decoded,written);assert!(min<65&&max>180&&last>20_000_000);
+        let actual=(i64::from(written)-1)*frames::TICKS_PER_SECOND*1000/stats.last_qpc;
+        let decoded_rate=(i64::from(decoded)-1)*frames::TICKS_PER_SECOND*1000/last;
+        assert!(actual>=floor&&decoded_rate>=floor,"insufficient actor real frames: {actual}/{decoded_rate}");
+        (actual,decoded_rate)
+    }
+    let (a,ad)=verify(&first_stats,&first_path,first_frames,12_000);
+    let (b,bd)=verify(&second_stats,&second_path,second_frames,27_000);
+    assert_eq!(first_bytes,fs::read(&first_path).unwrap());
+    println!("WINDOWS OWN HWND WGC PERSISTENT WORKER PROOF PASS: thread={} first={first_frames} firstCaptureMilliFps={a} firstDecodeMilliFps={ad} second={second_frames} secondCaptureMilliFps={b} secondDecodeMilliFps={bd} pause=true cancel=true revoke=true noAudio=true noOverwrite=true",first_stats.thread);
+}
