@@ -131,6 +131,38 @@ fn directory_handle(root:&Path,share_delete:bool)->R<File>{
     }
     Ok(directory)
 }
+// Decode proof output only. Media Foundation URL handling rejects the Win32
+// verbatim local path returned by GetFinalPathNameByHandleW. Keep an actual
+// read-only witness open, permit only a canonical local drive prefix, and
+// independently prove that the conventional spelling reaches the same file.
+#[cfg(test)]
+pub(super) fn decoder_local_path(path:&Path)->R<(PathBuf,File)>{
+    use std::path::{Component,Prefix};
+    if !path.is_absolute()||!matches!(path.components().next(),Some(Component::Prefix(p)) if matches!(p.kind(),Prefix::Disk(_)|Prefix::VerbatimDisk(_))){
+        return Err("decoder fixture path must be absolute and drive-local".into());
+    }
+    let open=|p:&Path| OpenOptions::new().read(true)
+        .share_mode(FILE_SHARE_READ).custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(p).map_err(|e|format!("decoder fixture open: {e}"));
+    let witness=open(path)?;
+    let meta=witness.metadata().map_err(|e|e.to_string())?;
+    if !meta.is_file()||meta.file_attributes()&FILE_ATTRIBUTE_REPARSE_POINT!=0{
+        return Err("decoder fixture must be a regular local file".into());
+    }
+    let canonical=final_path(&witness)?;
+    let wide:Vec<u16>=canonical.as_os_str().encode_wide().collect();
+    let prefix:Vec<u16>=r"\\?\".encode_utf16().collect();
+    if !wide.starts_with(&prefix)||wide.len()<8||wide[5]!=58||wide[6]!=92
+        ||!(65..=90).contains(&wide[4])&&!(97..=122).contains(&wide[4]){
+        return Err("decoder fixture is not an extended local drive path".into());
+    }
+    let ordinary=PathBuf::from(OsString::from_wide(&wide[4..]));
+    let check=open(&ordinary)?;
+    if identity(&witness)?!=identity(&check)?{
+        return Err("decoder conventional path differs from published file identity".into());
+    }
+    Ok((ordinary,witness))
+}
 fn identity(file:&File)->R<(u32,u32,u32)>{
     let mut info:BY_HANDLE_FILE_INFORMATION=unsafe{std::mem::zeroed()};
     if unsafe{GetFileInformationByHandle(handle(file),&mut info)}==0{
