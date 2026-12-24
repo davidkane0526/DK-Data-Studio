@@ -4,7 +4,8 @@ const fs=require('node:fs'),path=require('node:path'),{randomUUID,createHash}=re
 const {spawn,spawnSync}=require('node:child_process'),readline=require('node:readline');
 const assert=require('node:assert/strict');
 if(process.platform!=='win32'||process.env.GITHUB_ACTIONS!=='true'||process.env.RUNNER_ENVIRONMENT!=='github-hosted'||!process.env.RUNNER_TEMP)throw Error('Hosted Windows only.');
-const root=path.join(process.env.RUNNER_TEMP,'dkds-route-proof-'+randomUUID().replaceAll('-',''));
+// Reuse the exact confined root convention required by the shared native ZIP picker.
+const root=path.join(process.env.RUNNER_TEMP,'dkds-hot-proof-'+randomUUID().replaceAll('-',''));
 const qa=path.join(root,'native-zip-fixture'),profile=path.join(root,'webview');
 fs.mkdirSync(qa,{recursive:true});
 const read=rel=>fs.readFileSync(rel,'utf8').replaceAll('\r\n','\n');
