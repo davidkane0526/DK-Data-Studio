@@ -19,6 +19,7 @@
           <section class="dkai-section"><div class="dkai-section-title">MCP Server</div><div class="dkai-line"><input id="dkaiMcpToken" type="password" class="dkai-row-grow" autocomplete="off" aria-label="访问 Token" placeholder="访问 Token（任意非空）"><div class="dkai-actions dkds-toolbar"><button id="dkaiMcpStart" class="primary">启动 MCP</button><button id="dkaiMcpStop">停止</button><button id="dkaiMcpCopy" data-dkds-native-copy="clipboard">复制地址</button><span id="dkaiMcpState" class="dkai-mcp-state dkai-statusline dkds-chip quiet" title="检查中…">检查中…</span></div></div>
             ${ctx.modules.require('agentSettings').privateMcpMarkup}
             <div id="dkaiGrant" class="dkai-section hidden"><div id="dkaiGrantTitle" class="dkai-section-title">测量授权</div><div class="dkai-line"><label class="dkai-inline-field" for="dkaiGrantRuns">次数<select id="dkaiGrantRuns"></select></label><label class="dkai-inline-field" for="dkaiGrantMinutes">分钟<select id="dkaiGrantMinutes"></select></label><div class="dkai-actions dkds-toolbar"><button id="dkaiGrantStart" class="primary">授权</button><button id="dkaiGrantStop">结束授权</button><span id="dkaiGrantState" class="dkai-statusline dkds-chip quiet" title="未授权">未授权</span></div></div></div></section>
+          <div id="dkaiPairedStatusSlot"></div>
         </div>
       </div>`});
     dom.append(dom.query('body'),settingsOverlay);
@@ -62,7 +63,7 @@ ${docModule.panel}
     function presetById(id){return presets.find(row=>row.id===id)||presets[0];}
     function fillPreset(id,{overwrite=true}={}){const row=presetById(id);if(!row)return;if(overwrite||!$('#dkaiEndpoint').value)$('#dkaiEndpoint').value=row.endpoint||'';if(overwrite||!$('#dkaiModel').value)$('#dkaiModel').value=row.models?.[0]||'';}
     const {load:loadAiSettings,save:saveAiSettings,refreshPrivateMcp}=ctx.modules.require('agentSettings').mount({
-      $,dom,setText,setBusy,connectivity,presetById,fillPreset,targetChanged:()=>documents.targetChanged(),refreshMcp,refreshAiStatus,copyText:text=>ctx.io.clipboard.writeText(text),
+      $,dom,setText,setBusy,connectivity,presetById,fillPreset,targetChanged:()=>documents.targetChanged(),refreshMcp,refreshAiStatus,runHot:body=>hot.run(body),copyText:text=>ctx.io.clipboard.writeText(text),
       resetHealth:()=>{aiHealth='idle';aiPhase='idle';}
     });
     const mcpPresentation=ctx.modules.require('agentSettings').mcpPresentation;
@@ -106,7 +107,7 @@ ${docModule.panel}
       aiStatus.update({label,title,state,icon:'✦'});$('#dkaiChatDot')?.classList.remove('ready','busy','error');if(state==='starting'||state==='waiting')$('#dkaiChatDot')?.classList.add('busy');else if(state==='error')$('#dkaiChatDot')?.classList.add('error');else if(configured||state==='done')$('#dkaiChatDot')?.classList.add('ready');return {configured,state};
     });}
     let settingsBaseline=null,settingsTouched=false;
-    const settingsDraft=()=>['dkaiPreset','dkaiModel','dkaiEndpoint','dkaiKey','dkaiAccess','dkaiMcpToken','dkaiMcpPrivateUrl','dkaiPeerCard','dkaiPeerTarget','dkaiPeerPort'].map(id=>String($('#'+id)?.value||''));
+    const settingsDraft=()=>['dkaiPreset','dkaiModel','dkaiEndpoint','dkaiKey','dkaiAccess','dkaiMcpToken','dkaiMcpPrivateUrl'].map(id=>String($('#'+id)?.value||''));
     function openSettings(){if(hot.blocked())return;settingsTouched=true;show(settingsOverlay);dom.frame(()=>settingsMove.clamp({persist:false}));void hot.run(async()=>{await loadAiSettings();settingsBaseline=settingsDraft();}).catch(err=>ctx.status.set(`AI 设置读取失败：${err.message}`));}
     function closeSettings(){hide(settingsOverlay);}
     dom.on($('#dkaiSettingsClose'),'click',closeSettings);dom.on(settingsOverlay,'click',event=>{if(event.target===settingsOverlay)closeSettings();});
