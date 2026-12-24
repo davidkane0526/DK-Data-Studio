@@ -6,7 +6,7 @@ use std::{ffi::{c_void,OsString},fs::{File,OpenOptions},io::{Read,Seek,SeekFrom,
     path::{Path,PathBuf},sync::{Arc,Mutex},time::{Duration,Instant}};
 use windows::core::{implement,Error,HRESULT,Ref,Result as WinResult,PCWSTR,PWSTR};
 use windows::Win32::{
-    Foundation::{HANDLE as WinHandle,UNICODE_STRING},
+    Foundation::{HANDLE as WinHandle,UNICODE_STRING,OBJECT_ATTRIBUTE_FLAGS},
     Storage::FileSystem::{FILE_ACCESS_RIGHTS,FILE_FLAGS_AND_ATTRIBUTES,FILE_SHARE_MODE},
     System::IO::IO_STATUS_BLOCK,
     System::Com::{ISequentialStream_Impl,IStream,IStream_Impl,LOCKTYPE,STATFLAG,STATSTG,STGC,
@@ -14,7 +14,7 @@ use windows::Win32::{
     Media::MediaFoundation::{IMFSinkWriter,IMFAttributes,MFCreateMFByteStreamOnStream,
         MFCreateAttributes,MFCreateSinkWriterFromURL,MF_TRANSCODE_CONTAINERTYPE,MFTranscodeContainerType_MPEG4},
 };
-use windows::Wdk::{Foundation::{OBJECT_ATTRIBUTES,OBJECT_ATTRIBUTE_FLAGS},Storage::FileSystem::{
+use windows::Wdk::{Foundation::OBJECT_ATTRIBUTES,Storage::FileSystem::{
     NtCreateFile,NTCREATEFILE_CREATE_DISPOSITION,NTCREATEFILE_CREATE_OPTIONS,
 }};
 use windows_sys::Win32::{Foundation::{ERROR_ALREADY_EXISTS,ERROR_FILE_EXISTS,HANDLE},
@@ -210,7 +210,7 @@ fn rename(file:&File,root:&File,name:&str)->std::io::Result<()>{
     Err(std::io::Error::last_os_error())
 }
 fn discard(file:&File){
-    let disposition=FILE_DISPOSITION_INFO{DeleteFile:1};
+    let disposition=FILE_DISPOSITION_INFO{DeleteFile:true};
     // Only an owned handle, never pathname-based deletion.
     unsafe{SetFileInformationByHandle(handle(file),FileDispositionInfo,
         (&disposition as *const FILE_DISPOSITION_INFO).cast(),std::mem::size_of::<FILE_DISPOSITION_INFO>() as u32);}
