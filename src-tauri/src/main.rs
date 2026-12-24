@@ -51,6 +51,7 @@ mod preview_update_payload;
 mod main_window_chrome;
 mod appearance_ipc;
 mod interface_layout_ipc;
+mod runtime_native_memory;
 mod startup_trace;
 #[cfg(windows)]
 mod initial_geometry;
@@ -676,7 +677,7 @@ fn main() {
         .plugin(tauri_plugin_clipboard_manager::init())
         .invoke_handler(tauri::generate_handler![
             confirm::confirm_dialog, appearance_ipc::appearance_get, appearance_ipc::appearance_set,
-            interface_layout_ipc::interface_layout_request, interface_layout_ipc::interface_layout_next, interface_layout_ipc::interface_layout_ack,
+            runtime_native_memory::runtime_native_memory, interface_layout_ipc::interface_layout_request, interface_layout_ipc::interface_layout_next, interface_layout_ipc::interface_layout_ack,
             lan_web_ipc::lan_web_service, preview_update::preview_update_status, preview_update::preview_update_download, preview_update::preview_update_request_install,
             ui_hot_ipc::ui_hot_status, ui_hot_ipc::ui_hot_check, ui_hot_ipc::ui_hot_css,
             diagnostics::diagnostics_save_report, diagnostics::diagnostics_open_folder,

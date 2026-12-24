@@ -421,11 +421,18 @@ async function initializePluginArchitecture(mark,candidate=null){
   const tauriPreview=window.DKDSPlatform?.isTauriPreview?.()===true;
   const getLanWebStatus=()=>state.lanWebStatusState||(window.DKDSTauriLanWebHost||window.electronAPI)?.lanWebGetStatus?.();
   async function getRuntimeStatus(){
-    const status=await window.electronAPI?.getRuntimeStatus?.();
+    let status;
+    try{status=await window.electronAPI?.getRuntimeStatus?.();}catch(error){if(!tauriPreview)throw error;}
     if(!tauriPreview)return status;
-    // WebView JS heap is not application process memory.
+    // Never combine WebView JS heap with physical process counters.
     const {jsHeapUsedBytes=0,jsHeapLimitBytes=0}=status?.memory||{};
-    return {runtime:'tauri',preview:true,platform:status?.platform||'',processCount:null,
+    try{
+      const native=await window.__TAURI__?.core?.invoke?.('runtime_native_memory');
+      if(native?.memoryScope==='host-only'&&native.processCount===1&&native.components?.length===1&&
+        Number(native.memory?.privateBytes)>0&&Number(native.memory?.workingSetBytes)>0)
+        return {...native,preview:true,platform:status?.platform||'',memory:{...native.memory,jsHeapUsedBytes,jsHeapLimitBytes}};
+    }catch{/* Native counters absent; retain explicitly labelled JS heap only. */}
+    return {runtime:'tauri',preview:true,platform:status?.platform||'',memoryScope:'js-only',processCount:null,
       memory:{jsHeapUsedBytes,jsHeapLimitBytes},
       components:jsHeapUsedBytes>0?[{id:'tauri:webview',type:'renderer',label:'WebView JS 堆',jsHeapUsedBytes}]:[]};
   }
