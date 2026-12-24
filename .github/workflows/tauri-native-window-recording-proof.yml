@@ -70,3 +70,16 @@ jobs:
           $repeat30 = @($repeat | Where-Object { $_.Contains($marker30, [StringComparison]::Ordinal) })
           $repeatPattern = '^' + [regex]::Escape($repeatMarker) + ' pid=[0-9]+ tid=[0-9]+ sessions=2\z'
           if ($repeatIdentities.Count -ne 1 -or $repeatMarkers.Count -ne 1 -or $repeatMarkers[0] -cnotmatch $repeatPattern -or $repeat15.Count -ne 1 -or $repeat15[0] -cnotmatch $pattern -or $repeat30.Count -ne 1 -or $repeat30[0] -cnotmatch $pattern30) { throw 'Exact repeated native recording proof markers missing.' }
+      - name: Exact 1280x720 owned synthetic HWND 30fps proof
+        shell: pwsh
+        run: |
+          $hd = @(& cargo +stable test --locked --release --manifest-path src-tauri/Cargo.toml --features native-window-recording-proof,top-ci,preview-updater,native-project-sharing native_window_recording::proof::actual_owned_hwnd_wgc_to_native_mp4_hd_30fps -- --exact --nocapture --test-threads=1)
+          $hdExit = $LASTEXITCODE
+          $hd | Write-Host
+          if ($hdExit -ne 0 -or @($hd | Where-Object { $_.StartsWith('test result: ok. 1 passed; 0 failed;', [StringComparison]::Ordinal) }).Count -ne 1) { throw "Native 1280x720 30fps proof failed: $hdExit" }
+          $hdIdentity = 'test native_window_recording::proof::actual_owned_hwnd_wgc_to_native_mp4_hd_30fps ... '
+          $hdMarker = 'WINDOWS OWN HWND WGC NATIVE MP4 HD 30FPS PROOF PASS:'
+          $hdMarkers = @($hd | Where-Object { $_.Contains($hdMarker, [StringComparison]::Ordinal) })
+          $hdIdentities = @($hd | Where-Object { $_.StartsWith($hdIdentity, [StringComparison]::Ordinal) })
+          $hdPattern = '^(?:' + [regex]::Escape($hdIdentity) + ')?' + [regex]::Escape($hdMarker) + ' captured=[0-9]+ decoded=[0-9]+ dropped=[0-9]+ actualQpcDuration100ns=[0-9]+ dimensions=1280x720 softwareD3D=(?:true|false) noAudio=true noOverwrite=true\z'
+          if ($hdMarkers.Count -ne 1 -or $hdIdentities.Count -ne 1 -or $hdMarkers[0] -cnotmatch $hdPattern) { throw 'Exact positive 1280x720 30fps native recording proof marker missing.' }

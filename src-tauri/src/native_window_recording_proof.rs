@@ -54,6 +54,10 @@ fn actual_owned_hwnd_wgc_to_native_mp4(){ run_owned_hwnd_wgc_to_native_mp4(15,No
 #[test]
 fn actual_owned_hwnd_wgc_to_native_mp4_30fps(){ run_owned_hwnd_wgc_to_native_mp4(30,None); }
 #[test]
+fn actual_owned_hwnd_wgc_to_native_mp4_hd_30fps(){
+    run_owned_hwnd_wgc_to_native_mp4_size(30,None,1280,720);
+}
+#[test]
 fn actual_owned_hwnd_wgc_repeated_same_thread(){
     let pid=std::process::id();
     let tid=unsafe{windows::Win32::System::Threading::GetCurrentThreadId()};
@@ -74,6 +78,11 @@ fn actual_owned_hwnd_wgc_repeated_same_thread(){
     println!("WINDOWS OWN HWND WGC REPEATED SESSION PROOF PASS: pid={pid} tid={tid} sessions=2");
 }
 fn run_owned_hwnd_wgc_to_native_mp4(fps:u32,worker:Option<(&Apartment,&encoder::Mf)>){
+    run_owned_hwnd_wgc_to_native_mp4_size(fps,worker,640,360);
+}
+fn run_owned_hwnd_wgc_to_native_mp4_size(fps:u32,worker:Option<(&Apartment,&encoder::Mf)>,width:i32,height:i32){
+    assert!((width,height)==(640,360)||((width,height)==(1280,720)&&fps==30));
+    let hd=(width,height)==(1280,720);
     let tid=unsafe{windows::Win32::System::Threading::GetCurrentThreadId()};
     let phase_log=|name:&str|println!("WGC OWN HWND LIFECYCLE: requestedFps={fps} pid={} tid={tid} phase={name}",std::process::id());
     phase_log("entry");
@@ -91,15 +100,19 @@ fn run_owned_hwnd_wgc_to_native_mp4(fps:u32,worker:Option<(&Apartment,&encoder::
     static REGISTER:std::sync::Once=std::sync::Once::new();
     REGISTER.call_once(||assert_ne!(unsafe{RegisterClassW(&class)},0));
     phase_log("before-window-create");
-    let main=FixtureWindow::create(instance,&w!("DKDS synthetic recording target"),40,40,640,360).unwrap();
+    let (x,y)=if hd{(0,0)}else{(40,40)};
+    let main=FixtureWindow::create(instance,&w!("DKDS synthetic recording target"),x,y,width,height).unwrap();
     // A differently painted companion remains visible (may be partially
     // occluded); never give its handle to the capture interface.
-    let decoy=FixtureWindow::create(instance,&w!("DKDS synthetic non-target"),680,40,160,120).unwrap();
+    // The HD decoy overlaps only the outer corner rather than requiring a wider screen.
+    let (decoy_x,decoy_y)=if hd{(0,0)}else{(680,40)};
+    let decoy=FixtureWindow::create(instance,&w!("DKDS synthetic non-target"),decoy_x,decoy_y,160,120).unwrap();
     main.paint(32);decoy.paint(128);FixtureWindow::pump();thread::sleep(Duration::from_millis(200));
     phase_log("before-wgc-start");
     let capture=Capture::start(OwnedTarget{hwnd:main.hwnd}).unwrap();
     phase_log("after-wgc-start");
     let w=capture.size.Width as usize;let h=capture.size.Height as usize;
+    assert_eq!((w,h),(width as usize,height as usize),"native WGC did not provide the exact requested fixture size");
     let mut clock=frames::FrameClock::new(fps).unwrap();
     let mut writer=encoder::Encoder::new(output.path(),w,h,fps,clock.period()).unwrap();
     phase_log("before-frame-loop");
@@ -184,7 +197,9 @@ fn run_owned_hwnd_wgc_to_native_mp4(fps:u32,worker:Option<(&Apartment,&encoder::
     }else{phase_log("session-released-worker-runtime-retained");}
     println!("WGC OWN HWND PHASE TIMING: wallMs={} polls={polls} pollUs={} reads={reads} readConvertUs={} accepted={accepted} encoderPushUs={} requestedFps={fps}",elapsed.as_millis(),poll_time.as_micros(),read_time.as_micros(),encode_time.as_micros());
     println!("WGC OWN HWND QPC COVERAGE: requestedFps={fps} sourceOffers={offers} sourceSpan100ns={source_span} acceptedSpan100ns={last_accepted} captureMilliFps={captured_millifps} decodedMilliFps={decoded_millifps}");
-    if fps==15{
+    if hd{
+        println!("WINDOWS OWN HWND WGC NATIVE MP4 HD 30FPS PROOF PASS: captured={accepted} decoded={decoded} dropped={} actualQpcDuration100ns={last} dimensions={}x{} softwareD3D={software} noAudio=true noOverwrite=true",clock.dropped,w,h);
+    }else if fps==15{
         println!("WINDOWS OWN HWND WGC NATIVE MP4 PROOF PASS: captured={accepted} decoded={decoded} dropped={} actualQpcDuration100ns={last} dimensions={}x{} softwareD3D={software} noAudio=true noOverwrite=true",clock.dropped,w,h);
     }else{
         println!("WINDOWS OWN HWND WGC NATIVE MP4 30FPS PROOF PASS: captured={accepted} decoded={decoded} dropped={} actualQpcDuration100ns={last} dimensions={}x{} softwareD3D={software} noAudio=true noOverwrite=true",clock.dropped,w,h);
