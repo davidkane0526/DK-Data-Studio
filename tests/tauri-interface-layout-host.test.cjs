@@ -96,7 +96,7 @@ test('native invalid profile validation precedes any projection and Rows never w
   assert.doesNotMatch(request.slice(locked,request.indexOf('    if action==Action::Project {',locked)),/alive\(|set_zoom\(/);
   const configure=native.slice(native.indexOf('pub async fn configure_child'),native.indexOf('pub async fn interface_layout_request'));
   assert(configure.indexOf('state.serial.lock().await')<configure.indexOf('let scale={'));
-  const drop=configure.indexOf('rows.active.ui_scale\n    };'),zoom=configure.indexOf('window.set_zoom(scale)');
+  const drop=configure.search(/rows\.active\.ui_scale\s*};/),zoom=configure.indexOf('window.set_zoom(scale)');
   assert(drop>=0&&zoom>drop);
   assert.match(read('src-tauri/src/activity_windows.rs'),/interface_layout_ipc::configure_child\(&child\)\.await/);
 });
