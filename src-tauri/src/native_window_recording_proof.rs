@@ -151,7 +151,15 @@ fn run_owned_hwnd_wgc_to_native_mp4_size(fps:u32,worker:Option<(&Apartment,&enco
             let is_low=points.iter().all(|v|(35..=60).contains(v));
             let is_high=points.iter().all(|v|(185..=220).contains(v));
             if !is_low&&!is_high{
-                if accepted>0{panic!("non-fixture pixels detected; abort without output");}
+                if accepted>0{
+                    // Capture may observe a paint/compositor transition, or
+                    // unrelated pixels. Until the values are known, neither
+                    // case is accepted. Log only this synthetic fixture's
+                    // three luma samples, never image data.
+                    let painted_gray=if (last_paint/8)%2==0 {32+last_paint%8} else {216+last_paint%8};
+                    eprintln!("WGC FIXTURE LUMA MISMATCH: dimensions={w}x{h} elapsedMs={} requestedFps={fps} paintSlot={last_paint} paintGray={painted_gray} accepted={accepted} reads={reads} qpc={stamp} centerQuarterThreeQuarter={points:?}",began.elapsed().as_millis());
+                    panic!("non-fixture pixels detected; abort without output");
+                }
                 thread::sleep(Duration::from_millis(5));continue;
             }
             first_offer.get_or_insert(stamp);last_offer=Some(stamp);
