@@ -17,10 +17,10 @@ const EXPECTED_NON_MIGRATING_BLOBS=Object.freeze({
   "connectivity-center/agent-message.js":"bffc6993f17b7974dd362f234223756521a78bf6",
   "connectivity-center/interactive-tcp.js":"f26c19fb6da40b7e86771f69fef44aaabd7bdb6d",
   "connectivity-center/interactive-tcp-panel.js":"6c2c271eba48b2d392cfdcb939769f864936d849",
-  // Agent composer: only its options scroll cap follows the pre-existing public viewport recipe.
-  "connectivity-center/plugin.css":"7e48c0cc77aff4b0476854a149f3e019b88304bd",
-  // An idle local MCP server no longer defers a plugin hot update; no style change.
-  "connectivity-center/plugin.js":"847b4ae69fdddd2dd3321b535d64206d3b8f9f35",
+  // Agent composer: reviewed compact collapsed disclosure; expanded options and scroll cap remain unchanged.
+  "connectivity-center/plugin.css":"66743f521a53664f8602f1611a8228677ba5a84f",
+  // Reviewed idle MCP admission and concise composer placeholder; all other plugin bytes stay frozen.
+  "connectivity-center/plugin.js":"3529fe36d5e6b816618ea86ea493fcf4538f9dac",
   "connectivity-center/plugin.json":"d29a185bbf9372be4cbc24ce5b918c1877130007",
   "flexible-import/plugin.js":"3e89a008e5ae2c51efc5e87194e8a0687fe7a84d",
   "flexible-import/plugin.json":"9a11d05290c87d9cfa66b4d631bb1691f9e3a166",
