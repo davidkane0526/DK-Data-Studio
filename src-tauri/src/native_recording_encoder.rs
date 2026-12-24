@@ -170,3 +170,73 @@ pub(super) fn decode_luma(path:&Path,width:usize,height:usize)->R<(u32,u8,u8,i64
         Err("decoder frame bound reached before EOF".into())
     }
 }
+
+// Test-only physical pixel samples for non-macroblock-aligned MP4 output.
+// SourceReader's decoded surface may have a different stride from the
+// visible frame size. Never index aligned storage as if the stride were
+// the width. Every sampled pointer is bounded against the read-only lock.
+#[cfg(test)]
+pub(super) fn decode_luma_samples(path:&Path,width:usize,height:usize,points:&[(usize,usize)])->R<(u32,Vec<(u8,u8)>,i64)>{
+    use windows::core::Interface;
+    let packed=frame_bytes(width,height)?;
+    if points.is_empty()||points.len()>16||points.iter().any(|&(x,y)|x>=width||y>=height){return Err("invalid proof sample points".into());}
+    let (local_path,_identity_witness)=handle_stream::decoder_local_path(path)?;
+    let name=wide(&local_path);unsafe{
+        let reader=MFCreateSourceReaderFromURL(PCWSTR(name.as_ptr()),None::<&IMFAttributes>).map_err(err)?;
+        let stream=MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32;
+        if reader.GetNativeMediaType(MF_SOURCE_READER_FIRST_AUDIO_STREAM.0 as u32,0).is_ok(){return Err("unexpected audio track".into());}
+        let native=reader.GetNativeMediaType(stream,0).map_err(err)?;
+        if native.GetGUID(&MF_MT_SUBTYPE).map_err(err)?!=MFVideoFormat_H264{return Err("not H264".into());}
+        let decoded=MFCreateMediaType().map_err(err)?;
+        decoded.SetGUID(&MF_MT_MAJOR_TYPE,&MFMediaType_Video).map_err(err)?;
+        decoded.SetGUID(&MF_MT_SUBTYPE,&MFVideoFormat_NV12).map_err(err)?;
+        reader.SetCurrentMediaType(stream,None,&decoded).map_err(err)?;
+        let current=reader.GetCurrentMediaType(stream).map_err(err)?;
+        if current.GetUINT64(&MF_MT_FRAME_SIZE).map_err(err)?!=(((width as u64)<<32)|(height as u64)){return Err("decoded size differs".into());}
+        let stride=current.GetUINT32(&MF_MT_DEFAULT_STRIDE).ok().map(|n|n as i32);
+        let(mut count,mut last)=(0u32,-1i64);
+        let mut extrema=vec![(255u8,0u8);points.len()];
+        for _ in 0..600 {
+            let(mut flags,mut stamp,mut sample)=(0u32,0i64,None);
+            reader.ReadSample(stream,0,None,Some(&mut flags),Some(&mut stamp),Some(&mut sample)).map_err(err)?;
+            if flags&(MF_SOURCE_READERF_ENDOFSTREAM.0 as u32)!=0{return Ok((count,extrema,last));}
+            if let Some(sample)=sample{
+                if stamp<=last{return Err("decoded timestamps not increasing".into());}
+                last=stamp;
+                let buffer=sample.ConvertToContiguousBuffer().map_err(err)?;
+                let read=|base:*mut u8,first:*mut u8,pitch:i64,length:usize|->R<Vec<u8>>{
+                    if base.is_null()||first.is_null()||pitch.unsigned_abs()<(width as u64){return Err("invalid decoded stride".into());}
+                    let start=first as usize as i128-base as usize as i128;
+                    let end=base as usize as i128+length as i128;
+                    if end>usize::MAX as i128{return Err("decoded buffer address overflow".into());}
+                    points.iter().map(|&(x,y)|{
+                        let offset=start+(y as i128)*(pitch as i128)+x as i128;
+                        if offset<0||offset>=length as i128{return Err("decoded sample outside read lock".into());}
+                        Ok(*base.add(offset as usize))
+                    }).collect()
+                };
+                let pixels=if let Ok(surface)=buffer.cast::<IMF2DBuffer2>(){
+                    let(mut first,mut pitch,mut base,mut length)=(ptr::null_mut(),0i32,ptr::null_mut(),0u32);
+                    surface.Lock2DSize(MF2DBuffer_LockFlags_Read,&mut first,&mut pitch,&mut base,&mut length).map_err(err)?;
+                    let result=read(base,first,i64::from(pitch),length as usize);
+                    surface.Unlock2D().map_err(err)?;
+                    result?
+                }else{
+                    // IMFMediaBuffer::Lock returns linear storage. The
+                    // exact packed NV12 length attests width stride; if
+                    // padded, require the decoded type's explicit stride.
+                    let(mut data,mut length)=(ptr::null_mut(),0u32);
+                    buffer.Lock(&mut data,None,Some(&mut length)).map_err(err)?;
+                    let result=if length as usize==packed{read(data,data,width as i64,length as usize)}
+                        else if let Some(s)=stride.filter(|s|*s>0&&(*s as usize)>=width){read(data,data,i64::from(s),length as usize)}
+                        else{Err("unattested decoded linear stride".into())};
+                    buffer.Unlock().map_err(err)?;
+                    result?
+                };
+                for (limits,value) in extrema.iter_mut().zip(pixels){limits.0=limits.0.min(value);limits.1=limits.1.max(value);}
+                count+=1;
+            }
+        }
+        Err("decoder frame bound reached before EOF".into())
+    }
+}

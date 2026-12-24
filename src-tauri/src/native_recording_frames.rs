@@ -8,37 +8,60 @@ pub(super) fn frame_bytes(width: usize, height: usize) -> Result<usize, String> 
     if width%2!=0 || height%2!=0 {return Err("NV12 requires even dimensions".into());}
     Ok(pixels+pixels/2)
 }
+// Physical WGC item geometry can be odd. NV12 and MP4 must be even.
+// Pad only the final row/column, never resize or crop the sampled window.
+// Validate the encoded size (including padding) against the same bound.
+pub(super) fn encoded_dimensions(width:usize,height:usize)->Result<(usize,usize),String>{
+    if width==0||height==0{return Err("invalid recording source size".into());}
+    let w=width.checked_add(width%2).ok_or("invalid width")?;
+    let h=height.checked_add(height%2).ok_or("invalid height")?;
+    frame_bytes(w,h)?;
+    Ok((w,h))
+}
 // BGRA staging rows may include D3D pitch padding. Copy only their visible
-// pixels into a single, bounded NV12 image. BT.601 limited-range SDR.
-pub(super) fn bgra_to_nv12(source:&[u8], pitch:usize, width:usize, height:usize,
-                          target:&mut [u8])->Result<(),String> {
-    let length=frame_bytes(width,height)?;
+// physical pixels to one bounded NV12 image, replicating the final edge
+// when the source is odd. BT.601 limited-range SDR.
+pub(super) fn bgra_to_nv12(source:&[u8],pitch:usize,width:usize,height:usize,
+                          target:&mut [u8])->Result<(),String>{
+    let (out_w,out_h)=encoded_dimensions(width,height)?;
+    let length=frame_bytes(out_w,out_h)?;
     let row=width.checked_mul(4).ok_or("invalid width")?;
     let required=pitch.checked_mul(height-1).and_then(|n|n.checked_add(row))
         .ok_or("invalid source stride")?;
     if pitch<row || source.len()<required || target.len()!=length {
         return Err("invalid recording surface layout".into());
     }
+    // Keep the fast even-size conversion path free of per-pixel clamps.
+    if width==out_w&&height==out_h{
+        convert::<false>(source,pitch,width,height,out_w,out_h,target);
+    }else{
+        convert::<true>(source,pitch,width,height,out_w,out_h,target);
+    }
+    Ok(())
+}
+fn convert<const PAD:bool>(source:&[u8],pitch:usize,width:usize,height:usize,
+    out_w:usize,out_h:usize,target:&mut [u8]){
     let clamp=|value:i32|value.clamp(0,255) as u8;
     let yuv=|r:i32,g:i32,b:i32|(
         clamp(((66*r+129*g+25*b+128)>>8)+16),
         clamp(((-38*r-74*g+112*b+128)>>8)+128),
         clamp(((112*r-94*g-18*b+128)>>8)+128));
-    for y in (0..height).step_by(2) {
-        for x in (0..width).step_by(2) {
+    for y in (0..out_h).step_by(2) {
+        for x in (0..out_w).step_by(2) {
             let (mut r,mut g,mut b)=(0,0,0);
             for dy in 0..2 {for dx in 0..2 {
-                let offset=(y+dy)*pitch+(x+dx)*4;
+                let sy=if PAD{(y+dy).min(height-1)}else{y+dy};
+                let sx=if PAD{(x+dx).min(width-1)}else{x+dx};
+                let offset=sy*pitch+sx*4;
                 let (rr,gg,bb)=(source[offset+2] as i32,source[offset+1] as i32,source[offset] as i32);
-                target[(y+dy)*width+x+dx]=yuv(rr,gg,bb).0;
+                target[(y+dy)*out_w+x+dx]=yuv(rr,gg,bb).0;
                 r+=rr;g+=gg;b+=bb;
             }}
             let (_,u,v)=yuv((r+2)/4,(g+2)/4,(b+2)/4);
-            let uv=width*height+(y/2)*width+x;
+            let uv=out_w*out_h+(y/2)*out_w+x;
             target[uv]=u;target[uv+1]=v;
         }
     }
-    Ok(())
 }
 #[derive(Debug)]
 pub(super) struct FrameClock {period:i64, first:Option<i64>, last:Option<i64>, seen:Option<i64>, pub(super) dropped:u64}
@@ -83,6 +106,43 @@ mod tests {
         assert_eq!(frame_bytes(1920,1080).unwrap(),3_110_400);
         assert!(frame_bytes(1922,1080).is_err());assert!(frame_bytes(1920,1082).is_err());
         assert!(frame_bytes(2048,480).is_err());
+    }
+    #[test]fn odd_source_geometry_and_edge_padding(){
+        assert_eq!(encoded_dimensions(994,697).unwrap(),(994,698));
+        assert_eq!(encoded_dimensions(1919,1079).unwrap(),(1920,1080));
+        assert_eq!(encoded_dimensions(1920,1080).unwrap(),(1920,1080));
+        assert_eq!(encoded_dimensions(1,1).unwrap(),(2,2));
+        for (w,h) in [(0,1),(1,0),(1921,1080),(1920,1081),(usize::MAX,1),(1,usize::MAX)]{
+            assert!(encoded_dimensions(w,h).is_err());
+        }
+        // Both odd axes: use known grayscale source and poison byte padding
+        // to prove no right/bottom crop or read from row padding.
+        let black=[0,0,0,255];let white=[255,255,255,255];
+        let mut source=Vec::new();
+        for row in [[black,white,white],[white,black,black],[black,white,black]]{
+            for pixel in row {source.extend(pixel);}
+            source.extend([222,1,91,255]);
+        }
+        let mut out=[0u8;24];bgra_to_nv12(&source,16,3,3,&mut out).unwrap();
+        assert_eq!(&out[..16],&[16,235,235,235,235,16,16,16,16,235,16,16,16,235,16,16]);
+        assert_eq!(&out[16..],&[128;8]);
+        assert!(bgra_to_nv12(&source[..43],16,3,3,&mut out).is_err());
+        assert!(bgra_to_nv12(&source,16,3,3,&mut out[..23]).is_err());
+        assert!(bgra_to_nv12(&source,11,3,3,&mut out).is_err());
+
+        // Right edge red: chroma comes from the repeated physical red
+        // pixel, not a synthesized black/transparent region.
+        let red=[0,0,255,255];let blue=[255,0,0,255];
+        let mut right=Vec::new();
+        for _ in 0..2{right.extend(black);right.extend(white);right.extend(red);}
+        let mut right_out=[0u8;12];bgra_to_nv12(&right,12,3,2,&mut right_out).unwrap();
+        assert_eq!(right_out,[16,235,82,82,16,235,82,82,128,128,90,240]);
+        let mut bottom=Vec::new();
+        for pixel in [black,white,white,black,blue,blue]{bottom.extend(pixel);}
+        let mut bottom_out=[0u8;12];bgra_to_nv12(&bottom,8,2,3,&mut bottom_out).unwrap();
+        assert_eq!(bottom_out,[16,235,235,16,41,41,41,41,128,128,240,110]);
+        let mut single=[0u8;6];bgra_to_nv12(&red,4,1,1,&mut single).unwrap();
+        assert_eq!(single,[82,82,82,82,90,240]);
     }
     #[test]fn qpc_throttle_without_fake_fps(){
         let mut c=FrameClock::new(15).unwrap();let t=90000000;let p=c.period();

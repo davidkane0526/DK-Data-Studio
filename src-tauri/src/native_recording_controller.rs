@@ -10,7 +10,8 @@ use super::{NativeReply,NativeAction,NativeRequest};
 impl NativeReply{
     fn stats(state:&'static str,s:&Stats)->Self{
         let mut reply=Self::state(state,Some(s.id));
-        reply.accepted=Some(s.accepted);reply.dropped=Some(s.dropped);reply.width=Some(s.width);reply.height=Some(s.height);reply
+        reply.accepted=Some(s.accepted);reply.dropped=Some(s.dropped);reply.width=Some(s.width);reply.height=Some(s.height);
+        reply.source_width=Some(s.source_width);reply.source_height=Some(s.source_height);reply
     }
 }
 struct Session{

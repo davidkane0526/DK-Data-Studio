@@ -366,6 +366,8 @@ pub struct NativeReply{
     #[serde(skip_serializing_if="Option::is_none")] dropped:Option<u64>,
     #[serde(skip_serializing_if="Option::is_none")] width:Option<usize>,
     #[serde(skip_serializing_if="Option::is_none")] height:Option<usize>,
+    #[serde(skip_serializing_if="Option::is_none")] source_width:Option<usize>,
+    #[serde(skip_serializing_if="Option::is_none")] source_height:Option<usize>,
     #[serde(skip_serializing_if="Option::is_none")] path:Option<String>,
     #[serde(skip_serializing_if="Option::is_none")] name:Option<String>,
     #[serde(skip_serializing_if="Option::is_none")] error:Option<String>,
@@ -373,7 +375,7 @@ pub struct NativeReply{
 }
 impl NativeReply{
     fn state(state:&'static str,id:Option<u64>)->Self{
-        Self{state,id:id.map(|id|id.to_string()),accepted:None,dropped:None,width:None,height:None,path:None,name:None,error:None,cleanup_error:None}
+        Self{state,id:id.map(|id|id.to_string()),accepted:None,dropped:None,width:None,height:None,source_width:None,source_height:None,path:None,name:None,error:None,cleanup_error:None}
     }
     fn failed(id:u64,error:String)->Self{let mut r=Self::state("failed",Some(id));r.error=Some(error);r}
 }

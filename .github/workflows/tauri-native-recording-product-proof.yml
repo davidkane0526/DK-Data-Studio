@@ -66,7 +66,7 @@ jobs:
           $out = @(node scripts/prove-tauri-native-recording-ui.cjs)
           $exit = $LASTEXITCODE
           $out | Write-Host
-          $marker = 'PRODUCT NATIVE WEBVIEW2 RECORDING UI PASS: native-menu-30=true trusted-start-stop=true mp4-decoded=true panel-restore=true explicit-webm-fallback=true unrelated-preserved=true'
+          $marker = 'PRODUCT NATIVE WEBVIEW2 RECORDING UI PASS: native-menu-30=true trusted-start-stop=true mp4-decoded=true odd-source-padded=true panel-restore=true explicit-webm-fallback=true unrelated-preserved=true'
           if ($exit -ne 0 -or @($out | Where-Object { $_ -ceq $marker }).Count -ne 1) { throw "Actual WebView2 recording panel proof failed: $exit" }
       - name: Exact physical own-window WGC size preflight without capture
         if: ${{ !cancelled() }}
@@ -87,3 +87,25 @@ jobs:
           $exit = $LASTEXITCODE
           $out | Write-Host
           if ($exit -ne 0 -or @($out | Where-Object { $_.StartsWith('test result: ok. 1 passed; 0 failed;', [StringComparison]::Ordinal) }).Count -ne 1) { throw "Native default recording scope failed: $exit" }
+      - name: Exact frame model including odd physical edge replication
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          $out = @(& cargo +stable test --locked --release --manifest-path src-tauri/Cargo.toml --features top-ci,preview-updater,native-project-sharing,native-window-recording-internal screenshot_ipc::native_recording_engine::frames::tests -- --nocapture --test-threads=1)
+          $exit = $LASTEXITCODE
+          $out | Write-Host
+          if ($exit -ne 0 -or @($out | Where-Object { $_.StartsWith('test result: ok. 4 passed; 0 failed;', [StringComparison]::Ordinal) }).Count -ne 1) { throw "Native exact frame model failed: $exit" }
+      - name: Real owned odd source WGC to padded 30 FPS MP4
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        env:
+          DKDS_NATIVE_CAPTURE_PROOF: '1'
+        run: |
+          $out = @(& cargo +stable test --locked --release --manifest-path src-tauri/Cargo.toml --features top-ci,preview-updater,native-project-sharing,native-window-recording-internal screenshot_ipc::native_recording_engine::proof::actual_owned_odd_hwnd_wgc_padded_mp4 -- --exact --nocapture --test-threads=1)
+          $exit = $LASTEXITCODE
+          $out | Write-Host
+          $prefix = '^(test screenshot_ipc::native_recording_engine::proof::actual_owned_odd_hwnd_wgc_padded_mp4 \.\.\. )?PRODUCT ODD OWN HWND MP4 PASS: source='
+          $tail = ' captured=[1-9][0-9]* decoded=[1-9][0-9]* captureMilliFps=[1-9][0-9]* decodedMilliFps=[1-9][0-9]* exactEdges=true noAudio=true noOverwrite=true\z'
+          if ($exit -ne 0 -or @($out | Where-Object { $_.StartsWith('test result: ok. 1 passed; 0 failed;', [StringComparison]::Ordinal) }).Count -ne 1 -or
+              @($out | Where-Object { $_ -cmatch ($prefix+'994x697 encoded=994x698'+$tail) }).Count -ne 1 -or
+              @($out | Where-Object { $_ -cmatch ($prefix+'995x697 encoded=996x698'+$tail) }).Count -ne 1) { throw "Actual odd WGC padding proof failed: $exit" }

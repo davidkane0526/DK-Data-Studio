@@ -3,7 +3,7 @@
 //! disposable proof worker and pixel-specific fixture remain cfg(test).
 #[path="native_recording_frames.rs"] mod frames;
 #[path="native_recording_encoder.rs"] mod encoder;
-use frames::{bgra_to_nv12,frame_bytes};
+use frames::{bgra_to_nv12,frame_bytes,encoded_dimensions};
 use std::{sync::mpsc::{sync_channel,Receiver},slice};
 use windows::{
     core::{HSTRING,IInspectable,Interface},
@@ -63,19 +63,19 @@ fn target_preflight(target:&OwnedTarget)->R<(usize,usize,bool)>{
     let (_item,size)=capture_item(target)?;
     let width=usize::try_from(size.Width).map_err(|_|"invalid width")?;
     let height=usize::try_from(size.Height).map_err(|_|"invalid height")?;
-    Ok((width,height,frame_bytes(width,height).is_ok()))
+    Ok((width,height,encoded_dimensions(width,height).is_ok()))
 }
 struct Capture{
     target:OwnedTarget,session:GraphicsCaptureSession,pool:Direct3D11CaptureFramePool,
     _device:ID3D11Device,context:ID3D11DeviceContext,staging:ID3D11Texture2D,
-    ready:Receiver<()>,token:i64,size:SizeInt32,software_device:bool,
+    ready:Receiver<()>,token:i64,size:SizeInt32,encoded_size:(usize,usize),software_device:bool,
 }
 impl Capture{
     fn start(target:OwnedTarget)->R<Self>{
         let (item,size)=capture_item(&target)?;
         let w=usize::try_from(size.Width).map_err(|_|"invalid width")?;
         let h=usize::try_from(size.Height).map_err(|_|"invalid height")?;
-        frame_bytes(w,h)?;
+        let encoded_size=encoded_dimensions(w,h)?;
         println!("WGC START NATIVE PHASE: d3d-create-device");
         let mut device=None;let mut context=None;
         let mut software_device=false;
@@ -110,7 +110,7 @@ impl Capture{
         desc.Usage=D3D11_USAGE_STAGING;desc.CPUAccessFlags=D3D11_CPU_ACCESS_READ.0 as u32;
         println!("WGC START NATIVE PHASE: d3d-create-staging-texture");
         let mut staging=None;unsafe{device.CreateTexture2D(&desc,None,Some(&mut staging))}.map_err(err)?;
-        let capture=Self{target,session,pool,_device:device,context,staging:staging.ok_or("missing D3D staging texture")?,ready,token,size,software_device};
+        let capture=Self{target,session,pool,_device:device,context,staging:staging.ok_or("missing D3D staging texture")?,ready,token,size,encoded_size,software_device};
         println!("WGC START NATIVE PHASE: winrt-start-capture");
         capture.session.StartCapture().map_err(err)?;Ok(capture)
     }
@@ -142,7 +142,7 @@ impl Capture{
         if desc.Width!=w as u32||desc.Height!=h as u32||desc.Format!=DXGI_FORMAT_B8G8R8A8_UNORM{
             return Err("unexpected D3D frame format".into());
         }
-        let mut out=vec![0;frame_bytes(w,h)?];
+        let mut out=vec![0;frame_bytes(self.encoded_size.0,self.encoded_size.1)?];
         unsafe{
             self.context.CopyResource(&self.staging,&texture);
             let mut map=D3D11_MAPPED_SUBRESOURCE::default();
