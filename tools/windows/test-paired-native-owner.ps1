@@ -46,24 +46,25 @@ function Wait-Condition([scriptblock]$Predicate,[int]$Seconds,[string]$Phase){
   do { $result=& $Predicate; if($result){return $result}; Start-Sleep -Milliseconds 250 } while([DateTime]::UtcNow -lt $end)
   throw "Timed out waiting for $Phase."
 }
+function Find-ExactButton([System.Diagnostics.Process]$Process,[string[]]$Labels){
+  $Process.Refresh()
+  if ($Process.HasExited -or [IO.Path]::GetFullPath($Process.Path) -ine $exe) { throw 'Exact main process ended.' }
+  $hwnd=$Process.MainWindowHandle
+  if ($hwnd -eq [IntPtr]::Zero) {return $null}
+  $root=[System.Windows.Automation.AutomationElement]::FromHandle($hwnd)
+  if (!$root -or $root.Current.ProcessId -ne $Process.Id){return $null}
+  $names=[System.Windows.Automation.Condition[]]@($Labels | ForEach-Object { [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty,$_) })
+  $named=[System.Windows.Automation.OrCondition]::new($names)
+  $button=[System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty,[System.Windows.Automation.ControlType]::Button)
+  $condition=[System.Windows.Automation.AndCondition]::new($named,$button)
+  $items=$root.FindAll([System.Windows.Automation.TreeScope]::Descendants,$condition)
+  $visible=@($items | Where-Object { !$_.Current.IsOffscreen -and $_.Current.IsEnabled -and $_.Current.Name -cin $Labels -and !$_.Current.BoundingRectangle.IsEmpty })
+  if ($visible.Count -gt 1){throw 'Ambiguous exact Unit button.'}
+  if ($visible.Count -eq 1){return @{Hwnd=$hwnd;Rect=$visible[0].Current.BoundingRectangle}}
+  return $null
+}
 function Click-Exact([System.Diagnostics.Process]$Process,[string[]]$Labels){
-  $match=Wait-Condition {
-    $Process.Refresh()
-    if ($Process.HasExited -or [IO.Path]::GetFullPath($Process.Path) -ine $exe) { throw 'Exact main process ended.' }
-    $hwnd=$Process.MainWindowHandle
-    if ($hwnd -eq [IntPtr]::Zero) {return $null}
-    $root=[System.Windows.Automation.AutomationElement]::FromHandle($hwnd)
-    if (!$root -or $root.Current.ProcessId -ne $Process.Id){return $null}
-    $names=[System.Windows.Automation.Condition[]]@($Labels | ForEach-Object { [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty,$_) })
-    $named=[System.Windows.Automation.OrCondition]::new($names)
-    $button=[System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty,[System.Windows.Automation.ControlType]::Button)
-    $condition=[System.Windows.Automation.AndCondition]::new($named,$button)
-    $items=$root.FindAll([System.Windows.Automation.TreeScope]::Descendants,$condition)
-    $visible=@($items | Where-Object { !$_.Current.IsOffscreen -and $_.Current.IsEnabled -and $_.Current.Name -cin $Labels -and !$_.Current.BoundingRectangle.IsEmpty })
-    if ($visible.Count -gt 1){throw 'Ambiguous exact Unit button.'}
-    if ($visible.Count -eq 1){return @{Hwnd=$hwnd;Rect=$visible[0].Current.BoundingRectangle}}
-    return $null
-  } 25 ('fixed Unit '+($Labels -join '/'))
+  $match=Wait-Condition { Find-ExactButton $Process $Labels } 25 ('fixed Unit '+($Labels -join '/'))
   $r=$match.Rect
   [PairedProofMouse]::Click($match.Hwnd,[uint32]$Process.Id,[int]($r.X+$r.Width/2),[int]($r.Y+$r.Height/2))
 }
@@ -74,16 +75,26 @@ try {
   # no synthetic renderer events, no fixture/native authority flags.
   $process=Start-Process -FilePath $exe -ArgumentList @('--force-renderer-accessibility',('"--user-data-dir='+$profile+'"')) -WorkingDirectory ([IO.Path]::GetDirectoryName($exe)) -PassThru
   $null=Wait-Condition {$process.Refresh();if($process.HasExited){throw 'Main exited before window.'};return ($process.MainWindowHandle -ne [IntPtr]::Zero)} 30 'normal application window'
-  if ((OwnedHelper $process.Id).Count -ne 0 -or (Test-Path -LiteralPath $accountRoot)) { throw 'Helper/account started before explicit UI.' }
+  if (@(OwnedHelper $process.Id).Count -ne 0 -or (Test-Path -LiteralPath $accountRoot)) { throw 'Helper/account started before explicit UI.' }
   Click-Exact $process @('软件管理 ▾','软件管理','Manage ▾','Manage')
   Click-Exact $process @('局域网网页版','LAN Web','LAN web')
-  if ((OwnedHelper $process.Id).Count -ne 0 -or (Test-Path -LiteralPath $accountRoot)) { throw 'Availability query started helper/account.' }
+  if (@(OwnedHelper $process.Id).Count -ne 0 -or (Test-Path -LiteralPath $accountRoot)) { throw 'Availability query started helper/account.' }
   Click-Exact $process @('跨电脑工程','Cross-computer project')
   $owned=Wait-Condition { $rows=@(OwnedHelper $process.Id); if($rows.Count -gt 1){throw 'Multiple helper children.'};if($rows.Count -eq 1){return $rows[0]};return $null } 10 'exact native helper child'
   if (Test-Path -LiteralPath $accountRoot) { throw 'Read-only Status created account.' }
+  Write-Host 'PASS actual physical cross-PC panel starts one exact helper, no account yet.'
   Click-Exact $process @('生成配对卡','Generate pairing card')
   $null=Wait-Condition { Test-Path -LiteralPath (Join-Path $accountRoot 'mcp-device-key.dpapi') -PathType Leaf } 18 'explicit account initialization'
-  if ((OwnedHelper $process.Id).Count -ne 1) { throw 'Exact helper lost before shutdown.' }
+  try {
+    $null=Wait-Condition { $null -ne (Find-ExactButton $process @('复制本机配对卡','Copy local pairing card')) } 12 'actual confirmed pairing card response'
+  } catch {
+    $observed=@(OwnedHelper $process.Id);$still=!!(Get-Process -Id $owned.ProcessId -ErrorAction SilentlyContinue)
+    throw ('Account file created but actual pairing response not reflected; exact helper count='+$observed.Count+'; initial PID alive='+$still)
+  }
+  $after=@(OwnedHelper $process.Id)
+  $still=!!(Get-Process -Id $owned.ProcessId -ErrorAction SilentlyContinue)
+  if ($after.Count -ne 1 -or !$still -or $after[0].ProcessId -ne $owned.ProcessId -or $after[0].CreationDate -ne $owned.CreationDate) { throw ('Exact helper identity after confirmed response differs; count='+$after.Count+'; initial PID alive='+$still) }
+  Write-Host 'PASS actual explicit Initialize response enables local pairing card; same exact helper PID/creation alive.'
   # No share/receive requested, no remotely exposed listener.
   $listeners=@(Get-NetTCPConnection -State Listen -ErrorAction Stop | Where-Object { $_.OwningProcess -eq $owned.ProcessId })
   if ($listeners.Count) { throw 'Unexpected listener after local account initialization.' }
