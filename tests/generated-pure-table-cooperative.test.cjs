@@ -80,6 +80,15 @@ async function exercise(bytes){
   const [oldPkg,nextPkg]=bytes.map(zip=>normalizePluginPackage(readPluginPackageBytes(zip),{allowBuiltinId:false}));
   assert.equal(oldPkg.manifest.pluginType,'tool');assert.equal(oldPkg.manifest.tasks.length,1);
   assert.equal(oldPkg.manifest.workspace.routeOnly,true);assert.equal(require('../src/core/plugins/kernel/modules/route-only').valid(oldPkg.manifest),true);
+  const grant=require('../src/core/plugins/kernel/modules/generated-owner-ack');
+  const host={isAuxiliaryWindow:true,ownerArchiveAcknowledged:()=>true},def={packageSource:'external',manifest:oldPkg.manifest};
+  assert.equal(grant(def,host).ownerAcknowledged(oldPkg.manifest.id+'.archive'),true);
+  assert.equal(grant(def,host).ownerAcknowledged('another.archive'),false);
+  assert.deepEqual(grant({...def,packageSource:'builtin'},host),{});
+  assert.deepEqual(grant(def,{...host,isAuxiliaryWindow:false}),{});
+  assert.deepEqual(grant({...def,manifest:{...def.manifest,pluginType:'workbench'}},host),{});
+  assert.deepEqual(grant(def,{isAuxiliaryWindow:true}),{});
+
   for(const mutate of [m=>m.tasks.push({id:'other',entry:'other.js'}),m=>m.tasks[0].imports=['extra.js'],m=>m.requiresCore.push('io'),m=>m.capabilities.push('unsafe'),m=>m.pluginType='workbench']){const m=plain(oldPkg.manifest);mutate(m);assert.equal(require('../src/core/plugins/kernel/modules/route-only').valid(m),false);}
   const previous={...oldPkg.manifest},next={...nextPkg.manifest};delete previous.version;delete next.version;assert.deepEqual(previous,next);
   assert.deepEqual(oldPkg.files[oldPkg.manifest.tasks[0].entry],nextPkg.files[nextPkg.manifest.tasks[0].entry]);
