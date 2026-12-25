@@ -1,0 +1,107 @@
+name: DKDS real packaged Electron native consent and current-project product proof (unpublished)
+on:
+  push:
+    branches: [feat/tauri-paired-project-native-product-session-proof]
+permissions:
+  contents: read
+jobs:
+  native-product:
+    if: github.repository == 'davidkane0526/DK-Data-Studio' && contains(github.event.head_commit.message, '[paired-native-product-session-proof]')
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Actual packaged native helper and two primary-window physical consent/current-project TLS proof
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          if (!$IsWindows -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:GITHUB_ACTIONS -cne 'true') { throw 'Hosted Windows only.' }
+          if (Test-Path -LiteralPath 'C:\S4200') { throw 'No instrument environment in this proof.' }
+          foreach ($name in @('WINDOWS_SIGNING_PFX','WINDOWS_SIGNING_PASSWORD','CSC_LINK','CSC_KEY_PASSWORD','WIN_CSC_LINK','WIN_CSC_KEY_PASSWORD','CSC_KEY_LINK')) {
+            if ([Environment]::GetEnvironmentVariable($name)) { throw 'No signing credentials in unsigned proof.' }
+          }
+          $parent = (& git rev-parse HEAD^).Trim()
+          $paths = @(& git diff --name-only HEAD^ HEAD)
+          if ($parent -cne '0c92630742190412e3f56fdd6aea3596db122ba1' -or $paths.Count -ne 1 -or $paths[0] -cne '.github/workflows/tauri-paired-project-native-product-session-proof.yml') { throw 'Unexpected exact source parent or diff.' }
+          if ((& git rev-parse HEAD:src-tauri/Cargo.lock).Trim() -cne 'ec5862119451078bdb67af671455ca3e1117e1e3' -or (& git rev-parse HEAD:paired-project-core/Cargo.lock).Trim() -cne '24647417cc2729de42524f327454bf8db93594f1') { throw 'Exact native locks changed.' }
+          $root = Join-Path $env:RUNNER_TEMP ('dkds-native-product-proof-' + [Guid]::NewGuid().ToString('N'))
+          New-Item -ItemType Directory -Path $root | Out-Null
+          $env:DKDS_HOSTED_PRODUCT_ROOT=$root
+          $deps=Join-Path $root 'deps'
+          npm.cmd install --prefix $deps --no-save --no-package-lock --no-audit --no-fund @electron/asar@3.4.1
+          $env:DKDS_HOSTED_ASAR_MODULE=Join-Path $deps 'node_modules\@electron\asar'
+          $stage=Join-Path $root 'electron-stage'
+          git fetch --no-tags origin df87b4b4b8645a40eab34d1bf04cf67f316d740c
+          git worktree add --detach $stage df87b4b4b8645a40eab34d1bf04cf67f316d740c
+          Push-Location $stage
+          try {
+            if ((& git rev-parse HEAD).Trim() -cne 'df87b4b4b8645a40eab34d1bf04cf67f316d740c' -or (& git rev-parse HEAD:desktop/main-modules/paired-project-parent-channel.js).Trim() -cne 'e72ecb1ef6c1f2fc6b24c084684905147dccd26e' -or (& git rev-parse HEAD:desktop/main-modules/lan-project-owner.js).Trim() -cne '336e7a29f0420cae8a919084e978d0f70e4aa997') { throw 'Exact Electron parent source mismatch.' }
+            npm install --no-audit --no-fund --no-package-lock
+            node --check desktop/main-modules/paired-native-session.js
+            node --test tests/electron-lan-project-follower.test.cjs tests/electron-paired-project-parent-channel.test.cjs tests/paired-helper-lifecycle.test.cjs
+            npm run runtime:build
+            npm run styles:build
+            npm run brand:assets
+            npm run sdk:authoring
+            node scripts/generate-plugin-index.js
+            node scripts/validate-plugins.js
+            node scripts/prepare-build.js --windows-unpacked
+            node scripts/prepare-paired-helper-package.js seal
+          } finally { Pop-Location }
+          $distribution=Join-Path $stage 'dist\win-unpacked'
+          $exe=Join-Path $distribution 'DK Data Studio.exe'
+          $asar=Join-Path $distribution 'resources\app.asar'
+          $seal=Get-Content -Raw (Join-Path $stage 'dist\paired-helper-seal.json') | ConvertFrom-Json
+          if ($seal.productVersion -cne '3.72.101' -or (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant() -cne $seal.parentSha256) { throw 'Exact packaged executable mismatch.' }
+          $app=Join-Path $root 'fixture-app';New-Item -ItemType Directory -Path $app | Out-Null
+          $env:DKDS_HOSTED_ASAR_INPUT=$asar;$env:DKDS_HOSTED_APP_DIR=$app
+          node -e "require(process.env.DKDS_HOSTED_ASAR_MODULE).extractAll(process.env.DKDS_HOSTED_ASAR_INPUT,process.env.DKDS_HOSTED_APP_DIR)"
+          # Only this disposable fixture ASAR is changed. Copy exact existing
+          # product source modules including framework preload/UI and parent session.
+          foreach ($relative in @('desktop/main-modules/paired-native-session.js','desktop/main-modules/paired-project-parent-channel.js','desktop/main-modules/paired-helper-lifecycle.js','desktop/main-modules/lan-project-owner.js','desktop/main-modules/confirm-window.js','desktop/preload.js','desktop/confirm-preload.js','src/app/modules/lan-owner-projection.js','src/app/modules/electron-lan-project-owner.js','src/core/data/table-owner-feed.js','src/core/data/model.js','src/core.css')) {
+            $source=Join-Path $stage $relative;$destination=Join-Path $app $relative
+            New-Item -ItemType Directory -Force -Path (Split-Path -Parent $destination) | Out-Null
+            Copy-Item -LiteralPath $source -Destination $destination -Force
+          }
+          Copy-Item -LiteralPath 'paired-project-core/tests/fixtures/hosted-owner-fixture.cjs' -Destination (Join-Path $app 'hosted-owner-fixture.cjs')
+          node paired-project-core/tests/fixtures/hosted-product-build.cjs
+          $fixtureAsar=Join-Path $root 'fixture.asar'
+          $env:DKDS_HOSTED_ASAR_OUTPUT=$fixtureAsar
+          node -e "require(process.env.DKDS_HOSTED_ASAR_MODULE).createPackage(process.env.DKDS_HOSTED_APP_DIR,process.env.DKDS_HOSTED_ASAR_OUTPUT).catch(e=>{console.error(e);process.exitCode=1})"
+          foreach ($role in @('server','client')) {
+            $install=Join-Path $root $role
+            New-Item -ItemType Directory -Path $install,(Join-Path $root ($role+'-account')),(Join-Path $root ($role+'-user-data')) | Out-Null
+            Get-ChildItem -LiteralPath $distribution -Force | Copy-Item -Destination $install -Recurse -Force
+            $resources=Join-Path $install 'resources'
+            Remove-Item -LiteralPath (Join-Path $resources 'app.asar')
+            Copy-Item -LiteralPath $fixtureAsar -Destination (Join-Path $resources 'app.asar')
+            New-Item -ItemType Directory -Path (Join-Path $resources 'dkds-native') | Out-Null
+          }
+          $env:DKDS_ELECTRON_PACKAGE_VERSION=$seal.productVersion
+          $env:DKDS_ELECTRON_PARENT_SHA256=$seal.parentSha256
+          $env:DKDS_ELECTRON_ASAR_SHA256=(Get-FileHash -LiteralPath $fixtureAsar -Algorithm SHA256).Hash.ToLowerInvariant()
+          $env:CARGO_TARGET_DIR=Join-Path $root 'target'
+          rustup toolchain install stable --profile minimal
+          $features='electron-native-host'
+          $metadata=Join-Path $root 'metadata.json'
+          cargo +stable metadata --locked --manifest-path paired-project-core/Cargo.toml --features $features --format-version 1 --filter-platform x86_64-pc-windows-msvc | Set-Content -Encoding utf8 $metadata
+          python paired-project-core/verify-core-lock.py src-tauri/Cargo.lock paired-project-core/Cargo.lock $metadata
+          cargo +stable test --locked --manifest-path paired-project-core/Cargo.toml --features $features --lib -- --test-threads=1
+          cargo +stable build --locked --release --manifest-path paired-project-core/Cargo.toml --features hosted-owner-product-proof --bin dkds-paired-project-product-proof
+          $helper=Join-Path $root 'target\release\dkds-paired-project-product-proof.exe'
+          if ((Get-AuthenticodeSignature -LiteralPath $helper).Status -ne 'NotSigned') { throw 'Hosted fixture helper must be unsigned.' }
+          $env:DKDS_HOSTED_PRODUCT_HELPER_SHA256=(Get-FileHash -LiteralPath $helper -Algorithm SHA256).Hash.ToLowerInvariant()
+          foreach ($role in @('server','client')) {
+            $install=Join-Path $root $role
+            Copy-Item -LiteralPath $helper -Destination (Join-Path $install 'resources\dkds-native\dkds-paired-project-host.exe')
+          }
+          node paired-project-core/tests/fixtures/hosted-product-controller.cjs
+          git diff --exit-code -- src-tauri/Cargo.lock paired-project-core/Cargo.lock
+          Write-Host 'PASS real packaged native helper, actual framework physical consent, current typed project TLS and live mutation/revoke; no publisher, signer or real user data.'
