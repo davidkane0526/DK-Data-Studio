@@ -26,7 +26,7 @@ jobs:
           if (Test-Path -LiteralPath 'C:\S4200') { throw 'No instrument environment in this proof.' }
           $parent = (& git rev-parse HEAD^).Trim()
           $paths = @(& git diff --name-only HEAD^ HEAD)
-          if ($parent -cne 'd9f741b2e59277199741e16c6df23013e77e9f76' -or $paths.Count -ne 1 -or $paths[0] -cne '.github/workflows/tauri-paired-project-electron-browserwindow-proof.yml') { throw 'Unexpected exact fixture parent or diff.' }
+          if ($parent -cne '7acde7fab5bc05c9a8045783fc3243b76e5cd8a3' -or $paths.Count -ne 2 -or @($paths | Where-Object { $_ -notin '.github/workflows/tauri-paired-project-electron-browserwindow-proof.yml','src-tauri/src/mcp_peer_project_parent_electron_owner_proof.rs' }).Count -ne 0) { throw 'Unexpected exact fixture parent or diff.' }
           if ((& git rev-parse HEAD:paired-project-core/Cargo.lock).Trim() -cne '24647417cc2729de42524f327454bf8db93594f1') { throw 'Exact standalone lock changed.' }
           $root = Join-Path $env:RUNNER_TEMP ('dkds-electron-owner-proof-' + [Guid]::NewGuid().ToString('N'))
           New-Item -ItemType Directory -Path $root | Out-Null

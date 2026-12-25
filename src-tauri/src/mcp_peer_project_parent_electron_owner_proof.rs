@@ -410,7 +410,7 @@ mod electron_owner_process_tests{
         assert_eq!(flow["rows"][0]["test"]["name"],"Fixture test");assert_eq!(flow["rows"][0]["test"]["testType"],"smu-list-pulse");
         let rows=read_one(&HostedLoopback,addr,&peer,&row_query(&index,"measurement"),instance,||true).await.unwrap();
         let rows:Value=serde_json::from_slice(&rows.bytes).unwrap();
-        assert_eq!(rows["values"],serde_json::json!([[111111],[222222]]));
+        assert_eq!(rows["values"],serde_json::json!([[111111.0],[222222.0]]));
         command.send("advance").unwrap();
         // The local browser updates and performs its own HTTP read while an
         // independent paired native reader probes the *same* document owner.
@@ -424,7 +424,7 @@ mod electron_owner_process_tests{
         let flow=read_one(&HostedLoopback,addr,&peer,Q_WORKFLOWS,instance,||true).await.unwrap();
         let flow:Value=serde_json::from_slice(&flow.bytes).unwrap();assert_eq!(flow["rows"][0]["test"]["name"],"Renamed current test");
         let rows=read_one(&HostedLoopback,addr,&peer,&row_query(&next,"new-result"),instance,||true).await.unwrap();
-        let rows:Value=serde_json::from_slice(&rows.bytes).unwrap();assert_eq!(rows["values"],serde_json::json!([[333333],[444444]]));
+        let rows:Value=serde_json::from_slice(&rows.bytes).unwrap();assert_eq!(rows["values"],serde_json::json!([[333333.0],[444444.0]]));
         command.send("switch").unwrap();
         let closed=timeout(Duration::from_secs(15),finished).await.unwrap().unwrap().expect("Scope switch revoked actual helper");
         assert_eq!(closed["kind"],"closed");assert_eq!(closed["child_pid"],hello.child_pid);
