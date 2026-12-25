@@ -1,0 +1,54 @@
+name: DKDS legacy online signer read diagnosis (read-only)
+on:
+  push:
+    branches: [feat/electron-legacy-signature-reader-proof]
+permissions:
+  contents: read
+jobs:
+  trust-context:
+    if: github.repository == 'davidkane0526/DK-Data-Studio' && contains(github.event.head_commit.message, '[legacy-signature-reader-proof]')
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Compare exact legacy read and encoded command on same signed Setup
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          if (!$IsWindows -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:GITHUB_ACTIONS -cne 'true') { throw 'Hosted Windows only.' }
+          $paths=@(& git diff --name-only HEAD^ HEAD)
+          if ((& git rev-parse HEAD^).Trim() -cne '828084425aa6d9d6806d75403b689660bcae0957' -or $paths.Count -ne 2 -or @($paths|Where-Object {$_ -notin '.github/workflows/electron-legacy-signature-reader-proof.yml','tools/windows/diagnose-legacy-signature-reader.cjs'}).Count -ne 0) { throw 'Unexpected exact source.' }
+          foreach ($name in @('WINDOWS_SIGNING_PFX','WINDOWS_SIGNING_PASSWORD','CSC_LINK','CSC_KEY_PASSWORD','WIN_CSC_LINK','WIN_CSC_KEY_PASSWORD','CSC_KEY_LINK')) {
+            if ([Environment]::GetEnvironmentVariable($name)) { throw 'No signing credentials.' }
+          }
+          $tag='dkds-windows-v3.72.102-a1306'
+          $expectedHash='5a8251a3617b9c855c429f769f3e636d287c5a71f8ba383902a2301a537ffe7a'
+          $expectedSigner=([System.Security.Cryptography.X509Certificates.X509Certificate2]::new('tools\windows\dk-studio-signing.cer')).Thumbprint
+          $release=Invoke-RestMethod -Uri ('https://api.github.com/repos/davidkane0526/DK-Data-Studio/releases/tags/'+$tag) -Headers @{'User-Agent'='DKDS-readonly-signature-proof'}
+          if ($release.tag_name -cne $tag -or $release.draft) { throw 'Exact public release not found.' }
+          $assets=@($release.assets | Where-Object { $_.size -eq 109496944 -and $_.digest -ceq ('sha256:'+$expectedHash) })
+          if ($assets.Count -ne 1) { throw 'Exact public Setup asset not found.' }
+          $asset=$assets[0];$uri=[Uri]$asset.browser_download_url
+          if ($uri.Scheme -cne 'https' -or $uri.Host -cne 'github.com' -or !$uri.AbsolutePath.StartsWith('/davidkane0526/DK-Data-Studio/releases/download/'+$tag+'/',[StringComparison]::Ordinal)) { throw 'Unexpected public asset origin.' }
+          $root=Join-Path $env:RUNNER_TEMP ('dkds-legacy-signer-'+[Guid]::NewGuid().ToString('N'))
+          New-Item -ItemType Directory -Path $root | Out-Null
+          $file=Join-Path $root 'DK Data Studio-Setup-3.72.102.exe'
+          try {
+            Invoke-WebRequest -Uri $uri -OutFile $file
+            if ((Get-Item -LiteralPath $file).Length -ne 109496944 -or (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant() -cne $expectedHash) { throw 'Exact released bytes changed.' }
+            $signature=Get-AuthenticodeSignature -LiteralPath $file
+            if (!$signature.SignerCertificate -or $signature.SignerCertificate.Thumbprint -cne $expectedSigner) { throw 'Pinned existing signer mismatch.' }
+            $chain=[System.Security.Cryptography.X509Certificates.X509Chain]::new()
+            try { $null=$chain.Build($signature.SignerCertificate); $codes=@($chain.ChainStatus | ForEach-Object { $_.Status.ToString() }); Write-Host ('Actual ordinary hosted Authenticode status='+$signature.Status+'; chain status='+($codes -join ',')) }
+            finally { $chain.Dispose() }
+            $env:DKDS_LEGACY_SIGNER_FILE=$file
+            node tools/windows/diagnose-legacy-signature-reader.cjs
+            if($LASTEXITCODE -ne 0){throw 'Legacy signer diagnostic failed.'}
+            Write-Host ('Actual signed exact Setup SHA256 and pinned signer match; no install, no certificate import, no execution.')
+          } finally { Remove-Item Env:DKDS_LEGACY_SIGNER_FILE -ErrorAction SilentlyContinue; Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue }
