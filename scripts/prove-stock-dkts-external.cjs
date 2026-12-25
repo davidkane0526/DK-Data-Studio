@@ -140,9 +140,15 @@ function native(input,action,args=[]){
  catch(error){throw Error('Stock native action failed: '+action+'; '+error.message);}
 }
 async function stop(input){
- native(input,'StockCloseWindow');
- const result=await Promise.race([closed,new Promise((_,reject)=>setTimeout(()=>reject(Error('Normal stock close timed out')),35000))]);
- assert.equal(result.code,0,'Stock host did not close normally');child=null;closed=null;
+ const receipt=native(input,'StockCloseWindow',['-Profile',profile]);
+ const closeRows=receipt.trim().split(/\r?\n/).filter(row=>row==='STOCK_DKTS_CLOSE=normal-exit'||row==='STOCK_DKTS_CLOSE=discard-fresh-single-tab');
+ assert.equal(closeRows.length,1,'Expected exact ordinary close disposition receipt');
+ let timer,result;
+ try{result=await Promise.race([closed,new Promise(resolve=>{timer=setTimeout(()=>resolve(null),35000);})]);}
+ finally{clearTimeout(timer);}
+ if(!result){console.log('STOCK_DKTS_CLOSE=exit-timeout');throw Error('Normal stock close timed out after disposition');}
+ assert.equal(result.code,0,'Stock host did not close normally');
+ console.log('STOCK_DKTS_CLOSE=verified-exit-zero');child=null;closed=null;
 }
 async function delay(ms){return new Promise(resolve=>setTimeout(resolve,ms));}
 (async()=>{

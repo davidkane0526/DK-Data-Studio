@@ -299,6 +299,104 @@ function StockResource{
   (($names -ccontains '4200A KULT 资源：') -and ($names -ccontains '需在仪器 Windows 上安装'))){return $true}
  return $false
 }
+function StockCloseTabOnce{
+ # The exact Core project tablist, never unrelated plot/editor tabs.
+ $lists=@(StockNodes (StockRoot)|Where-Object {$_.Current.ControlType -eq [Windows.Automation.ControlType]::Tab -and
+  ($_.Current.AutomationId -ceq 'projectTabs' -or $_.Current.Name -ceq '项目')})
+ if($lists.Count -ne 1){return $false}
+ $tabs=@(StockNodes $lists[0] $true 80|Where-Object {$_.Current.ControlType -eq [Windows.Automation.ControlType]::TabItem})
+ return ($tabs.Count -eq 1 -and ([string]$tabs[0].Current.Name).Trim() -ceq '项目 1')
+}
+function StockCloseTab{
+ try{return (StockCloseTabOnce)}catch{if(!(StockTransient $_)){throw};return $false}
+}
+function StockCloseDialogOnce{
+ $heads=@(StockNodes (StockRoot)|Where-Object {([string]$_.Current.Name).Trim() -ceq '退出 DK Data Studio？' -and
+  $_.Current.ControlType -ne [Windows.Automation.ControlType]::Button})
+ $result=[pscustomobject]@{present=($heads.Count -gt 0);message=$false;singleMeta=$false;yes=$false;no=$false;exact=$false;button=$null}
+ $answers=@()
+ foreach($head in $heads){
+  $scope=$head
+  for($i=0;$i -lt 8 -and $scope;$i++){
+   $desc=@($scope.FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.Condition]::TrueCondition))
+   if($desc.Count -gt 160){break}
+   $owned=@($desc|Where-Object {(Is-StockProcess $_.Current.ProcessId) -and !$_.Current.IsOffscreen})
+   $names=@($owned|ForEach-Object {([string]$_.Current.Name).Trim()})
+   if($names -cnotcontains '退出 DK Data Studio？'){ $scope=[Windows.Automation.TreeWalker]::RawViewWalker.GetParent($scope);continue }
+   $message=@($names|Where-Object {$_ -ceq '有 1 个项目有未保存的修改。选择取消后可以继续保存。'})
+   $meta=@($names|Where-Object {$_ -cmatch '^项目 [0-9]+$'})
+   $yes=@($owned|Where-Object {$_.Current.ControlType -eq [Windows.Automation.ControlType]::Button -and $_.Current.IsEnabled -and ([string]$_.Current.Name).Trim() -ceq '不保存退出'})
+   $no=@($owned|Where-Object {$_.Current.ControlType -eq [Windows.Automation.ControlType]::Button -and $_.Current.IsEnabled -and ([string]$_.Current.Name).Trim() -ceq '取消'})
+   $result.message=($message.Count -eq 1);$result.singleMeta=($meta.Count -eq 2 -and @($meta|Where-Object {$_ -cne '项目 1'}).Count -eq 0)
+   $result.yes=($yes.Count -eq 1);$result.no=($no.Count -eq 1)
+   if($result.message -and $result.singleMeta -and $result.yes -and $result.no){
+    $yesRect=$yes[0].Current.BoundingRectangle;$noRect=$no[0].Current.BoundingRectangle
+    if($yesRect.IsEmpty -or $noRect.IsEmpty -or $yesRect.IntersectsWith($noRect)){throw 'Invalid close choice geometry.'}
+    $answers+=,$yes[0];break
+   }
+   $scope=[Windows.Automation.TreeWalker]::RawViewWalker.GetParent($scope)
+  }
+ }
+ if($answers.Count){
+  $unique=@($answers|ForEach-Object {($_.GetRuntimeId()-join ',')}|Select-Object -Unique)
+  if($unique.Count -ne 1){throw 'Ambiguous exact disposable close disposition.'}
+  $result.message=$true;$result.singleMeta=$true;$result.yes=$true;$result.no=$true;$result.exact=$true;$result.button=$answers[0]
+ }
+ return $result
+}
+function StockCloseDialog{
+ try{StockCloseDialogOnce}catch{if(!(StockTransient $_)){throw}}
+}
+function StockCloseDiagnostic([bool]$tab,$e){
+ # No paths, project metadata, names, or text from the app enter output.
+ $p=[int][bool]($e -and $e.present);$m=[int][bool]($e -and $e.message);$single=[int][bool]($e -and $e.singleMeta)
+ $yes=[int][bool]($e -and $e.yes);$no=[int][bool]($e -and $e.no);$exact=[int][bool]($e -and $e.exact)
+ Write-Output ('STOCK_DKTS_CLOSE_DIAGNOSTIC=tab='+[int]$tab+',dialog='+$p+',message='+$m+',singleMeta='+$single+',discard='+$yes+',cancel='+$no+',exact='+$exact)
+}
+function StockOwnedProcessExited($originalStart){
+ $p=Get-Process -Id $OwnerPid -ErrorAction SilentlyContinue
+ if(!$p -or $p.HasExited){return $true}
+ if($p.StartTime.ToUniversalTime() -ne $originalStart){throw 'Original stock owner identity changed.'}
+ return $false
+}
+function StockCloseFixture{
+ # The Node host already refuses an existing product profile. Confirm this
+ # script also has the exact disposable runner-only WebView witness path.
+ $script:StockPhase='close-profile'
+ $fixture=[IO.Path]::GetFullPath($Profile);$dir=[IO.Path]::GetDirectoryName($fixture)
+ if([IO.Path]::GetFileName($fixture) -cne 'webview' -or [IO.Path]::GetDirectoryName($dir) -ine [IO.Path]::GetFullPath($env:RUNNER_TEMP) -or [IO.Path]::GetFileName($dir) -cnotmatch '^dkds-stock-external-proof-[a-f0-9]{32}$'){throw 'Invalid disposable stock close profile.'}
+ foreach($path in @($dir,$fixture)){
+  $item=Get-Item -LiteralPath $path
+  if(!$item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)){throw 'Invalid disposable stock profile directory.'}
+ }
+ $script:StockPhase='close-tab'
+ $singleTab=$false;$tabDeadline=[DateTime]::UtcNow.AddSeconds(5)
+ do{if(StockCloseTab){$singleTab=$true;break};Start-Sleep -Milliseconds 150}while([DateTime]::UtcNow -lt $tabDeadline)
+ $start=(Get-Process -Id $OwnerPid -ErrorAction Stop).StartTime.ToUniversalTime()
+ $script:StockPhase='close-window'
+ StockClick {StockOneButton @('关闭窗口')}
+ $script:StockPhase='close-await'
+ $deadline=[DateTime]::UtcNow.AddSeconds(20);$e=$null
+ do{
+  if(StockOwnedProcessExited $start){Write-Output 'STOCK_DKTS_CLOSE=normal-exit';return}
+  $roots=@([FollowerNativeInput]::Roots([uint32]$OwnerPid,'DK Data Studio (Tauri preview)',[IntPtr]::Zero))
+  if($roots.Count -gt 1 -or ($roots.Count -eq 1 -and $roots[0] -ne $root)){throw 'Stock owner root changed during close.'}
+  if($roots.Count -eq 1){
+   $e=StockCloseDialog
+   if($e -and $e.exact){
+    StockCloseDiagnostic $singleTab $e
+    if(!$singleTab){throw 'Cannot discard without exact single fresh project tab.'}
+    $script:StockPhase='close-disposition'
+    StockClick { $fresh=StockCloseDialog;if($fresh -and $fresh.exact){return $fresh.button} }
+    Write-Output 'STOCK_DKTS_CLOSE=discard-fresh-single-tab'
+    return
+   }
+  }
+  Start-Sleep -Milliseconds 200
+ }while([DateTime]::UtcNow -lt $deadline)
+ StockCloseDiagnostic $singleTab $e
+ throw 'Normal stock close did not exit or present exact disposable disposition.'
+}
 $script:StockPhase='dispatch'
 Write-Output ('STOCK_DKTS_ACTION='+$Action+':begin')
 try{
@@ -311,7 +409,7 @@ switch -CaseSensitive ($Action){
  'StockInspectOffline' {StockOffline;Write-Output 'STOCK_DKTS_OFFLINE=visible';exit 0}
  'StockRefresh' {StockClick {StockOneButton @('刷新插件目录')};Write-Output 'STOCK_DKTS_REFRESH=physical';exit 0}
  'StockInspectResource' {if(StockResource){Write-Output 'STOCK_DKTS_RESOURCE=not-local'}else{Write-Output 'STOCK_DKTS_RESOURCE=pending'};exit 0}
- 'StockCloseWindow' {StockClick {StockOneButton @('关闭窗口')};Write-Output 'STOCK_DKTS_CLOSE=normal';exit 0}
+ 'StockCloseWindow' {StockCloseFixture;exit 0}
 }
 }
 catch{
@@ -322,7 +420,7 @@ catch{
  elseif($_.Exception -is [System.ArgumentException]){$kind='argument'}
  elseif($_.Exception -is [System.Management.Automation.RuntimeException]){$kind='runtime'}
  $phase=$script:StockPhase
- if($phase -cnotin @('dispatch','super-card','super-selector','super-await','super-reopen','workspace-initial','workspace-return','workspace-await','workspace-overflow','offline-await')){$phase='unknown'}
+ if($phase -cnotin @('dispatch','super-card','super-selector','super-await','super-reopen','workspace-initial','workspace-return','workspace-await','workspace-overflow','offline-await','close-profile','close-tab','close-window','close-await','close-disposition')){$phase='unknown'}
  $line=[int]$_.InvocationInfo.ScriptLineNumber
  if($line -lt 0 -or $line -gt 10000){$line=0}
  Write-Output ('STOCK_DKTS_ERROR='+$Action+':'+$phase+':'+$kind+':line='+$line)

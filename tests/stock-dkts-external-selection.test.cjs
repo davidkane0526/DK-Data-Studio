@@ -99,3 +99,24 @@ test('real visible Core overflow contributes the exact two enabled DKTS controls
  assert.match(psFunction('StockWorkspace','StockOffline'),/if\(\$overflowStable -ge 2\)\{\s*StockInspectOverflow \$e\s*return/);
  assert.match(psFunction('StockOffline','StockResource'),/StockWorkspace\s*[\s\S]*if\(\(StockWorkspaceBase \$e\) -and \$e\.offline\)/);
 });
+
+test('normal close only discards the exact single disposable fresh project after the real owned Core confirmation',()=>{
+ const start=ui.indexOf('function StockCloseTabOnce{'),end=ui.indexOf("$script:StockPhase='dispatch'",start);assert(start>=0&&end>start);
+ const close=ui.slice(start,end);
+ assert.match(close,/::Tab -and[\s\S]*AutomationId -ceq 'projectTabs'[\s\S]*::TabItem/);
+ assert.match(close,/\$tabs.Count -eq 1 -and \(\[string\]\$tabs\[0\]\.Current.Name\)\.Trim\(\) -ceq '项目 1'/);
+ assert.match(close,/退出 DK Data Studio？/);
+ assert.match(close,/有 1 个项目有未保存的修改。选择取消后可以继续保存。/);
+ assert.match(close,/\$meta.Count -eq 2 -and @\(\$meta\|Where-Object \{\$_ -cne '项目 1'\}\).Count -eq 0/);
+ assert.match(close,/Current.IsEnabled -and \(\[string\]\$_.Current.Name\)\.Trim\(\) -ceq '不保存退出'/);
+ assert.match(close,/Current.IsEnabled -and \(\[string\]\$_.Current.Name\)\.Trim\(\) -ceq '取消'/);
+ assert.match(close,/if\(!\$singleTab\)\{throw 'Cannot discard without exact single fresh project tab\.'\}/);
+ assert.match(close,/StockClick \{ \$fresh=StockCloseDialog;if\(\$fresh -and \$fresh.exact\)\{return \$fresh.button\} \}/);
+ assert.match(close,/dkds-stock-external-proof-\[a-f0-9\]\{32\}/);
+ assert.match(close,/Get-Process -Id \$OwnerPid/);assert.match(close,/StartTime.ToUniversalTime\(\) -ne \$originalStart/);
+ assert.doesNotMatch(close,/InvokePattern|Stop-Process|taskkill|closeCurrentWindow|\.Kill\(/);
+ const stop=source.slice(source.indexOf('async function stop(input)'),source.indexOf('async function delay('));
+ assert.match(stop,/native\(input,'StockCloseWindow',\['-Profile',profile\]\)/);
+ assert.match(stop,/assert.equal\(result.code,0,'Stock host did not close normally'\)/);
+ assert.match(stop,/STOCK_DKTS_CLOSE=exit-timeout/);assert.doesNotMatch(stop,/child.kill|force/i);
+});
