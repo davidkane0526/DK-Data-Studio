@@ -1,7 +1,6 @@
 //! Separate, unopened signed distribution authority for the exact bundled
-//! Pulse Sampler worker contract. No endpoint, public signer, IPC or renderer
-//! key input. Future product wiring must obtain its own trusted release key
-//! and exact local approval before calling this native-only selector.
+//! Pulse Sampler worker contract. The product channel is disabled until a
+//! reviewed, independent signer is provisioned in the compiled trust file.
 #![cfg(all(windows,target_arch="x86_64",feature="preview-updater"))]
 use crate::{data_read::read_local_bounded,plugin_stage::ordinary_dir,plugin_zip,plugin_revision};
 use base64::{Engine,engine::general_purpose::STANDARD};
@@ -9,6 +8,7 @@ use minisign_verify::{PublicKey,Signature};
 use semver::Version;
 use serde::{Deserialize,Serialize};
 use serde_json::Value;
+use tauri::{AppHandle,Manager,WebviewWindow};
 use sha2::{Digest,Sha256};
 use std::{fs,io::{ErrorKind,Write},path::{Path,PathBuf}};
 
@@ -42,6 +42,7 @@ struct Index {
 #[derive(Clone,Deserialize,Serialize)]
 #[serde(deny_unknown_fields)]
 struct Record { index:String,signature:String,archive:String }
+#[derive(Clone)]
 struct Baseline { manifest:Value,spec:Value,digest:String,version:Version,core:Version }
 // The SDK ZIP writer supplies the documented default window.scripts=[];
 // the built-in TOP catalog carries the authored manifest. Normalize only
@@ -130,19 +131,23 @@ impl VerifiedBundledTool {
     pub(crate) fn digest(&self)->&str{&self.index.sha256}
     pub(crate) fn baseline(&self)->&Value{&self.baseline_spec}
 }
-fn verify(record:&Record,key:&str,baseline:&Baseline)->Result<VerifiedBundledTool,String>{
-    let raw=decode(&record.index,MAX_INDEX)?;
+fn verify_index(raw:&[u8],signature:&str,key:&str,baseline:&Baseline)->Result<Index,String>{
+    if raw.len()>MAX_INDEX{return Err("Signed bundled descriptor exceeds limit".into());}
     let key=String::from_utf8(decode(key,MAX_SIGNATURE)?).map_err(|_|"Invalid bundled-tool public key")?;
-    let sig=String::from_utf8(decode(&record.signature,MAX_SIGNATURE)?).map_err(|_|"Invalid bundled-tool signature")?;
-    PublicKey::decode(&key).map_err(|_|"Invalid bundled-tool key")?.verify(&raw,&Signature::decode(&sig).map_err(|_|"Invalid bundled-tool signature")?,false)
+    let sig=String::from_utf8(decode(signature,MAX_SIGNATURE)?).map_err(|_|"Invalid bundled-tool signature")?;
+    PublicKey::decode(&key).map_err(|_|"Invalid bundled-tool key")?.verify(raw,&Signature::decode(&sig).map_err(|_|"Invalid bundled-tool signature")?,false)
         .map_err(|_|"Bundled-tool signature rejected")?;
-    let index:Index=serde_json::from_slice(&raw).map_err(|_|"Invalid signed bundled-tool descriptor")?;
+    let index:Index=serde_json::from_slice(raw).map_err(|_|"Invalid signed bundled-tool descriptor")?;
     if index.schema!=SCHEMA||index.id!=ID||index.activity!=ACTIVITY||index.api_version!=API||index.package_format!=2||
         index.baseline_version!=baseline.version.to_string()||index.baseline_sha256!=baseline.digest||
         version(&index.version).is_none_or(|v|v<=baseline.version)||version(&index.minimum_core_version).is_none_or(|v|v>baseline.core)||
         !hex(&index.commit,40)||!hex(&index.sha256,64)||!(1..=plugin_zip::MAX_INPUT_BYTES).contains(&index.bytes){
         return Err("Signed bundled-tool descriptor identity mismatch".into());
     }
+    Ok(index)
+}
+fn verify(record:&Record,key:&str,baseline:&Baseline)->Result<VerifiedBundledTool,String>{
+    let index=verify_index(&decode(&record.index,MAX_INDEX)?,&record.signature,key,baseline)?;
     let bytes=decode(&record.archive,plugin_zip::MAX_INPUT_BYTES)?;
     if bytes.len()!=index.bytes||sha(&bytes)!=index.sha256{return Err("Signed bundled-tool ZIP identity mismatch".into());}
     let zip=plugin_zip::read(&bytes)?;
@@ -196,7 +201,8 @@ impl Selector<'_>{
     // Internal trusted-call seam. Future UI must bind this exact verified
     // record to the user's native approval before staging it. No such public
     // production caller or endpoint is introduced here.
-    fn stage(&self,record:Record)->Result<(String,String),String>{
+    fn stage(&self,record:Record)->Result<(String,String),String>{self.stage_checked(record,||Ok(()))}
+    fn stage_checked(&self,record:Record,still_current:impl FnOnce()->Result<(),String>)->Result<(String,String),String>{
         let verified=verify(&record,self.key,self.baseline)?;
         ordinary_dir(&self.root)?;
         let _lock=plugin_revision::lock(&self.root)?;
@@ -207,7 +213,7 @@ impl Selector<'_>{
         let mut random=[0u8;24];getrandom::fill(&mut random).map_err(|_|"Bundled-tool nonce unavailable")?;
         let ticket=random.iter().map(|b|format!("{b:02x}")).collect::<String>();
         let digest=verified.index.sha256;
-        state.pending=Some(Pending{record,ticket:ticket.clone(),previous_digest});self.save(&state)?;
+        state.pending=Some(Pending{record,ticket:ticket.clone(),previous_digest});still_current()?;self.save(&state)?;
         Ok((ticket,digest))
     }
     fn pending_trial(&self,ticket:&str,digest:&str)->Result<StagedBundledTool,String>{
@@ -245,7 +251,7 @@ impl Selector<'_>{
 // durable selection.
 #[derive(Default)]
 pub(crate) struct Authority(std::sync::Mutex<Option<Provider>>);
-struct Provider{root:PathBuf,key:String,baseline:Baseline,startup:std::sync::Mutex<Option<Loaded>>}
+struct Provider{root:PathBuf,key:String,baseline:Baseline,product:bool,startup:std::sync::Mutex<Option<Loaded>>}
 struct Loaded{digest:String,package:crate::plugin_install::Package,trial:bool}
 impl Loaded{
     fn new(value:&VerifiedBundledTool,trial:bool)->Result<Self,String>{
@@ -272,6 +278,64 @@ impl PublishedBundledTool{
     pub(crate) fn matches(&self,ticket:&str,digest:&str)->bool{self.ticket==ticket&&self.digest==digest}
 }
 impl Authority{
+    pub(crate) fn configure_product(&self,app:&AppHandle)->Result<(),String>{
+        // The trust document is compiled into the reviewed desktop binary,
+        // never supplied by a renderer, environment variable or downloaded.
+        #[derive(Deserialize)] #[serde(rename_all="camelCase",deny_unknown_fields)]
+        struct Trust{public_key:Option<String>}
+        let trust:Trust=serde_json::from_str(include_str!("../signed-pulse-trust.json")).map_err(|_|"Invalid bundled tool trust configuration")?;
+        let Some(key)=trust.public_key else{return Ok(());};
+        if !matches!(app.config().identifier.as_str(),"com.dk.datastudio.tauripreview"|"studio.dk.test.tauripreview"){return Ok(());}
+        let decoded=String::from_utf8(decode(&key,MAX_SIGNATURE)?).map_err(|_|"Invalid bundled tool key")?;
+        PublicKey::decode(&decoded).map_err(|_|"Invalid bundled tool key")?;
+        if crate::preview_update::ui_hot_key(app).and_then(|k|decode(&k,MAX_SIGNATURE).ok()).and_then(|b|String::from_utf8(b).ok()).is_some_and(|app_key|app_key.lines().last().map(str::trim)==decoded.lines().last().map(str::trim)){return Err("Bundled tool signer must be independent".into());}
+        let mut held=self.0.lock().map_err(|_|"Bundled authority unavailable")?;
+        if held.is_some(){return Ok(());}
+        let baseline=Baseline::embedded(include_str!(concat!(env!("OUT_DIR"),"/signed_pulse_core.txt")))?;
+        if !cooperative_scripts(&baseline.manifest){return Err("Bundled Pulse lifecycle unavailable".into());}
+        let base=app.path().app_local_data_dir().map_err(|e|e.to_string())?;
+        fs::create_dir_all(&base).map_err(|e|e.to_string())?;ordinary_dir(&base)?;
+        let root=base.join("signed-pulse-tool-v1");
+        match fs::create_dir(&root){Ok(())=>(),Err(e) if e.kind()==ErrorKind::AlreadyExists=>(),Err(e)=>return Err(e.to_string())}
+        ordinary_dir(&root)?;
+        *held=Some(Provider{root,key,baseline,product:true,startup:Default::default()});Ok(())
+    }
+    pub(crate) fn product_available(&self)->bool{self.0.lock().ok().and_then(|p|p.as_ref().map(|x|x.product)).unwrap_or(false)}
+    fn product_context(&self)->Result<(String,Baseline),String>{
+        let held=self.0.lock().map_err(|_|"Bundled authority unavailable")?;
+        let p=held.as_ref().filter(|v|v.product).ok_or("Signed Pulse channel unavailable")?;
+        Ok((p.key.clone(),p.baseline.clone()))
+    }
+    fn product_candidate(&self,row:&Index)->Result<Value,String>{
+        self.with_provider(|selector|{
+            let state=selector.load()?;let (current,_)=selector.current(&state)?;
+            if let Some(p)=state.pending {
+                let approved=verify(&p.record,selector.key,selector.baseline)?;
+                return Ok(serde_json::json!({"available":true,"approved":true,"version":approved.index.version,"sha256":approved.index.sha256}));
+            }
+            Ok(serde_json::json!({"available":version(&row.version).is_some_and(|v|v>current),"version":row.version,"sha256":row.sha256}))
+        })
+    }
+    fn pending_product(&self)->Result<Option<Value>,String>{
+        self.with_provider(|selector|{
+            let state=selector.load()?;
+            state.pending.map(|p|{
+                let v=verify(&p.record,selector.key,selector.baseline)?;
+                Ok(serde_json::json!({"available":true,"approved":true,"version":v.index.version,"sha256":v.index.sha256}))
+            }).transpose()
+        })
+    }
+    fn approved_candidate(&self,requested_version:&str,digest:&str)->Result<bool,String>{
+        self.with_provider(|selector|{
+            let state=selector.load()?;
+            if let Some(p)=state.pending {
+                let v=verify(&p.record,selector.key,selector.baseline)?;
+                if v.index.version==requested_version&&v.digest()==digest{return Ok(true);}
+                return Err("Another approved Pulse update is pending".into());
+            }
+            Ok(false)
+        })
+    }
     // Proof-only provisioning accepts a disposable signed fixture on a
     // hosted runner, never an environment-provided production key. The
     // actual native provider methods and selector used below are identical.
@@ -290,7 +354,7 @@ impl Authority{
         let fixture:Value=serde_json::from_slice(&read_local_bounded(&root.join("fixture.json"),MAX_STATE)?).map_err(|_|"Invalid disposable signed proof")?;
         let key=fixture["publicKey"].as_str().ok_or("Missing disposable public key")?.to_owned();
         let record:Record=serde_json::from_value(fixture["valid"].clone()).map_err(|_|"Invalid disposable signed record")?;
-        let provider=Provider{root:root.join("host-selector"),key,baseline:Baseline::embedded("3.72.87")?,startup:Default::default()};
+        let provider=Provider{root:root.join("host-selector"),key,baseline:Baseline::embedded("3.72.87")?,product:false,startup:Default::default()};
         match fs::create_dir(&provider.root){
             Ok(())=>{provider.selector().stage(record)?;},
             Err(e) if e.kind()==ErrorKind::AlreadyExists=>{
@@ -433,6 +497,53 @@ impl Authority{
     }
 }
 
+// The fixed publisher path is reserved, not deployed by this change.
+const CHANNEL:&str="https://davidkane0526.github.io/DK-Data-Studio/bundled-pulse/";
+async fn fetch_product(client:&reqwest::Client,name:&str,max:usize)->Result<Vec<u8>,String>{
+    let mut response=client.get(format!("{CHANNEL}{name}")).send().await.map_err(|_|"Pulse update download failed")?;
+    if !response.status().is_success()||response.content_length().is_some_and(|v|v>max as u64){return Err("Pulse update response invalid".into());}
+    let mut out=Vec::new();
+    while let Some(chunk)=response.chunk().await.map_err(|_|"Pulse update download incomplete")?{
+        if chunk.len()>max-out.len(){return Err("Pulse update exceeds limit".into());}out.extend_from_slice(&chunk);
+    }Ok(out)
+}
+fn product_document(app:&AppHandle,window:&WebviewWindow,generation:u64)->Result<(),String>{
+    crate::local_main(window)?;
+    if crate::preview_update::host_document_generation(app)!=Some(generation){return Err("Pulse update window changed".into());}
+    Ok(())
+}
+pub(crate) async fn product_update(app:AppHandle,window:WebviewWindow,install:Option<(String,String)>)->Result<Value,String>{
+    let generation=crate::preview_update::host_document_generation(&app).ok_or("Pulse update window unavailable")?;
+    product_document(&app,&window,generation)?;
+    let authority=app.state::<Authority>();
+    let (key,baseline)=authority.product_context()?;
+    if let Some((v,d))=&install {
+        if version(v).is_none()||!hex(d,64){return Err("Invalid Pulse update identity".into());}
+        if authority.approved_candidate(v,d)?{return Ok(serde_json::json!({"approved":true,"version":v,"sha256":d}));}
+    }
+    if install.is_none(){if let Some(approved)=authority.pending_product()?{return Ok(approved);}}
+    let client=reqwest::Client::builder().https_only(true).redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(std::time::Duration::from_secs(5)).timeout(std::time::Duration::from_secs(25)).build().map_err(|_|"Pulse update connection unavailable")?;
+    let index=fetch_product(&client,&format!("{}/latest.json",baseline.digest),MAX_INDEX).await?;
+    let signature=String::from_utf8(fetch_product(&client,&format!("{}/latest.json.sig",baseline.digest),MAX_SIGNATURE).await?).map_err(|_|"Invalid Pulse signature encoding")?.trim().to_owned();
+    let row=verify_index(&index,&signature,&key,&baseline)?;
+    product_document(&app,&window,generation)?;
+    let Some((requested,digest))=install else{return authority.product_candidate(&row);};
+    if requested!=row.version||digest!=row.sha256{return Err("Pulse update changed; check again".into());}
+    let bytes=fetch_product(&client,&format!("{}/Pulse-Sampler-v{}.dkplugin",baseline.digest,row.version),row.bytes).await?;
+    let record=Record{index:STANDARD.encode(index),signature,archive:STANDARD.encode(bytes)};
+    verify(&record,&key,&baseline)?;
+    product_document(&app,&window,generation)?;
+    if !crate::confirm::ask(&window,crate::confirm::Prompt::new("更新脉冲与采样处理",format!("更新到 v{}？已保存工程数据不会修改。",row.version),"更新").row("SHA-256",&row.sha256)).await?{
+        return Ok(serde_json::json!({"cancelled":true}));
+    }
+    product_document(&app,&window,generation)?;
+    if !authority.approved_candidate(&requested,&digest)?{
+        authority.with_provider(|s|s.stage_checked(record,||product_document(&app,&window,generation)))?;
+    }
+    Ok(serde_json::json!({"approved":true,"version":requested,"sha256":digest}))
+}
+
 #[cfg(test)]
 mod tests{
     use super::*;
@@ -469,6 +580,10 @@ mod tests{
         let baseline=Baseline::embedded("3.72.87").unwrap();
         let valid=verify(&f.valid,&f.public_key,&baseline).unwrap();
         assert_eq!(valid.manifest()["id"],ID);
+        let catalog=verify_index(&decode(&f.valid.index,MAX_INDEX).unwrap(),&f.valid.signature,&f.public_key,&baseline).unwrap();
+        assert_eq!(catalog.sha256,valid.digest());
+        assert!(verify_index(&decode(&f.valid.index,MAX_INDEX).unwrap(),&f.valid.signature,&f.wrong_key,&baseline).is_err());
+        assert!(verify_index(&decode(&f.wrong_id.index,MAX_INDEX).unwrap(),&f.wrong_id.signature,&f.public_key,&baseline).is_err());
         assert!(verify(&f.valid,&f.wrong_key,&baseline).is_err());
         assert!(verify(&f.wrong_id,&f.public_key,&baseline).is_err());
         assert!(verify(&f.wrong_digest,&f.public_key,&baseline).is_err());
@@ -495,6 +610,9 @@ mod tests{
         let selector=Selector{root:dir.path().to_owned(),key:&f.public_key,baseline:&baseline};
         let initial=selector.load().unwrap();
         assert_eq!(selector.current(&initial).unwrap().1,baseline.digest);
+        assert!(selector.stage_checked(f.valid.clone(),||Err("stale document".into())).is_err());
+        assert!(selector.load().unwrap().pending.is_none());
+        assert!(!dir.path().join(SELECTOR).exists());
         let (ticket,target)=selector.stage(f.valid.clone()).unwrap();
         assert_eq!(selector.current(&selector.load().unwrap()).unwrap().1,baseline.digest);
         // The real production Session constructor now gives the exact
@@ -561,7 +679,7 @@ mod tests{
         // Generic publication still cannot enable signed bundled rights.
         assert!(!candidate.publish_candidate());assert!(!candidate.live_permission());
         assert_eq!(selector.current(&selector.load().unwrap()).unwrap().1,baseline.digest);
-        let authority=Authority(std::sync::Mutex::new(Some(Provider{root:dir.path().to_owned(),key:f.public_key.clone(),baseline:Baseline::embedded("3.72.87").unwrap(),startup:Default::default()})));
+        let authority=Authority(std::sync::Mutex::new(Some(Provider{root:dir.path().to_owned(),key:f.public_key.clone(),baseline:Baseline::embedded("3.72.87").unwrap(),product:false,startup:Default::default()})));
         assert!(Authority::default().pending(valid.manifest()["version"].as_str().unwrap(),&target).is_err());
         assert!(authority.pending("0.0.0",&target).is_err());
         assert!(authority.pending(valid.manifest()["version"].as_str().unwrap(),&"c".repeat(64)).is_err());

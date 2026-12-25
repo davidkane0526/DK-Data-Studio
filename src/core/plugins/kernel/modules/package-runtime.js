@@ -669,6 +669,7 @@ purgeRetiredPluginPreferences();
     manager: {
       list:listManagedPluginStates,
       applyPendingUpdate:applyPendingHotUpdate,
+      updateSignedPulse:event=>window.DKDSTauriPluginStageHost?.signedPulse?.checkAndStage(event,nativePluginContext()),
       upgradeAction:upgrades.action,
       refresh:options=>completeDeferredPlugins({includeExternal:true,reason:'plugin-manager-refresh',...(options||{})}),
       get:id=>{ const def=definitionById(id); return def?managedPluginState(def):null; },

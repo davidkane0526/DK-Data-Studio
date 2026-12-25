@@ -160,6 +160,7 @@ fn prepare_ui_hot_metadata() {
     let generated=format!("const BUNDLED_IDENTITY: &str = {identity:?};\nconst BUNDLED_CORE: &str = {core:?};\nconst BUNDLED_ICONS: &[&str] = &{icons:?};\n",icons=icons.into_iter().collect::<Vec<_>>());
     let out=PathBuf::from(env::var_os("OUT_DIR").unwrap());
     fs::write(out.join("ui_hot_installed.rs"),generated).expect("embed immutable UI patch metadata");
+    fs::write(out.join("signed_pulse_core.txt"),core).expect("embed signed Pulse Core floor");
 }
 
 fn main() {

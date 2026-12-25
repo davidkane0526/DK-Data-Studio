@@ -61,7 +61,7 @@ function create({loadPackagedPlugin,lockPackage}){
     const host=window.DKDSTauriActivityHost;
     let answer;try{answer=await host.updateDedicatedPlugin(id,{version:pending.version,packageDigest:pending.digest});}
     catch{answer={state:'reconcile-required',reason:'native-receipt-unavailable'};}
-    if(answer?.state==='applied'){dedicatedPending.delete(id);eventEmit('plugin:manager-changed',{plugins:listManagedPluginStates()});return {...managedPluginState(d),hotUpdateState:'applied'};}
+    if(answer?.state==='applied'){dedicatedPending.delete(id);eventEmit('plugin:manager-changed',{plugins:listManagedPluginStates()});return {...managedPluginState(definitionById(id)||d),hotUpdateState:'applied'};}
     pending.state=answer?.state||'deferred-unsupported';pending.reason=answer?.reason||'exact-update-unavailable';
     eventEmit('plugin:manager-changed',{plugins:listManagedPluginStates()});return managedPluginState(d);
   }
@@ -71,7 +71,7 @@ function create({loadPackagedPlugin,lockPackage}){
     return result&&d?{...managedPluginState(d),...result}:result;
   }
   async function stagePendingHotUpdate(id,version,packageDigest){
-    if(active.get(id)?.registrationOnly===true&&typeof window.DKDSTauriActivityHost?.updateDedicatedPlugin==='function'&&/^[a-f0-9]{64}$/.test(packageDigest||'')){
+    if((active.get(id)?.registrationOnly===true||(id==='com.dkds.tools.pulse-sampler'&&window.DKDSTauriPluginStageHost?.signedPulse?.productAvailable===true))&&typeof window.DKDSTauriActivityHost?.updateDedicatedPlugin==='function'&&/^[a-f0-9]{64}$/.test(packageDigest||'')){
       const old=dedicatedPending.get(id);
       if(old?.state==='reconcile-required'&&(old.version!==version||old.digest!==packageDigest))return {...managedPluginState(definitionById(id)),hotUpdateReason:'different-update-pending'};
       dedicatedPending.set(id,{version,digest:packageDigest,state:'pending'});return applyDedicated(id);

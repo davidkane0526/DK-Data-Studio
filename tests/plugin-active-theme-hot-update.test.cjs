@@ -65,3 +65,18 @@ test('loaded inert extension is eligible, but actual project ownership is unsupp
  const status=await b.coordinator.stagePendingHotUpdate(b.id,'2.0.0');
  assert.equal(status.hotUpdateState,'deferred-unsupported');assert.equal(status.requiresRestart,true);assert.equal(b.trace.length,0);
 });
+
+test('approved Pulse full main factory uses exact dedicated coordinator without pretending unopened tool updated',async()=>{
+ const id='com.dkds.tools.pulse-sampler',digest='b'.repeat(64),seen=[],old={manifest:{id,version:'1.9.33'}},next={manifest:{id,version:'1.9.34'}};
+ let current=old,open=false;
+ const module={exports:{}},context={active:new Map([[id,{registrationOnly:false}]]),state:{},definitions:[old],registries:new Map(),projectSlices:new Map(),cleanupByPlugin:new Map(),themeRegistrationCleanups:new WeakSet(),externalPackages:new Map(),removeDefinition:()=>assert.fail('generic removal used')};
+ const w={DKDSTauriPluginStageHost:{signedPulse:{productAvailable:true}},DKDSTauriActivityHost:{async updateDedicatedPlugin(i,p){seen.push([i,JSON.parse(JSON.stringify(p))]);if(!open)return {state:'deferred-unsupported',reason:'no-open-owner'};current=next;return {state:'applied'};}}};
+ const req=p=>p==='./context'?context:p==='./bootstrap'?{definitionById:()=>current,isDefinitionEnabled:()=>true}:p==='./lifecycle'?{pluginStateRow:d=>({id,version:d.manifest.version}),listPluginStates:()=>[]}:p==='./events/history'?{eventEmit(){}}:p==='./hot-update-transaction'?tx:require(p);
+ vm.runInNewContext(adapterSource,{module,require:req,window:w,Object,Array,Number,Map,Set,WeakSet,console});
+ const adapter=module.exports.create({loadPackagedPlugin:()=>assert.fail('generic load used'),lockPackage:()=>assert.fail('generic lease used')});
+ const pending=await adapter.stagePendingHotUpdate(id,'1.9.34',digest);
+ assert.equal(pending.version,'1.9.33');assert.equal(pending.hotUpdateReason,'no-open-owner');
+ open=true;
+ const applied=await adapter.applyPendingHotUpdate(id);assert.equal(applied.hotUpdateState,'applied');assert.equal(applied.version,'1.9.34');
+ assert.deepEqual(seen,[[id,{version:'1.9.34',packageDigest:digest}],[id,{version:'1.9.34',packageDigest:digest}]]);
+});

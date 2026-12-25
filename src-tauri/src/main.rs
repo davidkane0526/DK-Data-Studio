@@ -335,6 +335,8 @@ fn main() {
     #[cfg(windows)]
     let builder=builder.manage(activity_standard_owner::Owner::default());
     let builder = builder.setup(|app| {
+            #[cfg(all(windows,target_arch="x86_64",feature="preview-updater",not(feature="top-ci")))]
+            if let Err(_error)=app.state::<signed_bundled_tool::Authority>().configure_product(app.handle()){eprintln!("Signed Pulse update channel unavailable");}
             #[cfg(all(windows,feature="top-ci"))]
             if main_hot_fixture::selected()&&app.config().identifier=="com.dk.datastudio.tauripreview" {
                 // The hosted-only main fixture has its own dynamic ACL;

@@ -5,7 +5,7 @@
   const basePattern=/^http:\/\/dkds-plugin\.localhost\/[a-f0-9]{48}\/$/;
   const segment=/^[A-Za-z0-9_-][A-Za-z0-9_.-]*$/;
   const dkts='com.dkts.keithley-4200',pulse='com.dkds.tools.pulse-sampler',officialPackages=new WeakSet(),pulsePackages=new WeakMap();
-  let pulseReceipt=null;
+  let pulseReceipt=null,pulseProductAvailable=false;
   const supportsDkts=()=>win.DKDS_BUILTIN_PLUGINS?.some(row=>(row?.id||row?.manifest?.id)===dkts)===true;
   const officialInvoke=(operation,args={})=>invoke('official_dkts_plugin',{request:{operation,...args}});
   const officialHotHost=()=>win.DKDSTauriMainHotUpdateHost?.officialProduct===true?win.DKDSTauriMainHotUpdateHost:null;
@@ -56,7 +56,21 @@
   }
   const pulseInvoke=(operation,args={})=>invoke('activity_signed_bundled_startup',{request:{operation,...args}});
   const signedPulse=Object.freeze({
-    list:async()=>rememberPulse(await pulseInvoke('list')),
+    list:async()=>{
+      const result=rememberPulse(await pulseInvoke('list'));
+      pulseProductAvailable=result.productAvailable===true;return result;
+    },
+    get productAvailable(){return pulseProductAvailable;},
+    async checkAndStage(event,core){
+      if(!pulseProductAvailable||event?.type!=='click'||event.isTrusted!==true||!event.currentTarget?.classList?.contains('plugin-signed-pulse-update-btn'))return null;
+      const checked=await pulseInvoke('check');
+      if(checked?.available!==true)return {unchanged:true};
+      if(typeof checked.version!=='string'||!/^\d+\.\d+\.\d+$/.test(checked.version)||!/^[a-f0-9]{64}$/.test(checked.sha256||''))throw Error('签名插件索引无效。');
+      const approved=await pulseInvoke('install',{version:checked.version,sha256:checked.sha256});
+      if(approved?.cancelled)return null;
+      if(approved?.approved!==true||approved.version!==checked.version||approved.sha256!==checked.sha256)throw Error('签名插件授权身份不符。');
+      return core.stagePendingHotUpdate(pulse,approved.version,approved.sha256);
+    },
     settle:async(version,keep)=>{
       if(!pulseReceipt||pulseReceipt.version!==version)throw Error('Signed Pulse startup receipt stale.');
       const result=await pulseInvoke('settle',{...pulseReceipt,keep});

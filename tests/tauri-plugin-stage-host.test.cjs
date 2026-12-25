@@ -6,7 +6,7 @@ const root=path.resolve(__dirname,'..');
 const source=fs.readFileSync(path.join(root,'src/core/host/tauri-plugin-stage-host.js'),'utf8');
 function fixture(main,result,catalog=[]){
   const calls=[];
-  const window={DKDS_BUILTIN_PLUGINS:catalog,...(main?{DKDSTauriProjectHost:{}}:{}),__TAURI__:{core:{invoke(...args){calls.push(args);return Promise.resolve(result);}}}};
+  const window={DKDS_BUILTIN_PLUGINS:catalog,...(main?{DKDSTauriProjectHost:{}}:{}),__TAURI__:{core:{invoke(...args){calls.push(args);return Promise.resolve(typeof result==='function'?result(...args):result);}}}};
   const added=[];
   window.addEventListener=window.removeEventListener=()=>{};
   window.DKDSPluginContract={validateManifest:()=>({ok:true})};
@@ -145,4 +145,30 @@ test('signed Pulse startup admits only exact native package and receipt, never g
  assert.deepEqual(JSON.parse(JSON.stringify(calls)),[
  ['activity_signed_bundled_startup',{request:{operation:'list'}}],
  ['activity_signed_bundled_startup',{request:{operation:'settle',version:'2.0.0',digest,scriptBase,keep:true}}]]);
+});
+
+test('product Pulse manager action stays dormant without compiled trust and stages only exact native approval',async()=>{
+  const id='com.dkds.tools.pulse-sampler',digest='a'.repeat(64),v='1.9.34',seen=[];
+  let enabled=false,answer={approved:true,version:v,sha256:digest};
+  const {host,calls}=fixture(true,(_name,args)=>{
+    switch(args.request.operation){
+      case 'list':return {packages:[],trialIds:[],productAvailable:enabled};
+      case 'check':return {available:true,version:v,sha256:digest};
+      case 'install':return answer;
+    }
+  },[{id}]);
+  const click={type:'click',isTrusted:true,currentTarget:{classList:{contains:x=>x==='plugin-signed-pulse-update-btn'}}};
+  const core={stagePendingHotUpdate(...args){seen.push(args);return {hotUpdateState:'applied'};}};
+  await host.signedPulse.list();
+  assert.equal(host.signedPulse.productAvailable,false);
+  assert.equal(await host.signedPulse.checkAndStage(click,core),null);assert.equal(calls.length,1);
+  enabled=true;await host.signedPulse.list();
+  assert.equal(await host.signedPulse.checkAndStage({...click,isTrusted:false},core),null);assert.equal(calls.length,2);
+  answer={cancelled:true};assert.equal(await host.signedPulse.checkAndStage(click,core),null);assert.equal(seen.length,0);
+  answer={approved:true,version:v,sha256:'b'.repeat(64)};
+  await assert.rejects(host.signedPulse.checkAndStage(click,core),/授权身份不符/);assert.equal(seen.length,0);
+  answer={approved:true,version:v,sha256:digest};
+  assert.equal((await host.signedPulse.checkAndStage(click,core)).hotUpdateState,'applied');
+  assert.deepEqual(seen,[[id,v,digest]]);
+  assert.deepEqual(JSON.parse(JSON.stringify(calls.at(-1)[1])),{request:{operation:'install',version:v,sha256:digest}});
 });

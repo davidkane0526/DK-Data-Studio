@@ -412,6 +412,7 @@
             <span>优先级 ${Number(plugin.order)||100}</span>
           </div>
           <div class="plugin-card-actions">
+            ${(plugin.id==='com.dkds.tools.pulse-sampler'&&window.DKDSTauriPluginStageHost?.signedPulse?.productAvailable===true)?`<button class="plugin-signed-pulse-update-btn" type="button" ${busy?'disabled':''}>检查更新</button>`:''}
             ${pluginManagerActions(plugin).map(action=>`<button class="plugin-own-action-btn" type="button" data-plugin-action="${escapeHtml(action.id)}"${action.title?` data-dkds-tooltip="${escapeHtml(action.title)}"`:''} ${(busy||!plugin.active)?'disabled':''}>${escapeHtml(action.label)}</button>`).join('')}
             <button class="plugin-details-btn" type="button">详情</button>
             <button class="plugin-export-btn" type="button" data-dkds-native-save="export" ${busy?'disabled':''}>导出</button>
@@ -489,6 +490,16 @@
         finally{state.busy.delete(plugin.id);renderList({anchorPluginId:plugin.id});}
       };
 
+      const signedPulseUpdate=card.querySelector('.plugin-signed-pulse-update-btn');
+      if(signedPulseUpdate)signedPulseUpdate.onclick=async event=>{
+        if(state.busy.has(plugin.id))return;
+        state.busy.add(plugin.id);
+        try{
+          const result=await window.DKDSPlugins.manager.updateSignedPulse(event);
+          if(result)state.host?.setStatus?.(result.unchanged?'插件已是最新版本。':hotUpdateMessage(result));
+        }catch(err){state.host?.setStatus?.(`检查插件更新失败：${err.message||err}`);}
+        finally{state.busy.delete(plugin.id);renderList({anchorPluginId:plugin.id});}
+      };
       card.querySelector('.plugin-reload-btn').onclick=async()=>{
         if(!plugin.enabled&&!plugin.pendingVersion)return;
         state.busy.add(plugin.id);
@@ -645,6 +656,11 @@
     if(result?.hotUpdateState==='applied')return '插件热更新已生效。';
     if(result?.hotUpdateState==='reconcile-required')return '热更新回执尚未确认，请重试当前更新。';
     if(result?.hotUpdateState==='rollback')return result?.hotUpdateReason?'热更新未通过，已保留旧版本；可重试已授权的 ZIP。':'热更新未通过，已恢复旧版本。';
+    if(result?.id==='com.dkds.tools.pulse-sampler'&&result?.hotUpdateState!=='applied'){
+      if(result.hotUpdateState==='rollback')return '更新未生效，旧版本已保留；可重新检查更新。';
+      if(result.hotUpdateReason==='no-open-owner')return '请打开脉冲与采样处理，再应用已暂存的更新。';
+      if(result.hotUpdateState!=='reconcile-required')return '更新已暂存，工具空闲且打开时可重试。';
+    }
     if(result?.hotUpdateReason==='no-open-owner')return '该独立工具尚未打开；打开后可重试，或正常重启启用已暂存更新。';
     if(result?.hotUpdateReason==='multiple-owners')return '同一工具存在多个独立窗口，更新已暂存；关闭多余窗口后可重试。';
     if(result?.hotUpdateReason==='owner-unavailable')return '独立工具的归属尚未确认，更新已暂存。';

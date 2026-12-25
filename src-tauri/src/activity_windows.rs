@@ -510,13 +510,18 @@ pub fn activity_hot_candidate_status(app:AppHandle,window:WebviewWindow,windows:
 }
 #[derive(serde::Deserialize)]
 #[serde(tag="operation",rename_all="camelCase",deny_unknown_fields)]
-pub enum SignedBundledStartupRequest{List,Settle{version:String,digest:String,#[serde(rename="scriptBase")]script_base:String,keep:bool}}
+pub enum SignedBundledStartupRequest{List,Check,Install{version:String,sha256:String},Settle{version:String,digest:String,#[serde(rename="scriptBase")]script_base:String,keep:bool}}
 #[tauri::command]
-pub fn activity_signed_bundled_startup(app:AppHandle,window:WebviewWindow,request:SignedBundledStartupRequest)->Result<Value,String>{
+pub async fn activity_signed_bundled_startup(app:AppHandle,window:WebviewWindow,request:SignedBundledStartupRequest)->Result<Value,String>{
     local_main(&window)?;
     #[cfg(all(windows,target_arch="x86_64",feature="preview-updater"))]
     {let authority=app.state::<crate::signed_bundled_tool::Authority>();match request{
-        SignedBundledStartupRequest::List=>authority.startup_list(),
+        SignedBundledStartupRequest::List=>{
+            let mut value=authority.startup_list()?;
+            value["productAvailable"]=json!(authority.product_available());Ok(value)
+        },
+        SignedBundledStartupRequest::Check=>crate::signed_bundled_tool::product_update(app.clone(),window,None).await,
+        SignedBundledStartupRequest::Install{version,sha256}=>crate::signed_bundled_tool::product_update(app.clone(),window,Some((version,sha256))).await,
         SignedBundledStartupRequest::Settle{version,digest,script_base,keep}=>authority.startup_settle(&version,&digest,&script_base,keep)
     }}
     #[cfg(not(all(windows,target_arch="x86_64",feature="preview-updater")))]
