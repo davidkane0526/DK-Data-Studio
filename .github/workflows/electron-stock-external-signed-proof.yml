@@ -1,0 +1,81 @@
+name: DKDS Electron stock external signed update transaction (unpublished)
+on:
+  push:
+    branches: [feat/electron-stock-external-signed-proof]
+permissions:
+  contents: read
+jobs:
+  framework:
+    if: github.repository == 'davidkane0526/DK-Data-Studio' && github.ref == 'refs/heads/feat/electron-stock-external-signed-proof' && github.event_name == 'push'
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Exact ordinary source and native selector test on real Windows filesystem
+        shell: pwsh
+        env:
+          DKDS_TESTS_COLLECT_FAILURES: '1'
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          if (!$IsWindows -or $env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted') { throw 'Hosted proof only.' }
+          if ((& git rev-parse HEAD).Trim() -cne $env:GITHUB_SHA -or (Test-Path -LiteralPath 'C:\S4200')) { throw 'Exact source/no instrument fixture required.' }
+          foreach ($name in @('WINDOWS_SIGNING_PFX','WINDOWS_SIGNING_PASSWORD','CSC_LINK','CSC_KEY_PASSWORD','WIN_CSC_LINK','WIN_CSC_KEY_PASSWORD','CSC_KEY_LINK')) {
+            if ([Environment]::GetEnvironmentVariable($name)) { throw 'No signing credentials in proof.' }
+          }
+          node tools/updates/resolve-build-identity.cjs
+          if (-not (git branch --list main)) { git branch main origin/main }
+          npm install --no-audit --no-fund
+          $fixture=Join-Path $env:RUNNER_TEMP ('official-dkts-proof-'+[Guid]::NewGuid().ToString('N'))
+          New-Item -ItemType Directory -Path $fixture | Out-Null
+          try {
+            foreach($version in @('0.8.272','0.8.273')){
+              $target=Join-Path $fixture $version
+              New-Item -ItemType Directory -Path $target | Out-Null
+              $base='https://github.com/davidkane0526/DK-Test-Studio/releases/download/dkts-plugin-recovery-v'+$version+'/'
+              foreach($name in @(('DKTS-4200A-native-v'+$version+'.dkplugin'),'latest-recovery.json','latest-recovery.json.sig')){
+                Invoke-WebRequest -Uri ($base+$name) -OutFile (Join-Path $target $name) -TimeoutSec 60
+              }
+            }
+            $env:DKDS_OFFICIAL_EXTERNAL_272_DIR=Join-Path $fixture '0.8.272'
+            $env:DKDS_OFFICIAL_EXTERNAL_273_DIR=Join-Path $fixture '0.8.273'
+            node --test tests/official-dkts-external-restart.test.cjs tests/electron-stock-external-trial.test.cjs tests/official-dkts-plugin-verifier.test.cjs tests/official-dkts-plugin-channel.test.cjs tests/official-dkts-startup-selection.test.cjs tests/test-electron-confirm-owner.js tests/test-plugin-activation-rollback.js tests/test-dormant-acquisition-guard.js
+          } finally {
+            Remove-Item Env:DKDS_OFFICIAL_EXTERNAL_272_DIR -ErrorAction SilentlyContinue
+            Remove-Item Env:DKDS_OFFICIAL_EXTERNAL_273_DIR -ErrorAction SilentlyContinue
+            Remove-Item -LiteralPath $fixture -Recurse -Force
+          }
+          npm run check
+      - name: Ordinary unsigned Windows distribution
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          npm run dist
+          if (!(Test-Path -LiteralPath 'dist/win-unpacked/resources/app.asar' -PathType Leaf)) { throw 'Ordinary app.asar missing.' }
+  regression:
+    if: github.repository == 'davidkane0526/DK-Data-Studio' && github.ref == 'refs/heads/feat/electron-stock-external-signed-proof' && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Actual ordinary test registry
+        env:
+          DKDS_TESTS_COLLECT_FAILURES: '1'
+        run: |
+          npm install --ignore-scripts --no-package-lock --no-audit --no-fund
+          npm test
+      - name: Actual independent mobile registry
+        if: always()
+        run: npm run mobile:test
