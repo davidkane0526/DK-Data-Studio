@@ -26,3 +26,10 @@ test('Windows browser launcher is private and resolves only the active service',
  assert.match(ipc,/ShellExecuteW\(\s*None,\s*w!\("open"\),\s*PCWSTR\(url.as_ptr\(\)\),\s*PCWSTR::null\(\),\s*PCWSTR::null\(\),/);
  assert.match(surface,/toggle\('hidden',!localOnly&&status.canOpenBrowser!==true\)/);
 });
+
+test('the full live project is the primary sharing action, single-table is separately named',()=>{
+ const html=read('src/index.html'),host=read('src/core/host/tauri-lan-web-host.js');
+ assert.match(html,/id="lanWebSharePublicTablesBtn"[^>]*>共享当前工程<\/button>\s*<button id="lanWebShareCurrentBtn"[^>]*>共享单张数值表<\/button>/);
+ assert.match(host,/lanWebShareCurrent:[\s\S]*?return call\('shareCurrentProject'\)/);
+ assert.match(host,/lanWebSharePublicTables:[\s\S]*?return call\('sharePublicProjectTables'\)/);
+});

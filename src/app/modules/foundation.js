@@ -279,7 +279,12 @@ function renderLanWebStatus(status){
   $('#lanWebShareCurrentBtn')?.classList.toggle('hidden',!status.canShareCurrentProject||!!status.sharingCurrentProject);
   $('#lanWebSharePublicTablesBtn')?.classList.toggle('hidden',!status.canSharePublicProjectTables||!!status.sharingCurrentProject);
   $('#lanWebStopCurrentBtn')?.classList.toggle('hidden',!status.sharingCurrentProject);
-  $('#lanWebCurrentProjectHint')?.classList.toggle('hidden',!status.supportsCurrentProject||!!status.sharingCurrentProject);
+  const projectHint=$('#lanWebCurrentProjectHint');
+  if(projectHint){
+    projectHint.textContent=privateMode?'需先在另一台设备完成配对。':
+      running&&!status.canShareCurrentProject?'当前地址仅运行独立网页版；共享当前工程请选择本机地址并启用配对。':'需先在本机浏览器完成配对。';
+    projectHint.classList.toggle('hidden',!status.supportsCurrentProject||!!status.sharingCurrentProject);
+  }
   $('#lanWebNewKeyBtn').disabled=!!status.noKey||!running;
   $('#lanWebApplyBtn').disabled=privateMode;
   $('#lanWebApplyBtn').textContent=running?'应用并刷新':'应用并启动';

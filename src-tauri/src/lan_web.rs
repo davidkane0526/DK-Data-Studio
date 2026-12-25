@@ -347,7 +347,7 @@ fn session(request: &Request<Incoming>) -> Option<String> {
         .filter(|p| p.len() == 48 && p.bytes().all(|c| c.is_ascii_hexdigit()))
         .map(str::to_owned)
 }
-fn pair_response(pair: &Mutex<Pair>, key: &str, json: bool) -> Reply {
+fn pair_response(pair: &Mutex<Pair>, key: &str, json: bool, landing: &'static str) -> Reply {
     let result = pair
         .lock()
         .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)
@@ -357,7 +357,7 @@ fn pair_response(pair: &Mutex<Pair>, key: &str, json: bool) -> Reply {
             let mut r = if json {
                 reply(StatusCode::OK, "application/json", r#"{"ok":true}"#)
             } else {
-                redirect("/app/")
+                redirect(landing)
             };
             if let Ok(cookie) = header::HeaderValue::from_str(&format!(
                 "dkds_pair={token}; HttpOnly; SameSite=Strict; Path=/"
@@ -383,7 +383,17 @@ main{width:min(360px,80vw);padding:28px;background:white;border:1px solid #d9e0e
 h1{font-size:22px}p{font-size:14px}input,button{font:inherit;padding:9px;margin:4px}</style>
 <main><h1>DK Data Studio</h1><p>输入桌面端显示的 4 位 Key。</p><form method="post" action="/api/pair">
 <input name="key" aria-label="配对 Key" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" size="8" required autofocus>
-<button>进入网页版</button></form><p>工程和分析独立运行在当前浏览器，不连接桌面数据。</p></main>"#;
+<button>完成配对</button></form>"#;
+const INDEPENDENT_PAIR_NOTE: &str = "<p>工程和分析独立运行在当前浏览器，不连接桌面数据。</p></main>";
+const PROJECT_PAIR_NOTE: &str = "<p>配对后，请在桌面端点击“共享当前工程”。</p></main>";
+const PROJECT_PAIR_READY: &str = r#"<!doctype html><html lang="zh-CN"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>DKDS · 等待共享当前工程</title>
+<style>body{font:16px system-ui;margin:0;min-height:100vh;display:grid;place-items:center;background:#f3f6fc;color:#15233a}
+main{width:min(360px,80vw);padding:28px;background:white;border:1px solid #d9e0eb;border-radius:14px}
+h1{font-size:22px}p{font-size:14px}a{color:inherit}</style>
+<main><h1>DKDS · 配对完成</h1><p role="status">请在桌面端点击“共享当前工程”，确认后将在浏览器打开当前工程。</p>
+<p><a href="/app/">打开独立网页版（不连接桌面工程）</a></p></main>"#;
+
 
 async fn route(
     request: Request<Incoming>,
@@ -433,6 +443,12 @@ async fn route(
         || token
             .as_ref()
             .is_some_and(|t| pair.lock().is_ok_and(|p| p.sessions.contains(t)));
+    // A scoped Windows project listener pairs into an explicit waiting
+    // page. It never creates an independent browser workspace by default.
+    // Pairing alone is not a project-view authorization; the native Share
+    // action still opens the distinct exact grant URL.
+    let scoped = current_project.is_some() && address.is_loopback() && !open_access;
+    let landing = if scoped { "/project-pair-ready" } else { "/app/" };
     let method = request.method().clone();
     let path = request.uri().path();
     let r = match (&method, path) {
@@ -445,7 +461,10 @@ async fn route(
                 r#"{"ok":true,"noKey":false}"#
             },
         ),
-        (&Method::GET, "/" | "/pair") if authorized => redirect("/app/"),
+        (&Method::GET, "/" | "/pair") if authorized => redirect(landing),
+        (&Method::GET, "/project-pair-ready") if scoped && authorized =>
+            reply(StatusCode::OK, "text/html; charset=utf-8", PROJECT_PAIR_READY),
+        (&Method::GET, "/project-pair-ready") if scoped => redirect("/"),
         (&Method::GET, "/" | "/pair") => {
             let key = request
                 .uri()
@@ -453,9 +472,10 @@ async fn route(
                 .and_then(|q| q.strip_prefix("key="))
                 .unwrap_or("");
             if key.len() == 4 {
-                pair_response(&pair, key, false)
+                pair_response(&pair, key, false, landing)
             } else {
-                let mut page = reply(StatusCode::OK, "text/html; charset=utf-8", PAIR_PAGE);
+                let note = if scoped { PROJECT_PAIR_NOTE } else { INDEPENDENT_PAIR_NOTE };
+                let mut page = reply(StatusCode::OK, "text/html; charset=utf-8", format!("{PAIR_PAGE}{note}"));
                 // Chromium sends Origin: null on a form navigation from a
                 // no-referrer document. Keep the real origin for our
                 // same-origin form, while still suppressing external referrers.
@@ -488,7 +508,7 @@ async fn route(
                                 .and_then(|s| s.strip_prefix("key="))
                                 .map(str::to_owned)
                         };
-                        pair_response(&pair, key.as_deref().unwrap_or(""), json)
+                        pair_response(&pair, key.as_deref().unwrap_or(""), json, landing)
                     }
                     Err(_) => plain(StatusCode::PAYLOAD_TOO_LARGE, "配对请求过大。"),
                 }
@@ -575,6 +595,61 @@ mod tests {
         result
     }
     #[tokio::test]
+    async fn scoped_pair_lands_on_current_project_waiting_page_without_data_grant() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let assets: Assets = Arc::new(|key| {
+            (key == "src/index.html").then(|| (b"independent app".to_vec(), "text/html".into()))
+        });
+        let app = Service::start_for_scope(Ipv4Addr::LOCALHOST, 0, false, assets).await.unwrap();
+        let port = app.port;
+        let host = format!("127.0.0.1:{port}");
+        let waiting = "/project-pair-ready";
+        let guest = test_get(port, waiting, "", &host).await;
+        assert!(guest.starts_with("HTTP/1.1 303") && guest.contains("location: /\r\n"));
+        let form = test_get(port, "/", "", &host).await;
+        assert!(form.contains("共享当前工程") && !form.contains("独立运行"));
+        let key = app.status().0;
+        let body = format!("key={key}");
+        let mut socket = tokio::net::TcpStream::connect((Ipv4Addr::LOCALHOST, port)).await.unwrap();
+        let post = format!("POST /api/pair HTTP/1.1\r\nHost: {host}\r\nOrigin: http://{host}\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len());
+        socket.write_all(post.as_bytes()).await.unwrap();
+        let mut paired = String::new();
+        tokio::time::timeout(Duration::from_secs(2), socket.read_to_string(&mut paired)).await.unwrap().unwrap();
+        assert!(paired.starts_with("HTTP/1.1 303") && paired.contains("location: /project-pair-ready\r\n"));
+        let cookie = paired.lines().find_map(|line| line.strip_prefix("set-cookie: ")).unwrap().split(';').next().unwrap();
+        let header = format!("Cookie: {cookie}\r\n");
+        let landing = test_get(port, "/", &header, &host).await;
+        assert!(landing.contains("location: /project-pair-ready\r\n"));
+        let ready = test_get(port, waiting, &header, &host).await;
+        assert!(ready.starts_with("HTTP/1.1 200") && ready.contains("配对完成"));
+        assert!(ready.contains("href=\"/app/\"") && !ready.contains("<script") && !ready.contains("#view="));
+        assert!(ready.contains("cache-control: no-store"));
+        assert!(test_get(port, "/api/desktop-project/workflows?offset=0", &header, &host).await.starts_with("HTTP/1.1 403"));
+        let forged = format!("{header}X-DKDS-Project-View: {}\r\n","f".repeat(48));
+        assert!(test_get(port, "/api/desktop-project/index?offset=0", &forged, &host).await.starts_with("HTTP/1.1 403"));
+        let independent = test_get(port, "/app/", &header, &host).await;
+        assert!(independent.starts_with("HTTP/1.1 200") && independent.contains("independent app"));
+        app.rotate().unwrap();
+        assert!(test_get(port, waiting, &header, &host).await.starts_with("HTTP/1.1 303"));
+        assert!(test_get(port, "/api/desktop-project/workflows?offset=0", &forged, &host).await.starts_with("HTTP/1.1 403"));
+        // QR GET follows the same waiting route, with a newly paired cookie.
+        let new_key = app.status().0;
+        let qr = test_get(port, &format!("/?key={new_key}"), "", &host).await;
+        assert!(qr.starts_with("HTTP/1.1 303") && qr.contains("location: /project-pair-ready\r\n"));
+        app.shutdown().await;
+    }
+    #[tokio::test]
+    async fn scope_request_with_public_access_keeps_independent_mode() {
+        let assets: Assets = Arc::new(|_| None);
+        let app = Service::start_for_scope(Ipv4Addr::LOCALHOST, 0, true, assets).await.unwrap();
+        let port = app.port;
+        let host = format!("127.0.0.1:{port}");
+        let ready = test_get(port, "/", "", &host).await;
+        assert!(ready.starts_with("HTTP/1.1 303") && ready.contains("location: /app/\r\n"));
+        assert!(test_get(port, "/project-pair-ready", "", &host).await.starts_with("HTTP/1.1 404"));
+        app.shutdown().await;
+    }
+    #[tokio::test]
     async fn loopback_pair_serves_only_packaged_assets_and_stops() {
         let assets: Assets = Arc::new(|key| {
             (key == "src/index.html").then(|| {
@@ -626,7 +701,7 @@ mod tests {
             );
         }
         let paired = test_get(port, &format!("/?key={key}"), "", &host).await;
-        assert!(paired.starts_with("HTTP/1.1 303"));
+        assert!(paired.starts_with("HTTP/1.1 303") && paired.contains("location: /app/\r\n"));
         let token = paired
             .lines()
             .find_map(|s| s.strip_prefix("set-cookie: "))

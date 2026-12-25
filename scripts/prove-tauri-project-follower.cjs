@@ -316,6 +316,9 @@ async function main(){
   await until(async()=>{const r=await browser.send('Network.getCookies',{urls:[base]});
    return r.cookies.filter(c=>c.name==='dkds_pair'&&c.httpOnly&&c.domain==='127.0.0.1').length===1;
   },12000,'Native browser HTTP-only pairing cookie');
+  await until(()=>browser.value(`location.pathname==='/project-pair-ready'&&document.body.innerText.includes('配对完成')&&document.querySelector('a[href="/app/"]')!==null`),
+    12000,'Scoped pairing must wait for desktop sharing rather than opening an independent blank project');
+  assert.equal(await browser.value("fetch('/api/desktop-project/workflows?offset=0').then(r=>r.status)"),403,'Pairing alone grants no workflow or project data');
   await click(owned,host.pid,'#lanWebSharePublicTablesBtn');
   native(host.pid,'CancelShare');
   await sleep(500);
