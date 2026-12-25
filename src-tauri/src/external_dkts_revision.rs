@@ -15,6 +15,19 @@ fn external_trial_ids(app_dir:&Path,session:&Session)->Vec<String>{
         vec![id.to_owned()]
     }else{vec![]}
 }
+// Updater identity is intentionally distinct from generic TOP admission, which
+// forbids task-backed plugins. This exact official workbench shape confers
+// no external activity or task capability.
+pub(crate) fn exact_external_dkts_manifest(manifest:&Value)->bool{
+    manifest["id"]==crate::official_dkts_plugin::EXTERNAL_ID&&
+    manifest["apiVersion"]=="1.19.0"&&manifest["pluginType"]=="workbench"&&manifest["systemCritical"]!=true&&
+    manifest["workspace"]["activity"]=="dkts-keithley-4200"&&
+    manifest["workspace"]["role"]=="top"&&manifest["workspace"]["defaultSuper"]==true&&
+    manifest["window"]["activity"]=="dkts-keithley-4200"&&manifest["window"]["persistence"]=="project"&&
+    manifest["window"]["dependencies"]==serde_json::json!(["scientific-renderer"])&&
+    manifest["pluginDependencies"]==serde_json::json!([{"id":"builtin.connectivity-center"}])&&
+    manifest["tasks"]==serde_json::json!([{"entry":"plot-lod-task.js","id":"project-plot-rows","imports":["model.js","plot-lod.js"]}])
+}
 fn exact_external_row<'a>(session:&'a Session,builtins:&BTreeSet<String>,script_base:&str,loaded_version:&str,document_token:&str)->Result<&'a Loaded,String>{
     let id=crate::official_dkts_plugin::EXTERNAL_ID;
     if builtins.contains(id)||session.document_token.as_deref()!=Some(document_token)||session.hot.is_some()||session.top_trial.is_some(){
@@ -24,8 +37,7 @@ fn exact_external_row<'a>(session:&'a Session,builtins:&BTreeSet<String>,script_
     if session.main_fixture.is_some(){return Err("当前外部插件更新范围不可用。".into());}
     session.rows.get(id).filter(|row|row.package.manifest["id"]==id&&
         row.package.manifest["version"]==loaded_version&&row.package.script_base==script_base&&
-        row.package.manifest["pluginType"]=="workbench"&&
-        crate::external_activity::manifest_activity(&row.package.manifest)==Some("dkts-keithley-4200"))
+        exact_external_dkts_manifest(&row.package.manifest))
         .ok_or_else(||"当前已批准的 DKTS 外部插件版本已变化。".into())
 }
 fn external_revision_locked(row:&Loaded,dir:&Path,builtins:&BTreeSet<String>)->Result<ExternalDktsRevision,String>{
@@ -91,5 +103,26 @@ impl InstalledPlugins{
         // Old receipt remains as evidence but no longer matches selection;
         // attempts to settle it again are denied by the selected digest.
         let package=recovered.package.clone();session.rows.insert(id.to_owned(),recovered);Ok(Some(package))
+    }
+}
+
+#[cfg(test)]
+mod external_dkts_manifest_tests{
+    use super::*;
+    #[test]
+    fn updater_exact_workbench_shape_is_not_generic_top_admission(){
+        let official=serde_json::json!({"id":crate::official_dkts_plugin::EXTERNAL_ID,"apiVersion":"1.19.0","pluginType":"workbench",
+          "workspace":{"activity":"dkts-keithley-4200","role":"top","defaultSuper":true},
+          "window":{"activity":"dkts-keithley-4200","persistence":"project","dependencies":["scientific-renderer"]},
+          "pluginDependencies":[{"id":"builtin.connectivity-center"}],
+          "tasks":[{"entry":"plot-lod-task.js","id":"project-plot-rows","imports":["model.js","plot-lod.js"]}]});
+        assert!(exact_external_dkts_manifest(&official));
+        assert!(crate::external_activity::manifest_activity(&official).is_none());
+        for (path,value) in [("/workspace/role",serde_json::json!("bottom")),("/workspace/activity",serde_json::json!("foreign")),("/window/activity",serde_json::json!("foreign")),("/window/persistence",serde_json::json!("global")),("/tasks/0/id",serde_json::json!("other")),("/tasks/0/imports",serde_json::json!([])),("/pluginDependencies/0/id",serde_json::json!("foreign")),("/window/dependencies",serde_json::json!([]))]{
+           let mut wrong=official.clone();*wrong.pointer_mut(path).unwrap()=value;
+           assert!(!exact_external_dkts_manifest(&wrong),"{path}");
+        }
+        let mut wrong=official.clone();wrong["systemCritical"]=serde_json::json!(true);
+        assert!(!exact_external_dkts_manifest(&wrong));
     }
 }
