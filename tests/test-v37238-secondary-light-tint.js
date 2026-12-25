@@ -18,8 +18,18 @@ for(const token of [
   '--dkds-ca-action-border:var(--dkui-component-toolbar-action-variant-secondary-border,var(--dkds-light-action-tone))'
 ])assert(body.includes(token),`Secondary tint token missing: ${token}`);
 assert(!body.includes('accent-alt-soft'),'Secondary no longer falls back to the theme soft fill.');
-const dark=css.slice(css.indexOf('html[data-dkds-theme="dark"] body.dkds-modern-ui [data-dkds-component-identity="toolbarAction"]:is('));
-assert(!dark.slice(0,dark.indexOf('{color:#fff')).includes('variant="secondary"'),'Dark mode keeps the tone as the secondary label instead of white.');
+// Locate complete current contrast rules by selector and declaration boundary,
+// not the obsolete hard-coded color declaration (now a derived Theme slot).
+const dark=[...css.matchAll(/(?:^|\n)(html\[data-dkds-theme="dark"\][^{\n]*\[data-dkds-component-identity="toolbarAction"\][^{\n]*)\{([^}]*)\}/g)];
+const contrast=dark.filter(([,selector,declarations])=>declarations.includes('--dkds-ca-dark-contrast:'));
+assert.strictEqual(contrast.length,4,'Idle, hover, active and selected dark toolbar contrast rules remain covered.');
+for(const [index,state] of ['idle','hover','active','selected'].entries()){
+  const [,selector,declarations]=contrast[index];
+  assert(!selector.includes('variant="secondary"'),'Dark mode keeps the idle secondary tone instead of forcing contrast paint.');
+  assert(declarations.includes('--dkds-ca-dark-contrast:var(--dkui-component-toolbar-action-contrast-'+state+',#fff)'),'Dark toolbar uses the derived '+state+' contrast slot with legacy fallback.');
+}
+assert(!dark.some(([,selector,declarations])=>selector.includes('variant="secondary"')&&(/color:\s*#fff\b|--dkds-ca-dark-contrast:|color:var\(--dkds-ca-dark-contrast\)/.test(declarations))),'No separate secondary rule may force dark contrast paint.');
+assert(contrast[0][2].includes('color:var(--dkds-ca-dark-contrast);-webkit-text-fill-color:currentColor'),'Idle dark contrast paints text through its semantic slot.');
 assert(!/secondary\s*:\s*\{/.test(aurora),'Aurora Pop declares no secondary paint of its own.');
 assert(!/!important/.test(css),'No !important.');
 console.log('V3.72.38 secondary light tint PASS');

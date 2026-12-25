@@ -28,6 +28,8 @@ const chartRuntime=read('src/core/scientific/chart-runtime.js');
 const chartExportRuntime=read('src/core/scientific/chart-export-runtime.js');
 const mainIndex=read('src/index.html');
 const pluginWindowRuntime=read('src/plugin-window/runtime.js');
+const pluginWindowDependencies=read('src/plugin-window/dependency-scripts.js');
+const pluginWindowIndex=read('src/plugin-window/index.html');
 const io=read('src/core/host/io-runtime.js');
 assert(chart.includes("require('./data-export')"),'PlotView must use the shared data-export serializer.');
 assert(chart.includes("window.DKDSCharts?.sourceData"),'PlotView must read logical Scientific Chart source data rather than renderer DOM state.');
@@ -38,7 +40,17 @@ assert(chartExportRuntime.includes('const snapshots=new WeakMap()')&&chartExport
 assert(chartRuntime.includes('ChartExport.adopt(el,rows)')&&chartRuntime.includes('const sourceData=target=>ChartExport.sourceData'),'Scientific Chart Runtime must delegate export snapshots instead of growing another owner.');
 assert(chartRuntime.includes('window.DKDSCharts=Object.freeze')&&chartRuntime.includes('bind,toImage,saveImage,sourceData,themeLayout'),'The public Scientific Chart facade must retain sourceData/image export APIs.');
 assert(mainIndex.indexOf('core/scientific/chart-export-runtime.js')<mainIndex.indexOf('core/scientific/chart-runtime.js'),'Main renderer must load Chart Export Runtime before Chart Runtime.');
-assert(pluginWindowRuntime.includes("'chart-export-runtime':'../core/scientific/chart-export-runtime.js'")&&pluginWindowRuntime.indexOf("'chart-export-runtime'")<pluginWindowRuntime.indexOf("'chart-runtime'",pluginWindowRuntime.indexOf("for(const id of")),'Dedicated TOP must load the same shared Chart Export Runtime before Chart Runtime.');
+const dedicatedDependencies={};
+new Function('window',pluginWindowDependencies)(dedicatedDependencies);
+assert.strictEqual(dedicatedDependencies.DKDSPluginWindowDependencyScripts['chart-export-runtime'],'../core/scientific/chart-export-runtime.js','Dedicated TOP must map the shared Chart Export Runtime.');
+assert.strictEqual(dedicatedDependencies.DKDSPluginWindowDependencyScripts['chart-runtime'],'../core/scientific/chart-runtime.js','Dedicated TOP must map the shared Chart Runtime.');
+assert(pluginWindowRuntime.includes('const DEPENDENCY_SCRIPTS=window.DKDSPluginWindowDependencyScripts')&&pluginWindowRuntime.includes('loadScript(DEPENDENCY_SCRIPTS[id])'),'Dedicated TOP must load the exact shared dependency map.');
+const dependencyScript=pluginWindowIndex.indexOf('src="./dependency-scripts.js"'),windowRuntimeScript=pluginWindowIndex.indexOf('src="./runtime.js"');
+assert(dependencyScript>=0&&windowRuntimeScript>dependencyScript,'Dedicated TOP must register dependencies before its runtime.');
+const defaultDependencies=pluginWindowRuntime.match(/for\(const id of \[([^\]]+)\]\)if\(!ordered\.includes\(id\)\)ordered\.push\(id\);/);
+assert(defaultDependencies,'Dedicated TOP default dependency order must be defined.');
+const dependencyOrder=defaultDependencies[1].split(',').map(id=>id.trim().slice(1,-1));
+assert(dependencyOrder.indexOf('chart-export-runtime')>=0&&dependencyOrder.indexOf('chart-runtime')>dependencyOrder.indexOf('chart-export-runtime'),'Dedicated TOP must load shared Chart Export Runtime before Chart Runtime.');
 assert(Buffer.byteLength(chartRuntime,'utf8')<48*1024,'Chart Runtime must stay below the repository 48 KiB module boundary.');
 assert(io.includes("const nativeCopy=bridge()?.copyText"),'Host I/O clipboard must use the desktop/Android bridge before plain-web clipboard fallback.');
 

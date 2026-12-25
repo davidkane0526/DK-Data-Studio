@@ -1,5 +1,6 @@
 module.exports = {
   "test": [
+    { "file": "tests/active-super-context-reserve.test.cjs", "args": [] },
     { "file": "tests/test-generated-plugin-native-approval.js", "args": [] },
     { "file": "tests/test-plugin-activation-rollback.js", "args": [] },
     { "file": "tests/test-electron-confirm-owner.js", "args": [] },

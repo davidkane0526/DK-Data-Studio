@@ -3,11 +3,16 @@ $ErrorActionPreference='Stop'
 if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:GITHUB_ACTIONS -cne 'true') { throw 'Hosted Windows only.' }
 if (Test-Path -LiteralPath 'C:\S4200') { throw 'No instrument environment in this proof.' }
 $exe=[IO.Path]::GetFullPath($ExecutablePath)
-$expected=[IO.Path]::GetFullPath((Join-Path $PWD 'dist\win-unpacked\DK Data Studio.exe'))
+$family=(& node -e "const p=require('./desktop/main-modules/paired-native-product').forPackage(require('./package.json'),require('./src/core/host/product-profile'));if(!p)process.exit(1);console.log(JSON.stringify(p));"|Out-String)|ConvertFrom-Json
+if($LASTEXITCODE -ne 0){throw 'Exact packaged test product required.'}
+$knownDkds=$family.family -ceq 'dkds' -and $family.appId -ceq 'com.dk.datastudio' -and $family.parentExe -ceq 'DK Data Studio.exe' -and $family.profileName -ceq 'dkds-v1'
+$knownDkts=$family.family -ceq 'dkts' -and $family.appId -ceq 'studio.dk.test' -and $family.parentExe -ceq 'DK Test Studio.exe' -and $family.profileName -ceq 'dkts-v1'
+if(!$knownDkds -and !$knownDkts){throw 'Unknown native test product.'}
+$expected=[IO.Path]::GetFullPath((Join-Path $PWD ('dist\win-unpacked\'+$family.parentExe)))
 if ($exe -ine $expected -or !(Test-Path -LiteralPath $exe -PathType Leaf)) { throw 'Exact normal packaged runtime required.' }
 $helper=Join-Path ([IO.Path]::GetDirectoryName($exe)) 'resources\dkds-native\dkds-paired-project-host.exe'
 if (!(Test-Path -LiteralPath $helper -PathType Leaf)) { throw 'Exact staged helper missing.' }
-$accountRoot=Join-Path ([Environment]::GetFolderPath([Environment+SpecialFolder]::LocalApplicationData)) 'DKDS-Paired-Project\dkds-v1'
+$accountRoot=Join-Path ([Environment]::GetFolderPath([Environment+SpecialFolder]::LocalApplicationData)) ('DKDS-Paired-Project\'+$family.profileName)
 if (Test-Path -LiteralPath $accountRoot) { throw 'Proof requires unused disposable account; never use existing trust.' }
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes

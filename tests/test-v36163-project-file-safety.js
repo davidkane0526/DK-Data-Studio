@@ -40,10 +40,14 @@ try {
 
   const main=fs.readFileSync(path.join(__dirname,'..','desktop','main.js'),'utf8');
   const updater=fs.readFileSync(path.join(__dirname,'..','desktop','update-client.js'),'utf8');
+  const updateIpc=fs.readFileSync(path.join(__dirname,'..','desktop','main-modules','online-update-ipc.js'),'utf8');
   assert.ok(main.includes("getProjectFileSafety().registerOpen(filePath)"), 'desktop openProject must register a recovery snapshot');
   assert.ok(main.includes("getProjectFileSafety().safeWrite(filePath, serialized)"), 'desktop project save must use the safe writer');
   assert.ok(main.includes("prepareForQuit('app-before-quit')"), 'desktop quit must checkpoint opened project files');
-  assert.ok(main.includes("pathsInside(installRoot)"), 'explicit updater install must reject an opened project inside the install tree');
+  assert.ok(main.includes('installLanUpdateIpc({ipcMain,getLanUpdater:()=>lanUpdater,getProjectFileSafety,identify:identifyPluginDocument})'), 'legacy updater must use main-owned file safety');
+  assert.ok(main.includes('installOnlineUpdateIpc({ipcMain,app,getProjectFileSafety,prepareNativeReplacement,nativeReplacementFailed,identify:identifyPluginDocument})'), 'online updater must use main-owned file safety');
+  assert.ok(updateIpc.includes("pathsInside(installRoot)"), 'explicit updater install must reject an opened project inside the install tree');
+  assert.ok(updateIpc.includes("safety.pathsInside(path.dirname(process.env.PORTABLE_EXECUTABLE_FILE||process.execPath))"), 'online updater must also reject an opened project inside its install tree');
   assert.ok(/autoInstallOnAppQuit\s*=\s*false/.test(updater), 'normal application quit must never auto-install an update');
   assert.ok(!/autoInstallOnAppQuit\s*=\s*this\.canApply/.test(updater), 'legacy on-quit update installation path must be absent');
   assert.ok(!/shell\.trashItem|moveItemToTrash/.test(main), 'desktop runtime must not expose a recycle-bin deletion path for projects');
