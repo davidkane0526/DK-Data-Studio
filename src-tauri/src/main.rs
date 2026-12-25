@@ -309,6 +309,16 @@ async fn top_fixture_report(app: AppHandle, window: WebviewWindow, passed: bool,
             return Ok(serde_json::Value::Null);
         }
         #[cfg(all(windows,feature="top-ci"))]
+        if role=="generated-install-state" && !passed &&
+            std::env::var("DKDS_TOP_QA_PHASE").as_deref()==Ok("native-cooperative-route-proof") &&
+            std::env::var("DKDS_GENERATED_ROUTE_PROOF").as_deref()==Ok("1") &&
+            std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true") &&
+            std::env::var("RUNNER_ENVIRONMENT").as_deref()==Ok("github-hosted"){
+            let (stage,kind)=message.split_once(':').ok_or("Invalid generated install fixture state")?;
+            if !matches!(stage,"old"|"bad"|"good")||!matches!(kind,"missing"|"wrong-role"|"wrong-name"|"disabled"|"manager-hidden"|"collapsed"|"offscreen"|"covered"|"moving"|"hit"){return Err("Invalid generated install fixture state".into());}
+            println!("DKDS_GENERATED_INSTALL_STATE {stage}:{kind}");return Ok(serde_json::Value::Null);
+        }
+        #[cfg(all(windows,feature="top-ci"))]
         if role=="hot-update-click" && !passed
             && (matches!(std::env::var("DKDS_TOP_QA_PHASE").as_deref(),Ok("native-extension-hot-proof"|"native-cooperative-route-proof")) || (std::env::var("DKDS_TOP_QA_PHASE").as_deref()==Ok("signed-bundled-pulse-proof") && std::env::var("DKDS_SIGNED_PULSE_PRODUCT").as_deref()==Ok("1")))
             && std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true")
@@ -653,6 +663,11 @@ fn main() {
                     return;
                 }
                 if phase=="native-cooperative-route-proof" {
+                    if std::env::var("DKDS_GENERATED_ROUTE_PROOF").as_deref()==Ok("1"){
+                        println!("DKDS_GENERATED_ROUTE_SCRIPT {}",if webview.label()=="main"{"main"}else{"child"});
+                        webview.eval(include_str!("../../scripts/smoke-tauri-generated-route.js")).expect("launch isolated generated worker route fixture");
+                        return;
+                    }
                     let automatic=std::env::var("DKDS_COOPERATIVE_ROUTE_AUTO").as_deref()==Ok("1");
                     let reopen=automatic&&std::env::var("DKDS_COOPERATIVE_ROUTE_REOPEN").as_deref()==Ok("1");
                     webview.eval(format!("globalThis.__DKDS_ROUTE_AUTO={automatic};globalThis.__DKDS_ROUTE_REOPEN={reopen};\n{}",include_str!("../../scripts/smoke-tauri-cooperative-route.js"))).expect("launch isolated cooperative route fixture");

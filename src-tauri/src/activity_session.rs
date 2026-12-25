@@ -379,6 +379,10 @@ impl Session {
         Ok(())
     }
     pub fn product_hot_owner(&self)->bool{self.live_hot_baseline.is_some()}
+    #[cfg(all(windows,feature="top-ci"))]
+    pub(crate) fn generated_fixture_completed_checkpoint(&self,id:&str)->bool{
+        self.hot_checkpoint_idle()&&self.live_hot_baseline.as_ref().is_some_and(|w|w.artifacts.iter().any(|(key,_)|key==id))
+    }
     pub fn live_candidate_request(&self,checkpoint:&Value,witness:&crate::activity_hot_candidate::WorkspaceWitness)->Result<OpenRequest,String>{
         self.live_hot_workspace(checkpoint,witness)?;
         let owner=self.hot_owner.as_ref().ok_or("TOP owner unavailable")?;
