@@ -3,7 +3,7 @@
  * DK Data Studio Windows updater for the portable executable and the
  * installed (Setup) edition. Only the original GitHub repository's preview
  * package of the running edition is accepted, with a GitHub API SHA-256
- * digest and, when WINDOWS_SIGNERS is set, one of the pinned signers.
+ * digest and the exact fixed publisher signature.
  * Renderer receives a narrow check/status/install interface, never a URL/path.
  */
 const https=require('node:https');
@@ -17,8 +17,8 @@ const RELEASES='https://api.github.com/repos/davidkane0526/DK-Data-Studio/releas
 const PREVIEW=/^dkds-windows-v(\d+\.\d+\.\d+)-(a\d{4,})$/;
 const PORTABLE=/^DK-Data-Studio-Portable-(\d+\.\d+\.\d+)-(a\d{4,})-x64\.exe$/;
 const SETUP=/^DK-Data-Studio-Setup-(\d+\.\d+\.\d+)-(a\d{4,})-x64\.exe$/;
-// SHA-1 thumbprints of the certificates allowed to sign Windows packages
-// (tools/windows/dk-studio-signing.cer). Empty: no signer check.
+// Exact existing Windows publisher pin (tools/windows/dk-studio-signing.cer).
+// Production signature verification cannot use an empty or substituted pin.
 const {WINDOWS_SIGNERS}=require('./main-modules/windows-publisher-pin');
 const {verifyPinnedSignature}=require('./main-modules/paired-native-signature');
 const LIMIT=180*1024*1024;
@@ -27,8 +27,8 @@ function installedBySetup(dir){
   try{return fs.readdirSync(dir).some(name=>/^Uninstall .+\.exe$/i.test(name));}
   catch{return false;}
 }
-// Authenticode of a file: the signer thumbprint and whether the file is intact.
-// A self-signed signer that this PC does not trust reports UnknownError.
+// Production Authenticode uses the exact OS verifier state and pinned leaf.
+// The historical injected status seam below exists only for source tests.
 async function verifyWindowsSigner(file,signers=WINDOWS_SIGNERS,read){
   // Preserve only the explicit dependency-injected historical test seam.
   // Every production download/installation calls the native OS provider-state

@@ -25,7 +25,8 @@ assert.equal(native.installedBySetup(dir),false);
 fs.writeFileSync(path.join(dir,'Uninstall DK Data Studio.exe'),'');
 assert.equal(native.installedBySetup(dir),true);
 fs.rmSync(dir,{recursive:true,force:true});
-// Pinned signer: an untrusted self-signed chain is fine, a different signer or a damaged file is not.
+// Existing injected status tests preserve their contract; real production
+// verification accepts only the exact OS-verified private root and fixed pin.
 const [pinned]=native.WINDOWS_SIGNERS;
 const cer=fs.readFileSync(path.join(root,'tools/windows/dk-studio-signing.cer'));
 assert.equal(crypto.createHash('sha1').update(cer).digest('hex').toUpperCase(),pinned,'pinned thumbprint must be the committed certificate');
