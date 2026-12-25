@@ -15,7 +15,7 @@ test('native peer/project IPC is exact primary owner only',async()=>{
 test('native launcher strictly uses packaged helper and exact owned child with no startup launch',()=>{
  const s=read('desktop/main-modules/paired-native-launcher.js'),main=read('desktop/main.js'),preload=read('desktop/preload.js');
  assert.match(s,/DK Data Studio\.exe/);assert.match(s,/dkds-paired-project-host\.exe/);assert.match(s,/--dkds-paired-project-owner-v1/);
- assert.match(s,/verifyWindowsSigner\(source\.helper,WINDOWS_SIGNERS,async file=>/);assert.match(s,/lifecycle\.attach\(child/);
+ assert.match(s,/verifyPinnedSignature\(source\.helper\)/);assert.match(s,/lifecycle\.attach\(child/);
  assert.match(s,/if\(domain==='project'&&request\?\.action==='status'&&!session\?\.current\(\)\)return idle\(\)/);
  assert.match(preload,/event\.isTrusted&&id==='lanProjectPeerBtn'/);assert.match(preload,/pairedProjectClick=null/);
  assert.match(preload,/action==='status'&&!pairedPanelOpened/);assert.match(main,/ownerCoordinator,confirmWindow/);
@@ -27,4 +27,16 @@ test('both installer paths must await exact helper exit before application repla
  assert.ok(a>=0&&b>a);assert.match(direct.slice(a,b),/drain\?\.drained/);assert.match(direct.slice(a,b),/finalHash/);
  const x=lan.indexOf('drain=await this.prepareNativeReplacement()'),y=lan.indexOf('updater.quitAndInstall(false,true)',x);
  assert.ok(x>=0&&y>x);assert.match(lan.slice(x,y),/drain\?\.drained/);
+});
+
+test('bounded native signature accepts only exact OS verified root code and existing publisher pin',async()=>{
+ const {verifyPinnedSignature}=require('../desktop/main-modules/paired-native-signature');
+ const {WINDOWS_SIGNERS}=require('../desktop/native-update'),pin=WINDOWS_SIGNERS[0];
+ const run=result=>verifyPinnedSignature('fixture',async()=>result);
+ assert.equal(await run({accepted:true,code:'00000000',thumbprint:pin}),true);
+ assert.equal(await run({accepted:true,code:'800B0109',thumbprint:pin}),true);
+ await assert.rejects(run({accepted:true,code:'UnknownError',thumbprint:pin}),/签名无效/);
+ await assert.rejects(run({accepted:true,code:'80096010',thumbprint:pin}),/签名无效/);
+ await assert.rejects(run({accepted:false,code:'800B0109',thumbprint:pin}),/签名无效/);
+ await assert.rejects(run({accepted:true,code:'800B0109',thumbprint:'0'.repeat(40)}),/固定证书/);
 });

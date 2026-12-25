@@ -3,7 +3,8 @@
 // workflow step. The app archive must never change after the native helper
 // is compiled against its exact parent/runtime seal.
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto'),{spawnSync}=require('node:child_process');
-const {WINDOWS_SIGNERS,verifyWindowsSigner}=require('../../desktop/native-update');
+const {WINDOWS_SIGNERS}=require('../../desktop/native-update');
+const {verifyPinnedSignature}=require('../../desktop/main-modules/paired-native-signature');
 const PARENT='DK Data Studio.exe',HELPER='dkds-paired-project-host.exe',REL='resources/dkds-native/'+HELPER;
 const BUILDER='26.15.7',MAX_BINARY=512*1024*1024;
 const shape=(o,keys)=>o&&typeof o==='object'&&!Array.isArray(o)&&Object.keys(o).sort().join('|')===keys.slice().sort().join('|');
@@ -104,19 +105,19 @@ async function main(){
  if(seal.productVersion!==pkg.version)throw Error('Sealed package version changed');
  if(action==='stage'){
   const source=path.join(dist,'paired-helper-build',HELPER);
-  await verifyWindowsSigner(ordinaryFile(source));
+  await verifyPinnedSignature(ordinaryFile(source));
   const helperSha256=hashFile(source),dest=copyHelperBytes(unpacked,seal,source,helperSha256);
-  await verifyWindowsSigner(dest);
+  await verifyPinnedSignature(dest);
   if(hashFile(dest)!==helperSha256)throw Error('Signed helper changed after staging');
   writeNewJson(stageFile,{schema:1,seal,helperSha256});return;
  }
  const record=readJson(stageFile),helper=verifyStage(unpacked,record);
  if(JSON.stringify(record.seal)!==JSON.stringify(seal))throw Error('Package stage seal differs');
- await verifyWindowsSigner(helper);
+ await verifyPinnedSignature(helper);
  rejectSigningEnv(process.env);
  const result=spawnSync('npx.cmd',['--yes','--package=electron-builder@'+BUILDER,'electron-builder','--win','nsis','portable','--prepackaged','dist/win-unpacked','--publish','never'],{cwd:root,env:process.env,stdio:'inherit',shell:true});
  if(result.error||result.status!==0)throw Error('Prepackaged Windows repack failed');
- await verifyWindowsSigner(verifyStage(unpacked,record));
+ await verifyPinnedSignature(verifyStage(unpacked,record));
 }
 if(require.main===module)main().catch(error=>{console.error(error.message);process.exitCode=1;});
 module.exports=Object.freeze({makeSeal,verifyParent,copyHelperBytes,verifyStage,hashFile,rejectSigningEnv});

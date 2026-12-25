@@ -3,7 +3,7 @@
 // exact direct child and owner witness, no renderer path/process/command.
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const {spawn,execFile}=require('node:child_process');
-const {verifyWindowsSigner,WINDOWS_SIGNERS}=require('../native-update');
+const {verifyPinnedSignature}=require('./paired-native-signature');
 const {create:lifeCreate}=require('./paired-helper-lifecycle');
 const {open:openSession}=require('./paired-native-session');
 const MAX_BINARY=512*1024*1024;
@@ -30,15 +30,11 @@ function powershell(script,extra={}){
   if(typeof root!=='string'||!path.isAbsolute(root)){reject(Error('本机系统签名验证不可用。'));return}
   const ps=path.join(root,'System32','WindowsPowerShell','v1.0','powershell.exe');
   if(!fs.existsSync(ps)){reject(Error('本机系统签名验证不可用。'));return}
-  execFile(ps,['-NoProfile','-NonInteractive','-Command',script],{encoding:'utf8',timeout:8000,maxBuffer:4096,windowsHide:true,env:{...process.env,...extra}},(error,stdout)=>{
+  execFile(ps,['-NoProfile','-NonInteractive','-EncodedCommand',Buffer.from(script,'utf16le').toString('base64')],{encoding:'utf8',timeout:8000,maxBuffer:4096,windowsHide:true,env:{...process.env,...extra}},(error,stdout)=>{
    if(error){reject(Error('本机配对助手身份验证失败。'));return}
    resolve(String(stdout).trim());
   });
  });
-}
-async function signature(file){
- const out=await powershell('$s=Get-AuthenticodeSignature -LiteralPath $env:DKDS_PAIRED_SIGNED_FILE;[Console]::Out.Write([string]$s.Status+"|"+[string]$s.SignerCertificate.Thumbprint)',{DKDS_PAIRED_SIGNED_FILE:file});
- const [status='',thumbprint='']=out.split('|');return{status,thumbprint:thumbprint.toUpperCase()};
 }
 async function digest(file){
  const before=await fs.promises.stat(file);if(!before.isFile()||before.size<=0||before.size>MAX_BINARY)throw Error('本机配对助手文件无效。');
@@ -70,11 +66,9 @@ function create({app,ownerCoordinator,confirm}){
   const fresh=()=>!blocked&&token===epoch;
   const operation=(async()=>{
    const source=exactPackage(app);
-   if(!source||!WINDOWS_SIGNERS.length)throw Error('本机配对助手暂不可用。');
+   if(!source)throw Error('本机配对助手暂不可用。');
    const before=await digest(source.helper);
-   await verifyWindowsSigner(source.helper,WINDOWS_SIGNERS,async file=>{
-    const value=await signature(file);if(value.status!=='Valid')throw Error('本机配对助手签名无效。');return value;
-   });
+   await verifyPinnedSignature(source.helper);
    const created=await parentCreated();
    if(!fresh()||exactPackage(app)?.helper!==source.helper)throw Error('本机配对助手启动已取消。');
    if(!lifecycle.canLaunch()){
@@ -90,7 +84,12 @@ function create({app,ownerCoordinator,confirm}){
     child.stderr?.resume();child.on('error',()=>{});
     if(!lifecycle.attach(child,()=>active?.close())){try{child.stdin?.end()}catch{};throw Error('本机配对助手未启动。')}
     const childCurrent=()=>fresh()&&child.exitCode===null&&child.signalCode===null&&!child.killed;
-    if(!childCurrent()||await actualChildPath(child)!==source.helper||await digest(source.helper)!==before||!childCurrent())throw Error('本机配对助手身份验证失败。');
+    if(!childCurrent())throw Error('本机配对助手身份验证失败。');
+    // Native witness is issued after its own exact parent/app archive hash.
+    // Run the independent child image and signed helper byte rechecks in
+    // parallel, never echoing witness or enabling a route until both settle.
+    const [childPath,after]=await Promise.all([actualChildPath(child),digest(source.helper)]);
+    if(childPath!==source.helper||after!==before||!childCurrent())throw Error('本机配对助手身份验证失败。');
     active=await openSession({child,childCurrent,ownerCoordinator,confirm,parentCreated:created});
     if(!fresh()||!active.current()){active.close();throw Error('本机配对助手启动已取消。')}
     session=active;
