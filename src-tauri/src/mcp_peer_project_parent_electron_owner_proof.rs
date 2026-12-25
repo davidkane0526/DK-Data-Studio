@@ -297,7 +297,7 @@ mod electron_owner_process_tests{
         let script_arg=ordinary_script_arg(&script).expect("Canonical ordinary Electron fixture script");
         let helper=fs::canonicalize(root.join("target/release/dkds-paired-project-electron-proof.exe")).unwrap();
         assert!(exact_helper(&root,&helper));
-        let mut process=OwnedChild(Command::new(&electron).arg(&script_arg).current_dir(root.join("electron"))
+        let mut process=OwnedChild(Command::new(&electron).arg("--no-stdio-init").arg(&script_arg).current_dir(root.join("electron"))
             .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::inherit()).spawn().unwrap());
         let pid=process.0.id();let created=creation_text(observed_creation(pid,&electron));
         let local=key().unwrap();let mut nonce=[0;32];getrandom::fill(&mut nonce).unwrap();assert_ne!(nonce,[0;32]);
