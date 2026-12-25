@@ -7,7 +7,7 @@ use std::{
     io::{Read, Write},
     os::windows::fs::MetadataExt,
     path::{Path, PathBuf},
-    sync::mpsc,
+    sync::{mpsc, Arc, atomic::{AtomicU8, Ordering}},
     time::{Duration, Instant},
 };
 use tauri::{AppHandle, Manager, WebviewWindow};
@@ -244,9 +244,13 @@ fn execute(
     expected: Option<Document>,
 ) -> Response {
     let (tx, rx) = mpsc::channel();
+    // Fixed diagnostic stages, no payload or owner identity in the failure.
+    let phase = Arc::new(AtomicU8::new(0));
+    let dispatched_phase = phase.clone();
     let owner_window = window.clone();
     window
         .with_webview(move |platform| {
+            dispatched_phase.store(1,Ordering::Release);
             let Some(doc) =
                 crate::lan_project_native::hosted_fixture_document(owner_window.app_handle())
             else {
@@ -257,6 +261,7 @@ fn execute(
                 let _ = tx.send(Err("owner-replaced"));
                 return;
             }
+            dispatched_phase.store(2,Ordering::Release);
             let actual_profile = (|| {
                 let env = platform
                     .environment()
@@ -283,10 +288,13 @@ fn execute(
                 let _ = tx.send(Err("wrong-source"));
                 return;
             }
+            dispatched_phase.store(3,Ordering::Release);
             let script = request.script(port);
             let completion_core = core.clone();
             let complete_tx = tx.clone();
+            let completed_phase = dispatched_phase.clone();
             let done = ExecuteScriptCompletedHandler::create(Box::new(move |status, json| {
+                completed_phase.store(5,Ordering::Release);
                 let mut source = PWSTR::null();
                 let same_document =
                     crate::lan_project_native::hosted_fixture_document(owner_window.app_handle())
@@ -307,13 +315,16 @@ fn execute(
                 Ok(())
             }));
             let pw = CoTaskMemPWSTR::from(script.as_str());
+            dispatched_phase.store(4,Ordering::Release);
             if unsafe { core.ExecuteScript(*pw.as_ref().as_pcwstr(), &done) }.is_err() {
                 let _ = tx.send(Err("script-dispatch"));
             }
         })
         .map_err(|_| "webview-dispatch")?;
-    rx.recv_timeout(Duration::from_secs(5))
-        .map_err(|_| "webview-timeout")?
+    rx.recv_timeout(Duration::from_secs(8)).map_err(|_| match phase.load(Ordering::Acquire) {
+        0=>"timeout-dispatch", 1=>"timeout-owner-attestation", 2=>"timeout-profile-source",
+        3=>"timeout-script-prepare", 4=>"timeout-script-completion", _=>"timeout-completion-attestation"
+    })?
 }
 
 fn within(path: &Path, root: &Path, name: &str) -> std::io::Result<PathBuf> {

@@ -24,6 +24,7 @@ test('stage exact generated native owner and paired view without changing produc
 test('native fixture uses fixed public card/schema mailbox and exact owned real consent',()=>{
  const witness=read('scripts/tauri-paired-project-native-witness.rs');
  assert.match(witness,/valid_card\(card\)/);assert.match(witness,/struct FixtureCard/);assert.match(witness,/profile-mismatch/);assert.match(witness,/stale-completion/);
+ assert.match(witness,/timeout-owner-attestation/);assert.match(witness,/timeout-script-completion/);assert.match(witness,/timeout-completion-attestation/);
  const helper=read('scripts/tauri-paired-project-proof-confirm.ps1');
  const staged=buildFollowerNativeInput(read('scripts/tauri-project-follower-native-input.ps1'),read('scripts/tauri-route-proof-confirm.cs'),helper);
  assert.match(staged,/配对设备只读查看当前工程/);assert.match(staged,/连接配对设备当前工程/);
@@ -31,6 +32,8 @@ test('native fixture uses fixed public card/schema mailbox and exact owned real 
  assert.match(staged,/ClickOwnedConfirm\(\$root,\$dialog,\[uint32\]\$OwnerPid,\$title/);
  assert.match(helper,/观察|observedMeta/);
  const runner=read('scripts/prove-tauri-paired-project-native.cjs');
+ assert.match(runner,/native\(host,'FocusOwner'\);\s*await until\(\(\)=>entry\.box\.query\('ready'\)/);
+ assert.match(runner,/Native host '\+ordinal\+' attested and witness ready/);
  assert.match(runner,/receiver Store unchanged/);assert.match(runner,/confirmation\(sender,'share',receiverCard,port,false\)/);
  assert.match(runner,/Native Stop revoked data/);
  assert.doesNotMatch(runner,/Runtime\.evaluate|executeJavaScript|tools\/call/);

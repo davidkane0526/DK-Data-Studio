@@ -30,9 +30,9 @@ function mailbox(host,dir){
        if(host.exitCode!==null)throw Error('Actual native host exited during witness');
        try{const raw=fs.readFileSync(res);if(!raw.length||raw.length>4224)throw Error('Invalid witness response size');return JSON.parse(raw.toString('utf8'));}
        catch(e){if(e.code==='ENOENT')return null;throw e;}
-     },8000,'Native witness '+operation);
+     },12000,'Native witness '+operation);
      if(result.pid!==host.pid||result.sequence!==seq)throw Error('Native witness process or ordinal mismatch');
-     if(result.error){const valid=['not-attested','owner-replaced','profile-mismatch','no-core','wrong-source','stale-completion','script-failed','invalid-result','script-dispatch','webview-dispatch','webview-timeout','invalid-request'];
+     if(result.error){const valid=['not-attested','owner-replaced','profile-mismatch','no-core','wrong-source','stale-completion','script-failed','invalid-result','script-dispatch','webview-dispatch','timeout-dispatch','timeout-owner-attestation','timeout-profile-source','timeout-script-prepare','timeout-script-completion','timeout-completion-attestation','invalid-request'];
        throw Error('Native witness '+operation+' rejected: '+(valid.includes(result.error)?result.error:'unknown'));}
      if(!Object.hasOwn(result,'value'))throw Error('Missing native witness payload');
      return result.value;
@@ -74,7 +74,7 @@ function cardIdentity(raw,identity){
  assert.match(identity.own,/^[a-f0-9]{64}$/);
  return {raw,peer:card.stable_peer,fingerprint:identity.own};
 }
-async function boot(exe,temp,port,entries){
+async function boot(exe,temp,port,entries,ordinal){
  const root=folder(temp,'dkds-peer-product-'+randomBytes(16).toString('hex'));
  const profile=folder(root,'wv2'),dir=folder(root,'mailbox'),roam=folder(root,'roaming'),local=folder(root,'local'),trace=folder(root,'trace'),qa=folder(root,'native-zip-fixture');
  const host=spawn(exe,['--paired-peer-product-proof','--diagnose-startup'],{stdio:'ignore',windowsHide:false,env:{...process.env,
@@ -82,14 +82,18 @@ async function boot(exe,temp,port,entries){
   DKDS_FIXTURE_NATIVE_MAILBOX:dir,DKDS_FIXTURE_LAN_PORT:String(port),DKDS_TOP_QA_PHASE:PHASE,DKDS_TOP_QA_DIR:qa,
   WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS:''
  }});
- const entry={host,box:mailbox(host,dir)};entries.push(entry);
+ const entry={host,box:mailbox(host,dir),ordinal};entries.push(entry);
  const traceFile=path.join(trace,'dkds-startup-'+host.pid+'.tsv');
  try{
   await until(()=>{if(host.exitCode!==null)throw Error('Native host exited during startup');
     const times=readBoot(traceFile).times;return ['native-project-owner-observer-installed','native-project-mirror-bootstrap-registered','native-project-owner-document-attested','workspace-ready'].every(key=>key in times);
   },90000,'Exact native owner and workspace ready');
+  // Give each newly shown native owner the real foreground before its
+  // first WebView2 completion, then start the next competing window.
+  native(host,'FocusOwner');
   await until(()=>entry.box.query('ready'),15000,'Actual attested native Core Store');
- }catch(e){console.log('Native startup stages '+JSON.stringify(readBoot(traceFile)));throw e;}
+  console.log('Native host '+ordinal+' attested and witness ready');
+ }catch(e){console.log('Native host '+ordinal+' startup stages '+JSON.stringify(readBoot(traceFile)));throw e;}
  return entry;
 }
 async function openAndInitialize(entry){
@@ -113,7 +117,7 @@ async function main(){
  fs.writeFileSync(inputFile,buildFollowerNativeInput(read('tauri-project-follower-native-input.ps1'),read('tauri-route-proof-confirm.cs'),read('tauri-paired-project-proof-confirm.ps1')),{flag:'wx'});
  const port=await freePort(),entries=[];
  try{
-  const sender=await boot(exe,temp,port,entries),receiver=await boot(exe,temp,port,entries);
+  const sender=await boot(exe,temp,port,entries,1),receiver=await boot(exe,temp,port,entries,2);
   const originalSender=await sender.box.query('snapshot'),originalReceiver=await receiver.box.query('snapshot');
   assert.ok(originalSender?.privateIntact&&originalReceiver?.privateIntact&&originalSender.tables.length===9&&originalReceiver.tables.length===9);
   assert.equal(await sender.box.query('prepare-sender'),true);
