@@ -1,6 +1,6 @@
 param(
  [Parameter(Mandatory)][int]$OwnerPid,
- [Parameter(Mandatory)][ValidateSet('OpenMcp','StartMcp','StopMcp','OpenManager','PickBaseline','ConfirmBaseline','CancelGenerated','AcceptGenerated','NoGenerated','Close')][string]$Action,
+ [Parameter(Mandatory)][ValidateSet('OpenMcp','StartMcp','StopMcp','OpenManager','PickBaseline','CancelPicker','ConfirmBaseline','CancelGenerated','AcceptGenerated','NoGenerated','Close')][string]$Action,
  [string]$PackagePath,[string]$Digest
 )
 $ErrorActionPreference='Stop'
@@ -21,7 +21,7 @@ function NativeTransient($record){
 }
 function NativeDiagnostic{
  $phase=$script:ProofPhase
- if($phase -cnotin @('setup-assembly','setup-csharp','setup-owner','setup-root','dispatch','manage-menu','settings-menu','settings-ready','settings-stopped','token-field','token-pattern','remote-field','token-value','start-click','stop-ready','settings-close','stop-click','window-close','manual-manager','manual-picker','manual-confirm','generated-review','no-generated','settings-hidden','manual-manager-overlay','manual-manage-trigger','manual-manager-item','manual-install-cta','mcp-visual-idle')){$phase='unknown'}
+ if($phase -cnotin @('setup-assembly','setup-csharp','setup-owner','setup-root','dispatch','manage-menu','settings-menu','settings-ready','settings-stopped','token-field','token-pattern','remote-field','token-value','start-click','stop-ready','settings-close','stop-click','window-close','manual-manager','manual-picker','manual-confirm','generated-review','no-generated','settings-hidden','manual-manager-overlay','manual-manage-trigger','manual-manager-item','manual-install-cta','mcp-visual-idle','manual-picker-root','manual-picker-file-edit','manual-picker-value','manual-picker-open','manual-picker-cancel','manual-picker-cancel-await')){$phase='unknown'}
  $bits=@(foreach($key in $script:ProofFacts.Keys){$key+'='+[int][bool]$script:ProofFacts[$key]})
  Write-Output ('GENERATED_NATIVE_DIAGNOSTIC='+$Action+':phase='+$phase+':'+($bits -join ','))
 }
@@ -67,9 +67,30 @@ public static class GeneratedProofInput {
    var o=GetWindow(h,4);var c=Caption(h,true);
    if((mode=="main"&&o==IntPtr.Zero&&c=="Chrome_WidgetWin_1")||
       (mode=="review"&&o==owner&&c=="Chrome_WidgetWin_1")||
-      (mode=="picker"&&(o==owner||o==IntPtr.Zero)&&c=="#32770"))rows.Add(h);
+      (mode=="picker"&&o==owner&&c=="#32770"))rows.Add(h);
    return true;
   },IntPtr.Zero);return rows.ToArray();
+ }
+ // Only closed classifications for windows belonging to this PID or having
+ // the exact main HWND as direct owner. Never return captions or strangers.
+ static int Bucket(int count){return Math.Min(count,2);}
+ public static string PickerShape(uint pid,IntPtr owner,string title){
+  int same=0,sameDialog=0,parented=0,parentedDialog=0,exactTitle=0,openTitle=0,exactParentTitle=0,foreignParented=0,expected=0,fg=0;
+  EnumWindows((h,_)=>{
+   if(!IsWindowVisible(h))return true;
+   bool samePid=Owned(h,pid),parent=GetWindow(h,4)==owner;
+   if(!samePid&&!parent)return true;
+   bool dlg=Caption(h,true)=="#32770";string caption=Caption(h,false);
+   if(samePid){same++;if(dlg)sameDialog++;}
+   if(parent){parented++;if(dlg)parentedDialog++;if(!samePid)foreignParented++;}
+   if(caption==title){exactTitle++;if(parent)exactParentTitle++;}
+   if(caption=="Open"||caption=="打开")openTitle++;
+   if(samePid&&parent&&dlg&&caption==title){expected++;if(GetForegroundWindow()==h)fg++;}
+   return true;
+  },IntPtr.Zero);
+  return "samePid="+Bucket(same)+",sameDialog="+Bucket(sameDialog)+",parented="+Bucket(parented)+",parentedDialog="+Bucket(parentedDialog)+
+   ",exactTitle="+Bucket(exactTitle)+",openTitle="+Bucket(openTitle)+",exactParentTitle="+Bucket(exactParentTitle)+",foreignParented="+Bucket(foreignParented)+
+   ",expected="+Bucket(expected)+",foregroundExpected="+Bucket(fg)+",ownerDisabled="+(OwnerDisabled(owner,pid)?1:0);
  }
  public static int ReviewCount(uint pid,string title){int n=0;EnumWindows((h,_)=>{if(Owned(h,pid)&&IsWindowVisible(h)&&Caption(h,false)==title)n++;return true;},IntPtr.Zero);return n;}
  public static bool OwnerDisabled(IntPtr owner,uint pid){return Owned(owner,pid)&&IsWindowVisible(owner)&&!IsWindowEnabled(owner);}
@@ -310,23 +331,50 @@ function ReviewButton([IntPtr]$h,[string]$choice){
  if($yes.Current.BoundingRectangle.IntersectsWith($no.Current.BoundingRectangle)){throw 'Framework review controls overlap.'}
  if($choice -ceq '安装'){return $yes};return $no
 }
+$script:PickerControlFacts=[ordered]@{editSeen=0;editLabel=0;editKnownId=0;editNested=0;editCandidate=0;openCandidate=0;cancelCandidate=0}
+function PickerDiagnostic{
+ # No captions, UIA names, edit values, paths, or tokens enter output.
+ $shape=[GeneratedProofInput]::PickerShape([uint32]$OwnerPid,$root,'选择 DK Data Studio 插件')
+ $controls=@(foreach($key in $script:PickerControlFacts.Keys){$key+'='+[Math]::Min([int]$script:PickerControlFacts[$key],2)})
+ Write-Output ('GENERATED_PICKER_DIAGNOSTIC='+$Action+':'+$shape+','+($controls -join ','))
+}
+function ExactPicker{
+ $rs=@([GeneratedProofInput]::Roots([uint32]$OwnerPid,'选择 DK Data Studio 插件',$root,'picker'))
+ if($rs.Count -gt 1){throw 'Ambiguous native picker.'}
+ if($rs.Count -eq 1){return $rs[0]}
+}
 function PickerFilenameEdit([IntPtr]$dlg){
  $rows=@(Nodes (RootElement $dlg) 400)
  $answer=@()
+ foreach($key in @('editSeen','editLabel','editKnownId','editNested','editCandidate')){$script:PickerControlFacts[$key]=0}
  foreach($el in $rows){
   $current=$el.Current
   if(!$current.IsEnabled -or $current.ControlType -ne [Windows.Automation.ControlType]::Edit){continue}
+  $script:PickerControlFacts.editSeen++
   $known=$current.AutomationId -cin @('1001','1148','1000')
   $label=$current.Name -cin @('File name:','File name','文件名:','文件名：','文件名')
+  if($known){$script:PickerControlFacts.editKnownId++}
+  if($label){$script:PickerControlFacts.editLabel++}
   $nested=$false;$parent=[Windows.Automation.TreeWalker]::ControlViewWalker.GetParent($el)
   for($i=0;$i -lt 5 -and $parent;$i++){
    if($parent.Current.ProcessId -ne $OwnerPid -or $parent.Current.NativeWindowHandle -eq $dlg.ToInt64()){break}
    if($parent.Current.AutomationId -ceq '1148' -and $parent.Current.ControlType -eq [Windows.Automation.ControlType]::ComboBox){$nested=$true;break}
    $parent=[Windows.Automation.TreeWalker]::ControlViewWalker.GetParent($parent)
   }
+  if($nested){$script:PickerControlFacts.editNested++}
   if($label -or ($known -and ($nested -or $current.AutomationId -ceq '1148'))){$answer+=,$el}
  }
+ $script:PickerControlFacts.editCandidate=$answer.Count
  Unique $answer
+}
+function PickerButton([IntPtr]$dlg,[string]$choice){
+ if((ExactPicker) -ne $dlg){return}
+ $wantedId=if($choice -ceq 'open'){'1'}else{'2'}
+ $names=if($choice -ceq 'open'){@('Open','打开','打开(O)','Open(O)')}else{@('Cancel','取消','Cancel(C)','取消(C)')}
+ $matches=@(Nodes (RootElement $dlg) 400|Where-Object {$_.Current.ControlType -eq [Windows.Automation.ControlType]::Button -and $_.Current.IsEnabled -and
+  $_.Current.AutomationId -ceq $wantedId -and ([string]$_.Current.Name).Replace('&','') -cin $names})
+ if($choice -ceq 'open'){$script:PickerControlFacts.openCandidate=$matches.Count}else{$script:PickerControlFacts.cancelCandidate=$matches.Count}
+ Unique $matches
 }
 function BaselineConfirm {
  $rows=@(Nodes (RootElement $root))
@@ -383,16 +431,30 @@ $script:ProofPhase='dispatch'
    if([IO.Path]::GetDirectoryName($dir) -ine [IO.Path]::GetFullPath($env:RUNNER_TEMP) -or [IO.Path]::GetFileName($dir) -cnotmatch '^dkds-generated-approval-[a-f0-9]{32}$' -or [IO.Path]::GetFileName($fixture) -cne 'baseline.dkplugin'){throw 'Invalid disposable baseline ZIP path.'}
    $file=Get-Item -LiteralPath $fixture
    if(($file.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $file.Length -lt 1 -or (Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash.ToLowerInvariant() -cne $Digest){throw 'Baseline ZIP identity changed.'}
-   $dlg=Wait-Exact {
-    $rs=@([GeneratedProofInput]::Roots([uint32]$OwnerPid,'选择 DK Data Studio 插件',$root,'picker'))
-    if($rs.Count -gt 1){throw 'Ambiguous native picker.'};if($rs.Count -eq 1){return $rs[0]}
-   }
+   $script:ProofPhase='manual-picker-root'
+   $dlg=Wait-Exact {ExactPicker}
+   if(![GeneratedProofInput]::OwnerDisabled($root,[uint32]$OwnerPid)){throw 'Exact parented picker did not disable main owner.'}
    [GeneratedProofInput]::Focus($dlg,[uint32]$OwnerPid)
+   $script:ProofPhase='manual-picker-file-edit'
    $edit=Wait-Exact {PickerFilenameEdit $dlg}
+   $script:ProofPhase='manual-picker-value'
    $value=$null
    if(!$edit.TryGetCurrentPattern([Windows.Automation.ValuePattern]::Pattern,[ref]$value) -or $value.Current.IsReadOnly){throw 'Native filename edit unavailable.'}
    $value.SetValue($fixture);if($value.Current.Value -cne $fixture){throw 'Wrong native filename value.'}
-   Click $dlg {Unique @(Nodes (RootElement $dlg) 400|Where-Object {$_.Current.ControlType -eq [Windows.Automation.ControlType]::Button -and $_.Current.IsEnabled -and $_.Current.AutomationId -ceq '1' -and $_.Current.Name.Replace('&','') -cin @('Open','打开','打开(O)','Open(O)')})}
+   $script:ProofPhase='manual-picker-open'
+   Click $dlg {PickerButton $dlg 'open'}
+  }
+  'CancelPicker' {
+   # Cleanup only the exact parented picker opened by this disposable proof.
+   # A mismatched dialog is never clicked, even if it blocks stopping MCP.
+   $script:ProofPhase='manual-picker-cancel'
+   $dlg=ExactPicker
+   if($dlg){
+    if(![GeneratedProofInput]::OwnerDisabled($root,[uint32]$OwnerPid)){throw 'Exact picker parent not disabled.'}
+    Click $dlg {PickerButton $dlg 'cancel'}
+    $script:ProofPhase='manual-picker-cancel-await'
+    $null=Wait-Exact {if(!(ExactPicker) -and ![GeneratedProofInput]::OwnerDisabled($root,[uint32]$OwnerPid)){return $true}} 8
+   }elseif([GeneratedProofInput]::OwnerDisabled($root,[uint32]$OwnerPid)){throw 'Other modal blocks exact picker cleanup.'}
   }
   'ConfirmBaseline' {
    $script:ProofPhase='manual-confirm'
@@ -422,6 +484,7 @@ $script:ProofPhase='dispatch'
   }
   'Close' {$script:ProofPhase='window-close';Click $root {MainButton @('关闭窗口')}}
  }
+ if($Action -cin @('PickBaseline','CancelPicker')){PickerDiagnostic}
  NativeDiagnostic
  Write-Output ('GENERATED_NATIVE_INPUT='+$Action+':pass')
 }catch{
@@ -433,9 +496,10 @@ $script:ProofPhase='dispatch'
  elseif($_.Exception -is [System.ArgumentException]){$kind='argument'}
  elseif($_.Exception -is [System.Management.Automation.RuntimeException]){$kind='runtime'}
  $phase=$script:ProofPhase
- if($phase -cnotin @('setup-assembly','setup-csharp','setup-owner','setup-root','dispatch','manage-menu','settings-menu','settings-ready','settings-stopped','token-field','token-pattern','remote-field','token-value','start-click','stop-ready','settings-close','stop-click','window-close','manual-manager','manual-picker','manual-confirm','generated-review','no-generated','settings-hidden','manual-manager-overlay','manual-manage-trigger','manual-manager-item','manual-install-cta','mcp-visual-idle')){$phase='unknown'}
+ if($phase -cnotin @('setup-assembly','setup-csharp','setup-owner','setup-root','dispatch','manage-menu','settings-menu','settings-ready','settings-stopped','token-field','token-pattern','remote-field','token-value','start-click','stop-ready','settings-close','stop-click','window-close','manual-manager','manual-picker','manual-confirm','generated-review','no-generated','settings-hidden','manual-manager-overlay','manual-manage-trigger','manual-manager-item','manual-install-cta','mcp-visual-idle','manual-picker-root','manual-picker-file-edit','manual-picker-value','manual-picker-open','manual-picker-cancel','manual-picker-cancel-await')){$phase='unknown'}
  $line=[int]$_.InvocationInfo.ScriptLineNumber
  if($line -lt 0 -or $line -gt 10000){$line=0}
+ if($Action -cin @('PickBaseline','CancelPicker') -and $root){try{PickerDiagnostic}catch{}}
  NativeDiagnostic
  Write-Output ('GENERATED_NATIVE_INPUT='+$Action+':failed:phase='+$phase+':kind='+$kind+':line='+$line)
  exit 1

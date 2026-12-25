@@ -86,3 +86,26 @@ test('human toolbar transition waits the actual source idle plus fade, never ret
  assert.match(native,/Fact 'runtimeMatch' \$true;return \$owned/);
  assert.doesNotMatch(native,/Fact 'password'/);
 });
+
+test('manual native picker diagnostics distinguish exact parent/title and filename stages, cleanup never clicks other dialogs',()=>{
+ const main=fs.readFileSync(path.join(ROOT,'desktop/main.js'),'utf8');
+ assert.match(main,/dialog\.showOpenDialog\(BrowserWindow\.fromWebContents\(event\.sender\),\{title:'选择 DK Data Studio 插件',properties:\['openFile'\]/);
+ assert.match(ui,/mode=="picker"&&o==owner&&c=="#32770"/);
+ assert.doesNotMatch(ui,/mode=="picker"&&\(o==owner\|\|o==IntPtr.Zero\)/);
+ assert.match(ui,/if\(!samePid&&!parent\)return true/);
+ assert.match(ui,/caption=="Open"\|\|caption=="打开"\)openTitle\+\+/);
+ assert.match(ui,/samePid&&parent&&dlg&&caption==title/);
+ assert.match(ui,/manual-picker-root'[\s\S]*\$dlg=Wait-Exact \{ExactPicker\}/);
+ assert.match(ui,/manual-picker-file-edit'[\s\S]*\$edit=Wait-Exact \{PickerFilenameEdit \$dlg\}/);
+ assert.match(ui,/manual-picker-value'[\s\S]*\$value.SetValue\(\$fixture\)/);
+ assert.match(ui,/manual-picker-open'[\s\S]*Click \$dlg \{PickerButton \$dlg 'open'\}/);
+ assert.match(ui,/Click \$dlg \{PickerButton \$dlg 'cancel'\}/);
+ assert.match(ui,/elseif\(\[GeneratedProofInput\]::OwnerDisabled\(\$root,\[uint32\]\$OwnerPid\)\)\{throw 'Other modal blocks exact picker cleanup\.'\}/);
+ assert.match(source,/pickerExpected=true;await native\('PickBaseline'[\s\S]*pickerExpected=false/);
+ assert.match(source,/if\(child&&exit===null&&pickerExpected\)\{try\{await native\('CancelPicker'\)/);
+ assert.doesNotMatch(ui,/SendKeys|InvokePattern|Runtime\.evaluate/);
+ const a=source.indexOf('function nativeReceipts'),b=source.indexOf('async function native',a);
+ const receipts=vm.runInNewContext(source.slice(a,b)+';nativeReceipts');
+ const exact='GENERATED_PICKER_DIAGNOSTIC=PickBaseline:samePid=1,sameDialog=1,parented=1,parentedDialog=1,exactTitle=1,openTitle=1,exactParentTitle=1,foreignParented=1,expected=1,foregroundExpected=1,ownerDisabled=1,editSeen=1,editLabel=1,editKnownId=1,editNested=1,editCandidate=1,openCandidate=1,cancelCandidate=1';
+ assert.deepEqual(Array.from(receipts('PickBaseline',[exact,exact+'raw title','GENERATED_PICKER_DIAGNOSTIC=OpenManager:'+exact.split(':')[1]].join('\n'))),[exact]);
+});

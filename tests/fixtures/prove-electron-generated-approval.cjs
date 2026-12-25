@@ -42,7 +42,7 @@ async function waitForMcpVisualIdle(){
  console.log('GENERATED_MCP_VISUAL_IDLE=source-idle-plus-fade');
 }
 
-let child=null,ended=null,exit=null,firewall=false,mcpStarted=false,seq=0;
+let child=null,ended=null,exit=null,firewall=false,mcpStarted=false,pickerExpected=false,seq=0;
 async function powershellCommand(code,env={}){
  try{const result=await run('pwsh',['-NoLogo','-NoProfile','-NonInteractive','-Command',code],{timeout:30000,maxBuffer:65536,env:{...safeEnv,...env}});return result.stdout.trim();}
  catch{throw Error('Exact hosted firewall/listener command failed.');}
@@ -61,11 +61,12 @@ async function verifyListener(){
 async function noListener(){return (await powershellCommand("if(@(Get-NetTCPConnection -State Listen -LocalPort 8766 -ErrorAction SilentlyContinue).Count){'running'}else{'stopped'}"))==='stopped';}
 // Log only the closed fixture protocol, never arbitrary stderr, UI text or token.
 function nativeReceipts(action,stdout){
- const phases='setup-assembly|setup-csharp|setup-owner|setup-root|dispatch|manage-menu|settings-menu|settings-ready|settings-stopped|token-field|token-pattern|remote-field|token-value|start-click|stop-ready|settings-close|stop-click|window-close|manual-manager|manual-picker|manual-confirm|generated-review|no-generated|settings-hidden|manual-manager-overlay|manual-manage-trigger|manual-manager-item|manual-install-cta|mcp-visual-idle|unknown',facts='owner=[01],root=[01],candidate=[01],geometry=[01],refreshed=[01],stable=[01],pointOwned=[01],runtimeMatch=[01],hit=[01],clicked=[01],presenceVisible=[01],settings=[01],statusStopped=[01],statusError=[01],fieldId=[01],fieldName=[01],maskedEdit=[01],fieldEnabled=[01],pattern=[01],readOnly=[01],remote=[01],remotePattern=[01],remoteBlank=[01],valueSet=[01],start=[01],stop=[01],close=[01],overlayVisible=[01],managerVisible=[01],menuVisible=[01],idMatch=[01]';
+ const phases='setup-assembly|setup-csharp|setup-owner|setup-root|dispatch|manage-menu|settings-menu|settings-ready|settings-stopped|token-field|token-pattern|remote-field|token-value|start-click|stop-ready|settings-close|stop-click|window-close|manual-manager|manual-picker|manual-confirm|generated-review|no-generated|settings-hidden|manual-manager-overlay|manual-manage-trigger|manual-manager-item|manual-install-cta|mcp-visual-idle|manual-picker-root|manual-picker-file-edit|manual-picker-value|manual-picker-open|manual-picker-cancel|manual-picker-cancel-await|unknown',facts='owner=[01],root=[01],candidate=[01],geometry=[01],refreshed=[01],stable=[01],pointOwned=[01],runtimeMatch=[01],hit=[01],clicked=[01],presenceVisible=[01],settings=[01],statusStopped=[01],statusError=[01],fieldId=[01],fieldName=[01],maskedEdit=[01],fieldEnabled=[01],pattern=[01],readOnly=[01],remote=[01],remotePattern=[01],remoteBlank=[01],valueSet=[01],start=[01],stop=[01],close=[01],overlayVisible=[01],managerVisible=[01],menuVisible=[01],idMatch=[01]';
  const diagnostic=new RegExp('^GENERATED_NATIVE_DIAGNOSTIC='+action+':phase=('+phases+'):'+facts+'$');
  const failure=new RegExp('^GENERATED_NATIVE_INPUT='+action+':failed:phase=('+phases+'):kind=(uia-stale|csharp|method-invocation|invalid-operation|argument|runtime|other):line=\\d{1,5}$');
+ const picker=/^(GENERATED_PICKER_DIAGNOSTIC=)(PickBaseline|CancelPicker):samePid=[012],sameDialog=[012],parented=[012],parentedDialog=[012],exactTitle=[012],openTitle=[012],exactParentTitle=[012],foreignParented=[012],expected=[012],foregroundExpected=[012],ownerDisabled=[01],editSeen=[012],editLabel=[012],editKnownId=[012],editNested=[012],editCandidate=[012],openCandidate=[012],cancelCandidate=[012]$/;
  const begin='GENERATED_NATIVE_INPUT='+action+':begin',pass='GENERATED_NATIVE_INPUT='+action+':pass';
- return String(stdout||'').trim().split(/\r?\n/).filter(line=>line===begin||line===pass||diagnostic.test(line)||failure.test(line));
+ return String(stdout||'').trim().split(/\r?\n/).filter(line=>line===begin||line===pass||diagnostic.test(line)||failure.test(line)||(picker.test(line)&&line.startsWith('GENERATED_PICKER_DIAGNOSTIC='+action+':')));
 }
 async function native(action,args=[]){
  assert(child&&child.pid&&exit===null,'Exact native owner not alive');
@@ -79,10 +80,13 @@ async function native(action,args=[]){
  }
  const lines=nativeReceipts(action,result.stdout);
  for(const line of lines)console.log(line);
- assert.equal(lines.length,3,'Missing closed native input receipt');
- assert.equal(lines[0],'GENERATED_NATIVE_INPUT='+action+':begin');
- assert(lines[1].startsWith('GENERATED_NATIVE_DIAGNOSTIC='+action+':phase='));
- assert.equal(lines[2],'GENERATED_NATIVE_INPUT='+action+':pass');
+ const pickerLines=lines.filter(line=>line.startsWith('GENERATED_PICKER_DIAGNOSTIC='));
+ assert.equal(pickerLines.length,['PickBaseline','CancelPicker'].includes(action)?1:0,'Missing exact closed picker receipt');
+ const core=lines.filter(line=>!line.startsWith('GENERATED_PICKER_DIAGNOSTIC='));
+ assert.equal(core.length,3,'Missing closed native input receipt');
+ assert.equal(core[0],'GENERATED_NATIVE_INPUT='+action+':begin');
+ assert(core[1].startsWith('GENERATED_NATIVE_DIAGNOSTIC='+action+':phase='));
+ assert.equal(core[2],'GENERATED_NATIVE_INPUT='+action+':pass');
 }
 async function wait(label,probe,timeout=40000){
  const until=Date.now()+timeout;do{if(exit!==null)throw Error('Exact product exited during '+label);try{const value=await probe();if(value)return value;}catch{}await delay(250);}while(Date.now()<until);throw Error(label+' timed out.');
@@ -140,7 +144,7 @@ async function main(){
   const tools=await rpc('tools/list');assert(tools.tools.some(t=>t.name==='kernel_call'));assert(tools.tools.some(t=>String(t.description).includes('kernel id: plugin.package.install')));
   const ids=await seed();
   // Actual manual local picker and existing framework review establish old bytes.
-  await waitForMcpVisualIdle();await native('OpenManager');await native('PickBaseline',['-PackagePath',file,'-Digest',oldDigest]);await native('ConfirmBaseline');
+  await waitForMcpVisualIdle();await native('OpenManager');pickerExpected=true;await native('PickBaseline',['-PackagePath',file,'-Digest',oldDigest]);pickerExpected=false;await native('ConfirmBaseline');
   await wait('baseline active',()=>listPlugin('1.0.0'));await native('NoGenerated');
   const before=disk(oldBytes);assert.equal(before.version,'1.0.0');await preserved(ids);
   await tool('plugin.package.validate',{package:candidate});
@@ -156,6 +160,7 @@ async function main(){
   assert(done&&done.code===0,'Ordinary Electron did not close normally');
   console.log('WINDOWS ELECTRON GENERATED APPROVAL PASS: manual picker, authenticated loopback MCP, exact parented framework Cancel and Install, canonical disk and preserved raw/derived data, normal stop/close.');
  }finally{
+  if(child&&exit===null&&pickerExpected){try{await native('CancelPicker');pickerExpected=false;}catch{}}
   if(child&&exit===null&&mcpStarted){try{await waitForMcpVisualIdle();await native('StopMcp');await wait('MCP stopped',noListener,10000);}catch{}}
   if(child&&exit===null){child.kill();await Promise.race([ended.catch(()=>{}),delay(5000)]);}
  }
