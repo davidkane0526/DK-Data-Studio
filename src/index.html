@@ -593,6 +593,7 @@
                 <button id="lanWebShareCurrentBtn" type="button" class="hidden">共享单张数值表</button>
                 <button id="lanWebStopCurrentBtn" type="button" class="hidden">停止共享工程</button>
                 <button id="lanWebStopBtn">停止服务</button>
+                <button id="lanProjectPeerBtn" type="button" class="hidden">跨电脑工程</button>
               </div>
               <small id="lanWebCurrentProjectHint" class="hidden">需先在本机浏览器完成配对。</small>
             </div>
@@ -639,6 +640,87 @@
           </section>
 
         </div>
+      </div>
+    </div>
+
+    <div id="pairedProjectPanel" class="floating-panel lan-web-panel paired-project-panel dkds-material-role-elevated hidden">
+      <div class="floating-header drag-handle">
+        <span>跨电脑工程</span>
+        <div class="panel-header-actions dkds-integrated-action-group">
+          <button id="pairedProjectCloseBtn" class="panel-close dkds-panel-close-button" data-target="pairedProjectPanel" type="button" aria-label="隐藏跨电脑工程面板">×</button>
+        </div>
+      </div>
+      <div class="floating-body lan-web-body paired-project-body" data-dkds-material-content="true">
+        <section class="lan-web-settings-card paired-project-settings">
+          <div class="lan-web-section-title-row">
+            <div class="lan-web-section-title">已配对设备</div>
+            <button id="pairedProjectRefresh" type="button">刷新</button>
+          </div>
+          <div class="paired-project-fields">
+            <label class="dkds-field">设备<select id="pairedProjectDevice" aria-label="已配对电脑"></select></label>
+            <label class="dkds-field">本机接口<select id="pairedProjectInterface" aria-label="本机局域网接口"></select></label>
+            <label class="dkds-field">对方 IPv4<input id="pairedProjectTarget" type="text" maxlength="15" autocomplete="off" placeholder="192.168.1.10"></label>
+            <label class="dkds-field">端口<input id="pairedProjectPort" type="number" min="1024" max="65535" value="8768"></label>
+          </div>
+          <div class="dkds-toolbar paired-project-actions">
+            <button id="pairedProjectShare" type="button" class="primary">共享当前工程</button>
+            <button id="pairedProjectStopShare" type="button">停止共享</button>
+            <button id="pairedProjectReceive" type="button" class="primary">查看对方工程</button>
+            <button id="pairedProjectCloseView" type="button">关闭查看</button>
+          </div>
+          <div class="paired-project-status" aria-live="polite">
+            <span id="pairedProjectShareState" class="dkds-chip quiet">未共享</span>
+            <span id="pairedProjectViewState" class="dkds-chip quiet">未查看</span>
+          </div>
+          <details id="pairedProjectPairDetails" class="paired-project-pair hidden">
+            <summary>管理配对卡</summary>
+            <div class="dkds-toolbar paired-project-actions">
+              <button id="pairedProjectInitialize" type="button">生成配对卡</button>
+              <button id="pairedProjectCopy" type="button">复制本机配对卡</button>
+              <button id="pairedProjectRevoke" type="button">解除所选设备配对</button>
+            </div>
+            <label class="dkds-field">本机完整指纹<input id="pairedProjectFingerprint" readonly></label>
+            <label class="dkds-field">对方完整指纹<input id="pairedProjectSelectedFingerprint" readonly></label>
+            <label class="dkds-field">对方配对卡<textarea id="pairedProjectCard" rows="2" maxlength="4096" autocomplete="off"></textarea></label>
+            <div class="dkds-toolbar paired-project-actions"><button id="pairedProjectPair" type="button">确认配对</button></div>
+            <small class="dkds-meta">核对完整指纹；工程共享另行确认。</small>
+          </details>
+        </section>
+        <section id="pairedProjectViewArea" class="lan-web-settings-card paired-project-view hidden">
+          <div class="lan-web-section-title-row">
+            <div id="pairedProjectProjectTitle" class="lan-web-section-title">当前工程</div>
+            <span id="pairedProjectIndexCount" class="dkds-chip quiet">—</span>
+          </div>
+          <div class="paired-project-layout">
+            <section class="paired-project-workflows">
+              <div class="dkds-toolbar paired-project-actions">
+                <strong>测试流程</strong><span class="paired-project-spacer"></span>
+                <button id="pairedProjectWorkflowPrev" type="button" aria-label="上一组流程">‹</button>
+                <span id="pairedProjectWorkflowPage" class="dkds-meta">—</span>
+                <button id="pairedProjectWorkflowNext" type="button" aria-label="下一组流程">›</button>
+              </div>
+              <div class="dkds-table-surface-host paired-project-scroll">
+                <table class="dkds-managed-table" data-dkds-table-density="compact"><thead><tr><th>流程</th><th>测试</th><th>类型</th></tr></thead><tbody id="pairedProjectWorkflowBody"></tbody></table>
+              </div>
+            </section>
+            <section class="paired-project-data">
+              <div class="dkds-toolbar paired-project-actions">
+                <select id="pairedProjectTable" aria-label="公开数值表"></select><span class="paired-project-spacer"></span>
+                <button id="pairedProjectIndexPrev" type="button" aria-label="上一组数值表">‹</button>
+                <span id="pairedProjectIndexPage" class="dkds-meta">—</span>
+                <button id="pairedProjectIndexNext" type="button" aria-label="下一组数值表">›</button>
+              </div>
+              <div class="dkds-table-surface-host paired-project-scroll">
+                <table class="dkds-managed-table" data-dkds-table-density="compact"><thead><tr id="pairedProjectDataHead"></tr></thead><tbody id="pairedProjectDataBody"></tbody></table>
+              </div>
+              <div class="dkds-toolbar paired-project-actions">
+                <button id="pairedProjectRowsPrev" type="button" aria-label="上一页数据">‹</button>
+                <span id="pairedProjectRowsPage" class="dkds-meta">—</span>
+                <button id="pairedProjectRowsNext" type="button" aria-label="下一页数据">›</button>
+              </div>
+            </section>
+          </div>
+        </section>
       </div>
     </div>
 

@@ -79,6 +79,14 @@
       "path": "src/app/modules/project-persistence.js"
     },
     {
+      "id": "app/paired-project-session",
+      "path": "src/app/modules/paired-project-session.js"
+    },
+    {
+      "id": "app/paired-project-view",
+      "path": "src/app/modules/paired-project-view.js"
+    },
+    {
       "id": "app/floating-docks",
       "path": "src/app/modules/floating-docks.js"
     },

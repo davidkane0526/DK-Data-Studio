@@ -1,6 +1,7 @@
 'use strict';
 const {$, state, status}=require('./context');
 const {createOwner}=require('./style-gate');
+const {mountPairedProjectView}=require('./paired-project-view');
 const style=createOwner('app.floating-docks','runtime-floating-docks');
 const {copyTextToClipboard, ensureFloatingPanelVisible, floatingSafeBounds, hideLanWebPanel, importActiveItem, importProvider, lanWebApi, lanWebShareUrl, loadLanWebSettings, normalizeLanWebBaseUrl, renderLanWebQr, renderLanWebStatus, setStatus, showLanWebPanel}=require('./foundation');
 let deps=null;
@@ -180,6 +181,9 @@ $('#importYNoneBtn').onclick=()=>{
   item.settings.yCols=[];item.mappingTouched=true;renderImportWorkbench();
 };
 
+mountPairedProjectView({doc:document,api:window.DKDSTauriLanWebHost,peerApi:window.DKDSTauriMcpHost,
+  ensureVisible:panel=>ensureFloatingPanelVisible(panel,{preferCenter:panel.dataset.dkdsUserMoved!=='1'}),
+  copyText:copyTextToClipboard,setStatus});
 $('#lanWebBtn').onclick=async()=>{
   if(!lanWebApi()?.lanWebGetStatus||(!window.DKDSTauriLanWebHost&&window.electronAPI?.isWebClient))return;
   const panel=$('#lanWebPanel');

@@ -90,3 +90,31 @@ jobs:
             if (@($result | Where-Object { $_ -match ('^test .*::' + $name + ' \.\.\. ok$') }).Count -ne 1) { throw "Missing exact native project IPC/gate proof: $name" }
           }
           Write-Host 'PASS exact native project IPC requests, independent status/project ownership, and stale in-flight gate revoke.'
+      - name: Verify integrated paired project desktop renderer and framework composition
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          node --test tests/tauri-paired-project-view.test.cjs
+          npm run runtime:build
+          npm run styles:build
+          # Only this unpublished fixture needs Chromium; installation does
+          # not sign, package, or publish any application.
+          npm rebuild electron
+          Remove-Item Env:ELECTRON_OVERRIDE_DIST_PATH -ErrorAction SilentlyContinue
+          $expected=(& node -p "require('electron/package.json').version").Trim()
+          $version=@(& .\node_modules\.bin\electron.cmd --version)
+          if ($LASTEXITCODE -ne 0 -or -not ($version -contains "v$expected")) {throw 'Exact installed Electron runtime unavailable.'}
+          $electron=(& node -p "require('electron')").Trim()
+          $out=[IO.Path]::GetTempFileName()
+          $err=[IO.Path]::GetTempFileName()
+          try {
+            $p=Start-Process -FilePath $electron -ArgumentList @('tests/fixtures/electron-paired-project-view.cjs') -PassThru -Wait -RedirectStandardOutput $out -RedirectStandardError $err
+            $lines=@(Get-Content -LiteralPath $out)
+            $lines | Write-Host
+            Get-Content -LiteralPath $err | Write-Host
+            $proof=@($lines | Where-Object { $_.StartsWith('PAIRED PROJECT RENDERER PROOF PASS:',[StringComparison]::Ordinal) })
+            if ($p.ExitCode -ne 0 -or $proof.Count -ne 1){throw 'Actual paired project renderer proof failed.'}
+          } finally {
+            Remove-Item -LiteralPath $out,$err -Force
+          }
