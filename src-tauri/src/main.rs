@@ -18,6 +18,7 @@ mod mcp_host;
 #[cfg(any(test,all(windows,feature="paired-peer")))]
 mod mcp_peer_challenge;
 mod mcp_peer_requests;
+mod mcp_peer_project_scope;
 mod mcp_peer_ipc;
 mod lan_web;
 mod lan_project_companion;

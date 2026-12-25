@@ -3,6 +3,7 @@
 //! an approval source: local pairing and project share/receive handlers must
 //! still run the genuine native consent transition before changing authority.
 use crate::mcp_peer_requests::{Request as PeerRequest,ProjectRequest};
+use crate::electron_native_consent::{ConsentIntent,ConsentScope,ConsentGate,ConsentReceipt};
 use serde::Deserialize;
 
 const MAX_CONTROL_BYTES:usize=16*1024;
@@ -31,24 +32,37 @@ impl LocalCommand{
     }
 }
 pub(crate) struct AcceptedCommand{pub(crate) sequence:u64,pub(crate) command:LocalCommand}
-struct CommandState{nonce:[u8;32],next:u64,inflight:Option<u64>,revoked:bool}
+struct CommandState{nonce:[u8;32],next:u64,inflight:Option<u64>,intent:Option<ConsentIntent>,consent_started:bool,pending_consent:Option<[u8;32]>,revoked:bool}
 impl CommandState{
     fn new(nonce:[u8;32])->Option<Self>{
         if nonce==[0;32]{return None}
-        Some(Self{nonce,next:1,inflight:None,revoked:false})
+        Some(Self{nonce,next:1,inflight:None,intent:None,consent_started:false,pending_consent:None,revoked:false})
     }
-    fn close(&mut self){self.revoked=true;self.inflight=None}
+    fn close(&mut self){self.revoked=true;self.inflight=None;self.intent=None;self.consent_started=false;self.pending_consent=None}
     fn accept(&mut self,bytes:&[u8])->Option<AcceptedCommand>{
         if self.revoked||self.inflight.is_some()||bytes.is_empty()||bytes.len()>MAX_CONTROL_BYTES{self.close();return None}
         let frame:Frame=match serde_json::from_slice(bytes){Ok(value)=>value,Err(_)=>{self.close();return None}};
         if frame.nonce!=self.nonce||frame.sequence!=self.next||!frame.command.permitted(){self.close();return None}
         let next=match self.next.checked_add(1){Some(value)=>value,None=>{self.close();return None}};
         self.inflight=Some(frame.sequence);self.next=next;
+        self.intent=match &frame.command{LocalCommand::Peer(request)=>ConsentIntent::peer(request),LocalCommand::Project(request)=>ConsentIntent::project(request)};
+        self.consent_started=false;self.pending_consent=None;
         Some(AcceptedCommand{sequence:frame.sequence,command:frame.command})
     }
     fn complete(&mut self,sequence:u64)->bool{
-        if self.revoked||self.inflight!=Some(sequence){self.close();return false}
-        self.inflight=None;true
+        if self.revoked||self.inflight!=Some(sequence)||self.pending_consent.is_some(){self.close();return false}
+        self.inflight=None;self.intent=None;self.consent_started=false;self.pending_consent=None;true
+    }
+    fn begin_consent(&mut self,sequence:u64,scope:ConsentScope)->Option<ConsentGate>{
+        if self.revoked||self.inflight!=Some(sequence)||self.consent_started||!self.intent.as_ref().is_some_and(|intent|intent.matches(&scope)){self.close();return None}
+        let Some(gate)=ConsentGate::new(self.nonce,sequence,scope) else{self.close();return None};
+        self.consent_started=true;self.pending_consent=Some(gate.identity());Some(gate)
+    }
+    fn finish_consent(&mut self,sequence:u64,gate:ConsentGate,reply:&[u8])->Option<ConsentReceipt>{
+        if self.revoked||self.inflight!=Some(sequence)||!self.consent_started||self.pending_consent!=Some(gate.identity())||!gate.matches_owner(self.nonce,sequence){self.close();return None}
+        self.pending_consent=None;
+        let Some(receipt)=gate.finish(reply) else{self.close();return None};
+        Some(receipt)
     }
 }
 
@@ -75,6 +89,14 @@ impl NativeControl{
     pub(crate) fn complete(&mut self,sequence:u64)->bool{
         if !self.current(){self.close();return false}
         self.state.complete(sequence)
+    }
+    pub(crate) fn begin_consent(&mut self,sequence:u64,scope:ConsentScope)->Option<ConsentGate>{
+        if !self.current(){self.close();return None}
+        self.state.begin_consent(sequence,scope)
+    }
+    pub(crate) fn finish_consent(&mut self,sequence:u64,gate:ConsentGate,reply:&[u8])->Option<ConsentReceipt>{
+        if !self.current(){self.close();return None}
+        self.state.finish_consent(sequence,gate,reply)
     }
     pub(crate) fn close(&mut self){self.state.close()}
 }
@@ -108,6 +130,39 @@ mod tests{
         assert!(!state.complete(2));assert!(state.revoked);
         let mut state=CommandState::new(n).unwrap();state.close();assert!(state.accept(&frame(n,1,"peer",json!({"action":"status"}))).is_none());
         assert!(CommandState::new([0;32]).is_none());
+    }
+    #[test]
+    fn exact_pending_gate_only_can_finish_and_cannot_be_completed_early(){
+        use crate::electron_native_consent::{digest_bytes,ConsentScope,ConsentGate,NativeDecision};
+        let nonce=[8;32];let scope=||ConsentScope::Pair{peer:format!("dkds-{}","a1".repeat(32)),fingerprint:"b2".repeat(32),revision:1,replaces:None,card_digest:digest_bytes(b"exact card")};
+        let mut state=CommandState::new(nonce).unwrap();assert!(state.accept(&frame(nonce,1,"peer",json!({"action":"pair","card":"exact card"}))).is_some());
+        let gate=state.begin_consent(1,scope()).unwrap();
+        let wire:serde_json::Value=serde_json::from_slice(&gate.envelope().unwrap()).unwrap();
+        let payload:serde_json::Value=serde_json::from_str(wire["payload"].as_str().unwrap()).unwrap();
+        let answer=json!({"kind":"consent_reply","owner_nonce":payload["owner_nonce"],"sequence":1,"consent_nonce":payload["consent_nonce"],"digest":wire["digest"],"decision":"approve"});
+        assert_eq!(state.finish_consent(1,gate,&serde_json::to_vec(&answer).unwrap()).unwrap().decision,NativeDecision::Approve);
+        assert!(state.complete(1));
+        let mut state=CommandState::new(nonce).unwrap();assert!(state.accept(&frame(nonce,1,"peer",json!({"action":"pair","card":"exact card"}))).is_some());
+        assert!(state.begin_consent(1,scope()).is_some());assert!(!state.complete(1));
+        let mut state=CommandState::new(nonce).unwrap();assert!(state.accept(&frame(nonce,1,"peer",json!({"action":"pair","card":"exact card"}))).is_some());
+        let _actual=state.begin_consent(1,scope()).unwrap();let other=ConsentGate::new(nonce,1,scope()).unwrap();
+        assert!(state.finish_consent(1,other,&serde_json::to_vec(&answer).unwrap()).is_none());assert!(state.revoked);
+    }
+    #[test]
+    fn exact_active_local_intent_can_open_only_one_matching_consent(){
+        use crate::electron_native_consent::{digest_bytes,ConsentScope};
+        let nonce=[7;32];
+        let scope=||ConsentScope::Pair{peer:format!("dkds-{}","a1".repeat(32)),fingerprint:"b2".repeat(32),revision:1,replaces:None,card_digest:digest_bytes(b"exact card")};
+        let mut state=CommandState::new(nonce).unwrap();
+        assert!(state.accept(&frame(nonce,1,"peer",json!({"action":"pair","card":"exact card"}))).is_some());
+        assert!(state.begin_consent(1,scope()).is_some());
+        assert!(state.begin_consent(1,scope()).is_none());assert!(state.revoked);
+        let mut state=CommandState::new(nonce).unwrap();
+        assert!(state.accept(&frame(nonce,1,"peer",json!({"action":"pair","card":"different"}))).is_some());
+        assert!(state.begin_consent(1,scope()).is_none());assert!(state.revoked);
+        let mut state=CommandState::new(nonce).unwrap();
+        assert!(state.accept(&frame(nonce,1,"peer",json!({"action":"status"}))).is_some());
+        assert!(state.begin_consent(1,scope()).is_none());assert!(state.revoked);
     }
     #[test]
     fn closed_command_namespace_rejects_status_listener_approval_url_and_remote_projection(){

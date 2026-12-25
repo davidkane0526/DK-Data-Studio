@@ -10,7 +10,6 @@ use serde_json::Value;
 use std::{future::Future,time::Duration};
 use tokio::{io::{AsyncRead,AsyncReadExt,AsyncWrite,AsyncWriteExt},sync::{mpsc,oneshot,watch},time::{timeout_at,Instant}};
 
-const MAX_SAFE:u64=9_007_199_254_740_991;
 const MAX_REQUEST:usize=2048;
 const PAGE_CAP:usize=256*1024;
 const ROW_CAP:usize=96*1024;
@@ -20,18 +19,8 @@ const HEARTBEAT:Duration=Duration::from_secs(1);
 const IO_LIMIT:Duration=Duration::from_secs(4);
 const MAX_LEASE:Duration=Duration::from_secs(2*60*60);
 
-fn id(s:&str)->bool{!s.is_empty()&&s.len()<=160&&!s.chars().any(char::is_control)}
-#[derive(Debug,Clone,PartialEq,Eq,Serialize,Deserialize)]
-#[serde(rename_all="camelCase",deny_unknown_fields)]
-pub(super) struct ParentScope {
-    project_id:String,tab_id:String,mount:u64,
-}
-impl ParentScope {
-    pub(super) fn checked(project_id:String,tab_id:String,mount:u64)->Option<Self>{
-        (id(&project_id)&&id(&tab_id)&&(1..=MAX_SAFE).contains(&mount))
-            .then_some(Self{project_id,tab_id,mount})
-    }
-}
+use crate::mcp_peer_project_scope::{id,MAX_SAFE};
+pub(super) use crate::mcp_peer_project_scope::ParentScope;
 #[derive(Debug,Clone,PartialEq,Eq,Serialize,Deserialize)]
 #[serde(tag="kind",rename_all="snake_case",deny_unknown_fields)]
 enum Operation {
@@ -76,7 +65,7 @@ fn bounded_json(v:Value,limit:usize)->Option<Vec<u8>>{
 }
 fn validate(request:&Request,reply:Reply)->Option<Delivered>{
     if reply.lease!=request.lease||reply.sequence!=request.sequence||reply.scope!=request.scope{return None}
-    let project=&request.scope.project_id;
+    let project=request.scope.project_id();
     match (&request.operation,reply.result){
         (Operation::Attest{},ReplyKind::Attested{})=>Some(Delivered::Attested),
         (Operation::Index{offset,revision},ReplyKind::Index{payload})=>{
@@ -136,7 +125,7 @@ impl ParentLease {
         where R:AsyncRead+Unpin+Send+'static,W:AsyncWrite+Unpin+Send+'static
     {
         let now=Instant::now();
-        if expiry<=now||expiry>now+MAX_LEASE||ParentScope::checked(scope.project_id.clone(),scope.tab_id.clone(),scope.mount).is_none(){return None}
+        if expiry<=now||expiry>now+MAX_LEASE||!scope.valid(){return None}
         let mut lease=[0;32];getrandom::fill(&mut lease).ok()?;
         if lease==[0;32]{return None}
         let (work,requests)=mpsc::channel(1);
@@ -290,7 +279,7 @@ mod tests{
             let task=tokio::spawn(async move{
                 let request:Request=read_frame(&mut pr,MAX_REQUEST).await.unwrap();
                 let mut wrong_reply=reply(&request,ReplyKind::Attested{});
-                match wrong{0=>wrong_reply.scope.mount+=1,1=>wrong_reply.sequence+=1,2=>wrong_reply.lease[0]^=1,3=>wrong_reply.scope.project_id="other".into(),_=>wrong_reply.scope.tab_id="other-tab".into()}
+                match wrong{0=>wrong_reply.scope=ParentScope::checked("project".into(),"tab-a".into(),9).unwrap(),1=>wrong_reply.sequence+=1,2=>wrong_reply.lease[0]^=1,3=>wrong_reply.scope=ParentScope::checked("other".into(),"tab-a".into(),8).unwrap(),_=>wrong_reply.scope=ParentScope::checked("project".into(),"other-tab".into(),8).unwrap()}
                 write_frame(&mut pw,&wrong_reply,MAX_REPLY).await.unwrap();
             });
             assert!(!lease.confirmed(deadline()).await);
