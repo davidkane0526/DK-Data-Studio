@@ -70,7 +70,212 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  paired-native-build:
+    name: Windows paired native unsigned build
+    if: github.repository == 'davidkane0526/DK-Data-Studio' && github.event_name == 'push' && github.ref == 'refs/heads/dev'
+    runs-on: windows-latest
+    timeout-minutes: 35
+    permissions:
+      contents: read
+    outputs:
+      helper_sha: ${{ steps.build.outputs.helper_sha }}
+      parent_sha: ${{ steps.build.outputs.parent_sha }}
+      asar_sha: ${{ steps.build.outputs.asar_sha }}
+      app_archive_sha: ${{ steps.build.outputs.app_archive_sha }}
+      metadata_sha: ${{ steps.build.outputs.metadata_sha }}
+    steps:
+      - name: Checkout exact official source
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - name: Resolve stable app version and hot-update build ID
+        shell: pwsh
+        run: node tools/updates/resolve-build-identity.cjs
+      - name: Validate hot-only versus full-app update scope
+        env:
+          DKDS_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: node tools/updates/validate-update-scope.cjs
+      - name: Ensure main baseline ref
+        shell: pwsh
+        run: |
+          if (-not (git show-ref --verify --quiet refs/heads/main)) {
+            git branch main origin/main
+          }
+          git rev-parse main
+
+      - name: Install dependencies without signing credentials
+        shell: pwsh
+        run: npm install --no-audit --no-fund
+      - name: Verify generic host TCP and plugin boundary
+        shell: pwsh
+        run: |
+          node tests/test-mobile-tcp-gateway.js
+          npm run runtime:build
+          npm run plugin:index
+          node tests/test-plugin-package.js
+          node tests/test-mobile-plugin-package.js
+
+      - name: Run project checks
+        shell: pwsh
+        env:
+          DKDS_TESTS_COLLECT_FAILURES: ${{ github.ref == 'refs/heads/dev' && '1' || '0' }}
+        run: npm run check
+
+      - name: Verify stable version and hot-update identity
+        shell: pwsh
+        run: |
+          $pkg = Get-Content package.json -Raw | ConvertFrom-Json
+          if ([string]$pkg.version -ne $env:DKDS_RELEASE_VERSION) { throw 'The packaged application version must remain the stable package.json version.' }
+          if ($env:DKDS_HOT_BUILD_ID -notmatch '^a\d{4,}$') { throw "Invalid hot-update build ID: $env:DKDS_HOT_BUILD_ID" }
+          Write-Host "Full application version: V$env:DKDS_RELEASE_VERSION"
+          Write-Host "Hot-update build ID: $env:DKDS_HOT_BUILD_ID"
+          Write-Host "Complete build identity: $env:DKDS_BUILD_LABEL"
+      - name: Exact unsigned normal app and native helper build (no signing credentials)
+        id: build
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $PSNativeCommandUseErrorActionPreference=$true
+          if (!$IsWindows -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:GITHUB_ACTIONS -cne 'true') { throw 'Hosted Windows only.' }
+          if (Test-Path -LiteralPath 'C:\S4200') { throw 'No instrument environment in this proof.' }
+          if ((& git rev-parse HEAD).Trim() -cne $env:GITHUB_SHA) { throw 'Exact official source mismatch.' }
+          foreach ($name in @('WINDOWS_SIGNING_PFX','WINDOWS_SIGNING_PASSWORD','CSC_LINK','CSC_KEY_PASSWORD','WIN_CSC_LINK','WIN_CSC_KEY_PASSWORD','CSC_KEY_LINK')) {
+            if ([Environment]::GetEnvironmentVariable($name)) { throw 'No signing credentials in builder.' }
+          }
+          npm run runtime:build
+          npm run styles:build
+          npm run brand:assets
+          npm run sdk:authoring
+          node scripts/generate-plugin-index.js
+          node scripts/validate-plugins.js
+          node scripts/prepare-build.js --windows-unpacked
+          node tools/windows/prepare-paired-helper-package.js seal
+          $seal=Get-Content -Raw 'dist/paired-helper-seal.json' | ConvertFrom-Json
+          if($seal.productVersion -cne $env:DKDS_RELEASE_VERSION){throw 'Exact normal app version mismatch.'}
+          $root=Join-Path $env:RUNNER_TEMP ('dkds-signed-owner-proof-'+[Guid]::NewGuid().ToString('N'))
+          New-Item -ItemType Directory -Path $root | Out-Null
+          $asarTools=Join-Path $root 'asar'
+          npm.cmd install --prefix $asarTools --no-save --no-package-lock --no-audit --no-fund @electron/asar@3.4.1
+          $env:DKDS_PROOF_ASAR_MODULE=Join-Path $asarTools 'node_modules\@electron\asar'
+          node -e "const fs=require('node:fs'),a=require(process.env.DKDS_PROOF_ASAR_MODULE),archive='dist/win-unpacked/resources/app.asar';for(const p of ['desktop/main-modules/paired-native-signature.ps1','desktop/main-modules/paired-native-signature.js','desktop/main-modules/windows-publisher-pin.js','desktop/main-modules/paired-native-launcher.js','desktop/preload.js','build-info.json'])if(!Buffer.from(a.extractFile(archive,p)).equals(fs.readFileSync(p)))throw Error('Exact production app.asar native signer/owner source mismatch: '+p);console.log('PASS exact paired native PS/JS and preload included in sealed production app.asar');"
+          $env:DKDS_ELECTRON_PACKAGE_VERSION=$seal.productVersion
+          $env:DKDS_ELECTRON_PARENT_SHA256=$seal.parentSha256
+          $env:DKDS_ELECTRON_ASAR_SHA256=$seal.asarSha256
+          $env:CARGO_TARGET_DIR=Join-Path $root 'target'
+          $native=Join-Path $root 'native'
+          $pin=Get-Content -Raw 'tools/windows/paired-native-source-pin.json' | ConvertFrom-Json
+          if($pin.schema -ne 1 -or $pin.repository -cne 'davidkane0526/DK-Data-Studio' -or $pin.commit -notmatch '^[a-f0-9]{40}$' -or $pin.tree -notmatch '^[a-f0-9]{40}$' -or $pin.coreCargoLockBlob -notmatch '^[a-f0-9]{40}$' -or $pin.standaloneCargoLockBlob -notmatch '^[a-f0-9]{40}$' -or $pin.features -cne 'electron-native-host' -or $pin.binary -cne 'dkds-paired-project-host'){throw 'Exact reviewed native source pin required.'}
+          git fetch --no-tags origin $pin.commit
+          git worktree add --detach $native $pin.commit
+          Push-Location $native
+          try {
+            if ((& git rev-parse HEAD).Trim() -cne $pin.commit -or (& git rev-parse 'HEAD^{tree}').Trim() -cne $pin.tree -or (& git rev-parse HEAD:paired-project-core/Cargo.lock).Trim() -cne $pin.standaloneCargoLockBlob -or (& git rev-parse HEAD:src-tauri/Cargo.lock).Trim() -cne $pin.coreCargoLockBlob) { throw 'Exact native source or lock changed.' }
+            rustup toolchain install stable --profile minimal
+            $metadata=Join-Path $root 'metadata.json'
+            cargo +stable metadata --locked --manifest-path paired-project-core/Cargo.toml --features electron-native-host --format-version 1 --filter-platform x86_64-pc-windows-msvc | Set-Content -Encoding utf8 $metadata
+            python paired-project-core/verify-core-lock.py src-tauri/Cargo.lock paired-project-core/Cargo.lock $metadata
+            cargo +stable build --locked --release --manifest-path paired-project-core/Cargo.toml --features electron-native-host --bin dkds-paired-project-host
+            git diff --exit-code -- paired-project-core/Cargo.lock src-tauri/Cargo.lock
+          } finally { Pop-Location }
+          $helperDir=Join-Path $PWD 'dist\paired-helper-build'
+          New-Item -ItemType Directory -Path $helperDir | Out-Null
+          $helper=Join-Path $helperDir 'dkds-paired-project-host.exe'
+          Copy-Item -LiteralPath (Join-Path $root 'target\release\dkds-paired-project-host.exe') -Destination $helper
+          if((Get-AuthenticodeSignature -LiteralPath $helper).Status -ne 'NotSigned'){throw 'Expected exact unsigned native build output.'}
+          $hash=(Get-FileHash -LiteralPath $helper -Algorithm SHA256).Hash.ToLowerInvariant()
+          Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value ("helper_sha="+$hash)
+          Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value ("parent_sha="+$seal.parentSha256)
+          Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value ("asar_sha="+$seal.asarSha256)
+          Copy-Item -LiteralPath 'build-info.json' -Destination 'dist/paired-helper-build-info.json'
+          Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value ('metadata_sha='+(Get-FileHash -LiteralPath 'dist/paired-helper-build-info.json' -Algorithm SHA256).Hash.ToLowerInvariant())
+          $seven='C:\Program Files\7-Zip\7z.exe'
+          if(!(Test-Path -LiteralPath $seven -PathType Leaf)){throw 'Exact build archive tool unavailable.'}
+          Push-Location dist
+          try { & $seven a -tzip -mx=0 -bso0 -bsp0 paired-app-stage.zip win-unpacked paired-helper-seal.json paired-helper-build-info.json }
+          finally { Pop-Location }
+          $appArchiveHash=(Get-FileHash -LiteralPath 'dist/paired-app-stage.zip' -Algorithm SHA256).Hash.ToLowerInvariant()
+          Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value ("app_archive_sha="+$appArchiveHash)
+      - name: Upload exact unsigned helper only
+        uses: actions/upload-artifact@v7
+        with:
+          name: dkds-paired-unsigned-${{ github.sha }}
+          path: dist/paired-helper-build/dkds-paired-project-host.exe
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+      - name: Upload exact unsigned sealed app package
+        uses: actions/upload-artifact@v7
+        with:
+          name: dkds-paired-app-${{ github.sha }}
+          path: dist/paired-app-stage.zip
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+  sign-paired-native:
+    needs: paired-native-build
+    if: github.repository == 'davidkane0526/DK-Data-Studio' && github.event_name == 'push' && github.ref == 'refs/heads/dev'
+    runs-on: windows-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      signed_sha: ${{ steps.sign.outputs.signed_sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: dkds-paired-unsigned-${{ github.sha }}
+          path: dist/paired-helper-build
+      # Same existing certificate, restricted exact file only. No npm/Cargo,
+      # package scripts, app launch or network publishing with credentials.
+      - name: Sign exact inner production helper with existing pinned certificate
+        id: sign
+        shell: pwsh
+        env:
+          WINDOWS_SIGNING_PFX: ${{ secrets.WINDOWS_SIGNING_PFX }}
+          WINDOWS_SIGNING_PASSWORD: ${{ secrets.WINDOWS_SIGNING_PASSWORD }}
+          EXPECTED_UNSIGNED_SHA256: ${{ needs.paired-native-build.outputs.helper_sha }}
+        run: |
+          $ErrorActionPreference='Stop'
+          $PSNativeCommandUseErrorActionPreference=$true
+          if (!$IsWindows -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:GITHUB_ACTIONS -cne 'true' -or !$env:WINDOWS_SIGNING_PFX -or $env:EXPECTED_UNSIGNED_SHA256 -notmatch '^[a-f0-9]{64}$') { throw 'Exact restricted signer input required.' }
+          $helper=Join-Path $PWD 'dist\paired-helper-build\dkds-paired-project-host.exe'
+          if (!(Test-Path -LiteralPath $helper -PathType Leaf) -or (Get-FileHash -LiteralPath $helper -Algorithm SHA256).Hash.ToLowerInvariant() -cne $env:EXPECTED_UNSIGNED_SHA256) { throw 'Unsigned native helper bytes changed.' }
+          $info=Get-Item -LiteralPath $helper
+          if ($info.Attributes -band [IO.FileAttributes]::ReparsePoint -or $info.Length -le 0 -or $info.Length -gt 536870912 -or (Get-AuthenticodeSignature -LiteralPath $helper).Status -ne 'NotSigned') { throw 'Exact unsigned bounded helper required.' }
+          $signtool=Get-ChildItem 'C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe' | Sort-Object FullName -Descending | Select-Object -First 1
+          if(!$signtool){throw 'Existing signtool unavailable.'}
+          $pfx=Join-Path $env:RUNNER_TEMP ('dkds-inner-signing-'+[Guid]::NewGuid().ToString('N')+'.pfx')
+          try {
+            [IO.File]::WriteAllBytes($pfx,[Convert]::FromBase64String($env:WINDOWS_SIGNING_PFX))
+            $expected=([System.Security.Cryptography.X509Certificates.X509Certificate2]::new('tools\windows\dk-studio-signing.cer')).Thumbprint
+            & $signtool.FullName sign /fd SHA256 /f $pfx /p $env:WINDOWS_SIGNING_PASSWORD /tr http://timestamp.digicert.com /td SHA256 $helper
+            $signature=Get-AuthenticodeSignature -LiteralPath $helper
+            if(!$signature.SignerCertificate -or $signature.SignerCertificate.Thumbprint -cne $expected){throw 'Fixed existing signer mismatch.'}
+            $signedHash=(Get-FileHash -LiteralPath $helper -Algorithm SHA256).Hash.ToLowerInvariant()
+            Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value ("signed_sha="+$signedHash)
+            Write-Host 'Signed only the exact native helper; strict native provider verification follows without credentials.'
+          } finally { Remove-Item -LiteralPath $pfx -Force -ErrorAction SilentlyContinue }
+      - name: Upload only signed inner helper (no signing credentials)
+        uses: actions/upload-artifact@v7
+        with:
+          name: dkds-paired-signed-${{ github.sha }}
+          path: dist/paired-helper-build/dkds-paired-project-host.exe
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
   build-windows:
+    needs: [paired-native-build, sign-paired-native]
+    if: always() && ((github.event_name == 'push' && github.ref == 'refs/heads/dev' && needs.paired-native-build.result == 'success' && needs.sign-paired-native.result == 'success') || ((github.event_name != 'push' || github.ref != 'refs/heads/dev') && needs.paired-native-build.result == 'skipped' && needs.sign-paired-native.result == 'skipped'))
     name: Windows x64
     runs-on: windows-latest
     timeout-minutes: 35
@@ -161,7 +366,9 @@ jobs:
           node tests/test-plugin-package.js
           node tests/test-mobile-plugin-package.js
 
+      # Dev's exact full check already ran before the isolated signer.
       - name: Run project checks
+        if: github.event_name != 'push' || github.ref != 'refs/heads/dev'
         shell: pwsh
         env:
           DKDS_TESTS_COLLECT_FAILURES: ${{ github.ref == 'refs/heads/dev' && '1' || '0' }}
@@ -177,8 +384,76 @@ jobs:
           Write-Host "Hot-update build ID: $env:DKDS_HOT_BUILD_ID"
           Write-Host "Complete build identity: $env:DKDS_BUILD_LABEL"
       - name: Build Windows distribution
+        if: github.event_name != 'push' || github.ref != 'refs/heads/dev'
         shell: pwsh
         run: npm run dist
+
+      - name: Download exact unsigned sealed Windows app
+        if: github.event_name == 'push' && github.ref == 'refs/heads/dev'
+        uses: actions/download-artifact@v4
+        with:
+          name: dkds-paired-app-${{ github.sha }}
+          path: artifact-input
+      - name: Download exact signed paired helper
+        if: github.event_name == 'push' && github.ref == 'refs/heads/dev'
+        uses: actions/download-artifact@v4
+        with:
+          name: dkds-paired-signed-${{ github.sha }}
+          path: dist/paired-helper-build
+      - name: Verify and repack exact sealed production distribution
+        if: github.event_name == 'push' && github.ref == 'refs/heads/dev'
+        shell: pwsh
+        env:
+          EXPECTED_SIGNED_SHA256: ${{ needs.sign-paired-native.outputs.signed_sha }}
+          EXPECTED_PARENT_SHA256: ${{ needs.paired-native-build.outputs.parent_sha }}
+          EXPECTED_ASAR_SHA256: ${{ needs.paired-native-build.outputs.asar_sha }}
+          EXPECTED_APP_ARCHIVE_SHA256: ${{ needs.paired-native-build.outputs.app_archive_sha }}
+          EXPECTED_METADATA_SHA256: ${{ needs.paired-native-build.outputs.metadata_sha }}
+        run: |
+          $ErrorActionPreference='Stop'
+          $PSNativeCommandUseErrorActionPreference=$true
+          foreach ($name in @('WINDOWS_SIGNING_PFX','WINDOWS_SIGNING_PASSWORD','CSC_LINK','CSC_KEY_PASSWORD','WIN_CSC_LINK','WIN_CSC_KEY_PASSWORD','CSC_KEY_LINK')) {
+            if ([Environment]::GetEnvironmentVariable($name)) { throw 'No signing credentials in repack.' }
+          }
+          $archive=Join-Path $PWD 'artifact-input\paired-app-stage.zip'
+          if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant() -cne $env:EXPECTED_APP_ARCHIVE_SHA256 -or (Test-Path -LiteralPath 'dist/win-unpacked') -or (Test-Path -LiteralPath 'dist/paired-helper-seal.json') -or (Test-Path -LiteralPath 'build-info.json')) { throw 'Exact inter-job unsigned app archive mismatch.' }
+          $seven='C:\Program Files\7-Zip\7z.exe'
+          & $seven x -y -bso0 -bsp0 '-odist' $archive
+          $incoming=Join-Path $PWD 'dist\paired-helper-build\dkds-paired-project-host.exe'
+          $seal=Get-Content -Raw 'dist/paired-helper-seal.json' | ConvertFrom-Json
+          $metadata=Join-Path $PWD 'dist\paired-helper-build-info.json'
+          if ((Get-FileHash -LiteralPath $incoming -Algorithm SHA256).Hash.ToLowerInvariant() -cne $env:EXPECTED_SIGNED_SHA256 -or $seal.parentSha256 -cne $env:EXPECTED_PARENT_SHA256 -or $seal.asarSha256 -cne $env:EXPECTED_ASAR_SHA256 -or $seal.productVersion -cne $env:DKDS_RELEASE_VERSION -or (Get-FileHash -LiteralPath $metadata -Algorithm SHA256).Hash.ToLowerInvariant() -cne $env:EXPECTED_METADATA_SHA256) { throw 'Exact inter-job signed/helper package seal mismatch.' }
+          Copy-Item -LiteralPath $metadata -Destination 'build-info.json'
+          node tools/windows/prepare-paired-helper-package.js stage
+          $helper=Join-Path $PWD 'dist\win-unpacked\resources\dkds-native\dkds-paired-project-host.exe'
+          $receipt=(& $helper --verify-package-seal | Out-String) | ConvertFrom-Json
+          if($receipt.schema -ne 1 -or $receipt.parentSha256 -cne $seal.parentSha256 -or $receipt.asarSha256 -cne $seal.asarSha256 -or $receipt.productVersion -cne $seal.productVersion){throw 'Exact signed native embedded seal mismatch.'}
+          node tools/windows/prepare-paired-helper-package.js repack
+          node scripts/verify-dist.js
+          node -e "const fs=require('node:fs'),p=require('./tools/windows/prepare-paired-helper-package');p.verifyStage('dist/win-unpacked',JSON.parse(fs.readFileSync('dist/paired-helper-stage.json')));"
+          # Both official installer shapes must contain the exact same signed
+          # helper plus immutable sealed runtime, not merely an unpacked copy.
+          $payloadRoot=Join-Path $env:RUNNER_TEMP ('dkds-final-paired-payloads-'+[Guid]::NewGuid().ToString('N'))
+          New-Item -ItemType Directory -Path $payloadRoot | Out-Null
+          $assets=@(Get-ChildItem -Path dist -File -Filter '*.exe' | Where-Object {$_.Name -match '(?i)Portable|-Setup-'})
+          if($assets.Count -ne 2){throw 'Expected actual repacked Setup and Portable.'}
+          foreach($asset in $assets){
+            $kind=if($asset.Name -match '(?i)Portable'){'portable'}else{'setup'}
+            $outer=Join-Path $payloadRoot ('outer-'+$kind);$inner=Join-Path $payloadRoot ('inner-'+$kind)
+            New-Item -ItemType Directory -Path $outer,$inner | Out-Null
+            & $seven x -y -bso0 -bsp0 ("-o"+$outer) $asset.FullName
+            $package=@(Get-ChildItem -LiteralPath $outer -Recurse -File | Where-Object {$_.Name -ceq 'app-64.7z'})
+            if($package.Count -ne 1){throw 'Exact x64 app archive missing.'}
+            & $seven x -y -bso0 -bsp0 ("-o"+$inner) $package[0].FullName
+            $env:DKDS_FINAL_PAIRED_PAYLOAD=$inner
+            node -e "const fs=require('node:fs'),p=require('./tools/windows/prepare-paired-helper-package');p.verifyStage(process.env.DKDS_FINAL_PAIRED_PAYLOAD,JSON.parse(fs.readFileSync('dist/paired-helper-stage.json')));"
+            Write-Host "Verified exact signed paired helper in $kind payload."
+          }
+          # Actual normal packaged owner software smoke; no instrument or
+          # existing project/account. The test stays outside app.asar.
+          $runtime=Join-Path $PWD 'dist\win-unpacked\DK Data Studio.exe'
+          $ps=Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+          & $ps -NoProfile -NonInteractive -File tools/windows/test-paired-native-owner.ps1 -ExecutablePath $runtime
 
       - name: Verify Windows application identity
         shell: pwsh
