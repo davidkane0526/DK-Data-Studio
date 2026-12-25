@@ -32,6 +32,14 @@ try{
   await wait('ordinary manager UI',()=>window.DKDSPluginManagerUI&&window.DKDSTauriPluginStageHost?.signedPulse?.productAvailable===true);
   const beforeActivity=window.DKDSPlugins.activities.active();
   window.DKDSPluginManagerUI.open();
+  // Ordinary search narrows the visible manager before the physical update
+  // witness. No update/confirmation action is invoked by the fixture.
+  const search=await wait('ordinary plugin manager search',()=>document.querySelector('#pluginManagerSearch'));
+  search.value=id;search.dispatchEvent(new Event('input',{bubbles:true}));
+  await wait('only the exact Pulse manager card is visible',()=>{
+   const cards=[...document.querySelectorAll('#pluginManagerList [data-plugin-id]')];
+   return cards.length===1&&cards[0].dataset.pluginId===id;
+  });
   let clickStage=null;
   window.addEventListener('dkds:status-changed',event=>{
    if(!clickStage)return;

@@ -9,7 +9,9 @@ fs.mkdirSync(qa);const sentinel=path.join(qa,'protected-synthetic-data.txt');fs.
 const read=rel=>fs.readFileSync(path.join(root,rel),'utf8').replaceAll('\r\n','\n');
 function one(s,a,b){if(s.split(a).length!==2)throw Error('Input witness seam changed: '+a);return s.replace(a,()=>b);}
 let helper=read('scripts/tauri-project-follower-native-input.ps1').replaceAll('DKDS Disposable LAN Witness','DKDS Disposable Hot Update Witness');
-helper=one(helper,'  private const int MaxDepth=5,MaxRows=32;',read('scripts/tauri-route-proof-confirm.cs')+'\n  private const int MaxDepth=5,MaxRows=32;');
+helper=one(helper,"'VerifyDebugListener')][string]$Action","'VerifyDebugListener','ClickPulseManager')][string]$Action");
+helper=one(helper,'  private const int MaxDepth=5,MaxRows=32;',read('scripts/tauri-route-proof-confirm.cs')+'\n'+read('scripts/tauri-pulse-proof-manager.cs')+'\n  private const int MaxDepth=5,MaxRows=32;');
+helper=one(helper,'$root=$roots[0]','$root=$roots[0]\n'+read('scripts/tauri-pulse-proof-manager.ps1'));
 helper=one(helper,"$deadline=[DateTime]::UtcNow.AddSeconds(10)",read('scripts/tauri-pulse-proof-confirm.ps1')+"\n$deadline=[DateTime]::UtcNow.AddSeconds(10)");
 const input=path.join(dir,'input.ps1');fs.writeFileSync(input,helper,{flag:'wx'});
 const env={...process.env,WEBVIEW2_USER_DATA_FOLDER:profile,DKDS_TOP_QA_DIR:qa,DKDS_TOP_QA_PHASE:'signed-bundled-pulse-proof',DKDS_SIGNED_BUNDLED_TOOL_FIXTURE:dir,
@@ -33,7 +35,9 @@ function native(action,args=[]){const r=spawnSync('pwsh',['-NoLogo','-NoProfile'
    // The second click must be after real Cancel, not after a staged archive.
    const selector=path.join(dir,'host-selector','selected.json');
    assert.equal(fs.existsSync(selector),false,'No selector before signed approval');
-   native('FocusOwner');native('Click',['-X',g.x,'-Y',g.y,'-Width',g.width,'-Height',g.height,'-Scale',g.scale].map(String));
+   // Native UIA discovers the exact current accessible Pulse button after
+   // foreground and hover settle. DOM CSS geometry is only a readiness witness.
+   native('ClickPulseManager');
    const hit=await find(row=>row==='DKDS_PULSE_DOM '+stage+':trusted-click'||row==='DKDS_PULSE_DOM '+stage+':other-click',Date.now()+10000);
    assert.equal(hit,'DKDS_PULSE_DOM '+stage+':trusted-click','Physical click must hit the current signed manager action');
    // Do not search for a dialog until the actual native signed route has

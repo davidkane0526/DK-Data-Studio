@@ -412,7 +412,7 @@
             <span>优先级 ${Number(plugin.order)||100}</span>
           </div>
           <div class="plugin-card-actions">
-            ${(plugin.id==='com.dkds.tools.pulse-sampler'&&window.DKDSTauriPluginStageHost?.signedPulse?.productAvailable===true)?`<button class="plugin-signed-pulse-update-btn" type="button" ${busy?'disabled':''}>检查更新</button>`:''}
+            ${(plugin.id==='com.dkds.tools.pulse-sampler'&&window.DKDSTauriPluginStageHost?.signedPulse?.productAvailable===true)?`<button class="plugin-signed-pulse-update-btn" type="button" aria-label="检查脉冲与采样处理更新" ${busy?'disabled':''}>检查更新</button>`:''}
             ${pluginManagerActions(plugin).map(action=>`<button class="plugin-own-action-btn" type="button" data-plugin-action="${escapeHtml(action.id)}"${action.title?` data-dkds-tooltip="${escapeHtml(action.title)}"`:''} ${(busy||!plugin.active)?'disabled':''}>${escapeHtml(action.label)}</button>`).join('')}
             <button class="plugin-details-btn" type="button">详情</button>
             <button class="plugin-export-btn" type="button" data-dkds-native-save="export" ${busy?'disabled':''}>导出</button>

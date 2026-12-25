@@ -27,3 +27,19 @@ test('publisher rejects metadata/authority drift and unreviewed identities',()=>
  assert.throws(()=>pub.descriptor(baseline,candidate(m=>m.capabilities.push('fixture.extra-permission')),...args),/authority metadata changed/);
  assert.throws(()=>pub.descriptor(baseline,candidate(),'main','3.72.87'),/reviewed source/);
 });
+test('physical manager proof uses an independent exact visible accessible action',()=>{
+ const read=p=>fs.readFileSync(path.join(__dirname,'..',p),'utf8');
+ const ui=read('src/core/plugins/manager-ui.js'),runner=read('scripts/prove-tauri-signed-pulse-product.cjs');
+ const witness=read('scripts/tauri-pulse-proof-manager.ps1'),native=read('scripts/tauri-pulse-proof-manager.cs'),smoke=read('scripts/smoke-tauri-signed-bundled-pulse.js');
+ assert.match(ui,/class="plugin-signed-pulse-update-btn" type="button" aria-label="检查脉冲与采样处理更新"[^>]*>检查更新<\/button>/);
+ assert.match(witness,/\$label='检查脉冲与采样处理更新'/);
+ assert.match(witness,/ControlTypeProperty,\[Windows\.Automation\.ControlType\]::Button[\s\S]*NameProperty,\$label/);
+ assert.match(witness,/\$candidates\.Count -gt 1/);
+ assert.match(witness,/Is-PulseFixtureProcess \$row\.ProcessId[\s\S]*\$row\.IsOffscreen[\s\S]*\$row\.IsEnabled/);
+ assert.match(witness,/AutomationElement\]::FromPoint[\s\S]*GetRuntimeId\(\)[\s\S]*Button-OwnsPoint \$fresh \$point\.X \$point\.Y[\s\S]*::ClickPulseManager/);
+ assert.doesNotMatch(witness,/InvokePattern|\.Invoke\(/);
+ assert.match(native,/PulseManagerPoint[\s\S]*OwnedHit\(root,pid,point\)[\s\S]*ClickPoint\(root,pid,point/);
+ assert.match(runner,/native\('ClickPulseManager'\)/);
+ assert.doesNotMatch(runner,/native\('Click',/);
+ assert.match(smoke,/event\.isTrusted[\s\S]*target===document\.querySelector\(selector\)[\s\S]*trace\('trusted-click'\)/);
+});
