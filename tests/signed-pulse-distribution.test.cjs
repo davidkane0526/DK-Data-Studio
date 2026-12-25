@@ -78,6 +78,9 @@ test('native uses fixed raw branch, no redirects, and protected workflow does no
  assert.match(native,/https:\/\/raw\.githubusercontent\.com\/davidkane0526\/DK-Data-Studio\/feat\/tauri-rust-desktop\/updates\/bundled-pulse\//);
  assert.match(native,/redirect\(reqwest::redirect::Policy::none\(\)\)/);
  assert.match(flow,/environment: dkds-bundled-pulse-release/);assert.match(flow,/DKDS_PULSE_TOOL_SIGNING_PRIVATE_KEY/);
+ assert.match(flow,/group: \$\{\{ contains\(github\.event\.head_commit\.message, '\[signed-pulse-publish\]'\) && 'dkds-bundled-pulse-release' \|\| format\('dkds-pulse-proof-\{0\}', github\.run_id\) \}\}/);
+ assert.doesNotMatch(flow,/group: dkds-tauri-preview-release/);
+ assert.match(fs.readFileSync(path.join(root,'scripts/signed-pulse-distribute.cjs'),'utf8'),/branchHead\(\)!==head[\s\S]*createCommitOnBranch[\s\S]*expectedHeadOid:head/);
  assert.doesNotMatch(flow,/DKDS_TAURI_UPDATER_PRIVATE_KEY|DKTS_TAURI_UPDATER_PRIVATE_KEY|deploy-pages/);
  assert.match(fs.readFileSync(path.join(root,'src-tauri/signed-pulse-trust.json'),'utf8'),/"publicKey":null/);
 });

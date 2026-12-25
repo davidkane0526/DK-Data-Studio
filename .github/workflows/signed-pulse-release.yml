@@ -3,9 +3,11 @@ on:
   push:
     branches: [feat/tauri-rust-desktop]
 permissions: {}
-# Same branch publication lock as the existing app/CSS release workflows.
+# Real Pulse publications serialize only with their own lane. App/CSS
+# workflows also run (and skip) on every push and must not evict our queued
+# proof. Cross-lane branch writes are independently exact expectedHeadOid CAS.
 concurrency:
-  group: dkds-tauri-preview-release
+  group: ${{ contains(github.event.head_commit.message, '[signed-pulse-publish]') && 'dkds-bundled-pulse-release' || format('dkds-pulse-proof-{0}', github.run_id) }}
   cancel-in-progress: false
 jobs:
   package:
