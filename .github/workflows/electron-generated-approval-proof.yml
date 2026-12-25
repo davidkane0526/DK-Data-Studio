@@ -1,0 +1,42 @@
+name: DKDS Electron actual direct generated approval (unpublished)
+on:
+  push:
+    branches: [feat/electron-direct-generated-approval-proof]
+permissions:
+  contents: read
+jobs:
+  exact-electron-owner:
+    if: github.repository == 'davidkane0526/DK-Data-Studio' && github.ref == 'refs/heads/feat/electron-direct-generated-approval-proof' && github.event_name == 'push' && contains(github.event.head_commit.message, '[electron-direct-generated-approval-proof]')
+    runs-on: windows-latest
+    timeout-minutes: 25
+    env:
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Actual ordinary Electron, explicit native broker proof
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          if ($env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or !$IsWindows) { throw 'Disposable hosted Windows only.' }
+          if (Test-Path -LiteralPath 'C:\S4200') { throw 'No instrument installation may be present.' }
+          npm install --no-audit --no-fund
+          npm run runtime:build
+          npm run styles:build
+          npm run brand:assets
+          npm run sdk:authoring
+          npm run plugin:index
+          npm run plugin:validate
+          node --test tests/test-generated-plugin-native-approval.js tests/electron-generated-approval-fixture.test.cjs
+          Remove-Item Env:ELECTRON_OVERRIDE_DIST_PATH -ErrorAction SilentlyContinue
+          $expectedVersion = (& node -p "require('electron/package.json').version").Trim()
+          $actualVersion = @(& .\node_modules\.bin\electron.cmd --version)
+          if ($LASTEXITCODE -ne 0 -or -not ($actualVersion -contains "v$expectedVersion")) { throw 'Exact installed Electron runtime unavailable.' }
+          node tests/fixtures/prove-electron-generated-approval.cjs
