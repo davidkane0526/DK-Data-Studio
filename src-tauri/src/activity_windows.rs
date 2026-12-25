@@ -786,10 +786,24 @@ pub async fn activity_window_ready(window: WebviewWindow, windows: State<'_, Act
 }
 
 #[tauri::command]
-pub async fn activity_window_failed(window: WebviewWindow, windows: State<'_, ActivityWindows>) -> Result<(), String> {
+pub async fn activity_window_failed(window: WebviewWindow, windows: State<'_, ActivityWindows>, diagnostic:Option<String>) -> Result<(), String> {
     local_child(&window)?;
     let mut slot = windows.lock()?;
-    child_session(window.label(), &mut slot)?.start_result(false);
+    let session=child_session(window.label(), &mut slot)?;
+    if session.start_result(false)&&session.signed_bundled_candidate(){
+        if let Some(trial)=session.candidate_trial_mut(){
+            // Never report paths, plugin data, source code, or arbitrary
+            // renderer exception messages. Only fixed failure classes.
+            trial.failure_code=Some(match diagnostic.as_deref(){
+                Some("page-not-mounted")=>"page-not-mounted",
+                Some("checkpoint")=>"checkpoint",
+                Some("ready")=>"ready",
+                Some("activation")=>"activation",
+                Some("package-script")=>"package-script",
+                _=>"startup-other"
+            });
+        }
+    }
     Ok(())
 }
 

@@ -22,16 +22,16 @@ test('pulse sampler retains active result and async export/extraction without fo
 
 // Each renderer has a separate realm and real source/candidate plugin instance.
 function toolRealm(staged){
-  let manifest,activate,lifecycle,domain,slice;
+  let manifest,activate,lifecycle,domain,slice,activity,opened=[];
   const runtime={isAuxiliaryWindow:true,hotUpdateStaged:staged};
-  let started=0,writes=0;
+  let started=0,writes=0,sourceReads=0;
   const controls=Object.fromEntries(['voltageMax','voltageStep','voltageRead','pulseTime','readTime','timeShift','cycle','ratio'].map(k=>[k,{value:''}]));
   const ctx={runtime,modules:{require(id){if(id==='cooperative-hot-lifecycle')return lifecycle;if(id==='live-domain')return {create(spec){domain=spec;return {...spec,notify(){}};}};return {mount(){return {controls,render(snapshot){for(const k of Object.keys(controls))controls[k].value=String(snapshot.active.params[k]);}};}};}},
-    project:{registerSlice(_id,hooks){slice=hooks;}},status:{set(){}},data:{sources:{list:()=>[{artifactId:'fixture-source',name:'Fixture'}]},artifacts:{get:()=>({})},model:{rows:()=>[{time:1,current:2}]}},
-    ui:{activities:{add(){}},pages:{add:()=>({})},topWorkspace:{register(){}}},workspace:{openPage(){}},events:{on(){return()=>{};}},io:{saveText:async()=>{writes++;return true;},clipboard:{writeText:()=>{writes++;return true;}}},tasks:{submit(){started++;return {promise:Promise.resolve({matched:1,totalPulse:1,readCurrent:[2],pulseCurrent:[],readVoltage:[1],pulseVoltage:[]})};}}};
+    project:{registerSlice(_id,hooks){slice=hooks;}},status:{set(){}},data:{sources:{list:()=>{sourceReads++;return [{artifactId:'fixture-source',name:'Fixture'}];}},artifacts:{get:()=>({})},model:{rows:()=>[{time:1,current:2}]}},
+    ui:{activities:{add(row){activity=row;}},pages:{add:()=>({})},topWorkspace:{register(){}}},workspace:{openPage(id){opened.push(id);}},events:{on(){return()=>{};}},io:{saveText:async()=>{writes++;return true;},clipboard:{writeText:()=>{writes++;return true;}}},tasks:{submit(){started++;return {promise:Promise.resolve({matched:1,totalPulse:1,readCurrent:[2],pulseCurrent:[],readVoltage:[1],pulseVoltage:[]})};}}};
   const sandbox={DKDSPlugins:{define(m,f){manifest=m;activate=f;}}};sandbox.window={DKDSPluginModules:{define(_owner,_name,api){lifecycle=api;}}};vm.createContext(sandbox);
   for(const file of ['cooperative-hot-lifecycle.js','plugin.js'])vm.runInContext(fs.readFileSync(path.join(__dirname,'../src/plugins/pulse-sampler-tool',file),'utf8'),sandbox);
-  return {runtime,manifest,get plugin(){return activate(ctx);},get domain(){return domain;},get slice(){return slice;},restore(value){slice.restore(vm.runInContext('JSON.parse('+JSON.stringify(JSON.stringify(value))+')',sandbox));},get started(){return started;},get writes(){return writes;}};
+  return {runtime,manifest,get plugin(){return activate(ctx);},get domain(){return domain;},get slice(){return slice;},restore(value){slice.restore(vm.runInContext('JSON.parse('+JSON.stringify(JSON.stringify(value))+')',sandbox));},get started(){return started;},get writes(){return writes;},get sourceReads(){return sourceReads;},get opened(){return opened.slice();},open(){return activity.onActivate();}};
 }
 const exactOwner=(manifest,session,version=manifest.version)=>({pluginId:manifest.id,version,activityId:'pulse-sampler-tool',ownerId:'owner-fixture',projectId:'project-fixture',tabId:'tab-fixture',sessionId:session,documentGeneration:'doc-'+session});
 const plain=x=>JSON.parse(JSON.stringify(x));
@@ -68,4 +68,21 @@ test('candidate rollback stays blocked and stale or mutated checkpoint cannot pu
  assert.equal(candidate.publishHotUpdate(r),false);assert.equal(candidate.rollbackHotUpdate(r),true);
  next.runtime.hotUpdateStaged=false;assert.throws(()=>next.domain.actions.setParameters({voltageMax:13}),/paused/);
  assert.equal(next.started,0);assert.equal(next.writes,0);
+});
+
+test('actual hidden candidate mounts its own presentation before Ready without refreshing or changing checkpoint',async()=>{
+ const old=toolRealm(false),source=await old.plugin;
+ const checkpoint=plain(old.slice.serialize()),lease=source.prepareHotUpdate(exactOwner(old.manifest,'source'));
+ assert.equal(lease.ready,true);old.open();assert.deepEqual(old.opened,[],'leased original must remain inhibited');
+ const next=toolRealm(true),candidate=await next.plugin;next.restore(checkpoint);
+ const reads=next.sourceReads;
+ next.open();
+ assert.deepEqual(next.opened,['pulseSamplerToolPage'],'native Ready requires the owned visible page inside the hidden candidate');
+ assert.equal(next.sourceReads,reads,'staged mount must not refresh or mutate selected sources');
+ assert.deepEqual(plain(next.slice.serialize()),checkpoint);
+ assert.throws(()=>next.domain.actions.setParameters({voltageMax:12}),/paused/);
+ const request={owner:exactOwner(next.manifest,'candidate'),checkpointReceipt:'receipt'};
+ assert.equal(candidate.hotUpdateReady(request),true);assert.equal(candidate.commitHotUpdate(request),true);assert.equal(candidate.publishHotUpdate(request),true);
+ assert.equal(next.started,0);assert.equal(next.writes,0);assert.deepEqual(plain(next.slice.serialize()),checkpoint);
+ assert.equal(lease.verify(),true);assert.equal(lease.release(),true);
 });

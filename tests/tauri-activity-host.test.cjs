@@ -688,3 +688,28 @@ test('signed main factory scripts require exact native pending grant and current
   assert.deepEqual(loaded,[{src:nativeGrant.scriptBase+'cooperative-hot-lifecycle.js',source:'override'}]);
   assert.deepEqual(calls.filter(([name])=>name==='activity_signed_bundled_main_package').map(row=>row[1]),[{label:'top-signed',ticket,documentToken:'owner-document'}]);
 });
+
+test('signed candidate rollback reports bounded structural phase but never foreign child text',async()=>{
+ for(const supplied of ['page-not-mounted','C:\\private\\user\\measurement.csv']){
+  const id='com.dkds.tools.pulse-sampler',old={pluginId:id,ownerId:'tab',projectId:'p',tabId:'tab',activityId:'pulse-sampler-tool',sessionId:'old',documentGeneration:'g1',version:'1.0.0'};
+  const pending={version:'1.1.0',packageDigest:'a'.repeat(64)},checkpoint={owner:old,leaseId:'lease',receipt:'receipt',artifactRevision:1,pluginState:null};
+  const workspace={projectId:'p',projectTabId:'tab',pluginId:id,activityId:old.activityId,artifactRevision:1,artifactSnapshot:[],pluginState:null};
+  let operation,phase='failed',release=0;
+  const descriptor={owner:{...old,version:pending.version,sessionId:'new',documentGeneration:'g2'},previousOwner:old,ticket:'candidate',packageDigest:pending.packageDigest,checkpointReceipt:'receipt',artifactRevision:1,isolationProven:true,signedBundledFactory:true,manifest:{id,version:pending.version}};
+  const {host}=fixture('/src/index.html',async(name,args)=>{
+   if(name==='activity_window_open')return {label:'old'};
+   if(name==='activity_hot_main_scope')return 'doc';
+   if(name==='activity_hot_current')return {owner:old,checkpointIdle:true};
+   if(name==='activity_hot_request'){operation=args.operation;return operation;}
+   if(name==='activity_hot_result'){if(operation==='prepare')return {ready:true,owner:old,leaseId:'lease'};if(operation==='checkpoint')return checkpoint;if(operation==='release'){release++;return {state:'released'};}}
+   if(name==='activity_hot_candidate_stage'||name==='activity_hot_candidate_status')return {...descriptor,state:phase,failureCode:supplied};
+   if(name==='activity_hot_candidate_discard'){phase='discarded';return {...descriptor,state:phase};}
+  },{enabled:true});
+  host.configureMainWorkspaceHotUpdate({stage:()=>assert.fail('failed child never stages main'),verify:()=>false,commit:()=>false,rollback:()=>false,current:()=>null,pending:()=>null});
+  await host.connect({projectTabId:'tab',artifactRevision:1,artifactSnapshot:[]},()=>true,()=>{},null,null,null,()=>workspace,()=>({...workspace,artifactSnapshot:undefined}));
+  const result=await host.updateDedicatedPlugin(id,pending);
+  assert.equal(result.state,'rollback');assert.equal(release,1);
+  assert.deepEqual(json(result.diagnostic),{phase:'child-ready',code:supplied==='page-not-mounted'?'page-not-mounted':'refused'});
+  assert.equal(JSON.stringify(result).includes('measurement.csv'),false);
+ }
+});

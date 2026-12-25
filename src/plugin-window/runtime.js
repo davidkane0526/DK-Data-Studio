@@ -924,7 +924,15 @@
       startupProfile.dependencyCount=startupProfile.dependencies.length;
       startupProfile.scriptCount=startupProfile.scripts.length;
       startupProfile.chartRuntime=window.DKDSCharts?.runtimeState?.()||null;
-      if(T)void Promise.resolve(T.markActivityWindowFailed()).catch(()=>{});
+      if(T){
+        // Redacted structural startup failure only. The existing local
+        // console/status remains available to the user for full diagnostics.
+        const message=String(err?.message||err);
+        const diagnostic=!hotCandidate?undefined:/没有显示页面|显示了错误页面/.test(message)?'page-not-mounted':
+          /checkpoint|快照/i.test(message)?'checkpoint':/Ready|协作就绪/i.test(message)?'ready':
+          /激活失败|没有注册/.test(message)?'activation':/脚本|script/i.test(message)?'package-script':'startup-other';
+        void Promise.resolve(T.markActivityWindowFailed(diagnostic)).catch(()=>{});
+      }
       window.electronAPI?.markActivityWindowFailed?.({
         activityId:String(bootstrap?.activityId||''),
         pluginId:String(bootstrap?.pluginWindow?.pluginId||''),

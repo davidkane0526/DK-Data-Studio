@@ -1,5 +1,5 @@
 (() => {
-  const manifest={"id":"com.dkds.tools.pulse-sampler","name":"脉冲与采样处理","version":"1.9.32","apiVersion":"1.19.0","entry":"plugin.js","scripts":["live-domain.js","domain-adapter.js","unit-presentation.js","cooperative-hot-lifecycle.js","plugin.js"],"styles":[],"enabled":true,"order":360,"description":"三路 Vd/Vs/Vg 脉冲序列生成、拼接、预览，以及按脉冲时间轴对工程测量数据进行分段稳态平均和读写电流提取。","pluginType":"tool","requiresCore":["runtime","events","status","services","modules","project","io","workspace","data.sources","data.artifacts","data.model","ui.dom","ui.workspace","ui.scientific-plot","ui.series","ui.table","ui.activities","ui.top-workspace","ui.pages","execution.tasks","ui.unit-templates"],"capabilities":["ui.page","ui.top-workspace","ui.plugin-workspace","ui.scientific-plot","ui.table","data.scoped-sources","ui.unit-templates"],"workspace":{"role":"top","activity":"pulse-sampler-tool","icon":"⌁","title":"脉冲与采样处理"},"window":{"activity":"pulse-sampler-tool","title":"脉冲与采样处理","width":1320,"height":860,"minWidth":960,"minHeight":640,"dependencies":["scientific-renderer"],"prewarm":false,"reuse":true,"persistence":"project","artifactHydration":"live"},"data":{"accepts":["data.table","science.transport.iv","science.transport.transfer"]},"platformPresentation":{"desktop":{"mode":"shared"},"mobile":{"mode":"adaptive"}},"tasks":[{"id":"extract-steady-state","entry":"steady-state-task.js"}]};
+  const manifest={"id":"com.dkds.tools.pulse-sampler","name":"脉冲与采样处理","version":"1.9.33","apiVersion":"1.19.0","entry":"plugin.js","scripts":["live-domain.js","domain-adapter.js","unit-presentation.js","cooperative-hot-lifecycle.js","plugin.js"],"styles":[],"enabled":true,"order":360,"description":"三路 Vd/Vs/Vg 脉冲序列生成、拼接、预览，以及按脉冲时间轴对工程测量数据进行分段稳态平均和读写电流提取。","pluginType":"tool","requiresCore":["runtime","events","status","services","modules","project","io","workspace","data.sources","data.artifacts","data.model","ui.dom","ui.workspace","ui.scientific-plot","ui.series","ui.table","ui.activities","ui.top-workspace","ui.pages","execution.tasks","ui.unit-templates"],"capabilities":["ui.page","ui.top-workspace","ui.plugin-workspace","ui.scientific-plot","ui.table","data.scoped-sources","ui.unit-templates"],"workspace":{"role":"top","activity":"pulse-sampler-tool","icon":"⌁","title":"脉冲与采样处理"},"window":{"activity":"pulse-sampler-tool","title":"脉冲与采样处理","width":1320,"height":860,"minWidth":960,"minHeight":640,"dependencies":["scientific-renderer"],"prewarm":false,"reuse":true,"persistence":"project","artifactHydration":"live"},"data":{"accepts":["data.table","science.transport.iv","science.transport.transfer"]},"platformPresentation":{"desktop":{"mode":"shared"},"mobile":{"mode":"adaptive"}},"tasks":[{"id":"extract-steady-state","entry":"steady-state-task.js"}]};
 
   const EPS=1e-10;
   const CHANNELS=['Vd','Vs','Vg'];
@@ -462,7 +462,15 @@
 
     ctx.ui.activities.add({
       id:'pulse-sampler-tool',label:'脉冲与采样处理',contextLabel:'Pulse & Sampling',icon:'⌁',toolMenuIconName:'pulse-waveform',order:360,primary:true,openMode:'window',artifactHydration:'live',
-      description:'生成并组合 Vd/Vs/Vg 脉冲，按时间轴提取稳态读写电流。',onActivate:()=>{if(hotBlocked())return;ctx.workspace.openPage('pulseSamplerToolPage');refreshSources();}
+      description:'生成并组合 Vd/Vs/Vg 脉冲，按时间轴提取稳态读写电流。',onActivate:()=>{
+        // Candidate presentation must mount in its hidden/inert native window
+        // before Ready. This is not a data refresh or permission to execute.
+        if(hotBlocked()){
+          if(ctx.runtime.isAuxiliaryWindow===true&&ctx.runtime.hotUpdateStaged===true)ctx.workspace.openPage('pulseSamplerToolPage');
+          return;
+        }
+        ctx.workspace.openPage('pulseSamplerToolPage');refreshSources();
+      }
     });
 
     const page=ctx.ui.pages.add({id:'pulse-sampler-tool-page',pageId:'pulseSamplerToolPage',activity:'pulse-sampler-tool',label:'脉冲与采样处理',title:'脉冲与采样处理',toolbar:false,html:''});

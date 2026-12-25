@@ -316,6 +316,8 @@
     }
     const dedicatedFlights=new Map();
     const result=(state,reason)=>({state,reason});
+    const diagnosed=(flight,state,reason)=>flight.id==='com.dkds.tools.pulse-sampler'&&flight.diagnostic?
+      {...result(state,reason),diagnostic:flight.diagnostic}:result(state,reason);
     async function findDedicatedOwner(id){
       const rows=[];
       for(const row of sessions.values()){
@@ -395,7 +397,7 @@
       }
       if(!registryOk)return result('reconcile-required','registry-receipt-unconfirmed');
       dedicatedFlights.delete(id);
-      return published?result('applied'):result(flight.candidate?.ticket||flight.stageAttempted?'rollback':reason==='owner-busy'?'deferred-active':'deferred-unsupported',reason||'candidate-rolled-back');
+      return published?result('applied'):diagnosed(flight,flight.candidate?.ticket||flight.stageAttempted?'rollback':reason==='owner-busy'?'deferred-active':'deferred-unsupported',reason||'candidate-rolled-back');
     }
     async function updateDedicatedPlugin(id,pending){
       if(!mainWorkspaceRegistry||typeof pending?.version!=='string'||!/^[a-f0-9]{64}$/.test(pending.packageDigest||''))return result('deferred-unsupported','exact-update-unavailable');
@@ -416,30 +418,36 @@
           flight.lease=await dedicatedOwnerOperation(flight,'prepare',{owner});
           if(flight.lease?.ready!==true){flight.reason=flight.lease?.reason==='cooperative-lease-unsupported'?'unsupported-lifecycle':'owner-busy';flight.recover=true;return await settleDedicated(flight,flight.reason);}
         }
-        flight.checkpoint=await dedicatedOwnerOperation(flight,'checkpoint',{owner,leaseId:flight.lease.leaseId});
-        flight.stageAttempted=true;
+        flight.phase='checkpoint';flight.checkpoint=await dedicatedOwnerOperation(flight,'checkpoint',{owner,leaseId:flight.lease.leaseId});
+        flight.phase='native-stage';flight.stageAttempted=true;
         try{flight.candidate=await hotCandidateStage(owner.sessionId,owner,flight.checkpoint,flight.pending);}
         catch(error){if(String(error?.message||error).includes('TOP_DEFER_RESTART')){flight.stageAttempted=false;flight.reason='native-preflight-deferred';}flight.stageUnknown=uncertain(error);throw error;}
         if(!flight.candidate?.ticket)throw Error('native candidate reservation unavailable');
-        const ready=await waitCandidate(flight.candidate,row=>row?.state==='ready'&&row.isolationProven===true);
-        if(ready?.state!=='ready'||ready.isolationProven!==true)throw Error('candidate activation not ready');
+        flight.phase='child-ready';const ready=await waitCandidate(flight.candidate,row=>row?.state==='ready'&&row.isolationProven===true);
+        if(ready?.state!=='ready'||ready.isolationProven!==true){if(['page-not-mounted','checkpoint','ready','activation','package-script','startup-other'].includes(ready?.failureCode))flight.failureCode=ready.failureCode;throw Error('candidate activation not ready');}
         flight.registry=ready.signedBundledFactory===true?bundledMainFactory:mainWorkspaceRegistry;
         if(!flight.registry)throw Error('Signed main factory registry unavailable');
-        let reservation;
+        flight.phase='main-factory';let reservation;
         try{reservation=await flight.registry.stage(ready);}
         finally{flight.registryStaged=reservation?.state==='ready'||!!flight.registry.pending(id);}
-        if(reservation?.state!=='ready')throw Error('exact main route reservation unavailable');
+        if(reservation?.state!=='ready'){if(['native-grant-unavailable','main-scope-changed','main-factory-busy','main-factory-source-changed','main-factory-awaiting-native-rollback','main-draft-rollback-unconfirmed'].includes(reservation?.reason))flight.failureCode=reservation.reason;throw Error('exact main route reservation unavailable');}
+        flight.phase='main-ack';
         if(ready.signedBundledFactory===true&&await hotInvoke('activity_signed_bundled_main_ack',{label:flight.candidate.owner.sessionId,ticket:flight.candidate.ticket,documentToken:hotDocumentToken,owner:reservation.mainOwner,checkpointReceipt:reservation.mainCheckpointReceipt})!==true)throw Error('Signed bundled main factory acknowledgement unavailable');
-        const verified=await dedicatedOwnerOperation(flight,'verify-checkpoint',{owner,leaseId:flight.lease.leaseId,receipt:flight.checkpoint.receipt,artifactRevision:flight.checkpoint.artifactRevision});
+        flight.phase='verify-checkpoint';const verified=await dedicatedOwnerOperation(flight,'verify-checkpoint',{owner,leaseId:flight.lease.leaseId,receipt:flight.checkpoint.receipt,artifactRevision:flight.checkpoint.artifactRevision});
         if(verified!==true||flight.registry.verify(id,flight.candidate.ticket)!==true)throw Error('owner checkpoint changed');
-        await hotCandidateCommit(flight.candidate);
+        flight.phase='child-commit';await hotCandidateCommit(flight.candidate);
         const acknowledged=await waitCandidate(flight.candidate,row=>row?.state==='publish-ack');
         if(acknowledged?.state!=='publish-ack'||flight.registry.verify(id,flight.candidate.ticket)!==true)throw Error('candidate publication checkpoint changed');
-        await hotCandidatePublish(owner.sessionId,flight.candidate);
+        flight.phase='native-publish';await hotCandidatePublish(owner.sessionId,flight.candidate);
         return await settleDedicated(flight);
       }catch(error){
+        if(id==='com.dkds.tools.pulse-sampler'){
+          const fixed=['Live TOP owner workspace changed or contains a separate draft','Exact bundled owner checkpoint required','Exact old checkpoint unavailable','Signed bundled candidate not ready','Exact signed main acknowledgement missing','Signed bundled selector CAS rejected','Exact old signed checkpoint changed'];
+          const code=fixed.includes(String(error?.message||error))?String(error?.message||error):undefined;
+          flight.diagnostic={phase:flight.phase||'prepare',code:flight.failureCode||code||'refused'};
+        }
         flight.recover=true;flight.reason=flight.reason||(flight.stageUnknown?'stage-receipt-unavailable':'candidate-failed');
-        try{return await settleDedicated(flight,flight.reason);}catch{return result('reconcile-required','native-receipt-unavailable');}
+        try{return await settleDedicated(flight,flight.reason);}catch{return diagnosed(flight,'reconcile-required','native-receipt-unavailable');}
       }finally{flight.running=false;}
     }
     return {
@@ -807,7 +815,7 @@
         if(hotController&&hotProofEnabled)setTimeout(pollHotOwner,0);
         if(queued)void requestCheckpoint();
       },
-      markActivityWindowFailed:()=>{resolveObservationEligible(false);return invoke('activity_window_failed');},
+      markActivityWindowFailed:diagnostic=>{resolveObservationEligible(false);return diagnostic?invoke('activity_window_failed',{diagnostic}):invoke('activity_window_failed');},
       getCurrentWindowState:()=>control('state'),minimizeCurrentWindow:()=>control('minimize'),
       toggleMaximizeCurrentWindow:()=>control('maximize'),closeCurrentWindow:()=>control('close'),
       startDragging:()=>control('drag')
