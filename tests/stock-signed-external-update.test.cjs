@@ -80,3 +80,33 @@ test('focus readiness is same exact stock HWND only; physical click outside stal
  assert.match(native,/!IsWindowEnabled\(root\)\)return "disabled"/);
  assert.match(native,/GetForegroundWindow\(\)==root\?"foreground":"inactive"/);
 });
+
+test('physical check status diagnostics are closed, owner-scoped, and do not retry an authorization action',()=>{
+ const block=consent.slice(0,consent.indexOf('# Run exclusively'));
+ assert.match(block,/StockSignedProcess \$pidValue/);assert.match(block,/AutomationId -ceq 'statusBarMessage'/);
+ assert.match(block,/Current.ProcessId -ne \$OwnerPid/);
+ assert.match(block,/StockSignedStatusBucket/);
+ assert.match(block,/\$phase -cnotin @\('before-check','after-check','wait-consent','consent-timeout'\)/);
+ const output=block.split('\n').find(line=>line.includes("Write-Output ('STOCK_SIGNED_UI="));assert(output);
+ assert.doesNotMatch(output,/\$text|\$caption|\$error|\.Name|\.Message/);
+ assert.match(ui,/StockSignedDiagnostic 'before-check'\s*StockClick[\s\S]*StockSignedDiagnostic 'after-check'/);
+ assert.match(consent,/OwnedConfirmShape\(\[uint32\]\$OwnerPid,\$title,\$root\)/);
+ assert.match(consent,/AddSeconds\(135\)/);
+ assert.match(source,/timeout:\['StockCancelUpdate','StockApproveUpdate'\].includes\(action\)\?155000:100000/);
+});
+test('actual PowerShell signed update status classifier emits only fixed buckets',{skip:process.platform!=='win32'},()=>{
+ const a=consent.indexOf('function StockSignedStatusBucket('),b=consent.indexOf('function StockSignedUiState',a);
+ assert(a>=0&&b>a);
+ const ps=consent.slice(a,b)+[
+  "if((StockSignedStatusBucket '正在检查 DKTS 插件更新…') -cne 'checking'){throw 'checking'}",
+  "if((StockSignedStatusBucket 'DKTS 插件有新版本 v0.8.273') -cne 'available'){throw 'available'}",
+  "if((StockSignedStatusBucket '正在验证官方 DKTS 插件 v0.8.273') -cne 'verifying'){throw 'verifying'}",
+  "if((StockSignedStatusBucket '检查插件更新失败：当前主程序缺少安全恢复能力，请先更新 DKTS。') -cne 'check-error-recovery'){throw 'recovery'}",
+  "if((StockSignedStatusBucket '插件更新失败：无法联系 DKTS 官方插件通道。') -cne 'install-error-network'){throw 'network'}",
+  "if((StockSignedStatusBucket '检查插件更新失败：private sentinel') -cne 'check-error-other'){throw 'private'}",
+  "if((StockSignedStatusBucket 'unrelated private sentinel') -cne 'other'){throw 'other'}",
+  "'closed-signed-status-pass'"
+ ].join('\n');
+ const result=require('node:child_process').spawnSync('pwsh',['-NoLogo','-NoProfile','-NonInteractive','-Command',ps],{encoding:'utf8',timeout:10000});
+ assert.equal(result.status,0);assert.equal(result.stdout.trim(),'closed-signed-status-pass');
+});

@@ -156,7 +156,7 @@ function start(){
 }
 function native(input,action,args=[]){
  assert(child&&child.pid&&child.exitCode===null,'Exact owned stock host not running');
- try{return command('pwsh',['-NoLogo','-NoProfile','-File',input,'-OwnerPid',String(child.pid),'-Action',action,'-ExpectedVersion',expectedVersion,...args],{timeout:100000,echo:true});}
+ try{return command('pwsh',['-NoLogo','-NoProfile','-File',input,'-OwnerPid',String(child.pid),'-Action',action,'-ExpectedVersion',expectedVersion,...args],{timeout:['StockCancelUpdate','StockApproveUpdate'].includes(action)?155000:100000,echo:true});}
  catch(error){throw Error('Stock native action failed: '+action+'; '+error.message);}
 }
 async function stopDiscardFixture(input){

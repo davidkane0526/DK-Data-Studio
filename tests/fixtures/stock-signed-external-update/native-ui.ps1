@@ -579,7 +579,9 @@ function StockCheckUpdate{
   $scroll=$null
   if($button.TryGetCurrentPattern([Windows.Automation.ScrollItemPattern]::Pattern,[ref]$scroll)){$scroll.ScrollIntoView()}
  }
+ StockSignedDiagnostic 'before-check'
  StockClick { $button=StockUpdateAction;if($button -and !$button.Current.IsOffscreen){return $button} }
+ StockSignedDiagnostic 'after-check'
 }
 function StockUpdateAckButton{
  $heads=@(StockNodes (StockRoot)|Where-Object {([string]$_.Current.Name).Trim() -ceq '插件更新已安装' -and $_.Current.ControlType -ne [Windows.Automation.ControlType]::Button})
