@@ -66,12 +66,15 @@ function wsUrlFor(baseUrl, wsPath = '/push') {
 }
 
 class LanUpdateClient extends EventEmitter {
-  constructor({ app, BrowserWindow, installPluginPackage = null }) {
+  constructor({ app, BrowserWindow, installPluginPackage = null,prepareNativeReplacement=null,nativeReplacementFailed=()=>{} }) {
     super();
     this.app = app;
     this.BrowserWindow = BrowserWindow;
     this.installPluginPackage = typeof installPluginPackage === 'function' ? installPluginPackage : null;
     this.pluginDownloads = new Map();
+    this.prepareNativeReplacement=prepareNativeReplacement;
+    this.nativeReplacementFailed=nativeReplacementFailed;
+    this.installingNative=false;
     this.root = path.resolve(__dirname, '..');
     this.defaultConfigPath = path.join(this.root, 'config', 'update-config.default.json');
     this.userSettingsPath = path.join(app.getPath('userData'), 'update-settings.json');
@@ -602,11 +605,30 @@ class LanUpdateClient extends EventEmitter {
     return true;
   }
 
-  installNow() {
-    if (!this.canApply || this.status.phase !== 'downloaded') return false;
+  async installNow() {
+    if (!this.canApply || this.status.phase !== 'downloaded' || this.installingNative) return false;
     if (!this.updater) return false;
-    setImmediate(() => this.updater.quitAndInstall(false, true));
-    return true;
+    const updater=this.updater,version=this.status.downloadedVersion,feed=this.updaterFeedUrl;
+    const current=()=>this.canApply&&this.status.phase==='downloaded'&&this.updater===updater&&this.status.downloadedVersion===version&&this.updaterFeedUrl===feed;
+    this.installingNative=true;
+    let drain=null;
+    const failed=async(message)=>{
+      if(drain?.drained){try{await this.nativeReplacementFailed(drain.token);}catch{}}
+      this.installingNative=false;this.setStatus({message});return false;
+    };
+    try{
+      if(typeof this.prepareNativeReplacement==='function'){
+        drain=await this.prepareNativeReplacement();
+        if(!drain?.drained)return failed('配对工程助手尚未退出，请稍后重试更新。');
+      }
+      if(!current())return failed('下载版本已变更，请重新确认当前更新。');
+      setImmediate(()=>{
+        if(!current()){void failed('下载版本已变更，请重新确认当前更新。');return;}
+        try{updater.quitAndInstall(false,true);}
+        catch{void failed('安装程序未能启动，请重试更新。');}
+      });
+      return true;
+    }catch{return failed('安装前未能关闭配对工程助手，请稍后重试。');}
   }
 
   configureUpdater(feedUrl) {

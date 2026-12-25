@@ -378,3 +378,23 @@
 .dktcp-grid label,.dktcp-payload{display:grid;gap:5px;min-width:0;}.dktcp-grid input,.dktcp-grid select,.dktcp-payload textarea{width:100%;min-width:0;box-sizing:border-box}
 .dktcp-payload textarea{resize:vertical}.dktcp-actions{display:flex;align-items:center;gap:10px}.dktcp-actions span{min-width:0;overflow-wrap:anywhere;}
 @media(max-width:560px){.dktcp-grid{grid-template-columns:minmax(0,1fr)}.dktcp-body{padding:10px}}
+
+/* Layout only. Paired project controls, surfaces, table and status colors
+   consume the existing Core component/theme contracts. */
+.paired-project-panel{min-width:min(640px,calc(100vw - 56px));}
+.paired-project-body{display:flex;flex-direction:column;gap:12px;}
+.paired-project-settings,.paired-project-view{display:flex;flex-direction:column;gap:10px;min-width:0;}
+.paired-project-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;}
+.paired-project-fields>.dkds-field{min-width:0;}
+.paired-project-fields :where(input,select),.paired-project-pair :where(input,textarea){width:100%;box-sizing:border-box;min-width:0;}
+.paired-project-actions,.paired-project-status{display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-width:0;}
+.paired-project-pair>summary{cursor:pointer;}
+.paired-project-pair[open]{display:flex;flex-direction:column;gap:8px;}
+.paired-project-pair>.dkds-field{margin-top:8px;}
+.paired-project-layout{display:grid;grid-template-columns:minmax(0,0.85fr) minmax(0,1.15fr);gap:12px;min-height:0;}
+.paired-project-layout>section{min-width:0;display:flex;flex-direction:column;gap:8px;}
+.paired-project-spacer{flex:1 1 auto;}
+.paired-project-data select{flex:1 1 120px;min-width:0;max-width:100%;}
+.paired-project-scroll{max-height:280px;overflow:auto;min-width:0;}
+.paired-project-scroll table{width:100%;white-space:nowrap;}
+@media(max-width:760px){.paired-project-layout{grid-template-columns:minmax(0,1fr)}.paired-project-fields{grid-template-columns:minmax(0,1fr)}}

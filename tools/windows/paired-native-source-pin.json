@@ -1,0 +1,10 @@
+{
+  "schema": 1,
+  "repository": "davidkane0526/DK-Data-Studio",
+  "commit": "2459dff41507832d8c88d2d2bd58deac438829e6",
+  "tree": "efcabd3267915d6fea528704845dccfb08889766",
+  "coreCargoLockBlob": "ec5862119451078bdb67af671455ca3e1117e1e3",
+  "standaloneCargoLockBlob": "24647417cc2729de42524f327454bf8db93594f1",
+  "features": "electron-native-host",
+  "binary": "dkds-paired-project-host"
+}

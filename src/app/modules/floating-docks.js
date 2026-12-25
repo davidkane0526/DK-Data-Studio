@@ -1,6 +1,7 @@
 'use strict';
 const {$, state, status}=require('./context');
 const {createOwner}=require('./style-gate');
+const {mountPairedProjectView}=require('./paired-project-view');
 const style=createOwner('app.floating-docks','runtime-floating-docks');
 const {copyTextToClipboard, ensureFloatingPanelVisible, floatingSafeBounds, hideLanWebPanel, importActiveItem, importProvider, lanWebShareUrl, loadLanWebSettings, normalizeLanWebBaseUrl, renderLanWebQr, renderLanWebStatus, setStatus, showLanWebPanel}=require('./foundation');
 let deps=null;
@@ -138,6 +139,10 @@ $('#importYNoneBtn').onclick=()=>{
   item.settings.yCols=[];item.mappingTouched=true;renderImportWorkbench();
 };
 
+const pairedDesktopApi=window.electronAPI?.isElectronApp===true&&!window.electronAPI?.isWebClient?window.electronAPI:null;
+mountPairedProjectView({doc:document,api:pairedDesktopApi,peerApi:pairedDesktopApi,
+  ensureVisible:panel=>ensureFloatingPanelVisible(panel,{preferCenter:panel.dataset.dkdsUserMoved!=='1'}),
+  copyText:copyTextToClipboard,setStatus});
 $('#lanWebBtn').onclick=async()=>{
   if(window.electronAPI?.isWebClient)return;
   const panel=$('#lanWebPanel');

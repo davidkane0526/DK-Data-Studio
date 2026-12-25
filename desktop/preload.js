@@ -18,16 +18,40 @@ const withSaveIntent=(kind,payload={})=>{
 // One exact trusted local click authorizes starting the native browser or
 // requesting the framework-owned current-project consent. Page scripts
 // cannot manufacture an isTrusted event or reuse the consumed intent.
-let lanProjectClick=null;
+let lanProjectClick=null,pairedProjectClick=null,pairedPanelOpened=false;
+const pairedClickIds=Object.freeze({pairedProjectInitialize:'initialize',pairedProjectPair:'pair',pairedProjectRevoke:'revoke',pairedProjectShare:'share',pairedProjectReceive:'receive',pairedProjectStopShare:'stop_share',pairedProjectCloseView:'close_view'});
 if(process.isMainFrame&&location.protocol==='file:'&&/\/src\/index\.html$/.test(location.pathname)){
  document.addEventListener('click',event=>{
   const id=event.target?.closest?.('button')?.id;
   if(event.isTrusted&&['lanWebOpenBtn','lanWebSharePublicTablesBtn'].includes(id))lanProjectClick={id,expires:Date.now()+1500};
+  if(event.isTrusted&&id==='lanProjectPeerBtn')pairedPanelOpened=true;
+  if(event.isTrusted&&Object.prototype.hasOwnProperty.call(pairedClickIds,id)){pairedPanelOpened=true;pairedProjectClick={action:pairedClickIds[id],expires:Date.now()+1500};}
  },true);
 }
 function lanClick(id,channel){
  const intent=lanProjectClick;lanProjectClick=null;
  return intent?.id===id&&Date.now()<=intent.expires?ipcRenderer.invoke(channel):Promise.resolve(null);
+}
+
+// Fixed paired-project Unit actions. Native main independently re-attests
+// the exact primary document/mount; no renderer path, shell or approve bit.
+const pairedPeerKeys=Object.freeze({status:['action'],initialize:['action'],pair:['action','card'],revoke:['action','peer','fingerprint','revision']});
+const pairedProjectKeys=Object.freeze({status:['action'],share:['action','peer','fingerprint','revision','index','address','port'],receive:['action','peer','fingerprint','revision','index','address','target','port'],stop_share:['action'],close_view:['action'],read_index:['action','offset'],read_workflows:['action','offset'],select_table:['action','artifact_id','lifetime','revision'],read_rows:['action','start','limit']});
+const pairedMutations=new Set(['initialize','pair','revoke','share','receive','stop_share','close_view']);
+function pairedInvoke(domain,request){
+ const table=domain==='peer'?pairedPeerKeys:pairedProjectKeys;
+ const action=request?.action;
+ const expected=Object.prototype.hasOwnProperty.call(table,action)?table[action]:null;
+ if(!expected||!request||typeof request!=='object'||Array.isArray(request))return Promise.reject(Error('不支持的配对工程操作。'));
+ const keys=Object.keys(request).sort();
+ const optional=['read_index','read_workflows'].includes(action)&&Object.prototype.hasOwnProperty.call(request,'revision')?['revision']:[];
+ if(keys.join('|')!==[...expected,...optional].sort().join('|'))return Promise.reject(Error('配对工程请求格式无效。'));
+ if(domain==='peer'&&action==='status'&&!pairedPanelOpened)return Promise.reject(Error('请先打开跨电脑工程面板。'));
+ if(pairedMutations.has(action)){
+  const intent=pairedProjectClick;pairedProjectClick=null;
+  if(intent?.action!==action||Date.now()>intent.expires)return Promise.reject(Error('请在跨电脑工程面板直接操作。'));
+ }
+ return ipcRenderer.invoke(domain==='peer'?'pairedNative:peer':'pairedNative:project',request);
 }
 
 contextBridge.exposeInMainWorld('electronAPI', {
@@ -266,6 +290,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   lanWebOpen:()=>lanClick('lanWebOpenBtn','lanweb:openProjectBrowser'),
   lanWebSharePublicTables:()=>lanClick('lanWebSharePublicTablesBtn','lanweb:sharePublicProjectTables'),
   lanWebStopCurrent:()=>ipcRenderer.invoke('lanweb:stopCurrentProject'),
+  pairedPeer:request=>pairedInvoke('peer',request),
+  pairedProject:request=>pairedInvoke('project',request),
   onLanWebStatus: callback => {
     const handler = (_event, status) => callback(status);
     ipcRenderer.on('lanweb:status', handler);

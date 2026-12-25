@@ -166,7 +166,7 @@ function pickRelease(releases,currentVersion,kind='portable'){
   }
   return best;
 }
-function createPortableUpdater({app,userData,scriptPath,currentVersion,portablePath=process.env.PORTABLE_EXECUTABLE_FILE||''}){
+function createPortableUpdater({app,userData,scriptPath,currentVersion,portablePath=process.env.PORTABLE_EXECUTABLE_FILE||'',prepareNativeReplacement=null,nativeReplacementFailed=()=>{}}){
   const packaged=process.platform==='win32'&&app?.isPackaged;
   const portableMode=packaged&&path.isAbsolute(portablePath)&&
     path.extname(portablePath).toLowerCase()==='.exe'&&fs.existsSync(portablePath);
@@ -204,7 +204,7 @@ function createPortableUpdater({app,userData,scriptPath,currentVersion,portableP
     if(!candidate)throw Error('请先检查应用更新');
     if(!newer(candidate.version,currentVersion))throw Error('更新版本必须高于本地版本');
     working=true;
-    let staged;
+    let staged,drain=null,installerStarted=false;
     try{
       const folder=path.join(userData,'native-updates');
       await fs.promises.mkdir(folder,{recursive:true});
@@ -250,6 +250,15 @@ function createPortableUpdater({app,userData,scriptPath,currentVersion,portableP
       catch(e){await fs.promises.rm(staged,{force:true});file=null;throw e;}
       file={version:candidate.version,digest:candidate.digest};
       progress=100;state='ready';
+      if(typeof prepareNativeReplacement==='function'){
+        drain=await prepareNativeReplacement();
+        if(!drain?.drained)throw Error('配对工程助手尚未退出，请稍后重试更新。');
+        // The exact previously approved signed artifact must still be
+        // present after awaiting native child exit/held package release.
+        const finalHash=crypto.createHash('sha256');let finalSize=0;
+        for await(const chunk of fs.createReadStream(staged)){finalSize+=chunk.length;if(finalSize>candidate.size)break;finalHash.update(chunk);}
+        if(finalSize!==candidate.size||finalHash.digest('hex')!==candidate.digest)throw Error('等待配对助手退出时更新文件已变更，请重新检查。');
+      }
       if(mode==='setup'){
         // The installer reuses the existing install folder and reopens the app.
         const setup=spawn(staged,['/S','--updated','--force-run'],{detached:true,stdio:'ignore',windowsHide:true});
@@ -257,7 +266,7 @@ function createPortableUpdater({app,userData,scriptPath,currentVersion,portableP
           setup.once('error',reject);
           setup.once('spawn',resolve);
         });
-        setup.unref();
+        installerStarted=true;setup.unref();
         state='restarting';
         setTimeout(()=>app.quit(),350);
         return status();
@@ -276,11 +285,11 @@ function createPortableUpdater({app,userData,scriptPath,currentVersion,portableP
         command.once('error',reject);
         command.once('spawn',resolve);
       });
-      command.unref();
+      installerStarted=true;command.unref();
       state='restarting';
       setTimeout(()=>app.quit(),350);
       return status();
-    }catch(e){state='error';error=String(e.message||e).slice(0,140);return status();}
+    }catch(e){if(drain?.drained&&!installerStarted){try{await nativeReplacementFailed(drain.token);}catch{}}state='error';error=String(e.message||e).slice(0,140);return status();}
     finally{working=false;}
   }
   return Object.freeze({check,install,status});
