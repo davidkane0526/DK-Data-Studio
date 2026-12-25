@@ -1,0 +1,62 @@
+name: Native Electron fixed product family proof (unpublished)
+on:
+  push:
+    branches: [feat/tauri-electron-paired-brand-proof]
+permissions:
+  contents: read
+jobs:
+  windows:
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/feat/tauri-electron-paired-brand-proof' && contains(github.event.head_commit.message, '[native-electron-brand-proof]') }}
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Exact source and native tests
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          if ((git rev-parse 'HEAD^').Trim() -cne 'c584467bb6dc54cacb20d51c5a70481ab7f90366' -or (git rev-parse 'HEAD^^{tree}').Trim() -cne 'a044c331fe314f48fb5186a2640d72f1f0ee0791') { throw 'Exact family source parent required.' }
+          cargo +stable test --locked --manifest-path paired-project-core/Cargo.toml --features electron-native-host --lib
+          if($LASTEXITCODE -ne 0){throw 'Native library tests failed.'}
+          git diff --exit-code -- paired-project-core/Cargo.lock src-tauri/Cargo.lock
+          if($LASTEXITCODE -ne 0){throw 'Locked source changed.'}
+      - name: Exact two compiled family seals, wrong-brand path denial
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          if($env:GITHUB_ACTIONS -ne 'true' -or !$env:RUNNER_TEMP){throw 'Hosted proof only.'}
+          $root=Join-Path $env:RUNNER_TEMP 'native-electron-fixed-family'
+          if(Test-Path -LiteralPath $root){throw 'Fresh fixture required.'}
+          New-Item -ItemType Directory -Path $root | Out-Null
+          foreach($spec in @(@{family='dkds';appId='com.dk.datastudio';parent='DK Data Studio.exe';other='DK Test Studio.exe';version='3.72.104'},@{family='dkts';appId='studio.dk.test';parent='DK Test Studio.exe';other='DK Data Studio.exe';version='0.3.139'})){
+            $stage=Join-Path $root $spec.family
+            $resources=Join-Path $stage 'resources'
+            $native=Join-Path $resources 'dkds-native'
+            New-Item -ItemType Directory -Path $native -Force | Out-Null
+            $parent=Join-Path $stage $spec.parent; $asar=Join-Path $resources 'app.asar'
+            [IO.File]::WriteAllBytes($parent,[Text.Encoding]::ASCII.GetBytes('synthetic exact packaged parent '+$spec.family))
+            [IO.File]::WriteAllBytes($asar,[Text.Encoding]::ASCII.GetBytes('synthetic exact packaged archive '+$spec.family))
+            $env:DKDS_ELECTRON_PRODUCT_FAMILY=$spec.family
+            $env:DKDS_ELECTRON_PACKAGE_VERSION=$spec.version
+            $env:DKDS_ELECTRON_PARENT_SHA256=(Get-FileHash -LiteralPath $parent -Algorithm SHA256).Hash.ToLowerInvariant()
+            $env:DKDS_ELECTRON_ASAR_SHA256=(Get-FileHash -LiteralPath $asar -Algorithm SHA256).Hash.ToLowerInvariant()
+            $env:CARGO_TARGET_DIR=Join-Path $root 'target'
+            cargo +stable build --locked --manifest-path paired-project-core/Cargo.toml --features electron-native-host --bin dkds-paired-project-host
+            if($LASTEXITCODE -ne 0){throw 'Native branded helper build failed.'}
+            $helper=Join-Path $native 'dkds-paired-project-host.exe'
+            Copy-Item -LiteralPath (Join-Path $env:CARGO_TARGET_DIR 'debug\dkds-paired-project-host.exe') -Destination $helper
+            $raw=& $helper --verify-package-seal
+            if($LASTEXITCODE -ne 0){throw 'Exact branded seal rejected.'}
+            $receipt=$raw|ConvertFrom-Json
+            if($receipt.schema -ne 2 -or $receipt.productFamily -cne $spec.family -or $receipt.appId -cne $spec.appId -or $receipt.productVersion -cne $spec.version -or $receipt.parentSha256 -cne $env:DKDS_ELECTRON_PARENT_SHA256 -or $receipt.asarSha256 -cne $env:DKDS_ELECTRON_ASAR_SHA256){throw 'Native branded seal receipt mismatch.'}
+            $wrong=Join-Path $stage $spec.other
+            Move-Item -LiteralPath $parent -Destination $wrong
+            & $helper --verify-package-seal
+            if($LASTEXITCODE -eq 0){throw 'Wrong brand with same parent bytes was accepted.'}
+            Move-Item -LiteralPath $wrong -Destination $parent
+            & $helper --dkds-paired-project-owner-v1
+            if($LASTEXITCODE -eq 0){throw 'Foreign process owner was accepted.'}
+            Write-Host ('PASS exact '+$spec.family+' compile-time receipt; wrong same bytes brand and foreign owner denied.')
+          }
+          git diff --exit-code -- paired-project-core/Cargo.lock src-tauri/Cargo.lock
+          if($LASTEXITCODE -ne 0){throw 'Locked source changed.'}
