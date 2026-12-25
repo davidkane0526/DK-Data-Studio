@@ -1,0 +1,37 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
+const {instrumentPaired,instrumentPairedOwner,instrumentPairedProduct,instrumentSeed}=require('../scripts/stage-tauri-paired-project-proof.cjs');
+const {buildFollowerNativeInput}=require('../scripts/prove-tauri-project-follower.cjs');
+const read=p=>fs.readFileSync(p,'utf8');
+test('stage exact generated native owner and paired view without changing production files',()=>{
+ const runtime=read('dist/tauri-web/src/generated/runtime/app.js');
+ const transformed=instrumentPaired(runtime);new vm.Script(transformed);
+ assert.match(transformed,/__dkdsPairedProjectProof/);
+ assert.match(transformed,/preparePeerSender\(\)/);
+ assert.match(transformed,/Sender initial test/);
+ assert.match(transformed,/Sender updated test/);
+ assert.match(transformed,/111111/);
+ assert.match(transformed,/222222/);
+ assert.throws(()=>instrumentPaired(transformed),/proof staging hook|factory/);
+ const owner=instrumentPairedOwner(read('src-tauri/src/lan_project_native.rs'));
+ assert.match(owner,/paired_project_fixture_selected\(\)/);
+ assert.match(owner,/top-ci/);assert.match(owner,/github-hosted/);
+ const product=instrumentPairedProduct(read('src-tauri/src/mcp_peer_product.rs'));
+ assert.match(product,/phase=="mcp-peer-project"/);assert.match(product,/com\.dk\.datastudio\.lanfollowerproof/);
+ assert.match(product,/if proof_root\(app\)\?\.is_some\(\)\{return if index==0&&ip==Ipv4Addr::LOCALHOST/);
+ assert.match(instrumentSeed(read('src-tauri/src/plugin_stage_ipc.rs')),/"mcp-peer-project" if crate::mcp_peer_ipc::PeerHost::fixture_selected/);
+});
+test('native fixture uses fixed public card/schema mailbox and exact owned real consent',()=>{
+ const witness=read('scripts/tauri-paired-project-native-witness.rs');
+ assert.match(witness,/valid_card\(card\)/);assert.match(witness,/struct FixtureCard/);assert.match(witness,/profile-mismatch/);assert.match(witness,/stale-completion/);
+ const helper=read('scripts/tauri-paired-project-proof-confirm.ps1');
+ const staged=buildFollowerNativeInput(read('scripts/tauri-project-follower-native-input.ps1'),read('scripts/tauri-route-proof-confirm.cs'),helper);
+ assert.match(staged,/配对设备只读查看当前工程/);assert.match(staged,/连接配对设备当前工程/);
+ assert.match(staged,/DKDS_PROJECT_CONFIRM_EVENT=trusted-framework-click/);
+ assert.match(staged,/ClickOwnedConfirm\(\$root,\$dialog,\[uint32\]\$OwnerPid,\$title/);
+ assert.match(helper,/观察|observedMeta/);
+ const runner=read('scripts/prove-tauri-paired-project-native.cjs');
+ assert.match(runner,/receiver Store unchanged/);assert.match(runner,/confirmation\(sender,'share',receiverCard,port,false\)/);
+ assert.match(runner,/Native Stop revoked data/);
+ assert.doesNotMatch(runner,/Runtime\.evaluate|executeJavaScript|tools\/call/);
+});
