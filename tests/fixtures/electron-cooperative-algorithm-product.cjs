@@ -1,7 +1,7 @@
 'use strict';
 // Full current Electron product, exact hosted synthetic profile. Real manager
 // clicks, real Windows ZIP chooser, real renderer confirmation and native IPC.
-const {app,BrowserWindow}=require('electron');
+const {app,BrowserWindow,dialog}=require('electron');
 const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict'),{randomUUID}=require('node:crypto'),{spawn}=require('node:child_process');
 const {writePluginPackage,readValidatedPluginPackageBytes}=require('../../desktop/plugin-package-reader'),{generation}=require('../../desktop/main-modules/plugin-hot-runtime');
 if(process.platform!=='win32'||process.env.GITHUB_ACTIONS!=='true'||process.env.RUNNER_ENVIRONMENT!=='github-hosted'||!process.env.RUNNER_TEMP||app.isPackaged)throw Error('Hosted unpackaged Electron product proof only.');
@@ -17,6 +17,20 @@ function packageFor(stage,version){
  return readValidatedPluginPackageBytes(fs.readFileSync(file));
 }
 const old=packageFor('old','1.0.0'),bad=packageFor('bad','1.1.0'),good=packageFor('good','1.2.0');
+let currentStage=null,lastChoice=null;
+const originalChooser=dialog.showOpenDialog.bind(dialog);
+// Observe only the original physical chooser's returned synthetic identity;
+// never change or fabricate its result, path, cancellation or approval.
+dialog.showOpenDialog=async(...args)=>{
+ const result=await originalChooser(...args),options=args.at(-1);
+ if(options?.title==='选择 DK Data Studio 插件'){
+  const selected=result.filePaths||[],expected=paths.get(currentStage);
+  const resolveExact=file=>{try{return fs.realpathSync(file).toLowerCase();}catch{return '';}};
+  lastChoice={stage:currentStage,canceled:result.canceled===true,count:Math.min(selected.length,3),exact:!!expected&&selected.length===1&&resolveExact(selected[0])===resolveExact(expected)};
+  console.log('DKDS_ELECTRON_REAL_PICKER '+JSON.stringify(lastChoice));
+ }
+ return result;
+};
 const product=require('../../desktop/main').enableOfflineMainHotProof(new Set([old,bad,good].map(generation)),{targetId:id});
 product.install(old);
 const sentinel=path.join(profile,'synthetic-existing.json'),sentinelBytes='{"rows":[-7,29],"protected":true}';fs.writeFileSync(sentinel,sentinelBytes,{flag:'wx'});
@@ -60,8 +74,17 @@ app.whenReady().then(async()=>{
   const name=action.toLowerCase();await wait('actual trusted DOM '+action,()=>evaluate('window.__algorithmClicks.filter(x=>x==='+JSON.stringify(name)+').length==='+count));
  }
  async function update(stage,version,count){
+  currentStage=stage;lastChoice=null;
   await click('Install',stage,count);await native('PickHotZip',stage);
-  await wait('actual exact ZIP confirmation',()=>evaluate(`(()=>{const d=document.querySelector('.dkds-dialog');return d?.querySelector('.dkds-dialog-title')?.textContent==='更新插件'&&[...d.querySelectorAll('.dkds-dialog-meta dd')].some(n=>n.textContent==='Cooperative Algorithm QA v${version}')&&[...d.querySelectorAll('.dkds-dialog-meta dd')].some(n=>n.textContent===${JSON.stringify(id)});})()`));
+  await wait('actual original native picker returned',()=>lastChoice?.stage===stage);
+  assert.equal(lastChoice.canceled,false);assert.equal(lastChoice.exact,true);assert.equal(lastChoice.count,1);
+  let last='';
+  await wait('actual exact ZIP confirmation',async()=>{
+   const shape=await evaluate(`(()=>{const out={visible:0,title:0,name:0,id:0,exact:0,error:0,code:''};for(const d of document.querySelectorAll('.dkds-dialog')){if(!d.getClientRects().length)continue;out.visible++;const title=d.querySelector('.dkds-dialog-title')?.textContent?.trim(),values=[...d.querySelectorAll('.dkds-dialog-meta dd')].map(n=>n.textContent.trim()),name=values.includes('Cooperative Algorithm QA v${version}'),id=values.includes(${JSON.stringify(id)}),correct=title==='更新插件';if(correct)out.title++;if(name)out.name++;if(id)out.id++;if(correct&&name&&id&&d.querySelector('[data-dialog-action="confirm"]'))out.exact++;if(d.classList.contains('dkds-dialog-error')){out.error++;const code=d.querySelector('.dkds-dialog-details pre')?.textContent?.trim();if(['PLUGIN_PACKAGE_INVALID','PLUGIN_INSTALL_FAILED','PLUGIN_INSTALL_STATE_CHANGED','PLUGIN_VERSION_NOT_NEWER','PLUGIN_DEPENDENCY_MISSING'].includes(code))out.code=code;}}return out;})()`);
+   const encoded=JSON.stringify(shape);if(encoded!==last){last=encoded;console.log('DKDS_ELECTRON_CONFIRM_SHAPE '+stage+' '+encoded);}
+   if(shape.exact>1)throw Error('Ambiguous exact synthetic ZIP confirmation');
+   return shape.exact===1;
+  });
   await click('Confirm',stage,count);
  }
  await update('bad','1.1.0',1);
