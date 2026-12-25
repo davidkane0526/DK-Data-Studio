@@ -1,0 +1,35 @@
+name: DKDS Electron paired native helper exit proof (unpublished)
+on:
+  push:
+    branches: [feat/electron-paired-helper-lifecycle-proof]
+permissions:
+  contents: read
+jobs:
+  owned-child:
+    if: github.repository == 'davidkane0526/DK-Data-Studio' && contains(github.event.head_commit.message, '[paired-helper-lifecycle-proof]')
+    runs-on: windows-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Actual direct child exit and closed updater drain
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          if (!$IsWindows -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:GITHUB_ACTIONS -cne 'true') { throw 'Hosted Windows only.' }
+          if (Test-Path -LiteralPath 'C:\S4200') { throw 'No instrument environment in this proof.' }
+          foreach ($name in @('WINDOWS_SIGNING_PFX','WINDOWS_SIGNING_PASSWORD','CSC_LINK','CSC_KEY_PASSWORD')) {
+            if ([Environment]::GetEnvironmentVariable($name)) { throw 'No signing credentials in this proof.' }
+          }
+          $parent = (& git rev-parse HEAD^).Trim()
+          $paths = @(& git diff --name-only HEAD^ HEAD)
+          if ($parent -cne '39df8ca47c7104cd179d00e90701575e2a2389df' -or $paths.Count -ne 1 -or $paths[0] -cne '.github/workflows/electron-paired-helper-lifecycle-proof.yml') { throw 'Unexpected exact source parent or diff.' }
+          node --check desktop/main-modules/paired-helper-lifecycle.js
+          node --test tests/paired-helper-lifecycle.test.cjs
+          Write-Host 'PASS exact direct child graceful or forced actual exit, drain seal and no unrelated processes; no installer, release or user data.'
