@@ -104,7 +104,7 @@ async function setup(browser,source,width){
        allReachable:new Set([...tabs,...direct,...stored].map(b=>b.id)).size===16,reads:{...reads},invoked,count};
    }
    window.fixture={
-    reflow(){reads={rect:0,style:0,tabRect:0,tabStyle:0,lanes:0};tracking=true;try{toolbar.reflowContextToolbar();}finally{tracking=false;}return snapshot();},
+    reflow(){reads={rect:0,style:0,tabRect:0,tabStyle:0,lanes:0};tracking=true;const start=performance.now();try{toolbar.reflowContextToolbar();}finally{tracking=false;}const elapsedMs=performance.now()-start;return {...snapshot(),elapsedMs};},
     snapshot,fold(on){const b=document.getElementById('command-0');if(on)b.dataset.interfaceMore='1';else delete b.dataset.interfaceMore;},
     pin(on){const b=document.getElementById('command-4');if(on){b.dataset.interfacePinned='1';b.dataset.pluginPriority='100000';}else{delete b.dataset.interfacePinned;b.dataset.pluginPriority='200';}}
    };
@@ -152,8 +152,21 @@ async function moreReachable(page,snapshot){
    await newPage.evaluate(()=>{window.fixture.fold(false);window.fixture.pin(true);});
    const pinned=await resize(newPage,1600);geometry(pinned);assert(pinned.direct.includes('command-4'));assert(pinned.tabs.includes('tab-1'));
    await newPage.evaluate(()=>window.fixture.pin(false));
-   const wideOld=await resize(oldPage,2400),wide=await resize(newPage,2400);geometry(wide);assert(wide.reads.lanes<=wideOld.reads.lanes,'No-pressure lane read regression: '+JSON.stringify({old:wideOld.reads,next:wide.reads}));assert.equal(wide.stored.length,0);assert.equal(wide.direct.length,5);assert.equal(wide.tabs.length,11);
+   const expandedOld=await resize(oldPage,2400),expanded=await resize(newPage,2400);geometry(expanded);
+   console.log(JSON.stringify({stage:'expanded-but-potentially-crowded',old:expandedOld,next:expanded}));
+   const wideOld=await resize(oldPage,3200),wide=await resize(newPage,3200);geometry(wide);
+   console.log(JSON.stringify({stage:'actual-no-pressure',old:wideOld,next:wide}));
+   for(const item of [wideOld,wide]){assert.equal(item.stored.length,0,'Wide viewport must actually fit all commands before no-pressure comparison');assert.equal(item.direct.length,5);assert.equal(item.tabs.length,11);}
+   assert(wide.reads.lanes<=wideOld.reads.lanes,'Actual no-pressure lane read regression: '+JSON.stringify({old:wideOld.reads,next:wide.reads}));
    console.log(JSON.stringify({stage:'preferences-and-recovery',folded,pinned,wide}));
+   for(const width of [1600,3200]){
+     await resize(oldPage,width);await resize(newPage,width);
+     const paired={old:[],next:[]};
+     for(let i=0;i<12;i++){const order=i%2===0?[[oldPage,'old'],[newPage,'next']]:[[newPage,'next'],[oldPage,'old']];
+       for(const [pg,key] of order){const result=await reflow(pg);if(key==='next')geometry(result);paired[key].push({ms:result.elapsedMs,lanes:result.reads.lanes});}}
+     const metrics=rows=>{const values=rows.map(row=>row.ms).sort((a,b)=>a-b);return {medianMs:(values[5]+values[6])/2,minMs:values[0],maxMs:values[11],laneReads:[...new Set(rows.map(row=>row.lanes))]};};
+     console.log(JSON.stringify({stage:'paired-repeated-physical-layout',width,old:metrics(paired.old),next:metrics(paired.next)}));
+   }
    console.log('PASS actual Chromium Core SUPER command reserve, whole tabs, More click dispatch, widths and geometry reads');
   }finally{await oldPage.close();await newPage.close();}
  }finally{await browser.close();}

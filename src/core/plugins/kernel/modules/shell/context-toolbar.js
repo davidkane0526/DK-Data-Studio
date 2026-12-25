@@ -100,9 +100,12 @@ function reflowContextToolbar(){
     button.dataset.pluginActivity===activeId).slice(0,2):[];
   const protectedCommands=new Set(reserve.length?[...reserve,...candidates.filter(b=>b.dataset.interfacePinned==='1')]:[]);
 
-  let layout=null,overflowWidth=null;
+  let layout=null,overflowWidth=null,primaryFit=null,roomFit=null;
+  // Reuse lane results while the DOM membership is unchanged. Every real
+  // reparent or trigger visibility change invalidates both measurements.
+  const changed=()=>{primaryFit=null;roomFit=null;};
   function showOverflow(measure=false){
-    overflowBtn.classList.remove('hidden');
+    if(overflowBtn.classList.contains('hidden')){overflowBtn.classList.remove('hidden');changed();}
     if(layout&&overflowWidth===null&&(measure||reserve.length))overflowWidth=outerWidth(overflowBtn);
   }
   if(folded.length)showOverflow();
@@ -129,18 +132,18 @@ function reflowContextToolbar(){
     }
   }
 
-  const primaryClipped=()=>!!primary&&primary.scrollWidth>primary.clientWidth+1;
+  const primaryClipped=()=>primaryFit??=(!!primary&&primary.scrollWidth>primary.clientWidth+1);
   const commandsInToolbar=()=>candidates.filter(button=>button.parentNode===toolbar);
   // Only the active-owner reserve changes the fit policy. Use the existing
   // measured command widths and actual row width, not guessed tab widths.
   const contextClipped=()=>reserve.length>0&&layout&&layout.widthOf(commandsInToolbar())>layout.target();
-  const needsRoom=()=>primaryClipped()||contextClipped();
+  const needsRoom=()=>roomFit??=(primaryClipped()||contextClipped());
   const removeCommands=protectedOnly=>{
     const commands=commandsInToolbar().filter(button=>protectedCommands.has(button)===protectedOnly)
       .sort((a,b)=>priority(a)-priority(b)||order(b)-order(a));
-    for(const button of commands){if(!needsRoom())break;overflow.appendChild(button);}
+    for(const button of commands){if(!needsRoom())break;overflow.appendChild(button);changed();}
   };
-  const movePrimary=button=>{button.dataset.dkdsContextOverflowActivity='1';overflow.appendChild(button);};
+  const movePrimary=button=>{button.dataset.dkdsContextOverflowActivity='1';overflow.appendChild(button);changed();};
   if(needsRoom()){
     showOverflow();
     removeCommands(false);
