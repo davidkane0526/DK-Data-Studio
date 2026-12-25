@@ -81,7 +81,7 @@ test('actual app artifact/source/history mutation entry points refuse old held a
 test('Data Center real feature startup binds every hot callback before first UI registration and guarded CSV export preserves source',async()=>{
  const modules=new Map(),window={DKDSPluginModules:{define(_id,name,value){modules.set(name,value);},get(_id,name){return modules.get(name);}}};
  const scope={window,console};vm.createContext(scope);
- for(const file of ['controller.js','table-csv.js','feature-runtime.js'])vm.runInContext(read('src/plugins/data-center/'+file),scope,{filename:file});
+ for(const file of ['controller.js','table-csv.js','artifact-catalog.js','feature-runtime.js'])vm.runInContext(read('src/plugins/data-center/'+file),scope,{filename:file});
  const feature=modules.get('feature-runtime'),saved=[],source={id:'raw-data',kind:'data.table',name:'sample',rowCount:2,
   columns:[{key:'V',name:'V',dtype:'float64',values:[-1,2]},{key:'I',name:'I',dtype:'float64',values:[3,NaN]}],metadata:{raw:true}};
  const immutable=JSON.stringify(source),manifest={id:'builtin.data-center',version:'fixture'},runtime={isAuxiliaryWindow:false,hotUpdateStaged:false},viewState={activeArtifactId:source.id};

@@ -17,6 +17,7 @@ const sandbox={
 sandbox.window.window=sandbox.window;sandbox.globalThis=sandbox.window;
 vm.createContext(sandbox);
 vm.runInContext(read('src/plugins/data-center/artifact-selection.js'),sandbox,{filename:'data-center/artifact-selection.js'});
+vm.runInContext(read('src/plugins/data-center/artifact-catalog.js'),sandbox,{filename:'data-center/artifact-catalog.js'});
 vm.runInContext(read('src/plugins/data-center/command-runtime.js'),sandbox,{filename:'data-center/command-runtime.js'});
 vm.runInContext(read('src/plugins/data-center/domain-runtime.js'),sandbox,{filename:'data-center/domain-runtime.js'});
 vm.runInContext(read('src/plugins/data-center/chart-runtime.js'),sandbox,{filename:'data-center/chart-runtime.js'});

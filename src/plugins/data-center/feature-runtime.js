@@ -1,6 +1,7 @@
 (() => {
   async function mount(ctx,controller=null,views=null,adapter={}){
     const D=ctx.data.model,F=ctx.data.formula,Commands=ctx.modules.require('command-runtime');
+    const {artifactAssignments,artifactOrigin,artifactFields,availableArtifactFields:availableFields}=ctx.modules.require('artifact-catalog');
     const hot=controller?.hotUpdate;
     if(!hot)throw Error('Data Center hot-update admission unavailable.');
     const baseDom=ctx.ui.dom,dom={...baseDom,on:(target,event,fn,options)=>baseDom.on(target,event,hot.wrap(fn),options),delegate:(target,event,selector,fn,options)=>baseDom.delegate(target,event,selector,hot.wrap(fn),options)};
@@ -105,29 +106,16 @@
     // Chart PRIME / PlotView ownership is provided by unit-presentation.js.
 
     function assignmentTargets(){try{return sourceCapability?.targets?.()||[];}catch{return [];}}
-    function artifactAssignments(a){return Array.isArray(a?.metadata?.dataAssignments)?a.metadata.dataAssignments.map(String):null;}
     function assignmentMatches(a,filter=assignmentFilter){if(filter==='all')return true;const rows=artifactAssignments(a);if(filter==='unassigned')return Array.isArray(rows)&&rows.length===0;if(!Array.isArray(rows))return false;return rows.includes('*')&&!assignmentTargets().some(row=>String(row.id)===filter&&row.explicit===true)||rows.includes(filter);}
     function assignmentSummary(a){const rows=artifactAssignments(a);if(!Array.isArray(rows))return '';if(rows.includes('*'))return '全部分析';if(!rows.length)return '仅数据中心';const map=new Map(assignmentTargets().map(row=>[String(row.id),String(row.label||row.name||row.id)]));return rows.map(id=>map.get(id)||id).join('、');}
-    function artifactOrigin(a){
-      const parents=Array.isArray(a?.lineage?.parents)?a.lineage.parents.filter(Boolean):[];
-      const imported=a?.metadata?.importedSource===true||(a?.provenance||[]).some(step=>String(step?.type||'').toLowerCase()==='import')||(a?.provenanceTypes||[]).some(type=>String(type||'').toLowerCase()==='import');
-      return imported&&!parents.length?'raw':(parents.length||!imported?'derived':'raw');
-    }
     function lineageMatches(a){return lineageFilter==='all'||artifactOrigin(a)===lineageFilter;}
-    function artifactFields(a){
-      const rows=[];const add=value=>{const label=String(value||'').trim();if(label&&!rows.some(row=>row.toLocaleLowerCase()===label.toLocaleLowerCase()))rows.push(label);};
-      if(a?.kind==='data.table')for(const c of a.columns||[]){if(String(c?.role||'')==='index')continue;add(c?.name||c?.key);}
-      else if(['data.series','data.sweep','data.transform'].includes(a?.kind)){add(a.xName);add(a.yName);}
-      else if(a?.kind==='result.matrix'){add(a.xName);add(a.yName);add(a.valueName);}
-      return rows;
-    }
     function fieldMatches(a){if(!fieldFilter)return true;const wanted=fieldFilter.toLocaleLowerCase();return artifactFields(a).some(field=>field.toLocaleLowerCase()===wanted);}
     function invalidateArtifactCaches(){catalogCache={revision:-1,rows:[]};fullCache={id:'',revision:-1,artifact:null};}
     function catalog(){const revision=Number(ctx.data.artifacts.revision?.())||0;if(catalogCache.revision===revision)return catalogCache.rows;const rows=ctx.data.artifacts.listMetadata({includeTransient:true});catalogCache={revision,rows};return rows;}
     function assignmentArtifacts(){return catalog().filter(a=>assignmentMatches(a));}
     function lineageArtifacts(){return assignmentArtifacts().filter(lineageMatches);}
     function artifacts(){return lineageArtifacts().filter(fieldMatches);}
-    function availableArtifactFields(){const counts=new Map();for(const a of lineageArtifacts())for(const field of artifactFields(a)){const key=field.toLocaleLowerCase(),row=counts.get(key)||{field,count:0};row.count+=1;counts.set(key,row);}return [...counts.values()].sort((a,b)=>b.count-a.count||a.field.localeCompare(b.field,'zh-CN',{numeric:true,sensitivity:'base'}));}
+    function availableArtifactFields(){return availableFields(lineageArtifacts());}
     function renderDataNavigation(){
       const lineage=$('#dcLineageFilter'),field=$('#dcFieldFilter');if(!lineage||!field)return;
       lineage.value=['all','raw','derived'].includes(lineageFilter)?lineageFilter:'all';lineageFilter=lineage.value;
