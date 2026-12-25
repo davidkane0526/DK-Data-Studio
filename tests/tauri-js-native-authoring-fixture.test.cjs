@@ -106,7 +106,7 @@ test('Save As types only the verified exact focused edit, and accepts only the c
 test('native install clicks the original stage-aware manager CTA label and fresh geometry',()=>{
  const manager=read('src/core/plugins/manager-ui.js');
  assert.match(manager,/const installBtn=\$\('#pluginManagerInstallBtn'\)/);
- assert.match(manager,/if\(stage\)\{installBtn\.textContent='安装 \/ 更新 ZIP'/);
+ assert.match(manager,/installBtn\.disabled=!installSupported&&!stage;\s*if\(stage\)installBtn\.textContent='安装 \/ 更新 ZIP';/);
  assert.match(script,/ClickButton \$main '安装 \/ 更新 ZIP'/);
  assert.doesNotMatch(script,/ClickButton \$main '安装插件'/);
  const click=script.slice(script.indexOf('function ClickButton('),script.indexOf('function FindDialog('));
