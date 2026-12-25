@@ -1,0 +1,56 @@
+name: DKDS shared paired endpoint actor extraction proof (unpublished)
+on:
+  push:
+    branches: [feat/tauri-paired-project-actor-extraction-proof]
+permissions:
+  contents: read
+jobs:
+  shared-actor:
+    if: github.repository == 'davidkane0526/DK-Data-Studio' && contains(github.event.head_commit.message, '[paired-actor-extraction-proof]')
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Prove shared host-independent actor and unchanged native interface authority
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          if (!$IsWindows -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:GITHUB_ACTIONS -cne 'true') { throw 'Hosted Windows only.' }
+          if (Test-Path -LiteralPath 'C:\S4200') { throw 'No instrument environment in this proof.' }
+          $parent = (& git rev-parse HEAD^).Trim()
+          $paths = @(& git diff --name-only HEAD^ HEAD)
+          if ($parent -cne 'df94e7465c6416c5514922eb59132cc21ef23580' -or $paths.Count -ne 1 -or $paths[0] -cne '.github/workflows/tauri-paired-project-actor-extraction-proof.yml') { throw 'Unexpected source parent or diff.' }
+          npm install --ignore-scripts --no-package-lock --no-audit --no-fund
+          node scripts/prepare-tauri-desktop.cjs
+          rustup toolchain install stable --profile minimal
+          cargo +stable check --locked --manifest-path src-tauri/Cargo.toml --features custom-protocol
+          $features = 'paired-peer,preview-updater,native-project-sharing'
+          $PSNativeCommandUseErrorActionPreference = $false
+          $result = @(& cargo +stable test --locked --manifest-path src-tauri/Cargo.toml --features $features endpoint::project::tests -- --test-threads=1)
+          $testExit = $LASTEXITCODE
+          $PSNativeCommandUseErrorActionPreference = $true
+          $result | Write-Host
+          if ($testExit -ne 0) { throw 'Shared actor proof failed.' }
+          $required = @(
+            'real_paired_project_tls_fixed_read_and_fresh_card_revision',
+            'status_protocol_and_wrong_key_never_reach_project_provider',
+            'paired_client_malformed_projection_and_unapproved_owner_release_nothing',
+            'exact_reserved_endpoint_opens_only_after_lease_and_closes_on_local_revocation',
+            'revoke_during_read_returns_no_project_bytes',
+            'same_address_peer_replacement_lease_requires_fresh_initial_view',
+            'host_independent_typed_wire_releases_index_but_owner_eof_cancels_pending_rows',
+            'shared_actor_owns_non_tauri_guard_and_retires_pending_rows_on_eof_or_stop'
+          )
+          foreach ($name in $required) {
+            if (@($result | Where-Object { $_ -match ('^test .*::' + $name + ' \.\.\. ok$') }).Count -ne 1) { throw "Missing exact actor proof: $name" }
+          }
+          cargo +stable test --locked --manifest-path src-tauri/Cargo.toml --features $features project::parent::tests -- --test-threads=1
+          cargo +stable test --locked --manifest-path src-tauri/Cargo.toml --features $features lan_project_companion_private::tests -- --test-threads=1
+          Write-Host 'PASS shared native endpoint actor, exact owned guard retirement on EOF/stop, fixed typed parent channel and unchanged private interface validation.'
