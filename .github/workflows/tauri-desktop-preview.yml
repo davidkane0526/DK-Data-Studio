@@ -350,6 +350,7 @@ jobs:
     env:
       DKDS_TAURI_TOP_PREVIEW: '1'
       DKDS_BUNDLED_REAL_FEED: '1'
+      DKDS_BUNDLED_COPY_SELECTED_PROOF: ${{ github.ref == 'refs/heads/feat/tauri-pulse-copy-proof' && '1' || '0' }}
     steps:
       - uses: actions/checkout@v4
         with:

@@ -32,18 +32,30 @@ async function readPublic(name,max){
   ]);
   const exact=dist.unsignedFiles(request,baseline,archive);
   assert.deepEqual(index,exact['latest.json']);assert.equal(sha(archive),request.candidateSha256);
-  fs.writeFileSync(path.join(dir,'fixture.json'),JSON.stringify({publicKey:key,valid:{index:index.toString('base64'),signature:signature.toString('utf8').trim(),archive:archive.toString('base64')}}),{flag:'wx'});
+  const record={index:index.toString('base64'),signature:signature.toString('utf8').trim(),archive:archive.toString('base64')};
+  fs.writeFileSync(path.join(dir,'fixture.json'),JSON.stringify({publicKey:key,valid:record}),{flag:'wx'});
+  const selectedCopy=process.env.DKDS_BUNDLED_COPY_SELECTED_PROOF==='1';
+  if(selectedCopy){
+   if(process.env.GITHUB_REF!=='refs/heads/feat/tauri-pulse-copy-proof')throw Error('Selected-copy seed confined to isolated proof branch');
+   const selector=path.join(dir,'host-selector');fs.mkdirSync(selector);
+   fs.writeFileSync(path.join(selector,'selected.json'),JSON.stringify({selected:record,pending:null,previous:null}),{flag:'wx'});
+  }
   // The native hosted fixture independently verifies this expected signed
   // record, but cannot use it for download in real-feed mode. Its usual
   // fixed HTTPS index and ZIP verifier must run on the actual button click.
   const run=spawnSync(process.execPath,['scripts/prove-tauri-signed-pulse-product.cjs',app,dir,request.version,request.candidateSha256],
-   {cwd:root,env:{...process.env,DKDS_SIGNED_PULSE_PUBLIC_FEED:'1'},encoding:'utf8',timeout:320000});
+   {cwd:root,env:{...process.env,DKDS_SIGNED_PULSE_PUBLIC_FEED:'1',DKDS_SIGNED_PULSE_SELECTED_COPY:selectedCopy?'1':'0'},encoding:'utf8',timeout:320000});
   if(run.stdout)process.stdout.write(run.stdout);if(run.stderr)process.stderr.write(run.stderr);
   if(run.error||run.status!==0)throw Error('Real public signed Pulse product proof failed');
-  assert.match(run.stdout,/DKDS_PULSE_NATIVE channel-context-ready/);
+  if(selectedCopy){
+   assert.match(run.stdout,/PASS real public signed Pulse selected startup synthetic actual Extract and Copy controls clicked\./);
+   assert.match(run.stdout,/DKDS_SIGNED_PULSE_CHILD_READY 1\.9\.34 [a-f0-9]{64}/);
+  }else{
+   assert.match(run.stdout,/DKDS_PULSE_NATIVE channel-context-ready/);
   assert.doesNotMatch(run.stdout,/DKDS_PULSE_NATIVE fixture-context-ready/);
   assert.match(run.stdout,/PASS real Pulse manager Check, native Cancel and Update, automatic hidden owner, actual public signed 1.9.34 fixed cycle waveform and unchanged saved synthetic old segment\. Selected signed native focused button and field read-only\. Unmounted empty, Parameters actual click, analysis and designer controls observed\. Synthetic actual Extract and Copy controls clicked\./);
+  }
   assert.match(run.stdout,/PASS actual signed Pulse Unit copy; exact synthetic Windows clipboard read-back\./);
-  console.log('PASS actual fixed HTTPS signed Pulse public feed with real native approval and corrected waveform.');
+  console.log(selectedCopy?'PASS actual signed public Pulse selected startup and synthetic native copy.':'PASS actual fixed HTTPS signed Pulse public feed with real native approval and corrected waveform.');
  }finally{try{fs.rmSync(dir,{recursive:true,force:true,maxRetries:5,retryDelay:200});}catch(error){if(!['ENOTEMPTY','EPERM','EBUSY'].includes(error.code))throw error;}}
 })().catch(error=>{console.error(error);process.exitCode=1;});

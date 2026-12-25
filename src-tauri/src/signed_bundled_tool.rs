@@ -398,6 +398,20 @@ impl Authority{
         if std::env::var("DKDS_TOP_QA_PHASE").as_deref()!=Ok("signed-bundled-pulse-proof")||std::env::var("GITHUB_ACTIONS").as_deref()!=Ok("true")||std::env::var("RUNNER_ENVIRONMENT").as_deref()!=Ok("github-hosted"){return Err("Signed Pulse fixture disabled".into());}
         self.with_provider(|selector|{
             let state=selector.load()?;
+            if std::env::var("DKDS_SIGNED_PULSE_SELECTED_COPY").as_deref()==Ok("1"){
+                if std::env::var("GITHUB_REF").as_deref()!=Ok("refs/heads/feat/tauri-pulse-copy-proof")
+                    ||std::env::var("DKDS_SIGNED_PULSE_PUBLIC_FEED").as_deref()!=Ok("1")
+                    ||std::env::var("DKDS_SIGNED_PULSE_PRODUCT").as_deref()!=Ok("1")
+                    ||state.selected.is_none()||state.pending.is_some(){
+                    return Err("Selected signed copy fixture requires exact real selected record".into());
+                }
+                let (version,digest)=selector.current(&state)?;
+                if std::env::var("DKDS_SIGNED_PULSE_EXPECTED_VERSION").as_deref()!=Ok(version.to_string().as_str())
+                    ||std::env::var("DKDS_SIGNED_PULSE_EXPECTED_DIGEST").as_deref()!=Ok(digest.as_str()){
+                    return Err("Selected signed copy fixture revision mismatch".into());
+                }
+                return Ok(serde_json::json!({"version":version.to_string(),"packageDigest":digest,"reopen":true,"copyProof":true,"realFeed":true}));
+            }
             if let Some(row)=state.pending.as_ref(){let value=verify(&row.record,selector.key,selector.baseline)?;return Ok(serde_json::json!({"version":value.manifest()["version"],"packageDigest":value.digest(),"reopen":false}));}
             if std::env::var("DKDS_SIGNED_PULSE_PRODUCT").as_deref()==Ok("1"){
                 let fixture:Value=serde_json::from_slice(&read_local_bounded(&selector.root.parent().ok_or("Missing product proof root")?.join("fixture.json"),MAX_STATE)?).map_err(|_|"Invalid disposable signed proof")?;

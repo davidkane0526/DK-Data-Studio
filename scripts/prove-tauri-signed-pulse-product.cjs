@@ -16,7 +16,8 @@ helper=one(helper,"$deadline=[DateTime]::UtcNow.AddSeconds(10)",read('scripts/ta
 const input=path.join(dir,'input.ps1');fs.writeFileSync(input,helper,{flag:'wx'});
 const env={...process.env,WEBVIEW2_USER_DATA_FOLDER:profile,DKDS_TOP_QA_DIR:qa,DKDS_TOP_QA_PHASE:'signed-bundled-pulse-proof',DKDS_SIGNED_BUNDLED_TOOL_FIXTURE:dir,
  DKDS_TOP_FOCUS_RUNNER:process.env.RUNNER_ENVIRONMENT,DKDS_SIGNED_PULSE_PRODUCT:'1',DKDS_SIGNED_PULSE_REPEAT:'0',DKDS_SIGNED_PULSE_EXPECTED_VERSION:version,DKDS_SIGNED_PULSE_EXPECTED_DIGEST:digest};
-const realFeed=process.env.DKDS_SIGNED_PULSE_PUBLIC_FEED==='1';
+const realFeed=process.env.DKDS_SIGNED_PULSE_PUBLIC_FEED==='1',selectedCopy=process.env.DKDS_SIGNED_PULSE_SELECTED_COPY==='1';
+if(selectedCopy&&!realFeed)throw Error('Selected-copy fixture requires actual public feed');
 // Disposable hosted runner only. Seed an exact synthetic sentinel before
 // any app copy and compare only the expected fixture text after native copy.
 // Nothing is read from the user's clipboard or printed.
@@ -40,7 +41,7 @@ function native(action,args=[]){const r=spawnSync('pwsh',['-NoLogo','-NoProfile'
  if(r.stdout)process.stdout.write(r.stdout);if(r.stderr)process.stderr.write(r.stderr);if(r.error||r.status!==0)throw Error('Pulse physical input failed: '+action);}
 (async()=>{
  try{
-  for(const stage of ['bad','good']){
+  if(!selectedCopy)for(const stage of ['bad','good']){
    const marker='DKDS_HOT_READY ',line=await find(row=>row.startsWith(marker)&&JSON.parse(row.slice(marker.length)).stage===stage);
    const g=JSON.parse(line.slice(marker.length));
    assert.ok(Number.isFinite(g.x)&&Number.isFinite(g.y)&&g.x>0&&g.x<g.width&&g.y>0&&g.y<g.height,'Actual manager button must have live in-client geometry');
@@ -60,15 +61,17 @@ function native(action,args=[]){const r=spawnSync('pwsh',['-NoLogo','-NoProfile'
    assert.equal(nativeResult,'DKDS_PULSE_NATIVE dialog-requested','Native signed route did not request confirmation');
    native(stage==='bad'?'CancelShare':'ConfirmShare');
   }
-  await find(row=>row.startsWith('PASS real Pulse manager Check, native Cancel and Update, automatic hidden owner'));
+  if(selectedCopy)await find(row=>row==='PASS real public signed Pulse selected startup synthetic actual Extract and Copy controls clicked.');
+  else await find(row=>row.startsWith('PASS real Pulse manager Check, native Cancel and Update, automatic hidden owner'));
   assert.equal((await done).code,0);
   if(realFeed){
+    assert.ok(lines.includes('DKDS_SIGNED_PULSE_CHILD_READY '+version+' '+digest),'Exact selected native child Ready missing');
     assert.ok(lines.includes('DKDS_PULSE_NATIVE synthetic-pulse-clipboard-native-write'),'Actual native clipboard write witness missing');
     syntheticClipboard('verify');console.log('PASS actual signed Pulse Unit copy; exact synthetic Windows clipboard read-back.');
   }
   const state=JSON.parse(fs.readFileSync(path.join(dir,'host-selector','selected.json'),'utf8'));
   assert.equal(state.pending,null);assert.equal(createHash('sha256').update(Buffer.from(state.selected.archive,'base64')).digest('hex'),digest);
   assert.equal(fs.readFileSync(sentinel,'utf8'),'original synthetic bytes');
-  console.log('PASS actual Pulse product approval, exact automatic owner selection and protected data.');
+  console.log(selectedCopy?'PASS verified real selected Pulse startup and native synthetic copy (not a manager update).':'PASS actual Pulse product approval, exact automatic owner selection and protected data.');
  }finally{if(!exit){child.kill();await Promise.race([done,new Promise(resolve=>setTimeout(resolve,5000))]);}}
 })().catch(error=>{console.error(error);process.exitCode=1;});
