@@ -1,0 +1,60 @@
+name: Native owned-window recording 60 FPS experiment
+on:
+  push:
+    branches: [feat/tauri-native-recording-60fps-proof]
+permissions:
+  contents: read
+jobs:
+  windows-comparison:
+    if: github.repository == 'davidkane0526/DK-Data-Studio' && github.ref == 'refs/heads/feat/tauri-native-recording-60fps-proof' && github.event_name == 'push' && contains(github.event.head_commit.message, '[tauri-native-recording-60fps-proof]')
+    runs-on: windows-latest
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - case: actual_owned_hwnd_wgc_60fps_comparison_experiment
+            dimensions: '640x360'
+          - case: actual_owned_hwnd_wgc_hd_60fps_comparison_experiment
+            dimensions: '1280x720'
+    env:
+      DKDS_NATIVE_CAPTURE_PROOF: '1'
+      DKDS_TAURI_TOP_PREVIEW: '1'
+      RECORDING_PROOF_CASE: ${{ matrix.case }}
+      RECORDING_PROOF_DIMENSIONS: ${{ matrix.dimensions }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-audit --no-fund
+      - run: node scripts/prepare-tauri-desktop.cjs
+      - name: Compare real 30 and 60 FPS capture and decode on one owned HWND runner
+        shell: pwsh
+        run: |
+          $caseName = $env:RECORDING_PROOF_CASE
+          $dimensions = $env:RECORDING_PROOF_DIMENSIONS
+          if ($caseName -cnotin @('actual_owned_hwnd_wgc_60fps_comparison_experiment','actual_owned_hwnd_wgc_hd_60fps_comparison_experiment') -or $dimensions -cnotin @('640x360','1280x720')) { throw 'Unknown fixed recording proof case' }
+          $identity = 'screenshot_ipc::native_recording_engine::proof::' + $caseName
+          $lines = @(& cargo +stable test --locked --release --manifest-path src-tauri/Cargo.toml --features top-ci,preview-updater,native-project-sharing,native-window-recording-internal $identity -- --exact --ignored --nocapture --test-threads=1)
+          $exit = $LASTEXITCODE
+          $lines | Write-Host
+          if ($exit -ne 0 -or @($lines | Where-Object { $_.StartsWith('test result: ok. 1 passed; 0 failed;', [StringComparison]::Ordinal) }).Count -ne 1) { throw "Recording experiment did not establish actual 60 FPS throughput: $exit" }
+          $comparison = 'WGC 30/60 COMPARISON PASS: dimensions=' + $dimensions + ' bothRealRateThresholdsMet=true'
+          if (@($lines | Where-Object { $_ -ceq $comparison }).Count -ne 1) { throw 'Paired same-Windows rate receipt missing' }
+          $marker60 = 'WINDOWS OWN HWND WGC NATIVE MP4 60FPS EXPERIMENT PASS:'
+          $pattern60 = '^' + [regex]::Escape($marker60) + ' captured=[0-9]+ decoded=[0-9]+ dropped=[0-9]+ actualQpcDuration100ns=[0-9]+ dimensions=' + [regex]::Escape($dimensions) + ' softwareD3D=(?:true|false) noAudio=true noOverwrite=true\z'
+          if (@($lines | Where-Object { $_ -cmatch $pattern60 }).Count -ne 1) { throw 'Actual native 60 FPS receipt missing' }
+          $marker30 = if ($dimensions -ceq '1280x720') { 'WINDOWS OWN HWND WGC NATIVE MP4 HD 30FPS PROOF PASS:' } else { 'WINDOWS OWN HWND WGC NATIVE MP4 30FPS PROOF PASS:' }
+          $pattern30 = '^' + [regex]::Escape($marker30) + ' captured=[0-9]+ decoded=[0-9]+ dropped=[0-9]+ actualQpcDuration100ns=[0-9]+ dimensions=' + [regex]::Escape($dimensions) + ' softwareD3D=(?:true|false) noAudio=true noOverwrite=true\z'
+          if (@($lines | Where-Object { $_ -cmatch $pattern30 }).Count -ne 1) { throw 'Actual same-run 30 FPS baseline receipt missing' }
+          $handleMarker = 'WGC HANDLE DESTINATION PROOF PASS: pathless sink, decoded collision suffix, cancelled file removed'
+          if (@($lines | Where-Object { $_ -ceq $handleMarker }).Count -ne 2) { throw 'Both exact handle-backed recording destination receipts required' }
+          $rate60 = @($lines | Where-Object { $_ -cmatch '^WGC OWN HWND QPC COVERAGE: requestedFps=60 sourceOffers=[0-9]+ sourceSpan100ns=[0-9]+ acceptedSpan100ns=[0-9]+ captureMilliFps=[0-9]+ decodedMilliFps=[0-9]+$' })
+          if ($rate60.Count -ne 1) { throw 'Exact 60 FPS QPC/decoder receipt missing' }
+          $rateMatch = [regex]::Match($rate60[0], 'captureMilliFps=([0-9]+) decodedMilliFps=([0-9]+)$')
+          if (!$rateMatch.Success -or [int]$rateMatch.Groups[1].Value -lt 54000 -or [int]$rateMatch.Groups[2].Value -lt 54000) { throw '60 FPS QPC/decoder throughput threshold absent' }
+          $rate60[0] | Add-Content -Path $env:GITHUB_STEP_SUMMARY
+          $comparison | Add-Content -Path $env:GITHUB_STEP_SUMMARY
