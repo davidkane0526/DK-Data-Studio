@@ -2,11 +2,11 @@
   "expo": {
     "name": "DK Data Studio",
     "slug": "dk-data-studio",
-    "version": "3.72.100",
+    "version": "3.72.101",
     "orientation": "default",
     "android": {
       "package": "com.dk.datastudio",
-      "versionCode": 369,
+      "versionCode": 370,
       "softwareKeyboardLayoutMode": "resize",
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",

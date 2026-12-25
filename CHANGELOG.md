@@ -1,3 +1,8 @@
+# 3.72.101
+
+- Publish the Electron current-project follower after restoring Core module boundaries and immutable projection exports; preserve the exact owner-scoped read-only feed and existing measurement data.
+- The 3.72.100 build reached Android only; this release brings the corrected desktop implementation to the signed Windows channel.
+
 # 3.72.100
 
 - Add the Electron desktop current-project follower for an explicitly paired local browser. It follows the active workflow, test types and existing and newly committed public scientific numeric tables without opening an independent project.
