@@ -35,7 +35,7 @@ impl ParentScope {
 #[derive(Debug,Clone,PartialEq,Eq,Serialize,Deserialize)]
 #[serde(tag="kind",rename_all="snake_case",deny_unknown_fields)]
 enum Operation {
-    Attest,
+    Attest{},
     Index{offset:u64,revision:Option<u64>},
     Workflows{offset:u64,revision:Option<u64>},
     Rows{artifact_id:String,lifetime:u64,revision:u64,start:u64,limit:u8},
@@ -62,12 +62,12 @@ struct Reply {lease:[u8;32],sequence:u64,scope:ParentScope,result:ReplyKind}
 #[derive(Debug,Serialize,Deserialize)]
 #[serde(tag="kind",rename_all="snake_case",deny_unknown_fields)]
 enum ReplyKind {
-    Attested,
+    Attested{},
     Index{payload:Value},
     Workflows{payload:Value},
     Rows{header:Value,payload:Value},
-    Unavailable,
-    Revoked,
+    Unavailable{},
+    Revoked{},
 }
 enum Delivered {Attested,Data(Vec<u8>),Unavailable}
 fn bounded_json(v:Value,limit:usize)->Option<Vec<u8>>{
@@ -78,7 +78,7 @@ fn validate(request:&Request,reply:Reply)->Option<Delivered>{
     if reply.lease!=request.lease||reply.sequence!=request.sequence||reply.scope!=request.scope{return None}
     let project=&request.scope.project_id;
     match (&request.operation,reply.result){
-        (Operation::Attest,ReplyKind::Attested)=>Some(Delivered::Attested),
+        (Operation::Attest{},ReplyKind::Attested{})=>Some(Delivered::Attested),
         (Operation::Index{offset,revision},ReplyKind::Index{payload})=>{
             let raw=bounded_json(payload,PAGE_CAP)?;
             let checked=ProjectIndexPage::checked(&raw,project,*offset,*revision)?;
@@ -95,7 +95,7 @@ fn validate(request:&Request,reply:Reply)->Option<Delivered>{
             let checked=Page::checked_public_range(&raw,std::str::from_utf8(&header).ok()?,project,artifact_id,*lifetime,*revision,*start,*limit)?;
             Some(Delivered::Data(serde_json::to_vec(&checked).ok()?))
         },
-        (Operation::Index{..}|Operation::Workflows{..}|Operation::Rows{..},ReplyKind::Unavailable)=>Some(Delivered::Unavailable),
+        (Operation::Index{..}|Operation::Workflows{..}|Operation::Rows{..},ReplyKind::Unavailable{})=>Some(Delivered::Unavailable),
         _=>None,
     }
 }
@@ -166,7 +166,7 @@ impl ReadLease for ParentLease {
     }
     fn retired(&self)->watch::Receiver<bool>{self.retired.clone()}
     fn confirmed(&self,deadline:Instant)->impl Future<Output=bool>+Send{
-        async move{matches!(self.request(Operation::Attest,deadline).await,Some(Delivered::Attested))}
+        async move{matches!(self.request(Operation::Attest{},deadline).await,Some(Delivered::Attested))}
     }
     fn read(&self,request:Projection,deadline:Instant)->impl Future<Output=Option<Vec<u8>>>+Send{
         async move{match self.request(Operation::projection(request)?,deadline).await?{
@@ -185,7 +185,7 @@ where R:AsyncRead+Unpin,W:AsyncWrite+Unpin{
             _=stopped.wait_for(|flag|*flag)=>break,
             _=tokio::time::sleep_until(expiry)=>break,
             next=requests.recv()=>{let Some(work)=next else{break};(work.operation,work.deadline,Some(work.answer))},
-            _=tick.tick()=>(Operation::Attest,expiry,None),
+            _=tick.tick()=>(Operation::Attest{},expiry,None),
         };
         if Instant::now()>=deadline{
             if let Some(answer)=answer{let _=answer.send(None);}
@@ -237,6 +237,17 @@ mod tests{
         timeout(Duration::from_secs(3),channel.wait_for(|flag|*flag)).await.unwrap().unwrap();
         assert!(!lease.current());
     }
+    #[test]
+    fn parent_zero_field_variants_preserve_exact_wire_and_reject_extra_fields(){
+        assert_eq!(serde_json::to_value(Operation::Attest{}).unwrap(),serde_json::json!({"kind":"attest"}));
+        assert_eq!(serde_json::from_str::<Operation>(r#"{"kind":"attest"}"#).unwrap(),Operation::Attest{});
+        assert!(serde_json::from_str::<Operation>(r#"{"kind":"attest","approved":true}"#).is_err());
+        for (kind,reply) in [("attested",ReplyKind::Attested{}),("unavailable",ReplyKind::Unavailable{}),("revoked",ReplyKind::Revoked{})]{
+            assert_eq!(serde_json::to_value(reply).unwrap(),serde_json::json!({"kind":kind}));
+            assert!(serde_json::from_value::<ReplyKind>(serde_json::json!({"kind":kind})).is_ok());
+            assert!(serde_json::from_value::<ReplyKind>(serde_json::json!({"kind":kind,"url":"other"})).is_err(),"extra field accepted in {kind}");
+        }
+    }
     #[tokio::test]
     async fn parent_channel_exact_scope_fixed_typed_reads_and_unavailable_revision(){
         let (helper,parent)=duplex(MAX_REPLY+MAX_REQUEST);
@@ -247,12 +258,12 @@ mod tests{
             while let Some(request)=read_frame::<_,Request>(&mut pr,MAX_REQUEST).await{
                 record(&request,&mut last,&mut pin);
                 let result=match &request.operation{
-                    Operation::Attest=>ReplyKind::Attested,
+                    Operation::Attest{}=>ReplyKind::Attested{},
                     Operation::Index{offset:0,revision:None}=>ReplyKind::Index{payload:value(INDEX)},
                     Operation::Workflows{offset:0,revision:None}=>ReplyKind::Workflows{payload:value(WORKFLOWS)},
                     Operation::Rows{artifact_id,lifetime:1,revision:2,start:0,limit:1} if artifact_id=="iv"=>
                         ReplyKind::Rows{header:value(HEADER),payload:value(ROWS)},
-                    Operation::Rows{revision:3,..}=>ReplyKind::Unavailable,
+                    Operation::Rows{revision:3,..}=>ReplyKind::Unavailable{},
                     _=>panic!("Unexpected parent request"),
                 };
                 if write_frame(&mut pw,&reply(&request,result),MAX_REPLY).await.is_none(){break}
@@ -278,7 +289,7 @@ mod tests{
             let lease=ParentLease::open(hr,hw,scope(),Instant::now()+Duration::from_secs(20)).unwrap();
             let task=tokio::spawn(async move{
                 let request:Request=read_frame(&mut pr,MAX_REQUEST).await.unwrap();
-                let mut wrong_reply=reply(&request,ReplyKind::Attested);
+                let mut wrong_reply=reply(&request,ReplyKind::Attested{});
                 match wrong{0=>wrong_reply.scope.mount+=1,1=>wrong_reply.sequence+=1,2=>wrong_reply.lease[0]^=1,3=>wrong_reply.scope.project_id="other".into(),_=>wrong_reply.scope.tab_id="other-tab".into()}
                 write_frame(&mut pw,&wrong_reply,MAX_REPLY).await.unwrap();
             });
@@ -295,8 +306,8 @@ mod tests{
             let entered=Arc::new(Notify::new());let observed=entered.clone();
             let task=tokio::spawn(async move{
                 while let Some(request)=read_frame::<_,Request>(&mut pr,MAX_REQUEST).await{
-                    if request.operation==Operation::Attest{
-                        if write_frame(&mut pw,&reply(&request,ReplyKind::Attested),MAX_REPLY).await.is_none(){break}
+                    if request.operation==(Operation::Attest{}){
+                        if write_frame(&mut pw,&reply(&request,ReplyKind::Attested{}),MAX_REPLY).await.is_none(){break}
                     }else{
                         assert!(matches!(&request.operation,Operation::Rows{..}));
                         observed.notify_one();
@@ -338,8 +349,8 @@ mod tests{
             loop{
                 let next=tokio::select!{biased; _=&mut close=>break, request=read_frame::<_,Request>(&mut pr,MAX_REQUEST)=>request};
                 let Some(request)=next else{break};
-                assert_eq!(request.operation,Operation::Attest);
-                write_frame(&mut pw,&reply(&request,ReplyKind::Attested),MAX_REPLY).await.unwrap();
+                assert_eq!(request.operation,Operation::Attest{});
+                write_frame(&mut pw,&reply(&request,ReplyKind::Attested{}),MAX_REPLY).await.unwrap();
             }
         });
         assert!(lease.confirmed(deadline()).await);assert!(lease.current());
@@ -358,8 +369,8 @@ mod tests{
                         pw.write_u32((MAX_REPLY+1) as u32).await.unwrap();
                         pw.flush().await.unwrap();break
                     }
-                    if request.operation==Operation::Attest{
-                        if write_frame(&mut pw,&reply(&request,ReplyKind::Attested),MAX_REPLY).await.is_none(){break}
+                    if request.operation==(Operation::Attest{}){
+                        if write_frame(&mut pw,&reply(&request,ReplyKind::Attested{}),MAX_REPLY).await.is_none(){break}
                     }else{
                         let mut header=value(HEADER);let mut payload=value(ROWS);
                         if bad==0{header["revision"]=Value::from(3);}else{payload["values"]=serde_json::json!([[-3.5,9.9]]);}
