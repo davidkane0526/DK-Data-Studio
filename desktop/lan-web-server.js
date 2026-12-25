@@ -4,6 +4,7 @@ const path = require('path');
 const os = require('os');
 const crypto = require('crypto');
 const { EventEmitter } = require('events');
+const { ScopedProjectFollower } = require('./lan-project-follower');
 const { normalizeDeviceId, extractMessageId, buildMetadataResponse } = require('./windows-network-discovery');
 const { LanDiscoveryService, BASIC_DEVICE, isPrivateIPv4 } = require('./lan-discovery-service');
 
@@ -73,6 +74,7 @@ class LanWebServer extends EventEmitter {
     this.settingsPath = path.join(app.getPath('userData'), 'lan-web-settings.json');
     this.settings = this.readSettings();
     this.server = null;
+    this.projectFollower = null;
     this.pairKey = randomPairKey();
     this.tokens = new Set();
     this.lastError = '';
@@ -92,7 +94,8 @@ class LanWebServer extends EventEmitter {
     try { saved = JSON.parse(fs.readFileSync(this.settingsPath, 'utf8')); } catch {}
     return {
       enabled: !!saved.enabled,
-      noKey: !!saved.noKey,
+      mode: saved.mode==='project'?'project':'independent',
+      noKey: saved.mode==='project'?false:!!saved.noKey,
       port: Math.max(1024, Math.min(65535, Number(saved.port) || 45910)),
       deviceId: normalizeDeviceId(saved.deviceId) || crypto.randomUUID()
     };
@@ -105,15 +108,21 @@ class LanWebServer extends EventEmitter {
 
   getStatus() {
     const port = Number(this.settings.port) || 45910;
+    const follower=this.projectFollower;
     return {
       running: !!this.server,
+      mode:this.settings.mode,
+      supportsCurrentProject:true,
+      canOpenBrowser:!!follower,
+      canSharePublicProjectTables:!!follower?.paired(),
+      sharingCurrentProject:!!follower?.active(),
       enabled: !!this.settings.enabled,
       noKey: !!this.settings.noKey,
-      key: this.settings.noKey ? '' : this.pairKey,
+      key: this.settings.noKey ? '' : (follower?.key||this.pairKey),
       port,
-      urls: this.server ? lanIPv4Addresses().map(ip => `http://${ip}:${port}/`) : [],
+      urls: follower?[follower.origin+'/']:(this.server ? lanIPv4Addresses().map(ip => `http://${ip}:${port}/`) : []),
       localhostUrl: `http://127.0.0.1:${port}/`,
-      pairedClients: this.tokens.size,
+      pairedClients: follower?Number(!!follower.paired()):this.tokens.size,
       networkDiscovery: this.discovery?.getStatus?.() || null,
       error: this.lastError
     };
@@ -123,6 +132,7 @@ class LanWebServer extends EventEmitter {
     return {
       enabled: !!this.settings.enabled,
       noKey: !!this.settings.noKey,
+      mode:this.settings.mode,supportsCurrentProject:true,
       port: Number(this.settings.port) || 45910
     };
   }
@@ -137,9 +147,11 @@ class LanWebServer extends EventEmitter {
 
   async setSettings(next = {}) {
     const wasRunning = !!this.server;
-    const oldPort = this.settings.port;
+    const oldPort = this.settings.port,oldMode=this.settings.mode;
+    if(next.mode!==undefined){if(!['project','independent'].includes(next.mode))throw Error('不支持的网页版模式。');this.settings.mode=next.mode;}
     if (next.enabled !== undefined) this.settings.enabled = !!next.enabled;
     if (next.noKey !== undefined) this.settings.noKey = !!next.noKey;
+    if(this.settings.mode==='project')this.settings.noKey=false;
     const port = Number(next.port);
     if (Number.isFinite(port)) this.settings.port = Math.max(1024, Math.min(65535, Math.round(port)));
     this.persist();
@@ -147,7 +159,7 @@ class LanWebServer extends EventEmitter {
     if (next.noKey !== undefined) this.tokens.clear();
 
     if (this.settings.enabled) {
-      if (wasRunning && oldPort !== this.settings.port) {
+      if (wasRunning && (oldPort !== this.settings.port||oldMode!==this.settings.mode)) {
         await this.stop(false);
         await this.start(false);
       } else if (!wasRunning) {
@@ -161,6 +173,7 @@ class LanWebServer extends EventEmitter {
   }
 
   regenerateKey() {
+    if(this.projectFollower){this.projectFollower.rotate();return this.getStatus();}
     this.pairKey = randomPairKey();
     this.tokens.clear();
     this.broadcast();
@@ -179,15 +192,18 @@ class LanWebServer extends EventEmitter {
     }
     this.lastError = '';
 
-    const server = http.createServer((req, res) => {
-      this.handleRequest(req, res).catch(err => {
+    const project=this.settings.mode==='project'?new ScopedProjectFollower({port:Number(this.settings.port),notify:()=>this.broadcast()}):null;
+    const server = http.createServer(project?{maxHeaderSize:16*1024,headersTimeout:4000,requestTimeout:12000,keepAliveTimeout:1000}:{},(req, res) => {
+      const handled=project?project.handle(req,res):this.handleRequest(req,res);
+      handled.catch(err => {
         try {
           res.writeHead(500, { 'Content-Type':'text/plain; charset=utf-8', 'Cache-Control':'no-store' });
-          res.end(`LAN web server error: ${err.message}`);
+          res.end(project?'当前工程请求失败。':`LAN web server error: ${err.message}`);
         } catch {}
       });
     });
 
+    if(project){server.maxConnections=24;server.maxHeadersCount=24;server.maxRequestsPerSocket=32;}
     await new Promise((resolve, reject) => {
       const onError = err => {
         server.removeListener('listening', onListening);
@@ -199,15 +215,17 @@ class LanWebServer extends EventEmitter {
       };
       server.once('error', onError);
       server.once('listening', onListening);
-      server.listen(this.settings.port, '0.0.0.0');
+      server.listen(this.settings.port, project?'127.0.0.1':'0.0.0.0');
     }).catch(err => {
+      project?.retire();
       this.lastError = err.message;
       this.settings.enabled = false;
       this.persist();
       throw err;
     });
 
-    this.server = server;
+    this.server = server;this.projectFollower=project;
+    if(project){this.broadcast();return this.getStatus();}
 
     // Discovery is automatic whenever LAN web access starts. SSDP/UPnP is
     // used for Windows Network discovery and mDNS/DNS-SD publishes the .local
@@ -229,6 +247,7 @@ class LanWebServer extends EventEmitter {
     }
     const server = this.server;
     this.server = null;
+    this.projectFollower?.retire();this.projectFollower=null;
     this.tokens.clear();
 
     try { await this.discovery.stop(); } catch (err) { console.warn('LAN web discovery stop:', err.message); }

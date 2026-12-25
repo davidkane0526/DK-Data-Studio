@@ -15,6 +15,21 @@ const withSaveIntent=(kind,payload={})=>{
   return intent?{...clean,__dkdsNativeSaveIntent:intent}:null;
 };
 
+// One exact trusted local click authorizes starting the native browser or
+// requesting the framework-owned current-project consent. Page scripts
+// cannot manufacture an isTrusted event or reuse the consumed intent.
+let lanProjectClick=null;
+if(process.isMainFrame&&location.protocol==='file:'&&/\/src\/index\.html$/.test(location.pathname)){
+ document.addEventListener('click',event=>{
+  const id=event.target?.closest?.('button')?.id;
+  if(event.isTrusted&&['lanWebOpenBtn','lanWebSharePublicTablesBtn'].includes(id))lanProjectClick={id,expires:Date.now()+1500};
+ },true);
+}
+function lanClick(id,channel){
+ const intent=lanProjectClick;lanProjectClick=null;
+ return intent?.id===id&&Date.now()<=intent.expires?ipcRenderer.invoke(channel):Promise.resolve(null);
+}
+
 contextBridge.exposeInMainWorld('electronAPI', {
   isElectronApp: true,
   ...hotOwnerBridge,
@@ -248,6 +263,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
   lanWebStart: () => ipcRenderer.invoke('lanweb:start'),
   lanWebStop: () => ipcRenderer.invoke('lanweb:stop'),
   lanWebRegenerateKey: () => ipcRenderer.invoke('lanweb:regenerateKey'),
+  lanWebOpen:()=>lanClick('lanWebOpenBtn','lanweb:openProjectBrowser'),
+  lanWebSharePublicTables:()=>lanClick('lanWebSharePublicTablesBtn','lanweb:sharePublicProjectTables'),
+  lanWebStopCurrent:()=>ipcRenderer.invoke('lanweb:stopCurrentProject'),
   onLanWebStatus: callback => {
     const handler = (_event, status) => callback(status);
     ipcRenderer.on('lanweb:status', handler);

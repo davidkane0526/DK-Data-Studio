@@ -7,9 +7,7 @@ const { LanUpdateClient } = require('./update-client');
 const {installOnlineUpdateIpc}=require('./main-modules/online-update-ipc');
 const {decodeTextBuffer}=require('./main-modules/text-buffer-decoder');
 const { ProjectFileSafety } = require('./project-file-safety');
-const { LanWebServer } = require('./lan-web-server');
 const { resolvePluginWindow, listPluginWindows } = require('./plugin-window-manager');
-const QRCode = require('qrcode');
 const fs = require('fs');
 const path = require('path');
 const APP_ROOT = path.resolve(__dirname, '..');
@@ -550,19 +548,6 @@ app.whenReady().then(async () => {
     if(payload.ok===false)row.reject(new Error(String(payload.error||'MCP Core request failed')));else row.resolve(payload.value);
   });
 
-  ipcMain.handle('lanweb:getStatus', async () => lanWebServer?.getStatus() || null);
-  ipcMain.handle('lanweb:makeQr', async (_event, payload) => {
-    const text=String(payload?.text||'').trim();
-    if(!text) return null;
-    if(text.length>2048) throw new Error('QR content too long.');
-    return QRCode.toDataURL(text,{errorCorrectionLevel:'M',type:'image/png',width:320,margin:2,color:{dark:'#172033',light:'#ffffff'}});
-  });
-  ipcMain.handle('lanweb:getSettings', async () => lanWebServer?.getSettings() || null);
-  ipcMain.handle('lanweb:setSettings', async (_event, settings) => lanWebServer?.setSettings(settings) || null);
-  ipcMain.handle('lanweb:start', async () => lanWebServer?.start() || null);
-  ipcMain.handle('lanweb:stop', async () => lanWebServer?.stop() || null);
-  ipcMain.handle('lanweb:regenerateKey', async () => lanWebServer?.regenerateKey() || null);
-
   const DATA_READ_CHUNK_MAX=512*1024,DATA_READ_SESSION_TTL_MS=10*60*1000,dataReadSessions=new Map();
   function sweepDataReadSessions(){const cutoff=Date.now()-DATA_READ_SESSION_TTL_MS;for(const [token,row] of dataReadSessions)if(Number(row.lastAccess||row.createdAt||0)<cutoff)dataReadSessions.delete(token);}
   function dataReadSession(event,token){sweepDataReadSessions();const row=dataReadSessions.get(String(token||''));if(!row||row.senderId!==event.sender.id)throw new Error('Data read token is invalid or expired.');row.lastAccess=Date.now();return row;}
@@ -750,7 +735,7 @@ app.whenReady().then(async () => {
   });
 
   lanUpdater = new LanUpdateClient({ app, BrowserWindow, installPluginPackage:installLanPluginPackage });
-  lanWebServer = new LanWebServer({ app, BrowserWindow });
+  lanWebServer=require('./main-modules/lan-web-bindings').install({app,BrowserWindow,ipcMain,shell,primary:()=>primaryWindow,accept:win=>hotBindings.rendererAccepts(mainHotProduct,win)});
   startProductionServices=await hotBindings.start(hotEnvironment(),{requestRestart:shutdownRuntime.requestRestart,lanUpdater,lanWebServer,defaultSession:session.defaultSession,loadOrdinary:win=>win.loadFile(path.join(APP_ROOT,'src','index.html'),visualClosureRuntime.loadFileOptions())});
 
   createWindow();

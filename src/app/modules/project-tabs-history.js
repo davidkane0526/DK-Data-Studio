@@ -231,14 +231,31 @@ function captureActiveProjectTab(){
 
 // The same project and tab can be mounted again before an older Promise
 // resolves. A mount token, unlike a tab ID, never becomes current twice.
-let activation={};
+let activation={},ownerMount=0;
+function electronProjectScope(){
+  const tab=activeProjectTab();
+  if(!tab||!captureProjectScope()()||!ownerMount)return null;
+  return {projectId:tab.projectId,tabId:tab.id,mount:ownerMount};
+}
+if(typeof window!=='undefined'&&window===window.top&&window.location?.protocol==='file:'&&window.electronAPI?.isElectronApp===true)
+ require('./electron-lan-project-owner').install({win:window,readScope:electronProjectScope,current:captureProjectScope,
+  store:()=>state.artifactStore,settings:()=>{
+    const base=activeProjectTab()?.pluginState||{};
+    return (window.DKDSPlugins?.project?.serialize?.(base)||base)['com.dkts.keithley-4200']?.settings;
+  }});
+
 function captureProjectScope(){
   const token=activation,tab=activeProjectTab(),id=tab?.projectId,store=state.artifactStore;
   return ()=>!!tab&&!!store&&activation===token&&activeProjectTab()===tab&&tab.projectId===id&&
     state.artifactStore===store&&tab.artifactStore===store;
 }
 function mountProjectTab(t){
-  activation={};
+  // An existing grant follows this exact mount, not a newly mounted project.
+  if(ownerMount>0&&window.location?.protocol==='file:'&&window.electronAPI?.isElectronApp===true){
+    const stop=window.electronAPI.lanWebStopCurrent;
+    if(stop)void stop().then(status=>deps.foundation.renderLanWebStatus(status)).catch(()=>{});
+  }
+  activation={};ownerMount++;
   if(!t.history)t.history=window.DKDSProjectHistory?.create?.({limit:80})||null;
   state.artifactStore=t.artifactStore||window.DKDSData.createStore();
   t.artifactStore=state.artifactStore;

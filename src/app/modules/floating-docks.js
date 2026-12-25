@@ -146,13 +146,19 @@ $('#lanWebBtn').onclick=async()=>{
 };
 $('#lanWebMinimizeBtn').onclick=()=>hideLanWebPanel();
 $('#lanWebApplyBtn').onclick=async()=>{
-  const status=await window.electronAPI.lanWebSetSettings({
-    enabled:$('#lanWebEnabled').checked,
-    noKey:$('#lanWebNoKey').checked,
-    port:Number($('#lanWebPort').value)||45910
-  });
-  renderLanWebStatus(status);
-  await loadLanWebSettings();
+  try{
+    const options={enabled:$('#lanWebEnabled').checked,noKey:$('#lanWebNoKey').checked,port:Number($('#lanWebPort').value)||45910};
+    if(state.lanWebStatusState?.supportsCurrentProject)options.mode=$('#lanWebMode').value;
+    const status=await window.electronAPI.lanWebSetSettings(options);
+    renderLanWebStatus(status);
+    await loadLanWebSettings();
+  }catch(error){setStatus(error?.message||String(error));}
+};
+const lanMode=$('#lanWebMode');
+if(lanMode)lanMode.onchange=()=>{
+  const project=$('#lanWebMode').value==='project',noKey=$('#lanWebNoKey');
+  if(project)noKey.checked=false;
+  noKey.disabled=project;
 };
 $('#lanWebEnabled').onchange=()=>{};
 const stepLanWebPort=delta=>{
@@ -172,8 +178,21 @@ $('#lanWebStopBtn').onclick=async()=>{
   renderLanWebStatus(status);
 };
 $('#lanWebOpenBtn').onclick=async()=>{
-  await window.electronAPI.lanWebOpen?.();
-  renderLanWebStatus(await window.electronAPI.lanWebGetStatus());
+  try{
+    await window.electronAPI.lanWebOpen?.();
+    renderLanWebStatus(await window.electronAPI.lanWebGetStatus());
+  }catch(error){setStatus(error?.message||String(error));}
+};
+const shareCurrent=$('#lanWebSharePublicTablesBtn'),stopCurrent=$('#lanWebStopCurrentBtn');
+if(shareCurrent)shareCurrent.onclick=async()=>{
+  shareCurrent.disabled=true;
+  try{const status=await window.electronAPI.lanWebSharePublicTables?.();if(status)renderLanWebStatus(status);}
+  catch(error){setStatus(error?.message||String(error));}
+  finally{shareCurrent.disabled=false;}
+};
+if(stopCurrent)stopCurrent.onclick=async()=>{
+  try{const status=await window.electronAPI.lanWebStopCurrent?.();if(status)renderLanWebStatus(status);}
+  catch(error){setStatus(error?.message||String(error));}
 };
 $('#lanWebNewKeyBtn').onclick=async()=>{
   renderLanWebStatus(await window.electronAPI.lanWebRegenerateKey());

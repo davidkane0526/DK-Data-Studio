@@ -1,6 +1,8 @@
 module.exports = {
   "test": [
     { "file": "tests/test-initial-main-window-options.js", "args": [] },
+    { "file": "tests/electron-lan-project-follower.test.cjs", "args": [] },
+    { "file": "tests/lan-owner-projection.test.cjs", "args": [] },
     { "file": "tests/data-folder-grants.test.cjs", "args": [] },
     { "file": "tests/confirm-window.test.cjs", "args": [] },
     { "file": "tests/folder-io-runtime.test.cjs", "args": [] },
@@ -2370,6 +2372,8 @@ module.exports = {
   ],
   "check": [
     { "file": "tests/test-initial-main-window-options.js", "args": [] },
+    { "file": "tests/electron-lan-project-follower.test.cjs", "args": [] },
+    { "file": "tests/lan-owner-projection.test.cjs", "args": [] },
     { "file": "tests/data-folder-grants.test.cjs", "args": [] },
     { "file": "tests/confirm-window.test.cjs", "args": [] },
     { "file": "tests/folder-io-runtime.test.cjs", "args": [] },

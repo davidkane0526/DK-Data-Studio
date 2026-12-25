@@ -19,6 +19,14 @@
       "path": "src/app/modules/project-tabs-history.js"
     },
     {
+      "id": "app/lan-owner-projection",
+      "path": "src/app/modules/lan-owner-projection.js"
+    },
+    {
+      "id": "app/electron-lan-project-owner",
+      "path": "src/app/modules/electron-lan-project-owner.js"
+    },
+    {
       "id": "app/import-stream-runtime",
       "path": "src/app/modules/import-stream-runtime.js"
     },

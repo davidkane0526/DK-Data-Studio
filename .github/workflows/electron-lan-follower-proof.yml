@@ -1,0 +1,43 @@
+name: Electron local current-project follower proof (unpublished)
+on:
+  push:
+    branches: ['feat/electron-lan-*', main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  actual-owner:
+    if: github.repository == 'davidkane0526/DK-Data-Studio' && (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[electron-lan-follower-proof]'))
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-audit --no-fund --no-package-lock
+      - run: npm run runtime:build
+      - run: node --test tests/electron-lan-project-follower.test.cjs tests/lan-owner-projection.test.cjs
+      - name: Actual Electron main owner and separate paired browser
+        shell: pwsh
+        run: |
+          if ($env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted') { throw 'Disposable Windows runner only.' }
+          Remove-Item Env:ELECTRON_OVERRIDE_DIST_PATH -ErrorAction SilentlyContinue
+          $expected = (& node -p "require('electron/package.json').version").Trim()
+          $version = @(& .\node_modules\.bin\electron.cmd --version)
+          if ($LASTEXITCODE -ne 0 -or -not ($version -contains "v$expected")) { throw 'Exact installed Electron runtime unavailable.' }
+          $electron = (& node -p "require('electron')").Trim()
+          $out = [IO.Path]::GetTempFileName()
+          $err = [IO.Path]::GetTempFileName()
+          try {
+            $p = Start-Process -FilePath $electron -ArgumentList @('tests/fixtures/electron-lan-project-proof-main.cjs') -PassThru -Wait -RedirectStandardOutput $out -RedirectStandardError $err
+            $lines = @(Get-Content -LiteralPath $out)
+            $lines | Write-Host
+            Get-Content -LiteralPath $err | Write-Host
+            $proof = @($lines | Where-Object { $_.StartsWith('ELECTRON LAN CURRENT PROJECT PROOF PASS:', [StringComparison]::Ordinal) })
+            if ($p.ExitCode -ne 0 -or $proof.Count -ne 1) { throw 'Actual Electron current-project proof failed.' }
+          } finally {
+            Remove-Item -LiteralPath $out,$err -Force
+          }

@@ -266,8 +266,15 @@ function renderLanWebStatus(status){
   }
 
   $('#lanWebStopBtn').disabled=!running;
-  $('#lanWebOpenBtn').classList.toggle('hidden',!localOnly);
+  $('#lanWebOpenBtn').classList.toggle('hidden',!localOnly&&status.canOpenBrowser!==true);
   $('#lanWebOpenBtn').disabled=!running;
+  $('#lanWebSharePublicTablesBtn')?.classList.toggle('hidden',!status.canSharePublicProjectTables||!!status.sharingCurrentProject);
+  $('#lanWebStopCurrentBtn')?.classList.toggle('hidden',!status.sharingCurrentProject);
+  const hint=$('#lanWebCurrentProjectHint');
+  if(hint){
+    hint.textContent=status.mode==='project'?'需先在本机浏览器完成配对。':'跟随桌面工程，请选择本机当前工程模式。';
+    hint.classList.toggle('hidden',!status.supportsCurrentProject||!!status.sharingCurrentProject);
+  }
   $('#lanWebNewKeyBtn').disabled=!!status.noKey||!running;
   $('#lanWebApplyBtn').textContent=running?'应用并刷新':'应用并启动';
   window.DKDSPlugins?.events?.emit?.('lanweb:status',status);
@@ -281,6 +288,11 @@ async function loadLanWebSettings(){
   $('#lanWebEnabled').checked=!!s.enabled;
   $('#lanWebNoKey').checked=!!s.noKey;
   $('#lanWebPort').value=Number(s.port)||45910;
+  const mode=$('#lanWebMode'),row=$('#lanWebModeRow');
+  if(mode&&row){
+    row.classList.toggle('hidden',!s.supportsCurrentProject);
+    if(s.supportsCurrentProject){mode.value=s.mode==='project'?'project':'independent';$('#lanWebNoKey').disabled=mode.value==='project';}
+  }
 }
 
 async function initializeLanWebUi(){
