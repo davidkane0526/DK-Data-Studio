@@ -344,6 +344,29 @@ jobs:
             Remove-Item -LiteralPath $pfx -Force -ErrorAction SilentlyContinue
           }
 
+      # The outer signer changes Setup bytes after electron-builder emitted
+      # latest.yml and the differential blockmap. Regenerate from the exact
+      # final signed immutable file before any LAN artifact can be published.
+      - name: Refresh final signed Setup LAN feed metadata and blockmap
+        if: github.event_name == 'push' && github.ref == 'refs/heads/dev'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          foreach ($name in @('WINDOWS_SIGNING_PFX','WINDOWS_SIGNING_PASSWORD','CSC_LINK','CSC_KEY_PASSWORD','WIN_CSC_LINK','WIN_CSC_KEY_PASSWORD','CSC_KEY_LINK')) {
+            if ([Environment]::GetEnvironmentVariable($name)) { throw 'Signing credentials cannot reach feed generation.' }
+          }
+          $tools=Join-Path $env:RUNNER_TEMP ('dkds-final-feed-'+[Guid]::NewGuid().ToString('N'))
+          New-Item -ItemType Directory -Path $tools | Out-Null
+          $env:DKDS_FINAL_FEED_TOOL_ROOT=$tools
+          try {
+            npm.cmd install --prefix $tools --no-save --no-package-lock --no-audit --no-fund app-builder-lib@26.15.7
+            node tools/windows/refresh-signed-lan-feed.cjs
+          } finally {
+            Remove-Item Env:DKDS_FINAL_FEED_TOOL_ROOT -ErrorAction SilentlyContinue
+            Remove-Item -LiteralPath $tools -Recurse -Force -ErrorAction SilentlyContinue
+          }
+
       - name: Upload standalone Portable executable
         uses: actions/upload-artifact@v7
         with:
