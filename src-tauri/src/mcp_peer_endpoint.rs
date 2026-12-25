@@ -484,3 +484,8 @@ mod tests {
         assert!(TcpStream::connect(addr).await.is_err());
     }
 }
+
+// Independent optional project transport; existing status scope/wire unchanged.
+#[cfg(feature = "paired-peer")]
+#[path = "mcp_peer_project_transport.rs"]
+pub(crate) mod project;

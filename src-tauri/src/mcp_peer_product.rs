@@ -69,15 +69,15 @@ struct Active{peer:Identity,choice:EnabledChoice,endpoint:Option<Endpoint>,cache
 impl Active{async fn stop(mut self){self.cache.invalidate();self.poll.abort();if let Some(e)=self.endpoint.take(){e.stop().await;}}}
 impl Drop for Active{fn drop(&mut self){self.cache.invalidate();self.poll.abort();self.endpoint.take();}}
 #[derive(Default)]struct State{store:Option<(PathBuf,File)>,active:Option<Active>,approval:Option<EnabledChoice>}
-pub(crate) struct Host{state:Mutex<State>,serial:tokio::sync::Mutex<()>,epoch:watch::Sender<u64>,#[cfg(feature="top-ci")] fixture_ports:Mutex<Option<[u16;2]>>}
-impl Default for Host{fn default()->Self{let(epoch,_)=watch::channel(1);Self{state:Mutex::new(State::default()),serial:tokio::sync::Mutex::new(()),epoch,#[cfg(feature="top-ci")] fixture_ports:Mutex::new(None)}}}
+pub(crate) struct Host{state:Mutex<State>,serial:tokio::sync::Mutex<()>,epoch:watch::Sender<u64>,project:project::ProjectSlots,#[cfg(feature="top-ci")] fixture_ports:Mutex<Option<[u16;2]>>}
+impl Default for Host{fn default()->Self{let(epoch,_)=watch::channel(1);Self{state:Mutex::new(State::default()),serial:tokio::sync::Mutex::new(()),epoch,project:Default::default(),#[cfg(feature="top-ci")] fixture_ports:Mutex::new(None)}}}
 impl Host{
  #[cfg(feature="top-ci")]
  pub(crate) fn fixture_selected(app:&AppHandle)->Result<bool,String>{Ok(proof_root(app)?.is_some())}
  fn epoch(&self)->u64{*self.epoch.borrow()}
  fn check(&self,app:&AppHandle,window:&WebviewWindow,owner:u64,epoch:u64)->Result<(),String>{if self.epoch()!=epoch||generation(app,window)?!=owner{return Err(deny());}Ok(())}
  fn take_active(&self)->Option<Active>{self.epoch.send_modify(|x|*x=x.wrapping_add(1));self.state.lock().ok()?.active.take()}
- pub(crate) fn invalidate(&self){self.epoch.send_modify(|x|*x=x.wrapping_add(1));let active=self.state.lock().ok().and_then(|mut s|{s.approval.take();s.active.take()});drop(active);}
+ pub(crate) fn invalidate(&self){self.project.invalidate();self.epoch.send_modify(|x|*x=x.wrapping_add(1));let active=self.state.lock().ok().and_then(|mut s|{s.approval.take();s.active.take()});drop(active);}
  fn root(app:&AppHandle)->Result<PathBuf,String>{if let Some(root)=proof_root(app)?{return Ok(root.join("host"));}Ok(app.path().app_local_data_dir().map_err(|_|deny())?.join("paired-peer"))}
  fn store(&self,root:&Path,create:bool)->Result<Option<Arc<DeviceKey>>,String>{
   let exists=match fs::symlink_metadata(root.join("mcp-device-key.dpapi")){Ok(m) if m.file_type().is_file()=>true,Ok(_)=>return Err(deny()),Err(e) if e.kind()==std::io::ErrorKind::NotFound=>false,Err(_)=>return Err(deny())};
@@ -122,11 +122,12 @@ pub(crate) async fn product_fixture(&self,app:&AppHandle,window:&WebviewWindow,a
   _=>Err(deny())
  }
 }
+ pub(crate) async fn project_command(&self,app:&AppHandle,window:&WebviewWindow,request:crate::mcp_peer_ipc::ProjectRequest)->Result<Value,String>{self.project.command(self,app,window,request).await}
  pub(crate) async fn command(&self,app:&AppHandle,window:&WebviewWindow,request:Request)->Result<Value,String>{
   let owner=generation(app,window)?;if matches!(&request,Request::Stop){if let Some(a)=self.take_active(){a.stop().await;}return self.rows(app);}let _serial=self.serial.try_lock().map_err(|_|"正在处理配对设置。")?;let epoch=self.epoch();let root=Self::root(app)?;if matches!(&request,Request::Status){return self.rows(app);}let key=self.store(&root,matches!(&request,Request::Initialize))?.ok_or("请先生成本机配对卡。")?;if matches!(&request,Request::Initialize){return self.rows(app);}let book=dpapi::load(&root,key.public_key())?;
   match request{
-   Request::Pair{card}=>{let offer=Card::parse(card.as_bytes()).map_err(|_|deny())?;if offer.user!=1||offer.stable_peer!=lan_id(offer.public_key).stable_peer{return Err(deny());}let Some(prompt)=book.plan(offer).map_err(|_|deny())? else{return self.rows(app)};let message=format!("请对照另一台电脑配对卡显示的完整指纹。\n设备：{}\n指纹：\n{}\n访问范围：仅 DKTS 连接状态。\n{}",prompt.offer.stable_peer,hex(prompt.fingerprint),prompt.replaces.map(|x|format!("替换旧指纹 {}",hex(x))).unwrap_or_default());let id=lan_id(prompt.offer.public_key);let yes=confirm(window,"确认设备配对",message).await?;self.check(app,window,owner,epoch)?;if let Some(next)=book.approve(prompt,yes).map_err(|_|deny())?{self.stop_peer(&id).await;self.check(app,window,owner,epoch)?;dpapi::commit(&root,&book,&next)?;}self.rows(app)}
-   Request::Revoke{peer,fingerprint,revision}=>{let id=selected(&book,revision,&peer,&fingerprint)?;let next=book.revoke(revision,&peer,parse_fp(&fingerprint)?).map_err(|_|deny())?;self.stop_peer(&id).await;self.check(app,window,owner,epoch)?;dpapi::commit(&root,&book,&next)?;self.rows(app)}
+   Request::Pair{card}=>{let offer=Card::parse(card.as_bytes()).map_err(|_|deny())?;if offer.user!=1||offer.stable_peer!=lan_id(offer.public_key).stable_peer{return Err(deny());}let Some(prompt)=book.plan(offer).map_err(|_|deny())? else{return self.rows(app)};let message=format!("请对照另一台电脑配对卡显示的完整指纹。\n设备：{}\n指纹：\n{}\n此步骤建立设备身份信任，状态查询范围不变；工程共享需另行确认。\n{}",prompt.offer.stable_peer,hex(prompt.fingerprint),prompt.replaces.map(|x|format!("替换旧指纹 {}",hex(x))).unwrap_or_default());let id=lan_id(prompt.offer.public_key);let yes=confirm(window,"确认设备配对",message).await?;self.check(app,window,owner,epoch)?;if let Some(next)=book.approve(prompt,yes).map_err(|_|deny())?{self.stop_peer(&id).await;self.check(app,window,owner,epoch)?;self.project.invalidate();dpapi::commit(&root,&book,&next)?;}self.rows(app)}
+   Request::Revoke{peer,fingerprint,revision}=>{let id=selected(&book,revision,&peer,&fingerprint)?;let next=book.revoke(revision,&peer,parse_fp(&fingerprint)?).map_err(|_|deny())?;self.stop_peer(&id).await;self.check(app,window,owner,epoch)?;self.project.invalidate();dpapi::commit(&root,&book,&next)?;self.rows(app)}
    Request::Start{peer,fingerprint,revision,index,address:ip,port}=>{
     let id=selected(&book,revision,&peer,&fingerprint)?;let scope=scope_for(app,index,address(&ip)?)?;
     let choice=EnabledChoice{scope,port,peer:id.clone(),fingerprint:parse_fp(&fingerprint)?,owner};
@@ -156,3 +157,7 @@ mod tests{
  #[test]fn default_host_no_listener_or_store(){let h=Host::default();let s=h.state.lock().unwrap();assert!(s.active.is_none()&&s.store.is_none()&&s.approval.is_none());}
  #[test]fn exact_choice_reuses_only_same_peer_key_route_port_owner(){let base=EnabledChoice{scope:NetScope::Loopback,port:8767,peer:lan_id([7;32]),fingerprint:[8;32],owner:9};let mut next=base.clone();assert!(base==next);next.port=8768;assert!(base!=next);next=base.clone();next.fingerprint=[9;32];assert!(base!=next);next=base.clone();next.owner=10;assert!(base!=next);let h=Host::default();h.state.lock().unwrap().approval=Some(base);h.take_active();assert!(h.state.lock().unwrap().approval.is_some());h.invalidate();assert!(h.state.lock().unwrap().approval.is_none());}
 }
+
+// Separate project consent/session authority, not the status endpoint.
+#[path="mcp_peer_project_product.rs"]
+mod project;
