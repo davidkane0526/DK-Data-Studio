@@ -32,13 +32,28 @@ try{
   await wait('ordinary manager UI',()=>window.DKDSPluginManagerUI&&window.DKDSTauriPluginStageHost?.signedPulse?.productAvailable===true);
   const beforeActivity=window.DKDSPlugins.activities.active();
   window.DKDSPluginManagerUI.open();
+  let clickStage=null;
+  window.addEventListener('dkds:status-changed',event=>{
+   if(!clickStage)return;
+   const message=String(event.detail?.message||'');
+   const step=message.startsWith('检查插件更新失败：')?'ui-failed':message==='插件已是最新版本。'?'ui-current':null;
+   if(step)void invoke('top_fixture_report',{passed:false,message:clickStage+':'+step,focusRole:'signed-pulse-product-trace'}).catch(()=>{});
+  });
   async function click(stage){
+   clickStage=stage;
    const selector='[data-plugin-id="'+id+'"] .plugin-signed-pulse-update-btn';
    // Manager renders may synchronously replace a button while an awaited
    // predicate resumes. Capture a real current geometry in the same turn,
    // after the ordinary viewport settles; never re-read a detached node.
    let clicked=null,last=null,stableSince=0;
-   const observe=event=>{const target=event.target.closest?.(selector);if(event.isTrusted&&target?.isConnected&&!target.disabled&&target===document.querySelector(selector))clicked=target;};
+   const trace=step=>invoke('top_fixture_report',{passed:false,message:stage+':'+step,focusRole:'signed-pulse-product-trace'});
+   const observe=event=>{
+    if(!event.isTrusted)return;
+    const target=event.target.closest?.(selector);
+    if(target?.isConnected&&!target.disabled&&target===document.querySelector(selector)){
+     clicked=target;void trace('trusted-click').catch(()=>{});
+    }else void trace('other-click').catch(()=>{});
+   };
    document.addEventListener('click',observe,true);
    try{
     await wait('visible stable Pulse manager action',async()=>{

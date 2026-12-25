@@ -26,7 +26,7 @@ if($Action -in @('ConfirmShare','CancelShare')){
   try{
     do{
       $dialogs=@([FollowerNativeInput]::OwnedConfirmRoots([uint32]$OwnerPid,$title,$root))
-      $shape='roots='+$dialogs.Count
+      $shape='roots='+$dialogs.Count+[FollowerNativeInput]::OwnedConfirmShape([uint32]$OwnerPid,$title,$root)
       if($dialogs.Count -gt 1){throw 'Ambiguous framework confirmation.'}
       if($dialogs.Count -eq 1){
         $dialog=$dialogs[0]

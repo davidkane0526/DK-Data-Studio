@@ -531,11 +531,44 @@ fn product_document(app:&AppHandle,window:&WebviewWindow,generation:u64)->Result
     if crate::preview_update::host_document_generation(app)!=Some(generation){return Err("Pulse update window changed".into());}
     Ok(())
 }
+// Hosted synthetic proof diagnostics only: fixed stage names, never fetched
+// content, paths, project values, signing material, or arbitrary IPC errors.
+fn pulse_product_trace(stage:&str){
+    #[cfg(feature="top-ci")]
+    if std::env::var("DKDS_TOP_QA_PHASE").as_deref()==Ok("signed-bundled-pulse-proof")
+        && std::env::var("DKDS_SIGNED_PULSE_PRODUCT").as_deref()==Ok("1")
+        && std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true")
+        && std::env::var("RUNNER_ENVIRONMENT").as_deref()==Ok("github-hosted"){println!("DKDS_PULSE_NATIVE {stage}");}
+    #[cfg(not(feature="top-ci"))]
+    let _=stage;
+}
 pub(crate) async fn product_update(app:AppHandle,window:WebviewWindow,install:Option<(String,String)>)->Result<Value,String>{
+    let is_install=install.is_some();
+    pulse_product_trace(if is_install{"install-enter"}else{"check-enter"});
+    let result=product_update_inner(app,window,install).await;
+    pulse_product_trace(match &result{
+        Ok(row) if !is_install && row["available"]==true=>"check-available",
+        Ok(_) if !is_install=>"check-current",
+        Ok(row) if row["cancelled"]==true=>"install-cancelled",
+        Ok(_)=>"install-approved",
+        Err(error)=>match error.as_str(){
+            "Pulse update window unavailable"=>"document-unavailable--error",
+            "Pulse update window changed"=>"document-changed--error",
+            "Signed Pulse channel unavailable"|"Bundled authority unavailable"=>"product-context--error",
+            "确认窗口未能打开。"=>"dialog-open--error",
+            "另一个确认窗口已经打开。"=>"dialog-busy--error",
+            _=>if is_install{"install--error"}else{"check--error"}
+        }
+    });
+    result
+}
+async fn product_update_inner(app:AppHandle,window:WebviewWindow,install:Option<(String,String)>)->Result<Value,String>{
     let generation=crate::preview_update::host_document_generation(&app).ok_or("Pulse update window unavailable")?;
     product_document(&app,&window,generation)?;
+    pulse_product_trace("document-ready");
     let authority=app.state::<Authority>();
     let (key,baseline,fixture)=authority.product_context()?;
+    pulse_product_trace(if fixture.is_some(){"fixture-context-ready"}else{"channel-context-ready"});
     if let Some((v,d))=&install {
         if version(v).is_none()||!hex(d,64){return Err("Invalid Pulse update identity".into());}
         if authority.approved_candidate(v,d)?{return Ok(serde_json::json!({"approved":true,"version":v,"sha256":d}));}
@@ -551,13 +584,16 @@ pub(crate) async fn product_update(app:AppHandle,window:WebviewWindow,install:Op
          String::from_utf8(fetch_product(&client,&format!("{}/latest.json.sig",baseline.digest),MAX_SIGNATURE).await?).map_err(|_|"Invalid Pulse signature encoding")?.trim().to_owned())
     };
     let row=verify_index(&index,&signature,&key,&baseline)?;
+    pulse_product_trace("index-verified");
     product_document(&app,&window,generation)?;
     let Some((requested,digest))=install else{return authority.product_candidate(&row);};
     if requested!=row.version||digest!=row.sha256{return Err("Pulse update changed; check again".into());}
     let bytes=if let Some(record)=fixture.as_ref(){decode(&record.archive,plugin_zip::MAX_INPUT_BYTES)?}else{fetch_product(&client,&format!("{}/Pulse-Sampler-v{}.dkplugin",baseline.digest,row.version),row.bytes).await?};
     let record=Record{index:STANDARD.encode(index),signature,archive:STANDARD.encode(bytes)};
     verify(&record,&key,&baseline)?;
+    pulse_product_trace("archive-verified");
     product_document(&app,&window,generation)?;
+    pulse_product_trace("dialog-requested");
     if !crate::confirm::ask(&window,crate::confirm::Prompt::new("更新脉冲与采样处理",format!("更新到 v{}？已保存工程数据不会修改。",row.version),"更新").row("SHA-256",&row.sha256)).await?{
         return Ok(serde_json::json!({"cancelled":true}));
     }

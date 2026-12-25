@@ -9,6 +9,18 @@
     },IntPtr.Zero);
     return found.ToArray();
   }
+  // Diagnostic counts only, limited to the exact expected title and
+  // fixture PID. Never click a different, unparented, or hidden window.
+  public static string OwnedConfirmShape(uint pid,string title,IntPtr owner){
+    int matching=0,visible=0,parented=0;
+    EnumWindows((h,_)=>{
+      if(Owned(h,pid)&&Caption(h,false)==title){
+        matching++;if(IsWindowVisible(h))visible++;if(GetWindow(h,4)==owner)parented++;
+      }
+      return true;
+    },IntPtr.Zero);
+    return ";titleMatches="+matching+";visible="+visible+";parented="+parented+";ownerEnabled="+IsWindowEnabled(owner);
+  }
   public static void ClickOwnedConfirm(IntPtr owner,IntPtr dialog,uint pid,string title,double l,double t,double w,double h){
     var old=SetThreadDpiAwarenessContext(new IntPtr(-4));
     Require(old!=IntPtr.Zero,"Physical DPI mapping unavailable.");
