@@ -1,0 +1,56 @@
+name: DKDS final signed LAN feed metadata proof (unpublished)
+on:
+  push:
+    branches: [feat/electron-signed-lan-feed-proof]
+permissions:
+  contents: read
+jobs:
+  feed-proof:
+    if: github.repository == 'davidkane0526/DK-Data-Studio' && contains(github.event.head_commit.message, '[signed-lan-feed-proof]')
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Regenerate actual prior signed Setup metadata and pinned blockmap without signing or publishing
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $PSNativeCommandUseErrorActionPreference=$true
+          if (!$IsWindows -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:GITHUB_ACTIONS -cne 'true') { throw 'Hosted Windows only.' }
+          $paths=@(& git diff --name-only HEAD^ HEAD)
+          if ((& git rev-parse HEAD^).Trim() -cne '998d64bb28305fcb6a2108d2fa605dc8a9b16617' -or $paths.Count -ne 1 -or $paths[0] -cne '.github/workflows/electron-signed-lan-feed-proof.yml') { throw 'Unexpected exact source.' }
+          foreach ($name in @('WINDOWS_SIGNING_PFX','WINDOWS_SIGNING_PASSWORD','CSC_LINK','CSC_KEY_PASSWORD','WIN_CSC_LINK','WIN_CSC_KEY_PASSWORD','CSC_KEY_LINK')) {
+            if ([Environment]::GetEnvironmentVariable($name)) { throw 'No signing credentials.' }
+          }
+          node --test tests/signed-lan-feed-refresh.test.cjs
+          $tools=Join-Path $env:RUNNER_TEMP ('dkds-final-feed-'+[Guid]::NewGuid().ToString('N'))
+          New-Item -ItemType Directory -Path $tools | Out-Null
+          npm.cmd install --prefix $tools --no-save --no-package-lock --no-audit --no-fund app-builder-lib@26.15.7
+          $env:DKDS_FINAL_FEED_TOOL_ROOT=$tools
+          $tag='dkds-windows-v3.72.102-a1306'
+          $expectedHash='5a8251a3617b9c855c429f769f3e636d287c5a71f8ba383902a2301a537ffe7a'
+          $release=Invoke-RestMethod -Uri ('https://api.github.com/repos/davidkane0526/DK-Data-Studio/releases/tags/'+$tag) -Headers @{'User-Agent'='DKDS-readonly-signed-feed-proof'}
+          if ($release.tag_name -cne $tag -or $release.draft) { throw 'Exact public release not found.' }
+          $assets=@($release.assets | Where-Object { $_.size -eq 109496944 -and $_.digest -ceq ('sha256:'+$expectedHash) })
+          if ($assets.Count -ne 1) { throw 'Exact public Setup asset not found.' }
+          $uri=[Uri]$assets[0].browser_download_url
+          if ($uri.Scheme -cne 'https' -or $uri.Host -cne 'github.com' -or !$uri.AbsolutePath.StartsWith('/davidkane0526/DK-Data-Studio/releases/download/'+$tag+'/',[StringComparison]::Ordinal)) { throw 'Unexpected public asset origin.' }
+          $stage=Join-Path $PWD 'artifact-windows'
+          if(Test-Path -LiteralPath $stage){throw 'Expected clean generated staging only.'}
+          New-Item -ItemType Directory -Path $stage | Out-Null
+          $setup=Join-Path $stage 'DK Data Studio-Setup-3.72.102.exe'
+          Invoke-WebRequest -Uri $uri -OutFile $setup
+          if ((Get-Item -LiteralPath $setup).Length -ne 109496944 -or (Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash.ToLowerInvariant() -cne $expectedHash) { throw 'Exact released bytes changed.' }
+          # Synthetic stale pre-sign feed only; actual old LAN YAML was not
+          # retained as an artifact. Exact public signed Setup is unchanged.
+          node -e "const fs=require('node:fs'),url='DK Data Studio-Setup-3.72.102.exe',old=Buffer.alloc(64,21).toString('base64');fs.writeFileSync('artifact-windows/latest.yml',JSON.stringify({version:'3.72.102',files:[{url,sha512:old,size:109496000}],path:url,sha512:old,releaseDate:'2026-12-25T00:00:00.000Z'}));fs.writeFileSync('artifact-windows/'+url+'.blockmap','stale synthetic blockmap');"
+          node scripts/refresh-signed-lan-feed.cjs
+          if ((Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash.ToLowerInvariant() -cne $expectedHash) { throw 'Final signed Setup was modified.' }
+          node -e "const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto'),zlib=require('node:zlib'),{createRequire}=require('node:module');const fromBuilder=createRequire(path.join(process.env.DKDS_FINAL_FEED_TOOL_ROOT,'node_modules','app-builder-lib','package.json'));const yaml=fromBuilder('js-yaml');const meta=yaml.load(fs.readFileSync('artifact-windows/latest.yml','utf8'));const setup='artifact-windows/'+meta.path;const hash=crypto.createHash('sha512');const input=fs.createReadStream(setup);input.on('data',b=>hash.update(b));input.on('error',()=>process.exitCode=1);input.on('end',()=>{const bytes=fs.statSync(setup).size,m=JSON.parse(zlib.gunzipSync(fs.readFileSync(setup+'.blockmap')));if(meta.sha512!==hash.digest('base64')||meta.sha512!==meta.files[0].sha512||bytes!==meta.files[0].size||m.version!=='2'||m.files[0].sizes.reduce((a,b)=>a+b,0)!==bytes||meta.releaseDate!=='2026-12-25T00:00:00.000Z')process.exitCode=1;else console.log('PASS independently verified final signed Setup SHA512, size, v2 blockmap coverage and release date');});"
+          Write-Host 'PASS exact previously signed .102 Setup, actual pinned electron-builder 26.15.7 map and refreshed generated LAN feed. No signing/publishing.'
