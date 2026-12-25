@@ -90,5 +90,6 @@ test('hosted real feed witness uses actual native HTTPS and independently binds 
  assert.match(native,/let real=std::env::var\("DKDS_SIGNED_PULSE_PUBLIC_FEED"\)[\s\S]*key!=reviewed[\s\S]*verify\(&record,&key,&baseline\)\?[\s\S]*fixture_record:\(product&&!real\)/);
  assert.match(driver,/redirect:'error'[\s\S]*dist\.unsignedFiles\(request,baseline,archive\)[\s\S]*DKDS_SIGNED_PULSE_PUBLIC_FEED:'1'/);
  assert.match(driver,/channel-context-ready/);assert.match(driver,/doesNotMatch\(run\.stdout,\/DKDS_PULSE_NATIVE fixture-context-ready/);
- assert.match(smoke,/oldWave\.time\.length!==241[\s\S]*legacySegments=JSON\.stringify[\s\S]*newWave\.time\.length!==181[\s\S]*!sameSegments/);
+ assert.match(smoke,/serialize\(\{\}, \{onlyPlugin:id,strict:true\}\)\[id\]\?\.\['pulse-sampler-tool'\][\s\S]*slice\?\.channels\?\.Vd\?\.segments/);
+ assert.match(smoke,/oldWave\.time\.length!==241[\s\S]*legacySegments=savedSegments\(\)[\s\S]*sameSegments=savedSegments\(\)===legacySegments[\s\S]*newWave\.time\.length!==181[\s\S]*!sameSegments/);
 });

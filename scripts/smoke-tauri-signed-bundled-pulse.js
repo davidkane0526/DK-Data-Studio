@@ -32,6 +32,15 @@ try{
   await wait('ordinary manager UI',()=>window.DKDSPluginManagerUI&&window.DKDSTauriPluginStageHost?.signedPulse?.productAvailable===true);
   const beforeActivity=window.DKDSPlugins.activities.active();
   let realDomain=null,legacySegments=null,proofScope=null;
+  const savedSegments=()=>{
+   // The Core serializer namespaces first by plugin ID and then by its
+   // registered slice ID. Inspect the exact persisted segment, not a view.
+   const slice=window.DKDSPlugins.project.serialize({}, {onlyPlugin:id,strict:true})[id]?.['pulse-sampler-tool'];
+   const segments=slice?.channels?.Vd?.segments;
+   if(!Array.isArray(segments)||segments.length!==1||segments[0]?.time?.length!==241||segments[0]?.voltage?.length!==241)
+      throw Error('Expected exactly one persisted legacy synthetic segment');
+   return JSON.stringify(segments);
+  };
   const cycleParams={voltageMax:4,voltageStep:.5,voltageRead:0,pulseTime:.05,readTime:.05,timeShift:0,cycle:3,ratio:1};
   if(pending.realFeed){
    // A disposable synthetic old fragment must survive exact native owner
@@ -41,7 +50,7 @@ try{
    realDomain=proofScope.domain.connect(id+'/live');
    const oldWave=await realDomain.invoke('generate',{channel:'Vd',parameters:cycleParams});
    if(oldWave.time.length!==241||oldWave.time.at(-1)!==12.05||!await realDomain.invoke('addSegment',{channel:'Vd'}))throw Error('Released baseline waveform contract changed');
-   legacySegments=JSON.stringify(window.DKDSPlugins.project.serialize({}, {onlyPlugin:id,strict:true})[id].channels.Vd.segments);
+   legacySegments=savedSegments();
   }
   window.DKDSPluginManagerUI.open();
   // Ordinary search narrows the visible manager before the physical update
@@ -118,7 +127,7 @@ try{
   if(final.digest!==pending.packageDigest||final.trialIds.length||window.DKDSPlugins.activities.active()!==beforeActivity||JSON.stringify(saved?.columns?.find(c=>c.id==='I')?.values)!=='[1,3,5]')throw Error('Automatic product update changed selected project or protected row');
   if(pending.realFeed){
    const newWave=await realDomain.invoke('generate',{channel:'Vd',parameters:cycleParams});
-   const sameSegments=JSON.stringify(window.DKDSPlugins.project.serialize({}, {onlyPlugin:id,strict:true})[id].channels.Vd.segments)===legacySegments;
+   const sameSegments=savedSegments()===legacySegments;
    if(newWave.time.length!==181||newWave.voltage.length!==181||newWave.time.at(-1)!==9.05||!sameSegments)throw Error('Real signed Pulse cycle fix or exact saved segment preservation failed');
    proofScope.dispose();
    await invoke('top_fixture_report',{passed:true,message:'PASS real Pulse manager Check, native Cancel and Update, automatic hidden owner, actual public signed 1.9.34 fixed cycle waveform and unchanged saved synthetic old segment.'});
