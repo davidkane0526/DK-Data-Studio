@@ -47,8 +47,11 @@ function pairProbe(){
  });
 }
 function instrument(runtime){
- const mount='  mountProjectTab(initialTab);';
- let result=replaceInFactory(runtime,'app/startup',mount,mount+`
+ // Startup now creates its initial tab inside the fresh-project else
+ // branch. Keep the synthetic witness inside that exact block after the
+ // real mount, never in a hot-update restore or a different tab scope.
+ const mount="  else{const initialTab=blankProjectTab('项目 1');state.projectTabs.push(initialTab);state.activeProjectTabId=initialTab.id;mountProjectTab(initialTab);}";
+ let result=replaceInFactory(runtime,'app/startup',mount,mount.slice(0,-1)+`
   if(window===window.top&&location.href===${JSON.stringify(APP_URL)}){
     initialTab.title='Disposable LAN project';
     initialTab.pluginState['com.dkts.keithley-4200']={settings:{
@@ -102,6 +105,7 @@ function instrument(runtime){
         return true;
       }
     })});
+  }
   }`);
  const load='async function loadLanWebSettings(){';
  result=replaceInFactory(result,'app/foundation',load,[
