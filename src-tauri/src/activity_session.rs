@@ -518,17 +518,21 @@ impl Session {
     // A detached window may use its manual file action only after its
     // bootstrap completed. Clipboard (which has no native chooser) is
     // restricted to bundled or verified official override code.
+    fn verified_signed_pulse_owner(&self)->bool {
+        self.signed_bundled_owner&&self.signed_bundled_digest.is_some()
+            &&self.plugin_id=="com.dkds.tools.pulse-sampler"&&self.activity_id=="pulse-sampler-tool"
+    }
     pub fn manual_io_ready(&self, signed_only:bool)->bool {
-        self.phase==Phase::Ready && self.native_io_allowed() && (!signed_only||self.observation_bundled)
+        // Independently verified, contract-compatible Pulse ZIP has the
+        // bundled tool's manual native copy capability after publication.
+        self.phase==Phase::Ready && self.native_io_allowed() &&
+            (!signed_only||self.observation_bundled||self.verified_signed_pulse_owner())
     }
 
     pub fn observation_identity(&self) -> Option<(&str,&str,&str)> {
         // A native independently verified Pulse package has exactly the same
         // read-only static observation contract as the embedded baseline.
-        // Do not broaden observation_bundled (also used for clipboard).
-        let signed_pulse=self.signed_bundled_owner&&self.signed_bundled_digest.is_some()
-            &&self.plugin_id=="com.dkds.tools.pulse-sampler"&&self.activity_id=="pulse-sampler-tool";
-        if self.phase != Phase::Ready || !self.live_permission() || !(self.observation_bundled||signed_pulse) { return None; }
+        if self.phase != Phase::Ready || !self.live_permission() || !(self.observation_bundled||self.verified_signed_pulse_owner()) { return None; }
         Some((self.tab_id.as_str(),self.observation_project.as_deref()?,self.activity_id.as_str()))
     }
 
@@ -979,7 +983,7 @@ mod tests {
         assert!(a.submit_checkpoint(1,token,FinalSnapshot{final_:false,..output(false)},false).is_err());
     }
     #[test]
-    fn verified_signed_pulse_observation_is_read_only_and_exact() {
+    fn verified_signed_pulse_observation_and_manual_copy_are_exact() {
         let mut s=sample();
         s.plugin_id="com.dkds.tools.pulse-sampler".into();
         s.activity_id="pulse-sampler-tool".into();
@@ -987,18 +991,22 @@ mod tests {
         s.observation_bundled=false;
         assert!(s.start_result(true));
         assert!(s.observation_identity().is_none());
+        assert!(!s.manual_io_ready(true));
         s.signed_bundled_owner=true;
         assert!(s.observation_identity().is_none());
+        assert!(!s.manual_io_ready(true));
         s.signed_bundled_digest=Some("a".repeat(64));
         assert_eq!(s.observation_identity(),Some(("tab-1","project","pulse-sampler-tool")));
-        assert!(!s.manual_io_ready(true));
+        assert!(s.manual_io_ready(true));
+        s.phase=Phase::Loading;assert!(!s.manual_io_ready(true));
+        s.phase=Phase::Ready;
         assert!(s.data_center_presentation_identity().is_none());
         s.activity_id="pulse".into();
-        assert!(s.observation_identity().is_none());
+        assert!(s.observation_identity().is_none());assert!(!s.manual_io_ready(true));
         s.activity_id="pulse-sampler-tool".into();s.plugin_id="external.other".into();
-        assert!(s.observation_identity().is_none());
+        assert!(s.observation_identity().is_none());assert!(!s.manual_io_ready(true));
         s.plugin_id="com.dkds.tools.pulse-sampler".into();s.retired=true;
-        assert!(s.observation_identity().is_none());
+        assert!(s.observation_identity().is_none());assert!(!s.manual_io_ready(true));
     }
     #[test]
     fn manual_io_requires_ready_and_clipboard_requires_signed_scope() {
