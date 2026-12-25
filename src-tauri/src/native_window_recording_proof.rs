@@ -163,11 +163,17 @@ fn run_owned_hwnd_wgc_30_60_comparison(width:i32,height:i32){
     let apartment=Apartment::start().unwrap();
     let mf=encoder::Mf::start().unwrap();
     let tid=unsafe{windows::Win32::System::Threading::GetCurrentThreadId()};
+    let mut both_rates_met=true;
     for fps in [30,60]{
         println!("WGC 30/60 COMPARISON: sourceDimensions={width}x{height} requestedFps={fps} tid={tid}");
-        run_owned_hwnd_wgc_to_native_mp4_size(fps,Some((&apartment,&mf)),width,height,true);
+        // A low rate still finishes/decodes/collision-checks and releases
+        // its owned resources before the next independent measurement.
+        // All other correctness failures abort, and no rate gate is lowered.
+        let met=run_owned_hwnd_wgc_to_native_mp4_size_impl(fps,Some((&apartment,&mf)),width,height,true,true);
+        both_rates_met &= met;
         assert_eq!(unsafe{windows::Win32::System::Threading::GetCurrentThreadId()},tid);
     }
+    assert!(both_rates_met,"30/60 comparison failed: at least one authentic rate below unchanged threshold");
     println!("WGC 30/60 COMPARISON PASS: dimensions={width}x{height} bothRealRateThresholdsMet=true");
 }
 #[test]
@@ -198,6 +204,9 @@ fn actual_owned_hwnd_wgc_handle_destination(){
     run_owned_hwnd_wgc_to_native_mp4_size(15,None,640,360,true);
 }
 fn run_owned_hwnd_wgc_to_native_mp4_size(fps:u32,worker:Option<(&Apartment,&encoder::Mf)>,width:i32,height:i32,handle_backed:bool){
+    assert!(run_owned_hwnd_wgc_to_native_mp4_size_impl(fps,worker,width,height,handle_backed,false));
+}
+fn run_owned_hwnd_wgc_to_native_mp4_size_impl(fps:u32,worker:Option<(&Apartment,&encoder::Mf)>,width:i32,height:i32,handle_backed:bool,defer_rate_gate:bool)->bool{
     assert!((width,height)==(640,360)||((width,height)==(1280,720)&&[30,60].contains(&fps)));
     let hd=(width,height)==(1280,720);
     let tid=unsafe{windows::Win32::System::Threading::GetCurrentThreadId()};
@@ -306,15 +315,16 @@ fn run_owned_hwnd_wgc_to_native_mp4_size(fps:u32,worker:Option<(&Apartment,&enco
     // decoded MP4 timestamps. N frames contain N-1 inter-frame intervals.
     let captured_millifps=(i64::from(accepted)-1)*frames::TICKS_PER_SECOND*1000/last_accepted;
     let decoded_millifps=(i64::from(decoded)-1)*frames::TICKS_PER_SECOND*1000/last;
-    if fps==30{
-        assert!(accepted>=130&&captured_millifps>=27_000&&decoded_millifps>=27_000,
-            "30fps proof insufficient: offers={offers} sourceSpan={source_span} captured={accepted} captureMilliFps={captured_millifps} decodedMilliFps={decoded_millifps}");
-    }
-    if fps==60{
-        // At least 90% of target on authentic WGC accepted QPC intervals
-        // AND media-decoder timestamps, never synthesized duplicate slots.
-        assert!(accepted>=260&&captured_millifps>=54_000&&decoded_millifps>=54_000,
-            "60fps experiment insufficient: offers={offers} sourceSpan={source_span} captured={accepted} captureMilliFps={captured_millifps} decodedMilliFps={decoded_millifps}");
+    // At least 90% of target on authentic WGC accepted QPC intervals AND
+    // media-decoder timestamps, never synthesized duplicate slots.
+    let rate_met=match fps{
+        30=>accepted>=130&&captured_millifps>=27_000&&decoded_millifps>=27_000,
+        60=>accepted>=260&&captured_millifps>=54_000&&decoded_millifps>=54_000,
+        _=>true,
+    };
+    if !defer_rate_gate{
+        assert!(rate_met,
+            "{fps}fps proof insufficient: offers={offers} sourceSpan={source_span} captured={accepted} captureMilliFps={captured_millifps} decodedMilliFps={decoded_millifps}");
     }
     // Native encoder collision must leave an already committed recording alone.
     phase_log("before-collision-proof");
@@ -344,6 +354,10 @@ fn run_owned_hwnd_wgc_to_native_mp4_size(fps:u32,worker:Option<(&Apartment,&enco
     }else{phase_log("session-released-worker-runtime-retained");}
     println!("WGC OWN HWND PHASE TIMING: wallMs={} polls={polls} pollUs={} reads={reads} readConvertUs={} accepted={accepted} encoderPushUs={} requestedFps={fps}",elapsed.as_millis(),poll_time.as_micros(),read_time.as_micros(),encode_time.as_micros());
     println!("WGC OWN HWND QPC COVERAGE: requestedFps={fps} sourceOffers={offers} sourceSpan100ns={source_span} acceptedSpan100ns={last_accepted} captureMilliFps={captured_millifps} decodedMilliFps={decoded_millifps}");
+    if !rate_met{
+        println!("WGC 30/60 COMPARISON RATE BELOW TARGET: requestedFps={fps} dimensions={w}x{h} captured={accepted} captureMilliFps={captured_millifps} decodedMilliFps={decoded_millifps}");
+        return false;
+    }
     if fps==60{
         println!("WINDOWS OWN HWND WGC NATIVE MP4 60FPS EXPERIMENT PASS: captured={accepted} decoded={decoded} dropped={} actualQpcDuration100ns={last} dimensions={}x{} softwareD3D={software} noAudio=true noOverwrite=true",clock.dropped,w,h);
     }else if hd{
@@ -353,6 +367,7 @@ fn run_owned_hwnd_wgc_to_native_mp4_size(fps:u32,worker:Option<(&Apartment,&enco
     }else{
         println!("WINDOWS OWN HWND WGC NATIVE MP4 30FPS PROOF PASS: captured={accepted} decoded={decoded} dropped={} actualQpcDuration100ns={last} dimensions={}x{} softwareD3D={software} noAudio=true noOverwrite=true",clock.dropped,w,h);
     }
+    true
 }
 
 // Actual actor proof: hosted UI fixture stays on this thread while the
