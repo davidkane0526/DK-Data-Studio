@@ -82,7 +82,10 @@ test('native uses fixed raw branch, no redirects, and protected workflow does no
  assert.doesNotMatch(flow,/group: dkds-tauri-preview-release/);
  assert.match(fs.readFileSync(path.join(root,'scripts/signed-pulse-distribute.cjs'),'utf8'),/branchHead\(\)!==head[\s\S]*createCommitOnBranch[\s\S]*expectedHeadOid:head/);
  assert.doesNotMatch(flow,/DKDS_TAURI_UPDATER_PRIVATE_KEY|DKTS_TAURI_UPDATER_PRIVATE_KEY|deploy-pages/);
- assert.match(fs.readFileSync(path.join(root,'src-tauri/signed-pulse-trust.json'),'utf8'),/"publicKey":null/);
+ const approvedKey=fs.readFileSync(path.join(root,'updates/bundled-pulse/signing-public-key.pub'),'utf8').trim();
+ assert.equal(sha(approvedKey),'c6752aca7c1b9726c25a31f1d39328ba51d44a5d26c74f35286d63c7edcb5ba9');
+ assert.deepEqual(JSON.parse(fs.readFileSync(path.join(root,'src-tauri/signed-pulse-trust.json'),'utf8')),{publicKey:approvedKey});
+ assert.equal(sha(baseline),'5c6a4f77b14ec7c1c6ca64d8fba554e5672aa37dd5424368fb4461773a321075');
 });
 test('hosted real feed witness uses actual native HTTPS and independently binds real waveform behavior',()=>{
  const read=p=>fs.readFileSync(path.join(root,p),'utf8');

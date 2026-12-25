@@ -1,6 +1,6 @@
 'use strict';
 // Hosted-only real public feed witness. Public key and published archive only;
-// the app still has null production trust and sees an isolated synthetic project.
+// the hosted binary uses the same reviewed key in an isolated synthetic project.
 const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict'),{createHash}=require('node:crypto'),{spawnSync}=require('node:child_process');
 const dist=require('./signed-pulse-distribute.cjs'),{createPluginPackageRuntime}=require('../desktop/main-modules/plugin-package-runtime'),{writePluginPackage}=require('../desktop/plugin-package-reader');
 if(process.platform!=='win32'||process.env.GITHUB_ACTIONS!=='true'||process.env.RUNNER_ENVIRONMENT!=='github-hosted'||!process.env.RUNNER_TEMP||process.env.DKDS_BUNDLED_REAL_FEED!=='1')throw Error('Hosted real public Pulse proof only');
@@ -22,7 +22,7 @@ async function readPublic(name,max){
   const key=fs.readFileSync(path.join(root,'updates/bundled-pulse/signing-public-key.pub'),'utf8').trim();
   const request=dist.validateRequest(JSON.parse(fs.readFileSync(path.join(root,'updates/bundled-pulse/release-request.json'),'utf8')),key);
   assert.equal(request.version,'1.9.34');assert.equal(request.baselineAppVersion,'0.1.39');
-  assert.equal(JSON.parse(fs.readFileSync(path.join(root,'src-tauri/signed-pulse-trust.json'),'utf8')).publicKey,null);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(root,'src-tauri/signed-pulse-trust.json'),'utf8')),{publicKey:key});
   const pkg=createPluginPackageRuntime({app:{getAppPath:()=>root}}).readBuiltinPluginPackage(id);
   assert.equal(pkg.manifest.version,'1.9.33');
   const baseline=writePluginPackage(pkg);assert.equal(sha(baseline),request.baselineSha256);
