@@ -199,6 +199,81 @@ where R:AsyncRead+Unpin,W:AsyncWrite+Unpin{
     let _=tokio::time::timeout(Duration::from_secs(1),writer.shutdown()).await;
 }
 
+// One in-memory adapter for the existing exact parent protocol. The OS
+// owner router may carry only these bounded projection request/reply bytes on
+// its dedicated namespace while servicing a local native consent separately.
+pub(crate) struct ParentProjectionBridge{
+    lease:ParentLease,
+    outgoing:mpsc::Receiver<Vec<u8>>,
+    incoming:mpsc::Sender<Vec<u8>>,
+    waiting:std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+impl ParentProjectionBridge{
+    pub(crate) fn open(scope:ParentScope,expiry:Instant)->Option<Self>{
+        let (inner,outer)=tokio::io::duplex(MAX_REPLY+MAX_REQUEST+8);
+        let (reader,writer)=tokio::io::split(inner);
+        let lease=ParentLease::open(reader,writer,scope,expiry)?;
+        let (outgoing,out)=mpsc::channel(1);
+        let (incoming,replies)=mpsc::channel(1);
+        let waiting=std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        tokio::spawn(bridge_projection_frames(outer,lease.clone(),outgoing,replies,waiting.clone()));
+        Some(Self{lease,outgoing:out,incoming,waiting})
+    }
+    pub(super) fn lease(&self)->ParentLease{self.lease.clone()}
+    pub(crate) fn current(&self)->bool{self.lease.current()}
+    pub(crate) async fn confirmed(&self,deadline:Instant)->bool{self.lease.confirmed(deadline).await}
+    pub(crate) async fn next_request(&mut self)->Option<Vec<u8>>{
+        if !self.current(){return None}
+        let request=self.outgoing.recv().await?;
+        self.current().then_some(request)
+    }
+    pub(crate) fn reply(&self,bytes:Vec<u8>)->bool{
+        use std::sync::atomic::Ordering;
+        if !self.current()||bytes.is_empty()||bytes.len()>MAX_REPLY||!self.waiting.swap(false,Ordering::AcqRel)||self.incoming.try_send(bytes).is_err(){
+            self.lease.stop();return false
+        }
+        true
+    }
+    pub(crate) fn stop(&self){self.lease.stop();self.waiting.store(false,std::sync::atomic::Ordering::Release)}
+}
+impl Drop for ParentProjectionBridge{fn drop(&mut self){self.stop()}}
+async fn bridge_projection_frames(stream:tokio::io::DuplexStream,lease:ParentLease,outgoing:mpsc::Sender<Vec<u8>>,mut incoming:mpsc::Receiver<Vec<u8>>,waiting:std::sync::Arc<std::sync::atomic::AtomicBool>){
+    use std::sync::atomic::Ordering;
+    let (mut reader,mut writer)=tokio::io::split(stream);
+    let mut stopped=lease.stop.subscribe();let mut retired=lease.retired();
+    loop{
+        let request=tokio::select!{biased;
+            _=stopped.wait_for(|v|*v)=>None,
+            _=retired.wait_for(|v|*v)=>None,
+            value=async{
+                let n=reader.read_u32().await.ok()? as usize;
+                if n==0||n>MAX_REQUEST{return None}
+                let mut bytes=vec![0;n];reader.read_exact(&mut bytes).await.ok()?;Some(bytes)
+            }=>value,
+        };
+        let Some(request)=request else{break};
+        if !lease.current()||waiting.swap(true,Ordering::AcqRel)||outgoing.try_send(request).is_err(){break}
+        let reply=tokio::select!{biased;
+            _=stopped.wait_for(|v|*v)=>None,
+            _=retired.wait_for(|v|*v)=>None,
+            value=incoming.recv()=>value,
+        };
+        let Some(reply)=reply else{break};
+        if !lease.current()||reply.is_empty()||reply.len()>MAX_REPLY{break}
+        let written=tokio::select!{biased;
+            _=stopped.wait_for(|v|*v)=>false,
+            _=retired.wait_for(|v|*v)=>false,
+            value=async{
+                writer.write_u32(reply.len() as u32).await?;
+                writer.write_all(&reply).await?;
+                writer.flush().await
+            }=>value.is_ok(),
+        };
+        if !written{break}
+    }
+    waiting.store(false,Ordering::Release);lease.stop();
+}
+
 #[cfg(test)]
 mod tests{
     use super::*;
@@ -225,6 +300,42 @@ mod tests{
         let mut channel=lease.retired();
         timeout(Duration::from_secs(3),channel.wait_for(|flag|*flag)).await.unwrap().unwrap();
         assert!(!lease.current());
+    }
+    #[tokio::test]
+    async fn bounded_projection_bridge_preserves_inner_schema_and_eof_retires(){
+        let mut bridge=ParentProjectionBridge::open(scope(),Instant::now()+Duration::from_secs(20)).unwrap();
+        let lease=bridge.lease();
+        let raw=timeout(Duration::from_secs(2),bridge.next_request()).await.unwrap().unwrap();
+        let first:Request=serde_json::from_slice(&raw).unwrap();assert_eq!(first.operation,Operation::Attest{});
+        assert!(bridge.reply(serde_json::to_vec(&reply(&first,ReplyKind::Attested{})).unwrap()));
+        let request=tokio::spawn({let lease=lease.clone();async move{lease.read(Projection::Index{offset:0,revision:None},deadline()).await}});
+        let data=timeout(Duration::from_secs(2),bridge.next_request()).await.unwrap().unwrap();
+        let next:Request=serde_json::from_slice(&data).unwrap();assert!(matches!(next.operation,Operation::Index{..}));
+        assert!(bridge.reply(serde_json::to_vec(&reply(&next,ReplyKind::Index{payload:value(INDEX)})).unwrap()));
+        assert!(request.await.unwrap().is_some());
+        let request=tokio::spawn({let lease=lease.clone();async move{lease.read(Projection::Index{offset:0,revision:None},deadline()).await}});
+        let data=timeout(Duration::from_secs(2),bridge.next_request()).await.unwrap().unwrap();
+        let next:Request=serde_json::from_slice(&data).unwrap();
+        // Raw extra field is not normalized away by the bridge; exact inner
+        // parser rejects it and the already opened lease retires.
+        let mut bad=serde_json::to_value(reply(&next,ReplyKind::Unavailable{})).unwrap();
+        bad["result"]["approved"]=serde_json::json!(true);
+        assert!(bridge.reply(serde_json::to_vec(&bad).unwrap()));
+        assert!(request.await.unwrap().is_none());retired(&lease).await;
+        drop(bridge);assert!(!lease.current());
+    }
+    #[tokio::test]
+    async fn bounded_projection_bridge_drop_retires_inflight_and_exact_waiter(){
+        let mut bridge=ParentProjectionBridge::open(scope(),Instant::now()+Duration::from_secs(20)).unwrap();
+        let lease=bridge.lease();
+        let raw=timeout(Duration::from_secs(2),bridge.next_request()).await.unwrap().unwrap();
+        let att:Request=serde_json::from_slice(&raw).unwrap();
+        assert!(bridge.reply(serde_json::to_vec(&reply(&att,ReplyKind::Attested{})).unwrap()));
+        let request=tokio::spawn({let lease=lease.clone();async move{lease.read(Projection::Index{offset:0,revision:None},deadline()).await}});
+        let _=timeout(Duration::from_secs(2),bridge.next_request()).await.unwrap().unwrap();
+        drop(bridge);
+        assert!(timeout(Duration::from_secs(2),request).await.unwrap().unwrap().is_none());
+        retired(&lease).await;
     }
     #[test]
     fn parent_zero_field_variants_preserve_exact_wire_and_reject_extra_fields(){
