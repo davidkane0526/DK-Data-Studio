@@ -45,9 +45,13 @@ async function exercise(options={},check){
     return {...row.idle,...options.status?.(log.checks)};
   },false);
   register(installName,()=>assert.fail('ZIP must not go through a legacy file-text command'),true);
-  const installGeneratedPluginPackage=async pkg=>{
+  const installGeneratedPluginPackage=async (pkg,{reviewNotice}={})=>{
     assert.deepEqual(pkg,target);
     assert.equal(upgrade.pendingFor(pkg),true);
+    if(window.electronAPI.isElectronApp){
+      const review=await window.electronAPI.pluginApproveGeneratedPackage({package:pkg,notice:reviewNotice});
+      if(review.canceled)return null;
+    }
     await options.installing?.(context);
     const {expectedPrevious}=await upgrade.beforeCommit(pkg,normalizePluginPackage(pkg));
     assert.deepEqual(expectedPrevious,source);
@@ -73,6 +77,12 @@ async function exercise(options={},check){
         isElectronApp:true,pluginInstallSupportsSnapshot:true,pluginReadPackage:readPinnedPluginPackage,
         pluginExternalList:async()=>({packages:[options.stored?.(source)??source]}),
         pluginValidateGeneratedPackage:async pkg=>({package:normalizePluginPackage(pkg),previousVersion:from,...options.plan}),
+        pluginApproveGeneratedPackage:async({package:pkg,notice})=>{
+          log.prompts++;assert.deepEqual(pkg,target);assert.equal(notice,row.notice);assert.equal(sha(writePluginPackage(pkg)),row.sha256);
+          const approved=options.confirm?await options.confirm(context):true;
+          return approved?{ok:true,token:'native-reviewed'}:{ok:true,canceled:true};
+        },
+        pluginCancelGeneratedPackage(){},
         pluginInstallGeneratedPackage(){throw Error('Must not bypass guarded plugin command');},
         pluginRestorePackage(){},...options.host
       }
@@ -131,7 +141,7 @@ test('Desktop / native-only bridge: consent, exact source and target, one-shot g
       await assert.rejects(runCommand(installName,{packageText:JSON.stringify(next),sha256:sha(JSON.stringify(next))},{source:'mcp'}),/正在进行/);
     }},async({invoke,log,plugin,upgrade})=>{
       assert.equal((await invoke()).version,version);
-      assert.deepEqual(log,{reads:1,prompts:1,installs:1,checks:4});
+      assert.deepEqual(log,{reads:1,prompts:1,installs:1,checks:host.isElectronApp===false?4:3});
       assert.equal(upgrade.action(plugin),null);
     });
   }
@@ -160,7 +170,7 @@ test('Cancel, overlap, stale source, missing capabilities, unsafe states or malf
   await reject({pin:{minimumCore:'4.0.0'}});
   for(const state of [{connection:'connected'},{run:{}},{run:undefined},{shutdownUnknown:true},{shutdownUnknown:undefined}]){
     await reject({status:()=>state});
-    await reject({status:i=>i===4?state:{}},1,1);
+    await reject({status:i=>i===3?state:{}},1,1);
   }
   await reject({response:()=>{throw TypeError('offline');}},0,1);
   await reject({response:()=>({ok:true,redirected:true})},0,1);

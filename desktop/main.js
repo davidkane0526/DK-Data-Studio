@@ -18,12 +18,15 @@ const SmbService = require('../services/smb-service');
 const { McpServer } = require('../services/mcp-server');
 const { createAppearanceRuntime } = require('./main-modules/appearance-runtime');
 const { createPluginPackageRuntime } = require('./main-modules/plugin-package-runtime');
+const {wire:wireGeneratedPluginApproval}=require('./main-modules/generated-plugin-approval');
+const {create:createActivationRollback,sameOwner}=require('./main-modules/plugin-activation-rollback');
 const { createPackagedExpiryRuntime } = require('./main-modules/packaged-expiry');
 const { createAgentRuntime } = require('./main-modules/agent-runtime');
 const { installTcpIpc } = require('./main-modules/tcp-ipc');
 const { createAuxiliaryWindowRuntime } = require('./main-modules/auxiliary-window-runtime');
 const { createVisualClosureRuntime } = require('./main-modules/visual-closure-runtime');
 const { createNativeDialogBroker } = require('./main-modules/native-dialog-broker');
+const { createConfirmWindow }=require('./main-modules/confirm-window');
 const { createNativeSaveRuntime } = require('./main-modules/native-save-runtime');
 const { createSdkExportRuntime } = require('./main-modules/sdk-export-runtime');
 const { createPluginAuthoringRuntime } = require('./main-modules/plugin-authoring-runtime');
@@ -115,11 +118,14 @@ const pluginHotRuntime=pluginHotModule.create({
   planFor:pluginInstallPlan,commit:commitPluginInstall,
   hasWindow:id=>[...auxiliaryBootstrap.values()].some(row=>row.pluginWindow?.pluginId===id)
 });
+const activationRollback=createActivationRollback({identify:identifyPluginDocument,lookup:id=>installedExternalPluginPackages().find(pkg=>pkg.manifest.id===id),
+  restore:(id,pkg)=>{const result=restoreInstalledPackage(id,pkg);return result.package?{...result,package:pluginHotModule.exposed(result.package)}:result;},encode:writePluginPackage});
 const visualClosureRuntime=createVisualClosureRuntime({app,appRoot:APP_ROOT,diagnosticsDirectory});
 const nativeDialogBroker=createNativeDialogBroker({BrowserWindow,logger:console});
+const confirmGeneratedPlugin=createConfirmWindow({BrowserWindow,appRoot:APP_ROOT});
 const nativeSaveRuntime=createNativeSaveRuntime({session,nativeDialogBroker});
 const sdkExportRuntime=createSdkExportRuntime({app,appRoot:APP_ROOT,dialog,nativeSaveRuntime,nativeDialogBroker});
-const pluginAuthoringRuntime=createPluginAuthoringRuntime({app,appRoot:APP_ROOT,dialog,nativeSaveRuntime,nativeDialogBroker,pluginInstallPlan,commitPluginInstall});
+const pluginAuthoringRuntime=createPluginAuthoringRuntime({app,appRoot:APP_ROOT,dialog,nativeSaveRuntime,nativeDialogBroker,pluginInstallPlan,commitPluginInstall,identify:identifyPluginDocument});
 nativeSaveRuntime.installIntentTrace(ipcMain);
 
 const shutdownRuntime=createShutdownRuntime({app,
@@ -424,10 +430,12 @@ app.whenReady().then(async () => {
   installOnlineUpdateIpc({ipcMain,app,getProjectFileSafety});
   ipcMain.handle('update:getStatus', async () => lanUpdater?.getStatus() || null);
   ipcMain.handle('update:getSettings', async () => lanUpdater?.getSettings() || null);
-  ipcMain.handle('update:setSettings', async (_event, settings) => lanUpdater?.setSettings(settings) || null);
-  ipcMain.handle('update:checkNow', async () => lanUpdater?.checkNow() || null);
-  ipcMain.handle('update:downloadNow', async () => lanUpdater?.downloadNow() || false);
-  ipcMain.handle('update:installNow', async () => {
+  const localUpdate=event=>{if(!identifyPluginDocument(event))throw Error('Update requires the current main document.');};
+  ipcMain.handle('update:setSettings', async (event, settings) => {localUpdate(event);return lanUpdater?.setSettings(settings) || null;});
+  ipcMain.handle('update:checkNow', async event => {localUpdate(event);return lanUpdater?.checkNow() || null;});
+  ipcMain.handle('update:downloadNow', async event => {localUpdate(event);return lanUpdater?.downloadNow() || false;});
+  ipcMain.handle('update:installNow', async event => {
+    localUpdate(event);
     const safety=getProjectFileSafety();
     safety.prepareForQuit('explicit-update-install');
     const installRoot=path.dirname(process.execPath);
@@ -447,27 +455,30 @@ app.whenReady().then(async () => {
   ipcMain.handle('plugins:selectPackage', async event => {
     sweepPendingPluginInstalls();let manifest=null;const hotOwner=identifyPluginDocument(event);
     try{
-      const result=await dialog.showOpenDialog({title:'选择 DK Data Studio 插件',properties:['openFile'],filters:[{name:'DK Data Studio Plugin (ZIP)',extensions:['dkplugin','zip']}]});
+      if(!hotOwner)throw Error('Plugin selection requires the current main document.');
+      const result=await dialog.showOpenDialog(BrowserWindow.fromWebContents(event.sender),{title:'选择 DK Data Studio 插件',properties:['openFile'],filters:[{name:'DK Data Studio Plugin (ZIP)',extensions:['dkplugin','zip']}]});
       if(result.canceled||!result.filePaths.length)return {ok:true,canceled:true};
+      if(!sameOwner(hotOwner,identifyPluginDocument(event)))throw Error('Plugin selection document changed.');
       const raw=readPluginPackageFile(result.filePaths[0]);manifest=raw?.manifest||null;const plan=pluginInstallPlan(raw);manifest=plan.manifest;
       const token=crypto.randomUUID();pendingPluginInstalls.set(token,{...plan,hotOwner,createdAt:Date.now()});
       return {ok:true,canceled:false,token,manifest,exists:plan.exists,installationKind:plan.installationKind,requiresRestart:plan.requiresRestart,previousVersion:plan.previousVersion,bundledVersion:plan.bundledVersion};
     }catch(err){return {ok:false,error:installPlanError(err,manifest)};}
   });
-  ipcMain.handle('plugins:cancelInstall', async (_event, token) => {pendingPluginInstalls.delete(String(token||''));return true;});
+  ipcMain.handle('plugins:cancelInstall', (event, token) => {
+    const key=String(token||''),pending=pendingPluginInstalls.get(key);
+    return sameOwner(pending?.hotOwner,identifyPluginDocument(event))&&pendingPluginInstalls.delete(key);
+  });
   ipcMain.handle('plugins:installPackage', async (event, token) => {
     sweepPendingPluginInstalls();const key=String(token||''),pending=pendingPluginInstalls.get(key);
-    if(!pending)return {ok:false,error:pluginInstallErrorPayload('安装会话已失效，请重新选择插件包。',{code:'PLUGIN_INSTALL_SESSION_EXPIRED',title:'安装会话已失效'})};
+    if(!pending||!sameOwner(pending.hotOwner,identifyPluginDocument(event)))return {ok:false,error:pluginInstallErrorPayload('安装会话已失效，请重新选择插件包。',{code:'PLUGIN_INSTALL_SESSION_EXPIRED',title:'安装会话已失效'})};
     pendingPluginInstalls.delete(key);const manifest=pending.pkg.manifest;
     try{
       const plan=pluginInstallPlan(pending.pkg);
       if(plan.installationKind==='external'&&plan.previousPackage&&pluginHotModule.requestsStage(plan.previousPackage.manifest,plan.manifest)){
-        const owner=identifyPluginDocument(event);
-        if(!owner||owner.owner!==pending.hotOwner?.owner||owner.document!==pending.hotOwner?.document)throw Error('Plugin selection document changed.');
         const staged=pluginHotRuntime.stage(event,plan,pending);
         if(staged)return staged;
       }
-      const installed=commitPluginInstall(plan,{confirmedPlan:pending});return {ok:true,package:plan.installationKind==='external'?pluginHotModule.exposed(installed):installed,installationKind:plan.installationKind,requiresRestart:plan.requiresRestart};
+      const installed=commitPluginInstall(plan,{confirmedPlan:pending});return {ok:true,package:plan.installationKind==='external'?activationRollback.attach(event,pluginHotModule.exposed(installed)):installed,installationKind:plan.installationKind,requiresRestart:plan.requiresRestart};
     }
     catch(err){
       return {ok:false,error:installPlanError(err,manifest,'PLUGIN_INSTALL_FAILED','插件安装失败')};
@@ -477,13 +488,13 @@ app.whenReady().then(async () => {
     let manifest=null;try{const serialized=JSON.stringify(raw||{});if(Buffer.byteLength(serialized,'utf8')>10*1024*1024)return {ok:false,error:pluginInstallErrorPayload('插件包超过 10 MB 限制。',{code:'PLUGIN_PACKAGE_TOO_LARGE',title:'插件包过大'})};manifest=raw?.manifest||null;const plan=pluginInstallPlan(raw);manifest=plan.manifest;return {ok:true,package:plan.pkg,manifest,installationKind:plan.installationKind,requiresRestart:plan.requiresRestart,previousVersion:plan.previousVersion,bundledVersion:plan.bundledVersion};}
     catch(err){return {ok:false,error:installPlanError(err,manifest,'PLUGIN_PACKAGE_INVALID','生成插件包无效')};}
   });
-  ipcMain.handle('plugins:installGeneratedPackage', async (_event, payload={}) => {
-    let manifest=null;try{const raw=payload?.package||payload,serialized=JSON.stringify(raw||{});if(Buffer.byteLength(serialized,'utf8')>10*1024*1024)throw new Error('插件包超过 10 MB 限制。');manifest=raw?.manifest||null;const plan=pluginInstallPlan(raw);manifest=plan.manifest;const installed=commitPluginInstall(plan,{generatedBy:String(payload?.source||'studio-kernel'),expectedPrevious:payload?.expectedPrevious});return {ok:true,package:plan.installationKind==='external'?pluginHotModule.exposed(installed):installed,installationKind:plan.installationKind,requiresRestart:plan.requiresRestart};}
-    catch(err){return {ok:false,error:installPlanError(err,manifest,'PLUGIN_GENERATED_INSTALL_FAILED','生成插件安装失败')};}
-  });
+  wireGeneratedPluginApproval({ipcMain,identify:identifyPluginDocument,planFor:pluginInstallPlan,commit:commitPluginInstall,
+    encode:writePluginPackage,confirm:confirmGeneratedPlugin,nativeDialogBroker,installPlanError,exposed:(pkg,event)=>activationRollback.attach(event,pluginHotModule.exposed(pkg))});
   ipcMain.handle('plugins:algorithmCatalog', async (_event, ref) => algorithmPackageCatalog(ref||{}));
-  ipcMain.handle('plugins:restorePackage', async (_event, payload) => restoreInstalledPackage(String(payload?.id||payload?.package?.manifest?.id||''),payload?.package||null));
-  ipcMain.handle('plugins:uninstall', async (_event, id) => {
+  ipcMain.handle('plugins:restorePackage', (event,payload)=>activationRollback.rollback(event,payload));
+  ipcMain.handle('plugins:finishInstallRollback', (event,token)=>activationRollback.finish(event,token));
+  ipcMain.handle('plugins:uninstall', async (event, id) => {
+    if(!identifyPluginDocument(event))throw Error('Plugin uninstall requires the current main document.');
     const pluginId=String(id||'');if(!validPluginId(pluginId))throw new Error('无效的插件 ID。');
     return restoreInstalledPackage(pluginId,null);
   });

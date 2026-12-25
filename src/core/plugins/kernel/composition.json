@@ -148,6 +148,14 @@
       "path": "src/core/plugins/kernel/modules/main-hot-update-registry.js"
     },
     {
+      "id": "kernel/package-generated-client",
+      "path": "src/core/plugins/kernel/modules/package-generated-client.js"
+    },
+    {
+      "id": "kernel/package-activation-recovery",
+      "path": "src/core/plugins/kernel/modules/package-activation-recovery.js"
+    },
+    {
       "id": "kernel/package-runtime",
       "path": "src/core/plugins/kernel/modules/package-runtime.js"
     },

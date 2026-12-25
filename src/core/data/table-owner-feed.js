@@ -4,7 +4,7 @@
   // the single canonical Store's backing map and revisions; it never owns
   // measurement data or exposes those backing structures to readers.
   function createTableOwnerFeed({map,artifactRevisions,createColumnRangeSnapshot}){
-    const tableLifetimes=new Map(),tableOrigins=new Map();
+    const tableLifetimes=new Map(),tableOrigins=new Map(),protectedAcquisitions=new Set();
     // Private owner feed: only store commit IDs/stamps. Do not use onChange
     // here, which materializes all array values, metadata and opaque journals.
     const tableCommitListeners=new Set(),tableCommits=new Map();
@@ -46,7 +46,14 @@
     function edited(previous,next,stamp){
       tableCatalogChanged(previous,next,stamp);noteTableCommit(previous,next,stamp);
     }
+    // Restriction only: canonical historical acquisition IDs survive project round trips.
+    function protect(a,origin){
+      const m=a.metadata||{},acq=m.acquisition||{};
+      if(!committedTable(a)||m.synthetic===true||typeof a.id!=='string'||!a.id.startsWith('dkts:kxci:'))return;
+      if(origin==='dkts-kxci-publish'||(a.semanticType==='science.transport.iv'&&m.instrument==='KI4200A'&&m.rawInstrumentResponse===true&&acq.provenance==='source'&&typeof acq.runId==='string'&&acq.runId!==''&&a.id==='dkts:kxci:'+acq.runId&&m.dktsRun?.provenance==='kxci-native-acquisition'))protectedAcquisitions.add(a.id);
+    }
     function committed(previous,next,stamp,origin){
+      protect(next,origin);
       if(committedTable(next)){
         tableLifetimes.set(next.id,stamp);
         tableOrigins.set(next.id,origin==='dkts-kxci-publish'?'dkts-kxci-publish':null);
@@ -57,10 +64,11 @@
     }
     function removed(previous,stamp){
       const id=String(previous?.id||'');
-      tableLifetimes.delete(id);tableOrigins.delete(id);
+      tableLifetimes.delete(id);tableOrigins.delete(id);protectedAcquisitions.delete(id);
       edited(previous,null,stamp);
     }
     const api=Object.freeze({
+      hasProtectedAcquisition(id){return id===undefined?protectedAcquisitions.size>0:protectedAcquisitions.has(String(id));},
       // Detached headers only: do not materialize values or clone opaque
       // raw journals, plugin metadata or lineage when indexing numeric tables.
       listReadOnlyTableHeaders({id=null,limit=513}={}){
@@ -147,7 +155,7 @@
         return range.owner.artifactId===id&&range.owner.columnId===columnId&&range.artifactRevision===revision?range:null;
       },
     });
-    return Object.freeze({api,committed,edited,removed});
+    return Object.freeze({api,committed,edited,removed,protect});
   }
   if(typeof module==='object'&&module.exports)module.exports=Object.freeze({createTableOwnerFeed});
   if(typeof window==='object')Object.defineProperty(window,'DKDSDataTableOwnerFactory',{value:createTableOwnerFeed,writable:false,configurable:false});

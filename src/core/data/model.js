@@ -537,7 +537,7 @@
         commitArtifact(hydrated,previous,existed?'upsert':'add');return hydrated.id;
       },
       upsert(artifact){const hydrated=rehydrateArtifact(artifact);const v=validateArtifact(hydrated);if(!v.ok)throw new Error(v.errors.join(' '));const previous=map.get(hydrated.id);commitArtifact(hydrated,previous,'upsert');return hydrated.id;},
-      publish(artifact,{dedupe=true}={},origin=null){const hydrated=rehydrateArtifact(artifact);const v=validateArtifact(hydrated);if(!v.ok)throw new Error(v.errors.join(' '));const previous=map.get(hydrated.id);if(dedupe&&previous&&fingerprintArtifact(previous)===fingerprintArtifact(hydrated))return {id:hydrated.id,changed:false,artifact:materializeStoreArtifact(previous)};commitArtifact(hydrated,previous,previous?'upsert':'add',{published:true},null,origin);return {id:hydrated.id,changed:true,artifact:materializeStoreArtifact(hydrated)};},
+      publish(artifact,{dedupe=true}={},origin=null){const hydrated=rehydrateArtifact(artifact);const v=validateArtifact(hydrated);if(!v.ok)throw new Error(v.errors.join(' '));const previous=map.get(hydrated.id);if(dedupe&&previous&&fingerprintArtifact(previous)===fingerprintArtifact(hydrated)){ownerTables?.protect(hydrated,origin);return {id:hydrated.id,changed:false,artifact:materializeStoreArtifact(previous)};}commitArtifact(hydrated,previous,previous?'upsert':'add',{published:true},null,origin);return {id:hydrated.id,changed:true,artifact:materializeStoreArtifact(hydrated)};},
       batch(fn){const done=begin();try{return fn?.(api);}finally{done();}},
       get(id){const a=map.get(String(id));return a?materializeStoreArtifact(a):null;},
       has(id){return map.has(String(id));},

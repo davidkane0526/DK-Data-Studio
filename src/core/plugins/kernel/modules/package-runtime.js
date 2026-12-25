@@ -14,6 +14,8 @@ const {pluginHostView,resetPluginHostView}=require('./host-facade');
 const {addStyle}=require('./pages/panels');
 const {warmBundledScriptWindow}=require('./bundled-script-preload');
 const {loadInlinePluginScript,pluginInstallRendererError}=require('./package-script-helpers');
+const {installGenerated}=require('./package-generated-client');
+const {recoverActivation,finishActivation}=require('./package-activation-recovery');
 const upgrades=require('./package-upgrade').create({active,externalPackages,commandGet,runCommand,reserveUiCommand,validateGeneratedPluginPackage,installGeneratedPluginPackage});
 const overrides=require('./override-startup').create({loadOverridePackage,loadBundledRow});
 
@@ -367,10 +369,21 @@ purgeRetiredPluginPreferences();
       if(isDefinitionEnabled(definition)){await activateDefinition(definition,{restoreCurrentProject:true});if(!active.has(id))throw new Error(disabled.get(id)||`Plugin ${id} failed to activate.`);}
       chooseFallbackActivity();eventEmit('plugin:manager-changed',{plugins:listPluginStates()});
       state.host?.setStatus?.(`${statusPrefix} ${definition.manifest.name||id} v${definition.manifest.version||'?'}`);
-      return pluginStateRow(definition);
+      const result=pluginStateRow(definition);finishActivation(window.electronAPI,pkg);return result;
     }catch(err){
       let rollbackError=null;
-      try{removeDefinition(id);externalPackages.delete(id);disabled.delete(id);if(oldPackage){await window.electronAPI?.pluginRestorePackage?.({id,package:oldPackage});const restored=await loadExternalPackage(oldPackage);if(oldPreference===undefined)clearPreference(id);else setPreference(id,oldPreference);const shouldEnable=oldEnabled===null?isDefinitionEnabled(restored):oldEnabled;if(shouldEnable)await activateDefinition(restored,{restoreCurrentProject:true});}else{await window.electronAPI?.pluginRestorePackage?.({id,package:null});clearPreference(id);}chooseFallbackActivity();eventEmit('plugin:manager-changed',{plugins:listPluginStates()});}
+      try{
+        removeDefinition(id);externalPackages.delete(id);disabled.delete(id);
+        const recovered=await recoverActivation(window.electronAPI,pkg,id,oldPackage);
+        if(recovered.package){
+          const restored=await loadExternalPackage(recovered.package);
+          if(oldPreference===undefined)clearPreference(id);else setPreference(id,oldPreference);
+          const shouldEnable=oldEnabled===null?isDefinitionEnabled(restored):oldEnabled;
+          if(shouldEnable)await activateDefinition(restored,{restoreCurrentProject:true});
+        }else if(recovered.restored||oldPreference===undefined)clearPreference(id);
+        else setPreference(id,oldPreference);
+        chooseFallbackActivity();eventEmit('plugin:manager-changed',{plugins:listPluginStates()});
+      }
       catch(rollbackFailure){rollbackError=rollbackFailure;console.error('[DKDS external plugin rollback]',rollbackFailure);externalLoadErrors.push({file:id,error:`安装失败且回滚失败：${rollbackFailure.message}`});}
       if(rollbackError){const combined=new Error(`${err?.message||err}；自动回滚失败：${rollbackError?.message||rollbackError}`);combined.dkdsDialog={tone:'error',title:'插件加载失败且自动回滚失败',message:`插件 ${id} 未能完成加载，且宿主无法自动恢复安装前状态。`,meta:[{label:'插件 ID',value:id}],detail:`加载错误：${err?.stack||err}
 
@@ -436,20 +449,9 @@ purgeRetiredPluginPreferences();
     if(!result?.ok)throw pluginInstallRendererError(result?.error,'生成插件包校验失败。');
     return result;
   }
-  async function installGeneratedPluginPackage(pkg,{enable=true}={}){
-    if(!window.electronAPI?.pluginInstallGeneratedPackage)throw new Error('当前运行环境不支持安装生成插件。');
-    const validated=await validateGeneratedPluginPackage(pkg);
-    return runInstall((validated.package||pkg)?.manifest?.id,null,async()=>{
-      assertHotUnlocked((validated.package||pkg)?.manifest?.id);
-      const guard=upgrades.pendingFor(pkg)?await upgrades.beforeCommit(pkg,validated.package||pkg):{};
-      const committed=await window.electronAPI.pluginInstallGeneratedPackage({package:validated.package||pkg,source:'studio-kernel',...guard});
-      if(!committed?.ok)throw pluginInstallRendererError(committed?.error,'生成插件安装失败。');
-      const installedPackage=committed.package;
-      if(committed.requiresRestart||installedPackage?.requiresRestart||committed.installationKind==='override'||installedPackage?.installationKind==='override')return stagedOverrideState(installedPackage,'内置插件生成更新已安装');
-      const installedState=await replaceExternalPluginPackage(installedPackage,{statusPrefix:'已安装生成插件'});
-      if(enable===false&&installedState?.id)await setPluginEnabled(installedState.id,false);
-      return installedState;
-    });
+  function installGeneratedPluginPackage(pkg,options){
+    return installGenerated({host:window.electronAPI,validateGeneratedPluginPackage,runInstall,assertHotUnlocked,
+      upgrades,stagedOverrideState,replaceExternalPluginPackage,setPluginEnabled},pkg,options);
   }
 
   async function uninstallExternalPlugin(id){

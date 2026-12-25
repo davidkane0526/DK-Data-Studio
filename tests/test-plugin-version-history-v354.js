@@ -57,27 +57,44 @@ function setup(t, bundled = false) {
   const handlers = {};
   const ipcMain = { handle: (name, fn) => { handlers[name] = fn; } };
   // Register the shipped Desktop handlers with only a temporary picker/profile.
-  const source = main.slice(main.indexOf('  const installPlanError='), main.indexOf("  ipcMain.handle('plugins:algorithmCatalog'"));
+  const source = main.slice(main.indexOf('  const installPlanError='), main.indexOf("  ipcMain.handle('plugins:exportPackage'"));
   // Non-hot data fixtures preserve the existing ordinary install/activation rollback contract.
   // Ordinary extension hot-stage and CAS are covered by electron-plugin-hot-transaction.
   const pluginHotModule=require('../desktop/main-modules/plugin-hot-runtime');
-  vm.runInNewContext(source, { ...host, ipcMain, readPluginPackageFile, crypto, Buffer,
-    identifyPluginDocument:()=>({owner:'fixture',document:'fixture'}),pluginHotModule,
+  const {EventEmitter}=require('node:events');
+  const owner=new EventEmitter();owner.isDestroyed=()=>false;owner.mainFrame={url:'file:///fixture/src/index.html'};
+  const ownerEvent={sender:owner,senderFrame:owner.mainFrame},foreignEvent={sender:{},senderFrame:{url:owner.mainFrame.url}};
+  const identifyPluginDocument=pluginHotModule.createOwnerIdentity({primary:()=>({webContents:owner}),expectedUrl:owner.mainFrame.url,revoke:()=>{}});
+  const {create,sameOwner}=require('../desktop/main-modules/plugin-activation-rollback');
+  const writePluginPackage=require('../desktop/plugin-package-reader').writePluginPackage;
+  const activationRollback=create({identify:identifyPluginDocument,lookup:id=>host.installedExternalPluginPackages().find(pkg=>pkg.manifest.id===id),
+    restore:host.restoreInstalledPackage,encode:writePluginPackage});
+  const nativeDialogBroker={run:(_event,_meta,show)=>show({webContents:owner})};
+  vm.runInNewContext(source, { ...host, ipcMain, readPluginPackageFile, crypto, Buffer,identifyPluginDocument,pluginHotModule,
+    sameOwner,activationRollback,validPluginId:require('../desktop/plugin-package').validPluginId,
+    BrowserWindow:{fromWebContents:()=>({webContents:owner})},
+    wireGeneratedPluginApproval:require('../desktop/main-modules/generated-plugin-approval').wire,
+    writePluginPackage,nativeDialogBroker,confirmGeneratedPlugin:async()=>true,
     pluginHotRuntime:{stage(){throw Error('Non-hot data plugin must not enter staged route');}},
-    dialog: { showOpenDialog: async () => ({ filePaths: [chosen] }) } });
-  const authoring = createPluginAuthoringRuntime({ ...host, app });
-  const select = async () => {
-    const picked = await handlers['plugins:selectPackage']({});
-    assert(picked.ok, picked.error?.message);
-    return () => handlers['plugins:installPackage']({}, picked.token);
+    dialog:{showOpenDialog:async()=>({filePaths:[chosen]})} });
+  const authoring=createPluginAuthoringRuntime({...host,app,identify:identifyPluginDocument,nativeDialogBroker});
+  authoring.installIpc(ipcMain);
+  const select=async()=>{
+    const picked=await handlers['plugins:selectPackage'](ownerEvent);
+    assert(picked.ok,picked.error?.message);
+    return ()=>handlers['plugins:installPackage'](ownerEvent,picked.token);
   };
-  const generated = pkg => handlers['plugins:installGeneratedPackage']({}, { package: pkg });
+  const generated=async pkg=>{
+    const reviewed=await handlers['plugins:approveGeneratedPackage'](ownerEvent,{package:pkg});
+    if(!reviewed.ok)return reviewed;
+    return handlers['plugins:installGeneratedPackage'](ownerEvent,{package:pkg,token:reviewed.token});
+  };
   const bytes = () => fs.readFileSync(target);
   const unchanged = before => {
     assert.deepStrictEqual(bytes(), before);
     assert.deepStrictEqual(fs.readdirSync(path.dirname(target)), [path.basename(target)]);
   };
-  return { host, target, candidate, authoring, select, generated, bytes, unchanged };
+  return {host,target,candidate,authoring,select,generated,bytes,unchanged,handlers,owner,ownerEvent,foreignEvent,identifyPluginDocument};
 }
 
 for (const kind of ['override', 'external', 'external-same-version']) {
@@ -132,7 +149,7 @@ for (const route of ['picker', 'generated', 'authoring']) {
 }
 
 test('ordinary replacement keeps the previous target until rename and supports activation recovery', async t => {
-  const { host, select, target, bytes } = setup(t);
+  const {host,select,target,bytes,handlers,ownerEvent}=setup(t);
   const confirm = await select();
   const before = bytes();
   const rename = fs.renameSync;
@@ -148,6 +165,39 @@ test('ordinary replacement keeps the previous target until rename and supports a
   assert(response.ok, response.error?.message);
   assert.strictEqual(replaced, 1);
   assert.strictEqual(host.currentPluginPackage(id).manifest.version, '1.2.0');
-  host.restoreInstalledPackage(id, response.package.previousPackage);
+  assert(response.package.rollbackToken);
+  assert(handlers['plugins:restorePackage'](ownerEvent,{id,rollbackToken:response.package.rollbackToken}).ok);
   assert.strictEqual(host.currentPluginPackage(id).manifest.version, '1.1.0');
+});
+
+test('foreign and old main documents cannot select, commit, restore, uninstall or use a compiler lease',async t=>{
+  const {host,target,handlers,owner,ownerEvent,foreignEvent,candidate,bytes,unchanged,authoring,identifyPluginDocument}=setup(t);
+  const before=bytes();
+  assert.equal((await handlers['plugins:selectPackage'](foreignEvent)).ok,false);
+  const picked=await handlers['plugins:selectPackage'](ownerEvent);assert(picked.ok);
+  assert.equal(await handlers['plugins:cancelInstall'](foreignEvent,picked.token),false);
+  assert.equal((await handlers['plugins:installPackage'](foreignEvent,picked.token)).ok,false);
+  assert.throws(()=>handlers['plugins:restorePackage'](foreignEvent,{id,package:candidate}),/已确认安装/);
+  assert.throws(()=>handlers['plugins:restorePackage'](ownerEvent,{id,package:candidate}),/已确认安装/);
+  await assert.rejects(handlers['plugins:uninstall'](foreignEvent,id),/current main document/);
+  assert.equal((await handlers['plugins:authoringSelectSource'](foreignEvent)).ok,false);
+  const token='fixture-compiler-session';
+  authoring.sessions.set(token,{package:candidate,createdAt:Date.now(),owner:identifyPluginDocument(ownerEvent)});
+  for(const route of ['authoringBuild','authoringSelectRoots','authoringInstall'])
+    assert.equal((await handlers['plugins:'+route](foreignEvent,{token})).ok,false);
+  unchanged(before);
+  owner.emit('did-start-navigation');
+  assert.equal((await handlers['plugins:installPackage'](ownerEvent,picked.token)).ok,false);
+  assert.equal((await handlers['plugins:authoringInstall'](ownerEvent,{token})).ok,false);
+  unchanged(before);
+  // Exact owner selection and ordinary uninstall remain local user actions.
+  const current=await handlers['plugins:selectPackage'](ownerEvent);
+  const result=await handlers['plugins:installPackage'](ownerEvent,current.token);assert(result.ok,result.error?.message);
+  const installed=bytes();assert.equal(host.currentPluginPackage(id).manifest.version,'1.2.0');
+  assert.throws(()=>handlers['plugins:restorePackage'](foreignEvent,{id,rollbackToken:result.package.rollbackToken}),/已确认安装/);
+  assert.equal(handlers['plugins:finishInstallRollback'](foreignEvent,result.package.rollbackToken),false);
+  owner.emit('did-start-navigation');
+  assert.throws(()=>handlers['plugins:restorePackage'](ownerEvent,{id,rollbackToken:result.package.rollbackToken}),/已确认安装/);
+  unchanged(installed);
+  assert((await handlers['plugins:uninstall'](ownerEvent,id)).ok);assert.equal(fs.existsSync(target),false);
 });
