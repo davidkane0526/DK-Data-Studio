@@ -654,6 +654,7 @@ fn main() {
                 }
                 if phase=="native-cooperative-route-proof" {
                     if std::env::var("DKDS_GENERATED_ROUTE_PROOF").as_deref()==Ok("1"){
+                        println!("DKDS_GENERATED_ROUTE_SCRIPT {}",if webview.label()=="main"{"main"}else{"child"});
                         webview.eval(include_str!("../../scripts/smoke-tauri-generated-route.js")).expect("launch isolated generated worker route fixture");
                         return;
                     }

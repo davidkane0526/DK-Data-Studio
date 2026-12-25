@@ -4,6 +4,7 @@
 'use strict';
 const id='generated.workflow.workflow.cooperative',activity='workflow-workflow-cooperative',main=location.pathname==='/src/index.html';
 const pageId='dkdsGeneratedPage_workflow-workflow-cooperative',resultId=id+'.workflow-result-result';
+let childStage='script';
 const rawIds=['generated-proof-other','generated-proof-input'];const chosen=rawIds[1];
 const bridge=window.DKDSTauriActivityHost,invoke=(command,args)=>window.__TAURI__.core.invoke(command,args);
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
@@ -37,8 +38,9 @@ const get=id=>call('data.artifacts.get',{id});
 const serialized=async ids=>JSON.stringify(await Promise.all(ids.map(get)));
 const rows=()=>window.DKDSTasks?.snapshot?.(id)?.recent;
 const page=()=>document.getElementById(pageId);
-function field(){const a=Array.from(page()?.querySelectorAll('select')||[]);return a.length===1&&Array.from(a[0].options).some(o=>o.value===chosen)?a[0]:null;}
-function action(){const a=Array.from(page()?.querySelectorAll('button')||[]).filter(b=>!b.disabled&&b.textContent.trim()==='运行工作流');return a.length===1?a[0]:null;}
+function field(){if(!page())return null;const a=Array.from(document.querySelectorAll('select')).filter(el=>Array.from(el.options).some(o=>o.value===chosen));return a.length===1?a[0]:null;}
+function action(){if(!page())return null;const a=Array.from(document.querySelectorAll('button[data-action-id="run"][aria-label="运行工作流"]')).filter(b=>!b.disabled);return a.length===1?a[0]:null;}
+async function trace(stage){childStage=stage;await invoke('activity_hot_registry_event',{message:'generated-stage:'+stage});}
 const resultCorrect=row=>row?.id===resultId&&row.kind==='data.table'&&row.lineage?.producer===id&&JSON.stringify(row.columns?.[0]?.values)===JSON.stringify([2,-1]);
 try{
  if(main){
@@ -50,7 +52,7 @@ try{
   window.DKDSPluginManagerUI.open();await select('old');
   await wait('main registration-only opener',()=>state()?.version==='1.0.0'&&state()?.registrationOnly===true&&state()?.active===true);
   if((await native())?.manifest.version!=='1.0.0'||page()||rows()?.length)throw Error('main factory executed or old package absent');
-  const seed=(id,name,values)=>window.DKDSData.createTable({id,name,semanticType:'science.transport.iv',metadata:{synthetic:true},
+  const seed=(id,name,values)=>window.DKDSData.createTable({id,name,semanticType:'science.transport.iv',metadata:{synthetic:true,importedSource:true,dataAssignments:['*']},
       columns:[{id:'signal',key:'signal',name:'Signal',unit:'A',role:'y',values}]});
   await call('data.artifacts.upsert',{artifact:seed(rawIds[0],'other.csv',[4,5,6])});
   await call('data.artifacts.upsert',{artifact:seed(rawIds[1],'measurement.csv',[-1,-3,2])});
@@ -74,30 +76,39 @@ try{
   if(await serialized([...rawIds,resultId])!==preserved)throw Error('published candidate or handback modified original or derived rows');
   await invoke('top_fixture_report',{passed:true,message:'PASS native generated cooperative worker hot update: actual native ZIP approval, old explicit WebView Worker result, failed candidate/retry, successful native publication with zero candidate tasks and unchanged raw and archived result.'});
  }else{
-  await wait('dedicated child bootstrap',()=>bridge?.currentHotUpdateCandidate?.()||document.body?.dataset.dkdsNativeTopReady==='true');
-  const candidate=bridge.currentHotUpdateCandidate?.();
+  await trace('script');
+  await wait('dedicated child bootstrap',()=>window.DKDSTauriActivityHost?.currentHotUpdateCandidate?.()||document.body?.dataset.dkdsNativeTopReady==='true');
+  await trace('bootstrap');
+  const childBridge=window.DKDSTauriActivityHost;
+  const candidate=childBridge.currentHotUpdateCandidate?.();
   if(candidate){
     if(candidate.owner.version==='1.1.0')return;
     if(localStorage.getItem('dkds-route-qa-profile')!==null)throw Error('isolated candidate shared old persistent profile');
-    await wait('published exact generated Tool',()=>bridge.isHotUpdateCandidatePublished()&&field()?.value===chosen&&action());
-    if(!resultCorrect(await get(resultId))||!Array.isArray(rows())||rows().length)throw Error('candidate failed to restore archived result or reran task');
+    await trace('candidate-ready-wait');
+    await wait('published exact generated Tool',()=>childBridge.isHotUpdateCandidatePublished()&&field()?.value===chosen&&action());
+    await trace('candidate-published');
+    if(!Array.isArray(rows())||rows().length)throw Error('candidate reran task');
     await wait('original native owner retired',async()=>{try{await invoke('activity_hot_registry_event',{message:'product-owner-retired'});return true;}catch{return false;}});
-    if(rows().length||!resultCorrect(await get(resultId)))throw Error('candidate caused an automatic task');
-    await bridge.closeCurrentWindow();
+    if(rows().length)throw Error('candidate caused an automatic task');
+    await childBridge.closeCurrentWindow();
   }else{
-    const selector=await wait('old real source selector',field);
-    await wait('old real generated action',action);
+    await wait('old generated page',page);await trace('page');
+    const selector=await wait('old real source selector',field);await trace('field');
+    await wait('old real generated action',action);await trace('action');
     if(!Array.isArray(rows())||rows().length)throw Error('task ran automatically on old activation');
     selector.value=chosen;selector.dispatchEvent(new Event('change',{bubbles:true}));
     if(selector.value!==chosen)throw Error('exact input source was not selected');
     // Disposable computational invocation only; never used for native approval.
+    await trace('task-click');
     (await wait('live old generated action after source selection',action)).click();
-    await wait('actual WebView Worker completed',()=>rows()?.some(r=>r.state==='running')&&rows()?.some(r=>r.state==='completed'));
-    await wait('actual old archived derived result',async()=>resultCorrect(await get(resultId)));
+    await wait('actual WebView Worker admitted',()=>rows()?.some(r=>r.state==='running'||r.state==='failed'||r.state==='cancelled'));
+    await trace('task-admitted');
+    await wait('actual WebView Worker completed',()=>{const history=rows()||[];if(history.some(r=>r.state==='failed'||r.state==='cancelled'))throw Error('Worker terminal failure');return history.some(r=>r.state==='running')&&history.some(r=>r.state==='completed');});
+    await trace('task-completed');
     const complete=rows().filter(r=>r.state==='completed');
     if(complete.length!==1)throw Error('expected exactly one old worker completion');
     channel.postMessage('old-worker-completed');
   }
  }
-}catch(error){if(main)await invoke('top_fixture_report',{passed:false,message:'Native generated worker route proof: '+(error?.message||error)});else console.error('Native generated worker child proof: '+(error?.message||error));}
+}catch(error){if(main)await invoke('top_fixture_report',{passed:false,message:'Native generated worker route proof: '+(error?.message||error)});else{try{await invoke('activity_hot_registry_event',{message:'generated-failure:'+childStage});}catch{}console.error('Native generated worker child proof: '+(error?.message||error));}}
 })();

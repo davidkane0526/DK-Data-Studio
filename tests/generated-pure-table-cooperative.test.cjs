@@ -42,9 +42,10 @@ function createModel(hydrated=null){
   context.window=context;context.globalThis=context;vm.createContext(context);
   vm.runInContext(fs.readFileSync(path.join(root,'src/core/data/model.js'),'utf8'),context);
   const D=context.DKDSData;
-  const tables=[D.createTable({id:'raw:a',name:'other.csv',columns:[{id:'signal',key:'signal',values:[4,5,6]}]}),D.createTable({id:'raw:b',name:'measurement.csv',columns:[{id:'signal',key:'signal',values:[-1,-3,2]}]})];
+  const tables=[D.createTable({id:'raw:a',name:'other.csv',metadata:{importedSource:true},columns:[{id:'signal',key:'signal',values:[4,5,6]}]}),D.createTable({id:'raw:b',name:'measurement.csv',metadata:{importedSource:true,dataAssignments:['*']},columns:[{id:'signal',key:'signal',values:[-1,-3,2]}]})];
+  tables.push(D.createTable({id:'raw:private',name:'assigned elsewhere',metadata:{importedSource:true,dataAssignments:['other.plugin']},columns:[{id:'signal',key:'signal',values:[7]}]}),D.createTable({id:'raw:excluded',name:'excluded',metadata:{importedSource:true,excluded:true},columns:[{id:'signal',key:'signal',values:[8]}]}),D.createTable({id:'raw:derived',name:'non-imported',columns:[{id:'signal',key:'signal',values:[9]}]}));
   const store=D.createStore(hydrated||tables);
-  const sources=['raw:a','raw:b'].map(id=>store.get(id));
+  const sources=tables.map(row=>store.get(row.id));
   let publications=0;
   return {D,store,raw:sources.map(plain),publicationCount:()=>publications,
     publish(artifact){publications++;return store.upsert(artifact);},
@@ -65,7 +66,7 @@ async function mount(pkg,model,staged=false){
     field:{create:(host,spec)=>{const control={value:spec.value,options:spec.options};const field={control,setOptions(options,selection){control.options=options;control.value=selection.value;},choose(value){control.value=value;spec.onChange?.();}};fields.push(field);return field;}}};
   const ctx={runtime,ui:{unitTemplates:units,activities:{add(){}},pages:{add:()=>({})},topWorkspace:{register(){}}},workspace:{openPage(){},closePage(){}},status:{set(){}},
     project:{registerSlice:(id,hooks)=>slices.set(id,hooks),capture:()=>capture++},
-    tasks:scope,data:{sources:{list:model.sourceRows},artifacts:{columnMetadata:(id)=>model.store.columnMetadata(id),readColumnRange:(id,col,spec)=>model.store.readColumnRange(id,col,spec),listMetadata:(query)=>model.store.listMetadata(query),publish:artifact=>model.publish(artifact)},model:model.D}};
+    tasks:scope,data:{sources:{list:()=>[]},artifacts:{columnMetadata:(id)=>model.store.columnMetadata(id),readColumnRange:(id,col,spec)=>model.store.readColumnRange(id,col,spec),listMetadata:(query)=>model.store.listMetadata(query),publish:artifact=>model.publish(artifact)},model:model.D}};
   let factory;
   const pluginVm={console,DKDSPlugins:{define(manifest,activate){assert.deepEqual(normalizePluginPackage({schema:1,manifest:plain(manifest),files:pkg.files},{allowBuiltinId:false}).manifest,pkg.manifest);factory=activate;}}};
   vm.createContext(pluginVm);vm.runInContext(pkg.files['plugin.js'],pluginVm);
@@ -84,6 +85,7 @@ async function exercise(bytes){
   assert.deepEqual(oldPkg.files[oldPkg.manifest.tasks[0].entry],nextPkg.files[nextPkg.manifest.tasks[0].entry]);
   const model=createModel(),old=await mount(oldPkg,model);
   const oldOwner=ownerFor(oldPkg),nextOwner=ownerFor(nextPkg);
+  assert.deepEqual(plain(old.fields[0].control.options.map(row=>row.value)),['','raw:a','raw:b'],'native metadata fallback exposes only canonical, eligible imported sources');
   old.fields[0].choose('raw:b');assert(old.captureCount()>0);
   const running=old.action.onInvoke();
   assert.equal(old.instance.prepareHotUpdate(oldOwner).ready,false);

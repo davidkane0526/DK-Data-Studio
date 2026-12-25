@@ -780,6 +780,15 @@ pub fn activity_hot_registry_event(window:WebviewWindow,windows:State<'_,Activit
         let generated=std::env::var("DKDS_GENERATED_ROUTE_PROOF").as_deref()==Ok("1");
         let expected=if generated{"generated.workflow.workflow.cooperative"}else{"com.example.cooperative-route-tool"};
         let slot=windows.lock()?;
+        if generated&&(message.starts_with("generated-stage:")||message.starts_with("generated-failure:")){
+            let (kind,stage)=message.split_once(':').ok_or("Invalid generated fixture trace")?;
+            if !matches!(stage,"script"|"bootstrap"|"page"|"field"|"action"|"task-click"|"task-admitted"|"task-completed"|"candidate-ready-wait"|"candidate-published"){return Err("Invalid generated fixture trace stage".into());}
+            let session=slot.get(window.label()).ok_or("Generated fixture session missing")?;
+            let exact=session.hot_owner_identity().is_some_and(|o|o.plugin_id==expected&&o.session_id==window.label())||
+                session.candidate_trial().is_some_and(|t|t.product&&t.descriptor.owner.plugin_id==expected&&t.descriptor.owner.session_id==window.label());
+            if !exact{return Err("Generated fixture owner mismatch".into());}
+            println!("DKDS_GENERATED_ROUTE_TRACE {kind}:{stage}");return Ok(());
+        }
         let trial=slot.get(window.label()).and_then(Session::candidate_trial).filter(|t|t.product&&t.phase==crate::activity_hot_candidate::Phase::Published&&t.descriptor.owner.plugin_id==expected).ok_or("Product fixture candidate not published")?;
         if message!="product-owner-retired"||slot.contains_key(&trial.descriptor.previous_owner.session_id){return Err("Product old owner not retired".into());}
         if generated{println!("DKDS_GENERATED_ROUTE_CHILD_PUBLISHED exact published owner");}else{println!("DKDS_ROUTE_CHILD_PUBLISHED Artifact Counter exact published owner");}return Ok(());

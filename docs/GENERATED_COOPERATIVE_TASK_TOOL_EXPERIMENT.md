@@ -67,3 +67,20 @@ existing Node proof also explicitly rolls back a staged candidate, then mounts
 a fresh candidate; no new task executes before an explicit post-publication
 invoke. The native selector test deliberately does not substitute for actual
 WebView TOP activation, native approval UI or all-row runtime witness.
+
+## Native source selector follow-up
+
+The first full hosted WebView run verified trusted native install, then timed out
+before the old Worker completed. The native Session does not include Electron's
+remote data-source capability snapshot. The ordinary source API therefore has
+no provider in the native dedicated window; the opt-in generator now derives
+its source selector from the already-owned canonical artifact metadata if the
+synchronous data-source list is absent/empty. Only non-transient DataTables
+explicitly marked importedSource, not excluded, and assigned to all or this
+owner are eligible. No additional native capability, source path access,
+measurement write/delete right, or generic task scope is added. Existing
+authored workbench package generation stays unchanged. A shared native source
+capability is a separate parity follow-up. The hosted fixture uses actual
+importedSource metadata and exact reparent-safe control identities, plus closed
+native child phase traces. Full installed-window proof still running, not
+represented as passed by local simulator.
