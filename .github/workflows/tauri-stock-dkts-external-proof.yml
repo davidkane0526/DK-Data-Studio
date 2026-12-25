@@ -20,6 +20,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - name: Verify exact initial and revised selection proof semantics
+        run: node --test tests/stock-dkts-external-selection.test.cjs
       - name: Compile actual stock native app (no test feature or signing)
         shell: pwsh
         run: |

@@ -97,11 +97,33 @@ function profileRoots(){
  assert(roots.every(x=>typeof x==='string'&&path.isAbsolute(x)));
  return [...new Set(roots.map(p=>path.join(p,identifier)))];
 }
-function selected(dir){
- const parent=path.join(dir,'plugin-installed',ID),selector=path.join(parent,'.next-start');
- assert.equal(fs.readFileSync(selector,'utf8'),SHA,'Native approved durable selector differs');
- const first=path.join(parent,SHA+'.dkplugin'),archive=fs.existsSync(first)?first:path.join(parent,'.revisions',SHA+'.dkplugin');
- const st=fs.lstatSync(archive);assert(st.isFile()&&!st.isSymbolicLink());assert.equal(st.size,BYTES);assert.equal(sha(fs.readFileSync(archive)),SHA);
+function selected(dir,phase){
+ assert(['after-install','after-close','after-restart'].includes(phase),'Unknown stock selection proof phase');
+ const samePath=(a,b)=>process.platform==='win32'?path.normalize(a).toLowerCase()===path.normalize(b).toLowerCase():path.normalize(a)===path.normalize(b);
+ const ordinary=(p,kind,st=fs.lstatSync(p))=>{
+  assert(!st.isSymbolicLink()&&(kind==='file'?st.isFile():st.isDirectory()),'Stock selected path must be an ordinary '+kind);
+  assert(samePath(fs.realpathSync.native(p),path.resolve(p)),'Stock selected path changed');
+  return st;
+ };
+ // The native New plan stores one immutable original, with no selector.
+ // An existing selector always names a revision, never falls back to original.
+ const installed=path.join(dir,'plugin-installed'),parent=path.join(installed,ID),selector=path.join(parent,'.next-start');
+ for(const p of [dir,installed,parent])ordinary(p,'directory');
+ let metadata;try{metadata=fs.lstatSync(selector);}catch(error){if(error.code!=='ENOENT')throw error;}
+ let archive,kind;
+ if(metadata){
+  ordinary(selector,'file',metadata);assert.equal(metadata.size,64,'Native selector size differs');
+  assert.equal(fs.readFileSync(selector,'utf8'),SHA,'Native approved durable selector differs');
+  const revisions=path.join(parent,'.revisions');ordinary(revisions,'directory');
+  archive=path.join(revisions,SHA+'.dkplugin');kind='revision';
+ }else{
+  const entries=fs.readdirSync(parent);assert(entries.length<=8,'Native original directory shape differs');
+  const originals=entries.filter(name=>name.toLowerCase().endsWith('.dkplugin'));
+  assert(originals.length===1&&originals[0]===SHA+'.dkplugin','Native approved original ZIP differs');
+  archive=path.join(parent,SHA+'.dkplugin');kind='original';
+ }
+ const st=ordinary(archive,'file');assert.equal(st.size,BYTES);assert.equal(sha(fs.readFileSync(archive)),SHA);
+ console.log('STOCK_DKTS_SELECTION='+phase+':'+kind);
 }
 const exe=path.resolve('src-tauri/target/release/dkds-tauri-desktop.exe');
 let child=null,closed=null;
@@ -135,10 +157,10 @@ async function delay(ms){return new Promise(resolve=>setTimeout(resolve,ms));}
   native(input,'PickHotZip',['-Profile',file]);
   native(input,'ConfirmStockZip');
   native(input,'StockInspectCard');
-  selected(installed);
+  selected(installed,'after-install');
   native(input,'StockSelectSuper');
   native(input,'StockInspectWorkspace');
-  await stop(input);selected(installed);
+  await stop(input);selected(installed,'after-close');
   // Exact ordinary startup of the approved persisted external workbench.
   start();
   native(input,'StockInspectOffline');
@@ -152,7 +174,7 @@ async function delay(ms){return new Promise(resolve=>setTimeout(resolve,ms));}
    await delay(4000);
   }while(Date.now()<deadline);
   assert(resource,'Actual stock KULT not-local UI status not observed');
-  selected(installed);
+  selected(installed,'after-restart');
   await stop(input);
   console.log('PASS stock external .273 exact approved ZIP, active main SUPER, normal restart, offline UI and not-local host resource status; no instrument operation.');
  }finally{
