@@ -68,8 +68,17 @@ app.whenReady().then(async()=>{
  assert.deepEqual(saved.rows,[4,6]);
  async function click(action,stage,count){
   main.setTitle(title);main.focus();
-  const selector=action==='Install'?'#pluginManagerInstallBtn':action==='Confirm'?'.dkds-dialog [data-dialog-action="confirm"]':'[data-plugin-id="'+id+'"] .plugin-reload-btn';
-  await wait('visible exact DOM '+action,()=>evaluate(`(()=>{const nodes=[...document.querySelectorAll(${JSON.stringify(selector)})].filter(n=>n.isConnected&&!n.disabled&&n.getClientRects().length);if(nodes.length!==1)return false;const b=nodes[0];if(${action==='Retry'})b.scrollIntoView({block:'center'});const r=b.getBoundingClientRect();return r.width>12&&r.height>10&&b.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2));})()`));
+  if(action==='Retry')await evaluate('(async()=>{await DKDSPlugins.manager.refresh({includeExternal:true,reason:"algorithm-proof-retry"});DKDSPluginManagerUI.open();return true;})()');
+  if(action==='Retry')await wait('actual visible manager refresh settled',()=>evaluate('!document.querySelector("#pluginManagerSummaryRefreshBtn")?.disabled'));
+  const selector=action==='Install'?'#pluginManagerInstallBtn':action==='Confirm'?'.dkds-dialog [data-dialog-action="confirm"]':'[data-plugin-id="'+id+'"] .plugin-reload-btn',label=action==='Install'?'安装插件':action==='Confirm'?'更新插件':'应用更新';
+  let last='',stable='',since=0;
+  await wait('settled visible exact DOM '+action,async()=>{
+   const shape=await evaluate(`(()=>{const nodes=[...document.querySelectorAll(${JSON.stringify(selector)})].filter(n=>n.isConnected&&n.getClientRects().length);if(nodes.length!==1)return {count:nodes.length,enabled:false,label:false,hit:false,point:''};const b=nodes[0];if(${action==='Retry'})b.scrollIntoView({block:'center'});const r=b.getBoundingClientRect(),label=b.textContent.trim()===${JSON.stringify(label)},hit=r.width>12&&r.height>10&&b.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2));return {count:1,enabled:!b.disabled,label,hit,point:hit?JSON.stringify([r.left+r.width/2,r.top+r.height/2]):''};})()`);
+   const diagnostic=JSON.stringify({count:shape.count,enabled:shape.enabled,label:shape.label,hit:shape.hit});if(diagnostic!==last){last=diagnostic;console.log('DKDS_ELECTRON_ACTION_DOM '+action+' '+diagnostic);}
+   if(shape.count!==1||!shape.enabled||!shape.label||!shape.hit){stable='';return false;}
+   if(shape.point!==stable){stable=shape.point;since=Date.now();return false;}
+   return Date.now()-since>=350;
+  });
   await native(action,stage);
   const name=action.toLowerCase();await wait('actual trusted DOM '+action,()=>evaluate('window.__algorithmClicks.filter(x=>x==='+JSON.stringify(name)+').length==='+count));
  }

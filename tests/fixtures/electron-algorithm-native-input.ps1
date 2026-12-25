@@ -345,6 +345,8 @@ if($Action -in @('Install','Confirm','Retry')){
     }
     $cache[$PidValue]=$false;return $false
   }
+  $allButtons=[Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty,[Windows.Automation.ControlType]::Button)
+  $script:actionShape="unread"
   $query=[Windows.Automation.AndCondition]::new(
     [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty,[Windows.Automation.ControlType]::Button),
     [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty,$label))
@@ -352,6 +354,10 @@ if($Action -in @('Install','Confirm','Retry')){
     $uia=[Windows.Automation.AutomationElement]::FromHandle($root)
     if($uia.Current.ProcessId -ne $OwnerPid -or $uia.Current.NativeWindowHandle -ne $root.ToInt64()){throw 'Plugin Install root identity mismatch.'}
     $candidates=@($uia.FindAll([Windows.Automation.TreeScope]::Descendants,$query))
+    $count=@($uia.FindAll([Windows.Automation.TreeScope]::Descendants,$allButtons)).Count
+    $shape='buttons='+$count+';exact='+$candidates.Count
+    if($candidates.Count -eq 1){$row=$candidates[0].Current;$shape+=';owned='+[bool](Is-InstallFixtureProcess $row.ProcessId)+';enabled='+[bool]$row.IsEnabled+';offscreen='+[bool]$row.IsOffscreen}
+    $script:actionShape=$shape
     if($candidates.Count -gt 1){throw 'Ambiguous exact ordinary plugin Install CTA.'}
     if($candidates.Count -eq 0){return $null}
     $button=$candidates[0];$row=$button.Current
@@ -401,7 +407,7 @@ if($Action -in @('Install','Confirm','Retry')){
     }while([DateTime]::UtcNow -lt $deadline)
     throw 'Exact current ordinary plugin Install CTA not physically hittable.'
   }catch{
-    Write-Output ('DKDS_ELECTRON_ALGORITHM_FAILURE='+$phase)
+    Write-Output ('DKDS_ELECTRON_ALGORITHM_FAILURE='+$phase+';'+$script:actionShape+';class='+$_.Exception.GetType().Name)
     exit 1
   }
 }
