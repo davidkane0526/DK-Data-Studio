@@ -66,6 +66,21 @@ app.whenReady().then(async()=>{
  const initial=await nativePkg();assert.equal(initial.manifest.version,'1.0.0');
  const saved=await evaluate(`(()=>{window.__r=${JSON.stringify(ref)};window.__source=Object.freeze([2,3]);window.__saved=Object.freeze({rows:DKDSScientificAlgorithms.run(__r,__source),provenance:DKDSScientificAlgorithms.provenance(__r)});window.__stale=DKDSCapabilities.localProxy('analysis.algorithm:example-transform:example.cooperative-scale-y@1.0.0');return __saved;})()`);
  assert.deepEqual(saved.rows,[4,6]);
+ const projectBefore=await evaluate(`(async()=>{
+  const call=(name,args)=>DKDSKernel.call(name,args,{source:'view'}),rawId='cooperative-algorithm-proof-raw',resultId='cooperative-algorithm-proof-result';
+  if(await call('data.artifacts.get',{id:rawId})||await call('data.artifacts.get',{id:resultId}))throw Error('Expected new synthetic artifacts only');
+  const raw=DKDSData.createTable({id:rawId,name:'Synthetic raw algorithm input',semanticType:'science.transport.iv',metadata:{synthetic:true},columns:[{id:'point',key:'point',name:'Point',values:[0,1]},{id:'value',key:'value',name:'Value',values:__source}]});
+  const result=DKDSData.createSeries({id:resultId,name:'Synthetic saved algorithm result',x:[0,1],y:__saved.rows,metadata:{synthetic:true,algorithmRef:__r},lineage:{parents:[rawId],role:'analysis',producer:${JSON.stringify(id)},operation:'synthetic-scale',parameters:{algorithmRef:__r}}});
+  await call('data.artifacts.upsert',{artifact:raw,label:'Synthetic algorithm raw input'});
+  await call('data.artifacts.upsert',{artifact:result,label:'Synthetic algorithm saved result'});
+  window.__projectAlgorithmProofRead=async()=>{
+   const raw=await call('data.artifacts.get',{id:rawId}),result=await call('data.artifacts.get',{id:resultId});
+   if(!raw||!result||JSON.stringify(Array.from(raw.columns[1].values))!=='[2,3]'||JSON.stringify(Array.from(result.y))!=='[4,6]'||result.metadata.algorithmRef?.version!=='1.0.0'||result.lineage.parameters.algorithmRef?.version!=='1.0.0'||!result.lineage.parents.includes(rawId))throw Error('Synthetic raw/result lineage unavailable');
+   const canonical=x=>Array.isArray(x)?x.map(canonical):x&&typeof x==='object'?Object.fromEntries(Object.keys(x).sort().map(k=>[k,canonical(x[k])])):x;
+   return JSON.stringify(canonical({raw,result,projects:await call('project.list',{})}));
+  };return await window.__projectAlgorithmProofRead();
+ })()`);
+ assert.ok(projectBefore.includes('cooperative-algorithm-proof-result'));
  async function click(action,stage,count){
   main.setTitle(title);main.focus();
   if(action==='Retry')await evaluate('(async()=>{await DKDSPlugins.manager.refresh({includeExternal:true,reason:"algorithm-proof-retry"});DKDSPluginManagerUI.open();return true;})()');
@@ -99,10 +114,12 @@ app.whenReady().then(async()=>{
  await update('bad','1.1.0',1);
  await wait('actual old active rollback',async()=>{const r=await state();return r?.version==='1.0.0'&&r.active&&r.hotUpdateState==='rollback';});
  assert.equal((await nativePkg()).packageGeneration,initial.packageGeneration);assert.equal(await evaluate('window.__algorithmProofRaw'),2);assert.deepEqual(await evaluate('DKDSScientificAlgorithms.run(__r,__source)'),[4,6]);
+ assert.equal(await evaluate('window.__projectAlgorithmProofRead()'),projectBefore,'actual project raw/result/lineage after failed candidate');
  await evaluate('(()=>{window.__oldPromise=DKDSScientificAlgorithms.run(__r,{rows:__source});return true})()');
  await update('good','1.2.0',2);
  await wait('active run held staged candidate',async()=>{const r=await state();return r?.version==='1.0.0'&&r.active&&r.hotUpdateState==='deferred-active';});
  assert.equal((await nativePkg()).packageGeneration,initial.packageGeneration);assert.equal(await evaluate('window.__algorithmProofRaw'),2);
+ assert.equal(await evaluate('window.__projectAlgorithmProofRead()'),projectBefore,'actual project raw/result/lineage while old computation runs');
  assert.deepEqual(await evaluate('(async()=>{window.__algorithmProofResolve();return await window.__oldPromise})()'),[4,6]);
  await click('Retry','good',1);
  await wait('real approved pending action committed',async()=>{const r=await state();return r?.version==='1.2.0'&&r.active&&!r.pendingVersion;});
@@ -110,7 +127,8 @@ app.whenReady().then(async()=>{
  const result=await evaluate(`(async()=>{let refused=false;try{__stale.run(__source);}catch{refused=true;}const next={...__r,version:'1.2.0'};return {refused,rows:DKDSScientificAlgorithms.run(next,__source),rpc:await DKDSCapabilities.invoke('analysis.algorithm:example-transform:example.cooperative-scale-y@1.2.0','run',__source),oldStatus:DKDSScientificAlgorithms.diagnose(__r).status,saved:__saved,source:__source,clicks:window.__algorithmClicks};})()`);
  assert.equal(result.refused,true);assert.deepEqual(result.rows,[6,9]);assert.deepEqual(result.rpc,[6,9]);assert.equal(result.oldStatus,'missing-version');assert.deepEqual(result.saved,saved);assert.deepEqual(result.source,[2,3]);assert.deepEqual(result.clicks,['install','confirm','install','confirm','retry']);
  assert.equal(fs.readFileSync(sentinel,'utf8'),sentinelBytes);
- console.log('WINDOWS ELECTRON REAL USER ALGORITHM HOT PROOF PASS: physical manager/chooser/confirmation and one physical pending retry, exact native ZIP generation, old callback rollback and saved provenance, active registry/RPC output.');
+ assert.equal(await evaluate('window.__projectAlgorithmProofRead()'),projectBefore,'actual project raw/result/lineage after committed candidate');
+ console.log('WINDOWS ELECTRON REAL USER ALGORITHM HOT PROOF PASS: physical manager/chooser/confirmation and one physical pending retry, exact native ZIP generation, old callback rollback and actual project raw/result lineage unchanged, active registry/RPC output.');
  finished=true;clearTimeout(timeout);app.exit(0);
 }).catch(fail);
 app.on('will-quit',()=>{for(const dir of [profile,zipDir])try{fs.rmSync(dir,{recursive:true,force:true});}catch{}});
