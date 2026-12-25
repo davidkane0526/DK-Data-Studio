@@ -50,9 +50,9 @@ test('native SUPER proof awaits the exact current enabled card, checks failure, 
  assert.equal((choose.match(/StockClick \{/g)||[]).length,1);
  assert.match(choose,/if\(\$e\.failure\)\{StockDiagnostic 'super-selected' \$e;throw/);
  assert.match(choose,/if\(\$e\.manager -and \$e\.current\)\{StockDiagnostic 'super-selected' \$e;return\}/);
- assert.match(choose,/if\(!\$e\.manager -and !\$reopened -and \(\$e\.done -or \$stable -ge 2\)\)\{\s*\$reopened=\$true;StockOpenManager/);
+ assert.match(choose,/if\(!\$e\.manager -and !\$reopened -and \(\$e\.done -or \$stable -ge 2\)\)\{\s*\$reopened=\$true;\$script:StockPhase='super-reopen';StockOpenManager/);
  assert.match(choose,/throw 'Exact current stock SUPER card not confirmed after selector\.'/);
- const evidence=ui.slice(ui.indexOf('function StockWorkspaceEvidence{'),ui.indexOf('function StockDiagnostic('));
+ const evidence=ui.slice(ui.indexOf('function StockWorkspaceEvidenceOnce{'),ui.indexOf('function StockDiagnostic('));
  assert.match(evidence,/\$current=\[bool\]\(\$card -and \$card\.Super -and \$card\.Button\.Current\.IsEnabled\)/);
  assert.match(ui,/STOCK_DKTS_SUPER=physical-selector-confirmed-current-or-already-current/);
 });
@@ -70,4 +70,16 @@ test('diagnostic output is strictly closed phase and Boolean indicators, not liv
  assert.match(diagnostic,/\$key\+'='\+\[int\]\[bool\]\$e\.\$key/);
  assert.match(diagnostic,/Write-Output \('STOCK_DKTS_DIAGNOSTIC='\+\$phase\+':'\+\(\$parts -join ','\)\)/);
  assert.doesNotMatch(diagnostic,/\.Name|\.Message|ErrorRecord|Out-String/);
+});
+
+test('new evidence retry is bounded and only an actual stale UIA exception is retriable',()=>{
+ const transient=ui.slice(ui.indexOf('function StockTransient('),ui.indexOf('function StockFindCard{'));
+ assert.match(transient,/\$i -lt 5[\s\S]*\$err -is \[Windows.Automation.ElementNotAvailableException\][\s\S]*\$err=\$err.InnerException/);
+ assert.match(ui,/try\{StockFindCardOnce\}catch\{if\(!\(StockTransient \$_\)\)\{throw\}\}/);
+ assert.match(ui,/try\{StockWorkspaceEvidenceOnce\}catch\{if\(!\(StockTransient \$_\)\)\{throw\}\}/);
+ assert.match(ui,/if\(!\$e\)\{Start-Sleep -Milliseconds 200;continue\}/);
+ assert.match(ui,/STOCK_DKTS_ERROR='\+\$Action\+':'\+\$phase\+':'\+\$kind\+':line='\+\$line/);
+ const failure=ui.slice(ui.lastIndexOf('catch{'));
+ assert.doesNotMatch(failure,/\.Message|ScriptStackTrace|Out-String|\.Name/);
+ assert.match(failure,/\$line -lt 0 -or \$line -gt 10000/);
 });

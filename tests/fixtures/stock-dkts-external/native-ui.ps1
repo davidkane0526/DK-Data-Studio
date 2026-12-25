@@ -29,7 +29,7 @@ function StockNodes($el,[bool]$visible=$true,[int]$limit=8000){
 }
 function StockButtons([string[]]$names){
  StockNodes (StockRoot) | Where-Object {
-  $_.Current.ControlType -eq [Windows.Automation.ControlType]::Button -and $_.Current.IsEnabled -and $_.Current.Name.Trim() -cin $names
+  $_.Current.ControlType -eq [Windows.Automation.ControlType]::Button -and $_.Current.IsEnabled -and ([string]$_.Current.Name).Trim() -cin $names
  }
 }
 function StockOneButton([string[]]$names){
@@ -85,9 +85,9 @@ function StockOpenManager{
  StockClick {StockOneButton @('插件管理')}
  $null=StockAwait {StockOneButton @('安装本地插件 ZIP')} 30
 }
-function StockFindCard{
+function StockFindCardOnce{
  $nodes=@(StockNodes (StockRoot) $false)
- $heads=@($nodes | Where-Object {$_.Current.Name.Trim() -ceq $stockName -and $_.Current.ControlType -ne [Windows.Automation.ControlType]::Button})
+ $heads=@($nodes | Where-Object {([string]$_.Current.Name).Trim() -ceq $stockName -and $_.Current.ControlType -ne [Windows.Automation.ControlType]::Button})
  $walker=[Windows.Automation.TreeWalker]::RawViewWalker
  $answers=@()
  foreach($head in $heads){
@@ -97,11 +97,11 @@ function StockFindCard{
    $desc=@($el.FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.Condition]::TrueCondition))
    if($desc.Count -gt 180){break}
    $owned=@($desc | Where-Object {Is-StockProcess $_.Current.ProcessId})
-   $names=@($owned | ForEach-Object {$_.Current.Name.Trim()})
+   $names=@($owned | ForEach-Object {([string]$_.Current.Name).Trim()})
    if($names -ccontains $stockId){
     $supers=@($owned | Where-Object {$_.Current.ControlType -eq [Windows.Automation.ControlType]::Button -and
      ($_.Current.AutomationId -cmatch '^plugin-manager-title-[0-9]+-super$' -or
-      $_.Current.Name.Trim() -cmatch '^(设为主界面（SUPER）|当前主界面（SUPER）)( DK Test Studio - Keithley 4200A)?$')})
+      ([string]$_.Current.Name).Trim() -cmatch '^(设为主界面（SUPER）|当前主界面（SUPER）)( DK Test Studio - Keithley 4200A)?$')})
     if($supers.Count -eq 1 -and $names -ccontains '已启用' -and $names -ccontains '本地安装' -and $names -ccontains 'TOP'){
      $answers+=,[pscustomobject]@{Root=$el;Button=$supers[0];Super=($names -ccontains 'SUPER')}
      break
@@ -116,11 +116,24 @@ function StockFindCard{
  }
  if($answers.Count){return $answers[0]}
 }
+# PowerShell may wrap a stale UIA element in MethodInvocationException.
+# Retry only the exact transient UIA exception; every other error remains fatal.
+function StockTransient($record){
+ $err=$record.Exception
+ for($i=0;$i -lt 5 -and $err;$i++){
+  if($err -is [Windows.Automation.ElementNotAvailableException]){return $true}
+  $err=$err.InnerException
+ }
+ return $false
+}
+function StockFindCard{
+ try{StockFindCardOnce}catch{if(!(StockTransient $_)){throw}}
+}
 function StockSearchCard{
  # Search is a non-authorizing, fixed presentation field; never use it to
  # trigger an install, test or capability.
  $edits=@(StockNodes (StockRoot) | Where-Object {$_.Current.ControlType -eq [Windows.Automation.ControlType]::Edit -and
-  $_.Current.Name.Trim() -ceq '搜索插件名称、ID、能力…' -and $_.Current.IsEnabled})
+  ([string]$_.Current.Name).Trim() -ceq '搜索插件名称、ID、能力…' -and $_.Current.IsEnabled})
  if($edits.Count -ne 1){return}
  $value=$null
  if(!$edits[0].TryGetCurrentPattern([Windows.Automation.ValuePattern]::Pattern,[ref]$value) -or $value.Current.IsReadOnly){return}
@@ -132,11 +145,11 @@ function StockCard{
  if(!$card){StockSearchCard}
  return StockAwait {StockFindCard} 45
 }
-function StockWorkspaceEvidence{
+function StockWorkspaceEvidenceOnce{
  $nodes=@(StockNodes (StockRoot))
- $names=@($nodes | ForEach-Object {$_.Current.Name.Trim()})
+ $names=@($nodes | ForEach-Object {([string]$_.Current.Name).Trim()})
  $buttons=@($nodes | Where-Object {$_.Current.ControlType -eq [Windows.Automation.ControlType]::Button -and $_.Current.IsEnabled})
- $buttonNames=@($buttons | ForEach-Object {$_.Current.Name.Trim()})
+ $buttonNames=@($buttons | ForEach-Object {([string]$_.Current.Name).Trim()})
  $manager=$buttonNames -ccontains '安装本地插件 ZIP'
  $card=$null
  if($manager){$card=StockFindCard}
@@ -151,8 +164,12 @@ function StockWorkspaceEvidence{
  $topbar=[bool]($buttonNames -ccontains '软件管理 ▾' -or $buttonNames -ccontains '软件管理')
  return [pscustomobject]@{manager=[bool]$manager;current=$current;topbar=$topbar;nav=$nav;port=$port;connect=$connect;offline=$offline;identified=$identified;failure=$failure;done=$superDone}
 }
+function StockWorkspaceEvidence{
+ try{StockWorkspaceEvidenceOnce}catch{if(!(StockTransient $_)){throw}}
+}
 function StockDiagnostic([string]$phase,$e){
  if($phase -cnotin @('super-selected','workspace','offline')){throw 'Unknown stock diagnostic phase.'}
+ if(!$e){Write-Output ('STOCK_DKTS_DIAGNOSTIC='+$phase+':unavailable');return}
  $parts=@(foreach($key in @('manager','current','topbar','nav','port','connect','offline','identified','failure','done')){$key+'='+[int][bool]$e.$key})
  Write-Output ('STOCK_DKTS_DIAGNOSTIC='+$phase+':'+($parts -join ','))
 }
@@ -160,6 +177,7 @@ function StockWorkspaceReady($e){
  return ($e.nav -and $e.port -and $e.connect -and !$e.manager -and !$e.identified -and !$e.failure)
 }
 function StockChooseSuper{
+ $script:StockPhase='super-card'
  $card=StockCard
  if($card.Super){return}
  if($card.Button.Current.IsOffscreen){
@@ -167,6 +185,7 @@ function StockChooseSuper{
   if($card.Button.TryGetCurrentPattern([Windows.Automation.ScrollItemPattern]::Pattern,[ref]$scroll)){$scroll.ScrollIntoView()}
   else{StockSearchCard}
  }
+ $script:StockPhase='super-selector'
  StockClick {
   $fresh=StockFindCard
   if($fresh -and !$fresh.Super -and $fresh.Button.Current.IsEnabled -and !$fresh.Button.Current.IsOffscreen){return $fresh.Button}
@@ -175,14 +194,16 @@ function StockChooseSuper{
  # the owner activity has activated or preference has persisted. Verify
  # exact current card only after manager finally re-renders. If the card
  # is hidden, reopen once through the ordinary physical manager route.
+ $script:StockPhase='super-await'
  $deadline=[DateTime]::UtcNow.AddSeconds(40);$reopened=$false;$stable=0
  do{
   $e=StockWorkspaceEvidence
+  if(!$e){Start-Sleep -Milliseconds 200;continue}
   if($e.failure){StockDiagnostic 'super-selected' $e;throw 'Stock SUPER selection reported failure.'}
   if($e.manager -and $e.current){StockDiagnostic 'super-selected' $e;return}
   if(StockWorkspaceReady $e){$stable++}else{$stable=0}
   if(!$e.manager -and !$reopened -and ($e.done -or $stable -ge 2)){
-   $reopened=$true;StockOpenManager
+   $reopened=$true;$script:StockPhase='super-reopen';StockOpenManager;$script:StockPhase='super-await'
   }
   Start-Sleep -Milliseconds 250
  }while([DateTime]::UtcNow -lt $deadline)
@@ -192,16 +213,20 @@ function StockChooseSuper{
 function StockWorkspace{
  # Only the actual manager return is eligible. The selector above attests
  # exact selected SUPER; the restarted app starts directly in its workspace.
- $e=StockWorkspaceEvidence
+ $script:StockPhase='workspace-initial'
+ $e=StockAwait {StockWorkspaceEvidence} 8
  if($e.manager){
   if(!$e.current){StockDiagnostic 'workspace' $e;throw 'Manager does not show exact current SUPER.'}
+  $script:StockPhase='workspace-return'
   StockClick {
    if(StockOneButton @('安装本地插件 ZIP')){StockOneButton @('返回主图','Back to main plot')}
   }
  }
+ $script:StockPhase='workspace-await'
  $deadline=[DateTime]::UtcNow.AddSeconds(45)
  do{
   $e=StockWorkspaceEvidence
+  if(!$e){Start-Sleep -Milliseconds 200;continue}
   if($e.failure){StockDiagnostic 'workspace' $e;throw 'Stock SUPER selection reported failure.'}
   if(StockWorkspaceReady $e){return}
   Start-Sleep -Milliseconds 250
@@ -211,9 +236,11 @@ function StockWorkspace{
 }
 function StockOffline{
  StockWorkspace
+ $script:StockPhase='offline-await'
  $deadline=[DateTime]::UtcNow.AddSeconds(35)
  do{
   $e=StockWorkspaceEvidence
+  if(!$e){Start-Sleep -Milliseconds 200;continue}
   if($e.failure){StockDiagnostic 'offline' $e;throw 'Stock SUPER selection reported failure.'}
   if((StockWorkspaceReady $e) -and $e.offline){return}
   Start-Sleep -Milliseconds 250
@@ -222,11 +249,14 @@ function StockOffline{
  throw 'Stock proof expected visible offline evidence absent.'
 }
 function StockResource{
- $names=@(StockNodes (StockRoot) | ForEach-Object {$_.Current.Name.Trim()})
+ $names=@(StockNodes (StockRoot) | ForEach-Object {([string]$_.Current.Name).Trim()})
  if($names -ccontains '4200A KULT 资源：需在仪器 Windows 上安装' -or $names -ccontains '4200A KULT 资源： 需在仪器 Windows 上安装' -or
   (($names -ccontains '4200A KULT 资源：') -and ($names -ccontains '需在仪器 Windows 上安装'))){return $true}
  return $false
 }
+$script:StockPhase='dispatch'
+Write-Output ('STOCK_DKTS_ACTION='+$Action+':begin')
+try{
 switch -CaseSensitive ($Action){
  'StockOpenManager' {StockOpenManager;Write-Output 'STOCK_DKTS_MANAGER=visible';exit 0}
  'StockInspectCard' {$card=StockCard;Write-Output 'STOCK_DKTS_CARD=external-active-top-exact-version';exit 0}
@@ -237,4 +267,19 @@ switch -CaseSensitive ($Action){
  'StockRefresh' {StockClick {StockOneButton @('刷新插件目录')};Write-Output 'STOCK_DKTS_REFRESH=physical';exit 0}
  'StockInspectResource' {if(StockResource){Write-Output 'STOCK_DKTS_RESOURCE=not-local'}else{Write-Output 'STOCK_DKTS_RESOURCE=pending'};exit 0}
  'StockCloseWindow' {StockClick {StockOneButton @('关闭窗口')};Write-Output 'STOCK_DKTS_CLOSE=normal';exit 0}
+}
+}
+catch{
+ $kind='other'
+ if(StockTransient $_){$kind='uia-stale'}
+ elseif($_.Exception -is [System.Management.Automation.MethodInvocationException]){$kind='method-invocation'}
+ elseif($_.Exception -is [System.InvalidOperationException]){$kind='invalid-operation'}
+ elseif($_.Exception -is [System.ArgumentException]){$kind='argument'}
+ elseif($_.Exception -is [System.Management.Automation.RuntimeException]){$kind='runtime'}
+ $phase=$script:StockPhase
+ if($phase -cnotin @('dispatch','super-card','super-selector','super-await','super-reopen','workspace-initial','workspace-return','workspace-await','offline-await')){$phase='unknown'}
+ $line=[int]$_.InvocationInfo.ScriptLineNumber
+ if($line -lt 0 -or $line -gt 10000){$line=0}
+ Write-Output ('STOCK_DKTS_ERROR='+$Action+':'+$phase+':'+$kind+':line='+$line)
+ exit 1
 }
