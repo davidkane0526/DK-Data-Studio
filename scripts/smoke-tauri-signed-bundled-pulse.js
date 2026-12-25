@@ -136,7 +136,24 @@ try{
       throw Error('Real signed Pulse generated synthetic waveform count='+newWave.time.length+'/'+newWave.voltage.length+'; end='+newWave.time.at(-1)+'; savedEqual='+sameSegments);
    if(!sameSegments)throw Error('Real signed Pulse generated expected 181/181; end=9.05; canonical saved synthetic segment equality=false');
    proofScope.dispose();
-   await invoke('top_fixture_report',{passed:true,message:'PASS real Pulse manager Check, native Cancel and Update, automatic hidden owner, actual public signed 1.9.34 fixed cycle waveform and unchanged saved synthetic old segment.'});
+   // Reopen the real native selected revision after the transient update
+   // owner was retired. Native fixture focuses only the unique Ready owner.
+   if(await window.DKDSPlugins.activities.set(activity)!=='window')throw Error('Real signed Pulse observation child did not open');
+   const focus=await wait('signed Pulse native focus',()=>invoke('top_fixture_report',{passed:false,message:'',focusRole:activity}).catch(()=>null));
+   if(!focus.foreground||!focus.documentFocus)throw Error('Signed Pulse owner not physically focused');
+   for(const [semantic,role,names] of [
+     ['pulse-sampler.preview.generate','button',['生成预览','Generate preview']],
+     ['pulse-sampler.parameter.voltage-max','spinbutton',['脉冲电压上限','Maximum pulse voltage']]
+   ]){
+     const tree=await wait('signed Pulse exact read-only '+semantic,async()=>{
+       const r=await call('ui.controls.tree',{renderer:'focused',semantic,limit:2,includeOffscreen:true});
+       return r?.selection==='focused'&&r.frame?.activity===activity&&r.nodes?.length===1&&
+         r.nodes[0].role===role&&r.nodes[0].semantic?.staticControl===semantic&&names.includes(r.nodes[0].name)?r:null;
+     });
+     if([...tree.nodes,...(tree.ancestors||[])].some(n=>['invoke','value','controlRef','windowId','itemId'].some(k=>Object.hasOwn(n,k))||
+       Object.keys(n.semantic||{}).some(k=>k!=='staticControl')))throw Error('Signed Pulse observation disclosed non-static data or action');
+   }
+   await invoke('top_fixture_report',{passed:true,message:'PASS real Pulse manager Check, native Cancel and Update, automatic hidden owner, actual public signed 1.9.34 fixed cycle waveform and unchanged saved synthetic old segment. Selected signed native focused button and field read-only.'});
   }else await invoke('top_fixture_report',{passed:true,message:'PASS real Pulse manager Check, native Cancel and Update, automatic hidden owner, durable signed selection and transient retirement.'});
   return;
  }

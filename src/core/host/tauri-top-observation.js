@@ -69,10 +69,10 @@
  const roles=new Set(['button','link','textbox','checkbox','radio','slider','spinbutton','combobox','switch','tab','menuitem',
    'menuitemcheckbox','menuitemradio','summary','navigation','banner','contentinfo','main','aside','dialog','alertdialog',
    'form','group','region','toolbar','tablist','menu','listbox','option','separator','section','header','footer','control']);
- const row=(n,known,byDom)=>{
+ const row=(n,known,byDom,byRef)=>{
    const role=roles.has(n.role)?n.role:'control';
    // No DOM text, arbitrary accessibility label, item ID, semantic binding or user value crosses this seam.
-   const registered=byDom.get(n.semantic?.domId);
+   const registered=byRef.get(n.ref)||byDom.get(n.semantic?.domId);
    return {ref:n.ref,parentRef:known.has(n.parentRef)?n.parentRef:null,role,
      staticKey:registered?.role===role?registered.semanticId:null};
  };
@@ -127,31 +127,71 @@
      if(!stillFocused()||!request||typeof request.id!=='string')return;
      transport=request.presentation===true;
      if(!Array.isArray(request.registry)||request.registry.length>32)return;
-     if(request.registry.some(r=>typeof r?.domId!=='string'||!/^[A-Za-z][A-Za-z0-9_-]{0,63}$/.test(r.domId)))return;
-     const byDom=new Map(request.registry.map(r=>[r.domId,r]));
-     if(byDom.size!==request.registry.length)return;
+     const byDom=new Map(),byRef=new Map(),filters=new Map(),keys=new Set();
+     const idPattern=/^[A-Za-z][A-Za-z0-9_-]{0,63}$/;
+     const uniqueLiveId=domId=>document.querySelectorAll('[id="'+domId+'"]').length===1;
+     // Existing signed Pulse packages have stable direct Unit action IDs but
+     // generated field IDs. Resolve only the native-issued fixed Unit labels
+     // on the actual Pulse Sampler page; no arbitrary selector or field value.
+     const local=win.DKDSAIControls,typed=request.registry.some(r=>r?.actionId||r?.fieldLabel);
+     const root=typed&&local.frame?.().activity==='pulse-sampler-tool'&&
+       uniqueLiveId('pulseSamplerToolPage')?document.getElementById('pulseSamplerToolPage'):null;
+     if(typed&&!root)return;
+     for(const r of request.registry){
+       if(!r||typeof r.semanticId!=='string'||keys.has(r.semanticId))return;
+       keys.add(r.semanticId);
+       const kinds=[r.domId,r.actionId,r.fieldLabel].filter(x=>typeof x==='string');
+       if(kinds.length!==1)return;
+       if(r.domId){
+         if(!idPattern.test(r.domId)||byDom.has(r.domId))return;
+         byDom.set(r.domId,r);filters.set(r.semanticId,r.domId);continue;
+       }
+       if(!r.semanticId.startsWith('pulse-sampler.'))return;
+       let node,filter;
+       if(r.actionId){
+         if(!idPattern.test(r.actionId)||r.role!=='button')return;
+         const matches=document.querySelectorAll('[data-action-id="'+r.actionId+'"]');
+         if(matches.length>1)return;
+         node=matches[0];
+         if(!node||!root.contains(node)||!node.matches('button[data-dkds-unit-template="action-v2"]'))continue;
+         filter=r.actionId;
+       }else{
+         if(!r.fieldLabel||r.fieldLabel.length>32||!['spinbutton','combobox'].includes(r.role))return;
+         const labels=[...root.querySelectorAll('label.dkds-field-label')].filter(l=>l.textContent===r.fieldLabel);
+         if(labels.length>1)return;
+         const label=labels[0],wrap=label?.closest('[data-dkds-unit-template="field-v2"]');
+         node=label?.control;
+         if(!wrap||!node||!root.contains(wrap)||node.parentElement!==wrap||
+            !node.matches('.dkds-field-control')||label.htmlFor!==node.id||
+            !idPattern.test(node.id)||!uniqueLiveId(node.id))continue;
+         filter=node.id;
+       }
+       const identity=local.identity(node);
+       if(!ref(identity?.ref)||identity.role!==r.role||byRef.has(identity.ref))return;
+       byRef.set(identity.ref,r);filters.set(r.semanticId,filter);
+     }
      const args=request.args;
      const exact=args.semantic?request.registry.find(r=>r.semanticId===args.semantic):null;
-     if(args.semantic&&!exact)return;
-     const s=win.DKDSAIControls.snapshot({...args,semantic:exact?.domId||''});
+     if(args.semantic&&(!exact||!filters.has(exact.semanticId)))return;
+     const s=local.snapshot({...args,semantic:exact?filters.get(exact.semanticId):''});
      if(!stillFocused())return;
      const parents=s.ancestors.slice(0,160);
      const members=[...s.nodes,...parents].map(n=>n.ref);
      const known=new Set(members);
      if(known.size!==members.length||!members.every(ref))return;
-     const nodeRows=s.nodes.map(n=>({...row(n,known,byDom),state:n.state,bounds:n.bounds,point:n.point,visibility:n.visibility}));
-     const ancestorRows=parents.map(n=>row(n,known,byDom));
+     const nodeRows=s.nodes.map(n=>({...row(n,known,byDom,byRef),state:n.state,bounds:n.bounds,point:n.point,visibility:n.visibility}));
+     const ancestorRows=parents.map(n=>row(n,known,byDom,byRef));
      const issuedKeys=new Set();
-     // Exact-ID queries can otherwise select the first of several duplicate DOM IDs.
-     // Check across the whole document (not only this page/filter) before returning any identity.
-     const uniqueLiveId=domId=>document.querySelectorAll('[id="'+domId+'"]').length===1;
-     if(exact&&!uniqueLiveId(exact.domId))return;
+     // Check whole-document uniqueness, not merely the filtered page.
+     if(exact?.domId&&!uniqueLiveId(exact.domId))return;
      for(const n of [...s.nodes,...parents]){
-       const registered=byDom.get(n.semantic?.domId);
+       const registered=byRef.get(n.ref)||byDom.get(n.semantic?.domId);
        if(!registered)continue;
-       if(issuedKeys.has(registered.semanticId)||!uniqueLiveId(registered.domId))return;
+       if(issuedKeys.has(registered.semanticId)||(registered.domId&&!uniqueLiveId(registered.domId)))return;
        issuedKeys.add(registered.semanticId);
      }
+     // Do not relabel another action's matching attribute as a Pulse control.
+     if(exact&&!exact.domId&&nodeRows.some(n=>n.staticKey!==exact.semanticId))return;
      const snapshot={schema:s.schema,locale:win.DKDSLanguage?.current?.()==='en'?'en':'zh-CN',frame:{kind:s.frame.kind,activity:s.frame.activity},
        viewport:{offsetLeft:s.viewport.offsetLeft,offsetTop:s.viewport.offsetTop,width:s.viewport.width,height:s.viewport.height,
          layoutWidth:s.viewport.layoutWidth,layoutHeight:s.viewport.layoutHeight,scale:s.viewport.scale,devicePixelRatio:s.viewport.devicePixelRatio,

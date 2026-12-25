@@ -506,7 +506,7 @@ test('isolated candidate stays locally unpublished until native publish ACK and 
   if(name==='activity_window_bootstrap')return {hotUpdateCandidate:descriptor};
   if(name==='activity_hot_candidate_ready')return true;
   if(name==='activity_hot_candidate_take'){
-   if(phase==='published')return {status:{state:'published',ticket:'t'},job:null};
+   if(phase==='published')return {status:{state:'published',ticket:'t'},job:null,observationEligible:true};
    return {status:{state:phase==='commit'?'commit-reserved':'publish-reserved'},job:{operation:phase,request:{ticket:'t',owner,checkpointReceipt:'r'}}};
   }
   if(name==='activity_hot_candidate_reply'){
@@ -524,6 +524,7 @@ test('isolated candidate stays locally unpublished until native publish ACK and 
  await poll();assert.equal(host.isHotUpdateCandidatePublished(),false);
  await poll();assert.equal(host.isHotUpdateCandidatePublished(),true);
  assert.deepEqual(calls,['commit','publish','local-published']);
+ assert.equal(await host.observationEligible,true);
 });
 test('retarget live owner polling only after exact candidate publication',async()=>{
  const old={sessionId:'old',tabId:'tab'},candidate={owner:{sessionId:'new',tabId:'tab'},ticket:'candidate-ticket'},labels=[];

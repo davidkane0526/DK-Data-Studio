@@ -3,6 +3,7 @@
 // presentation-mode selection, exact owned HWND, route, and native/DOM focus.
 pub(crate) fn allowed(phase: Option<&str>, role: &str, presentation_selected: bool) -> bool {
     match phase {
+        Some("signed-bundled-pulse-proof") => role=="pulse-sampler-tool",
         Some("top-observation") => matches!(role, "main" | "data-center" | "pulse-sampler-tool"),
         Some("top-presentation") => presentation_selected && role == "data-center",
         _ => false,
@@ -19,6 +20,8 @@ mod tests {
             assert!(allowed(Some("top-observation"), role, false));
         }
         assert!(!allowed(Some("top-observation"), "arbitrary-child", false));
+        assert!(allowed(Some("signed-bundled-pulse-proof"),"pulse-sampler-tool",false));
+        for role in ["main","data-center","arbitrary-child"]{assert!(!allowed(Some("signed-bundled-pulse-proof"),role,false));}
     }
 
     #[test]

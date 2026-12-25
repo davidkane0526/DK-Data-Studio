@@ -577,7 +577,12 @@
       // Core callback checks that marker before releasing its staged UI gate.
       candidatePublished=true;
       if(candidateOnNativePublished()!==true)throw Error('候选窗口本地发布接管未确认。');
-      candidateFinalized=true;ready=true;resolveObservationEligible(false);
+      candidateFinalized=true;ready=true;
+      // Re-admit only the exact now-published native owner, not the staged
+      // peer and not an arbitrary external candidate.
+      void hotInvoke('activity_hot_candidate_take').then(response=>
+        resolveObservationEligible(response?.status?.state==='published'&&response.status.ticket===candidateDescriptor.ticket&&
+          response.status.presentationReady!==false&&response.observationEligible===true),()=>resolveObservationEligible(false));
       if(content())content().inert=false;
       if(document.body?.dataset)document.body.dataset.dkdsNativeTopReady='true';
       if(typeof candidateAppend==='function')startOwnerArtifactSync(candidateAppend);
