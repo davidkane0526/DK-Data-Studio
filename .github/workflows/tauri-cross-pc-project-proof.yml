@@ -1,0 +1,55 @@
+name: DKDS authenticated paired current-project transport proof (unpublished)
+on:
+  push:
+    branches: [feat/tauri-cross-pc-project-proof]
+permissions:
+  contents: read
+jobs:
+  paired-project:
+    if: github.repository == 'davidkane0526/DK-Data-Studio' && contains(github.event.head_commit.message, '[cross-pc-project-proof]')
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Stage optional paired host and verify Windows TLS project transport
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          if ('${{ runner.environment }}' -ne 'github-hosted' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'Hosted Windows only.' }
+          node --test tests/tauri-paired-peer-ui.test.cjs tests/mcp-paired-peer-settings.test.cjs
+          npm install --ignore-scripts --no-package-lock --no-audit --no-fund
+          node scripts/prepare-tauri-desktop.cjs
+          rustup toolchain install stable --profile minimal
+          # Same optional product feature combination as the existing paired
+          # host proof, including all status/project/native owner regressions.
+          cargo +stable test --locked --manifest-path src-tauri/Cargo.toml --features paired-peer,preview-updater
+      - name: Require actual paired TLS actor, exact project shapes and revocation witnesses
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $result = @(& cargo +stable test --locked --manifest-path src-tauri/Cargo.toml --features paired-peer,preview-updater endpoint::project::tests -- --test-threads=1)
+          if ($LASTEXITCODE -ne 0) { throw 'Paired project TLS proof failed.' }
+          $result | Write-Host
+          $required = @(
+            'real_paired_project_tls_fixed_read_and_fresh_card_revision',
+            'status_protocol_and_wrong_key_never_reach_project_provider',
+            'paired_client_malformed_projection_and_unapproved_owner_release_nothing',
+            'exact_reserved_endpoint_opens_only_after_lease_and_closes_on_local_revocation',
+            'revoke_during_read_returns_no_project_bytes'
+          )
+          foreach ($name in $required) {
+            $found = @($result | Where-Object { $_ -match ('^test .*::' + $name + ' \.\.\. ok$') })
+            if ($found.Count -ne 1) { throw "Missing exact paired project proof: $name" }
+          }
+          $audience = @(& cargo +stable test --locked --manifest-path src-tauri/Cargo.toml --features paired-peer,preview-updater approval_audience_never_crosses_and_old_retire_cannot_remove_replacement -- --test-threads=1)
+          if ($LASTEXITCODE -ne 0) { throw 'Paired project audience proof failed.' }
+          $audience | Write-Host
+          if (@($audience | Where-Object { $_ -match '^test .*::approval_audience_never_crosses_and_old_retire_cannot_remove_replacement \.\.\. ok$' }).Count -ne 1) { throw 'Missing exact audience retirement witness.' }
+          Write-Host 'PASS paired current project TLS, Index/Workflows/Rows, status isolation, and native lease audience revoke.'

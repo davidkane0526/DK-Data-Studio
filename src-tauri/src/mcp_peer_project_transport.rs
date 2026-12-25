@@ -362,12 +362,18 @@ impl ProjectReceiver {
 mod tests {
     use super::*;
     use crate::lan_web::{ProjectOutput, ProjectProvider};
-    use crate::lan_project_snapshot::Catalog;
+    use crate::lan_project_snapshot::{Catalog,Page,ProjectIndexPage,WorkflowIndex};
     use ring::{rand::SystemRandom,signature::Ed25519KeyPair};
     use std::{net::Ipv4Addr, sync::atomic::{AtomicUsize,Ordering}};
     use tokio::{net::TcpListener,sync::{watch,Notify}};
     const GET: &[u8] = b"/api/desktop-project";
     const DATA: &[u8] = br#"{"projectId":"project","tables":[{"id":"iv","name":"Sampling","revision":2,"rowCount":1,"omittedColumnCount":0,"columns":[{"id":"v","name":"Voltage","unit":"V"}]}],"workflows":[{"id":"flow","name":"Test flow","pages":[{"id":"test","name":"Sweep","testType":"dc"}]}]}"#;
+    const INDEX: &[u8] = br#"{"projectId":"project","revision":2,"total":1,"offset":0,"nextOffset":null,"omittedTableCount":0,"legacyTableCount":0,"tables":[{"id":"iv","name":"Sampling","classification":"dkts-committed","lifetime":1,"revision":2,"rowCount":1,"omittedColumnCount":0,"columns":[{"id":"v","name":"Voltage","unit":"V"}]}]}"#;
+    const WORKFLOWS: &[u8] = br#"{"projectId":"project","revision":2,"total":1,"offset":0,"omitted":0,"nextOffset":null,"rows":[{"workflowId":"flow","workflowName":"Test flow","test":{"id":"test","name":"Sweep","testType":"dc"}}]}"#;
+    const ROW_PAGE: &[u8] = br#"{"artifactId":"iv","revision":2,"start":0,"values":[[-3.5]]}"#;
+    const Q_INDEX: &[u8] = b"/api/desktop-project/index?offset=0";
+    const Q_WORKFLOWS: &[u8] = b"/api/desktop-project/workflows?offset=0";
+    const Q_ROWS: &[u8] = b"/api/desktop-project/rows?id=iv&lifetime=1&revision=2&start=0&limit=1";
     fn key() -> Arc<DeviceKey> {
         let value=Ed25519KeyPair::generate_pkcs8(&SystemRandom::new()).unwrap();
         Arc::new(DeviceKey::from_pkcs8(value.as_ref()).unwrap())
@@ -390,7 +396,14 @@ mod tests {
             Box::pin(async move {
                 hits.fetch_add(1,Ordering::SeqCst);ready.notify_one();
                 if let Some(wait)=wait { wait.notified().await; }
-                match request { Projection::Catalog=>Catalog::for_analysis(DATA,"project").map(ProjectOutput::Catalog), _=>None }
+                match request {
+                    Projection::Catalog=>Catalog::for_analysis(DATA,"project").map(ProjectOutput::Catalog),
+                    Projection::Index{offset,revision}=>ProjectIndexPage::checked(INDEX,"project",offset,revision).map(ProjectOutput::Index),
+                    Projection::Workflows{offset,revision}=>WorkflowIndex::checked(WORKFLOWS,"project",offset,revision).map(ProjectOutput::Workflows),
+                    Projection::Rows{artifact_id,lifetime:Some(1),revision:2,start:0,limit:1} if artifact_id=="iv"=>
+                        serde_json::from_slice::<Page>(ROW_PAGE).ok().map(ProjectOutput::Rows),
+                    _=>None,
+                }
             })
         })};
         let (retire,rx)=watch::channel(false);
@@ -493,14 +506,23 @@ mod tests {
         let (_retire,lease,hits,_)=lease(None);
         let endpoint=bound.activate(lease,Instant::now()+Duration::from_secs(20)).unwrap();
         assert_eq!(endpoint.addr(),addr);assert!(endpoint.running());
-        assert!(Catalog::for_analysis(&read_one(&Scope::Loopback,addr,&client,GET,||true).await.unwrap(),"project").is_some());
+        // The shipping whole-project owner actually serves paginated Index,
+        // Workflows and lifetime-bound Rows, not the legacy Catalog route.
+        let index=read_one(&Scope::Loopback,addr,&client,Q_INDEX,||true).await.unwrap();
+        assert!(ProjectIndexPage::checked(&index,"project",0,None).is_some());
+        let flows=read_one(&Scope::Loopback,addr,&client,Q_WORKFLOWS,||true).await.unwrap();
+        assert!(WorkflowIndex::checked(&flows,"project",0,None).is_some());
+        let rows=read_one(&Scope::Loopback,addr,&client,Q_ROWS,||true).await.unwrap();
+        assert_eq!(serde_json::from_slice::<serde_json::Value>(&rows).unwrap(),serde_json::from_slice::<serde_json::Value>(ROW_PAGE).unwrap());
+        // Stale revision never becomes a valid numerical page.
+        assert!(read_one(&Scope::Loopback,addr,&client,b"/api/desktop-project/rows?id=iv&lifetime=1&revision=3&start=0&limit=1",||true).await.is_err());
         route.store(false,Ordering::Release);
         tokio::time::timeout(Duration::from_secs(3),async {
             while endpoint.running(){tokio::time::sleep(Duration::from_millis(20)).await}
         }).await.unwrap();
         endpoint.stop().await;
         assert!(TcpStream::connect(addr).await.is_err());
-        assert_eq!(hits.load(Ordering::SeqCst),1);
+        assert_eq!(hits.load(Ordering::SeqCst),4);
     }
     #[tokio::test]
     async fn revoke_during_read_returns_no_project_bytes() {
