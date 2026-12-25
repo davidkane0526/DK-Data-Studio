@@ -1,7 +1,7 @@
 'use strict';
 const test=require('node:test'), assert=require('node:assert/strict');
 const fs=require('node:fs'), path=require('node:path'), vm=require('node:vm');
-const {createCurrentProjectFollowerData:create}=require('../src/app/modules/current-project-follower-data');
+const {createCurrentProjectFollowerData:create}=require('./helpers/current-project-follower-data.cjs');
 const context={console,structuredClone};context.window=context;
 vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../src/core/data/model.js'),'utf8'),context);
 const D=context.DKDSData;
