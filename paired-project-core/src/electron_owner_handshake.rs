@@ -5,7 +5,8 @@
 mod windows_owner{
     use crate::electron_package_owner::{PackageSeal,PackagedOwner,OwnerWitness};
     use crate::electron_local_control::NativeControl;
-    use std::{io::{self,Write},thread,time::{Duration,Instant}};
+    use crate::electron_pipe_writer::PipeWriter;
+    use std::{thread,time::{Duration,Instant}};
     use windows_sys::Win32::{
         Foundation::{HANDLE,INVALID_HANDLE_VALUE},
         Storage::FileSystem::ReadFile,
@@ -41,30 +42,30 @@ mod windows_owner{
         let mut bytes=vec![0u8;length];read_exact(handle,&mut bytes,deadline,current)?;
         Some(bytes)
     }
-    fn write_frame(bytes:&[u8],maximum:usize,current:&impl Fn()->bool)->Option<()>{
-        if bytes.is_empty()||bytes.len()>maximum||maximum>MAX_FRAME_BYTES||!current(){return None}
-        let mut out=io::stdout().lock();
-        out.write_all(&(bytes.len() as u32).to_le_bytes()).ok()?;
-        out.write_all(bytes).ok()?;out.flush().ok()?;
-        current().then_some(())
-    }
-    pub(crate) fn establish()->Option<NativeControl>{
+    pub(crate) fn establish()->Option<(NativeControl,PipeWriter)>{
         let seal=PackageSeal::embedded()?;
         let owner=PackagedOwner::capture(&seal)?;
         let input=input()?;
         let witness=serde_json::to_vec(owner.witness()).ok()?;
         let deadline=Instant::now()+HELLO_TIME;
-        write_frame(&witness,MAX_WITNESS_BYTES,&||owner.current())?;
+        let mut writer=PipeWriter::start()?;
+        if !writer.write(&witness,MAX_WITNESS_BYTES,deadline,&||owner.current()){return None}
         let echo:OwnerWitness=serde_json::from_slice(&read_frame(input,MAX_WITNESS_BYTES,deadline,&||owner.current())?).ok()?;
-        NativeControl::checked(owner,&echo)
+        Some((NativeControl::checked(owner,&echo)?,writer))
     }
     pub(crate) fn next_control_frame(control:&NativeControl,deadline:Instant)->Option<Vec<u8>>{
         read_frame(input()?,MAX_FRAME_BYTES,deadline,&||control.current())
     }
     // Only an owner-validated command reply may use this frame writer. It
     // cannot establish or expand the paired project consent itself.
-    pub(crate) fn control_reply(control:&NativeControl,bytes:&[u8])->Option<()>{
-        write_frame(bytes,MAX_FRAME_BYTES,&||control.current())
+    pub(crate) fn control_reply(control:&mut NativeControl,writer:&mut PipeWriter,bytes:&[u8],deadline:Instant,retire:impl FnOnce())->Option<()>{
+        if writer.write(bytes,MAX_FRAME_BYTES,deadline,&||control.current()){return Some(())}
+        control.close();
+        // Retire the exact actor/listener before canceling the outbound I/O.
+        // The dedicated helper caller must then exit, even if this bounded
+        // cancellation cannot settle the writer.
+        retire();
+        let _=writer.close();None
     }
 }
 #[cfg(windows)]
