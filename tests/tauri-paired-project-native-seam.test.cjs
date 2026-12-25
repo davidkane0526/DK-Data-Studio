@@ -35,6 +35,8 @@ test('native fixture uses fixed public card/schema mailbox and exact owned real 
  assert.match(staged,/DKDS_PROJECT_CONFIRM_EVENT=trusted-framework-click/);
  assert.match(staged,/ClickOwnedConfirm\(\$root,\$dialog,\[uint32\]\$OwnerPid,\$title/);
  assert.match(helper,/观察|observedMeta/);
+ assert.ok(helper.includes(String.raw`-replace '\s+',''`));assert.ok(!helper.includes(String.raw`-replace '\\s+'`));
+ assert.match(helper,/\$joined -ceq \$wantedText/);assert.match(helper,/\$observedMeta\.Count -eq \$meta\.Count/);
  const runner=read('scripts/prove-tauri-paired-project-native.cjs');
  assert.match(runner,/native\(host,'FocusOwner'\);\s*await until\(\(\)=>entry\.box\.query\('ready'\)/);
  assert.match(runner,/Native host '\+ordinal\+' attested and witness ready/);

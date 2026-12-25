@@ -25,6 +25,11 @@ if($Action -in @('ConfirmShare','CancelShare')){
     default {throw 'Unknown exact fixture confirmation.'}
   }
   if($meta.Count -gt 0 -and ($address -cnotmatch '^127\.0\.0\.1:[0-9]{5}$' -or [int]($address.Split(':')[1]) -lt 49152 -or [int]($address.Split(':')[1]) -gt 65535)){throw 'Exact loopback fixture endpoint required.'}
+  # UIA exposes a pre-wrapped multiline paragraph either as one Name or
+  # adjacent visible Text nodes. Ignore layout whitespace only, never any
+  # other character of the complete exact message (including identity).
+  function Normalize-VisibleText([string]$value){return ($value -replace '\s+','')}
+  $wantedText=Normalize-VisibleText $wantedName
   $deadline=[DateTime]::UtcNow.AddSeconds(15)
   $phase='owned-framework-window'
   $shape='roots=0'
@@ -58,19 +63,35 @@ if($Action -in @('ConfirmShare','CancelShare')){
         if($uia.Current.ProcessId -ne $OwnerPid -or $uia.Current.NativeWindowHandle -ne $dialog.ToInt64()){throw 'Framework root identity mismatch.'}
         $items=@($uia.FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.Condition]::TrueCondition))
         if($items.Count -gt 160){throw 'Unexpected confirmation hierarchy.'}
-        $nameCount=0;$yes=@();$no=@();$observedMeta=@{}
+        $nameCount=0;$yes=@();$no=@();$observedMeta=@{};$visibleText=@()
         foreach($el in $items){
           $row=$el.Current
           if(!(Is-ExactFixtureProcess $row.ProcessId) -or $row.IsOffscreen){continue}
           $caption=([string]$row.Name).Trim()
-          if((($caption -replace '\\s+',' ').Trim()) -ceq $wantedName){$nameCount++}
+          $part=Normalize-VisibleText $caption
+          if($part -ceq $wantedText){$nameCount++}
+          if($part -and $row.ControlType -eq [Windows.Automation.ControlType]::Text){$visibleText+=,$part}
           foreach($expected in $meta){if($caption -ceq $expected){$observedMeta[$expected]=$true}}
           if($row.ControlType -ne [Windows.Automation.ControlType]::Button -or !$row.IsEnabled){continue}
           if($caption -ceq $accept){$yes+=,$el}
           if($caption -ceq '取消'){$no+=,$el}
         }
-        $shape=('roots=1;nodes={0};message={1};meta={2};accept={3};cancel={4}' -f $items.Count,$nameCount,$observedMeta.Count,$yes.Count,$no.Count)
-        if($nameCount -ge 1 -and $observedMeta.Count -eq $meta.Count -and $yes.Count -eq 1 -and $no.Count -eq 1){
+        # Accept only the complete exact normalized message, never a
+        # partial keyword, identity substring, or merely the button/title.
+        $partsMatch=0
+        if($nameCount -eq 0){
+          for($start=0;$start -lt $visibleText.Count;$start++){
+            $joined=''
+            for($end=$start;$end -lt $visibleText.Count;$end++){
+              $joined+=$visibleText[$end]
+              if($joined.Length -gt $wantedText.Length){break}
+              if($joined -ceq $wantedText){$partsMatch++;break}
+              if(!$wantedText.StartsWith($joined,[StringComparison]::Ordinal)){break}
+            }
+          }
+        }
+        $shape=('kind={0};roots=1;nodes={1};message={2};parts={3};meta={4};accept={5};cancel={6}' -f $kind,$items.Count,$nameCount,$partsMatch,$observedMeta.Count,$yes.Count,$no.Count)
+        if(($nameCount -ge 1 -or $partsMatch -ge 1) -and $observedMeta.Count -eq $meta.Count -and $yes.Count -eq 1 -and $no.Count -eq 1){
           $phase='framework-trusted-click'
           $yesRect=$yes[0].Current.BoundingRectangle
           $cancelRect=$no[0].Current.BoundingRectangle
