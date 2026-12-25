@@ -1,0 +1,26 @@
+name: Paired project availability transient retry proof (unpublished)
+on:
+  push:
+    branches: [feat/electron-paired-availability-retry-proof]
+permissions:
+  contents: read
+jobs:
+  windows:
+    if: ${{ github.repository == 'davidkane0526/DK-Data-Studio' && github.ref == 'refs/heads/feat/electron-paired-availability-retry-proof' && contains(github.event.head_commit.message, '[paired-availability-retry-proof]') }}
+    runs-on: windows-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Exact fixed read-only availability retry and related owner tests
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $PSNativeCommandUseErrorActionPreference=$true
+          if((git rev-parse 'HEAD^').Trim() -cne 'f41ba34d19a4d13bf58778e2759461714237ce73' -or (git rev-parse 'HEAD^^{tree}').Trim() -cne '5a51dbd6917545d498d11c8462b52cb6f12041b8'){throw 'Exact bounded availability source required.'}
+          node --test tests/electron-paired-project-view.test.cjs tests/electron-paired-project-native-bindings.test.cjs
