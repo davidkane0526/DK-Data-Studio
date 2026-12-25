@@ -1,3 +1,10 @@
+# 3.72.105
+
+- Preserve existing recognized acquisition archives against AI/MCP overwrite, deletion, replay and indirect authority changes even after the original external workbench is disabled or uninstalled. Unrelated operations, reads and new results remain available; explicit local user data operations remain unchanged.
+- Require one main-owned native review for each exact generated executable package; cancellation preserves the previous ZIP, and approval binds the canonical bytes and current revision. Keep local plugin installation and normal update routes scoped to the current trusted main document.
+- Keep the active workspace's essential high-priority commands visible at ordinary Windows widths without extra per-tab geometry reads; retain pinned/folded preferences and access through More at compact widths.
+- Use the fixed two-brand native helper package identity and retry only transient read-only paired status while the panel is open. Existing signing, paired ownership, project data and instrument behavior are unchanged.
+
 # 3.72.104
 
 - Bring the Electron Windows desktop to the native paired current-project follower: explicitly pair a device, share the selected current project on a private interface, or view a paired desktop's current workflows, test types and public scientific numeric tables. Live committed rows and renames follow the source; switching project or revoking the selected lease stops access without opening or replacing an independent local project.
