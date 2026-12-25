@@ -1,0 +1,40 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
+const root=path.resolve(__dirname,'..'),fixtures=path.join(__dirname,'fixtures/native-guard');
+const stage=require('./fixtures/native-guard/stage-tauri-native-guard-proof.cjs');
+test('actual Store round trip classifies fixture historical raw and preserves unrelated rows',()=>{
+ const window={},ctx=vm.createContext({window,console,structuredClone,queueMicrotask});
+ for(const f of ['data/edit-memory.js','data/artifact-store.js','data/model.js'])vm.runInContext(fs.readFileSync(path.join(root,'src/core',f),'utf8'),ctx,{filename:f});
+ const D=window.DKDSData,tab={artifactStore:D.createStore()};
+ stage.seed(D,tab);
+ assert(tab.artifactStore.hasProtectedAcquisition(stage.RAW));
+ assert(!tab.artifactStore.hasProtectedAcquisition('guard-unrelated'));
+ const raw=JSON.parse(JSON.stringify(tab.artifactStore.get(stage.RAW)));
+ assert.deepEqual(raw.columns.map(c=>c.values),[[-1,0,2],[-1e-8,0,3e-8]]);
+ assert.equal(raw.metadata.fixtureOnly,true);assert.equal(raw.metadata.acquisition.runId,'proof-native-archive');
+ assert.deepEqual(raw.rowIds,['guard-a','guard-b','guard-c']);
+});
+test('exact fresh startup seam seeds only staged normal root before mounting, no action hooks',()=>{
+ const factory=(id,source)=>'    '+JSON.stringify(id)+':function(module,exports,require){\n'+source.trimEnd().split('\n').map(line=>'      '+line).join('\n')+'\n    },';
+ const input=factory('app/startup',fs.readFileSync(path.join(root,'src/app/modules/startup.js'),'utf8'))+'\n'+factory('app/floating-docks',fs.readFileSync(path.join(root,'src/app/modules/floating-docks.js'),'utf8'));
+ const output=stage.instrument(input);
+ assert.match(output,/if\(window===window.top&&location.href==="http:\/\/tauri.localhost\/src\/index.html"\)/);
+ assert.match(output,/seed\(D,tab\)/);
+ assert.match(output,/state\.projectTabs\.push\(initialTab\);state\.activeProjectTabId=initialTab\.id;mountProjectTab\(initialTab\);/);
+ assert.doesNotMatch(output,/__dkdsGuard|mcpStart\(|__TAURI__\.core\.invoke|setTimeout\(\(\)=>\{void checkUpdatesOnStartup/);
+ assert.throws(()=>stage.instrument(input.replace("else{const initialTab=", "else{ const initialTab=")),/Unique proof staging hook/);
+});
+test('actual hosted script requires both ordinary MCP authentication and owned physical UI input',()=>{
+ const driver=fs.readFileSync(path.join(fixtures,'prove-tauri-native-guard.cjs'),'utf8'),ui=fs.readFileSync(path.join(fixtures,'tauri-native-guard-input.ps1'),'utf8');
+ new vm.Script(driver);
+ assert.match(driver,/127\.0\.0\.1:8766\/mcp/);
+ assert.match(driver,/LocalAddress -cne '127\.0\.0\.1'/);
+ assert.match(driver,/data\.artifacts\.remove'\s*,\{id:RAW\}/);
+ assert.match(driver,/data\.artifacts\.upsert'\s*,\{artifact:ordinary\(raw,RAW\)\}/);
+ assert.match(driver,/await call\('project\.switch',\{id:owner\}\);await sameRaw\(raw\)/);
+ assert.match(driver,/await native\('StopMcp'\)/);
+ assert.match(ui,/SendInput\(2,input/);assert.match(ui,/GetAncestor\(WindowFromPoint\(p\),2\)==root/);
+ assert.match(ui,/访问 Token/);assert.match(ui,/Click \$root \{MainButton @\('启动 MCP','Start MCP'\)\}/);
+ assert.doesNotMatch(driver,/--remote-debugging|Runtime\.evaluate|mcp_fixture_probe/);
+ assert.doesNotMatch(ui,/InvokePattern|Runtime\.evaluate|Start-Process/);
+});
