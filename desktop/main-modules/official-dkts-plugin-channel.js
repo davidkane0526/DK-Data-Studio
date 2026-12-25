@@ -67,4 +67,4 @@ function create({directory,encodedPublicKey,expectedKeySha256,coreVersion,baseli
  // do not install or switch a version.
  return Object.freeze({writer:true,check,stage,selected,selectForRestart:staged=>selector.selectOfficial({id:ID,expectDigest:staged.oldDigest,candidate:staged.revision}),recover:()=>selector.recover(ID),recoveryArchives:()=>selector.recoveryArchives(ID),begin:args=>selector.begin({...args,id:ID}),arm:(args,verify)=>selector.arm(ID,args,verify),finalize:(args,verify)=>selector.finalize(ID,args,verify),abort:(args,verify)=>selector.abort(ID,args,verify),acknowledgeRecovery:(args,verify)=>selector.acknowledgeRecovery(ID,args,verify)});
 }
-module.exports=Object.freeze({create});
+module.exports=Object.freeze({create,readBounded});
