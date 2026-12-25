@@ -48,7 +48,7 @@ test('real WebView2 proof isolates each top-ci app profile and exact native ZIP 
 test('unpublished Worker fixture reopens the same generated package without claiming consent',()=>{
   const workflow=read('.github/workflows/tauri-python-authoring-proof.yml');
   const worker=workflow.slice(workflow.indexOf('- name: Run the authored plugin'));
-  const smoke=read('scripts/smoke-tauri-authoring-worker.js');
+  const smoke=read('tests/fixtures/native-renderers/smoke-tauri-authoring-worker.js');
   assert.match(worker,/'seed', 'reopen'/);
   assert.match(worker,/does not|not a native consent test/);
   assert.match(worker,/\$hash -cne \$seedHash/);
@@ -59,7 +59,7 @@ test('unpublished Worker fixture reopens the same generated package without clai
 });
 
 test('visible CTA proof waits for the original desktop route and Worker reports independently',()=>{
-  const smoke=read('scripts/smoke-tauri-authoring-resource.js');
+  const smoke=read('tests/fixtures/native-renderers/smoke-tauri-authoring-resource.js');
   const workflow=read('.github/workflows/tauri-python-authoring-proof.yml');
   const settled=smoke.indexOf('deferredPending===false');
   const openMenu=smoke.indexOf("el('#manageMenuBtn').click()");

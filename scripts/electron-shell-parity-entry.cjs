@@ -10,7 +10,7 @@ fs.mkdirSync(profile,{recursive:true});
 app.setPath('userData',profile);
 app.setPath('sessionData',profile);
 app.setAppPath(root);
-const source=fs.readFileSync(path.join(__dirname,'desktop-shell-parity-probe.js'),'utf8');
+const source=fs.readFileSync(path.join(__dirname,'../tests/fixtures/native-renderers/desktop-shell-parity-probe.js'),'utf8');
 let bound=false;
 app.on('browser-window-created',(_,win)=>{
   if(bound)return;

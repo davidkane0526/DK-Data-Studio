@@ -5,6 +5,7 @@ on:
     paths:
       - '.github/workflows/tauri-desktop-shell-parity.yml'
       - 'scripts/*shell-parity*'
+      - 'tests/fixtures/native-renderers/*shell-parity*'
       - 'src-tauri/src/main.rs'
   workflow_dispatch:
 permissions:

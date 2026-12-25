@@ -51,7 +51,7 @@ test('construct actual launch command, no flags for both normal owners, and owne
 test('the native fixture exercises automated source; protected products still deny generic UI actions',()=>{
  const vm=require('node:vm'),fs=require('node:fs');
  const read=rel=>fs.readFileSync(path.resolve(__dirname,'..',rel),'utf8');
- const fixture=read('scripts/smoke-tauri-top-fixture.js');
+ const fixture=read('tests/fixtures/native-renderers/smoke-tauri-top-fixture.js');
  assert.match(fixture,/source:id==='ui\.action\.invoke'\?'mcp':'view'/);
  const policySource=read('src/core/host/automation-data-policy.js');
  const window={DKDSProduct:{protectExistingData:true}};

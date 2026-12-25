@@ -561,7 +561,7 @@ fn main() {
                     });
                     if let Some(mode)=mode {
                         let prefix=format!("window.__dkdsNativeCssProofCase={mode:?};");
-                        webview.eval(prefix+include_str!("../../scripts/smoke-tauri-native-css.js"))
+                        webview.eval(prefix+include_str!("../../tests/fixtures/native-renderers/smoke-tauri-native-css.js"))
                             .expect("launch isolated signed UI CSS proof");
                         return;
                     }
@@ -572,7 +572,7 @@ fn main() {
                     && std::env::var("RUNNER_ENVIRONMENT").as_deref() == Ok("github-hosted")
                     && webview.app_handle().config().identifier == "com.dk.datastudio.tauripreview"
                 {
-                    webview.eval(include_str!("../../scripts/smoke-tauri-js-authoring-native.js"))
+                    webview.eval(include_str!("../../tests/fixtures/native-renderers/smoke-tauri-js-authoring-native.js"))
                         .expect("launch isolated native JS authoring fixture");
                     return;
                 }
@@ -584,7 +584,7 @@ fn main() {
                 if let Some(expected) = proof {
                     let picker = std::env::args().any(|arg| arg == "--authoring-resource-proof-picker");
                     let prefix = format!("window.__DKDS_EXPECT_AUTHORING_FIXTURE_RESOURCE__={expected};window.__DKDS_AUTHORING_FIXTURE_OPEN_PICKER__={picker};");
-                    webview.eval(prefix + include_str!("../../scripts/smoke-tauri-authoring-resource.js"))
+                    webview.eval(prefix + include_str!("../../tests/fixtures/native-renderers/smoke-tauri-authoring-resource.js"))
                         .expect("launch isolated authoring resource fixture");
                     return;
                 }
@@ -592,7 +592,7 @@ fn main() {
             #[cfg(all(windows,target_arch="x86_64",feature="official-hot-main-proof"))]
             if main_hot_product_e2e::selected(webview.app_handle())&&matches!(payload.event(),tauri::webview::PageLoadEvent::Finished)&&webview.label()=="main"&&payload.url().path()=="/src/index.html"{
                 let proof=serde_json::json!({"pendingVersion":"0.8.265","packageDigest":"4dd782a8975724bd7d70477658f236bdfa94a18eff87424c0c62b15f1e2d3870"});
-                webview.eval(format!("window.__DKDS_SIGNED_MAIN_PROOF={proof};")+include_str!("../../scripts/smoke-tauri-main-hot-product-e2e.js")).expect("launch actual full product signed hot proof");
+                webview.eval(format!("window.__DKDS_SIGNED_MAIN_PROOF={proof};")+include_str!("../../tests/fixtures/native-renderers/smoke-tauri-main-hot-product-e2e.js")).expect("launch actual full product signed hot proof");
                 return;
             }
             #[cfg(all(windows,target_arch="x86_64",feature="top-ci",feature="preview-updater"))]
@@ -605,7 +605,7 @@ fn main() {
                     "recovering":std::env::var("DKDS_SIGNED_MAIN_CRASH_PHASE").as_deref()==Ok("recover"),
                     "connected":std::env::var("DKDS_SIGNED_MAIN_CONNECTED_PROOF").as_deref()==Ok("1"),
                     "repeat":std::env::var("DKDS_SIGNED_MAIN_REPEAT_DIGEST").is_ok()});
-                webview.eval(format!("window.__DKDS_SIGNED_MAIN_PROOF={proof};")+include_str!("../../scripts/smoke-tauri-main-hot-signed.js"))
+                webview.eval(format!("window.__DKDS_SIGNED_MAIN_PROOF={proof};")+include_str!("../../tests/fixtures/native-renderers/smoke-tauri-main-hot-signed.js"))
                     .expect("launch actual hosted signed DKTS main proof");
                 return;
             }
@@ -615,7 +615,7 @@ fn main() {
                 && payload.url().path()=="/src/index.html"
                 && matches!((payload.url().scheme(),payload.url().host_str()),
                     ("tauri",Some("localhost")) | ("http" | "https", Some("tauri.localhost"))) {
-                webview.eval(include_str!("../../scripts/smoke-dkts-tauri-native.js"))
+                webview.eval(include_str!("../../tests/fixtures/native-renderers/smoke-dkts-tauri-native.js"))
                     .expect("launch isolated DKTS native shadow fixture");
             }
             #[cfg(feature = "top-ci")]
@@ -631,7 +631,7 @@ fn main() {
                     if webview.label() == "main" {
                         let reopened = phase == "authoring-worker-reopen";
                         webview.eval(format!("window.__DKDS_AUTHORING_WORKER_REOPEN__={reopened};\n{}",
-                            include_str!("../../scripts/smoke-tauri-authoring-worker.js")))
+                            include_str!("../../tests/fixtures/native-renderers/smoke-tauri-authoring-worker.js")))
                             .expect("launch isolated authored Worker fixture");
                     }
                     return;
@@ -639,7 +639,7 @@ fn main() {
                 if phase=="native-main-hot-proof" {
                     if webview.label()=="main" {
                         println!("MAIN_HOT_LOAD evaluate main smoke");
-                        webview.eval(include_str!("../../scripts/smoke-tauri-main-hot.js")).expect("launch main hot fixture");
+                        webview.eval(include_str!("../../tests/fixtures/native-renderers/smoke-tauri-main-hot.js")).expect("launch main hot fixture");
                         println!("MAIN_HOT_LOAD main smoke queued");
                     }
                     return;
@@ -648,28 +648,28 @@ fn main() {
                 if phase=="signed-bundled-pulse-proof" {
                     if webview.label()=="main" {
                         let identity=webview.state::<signed_bundled_tool::Authority>().fixture_identity().expect("verified disposable Pulse identity");
-                        webview.eval(format!("globalThis.__DKDS_SIGNED_PULSE_PROOF={identity};\n{}",include_str!("../../scripts/smoke-tauri-signed-bundled-pulse.js"))).expect("launch isolated signed Pulse fixture");
+                        webview.eval(format!("globalThis.__DKDS_SIGNED_PULSE_PROOF={identity};\n{}",include_str!("../../tests/fixtures/native-renderers/smoke-tauri-signed-bundled-pulse.js"))).expect("launch isolated signed Pulse fixture");
                     }
                     return;
                 }
                 if phase=="native-cooperative-route-proof" {
                     let automatic=std::env::var("DKDS_COOPERATIVE_ROUTE_AUTO").as_deref()==Ok("1");
                     let reopen=automatic&&std::env::var("DKDS_COOPERATIVE_ROUTE_REOPEN").as_deref()==Ok("1");
-                    webview.eval(format!("globalThis.__DKDS_ROUTE_AUTO={automatic};globalThis.__DKDS_ROUTE_REOPEN={reopen};\n{}",include_str!("../../scripts/smoke-tauri-cooperative-route.js"))).expect("launch isolated cooperative route fixture");
+                    webview.eval(format!("globalThis.__DKDS_ROUTE_AUTO={automatic};globalThis.__DKDS_ROUTE_REOPEN={reopen};\n{}",include_str!("../../tests/fixtures/native-renderers/smoke-tauri-cooperative-route.js"))).expect("launch isolated cooperative route fixture");
                     return;
                 }
                 if phase=="native-top-hot-registry-proof" {
-                    webview.eval(include_str!("../../scripts/smoke-tauri-top-hot-registry.js"))
+                    webview.eval(include_str!("../../tests/fixtures/native-renderers/smoke-tauri-top-hot-registry.js"))
                         .expect("launch isolated authoritative TOP registry fixture");
                     return;
                 }
                 if phase=="native-top-hot-candidate-proof" {
-                    webview.eval(include_str!("../../scripts/smoke-tauri-top-hot-candidate.js"))
+                    webview.eval(include_str!("../../tests/fixtures/native-renderers/smoke-tauri-top-hot-candidate.js"))
                         .expect("launch isolated TOP candidate fixture");
                     return;
                 }
                 if phase=="native-top-hot-owner-proof" {
-                    webview.eval(include_str!("../../scripts/smoke-tauri-top-hot-owner.js"))
+                    webview.eval(include_str!("../../tests/fixtures/native-renderers/smoke-tauri-top-hot-owner.js"))
                         .expect("launch isolated TOP hot owner fixture");
                     return;
                 }
@@ -677,14 +677,14 @@ fn main() {
                 if phase=="native-recording-ui-proof" {
                     if webview.label()=="main" && std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true")
             && std::env::var("RUNNER_ENVIRONMENT").as_deref()==Ok("github-hosted") {
-                        webview.eval(include_str!("../../scripts/smoke-tauri-native-recording-ui.js"))
+                        webview.eval(include_str!("../../tests/fixtures/native-renderers/smoke-tauri-native-recording-ui.js"))
                             .expect("launch isolated native recording UI smoke");
                     }
                     return;
                 }
                 if phase=="native-extension-hot-proof" {
                     if webview.label()=="main" {
-                        webview.eval(include_str!("../../scripts/smoke-tauri-plugin-hot-fixture.js"))
+                        webview.eval(include_str!("../../tests/fixtures/native-renderers/smoke-tauri-plugin-hot-fixture.js"))
                             .expect("launch isolated native extension hot update fixture");
                     }
                     return;
@@ -692,8 +692,8 @@ fn main() {
                 if phase == "shell-parity" {
                     if webview.label()=="main" {
                         webview.eval(format!("globalThis.__dkdsNativeShellProbe={};\n{}",
-                            include_str!("../../scripts/desktop-shell-parity-probe.js"),
-                            include_str!("../../scripts/smoke-tauri-shell-parity.js")))
+                            include_str!("../../tests/fixtures/native-renderers/desktop-shell-parity-probe.js"),
+                            include_str!("../../tests/fixtures/native-renderers/smoke-tauri-shell-parity.js")))
                             .expect("launch isolated shell parity fixture");
                     }
                     return;
@@ -707,7 +707,7 @@ fn main() {
                 webview.eval(format!("globalThis.__dkdsNativeZipQaPhase={};globalThis.__dkdsNativeAiFixture={};globalThis.__dkdsStandardPresentationFixture={standard_presentation};\n{}",
                     serde_json::to_string(&phase).expect("encode QA phase"),
                     serde_json::to_string(&agent_fixture).expect("encode local AI fixture"),
-                    include_str!("../../scripts/smoke-tauri-top-fixture.js")))
+                    include_str!("../../tests/fixtures/native-renderers/smoke-tauri-top-fixture.js")))
                     .expect("launch local native QA fixture");
             }
         })

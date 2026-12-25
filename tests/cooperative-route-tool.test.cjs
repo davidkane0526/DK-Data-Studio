@@ -82,7 +82,7 @@ test('ordinary automatic owner is native exact-approved, and transient retiremen
 });
 
 test('ordinary ZIP approval witness physically clicks the exact accessible Install CTA before real chooser',()=>{
- const html=read('src/index.html'),runner=read('scripts/prove-tauri-cooperative-route.cjs'),helper=read('scripts/tauri-route-proof-install.ps1'),smoke=read('scripts/smoke-tauri-cooperative-route.js');
+ const html=read('src/index.html'),runner=read('scripts/prove-tauri-cooperative-route.cjs'),helper=read('scripts/tauri-route-proof-install.ps1'),smoke=read('tests/fixtures/native-renderers/smoke-tauri-cooperative-route.js');
  assert.match(html,/<button id="pluginManagerInstallBtn" class="primary" aria-label="安装本地插件 ZIP">安装插件<\/button>/);
  assert.match(helper,/\$Action -eq 'ClickPluginInstall'[\s\S]*\$label='安装本地插件 ZIP'/);
  assert.match(helper,/ControlTypeProperty,\[Windows\.Automation\.ControlType\]::Button[\s\S]*NameProperty,\$label/);

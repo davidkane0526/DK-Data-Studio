@@ -85,7 +85,7 @@ test('official release seals and checks exact resources before signing by defaul
  const resourceRemoved=smoke.indexOf('tauri-preview-python-resource.cjs removed $install');
  const sentinel=smoke.indexOf('Preview install/uninstall touched the independent project sentinel.');
  assert.ok(resourceRemoved>=0&&sentinel>resourceRemoved);
- const nativeProof=read('scripts/smoke-tauri-authoring-resource.js');
+ const nativeProof=read('tests/fixtures/native-renderers/smoke-tauri-authoring-resource.js');
  assert.match(nativeProof,/await until\(\(\)=>visible\(button\)&&typeof button\.onclick==='function'/);
  assert.doesNotMatch(nativeProof,/await window\.DKDSPluginAuthoringUI\.configure\(\)/);
 });

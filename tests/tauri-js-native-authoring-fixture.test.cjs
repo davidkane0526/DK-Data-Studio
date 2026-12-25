@@ -13,7 +13,7 @@ test('hosted native chooser uses the exact synthetic SDK fixture bytes',async()=
  assert.deepEqual(Buffer.from(bytes),Buffer.from(read('tests/fixtures/tauri-js-draft-format2.b64').trim(),'base64'));
 });
 test('hosted native proof does not substitute a direct stage/export/install IPC',()=>{
- const fixture=read('scripts/smoke-tauri-js-authoring-native.js');
+ const fixture=read('tests/fixtures/native-renderers/smoke-tauri-js-authoring-native.js');
  assert.doesNotMatch(fixture,/invoke\s*\(\s*['"]plugin_(?:js_draft|zip_install)/);
  assert.match(fixture,/event\.isTrusted===true/);
  assert.match(fixture,/state\?\.active&&state\.source==='external'/);
@@ -113,7 +113,7 @@ test('native install clicks the original stage-aware manager CTA label and fresh
  assert.match(click,/\$script:phase -ceq 'normal native install CTA'/);
  assert.match(click,/\$fresh=Button \$main \$name[\s\S]*\[Windows\.Automation\.Automation\]::Compare\(\$button,\$fresh\)[\s\S]*ConfirmProcess \$fresh\.Current\.ProcessId/);
  assert.match(click,/\$button=\$fresh[\s\S]*\$r=\$button\.Current\.BoundingRectangle[\s\S]*\[JsNativeProof\]::Click/);
- const renderer=read('scripts/smoke-tauri-js-authoring-native.js');
+ const renderer=read('tests/fixtures/native-renderers/smoke-tauri-js-authoring-native.js');
  assert.match(renderer,/clicks\[2\]\[0\]!=='pluginManagerInstallBtn'\|\|clicks\[2\]\[1\]!==true/);
 });
 
