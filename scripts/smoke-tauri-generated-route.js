@@ -19,18 +19,25 @@ async function select(stage){
  const observe=event=>{
   if(!event.isTrusted)return;
   const button=event.target.closest?.('#pluginManagerInstallBtn');
-  const hit=!!button&&button.isConnected&&!button.disabled&&button===document.querySelector('#pluginManagerInstallBtn');
-  if(hit)trusted=true;
+  const hit=!!button&&button.tagName==='BUTTON'&&button.getAttribute('aria-label')==='安装本地插件 ZIP'&&button.isConnected&&!button.disabled&&button===document.querySelector('#pluginManagerInstallBtn');
+  if(hit)trusted=true;else{event.preventDefault();event.stopImmediatePropagation();}
   void invoke('top_fixture_report',{passed:false,message:stage+':'+(hit?'trusted-click':'other-click'),focusRole:'route-install-click'}).catch(()=>{});
  };
  document.addEventListener('click',observe,true);
  try{
-  const geometry=await wait('visible Install control',()=>{const button=document.querySelector('#pluginManagerInstallBtn');
-   if(!button?.isConnected||button.disabled)return null;
+  const hitGeometry=()=>{const button=document.querySelector('#pluginManagerInstallBtn');
+   if(!button?.isConnected||button.tagName!=='BUTTON'||button.getAttribute('aria-label')!=='安装本地插件 ZIP'||button.disabled)return null;
    const r=button.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2;
-   return r.width>20&&r.height>10&&x>0&&y>0&&x<innerWidth&&y<innerHeight&&button.contains(document.elementFromPoint(x,y))?{stage,x,y,width:innerWidth,height:innerHeight,scale:devicePixelRatio}:null;});
-  await invoke('top_fixture_report',{passed:false,message:JSON.stringify(geometry),focusRole:'hot-update-click'});
-  await wait('trusted native input '+stage,()=>trusted);
+   return r.width>20&&r.height>10&&x>0&&y>0&&x<innerWidth&&y<innerHeight&&button.contains(document.elementFromPoint(x,y))?{stage,x,y,width:innerWidth,height:innerHeight,scale:devicePixelRatio}:null;};
+  // A second fresh attestation is sent after the driver focuses the exact
+  // native owner. Keep only identical live DOM hits, and perform no click here.
+  const deadline=Date.now()+45000;
+  while(!trusted&&Date.now()<deadline){
+   const first=hitGeometry();await sleep(120);const next=hitGeometry();
+   if(first&&next&&JSON.stringify(first)===JSON.stringify(next)&&!trusted)await invoke('top_fixture_report',{passed:false,message:JSON.stringify(next),focusRole:'hot-update-click'});
+   await sleep(200);
+  }
+  if(!trusted)throw Error('trusted native input '+stage+' timed out');
  }finally{document.removeEventListener('click',observe,true);}
 }
 const call=(name,args)=>window.DKDSKernel.call(name,args,{source:'view'});

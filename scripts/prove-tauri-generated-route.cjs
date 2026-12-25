@@ -72,9 +72,9 @@ let exit=null,spawnError=null;
 child.on('error',error=>{spawnError=error;for(const wake of waiters.splice(0))wake();});
 const complete=new Promise(resolve=>child.on('close',(code,signal)=>{exit={code,signal};for(const wake of waiters.splice(0))wake();resolve(exit);}));
 const deadline=Date.now()+180000;
-async function find(predicate){
+async function find(predicate,from=0){
   for(;;){
-    const row=lines.find(predicate);
+    const row=lines.slice(from).find(predicate);
     if(row)return row;
     if(spawnError)throw spawnError;
     if(exit)throw Error('Fixture exited early '+JSON.stringify(exit));
@@ -93,11 +93,16 @@ function native(action,stage,args=[]){
 (async()=>{
   try{
     for(const stage of Object.keys(versions)){
-      const line=await find(row=>row.startsWith(marker)&&JSON.parse(row.slice(marker.length)).stage===stage);
-      const row=JSON.parse(line.slice(marker.length));
+      const isStage=row=>row.startsWith(marker)&&JSON.parse(row.slice(marker.length)).stage===stage;
+      await find(isStage);
       if(stage==='good')verifySelector('old'); // before opening the successful candidate
-      assert.ok(row.x>0&&row.x<row.width&&row.y>0&&row.y<row.height,'Actual Install CTA needs live client geometry');
-      native('ClickPluginInstall',stage);
+      native('FocusOwner',stage);
+      await new Promise(resolve=>setTimeout(resolve,600)); // drain pre-focus stdout samples
+      const afterFocus=lines.length;
+      const line=await find(isStage,afterFocus);
+      const row=JSON.parse(line.slice(marker.length));
+      assert.ok(row.x>0&&row.x<row.width&&row.y>0&&row.y<row.height,'Actual accessible Install CTA needs freshly attested owned client geometry');
+      native('Click',stage,['-X',row.x,'-Y',row.y,'-Width',row.width,'-Height',row.height,'-Scale',row.scale].map(String));
       const click=await find(line=>line==='DKDS_ROUTE_INSTALL_CLICK '+stage+':trusted-click'||line==='DKDS_ROUTE_INSTALL_CLICK '+stage+':other-click');
       assert.equal(click,'DKDS_ROUTE_INSTALL_CLICK '+stage+':trusted-click');
       native('PickHotZip',stage,['-Profile',packages[stage].file]);
