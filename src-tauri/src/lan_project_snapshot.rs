@@ -781,3 +781,8 @@ fn workflow_webview_envelope_keeps_full_uint32_and_strict_page_contract() {
     let oversized_inner = serde_json::to_vec(&" ".repeat(MAX_CATALOG_BYTES + 1)).unwrap();
     assert_eq!(WorkflowIndex::checked_webview(&oversized_inner, "p", 0, None).err(), Some(Schema));
 }
+
+// Separate native-only paired receiver; existing sender/parser contracts unchanged.
+#[cfg(feature="paired-peer")]
+#[path="lan_project_remote_snapshot.rs"]
+pub(crate) mod remote_receiver;

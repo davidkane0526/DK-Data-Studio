@@ -364,6 +364,7 @@ pub(crate) struct ProjectReceiver {
     owner:crate::lan_project_native::ReceiverScope,
     expiry:Instant,
     instance:tokio::sync::Mutex<Option<Instance>>,
+    typed:tokio::sync::Mutex<crate::lan_project_snapshot::remote_receiver::RemoteProjectSnapshot>,
 }
 #[cfg(windows)]
 impl ProjectReceiver {
@@ -378,11 +379,11 @@ impl ProjectReceiver {
         if !answer.map_err(|_|reject())? {return Ok(None)}
         if !current() || !scope.current() ||
             !scope.admits(SocketAddrV4::new(scope.ip(),1),target.into()) || !owner.current().await {return Err(reject().into())}
-        Ok(Some(Self{scope,target,peer,current,owner,expiry:Instant::now()+Duration::from_secs(2*60*60),instance:tokio::sync::Mutex::new(None)}))
+        Ok(Some(Self{scope,target,peer,current,owner,expiry:Instant::now()+Duration::from_secs(2*60*60),instance:tokio::sync::Mutex::new(None),typed:tokio::sync::Mutex::new(Default::default())}))
     }
-    // Still private native transport. A future renderer consumer must use a
-    // typed, exact remote project/cursor model and never receive raw bytes.
-    pub(crate) async fn read(&self,query:&[u8])->Result<Vec<u8>> {
+    // Raw wire bytes stay in this module. Only the bounded typed consumer
+    // below may return verified public projection objects to a future IPC.
+    async fn read_wire(&self,query:&[u8])->Result<Vec<u8>> {
         let live=||(self.current)() && self.scope.current() && Instant::now()<self.expiry;
         // Serialize the receiver's initial pin. No retry or error clears a
         // pinned instance; a replacement endpoint needs a new explicit view.
@@ -394,6 +395,32 @@ impl ProjectReceiver {
             if frame.instance!=instance {return Err(reject().into())}
         } else { *pinned=Some(frame.instance); }
         Ok(frame.bytes)
+    }
+    pub(crate) async fn select_table(&self,artifact:&str,lifetime:u64,revision:u64)->Result<()> {
+        let mut state=self.typed.try_lock().map_err(|_|reject())?;
+        if !(self.current)() || !self.scope.current() || Instant::now()>=self.expiry ||
+            !self.owner.current().await || !(self.current)() {
+            state.clear_view();return Err(reject().into());
+        }
+        if !state.select(artifact,lifetime,revision) {return Err(reject().into())}
+        Ok(())
+    }
+    pub(crate) async fn read(&self,request:crate::lan_project_snapshot::remote_receiver::RemoteRead)->Result<crate::lan_web::ProjectOutput> {
+        let mut state=self.typed.try_lock().map_err(|_|reject())?;
+        let prepared=state.prepare(request).ok_or_else(reject)?;
+        let query=prepared.query();
+        let raw=match self.read_wire(query.as_bytes()).await {
+            Ok(raw)=>raw,
+            Err(err)=>{state.clear_view();return Err(err)},
+        };
+        let output=state.accept(prepared,&raw).ok_or_else(reject)?;
+        // Re-observe only after parsing/validation; scope may change during
+        // even a bounded decode. Never expose an obsolete typed page.
+        if !(self.current)() || !self.scope.current() || Instant::now()>=self.expiry ||
+            !self.owner.current().await || !(self.current)() {
+            state.clear_view();return Err(reject().into());
+        }
+        Ok(output)
     }
 }
 
