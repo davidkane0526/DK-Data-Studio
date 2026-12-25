@@ -20,7 +20,7 @@ test('manifest-only Core route activates no factory in main, ordinary/child runt
  const stub={
   '../../../../product/native-analysis-policy':require('../src/product/native-analysis-policy'),
   './context':context,'./bootstrap':bootstrap,'./registry':{},'./events/history':{eventEmit(){}},'./manifest':{requirePluginType:m=>m.pluginType},'./package-scope':{noteActivation(){}},
-  './route-only':route,'./contributions/typed':{registerTypedContribution:(id,kind,_key,row)=>contribute(id,kind,row)},
+  './route-only':route,'./algorithm-hot-owner':require('../src/core/plugins/kernel/modules/algorithm-hot-owner'),'./contributions/typed':{registerTypedContribution:(id,kind,_key,row)=>contribute(id,kind,row)},
   './contributions/ui':{registerActivity:(id,_key,row)=>contribute(id,'ui.activities',row)}
  };
  const mod={exports:{}};vm.runInNewContext(read('src/core/plugins/kernel/modules/lifecycle.js'),{module:mod,require:key=>{if(!stub[key])throw Error('unexpected dependency '+key);return stub[key]},window:{},console});
