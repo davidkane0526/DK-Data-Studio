@@ -642,7 +642,9 @@ fn main() {
                     return;
                 }
                 if phase=="native-cooperative-route-proof" {
-                    webview.eval(include_str!("../../scripts/smoke-tauri-cooperative-route.js")).expect("launch isolated cooperative route fixture");
+                    let automatic=std::env::var("DKDS_COOPERATIVE_ROUTE_AUTO").as_deref()==Ok("1");
+                    let reopen=automatic&&std::env::var("DKDS_COOPERATIVE_ROUTE_REOPEN").as_deref()==Ok("1");
+                    webview.eval(format!("globalThis.__DKDS_ROUTE_AUTO={automatic};globalThis.__DKDS_ROUTE_REOPEN={reopen};\n{}",include_str!("../../scripts/smoke-tauri-cooperative-route.js"))).expect("launch isolated cooperative route fixture");
                     return;
                 }
                 if phase=="native-top-hot-registry-proof" {
@@ -769,7 +771,7 @@ fn main() {
             activity_windows::activity_hot_result, activity_windows::activity_hot_take, activity_windows::activity_hot_reply,
             activity_windows::activity_hot_candidate_stage, activity_windows::activity_hot_candidate_ready, activity_windows::activity_hot_candidate_probe,
             activity_windows::activity_hot_candidate_take, activity_windows::activity_hot_candidate_status, activity_windows::activity_signed_bundled_main_package, activity_windows::activity_signed_bundled_main_ack, activity_windows::activity_signed_bundled_startup, activity_windows::activity_hot_candidate_commit,
-            activity_windows::activity_hot_candidate_reply, activity_windows::activity_hot_candidate_discard, activity_windows::activity_hot_candidate_publish, activity_windows::activity_hot_retire_original, activity_windows::activity_hot_registry_event,
+            activity_windows::activity_hot_candidate_reply, activity_windows::activity_hot_candidate_discard, activity_windows::activity_hot_candidate_publish, activity_windows::activity_hot_retire_original, activity_windows::activity_hot_close_transient, activity_windows::activity_hot_registry_event,
             activity_windows::activity_controls_inspect, activity_windows::activity_controls_take,
             activity_windows::activity_controls_reply,
             activity_windows::activity_presentation_enable, activity_windows::activity_presentation_disable, activity_windows::activity_presentation_take,

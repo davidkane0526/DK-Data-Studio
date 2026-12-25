@@ -401,7 +401,10 @@
         const label=published?flight.candidate.owner.sessionId:owner.sessionId;
         // The native registry only retires its exact transient owner. A
         // user's ordinary open clears that marker and the window is retained.
-        try{await win.DKDSTauriPluginStageHost?.signedPulse?.closeTransient(label,flight.pending.version,flight.pending.packageDigest);}catch{}
+        try{
+          if(flight.automatic==='external')await closeExternalTransient(label,id,flight.pending);
+          else await win.DKDSTauriPluginStageHost?.signedPulse?.closeTransient(label,flight.pending.version,flight.pending.packageDigest);
+        }catch{}
       }
       return published?result('applied'):diagnosed(flight,flight.candidate?.ticket||flight.stageAttempted?'rollback':reason==='owner-busy'?'deferred-active':'deferred-unsupported',reason||'candidate-rolled-back');
     }
@@ -422,6 +425,43 @@
         if(found.reason==='multiple-owners'||Date.now()>=deadline){
           const label=found.owner?.sessionId||found.label;
           if(label)try{await update.closeTransient(label,pending.version,pending.packageDigest);}catch{}
+          return {reason:found.reason||'owner-unavailable'};
+        }
+        await new Promise(resolve=>setTimeout(resolve,100));
+      }
+    }
+    // Route-only ordinary ZIPs are already approved by the native install
+    // dialog. Ask the usual project-bound opener for a hidden exact owner;
+    // native independently verifies the selected/retry ZIP before creating it.
+    const automaticExternalOwners=new Map();
+    function ordinaryRoute(id){
+      const row=win.DKDSPlugins?.manager?.get?.(id);
+      return row?.id===id&&row.source==='external'&&row.registrationOnly===true&&row.active===true&&!row.isSuper&&
+        row.pluginType==='tool'&&row.workspace?.role==='top'&&row.workspace.routeOnly===true&&
+        row.capabilities?.includes('top.cooperative-hot-update')&&row.workspace.activity===row.window?.activity&&
+        row.window.artifactHydration==='live'?row:null;
+    }
+    const closeExternalTransient=(label,id,pending)=>invoke('activity_hot_close_transient',{
+      label,pluginId:id,version:pending.version,sha256:pending.packageDigest
+    });
+    async function ensureApprovedExternalOwner(id,pending){
+      const plugins=win.DKDSPlugins,row=ordinaryRoute(id);
+      if(!row||typeof plugins?.activities?.set!=='function')return null;
+      if(await plugins.activities.set(row.workspace.activity,{automaticExternal:{pluginId:id,...pending}})!=='window')
+        return {reason:'no-open-owner'};
+      let label=null;
+      const deadline=Date.now()+20000;
+      for(;;){
+        let found;
+        try{found=await findDedicatedOwner(id);}catch{found={reason:'owner-unavailable'};}
+        if(found.owner&&found.ready)return {...found,automatic:'external'};
+        label=found.owner?.sessionId||found.label||label;
+        if(!label){
+          const matches=[...sessions.values()].filter(s=>{try{return s.readRouteWitness?.()?.pluginId===id;}catch{return false;}});
+          if(matches.length===1)label=matches[0].label;
+        }
+        if(found.reason==='multiple-owners'||Date.now()>=deadline){
+          if(label)try{await closeExternalTransient(label,id,pending);}catch{}
           return {reason:found.reason||'owner-unavailable'};
         }
         await new Promise(resolve=>setTimeout(resolve,100));
@@ -451,8 +491,21 @@
           }catch{return result('deferred-unsupported','owner-unavailable');}
           finally{if(automaticPulse.get(key)===promise)automaticPulse.delete(key);}
         }
+        if(!found.owner&&found.reason==='no-open-owner'&&ordinaryRoute(id)){
+          const key=pending.version+':'+pending.packageDigest;
+          let entry=automaticExternalOwners.get(id);
+          if(entry&&entry.key!==key)return result('reconcile-required','different-update-pending');
+          if(!entry){entry={key,promise:ensureApprovedExternalOwner(id,pending)};automaticExternalOwners.set(id,entry);}
+          try{
+            found=await entry.promise||found;
+            flight=dedicatedFlights.get(id);
+            if(flight&&(flight.pending.version!==pending.version||flight.pending.packageDigest!==pending.packageDigest))
+              return result('reconcile-required','different-update-pending');
+          }catch{return result('deferred-unsupported','owner-unavailable');}
+          finally{if(automaticExternalOwners.get(id)===entry)automaticExternalOwners.delete(id);}
+        }
         if(!found.owner)return result('deferred-unsupported',found.reason);
-        if(!flight){flight={id,owner:found.owner,pending:Object.freeze({...pending}),automatic:found.automatic===true,running:false,lease:null,checkpoint:null,candidate:null};dedicatedFlights.set(id,flight);}
+        if(!flight){flight={id,owner:found.owner,pending:Object.freeze({...pending}),automatic:found.automatic||false,running:false,lease:null,checkpoint:null,candidate:null};dedicatedFlights.set(id,flight);}
       }
       if(flight.running)return result('pending','transaction-in-flight');
       flight.running=true;

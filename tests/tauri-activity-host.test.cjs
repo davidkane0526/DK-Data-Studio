@@ -749,3 +749,49 @@ test('no mounted Pulse owner uses only exact-approved restart, never opening ano
  assert.equal((await f.host.updateDedicatedPlugin(id,pending)).reason,'approved-restart-requested');
  assert.deepEqual(seen,[[pending.version,pending.packageDigest]]);
 });
+
+test('unopened ordinary route uses exact native approved opener, not a new authorization, and closes only its transient on rollback/publication',async()=>{
+ for(const mode of ['rollback','applied']){
+  const id='external.cooperative.tool',activity='act',old={pluginId:id,ownerId:'tab',projectId:'p',tabId:'tab',activityId:activity,sessionId:'old',documentGeneration:'g1',version:'1.0.0'};
+  const pending={version:'1.1.0',packageDigest:'a'.repeat(64)},checkpoint={owner:old,leaseId:'lease',receipt:'receipt',artifactRevision:1,pluginState:null};
+  const workspace={projectId:'p',projectTabId:'tab',pluginId:id,activityId:activity,artifactRevision:1,artifactSnapshot:[],pluginState:null};
+  const descriptor={owner:{...old,version:pending.version,sessionId:'new',documentGeneration:'g2'},previousOwner:old,ticket:'candidate',packageDigest:pending.packageDigest,checkpointReceipt:'receipt',artifactRevision:1,isolationProven:true,manifest:{id,version:pending.version}};
+  let operation,phase=mode==='rollback'?'failed':'ready',seen=[],eligible=false;
+  const f=fixture('/src/index.html',async(name,args)=>{
+   if(name==='activity_window_open'){seen.push(['native-open',json(args.request.automaticExternal)]);return {label:'old'};}
+   if(name==='activity_hot_main_scope')return 'doc';
+   if(name==='activity_hot_current')return {owner:old,checkpointIdle:true};
+   if(name==='activity_hot_request'){operation=args.operation;return operation;}
+   if(name==='activity_hot_result'){
+    if(operation==='prepare')return {ready:true,owner:old,leaseId:'lease'};
+    if(operation==='checkpoint')return checkpoint;
+    if(operation==='verify-checkpoint')return true;
+    if(operation==='release')return {state:'released'};
+   }
+   if(name==='activity_hot_candidate_stage'||name==='activity_hot_candidate_status')return {...descriptor,state:phase,presentationReady:true};
+   if(name==='activity_hot_candidate_discard'){phase='discarded';return {...descriptor,state:phase};}
+   if(name==='activity_hot_candidate_commit'){phase='publish-ack';return {...descriptor,state:phase};}
+   if(name==='activity_hot_candidate_publish'){phase='published';return {...descriptor,state:phase,presentationReady:true};}
+   if(name==='activity_hot_retire_original')return true;
+   if(name==='activity_hot_close_transient'){seen.push(['close',json(args)]);return true;}
+   assert.fail('Unexpected IPC '+name);
+  },{enabled:true});
+  f.window.DKDSPlugins={manager:{get:()=>({id,source:'external',registrationOnly:true,active:true,pluginType:'tool',workspace:{role:'top',routeOnly:true,activity},window:{activity,artifactHydration:'live'},capabilities:eligible?['top.cooperative-hot-update']:[]})},activities:{set:async(act,options)=>{
+   assert.equal(act,activity);await f.host.connect({projectTabId:'tab',artifactRevision:1,artifactSnapshot:[],...options},()=>true,()=>{},null,null,null,()=>workspace,()=>({...workspace,artifactSnapshot:undefined}));return 'window';
+  }}};
+  f.host.configureMainWorkspaceHotUpdate({stage:async()=>({state:'ready'}),verify:()=>true,commit:async()=>({state:'applied'}),rollback:async()=>true,current:()=>null,pending:()=>null});
+  assert.equal((await f.host.updateDedicatedPlugin(id,pending)).reason,'no-open-owner');
+  assert.deepEqual(seen,[]);eligible=true;
+  assert.equal((await f.host.updateDedicatedPlugin(id,pending)).state,mode);
+  assert.deepEqual(seen,[['native-open',{pluginId:id,...pending}],['close',{label:mode==='applied'?'new':'old',pluginId:id,version:pending.version,sha256:pending.packageDigest}]]);
+ }
+});
+
+test('ordinary unopened without a mounted project leaves approved restart alone; not a new project or forced close',async()=>{
+ const id='external.cooperative.tool',activity='act',pending={version:'1.1.0',packageDigest:'a'.repeat(64)},seen=[];
+ const f=fixture('/src/index.html',async()=>assert.fail('no arbitrary native IPC'),{enabled:true});
+ f.window.DKDSPlugins={manager:{get:()=>({id,source:'external',registrationOnly:true,active:true,pluginType:'tool',workspace:{role:'top',routeOnly:true,activity},window:{activity,artifactHydration:'live'},capabilities:['top.cooperative-hot-update']})},activities:{set:async(...args)=>{seen.push(json(args));return false;}}};
+ f.host.configureMainWorkspaceHotUpdate({stage:()=>false,verify:()=>false,commit:()=>false,rollback:()=>false,current:()=>null,pending:()=>null});
+ assert.equal((await f.host.updateDedicatedPlugin(id,pending)).reason,'no-open-owner');
+ assert.deepEqual(seen,[[activity,{automaticExternal:{pluginId:id,...pending}}]]);
+});

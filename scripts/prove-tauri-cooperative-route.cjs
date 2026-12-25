@@ -10,6 +10,7 @@ const qa=path.join(root,'native-zip-fixture'),profile=path.join(root,'webview');
 fs.mkdirSync(qa,{recursive:true});
 const read=rel=>fs.readFileSync(rel,'utf8').replaceAll('\r\n','\n');
 function one(s,a,b){if(s.split(a).length!==2)throw Error('Native input fixture seam changed: '+a);return s.replace(a,()=>b);}
+const automatic=process.argv.includes('--unopened');if(process.argv.length!==(automatic?3:2))throw Error('Unknown cooperative fixture argument');
 const marker='DKDS_HOT_READY ';
 const id='com.example.cooperative-route-tool';
 const pkg=require('../desktop/plugin-package-reader.js');
@@ -52,8 +53,9 @@ helper=one(helper,'$root=$roots[0]','$root=$roots[0]\n'+read('scripts/tauri-hot-
 helper=one(helper,"$deadline=[DateTime]::UtcNow.AddSeconds(10)",read('scripts/tauri-route-proof-confirm.ps1')+"\n$deadline=[DateTime]::UtcNow.AddSeconds(10)");
 const input=path.join(root,'input.ps1');fs.writeFileSync(input,helper,{flag:'wx'});
 const app=path.resolve('src-tauri/target/release/dkds-tauri-desktop.exe');
-const child=spawn(app,[],{env:{...process.env,WEBVIEW2_USER_DATA_FOLDER:profile,
-  DKDS_TOP_QA_DIR:qa,DKDS_TOP_QA_PHASE:'native-cooperative-route-proof'},stdio:['ignore','pipe','pipe']});
+const runEnv={...process.env,WEBVIEW2_USER_DATA_FOLDER:profile,
+  DKDS_TOP_QA_DIR:qa,DKDS_TOP_QA_PHASE:'native-cooperative-route-proof',DKDS_COOPERATIVE_ROUTE_AUTO:automatic?'1':'0',DKDS_COOPERATIVE_ROUTE_REOPEN:'0'};
+const child=spawn(app,[],{env:runEnv,stdio:['ignore','pipe','pipe']});
 const lines=[],waiters=[];
 function onLine(line){
   console.log(line);lines.push(line);
@@ -94,11 +96,18 @@ function native(action,stage,args=[]){
       native('PickHotZip',stage,['-Profile',packages[stage].file]);
       native('ConfirmShare',stage);
     }
-    await find(row=>row.startsWith('DKDS_ROUTE_CHILD_PUBLISHED Artifact Counter exact published owner'));
-    await find(row=>row.startsWith('PASS native cooperative route hot update:'));
+    if(!automatic)await find(row=>row.startsWith('DKDS_ROUTE_CHILD_PUBLISHED Artifact Counter exact published owner'));
+    await find(row=>row.startsWith(automatic?'PASS native cooperative unopened hot update:':'PASS native cooperative route hot update:'));
     const result=await Promise.race([complete,new Promise((_,reject)=>setTimeout(()=>reject(Error('Native proof app did not exit')),10000))]);
     assert.equal(result.code,0);
     verifySelector('good');
+    if(automatic){
+      const reopened=spawnSync(app,[],{env:{...runEnv,DKDS_COOPERATIVE_ROUTE_REOPEN:'1'},encoding:'utf8',timeout:90000});
+      if(reopened.stdout)process.stdout.write(reopened.stdout);if(reopened.stderr)process.stderr.write(reopened.stderr);
+      if(reopened.error||reopened.status!==0)throw Error('Ordinary route selected restart proof failed');
+      assert.match(reopened.stdout,/PASS actual ordinary route restart selected exact new ZIP and normal child open\/close\./);
+      verifySelector('good');
+    }
     console.log('PASS actual route-only Tool rollback/retry/publication, immutable three ZIPs and unrelated synthetic sentinel unchanged.');
   }finally{
     if(!exit){child.kill();await Promise.race([complete,new Promise(resolve=>setTimeout(resolve,5000))]);}

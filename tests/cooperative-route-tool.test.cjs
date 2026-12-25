@@ -66,3 +66,16 @@ test('presentation distinguishes native route metadata from actual local surface
  delete activity.routeOnly;delete contract.routeOnly;assert.equal(model.workspaces()[0].presentationComplete,false);
  assert.ok(model.workspaces()[0].presentationIssues.some(issue=>issue.startsWith('undeclared-role')));
 });
+
+test('ordinary automatic owner is native exact-approved, and transient retirement grants no child or arbitrary-window rights',()=>{
+ const windows=read('src-tauri/src/activity_windows.rs'),session=read('src-tauri/src/activity_session.rs'),store=read('src-tauri/src/plugin_install.rs');
+ assert.match(windows,/approved_route_candidate\([\s\S]*&owner\.plugin_id,request\.activity_id\(\),&owner\.version,&owner\.package_digest\)/);
+ assert.match(windows,/let promote=!automatic&&\(session\.automatic_pulse\(\).is_some\(\)\|\|session\.automatic_external\(\).is_some\(\)\)[\s\S]*set_automatic_external\(None\)/);
+ assert.match(windows,/old_session\.automatic_external\(\)[\s\S]*finish_approved_top_trial[\s\S]*publish_candidate\(\)[\s\S]*candidate\.set_automatic_external\(automatic\)/);
+ assert.match(session,/close_automatic_external\(&self,id:&str,version:&str,digest:&str\)->bool\{[\s\S]*self\.plugin_id==id[\s\S]*self\.automatic_external\.as_ref\(\)\.is_some_and\(\|v\|v\.plugin_id==id&&v\.version==version&&v\.package_digest==digest\)/);
+ const method=store.slice(store.indexOf('pub(crate) fn approved_route_candidate'),store.indexOf('// Internal selector seam.'));
+ assert.match(method,/selected\.summary\(\)\.sha256==approved_digest[\s\S]*top_retry[\s\S]*same_top_manifest[\s\S]*ExternalActivity::make/);
+ assert.doesNotMatch(method,/plugin_revision::select\(/);
+ assert.ok(JSON.parse(read('src-tauri/capabilities/main-project.json')).permissions.includes('allow-activity-hot-close-transient'));
+ assert.ok(!JSON.parse(read('src-tauri/capabilities/dedicated-activity.json')).permissions.includes('allow-activity-hot-close-transient'));
+});

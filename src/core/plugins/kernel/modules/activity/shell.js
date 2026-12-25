@@ -93,14 +93,15 @@ const {pluginHostView}=require('../host-facade');
     eventEmit('activity:changed',{id,activity:active});
   }
 
-  async function setActiveActivity(id,{invoke=true,forceEmbedded=false,automaticPulse}={}) {
+  async function setActiveActivity(id,{invoke=true,forceEmbedded=false,automaticPulse,automaticExternal}={}) {
     const row=activityRows().find(x=>x.value?.id===id);
     if(!row) return false;
     if(row.value?.routeOnly===true&&!state.host?.isAuxiliaryWindow&&forceEmbedded)return false;
     const top=row.value?.role==='top'||isTopDefinition(definitionById(row.pluginId));
+    if((automaticPulse||automaticExternal)&&(!top||forceEmbedded||state.host?.isAuxiliaryWindow||row.pluginId===state.superPluginId))return false;
     if(top&&!forceEmbedded&&!state.host?.isAuxiliaryWindow&&row.pluginId!==state.superPluginId){
       try{
-        const opened=await state.host?.openActivityWindow?.(id,{automaticPulse});
+        const opened=await state.host?.openActivityWindow?.(id,{automaticPulse,automaticExternal});
         if(opened===false){state.host?.setStatus?.(`工作区 ${row.value?.label||id} 未能打开。`);return false;}
         return 'window';
       }catch(err){

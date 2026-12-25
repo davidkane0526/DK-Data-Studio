@@ -84,6 +84,21 @@ fn hot_token()->Result<String,String> {
     Ok(bytes.iter().map(|b|format!("{b:02x}")).collect())
 }
 
+// Exact first ordinary cooperative subtype. A route registration in main
+// owns no task, algorithm or device grant; ExternalActivity::make enforces
+// the same native ZIP/window scope again for the old and candidate bytes.
+fn cooperative_route(m:&Value,activity:&str)->bool{
+    m["pluginType"]=="tool"&&m["workspace"]["role"]=="top"&&m["workspace"]["routeOnly"]==true&&
+        m["workspace"]["activity"]==activity&&m["window"]["artifactHydration"]=="live"&&
+        m["systemCritical"]!=true&&m["defaultSuper"]!=true&&m["workspace"]["defaultSuper"]!=true&&
+        crate::external_activity::manifest_activity(m)==Some(activity)&&
+        m["capabilities"].as_array().is_some_and(|v|v.iter().any(|x|x=="top.cooperative-hot-update"))
+}
+fn same_top_manifest(old:&Value,next:&Value)->bool{
+    let mut before=old.clone();let mut after=next.clone();
+    let (Some(b),Some(a))=(before.as_object_mut(),after.as_object_mut())else{return false};
+    b.remove("version");a.remove("version");before==after
+}
 fn hot_eligible(m: &Value) -> bool {
     // First slice only: cooperative ordinary plugin, not a task, algorithm,
     // platform provider or SUPER workspace. Require an explicit extension type.
@@ -346,6 +361,35 @@ impl InstalledPlugins {
         self.begin_approved_top_trial(app_dir,builtins,owner,&version,&digest,grant)
     }
 
+    // Read-only admission for a hidden, exact already-approved ordinary
+    // route owner. It never switches the durable selector or creates a new
+    // revision/grant. The real checkpoint trial repeats all checks.
+    pub(crate) fn approved_route_candidate(&self,app_dir:&Path,builtins:&BTreeSet<String>,id:&str,activity:&str,
+        approved_version:&str,approved_digest:&str)->Result<bool,String>{
+        let key=id.to_ascii_lowercase();
+        if !plugin_stage::wire_id(id)||builtins.contains(&key)||id=="org.dkds.fixture.nativetop"{return Ok(false);}
+        let session=self.catalog_session(app_dir,builtins)?;
+        if session.hot.is_some()||session.top_trial.is_some(){return Ok(false);}
+        let Some(previous)=session.rows.get(&key).filter(|r|r.package.manifest["id"]==id&&cooperative_route(&r.package.manifest,activity))else{return Ok(false)};
+        let Some(old_version)=previous.package.manifest["version"].as_str()else{return Ok(false)};
+        if !semver::Version::parse(approved_version).ok().zip(semver::Version::parse(old_version).ok())
+            .is_some_and(|(n,o)|n.cmp_precedence(&o).is_gt())||approved_digest==previous.digest{return Ok(false);}
+        // Two catalog entries for the same activity cannot produce a safe owner.
+        if session.rows.values().filter(|r|crate::external_activity::manifest_activity(&r.package.manifest)==Some(activity)).count()!=1{return Ok(false);}
+        let root=create_store(app_dir)?;let _store_lock=plugin_revision::lock(&root)?;
+        let dir=root.join(&key);
+        let Some(selected)=plugin_revision::read(&dir,id,builtins)?else{return Ok(false)};
+        let next=if selected.summary().sha256==approved_digest{selected}else if selected.summary().sha256==previous.digest&&
+            session.top_retry.get(&key).is_some_and(|(old,version,digest)|old==&previous.digest&&version==approved_version&&digest==approved_digest){
+            plugin_revision::locked_revision(&dir,id,approved_digest,builtins)?
+        }else{return Ok(false)};
+        if next.summary().id!=id||next.summary().version!=approved_version||next.summary().sha256!=approved_digest{return Ok(false);}
+        let old=plugin_revision::locked_revision(&dir,id,&previous.digest,builtins)?;
+        Ok(same_top_manifest(&old.files().manifest,&next.files().manifest)&&cooperative_route(&next.files().manifest,activity)&&
+            crate::external_activity::ExternalActivity::make(&old.files().manifest,&old.files().files,String::new()).is_some()&&
+            crate::external_activity::ExternalActivity::make(&next.files().manifest,&next.files().files,String::new()).is_some())
+    }
+
     // Internal selector seam. Not a production command: the hosted fixture
     // and native tests exercise the exact already-approved ZIP only. A future
     // real owner route must prove its owner/checkpoint and isolation first.
@@ -380,12 +424,9 @@ impl InstalledPlugins {
         // Strict first subtype: all ownership/capability/window/worker and
         // dependency metadata identical; only the version may change. Ordinary
         // task-backed TOP stays prohibited by ExternalActivity::make.
-        let mut before=old.files().manifest.clone();
-        let mut after=next.files().manifest.clone();
-        before.as_object_mut().ok_or("Previous manifest invalid")?.remove("version");
-        after.as_object_mut().ok_or("Candidate manifest invalid")?.remove("version");
-        if before!=after||!matches!(after["pluginType"].as_str(),Some("tool"|"workbench"))||
-            product&&!(after["pluginType"]=="tool"&&after["workspace"]["routeOnly"]==true&&after["capabilities"].as_array().is_some_and(|a|a.iter().any(|v|v=="top.cooperative-hot-update"))){
+        let after=&next.files().manifest;
+        if !same_top_manifest(&old.files().manifest,after)||!matches!(after["pluginType"].as_str(),Some("tool"|"workbench"))||
+            product&&!cooperative_route(after,&owner.activity_id){
             return Err("TOP candidate ownership contract changed".into());
         }
         let candidate=checked(next.summary(),next.files().clone(),builtins,&session.rows.keys().cloned().collect())?;
@@ -872,13 +913,24 @@ mod tests {
             activity_id:"sdk-cooperative-route-tool".into(),session_id:"old".into(),document_generation:"g".into(),version:"1.0.0".into()};
         let store=InstalledPlugins::default();store.install(&root,old(),&known,&Plan::New).unwrap();
         let plan=store.plan(&root,&next(),&known).unwrap();let digest=next().summary().sha256.clone();
+        let approved=|s:&InstalledPlugins,v:&str,d:&str|s.approved_route_candidate(&root,&known,&owner.plugin_id,&owner.activity_id,v,d).unwrap();
+        assert!(!approved(&store,"1.2.0",&digest));
         assert!(matches!(store.install(&root,next(),&known,&plan).unwrap(),InstallResult::Pending(Pending{package_digest,..}) if package_digest==digest));
+        assert!(approved(&store,"1.2.0",&digest));
+        assert!(!approved(&store,"1.2.0",&"a".repeat(64)));
+        assert!(!approved(&store,"1.0.0",&digest));
+        assert!(!store.approved_route_candidate(&root,&known,&owner.plugin_id,"wrong-activity","1.2.0",&digest).unwrap());
+        assert!(!store.approved_route_candidate(&root,&known,"other.plugin",&owner.activity_id,"1.2.0",&digest).unwrap());
         let version=|s:&InstalledPlugins|s.list(&root,&known).unwrap().packages[0].manifest["version"].as_str().unwrap().to_owned();
+        // A preflight cannot change selection: the running registration is
+        // still old and a normal restart still sees the approved next ZIP.
+        assert_eq!(version(&store),"1.0.0");assert_eq!(version(&InstalledPlugins::default()),"1.2.0");
         let (ticket,grant,candidate)=store.begin_approved_top_trial(&root,&known,&owner,"1.2.0",&digest,"grant".into()).unwrap();
         assert_eq!(grant,digest);assert_eq!(candidate.spec["version"],"1.2.0");
         assert_eq!(version(&InstalledPlugins::default()),"1.0.0");
         store.finish_approved_top_trial(&root,&known,&ticket,&owner,false,false).unwrap(); // actual activation failure
         assert_eq!(version(&store),"1.0.0");assert_eq!(version(&InstalledPlugins::default()),"1.0.0");
+        assert!(approved(&store,"1.2.0",&digest)); // exact recorded retry, not a new approval
         assert!(store.begin_approved_top_trial(&root,&known,&owner,"1.2.0",&"a".repeat(64),"wrong".into()).is_err());
         let (ticket,_,_)=store.begin_approved_top_trial(&root,&known,&owner,"1.2.0",&digest,"retry".into()).unwrap(); // exact reviewed ZIP, no plan/install again
         store.finish_approved_top_trial(&root,&known,&ticket,&owner,false,true).unwrap(); // not executed; approved restart
@@ -886,6 +938,7 @@ mod tests {
         let (ticket,_,_)=store.begin_approved_top_trial(&root,&known,&owner,"1.2.0",&digest,"next".into()).unwrap();
         store.finish_approved_top_trial(&root,&known,&ticket,&owner,true,false).unwrap();
         assert_eq!(version(&store),"1.2.0");assert_eq!(version(&InstalledPlugins::default()),"1.2.0");
+        assert!(!approved(&store,"1.2.0",&digest));
     }
 
     #[test]

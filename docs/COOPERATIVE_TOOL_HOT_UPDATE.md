@@ -51,3 +51,35 @@ Never promote a bundled ID to generic external or allow arbitrary system/core
 overrides. Closed-window tools likewise require a safe main registration
 handoff and exact all-tab project witness; a closed TOP alone is not proof that
 its main owner, tasks or state are idle.
+
+## Ordinary route-only tools when no window is open
+
+The native ordinary ZIP route has since acquired the exact isolated candidate
+and authoritative registry handoff described above. A loaded **route-only**
+external tool may now start the same approved transaction even when its
+dedicated window is unopened. Its real user-approved ZIP remains the sole
+source of a candidate: the native opener independently checks the in-process
+old registration, unique activity, exact newer selected version and digest (or
+the exact recorded retry), identical ownership metadata except version, and
+the existing task-free ExternalActivity scope before allocating any hidden
+owner. Final staged publication repeats those checks.
+
+No generic plugin permission is added and no second approval is requested.
+Only a registered, enabled, non-SUPER ordinary tool declaring
+`top.cooperative-hot-update`, a route-only TOP, and live project hydration can
+participate. A hidden, nonfocused transient begins on the current project tab
+without changing the active activity. It is never created on web/Electron or
+without a mounted project. An exact transient marker is transferred on native
+candidate publication; a normal user open clears it, retaining their window.
+On verified success or rollback the regular owner close/checkpoint handshake
+retires only that marked transient; it cannot close an unrelated/user window.
+A rejected or unsupported transaction leaves the existing approved ordinary
+ZIP and normal restart behavior intact. No raw project measurement rows are
+rewritten, no task is started automatically, and task-backed external ZIPs,
+bundled IDs, and existing signed Pulse admission remain separate.
+
+The hosted `[tauri-cooperative-route-proof]` also exercises a new actual
+unopened SDK variant: real native ZIP chooser/approval, failed candidate,
+exact retry, successful automatic owner publication and retirement, unchanged
+main activity and protected synthetic rows, followed by actual restart and
+normal selected child open/close. No synthetic approval/selector is used.

@@ -232,6 +232,11 @@ jobs:
           DKDS_TOP_FOCUS_RUNNER: ${{ runner.environment }}
         if: always() && !cancelled() && steps.hot-proof-build.outcome == 'success' && contains(github.event.head_commit.message, '[tauri-cooperative-route-proof]')
         run: node scripts/prove-tauri-cooperative-route.cjs
+      - name: Prove unopened ordinary SDK route hot lifecycle and selected restart
+        env:
+          DKDS_TOP_FOCUS_RUNNER: ${{ runner.environment }}
+        if: always() && !cancelled() && steps.hot-proof-build.outcome == 'success' && contains(github.event.head_commit.message, '[tauri-cooperative-route-proof]')
+        run: node scripts/prove-tauri-cooperative-route.cjs --unopened
       - name: Prove synthetic TOP cooperative hot owner lease
         env:
           DKDS_TOP_FOCUS_RUNNER: ${{ runner.environment }}

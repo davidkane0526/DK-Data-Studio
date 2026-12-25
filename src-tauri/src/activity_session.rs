@@ -11,6 +11,9 @@ pub const PAGE: &str = "src/plugin-window/index.html";
 #[derive(Clone,Deserialize)]
 #[serde(rename_all="camelCase",deny_unknown_fields)]
 pub struct AutomaticPulse { pub version:String,pub package_digest:String }
+#[derive(Clone,Deserialize)]
+#[serde(rename_all="camelCase",deny_unknown_fields)]
+pub struct AutomaticExternal { pub plugin_id:String,pub version:String,pub package_digest:String }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct OpenRequest {
@@ -21,10 +24,12 @@ pub struct OpenRequest {
     artifact_snapshot: Option<Vec<Value>>,
     artifact_revision: u64,
     #[serde(default)] automatic_pulse:Option<AutomaticPulse>,
+    #[serde(default)] automatic_external:Option<AutomaticExternal>,
 }
 
 impl OpenRequest {
     pub fn automatic_pulse(&self)->Option<&AutomaticPulse>{self.automatic_pulse.as_ref()}
+    pub fn automatic_external(&self)->Option<&AutomaticExternal>{self.automatic_external.as_ref()}
     pub fn activity_id(&self) -> &str { &self.activity_id }
     pub fn project_tab_id(&self) -> &str { &self.project_tab_id }
 }
@@ -68,6 +73,7 @@ pub struct Session {
     signed_bundled_candidate: bool,
     signed_bundled_digest:Option<String>,
     automatic_pulse:Option<AutomaticPulse>,
+    automatic_external:Option<AutomaticExternal>,
     hot: crate::activity_hot_owner::Broker,
     fixture_seed: Option<Value>,
     live_hot_baseline: Option<LiveHotBaseline>,
@@ -228,6 +234,11 @@ impl Session {
         {
             return Err("Invalid dedicated project bootstrap".into());
         }
+        if let Some(automatic)=request.automatic_external.as_ref(){
+            if request.automatic_pulse.is_some()||automatic.plugin_id!=plugin_id||!cooperative_external(&spec){
+                return Err("Automatic external owner identity mismatch".into());
+            }
+        }
         let persistence = spec["persistence"].as_str().unwrap_or("project").to_owned();
         let owner_import_contract=owner_import_contract(&spec,&plugin_id);
         let live_owner_artifacts = persistence == "project" && spec["artifactHydration"] == "live"
@@ -277,6 +288,7 @@ impl Session {
         }).map(|_|bootstrap.clone());
         let live_hot_baseline=if live_hot&&hot_owner.is_some(){LiveHotBaseline::new(&bootstrap,&plugin_id).ok()}else{None};
         if !fixture&&live_hot_baseline.is_none(){hot_owner=None;bootstrap["hotUpdateOwnerSupported"]=json!(false);}
+        if request.automatic_external.is_some()&&hot_owner.is_none(){return Err("Automatic external owner lacks exact live checkpoint scope".into());}
         Ok(Self {
             label,
             external:None,
@@ -285,7 +297,7 @@ impl Session {
             activity_id: request.activity_id,
             tab_id: request.project_tab_id,
             plugin_id,
-            hot_owner,signed_bundled_owner,signed_bundled_candidate,signed_bundled_digest,automatic_pulse:request.automatic_pulse,hot:Default::default(),fixture_seed,live_hot_baseline,candidate_reserved:None,candidate:None,retired:false,retired_ticket:None,
+            hot_owner,signed_bundled_owner,signed_bundled_candidate,signed_bundled_digest,automatic_pulse:request.automatic_pulse,automatic_external:request.automatic_external,hot:Default::default(),fixture_seed,live_hot_baseline,candidate_reserved:None,candidate:None,retired:false,retired_ticket:None,
             persistence,
             bootstrap,
             phase: Phase::Loading,
@@ -336,6 +348,12 @@ impl Session {
         self.plugin_id=="com.dkds.tools.pulse-sampler"&&self.live_permission()&&!self.hot.blocked()&&self.candidate_reserved.is_none()&&
         self.automatic_pulse.as_ref().is_some_and(|v|v.version==version&&v.package_digest==digest)
     }
+    pub(crate) fn automatic_external(&self)->Option<AutomaticExternal>{self.automatic_external.clone()}
+    pub(crate) fn set_automatic_external(&mut self,owner:Option<AutomaticExternal>){self.automatic_external=owner;}
+    pub(crate) fn close_automatic_external(&self,id:&str,version:&str,digest:&str)->bool{
+        self.plugin_id==id&&self.live_permission()&&!self.hot.blocked()&&self.candidate_reserved.is_none()&&
+            self.automatic_external.as_ref().is_some_and(|v|v.plugin_id==id&&v.version==version&&v.package_digest==digest)
+    }
     pub(crate) fn signed_bundled_candidate(&self)->bool{self.signed_bundled_candidate}
     pub(crate) fn signed_bundled_digest(&self)->Option<&str>{self.signed_bundled_digest.as_deref()}
     pub(crate) fn signed_bundled_digest_matches(&self,digest:&str)->bool{self.signed_bundled_digest.as_deref()==Some(digest)}
@@ -370,7 +388,7 @@ impl Session {
         let mut plugins=serde_json::Map::new();plugins.insert(owner.plugin_id.clone(),checkpoint["pluginState"].clone());
         let project=json!({"format":"dk-data-studio-project","schemaVersion":3,"dataModel":{"schema":2,"artifacts":[]},"plugins":plugins,"host":{"projectId":owner.project_id}});
         Ok(OpenRequest{activity_id:owner.activity_id.clone(),project_tab_id:owner.tab_id.clone(),title,project,
-            artifact_snapshot:Some(witness.artifact_snapshot.clone()),artifact_revision:witness.artifact_revision,automatic_pulse:None})
+            artifact_snapshot:Some(witness.artifact_snapshot.clone()),artifact_revision:witness.artifact_revision,automatic_pulse:None,automatic_external:None})
     }
     pub fn hot_checkpoint(&self,receipt:&str,revision:u64)->Option<Value>{
         if self.retired||self.candidate_staged()||self.candidate_reserved.is_some(){return None;}
@@ -412,7 +430,7 @@ impl Session {
         plugins.insert(owner.plugin_id.clone(),checkpoint["pluginState"].clone());
         Ok(OpenRequest{activity_id:owner.activity_id.clone(),project_tab_id:owner.tab_id.clone(),
             title:seed["title"].as_str().unwrap_or("Fixture").to_owned(),project,
-            artifact_snapshot:Some(artifact_snapshot),artifact_revision:revision,automatic_pulse:None})
+            artifact_snapshot:Some(artifact_snapshot),artifact_revision:revision,automatic_pulse:None,automatic_external:None})
     }
     pub fn reserve_candidate(&mut self,ticket:&str){self.candidate_reserved=Some(ticket.to_owned());}
     pub fn clear_candidate_reservation(&mut self,ticket:&str){if self.candidate_reserved.as_deref()==Some(ticket){self.candidate_reserved=None;}}
@@ -854,6 +872,22 @@ mod tests {
         let mut changed=witness.clone();changed.plugin_state=json!({"a":3});assert!(session.live_hot_workspace(&checkpoint,&changed).is_err());
         let mut changed=witness.clone();changed.project_tab_id="sibling".into();assert!(session.live_hot_workspace(&checkpoint,&changed).is_err());
         let mut stale=checkpoint.clone();stale["receipt"]=json!("wrong");assert!(session.live_hot_workspace(&stale,&witness).is_err());
+    }
+    #[test]
+    fn automatic_external_marker_is_exact_and_user_open_can_clear_it(){
+        let mut s=sample();
+        let id=s.plugin_id.clone();
+        let marker=AutomaticExternal{plugin_id:id.clone(),version:"1.2.0".into(),package_digest:"b".repeat(64)};
+        s.set_automatic_external(Some(marker));
+        assert!(s.close_automatic_external(&id,"1.2.0",&"b".repeat(64)));
+        assert!(!s.close_automatic_external("other","1.2.0",&"b".repeat(64)));
+        assert!(!s.close_automatic_external(&id,"1.3.0",&"b".repeat(64)));
+        assert!(!s.close_automatic_external(&id,"1.2.0",&"a".repeat(64)));
+        s.reserve_candidate("t");assert!(!s.close_automatic_external(&id,"1.2.0",&"b".repeat(64)));s.clear_candidate_reservation("t");
+        // The explicit ordinary reuse path removes the transient marker.
+        s.set_automatic_external(None);
+        assert!(!s.close_automatic_external(&id,"1.2.0",&"b".repeat(64)));
+        assert!(s.can_reopen());
     }
     #[test]
     fn authoritative_fixture_rejects_missing_or_changed_owner_rows(){

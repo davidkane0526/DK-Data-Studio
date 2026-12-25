@@ -167,13 +167,16 @@ pub async fn activity_window_open(
     if !cfg!(feature = "experimental-top") {
         return Err("Native TOP windows are not enabled in this build".into());
     }
-    let automatic=request.automatic_pulse().cloned();
+    let automatic_pulse=request.automatic_pulse().cloned();
+    let automatic_external=request.automatic_external().cloned();
+    if automatic_pulse.is_some()&&automatic_external.is_some(){return Err("Ambiguous automatic owner request".into());}
+    let automatic=automatic_pulse.is_some()||automatic_external.is_some();
     let (label,spec) = {
         let mut slot = windows.lock()?;
         if window.state::<crate::close_ipc::PendingWindowClose>().quit_authorized(){
             return Err("主窗口正在退出，不能打开新的独立窗口。".into());
         }
-        if let Some(owner)=automatic.as_ref(){
+        if let Some(owner)=automatic_pulse.as_ref(){
             #[cfg(all(windows,target_arch="x86_64",feature="preview-updater"))]
             if request.activity_id()!="pulse-sampler-tool"||!app.state::<crate::signed_bundled_tool::Authority>().product_available()||
                 !app.state::<crate::signed_bundled_tool::Authority>().approved_candidate(&owner.version,&owner.package_digest)?{
@@ -182,12 +185,18 @@ pub async fn activity_window_open(
             #[cfg(not(all(windows,target_arch="x86_64",feature="preview-updater")))]
             {let _=owner;return Err("Automatic Pulse owner unsupported".into());}
         }
+        if let Some(owner)=automatic_external.as_ref(){
+            if !installed.approved_route_candidate(&crate::plugin_stage_ipc::installed_dir(&app)?,&candidate_builtins(),
+                &owner.plugin_id,request.activity_id(),&owner.version,&owner.package_digest)?{
+                return Err("Automatic ordinary owner requires exact approved cooperative ZIP".into());
+            }
+        }
         if let Some(session) = slot.values_mut().find(|session| session.corresponds_to(&request)) {
-            let promote=automatic.is_none()&&session.automatic_pulse().is_some();
+            let promote=!automatic&&(session.automatic_pulse().is_some()||session.automatic_external().is_some());
             // A person requesting the existing transient tool during its
             // cooperative lease keeps the final window, even if the old
             // renderer cannot be focused until the update settles.
-            if promote{session.set_automatic_pulse(None);}
+            if promote{session.set_automatic_pulse(None);session.set_automatic_external(None);}
             if !session.can_reopen() {
                 return Err("该独立窗口正在关闭或启动失败，请先关闭后再打开。".into());
             }
@@ -195,15 +204,17 @@ pub async fn activity_window_open(
             drop(slot);
             if let Some(child) = app.get_webview_window(&label) {
                 if promote{let _=child.show();}
-                if automatic.is_none()&&child.is_visible().unwrap_or(false) {
+                if !automatic&&child.is_visible().unwrap_or(false) {
                     let _ = child.unminimize();
                     let _ = child.set_focus();
                 }
             }
             return Ok(json!({"label":label,"reused":true}));
         }
-        if automatic.is_some()&&slot.values().any(|session|session.owns_plugin("com.dkds.tools.pulse-sampler")){
-            return Err("Pulse already has an independent owner".into());
+        let automatic_id=automatic_pulse.as_ref().map(|_|"com.dkds.tools.pulse-sampler")
+            .or_else(||automatic_external.as_ref().map(|r|r.plugin_id.as_str()));
+        if automatic_id.is_some_and(|id|slot.values().any(|session|session.owns_plugin(id))){
+            return Err("Plugin already has an independent owner".into());
         }
         if slot.len() >= MAX_WINDOWS {
             return Err(format!("最多可同时打开 {MAX_WINDOWS} 个独立窗口，请先关闭一个。"));
@@ -245,7 +256,7 @@ pub async fn activity_window_open(
         .title(format!("DK Data Studio · {}", spec["title"].as_str().unwrap_or("插件")))
         .inner_size(dimension("width"), dimension("height"))
         .min_inner_size(dimension("minWidth"), dimension("minHeight"))
-        .visible(automatic.is_none()).focused(automatic.is_none())
+        .visible(!automatic).focused(!automatic)
         .decorations(false)
         .center()
         .disable_drag_drop_handler()
@@ -564,6 +575,21 @@ pub async fn activity_signed_bundled_startup(app:AppHandle,window:WebviewWindow,
     {let _=app;match request{SignedBundledStartupRequest::List=>Ok(json!({"packages":[],"trialIds":[]})),_=>Err("Signed bundled startup unavailable".into())}}
 }
 
+// Retire only the exact ordinary transient we created for an approved ZIP.
+// An ordinary explicit open clears the marker; existing user windows never
+// qualify. Even an unready/failed transient uses the standard close action.
+#[tauri::command]
+pub async fn activity_hot_close_transient(app:AppHandle,window:WebviewWindow,windows:State<'_,ActivityWindows>,
+    label:String,plugin_id:String,version:String,sha256:String)->Result<bool,String>{
+    local_main(&window)?;
+    let action={let mut slot=windows.lock()?;
+        let Some(session)=slot.get_mut(&label).filter(|s|s.close_automatic_external(&plugin_id,&version,&sha256))else{return Ok(false)};
+        session.set_automatic_external(None);session.close(Instant::now())
+    };
+    if let Some(child)=app.get_webview_window(&label){apply_close_action(child,Ok(action));}
+    Ok(true)
+}
+
 // Read-only metadata for an already reserved exact signed main factory.
 // No IPC can construct a signed grant; the separate native selector owns it.
 #[tauri::command]
@@ -689,10 +715,12 @@ pub fn activity_hot_candidate_publish(app:AppHandle,window:WebviewWindow,windows
                 #[cfg(not(all(windows,target_arch="x86_64",feature="preview-updater")))]
                 {return Err("Independent signed bundled channel unavailable".into());}
             }
+            let automatic=old_session.automatic_external();
             installed.finish_approved_top_trial(&crate::plugin_stage_ipc::installed_dir(&app)?,&candidate_builtins(),&ticket,&old,true,false)?;
             slot.get_mut(&old.session_id).expect("validated original owner").retire_exact(&ticket);
             let candidate=slot.get_mut(&label).expect("validated candidate");
             assert!(candidate.publish_candidate());
+            candidate.set_automatic_external(automatic);
             Ok((candidate.candidate_trial().expect("published candidate").status(),Some(old.session_id)))
         })?;
         if let Some(old)=old_label{
