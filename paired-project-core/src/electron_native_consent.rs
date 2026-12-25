@@ -24,25 +24,25 @@ pub(crate) fn digest_bytes(bytes:&[u8])->String{Sha256::digest(bytes).iter().map
 #[derive(Debug,PartialEq,Eq)]
 pub(crate) enum ConsentIntent{
     Pair{card_digest:String},
-    Share{peer:String,fingerprint:String,revision:u64,index:u32,address:String,port:u16},
-    Receive{peer:String,fingerprint:String,revision:u64,index:u32,address:String,target:String,port:u16},
+    Share{peer:String,fingerprint:String,revision:u64,owner:ParentScope,index:u32,address:String,port:u16},
+    Receive{peer:String,fingerprint:String,revision:u64,owner:ParentScope,index:u32,address:String,target:String,port:u16},
 }
 impl ConsentIntent{
     pub(crate) fn peer(request:&Request)->Option<Self>{
         match request{Request::Pair{card}=>Some(Self::Pair{card_digest:digest_bytes(card.as_bytes())}),_=>None}
     }
-    pub(crate) fn project(request:&ProjectRequest)->Option<Self>{
+    pub(crate) fn project(request:&ProjectRequest,owner:Option<&ParentScope>)->Option<Self>{
         match request{
-            ProjectRequest::Share{peer,fingerprint,revision,index,address,port}=>Some(Self::Share{peer:peer.clone(),fingerprint:fingerprint.clone(),revision:*revision,index:*index,address:address.clone(),port:*port}),
-            ProjectRequest::Receive{peer,fingerprint,revision,index,address,target,port}=>Some(Self::Receive{peer:peer.clone(),fingerprint:fingerprint.clone(),revision:*revision,index:*index,address:address.clone(),target:target.clone(),port:*port}),
+            ProjectRequest::Share{peer,fingerprint,revision,index,address,port}=>Some(Self::Share{peer:peer.clone(),fingerprint:fingerprint.clone(),revision:*revision,owner:owner.filter(|scope|scope.valid())?.clone(),index:*index,address:address.clone(),port:*port}),
+            ProjectRequest::Receive{peer,fingerprint,revision,index,address,target,port}=>Some(Self::Receive{peer:peer.clone(),fingerprint:fingerprint.clone(),revision:*revision,owner:owner.filter(|scope|scope.valid())?.clone(),index:*index,address:address.clone(),target:target.clone(),port:*port}),
             _=>None,
         }
     }
     pub(crate) fn matches(&self,scope:&ConsentScope)->bool{
         match (self,scope){
             (Self::Pair{card_digest:a},ConsentScope::Pair{card_digest:b,..})=>a==b,
-            (Self::Share{peer:a,fingerprint:b,revision:c,index:d,address:e,port:f},ConsentScope::Share{peer:aa,fingerprint:bb,revision:cc,index:dd,address:ee,port:ff,..})=>a==aa&&b==bb&&c==cc&&d==dd&&e==ee&&f==ff,
-            (Self::Receive{peer:a,fingerprint:b,revision:c,index:d,address:e,target:f,port:g},ConsentScope::Receive{peer:aa,fingerprint:bb,revision:cc,index:dd,address:ee,target:ff,port:gg,..})=>a==aa&&b==bb&&c==cc&&d==dd&&e==ee&&f==ff&&g==gg,
+            (Self::Share{peer:a,fingerprint:b,revision:c,owner:o,index:d,address:e,port:f},ConsentScope::Share{peer:aa,fingerprint:bb,revision:cc,owner:oo,index:dd,address:ee,port:ff})=>a==aa&&b==bb&&c==cc&&o==oo&&d==dd&&e==ee&&f==ff,
+            (Self::Receive{peer:a,fingerprint:b,revision:c,owner:o,index:d,address:e,target:f,port:g},ConsentScope::Receive{peer:aa,fingerprint:bb,revision:cc,owner:oo,index:dd,address:ee,target:ff,port:gg})=>a==aa&&b==bb&&c==cc&&o==oo&&d==dd&&e==ee&&f==ff&&g==gg,
             _=>false,
         }
     }
@@ -168,11 +168,11 @@ mod tests{
         let p=ConsentIntent::peer(&Request::Pair{card:"exact card".into()}).unwrap();assert!(p.matches(&pair()));
         let changed=ConsentIntent::peer(&Request::Pair{card:"other card".into()}).unwrap();assert!(!changed.matches(&pair()));
         assert!(!p.matches(&share()));
-        let s=ConsentIntent::project(&ProjectRequest::Share{peer:format!("dkds-{}","a1".repeat(32)),fingerprint:"b2".repeat(32),revision:1,index:3,address:"192.168.1.4".into(),port:8768}).unwrap();
+        let s=ConsentIntent::project(&ProjectRequest::Share{peer:format!("dkds-{}","a1".repeat(32)),fingerprint:"b2".repeat(32),revision:1,index:3,address:"192.168.1.4".into(),port:8768},ParentScope::checked("project".into(),"tab".into(),2).as_ref()).unwrap();
         assert!(s.matches(&share()));let mut wrong=share();if let ConsentScope::Share{port,..}=&mut wrong{*port=8769;}
         assert!(!s.matches(&wrong));
         assert!(ConsentIntent::peer(&Request::Status{}).is_none());
-        assert!(ConsentIntent::project(&ProjectRequest::ReadRows{start:0,limit:1}).is_none());
+        assert!(ConsentIntent::project(&ProjectRequest::ReadRows{start:0,limit:1},None).is_none());
     }
     #[test]
     fn invalid_fixed_private_scope_no_generic_route_or_owner(){

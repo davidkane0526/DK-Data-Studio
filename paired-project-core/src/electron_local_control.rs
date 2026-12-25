@@ -4,6 +4,7 @@
 //! still run the genuine native consent transition before changing authority.
 use crate::mcp_peer_requests::{Request as PeerRequest,ProjectRequest};
 use crate::electron_native_consent::{ConsentIntent,ConsentScope,ConsentGate,ConsentReceipt};
+use crate::mcp_peer_project_scope::ParentScope;
 use serde::Deserialize;
 
 const MAX_CONTROL_BYTES:usize=16*1024;
@@ -19,10 +20,14 @@ struct Frame{
     nonce:[u8;32],
     sequence:u64,
     command:LocalCommand,
+    #[serde(default,rename="ownerScope",deserialize_with="present_scope")]
+    owner_scope:Option<ParentScope>,
 }
+fn present_scope<'de,D:serde::Deserializer<'de>>(value:D)->Result<Option<ParentScope>,D::Error>{ParentScope::deserialize(value).map(Some)}
 impl LocalCommand{
     // The removed device-status listener/query panel is deliberately not
     // inherited by this current-project native owner command route.
+    fn requires_scope(&self)->bool{matches!(self,Self::Project(ProjectRequest::Share{..}|ProjectRequest::Receive{..}))}
     fn permitted(&self)->bool{
         match self{
             Self::Peer(PeerRequest::Status{}|PeerRequest::Initialize{}|PeerRequest::Pair{..}|PeerRequest::Revoke{..})=>true,
@@ -31,7 +36,7 @@ impl LocalCommand{
         }
     }
 }
-pub(crate) struct AcceptedCommand{pub(crate) sequence:u64,pub(crate) command:LocalCommand}
+pub(crate) struct AcceptedCommand{pub(crate) sequence:u64,pub(crate) command:LocalCommand,pub(crate) owner_scope:Option<ParentScope>}
 struct CommandState{nonce:[u8;32],next:u64,inflight:Option<u64>,intent:Option<ConsentIntent>,consent_started:bool,pending_consent:Option<[u8;32]>,revoked:bool}
 impl CommandState{
     fn new(nonce:[u8;32])->Option<Self>{
@@ -42,12 +47,13 @@ impl CommandState{
     fn accept(&mut self,bytes:&[u8])->Option<AcceptedCommand>{
         if self.revoked||self.inflight.is_some()||bytes.is_empty()||bytes.len()>MAX_CONTROL_BYTES{self.close();return None}
         let frame:Frame=match serde_json::from_slice(bytes){Ok(value)=>value,Err(_)=>{self.close();return None}};
-        if frame.nonce!=self.nonce||frame.sequence!=self.next||!frame.command.permitted(){self.close();return None}
+        if frame.nonce!=self.nonce||frame.sequence!=self.next||!frame.command.permitted()||
+           (frame.command.requires_scope()!=frame.owner_scope.is_some())||frame.owner_scope.as_ref().is_some_and(|scope|!scope.valid()){self.close();return None}
         let next=match self.next.checked_add(1){Some(value)=>value,None=>{self.close();return None}};
         self.inflight=Some(frame.sequence);self.next=next;
-        self.intent=match &frame.command{LocalCommand::Peer(request)=>ConsentIntent::peer(request),LocalCommand::Project(request)=>ConsentIntent::project(request)};
+        self.intent=match &frame.command{LocalCommand::Peer(request)=>ConsentIntent::peer(request),LocalCommand::Project(request)=>ConsentIntent::project(request,frame.owner_scope.as_ref())};
         self.consent_started=false;self.pending_consent=None;
-        Some(AcceptedCommand{sequence:frame.sequence,command:frame.command})
+        Some(AcceptedCommand{sequence:frame.sequence,command:frame.command,owner_scope:frame.owner_scope})
     }
     fn complete(&mut self,sequence:u64)->bool{
         if self.revoked||self.inflight!=Some(sequence)||self.pending_consent.is_some(){self.close();return false}
@@ -130,6 +136,27 @@ mod tests{
         assert!(!state.complete(2));assert!(state.revoked);
         let mut state=CommandState::new(n).unwrap();state.close();assert!(state.accept(&frame(n,1,"peer",json!({"action":"status"}))).is_none());
         assert!(CommandState::new([0;32]).is_none());
+    }
+    #[test]
+    fn share_receive_require_exact_sealed_parent_mount_and_other_commands_reject_extra_scope(){
+        let nonce=[6;32];
+        let request=json!({"action":"share","peer":format!("dkds-{}","a1".repeat(32)),"fingerprint":"b2".repeat(32),"revision":1,"index":3,"address":"192.168.1.4","port":8768});
+        let mut state=CommandState::new(nonce).unwrap();assert!(state.accept(&frame(nonce,1,"project",request.clone())).is_none());
+        let mut wire:serde_json::Value=serde_json::from_slice(&frame(nonce,1,"project",request)).unwrap();
+        wire["ownerScope"]=json!({"projectId":"current","tabId":"tab","mount":4});
+        let mut state=CommandState::new(nonce).unwrap();let accepted=state.accept(&serde_json::to_vec(&wire).unwrap()).unwrap();
+        assert_eq!(accepted.owner_scope,ParentScope::checked("current".into(),"tab".into(),4));
+        let wrong=ConsentScope::Share{peer:format!("dkds-{}","a1".repeat(32)),fingerprint:"b2".repeat(32),revision:1,owner:ParentScope::checked("foreign".into(),"tab".into(),4).unwrap(),index:3,address:"192.168.1.4".into(),port:8768};
+        assert!(state.begin_consent(1,wrong).is_none());assert!(state.revoked);
+        let mut state=CommandState::new(nonce).unwrap();assert!(state.accept(&serde_json::to_vec(&wire).unwrap()).is_some());
+        let right=ConsentScope::Share{peer:format!("dkds-{}","a1".repeat(32)),fingerprint:"b2".repeat(32),revision:1,owner:ParentScope::checked("current".into(),"tab".into(),4).unwrap(),index:3,address:"192.168.1.4".into(),port:8768};
+        assert!(state.begin_consent(1,right).is_some());
+        wire["ownerScope"]["mount"]=json!(0);
+        let mut state=CommandState::new(nonce).unwrap();assert!(state.accept(&serde_json::to_vec(&wire).unwrap()).is_none());
+        let mut wire:serde_json::Value=serde_json::from_slice(&frame(nonce,1,"peer",json!({"action":"status"}))).unwrap();
+        wire["ownerScope"]=json!({"projectId":"current","tabId":"tab","mount":4});
+        let mut state=CommandState::new(nonce).unwrap();assert!(state.accept(&serde_json::to_vec(&wire).unwrap()).is_none());
+        wire["ownerScope"]=serde_json::Value::Null;let mut state=CommandState::new(nonce).unwrap();assert!(state.accept(&serde_json::to_vec(&wire).unwrap()).is_none());
     }
     #[test]
     fn exact_pending_gate_only_can_finish_and_cannot_be_completed_early(){
