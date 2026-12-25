@@ -4,10 +4,10 @@ const QRCode=require('qrcode');
 const {LanWebServer}=require('../lan-web-server');
 const {create}=require('./lan-project-owner');
 const {createConfirmWindow}=require('./confirm-window');
-function install({app,BrowserWindow,ipcMain,shell,primary,accept}){
+function install({app,BrowserWindow,ipcMain,shell,primary,accept,ownerCoordinator,confirmWindow}){
  const service=new LanWebServer({app,BrowserWindow});
- const owner=create({primary,accept,entry:path.join(app.getAppPath(),'src','index.html')});
- const confirm=createConfirmWindow({BrowserWindow,appRoot:app.getAppPath()});
+ const owner=ownerCoordinator||create({primary,accept,entry:path.join(app.getAppPath(),'src','index.html')});
+ const confirm=confirmWindow||createConfirmWindow({BrowserWindow,appRoot:app.getAppPath()});
  let transition=Promise.resolve(),sharing=false;
  const serial=fn=>{
   const next=transition.then(fn,fn);transition=next.catch(()=>{});return next;

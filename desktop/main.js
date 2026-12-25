@@ -43,6 +43,9 @@ try { process.title = APP_NAME; } catch {}
 
 let lanUpdater = null;
 let lanWebServer = null;
+let pairedNativeHost = null;
+const prepareNativeReplacement=()=>pairedNativeHost?.beginUpdateDrain()||Promise.resolve({drained:true,token:0});
+const nativeReplacementFailed=token=>pairedNativeHost?.failedUpdate(token);
 const pendingCapabilityInvocations = new Map();
 let capabilityRequestSeq = 0;
 let appQuitting = false;
@@ -128,6 +131,7 @@ const shutdownRuntime=createShutdownRuntime({app,
   setAppQuitting:v=>{appQuitting=!!v;},drainAuxiliaryWindows:drainAllAuxiliaryWindows,
   prepareProjectSafety:()=>projectFileSafety?.prepareForQuit('app-before-quit'),
   stopLanUpdater:()=>lanUpdater?.stop(),stopLanWebServer:()=>lanWebServer?.stop(false),
+  stopPairedNative:()=>pairedNativeHost?.stopForQuit(),
   stopMcpServer:()=>mcpServer?.stop?.(),shutdownSmbSessions:()=>SmbService.shutdownSmbSessions?.(),
   pendingRequestMaps:[pendingCapabilityInvocations,pendingMcpRequests]});
 
@@ -421,7 +425,7 @@ app.whenReady().then(async () => {
     });
   });
 
-  installOnlineUpdateIpc({ipcMain,app,getProjectFileSafety});
+  installOnlineUpdateIpc({ipcMain,app,getProjectFileSafety,prepareNativeReplacement,nativeReplacementFailed});
   ipcMain.handle('update:getStatus', async () => lanUpdater?.getStatus() || null);
   ipcMain.handle('update:getSettings', async () => lanUpdater?.getSettings() || null);
   ipcMain.handle('update:setSettings', async (_event, settings) => lanUpdater?.setSettings(settings) || null);
@@ -734,8 +738,13 @@ app.whenReady().then(async () => {
     return {path:filePath,project:parsed.project,encoding:parsed.encoding};
   });
 
-  lanUpdater = new LanUpdateClient({ app, BrowserWindow, installPluginPackage:installLanPluginPackage });
-  lanWebServer=require('./main-modules/lan-web-bindings').install({app,BrowserWindow,ipcMain,shell,primary:()=>primaryWindow,accept:win=>hotBindings.rendererAccepts(mainHotProduct,win)});
+  const primary=()=>primaryWindow,accept=win=>hotBindings.rendererAccepts(mainHotProduct,win);
+  const ownerCoordinator=require('./main-modules/lan-project-owner').create({primary,accept,entry:path.join(app.getAppPath(),'src','index.html')});
+  const confirmWindow=require('./main-modules/confirm-window').createConfirmWindow({BrowserWindow,appRoot:app.getAppPath()});
+  pairedNativeHost=require('./main-modules/paired-native-launcher').create({app,ownerCoordinator,confirm:confirmWindow});
+  require('./main-modules/paired-native-bindings').install({ipcMain,ownerCoordinator,host:pairedNativeHost});
+  lanUpdater = new LanUpdateClient({ app, BrowserWindow, installPluginPackage:installLanPluginPackage,prepareNativeReplacement,nativeReplacementFailed });
+  lanWebServer=require('./main-modules/lan-web-bindings').install({app,BrowserWindow,ipcMain,shell,primary,accept,ownerCoordinator,confirmWindow});
   startProductionServices=await hotBindings.start(hotEnvironment(),{requestRestart:shutdownRuntime.requestRestart,lanUpdater,lanWebServer,defaultSession:session.defaultSession,loadOrdinary:win=>win.loadFile(path.join(APP_ROOT,'src','index.html'),visualClosureRuntime.loadFileOptions())});
 
   createWindow();

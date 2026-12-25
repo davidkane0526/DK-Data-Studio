@@ -2,9 +2,9 @@
 const path=require('path');
 const {createPortableUpdater}=require('../native-update');
 const {createUiHotUpdater}=require('../ui-hot-update');
-function installOnlineUpdateIpc({ipcMain,app,getProjectFileSafety}){
+function installOnlineUpdateIpc({ipcMain,app,getProjectFileSafety,prepareNativeReplacement,nativeReplacementFailed}){
   const userData=app.getPath('userData'),currentVersion=app.getVersion();
-  const portable=createPortableUpdater({app,userData,scriptPath:path.join(__dirname,'../apply-portable-update.ps1'),currentVersion});
+  const portable=createPortableUpdater({app,userData,scriptPath:path.join(__dirname,'../apply-portable-update.ps1'),currentVersion,prepareNativeReplacement,nativeReplacementFailed});
   const hot=createUiHotUpdater({userData,currentVersion});
   ipcMain.handle('onlineUpdate:status',()=>portable.status());
   ipcMain.handle('onlineUpdate:check',()=>portable.check());
