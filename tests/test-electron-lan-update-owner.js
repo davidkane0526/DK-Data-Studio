@@ -11,9 +11,10 @@ test('actual LAN update mutation handlers require current main document; status/
    downloadNow:()=>effects.push(['download']),installNow:()=>effects.push(['install'])};
  const safety={prepareForQuit:reason=>effects.push(['prepare',reason]),pathsInside:()=>[]};
  const main=fs.readFileSync(path.join(__dirname,'../desktop/main.js'),'utf8');
- const a=main.indexOf("  ipcMain.handle('update:getStatus'"),b=main.indexOf("  ipcMain.handle('plugins:listExternal'",a);
- assert(a>=0&&b>a);
- vm.runInNewContext(main.slice(a,b),{ipcMain:{handle:(name,fn)=>handlers[name]=fn},lanUpdater,identifyPluginDocument,getProjectFileSafety:()=>safety,path,process,console});
+ assert.match(main,/installLanUpdateIpc\(\{ipcMain,getLanUpdater:\(\)=>lanUpdater,getProjectFileSafety,identify:identifyPluginDocument\}\)/);
+ const file=path.join(__dirname,'../desktop/main-modules/online-update-ipc.js'),source=fs.readFileSync(file,'utf8'),module={exports:{}};
+ vm.runInNewContext(source,{module,exports:module.exports,require:name=>name==='path'?path:{},process,console});
+ module.exports.installLanUpdateIpc({ipcMain:{handle:(name,fn)=>handlers[name]=fn},getLanUpdater:()=>lanUpdater,identify:identifyPluginDocument,getProjectFileSafety:()=>safety});
  assert.equal((await handlers['update:getStatus'](foreign)).running,true);assert.equal((await handlers['update:getSettings'](foreign)).serverUrl,'fixture');
  const names=['setSettings','checkNow','downloadNow','installNow'];
  for(const event of [foreign,child])for(const name of names)await assert.rejects(handlers['update:'+name](event,{}),/current main document/);

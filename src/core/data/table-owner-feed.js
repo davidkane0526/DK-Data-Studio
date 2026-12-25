@@ -14,6 +14,14 @@
           [m?.visibility,m?.shareVisibility,m?.scientificOutput?.visibility].some(v=>
             typeof v==='string'&&['private','hidden','internal','confidential','restricted','secret'].includes(v.trim().toLowerCase())));
     const committedTable=a=>a?.kind==='data.table'&&a.transient!==true;
+    const nativeAcquisition=Object.freeze({origin:'dkts-kxci-publish',idPrefix:'dkts:kxci:'});
+    function canonicalAcquisition(a){
+      const m=a.metadata||{},acq=m.acquisition||{},run=m.dktsRun||{};
+      return a.semanticType==='science.transport.iv'&&m.instrument==='KI4200A'&&
+        m.rawInstrumentResponse===true&&m.synthetic!==true&&
+        acq.provenance==='source'&&typeof acq.runId==='string'&&acq.runId!==''&&
+        run.provenance==='kxci-native-acquisition';
+    }
     function tableCatalogChanged(previous,next,stamp){
       const before=committedTable(previous),after=committedTable(next);
       if(!before&&!after)return;
@@ -48,15 +56,16 @@
     }
     // Restriction only: canonical historical acquisition IDs survive project round trips.
     function protect(a,origin){
+      if(!committedTable(a))return;
       const m=a.metadata||{},acq=m.acquisition||{};
-      if(!committedTable(a)||m.synthetic===true||typeof a.id!=='string'||!a.id.startsWith('dkts:kxci:'))return;
-      if(origin==='dkts-kxci-publish'||(a.semanticType==='science.transport.iv'&&m.instrument==='KI4200A'&&m.rawInstrumentResponse===true&&acq.provenance==='source'&&typeof acq.runId==='string'&&acq.runId!==''&&a.id==='dkts:kxci:'+acq.runId&&m.dktsRun?.provenance==='kxci-native-acquisition'))protectedAcquisitions.add(a.id);
+      if(m.synthetic===true||typeof a.id!=='string'||!a.id.startsWith(nativeAcquisition.idPrefix))return;
+      if(origin===nativeAcquisition.origin||(canonicalAcquisition(a)&&a.id===nativeAcquisition.idPrefix+acq.runId))protectedAcquisitions.add(a.id);
     }
     function committed(previous,next,stamp,origin){
       protect(next,origin);
       if(committedTable(next)){
         tableLifetimes.set(next.id,stamp);
-        tableOrigins.set(next.id,origin==='dkts-kxci-publish'?'dkts-kxci-publish':null);
+        tableOrigins.set(next.id,origin===nativeAcquisition.origin?nativeAcquisition.origin:null);
       }else{
         tableLifetimes.delete(next.id);tableOrigins.delete(next.id);
       }
@@ -84,13 +93,10 @@
       },
       readOnlyCommittedTableCandidate(id){
         const a=map.get(id);if(!committedTable(a)||a.columns.length>512)return null;
-        const m=a.metadata||{},acq=m.acquisition||{},run=m.dktsRun||{};
+        const m=a.metadata||{};
         // Preserve known legacy archive provenance (no files/raw data copied).
         // Runtime binding distinguishes the sanctioned future publish path.
-        const canonical=a.semanticType==='science.transport.iv'&&m.instrument==='KI4200A'&&
-          m.rawInstrumentResponse===true&&m.synthetic!==true&&
-          acq.provenance==='source'&&typeof acq.runId==='string'&&acq.runId!==''&&
-          run.provenance==='kxci-native-acquisition';
+        const canonical=canonicalAcquisition(a);
         const flexible=a.semanticType==='science.transport.iv'&&m.importedSource===true&&
           m.importerId==='flexible-text'&&m.agentGenerated!==true&&m.excluded!==true&&
           (a.lineage?.producer==='builtin.flexible-import'||
