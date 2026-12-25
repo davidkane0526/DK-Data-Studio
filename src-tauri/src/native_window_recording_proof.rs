@@ -238,6 +238,7 @@ fn run_owned_hwnd_wgc_to_native_mp4_size_impl(fps:u32,worker:Option<(&Apartment,
     phase_log("before-wgc-start");
     let capture=Capture::start(OwnedTarget{hwnd:main.hwnd}).unwrap();
     phase_log("after-wgc-start");
+    let capture_ready=Instant::now();
     let w=capture.size.Width as usize;let h=capture.size.Height as usize;
     assert_eq!((w,h),(width as usize,height as usize),"native WGC did not provide the exact requested fixture size");
     let mut clock=frames::FrameClock::new(fps).unwrap();
@@ -245,6 +246,11 @@ fn run_owned_hwnd_wgc_to_native_mp4_size_impl(fps:u32,worker:Option<(&Apartment,
     let mut writer=create(output.path(),w,h,fps,clock.period()).unwrap();
     phase_log("before-frame-loop");
     let began=Instant::now();let mut last_paint=999u64;let mut accepted=0u32;
+    let(counter_start,coalesced_start,drained_start,replaced_start)=capture.proof_counters.snapshot();
+    let(mut paint_time,mut pump_time,mut sleep_time)=(Duration::ZERO,Duration::ZERO,Duration::ZERO);
+    let(mut paints,mut skipped_paint_slots)=(0u64,0u64);
+    let mut second_offer=None::<i64>;let mut largest_gap=0i64;
+    let sleep_tick=|total:&mut Duration|{let t=Instant::now();thread::sleep(Duration::from_millis(5));*total+=t.elapsed();};
     let mut low=false;let mut high=false;
     let(mut poll_time,mut read_time,mut encode_time)=(Duration::ZERO,Duration::ZERO,Duration::ZERO);
     let(mut polls,mut reads)=(0u32,0u32);
@@ -256,11 +262,12 @@ fn run_owned_hwnd_wgc_to_native_mp4_size_impl(fps:u32,worker:Option<(&Apartment,
     while began.elapsed()<Duration::from_secs(5){
         let slot=(began.elapsed().as_millis()/paint_ms) as u64;
         if slot!=last_paint{
+            if paints>0{skipped_paint_slots+=slot.saturating_sub(last_paint).saturating_sub(1);}
             last_paint=slot;
             let gray=if (slot/8)%2==0 {32+slot%8} else {216+slot%8};
-            main.paint(gray as u32);
+            let phase=Instant::now();main.paint(gray as u32);paint_time+=phase.elapsed();paints+=1;
         }
-        FixtureWindow::pump();
+        let phase=Instant::now();FixtureWindow::pump();pump_time+=phase.elapsed();
         let phase=Instant::now();
         let frame=capture.frame().unwrap();poll_time+=phase.elapsed();polls+=1;
         if let Some(frame)=frame{
@@ -283,7 +290,10 @@ fn run_owned_hwnd_wgc_to_native_mp4_size_impl(fps:u32,worker:Option<(&Apartment,
                     eprintln!("WGC FIXTURE LUMA MISMATCH: dimensions={w}x{h} elapsedMs={} requestedFps={fps} paintSlot={last_paint} paintGray={painted_gray} accepted={accepted} reads={reads} qpc={stamp} centerQuarterThreeQuarter={points:?}",began.elapsed().as_millis());
                     panic!("non-fixture pixels detected; abort without output");
                 }
-                thread::sleep(Duration::from_millis(5));continue;
+                sleep_tick(&mut sleep_time);continue;
+            }
+            if let Some(previous)=last_offer{
+                second_offer.get_or_insert(stamp);largest_gap=largest_gap.max(stamp-previous);
             }
             first_offer.get_or_insert(stamp);last_offer=Some(stamp);
             if let Some(time)=clock.offer(stamp).unwrap(){
@@ -293,10 +303,18 @@ fn run_owned_hwnd_wgc_to_native_mp4_size_impl(fps:u32,worker:Option<(&Apartment,
                 writer.push(time,data).unwrap();encode_time+=phase.elapsed();accepted+=1;
             }
         }
-        thread::sleep(Duration::from_millis(5));
+        sleep_tick(&mut sleep_time);
     }
     let elapsed=began.elapsed();
     let software=capture.software_device;
+    if defer_rate_gate {
+        let(arrived,coalesced,drained,replaced)=capture.proof_counters.snapshot();
+        let setup_ms=began.duration_since(capture_ready).as_millis();
+        let first_gap=second_offer.zip(first_offer).map(|(b,a)|b-a).unwrap_or(0);
+        println!("WGC SOURCE DELIVERY: requestedFps={fps} setupMs={setup_ms} preLoopArrivals={counter_start} arrivals={} coalesced={} drained={} replaced={} preLoopCoalesced={coalesced_start} paints={paints} skippedPaintSlots={skipped_paint_slots} paintUs={} pumpUs={} sleepUs={} firstGap100ns={first_gap} largestGap100ns={largest_gap}",
+            arrived.saturating_sub(counter_start),coalesced.saturating_sub(coalesced_start),drained.saturating_sub(drained_start),replaced.saturating_sub(replaced_start),
+            paint_time.as_micros(),pump_time.as_micros(),sleep_time.as_micros());
+    }
     phase_log("before-wgc-drop");drop(capture);phase_log("after-wgc-drop");
     assert!(accepted>=10&&low&&high,"insufficient real animated WGC frames: {accepted}");
     phase_log("before-encoder-finish");

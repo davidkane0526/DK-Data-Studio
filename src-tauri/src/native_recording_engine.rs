@@ -65,7 +65,24 @@ fn target_preflight(target:&OwnedTarget)->R<(usize,usize,bool)>{
     let height=usize::try_from(size.Height).map_err(|_|"invalid height")?;
     Ok((width,height,encoded_dimensions(width,height).is_ok()))
 }
+#[cfg(test)]
+#[derive(Default)]
+struct CaptureProofCounters{
+    arrived:std::sync::atomic::AtomicU64,
+    coalesced:std::sync::atomic::AtomicU64,
+    drained:std::sync::atomic::AtomicU64,
+    replaced:std::sync::atomic::AtomicU64,
+}
+#[cfg(test)]
+impl CaptureProofCounters{
+    fn snapshot(&self)->(u64,u64,u64,u64){
+        use std::sync::atomic::Ordering::Relaxed;
+        (self.arrived.load(Relaxed),self.coalesced.load(Relaxed),self.drained.load(Relaxed),self.replaced.load(Relaxed))
+    }
+}
 struct Capture{
+    #[cfg(test)]
+    proof_counters:std::sync::Arc<CaptureProofCounters>,
     target:OwnedTarget,session:GraphicsCaptureSession,pool:Direct3D11CaptureFramePool,
     _device:ID3D11Device,context:ID3D11DeviceContext,staging:ID3D11Texture2D,
     ready:Receiver<()>,token:i64,size:SizeInt32,encoded_size:(usize,usize),software_device:bool,
@@ -101,7 +118,17 @@ impl Capture{
         println!("WGC START NATIVE PHASE: winrt-disable-cursor");
         session.SetIsCursorCaptureEnabled(false).map_err(err)?;
         let (tx,ready)=sync_channel(1);
-        let handler=TypedEventHandler::<Direct3D11CaptureFramePool,IInspectable>::new(move|_,_|{let _=tx.try_send(());Ok(())});
+        #[cfg(test)]
+        let proof_counters=std::sync::Arc::new(CaptureProofCounters::default());
+        #[cfg(test)]
+        let callback_counters=proof_counters.clone();
+        let handler=TypedEventHandler::<Direct3D11CaptureFramePool,IInspectable>::new(move|_,_|{
+            #[cfg(test)] callback_counters.arrived.fetch_add(1,std::sync::atomic::Ordering::Relaxed);
+            let _result=tx.try_send(());
+            #[cfg(test)]
+            if _result.is_err(){callback_counters.coalesced.fetch_add(1,std::sync::atomic::Ordering::Relaxed);}
+            Ok(())
+        });
         println!("WGC START NATIVE PHASE: winrt-register-frame-event");
         let token=pool.FrameArrived(&handler).map_err(err)?;
         let mut desc=D3D11_TEXTURE2D_DESC::default();
@@ -110,7 +137,9 @@ impl Capture{
         desc.Usage=D3D11_USAGE_STAGING;desc.CPUAccessFlags=D3D11_CPU_ACCESS_READ.0 as u32;
         println!("WGC START NATIVE PHASE: d3d-create-staging-texture");
         let mut staging=None;unsafe{device.CreateTexture2D(&desc,None,Some(&mut staging))}.map_err(err)?;
-        let capture=Self{target,session,pool,_device:device,context,staging:staging.ok_or("missing D3D staging texture")?,ready,token,size,encoded_size,software_device};
+        let capture=Self{
+            #[cfg(test)] proof_counters,
+            target,session,pool,_device:device,context,staging:staging.ok_or("missing D3D staging texture")?,ready,token,size,encoded_size,software_device};
         println!("WGC START NATIVE PHASE: winrt-start-capture");
         capture.session.StartCapture().map_err(err)?;Ok(capture)
     }
@@ -121,7 +150,13 @@ impl Capture{
         // Frame pool bounded at two; only keep latest available surface.
         for _ in 0..2 {
             match self.pool.TryGetNextFrame(){
-                Ok(frame)=>{if let Some(previous)=latest.replace(frame){let _:windows::core::Result<()>=Direct3D11CaptureFrame::Close(&previous);}},
+                Ok(frame)=>{
+                    #[cfg(test)] self.proof_counters.drained.fetch_add(1,std::sync::atomic::Ordering::Relaxed);
+                    if let Some(previous)=latest.replace(frame){
+                        #[cfg(test)] self.proof_counters.replaced.fetch_add(1,std::sync::atomic::Ordering::Relaxed);
+                        let _:windows::core::Result<()>=Direct3D11CaptureFrame::Close(&previous);
+                    }
+                },
                 // TryGetNextFrame legitimately returns a null result when empty.
                 // windows-rs maps the successful null ABI to Err with S_OK.
                 // Do not swallow real failing HRESULTs.
