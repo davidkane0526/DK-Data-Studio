@@ -1,7 +1,7 @@
 'use strict';
 // Staged native selection is not runtime publication. Active replacements
 // require the explicit checked presentation lifecycle provided by the adapter.
-function create({inspect,eligible,lock,begin,finish,published,remove,load,restore,prepare,validate,commit,abort,changed}){
+function create({inspect,eligible,eligibleCandidate,lock,begin,finish,published,remove,load,restore,prepare,validate,commit,abort,changed}){
   const pending=new Map(),running=new Set();
   const notify=id=>{try{changed(id);}catch(error){console.error('[DKDS hot update state notification]',error);}};
   function stage(id,version){
@@ -27,7 +27,7 @@ function create({inspect,eligible,lock,begin,finish,published,remove,load,restor
       ticket=trial?.ticket;
       if(!ticket)throw Error('未获得原生更新凭证。');
       next=trial.package;
-      if(next?.manifest?.id!==id||next.manifest.version!==p.pendingVersion||!eligible({...before,package:next,manifest:next.manifest}))throw Error('插件更新不符合当前热更新范围。');
+      if(next?.manifest?.id!==id||next.manifest.version!==p.pendingVersion||!(eligibleCandidate?.(before,next)??eligible({...before,package:next,manifest:next.manifest})))throw Error('插件更新不符合当前热更新范围。');
       scope=prepare?.(before)||null;
       removed=true;await remove(id,before,unlock);
       await load(next,before,unlock);

@@ -357,7 +357,7 @@ The names intentionally describe different layers: `requiresCore: ["ui.workspace
 
 ## Algorithm plugins
 
-Yes. Algorithm plugins are a first-class SDK type. Use `pluginType: "algorithm"`, declare `algorithmProvider: true`, `algorithmCategories`, and machine-readable `algorithmProvides`, then register implementations through `ctx.analysis.algorithms.register(...)`. Algorithms should not own workbench UI; current-contract workbench/task plugins resolve and invoke them through the Algorithm Registry. See `sdk/templates/algorithm-provider/`.
+Yes. Algorithm plugins are a first-class SDK type. Use `pluginType: "algorithm"`, declare `algorithmProvider: true`, `algorithmCategories`, and machine-readable `algorithmProvides`, then register implementations through `ctx.analysis.algorithms.register(...)`. Algorithms should not own workbench UI; current-contract workbench/task plugins resolve and invoke them through the Algorithm Registry. See `sdk/templates/algorithm-provider/`. For stateless single-algorithm packages that support an idle hot update, see [the opt-in cooperative provider template](templates/cooperative-algorithm-provider/README.md). Existing provider contracts are unchanged.
 
 详细规范与示例另见 [`TOOL_PLUGINS.md`](./TOOL_PLUGINS.md)。
 

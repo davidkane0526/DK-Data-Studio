@@ -4,6 +4,7 @@ const {state,definitions,active,registries,projectSlices,cleanupByPlugin,themeRe
 const {definitionById,isDefinitionEnabled}=require('./bootstrap');
 const {pluginStateRow,listPluginStates}=require('./lifecycle');
 const {eventEmit}=require('./events/history');
+const algorithmOwner=require('./algorithm-hot-owner');
 const empty=v=>v==null||Array.isArray(v)&&v.length===0;
 const basicCore=v=>v==null||Array.isArray(v)&&v.every(x=>x==='runtime'||x==='status');
 const onlyTheme=v=>Array.isArray(v)&&v.length===1&&v[0]==='ui.theme';
@@ -26,12 +27,24 @@ function create({loadPackagedPlugin,lockPackage}){
       const live=active.get(id),cleanups=cleanupByPlugin.get(id)||[];
       if(!live||!Number.isInteger(live.baseCleanupCount)||live.baseCleanupCount>cleanups.length)return false;
       const owned=cleanups.slice(live.baseCleanupCount);
+      if(algorithmOwner.requests(manifest))return algorithmOwner.contract(manifest)&&live.algorithmOnly===true&&owned.length===1&&algorithmOwner.registered(manifest);
       if(typedTheme(manifest))return owned.length>0&&owned.every(fn=>themeRegistrationCleanups.has(fn))&&typeof window.DKDSTheme?.beginOwnerRefresh==='function'
         && (!live.instance||Object.keys(live.instance).every(k=>k==='deactivate'&&typeof live.instance[k]==='function'));
       // A loaded inert extension has no owned work, exported effects or lifecycle object.
       return simple(manifest)&&manifest.pluginType==='extension'&&basicCore(manifest.requiresCore)&&empty(manifest.capabilities)&&owned.length===0&&!live.instance;
     },
-    lock:lockPackage,
+    eligibleCandidate(before,next){
+      return algorithmOwner.requests(before.manifest)?algorithmOwner.compatible(before.manifest,next.manifest):null;
+    },
+    lock(id){
+      const d=definitionById(id);
+      const release=algorithmOwner.requests(d?.manifest)?algorithmOwner.hold(d.manifest):null;
+      if(algorithmOwner.requests(d?.manifest)&&!release)return null;
+      const unlock=lockPackage(id);
+      if(!unlock){release?.();return null;}
+      if(!release)return unlock;
+      const both=()=>{release();unlock();};both.activate=unlock.activate;both.deactivate=unlock.deactivate;return both;
+    },
     begin:args=>window.DKDSTauriPluginStageHost.hotBegin(args),
     finish:args=>window.DKDSTauriPluginStageHost.hotFinish(args),
     published:async id=>(await window.DKDSTauriPluginStageHost.list())?.packages?.find(pkg=>pkg.manifest?.id===id),
