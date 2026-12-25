@@ -1,7 +1,7 @@
 name: DKDS Tauri desktop branch preview
 on:
   push:
-    branches: [feat/tauri-rust-desktop]
+    branches: [feat/tauri-rust-desktop, feat/tauri-pulse-copy-combined-proof]
   workflow_dispatch:
     inputs:
       startup_order_experiment:
@@ -344,12 +344,13 @@ jobs:
           Write-Output "Startup experiment executable SHA256: $actual"
           ./scripts/smoke-tauri-startup.ps1 -Order $env:STARTUP_ORDER -WaitForObservedChildren
   real-pulse-feed-witness:
-    if: github.repository == 'davidkane0526/DK-Data-Studio' && github.ref == 'refs/heads/feat/tauri-rust-desktop' && github.event_name == 'push' && contains(github.event.head_commit.message, '[tauri-real-pulse-targeted-proof]')
+    if: github.repository == 'davidkane0526/DK-Data-Studio' && (github.ref == 'refs/heads/feat/tauri-rust-desktop' || github.ref == 'refs/heads/feat/tauri-pulse-copy-combined-proof') && github.event_name == 'push' && contains(github.event.head_commit.message, '[tauri-real-pulse-targeted-proof]')
     runs-on: windows-latest
     timeout-minutes: 20
     env:
       DKDS_TAURI_TOP_PREVIEW: '1'
       DKDS_BUNDLED_REAL_FEED: '1'
+      DKDS_BUNDLED_COPY_SELECTED_PROOF: ${{ github.ref == 'refs/heads/feat/tauri-pulse-copy-combined-proof' && '1' || '0' }}
     steps:
       - uses: actions/checkout@v4
         with:
