@@ -3,9 +3,9 @@
 (async()=>{
 'use strict';
 const id='generated.workflow.workflow.cooperative',activity='workflow-workflow-cooperative',main=location.pathname==='/src/index.html';
-const pageId='dkdsGeneratedPage_workflow-workflow-cooperative',resultId=id+'.workflow-result-result';
+const pageId='dkdsGeneratedPage_workflow-workflow-cooperative',resultId=id+'.workflow-result-result.run-1',nextResultId=id+'.workflow-result-result.run-2';
 let childStage='script';
-const rawIds=['generated-proof-other','generated-proof-input'];const chosen=rawIds[1];
+const rawIds=['generated-proof-other','generated-proof-input'];const chosen=rawIds[1],nextChosen=rawIds[0];
 const bridge=window.DKDSTauriActivityHost,invoke=(command,args)=>window.__TAURI__.core.invoke(command,args);
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const channel=new BroadcastChannel('dkds-generated-route-fixture'),events=new Set();
@@ -77,26 +77,26 @@ function action(){
  const a=Array.from(document.querySelectorAll('#pluginWindowPluginActions > button[data-dkds-window-action-kind="plugin"][data-action-id="run"][aria-label="运行工作流"]')).filter(b=>!b.disabled&&b.getClientRects().length>0);
  return bound.length===1&&a.length===1?a[0]:null;
 }
-async function trustedWorkerAction(){
+async function trustedWorkerAction(selected,afterUpdate=false){
  let trusted=false;
  const observe=event=>{
    if(!event.isTrusted)return;
    const button=action(),hit=!!button&&button.contains(event.target);
    if(hit)trusted=true;else{event.preventDefault();event.stopImmediatePropagation();}
-   void trace(hit?'task-trusted-click':'task-other-click').catch(()=>{});
+   void trace((afterUpdate?'next-':'')+(hit?'task-trusted-click':'task-other-click')).catch(()=>{});
  };
  document.addEventListener('click',observe,true);
  try{
-   const measure=()=>{const b=action();if(!b||field()?.value!==chosen)return null;const r=b.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2;
+   const measure=()=>{const b=action();if(!b||field()?.value!==selected)return null;const r=b.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2;
      return r.width>12&&r.height>10&&x>0&&x<innerWidth&&y>0&&y<innerHeight&&b.contains(document.elementFromPoint(x,y))?{x,y,width:innerWidth,height:innerHeight,scale:devicePixelRatio}:null;};
    const same=(a,b)=>a&&b&&a.width===b.width&&a.height===b.height&&a.scale===b.scale&&Math.abs(a.x-b.x)<=1&&Math.abs(a.y-b.y)<=1;
    const deadline=Date.now()+30000;
-   while(!trusted&&Date.now()<deadline){const a=measure();await sleep(120);const b=measure();if(same(a,b)&&!trusted)await invoke('activity_hot_registry_event',{message:'generated-run-geometry:'+JSON.stringify(b)});await sleep(200);}
+   while(!trusted&&Date.now()<deadline){const a=measure();await sleep(120);const b=measure();if(same(a,b)&&!trusted)await invoke('activity_hot_registry_event',{message:(afterUpdate?'generated-next-run-geometry:':'generated-run-geometry:')+JSON.stringify(b)});await sleep(200);}
    if(!trusted)throw Error('Trusted generated Worker action timed out');
  }finally{document.removeEventListener('click',observe,true);}
 }
 async function trace(stage){childStage=stage;await invoke('activity_hot_registry_event',{message:'generated-stage:'+stage});}
-const resultCorrect=row=>row?.id===resultId&&row.kind==='data.table'&&row.lineage?.producer===id&&JSON.stringify(row.columns?.[0]?.values)===JSON.stringify([2,-1]);
+const resultCorrect=(row,expectedId=resultId,parent=chosen,values=[2,-1])=>row?.id===expectedId&&row.kind==='data.table'&&row.lineage?.producer===id&&JSON.stringify(row.lineage.parents)===JSON.stringify([parent])&&JSON.stringify(row.columns?.[0]?.values)===JSON.stringify(values);
 try{
  if(main){
   const manager=()=>window.DKDSPlugins?.manager,state=()=>manager()?.get(id);
@@ -132,9 +132,12 @@ try{
   await openManager();await select('good');
   await wait('actual route metadata and native publication',()=>state()?.version==='1.2.0'&&state()?.workspaceVersion==='1.2.0'&&state()?.registrationOnly===true&&!state()?.pendingVersion);
   if((await native())?.manifest.version!=='1.2.0'||page()||rows()?.length||localStorage.getItem('dkds-route-qa-profile')!=='main-only')throw Error('native package, main route or profile publication incorrect');
+  const second=await wait('new explicit post-update archive synchronized to owning main',async()=>{const r=await get(nextResultId);return resultCorrect(r,nextResultId,nextChosen,[1,1])?r:null;});
+  if(!resultCorrect(second,nextResultId,nextChosen,[1,1])||await serialized([...rawIds,resultId])!==preserved)throw Error('new explicit archive or old rows differ');
+  const complete=await serialized([...rawIds,resultId,nextResultId]);
   await wait('published generated child normal close/handback',()=>!bridge.hasSessions());
-  if(await serialized([...rawIds,resultId])!==preserved)throw Error('published candidate or handback modified original or derived rows');
-  await invoke('top_fixture_report',{passed:true,message:'PASS native generated cooperative worker hot update: actual native ZIP approval, old explicit WebView Worker result, failed candidate/retry, successful native publication with zero candidate tasks and unchanged raw and archived result.'});
+  if(await serialized([...rawIds,resultId,nextResultId])!==complete)throw Error('handback modified original or derived rows');
+  await invoke('top_fixture_report',{passed:true,message:'PASS native generated cooperative worker hot update: actual native ZIP approval, old explicit WebView Worker result, failed candidate/retry, successful native publication with zero automatic tasks, separate trusted post-update action appended second archive with unchanged prior result and raw rows.'});
  }else{
   await trace('script');
   await wait('dedicated child bootstrap',()=>window.DKDSTauriActivityHost?.currentHotUpdateCandidate?.()||document.body?.dataset.dkdsNativeTopReady==='true');
@@ -150,6 +153,16 @@ try{
     if(!Array.isArray(rows())||rows().length)throw Error('candidate reran task');
     await wait('original native owner retired',async()=>{try{await invoke('activity_hot_registry_event',{message:'product-owner-retired'});return true;}catch{return false;}});
     if(rows().length)throw Error('candidate caused an automatic task');
+    const selector=await wait('published candidate real source selector',field);
+    selector.value=nextChosen;selector.dispatchEvent(new Event('change',{bubbles:true}));
+    if(selector.value!==nextChosen)throw Error('next exact source selection failed');
+    await trace('next-task-click');
+    await trustedWorkerAction(nextChosen,true);
+    await wait('new actual WebView Worker admitted',()=>rows()?.some(r=>r.state==='running'||r.state==='failed'||r.state==='cancelled'));
+    await trace('next-task-admitted');
+    await wait('new actual WebView Worker completed',()=>{const history=rows()||[];if(history.some(r=>r.state==='failed'||r.state==='cancelled'))throw Error('New Worker terminal failure');return history.some(r=>r.state==='running')&&history.filter(r=>r.state==='completed').length===1;});
+    await trace('next-task-completed');
+    await wait('new archive acknowledged by native owner checkpoint',async()=>{try{await invoke('activity_hot_registry_event',{message:'generated-next-checkpoint-ack'});return true;}catch{return false;}});
     await childBridge.closeCurrentWindow();
   }else{
     await wait('old generated page',page);await trace('page');
@@ -159,7 +172,7 @@ try{
     selector.value=chosen;selector.dispatchEvent(new Event('change',{bubbles:true}));
     if(selector.value!==chosen)throw Error('exact input source was not selected');
     await trace('task-click');
-    await trustedWorkerAction();
+    await trustedWorkerAction(chosen,false);
     await wait('actual WebView Worker admitted',()=>rows()?.some(r=>r.state==='running'||r.state==='failed'||r.state==='cancelled'));
     await trace('task-admitted');
     await wait('actual WebView Worker completed',()=>{const history=rows()||[];if(history.some(r=>r.state==='failed'||r.state==='cancelled'))throw Error('Worker terminal failure');return history.some(r=>r.state==='running')&&history.some(r=>r.state==='completed');});

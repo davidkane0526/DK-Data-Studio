@@ -65,15 +65,27 @@ class CooperativePureTableBuilder(PluginBuilder):
         old = f"    async function {handler}(__dkdsCommandArgs=null,__dkdsWantsHostEffects=null){{"
         if lines.count(old) != 1:
             raise SpecError("Generated task handler contract changed")
-        lines[lines.index(old)] = old.replace(handler, handler+"_body", 1)
+        lines[lines.index(old)] = old.replace(handler+"(", handler+"_body(__dkdsRunId,", 1)
+        archive_id = "id:" + _js(result["id"])
+        matches = [i for i, line in enumerate(lines) if "ctx.data.model.createTable(" in line and archive_id in line]
+        if len(matches) != 1:
+            raise SpecError("Generated single archive identity seam changed")
+        lines[matches[0]] = lines[matches[0]].replace(archive_id, "id:__dkdsRunId", 1)
+        publication = [i for i, line in enumerate(lines) if "ctx.data.artifacts.publish(__dkdsDynamicArtifact_0);" in line]
+        if len(publication) != 1:
+            raise SpecError("Generated single archive publication seam changed")
+        lines.insert(publication[0], "        if((ctx.data.artifacts.listMetadata({id:__dkdsRunId,includeTransient:true})||[]).length)throw new Error('Generated archive ID occupied before publication');")
         lines += [
             f"    async function {handler}(...args){{",
             "      if(__dkdsHotHeld||ctx.runtime?.hotUpdateStaged===true||__dkdsHotRetired)throw new Error('Generated task is paused for update');",
-            "      __dkdsHotPending++;try{",
-            f"        const result=await {handler}_body(...args);",
-            "        if(!__dkdsHotResultExists()){__dkdsHotResultMissing=true;throw new Error('Generated result has no canonical archived table');}",
-            "        __dkdsHotResultMissing=false;__dkdsHotResultId=__dkdsHotExpected.id;ctx.project.capture();return result;",
-            "      }catch(error){if(__dkdsHotResultId&&!__dkdsHotResultExists())__dkdsHotResultMissing=true;throw error;}",
+            "      if(__dkdsHotPending)throw new Error('Generated task is already running');",
+            "      if(__dkdsHotPrune())ctx.project.capture();",
+            "      if(__dkdsHotBacklog()>=64)throw new Error('64 completed results are still awaiting owning-project synchronization; no new task started.');",
+            "      const runId=__dkdsHotNextId();__dkdsHotPending++;try{",
+            f"        const result=await {handler}_body(runId,...args);",
+            "        const archived=__dkdsHotResultRow(runId);if(!archived){__dkdsHotResultMissing=true;throw new Error('Generated result has no canonical archived table');}",
+            "        __dkdsHotCompleted.push({id:runId,parents:[...archived.lineage.parents]});__dkdsHotResultMissing=false;__dkdsHotResultId=runId;__dkdsHotPrune();ctx.project.capture();return result;",
+            "      }catch(error){if(__dkdsHotResultId&&!__dkdsHotResultRow(__dkdsHotResultId))__dkdsHotResultMissing=true;throw error;}",
             "      finally{__dkdsHotPending--;}",
             "    }",
         ]
@@ -86,7 +98,7 @@ class CooperativePureTableBuilder(PluginBuilder):
         end = "    return {deactivate(){for(const item of disposables.reverse())try{item?.dispose?.();}catch{};workbench?.dispose?.();}};"
         if original.count(early) != 1 or original.count(end) != 1:
             raise SpecError("Generated lifecycle seam changed")
-        original = original.replace(early, early+"\n    let __dkdsHotHeld=null,__dkdsHotPending=0,__dkdsHotRetired=false,__dkdsHotResultId=null,__dkdsHotResultMissing=false,__dkdsHotCandidate=null,__dkdsHotRestored=false;", 1)
+        original = original.replace(early, early+"\n    let __dkdsHotHeld=null,__dkdsHotPending=0,__dkdsHotRetired=false,__dkdsHotResultId=null,__dkdsHotCompleted=[],__dkdsHotSequence=0,__dkdsHotResultMissing=false,__dkdsHotCandidate=null,__dkdsHotRestored=false;", 1)
         # Native dedicated TOP does not receive Electron's remote data-source
         # capability snapshot. Only this opt-in subtype may derive its source
         # selector from the already-owned, canonical artifact metadata. Do not
@@ -113,32 +125,73 @@ class CooperativePureTableBuilder(PluginBuilder):
         lifecycle = r'''
     const __dkdsHotControls=Object.freeze({FIELD_MAP});
     const __dkdsHotExpected=Object.freeze(EXPECTED);
-    function __dkdsHotResultExists(){
-      const rows=ctx.data.artifacts.listMetadata({id:__dkdsHotExpected.id,includeTransient:false})||[];
-      return rows.length===1&&rows[0].id===__dkdsHotExpected.id&&rows[0].kind==='data.table'&&rows[0].semanticType===__dkdsHotExpected.semanticType&&rows[0].transient!==true&&rows[0].lineage?.producer===manifest.id;
+    function __dkdsHotOwnedId(id){
+      if(id===__dkdsHotExpected.id)return true;
+      const prefix=__dkdsHotExpected.id+'.run-';
+      return typeof id==='string'&&id.startsWith(prefix)&&/^[1-9][0-9]*$/.test(id.slice(prefix.length))&&Number.isSafeInteger(Number(id.slice(prefix.length)));
+    }
+    function __dkdsHotNextId(){
+      if(!Number.isSafeInteger(__dkdsHotSequence)||__dkdsHotSequence>=Number.MAX_SAFE_INTEGER)throw Error('Generated result identity exhausted');
+      // Never replace an existing canonical or transient artifact. Recovered
+      // sequence gaps/collisions are skipped, including older project data.
+      for(;;){
+        if(__dkdsHotSequence>=Number.MAX_SAFE_INTEGER)throw Error('Generated result identity exhausted');
+        const id=__dkdsHotExpected.id+'.run-'+(++__dkdsHotSequence);
+        if(!(ctx.data.artifacts.listMetadata({id,includeTransient:true})||[]).length)return id;
+      }
+    }
+    function __dkdsHotResultRow(id){
+      if(!__dkdsHotOwnedId(id))return null;
+      const row=(ctx.data.artifacts.listMetadata({id,includeTransient:false})||[])[0];
+      return row?.id===id&&row.kind==='data.table'&&row.semanticType===__dkdsHotExpected.semanticType&&row.transient!==true&&row.metadata?.importedSource!==true&&row.lineage?.producer===manifest.id&&row.lineage?.role==='analysis'&&row.lineage?.operation==='run-workflow'&&Array.isArray(row.lineage.parents)&&row.lineage.parents.length&&row.lineage.parents.every(p=>typeof p==='string'&&!!p&&p!==id)?row:null;
+    }
+    const __dkdsHotAck=id=>ctx.data.artifacts.ownerAcknowledged?.(id)===true;
+    const __dkdsHotBacklog=()=>__dkdsHotCompleted.filter(row=>!__dkdsHotAck(row.id)).length;
+    function __dkdsHotPrune(){
+      if(__dkdsHotHeld||ctx.runtime?.hotUpdateStaged===true||__dkdsHotRetired||typeof ctx.data.artifacts.ownerAcknowledged!=='function')return false;
+      const kept=__dkdsHotCompleted.filter(row=>row.id===__dkdsHotResultId||!__dkdsHotAck(row.id));
+      if(kept.length===__dkdsHotCompleted.length)return false;
+      __dkdsHotCompleted=kept;return true;
+    }
+    function __dkdsHotCompletedValid(receipts,latest,seq){
+      if(!Array.isArray(receipts)||receipts.length>65||!Number.isSafeInteger(seq)||seq<0||latest!==(receipts.at(-1)?.id||null))return false;
+      const seen=new Set();
+      for(const receipt of receipts){
+        if(!receipt||seen.has(receipt.id)||!Array.isArray(receipt.parents))return false;
+        const row=__dkdsHotResultRow(receipt.id);if(!row||JSON.stringify(row.lineage.parents)!==JSON.stringify(receipt.parents))return false;
+        if(receipt.id!==__dkdsHotExpected.id&&Number(receipt.id.slice((__dkdsHotExpected.id+'.run-').length))>seq)return false;
+        seen.add(receipt.id);
+      }
+      return true;
     }
     const __dkdsHotSources=()=>Object.fromEntries(Object.entries(__dkdsHotControls).map(([id,control])=>[id,String(control.value||'')]));
-    const __dkdsHotSlice=()=>({schema:'dkds.generated-pure-table.v1',sources:__dkdsHotSources(),resultId:__dkdsHotResultId});
+    const __dkdsHotSlice=()=>({schema:'dkds.generated-pure-table.v2',sources:__dkdsHotSources(),resultId:__dkdsHotResultId,runSequence:__dkdsHotSequence,completed:__dkdsHotCompleted.map(row=>({id:row.id,parents:[...row.parents]}))});
     const __dkdsHotSourcesValid=sources=>sources&&Object.keys(sources).sort().join('|')===Object.keys(__dkdsHotControls).sort().join('|')&&Object.entries(sources).every(([id,value])=>typeof value==='string'&&Array.from(__dkdsHotControls[id].options||[]).some(option=>String(option.value)===value));
     function __dkdsHotRestore(data){
-      if(!data||data.schema!=='dkds.generated-pure-table.v1'||!__dkdsHotSourcesValid(data.sources)||!(data.resultId===null||data.resultId===__dkdsHotExpected.id&&__dkdsHotResultExists())){
+      // Only a normal open may normalize the earlier experimental fixed-ID
+      // schema; a staged candidate must preserve its exact v2 checkpoint.
+      if(data?.schema==='dkds.generated-pure-table.v1'&&ctx.runtime?.hotUpdateStaged!==true){
+        const old=data.resultId===__dkdsHotExpected.id?__dkdsHotResultRow(data.resultId):null;
+        if(data.resultId===null||old)data={schema:'dkds.generated-pure-table.v2',sources:data.sources,resultId:data.resultId,runSequence:0,completed:old?[{id:old.id,parents:[...old.lineage.parents]}]:[]};
+      }
+      if(!data||data.schema!=='dkds.generated-pure-table.v2'||!__dkdsHotSourcesValid(data.sources)||!__dkdsHotCompletedValid(data.completed,data.resultId,data.runSequence)){
         if(ctx.runtime?.hotUpdateStaged===true)throw new Error('Generated cooperative checkpoint unavailable');
         return;
       }
       for(const [id,value] of Object.entries(data.sources))__dkdsHotControls[id].value=value;
-      __dkdsHotResultId=data.resultId;__dkdsHotResultMissing=false;__dkdsHotRestored=true;
+      __dkdsHotResultId=data.resultId;__dkdsHotSequence=data.runSequence;__dkdsHotCompleted=data.completed.map(row=>({id:row.id,parents:[...row.parents]}));__dkdsHotResultMissing=false;__dkdsHotRestored=true;
     }
     function __dkdsHotSerialize(){
       const value=__dkdsHotSlice();
       if(__dkdsHotHeld&&(!__dkdsHotHeld.taskLease.verify()||JSON.stringify(value)!==__dkdsHotHeld.checkpoint))throw new Error('Generated owner changed while frozen');
       return value;
     }
-    ctx.project.registerSlice('generated-pure-table',{serialize:__dkdsHotSerialize,restore:__dkdsHotRestore,reset(){for(const field of Object.values(__dkdsHotControls))field.value='';__dkdsHotResultId=null;__dkdsHotResultMissing=false;__dkdsHotRestored=false;}});
+    ctx.project.registerSlice('generated-pure-table',{serialize:__dkdsHotSerialize,restore:__dkdsHotRestore,reset(){for(const field of Object.values(__dkdsHotControls))field.value='';__dkdsHotResultId=null;__dkdsHotCompleted=[];__dkdsHotSequence=0;__dkdsHotResultMissing=false;__dkdsHotRestored=false;}});
     const __dkdsHotKeys=['pluginId','ownerId','projectId','tabId','activityId','sessionId','documentGeneration','version'];
     const __dkdsHotExact=owner=>ctx.runtime?.isAuxiliaryWindow===true&&__dkdsHotKeys.every(key=>typeof owner?.[key]==='string'&&!!owner[key])&&owner.pluginId===manifest.id&&owner.activityId===manifest.workspace.activity&&owner.version===manifest.version;
     const __dkdsHotSame=(a,b)=>__dkdsHotKeys.every(key=>a?.[key]===b?.[key]);
     const __dkdsHotMatches=request=>__dkdsHotCandidate&&__dkdsHotExact(request?.owner)&&__dkdsHotSame(request.owner,__dkdsHotCandidate.owner)&&request.checkpointReceipt===__dkdsHotCandidate.receipt;
-    const __dkdsHotValid=()=>!__dkdsHotPending&&!__dkdsHotResultMissing&&__dkdsHotSourcesValid(__dkdsHotSources())&&(!__dkdsHotResultId||__dkdsHotResultExists());
+    const __dkdsHotValid=()=>!__dkdsHotPending&&!__dkdsHotResultMissing&&__dkdsHotSourcesValid(__dkdsHotSources())&&__dkdsHotCompletedValid(__dkdsHotCompleted,__dkdsHotResultId,__dkdsHotSequence);
     return {
       prepareHotUpdate(owner){
         if(!__dkdsHotExact(owner)||__dkdsHotHeld||__dkdsHotRetired||ctx.runtime?.hotUpdateStaged===true||!__dkdsHotValid())return {ready:false};

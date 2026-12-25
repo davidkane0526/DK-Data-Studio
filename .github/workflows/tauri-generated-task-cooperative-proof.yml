@@ -24,7 +24,7 @@ jobs:
           python-version: '3.12'
       - run: npm install --ignore-scripts --no-audit --no-fund
       - name: Actual generated ZIP, exact SDK, owner lease and independent checkpoint
-        run: node --test tests/task-owner-idle-lease.test.cjs tests/generated-pure-table-cooperative.test.cjs
+        run: node --test tests/task-owner-idle-lease.test.cjs tests/generated-pure-table-cooperative.test.cjs tests/tauri-activity-host.test.cjs
       - name: Existing worker and task progress regression
         run: |
           node tests/test-v36880-bounded-core-task-runner.js

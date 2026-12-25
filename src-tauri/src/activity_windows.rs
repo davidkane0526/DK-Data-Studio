@@ -780,18 +780,29 @@ pub fn activity_hot_registry_event(window:WebviewWindow,windows:State<'_,Activit
         let generated=std::env::var("DKDS_GENERATED_ROUTE_PROOF").as_deref()==Ok("1");
         let expected=if generated{"generated.workflow.workflow.cooperative"}else{"com.example.cooperative-route-tool"};
         let slot=windows.lock()?;
-        if generated&&message.starts_with("generated-run-geometry:"){
+        if generated&&(message.starts_with("generated-run-geometry:")||message.starts_with("generated-next-run-geometry:")){
             if message.len()>256{return Err("Generated fixture geometry too large".into());}
             let session=slot.get(window.label()).ok_or("Generated fixture owner missing")?;
-            if session.candidate_trial().is_some()||!session.hot_owner_identity().is_some_and(|o|o.plugin_id==expected&&o.session_id==window.label()&&o.version=="1.0.0"){return Err("Generated run requires exact old owned child".into());}
-            let row:Value=serde_json::from_str(message.strip_prefix("generated-run-geometry:").ok_or("Invalid generated fixture geometry")?).map_err(|_|"Invalid generated fixture geometry")?;
+            let next=message.starts_with("generated-next-run-geometry:");
+            let exact_old=!next&&session.candidate_trial().is_none()&&session.hot_owner_identity().is_some_and(|o|o.plugin_id==expected&&o.session_id==window.label()&&o.version=="1.0.0");
+            let exact_next=next&&!session.candidate_staged()&&session.candidate_trial().is_some_and(|t|t.product&&t.phase==crate::activity_hot_candidate::Phase::Published&&t.descriptor.owner.plugin_id==expected&&t.descriptor.owner.session_id==window.label()&&t.descriptor.owner.version=="1.2.0"&&!slot.contains_key(&t.descriptor.previous_owner.session_id));
+            if !exact_old&&!exact_next{return Err("Generated run requires exact old or published owned child".into());}
+            let prefix=if next{"generated-next-run-geometry:"}else{"generated-run-geometry:"};
+            let row:Value=serde_json::from_str(message.strip_prefix(prefix).ok_or("Invalid generated fixture geometry")?).map_err(|_|"Invalid generated fixture geometry")?;
             let finite=|key:&str|row[key].as_f64().filter(|v|v.is_finite());
             if row.as_object().is_none_or(|obj|obj.len()!=5)||["x","y","width","height","scale"].iter().any(|key|finite(key).is_none()){return Err("Invalid generated fixture geometry".into());}
-            println!("DKDS_GENERATED_RUN_READY {}",row);return Ok(());
+            if next{println!("DKDS_GENERATED_NEXT_RUN_READY {}",row);}else{println!("DKDS_GENERATED_RUN_READY {}",row);}return Ok(());
+        }
+        #[cfg(all(windows,feature="top-ci"))]
+        if generated&&message=="generated-next-checkpoint-ack"{
+            let session=slot.get(window.label()).ok_or("Generated fixture owner missing")?;
+            let published=!session.candidate_staged()&&session.candidate_trial().is_some_and(|t|t.product&&t.phase==crate::activity_hot_candidate::Phase::Published&&t.descriptor.owner.plugin_id==expected&&t.descriptor.owner.session_id==window.label()&&t.descriptor.owner.version=="1.2.0"&&!slot.contains_key(&t.descriptor.previous_owner.session_id));
+            if !published||!session.generated_fixture_completed_checkpoint("generated.workflow.workflow.cooperative.workflow-result-result.run-2"){return Err("Generated new result checkpoint not yet acknowledged".into());}
+            println!("DKDS_GENERATED_ROUTE_NEXT_ARCHIVE_ACK");return Ok(());
         }
         if generated&&(message.starts_with("generated-stage:")||message.starts_with("generated-failure:")){
             let (kind,stage)=message.split_once(':').ok_or("Invalid generated fixture trace")?;
-            if !matches!(stage,"script"|"bootstrap"|"page"|"field"|"action"|"task-click"|"task-trusted-click"|"task-other-click"|"task-admitted"|"task-completed"|"candidate-ready-wait"|"candidate-published"){return Err("Invalid generated fixture trace stage".into());}
+            if !matches!(stage,"script"|"bootstrap"|"page"|"field"|"action"|"task-click"|"task-trusted-click"|"task-other-click"|"task-admitted"|"task-completed"|"candidate-ready-wait"|"candidate-published"|"next-task-click"|"next-task-trusted-click"|"next-task-other-click"|"next-task-admitted"|"next-task-completed"){return Err("Invalid generated fixture trace stage".into());}
             let session=slot.get(window.label()).ok_or("Generated fixture session missing")?;
             let exact=session.hot_owner_identity().is_some_and(|o|o.plugin_id==expected&&o.session_id==window.label())||
                 session.candidate_trial().is_some_and(|t|t.product&&t.descriptor.owner.plugin_id==expected&&t.descriptor.owner.session_id==window.label());

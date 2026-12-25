@@ -98,3 +98,37 @@ result ID; overwriting an already acknowledged result is deliberately denied.
 A future reusable run design will retain the completed result reference(s)
 and their input parents, reserve a new unique ID before each explicit worker,
 then append a new artifact without changing any previously archived row.
+
+## Reusable append-only explicit runs
+
+The opt-in generated Tool now reserves a fresh namespaced `.run-N` identity
+before each explicit Worker and checks all local canonical/transient identities
+for collision before publication. An already-running explicit operation is
+not superseded. Each completed table records its exact input parent IDs in a
+v2 checkpoint receipt ledger, separate from the current editable source
+selector. Immediately before synchronous publication the reserved ID is
+rechecked; an ID introduced by another owner while the Worker runs cannot
+be replaced. The latest result reference and runSequence are restored without
+re-execution. Multiple completed results awaiting periodic owner merge are
+individually eligible via their receipts; previously acknowledged IDs remain
+protected. Legacy experimental v1 fixed-ID checkpoints may be read on normal
+open only, never migrated in a staged hot transaction. A hosted proof now
+requires old archive, successful candidate with zero automatic tasks, a
+separate trusted projected action on the published child using a different
+source, actual native main archive acknowledgement before close, and exact
+unchanged old raw and derived rows. The existing Node proof also exercises
+an occupied `.run-1` sentinel and verifies fresh `.run-2` without overwrite.
+
+Native generated owner acknowledgement is an optional read-only SDK property
+backed by the existing Tauri protected ID set **after consuming the native
+checkpoint receipt**. It is gated by the verified pure-table subtype and
+exact owner namespace; no extra IPC, path access, or mutation claim. The
+plugin retains its latest receipt plus only unacknowledged completed results,
+pruning acknowledged receipts only during explicit normal-run transitions,
+never during held/staged checkpoint comparison. Each receipt validates its
+own exact ID metadata; no whole Artifact payload/catalog scan. Backpressure
+applies only when 64 completed results are still awaiting owner sync, not to
+the total run count; acknowledgement allows work to continue. Local tests
+execute 70 acknowledged runs with one retained receipt, exercise a full
+64-pending backlog and resume on acknowledgement, and protect an ID introduced
+while the Worker was pending. All canonical prior rows survive.

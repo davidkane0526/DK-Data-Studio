@@ -343,6 +343,10 @@ const {packagesFor}=require('./package-scope');
         artifacts: {
           list: options => {const rows=(state.host?.artifacts?.list?.(options)||[]).filter(dataAssignmentsMatch);infrastructureScope?.entities?.projectArtifacts?.(rows);return rows;},
           listMetadata: options => (state.host?.artifacts?.listMetadata?.(options)||[]).filter(dataAssignmentsMatch),
+          ...(definition.packageSource==='external'&&state.host?.isAuxiliaryWindow===true&&typeof state.host?.ownerArchiveAcknowledged==='function'&&
+            require('./route-only').valid(definition.manifest)&&require('./route-only').pureTable(definition.manifest)?{
+            ownerAcknowledged:id=>typeof id==='string'&&id.startsWith(pluginId+'.')&&state.host?.ownerArchiveAcknowledged?.(id)===true
+          }:{}),
           revision: kind => state.host?.artifacts?.revision?.(kind)||0,
           artifactRevision: id => state.host?.artifacts?.artifactRevision?.(id)||0,
           columnRevision: (id, ref) => {const row=(state.host?.artifacts?.listMetadata?.({id,includeTransient:true})||[]).find(item=>String(item?.id)===String(id));return !row||!dataAssignmentsMatch(row)?0:state.host?.artifacts?.columnRevision?.(id,ref)||0;},

@@ -49,9 +49,9 @@ function verifySelector(stage){
 }
 let helper=read('scripts/tauri-project-follower-native-input.ps1');
 helper=one(helper,"'VerifyDebugListener')][string]$Action","'VerifyDebugListener','PickHotZip','ClickPluginInstall')][string]$Action");
-helper=one(helper,'[int]$Port,[string]$Profile','[int]$Port,[string]$Profile,[ValidateSet("old","bad","good","worker")][string]$Stage');
+helper=one(helper,'[int]$Port,[string]$Profile','[int]$Port,[string]$Profile,[ValidateSet("old","bad","good","worker","worker-next")][string]$Stage');
 helper=helper.replaceAll('DKDS Disposable LAN Witness','DKDS Disposable Hot Update Witness');
-helper=one(helper,"$roots=@([FollowerNativeInput]::Roots([uint32]$OwnerPid,'DKDS Disposable Hot Update Witness',[IntPtr]::Zero))","$rootTitle=if($Stage -ceq 'worker'){'DK Data Studio · workflow · Workflow'}else{'DKDS Disposable Hot Update Witness'}\n$roots=@([FollowerNativeInput]::Roots([uint32]$OwnerPid,$rootTitle,[IntPtr]::Zero))");
+helper=one(helper,"$roots=@([FollowerNativeInput]::Roots([uint32]$OwnerPid,'DKDS Disposable Hot Update Witness',[IntPtr]::Zero))","$rootTitle=if($Stage -ceq 'worker'){'DK Data Studio · workflow · Workflow'}elseif($Stage -ceq 'worker-next'){'DKDS isolated candidate'}else{'DKDS Disposable Hot Update Witness'}\n$roots=@([FollowerNativeInput]::Roots([uint32]$OwnerPid,$rootTitle,[IntPtr]::Zero))");
 // The local install confirmation is a separate owned WebViewWindow, NOT a
 // Windows TaskDialog. Keep the existing #32770 chooser guard intact.
 helper=one(helper,'  private const int MaxDepth=5,MaxRows=32;',read('scripts/tauri-hot-proof-picker.cs')+'\n'+read('scripts/tauri-route-proof-confirm.cs')+'\n'+read('scripts/tauri-pulse-proof-manager.cs')+'\n  private const int MaxDepth=5,MaxRows=32;');
@@ -119,6 +119,19 @@ function native(action,stage,args=[]){
         native('Click','worker',['-X',geometry.x,'-Y',geometry.y,'-Width',geometry.width,'-Height',geometry.height,'-Scale',geometry.scale].map(String));
         const receipt=await find(row=>row==='DKDS_GENERATED_ROUTE_TRACE generated-stage:task-trusted-click'||row==='DKDS_GENERATED_ROUTE_TRACE generated-stage:task-other-click');
         assert.equal(receipt,'DKDS_GENERATED_ROUTE_TRACE generated-stage:task-trusted-click');
+      }
+      if(stage==='good'){
+        const workerMarker='DKDS_GENERATED_NEXT_RUN_READY ';
+        const isWorker=row=>row.startsWith(workerMarker);
+        await find(isWorker);
+        native('FocusOwner','worker-next');
+        await new Promise(resolve=>setTimeout(resolve,600));
+        const line=await find(isWorker,lines.length),geometry=JSON.parse(line.slice(workerMarker.length));
+        assert.ok(geometry.x>0&&geometry.x<geometry.width&&geometry.y>0&&geometry.y<geometry.height,'New generated run CTA needs valid attested owned client');
+        native('Click','worker-next',['-X',geometry.x,'-Y',geometry.y,'-Width',geometry.width,'-Height',geometry.height,'-Scale',geometry.scale].map(String));
+        const receipt=await find(row=>row==='DKDS_GENERATED_ROUTE_TRACE generated-stage:next-task-trusted-click'||row==='DKDS_GENERATED_ROUTE_TRACE generated-stage:next-task-other-click');
+        assert.equal(receipt,'DKDS_GENERATED_ROUTE_TRACE generated-stage:next-task-trusted-click');
+        await find(row=>row==='DKDS_GENERATED_ROUTE_NEXT_ARCHIVE_ACK');
       }
     }
     await find(row=>row.startsWith('DKDS_GENERATED_ROUTE_CHILD_PUBLISHED exact published owner'));

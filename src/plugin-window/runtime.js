@@ -656,6 +656,7 @@
       saveChartImage,
       makeFloating:()=>{},
       artifacts:artifactsApi,
+      ...(T?.ownerArchiveAcknowledged?{ownerArchiveAcknowledged:id=>T.ownerArchiveAcknowledged(id)}:{}),
       panels:{},
       services:{runtime:Object.freeze({getStatus:()=>window.electronAPI?.getRuntimeStatus?.(),getDevToolsState:()=>window.electronAPI?.getDevToolsState?.(),toggleDevTools:()=>{assertCandidateWritable();return window.electronAPI?.toggleDevTools?.();},releaseActivityWindow:payload=>{assertCandidateWritable();return window.electronAPI?.releaseActivityWindow?.(payload||{});}}),tcp:guardCandidateTcp(window.DKDSTauriTcpHost||Object.freeze({supportsRelay:!T,open:p=>window.electronAPI.tcpOpen(p||{}),exchange:p=>window.electronAPI.tcpExchange(p||{}),close:p=>window.electronAPI.tcpClose(p||{})}))}
     };
