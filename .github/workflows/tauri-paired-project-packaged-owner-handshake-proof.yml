@@ -29,24 +29,43 @@ jobs:
           }
           $parent = (& git rev-parse HEAD^).Trim()
           $paths = @(& git diff --name-only HEAD^ HEAD)
-          $expected = @('.github/workflows/tauri-paired-project-packaged-owner-handshake-proof.yml','paired-project-core/Cargo.toml','paired-project-core/src/bin/paired-owner-handshake-proof.rs','paired-project-core/tests/fixtures/packaged-owner-parent.cjs')
-          if ($parent -cne 'decc3ba6b367151ec89aafc93cb504dafd5b1572' -or $paths.Count -ne $expected.Count -or @(Compare-Object $expected $paths).Count -ne 0) { throw 'Unexpected exact source parent or diff.' }
+          if ($parent -cne '9d3d5f1e95ac3e305d2cb8044b427a20e54aa973' -or $paths.Count -ne 1 -or $paths[0] -cne '.github/workflows/tauri-paired-project-packaged-owner-handshake-proof.yml') { throw 'Unexpected exact source parent or diff.' }
           if ((& git rev-parse HEAD:paired-project-core/Cargo.lock).Trim() -cne '24647417cc2729de42524f327454bf8db93594f1') { throw 'Exact standalone lock changed.' }
           $root = Join-Path $env:RUNNER_TEMP ('dkds-packaged-owner-proof-' + [Guid]::NewGuid().ToString('N'))
           New-Item -ItemType Directory -Path $root | Out-Null
           $deps = Join-Path $root 'deps'
-          npm.cmd install --prefix $deps --no-save --no-package-lock --no-audit --no-fund electron@43.10.1 @electron/asar@3.4.1
-          $distribution = Join-Path $deps 'node_modules\electron\dist'
-          $version = (Get-Content -Raw (Join-Path $deps 'node_modules\electron\package.json') | ConvertFrom-Json).version
-          if ($version -cne '43.10.1' -or !(Test-Path -LiteralPath (Join-Path $distribution 'electron.exe'))) { throw 'Exact Electron distribution mismatch.' }
+          npm.cmd install --prefix $deps --no-save --no-package-lock --no-audit --no-fund @electron/asar@3.4.1
           $env:DKDS_HOSTED_ASAR_MODULE = Join-Path $deps 'node_modules\@electron\asar'
+          $stage = Join-Path $root 'electron-stage'
+          git fetch --no-tags origin da4cb35387de4b276991e0bb4ebe2374b3993adb
+          git worktree add --detach $stage da4cb35387de4b276991e0bb4ebe2374b3993adb
+          Push-Location $stage
+          try {
+            if ((& git rev-parse HEAD).Trim() -cne 'da4cb35387de4b276991e0bb4ebe2374b3993adb') { throw 'Exact Electron stage source mismatch.' }
+            npm install --no-audit --no-fund --no-package-lock
+            npm run runtime:build
+            npm run styles:build
+            npm run brand:assets
+            npm run sdk:authoring
+            node scripts/generate-plugin-index.js
+            node scripts/validate-plugins.js
+            node scripts/prepare-build.js --windows-unpacked
+            node scripts/prepare-paired-helper-package.js seal
+          } finally { Pop-Location }
+          $distribution = Join-Path $stage 'dist\win-unpacked'
+          $parentExe=Join-Path $distribution 'DK Data Studio.exe'
+          if (!(Test-Path -LiteralPath $parentExe) -or !(Test-Path -LiteralPath (Join-Path $distribution 'resources\app.asar'))) { throw 'Exact unpacked Electron product package absent.' }
+          $seal=Get-Content -Raw (Join-Path $stage 'dist\paired-helper-seal.json') | ConvertFrom-Json
+          if ($seal.productVersion -cne '3.72.101' -or (Get-FileHash -LiteralPath $parentExe -Algorithm SHA256).Hash.ToLowerInvariant() -cne $seal.parentSha256) { throw 'Exact actual packaged parent identity mismatch.' }
+          Write-Host "Actual pinned Electron unpacked stage parent/version verified."
           function New-HostedPackage([string]$Name,[bool]$Changed) {
             $install = Join-Path $root $Name
             $app = Join-Path $root ($Name+'-app')
             New-Item -ItemType Directory -Path $install,$app | Out-Null
             Get-ChildItem -LiteralPath $distribution -Force | Copy-Item -Destination $install -Recurse -Force
-            Rename-Item -LiteralPath (Join-Path $install 'electron.exe') -NewName 'DK Data Studio.exe'
             $resources = Join-Path $install 'resources'
+            # Replace only this temporary hosted fixture copy, never the actual build stage.
+            Remove-Item -LiteralPath (Join-Path $resources 'app.asar')
             New-Item -ItemType Directory -Path (Join-Path $resources 'dkds-native') | Out-Null
             Copy-Item -LiteralPath 'paired-project-core/tests/fixtures/packaged-owner-parent.cjs' -Destination (Join-Path $app 'index.cjs')
             '{"name":"dkds-hosted-owner-fixture","version":"3.72.101","main":"index.cjs"}' | Set-Content -LiteralPath (Join-Path $app 'package.json') -Encoding utf8
