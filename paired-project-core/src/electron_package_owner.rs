@@ -4,12 +4,12 @@
 use serde::{Deserialize,Serialize};
 use sha2::{Digest,Sha256};
 use std::{fs,io::Read,path::{Path,PathBuf}};
-const PARENT_EXE:&str="DK Data Studio.exe";
+use crate::electron_package_family::ProductFamily;
 const HELPER_EXE:&str="dkds-paired-project-host.exe";
 const MAX_BINARY:u64=512*1024*1024;
 #[derive(Clone,Debug,PartialEq,Eq)]
 pub(crate) struct PackageSeal{
-    version:String,parent_sha256:[u8;32],asar_sha256:[u8;32],
+    family:ProductFamily,version:String,parent_sha256:[u8;32],asar_sha256:[u8;32],
 }
 fn hex32(value:&str)->Option<[u8;32]>{
     if value.len()!=64||!value.bytes().all(|b|b.is_ascii_hexdigit()&&!b.is_ascii_uppercase()){return None}
@@ -20,12 +20,12 @@ fn version(value:&str)->bool{
     value.len()<=32&&value.split('.').count()==3&&value.split('.').all(|part|!part.is_empty()&&(part.len()==1||!part.starts_with('0'))&&part.bytes().all(|b|b.is_ascii_digit())&&part.parse::<u32>().is_ok())
 }
 impl PackageSeal{
-    pub(crate) fn checked(version_text:&str,parent_sha256:&str,asar_sha256:&str)->Option<Self>{
+    pub(crate) fn checked(family:ProductFamily,version_text:&str,parent_sha256:&str,asar_sha256:&str)->Option<Self>{
         if !version(version_text){return None}
-        Some(Self{version:version_text.into(),parent_sha256:hex32(parent_sha256)?,asar_sha256:hex32(asar_sha256)?})
+        Some(Self{family,version:version_text.into(),parent_sha256:hex32(parent_sha256)?,asar_sha256:hex32(asar_sha256)?})
     }
     pub(crate) fn embedded()->Option<Self>{
-        Self::checked(option_env!("DKDS_ELECTRON_PACKAGE_VERSION")?,option_env!("DKDS_ELECTRON_PARENT_SHA256")?,option_env!("DKDS_ELECTRON_ASAR_SHA256")?)
+        Self::checked(ProductFamily::embedded()?,option_env!("DKDS_ELECTRON_PACKAGE_VERSION")?,option_env!("DKDS_ELECTRON_PARENT_SHA256")?,option_env!("DKDS_ELECTRON_ASAR_SHA256")?)
     }
     pub(crate) fn version(&self)->&str{&self.version}
     pub(crate) fn verify(&self,paths:&PackagePaths)->bool{
@@ -35,6 +35,7 @@ impl PackageSeal{
     // lifetime. On Windows their read-only share mode denies write/delete;
     // an updater can proceed once the actual owner/session has closed.
     fn open_verified(&self,paths:&PackagePaths)->Option<SealedFiles>{
+        if paths.family!=self.family{return None}
         let parent=SealedFile::open(&paths.parent)?;
         let asar=SealedFile::open(&paths.asar)?;
         if parent.sha256!=self.parent_sha256||asar.sha256!=self.asar_sha256{return None}
@@ -43,14 +44,14 @@ impl PackageSeal{
 }
 pub(crate) fn verified_installed_seal()->Option<String>{
     let seal=PackageSeal::embedded()?;
-    let paths=PackagePaths::from_helper(&std::env::current_exe().ok()?)?;
+    let paths=PackagePaths::from_helper(seal.family,&std::env::current_exe().ok()?)?;
     if !seal.verify(&paths){return None}
     let hex=|bytes:[u8;32]|bytes.iter().map(|b|format!("{b:02x}")).collect::<String>();
-    serde_json::to_string(&serde_json::json!({"schema":1,"productVersion":seal.version(),"parentSha256":hex(seal.parent_sha256),"asarSha256":hex(seal.asar_sha256)})).ok()
+    serde_json::to_string(&serde_json::json!({"schema":2,"productFamily":seal.family.name(),"appId":seal.family.app_id(),"productVersion":seal.version(),"parentSha256":hex(seal.parent_sha256),"asarSha256":hex(seal.asar_sha256)})).ok()
 }
 #[derive(Clone,Debug,PartialEq,Eq)]
 pub(crate) struct PackagePaths{
-    helper:PathBuf,parent:PathBuf,asar:PathBuf,
+    family:ProductFamily,helper:PathBuf,parent:PathBuf,asar:PathBuf,
 }
 fn no_reparse(metadata:&fs::Metadata)->bool{
     if metadata.file_type().is_symlink(){return false}
@@ -76,7 +77,7 @@ fn child_file(parent:&Path,name:&str)->Option<PathBuf>{
     (file.parent()==Some(parent)).then_some(file)
 }
 impl PackagePaths{
-    pub(crate) fn from_helper(path:&Path)->Option<Self>{
+    pub(crate) fn from_helper(family:ProductFamily,path:&Path)->Option<Self>{
         let raw_native=path.parent()?;let raw_resources=raw_native.parent()?;let raw_install=raw_resources.parent()?;
         // Check each fixed package directory before resolving it, so a
         // resources/native junction cannot silently redirect the helper.
@@ -86,9 +87,9 @@ impl PackagePaths{
            child_file(&native_dir,HELPER_EXE)?!=helper{return None}
         if native_dir.parent()!=Some(resources.as_path())||resources.file_name()?.to_str()? != "resources"||
            resources.parent()!=Some(install.as_path()){return None}
-        let parent=child_file(&install,PARENT_EXE)?;
+        let parent=child_file(&install,family.parent_exe())?;
         let asar=child_file(&resources,"app.asar")?;
-        Some(Self{helper,parent,asar})
+        Some(Self{family,helper,parent,asar})
     }
     pub(crate) fn parent(&self)->&Path{&self.parent}
     pub(crate) fn helper(&self)->&Path{&self.helper}
@@ -202,7 +203,7 @@ mod native{
     pub(crate) struct PackagedOwner{life:NativeOwnerLife,witness:OwnerWitness,_files:SealedFiles}
     impl PackagedOwner{
         pub(crate) fn capture(seal:&PackageSeal)->Option<Self>{
-            let paths=PackagePaths::from_helper(&std::env::current_exe().ok()?)?;
+            let paths=PackagePaths::from_helper(seal.family,&std::env::current_exe().ok()?)?;
             let pid=parent_pid()?;
             let handle=unsafe{OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION|SYNCHRONIZE_RIGHT,0,pid)};
             if handle.is_null(){return None}
@@ -237,21 +238,21 @@ mod tests{
     #[test]
     fn package_seal_is_exact_canonical_hex_and_version(){
         let a="01".repeat(32);let b="02".repeat(32);
-        assert!(PackageSeal::checked("3.72.101",&a,&b).is_some());
-        for bad in ["0","1.2","1.2.3.4","x.2.3","1.2.3-rc"]{assert!(PackageSeal::checked(bad,&a,&b).is_none());}
-        assert!(PackageSeal::checked("3.72.101",&"A1".repeat(32),&b).is_none());
-        assert!(PackageSeal::checked("3.72.101",&"00".repeat(32),&b).is_none());
+        assert!(PackageSeal::checked(ProductFamily::Dkds,"3.72.101",&a,&b).is_some());
+        for bad in ["0","1.2","1.2.3.4","x.2.3","1.2.3-rc"]{assert!(PackageSeal::checked(ProductFamily::Dkds,bad,&a,&b).is_none());}
+        assert!(PackageSeal::checked(ProductFamily::Dkds,"3.72.101",&"A1".repeat(32),&b).is_none());
+        assert!(PackageSeal::checked(ProductFamily::Dkds,"3.72.101",&"00".repeat(32),&b).is_none());
     }
     #[test]
     fn exact_package_layout_and_bytes_deny_sibling_or_changed_archive(){
         let temp=tempfile::tempdir().unwrap();let install=temp.path().join("install");let resources=install.join("resources");let native=resources.join("dkds-native");
         fs::create_dir_all(&native).unwrap();
-        let parent=install.join(PARENT_EXE);let asar=resources.join("app.asar");let helper=native.join(HELPER_EXE);
+        let parent=install.join(ProductFamily::Dkds.parent_exe());let asar=resources.join("app.asar");let helper=native.join(HELPER_EXE);
         fs::write(&parent,b"synthetic packaged parent").unwrap();fs::write(&asar,b"synthetic archive").unwrap();fs::write(&helper,b"synthetic helper").unwrap();
-        let paths=PackagePaths::from_helper(&helper).unwrap();
-        let seal=PackageSeal::checked("3.72.101",&text(digest(paths.parent()).unwrap()),&text(digest(&paths.asar).unwrap())).unwrap();
+        let paths=PackagePaths::from_helper(ProductFamily::Dkds,&helper).unwrap();
+        let seal=PackageSeal::checked(ProductFamily::Dkds,"3.72.101",&text(digest(paths.parent()).unwrap()),&text(digest(&paths.asar).unwrap())).unwrap();
         assert!(seal.verify(&paths));assert_eq!(paths.helper(),fs::canonicalize(&helper).unwrap());
-        let wrong=resources.join(HELPER_EXE);fs::write(&wrong,b"synthetic helper").unwrap();assert!(PackagePaths::from_helper(&wrong).is_none());
+        let wrong=resources.join(HELPER_EXE);fs::write(&wrong,b"synthetic helper").unwrap();assert!(PackagePaths::from_helper(ProductFamily::Dkds,&wrong).is_none());
         fs::write(&asar,b"changed synthetic archive").unwrap();assert!(!seal.verify(&paths));
     }
     #[cfg(windows)]
@@ -259,10 +260,10 @@ mod tests{
     fn exact_open_package_bytes_deny_write_and_delete_until_lease_drop(){
         let temp=tempfile::tempdir().unwrap();let install=temp.path().join("install");let resources=install.join("resources");let native=resources.join("dkds-native");
         fs::create_dir_all(&native).unwrap();
-        let parent=install.join(PARENT_EXE);let asar=resources.join("app.asar");let helper=native.join(HELPER_EXE);
+        let parent=install.join(ProductFamily::Dkds.parent_exe());let asar=resources.join("app.asar");let helper=native.join(HELPER_EXE);
         fs::write(&parent,b"synthetic parent").unwrap();fs::write(&asar,b"synthetic archive").unwrap();fs::write(&helper,b"synthetic helper").unwrap();
-        let paths=PackagePaths::from_helper(&helper).unwrap();
-        let seal=PackageSeal::checked("3.72.101",&text(digest(paths.parent()).unwrap()),&text(digest(&paths.asar).unwrap())).unwrap();
+        let paths=PackagePaths::from_helper(ProductFamily::Dkds,&helper).unwrap();
+        let seal=PackageSeal::checked(ProductFamily::Dkds,"3.72.101",&text(digest(paths.parent()).unwrap()),&text(digest(&paths.asar).unwrap())).unwrap();
         let lease=seal.open_verified(&paths).unwrap();
         for path in [&parent,&asar]{
             assert!(fs::OpenOptions::new().write(true).open(path).is_err());
@@ -271,6 +272,20 @@ mod tests{
         drop(lease);
         fs::write(&asar,b"changed after owner exit").unwrap();
         assert!(!seal.verify(&paths));
+    }
+    #[test]
+    fn brand_seal_denies_wrong_parent_and_same_bytes_other_family(){
+        let temp=tempfile::tempdir().unwrap();let install=temp.path().join("install");let resources=install.join("resources");let native=resources.join("dkds-native");
+        fs::create_dir_all(&native).unwrap();
+        let dkts=install.join(ProductFamily::Dkts.parent_exe());let dkds=install.join(ProductFamily::Dkds.parent_exe());let asar=resources.join("app.asar");let helper=native.join(HELPER_EXE);
+        fs::write(&dkts,b"synthetic test parent").unwrap();fs::write(&asar,b"synthetic archive").unwrap();fs::write(&helper,b"synthetic helper").unwrap();
+        assert!(PackagePaths::from_helper(ProductFamily::Dkds,&helper).is_none());
+        let a=PackagePaths::from_helper(ProductFamily::Dkts,&helper).unwrap();
+        let seal=PackageSeal::checked(ProductFamily::Dkts,"0.3.139",&text(digest(a.parent()).unwrap()),&text(digest(&a.asar).unwrap())).unwrap();
+        assert!(seal.verify(&a));
+        fs::write(&dkds,b"synthetic test parent").unwrap();
+        let b=PackagePaths::from_helper(ProductFamily::Dkds,&helper).unwrap();
+        assert!(!seal.verify(&b),"same bytes under wrong brand must not satisfy seal");
     }
     #[test]
     fn owner_echo_rejects_modified_identity_nonce_and_extra_approval(){
@@ -284,7 +299,7 @@ mod tests{
     #[cfg(windows)]
     #[test]
     fn unsealed_or_nonpackage_test_process_cannot_capture_native_owner(){
-        let seal=PackageSeal::checked("3.72.101",&"01".repeat(32),&"02".repeat(32)).unwrap();
+        let seal=PackageSeal::checked(ProductFamily::Dkds,"3.72.101",&"01".repeat(32),&"02".repeat(32)).unwrap();
         assert!(PackagedOwner::capture(&seal).is_none());
     }
 }

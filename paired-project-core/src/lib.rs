@@ -20,6 +20,8 @@ mod mcp_peer_requests;
 mod mcp_peer_project_scope;
 
 #[cfg(feature="electron-native-host")]
+mod electron_package_family;
+#[cfg(feature="electron-native-host")]
 mod electron_package_owner;
 #[cfg(feature="electron-native-host")]
 mod electron_local_control;

@@ -6,7 +6,7 @@ mod windows_profile {
     use windows_sys::Win32::{System::Com::CoTaskMemFree,UI::Shell::{FOLDERID_LocalAppData,SHGetKnownFolderPath}};
 
     const FAMILY:&str="DKDS-Paired-Project";
-    const PROFILE:&str="dkds-v1";
+    use crate::electron_package_family::ProductFamily;
     const FILES:[&str;3]=["mcp-device-key.dpapi","mcp-peer-trust.dpapi","peer-owner.lock"];
     const REPARSE:u32=0x0400;
     const BACKUP_SEMANTICS:u32=0x02000000;
@@ -61,16 +61,17 @@ mod windows_profile {
     }
     impl NativeProfile{
         pub(crate) fn resolve(create:bool)->io::Result<Option<Self>>{
-            Self::under(&known_local_app_data()?,create)
+            Self::under(&known_local_app_data()?,ProductFamily::embedded().ok_or_else(denied)?,create)
         }
         #[cfg(test)]
-        pub(crate) fn synthetic(base:&Path,create:bool)->io::Result<Option<Self>>{Self::under(base,create)}
-        fn under(base:&Path,create:bool)->io::Result<Option<Self>>{
+        pub(crate) fn synthetic(base:&Path,create:bool)->io::Result<Option<Self>>{Self::under(base,ProductFamily::Dkds,create)}
+        fn under(base:&Path,family:ProductFamily,create:bool)->io::Result<Option<Self>>{
+            let profile_name=family.profile();
             let base=directory(base)?;
             let base_hold=hold_dir(&base)?;
             let Some(family)=child(&base,FAMILY,create)? else{return Ok(None)};
             let family_hold=hold_dir(&family)?;
-            let Some(root)=child(&family,PROFILE,create)? else{return Ok(None)};
+            let Some(root)=child(&family,profile_name,create)? else{return Ok(None)};
             let profile_hold=hold_dir(&root)?;
             let profile=Self{root,_base:base_hold,_family:family_hold,_profile:profile_hold};
             profile.checked_root()?;
@@ -99,25 +100,37 @@ mod windows_profile {
         #[test]
         fn profile_status_does_not_create_and_init_only_uses_exact_namespace(){
             let base=tempfile::tempdir().unwrap();
-            assert!(NativeProfile::under(base.path(),false).unwrap().is_none());
+            assert!(NativeProfile::under(base.path(),ProductFamily::Dkds,false).unwrap().is_none());
             assert!(!base.path().join(FAMILY).exists());
-            let profile=NativeProfile::under(base.path(),true).unwrap().unwrap();
+            let profile=NativeProfile::under(base.path(),ProductFamily::Dkds,true).unwrap().unwrap();
             let root=profile.checked_root().unwrap();
-            assert_eq!(root,fs::canonicalize(base.path().join(FAMILY).join(PROFILE)).unwrap());
+            assert_eq!(root,fs::canonicalize(base.path().join(FAMILY).join(ProductFamily::Dkds.profile())).unwrap());
             assert!(fs::read_dir(root).unwrap().next().is_none());
             assert!(fs::rename(root,root.with_file_name("moved")).is_err(),"held profile directory was redirected");
             drop(profile);
-            let reopened=NativeProfile::under(base.path(),false).unwrap().unwrap();
-            assert_eq!(reopened.checked_root().unwrap(),fs::canonicalize(base.path().join(FAMILY).join(PROFILE)).unwrap());
+            let reopened=NativeProfile::under(base.path(),ProductFamily::Dkds,false).unwrap().unwrap();
+            assert_eq!(reopened.checked_root().unwrap(),fs::canonicalize(base.path().join(FAMILY).join(ProductFamily::Dkds.profile())).unwrap());
+        }
+        #[test]
+        fn two_product_families_have_disjoint_native_account_directories(){
+            let base=tempfile::tempdir().unwrap();
+            let a=NativeProfile::under(base.path(),ProductFamily::Dkds,true).unwrap().unwrap();
+            let root=a.checked_root().unwrap().to_owned();
+            fs::write(root.join(FILES[0]),b"synthetic DKDS identity").unwrap();
+            assert!(NativeProfile::under(base.path(),ProductFamily::Dkts,false).unwrap().is_none());
+            let b=NativeProfile::under(base.path(),ProductFamily::Dkts,true).unwrap().unwrap();
+            assert_ne!(a.checked_root().unwrap(),b.checked_root().unwrap());
+            assert!(!b.checked_root().unwrap().join(FILES[0]).exists());
+            assert_eq!(fs::read(root.join(FILES[0])).unwrap(),b"synthetic DKDS identity");
         }
         #[test]
         fn profile_rejects_wrong_directory_and_wrong_account_file_without_repair(){
             let base=tempfile::tempdir().unwrap();let family=base.path().join(FAMILY);
             fs::write(&family,b"existing synthetic file").unwrap();
-            assert!(NativeProfile::under(base.path(),true).is_err());
+            assert!(NativeProfile::under(base.path(),ProductFamily::Dkds,true).is_err());
             assert_eq!(fs::read(&family).unwrap(),b"existing synthetic file");
             fs::remove_file(&family).unwrap();
-            let profile=NativeProfile::under(base.path(),true).unwrap().unwrap();
+            let profile=NativeProfile::under(base.path(),ProductFamily::Dkds,true).unwrap().unwrap();
             let root=profile.checked_root().unwrap().to_owned();
             fs::create_dir(root.join("mcp-device-key.dpapi")).unwrap();
             assert!(profile.checked_root().is_err());
