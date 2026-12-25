@@ -8,7 +8,7 @@ const store=new Map();
 const ctx={console,structuredClone,performance,DKDSPlugins:{commands},localStorage:{getItem:k=>store.get(k),setItem:(k,v)=>store.set(k,v)}};
 ctx.window=global.window=ctx;
 vm.createContext(ctx);
-for(const file of ['host/capability-runtime','host/studio-kernel-runtime','services/mcp-runtime','services/connectivity-runtime'])
+for(const file of ['host/capability-runtime','host/automation-data-policy','host/studio-kernel-runtime','services/mcp-runtime','services/connectivity-runtime'])
   vm.runInContext(fs.readFileSync(path.resolve(__dirname,'../src/core',file+'.js'),'utf8'),ctx,{filename:file});
 const {DKDSCapabilities:C,DKDSKernel:K,DKDSMcpRuntime:M,DKDSConnectivity:A}=ctx;
 const rpc=async(method,params={})=>(await M.handle(JSON.stringify({jsonrpc:'2.0',id:1,method,params}))).result;

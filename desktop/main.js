@@ -4,7 +4,7 @@ let mainHotProduct=null,tcpIpcRuntime=null,startProductionServices=()=>{};
 const hotBindings=require('./main-modules/main-hot-product-bindings');
 const ipcMain=hotBindings.createGate({ipcMain:rawIpcMain,get:()=>mainHotProduct,listWindows:(ext,ov)=>listPluginWindows(app.getAppPath(),ext,ov),installedOverrides:()=>installedPluginOverridePackages()});
 const { LanUpdateClient } = require('./update-client');
-const {installOnlineUpdateIpc}=require('./main-modules/online-update-ipc');
+const {installOnlineUpdateIpc,installLanUpdateIpc}=require('./main-modules/online-update-ipc');
 const {decodeTextBuffer}=require('./main-modules/text-buffer-decoder');
 const { ProjectFileSafety } = require('./project-file-safety');
 const { resolvePluginWindow, listPluginWindows } = require('./plugin-window-manager');
@@ -432,24 +432,7 @@ app.whenReady().then(async () => {
   });
 
   installOnlineUpdateIpc({ipcMain,app,getProjectFileSafety,prepareNativeReplacement,nativeReplacementFailed,identify:identifyPluginDocument});
-  ipcMain.handle('update:getStatus', async () => lanUpdater?.getStatus() || null);
-  ipcMain.handle('update:getSettings', async () => lanUpdater?.getSettings() || null);
-  const localUpdate=event=>{if(!identifyPluginDocument(event))throw Error('Update requires the current main document.');};
-  ipcMain.handle('update:setSettings', async (event, settings) => {localUpdate(event);return lanUpdater?.setSettings(settings) || null;});
-  ipcMain.handle('update:checkNow', async event => {localUpdate(event);return lanUpdater?.checkNow() || null;});
-  ipcMain.handle('update:downloadNow', async event => {localUpdate(event);return lanUpdater?.downloadNow() || false;});
-  ipcMain.handle('update:installNow', async event => {
-    localUpdate(event);
-    const safety=getProjectFileSafety();
-    safety.prepareForQuit('explicit-update-install');
-    const installRoot=path.dirname(process.execPath);
-    const risky=safety.pathsInside(installRoot);
-    if(risky.length){
-      console.error('[DKDS project safety] Refusing update install because an open project is inside the application install directory:',risky);
-      return false;
-    }
-    return lanUpdater?.installNow() || false;
-  });
+  installLanUpdateIpc({ipcMain,getLanUpdater:()=>lanUpdater,getProjectFileSafety,identify:identifyPluginDocument});
 
   ipcMain.handle('plugins:listExternal', async () => {const result=readInstalledExternalPlugins();return {...result,packages:(result.packages||[]).map(pluginHotModule.exposed)};});
   ipcMain.handle('plugins:hotBegin', (event,args)=>pluginHotRuntime.begin(event,args));
