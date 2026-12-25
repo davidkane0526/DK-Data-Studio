@@ -27,4 +27,6 @@ mod electron_owner_handshake;
 #[cfg(feature="electron-native-host")]
 mod electron_owner_mux;
 #[cfg(feature="electron-native-host")]
+mod electron_owner_router;
+#[cfg(feature="electron-native-host")]
 pub fn verify_installed_electron_package_seal()->Option<String>{electron_package_owner::verified_installed_seal()}
