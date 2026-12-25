@@ -80,8 +80,22 @@ function Wait-Prompt($p,[string]$title,[bool]$isPair){
    if($yes.Count -ne 1 -or $no.Count -ne 1){continue}
    $yr=$yes[0].Current.BoundingRectangle;$nr=$no[0].Current.BoundingRectangle
    if($yr.IsEmpty -or $nr.IsEmpty -or $yr.IntersectsWith($nr)){throw 'Confirmation geometry invalid.'}
-   if($isPair){$fp=[regex]::Match($body,'指纹[：:]\s*([0-9a-f]{64})(?![0-9a-f])');$device=[regex]::Match($body,'设备[：:]\s*(dkds-[0-9a-f]{64})(?![0-9a-f])');if($fp.Success -and $device.Success -and $body.Contains('仅 DKTS 连接状态')){return @{Handle=$h;Fingerprint=$fp.Groups[1].Value;Device=$device.Groups[1].Value;Port=0;Yes=$yr;No=$nr}}}
-   else{$fp=[regex]::Match($body,'Fingerprint:\s*([0-9a-f]{64})(?![0-9a-f])');$device=[regex]::Match($body,'Device:\s*(dkds-[0-9a-f]{64})(?![0-9a-f])');$port=[regex]::Match($body,'127\.0\.0\.1:(\d{1,5})(?!\d)');if($fp.Success -and $device.Success -and $port.Success -and $body.Contains('DKTS connection status only')){$n=[int]$port.Groups[1].Value;if($n -ge 1024 -and $n -le 65535 -and $n -ne 8766){return @{Handle=$h;Fingerprint=$fp.Groups[1].Value;Device=$device.Groups[1].Value;Port=$n;Yes=$yr;No=$nr}}}}
+   if($isPair){
+    $fp=[regex]::Match($body,'指纹[：:]\s*([0-9a-f]{64})(?![0-9a-f])')
+    $device=[regex]::Match($body,'设备[：:]\s*(dkds-[0-9a-f]{64})(?![0-9a-f])')
+    $comparison=$body.Contains('请对照另一台电脑配对卡显示的完整指纹。')
+    $scope=$body.Contains('此步骤建立设备身份信任，状态查询范围不变；工程共享需另行确认。')
+    $shape+=';phase=pair;fingerprint='+$fp.Success+';device='+$device.Success+';comparison='+$comparison+';scope='+$scope
+    if($fp.Success -and $device.Success -and $comparison -and $scope){return @{Handle=$h;Fingerprint=$fp.Groups[1].Value;Device=$device.Groups[1].Value;Port=0;Yes=$yr;No=$nr}}
+   }
+   else{
+    $fp=[regex]::Match($body,'Fingerprint:\s*([0-9a-f]{64})(?![0-9a-f])')
+    $device=[regex]::Match($body,'Device:\s*(dkds-[0-9a-f]{64})(?![0-9a-f])')
+    $port=[regex]::Match($body,'127\.0\.0\.1:(\d{1,5})(?!\d)')
+    $scope=$body.Contains('DKTS connection status only')
+    $shape+=';phase=start;fingerprint='+$fp.Success+';device='+$device.Success+';port='+$port.Success+';scope='+$scope
+    if($fp.Success -and $device.Success -and $port.Success -and $scope){$n=[int]$port.Groups[1].Value;if($n -ge 1024 -and $n -le 65535 -and $n -ne 8766){return @{Handle=$h;Fingerprint=$fp.Groups[1].Value;Device=$device.Groups[1].Value;Port=$n;Yes=$yr;No=$nr}}}
+   }
   }catch{# No arbitrary window or missing identity fallback.
   }}Start-Sleep -Milliseconds 75
  }throw ('Exact owned framework consent not observed; '+$shape)
