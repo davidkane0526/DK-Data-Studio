@@ -1,0 +1,42 @@
+name: DKDS exact paired current-project production compile (unpublished)
+on:
+  push:
+    branches: [feat/tauri-paired-project-production-proof]
+permissions:
+  contents: read
+jobs:
+  windows-production-features:
+    if: github.repository == 'davidkane0526/DK-Data-Studio' && contains(github.event.head_commit.message, '[paired-project-production-proof]')
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify exact parent source and build ordinary production feature vector without signing
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          if (!$IsWindows -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:GITHUB_ACTIONS -cne 'true') { throw 'Hosted Windows only.' }
+          if (Test-Path -LiteralPath 'C:\S4200') { throw 'No instrument environment in this proof.' }
+          $parent = (& git rev-parse HEAD^).Trim()
+          $paths = @(& git diff --name-only HEAD^ HEAD)
+          if ($parent -cne '896fe271d8d0aeb4833a9d3271298617273485b0' -or $paths.Count -ne 1 -or $paths[0] -cne '.github/workflows/tauri-paired-project-production-proof.yml') { throw 'Unexpected production source parent or diff.' }
+          $features = 'custom-protocol,experimental-top,preview-updater,native-project-sharing,native-window-recording-internal,paired-peer'
+          $publisher = Get-Content -LiteralPath scripts/build-tauri-preview-release.ps1 -Raw
+          if (!$publisher.Contains("'custom-protocol,experimental-top,preview-updater,native-project-sharing,native-window-recording-internal,paired-peer'")) { throw 'Production feature vector changed.' }
+          if ($features -match 'top-ci|shadow-ci|proof') { throw 'Fixture feature prohibited.' }
+          npm install --ignore-scripts --no-package-lock --no-audit --no-fund
+          node scripts/prepare-tauri-desktop.cjs
+          rustup toolchain install stable --profile minimal
+          cargo +stable build --locked --release --manifest-path src-tauri/Cargo.toml --features $features
+          if (!(Test-Path -LiteralPath src-tauri/target/release/dkds-tauri-desktop.exe -PathType Leaf)) { throw 'Missing production executable.' }
+          Write-Host 'PASS normal paired-project production Windows release build without top-ci.'
+          $official = $features+',official-hot-main'
+          cargo +stable check --locked --release --manifest-path src-tauri/Cargo.toml --features $official
+          Write-Host 'PASS paired-project and optional official DKTS hot-main production feature combination (type check).'
