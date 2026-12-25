@@ -31,7 +31,7 @@ jobs:
           if (!$IsWindows -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:GITHUB_ACTIONS -cne 'true') { throw 'Hosted Windows only.' }
           if (Test-Path -LiteralPath 'C:\S4200') { throw 'No instrument environment in this proof.' }
           $paths=@(& git diff --name-only HEAD^ HEAD)
-          if ((& git rev-parse HEAD^).Trim() -cne '0bfe30eb120eac91ef70aaca764628cc5bed0399' -or $paths.Count -ne 2 -or @($paths|Where-Object {$_ -notin '.github/workflows/electron-paired-project-signed-owner-proof.yml','tools/windows/test-paired-native-owner.ps1'}).Count -ne 0) { throw 'Unexpected exact proof source.' }
+          if ((& git rev-parse HEAD^).Trim() -cne '6de300261fadf501322da6e5e672b12dcacdff50' -or $paths.Count -ne 1 -or $paths[0] -cne '.github/workflows/electron-paired-project-signed-owner-proof.yml') { throw 'Unexpected exact proof source.' }
           foreach ($name in @('WINDOWS_SIGNING_PFX','WINDOWS_SIGNING_PASSWORD','CSC_LINK','CSC_KEY_PASSWORD','WIN_CSC_LINK','WIN_CSC_KEY_PASSWORD','CSC_KEY_LINK')) {
             if ([Environment]::GetEnvironmentVariable($name)) { throw 'No signing credentials in builder.' }
           }
@@ -52,7 +52,7 @@ jobs:
           $asarTools=Join-Path $root 'asar'
           npm.cmd install --prefix $asarTools --no-save --no-package-lock --no-audit --no-fund @electron/asar@3.4.1
           $env:DKDS_PROOF_ASAR_MODULE=Join-Path $asarTools 'node_modules\@electron\asar'
-          node -e "const fs=require('node:fs'),a=require(process.env.DKDS_PROOF_ASAR_MODULE),archive='dist/win-unpacked/resources/app.asar';for(const p of ['desktop/main-modules/paired-native-signature.ps1','desktop/main-modules/paired-native-signature.js','desktop/main-modules/paired-native-launcher.js','desktop/preload.js'])if(!Buffer.from(a.extractFile(archive,p)).equals(fs.readFileSync(p)))throw Error('Exact production app.asar native signer/owner source mismatch: '+p);console.log('PASS exact paired native PS/JS and preload included in sealed production app.asar');"
+          node -e "const fs=require('node:fs'),path=require('node:path'),a=require(process.env.DKDS_PROOF_ASAR_MODULE),archive='dist/win-unpacked/resources/app.asar';const names=new Set(a.listPackage(archive).map(n=>String(n).split(path.sep).join('/').replace(/^[/]+/,'')));for(const p of ['desktop/main-modules/paired-native-signature.ps1','desktop/main-modules/paired-native-signature.js','desktop/main-modules/paired-native-launcher.js','desktop/preload.js']){if(!names.has(p))throw Error('Exact production app.asar entry missing: '+p);const nativePath=path.join(...p.split('/'));if(!Buffer.from(a.extractFile(archive,nativePath)).equals(fs.readFileSync(p)))throw Error('Exact production app.asar native signer/owner source mismatch: '+p);}console.log('PASS exact paired native PS/JS and preload included in sealed production app.asar');"
           $env:DKDS_ELECTRON_PACKAGE_VERSION=$seal.productVersion
           $env:DKDS_ELECTRON_PARENT_SHA256=$seal.parentSha256
           $env:DKDS_ELECTRON_ASAR_SHA256=$seal.asarSha256
