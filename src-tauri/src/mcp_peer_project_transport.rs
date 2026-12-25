@@ -414,6 +414,16 @@ mod tests {
         let SocketAddr::V4(addr)=l.local_addr().unwrap() else { panic!() };
         (l,addr)
     }
+    // A bound-but-unlistening Windows socket can take longer than 2s
+    // to report the explicit refusal. A timeout is still a failed witness.
+    async fn refused(addr:SocketAddrV4) {
+        match tokio::time::timeout(Duration::from_secs(6),TcpStream::connect(addr)).await {
+            Ok(Err(e)) if e.kind()==std::io::ErrorKind::ConnectionRefused=>{},
+            Ok(Err(e))=>panic!("Unexpected refusal probe error {:?}, OS {:?}.",e.kind(),e.raw_os_error()),
+            Ok(Ok(_))=>panic!("Refusal probe connected to a listener."),
+            Err(_)=>panic!("Refusal probe timed out before explicit connection refusal."),
+        }
+    }
     #[tokio::test]
     async fn real_paired_project_tls_fixed_read_and_fresh_card_revision() {
         let a=identity("server");let b=identity("client");let ka=key();let kb=key();
@@ -502,7 +512,7 @@ mod tests {
         let route=Arc::new(AtomicBool::new(true));let current=route.clone();
         let bound=BoundProject::reserve(Scope::Loopback,0,server,Arc::new(move||current.load(Ordering::Acquire))).unwrap();
         let addr=bound.addr;
-        assert!(tokio::time::timeout(Duration::from_secs(2),TcpStream::connect(addr)).await.unwrap().is_err());
+        refused(addr).await;
         let (_retire,lease,hits,_)=lease(None);
         let endpoint=bound.activate(lease,Instant::now()+Duration::from_secs(20)).unwrap();
         assert_eq!(endpoint.addr(),addr);assert!(endpoint.running());
@@ -521,7 +531,7 @@ mod tests {
             while endpoint.running(){tokio::time::sleep(Duration::from_millis(20)).await}
         }).await.unwrap();
         endpoint.stop().await;
-        assert!(TcpStream::connect(addr).await.is_err());
+        refused(addr).await;
         assert_eq!(hits.load(Ordering::SeqCst),4);
     }
     #[tokio::test]
