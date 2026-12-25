@@ -1,0 +1,53 @@
+name: DKDS host-independent paired project wire extraction (unpublished)
+on:
+  push:
+    branches: [feat/tauri-paired-project-wire-extraction-proof]
+permissions:
+  contents: read
+jobs:
+  paired-wire:
+    if: github.repository == 'davidkane0526/DK-Data-Studio' && contains(github.event.head_commit.message, '[paired-wire-extraction-proof]')
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Compile and test exact shared transport/typed projection extraction
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          if (!$IsWindows -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:GITHUB_ACTIONS -cne 'true') { throw 'Hosted Windows only.' }
+          if (Test-Path -LiteralPath 'C:\S4200') { throw 'No instrument environment in this proof.' }
+          $parent = (& git rev-parse HEAD^).Trim()
+          $paths = @(& git diff --name-only HEAD^ HEAD)
+          if ($parent -cne '617cc166996d40704bead4f4fd783a12b174b60d' -or $paths.Count -ne 1 -or $paths[0] -cne '.github/workflows/tauri-paired-project-wire-extraction-proof.yml') { throw 'Unexpected source parent or diff.' }
+          npm install --ignore-scripts --no-package-lock --no-audit --no-fund
+          node scripts/prepare-tauri-desktop.cjs
+          rustup toolchain install stable --profile minimal
+          cargo +stable check --locked --manifest-path src-tauri/Cargo.toml --features custom-protocol
+          $features = 'paired-peer,preview-updater,native-project-sharing'
+          $result = @(& cargo +stable test --locked --manifest-path src-tauri/Cargo.toml --features $features endpoint::project::tests -- --test-threads=1)
+          if ($LASTEXITCODE -ne 0) { throw 'Paired wire extraction proof failed.' }
+          $result | Write-Host
+          $required = @(
+            'real_paired_project_tls_fixed_read_and_fresh_card_revision',
+            'status_protocol_and_wrong_key_never_reach_project_provider',
+            'paired_client_malformed_projection_and_unapproved_owner_release_nothing',
+            'exact_reserved_endpoint_opens_only_after_lease_and_closes_on_local_revocation',
+            'revoke_during_read_returns_no_project_bytes',
+            'same_address_peer_replacement_lease_requires_fresh_initial_view',
+            'host_independent_typed_wire_releases_index_but_owner_eof_cancels_pending_rows'
+          )
+          foreach ($name in $required) {
+            if (@($result | Where-Object { $_ -match ('^test .*::' + $name + ' \.\.\. ok$') }).Count -ne 1) { throw "Missing exact wire proof: $name" }
+          }
+          cargo +stable test --locked --manifest-path src-tauri/Cargo.toml --features $features remote_receiver::tests -- --test-threads=1
+          cargo +stable test --locked --manifest-path src-tauri/Cargo.toml --features $features binds_exact_read_shape_and_rejects_ambiguous_ranges -- --test-threads=1
+          cargo +stable test --locked --manifest-path src-tauri/Cargo.toml --features $features approval_audience_never_crosses_and_old_retire_cannot_remove_replacement -- --test-threads=1
+          Write-Host 'PASS unchanged paired TLS route/authority and host-independent typed read with owner EOF retirement.'
