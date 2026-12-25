@@ -1,6 +1,6 @@
 'use strict';
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path');
-const {makeSeal,verifyParent,copyHelperBytes,verifyStage,hashFile,rejectSigningEnv}=require('../scripts/prepare-paired-helper-package');
+const {makeSeal,verifyParent,copyHelperBytes,verifyStage,hashFile,rejectSigningEnv}=require('../tools/windows/prepare-paired-helper-package');
 function fixture(){
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'dkds-paired-package-'));
  const unpacked=path.join(root,'win-unpacked'),resources=path.join(unpacked,'resources'),build=path.join(root,'paired-helper-build');

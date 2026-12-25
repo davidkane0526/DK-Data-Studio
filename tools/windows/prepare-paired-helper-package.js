@@ -3,7 +3,7 @@
 // workflow step. The app archive must never change after the native helper
 // is compiled against its exact parent/runtime seal.
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto'),{spawnSync}=require('node:child_process');
-const {WINDOWS_SIGNERS,verifyWindowsSigner}=require('../desktop/native-update');
+const {WINDOWS_SIGNERS,verifyWindowsSigner}=require('../../desktop/native-update');
 const PARENT='DK Data Studio.exe',HELPER='dkds-paired-project-host.exe',REL='resources/dkds-native/'+HELPER;
 const BUILDER='26.15.7',MAX_BINARY=512*1024*1024;
 const shape=(o,keys)=>o&&typeof o==='object'&&!Array.isArray(o)&&Object.keys(o).sort().join('|')===keys.slice().sort().join('|');
@@ -89,7 +89,7 @@ const readJson=file=>{const exact=ordinaryFile(file);if(fs.statSync(exact).size>
 async function main(){
  const [action,...other]=process.argv.slice(2);
  if(other.length||!['seal','stage','repack'].includes(action)||process.platform!=='win32')throw Error('Fixed Windows package build operation required');
- const root=path.resolve(__dirname,'..'),dist=path.join(root,'dist'),unpacked=path.join(dist,'win-unpacked');
+ const root=path.resolve(__dirname,'../..'),dist=path.join(root,'dist'),unpacked=path.join(dist,'win-unpacked');
  const sealFile=path.join(dist,'paired-helper-seal.json'),stageFile=path.join(dist,'paired-helper-stage.json');
  const pkg=readJson(path.join(root,'package.json'));
  if(action==='seal'){
