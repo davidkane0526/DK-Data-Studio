@@ -1,0 +1,52 @@
+name: DKDS shared native pairing authority proof (unpublished)
+on:
+  push:
+    branches: [feat/tauri-paired-project-shared-authority-proof]
+permissions:
+  contents: read
+jobs:
+  shared-authority:
+    if: github.repository == 'davidkane0526/DK-Data-Studio' && contains(github.event.head_commit.message, '[paired-shared-authority-proof]')
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Prove original Tauri product adapter and independent locked native account-book authority
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          if (!$IsWindows -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:GITHUB_ACTIONS -cne 'true') { throw 'Hosted Windows only.' }
+          if (Test-Path -LiteralPath 'C:\S4200') { throw 'No instrument environment in this proof.' }
+          $parent = (& git rev-parse HEAD^).Trim()
+          $paths = @(& git diff --name-only HEAD^ HEAD)
+          if ($parent -cne '170781a2deb3364c506f785ed44e138d9330ad4e' -or $paths.Count -ne 1 -or $paths[0] -cne '.github/workflows/tauri-paired-project-shared-authority-proof.yml') { throw 'Unexpected exact source parent or diff.' }
+          if ((& git rev-parse HEAD:src-tauri/Cargo.lock).Trim() -cne 'ec5862119451078bdb67af671455ca3e1117e1e3' -or (& git rev-parse HEAD:paired-project-core/Cargo.lock).Trim() -cne '24647417cc2729de42524f327454bf8db93594f1') { throw 'Exact locked dependency identity changed.' }
+          npm install --ignore-scripts --no-package-lock --no-audit --no-fund
+          node scripts/prepare-tauri-desktop.cjs
+          rustup toolchain install stable --profile minimal
+          cargo +stable check --locked --manifest-path src-tauri/Cargo.toml --features custom-protocol
+          $features = 'paired-peer,preview-updater,native-project-sharing'
+          cargo +stable check --locked --manifest-path src-tauri/Cargo.toml --features $features
+          cargo +stable test --locked --manifest-path src-tauri/Cargo.toml --features $features mcp_peer_requests:: -- --test-threads=1
+          cargo +stable test --locked --manifest-path src-tauri/Cargo.toml --features $features mcp_peer_challenge:: -- --test-threads=1
+          $metadata = Join-Path $env:RUNNER_TEMP 'dkds-shared-authority-metadata.json'
+          cargo +stable metadata --locked --manifest-path paired-project-core/Cargo.toml --format-version 1 --filter-platform x86_64-pc-windows-msvc | Set-Content -Encoding utf8 $metadata
+          python paired-project-core/verify-core-lock.py src-tauri/Cargo.lock paired-project-core/Cargo.lock $metadata
+          $PSNativeCommandUseErrorActionPreference = $false
+          $result = @(& cargo +stable test --locked --manifest-path paired-project-core/Cargo.toml --lib -- --test-threads=1)
+          $testExit = $LASTEXITCODE
+          $PSNativeCommandUseErrorActionPreference = $true
+          $result | Write-Host
+          if ($testExit -ne 0) { throw 'Shared native authority tests failed.' }
+          foreach ($name in @('paired_project_ipc_has_only_exact_typed_requests','paired_card_and_exact_selection_requests_reject_other_authority','selected_card_and_interface_require_exact_identity_and_revision','no_key_status_does_not_create_and_missing_key_never_repairs_existing_book','initialized_account_book_rows_expose_public_card_and_exact_revision_only','shared_actor_owns_non_tauri_guard_and_retires_pending_rows_on_eof_or_stop')) {
+            if (@($result | Where-Object { $_ -match ('^test .*::' + $name + ' \.\.\. ok$') }).Count -ne 1) { throw "Missing exact shared authority proof: $name" }
+          }
+          git diff --exit-code -- src-tauri/Cargo.lock paired-project-core/Cargo.lock
+          Write-Host 'PASS original Tauri typed native adapter and shared exact selected peer/private interface/account book; no Tauri/HTTP dependency in independent native package and no credential or existing trust repair.'
