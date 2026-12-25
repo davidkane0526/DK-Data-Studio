@@ -144,23 +144,23 @@ function reflowContextToolbar(){
   if(needsRoom()){
     showOverflow();
     removeCommands(false);
-  }
-  if(reserve.length&&needsRoom()){
-    // These complete tab buttons remain available through the same More menu.
-    // Keep the active tab and user-pinned tabs ahead of this bounded reserve.
-    const inactive=primaryButtons().filter(button=>!button.classList.contains('active')&&button.dataset.interfacePinned!=='1')
-      .sort((a,b)=>(Number(b.dataset.activityOrder)||100)-(Number(a.dataset.activityOrder)||100));
-    for(const button of inactive){if(!needsRoom())break;movePrimary(button);}
-    if(needsRoom())removeCommands(true);
-  }
-  if(primaryClipped()){
-    showOverflow();
-    const buttons=primaryButtons(),selected=String(buttons.find(button=>button.classList.contains('active'))?.dataset?.activityId||'');
-    const rankedTabs=buttons.slice().sort((a,b)=>{
-      const aa=String(a.dataset.activityId||'')===selected?1:0,bb=String(b.dataset.activityId||'')===selected?1:0;
-      return aa-bb||Number(a.dataset.interfacePinned==='1')-Number(b.dataset.interfacePinned==='1')||(Number(b.dataset.activityOrder)||100)-(Number(a.dataset.activityOrder)||100);
-    });
-    for(const button of rankedTabs){if(!primaryClipped())break;movePrimary(button);}
+    if(reserve.length&&needsRoom()){
+      // These complete tab buttons remain available through the same More menu.
+      // Keep the active tab and user-pinned tabs ahead of this bounded reserve.
+      const inactive=primaryButtons().filter(button=>!button.classList.contains('active')&&button.dataset.interfacePinned!=='1')
+        .sort((a,b)=>(Number(b.dataset.activityOrder)||100)-(Number(a.dataset.activityOrder)||100));
+      for(const button of inactive){if(!needsRoom())break;movePrimary(button);}
+      if(needsRoom())removeCommands(true);
+    }
+    if(primaryClipped()){
+      showOverflow();
+      const buttons=primaryButtons(),selected=String(buttons.find(button=>button.classList.contains('active'))?.dataset?.activityId||'');
+      const rankedTabs=buttons.slice().sort((a,b)=>{
+        const aa=String(a.dataset.activityId||'')===selected?1:0,bb=String(b.dataset.activityId||'')===selected?1:0;
+        return aa-bb||Number(a.dataset.interfacePinned==='1')-Number(b.dataset.interfacePinned==='1')||(Number(b.dataset.activityOrder)||100)-(Number(a.dataset.activityOrder)||100);
+      });
+      for(const button of rankedTabs){if(!primaryClipped())break;movePrimary(button);}
+    }
   }
   if(primary?.scrollLeft)primary.scrollLeft=0;
 

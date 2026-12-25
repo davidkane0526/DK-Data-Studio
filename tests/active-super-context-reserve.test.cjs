@@ -82,7 +82,7 @@ test('active SUPER retains a bounded priority reserve before inactive unpinned t
   assert.equal(f.reads.rect,6,'five visible commands plus More measured once');
   assert.equal(f.reads.style,8,'cached command/row styles only');
   f.openPopup();f.run();assert.equal(f.closed(),0,'stable overflow membership must not dismiss popup');
-  f.width(1200);f.run();assert.equal(f.closed(),1);assert.equal(f.primary.children.length,7);
+  f.width(1200);const wideBefore=f.reads.layout;f.run();assert(f.reads.layout-wideBefore<=7,'No-pressure lane checks plus independent fit assertions remain bounded');assert.equal(f.closed(),1);assert.equal(f.primary.children.length,7);
   assert.equal(f.overflow.children.length,0,'wide recovery restores all automatically overflowed controls');
  }finally{f.restore();}
 });

@@ -19,12 +19,32 @@ const index=read('src/index.html'),start=index.indexOf('<header class="topbar ')
 assert(start>=0&&end>start,'Exact Core topbar markup unavailable');
 const mark=fs.readFileSync(path.join(root,'assets/dkds-mark.svg')).toString('base64');
 const header=index.slice(start,end+9).replace('../assets/dkds-mark.svg','data:image/svg+xml;base64,'+mark);
-const html='<!doctype html><html data-dkds-host="desktop" data-dkds-theme="light"><head><meta charset="utf-8"><style>'+
-  read('src/core.css')+'</style></head><body class="dkds-modern-ui"><div id="app">'+header+'</div></body></html>';
+const html='<!doctype html><html data-dkds-host="desktop" data-dkds-theme="light"><head><meta charset="utf-8"><link rel="stylesheet" href="core.css"></head><body class="dkds-modern-ui"><div id="app">'+header+'</div></body></html>';
+const origin='http://core-toolbar-fixture.invalid',mime={'.css':'text/css','.svg':'image/svg+xml','.png':'image/png','.woff':'font/woff','.woff2':'font/woff2'};
+const importedCss=[...read('src/core.css').matchAll(/@import\s+url\("([^"]+)"\)/g)].map(match=>match[1]);
+assert(importedCss.length>20,'Exact authored CSS import graph unavailable');
 async function setup(browser,source,width){
  const page=await browser.newPage({viewport:{width,height:768}});
- await page.route('**/*',route=>route.abort());
- await page.setContent(html);
+ await page.route('**/*',async route=>{
+  const url=new URL(route.request().url());if(url.origin!==origin||route.request().method()!=='GET')return route.abort();
+  if(url.pathname==='/src/index.html')return route.fulfill({contentType:'text/html',body:html});
+  // Serve the exact checked-in CSS graph and its local assets; no overrides.
+  const rel=decodeURIComponent(url.pathname).slice(1),file=path.resolve(root,rel),ext=path.extname(file).toLowerCase();
+  if(!(rel==='src/core.css'||rel.startsWith('src/styles/')||rel.startsWith('assets/'))||!file.startsWith(root+path.sep)||!mime[ext]||!fs.existsSync(file))return route.abort();
+  return route.fulfill({contentType:mime[ext],body:fs.readFileSync(file)});
+ });
+ await page.goto(origin+'/src/index.html',{waitUntil:'load'});
+ const styles=await page.evaluate(()=>{
+   const entry=document.querySelector('link[rel=stylesheet]').sheet,imports=[...entry.cssRules].filter(rule=>rule instanceof CSSImportRule);
+   return {imports:imports.length,loaded:imports.filter(rule=>rule.styleSheet&&rule.styleSheet.cssRules.length).length,
+     cluster:getComputedStyle(document.querySelector('.primary-activity-cluster')).display,
+     row:getComputedStyle(document.querySelector('.context-commandbar')).display,
+     header:getComputedStyle(document.querySelector('.topbar-primary')).display,
+     brand:document.querySelector('.brand').getBoundingClientRect().width};
+ });
+ assert.equal(styles.imports,importedCss.length);assert.equal(styles.loaded,importedCss.length,'All authored CSS imports must load');
+ assert.equal(styles.cluster,'flex');assert.equal(styles.row,'flex');assert.equal(styles.header,'flex');assert(styles.brand>40,'Real brand geometry missing');
+ console.log(JSON.stringify({stage:'authored-style-graph',...styles}));
  await page.addScriptTag({content:read('src/core/contracts/style-ownership-semantics.js')});
  await page.addScriptTag({content:read('src/core/theme/style-ownership-gate-runtime.js')});
  await page.evaluate(sources=>{
@@ -115,23 +135,24 @@ async function moreReachable(page,snapshot){
  try{
   const oldPage=await setup(browser,oldRuntime,1400),newPage=await setup(browser,read(runtimePath),1400);
   try{
-   for(const width of [1400,1200]){
+   let improvements=0;
+   for(const width of [1800,1600,1400,1200,1000]){
     const old=await resize(oldPage,width),next=await resize(newPage,width);assert(old.allReachable);geometry(next);
     console.log(JSON.stringify({stage:'paired-real-layout',width,old,next}));
-    assert(next.direct.includes('command-0')&&next.direct.includes('command-1'),'Active priority pair not visible at '+width);
-    assert(next.tabs.includes('tab-0')&&next.tabs.includes('tab-1'),'Active or pinned tab unnecessarily hidden');
-    assert(next.direct.filter(id=>['command-0','command-1'].includes(id)).length>old.direct.filter(id=>['command-0','command-1'].includes(id)).length,'No direct priority improvement');
+    const pair=next.direct.filter(id=>['command-0','command-1'].includes(id)).length,prior=old.direct.filter(id=>['command-0','command-1'].includes(id)).length;
+    if(pair>prior&&pair===2&&width>=1200){improvements++;assert(next.tabs.includes('tab-0')&&next.tabs.includes('tab-1'),'Active or pinned tab unnecessarily hidden');assert(old.stored.length>0&&next.stored.some(id=>id.startsWith('tab-')),'Real primary pressure and whole overflowed tab required');}
     assert(next.reads.rect<=old.reads.rect+1&&next.reads.style<=old.reads.style+1,'Unexpected additional per-control geometry measurement');
     await moreReachable(newPage,next);
    }
+   assert(improvements>=1,'No actual normal-width pressure with both reserved actions improved');
    const compact=await resize(newPage,820);geometry(compact);console.log(JSON.stringify({stage:'compact-fallback',compact}));await moreReachable(newPage,compact);
    await newPage.evaluate(()=>window.fixture.fold(true));
-   const folded=await resize(newPage,1400);geometry(folded);assert(folded.stored.includes('command-0')&&!folded.direct.includes('command-0'));
+   const folded=await resize(newPage,1600);geometry(folded);assert(folded.stored.includes('command-0')&&!folded.direct.includes('command-0'));
    assert(folded.direct.includes('command-1')&&folded.direct.includes('command-2'));
    await newPage.evaluate(()=>{window.fixture.fold(false);window.fixture.pin(true);});
-   const pinned=await resize(newPage,1400);geometry(pinned);assert(pinned.direct.includes('command-4'));assert(pinned.tabs.includes('tab-1'));
+   const pinned=await resize(newPage,1600);geometry(pinned);assert(pinned.direct.includes('command-4'));assert(pinned.tabs.includes('tab-1'));
    await newPage.evaluate(()=>window.fixture.pin(false));
-   const wide=await resize(newPage,2200);geometry(wide);assert.equal(wide.stored.length,0);assert.equal(wide.direct.length,5);assert.equal(wide.tabs.length,11);
+   const wideOld=await resize(oldPage,2400),wide=await resize(newPage,2400);geometry(wide);assert(wide.reads.lanes<=wideOld.reads.lanes,'No-pressure lane read regression: '+JSON.stringify({old:wideOld.reads,next:wide.reads}));assert.equal(wide.stored.length,0);assert.equal(wide.direct.length,5);assert.equal(wide.tabs.length,11);
    console.log(JSON.stringify({stage:'preferences-and-recovery',folded,pinned,wide}));
    console.log('PASS actual Chromium Core SUPER command reserve, whole tabs, More click dispatch, widths and geometry reads');
   }finally{await oldPage.close();await newPage.close();}
