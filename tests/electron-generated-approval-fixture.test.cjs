@@ -96,7 +96,7 @@ test('manual native picker diagnostics distinguish exact parent/title and filena
  assert.match(ui,/caption=="Open"\|\|caption=="打开"\)openTitle\+\+/);
  assert.match(ui,/samePid&&parent&&dlg&&caption==title/);
  assert.match(ui,/manual-picker-root'[\s\S]*\$dlg=Wait-Exact \{ExactPicker\}/);
- assert.match(ui,/manual-picker-file-edit'[\s\S]*\$edit=Wait-Exact \{PickerFilenameEdit \$dlg\}/);
+ assert.match(ui,/manual-picker-file-edit'[\s\S]*\$selection=Wait-Exact[\s\S]*\$edit=PickerFilenameEdit \$dlg/);
  assert.match(ui,/manual-picker-value'[\s\S]*\$value.SetValue\(\$fixture\)/);
  assert.match(ui,/manual-picker-open'[\s\S]*Click \$dlg \{PickerButton \$dlg 'open'\}/);
  assert.match(ui,/Click \$dlg \{PickerButton \$dlg 'cancel'\}/);
@@ -106,6 +106,26 @@ test('manual native picker diagnostics distinguish exact parent/title and filena
  assert.doesNotMatch(ui,/SendKeys|InvokePattern|Runtime\.evaluate/);
  const a=source.indexOf('function nativeReceipts'),b=source.indexOf('async function native',a);
  const receipts=vm.runInNewContext(source.slice(a,b)+';nativeReceipts');
- const exact='GENERATED_PICKER_DIAGNOSTIC=PickBaseline:samePid=1,sameDialog=1,parented=1,parentedDialog=1,exactTitle=1,openTitle=1,exactParentTitle=1,foreignParented=1,expected=1,foregroundExpected=1,ownerDisabled=1,editSeen=1,editLabel=1,editKnownId=1,editNested=1,editCandidate=1,openCandidate=1,cancelCandidate=1';
+ const exact='GENERATED_PICKER_DIAGNOSTIC=PickBaseline:samePid=1,sameDialog=1,parented=1,parentedDialog=1,exactTitle=1,openTitle=1,exactParentTitle=1,foreignParented=1,expected=1,foregroundExpected=1,ownerDisabled=1,editSeen=1,editLabel=1,editKnownId=1,editNested=1,editCandidate=1,openCandidate=1,cancelCandidate=1,nativeEdit=1,nativeCancel=1';
  assert.deepEqual(Array.from(receipts('PickBaseline',[exact,exact+'raw title','GENERATED_PICKER_DIAGNOSTIC=OpenManager:'+exact.split(':')[1]].join('\n'))),[exact]);
+});
+
+test('reuse proven exact native common-dialog filename identity and native Cancel, never arbitrary edit or generic key',()=>{
+ assert.match(ui,/if\(!ExactPickerIdentity\(root,dialog,pid\)\)return IntPtr.Zero/);
+ assert.match(ui,/OwnerDisabled\(root,pid\)&&Live\(dialog,pid\)&&GetWindow\(dialog,4\)==root&&[\s\S]*Caption\(dialog,true\)=="#32770"&&Caption\(dialog,false\)=="选择 DK Data Studio 插件"/);
+ assert.match(ui,/Caption\(h,true\)!="Edit"\)return true/);
+ assert.match(ui,/GetDlgCtrlID\(h\);bool matched=id==1148/);
+ assert.match(ui,/GetDlgCtrlID\(ancestor\)==1148&&\(cls=="ComboBox"\|\|cls=="ComboBoxEx32"\)/);
+ assert.match(ui,/return !limited&&answers.Count==1\?answers\[0\]:IntPtr.Zero/);
+ assert.match(ui,/GetGUIThreadInfo\(thread,ref info\)&&info.Focus==edit/);
+ assert.match(ui,/Require\(LocalFocus\(root,dialog,edit,pid\),"Native filename focus changed\."\)/);
+ assert.match(ui,/SendMessageTimeout\(edit,0x000D[\s\S]*observed.ToString\(\)==fixture/);
+ assert.match(ui,/Require\(exact,"Native filename does not match selected fixture\."\)[\s\S]*LocalKeys\(root,dialog,edit,pid,new\[\]\{LocalKey\(0x0D,0,0\),LocalKey\(0x0D,0,2\)\}\)/);
+ assert.match(ui,/stillExact\(\)&&WindowFromPoint\(point\)==target&&Hit\(dialog,pid,point\)/);
+ assert.match(ui,/OwnedPickerCancel[\s\S]*Caption\(h,true\)!="Button"\|\|GetDlgCtrlID\(h\)!=2/);
+ assert.match(ui,/ClickExactPickerChild\(root,dialog,button,pid,point,\(\)=>OwnedPickerCancel\(root,dialog,pid\)==button\)/);
+ assert.match(ui,/manual-picker-native-file'[\s\S]*TypeOwnedFileAndOpen\(\$root,\$dlg,\$selection.native,\[uint32\]\$OwnerPid,\$fixture\)/);
+ assert.match(ui,/manual-picker-native-cancel'[\s\S]*ClickOwnedPickerCancel\(\$root,\$dlg,\$nativeCancel,\[uint32\]\$OwnerPid\)/);
+ assert.doesNotMatch(ui,/SendKeys|InvokePattern|Runtime\.evaluate/);
+ assert.match(source,/nativeEdit=\[012\],nativeCancel=\[012\]/);
 });

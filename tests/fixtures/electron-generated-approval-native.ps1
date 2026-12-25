@@ -21,7 +21,7 @@ function NativeTransient($record){
 }
 function NativeDiagnostic{
  $phase=$script:ProofPhase
- if($phase -cnotin @('setup-assembly','setup-csharp','setup-owner','setup-root','dispatch','manage-menu','settings-menu','settings-ready','settings-stopped','token-field','token-pattern','remote-field','token-value','start-click','stop-ready','settings-close','stop-click','window-close','manual-manager','manual-picker','manual-confirm','generated-review','no-generated','settings-hidden','manual-manager-overlay','manual-manage-trigger','manual-manager-item','manual-install-cta','mcp-visual-idle','manual-picker-root','manual-picker-file-edit','manual-picker-value','manual-picker-open','manual-picker-cancel','manual-picker-cancel-await')){$phase='unknown'}
+ if($phase -cnotin @('setup-assembly','setup-csharp','setup-owner','setup-root','dispatch','manage-menu','settings-menu','settings-ready','settings-stopped','token-field','token-pattern','remote-field','token-value','start-click','stop-ready','settings-close','stop-click','window-close','manual-manager','manual-picker','manual-confirm','generated-review','no-generated','settings-hidden','manual-manager-overlay','manual-manage-trigger','manual-manager-item','manual-install-cta','mcp-visual-idle','manual-picker-root','manual-picker-file-edit','manual-picker-value','manual-picker-open','manual-picker-cancel','manual-picker-cancel-await','manual-picker-native-file','manual-picker-native-cancel')){$phase='unknown'}
  $bits=@(foreach($key in $script:ProofFacts.Keys){$key+'='+[int][bool]$script:ProofFacts[$key]})
  Write-Output ('GENERATED_NATIVE_DIAGNOSTIC='+$Action+':phase='+$phase+':'+($bits -join ','))
 }
@@ -42,6 +42,8 @@ public static class GeneratedProofInput {
  [StructLayout(LayoutKind.Sequential)] struct INPUT { public uint type; public MOUSE mouse; }
  delegate bool EnumProc(IntPtr h,IntPtr p);
  [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc cb,IntPtr p);
+ [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr h,EnumProc cb,IntPtr p);
+ [DllImport("user32.dll")] static extern int GetDlgCtrlID(IntPtr h);
  [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr h,uint cmd);
  [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr h,uint flags);
  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h,out uint pid);
@@ -118,6 +120,114 @@ public static class GeneratedProofInput {
    Require(SendInput(2,input,Marshal.SizeOf(typeof(INPUT)))==2,"Physical click not sent.");
   }finally{SetThreadDpiAwarenessContext(old);}
  }
+ // Same exact common-dialog filename control witness used by the proven
+ // stock native picker, with the Electron configured parent/title scope.
+ static bool ExactPickerIdentity(IntPtr root,IntPtr dialog,uint pid){
+  return OwnerDisabled(root,pid)&&Live(dialog,pid)&&GetWindow(dialog,4)==root&&
+   Caption(dialog,true)=="#32770"&&Caption(dialog,false)=="选择 DK Data Studio 插件";
+ }
+ static void ClickExactPickerChild(IntPtr root,IntPtr dialog,IntPtr target,uint pid,POINT point,Func<bool> stillExact){
+  Require(ExactPickerIdentity(root,dialog,pid)&&stillExact()&&WindowFromPoint(point)==target&&Hit(dialog,pid,point),"Exact native picker child hit changed.");
+  Require(SetCursorPos(point.X,point.Y)&&ExactPickerIdentity(root,dialog,pid)&&stillExact()&&WindowFromPoint(point)==target&&Hit(dialog,pid,point),"Exact native picker input target moved.");
+  var input=new INPUT[]{new INPUT{mouse=new MOUSE{flags=2}},new INPUT{mouse=new MOUSE{flags=4}}};
+  Require(SendInput(2,input,Marshal.SizeOf(typeof(INPUT)))==2,"Physical picker click not sent.");
+ }
+ public static IntPtr OwnedPickerCancel(IntPtr root,IntPtr dialog,uint pid){
+  if(!ExactPickerIdentity(root,dialog,pid))return IntPtr.Zero;
+  var matches=new List<IntPtr>();int total=0;bool limited=false;
+  EnumChildWindows(dialog,(h,_)=>{
+   if(++total>512){limited=true;return false;}
+   if(!Live(h,pid)||Caption(h,true)!="Button"||GetDlgCtrlID(h)!=2)return true;
+   string name=Caption(h,false).Replace("&","");
+   if(name=="Cancel"||name=="取消"||name=="Cancel(C)"||name=="取消(C)")matches.Add(h);
+   return true;
+  },IntPtr.Zero);
+  return !limited&&matches.Count==1?matches[0]:IntPtr.Zero;
+ }
+ public static void ClickOwnedPickerCancel(IntPtr root,IntPtr dialog,IntPtr button,uint pid){
+  Require(OwnedPickerCancel(root,dialog,pid)==button&&button!=IntPtr.Zero,"Exact native cancel control unavailable.");
+  var old=SetThreadDpiAwarenessContext(new IntPtr(-4));Require(old!=IntPtr.Zero,"Native cancel DPI unavailable.");
+  try{
+   Focus(dialog,pid);RECT area=new RECT();
+   Require(GetWindowRect(button,out area)&&area.R-area.L>=4&&area.B-area.T>=4,"Native cancel bounds unavailable.");
+   var point=new POINT{X=area.L+(area.R-area.L)/2,Y=area.T+(area.B-area.T)/2};
+   ClickExactPickerChild(root,dialog,button,pid,point,()=>OwnedPickerCancel(root,dialog,pid)==button);
+  }finally{SetThreadDpiAwarenessContext(old);}
+ }
+  public static IntPtr OwnedFileNameEdit(IntPtr root,IntPtr dialog,uint pid){
+    if(!ExactPickerIdentity(root,dialog,pid))return IntPtr.Zero;
+    var answers=new List<IntPtr>();int total=0;bool limited=false;
+    EnumChildWindows(dialog,(h,_)=>{
+      if(++total>512){limited=true;return false;}
+      if(!Live(h,pid)||Caption(h,true)!="Edit")return true;
+      var id=GetDlgCtrlID(h);bool matched=id==1148;var ancestor=GetAncestor(h,1);
+      for(int i=0;i<6&&!matched&&ancestor!=IntPtr.Zero&&ancestor!=dialog&&Owned(ancestor,pid);i++){
+        var cls=Caption(ancestor,true);
+        if(GetDlgCtrlID(ancestor)==1148&&(cls=="ComboBox"||cls=="ComboBoxEx32"))matched=true;
+        ancestor=GetAncestor(ancestor,1);
+      }
+      if(matched)answers.Add(h);
+      return true;
+    },IntPtr.Zero);
+    return !limited&&answers.Count==1?answers[0]:IntPtr.Zero;
+  }
+  [StructLayout(LayoutKind.Sequential)] private struct LOCAL_GUI_THREAD {
+    public uint Size,Flags;public IntPtr Active,Focus,Capture,MenuOwner,MoveSize,Caret;public RECT CaretRect;
+  }
+  [StructLayout(LayoutKind.Sequential)] private struct LOCAL_KEY_DATA {
+    public ushort Virtual,Scan;public uint Flags,Time;public UIntPtr Extra;
+  }
+  // Only x64 hosted Windows runs this witness; native INPUT union size is 40.
+  [StructLayout(LayoutKind.Explicit,Size=40)] private struct LOCAL_KEY_INPUT {
+    [FieldOffset(0)] public uint Type;
+    [FieldOffset(8)] public LOCAL_KEY_DATA Key;
+  }
+  [DllImport("user32.dll")] private static extern bool GetGUIThreadInfo(uint thread,ref LOCAL_GUI_THREAD info);
+  [DllImport("user32.dll",EntryPoint="SendInput",SetLastError=true)] private static extern uint SendLocalKeys(uint n,LOCAL_KEY_INPUT[] input,int size);
+  [DllImport("user32.dll",CharSet=CharSet.Unicode,SetLastError=true)] private static extern IntPtr SendMessageTimeout(IntPtr handle,uint message,UIntPtr wParam,StringBuilder buffer,uint flags,uint timeout,out UIntPtr result);
+  private static LOCAL_KEY_INPUT LocalKey(ushort v,ushort scan,uint flags){
+    return new LOCAL_KEY_INPUT{Type=1,Key=new LOCAL_KEY_DATA{Virtual=v,Scan=scan,Flags=flags}};
+  }
+  private static bool LocalFocus(IntPtr root,IntPtr dialog,IntPtr edit,uint pid){
+    uint actual;var thread=GetWindowThreadProcessId(edit,out actual);
+    var info=new LOCAL_GUI_THREAD{Size=(uint)Marshal.SizeOf<LOCAL_GUI_THREAD>()};
+    return actual==pid&&thread!=0&&GetForegroundWindow()==dialog&&OwnedFileNameEdit(root,dialog,pid)==edit&&
+      GetGUIThreadInfo(thread,ref info)&&info.Focus==edit;
+  }
+  private static void LocalKeys(IntPtr root,IntPtr dialog,IntPtr edit,uint pid,LOCAL_KEY_INPUT[] keys){
+    Require(LocalFocus(root,dialog,edit,pid),"Native filename focus changed.");
+    Require(SendLocalKeys((uint)keys.Length,keys,Marshal.SizeOf<LOCAL_KEY_INPUT>())==(uint)keys.Length,"Native key input incomplete.");
+  }
+  public static void TypeOwnedFileAndOpen(IntPtr root,IntPtr dialog,IntPtr edit,uint pid,string fixture){
+    Require(IntPtr.Size==8&&fixture.Length>=1&&fixture.Length<=1024&&fixture.EndsWith(".dkplugin",StringComparison.OrdinalIgnoreCase)&&
+      !fixture.Contains("\r")&&!fixture.Contains("\n")&&OwnedFileNameEdit(root,dialog,pid)==edit,
+      "Unexpected native local filename scope.");
+    var old=SetThreadDpiAwarenessContext(new IntPtr(-4));
+    Require(old!=IntPtr.Zero,"Native filename DPI unavailable.");
+    try{
+      Focus(dialog,pid);
+      RECT area=new RECT();Require(GetWindowRect(edit,out area)&&area.R-area.L>=4&&area.B-area.T>=4,"Native filename edit unavailable.");
+      var point=new POINT{X=area.L+(area.R-area.L)/2,Y=area.T+(area.B-area.T)/2};
+      Require(WindowFromPoint(point)==edit&&OwnedFileNameEdit(root,dialog,pid)==edit,"Native filename edit not at input point.");
+      ClickExactPickerChild(root,dialog,edit,pid,point,()=>OwnedFileNameEdit(root,dialog,pid)==edit);
+      for(int i=0;i<8&&!LocalFocus(root,dialog,edit,pid);i++)Thread.Sleep(35);
+      LocalKeys(root,dialog,edit,pid,new[]{LocalKey(0x11,0,0),LocalKey(0x41,0,0),LocalKey(0x41,0,2),LocalKey(0x11,0,2)});
+      var keys=new List<LOCAL_KEY_INPUT>();
+      foreach(char c in fixture){keys.Add(LocalKey(0,c,4));keys.Add(LocalKey(0,c,6));}
+      LocalKeys(root,dialog,edit,pid,keys.ToArray());
+      bool exact=false;
+      for(int attempt=0;attempt<20;attempt++){
+        Require(LocalFocus(root,dialog,edit,pid),"Native filename focus changed during text verification.");
+        var observed=new StringBuilder(1025);UIntPtr result;
+        if(SendMessageTimeout(edit,0x000D,(UIntPtr)1025,observed,2,250,out result)!=IntPtr.Zero&&observed.ToString()==fixture){exact=true;break;}
+        Thread.Sleep(50);
+      }
+      Require(exact,"Native filename does not match selected fixture.");
+      // Standard common-dialog Enter submits exactly the confirmed filename.
+      LocalKeys(root,dialog,edit,pid,new[]{LocalKey(0x0D,0,0),LocalKey(0x0D,0,2)});
+    }finally{SetThreadDpiAwarenessContext(old);}
+  }
+
 }
 '@
 $script:ProofPhase='setup-owner'
@@ -331,7 +441,7 @@ function ReviewButton([IntPtr]$h,[string]$choice){
  if($yes.Current.BoundingRectangle.IntersectsWith($no.Current.BoundingRectangle)){throw 'Framework review controls overlap.'}
  if($choice -ceq '安装'){return $yes};return $no
 }
-$script:PickerControlFacts=[ordered]@{editSeen=0;editLabel=0;editKnownId=0;editNested=0;editCandidate=0;openCandidate=0;cancelCandidate=0}
+$script:PickerControlFacts=[ordered]@{editSeen=0;editLabel=0;editKnownId=0;editNested=0;editCandidate=0;openCandidate=0;cancelCandidate=0;nativeEdit=0;nativeCancel=0}
 function PickerDiagnostic{
  # No captions, UIA names, edit values, paths, or tokens enter output.
  $shape=[GeneratedProofInput]::PickerShape([uint32]$OwnerPid,$root,'选择 DK Data Studio 插件')
@@ -436,13 +546,25 @@ $script:ProofPhase='dispatch'
    if(![GeneratedProofInput]::OwnerDisabled($root,[uint32]$OwnerPid)){throw 'Exact parented picker did not disable main owner.'}
    [GeneratedProofInput]::Focus($dlg,[uint32]$OwnerPid)
    $script:ProofPhase='manual-picker-file-edit'
-   $edit=Wait-Exact {PickerFilenameEdit $dlg}
-   $script:ProofPhase='manual-picker-value'
-   $value=$null
-   if(!$edit.TryGetCurrentPattern([Windows.Automation.ValuePattern]::Pattern,[ref]$value) -or $value.Current.IsReadOnly){throw 'Native filename edit unavailable.'}
-   $value.SetValue($fixture);if($value.Current.Value -cne $fixture){throw 'Wrong native filename value.'}
-   $script:ProofPhase='manual-picker-open'
-   Click $dlg {PickerButton $dlg 'open'}
+   $selection=Wait-Exact {
+    if((ExactPicker) -ne $dlg){throw 'Exact picker changed before filename selection.'}
+    $nativeEdit=[GeneratedProofInput]::OwnedFileNameEdit($root,$dlg,[uint32]$OwnerPid)
+    if($nativeEdit -ne [IntPtr]::Zero){$script:PickerControlFacts.nativeEdit=1;return [pscustomobject]@{native=$nativeEdit;uia=$null}}
+    $edit=PickerFilenameEdit $dlg
+    if($edit){return [pscustomobject]@{native=[IntPtr]::Zero;uia=$edit}}
+   }
+   if($selection.native -ne [IntPtr]::Zero){
+    $script:ProofPhase='manual-picker-native-file'
+    [GeneratedProofInput]::TypeOwnedFileAndOpen($root,$dlg,$selection.native,[uint32]$OwnerPid,$fixture)
+   }else{
+    $edit=$selection.uia
+    $script:ProofPhase='manual-picker-value'
+    $value=$null
+    if(!$edit.TryGetCurrentPattern([Windows.Automation.ValuePattern]::Pattern,[ref]$value) -or $value.Current.IsReadOnly){throw 'Native filename edit unavailable.'}
+    $value.SetValue($fixture);if($value.Current.Value -cne $fixture){throw 'Wrong native filename value.'}
+    $script:ProofPhase='manual-picker-open'
+    Click $dlg {PickerButton $dlg 'open'}
+   }
   }
   'CancelPicker' {
    # Cleanup only the exact parented picker opened by this disposable proof.
@@ -451,7 +573,12 @@ $script:ProofPhase='dispatch'
    $dlg=ExactPicker
    if($dlg){
     if(![GeneratedProofInput]::OwnerDisabled($root,[uint32]$OwnerPid)){throw 'Exact picker parent not disabled.'}
-    Click $dlg {PickerButton $dlg 'cancel'}
+    $nativeCancel=[GeneratedProofInput]::OwnedPickerCancel($root,$dlg,[uint32]$OwnerPid)
+    if($nativeCancel -ne [IntPtr]::Zero){
+     $script:ProofPhase='manual-picker-native-cancel'
+     $script:PickerControlFacts.nativeCancel=1
+     [GeneratedProofInput]::ClickOwnedPickerCancel($root,$dlg,$nativeCancel,[uint32]$OwnerPid)
+    }else{Click $dlg {PickerButton $dlg 'cancel'}}
     $script:ProofPhase='manual-picker-cancel-await'
     $null=Wait-Exact {if(!(ExactPicker) -and ![GeneratedProofInput]::OwnerDisabled($root,[uint32]$OwnerPid)){return $true}} 8
    }elseif([GeneratedProofInput]::OwnerDisabled($root,[uint32]$OwnerPid)){throw 'Other modal blocks exact picker cleanup.'}
@@ -496,7 +623,7 @@ $script:ProofPhase='dispatch'
  elseif($_.Exception -is [System.ArgumentException]){$kind='argument'}
  elseif($_.Exception -is [System.Management.Automation.RuntimeException]){$kind='runtime'}
  $phase=$script:ProofPhase
- if($phase -cnotin @('setup-assembly','setup-csharp','setup-owner','setup-root','dispatch','manage-menu','settings-menu','settings-ready','settings-stopped','token-field','token-pattern','remote-field','token-value','start-click','stop-ready','settings-close','stop-click','window-close','manual-manager','manual-picker','manual-confirm','generated-review','no-generated','settings-hidden','manual-manager-overlay','manual-manage-trigger','manual-manager-item','manual-install-cta','mcp-visual-idle','manual-picker-root','manual-picker-file-edit','manual-picker-value','manual-picker-open','manual-picker-cancel','manual-picker-cancel-await')){$phase='unknown'}
+ if($phase -cnotin @('setup-assembly','setup-csharp','setup-owner','setup-root','dispatch','manage-menu','settings-menu','settings-ready','settings-stopped','token-field','token-pattern','remote-field','token-value','start-click','stop-ready','settings-close','stop-click','window-close','manual-manager','manual-picker','manual-confirm','generated-review','no-generated','settings-hidden','manual-manager-overlay','manual-manage-trigger','manual-manager-item','manual-install-cta','mcp-visual-idle','manual-picker-root','manual-picker-file-edit','manual-picker-value','manual-picker-open','manual-picker-cancel','manual-picker-cancel-await','manual-picker-native-file','manual-picker-native-cancel')){$phase='unknown'}
  $line=[int]$_.InvocationInfo.ScriptLineNumber
  if($line -lt 0 -or $line -gt 10000){$line=0}
  if($Action -cin @('PickBaseline','CancelPicker') -and $root){try{PickerDiagnostic}catch{}}
