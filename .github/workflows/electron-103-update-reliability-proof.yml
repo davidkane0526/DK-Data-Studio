@@ -24,14 +24,15 @@ jobs:
           $PSNativeCommandUseErrorActionPreference=$true
           if (!$IsWindows -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:GITHUB_ACTIONS -cne 'true') { throw 'Hosted Windows only.' }
           $paths=@(& git diff --name-only HEAD^ HEAD)
-          if ((& git rev-parse HEAD^).Trim() -cne '6237501bd76373e84eb919465c5f9745d31906c7' -or $paths.Count -ne 1 -or $paths[0] -cne '.github/workflows/electron-103-update-reliability-proof.yml') { throw 'Unexpected exact source parent.' }
+          if ((& git rev-parse HEAD^).Trim() -cne '436351de74a637f0f3c505f8f6be5a442f24b694' -or $paths.Count -ne 1 -or $paths[0] -cne '.github/workflows/electron-103-update-reliability-proof.yml') { throw 'Unexpected exact source parent.' }
           foreach ($name in @('WINDOWS_SIGNING_PFX','WINDOWS_SIGNING_PASSWORD','CSC_LINK','CSC_KEY_PASSWORD','WIN_CSC_LINK','WIN_CSC_KEY_PASSWORD','CSC_KEY_LINK')) {
             if ([Environment]::GetEnvironmentVariable($name)) { throw 'No signing credentials in canonical proof.' }
           }
-          git checkout --detach 6237501bd76373e84eb919465c5f9745d31906c7
-          if ((& git rev-parse HEAD).Trim() -cne '6237501bd76373e84eb919465c5f9745d31906c7' -or (& git rev-parse 'HEAD^{tree}').Trim() -cne '2c4eac10b2277553fcfb61d838ccb31fd53ddd85') { throw 'Exact source/tree mismatch.' }
+          git fetch --no-tags origin 206a20c87125b59861e3dfe6b0b0c123c9e836a9
+          git checkout --detach 206a20c87125b59861e3dfe6b0b0c123c9e836a9
+          if ((& git rev-parse HEAD).Trim() -cne '206a20c87125b59861e3dfe6b0b0c123c9e836a9' -or (& git rev-parse 'HEAD^{tree}').Trim() -cne '0bf93cc910f4cd604bae69f2e3966e315c06104f') { throw 'Exact source/tree mismatch.' }
           $workflowSha=$env:GITHUB_SHA
-          $env:GITHUB_SHA='6237501bd76373e84eb919465c5f9745d31906c7'
+          $env:GITHUB_SHA='206a20c87125b59861e3dfe6b0b0c123c9e836a9'
           try {
             # Exact canonical committedDigest algorithm from DKTS Core pin:
             # sorted [relative path, Git blob SHA], no worktree/generated data.
@@ -59,7 +60,7 @@ jobs:
            return digest(rows);
           }
           
-          const sha='6237501bd76373e84eb919465c5f9745d31906c7';console.log('CANONICAL_CORE_SOURCE_SHA256='+committedDigest(process.cwd(),sha));
+          const sha='206a20c87125b59861e3dfe6b0b0c123c9e836a9';console.log('CANONICAL_CORE_SOURCE_SHA256='+committedDigest(process.cwd(),sha));
           '@
             node -e $canonical
             npm install --no-audit --no-fund --no-package-lock
