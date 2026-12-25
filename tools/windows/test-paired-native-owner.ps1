@@ -1,0 +1,97 @@
+﻿param([Parameter(Mandatory)][string]$ExecutablePath)
+$ErrorActionPreference='Stop'
+if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:GITHUB_ACTIONS -cne 'true') { throw 'Hosted Windows only.' }
+if (Test-Path -LiteralPath 'C:\S4200') { throw 'No instrument environment in this proof.' }
+$exe=[IO.Path]::GetFullPath($ExecutablePath)
+$expected=[IO.Path]::GetFullPath((Join-Path $PWD 'dist\win-unpacked\DK Data Studio.exe'))
+if ($exe -ine $expected -or !(Test-Path -LiteralPath $exe -PathType Leaf)) { throw 'Exact normal packaged runtime required.' }
+$helper=Join-Path ([IO.Path]::GetDirectoryName($exe)) 'resources\dkds-native\dkds-paired-project-host.exe'
+if (!(Test-Path -LiteralPath $helper -PathType Leaf)) { throw 'Exact staged helper missing.' }
+$accountRoot=Join-Path ([Environment]::GetFolderPath([Environment+SpecialFolder]::LocalApplicationData)) 'DKDS-Paired-Project\dkds-v1'
+if (Test-Path -LiteralPath $accountRoot) { throw 'Proof requires unused disposable account; never use existing trust.' }
+Add-Type -AssemblyName UIAutomationClient
+Add-Type -AssemblyName UIAutomationTypes
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+using System.Threading;
+public static class PairedProofMouse {
+ [StructLayout(LayoutKind.Sequential)] public struct RECT { public int L,T,R,B; }
+ [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
+ [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h,out uint pid);
+ [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h,out RECT r);
+ [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+ [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+ [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
+ [DllImport("user32.dll")] static extern bool SetCursorPos(int x,int y);
+ [DllImport("user32.dll")] static extern void mouse_event(uint flags,uint x,uint y,uint data,UIntPtr extra);
+ public static void Prepare(){SetProcessDPIAware();}
+ public static void Click(IntPtr hwnd,uint owner,int x,int y) {
+  SetProcessDPIAware();uint pid;RECT r;
+  if(hwnd==IntPtr.Zero||GetWindowThreadProcessId(hwnd,out pid)==0||pid!=owner||!IsWindowVisible(hwnd)||!GetWindowRect(hwnd,out r)||x<=r.L||x>=r.R||y<=r.T||y>=r.B)throw new InvalidOperationException("Exact owned visible target required.");
+  for(int i=0;i<20&&GetForegroundWindow()!=hwnd;i++){SetForegroundWindow(hwnd);Thread.Sleep(100);}
+  if(GetForegroundWindow()!=hwnd||!SetCursorPos(x,y))throw new InvalidOperationException("Exact owned foreground failed.");
+  mouse_event(2,0,0,0,UIntPtr.Zero);mouse_event(4,0,0,0,UIntPtr.Zero);
+ }
+}
+'@
+[PairedProofMouse]::Prepare()
+function OwnedHelper([int]$OwnerPid){
+  $all=@(Get-CimInstance Win32_Process -Filter ("ParentProcessId="+$OwnerPid) | Where-Object { $_.Name -ceq 'dkds-paired-project-host.exe' })
+  if (@($all|Where-Object { !$_.ExecutablePath -or [IO.Path]::GetFullPath($_.ExecutablePath) -ine $helper }).Count) { throw 'Unexpected helper process path.' }
+  return @($all)
+}
+function Wait-Condition([scriptblock]$Predicate,[int]$Seconds,[string]$Phase){
+  $end=[DateTime]::UtcNow.AddSeconds($Seconds)
+  do { $result=& $Predicate; if($result){return $result}; Start-Sleep -Milliseconds 250 } while([DateTime]::UtcNow -lt $end)
+  throw "Timed out waiting for $Phase."
+}
+function Click-Exact([System.Diagnostics.Process]$Process,[string[]]$Labels){
+  $match=Wait-Condition {
+    $Process.Refresh()
+    if ($Process.HasExited -or [IO.Path]::GetFullPath($Process.Path) -ine $exe) { throw 'Exact main process ended.' }
+    $hwnd=$Process.MainWindowHandle
+    if ($hwnd -eq [IntPtr]::Zero) {return $null}
+    $root=[System.Windows.Automation.AutomationElement]::FromHandle($hwnd)
+    if (!$root -or $root.Current.ProcessId -ne $Process.Id){return $null}
+    $names=[System.Windows.Automation.Condition[]]@($Labels | ForEach-Object { [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty,$_) })
+    $named=[System.Windows.Automation.OrCondition]::new($names)
+    $button=[System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty,[System.Windows.Automation.ControlType]::Button)
+    $condition=[System.Windows.Automation.AndCondition]::new($named,$button)
+    $items=$root.FindAll([System.Windows.Automation.TreeScope]::Descendants,$condition)
+    $visible=@($items | Where-Object { !$_.Current.IsOffscreen -and $_.Current.IsEnabled -and $_.Current.Name -cin $Labels -and !$_.Current.BoundingRectangle.IsEmpty })
+    if ($visible.Count -gt 1){throw 'Ambiguous exact Unit button.'}
+    if ($visible.Count -eq 1){return @{Hwnd=$hwnd;Rect=$visible[0].Current.BoundingRectangle}}
+    return $null
+  } 25 ('fixed Unit '+($Labels -join '/'))
+  $r=$match.Rect
+  [PairedProofMouse]::Click($match.Hwnd,[uint32]$Process.Id,[int]($r.X+$r.Width/2),[int]($r.Y+$r.Height/2))
+}
+$profile=Join-Path $env:RUNNER_TEMP ('dkds-paired-production-profile-'+[Guid]::NewGuid().ToString('N'))
+$process=$null
+try {
+  # Standard Electron accessibility startup only; no product debug endpoint,
+  # no synthetic renderer events, no fixture/native authority flags.
+  $process=Start-Process -FilePath $exe -ArgumentList @('--force-renderer-accessibility',('"--user-data-dir='+$profile+'"')) -WorkingDirectory ([IO.Path]::GetDirectoryName($exe)) -PassThru
+  $null=Wait-Condition {$process.Refresh();if($process.HasExited){throw 'Main exited before window.'};return ($process.MainWindowHandle -ne [IntPtr]::Zero)} 30 'normal application window'
+  if ((OwnedHelper $process.Id).Count -ne 0 -or (Test-Path -LiteralPath $accountRoot)) { throw 'Helper/account started before explicit UI.' }
+  Click-Exact $process @('软件管理 ▾','软件管理','Manage ▾','Manage')
+  Click-Exact $process @('局域网网页版','LAN Web','LAN web')
+  if ((OwnedHelper $process.Id).Count -ne 0 -or (Test-Path -LiteralPath $accountRoot)) { throw 'Availability query started helper/account.' }
+  Click-Exact $process @('跨电脑工程','Cross-computer project')
+  $owned=Wait-Condition { $rows=@(OwnedHelper $process.Id); if($rows.Count -gt 1){throw 'Multiple helper children.'};if($rows.Count -eq 1){return $rows[0]};return $null } 10 'exact native helper child'
+  if (Test-Path -LiteralPath $accountRoot) { throw 'Read-only Status created account.' }
+  Click-Exact $process @('生成配对卡','Generate pairing card')
+  $null=Wait-Condition { Test-Path -LiteralPath (Join-Path $accountRoot 'mcp-device-key.dpapi') -PathType Leaf } 18 'explicit account initialization'
+  if ((OwnedHelper $process.Id).Count -ne 1) { throw 'Exact helper lost before shutdown.' }
+  # No share/receive requested, no remotely exposed listener.
+  $listeners=@(Get-NetTCPConnection -State Listen -ErrorAction Stop | Where-Object { $_.OwningProcess -eq $owned.ProcessId })
+  if ($listeners.Count) { throw 'Unexpected listener after local account initialization.' }
+  $process.Refresh()
+  if (!$process.CloseMainWindow()) { throw 'Native main close request failed.' }
+  if (!$process.WaitForExit(18000)) { throw 'Production application did not exit.' }
+  $null=Wait-Condition { !(Get-Process -Id $owned.ProcessId -ErrorAction SilentlyContinue) } 8 'owned native helper exit'
+  Write-Host 'PASS actual production Electron Unit: no startup helper/account, explicit panel Status owner handshake, explicit account init, no listener, exact helper exit.'
+} finally {
+  if ($process -and !$process.HasExited) { $process.CloseMainWindow()|Out-Null; if(!$process.WaitForExit(6000)){ Stop-Process -Id $process.Id -ErrorAction SilentlyContinue } }
+}
