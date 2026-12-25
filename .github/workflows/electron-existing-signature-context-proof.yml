@@ -1,4 +1,4 @@
-name: DKDS existing signed package trust-context proof (read-only)
+name: DKDS exact pinned Authenticode private-root verification proof (read-only)
 on:
   push:
     branches: [feat/electron-existing-signature-context-proof]
@@ -20,7 +20,7 @@ jobs:
           $ErrorActionPreference='Stop'
           if (!$IsWindows -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:GITHUB_ACTIONS -cne 'true') { throw 'Hosted Windows only.' }
           $paths=@(& git diff --name-only HEAD^ HEAD)
-          if ((& git rev-parse HEAD^).Trim() -cne '828084425aa6d9d6806d75403b689660bcae0957' -or $paths.Count -ne 1 -or $paths[0] -cne '.github/workflows/electron-existing-signature-context-proof.yml') { throw 'Unexpected exact source.' }
+          if ((& git rev-parse HEAD^).Trim() -cne '07c896c7802252c166f4d29addf329ad2e64e9ee' -or $paths.Count -ne 2 -or @($paths|Where-Object {$_ -notin '.github/workflows/electron-existing-signature-context-proof.yml','tools/windows/verify-paired-native-signature.ps1'}).Count -ne 0) { throw 'Unexpected exact source.' }
           foreach ($name in @('WINDOWS_SIGNING_PFX','WINDOWS_SIGNING_PASSWORD','CSC_LINK','CSC_KEY_PASSWORD','WIN_CSC_LINK','WIN_CSC_KEY_PASSWORD','CSC_KEY_LINK')) {
             if ([Environment]::GetEnvironmentVariable($name)) { throw 'No signing credentials.' }
           }
@@ -34,6 +34,14 @@ jobs:
           $asset=$assets[0];$uri=[Uri]$asset.browser_download_url
           if ($uri.Scheme -cne 'https' -or $uri.Host -cne 'github.com' -or !$uri.AbsolutePath.StartsWith('/davidkane0526/DK-Data-Studio/releases/download/'+$tag+'/',[StringComparison]::Ordinal)) { throw 'Unexpected public asset origin.' }
           $file=Join-Path $env:RUNNER_TEMP ('dkds-signed-context-'+[Guid]::NewGuid().ToString('N')+'.exe')
+          $tampered=$file+'.tampered.exe';$unsigned=$file+'.unsigned.exe'
+          $ps=Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+          function Exact-Trust([string]$Candidate){
+            $env:DKDS_PAIRED_SIGNED_FILE=$Candidate
+            $raw=(& $ps -NoProfile -NonInteractive -File 'tools/windows/verify-paired-native-signature.ps1' | Out-String).Trim()
+            if($LASTEXITCODE -ne 0 -or $raw -notmatch '^[0-9A-F]{8}\|(?:[0-9A-F]{40})?\|[01]$'){throw 'Fixed Authenticode verifier result malformed.'}
+            return $raw.Split('|')
+          }
           try {
             Invoke-WebRequest -Uri $uri -OutFile $file
             if ((Get-Item -LiteralPath $file).Length -ne 109496944 -or (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant() -cne $expectedHash) { throw 'Exact released bytes changed.' }
@@ -42,5 +50,33 @@ jobs:
             $chain=[System.Security.Cryptography.X509Certificates.X509Chain]::new()
             try { $null=$chain.Build($signature.SignerCertificate); $codes=@($chain.ChainStatus | ForEach-Object { $_.Status.ToString() }); Write-Host ('Actual ordinary hosted Authenticode status='+$signature.Status+'; chain status='+($codes -join ',')) }
             finally { $chain.Dispose() }
-            Write-Host ('Actual signed exact Setup SHA256 and pinned signer match; no install, no certificate import, no execution.')
-          } finally { Remove-Item -LiteralPath $file -ErrorAction SilentlyContinue }
+            $exact=@(Exact-Trust $file)
+            Write-Host ('Exact WinVerifyTrust signed status='+$exact[0]+'; same-state pinned leaf='+($exact[1] -ceq $expectedSigner)+'; allowed='+$exact[2])
+            if ($exact.Count -ne 3 -or $exact[0] -cne '800B0109' -or $exact[1] -cne $expectedSigner -or $exact[2] -cne '1') { throw 'Exact private untrusted-root signature was not verified and pinned.' }
+            Copy-Item -LiteralPath $file -Destination $tampered
+            $stream=[IO.File]::Open($tampered,[IO.FileMode]::Open,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
+            $reader=[IO.BinaryReader]::new($stream)
+            try {
+              $stream.Position=60;$pe=$reader.ReadInt32()
+              if($pe -lt 64 -or $pe -gt 1048576){throw 'Unexpected PE header.'}
+              $stream.Position=$pe;if($reader.ReadUInt32() -ne 0x00004550){throw 'Unexpected PE signature.'}
+              $stream.Position=$pe+6;$count=$reader.ReadUInt16();$stream.Position=$pe+20;$optional=$reader.ReadUInt16()
+              if($count -lt 1 -or $count -gt 96){throw 'Unexpected PE section count.'}
+              $start=$pe+24+$optional;$changed=$false
+              for($i=0;$i -lt $count;$i++){
+                $section=$start+40*$i;$stream.Position=$section+16;$length=$reader.ReadUInt32();$offset=$reader.ReadUInt32()
+                $stream.Position=$section+36;$flags=$reader.ReadUInt32()
+                if(($flags -band 0x20000000) -and $length -gt 32 -and $offset -gt $start -and $offset+$length -lt $stream.Length){
+                  $stream.Position=$offset+16;$byte=$stream.ReadByte();$stream.Position=$offset+16;$stream.WriteByte([byte]($byte -bxor 1));$changed=$true;break
+                }
+              }
+              if(!$changed){throw 'No exact executable code byte found.'}
+            } finally {$reader.Dispose();$stream.Dispose()}
+            $bad=@(Exact-Trust $tampered)
+            Write-Host ('Tampered signed code byte WinVerifyTrust status='+$bad[0]+'; allowed='+$bad[2])
+            if($bad[2] -ne '0' -or $bad[0] -eq '00000000'){throw 'Tampered executable was accepted.'}
+            [IO.File]::WriteAllText($unsigned,'Unsigned synthetic diagnostic fixture.')
+            $none=@(Exact-Trust $unsigned);if($none[2] -ne '0'){throw 'Unsigned executable accepted.'}
+            $other=@(Exact-Trust $ps);if($other[2] -eq '1' -and $other[1] -ceq $expectedSigner){throw 'Foreign operating-system binary matched private pin.'}
+            Write-Host 'PASS exact private pin permits only genuine untrusted-root signed bytes; tampered, unsigned and foreign signer denied. No trust installation or execution.'
+          } finally { Remove-Item Env:DKDS_PAIRED_SIGNED_FILE -ErrorAction SilentlyContinue; Remove-Item -LiteralPath $file,$tampered,$unsigned -ErrorAction SilentlyContinue }
