@@ -780,9 +780,18 @@ pub fn activity_hot_registry_event(window:WebviewWindow,windows:State<'_,Activit
         let generated=std::env::var("DKDS_GENERATED_ROUTE_PROOF").as_deref()==Ok("1");
         let expected=if generated{"generated.workflow.workflow.cooperative"}else{"com.example.cooperative-route-tool"};
         let slot=windows.lock()?;
+        if generated&&message.starts_with("generated-run-geometry:"){
+            if message.len()>256{return Err("Generated fixture geometry too large".into());}
+            let session=slot.get(window.label()).ok_or("Generated fixture owner missing")?;
+            if session.candidate_trial().is_some()||!session.hot_owner_identity().is_some_and(|o|o.plugin_id==expected&&o.session_id==window.label()&&o.version=="1.0.0"){return Err("Generated run requires exact old owned child".into());}
+            let row:Value=serde_json::from_str(message.strip_prefix("generated-run-geometry:").ok_or("Invalid generated fixture geometry")?).map_err(|_|"Invalid generated fixture geometry")?;
+            let finite=|key:&str|row[key].as_f64().filter(|v|v.is_finite());
+            if row.as_object().is_none_or(|obj|obj.len()!=5)||["x","y","width","height","scale"].iter().any(|key|finite(key).is_none()){return Err("Invalid generated fixture geometry".into());}
+            println!("DKDS_GENERATED_RUN_READY {}",row);return Ok(());
+        }
         if generated&&(message.starts_with("generated-stage:")||message.starts_with("generated-failure:")){
             let (kind,stage)=message.split_once(':').ok_or("Invalid generated fixture trace")?;
-            if !matches!(stage,"script"|"bootstrap"|"page"|"field"|"action"|"task-click"|"task-admitted"|"task-completed"|"candidate-ready-wait"|"candidate-published"){return Err("Invalid generated fixture trace stage".into());}
+            if !matches!(stage,"script"|"bootstrap"|"page"|"field"|"action"|"task-click"|"task-trusted-click"|"task-other-click"|"task-admitted"|"task-completed"|"candidate-ready-wait"|"candidate-published"){return Err("Invalid generated fixture trace stage".into());}
             let session=slot.get(window.label()).ok_or("Generated fixture session missing")?;
             let exact=session.hot_owner_identity().is_some_and(|o|o.plugin_id==expected&&o.session_id==window.label())||
                 session.candidate_trial().is_some_and(|t|t.product&&t.descriptor.owner.plugin_id==expected&&t.descriptor.owner.session_id==window.label());

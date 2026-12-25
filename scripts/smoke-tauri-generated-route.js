@@ -68,7 +68,30 @@ const serialized=async ids=>JSON.stringify(await Promise.all(ids.map(get)));
 const rows=()=>window.DKDSTasks?.snapshot?.(id)?.recent;
 const page=()=>document.getElementById(pageId);
 function field(){if(!page())return null;const a=Array.from(document.querySelectorAll('select')).filter(el=>Array.from(el.options).some(o=>o.value===chosen));return a.length===1?a[0]:null;}
-function action(){if(!page())return null;const a=Array.from(document.querySelectorAll('button[data-action-id="run"][aria-label="运行工作流"]')).filter(b=>!b.disabled);return a.length===1?a[0]:null;}
+function action(){
+ if(!page()||window.DKDSPlugins?.activities?.active?.()!==activity)return null;
+ const bound=(window.DKDSUI?.actions?.list?.(activity)||[]).filter(row=>row.owner===id&&row.id==='run'&&row.label==='运行工作流'&&row.enabled!==false);
+ const a=Array.from(document.querySelectorAll('#pluginWindowPluginActions > button[data-dkds-window-action-kind="plugin"][data-action-id="run"][aria-label="运行工作流"]')).filter(b=>!b.disabled&&b.getClientRects().length>0);
+ return bound.length===1&&a.length===1?a[0]:null;
+}
+async function trustedWorkerAction(){
+ let trusted=false;
+ const observe=event=>{
+   if(!event.isTrusted)return;
+   const button=action(),hit=!!button&&button.contains(event.target);
+   if(hit)trusted=true;else{event.preventDefault();event.stopImmediatePropagation();}
+   void trace(hit?'task-trusted-click':'task-other-click').catch(()=>{});
+ };
+ document.addEventListener('click',observe,true);
+ try{
+   const measure=()=>{const b=action();if(!b||field()?.value!==chosen)return null;const r=b.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2;
+     return r.width>12&&r.height>10&&x>0&&x<innerWidth&&y>0&&y<innerHeight&&b.contains(document.elementFromPoint(x,y))?{x,y,width:innerWidth,height:innerHeight,scale:devicePixelRatio}:null;};
+   const same=(a,b)=>a&&b&&a.width===b.width&&a.height===b.height&&a.scale===b.scale&&Math.abs(a.x-b.x)<=1&&Math.abs(a.y-b.y)<=1;
+   const deadline=Date.now()+30000;
+   while(!trusted&&Date.now()<deadline){const a=measure();await sleep(120);const b=measure();if(same(a,b)&&!trusted)await invoke('activity_hot_registry_event',{message:'generated-run-geometry:'+JSON.stringify(b)});await sleep(200);}
+   if(!trusted)throw Error('Trusted generated Worker action timed out');
+ }finally{document.removeEventListener('click',observe,true);}
+}
 async function trace(stage){childStage=stage;await invoke('activity_hot_registry_event',{message:'generated-stage:'+stage});}
 const resultCorrect=row=>row?.id===resultId&&row.kind==='data.table'&&row.lineage?.producer===id&&JSON.stringify(row.columns?.[0]?.values)===JSON.stringify([2,-1]);
 try{
@@ -127,9 +150,8 @@ try{
     if(!Array.isArray(rows())||rows().length)throw Error('task ran automatically on old activation');
     selector.value=chosen;selector.dispatchEvent(new Event('change',{bubbles:true}));
     if(selector.value!==chosen)throw Error('exact input source was not selected');
-    // Disposable computational invocation only; never used for native approval.
     await trace('task-click');
-    (await wait('live old generated action after source selection',action)).click();
+    await trustedWorkerAction();
     await wait('actual WebView Worker admitted',()=>rows()?.some(r=>r.state==='running'||r.state==='failed'||r.state==='cancelled'));
     await trace('task-admitted');
     await wait('actual WebView Worker completed',()=>{const history=rows()||[];if(history.some(r=>r.state==='failed'||r.state==='cancelled'))throw Error('Worker terminal failure');return history.some(r=>r.state==='running')&&history.some(r=>r.state==='completed');});
