@@ -653,6 +653,10 @@ fn main() {
                     return;
                 }
                 if phase=="native-cooperative-route-proof" {
+                    if std::env::var("DKDS_GENERATED_ROUTE_PROOF").as_deref()==Ok("1"){
+                        webview.eval(include_str!("../../scripts/smoke-tauri-generated-route.js")).expect("launch isolated generated worker route fixture");
+                        return;
+                    }
                     let automatic=std::env::var("DKDS_COOPERATIVE_ROUTE_AUTO").as_deref()==Ok("1");
                     let reopen=automatic&&std::env::var("DKDS_COOPERATIVE_ROUTE_REOPEN").as_deref()==Ok("1");
                     webview.eval(format!("globalThis.__DKDS_ROUTE_AUTO={automatic};globalThis.__DKDS_ROUTE_REOPEN={reopen};\n{}",include_str!("../../scripts/smoke-tauri-cooperative-route.js"))).expect("launch isolated cooperative route fixture");

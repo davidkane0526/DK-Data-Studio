@@ -777,10 +777,12 @@ pub fn activity_hot_registry_event(window:WebviewWindow,windows:State<'_,Activit
     local_child(&window)?;
     let product_fixture=cfg!(all(windows,feature="top-ci"))&&std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true")&&std::env::var("RUNNER_ENVIRONMENT").as_deref()==Ok("github-hosted")&&std::env::var("DKDS_TOP_QA_PHASE").as_deref()==Ok("native-cooperative-route-proof");
     if product_fixture{
+        let generated=std::env::var("DKDS_GENERATED_ROUTE_PROOF").as_deref()==Ok("1");
+        let expected=if generated{"generated.workflow.workflow.cooperative"}else{"com.example.cooperative-route-tool"};
         let slot=windows.lock()?;
-        let trial=slot.get(window.label()).and_then(Session::candidate_trial).filter(|t|t.product&&t.phase==crate::activity_hot_candidate::Phase::Published&&t.descriptor.owner.plugin_id=="com.example.cooperative-route-tool").ok_or("Product fixture candidate not published")?;
+        let trial=slot.get(window.label()).and_then(Session::candidate_trial).filter(|t|t.product&&t.phase==crate::activity_hot_candidate::Phase::Published&&t.descriptor.owner.plugin_id==expected).ok_or("Product fixture candidate not published")?;
         if message!="product-owner-retired"||slot.contains_key(&trial.descriptor.previous_owner.session_id){return Err("Product old owner not retired".into());}
-        println!("DKDS_ROUTE_CHILD_PUBLISHED Artifact Counter exact published owner");return Ok(());
+        if generated{println!("DKDS_GENERATED_ROUTE_CHILD_PUBLISHED exact published owner");}else{println!("DKDS_ROUTE_CHILD_PUBLISHED Artifact Counter exact published owner");}return Ok(());
     }
     if !candidate_registry_fixture()||message.len()>512||message.chars().any(char::is_control){return Err("Registry fixture event invalid".into());}
     let mut slot=windows.lock()?;
