@@ -150,7 +150,7 @@ const {selectionReferences}=require('../selection/data-interaction');
     }
     async copyText(text){
       const value=String(text??'');
-      if(window.DKDSTauriProjectHost){
+      if(window.DKDSTauriProjectHost||window.DKDSTauriActivityHost?.child===true){
         try{const ok=await window.DKDSIO.clipboard.writeText(value);if(ok)hostState.status?.('已复制表格内容。');return !!ok;}catch{return false;}
       }
       try{if(window.electronAPI?.copyText){const ok=await window.electronAPI.copyText(value);if(ok)hostState.status?.('已复制表格内容。');return !!ok;}}catch{}

@@ -42,7 +42,8 @@ async function readPublic(name,max){
   if(run.error||run.status!==0)throw Error('Real public signed Pulse product proof failed');
   assert.match(run.stdout,/DKDS_PULSE_NATIVE channel-context-ready/);
   assert.doesNotMatch(run.stdout,/DKDS_PULSE_NATIVE fixture-context-ready/);
-  assert.match(run.stdout,/PASS real Pulse manager Check, native Cancel and Update, automatic hidden owner, actual public signed 1.9.34 fixed cycle waveform and unchanged saved synthetic old segment\. Selected signed native focused button and field read-only\. Unmounted empty, Parameters actual click, analysis and designer controls observed\./);
+  assert.match(run.stdout,/PASS real Pulse manager Check, native Cancel and Update, automatic hidden owner, actual public signed 1.9.34 fixed cycle waveform and unchanged saved synthetic old segment\. Selected signed native focused button and field read-only\. Unmounted empty, Parameters actual click, analysis and designer controls observed\. Synthetic actual Extract and Copy controls clicked\./);
+  assert.match(run.stdout,/PASS actual signed Pulse Unit copy; exact synthetic Windows clipboard read-back\./);
   console.log('PASS actual fixed HTTPS signed Pulse public feed with real native approval and corrected waveform.');
  }finally{try{fs.rmSync(dir,{recursive:true,force:true,maxRetries:5,retryDelay:200});}catch(error){if(!['ENOTEMPTY','EPERM','EBUSY'].includes(error.code))throw error;}}
 })().catch(error=>{console.error(error);process.exitCode=1;});

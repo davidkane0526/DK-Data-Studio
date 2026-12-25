@@ -135,6 +135,17 @@ try{
    if(newWave.time.length!==181||newWave.voltage.length!==181||newWave.time.at(-1)!==9.05)
       throw Error('Real signed Pulse generated synthetic waveform count='+newWave.time.length+'/'+newWave.voltage.length+'; end='+newWave.time.at(-1)+'; savedEqual='+sameSegments);
    if(!sameSegments)throw Error('Real signed Pulse generated expected 181/181; end=9.05; canonical saved synthetic segment equality=false');
+   // Separate synthetic source from the protected fixture row. Three exact
+   // legacy boundary times and zero trims yield two known read-current rows.
+   const segment=JSON.parse(legacySegments)[0],copyTimes=segment.time.slice(0,3);
+   if(copyTimes.length!==3||segment.voltage[0]!==0||segment.voltage[2]!==0)throw Error('Synthetic clipboard waveform fixture changed');
+   const copySourceId='signed-pulse-copy-synthetic';
+   if(await call('data.artifacts.get',{id:copySourceId}))throw Error('Synthetic clipboard source must be new');
+   await call('data.artifacts.upsert',{artifact:window.DKDSData.createTable({id:copySourceId,name:'Synthetic Pulse clipboard witness',semanticType:'science.transport.iv',metadata:{synthetic:true,dataAssignments:[id]},columns:[
+     {id:'t',key:'t',name:'Time',unit:'s',role:'x',values:copyTimes},
+     {id:'I',key:'I',name:'Current',unit:'A',role:'y',values:[2,3,4]}
+   ]})});
+   await realDomain.invoke('setAnalysis',{sourceId:copySourceId,timeKey:'t',currentKey:'I',trimLeft:0,trimRight:0,xMode:'readVoltage',yMode:'readCurrent'});
    proofScope.dispose();
    // Reopen the real native selected revision after the transient update
    // owner was retired. Native fixture focuses only the unique Ready owner.
@@ -169,6 +180,13 @@ try{
    await observe('window.close','button',['关闭窗口','Close window']);
    await observe('pulse-sampler.analysis.extract','button',['提取稳态电流','Extract steady current']);
    await observe('pulse-sampler.analysis.source','combobox',['工程数据','Project data']);
+   const extracted=await invoke('top_fixture_report',{passed:false,message:'',focusRole:'pulse-sampler-extract'});
+   if(!extracted.foreground||!extracted.documentFocus)throw Error('Actual synthetic extraction was not clicked');
+   // The hosted native witness compares only the known synthetic result
+   // table before clicking the real Copy result button. No programmatic copy.
+   const copied=await wait('actual synthetic extraction result and physical Copy result',()=>invoke('top_fixture_report',{passed:false,message:'',focusRole:'pulse-sampler-copy-result'}).catch(()=>null));
+   if(!copied.foreground||!copied.documentFocus)throw Error('Actual synthetic Copy result was not clicked');
+   await sleep(250);
    const closed=await wait('unmounted parameter returns no stale geometry',async()=>{
      const r=await call('ui.controls.tree',{renderer:'focused',semantic:'pulse-sampler.preview.generate',limit:2,includeOffscreen:true});
      return r?.selection==='focused'&&r.frame?.activity===activity&&r.nodes?.length===0?r:null;
@@ -178,7 +196,7 @@ try{
    if(!shown.foreground||!shown.documentFocus)throw Error('Exact native Parameters control not clicked');
    await observe('pulse-sampler.preview.generate','button',['生成预览','Preview']);
    await observe('pulse-sampler.parameter.voltage-max','spinbutton',['脉冲电压上限','Pulse limit']);
-   await invoke('top_fixture_report',{passed:true,message:'PASS real Pulse manager Check, native Cancel and Update, automatic hidden owner, actual public signed 1.9.34 fixed cycle waveform and unchanged saved synthetic old segment. Selected signed native focused button and field read-only. Unmounted empty, Parameters actual click, analysis and designer controls observed.'});
+   await invoke('top_fixture_report',{passed:true,message:'PASS real Pulse manager Check, native Cancel and Update, automatic hidden owner, actual public signed 1.9.34 fixed cycle waveform and unchanged saved synthetic old segment. Selected signed native focused button and field read-only. Unmounted empty, Parameters actual click, analysis and designer controls observed. Synthetic actual Extract and Copy controls clicked.'});
   }else await invoke('top_fixture_report',{passed:true,message:'PASS real Pulse manager Check, native Cancel and Update, automatic hidden owner, durable signed selection and transient retirement.'});
   return;
  }
