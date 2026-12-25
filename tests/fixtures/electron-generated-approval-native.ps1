@@ -6,7 +6,7 @@ param(
 $ErrorActionPreference='Stop'
 if(!$IsWindows -or $env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:GITHUB_REF -cne 'refs/heads/feat/electron-generated-approval-proof'){throw 'Disposable hosted Windows only.'}
 $script:ProofPhase='setup-assembly'
-$script:ProofFacts=[ordered]@{owner=0;root=0;candidate=0;geometry=0;hit=0;clicked=0;settings=0;statusStopped=0;statusError=0;fieldId=0;fieldName=0;password=0;fieldEnabled=0;pattern=0;readOnly=0;remote=0;remotePattern=0;remoteBlank=0;valueSet=0;start=0;stop=0;close=0;overlayVisible=0;managerVisible=0;menuVisible=0;refreshed=0;stable=0;pointOwned=0;runtimeMatch=0;idMatch=0}
+$script:ProofFacts=[ordered]@{owner=0;root=0;candidate=0;geometry=0;refreshed=0;stable=0;pointOwned=0;runtimeMatch=0;hit=0;clicked=0;presenceVisible=0;settings=0;statusStopped=0;statusError=0;fieldId=0;fieldName=0;maskedEdit=0;fieldEnabled=0;pattern=0;readOnly=0;remote=0;remotePattern=0;remoteBlank=0;valueSet=0;start=0;stop=0;close=0;overlayVisible=0;managerVisible=0;menuVisible=0;idMatch=0}
 function Fact([string]$name,$value){
  if(!$script:ProofFacts.Contains($name)){throw 'Invalid closed proof fact.'}
  $script:ProofFacts[$name]=[int][bool]$value
@@ -21,7 +21,7 @@ function NativeTransient($record){
 }
 function NativeDiagnostic{
  $phase=$script:ProofPhase
- if($phase -cnotin @('setup-assembly','setup-csharp','setup-owner','setup-root','dispatch','manage-menu','settings-menu','settings-ready','settings-stopped','token-field','token-pattern','remote-field','token-value','start-click','stop-ready','settings-close','stop-click','window-close','manual-manager','manual-picker','manual-confirm','generated-review','no-generated','settings-hidden','manual-manager-overlay','manual-manage-trigger','manual-manager-item','manual-install-cta')){$phase='unknown'}
+ if($phase -cnotin @('setup-assembly','setup-csharp','setup-owner','setup-root','dispatch','manage-menu','settings-menu','settings-ready','settings-stopped','token-field','token-pattern','remote-field','token-value','start-click','stop-ready','settings-close','stop-click','window-close','manual-manager','manual-picker','manual-confirm','generated-review','no-generated','settings-hidden','manual-manager-overlay','manual-manage-trigger','manual-manager-item','manual-install-cta','mcp-visual-idle')){$phase='unknown'}
  $bits=@(foreach($key in $script:ProofFacts.Keys){$key+'='+[int][bool]$script:ProofFacts[$key]})
  Write-Output ('GENERATED_NATIVE_DIAGNOSTIC='+$Action+':phase='+$phase+':'+($bits -join ','))
 }
@@ -191,7 +191,21 @@ function Click([IntPtr]$h,[scriptblock]$find,[bool]$review=$false){
  }while([DateTime]::UtcNow -lt $end)
  throw 'Exact visual target not physically hittable.'
 }
+# Existing AI/MCP presentation is full-window for 20s idle + 700ms fade.
+# UIA can report the accessible drawing instead of the toolbar underneath.
+# No command is sent while this pure observation remains visibly active.
+function McpPresenceVisible{
+ $names=@(Nodes (RootElement $root)|ForEach-Object {([string]$_.Current.Name).Trim()})
+ $visible=(@($names|Where-Object {$_ -cmatch '^MCP · [A-Za-z0-9_.:-]{1,100} · '}).Count -gt 0)
+ Fact 'presenceVisible' $visible
+ return $visible
+}
+function AwaitMcpVisualIdle{
+ $script:ProofPhase='mcp-visual-idle'
+ $null=Wait-Exact {if(!(McpPresenceVisible)){return $true}} 5
+}
 function OpenMcp {
+ if($Action -ceq 'StopMcp'){AwaitMcpVisualIdle}
  if(MainButton @('启动 MCP','Start MCP')){Fact 'settings' $true;return}
  $script:ProofPhase='manage-menu'
  Click $root {MainButton @('软件管理 ▾','软件管理')}
@@ -243,7 +257,7 @@ function TokenField{
  $field=Unique @($nodes|Where-Object {$_.Current.ControlType -eq [Windows.Automation.ControlType]::Edit -and $_.Current.Name -ceq '访问 Token'})
  Fact 'fieldName' ([bool]$field)
  if(!$field){return}
- Fact 'password' $field.Current.IsPassword
+ Fact 'maskedEdit' $field.Current.IsPassword
  Fact 'fieldEnabled' $field.Current.IsEnabled
  if($field.Current.IsPassword -and $field.Current.IsEnabled){return $field}
 }
@@ -257,6 +271,7 @@ function MainNamedControl([string]$id,[string[]]$names){
  return (Unique $unidentified)
 }
 function OpenManager {
+ AwaitMcpVisualIdle
  $script:ProofPhase='manual-manager-overlay'
  $null=Wait-Exact {if(!(McpOverlayPresent)){return $true}} 10
  $install=MainNamedControl 'pluginManagerInstallBtn' @('安装插件')
@@ -418,7 +433,7 @@ $script:ProofPhase='dispatch'
  elseif($_.Exception -is [System.ArgumentException]){$kind='argument'}
  elseif($_.Exception -is [System.Management.Automation.RuntimeException]){$kind='runtime'}
  $phase=$script:ProofPhase
- if($phase -cnotin @('setup-assembly','setup-csharp','setup-owner','setup-root','dispatch','manage-menu','settings-menu','settings-ready','settings-stopped','token-field','token-pattern','remote-field','token-value','start-click','stop-ready','settings-close','stop-click','window-close','manual-manager','manual-picker','manual-confirm','generated-review','no-generated','settings-hidden','manual-manager-overlay','manual-manage-trigger','manual-manager-item','manual-install-cta')){$phase='unknown'}
+ if($phase -cnotin @('setup-assembly','setup-csharp','setup-owner','setup-root','dispatch','manage-menu','settings-menu','settings-ready','settings-stopped','token-field','token-pattern','remote-field','token-value','start-click','stop-ready','settings-close','stop-click','window-close','manual-manager','manual-picker','manual-confirm','generated-review','no-generated','settings-hidden','manual-manager-overlay','manual-manage-trigger','manual-manager-item','manual-install-cta','mcp-visual-idle')){$phase='unknown'}
  $line=[int]$_.InvocationInfo.ScriptLineNumber
  if($line -lt 0 -or $line -gt 10000){$line=0}
  NativeDiagnostic

@@ -49,7 +49,7 @@ test('native geometry initializes RECT before conditional native read and only c
  assert.doesNotMatch(diag,/\.Message|\.Name|TOKEN|Out-String|ScriptStackTrace/);
  const start=body.indexOf('function nativeReceipts'),end=body.indexOf('async function native',start);assert(start>=0&&end>start);
  const receipts=vm.runInNewContext(body.slice(start,end)+';nativeReceipts');
- const facts='owner=0,root=0,candidate=0,geometry=0,hit=0,clicked=0,settings=0,statusStopped=0,statusError=0,fieldId=0,fieldName=0,password=0,fieldEnabled=0,pattern=0,readOnly=0,remote=0,remotePattern=0,remoteBlank=0,valueSet=0,start=0,stop=0,close=0,overlayVisible=0,managerVisible=0,menuVisible=0,refreshed=0,stable=0,pointOwned=0,runtimeMatch=0,idMatch=0';
+ const facts='owner=0,root=0,candidate=0,geometry=0,refreshed=0,stable=0,pointOwned=0,runtimeMatch=0,hit=0,clicked=0,presenceVisible=0,settings=0,statusStopped=0,statusError=0,fieldId=0,fieldName=0,maskedEdit=0,fieldEnabled=0,pattern=0,readOnly=0,remote=0,remotePattern=0,remoteBlank=0,valueSet=0,start=0,stop=0,close=0,overlayVisible=0,managerVisible=0,menuVisible=0,idMatch=0';
  const accepted=['GENERATED_NATIVE_INPUT=StartMcp:begin','GENERATED_NATIVE_DIAGNOSTIC=StartMcp:phase=setup-csharp:'+facts,'GENERATED_NATIVE_INPUT=StartMcp:failed:phase=setup-csharp:kind=csharp:line=60'];
  assert.deepEqual(Array.from(receipts('StartMcp',[...accepted,'raw-secret-token=forbidden','GENERATED_NATIVE_INPUT=StartMcp:failed:phase=secret:kind=runtime:line=20','GENERATED_NATIVE_DIAGNOSTIC=StartMcp:phase=dispatch:'+facts+'extra'].join('\r\n'))),accepted);
 });
@@ -67,4 +67,22 @@ test('manual manager closes only its own MCP overlay, tracks exact phase and req
  assert.match(ui,/if\(\(\$node.GetRuntimeId\(\)-join ','\) -ceq \$rid\)\{Fact 'runtimeMatch' \$true;return \$owned\}/);
  assert.match(ui,/Fact 'hit' \$true[\s\S]*GeneratedProofInput\]::Click/);
  assert.doesNotMatch(manager,/InvokePattern|\.Invoke\(|\.click\(|Runtime\.evaluate/);
+});
+
+test('human toolbar transition waits the actual source idle plus fade, never retries an action or skips the owned hit',async()=>{
+ const body=source,native=ui,presence=fs.readFileSync(path.join(ROOT,'src/core/host/ai-presence.js'),'utf8');
+ assert.match(presence,/const IDLE_MS=20000,HIDE_MS=700/);
+ assert.match(presence,/if\(lit&&!active\)idle\(\)/);
+ assert.match(body,/const MCP_VISUAL_IDLE_MS=20000\+700\+250/);
+ assert.match(body,/if\(method==='tools\/call'\)lastMcpResponseAt=Date.now\(\)/);
+ assert.match(body,/await waitForMcpVisualIdle\(\);await native\('StopMcp'\)/);
+ assert.match(body,/await waitForMcpVisualIdle\(\);await native\('OpenManager'\)/);
+ const a=body.indexOf('async function waitForMcpVisualIdle'),b=body.indexOf('\nlet child=',a);assert(a>=0&&b>a);
+ let waits=[],now=1000;const f=vm.runInNewContext(body.slice(a,b)+';waitForMcpVisualIdle',{MCP_VISUAL_IDLE_MS:20950,lastMcpResponseAt:1000,Date:{now:()=>now},delay:async ms=>{waits.push(ms);},console:{log(){}}});
+ await f();assert.deepEqual(waits,[20950]);now=22000;await f();assert.deepEqual(waits,[20950]);
+ assert.match(native,/McpPresenceVisible[\s\S]*\^MCP · \[A-Za-z0-9_.:-\]\{1,100\} · /);
+ assert.match(native,/AwaitMcpVisualIdle[\s\S]*Wait-Exact \{if\(!\(McpPresenceVisible\)\)\{return \$true\}\} 5/);
+ assert.match(native,/if\(\$stable -and \(Hit \$fresh \$pt\)\)/);
+ assert.match(native,/Fact 'runtimeMatch' \$true;return \$owned/);
+ assert.doesNotMatch(native,/Fact 'password'/);
 });

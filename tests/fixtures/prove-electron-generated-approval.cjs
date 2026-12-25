@@ -32,6 +32,16 @@ function disk(bytes){
 }
 const safeEnv={...process.env};
 for(const name of Object.keys(safeEnv))if(/^DKDS_(TOP_QA|FIXTURE|MAIN_HOT_|PRODUCT_E2E_|SIGN.*PROOF|RESOURCE_WINDOWS_PROOF|GENERATED_PROOF_TOKEN)/.test(name)||['ELECTRON_RUN_AS_NODE','ELECTRON_NO_ASAR','ELECTRON_OVERRIDE_DIST_PATH','NODE_OPTIONS'].includes(name))delete safeEnv[name];
+// Match exact Core ai-presence.js idle and fade plus 250ms scheduling margin.
+const MCP_VISUAL_IDLE_MS=20000+700+250;
+let lastMcpResponseAt=0;
+async function waitForMcpVisualIdle(){
+ if(!lastMcpResponseAt)return;
+ const remaining=Math.max(0,MCP_VISUAL_IDLE_MS-(Date.now()-lastMcpResponseAt));
+ if(remaining>0)await delay(remaining);
+ console.log('GENERATED_MCP_VISUAL_IDLE=source-idle-plus-fade');
+}
+
 let child=null,ended=null,exit=null,firewall=false,mcpStarted=false,seq=0;
 async function powershellCommand(code,env={}){
  try{const result=await run('pwsh',['-NoLogo','-NoProfile','-NonInteractive','-Command',code],{timeout:30000,maxBuffer:65536,env:{...safeEnv,...env}});return result.stdout.trim();}
@@ -51,7 +61,7 @@ async function verifyListener(){
 async function noListener(){return (await powershellCommand("if(@(Get-NetTCPConnection -State Listen -LocalPort 8766 -ErrorAction SilentlyContinue).Count){'running'}else{'stopped'}"))==='stopped';}
 // Log only the closed fixture protocol, never arbitrary stderr, UI text or token.
 function nativeReceipts(action,stdout){
- const phases='setup-assembly|setup-csharp|setup-owner|setup-root|dispatch|manage-menu|settings-menu|settings-ready|settings-stopped|token-field|token-pattern|remote-field|token-value|start-click|stop-ready|settings-close|stop-click|window-close|manual-manager|manual-picker|manual-confirm|generated-review|no-generated|settings-hidden|manual-manager-overlay|manual-manage-trigger|manual-manager-item|manual-install-cta|unknown',facts='owner=[01],root=[01],candidate=[01],geometry=[01],hit=[01],clicked=[01],settings=[01],statusStopped=[01],statusError=[01],fieldId=[01],fieldName=[01],password=[01],fieldEnabled=[01],pattern=[01],readOnly=[01],remote=[01],remotePattern=[01],remoteBlank=[01],valueSet=[01],start=[01],stop=[01],close=[01],overlayVisible=[01],managerVisible=[01],menuVisible=[01],refreshed=[01],stable=[01],pointOwned=[01],runtimeMatch=[01],idMatch=[01]';
+ const phases='setup-assembly|setup-csharp|setup-owner|setup-root|dispatch|manage-menu|settings-menu|settings-ready|settings-stopped|token-field|token-pattern|remote-field|token-value|start-click|stop-ready|settings-close|stop-click|window-close|manual-manager|manual-picker|manual-confirm|generated-review|no-generated|settings-hidden|manual-manager-overlay|manual-manage-trigger|manual-manager-item|manual-install-cta|mcp-visual-idle|unknown',facts='owner=[01],root=[01],candidate=[01],geometry=[01],refreshed=[01],stable=[01],pointOwned=[01],runtimeMatch=[01],hit=[01],clicked=[01],presenceVisible=[01],settings=[01],statusStopped=[01],statusError=[01],fieldId=[01],fieldName=[01],maskedEdit=[01],fieldEnabled=[01],pattern=[01],readOnly=[01],remote=[01],remotePattern=[01],remoteBlank=[01],valueSet=[01],start=[01],stop=[01],close=[01],overlayVisible=[01],managerVisible=[01],menuVisible=[01],idMatch=[01]';
  const diagnostic=new RegExp('^GENERATED_NATIVE_DIAGNOSTIC='+action+':phase=('+phases+'):'+facts+'$');
  const failure=new RegExp('^GENERATED_NATIVE_INPUT='+action+':failed:phase=('+phases+'):kind=(uia-stale|csharp|method-invocation|invalid-operation|argument|runtime|other):line=\\d{1,5}$');
  const begin='GENERATED_NATIVE_INPUT='+action+':begin',pass='GENERATED_NATIVE_INPUT='+action+':pass';
@@ -82,7 +92,7 @@ async function rpc(method,params={},secret=token){
  const response=await fetch('http://127.0.0.1:8766/mcp',{method:'POST',headers:{'content-type':'application/json','x-dkds-token':secret,'mcp-protocol-version':'2025-06-18'},body:JSON.stringify({jsonrpc:'2.0',id,method,params}),signal:AbortSignal.timeout(115000)});
  if(secret!==token){assert.equal(response.status,401);return null;}
  assert.equal(response.status,200,'MCP HTTP failed');const row=await response.json();
- assert.equal(row.jsonrpc,'2.0');assert.equal(row.id,id);assert(!row.error,'MCP RPC failed');return row.result;
+ assert.equal(row.jsonrpc,'2.0');assert.equal(row.id,id);assert(!row.error,'MCP RPC failed');if(method==='tools/call')lastMcpResponseAt=Date.now();return row.result;
 }
 async function tool(id,args={}){
  const row=await rpc('tools/call',{name:'kernel_call',arguments:{tool:id,args}});
@@ -130,7 +140,7 @@ async function main(){
   const tools=await rpc('tools/list');assert(tools.tools.some(t=>t.name==='kernel_call'));assert(tools.tools.some(t=>String(t.description).includes('kernel id: plugin.package.install')));
   const ids=await seed();
   // Actual manual local picker and existing framework review establish old bytes.
-  await native('OpenManager');await native('PickBaseline',['-PackagePath',file,'-Digest',oldDigest]);await native('ConfirmBaseline');
+  await waitForMcpVisualIdle();await native('OpenManager');await native('PickBaseline',['-PackagePath',file,'-Digest',oldDigest]);await native('ConfirmBaseline');
   await wait('baseline active',()=>listPlugin('1.0.0'));await native('NoGenerated');
   const before=disk(oldBytes);assert.equal(before.version,'1.0.0');await preserved(ids);
   await tool('plugin.package.validate',{package:candidate});
@@ -141,12 +151,12 @@ async function main(){
   assert.equal(installed?.id,ID);assert.equal(installed?.version,'1.0.1');
   assert(await listPlugin('1.0.1'));assert.equal(disk(candidateBytes).version,'1.0.1');await preserved(ids);
   console.log('GENERATED_ACCEPT=one-parented-framework-review-canonical-zip-and-data-preserved');
-  await native('StopMcp');await wait('native MCP stopped',noListener,15000);mcpStarted=false;
+  await waitForMcpVisualIdle();await native('StopMcp');await wait('native MCP stopped',noListener,15000);mcpStarted=false;
   await native('Close');const done=await Promise.race([ended,delay(35000).then(()=>null)]);
   assert(done&&done.code===0,'Ordinary Electron did not close normally');
   console.log('WINDOWS ELECTRON GENERATED APPROVAL PASS: manual picker, authenticated loopback MCP, exact parented framework Cancel and Install, canonical disk and preserved raw/derived data, normal stop/close.');
  }finally{
-  if(child&&exit===null&&mcpStarted){try{await native('StopMcp');await wait('MCP stopped',noListener,10000);}catch{}}
+  if(child&&exit===null&&mcpStarted){try{await waitForMcpVisualIdle();await native('StopMcp');await wait('MCP stopped',noListener,10000);}catch{}}
   if(child&&exit===null){child.kill();await Promise.race([ended.catch(()=>{}),delay(5000)]);}
  }
 }
