@@ -26,7 +26,7 @@ jobs:
           if (Test-Path -LiteralPath 'C:\S4200') { throw 'No instrument environment in this proof.' }
           $parent = (& git rev-parse HEAD^).Trim()
           $paths = @(& git diff --name-only HEAD^ HEAD)
-          if ($parent -cne '34aacf56e3db413393e114c907d76ceaa0d802b0' -or $paths.Count -ne 1 -or $paths[0] -cne '.github/workflows/tauri-paired-project-node-parent-proof.yml') { throw 'Unexpected source parent or diff.' }
+          if ($parent -cne '803dc8e65c9570b1ce399bbbbddc367999865fc5' -or ($paths -join '|') -cne '.github/workflows/tauri-paired-project-node-parent-proof.yml|src-tauri/src/mcp_peer_project_parent_helper_proof.rs') { throw 'Unexpected source parent or diff.' }
           $blob = (& git rev-parse HEAD:scripts/fixtures/electron-paired-parent-channel.pinned.cjs).Trim()
           if ($blob -cne 'e72ecb1ef6c1f2fc6b24c084684905147dccd26e') { throw 'Electron 3d233 adapter source pin differs.' }
           $root = Join-Path $env:RUNNER_TEMP ('dkds-parent-helper-proof-'+[Guid]::NewGuid().ToString('N'))

@@ -315,6 +315,17 @@ mod helper_process_tests{
             _=>panic!("Exact helper listening endpoint not explicitly refused after EOF"),
         }
     }
+    // Node's Windows module loader expects a conventional absolute DOS
+    // file argument, not Rust's verbatim disk path. Canonical identity is
+    // still mandatory, and UNC/non-absolute/different paths are refused.
+    fn ordinary_script_arg(canonical:&Path)->Option<PathBuf>{
+        let raw=canonical.to_str()?;
+        let ordinary=raw.strip_prefix(r"\\?\").unwrap_or(raw);
+        let chars=ordinary.as_bytes();
+        if chars.len()<3||!chars[0].is_ascii_alphabetic()||chars[1]!=b':'||chars[2]!=b'\\'{return None}
+        let candidate=PathBuf::from(ordinary);
+        (fs::canonicalize(&candidate).ok().as_deref()==Some(canonical)).then_some(candidate)
+    }
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
     struct NodeClosed {kind:String,child_pid:u32,reads:u64,attests:u64}
@@ -335,7 +346,10 @@ mod helper_process_tests{
         let node=node_path().expect("Exact hosted Node executable");
         let script=fs::canonicalize(root.join("node-fixture.cjs")).unwrap();
         assert_eq!(script.parent(),Some(root.as_path()));
-        let mut process=OwnedChild(Command::new(&node).arg(&script).stdin(Stdio::piped())
+        let script_arg=ordinary_script_arg(&script).expect("Exact canonical Node fixture DOS spelling");
+        assert!(ordinary_script_arg(Path::new(r"\\?\UNC\other\fixture.cjs")).is_none());
+        assert!(ordinary_script_arg(Path::new("D:")).is_none());
+        let mut process=OwnedChild(Command::new(&node).arg(&script_arg).stdin(Stdio::piped())
             .stdout(Stdio::piped()).stderr(Stdio::inherit()).spawn().unwrap());
         let node_pid=process.0.id();
         let node_created=creation_text(observed_node_creation(node_pid,&node));
