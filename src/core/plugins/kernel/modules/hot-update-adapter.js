@@ -51,7 +51,7 @@ function create({loadPackagedPlugin,lockPackage}){
   });
   const dedicatedPending=new Map();
   const dedicatedState=id=>{
-    const row=dedicatedPending.get(id);return row?{pendingVersion:row.version,hotUpdateState:row.state,hotUpdateReason:row.reason}:{};
+    const row=dedicatedPending.get(id);return row?{pendingVersion:row.version,hotUpdateState:row.state,hotUpdateReason:row.reason,...(row.proofDiagnostic?{hotUpdateProofDiagnostic:row.proofDiagnostic}:{})}:{};
   };
   function managedPluginState(def){return {...pluginStateRow(def),...hotUpdate.state(def.manifest.id),...dedicatedState(def.manifest.id)};}
   function listManagedPluginStates(){return listPluginStates().map(row=>({...row,...hotUpdate.state(row.id),...dedicatedState(row.id)}));}
@@ -63,6 +63,9 @@ function create({loadPackagedPlugin,lockPackage}){
     catch{answer={state:'reconcile-required',reason:'native-receipt-unavailable'};}
     if(answer?.state==='applied'){dedicatedPending.delete(id);eventEmit('plugin:manager-changed',{plugins:listManagedPluginStates()});return {...managedPluginState(definitionById(id)||d),hotUpdateState:'applied'};}
     pending.state=answer?.state||'deferred-unsupported';pending.reason=answer?.reason||'exact-update-unavailable';
+    // Only the disposable hosted proof exposes the coordinator's already
+    // bounded diagnostic. No user-facing copy, paths, or project values.
+    if(id==='com.dkds.tools.pulse-sampler'&&window.__DKDS_SIGNED_PULSE_PROOF?.product===true)pending.proofDiagnostic=answer?.diagnostic;
     eventEmit('plugin:manager-changed',{plugins:listManagedPluginStates()});return managedPluginState(d);
   }
   async function applyPendingHotUpdate(id){

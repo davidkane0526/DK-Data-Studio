@@ -542,7 +542,7 @@ fn product_document(app:&AppHandle,window:&WebviewWindow,generation:u64)->Result
 }
 // Hosted synthetic proof diagnostics only: fixed stage names, never fetched
 // content, paths, project values, signing material, or arbitrary IPC errors.
-fn pulse_product_trace(stage:&str){
+pub(crate) fn pulse_product_trace(stage:&str){
     #[cfg(feature="top-ci")]
     if std::env::var("DKDS_TOP_QA_PHASE").as_deref()==Ok("signed-bundled-pulse-proof")
         && std::env::var("DKDS_SIGNED_PULSE_PRODUCT").as_deref()==Ok("1")

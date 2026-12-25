@@ -88,7 +88,18 @@ try{
    return check.version===pending.version&&check.approved!==true&&!bridge.hasSessions()&&plugin().version!==pending.version;
   });
   await click('good');
-  await wait('automatic exact signed owner activation',()=>plugin()?.version===pending.version);
+  const terminal=new Set(['rollback','deferred-unsupported','deferred-active','reconcile-required']);
+  const reasonCodes=new Set(['no-open-owner','owner-unavailable','multiple-owners','candidate-failed','owner-busy','unsupported-lifecycle','native-preflight-deferred','stage-receipt-unavailable','candidate-rollback-unconfirmed','candidate-presentation-unconfirmed','owner-release-unconfirmed','old-owner-retirement-unconfirmed','registry-receipt-unconfirmed','native-receipt-unavailable','approved-restart-requested','approved-restart-unavailable','different-update-pending']);
+  const diagnosticPhases=new Set(['prepare','checkpoint','native-stage','child-ready','main-factory','main-ack','verify-checkpoint','child-commit','native-publish']);
+  await wait('automatic exact signed owner activation',()=>{
+   const p=plugin();if(p?.version===pending.version)return true;
+   if(terminal.has(p?.hotUpdateState)){
+    const diag=p.hotUpdateProofDiagnostic||{};
+    throw Error('automatic product result '+p.hotUpdateState+'/'+(reasonCodes.has(p.hotUpdateReason)?p.hotUpdateReason:'other')+
+      ';phase='+(diagnosticPhases.has(diag.phase)?diag.phase:'none')+';owner='+String(bridge.hasSessions()));
+   }
+   return false;
+  });
   await wait('transient owner automatically retired',()=>!bridge.hasSessions());
   const final=await invoke('activity_signed_bundled_startup',{request:{operation:'list'}});
   const saved=await call('data.artifacts.get',{id:rowId});

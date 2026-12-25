@@ -157,6 +157,14 @@ pub fn fixture_device_owner(window:&WebviewWindow)->Result<String,String>{
         .ok_or_else(||"not the active simulator workspace".into())
 }
 
+// Fixed hosted-only Pulse product witness; no paths, content or identities.
+fn pulse_owner_trace(stage:&str){
+    #[cfg(all(windows,target_arch="x86_64",feature="preview-updater"))]
+    crate::signed_bundled_tool::pulse_product_trace(stage);
+    #[cfg(not(all(windows,target_arch="x86_64",feature="preview-updater")))]
+    let _=stage;
+}
+
 #[tauri::command]
 pub async fn activity_window_open(
     app: AppHandle, window: WebviewWindow, request: OpenRequest,
@@ -177,19 +185,24 @@ pub async fn activity_window_open(
             return Err("主窗口正在退出，不能打开新的独立窗口。".into());
         }
         if let Some(owner)=automatic_pulse.as_ref(){
+            pulse_owner_trace("automatic-owner-open-request");
             #[cfg(all(windows,target_arch="x86_64",feature="preview-updater"))]
             if request.activity_id()!="pulse-sampler-tool"||!app.state::<crate::signed_bundled_tool::Authority>().product_available()||
                 !app.state::<crate::signed_bundled_tool::Authority>().approved_candidate(&owner.version,&owner.package_digest)?{
+                pulse_owner_trace("automatic-owner-refused");
                 return Err("Automatic Pulse owner requires exact approved update".into());
             }
             #[cfg(not(all(windows,target_arch="x86_64",feature="preview-updater")))]
             {let _=owner;return Err("Automatic Pulse owner unsupported".into());}
         }
         if let Some(owner)=automatic_external.as_ref(){
+            #[cfg(windows)]
             if !installed.approved_route_candidate(&crate::plugin_stage_ipc::installed_dir(&app)?,&candidate_builtins(),
                 &owner.plugin_id,request.activity_id(),&owner.version,&owner.package_digest)?{
                 return Err("Automatic ordinary owner requires exact approved cooperative ZIP".into());
             }
+            #[cfg(not(windows))]
+            {let _=owner;return Err("Automatic ordinary owner unsupported on this platform".into());}
         }
         if let Some(session) = slot.values_mut().find(|session| session.corresponds_to(&request)) {
             let promote=!automatic&&(session.automatic_pulse().is_some()||session.automatic_external().is_some());
@@ -246,6 +259,7 @@ pub async fn activity_window_open(
         };
         let session=Session::new_with_external(label.clone(),request,spec.clone(),external)?;
         slot.insert(label.clone(), session);
+        if automatic_pulse.is_some(){pulse_owner_trace("automatic-owner-allocated");}
         (label,spec)
     };
     let dimension = |key: &str| spec[key].as_u64().unwrap_or(0) as f64;
@@ -264,8 +278,9 @@ pub async fn activity_window_open(
         .on_new_window(|_, _| NewWindowResponse::Deny)
         .build();
     match result {
-        Ok(child) => crate::appearance_ipc::reconcile_child(&child,theme_revision),
+        Ok(child) => {if automatic_pulse.is_some(){pulse_owner_trace("automatic-owner-built");}crate::appearance_ipc::reconcile_child(&child,theme_revision)},
         Err(error) => {
+            if automatic_pulse.is_some(){pulse_owner_trace("automatic-owner-build-failed");}
             let _=windows.forget(&label);
             return Err(error.to_string());
         }
@@ -353,6 +368,7 @@ pub async fn activity_hot_candidate_stage(app:AppHandle,window:WebviewWindow,win
     {
         use crate::activity_hot_candidate::{Descriptor,Trial};
         let product=owner.plugin_id!="org.dkds.fixture.nativetop";
+        if owner.plugin_id=="com.dkds.tools.pulse-sampler"{pulse_owner_trace("candidate-stage-request");}
         if owner.session_id!=label||(!product&&!candidate_fixture_enabled())||
             (product&&!cfg!(feature="experimental-top")){return Err("Native TOP candidate scope invalid".into());}
         if product&&(!pending_version.as_ref().is_some_and(|v|semver::Version::parse(v).is_ok())||
@@ -405,6 +421,7 @@ pub async fn activity_hot_candidate_stage(app:AppHandle,window:WebviewWindow,win
                     let mut status=candidate.candidate_trial().expect("verified candidate").status();status["signedBundledFactory"]=json!(true);
                     app.state::<crate::signed_bundled_main_factory::Host>().reserve(&stage,&main_owner,&document_token)?;
                     old.reserve_candidate(&ticket);slot.insert(new_label.clone(),candidate);
+                    pulse_owner_trace("candidate-reserved");
                     return Ok((new_label,ticket,spec,status));
                 }
                 #[cfg(not(all(windows,target_arch="x86_64",feature="preview-updater")))]
@@ -456,6 +473,7 @@ pub async fn activity_hot_candidate_stage(app:AppHandle,window:WebviewWindow,win
             .on_new_window(|_,_|NewWindowResponse::Deny).build();
         match result{
             Ok(child)=>{
+                if status["signedBundledFactory"]==true{pulse_owner_trace("candidate-built");}
                 crate::appearance_ipc::reconcile_child(&child,theme_revision);
                 if product{
                     // The normal native builder created this exact hidden
@@ -471,6 +489,7 @@ pub async fn activity_hot_candidate_stage(app:AppHandle,window:WebviewWindow,win
                 }
             },
             Err(error)=>{
+                if status["signedBundledFactory"]==true{pulse_owner_trace("candidate-build-failed");}
                 windows.hot_main(&document_token,||{
                     let mut slot=windows.lock()?;slot.remove(&new_label);
                     if let Some(old)=slot.get_mut(&label){old.clear_candidate_reservation(&ticket);}
@@ -491,7 +510,10 @@ pub fn activity_hot_candidate_ready(window:WebviewWindow,windows:State<'_,Activi
     let mut slot=windows.lock()?;
     let session=child_session(window.label(),&mut slot)?;
     if session.candidate_trial().is_none_or(|t|!t.product&&!candidate_fixture_enabled()){return Err("Native candidate disabled".into());}
-    session.accept_candidate_ready(receipt)
+    let signed=session.signed_bundled_candidate();
+    let result=session.accept_candidate_ready(receipt);
+    if signed{pulse_owner_trace(if result.as_ref().is_ok_and(|v|*v){"candidate-ready"}else{"candidate-ready-refused"});}
+    result
 }
 #[tauri::command]
 pub fn activity_hot_candidate_probe(window:WebviewWindow,windows:State<'_,ActivityWindows>,ticket:String,
@@ -704,7 +726,9 @@ pub fn activity_hot_candidate_publish(app:AppHandle,window:WebviewWindow,windows
                 {
                     let host=app.state::<crate::signed_bundled_main_factory::Host>();
                     let automatic=old_session.automatic_pulse();
+                    pulse_owner_trace("candidate-publish-request");
                     let proof=app.state::<crate::signed_bundled_tool::Authority>().commit(&host,&document_token,&ticket,old_session,slot.get(&label).expect("validated candidate"),&workspace)?;
+                    pulse_owner_trace("candidate-selector-published");
                     slot.get_mut(&old.session_id).expect("validated original owner").retire_exact(&ticket);
                     let candidate=slot.get_mut(&label).expect("validated candidate");
                     assert!(candidate.publish_signed_bundled_candidate(&proof));
@@ -850,6 +874,7 @@ pub async fn activity_window_ready(window: WebviewWindow, windows: State<'_, Act
     if !session.start_result(true) {
         return Err("Repeated dedicated window ready signal".into());
     }
+    if session.automatic_pulse().is_some(){pulse_owner_trace("automatic-owner-ready");}
     #[cfg(all(windows,feature="top-ci",feature="preview-updater"))]
     if let Some((version,digest))=proof_identity{println!("DKDS_SIGNED_PULSE_CHILD_READY {} {}",version.as_str().unwrap_or(""),digest.as_str().unwrap_or(""));}
     Ok(session.observation_identity().is_some())
@@ -860,7 +885,9 @@ pub async fn activity_window_failed(window: WebviewWindow, windows: State<'_, Ac
     local_child(&window)?;
     let mut slot = windows.lock()?;
     let session=child_session(window.label(), &mut slot)?;
+    if session.automatic_pulse().is_some(){pulse_owner_trace("automatic-owner-failed");}
     if session.start_result(false)&&session.signed_bundled_candidate(){
+        pulse_owner_trace("candidate-child-failed");
         if let Some(trial)=session.candidate_trial_mut(){
             // Never report paths, plugin data, source code, or arbitrary
             // renderer exception messages. Only fixed failure classes.
