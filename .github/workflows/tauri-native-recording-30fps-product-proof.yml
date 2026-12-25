@@ -1,0 +1,45 @@
+name: Native product 30 FPS recorder startup-order proof
+on:
+  push:
+    branches: [feat/tauri-rust-desktop]
+permissions:
+  contents: read
+jobs:
+  actual-native-recording:
+    if: github.repository == 'davidkane0526/DK-Data-Studio' && github.ref == 'refs/heads/feat/tauri-rust-desktop' && github.event_name == 'push' && contains(github.event.head_commit.message, '[tauri-native-recording-30fps-product-proof]')
+    runs-on: windows-latest
+    timeout-minutes: 35
+    env:
+      DKDS_TAURI_TOP_PREVIEW: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --ignore-scripts --no-package-lock --no-audit --no-fund
+      - run: node scripts/prepare-tauri-desktop.cjs
+      - name: Prove actual owned-window product start, 30 FPS MP4, cancellation and padded geometry
+        env:
+          DKDS_NATIVE_CAPTURE_PROOF: '1'
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        shell: pwsh
+        run: |
+          $prefix='screenshot_ipc::native_recording_engine::proof::'
+          $features='top-ci,preview-updater,native-project-sharing,native-window-recording-internal'
+          $lines = @(& cargo +stable test --locked --release --manifest-path src-tauri/Cargo.toml --features $features ($prefix+'actual_product_native_recording_30fps_startup_order') -- --exact --nocapture --test-threads=1)
+          $exit=$LASTEXITCODE
+          $lines | Write-Host
+          if ($exit -ne 0) { throw 'Actual product native recording proof failed' }
+          $ratePattern = '^PRODUCT NATIVE START ORDER 30FPS PASS: id=[0-9]+ source=(640x360|995x697) encoded=(640x360|996x698) captured=[0-9]+ decoded=[0-9]+ captureMilliFps=[0-9]+ decodedMilliFps=[0-9]+ actualQpcDuration100ns=[0-9]+ noAudio=true noOverwrite=true$'
+          $rates = @($lines | Where-Object { $_ -cmatch $ratePattern })
+          $gaps = @($lines | Where-Object { $_ -cmatch '^WGC PRODUCT FIRST ACCEPTED GAP: id=[0-9]+ source=(640x360|995x697) firstGap100ns=[0-9]+$' })
+          if ($rates.Count -ne 2 -or @($rates | Where-Object { $_ -cmatch 'source=640x360 encoded=640x360' }).Count -ne 1 -or @($rates | Where-Object { $_ -cmatch 'source=995x697 encoded=996x698' }).Count -ne 1 -or $gaps.Count -lt 2) { throw 'Missing exact even / odd product evidence' }
+          if (@($lines | Where-Object { $_ -ceq 'PRODUCT NATIVE START ORDER LIFECYCLE PASS: even=true odd=true cancel=true reset-during-start=true noOverwrite=true' }).Count -ne 1) { throw 'Product lifecycle receipt missing' }
+          $rates | Add-Content -Path $env:GITHUB_STEP_SUMMARY
+          $gaps | Add-Content -Path $env:GITHUB_STEP_SUMMARY
+          foreach ($case in @('actual_product_native_recording_controller','actual_product_native_recording_geometry_preflight','actual_owned_odd_hwnd_wgc_padded_mp4')) {
+            & cargo +stable test --locked --release --manifest-path src-tauri/Cargo.toml --features $features ($prefix+$case) -- --exact --nocapture --test-threads=1
+            if ($LASTEXITCODE -ne 0) { throw "Existing native recording regression failed: $case" }
+          }

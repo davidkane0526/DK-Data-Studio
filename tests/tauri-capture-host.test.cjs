@@ -353,3 +353,13 @@ test('native recording ACL grants exactly capability probe, real popup choice an
     assert.ok(!scope.permissions.some(p=>p.startsWith('allow-capture-native-recording-')),name+' must not receive native recording rights');
   }
 });
+
+test('native recording prepares the exact private encoder before capture and rechecks owner and dimensions',()=>{
+  const worker=read('src-tauri/src/native_recording_host_worker.rs');
+  const start=worker.slice(worker.indexOf('fn start(reservation:NativeReservation,requested_name:String,fps:u32)'),worker.indexOf('fn tick(&mut self)'));
+  assert.match(start,/Owner::new\(reservation\)[\s\S]*!\[15,30\]\.contains\(&fps\)[\s\S]*target_preflight\(&owner\.target\(\)\?\)\?[\s\S]*frames::encoded_dimensions\(source_width,source_height\)\?[\s\S]*with_directory\(encoder::HandleOutput::from_directory\)[\s\S]*Encoder::new_product\(output,width,height,fps,clock\.period\(\)\)\?[\s\S]*Capture::start\(owner\.target\(\)\?\)\?/);
+  assert.match(start,/capture\.size\.Width as usize,capture\.size\.Height as usize\)\s*!=\s*\(source_width,source_height\)[\s\S]*capture\.encoded_size!=\(width,height\)[\s\S]*return Err[\s\S]*owner\.target\(\)\?;\s*owner\.get\(\)\.started\(\)\?/);
+  assert.doesNotMatch(start,/clock\.offer|\.push\(|frame\.Close|thread::sleep/,'startup must not trim or invent frames');
+  const tick=worker.slice(worker.indexOf('fn tick(&mut self)'),worker.indexOf('fn pause(&mut self)'));
+  assert.match(tick,/SystemRelativeTime\(\)[\s\S]*clock\.offer\(stamp\)\?[\s\S]*\.push\(time,data\)\?/);
+});

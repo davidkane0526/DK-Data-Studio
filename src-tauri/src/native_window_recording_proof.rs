@@ -499,6 +499,108 @@ fn actual_product_native_recording_controller(){
 }
 
 
+// Actual product worker, not the separate capture/encoder comparison actor.
+// Exercise the new start order with real native owner, handle destination,
+// exact odd/even geometry, genuine 30 FPS QPC and decoded MP4.
+#[test]
+fn actual_product_native_recording_30fps_startup_order(){
+    use super::super::{CaptureState,FolderGrant,AttestedMainWindow,NativeTarget,native_recording_directory::NativeDirectoryLease};
+    use super::{HostCommand,HostReply,HostWorker};
+    use std::sync::{Arc,mpsc::{Receiver,TryRecvError}};
+    fn paint(window:&FixtureWindow,gray:u32){
+        if let Some(surface)=window.surface.as_ref(){surface.present_odd_edges(window.hwnd,gray).unwrap();}
+        else{window.paint(gray);}
+        FixtureWindow::pump();
+    }
+    fn paint_for(window:&FixtureWindow,duration:Duration){
+        let began=Instant::now();let mut prior=u128::MAX;
+        while began.elapsed()<duration{
+            let slot=began.elapsed().as_millis()/16;
+            if slot!=prior{prior=slot;let gray=if (slot/8)%2==0{32+slot%8}else{216+slot%8};paint(window,gray as u32);}
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+    fn wait(window:&FixtureWindow,rx:Receiver<R<HostReply>>)->R<HostReply>{
+        let deadline=Instant::now()+Duration::from_secs(20);
+        loop{match rx.try_recv(){
+            Ok(result)=>return result,
+            Err(TryRecvError::Disconnected)=>panic!("product worker disconnected"),
+            Err(TryRecvError::Empty)=>{}
+        }
+        assert!(Instant::now()<deadline,"product worker timed out");
+        paint_for(window,Duration::from_millis(20));}
+    }
+    let root=require_hosted_fixture();let output=tempfile::tempdir_in(root).unwrap();
+    let instance=HINSTANCE(unsafe{GetModuleHandleW(windows::core::PCWSTR::null())}.unwrap().0);
+    let class=WNDCLASSW{lpfnWndProc:Some(fixture_proc),hInstance:instance,lpszClassName:w!("DKDS.NativeRecording.Proof"),..Default::default()};
+    assert_ne!(unsafe{RegisterClassW(&class)},0);
+    let capture=CaptureState::default();let folder="d".repeat(32);
+    capture.install_folder(FolderGrant{id:folder.clone(),path:output.path().to_owned(),page:0,
+        native:Some(Arc::new(NativeDirectoryLease::open(output.path(),0).unwrap()))}).unwrap();
+    let worker=HostWorker::spawn().unwrap();let mut committed:Vec<(PathBuf,Vec<u8>)>=Vec::new();
+    let observe=|target:&FixtureWindow|NativeTarget::OwnMain(AttestedMainWindow::observe(target.hwnd.0 as usize).unwrap());
+    for (sw,sh,ew,eh,name) in [(640usize,360usize,640usize,360usize,"synthetic-even.mp4"),(995,697,996,698,"synthetic-odd.mp4")]{
+        let target=FixtureWindow::create(instance,&w!("DKDS product startup fixture"),0,0,sw as i32,sh as i32).unwrap();
+        paint(&target,32);thread::sleep(Duration::from_millis(200));
+        // Same worker's real metadata-only preflight as the menu route.
+        match wait(&target,worker.request(HostCommand::Preflight(observe(&target))).unwrap()).unwrap(){
+            HostReply::Preflight{width,height,supported}=>{assert_eq!((width,height,supported),(sw,sh,true));},
+            other=>panic!("unexpected product preflight: {other:?}")
+        }
+        let reservation=capture.reserve_selected_native(0,&folder,observe(&target)).unwrap();let id=reservation.session_id();
+        let started=wait(&target,worker.request(HostCommand::start(reservation,name.into(),30)).unwrap()).unwrap();
+        let HostReply::Started(stats)=started else{panic!("product recording did not start")};
+        assert_eq!((stats.id,stats.source_width,stats.source_height,stats.width,stats.height),(id,sw,sh,ew,eh));
+        // Animate actual source only while recording. No synthetic encoded
+        // slots or QPC changes.
+        paint_for(&target,Duration::from_secs(5));
+        let finished=wait(&target,worker.request(HostCommand::Stop(id)).unwrap()).unwrap();
+        let HostReply::Finished(stats,published,written)=finished else{panic!("product recording did not finish")};
+        assert_eq!(stats.id,id);assert_eq!(stats.accepted,written);
+        assert_eq!((stats.source_width,stats.source_height,stats.width,stats.height),(sw,sh,ew,eh));
+        assert!(published.cleanup_error.is_none());let path=published.path.unwrap();
+        assert!(capture.native.idle());assert!(stats.accepted>=130&&stats.last_qpc>=40_000_000);
+        let bytes=fs::read(&path).unwrap();assert!(bytes.len()>1024&&bytes.get(4..8)==Some(b"ftyp".as_slice()));
+        for (file,original) in &committed{assert_eq!(fs::read(file).unwrap(),*original);assert_ne!(file,&path);}
+        committed.push((path.clone(),bytes));assert_eq!(fs::read_dir(output.path()).unwrap().count(),committed.len());
+        // Decode actual saved samples with exact stride-aware dimensions.
+        let apartment=Apartment::start().unwrap();let mf=encoder::Mf::start().unwrap();
+        let points=if sw%2==0{vec![(sw/2,sh/2)]}
+            else{vec![(sw/2,sh/2),(sw/2,sh-1),(sw/2,eh-1),(sw-1,sh/2),(ew-1,sh/2)]};
+        let(decoded,ranges,last)=encoder::decode_luma_samples(&path,ew,eh,&points).unwrap();
+        drop(mf);drop(apartment);
+        assert_eq!(decoded,written);assert!(ranges[0].0<65&&ranges[0].1>180&&last>=40_000_000);
+        if sw%2!=0{for range in &ranges[1..3]{assert!(range.0>105&&range.1<205);}
+            for range in &ranges[3..]{assert!(range.0>115&&range.1<220);}}
+        let capture_rate=(i64::from(written)-1)*frames::TICKS_PER_SECOND*1000/stats.last_qpc;
+        let decoded_rate=(i64::from(decoded)-1)*frames::TICKS_PER_SECOND*1000/last;
+        assert!(capture_rate>=27_000&&decoded_rate>=27_000,"product authentic 30 FPS below established threshold: {capture_rate}/{decoded_rate}");
+        println!("PRODUCT NATIVE START ORDER 30FPS PASS: id={id} source={sw}x{sh} encoded={ew}x{eh} captured={written} decoded={decoded} captureMilliFps={capture_rate} decodedMilliFps={decoded_rate} actualQpcDuration100ns={} noAudio=true noOverwrite=true",stats.last_qpc);
+        // Cancel a second real private writer without touching either saved file.
+        let reservation=capture.reserve_selected_native(0,&folder,observe(&target)).unwrap();let cancel=reservation.session_id();
+        assert!(matches!(wait(&target,worker.request(HostCommand::start(reservation,"synthetic-cancel.mp4".into(),30)).unwrap()).unwrap(),HostReply::Started(_)));
+        paint_for(&target,Duration::from_millis(300));
+        assert!(matches!(wait(&target,worker.request(HostCommand::Cancel(cancel)).unwrap()).unwrap(),HostReply::Cancelled(id) if id==cancel));
+        assert!(capture.native.idle());assert_eq!(fs::read_dir(output.path()).unwrap().count(),committed.len());
+        for (file,original) in &committed{assert_eq!(fs::read(file).unwrap(),*original);}
+        // Reset an exact reservation during startup. The worker either
+        // rejects the start or observes revoked authority and cleans up.
+        if sw%2!=0{
+            let reservation=capture.reserve_selected_native(0,&folder,observe(&target)).unwrap();
+            let pending=worker.request(HostCommand::start(reservation,"synthetic-revoked.mp4".into(),30)).unwrap();
+            capture.reset();
+            let _=wait(&target,pending);
+            let deadline=Instant::now()+Duration::from_secs(20);
+            while !capture.native.idle(){assert!(Instant::now()<deadline);paint_for(&target,Duration::from_millis(20));}
+            assert_eq!(fs::read_dir(output.path()).unwrap().count(),committed.len());
+            for (file,original) in &committed{assert_eq!(fs::read(file).unwrap(),*original);}
+        }
+    }
+    assert!(matches!(worker.request(HostCommand::Shutdown).unwrap().recv_timeout(Duration::from_secs(20)).unwrap().unwrap(),HostReply::Shutdown));
+    worker.join_after_shutdown().unwrap();
+    println!("PRODUCT NATIVE START ORDER LIFECYCLE PASS: even=true odd=true cancel=true reset-during-start=true noOverwrite=true");
+}
+
 // Decode exactly the actual UI smoke's completed MP4. The runner supplies
 // only a validated scratch-root basename and returned video filename, not
 // an arbitrary absolute output path. Existing coverage remains independent.

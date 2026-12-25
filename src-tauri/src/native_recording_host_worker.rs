@@ -83,12 +83,23 @@ impl Session{
         if ![15,30].contains(&fps){return Err("原生录屏仅支持已验证的 15/30 FPS。".into());}
         let name=encoder::unique_output_name(&requested_name)?;
         let clock=frames::FrameClock::new(fps)?;
-        let capture=Capture::start(owner.target()?)?;
-        let source_width=capture.size.Width as usize;let source_height=capture.size.Height as usize;
-        let (width,height)=capture.encoded_size;
+        // Probe the exact live owned WGC item without starting capture.
+        // Cold MF initialization can take hundreds of milliseconds; starting
+        // WGC first queued a stale frame before the user-visible recording.
+        let(source_width,source_height,_)=target_preflight(&owner.target()?)?;
+        let(width,height)=frames::encoded_dimensions(source_width,source_height)?;
         let output=owner.get().with_directory(encoder::HandleOutput::from_directory)?;
-        // Long COM initialization outside directory/lifecycle locks.
+        // Prepare private encoder before WGC; long COM initialization still
+        // runs outside directory/lifecycle locks.
         let writer=encoder::Encoder::new_product(output,width,height,fps,clock.period())?;
+        // The reservation may have been revoked or resized during setup.
+        // Re-obtain the exact owned item, never reinterpret encoder geometry.
+        // Early return drops capture and private writer before Owner ACK.
+        let capture=Capture::start(owner.target()?)?;
+        if (capture.size.Width as usize,capture.size.Height as usize)!=(source_width,source_height)||
+           capture.encoded_size!=(width,height){
+            return Err("录屏窗口尺寸在启动时已变化，请重试。".into());
+        }
         owner.target()?;
         owner.get().started()?;
         let id=owner.get().session_id();
@@ -113,6 +124,10 @@ impl Session{
             self.owner.target()?;
             if let Some(time)=self.clock.offer(stamp)?{
                 self.writer.as_mut().ok_or("recording writer missing")?.push(time,data)?;
+                #[cfg(test)]
+                if self.stats.accepted==1{
+                    println!("WGC PRODUCT FIRST ACCEPTED GAP: id={} source={}x{} firstGap100ns={time}",self.stats.id,self.stats.source_width,self.stats.source_height);
+                }
                 self.stats.accepted=self.stats.accepted.checked_add(1).ok_or("frame count overflow")?;
                 self.stats.last_qpc=time;
             }
