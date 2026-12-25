@@ -1,8 +1,8 @@
 {
   "schema": 1,
   "repository": "davidkane0526/DK-Data-Studio",
-  "commit": "2459dff41507832d8c88d2d2bd58deac438829e6",
-  "tree": "efcabd3267915d6fea528704845dccfb08889766",
+  "commit": "c584467bb6dc54cacb20d51c5a70481ab7f90366",
+  "tree": "a044c331fe314f48fb5186a2640d72f1f0ee0791",
   "coreCargoLockBlob": "ec5862119451078bdb67af671455ca3e1117e1e3",
   "standaloneCargoLockBlob": "24647417cc2729de42524f327454bf8db93594f1",
   "features": "electron-native-host",

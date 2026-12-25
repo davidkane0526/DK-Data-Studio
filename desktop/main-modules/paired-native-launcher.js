@@ -9,6 +9,8 @@ const {spawn,execFile}=require('node:child_process');
 const {verifyPinnedSignature}=require('./paired-native-signature');
 const {create:lifeCreate}=require('./paired-helper-lifecycle');
 const {open:openSession}=require('./paired-native-session');
+const {forProfile}=require('./paired-native-product');
+const NATIVE_PRODUCT=forProfile(require('../../src/core/host/product-profile'));
 const MAX_BINARY=512*1024*1024;
 function canonical(file){return fs.realpathSync.native(file);}
 function ordinary(file,wantDirectory){
@@ -16,11 +18,11 @@ function ordinary(file,wantDirectory){
 }
 function exactPackage(app){
  try{
-  if(process.platform!=='win32'||!app.isPackaged)return null;
+  if(process.platform!=='win32'||!app.isPackaged||!NATIVE_PRODUCT||app.getName()!==NATIVE_PRODUCT.name)return null;
   const rawResources=process.resourcesPath,rawExe=process.execPath;
   if(!path.isAbsolute(rawResources)||!path.isAbsolute(rawExe)||!ordinary(rawResources,true)||!ordinary(rawExe,false))return null;
   const resources=canonical(rawResources),exe=canonical(rawExe),install=path.dirname(exe);
-  if(path.basename(exe)!=='DK Data Studio.exe'||path.dirname(resources)!==install||path.basename(resources)!=='resources')return null;
+  if(path.basename(exe)!==NATIVE_PRODUCT.parentExe||path.dirname(resources)!==install||path.basename(resources)!=='resources')return null;
   const native=path.join(resources,'dkds-native'),helper=path.join(native,'dkds-paired-project-host.exe'),asar=path.join(resources,'app.asar');
   if(!ordinary(native,true)||!ordinary(helper,false)||!ordinary(asar,false)||canonical(native)!==native||canonical(helper)!==helper||canonical(asar)!==asar||canonical(app.getAppPath())!==asar)return null;
   const stat=fs.statSync(helper);if(stat.size<=0||stat.size>MAX_BINARY)return null;
