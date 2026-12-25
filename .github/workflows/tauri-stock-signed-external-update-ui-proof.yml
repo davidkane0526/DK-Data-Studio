@@ -1,0 +1,43 @@
+name: Actual stock external signed DKTS update proof
+on:
+  push:
+    branches: [feat/tauri-stock-signed-external-update-ui-proof]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  stock:
+    if: github.ref == 'refs/heads/feat/tauri-stock-signed-external-update-ui-proof'
+    runs-on: windows-latest
+    timeout-minutes: 40
+    env:
+      DKDS_TAURI_TOP_PREVIEW: '1'
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify exact initial and revised selection proof semantics
+        run: node --test tests/stock-signed-external-update.test.cjs
+      - name: Compile actual stock native app (no test feature or signing)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or (Test-Path -LiteralPath 'C:\S4200')) { throw 'Disposable hosted Windows only.' }
+          npm install --ignore-scripts --no-package-lock --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { throw 'Dependencies failed.' }
+          node scripts/prepare-tauri-desktop.cjs
+          if ($LASTEXITCODE -ne 0) { throw 'Renderer stage failed.' }
+          rustup toolchain install stable --profile minimal
+          if ($LASTEXITCODE -ne 0) { throw 'Rust setup failed.' }
+          $features = 'custom-protocol,experimental-top,preview-updater,native-project-sharing,native-window-recording-internal,paired-peer'
+          cargo +stable build --locked --release --manifest-path src-tauri/Cargo.toml --features $features
+          if ($LASTEXITCODE -ne 0) { throw 'Stock release executable build failed.' }
+      - name: Real signed external update cancel then approve and restart proof
+        shell: pwsh
+        run: |
+          node scripts/prove-stock-signed-external-update.cjs
+          if ($LASTEXITCODE -ne 0) { throw 'Stock signed external DKTS update proof failed.' }

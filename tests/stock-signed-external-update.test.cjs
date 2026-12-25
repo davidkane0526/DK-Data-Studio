@@ -1,0 +1,61 @@
+'use strict';
+const assert=require('node:assert/strict'),{test}=require('node:test'),vm=require('node:vm'),fs=require('node:fs'),path=require('node:path'),{createHash}=require('node:crypto');
+const source=fs.readFileSync(path.join(__dirname,'../scripts/prove-stock-signed-external-update.cjs'),'utf8');
+const ui=fs.readFileSync(path.join(__dirname,'fixtures/stock-signed-external-update/native-ui.ps1'),'utf8');
+const consent=fs.readFileSync(path.join(__dirname,'fixtures/stock-signed-external-update/native-consent.ps1'),'utf8');
+test('both public signed catalogs are pinned, actual .272 local ZIP only and no arbitrary update bytes',()=>{
+ assert.match(source,/await pinned\(CHANNEL\+'latest-recovery.json',536,DESC\)/);
+ assert.match(source,/await pinned\(OLD_RELEASE\+'latest-recovery.json',16384,OLD_DESC,false\)/);
+ assert.match(source,/await pinned\(OLD_RELEASE\+'latest-recovery.json.sig',5500,OLD_SIG,false\)/);
+ assert.match(source,/--baseline-signature',keyFile,oldIndexFile,oldSigFile/);
+ assert.match(source,/await pinned\(OLD_RELEASE\+OLD_FILE,OLD_BYTES,OLD_SHA\)/);
+ assert.match(source,/PickHotZip',\['-Profile',publicSigned.oldFile\]/);
+ assert.equal((source.match(/native\(input,'PickHotZip'/g)||[]).length,1);
+});
+test('exact old card native physical update and parented complete version digest consent',()=>{
+ assert.match(ui,/Only exact old running version/);
+ assert.match(ui,/StockNodes \$card.Root \$false 180[\s\S]*IsEnabled[\s\S]*-ceq '检查更新'/);
+ assert.match(ui,/StockClick \{ \$button=StockUpdateAction/);
+ assert.match(consent,/\$title='更新 DKTS 插件'/);
+ assert.match(consent,/\$wantedMessage='从 v0.8.272 更新到 v0.8.273，重启后生效。当前插件及工程数据不变。'/);
+ assert.match(consent,/\$wantedId='com.dkts.keithley-4200'/);
+ assert.match(consent,/\$wantedDigest='22658473655f982d992849fb65e6cfbd86a6c5c2889f7953e46dc91234d363f3'/);
+ assert.match(consent,/OwnedConfirmRoots\(\[uint32\]\$OwnerPid,\$title,\$root\)/);
+ assert.match(consent,/\$warningCount -ge 1 -and \$currentCount -ge 1 -and \$digestCount -ge 1 -and \$yes.Count -eq 1 -and \$no.Count -eq 1/);
+ assert.match(consent,/\$hit=if\(\$Action -ceq 'StockCancelUpdate'\)\{\$cancelRect\}else\{\$rect\}/);
+ assert.match(consent,/ClickOwnedConfirm\(\$root,\$dialog,\[uint32\]\$OwnerPid,\$title,\$hit.Left/);
+ assert.match(consent,/Unexpected second signed approval window/);
+ assert.doesNotMatch(consent,/InvokePattern|Runtime\.evaluate|SendKeys/);
+ assert.match(ui,/请重启 DKTS，v0.8.273 将在重启后启用。/);
+ assert.match(ui,/StockClick \{StockUpdateAckButton\}/);
+});
+test('exact ordered actual old/cancel/new consent, new selection only activates after clean restart',()=>{
+ const main=source.slice(source.indexOf('(async()=>{'));
+ const sequence=["selected(installed,'old')","native(input,'StockCheckUpdate')","native(input,'StockCancelUpdate')","selected(installed,'cancelled')","native(input,'StockCheckUpdate')","native(input,'StockApproveUpdate')","native(input,'StockAcknowledgeUpdate')","selected(installed,'pending')","native(input,'StockInspectSuperCard')","native(input,'StockInspectWorkspace')","saveAndStop(input,'before-restart')","selected(installed,'after-close')","expectedVersion=VERSION;start()","native(input,'StockInspectOffline')","native(input,'StockInspectSuperCard')","native(input,'StockInspectResource')","selected(installed,'after-restart')","saveAndStop(input,'after-restart')","selected(installed,'final-close')"];
+ let i=-1;for(const step of sequence){i=main.indexOf(step,i+1);assert(i>=0,step);}
+ assert.equal((main.match(/native\(input,'StockCheckUpdate'\)/g)||[]).length,2);
+ assert.equal((main.match(/native\(input,'StockApproveUpdate'\)/g)||[]).length,1);
+ assert.doesNotMatch(main,/stopDiscardFixture|StockCloseWindow|不保存退出/);
+ assert.match(main,/savedProjectBytes\(firstSaved.target\)\.equals\(firstSaved.bytes\)/);
+});
+test('native selection strict original before cancel, exact signed trial and keep receipt thereafter',()=>{
+ const start=source.indexOf('function selected(dir,phase){'),end=source.indexOf('let publicSigned=',start);
+ assert(start>=0&&end>start);
+ const old=Buffer.from('old synthetic bytes'),next=Buffer.from('new synthetic bytes'),hash=x=>createHash('sha256').update(x).digest('hex');
+ const OLD_SHA=hash(old),SHA=hash(next),ID='com.dkts.keithley-4200',dir=path.resolve('stock-synthetic'),parent=path.join(dir,'plugin-installed',ID),rev=path.join(parent,'.revisions'),selection=path.join(parent,'.next-start'),receipt=path.join(parent,'.official-external-v1.json'),oldFile=path.join(parent,OLD_SHA+'.dkplugin'),nextFile=path.join(rev,SHA+'.dkplugin');
+ const publicSigned={descriptor:Buffer.from('fixture catalog'),sig:Buffer.from('fixture signature\n')};
+ const nodes=new Map([dir,path.join(dir,'plugin-installed'),parent].map(p=>[p,{folder:true}]));
+ nodes.set(oldFile,{bytes:old});
+ const get=p=>{if(!nodes.has(p))throw Object.assign(Error('not found'),{code:'ENOENT'});return nodes.get(p)};
+ const fs={lstatSync:p=>{let n=get(p);return {isSymbolicLink:()=>!!n.link,isFile:()=>!n.folder,isDirectory:()=>!!n.folder,size:n.bytes?.length||0}},realpathSync:{native:p=>get(p).alias||p},readFileSync:(p,enc)=>enc?get(p).bytes.toString(enc):get(p).bytes,readdirSync:p=>[...nodes.keys()].filter(x=>path.dirname(x)===p).map(x=>path.basename(x))};
+ const verify=vm.runInNewContext(source.slice(start,end)+';selected',{assert,path,process,Buffer,fs,sha:hash,OLD_SHA,SHA,OLD_BYTES:old.length,BYTES:next.length,ID,publicSigned,console:{log(){}}});
+ verify(dir,'old');verify(dir,'cancelled');
+ const row={schema:1,previousDigest:OLD_SHA,selectedDigest:SHA,index:publicSigned.descriptor.toString('base64'),signature:publicSigned.sig.toString().trim(),trial:true};
+ const setReceipt=()=>nodes.set(receipt,{bytes:Buffer.from(JSON.stringify(row))});
+ nodes.set(selection,{bytes:Buffer.from(SHA)});nodes.set(rev,{folder:true});nodes.set(nextFile,{bytes:next});setReceipt();
+ assert.throws(()=>verify(dir,'cancelled'),/Unapproved/);verify(dir,'pending');verify(dir,'after-close');
+ assert.throws(()=>verify(dir,'after-restart'));row.trial=false;setReceipt();verify(dir,'after-restart');verify(dir,'final-close');
+ row.signature='wrong';setReceipt();assert.throws(()=>verify(dir,'after-restart'));row.signature=publicSigned.sig.toString().trim();setReceipt();
+ nodes.get(oldFile).bytes=Buffer.alloc(old.length);assert.throws(()=>verify(dir,'after-restart'));nodes.get(oldFile).bytes=old;
+ nodes.get(nextFile).link=true;assert.throws(()=>verify(dir,'final-close'),/ordinary/);
+});
