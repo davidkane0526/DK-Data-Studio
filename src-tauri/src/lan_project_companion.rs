@@ -19,6 +19,7 @@ const ROW_CAP: usize = 96 * 1024;
 pub(crate) enum ViewerAudience {
     Browser,
     Companion,
+    PairedCompanion,
 }
 
 #[derive(Default)]
@@ -36,7 +37,7 @@ impl ViewerSlot {
         audience: ViewerAudience,
     ) -> Option<watch::Receiver<bool>> {
         self.clear();
-        if audience == ViewerAudience::Companion {
+        if matches!(audience, ViewerAudience::Companion | ViewerAudience::PairedCompanion) {
             let (retire, state) = watch::channel(false);
             self.0 = Some((grant, audience, Some(retire)));
             Some(state)
@@ -417,6 +418,13 @@ mod tests {
         assert!(*retired.wait_for(|v| *v).await.unwrap());
         assert!(!slot.matches(g, ViewerAudience::Companion));
         assert!(slot.matches([8; 24], ViewerAudience::Browser));
+        let paired=slot.install([9;24],ViewerAudience::PairedCompanion).unwrap();
+        assert!(slot.matches([9;24],ViewerAudience::PairedCompanion));
+        assert!(!slot.matches([9;24],ViewerAudience::Companion));
+        assert!(!slot.matches([9;24],ViewerAudience::Browser));
+        slot.clear();
+        assert!(*paired.borrow());
+        assert!(slot.hot_update_idle());
     }
     #[tokio::test]
     async fn exact_localhost_address_generation_change_and_source_drop_revoke() {

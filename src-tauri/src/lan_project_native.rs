@@ -1058,6 +1058,7 @@ pub(crate) async fn open_view(
         pairing_current,
         whole_project,
         ViewerAudience::Browser,
+        None,
     )
     .await?
     .map(|(viewer, _, _)| viewer_provider(viewer)))
@@ -1078,6 +1079,7 @@ async fn open_native_view(
     pairing_current: impl Fn() -> bool + Send + Sync,
     whole_project: bool,
     audience: ViewerAudience,
+    paired_prompt: Option<crate::confirm::Prompt>,
 ) -> Result<
     Option<(
         Arc<NativeViewer>,
@@ -1088,6 +1090,9 @@ async fn open_native_view(
 > {
     if window.label() != "main" {
         return Err("请在主窗口确认当前工程共享。".into());
+    }
+    if (audience == ViewerAudience::PairedCompanion) != paired_prompt.is_some() {
+        return Err("共享范围与确认不匹配。".into());
     }
 
     if !mirror_selected() || (whole_project && !project_wide_selected()) {
@@ -1153,7 +1158,8 @@ async fn open_native_view(
     };
         (message, "共享当前工程")
     };
-    if !crate::confirm::ask(window, crate::confirm::Prompt::new(title, message, "共享")).await? {
+    let prompt = paired_prompt.unwrap_or_else(|| crate::confirm::Prompt::new(title, message, "共享"));
+    if !crate::confirm::ask(window, prompt).await? {
         return Ok(None);
     }
     if !observe(window, &state)
@@ -1216,6 +1222,7 @@ pub(crate) struct CompanionProjectView {
     lease: ProjectReadLease,
     state: Shared,
     grant: [u8; 24],
+    audience: ViewerAudience,
     expiry: tokio::time::Instant,
 }
 impl CompanionProjectView {
@@ -1226,7 +1233,7 @@ impl CompanionProjectView {
         &self.lease
     }
     pub(crate) fn stop(&self) {
-        stop_exact(&self.state, self.grant, ViewerAudience::Companion);
+        stop_exact(&self.state, self.grant, self.audience);
     }
 }
 impl Drop for CompanionProjectView {
@@ -1251,6 +1258,7 @@ pub(crate) async fn open_companion_view(
         || witness.current(),
         true,
         ViewerAudience::Companion,
+        None,
     )
     .await?
     else {
@@ -1281,6 +1289,7 @@ pub(crate) async fn open_companion_view(
         lease: ProjectReadLease::from_native(provider, retired.clone()).with_attestation(exact),
         state,
         grant,
+        audience: ViewerAudience::Companion,
         expiry,
     };
     if !witness.current() || !guard.lease().current() {
@@ -1314,6 +1323,71 @@ pub(crate) async fn open_companion_view(
         if let Some(owner) = weak.upgrade() {
             owner.invalidate();
         }
+    });
+    Ok(Some(guard))
+}
+
+
+// Separate native selected-peer project consent. Only a reserved exact private
+// endpoint and a live local paired-card generation call this; no renderer
+// supplies the prompt, peer fingerprint, authority flag, or project scope.
+#[cfg(feature = "paired-peer")]
+pub(crate) async fn open_paired_companion_view(
+    app: &AppHandle,
+    window: &WebviewWindow,
+    current: Arc<dyn Fn() -> bool + Send + Sync>,
+    prompt: crate::confirm::Prompt,
+) -> Result<Option<CompanionProjectView>, String> {
+    let keep = current.clone();
+    let Some((viewer, Some(mut retired), approved_at)) = open_native_view(
+        app, window, move || keep(), true, ViewerAudience::PairedCompanion, Some(prompt),
+    ).await? else { return Ok(None) };
+    let state=viewer.state.clone();
+    let grant=viewer.grant;
+    let mut provider=viewer_provider(viewer.clone());
+    let owner_live=provider.live;
+    let source=current.clone();
+    provider.live=Arc::new(move || source() && owner_live());
+    let expiry=tokio::time::Instant::from_std(approved_at + VIEW_LIFETIME);
+    let exact_viewer=viewer.clone();
+    let route=current.clone();
+    let exact=Arc::new(move || {
+        let native=exact_viewer.clone();
+        let route=route.clone();
+        Box::pin(async move {
+            if !route() { native.invalidate(); return false }
+            let matched=read_attested_scope(&native.window,&native.state,Duration::from_millis(350)).await
+                .is_ok_and(|(doc,scope)| doc==native.doc && scope==native.scope);
+            if !matched || !route() { native.invalidate(); return false }
+            native.leased()
+        }) as std::pin::Pin<Box<dyn std::future::Future<Output=bool> + Send>>
+    });
+    let guard=CompanionProjectView {
+        lease:ProjectReadLease::from_native(provider,retired.clone()).with_attestation(exact),
+        state,grant,audience:ViewerAudience::PairedCompanion,expiry
+    };
+    if !current() || !guard.lease().current() {
+        guard.stop();
+        return Err("配对或当前工程已变更。".into());
+    }
+    let weak=Arc::downgrade(&viewer);
+    tauri::async_runtime::spawn(async move {
+        let mut probe=tokio::time::interval(Duration::from_millis(500));
+        probe.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        loop {
+            tokio::select! {biased;
+                _=retired.wait_for(|flag|*flag)=>return,
+                _=tokio::time::sleep_until(expiry)=>break,
+                _=probe.tick()=>{},
+            }
+            let Some(owner)=weak.upgrade() else { return };
+            if !current() || !read_attested_scope(&owner.window,&owner.state,Duration::from_millis(350)).await
+                 .is_ok_and(|(doc,scope)|doc==owner.doc && scope==owner.scope) || !current() || !owner.leased() {
+                owner.invalidate();
+                return;
+            }
+        }
+        if let Some(owner)=weak.upgrade() { owner.invalidate(); }
     });
     Ok(Some(guard))
 }

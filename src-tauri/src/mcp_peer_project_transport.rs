@@ -162,6 +162,202 @@ pub(crate) async fn read_one(
     Ok(data)
 }
 
+
+// Owned endpoint lifecycle. Reserve an exact local address first, but do not
+// listen until a distinct native project consent has returned a current
+// attested lease. This actor is not wired to any IPC or startup path.
+type Current = Arc<dyn Fn() -> bool + Send + Sync>;
+const SESSIONS: usize = 4;
+struct BoundProject {
+    socket: TcpSocket,
+    scope: Scope,
+    addr: SocketAddrV4,
+    peer: Arc<ProjectPeer>,
+    live: Current,
+    running: Arc<std::sync::atomic::AtomicBool>,
+    #[cfg(windows)]
+    native: Option<crate::lan_project_native::CompanionProjectView>,
+}
+impl BoundProject {
+    fn reserve(scope: Scope, port: u16, peer: Arc<ProjectPeer>, current: Current) -> Result<Self> {
+        use std::sync::atomic::{AtomicBool,Ordering};
+        if !current() || !scope.current() || !scope.allows_port(port) { return Err(reject().into()) }
+        let socket=TcpSocket::new_v4()?;
+        #[cfg(windows)]
+        {
+            use std::os::windows::io::AsRawSocket;
+            use windows_sys::Win32::Networking::WinSock::{setsockopt,SOCKET_ERROR,SOL_SOCKET,SO_EXCLUSIVEADDRUSE};
+            let yes:i32=1;
+            if unsafe { setsockopt(socket.as_raw_socket() as _,SOL_SOCKET,SO_EXCLUSIVEADDRUSE,
+                (&yes as *const i32).cast(),std::mem::size_of::<i32>() as i32) }==SOCKET_ERROR {
+                return Err(std::io::Error::last_os_error().into());
+            }
+        }
+        socket.bind(SocketAddrV4::new(scope.ip(),port).into())?;
+        let SocketAddr::V4(addr)=socket.local_addr()? else { return Err(reject().into()) };
+        if addr.ip()!=&scope.ip() || addr.port()==0 || (port!=0 && port!=addr.port()) || !scope.current() {
+            return Err(reject().into());
+        }
+        let running=Arc::new(AtomicBool::new(true));
+        let gate=running.clone();
+        let live:Current=Arc::new(move || gate.load(Ordering::Acquire) && current() && scope.current());
+        Ok(Self{socket,scope,addr,peer,live,running,#[cfg(windows)] native:None})
+    }
+    fn activate(self, lease:ProjectReadLease, expiry:Instant)->Result<ProjectEndpoint>{
+        use std::sync::atomic::Ordering;
+        use tokio::sync::{watch,Semaphore};
+        if !(self.live)() || !lease.current() || Instant::now()>=expiry { return Err(reject().into()) }
+        let listener=self.socket.listen(SESSIONS as u32)?;
+        if listener.local_addr()?!=self.addr.into() || !(self.live)() || !lease.current() {
+            return Err(reject().into());
+        }
+        let addr=self.addr;
+        let scope=self.scope;
+        let peer=self.peer;
+        let live=self.live;
+        let running=self.running;
+        let actor_running=running.clone();
+        let (stop,mut stopped)=watch::channel(false);
+        #[cfg(windows)]
+        let native=self.native;
+        let task=tokio::spawn(async move {
+            // The actor owns the native project grant; returning or aborting
+            // drops it and cannot leave an active selector/lease behind.
+            #[cfg(windows)]
+            let _native=native;
+            let mut retired=lease.retired();
+            let slots=Arc::new(Semaphore::new(SESSIONS));
+            let mut jobs=tokio::task::JoinSet::new();
+            let mut tick=tokio::time::interval(Duration::from_millis(250));
+            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            while live() && lease.current() && Instant::now()<expiry {
+                tokio::select! {biased;
+                    _=stopped.wait_for(|flag|*flag)=>break,
+                    _=retired.wait_for(|flag|*flag)=>break,
+                    _=tokio::time::sleep_until(expiry)=>break,
+                    _=tick.tick()=>{},
+                    _=jobs.join_next(),if !jobs.is_empty()=>{},
+                    accepted=listener.accept()=>{
+                        let Ok((tcp,remote))=accepted else {break};
+                        if !live() || !scope.admits(addr,remote) || tcp.local_addr().ok()!=Some(addr.into()) {continue}
+                        let Ok(slot)=slots.clone().try_acquire_owned() else {continue};
+                        let (peer,lease,live)=(peer.clone(),lease.clone(),live.clone());
+                        jobs.spawn(async move{
+                            let _slot=slot;
+                            let _=serve_one(tcp,&scope,addr,&peer,&lease,||live() && Instant::now()<expiry).await;
+                        });
+                    }
+                }
+            }
+            actor_running.store(false,Ordering::Release);
+            drop(listener);
+            jobs.shutdown().await;
+        });
+        Ok(ProjectEndpoint{addr,running,stop,task:Some(task)})
+    }
+}
+
+pub(crate) struct ProjectEndpoint {
+    addr:SocketAddrV4,
+    running:Arc<std::sync::atomic::AtomicBool>,
+    stop:tokio::sync::watch::Sender<bool>,
+    task:Option<tokio::task::JoinHandle<()>>,
+}
+impl ProjectEndpoint {
+    pub(crate) fn addr(&self)->SocketAddrV4 { self.addr }
+    pub(crate) fn running(&self)->bool {
+        self.running.load(std::sync::atomic::Ordering::Acquire) && self.task.as_ref().is_some_and(|task|!task.is_finished())
+    }
+    fn stop_now(&self) {
+        self.running.store(false,std::sync::atomic::Ordering::Release);
+        self.stop.send_replace(true);
+    }
+    pub(crate) async fn stop(mut self) {
+        self.stop_now();
+        if let Some(task)=self.task.take() { let _=task.await; }
+    }
+}
+impl Drop for ProjectEndpoint {
+    fn drop(&mut self) {
+        self.stop_now();
+        if let Some(task)=self.task.take() { task.abort(); }
+    }
+}
+
+#[cfg(windows)]
+impl ProjectPeer {
+    fn share_prompt(&self, bound:SocketAddrV4)->crate::confirm::Prompt {
+        crate::confirm::Prompt::new("配对设备只读查看当前工程",
+            "向指定已配对设备共享当前工程的流程、测试类型及现有和以后提交的公开科学数值表？对方只读；公开流程、测试和表列名称也会显示。不会转发其他工程、私有列、仪器命令、设置或凭据。最长 2 小时，同一配对设备可重新连接；切换工程、配对或连接地址变化、停止共享时立即撤销。这不是 MCP 授权。","共享")
+            .row("共享端",bound.to_string())
+            .row("配对设备",self.card.stable_peer.clone())
+            .row("指纹",super::hex(self.fingerprint))
+    }
+    fn receive_prompt(&self,target:SocketAddrV4)->crate::confirm::Prompt {
+        crate::confirm::Prompt::new("连接配对设备当前工程",
+            "只读查看指定配对设备共享的当前工程；不会写入本机工程或操作仪器。请核对设备指纹及连接地址。最长 2 小时，切换当前工程、配对或地址变化时停止。","连接")
+            .row("共享端",target.to_string())
+            .row("配对设备",self.card.stable_peer.clone())
+            .row("指纹",super::hex(self.fingerprint))
+    }
+}
+
+// This adapter requires a current local paired-card/owner generation callback
+// from the existing native Host; no renderer can construct an approved flag.
+#[cfg(windows)]
+pub(crate) async fn start_native(
+    app:&tauri::AppHandle,main:&tauri::WebviewWindow,scope:Scope,port:u16,
+    peer:Arc<ProjectPeer>,current:Current,
+)->Result<Option<ProjectEndpoint>> {
+    if main.label()!="main" || !main.is_focused().map_err(|_|reject())? {return Err(reject().into())}
+    let mut bound=BoundProject::reserve(scope,port,peer,current)?;
+    let Some(native)=crate::lan_project_native::open_paired_companion_view(
+        app,main,bound.live.clone(),bound.peer.share_prompt(bound.addr),
+    ).await.map_err(|_|reject())? else {return Ok(None)};
+    let lease=native.lease().clone();
+    let expiry=native.expiry();
+    if !(bound.live)() || !lease.confirmed(expiry.min(Instant::now()+Duration::from_secs(2))).await {
+        return Err(reject().into());
+    }
+    bound.native=Some(native);
+    bound.activate(lease,expiry).map(Some)
+}
+
+#[cfg(windows)]
+pub(crate) struct ProjectReceiver {
+    scope:Scope,
+    target:SocketAddrV4,
+    peer:Arc<ProjectPeer>,
+    current:Current,
+    owner:crate::lan_project_native::ReceiverScope,
+    expiry:Instant,
+}
+#[cfg(windows)]
+impl ProjectReceiver {
+    pub(crate) async fn open(app:&tauri::AppHandle,scope:Scope,target:SocketAddrV4,
+        peer:Arc<ProjectPeer>,current:Current)->Result<Option<Self>> {
+        if !current() || !scope.current() || !scope.allows_port(target.port()) || target.port()==0 ||
+            !scope.admits(SocketAddrV4::new(scope.ip(),1),target.into()) {return Err(reject().into())}
+        let owner=crate::lan_project_native::ReceiverScope::capture(app).await.ok_or_else(reject)?;
+        if !owner.window().is_focused().map_err(|_|reject())? || !owner.current().await {return Err(reject().into())}
+        let end=Instant::now()+Duration::from_secs(60);
+        let Ok(answer)=timeout_at(end,crate::confirm::ask(owner.window(),peer.receive_prompt(target))).await else {return Ok(None)};
+        if !answer.map_err(|_|reject())? {return Ok(None)}
+        if !current() || !scope.current() ||
+            !scope.admits(SocketAddrV4::new(scope.ip(),1),target.into()) || !owner.current().await {return Err(reject().into())}
+        Ok(Some(Self{scope,target,peer,current,owner,expiry:Instant::now()+Duration::from_secs(2*60*60)}))
+    }
+    // Still private native transport. A future renderer consumer must use a
+    // typed, exact remote project/cursor model and never receive raw bytes.
+    pub(crate) async fn read(&self,query:&[u8])->Result<Vec<u8>> {
+        let live=||(self.current)() && self.scope.current() && Instant::now()<self.expiry;
+        if !live() || !self.owner.current().await {return Err(reject().into())}
+        let data=read_one(&self.scope,self.target,&self.peer,query,||live()).await?;
+        if !live() || !self.owner.current().await || !live() {return Err(reject().into())}
+        Ok(data)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -283,6 +479,28 @@ mod tests {
             assert!(task.await.unwrap().is_err());
             assert_eq!(hits.load(Ordering::SeqCst),0);
         }
+    }
+    #[tokio::test]
+    async fn exact_reserved_endpoint_opens_only_after_lease_and_closes_on_local_revocation() {
+        use std::sync::atomic::AtomicBool;
+        let a=identity("server");let b=identity("client");let ka=key();let kb=key();
+        let server=Arc::new(peer(&pair(&ka,&b,&kb),ka.clone(),b));
+        let client=peer(&pair(&kb,&a,&ka),kb,a);
+        let route=Arc::new(AtomicBool::new(true));let current=route.clone();
+        let bound=BoundProject::reserve(Scope::Loopback,0,server,Arc::new(move||current.load(Ordering::Acquire))).unwrap();
+        let addr=bound.addr;
+        assert!(tokio::time::timeout(Duration::from_secs(2),TcpStream::connect(addr)).await.unwrap().is_err());
+        let (_retire,lease,hits,_)=lease(None);
+        let endpoint=bound.activate(lease,Instant::now()+Duration::from_secs(20)).unwrap();
+        assert_eq!(endpoint.addr(),addr);assert!(endpoint.running());
+        assert!(Catalog::for_analysis(&read_one(&Scope::Loopback,addr,&client,GET,||true).await.unwrap(),"project").is_some());
+        route.store(false,Ordering::Release);
+        tokio::time::timeout(Duration::from_secs(3),async {
+            while endpoint.running(){tokio::time::sleep(Duration::from_millis(20)).await}
+        }).await.unwrap();
+        endpoint.stop().await;
+        assert!(TcpStream::connect(addr).await.is_err());
+        assert_eq!(hits.load(Ordering::SeqCst),1);
     }
     #[tokio::test]
     async fn revoke_during_read_returns_no_project_bytes() {
