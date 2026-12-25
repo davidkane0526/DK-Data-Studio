@@ -29,6 +29,8 @@ jobs:
         run: |
           node tests/test-v36880-bounded-core-task-runner.js
           node tests/test-v3701-task-progress-acquisition-order.js
+          node tests/test-catalog-list-no-payload.js
+          node tests/test-kernel-clean-lineage.js
       - name: Existing authored workbench package contract
         run: node tests/test-phase-f-workflow-package.js
   native-verified-worker-selector:

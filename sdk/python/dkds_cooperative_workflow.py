@@ -99,10 +99,9 @@ class CooperativePureTableBuilder(PluginBuilder):
         if original.count(early) != 1 or original.count(end) != 1:
             raise SpecError("Generated lifecycle seam changed")
         original = original.replace(early, early+"\n    let __dkdsHotHeld=null,__dkdsHotPending=0,__dkdsHotRetired=false,__dkdsHotResultId=null,__dkdsHotCompleted=[],__dkdsHotSequence=0,__dkdsHotResultMissing=false,__dkdsHotCandidate=null,__dkdsHotRestored=false;", 1)
-        # Native dedicated TOP does not receive Electron's remote data-source
-        # capability snapshot. Only this opt-in subtype may derive its source
-        # selector from the already-owned, canonical artifact metadata. Do not
-        # treat arbitrary analysis, transient, or other-consumer rows as input.
+        # The shared native owner source catalog supplies synchronous scoped
+        # descriptors, just like the existing main/Electron source contract.
+        # Empty is authoritative; do not reconstruct from arbitrary metadata.
         source_read = "ctx.data.sources.list()"
         if original.count(source_read) != 2:
             raise SpecError("Generated source-picker contract changed")
@@ -111,12 +110,7 @@ class CooperativePureTableBuilder(PluginBuilder):
     function __dkdsHotSourceRows(){
       const assigned=ids=>ids===undefined||(Array.isArray(ids)&&(ids.includes('*')||ids.includes(manifest.id)));
       const available=ctx.data.sources.list();
-      if(Array.isArray(available)&&available.length)return available.filter(row=>row?.kind==='data.table'&&!row.excluded&&assigned(row.assignments));
-      if(ctx.runtime?.isAuxiliaryWindow!==true)return [];
-      const metadata=ctx.data.artifacts.listMetadata({includeTransient:false})||[];
-      return metadata.filter(row=>row?.kind==='data.table'&&row.transient!==true&&row.metadata?.importedSource===true&&row.metadata?.excluded!==true&&assigned(row.metadata?.dataAssignments)).map(row=>({
-        artifactId:String(row.id||''),name:String(row.name||row.id||''),sourceName:String(row.source?.name||row.name||''),sourcePath:String(row.source?.path||''),kind:'data.table',semanticType:String(row.semanticType||'')
-      })).filter(row=>row.artifactId);
+      return Array.isArray(available)?available.filter(row=>row?.kind==='data.table'&&!row.excluded&&assigned(row.assignments)):[];
     }
 '''
         original = original.replace(early, early+read_source, 1)
