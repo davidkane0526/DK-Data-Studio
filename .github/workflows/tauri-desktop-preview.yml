@@ -1,7 +1,7 @@
 name: DKDS Tauri desktop branch preview
 on:
   push:
-    branches: [feat/tauri-rust-desktop]
+    branches: [feat/tauri-rust-desktop, feat/tauri-algorithm-hot-proof]
   workflow_dispatch:
     inputs:
       startup_order_experiment:
@@ -199,7 +199,7 @@ jobs:
   native-hot-experimental-proof:
     # Independent of ordinary startup/close smoke. Both jobs retain their
     # own strict result; a smoke failure cannot suppress this isolated proof.
-    if: github.ref == 'refs/heads/feat/tauri-rust-desktop' && github.event_name == 'push' && (contains(github.event.head_commit.message, '[tauri-plugin-hot-proof]') || contains(github.event.head_commit.message, '[tauri-top-hot-owner-proof]') || contains(github.event.head_commit.message, '[tauri-top-hot-candidate-proof]') || contains(github.event.head_commit.message, '[tauri-top-hot-registry-proof]') || contains(github.event.head_commit.message, '[tauri-cooperative-route-proof]'))
+    if: (github.ref == 'refs/heads/feat/tauri-rust-desktop' || (github.ref == 'refs/heads/feat/tauri-algorithm-hot-proof' && contains(github.event.head_commit.message, '[tauri-algorithm-hot-proof]'))) && github.event_name == 'push' && (contains(github.event.head_commit.message, '[tauri-algorithm-hot-proof]') || contains(github.event.head_commit.message, '[tauri-plugin-hot-proof]') || contains(github.event.head_commit.message, '[tauri-top-hot-owner-proof]') || contains(github.event.head_commit.message, '[tauri-top-hot-candidate-proof]') || contains(github.event.head_commit.message, '[tauri-top-hot-registry-proof]') || contains(github.event.head_commit.message, '[tauri-cooperative-route-proof]'))
     runs-on: windows-latest
     timeout-minutes: 20
     env:
@@ -227,6 +227,11 @@ jobs:
           DKDS_TOP_FOCUS_RUNNER: ${{ runner.environment }}
         if: always() && !cancelled() && steps.hot-proof-build.outcome == 'success' && contains(github.event.head_commit.message, '[tauri-plugin-hot-proof]')
         run: node scripts/prove-tauri-plugin-hot-update.cjs
+      - name: Prove opt-in algorithm owner hot update with native chooser
+        env:
+          DKDS_TOP_FOCUS_RUNNER: ${{ runner.environment }}
+        if: always() && !cancelled() && steps.hot-proof-build.outcome == 'success' && contains(github.event.head_commit.message, '[tauri-algorithm-hot-proof]')
+        run: node scripts/prove-tauri-cooperative-algorithm.cjs
       - name: Prove real SDK cooperative route with native chooser
         env:
           DKDS_TOP_FOCUS_RUNNER: ${{ runner.environment }}

@@ -298,11 +298,22 @@ async fn top_fixture_report(app: AppHandle, window: WebviewWindow, passed: bool,
             return Ok(serde_json::Value::Null);
         }
         #[cfg(all(windows,feature="top-ci"))]
-        if role=="route-install-click" && !passed
-            && std::env::var("DKDS_TOP_QA_PHASE").as_deref()==Ok("native-cooperative-route-proof")
+        if role=="algorithm-install-dom-state" && !passed
+            && std::env::var("DKDS_TOP_QA_PHASE").as_deref()==Ok("native-extension-hot-proof")
+            && std::env::var("DKDS_COOPERATIVE_ALGORITHM_PROOF").as_deref()==Ok("1")
             && std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true")
             && std::env::var("RUNNER_ENVIRONMENT").as_deref()==Ok("github-hosted") {
-            if !matches!(message.as_str(),"old:trusted-click"|"bad:trusted-click"|"good:trusted-click"|"old:other-click"|"bad:other-click"|"good:other-click"){
+            let Some((stage,state))=message.split_once(':')else{return Err("Invalid algorithm install state".into());};
+            if !matches!(stage,"old"|"bad"|"good"|"retry")||!matches!(state,"missing"|"disabled"|"offscreen"|"other-label"|"not-hit"|"ready"){return Err("Invalid algorithm install state".into());}
+            println!("DKDS_ALGORITHM_INSTALL_DOM {stage}:{state}");return Ok(serde_json::Value::Null);
+        }
+        #[cfg(all(windows,feature="top-ci"))]
+        if role=="route-install-click" && !passed
+            && (std::env::var("DKDS_TOP_QA_PHASE").as_deref()==Ok("native-cooperative-route-proof")||(std::env::var("DKDS_TOP_QA_PHASE").as_deref()==Ok("native-extension-hot-proof")&&std::env::var("DKDS_COOPERATIVE_ALGORITHM_PROOF").as_deref()==Ok("1")))
+            && std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true")
+            && std::env::var("RUNNER_ENVIRONMENT").as_deref()==Ok("github-hosted") {
+            let retry=std::env::var("DKDS_TOP_QA_PHASE").as_deref()==Ok("native-extension-hot-proof")&&std::env::var("DKDS_COOPERATIVE_ALGORITHM_PROOF").as_deref()==Ok("1")&&matches!(message.as_str(),"retry:trusted-click"|"retry:other-click");
+            if !retry&&!matches!(message.as_str(),"old:trusted-click"|"bad:trusted-click"|"good:trusted-click"|"old:other-click"|"bad:other-click"|"good:other-click"){
                 return Err("Invalid ordinary install click trace".into());
             }
             println!("DKDS_ROUTE_INSTALL_CLICK {message}");
@@ -316,7 +327,7 @@ async fn top_fixture_report(app: AppHandle, window: WebviewWindow, passed: bool,
             let row:serde_json::Value=serde_json::from_str(&message).map_err(|_|"invalid fixture geometry")?;
             let finite=|key:&str|row[key].as_f64().filter(|v|v.is_finite());
             if row.as_object().is_none_or(|obj|obj.len()!=6)
-                || !matches!(row["stage"].as_str(),Some("old"|"bad"|"good"))
+                || !(matches!(row["stage"].as_str(),Some("old"|"bad"|"good"))||(row["stage"]=="retry"&&std::env::var("DKDS_TOP_QA_PHASE").as_deref()==Ok("native-extension-hot-proof")&&std::env::var("DKDS_COOPERATIVE_ALGORITHM_PROOF").as_deref()==Ok("1")))
                 || finite("x").is_none()||finite("y").is_none()||finite("width").is_none()
                 || finite("height").is_none()||finite("scale").is_none() {return Err("invalid fixture geometry".into());}
             println!("DKDS_HOT_READY {}",row);
@@ -684,7 +695,7 @@ fn main() {
                 }
                 if phase=="native-extension-hot-proof" {
                     if webview.label()=="main" {
-                        webview.eval(include_str!("../../scripts/smoke-tauri-plugin-hot-fixture.js"))
+                        webview.eval(if std::env::var("DKDS_COOPERATIVE_ALGORITHM_PROOF").as_deref()==Ok("1"){include_str!("../../scripts/smoke-tauri-cooperative-algorithm.js")}else{include_str!("../../scripts/smoke-tauri-plugin-hot-fixture.js")})
                             .expect("launch isolated native extension hot update fixture");
                     }
                     return;
