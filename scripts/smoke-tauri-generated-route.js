@@ -14,6 +14,13 @@ async function wait(label,fn,timeout=45000){
  const deadline=Date.now()+timeout;while(Date.now()<deadline){const value=await fn();if(value)return value;await sleep(100);}
  throw Error(label+' timed out');
 }
+async function openManager(){
+  await wait('configured native plugin manager handler',()=>typeof document.getElementById('pluginManagerInstallBtn')?.onclick==='function'&&typeof window.DKDSPluginManagerUI?.open==='function');
+  window.DKDSPluginManagerUI.open();
+  await wait('configured native manager visible page',()=>{const page=document.getElementById('pluginManagerPage');return page?.isConnected&&!page.classList.contains('hidden')&&page.getClientRects().length>0;});
+  const button=document.getElementById('pluginManagerInstallBtn');
+  if(button?.isConnected){const r=button.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2;if(r.width>0&&r.height>0&&(x<0||x>=innerWidth||y<0||y>=innerHeight))button.scrollIntoView({block:'nearest',inline:'nearest'});}
+}
 async function select(stage){
  let trusted=false,lastState='';
  const exactButton=()=>document.getElementById('pluginManagerInstallBtn');
@@ -35,7 +42,10 @@ async function select(stage){
    if(!accessible(button))return {state:'wrong-name'};
    if(button.disabled)return {state:'disabled'};
    const r=button.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2;
-   if(!(r.width>20&&r.height>10&&x>0&&y>0&&x<innerWidth&&y<innerHeight))return {state:'bounds'};
+   const panel=document.getElementById('pluginManagerPage');
+   if(!panel?.isConnected||panel.classList.contains('hidden')||!panel.getClientRects().length)return {state:'manager-hidden'};
+   if(!(r.width>20&&r.height>10))return {state:'collapsed'};
+   if(!(x>0&&y>0&&x<innerWidth&&y<innerHeight))return {state:'offscreen'};
    if(!button.contains(document.elementFromPoint(x,y)))return {state:'covered'};
    return {state:'hit',geometry:{stage,x,y,width:innerWidth,height:innerHeight,scale:devicePixelRatio}};};
   const settled=(a,b)=>a&&b&&a.width===b.width&&a.height===b.height&&a.scale===b.scale&&Math.abs(a.x-b.x)<=1&&Math.abs(a.y-b.y)<=1;
@@ -65,10 +75,10 @@ try{
  if(main){
   const manager=()=>window.DKDSPlugins?.manager,state=()=>manager()?.get(id);
   const native=async()=> (await invoke('plugin_zip_list')).packages.find(row=>row.manifest.id===id);
-  await wait('main registry and Core',()=>document.readyState==='complete'&&window.DKDSPluginManagerUI&&window.DKDSTauriPluginStageHost&&manager()?.list?.().length);
+  await wait('main registry and Core',()=>document.readyState==='complete'&&window.DKDSPluginManagerUI&&window.DKDSTauriPluginStageHost&&manager()?.list?.().length&&typeof document.getElementById('pluginManagerInstallBtn')?.onclick==='function');
   if(state()||await native())throw Error('fresh isolated profile required');
   localStorage.setItem('dkds-route-qa-profile','main-only');
-  window.DKDSPluginManagerUI.open();await select('old');
+  await openManager();await select('old');
   await wait('main registration-only opener',()=>state()?.version==='1.0.0'&&state()?.registrationOnly===true&&state()?.active===true);
   if((await native())?.manifest.version!=='1.0.0'||page()||rows()?.length)throw Error('main factory executed or old package absent');
   const seed=(id,name,values)=>window.DKDSData.createTable({id,name,semanticType:'science.transport.iv',metadata:{synthetic:true,importedSource:true,dataAssignments:['*']},
@@ -83,12 +93,12 @@ try{
   if(await serialized(rawIds)!==originalRaw)throw Error('old generation modified original source rows');
   const preserved=await serialized([...rawIds,resultId]);
   if(!resultCorrect(result)||rows()?.length)throw Error('worker executed in wrong owner');
-  window.DKDSPluginManagerUI.open();await select('bad');
+  await openManager();await select('bad');
   await wait('actual generated activation failure rolled back',()=>state()?.version==='1.0.0'&&state()?.hotUpdateState==='rollback');
   if((await native())?.manifest.version!=='1.0.0'||!bridge.hasSessions()||await serialized([...rawIds,resultId])!==preserved)throw Error('failed candidate changed original owner or rows');
   const retry=await manager().applyPendingUpdate(id);
   if(retry?.hotUpdateState!=='rollback'||(await native())?.manifest.version!=='1.0.0'||await serialized([...rawIds,resultId])!==preserved)throw Error('exact retry changed old data');
-  await select('good');
+  await openManager();await select('good');
   await wait('actual route metadata and native publication',()=>state()?.version==='1.2.0'&&state()?.workspaceVersion==='1.2.0'&&state()?.registrationOnly===true&&!state()?.pendingVersion);
   if((await native())?.manifest.version!=='1.2.0'||page()||rows()?.length||localStorage.getItem('dkds-route-qa-profile')!=='main-only')throw Error('native package, main route or profile publication incorrect');
   await wait('published generated child normal close/handback',()=>!bridge.hasSessions());

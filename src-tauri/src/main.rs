@@ -315,7 +315,7 @@ async fn top_fixture_report(app: AppHandle, window: WebviewWindow, passed: bool,
             std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true") &&
             std::env::var("RUNNER_ENVIRONMENT").as_deref()==Ok("github-hosted"){
             let (stage,kind)=message.split_once(':').ok_or("Invalid generated install fixture state")?;
-            if !matches!(stage,"old"|"bad"|"good")||!matches!(kind,"missing"|"wrong-role"|"wrong-name"|"disabled"|"bounds"|"covered"|"moving"|"hit"){return Err("Invalid generated install fixture state".into());}
+            if !matches!(stage,"old"|"bad"|"good")||!matches!(kind,"missing"|"wrong-role"|"wrong-name"|"disabled"|"manager-hidden"|"collapsed"|"offscreen"|"covered"|"moving"|"hit"){return Err("Invalid generated install fixture state".into());}
             println!("DKDS_GENERATED_INSTALL_STATE {stage}:{kind}");return Ok(serde_json::Value::Null);
         }
         #[cfg(all(windows,feature="top-ci"))]
