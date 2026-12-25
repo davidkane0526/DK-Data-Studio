@@ -99,9 +99,35 @@ fn same_top_manifest(old:&Value,next:&Value)->bool{
     let (Some(b),Some(a))=(before.as_object_mut(),after.as_object_mut())else{return false};
     b.remove("version");a.remove("version");before==after
 }
-fn hot_eligible(m: &Value) -> bool {
-    // First slice only: cooperative ordinary plugin, not a task, algorithm,
-    // platform provider or SUPER workspace. Require an explicit extension type.
+// Opt-in stateless single-version provider with no additional native grants.
+fn cooperative_algorithm(m:&Value)->bool{
+    let empty=|v:&Value|v.is_null()||v.as_array().is_some_and(|a|a.is_empty());
+    let word=|v:&Value|v.as_str().is_some_and(|x|!x.is_empty()&&x.bytes().next().is_some_and(|b|b.is_ascii_alphanumeric())&&x.bytes().all(|b|b.is_ascii_alphanumeric()||matches!(b,b'.'|b'_'|b'-')));
+    let a=&m["algorithmProvides"][0];
+    m["pluginType"]=="algorithm"&&m["algorithmProvider"]==true&&
+        m["requiresCore"]==serde_json::json!(["analysis.algorithms"])&&
+        m["capabilities"]==serde_json::json!(["analysis.algorithm.cooperative-hot-update"])&&
+        m["algorithmProvides"].as_array().is_some_and(|xs|xs.len()==1)&&
+        word(&a["category"])&&word(&a["id"])&&a["title"].as_str().is_some_and(|x|!x.is_empty()&&x.trim()==x)&&a["version"]==m["version"]&&
+        m["algorithmCategories"]==serde_json::json!([a["category"]])&&
+        m["entry"].is_string()&&m["scripts"]==serde_json::json!([m["entry"]])&&
+        m["systemCritical"]!=true&&m["defaultSuper"]!=true&&
+        ["window","workspace","data","ui","platformPresentation"].iter().all(|k|m[*k].is_null())&&
+        ["tasks","styles","dependencies","pluginDependencies"].iter().all(|k|empty(&m[*k]))
+}
+fn compatible_algorithm(old:&Value,next:&Value)->bool{
+    if !cooperative_algorithm(old)||!cooperative_algorithm(next){return false;}
+    let version=|m:&Value|m["version"].as_str().and_then(|v|semver::Version::parse(v).ok());
+    let (Some(from),Some(to))=(version(old),version(next))else{return false;};
+    if !to.cmp_precedence(&from).is_gt(){return false;}
+    let mut normalized=next.clone();
+    normalized["version"]=old["version"].clone();
+    normalized["algorithmProvides"][0]["version"]=old["algorithmProvides"][0]["version"].clone();
+    normalized==*old
+}
+pub(crate) fn hot_eligible(m: &Value) -> bool {
+    if cooperative_algorithm(m){return true;}
+    // Ordinary extension/theme path remains unchanged; no task or platform provider.
     let empty = |v: &Value| v.is_null() || v.as_array().is_some_and(|a|a.is_empty());
     let theme=m["pluginType"]=="theme" && m["requiresCore"]==serde_json::json!(["ui.theme"])
         && (empty(&m["capabilities"]) || m["capabilities"]==serde_json::json!(["ui.theme"]))
@@ -299,7 +325,8 @@ impl InstalledPlugins {
         if next.summary().id!=id || next.summary().version!=version ||
             next.summary().sha256==previous_digest ||
             next.files().manifest["pluginType"]!=previous.package.manifest["pluginType"] ||
-            !hot_eligible(&next.files().manifest) {
+            !hot_eligible(&next.files().manifest) ||
+            (previous.package.manifest["pluginType"]=="algorithm"&&!compatible_algorithm(&previous.package.manifest,&next.files().manifest)) {
             return Err("已批准更新不匹配，或不支持热更新。".into());
         }
         let candidate=checked(next.summary(),next.files().clone(),builtins,
@@ -1036,6 +1063,25 @@ mod tests {
         let mut effects=new().files().manifest.clone();
         effects["requiresCore"]=serde_json::json!(["ui.theme","io"]);
         assert!(!hot_eligible(&effects));
+    }
+
+    #[test]
+    fn cooperative_algorithm_requires_exact_versioned_identity_and_no_other_effects(){
+        let old=serde_json::json!({"id":"org.example.algorithm","version":"1.0.0","pluginType":"algorithm","algorithmProvider":true,
+            "requiresCore":["analysis.algorithms"],"capabilities":["analysis.algorithm.cooperative-hot-update"],
+            "algorithmProvides":[{"category":"transform","id":"scale","version":"1.0.0","title":"Scale"}],"algorithmCategories":["transform"],
+            "entry":"plugin.js","scripts":["plugin.js"]});
+        let mut next=old.clone();next["version"]="1.1.0".into();next["algorithmProvides"][0]["version"]="1.1.0".into();
+        assert!(hot_eligible(&old)&&hot_eligible(&next)&&compatible_algorithm(&old,&next));
+        assert!(!compatible_algorithm(&old,&old));
+        assert!(!compatible_algorithm(&next,&old));
+        let mut metadata=next.clone();metadata["algorithmProvides"][0]["title"]="Other".into();
+        assert!(hot_eligible(&metadata));assert!(!compatible_algorithm(&old,&metadata));
+        for (key,value) in [("tasks",serde_json::json!([{"id":"task"}])),("window",serde_json::json!({})),("capabilities",serde_json::json!(["analysis.algorithm.cooperative-hot-update","io"])),("pluginDependencies",serde_json::json!([{"id":"other"}]))]{
+            let mut bad=next.clone();bad[key]=value;assert!(!hot_eligible(&bad));assert!(!compatible_algorithm(&old,&bad));
+        }
+        let mut bad=next.clone();bad["algorithmProvides"][0]["id"]="different".into();
+        assert!(hot_eligible(&bad));assert!(!compatible_algorithm(&old,&bad));
     }
 
     #[test]

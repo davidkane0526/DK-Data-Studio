@@ -89,6 +89,17 @@ function configure(next){deps=next;return module.exports;}
         eventEmit('plugin:activated',{id:manifest.id,manifest});eventEmit('plugin:state-changed',{id:manifest.id,reason:'activated'});
         return null;
       }
+      const algorithmOwner=require('./algorithm-hot-owner');
+      if(definition.packageSource==='external'&&algorithmOwner.requests(manifest)){
+        const scope=algorithmOwner.open(manifest);
+        require('./registry').addCleanup(manifest.id,scope.dispose);
+        const instance=await definition.activate(scope.api);
+        scope.seal(instance);
+        active.set(manifest.id,{manifest,instance:null,baseCleanupCount,algorithmOnly:true});
+        noteActivation(definition);
+        eventEmit('plugin:activated',{id:manifest.id,manifest});eventEmit('plugin:state-changed',{id:manifest.id,reason:'activated'});
+        return null;
+      }
       const api = deps.pluginApi.createApi(definition);
       window.DKDSPluginContract?.assertApi?.(api,manifest);
       // Project the already-loaded project data into the Core Entity graph before

@@ -160,6 +160,14 @@
       "path": "src/core/plugins/kernel/modules/hot-update-owner.js"
     },
     {
+      "id": "contracts/cooperative-algorithm",
+      "path": "src/core/contracts/cooperative-algorithm.js"
+    },
+    {
+      "id": "kernel/algorithm-hot-owner",
+      "path": "src/core/plugins/kernel/modules/algorithm-hot-owner.js"
+    },
+    {
       "id": "kernel/hot-update-adapter",
       "path": "src/core/plugins/kernel/modules/hot-update-adapter.js"
     },
