@@ -350,7 +350,6 @@ jobs:
     env:
       DKDS_TAURI_TOP_PREVIEW: '1'
       DKDS_BUNDLED_REAL_FEED: '1'
-      RUNNER_ENVIRONMENT: ${{ runner.environment }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -369,6 +368,8 @@ jobs:
           cargo +stable build --locked --release --manifest-path src-tauri/Cargo.toml --features custom-protocol,preview-updater,top-ci
           if ($LASTEXITCODE -ne 0) { throw 'Real public Pulse proof host build failed.' }
       - name: Prove actual fixed HTTPS signed feed and trusted native UI adoption
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
         run: |
           $app = (Resolve-Path src-tauri/target/release/dkds-tauri-desktop.exe).Path
           node scripts/prove-tauri-real-pulse-feed.cjs $app
