@@ -1,6 +1,7 @@
 'use strict';
 const {state,active}=require('./context');
 const {definitionById}=require('./bootstrap');
+const {eventEmit}=require('./events/history');
 const ownerKeys=['pluginId','ownerId','projectId','tabId','activityId','sessionId','documentGeneration','version'];
 const valid=o=>!!o&&ownerKeys.every(k=>typeof o[k]==='string'&&o[k]);
 const same=(a,b)=>valid(a)&&valid(b)&&ownerKeys.every(k=>a[k]===b[k]);
@@ -75,7 +76,7 @@ function bind(host,lockHotUpdate){
  if(host?.isAuxiliaryWindow!==false||typeof host.registerMainWorkspaceHotUpdate!=='function'||typeof host.captureMainHotUpdateTabs!=='function'||typeof host.mainHotUpdateNativeStatus!=='function'||typeof lockHotUpdate!=='function')return false;
  const inspect=id=>{const definition=definitionById(id),row=active.get(id),projection=row?.registrationOnly===true?row:null;return definition&&{definition,manifest:definition.manifest,active:!!row&&!projection,projection,super:state.superPluginId===id};};
  registry=create({inspect,captureTabs:()=>host.captureMainHotUpdateTabs(false),captureRoute:typeof host.captureMainWorkspaceRoute==='function'?descriptor=>host.captureMainWorkspaceRoute(descriptor):undefined,lock:lockHotUpdate,nativeStatus:candidate=>host.mainHotUpdateNativeStatus(candidate),
- changed:()=>require('./events/history').eventEmit('plugin:manager-changed',{})});
+ changed:()=>eventEmit('plugin:manager-changed',{})});
  host.registerMainWorkspaceHotUpdate(registry);return true;
 }
 function workspaceRoute(id){return registry?.current(id)||null;}

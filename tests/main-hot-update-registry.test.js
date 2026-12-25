@@ -36,6 +36,21 @@ test('main registration-only route stages no factory and commits only exact publ
   assert.equal(workspaceRoute(f.id).workspaceVersion,'2');assert.equal(workspaceRoute(f.id).mainVersion,'1');assert.equal(f.definition.manifest.version,'1');assert.equal(f.factoryCalls,0);assert.deepEqual(f.data1.artifacts[0].rows,[-1,2]);assert.deepEqual(f.data2.artifacts[0].rows,[3]);lifecycle.assertHotUnlocked(f.id);
  }finally{f.clean();}
 });
+test('registration-only route notifies the actual history event owner after exact stage and publish',async()=>{
+ const {eventOn}=require('../src/core/plugins/kernel/modules/events/history');
+ const f=fixture(),events=[],off=eventOn('plugin:manager-changed',payload=>events.push(payload),f.id);
+ try{
+  assert.equal((await f.registry.stage(f.candidate)).state,'ready');
+  assert.deepEqual(events,[{}]);
+  f.status({...f.candidate,state:'published',packageDigest:'b'.repeat(64)});
+  assert.equal((await f.registry.commit(f.id,'ticket')).state,'reconcile-required');
+  assert.deepEqual(events,[{}]);
+  f.status({...f.candidate,state:'published'});
+  assert.equal((await f.registry.commit(f.id,'ticket')).state,'applied');
+  assert.deepEqual(events,[{},{}]);assert.equal(f.factoryCalls,0);
+  assert.equal(f.definition.manifest.version,'1');
+ }finally{off();f.clean();}
+});
 test('all-tab revision changes defer route and exact native discard releases old registry without overwrite',async()=>{
  const f=fixture();try{
   assert.equal((await f.registry.stage(f.candidate)).state,'ready');f.tabs[1].store.revision++;
