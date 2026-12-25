@@ -365,6 +365,8 @@ pub(crate) struct ProjectReceiver {
     expiry:Instant,
     instance:tokio::sync::Mutex<Option<Instance>>,
     typed:tokio::sync::Mutex<crate::lan_project_snapshot::remote_receiver::RemoteProjectSnapshot>,
+    healthy:std::sync::atomic::AtomicBool,
+    retired:std::sync::atomic::AtomicBool,
 }
 #[cfg(windows)]
 impl ProjectReceiver {
@@ -379,7 +381,7 @@ impl ProjectReceiver {
         if !answer.map_err(|_|reject())? {return Ok(None)}
         if !current() || !scope.current() ||
             !scope.admits(SocketAddrV4::new(scope.ip(),1),target.into()) || !owner.current().await {return Err(reject().into())}
-        Ok(Some(Self{scope,target,peer,current,owner,expiry:Instant::now()+Duration::from_secs(2*60*60),instance:tokio::sync::Mutex::new(None),typed:tokio::sync::Mutex::new(Default::default())}))
+        Ok(Some(Self{scope,target,peer,current,owner,expiry:Instant::now()+Duration::from_secs(2*60*60),instance:tokio::sync::Mutex::new(None),typed:tokio::sync::Mutex::new(Default::default()),healthy:std::sync::atomic::AtomicBool::new(false),retired:std::sync::atomic::AtomicBool::new(false)}))
     }
     // Raw wire bytes stay in this module. Only the bounded typed consumer
     // below may return verified public projection objects to a future IPC.
@@ -396,11 +398,16 @@ impl ProjectReceiver {
         } else { *pinned=Some(frame.instance); }
         Ok(frame.bytes)
     }
+    pub(crate) fn connected(&self)->bool{self.healthy.load(std::sync::atomic::Ordering::Acquire)}
+    pub(crate) async fn active(&self)->bool{
+        !self.retired.load(std::sync::atomic::Ordering::Acquire) && (self.current)() && self.scope.current() &&
+        Instant::now()<self.expiry && self.owner.current().await && (self.current)()
+    }
     pub(crate) async fn select_table(&self,artifact:&str,lifetime:u64,revision:u64)->Result<()> {
         let mut state=self.typed.try_lock().map_err(|_|reject())?;
         if !(self.current)() || !self.scope.current() || Instant::now()>=self.expiry ||
             !self.owner.current().await || !(self.current)() {
-            state.clear_view();return Err(reject().into());
+            self.healthy.store(false,std::sync::atomic::Ordering::Release);state.clear_view();return Err(reject().into());
         }
         if !state.select(artifact,lifetime,revision) {return Err(reject().into())}
         Ok(())
@@ -411,15 +418,20 @@ impl ProjectReceiver {
         let query=prepared.query();
         let raw=match self.read_wire(query.as_bytes()).await {
             Ok(raw)=>raw,
-            Err(err)=>{state.clear_view();return Err(err)},
+            Err(err)=>{self.healthy.store(false,std::sync::atomic::Ordering::Release);state.clear_view();return Err(err)},
         };
-        let output=state.accept(prepared,&raw).ok_or_else(reject)?;
+        let Some(output)=state.accept(prepared,&raw) else {
+            self.healthy.store(false,std::sync::atomic::Ordering::Release);
+            self.retired.store(true,std::sync::atomic::Ordering::Release);
+            return Err(reject().into());
+        };
         // Re-observe only after parsing/validation; scope may change during
         // even a bounded decode. Never expose an obsolete typed page.
         if !(self.current)() || !self.scope.current() || Instant::now()>=self.expiry ||
             !self.owner.current().await || !(self.current)() {
-            state.clear_view();return Err(reject().into());
+            self.healthy.store(false,std::sync::atomic::Ordering::Release);state.clear_view();return Err(reject().into());
         }
+        self.healthy.store(true,std::sync::atomic::Ordering::Release);
         Ok(output)
     }
 }

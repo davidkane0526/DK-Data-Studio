@@ -28,13 +28,13 @@ jobs:
           rustup toolchain install stable --profile minimal
           # Same optional product feature combination as the existing paired
           # host proof, including all status/project/native owner regressions.
-          cargo +stable test --locked --manifest-path src-tauri/Cargo.toml --features paired-peer,preview-updater
+          cargo +stable test --locked --manifest-path src-tauri/Cargo.toml --features paired-peer,preview-updater,native-project-sharing
       - name: Require actual paired TLS actor, exact project shapes and revocation witnesses
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
-          $result = @(& cargo +stable test --locked --manifest-path src-tauri/Cargo.toml --features paired-peer,preview-updater endpoint::project::tests -- --test-threads=1)
+          $result = @(& cargo +stable test --locked --manifest-path src-tauri/Cargo.toml --features paired-peer,preview-updater,native-project-sharing endpoint::project::tests -- --test-threads=1)
           if ($LASTEXITCODE -ne 0) { throw 'Paired project TLS proof failed.' }
           $result | Write-Host
           $required = @(
@@ -49,7 +49,7 @@ jobs:
             $found = @($result | Where-Object { $_ -match ('^test .*::' + $name + ' \.\.\. ok$') })
             if ($found.Count -ne 1) { throw "Missing exact paired project proof: $name" }
           }
-          $audience = @(& cargo +stable test --locked --manifest-path src-tauri/Cargo.toml --features paired-peer,preview-updater approval_audience_never_crosses_and_old_retire_cannot_remove_replacement -- --test-threads=1)
+          $audience = @(& cargo +stable test --locked --manifest-path src-tauri/Cargo.toml --features paired-peer,preview-updater,native-project-sharing approval_audience_never_crosses_and_old_retire_cannot_remove_replacement -- --test-threads=1)
           if ($LASTEXITCODE -ne 0) { throw 'Paired project audience proof failed.' }
           $audience | Write-Host
           if (@($audience | Where-Object { $_ -match '^test .*::approval_audience_never_crosses_and_old_retire_cannot_remove_replacement \.\.\. ok$' }).Count -ne 1) { throw 'Missing exact audience retirement witness.' }
@@ -59,7 +59,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
-          $result = @(& cargo +stable test --locked --manifest-path src-tauri/Cargo.toml --features paired-peer,preview-updater remote_receiver::tests -- --test-threads=1)
+          $result = @(& cargo +stable test --locked --manifest-path src-tauri/Cargo.toml --features paired-peer,preview-updater,native-project-sharing remote_receiver::tests -- --test-threads=1)
           if ($LASTEXITCODE -ne 0) { throw 'Typed remote project receiver proof failed.' }
           $result | Write-Host
           $required = @(
@@ -73,3 +73,20 @@ jobs:
             if (@($result | Where-Object { $_ -match ('^test .*::' + $name + ' \.\.\. ok$') }).Count -ne 1) { throw "Missing exact typed receiver proof: $name" }
           }
           Write-Host 'PASS strict native remote project pin, bounded live selection, exact numeric rows, and stale cursor/identifier rejection.'
+      - name: Require exact native project IPC and independent ownership gate witnesses
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $required = @(
+            'paired_project_ipc_has_only_exact_typed_requests',
+            'project_gate_close_and_drop_never_reenable_inflight_token',
+            'project_epoch_invalidation_is_independent_from_status_stop'
+          )
+          foreach ($name in $required) {
+            $result = @(& cargo +stable test --locked --manifest-path src-tauri/Cargo.toml --features paired-peer,preview-updater,native-project-sharing $name -- --test-threads=1)
+            if ($LASTEXITCODE -ne 0) { throw "Native project IPC/gate proof failed: $name" }
+            $result | Write-Host
+            if (@($result | Where-Object { $_ -match ('^test .*::' + $name + ' \.\.\. ok$') }).Count -ne 1) { throw "Missing exact native project IPC/gate proof: $name" }
+          }
+          Write-Host 'PASS exact native project IPC requests, independent status/project ownership, and stale in-flight gate revoke.'
