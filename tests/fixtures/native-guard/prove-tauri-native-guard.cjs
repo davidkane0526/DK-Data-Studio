@@ -15,13 +15,31 @@ async function ps(code,extra={}){
  try{return (await run('pwsh',['-NoLogo','-NoProfile','-NonInteractive','-Command',code],{env:{...env,...extra},timeout:25000,maxBuffer:65536})).stdout.trim();}
  catch{throw Error('Exact hosted listener/profile check failed.');}
 }
+// Log only the closed fixture protocol, never arbitrary stderr, UI text or token.
+function nativeReceipts(action,stdout){
+ const phases='setup-assembly|setup-csharp|setup-owner|setup-root|dispatch|manage-menu|settings-menu|settings-ready|settings-stopped|token-field|token-pattern|remote-field|token-value|start-click|stop-ready|settings-close|stop-click|window-close|manual-manager|manual-picker|manual-confirm|generated-review|no-generated|unknown',facts='owner=[01],root=[01],candidate=[01],geometry=[01],hit=[01],clicked=[01],settings=[01],statusStopped=[01],statusError=[01],fieldId=[01],fieldName=[01],password=[01],fieldEnabled=[01],pattern=[01],readOnly=[01],remote=[01],remotePattern=[01],remoteBlank=[01],valueSet=[01],start=[01],stop=[01],close=[01]';
+ const diagnostic=new RegExp('^NATIVE_GUARD_DIAGNOSTIC='+action+':phase=('+phases+'):'+facts+'$');
+ const failure=new RegExp('^NATIVE_GUARD_INPUT='+action+':failed:phase=('+phases+'):kind=(uia-stale|csharp|method-invocation|invalid-operation|argument|runtime|other):line=\\d{1,5}$');
+ const begin='NATIVE_GUARD_INPUT='+action+':begin',pass='NATIVE_GUARD_INPUT='+action+':pass';
+ return String(stdout||'').trim().split(/\r?\n/).filter(line=>line===begin||line===pass||diagnostic.test(line)||failure.test(line));
+}
 async function native(action){
  assert(child&&child.pid&&exit===null,'Exact native owner not alive');
  const extra=action==='StartMcp'?{DKDS_NATIVE_GUARD_TOKEN:token}:{};
+ const expectedEnv={...env,...extra};
+ let result;
  try{
-  const result=await run('pwsh',['-NoLogo','-NoProfile','-NonInteractive','-File',path.join(__dirname,'tauri-native-guard-input.ps1'),'-OwnerPid',String(child.pid),'-Action',action],{env:{...env,...extra},timeout:90000,maxBuffer:65536});
-  assert.equal(result.stdout.trim(),'NATIVE_GUARD_INPUT='+action+':pass');console.log(result.stdout.trim());
- }catch(e){if(String(e.stdout||'').includes('NATIVE_GUARD_INPUT='+action+':failed'))console.log('NATIVE_GUARD_INPUT='+action+':failed');throw Error('Exact native owned input failed: '+action);}
+  result=await run('pwsh',['-NoLogo','-NoProfile','-NonInteractive','-File',path.join(__dirname,'tauri-native-guard-input.ps1'),'-OwnerPid',String(child.pid),'-Action',action],{env:expectedEnv,timeout:90000,maxBuffer:65536});
+ }catch(error){
+  for(const line of nativeReceipts(action,error.stdout))console.log(line);
+  throw Error('Exact native owned input failed: '+action);
+ }
+ const lines=nativeReceipts(action,result.stdout);
+ for(const line of lines)console.log(line);
+ assert.equal(lines.length,3,'Missing closed native input receipt');
+ assert.equal(lines[0],'NATIVE_GUARD_INPUT='+action+':begin');
+ assert(lines[1].startsWith('NATIVE_GUARD_DIAGNOSTIC='+action+':phase='));
+ assert.equal(lines[2],'NATIVE_GUARD_INPUT='+action+':pass');
 }
 async function wait(label,probe,timeout=40000){
  const end=Date.now()+timeout;do{if(exit!==null)throw Error('Owned native host exited during '+label);try{const value=await probe();if(value)return value;}catch{}await delay(250);}while(Date.now()<end);throw Error(label+' timed out.');

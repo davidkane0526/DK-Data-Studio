@@ -38,3 +38,19 @@ test('actual hosted script requires both ordinary MCP authentication and owned p
  assert.doesNotMatch(driver,/--remote-debugging|Runtime\.evaluate|mcp_fixture_probe/);
  assert.doesNotMatch(ui,/InvokePattern|Runtime\.evaluate|Start-Process/);
 });
+
+test('native geometry initializes RECT before conditional native read and only closed diagnostics leave driver',()=>{
+ const body=fs.readFileSync(path.join(fixtures,'prove-tauri-native-guard.cjs'),'utf8'),native=fs.readFileSync(path.join(fixtures,'tauri-native-guard-input.ps1'),'utf8');
+ assert.match(native,/RECT r=new RECT\(\);Require\(Live\(root,pid\)&&GetForegroundWindow\(\)==root&&GetWindowRect\(root,out r\)/);
+ assert.match(native,/\$script:ProofPhase='setup-csharp'/);
+ assert.match(native,/Write-Output \('NATIVE_GUARD_INPUT='\+\$Action\+':begin'\)\s*try\{/);
+ assert.match(native,/err\.GetType\(\)\.FullName -ceq 'System\.Windows\.Automation\.ElementNotAvailableException'/);
+ assert.match(native,/if\(!\(NativeTransient \$_\)\)\{throw\}/);
+ const diag=native.slice(native.indexOf('function NativeDiagnostic'),native.indexOf("Write-Output ('NATIVE_GUARD_INPUT="));
+ assert.doesNotMatch(diag,/\.Message|\.Name|TOKEN|Out-String|ScriptStackTrace/);
+ const start=body.indexOf('function nativeReceipts'),end=body.indexOf('async function native',start);assert(start>=0&&end>start);
+ const receipts=vm.runInNewContext(body.slice(start,end)+';nativeReceipts');
+ const facts='owner=0,root=0,candidate=0,geometry=0,hit=0,clicked=0,settings=0,statusStopped=0,statusError=0,fieldId=0,fieldName=0,password=0,fieldEnabled=0,pattern=0,readOnly=0,remote=0,remotePattern=0,remoteBlank=0,valueSet=0,start=0,stop=0,close=0';
+ const accepted=['NATIVE_GUARD_INPUT=StartMcp:begin','NATIVE_GUARD_DIAGNOSTIC=StartMcp:phase=setup-csharp:'+facts,'NATIVE_GUARD_INPUT=StartMcp:failed:phase=setup-csharp:kind=csharp:line=60'];
+ assert.deepEqual(Array.from(receipts('StartMcp',[...accepted,'raw-secret-token=forbidden','NATIVE_GUARD_INPUT=StartMcp:failed:phase=secret:kind=runtime:line=20','NATIVE_GUARD_DIAGNOSTIC=StartMcp:phase=dispatch:'+facts+'extra'].join('\r\n'))),accepted);
+});
