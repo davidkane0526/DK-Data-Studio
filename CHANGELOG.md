@@ -1,3 +1,8 @@
+# 3.72.103
+
+- Repair Windows automatic update signature verification when the legacy Windows PowerShell Security module cannot load. Verify the exact existing publisher through the native Authenticode provider, including its genuine private untrusted root; reject tampered, unsigned or foreign files without requiring certificate installation.
+- Regenerate the final signed Setup SHA-512, size and differential blockmap after outer signing, so the LAN update feed matches the bytes actually distributed. Existing update authorization, project data and independent hot-update identity are unchanged.
+
 # 3.72.102
 
 - Add an opt-in, stateless single-algorithm SDK hot-update lifecycle for Electron desktop. A busy registry/RPC owner keeps its current computation; an idle owner applies the already-approved exact ZIP without restarting.
