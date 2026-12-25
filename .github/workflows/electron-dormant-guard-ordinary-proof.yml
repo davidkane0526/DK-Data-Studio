@@ -30,7 +30,7 @@ jobs:
             if ([Environment]::GetEnvironmentVariable($name)) { throw 'No signing credentials in proof.' }
           }
           node tools/updates/resolve-build-identity.cjs
-          if (-not (git show-ref --verify --quiet refs/heads/main)) { git branch main origin/main }
+          if (-not (git branch --list main)) { git branch main origin/main }
           npm install --no-audit --no-fund
           node tests/test-mobile-tcp-gateway.js
           npm run runtime:build
