@@ -1,5 +1,6 @@
 module.exports = {
   "test": [
+    { "file": "tests/active-super-context-reserve.test.cjs", "args": [] },
     { "file": "tests/test-initial-main-window-options.js", "args": [] },
     { "file": "tests/signed-lan-feed-refresh.test.cjs", "args": [] },
     { "file": "tests/electron-lan-project-follower.test.cjs", "args": [] },
