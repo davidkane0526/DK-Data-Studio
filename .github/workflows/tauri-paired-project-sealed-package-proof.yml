@@ -29,7 +29,7 @@ jobs:
           }
           $parent = (& git rev-parse HEAD^).Trim()
           $paths = @(& git diff --name-only HEAD^ HEAD)
-          if ($parent -cne 'bdebd312f008d68b57b8538b31905f3e52e9906f' -or $paths.Count -ne 1 -or $paths[0] -cne '.github/workflows/tauri-paired-project-sealed-package-proof.yml') { throw 'Unexpected exact source parent or diff.' }
+          if ($parent -cne 'b49a05bb25cc1fbf94cc6755f3f46d0f7e29e033' -or $paths.Count -ne 1 -or $paths[0] -cne '.github/workflows/tauri-paired-project-sealed-package-proof.yml') { throw 'Unexpected exact source parent or diff.' }
           if ((& git rev-parse HEAD:paired-project-core/Cargo.lock).Trim() -cne '24647417cc2729de42524f327454bf8db93594f1') { throw 'Exact standalone lock changed.' }
           $root = Join-Path $env:RUNNER_TEMP ('dkds-sealed-package-proof-' + [Guid]::NewGuid().ToString('N'))
           New-Item -ItemType Directory -Path $root | Out-Null
@@ -75,7 +75,7 @@ jobs:
             $deniedExit = $LASTEXITCODE
             $PSNativeCommandUseErrorActionPreference = $true
             $denied | Write-Host
-            if ($deniedExit -eq 0 -or @($denied | Where-Object { "$_" -match 'NotSigned' }).Count -eq 0 -or (Test-Path -LiteralPath 'dist/win-unpacked/resources/dkds-native') -or (Test-Path -LiteralPath 'dist/paired-helper-stage.json')) { throw 'Production signed staging did not deny the unsigned helper exactly.' }
+            if ($deniedExit -eq 0 -or @($denied | Where-Object { ("$($_)").Trim() -ceq '更新文件签名无效（未签名）' }).Count -eq 0 -or (Test-Path -LiteralPath 'dist/win-unpacked/resources/dkds-native') -or (Test-Path -LiteralPath 'dist/paired-helper-stage.json')) { throw 'Production signed staging did not deny the unsigned helper exactly.' }
             # This unsigned hosted fixture copies only the exact tested bytes
             # using the pure staging primitive, never the production stage/
             # repack approval path and never a release or signing environment.
