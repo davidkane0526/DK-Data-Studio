@@ -1,0 +1,54 @@
+name: DKDS actual Node-parent native helper interoperability proof (unpublished)
+on:
+  push:
+    branches: [feat/tauri-paired-project-node-parent-proof]
+permissions:
+  contents: read
+jobs:
+  mixed-parent:
+    if: github.repository == 'davidkane0526/DK-Data-Studio' && contains(github.event.head_commit.message, '[paired-node-parent-proof]')
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Stage exact pinned Electron parent adapter and prove actual mixed native process/TLS
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          if (!$IsWindows -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:GITHUB_ACTIONS -cne 'true') { throw 'Hosted Windows only.' }
+          if (Test-Path -LiteralPath 'C:\S4200') { throw 'No instrument environment in this proof.' }
+          $parent = (& git rev-parse HEAD^).Trim()
+          $paths = @(& git diff --name-only HEAD^ HEAD)
+          if ($parent -cne '34aacf56e3db413393e114c907d76ceaa0d802b0' -or $paths.Count -ne 1 -or $paths[0] -cne '.github/workflows/tauri-paired-project-node-parent-proof.yml') { throw 'Unexpected source parent or diff.' }
+          $blob = (& git rev-parse HEAD:scripts/fixtures/electron-paired-parent-channel.pinned.cjs).Trim()
+          if ($blob -cne 'e72ecb1ef6c1f2fc6b24c084684905147dccd26e') { throw 'Electron 3d233 adapter source pin differs.' }
+          $root = Join-Path $env:RUNNER_TEMP ('dkds-parent-helper-proof-'+[Guid]::NewGuid().ToString('N'))
+          New-Item -ItemType Directory -Path $root | Out-Null
+          $env:DKDS_PARENT_HELPER_PROOF_ROOT = $root
+          $env:DKDS_PARENT_NODE_EXE = (Get-Command node).Source
+          $env:CARGO_TARGET_DIR = Join-Path $root 'target'
+          node -e "const fs=require('node:fs'),cp=require('node:child_process');fs.writeFileSync(process.argv[1],cp.execFileSync('git',['cat-file','blob','e72ecb1ef6c1f2fc6b24c084684905147dccd26e']));" (Join-Path $root 'paired-project-parent-channel.js')
+          Copy-Item -LiteralPath scripts/fixtures/paired-project-node-parent-proof.cjs -Destination (Join-Path $root 'node-fixture.cjs')
+          node --check (Join-Path $root 'node-fixture.cjs')
+          npm install --ignore-scripts --no-package-lock --no-audit --no-fund
+          node scripts/prepare-tauri-desktop.cjs
+          rustup toolchain install stable --profile minimal
+          $features = 'custom-protocol,preview-updater,native-project-sharing,paired-parent-helper-proof'
+          cargo +stable build --locked --release --manifest-path src-tauri/Cargo.toml --features $features
+          $PSNativeCommandUseErrorActionPreference = $false
+          $result = @(& cargo +stable test --locked --manifest-path src-tauri/Cargo.toml --features $features helper_process_tests -- --ignored --test-threads=1)
+          $testExit = $LASTEXITCODE
+          $PSNativeCommandUseErrorActionPreference = $true
+          $result | Write-Host
+          if ($testExit -ne 0) { throw 'Actual mixed helper process proof failed.' }
+          foreach ($name in @('real_helper_inherited_owner_pipe_interoperates_and_eof_retires_endpoint','real_helper_rejects_wrong_claimed_parent_or_nonpipe_before_hello','real_node_parent_exact_channel_interoperates_with_native_tls_and_eof')) {
+            if (@($result | Where-Object { $_ -match ('^test .*::' + $name + ' \.\.\. ok$') }).Count -ne 1) { throw "Missing exact helper proof: $name" }
+          }
+          Write-Host 'PASS exact pinned Electron Node parent adapter, owning Node OS identity, fixed FILETIME and pipe framing, real native paired TLS rows and EOF listener closure.'
