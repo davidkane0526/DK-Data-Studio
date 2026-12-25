@@ -143,7 +143,8 @@ mod external_tests{
         let row=catalog(external_key().unwrap(),&index,sig).unwrap();
         assert_eq!(row.version,"0.8.273");assert!(verify_zip(&row,&next).is_ok());
         let mut bad=index.clone();bad[0]^=1;assert!(catalog(external_key().unwrap(),&bad,sig).is_err());
-        let known=std::collections::BTreeSet::new();
+        let known:std::collections::BTreeSet<String>=include_str!(concat!(env!("OUT_DIR"),"/tauri-builtin-plugin-ids.txt")).lines().map(str::to_owned).collect();
+        assert!(!known.contains(ID),"Hosted fixture must be the actual stock host, not bundled DKTS");
         let package=|bytes:&Vec<u8>|crate::plugin_stage::verify(bytes.clone(),&known).unwrap();
         let receipt=||ExternalReceipt{schema:1,previous_digest:hash(&old),selected_digest:hash(&next),index:STANDARD.encode(&index),signature:sig.to_owned(),trial:true};
         for mode in ["keep","rollback","tamper","bad-receipt"]{
