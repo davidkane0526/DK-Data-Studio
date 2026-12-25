@@ -161,20 +161,60 @@ function StockWorkspaceEvidenceOnce{
  $connect=[bool]($buttonNames -ccontains '连接' -or $buttonNames -ccontains 'Connect')
  $identified=[bool]($names -ccontains '已识别' -or $names -ccontains 'Identified')
  $offline=[bool]($names -ccontains 'DK Test Studio · 4200A 离线' -or $names -ccontains 'DK Test Studio · 4200A offline' -or $names -ccontains '未连接，禁止输出')
+ $overflow=[bool]($buttonNames -ccontains '更多功能 ▾' -or $buttonNames -ccontains '更多功能' -or $buttonNames -ccontains 'More functions')
  $topbar=[bool]($buttonNames -ccontains '软件管理 ▾' -or $buttonNames -ccontains '软件管理')
- return [pscustomobject]@{manager=[bool]$manager;current=$current;topbar=$topbar;nav=$nav;port=$port;connect=$connect;offline=$offline;identified=$identified;failure=$failure;done=$superDone}
+ return [pscustomobject]@{manager=[bool]$manager;current=$current;topbar=$topbar;nav=$nav;port=$port;connect=$connect;offline=$offline;identified=$identified;failure=$failure;done=$superDone;overflow=$overflow;menuConnect=$false;menuPort=$false;menuVisible=$false;menuIdentified=$false}
 }
 function StockWorkspaceEvidence{
  try{StockWorkspaceEvidenceOnce}catch{if(!(StockTransient $_)){throw}}
 }
 function StockDiagnostic([string]$phase,$e){
- if($phase -cnotin @('super-selected','workspace','offline')){throw 'Unknown stock diagnostic phase.'}
+ if($phase -cnotin @('super-selected','workspace','workspace-overflow','offline')){throw 'Unknown stock diagnostic phase.'}
  if(!$e){Write-Output ('STOCK_DKTS_DIAGNOSTIC='+$phase+':unavailable');return}
- $parts=@(foreach($key in @('manager','current','topbar','nav','port','connect','offline','identified','failure','done')){$key+'='+[int][bool]$e.$key})
+ $parts=@(foreach($key in @('manager','current','topbar','nav','port','connect','offline','identified','failure','done','overflow','menuVisible','menuPort','menuConnect','menuIdentified')){$key+'='+[int][bool]$e.$key})
  Write-Output ('STOCK_DKTS_DIAGNOSTIC='+$phase+':'+($parts -join ','))
 }
+function StockWorkspaceBase($e){
+ return ($e -and $e.nav -and !$e.manager -and !$e.identified -and !$e.failure)
+}
 function StockWorkspaceReady($e){
- return ($e.nav -and $e.port -and $e.connect -and !$e.manager -and !$e.identified -and !$e.failure)
+ return ((StockWorkspaceBase $e) -and ($e.port -or $e.menuPort) -and ($e.connect -or $e.menuConnect) -and !$e.menuIdentified)
+}
+function StockOverflowButton {StockOneButton @('更多功能 ▾','更多功能','More functions')}
+function StockOverflowEvidenceOnce{
+ # Core materializes a visible role=menu from hidden command membership.
+ # Only accessible enabled menu items from the real visible owned menu count.
+ $menus=@(StockNodes (StockRoot)|Where-Object {$_.Current.ControlType -eq [Windows.Automation.ControlType]::Menu})
+ if($menus.Count -gt 1){throw 'Ambiguous visible context menus.'}
+ if(!$menus.Count){return [pscustomobject]@{visible=$false;port=$false;connect=$false;identified=$false}}
+ $items=@(StockNodes $menus[0] $true 160|Where-Object {$_.Current.IsEnabled -and
+  ($_.Current.ControlType -eq [Windows.Automation.ControlType]::MenuItem -or $_.Current.ControlType -eq [Windows.Automation.ControlType]::Button)})
+ $names=@($items|ForEach-Object {([string]$_.Current.Name).Trim()})
+ $ports=@($names|Where-Object {$_ -cin @('端口','Ports','扫描并查看 4200A 实装端口','Scan and view installed 4200A ports')})
+ $connect=@($names|Where-Object {$_ -cin @('连接','Connect')})
+ if($ports.Count -gt 1 -or $connect.Count -gt 1){throw 'Ambiguous instrument overflow commands.'}
+ return [pscustomobject]@{visible=$true;port=($ports.Count -eq 1);connect=($connect.Count -eq 1);identified=($names -ccontains '已识别' -or $names -ccontains 'Identified')}
+}
+function StockOverflowEvidence{
+ try{StockOverflowEvidenceOnce}catch{if(!(StockTransient $_)){throw}}
+}
+function StockInspectOverflow($e){
+ # Presentation only: toggle the exact Core overflow trigger; do not click
+ # or invoke any instrument command in the resulting menu.
+ $script:StockPhase='workspace-overflow'
+ StockClick {StockOverflowButton}
+ $end=[DateTime]::UtcNow.AddSeconds(8);$m=$null
+ do{$m=StockOverflowEvidence;if($m -and $m.visible){break};Start-Sleep -Milliseconds 200}while([DateTime]::UtcNow -lt $end)
+ if($m -and $m.visible){
+  $e.menuVisible=$true;$e.menuPort=$m.port;$e.menuConnect=$m.connect;$e.menuIdentified=$m.identified
+ }
+ StockDiagnostic 'workspace-overflow' $e
+ if(!$e.menuVisible){throw 'Exact visible stock overflow menu absent.'}
+ # The Core anchor is inside the menu interaction boundary and toggles it
+ # closed (not an instrument action). Verify closed before leaving.
+ StockClick {StockOverflowButton}
+ $null=StockAwait { $m=StockOverflowEvidence;if($m -and !$m.visible){return $true} } 8
+ if(!(StockWorkspaceReady $e)){throw 'Actual stock overflow lacks exact enabled instrument controls.'}
 }
 function StockChooseSuper{
  $script:StockPhase='super-card'
@@ -223,12 +263,17 @@ function StockWorkspace{
   }
  }
  $script:StockPhase='workspace-await'
- $deadline=[DateTime]::UtcNow.AddSeconds(45)
+ $deadline=[DateTime]::UtcNow.AddSeconds(45);$overflowStable=0
  do{
   $e=StockWorkspaceEvidence
   if(!$e){Start-Sleep -Milliseconds 200;continue}
   if($e.failure){StockDiagnostic 'workspace' $e;throw 'Stock SUPER selection reported failure.'}
   if(StockWorkspaceReady $e){return}
+  if((StockWorkspaceBase $e) -and $e.overflow){$overflowStable++}else{$overflowStable=0}
+  if($overflowStable -ge 2){
+   StockInspectOverflow $e
+   return
+  }
   Start-Sleep -Milliseconds 250
  }while([DateTime]::UtcNow -lt $deadline)
  StockDiagnostic 'workspace' (StockWorkspaceEvidence)
@@ -242,7 +287,7 @@ function StockOffline{
   $e=StockWorkspaceEvidence
   if(!$e){Start-Sleep -Milliseconds 200;continue}
   if($e.failure){StockDiagnostic 'offline' $e;throw 'Stock SUPER selection reported failure.'}
-  if((StockWorkspaceReady $e) -and $e.offline){return}
+  if((StockWorkspaceBase $e) -and $e.offline){return}
   Start-Sleep -Milliseconds 250
  }while([DateTime]::UtcNow -lt $deadline)
  StockDiagnostic 'offline' (StockWorkspaceEvidence)
@@ -277,7 +322,7 @@ catch{
  elseif($_.Exception -is [System.ArgumentException]){$kind='argument'}
  elseif($_.Exception -is [System.Management.Automation.RuntimeException]){$kind='runtime'}
  $phase=$script:StockPhase
- if($phase -cnotin @('dispatch','super-card','super-selector','super-await','super-reopen','workspace-initial','workspace-return','workspace-await','offline-await')){$phase='unknown'}
+ if($phase -cnotin @('dispatch','super-card','super-selector','super-await','super-reopen','workspace-initial','workspace-return','workspace-await','workspace-overflow','offline-await')){$phase='unknown'}
  $line=[int]$_.InvocationInfo.ScriptLineNumber
  if($line -lt 0 -or $line -gt 10000){$line=0}
  Write-Output ('STOCK_DKTS_ERROR='+$Action+':'+$phase+':'+$kind+':line='+$line)

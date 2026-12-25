@@ -60,13 +60,13 @@ test('workspace return is physical and current-manager-only, not a click on a ge
  const workspace=psFunction('StockWorkspace','StockOffline');
  assert.match(workspace,/if\(\$e\.manager\)\{\s*if\(!\$e\.current\)\{[\s\S]*?throw[\s\S]*?StockClick \{\s*if\(StockOneButton @\('安装本地插件 ZIP'\)\)\{StockOneButton @\('返回主图','Back to main plot'\)\}/);
  assert.match(workspace,/if\(StockWorkspaceReady \$e\)\{return\}/);
- assert.match(ui,/return \(\$e\.nav -and \$e\.port -and \$e\.connect -and !\$e\.manager -and !\$e\.identified -and !\$e\.failure\)/);
- assert.match(psFunction('StockOffline','StockResource'),/if\(\(StockWorkspaceReady \$e\) -and \$e\.offline\)\{return\}/);
+ assert.match(ui,/return \(\$e -and \$e\.nav -and !\$e\.manager -and !\$e\.identified -and !\$e\.failure\)/);
+ assert.match(psFunction('StockOffline','StockResource'),/if\(\(StockWorkspaceBase \$e\) -and \$e\.offline\)\{return\}/);
 });
 test('diagnostic output is strictly closed phase and Boolean indicators, not live UI text',()=>{
  const diagnostic=ui.slice(ui.indexOf('function StockDiagnostic('),ui.indexOf('function StockWorkspaceReady('));
- assert.match(diagnostic,/@\('super-selected','workspace','offline'\)/);
- assert.match(diagnostic,/@\('manager','current','topbar','nav','port','connect','offline','identified','failure','done'\)/);
+ assert.match(diagnostic,/@\('super-selected','workspace','workspace-overflow','offline'\)/);
+ assert.match(diagnostic,/@\('manager','current','topbar','nav','port','connect','offline','identified','failure','done','overflow','menuVisible','menuPort','menuConnect','menuIdentified'\)/);
  assert.match(diagnostic,/\$key\+'='\+\[int\]\[bool\]\$e\.\$key/);
  assert.match(diagnostic,/Write-Output \('STOCK_DKTS_DIAGNOSTIC='\+\$phase\+':'\+\(\$parts -join ','\)\)/);
  assert.doesNotMatch(diagnostic,/\.Name|\.Message|ErrorRecord|Out-String/);
@@ -82,4 +82,20 @@ test('new evidence retry is bounded and only an actual stale UIA exception is re
  const failure=ui.slice(ui.lastIndexOf('catch{'));
  assert.doesNotMatch(failure,/\.Message|ScriptStackTrace|Out-String|\.Name/);
  assert.match(failure,/\$line -lt 0 -or \$line -gt 10000/);
+});
+
+test('real visible Core overflow contributes the exact two enabled DKTS controls without invoking either',()=>{
+ const start=ui.indexOf('function StockOverflowButton '),end=ui.indexOf('function StockChooseSuper{',start),proof=ui.slice(start,end);
+ assert.match(proof,/StockOneButton @\('更多功能 ▾','更多功能','More functions'\)/);
+ assert.match(proof,/\$_.Current.ControlType -eq \[Windows.Automation.ControlType\]::Menu\}\)/);
+ assert.match(proof,/StockNodes \$menus\[0\] \$true 160\|Where-Object \{\$_.Current.IsEnabled/);
+ assert.match(proof,/::MenuItem -or \$_.Current.ControlType -eq \[Windows.Automation.ControlType\]::Button/);
+ assert.match(proof,/\$ports.Count -eq 1\);\s*connect=\(\$connect.Count -eq 1\)/);
+ assert.match(proof,/StockDiagnostic 'workspace-overflow' \$e/);
+ assert.equal((proof.match(/StockClick \{StockOverflowButton\}/g)||[]).length,2);
+ assert.equal((proof.match(/StockClick \{/g)||[]).length,2);
+ assert.match(proof,/if\(!\(StockWorkspaceReady \$e\)\)\{throw 'Actual stock overflow lacks exact enabled instrument controls\.'\}/);
+ assert.match(ui,/return \(\(StockWorkspaceBase \$e\) -and \(\$e\.port -or \$e\.menuPort\) -and \(\$e\.connect -or \$e\.menuConnect\) -and !\$e\.menuIdentified\)/);
+ assert.match(psFunction('StockWorkspace','StockOffline'),/if\(\$overflowStable -ge 2\)\{\s*StockInspectOverflow \$e\s*return/);
+ assert.match(psFunction('StockOffline','StockResource'),/StockWorkspace\s*[\s\S]*if\(\(StockWorkspaceBase \$e\) -and \$e\.offline\)/);
 });
