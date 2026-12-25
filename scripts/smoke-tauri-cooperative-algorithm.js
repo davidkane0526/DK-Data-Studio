@@ -15,7 +15,12 @@
   async function select(stage){
     const selector=stage==='retry'?'[data-plugin-id="com.example.cooperative-algorithm-provider"] .plugin-reload-btn':'#pluginManagerInstallBtn';
     let trusted=false;
-    const listener=event=>{if(event.target?.closest?.(selector)&&event.isTrusted)trusted=true;};
+    const listener=event=>{
+      if(!event.isTrusted)return;
+      const button=event.target?.closest?.(selector),hit=!!button&&button.isConnected&&!button.disabled&&button===document.querySelector(selector);
+      if(hit)trusted=true;
+      void invoke('top_fixture_report',{passed:false,message:stage+':'+(hit?'trusted-click':'other-click'),focusRole:'route-install-click'}).catch(()=>{});
+    };
     document.addEventListener('click',listener,true);
     const location=await wait('visible manager action',()=>{
       const button=document.querySelector(selector);if(!button)return null;

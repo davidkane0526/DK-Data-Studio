@@ -43,17 +43,16 @@ function verifySelector(stage){
   assert.equal(fs.readFileSync(sentinel,'utf8'),'measurement bytes must not change');
 }
 let helper=read('scripts/tauri-project-follower-native-input.ps1');
-helper=one(helper,"'VerifyDebugListener')][string]$Action","'VerifyDebugListener','PickHotZip')][string]$Action");
-helper=one(helper,'[int]$Port,[string]$Profile','[int]$Port,[string]$Profile,[ValidateSet("old","bad","good")][string]$Stage');
+helper=one(helper,"'VerifyDebugListener')][string]$Action","'VerifyDebugListener','PickHotZip','ClickPluginInstall')][string]$Action");
+helper=one(helper,'[int]$Port,[string]$Profile','[int]$Port,[string]$Profile,[ValidateSet("old","bad","good","retry")][string]$Stage');
 helper=helper.replaceAll('DKDS Disposable LAN Witness','DKDS Disposable Hot Update Witness');
-helper=helper.replaceAll('Roots(pid,"共享当前工程",root)','Roots(pid,title,root)');
-helper=one(helper,'IntPtr okPane,IntPtr cancelPane,bool confirm){','IntPtr okPane,IntPtr cancelPane,bool confirm,string title){');
-helper=helper.replaceAll("'共享当前工程'","$dialogTitle");
-helper=one(helper,"$deadline=[DateTime]::UtcNow.AddSeconds(10)","$dialogTitle=if($Stage -ceq 'old'){'安装插件 ZIP'}else{'更新插件 ZIP'}\n$expectedVersion=if($Stage -ceq 'old'){'1.0.0'}elseif($Stage -ceq 'bad'){'1.1.0'}else{'1.2.0'}\n$deadline=[DateTime]::UtcNow.AddSeconds(15)");
-helper=helper.replaceAll("'*已识别公开科学数值表*'","('*Cooperative Algorithm QA v'+$expectedVersion+'*')").replaceAll("'*其他工程*'","'*com.example.cooperative-algorithm-provider*'");
-helper=one(helper,"($Action -eq 'ConfirmShare'))","($Action -eq 'ConfirmShare'),$dialogTitle)");
-helper=one(helper,'  private const int MaxDepth=5,MaxRows=32;',read('scripts/tauri-hot-proof-picker.cs')+'\n  private const int MaxDepth=5,MaxRows=32;');
-helper=one(helper,'$root=$roots[0]','$root=$roots[0]\n'+read('scripts/tauri-hot-proof-picker.ps1'));
+// Same current owned UIA/physical input and parented WebView confirmation as
+// the proven ordinary tool flow. Retry is a distinct existing manager button.
+const install=one(read('scripts/tauri-route-proof-install.ps1'),"$label='安装本地插件 ZIP'","$label=if($Stage -ceq 'retry'){'应用更新'}else{'安装本地插件 ZIP'}");
+const confirm=read('scripts/tauri-route-proof-confirm.ps1').replace('Artifact Counter v','Cooperative Algorithm QA v').replace('com.example.cooperative-route-tool',id);
+helper=one(helper,'  private const int MaxDepth=5,MaxRows=32;',read('scripts/tauri-hot-proof-picker.cs')+'\n'+read('scripts/tauri-route-proof-confirm.cs')+'\n'+read('scripts/tauri-pulse-proof-manager.cs')+'\n  private const int MaxDepth=5,MaxRows=32;');
+helper=one(helper,'$root=$roots[0]','$root=$roots[0]\n'+install+'\n'+read('scripts/tauri-hot-proof-picker.ps1'));
+helper=one(helper,"$deadline=[DateTime]::UtcNow.AddSeconds(10)",confirm+"\n$deadline=[DateTime]::UtcNow.AddSeconds(10)");
 const input=path.join(root,'input.ps1');fs.writeFileSync(input,helper,{flag:'wx'});
 const app=path.resolve('src-tauri/target/release/dkds-tauri-desktop.exe');
 const child=spawn(app,[],{env:{...process.env,WEBVIEW2_USER_DATA_FOLDER:profile,
@@ -93,14 +92,16 @@ function native(action,stage,args=[]){
       const line=await find(row=>row.startsWith(marker)&&JSON.parse(row.slice(marker.length)).stage===stage);
       const row=JSON.parse(line.slice(marker.length));
       if(stage==='good')verifySelector('old'); // before opening the successful candidate
-      native('FocusOwner',stage);
-      native('Click',stage,['-X',row.x,'-Y',row.y,'-Width',row.width,'-Height',row.height,'-Scale',row.scale].map(String));
+      assert.ok(row.x>0&&row.x<row.width&&row.y>0&&row.y<row.height);
+      native('ClickPluginInstall',stage);
+      assert.equal(await find(line=>line==='DKDS_ROUTE_INSTALL_CLICK '+stage+':trusted-click'||line==='DKDS_ROUTE_INSTALL_CLICK '+stage+':other-click'),'DKDS_ROUTE_INSTALL_CLICK '+stage+':trusted-click');
       native('PickHotZip',stage,['-Profile',packages[stage].file]);
       native('ConfirmShare',stage);
     }
     const retry=JSON.parse((await find(row=>row.startsWith(marker)&&JSON.parse(row.slice(marker.length)).stage==='retry')).slice(marker.length));
-    native('FocusOwner','good');
-    native('Click','good',['-X',retry.x,'-Y',retry.y,'-Width',retry.width,'-Height',retry.height,'-Scale',retry.scale].map(String));
+    assert.ok(retry.x>0&&retry.x<retry.width&&retry.y>0&&retry.y<retry.height);
+    native('ClickPluginInstall','retry');
+    assert.equal(await find(line=>line==='DKDS_ROUTE_INSTALL_CLICK retry:trusted-click'||line==='DKDS_ROUTE_INSTALL_CLICK retry:other-click'),'DKDS_ROUTE_INSTALL_CLICK retry:trusted-click');
     await find(row=>row.startsWith('PASS native cooperative algorithm hot update:'));
     const result=await Promise.race([complete,new Promise((_,reject)=>setTimeout(()=>reject(Error('Native proof app did not exit')),10000))]);
     assert.equal(result.code,0);
