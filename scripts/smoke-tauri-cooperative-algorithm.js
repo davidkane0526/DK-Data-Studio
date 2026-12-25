@@ -14,6 +14,10 @@
   const native=async()=> (await invoke('plugin_zip_list')).packages.find(row=>row.manifest.id===id);
   async function select(stage){
     const selector=stage==='retry'?'[data-plugin-id="com.example.cooperative-algorithm-provider"] .plugin-reload-btn':'#pluginManagerInstallBtn';
+    // Startup or the preceding activation can legitimately restore another
+    // normal workbench. Open the real manager only after the catalogue settled.
+    await manager().refresh({includeExternal:true,reason:'algorithm-proof-current'});
+    window.DKDSPluginManagerUI.open();
     let trusted=false;
     const listener=event=>{
       if(!event.isTrusted)return;
@@ -22,11 +26,16 @@
       void invoke('top_fixture_report',{passed:false,message:stage+':'+(hit?'trusted-click':'other-click'),focusRole:'route-install-click'}).catch(()=>{});
     };
     document.addEventListener('click',listener,true);
-    const location=await wait('visible manager action',()=>{
-      const button=document.querySelector(selector);if(!button)return null;
+    let previous=null,stableSince=0;
+    const location=await wait('settled visible manager action',()=>{
+      const button=document.querySelector(selector),page=document.querySelector('#pluginManagerPage');
+      if(!button||!page||page.classList.contains('hidden')||window.DKDSPlugins.startupState().deferredPending){previous=null;return null;}
       if(stage==='retry')button.scrollIntoView({block:'center'});
       const r=button.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2;
-      if(button.disabled||r.width<20||r.height<10||!button.contains(document.elementFromPoint(x,y)))return null;
+      if(button.disabled||r.width<20||r.height<10||!button.contains(document.elementFromPoint(x,y))){previous=null;return null;}
+      const point=JSON.stringify([x,y,innerWidth,innerHeight,devicePixelRatio]);
+      if(!previous||previous.point!==point||previous.button!==button){previous={point,button};stableSince=Date.now();return null;}
+      if(Date.now()-stableSince<350)return null;
       return {stage,x,y,width:innerWidth,height:innerHeight,scale:devicePixelRatio};
     });
     await invoke('top_fixture_report',{passed:false,message:JSON.stringify(location),focusRole:'hot-update-click'});
@@ -40,9 +49,11 @@
     });document.removeEventListener('click',listener,true);
   }
   try{
-    await wait('core manager',()=>document.readyState==='complete'&&window.DKDSTauriPluginStageHost&&window.DKDSPluginManagerUI&&manager()?.list?.().length);
+    await wait('core manager',()=>document.readyState==='complete'&&window.DKDSTauriPluginStageHost&&window.DKDSPluginManagerUI&&manager()?.list?.().length&&typeof window.DKDSPlugins.ensureReady==='function');
+    await window.DKDSPlugins.ensureReady({includeExternal:true,reason:'algorithm-proof-startup'});
+    await wait('complete deferred plugin startup',()=>!window.DKDSPlugins.startupState().deferredPending);
+    await wait('actual initial project workspace mounted',()=>!!document.querySelector('#projectTabs [data-tab-id]')?.isConnected);
     if(state()||await native())throw Error('fresh isolated algorithm fixture required');
-    window.DKDSPluginManagerUI.open();
     await select('old');
     await wait('original active algorithm',()=>state()?.version==='1.0.0'&&state().active&&state().enabled===true);
     const old=await native(),R=window.DKDSScientificAlgorithms,C=window.DKDSCapabilities;
