@@ -412,3 +412,6 @@ mod trust;
 
 #[cfg(all(windows,feature="paired-peer",dkds_tauri_host))]
 pub(crate) use trust::product::Host;
+
+#[cfg(all(windows,feature="hosted-electron-owner-proof",not(dkds_tauri_host)))]
+pub(crate) use trust::hosted_electron_owner_proof_entry;

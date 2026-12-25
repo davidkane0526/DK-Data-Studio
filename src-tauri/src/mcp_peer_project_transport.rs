@@ -379,3 +379,6 @@ mod tests {
         assert_eq!(hits.load(Ordering::SeqCst),1);
     }
 }
+
+#[cfg(all(windows,feature="hosted-electron-owner-proof",not(dkds_tauri_host)))]
+pub(crate) use parent::hosted_electron_owner_proof_entry;

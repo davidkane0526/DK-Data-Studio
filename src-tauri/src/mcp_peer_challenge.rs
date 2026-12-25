@@ -425,3 +425,6 @@ mod pairing;
 
 #[cfg(all(windows,feature="paired-peer",dkds_tauri_host))]
 pub(crate) use pairing::Host as PairedPeerHost;
+
+#[cfg(all(windows,feature="hosted-electron-owner-proof",not(dkds_tauri_host)))]
+pub(crate) use pairing::hosted_electron_owner_proof_entry;

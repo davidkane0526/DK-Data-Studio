@@ -373,3 +373,9 @@ mod tests{
         }
     }
 }
+
+#[cfg(all(windows,feature="hosted-electron-owner-proof",not(dkds_tauri_host)))]
+#[path="mcp_peer_project_parent_electron_owner_proof.rs"]
+mod electron_owner_proof;
+#[cfg(all(windows,feature="hosted-electron-owner-proof",not(dkds_tauri_host)))]
+pub(crate) use electron_owner_proof::entry as hosted_electron_owner_proof_entry;

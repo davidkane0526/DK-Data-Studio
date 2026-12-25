@@ -399,3 +399,6 @@ mod direct_tls;
 #[cfg(all(windows,feature="paired-peer",dkds_tauri_host))]
 #[path="mcp_peer_product.rs"]
 pub(crate) mod product;
+
+#[cfg(all(windows,feature="hosted-electron-owner-proof",not(dkds_tauri_host)))]
+pub(crate) use direct_tls::endpoint::project::hosted_electron_owner_proof_entry;

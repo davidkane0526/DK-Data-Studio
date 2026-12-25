@@ -11,3 +11,6 @@ mod lan_project_projection;
 mod lan_project_snapshot;
 #[path="../../src-tauri/src/mcp_peer_challenge.rs"]
 mod mcp_peer_challenge;
+
+#[cfg(all(windows,feature="hosted-electron-owner-proof",not(dkds_tauri_host)))]
+pub fn hosted_electron_owner_proof_entry()->bool{mcp_peer_challenge::hosted_electron_owner_proof_entry()}
