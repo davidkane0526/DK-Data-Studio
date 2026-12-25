@@ -1,0 +1,75 @@
+name: Exact ordinary Windows production integration proof
+on:
+  push:
+    branches: [feat/tauri-generated-task-ordinary-proof]
+permissions:
+  contents: read
+jobs:
+  windows:
+    if: github.repository == 'davidkane0526/DK-Data-Studio' && github.ref == 'refs/heads/feat/tauri-generated-task-ordinary-proof' && github.event_name == 'push' && contains(github.event.head_commit.message, '[tauri-generated-task-ordinary-proof]')
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Stage and test the existing renderer
+        run: |
+          npm install --ignore-scripts --no-package-lock --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { throw 'Previous native build/test command failed.' }
+          node scripts/prepare-tauri-desktop.cjs
+          if ($LASTEXITCODE -ne 0) { throw 'Previous native build/test command failed.' }
+          node --test tests/plugin-hot-update-transaction.test.js tests/plugin-active-theme-hot-update.test.cjs tests/dedicated-hot-update-contract.test.js tests/hot-update-owner.test.js tests/hot-update-candidate.test.js tests/main-hot-update-registry.test.js tests/main-bundled-factory.test.cjs tests/signed-bundled-startup.test.cjs tests/signed-pulse-release.test.cjs tests/signed-pulse-distribution.test.cjs tests/tauri-proof-release-binary.test.cjs tests/main-hot-update-builtins.test.js tests/main-hot-update-additional-providers.test.js tests/pulse-sampler-hot-update.test.js tests/vth-hot-update.test.js tests/pulse-analysis-hot-update.test.js tests/ter-analysis-hot-update.test.js tests/resonance-hot-update.test.js tests/interactive-tcp-hot-adoption.test.cjs tests/hot-update-connection.test.js tests/connectivity-hot-update.test.js tests/tauri-project-host.test.cjs tests/tauri-data-host.test.cjs tests/tauri-diagnostics-host.test.cjs tests/tauri-async-scientific-diagnostics.test.cjs tests/tauri-context-overflow-diagnostics.test.cjs tests/test-project-document-references.js tests/tauri-export-host.test.cjs tests/tauri-close-host.test.cjs tests/tauri-preview-update-host.test.cjs tests/tauri-clipboard-host.test.cjs tests/tauri-window-catalog-host.test.cjs tests/tauri-activity-host.test.cjs tests/cooperative-route-tool.test.cjs tests/tauri-plugin-stage-host.test.cjs tests/tauri-official-dkts-plugin-host.test.cjs tests/test-recovery-deferred.js tests/test-recovery-project-identity.js tests/test-bundled-script-preload.js tests/tauri-main-window-chrome.test.cjs tests/tauri-tcp-host.test.cjs tests/tauri-agent-host.test.cjs tests/tauri-mcp-host.test.cjs tests/tauri-capture-host.test.cjs
+          if ($LASTEXITCODE -ne 0) { throw 'Previous native build/test command failed.' }
+          node sdk/tools/dkds-plugin.js validate sdk/templates/cooperative-route-tool
+          if ($LASTEXITCODE -ne 0) { throw 'Previous native build/test command failed.' }
+          node --test tests/lan-owner-projection.test.cjs tests/tauri-lan-web-host.test.cjs tests/lan-project-viewer-exit.test.cjs tests/tauri-top-observation.test.cjs tests/tauri-appearance-host.test.cjs tests/tauri-interface-layout-host.test.cjs tests/test-popover-select-list.js
+          if ($LASTEXITCODE -ne 0) { throw 'Previous native build/test command failed.' }
+          node tests/test-startup-visual-perf.js
+          if ($LASTEXITCODE -ne 0) { throw 'Previous native build/test command failed.' }
+      - name: Exact generated task, immutable product policy, and corrected mobile/source regressions
+        run: |
+          node --test tests/native-product-policy.test.cjs tests/task-owner-idle-lease.test.cjs tests/generated-pure-table-cooperative.test.cjs tests/tauri-top-unit-actions.test.cjs tests/current-project-follower-data.test.cjs
+          if ($LASTEXITCODE -ne 0) { throw 'Product lifecycle or projection regression failed.' }
+          node tests/test-ai-visible-controls.js
+          if ($LASTEXITCODE -ne 0) { throw 'Generated AI stage parity failed.' }
+          node tests/test-project-identity.js
+          if ($LASTEXITCODE -ne 0) { throw 'Project identity regression failed.' }
+      - name: Test and compile the production Rust host
+        run: |
+          rustup toolchain install stable --profile minimal
+          if ($LASTEXITCODE -ne 0) { throw 'Previous native build/test command failed.' }
+          cargo +stable test --locked --manifest-path src-tauri/Cargo.toml
+          if ($LASTEXITCODE -ne 0) { throw 'Previous native build/test command failed.' }
+          cargo +stable build --locked --release --manifest-path src-tauri/Cargo.toml --features custom-protocol
+          if ($LASTEXITCODE -ne 0) { throw 'Previous native build/test command failed.' }
+      - name: Smoke-test the Windows preview window
+        shell: pwsh
+        run: ./scripts/smoke-tauri-startup.ps1
+      - name: Build and exercise experimental TOP windows
+        env:
+          DKDS_TAURI_TOP_PREVIEW: '1'
+          DKDS_TOP_FOCUS_RUNNER: ${{ runner.environment }}
+        run: |
+          node scripts/prepare-tauri-desktop.cjs
+          if ($LASTEXITCODE -ne 0) { throw 'Previous native build/test command failed.' }
+          cargo +stable build --locked --release --manifest-path src-tauri/Cargo.toml --features custom-protocol,top-ci
+          if ($LASTEXITCODE -ne 0) { throw 'Previous native build/test command failed.' }
+          node scripts/smoke-tauri-top-windows.cjs
+          if ($LASTEXITCODE -ne 0) { throw 'Previous native build/test command failed.' }
+      - name: Build preview without the QA fixture
+        run: cargo +stable build --locked --release --manifest-path src-tauri/Cargo.toml --features custom-protocol,experimental-top
+      - name: Package and rehearse the isolated Windows preview installer
+        shell: pwsh
+        run: |
+          npx --yes --package @tauri-apps/cli@2.12.1 tauri bundle --ci --no-sign --no-binary-patching --features custom-protocol,experimental-top --bundles nsis --config src-tauri/tauri.preview-installer.json
+          if ($LASTEXITCODE -ne 0) { throw "Tauri installer bundling failed." }
+          $installers = @(Get-ChildItem "src-tauri/target/release/bundle/nsis/*-setup.exe" -File)
+          if ($installers.Count -ne 1) { throw "Expected one isolated preview installer." }
+          & ./scripts/smoke-tauri-preview-installer.ps1 -Installer $installers[0].FullName -RequireDirectMain
