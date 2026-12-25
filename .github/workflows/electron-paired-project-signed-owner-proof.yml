@@ -26,7 +26,7 @@ jobs:
           $ErrorActionPreference='Stop'
           if (!$IsWindows -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:GITHUB_ACTIONS -cne 'true') { throw 'Hosted Windows only.' }
           $paths=@(& git diff --name-only HEAD^ HEAD)
-          if ((& git rev-parse HEAD^).Trim() -cne '9c47052daae421c76ffafcca916699a4e5f8536f' -or $paths.Count -ne 2 -or @($paths|Where-Object {$_ -notin '.github/workflows/electron-paired-project-signed-owner-proof.yml','tools/windows/test-paired-native-owner.ps1'}).Count -ne 0) { throw 'Unexpected exact fixture-only correction.' }
+          if ((& git rev-parse HEAD^).Trim() -cne 'e9ecc296cec87712f894661fb281ca90089d47a6' -or $paths.Count -ne 1 -or $paths[0] -cne '.github/workflows/electron-paired-project-signed-owner-proof.yml') { throw 'Unexpected exact fixture-only correction.' }
           foreach ($name in @('WINDOWS_SIGNING_PFX','WINDOWS_SIGNING_PASSWORD','CSC_LINK','CSC_KEY_PASSWORD','WIN_CSC_LINK','WIN_CSC_KEY_PASSWORD','CSC_KEY_LINK')) {
             if ([Environment]::GetEnvironmentVariable($name)) { throw 'No signing credentials in prior artifact proof.' }
           }
@@ -75,7 +75,33 @@ jobs:
           if ($receipt.schema -ne 1 -or $receipt.parentSha256 -cne $seal.parentSha256 -or $receipt.asarSha256 -cne $seal.asarSha256 -or $receipt.productVersion -cne $seal.productVersion){throw 'Exact signed native embedded seal mismatch.'}
           $ps=Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
           & $ps -NoProfile -NonInteractive -File tools/windows/test-paired-native-owner.ps1 -ExecutablePath $runtime
+          # Recover exact original generated metadata from the already sealed
+          # production archive. Do not regenerate the packaged trial timestamp.
+          $asarTools=Join-Path $env:RUNNER_TEMP ('dkds-signed-buildinfo-'+[Guid]::NewGuid().ToString('N'))
+          New-Item -ItemType Directory -Path $asarTools | Out-Null
+          npm.cmd install --prefix $asarTools --no-save --no-package-lock --no-audit --no-fund @electron/asar@3.4.1
+          $env:DKDS_PROOF_ASAR_MODULE=Join-Path $asarTools 'node_modules\@electron\asar'
+          node -e "const fs=require('node:fs'),a=require(process.env.DKDS_PROOF_ASAR_MODULE),bytes=Buffer.from(a.extractFile('dist/win-unpacked/resources/app.asar','build-info.json')),m=JSON.parse(bytes);if(Object.keys(m).sort().join('|')!=='buildType|builtAt|builtAtMs|durationDays|expiresAt|expiresAtMs|schema'||m.schema!==1||m.buildType!=='packaged-trial'||m.durationDays!==30||m.builtAt!=='2026-12-25T11:53:43.306Z'||m.expiresAt!=='2027-01-24T11:53:43.306Z'||m.builtAtMs!==Date.parse(m.builtAt)||m.expiresAtMs!==Date.parse(m.expiresAt)||m.expiresAtMs-m.builtAtMs!==30*86400000)throw Error('Exact original sealed build metadata differs');fs.writeFileSync('build-info.json',bytes,{flag:'wx'});console.log('PASS recovered exact original sealed build-info timestamps without regeneration');"
           node tools/windows/prepare-paired-helper-package.js repack
           node scripts/verify-dist.js
           node -e "const fs=require('node:fs'),p=require('./tools/windows/prepare-paired-helper-package');p.verifyStage('dist/win-unpacked',JSON.parse(fs.readFileSync('dist/paired-helper-stage.json')));console.log('PASS exact signed helper and immutable package after actual UI/repack');"
+          $payloadRoot=Join-Path $env:RUNNER_TEMP ('dkds-signed-owner-payloads-'+[Guid]::NewGuid().ToString('N'))
+          New-Item -ItemType Directory -Path $payloadRoot | Out-Null
+          $assets=@(Get-ChildItem -Path dist -File -Filter '*.exe' | Where-Object {$_.Name -match '(?i)Portable|-Setup-'})
+          if($assets.Count -ne 2){throw 'Expected actual repacked Setup and Portable.'}
+          foreach($asset in $assets){
+            $kind=if($asset.Name -match '(?i)Portable'){'portable'}else{'setup'}
+            $outer=Join-Path $payloadRoot ('outer-'+$kind);$inner=Join-Path $payloadRoot ('inner-'+$kind)
+            New-Item -ItemType Directory -Path $outer,$inner | Out-Null
+            & $seven x -y -bso0 -bsp0 ("-o"+$outer) $asset.FullName
+            $package=@(Get-ChildItem -LiteralPath $outer -Recurse -File | Where-Object {$_.Name -ceq 'app-64.7z'})
+            if($package.Count -ne 1){throw 'Exact x64 app archive missing.'}
+            & $seven x -y -bso0 -bsp0 ("-o"+$inner) $package[0].FullName
+            $env:DKDS_PROOF_SIGNED_PAYLOAD=$inner
+            node -e "const fs=require('node:fs'),p=require('./tools/windows/prepare-paired-helper-package');p.verifyStage(process.env.DKDS_PROOF_SIGNED_PAYLOAD,JSON.parse(fs.readFileSync('dist/paired-helper-stage.json')));"
+            $extracted=Join-Path $inner 'resources\dkds-native\dkds-paired-project-host.exe'
+            $witness=(& $extracted --verify-package-seal | Out-String) | ConvertFrom-Json
+            if($witness.schema -ne 1 -or $witness.parentSha256 -cne $seal.parentSha256 -or $witness.asarSha256 -cne $seal.asarSha256 -or $witness.productVersion -cne $seal.productVersion){throw 'Signed extracted helper seal differs.'}
+            Write-Host "PASS actual repacked $kind exact signed helper and immutable parent/app.asar."
+          }
           Write-Host 'PASS genuine signed native inner helper actual production launcher, explicit UI owner and exit, exact sealed package. No outer signing, release or publisher.'
