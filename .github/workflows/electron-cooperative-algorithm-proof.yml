@@ -1,0 +1,44 @@
+name: Electron cooperative algorithm update proof
+on:
+  push:
+    branches: [feat/electron-algorithm-hot-proof]
+permissions:
+  contents: read
+jobs:
+  electron-algorithm-proof:
+    if: github.repository == 'davidkane0526/DK-Data-Studio' && github.ref == 'refs/heads/feat/electron-algorithm-hot-proof'
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-audit --no-fund
+      - run: npm run runtime:build
+      - run: npm run plugin:index
+      - run: node --test tests/cooperative-algorithm-hot-update.test.cjs tests/electron-cooperative-algorithm-native.test.cjs tests/electron-plugin-hot-transaction.test.cjs
+      - name: Actual context-isolated Electron ZIP and owner witness
+        shell: pwsh
+        run: |
+          Remove-Item Env:ELECTRON_OVERRIDE_DIST_PATH -ErrorAction SilentlyContinue
+          $expectedVersion = (& node -p "require('electron/package.json').version").Trim()
+          $actualVersion = @(& .\node_modules\.bin\electron.cmd --version)
+          if ($LASTEXITCODE -ne 0 -or -not ($actualVersion -contains "v$expectedVersion")) { throw 'Exact installed Electron runtime unavailable.' }
+          $binaryPath = (& node -p "require('electron')").Trim()
+          $electron = (Resolve-Path -LiteralPath $binaryPath -ErrorAction Stop).Path
+          $stdout = [IO.Path]::GetTempFileName()
+          $stderr = [IO.Path]::GetTempFileName()
+          try {
+            $proc = Start-Process -FilePath $electron -ArgumentList 'tests/fixtures/electron-cooperative-algorithm-proof-main.cjs' -Wait -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+            $lines = @(Get-Content -LiteralPath $stdout)
+            $lines | Write-Host
+            Get-Content -LiteralPath $stderr | Write-Host
+            if ($proc.ExitCode -ne 0) { throw "Electron algorithm proof exited $($proc.ExitCode)." }
+            $marker = @($lines | Where-Object { $_.StartsWith('WINDOWS ELECTRON COOPERATIVE ALGORITHM HOT PROOF PASS:', [StringComparison]::Ordinal) })
+            if ($marker.Count -ne 1) { throw 'Missing unique actual Electron algorithm result.' }
+          } finally {
+            Remove-Item -LiteralPath $stdout,$stderr -Force
+          }

@@ -1,0 +1,16 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Disposable cooperative algorithm update proof</title>
+<script src="../../sdk/platform-presentation-contract.js"></script>
+<script src="../../src/core/scientific/algorithm-runtime.js"></script>
+<script src="../../src/core/host/capability-runtime.js"></script>
+<script>
+// The user confirmation seam is disposable and records exactly the shown ZIP
+// identity; native selection and stage/begin/finish still cross actual IPC.
+window.__algorithmProofApprovals=[];
+window.DKDSUI={dialogs:{confirm:async prompt=>{
+  if(prompt.title!=='更新插件'||!prompt.meta.some(row=>row.label==='插件 ID'&&row.value==='com.example.cooperative-algorithm-provider'))throw Error('Unexpected approval request');
+  window.__algorithmProofApprovals.push(prompt.meta.find(row=>row.label==='插件').value);return true;
+}}};
+</script>
+<script src="../../src/generated/runtime/plugin-kernel.js"></script>
+</head><body></body></html>
