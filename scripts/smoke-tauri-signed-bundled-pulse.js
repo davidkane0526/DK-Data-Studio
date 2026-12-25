@@ -33,11 +33,29 @@ try{
   const beforeActivity=window.DKDSPlugins.activities.active();
   window.DKDSPluginManagerUI.open();
   async function click(stage){
-   const button=await wait('visible Pulse manager action',()=>{const b=document.querySelector('[data-plugin-id="'+id+'"] .plugin-signed-pulse-update-btn');if(!b||b.disabled)return null;b.scrollIntoView({block:'nearest'});const r=b.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2;return r.width>20&&r.height>10&&b.contains(document.elementFromPoint(x,y))?b:null;});
-   let trusted=false;button.addEventListener('click',event=>{trusted=event.isTrusted;},{once:true,capture:true});
-   const r=button.getBoundingClientRect();
-   await invoke('top_fixture_report',{passed:false,message:JSON.stringify({stage,x:r.left+r.width/2,y:r.top+r.height/2,width:innerWidth,height:innerHeight,scale:devicePixelRatio}),focusRole:'hot-update-click'});
-   await wait('physical '+stage+' click',()=>trusted);return button;
+   const selector='[data-plugin-id="'+id+'"] .plugin-signed-pulse-update-btn';
+   // Manager renders may synchronously replace a button while an awaited
+   // predicate resumes. Capture a real current geometry in the same turn,
+   // after the ordinary viewport settles; never re-read a detached node.
+   let clicked=null,last=null,stableSince=0;
+   const observe=event=>{const target=event.target.closest?.(selector);if(event.isTrusted&&target?.isConnected&&!target.disabled&&target===document.querySelector(selector))clicked=target;};
+   document.addEventListener('click',observe,true);
+   try{
+    await wait('visible stable Pulse manager action',async()=>{
+     const b=document.querySelector(selector);if(!b||b.disabled||!b.isConnected){last=null;return false;}
+     const r=b.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2;
+     if(r.width<=20||r.height<=10||x<=0||x>=innerWidth||y<=0||y>=innerHeight||!b.contains(document.elementFromPoint(x,y))){
+      b.scrollIntoView({block:'nearest',behavior:'instant'});last=null;return false;
+     }
+     const geometry={stage,x,y,width:innerWidth,height:innerHeight,scale:devicePixelRatio};
+     const identity=JSON.stringify(geometry);
+     if(last?.button!==b||last?.identity!==identity){last={button:b,identity};stableSince=performance.now();return false;}
+     if(performance.now()-stableSince<500)return false;
+     await invoke('top_fixture_report',{passed:false,message:identity,focusRole:'hot-update-click'});
+     return true;
+    });
+    return await wait('physical '+stage+' click',()=>clicked);
+   }finally{document.removeEventListener('click',observe,true);}
   }
   const cancelledButton=await click('bad');
   await wait('cancel leaves no selected or pending new version',async()=>{

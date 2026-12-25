@@ -29,6 +29,7 @@ function native(action,args=[]){const r=spawnSync('pwsh',['-NoLogo','-NoProfile'
   for(const stage of ['bad','good']){
    const marker='DKDS_HOT_READY ',line=await find(row=>row.startsWith(marker)&&JSON.parse(row.slice(marker.length)).stage===stage);
    const g=JSON.parse(line.slice(marker.length));
+   assert.ok(Number.isFinite(g.x)&&Number.isFinite(g.y)&&g.x>0&&g.x<g.width&&g.y>0&&g.y<g.height,'Actual manager button must have live in-client geometry');
    // The second click must be after real Cancel, not after a staged archive.
    const selector=path.join(dir,'host-selector','selected.json');
    assert.equal(fs.existsSync(selector),false,'No selector before signed approval');
