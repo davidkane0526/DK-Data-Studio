@@ -13,10 +13,13 @@ async function configureSyntheticCopy(call,domain,wave){
  const copyTimes=wave.time.slice(0,3),copySourceId='signed-pulse-copy-synthetic';
  if(copyTimes.length!==3||wave.voltage[0]!==0||wave.voltage[2]!==0)throw Error('Synthetic clipboard waveform fixture changed');
  if(await call('data.artifacts.get',{id:copySourceId}))throw Error('Synthetic clipboard source must be new');
- await call('data.artifacts.upsert',{artifact:window.DKDSData.createTable({id:copySourceId,name:'Synthetic Pulse clipboard witness',semanticType:'science.transport.iv',metadata:{synthetic:true,dataAssignments:[id]},columns:[
+ await call('data.artifacts.upsert',{artifact:window.DKDSData.createTable({id:copySourceId,name:'Synthetic Pulse clipboard witness',semanticType:'science.transport.iv',metadata:{synthetic:true,importedSource:true,dataAssignments:[id]},source:{name:'Synthetic Pulse clipboard witness',path:'synthetic://pulse-copy-fixture.csv'},columns:[
    {id:'t',key:'t',name:'Time',unit:'s',role:'x',values:copyTimes},
    {id:'I',key:'I',name:'Current',unit:'A',role:'y',values:[2,3,4]}
  ]})});
+ const sourceCatalog=window.DKDSCapabilities?.localProxy?.('core.data-sources');
+ const matches=(sourceCatalog?.list?.({consumer:id})||[]).filter(row=>row.artifactId===copySourceId);
+ if(matches.length!==1||matches[0].points!==3||!matches[0].assignments?.includes(id))throw Error('Exact synthetic imported source not in actual main source catalog');
  await domain.invoke('setAnalysis',{sourceId:copySourceId,timeKey:'t',currentKey:'I',trimLeft:0,trimRight:0,xMode:'readVoltage',yMode:'readCurrent'});
 }
 async function clickSyntheticCopy(){
