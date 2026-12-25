@@ -80,7 +80,7 @@ function create({primary,accept,entry,timeoutMs=3500}){
  }
  function document(win){
   let doc=docs.get(win);if(doc)return doc;
-  doc={epoch:randomUUID(),pending:null};docs.set(win,doc);
+  doc={epoch:randomUUID(),pending:null,waiters:0};docs.set(win,doc);
   const revoke=()=>{doc.epoch=randomUUID();doc.pending=null;};
   for(const name of ['did-start-navigation','did-navigate','did-finish-load','render-process-gone','destroyed'])win.webContents.on(name,revoke);
   win.on('closed',revoke);
@@ -90,19 +90,41 @@ function create({primary,accept,entry,timeoutMs=3500}){
   return trusted(owner.win)&&owner.doc.epoch===owner.epoch&&owner.win.webContents.mainFrame===owner.frame;
  }
  async function call(owner,request){
-  if(!live(owner)||owner.doc.pending)return {ok:false};
-  const doc=owner.doc,operation={};doc.pending=operation;
+  if(!live(owner))return {ok:false};
+  const doc=owner.doc,deadline=performance.now()+timeoutMs;
+  // Local browser and paired native lease share one exact document owner.
+  // Contention is bounded and is not proof of a stale mount. Wait for the
+  // actual outstanding script, never dispatch a second script concurrently.
+  if(doc.pending){
+   if(doc.waiters>=4)return {ok:false,busy:true};
+   doc.waiters++;
+   try{
+    while(doc.pending&&live(owner)){
+     const pending=doc.pending,remaining=deadline-performance.now();
+     if(remaining<=0||!pending.settled)return {ok:false,busy:true};
+     let timer;
+     const ready=await Promise.race([pending.settled.then(()=>true),new Promise(resolve=>{timer=setTimeout(()=>resolve(false),remaining);})]);
+     clearTimeout(timer);
+     if(!ready)return {ok:false,busy:true};
+    }
+   }finally{doc.waiters--;}
+  }
+  if(!live(owner))return {ok:false};
+  const remaining=deadline-performance.now();
+  if(remaining<=0)return {ok:false,busy:true};
+  const operation={};doc.pending=operation;
   let promise;
   try{
    const script='window.__DKDSElectronProjectProjection?.('+JSON.stringify(request)+') ?? null';
    promise=Promise.resolve(owner.win.webContents.executeJavaScript(script,false));
   }catch{if(doc.pending===operation)doc.pending=null;return {ok:false};}
-  // Keep in-flight reservation until the actual script settles, even after
+  // Keep the reservation until the actual script settles, even after
   // timeout. Navigation invalidates the old generation; its eventual reply
   // cannot clear a newer document's reservation.
   const settled=promise.then(value=>({value}),()=>({value:null})).finally(()=>{if(doc.pending===operation)doc.pending=null;});
+  operation.settled=settled;
   let timer;
-  const answer=await Promise.race([settled,new Promise(resolve=>{timer=setTimeout(()=>resolve(null),timeoutMs);})]);clearTimeout(timer);
+  const answer=await Promise.race([settled,new Promise(resolve=>{timer=setTimeout(()=>resolve(null),remaining);})]);clearTimeout(timer);
   if(!answer||!live(owner)||typeof answer.value!=='string'||Buffer.byteLength(answer.value)>SIZE+4096)return {ok:false};
   try{const result=JSON.parse(answer.value);return {ok:true,result};}catch{return {ok:false};}
  }
@@ -116,6 +138,7 @@ function create({primary,accept,entry,timeoutMs=3500}){
   async function read(request,table){
    if(!valid())return {status:403};
    const response=await call(owner,{...request,scope});
+   if(response.busy)return {status:503};
    if(!response.ok||!shape(response.result,['scope','payload'])||!sameScope(response.result.scope,scope)){
     revoked=true;return {status:403};
    }
@@ -130,6 +153,7 @@ function create({primary,accept,entry,timeoutMs=3500}){
    if(!valid())return {status:403};
    if(result.status!==200)return result;
    const witness=await call(owner,{kind:'scope'});
+   if(witness.busy)return {status:503};
    if(!witness.ok||!shape(witness.result,['scope'])||!sameScope(witness.result.scope,scope)){
     revoked=true;return {status:403};
    }
@@ -149,6 +173,7 @@ function create({primary,accept,entry,timeoutMs=3500}){
      // A different table lifetime/revision or schema after the bounded row
      // read must not publish an old response.
      const after=await read({kind:'header',artifactId:q.artifactId});
+     if(after.status===503)return after;
      if(after.status!==200||JSON.stringify(after.payload)!==JSON.stringify(t))return {status:valid()?409:403};
      const result=await revalidate(r);
      return includeHeader&&result.status===200?{...result,header:t}:result;
