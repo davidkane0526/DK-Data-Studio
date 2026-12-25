@@ -1,6 +1,6 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict'),vm=require('node:vm');
-const {followerBootProbe}=require('../scripts/prove-tauri-project-follower.cjs');
+const {followerBootProbe}=require('../tests/fixtures/native-proofs/prove-tauri-project-follower.cjs');
 const origin='http://127.0.0.1:55123', expected='Fixture test 0 · smu-list-pulse';
 function simulate({actualOrigin=origin, rows=[expected],status='已连接桌面端',fragment='',resource=[]}={}){
  const byId={'status':{textContent:status},'flows':{querySelectorAll:()=>rows.map(textContent=>({textContent})),querySelector:()=>null},

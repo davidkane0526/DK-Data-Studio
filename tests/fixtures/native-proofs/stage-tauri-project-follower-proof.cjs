@@ -233,7 +233,7 @@ function stage(){
  const patchedLauncher=instrumentLauncher(fs.readFileSync(launcher,'utf8'));
  const patchedMain=instrumentMain(fs.readFileSync(mainRs,'utf8'));
  const patchedOwner=instrumentOwner(fs.readFileSync(owner,'utf8'));
- fs.copyFileSync(path.join(__dirname,'tauri-project-follower-native-witness.rs'),fixtureRust,fs.constants.COPYFILE_EXCL);
+ fs.copyFileSync(path.join(__dirname,'../../../scripts/tauri-project-follower-native-witness.rs'),fixtureRust,fs.constants.COPYFILE_EXCL);
  fs.writeFileSync(launcher,patchedLauncher);
  fs.writeFileSync(mainRs,patchedMain);
  fs.writeFileSync(owner,patchedOwner);

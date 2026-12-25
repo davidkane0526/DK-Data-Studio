@@ -34,8 +34,8 @@ jobs:
           node tests/test-tauri-lan-follower-live-workspace.js
           node scripts/prepare-tauri-desktop.cjs
           $overlay = Join-Path $root 'overlay.json'
-          node scripts/stage-tauri-project-follower-proof.cjs $overlay
+          node tests/fixtures/native-proofs/stage-tauri-project-follower-proof.cjs $overlay
           $env:TAURI_CONFIG = Get-Content -LiteralPath $overlay -Raw
           rustup toolchain install stable --profile minimal
           cargo +stable build --locked --release --manifest-path src-tauri/Cargo.toml --features custom-protocol,experimental-top,native-project-sharing --target-dir (Join-Path $root 'target')
-          node scripts/prove-tauri-project-follower.cjs (Join-Path $root 'target/release/dkds-tauri-desktop.exe')
+          node tests/fixtures/native-proofs/prove-tauri-project-follower.cjs (Join-Path $root 'target/release/dkds-tauri-desktop.exe')

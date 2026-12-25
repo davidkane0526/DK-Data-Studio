@@ -3,8 +3,8 @@
 // No release artifact, live signing key, network instrument or user project.
 const fs=require('node:fs'),path=require('node:path'),{spawnSync}=require('node:child_process'),assert=require('node:assert/strict'),{createHash}=require('node:crypto');
 if(process.platform!=='win32'||process.env.GITHUB_ACTIONS!=='true'||process.env.RUNNER_ENVIRONMENT!=='github-hosted'||!process.env.RUNNER_TEMP)throw Error('Disposable hosted Windows proof only');
-const root=path.resolve(__dirname,'..'),dir=fs.mkdtempSync(path.join(process.env.RUNNER_TEMP,'dkds-signed-main-selector-'));
-const pkg=require('../desktop/plugin-package-reader.js');
+const root=path.resolve(__dirname,'../../..'),dir=fs.mkdtempSync(path.join(process.env.RUNNER_TEMP,'dkds-signed-main-selector-'));
+const pkg=require('../../../desktop/plugin-package-reader.js');
 function cli(args,env={}){
  const commandArgs=['--yes','--package','@tauri-apps/cli@2.12.1','tauri',...args].map(arg=>/\s/.test(arg)?'"'+arg+'"':arg);
  const x=spawnSync('npx.cmd',commandArgs,{cwd:dir,env:{...process.env,...env},encoding:'utf8',shell:true,windowsHide:true,timeout:120000});

@@ -1,7 +1,7 @@
 'use strict';
 // Disposable hosted-only comparison, using Tauri's own authenticated fallback transport.
 const fs=require('node:fs'),path=require('node:path');
-const {factory}=require('./stage-tauri-top-checkpoint-proof.cjs');
+const {factory}=require('../tests/fixtures/native-proofs/stage-tauri-top-checkpoint-proof.cjs');
 function one(s,a,b){if(s.split(a).length!==2)throw Error('PostMessage fixture seam drift: '+a);return s.replace(a,b);}
 function selectStartupRoute(w,message){
  if(w!==w.top||w.__TAURI_INTERNALS__?.__TAURI_PATTERN__?.pattern!=='brownfield')return null;

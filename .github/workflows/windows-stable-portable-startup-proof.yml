@@ -5,7 +5,7 @@ on:
     branches: [feat/tauri-rust-desktop]
     paths:
       - '.github/workflows/windows-stable-portable-startup-proof.yml'
-      - 'scripts/windows-stable-startup/**'
+      - 'tests/fixtures/benchmarks/windows-stable-startup/**'
 permissions:
   contents: read
 jobs:
@@ -29,9 +29,9 @@ jobs:
           # release metadata calls; binary downloads still anonymous.
           BENCHMARK_METADATA_TOKEN: ${{ github.token }}
         run: |
-          python3 -m unittest discover -s scripts/windows-stable-startup -p 'test_signature_preflight.py'
-          python3 scripts/windows-stable-startup/Verify-StableAuthenticode.py \
-            --manifest scripts/windows-stable-startup/stable-releases.json \
+          python3 -m unittest discover -s tests/fixtures/benchmarks/windows-stable-startup -p 'test_signature_preflight.py'
+          python3 tests/fixtures/benchmarks/windows-stable-startup/Verify-StableAuthenticode.py \
+            --manifest tests/fixtures/benchmarks/windows-stable-startup/stable-releases.json \
             --output "$RUNNER_TEMP/dkds-stable-signatures.json"
       - uses: actions/upload-artifact@v4
         with:
@@ -60,7 +60,7 @@ jobs:
       - id: bench
         name: Measure exact stable Portable and installed Setup
         shell: pwsh
-        run: ./scripts/windows-stable-startup/Measure-StableStartup.ps1 -Product '${{ matrix.product }}' -Pair '${{ matrix.pair }}' -SignatureEvidence signature-evidence/dkds-stable-signatures.json -DisposableRunner
+        run: ./tests/fixtures/benchmarks/windows-stable-startup/Measure-StableStartup.ps1 -Product '${{ matrix.product }}' -Pair '${{ matrix.pair }}' -SignatureEvidence signature-evidence/dkds-stable-signatures.json -DisposableRunner
       - uses: actions/upload-artifact@v4
         with:
           name: stable-startup-${{ matrix.product }}-${{ matrix.pair }}
@@ -80,4 +80,4 @@ jobs:
           pattern: stable-startup-{DKDS,DKTS}-*
           path: stable-evidence
       - shell: pwsh
-        run: ./scripts/windows-stable-startup/Summary-StableStartup.ps1 -Directory stable-evidence
+        run: ./tests/fixtures/benchmarks/windows-stable-startup/Summary-StableStartup.ps1 -Directory stable-evidence

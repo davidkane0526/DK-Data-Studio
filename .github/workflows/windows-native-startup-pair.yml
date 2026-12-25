@@ -19,7 +19,7 @@ jobs:
           persist-credentials: false
       - name: Compare exact public installed preview pairs
         shell: pwsh
-        run: ./scripts/windows-native-startup/Measure-NativeStartup.ps1 -Product '${{ matrix.product }}' -Pins ./scripts/windows-native-startup/pins.json -DisposableRunner
+        run: ./tests/fixtures/benchmarks/windows-native-startup/Measure-NativeStartup.ps1 -Product '${{ matrix.product }}' -Pins ./tests/fixtures/benchmarks/windows-native-startup/pins.json -DisposableRunner
       - uses: actions/upload-artifact@v4
         if: always()
         with:

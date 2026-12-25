@@ -1,7 +1,7 @@
 'use strict';
 // Hosted-only actual Windows click benchmark. Keep original product transport and page assets.
 const fs=require('node:fs'),path=require('node:path');
-const {factory}=require('./stage-tauri-top-checkpoint-proof.cjs');
+const {factory}=require('../tests/fixtures/native-proofs/stage-tauri-top-checkpoint-proof.cjs');
 function one(s,a,b){if(s.split(a).length!==2)throw Error('Actual UI click fixture seam drift: '+a);return s.replace(a,b);}
 function generated(s){
  const patch=(a,b)=>{if(!a.includes('\n'))s=factory(s,'app/startup',a,b);else{const pad=x=>x.split('\n').map(row=>'      '+row).join('\n');s=one(s,pad(a),pad(b));}};

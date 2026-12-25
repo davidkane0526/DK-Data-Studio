@@ -264,7 +264,7 @@ async function main(){
  if(process.platform!=='win32'||process.env.GITHUB_ACTIONS!=='true'||process.env.RUNNER_ENVIRONMENT!=='github-hosted')
   throw Error('Hosted Windows only');
  const temp=fs.realpathSync(process.env.RUNNER_TEMP),root=fs.mkdtempSync(path.join(temp,'dkds-lan-owned-'));
- const read=name=>fs.readFileSync(path.join(__dirname,name),'utf8');
+ const read=name=>fs.readFileSync(path.join(__dirname,'../../../scripts',name),'utf8');
  nativeInputPath=path.join(root,'follower-input.ps1');
  fs.writeFileSync(nativeInputPath,buildFollowerNativeInput(read('tauri-project-follower-native-input.ps1'),read('tauri-route-proof-confirm.cs'),read('tauri-lan-proof-confirm.ps1')),{flag:'wx'});
  const exe=fs.realpathSync(process.argv[2]);

@@ -1,6 +1,6 @@
 'use strict';
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),test=require('node:test');
-const {buildFollowerNativeInput}=require('../scripts/prove-tauri-project-follower.cjs');
+const {buildFollowerNativeInput}=require('../tests/fixtures/native-proofs/prove-tauri-project-follower.cjs');
 const read=name=>fs.readFileSync(path.join(__dirname,'..',name),'utf8').replaceAll('\r\n','\n');
 const base=read('scripts/tauri-project-follower-native-input.ps1'),owned=read('scripts/tauri-route-proof-confirm.cs'),dialog=read('scripts/tauri-lan-proof-confirm.ps1');
 test('stage current native parented framework consent and preserve shared helper contract',()=>{

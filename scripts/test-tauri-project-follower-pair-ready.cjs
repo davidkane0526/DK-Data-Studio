@@ -1,6 +1,6 @@
 'use strict';
 const {test}=require('node:test'), assert=require('node:assert/strict');
-const {pairProbe}=require('./stage-tauri-project-follower-proof.cjs');
+const {pairProbe}=require('../tests/fixtures/native-proofs/stage-tauri-project-follower-proof.cjs');
 const PORT=52340, KEY='0123';
 const settings={enabled:true,noKey:false,port:PORT,address:'127.0.0.1'};
 const bound={running:true,noKey:false,port:PORT,bindAddress:'127.0.0.1',key:KEY};

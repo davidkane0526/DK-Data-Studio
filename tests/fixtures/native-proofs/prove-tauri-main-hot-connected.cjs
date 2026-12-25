@@ -2,7 +2,7 @@
 // Actual disposable signed DKTS .264 -> .265 -> .266 connected local
 // identity simulator proof. No physical instrument, existing data or feed.
 const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict'),{spawnSync}=require('node:child_process'),{createHash}=require('node:crypto');
-const pkg=require('../desktop/plugin-package-reader.js');
+const pkg=require('../../../desktop/plugin-package-reader.js');
 if(process.platform!=='win32'||process.env.GITHUB_ACTIONS!=='true'||process.env.RUNNER_ENVIRONMENT!=='github-hosted'||!process.env.RUNNER_TEMP)throw Error('Hosted native signed connected main proof only');
 const root=fs.realpathSync(process.env.RUNNER_TEMP),hash=v=>createHash('sha256').update(v).digest('hex');
 const pins={'0.8.264':'a14a6c642f1f383c56238f0594f81198ca567ad27abf3b096cf45ef762adfa1c','0.8.265':'4dd782a8975724bd7d70477658f236bdfa94a18eff87424c0c62b15f1e2d3870','0.8.266':'4f4dc942a780a284fd659204cb0deacb20d6dbf5660c60a692dee6f35354b015'};
@@ -22,7 +22,7 @@ if(process.argv[2]==='--prepare'){
  const dir=fs.mkdtempSync(path.join(root,'dkds-signed-connected-main-proof-')),qa=path.join(dir,'native-zip-fixture');fs.mkdirSync(qa);
  let failure;
  try{
-   const host=JSON.parse(fs.readFileSync(path.resolve(__dirname,'../package.json'),'utf8')),minimumCoreVersion=host.sdkExportIdentity?.coreVersion||host.version;
+   const host=JSON.parse(fs.readFileSync(path.resolve(__dirname,'../../../package.json'),'utf8')),minimumCoreVersion=host.sdkExportIdentity?.coreVersion||host.version;
    assert.match(minimumCoreVersion,/^[0-9]+\.[0-9]+\.[0-9]+$/);
    const key=path.join(dir,'disposable.key'),password='dkds-signed-connected-disposable';
    cli(dir,['signer','generate','--ci','-p',password,'-w',key]);

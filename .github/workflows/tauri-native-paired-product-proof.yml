@@ -28,4 +28,4 @@ jobs:
           node scripts/prepare-tauri-desktop.cjs
           rustup toolchain install stable --profile minimal
           cargo +stable build --locked --release --manifest-path src-tauri/Cargo.toml --features custom-protocol,top-ci,paired-peer
-          ./scripts/prove-tauri-native-paired-product.ps1
+          ./tests/fixtures/native-proofs/prove-tauri-native-paired-product.ps1

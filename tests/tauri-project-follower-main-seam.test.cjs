@@ -1,7 +1,7 @@
 'use strict';
 const assert=require('node:assert/strict'), fs=require('node:fs'), path=require('node:path'), test=require('node:test');
 const vm=require('node:vm');
-const {instrumentMain,instrument}=require('../scripts/stage-tauri-project-follower-proof.cjs');
+const {instrumentMain,instrument}=require('../tests/fixtures/native-proofs/stage-tauri-project-follower-proof.cjs');
 const source=fs.readFileSync(path.join(__dirname,'../src-tauri/src/main.rs'),'utf8');
 const witness='            #[cfg(windows)]\n            lan_hosted_follower_witness::start(app.handle())?;\n';
 const witnessModule='#[cfg(windows)]\nmod lan_hosted_follower_witness;\n';

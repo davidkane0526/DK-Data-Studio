@@ -13,7 +13,7 @@ async function main(){
  const home=name=>{const dir=path.join(root,name);fs.mkdirSync(dir);return dir;};
  const modelWindow={};
  const modelContext=vm.createContext({window:modelWindow});
-for(const name of ['edit-memory','artifact-store','model'])vm.runInContext(fs.readFileSync(path.join(__dirname,'../src/core/data',name+'.js'),'utf8'),modelContext);
+for(const name of ['edit-memory','artifact-store','model'])vm.runInContext(fs.readFileSync(path.join(__dirname,'../../../src/core/data',name+'.js'),'utf8'),modelContext);
  const D=modelWindow.DKDSData,table=id=>D.createTable({id,name:id,semanticType:'science.transport.iv',columns:[
   {id:'v',key:'Vd',role:'x',values:[0,2]},{id:'i',key:'Id',role:'y',values:[-7,-8]}]});
  const file=label=>({format:'dk-data-studio-project',schemaVersion:3,version:'3.72.89',dataModel:D.serializeStore(D.createStore([table('prior-'+label)]),{includeTransient:false}),plugins:{},host:{projectId:'project-'+label.toLowerCase().repeat(32)}});
@@ -38,7 +38,7 @@ for(const name of ['edit-memory','artifact-store','model'])vm.runInContext(fs.re
  }
  function input(action){
   phase='input-'+action;
-  const result=spawnSync('pwsh',['-NoProfile','-File',path.join(__dirname,'tauri-top-checkpoint-native-input.ps1'),'-OwnerPid',String(child.pid),'-Action',action],{
+  const result=spawnSync('pwsh',['-NoProfile','-File',path.join(__dirname,'../../../scripts/tauri-top-checkpoint-native-input.ps1'),'-OwnerPid',String(child.pid),'-Action',action],{
    timeout:15000,encoding:'utf8'});
   if(result.status!==0){inputError=String(result.stderr||result.stdout||'').slice(-2048);throw Error('Owned native input failed: '+action);}
  }

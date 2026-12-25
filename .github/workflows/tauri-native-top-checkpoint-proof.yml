@@ -34,8 +34,8 @@ jobs:
           $env:DKDS_TAURI_TOP_PREVIEW = '1'
           node scripts/prepare-tauri-desktop.cjs
           $overlay = Join-Path $root 'overlay.json'
-          node scripts/stage-tauri-top-checkpoint-proof.cjs $overlay
+          node tests/fixtures/native-proofs/stage-tauri-top-checkpoint-proof.cjs $overlay
           $env:TAURI_CONFIG = Get-Content -LiteralPath $overlay -Raw
           rustup toolchain install stable --profile minimal
           cargo +stable build --locked --release --manifest-path src-tauri/Cargo.toml --features custom-protocol,experimental-top,native-project-sharing --target-dir (Join-Path $root 'target')
-          node scripts/prove-tauri-top-checkpoint.cjs (Join-Path $root 'target/release/dkds-tauri-desktop.exe')
+          node tests/fixtures/native-proofs/prove-tauri-top-checkpoint.cjs (Join-Path $root 'target/release/dkds-tauri-desktop.exe')

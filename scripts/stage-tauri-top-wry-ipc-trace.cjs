@@ -1,7 +1,7 @@
 'use strict';
 // Hosted-only Wry tracing overlay, independent of product code and ACL.
 const fs=require('node:fs'),path=require('node:path');
-const {factory}=require('./stage-tauri-top-checkpoint-proof.cjs');
+const {factory}=require('../tests/fixtures/native-proofs/stage-tauri-top-checkpoint-proof.cjs');
 const PINS={'tauri':'2.13.1','tauri-runtime-wry':'2.14.0','wry':'0.58.2','tracing':'0.1.45','tracing-core':'0.1.37'};
 const NEW_PIN={'tracing-attributes':'0.1.32'};
 function one(s,a,b){if(s.split(a).length!==2)throw Error('Wry trace fixture seam drift: '+a);return s.replace(a,b);}

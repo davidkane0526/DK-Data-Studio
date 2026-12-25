@@ -3,7 +3,7 @@
 // Exact packages supplied by the independently verified SDK package build.
 // No live signer, network instrument, real projects or publication.
 const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict'),{spawnSync}=require('node:child_process'),{createHash}=require('node:crypto');
-const pkg=require('../desktop/plugin-package-reader.js');
+const pkg=require('../../../desktop/plugin-package-reader.js');
 if(process.platform!=='win32'||process.env.GITHUB_ACTIONS!=='true'||process.env.RUNNER_ENVIRONMENT!=='github-hosted'||!process.env.RUNNER_TEMP)throw Error('Hosted native signed main proof only');
 const runner=fs.realpathSync(process.env.RUNNER_TEMP);
 const hash=bytes=>createHash('sha256').update(bytes).digest('hex');
@@ -29,7 +29,7 @@ if(process.argv[2]==='--prepare'){
  try{
    const manifest=pkg.readPluginPackageBytes(next).manifest;
    assert.ok(Array.isArray(manifest.requiresCore)&&manifest.requiresCore.length===36,'Exact actual DKTS SDK capability declaration absent');
-   const hostPackage=JSON.parse(fs.readFileSync(path.resolve(__dirname,'../package.json'),'utf8'));
+   const hostPackage=JSON.parse(fs.readFileSync(path.resolve(__dirname,'../../../package.json'),'utf8'));
    const minimumCoreVersion=hostPackage.sdkExportIdentity?.coreVersion||hostPackage.version;
    assert.match(minimumCoreVersion,/^[0-9]+\.[0-9]+\.[0-9]+$/);
    const file='DKTS-4200A-native-v0.8.265.dkplugin';
