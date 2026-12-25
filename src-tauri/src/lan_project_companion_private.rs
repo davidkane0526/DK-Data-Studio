@@ -34,8 +34,8 @@ mod native {
     use windows_sys::Win32::{
         NetworkManagement::{
             IpHelper::{
-                GetIfEntry2, GetIpInterfaceEntry, GetUnicastIpAddressEntry, MIB_IF_ROW2,
-                MIB_IPINTERFACE_ROW, MIB_UNICASTIPADDRESS_ROW,
+                GetIfEntry2, GetIpInterfaceEntry, GetUnicastIpAddressEntry, GetUnicastIpAddressTable, FreeMibTable, MIB_IF_ROW2,
+                MIB_IPINTERFACE_ROW, MIB_UNICASTIPADDRESS_ROW, MIB_UNICASTIPADDRESS_TABLE,
             },
             Ndis::{IfOperStatusUp, NET_LUID_LH},
         },
@@ -43,6 +43,37 @@ mod native {
             IpDadStatePreferred, AF_INET, IN_ADDR, IN_ADDR_0, SOCKADDR_IN, SOCKADDR_INET,
         },
     };
+
+    #[derive(serde::Serialize,Debug,PartialEq,Eq)]
+    pub(crate) struct PrivateInterfaceRow{pub(crate) index:u32,pub(crate) address:String,pub(crate) name:String}
+    struct UnicastTable(*mut MIB_UNICASTIPADDRESS_TABLE);
+    impl Drop for UnicastTable{
+        fn drop(&mut self){if !self.0.is_null(){unsafe{FreeMibTable(self.0.cast());}}}
+    }
+    // Display candidates only, not authority. Every row is independently
+    // checked using the same exact existing selected-interface validator.
+    pub(crate) fn list_private_interfaces()->Vec<PrivateInterfaceRow>{
+        let mut raw=std::ptr::null_mut();
+        if unsafe{GetUnicastIpAddressTable(AF_INET,&mut raw)}!=0||raw.is_null(){return Vec::new()}
+        let table=UnicastTable(raw);
+        let count=unsafe{(*table.0).NumEntries} as usize;
+        if count>4096{return Vec::new()}
+        let rows=unsafe{std::slice::from_raw_parts(std::ptr::addr_of!((*table.0).Table).cast::<MIB_UNICASTIPADDRESS_ROW>(),count)};
+        let mut output=Vec::new();
+        for row in rows{
+            if output.len()>=64{break}
+            if unsafe{row.Address.si_family}!=AF_INET{continue}
+            let ip=Ipv4Addr::from(unsafe{row.Address.Ipv4.sin_addr.S_un.S_addr}.to_ne_bytes());
+            if SelectedPrivateInterface::checked(row.InterfaceIndex,ip).is_none(){continue}
+            if output.iter().any(|old:&PrivateInterfaceRow|old.index==row.InterfaceIndex&&old.address==ip.to_string()){continue}
+            let mut iface=MIB_IF_ROW2{InterfaceIndex:row.InterfaceIndex,..Default::default()};
+            if unsafe{GetIfEntry2(&mut iface)}!=0{continue}
+            let len=iface.Alias.iter().position(|v|*v==0).unwrap_or(iface.Alias.len());
+            let name:String=String::from_utf16_lossy(&iface.Alias[..len]).chars().filter(|c|!c.is_control()).take(96).collect();
+            output.push(PrivateInterfaceRow{index:row.InterfaceIndex,address:ip.to_string(),name});
+        }
+        output
+    }
 
     #[derive(Clone, Copy, PartialEq, Eq)]
     pub(crate) struct SelectedPrivateInterface {
@@ -136,7 +167,7 @@ mod native {
     }
 }
 #[cfg(windows)]
-pub(crate) use native::SelectedPrivateInterface;
+pub(crate) use native::{SelectedPrivateInterface,list_private_interfaces};
 
 #[cfg(test)]
 mod tests {
@@ -161,6 +192,17 @@ mod tests {
         }
         assert!(!usable_host("192.168.1.4".parse().unwrap(), 7));
         assert!(!usable_host("192.168.1.4".parse().unwrap(), 31));
+    }
+    #[cfg(windows)]
+    #[test]
+    fn actual_list_reuses_exact_private_selection_never_loopback_or_generic_interface(){
+        let rows=list_private_interfaces();
+        assert!(rows.len()<=64);
+        for row in rows{
+            assert!(row.index>0);assert!(row.name.chars().count()<=96);assert!(!row.name.chars().any(char::is_control));
+            let ip:Ipv4Addr=row.address.parse().unwrap();assert!(private_address(ip));
+            assert!(SelectedPrivateInterface::checked(row.index,ip).is_some());
+        }
     }
     #[test]
     fn future_listener_admission_checks_only_distinct_selected_subnet_hosts() {

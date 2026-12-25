@@ -392,3 +392,8 @@ pub(crate) mod product;
 #[cfg(all(windows,feature="paired-peer"))]
 #[path="mcp_peer_pairing_service.rs"]
 mod pairing_service;
+
+#[cfg(not(dkds_tauri_host))]
+#[cfg(all(windows,feature="electron-native-host"))]
+#[path="mcp_peer_local_account.rs"]
+pub(crate) mod local_account;

@@ -406,3 +406,7 @@ mod trust;
 
 #[cfg(all(windows,feature="paired-peer",dkds_tauri_host))]
 pub(crate) use trust::product::Host;
+
+#[cfg(not(dkds_tauri_host))]
+#[cfg(all(windows,feature="electron-native-host"))]
+pub(crate) use trust::local_account;

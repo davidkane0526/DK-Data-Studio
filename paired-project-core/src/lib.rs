@@ -16,13 +16,19 @@ mod lan_project_snapshot;
 mod mcp_peer_challenge;
 #[path="../../src-tauri/src/mcp_peer_requests.rs"]
 mod mcp_peer_requests;
+#[path="../../src-tauri/src/mcp_peer_project_scope.rs"]
+mod mcp_peer_project_scope;
 
 #[cfg(feature="electron-native-host")]
 mod electron_package_owner;
 #[cfg(feature="electron-native-host")]
 mod electron_local_control;
 #[cfg(feature="electron-native-host")]
+mod electron_native_consent;
+#[cfg(feature="electron-native-host")]
 mod electron_owner_handshake;
+#[cfg(feature="electron-native-host")]
+mod electron_pipe_writer;
 #[cfg(feature="electron-native-host")]
 mod electron_native_profile;
 #[cfg(feature="electron-native-host")]
