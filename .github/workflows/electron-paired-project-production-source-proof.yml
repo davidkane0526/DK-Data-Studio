@@ -29,16 +29,20 @@ jobs:
           }
           $parent = (& git rev-parse HEAD^).Trim()
           $paths = @(& git diff --name-only HEAD^ HEAD)
-          if ($parent -cne '2459dff41507832d8c88d2d2bd58deac438829e6' -or $paths.Count -ne 1 -or $paths[0] -cne '.github/workflows/electron-paired-project-production-source-proof.yml') { throw 'Unexpected exact source parent or diff.' }
+          if ($parent -cne '3b8175ef06418090afd998aee32812bb5d24ea12' -or $paths.Count -ne 1 -or $paths[0] -cne '.github/workflows/electron-paired-project-production-source-proof.yml') { throw 'Unexpected exact source parent or diff.' }
           if ((& git rev-parse HEAD:paired-project-core/Cargo.lock).Trim() -cne '24647417cc2729de42524f327454bf8db93594f1') { throw 'Exact standalone lock changed.' }
           $root = Join-Path $env:RUNNER_TEMP ('dkds-sealed-package-proof-' + [Guid]::NewGuid().ToString('N'))
           New-Item -ItemType Directory -Path $root | Out-Null
           $electronRoot = Join-Path $root 'electron'
           git fetch --no-tags origin 7da10c3bf251110440f0fa06dabf0cb330e9bc45
           git worktree add --detach $electronRoot 7da10c3bf251110440f0fa06dabf0cb330e9bc45
+          $workflowSha=$env:GITHUB_SHA
           Push-Location $electronRoot
           try {
             if ((& git rev-parse HEAD).Trim() -cne '7da10c3bf251110440f0fa06dabf0cb330e9bc45') { throw 'Exact Electron package source mismatch.' }
+            # Canonical release identity tests must see the exact checked-out
+            # Electron source, not the separate native proof workflow commit.
+            $env:GITHUB_SHA='7da10c3bf251110440f0fa06dabf0cb330e9bc45'
             npm install --no-audit --no-fund --no-package-lock
             node --test tests/paired-helper-package-seal.test.cjs tests/electron-lan-project-follower.test.cjs tests/electron-paired-project-parent-channel.test.cjs tests/paired-helper-lifecycle.test.cjs tests/electron-paired-project-view.test.cjs tests/electron-paired-project-native-bindings.test.cjs
             npm run check
@@ -54,7 +58,7 @@ jobs:
             $env:DKDS_ELECTRON_PACKAGE_VERSION = $seal.productVersion
             $env:DKDS_ELECTRON_PARENT_SHA256 = $seal.parentSha256
             $env:DKDS_ELECTRON_ASAR_SHA256 = $seal.asarSha256
-          } finally { Pop-Location }
+          } finally { $env:GITHUB_SHA=$workflowSha; Pop-Location }
           $env:CARGO_TARGET_DIR = Join-Path $root 'target'
           rustup toolchain install stable --profile minimal
           $features = 'electron-native-host'
