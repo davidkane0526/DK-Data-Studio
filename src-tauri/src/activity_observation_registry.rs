@@ -28,6 +28,12 @@ const ENTRIES: &[Entry] = &[
     e!("data-center","dcClearSelectionBtn","data-center.selection.clear","button","清除选择","Clear selection"),
     e!("data-center","dcLineageFilter","data-center.filter.lineage","combobox","按数据层级筛选","Filter by data lineage"),
     e!("data-center","dcFieldFilter","data-center.filter.field","combobox","按列标题或字段筛选","Filter by column or field"),
+    e!("data-center","dcAssignmentFilter","data-center.filter.assignment","combobox","按分析用途筛选","Filter by analysis assignment"),
+    e!("data-center","dcChartProvider","data-center.chart.provider","combobox","图形类型","Chart type"),
+    e!("data-center","dcStepType","data-center.workflow.step-type","combobox","步骤类型","Workflow step type"),
+    e!("data-center","dcProviderSelect","data-center.workflow.provider","combobox","分析提供器","Workflow provider"),
+    e!("data-center","dcSavedRecipe","data-center.workflow.saved-recipe","combobox","已保存工作流","Saved workflow"),
+    e!("data-center","dcRecipeName","data-center.workflow.recipe-name","textbox","工作流名称","Workflow name"),
     e!("data-center","dcDataActionsBtn","data-center.edit-menu","button","编辑","Edit"),
     e!("data-center","dcApplyFormula","data-center.formula.derive","button","生成派生列","Create derived column"),
     e!("data-center","dcAddStep","data-center.workflow.add-step","button","添加步骤","Add step"),
@@ -72,9 +78,14 @@ mod tests {
             assert!(keys.insert(e.semantic_id));
             assert!(e.zh.len()<=96 && e.en.len()<=96 && e.zh.chars().chain(e.en.chars()).all(|c|!c.is_control()));
         }
-        for (activity,count) in [("data-center",9),("ter",6),("pulse",6),("resonance",8)] {
+        for (activity,count) in [("data-center",15),("ter",6),("pulse",6),("resonance",8)] {
             assert_eq!(entries(activity).filter(|e|e.activity==activity).count(),count);
         }
         assert!(lookup("pulse","ter.display.apply").is_none());
+        assert!(entries("data-center").count() <= 32);
+        for (key,role) in [("data-center.filter.assignment","combobox"),("data-center.chart.provider","combobox"),("data-center.workflow.step-type","combobox"),("data-center.workflow.provider","combobox"),("data-center.workflow.saved-recipe","combobox"),("data-center.workflow.recipe-name","textbox")] {
+            assert_eq!(lookup("data-center",key).unwrap().role,role);
+            assert!(lookup("pulse",key).is_none());
+        }
     }
 }

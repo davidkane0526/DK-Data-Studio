@@ -175,5 +175,24 @@ test('registry source is tied to actual built-in Unit declarations and fixed chr
   assert.ok(activity==='*'?source.includes('id="'+dom+'"'):source.includes("id:'"+dom+"'"),dom);
   if(role==='combobox')assert.ok(source.split('\n').some(line=>line.includes("id:'"+dom+"'")&&line.includes("kind:'select'")),dom);
  }
- assert.equal(checked,32);
+ assert.equal(checked,38);
+});
+
+test('new Data Center static field identities carry geometry only, not project values or action grants',async()=>{
+ const registry=[{"domId":"dcAssignmentFilter","semanticId":"data-center.filter.assignment","role":"combobox"},{"domId":"dcChartProvider","semanticId":"data-center.chart.provider","role":"combobox"},{"domId":"dcStepType","semanticId":"data-center.workflow.step-type","role":"combobox"},{"domId":"dcProviderSelect","semanticId":"data-center.workflow.provider","role":"combobox"},{"domId":"dcSavedRecipe","semanticId":"data-center.workflow.saved-recipe","role":"combobox"},{"domId":"dcRecipeName","semanticId":"data-center.workflow.recipe-name","role":"textbox"}];
+ const calls=[];
+ const f=fixture({pathname:'/src/plugin-window/index.html',invoke:async(cmd,args)=>{
+   calls.push({cmd,args:args?plain(args):null});
+   return cmd==='activity_controls_take'?{id:'ticket',args:{limit:registry.length},registry}:true;
+ }});
+ const original=f.window.DKDSAIControls.snapshot;
+ f.window.DKDSAIControls.snapshot=()=>{
+   const s=original();s.frame.activity='data-center';s.nodes=registry.map((row,i)=>({ref:'c'+(i+1),parentRef:null,role:row.role,semantic:{domId:row.domId},name:'private label',value:'project text',state:{disabled:false},point:{x:i+1,y:2},visibility:'visible',invoke:{capability:'not-granted'}}));return s;
+ };
+ await flush();await f.tick();
+ assert.deepEqual(calls.map(r=>r.cmd),['activity_controls_take','activity_controls_reply']);
+ const output=calls[1].args.snapshot;
+ assert.deepEqual(output.nodes.map(({staticKey,role})=>({staticKey,role})),registry.map(({semanticId,role})=>({staticKey:semanticId,role})));
+ const serialized=JSON.stringify(output);
+ for(const privateValue of ['private label','project text','not-granted','"value"','"invoke"','"name"','"semantic"'])assert.equal(serialized.includes(privateValue),false);
 });
