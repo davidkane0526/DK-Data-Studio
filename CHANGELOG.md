@@ -1,3 +1,8 @@
+# 3.72.104
+
+- Bring the Electron Windows desktop to the native paired current-project follower: explicitly pair a device, share the selected current project on a private interface, or view a paired desktop's current workflows, test types and public scientific numeric tables. Live committed rows and renames follow the source; switching project or revoking the selected lease stops access without opening or replacing an independent local project.
+- Package the fixed signed native helper with an exact desktop/ASAR seal, start it only from the pairing Unit, and close its exact owned process before application replacement. Existing local browser mode, measurement data, algorithm provenance and general MCP authority remain unchanged.
+
 # 3.72.103
 
 - Repair Windows automatic update signature verification when the legacy Windows PowerShell Security module cannot load. Verify the exact existing publisher through the native Authenticode provider, including its genuine private untrusted root; reject tampered, unsigned or foreign files without requiring certificate installation.
