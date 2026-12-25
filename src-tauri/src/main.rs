@@ -298,6 +298,16 @@ async fn top_fixture_report(app: AppHandle, window: WebviewWindow, passed: bool,
             return Ok(serde_json::Value::Null);
         }
         #[cfg(all(windows,feature="top-ci"))]
+        if role=="algorithm-install-dom-state" && !passed
+            && std::env::var("DKDS_TOP_QA_PHASE").as_deref()==Ok("native-extension-hot-proof")
+            && std::env::var("DKDS_COOPERATIVE_ALGORITHM_PROOF").as_deref()==Ok("1")
+            && std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true")
+            && std::env::var("RUNNER_ENVIRONMENT").as_deref()==Ok("github-hosted") {
+            let Some((stage,state))=message.split_once(':')else{return Err("Invalid algorithm install state".into());};
+            if !matches!(stage,"old"|"bad"|"good"|"retry")||!matches!(state,"missing"|"disabled"|"offscreen"|"other-label"|"not-hit"|"ready"){return Err("Invalid algorithm install state".into());}
+            println!("DKDS_ALGORITHM_INSTALL_DOM {stage}:{state}");return Ok(serde_json::Value::Null);
+        }
+        #[cfg(all(windows,feature="top-ci"))]
         if role=="route-install-click" && !passed
             && (std::env::var("DKDS_TOP_QA_PHASE").as_deref()==Ok("native-cooperative-route-proof")||(std::env::var("DKDS_TOP_QA_PHASE").as_deref()==Ok("native-extension-hot-proof")&&std::env::var("DKDS_COOPERATIVE_ALGORITHM_PROOF").as_deref()==Ok("1")))
             && std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true")

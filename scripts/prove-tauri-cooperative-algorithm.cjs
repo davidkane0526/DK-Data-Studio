@@ -48,14 +48,20 @@ helper=one(helper,'[int]$Port,[string]$Profile','[int]$Port,[string]$Profile,[Va
 helper=helper.replaceAll('DKDS Disposable LAN Witness','DKDS Disposable Hot Update Witness');
 // Same current owned UIA/physical input and parented WebView confirmation as
 // the proven ordinary tool flow. Retry is a distinct existing manager button.
-const install=one(read('scripts/tauri-route-proof-install.ps1'),"$label='安装本地插件 ZIP'","$label=if($Stage -ceq 'retry'){'应用更新'}else{'安装本地插件 ZIP'}");
+let install=one(read('scripts/tauri-route-proof-install.ps1'),"$label='安装本地插件 ZIP'","$labels=if($Stage -ceq 'retry'){@('应用更新')}else{@('安装本地插件 ZIP','安装 / 更新 ZIP')}");
+install=one(install,'  $query=[Windows.Automation.AndCondition]::new(','  $nameConditions=@($labels|ForEach-Object{[Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty,$_)})\n  $nameQuery=if($nameConditions.Count -eq 1){$nameConditions[0]}else{[Windows.Automation.OrCondition]::new($nameConditions[0],$nameConditions[1])}\n  $allButtons=[Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty,[Windows.Automation.ControlType]::Button)\n  $script:installShape="unread"\n  $query=[Windows.Automation.AndCondition]::new(');
+install=one(install,'[Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty,$label))','$nameQuery)');
+install=one(install,'    if($candidates.Count -gt 1)',"    $count=@($uia.FindAll([Windows.Automation.TreeScope]::Descendants,$allButtons)).Count\n    $shape='buttons='+$count+';exact='+$candidates.Count\n    if($candidates.Count -eq 1){$row=$candidates[0].Current;$shape+=';owned='+[bool](Is-InstallFixtureProcess $row.ProcessId)+';enabled='+[bool]$row.IsEnabled+';offscreen='+[bool]$row.IsOffscreen}\n    $script:installShape=$shape\n    if($candidates.Count -gt 1)");
+install=one(install,'$row.Name -cne $label','$row.Name -cnotin $labels');
+install=one(install,"Write-Output ('DKDS_ROUTE_INSTALL_FAILURE='+$phase)","Write-Output ('DKDS_ROUTE_INSTALL_FAILURE='+$phase+';'+$script:installShape+';class='+$_.Exception.GetType().Name)");
+
 const confirm=read('scripts/tauri-route-proof-confirm.ps1').replace('Artifact Counter v','Cooperative Algorithm QA v').replace('com.example.cooperative-route-tool',id);
 helper=one(helper,'  private const int MaxDepth=5,MaxRows=32;',read('scripts/tauri-hot-proof-picker.cs')+'\n'+read('scripts/tauri-route-proof-confirm.cs')+'\n'+read('scripts/tauri-pulse-proof-manager.cs')+'\n  private const int MaxDepth=5,MaxRows=32;');
 helper=one(helper,'$root=$roots[0]','$root=$roots[0]\n'+install+'\n'+read('scripts/tauri-hot-proof-picker.ps1'));
 helper=one(helper,"$deadline=[DateTime]::UtcNow.AddSeconds(10)",confirm+"\n$deadline=[DateTime]::UtcNow.AddSeconds(10)");
 const input=path.join(root,'input.ps1');fs.writeFileSync(input,helper,{flag:'wx'});
 const app=path.resolve('src-tauri/target/release/dkds-tauri-desktop.exe');
-const child=spawn(app,[],{env:{...process.env,WEBVIEW2_USER_DATA_FOLDER:profile,
+const child=spawn(app,[],{env:{...process.env,WEBVIEW2_USER_DATA_FOLDER:profile,WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS:'--force-renderer-accessibility',
   DKDS_TOP_QA_DIR:qa,DKDS_TOP_QA_PHASE:'native-extension-hot-proof',DKDS_COOPERATIVE_ALGORITHM_PROOF:'1'},stdio:['ignore','pipe','pipe']});
 const lines=[],waiters=[];
 function onLine(line){

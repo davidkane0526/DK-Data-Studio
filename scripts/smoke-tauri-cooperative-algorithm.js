@@ -30,7 +30,14 @@
       return {stage,x,y,width:innerWidth,height:innerHeight,scale:devicePixelRatio};
     });
     await invoke('top_fixture_report',{passed:false,message:JSON.stringify(location),focusRole:'hot-update-click'});
-    await wait('trusted native mouse click '+stage,()=>trusted);document.removeEventListener('click',listener,true);
+    let last='';
+    await wait('trusted native mouse click '+stage,()=>{
+      const current=document.querySelector(selector),r=current?.getBoundingClientRect();
+      const label=stage==='retry'?current?.textContent?.trim()==='应用更新':current?.getAttribute('aria-label')==='安装本地插件 ZIP'&&current?.textContent?.trim()==='安装 / 更新 ZIP';
+      const state=!current?.isConnected?'missing':current.disabled?'disabled':!r||r.width<20||r.height<10?'offscreen':!label?'other-label':!current.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2))?'not-hit':'ready';
+      if(last!==state){last=state;void invoke('top_fixture_report',{passed:false,message:stage+':'+state,focusRole:'algorithm-install-dom-state'}).catch(()=>{});}
+      return trusted;
+    });document.removeEventListener('click',listener,true);
   }
   try{
     await wait('core manager',()=>document.readyState==='complete'&&window.DKDSTauriPluginStageHost&&window.DKDSPluginManagerUI&&manager()?.list?.().length);
