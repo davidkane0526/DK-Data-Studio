@@ -11,11 +11,14 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 3
+          persist-credentials: false
       - name: Exact source and native tests
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
-          if ((git rev-parse 'HEAD^').Trim() -cne 'c584467bb6dc54cacb20d51c5a70481ab7f90366' -or (git rev-parse 'HEAD^^{tree}').Trim() -cne 'a044c331fe314f48fb5186a2640d72f1f0ee0791') { throw 'Exact family source parent required.' }
+          if ((git rev-parse 'HEAD^^').Trim() -cne 'c584467bb6dc54cacb20d51c5a70481ab7f90366' -or (git rev-parse 'HEAD^^^{tree}').Trim() -cne 'a044c331fe314f48fb5186a2640d72f1f0ee0791') { throw 'Exact family source parent required.' }
           cargo +stable test --locked --manifest-path paired-project-core/Cargo.toml --features electron-native-host --lib
           if($LASTEXITCODE -ne 0){throw 'Native library tests failed.'}
           git diff --exit-code -- paired-project-core/Cargo.lock src-tauri/Cargo.lock
