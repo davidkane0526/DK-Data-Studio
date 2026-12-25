@@ -22,7 +22,7 @@ async function openManager(){
   if(button?.isConnected){const r=button.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2;if(r.width>0&&r.height>0&&(x<0||x>=innerWidth||y<0||y>=innerHeight))button.scrollIntoView({block:'nearest',inline:'nearest'});}
 }
 async function select(stage){
- let trusted=false,lastState='';
+ let trusted=false,lastState='',announced=false,reopened=false;
  const exactButton=()=>document.getElementById('pluginManagerInstallBtn');
  const knownNames=new Set(['安装本地插件 ZIP','安装 / 更新 ZIP','安装插件','Install local plugin ZIP','Install / Update ZIP','Install Plugin']);
  const accessible=button=>knownNames.has(String(button?.getAttribute('aria-label')||'').trim())||knownNames.has(String(button?.textContent||'').trim());
@@ -56,7 +56,10 @@ async function select(stage){
    const first=measure();await sleep(120);const next=measure();
    const stable=settled(first.geometry,next.geometry);
    await report(next.state==='hit'&&!stable?'moving':next.state);
-   if(stable&&!trusted)await invoke('top_fixture_report',{passed:false,message:JSON.stringify(next.geometry),focusRole:'hot-update-click'});
+   // A normal navigation may be superseded by a late startup/plugin state
+   // paint. Reopen just once before any geometry was offered to the driver.
+   if(next.state==='manager-hidden'&&!announced&&!reopened&&!trusted){reopened=true;await openManager();continue;}
+   if(stable&&!trusted){announced=true;await invoke('top_fixture_report',{passed:false,message:JSON.stringify(next.geometry),focusRole:'hot-update-click'});}
    await sleep(200);
   }
   if(!trusted)throw Error('trusted native input '+stage+' timed out');
@@ -99,6 +102,11 @@ try{
   const manager=()=>window.DKDSPlugins?.manager,state=()=>manager()?.get(id);
   const native=async()=> (await invoke('plugin_zip_list')).packages.find(row=>row.manifest.id===id);
   await wait('main registry and Core',()=>document.readyState==='complete'&&window.DKDSPluginManagerUI&&window.DKDSTauriPluginStageHost&&manager()?.list?.().length&&typeof document.getElementById('pluginManagerInstallBtn')?.onclick==='function');
+  // This durable native receipt is written by startup.js only AFTER
+  // initial project mount, navigation, renderAll, app:ready and close guards.
+  // Catalog/handler availability alone occurs earlier and is not readiness.
+  await wait('native workspace-ready after initial project navigation',async()=>{try{const chrome=await window.DKDSTauriMainWindowChrome?.state?.();return typeof chrome?.workspaceMs==='number'&&Number.isFinite(chrome.workspaceMs)&&chrome.workspaceMs>=0;}catch{return false;}});
+  await wait('mounted owning project',async()=>{const rows=await call('project.list',{});return Array.isArray(rows)&&rows.length===1&&rows[0]?.active===true;});
   if(state()||await native())throw Error('fresh isolated profile required');
   localStorage.setItem('dkds-route-qa-profile','main-only');
   await openManager();await select('old');
