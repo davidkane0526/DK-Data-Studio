@@ -100,7 +100,12 @@ async function boot(exe,temp,port,entries,ordinal){
  return entry;
 }
 async function openAndInitialize(entry){
- await click(entry,'manage');await click(entry,'lan-panel');await click(entry,'peer-entry');await click(entry,'peer-initialize');
+ await click(entry,'manage');await click(entry,'lan-panel');
+ let availability=null;
+ try{await until(async()=>{availability=await entry.box.query('peer-availability');return availability?.supported&&availability.lanVisible&&!availability.entryHidden&&!availability.checking;},15000,'Actual native paired project status grants visible entry');}
+ catch(error){console.log('Native host '+entry.ordinal+' paired availability '+JSON.stringify(availability));throw error;}
+ console.log('Native host '+entry.ordinal+' actual paired project status authorized; entry visible');
+ await click(entry,'peer-entry');await click(entry,'peer-initialize');
  const raw=await until(()=>entry.box.query('public-card'),15000,'Actual native public device card');
  const identity=await until(async()=>{const v=await entry.box.query('peer-identity');return /^[a-f0-9]{64}$/.test(v?.own||'')?v:null;},12000,'Actual own card fingerprint');
  return cardIdentity(raw,identity);

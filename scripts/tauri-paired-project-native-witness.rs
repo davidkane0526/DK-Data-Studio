@@ -70,6 +70,7 @@ enum Request {
     AdvanceSyntheticStore,
     PrepareSender,
     AdvanceSender,
+    PeerAvailability,
     PublicCard,
     PrepareCard { card:String },
     PeerIdentity,
@@ -89,6 +90,7 @@ impl Request {
             Self::AdvanceSyntheticStore => "return window.__dkdsLanProofFixture?.advance()===true;".into(),
             Self::PrepareSender=>"return window.__dkdsLanProofFixture?.preparePeerSender()===true;".into(),
             Self::AdvanceSender=>"return window.__dkdsLanProofFixture?.advancePeerSender()===true;".into(),
+            Self::PeerAvailability=>"return window.__dkdsPairedProjectProof?.availability()??null;".into(),
             Self::PublicCard=>"return window.__dkdsPairedProjectProof?.card()??null;".into(),
             Self::PrepareCard{card}=>format!("return window.__dkdsPairedProjectProof?.prepareCard({})===true;",serde_json::to_string(card).expect("validated fixture card")),
             Self::PeerIdentity=>"return window.__dkdsPairedProjectProof?.identity()??null;".into(),
@@ -172,6 +174,10 @@ struct PeerIdentity {own:String,selected:String}
 #[allow(dead_code)]
 #[derive(Deserialize)]
 #[serde(rename_all="camelCase",deny_unknown_fields)]
+struct PeerAvailability {supported:bool,unsupported:bool,checking:bool,entry_hidden:bool,lan_visible:bool}
+#[allow(dead_code)]
+#[derive(Deserialize)]
+#[serde(rename_all="camelCase",deny_unknown_fields)]
 struct PeerWitness {sharing:bool,view_connected:bool,view_hidden:bool,initial_workflow:bool,
     updated_workflow:bool,initial_value:bool,updated_value:bool,private_absent:bool,cleared:bool}
 fn valid_fingerprint(value:&str)->bool{value.is_empty()||value.len()==64&&value.bytes().all(|b|b.is_ascii_hexdigit()&&!b.is_ascii_uppercase())}
@@ -185,6 +191,7 @@ fn validate(request: &Request, json: &str) -> Option<Value> {
             value.is_boolean()
         }
         Request::SharingStopped => value.is_null() || value.is_boolean(),
+        Request::PeerAvailability=>value.is_null()||serde_json::from_value::<PeerAvailability>(value.clone()).is_ok(),
         Request::PublicCard => value.is_null()||value.as_str().is_some_and(valid_card),
         Request::PeerIdentity=>value.is_null()||serde_json::from_value::<PeerIdentity>(value.clone()).is_ok_and(|v|valid_fingerprint(&v.own)&&valid_fingerprint(&v.selected)),
         Request::PeerWitness=>value.is_null()||serde_json::from_value::<PeerWitness>(value.clone()).is_ok(),

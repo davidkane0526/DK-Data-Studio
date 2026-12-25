@@ -175,7 +175,7 @@ fn main() {
                 "appearance_get", "appearance_set",
                 "runtime_native_memory", "interface_layout_request", "interface_layout_next", "interface_layout_ack",
                 "official_dkts_plugin", "official_main_hot_rpc",
-                "lan_web_service", "preview_update_status", "preview_update_download", "preview_update_request_install", "ui_hot_status", "ui_hot_check", "ui_hot_css", "diagnostics_save_report", "diagnostics_open_folder", "mcp_bind", "mcp_next", "mcp_status", "mcp_start", "mcp_stop", "mcp_claim", "mcp_respond", "mcp_fixture_probe", "paired_peer",
+                "lan_web_service", "preview_update_status", "preview_update_download", "preview_update_request_install", "ui_hot_status", "ui_hot_check", "ui_hot_css", "diagnostics_save_report", "diagnostics_open_folder", "mcp_bind", "mcp_next", "mcp_status", "mcp_start", "mcp_stop", "mcp_claim", "mcp_respond", "mcp_fixture_probe", "paired_peer", "paired_project",
                 "agent_secret_status", "agent_secret_save", "agent_request", "agent_cancel",
                 "smb_pick_folder", "smb_list_folder", "smb_read_files",
                 "capture_pick_directory", "capture_screenshot", "capture_recording_frame", "capture_recording_session",

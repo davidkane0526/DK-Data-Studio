@@ -26,6 +26,7 @@ function instrumentPaired(runtime){
       },`);
  code=one(code,'return Object.freeze({refreshAvailability,open,hide});',`
   Object.defineProperty(doc.defaultView,'__dkdsPairedProjectProof',{value:Object.freeze({
+    availability(){return {supported,unsupported,checking:!!checking,entryHidden:openButton.classList.contains('hidden'),lanVisible:!doc.getElementById('lanWebPanel').classList.contains('hidden')};},
     card(){return cards.ownCard||null;},
     prepareCard(card){
       if(!visible||pending||!cards.initialized||typeof card!=='string'||card.length>512)return false;

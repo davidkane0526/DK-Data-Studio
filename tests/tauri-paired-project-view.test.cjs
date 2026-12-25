@@ -72,3 +72,17 @@ test('unsupported host never invokes native pairing or mounts an independent wor
   assert(comp.importableModules.some(m=>m.id==='app/paired-project-view'));
   assert(comp.importableModules.some(m=>m.id==='app/paired-project-session'));
 });
+
+test('actual Tauri ACL grants the fixed paired project command to the main owner only',()=>{
+ const build=fs.readFileSync('src-tauri/build.rs','utf8');
+ assert.equal((build.match(/"paired_project"/g)||[]).length,1);
+ const main=JSON.parse(fs.readFileSync('src-tauri/capabilities/main-project.json','utf8'));
+ assert.deepEqual(main.windows,['main']);
+ assert.equal(main.permissions.filter(x=>x==='allow-paired-project').length,1);
+ for(const file of fs.readdirSync('src-tauri/capabilities').filter(x=>x.endsWith('.json')&&x!=='main-project.json')){
+  const other=JSON.parse(fs.readFileSync('src-tauri/capabilities/'+file,'utf8'));
+  assert.equal(other.permissions.includes('allow-paired-project'),false,file);
+ }
+ const native=fs.readFileSync('src-tauri/src/mcp_peer_ipc.rs','utf8');
+ assert.match(native,/pub async fn paired_project[\s\S]*?crate::local_main\(&window\)\?/);
+});

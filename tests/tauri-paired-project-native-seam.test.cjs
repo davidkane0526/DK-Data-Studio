@@ -6,7 +6,7 @@ const read=p=>fs.readFileSync(p,'utf8');
 test('stage exact generated native owner and paired view without changing production files',()=>{
  const runtime=read('dist/tauri-web/src/generated/runtime/app.js');
  const transformed=instrumentPaired(runtime);new vm.Script(transformed);
- assert.match(transformed,/__dkdsPairedProjectProof/);
+ assert.match(transformed,/__dkdsPairedProjectProof/);assert.match(transformed,/availability\(\)/);
  assert.match(transformed,/preparePeerSender\(\)/);
  assert.match(transformed,/Sender initial test/);
  assert.match(transformed,/Sender updated test/);
@@ -38,6 +38,7 @@ test('native fixture uses fixed public card/schema mailbox and exact owned real 
  const runner=read('scripts/prove-tauri-paired-project-native.cjs');
  assert.match(runner,/native\(host,'FocusOwner'\);\s*await until\(\(\)=>entry\.box\.query\('ready'\)/);
  assert.match(runner,/Native host '\+ordinal\+' attested and witness ready/);
+ assert.match(runner,/actual paired project status authorized/);assert.match(runner,/peer-availability/);
  assert.match(runner,/Unexpected native host/);assert.match(runner,/exited before/);
  assert.match(runner,/receiver Store unchanged/);assert.match(runner,/confirmation\(sender,'share',receiverCard,port,false\)/);
  assert.match(runner,/Native Stop revoked data/);
