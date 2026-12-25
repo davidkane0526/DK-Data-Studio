@@ -417,7 +417,7 @@ purgeRetiredPluginPreferences();
     const unlock=lockHotUpdate(id);if(!unlock)return null;
     hotPackageLock=true;const release=()=>{hotPackageLock=false;unlock();};release.activate=unlock.activate;release.activateFactory=unlock.activateFactory;release.deactivate=unlock.deactivate;return release;
   }
-  const {managedPluginState,listManagedPluginStates,applyPendingHotUpdate,stagePendingHotUpdate}=require('./hot-update-adapter').create({loadPackagedPlugin,lockPackage});
+  const {managedPluginState,listManagedPluginStates,applyPendingHotUpdate,stagePendingHotUpdate,updateSignedPulse}=require('./hot-update-adapter').create({loadPackagedPlugin,lockPackage});
   const nativePluginContext=()=>({stagePendingHotUpdate,loadExternalEntries,externalPackages,definitionById,loadPackagedPlugin,isDefinitionEnabled,activateDefinition,active,disabled,chooseFallbackActivity,eventEmit,listPluginStates,pluginStateRow});
   async function installExternalPlugin(event){
     const native=window.DKDSTauriPluginStageHost;
@@ -669,7 +669,7 @@ purgeRetiredPluginPreferences();
     manager: {
       list:listManagedPluginStates,
       applyPendingUpdate:applyPendingHotUpdate,
-      updateSignedPulse:event=>window.DKDSTauriPluginStageHost?.signedPulse?.checkAndStage(event,nativePluginContext()),
+      updateSignedPulse,
       upgradeAction:upgrades.action,
       refresh:options=>completeDeferredPlugins({includeExternal:true,reason:'plugin-manager-refresh',...(options||{})}),
       get:id=>{ const def=definitionById(id); return def?managedPluginState(def):null; },

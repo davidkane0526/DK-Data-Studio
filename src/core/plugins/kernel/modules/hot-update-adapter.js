@@ -78,6 +78,7 @@ function create({loadPackagedPlugin,lockPackage}){
     }
     hotUpdate.stage(id,version);return applyPendingHotUpdate(id);
   }
-  return Object.freeze({managedPluginState,listManagedPluginStates,applyPendingHotUpdate,stagePendingHotUpdate});
+  const updateSignedPulse=event=>window.DKDSTauriPluginStageHost?.signedPulse?.checkAndStage(event,{stagePendingHotUpdate});
+  return Object.freeze({managedPluginState,listManagedPluginStates,applyPendingHotUpdate,stagePendingHotUpdate,updateSignedPulse});
 }
 module.exports=Object.freeze({create});
