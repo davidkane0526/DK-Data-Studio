@@ -22,7 +22,9 @@ console.log(`Build preparation complete: ${durationDays}-day packaged metadata $
 // A derived desktop host may package its own application directly after this
 // step. Build offline reader assets for every host, not just our installer.
 require('../tools/generate-document-reader').buildReader(root,path.join(root,'src'));
-if(process.argv.includes('--windows-package')){
+const fullWindows=process.argv.includes('--windows-package'),unpackedWindows=process.argv.includes('--windows-unpacked');
+if(fullWindows&&unpackedWindows)throw Error('Choose one Windows packaging stage.');
+if(fullWindows||unpackedWindows){
   require('../tools/quality/production-package-policy').validate();
   // Packaging is intentionally not a normal desktop development dependency.
   // Ordinary dependency repair needs Electron itself but not the much larger
@@ -34,7 +36,7 @@ if(process.argv.includes('--windows-package')){
     '--yes',
     `--package=electron-builder@${ELECTRON_BUILDER_VERSION}`,
     'electron-builder',
-    '--win','nsis','portable','--publish','never'
+    '--win',...(unpackedWindows?['--dir']:['nsis','portable']),'--publish','never'
   ];
   console.log(`Packaging with electron-builder ${ELECTRON_BUILDER_VERSION} (on-demand toolchain).`);
   const result=spawnSync(command,args,{cwd:root,env:process.env,stdio:'inherit',shell:process.platform==='win32'});

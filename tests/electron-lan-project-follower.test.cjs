@@ -61,6 +61,58 @@ test('actual bounded Core projection cannot send stale in-flight rows after moun
  const remote={top:null,location:{protocol:'http:',pathname:'/src/index.html'},electronAPI:{isElectronApp:true}};remote.top=remote;
  assert.equal(install({win:remote}),false);assert.equal(remote.__DKDSElectronProjectProjection,undefined);
 });
+test('native paired owner supplies only exact post-validated header and retires on scope change',async()=>{
+ const f=fake(),owner=await f.broker.capture(f.win);assert.equal(await owner.attest(),true);
+ const table=(await owner.read(fetchIndex)).payload.tables[0];
+ const q={kind:'rows',range:{artifactId:table.id,lifetime:table.lifetime,revision:table.revision,start:0,limit:100}};
+ const http=await owner.read(q);assert.deepEqual(Object.keys(http).sort(),['payload','status']);
+ const paired=await owner.readPaired(q);assert.deepEqual(paired.header,{...table,name:'4200A 数值表'});assert.deepEqual(paired.payload,http.payload);
+ assert.doesNotMatch(JSON.stringify(paired),/PRIVATE_CAPTURED|555555/);
+ f.setHook(async js=>{if(js.includes('"kind":"rows"'))f.change();});
+ const revoked=await owner.readPaired(q);assert.equal(revoked.status,403);assert.equal(revoked.payload,undefined);assert.equal(revoked.header,undefined);
+ assert.equal(await owner.attest(),false);assert.equal(owner.live(),false);
+});
+test('shared exact native document serializes overlapping local and paired projections and attestations',async()=>{
+ const f=fake(),local=await f.broker.capture(f.win),paired=await f.broker.capture(f.win);
+ assert.ok(local&&paired);
+ let entered,release;const started=new Promise(resolve=>{entered=resolve;}),hold=new Promise(resolve=>{release=resolve;});
+ let held=false,active=0,peak=0;
+ f.setHook(async js=>{
+  active++;peak=Math.max(peak,active);
+  try{if(!held&&js.includes('"kind":"index"')){held=true;entered();await hold;}}
+  finally{active--;}
+ });
+ const localRead=local.read(fetchIndex);await started;
+ const pairedRead=paired.readPaired(fetchFlows);
+ release();
+ assert.equal((await localRead).status,200);assert.equal((await pairedRead).status,200);
+ assert.equal(peak,1);assert.equal(local.live(),true);assert.equal(paired.live(),true);
+ held=false;
+ let enter2,release2;const started2=new Promise(resolve=>{enter2=resolve;}),hold2=new Promise(resolve=>{release2=resolve;});
+ f.setHook(async js=>{if(!held&&js.includes('"kind":"index"')){held=true;enter2();await hold2;}});
+ const reading=local.read(fetchIndex);await started2;
+ const attesting=paired.attest();release2();
+ assert.equal((await reading).status,200);assert.equal(await attesting,true);
+});
+test('bounded native document contention reports busy without invalidating a different exact lease',async()=>{
+ const f=fake(),owners=[];
+ for(let i=0;i<7;i++)owners.push(await f.broker.capture(f.win));
+ assert.ok(owners.every(Boolean));
+ let enter,release;const start=new Promise(resolve=>{enter=resolve;}),hold=new Promise(resolve=>{release=resolve;});let held=false;
+ f.setHook(async js=>{if(!held&&js.includes('"kind":"index"')){held=true;enter();await hold;}});
+ const original=owners[0].read(fetchIndex);await start;
+ const waiting=owners.slice(1,6).map(owner=>owner.readPaired(fetchFlows));
+ assert.equal((await waiting[4]).status,503);assert.equal(owners[5].live(),true);
+ const timed=await Promise.all(waiting.slice(0,4));
+ assert.deepEqual(timed.map(x=>x.status),[503,503,503,503]);
+ assert.equal((await original).status,403);assert.equal(owners[0].live(),false);
+ assert.ok(owners.slice(1).every(owner=>owner.live()));
+ release();
+ await new Promise(resolve=>setImmediate(resolve));
+ f.setHook(null);
+ assert.equal((await owners[5].readPaired(fetchFlows)).status,200);
+ assert.equal(await owners[6].attest(),true);
+});
 test('native validation rejects extra/private response fields and wrong row shape',async()=>{
  const f=fake(),owner=await f.broker.capture(f.win);
  const original=f.wc.executeJavaScript;
