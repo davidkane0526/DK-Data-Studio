@@ -1,11 +1,12 @@
 'use strict';
 
-const {active,disabled,overridePackages,overrideLoadErrors,removeDefinition,state}=require('./context');
+const {active,disabled,overridePackages,externalPackages,overrideLoadErrors,externalLoadErrors,removeDefinition,state}=require('./context');
 const {definitionById,isDefinitionEnabled}=require('./bootstrap');
 const {activateDefinition}=require('./lifecycle');
 
-function create({loadOverridePackage,loadBundledRow}) {
-  const packages=new Map(), errors=new Map(), trials=new Set(), rows=new Map();
+function create({loadOverridePackage,loadBundledRow,loadPackagedPlugin}) {
+  const packages=new Map(), errors=new Map(), trials=new Set(), rows=new Map(),externalTrials=new Set();
+  const loadErrors=id=>externalTrials.has(id)?externalLoadErrors:overrideLoadErrors;
   const loading=new Map(),activating=new Map(),recoveries=new Map(),recoveryFailed=new Set();
   let settleTrial;
   const pulseId=require('../../../../product/native-analysis-policy').signedBundledTool.pluginId;
@@ -47,22 +48,25 @@ function create({loadOverridePackage,loadBundledRow}) {
     }catch(err){overrideLoadErrors.push({file:'<override directory>',error:err.message});}
   }
 
-  function settle(id,action,version){return id===pulseId&&signedPulse?signedPulse.settle(version,action==='keep'):settleTrial(id,action,version);}
+  function settle(id,action,version,pkg=packages.get(id)){
+    if(externalTrials.has(id))return window.DKDSTauriPluginStageHost.settleExternalDkts(pkg,action==='keep');
+    return id===pulseId&&signedPulse?signedPulse.settle(version,action==='keep'):settleTrial(id,action,version);
+  }
 
   async function restore(id,error){
-    const version=packages.get(id)?.manifest?.version;
+    const pkg=packages.get(id),version=pkg?.manifest?.version,external=externalTrials.has(id);
     const row=rows.get(id);
     trials.delete(id);
     packages.delete(id);
     removeDefinition(id);
-    overridePackages.delete(id);
+    if(external)externalPackages.delete(id);else overridePackages.delete(id);
     try{
-      const result=await settle(id,'restore',version);
+      const result=await settle(id,'restore',version,pkg);
       if(!result?.ok)throw Error('安装记录已改变，请重启后重试。');
       if(result.package){
         packages.set(id,result.package);
-        await loadOverridePackage(result.package);
-      }else await loadBundledRow(row);
+        if(external)await loadPackagedPlugin(result.package,'external',window.DKDSTauriPluginStageHost);else await loadOverridePackage(result.package);
+      }else if(external)throw Error('没有可恢复的外部插件 ZIP。');else await loadBundledRow(row);
       const definition=definitionById(id);
       if(!definition)throw Error('没有可恢复的插件定义。');
       return {definition,version,error};
@@ -71,7 +75,7 @@ function create({loadOverridePackage,loadBundledRow}) {
       // during deferred reconciliation in this same renderer.
       const message=`更新 v${version} 启动失败：${error}；自动恢复未完成：${err.message}`;
       errors.set(id,{error:message});
-      overrideLoadErrors.push({file:id,error:message});
+      loadErrors(id).push({file:id,error:message});
       throw Error(message);
     }
   }
@@ -80,13 +84,13 @@ function create({loadOverridePackage,loadBundledRow}) {
     const recovered=definition.manifest.version;
     const outcome=enabled?`已启用之前的 v${recovered}`:`已恢复 v${recovered}，保持停用`;
     const message=`更新 v${version} 启动失败，${outcome}：${error}`;
-    overrideLoadErrors.push({file:id,error:message});
+    loadErrors(id).push({file:id,error:message});
     state.host?.setStatus?.(message);
   }
 
   function warnFailedRecovery(id,error){
     recoveryFailed.add(id);
-    if(!errors.has(id))overrideLoadErrors.push({file:id,error:`本地更新启动失败，自动恢复未完成：${error}`});
+    if(!errors.has(id))loadErrors(id).push({file:id,error:`本地更新启动失败，自动恢复未完成：${error}`});
     state.host?.setStatus?.(`插件 ${id} 更新恢复失败，请检查插件管理器。`);
   }
 
@@ -147,7 +151,7 @@ function create({loadOverridePackage,loadBundledRow}) {
       trials.delete(id);
       try{
         if(!((await settle(id,'keep',definition.manifest.version))?.ok))throw Error('安装记录已改变。');
-      }catch(err){overrideLoadErrors.push({file:id,error:`无法确认新的本地更新记录：${err.message}`});}
+      }catch(err){loadErrors(id).push({file:id,error:`无法确认新的本地更新记录：${err.message}`});}
       return result;
     }
     try{
@@ -167,7 +171,21 @@ function create({loadOverridePackage,loadBundledRow}) {
     const current=rows.has(id)?definitionById(id):definition;
     return current?activateDefinition(current,options):null;
   }
-  return Object.freeze({scan,load,activate});
+  async function loadExternal(pkg,native){
+    const id=pkg?.manifest?.id,load=()=>loadPackagedPlugin(pkg,'external',native);
+    if(!id||!native?.signedExternalTrial?.(pkg))return load();
+    // A signed external trial has no bundled fallback: only the prior
+    // immutable native-approved revision may be recovered by the host.
+    externalTrials.add(id);packages.set(id,pkg);trials.add(id);
+    try{return await load();}
+    catch(err){
+      const recovered=await restore(id,err.message);
+      if(isDefinitionEnabled(recovered.definition))recoveries.set(id,recovered);
+      else report(id,recovered,false);
+      return recovered.definition;
+    }
+  }
+  return Object.freeze({scan,load,activate,loadExternal});
 }
 
 module.exports=Object.freeze({create});

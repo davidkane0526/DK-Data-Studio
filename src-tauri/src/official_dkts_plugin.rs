@@ -1,14 +1,51 @@
 // Narrow official bundled DKTS self-update; unrelated ZIP readers remain external-only.
-use serde::Deserialize;
+use serde::{Deserialize,Serialize};
 use serde_json::Value;
 use tauri::{AppHandle,Manager,WebviewWindow};
 
 #[derive(Deserialize)]
-#[serde(tag="operation",rename_all="camelCase",deny_unknown_fields)]
+#[serde(tag="operation",rename_all="camelCase",rename_all_fields="camelCase",deny_unknown_fields)]
 pub enum Request {
     Check, List, Restore,
     Install { version:String, sha256:String },
     Settle { version:String, keep:bool },
+    ExternalCheck { script_base:String, loaded_version:String, document_token:String },
+    ExternalInstall { script_base:String, loaded_version:String, document_token:String, version:String, sha256:String },
+    ExternalSettle { script_base:String, loaded_version:String, document_token:String, keep:bool },
+}
+
+pub(crate) const EXTERNAL_ID:&str="com.dkts.keithley-4200";
+// Receipt is recorded only after native verification and one exact approval.
+// It binds the immutable selected bytes and the prior approved revision; no project data is stored here.
+#[derive(Clone,Deserialize,Serialize)]
+#[serde(rename_all="camelCase",deny_unknown_fields)]
+pub(crate) struct ExternalReceipt {
+    pub schema:u8, pub previous_digest:String, pub selected_digest:String,
+    pub index:String, pub signature:String, pub trial:bool,
+}
+impl ExternalReceipt {
+    pub(crate) fn validate(&self)->Result<(),String>{
+        let digest=|v:&str|v.len()==64&&v.bytes().all(|b|b.is_ascii_digit()||(b'a'..=b'f').contains(&b));
+        if self.schema!=1||!digest(&self.previous_digest)||!digest(&self.selected_digest)||self.previous_digest==self.selected_digest||self.index.len()>22000||self.signature.len()>5500 {
+            return Err("官方外部插件更新记录无效。".into());
+        } Ok(())
+    }
+}
+pub(crate) fn verify_external_receipt(record:&ExternalReceipt,candidate:&crate::plugin_stage::Candidate)->Result<(),String>{
+    record.validate()?;
+    if record.selected_digest!=candidate.summary().sha256{return Ok(());}
+    #[cfg(all(windows,target_arch="x86_64",feature="preview-updater"))]
+    return signed::verify_external_receipt(record,candidate);
+    #[cfg(not(all(windows,target_arch="x86_64",feature="preview-updater")))]
+    Err("当前宿主不能验证已批准的官方外部 DKTS 更新。".into())
+}
+
+pub(crate) fn verify_external_record_identity(record:&ExternalReceipt)->Result<(),String>{
+    record.validate()?;
+    #[cfg(all(windows,target_arch="x86_64",feature="preview-updater"))]
+    return signed::verify_external_record_identity(record);
+    #[cfg(not(all(windows,target_arch="x86_64",feature="preview-updater")))]
+    Err("当前宿主不能验证官方外部更新记录。".into())
 }
 
 #[tauri::command]
@@ -790,7 +827,15 @@ mod signed {
         if result["cancelled"]==true || result["unchanged"]==true {Ok(None)} else {Ok(Some(result))}
     }
 
+    include!("official_dkts_external.rs");
+
     pub async fn dispatch(app:AppHandle,window:WebviewWindow,request:Request)->Result<Value,String>{
+        let request=match request {
+            Request::ExternalCheck{script_base,loaded_version,document_token}=>return external_check(app,window,script_base,loaded_version,document_token).await,
+            Request::ExternalInstall{script_base,loaded_version,document_token,version,sha256}=>return external_install(app,window,script_base,loaded_version,document_token,version,sha256).await,
+            Request::ExternalSettle{script_base,loaded_version,document_token,keep}=>return external_settle(app,window,script_base,loaded_version,document_token,keep).await,
+            other=>other,
+        };
         let generation=crate::preview_update::host_document_generation(&app).ok_or("没有可用的 DKTS 主窗口。")?;
         native_document(&app,&window,generation)?;
         let setup=app.clone();
@@ -798,6 +843,7 @@ mod signed {
             .map_err(|_|"不能读取官方插件配置。")??;
         native_document(&app,&window,generation)?;
         match request {
+            Request::ExternalCheck{..}|Request::ExternalInstall{..}|Request::ExternalSettle{..}=>Err("无效的官方外部插件请求。".into()),
             Request::Check => {
                 let (_,_,row)=latest_for(&app,&client()?,&key).await?;
                 check_core(&row,&floor)?;

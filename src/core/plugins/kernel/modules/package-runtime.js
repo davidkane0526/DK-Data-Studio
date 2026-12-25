@@ -16,7 +16,7 @@ const {pluginHostView,resetPluginHostView}=require('./host-facade');
 const {addStyle}=require('./pages/panels');
 const {loadBundledScripts,isBundledPluginScript}=require('./bundled-script-preload');
 const upgrades=require('./package-upgrade').create({active,externalPackages,commandGet,runCommand,reserveUiCommand,validateGeneratedPluginPackage,installGeneratedPluginPackage});
-const overrides=require('./override-startup').create({loadOverridePackage,loadBundledRow});
+const overrides=require('./override-startup').create({loadOverridePackage,loadBundledRow,loadPackagedPlugin});
 
 const RETIRED_PLUGIN_IDS=new Set(['com.dkds.keithley-4200']);
 function purgeRetiredPluginPreferences(){
@@ -362,7 +362,7 @@ purgeRetiredPluginPreferences();
           try{await window.electronAPI?.pluginUninstall?.(id);}catch(err){externalLoadErrors.push({file:id,error:`Failed to purge retired plugin: ${err.message}`});}
           continue;
         }
-        try{const def=native?await loadPackagedPlugin(pkg,'external',native):await loadExternalPackage(pkg);loaded.push(def.manifest.id);}
+        try{const def=native?await overrides.loadExternal(pkg,native):await loadExternalPackage(pkg);loaded.push(def.manifest.id);}
         catch(err){externalLoadErrors.push({file:id||'<package>',error:err.message});console.error('[DKDS external plugin]',err);}
       }
       return loaded;

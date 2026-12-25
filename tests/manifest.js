@@ -1,5 +1,6 @@
 module.exports = {
   "test": [
+    { "file": "tests/tauri-external-dkts-startup.test.cjs", "args": [] },
     { "file": "tests/test-dormant-acquisition-guard.js", "args": [] },
     { "file": "tests/plugin-hot-update-transaction.test.js", "args": [] },
     { "file": "tests/dedicated-hot-update-contract.test.js", "args": [] },
