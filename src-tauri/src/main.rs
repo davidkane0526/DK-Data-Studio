@@ -17,6 +17,8 @@ mod mcp_peer_ipc;
 mod lan_web;
 mod lan_project_companion;
 #[cfg(all(feature = "companion-loopback", any(windows, test)))]
+mod lan_project_companion_private;
+#[cfg(all(feature = "companion-loopback", any(windows, test)))]
 mod lan_project_companion_transport;
 #[cfg(all(windows, feature = "top-ci"))]
 mod lan_main_mount_proof;

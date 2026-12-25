@@ -1,7 +1,6 @@
 //! Dormant native companion transport; exact localhost only. No UI/IPC entry
 //! point, public listener, browser endpoint, MCP, persistence, or project writes.
-#[path = "lan_project_companion_private.rs"]
-mod private;
+use crate::lan_project_companion_private as private;
 #[cfg(windows)]
 pub(crate) use private::SelectedPrivateInterface;
 use crate::lan_project_companion::{ProjectReadLease, PAGE_CAP};

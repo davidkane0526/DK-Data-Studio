@@ -4,7 +4,7 @@ use super::{reject,Result,Scope};
 use crate::lan_project_companion::ProjectReadLease;
 use crate::lan_project_projection::Projection;
 use std::{net::{SocketAddrV4,SocketAddr,Ipv4Addr},sync::Arc,time::Duration};
-use tokio::{net::TcpSocket,time::{timeout_at,Instant}};
+use tokio::time::{timeout_at,Instant};
 #[cfg(test)]
 use super::super::{client_config,lookup,Book,Card,DeviceKey,Identity,NAME};
 #[cfg(test)]
@@ -33,129 +33,12 @@ impl wire::ReadLease for ProjectReadLease{
     fn read(&self,request:Projection,deadline:Instant)->impl std::future::Future<Output=Option<Vec<u8>>>+Send{ProjectReadLease::read_projection(self,request,deadline)}
 }
 
-// Owned endpoint lifecycle. Reserve an exact local address first, but do not
-// listen until a distinct native project consent has returned a current
-// attested lease. This actor is not wired to any IPC or startup path.
-type Current = Arc<dyn Fn() -> bool + Send + Sync>;
-const SESSIONS: usize = 4;
-struct BoundProject {
-    socket: TcpSocket,
-    scope: Scope,
-    addr: SocketAddrV4,
-    peer: Arc<ProjectPeer>,
-    live: Current,
-    running: Arc<std::sync::atomic::AtomicBool>,
-    #[cfg(windows)]
-    native: Option<crate::lan_project_native::CompanionProjectView>,
-}
-impl BoundProject {
-    fn reserve(scope: Scope, port: u16, peer: Arc<ProjectPeer>, current: Current) -> Result<Self> {
-        use std::sync::atomic::{AtomicBool,Ordering};
-        if !current() || !scope.current() || !scope.allows_port(port) { return Err(reject().into()) }
-        let socket=TcpSocket::new_v4()?;
-        #[cfg(windows)]
-        {
-            use std::os::windows::io::AsRawSocket;
-            use windows_sys::Win32::Networking::WinSock::{setsockopt,SOCKET_ERROR,SOL_SOCKET,SO_EXCLUSIVEADDRUSE};
-            let yes:i32=1;
-            if unsafe { setsockopt(socket.as_raw_socket() as _,SOL_SOCKET,SO_EXCLUSIVEADDRUSE,
-                (&yes as *const i32).cast(),std::mem::size_of::<i32>() as i32) }==SOCKET_ERROR {
-                return Err(std::io::Error::last_os_error().into());
-            }
-        }
-        socket.bind(SocketAddrV4::new(scope.ip(),port).into())?;
-        let SocketAddr::V4(addr)=socket.local_addr()? else { return Err(reject().into()) };
-        if addr.ip()!=&scope.ip() || addr.port()==0 || (port!=0 && port!=addr.port()) || !scope.current() {
-            return Err(reject().into());
-        }
-        let running=Arc::new(AtomicBool::new(true));
-        let gate=running.clone();
-        let live:Current=Arc::new(move || gate.load(Ordering::Acquire) && current() && scope.current());
-        Ok(Self{socket,scope,addr,peer,live,running,#[cfg(windows)] native:None})
-    }
-    fn activate(self, lease:ProjectReadLease, expiry:Instant)->Result<ProjectEndpoint>{
-        use std::sync::atomic::Ordering;
-        use tokio::sync::{watch,Semaphore};
-        if !(self.live)() || !lease.current() || Instant::now()>=expiry { return Err(reject().into()) }
-        let mut instance=[0;32];
-        getrandom::fill(&mut instance).map_err(|_|reject())?;
-        if instance==[0;32] {return Err(reject().into())}
-        let listener=self.socket.listen(SESSIONS as u32)?;
-        if listener.local_addr()?!=self.addr.into() || !(self.live)() || !lease.current() {
-            return Err(reject().into());
-        }
-        let addr=self.addr;
-        let scope=self.scope;
-        let peer=self.peer;
-        let live=self.live;
-        let running=self.running;
-        let actor_running=running.clone();
-        let (stop,mut stopped)=watch::channel(false);
-        #[cfg(windows)]
-        let native=self.native;
-        let task=tokio::spawn(async move {
-            // The actor owns the native project grant; returning or aborting
-            // drops it and cannot leave an active selector/lease behind.
-            #[cfg(windows)]
-            let _native=native;
-            let mut retired=lease.retired();
-            let slots=Arc::new(Semaphore::new(SESSIONS));
-            let mut jobs=tokio::task::JoinSet::new();
-            let mut tick=tokio::time::interval(Duration::from_millis(250));
-            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-            while live() && lease.current() && Instant::now()<expiry {
-                tokio::select! {biased;
-                    _=stopped.wait_for(|flag|*flag)=>break,
-                    _=retired.wait_for(|flag|*flag)=>break,
-                    _=tokio::time::sleep_until(expiry)=>break,
-                    _=tick.tick()=>{},
-                    _=jobs.join_next(),if !jobs.is_empty()=>{},
-                    accepted=listener.accept()=>{
-                        let Ok((tcp,remote))=accepted else {break};
-                        if !live() || !scope.admits(addr,remote) || tcp.local_addr().ok()!=Some(addr.into()) {continue}
-                        let Ok(slot)=slots.clone().try_acquire_owned() else {continue};
-                        let (peer,lease,live)=(peer.clone(),lease.clone(),live.clone());
-                        jobs.spawn(async move{
-                            let _slot=slot;
-                            let _=serve_one(tcp,&scope,addr,&peer,&lease,instance,||live() && Instant::now()<expiry).await;
-                        });
-                    }
-                }
-            }
-            actor_running.store(false,Ordering::Release);
-            drop(listener);
-            jobs.shutdown().await;
-        });
-        Ok(ProjectEndpoint{addr,running,stop,task:Some(task)})
-    }
-}
+#[path="mcp_peer_project_actor.rs"]
+mod actor;
+use actor::Current;
+pub(crate) use actor::ProjectEndpoint;
+type BoundProject=actor::BoundProject<Scope>;
 
-pub(crate) struct ProjectEndpoint {
-    addr:SocketAddrV4,
-    running:Arc<std::sync::atomic::AtomicBool>,
-    stop:tokio::sync::watch::Sender<bool>,
-    task:Option<tokio::task::JoinHandle<()>>,
-}
-impl ProjectEndpoint {
-    pub(crate) fn addr(&self)->SocketAddrV4 { self.addr }
-    pub(crate) fn running(&self)->bool {
-        self.running.load(std::sync::atomic::Ordering::Acquire) && self.task.as_ref().is_some_and(|task|!task.is_finished())
-    }
-    fn stop_now(&self) {
-        self.running.store(false,std::sync::atomic::Ordering::Release);
-        self.stop.send_replace(true);
-    }
-    pub(crate) async fn stop(mut self) {
-        self.stop_now();
-        if let Some(task)=self.task.take() { let _=task.await; }
-    }
-}
-impl Drop for ProjectEndpoint {
-    fn drop(&mut self) {
-        self.stop_now();
-        if let Some(task)=self.task.take() { task.abort(); }
-    }
-}
 
 #[cfg(windows)]
 impl ProjectPeer {
@@ -183,7 +66,7 @@ pub(crate) async fn start_native(
     peer:Arc<ProjectPeer>,current:Current,
 )->Result<Option<ProjectEndpoint>> {
     if main.label()!="main" || !main.is_focused().map_err(|_|reject())? {return Err(reject().into())}
-    let mut bound=BoundProject::reserve(scope,port,peer,current)?;
+    let bound=BoundProject::reserve(scope,port,peer,current)?;
     let Some(native)=crate::lan_project_native::open_paired_companion_view(
         app,main,bound.live.clone(),bound.peer.share_prompt(bound.addr),
     ).await.map_err(|_|reject())? else {return Ok(None)};
@@ -192,8 +75,7 @@ pub(crate) async fn start_native(
     if !(bound.live)() || !lease.confirmed(expiry.min(Instant::now()+Duration::from_secs(2))).await {
         return Err(reject().into());
     }
-    bound.native=Some(native);
-    bound.activate(lease,expiry).map(Some)
+    bound.activate(lease,expiry,native).map(Some)
 }
 
 #[cfg(windows)]
@@ -436,7 +318,7 @@ mod tests {
         let addr=bound.addr;
         refused(addr).await;
         let (_retire,lease,hits,_)=lease(None);
-        let endpoint=bound.activate(lease,Instant::now()+Duration::from_secs(20)).unwrap();
+        let endpoint=bound.activate(lease,Instant::now()+Duration::from_secs(20),()).unwrap();
         assert_eq!(endpoint.addr(),addr);assert!(endpoint.running());
         // The shipping whole-project owner actually serves paginated Index,
         // Workflows and lifetime-bound Rows, not the legacy Catalog route.
@@ -498,6 +380,7 @@ mod tests {
     // document. It models a future Electron helper's owner-bound channel;
     // dropping its retirement sender (owner EOF) must cancel even an
     // adapter read that itself never resolves.
+    #[derive(Clone)]
     struct ForeignLease {
         retired:watch::Receiver<bool>,
         entered:Arc<Notify>,
@@ -544,6 +427,42 @@ mod tests {
         tokio::time::timeout(Duration::from_secs(3),task).await.unwrap().unwrap();
     }
 
+
+    struct LifetimeGuard(Arc<AtomicUsize>);
+    impl Drop for LifetimeGuard{fn drop(&mut self){self.0.fetch_add(1,Ordering::SeqCst);}}
+    #[tokio::test]
+    async fn shared_actor_owns_non_tauri_guard_and_retires_pending_rows_on_eof_or_stop(){
+        for eof in [false,true]{
+            let a=identity("server");let b=identity("client");let ka=key();let kb=key();
+            let server=Arc::new(peer(&pair(&ka,&b,&kb),ka.clone(),b));
+            let client=peer(&pair(&kb,&a,&ka),kb,a);
+            let (retire,retired)=watch::channel(false);
+            let entered=Arc::new(Notify::new());
+            let lease=ForeignLease{retired,entered:entered.clone()};
+            let dropped=Arc::new(AtomicUsize::new(0));
+            let bound=BoundProject::reserve(Scope::Loopback,0,server,Arc::new(||true)).unwrap();
+            let addr=bound.addr;
+            let endpoint=bound.activate(lease,Instant::now()+Duration::from_secs(20),LifetimeGuard(dropped.clone())).unwrap();
+            assert!(endpoint.running());assert_eq!(dropped.load(Ordering::SeqCst),0);
+            let index=read_one(&Scope::Loopback,addr,&client,Q_INDEX,None,||true).await.unwrap();
+            assert!(ProjectIndexPage::checked(&index.bytes,"project",0,None).is_some());
+            let pending=tokio::spawn(async move{read_one(&Scope::Loopback,addr,&client,Q_ROWS,Some(index.instance),||true).await});
+            tokio::time::timeout(Duration::from_secs(3),entered.notified()).await.unwrap();
+            if eof{
+                drop(retire);
+                tokio::time::timeout(Duration::from_secs(3),async{
+                    while endpoint.running(){tokio::time::sleep(Duration::from_millis(20)).await}
+                }).await.unwrap();
+                endpoint.stop().await;
+            }else{
+                endpoint.stop().await;
+                drop(retire);
+            }
+            assert!(tokio::time::timeout(Duration::from_secs(3),pending).await.unwrap().unwrap().is_err());
+            assert_eq!(dropped.load(Ordering::SeqCst),1);
+            refused(addr).await;
+        }
+    }
     #[tokio::test]
     async fn revoke_during_read_returns_no_project_bytes() {
         let a=identity("server");let b=identity("client");let ka=key();let kb=key();

@@ -26,7 +26,7 @@ pub(crate) enum Scope {
     #[cfg(any(test,all(windows,feature="top-ci",feature="paired-peer")))]
     Loopback,
     #[cfg(windows)]
-    Lan(crate::lan_project_companion_transport::SelectedPrivateInterface),
+    Lan(crate::lan_project_companion_private::SelectedPrivateInterface),
 }
 impl Scope {
     fn ip(&self) -> Ipv4Addr {
@@ -68,7 +68,7 @@ impl Scope {
     }
     #[cfg(windows)]
     pub(crate) fn select_lan(index: u32, address: Ipv4Addr) -> Result<Self> {
-        crate::lan_project_companion_transport::SelectedPrivateInterface::checked(index, address)
+        crate::lan_project_companion_private::SelectedPrivateInterface::checked(index, address)
             .map(Self::Lan)
             .ok_or_else(|| reject().into())
     }
