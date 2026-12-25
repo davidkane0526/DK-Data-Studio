@@ -31,13 +31,12 @@
   const workflowTools=()=>(workflowProxy()?.tools?.()||[]).map(tool=>({
     ...tool,domain:'studio',title:tool.id,mcpName:tool.id.replaceAll('.','_'),destructive:!tool.readOnly
   }));
-  function automationGuard(){
+  function automationGuard(store=host.artifacts?.()){
     const policy=window.DKDSAutomationDataPolicy;
-    if(!policy&&(window.DKDSProduct?.protectExistingData||workflowProxy()?.protectExistingData?.()))throw Error('Automation data policy unavailable');
+    if(!policy&&(window.DKDSProduct?.protectExistingData||workflowProxy()?.protectExistingData?.()||store?.hasProtectedAcquisition?.()||host.hasProtectedProject?.()))throw Error('Automation data policy unavailable');
     return policy;
   }
-  const GUARDED=['core.capabilities.invoke','plugin.uninstall','runtime.automation.run'];
-  const automationAllows=(id,args)=>!workflowProxy()||!(GUARDED.includes(id)||id==='plugin.enable'&&args?.enabled===false);
+  const automationAllows=(id,args)=>!workflowProxy()||window.DKDSAutomationDataPolicy?.allowsAutomation(id,args)===true;
   const guide=()=>workflowProxy()?.guide?.()||'';
   const automationSource=source=>['ai-agent','mcp','mcp-resource'].includes(source);
   function list(query={}){const q=typeof query==='string'?{domain:query}:query||{};return [...tools.values(),...workflowTools()].filter(row=>(!q.domain||row.domain===q.domain)&&(!q.readOnly||row.readOnly)&&(!q.id||row.id===q.id)).map(descriptor).sort((a,b)=>a.domain.localeCompare(b.domain)||a.id.localeCompare(b.id));}
@@ -55,7 +54,7 @@
       context={...context,[workflowOwner]:{...scope,current}};
     }
     const commandId=name==='commands.run'?String(args.id||''):name;
-    if(automated)automationGuard()?.check(workflowProxy(),name,args,tools.get(name),workflowTools().find(item=>item.id===commandId));
+    if(automated)automationGuard()?.checkKernel(workflowProxy(),name,args,tools.get(name),host);
 
     if(automated&&!context.aiPresence&&window.DKDSAiPresence&&!window.DKDSAIWindowActions?.routes(name,args)){
       const row=workflowTools().find(item=>item.id===commandId)||tools.get(commandId);
@@ -211,7 +210,7 @@ const row=tools.get(text(id));if(!row)throw new Error(`Studio kernel tool not fo
       if(source==='ai-agent')step.environment.agent={provider,model,runId,execution:'local'};
       step.inputs=[table.id];step.outputs=[out.id];step.environment.input=input;
     }
-    if(automationSource(source))automationGuard()?.beforePublish(workflowProxy(),store,out.id);
+    if(automationSource(source))automationGuard(store)?.beforePublish(workflowProxy(),store,out.id);
     const saved=requireHost('artifactUpsert')(out,clean?args.label||'AI 清洗 · '+table.name:'AI 公式列 · '+args.name);
     return args.summaryOnly?{id:out.id,name:out.name,rowCount:out.rowCount,input,
       artifactRevision:store.artifactRevision(out.id),fingerprint:store.fingerprint(out.id)}:saved;
@@ -282,9 +281,10 @@ const row=tools.get(text(id));if(!row)throw new Error(`Studio kernel tool not fo
     const scope=context[workflowOwner],label='AI Workflow · '+(args.recipe?.name||args.recipe?.id||'workflow');
     let published=[];
     const publish=(rows,check)=>{
-      published=rows.map(a=>a.id);
-      if(scope.publish)return scope.publish(rows,label,check);
-      return (async()=>{for(const a of rows){check(a.id);await requireHost('artifactUpsert')(a,label);}})();
+      const guarded=id=>{check(id);if(automationSource(context.source))automationGuard()?.beforeWorkflowPublish(workflowProxy(),host);};
+      guarded();published=rows.map(a=>a.id);
+      if(scope.publish)return scope.publish(rows,label,guarded);
+      return (async()=>{for(const a of rows){guarded(a.id);await requireHost('artifactUpsert')(a,label);}})();
     };
     const result=await window.DKDSWorkflow.run(args.recipe,{parameters:args.parameters||{},context:{source:'kernel'},signal:context.signal},
       {scope,publish,artifacts:requireHost('artifacts'),ids:args.inputArtifactIds});

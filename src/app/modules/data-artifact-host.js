@@ -65,6 +65,7 @@ function artifactHostApi(){
     return result;
   };
   const api={
+    hasProtectedAcquisition:id=>state.artifactStore?.hasProtectedAcquisition?.(id)===true,
     list:options=>state.artifactStore?.list?.(options)||[],listMetadata:options=>state.artifactStore?.listMetadata?.(options)||[],revision:kind=>state.artifactStore?.revision?.(kind)||0,artifactRevision:id=>state.artifactStore?.artifactRevision?.(id)||0,columnRevision:(id,ref)=>state.artifactStore?.columnRevision?.(id,ref)||0,fingerprint:id=>state.artifactStore?.fingerprint?.(id)||'',get:id=>state.artifactStore?.get?.(id)||null,
     columnMetadata:id=>state.artifactStore?.columnMetadata?.(id)||null,readColumnRange:(id,ref,options)=>state.artifactStore?.readColumnRange?.(id,ref,options)||null,columnBuffer:(id,ref)=>state.artifactStore?.columnBuffer?.(id,ref)||null,transactColumn,
     parents:id=>state.artifactStore?.parents?.(id)||[],children:id=>state.artifactStore?.children?.(id)||[],lineage:id=>state.artifactStore?.lineage?.(id)||null,

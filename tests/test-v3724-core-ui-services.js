@@ -172,6 +172,7 @@ async function checkTauriRecordingBudget(){
   await checkTauriRecordingBudget();
   const host={};
   const context=vm.createContext({window:host,structuredClone,console});host.window=host;
+  vm.runInContext(read('src/core/host/automation-data-policy.js'),context);
   vm.runInContext(read('src/core/host/studio-kernel-runtime.js'),context);
   const kernel=host.DKDSKernel;
   assert.strictEqual(kernel.automationAllows('core.capabilities.invoke',{}),true);
