@@ -10,6 +10,16 @@ assert(path.basename(exe)==='dkds-tauri-desktop.exe'&&exe.toLowerCase().startsWi
 const dir=fs.mkdtempSync(path.join(runner,'dkds-native-guard-proof-')),profile=path.join(dir,'webview');fs.mkdirSync(profile);
 const env={...process.env,WEBVIEW2_USER_DATA_FOLDER:profile};
 for(const key of Object.keys(env))if(/^DKDS_(TOP_QA|FIXTURE|MAIN_HOT_|PRODUCT_E2E_|SIGN.*PROOF|RESOURCE_WINDOWS_PROOF|NATIVE_GUARD_TOKEN)/.test(key)||key==='WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS')delete env[key];
+// Match exact Core ai-presence.js idle and fade plus 250ms scheduling margin.
+const MCP_VISUAL_IDLE_MS=20000+700+250;
+let lastMcpResponseAt=0;
+async function waitForMcpVisualIdle(){
+ if(!lastMcpResponseAt)return;
+ const remaining=Math.max(0,MCP_VISUAL_IDLE_MS-(Date.now()-lastMcpResponseAt));
+ if(remaining>0)await delay(remaining);
+ console.log('NATIVE_GUARD_VISUAL_IDLE=source-idle-plus-fade');
+}
+
 let child=null,ended=null,exit=null,seq=0,started=false;
 async function ps(code,extra={}){
  try{return (await run('pwsh',['-NoLogo','-NoProfile','-NonInteractive','-Command',code],{env:{...env,...extra},timeout:25000,maxBuffer:65536})).stdout.trim();}
@@ -17,7 +27,7 @@ async function ps(code,extra={}){
 }
 // Log only the closed fixture protocol, never arbitrary stderr, UI text or token.
 function nativeReceipts(action,stdout){
- const phases='setup-assembly|setup-csharp|setup-owner|setup-root|dispatch|manage-menu|settings-menu|settings-ready|settings-stopped|token-field|token-pattern|remote-field|token-value|start-click|stop-ready|settings-close|stop-click|window-close|manual-manager|manual-picker|manual-confirm|generated-review|no-generated|unknown',facts='owner=[01],root=[01],candidate=[01],geometry=[01],hit=[01],clicked=[01],settings=[01],statusStopped=[01],statusError=[01],fieldId=[01],fieldName=[01],password=[01],fieldEnabled=[01],pattern=[01],readOnly=[01],remote=[01],remotePattern=[01],remoteBlank=[01],valueSet=[01],start=[01],stop=[01],close=[01]';
+ const phases='setup-assembly|setup-csharp|setup-owner|setup-root|dispatch|manage-menu|settings-menu|settings-ready|settings-stopped|token-field|token-pattern|remote-field|token-value|start-click|stop-ready|settings-close|stop-click|window-close|manual-manager|manual-picker|manual-confirm|generated-review|no-generated|mcp-visual-idle|unknown',facts='owner=[01],root=[01],candidate=[01],geometry=[01],refreshed=[01],stable=[01],pointOwned=[01],runtimeMatch=[01],hit=[01],clicked=[01],presenceVisible=[01],settings=[01],statusStopped=[01],statusError=[01],fieldId=[01],fieldName=[01],maskedEdit=[01],fieldEnabled=[01],pattern=[01],readOnly=[01],remote=[01],remotePattern=[01],remoteBlank=[01],valueSet=[01],start=[01],stop=[01],close=[01]';
  const diagnostic=new RegExp('^NATIVE_GUARD_DIAGNOSTIC='+action+':phase=('+phases+'):'+facts+'$');
  const failure=new RegExp('^NATIVE_GUARD_INPUT='+action+':failed:phase=('+phases+'):kind=(uia-stale|csharp|method-invocation|invalid-operation|argument|runtime|other):line=\\d{1,5}$');
  const begin='NATIVE_GUARD_INPUT='+action+':begin',pass='NATIVE_GUARD_INPUT='+action+':pass';
@@ -49,7 +59,7 @@ async function rpc(method,params={},secret=token){
  const response=await fetch('http://127.0.0.1:8766/mcp',{method:'POST',headers:{'content-type':'application/json','x-dkds-token':secret,'mcp-protocol-version':'2025-06-18'},body:JSON.stringify({jsonrpc:'2.0',id,method,params}),signal:AbortSignal.timeout(45000)});
  if(secret!==token){assert.equal(response.status,401);return null;}
  assert.equal(response.status,200);const row=await response.json();
- assert.equal(row.jsonrpc,'2.0');assert.equal(row.id,id);assert(!row.error,'MCP RPC failed');return row.result;
+ assert.equal(row.jsonrpc,'2.0');assert.equal(row.id,id);assert(!row.error,'MCP RPC failed');if(method==='tools/call')lastMcpResponseAt=Date.now();return row.result;
 }
 async function call(tool,args={},denial=false){
  const row=await rpc('tools/call',{name:'kernel_call',arguments:{tool,args}});
@@ -103,11 +113,11 @@ async function main(){
   for(const [tool,args] of [['plugin.package.install',{package:{}}],['plugin.enable',{id:'org.example.nonexistent',enabled:true}],['plugin.uninstall',{id:'org.example.nonexistent'}],['core.capabilities.invoke',{}],['runtime.automation.run',{}]])await call(tool,args,true);
   await call('project.switch',{id:owner});await sameRaw(raw);
   console.log('NATIVE_GUARD=cross-tab-global-authority-denied-owner-raw-preserved');
-  await native('StopMcp');await wait('ordinary MCP stop',noListener,15000);started=false;
+  await waitForMcpVisualIdle();await native('StopMcp');await wait('ordinary MCP stop',noListener,15000);started=false;
   await native('Close');const done=await Promise.race([ended,delay(35000).then(()=>null)]);assert(done&&done.code===0,'Normal native close failed.');
   console.log('WINDOWS TAURI DORMANT ACQUISITION GUARD PASS: restored canonical synthetic raw archive, physical authenticated local MCP, actual dormant and cross-tab guards, unrelated operations preserved, normal stop/close.');
  }finally{
-  if(child&&exit===null&&started)try{await native('StopMcp');await wait('cleanup MCP stop',noListener,10000);}catch{}
+  if(child&&exit===null&&started)try{await waitForMcpVisualIdle();await native('StopMcp');await wait('cleanup MCP stop',noListener,10000);}catch{}
   if(child&&exit===null){child.kill();await Promise.race([ended.catch(()=>{}),delay(5000)]);}
  }
 }
