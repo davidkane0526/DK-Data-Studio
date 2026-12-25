@@ -1,6 +1,6 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
-const {instrumentPaired,instrumentPairedOwner,instrumentPairedProduct,instrumentSeed}=require('../scripts/stage-tauri-paired-project-proof.cjs');
+const {instrumentPaired,instrumentPairedMain,instrumentPairedOwner,instrumentPairedProduct,instrumentSeed}=require('../scripts/stage-tauri-paired-project-proof.cjs');
 const {buildFollowerNativeInput}=require('../scripts/prove-tauri-project-follower.cjs');
 const read=p=>fs.readFileSync(p,'utf8');
 test('stage exact generated native owner and paired view without changing production files',()=>{
@@ -13,6 +13,10 @@ test('stage exact generated native owner and paired view without changing produc
  assert.match(transformed,/111111/);
  assert.match(transformed,/222222/);
  assert.throws(()=>instrumentPaired(transformed),/proof staging hook|factory/);
+ const main=instrumentPairedMain(read('src-tauri/src/main.rs'));
+ assert.match(main,/if phase=="mcp-peer-project" \{[\s\S]*?project_wide_selected\(\)[\s\S]*?PeerHost::fixture_selected\(webview\.app_handle\(\)\)[\s\S]*?return;\s*\}/);
+ assert.ok(main.indexOf('if phase=="mcp-peer-project"')<main.indexOf('include_str!("../../scripts/smoke-tauri-top-fixture.js")'));
+ assert.match(main,/lan_hosted_follower_witness::start\(app.handle\(\)\)/);
  const owner=instrumentPairedOwner(read('src-tauri/src/lan_project_native.rs'));
  assert.match(owner,/paired_project_fixture_selected\(\)/);
  assert.match(owner,/top-ci/);assert.match(owner,/github-hosted/);
@@ -34,6 +38,7 @@ test('native fixture uses fixed public card/schema mailbox and exact owned real 
  const runner=read('scripts/prove-tauri-paired-project-native.cjs');
  assert.match(runner,/native\(host,'FocusOwner'\);\s*await until\(\(\)=>entry\.box\.query\('ready'\)/);
  assert.match(runner,/Native host '\+ordinal\+' attested and witness ready/);
+ assert.match(runner,/Unexpected native host/);assert.match(runner,/exited before/);
  assert.match(runner,/receiver Store unchanged/);assert.match(runner,/confirmation\(sender,'share',receiverCard,port,false\)/);
  assert.match(runner,/Native Stop revoked data/);
  assert.doesNotMatch(runner,/Runtime\.evaluate|executeJavaScript|tools\/call/);

@@ -48,6 +48,22 @@ function instrumentPaired(runtime){
  new vm.Script(code);
  return code;
 }
+function instrumentPairedMain(rust){
+ // This hosted-only external physical witness owns the phase. Do not
+ // launch the unrelated ZIP smoke, which expects a separate package and
+ // exits the native app via top_fixture_report.
+ const source=base.instrumentMain(rust);
+ const token='let phase=std::env::var("DKDS_TOP_QA_PHASE").expect("native ZIP QA phase");';
+ return one(source,token,token+`
+                #[cfg(all(windows,feature="paired-peer"))]
+                if phase=="mcp-peer-project" {
+                    assert!(crate::lan_project_native::project_wide_selected()&&
+                        crate::mcp_peer_ipc::PeerHost::fixture_selected(webview.app_handle()).expect("validated paired project fixture"),
+                        "exact hosted physical witness only");
+                    return;
+                }
+ `);
+}
 function instrumentPairedOwner(rust){
  const source=base.instrumentOwner(rust);
  return one(source,'presentation_fixture_selected()||full_product_hot_proof()',
@@ -77,7 +93,7 @@ function stage(){
  fs.writeFileSync(overlay,JSON.stringify({identifier:APP_ID,app:{windows:newWindows}}),{flag:'wx'});
  fs.writeFileSync(f,instrumentPaired(fs.readFileSync(f,'utf8')));
  for(const [file,transform] of [
-  ['src-tauri/src/main.rs',base.instrumentMain],
+  ['src-tauri/src/main.rs',instrumentPairedMain],
   ['src-tauri/src/lan_project_native.rs',instrumentPairedOwner],
   ['src-tauri/src/mcp_peer_product.rs',instrumentPairedProduct],
   ['src-tauri/src/plugin_stage_ipc.rs',instrumentSeed],
@@ -85,4 +101,4 @@ function stage(){
  fs.copyFileSync(path.join(__dirname,'tauri-paired-project-native-witness.rs'),'src-tauri/src/lan_hosted_follower_witness.rs',fs.constants.COPYFILE_EXCL);
 }
 if(require.main===module)stage();
-module.exports={instrumentPaired,instrumentPairedOwner,instrumentPairedProduct,instrumentSeed,APP_ID,PHASE};
+module.exports={instrumentPaired,instrumentPairedMain,instrumentPairedOwner,instrumentPairedProduct,instrumentSeed,APP_ID,PHASE};

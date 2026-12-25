@@ -17,17 +17,19 @@ async function freePort(){
  throw Error('No fresh bounded loopback port');
 }
 function folder(parent,name){const f=path.join(parent,name);fs.mkdirSync(f,{recursive:false});return f;}
-function mailbox(host,dir){
+function mailbox(host,dir,ordinal){
  let seq=0,busy=false;const retained=new Set();
  return {async query(operation,args={}){
-   if(busy||++seq>768||host.exitCode!==null)throw Error('Owned native witness unavailable');
+   if(busy)throw Error('Native host '+ordinal+' witness concurrently used: '+operation);
+   if(++seq>512)throw Error('Native host '+ordinal+' witness request cap: '+operation);
+   if(host.exitCode!==null||host.signalCode!==null)throw Error('Native host '+ordinal+' exited before '+operation+' code='+host.exitCode+' signal='+host.signalCode);
    busy=true;const req=path.join(dir,'req-'+seq+'.json'),temp=req+'.new',res=path.join(dir,'res-'+seq+'.json');
    for(const f of [req,temp,res,res+'.new'])retained.add(f);
    try{
      const payload=JSON.stringify({operation,...args});if(Buffer.byteLength(payload)>1024)throw Error('Fixture request too large');
      fs.writeFileSync(temp,payload,{flag:'wx'});fs.renameSync(temp,req);
      const result=await until(()=>{
-       if(host.exitCode!==null)throw Error('Actual native host exited during witness');
+       if(host.exitCode!==null||host.signalCode!==null)throw Error('Native host '+ordinal+' exited during '+operation+' code='+host.exitCode+' signal='+host.signalCode);
        try{const raw=fs.readFileSync(res);if(!raw.length||raw.length>4224)throw Error('Invalid witness response size');return JSON.parse(raw.toString('utf8'));}
        catch(e){if(e.code==='ENOENT')return null;throw e;}
      },12000,'Native witness '+operation);
@@ -82,7 +84,8 @@ async function boot(exe,temp,port,entries,ordinal){
   DKDS_FIXTURE_NATIVE_MAILBOX:dir,DKDS_FIXTURE_LAN_PORT:String(port),DKDS_TOP_QA_PHASE:PHASE,DKDS_TOP_QA_DIR:qa,
   WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS:''
  }});
- const entry={host,box:mailbox(host,dir),ordinal};entries.push(entry);
+ const entry={host,box:mailbox(host,dir,ordinal),ordinal,cleaning:false};entries.push(entry);
+ host.once('exit',(code,signal)=>{if(!entry.cleaning)console.error('Unexpected native host '+ordinal+' exit code='+code+' signal='+signal);});
  const traceFile=path.join(trace,'dkds-startup-'+host.pid+'.tsv');
  try{
   await until(()=>{if(host.exitCode!==null)throw Error('Native host exited during startup');
@@ -144,7 +147,7 @@ async function main(){
   assert.ok((await sender.box.query('snapshot')).privateIntact,'Sender private sentinel changed');
   console.log('PASS actual Windows native product paired cards and physical Share/Receive consent, real sender current workflow/rows, live revision, revoke clears, receiver Store unchanged (isolated loopback).');
  }finally{
-  for(const entry of entries){entry.box.close();if(entry.host.exitCode===null)spawnSync('taskkill',['/pid',String(entry.host.pid),'/t','/f'],{stdio:'ignore'});}
+  for(const entry of entries){entry.cleaning=true;entry.box.close();if(entry.host.exitCode===null&&entry.host.signalCode===null)spawnSync('taskkill',['/pid',String(entry.host.pid),'/t','/f'],{stdio:'ignore'});}
  }
 }
 if(require.main===module)main().catch(err=>{console.error(String(err?.message||'Paired native UI proof failed').replace(/\b[a-f0-9]{64}\b/gi,'[redacted]').slice(0,700));process.exitCode=1;});
