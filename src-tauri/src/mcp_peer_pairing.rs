@@ -74,7 +74,7 @@ impl DeviceKey {
             if sealed.len() > 4096 {
                 return Err("Invalid peer key file.".into());
             }
-            let mut bytes = crate::agent_secret::protect(&sealed, false)?;
+            let mut bytes = crate::account_dpapi::protect(&sealed, false)?;
             let result = Self::from_pkcs8(&bytes).map_err(|_| "Invalid peer key.".into());
             for b in &mut bytes {
                 unsafe { std::ptr::write_volatile(b, 0) }
@@ -89,7 +89,7 @@ impl DeviceKey {
         let pkcs8 = Ed25519KeyPair::generate_pkcs8(&SystemRandom::new())
             .map_err(|_| "Peer key creation failed.")?;
         let key = Self::from_pkcs8(pkcs8.as_ref()).map_err(|_| "Invalid generated peer key.")?;
-        let sealed = crate::agent_secret::protect(pkcs8.as_ref(), true)?;
+        let sealed = crate::account_dpapi::protect(pkcs8.as_ref(), true)?;
         fs::create_dir_all(root).map_err(|_| "Peer key directory unavailable.")?;
         let mut temp =
             tempfile::NamedTempFile::new_in(root).map_err(|_| "Peer key save failed.")?;
@@ -410,5 +410,5 @@ mod tests {
 #[path = "mcp_peer_trust.rs"]
 mod trust;
 
-#[cfg(all(windows,feature="paired-peer"))]
+#[cfg(all(windows,feature="paired-peer",dkds_tauri_host))]
 pub(crate) use trust::product::Host;

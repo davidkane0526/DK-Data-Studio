@@ -170,7 +170,7 @@ impl RemoteProjectSnapshot {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::lan_web::{projection,Projection};
+    use crate::lan_project_projection::{projection,Projection};
     const INDEX:&[u8]=br#"{"projectId":"p","revision":2,"total":1,"offset":0,"nextOffset":null,"omittedTableCount":0,"legacyTableCount":0,"tables":[{"id":"iv","name":"Sampling","classification":"dkts-committed","lifetime":1,"revision":2,"rowCount":1,"omittedColumnCount":0,"columns":[{"id":"v","name":"Voltage","unit":"V"}]}]}"#;
     const FLOWS:&[u8]=br#"{"projectId":"p","revision":4,"total":1,"offset":0,"omitted":0,"nextOffset":null,"rows":[{"workflowId":"flow","workflowName":"Flow","test":{"id":"test","name":"Sweep","testType":"dc"}}]}"#;
     const ROWS:&[u8]=br#"{"artifactId":"iv","revision":2,"start":0,"values":[[-3.5]]}"#;

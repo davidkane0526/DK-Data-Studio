@@ -164,6 +164,8 @@ fn prepare_ui_hot_metadata() {
 }
 
 fn main() {
+    println!("cargo:rustc-check-cfg=cfg(dkds_tauri_host)");
+    println!("cargo:rustc-cfg=dkds_tauri_host");
     prepare_ui_hot_metadata();
     prepare_embedded_sdk();
     prepare_builtin_windows();

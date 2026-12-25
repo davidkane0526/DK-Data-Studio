@@ -242,7 +242,7 @@ mod dpapi {
         if sealed.len() > MAX_DISK {
             return Err(err());
         }
-        let plain = crate::agent_secret::protect(&sealed, false)?;
+        let plain = crate::account_dpapi::protect(&sealed, false)?;
         Book::from_bytes(&plain, owner).map_err(|_| err())
     }
     // Caller serial native settings lock across reload/dialog/commit, never
@@ -257,7 +257,7 @@ mod dpapi {
             return Err(err());
         }
         let plain = next.bytes().map_err(|_| err())?;
-        let sealed = crate::agent_secret::protect(&plain, true)?;
+        let sealed = crate::account_dpapi::protect(&plain, true)?;
         if sealed.len() > MAX_DISK {
             return Err(err());
         }
@@ -396,6 +396,6 @@ mod tests {
 #[cfg(any(all(test, feature = "companion-loopback"),all(windows,feature="paired-peer")))]
 #[path = "mcp_peer_direct_tls.rs"]
 mod direct_tls;
-#[cfg(all(windows,feature="paired-peer"))]
+#[cfg(all(windows,feature="paired-peer",dkds_tauri_host))]
 #[path="mcp_peer_product.rs"]
 pub(crate) mod product;

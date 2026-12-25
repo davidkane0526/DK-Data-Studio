@@ -213,6 +213,7 @@ impl Write for Cap {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(dkds_tauri_host)]
     use crate::lan_project_transport::ProjectTransport;
     use std::sync::{
         atomic::{AtomicUsize, Ordering},
@@ -229,6 +230,7 @@ mod tests {
         Instant::now() + Duration::from_secs(2)
     }
 
+    #[cfg(dkds_tauri_host)]
     #[tokio::test]
     async fn runs_exact_core_transport_and_broker_only_for_fixed_authorized_projections() {
         let mut transport = ProjectTransport::default();

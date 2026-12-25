@@ -1,11 +1,15 @@
 #![cfg_attr(all(not(debug_assertions), not(any(feature = "top-ci",feature = "dkts-shadow-ci"))), windows_subsystem = "windows")]
 
+#[cfg(not(dkds_tauri_host))]
+compile_error!("native desktop package requires its build script host marker");
+
 mod agent_ipc;
 mod plugin_authoring_source;
 mod plugin_authoring_ipc;
 mod js_authoring_draft;
 #[cfg(any(test, feature = "top-ci"))]
 mod agent_fixture;
+mod account_dpapi;
 mod agent_secret;
 mod agent_stream;
 mod agent_transport;
