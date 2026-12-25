@@ -15,26 +15,38 @@ async function wait(label,fn,timeout=45000){
  throw Error(label+' timed out');
 }
 async function select(stage){
- let trusted=false;
+ let trusted=false,lastState='';
+ const exactButton=()=>document.getElementById('pluginManagerInstallBtn');
+ const knownNames=new Set(['安装本地插件 ZIP','安装 / 更新 ZIP','安装插件','Install local plugin ZIP','Install / Update ZIP','Install Plugin']);
+ const accessible=button=>knownNames.has(String(button?.getAttribute('aria-label')||'').trim())||knownNames.has(String(button?.textContent||'').trim());
+ async function report(state){if(lastState===state)return;lastState=state;await invoke('top_fixture_report',{passed:false,message:stage+':'+state,focusRole:'generated-install-state'});}
  const observe=event=>{
   if(!event.isTrusted)return;
   const button=event.target.closest?.('#pluginManagerInstallBtn');
-  const hit=!!button&&button.tagName==='BUTTON'&&button.getAttribute('aria-label')==='安装本地插件 ZIP'&&button.isConnected&&!button.disabled&&button===document.querySelector('#pluginManagerInstallBtn');
+  const hit=!!button&&button.tagName==='BUTTON'&&accessible(button)&&button.isConnected&&!button.disabled&&button===exactButton();
   if(hit)trusted=true;else{event.preventDefault();event.stopImmediatePropagation();}
   void invoke('top_fixture_report',{passed:false,message:stage+':'+(hit?'trusted-click':'other-click'),focusRole:'route-install-click'}).catch(()=>{});
  };
  document.addEventListener('click',observe,true);
  try{
-  const hitGeometry=()=>{const button=document.querySelector('#pluginManagerInstallBtn');
-   if(!button?.isConnected||button.tagName!=='BUTTON'||button.getAttribute('aria-label')!=='安装本地插件 ZIP'||button.disabled)return null;
+  const measure=()=>{const button=exactButton();
+   if(!button?.isConnected)return {state:'missing'};
+   if(button.tagName!=='BUTTON')return {state:'wrong-role'};
+   if(!accessible(button))return {state:'wrong-name'};
+   if(button.disabled)return {state:'disabled'};
    const r=button.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2;
-   return r.width>20&&r.height>10&&x>0&&y>0&&x<innerWidth&&y<innerHeight&&button.contains(document.elementFromPoint(x,y))?{stage,x,y,width:innerWidth,height:innerHeight,scale:devicePixelRatio}:null;};
-  // A second fresh attestation is sent after the driver focuses the exact
-  // native owner. Keep only identical live DOM hits, and perform no click here.
+   if(!(r.width>20&&r.height>10&&x>0&&y>0&&x<innerWidth&&y<innerHeight))return {state:'bounds'};
+   if(!button.contains(document.elementFromPoint(x,y)))return {state:'covered'};
+   return {state:'hit',geometry:{stage,x,y,width:innerWidth,height:innerHeight,scale:devicePixelRatio}};};
+  const settled=(a,b)=>a&&b&&a.width===b.width&&a.height===b.height&&a.scale===b.scale&&Math.abs(a.x-b.x)<=1&&Math.abs(a.y-b.y)<=1;
+  // Exact accessible button and two stable owned DOM hits. Native driver
+  // separately verifies the foreground PID, client rectangle and DPI.
   const deadline=Date.now()+45000;
   while(!trusted&&Date.now()<deadline){
-   const first=hitGeometry();await sleep(120);const next=hitGeometry();
-   if(first&&next&&JSON.stringify(first)===JSON.stringify(next)&&!trusted)await invoke('top_fixture_report',{passed:false,message:JSON.stringify(next),focusRole:'hot-update-click'});
+   const first=measure();await sleep(120);const next=measure();
+   const stable=settled(first.geometry,next.geometry);
+   await report(next.state==='hit'&&!stable?'moving':next.state);
+   if(stable&&!trusted)await invoke('top_fixture_report',{passed:false,message:JSON.stringify(next.geometry),focusRole:'hot-update-click'});
    await sleep(200);
   }
   if(!trusted)throw Error('trusted native input '+stage+' timed out');
