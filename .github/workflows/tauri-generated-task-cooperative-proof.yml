@@ -31,3 +31,45 @@ jobs:
           node tests/test-v3701-task-progress-acquisition-order.js
       - name: Existing authored workbench package contract
         run: node tests/test-phase-f-workflow-package.js
+  native-verified-worker-selector:
+    if: github.repository == 'davidkane0526/DK-Data-Studio' && github.ref == 'refs/heads/feat/tauri-generated-task-cooperative-proof' && github.event_name == 'push' && contains(github.event.head_commit.message, '[tauri-generated-task-cooperative-proof]')
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Exact generated CLI ZIPs and native selector/worker grant
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          if (!$IsWindows -or $env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or (Test-Path -LiteralPath 'C:\S4200')) { throw 'Disposable hosted runner only.' }
+          $root = Join-Path $env:RUNNER_TEMP ('dkds-generated-worker-'+[Guid]::NewGuid().ToString('N'))
+          New-Item -ItemType Directory -Path $root | Out-Null
+          $source = Join-Path $root 'workflow.py'
+          @'
+          import pandas as pd
+          raw = pd.read_csv("measurement.csv")
+          clean = raw.abs()
+          delta = clean.diff()
+          result = delta.dropna()
+          '@ | Set-Content -LiteralPath $source -Encoding utf8NoBOM
+          $env:DKDS_GENERATED_PROOF_OLD = Join-Path $root 'old.dkplugin'
+          $env:DKDS_GENERATED_PROOF_NEXT = Join-Path $root 'next.dkplugin'
+          python sdk/python/dkds_cooperative_workflow.py $source $env:DKDS_GENERATED_PROOF_OLD --version 1.0.0
+          python sdk/python/dkds_cooperative_workflow.py $source $env:DKDS_GENERATED_PROOF_NEXT --version 1.0.1
+          $env:ELECTRON_SKIP_BINARY_DOWNLOAD = '1'
+          npm install --ignore-scripts --no-package-lock --no-audit --no-fund
+          $env:DKDS_TAURI_TOP_PREVIEW = '1'
+          node scripts/prepare-tauri-desktop.cjs
+          rustup toolchain install stable --profile minimal
+          $log = cargo +stable test --locked --release --manifest-path src-tauri/Cargo.toml --features custom-protocol,experimental-top plugin_install::tests::generated_pure_table_exact_approved_native_worker_trial -- --ignored --exact --nocapture | Out-String
+          Write-Output $log
+          if ($log -notmatch '1 passed; 0 failed') { throw 'Exact native generated ZIP trial did not pass.' }

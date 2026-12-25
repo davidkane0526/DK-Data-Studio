@@ -45,12 +45,31 @@ fn dependencies(manifest: &Value) -> Option<Vec<String>> {
     Some(deps)
 }
 
+// This fixed authority shape is separate from a generated-source provenance
+// claim. Each package is still read from the exact locally approved ZIP.
+pub(crate) fn pure_table_task(manifest:&Value)->bool {
+    let w=&manifest["workspace"];let d=&manifest["window"];
+    let empty=|v:&Value|v.is_null()||v.as_array().is_some_and(|v|v.is_empty());
+    manifest["pluginType"]=="tool"&&manifest["apiVersion"]=="1.19.0"&&
+        manifest["id"].as_str().is_some_and(|s|s.starts_with("generated.workflow.")&&s.ends_with(".cooperative"))&&
+        w["activity"].as_str().is_some_and(|s|s.ends_with("-cooperative"))&&
+        w["role"]=="top"&&w["routeOnly"]==true&&w["activity"]==d["activity"]&&d["persistence"]=="project"&&d["artifactHydration"]=="live"&&
+        manifest["systemCritical"]!=true&&manifest["defaultSuper"]!=true&&w["defaultSuper"]!=true&&manifest["algorithmProvider"]!=true&&empty(&manifest["algorithmProvides"])&&
+        manifest["entry"]=="plugin.js"&&manifest["scripts"]==json!(["plugin.js"])&&
+        manifest["requiresCore"]==json!(["status","ui.workspace","ui.unit-templates","ui.pages","workspace","ui.activities","ui.top-workspace","execution.tasks","data.artifacts","data.sources","data.model","project","runtime"])&&
+        manifest["capabilities"]==json!(["ui.page","ui.plugin-workspace","ui.top-workspace","data.scoped-sources","top.cooperative-hot-update","top.cooperative-pure-table.v1"])&&
+        manifest["tasks"]==json!([{"id":"run-workflow","entry":"generated-table-transform-run-workflow.js"}])&&
+        manifest["data"]["accepts"]==json!(["data.table"])&&manifest["data"]["produces"]==json!(["generated.table-transform"])&&
+        empty(&manifest["styles"])&&empty(&d["scripts"])&&d["runtime"].is_null()&&empty(&d["dependencies"])&&
+        manifest["platformPresentation"]==json!({"desktop":{"mode":"shared"},"mobile":{"mode":"adaptive"}})
+}
+
 pub fn manifest_activity(manifest:&Value)->Option<&str> {
     let w=&manifest["window"];
     let id=w["activity"].as_str()?;
     if !crate::plugin_stage::wire_id(id) || !matches!(w["persistence"].as_str().unwrap_or("project"),"project") ||
         manifest["algorithmProvider"].as_bool()==Some(true) ||
-        manifest["tasks"].as_array().is_some_and(|rows|!rows.is_empty()) ||
+        (manifest["tasks"].as_array().is_some_and(|rows|!rows.is_empty())||manifest["capabilities"].as_array().is_some_and(|rows|rows.iter().any(|v|v=="top.cooperative-pure-table.v1")))&&!pure_table_task(manifest) ||
         !names(&manifest["algorithmCategories"])?.is_empty() ||
         manifest["pluginDependencies"].as_array().is_some_and(|rows|!rows.is_empty()) {
         return None;
@@ -123,6 +142,13 @@ impl ExternalActivity {
                 add_script(files,&mut css,entry,true)?;
                 for name in names(&task["imports"])? {add_script(files,&mut css,&name,true)?;}
             }
+        }
+        // Separate ordinary scoped worker grant. Preserve the signed bundled
+        // worker/prelude route above unchanged.
+        if baseline.is_none()&&pure_table_task(manifest){
+            const WORKER:&str="generated-table-transform-run-workflow.js";
+            if files.len()!=3||!["plugin.js","README.md",WORKER].iter().all(|name|files.contains_key(*name)){return None;}
+            add_script(files,&mut css,WORKER,capture)?;
         }
         let title=w["title"].as_str().or(manifest["name"].as_str()).unwrap_or(activity);
         let mut spec=json!({

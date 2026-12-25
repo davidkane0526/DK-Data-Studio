@@ -1,4 +1,4 @@
-# Generated pure-table cooperative Tool experiment (not a native grant)
+# Generated pure-table cooperative Tool experiment (held native grant, not released)
 
 This is a feature-only prototype built on the exact static Python/Jupyter
 source importer and the existing Format 2 ZIP writer. The default authoring
@@ -6,8 +6,10 @@ entry `dkds_source_import.py build` remains unchanged. It emits the existing
 TOP workbench without the new lifecycle. A distinct opt-in Tool identity,
 activity and namespaced *derived* output identity avoid collisions with that
 workbench. Existing installed packages are not reclassified, and the new
-prototype still does **not** declare `workspace.routeOnly`. It cannot enter
-native ordinary cooperative TOP yet.
+prototype declares `workspace.routeOnly` with the separate fixed
+`top.cooperative-pure-table.v1` authority shape. This is not a shipping feature,
+not a claim that every loaded tool supports hot replacement, and not a new
+native trust provider.
 
 The prototype allows one self-contained portable task, only scoped DataTable
 source pickers, exactly one canonical archived DataTable result, and no
@@ -21,9 +23,9 @@ project store owns all rows. Candidate activation never repeats the task nor
 publishes an Artifact. This proves scoped owner cooperation, not every
 possible direct global `DKDSTasks` call or arbitrary plugin callback.
 
-## Subsequent native admission, separate proof
+## Native admission and outstanding installed-window proof
 
-1. Define a distinct exact task-backed cooperative Tool contract; require
+1. Defined a distinct exact task-backed cooperative Tool contract; require
    ordinary explicit approved external ZIP, project persistence, live
    artifact hydration, matching activity, no SUPER/algorithm/dependency
    authority, one bounded task with exact ID and relative JS entry.
@@ -43,7 +45,7 @@ possible direct global `DKDSTasks` call or arbitrary plugin callback.
    lease, independent candidate restore and native artifact witness before
    publishing the exact approved selector. Do not admit an active or
    unresolved worker, a pending promise continuation, or unknown draft.
-4. Run hosted Windows real TOP proof with the actual generated v1 and v2
+4. Remaining: run hosted Windows real TOP proof with the actual generated v1 and v2
    Format 2 ZIP files: install via exact native approval, execute only old
    explicit action against synthetic DataTables, preserve selector and
    every original/archive row, reject busy update between worker reply
@@ -56,3 +58,12 @@ possible direct global `DKDSTasks` call or arbitrary plugin callback.
 The Node proof here uses the actual generated portable ZIP and task JS,
 actual scoped task runtime and canonical data model with independent
 candidate store hydration. It is not a native Windows admission proof.
+
+This held candidate extends the actual hosted Windows native Rust selector test
+with exact CLI-generated v1/v2 ZIPs, one approved worker grant, zero inherited
+Core prelude, denial for extra imports/files or IO capabilities, native owner
+identity, rollback/retry/publish and unchanged unrelated synthetic bytes. The
+existing Node proof also explicitly rolls back a staged candidate, then mounts
+a fresh candidate; no new task executes before an explicit post-publication
+invoke. The native selector test deliberately does not substitute for actual
+WebView TOP activation, native approval UI or all-row runtime witness.

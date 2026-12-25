@@ -45,8 +45,8 @@ class CooperativePureTableBuilder(PluginBuilder):
         for requirement in ("project","runtime"):
             if requirement not in manifest["requiresCore"]:
                 manifest["requiresCore"].append(requirement)
-        # Do not claim an admitted route or new native authority here.
-        # Existing SDK routeOnly deliberately disallows task-backed tools.
+        manifest["workspace"]["routeOnly"] = True
+        manifest["capabilities"] += ["top.cooperative-hot-update", "top.cooperative-pure-table.v1"]
         return manifest
 
     def _parameter_field_source(self, field, host):

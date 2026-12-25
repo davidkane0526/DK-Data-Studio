@@ -78,7 +78,8 @@ const ownerFor=pkg=>({pluginId:pkg.manifest.id,ownerId:'tab',projectId:'project'
 async function exercise(bytes){
   const [oldPkg,nextPkg]=bytes.map(zip=>normalizePluginPackage(readPluginPackageBytes(zip),{allowBuiltinId:false}));
   assert.equal(oldPkg.manifest.pluginType,'tool');assert.equal(oldPkg.manifest.tasks.length,1);
-  assert.equal(oldPkg.manifest.workspace.routeOnly,undefined,'Prototype does not grant native TOP admission');
+  assert.equal(oldPkg.manifest.workspace.routeOnly,true);assert.equal(require('../src/core/plugins/kernel/modules/route-only').valid(oldPkg.manifest),true);
+  for(const mutate of [m=>m.tasks.push({id:'other',entry:'other.js'}),m=>m.tasks[0].imports=['extra.js'],m=>m.requiresCore.push('io'),m=>m.capabilities.push('unsafe'),m=>m.pluginType='workbench']){const m=plain(oldPkg.manifest);mutate(m);assert.equal(require('../src/core/plugins/kernel/modules/route-only').valid(m),false);}
   const previous={...oldPkg.manifest},next={...nextPkg.manifest};delete previous.version;delete next.version;assert.deepEqual(previous,next);
   assert.deepEqual(oldPkg.files[oldPkg.manifest.tasks[0].entry],nextPkg.files[nextPkg.manifest.tasks[0].entry]);
   const model=createModel(),old=await mount(oldPkg,model);
@@ -112,20 +113,28 @@ async function exercise(bytes){
   assert.equal(candidate.instance.hotUpdateReady(request),false,'Candidate must restore checkpoint first');
   assert.throws(()=>candidate.slice.restore({...checkpoint,sources:{'source-raw':'missing'}}),/checkpoint unavailable/);
   assert.throws(()=>candidate.slice.restore({...checkpoint,resultId:'unrelated'}),/checkpoint unavailable/);
-  candidate.slice.restore(checkpoint);assert.deepEqual(plain(candidate.slice.serialize()),checkpoint);
-  assert.equal(candidate.instance.hotUpdateReady(request),true);
-  assert.equal(candidate.instance.commitHotUpdate({...request,checkpointReceipt:'wrong'}),false);
-  assert.equal(candidate.instance.commitHotUpdate(request),true);
-  assert.equal(candidate.instance.publishHotUpdate(request),true);
-  assert.equal(candidate.workers.length,0);assert.equal(model.publicationCount(),1);assert.equal(candidateModel.publicationCount(),0);
+  candidate.slice.restore(checkpoint);assert.equal(candidate.instance.hotUpdateReady(request),true);
+  assert.equal(candidate.instance.rollbackHotUpdate(request),true);
+  assert.equal(candidate.workers.length,0);assert.equal(candidateModel.publicationCount(),0);
+  assert.deepEqual(plain(candidateModel.store.get(checkpoint.resultId)),resultBefore);
+  candidate.instance.deactivate();candidate.scope.dispose();
+  const replacement=await mount(nextPkg,candidateModel,true);
+  replacement.slice.restore(checkpoint);assert.deepEqual(plain(replacement.slice.serialize()),checkpoint);
+  assert.equal(replacement.instance.hotUpdateReady(request),true);
+  assert.equal(replacement.instance.commitHotUpdate({...request,checkpointReceipt:'wrong'}),false);
+  assert.equal(replacement.instance.commitHotUpdate(request),true);
+  assert.equal(replacement.instance.publishHotUpdate(request),true);
+  assert.equal(replacement.workers.length,0);assert.equal(model.publicationCount(),1);assert.equal(candidateModel.publicationCount(),0);
   assert.deepEqual(plain(model.store.get(checkpoint.resultId)),resultBefore);
   assert.deepEqual(plain(candidateModel.store.get(checkpoint.resultId)),resultBefore);
   assert.deepEqual(model.raw,model.raw.map(row=>plain(model.store.get(row.id))));
   assert.deepEqual(model.raw,model.raw.map(row=>plain(candidateModel.store.get(row.id))));
-  await assert.rejects(candidate.action.onInvoke(),/paused for update/);
-  candidate.runtime.hotUpdateStaged=false;
-  assert(candidate.instance.prepareHotUpdate(nextOwner).ready,'Published candidate is also idle-operable');
-  old.instance.deactivate();old.scope.dispose();candidate.instance.deactivate();candidate.scope.dispose();
+  await assert.rejects(replacement.action.onInvoke(),/paused for update/);
+  replacement.runtime.hotUpdateStaged=false;
+  const readyLease=replacement.instance.prepareHotUpdate(nextOwner);assert(readyLease.ready,'Published candidate is also idle-operable');assert(readyLease.release());
+  const explicit=replacement.action.onInvoke();assert.equal(replacement.workers.length,1);const explicitResult=await replacement.compute(0);replacement.workers[0].finish(explicitResult);assert.equal(await explicit,true);assert.equal(candidateModel.publicationCount(),1);
+  assert.deepEqual(model.raw,model.raw.map(row=>plain(candidateModel.store.get(row.id))));
+  old.instance.deactivate();old.scope.dispose();replacement.instance.deactivate();replacement.scope.dispose();
 }
 test('actual generated pure-table ZIP preserves selector and archived result, refuses pending continuation and never reruns update',async()=>exercise(buildFixture()));
 module.exports={exercise};
