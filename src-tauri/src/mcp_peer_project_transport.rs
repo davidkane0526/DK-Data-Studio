@@ -35,6 +35,8 @@ impl wire::ReadLease for ProjectReadLease{
 
 #[path="mcp_peer_project_actor.rs"]
 mod actor;
+#[path="mcp_peer_project_receiver.rs"]
+mod receiver;
 use actor::Current;
 pub(crate) use actor::ProjectEndpoint;
 type BoundProject=actor::BoundProject<Scope>;
@@ -117,6 +119,65 @@ mod tests {
             Ok(Err(e))=>panic!("Unexpected refusal probe error {:?}, OS {:?}.",e.kind(),e.raw_os_error()),
             Ok(Ok(_))=>panic!("Refusal probe connected to a listener."),
             Err(_)=>panic!("Refusal probe timed out before explicit connection refusal."),
+        }
+    }
+    #[tokio::test]
+    async fn shared_receiver_real_tls_typed_index_workflows_rows_and_owner_retire(){
+        use std::sync::atomic::AtomicBool;
+        use crate::lan_project_snapshot::remote_receiver::RemoteRead;
+        let a=identity("server");let b=identity("client");let ka=key();let kb=key();
+        let server=peer(&pair(&ka,&b,&kb),ka.clone(),b);
+        let client=Arc::new(peer(&pair(&kb,&a,&ka),kb,a));
+        let (_retire,lease,hits,_)=lease(None);
+        let (listener,addr)=listener().await;
+        let task=tokio::spawn(async move {
+            for _ in 0..3{
+                let (tcp,_)=listener.accept().await.unwrap();
+                serve_one(tcp,&Scope::Loopback,addr,&server,&lease,[9;32],||true).await.unwrap();
+            }
+        });
+        let owner=Arc::new(AtomicBool::new(true));let witness=owner.clone();
+        let native:receiver::OwnerCurrent=Arc::new(move||{let current=witness.clone();Box::pin(async move{current.load(Ordering::Acquire)})});
+        let receiver=receiver::ProjectReceiverCore::from_approved(Scope::Loopback,addr,client,Arc::new(||true),native).await.unwrap();
+        let index=receiver.read(RemoteRead::Index{offset:0,revision:None}).await.unwrap();
+        assert!(matches!(index,ProjectOutput::Index(_)));
+        let workflows=receiver.read(RemoteRead::Workflows{offset:0,revision:None}).await.unwrap();
+        assert!(matches!(workflows,ProjectOutput::Workflows(_)));
+        receiver.select_table("iv",1,2).await.unwrap();
+        let rows=receiver.read(RemoteRead::Rows{start:0,limit:1}).await.unwrap();
+        assert!(matches!(rows,ProjectOutput::Rows(_)));
+        assert!(receiver.connected());assert_eq!(hits.load(Ordering::SeqCst),3);
+        task.await.unwrap();
+        owner.store(false,Ordering::Release);
+        assert!(!receiver.active().await);
+        assert!(receiver.read(RemoteRead::Index{offset:0,revision:None}).await.is_err());
+        assert_eq!(hits.load(Ordering::SeqCst),3);
+    }
+    #[tokio::test]
+    async fn shared_receiver_native_owner_or_explicit_retire_during_rpc_releases_no_data(){
+        use std::sync::atomic::AtomicBool;
+        use crate::lan_project_snapshot::remote_receiver::RemoteRead;
+        for explicit in [false,true]{
+            let a=identity("server");let b=identity("client");let ka=key();let kb=key();
+            let server=peer(&pair(&ka,&b,&kb),ka.clone(),b);
+            let client=Arc::new(peer(&pair(&kb,&a,&ka),kb,a));
+            let release=Arc::new(Notify::new());
+            let (_retire,lease,_,entered)=lease(Some(release.clone()));
+            let (listener,addr)=listener().await;
+            let server_task=tokio::spawn(async move{
+                let (tcp,_)=listener.accept().await.unwrap();
+                let _=serve_one(tcp,&Scope::Loopback,addr,&server,&lease,[8;32],||true).await;
+            });
+            let owner=Arc::new(AtomicBool::new(true));let witness=owner.clone();
+            let native:receiver::OwnerCurrent=Arc::new(move||{let current=witness.clone();Box::pin(async move{current.load(Ordering::Acquire)})});
+            let receiver=Arc::new(receiver::ProjectReceiverCore::from_approved(Scope::Loopback,addr,client,Arc::new(||true),native).await.unwrap());
+            let read=receiver.clone();let pending=tokio::spawn(async move{read.read(RemoteRead::Index{offset:0,revision:None}).await});
+            tokio::time::timeout(Duration::from_secs(3),entered.notified()).await.unwrap();
+            if explicit{receiver.retire();}else{owner.store(false,Ordering::Release);}
+            release.notify_one();
+            assert!(tokio::time::timeout(Duration::from_secs(5),pending).await.unwrap().unwrap().is_err());
+            assert!(!receiver.active().await);assert!(!receiver.connected());
+            server_task.await.unwrap();
         }
     }
     #[tokio::test]
