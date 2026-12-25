@@ -1,7 +1,10 @@
 'use strict';
 // Packaged Electron main only. Fixed resource helper, existing signer pin,
 // exact direct child and owner witness, no renderer path/process/command.
-const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
+// Electron's patched fs treats app.asar itself as a virtual directory.
+// Physical package identity must use the built-in original-fs, never
+// globally disable ASAR support (the signer script lives inside it).
+const fs=require('original-fs'),path=require('node:path'),crypto=require('node:crypto');
 const {spawn,execFile}=require('node:child_process');
 const {verifyPinnedSignature}=require('./paired-native-signature');
 const {create:lifeCreate}=require('./paired-helper-lifecycle');

@@ -31,7 +31,7 @@ jobs:
           if (!$IsWindows -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:GITHUB_ACTIONS -cne 'true') { throw 'Hosted Windows only.' }
           if (Test-Path -LiteralPath 'C:\S4200') { throw 'No instrument environment in this proof.' }
           $paths=@(& git diff --name-only HEAD^ HEAD)
-          if ((& git rev-parse HEAD^).Trim() -cne '6de300261fadf501322da6e5e672b12dcacdff50' -or $paths.Count -ne 1 -or $paths[0] -cne '.github/workflows/electron-paired-project-signed-owner-proof.yml') { throw 'Unexpected exact proof source.' }
+          if ((& git rev-parse HEAD^).Trim() -cne 'e08e660c947647ee049b6a65179afd27ef551240' -or $paths.Count -ne 3 -or @($paths|Where-Object {$_ -notin '.github/workflows/electron-paired-project-signed-owner-proof.yml','desktop/main-modules/paired-native-launcher.js','tests/electron-paired-project-native-bindings.test.cjs'}).Count -ne 0) { throw 'Unexpected exact proof source.' }
           foreach ($name in @('WINDOWS_SIGNING_PFX','WINDOWS_SIGNING_PASSWORD','CSC_LINK','CSC_KEY_PASSWORD','WIN_CSC_LINK','WIN_CSC_KEY_PASSWORD','CSC_KEY_LINK')) {
             if ([Environment]::GetEnvironmentVariable($name)) { throw 'No signing credentials in builder.' }
           }

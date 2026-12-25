@@ -14,7 +14,7 @@ test('native peer/project IPC is exact primary owner only',async()=>{
 });
 test('native launcher strictly uses packaged helper and exact owned child with no startup launch',()=>{
  const s=read('desktop/main-modules/paired-native-launcher.js'),main=read('desktop/main.js'),preload=read('desktop/preload.js');
- assert.match(s,/DK Data Studio\.exe/);assert.match(s,/dkds-paired-project-host\.exe/);assert.match(s,/--dkds-paired-project-owner-v1/);
+ assert.match(s,/require\('original-fs'\)/);assert.match(s,/DK Data Studio\.exe/);assert.match(s,/dkds-paired-project-host\.exe/);assert.match(s,/--dkds-paired-project-owner-v1/);
  assert.match(s,/verifyPinnedSignature\(source\.helper\)/);assert.match(s,/lifecycle\.attach\(child/);
  assert.match(s,/if\(domain==='project'&&request\?\.action==='status'&&!session\?\.current\(\)\)return idle\(\)/);
  assert.match(preload,/event\.isTrusted&&id==='lanProjectPeerBtn'/);assert.match(preload,/pairedProjectClick=null/);
