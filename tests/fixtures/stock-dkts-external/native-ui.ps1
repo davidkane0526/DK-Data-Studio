@@ -1,0 +1,182 @@
+# Exact normal stock-host controls, no debugger or renderer calls.
+$stockName='DK Test Studio - Keithley 4200A'
+$stockId='com.dkts.keithley-4200 · v0.8.273'
+$stockCache=@{}
+function Is-StockProcess([int]$id){
+ if($id -eq $OwnerPid){return $true}
+ if($id -le 0){return $false}
+ if($stockCache.ContainsKey($id)){return $stockCache[$id]}
+ $cursor=$id
+ for($i=0;$i -lt 8;$i++){
+  $proc=Get-CimInstance Win32_Process -Filter "ProcessId=$cursor" -ErrorAction SilentlyContinue
+  if(!$proc -or $proc.Name -ine 'msedgewebview2.exe' -or !$proc.ParentProcessId){break}
+  $cursor=[int]$proc.ParentProcessId
+  if($cursor -eq $OwnerPid){$stockCache[$id]=$true;return $true}
+ }
+ $stockCache[$id]=$false;return $false
+}
+function StockRoot {
+ $ui=[Windows.Automation.AutomationElement]::FromHandle($root)
+ if($ui.Current.ProcessId -ne $OwnerPid -or $ui.Current.NativeWindowHandle -ne $root.ToInt64()){throw 'Stock root changed.'}
+ return $ui
+}
+function StockNodes($el,[bool]$visible=$true,[int]$limit=8000){
+ $rows=@($el.FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.Condition]::TrueCondition))
+ if($rows.Count -gt $limit){throw 'Stock proof UI inventory exceeded fixed bound.'}
+ foreach($node in $rows){
+  try{$c=$node.Current;if((Is-StockProcess $c.ProcessId) -and (!$visible -or !$c.IsOffscreen)){ $node }}catch [Windows.Automation.ElementNotAvailableException]{}
+ }
+}
+function StockButtons([string[]]$names){
+ StockNodes (StockRoot) | Where-Object {
+  $_.Current.ControlType -eq [Windows.Automation.ControlType]::Button -and $_.Current.IsEnabled -and $_.Current.Name.Trim() -cin $names
+ }
+}
+function StockOneButton([string[]]$names){
+ $matches=@(StockButtons $names);if($matches.Count -gt 1){throw 'Ambiguous stock proof control.'};if($matches.Count -eq 1){return $matches[0]}
+}
+function StockHit($button,[int]$x,[int]$y){
+ $id=($button.GetRuntimeId()-join ',');if(!$id){return $false}
+ $node=[Windows.Automation.AutomationElement]::FromPoint([System.Windows.Point]::new($x,$y))
+ $walker=[Windows.Automation.TreeWalker]::RawViewWalker
+ for($i=0;$i -lt 8 -and $node;$i++){
+  if(($node.GetRuntimeId()-join ',') -ceq $id){return (Is-StockProcess $node.Current.ProcessId)}
+  $node=$walker.GetParent($node)
+ }
+ return $false
+}
+function StockClick([scriptblock]$find){
+ [FollowerNativeInput]::FocusOwned($root,[uint32]$OwnerPid)
+ $deadline=[DateTime]::UtcNow.AddSeconds(20)
+ do {
+  try {
+   $button=& $find
+   if($button){
+    $rect=$button.Current.BoundingRectangle
+    if(!$rect.IsEmpty){
+     $point=[FollowerNativeInput]::HoverPulseManager($root,[uint32]$OwnerPid,$rect.Left,$rect.Top,$rect.Width,$rect.Height)
+     Start-Sleep -Milliseconds 250
+     $fresh=& $find
+     if($fresh){
+      $now=$fresh.Current.BoundingRectangle
+      if(!$now.IsEmpty -and [Math]::Abs(($now.Left+$now.Width/2)-$point.X) -le .5 -and [Math]::Abs(($now.Top+$now.Height/2)-$point.Y) -le .5 -and (StockHit $fresh $point.X $point.Y)){
+       [FollowerNativeInput]::ClickPulseManager($root,[uint32]$OwnerPid,$now.Left,$now.Top,$now.Width,$now.Height,$point.X,$point.Y)
+       return
+      }
+     }
+    }
+   }
+  }catch [Windows.Automation.ElementNotAvailableException]{}
+  Start-Sleep -Milliseconds 180
+ }while([DateTime]::UtcNow -lt $deadline)
+ throw 'Exact current stock proof control not physically hittable.'
+}
+function StockAwait([scriptblock]$probe,[int]$seconds=30){
+ $end=[DateTime]::UtcNow.AddSeconds($seconds)
+ do{
+  try{$result=& $probe;if($result){return $result}}catch [Windows.Automation.ElementNotAvailableException]{}
+  Start-Sleep -Milliseconds 200
+ }while([DateTime]::UtcNow -lt $end)
+ throw 'Stock proof expected visible evidence absent.'
+}
+function StockOpenManager{
+ if(StockOneButton @('安装本地插件 ZIP')){return}
+ StockClick {StockOneButton @('软件管理 ▾','软件管理')}
+ StockClick {StockOneButton @('插件管理')}
+ $null=StockAwait {StockOneButton @('安装本地插件 ZIP')} 30
+}
+function StockFindCard{
+ $nodes=@(StockNodes (StockRoot) $false)
+ $heads=@($nodes | Where-Object {$_.Current.Name.Trim() -ceq $stockName -and $_.Current.ControlType -ne [Windows.Automation.ControlType]::Button})
+ $walker=[Windows.Automation.TreeWalker]::RawViewWalker
+ $answers=@()
+ foreach($head in $heads){
+  $el=$head
+  for($i=0;$i -lt 7 -and $el;$i++){
+   # Never treat the complete main window/manager as the card scope.
+   $desc=@($el.FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.Condition]::TrueCondition))
+   if($desc.Count -gt 180){break}
+   $owned=@($desc | Where-Object {Is-StockProcess $_.Current.ProcessId})
+   $names=@($owned | ForEach-Object {$_.Current.Name.Trim()})
+   if($names -ccontains $stockId){
+    $supers=@($owned | Where-Object {$_.Current.ControlType -eq [Windows.Automation.ControlType]::Button -and
+     ($_.Current.AutomationId -cmatch '^plugin-manager-title-[0-9]+-super$' -or
+      $_.Current.Name.Trim() -cmatch '^(设为主界面（SUPER）|当前主界面（SUPER）)( DK Test Studio - Keithley 4200A)?$')})
+    if($supers.Count -eq 1 -and $names -ccontains '已启用' -and $names -ccontains '本地安装' -and $names -ccontains 'TOP'){
+     $answers+=,[pscustomobject]@{Root=$el;Button=$supers[0];Super=($names -ccontains 'SUPER')}
+     break
+    }
+   }
+   $el=$walker.GetParent($el)
+  }
+ }
+ if($answers.Count -gt 1){
+  $unique=@($answers | ForEach-Object {($_.Button.GetRuntimeId()-join ',')} | Select-Object -Unique)
+  if($unique.Count -ne 1){throw 'Ambiguous exact DKTS external card.'}
+ }
+ if($answers.Count){return $answers[0]}
+}
+function StockSearchCard{
+ # Search is a non-authorizing, fixed presentation field; never use it to
+ # trigger an install, test or capability.
+ $edits=@(StockNodes (StockRoot) | Where-Object {$_.Current.ControlType -eq [Windows.Automation.ControlType]::Edit -and
+  $_.Current.Name.Trim() -ceq '搜索插件名称、ID、能力…' -and $_.Current.IsEnabled})
+ if($edits.Count -ne 1){return}
+ $value=$null
+ if(!$edits[0].TryGetCurrentPattern([Windows.Automation.ValuePattern]::Pattern,[ref]$value) -or $value.Current.IsReadOnly){return}
+ $value.SetValue('com.dkts.keithley-4200')
+ if($value.Current.Value -cne 'com.dkts.keithley-4200'){throw 'Manager search field did not retain fixed ID.'}
+}
+function StockCard{
+ $card=StockFindCard
+ if(!$card){StockSearchCard}
+ return StockAwait {StockFindCard} 45
+}
+function StockChooseSuper{
+ $card=StockCard
+ if($card.Super){return}
+ if($card.Button.Current.IsOffscreen){
+  $scroll=$null
+  if($card.Button.TryGetCurrentPattern([Windows.Automation.ScrollItemPattern]::Pattern,[ref]$scroll)){$scroll.ScrollIntoView()}
+  else{StockSearchCard}
+ }
+ StockClick {
+  $fresh=StockFindCard
+  if($fresh -and !$fresh.Super -and $fresh.Button.Current.IsEnabled -and !$fresh.Button.Current.IsOffscreen){return $fresh.Button}
+ }
+}
+function StockWorkspace{
+ $return=StockOneButton @('返回主图')
+ if($return){StockClick {StockOneButton @('返回主图')}}
+ StockAwait {
+  $names=@(StockNodes (StockRoot) | ForEach-Object {$_.Current.Name.Trim()})
+  $connect=StockOneButton @('连接','Connect')
+  if($connect -and ($names -ccontains '导航' -or $names -ccontains '工程导航' -or $names -ccontains 'Project Explorer') -and
+   ($names -ccontains '端口' -or $names -ccontains 'Ports') -and !($names -ccontains '已识别')){return $true}
+ } 45 | Out-Null
+}
+function StockOffline{
+ StockWorkspace
+ StockAwait {
+  $names=@(StockNodes (StockRoot) | ForEach-Object {$_.Current.Name.Trim()})
+  if($names -ccontains 'DK Test Studio · 4200A 离线' -or $names -ccontains 'DK Test Studio · 4200A offline' -or
+   $names -ccontains '未连接，禁止输出'){return $true}
+ } 35 | Out-Null
+}
+function StockResource{
+ $names=@(StockNodes (StockRoot) | ForEach-Object {$_.Current.Name.Trim()})
+ if($names -ccontains '4200A KULT 资源：需在仪器 Windows 上安装' -or $names -ccontains '4200A KULT 资源： 需在仪器 Windows 上安装' -or
+  (($names -ccontains '4200A KULT 资源：') -and ($names -ccontains '需在仪器 Windows 上安装'))){return $true}
+ return $false
+}
+switch -CaseSensitive ($Action){
+ 'StockOpenManager' {StockOpenManager;Write-Output 'STOCK_DKTS_MANAGER=visible';exit 0}
+ 'StockInspectCard' {$card=StockCard;Write-Output 'STOCK_DKTS_CARD=external-active-top-exact-version';exit 0}
+ 'StockInspectSuperCard' {$card=StockCard;if(!$card.Super){throw 'Persisted exact external workbench is not current SUPER.'};Write-Output 'STOCK_DKTS_SUPER=confirmed-current';exit 0}
+ 'StockSelectSuper' {StockChooseSuper;Write-Output 'STOCK_DKTS_SUPER=physical-selector-or-already-current';exit 0}
+ 'StockInspectWorkspace' {StockWorkspace;Write-Output 'STOCK_DKTS_WORKSPACE=visible-unconnected-controls';exit 0}
+ 'StockInspectOffline' {StockOffline;Write-Output 'STOCK_DKTS_OFFLINE=visible';exit 0}
+ 'StockRefresh' {StockClick {StockOneButton @('刷新插件目录')};Write-Output 'STOCK_DKTS_REFRESH=physical';exit 0}
+ 'StockInspectResource' {if(StockResource){Write-Output 'STOCK_DKTS_RESOURCE=not-local'}else{Write-Output 'STOCK_DKTS_RESOURCE=pending'};exit 0}
+ 'StockCloseWindow' {StockClick {StockOneButton @('关闭窗口')};Write-Output 'STOCK_DKTS_CLOSE=normal';exit 0}
+}
