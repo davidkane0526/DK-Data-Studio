@@ -1,7 +1,7 @@
 name: DKDS Tauri desktop branch preview
 on:
   push:
-    branches: [feat/tauri-rust-desktop]
+    branches: [feat/tauri-rust-desktop, feat/tauri-dormant-guard-ordinary-proof]
   workflow_dispatch:
     inputs:
       startup_order_experiment:
@@ -52,7 +52,7 @@ jobs:
           node scripts/smoke-tauri-top-windows.cjs --data-center-top-trace
           if ($LASTEXITCODE -ne 0) { throw "Data Center TOP trace failed." }
   windows:
-    if: github.ref == 'refs/heads/feat/tauri-rust-desktop' && !(github.event_name == 'workflow_dispatch' && inputs.data_center_top_trace)
+    if: (github.ref == 'refs/heads/feat/tauri-rust-desktop' || (github.repository == 'davidkane0526/DK-Data-Studio' && github.ref == 'refs/heads/feat/tauri-dormant-guard-ordinary-proof' && github.event_name == 'push')) && !(github.event_name == 'workflow_dispatch' && inputs.data_center_top_trace)
     runs-on: windows-latest
     timeout-minutes: 25
     outputs:
@@ -77,6 +77,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Previous native build/test command failed.' }
           node --test tests/lan-owner-projection.test.cjs tests/tauri-lan-web-host.test.cjs tests/lan-project-viewer-exit.test.cjs tests/tauri-top-observation.test.cjs tests/tauri-appearance-host.test.cjs tests/tauri-interface-layout-host.test.cjs tests/test-popover-select-list.js
           if ($LASTEXITCODE -ne 0) { throw 'Previous native build/test command failed.' }
+          node --test tests/test-dormant-acquisition-guard.js
+          if ($LASTEXITCODE -ne 0) { throw 'Dormant acquisition owner guard failed.' }
           node tests/test-startup-visual-perf.js
           if ($LASTEXITCODE -ne 0) { throw 'Previous native build/test command failed.' }
       - name: Test and compile the production Rust host
