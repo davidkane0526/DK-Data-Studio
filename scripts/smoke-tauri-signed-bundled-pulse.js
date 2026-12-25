@@ -32,6 +32,10 @@ try{
   await wait('ordinary manager UI',()=>window.DKDSPluginManagerUI&&window.DKDSTauriPluginStageHost?.signedPulse?.productAvailable===true);
   const beforeActivity=window.DKDSPlugins.activities.active();
   let realDomain=null,legacySegments=null,proofScope=null;
+  // Native serde checkpoint transport may reorder object members. Preserve
+  // every value and array index; compare object members in canonical order.
+  const canonical=value=>Array.isArray(value)?value.map(canonical):
+   value&&typeof value==='object'?Object.fromEntries(Object.keys(value).sort().map(key=>[key,canonical(value[key])])):value;
   const savedSegments=()=>{
    // The Core serializer namespaces first by plugin ID and then by its
    // registered slice ID. Inspect the exact persisted segment, not a view.
@@ -39,7 +43,7 @@ try{
    const segments=slice?.channels?.Vd?.segments;
    if(!Array.isArray(segments)||segments.length!==1||segments[0]?.time?.length!==241||segments[0]?.voltage?.length!==241)
       throw Error('Expected exactly one persisted legacy synthetic segment');
-   return JSON.stringify(segments);
+   return JSON.stringify(canonical(segments));
   };
   const cycleParams={voltageMax:4,voltageStep:.5,voltageRead:0,pulseTime:.05,readTime:.05,timeShift:0,cycle:3,ratio:1};
   if(pending.realFeed){
@@ -128,7 +132,9 @@ try{
   if(pending.realFeed){
    const newWave=await realDomain.invoke('generate',{channel:'Vd',parameters:cycleParams});
    const sameSegments=savedSegments()===legacySegments;
-   if(newWave.time.length!==181||newWave.voltage.length!==181||newWave.time.at(-1)!==9.05||!sameSegments)throw Error('Real signed Pulse cycle fix or exact saved segment preservation failed');
+   if(newWave.time.length!==181||newWave.voltage.length!==181||newWave.time.at(-1)!==9.05)
+      throw Error('Real signed Pulse generated synthetic waveform count='+newWave.time.length+'/'+newWave.voltage.length+'; end='+newWave.time.at(-1)+'; savedEqual='+sameSegments);
+   if(!sameSegments)throw Error('Real signed Pulse generated expected 181/181; end=9.05; canonical saved synthetic segment equality=false');
    proofScope.dispose();
    await invoke('top_fixture_report',{passed:true,message:'PASS real Pulse manager Check, native Cancel and Update, automatic hidden owner, actual public signed 1.9.34 fixed cycle waveform and unchanged saved synthetic old segment.'});
   }else await invoke('top_fixture_report',{passed:true,message:'PASS real Pulse manager Check, native Cancel and Update, automatic hidden owner, durable signed selection and transient retirement.'});

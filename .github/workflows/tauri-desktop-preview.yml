@@ -343,6 +343,36 @@ jobs:
           if ($env:EXPECTED_STARTUP_SHA256 -notmatch '^[0-9A-Fa-f]{64}$' -or $actual -cne $env:EXPECTED_STARTUP_SHA256) { throw "Startup experiment executable SHA256 mismatch." }
           Write-Output "Startup experiment executable SHA256: $actual"
           ./scripts/smoke-tauri-startup.ps1 -Order $env:STARTUP_ORDER -WaitForObservedChildren
+  real-pulse-feed-witness:
+    if: github.repository == 'davidkane0526/DK-Data-Studio' && github.ref == 'refs/heads/feat/tauri-rust-desktop' && github.event_name == 'push' && contains(github.event.head_commit.message, '[tauri-real-pulse-targeted-proof]')
+    runs-on: windows-latest
+    timeout-minutes: 20
+    env:
+      DKDS_TAURI_TOP_PREVIEW: '1'
+      DKDS_BUNDLED_REAL_FEED: '1'
+      RUNNER_ENVIRONMENT: ${{ runner.environment }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Build isolated actual real-feed host (no private key)
+        run: |
+          npm install --ignore-scripts --no-package-lock --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { throw 'Renderer dependencies unavailable.' }
+          node scripts/prepare-tauri-desktop.cjs
+          if ($LASTEXITCODE -ne 0) { throw 'Renderer staging failed.' }
+          rustup toolchain install stable --profile minimal
+          if ($LASTEXITCODE -ne 0) { throw 'Rust toolchain unavailable.' }
+          cargo +stable build --locked --release --manifest-path src-tauri/Cargo.toml --features custom-protocol,preview-updater,top-ci
+          if ($LASTEXITCODE -ne 0) { throw 'Real public Pulse proof host build failed.' }
+      - name: Prove actual fixed HTTPS signed feed and trusted native UI adoption
+        run: |
+          $app = (Resolve-Path src-tauri/target/release/dkds-tauri-desktop.exe).Path
+          node scripts/prove-tauri-real-pulse-feed.cjs $app
+          if ($LASTEXITCODE -ne 0) { throw 'Actual real public Pulse proof failed.' }
   native-preview-updater-check:
     if: github.ref == 'refs/heads/feat/tauri-rust-desktop' && github.event_name == 'push' && contains(github.event.head_commit.message, '[tauri-native-check]')
     runs-on: windows-latest
