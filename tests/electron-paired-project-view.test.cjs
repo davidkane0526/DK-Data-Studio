@@ -83,10 +83,9 @@ test('availability retries are bounded and cancel on close or settled status',()
 });
 function availabilityFixture(invoke){
  const nodes=new Map();let changed=null,pagehide=null,peerCalls=0;
- const get=id=>{if(!nodes.has(id)){
-  const classes=new Set(['hidden']);nodes.set(id,{classList:{contains:k=>classes.has(k),add:k=>classes.add(k),remove:k=>classes.delete(k),toggle:(k,v)=>{if(v)classes.add(k);else classes.delete(k);}}});
- }return nodes.get(id);};
- const doc={getElementById:get,defaultView:{MutationObserver:class{constructor(cb){changed=cb;}observe(){}disconnect(){}},addEventListener:(name,cb)=>{if(name==='pagehide')pagehide=cb;}}};
+ const element=()=>{const classes=new Set(['hidden']);return {children:[],replaceChildren(...rows){this.children=rows;},append(...rows){this.children.push(...rows);},classList:{contains:k=>classes.has(k),add:k=>classes.add(k),remove:k=>classes.delete(k),toggle:(k,v)=>{if(v)classes.add(k);else classes.delete(k);}}};};
+ const get=id=>{if(!nodes.has(id))nodes.set(id,element());return nodes.get(id);};
+ const doc={getElementById:get,createElement:element,defaultView:{MutationObserver:class{constructor(cb){changed=cb;}observe(){}disconnect(){}},addEventListener:(name,cb)=>{if(name==='pagehide')pagehide=cb;}}};
  const view=mountPairedProjectView({doc,api:{pairedProject:invoke},peerApi:{pairedPeer:async()=>{peerCalls++;throw Error('Unexpected peer call');}}});
  return {view,get,open:()=>{get('lanWebPanel').classList.remove('hidden');changed();},close:()=>{get('lanWebPanel').classList.add('hidden');changed();},pagehide:()=>pagehide(),peerCalls:()=>peerCalls};
 }
