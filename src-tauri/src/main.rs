@@ -298,6 +298,17 @@ async fn top_fixture_report(app: AppHandle, window: WebviewWindow, passed: bool,
             return Ok(serde_json::Value::Null);
         }
         #[cfg(all(windows,feature="top-ci"))]
+        if role=="route-install-click" && !passed
+            && std::env::var("DKDS_TOP_QA_PHASE").as_deref()==Ok("native-cooperative-route-proof")
+            && std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true")
+            && std::env::var("RUNNER_ENVIRONMENT").as_deref()==Ok("github-hosted") {
+            if !matches!(message.as_str(),"old:trusted-click"|"bad:trusted-click"|"good:trusted-click"|"old:other-click"|"bad:other-click"|"good:other-click"){
+                return Err("Invalid ordinary install click trace".into());
+            }
+            println!("DKDS_ROUTE_INSTALL_CLICK {message}");
+            return Ok(serde_json::Value::Null);
+        }
+        #[cfg(all(windows,feature="top-ci"))]
         if role=="hot-update-click" && !passed
             && (matches!(std::env::var("DKDS_TOP_QA_PHASE").as_deref(),Ok("native-extension-hot-proof"|"native-cooperative-route-proof")) || (std::env::var("DKDS_TOP_QA_PHASE").as_deref()==Ok("signed-bundled-pulse-proof") && std::env::var("DKDS_SIGNED_PULSE_PRODUCT").as_deref()==Ok("1")))
             && std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true")

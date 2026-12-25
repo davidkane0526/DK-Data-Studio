@@ -79,3 +79,15 @@ test('ordinary automatic owner is native exact-approved, and transient retiremen
  assert.ok(JSON.parse(read('src-tauri/capabilities/main-project.json')).permissions.includes('allow-activity-hot-close-transient'));
  assert.ok(!JSON.parse(read('src-tauri/capabilities/dedicated-activity.json')).permissions.includes('allow-activity-hot-close-transient'));
 });
+
+test('ordinary ZIP approval witness physically clicks the exact accessible Install CTA before real chooser',()=>{
+ const html=read('src/index.html'),runner=read('scripts/prove-tauri-cooperative-route.cjs'),helper=read('scripts/tauri-route-proof-install.ps1'),smoke=read('scripts/smoke-tauri-cooperative-route.js');
+ assert.match(html,/<button id="pluginManagerInstallBtn" class="primary" aria-label="安装本地插件 ZIP">安装插件<\/button>/);
+ assert.match(helper,/\$Action -eq 'ClickPluginInstall'[\s\S]*\$label='安装本地插件 ZIP'/);
+ assert.match(helper,/ControlTypeProperty,\[Windows\.Automation\.ControlType\]::Button[\s\S]*NameProperty,\$label/);
+ assert.match(helper,/AutomationElement\]::FromPoint[\s\S]*Install-OwnsPoint \$fresh \$point\.X \$point\.Y[\s\S]*::ClickPulseManager/);
+ assert.doesNotMatch(helper,/InvokePattern|\.Invoke\(/);
+ assert.match(runner,/native\('ClickPluginInstall',stage\)[\s\S]*trusted-click[\s\S]*native\('PickHotZip',stage[\s\S]*native\('ConfirmShare',stage\)/);
+ assert.doesNotMatch(runner,/native\('Click',stage/);
+ assert.match(smoke,/event\.isTrusted[\s\S]*button===document\.querySelector\('#pluginManagerInstallBtn'\)[\s\S]*route-install-click/);
+});

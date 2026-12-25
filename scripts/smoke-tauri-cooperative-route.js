@@ -13,12 +13,23 @@ async function wait(label,fn,timeout=45000){
  throw Error(label+' timed out');
 }
 async function select(stage){
- const button=document.querySelector('#pluginManagerInstallBtn');if(!button)throw Error('missing normal Install control');
- let trusted=false;button.addEventListener('click',event=>{trusted=event.isTrusted;},{once:true,capture:true});
- const geometry=await wait('visible Install control',()=>{const r=button.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2;
-  return !button.disabled&&r.width>20&&r.height>10&&button.contains(document.elementFromPoint(x,y))?{stage,x,y,width:innerWidth,height:innerHeight,scale:devicePixelRatio}:null;});
- await invoke('top_fixture_report',{passed:false,message:JSON.stringify(geometry),focusRole:'hot-update-click'});
- await wait('trusted native input '+stage,()=>trusted);
+ let trusted=false;
+ const observe=event=>{
+  if(!event.isTrusted)return;
+  const button=event.target.closest?.('#pluginManagerInstallBtn');
+  const hit=!!button&&button.isConnected&&!button.disabled&&button===document.querySelector('#pluginManagerInstallBtn');
+  if(hit)trusted=true;
+  void invoke('top_fixture_report',{passed:false,message:stage+':'+(hit?'trusted-click':'other-click'),focusRole:'route-install-click'}).catch(()=>{});
+ };
+ document.addEventListener('click',observe,true);
+ try{
+  const geometry=await wait('visible Install control',()=>{const button=document.querySelector('#pluginManagerInstallBtn');
+   if(!button?.isConnected||button.disabled)return null;
+   const r=button.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2;
+   return r.width>20&&r.height>10&&x>0&&y>0&&x<innerWidth&&y<innerHeight&&button.contains(document.elementFromPoint(x,y))?{stage,x,y,width:innerWidth,height:innerHeight,scale:devicePixelRatio}:null;});
+  await invoke('top_fixture_report',{passed:false,message:JSON.stringify(geometry),focusRole:'hot-update-click'});
+  await wait('trusted native input '+stage,()=>trusted);
+ }finally{document.removeEventListener('click',observe,true);}
 }
 try{
  if(main){

@@ -43,13 +43,13 @@ function verifySelector(stage){
   assert.equal(fs.readFileSync(sentinel,'utf8'),'measurement bytes must not change');
 }
 let helper=read('scripts/tauri-project-follower-native-input.ps1');
-helper=one(helper,"'VerifyDebugListener')][string]$Action","'VerifyDebugListener','PickHotZip')][string]$Action");
+helper=one(helper,"'VerifyDebugListener')][string]$Action","'VerifyDebugListener','PickHotZip','ClickPluginInstall')][string]$Action");
 helper=one(helper,'[int]$Port,[string]$Profile','[int]$Port,[string]$Profile,[ValidateSet("old","bad","good")][string]$Stage');
 helper=helper.replaceAll('DKDS Disposable LAN Witness','DKDS Disposable Hot Update Witness');
 // The local install confirmation is a separate owned WebViewWindow, NOT a
 // Windows TaskDialog. Keep the existing #32770 chooser guard intact.
-helper=one(helper,'  private const int MaxDepth=5,MaxRows=32;',read('scripts/tauri-hot-proof-picker.cs')+'\n'+read('scripts/tauri-route-proof-confirm.cs')+'\n  private const int MaxDepth=5,MaxRows=32;');
-helper=one(helper,'$root=$roots[0]','$root=$roots[0]\n'+read('scripts/tauri-hot-proof-picker.ps1'));
+helper=one(helper,'  private const int MaxDepth=5,MaxRows=32;',read('scripts/tauri-hot-proof-picker.cs')+'\n'+read('scripts/tauri-route-proof-confirm.cs')+'\n'+read('scripts/tauri-pulse-proof-manager.cs')+'\n  private const int MaxDepth=5,MaxRows=32;');
+helper=one(helper,'$root=$roots[0]','$root=$roots[0]\n'+read('scripts/tauri-route-proof-install.ps1')+'\n'+read('scripts/tauri-hot-proof-picker.ps1'));
 helper=one(helper,"$deadline=[DateTime]::UtcNow.AddSeconds(10)",read('scripts/tauri-route-proof-confirm.ps1')+"\n$deadline=[DateTime]::UtcNow.AddSeconds(10)");
 const input=path.join(root,'input.ps1');fs.writeFileSync(input,helper,{flag:'wx'});
 const app=path.resolve('src-tauri/target/release/dkds-tauri-desktop.exe');
@@ -91,8 +91,10 @@ function native(action,stage,args=[]){
       const line=await find(row=>row.startsWith(marker)&&JSON.parse(row.slice(marker.length)).stage===stage);
       const row=JSON.parse(line.slice(marker.length));
       if(stage==='good')verifySelector('old'); // before opening the successful candidate
-      native('FocusOwner',stage);
-      native('Click',stage,['-X',row.x,'-Y',row.y,'-Width',row.width,'-Height',row.height,'-Scale',row.scale].map(String));
+      assert.ok(row.x>0&&row.x<row.width&&row.y>0&&row.y<row.height,'Actual Install CTA needs live client geometry');
+      native('ClickPluginInstall',stage);
+      const click=await find(line=>line==='DKDS_ROUTE_INSTALL_CLICK '+stage+':trusted-click'||line==='DKDS_ROUTE_INSTALL_CLICK '+stage+':other-click');
+      assert.equal(click,'DKDS_ROUTE_INSTALL_CLICK '+stage+':trusted-click');
       native('PickHotZip',stage,['-Profile',packages[stage].file]);
       native('ConfirmShare',stage);
     }
