@@ -529,9 +529,10 @@ pub fn activity_hot_candidate_probe(window:WebviewWindow,windows:State<'_,Activi
 pub fn activity_hot_candidate_take(window:WebviewWindow,windows:State<'_,ActivityWindows>)->Result<Value,String>{
     local_child(&window)?;
     let mut slot=windows.lock()?;
-    let trial=child_session(window.label(),&mut slot)?.candidate_trial().ok_or("Not a candidate")?;
+    let session=child_session(window.label(),&mut slot)?;
+    let trial=session.candidate_trial().ok_or("Not a candidate")?;
     if !trial.product&&!candidate_fixture_enabled(){return Err("Native candidate disabled".into());}
-    Ok(json!({"status":trial.status(),"job":trial.command()}))
+    Ok(json!({"status":trial.status(),"job":trial.command(),"observationEligible":session.signed_bundled_candidate()&&session.observation_identity().is_some()}))
 }
 #[tauri::command]
 pub fn activity_hot_candidate_status(app:AppHandle,window:WebviewWindow,windows:State<'_,ActivityWindows>,label:String,

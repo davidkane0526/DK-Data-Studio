@@ -15,7 +15,7 @@ helper=one(helper,'$root=$roots[0]','$root=$roots[0]\n'+read('scripts/tauri-puls
 helper=one(helper,"$deadline=[DateTime]::UtcNow.AddSeconds(10)",read('scripts/tauri-pulse-proof-confirm.ps1')+"\n$deadline=[DateTime]::UtcNow.AddSeconds(10)");
 const input=path.join(dir,'input.ps1');fs.writeFileSync(input,helper,{flag:'wx'});
 const env={...process.env,WEBVIEW2_USER_DATA_FOLDER:profile,DKDS_TOP_QA_DIR:qa,DKDS_TOP_QA_PHASE:'signed-bundled-pulse-proof',DKDS_SIGNED_BUNDLED_TOOL_FIXTURE:dir,
- DKDS_SIGNED_PULSE_PRODUCT:'1',DKDS_SIGNED_PULSE_REPEAT:'0',DKDS_SIGNED_PULSE_EXPECTED_VERSION:version,DKDS_SIGNED_PULSE_EXPECTED_DIGEST:digest};
+ DKDS_TOP_FOCUS_RUNNER:process.env.RUNNER_ENVIRONMENT,DKDS_SIGNED_PULSE_PRODUCT:'1',DKDS_SIGNED_PULSE_REPEAT:'0',DKDS_SIGNED_PULSE_EXPECTED_VERSION:version,DKDS_SIGNED_PULSE_EXPECTED_DIGEST:digest};
 const child=spawn(app,[],{cwd:root,env,stdio:['ignore','pipe','pipe']});
 const lines=[],waiters=[];let exit=null,spawnError=null;
 function line(row){console.log(row);lines.push(row);for(const wake of waiters.splice(0))wake();}

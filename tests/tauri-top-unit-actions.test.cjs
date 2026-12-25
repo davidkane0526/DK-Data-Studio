@@ -95,7 +95,9 @@ test('manual and semantic routes declare the same Data Center presentation callb
  assert.ok(unit.includes('windowAutomation:{effect:\'presentation\',nativeTop:true,items:[{id:\'enable\''));
  assert.match(unit,/\['enable','disable'\]\.includes\(itemId\)&&handlers\.multiSelect\?\.\(itemId==='enable'\)\s*:\s*handlers\.multiSelect\?\.\(\)/);
  assert.match(unit,/id:'disable',label:'停用多选'/);
- assert.match(runtime,/multiSelect:setMultiSelectPresentation/);
+ assert.match(runtime,/multiSelect:hot\.wrap\(setMultiSelectPresentation\)/);
+ const owner=read('src/plugins/data-center/controller.js');
+ assert.match(owner,/const wrap=fn=>\(\.\.\.args\)=>blocked\(\)\?false:run\(fn,\.\.\.args\)/);
  const handler=runtime.split('function setMultiSelectPresentation(next=!multiSelectMode){')[1].split("dom.on($('#dcSelectAllBtn')")[0];
  assert.match(handler,/if\(next===multiSelectMode\)return true/);
  assert.doesNotMatch(handler,/artifacts\.(?:upsert|remove|replace)|commands\.run|selectionRuntime/);

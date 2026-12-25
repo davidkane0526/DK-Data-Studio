@@ -60,6 +60,28 @@ const CAPTION: &str = r#"(() => {
   return {points,width:innerWidth,height:innerHeight,dpr:devicePixelRatio,focus:document.hasFocus()};
 })()"#;
 
+// Fixed hosted-only Pulse Parameters button, not a general control selector.
+// It must be the unique exposed titlebar projection and currently closed.
+const PULSE_PARAMETERS: &str = r#"(() => {
+  if(window!==window.top||location.href!=='http://tauri.localhost/src/plugin-window/index.html'||
+     document.visibilityState!=='visible'||window.DKDSPlugins?.activities?.active?.()!=='pulse-sampler-tool')return null;
+  const rows=document.querySelectorAll('#pluginWindowWorkspaceNav button[data-action-id="workspace-prime:parameters"][data-dkds-presentation-surface-id="parameters"][data-dkds-window-action-kind="core-prime"]');
+  if(rows.length!==1)return null;
+  const button=rows[0];
+  if(button.disabled||button.getAttribute('aria-pressed')==='true'||button.closest('[hidden],[inert],[aria-hidden="true"]'))return null;
+  const b=button.getBoundingClientRect(),points=[];
+  if(b.width<8||b.height<8)return null;
+  for(const fraction of [.5,.25,.75]){
+    const x=b.x+b.width*fraction,y=b.y+b.height*.5;
+    if(x<2||y<2||x>innerWidth-2||y>innerHeight-2)continue;
+    const hit=document.elementFromPoint(x,y);
+    if(hit&&(hit===button||button.contains(hit)))points.push({x,y});
+  }
+  const vv=window.visualViewport;
+  if(vv&&(vv.scale!==1||vv.offsetLeft!==0||vv.offsetTop!==0))return null;
+  return {points,width:innerWidth,height:innerHeight,dpr:devicePixelRatio,focus:document.hasFocus()};
+})()"#;
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct CssPoint {
@@ -234,6 +256,7 @@ async fn click_current_caption(
     window: &WebviewWindow,
     role: &str,
     expected_handle: isize,
+    script_source: &'static str,
 ) -> Result<(), String> {
     if !route(window, role) || window.hwnd().ok().map(|h| h.0 as isize) != Some(expected_handle) {
         return Err("Target document or HWND changed before native click".into());
@@ -269,7 +292,7 @@ async fn click_current_caption(
                 let _ = tx.send(receipt);
                 Ok(())
             }));
-            let script = CoTaskMemPWSTR::from(CAPTION);
+            let script = CoTaskMemPWSTR::from(script_source);
             unsafe {
                 let _ = core.ExecuteScript(*script.as_ref().as_pcwstr(), &handler);
             }
@@ -302,10 +325,12 @@ pub(crate) async fn run(app: &AppHandle, role: &str) -> Result<Value, String> {
     {
         return Err("Hosted observation/presentation focus fixture only".into());
     }
-    let target = crate::activity_windows::focus_fixture_window(app, role)
+    let parameters=role=="pulse-sampler-parameters";
+    let target_role=if parameters{"pulse-sampler-tool"}else{role};
+    let target = crate::activity_windows::focus_fixture_window(app, target_role)
         .ok_or("No unique owned Ready caption target")?;
     let before = read_focus(app, &target);
-    let css = caption(&target, role).await;
+    let css = caption(&target, target_role).await;
     eprintln!(
         "DKDS native focus witness {role} before {before}, documentFocus={:?}, verifiedCaption={}",
         css.as_ref().map(|c| c.focus),
@@ -325,7 +350,7 @@ pub(crate) async fn run(app: &AppHandle, role: &str) -> Result<Value, String> {
     };
     let mut click_error = None;
     for attempt in 0..8 {
-        let Some(current) = crate::activity_windows::focus_fixture_window(app, role) else {
+        let Some(current) = crate::activity_windows::focus_fixture_window(app, target_role) else {
             click_error = Some("No longer one Ready caption target".to_string());
             break;
         };
@@ -335,7 +360,7 @@ pub(crate) async fn run(app: &AppHandle, role: &str) -> Result<Value, String> {
             click_error = Some("Native caption identity changed".to_string());
             break;
         }
-        match click_current_caption(&current, role, clicked_handle).await {
+        match click_current_caption(&current, target_role, clicked_handle,if parameters{PULSE_PARAMETERS}else{CAPTION}).await {
             Ok(()) => {
                 click_error = None;
                 break;
@@ -368,7 +393,7 @@ pub(crate) async fn run(app: &AppHandle, role: &str) -> Result<Value, String> {
         if !foreground_matches {
             continue;
         }
-        if caption(&target, role).await.is_some_and(|c| c.focus) {
+        if caption(&target, target_role).await.is_some_and(|c| c.focus) {
             let after = read_focus(app, &target);
             if after["targetForeground"] != true {
                 continue;

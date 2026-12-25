@@ -418,12 +418,22 @@
       const current=plugins?.manager?.get?.('com.dkds.tools.pulse-sampler');
       if(!current?.active||current.isSuper||typeof plugins?.activities?.set!=='function')return {restart:true};
       if(await plugins.activities.set(activity,{automaticPulse:pending})!=='window')return {restart:true};
+      let label=null;
       const deadline=Date.now()+20000;
       for(;;){
-        const found=await findDedicatedOwner('com.dkds.tools.pulse-sampler');
+        // Native creation can return while the exact child is still loading
+        // its local document. A transient readiness read must not abandon
+        // the already-approved hidden owner or launch another window.
+        let found;
+        try{found=await findDedicatedOwner('com.dkds.tools.pulse-sampler');}
+        catch{found={reason:'owner-unavailable'};}
+        label=found.owner?.sessionId||found.label||label;
+        if(!label){
+          const matches=[...sessions.values()].filter(s=>{try{return s.readRouteWitness?.()?.pluginId==='com.dkds.tools.pulse-sampler';}catch{return false;}});
+          if(matches.length===1)label=matches[0].label;
+        }
         if(found.owner&&found.ready)return {...found,automatic:true};
         if(found.reason==='multiple-owners'||Date.now()>=deadline){
-          const label=found.owner?.sessionId||found.label;
           if(label)try{await update.closeTransient(label,pending.version,pending.packageDigest);}catch{}
           return {reason:found.reason||'owner-unavailable'};
         }
@@ -577,7 +587,12 @@
       // Core callback checks that marker before releasing its staged UI gate.
       candidatePublished=true;
       if(candidateOnNativePublished()!==true)throw Error('候选窗口本地发布接管未确认。');
-      candidateFinalized=true;ready=true;resolveObservationEligible(false);
+      candidateFinalized=true;ready=true;
+      // Re-admit only the exact now-published native owner, not the staged
+      // peer and not an arbitrary external candidate.
+      void hotInvoke('activity_hot_candidate_take').then(response=>
+        resolveObservationEligible(response?.status?.state==='published'&&response.status.ticket===candidateDescriptor.ticket&&
+          response.status.presentationReady!==false&&response.observationEligible===true),()=>resolveObservationEligible(false));
       if(content())content().inert=false;
       if(document.body?.dataset)document.body.dataset.dkdsNativeTopReady='true';
       if(typeof candidateAppend==='function')startOwnerArtifactSync(candidateAppend);

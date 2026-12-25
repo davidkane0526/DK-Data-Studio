@@ -601,6 +601,15 @@
     const second=await actual('Focused sibling semantic',()=>inspect('window.close'),
       r=>observed(r,pulse,'window.close',['关闭窗口','Close window']));
     checkReadOnly(second);
+    for(const [key,role,names] of [
+      ['pulse-sampler.analysis.extract','button',['提取稳态电流','Extract steady current']],
+      ['pulse-sampler.analysis.source','combobox',['工程数据','Project data']]
+    ]){
+      const r=await actual('Focused Pulse Sampler '+key,()=>inspect(key),
+        r=>r?.selection==='focused'&&r.frame?.activity===pulse&&r.nodes?.length===1&&
+          r.nodes[0].role===role&&r.nodes[0].semantic?.staticControl===key&&names.includes(r.nodes[0].name));
+      checkReadOnly(r);
+    }
     await actual('No Data Center semantic on sibling',()=>inspect(known),
       r=>unavailable(r,'unknown-static-semantic-filter'));
     await call('project.switch',{id:owner});
