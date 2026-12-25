@@ -1,0 +1,131 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path'),vm=require('node:vm'),{spawnSync}=require('node:child_process');
+const root=path.resolve(__dirname,'..');
+const fixture='import pandas as pd\nraw = pd.read_csv("measurement.csv")\nclean = raw.abs()\ndelta = clean.diff()\nresult = delta.dropna()\n';
+const plain=x=>JSON.parse(JSON.stringify(x));
+const {readPluginPackageBytes}=require('../desktop/plugin-package-reader');
+const {normalizePluginPackage}=require('../desktop/plugin-package');
+function buildFixture(){
+  const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'dkds-cooperative-generated-'));
+  try{
+    const source=path.join(tmp,'workflow.py');fs.writeFileSync(source,fixture);
+    const python=process.platform==='win32'?'python':'python3',env={...process.env,PYTHONDONTWRITEBYTECODE:'1',PYTHONIOENCODING:'utf-8'};
+    const ordinaryFile=path.join(tmp,'ordinary.dkplugin'),ordinaryReport=path.join(tmp,'ordinary.json');
+    const ordinary=spawnSync(python,[path.join(root,'sdk/python/dkds_source_import.py'),'build',source,'--function-id','workflow:table-transform','--package',ordinaryFile,'--report',ordinaryReport],{cwd:root,env,encoding:'utf8'});
+    assert.equal(ordinary.status,0,ordinary.stderr||ordinary.stdout);
+    const ordinaryPkg=readPluginPackageBytes(fs.readFileSync(ordinaryFile));
+    assert.equal(ordinaryPkg.manifest.pluginType,'workbench');assert(!ordinaryPkg.manifest.workspace.routeOnly);
+    assert(!ordinaryPkg.files['plugin.js'].includes('holdIdleForUpdate'));
+    const bytes=[];
+    for(const version of ['1.0.0','1.0.1']){
+      const file=path.join(tmp,version+'.dkplugin');
+      const run=spawnSync(python,[path.join(root,'sdk/python/dkds_cooperative_workflow.py'),source,file,'--version',version],{cwd:root,env,encoding:'utf8'});
+      assert.equal(run.status,0,run.stderr||run.stdout);
+      const zip=fs.readFileSync(file);bytes.push(zip);
+      const pkg=readPluginPackageBytes(zip);
+      assert.notEqual(pkg.manifest.id,ordinaryPkg.manifest.id);assert.notEqual(pkg.manifest.workspace.activity,ordinaryPkg.manifest.workspace.activity);
+      const folder=path.join(tmp,'validate-'+version);fs.mkdirSync(folder);
+      fs.writeFileSync(path.join(folder,'plugin.json'),JSON.stringify(pkg.manifest));
+      for(const [name,text] of Object.entries(pkg.files))fs.writeFileSync(path.join(folder,name),text);
+      const sdk=spawnSync(process.execPath,[path.join(root,'sdk/tools/dkds-plugin.js'),'validate',folder],{cwd:root,encoding:'utf8'});
+      assert.equal(sdk.status,0,sdk.stderr||sdk.stdout);
+    }
+    const effect=path.join(tmp,'effect.py');fs.writeFileSync(effect,fixture+'result.to_csv("out.csv")\n');
+    const disallowed=path.join(tmp,'disallowed.dkplugin');
+    const rejected=spawnSync(python,[path.join(root,'sdk/python/dkds_cooperative_workflow.py'),effect,disallowed],{cwd:root,env,encoding:'utf8'});
+    assert.notEqual(rejected.status,0);assert.equal(fs.existsSync(disallowed),false);
+    return bytes;
+  }finally{fs.rmSync(tmp,{recursive:true,force:true});}
+}
+function createModel(hydrated=null){
+  const context={console,structuredClone,ArrayBuffer,Float32Array,Float64Array,Date,Math,JSON,Number,String,Array,Object,Map,Set,WeakMap};
+  context.window=context;context.globalThis=context;vm.createContext(context);
+  vm.runInContext(fs.readFileSync(path.join(root,'src/core/data/model.js'),'utf8'),context);
+  const D=context.DKDSData;
+  const tables=[D.createTable({id:'raw:a',name:'other.csv',columns:[{id:'signal',key:'signal',values:[4,5,6]}]}),D.createTable({id:'raw:b',name:'measurement.csv',columns:[{id:'signal',key:'signal',values:[-1,-3,2]}]})];
+  const store=D.createStore(hydrated||tables);
+  const sources=['raw:a','raw:b'].map(id=>store.get(id));
+  let publications=0;
+  return {D,store,raw:sources.map(plain),publicationCount:()=>publications,
+    publish(artifact){publications++;return store.upsert(artifact);},
+    sourceRows:()=>sources.map(table=>({artifactId:table.id,name:table.name,kind:'data.table'}))};
+}
+async function mount(pkg,model,staged=false){
+  const workers=[];
+  class FakeWorker{constructor(){workers.push(this);}postMessage(message){this.message=message;}terminate(){this.terminated=true;}finish(result){this.onmessage({data:{type:'result',result}});}}
+  const runtimeVm={console,document:{documentElement:{dataset:{dkdsHost:'desktop'}}},navigator:{hardwareConcurrency:8,deviceMemory:8},Worker:FakeWorker,URL,Blob,setTimeout,clearTimeout,Promise};
+  runtimeVm.globalThis=runtimeVm;vm.createContext(runtimeVm);
+  vm.runInContext(fs.readFileSync(path.join(root,'src/core/execution/task-runtime.js'),'utf8'),runtimeVm);
+  const scope=runtimeVm.DKDSTasks.createScope(pkg.manifest.id,pkg.manifest.tasks.map(row=>({...row,source:pkg.files[row.entry]})));
+  const fields=[],actions=[],slices=new Map();
+  const runtime={isAuxiliaryWindow:true,hotUpdateStaged:staged};
+  let capture=0;
+  const units={layout:{create:()=>({})},pageHeader:{create:(host,spec)=>{actions.push(...spec.actions);return {actions:{}};}},page:{create:()=>({element:{}})},
+    workspace:{create:()=>({compose(){},dispose(){}})},panel:{create:()=>({body:{}})},prime:{build:x=>x},note:{create(){}},
+    field:{create:(host,spec)=>{const control={value:spec.value,options:spec.options};const field={control,setOptions(options,selection){control.options=options;control.value=selection.value;},choose(value){control.value=value;spec.onChange?.();}};fields.push(field);return field;}}};
+  const ctx={runtime,ui:{unitTemplates:units,activities:{add(){}},pages:{add:()=>({})},topWorkspace:{register(){}}},workspace:{openPage(){},closePage(){}},status:{set(){}},
+    project:{registerSlice:(id,hooks)=>slices.set(id,hooks),capture:()=>capture++},
+    tasks:scope,data:{sources:{list:model.sourceRows},artifacts:{columnMetadata:(id)=>model.store.columnMetadata(id),readColumnRange:(id,col,spec)=>model.store.readColumnRange(id,col,spec),listMetadata:(query)=>model.store.listMetadata(query),publish:artifact=>model.publish(artifact)},model:model.D}};
+  let factory;
+  const pluginVm={console,DKDSPlugins:{define(manifest,activate){assert.deepEqual(normalizePluginPackage({schema:1,manifest:plain(manifest),files:pkg.files},{allowBuiltinId:false}).manifest,pkg.manifest);factory=activate;}}};
+  vm.createContext(pluginVm);vm.runInContext(pkg.files['plugin.js'],pluginVm);
+  const instance=await factory(ctx);
+  const taskVm={self:{}};vm.createContext(taskVm);vm.runInContext(pkg.files[pkg.manifest.tasks[0].entry],taskVm);
+  return {instance,scope,runtime,workers,fields,action:actions[0],slice:slices.get('generated-pure-table'),captureCount:()=>capture,
+    async compute(index){const worker=workers[index];assert(worker?.message);return taskVm.self.DKDSTaskDefinition.run(worker.message.input,{});}};
+}
+const ownerFor=pkg=>({pluginId:pkg.manifest.id,ownerId:'tab',projectId:'project',tabId:'tab',activityId:pkg.manifest.workspace.activity,sessionId:'session-'+pkg.manifest.version,documentGeneration:'document-'+pkg.manifest.version,version:pkg.manifest.version});
+async function exercise(bytes){
+  const [oldPkg,nextPkg]=bytes.map(zip=>normalizePluginPackage(readPluginPackageBytes(zip),{allowBuiltinId:false}));
+  assert.equal(oldPkg.manifest.pluginType,'tool');assert.equal(oldPkg.manifest.tasks.length,1);
+  assert.equal(oldPkg.manifest.workspace.routeOnly,undefined,'Prototype does not grant native TOP admission');
+  const previous={...oldPkg.manifest},next={...nextPkg.manifest};delete previous.version;delete next.version;assert.deepEqual(previous,next);
+  assert.deepEqual(oldPkg.files[oldPkg.manifest.tasks[0].entry],nextPkg.files[nextPkg.manifest.tasks[0].entry]);
+  const model=createModel(),old=await mount(oldPkg,model);
+  const oldOwner=ownerFor(oldPkg),nextOwner=ownerFor(nextPkg);
+  old.fields[0].choose('raw:b');assert(old.captureCount()>0);
+  const running=old.action.onInvoke();
+  assert.equal(old.instance.prepareHotUpdate(oldOwner).ready,false);
+  assert.equal(old.workers.length,1);
+  const result=await old.compute(0);
+  old.workers[0].finish(result);
+  // A task result settles the Worker before the generated async continuation
+  // publishes the Artifact. The plugin lease must still reject this turn.
+  assert.equal(old.scope.snapshot().running,0);
+  assert.equal(old.instance.prepareHotUpdate(oldOwner).ready,false);
+  assert.equal(await running,true);
+  assert.equal(model.publicationCount(),1);
+  const checkpoint=plain(old.slice.serialize());
+  assert.equal(checkpoint.sources['source-raw'],'raw:b');assert(checkpoint.resultId.startsWith(oldPkg.manifest.id+'.'));
+  const resultBefore=plain(model.store.get(checkpoint.resultId));
+  assert.deepEqual(resultBefore.columns[0].values,[2,-1]);
+  const lease=old.instance.prepareHotUpdate(oldOwner);assert.equal(lease.ready,true);
+  await assert.rejects(old.action.onInvoke(),/paused for update/);assert.equal(model.publicationCount(),1);
+  old.fields[0].choose('raw:a');assert.throws(()=>old.slice.serialize(),/changed while frozen/);
+  old.fields[0].choose('raw:b');assert.deepEqual(plain(old.slice.serialize()),checkpoint);
+  assert.equal(lease.release(),true);assert.equal(lease.release(),true);
+  // Old instance resumes on aborted selection without modifying any rows.
+  const secondLease=old.instance.prepareHotUpdate(oldOwner);assert.equal(secondLease.ready,true);
+  const candidateModel=createModel(model.store.list({includeTransient:false}).map(plain));
+  assert.notEqual(candidateModel.store,model.store);
+  const candidate=await mount(nextPkg,candidateModel,true),request={owner:nextOwner,checkpointReceipt:'exact-owner-checkpoint'};
+  assert.equal(candidate.instance.hotUpdateReady(request),false,'Candidate must restore checkpoint first');
+  assert.throws(()=>candidate.slice.restore({...checkpoint,sources:{'source-raw':'missing'}}),/checkpoint unavailable/);
+  assert.throws(()=>candidate.slice.restore({...checkpoint,resultId:'unrelated'}),/checkpoint unavailable/);
+  candidate.slice.restore(checkpoint);assert.deepEqual(plain(candidate.slice.serialize()),checkpoint);
+  assert.equal(candidate.instance.hotUpdateReady(request),true);
+  assert.equal(candidate.instance.commitHotUpdate({...request,checkpointReceipt:'wrong'}),false);
+  assert.equal(candidate.instance.commitHotUpdate(request),true);
+  assert.equal(candidate.instance.publishHotUpdate(request),true);
+  assert.equal(candidate.workers.length,0);assert.equal(model.publicationCount(),1);assert.equal(candidateModel.publicationCount(),0);
+  assert.deepEqual(plain(model.store.get(checkpoint.resultId)),resultBefore);
+  assert.deepEqual(plain(candidateModel.store.get(checkpoint.resultId)),resultBefore);
+  assert.deepEqual(model.raw,model.raw.map(row=>plain(model.store.get(row.id))));
+  assert.deepEqual(model.raw,model.raw.map(row=>plain(candidateModel.store.get(row.id))));
+  await assert.rejects(candidate.action.onInvoke(),/paused for update/);
+  candidate.runtime.hotUpdateStaged=false;
+  assert(candidate.instance.prepareHotUpdate(nextOwner).ready,'Published candidate is also idle-operable');
+  old.instance.deactivate();old.scope.dispose();candidate.instance.deactivate();candidate.scope.dispose();
+}
+test('actual generated pure-table ZIP preserves selector and archived result, refuses pending continuation and never reruns update',async()=>exercise(buildFixture()));
+module.exports={exercise};

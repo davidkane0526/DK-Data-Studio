@@ -1,0 +1,176 @@
+"""Opt-in prototype for an ordinary generated, single pure-table TOP tool.
+
+Not wired to the default authoring UI or native TOP grant.  Existing generated
+workbench manifests stay unchanged.  The separate identity is deliberate:
+a previously installed package without the cooperative contract cannot be
+made hot-unloadable by substituting the candidate's declaration.
+"""
+from __future__ import annotations
+
+import copy
+from pathlib import Path
+from typing import Any
+
+from dkds_plugin_gen import PluginBuilder, SpecError, _js, _var
+from dkds_source_import import analyze, _write_plugin_zip
+from dkds_table_transform_task import compile_table_transform_task
+
+
+class CooperativePureTableBuilder(PluginBuilder):
+    """One task, one archived DataTable, source selectors only; no host effects."""
+
+    def _cooperative_contract(self):
+        if self.spec["host"]["kind"] != "tool" or self.spec["host"]["defaultSuper"] or self.spec["host"]["window"]["persistence"] != "project" or self.spec["host"]["window"]["artifactHydration"] != "live":
+            raise SpecError("Cooperative pure-table prototype requires a live project Tool")
+        if self._stage_execution_plan is not None or len(self._portable_tasks) != 1 or self.spec.get("domainAdapter") or self.spec.get("surfaces") or self.spec.get("interaction"):
+            raise SpecError("Cooperative pure-table prototype cannot own stages, domains, or additional surfaces")
+        row = self._portable_tasks[0]
+        denied = ("host_effects","domain_command","result_plots","result_tables","result_metrics","dynamic_table_plots","publish_tables","dynamic_publish_artifacts")
+        if any(row.get(key) for key in denied) or len(row.get("dynamic_publish_tables", [])) != 1:
+            raise SpecError("Only one fully archived table result, without host effects or live result projections, is supported")
+        if len(self.spec["actions"]) != 1 or any(item["kind"] != "note" for item in self.spec["content"]):
+            raise SpecError("Only the generated single-action note workspace is supported")
+        fields = self.spec.get("parameters") or {}
+        if fields.get("groups") or not fields.get("fields"):
+            raise SpecError("Source picker fields required")
+        ids = [field["id"] for field in fields["fields"]]
+        bindings = list(row["input_bindings"].values())
+        if any(field["type"] != "select" or field.get("binding") for field in fields["fields"]) or any(binding["kind"] != "artifact-table" or not binding.get("sourceField") for binding in bindings) or set(ids) != {binding["sourceField"] for binding in bindings}:
+            raise SpecError("Only exact source-picker input bindings are supported")
+        return row, ids, row["dynamic_publish_tables"][0]
+
+    def manifest(self):
+        self._cooperative_contract()
+        manifest = super().manifest()
+        for requirement in ("project","runtime"):
+            if requirement not in manifest["requiresCore"]:
+                manifest["requiresCore"].append(requirement)
+        # Do not claim an admitted route or new native authority here.
+        # Existing SDK routeOnly deliberately disallows task-backed tools.
+        return manifest
+
+    def _parameter_field_source(self, field, host):
+        # Existing Units own the source selector. Capture UI state, not data,
+        # on explicit edits, so the native checkpoint can see the same slice.
+        if field["type"] != "select" or field.get("binding"):
+            raise SpecError("Cooperative pure-table source fields must be selects")
+        name = _var(field["id"])
+        value = field.get("value", field["options"][0]["value"])
+        return [f"    const {name}=units.field.create({host},{{variant:'select',kind:'select',label:{_js(field['label'])},value:{_js(value)},options:{_js(field['options'])},onChange:()=>{{if(!__dkdsHotHeld&&!ctx.runtime?.hotUpdateStaged)ctx.project.capture();}}}});"]
+
+    def _task_handlers_source(self):
+        row, _, result = self._cooperative_contract()
+        handler = self._task_handler_name(row["compiled"].task_id)
+        lines = super()._task_handlers_source()
+        old = f"    async function {handler}(__dkdsCommandArgs=null,__dkdsWantsHostEffects=null){{"
+        if lines.count(old) != 1:
+            raise SpecError("Generated task handler contract changed")
+        lines[lines.index(old)] = old.replace(handler, handler+"_body", 1)
+        lines += [
+            f"    async function {handler}(...args){{",
+            "      if(__dkdsHotHeld||ctx.runtime?.hotUpdateStaged===true||__dkdsHotRetired)throw new Error('Generated task is paused for update');",
+            "      __dkdsHotPending++;try{",
+            f"        const result=await {handler}_body(...args);",
+            "        if(!__dkdsHotResultExists()){__dkdsHotResultMissing=true;throw new Error('Generated result has no canonical archived table');}",
+            "        __dkdsHotResultMissing=false;__dkdsHotResultId=__dkdsHotExpected.id;ctx.project.capture();return result;",
+            "      }catch(error){if(__dkdsHotResultId&&!__dkdsHotResultExists())__dkdsHotResultMissing=true;throw error;}",
+            "      finally{__dkdsHotPending--;}",
+            "    }",
+        ]
+        return lines
+
+    def render_plugin_js(self):
+        _, ids, expected = self._cooperative_contract()
+        original = super().render_plugin_js()
+        early = "    const disposables=[];"
+        end = "    return {deactivate(){for(const item of disposables.reverse())try{item?.dispose?.();}catch{};workbench?.dispose?.();}};"
+        if original.count(early) != 1 or original.count(end) != 1:
+            raise SpecError("Generated lifecycle seam changed")
+        original = original.replace(early, early+"\n    let __dkdsHotHeld=null,__dkdsHotPending=0,__dkdsHotRetired=false,__dkdsHotResultId=null,__dkdsHotResultMissing=false,__dkdsHotCandidate=null,__dkdsHotRestored=false;", 1)
+        field_map = ",".join(f"{_js(field)}:{_var(field)}.control" for field in ids)
+        expected_json = _js({"id":expected["id"],"semanticType":expected["semanticType"]})
+        lifecycle = r'''
+    const __dkdsHotControls=Object.freeze({FIELD_MAP});
+    const __dkdsHotExpected=Object.freeze(EXPECTED);
+    function __dkdsHotResultExists(){
+      const rows=ctx.data.artifacts.listMetadata({id:__dkdsHotExpected.id,includeTransient:false})||[];
+      return rows.length===1&&rows[0].id===__dkdsHotExpected.id&&rows[0].kind==='data.table'&&rows[0].semanticType===__dkdsHotExpected.semanticType&&rows[0].transient!==true&&rows[0].lineage?.producer===manifest.id;
+    }
+    const __dkdsHotSources=()=>Object.fromEntries(Object.entries(__dkdsHotControls).map(([id,control])=>[id,String(control.value||'')]));
+    const __dkdsHotSlice=()=>({schema:'dkds.generated-pure-table.v1',sources:__dkdsHotSources(),resultId:__dkdsHotResultId});
+    const __dkdsHotSourcesValid=sources=>sources&&Object.keys(sources).sort().join('|')===Object.keys(__dkdsHotControls).sort().join('|')&&Object.entries(sources).every(([id,value])=>typeof value==='string'&&Array.from(__dkdsHotControls[id].options||[]).some(option=>String(option.value)===value));
+    function __dkdsHotRestore(data){
+      if(!data||data.schema!=='dkds.generated-pure-table.v1'||!__dkdsHotSourcesValid(data.sources)||!(data.resultId===null||data.resultId===__dkdsHotExpected.id&&__dkdsHotResultExists())){
+        if(ctx.runtime?.hotUpdateStaged===true)throw new Error('Generated cooperative checkpoint unavailable');
+        return;
+      }
+      for(const [id,value] of Object.entries(data.sources))__dkdsHotControls[id].value=value;
+      __dkdsHotResultId=data.resultId;__dkdsHotResultMissing=false;__dkdsHotRestored=true;
+    }
+    function __dkdsHotSerialize(){
+      const value=__dkdsHotSlice();
+      if(__dkdsHotHeld&&(!__dkdsHotHeld.taskLease.verify()||JSON.stringify(value)!==__dkdsHotHeld.checkpoint))throw new Error('Generated owner changed while frozen');
+      return value;
+    }
+    ctx.project.registerSlice('generated-pure-table',{serialize:__dkdsHotSerialize,restore:__dkdsHotRestore,reset(){for(const field of Object.values(__dkdsHotControls))field.value='';__dkdsHotResultId=null;__dkdsHotResultMissing=false;__dkdsHotRestored=false;}});
+    const __dkdsHotKeys=['pluginId','ownerId','projectId','tabId','activityId','sessionId','documentGeneration','version'];
+    const __dkdsHotExact=owner=>ctx.runtime?.isAuxiliaryWindow===true&&__dkdsHotKeys.every(key=>typeof owner?.[key]==='string'&&!!owner[key])&&owner.pluginId===manifest.id&&owner.activityId===manifest.workspace.activity&&owner.version===manifest.version;
+    const __dkdsHotSame=(a,b)=>__dkdsHotKeys.every(key=>a?.[key]===b?.[key]);
+    const __dkdsHotMatches=request=>__dkdsHotCandidate&&__dkdsHotExact(request?.owner)&&__dkdsHotSame(request.owner,__dkdsHotCandidate.owner)&&request.checkpointReceipt===__dkdsHotCandidate.receipt;
+    const __dkdsHotValid=()=>!__dkdsHotPending&&!__dkdsHotResultMissing&&__dkdsHotSourcesValid(__dkdsHotSources())&&(!__dkdsHotResultId||__dkdsHotResultExists());
+    return {
+      prepareHotUpdate(owner){
+        if(!__dkdsHotExact(owner)||__dkdsHotHeld||__dkdsHotRetired||ctx.runtime?.hotUpdateStaged===true||!__dkdsHotValid())return {ready:false};
+        const taskLease=ctx.tasks?.holdIdleForUpdate?.();if(!taskLease?.verify?.()){taskLease?.release?.();return {ready:false};}
+        const lease={owner:Object.freeze({...owner}),taskLease,checkpoint:JSON.stringify(__dkdsHotSlice())};__dkdsHotHeld=lease;let released=false;
+        return {ready:true,owner:lease.owner,release(){if(released)return true;if(__dkdsHotHeld!==lease||!lease.taskLease.release())return false;__dkdsHotHeld=null;released=true;return true;}};
+      },
+      hotUpdateReady(request){
+        if(__dkdsHotCandidate)return __dkdsHotMatches(request)&&__dkdsHotCandidate.phase==='ready';
+        if(ctx.runtime?.hotUpdateStaged!==true||!__dkdsHotRestored||!__dkdsHotExact(request?.owner)||typeof request.checkpointReceipt!=='string'||!request.checkpointReceipt||!__dkdsHotValid())return false;
+        const taskLease=ctx.tasks?.holdIdleForUpdate?.();if(!taskLease?.verify?.()){taskLease?.release?.();return false;}
+        __dkdsHotCandidate={owner:Object.freeze({...request.owner}),receipt:request.checkpointReceipt,phase:'ready',taskLease};return true;
+      },
+      commitHotUpdate(request){if(!__dkdsHotMatches(request)||!['ready','committed'].includes(__dkdsHotCandidate.phase)||!__dkdsHotCandidate.taskLease?.verify()||!__dkdsHotValid())return false;__dkdsHotCandidate.phase='committed';return true;},
+      publishHotUpdate(request){if(!__dkdsHotMatches(request)||!['committed','published'].includes(__dkdsHotCandidate.phase)||!__dkdsHotValid())return false;if(__dkdsHotCandidate.phase==='published')return true;if(!__dkdsHotCandidate.taskLease?.verify()||!__dkdsHotCandidate.taskLease.release())return false;__dkdsHotCandidate.taskLease=null;__dkdsHotCandidate.phase='published';return true;},
+      rollbackHotUpdate(request){if(!__dkdsHotMatches(request))return false;if(__dkdsHotCandidate.taskLease&&!__dkdsHotCandidate.taskLease.release())return false;__dkdsHotCandidate.taskLease=null;__dkdsHotCandidate.phase='rolled-back';return true;},
+      deactivate(){__dkdsHotRetired=true;__dkdsHotHeld?.taskLease.release();__dkdsHotHeld=null;__dkdsHotCandidate?.taskLease?.release();for(const item of disposables.reverse())try{item?.dispose?.();}catch{};workbench?.dispose?.();}
+    };'''
+        return original.replace(end, lifecycle.replace("FIELD_MAP",field_map).replace("EXPECTED",expected_json), 1)
+
+
+def build_cooperative_source_package(path: str | Path, version: str = "1.0.0") -> dict[str, Any]:
+    """Separate opt-in artifact, built from the real static source importer."""
+    source = Path(path).expanduser().resolve()
+    workflow = analyze(source)["sourceModel"]["workflow"]
+    blueprint = workflow["blueprint"]
+    if not blueprint["buildable"] or blueprint["task"].get("hostEffects"):
+        raise SpecError("Source is not a closed pure-table workflow")
+    spec = copy.deepcopy(blueprint["spec"])
+    spec["plugin"]["id"] += ".cooperative"
+    spec["plugin"]["version"] = version
+    spec["plugin"]["name"] += " · Cooperative"
+    spec["workspace"]["activity"] += "-cooperative"
+    spec["page"]["id"] += "-cooperative"
+    spec["host"]["kind"] = "tool"
+    builder = CooperativePureTableBuilder(spec)
+    task = copy.deepcopy(blueprint["task"])
+    for output in task["dynamicPublishTables"]:
+        output["id"] = spec["plugin"]["id"] + "." + output["id"]
+    compiled = compile_table_transform_task(workflow["tableTransformPlan"],task["id"])
+    builder.add_compiled_task(compiled,action_id=task["actionId"],input_bindings=task["inputBindings"],result_tables=task["resultTables"],result_metrics=task["resultMetrics"],dynamic_publish_tables=task["dynamicPublishTables"],dynamic_publish_artifacts=task["dynamicPublishArtifacts"],dynamic_table_plots=task["dynamicTablePlots"],host_effects=task["hostEffects"],success_status=task["successStatus"])
+    return builder.package()
+
+
+def main():
+    import argparse
+    parser=argparse.ArgumentParser(description="Opt-in generated pure-table cooperative lifecycle prototype (no native route activation)")
+    parser.add_argument("source",type=Path)
+    parser.add_argument("package",type=Path)
+    parser.add_argument("--version",default="1.0.0")
+    args=parser.parse_args()
+    _write_plugin_zip(args.package,build_cooperative_source_package(args.source,args.version))
+
+
+if __name__ == "__main__":
+    main()

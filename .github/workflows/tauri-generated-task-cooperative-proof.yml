@@ -1,0 +1,33 @@
+name: Generated pure-table cooperative task lifecycle proof
+on:
+  push:
+    branches: [feat/tauri-generated-task-cooperative-proof]
+permissions:
+  contents: read
+jobs:
+  portable-generated-owner:
+    if: github.repository == 'davidkane0526/DK-Data-Studio' && github.ref == 'refs/heads/feat/tauri-generated-task-cooperative-proof' && github.event_name == 'push' && contains(github.event.head_commit.message, '[tauri-generated-task-cooperative-proof]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: npm install --ignore-scripts --no-audit --no-fund
+      - name: Actual generated ZIP, exact SDK, owner lease and independent checkpoint
+        run: node --test tests/task-owner-idle-lease.test.cjs tests/generated-pure-table-cooperative.test.cjs
+      - name: Existing worker and task progress regression
+        run: |
+          node tests/test-v36880-bounded-core-task-runner.js
+          node tests/test-v3701-task-progress-acquisition-order.js
+      - name: Existing authored workbench package contract
+        run: node tests/test-phase-f-workflow-package.js
