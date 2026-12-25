@@ -29,7 +29,7 @@ jobs:
           }
           $parent = (& git rev-parse HEAD^).Trim()
           $paths = @(& git diff --name-only HEAD^ HEAD)
-          if ($parent -cne '0c92630742190412e3f56fdd6aea3596db122ba1' -or $paths.Count -ne 1 -or $paths[0] -cne '.github/workflows/tauri-paired-project-native-product-session-proof.yml') { throw 'Unexpected exact source parent or diff.' }
+          if ($parent -cne '0352a822f77b798799694e4acfd86434e3abc970' -or $paths.Count -ne 2 -or @($paths | Where-Object { $_ -notin '.github/workflows/tauri-paired-project-native-product-session-proof.yml','paired-project-core/tests/fixtures/hosted-product-click.ps1' }).Count -ne 0) { throw 'Unexpected exact source parent or diff.' }
           if ((& git rev-parse HEAD:src-tauri/Cargo.lock).Trim() -cne 'ec5862119451078bdb67af671455ca3e1117e1e3' -or (& git rev-parse HEAD:paired-project-core/Cargo.lock).Trim() -cne '24647417cc2729de42524f327454bf8db93594f1') { throw 'Exact native locks changed.' }
           $root = Join-Path $env:RUNNER_TEMP ('dkds-native-product-proof-' + [Guid]::NewGuid().ToString('N'))
           New-Item -ItemType Directory -Path $root | Out-Null

@@ -1,6 +1,6 @@
 param([Parameter(Mandatory)][int]$OwnerPid,[Parameter(Mandatory)][string]$Hwnd,[Parameter(Mandatory)][int]$X,[Parameter(Mandatory)][int]$Y,[Parameter(Mandatory)][string]$ExpectedExe)
 $ErrorActionPreference='Stop'
-if (!$IsWindows -or $env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted') { throw 'Hosted Windows only.' }
+if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT -or $env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted') { throw 'Hosted Windows only.' }
 $root=[IO.Path]::GetFullPath($env:DKDS_HOSTED_PRODUCT_ROOT)
 $temp=[IO.Path]::GetFullPath($env:RUNNER_TEMP)
 if ([IO.Path]::GetDirectoryName($root) -ine $temp -or [IO.Path]::GetFileName($root) -notmatch '^dkds-native-product-proof-[a-f0-9]{32}$') { throw 'Exact fixture root required.' }
