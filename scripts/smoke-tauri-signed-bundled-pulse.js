@@ -22,7 +22,18 @@ async function configureSyntheticCopy(call,domain,wave){
 async function clickSyntheticCopy(){
  const extracted=await invoke('top_fixture_report',{passed:false,message:'',focusRole:'pulse-sampler-extract'});
  if(!extracted.foreground||!extracted.documentFocus)throw Error('Actual synthetic extraction was not clicked');
- const copied=await wait('actual synthetic extraction result and physical Copy result',()=>invoke('top_fixture_report',{passed:false,message:'',focusRole:'pulse-sampler-copy-result'}).catch(()=>null));
+ let last;
+ await wait('actual synthetic extraction result',async()=>{
+   last=await invoke('top_fixture_report',{passed:false,message:'',focusRole:'pulse-sampler-copy-diagnostic'}).catch(()=>null);
+   return last?.table===true&&last.rows===2&&last.header===true&&last.values===true?last:null;
+ }).catch(()=>{
+   const codes=['extracted','extracting','no-source','trim','boundary','task-unavailable','task-error','ready','other'];
+   const summary=Object.fromEntries(['source','time','current','trimLeft','trimRight','table','header','values'].map(k=>[k,last?.[k]===true]));
+   summary.rows=Number.isInteger(last?.rows)&&last.rows>=0&&last.rows<=3?last.rows:null;
+   summary.status=codes.includes(last?.status)?last.status:'unavailable';
+   throw Error('Synthetic signed Pulse copy result not ready: '+JSON.stringify(summary));
+ });
+ const copied=await invoke('top_fixture_report',{passed:false,message:'',focusRole:'pulse-sampler-copy-result'});
  if(!copied.foreground||!copied.documentFocus)throw Error('Actual synthetic Copy result was not clicked');
  await sleep(250);
 }

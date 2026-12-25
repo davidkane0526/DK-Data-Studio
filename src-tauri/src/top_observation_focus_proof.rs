@@ -125,6 +125,71 @@ macro_rules! pulse_unit_witness {
 const PULSE_EXTRACT:&str=pulse_unit_witness!("extract","false");
 const PULSE_COPY_RESULT:&str=pulse_unit_witness!("copyResult","true");
 
+// Closed diagnostics only for the known synthetic signed-copy fixture.
+// Never return any field value, result cell, DOM label, or status text.
+const PULSE_COPY_DIAGNOSTIC:&str=r#"(() => {
+  if(window!==window.top||location.href!=='http://tauri.localhost/src/plugin-window/index.html'||
+      window.DKDSPlugins?.activities?.active?.()!=='pulse-sampler-tool')return null;
+  const roots=document.querySelectorAll('#pulseSamplerToolPage');
+  if(roots.length!==1)return null;
+  const root=roots[0],field=(zh,en)=>{
+    const rows=[...root.querySelectorAll('label.dkds-field-label')].filter(l=>l.textContent===zh||l.textContent===en);
+    return rows.length===1?rows[0].control:null;
+  };
+  const tables=[...root.querySelectorAll('table[data-dkds-table-managed="1"]')].filter(table=>{
+    const head=[...table.querySelectorAll('thead tr:first-child > th')];
+    return head.map(h=>h.dataset.columnKey).join(',')==='index,x,y';
+  });
+  const table=tables.length===1?tables[0]:null;
+  const clean=node=>node.textContent.replace(/[▲▼↕]/g,'').trim();
+  const head=table?[...table.querySelectorAll('thead tr:first-child > th')].map(clean):[];
+  const rows=table?[...table.querySelectorAll('tbody > tr')]:[];
+  const status=document.querySelector('#statusBarMessage')?.textContent||'';
+  let code='other';
+  if(/提取完成|Done: matched/i.test(status))code='extracted';
+  else if(/正在后台提取|Extracting/i.test(status))code='extracting';
+  else if(/请先导入并分配|Import and assign/i.test(status))code='no-source';
+  else if(/剔除点过多|trim.*many/i.test(status))code='trim';
+  else if(/边界|boundary|pulse edges/i.test(status))code='boundary';
+  else if(/Core Task Runner|task.*unavailable|not.*registered.*task/i.test(status))code='task-unavailable';
+  else if(/任务|task|worker/i.test(status))code='task-error';
+  else if(/已就绪|ready/i.test(status))code='ready';
+  return {source:field('工程数据','Project data')?.value==='signed-pulse-copy-synthetic',
+    time:field('Time 列','Time column')?.value==='t',current:field('Current 列','Current column')?.value==='I',
+    trimLeft:field('前剔除点','Points cut in front')?.value==='0',trimRight:field('后剔除点','Points cut at end')?.value==='0',
+    table:!!table,rows:Math.min(3,rows.length),header:head.join('\t')==='#\tRead Voltage (V)\tRead Current (A)',
+    values:rows.length===2&&rows.map(row=>[...row.children].map(clean).join('\t')).join('\n')==='1\t0\t2\n2\t0\t4',status:code};
+})()"#;
+
+#[derive(Deserialize,serde::Serialize)]
+#[serde(rename_all="camelCase",deny_unknown_fields)]
+struct PulseCopyDiagnostic {
+    source:bool,time:bool,current:bool,trim_left:bool,trim_right:bool,table:bool,rows:u8,header:bool,values:bool,status:PulseCopyStatus,
+}
+#[derive(Deserialize,serde::Serialize)]
+#[serde(rename_all="kebab-case")]
+enum PulseCopyStatus { Extracted, Extracting, NoSource, Trim, Boundary, TaskUnavailable, TaskError, Ready, Other }
+async fn pulse_copy_diagnostic(window:&WebviewWindow)->Result<Value,String>{
+    if !route(window,"pulse-sampler-tool"){return Err("Pulse diagnostic owner changed".into());}
+    let (tx,rx)=tokio::sync::oneshot::channel();
+    window.with_webview(move|platform|{
+        let Ok(core)=(unsafe{platform.controller().CoreWebView2()})else{return;};
+        if !exact_source(&core,CHILD){return;}
+        let current=core.clone();
+        let handler=ExecuteScriptCompletedHandler::create(Box::new(move|status,text|{
+            let value=if status.is_ok()&&exact_source(&current,CHILD)&&text.len()<=1024{
+                serde_json::from_str::<PulseCopyDiagnostic>(&text).ok().filter(|row|row.rows<=3)
+            }else{None};
+            let _=tx.send(value);Ok(())
+        }));
+        let script=CoTaskMemPWSTR::from(PULSE_COPY_DIAGNOSTIC);
+        unsafe{let _=core.ExecuteScript(*script.as_ref().as_pcwstr(),&handler);}
+    }).map_err(|_|"Pulse diagnostic dispatch failed")?;
+    let value=tokio::time::timeout(Duration::from_millis(900),rx).await.map_err(|_|"Pulse diagnostic timed out")?
+        .map_err(|_|"Pulse diagnostic unavailable")?.ok_or("Pulse diagnostic invalid")?;
+    serde_json::to_value(value).map_err(|_|"Pulse diagnostic invalid".into())
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct CssPoint {
@@ -368,7 +433,7 @@ pub(crate) async fn run(app: &AppHandle, role: &str) -> Result<Value, String> {
     {
         return Err("Hosted observation/presentation focus fixture only".into());
     }
-    let pulse_action=matches!(role,"pulse-sampler-parameters"|"pulse-sampler-extract"|"pulse-sampler-copy-result");
+    let pulse_action=matches!(role,"pulse-sampler-parameters"|"pulse-sampler-extract"|"pulse-sampler-copy-result"|"pulse-sampler-copy-diagnostic");
     let target_role=if pulse_action{"pulse-sampler-tool"}else{role};
     let script_source=match role{
         "pulse-sampler-parameters"=>PULSE_PARAMETERS,
@@ -378,6 +443,7 @@ pub(crate) async fn run(app: &AppHandle, role: &str) -> Result<Value, String> {
     };
     let target = crate::activity_windows::focus_fixture_window(app, target_role)
         .ok_or("No unique owned Ready caption target")?;
+    if role=="pulse-sampler-copy-diagnostic"{return pulse_copy_diagnostic(&target).await;}
     let before = read_focus(app, &target);
     let css = caption(&target, target_role).await;
     eprintln!(
