@@ -399,3 +399,7 @@ mod direct_tls;
 #[cfg(all(windows,feature="paired-peer",dkds_tauri_host))]
 #[path="mcp_peer_product.rs"]
 pub(crate) mod product;
+
+#[cfg(all(windows,feature="paired-peer"))]
+#[path="mcp_peer_pairing_service.rs"]
+mod pairing_service;

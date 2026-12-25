@@ -1,6 +1,5 @@
-use serde::Deserialize;use serde_json::{json,Value};use tauri::{AppHandle,State,WebviewWindow};
-#[derive(Deserialize)]#[serde(tag="action",rename_all="snake_case",deny_unknown_fields)]
-pub(crate) enum Request{Status,Initialize,Pair{card:String},Revoke{peer:String,fingerprint:String,revision:u64},Start{peer:String,fingerprint:String,revision:u64,index:u32,address:String,port:u16},Stop,Query{peer:String,fingerprint:String,revision:u64,index:u32,address:String,target:String,port:u16}}
+use serde_json::{json,Value};use tauri::{AppHandle,State,WebviewWindow};
+pub(crate) use crate::mcp_peer_requests::{Request,ProjectRequest};
 #[cfg(all(windows,feature="paired-peer"))]pub(crate) use crate::mcp_peer_challenge::PairedPeerHost as PeerHost;
 #[cfg(not(all(windows,feature="paired-peer")))]#[derive(Default)]pub(crate) struct PeerHost;
 #[cfg(not(all(windows,feature="paired-peer")))]impl PeerHost{pub(crate) fn invalidate(&self){}}
@@ -12,21 +11,6 @@ pub(crate) enum Request{Status,Initialize,Pair{card:String},Revoke{peer:String,f
 #[cfg(all(windows,feature="top-ci",feature="paired-peer"))]
 pub(crate) async fn product_fixture(app:&AppHandle,window:&WebviewWindow,probe:&str)->Result<Value,String>{use tauri::Manager;app.state::<PeerHost>().product_fixture(app,window,probe).await}
 
-// Distinct fixed project operations. No arbitrary URL, host command,
-// renderer-provided consent bit or generic remote dispatch.
-#[derive(Deserialize)]
-#[serde(tag="action",rename_all="snake_case",deny_unknown_fields)]
-pub(crate) enum ProjectRequest {
-    Status,
-    Share{peer:String,fingerprint:String,revision:u64,index:u32,address:String,port:u16},
-    Receive{peer:String,fingerprint:String,revision:u64,index:u32,address:String,target:String,port:u16},
-    StopShare,
-    CloseView,
-    ReadIndex{offset:u64,revision:Option<u64>},
-    ReadWorkflows{offset:u64,revision:Option<u64>},
-    SelectTable{artifact_id:String,lifetime:u64,revision:u64},
-    ReadRows{start:u64,limit:u8},
-}
 #[tauri::command]
 pub async fn paired_project(app:AppHandle,window:WebviewWindow,host:State<'_,PeerHost>,request:ProjectRequest)->Result<Value,String>{
     crate::local_main(&window)?;
@@ -34,23 +18,4 @@ pub async fn paired_project(app:AppHandle,window:WebviewWindow,host:State<'_,Pee
     {return host.project_command(&app,&window,request).await;}
     #[cfg(not(all(windows,feature="paired-peer")))]
     {let _=(app,host,request);Ok(json!({"supported":false}))}
-}
-#[cfg(test)]
-mod project_request_tests {
-    use super::*;
-    #[test]
-    fn paired_project_ipc_has_only_exact_typed_requests(){
-        assert!(matches!(serde_json::from_str::<ProjectRequest>(r#"{"action":"read_index","offset":0}"#).unwrap(),ProjectRequest::ReadIndex{offset:0,revision:None}));
-        assert!(matches!(serde_json::from_str::<ProjectRequest>(r#"{"action":"read_rows","start":0,"limit":100}"#).unwrap(),ProjectRequest::ReadRows{start:0,limit:100}));
-        assert!(matches!(serde_json::from_str::<ProjectRequest>(r#"{"action":"select_table","artifact_id":"iv","lifetime":1,"revision":2}"#).unwrap(),ProjectRequest::SelectTable{lifetime:1,revision:2,..}));
-        for bad in [
-            r#"{"action":"read","url":"http://127.0.0.1/mcp"}"#,
-            r#"{"action":"shell","command":"cmd"}"#,
-            r#"{"action":"read_rows","start":0,"limit":100,"artifact_id":"other"}"#,
-            r#"{"action":"read_index","offset":0,"approved":true}"#,
-            r#"{"action":"read_rows","start":-1,"limit":100}"#,
-            r#"{"action":"read_rows","start":0,"limit":256}"#,
-            r#"{"action":"share","peer":"p","fingerprint":"f","revision":1,"index":1,"address":"127.0.0.1","port":8768,"approved":true}"#,
-        ]{assert!(serde_json::from_str::<ProjectRequest>(bad).is_err());}
-    }
 }

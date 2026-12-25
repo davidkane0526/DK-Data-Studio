@@ -1,18 +1,14 @@
 //! Explicit paired LAN settings. No auto-start, generic MCP, or hardware.
 use super::*;
+use super::pairing_service::*;
 use super::direct_tls::endpoint::{EnablePlan,Endpoint,Scope as NetScope,StatusCache,query_on_scope};
 use crate::mcp_peer_ipc::Request;
-use serde_json::{json,Value};use sha2::{Digest,Sha256};
-use std::{fs::{self,File,OpenOptions},net::{Ipv4Addr,SocketAddrV4},os::windows::fs::OpenOptionsExt,path::{Path,PathBuf},sync::{Arc,Mutex},time::Duration};
+use serde_json::{json,Value};
+use std::{fs::{self,File},net::{Ipv4Addr,SocketAddrV4},path::{Path,PathBuf},sync::{Arc,Mutex},time::Duration};
 use tauri::{AppHandle,Manager,WebviewWindow};use tokio::{sync::watch,task::JoinHandle};use webview2_com::{CoTaskMemPWSTR,ExecuteScriptCompletedHandler};
 use windows::core::PWSTR;
 const SCRIPT:&str=r#"(()=>{if(window.top!==window||location.pathname!=='/src/index.html')return null;return window.__DKDSPairedStatusWitness?.()??null})()"#;
 #[derive(serde::Deserialize)]#[serde(deny_unknown_fields)]struct RuntimeStatus{version:String,connected:bool}
-fn deny()->String{"配对状态已变更或不可用。".into()}
-fn lan_id(key:[u8;32])->Identity{Identity{stable_peer:format!("dkds-{}",hex(Sha256::digest(key).into())),user:1}}
-fn parse_fp(s:&str)->Result<[u8;32],String>{if s.len()!=64||!s.bytes().all(|b|b.is_ascii_hexdigit()&&!b.is_ascii_uppercase()){return Err(deny());}let mut out=[0;32];for(i,x)in out.iter_mut().enumerate(){*x=u8::from_str_radix(&s[i*2..i*2+2],16).map_err(|_|deny())?;}Ok(out)}
-fn selected(book:&Book,revision:u64,peer:&str,fp:&str)->Result<Identity,String>{if revision!=book.revision{return Err(deny());}let digest=parse_fp(fp)?;let c=&book.peers.iter().find(|r|r.card.stable_peer==peer).ok_or_else(deny)?.card;if c.fingerprint().map_err(|_|deny())?!=digest||lan_id(c.public_key).stable_peer!=c.stable_peer||c.user!=1{return Err(deny());}Ok(lan_id(c.public_key))}
-fn address(s:&str)->Result<Ipv4Addr,String>{let a:Ipv4Addr=s.parse().map_err(|_|deny())?;if a.to_string()!=s{return Err(deny());}Ok(a)}
 fn generation(app:&AppHandle,window:&WebviewWindow)->Result<u64,String>{crate::local_main(window)?;app.state::<crate::mcp_host::McpHost>().pairing_generation().ok_or_else(deny)}
 async fn witness(app:&AppHandle,window:&WebviewWindow,owner:u64,expected:[u16;3])->Result<bool,String>{
  if generation(app,window)?!=owner{return Err(deny());}
@@ -51,7 +47,7 @@ fn active_version(app:&AppHandle)->Result<Option<[u16;3]>,String>{
 fn scope_for(app:&AppHandle,index:u32,ip:Ipv4Addr)->Result<NetScope,String>{
  #[cfg(feature="top-ci")]
  if proof_root(app)?.is_some(){return if index==0&&ip==Ipv4Addr::LOCALHOST{Ok(NetScope::Loopback)}else{Err(deny())};}
- let _=app;NetScope::select_lan(index,ip).map_err(|_|deny())
+ let _=app;private_scope(index,ip)
 }
 // Only used by the isolated loopback proof and its tests. Windows may take
 // longer than 400ms to report WSAECONNREFUSED. Never count a timed-out or
@@ -80,12 +76,9 @@ impl Host{
  pub(crate) fn invalidate(&self){self.project.invalidate();self.epoch.send_modify(|x|*x=x.wrapping_add(1));let active=self.state.lock().ok().and_then(|mut s|{s.approval.take();s.active.take()});drop(active);}
  fn root(app:&AppHandle)->Result<PathBuf,String>{if let Some(root)=proof_root(app)?{return Ok(root.join("host"));}Ok(app.path().app_local_data_dir().map_err(|_|deny())?.join("paired-peer"))}
  fn store(&self,root:&Path,create:bool)->Result<Option<Arc<DeviceKey>>,String>{
-  let exists=match fs::symlink_metadata(root.join("mcp-device-key.dpapi")){Ok(m) if m.file_type().is_file()=>true,Ok(_)=>return Err(deny()),Err(e) if e.kind()==std::io::ErrorKind::NotFound=>false,Err(_)=>return Err(deny())};
-  if !exists{match fs::symlink_metadata(root.join("mcp-peer-trust.dpapi")){Ok(_)=>return Err("设备密钥缺失，已有配对记录保持不变。请先恢复原密钥。".into()),Err(e)if e.kind()==std::io::ErrorKind::NotFound=>{},Err(_)=>return Err(deny())}if !create{return Ok(None);}}
-  let mut s=self.state.lock().map_err(|_|deny())?;if let Some((p,_))=&s.store{if p!=root{return Err(deny());}}else{fs::create_dir_all(root).map_err(|_|deny())?;let file=OpenOptions::new().read(true).write(true).create(true).share_mode(0).open(root.join("peer-owner.lock")).map_err(|_|"另一软件实例正在使用配对设置。")?;s.store=Some((root.to_owned(),file));}
-  Ok(Some(Arc::new(DeviceKey::load_or_create(root)?)))
+  let mut s=self.state.lock().map_err(|_|deny())?;open_device_key(root,create,&mut s.store)
  }
- fn rows(&self,app:&AppHandle)->Result<Value,String>{use network_interface::{Addr,NetworkInterface,NetworkInterfaceConfig};let root=Self::root(app)?;let key=self.store(&root,false)?;let mut interfaces=Vec::new();if proof_root(app)?.is_some(){interfaces.push(json!({"index":0,"address":"127.0.0.1","name":"Hosted loopback fixture"}));}else{for row in NetworkInterface::show().unwrap_or_default().into_iter().take(64){for addr in row.addr.into_iter().take(16){let Addr::V4(a)=addr else{continue};if NetScope::select_lan(row.index,a.ip).is_ok(){let name:String=row.name.chars().filter(|c|!c.is_control()).take(96).collect();interfaces.push(json!({"index":row.index,"address":a.ip.to_string(),"name":name}));}}}}let mut result=json!({"supported":true,"providerAvailable":active_version(app)?.is_some(),"interfaces":interfaces,"initialized":false,"peers":[],"revision":0,"running":false});if let Some(key)=key{let own=Card::own(lan_id(key.public_key()),&key).map_err(|_|deny())?;let book=dpapi::load(&root,key.public_key())?;let mut peers=Vec::new();for r in &book.peers{peers.push(json!({"id":r.card.stable_peer,"fingerprint":hex(r.card.fingerprint().map_err(|_|deny())?)}));}result["initialized"]=json!(true);result["ownCard"]=json!(serde_json::to_string(&own).map_err(|_|deny())?);result["ownFingerprint"]=json!(hex(own.fingerprint().map_err(|_|deny())?));result["peers"]=json!(peers);result["revision"]=json!(book.revision);}if let Some(active)=self.state.lock().map_err(|_|deny())?.active.as_ref(){if let Some(e)=active.endpoint.as_ref().filter(|e|e.running()){result["running"]=json!(true);result["address"]=json!(e.addr().to_string());result["activePeer"]=json!(active.peer.stable_peer);}}Ok(result)}
+ fn rows(&self,app:&AppHandle)->Result<Value,String>{use network_interface::{Addr,NetworkInterface,NetworkInterfaceConfig};let root=Self::root(app)?;let key=self.store(&root,false)?;let mut interfaces=Vec::new();if proof_root(app)?.is_some(){interfaces.push(json!({"index":0,"address":"127.0.0.1","name":"Hosted loopback fixture"}));}else{for row in NetworkInterface::show().unwrap_or_default().into_iter().take(64){for addr in row.addr.into_iter().take(16){let Addr::V4(a)=addr else{continue};if NetScope::select_lan(row.index,a.ip).is_ok(){let name:String=row.name.chars().filter(|c|!c.is_control()).take(96).collect();interfaces.push(json!({"index":row.index,"address":a.ip.to_string(),"name":name}));}}}}let mut result=json!({"supported":true,"providerAvailable":active_version(app)?.is_some(),"interfaces":interfaces,"initialized":false,"peers":[],"revision":0,"running":false});if let Some(key)=key{let paired=public_book_rows(&root,&key)?;for name in ["initialized","ownCard","ownFingerprint","peers","revision"]{result[name]=paired[name].clone();}}if let Some(active)=self.state.lock().map_err(|_|deny())?.active.as_ref(){if let Some(e)=active.endpoint.as_ref().filter(|e|e.running()){result["running"]=json!(true);result["address"]=json!(e.addr().to_string());result["activePeer"]=json!(active.peer.stable_peer);}}Ok(result)}
  async fn stop_peer(&self,id:&Identity){let active=self.state.lock().ok().and_then(|mut s|{if s.approval.as_ref().is_some_and(|a|&a.peer==id){s.approval.take();}if s.active.as_ref().is_some_and(|a|&a.peer==id){s.active.take()}else{None}});if let Some(a)=active{a.stop().await;}}
 #[cfg(feature="top-ci")]
 pub(crate) async fn product_fixture(&self,app:&AppHandle,window:&WebviewWindow,action:&str)->Result<Value,String>{
@@ -126,7 +119,7 @@ pub(crate) async fn product_fixture(&self,app:&AppHandle,window:&WebviewWindow,a
  pub(crate) async fn command(&self,app:&AppHandle,window:&WebviewWindow,request:Request)->Result<Value,String>{
   let owner=generation(app,window)?;if matches!(&request,Request::Stop){if let Some(a)=self.take_active(){a.stop().await;}return self.rows(app);}let _serial=self.serial.try_lock().map_err(|_|"正在处理配对设置。")?;let epoch=self.epoch();let root=Self::root(app)?;if matches!(&request,Request::Status){return self.rows(app);}let key=self.store(&root,matches!(&request,Request::Initialize))?.ok_or("请先生成本机配对卡。")?;if matches!(&request,Request::Initialize){return self.rows(app);}let book=dpapi::load(&root,key.public_key())?;
   match request{
-   Request::Pair{card}=>{let offer=Card::parse(card.as_bytes()).map_err(|_|deny())?;if offer.user!=1||offer.stable_peer!=lan_id(offer.public_key).stable_peer{return Err(deny());}let Some(prompt)=book.plan(offer).map_err(|_|deny())? else{return self.rows(app)};let message=format!("请对照另一台电脑配对卡显示的完整指纹。\n设备：{}\n指纹：\n{}\n此步骤建立设备身份信任，状态查询范围不变；工程共享需另行确认。\n{}",prompt.offer.stable_peer,hex(prompt.fingerprint),prompt.replaces.map(|x|format!("替换旧指纹 {}",hex(x))).unwrap_or_default());let id=lan_id(prompt.offer.public_key);let yes=confirm(window,"确认设备配对",message).await?;self.check(app,window,owner,epoch)?;if let Some(next)=book.approve(prompt,yes).map_err(|_|deny())?{self.stop_peer(&id).await;self.check(app,window,owner,epoch)?;self.project.invalidate();dpapi::commit(&root,&book,&next)?;}self.rows(app)}
+   Request::Pair{card}=>{let Some(prompt)=plan_card(&book,&card)? else{return self.rows(app)};let message=pair_message(&prompt);let id=lan_id(prompt.offer.public_key);let yes=confirm(window,"确认设备配对",message).await?;self.check(app,window,owner,epoch)?;if let Some(next)=book.approve(prompt,yes).map_err(|_|deny())?{self.stop_peer(&id).await;self.check(app,window,owner,epoch)?;self.project.invalidate();dpapi::commit(&root,&book,&next)?;}self.rows(app)}
    Request::Revoke{peer,fingerprint,revision}=>{let id=selected(&book,revision,&peer,&fingerprint)?;let next=book.revoke(revision,&peer,parse_fp(&fingerprint)?).map_err(|_|deny())?;self.stop_peer(&id).await;self.check(app,window,owner,epoch)?;self.project.invalidate();dpapi::commit(&root,&book,&next)?;self.rows(app)}
    Request::Start{peer,fingerprint,revision,index,address:ip,port}=>{
     let id=selected(&book,revision,&peer,&fingerprint)?;let scope=scope_for(app,index,address(&ip)?)?;

@@ -11,3 +11,5 @@ mod lan_project_projection;
 mod lan_project_snapshot;
 #[path="../../src-tauri/src/mcp_peer_challenge.rs"]
 mod mcp_peer_challenge;
+#[path="../../src-tauri/src/mcp_peer_requests.rs"]
+mod mcp_peer_requests;
