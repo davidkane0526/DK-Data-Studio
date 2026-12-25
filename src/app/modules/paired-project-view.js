@@ -1,5 +1,24 @@
 'use strict';
 const {createPairedProjectSession}=require('./paired-project-session');
+// Availability is a read-only native status query. A cold owner can reject
+// once while Chromium is still mounting the actual main document. Retry
+// only while the user has explicitly opened the existing LAN surface.
+function createAvailabilityRetry(probe,{setTimer=setTimeout,clearTimer=clearTimeout}={}){
+  const delays=[200,500,1000,2000,4000];
+  let opened=false,closed=false,index=0,timer=null;
+  function settled(){if(timer!==null){clearTimer(timer);timer=null;}}
+  function setVisible(value){
+    if(closed||opened===value)return;
+    opened=value;settled();index=0;
+    if(opened)void probe();
+  }
+  function failed(){
+    if(!opened||closed||timer!==null||index>=delays.length)return;
+    timer=setTimer(()=>{timer=null;if(opened&&!closed)void probe();},delays[index++]);
+  }
+  function close(){closed=true;opened=false;settled();}
+  return Object.freeze({setVisible,failed,settled,close});
+}
 function mountPairedProjectView({doc=globalThis.document,api,peerApi,ensureVisible=()=>{},copyText=()=>{},setStatus=()=>{}}={}){
   const get=id=>doc.getElementById('pairedProject'+id);
   const openButton=doc.getElementById('lanProjectPeerBtn'),panel=get('Panel');
@@ -7,6 +26,7 @@ function mountPairedProjectView({doc=globalThis.document,api,peerApi,ensureVisib
     return Object.freeze({refreshAvailability:async()=>false});
   let supported=false,unsupported=false,checking=null,cards={},connection={},pending=false,visible=false,timer=null,failures=0,uiEpoch=0;
   const invoke=(request,event)=>api.pairedProject(request,event);
+  const availabilityRetry=createAvailabilityRetry(()=>refreshAvailability());
   const short=id=>typeof id==='string'&&id.length>24?id.slice(0,17)+'…':String(id||'—');
   const txt=(id,value)=>{const el=get(id);if(el)el.textContent=String(value??'');};
   const selected=(id,rows)=>rows?.[Number(get(id).value)]||null;
@@ -111,12 +131,21 @@ function mountPairedProjectView({doc=globalThis.document,api,peerApi,ensureVisib
   async function refreshAvailability(){
     if(pending||unsupported)return supported;
     if(checking)return checking;
-    checking=(async()=>{
-      try{const status=await invoke({action:'status'});supported=status?.supported===true;unsupported=status?.supported===false;
-        openButton.classList.toggle('hidden',!supported);return supported;
-      }catch{openButton.classList.add('hidden');return false;}
+    checking=Promise.resolve().then(async()=>{
+      try{
+        const status=await invoke({action:'status'});
+        if(status?.supported===true||status?.supported===false){
+          supported=status.supported;unsupported=!supported;availabilityRetry.settled();
+          openButton.classList.toggle('hidden',!supported);return supported;
+        }
+        availabilityRetry.failed();return supported;
+      }catch{
+        // A transient IPC/owner-readiness rejection is not an authoritative
+        // unsupported platform. Keep any previously confirmed capability.
+        openButton.classList.toggle('hidden',!supported);availabilityRetry.failed();return supported;
+      }
       finally{checking=null;}
-    })();return checking;
+    });return checking;
   }
   async function open(){
     if(!supported&&!await refreshAvailability())return;
@@ -180,8 +209,8 @@ function mountPairedProjectView({doc=globalThis.document,api,peerApi,ensureVisib
   // Only the explicitly opened LAN surface probes support; no startup peer
   // or status queries on ordinary Electron/Android/web sessions.
   const lan=doc.getElementById('lanWebPanel'),Observer=doc.defaultView?.MutationObserver;
-  if(lan&&Observer){const observer=new Observer(()=>{if(!lan.classList.contains('hidden'))void refreshAvailability();});observer.observe(lan,{attributes:true,attributeFilter:['class']});
-    doc.defaultView?.addEventListener?.('pagehide',()=>{observer.disconnect();stopTimer();session.pause();},{once:true});}
+  if(lan&&Observer){const observer=new Observer(()=>availabilityRetry.setVisible(!lan.classList.contains('hidden')));observer.observe(lan,{attributes:true,attributeFilter:['class']});
+    doc.defaultView?.addEventListener?.('pagehide',()=>{observer.disconnect();availabilityRetry.close();stopTimer();session.pause();},{once:true});}
   const actions={Refresh:'refresh',Initialize:'initialize',Copy:'copy',Pair:'pair',Revoke:'revoke',Share:'share',Receive:'receive',StopShare:'stop_share',CloseView:'close_view'};
   for(const [id,action] of Object.entries(actions))get(id).onclick=event=>void run(action,event);
   for(const id of ['Device','Interface','Target','Port'])get(id).oninput=paint;
@@ -190,4 +219,4 @@ function mountPairedProjectView({doc=globalThis.document,api,peerApi,ensureVisib
     get(id).onclick=()=>{if(session.move(kind,direction))schedule(0);};
   return Object.freeze({refreshAvailability,open,hide});
 }
-module.exports=Object.freeze({mountPairedProjectView});
+module.exports=Object.freeze({mountPairedProjectView,createAvailabilityRetry});
