@@ -236,7 +236,12 @@ test('normal Windows quit requests runtime Exit only after the exact approved so
   assert.match(ipc,/GITHUB_ACTIONS[\s\S]*RUNNER_ENVIRONMENT[\s\S]*github-hosted[\s\S]*diagnose-approved-destroy-first/);
   assert.doesNotMatch(ipc,/std::process::exit|taskkill|TerminateProcess/);
   assert.match(main,/fn local_main\(window: &WebviewWindow\)[\s\S]*quit_authorized\(\)[\s\S]*return Err\("Application quit has already been approved\."/);
-  assert.match(main,/RunEvent::ExitRequested[\s\S]*mark_exit_requested\(\)[\s\S]*RunEvent::Exit=>\{\s*startup_trace::mark\("close-runtime-exit"\);\s*if app\.state::<close_ipc::PendingWindowClose>\(\)\.restart_approved\(\)\{tauri::process::restart\(&app\.env\(\)\);\}\s*\}/);
+  assert.match(main,/RunEvent::ExitRequested\s*\{\.\.\}=>\{\s*startup_trace::mark\("close-runtime-exit-requested"\);\s*app\.state::<close_ipc::PendingWindowClose>\(\)\.mark_exit_requested\(\);\s*\},\s*tauri::RunEvent::Exit=>\{\s*startup_trace::mark\("close-runtime-exit"\);\s*let close=app\.state::<close_ipc::PendingWindowClose>\(\);\s*#\[cfg\(all\(windows,target_arch="x86_64",feature="preview-updater"\)\)\]\s*if let Some\(\(version,digest\)\)=close\.take_pulse_restart\(\)\{\s*if app\.state::<signed_bundled_tool::Authority>\(\)\.promote_approved_restart\(&version,&digest\)\.is_err\(\)\{\s*eprintln!\([^;]+\);return;\s*\}\s*\}\s*if close\.restart_approved\(\)\{tauri::process::restart\(&app\.env\(\)\);\}\s*\}/);
+  assert.equal((main.match(/\.promote_approved_restart\(/g)||[]).length,1);
+  assert.doesNotMatch(ipc,/\.promote_approved_restart\(/);
+  assert.match(ipc,/pub fn restart_approved\(&self\)->bool\{self\.quit_authorized\(\)&&self\.5\.load\(Ordering::Acquire\)\}/);
+  assert.match(ipc,/pub fn take_pulse_restart\(&self\)->Option<\(String,String\)>\s*\{\s*if !self\.restart_approved\(\)\{return None;\}\s*self\.6\.lock\(\)\.ok\(\)\?\.take\(\)\s*\}/);
+  assert.match(ipc,/gate\.resolve\(&token, allow, Instant::now\(\)\)[\s\S]*reserve_main_quit\(\|\|state\.arm_quit\(\)\)[\s\S]*if let CloseIntent::SignedPulseRestart\{version,digest\}=_intent\{\s*if !target\.state::<crate::signed_bundled_tool::Authority>\(\)\.approved_candidate\(&version,&digest\)\.unwrap_or\(false\)\{\s*state\.cancel_quit\(\);return;\s*\}\s*if let Ok\(mut pulse\)=state\.6\.lock\(\)\{\s*\*pulse=Some\(\(version,digest\)\);state\.5\.store\(true,Ordering::Release\);\s*\}else\{state\.cancel_quit\(\);return;\}\s*\}\s*startup_trace::mark\("close-authorized"\)/);
   assert.match(smoke,/CloseMethod = "production"/);
   assert.match(smoke,/-not \$stages\.ContainsKey\("close-authorized"\) -and \$process\.CloseMainWindow\(\)/);
   assert.match(smoke,/-not \$process\.HasExited -or \$process\.ExitCode -ne 0/);
