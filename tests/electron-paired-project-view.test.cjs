@@ -1,7 +1,7 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs');
 const {createPairedProjectSession}=require('../src/app/modules/paired-project-session');
-const {mountPairedProjectView}=require('../src/app/modules/paired-project-view');
+const {mountPairedProjectView,createAvailabilityRetry}=require('../src/app/modules/paired-project-view');
 function fixture(){
   const calls=[],renders=[],errors=[];
   let projectId='current',revision=2,lifetime=1,fail=false;
@@ -66,4 +66,42 @@ test('Electron paired panel uses the same Core Unit and only native desktop API'
  const css=fs.readFileSync('src/styles/structure/connectivity-panels.css','utf8');
  assert.match(css,/\.paired-project-panel/);
  assert.doesNotMatch(css.slice(css.indexOf('.paired-project-panel')),/#[0-9a-fA-F]{3,6}\b/);
+});
+
+test('availability retries are bounded and cancel on close or settled status',()=>{
+ const scheduled=new Map(),delays=[],cleared=[];let next=0,probes=0;
+ const retry=createAvailabilityRetry(()=>{probes++;},{setTimer:(callback,delay)=>{const id=++next;scheduled.set(id,callback);delays.push(delay);return id;},clearTimer:id=>{cleared.push(id);scheduled.delete(id);}});
+ retry.failed();assert.equal(scheduled.size,0);assert.equal(probes,0);
+ retry.setVisible(true);assert.equal(probes,1);
+ for(const delay of [200,500,1000,2000,4000]){
+  retry.failed();retry.failed();assert.equal(scheduled.size,1);assert.equal(delays.at(-1),delay);
+  const [id,callback]=scheduled.entries().next().value;scheduled.delete(id);callback();
+ }
+ assert.equal(probes,6);retry.failed();assert.equal(scheduled.size,0);
+ retry.setVisible(false);retry.setVisible(true);retry.failed();assert.equal(scheduled.size,1);retry.settled();assert.equal(scheduled.size,0);
+ retry.failed();assert.equal(scheduled.size,1);retry.close();assert.equal(scheduled.size,0);retry.setVisible(true);retry.failed();assert.equal(scheduled.size,0);assert.ok(cleared.length>=2);
+});
+function availabilityFixture(invoke){
+ const nodes=new Map();let changed=null,pagehide=null,peerCalls=0;
+ const get=id=>{if(!nodes.has(id)){
+  const classes=new Set(['hidden']);nodes.set(id,{classList:{contains:k=>classes.has(k),add:k=>classes.add(k),remove:k=>classes.delete(k),toggle:(k,v)=>{if(v)classes.add(k);else classes.delete(k);}}});
+ }return nodes.get(id);};
+ const doc={getElementById:get,defaultView:{MutationObserver:class{constructor(cb){changed=cb;}observe(){}disconnect(){}},addEventListener:(name,cb)=>{if(name==='pagehide')pagehide=cb;}}};
+ const view=mountPairedProjectView({doc,api:{pairedProject:invoke},peerApi:{pairedPeer:async()=>{peerCalls++;throw Error('Unexpected peer call');}}});
+ return {view,get,open:()=>{get('lanWebPanel').classList.remove('hidden');changed();},close:()=>{get('lanWebPanel').classList.add('hidden');changed();},pagehide:()=>pagehide(),peerCalls:()=>peerCalls};
+}
+async function waitFor(predicate){
+ const until=Date.now()+2000;while(!predicate()&&Date.now()<until)await new Promise(resolve=>setTimeout(resolve,20));
+ assert.ok(predicate(),'bounded availability witness did not settle');
+}
+test('cold owner rejection retries status while LAN open and reveals native button without peer action',async()=>{
+ let calls=0;
+ const f=availabilityFixture(request=>{assert.deepEqual(request,{action:'status'});calls++;if(calls===1)throw Error('transient main load');return Promise.resolve({supported:true});});
+ assert.equal(calls,0);f.open();
+ try{await waitFor(()=>calls===2&&!f.get('lanProjectPeerBtn').classList.contains('hidden'));assert.equal(f.peerCalls(),0);}finally{f.pagehide();}
+});
+test('explicit unsupported response does not repeatedly probe or initialize account',async()=>{
+ let calls=0;
+ const f=availabilityFixture(async request=>{assert.deepEqual(request,{action:'status'});calls++;return {supported:false};});
+ f.open();try{await waitFor(()=>calls===1);await f.view.refreshAvailability();f.close();f.open();await f.view.refreshAvailability();assert.equal(calls,1);assert.equal(f.peerCalls(),0);assert.ok(f.get('lanProjectPeerBtn').classList.contains('hidden'));}finally{f.pagehide();}
 });
