@@ -1,0 +1,26 @@
+name: Tauri paired project availability transient retry proof (unpublished)
+on:
+  push:
+    branches: [feat/tauri-paired-availability-retry-proof]
+permissions:
+  contents: read
+jobs:
+  windows:
+    if: ${{ github.repository == 'davidkane0526/DK-Data-Studio' && github.ref == 'refs/heads/feat/tauri-paired-availability-retry-proof' && contains(github.event.head_commit.message, '[tauri-paired-availability-retry-proof]') }}
+    runs-on: windows-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Exact same fixed availability retry and Tauri owner/bridge tests
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $PSNativeCommandUseErrorActionPreference=$true
+          if((git rev-parse 'HEAD^').Trim() -cne '1179ba6af30634a854c7b838f1ee3b654e52aed0' -or (git rev-parse 'HEAD^^{tree}').Trim() -cne '039c1cd8fb2b201b65c5b4b0fe9a2e93909b83f1' -or (git rev-parse HEAD:src/app/modules/paired-project-view.js).Trim() -cne '17bdbdbf6bc76b68b0d16e7ffa5326fa41326b66'){throw 'Exact shared renderer retry source required.'}
+          node --test tests/tauri-paired-project-view.test.cjs
