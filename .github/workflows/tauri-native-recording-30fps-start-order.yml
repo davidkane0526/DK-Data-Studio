@@ -1,0 +1,54 @@
+name: Native owned-window 30 FPS startup order comparison
+on:
+  push:
+    branches: [feat/tauri-native-recording-60fps-proof]
+permissions:
+  contents: read
+jobs:
+  windows-start-order:
+    if: github.repository == 'davidkane0526/DK-Data-Studio' && github.ref == 'refs/heads/feat/tauri-native-recording-60fps-proof' && github.event_name == 'push' && contains(github.event.head_commit.message, '[tauri-native-recording-30fps-start-order-proof]')
+    runs-on: windows-latest
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - case: actual_owned_hwnd_wgc_30fps_start_order_comparison
+            dimensions: '640x360'
+          - case: actual_owned_hwnd_wgc_hd_30fps_start_order_comparison
+            dimensions: '1280x720'
+    env:
+      DKDS_NATIVE_CAPTURE_PROOF: '1'
+      DKDS_TAURI_TOP_PREVIEW: '1'
+      RECORDING_PROOF_CASE: ${{ matrix.case }}
+      RECORDING_PROOF_DIMENSIONS: ${{ matrix.dimensions }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-audit --no-fund
+      - run: node scripts/prepare-tauri-desktop.cjs
+      - name: Same-run ABBA or BAAB actual 30 FPS WGC / decoded MP4 startup-order comparison
+        shell: pwsh
+        run: |
+          $caseName = $env:RECORDING_PROOF_CASE
+          $dimensions = $env:RECORDING_PROOF_DIMENSIONS
+          if ($caseName -cnotin @('actual_owned_hwnd_wgc_30fps_start_order_comparison','actual_owned_hwnd_wgc_hd_30fps_start_order_comparison') -or $dimensions -cnotin @('640x360','1280x720')) { throw 'Unknown fixed recording order case' }
+          $identity = 'screenshot_ipc::native_recording_engine::proof::' + $caseName
+          $lines = @(& cargo +stable test --locked --release --manifest-path src-tauri/Cargo.toml --features top-ci,preview-updater,native-project-sharing,native-window-recording-internal $identity -- --exact --ignored --nocapture --test-threads=1)
+          $exit = $LASTEXITCODE
+          $lines | Write-Host
+          $samplePattern = '^WGC 30 START ORDER SAMPLE: order=(capture-first|encoder-first) sourceSpan100ns=[0-9]+ acceptedSpan100ns=[0-9]+ captureMilliFps=[0-9]+ decodedMilliFps=[0-9]+ captured=[0-9]+ decoded=[0-9]+ gate=(true|false)$'
+          $samples = @($lines | Where-Object { $_ -cmatch $samplePattern })
+          $timing = @($lines | Where-Object { $_ -cmatch '^WGC START ORDER TIMING: order=(capture-first|encoder-first) encoderInitMs=[0-9]+ captureInitMs=[0-9]+ postCaptureSetupMs=[0-9]+ firstGap100ns=[0-9]+ largestGap100ns=[0-9]+ activeWallMs=[0-9]+$' })
+          if ($samples.Count -ne 4 -or $timing.Count -ne 4) { throw 'Incomplete real startup order measurement' }
+          $samples | Add-Content -Path $env:GITHUB_STEP_SUMMARY
+          $timing | Add-Content -Path $env:GITHUB_STEP_SUMMARY
+          if (@($samples | Where-Object { $_ -cmatch 'order=capture-first ' }).Count -ne 2 -or @($samples | Where-Object { $_ -cmatch 'order=encoder-first .* gate=true$' }).Count -ne 2) { throw 'Candidate must meet unchanged authentic 30 FPS rate twice; baseline measurements must be retained' }
+          $handleMarker = 'WGC HANDLE DESTINATION PROOF PASS: pathless sink, decoded collision suffix, cancelled file removed'
+          if (@($lines | Where-Object { $_ -ceq $handleMarker }).Count -ne 4) { throw 'Four handle-backed destination/cancel/collision receipts required' }
+          $result = '^WGC 30 START ORDER RESULT: dimensions=' + [regex]::Escape($dimensions) + ' baselinePass=[0-2]/2 candidatePass=2/2$'
+          if ($exit -ne 0 -or @($lines | Where-Object { $_ -cmatch $result }).Count -ne 1 -or @($lines | Where-Object { $_.StartsWith('test result: ok. 1 passed; 0 failed;', [StringComparison]::Ordinal) }).Count -ne 1) { throw "Recording startup-order experiment failed: $exit" }

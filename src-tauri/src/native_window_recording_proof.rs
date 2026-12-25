@@ -169,12 +169,49 @@ fn run_owned_hwnd_wgc_30_60_comparison(width:i32,height:i32){
         // A low rate still finishes/decodes/collision-checks and releases
         // its owned resources before the next independent measurement.
         // All other correctness failures abort, and no rate gate is lowered.
-        let met=run_owned_hwnd_wgc_to_native_mp4_size_impl(fps,Some((&apartment,&mf)),width,height,true,true);
+        let met=run_owned_hwnd_wgc_to_native_mp4_size_impl(fps,Some((&apartment,&mf)),width,height,true,true,StartOrder::CaptureFirst);
         both_rates_met &= met;
         assert_eq!(unsafe{windows::Win32::System::Threading::GetCurrentThreadId()},tid);
     }
     assert!(both_rates_met,"30/60 comparison failed: at least one authentic rate below unchanged threshold");
     println!("WGC 30/60 COMPARISON PASS: dimensions={width}x{height} bothRealRateThresholdsMet=true");
+}
+#[derive(Clone,Copy,PartialEq,Eq)]
+enum StartOrder{CaptureFirst,EncoderFirst}
+impl StartOrder{
+    fn name(self)->&'static str{match self{Self::CaptureFirst=>"capture-first",Self::EncoderFirst=>"encoder-first"}}
+}
+#[test]
+#[ignore = "hosted-only same-run authentic startup order comparison"]
+fn actual_owned_hwnd_wgc_30fps_start_order_comparison(){
+    run_owned_hwnd_wgc_30_start_order(640,360,false);
+}
+#[test]
+#[ignore = "hosted-only same-run authentic startup order comparison"]
+fn actual_owned_hwnd_wgc_hd_30fps_start_order_comparison(){
+    run_owned_hwnd_wgc_30_start_order(1280,720,true);
+}
+fn run_owned_hwnd_wgc_30_start_order(width:i32,height:i32,encoder_first:bool){
+    // ABBA / BAAB order on same runner. Each measurement has a fresh exact
+    // owned HWND / WGC session / handle-backed encoder / disposable output,
+    // but all share the real WinRT/MF worker lifetime. The first (cold)
+    // candidate occurs at HD; the first cold baseline occurs at 640.
+    let _=require_hosted_fixture();
+    let apartment=Apartment::start().unwrap();let mf=encoder::Mf::start().unwrap();
+    let tid=unsafe{windows::Win32::System::Threading::GetCurrentThreadId()};
+    let a=if encoder_first{StartOrder::EncoderFirst}else{StartOrder::CaptureFirst};
+    let b=if encoder_first{StartOrder::CaptureFirst}else{StartOrder::EncoderFirst};
+    let(mut baseline_pass,mut candidate_pass)=(0u32,0u32);
+    for (index,order) in [a,b,b,a].into_iter().enumerate(){
+        println!("WGC 30 START ORDER: dimensions={width}x{height} trial={} order={} tid={tid}",index+1,order.name());
+        let met=run_owned_hwnd_wgc_to_native_mp4_size_impl(30,Some((&apartment,&mf)),width,height,true,true,order);
+        if met{if order==StartOrder::EncoderFirst{candidate_pass+=1;}else{baseline_pass+=1;}}
+        assert_eq!(unsafe{windows::Win32::System::Threading::GetCurrentThreadId()},tid);
+    }
+    println!("WGC 30 START ORDER RESULT: dimensions={width}x{height} baselinePass={baseline_pass}/2 candidatePass={candidate_pass}/2");
+    // Baseline below target is retained as evidence, not called successful.
+    // Candidate uses the unchanged 30 FPS proof threshold on both sessions.
+    assert_eq!(candidate_pass,2,"encoder-first actual 30 FPS did not pass unchanged threshold");
 }
 #[test]
 fn actual_owned_hwnd_wgc_repeated_same_thread(){
@@ -204,9 +241,9 @@ fn actual_owned_hwnd_wgc_handle_destination(){
     run_owned_hwnd_wgc_to_native_mp4_size(15,None,640,360,true);
 }
 fn run_owned_hwnd_wgc_to_native_mp4_size(fps:u32,worker:Option<(&Apartment,&encoder::Mf)>,width:i32,height:i32,handle_backed:bool){
-    assert!(run_owned_hwnd_wgc_to_native_mp4_size_impl(fps,worker,width,height,handle_backed,false));
+    assert!(run_owned_hwnd_wgc_to_native_mp4_size_impl(fps,worker,width,height,handle_backed,false,StartOrder::CaptureFirst));
 }
-fn run_owned_hwnd_wgc_to_native_mp4_size_impl(fps:u32,worker:Option<(&Apartment,&encoder::Mf)>,width:i32,height:i32,handle_backed:bool,defer_rate_gate:bool)->bool{
+fn run_owned_hwnd_wgc_to_native_mp4_size_impl(fps:u32,worker:Option<(&Apartment,&encoder::Mf)>,width:i32,height:i32,handle_backed:bool,defer_rate_gate:bool,order:StartOrder)->bool{
     assert!((width,height)==(640,360)||((width,height)==(1280,720)&&[30,60].contains(&fps)));
     let hd=(width,height)==(1280,720);
     let tid=unsafe{windows::Win32::System::Threading::GetCurrentThreadId()};
@@ -235,15 +272,42 @@ fn run_owned_hwnd_wgc_to_native_mp4_size_impl(fps:u32,worker:Option<(&Apartment,
     let (decoy_x,decoy_y)=if hd{(0,0)}else{(680,40)};
     let decoy=FixtureWindow::create(instance,&w!("DKDS synthetic non-target"),decoy_x,decoy_y,160,120).unwrap();
     main.paint(32);decoy.paint(128);FixtureWindow::pump();thread::sleep(Duration::from_millis(200));
-    phase_log("before-wgc-start");
-    let capture=Capture::start(OwnedTarget{hwnd:main.hwnd}).unwrap();
-    phase_log("after-wgc-start");
-    let capture_ready=Instant::now();
-    let w=capture.size.Width as usize;let h=capture.size.Height as usize;
-    assert_eq!((w,h),(width as usize,height as usize),"native WGC did not provide the exact requested fixture size");
     let mut clock=frames::FrameClock::new(fps).unwrap();
     let create=if handle_backed{encoder::Encoder::new_handle}else{encoder::Encoder::new};
-    let mut writer=create(output.path(),w,h,fps,clock.period()).unwrap();
+    let exact=(width as usize,height as usize);
+    let start_capture=||{
+        phase_log("before-wgc-start");
+        let began=Instant::now();let capture=Capture::start(OwnedTarget{hwnd:main.hwnd}).unwrap();
+        let ready=Instant::now();
+        phase_log("after-wgc-start");
+        assert_eq!((capture.size.Width as usize,capture.size.Height as usize),exact,
+            "native WGC did not provide the exact requested fixture size");
+        (capture,ready,ready.duration_since(began))
+    };
+    let(capture,mut writer,capture_ready,capture_init,encoder_init)=match order{
+        StartOrder::CaptureFirst=>{
+            let(capture,ready,cap_init)=start_capture();
+            let began=Instant::now();
+            let writer=create(output.path(),capture.encoded_size.0,capture.encoded_size.1,fps,clock.period()).unwrap();
+            (capture,writer,ready,cap_init,began.elapsed())
+        },
+        StartOrder::EncoderFirst=>{
+            // Real WGC item preflight, NOT guessed dimensions. Do not start
+            // a capture session until private MF encoder setup is complete.
+            let(sw,sh,supported)=target_preflight(&OwnedTarget{hwnd:main.hwnd}).unwrap();
+            assert!(supported);assert_eq!((sw,sh),exact);
+            let size=frames::encoded_dimensions(sw,sh).unwrap();
+            let began=Instant::now();
+            let writer=create(output.path(),size.0,size.1,fps,clock.period()).unwrap();
+            let enc_init=began.elapsed();
+            let(capture,ready,cap_init)=start_capture();
+            // Re-obtain owned target item, reject real resize/padding change
+            // instead of allowing invalid frame size or preserving stale data.
+            assert_eq!(capture.encoded_size,size,"WGC changed encoded geometry after private encoder preflight");
+            (capture,writer,ready,cap_init,enc_init)
+        }
+    };
+    let(w,h)=exact;
     phase_log("before-frame-loop");
     let began=Instant::now();let mut last_paint=999u64;let mut accepted=0u32;
     let(counter_start,coalesced_start,drained_start,replaced_start)=capture.proof_counters.snapshot();
@@ -314,6 +378,8 @@ fn run_owned_hwnd_wgc_to_native_mp4_size_impl(fps:u32,worker:Option<(&Apartment,
         println!("WGC SOURCE DELIVERY: requestedFps={fps} setupMs={setup_ms} preLoopArrivals={counter_start} arrivals={} coalesced={} drained={} replaced={} preLoopCoalesced={coalesced_start} paints={paints} skippedPaintSlots={skipped_paint_slots} paintUs={} pumpUs={} sleepUs={} firstGap100ns={first_gap} largestGap100ns={largest_gap}",
             arrived.saturating_sub(counter_start),coalesced.saturating_sub(coalesced_start),drained.saturating_sub(drained_start),replaced.saturating_sub(replaced_start),
             paint_time.as_micros(),pump_time.as_micros(),sleep_time.as_micros());
+        println!("WGC START ORDER TIMING: order={} encoderInitMs={} captureInitMs={} postCaptureSetupMs={setup_ms} firstGap100ns={first_gap} largestGap100ns={largest_gap} activeWallMs={}",
+            order.name(),encoder_init.as_millis(),capture_init.as_millis(),elapsed.as_millis());
     }
     phase_log("before-wgc-drop");drop(capture);phase_log("after-wgc-drop");
     assert!(accepted>=10&&low&&high,"insufficient real animated WGC frames: {accepted}");
@@ -372,6 +438,11 @@ fn run_owned_hwnd_wgc_to_native_mp4_size_impl(fps:u32,worker:Option<(&Apartment,
     }else{phase_log("session-released-worker-runtime-retained");}
     println!("WGC OWN HWND PHASE TIMING: wallMs={} polls={polls} pollUs={} reads={reads} readConvertUs={} accepted={accepted} encoderPushUs={} requestedFps={fps}",elapsed.as_millis(),poll_time.as_micros(),read_time.as_micros(),encode_time.as_micros());
     println!("WGC OWN HWND QPC COVERAGE: requestedFps={fps} sourceOffers={offers} sourceSpan100ns={source_span} acceptedSpan100ns={last_accepted} captureMilliFps={captured_millifps} decodedMilliFps={decoded_millifps}");
+    if defer_rate_gate&&fps==30{
+        // Report original full QPC span and actual decoder timing; never
+        // trim a stale sample or modify the rate calculation to pass.
+        println!("WGC 30 START ORDER SAMPLE: order={} sourceSpan100ns={source_span} acceptedSpan100ns={last_accepted} captureMilliFps={captured_millifps} decodedMilliFps={decoded_millifps} captured={accepted} decoded={decoded} gate={rate_met}",order.name());
+    }
     if !rate_met{
         println!("WGC 30/60 COMPARISON RATE BELOW TARGET: requestedFps={fps} dimensions={w}x{h} captured={accepted} captureMilliFps={captured_millifps} decodedMilliFps={decoded_millifps}");
         return false;
