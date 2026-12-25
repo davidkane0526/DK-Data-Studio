@@ -23,7 +23,7 @@ jobs:
           $ErrorActionPreference='Stop'
           if (!$IsWindows -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:GITHUB_ACTIONS -cne 'true') { throw 'Hosted Windows only.' }
           $paths=@(& git diff --name-only HEAD^ HEAD)
-          if ((& git rev-parse HEAD^).Trim() -cne '828084425aa6d9d6806d75403b689660bcae0957' -or $paths.Count -ne 2 -or @($paths|Where-Object {$_ -notin '.github/workflows/electron-legacy-signature-reader-proof.yml','tools/windows/diagnose-legacy-signature-reader.cjs'}).Count -ne 0) { throw 'Unexpected exact source.' }
+          if ((& git rev-parse HEAD^).Trim() -cne 'e595cae9b9f8f603c764cb8b30d91d58367fc171' -or $paths.Count -ne 2 -or @($paths|Where-Object {$_ -notin '.github/workflows/electron-legacy-signature-reader-proof.yml','tools/windows/diagnose-legacy-signature-reader.cjs'}).Count -ne 0) { throw 'Unexpected exact source.' }
           foreach ($name in @('WINDOWS_SIGNING_PFX','WINDOWS_SIGNING_PASSWORD','CSC_LINK','CSC_KEY_PASSWORD','WIN_CSC_LINK','WIN_CSC_KEY_PASSWORD','CSC_KEY_LINK')) {
             if ([Environment]::GetEnvironmentVariable($name)) { throw 'No signing credentials.' }
           }

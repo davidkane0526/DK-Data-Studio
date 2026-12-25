@@ -10,15 +10,19 @@ const options={env:{...process.env,DKDS_SIGNED_FILE:file},encoding:'utf8',timeou
 function run(args){
  const result=spawnSync('powershell.exe',['-NoProfile','-NonInteractive',...args],options);
  const [status='',pin='']=String(result.stdout||'').trim().split('|');
- return {exit:result.status,status,pinned:pin.toUpperCase()===native.WINDOWS_SIGNERS[0],stderr:String(result.stderr||'').includes('ParserError')?'ParserError':result.stderr?'other':'none',error:result.error?.code||null};
+ const stderr=String(result.stderr||'').replaceAll(file,'<exact-hosted-fixture>').replace(/\r?\n/g,' ').slice(0,1500);
+ return {exit:result.status,status,pinned:pin.toUpperCase()===native.WINDOWS_SIGNERS[0],stderr,error:result.error?.code||null};
 }
 (async()=>{
  const old=run(['-Command',source]),encoded=run(['-EncodedCommand',Buffer.from(source,'utf16le').toString('base64')]);
+ const instrumented='$ErrorActionPreference="Stop";try{'+source+'}catch{[Console]::Error.WriteLine($_.FullyQualifiedErrorId+"|"+$_.Exception.GetType().FullName+"|"+$_.Exception.Message);exit 23}';
+ const exact=run(['-EncodedCommand',Buffer.from(instrumented,'utf16le').toString('base64')]);
  let legacy='accepted';try{await native.verifyWindowsSigner(file)}catch(error){legacy=String(error.message||error).includes('未签名')?'empty-status-denied':'other-denied';}
  console.log('Legacy exact invocation '+JSON.stringify(old)+'; public function='+legacy);
  console.log('Encoded same command '+JSON.stringify(encoded));
- if(encoded.exit!==0||!['Valid','UnknownError'].includes(encoded.status)||!encoded.pinned)throw Error('Actual exact signed artifact not read by encoded command.');
+ console.log('Encoded terminating error diagnostic '+JSON.stringify(exact));
+ if(encoded.exit!==0||!['Valid','UnknownError'].includes(encoded.status)||!encoded.pinned){if(exact.exit!==23||!exact.stderr)throw Error('Exact legacy error class still unavailable.');console.log('OBSERVED Windows PowerShell terminating error; not an argv-only bug.');}
  if(old.exit===0&&['Valid','UnknownError'].includes(old.status)&&old.pinned&&legacy==='accepted')throw Error('Reported legacy parser failure not reproduced.');
  if(legacy!=='empty-status-denied'||old.status||old.pinned)throw Error('Unexpected legacy failure class; investigate exact evidence.');
- console.log('PASS actual legacy read failure reproduced, same exact command encoded reads genuine signed pin.');
+ console.log('PASS actual legacy read failure reproduced and exact PowerShell error reported.');
 })().catch(error=>{console.error(error.message);process.exitCode=1;});
