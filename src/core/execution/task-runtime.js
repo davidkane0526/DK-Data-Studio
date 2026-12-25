@@ -3,6 +3,7 @@
   const VERSION='1.2.0';
   const MOBILE_LIMIT=1, DESKTOP_MIN=2, DESKTOP_MAX=4, PROGRESS_INTERVAL_MS=50;
   const owners=new Map(), ownerUrls=new Map(), queue=[], running=new Map(), latestByKey=new Map(), history=[];
+  const idleUpdateHolds=new Map(), publishingTasks=new Set();
   const WORKER_RUNNER_SOURCE=`'use strict';
 let cancelled=false;
 function normalizeProgress(value){
@@ -76,7 +77,14 @@ self.onmessage=async event=>{
     }
     ownerUrls.set(owner,urls);return map;
   }
-  function registerOwner(owner,definitions,baseUrl){owner=String(owner||'').trim();if(!owner)throw new Error('Task owner is required.');disposeOwner(owner);owners.set(owner,normalizeDefinitions(owner,definitions,baseUrl));return ()=>disposeOwner(owner);}
+  function registerOwner(owner,definitions,baseUrl){
+    owner=String(owner||'').trim();if(!owner)throw new Error('Task owner is required.');
+    if(idleUpdateHolds.has(owner))throw new Error('Task owner admission is held for update.');
+    disposeOwner(owner);
+    const generation=normalizeDefinitions(owner,definitions,baseUrl);
+    owners.set(owner,generation);
+    return ()=>disposeOwner(owner,generation);
+  }
   function cancellationError(reason='cancelled'){const err=new Error(`Task cancelled: ${reason}`);err.name='AbortError';return err;}
   function progressIsCurrent(task){return !!task&&task.state==='running'&&running.has(task.id)&&(!task.latest||latestByKey.get(task.latestKey)===task.id);}
   function deliverProgress(task){
@@ -111,7 +119,29 @@ self.onmessage=async event=>{
   // The queue holds tasks directly; only running entries wrap them as {task,worker}.
   // Cancel queued work first so freeing a running slot cannot dispatch a retired job.
   const ownerTasks=owner=>[...queue,...Array.from(running.values(),entry=>entry.task)].filter(task=>task.owner===owner);
-  function disposeOwner(owner){owner=String(owner||'');owners.delete(owner);for(const url of ownerUrls.get(owner)||[]){try{URL.revokeObjectURL(url);}catch{}}ownerUrls.delete(owner);for(const task of ownerTasks(owner))cancelTask(task,'owner-disposed');for(const [key,id] of latestByKey)if(key.startsWith(`${owner}::`))latestByKey.delete(key);}
+  function disposeOwner(owner,expectedGeneration){
+    owner=String(owner||'');
+    if(expectedGeneration&&owners.get(owner)!==expectedGeneration)return false;
+    owners.delete(owner);idleUpdateHolds.delete(owner);
+    for(const url of ownerUrls.get(owner)||[]){try{URL.revokeObjectURL(url);}catch{}}
+    ownerUrls.delete(owner);
+    for(const task of ownerTasks(owner))cancelTask(task,'owner-disposed');
+    for(const [key,id] of latestByKey)if(key.startsWith(`${owner}::`))latestByKey.delete(key);
+    return true;
+  }
+  const ownerWorkIdle=owner=>!ownerTasks(owner).length&&![...publishingTasks].some(task=>task.owner===owner);
+  // Scope-only admission lease. This proves only Core task quiescence,
+  // not pending plugin Promise continuations, drafts, or external work.
+  // A cooperative owner must separately checkpoint/verify those effects.
+  function holdIdleForUpdate(owner,generation){
+    if(owners.get(owner)!==generation||idleUpdateHolds.has(owner)||!ownerWorkIdle(owner))return null;
+    const token={generation};idleUpdateHolds.set(owner,token);
+    const current=()=>owners.get(owner)===generation&&idleUpdateHolds.get(owner)===token;
+    return Object.freeze({verify:()=>current()&&ownerWorkIdle(owner),release(){
+      if(!current())return false;
+      idleUpdateHolds.delete(owner);return true;
+    }});
+  }
   function pump(){
     const limit=concurrencyLimit();
     while(running.size<limit&&queue.length){
@@ -133,13 +163,13 @@ self.onmessage=async event=>{
           if(!running.has(task.id))return;
           try{worker.terminate();}catch{}
           running.delete(task.id);
-          task.publishing=true;
+          task.publishing=true;publishingTasks.add(task);
           try{
             if(typeof task.publish==='function')task.publish(msg.result,Object.freeze({id:task.id,generation:task.generation,key:task.key}));
             note(task,'completed');task.resolve(msg.result);
           }catch(err){
             note(task,'failed',err?.message||err);task.reject(err);
-          }finally{task.publishing=false;task.progressListeners.clear();}
+          }finally{task.publishing=false;publishingTasks.delete(task);task.progressListeners.clear();}
           pump();
         }
       };
@@ -149,7 +179,9 @@ self.onmessage=async event=>{
     }
   }
   function submit(owner,taskId,input,options={}){
-    owner=String(owner||'').trim();taskId=String(taskId||'').trim();const defs=owners.get(owner);if(!defs?.has(taskId))throw new Error(`Task is not declared by ${owner}: ${taskId}`);
+    owner=String(owner||'').trim();taskId=String(taskId||'').trim();
+    if(idleUpdateHolds.has(owner))throw new Error('Task owner admission is held for update.');
+    const defs=owners.get(owner);if(!defs?.has(taskId))throw new Error(`Task is not declared by ${owner}: ${taskId}`);
     const key=String(options.key||taskId),latest=options.latest!==false,latestKey=`${owner}::${key}`;
     const suppliedGeneration=Number(options.generation);
     const generation=Number.isFinite(suppliedGeneration)&&suppliedGeneration>0?suppliedGeneration:++generationSeq;
@@ -160,7 +192,18 @@ self.onmessage=async event=>{
     queue.push(task);note(task,'queued');pump();
     return Object.freeze({id,generation,get state(){return task.state;},get progress(){return task.progress;},promise,cancel:reason=>cancelTask(task,reason||'caller'),onProgress:listener=>{if(typeof listener!=='function')throw new TypeError('Task progress listener must be a function.');if(['completed','failed','cancelled'].includes(task.state))return()=>{};task.progressListeners.add(listener);return()=>task.progressListeners.delete(listener);}});
   }
-  function createScope(owner,definitions,baseUrl){registerOwner(owner,definitions,baseUrl);return Object.freeze({version:VERSION,submit:(task,input,options)=>submit(owner,task,input,options),cancelAll:reason=>{let n=0;for(const row of ownerTasks(owner))if(cancelTask(row,reason||'scope-cancel'))n++;return n;},snapshot:()=>snapshot(owner),dispose:()=>disposeOwner(owner)});}
+  function createScope(owner,definitions,baseUrl){
+    owner=String(owner||'').trim();
+    const dispose=registerOwner(owner,definitions,baseUrl),generation=owners.get(owner);
+    const current=()=>owners.get(owner)===generation;
+    const requireCurrent=()=>{if(!current())throw new Error('Task owner scope is retired.');};
+    return Object.freeze({version:VERSION,
+      submit:(task,input,options)=>{requireCurrent();return submit(owner,task,input,options);},
+      cancelAll:reason=>{if(!current())return 0;let n=0;for(const row of ownerTasks(owner))if(cancelTask(row,reason||'scope-cancel'))n++;return n;},
+      snapshot:()=>{requireCurrent();return snapshot(owner);},
+      holdIdleForUpdate:()=>holdIdleForUpdate(owner,generation),
+      dispose});
+  }
   function snapshot(owner=''){const filter=t=>!owner||t.owner===owner;return Object.freeze({version:VERSION,host:hostKind(),limit:concurrencyLimit(),hardwareConcurrency:hardware(),deviceMemory:memory(),queued:queue.filter(filter).length,running:[...running.values()].map(x=>x.task).filter(filter).length,recent:history.filter(filter).slice(-40)});}
   globalThis.DKDSTasks=Object.freeze({version:VERSION,createScope,registerOwner,disposeOwner,submit,snapshot,concurrencyLimit});
 })();
