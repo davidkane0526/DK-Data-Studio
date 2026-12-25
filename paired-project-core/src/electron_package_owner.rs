@@ -29,7 +29,16 @@ impl PackageSeal{
     }
     pub(crate) fn version(&self)->&str{&self.version}
     pub(crate) fn verify(&self,paths:&PackagePaths)->bool{
-        digest(&paths.parent)==Some(self.parent_sha256)&&digest(&paths.asar)==Some(self.asar_sha256)
+        self.open_verified(paths).is_some()
+    }
+    // Keep both exact opened file identities alive for the native owner
+    // lifetime. On Windows their read-only share mode denies write/delete;
+    // an updater can proceed once the actual owner/session has closed.
+    fn open_verified(&self,paths:&PackagePaths)->Option<SealedFiles>{
+        let parent=SealedFile::open(&paths.parent)?;
+        let asar=SealedFile::open(&paths.asar)?;
+        if parent.sha256!=self.parent_sha256||asar.sha256!=self.asar_sha256{return None}
+        Some(SealedFiles{_parent:parent,_asar:asar})
     }
 }
 pub(crate) fn verified_installed_seal()->Option<String>{
@@ -84,24 +93,40 @@ impl PackagePaths{
     pub(crate) fn parent(&self)->&Path{&self.parent}
     pub(crate) fn helper(&self)->&Path{&self.helper}
 }
-fn digest(path:&Path)->Option<[u8;32]>{
-    let expected=canonical_file(path)?;
-    if expected!=path{return None}
-    let mut options=fs::OpenOptions::new();options.read(true);
-    #[cfg(windows)]{
-        use std::os::windows::fs::OpenOptionsExt;
-        // Hold ordinary read sharing during the hash; deny concurrent
-        // write/delete access to the same opened file while reading it.
-        options.share_mode(1);
-    }
-    let mut file=options.open(path).ok()?;
-    let meta=file.metadata().ok()?;
-    if !no_reparse(&meta)||!meta.is_file()||meta.len()==0||meta.len()>MAX_BINARY{return None}
-    let mut hash=Sha256::new();let mut total=0u64;let mut bytes=[0u8;64*1024];
-    loop{let n=file.read(&mut bytes).ok()?;if n==0{break}total+=n as u64;if total>meta.len(){return None}hash.update(&bytes[..n]);}
-    if total!=meta.len()||file.metadata().ok()?.len()!=total{return None}
-    Some(hash.finalize().into())
+struct SealedFile{_file:fs::File,sha256:[u8;32]}
+struct SealedFiles{_parent:SealedFile,_asar:SealedFile}
+#[cfg(windows)]
+fn opened_path(file:&fs::File)->Option<PathBuf>{
+    use std::os::windows::{ffi::OsStringExt,io::AsRawHandle};
+    use windows_sys::Win32::Storage::FileSystem::GetFinalPathNameByHandleW;
+    let mut buffer=[0u16;32768];
+    let count=unsafe{GetFinalPathNameByHandleW(file.as_raw_handle() as _,buffer.as_mut_ptr(),buffer.len() as u32,0)};
+    if count==0||count as usize>=buffer.len(){return None}
+    Some(PathBuf::from(std::ffi::OsString::from_wide(&buffer[..count as usize])))
 }
+impl SealedFile{
+    fn open(path:&Path)->Option<Self>{
+        let expected=canonical_file(path)?;
+        if expected!=path{return None}
+        let mut options=fs::OpenOptions::new();options.read(true);
+        #[cfg(windows)]{
+            use std::os::windows::fs::OpenOptionsExt;
+            // Deny writes/deletion for the full held owner's lifetime.
+            options.share_mode(1);
+        }
+        let mut file=options.open(path).ok()?;
+        #[cfg(windows)]
+        if opened_path(&file).as_deref()!=Some(expected.as_path()){return None}
+        let meta=file.metadata().ok()?;
+        if !no_reparse(&meta)||!meta.is_file()||meta.len()==0||meta.len()>MAX_BINARY{return None}
+        let mut hash=Sha256::new();let mut total=0u64;let mut bytes=[0u8;64*1024];
+        loop{let n=file.read(&mut bytes).ok()?;if n==0{break}total+=n as u64;if total>meta.len(){return None}hash.update(&bytes[..n]);}
+        if total!=meta.len()||file.metadata().ok()?.len()!=total{return None}
+        Some(Self{_file:file,sha256:hash.finalize().into()})
+    }
+}
+#[cfg(test)]
+fn digest(path:&Path)->Option<[u8;32]>{Some(SealedFile::open(path)?.sha256)}
 #[derive(Clone,Debug,PartialEq,Eq,Serialize,Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct OwnerWitness{
@@ -112,6 +137,7 @@ impl OwnerWitness{
         if nonce==[0;32]||parent_pid==0||helper_pid==0||parent_pid==helper_pid{return None}
         Some(Self{nonce,parent_pid,parent_created:format!("{parent_created:016x}"),helper_pid})
     }
+    pub(crate) fn nonce(&self)->&[u8;32]{&self.nonce}
     pub(crate) fn matches_echo(&self,echo:&Self)->bool{self==echo}
 }
 #[cfg(windows)]
@@ -166,7 +192,7 @@ mod native{
     }
     // This is an exact launched packaged-parent witness, not a renderer
     // authorization or a substitute for a distinct private-project consent.
-    pub(crate) struct PackagedOwner{handle:isize,witness:OwnerWitness}
+    pub(crate) struct PackagedOwner{handle:isize,witness:OwnerWitness,_files:SealedFiles}
     impl PackagedOwner{
         pub(crate) fn capture(seal:&PackageSeal)->Option<Self>{
             let paths=PackagePaths::from_helper(&std::env::current_exe().ok()?)?;
@@ -175,13 +201,14 @@ mod native{
             if handle.is_null(){return None}
             let result=(||{
                 if image(handle).as_deref()!=Some(paths.parent())||!exact_pipes(pid)||parent_pid()!=Some(pid)||
-                   (unsafe{WaitForSingleObject(handle,0)})!=WAIT_TIMEOUT_VALUE||!seal.verify(&paths)||
                    (unsafe{WaitForSingleObject(handle,0)})!=WAIT_TIMEOUT_VALUE{return None}
+                let files=seal.open_verified(&paths)?;
+                if (unsafe{WaitForSingleObject(handle,0)})!=WAIT_TIMEOUT_VALUE||parent_pid()!=Some(pid)||!exact_pipes(pid){return None}
                 let created=creation(handle)?;let mut nonce=[0;32];getrandom::fill(&mut nonce).ok()?;
-                OwnerWitness::checked(nonce,pid,created,unsafe{GetCurrentProcessId()})
+                Some((OwnerWitness::checked(nonce,pid,created,unsafe{GetCurrentProcessId()})?,files))
             })();
             match result{
-                Some(witness)=>Some(Self{handle:handle as isize,witness}),
+                Some((witness,files))=>Some(Self{handle:handle as isize,witness,_files:files}),
                 None=>{unsafe{CloseHandle(handle);}None}
             }
         }
@@ -217,6 +244,24 @@ mod tests{
         assert!(seal.verify(&paths));assert_eq!(paths.helper(),fs::canonicalize(&helper).unwrap());
         let wrong=resources.join(HELPER_EXE);fs::write(&wrong,b"synthetic helper").unwrap();assert!(PackagePaths::from_helper(&wrong).is_none());
         fs::write(&asar,b"changed synthetic archive").unwrap();assert!(!seal.verify(&paths));
+    }
+    #[cfg(windows)]
+    #[test]
+    fn exact_open_package_bytes_deny_write_and_delete_until_lease_drop(){
+        let temp=tempfile::tempdir().unwrap();let install=temp.path().join("install");let resources=install.join("resources");let native=resources.join("dkds-native");
+        fs::create_dir_all(&native).unwrap();
+        let parent=install.join(PARENT_EXE);let asar=resources.join("app.asar");let helper=native.join(HELPER_EXE);
+        fs::write(&parent,b"synthetic parent").unwrap();fs::write(&asar,b"synthetic archive").unwrap();fs::write(&helper,b"synthetic helper").unwrap();
+        let paths=PackagePaths::from_helper(&helper).unwrap();
+        let seal=PackageSeal::checked("3.72.101",&text(digest(paths.parent()).unwrap()),&text(digest(&paths.asar).unwrap())).unwrap();
+        let lease=seal.open_verified(&paths).unwrap();
+        for path in [&parent,&asar]{
+            assert!(fs::OpenOptions::new().write(true).open(path).is_err());
+            assert!(fs::remove_file(path).is_err());
+        }
+        drop(lease);
+        fs::write(&asar,b"changed after owner exit").unwrap();
+        assert!(!seal.verify(&paths));
     }
     #[test]
     fn owner_echo_rejects_modified_identity_nonce_and_extra_approval(){
