@@ -641,7 +641,7 @@
           const search=$('#pluginManagerSearch');if(search)search.value='';
           const filter=$('#pluginManagerFilter');if(filter)filter.value='all';
           const typeFilter=$('#pluginManagerTypeFilter');if(typeFilter)typeFilter.value=type;
-          if(installed.requiresRestart)state.host?.setStatus?.(`插件 ${displayMeta(installed).name} v${installed.pendingVersion||'?'} 更新层已安装；重启后启用。`);
+          if(installed.requiresRestart)state.host?.setStatus?.(`插件 ${displayMeta(installed).name} v${installed.pendingVersion||'?'} ${installed.installationKind==='external'?'更新':'更新层'}已安装；重启后启用。`);
           else{state.host?.setStatus?.(`插件 ${displayMeta(installed).name} 已安装为“${pluginTypeMeta(installed).label}”并载入。`);window.DKDSPlugins?.activities?.refresh?.();}
         }
       }catch(err){await showPluginInstallFailure(err);}

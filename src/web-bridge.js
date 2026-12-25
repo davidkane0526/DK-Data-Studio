@@ -252,6 +252,7 @@
     });
     return packages.filter(pkg=>!MOBILE_RETIRED_PLUGIN_IDS.has(String(pkg?.manifest?.id||'')));
   };
+  const algRestart=(a,b)=>window.DKDSMobilePluginPackage.cooperativeRestart(a,b);
   const mobilePluginPut=pkg=>mobilePluginStore('readwrite',store=>store.put(pkg));
   const mobilePluginDelete=id=>mobilePluginStore('readwrite',store=>store.delete(String(id||'')));
   // The selection owns a structured-clone snapshot, not a lock. Compare the
@@ -786,8 +787,8 @@
         if(bundled){const effective=effectiveVersion(bundled,previous);if(!newerVersion(pkg.manifest.version,effective))throw new Error(`内置插件更新版本必须高于当前有效版本 ${effective}`);
           pluginInstallPending.set(token,{pkg,previous,bundled:true});
           return {ok:true,token,manifest:pkg.manifest,exists:true,installationKind:'override',requiresRestart:true,bundledVersion:String(bundled.manifest?.version||''),previousVersion:effective};}
-        pluginInstallPending.set(token,{pkg,previous});
-        return {ok:true,token,manifest:pkg.manifest,exists:!!previous,previousVersion:previous?.manifest?.version||null};
+        const restart=algRestart(previous,pkg);pluginInstallPending.set(token,{pkg,previous,restart});
+        return {ok:true,token,manifest:pkg.manifest,exists:!!previous,previousVersion:previous?.manifest?.version||null,...(restart?{requiresRestart:true}:{})};
       }catch(err){return {ok:false,error:{title:'移动端插件包校验失败',message:err.message,code:'mobile-package-invalid'}};}
     },
     pluginCancelInstall: async token=>pluginInstallPending.delete(String(token||'')),
@@ -802,7 +803,7 @@
           message:'等待确认时插件已变更，请重新选择插件包并确认当前版本。'}};
       }
       if(pending.bundled)return {ok:true,installationKind:'override',requiresRestart:true,package:{...installed,installationKind:'override',requiresRestart:true,previousPackage:appliedMobilePackage(pending.previous)}};
-      return {ok:true,package:{...installed,previousPackage:pending.previous||null}};
+      return {ok:true,package:{...installed,previousPackage:pending.previous||null,...(pending.restart?{installationKind:'external',requiresRestart:true}:{})}};
     },
     pluginValidateGeneratedPackage: async raw=>{
       try{
@@ -829,12 +830,13 @@
             throw Error('插件已在另一窗口更新，请重新检查版本。');
           return {ok:true,installationKind:'override',requiresRestart:true,package:{...installed,installationKind:'override',requiresRestart:true,previousPackage:appliedMobilePackage(previous)}};
         }
-        if(payload.expectedPrevious!==undefined){
-          if(!sameInstalledRecord(appliedMobilePackage(previous),payload.expectedPrevious)||
+        const restart=algRestart(previous,pkg);
+        if(payload.expectedPrevious!==undefined||restart){
+          if((payload.expectedPrevious!==undefined&&!sameInstalledRecord(appliedMobilePackage(previous),payload.expectedPrevious))||
              !await compareAndStoreMobilePlugin(pkg.manifest.id,previous,installed))
             throw Error('等待确认时插件已变更，请重新检查。');
         }else await mobilePluginPut(installed);
-        return {ok:true,package:{...installed,previousPackage:previous||null}};
+        return {ok:true,package:{...installed,previousPackage:previous||null,...(restart?{installationKind:'external',requiresRestart:true}:{})}};
       }catch(err){return {ok:false,error:{title:'生成插件安装失败',message:String(err?.message||err),code:'mobile-generated-install-failed'}};}
     },
     pluginRestorePackage: async payload=>{

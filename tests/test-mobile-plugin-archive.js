@@ -253,6 +253,45 @@ test('Pending ZIP confirmations never overwrite a different same-ID record', asy
   }
 });
 
+test('Android opted algorithm updates stage only the exact higher provider for restart', async () => {
+  const template = require('../sdk/templates/cooperative-algorithm-provider/plugin.json');
+  const version = v => ({schema:1,manifest:{...template,version:v,
+    algorithmProvides:[{...template.algorithmProvides[0],version:v}]},files:{'plugin.js':'// inert provider fixture'}});
+  const id=template.id;
+  const f=fixture(zip(Buffer.from(JSON.stringify(version('1.1.0')))));
+  const initial=await f.api.pluginInstallGeneratedPackage({package:version('1.0.0')});
+  assert.equal(initial.ok,true);
+  assert.equal(initial.package.requiresRestart,undefined);
+  const old=structuredClone(f.packages.get(id));
+  const selected=await f.select();
+  assert.equal(selected.ok,true);
+  assert.equal(selected.requiresRestart,true);
+  assert.equal(selected.previousVersion,'1.0.0');
+  assert.deepEqual(f.packages.get(id),old);
+  const accepted=await f.api.pluginInstallPackage(selected.token);
+  assert.equal(accepted.ok,true);
+  assert.equal(accepted.package.requiresRestart,true);
+  assert.equal(accepted.package.installationKind,'external');
+  assert.deepEqual(structuredClone(accepted.package.previousPackage),old);
+  assert.equal(f.packages.get(id).manifest.version,'1.1.0');
+  assert.equal(f.packages.get(id).requiresRestart,undefined);
+  assert.deepEqual(f.transactions.at(-1),['packages','readwrite','get','put']);
+  const next=await f.api.pluginInstallGeneratedPackage({package:version('1.2.0')});
+  assert.equal(next.ok,true);
+  assert.equal(next.package.requiresRestart,true);
+  assert.equal(next.package.previousPackage.manifest.version,'1.1.0');
+  assert.deepEqual(f.transactions.at(-1),['packages','readwrite','get','put']);
+  const ready=structuredClone(f.packages.get(id));
+  const changed=version('1.3.0'); changed.manifest.algorithmProvides[0].title='Other';
+  for(const packageCandidate of [version('1.1.0'),version('1.2.0'),changed]){
+    const denied=await f.api.pluginInstallGeneratedPackage({package:packageCandidate});
+    assert.equal(denied.ok,false);
+    assert.deepEqual(f.packages.get(id),ready);
+  }
+  assert.equal((await f.select()).ok,false);
+  assert.deepEqual(f.packages.get(id),ready);
+});
+
 test('Android rollback tries only the last confirmed same-ID override, not an intermediate draft', async () => {
   const id = minimal.manifest.id;
   const version = v => ({ ...minimal, manifest: { ...minimal.manifest, version: v } });
@@ -393,7 +432,7 @@ test('Mobile picker and self-update share one per-ID owner until settlement; oth
       mine.entered();
       await mine.wait;
     }
-    return { ok: true, package: pkg, requiresRestart: true };
+    return { ok: true, package: {...pkg,installationKind:'external',requiresRestart:true}, requiresRestart: true };
   }
   function hold() {
     let entered, release, fail;
@@ -431,7 +470,7 @@ test('Mobile picker and self-update share one per-ID owner until settlement; oth
     await assert.rejects(self.install(a), busy);
     await assert.rejects(pick(), busy);
     assert.deepEqual(cancelled, ['selected-1', 'selected-3']);
-    assert.equal((await other.install(b)).requiresRestart, true);
+    assert.equal((await other.install(b)).installationKind, 'external');
     assert.deepEqual(commits, [a.manifest.id, b.manifest.id]);
   } finally { pending.release(); }
   await first;

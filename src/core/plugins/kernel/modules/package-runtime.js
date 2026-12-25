@@ -379,10 +379,11 @@ purgeRetiredPluginPreferences();
     }
   }
   function stagedOverrideState(pkg,statusPrefix='内置插件更新已安装'){
-    const id=String(pkg?.manifest?.id||''),definition=definitionById(id),version=String(pkg?.manifest?.version||'?');
+    const id=String(pkg?.manifest?.id||''),definition=definitionById(id),version=String(pkg?.manifest?.version||'?'),kind=pkg?.installationKind==='external'?'external':'override';
+    if(kind==='external')statusPrefix='插件更新已安装';
     state.host?.setStatus?.(`${statusPrefix} ${pkg?.manifest?.name||id} v${version}；重启 DK Data Studio 后启用。`);
-    const current=definition?pluginStateRow(definition):{id,name:pkg?.manifest?.name||id,version:'',pluginType:pkg?.manifest?.pluginType||'extension',source:'builtin'};
-    return {...current,pendingVersion:version,installationKind:'override',requiresRestart:true};
+    const current=definition?pluginStateRow(definition):{id,name:pkg?.manifest?.name||id,version:'',pluginType:pkg?.manifest?.pluginType||'extension',source:kind==='external'?'external':'builtin'};
+    return {...current,pendingVersion:version,installationKind:kind,requiresRestart:true};
   }
 
   const {managedPluginState,listManagedPluginStates,applyPendingHotUpdate,stagePendingHotUpdate}=require('./hot-update-adapter').create({
@@ -401,7 +402,7 @@ purgeRetiredPluginPreferences();
     const manifest=selection.manifest||{},isBundledUpdate=selection.installationKind==='override',isUpdate=selection.exists===true;
     const dialogs=window.DKDSUI?.dialogs;if(!dialogs?.confirm)throw new Error('Core Dialog Runtime 未就绪，无法安全确认插件安装。');
     const confirmed=await dialogs.confirm({
-      tone:'warning',title:isBundledUpdate?'更新内置插件':isUpdate?'更新插件':'安装插件',subtitle:isBundledUpdate?'保留发行版基线，通过版本化 Override 更新':isUpdate?'将替换当前已安装版本':'本地可执行扩展',
+      tone:'warning',title:isBundledUpdate?'更新内置插件':isUpdate?'更新插件':'安装插件',subtitle:isBundledUpdate?'保留发行版基线，通过版本化 Override 更新':selection.requiresRestart?'重启后启用新版本':isUpdate?'将替换当前已安装版本':'本地可执行扩展',
       message:isBundledUpdate?'该包将作为内置插件的本地更新层安装，不修改应用安装目录。重启后新版本生效；可随时在插件管理器恢复发行版内置版本。':'插件包含可执行 JavaScript，并可访问其声明的 DKDS 能力和工作区数据。请仅安装你信任或已经审查过的插件包。',
       meta:[
         {label:'插件',value:`${manifest.name||manifest.id||'未命名'} v${manifest.version||'?'}`},

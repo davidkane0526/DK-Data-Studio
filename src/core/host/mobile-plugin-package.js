@@ -26,5 +26,23 @@
     if(pluginType==='tool'){const activity=String(raw.workspace?.activity||'').trim();if(String(raw.workspace?.role||'').toLowerCase()!=='top'||!validId(activity)||String(raw.window?.activity||'')!==activity)throw new Error('Tool plugins require matching workspace.role=top and window.activity contracts.');}
     const manifest={...raw,id,name,version,apiVersion,pluginType,entry,scripts:[...new Set(scripts)],styles:[...new Set(styles)],...(tasks.length?{tasks}:{}),...(platformPresentation!==undefined?{platformPresentation}:{}),enabled:raw.enabled!==false};return {schema:1,manifest,files,installedAt:pkg.installedAt||null};
   }
-  window.DKDSMobilePluginPackage=Object.freeze({normalize,validId,fileName});
+  // Android does not own the desktop cooperative registry transaction.
+  // Only an already-normalized exact next provider may be selected for a
+  // normal restart. Neither a downgrade nor a different contract can bypass
+  // the guard through manual or generated installation.
+  function cooperativeRestart(previous,next){
+    const a=previous?.manifest,b=next?.manifest,marker='analysis.algorithm.cooperative-hot-update';
+    const opted=m=>m?.pluginType==='algorithm'&&Array.isArray(m.capabilities)&&m.capabilities.includes(marker);
+    if(!a||!opted(a)&&!opted(b))return false;
+    const exact=m=>opted(m)&&m.algorithmProvider===true&&m.capabilities.length===1&&m.requiresCore?.length===1&&m.requiresCore[0]==='analysis.algorithms'&&m.algorithmProvides?.length===1&&m.algorithmProvides[0]?.version===m.version;
+    const version=m=>/^(?:0|[1-9]\d{0,7})(?:\.(?:0|[1-9]\d{0,7})){2}$/.test(m.version)?m.version.split('.').map(Number):null;
+    const from=version(a),to=version(b);
+    const higher=from&&to&&to.some((v,i)=>v>from[i]&&to.slice(0,i).every((n,j)=>n===from[j]));
+    const canonical=x=>Array.isArray(x)?x.map(canonical):x&&typeof x==='object'?Object.fromEntries(Object.keys(x).sort().map(k=>[k,canonical(x[k])])):x;
+    if(!exact(a)||!exact(b)||!higher)throw Error('Android cooperative algorithm update requires a higher exact stable version for restart.');
+    const normalized={...b,version:a.version,algorithmProvides:[{...b.algorithmProvides[0],version:a.version}]};
+    if(JSON.stringify(canonical(a))!==JSON.stringify(canonical(normalized)))throw Error('Android cooperative algorithm update must preserve the exact provider manifest.');
+    return true;
+  }
+  window.DKDSMobilePluginPackage=Object.freeze({normalize,validId,fileName,cooperativeRestart});
 })();
