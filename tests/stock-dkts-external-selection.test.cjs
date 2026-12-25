@@ -79,7 +79,9 @@ test('new evidence retry is bounded and only an actual stale UIA exception is re
  assert.match(ui,/try\{StockWorkspaceEvidenceOnce\}catch\{if\(!\(StockTransient \$_\)\)\{throw\}\}/);
  assert.match(ui,/if\(!\$e\)\{Start-Sleep -Milliseconds 200;continue\}/);
  assert.match(ui,/STOCK_DKTS_ERROR='\+\$Action\+':'\+\$phase\+':'\+\$kind\+':line='\+\$line/);
- const failure=ui.slice(ui.lastIndexOf("\ncatch{\n $kind='other'"));
+ const catchAnchor=/\r?\ncatch\{\r?\n \$kind='other'/g, catches=[...ui.matchAll(catchAnchor)];
+ assert.equal(catches.length,1,'Expected exactly one closed terminal catch');
+ const failure=ui.slice(catches[0].index);
  assert.doesNotMatch(failure,/\.Message|ScriptStackTrace|Out-String|\.Name/);
  assert.match(failure,/\$line -lt 0 -or \$line -gt 10000/);
 });
