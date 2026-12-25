@@ -32,6 +32,10 @@
       "path": "src/core/plugins/kernel/modules/route-only.js"
     },
     {
+      "id": "kernel/generated-owner-ack",
+      "path": "src/core/plugins/kernel/modules/generated-owner-ack.js"
+    },
+    {
       "id": "kernel/bootstrap",
       "path": "src/core/plugins/kernel/modules/bootstrap.js"
     },

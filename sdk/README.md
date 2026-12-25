@@ -109,6 +109,8 @@ SDK 1.51.13 / Unit Templates 2.5.9 moves file-toolbar responsive collapse out of
 
 SDK 1.48 adds Core-throttled worker progress via `context.reportProgress(...)` / `handle.onProgress(...)` and explicit history-order metadata via `artifact.metadata.acquisition` plus `ctx.data.sources.acquisitionOrder(...)`. See [`TASK_RUNNER.md`](./TASK_RUNNER.md) and [`ACQUISITION_ORDER.md`](./ACQUISITION_ORDER.md).
 
+For a new static pure-table workflow with exactly one self-contained task and one archived DataTable result, the optional `python/dkds_cooperative_workflow.py SOURCE PACKAGE --version 1.0.0` command creates a distinct cooperative TOP Tool ZIP. The ordinary source-import/workbench authoring flow is unchanged. Each exact ZIP must be approved through Plugin Manager. An idle Tool can checkpoint selected source IDs and completed result references, then accept a compatible update without closing or repeating the task. Running work, pending unarchived output or incompatible checkpoints prevent hot activation. Every explicit run appends a new derived result and leaves the imported and previously archived data untouched. This opt-in contract does not grant arbitrary host effects or retroactively classify installed workbench packages as hot-unloadable.
+
 
 ## Validated domain commands
 Phase E reference-only Selection and stable cross-view identities: [`REFERENCE_SELECTION.md`](REFERENCE_SELECTION.md).

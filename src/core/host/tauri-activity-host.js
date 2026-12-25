@@ -566,7 +566,7 @@
   }
 
   function childHost(){
-    let capture=null,report=null,pending=false,ready=false,protectedIds=new Set();
+    let capture=null,report=null,pending=false,ready=false,protectedIds=new Set(),generatedOwnerId=null;
     let hotController=null,hotReceipt=null,hotReply=null,hotProofEnabled=false,hotSupported=false;
     let candidateDescriptor=null,candidateController=null,candidateReply=null,candidateAppend=null,candidatePublished=false,candidateFinalized=false,candidateOnNativePublished=null;
     function immutableWire(value){
@@ -910,12 +910,17 @@
     }
     return {
       child:true,currentHotUpdateCandidate,isHotUpdateCandidatePublished,configureHotUpdateCandidate,reportHotUpdateCandidateReady,configureHotUpdateOwner,currentHotUpdateOwner,observationEligible,configureClose,configureCheckpoint,requestCheckpoint,resumeCheckpoint,requestOwnerImport,resumeOwnerImport,requestClose,rejectClose,protectArtifacts,loadPackageScript,
+      // Read-only exact native-generated owner appendix acknowledgement.
+      // No staging/IPC call and no generic protected-set enumeration.
+      ownerArchiveAcknowledged:id=>!!generatedOwnerId&&ready&&(!candidateDescriptor||candidatePublished)&&typeof id==='string'&&id.startsWith(generatedOwnerId+'.')&&protectedIds.has(id)&&!lockedIds.has(id),
       serializeProject: (base,pluginId)=>win.DKDSPlugins.project.serialize(base,{onlyPlugin:pluginId,strict:true}),
       async getActivityWindowBootstrap(){
         const bootstrap=await invoke('activity_window_bootstrap');
         candidateDescriptor=bootstrap?.hotUpdateCandidate?immutableWire(bootstrap.hotUpdateCandidate):null;
         hotProofEnabled=bootstrap?.hotUpdateOwnerSupported===true;
         protectedIds=new Set((bootstrap?.artifactSnapshot||[]).filter(row=>row?.id).map(row=>row.id));
+        const spec=bootstrap?.pluginWindow,m=spec?.packageManifest;
+        generatedOwnerId=spec?.source==='external'&&m?.id===spec?.pluginId&&m?.pluginType==='tool'&&m.workspace?.routeOnly===true&&Array.isArray(m.capabilities)&&m.capabilities.includes('top.cooperative-pure-table.v1')?spec.pluginId:null;
         return bootstrap;
       },
       async markActivityWindowReady(applyOwnerArtifact){

@@ -31,10 +31,9 @@ const {packagesFor}=require('./package-scope');
       const rows=raw.map(String);return rows.includes('*')||rows.includes(pluginId);
     };
     const sourceCapability=()=>{
-      // data.sources has a synchronous read contract. In the owner renderer the
-      // provider is local even though it is exportable (`remote:true`), so use a
-      // direct local proxy for list()/targets(). Dedicated plugin windows have no
-      // local provider and continue to use the synchronized snapshot facade below.
+      // Native TOP read scope is supplied only to the exact owned target.
+      const owned=state.host?.sourceReadFor?.(pluginId);if(owned)return owned;
+      // Electron main local provider and detached remote snapshots keep their existing contract.
       const localBase=window.DKDSCapabilities?.localProxy?.('core.data-sources')||null;
       const base=localBase||window.DKDSCapabilities?.proxy?.('core.data-sources')||null;if(!base)return null;
       const descriptor=window.DKDSCapabilities?.get?.('core.data-sources')||null;
@@ -343,6 +342,7 @@ const {packagesFor}=require('./package-scope');
         artifacts: {
           list: options => {const rows=(state.host?.artifacts?.list?.(options)||[]).filter(dataAssignmentsMatch);infrastructureScope?.entities?.projectArtifacts?.(rows);return rows;},
           listMetadata: options => (state.host?.artifacts?.listMetadata?.(options)||[]).filter(dataAssignmentsMatch),
+          ...require('./generated-owner-ack')(definition,state.host),
           revision: kind => state.host?.artifacts?.revision?.(kind)||0,
           artifactRevision: id => state.host?.artifacts?.artifactRevision?.(id)||0,
           columnRevision: (id, ref) => {const row=(state.host?.artifacts?.listMetadata?.({id,includeTransient:true})||[]).find(item=>String(item?.id)===String(id));return !row||!dataAssignmentsMatch(row)?0:state.host?.artifacts?.columnRevision?.(id,ref)||0;},

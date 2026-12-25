@@ -656,6 +656,9 @@
       saveChartImage,
       makeFloating:()=>{},
       artifacts:artifactsApi,
+      // Only the native-owned TOP target may read its already bound, non-transient source catalog.
+      ...(T?{sourceReadFor:id=>String(id||'')&&String(id)===String(bootstrap?.pluginWindow?.pluginId||'')?window.DKDSSourceCatalog.createReadOnly({storeFor:()=>artifactStore,acquisitionFor:a=>window.DKDSData?.acquisitionMetadata?.(a)||{},owner:String(id),includeTransient:false,metadataOnly:true}):null}:{}),
+      ...(T?.ownerArchiveAcknowledged?{ownerArchiveAcknowledged:id=>T.ownerArchiveAcknowledged(id)}:{}),
       panels:{},
       services:{runtime:Object.freeze({getStatus:()=>window.electronAPI?.getRuntimeStatus?.(),getDevToolsState:()=>window.electronAPI?.getDevToolsState?.(),toggleDevTools:()=>{assertCandidateWritable();return window.electronAPI?.toggleDevTools?.();},releaseActivityWindow:payload=>{assertCandidateWritable();return window.electronAPI?.releaseActivityWindow?.(payload||{});}}),tcp:guardCandidateTcp(window.DKDSTauriTcpHost||Object.freeze({supportsRelay:!T,open:p=>window.electronAPI.tcpOpen(p||{}),exchange:p=>window.electronAPI.tcpExchange(p||{}),close:p=>window.electronAPI.tcpClose(p||{})}))}
     };
@@ -905,7 +908,8 @@
         // DKTS finalized run tables have a deterministic run ID and finishedAt.
         // Do not freeze a mutable in-flight table on a periodic checkpoint.
         const rows=[...artifactUpserts.values()].filter(row=>row?.transient!==true&&(save||
-          (row.kind==='data.table'&&String(row.id||'').startsWith('dkts:kxci:')&&row.metadata?.dktsRun?.finishedAt)));
+          (row.kind==='data.table'&&String(row.id||'').startsWith('dkts:kxci:')&&row.metadata?.dktsRun?.finishedAt)||
+          window.DKDSTopArtifactCheckpointPolicy?.finalizedGeneratedResult(bootstrap?.pluginWindow,snapshot,row)));
         return {...snapshot,artifactDelta:{upserts:rows.map(clone),removedIds:[]}};
       },rows=>{
         for(const row of rows){artifactUpserts.delete(String(row.id));artifactRemovals.delete(String(row.id));}

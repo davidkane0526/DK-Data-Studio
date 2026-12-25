@@ -153,6 +153,7 @@ export interface DKDSDataSourcesCapability { list(options?:{consumer?:string;plu
 export interface DKDSArtifactStore {
   list(options?:{kind?:string|null;includeTransient?:boolean;parent?:string|null}):any[];
   /** Metadata-only Artifact enumeration. Numeric payload arrays and full provenance steps are not copied. */ listMetadata(options?:{id?:string|null;kind?:string|null;includeTransient?:boolean;parent?:string|null}):DKDSArtifactMetadata[];
+  /** Optional read-only acknowledgement of this verified native cooperative generated Tool's own named archived result; no mutation or enumeration grant. */ ownerAcknowledged?(id:string):boolean;
   get(id:string):any|null; add(artifact:any,options?:{replace?:boolean}):string; upsert(artifact:any):string;
   publish(artifact:any,options?:{dedupe?:boolean}):{id:string;changed:boolean;artifact:any}; remove(id:string):boolean;
   /** Lightweight DataTable column descriptors without values. */ columnMetadata(id:string):readonly DKDSColumnMetadata[]|null;

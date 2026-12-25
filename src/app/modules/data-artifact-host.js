@@ -186,37 +186,12 @@ function captureWorkflowScope(){
 }
 
 function dataSourceHostApi(){
-  const assignmentsFor=value=>value?.metadata&&Object.prototype.hasOwnProperty.call(value.metadata,'dataAssignments')?(Array.isArray(value.metadata.dataAssignments)?value.metadata.dataAssignments.map(String).filter(Boolean):[]):['*'];
-  const matchesConsumer=(value,consumer)=>{const id=String(consumer||'').trim();if(!id)return true;const rows=assignmentsFor(value);return rows.includes('*')||rows.includes(id);};
+  const assignmentsFor=value=>window.DKDSSourceCatalog.assignmentsFor(value);
   const sameStringSet=(a,b)=>{const left=[...new Set((a||[]).map(String))].sort(),right=[...new Set((b||[]).map(String))].sort();return left.length===right.length&&left.every((value,index)=>value===right[index]);};
   const sourceArtifacts=()=> (state.artifactStore?.list?.({includeTransient:true})||[]).filter(a=>a?.metadata?.importedSource===true);
-  const acquisitionFor=artifact=>window.DKDSData?.acquisitionMetadata?.(artifact)||{};
-  const descriptor=(artifact,acquisition=acquisitionFor(artifact))=>{return {path:String(artifact?.metadata?.seriesPath||artifact.id),name:String(artifact.name||artifact.id),sourcePath:String(artifact?.source?.path||''),sourceName:String(artifact?.source?.name||artifact.name||''),vg:Number.isFinite(Number(artifact?.metadata?.vg))?Number(artifact.metadata.vg):null,points:Number(artifact?.rowCount||artifact?.length)||0,excluded:artifact?.metadata?.excluded===true,assignments:assignmentsFor(artifact),semanticType:String(artifact?.semanticType||artifact?.metadata?.dataType||''),kind:String(artifact.kind||''),importerId:String(artifact?.metadata?.importerId||''),artifactId:String(artifact.id),...(Object.keys(acquisition).length?{acquisition}:{})};};
-  function list(options={}){
-    const consumer=options?.consumer||options?.pluginId,store=state.artifactStore;
-    // A source descriptor does not own data rows. Reuse the store's detached
-    // metadata snapshot, not list() which materializes every Artifact's payload.
-    const catalog=store?.listMetadata?.({includeTransient:true});
-    if(!Array.isArray(catalog))return sourceArtifacts().filter(a=>matchesConsumer(a,consumer)).map(artifact=>descriptor(artifact));
-    return catalog.filter(a=>a?.metadata?.importedSource===true&&matchesConsumer(a,consumer)).map(row=>{
-      // The data model owns count metadata; the host need not know which kinds
-      // carry it. Zero is a real count. If no count is supplied, read only
-      // this visible object to preserve kinds with a private count.
-      const counted=Object.hasOwn(row,'rowCount')||Object.hasOwn(row,'length');
-      return counted?descriptor(row,{...row.acquisition}):descriptor(store.get?.(row.id)||row);
-    });
-  }
-  const acquisitionOrder=(options={})=>{
-    const requested=Array.isArray(options?.artifactIds)?new Set(options.artifactIds.map(String).filter(Boolean)):null;
-    const rows=sourceArtifacts().filter(artifact=>!requested||requested.has(String(artifact.id))).map(artifact=>{
-      const acquisition=acquisitionFor(artifact),sequenceIndex=Number.isInteger(acquisition.sequenceIndex)?acquisition.sequenceIndex:null,parentSequenceIndex=Number.isInteger(acquisition.parentSequenceIndex)?acquisition.parentSequenceIndex:null;
-      const provenance=['source','import-batch','unknown'].includes(acquisition.provenance)?acquisition.provenance:(sequenceIndex===null?'unknown':'source');
-      return {artifactId:String(artifact.id),runId:String(acquisition.runId||''),sequenceIndex,timestamp:String(acquisition.timestamp||''),...(parentSequenceIndex===null?{}:{parentSequenceIndex}),provenance};
-    });
-    const time=value=>{const n=Date.parse(String(value||''));return Number.isFinite(n)?n:Number.POSITIVE_INFINITY;};
-    rows.sort((a,b)=>String(a.runId).localeCompare(String(b.runId))||((a.sequenceIndex??Number.POSITIVE_INFINITY)-(b.sequenceIndex??Number.POSITIVE_INFINITY))||(time(a.timestamp)-time(b.timestamp))||String(a.artifactId).localeCompare(String(b.artifactId)));
-    return rows;
-  };
+  const read=()=>window.DKDSSourceCatalog.createReadOnly({storeFor:()=>state.artifactStore,acquisitionFor:a=>window.DKDSData?.acquisitionMetadata?.(a)||{}});
+  const list=(options={})=>read().list(options);
+  const acquisitionOrder=(options={})=>read().acquisitionOrder(options);
   const locate=ref=>{const row=ref&&typeof ref==='object'?ref:{path:ref},id=String(row?.artifactId||''),path=String(row?.path||''),sourcePath=String(row?.sourcePath||'');let exact=sourceArtifacts().filter(a=>(id&&String(a.id)===id)||(path&&(String(a.id)===path||String(a?.metadata?.seriesPath||'')===path)));if(exact.length)return exact;if(sourcePath)return sourceArtifacts().filter(a=>String(a?.source?.path||'')===sourcePath);return [];};
   const commit=(type,artifacts=[])=>{const changed=(artifacts||[]).map(row=>state.artifactStore?.get?.(row?.id)).filter(Boolean),delta={upserts:changed,removedIds:[]};window.DKDSPlugins?.events?.emit?.('data:artifacts-changed',{type,sourcePath:String(changed[0]?.source?.path||artifacts[0]?.source?.path||''),artifactDelta:delta,artifacts:state.artifactStore?.list?.({includeTransient:true})||[]});pushArtifactDeltaToActivityWindows(delta,type);void publishCapabilitySnapshot();renderAll();refreshOpenAnalysisPage();captureActiveProjectTab();return list();};
   return {list,acquisitionOrder,targets:()=>dataConsumerTargets(),

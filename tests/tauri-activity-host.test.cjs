@@ -288,6 +288,32 @@ test('child consumes non-final checkpoint receipt before closing, keeping saved 
   assert.throws(()=>host.protectArtifacts({remove:id=>id}).remove('new'),/已有工程数据/);
 });
 
+test('only exact native generated owner sees its own consumed archive acknowledgements',async()=>{
+  const id='generated.workflow.workflow.cooperative',old=id+'.archive.run-1',next=id+'.archive.run-2';
+  const spec={source:'external',pluginId:id,packageManifest:{id,pluginType:'tool',workspace:{routeOnly:true},capabilities:['top.cooperative-pure-table.v1']}};
+  let host,consumed=false;
+  ({host}=fixture('/src/plugin-window/index.html',async(name,args)=>{
+    if(name==='activity_window_bootstrap')return {pluginWindow:spec,artifactSnapshot:[{id:old},{id:'other.private'}]};
+    if(name==='activity_window_submit_checkpoint')return args.nonce;
+    if(name==='activity_window_checkpoint_result'){
+      if(args.consume){assert.equal(host.ownerArchiveAcknowledged(next),false,'native receipt still locked until consumed');consumed=true;}
+      return {applied:true,saved:false,closeRequested:false};
+    }
+  }));
+  assert.equal(host.ownerArchiveAcknowledged(old),false);
+  await host.getActivityWindowBootstrap();await host.markActivityWindowReady();
+  assert.equal(host.ownerArchiveAcknowledged(old),true);assert.equal(host.ownerArchiveAcknowledged('other.private'),false);
+  assert.equal(host.ownerArchiveAcknowledged(next),false);
+  const api=host.protectArtifacts({publish:r=>r.id});
+  assert.equal(api.ownerArchiveAcknowledged,undefined,'not exported to generic artifact batch API');
+  assert.throws(()=>api.publish({id:old}),/已有工程数据/);
+  host.configureCheckpoint(()=>({pluginState:{result:next},artifactDelta:{upserts:[{id:next}],removedIds:[]}}),()=>{});
+  await host.requestCheckpoint(false);assert.equal(consumed,true);assert.equal(host.ownerArchiveAcknowledged(next),true);
+  assert.throws(()=>api.publish({id:next}),/已有工程数据/);
+  const ordinary=fixture('/src/plugin-window/index.html',async name=>name==='activity_window_bootstrap'?{pluginWindow:{...spec,packageManifest:{...spec.packageManifest,capabilities:[]}},artifactSnapshot:[{id:old}]}:undefined).host;
+  await ordinary.getActivityWindowBootstrap();await ordinary.markActivityWindowReady();assert.equal(ordinary.ownerArchiveAcknowledged(old),false);
+});
+
 test('automatic checkpoint cannot request native file save and checkpoint grants stay separate',async()=>{
   const calls=[],view={state:'checkpoint',token:'token',snapshot:{projectTabId:'tab-a',final:false,save:false,artifactDelta:{upserts:[],removedIds:[]}}};
   const {host,poll}=fixture('/src/index.html',async(name,args)=>{

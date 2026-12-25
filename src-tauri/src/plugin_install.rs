@@ -942,6 +942,64 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "Requires exact disposable generated ZIPs from the Python CLI"]
+    fn generated_pure_table_exact_approved_native_worker_trial(){
+        let app=tempfile::tempdir().unwrap();let root=fs::canonicalize(app.path()).unwrap();let known=BTreeSet::new();
+        let load=|key:&str|plugin_stage::verify(fs::read(std::env::var_os(key).expect("generated fixture path")).unwrap(),&known).unwrap();
+        let old=||load("DKDS_GENERATED_PROOF_OLD");let next=||load("DKDS_GENERATED_PROOF_NEXT");
+        let old_pkg=old();let manifest=&old_pkg.files().manifest;
+        let id=old_pkg.summary().id.clone();let activity=manifest["workspace"]["activity"].as_str().unwrap().to_owned();
+        let worker="generated-table-transform-run-workflow.js";
+        assert!(crate::external_activity::pure_table_task(manifest));
+        let owner=crate::activity_hot_owner::Owner{plugin_id:id.clone(),owner_id:"tab".into(),project_id:"p".into(),tab_id:"tab".into(),
+            activity_id:activity.clone(),session_id:"old".into(),document_generation:"g".into(),version:"1.0.0".into()};
+        let check_scope=|candidate:&crate::external_activity::ExternalActivity,pkg:&plugin_stage::Candidate|{
+            assert_eq!(candidate.spec["packageFiles"][worker],pkg.files().files[worker]);
+            assert!(candidate.spec["packageFiles"]["plugin.js"].is_null());
+            assert!(candidate.spec["taskCoreSources"].is_null());
+            assert_eq!(candidate.spec["packageManifest"],pkg.files().manifest);
+        };
+        let mut denied=manifest.clone();denied["tasks"][0]["imports"]=serde_json::json!(["other.js"]);
+        assert!(crate::external_activity::ExternalActivity::make(&denied,&old_pkg.files().files,"deny".into()).is_none());
+        denied=manifest.clone();denied["capabilities"]=serde_json::json!(["top.cooperative-hot-update"]);
+        assert!(crate::external_activity::ExternalActivity::make(&denied,&old_pkg.files().files,"deny".into()).is_none());
+        denied=manifest.clone();denied["requiresCore"].as_array_mut().unwrap().push(serde_json::json!("io"));
+        assert!(crate::external_activity::ExternalActivity::make(&denied,&old_pkg.files().files,"deny".into()).is_none());
+        let mut extra=old_pkg.files().files.clone();extra.insert("unlisted.js".into(),"unlisted".into());
+        assert!(crate::external_activity::ExternalActivity::make(manifest,&extra,"deny".into()).is_none());
+        let store=InstalledPlugins::default();store.install(&root,old(),&known,&Plan::New).unwrap();
+        let initial=store.external_activity(&activity,"old-grant".into()).unwrap();check_scope(&initial,&old_pkg);
+        let row=store.list(&root,&known).unwrap().packages.remove(0);
+        let main_path=format!("/{}{}",row.script_base.strip_prefix(ORIGIN).unwrap(),worker);
+        assert!(store.script("main",&main_path).is_none(),"worker is not in the main script grant");
+        let mut owner_spec=initial.spec.clone();owner_spec["packageDigest"]=serde_json::json!(old_pkg.summary().sha256);
+        let request=serde_json::from_value(serde_json::json!({"activityId":activity,"projectTabId":"tab","title":"Disposable",
+            "project":{"format":"dk-data-studio-project","schemaVersion":3,"host":{"projectId":"p"},"plugins":{}},
+            "artifactSnapshot":[],"artifactRevision":4})).unwrap();
+        let session=crate::activity_session::Session::new("dkds-top-generated-old".into(),request,owner_spec).unwrap();
+        assert_eq!(session.bootstrap().unwrap()["hotUpdateOwnerSupported"],true);
+        assert_eq!(session.hot_owner_identity().unwrap().project_id,"p");
+        let marker=root.join("unrelated-measurement");fs::write(&marker,b"protected synthetic raw").unwrap();
+        let plan=store.plan(&root,&next(),&known).unwrap();let digest=next().summary().sha256.clone();
+        assert!(matches!(store.install(&root,next(),&known,&plan).unwrap(),InstallResult::Pending(Pending{package_digest,..}) if package_digest==digest));
+        assert!(store.approved_route_candidate(&root,&known,&id,&activity,"1.0.1",&digest).unwrap());
+        assert!(!store.approved_route_candidate(&root,&known,&id,&activity,"1.0.1",&"a".repeat(64)).unwrap());
+        let version=|s:&InstalledPlugins|s.list(&root,&known).unwrap().packages[0].manifest["version"].as_str().unwrap().to_owned();
+        let (ticket,grant,candidate)=store.begin_approved_top_trial(&root,&known,&owner,"1.0.1",&digest,"candidate-grant".into()).unwrap();
+        assert_eq!(grant,digest);check_scope(&candidate,&next());assert_eq!(version(&InstalledPlugins::default()),"1.0.0");
+        assert!(store.external_activity(&activity,"other-grant".into()).is_none());
+        store.finish_approved_top_trial(&root,&known,&ticket,&owner,false,false).unwrap();
+        assert_eq!(version(&store),"1.0.0");assert_eq!(version(&InstalledPlugins::default()),"1.0.0");
+        assert!(store.begin_approved_top_trial(&root,&known,&owner,"1.0.1",&"a".repeat(64),"wrong".into()).is_err());
+        let recovered=store.external_activity(&activity,"recovered-old".into()).unwrap();check_scope(&recovered,&old_pkg);
+        let (ticket,_,candidate)=store.begin_approved_top_trial(&root,&known,&owner,"1.0.1",&digest,"retry-grant".into()).unwrap();check_scope(&candidate,&next());
+        store.finish_approved_top_trial(&root,&known,&ticket,&owner,true,false).unwrap();
+        assert_eq!(version(&store),"1.0.1");assert_eq!(version(&InstalledPlugins::default()),"1.0.1");
+        assert_eq!(store.export_loaded(&root,&id,&known).unwrap().bytes(),next().bytes());
+        assert_eq!(fs::read(marker).unwrap(),b"protected synthetic raw");
+    }
+
+    #[test]
     fn ordinary_theme_approved_zip_restart_and_hot_trial_are_exact() {
         use base64::{Engine as _,engine::general_purpose::STANDARD};
         let app=tempfile::tempdir().unwrap();

@@ -129,7 +129,7 @@ function loadData(){
   const hostSource=read('src/app/modules/data-artifact-host.js');
   const pluginApi=read('src/core/plugins/kernel/modules/plugin-api.js');
   const windowsSource=read('src/app/modules/dedicated-plugin-windows.js');
-  assert(hostSource.includes('acquisitionOrder=(options={})')&&hostSource.includes('provenance'), 'Data Sources host must own acquisitionOrder().');
+  assert(hostSource.includes('acquisitionOrder=(options={})')&&hostSource.includes('DKDSSourceCatalog.createReadOnly')&&read('src/core/data/source-catalog.js').includes('provenance'), 'Data Sources host must use canonical shared acquisitionOrder().');
   assert(pluginApi.includes('acquisitionOrder:options=>sourceCapability()?.acquisitionOrder?.(options)||[]'),'Plugin API must expose acquisitionOrder().');
   assert(windowsSource.includes("acquisitionOrder:typeof sourceApi.acquisitionOrder==='function'?sourceApi.acquisitionOrder():[]"),'Dedicated windows must receive a synchronized acquisition-order snapshot rather than reusing UI order.');
 
