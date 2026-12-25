@@ -1,4 +1,5 @@
 (() => {
+  const isSignedTool=id=>window.DKDSNativeProductPolicy?.isSignedBundledTool(id)===true;
   const state = {
     host:null,
     filter:'all',
@@ -412,7 +413,7 @@
             <span>优先级 ${Number(plugin.order)||100}</span>
           </div>
           <div class="plugin-card-actions">
-            ${(plugin.id==='com.dkds.tools.pulse-sampler'&&window.DKDSTauriPluginStageHost?.signedPulse?.productAvailable===true)?`<button class="plugin-signed-pulse-update-btn" type="button" aria-label="检查脉冲与采样处理更新" ${busy?'disabled':''}>检查更新</button>`:''}
+            ${(isSignedTool(plugin.id)&&window.DKDSTauriPluginStageHost?.signedPulse?.productAvailable===true)?`<button class="plugin-signed-pulse-update-btn" type="button" aria-label="${escapeHtml(window.DKDSNativeProductPolicy.signedBundledTool.updateLabel)}" ${busy?'disabled':''}>检查更新</button>`:''}
             ${pluginManagerActions(plugin).map(action=>`<button class="plugin-own-action-btn" type="button" data-plugin-action="${escapeHtml(action.id)}"${action.title?` data-dkds-tooltip="${escapeHtml(action.title)}"`:''} ${(busy||!plugin.active)?'disabled':''}>${escapeHtml(action.label)}</button>`).join('')}
             <button class="plugin-details-btn" type="button">详情</button>
             <button class="plugin-export-btn" type="button" data-dkds-native-save="export" ${busy?'disabled':''}>导出</button>
@@ -656,7 +657,7 @@
     if(result?.hotUpdateState==='applied')return '插件热更新已生效。';
     if(result?.hotUpdateState==='reconcile-required')return '热更新回执尚未确认，请重试当前更新。';
     if(result?.hotUpdateState==='rollback')return result?.hotUpdateReason?'热更新未通过，已保留旧版本；可重试已授权的 ZIP。':'热更新未通过，已恢复旧版本。';
-    if(result?.id==='com.dkds.tools.pulse-sampler'&&result?.hotUpdateState!=='applied'){
+    if(isSignedTool(result?.id)&&result?.hotUpdateState!=='applied'){
       if(result.hotUpdateState==='rollback')return '更新未生效，旧版本已保留；可重新检查更新。';
       if(result.hotUpdateReason==='approved-restart-requested')return '更新已授权，正在按正常项目关闭流程重启。';
       if(result.hotUpdateReason==='approved-restart-unavailable')return '更新已暂存；当前工作区暂时不能重启，稍后可重试。';

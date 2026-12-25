@@ -10,7 +10,7 @@ const providerReasons=new Set(['local-admission-held-or-staged','local-operation
 const targetReasons=new Set(['OWNER_SCOPE','RECOVERY_UNAVAILABLE','RECOVERY_FAILED','RECOVERY_LOADING','RECOVERY_PENDING_OTHER_PROJECT','RECOVERY_WRITE_PENDING','RECOVERY_JOURNAL_PENDING','UNARCHIVED_RUN','AI_SESSION','EDITOR_TRANSACTION','UNDO_HISTORY','INSTRUMENT_UI_BUSY','DIRTY_DRAFT','FOCUSED_EDIT','RUNTIME_BUSY']);
 // Public diagnostic IDs only for the audited built-in owners and official
 // target. Never reflect arbitrary extension IDs, raw values or error details.
-const diagnosticOwners=new Set(['com.dkts.keithley-4200','builtin.connectivity-center','builtin.status-monitor','builtin.data-center','builtin.workspace-safeguards','builtin.shell-navigation','builtin.scientific-data-contracts','com.dkds.theme.aurora-pop','com.dkds.theme.liquid-glass','builtin.flexible-import','builtin.pulse-import','builtin.resonance-detector-robust','builtin.standard-transport-algorithms','builtin.resonance-workbench','builtin.ter-analysis','builtin.pulse-analysis','com.dkds.tools.pulse-sampler','com.dkds.transfer-vth-lab']);
+const {isHotDiagnosticOwner}=require('../../../../product/native-analysis-policy');
 const transientProviderReasons=new Set(['local-operations-in-flight','local-callbacks-pending']);
 const transientTargetReasons=new Set(['RECOVERY_LOADING','RECOVERY_WRITE_PENDING','RECOVERY_JOURNAL_PENDING','INSTRUMENT_UI_BUSY','RUNTIME_BUSY']);
 const scopeKeys=['pluginId','version','projectId','tabId','activityId'];
@@ -73,7 +73,7 @@ function create({readOwner,readScope,inspectActive,lock,freeze,capture,nonce,ver
  }
  function refused(row,runtime,lease){
   const official=officialTarget(row,runtime);
-  row.blockedPluginId=diagnosticOwners.has(runtime.id)?runtime.id:null;
+  row.blockedPluginId=isHotDiagnosticOwner(runtime.id)?runtime.id:null;
   if(lease?.ready===false){
    if(runtime.id==='builtin.connectivity-center'&&providerReasons.has(lease.reason)){row.providerId=runtime.id;row.providerReason=lease.reason;}
    if(runtime.id==='builtin.status-monitor'&&lease.reason==='STATUS_POLL_INFLIGHT'){row.providerId=runtime.id;row.providerReason=lease.reason;}
@@ -124,7 +124,7 @@ function create({readOwner,readScope,inspectActive,lock,freeze,capture,nonce,ver
   for(const runtime of row.activeRows){
    const slot=row.slots.get(runtime.id);
    if(!slot||slot.twoPhase&&typeof slot.lease.verify!=='function'||slot.lease.verify&&!safeVerify(()=>slot.lease.verify())){
-    row.blockedPluginId=diagnosticOwners.has(runtime.id)?runtime.id:null;return false;
+    row.blockedPluginId=isHotDiagnosticOwner(runtime.id)?runtime.id:null;return false;
    }
   }
   return true;
@@ -145,7 +145,7 @@ function create({readOwner,readScope,inspectActive,lock,freeze,capture,nonce,ver
    for(const runtime of [target,...rows.filter(item=>item!==target)]){
     const request=requestFor(row,runtime),twoPhase=runtime===target||runtime===connectivity;
     row.deferPhase=runtime===target?'target-preflight':runtime===connectivity?'connectivity-preflight':'plugin-preflight';
-    row.blockedPluginId=diagnosticOwners.has(runtime.id)?runtime.id:null;
+    row.blockedPluginId=isHotDiagnosticOwner(runtime.id)?runtime.id:null;
     const hook=twoPhase?runtime.instance.prepareMainHotUpdatePreflight:normalHook(row,runtime);
     if(typeof hook!=='function')throw Error('Main plugin lacks cooperative preflight: '+runtime.id);
     const lease=callHook(row,runtime,hook,twoPhase?[request,{targetOwner:row.owner}]:[request]);
@@ -180,7 +180,7 @@ function create({readOwner,readScope,inspectActive,lock,freeze,capture,nonce,ver
    if(!preflightCurrent(row))throw Error('Main local preflight proof changed.');
    for(const runtime of row.activeRows){
     const slot=row.slots.get(runtime.id),request=slot.request,original=slot.lease;
-    row.deferPhase='native-upgrade';row.blockedPluginId=diagnosticOwners.has(runtime.id)?runtime.id:null;
+    row.deferPhase='native-upgrade';row.blockedPluginId=isHotDiagnosticOwner(runtime.id)?runtime.id:null;
     if(!slot.twoPhase){acceptNativeLease(row,runtime,request,original);continue;}
     const hook=normalHook(row,runtime);if(typeof hook!=='function')throw Error('Main native upgrade hook missing.');
     const lease=callHook(row,runtime,hook,[request,original.preflightId]);
@@ -208,7 +208,7 @@ function create({readOwner,readScope,inspectActive,lock,freeze,capture,nonce,ver
    if(!acquireGlobal(row)){releaseSteps(row);return {ready:false,reason:'main-lifecycle-busy'};}
    for(const runtime of rows){
     const request=requestFor(row,runtime),hook=normalHook(row,runtime);
-    row.deferPhase='native-upgrade';row.blockedPluginId=diagnosticOwners.has(runtime.id)?runtime.id:null;
+    row.deferPhase='native-upgrade';row.blockedPluginId=isHotDiagnosticOwner(runtime.id)?runtime.id:null;
     if(typeof hook!=='function')throw Error('Main plugin lacks cooperative lease: '+runtime.id);
     const lease=callHook(row,runtime,hook,[request]);
     if(typeof lease?.release==='function')releaseSlot(row,runtime,lease);

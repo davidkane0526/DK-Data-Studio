@@ -8,7 +8,7 @@ function create({loadOverridePackage,loadBundledRow}) {
   const packages=new Map(), errors=new Map(), trials=new Set(), rows=new Map();
   const loading=new Map(),activating=new Map(),recoveries=new Map(),recoveryFailed=new Set();
   let settleTrial;
-  const pulseId='com.dkds.tools.pulse-sampler';
+  const pulseId=require('../../../../product/native-analysis-policy').signedBundledTool.pluginId;
   let signedPulse=null;
 
   function once(jobs,id,run){

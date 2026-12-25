@@ -6,7 +6,7 @@ function fixture({badLoad=false,badActivation=false}={}){
  const definitions=new Map(),active=new Map(),errors=[],calls=[],selected=pkg('2.0.0'),previous=pkg('1.9.0');
  const signedPulse={async list(){calls.push('list');return {packages:[selected],trialIds:[id]};},async settle(version,keep){calls.push([version,keep]);return keep?{ok:true}:{ok:true,package:previous};}};
  const context={active,disabled:new Map(),overridePackages:new Map(),overrideLoadErrors:errors,removeDefinition(id){definitions.delete(id);active.delete(id);},state:{host:{setStatus(){}}}};
- const module={exports:{}},imports={'./context':context,'./bootstrap':{definitionById:id=>definitions.get(id),isDefinitionEnabled:()=>true},'./lifecycle':{async activateDefinition(def){if(badActivation&&def.manifest.version==='2.0.0')throw Error('actual activation failed');active.set(id,def);return def;}}};
+ const module={exports:{}},imports={'../../../../product/native-analysis-policy':require('../src/product/native-analysis-policy'),'./context':context,'./bootstrap':{definitionById:id=>definitions.get(id),isDefinitionEnabled:()=>true},'./lifecycle':{async activateDefinition(def){if(badActivation&&def.manifest.version==='2.0.0')throw Error('actual activation failed');active.set(id,def);return def;}}};
  vm.runInNewContext(src,{module,require:name=>imports[name],window:{DKDSTauriPluginStageHost:{signedPulse}}});
  const startup=module.exports.create({async loadOverridePackage(p){calls.push('load:'+p.manifest.version);if(badLoad&&p===selected)throw Error('actual script failed');definitions.set(id,{manifest:p.manifest,packageSource:'override'});},async loadBundledRow(){assert.fail('unexpected embedded fallback');}});
  return {startup,definitions,active,calls};

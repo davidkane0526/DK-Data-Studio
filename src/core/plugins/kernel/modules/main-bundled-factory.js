@@ -2,7 +2,7 @@
 // Owner-scoped factory CAS for the reviewed task-backed Pulse tool.
 // Native signed delivery supplies the exact candidate factory and owner;
 // generic ordinary TOP registration-only publication never enters here.
-const ID='com.dkds.tools.pulse-sampler';
+const ID=require('../../../../product/native-analysis-policy').signedBundledTool.pluginId;
 const ownerKeys=['pluginId','ownerId','projectId','tabId','activityId','sessionId','documentGeneration','version'];
 const valid=o=>!!o&&ownerKeys.every(k=>typeof o[k]==='string'&&o[k]);
 const same=(a,b)=>valid(a)&&valid(b)&&ownerKeys.every(k=>a[k]===b[k]);

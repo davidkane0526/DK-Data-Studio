@@ -18,6 +18,7 @@ test('manifest-only Core route activates no factory in main, ordinary/child runt
  function contribute(id,kind,row){rows.push([id,kind,row]);const list=cleanupByPlugin.get(id)||[];list.push(()=>rows.splice(rows.findIndex(x=>x[0]===id&&x[1]===kind),1));cleanupByPlugin.set(id,list);}
  const bootstrap={workspaceMeta:m=>m.workspace,definitionById:id=>definitions.find(row=>row.manifest.id===id),isDefinitionEnabled:()=>true};
  const stub={
+  '../../../../product/native-analysis-policy':require('../src/product/native-analysis-policy'),
   './context':context,'./bootstrap':bootstrap,'./registry':{},'./events/history':{eventEmit(){}},'./manifest':{requirePluginType:m=>m.pluginType},'./package-scope':{noteActivation(){}},
   './route-only':route,'./contributions/typed':{registerTypedContribution:(id,kind,_key,row)=>contribute(id,kind,row)},
   './contributions/ui':{registerActivity:(id,_key,row)=>contribute(id,'ui.activities',row)}

@@ -5,7 +5,7 @@ const {serializeProject}=require('./project/status');
 const {restorePluginProjectState}=require('./lifecycle');
 const {eventEmit}=require('./events/history');
 const factory=require('./main-bundled-factory');
-const ID='com.dkds.tools.pulse-sampler';
+const ID=require('../../../../product/native-analysis-policy').signedBundledTool.pluginId;
 let definitionDraft=null,controller=null;
 const signedDigests=new WeakMap();
 const digest=v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);
@@ -21,8 +21,9 @@ function captureDefinition(definition,script){
  draft.definition=definition;return true;
 }
 function markStartupDefinition(definition,pkg,native){
+ if(definition?.manifest?.id!==ID||pkg?.manifest?.id!==ID)return false;
  const value=native?.signedPulsePackageDigest?.(pkg);
- if(!digest(value)||definition?.manifest?.id!==ID||pkg?.manifest?.id!==ID||definition.manifest.version!==pkg.manifest.version||definition.packageSource!=='override'||definitionById(ID)!==definition)return false;
+ if(!digest(value)||definition.manifest.version!==pkg.manifest.version||definition.packageSource!=='override'||definitionById(ID)!==definition)return false;
  signedDigests.set(definition,value);return true;
 }
 async function prepareDraft(grant,old,host){

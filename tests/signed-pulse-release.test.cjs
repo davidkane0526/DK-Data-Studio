@@ -31,7 +31,8 @@ test('physical manager proof uses an independent exact visible accessible action
  const read=p=>fs.readFileSync(path.join(__dirname,'..',p),'utf8');
  const ui=read('src/core/plugins/manager-ui.js'),runner=read('scripts/prove-tauri-signed-pulse-product.cjs');
  const witness=read('scripts/tauri-pulse-proof-manager.ps1'),native=read('scripts/tauri-pulse-proof-manager.cs'),smoke=read('scripts/smoke-tauri-signed-bundled-pulse.js');
- assert.match(ui,/class="plugin-signed-pulse-update-btn" type="button" aria-label="检查脉冲与采样处理更新"[^>]*>检查更新<\/button>/);
+ assert.equal(require('../src/product/native-analysis-policy').signedBundledTool.updateLabel,'检查脉冲与采样处理更新');
+ assert.match(ui,/class="plugin-signed-pulse-update-btn" type="button" aria-label="\$\{escapeHtml\(window\.DKDSNativeProductPolicy\.signedBundledTool\.updateLabel\)\}"[^>]*>检查更新<\/button>/);
  assert.match(witness,/\$label='检查脉冲与采样处理更新'/);
  assert.match(witness,/ControlTypeProperty,\[Windows\.Automation\.ControlType\]::Button[\s\S]*NameProperty,\$label/);
  assert.match(witness,/\$candidates\.Count -gt 1/);

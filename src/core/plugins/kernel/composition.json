@@ -4,6 +4,10 @@
   "privateModuleRuntime": true,
   "importableModules": [
     {
+      "id": "product/native-analysis-policy",
+      "path": "src/product/native-analysis-policy.js"
+    },
+    {
       "id": "contracts/presentation",
       "path": "src/core/contracts/presentation.js"
     },

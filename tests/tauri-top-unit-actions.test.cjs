@@ -6,7 +6,7 @@ const source=fs.readFileSync(path.join(__dirname,'../src/core/host/ai-window-act
 const plain=x=>JSON.parse(JSON.stringify(x)),flush=()=>new Promise(setImmediate);
 const exact={actionId:'data-center.selection.multi',itemId:'enable',controlRef:'c1'};
 function environment({allowed=true,electron=false,child=true}={}){
- const win=new EventTarget(),doc=new EventTarget(),clocks=new Map();
+ const win=new EventTarget(),doc=new EventTarget(),clocks=new Map();win.DKDSNativeProductPolicy=require('../src/product/native-analysis-policy');
  let focused=true,count=1,ref='c1',x=12,hitWidth=20,called=0,scopeGen=1,counter=0,observer=null;
  const scope={project:'p',tab:'t',owner:'builtin.data-center',activity:'data-center'};
  let arrived=true,enabled=false;

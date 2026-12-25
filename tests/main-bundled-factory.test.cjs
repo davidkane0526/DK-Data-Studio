@@ -84,7 +84,7 @@ test('actual main adapter repeats replacement only from native-pinned selected d
  let controller,nativePhase='ready',offeredDigest='bad',names=[],installed=false,finished=false,adapter;
  const context={definitions,active,stagedMainFactories,bundledDefinitions,overridePackages,state:{superPluginId:null},
   beginModuleReplacement(){names=[];installed=false;finished=false;return {names:()=>names.slice(),verify:()=>!finished,install(){installed=true;return true;},rollback(){finished=true;return true;},commit(){if(!installed)return false;finished=true;return true;}};}};
- const module={exports:{}},requires={'./context':context,'./bootstrap':{definitionById:id=>definitions.find(d=>d.manifest.id===id)},'./project/status':{serializeProject:()=>({[ID]:runtime.serialize()})},
+ const module={exports:{}},requires={'../../../../product/native-analysis-policy':require('../src/product/native-analysis-policy'),'./context':context,'./bootstrap':{definitionById:id=>definitions.find(d=>d.manifest.id===id)},'./project/status':{serializeProject:()=>({[ID]:runtime.serialize()})},
   './lifecycle':{restorePluginProjectState(_id,data){runtime.restore(data[ID]);return true;}},'./events/history':{eventEmit(){}},'./main-bundled-factory':require('../src/core/plugins/kernel/modules/main-bundled-factory')};
  const adapterSource=fs.readFileSync(path.join(__dirname,'../src/core/plugins/kernel/modules/main-bundled-factory-adapter.js'),'utf8');
  vm.runInNewContext(adapterSource,{module,require:name=>requires[name],structuredClone});adapter=module.exports;

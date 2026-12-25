@@ -7,7 +7,7 @@ const bundle=[{id:ID,manifest:{id:ID}}],scriptBase='http://dkds-plugin.localhost
 const pkg={manifest:{id:ID,version:'0.8.259'},scriptBase,files:{'plugin.js':'/* controlled */'}};
 function setup(builtins=bundle,handler=null){
  const calls=[],delays=[];
- const window={DKDSTauriProjectHost:{},DKDS_BUILTIN_PLUGINS:builtins,
+ const window={DKDSNativeProductPolicy:require('../src/product/native-analysis-policy'),DKDSTauriProjectHost:{},DKDS_BUILTIN_PLUGINS:builtins,
   DKDSPluginContract:{validateManifest:()=>({ok:true})},
   __TAURI__:{core:{invoke:async(command,args)=>{
    calls.push([command,args]);if(handler)return handler(command,args);return args.request.operation==='list'?{packages:[pkg],trialIds:[ID]}:

@@ -9,7 +9,7 @@ const source=fs.readFileSync(path.join(__dirname,'../src/core/host/tauri-activit
 const json=data=>JSON.parse(JSON.stringify(data));
 function fixture(page,invoke,{enabled=false,hostname='tauri.localhost',realTimers=false,clock=null}={}){
   const clicks=new Map(),document={documentElement:{dataset:{dkdsTauriTop:enabled?'enabled':''}},body:{inert:false},addEventListener:(name,fn)=>clicks.set(name,fn)},queue=[];
-  const window={location:{protocol:'http:',hostname,pathname:page},__TAURI__:{core:{invoke}},crypto:{randomUUID:()=> 'aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa'}};
+  const window={DKDSNativeProductPolicy:require('../src/product/native-analysis-policy'),location:{protocol:'http:',hostname,pathname:page},__TAURI__:{core:{invoke}},crypto:{randomUUID:()=> 'aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa'}};
   vm.runInNewContext(source,{window,document,setTimeout:realTimers?setTimeout:fn=>queue.push(fn),...(clock?{Date:{now:clock}}:{})});
   return {window,document,host:window.DKDSTauriActivityHost,poll:()=>queue.shift()(),clickImport:(trusted=true,match=true)=>clicks.get('click')?.({type:'click',isTrusted:trusted,target:{closest:()=>match?{}:null}})};
 }

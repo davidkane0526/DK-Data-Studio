@@ -4,7 +4,7 @@
   if(!win.DKDSTauriProjectHost||typeof invoke!=='function')return;
   const basePattern=/^http:\/\/dkds-plugin\.localhost\/[a-f0-9]{48}\/$/;
   const segment=/^[A-Za-z0-9_-][A-Za-z0-9_.-]*$/;
-  const dkts='com.dkts.keithley-4200',pulse='com.dkds.tools.pulse-sampler',officialPackages=new WeakSet(),pulsePackages=new WeakMap();
+  const dkts='com.dkts.keithley-4200',pulse=win.DKDSNativeProductPolicy?.signedBundledTool?.pluginId||null,officialPackages=new WeakSet(),pulsePackages=new WeakMap();
   let pulseReceipt=null,pulseProductAvailable=false;
   const supportsDkts=()=>win.DKDS_BUILTIN_PLUGINS?.some(row=>(row?.id||row?.manifest?.id)===dkts)===true;
   const officialInvoke=(operation,args={})=>invoke('official_dkts_plugin',{request:{operation,...args}});
@@ -48,7 +48,7 @@
     if(rows.length>1)throw Error('Signed Pulse startup package count invalid.');
     pulseReceipt=null;
     for(const pkg of rows){
-      if(pkg?.manifest?.id!==pulse||!basePattern.test(pkg.scriptBase)||!/^[a-f0-9]{64}$/.test(result.digest||''))throw Error('Signed Pulse startup identity invalid.');
+      if(!pulse||pkg?.manifest?.id!==pulse||!basePattern.test(pkg.scriptBase)||!/^[a-f0-9]{64}$/.test(result.digest||''))throw Error('Signed Pulse startup identity invalid.');
       const freeze=value=>{if(value&&typeof value==='object'&&!Object.isFrozen(value)){for(const key of Object.keys(value))freeze(value[key]);Object.freeze(value);}return value;};
       freeze(pkg);pulsePackages.set(pkg,result.digest);pulseReceipt={version:pkg.manifest.version,digest:result.digest,scriptBase:pkg.scriptBase};
     }
@@ -192,6 +192,6 @@
     if(result===true)hotTokens.delete(ticket);
     return result;
   }
-  const bridge=Object.freeze({get officialDkts(){return supportsDkts()?officialDkts:null;},get signedPulse(){return win.DKDS_BUILTIN_PLUGINS?.some(row=>(row?.id||row?.manifest?.id)===pulse)?signedPulse:null;},signedPulsePackageDigest:pkg=>pulsePackages.get(pkg)||null,resourceStatus:()=>invoke('plugin_resource_status'),hotBegin,hotFinish,choose,finishInstall,finishAuthoringInstall,uninstall,openFolder,exportZip,algorithmCatalog,preflight,loadScript,list:listExternal});
+  const bridge=Object.freeze({get officialDkts(){return supportsDkts()?officialDkts:null;},get signedPulse(){return pulse&&win.DKDS_BUILTIN_PLUGINS?.some(row=>(row?.id||row?.manifest?.id)===pulse)?signedPulse:null;},signedPulsePackageDigest:pkg=>pulsePackages.get(pkg)||null,resourceStatus:()=>invoke('plugin_resource_status'),hotBegin,hotFinish,choose,finishInstall,finishAuthoringInstall,uninstall,openFolder,exportZip,algorithmCatalog,preflight,loadScript,list:listExternal});
   Object.defineProperty(win,'DKDSTauriPluginStageHost',{value:bridge});
 })();

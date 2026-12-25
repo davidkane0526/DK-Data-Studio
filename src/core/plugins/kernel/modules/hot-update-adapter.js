@@ -1,4 +1,5 @@
 'use strict';
+const {isSignedBundledTool}=require('../../../../product/native-analysis-policy');
 const {state,definitions,active,registries,projectSlices,cleanupByPlugin,themeRegistrationCleanups,externalPackages,removeDefinition}=require('./context');
 const {definitionById,isDefinitionEnabled}=require('./bootstrap');
 const {pluginStateRow,listPluginStates}=require('./lifecycle');
@@ -65,7 +66,7 @@ function create({loadPackagedPlugin,lockPackage}){
     pending.state=answer?.state||'deferred-unsupported';pending.reason=answer?.reason||'exact-update-unavailable';
     // Only the disposable hosted proof exposes the coordinator's already
     // bounded diagnostic. No user-facing copy, paths, or project values.
-    if(id==='com.dkds.tools.pulse-sampler'&&window.__DKDS_SIGNED_PULSE_PROOF?.product===true)pending.proofDiagnostic=answer?.diagnostic;
+    if(isSignedBundledTool(id)&&window.__DKDS_SIGNED_PULSE_PROOF?.product===true)pending.proofDiagnostic=answer?.diagnostic;
     eventEmit('plugin:manager-changed',{plugins:listManagedPluginStates()});return managedPluginState(d);
   }
   async function applyPendingHotUpdate(id){
@@ -74,7 +75,7 @@ function create({loadPackagedPlugin,lockPackage}){
     return result&&d?{...managedPluginState(d),...result}:result;
   }
   async function stagePendingHotUpdate(id,version,packageDigest){
-    if((active.get(id)?.registrationOnly===true||(id==='com.dkds.tools.pulse-sampler'&&window.DKDSTauriPluginStageHost?.signedPulse?.productAvailable===true))&&typeof window.DKDSTauriActivityHost?.updateDedicatedPlugin==='function'&&/^[a-f0-9]{64}$/.test(packageDigest||'')){
+    if((active.get(id)?.registrationOnly===true||(isSignedBundledTool(id)&&window.DKDSTauriPluginStageHost?.signedPulse?.productAvailable===true))&&typeof window.DKDSTauriActivityHost?.updateDedicatedPlugin==='function'&&/^[a-f0-9]{64}$/.test(packageDigest||'')){
       const old=dedicatedPending.get(id);
       if(old?.state==='reconcile-required'&&(old.version!==version||old.digest!==packageDigest))return {...managedPluginState(definitionById(id)),hotUpdateReason:'different-update-pending'};
       dedicatedPending.set(id,{version,digest:packageDigest,state:'pending'});return applyDedicated(id);

@@ -1,4 +1,5 @@
 'use strict';
+const {isSignedBundledTool}=require('../../../../product/native-analysis-policy');
 const {state, definitions, active, disabled, registries, projectSlices, cleanupByPlugin}=require('./context');
 const {writePreferences, preferenceFor, isSystemLockedDefinition, isDefinitionEnabled, setPreference, writePrewarmPreferences, prewarmPreferenceFor, defaultPrewarmFor, isPrewarmEnabled, setPrewarmPreference, definitionById, defaultPluginIcon, workspaceMeta, topWorkspaceForPlugin}=require('./bootstrap');
 const {getRegistry}=require('./registry');
@@ -16,7 +17,7 @@ function lockHotUpdate(id){
   unlock.activate=definition=>{assert();if(definition.manifest.id!==id)throw Error('插件热更新身份不匹配。');return activateDefinitionInternal(definition,{restoreCurrentProject:false,presentationOnly:true});};
   // Full API activation is used only by the private audited bundled factory
   // transaction. The staged runtime bit keeps its actual operations paused.
-  unlock.activateFactory=definition=>{assert();if(definition.manifest.id!==id||id!=='com.dkds.tools.pulse-sampler'||!require('./context').stagedMainFactories.has(id))throw Error('Invalid staged main factory.');return activateDefinitionInternal(definition,{restoreCurrentProject:false});};
+  unlock.activateFactory=definition=>{assert();if(definition.manifest.id!==id||!isSignedBundledTool(id)||!require('./context').stagedMainFactories.has(id))throw Error('Invalid staged main factory.');return activateDefinitionInternal(definition,{restoreCurrentProject:false});};
   unlock.deactivate=()=>{assert();return deactivateInternal(id,{captureProject:false,strict:true});};
   return unlock;
 }

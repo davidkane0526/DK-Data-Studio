@@ -6,7 +6,7 @@ const root=path.resolve(__dirname,'..');
 const source=fs.readFileSync(path.join(root,'src/core/host/tauri-plugin-stage-host.js'),'utf8');
 function fixture(main,result,catalog=[]){
   const calls=[];
-  const window={DKDS_BUILTIN_PLUGINS:catalog,...(main?{DKDSTauriProjectHost:{}}:{}),__TAURI__:{core:{invoke(...args){calls.push(args);return Promise.resolve(typeof result==='function'?result(...args):result);}}}};
+  const window={DKDSNativeProductPolicy:require('../src/product/native-analysis-policy'),DKDS_BUILTIN_PLUGINS:catalog,...(main?{DKDSTauriProjectHost:{}}:{}),__TAURI__:{core:{invoke(...args){calls.push(args);return Promise.resolve(typeof result==='function'?result(...args):result);}}}};
   const added=[];
   window.addEventListener=window.removeEventListener=()=>{};
   window.DKDSPluginContract={validateManifest:()=>({ok:true})};
@@ -111,7 +111,7 @@ test('Tauri locates exact algorithm versions by querying native manifest-only in
     {source:'external',current:true,installed:true,manifest:manifest('local.active',['builtin.peak'])},
     {source:'external',current:true,installed:true,manifest:manifest('local.unready',['missing.provider'])}
   ];
-  const calls=[],window={DKDSTauriProjectHost:{},DKDSAlgorithmPackageCatalog:catalog,__TAURI__:{core:{invoke(...args){calls.push(args);return packages;}}}};
+  const calls=[],window={DKDSNativeProductPolicy:require('../src/product/native-analysis-policy'),DKDSTauriProjectHost:{},DKDSAlgorithmPackageCatalog:catalog,__TAURI__:{core:{invoke(...args){calls.push(args);return packages;}}}};
   vm.runInNewContext(source,{window,document:{}});
   const host=window.DKDSTauriPluginStageHost,ref='peak/measurement@1.0.0';
   const result=await host.algorithmCatalog(ref);

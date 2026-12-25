@@ -2,6 +2,8 @@
   'use strict';
   const win=window,{hostname,protocol,pathname}=win.location;
   const invoke=win.__TAURI__?.core?.invoke;
+  const product=win.DKDSNativeProductPolicy,signedTool=product?.signedBundledTool;
+  const isSignedTool=id=>product?.isSignedBundledTool(id)===true;
   const main=pathname==='/src/index.html',child=pathname==='/src/plugin-window/index.html';
   if(typeof invoke!=='function'||(!main&&!child)||
      !((hostname==='localhost'&&protocol==='tauri:')||
@@ -126,7 +128,7 @@
       bundledMainFactory=controller;return true;
     }
     async function readSignedBundledMainFactoryPackage(candidate){
-      if(!hotDocumentToken||candidate?.owner?.pluginId!=='com.dkds.tools.pulse-sampler'||typeof candidate.ticket!=='string')throw Error('Signed bundled candidate unavailable.');
+      if(!hotDocumentToken||!isSignedTool(candidate?.owner?.pluginId)||typeof candidate.ticket!=='string')throw Error('Signed bundled candidate unavailable.');
       const raw=await hotInvoke('activity_signed_bundled_main_package',{label:candidate.owner.sessionId,ticket:candidate.ticket,documentToken:hotDocumentToken});
       if(raw?.ticket!==candidate.ticket||raw?.packageDigest!==candidate.packageDigest||raw?.mainOwner?.documentGeneration!==hotDocumentToken||
         !/^http:\/\/dkds-plugin\.localhost\/[a-f0-9]{48}\/$/.test(raw?.scriptBase||''))throw Error('Native signed bundled main grant unavailable.');
@@ -316,7 +318,7 @@
     }
     const dedicatedFlights=new Map();
     const result=(state,reason)=>({state,reason});
-    const diagnosed=(flight,state,reason)=>flight.id==='com.dkds.tools.pulse-sampler'&&flight.diagnostic?
+    const diagnosed=(flight,state,reason)=>isSignedTool(flight.id)&&flight.diagnostic?
       {...result(state,reason),diagnostic:flight.diagnostic}:result(state,reason);
     async function findDedicatedOwner(id){
       const rows=[];
@@ -413,9 +415,9 @@
     const automaticPulse=new Map();
     async function ensureApprovedPulseOwner(pending){
       const update=win.DKDSTauriPluginStageHost?.signedPulse;
-      if(update?.productAvailable!==true||!await update.approvedOwner(pending.version,pending.packageDigest))return null;
-      const plugins=win.DKDSPlugins,activity='pulse-sampler-tool';
-      const current=plugins?.manager?.get?.('com.dkds.tools.pulse-sampler');
+      if(!signedTool||update?.productAvailable!==true||!await update.approvedOwner(pending.version,pending.packageDigest))return null;
+      const plugins=win.DKDSPlugins,activity=signedTool.activity;
+      const current=plugins?.manager?.get?.(signedTool.pluginId);
       if(!current?.active||current.isSuper||typeof plugins?.activities?.set!=='function')return {restart:true};
       if(await plugins.activities.set(activity,{automaticPulse:pending})!=='window')return {restart:true};
       let label=null;
@@ -425,11 +427,11 @@
         // its local document. A transient readiness read must not abandon
         // the already-approved hidden owner or launch another window.
         let found;
-        try{found=await findDedicatedOwner('com.dkds.tools.pulse-sampler');}
+        try{found=await findDedicatedOwner(signedTool.pluginId);}
         catch{found={reason:'owner-unavailable'};}
         label=found.owner?.sessionId||found.label||label;
         if(!label){
-          const matches=[...sessions.values()].filter(s=>{try{return s.readRouteWitness?.()?.pluginId==='com.dkds.tools.pulse-sampler';}catch{return false;}});
+          const matches=[...sessions.values()].filter(s=>{try{return isSignedTool(s.readRouteWitness?.()?.pluginId);}catch{return false;}});
           if(matches.length===1)label=matches[0].label;
         }
         if(found.owner&&found.ready)return {...found,automatic:true};
@@ -483,7 +485,7 @@
       if(flight&&(flight.pending.version!==pending.version||flight.pending.packageDigest!==pending.packageDigest))return result('reconcile-required','different-update-pending');
       if(!flight){
         let found;try{found=await findDedicatedOwner(id);}catch{return result('deferred-unsupported','owner-unavailable');}
-        if(!found.owner&&found.reason==='no-open-owner'&&id==='com.dkds.tools.pulse-sampler'&&win.DKDSTauriPluginStageHost?.signedPulse?.productAvailable===true){
+        if(!found.owner&&found.reason==='no-open-owner'&&isSignedTool(id)&&win.DKDSTauriPluginStageHost?.signedPulse?.productAvailable===true){
           const key=pending.version+':'+pending.packageDigest;
           if(automaticPulse.size&&!automaticPulse.has(key))return result('reconcile-required','different-update-pending');
           let promise=automaticPulse.get(key);
@@ -549,7 +551,7 @@
         flight.phase='native-publish';await hotCandidatePublish(owner.sessionId,flight.candidate);
         return await settleDedicated(flight);
       }catch(error){
-        if(id==='com.dkds.tools.pulse-sampler'){
+        if(isSignedTool(id)){
           const fixed=['Live TOP owner workspace changed or contains a separate draft','Exact bundled owner checkpoint required','Exact old checkpoint unavailable','Signed bundled candidate not ready','Exact signed main acknowledgement missing','Signed bundled selector CAS rejected','Exact old signed checkpoint changed'];
           const code=fixed.includes(String(error?.message||error))?String(error?.message||error):undefined;
           flight.diagnostic={phase:flight.phase||'prepare',code:flight.failureCode||code||'refused'};

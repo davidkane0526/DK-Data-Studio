@@ -16,9 +16,7 @@
  }
  // Independent, sealed native registry. An admitted child can match only the
  // exact bundled Unit callback below. No action is advertised or transported yet.
- const topButtons=new WeakMap(),topScope=Object.freeze({
-   activity:'data-center',owner:'builtin.data-center',id:'data-center.selection.multi',items:Object.freeze(['enable','disable']),domId:'dcMultiSelectBtn'
- });
+ const topButtons=new WeakMap(),topScope=window.DKDSNativeProductPolicy?.nativeTopPresentation||null;
  let focusEpoch=0,registered=false,admitted=false,retired=false;
  function trackNativeChild(){
    if(registered)return;
@@ -33,7 +31,7 @@
    window.addEventListener('pagehide',()=>{focusEpoch++;admitted=false;retired=true;},{once:true});
  }
  function bindNativeTop(button,{id,activity,owner,items,invoke}={}){
-   if(window.DKDSTauriActivityHost?.child!==true||window.electronAPI?.aiControlWindows||
+   if(!topScope||window.DKDSTauriActivityHost?.child!==true||window.electronAPI?.aiControlWindows||
       owner!==topScope.owner||activity!==topScope.activity||id!==topScope.domId||
       !Array.isArray(items)||items.length!==2||items[0]?.id!==topScope.items[0]||items[1]?.id!==topScope.items[1]||
       typeof invoke!=='function'||topButtons.has(button))return false;
@@ -42,7 +40,7 @@
    return true;
  }
  function prepareNativeTop(request,readScope,isCurrent){
-   if(!admitted||!request||Object.keys(request).sort().join(',')!=='actionId,controlRef,itemId'||
+   if(!topScope||!admitted||!request||Object.keys(request).sort().join(',')!=='actionId,controlRef,itemId'||
       request.actionId!==topScope.id||!topScope.items.includes(request.itemId)||
       typeof request.controlRef!=='string'||!/^c[1-9][0-9]{0,11}$/.test(request.controlRef)||
       typeof readScope!=='function'||typeof isCurrent!=='function')return null;
@@ -56,7 +54,7 @@
    }
    const geometry=window.DKDSAIControls;
    function find(){
-     if(!live()||document.querySelectorAll('[id="dcMultiSelectBtn"]').length!==1)return null;
+     if(!live()||document.querySelectorAll(`[id="${topScope.domId}"]`).length!==1)return null;
      return geometry?.find(['data-action-id'],[topScope.domId],node=>node.id===topScope.domId&&
        topButtons.has(node)&&geometry.identity(node).ref===controlRef);
    }
