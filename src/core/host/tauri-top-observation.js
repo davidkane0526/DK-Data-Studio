@@ -156,8 +156,9 @@
          if(!node||!root.contains(node)||!node.matches('button[data-dkds-unit-template="action-v2"]'))continue;
          filter=r.actionId;
        }else{
-         if(!r.fieldLabel||r.fieldLabel.length>32||!['spinbutton','combobox'].includes(r.role))return;
-         const labels=[...root.querySelectorAll('label.dkds-field-label')].filter(l=>l.textContent===r.fieldLabel);
+         if(!r.fieldLabel||r.fieldLabel.length>32||typeof r.fieldLabelEn!=='string'||!r.fieldLabelEn||r.fieldLabelEn.length>48||
+            !['spinbutton','combobox'].includes(r.role))return;
+         const labels=[...root.querySelectorAll('label.dkds-field-label')].filter(l=>l.textContent===r.fieldLabel||l.textContent===r.fieldLabelEn);
          if(labels.length>1)return;
          const label=labels[0],wrap=label?.closest('[data-dkds-unit-template="field-v2"]');
          node=label?.control;

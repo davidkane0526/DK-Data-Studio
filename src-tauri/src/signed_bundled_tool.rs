@@ -577,6 +577,14 @@ pub(crate) async fn product_update(app:AppHandle,window:WebviewWindow,install:Op
             "Pulse update window unavailable"=>"document-unavailable--error",
             "Pulse update window changed"=>"document-changed--error",
             "Signed Pulse channel unavailable"|"Bundled authority unavailable"=>"product-context--error",
+            "Pulse update connection unavailable"=>"connection--error",
+            "Pulse update changed; check again"=>"identity-changed--error",
+            "Pulse update download failed"=>"download--error",
+            "Pulse update response invalid"=>"download-response--error",
+            "Pulse update download incomplete"=>"download-incomplete--error",
+            "Pulse update exceeds limit"=>"download-limit--error",
+            "Signed bundled-tool ZIP identity mismatch"=>"archive-identity--error",
+            "Signed bundled-tool ownership/worker contract changed"=>"archive-contract--error",
             "确认窗口未能打开。"=>"dialog-open--error",
             "另一个确认窗口已经打开。"=>"dialog-busy--error",
             _=>if is_install{"install--error"}else{"check--error"}
@@ -610,7 +618,9 @@ async fn product_update_inner(app:AppHandle,window:WebviewWindow,install:Option<
     product_document(&app,&window,generation)?;
     let Some((requested,digest))=install else{return authority.product_candidate(&row);};
     if requested!=row.version||digest!=row.sha256{return Err("Pulse update changed; check again".into());}
+    pulse_product_trace("archive-download-start");
     let bytes=if let Some(record)=fixture.as_ref(){decode(&record.archive,plugin_zip::MAX_INPUT_BYTES)?}else{fetch_product(&client,&format!("{}/Pulse-Sampler-v{}.dkplugin",baseline.digest,row.version),row.bytes).await?};
+    pulse_product_trace("archive-downloaded");
     let record=Record{index:STANDARD.encode(index),signature,archive:STANDARD.encode(bytes)};
     verify(&record,&key,&baseline)?;
     pulse_product_trace("archive-verified");

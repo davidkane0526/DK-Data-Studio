@@ -7,6 +7,7 @@ pub struct Entry {
     #[serde(skip_serializing_if="Option::is_none")] pub dom_id: Option<&'static str>,
     #[serde(skip_serializing_if="Option::is_none")] pub action_id: Option<&'static str>,
     #[serde(skip_serializing_if="Option::is_none")] pub field_label: Option<&'static str>,
+    #[serde(skip_serializing_if="Option::is_none")] pub field_label_en: Option<&'static str>,
     pub semantic_id: &'static str,
     pub role: &'static str,
     #[serde(skip)] pub activity: &'static str,
@@ -15,17 +16,17 @@ pub struct Entry {
 }
 macro_rules! e {
     ($activity:literal,$dom:literal,$id:literal,$role:literal,$zh:literal,$en:literal) => {
-        Entry{activity:$activity,dom_id:Some($dom),action_id:None,field_label:None,semantic_id:$id,role:$role,zh:$zh,en:$en}
+        Entry{activity:$activity,dom_id:Some($dom),action_id:None,field_label:None,field_label_en:None,semantic_id:$id,role:$role,zh:$zh,en:$en}
     };
 }
 macro_rules! a {
     ($action:literal,$id:literal,$zh:literal,$en:literal) => {
-        Entry{activity:"pulse-sampler-tool",dom_id:None,action_id:Some($action),field_label:None,semantic_id:$id,role:"button",zh:$zh,en:$en}
+        Entry{activity:"pulse-sampler-tool",dom_id:None,action_id:Some($action),field_label:None,field_label_en:None,semantic_id:$id,role:"button",zh:$zh,en:$en}
     };
 }
 macro_rules! f {
     ($label:literal,$id:literal,$role:literal,$en:literal) => {
-        Entry{activity:"pulse-sampler-tool",dom_id:None,action_id:None,field_label:Some($label),semantic_id:$id,role:$role,zh:$label,en:$en}
+        Entry{activity:"pulse-sampler-tool",dom_id:None,action_id:None,field_label:Some($label),field_label_en:Some($en),semantic_id:$id,role:$role,zh:$label,en:$en}
     };
 }
 const ENTRIES: &[Entry] = &[
@@ -64,27 +65,27 @@ const ENTRIES: &[Entry] = &[
     e!("pulse","pulseCopyCsvBtn","pulse.results.copy-visible","button","复制可见结果","Copy visible results"),
     e!("pulse","pulseExportCsvBtn","pulse.results.export-visible","button","导出可见 CSV","Export visible results as CSV"),
     // Exact signed Pulse Sampler 1.9.33/1.9.34 Unit contract.
-    a!("generate","pulse-sampler.preview.generate","生成预览","Generate preview"),
-    a!("addSegment","pulse-sampler.sequence.add","加入序列","Add segment"),
+    a!("generate","pulse-sampler.preview.generate","生成预览","Preview"),
+    a!("addSegment","pulse-sampler.sequence.add","加入序列","Add to sequence"),
     a!("clearChannel","pulse-sampler.sequence.clear","清空通道","Clear channel"),
     a!("exportWave","pulse-sampler.wave.export","导出合并 CSV","Export merged CSV"),
-    a!("removeSegment","pulse-sampler.sequence.remove-last","删除最后片段","Remove last segment"),
-    a!("extract","pulse-sampler.analysis.extract","提取稳态电流","Extract steady-state current"),
+    a!("removeSegment","pulse-sampler.sequence.remove-last","删除最后片段","Delete last segment"),
+    a!("extract","pulse-sampler.analysis.extract","提取稳态电流","Extract steady current"),
     a!("copyResult","pulse-sampler.result.copy","复制结果表","Copy result table"),
     a!("exportResult","pulse-sampler.result.export","导出结果 CSV","Export result CSV"),
-    f!("脉冲电压上限","pulse-sampler.parameter.voltage-max","spinbutton","Maximum pulse voltage"),
-    f!("电压步长 / 方波数","pulse-sampler.parameter.voltage-step","spinbutton","Voltage step / square wave count"),
+    f!("脉冲电压上限","pulse-sampler.parameter.voltage-max","spinbutton","Pulse limit"),
+    f!("电压步长 / 方波数","pulse-sampler.parameter.voltage-step","spinbutton","Voltage step / square waves"),
     f!("读取电压","pulse-sampler.parameter.read-voltage","spinbutton","Read voltage"),
     f!("脉冲时间","pulse-sampler.parameter.pulse-time","spinbutton","Pulse time"),
     f!("读取时间","pulse-sampler.parameter.read-time","spinbutton","Read time"),
     f!("时间偏移","pulse-sampler.parameter.time-shift","spinbutton","Time offset"),
     f!("周期","pulse-sampler.parameter.cycle","spinbutton","Cycle"),
-    f!("拉伸系数","pulse-sampler.parameter.ratio","spinbutton","Stretch ratio"),
+    f!("拉伸系数","pulse-sampler.parameter.ratio","spinbutton","Stretch factor"),
     f!("工程数据","pulse-sampler.analysis.source","combobox","Project data"),
     f!("Time 列","pulse-sampler.analysis.time","combobox","Time column"),
     f!("Current 列","pulse-sampler.analysis.current","combobox","Current column"),
-    f!("前剔除点","pulse-sampler.analysis.trim-left","spinbutton","Trim leading points"),
-    f!("后剔除点","pulse-sampler.analysis.trim-right","spinbutton","Trim trailing points"),
+    f!("前剔除点","pulse-sampler.analysis.trim-left","spinbutton","Points cut in front"),
+    f!("后剔除点","pulse-sampler.analysis.trim-right","spinbutton","Points cut at end"),
     f!("X","pulse-sampler.result.x","combobox","X"),
     f!("Y","pulse-sampler.result.y","combobox","Y"),
     // src/plugins/resonance-workbench/unit-presentation.js.

@@ -200,17 +200,17 @@ test('new Data Center static field identities carry geometry only, not project v
 test('Pulse Unit identities resolve only actual associated controls, never their generated IDs, values or labels',async()=>{
  const registry=[
   {semanticId:'pulse-sampler.preview.generate',actionId:'generate',role:'button'},
-  {semanticId:'pulse-sampler.parameter.voltage-max',fieldLabel:'脉冲电压上限',role:'spinbutton'}
+  {semanticId:'pulse-sampler.parameter.voltage-max',fieldLabel:'脉冲电压上限',fieldLabelEn:'Pulse limit',role:'spinbutton'}
  ];
- for(const [mode,semantic,allowed] of [['exact-action',registry[0].semanticId,true],['exact-field',registry[1].semanticId,true],['paged',null,true],['duplicate',registry[0].semanticId,false],['wrong-page',registry[0].semanticId,false],['wrong-field',registry[1].semanticId,false]]){
+ for(const [mode,semantic,allowed] of [['exact-action',registry[0].semanticId,true],['exact-field',registry[1].semanticId,true],['english-field',registry[1].semanticId,true],['bilingual-duplicate',registry[1].semanticId,false],['paged',null,true],['duplicate',registry[0].semanticId,false],['wrong-page',registry[0].semanticId,false],['wrong-field',registry[1].semanticId,false]]){
   const calls=[];
   const f=fixture({pathname:'/src/plugin-window/index.html',invoke:async(cmd,args)=>{
    calls.push({cmd,args:args?plain(args):null});
    return cmd==='activity_controls_take'?{id:'proof',args:{limit:2,semantic},registry}:true;
   }});
   const wrap={},action={matches:()=>true},field={id:'dkds-unit-field-local',parentElement:wrap,matches:()=>true};
-  const label={textContent:'脉冲电压上限',closest:()=>wrap,control:field,htmlFor:mode==='wrong-field'?'wrong':field.id};
-  const root={contains:()=>true,querySelectorAll:()=>[label]};
+  const label={textContent:mode==='english-field'?'Pulse limit':'脉冲电压上限',closest:()=>wrap,control:field,htmlFor:mode==='wrong-field'?'wrong':field.id};
+  const root={contains:()=>true,querySelectorAll:()=>mode==='bilingual-duplicate'?[label,{...label,textContent:'Pulse limit'}]:[label]};
   f.document.getElementById=()=>root;
   f.document.querySelectorAll=selector=>selector.includes('data-action-id')?(mode==='duplicate'?[action,action]:[action]):[root];
   const local=f.window.DKDSAIControls;

@@ -142,8 +142,8 @@ try{
    const focus=await wait('signed Pulse native focus',()=>invoke('top_fixture_report',{passed:false,message:'',focusRole:activity}).catch(()=>null));
    if(!focus.foreground||!focus.documentFocus)throw Error('Signed Pulse owner not physically focused');
    for(const [semantic,role,names] of [
-     ['pulse-sampler.preview.generate','button',['生成预览','Generate preview']],
-     ['pulse-sampler.parameter.voltage-max','spinbutton',['脉冲电压上限','Maximum pulse voltage']]
+     ['pulse-sampler.preview.generate','button',['生成预览','Preview']],
+     ['pulse-sampler.parameter.voltage-max','spinbutton',['脉冲电压上限','Pulse limit']]
    ]){
      const tree=await wait('signed Pulse exact read-only '+semantic,async()=>{
        const r=await call('ui.controls.tree',{renderer:'focused',semantic,limit:2,includeOffscreen:true});
