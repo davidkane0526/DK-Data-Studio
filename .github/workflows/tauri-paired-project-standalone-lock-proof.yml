@@ -1,0 +1,61 @@
+name: DKDS standalone paired current-project locked library proof (unpublished)
+on:
+  push:
+    branches: [feat/tauri-paired-project-standalone-lock-proof]
+permissions:
+  contents: read
+jobs:
+  standalone-library:
+    if: github.repository == 'davidkane0526/DK-Data-Studio' && contains(github.event.head_commit.message, '[paired-standalone-lock-proof]')
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Resolve only exact known registry dependencies and run locked standalone tests
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          if (!$IsWindows -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:GITHUB_ACTIONS -cne 'true') { throw 'Hosted Windows only.' }
+          if (Test-Path -LiteralPath 'C:\S4200') { throw 'No instrument environment in this proof.' }
+          $parent = (& git rev-parse HEAD^).Trim()
+          $paths = @(& git diff --name-only HEAD^ HEAD)
+          if ($parent -cne 'f3d6846aa53a5e9024e4d8efcd8d9b22c25ad24f' -or $paths.Count -ne 1 -or $paths[0] -cne '.github/workflows/tauri-paired-project-standalone-lock-proof.yml') { throw 'Unexpected source parent or diff.' }
+          $lock = 'paired-project-core/Cargo.lock'
+          if (Test-Path -LiteralPath $lock) { throw 'Initial lock generation must not overwrite a committed lock.' }
+          if ((& git rev-parse HEAD:src-tauri/Cargo.lock).Trim() -cne 'ec5862119451078bdb67af671455ca3e1117e1e3') { throw 'Unrecognized exact Core lock.' }
+          rustup toolchain install stable --profile minimal
+          python -c "import pathlib,subprocess; pathlib.Path('paired-project-core/Cargo.lock').write_bytes(subprocess.check_output(['git','cat-file','blob','ec5862119451078bdb67af671455ca3e1117e1e3']))"
+          $metadata = Join-Path $env:RUNNER_TEMP 'dkds-standalone-metadata.json'
+          cargo +stable metadata --manifest-path paired-project-core/Cargo.toml --format-version 1 --filter-platform x86_64-pc-windows-msvc | Set-Content -Encoding utf8 $metadata
+          python paired-project-core/verify-core-lock.py src-tauri/Cargo.lock $lock $metadata
+          cargo +stable metadata --locked --manifest-path paired-project-core/Cargo.toml --format-version 1 --filter-platform x86_64-pc-windows-msvc | Set-Content -Encoding utf8 $metadata
+          python paired-project-core/verify-core-lock.py src-tauri/Cargo.lock $lock $metadata
+          cargo +stable tree --locked --manifest-path paired-project-core/Cargo.toml --edges normal,build,dev
+          $PSNativeCommandUseErrorActionPreference = $false
+          $result = @(& cargo +stable test --locked --manifest-path paired-project-core/Cargo.toml --lib -- --test-threads=1)
+          $testExit = $LASTEXITCODE
+          $PSNativeCommandUseErrorActionPreference = $true
+          $result | Write-Host
+          if ($testExit -ne 0) { throw 'Locked standalone tests failed.' }
+          foreach ($name in @('dpapi_custody_roundtrip_and_refuses_corruption','pure_public_range_schema_preserves_null_and_rejects_private_or_mismatched_header','exact_remote_project_pin_and_independent_cursor_revision','selected_lifetime_revision_and_exact_numeric_dimensions','parent_channel_eof_or_explicit_stop_retires_inflight_owner_read','shared_actor_owns_non_tauri_guard_and_retires_pending_rows_on_eof_or_stop','status_protocol_and_wrong_key_never_reach_project_provider','active_retirement_cancels_inflight_provider_and_disallows_new_dispatch','approval_audience_never_crosses_and_old_retire_cannot_remove_replacement')) {
+            if (@($result | Where-Object { $_ -match ('^test .*::' + $name + ' \.\.\. ok$') }).Count -ne 1) { throw "Missing exact standalone proof: $name" }
+          }
+          if (@($result | Where-Object { $_ -match 'native_tauri_product_adapter_remains_in_paired_build|runs_exact_core_transport_and_broker_only_for_fixed_authorized_projections' }).Count -ne 0) { throw 'Tauri host leaked into standalone package.' }
+          $bytes = [IO.File]::ReadAllBytes((Resolve-Path -LiteralPath $lock).Path)
+          $encoded = [Convert]::ToBase64String($bytes)
+          $digest = (Get-FileHash -Algorithm SHA256 -LiteralPath $lock).Hash.ToLowerInvariant()
+          $blob = (& git hash-object --no-filters $lock).Trim()
+          Write-Host "STANDALONE_LOCK_BEGIN sha256=$digest git=$blob bytes=$($bytes.Length)"
+          for ($i=0; $i -lt $encoded.Length; $i+=768) { $n = [Math]::Min(768,$encoded.Length-$i); Write-Host ('STANDALONE_LOCK_CHUNK ' + $encoded.Substring($i,$n)) }
+          Write-Host 'STANDALONE_LOCK_END'
+          Write-Host 'PASS standalone exact known dependencies, no Tauri/HTTP graph, locked real TLS/typed/parent/actor/DPAPI/retirement proof. Lock must be committed in separate reviewed child before reuse.'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: exact-standalone-paired-project-cargo-lock
+          path: paired-project-core/Cargo.lock
+          if-no-files-found: error
+          retention-days: 7
