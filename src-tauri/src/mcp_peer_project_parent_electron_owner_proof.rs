@@ -1,12 +1,14 @@
 //! Hosted-only actual Electron owner process proof. Never a signed/product feature.
 //! No arbitrary arguments, named endpoint from caller, shell or real data.
-use super::{ParentLease,ParentScope,Request,Reply,ReplyKind,Operation,read_frame,write_frame,MAX_REQUEST,MAX_REPLY};
-use super::super::{BoundProject,ProjectPeer,Scope,read_one,wire::ReadLease};
+use super::{ParentLease,ParentScope,read_frame,write_frame};
+use super::super::{actor::BoundProject,ProjectPeer,wire::{NetworkScope,ReadLease}};
+#[cfg(test)]
+use super::super::wire::read_one;
 use super::super::super::super::{Book,Card,DeviceKey,Identity};
 use ring::{rand::SystemRandom,signature::Ed25519KeyPair};
 use serde::{Deserialize,Serialize};
 use sha2::{Digest,Sha256};
-use std::{ffi::OsStr,fs,net::{Ipv4Addr,SocketAddrV4},path::{Path,PathBuf},sync::Arc,time::Duration};
+use std::{ffi::OsStr,fs,net::{Ipv4Addr,SocketAddr,SocketAddrV4},path::{Path,PathBuf},sync::Arc,time::Duration};
 use tokio::time::{timeout,Instant};
 use windows_sys::Win32::{
     Foundation::{CloseHandle,FILETIME,HANDLE,INVALID_HANDLE_VALUE},
@@ -15,7 +17,7 @@ use windows_sys::Win32::{
         Console::{GetStdHandle,STD_INPUT_HANDLE,STD_OUTPUT_HANDLE},
         Diagnostics::ToolHelp::{CreateToolhelp32Snapshot,Process32FirstW,Process32NextW,PROCESSENTRY32W,TH32CS_SNAPPROCESS},
         Pipes::{GetNamedPipeClientProcessId,GetNamedPipeServerProcessId},
-        Threading::{GetCurrentProcess,GetCurrentProcessId,GetProcessTimes,OpenProcess,QueryFullProcessImageNameW,WaitForSingleObject,PROCESS_QUERY_LIMITED_INFORMATION},
+        Threading::{GetCurrentProcessId,GetProcessTimes,OpenProcess,QueryFullProcessImageNameW,WaitForSingleObject,PROCESS_QUERY_LIMITED_INFORMATION},
     },
 };
 const PREFIX:&str="dkds-electron-owner-proof-";
@@ -23,6 +25,20 @@ const ARG:&str="--paired-electron-owner-proof";
 const HANDSHAKE_CAP:usize=2048;
 const SYNCHRONIZE_RIGHT:u32=0x00100000;
 const WAIT_TIMEOUT_VALUE:u32=258;
+
+// This fixture-only exact scope does not enable the Tauri product's
+// test/top-ci scope in a release library. The generic actor and wire still
+// require owner authority and only admit the fixed IPv4 loopback peer.
+#[derive(Clone,Copy)]
+struct HostedLoopback;
+impl NetworkScope for HostedLoopback{
+    fn ip(&self)->Ipv4Addr{Ipv4Addr::LOCALHOST}
+    fn current(&self)->bool{true}
+    fn admits(&self,local:SocketAddrV4,peer:SocketAddr)->bool{
+        local.ip()==&Ipv4Addr::LOCALHOST&&local.port()!=0&&matches!(peer,SocketAddr::V4(v) if v.ip()==&Ipv4Addr::LOCALHOST&&v.port()!=0)
+    }
+    fn allows_port(&self,_port:u16)->bool{true}
+}
 
 fn exact_root()->Result<PathBuf,&'static str>{
     if std::env::var("GITHUB_ACTIONS").as_deref()!=Ok("true")||std::env::var("RUNNER_ENVIRONMENT").as_deref()!=Ok("github-hosted"){return Err("hosted")}
@@ -155,7 +171,7 @@ async fn child(root:PathBuf)->Result<(),&'static str>{
     let remote=Card::parse(input.remote_card.as_bytes()).map_err(|_|"remote-card")?;
     let peer=Arc::new(paired_peer(local,remote).ok_or("peer")?);
     let live_parent=parent.clone();
-    let bound=BoundProject::reserve(Scope::Loopback,0,peer,Arc::new(move||live_parent.current())).map_err(|_|"reserve")?;
+    let bound=BoundProject::reserve(HostedLoopback,0,peer,Arc::new(move||live_parent.current())).map_err(|_|"reserve")?;
     let hello=Hello{nonce:input.nonce,parent_pid:parent.pid,parent_created:creation_text(parent.created),
         child_pid:unsafe{GetCurrentProcessId()},card:serde_json::to_string(&own).map_err(|_|"card")?,address:bound.addr.to_string()};
     timeout(Duration::from_secs(5),write_frame(&mut writer,&hello,HANDSHAKE_CAP)).await.map_err(|_|"hello")?.ok_or("hello")?;
@@ -315,7 +331,7 @@ mod electron_owner_process_tests{
         let peer=paired_peer(local,Card::parse(hello.card.as_bytes()).unwrap()).unwrap();
         let first=timeout(Duration::from_secs(8),async{
             loop{
-                match read_one(&Scope::Loopback,addr,&peer,Q_INDEX,None,||true).await{
+                match read_one(&HostedLoopback,addr,&peer,Q_INDEX,None,||true).await{
                     Ok(frame)=>break frame,
                     Err(e) if e.downcast_ref::<std::io::Error>().is_some_and(|io|io.kind()==std::io::ErrorKind::ConnectionRefused)=>
                         tokio::time::sleep(Duration::from_millis(50)).await,
@@ -327,25 +343,25 @@ mod electron_owner_process_tests{
         assert_eq!(index["projectId"],"fixture-live-project");assert_eq!(index["total"],1);
         assert!(!index.to_string().contains("PRIVATE_CAPTURED"));assert!(!index.to_string().contains("888888"));
         let instance=Some(first.instance);
-        let flow=read_one(&Scope::Loopback,addr,&peer,Q_WORKFLOWS,instance,||true).await.unwrap();
+        let flow=read_one(&HostedLoopback,addr,&peer,Q_WORKFLOWS,instance,||true).await.unwrap();
         let flow:Value=serde_json::from_slice(&flow.bytes).unwrap();
         assert_eq!(flow["rows"][0]["test"]["name"],"Fixture test");assert_eq!(flow["rows"][0]["test"]["testType"],"smu-list-pulse");
-        let rows=read_one(&Scope::Loopback,addr,&peer,&row_query(&index,"measurement"),instance,||true).await.unwrap();
+        let rows=read_one(&HostedLoopback,addr,&peer,&row_query(&index,"measurement"),instance,||true).await.unwrap();
         let rows:Value=serde_json::from_slice(&rows.bytes).unwrap();
         assert_eq!(rows["values"],serde_json::json!([[111111],[222222]]));
         command.send("advance").unwrap();
         // The local browser updates and performs its own HTTP read while an
         // independent paired native reader probes the *same* document owner.
         // A transient busy must not invalidate either already approved lease.
-        let (advanced,overlap)=tokio::join!(timeout(Duration::from_secs(15),advance),read_one(&Scope::Loopback,addr,&peer,Q_INDEX,instance,||true));
+        let (advanced,overlap)=tokio::join!(timeout(Duration::from_secs(15),advance),read_one(&HostedLoopback,addr,&peer,Q_INDEX,instance,||true));
         let advanced=advanced.unwrap().unwrap().expect("Live owner advance");
         assert_eq!(advanced["kind"],"advanced");assert_eq!(advanced["localStatus"],200);assert_eq!(advanced["storeCount"],2);
         if let Ok(frame)=overlap{let value:Value=serde_json::from_slice(&frame.bytes).unwrap();assert_eq!(value["projectId"],"fixture-live-project");}
-        let next=read_one(&Scope::Loopback,addr,&peer,Q_INDEX,instance,||true).await.unwrap();
+        let next=read_one(&HostedLoopback,addr,&peer,Q_INDEX,instance,||true).await.unwrap();
         let next:Value=serde_json::from_slice(&next.bytes).unwrap();assert_eq!(next["total"],2);
-        let flow=read_one(&Scope::Loopback,addr,&peer,Q_WORKFLOWS,instance,||true).await.unwrap();
+        let flow=read_one(&HostedLoopback,addr,&peer,Q_WORKFLOWS,instance,||true).await.unwrap();
         let flow:Value=serde_json::from_slice(&flow.bytes).unwrap();assert_eq!(flow["rows"][0]["test"]["name"],"Renamed current test");
-        let rows=read_one(&Scope::Loopback,addr,&peer,&row_query(&next,"new-result"),instance,||true).await.unwrap();
+        let rows=read_one(&HostedLoopback,addr,&peer,&row_query(&next,"new-result"),instance,||true).await.unwrap();
         let rows:Value=serde_json::from_slice(&rows.bytes).unwrap();assert_eq!(rows["values"],serde_json::json!([[333333],[444444]]));
         command.send("switch").unwrap();
         let closed=timeout(Duration::from_secs(15),finished).await.unwrap().unwrap().expect("Scope switch revoked actual helper");
