@@ -174,6 +174,10 @@
     ordered.push('plugin-kernel');
 
     for (const id of ordered){
+      if(id==='data-model'){
+        const src='../core/data/table-owner-feed.js';
+        await measure('data-table-owner-feed',()=>loadScript(src),startupProfile.dependencies,{src});
+      }
       await measure(id,()=>loadScript(DEPENDENCY_SCRIPTS[id]),startupProfile.dependencies,{src:DEPENDENCY_SCRIPTS[id]});
       if(id==='data-model'){
         const src='../core/data/statistics.js';

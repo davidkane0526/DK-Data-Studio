@@ -228,4 +228,4 @@ function createOwnerProjection({readScope,store,current,settings}){
    return bounded(page,96*1024)?page:null;
  }
 }
-module.exports={createOwnerProjection};
+module.exports=Object.freeze({createOwnerProjection});

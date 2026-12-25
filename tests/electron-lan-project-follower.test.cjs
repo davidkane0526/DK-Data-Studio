@@ -10,6 +10,7 @@ const source=fs.readFileSync(path.join(root,'src/core/data/model.js'),'utf8');
 function fake(){
  const page={location:{protocol:'file:',pathname:'/src/index.html'},electronAPI:{isElectronApp:true}};page.top=page;
  const context=vm.createContext({window:page,console,TextEncoder,queueMicrotask});
+ vm.runInContext(fs.readFileSync(path.join(root,'src/core/data/table-owner-feed.js'),'utf8'),context);
  vm.runInContext(source,context);
  const data=page.DKDSData,store=data.createStore();
  const add=(id,values)=>store.publish(data.createTable({

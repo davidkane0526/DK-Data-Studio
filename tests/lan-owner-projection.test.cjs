@@ -1,7 +1,8 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
 const {createOwnerProjection}=require('../src/app/modules/lan-owner-projection');
-const window={};vm.runInNewContext(fs.readFileSync(require.resolve('../src/core/data/model.js'),'utf8'),{window,queueMicrotask});
+const window={},context=vm.createContext({window,queueMicrotask});
+for(const file of ['table-owner-feed','model'])vm.runInContext(fs.readFileSync(require.resolve('../src/core/data/'+file+'.js'),'utf8'),context);
 const serial=value=>JSON.parse(JSON.stringify(value));
 test('reads real Store metadata and bounds selected numeric history, denies late scopes',()=>{
  const data=window.DKDSData,store=data.createStore();

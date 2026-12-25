@@ -13,6 +13,7 @@ fs.mkdirSync(path.join(tmp,'src'));fs.mkdirSync(path.join(tmp,'user-data'));
 app.setPath('userData',path.join(tmp,'user-data'));
 const entry=path.join(tmp,'src','index.html'),preload=path.join(tmp,'src','preload.cjs');
 fs.writeFileSync(preload,"require('electron').contextBridge.exposeInMainWorld('electronAPI',{isElectronApp:true});");
+fs.copyFileSync(path.join(root,'src/core/data/table-owner-feed.js'),path.join(tmp,'src','table-owner-feed.js'));
 fs.copyFileSync(path.join(root,'src/core/data/model.js'),path.join(tmp,'src','model.js'));
 const read=rel=>fs.readFileSync(path.join(root,rel),'utf8');
 const modules=[
@@ -35,7 +36,7 @@ window.scenario={append:()=>add('new-result',[333333,444444]),rename:()=>{settin
 document.body.textContent='Disposable owner ready';
 `;
 fs.writeFileSync(path.join(tmp,'src','harness.js'),harness);
-fs.writeFileSync(entry,'<!doctype html><meta charset="utf-8"><body><script src="model.js"></script><script src="harness.js"></script></body>');
+fs.writeFileSync(entry,'<!doctype html><meta charset="utf-8"><body><script src="table-owner-feed.js"></script><script src="model.js"></script><script src="harness.js"></script></body>');
 let native=null,browser=null,server=null,follower=null;
 const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 async function until(fn,label,ms=18000){const deadline=Date.now()+ms;let last;while(Date.now()<deadline){try{last=await fn();if(last)return last;}catch{}await wait(100);}throw Error(label+' not observed');}
