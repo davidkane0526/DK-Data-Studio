@@ -2,7 +2,7 @@
 //! view. The TLS receiver separately pins the exact ephemeral lease instance.
 //! This model never imports/writes a local project or grants an operation.
 use super::{id,Page,ProjectIndexPage,WorkflowIndex,Table,MAX_CATALOG_BYTES,MAX_PAGE_BYTES,MAX_ROWS,MAX_SAFE};
-use crate::lan_web::ProjectOutput;
+use crate::lan_project_projection::ProjectOutput;
 
 #[derive(Clone,Copy)]
 pub(crate) enum RemoteRead {

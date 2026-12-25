@@ -24,6 +24,7 @@ mod lan_main_mount_proof;
 mod top_observation_focus_proof;
 mod lan_project_owner;
 mod lan_project_snapshot;
+mod lan_project_projection;
 mod lan_committed_mirror;
 #[cfg(any(windows, test))]
 mod lan_project_transport;

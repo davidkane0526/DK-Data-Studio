@@ -1,6 +1,6 @@
 //! Transport-independent Core adapter. No IPC, listener, renderer grant or
 //! storage. Only a native document/mount owner can supply an approved provider.
-use crate::lan_web::{projection, ProjectOutput, ProjectProvider, Projection};
+use crate::lan_project_projection::{projection, ProjectOutput, ProjectProvider, Projection};
 use std::{
     io::{self, Write},
     sync::Arc,
@@ -139,6 +139,12 @@ impl ProjectReadLease {
             .split_once('?')
             .map_or((path, None), |(path, query)| (path, Some(query)));
         let parsed = projection(path, query)?;
+        self.read_projection(parsed, deadline).await
+    }
+    // Typed fixed projection path for the paired wire adapter. The existing
+    // raw companion reader above retains its identical bounded parser.
+    pub(crate) async fn read_projection(&self, parsed:Projection, deadline:Instant)->Option<Vec<u8>> {
+        if !self.current() || Instant::now() >= deadline { return None; }
         let (shape, cap) = match parsed {
             Projection::Catalog => (0, PAGE_CAP),
             Projection::Index { .. } => (1, PAGE_CAP),
