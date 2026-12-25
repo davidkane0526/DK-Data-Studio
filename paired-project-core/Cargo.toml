@@ -12,6 +12,11 @@ name = "dkds-paired-project-host"
 path = "src/bin/paired-project-host.rs"
 required-features = ["electron-native-host"]
 
+[[bin]]
+name = "paired-owner-handshake-proof"
+path = "src/bin/paired-owner-handshake-proof.rs"
+required-features = ["electron-native-host"]
+
 [dependencies]
 serde = { version = "=1.0.230", features = ["derive"] }
 serde_json = "=1.0.157"

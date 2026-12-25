@@ -1,0 +1,116 @@
+name: DKDS bounded native packaged owner writer proof (unsigned/unpublished)
+on:
+  push:
+    branches: [feat/tauri-paired-project-bounded-writer-proof]
+permissions:
+  contents: read
+jobs:
+  owner-handshake:
+    if: github.repository == 'davidkane0526/DK-Data-Studio' && contains(github.event.head_commit.message, '[paired-bounded-writer-proof]')
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Real packaged Electron process and sealed native direct pipe owner
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          if (!$IsWindows -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:GITHUB_ACTIONS -cne 'true') { throw 'Hosted Windows only.' }
+          if (Test-Path -LiteralPath 'C:\S4200') { throw 'No instrument environment in this proof.' }
+          foreach ($name in @('WINDOWS_SIGNING_PFX','WINDOWS_SIGNING_PASSWORD','CSC_LINK','CSC_KEY_PASSWORD','WIN_CSC_LINK','WIN_CSC_KEY_PASSWORD','CSC_KEY_LINK')) {
+            if ([Environment]::GetEnvironmentVariable($name)) { throw 'No signing credentials in unsigned proof.' }
+          }
+          $parent = (& git rev-parse HEAD^).Trim()
+          $paths = @(& git diff --name-only HEAD^ HEAD)
+          if ($parent -cne 'ccf6f6a6e25a4104690aa2eac631b8f7b9ab127b' -or $paths.Count -ne 4 -or @(Compare-Object @('.github/workflows/tauri-paired-project-bounded-writer-proof.yml','paired-project-core/Cargo.toml','paired-project-core/src/bin/paired-owner-handshake-proof.rs','paired-project-core/tests/fixtures/packaged-owner-parent.cjs') $paths).Count -ne 0) { throw 'Unexpected exact source parent or diff.' }
+          if ((& git rev-parse HEAD:paired-project-core/Cargo.lock).Trim() -cne '24647417cc2729de42524f327454bf8db93594f1') { throw 'Exact standalone lock changed.' }
+          $root = Join-Path $env:RUNNER_TEMP ('dkds-packaged-owner-proof-' + [Guid]::NewGuid().ToString('N'))
+          New-Item -ItemType Directory -Path $root | Out-Null
+          $deps = Join-Path $root 'deps'
+          npm.cmd install --prefix $deps --no-save --no-package-lock --no-audit --no-fund @electron/asar@3.4.1
+          $env:DKDS_HOSTED_ASAR_MODULE = Join-Path $deps 'node_modules\@electron\asar'
+          $stage = Join-Path $root 'electron-stage'
+          git fetch --no-tags origin da4cb35387de4b276991e0bb4ebe2374b3993adb
+          git worktree add --detach $stage da4cb35387de4b276991e0bb4ebe2374b3993adb
+          Push-Location $stage
+          try {
+            if ((& git rev-parse HEAD).Trim() -cne 'da4cb35387de4b276991e0bb4ebe2374b3993adb') { throw 'Exact Electron stage source mismatch.' }
+            npm install --no-audit --no-fund --no-package-lock
+            npm run runtime:build
+            npm run styles:build
+            npm run brand:assets
+            npm run sdk:authoring
+            node scripts/generate-plugin-index.js
+            node scripts/validate-plugins.js
+            node scripts/prepare-build.js --windows-unpacked
+            node scripts/prepare-paired-helper-package.js seal
+          } finally { Pop-Location }
+          $distribution = Join-Path $stage 'dist\win-unpacked'
+          $parentExe=Join-Path $distribution 'DK Data Studio.exe'
+          if (!(Test-Path -LiteralPath $parentExe) -or !(Test-Path -LiteralPath (Join-Path $distribution 'resources\app.asar'))) { throw 'Exact unpacked Electron product package absent.' }
+          $seal=Get-Content -Raw (Join-Path $stage 'dist\paired-helper-seal.json') | ConvertFrom-Json
+          if ($seal.productVersion -cne '3.72.101' -or (Get-FileHash -LiteralPath $parentExe -Algorithm SHA256).Hash.ToLowerInvariant() -cne $seal.parentSha256) { throw 'Exact actual packaged parent identity mismatch.' }
+          Write-Host "Actual pinned Electron unpacked stage parent/version verified."
+          function New-HostedPackage([string]$Name,[bool]$Changed) {
+            $install = Join-Path $root $Name
+            $app = Join-Path $root ($Name+'-app')
+            New-Item -ItemType Directory -Path $install,$app | Out-Null
+            Get-ChildItem -LiteralPath $distribution -Force | Copy-Item -Destination $install -Recurse -Force
+            $resources = Join-Path $install 'resources'
+            # Replace only this temporary hosted fixture copy, never the actual build stage.
+            Remove-Item -LiteralPath (Join-Path $resources 'app.asar')
+            New-Item -ItemType Directory -Path (Join-Path $resources 'dkds-native') | Out-Null
+            Copy-Item -LiteralPath 'paired-project-core/tests/fixtures/packaged-owner-parent.cjs' -Destination (Join-Path $app 'index.cjs')
+            '{"name":"dkds-hosted-owner-fixture","version":"3.72.101","main":"index.cjs"}' | Set-Content -LiteralPath (Join-Path $app 'package.json') -Encoding utf8
+            if ($Changed) { 'changed sealed archive' | Set-Content -LiteralPath (Join-Path $app 'changed.txt') -Encoding utf8 }
+            $env:DKDS_HOSTED_ASAR_INPUT=$app
+            $env:DKDS_HOSTED_ASAR_OUTPUT=Join-Path $resources 'app.asar'
+            node -e "require(process.env.DKDS_HOSTED_ASAR_MODULE).createPackage(process.env.DKDS_HOSTED_ASAR_INPUT,process.env.DKDS_HOSTED_ASAR_OUTPUT).catch(e=>{console.error(e);process.exitCode=1})"
+            if (!(Test-Path -LiteralPath $env:DKDS_HOSTED_ASAR_OUTPUT)) { throw 'Exact packaged app.asar absent.' }
+            return $install
+          }
+          $valid=New-HostedPackage 'valid-package' $false
+          $changed=New-HostedPackage 'changed-package' $true
+          $env:DKDS_ELECTRON_PACKAGE_VERSION='3.72.101'
+          $env:DKDS_ELECTRON_PARENT_SHA256=(Get-FileHash -LiteralPath (Join-Path $valid 'DK Data Studio.exe') -Algorithm SHA256).Hash.ToLowerInvariant()
+          $env:DKDS_ELECTRON_ASAR_SHA256=(Get-FileHash -LiteralPath (Join-Path $valid 'resources\app.asar') -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ((Get-FileHash -LiteralPath (Join-Path $changed 'DK Data Studio.exe') -Algorithm SHA256).Hash.ToLowerInvariant() -cne $env:DKDS_ELECTRON_PARENT_SHA256 -or (Get-FileHash -LiteralPath (Join-Path $changed 'resources\app.asar') -Algorithm SHA256).Hash.ToLowerInvariant() -ceq $env:DKDS_ELECTRON_ASAR_SHA256) { throw 'Changed archive fixture not exact.' }
+          $env:CARGO_TARGET_DIR=Join-Path $root 'target'
+          rustup toolchain install stable --profile minimal
+          $metadata=Join-Path $root 'metadata.json'
+          cargo +stable metadata --locked --manifest-path paired-project-core/Cargo.toml --features electron-native-host --format-version 1 --filter-platform x86_64-pc-windows-msvc | Set-Content -Encoding utf8 $metadata
+          python paired-project-core/verify-core-lock.py src-tauri/Cargo.lock paired-project-core/Cargo.lock $metadata
+          cargo +stable test --locked --manifest-path paired-project-core/Cargo.toml --features electron-native-host --lib -- --test-threads=1
+          cargo +stable build --locked --release --manifest-path paired-project-core/Cargo.toml --features electron-native-host --bin paired-owner-handshake-proof
+          $source=Join-Path $root 'target\release\paired-owner-handshake-proof.exe'
+          foreach ($install in @($valid,$changed)) {
+            $target=Join-Path $install 'resources\dkds-native\dkds-paired-project-host.exe'
+            Copy-Item -LiteralPath $source -Destination $target
+            if ((Get-AuthenticodeSignature -LiteralPath $target).Status -ne 'NotSigned') { throw 'Expected unsigned hosted proof child only.' }
+          }
+          function Run-HostedParent([string]$Install,[string]$Argument,[string]$Name) {
+            $exe=Join-Path $Install 'DK Data Studio.exe'
+            $out=Join-Path $root ($Name+'.out.txt');$err=Join-Path $root ($Name+'.err.txt')
+            if ($Argument) { $child=Start-Process -FilePath $exe -ArgumentList $Argument -WorkingDirectory $Install -RedirectStandardOutput $out -RedirectStandardError $err -PassThru }
+            else { $child=Start-Process -FilePath $exe -WorkingDirectory $Install -RedirectStandardOutput $out -RedirectStandardError $err -PassThru }
+            if (!$child.WaitForExit(45000)) { try{$child.Kill()}catch{};throw "Hosted exact parent $Name timed out." }
+            Get-Content -LiteralPath $out,$err -ErrorAction SilentlyContinue | Write-Host
+            if ($child.ExitCode -ne 0) { throw "Hosted exact parent $Name exited $($child.ExitCode)." }
+            Write-Host "PASS actual packaged parent $Name."
+          }
+          Run-HostedParent $valid '' 'valid-owner'
+          Run-HostedParent $changed '--hosted-observe-seal-denial' 'changed-archive-denied'
+          $PSNativeCommandUseErrorActionPreference = $false
+          & (Join-Path $valid 'resources\dkds-native\dkds-paired-project-host.exe')
+          $wrongParentExit=$LASTEXITCODE
+          $PSNativeCommandUseErrorActionPreference = $true
+          if ($wrongParentExit -ne 71) { throw 'Correct seal but unrelated PowerShell parent unexpectedly accepted.' }
+          git diff --exit-code -- paired-project-core/Cargo.lock
+          Write-Host 'PASS actual exact packaged Electron parent witness/FILETIME, replay, EOF, extra-field denial, wrong echo, changed archive, wrong OS parent and actual blocked pipe retirement/exit while parent alive; no production command, signing, listener or user data.'
