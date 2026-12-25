@@ -1,5 +1,6 @@
 module.exports = {
   "test": [
+    { "file": "tests/active-super-context-reserve.test.cjs", "args": [] },
     { "file": "tests/plugin-hot-update-transaction.test.js", "args": [] },
     { "file": "tests/dedicated-hot-update-contract.test.js", "args": [] },
     { "file": "tests/hot-update-owner.test.js", "args": [] },
