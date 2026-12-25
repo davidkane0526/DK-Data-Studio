@@ -20,7 +20,7 @@ test('the same closed product policy is immutable in the renderer and the import
  const comp=JSON.parse(read('src/core/plugins/kernel/composition.json'));
  assert(comp.importableModules.some(row=>row.id==='product/native-analysis-policy'&&row.path==='src/product/native-analysis-policy.js'));
  for(const [page,script] of [['src/index.html','product/native-analysis-policy.js'],['src/plugin-window/index.html','../product/native-analysis-policy.js']]){
-  const html=read(page),policyAt=html.indexOf('src="'+script+'"'),hostAt=html.indexOf('core/host/tauri-activity-host.js'),aiAt=html.indexOf('core/host/ai-window-actions.js');
+  const html=read(page),policyAt=html.indexOf('src="'+script+'"'),hostAt=html.indexOf(page==='src/index.html'?'core/host/tauri-activity-host.js':'core/host/tauri-activity-child-host.js'),aiAt=html.indexOf('core/host/ai-window-actions.js');
   assert(policyAt>=0&&hostAt>policyAt&&aiAt>policyAt,page+' policy must be ready before Core consumers');
  }
 });

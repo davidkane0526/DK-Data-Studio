@@ -34,7 +34,7 @@ function aggregate(html,read,inlineRuntime=false){
      return '<style data-dkds-fixture-style="'+id+'">'+(id===0?flat:style)+'</style>';
    }
    const id=script++;
-   if(id===47){
+   if(id===52){
      if(tag!=='<script defer src="./runtime.js"></script>')throw Error('Deferred runtime seam drift');
      if(!inlineRuntime)return tag;
      runtimeBytes=get(fileRuntime(plan));
@@ -55,9 +55,9 @@ function aggregate(html,read,inlineRuntime=false){
    // global declarations, error isolation and separate script execution.
    return '<script>'+bytes+'</script>';
  });
- if(script!==48||styleIndex!==2||sourceTags.length!==47)throw Error('Unexpected parser asset counts');
+ if(script!==53||styleIndex!==2||sourceTags.length!==52)throw Error('Unexpected parser asset counts');
  const inline=[...output.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m=>m[1]);
- if(inline.length!==47||inline.some((s,i)=>s!==sourceTags[i])||(inlineRuntime?output.match(/<script type="module" data-dkds-fixture-runtime="1">([\s\S]*?)<\/script>/)?.[1]!==runtimeBytes:!output.includes('<script defer src="./runtime.js"></script>')))throw Error('Aggregate script bytes/order changed');
+ if(inline.length!==52||inline.some((s,i)=>s!==sourceTags[i])||(inlineRuntime?output.match(/<script type="module" data-dkds-fixture-runtime="1">([\s\S]*?)<\/script>/)?.[1]!==runtimeBytes:!output.includes('<script defer src="./runtime.js"></script>')))throw Error('Aggregate script bytes/order changed');
  const styles=[...output.matchAll(/<style data-dkds-fixture-style="[01]">([\s\S]*?)<\/style>/g)].map(m=>m[1]);
  if(styles.length!==2||styles[0]!==flat||styles[1]!==style)throw Error('Aggregate stylesheet bytes changed');
  // Verify the same original non-resource HTML, including titlebar/docks and
@@ -65,7 +65,7 @@ function aggregate(html,read,inlineRuntime=false){
  const originalSkeleton=html.replace(/<link\b[^>]*?\brel="stylesheet"[^>]*?\bhref="[^"]+"[^>]*>|<script\b[^>]*?\bsrc="[^"]+"[^>]*><\/script>/g,'[fixture-static-asset]');
  const outputSkeleton=output.replace(/<style data-dkds-fixture-style="[01]">[\s\S]*?<\/style>|<script>[\s\S]*?<\/script>|<script defer src="\.\/runtime\.js"><\/script>|<script type="module" data-dkds-fixture-runtime="1">[\s\S]*?<\/script>/g,'[fixture-static-asset]');
  if(originalSkeleton!==outputSkeleton)throw Error('Aggregate parser skeleton changed');
- return {html:output,manifest:{classicCount:47,layerCount:37,stylesheets:2,deferredCount:1,inlineRuntime,runtimeSha256:runtimeBytes===null?null:hash(runtimeBytes),scriptSha256:sourceTags.map(hash),cssSha256:styles.map(hash),htmlSha256:hash(output)}};
+ return {html:output,manifest:{classicCount:52,layerCount:37,stylesheets:2,deferredCount:1,inlineRuntime,runtimeSha256:runtimeBytes===null?null:hash(runtimeBytes),scriptSha256:sourceTags.map(hash),cssSha256:styles.map(hash),htmlSha256:hash(output)}};
 }
 function main(){
  if(process.platform!=='win32'||process.env.GITHUB_ACTIONS!=='true'||process.env.RUNNER_ENVIRONMENT!=='github-hosted'||!(process.argv.length===2||process.argv.length===3&&process.argv[2]==='--inline-runtime'))throw Error('Hosted aggregate fixture only');

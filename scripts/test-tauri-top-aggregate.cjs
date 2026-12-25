@@ -8,13 +8,13 @@ test('aggregate exact authored assets preserves individual script bytes, parser 
      .replace(/<script>([\s\S]*?)<\/script>/g,(_,body)=>{assert.equal(bootstrap,undefined);bootstrap=body;return '<script src="tauri-bootstrap-1.js"></script>';});
  const css=read('/src/core.css'),plan=probe.planResources(html,css);
  const stage=require('./stage-tauri-top-phase-benchmark.cjs');
- const patched=new Map(plan.scripts.slice(0,-1).map((p,i)=>[p,probe.patchScript(i===0?bootstrap:p==='/src/core/host/tauri-activity-host.js'?stage.ownerBridge(read(p)):p==='/src/core/host/tauri-appearance-host.js'?stage.appearanceBridge(read(p)):read(p),i,plan)]));
+ const patched=new Map(plan.scripts.slice(0,-1).map((p,i)=>[p,probe.patchScript(i===0?bootstrap:p==='/src/core/host/tauri-activity-child-host.js'?stage.childOwnerBridge(read(p)):p==='/src/core/host/tauri-appearance-host.js'?stage.appearanceBridge(read(p)):read(p),i,plan)]));
  const runtime=stage.child(read(plan.scripts.at(-1)));
  const get=p=>patched.has(p)?patched.get(p):p===plan.scripts.at(-1)?runtime:read(p);
  const result=aggregate(html,get),manifest=result.manifest;
- assert.equal(manifest.classicCount,47);assert.equal(manifest.layerCount,37);assert.equal(manifest.deferredCount,1);
+ assert.equal(manifest.classicCount,52);assert.equal(manifest.layerCount,37);assert.equal(manifest.deferredCount,1);
  assert.equal((result.html.match(/<script\b[^>]*src=|<link\b[^>]*href=/g)||[]).length,1);
- assert.equal(manifest.scriptSha256.length,47);
+ assert.equal(manifest.scriptSha256.length,52);
  const digest=s=>createHash('sha256').update(s).digest('hex');
  assert.deepEqual(manifest.scriptSha256,[...patched.values()].map(digest));assert.equal(manifest.htmlSha256,digest(result.html));
  const full=aggregate(html,get,true),moduleTag='<script type="module" data-dkds-fixture-runtime="1">'+runtime+'</script>';

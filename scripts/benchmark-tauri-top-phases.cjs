@@ -158,7 +158,7 @@ function parseResourceTrace(raw,native,pre){
    marks[m[1]]=Number(m[2]);epochs.add(m[3]);
  }
  if(epochs.size>1||marks.runtime!==undefined&&marks.document!==undefined&&marks.runtime<marks.document)throw Error('Nonmonotone resource response marks');
- const rt=pre.resources.find(r=>r[0]===86);
+ const rt=pre.resources.find(r=>r[0]===91);
  const delta=(end,start)=>Number.isFinite(end)&&Number.isFinite(start)&&end>=start?end-start:null;
  return {nativeResourceDocumentMs:marks.document??null,nativeResourceRuntimeMs:marks.runtime??null,
     nativeDocumentFromNavigationMs:delta(marks.document,native['nav-accepted']),
@@ -210,10 +210,10 @@ function verifyValue(value,mode){
 function verifyAggregateDelivery(mode,pre,inlinePair=false){
  const range=(min,max)=>Array.from({length:max-min+1},(_,i)=>min+i);
  if(mode!=='A'&&mode!=='B')throw Error('Invalid treatment mode');
- const expected=inlinePair?(mode==='A'?[86]:[]):mode==='A'?range(0,86):[86],ids=new Set(pre.resources.map(r=>r[0]));
+ const expected=inlinePair?(mode==='A'?[91]:[]):mode==='A'?range(0,91):[91],ids=new Set(pre.resources.map(r=>r[0]));
  const missing=expected.filter(id=>!ids.has(id)),extra=[...ids].filter(id=>!expected.includes(id));
- const actualDom=pre.dom,expectedDom=inlinePair?{scriptIds:mode==='A'?[86]:[],linkIds:[],importIds:[],inlineStyles:[0,1]}:mode==='A'?{scriptIds:range(39,86),linkIds:[0,1],importIds:range(2,38),inlineStyles:[]}:
-   {scriptIds:[86],linkIds:[],importIds:[],inlineStyles:[0,1]};
+ const actualDom=pre.dom,expectedDom=inlinePair?{scriptIds:mode==='A'?[91]:[],linkIds:[],importIds:[],inlineStyles:[0,1]}:mode==='A'?{scriptIds:range(39,91),linkIds:[0,1],importIds:range(2,38),inlineStyles:[]}:
+   {scriptIds:[91],linkIds:[],importIds:[],inlineStyles:[0,1]};
  const same=(a,b)=>Array.isArray(a)&&a.length===b.length&&a.every((x,i)=>x===b[i]);
  const badDom=Object.keys(expectedDom).filter(k=>!same(actualDom[k],expectedDom[k]));
  if(inlinePair&&(actualDom.moduleRuntime!==(mode==='B'?1:0)||actualDom.readyState!==1||actualDom.dclSeen!==false||actualDom.bodyPresent!==true))badDom.push('deferredRuntimeSemantics');

@@ -6,12 +6,13 @@ const modelWindow={};
 const modelContext=vm.createContext({window:modelWindow});
 for(const name of ['edit-memory','artifact-store','model'])vm.runInContext(fs.readFileSync(path.join(__dirname,'../src/core/data',name+'.js'),'utf8'),modelContext);
 const model=modelWindow.DKDSData;
-const source=fs.readFileSync(path.join(__dirname,'../src/core/host/tauri-activity-host.js'),'utf8');
+const ownerSource=fs.readFileSync(path.join(__dirname,'../src/core/host/tauri-activity-host.js'),'utf8');
+const childSource=fs.readFileSync(path.join(__dirname,'../src/core/host/tauri-activity-child-host.js'),'utf8');
 const json=data=>JSON.parse(JSON.stringify(data));
 function fixture(page,invoke,{enabled=false,hostname='tauri.localhost',realTimers=false,clock=null}={}){
   const clicks=new Map(),document={documentElement:{dataset:{dkdsTauriTop:enabled?'enabled':''}},body:{inert:false},addEventListener:(name,fn)=>clicks.set(name,fn)},queue=[];
   const window={DKDSNativeProductPolicy:require('../src/product/native-analysis-policy'),location:{protocol:'http:',hostname,pathname:page},__TAURI__:{core:{invoke}},crypto:{randomUUID:()=> 'aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa'}};
-  vm.runInNewContext(source,{window,document,setTimeout:realTimers?setTimeout:fn=>queue.push(fn),...(clock?{Date:{now:clock}}:{})});
+  vm.runInNewContext(page==='/src/plugin-window/index.html'?childSource:ownerSource,{window,document,setTimeout:realTimers?setTimeout:fn=>queue.push(fn),...(clock?{Date:{now:clock}}:{})});
   return {window,document,host:window.DKDSTauriActivityHost,poll:()=>queue.shift()(),clickImport:(trusted=true,match=true)=>clicks.get('click')?.({type:'click',isTrusted:trusted,target:{closest:()=>match?{}:null}})};
 }
 
@@ -25,6 +26,15 @@ test('native TOP bridge is local and default-off in the owner',async()=>{
   assert.deepEqual(calls,[]);
 });
 
+test('main and child bridge scripts reject each other and foreign documents before installing or invoking',()=>{
+  const calls=[],invoke=(...args)=>calls.push(args);
+  for(const [source,pathname] of [[ownerSource,'/src/plugin-window/index.html'],[childSource,'/src/index.html'],[ownerSource,'/foreign.html'],[childSource,'/foreign.html']]){
+    const window={location:{protocol:'http:',hostname:'tauri.localhost',pathname},__TAURI__:{core:{invoke}}};
+    vm.runInNewContext(source,{window});
+    assert.equal(window.DKDSTauriActivityHost,undefined);
+  }
+  assert.deepEqual(calls,[]);
+});
 test('opened project stays locked until owner acknowledges final state; retry is idempotent',async()=>{
   const sent=[],snapshot={projectTabId:'tab-a'},draft=[];
   const states=[{state:'pending',token:'t1',snapshot},{state:'pending',token:'t1',snapshot},{state:'closed'}];

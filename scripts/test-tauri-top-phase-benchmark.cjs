@@ -42,11 +42,12 @@ test('fixture seams stay exact in real authored sources and JS is valid',()=>{
   read('src/app/modules/'+id+'.js').replace(/\n$/,'').split('\n').map(r=>'      '+r).join('\n')+'\n    },').join('\n')+'\n});';
  const g=stage.generated(generated),child=stage.child(read('src/plugin-window/runtime.js')),
   owner=stage.ownerBridge(read('src/core/host/tauri-activity-host.js')),
+  childOwner=stage.childOwnerBridge(read('src/core/host/tauri-activity-child-host.js')),
   rust=stage.activity(read('src-tauri/src/activity_windows.rs')),main=stage.native(read('src-tauri/src/main.rs'));
- for(const s of [g,child,owner])assert.doesNotThrow(()=>new Function(s));
+ for(const s of [g,child,owner,childOwner])assert.doesNotThrow(()=>new Function(s));
  assert(child.includes('await T.markActivityWindowReady'));assert(child.includes('if(candidateStaged())await hotCandidate.reportReady'));assert(child.indexOf('await T.markActivityWindowReady')<child.indexOf('bus.postMessage({activity:'));
  assert(child.includes("dataset.dkdsNativeTopReady!=='true'"));assert(g.includes("catalogStart"));
- assert(owner.includes("window.__DKDSTopPhaseMark?.('ipcSend')"));assert(owner.includes('probe?.markControl(action)'));assert(owner.includes("probe.trackIpc('bootstrap',run)"));assert(owner.includes("probe.trackIpc('ready',run)"));
+ assert(owner.includes("window.__DKDSTopPhaseMark?.('ipcSend')"));assert(childOwner.includes('probe?.markControl(action)'));assert(childOwner.includes("probe.trackIpc('bootstrap',run)"));assert(childOwner.includes("probe.trackIpc('ready',run)"));
  const appearance=stage.appearanceBridge(read('src/core/host/tauri-appearance-host.js')),appearanceRust=stage.appearanceNative(read('src-tauri/src/appearance_ipc.rs'));
  assert.doesNotThrow(()=>new Function(appearance));assert(appearance.includes("probe.trackIpc('appearance',run)"));assert(appearanceRust.includes('top-ipc-reconcile-enter'));assert(appearanceRust.includes('if !authorized(&window)'));assert(rust.includes('top-ipc-bootstrap-command'));assert(rust.includes('top-ipc-state-query'));assert(rust.includes('controller.IsVisible(&mut visible)'));assert(rust.includes('GetForegroundWindow()'));assert(rust.includes('top-vis-controller-visible'));assert(rust.includes('first_navigation.swap(false, Ordering::AcqRel)'));
  assert.equal((rust.match(/top-probe-[a-z-]+/g)||[]).length,13);assert(rust.includes('on_web_resource_request'));assert.equal((rust.match(/top-resource-[a-z-]+/g)||[]).length,2);assert(main.includes('Hosted top benchmark only'));
@@ -59,16 +60,18 @@ test('known static asset plan retains URLs/order; observer never logs arbitrary 
  const staged=authored.replace(/<script>([\s\S]*?)<\/script>/g,'<script src="tauri-bootstrap-1.js"></script>');
  const css=fs.readFileSync('src/core.css','utf8');
  const plan=probe.planResources(staged,css);
- assert.equal(plan.scripts.length,48);assert.equal(plan.imports.length,37);assert.equal(plan.assets.length,87);
+ assert.equal(plan.scripts.length,53);assert.equal(plan.imports.length,37);assert.equal(plan.assets.length,92);
  assert.equal(plan.assets[0],'/src/core.css');assert.equal(plan.assets[39],'/src/plugin-window/tauri-bootstrap-1.js');
- assert.equal(plan.assets[84],'/src/plugin-window/hot-update-owner.js');
- assert.equal(plan.assets[85],'/src/plugin-window/hot-update-candidate.js');
- assert.equal(plan.assets[86],'/src/plugin-window/runtime.js');
+ assert.equal(plan.assets[87],'/src/plugin-window/hot-update-owner.js');
+ assert.equal(plan.assets[88],'/src/plugin-window/hot-update-candidate.js');
+ assert.equal(plan.assets[89],'/src/plugin-window/artifact-checkpoint-policy.js');
+ assert.equal(plan.assets[90],'/src/plugin-window/package-loader.js');
+ assert.equal(plan.assets[91],'/src/plugin-window/runtime.js');
  assert.throws(()=>probe.planResources(staged.replace('../core.css','https://example.test/private.css'),css));
  assert.throws(()=>probe.planResources(staged,css.replace('./styles/foundation/foundation.css','https://example.test/private.css')));
  const shared="'use strict';\nvoid 0;";
  assert.ok(probe.patchScript(shared,1,plan).startsWith(shared));
- assert.throws(()=>probe.patchScript(shared,0,plan));assert.throws(()=>probe.patchScript(shared,47,plan));
+ assert.throws(()=>probe.patchScript(shared,0,plan));assert.throws(()=>probe.patchScript(shared,52,plan));
  const bootstrap=authored.match(/<script>([\s\S]*?)<\/script>/)[1];
  new Function(probe.patchScript(bootstrap,0,plan));
  const files=new Map([['/fixture/src/plugin-window/index.html',staged],['/fixture/src/core.css',css]]);
@@ -80,7 +83,7 @@ test('known static asset plan retains URLs/order; observer never logs arbitrary 
  const mockFs={readFileSync:p=>{const k=key(p);assert.ok(files.has(k),'Missing mock asset: '+k);return files.get(k);},
    writeFileSync:(p,s)=>{const k=key(p);writes.push(k);files.set(k,s);}};
  probe.instrumentStaged(mockFs,'/fixture');
- assert.equal(writes.length,47);assert.equal(files.get('/fixture/src/plugin-window/runtime.js'),shared);
+ assert.equal(writes.length,52);assert.equal(files.get('/fixture/src/plugin-window/runtime.js'),shared);
  assert.ok(!writes.some(p=>/\.html$|\.css$/.test(p)));
  let clock=10,listener=null;
  const loc={href:'http://tauri.localhost/src/plugin-window/index.html',origin:'http://tauri.localhost'};
@@ -106,18 +109,18 @@ test('known static asset plan retains URLs/order; observer never logs arbitrary 
  const original=Promise.resolve('original');assert.equal(obs.trackIpc('appearance',()=>original),original);
  clock=2703;await original;await new Promise(resolve=>setImmediate(resolve));
  entries.push({...asset(2,2702,2703),name:'http://ipc.localhost/appearance_get'});
- for(let i=2;i<47;i++){clock+=1;obs.complete(i);}
+ for(let i=2;i<52;i++){clock+=0.8;obs.complete(i);}
  clock=2750;
  const sample=JSON.parse(JSON.stringify(obs.snapshot()));const evidence=probe.diagnose(sample,2750);
  // Browser can publish the runtime ResourceTiming row only after execution.
  // Settle once at the real frame and exclude requests begun after cutoff.
- entries.push(asset(86,25,2749),asset(41,2800,2850),
+ entries.push(asset(91,25,2749),asset(41,2800,2850),
    {...asset(2,2800,2850),name:'https://external.test/late-private'});
  clock=2850;
  const settled=JSON.parse(JSON.stringify(obs.finalize(sample)));
- assert.deepEqual(settled.latePublishedIds,[86]);assert.equal(settled.settledAt,2850);
+ assert.deepEqual(settled.latePublishedIds,[91]);assert.equal(settled.settledAt,2850);
  assert.equal(settled.resources.length,4);assert.equal(settled.externalHttpEntries,5);assert.equal(settled.nativeControlEntries,1);assert.equal(settled.controlStateReads,1);assert.equal(settled.unexpectedControlCalls,1);assert.equal(settled.nativeAppearanceEntries,3);assert.deepEqual(settled.ipcTimes.slice(0,2),[2702,2703]);assert.deepEqual(settled.ipcVisibility[0],[1,1]);assert.deepEqual(settled.ipcResources,[[0,2702,2702,2702,2703,2703]]);assert.equal(settled.otherSameOriginEntries,1);
- assert.deepEqual(settled.dom.scriptIds,Array.from({length:48},(_,i)=>39+i));
+ assert.deepEqual(settled.dom.scriptIds,Array.from({length:53},(_,i)=>39+i));
  assert.deepEqual(settled.dom.importIds,Array.from({length:37},(_,i)=>2+i));
  assert.equal(probe.diagnose(settled,2750).resourceSettlementMs,100);
  assert.throws(()=>probe.diagnose({...settled,latePublishedIds:[41]},2750));
@@ -126,7 +129,7 @@ test('known static asset plan retains URLs/order; observer never logs arbitrary 
  assert.equal(evidence.firstBlockingScriptGapMs,2690);assert.equal(evidence.maxScriptGaps[0].script,1);
  assert.equal(evidence.slowAssets[0].asset,2);assert.equal(evidence.slowAssets[0].ms,2680);
  assert.doesNotThrow(()=>obs.complete(1));assert.throws(()=>obs.snapshot());
- assert.throws(()=>probe.diagnose({...sample,resources:[[87,0,0,0,0,0,0]]},2750));
+ assert.throws(()=>probe.diagnose({...sample,resources:[[92,0,0,0,0,0,0]]},2750));
  assert.throws(()=>probe.diagnose({...sample,scripts:sample.scripts.slice(1)},2750));
  assert.throws(()=>probe.diagnose({...sample,snapshotAt:4000},2750));
  const phases=derivePhases(value,parseNativeTrace(valid()));
@@ -140,12 +143,12 @@ test('known static asset plan retains URLs/order; observer never logs arbitrary 
 test('aggregate resource delivery keeps exact A/B plan and all expected rows, rejects every unknown or missing asset',()=>{
  const range=(a,b)=>Array.from({length:b-a+1},(_,i)=>a+i);
  const asset=id=>[id,1,1,1,2,2,0];
- const a={externalHttpEntries:0,otherSameOriginEntries:0,nativeAppearanceEntries:2,nativeControlEntries:1,controlStateReads:1,unexpectedControlCalls:0,latePublishedIds:[],resources:range(0,86).map(asset),
-  dom:{scriptIds:range(39,86),linkIds:[0,1],importIds:range(2,38),inlineStyles:[]}};
- const b={externalHttpEntries:0,otherSameOriginEntries:0,nativeAppearanceEntries:2,nativeControlEntries:1,controlStateReads:1,unexpectedControlCalls:0,latePublishedIds:[86],resources:[asset(86)],
-  dom:{scriptIds:[86],linkIds:[],importIds:[],inlineStyles:[0,1]}};
+ const a={externalHttpEntries:0,otherSameOriginEntries:0,nativeAppearanceEntries:2,nativeControlEntries:1,controlStateReads:1,unexpectedControlCalls:0,latePublishedIds:[],resources:range(0,91).map(asset),
+  dom:{scriptIds:range(39,91),linkIds:[0,1],importIds:range(2,38),inlineStyles:[]}};
+ const b={externalHttpEntries:0,otherSameOriginEntries:0,nativeAppearanceEntries:2,nativeControlEntries:1,controlStateReads:1,unexpectedControlCalls:0,latePublishedIds:[91],resources:[asset(91)],
+  dom:{scriptIds:[91],linkIds:[],importIds:[],inlineStyles:[0,1]}};
  assert.doesNotThrow(()=>verifyAggregateDelivery('A',a));assert.doesNotThrow(()=>verifyAggregateDelivery('B',b));
- assert.throws(()=>verifyAggregateDelivery('A',{...a,resources:a.resources.slice(0,-1)}),/"missing":\[86\]/);
+ assert.throws(()=>verifyAggregateDelivery('A',{...a,resources:a.resources.slice(0,-1)}),/"missing":\[91\]/);
  assert.throws(()=>verifyAggregateDelivery('B',{...b,resources:[...b.resources,asset(0)]}),/"extra":\[0\]/);
  assert.throws(()=>verifyAggregateDelivery('A',{...a,externalHttpEntries:1}),/"externalHttpEntries":1/);
  assert.throws(()=>verifyAggregateDelivery('B',{...b,otherSameOriginEntries:1}),/"otherSameOriginEntries":1/);
@@ -157,14 +160,14 @@ test('aggregate resource delivery keeps exact A/B plan and all expected rows, re
 });
 
 test('inline module pair witnesses browser-native deferred entry and fixed native response-ready marks',()=>{
- const dom={scriptIds:[86],linkIds:[],importIds:[],inlineStyles:[0,1],moduleRuntime:0,readyState:1,dclSeen:false,bodyPresent:true};
- const a={dom,resources:[[86,25,25,25,210,210,123]],nav:[1,2,10,20,211],externalHttpEntries:0,otherSameOriginEntries:0,
+ const dom={scriptIds:[91],linkIds:[],importIds:[],inlineStyles:[0,1],moduleRuntime:0,readyState:1,dclSeen:false,bodyPresent:true};
+ const a={dom,resources:[[91,25,25,25,210,210,123]],nav:[1,2,10,20,211],externalHttpEntries:0,otherSameOriginEntries:0,
   nativeAppearanceEntries:1,nativeControlEntries:1,controlStateReads:1,unexpectedControlCalls:0,latePublishedIds:[]};
  const b={...a,dom:{...dom,scriptIds:[],moduleRuntime:1},resources:[]};
  assert.doesNotThrow(()=>verifyAggregateDelivery('A',a,true));assert.doesNotThrow(()=>verifyAggregateDelivery('B',b,true));
  for(const patch of [{readyState:0},{readyState:2},{dclSeen:true},{bodyPresent:false},{moduleRuntime:0}])
    assert.throws(()=>verifyAggregateDelivery('B',{...b,dom:{...b.dom,...patch}},true),/deferredRuntimeSemantics/);
- assert.throws(()=>verifyAggregateDelivery('B',{...b,resources:a.resources},true),/"extra":\[86\]/);
+ assert.throws(()=>verifyAggregateDelivery('B',{...b,resources:a.resources},true),/"extra":\[91\]/);
  const native={'nav-accepted':100};
  const trace='top-resource-document\t120\t1798000000000\n'+'top-resource-runtime\t310\t1798000000000\n';
  const r=parseResourceTrace(trace,native,a);assert.equal(r.nativeDocumentFromNavigationMs,20);assert.equal(r.nativeRuntimeFromDocumentMs,190);assert.equal(r.browserRuntimeFromDocumentMs,190);
