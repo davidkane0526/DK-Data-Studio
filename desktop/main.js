@@ -434,7 +434,7 @@ app.whenReady().then(async () => {
   installOnlineUpdateIpc({ipcMain,app,getProjectFileSafety,prepareNativeReplacement,nativeReplacementFailed,identify:identifyPluginDocument});
   installLanUpdateIpc({ipcMain,getLanUpdater:()=>lanUpdater,getProjectFileSafety,identify:identifyPluginDocument});
 
-  ipcMain.handle('plugins:listExternal', async () => {const result=readInstalledExternalPlugins();return {...result,packages:(result.packages||[]).map(pluginHotModule.exposed)};});
+  ipcMain.handle('plugins:listExternal', async event => {const result=readInstalledExternalPlugins();return hotBindings.externalList(event,{...result,packages:(result.packages||[]).map(pluginHotModule.exposed)});});
   ipcMain.handle('plugins:hotBegin', (event,args)=>pluginHotRuntime.begin(event,args));
   ipcMain.handle('plugins:hotFinish', (event,args)=>pluginHotRuntime.finish(event,args));
   ipcMain.handle('plugins:listOverrides', async () => {const result=readInstalledPluginOverrides();return {...result,packages:(result.packages||[]).map(pkg=>({...pkg,effective:true})),shadowed:[]};});
@@ -753,5 +753,5 @@ app.on('window-all-closed', () => {
 
 app.on('before-quit', event => shutdownRuntime.beforeQuit(event));
 
-function hotEnvironment(){return {app,appRoot:APP_ROOT,productAppId:APP_ID,BrowserWindow,rawIpcMain,ipcMain,primary:()=>primaryWindow,packageRuntime:pluginPackageRuntime,lookupExternal:id=>installedExternalPluginPackages().find(p=>p.manifest?.id===id),listExternal:readInstalledExternalPlugins,planFor:pluginInstallPlan,commit:commitPluginInstall,tcp:()=>tcpIpcRuntime,mcp:()=>mcpServer,pendingMcpRequests,pendingCapabilityInvocations,get:()=>mainHotProduct,set:value=>{mainHotProduct=value;}};}
+function hotEnvironment(){return {app,appRoot:APP_ROOT,productAppId:APP_ID,BrowserWindow,rawIpcMain,ipcMain,primary:()=>primaryWindow,packageRuntime:pluginPackageRuntime,identifyDocument:identifyPluginDocument,lookupExternal:id=>installedExternalPluginPackages().find(p=>p.manifest?.id===id),listExternal:readInstalledExternalPlugins,planFor:pluginInstallPlan,commit:commitPluginInstall,tcp:()=>tcpIpcRuntime,mcp:()=>mcpServer,pendingMcpRequests,pendingCapabilityInvocations,get:()=>mainHotProduct,set:value=>{mainHotProduct=value;}};}
 module.exports=app.isPackaged?Object.freeze({}):hotBindings.offlineEntry(hotEnvironment());

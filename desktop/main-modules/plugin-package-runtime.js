@@ -20,7 +20,9 @@ const RETIRED_BUILTIN_PLUGIN_IDS=new Set(['com.dkds.keithley-4200']);
 
 const OFFICIAL_DKTS_ID='com.dkts.keithley-4200';
 function createPluginPackageRuntime({app,BrowserWindow,ipcMain}){
-  let officialSelection=null;
+  let officialSelection=null,officialExternalSelection=null;
+  function configureOfficialExternalSelection(policy){if(officialExternalSelection||!policy||typeof policy.selectExternal!=='function'||typeof policy.localChanged!=='function')throw Error('Invalid stock DKTS native selection.');officialExternalSelection=policy;}
+  function externalChanged(id){if(id===OFFICIAL_DKTS_ID)officialExternalSelection?.localChanged(id);}
   function configureOfficialSelection(policy){if(officialSelection||!policy||policy.preserveLegacy!==true||typeof policy.selectedOverride!=='function'||typeof policy.blockUnsigned!=='function')throw Error('Invalid official DKTS native selection.');officialSelection=policy;}
   function assertUnsignedAllowed(id){if(id===OFFICIAL_DKTS_ID&&officialSelection?.blockUnsigned()===true){const error=Error('此 DKTS 已使用官方签名插件通道。请通过插件检查更新；现有旧包已保留。');error.code='OFFICIAL_DKTS_SIGNED_CHANNEL_REQUIRED';throw error;}}
   const resources=ipcMain?wirePluginResourceRuntime({app,ipcMain,getPackage:currentPluginPackage}):null;
@@ -68,7 +70,7 @@ function createPluginPackageRuntime({app,BrowserWindow,ipcMain}){
     }
     return value;
   }
-  function readInstalledPackage(file) {
+  function readInstalledPackage(file,{includeBytes=false}={}) {
     try {
       const first=fs.lstatSync(file,{bigint:true});
       if(!first.isFile()||first.size===0n)throw Error('Installed plugin package is not a non-empty regular file.');
@@ -105,7 +107,8 @@ function createPluginPackageRuntime({app,BrowserWindow,ipcMain}){
       const size=bytes.length;
       while(validated.size>=CACHE_FILES||cachedBytes+size>CACHE_BYTES)forgetPackage(validated.keys().next().value);
       validated.set(file,{stamp,digest,model,size});cachedBytes+=size;
-      return {model:{...model,installedAt:new Date(Number(stamp.mtimeMs)).toISOString()},migrate:false,normalized:true};
+      const revision=['dev','ino','size','mtimeNs','ctimeNs','birthtimeNs'].map(key=>String(stamp[key])).join(':');
+      return {model:{...model,installedAt:new Date(Number(stamp.mtimeMs)).toISOString()},migrate:false,normalized:true,digest,revision,...(includeBytes?{bytes}:{})};
     }catch(error){forgetPackage(file);throw error;}
   }
   function adoptInstalledPackage(file,pkg,migrate){
@@ -162,10 +165,22 @@ function createPluginPackageRuntime({app,BrowserWindow,ipcMain}){
           fs.rmSync(filePath,{force:true});removed.push({file:name,id,reason:'bundled-id-must-use-current-override-directory'});continue;
         }
         if(entry.normalized&&id.startsWith('builtin.'))throw Error('The builtin.* namespace is reserved for application plugins.');
-        const pkg=entry.normalized?parsed:normalizePluginPackage(parsed,{allowBuiltinId:false});packages.push({...adoptInstalledPackage(filePath,pkg,entry.migrate),installedPath:filePath});
+        const pkg=entry.normalized?parsed:normalizePluginPackage(parsed,{allowBuiltinId:false});
+        const base={...adoptInstalledPackage(filePath,pkg,entry.migrate),installedPath:filePath};
+        if(officialExternalSelection&&id===OFFICIAL_DKTS_ID&&name===pluginPackageFileName(id)&&entry.normalized){
+          const selected=officialExternalSelection.selectExternal({pkg:base,digest:entry.digest,revision:entry.revision,installedPath:filePath});
+          packages.push(selected?{...selected.pkg,installedPath:filePath}:base);
+        }else packages.push(base);
       }catch(err){errors.push({file:name,...(id?{id}:{}),error:err?.message||String(err)});}
     }
     return {packages,errors,removed,directory:dir};
+  }
+  function captureOfficialExternalBase(){
+    const file=path.join(externalPluginDirectory(),pluginPackageFileName(OFFICIAL_DKTS_ID));
+    if(!fs.existsSync(file))return null;
+    const row=readInstalledPackage(file,{includeBytes:true});
+    if(!row.normalized||row.model.manifest?.id!==OFFICIAL_DKTS_ID)return null;
+    return {pkg:{...row.model,installedPath:file},bytes:row.bytes,digest:row.digest,revision:row.revision,installedPath:file};
   }
   function installedExternalPluginPackages(){return readInstalledExternalPlugins().packages||[];}
 
@@ -252,7 +267,7 @@ function createPluginPackageRuntime({app,BrowserWindow,ipcMain}){
         code:'PLUGIN_INSTALL_STATE_CHANGED',title:'插件版本已变更'
       });
     }
-    const installed={...pkg,installedAt:new Date().toISOString(),...(generatedBy?{generatedBy:String(generatedBy)}:{})};atomicWritePluginPackage(target,installed);resources?.committed(installed.manifest.id);return {...installed,installedPath:target,previousPackage,installationKind,requiresRestart:!!requiresRestart};
+    const installed={...pkg,installedAt:new Date().toISOString(),...(generatedBy?{generatedBy:String(generatedBy)}:{})};atomicWritePluginPackage(target,installed);if(installationKind==='external')externalChanged(installed.manifest.id);resources?.committed(installed.manifest.id);return {...installed,installedPath:target,previousPackage,installationKind,requiresRestart:!!requiresRestart};
   }
   function restoreInstalledPackage(id,pkg=null){
     const pluginId=String(id||pkg?.manifest?.id||'');if(!validPluginId(pluginId))throw new Error('无效的插件恢复 ID。');assertUnsignedAllowed(pluginId);
@@ -264,8 +279,8 @@ function createPluginPackageRuntime({app,BrowserWindow,ipcMain}){
     }
     const bundled=isBundledPluginId(pluginId),target=path.join(bundled?ensurePluginOverrideDirectory():ensureExternalPluginDirectory(),pluginPackageFileName(pluginId));
     if(pkg&&!bundled){const existing=installedExternalPackage(pluginId);if(existing&&algorithmPair(existing.manifest,pkg.manifest))throw Error('Cooperative algorithm replacement requires the approved idle transaction.');}
-    if(!pkg){if(fs.existsSync(target))fs.rmSync(target,{force:true});return {ok:true,id:pluginId,installationKind:bundled?'override':'external',requiresRestart:bundled};}
-    const normalized=normalizePluginPackage(pkg,{allowBuiltinId:bundled});if(normalized.manifest.id!==pluginId)throw new Error('插件恢复包 ID 不匹配。');atomicWritePluginPackage(target,normalized);return {ok:true,id:pluginId,package:{...normalized,installedPath:target},installationKind:bundled?'override':'external',requiresRestart:bundled};
+    if(!pkg){if(fs.existsSync(target))fs.rmSync(target,{force:true});if(!bundled)externalChanged(pluginId);return {ok:true,id:pluginId,installationKind:bundled?'override':'external',requiresRestart:bundled};}
+    const normalized=normalizePluginPackage(pkg,{allowBuiltinId:bundled});if(normalized.manifest.id!==pluginId)throw new Error('插件恢复包 ID 不匹配。');atomicWritePluginPackage(target,normalized);if(!bundled)externalChanged(pluginId);return {ok:true,id:pluginId,package:{...normalized,installedPath:target},installationKind:bundled?'override':'external',requiresRestart:bundled};
   }
 
   async function installLanPluginPackage(buffer,metadata={}){
@@ -284,7 +299,7 @@ function createPluginPackageRuntime({app,BrowserWindow,ipcMain}){
       if(algorithmPair(existing.manifest,pkg.manifest))return {installed:false,ignored:true,id,version:pkg.manifest.version,reason:'cooperative-algorithm-local-update-required'};
       target=existing.installedPath;kind='external-update';
     }
-    const installed={...pkg,installedAt:new Date().toISOString()};atomicWritePluginPackage(target,installed);state[id]={sha256,version:installed.manifest.version,revision:metadata.revision||metadata.publishedAt||installed.installedAt,installedAt:installed.installedAt,kind};writePluginLanState(state);resources?.committed(id);
+    const installed={...pkg,installedAt:new Date().toISOString()};atomicWritePluginPackage(target,installed);if(kind==='external-update')externalChanged(id);state[id]={sha256,version:installed.manifest.version,revision:metadata.revision||metadata.publishedAt||installed.installedAt,installedAt:installed.installedAt,kind};writePluginLanState(state);resources?.committed(id);
     const event={id,name:installed.manifest.name,version:installed.manifest.version,kind,sha256,requiresRestart:true};for(const win of BrowserWindow.getAllWindows())if(!win.isDestroyed())win.webContents.send('plugins:lanUpdate',event);return {installed:true,...event};
   }
 
@@ -293,7 +308,7 @@ function createPluginPackageRuntime({app,BrowserWindow,ipcMain}){
     readPluginLanState,writePluginLanState,atomicWritePluginPackage,builtinPluginIds,pluginInstallErrorPayload,sweepPendingPluginInstalls,
     readBuiltinPluginManifests,readBuiltinPluginPackage,currentPluginPackage,installedPluginIds,assertPluginDependencies,algorithmPackageCatalog,
     readInstalledExternalPlugins,installedExternalPluginPackages,readInstalledPluginOverrides,installedPluginOverridePackages,isBundledPluginId,
-    normalizeInstallCandidate,pluginInstallPlan,commitPluginInstall,restoreInstalledPackage,installLanPluginPackage,configureOfficialSelection,readOfficialLegacyOverride
+    normalizeInstallCandidate,pluginInstallPlan,commitPluginInstall,restoreInstalledPackage,installLanPluginPackage,configureOfficialSelection,readOfficialLegacyOverride,configureOfficialExternalSelection,captureOfficialExternalBase
   });
 }
 module.exports={createPluginPackageRuntime};

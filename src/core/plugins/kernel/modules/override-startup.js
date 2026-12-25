@@ -1,11 +1,12 @@
 'use strict';
 
-const {active,disabled,overridePackages,overrideLoadErrors,removeDefinition,state}=require('./context');
+const {active,disabled,overridePackages,externalPackages,overrideLoadErrors,externalLoadErrors,removeDefinition,state}=require('./context');
 const {definitionById,isDefinitionEnabled}=require('./bootstrap');
 const {activateDefinition}=require('./lifecycle');
 
-function create({loadOverridePackage,loadBundledRow}) {
-  const packages=new Map(), errors=new Map(), trials=new Set(), rows=new Map();
+function create({loadOverridePackage,loadBundledRow,loadExternalPackage}) {
+  const packages=new Map(), errors=new Map(), trials=new Set(), rows=new Map(),externalTrials=new Map();
+  const loadErrors=id=>externalTrials.has(id)?externalLoadErrors:overrideLoadErrors;
   const loading=new Map(),activating=new Map(),recoveries=new Map(),recoveryFailed=new Set();
   let trialHost;
 
@@ -32,20 +33,26 @@ function create({loadOverridePackage,loadBundledRow}) {
     }catch(err){overrideLoadErrors.push({file:'<override directory>',error:err.message});}
   }
 
+  function settle(id,action){
+    const trial=externalTrials.get(id);
+    if(trial)return window.electronAPI.officialDktsUpdate({operation:'settle-external',trialToken:trial.trialToken,version:trial.version,keep:action==='keep'});
+    return trialHost.pluginSettleMobileOverride(id,action);
+  }
+
   async function restore(id,error){
-    const version=packages.get(id)?.manifest?.version;
+    const version=packages.get(id)?.manifest?.version,external=externalTrials.has(id);
     const row=rows.get(id);
     trials.delete(id);
     packages.delete(id);
     removeDefinition(id);
-    overridePackages.delete(id);
+    if(external)externalPackages.delete(id);else overridePackages.delete(id);
     try{
-      const result=await trialHost.pluginSettleMobileOverride(id,'restore');
+      const result=await settle(id,'restore');
       if(!result?.ok)throw Error('安装记录已改变，请重启后重试。');
       if(result.package){
         packages.set(id,result.package);
-        await loadOverridePackage(result.package);
-      }else await loadBundledRow(row);
+        if(external)await loadExternalPackage(result.package);else await loadOverridePackage(result.package);
+      }else if(external)throw Error('没有可恢复的外部插件 ZIP。');else await loadBundledRow(row);
       const definition=definitionById(id);
       if(!definition)throw Error('没有可恢复的插件定义。');
       return {definition,version,error};
@@ -54,7 +61,7 @@ function create({loadOverridePackage,loadBundledRow}) {
       // during deferred reconciliation in this same renderer.
       const message=`更新 v${version} 启动失败：${error}；自动恢复未完成：${err.message}`;
       errors.set(id,{error:message});
-      overrideLoadErrors.push({file:id,error:message});
+      loadErrors(id).push({file:id,error:message});
       throw Error(message);
     }
   }
@@ -63,13 +70,13 @@ function create({loadOverridePackage,loadBundledRow}) {
     const recovered=definition.manifest.version;
     const outcome=enabled?`已启用之前的 v${recovered}`:`已恢复 v${recovered}，保持停用`;
     const message=`更新 v${version} 启动失败，${outcome}：${error}`;
-    overrideLoadErrors.push({file:id,error:message});
+    loadErrors(id).push({file:id,error:message});
     state.host?.setStatus?.(message);
   }
 
   function warnFailedRecovery(id,error){
     recoveryFailed.add(id);
-    if(!errors.has(id))overrideLoadErrors.push({file:id,error:`本地更新启动失败，自动恢复未完成：${error}`});
+    if(!errors.has(id))loadErrors(id).push({file:id,error:`本地更新启动失败，自动恢复未完成：${error}`});
     state.host?.setStatus?.(`插件 ${id} 更新恢复失败，请检查插件管理器。`);
   }
 
@@ -126,8 +133,8 @@ function create({loadOverridePackage,loadBundledRow}) {
     if(active.has(id)){
       trials.delete(id);
       try{
-        if(!((await trialHost.pluginSettleMobileOverride(id,'keep'))?.ok))throw Error('安装记录已改变。');
-      }catch(err){overrideLoadErrors.push({file:id,error:`无法确认新的本地更新记录：${err.message}`});}
+        if(!((await settle(id,'keep'))?.ok))throw Error('安装记录已改变。');
+      }catch(err){loadErrors(id).push({file:id,error:`无法确认新的本地更新记录：${err.message}`});}
       return result;
     }
     try{
@@ -147,7 +154,23 @@ function create({loadOverridePackage,loadBundledRow}) {
     const current=rows.has(id)?definitionById(id):definition;
     return current?activateDefinition(current,options):null;
   }
-  return Object.freeze({scan,load,activate});
+  async function loadExternal(pkg,trial){
+    const id=pkg?.manifest?.id;
+    if(!trial||id!==trial.pluginId)return loadExternalPackage(pkg);
+    // Only the exact token issued by the native list for this main document
+    // may settle a stock signed external trial. Never fall back to a builtin.
+    if(typeof window.electronAPI?.officialDktsUpdate!=='function'||trial.version!==pkg.manifest.version||
+       typeof trial.trialToken!=='string'||!trial.trialToken||!(/^[a-f0-9]{64}$/.test(trial.sha256||'')))throw Error('外部插件更新凭据无效。');
+    externalTrials.set(id,trial);packages.set(id,pkg);trials.add(id);
+    try{return await loadExternalPackage(pkg);}
+    catch(err){
+      const recovered=await restore(id,err.message);
+      if(isDefinitionEnabled(recovered.definition))recoveries.set(id,recovered);
+      else report(id,recovered,false);
+      return recovered.definition;
+    }
+  }
+  return Object.freeze({scan,load,activate,loadExternal});
 }
 
 module.exports=Object.freeze({create});
