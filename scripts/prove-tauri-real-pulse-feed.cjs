@@ -27,16 +27,26 @@ async function readPublic(name,max){
   assert.equal(pkg.manifest.version,'1.9.33');
   const baseline=writePluginPackage(pkg);assert.equal(sha(baseline),request.baselineSha256);
   const prefix=request.baselineSha256+'/';
+  const selectedCopy=process.env.DKDS_BUNDLED_COPY_SELECTED_PROOF==='1';
+  if(selectedCopy&&process.env.GITHUB_REF!=='refs/heads/feat/tauri-pulse-copy-proof')throw Error('Selected-copy seed confined to isolated proof branch');
+  // This isolated startup/copy proof needs the exact already-published
+  // signed archive, not a second CDN trial. Its committed lane is immutable
+  // and the existing native authority independently verifies its signature.
+  // Normal production real-feed proof continues to fetch actual HTTPS.
+  const readExact=selectedCopy?(name,max)=>{
+   const file=path.join(root,'updates/bundled-pulse',prefix+name);
+   const stat=fs.lstatSync(file);
+   if(!stat.isFile()||stat.size<=0||stat.size>max)throw Error('Committed selected-copy lane file invalid');
+   return fs.readFileSync(file);
+  }:(name,max)=>readPublic(prefix+name,max);
   const [index,signature,archive]=await Promise.all([
-   readPublic(prefix+'latest.json',16*1024),readPublic(prefix+'latest.json.sig',4096),readPublic(prefix+'Pulse-Sampler-v'+request.version+'.dkplugin',10*1024*1024)
+   readExact('latest.json',16*1024),readExact('latest.json.sig',4096),readExact('Pulse-Sampler-v'+request.version+'.dkplugin',10*1024*1024)
   ]);
   const exact=dist.unsignedFiles(request,baseline,archive);
   assert.deepEqual(index,exact['latest.json']);assert.equal(sha(archive),request.candidateSha256);
   const record={index:index.toString('base64'),signature:signature.toString('utf8').trim(),archive:archive.toString('base64')};
   fs.writeFileSync(path.join(dir,'fixture.json'),JSON.stringify({publicKey:key,valid:record}),{flag:'wx'});
-  const selectedCopy=process.env.DKDS_BUNDLED_COPY_SELECTED_PROOF==='1';
   if(selectedCopy){
-   if(process.env.GITHUB_REF!=='refs/heads/feat/tauri-pulse-copy-proof')throw Error('Selected-copy seed confined to isolated proof branch');
    const selector=path.join(dir,'host-selector');fs.mkdirSync(selector);
    fs.writeFileSync(path.join(selector,'selected.json'),JSON.stringify({selected:record,pending:null,previous:null}),{flag:'wx'});
   }
@@ -56,6 +66,6 @@ async function readPublic(name,max){
   assert.match(run.stdout,/PASS real Pulse manager Check, native Cancel and Update, automatic hidden owner, actual public signed 1.9.34 fixed cycle waveform and unchanged saved synthetic old segment\. Selected signed native focused button and field read-only\. Unmounted empty, Parameters actual click, analysis and designer controls observed\. Synthetic actual Extract and Copy controls clicked\./);
   }
   assert.match(run.stdout,/PASS actual signed Pulse Unit copy; exact synthetic Windows clipboard read-back\./);
-  console.log(selectedCopy?'PASS actual signed public Pulse selected startup and synthetic native copy.':'PASS actual fixed HTTPS signed Pulse public feed with real native approval and corrected waveform.');
+  console.log(selectedCopy?'PASS exact committed published signed Pulse ZIP; native selected startup and synthetic native copy (not live HTTPS).':'PASS actual fixed HTTPS signed Pulse public feed with real native approval and corrected waveform.');
  }finally{try{fs.rmSync(dir,{recursive:true,force:true,maxRetries:5,retryDelay:200});}catch(error){if(!['ENOTEMPTY','EPERM','EBUSY'].includes(error.code))throw error;}}
 })().catch(error=>{console.error(error);process.exitCode=1;});
