@@ -1,3 +1,8 @@
+# 3.72.100
+
+- Add the Electron desktop current-project follower for an explicitly paired local browser. It follows the active workflow, test types and existing and newly committed public scientific numeric tables without opening an independent project.
+- Bind the read-only view to the exact desktop document, active project and mount; revoke it on scope change, key rotation or stopping sharing. Existing independent LAN browser mode and measurement data are unchanged.
+
 # 3.72.99
 
 - Let themes own standalone field relief, row states, material edges and depth, and Chip/chrome appearance while preserving existing layout and legacy fallback.
