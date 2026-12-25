@@ -1,0 +1,90 @@
+name: Integrated structural generated Task native proof
+on:
+  push:
+    branches: [feat/tauri-structural-generated-proof]
+permissions:
+  contents: read
+jobs:
+  portable-generated-owner:
+    if: github.repository == 'davidkane0526/DK-Data-Studio' && github.ref == 'refs/heads/feat/tauri-structural-generated-proof' && github.event_name == 'push' && contains(github.event.head_commit.message, '[tauri-structural-generated-proof]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: npm install --ignore-scripts --no-audit --no-fund
+      - name: Actual generated ZIP, exact SDK, owner lease and independent checkpoint
+        run: node --test tests/task-owner-idle-lease.test.cjs tests/generated-pure-table-cooperative.test.cjs tests/tauri-activity-host.test.cjs
+      - name: Exact product policy, native hot-update and AI presentation action regressions
+        run: node --test tests/native-product-policy.test.cjs tests/tauri-top-unit-actions.test.cjs tests/tauri-plugin-stage-host.test.cjs tests/tauri-official-dkts-plugin-host.test.cjs tests/signed-bundled-startup.test.cjs tests/signed-pulse-release.test.cjs tests/main-bundled-factory.test.cjs tests/plugin-active-theme-hot-update.test.cjs tests/cooperative-route-tool.test.cjs tests/artifact-store-module-boundary.test.cjs tests/plugin-window-package-loader.test.cjs tests/data-center-artifact-catalog.test.cjs
+      - name: Existing worker and task progress regression
+        run: |
+          node tests/test-v36880-bounded-core-task-runner.js
+          node tests/test-v3701-task-progress-acquisition-order.js
+          node tests/test-catalog-list-no-payload.js
+          node tests/test-kernel-clean-lineage.js
+      - name: Existing authored workbench package contract
+        run: node tests/test-phase-f-workflow-package.js
+  native-verified-worker-selector:
+    if: github.repository == 'davidkane0526/DK-Data-Studio' && github.ref == 'refs/heads/feat/tauri-structural-generated-proof' && github.event_name == 'push' && contains(github.event.head_commit.message, '[tauri-structural-generated-proof]')
+    runs-on: windows-latest
+    timeout-minutes: 42
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Exact generated CLI ZIPs and native selector/worker grant
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          if (!$IsWindows -or $env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or (Test-Path -LiteralPath 'C:\S4200')) { throw 'Disposable hosted runner only.' }
+          $root = Join-Path $env:RUNNER_TEMP ('dkds-generated-worker-'+[Guid]::NewGuid().ToString('N'))
+          New-Item -ItemType Directory -Path $root | Out-Null
+          $source = Join-Path $root 'workflow.py'
+          @'
+          import pandas as pd
+          raw = pd.read_csv("measurement.csv")
+          clean = raw.abs()
+          delta = clean.diff()
+          result = delta.dropna()
+          '@ | Set-Content -LiteralPath $source -Encoding utf8NoBOM
+          $env:DKDS_GENERATED_PROOF_OLD = Join-Path $root 'old.dkplugin'
+          $env:DKDS_GENERATED_PROOF_NEXT = Join-Path $root 'next.dkplugin'
+          python sdk/python/dkds_cooperative_workflow.py $source $env:DKDS_GENERATED_PROOF_OLD --version 1.0.0
+          python sdk/python/dkds_cooperative_workflow.py $source $env:DKDS_GENERATED_PROOF_NEXT --version 1.0.1
+          $env:ELECTRON_SKIP_BINARY_DOWNLOAD = '1'
+          npm install --ignore-scripts --no-package-lock --no-audit --no-fund
+          $env:DKDS_TAURI_TOP_PREVIEW = '1'
+          node scripts/prepare-tauri-desktop.cjs
+          rustup toolchain install stable --profile minimal
+          $log = cargo +stable test --locked --release --manifest-path src-tauri/Cargo.toml --features custom-protocol,top-ci plugin_install::tests::generated_pure_table_exact_approved_native_worker_trial -- --ignored --exact --nocapture | Out-String
+          Write-Output $log
+          if ($log -notmatch '1 passed; 0 failed') { throw 'Exact native generated ZIP trial did not pass.' }
+      - name: Actual native WebView generated worker and exact approved owner update
+        env:
+          DKDS_TOP_FOCUS_RUNNER: ${{ runner.environment }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          if (!$IsWindows -or $env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or (Test-Path -LiteralPath 'C:\S4200')) { throw 'Disposable hosted runner only.' }
+          cargo +stable build --locked --release --manifest-path src-tauri/Cargo.toml --features custom-protocol,top-ci
+          node scripts/prove-tauri-generated-route.cjs
+
