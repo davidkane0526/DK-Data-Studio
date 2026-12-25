@@ -132,6 +132,33 @@ function StockCard{
  if(!$card){StockSearchCard}
  return StockAwait {StockFindCard} 45
 }
+function StockWorkspaceEvidence{
+ $nodes=@(StockNodes (StockRoot))
+ $names=@($nodes | ForEach-Object {$_.Current.Name.Trim()})
+ $buttons=@($nodes | Where-Object {$_.Current.ControlType -eq [Windows.Automation.ControlType]::Button -and $_.Current.IsEnabled})
+ $buttonNames=@($buttons | ForEach-Object {$_.Current.Name.Trim()})
+ $manager=$buttonNames -ccontains '安装本地插件 ZIP'
+ $card=$null
+ if($manager){$card=StockFindCard}
+ $current=[bool]($card -and $card.Super -and $card.Button.Current.IsEnabled)
+ $superDone=[bool]($names -ccontains ($stockName+' 已设为 SUPER 主界面；其他 TOP 保持独立窗口。'))
+ $failure=[bool](@($names | Where-Object {$_ -cmatch '^设置主界面失败：'}).Count)
+ $nav=[bool]($names -ccontains '导航' -or $names -ccontains '工程导航' -or $names -ccontains 'Project Explorer' -or $buttonNames -ccontains '打开或收起工程导航')
+ $port=[bool]($buttonNames -ccontains '端口' -or $buttonNames -ccontains 'Ports' -or $buttonNames -ccontains '扫描并查看 4200A 实装端口' -or $buttonNames -ccontains 'Scan and view installed 4200A ports')
+ $connect=[bool]($buttonNames -ccontains '连接' -or $buttonNames -ccontains 'Connect')
+ $identified=[bool]($names -ccontains '已识别' -or $names -ccontains 'Identified')
+ $offline=[bool]($names -ccontains 'DK Test Studio · 4200A 离线' -or $names -ccontains 'DK Test Studio · 4200A offline' -or $names -ccontains '未连接，禁止输出')
+ $topbar=[bool]($buttonNames -ccontains '软件管理 ▾' -or $buttonNames -ccontains '软件管理')
+ return [pscustomobject]@{manager=[bool]$manager;current=$current;topbar=$topbar;nav=$nav;port=$port;connect=$connect;offline=$offline;identified=$identified;failure=$failure;done=$superDone}
+}
+function StockDiagnostic([string]$phase,$e){
+ if($phase -cnotin @('super-selected','workspace','offline')){throw 'Unknown stock diagnostic phase.'}
+ $parts=@(foreach($key in @('manager','current','topbar','nav','port','connect','offline','identified','failure','done')){$key+'='+[int][bool]$e.$key})
+ Write-Output ('STOCK_DKTS_DIAGNOSTIC='+$phase+':'+($parts -join ','))
+}
+function StockWorkspaceReady($e){
+ return ($e.nav -and $e.port -and $e.connect -and !$e.manager -and !$e.identified -and !$e.failure)
+}
 function StockChooseSuper{
  $card=StockCard
  if($card.Super){return}
@@ -144,24 +171,55 @@ function StockChooseSuper{
   $fresh=StockFindCard
   if($fresh -and !$fresh.Super -and $fresh.Button.Current.IsEnabled -and !$fresh.Button.Current.IsOffscreen){return $fresh.Button}
  }
+ # setSuper is async; applySuperWorkspace may hide this manager before
+ # the owner activity has activated or preference has persisted. Verify
+ # exact current card only after manager finally re-renders. If the card
+ # is hidden, reopen once through the ordinary physical manager route.
+ $deadline=[DateTime]::UtcNow.AddSeconds(40);$reopened=$false;$stable=0
+ do{
+  $e=StockWorkspaceEvidence
+  if($e.failure){StockDiagnostic 'super-selected' $e;throw 'Stock SUPER selection reported failure.'}
+  if($e.manager -and $e.current){StockDiagnostic 'super-selected' $e;return}
+  if(StockWorkspaceReady $e){$stable++}else{$stable=0}
+  if(!$e.manager -and !$reopened -and ($e.done -or $stable -ge 2)){
+   $reopened=$true;StockOpenManager
+  }
+  Start-Sleep -Milliseconds 250
+ }while([DateTime]::UtcNow -lt $deadline)
+ StockDiagnostic 'super-selected' (StockWorkspaceEvidence)
+ throw 'Exact current stock SUPER card not confirmed after selector.'
 }
 function StockWorkspace{
- $return=StockOneButton @('返回主图')
- if($return){StockClick {StockOneButton @('返回主图')}}
- StockAwait {
-  $names=@(StockNodes (StockRoot) | ForEach-Object {$_.Current.Name.Trim()})
-  $connect=StockOneButton @('连接','Connect')
-  if($connect -and ($names -ccontains '导航' -or $names -ccontains '工程导航' -or $names -ccontains 'Project Explorer') -and
-   ($names -ccontains '端口' -or $names -ccontains 'Ports') -and !($names -ccontains '已识别')){return $true}
- } 45 | Out-Null
+ # Only the actual manager return is eligible. The selector above attests
+ # exact selected SUPER; the restarted app starts directly in its workspace.
+ $e=StockWorkspaceEvidence
+ if($e.manager){
+  if(!$e.current){StockDiagnostic 'workspace' $e;throw 'Manager does not show exact current SUPER.'}
+  StockClick {
+   if(StockOneButton @('安装本地插件 ZIP')){StockOneButton @('返回主图','Back to main plot')}
+  }
+ }
+ $deadline=[DateTime]::UtcNow.AddSeconds(45)
+ do{
+  $e=StockWorkspaceEvidence
+  if($e.failure){StockDiagnostic 'workspace' $e;throw 'Stock SUPER selection reported failure.'}
+  if(StockWorkspaceReady $e){return}
+  Start-Sleep -Milliseconds 250
+ }while([DateTime]::UtcNow -lt $deadline)
+ StockDiagnostic 'workspace' (StockWorkspaceEvidence)
+ throw 'Stock proof expected visible workspace evidence absent.'
 }
 function StockOffline{
  StockWorkspace
- StockAwait {
-  $names=@(StockNodes (StockRoot) | ForEach-Object {$_.Current.Name.Trim()})
-  if($names -ccontains 'DK Test Studio · 4200A 离线' -or $names -ccontains 'DK Test Studio · 4200A offline' -or
-   $names -ccontains '未连接，禁止输出'){return $true}
- } 35 | Out-Null
+ $deadline=[DateTime]::UtcNow.AddSeconds(35)
+ do{
+  $e=StockWorkspaceEvidence
+  if($e.failure){StockDiagnostic 'offline' $e;throw 'Stock SUPER selection reported failure.'}
+  if((StockWorkspaceReady $e) -and $e.offline){return}
+  Start-Sleep -Milliseconds 250
+ }while([DateTime]::UtcNow -lt $deadline)
+ StockDiagnostic 'offline' (StockWorkspaceEvidence)
+ throw 'Stock proof expected visible offline evidence absent.'
 }
 function StockResource{
  $names=@(StockNodes (StockRoot) | ForEach-Object {$_.Current.Name.Trim()})
@@ -173,7 +231,7 @@ switch -CaseSensitive ($Action){
  'StockOpenManager' {StockOpenManager;Write-Output 'STOCK_DKTS_MANAGER=visible';exit 0}
  'StockInspectCard' {$card=StockCard;Write-Output 'STOCK_DKTS_CARD=external-active-top-exact-version';exit 0}
  'StockInspectSuperCard' {$card=StockCard;if(!$card.Super){throw 'Persisted exact external workbench is not current SUPER.'};Write-Output 'STOCK_DKTS_SUPER=confirmed-current';exit 0}
- 'StockSelectSuper' {StockChooseSuper;Write-Output 'STOCK_DKTS_SUPER=physical-selector-or-already-current';exit 0}
+ 'StockSelectSuper' {StockChooseSuper;Write-Output 'STOCK_DKTS_SUPER=physical-selector-confirmed-current-or-already-current';exit 0}
  'StockInspectWorkspace' {StockWorkspace;Write-Output 'STOCK_DKTS_WORKSPACE=visible-unconnected-controls';exit 0}
  'StockInspectOffline' {StockOffline;Write-Output 'STOCK_DKTS_OFFLINE=visible';exit 0}
  'StockRefresh' {StockClick {StockOneButton @('刷新插件目录')};Write-Output 'STOCK_DKTS_REFRESH=physical';exit 0}

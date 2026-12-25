@@ -41,3 +41,33 @@ test('reject nonordinary or aliased directory/selector/ZIP and changed archive b
  const wrongLength=fixture();wrongLength.file(original,Buffer.alloc(raw.length+1));assert.throws(()=>wrongLength.run());
  assert.throws(()=>fixture().run('random phase'),/Unknown stock selection proof phase/);
 });
+
+const ui=fs.readFileSync(path.join(__dirname,'fixtures/stock-dkts-external/native-ui.ps1'),'utf8');
+function psFunction(name,next){const a=ui.indexOf('function '+name+'{'),b=ui.indexOf('function '+next+'{',a+1);assert(a>=0&&b>a);return ui.slice(a,b);}
+test('native SUPER proof awaits the exact current enabled card, checks failure, and only reopens manager once',()=>{
+ const choose=psFunction('StockChooseSuper','StockWorkspace');
+ assert.match(choose,/StockClick \{[\s\S]*!\$fresh\.Super[\s\S]*\$fresh\.Button\.Current\.IsEnabled/);
+ assert.equal((choose.match(/StockClick \{/g)||[]).length,1);
+ assert.match(choose,/if\(\$e\.failure\)\{StockDiagnostic 'super-selected' \$e;throw/);
+ assert.match(choose,/if\(\$e\.manager -and \$e\.current\)\{StockDiagnostic 'super-selected' \$e;return\}/);
+ assert.match(choose,/if\(!\$e\.manager -and !\$reopened -and \(\$e\.done -or \$stable -ge 2\)\)\{\s*\$reopened=\$true;StockOpenManager/);
+ assert.match(choose,/throw 'Exact current stock SUPER card not confirmed after selector\.'/);
+ const evidence=ui.slice(ui.indexOf('function StockWorkspaceEvidence{'),ui.indexOf('function StockDiagnostic('));
+ assert.match(evidence,/\$current=\[bool\]\(\$card -and \$card\.Super -and \$card\.Button\.Current\.IsEnabled\)/);
+ assert.match(ui,/STOCK_DKTS_SUPER=physical-selector-confirmed-current-or-already-current/);
+});
+test('workspace return is physical and current-manager-only, not a click on a generic control while activating',()=>{
+ const workspace=psFunction('StockWorkspace','StockOffline');
+ assert.match(workspace,/if\(\$e\.manager\)\{\s*if\(!\$e\.current\)\{[\s\S]*?throw[\s\S]*?StockClick \{\s*if\(StockOneButton @\('安装本地插件 ZIP'\)\)\{StockOneButton @\('返回主图','Back to main plot'\)\}/);
+ assert.match(workspace,/if\(StockWorkspaceReady \$e\)\{return\}/);
+ assert.match(ui,/return \(\$e\.nav -and \$e\.port -and \$e\.connect -and !\$e\.manager -and !\$e\.identified -and !\$e\.failure\)/);
+ assert.match(psFunction('StockOffline','StockResource'),/if\(\(StockWorkspaceReady \$e\) -and \$e\.offline\)\{return\}/);
+});
+test('diagnostic output is strictly closed phase and Boolean indicators, not live UI text',()=>{
+ const diagnostic=ui.slice(ui.indexOf('function StockDiagnostic('),ui.indexOf('function StockWorkspaceReady('));
+ assert.match(diagnostic,/@\('super-selected','workspace','offline'\)/);
+ assert.match(diagnostic,/@\('manager','current','topbar','nav','port','connect','offline','identified','failure','done'\)/);
+ assert.match(diagnostic,/\$key\+'='\+\[int\]\[bool\]\$e\.\$key/);
+ assert.match(diagnostic,/Write-Output \('STOCK_DKTS_DIAGNOSTIC='\+\$phase\+':'\+\(\$parts -join ','\)\)/);
+ assert.doesNotMatch(diagnostic,/\.Name|\.Message|ErrorRecord|Out-String/);
+});
