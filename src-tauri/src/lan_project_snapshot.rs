@@ -407,6 +407,23 @@ pub(crate) struct Page {
     start: u64,
     values: Vec<Vec<Option<f64>>>,
 }
+impl Page {
+    /// Typed helper-side revalidation against the exact header returned by
+    /// an owner-attested parent. The native parent also verifies header
+    /// before/after read; this does not create or transfer any approval.
+    pub(crate) fn checked_public_range(raw:&[u8],header:&str,project:&str,artifact:&str,
+        lifetime:u64,revision:u64,start:u64,limit:u8)->Option<Self>{
+        if raw.len()>96*1024||header.len()>32*1024||!(1..=100).contains(&limit){return None}
+        catalog_for_public_table(header,project,artifact,lifetime,revision)?;
+        let table:Table=serde_json::from_str(header).ok()?;
+        if start>table.row_count{return None}
+        let page:Self=serde_json::from_slice(raw).ok()?;
+        let rows=(table.row_count-start).min(u64::from(limit)) as usize;
+        (page.artifact_id==artifact&&page.revision==revision&&page.start==start&&page.values.len()==rows&&
+            page.values.iter().all(|row|row.len()==table.columns.len()&&row.iter().all(|cell|cell.is_none_or(f64::is_finite))))
+            .then_some(page)
+    }
+}
 #[derive(Clone)]
 struct Scope {
     project: String,

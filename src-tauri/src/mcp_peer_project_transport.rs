@@ -13,6 +13,9 @@ use tokio::{net::TcpStream,io::{AsyncReadExt,AsyncWriteExt}};
 use tokio_rustls::TlsConnector;
 #[path="mcp_peer_project_wire.rs"]
 mod wire;
+#[allow(dead_code)]
+#[path="mcp_peer_project_parent.rs"]
+mod parent;
 pub(crate) use wire::ProjectPeer;
 use wire::{Instance,serve_one,read_one};
 #[cfg(test)]
