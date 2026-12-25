@@ -107,7 +107,7 @@ test('normal close only discards the exact single disposable fresh project after
  assert.match(close,/\$tabs.Count -eq 1 -and \(\[string\]\$tabs\[0\]\.Current.Name\)\.Trim\(\) -ceq '项目 1'/);
  assert.match(close,/退出 DK Data Studio？/);
  assert.match(close,/有 1 个项目有未保存的修改。选择取消后可以继续保存。/);
- assert.match(close,/\$meta.Count -eq 2 -and @\(\$meta\|Where-Object \{\$_ -cne '项目 1'\}\).Count -eq 0/);
+ assert.match(close,/\$result\.singleMeta=\$meta\.valid/);
  assert.match(close,/Current.IsEnabled -and \(\[string\]\$_.Current.Name\)\.Trim\(\) -ceq '不保存退出'/);
  assert.match(close,/Current.IsEnabled -and \(\[string\]\$_.Current.Name\)\.Trim\(\) -ceq '取消'/);
  assert.match(close,/if\(!\$singleTab\)\{throw 'Cannot discard without exact single fresh project tab\.'\}/);
@@ -119,4 +119,32 @@ test('normal close only discards the exact single disposable fresh project after
  assert.match(stop,/native\(input,'StockCloseWindow',\['-Profile',profile\]\)/);
  assert.match(stop,/assert.equal\(result.code,0,'Stock host did not close normally'\)/);
  assert.match(stop,/STOCK_DKTS_CLOSE=exit-timeout/);assert.doesNotMatch(stop,/child.kill|force/i);
+});
+
+test('exact one/two duplicate atoms or exact combined UIA project title; zero/other/mixed denied',()=>{
+ const start=ui.indexOf('function StockCloseMetaEvidence('),end=ui.indexOf('function StockCloseDialogOnce{',start);assert(start>=0&&end>start);
+ const helper=ui.slice(start,end);
+ assert.match(helper,/\$unexpected.Count -eq 0 -and/);
+ assert.match(helper,/\$single.Count -ge 1 -and \$single.Count -le 2 -and \$combined.Count -eq 0/);
+ assert.match(helper,/\$single.Count -eq 0 -and \$combined.Count -eq 1/);
+ assert.match(helper,/\$unexpected=@\(\$atoms\|Where-Object \{\$_ -cnotin @\('项目 1','项目 1 项目 1'\)\}\)/);
+ assert.match(ui,/metaSingle='\+\$singleCount\+',metaCombined='\+\$combinedCount\+',metaUnexpected='\+\$unexpected/);
+});
+test('actual PowerShell close metadata normalizer accepts only precise disposable duplicate projections',{skip:process.platform!=='win32'},()=>{
+ const a=ui.indexOf('function StockCloseMetaEvidence('),b=ui.indexOf('function StockCloseDialogOnce{',a);
+ const ps=ui.slice(a,b)+[
+  "if(-not ((StockCloseMetaEvidence @('项目 1')).valid)){throw 'exact one'}",
+  "if(-not ((StockCloseMetaEvidence @('项目 1','项目 1')).valid)){throw 'exact two'}",
+  "if(-not ((StockCloseMetaEvidence @('项目 1 项目 1')).valid)){throw 'combined'}",
+  "if(-not ((StockCloseMetaEvidence @('项目 1  项目 1')).valid)){throw 'whitespace'}",
+  "if((StockCloseMetaEvidence @('无关文字')).valid){throw 'zero'}",
+  "if((StockCloseMetaEvidence @('项目 2')).valid){throw 'other'}",
+  "if((StockCloseMetaEvidence @('项目 1','项目 2')).valid){throw 'mixed'}",
+  "if((StockCloseMetaEvidence @('项目 1 项目 2')).valid){throw 'combined other'}",
+  "if((StockCloseMetaEvidence @('项目 1','项目 1','项目 1')).valid){throw 'many'}",
+  "if((StockCloseMetaEvidence @('项目 1','项目 1 项目 1')).valid){throw 'mixed atom forms'}",
+  "'exact-close-meta-pass'"
+ ].join('\n');
+ const result=require('node:child_process').spawnSync('pwsh',['-NoLogo','-NoProfile','-NonInteractive','-Command',ps],{encoding:'utf8',timeout:10000});
+ assert.equal(result.status,0,'actual PowerShell normalization test failed');assert.equal(result.stdout.trim(),'exact-close-meta-pass');
 });

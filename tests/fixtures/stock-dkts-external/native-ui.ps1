@@ -310,11 +310,24 @@ function StockCloseTabOnce{
 function StockCloseTab{
  try{return (StockCloseTabOnce)}catch{if(!(StockTransient $_)){throw};return $false}
 }
+function StockCloseMetaEvidence([string[]]$names){
+ # Core emits dt/dd for the exact one dirty project; Chromium accessibility
+ # may deduplicate equal label and value or expose one combined text atom.
+ # The separate single visible project tab and dirty count remain mandatory.
+ $atoms=@($names|ForEach-Object {([string]$_).Trim() -replace '\s+',' '}|Where-Object {$_ -cmatch '^项目(?:\s|[:：])'})
+ $single=@($atoms|Where-Object {$_ -ceq '项目 1'})
+ $combined=@($atoms|Where-Object {$_ -ceq '项目 1 项目 1'})
+ $unexpected=@($atoms|Where-Object {$_ -cnotin @('项目 1','项目 1 项目 1')})
+ $valid=($unexpected.Count -eq 0 -and
+  (($single.Count -ge 1 -and $single.Count -le 2 -and $combined.Count -eq 0) -or
+   ($single.Count -eq 0 -and $combined.Count -eq 1)))
+ return [pscustomobject]@{valid=$valid;single=[Math]::Min($single.Count,3);combined=[Math]::Min($combined.Count,3);unexpected=($unexpected.Count -gt 0)}
+}
 function StockCloseDialogOnce{
  $heads=@(StockNodes (StockRoot)|Where-Object {([string]$_.Current.Name).Trim() -ceq '退出 DK Data Studio？' -and
   $_.Current.ControlType -ne [Windows.Automation.ControlType]::Button})
- $result=[pscustomobject]@{present=($heads.Count -gt 0);message=$false;singleMeta=$false;yes=$false;no=$false;exact=$false;button=$null}
- $answers=@()
+ $result=[pscustomobject]@{present=($heads.Count -gt 0);message=$false;singleMeta=$false;metaSingle=0;metaCombined=0;metaUnexpected=$false;yes=$false;no=$false;exact=$false;button=$null}
+ $answers=@();$acceptedMeta=$null
  foreach($head in $heads){
   $scope=$head
   for($i=0;$i -lt 8 -and $scope;$i++){
@@ -324,15 +337,16 @@ function StockCloseDialogOnce{
    $names=@($owned|ForEach-Object {([string]$_.Current.Name).Trim()})
    if($names -cnotcontains '退出 DK Data Studio？'){ $scope=[Windows.Automation.TreeWalker]::RawViewWalker.GetParent($scope);continue }
    $message=@($names|Where-Object {$_ -ceq '有 1 个项目有未保存的修改。选择取消后可以继续保存。'})
-   $meta=@($names|Where-Object {$_ -cmatch '^项目 [0-9]+$'})
+   $meta=StockCloseMetaEvidence $names
    $yes=@($owned|Where-Object {$_.Current.ControlType -eq [Windows.Automation.ControlType]::Button -and $_.Current.IsEnabled -and ([string]$_.Current.Name).Trim() -ceq '不保存退出'})
    $no=@($owned|Where-Object {$_.Current.ControlType -eq [Windows.Automation.ControlType]::Button -and $_.Current.IsEnabled -and ([string]$_.Current.Name).Trim() -ceq '取消'})
-   $result.message=($message.Count -eq 1);$result.singleMeta=($meta.Count -eq 2 -and @($meta|Where-Object {$_ -cne '项目 1'}).Count -eq 0)
+   $result.message=($message.Count -eq 1);$result.singleMeta=$meta.valid
+   $result.metaSingle=$meta.single;$result.metaCombined=$meta.combined;$result.metaUnexpected=$meta.unexpected
    $result.yes=($yes.Count -eq 1);$result.no=($no.Count -eq 1)
    if($result.message -and $result.singleMeta -and $result.yes -and $result.no){
     $yesRect=$yes[0].Current.BoundingRectangle;$noRect=$no[0].Current.BoundingRectangle
     if($yesRect.IsEmpty -or $noRect.IsEmpty -or $yesRect.IntersectsWith($noRect)){throw 'Invalid close choice geometry.'}
-    $answers+=,$yes[0];break
+    $acceptedMeta=$meta;$answers+=,$yes[0];break
    }
    $scope=[Windows.Automation.TreeWalker]::RawViewWalker.GetParent($scope)
   }
@@ -341,6 +355,7 @@ function StockCloseDialogOnce{
   $unique=@($answers|ForEach-Object {($_.GetRuntimeId()-join ',')}|Select-Object -Unique)
   if($unique.Count -ne 1){throw 'Ambiguous exact disposable close disposition.'}
   $result.message=$true;$result.singleMeta=$true;$result.yes=$true;$result.no=$true;$result.exact=$true;$result.button=$answers[0]
+  $result.metaSingle=$acceptedMeta.single;$result.metaCombined=$acceptedMeta.combined;$result.metaUnexpected=$acceptedMeta.unexpected
  }
  return $result
 }
@@ -351,7 +366,8 @@ function StockCloseDiagnostic([bool]$tab,$e){
  # No paths, project metadata, names, or text from the app enter output.
  $p=[int][bool]($e -and $e.present);$m=[int][bool]($e -and $e.message);$single=[int][bool]($e -and $e.singleMeta)
  $yes=[int][bool]($e -and $e.yes);$no=[int][bool]($e -and $e.no);$exact=[int][bool]($e -and $e.exact)
- Write-Output ('STOCK_DKTS_CLOSE_DIAGNOSTIC=tab='+[int]$tab+',dialog='+$p+',message='+$m+',singleMeta='+$single+',discard='+$yes+',cancel='+$no+',exact='+$exact)
+ $singleCount=if($e){[int]$e.metaSingle}else{0};$combinedCount=if($e){[int]$e.metaCombined}else{0};$unexpected=[int][bool]($e -and $e.metaUnexpected)
+ Write-Output ('STOCK_DKTS_CLOSE_DIAGNOSTIC=tab='+[int]$tab+',dialog='+$p+',message='+$m+',singleMeta='+$single+',metaSingle='+$singleCount+',metaCombined='+$combinedCount+',metaUnexpected='+$unexpected+',discard='+$yes+',cancel='+$no+',exact='+$exact)
 }
 function StockOwnedProcessExited($originalStart){
  $p=Get-Process -Id $OwnerPid -ErrorAction SilentlyContinue
