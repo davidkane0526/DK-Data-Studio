@@ -1,0 +1,67 @@
+name: DKDS actual Electron native current-project owner helper proof (unpublished)
+on:
+  push:
+    branches: [feat/tauri-paired-project-electron-browserwindow-proof]
+permissions:
+  contents: read
+jobs:
+  electron-owner:
+    if: github.repository == 'davidkane0526/DK-Data-Studio' && contains(github.event.head_commit.message, '[paired-electron-browserwindow-proof]')
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Stage exact disposable Electron owner and prove actual local browser, physical consent, standalone TLS helper and scope revocation
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          if (!$IsWindows -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:GITHUB_ACTIONS -cne 'true') { throw 'Hosted Windows only.' }
+          if (Test-Path -LiteralPath 'C:\S4200') { throw 'No instrument environment in this proof.' }
+          $parent = (& git rev-parse HEAD^).Trim()
+          $paths = @(& git diff --name-only HEAD^ HEAD)
+          if ($parent -cne '7f3cf2f96d97a18cab03f30df60a57e080707ac3' -or $paths.Count -ne 1 -or $paths[0] -cne '.github/workflows/tauri-paired-project-electron-browserwindow-proof.yml') { throw 'Unexpected exact fixture parent or diff.' }
+          if ((& git rev-parse HEAD:paired-project-core/Cargo.lock).Trim() -cne '24647417cc2729de42524f327454bf8db93594f1') { throw 'Exact standalone lock changed.' }
+          $root = Join-Path $env:RUNNER_TEMP ('dkds-electron-owner-proof-' + [Guid]::NewGuid().ToString('N'))
+          New-Item -ItemType Directory -Path $root | Out-Null
+          $electronRoot = Join-Path $root 'electron'
+          git fetch --no-tags origin 83676b842f2f3eb3e0913cfbd75b482b2e88b68d
+          git worktree add --detach $electronRoot 83676b842f2f3eb3e0913cfbd75b482b2e88b68d
+          Push-Location $electronRoot
+          try {
+            if ((& git rev-parse HEAD).Trim() -cne '83676b842f2f3eb3e0913cfbd75b482b2e88b68d' -or (& git rev-parse HEAD:desktop/main-modules/paired-project-parent-channel.js).Trim() -cne 'e72ecb1ef6c1f2fc6b24c084684905147dccd26e' -or (& git rev-parse HEAD:desktop/main-modules/lan-project-owner.js).Trim() -cne '336e7a29f0420cae8a919084e978d0f70e4aa997') { throw 'Exact staged Electron owner/channel source mismatch.' }
+            Remove-Item Env:ELECTRON_OVERRIDE_DIST_PATH -ErrorAction SilentlyContinue
+            npm install --no-audit --no-fund --no-package-lock
+            npm run runtime:build
+            node --test tests/electron-lan-project-follower.test.cjs tests/electron-paired-project-parent-channel.test.cjs
+            $expected = (& node -p "require('electron/package.json').version").Trim()
+            $version = @(& .\node_modules\.bin\electron.cmd --version)
+            if ($LASTEXITCODE -ne 0 -or -not ($version -contains "v$expected")) { throw 'Exact installed Electron runtime unavailable.' }
+            $electron = (& node -p "require('electron')").Trim()
+            $exact = Join-Path $electronRoot 'node_modules\electron\dist\electron.exe'
+            if ((Resolve-Path -LiteralPath $electron).Path -cne (Resolve-Path -LiteralPath $exact).Path) { throw 'Unexpected Electron executable path.' }
+            $env:DKDS_ELECTRON_OWNER_RUNTIME_SHA256 = (Get-FileHash -LiteralPath $exact -Algorithm SHA256).Hash.ToLowerInvariant()
+          } finally { Pop-Location }
+          $env:DKDS_ELECTRON_OWNER_PROOF_ROOT = $root
+          $env:CARGO_TARGET_DIR = Join-Path $root 'target'
+          rustup toolchain install stable --profile minimal
+          $features = 'hosted-electron-owner-proof'
+          $metadata = Join-Path $root 'standalone-proof-metadata.json'
+          cargo +stable metadata --locked --manifest-path paired-project-core/Cargo.toml --features $features --format-version 1 --filter-platform x86_64-pc-windows-msvc | Set-Content -Encoding utf8 $metadata
+          python paired-project-core/verify-core-lock.py src-tauri/Cargo.lock paired-project-core/Cargo.lock $metadata
+          cargo +stable build --locked --release --manifest-path paired-project-core/Cargo.toml --features $features --bin dkds-paired-project-electron-proof
+          if (!(Test-Path -LiteralPath (Join-Path $root 'target\release\dkds-paired-project-electron-proof.exe'))) { throw 'Standalone hosted fixture helper not built.' }
+          $PSNativeCommandUseErrorActionPreference = $false
+          $result = @(& cargo +stable test --locked --manifest-path paired-project-core/Cargo.toml --features $features --lib real_electron_browserwindow_physical_consent_native_tls_and_scope_revoke -- --ignored --test-threads=1 --nocapture)
+          $testExit = $LASTEXITCODE
+          $PSNativeCommandUseErrorActionPreference = $true
+          $result | Write-Host
+          if ($testExit -ne 0 -or @($result | Where-Object { $_ -match '^test .*::real_electron_browserwindow_physical_consent_native_tls_and_scope_revoke \.\.\. ok$' }).Count -ne 1) { throw 'Actual native Electron owner proof failed.' }
+          git diff --exit-code -- src-tauri/Cargo.lock paired-project-core/Cargo.lock
+          Write-Host 'PASS actual native Electron primary trusted click, physical cancel/accept framework modal, same local browser and typed TLS owner, exact standalone native helper parent/pipe identity, live data/scope retirement while parent alive.'
