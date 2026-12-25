@@ -1,0 +1,46 @@
+name: DKDS pure typed snapshot schema extraction proof (unpublished)
+on:
+  push:
+    branches: [feat/tauri-paired-project-schema-extraction-proof]
+permissions:
+  contents: read
+jobs:
+  shared-schema:
+    if: github.repository == 'davidkane0526/DK-Data-Studio' && contains(github.event.head_commit.message, '[paired-schema-extraction-proof]')
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Prove pure typed schema and original native broker/receiver/parent/actor
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          if (!$IsWindows -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:GITHUB_ACTIONS -cne 'true') { throw 'Hosted Windows only.' }
+          if (Test-Path -LiteralPath 'C:\S4200') { throw 'No instrument environment in this proof.' }
+          $parent = (& git rev-parse HEAD^).Trim()
+          $paths = @(& git diff --name-only HEAD^ HEAD)
+          if ($parent -cne 'fc5d6946272bfd449ab2d773e743db0e7898ab3a' -or $paths.Count -ne 1 -or $paths[0] -cne '.github/workflows/tauri-paired-project-schema-extraction-proof.yml') { throw 'Unexpected source parent or diff.' }
+          npm install --ignore-scripts --no-package-lock --no-audit --no-fund
+          node scripts/prepare-tauri-desktop.cjs
+          rustup toolchain install stable --profile minimal
+          cargo +stable check --locked --manifest-path src-tauri/Cargo.toml --features custom-protocol
+          $features = 'paired-peer,preview-updater,native-project-sharing'
+          $PSNativeCommandUseErrorActionPreference = $false
+          $result = @(& cargo +stable test --locked --manifest-path src-tauri/Cargo.toml --features $features lan_project_snapshot:: -- --test-threads=1)
+          $testExit = $LASTEXITCODE
+          $PSNativeCommandUseErrorActionPreference = $true
+          $result | Write-Host
+          if ($testExit -ne 0) { throw 'Pure typed snapshot proof failed.' }
+          foreach ($name in @('pure_public_range_schema_preserves_null_and_rejects_private_or_mismatched_header','scope_revision_and_raw_null_preserved','stale_mount_or_rotation_denies_pending','exact_remote_project_pin_and_independent_cursor_revision','selected_lifetime_revision_and_exact_numeric_dimensions','stale_prepared_request_and_transport_clear_never_release_old_project','live_index_refresh_preserves_only_same_table_lifetime_and_schema','exact_artifact_identifier_is_encoded_never_interpreted_as_query')) {
+            if (@($result | Where-Object { $_ -match ('^test .*::' + $name + ' \.\.\. ok$') }).Count -ne 1) { throw "Missing exact typed proof: $name" }
+          }
+          cargo +stable test --locked --manifest-path src-tauri/Cargo.toml --features $features project::parent::tests -- --test-threads=1
+          cargo +stable test --locked --manifest-path src-tauri/Cargo.toml --features $features endpoint::project::tests -- --test-threads=1
+          Write-Host 'PASS pure typed snapshot schema, existing one-shot native broker, typed receiver, fixed parent channel and shared guarded endpoint actor.'
