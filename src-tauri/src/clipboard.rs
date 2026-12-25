@@ -18,7 +18,11 @@ pub async fn clipboard_write_text(app: AppHandle, window: WebviewWindow, text: S
     if window.label()=="main" {crate::local_main(&window)?;}
     else {crate::activity_windows::validate_manual_io_child(&window,true,true)?;}
     check_text(&text)?;
+    #[cfg(all(windows,target_arch="x86_64",feature="preview-updater",feature="top-ci"))]
+    let synthetic_pulse=window.label()!="main"&&text=="#\tRead Voltage (V)\tRead Current (A)\n1\t0\t2\n2\t0\t4";
     app.clipboard().write_text(text).map_err(|_| "无法写入系统剪贴板，请重试。".to_string())?;
+    #[cfg(all(windows,target_arch="x86_64",feature="preview-updater",feature="top-ci"))]
+    if synthetic_pulse{crate::signed_bundled_tool::pulse_product_trace("synthetic-pulse-clipboard-native-write");}
     Ok(true)
 }
 

@@ -16,13 +16,24 @@ helper=one(helper,"$deadline=[DateTime]::UtcNow.AddSeconds(10)",read('scripts/ta
 const input=path.join(dir,'input.ps1');fs.writeFileSync(input,helper,{flag:'wx'});
 const env={...process.env,WEBVIEW2_USER_DATA_FOLDER:profile,DKDS_TOP_QA_DIR:qa,DKDS_TOP_QA_PHASE:'signed-bundled-pulse-proof',DKDS_SIGNED_BUNDLED_TOOL_FIXTURE:dir,
  DKDS_TOP_FOCUS_RUNNER:process.env.RUNNER_ENVIRONMENT,DKDS_SIGNED_PULSE_PRODUCT:'1',DKDS_SIGNED_PULSE_REPEAT:'0',DKDS_SIGNED_PULSE_EXPECTED_VERSION:version,DKDS_SIGNED_PULSE_EXPECTED_DIGEST:digest};
+const realFeed=process.env.DKDS_SIGNED_PULSE_PUBLIC_FEED==='1';
+// Disposable hosted runner only. Seed an exact synthetic sentinel before
+// any app copy and compare only the expected fixture text after native copy.
+// Nothing is read from the user's clipboard or printed.
+function syntheticClipboard(mode){
+ const seed="Set-Clipboard -Value 'DKDS disposable signed Pulse copy sentinel'";
+ const verify='$expected="#`tRead Voltage (V)`tRead Current (A)`n1`t0`t2`n2`t0`t4"; $actual=[string](Get-Clipboard -Raw -ErrorAction Stop); if($actual.Replace("`r`n","`n") -cne $expected){throw "Synthetic signed Pulse clipboard mismatch"}';
+ const p=spawnSync('pwsh',['-NoLogo','-NoProfile','-Command',mode==='seed'?seed:verify],{env,encoding:'utf8',timeout:15000});
+ if(p.error||p.status!==0)throw Error('Disposable synthetic clipboard '+mode+' failed');
+}
+if(realFeed)syntheticClipboard('seed');
 const child=spawn(app,[],{cwd:root,env,stdio:['ignore','pipe','pipe']});
 const lines=[],waiters=[];let exit=null,spawnError=null;
 function line(row){console.log(row);lines.push(row);for(const wake of waiters.splice(0))wake();}
 readline.createInterface({input:child.stdout}).on('line',line);readline.createInterface({input:child.stderr}).on('line',line);
 child.on('error',err=>{spawnError=err;for(const wake of waiters.splice(0))wake();});
 const done=new Promise(resolve=>child.on('close',(code,signal)=>{exit={code,signal};for(const wake of waiters.splice(0))wake();resolve(exit);}));
-const realFeed=process.env.DKDS_SIGNED_PULSE_PUBLIC_FEED==='1';
+
 const deadline=Date.now()+(realFeed?280000:180000);
 async function find(predicate,within=deadline){for(;;){const row=lines.find(predicate);if(row)return row;if(spawnError)throw spawnError;if(exit)throw Error('Pulse product proof exited early '+JSON.stringify(exit));if(Date.now()>within)throw Error('Pulse product proof witness timeout');await new Promise(resolve=>{const timer=setTimeout(resolve,200);waiters.push(()=>{clearTimeout(timer);resolve();});});}}
 function native(action,args=[]){const r=spawnSync('pwsh',['-NoLogo','-NoProfile','-File',input,'-OwnerPid',String(child.pid),'-Action',action,...args],{env,encoding:'utf8',timeout:25000});
@@ -51,6 +62,11 @@ function native(action,args=[]){const r=spawnSync('pwsh',['-NoLogo','-NoProfile'
   }
   await find(row=>row.startsWith('PASS real Pulse manager Check, native Cancel and Update, automatic hidden owner'));
   assert.equal((await done).code,0);
+  if(realFeed){
+    assert.ok(lines.includes('DKDS_SIGNED_PULSE_CHILD_READY '+version+' '+digest),'Exact selected native child Ready missing');
+    assert.ok(lines.includes('DKDS_PULSE_NATIVE synthetic-pulse-clipboard-native-write'),'Actual native clipboard write witness missing');
+    syntheticClipboard('verify');console.log('PASS actual signed Pulse Unit copy; exact synthetic Windows clipboard read-back.');
+  }
   const state=JSON.parse(fs.readFileSync(path.join(dir,'host-selector','selected.json'),'utf8'));
   assert.equal(state.pending,null);assert.equal(createHash('sha256').update(Buffer.from(state.selected.archive,'base64')).digest('hex'),digest);
   assert.equal(fs.readFileSync(sentinel,'utf8'),'original synthetic bytes');

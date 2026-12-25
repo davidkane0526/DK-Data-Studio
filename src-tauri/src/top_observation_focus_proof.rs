@@ -82,6 +82,114 @@ const PULSE_PARAMETERS: &str = r#"(() => {
   return {points,width:innerWidth,height:innerHeight,dpr:devicePixelRatio,focus:document.hasFocus()};
 })()"#;
 
+// Exact hosted signed Pulse synthetic extraction/copy targets. The copy
+// button is clickable only after the real result table holds the fixture's
+// two rows. No selector, source data or text comes from IPC.
+macro_rules! pulse_unit_witness {
+    ($id:literal,$copy:literal) => {concat!(r#"(() => {
+      const action='"#,$id,r#"',copy="#,$copy,r#";
+      if(window!==window.top||location.href!=='http://tauri.localhost/src/plugin-window/index.html'||
+        document.visibilityState!=='visible'||window.DKDSPlugins?.activities?.active?.()!=='pulse-sampler-tool')return null;
+      const roots=document.querySelectorAll('#pulseSamplerToolPage');
+      const rows=document.querySelectorAll('[data-action-id="'+action+'"]');
+      if(roots.length!==1||rows.length!==1)return null;
+      const root=roots[0],button=rows[0];
+      if(!root.contains(button)||!button.matches('button[data-dkds-unit-template="action-v2"]')||
+        button.disabled||button.closest('[hidden],[inert],[aria-hidden="true"]'))return null;
+      if(copy){
+        if(button.getAttribute('data-dkds-native-copy')!=='clipboard')return null;
+        const expected='#\tRead Voltage (V)\tRead Current (A)\n1\t0\t2\n2\t0\t4';
+        const tables=[...root.querySelectorAll('table[data-dkds-table-managed="1"]')].filter(table=>{
+          const head=[...table.querySelectorAll('thead tr:first-child > th')];
+          if(head.length!==3||head[1].textContent.trim()!=='Read Voltage (V)'||head[2].textContent.trim()!=='Read Current (A)')return false;
+          const body=[...table.querySelectorAll('tbody > tr')];
+          if(body.length!==2)return false;
+          return [head.map(h=>h.textContent.replace(/[▲▼↕]/g,'').trim()).join('\t'),...body.map(row=>[...row.children].map(cell=>cell.textContent.trim()).join('\t'))].join('\n')===expected;
+        });
+        if(tables.length!==1)return null;
+      }
+      button.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'});
+      const b=button.getBoundingClientRect(),points=[];
+      if(b.width<8||b.height<8)return null;
+      for(const fraction of [.5,.25,.75]){
+        const x=b.x+b.width*fraction,y=b.y+b.height*.5;
+        if(x<2||y<2||x>innerWidth-2||y>innerHeight-2)continue;
+        const hit=document.elementFromPoint(x,y);
+        if(hit&&(hit===button||button.contains(hit)))points.push({x,y});
+      }
+      const vv=window.visualViewport;
+      if(vv&&(vv.scale!==1||vv.offsetLeft!==0||vv.offsetTop!==0))return null;
+      return {points,width:innerWidth,height:innerHeight,dpr:devicePixelRatio,focus:document.hasFocus()};
+    })()"#)};
+}
+const PULSE_EXTRACT:&str=pulse_unit_witness!("extract","false");
+const PULSE_COPY_RESULT:&str=pulse_unit_witness!("copyResult","true");
+
+// Closed diagnostics only for the known synthetic signed-copy fixture.
+// Never return any field value, result cell, DOM label, or status text.
+const PULSE_COPY_DIAGNOSTIC:&str=r#"(() => {
+  if(window!==window.top||location.href!=='http://tauri.localhost/src/plugin-window/index.html'||
+      window.DKDSPlugins?.activities?.active?.()!=='pulse-sampler-tool')return null;
+  const roots=document.querySelectorAll('#pulseSamplerToolPage');
+  if(roots.length!==1)return null;
+  const root=roots[0],field=(zh,en)=>{
+    const rows=[...root.querySelectorAll('label.dkds-field-label')].filter(l=>l.textContent===zh||l.textContent===en);
+    return rows.length===1?rows[0].control:null;
+  };
+  const tables=[...root.querySelectorAll('table[data-dkds-table-managed="1"]')].filter(table=>{
+    const head=[...table.querySelectorAll('thead tr:first-child > th')];
+    return head.map(h=>h.dataset.columnKey).join(',')==='index,x,y';
+  });
+  const table=tables.length===1?tables[0]:null;
+  const clean=node=>node.textContent.replace(/[▲▼↕]/g,'').trim();
+  const head=table?[...table.querySelectorAll('thead tr:first-child > th')].map(clean):[];
+  const rows=table?[...table.querySelectorAll('tbody > tr')]:[];
+  const status=document.querySelector('#statusBarMessage')?.textContent||'';
+  let code='other';
+  if(/提取完成|Done: matched/i.test(status))code='extracted';
+  else if(/正在后台提取|Extracting/i.test(status))code='extracting';
+  else if(/请先导入并分配|Import and assign/i.test(status))code='no-source';
+  else if(/剔除点过多|trim.*many/i.test(status))code='trim';
+  else if(/边界|boundary|pulse edges/i.test(status))code='boundary';
+  else if(/Core Task Runner|task.*unavailable|not.*registered.*task/i.test(status))code='task-unavailable';
+  else if(/任务|task|worker/i.test(status))code='task-error';
+  else if(/已就绪|ready/i.test(status))code='ready';
+  return {source:field('工程数据','Project data')?.value==='signed-pulse-copy-synthetic',
+    time:field('Time 列','Time column')?.value==='t',current:field('Current 列','Current column')?.value==='I',
+    trimLeft:field('前剔除点','Points cut in front')?.value==='0',trimRight:field('后剔除点','Points cut at end')?.value==='0',
+    table:!!table,rows:Math.min(3,rows.length),header:head.join('\t')==='#\tRead Voltage (V)\tRead Current (A)',
+    values:rows.length===2&&rows.map(row=>[...row.children].map(clean).join('\t')).join('\n')==='1\t0\t2\n2\t0\t4',status:code};
+})()"#;
+
+#[derive(Deserialize,serde::Serialize)]
+#[serde(rename_all="camelCase",deny_unknown_fields)]
+struct PulseCopyDiagnostic {
+    source:bool,time:bool,current:bool,trim_left:bool,trim_right:bool,table:bool,rows:u8,header:bool,values:bool,status:PulseCopyStatus,
+}
+#[derive(Deserialize,serde::Serialize)]
+#[serde(rename_all="kebab-case")]
+enum PulseCopyStatus { Extracted, Extracting, NoSource, Trim, Boundary, TaskUnavailable, TaskError, Ready, Other }
+async fn pulse_copy_diagnostic(window:&WebviewWindow)->Result<Value,String>{
+    if !route(window,"pulse-sampler-tool"){return Err("Pulse diagnostic owner changed".into());}
+    let (tx,rx)=tokio::sync::oneshot::channel();
+    window.with_webview(move|platform|{
+        let Ok(core)=(unsafe{platform.controller().CoreWebView2()})else{return;};
+        if !exact_source(&core,CHILD){return;}
+        let current=core.clone();
+        let handler=ExecuteScriptCompletedHandler::create(Box::new(move|status,text|{
+            let value=if status.is_ok()&&exact_source(&current,CHILD)&&text.len()<=1024{
+                serde_json::from_str::<PulseCopyDiagnostic>(&text).ok().filter(|row|row.rows<=3)
+            }else{None};
+            let _=tx.send(value);Ok(())
+        }));
+        let script=CoTaskMemPWSTR::from(PULSE_COPY_DIAGNOSTIC);
+        unsafe{let _=core.ExecuteScript(*script.as_ref().as_pcwstr(),&handler);}
+    }).map_err(|_|"Pulse diagnostic dispatch failed")?;
+    let value=tokio::time::timeout(Duration::from_millis(900),rx).await.map_err(|_|"Pulse diagnostic timed out")?
+        .map_err(|_|"Pulse diagnostic unavailable")?.ok_or("Pulse diagnostic invalid")?;
+    serde_json::to_value(value).map_err(|_|"Pulse diagnostic invalid".into())
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct CssPoint {
@@ -325,10 +433,17 @@ pub(crate) async fn run(app: &AppHandle, role: &str) -> Result<Value, String> {
     {
         return Err("Hosted observation/presentation focus fixture only".into());
     }
-    let parameters=role=="pulse-sampler-parameters";
-    let target_role=if parameters{"pulse-sampler-tool"}else{role};
+    let pulse_action=matches!(role,"pulse-sampler-parameters"|"pulse-sampler-extract"|"pulse-sampler-copy-result"|"pulse-sampler-copy-diagnostic");
+    let target_role=if pulse_action{"pulse-sampler-tool"}else{role};
+    let script_source=match role{
+        "pulse-sampler-parameters"=>PULSE_PARAMETERS,
+        "pulse-sampler-extract"=>PULSE_EXTRACT,
+        "pulse-sampler-copy-result"=>PULSE_COPY_RESULT,
+        _=>CAPTION,
+    };
     let target = crate::activity_windows::focus_fixture_window(app, target_role)
         .ok_or("No unique owned Ready caption target")?;
+    if role=="pulse-sampler-copy-diagnostic"{return pulse_copy_diagnostic(&target).await;}
     let before = read_focus(app, &target);
     let css = caption(&target, target_role).await;
     eprintln!(
@@ -360,7 +475,7 @@ pub(crate) async fn run(app: &AppHandle, role: &str) -> Result<Value, String> {
             click_error = Some("Native caption identity changed".to_string());
             break;
         }
-        match click_current_caption(&current, target_role, clicked_handle,if parameters{PULSE_PARAMETERS}else{CAPTION}).await {
+        match click_current_caption(&current, target_role, clicked_handle,script_source).await {
             Ok(()) => {
                 click_error = None;
                 break;
