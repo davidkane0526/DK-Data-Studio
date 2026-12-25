@@ -63,9 +63,9 @@ const reconcileTimeout=setTimeout(()=>{console.error("Owner reconcile timed out"
   const broker=owner.window.DKDSCapabilities,key='core.project-artifacts';
   broker.register('core',key,{remote:true,methods:api});
   const events=[],calls=[],warnings=[],handlers={},shell={DKDSData:D,DKDSPlugins:{events:{emit:(...args)=>events.push(args)}}};
-  const ctx=vm.createContext({window:shell,document:{addEventListener(){}},structuredClone,console:{warn:(...args)=>warnings.push(args)}});
+  const ctx=vm.createContext({window:shell,document:{addEventListener(){},querySelector(){return null;}},performance,structuredClone,console:{warn:(...args)=>warnings.push(args)}});
   shell.addEventListener=(name,fn)=>{handlers[name]=fn;};
-  vm.runInContext(cap,ctx);vm.runInContext(read('src/plugin-window/lifecycle.js'),ctx);
+  vm.runInContext(cap,ctx);vm.runInContext(read('src/plugin-window/lifecycle.js'),ctx);vm.runInContext(read('src/plugin-window/package-loader.js'),ctx);
   const bridge=shell.DKDSCapabilities;
   let afterRead=null,fail=false;
   bridge.importRemote(broker.snapshot(),async({id,method,args})=>{
@@ -76,8 +76,9 @@ const reconcileTimeout=setTimeout(()=>{console.error("Owner reconcile timed out"
   });
   check.equal(typeof bridge.proxy(key).revision,'number');
   const cut=aux.slice(aux.indexOf('  function restoreArtifactStore()'),aux.indexOf('  function pluginWindowDiagnosticSnapshot()'));
-  const vars=aux.slice(aux.indexOf('  let bootstrap ='),aux.indexOf('  function isTypingTarget'));
-  vm.runInContext(vars+cut+`
+  const vars=aux.slice(aux.indexOf('  const STARTUP_PROFILE_VERSION='),aux.indexOf('  function isTypingTarget'));
+  const status=aux.slice(aux.indexOf('  function setStatus('),aux.indexOf('  let hostDevToolsButton='));
+  vm.runInContext(vars+status+cut+`
     window.t={boot(next){bootstrap=next;project=next.project;projectHydrated=true;return primeArtifactStoreForRuntime();},
       pull:reconcileOwnerArtifactStore,rows:()=>artifactStore.list({includeTransient:true}),
       add:v=>artifactStore.upsert(v),restore:restoreArtifactStore};

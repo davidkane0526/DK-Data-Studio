@@ -69,7 +69,11 @@ const contextActions=read('src/core/ui/modules/interaction/context-actions.js');
 assert(/if\(item\.nativeCopy\)b\.dataset\.dkdsNativeCopy='clipboard'/.test(contextActions),'ContextMenu copy items must carry explicit native-copy ownership.');
 assert(/if\(action\.nativeCopy\)button\.dataset\.dkdsNativeCopy='clipboard'/.test(contextActions),'ActionGroup copy controls must carry explicit native-copy ownership.');
 const tableSurface=read('src/core/ui/modules/table/surfaces.js');
-assert(/async copyText\(text\)[\s\S]{0,260}?window\.electronAPI\?\.copyText[\s\S]{0,220}?return !!ok/.test(tableSurface),'Desktop table copies must route through the gated Electron clipboard bridge before any web fallback.');
+const copyText=tableSurface.slice(tableSurface.indexOf('async copyText(text)'),tableSurface.indexOf('visibleTableText(',tableSurface.indexOf('async copyText(text)')));
+const nativeCopy=copyText.indexOf('window.DKDSIO.clipboard.writeText'),electronCopy=copyText.indexOf('window.electronAPI?.copyText'),webCopy=copyText.indexOf('navigator.clipboard?.writeText');
+assert(nativeCopy>=0&&nativeCopy<electronCopy&&electronCopy<webCopy,'Native Tauri and Electron table copies must precede any browser fallback.');
+assert(/if\(window\.DKDSTauriProjectHost\|\|window\.DKDSTauriActivityHost\?\.child===true\)\{[\s\S]*?return !!ok;\}catch\{return false;\}/.test(copyText.slice(0,electronCopy)),'Native main and detached table copy must return the gated outcome without fallback on denial or exception.');
+assert(/window\.electronAPI\?\.copyText[\s\S]*?return !!ok/.test(copyText.slice(electronCopy,webCopy)),'Electron copy still returns the gated outcome before browser fallback.');
 for(const id of ['copy-table','copy-cell','copy-row'])assert(new RegExp(`id:'${id}'[^\\n]{0,180}nativeCopy:'clipboard'`).test(tableSurface),`Table ${id} must declare explicit clipboard ownership.`);
 for(const [rel,needle] of [
   ['src/index.html','id="pluginManagerDiagnosticsBtn" data-dkds-native-copy="clipboard"'],
