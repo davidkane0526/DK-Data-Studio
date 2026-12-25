@@ -1,0 +1,82 @@
+name: DKDS native renderer relocation proof
+on:
+  push:
+    branches: [feat/tauri-native-renderer-relocation-proof]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  architecture:
+    if: github.repository == 'davidkane0526/DK-Data-Studio' && github.ref == 'refs/heads/feat/tauri-native-renderer-relocation-proof'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Regenerate Core artifacts and execute the original architecture gates
+        run: |
+          npm install --ignore-scripts --no-package-lock --no-audit --no-fund
+          npm run runtime:build
+          npm run sdk:authoring
+          npm run plugin:index
+          node tests/test-v36160-structural-organization.js
+          node tests/test-v36184-repository-hygiene.js
+      - name: Execute the seven source contract regression suites
+        run: node --test tests/tauri-preview-python-resource.test.cjs tests/tauri-python-authoring-proof-workflow.test.cjs tests/cooperative-route-tool.test.cjs tests/tauri-js-native-authoring-fixture.test.cjs tests/signed-pulse-distribution.test.cjs tests/signed-pulse-release.test.cjs tests/tauri-top-presentation-runner.test.cjs
+  native-renderers:
+    if: github.repository == 'davidkane0526/DK-Data-Studio' && github.ref == 'refs/heads/feat/tauri-native-renderer-relocation-proof'
+    runs-on: windows-latest
+    timeout-minutes: 35
+    env:
+      DKDS_TAURI_TOP_PREVIEW: '1'
+      DKDS_TOP_FOCUS_RUNNER: ${{ runner.environment }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Stage the existing DKDS renderer and compile ordinary hosted TOP fixture
+        shell: pwsh
+        run: |
+          npm install --ignore-scripts --no-package-lock --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { throw 'Dependency staging failed.' }
+          node scripts/prepare-tauri-desktop.cjs
+          if ($LASTEXITCODE -ne 0) { throw 'Renderer staging failed.' }
+          rustup toolchain install stable --profile minimal
+          if ($LASTEXITCODE -ne 0) { throw 'Rust setup failed.' }
+          cargo +stable build --locked --release --manifest-path src-tauri/Cargo.toml --features custom-protocol,top-ci
+          if ($LASTEXITCODE -ne 0) { throw 'Hosted TOP compile failed.' }
+      - name: Execute unchanged native WebView2 TOP proof
+        run: node scripts/smoke-tauri-top-windows.cjs
+  hosted-includes:
+    if: github.repository == 'davidkane0526/DK-Data-Studio' && github.ref == 'refs/heads/feat/tauri-native-renderer-relocation-proof'
+    runs-on: windows-latest
+    timeout-minutes: 35
+    env:
+      DKDS_TAURI_TOP_PREVIEW: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Compile every hosted renderer include without signing or launching a different product
+        shell: pwsh
+        run: |
+          npm install --ignore-scripts --no-package-lock --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { throw 'Dependency staging failed.' }
+          node scripts/prepare-tauri-desktop.cjs
+          if ($LASTEXITCODE -ne 0) { throw 'Renderer staging failed.' }
+          rustup toolchain install stable --profile minimal
+          if ($LASTEXITCODE -ne 0) { throw 'Rust setup failed.' }
+          # All 18 include_str paths are compiled on Windows; no synthetic DKTS branding,
+          # no release installer, no signing key, no alternate product launch.
+          cargo +stable build --locked --release --manifest-path src-tauri/Cargo.toml --features custom-protocol,top-ci,dkts-shadow-ci,official-hot-main-proof,native-window-recording-internal
+          if ($LASTEXITCODE -ne 0) { throw 'Complete hosted renderer feature compile failed.' }
