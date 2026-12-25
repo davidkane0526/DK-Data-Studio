@@ -1,5 +1,7 @@
 use sha2::{Digest, Sha256};
 use std::{env, fs, path::PathBuf};
+#[path = "product-resource-adapter-build.rs"]
+mod product_resource_adapter_build;
 
 fn prepare_embedded_sdk() {
     let root = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("..");
@@ -168,6 +170,7 @@ fn main() {
     prepare_embedded_sdk();
     prepare_builtin_windows();
     prepare_builtin_plugin_exports();
+    product_resource_adapter_build::prepare();
     tauri_build::try_build(
         tauri_build::Attributes::new().app_manifest(
             tauri_build::AppManifest::new().commands(&[

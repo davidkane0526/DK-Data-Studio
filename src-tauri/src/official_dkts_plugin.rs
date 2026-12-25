@@ -65,6 +65,7 @@ pub fn activity(app:&AppHandle,baseline:&Value,token:String)->Result<Option<crat
 #[cfg(not(all(windows,target_arch="x86_64",feature="preview-updater")))]
 pub fn activity(_: &AppHandle,_:&Value,_:String)->Result<Option<crate::external_activity::ExternalActivity>,String>{Ok(None)}
 
+#[cfg(product_resource_adapter)]
 #[allow(dead_code)] // OtherHost is the only state on hosts without the native updater.
 pub(crate) enum KultResource {
     OtherHost,
@@ -73,11 +74,11 @@ pub(crate) enum KultResource {
     Verified { revision: String, bytes: Option<Vec<u8>> },
 }
 
-#[cfg(all(windows,target_arch="x86_64",feature="preview-updater"))]
+#[cfg(all(product_resource_adapter,windows,target_arch="x86_64",feature="preview-updater"))]
 pub(crate) fn active_kult_resource(app: &AppHandle) -> Result<KultResource,String> {
     signed::active_kult_resource(app)
 }
-#[cfg(not(all(windows,target_arch="x86_64",feature="preview-updater")))]
+#[cfg(all(product_resource_adapter,not(all(windows,target_arch="x86_64",feature="preview-updater"))))]
 pub(crate) fn active_kult_resource(_: &AppHandle) -> Result<KultResource,String> {
     Ok(KultResource::OtherHost)
 }
@@ -361,6 +362,7 @@ mod signed {
             &loaded.package.manifest,&loaded.package.files,token,baseline)
             .map(Some).ok_or_else(||"官方 DKTS 更新的独立窗口声明不能加载。请使用主窗口或恢复发行版内置版本。".into())
     }
+    #[cfg(product_resource_adapter)]
     pub(super) fn active_kult_resource(app: &AppHandle) -> Result<super::KultResource,String> {
         if app.config().identifier != APP || crate::preview_update::ui_hot_key(app).is_none() {
             return Ok(super::KultResource::OtherHost);
@@ -370,6 +372,7 @@ mod signed {
         kult_resource(&session)
     }
 
+    #[cfg(product_resource_adapter)]
     fn kult_resource(session: &Session) -> Result<super::KultResource,String> {
         const ASSET: &str = "resources/kult-v1.json";
         if !session.checked || session.hot_ticket.is_some() || session.loaded.as_ref().is_some_and(|loaded| loaded.trial) {
@@ -609,6 +612,7 @@ mod signed {
             assert_eq!(fs::read(folder.path().join(STORE)).unwrap(),old);
             assert_eq!(fs::read_dir(folder.path()).unwrap().count(),1);
         }
+        #[cfg(product_resource_adapter)]
         #[test]fn kult_uses_only_the_confirmed_running_revision_and_fixed_recipe_path(){
             use super::super::KultResource;
             let mut session = Session::default();

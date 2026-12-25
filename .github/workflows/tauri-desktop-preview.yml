@@ -87,22 +87,16 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Previous native build/test command failed.' }
           cargo +stable build --locked --release --manifest-path src-tauri/Cargo.toml --features custom-protocol
           if ($LASTEXITCODE -ne 0) { throw 'Previous native build/test command failed.' }
-      - uses: actions/checkout@v4
-        if: github.event_name == 'push' && contains(github.event.head_commit.message, '[tauri-resource-proof]')
-        with:
-          repository: davidkane0526/DK-Test-Studio
-          ref: c18a43eac8d94facf492d11a3482ca292874d449
-          path: dkts-resource-fixture
-          persist-credentials: false
-      - name: Prove native background resource launcher on disposable Windows
+      - name: Prove stock native resource status has no vendor adapter
         if: github.event_name == 'push' && contains(github.event.head_commit.message, '[tauri-resource-proof]')
         shell: pwsh
         run: |
-          if (Test-Path -LiteralPath 'C:\S4200') { throw 'Disposable Windows proof must not contain KULT.' }
-          $env:DKDS_RESOURCE_WINDOWS_PROOF = '1'
-          $env:DKDS_KULT_RESOURCE_FIXTURE = (Resolve-Path 'dkts-resource-fixture/integrations/dkds-native/resources/kult-v1.json').Path
-          cargo +stable test --locked --manifest-path src-tauri/Cargo.toml native_hosted_windows_fixed_resource_launcher -- --nocapture
-          if ($LASTEXITCODE -ne 0) { throw 'Resource recipe native proof failed.' }
+          if ((Test-Path 'src-tauri/product-resource-adapter.json') -or (Test-Path 'src-tauri/src/product_resource_adapter')) { throw 'Stock build must not contain a product resource adapter.' }
+          cargo +stable test --locked --manifest-path src-tauri/Cargo.toml stock_host_resource_catalog_is_empty -- --nocapture
+          if ($LASTEXITCODE -ne 0) { throw 'Stock resource status proof failed.' }
+          node -e "const b=require('fs').readFileSync('src-tauri/target/release/dkds-tauri-desktop.exe'); for(const marker of ['DKDS_RESOURCE_INSTALLED','e6f0496f02083b563d78eabdf1c52d95f5ad22b8a61b42bf05bb33eecadaa0dd']) if(b.includes(Buffer.from(marker))) throw Error('Vendor recipe/executor leaked into stock native image');"
+          if ($LASTEXITCODE -ne 0) { throw 'Stock native resource absence proof failed.' }
+          Write-Output 'The branded resource launcher proof runs on the owning derived product, not stock Core.'
       - name: Hash the exact production smoke EXE
         if: ((github.event_name == 'workflow_dispatch' && inputs.startup_order_experiment) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[startup-ab-once]')))
         id: startup-exe
