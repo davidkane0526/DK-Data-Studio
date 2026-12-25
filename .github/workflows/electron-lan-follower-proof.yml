@@ -9,7 +9,7 @@ jobs:
   actual-owner:
     if: github.repository == 'davidkane0526/DK-Data-Studio' && (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[electron-lan-follower-proof]'))
     runs-on: windows-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
         with:
@@ -41,3 +41,8 @@ jobs:
           } finally {
             Remove-Item -LiteralPath $out,$err -Force
           }
+
+      - name: Existing full Windows project release checks (unpublished)
+        env:
+          DKDS_TESTS_COLLECT_FAILURES: '1'
+        run: npm run check
