@@ -12,6 +12,11 @@ name = "dkds-paired-project-host"
 path = "src/bin/paired-project-host.rs"
 required-features = ["electron-native-host"]
 
+[[bin]]
+name = "dkds-paired-project-product-proof"
+path = "src/bin/hosted-owner-product-proof.rs"
+required-features = ["hosted-owner-product-proof"]
+
 [dependencies]
 serde = { version = "=1.0.230", features = ["derive"] }
 serde_json = "=1.0.157"
@@ -37,6 +42,8 @@ electron-native-host = [
  "windows-sys/Win32_System_Console","windows-sys/Win32_System_Diagnostics_ToolHelp",
  "windows-sys/Win32_System_Pipes","windows-sys/Win32_System_Threading","windows-sys/Win32_System_IO","windows-sys/Win32_System_Com","windows-sys/Win32_UI_Shell"
 ]
+
+hosted-owner-product-proof = ["electron-native-host"]
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(dkds_tauri_host)'] }

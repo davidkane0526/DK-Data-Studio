@@ -63,7 +63,7 @@ mod windows_profile {
         pub(crate) fn resolve(create:bool)->io::Result<Option<Self>>{
             Self::under(&known_local_app_data()?,create)
         }
-        #[cfg(test)]
+        #[cfg(any(test,feature="hosted-owner-product-proof"))]
         pub(crate) fn synthetic(base:&Path,create:bool)->io::Result<Option<Self>>{Self::under(base,create)}
         fn under(base:&Path,create:bool)->io::Result<Option<Self>>{
             let base=directory(base)?;

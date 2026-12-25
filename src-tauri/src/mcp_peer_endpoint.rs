@@ -23,7 +23,7 @@ const FRESH: Duration = Duration::from_secs(6);
 const TICK: Duration = Duration::from_millis(250);
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Scope {
-    #[cfg(any(test,all(windows,feature="top-ci",feature="paired-peer")))]
+    #[cfg(any(test,all(windows,feature="top-ci",feature="paired-peer"),all(windows,feature="hosted-owner-product-proof")))]
     Loopback,
     #[cfg(windows)]
     Lan(crate::lan_project_companion_private::SelectedPrivateInterface),
@@ -31,7 +31,7 @@ pub(crate) enum Scope {
 impl Scope {
     fn ip(&self) -> Ipv4Addr {
         match self {
-            #[cfg(any(test,all(windows,feature="top-ci",feature="paired-peer")))]
+            #[cfg(any(test,all(windows,feature="top-ci",feature="paired-peer"),all(windows,feature="hosted-owner-product-proof")))]
             Self::Loopback => Ipv4Addr::LOCALHOST,
             #[cfg(windows)]
             Self::Lan(s) => s.address(),
@@ -39,7 +39,7 @@ impl Scope {
     }
     fn current(&self) -> bool {
         match self {
-            #[cfg(any(test,all(windows,feature="top-ci",feature="paired-peer")))]
+            #[cfg(any(test,all(windows,feature="top-ci",feature="paired-peer"),all(windows,feature="hosted-owner-product-proof")))]
             Self::Loopback => true,
             #[cfg(windows)]
             Self::Lan(s) => s.current(),
@@ -53,14 +53,14 @@ impl Scope {
             return false;
         }
         match self {
-            #[cfg(any(test,all(windows,feature="top-ci",feature="paired-peer")))]
+            #[cfg(any(test,all(windows,feature="top-ci",feature="paired-peer"),all(windows,feature="hosted-owner-product-proof")))]
             Self::Loopback => peer.ip() == &Ipv4Addr::LOCALHOST,
             #[cfg(windows)]
             Self::Lan(s) => s.current_on_link_peer(*peer.ip()),
         }
     }
     fn allows_port(&self, port: u16) -> bool {
-        #[cfg(any(test,all(windows,feature="top-ci",feature="paired-peer")))]
+        #[cfg(any(test,all(windows,feature="top-ci",feature="paired-peer"),all(windows,feature="hosted-owner-product-proof")))]
         if matches!(self, Self::Loopback) {
             return true;
         }

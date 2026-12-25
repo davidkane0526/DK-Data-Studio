@@ -43,3 +43,6 @@ mod electron_owner_coordinator;
 mod electron_native_profile;
 #[cfg(feature="electron-native-host")]
 pub fn verify_installed_electron_package_seal()->Option<String>{electron_package_owner::verified_installed_seal()}
+
+#[cfg(feature="hosted-owner-product-proof")]
+pub mod hosted_owner_product_fixture;

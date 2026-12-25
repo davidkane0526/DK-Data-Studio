@@ -51,14 +51,23 @@ fn hex64(s:&str)->bool{s.len()==64&&s.bytes().all(|b|b.is_ascii_hexdigit()&&!b.i
 fn peer(s:&str)->bool{s.strip_prefix("dkds-").is_some_and(hex64)}
 fn private(s:&str)->bool{s.parse::<Ipv4Addr>().ok().is_some_and(|ip|ip.is_private()&&ip.to_string()==s)}
 fn selection(peer_id:&str,fingerprint:&str,revision:u64)->bool{peer(peer_id)&&hex64(fingerprint)&&revision<=MAX_SAFE}
-fn route(owner:&ParentScope,index:u32,address:&str,port:u16)->bool{owner.valid()&&index>0&&private(address)&&port>=1024&&port!=8766}
+fn route(owner:&ParentScope,index:u32,address:&str,port:u16)->bool{
+    #[cfg(feature="hosted-owner-product-proof")]
+    if crate::hosted_owner_product_fixture::loopback(index,address){return owner.valid()&&port>=1024&&port!=8766}
+    owner.valid()&&index>0&&private(address)&&port>=1024&&port!=8766
+}
+fn target_route(address:&str,target:&str)->bool{
+    #[cfg(feature="hosted-owner-product-proof")]
+    if crate::hosted_owner_product_fixture::loopback(0,address)&&target=="127.0.0.1"{return true}
+    private(target)&&address!=target
+}
 impl ConsentScope{
     pub(crate) fn kind(&self)->ConsentKind{match self{Self::Pair{..}=>ConsentKind::Pair,Self::Share{..}=>ConsentKind::Share,Self::Receive{..}=>ConsentKind::Receive}}
     fn valid(&self)->bool{
         match self{
             Self::Pair{peer,fingerprint,revision,replaces,card_digest}=>selection(peer,fingerprint,*revision)&&replaces.as_deref().is_none_or(hex64)&&hex64(card_digest),
             Self::Share{peer,fingerprint,revision,owner,index,address,port}=>selection(peer,fingerprint,*revision)&&route(owner,*index,address,*port),
-            Self::Receive{peer,fingerprint,revision,owner,index,address,target,port}=>selection(peer,fingerprint,*revision)&&route(owner,*index,address,*port)&&private(target)&&address!=target,
+            Self::Receive{peer,fingerprint,revision,owner,index,address,target,port}=>selection(peer,fingerprint,*revision)&&route(owner,*index,address,*port)&&target_route(address,target),
         }
     }
     fn prompt(&self)->PromptCopy{

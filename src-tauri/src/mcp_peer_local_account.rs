@@ -32,8 +32,10 @@ impl Selection{
                 ConsentScope::Receive{..}=>interface.current_on_link_peer(*self.remote.ip()),
                 _=>false,
             },
-            #[cfg(test)]
+            #[cfg(all(test,not(feature="hosted-owner-product-proof")))]
             NetScope::Loopback=>false,
+            #[cfg(feature="hosted-owner-product-proof")]
+            NetScope::Loopback=>crate::hosted_owner_product_fixture::loopback(0,"127.0.0.1"),
         };
         route&&self.profile.checked_root().ok().and_then(|root|dpapi::load(root,self.owner_key).ok()).is_some_and(|book|self.peer.matches_book(&book))
     }
@@ -54,6 +56,8 @@ impl AuthorizedSelection{
     pub(crate) fn current(&self)->bool{self.0.current()}
 }
 impl LocalAccount{
+    #[cfg(feature="hosted-owner-product-proof")]
+    pub(crate) fn hosted_fixture(base:&std::path::Path)->Result<Self,String>{let profile=NativeProfile::synthetic(base,true).map_err(|_|deny())?.ok_or_else(deny)?;Ok(Self{profile:Some(Arc::new(profile)),slot:None})}
     fn profile(&mut self,create:bool)->Result<Option<Arc<NativeProfile>>,String>{
         if self.profile.is_none(){
             self.profile=NativeProfile::resolve(create).map_err(|_|deny())?.map(Arc::new);
@@ -135,6 +139,9 @@ impl LocalAccount{
         let identity=selected(&book,revision,peer_name,fp)?;
         let fingerprint=parse_fp(fp)?;
         let local_ip=address(local)?;
+        #[cfg(feature="hosted-owner-product-proof")]
+        let scope=if crate::hosted_owner_product_fixture::loopback(index,local)&&target.is_none_or(|ip|ip=="127.0.0.1"){NetScope::Loopback}else{private_scope(index,local_ip)?};
+        #[cfg(not(feature="hosted-owner-product-proof"))]
         let scope=private_scope(index,local_ip)?;
         let remote=SocketAddrV4::new(match target{Some(ip)=>address(ip)?,None=>local_ip},port);
         let consent=match target{
