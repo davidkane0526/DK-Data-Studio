@@ -39,8 +39,15 @@ fn exact_helper(root:&Path,path:&Path)->bool{
 fn exact_parent(root:&Path,path:&Path)->bool{
     let Some(name)=path.file_name().and_then(OsStr::to_str) else{return false};
     let Some(hash)=name.strip_prefix("dkds_tauri_desktop-").and_then(|x|x.strip_suffix(".exe")) else{return false};
-    hash.len()>=12&&hash.len()<=64&&hash.bytes().all(|x|x.is_ascii_hexdigit())&&
-        fs::canonicalize(root.join("target/debug/deps")).ok().as_deref()==path.parent()
+    if hash.len()<12||hash.len()>64||!hash.bytes().all(|x|x.is_ascii_hexdigit()){return false}
+    if fs::canonicalize(root.join("target/debug/deps")).ok().as_deref()==path.parent(){return true}
+    // The repository's Cargo build script places the Windows harness under
+    // target/debug/build/<package>/<same hash>/out rather than deps.
+    // Require both canonical directory and matching exact binary hash;
+    // never accept a pathname suffix or a foreign executable.
+    let Some(out)=path.parent().filter(|p|p.file_name().and_then(OsStr::to_str)==Some("out")) else{return false};
+    let Some(hash_dir)=out.parent().filter(|p|p.file_name().and_then(OsStr::to_str)==Some(hash)) else{return false};
+    fs::canonicalize(root.join("target/debug/build/dkds-tauri-desktop")).ok().as_deref()==hash_dir.parent()
 }
 fn creation(handle:HANDLE)->Option<u64>{
     let mut created:FILETIME=unsafe{std::mem::zeroed()};
