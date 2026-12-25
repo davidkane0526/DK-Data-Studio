@@ -1,4 +1,13 @@
 {
   "schema": 1,
-  "release": null
+  "release": {
+    "baselineAppVersion": "0.1.39",
+    "baselineCommit": "14a98f139c4ee75a2d3ad9fd2d3f9b0b750a705e",
+    "baselineSha256": "5c6a4f77b14ec7c1c6ca64d8fba554e5672aa37dd5424368fb4461773a321075",
+    "sourceCommit": "ed1829bed7a86a7b7c3ac8d248b4be43f2a87a13",
+    "version": "1.9.34",
+    "candidateSha256": "f9ff3f58cf96770e3d951d5ede9597a2c0d1dcb5906888927205d8a2393984bf",
+    "minimumCoreVersion": "3.72.87",
+    "publicKeySha256": "c6752aca7c1b9726c25a31f1d39328ba51d44a5d26c74f35286d63c7edcb5ba9"
+  }
 }
