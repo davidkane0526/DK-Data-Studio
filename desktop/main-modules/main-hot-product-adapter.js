@@ -12,7 +12,7 @@ const {generation,exposed}=require('./plugin-hot-runtime');
 const SYNTHETIC='org.dkds.synthetic-main';
 function create({app,appRoot,BrowserWindow,ipcMain,primary,lookupExternal,listExternal,planFor,commit,hasOtherWindows,certifiedDigests,resourceSnapshot,targetId=SYNTHETIC,failCandidatePublication=false,connectedRemotePort=0,tcpRuntime=()=>null,officialFixture=null}){
  const runner=process.env.RUNNER_TEMP,profile=app.getPath('userData');
- if(![SYNTHETIC,'com.dkts.keithley-4200'].includes(targetId)||app.isPackaged||process.platform!=='win32'||process.env.GITHUB_ACTIONS!=='true'||process.env.RUNNER_ENVIRONMENT!=='github-hosted'||!runner||!fs.existsSync(profile)||!(certifiedDigests instanceof Set)||!certifiedDigests.size)throw Error('Offline synthetic hosted product proof only.');
+ if(![SYNTHETIC,'com.dkts.keithley-4200','com.example.cooperative-algorithm-provider'].includes(targetId)||app.isPackaged||process.platform!=='win32'||process.env.GITHUB_ACTIONS!=='true'||process.env.RUNNER_ENVIRONMENT!=='github-hosted'||!runner||!fs.existsSync(profile)||!(certifiedDigests instanceof Set)||!certifiedDigests.size)throw Error('Offline synthetic hosted product proof only.');
  const relative=path.relative(fs.realpathSync(runner),fs.realpathSync(profile));
  if(!/^dkds-electron-main-product-[A-Za-z0-9]+$/.test(relative)||fs.lstatSync(profile).isSymbolicLink())throw Error('Disposable synthetic profile required.');
  if(connectedRemotePort&&(typeof connectedRemotePort!=='function'||targetId!=='com.dkts.keithley-4200'))throw Error('Certified disposable DKTS-identity loopback proof required.');

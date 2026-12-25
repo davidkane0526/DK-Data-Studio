@@ -1,0 +1,84 @@
+'use strict';
+// Full current Electron product, exact hosted synthetic profile. Real manager
+// clicks, real Windows ZIP chooser, real renderer confirmation and native IPC.
+const {app,BrowserWindow}=require('electron');
+const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict'),{randomUUID}=require('node:crypto'),{spawn}=require('node:child_process');
+const {writePluginPackage,readValidatedPluginPackageBytes}=require('../../desktop/plugin-package-reader'),{generation}=require('../../desktop/main-modules/plugin-hot-runtime');
+if(process.platform!=='win32'||process.env.GITHUB_ACTIONS!=='true'||process.env.RUNNER_ENVIRONMENT!=='github-hosted'||!process.env.RUNNER_TEMP||app.isPackaged)throw Error('Hosted unpackaged Electron product proof only.');
+const root=path.resolve(__dirname,'../..'),profile=fs.mkdtempSync(path.join(process.env.RUNNER_TEMP,'dkds-electron-main-product-')),zipDir=path.join(process.env.RUNNER_TEMP,'dkds-hot-proof-'+randomUUID().replaceAll('-',''));
+fs.mkdirSync(zipDir);app.setPath('userData',profile);app.setAppPath(root);app.commandLine.appendSwitch('force-renderer-accessibility');
+const base=require('../../sdk/templates/cooperative-algorithm-provider/plugin.json'),id=base.id,ref={category:'example-transform',id:'example.cooperative-scale-y',version:'1.0.0'};
+const paths=new Map(),title='DKDS Disposable Electron Algorithm Witness';
+function packageFor(stage,version){
+ const manifest={...base,name:'Cooperative Algorithm QA',version,algorithmProvides:[{...base.algorithmProvides[0],version}]};
+ const a=manifest.algorithmProvides[0],factor=stage==='good'?3:2;
+ const body='globalThis.__algorithmProofRaw=(globalThis.__algorithmProofRaw||0)+1;DKDSPlugins.define('+JSON.stringify(manifest)+',ctx=>{ctx.analysis.algorithms.register('+JSON.stringify(stage==='bad'?'wrong.algorithm':a.id)+',{version:'+JSON.stringify(version)+',category:'+JSON.stringify(a.category)+',title:"Scale Y",run:input=>Array.isArray(input)?input.map(v=>v*'+factor+'):new Promise(resolve=>{globalThis.__algorithmProofResolve=()=>resolve(input.rows.map(v=>v*'+factor+'));})});});';
+ const file=path.join(zipDir,stage+'.dkplugin');fs.writeFileSync(file,writePluginPackage({schema:1,manifest,files:{'plugin.js':body}}),{flag:'wx'});paths.set(stage,file);
+ return readValidatedPluginPackageBytes(fs.readFileSync(file));
+}
+const old=packageFor('old','1.0.0'),bad=packageFor('bad','1.1.0'),good=packageFor('good','1.2.0');
+const product=require('../../desktop/main').enableOfflineMainHotProof(new Set([old,bad,good].map(generation)),{targetId:id});
+product.install(old);
+const sentinel=path.join(profile,'synthetic-existing.json'),sentinelBytes='{"rows":[-7,29],"protected":true}';fs.writeFileSync(sentinel,sentinelBytes,{flag:'wx'});
+const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+async function wait(label,fn,ms=45000){let last;const end=Date.now()+ms;while(Date.now()<end){try{const r=await fn();if(r)return r;}catch(e){last=e;}await sleep(120);}throw Error(label+' timed out '+String(last||''));}
+async function native(action,stage){
+ const args=['-NoLogo','-NoProfile','-File',path.join(__dirname,'electron-algorithm-native-input.ps1'),'-OwnerPid',String(process.pid),'-Action',action,'-Stage',stage];
+ if(action==='PickHotZip')args.push('-Profile',paths.get(stage));
+ await new Promise((resolve,reject)=>{
+  const child=spawn('pwsh',args,{stdio:['ignore','pipe','pipe']});const timer=setTimeout(()=>{child.kill();reject(Error('Native input timed out '+action));},30000);
+  child.stdout.on('data',data=>process.stdout.write(data));child.stderr.on('data',data=>process.stderr.write(data));child.on('error',e=>{clearTimeout(timer);reject(e);});child.on('exit',code=>{clearTimeout(timer);code===0?resolve():reject(Error('Exact native input failed '+action+' '+stage));});
+ });
+}
+let finished=false;const fail=e=>{console.error('REAL ELECTRON ALGORITHM PRODUCT PROOF FAILURE',e);process.exitCode=1;app.exit(1);};
+const timeout=setTimeout(()=>fail(Error('Electron algorithm product proof timeout')),170000);
+process.on('unhandledRejection',fail);process.on('uncaughtException',fail);
+app.whenReady().then(async()=>{
+ const main=await wait('actual primary BrowserWindow',()=>product.primary()),wc=main.webContents;
+ app.setAccessibilitySupportEnabled(true);
+ wc.on('console-message',(_e,details)=>{if(details?.level==='error'&&/algorithm|plugin|update/i.test(details.message||''))console.error('renderer:',String(details.message).slice(0,220));});
+ const evaluate=source=>wc.executeJavaScript(source);
+ const nativePkg=async()=> (await evaluate('electronAPI.pluginExternalList()')).packages.find(row=>row.manifest.id===id);
+ const state=()=>evaluate('DKDSPlugins.manager.get('+JSON.stringify(id)+')');
+ await wait('actual plugin manager and active imported SDK',()=>evaluate('!!window.DKDSPluginManagerUI&&!!DKDSPlugins.manager.get('+JSON.stringify(id)+')?.active&&!DKDSPlugins.startupState().deferredPending'));
+ await evaluate(`(async()=>{for(const row of DKDSPlugins.manager.list())if(row.window?.activity)await DKDSPlugins.manager.setPrewarm(row.id,false);return true;})()`);
+ await wait('only actual primary after prewarm reconciliation',()=>BrowserWindow.getAllWindows().length===1);
+ main.setTitle(title);main.show();main.focus();
+ await evaluate(`(()=>{window.__algorithmClicks=[];document.addEventListener('click',event=>{
+  if(!event.isTrusted)return;
+  const hit=event.target.closest?.('#pluginManagerInstallBtn')?'install':event.target.closest?.('.dkds-dialog [data-dialog-action="confirm"]')?'confirm':event.target.closest?.('[data-plugin-id="${id}"] .plugin-reload-btn')?'retry':null;
+  if(hit)window.__algorithmClicks.push(hit);
+ },true);window.DKDSPluginManagerUI.open();return true;})()`);
+ const initial=await nativePkg();assert.equal(initial.manifest.version,'1.0.0');
+ const saved=await evaluate(`(()=>{window.__r=${JSON.stringify(ref)};window.__source=Object.freeze([2,3]);window.__saved=Object.freeze({rows:DKDSScientificAlgorithms.run(__r,__source),provenance:DKDSScientificAlgorithms.provenance(__r)});window.__stale=DKDSCapabilities.localProxy('analysis.algorithm:example-transform:example.cooperative-scale-y@1.0.0');return __saved;})()`);
+ assert.deepEqual(saved.rows,[4,6]);
+ async function click(action,stage,count){
+  main.setTitle(title);main.focus();
+  const selector=action==='Install'?'#pluginManagerInstallBtn':action==='Confirm'?'.dkds-dialog [data-dialog-action="confirm"]':'[data-plugin-id="'+id+'"] .plugin-reload-btn';
+  await wait('visible exact DOM '+action,()=>evaluate(`(()=>{const nodes=[...document.querySelectorAll(${JSON.stringify(selector)})].filter(n=>n.isConnected&&!n.disabled&&n.getClientRects().length);if(nodes.length!==1)return false;const b=nodes[0];if(${action==='Retry'})b.scrollIntoView({block:'center'});const r=b.getBoundingClientRect();return r.width>12&&r.height>10&&b.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2));})()`));
+  await native(action,stage);
+  const name=action.toLowerCase();await wait('actual trusted DOM '+action,()=>evaluate('window.__algorithmClicks.filter(x=>x==='+JSON.stringify(name)+').length==='+count));
+ }
+ async function update(stage,version,count){
+  await click('Install',stage,count);await native('PickHotZip',stage);
+  await wait('actual exact ZIP confirmation',()=>evaluate(`(()=>{const d=document.querySelector('.dkds-dialog');return d?.querySelector('.dkds-dialog-title')?.textContent==='更新插件'&&[...d.querySelectorAll('.dkds-dialog-meta dd')].some(n=>n.textContent==='Cooperative Algorithm QA v${version}')&&[...d.querySelectorAll('.dkds-dialog-meta dd')].some(n=>n.textContent===${JSON.stringify(id)});})()`));
+  await click('Confirm',stage,count);
+ }
+ await update('bad','1.1.0',1);
+ await wait('actual old active rollback',async()=>{const r=await state();return r?.version==='1.0.0'&&r.active&&r.hotUpdateState==='rollback';});
+ assert.equal((await nativePkg()).packageGeneration,initial.packageGeneration);assert.equal(await evaluate('window.__algorithmProofRaw'),2);assert.deepEqual(await evaluate('DKDSScientificAlgorithms.run(__r,__source)'),[4,6]);
+ await evaluate('(()=>{window.__oldPromise=DKDSScientificAlgorithms.run(__r,{rows:__source});return true})()');
+ await update('good','1.2.0',2);
+ await wait('active run held staged candidate',async()=>{const r=await state();return r?.version==='1.0.0'&&r.active&&r.hotUpdateState==='deferred-active';});
+ assert.equal((await nativePkg()).packageGeneration,initial.packageGeneration);assert.equal(await evaluate('window.__algorithmProofRaw'),2);
+ assert.deepEqual(await evaluate('(async()=>{window.__algorithmProofResolve();return await window.__oldPromise})()'),[4,6]);
+ await click('Retry','good',1);
+ await wait('real approved pending action committed',async()=>{const r=await state();return r?.version==='1.2.0'&&r.active&&!r.pendingVersion;});
+ const next=await nativePkg();assert.equal(next.packageGeneration,generation(good));assert.equal(main.webContents,wc);assert.equal(await evaluate('window.__algorithmProofRaw'),3);
+ const result=await evaluate(`(async()=>{let refused=false;try{__stale.run(__source);}catch{refused=true;}const next={...__r,version:'1.2.0'};return {refused,rows:DKDSScientificAlgorithms.run(next,__source),rpc:await DKDSCapabilities.invoke('analysis.algorithm:example-transform:example.cooperative-scale-y@1.2.0','run',__source),oldStatus:DKDSScientificAlgorithms.diagnose(__r).status,saved:__saved,source:__source,clicks:window.__algorithmClicks};})()`);
+ assert.equal(result.refused,true);assert.deepEqual(result.rows,[6,9]);assert.deepEqual(result.rpc,[6,9]);assert.equal(result.oldStatus,'missing-version');assert.deepEqual(result.saved,saved);assert.deepEqual(result.source,[2,3]);assert.deepEqual(result.clicks,['install','confirm','install','confirm','retry']);
+ assert.equal(fs.readFileSync(sentinel,'utf8'),sentinelBytes);
+ console.log('WINDOWS ELECTRON REAL USER ALGORITHM HOT PROOF PASS: physical manager/chooser/confirmation and one physical pending retry, exact native ZIP generation, old callback rollback and saved provenance, active registry/RPC output.');
+ finished=true;clearTimeout(timeout);app.exit(0);
+}).catch(fail);
+app.on('will-quit',()=>{for(const dir of [profile,zipDir])try{fs.rmSync(dir,{recursive:true,force:true});}catch{}});
