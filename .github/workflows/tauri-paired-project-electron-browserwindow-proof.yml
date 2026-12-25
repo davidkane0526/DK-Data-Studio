@@ -26,16 +26,16 @@ jobs:
           if (Test-Path -LiteralPath 'C:\S4200') { throw 'No instrument environment in this proof.' }
           $parent = (& git rev-parse HEAD^).Trim()
           $paths = @(& git diff --name-only HEAD^ HEAD)
-          if ($parent -cne 'df5caa82d6746a7e183b630dad0bf49573275939' -or $paths.Count -ne 2 -or @($paths | Where-Object { $_ -notin '.github/workflows/tauri-paired-project-electron-browserwindow-proof.yml','src-tauri/src/mcp_peer_project_parent_electron_owner_proof.rs' }).Count -ne 0) { throw 'Unexpected exact fixture parent or diff.' }
+          if ($parent -cne 'd9f741b2e59277199741e16c6df23013e77e9f76' -or $paths.Count -ne 1 -or $paths[0] -cne '.github/workflows/tauri-paired-project-electron-browserwindow-proof.yml') { throw 'Unexpected exact fixture parent or diff.' }
           if ((& git rev-parse HEAD:paired-project-core/Cargo.lock).Trim() -cne '24647417cc2729de42524f327454bf8db93594f1') { throw 'Exact standalone lock changed.' }
           $root = Join-Path $env:RUNNER_TEMP ('dkds-electron-owner-proof-' + [Guid]::NewGuid().ToString('N'))
           New-Item -ItemType Directory -Path $root | Out-Null
           $electronRoot = Join-Path $root 'electron'
-          git fetch --no-tags origin 06b23b1d8995c9bfffccc4b0081c095341e9dbdb
-          git worktree add --detach $electronRoot 06b23b1d8995c9bfffccc4b0081c095341e9dbdb
+          git fetch --no-tags origin 5a575acd259fb34187c0c1ee8568bcaf1175976d
+          git worktree add --detach $electronRoot 5a575acd259fb34187c0c1ee8568bcaf1175976d
           Push-Location $electronRoot
           try {
-            if ((& git rev-parse HEAD).Trim() -cne '06b23b1d8995c9bfffccc4b0081c095341e9dbdb' -or (& git rev-parse HEAD:desktop/main-modules/paired-project-parent-channel.js).Trim() -cne 'e72ecb1ef6c1f2fc6b24c084684905147dccd26e' -or (& git rev-parse HEAD:desktop/main-modules/lan-project-owner.js).Trim() -cne '336e7a29f0420cae8a919084e978d0f70e4aa997' -or (& git rev-parse HEAD:tests/fixtures/electron-paired-project-owner-proof-main.cjs).Trim() -cne 'e81d83b72ffa665aaffe7707252a41ecf7f2c159' -or (& git rev-parse HEAD:tests/fixtures/electron-paired-project-owner-proof-controller.cjs).Trim() -cne 'ab57b4e0d591fcdd53e294a0ebb1de3b8ffbb2c4') { throw 'Exact staged Electron owner/channel/controller source mismatch.' }
+            if ((& git rev-parse HEAD).Trim() -cne '5a575acd259fb34187c0c1ee8568bcaf1175976d' -or (& git rev-parse HEAD:desktop/main-modules/paired-project-parent-channel.js).Trim() -cne 'e72ecb1ef6c1f2fc6b24c084684905147dccd26e' -or (& git rev-parse HEAD:desktop/main-modules/lan-project-owner.js).Trim() -cne '336e7a29f0420cae8a919084e978d0f70e4aa997' -or (& git rev-parse HEAD:tests/fixtures/electron-paired-project-owner-proof-main.cjs).Trim() -cne '65688cb8952f1da1dd2b6896c8e2e179384e86f8' -or (& git rev-parse HEAD:tests/fixtures/electron-paired-project-owner-proof-controller.cjs).Trim() -cne 'ab57b4e0d591fcdd53e294a0ebb1de3b8ffbb2c4') { throw 'Exact staged Electron owner/channel/controller source mismatch.' }
             Remove-Item Env:ELECTRON_OVERRIDE_DIST_PATH -ErrorAction SilentlyContinue
             npm install --no-audit --no-fund --no-package-lock
             npm run runtime:build
