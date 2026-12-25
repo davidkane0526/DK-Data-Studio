@@ -29,20 +29,20 @@ jobs:
           }
           $parent = (& git rev-parse HEAD^).Trim()
           $paths = @(& git diff --name-only HEAD^ HEAD)
-          if ($parent -cne '3b8175ef06418090afd998aee32812bb5d24ea12' -or $paths.Count -ne 1 -or $paths[0] -cne '.github/workflows/electron-paired-project-production-source-proof.yml') { throw 'Unexpected exact source parent or diff.' }
+          if ($parent -cne 'b89ce6a08cf30ad8721c1fa903bcd8511d17ed3b' -or $paths.Count -ne 1 -or $paths[0] -cne '.github/workflows/electron-paired-project-production-source-proof.yml') { throw 'Unexpected exact source parent or diff.' }
           if ((& git rev-parse HEAD:paired-project-core/Cargo.lock).Trim() -cne '24647417cc2729de42524f327454bf8db93594f1') { throw 'Exact standalone lock changed.' }
           $root = Join-Path $env:RUNNER_TEMP ('dkds-sealed-package-proof-' + [Guid]::NewGuid().ToString('N'))
           New-Item -ItemType Directory -Path $root | Out-Null
           $electronRoot = Join-Path $root 'electron'
-          git fetch --no-tags origin 7da10c3bf251110440f0fa06dabf0cb330e9bc45
-          git worktree add --detach $electronRoot 7da10c3bf251110440f0fa06dabf0cb330e9bc45
+          git fetch --no-tags origin ebd19fe37d451466fce20880b3c5b3207c30440d
+          git worktree add --detach $electronRoot ebd19fe37d451466fce20880b3c5b3207c30440d
           $workflowSha=$env:GITHUB_SHA
           Push-Location $electronRoot
           try {
-            if ((& git rev-parse HEAD).Trim() -cne '7da10c3bf251110440f0fa06dabf0cb330e9bc45') { throw 'Exact Electron package source mismatch.' }
+            if ((& git rev-parse HEAD).Trim() -cne 'ebd19fe37d451466fce20880b3c5b3207c30440d') { throw 'Exact Electron package source mismatch.' }
             # Canonical release identity tests must see the exact checked-out
             # Electron source, not the separate native proof workflow commit.
-            $env:GITHUB_SHA='7da10c3bf251110440f0fa06dabf0cb330e9bc45'
+            $env:GITHUB_SHA='ebd19fe37d451466fce20880b3c5b3207c30440d'
             npm install --no-audit --no-fund --no-package-lock
             node --test tests/paired-helper-package-seal.test.cjs tests/electron-lan-project-follower.test.cjs tests/electron-paired-project-parent-channel.test.cjs tests/paired-helper-lifecycle.test.cjs tests/electron-paired-project-view.test.cjs tests/electron-paired-project-native-bindings.test.cjs
             npm run check
@@ -53,7 +53,7 @@ jobs:
             node scripts/generate-plugin-index.js
             node scripts/validate-plugins.js
             node scripts/prepare-build.js --windows-unpacked
-            node scripts/prepare-paired-helper-package.js seal
+            node tools/windows/prepare-paired-helper-package.js seal
             $seal = Get-Content -Raw 'dist/paired-helper-seal.json' | ConvertFrom-Json
             $env:DKDS_ELECTRON_PACKAGE_VERSION = $seal.productVersion
             $env:DKDS_ELECTRON_PARENT_SHA256 = $seal.parentSha256
@@ -76,7 +76,7 @@ jobs:
             $signature = Get-AuthenticodeSignature -LiteralPath $unsigned
             if ($signature.Status -ne 'NotSigned' -or $signature.SignerCertificate) { throw 'Expected a truly unsigned proof artifact.' }
             $PSNativeCommandUseErrorActionPreference = $false
-            $denied = @(& node scripts/prepare-paired-helper-package.js stage 2>&1)
+            $denied = @(& node tools/windows/prepare-paired-helper-package.js stage 2>&1)
             $deniedExit = $LASTEXITCODE
             $PSNativeCommandUseErrorActionPreference = $true
             $denied | Write-Host
@@ -84,7 +84,7 @@ jobs:
             # This unsigned hosted fixture copies only the exact tested bytes
             # using the pure staging primitive, never the production stage/
             # repack approval path and never a release or signing environment.
-            node -e "const fs=require('node:fs'),p=require('./scripts/prepare-paired-helper-package');const seal=JSON.parse(fs.readFileSync('dist/paired-helper-seal.json'));const source='dist/paired-helper-build/dkds-paired-project-host.exe';const helperSha256=p.hashFile(source);p.copyHelperBytes('dist/win-unpacked',seal,source,helperSha256);fs.writeFileSync('dist/paired-helper-unsigned-proof.json',JSON.stringify({schema:1,seal,helperSha256}),{flag:'wx'});"
+            node -e "const fs=require('node:fs'),p=require('./tools/windows/prepare-paired-helper-package');const seal=JSON.parse(fs.readFileSync('dist/paired-helper-seal.json'));const source='dist/paired-helper-build/dkds-paired-project-host.exe';const helperSha256=p.hashFile(source);p.copyHelperBytes('dist/win-unpacked',seal,source,helperSha256);fs.writeFileSync('dist/paired-helper-unsigned-proof.json',JSON.stringify({schema:1,seal,helperSha256}),{flag:'wx'});"
             $staged = Join-Path $electronRoot 'dist\win-unpacked\resources\dkds-native\dkds-paired-project-host.exe'
             function Verify-SealedHelper([string]$Path) {
               $receipt = (& $Path --verify-package-seal | Out-String) | ConvertFrom-Json
@@ -103,7 +103,7 @@ jobs:
             # unsigned inner helpers. No credentials, no publishing.
             & npx.cmd --yes --package=electron-builder@26.15.7 electron-builder --win nsis portable --prepackaged dist/win-unpacked --publish never
             node scripts/verify-dist.js
-            node -e "const fs=require('node:fs'),p=require('./scripts/prepare-paired-helper-package');p.verifyStage('dist/win-unpacked',JSON.parse(fs.readFileSync('dist/paired-helper-unsigned-proof.json')));"
+            node -e "const fs=require('node:fs'),p=require('./tools/windows/prepare-paired-helper-package');p.verifyStage('dist/win-unpacked',JSON.parse(fs.readFileSync('dist/paired-helper-unsigned-proof.json')));"
             Verify-SealedHelper $staged
             $seven = 'C:\Program Files\7-Zip\7z.exe'
             if (!(Test-Path -LiteralPath $seven)) { throw 'Exact 7-Zip extraction tool unavailable.' }
@@ -119,7 +119,7 @@ jobs:
               if ($archive.Count -ne 1) { throw "Exact x64 app archive not found in $kind." }
               & $seven x -y -bso0 -bsp0 ("-o" + $inner) $archive[0].FullName
               $env:DKDS_UNSIGNED_PROOF_PAYLOAD = $inner
-              node -e "const fs=require('node:fs'),p=require('./scripts/prepare-paired-helper-package');p.verifyStage(process.env.DKDS_UNSIGNED_PROOF_PAYLOAD,JSON.parse(fs.readFileSync('dist/paired-helper-unsigned-proof.json')));"
+              node -e "const fs=require('node:fs'),p=require('./tools/windows/prepare-paired-helper-package');p.verifyStage(process.env.DKDS_UNSIGNED_PROOF_PAYLOAD,JSON.parse(fs.readFileSync('dist/paired-helper-unsigned-proof.json')));"
               Verify-SealedHelper (Join-Path $inner 'resources\dkds-native\dkds-paired-project-host.exe')
               Write-Host "PASS $kind contains exact immutable parent/app.asar/helper bytes; embedded seal verified."
             }
