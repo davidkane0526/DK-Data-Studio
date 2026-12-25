@@ -102,6 +102,21 @@ async function exercise(bytes){
   assert.equal(checkpoint.sources['source-raw'],'raw:b');assert(checkpoint.resultId.startsWith(oldPkg.manifest.id+'.'));
   const resultBefore=plain(model.store.get(checkpoint.resultId));
   assert.deepEqual(resultBefore.columns[0].values,[2,-1]);
+  // The native periodic append is authorized by the exact completed plugin
+  // slice and only the new canonical output; a pending/foreign/draft row
+  // remains local unless explicitly saved under the existing rules.
+  const policy=require('../src/plugin-window/artifact-checkpoint-policy.js');
+  const spec={source:'external',pluginId:oldPkg.manifest.id,version:oldPkg.manifest.version,activity:oldPkg.manifest.workspace.activity,persistence:'project',artifactHydration:'live',packageManifest:oldPkg.manifest};
+  const snapshot={pluginState:{'generated-pure-table':checkpoint}};
+  assert.equal(policy.finalizedGeneratedResult(spec,snapshot,resultBefore),true);
+  for(const bad of [{...resultBefore,transient:true},{...resultBefore,metadata:{importedSource:true}},{...resultBefore,id:'other-result'},{...resultBefore,lineage:{...resultBefore.lineage,producer:'other'}},{...resultBefore,lineage:{...resultBefore.lineage,parents:['raw:a']}},{...resultBefore,lineage:{...resultBefore.lineage,operation:'other'}}])
+    assert.equal(policy.finalizedGeneratedResult(spec,snapshot,bad),false);
+  for(const slice of [{...checkpoint,resultId:null},{...checkpoint,sources:{'source-raw':'raw:a'}},{...checkpoint,sources:{'source-raw':resultBefore.id}}])
+    assert.equal(policy.finalizedGeneratedResult(spec,{pluginState:{'generated-pure-table':slice}},resultBefore),false);
+  assert.equal(policy.finalizedGeneratedResult({...spec,source:'override'},snapshot,resultBefore),false);
+  assert.equal(policy.finalizedGeneratedResult({...spec,packageManifest:{...spec.packageManifest,pluginType:'workbench'}},snapshot,resultBefore),false);
+  assert.deepEqual(plain(model.store.get(checkpoint.resultId)),resultBefore);
+
   const lease=old.instance.prepareHotUpdate(oldOwner);assert.equal(lease.ready,true);
   await assert.rejects(old.action.onInvoke(),/paused for update/);assert.equal(model.publicationCount(),1);
   old.fields[0].choose('raw:a');assert.throws(()=>old.slice.serialize(),/changed while frozen/);

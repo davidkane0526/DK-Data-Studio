@@ -84,3 +84,17 @@ capability is a separate parity follow-up. The hosted fixture uses actual
 importedSource metadata and exact reparent-safe control identities, plus closed
 native child phase traces. Full installed-window proof still running, not
 represented as passed by local simulator.
+
+The actual hosted Windows native Worker admitted and completed after a trusted
+click on the exact projected titlebar action. Its result did not reach the
+owning main because native periodic checkpoint only appended finalized DKTS
+run tables (ordinary derived rows remained pending until Save/close). This
+held change admits the fixed generated subtype's completed result only when
+the exact serialized owner slice names its ID and lineage parents match the
+selected sources. Native protected IDs, append-only transfer and all-row
+witness are unchanged. Existing ordinary row and DKTS behavior is unchanged.
+A subsequent explicit run in the same project must use a new namespaced
+result ID; overwriting an already acknowledged result is deliberately denied.
+A future reusable run design will retain the completed result reference(s)
+and their input parents, reserve a new unique ID before each explicit worker,
+then append a new artifact without changing any previously archived row.
