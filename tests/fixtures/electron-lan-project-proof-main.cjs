@@ -3,7 +3,8 @@
 // profile. No installed app, actual user project, hardware or external access.
 const {app,BrowserWindow}=require('electron');
 const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),assert=require('node:assert/strict'),http=require('node:http');
-const {create}=require('../../desktop/main-modules/lan-project-owner');
+const {create,sameEntry}=require('../../desktop/main-modules/lan-project-owner');
+const {pathToFileURL}=require('node:url');
 const {ScopedProjectFollower}=require('../../desktop/lan-project-follower');
 if(!(process.env.GITHUB_ACTIONS==='true'&&process.env.RUNNER_ENVIRONMENT==='github-hosted')&&process.env.DKDS_ELECTRON_LAN_DISPOSABLE!=='1')throw Error('Disposable hosted/local proof only');
 const root=path.resolve(__dirname,'../..');
@@ -43,8 +44,15 @@ app.whenReady().then(async()=>{
  await native.loadFile(entry);
  await until(()=>native.webContents.executeJavaScript("document.body.textContent==='Disposable owner ready'"),'Actual main owner readiness');
  const broker=create({primary:()=>native,accept:()=>{},entry});
- const wc=native.webContents,frame=wc.mainFrame;
- assert.equal(broker.fromEvent({sender:wc,senderFrame:frame}),native);
+ const wc=native.webContents;
+ try{
+  await until(()=>broker.fromEvent({sender:wc,senderFrame:wc.mainFrame})===native,'Exact settled native document owner',10000);
+ }catch(error){
+  const expected=pathToFileURL(entry),actual=new URL(wc.mainFrame.url);
+  const frame=wc.mainFrame;
+  console.error('ELECTRON LAN OWNER FLAGS '+JSON.stringify({destroyed:native.isDestroyed(),wcDestroyed:wc.isDestroyed(),loading:wc.isLoadingMainFrame(),frameStable:frame===wc.mainFrame,protocol:actual.protocol===expected.protocol,host:actual.host===expected.host,exactPath:actual.pathname===expected.pathname,nativePath:sameEntry(expected,actual)}));
+  throw error;
+ }
  const captured=await broker.capture(native);assert.ok(captured);
  const init=await captured.read({kind:'index',cursor:{offset:0,revision:null}});assert.equal(init.status,200);
  server=http.createServer((req,res)=>follower.handle(req,res).catch(()=>{res.writeHead(500);res.end();}));

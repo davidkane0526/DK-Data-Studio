@@ -2,7 +2,7 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path'),net=require('node:net'),http=require('node:http'),vm=require('node:vm');
 const {EventEmitter}=require('node:events'),{pathToFileURL}=require('node:url');
 const root=path.resolve(__dirname,'..'),entry=path.join(root,'src','index.html');
-const {create}=require('../desktop/main-modules/lan-project-owner');
+const {create,sameEntry}=require('../desktop/main-modules/lan-project-owner');
 const {install}=require('../src/app/modules/electron-lan-project-owner');
 const {LanWebServer}=require('../desktop/lan-web-server');
 const {projection}=require('../desktop/lan-project-follower');
@@ -118,4 +118,17 @@ test('strict read-only URL parser only accepts fixed positive bounded shape',()=
  for(const q of ['offset=0&offset=0','offset=8','offset=-1','offset=1&revision=9007199254740992','offset=0&secret=5'])assert.equal(projection('/api/desktop-project/index',q),null);
  assert.deepEqual(projection('/api/desktop-project/workflows','offset=32&revision=4202990926'),{kind:'workflows',cursor:{offset:32,revision:4202990926}});
  for(const q of ['id=a&lifetime=0&revision=1&start=0&limit=1','id=a&lifetime=1&revision=1&start=0&limit=101','id=a%0a&lifetime=1&revision=1&start=0&limit=1'])assert.equal(projection('/api/desktop-project/rows',q),null);
+});
+
+test('Windows native file identity tolerates a drive spelling only, not unrelated local paths',()=>{
+ const expected=new URL('file:///C:/Long%20Folder/src/index.html');
+ assert.equal(sameEntry(expected,new URL('file:///c:/Long%20Folder/src/index.html'),'win32'),true);
+ assert.equal(sameEntry(expected,new URL('https://localhost/C:/Long%20Folder/src/index.html'),'win32'),false);
+ assert.equal(sameEntry(expected,new URL('file://foreign/C:/Long%20Folder/src/index.html'),'win32'),false);
+ const real=p=>p.includes('LONGFO~1')?'C:\\Long Folder\\src\\index.html':p;
+ assert.equal(sameEntry(expected,new URL('file:///C:/LONGFO~1/src/index.html'),'win32',real),true);
+ assert.equal(sameEntry(expected,new URL('file:///C:/other/src/index.html'),'win32',real),false);
+ assert.equal(sameEntry(expected,new URL('file:///C:/long%20folder/src/index.html'),'win32',real),false);
+ assert.equal(sameEntry(expected,new URL('file:///C:/Long%20Folder/src/other.html'),'win32',()=>{throw Error('not present');}),false);
+ assert.equal(sameEntry(expected,new URL('file:///c:/Long%20Folder/src/index.html'),'linux'),false);
 });

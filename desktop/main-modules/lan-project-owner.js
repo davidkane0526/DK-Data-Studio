@@ -1,5 +1,6 @@
 'use strict';
-const {pathToFileURL}=require('node:url');
+const {pathToFileURL,fileURLToPath}=require('node:url');
+const fs=require('node:fs'),path=require('node:path');
 const {randomUUID}=require('node:crypto');
 const shape=(v,keys)=>v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).sort().join('|')===keys.slice().sort().join('|');
 const int=v=>Number.isSafeInteger(v)&&v>=0;
@@ -47,13 +48,30 @@ function output(scope,request,v,table){
  }
  return false;
 }
+// Chromium and Node may spell a Windows local path differently (drive
+// case, expanded short path). Only the exact native file identity is an
+// acceptable alternate spelling; never compare case-folded directory paths
+// or permit a different file, scheme, host, or network document.
+function sameEntry(expected,actual,platform=process.platform,real=fs.realpathSync.native){
+ if(actual.protocol!==expected.protocol||actual.host!==expected.host)return false;
+ if(actual.pathname===expected.pathname)return true;
+ if(platform!=='win32'||expected.protocol!=='file:')return false;
+ try{
+  const a=fileURLToPath(expected,{windows:true}),b=fileURLToPath(actual,{windows:true});
+  const driveCase=s=>path.win32.normalize(s).replace(/^[a-z]:/,m=>m.toUpperCase());
+  if(driveCase(a)===driveCase(b))return true;
+  // Native canonicalization must resolve both existing paths. An ambiguous
+  // or inaccessible path never gains authority from a string comparison.
+  return driveCase(real(a))===driveCase(real(b));
+ }catch{return false;}
+}
 function create({primary,accept,entry,timeoutMs=3500}){
  const expected=pathToFileURL(entry),docs=new WeakMap();
  function trusted(win){
   if(!win||win!==primary()||win.isDestroyed()||win.webContents?.isDestroyed()||win.webContents?.isLoadingMainFrame?.()===true||!win.webContents?.mainFrame)return false;
   try{
    const u=new URL(win.webContents.mainFrame.url);accept(win);
-   return u.protocol===expected.protocol&&u.host===expected.host&&u.pathname===expected.pathname;
+   return sameEntry(expected,u);
   }catch{return false;}
  }
  function fromEvent(event){
@@ -145,4 +163,4 @@ function create({primary,accept,entry,timeoutMs=3500}){
  }
  return Object.freeze({fromEvent,capture});
 }
-module.exports=Object.freeze({create,sameScope,output});
+module.exports=Object.freeze({create,sameScope,output,sameEntry});
