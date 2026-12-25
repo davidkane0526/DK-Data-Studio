@@ -1,0 +1,55 @@
+name: DKDS host-neutral paired trust extraction proof (unpublished)
+on:
+  push:
+    branches: [feat/tauri-paired-project-trust-extraction-proof]
+permissions:
+  contents: read
+jobs:
+  shared-trust:
+    if: github.repository == 'davidkane0526/DK-Data-Studio' && contains(github.event.head_commit.message, '[paired-trust-extraction-proof]')
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Prove unchanged account DPAPI, paired trust, native host adapter and bounded transport
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          if (!$IsWindows -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:GITHUB_ACTIONS -cne 'true') { throw 'Hosted Windows only.' }
+          if (Test-Path -LiteralPath 'C:\S4200') { throw 'No instrument environment in this proof.' }
+          $parent = (& git rev-parse HEAD^).Trim()
+          $paths = @(& git diff --name-only HEAD^ HEAD)
+          if ($parent -cne '1a78c3f9364418c84c6a772c932f7f1652c915dd' -or $paths.Count -ne 1 -or $paths[0] -cne '.github/workflows/tauri-paired-project-trust-extraction-proof.yml') { throw 'Unexpected source parent or diff.' }
+          npm install --ignore-scripts --no-package-lock --no-audit --no-fund
+          node scripts/prepare-tauri-desktop.cjs
+          rustup toolchain install stable --profile minimal
+          cargo +stable check --locked --manifest-path src-tauri/Cargo.toml --features custom-protocol
+          $features = 'paired-peer,preview-updater,native-project-sharing'
+          cargo +stable check --locked --manifest-path src-tauri/Cargo.toml --features $features
+          $tree = @(& cargo +stable tree --locked --manifest-path src-tauri/Cargo.toml --features $features --edges normal,build,dev --prefix none --format '{p} {f}')
+          $tree | Where-Object { $_ -match '^(serde_json|serde|tokio|rustls|ring) v' } | Sort-Object -Unique | Write-Host
+          $PSNativeCommandUseErrorActionPreference = $false
+          $result = @(& cargo +stable test --locked --manifest-path src-tauri/Cargo.toml --features $features mcp_peer_challenge:: -- --test-threads=1)
+          $testExit = $LASTEXITCODE
+          $PSNativeCommandUseErrorActionPreference = $true
+          $result | Write-Host
+          if ($testExit -ne 0) { throw 'Shared paired trust and transport proof failed.' }
+          foreach ($name in @('dpapi_custody_roundtrip_and_refuses_corruption','shared_actor_owns_non_tauri_guard_and_retires_pending_rows_on_eof_or_stop','native_tauri_product_adapter_remains_in_paired_build')) {
+            if (@($result | Where-Object { $_ -match ('^test .*::' + $name + ' \.\.\. ok$') }).Count -ne 1) { throw "Missing exact trust/actor proof: $name" }
+          }
+          cargo +stable test --locked --manifest-path src-tauri/Cargo.toml --features $features agent_secret::tests -- --test-threads=1
+          cargo +stable test --locked --manifest-path src-tauri/Cargo.toml --features $features lan_project_snapshot:: -- --test-threads=1
+          $PSNativeCommandUseErrorActionPreference = $false
+          $companion = @(& cargo +stable test --locked --manifest-path src-tauri/Cargo.toml --features $features lan_project_companion::tests -- --test-threads=1)
+          $companionExit = $LASTEXITCODE
+          $PSNativeCommandUseErrorActionPreference = $true
+          $companion | Write-Host
+          if ($companionExit -ne 0 -or @($companion | Where-Object { $_ -match '^test .*::runs_exact_core_transport_and_broker_only_for_fixed_authorized_projections \.\.\. ok$' }).Count -ne 1) { throw 'Existing native owner transport proof not retained.' }
+          Write-Host 'PASS same Windows account DPAPI and trust/TLS/actor/parent/typed receiver; native Tauri provider and original credential/owner tests preserved.'
