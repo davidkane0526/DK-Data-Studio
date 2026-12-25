@@ -26,7 +26,7 @@ jobs:
           if (Test-Path -LiteralPath 'C:\S4200') { throw 'No instrument environment in this proof.' }
           $parent = (& git rev-parse HEAD^).Trim()
           $paths = @(& git diff --name-only HEAD^ HEAD)
-          if ($parent -cne '41ecaca6de590481e98aa889898058a11e135276' -or $paths.Count -ne 1 -or $paths[0] -cne '.github/workflows/tauri-paired-project-helper-process-proof.yml') { throw 'Unexpected source parent or diff.' }
+          if ($parent -cne 'a73dd67484a7cd074d7196659f514b5348f793fa' -or ($paths -join '|') -cne '.github/workflows/tauri-paired-project-helper-process-proof.yml|src-tauri/Cargo.toml|src-tauri/src/mcp_peer_project_parent_helper_proof.rs') { throw 'Unexpected source parent or diff.' }
           $root = Join-Path $env:RUNNER_TEMP ('dkds-parent-helper-proof-'+[Guid]::NewGuid().ToString('N'))
           New-Item -ItemType Directory -Path $root | Out-Null
           $env:DKDS_PARENT_HELPER_PROOF_ROOT = $root

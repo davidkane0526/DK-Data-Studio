@@ -167,8 +167,8 @@ pub(crate) fn entry()->bool{
 #[cfg(test)]
 mod helper_process_tests{
     use super::*;
-    use std::process::Stdio;
-    use tokio::{process::{Child,Command},net::TcpStream};
+    use std::{io::{Read,Write},process::{Child,Command,Stdio,ExitStatus},sync::atomic::{AtomicBool,Ordering}};
+    use tokio::{net::TcpStream,sync::oneshot};
     use serde_json::Value;
     const HEADER:&str=r#"{"id":"iv","name":"Sampling","classification":"dkts-committed","lifetime":1,"revision":2,"rowCount":1,"omittedColumnCount":0,"columns":[{"id":"v","name":"Voltage","unit":"V"}]}"#;
     const INDEX:&str=r#"{"projectId":"project","revision":2,"total":1,"offset":0,"nextOffset":null,"omittedTableCount":0,"legacyTableCount":0,"tables":[{"id":"iv","name":"Sampling","classification":"dkts-committed","lifetime":1,"revision":2,"rowCount":1,"omittedColumnCount":0,"columns":[{"id":"v","name":"Voltage","unit":"V"}]}]}"#;
@@ -178,12 +178,38 @@ mod helper_process_tests{
     const Q_WORKFLOWS:&[u8]=b"/api/desktop-project/workflows?offset=0";
     const Q_ROWS:&[u8]=b"/api/desktop-project/rows?id=iv&lifetime=1&revision=2&start=0&limit=1";
     fn value(s:&str)->Value{serde_json::from_str(s).unwrap()}
-    fn spawn(root:&Path,piped:bool)->Child{
+    struct OwnedChild(Child);
+    impl Drop for OwnedChild{
+        fn drop(&mut self){if self.0.try_wait().ok().flatten().is_none(){let _=self.0.kill();let _=self.0.wait();}}
+    }
+    async fn wait_exit(child:&mut OwnedChild,limit:Duration)->ExitStatus{
+        timeout(limit,async{loop{
+            if let Some(status)=child.0.try_wait().unwrap(){break status}
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }}).await.unwrap()
+    }
+    // Test parent uses the standard OS child process/stdio API. No new Tokio
+    // process/signal dependency or lockfile change; the native child itself
+    // retains the proven asynchronous bounded inherited-pipe protocol.
+    fn write_blocking<W:Write,T:Serialize>(writer:&mut W,value:&T,cap:usize)->Option<()>{
+        let bytes=serde_json::to_vec(value).ok()?;
+        if bytes.is_empty()||bytes.len()>cap{return None}
+        writer.write_all(&(bytes.len() as u32).to_be_bytes()).ok()?;
+        writer.write_all(&bytes).ok()?;writer.flush().ok()
+    }
+    fn read_blocking<R:Read,T:for<'de> Deserialize<'de>>(reader:&mut R,cap:usize)->Option<T>{
+        let mut header=[0;4];reader.read_exact(&mut header).ok()?;
+        let size=u32::from_be_bytes(header) as usize;
+        if size==0||size>cap{return None}
+        let mut bytes=vec![0;size];reader.read_exact(&mut bytes).ok()?;
+        serde_json::from_slice(&bytes).ok()
+    }
+    fn spawn(root:&Path,piped:bool)->OwnedChild{
         let expected=fs::canonicalize(root.join("target/release/dkds-tauri-desktop.exe")).unwrap();
         let owner=fs::canonicalize(std::env::current_exe().unwrap()).unwrap();
         assert!(exact_helper(root,&expected)&&exact_parent(root,&owner));
-        Command::new(expected).arg(ARG).stdin(if piped{Stdio::piped()}else{Stdio::null()})
-            .stdout(Stdio::piped()).stderr(Stdio::inherit()).kill_on_drop(true).spawn().unwrap()
+        OwnedChild(Command::new(expected).arg(ARG).stdin(if piped{Stdio::piped()}else{Stdio::null()})
+            .stdout(Stdio::piped()).stderr(Stdio::inherit()).spawn().unwrap())
     }
     fn bootstrap(local:&DeviceKey)->Bootstrap{
         let mut nonce=[0;32];getrandom::fill(&mut nonce).unwrap();assert_ne!(nonce,[0;32]);
@@ -194,17 +220,19 @@ mod helper_process_tests{
     #[ignore="hosted exact helper process fixture only"]
     async fn real_helper_inherited_owner_pipe_interoperates_and_eof_retires_endpoint(){
         let root=exact_root().unwrap();let local=key().unwrap();let input=bootstrap(&local);
-        let mut child=spawn(&root,true);let child_pid=child.id().unwrap();
-        let mut writer=child.stdin.take().unwrap();let mut reader=child.stdout.take().unwrap();
-        timeout(Duration::from_secs(5),write_frame(&mut writer,&input,HANDSHAKE_CAP)).await.unwrap().unwrap();
-        let hello:Hello=timeout(Duration::from_secs(8),read_frame(&mut reader,HANDSHAKE_CAP)).await.unwrap().expect("Actual verified inherited parent Hello");
-        assert_eq!((hello.nonce,hello.parent_pid,hello.parent_created,hello.child_pid),(input.nonce,input.parent_pid,input.parent_created,child_pid));
-        let addr:SocketAddrV4=hello.address.parse().unwrap();assert_eq!(*addr.ip(),Ipv4Addr::LOCALHOST);assert_ne!(addr.port(),0);
-        let remote=Card::parse(hello.card.as_bytes()).unwrap();
-        let client=paired_peer(local,remote).unwrap();
-        let pump=tokio::spawn(async move{
+        let mut child=spawn(&root,true);let child_pid=child.0.id();
+        let mut writer=child.0.stdin.take().unwrap();let mut reader=child.0.stdout.take().unwrap();
+        let expected=(input.nonce,input.parent_pid,input.parent_created,child_pid);
+        let (greet,hello)=oneshot::channel();
+        let stop=Arc::new(AtomicBool::new(false));let stop_pump=stop.clone();
+        let pump=std::thread::spawn(move||{
+            let hello=write_blocking(&mut writer,&input,HANDSHAKE_CAP)
+                .and_then(|_|read_blocking::<_,Hello>(&mut reader,HANDSHAKE_CAP));
+            let ready=hello.is_some();let _=greet.send(hello);
+            if !ready{return}
             let mut sequence=0;let mut pinned=None;
-            while let Some(request)=read_frame::<_,Request>(&mut reader,MAX_REQUEST).await{
+            while let Some(request)=read_blocking::<_,Request>(&mut reader,MAX_REQUEST){
+                if stop_pump.load(Ordering::Acquire){break}
                 assert_eq!(request.scope,scope());assert_eq!(request.sequence,sequence+1);sequence=request.sequence;
                 assert_ne!(request.lease,[0;32]);
                 if let Some(pin)=pinned{assert_eq!(request.lease,pin)}else{pinned=Some(request.lease)}
@@ -217,9 +245,14 @@ mod helper_process_tests{
                     _=>panic!("Unexpected helper parent operation"),
                 };
                 let reply=Reply{lease:request.lease,sequence:request.sequence,scope:request.scope,result};
-                if write_frame(&mut writer,&reply,MAX_REPLY).await.is_none(){break}
+                if write_blocking(&mut writer,&reply,MAX_REPLY).is_none(){break}
             }
         });
+        let hello=timeout(Duration::from_secs(8),hello).await.unwrap().unwrap().expect("Actual verified inherited parent Hello");
+        assert_eq!((hello.nonce,hello.parent_pid,hello.parent_created,hello.child_pid),expected);
+        let addr:SocketAddrV4=hello.address.parse().unwrap();assert_eq!(*addr.ip(),Ipv4Addr::LOCALHOST);assert_ne!(addr.port(),0);
+        let remote=Card::parse(hello.card.as_bytes()).unwrap();
+        let client=paired_peer(local,remote).unwrap();
         // Retry only the OS refusal while the exact reserved endpoint is
         // waiting for the first native parent attestation. Authentication,
         // scope or protocol failures are never treated as readiness.
@@ -239,8 +272,12 @@ mod helper_process_tests{
         assert_eq!(serde_json::from_slice::<Value>(&workflows.bytes).unwrap(),value(WORKFLOWS));
         let rows=read_one(&Scope::Loopback,addr,&client,Q_ROWS,instance,||true).await.unwrap();
         assert_eq!(serde_json::from_slice::<Value>(&rows.bytes).unwrap(),value(ROWS));
-        pump.abort();let _=pump.await; // both inherited parent pipe ends close
-        let status=timeout(Duration::from_secs(10),child.wait()).await.unwrap().unwrap();
+        // The child heartbeats once per second. Stop replying to the next
+        // fixed request and drop both parent pipe ends; keep the parent
+        // process alive to prove EOF independently retires the endpoint.
+        stop.store(true,Ordering::Release);
+        let status=wait_exit(&mut child,Duration::from_secs(10)).await;
+        pump.join().unwrap();
         assert!(status.success(),"Helper did not retire cleanly on owning parent pipe EOF");
         match timeout(Duration::from_secs(6),TcpStream::connect(addr)).await{
             Ok(Err(e)) if e.kind()==std::io::ErrorKind::ConnectionRefused=>{},
@@ -253,16 +290,18 @@ mod helper_process_tests{
         let root=exact_root().unwrap();let local=key().unwrap();
         for bad in 0..3{
             let mut child=spawn(&root,bad!=2);
-            let mut reader=child.stdout.take().unwrap();
-            if bad!=2{
-                let mut writer=child.stdin.take().unwrap();let mut input=bootstrap(&local);
-                if bad==0{input.parent_pid=input.parent_pid.wrapping_add(1)}else{input.parent_created^=1}
-                let _=timeout(Duration::from_secs(5),write_frame(&mut writer,&input,HANDSHAKE_CAP)).await;
-            }
-            let hello:Option<Hello>=timeout(Duration::from_secs(8),read_frame(&mut reader,HANDSHAKE_CAP)).await.unwrap();
+            let mut reader=child.0.stdout.take().unwrap();let mut writer=child.0.stdin.take();
+            let mut input=bootstrap(&local);
+            if bad==0{input.parent_pid=input.parent_pid.wrapping_add(1)}else if bad==1{input.parent_created^=1}
+            let (done,answer)=oneshot::channel();
+            let worker=std::thread::spawn(move||{
+                if let Some(writer)=writer.as_mut(){let _=write_blocking(writer,&input,HANDSHAKE_CAP);}
+                let _=done.send(read_blocking::<_,Hello>(&mut reader,HANDSHAKE_CAP));
+            });
+            let hello=timeout(Duration::from_secs(8),answer).await.unwrap().unwrap();
             assert!(hello.is_none(),"A wrong parent or non-pipe received helper Hello");
-            let status=timeout(Duration::from_secs(8),child.wait()).await.unwrap().unwrap();
-            assert!(!status.success());
+            let status=wait_exit(&mut child,Duration::from_secs(8)).await;
+            worker.join().unwrap();assert!(!status.success());
         }
     }
 }
