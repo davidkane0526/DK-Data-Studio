@@ -3,7 +3,8 @@
 //! account book or project permission is created by this handshake.
 #[cfg(windows)]
 mod windows_owner{
-    use crate::electron_package_owner::{PackageSeal,PackagedOwner,OwnerWitness};
+    use crate::electron_package_owner::{PackageSeal,PackagedOwner,OwnerWitness,NativeOwnerLife};
+    use crate::electron_owner_mux::ParentFrame;
     use crate::electron_local_control::NativeControl;
     use crate::electron_pipe_writer::PipeWriter;
     use std::{thread,time::{Duration,Instant}};
@@ -49,9 +50,26 @@ mod windows_owner{
         let witness=serde_json::to_vec(owner.witness()).ok()?;
         let deadline=Instant::now()+HELLO_TIME;
         let mut writer=PipeWriter::start()?;
-        if !writer.write(&witness,MAX_WITNESS_BYTES,deadline,&||owner.current()){return None}
+        if !writer.witness(&witness,deadline,&||owner.current()){return None}
         let echo:OwnerWitness=serde_json::from_slice(&read_frame(input,MAX_WITNESS_BYTES,deadline,&||owner.current())?).ok()?;
         Some((NativeControl::checked(owner,&echo)?,writer))
+    }
+    pub(crate) enum ParentPoll{Idle,Frame(ParentFrame),Closed}
+    // A quiet owner pipe is not a revoked scope. Only an actual closed pipe,
+    // dead OS owner, invalid namespace/header or partial-frame timeout closes.
+    pub(crate) fn poll_parent_frame(life:&NativeOwnerLife)->ParentPoll{
+        if !life.current(){return ParentPoll::Closed}
+        let Some(handle)=input() else{return ParentPoll::Closed};
+        let mut available=0u32;
+        if unsafe{PeekNamedPipe(handle,std::ptr::null_mut(),0,std::ptr::null_mut(),&mut available,std::ptr::null_mut())}==0{return ParentPoll::Closed}
+        if available==0{return ParentPoll::Idle}
+        let deadline=Instant::now()+Duration::from_secs(4);let current=||life.current();
+        let mut length=[0u8;4];let mut namespace=[0u8;1];
+        if read_exact(handle,&mut length,deadline,&current).is_none()||read_exact(handle,&mut namespace,deadline,&current).is_none(){return ParentPoll::Closed}
+        let Some((kind,count))=ParentFrame::checked_header(u32::from_le_bytes(length),namespace[0]) else{return ParentPoll::Closed};
+        let mut bytes=vec![0;count];
+        if read_exact(handle,&mut bytes,deadline,&current).is_none(){return ParentPoll::Closed}
+        match ParentFrame::checked(kind,bytes){Some(frame)=>ParentPoll::Frame(frame),None=>ParentPoll::Closed}
     }
     pub(crate) fn next_control_frame(control:&NativeControl,deadline:Instant)->Option<Vec<u8>>{
         read_frame(input()?,MAX_FRAME_BYTES,deadline,&||control.current())
@@ -59,7 +77,7 @@ mod windows_owner{
     // Only an owner-validated command reply may use this frame writer. It
     // cannot establish or expand the paired project consent itself.
     pub(crate) fn control_reply(control:&mut NativeControl,writer:&mut PipeWriter,bytes:&[u8],deadline:Instant,retire:impl FnOnce())->Option<()>{
-        if writer.write(bytes,MAX_FRAME_BYTES,deadline,&||control.current()){return Some(())}
+        if writer.control(bytes,deadline,&||control.current()){return Some(())}
         control.close();
         // Retire the exact actor/listener before canceling the outbound I/O.
         // The dedicated helper caller must then exit, even if this bounded
@@ -69,4 +87,4 @@ mod windows_owner{
     }
 }
 #[cfg(windows)]
-pub(crate) use windows_owner::{control_reply,establish,next_control_frame};
+pub(crate) use windows_owner::{control_reply,establish,next_control_frame,poll_parent_frame,ParentPoll};

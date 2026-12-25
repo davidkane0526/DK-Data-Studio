@@ -429,3 +429,7 @@ pub(crate) use pairing::Host as PairedPeerHost;
 #[cfg(not(dkds_tauri_host))]
 #[cfg(all(windows,feature="electron-native-host"))]
 pub(crate) use pairing::local_account;
+
+#[cfg(not(dkds_tauri_host))]
+#[cfg(all(windows,feature="electron-native-host"))]
+pub(crate) use pairing::standalone_project;

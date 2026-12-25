@@ -1,6 +1,6 @@
 //! Tauri-only paired project owner/consent adapter. The wire, typed
 //! parent lease, endpoint actor and private interface remain host independent.
-use super::{BoundProject,Scope,Current,ProjectPeer,ProjectEndpoint,Instance,read_one};
+use super::{BoundProject,Scope,Current,ProjectPeer,ProjectEndpoint};
 use super::super::{reject,Result};
 use std::{net::SocketAddrV4,sync::Arc,time::Duration};
 use tokio::time::{timeout_at,Instant};
@@ -44,20 +44,9 @@ pub(crate) async fn start_native(
 }
 
 #[cfg(windows)]
-pub(crate) struct ProjectReceiver {
-    scope:Scope,
-    target:SocketAddrV4,
-    peer:Arc<ProjectPeer>,
-    current:Current,
-    owner:crate::lan_project_native::ReceiverScope,
-    expiry:Instant,
-    instance:tokio::sync::Mutex<Option<Instance>>,
-    typed:tokio::sync::Mutex<crate::lan_project_snapshot::remote_receiver::RemoteProjectSnapshot>,
-    healthy:std::sync::atomic::AtomicBool,
-    retired:std::sync::atomic::AtomicBool,
-}
+pub(crate) use super::receiver::ProjectReceiverCore as ProjectReceiver;
 #[cfg(windows)]
-impl ProjectReceiver {
+impl super::receiver::ProjectReceiverCore {
     pub(crate) async fn open(app:&tauri::AppHandle,scope:Scope,target:SocketAddrV4,
         peer:Arc<ProjectPeer>,current:Current)->Result<Option<Self>> {
         if !current() || !scope.current() || !scope.allows_port(target.port()) || target.port()==0 ||
@@ -67,60 +56,8 @@ impl ProjectReceiver {
         let end=Instant::now()+Duration::from_secs(60);
         let Ok(answer)=timeout_at(end,crate::confirm::ask(owner.window(),peer.receive_prompt(target))).await else {return Ok(None)};
         if !answer.map_err(|_|reject())? {return Ok(None)}
-        if !current() || !scope.current() ||
-            !scope.admits(SocketAddrV4::new(scope.ip(),1),target.into()) || !owner.current().await {return Err(reject().into())}
-        Ok(Some(Self{scope,target,peer,current,owner,expiry:Instant::now()+Duration::from_secs(2*60*60),instance:tokio::sync::Mutex::new(None),typed:tokio::sync::Mutex::new(Default::default()),healthy:std::sync::atomic::AtomicBool::new(false),retired:std::sync::atomic::AtomicBool::new(false)}))
-    }
-    // Raw wire bytes stay in this module. Only the bounded typed consumer
-    // below may return verified public projection objects to a future IPC.
-    async fn read_wire(&self,query:&[u8])->Result<Vec<u8>> {
-        let live=||(self.current)() && self.scope.current() && Instant::now()<self.expiry;
-        // Serialize the receiver's initial pin. No retry or error clears a
-        // pinned instance; a replacement endpoint needs a new explicit view.
-        let mut pinned=self.instance.try_lock().map_err(|_|reject())?;
-        if !live() || !self.owner.current().await {return Err(reject().into())}
-        let frame=read_one(&self.scope,self.target,&self.peer,query,*pinned,||live()).await?;
-        if !live() || !self.owner.current().await || !live() {return Err(reject().into())}
-        if let Some(instance)=*pinned {
-            if frame.instance!=instance {return Err(reject().into())}
-        } else { *pinned=Some(frame.instance); }
-        Ok(frame.bytes)
-    }
-    pub(crate) fn connected(&self)->bool{self.healthy.load(std::sync::atomic::Ordering::Acquire)}
-    pub(crate) async fn active(&self)->bool{
-        !self.retired.load(std::sync::atomic::Ordering::Acquire) && (self.current)() && self.scope.current() &&
-        Instant::now()<self.expiry && self.owner.current().await && (self.current)()
-    }
-    pub(crate) async fn select_table(&self,artifact:&str,lifetime:u64,revision:u64)->Result<()> {
-        let mut state=self.typed.try_lock().map_err(|_|reject())?;
-        if !(self.current)() || !self.scope.current() || Instant::now()>=self.expiry ||
-            !self.owner.current().await || !(self.current)() {
-            self.healthy.store(false,std::sync::atomic::Ordering::Release);state.clear_view();return Err(reject().into());
-        }
-        if !state.select(artifact,lifetime,revision) {return Err(reject().into())}
-        Ok(())
-    }
-    pub(crate) async fn read(&self,request:crate::lan_project_snapshot::remote_receiver::RemoteRead)->Result<crate::lan_web::ProjectOutput> {
-        let mut state=self.typed.try_lock().map_err(|_|reject())?;
-        let prepared=state.prepare(request).ok_or_else(reject)?;
-        let query=prepared.query();
-        let raw=match self.read_wire(query.as_bytes()).await {
-            Ok(raw)=>raw,
-            Err(err)=>{self.healthy.store(false,std::sync::atomic::Ordering::Release);state.clear_view();return Err(err)},
-        };
-        let Some(output)=state.accept(prepared,&raw) else {
-            self.healthy.store(false,std::sync::atomic::Ordering::Release);
-            self.retired.store(true,std::sync::atomic::Ordering::Release);
-            return Err(reject().into());
-        };
-        // Re-observe only after parsing/validation; scope may change during
-        // even a bounded decode. Never expose an obsolete typed page.
-        if !(self.current)() || !self.scope.current() || Instant::now()>=self.expiry ||
-            !self.owner.current().await || !(self.current)() {
-            self.healthy.store(false,std::sync::atomic::Ordering::Release);state.clear_view();return Err(reject().into());
-        }
-        self.healthy.store(true,std::sync::atomic::Ordering::Release);
-        Ok(output)
+        let owner=Arc::new(owner);
+        let witness:super::receiver::OwnerCurrent=Arc::new(move||{let owner=owner.clone();Box::pin(async move{owner.current().await})});
+        Self::from_approved(scope,target,peer,current,witness).await.map(Some)
     }
 }
-

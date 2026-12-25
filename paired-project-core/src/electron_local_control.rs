@@ -89,6 +89,7 @@ impl NativeControl{
     }
     pub(crate) fn current(&self)->bool{!self.state.revoked&&self.owner.current()}
     pub(crate) fn life(&self)->crate::electron_package_owner::NativeOwnerLife{self.owner.life()}
+    pub(crate) fn nonce(&self)->[u8;32]{*self.owner.witness().nonce()}
     pub(crate) fn accept(&mut self,bytes:&[u8])->Option<AcceptedCommand>{
         if !self.current(){self.close();return None}
         let result=self.state.accept(bytes);if result.is_none(){self.owner.retire();}result

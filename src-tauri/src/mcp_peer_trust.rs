@@ -397,3 +397,7 @@ mod pairing_service;
 #[cfg(all(windows,feature="electron-native-host"))]
 #[path="mcp_peer_local_account.rs"]
 pub(crate) mod local_account;
+
+#[cfg(not(dkds_tauri_host))]
+#[cfg(all(windows,feature="electron-native-host"))]
+pub(crate) use direct_tls::endpoint::project::standalone as standalone_project;

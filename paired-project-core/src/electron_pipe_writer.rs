@@ -4,7 +4,8 @@
 mod native_writer{
     use std::{io::{self,Write},os::windows::io::AsRawHandle,sync::mpsc,thread,time::{Duration,Instant}};
     use windows_sys::Win32::System::IO::CancelSynchronousIo;
-    const MAX_BYTES:usize=16*1024;
+    use crate::electron_owner_mux::{HelperFrame,PROJECT_PAGE_CAP};
+    const MAX_BYTES:usize=PROJECT_PAGE_CAP+1;
     const CANCEL_BUDGET:Duration=Duration::from_millis(150);
     struct Work{frame:Vec<u8>,done:mpsc::Sender<bool>}
     pub(crate) struct PipeWriter{send:Option<mpsc::SyncSender<Work>>,worker:Option<thread::JoinHandle<()>>,closed:bool}
@@ -24,7 +25,7 @@ mod native_writer{
             Some(Self{send:Some(send),worker:Some(worker),closed:false})
         }
         fn fail(&mut self)->bool{self.closed=true;self.send.take();false}
-        pub(crate) fn write(&mut self,bytes:&[u8],maximum:usize,deadline:Instant,current:&impl Fn()->bool)->bool{
+        fn write(&mut self,bytes:&[u8],maximum:usize,deadline:Instant,current:&impl Fn()->bool)->bool{
             if self.closed||bytes.is_empty()||bytes.len()>maximum||maximum>MAX_BYTES||Instant::now()>=deadline||!current(){return self.fail()}
             let(done,answer)=mpsc::channel();
             let Some(send)=self.send.as_ref() else{return self.fail()};
@@ -38,6 +39,11 @@ mod native_writer{
                     Err(mpsc::RecvTimeoutError::Timeout)=>{}
                 }
             }
+        }
+        pub(crate) fn witness(&mut self,bytes:&[u8],deadline:Instant,current:&impl Fn()->bool)->bool{self.write(bytes,1024,deadline,current)}
+        pub(crate) fn control(&mut self,bytes:&[u8],deadline:Instant,current:&impl Fn()->bool)->bool{self.write(bytes,16*1024,deadline,current)}
+        pub(crate) fn mux(&mut self,frame:HelperFrame,deadline:Instant,current:&impl Fn()->bool)->bool{
+            let maximum=frame.kind().cap()+1;let body=frame.body();self.write(&body,maximum,deadline,current)
         }
         /// Close the handoff and cancel only our own exact writer's pending
         /// synchronous I/O. Never wait indefinitely for another process.
