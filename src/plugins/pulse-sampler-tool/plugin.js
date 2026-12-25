@@ -1,10 +1,7 @@
 (() => {
-  const manifest={"id":"com.dkds.tools.pulse-sampler","name":"脉冲与采样处理","version":"1.9.34","apiVersion":"1.19.0","entry":"plugin.js","scripts":["live-domain.js","domain-adapter.js","unit-presentation.js","cooperative-hot-lifecycle.js","plugin.js"],"styles":[],"enabled":true,"order":360,"description":"三路 Vd/Vs/Vg 脉冲序列生成、拼接、预览，以及按脉冲时间轴对工程测量数据进行分段稳态平均和读写电流提取。","pluginType":"tool","requiresCore":["runtime","events","status","services","modules","project","io","workspace","data.sources","data.artifacts","data.model","ui.dom","ui.workspace","ui.scientific-plot","ui.series","ui.table","ui.activities","ui.top-workspace","ui.pages","execution.tasks","ui.unit-templates"],"capabilities":["ui.page","ui.top-workspace","ui.plugin-workspace","ui.scientific-plot","ui.table","data.scoped-sources","ui.unit-templates"],"workspace":{"role":"top","activity":"pulse-sampler-tool","icon":"⌁","title":"脉冲与采样处理"},"window":{"activity":"pulse-sampler-tool","title":"脉冲与采样处理","width":1320,"height":860,"minWidth":960,"minHeight":640,"dependencies":["scientific-renderer"],"prewarm":false,"reuse":true,"persistence":"project","artifactHydration":"live"},"data":{"accepts":["data.table","science.transport.iv","science.transport.transfer"]},"platformPresentation":{"desktop":{"mode":"shared"},"mobile":{"mode":"adaptive"}},"tasks":[{"id":"extract-steady-state","entry":"steady-state-task.js"}]};
+  const manifest={"id":"com.dkds.tools.pulse-sampler","name":"脉冲与采样处理","version":"1.9.33","apiVersion":"1.19.0","entry":"plugin.js","scripts":["live-domain.js","domain-adapter.js","unit-presentation.js","cooperative-hot-lifecycle.js","plugin.js"],"styles":[],"enabled":true,"order":360,"description":"三路 Vd/Vs/Vg 脉冲序列生成、拼接、预览，以及按脉冲时间轴对工程测量数据进行分段稳态平均和读写电流提取。","pluginType":"tool","requiresCore":["runtime","events","status","services","modules","project","io","workspace","data.sources","data.artifacts","data.model","ui.dom","ui.workspace","ui.scientific-plot","ui.series","ui.table","ui.activities","ui.top-workspace","ui.pages","execution.tasks","ui.unit-templates"],"capabilities":["ui.page","ui.top-workspace","ui.plugin-workspace","ui.scientific-plot","ui.table","data.scoped-sources","ui.unit-templates"],"workspace":{"role":"top","activity":"pulse-sampler-tool","icon":"⌁","title":"脉冲与采样处理"},"window":{"activity":"pulse-sampler-tool","title":"脉冲与采样处理","width":1320,"height":860,"minWidth":960,"minHeight":640,"dependencies":["scientific-renderer"],"prewarm":false,"reuse":true,"persistence":"project","artifactHydration":"live"},"data":{"accepts":["data.table","science.transport.iv","science.transport.transfer"]},"platformPresentation":{"desktop":{"mode":"shared"},"mobile":{"mode":"adaptive"}},"tasks":[{"id":"extract-steady-state","entry":"steady-state-task.js"}]};
 
   const EPS=1e-10;
-  // The complete waveform must fit in a project-safe bounded in-memory
-  // boundary table. Reject impossible inputs before allocating repeats.
-  const MAX_BOUNDARY_POINTS=1000000;
   const CHANNELS=['Vd','Vs','Vg'];
   const DEFAULT_PARAMS={voltageMax:4,voltageStep:0.5,voltageRead:0,pulseTime:0.05,readTime:0.05,timeShift:0,cycle:0.5,ratio:1};
   const clone=v=>JSON.parse(JSON.stringify(v));
@@ -27,25 +24,7 @@
     if(p.ratio===0) throw new Error('拉伸系数不能为 0。');
   }
 
-  // Repeat the one original cycle, never the accumulated output. The
-  // four legacy directions have two join styles; preserve their exact first
-  // and second cycle boundaries while making cycle N linear in N.
-  function repeatWholeCycles(time,voltage,cycle,skip,drop,anchor){
-    const growth=time.length-skip-drop,total=time.length+(cycle-1)*growth;
-    if(growth<=0||!Number.isSafeInteger(total)||total>MAX_BOUNDARY_POINTS)throw new Error('脉冲边界点过多，请减少周期数或增大电压步长。');
-    if(cycle===1)return;
-    const repeatTime=time.slice(skip),repeatVoltage=voltage.slice(skip);
-    // Allocate intermediate data only once and append by index (no spread
-    // call stack limit and no copying an ever-growing waveform).
-    for(let c=1;c<cycle;c++){
-      const offset=time[time.length-anchor];
-      if(drop){time.length-=drop;voltage.length-=drop;}
-      for(let i=0;i<repeatTime.length;i++){time.push(repeatTime[i]+offset);voltage.push(repeatVoltage[i]);}
-    }
-  }
-
-  // Faithful JS port of pulse.py for the normal read-time > 0 path, except
-  // for corrected integer-cycle repetition (one cycle per requested count).
+  // Faithful JS port of pulse.py for the normal read-time > 0 path.
   // The zero-read-time branch is implemented by explicit pulse-only filtering,
   // avoiding the original Python branch's inconsistent time/value lengths.
   function pulseGenerator(raw){
@@ -117,7 +96,7 @@
         else{
           let tt=timeLeftUp.concat(timeRightDown.slice(1).map(x=>x+timeLeftUp[timeLeftUp.length-2]));
           let vv=vLeftUp.concat(vRightDown.slice(1));
-          repeatWholeCycles(tt,vv,cycle,1,0,2);
+          for(let c=1;c<Math.trunc(cycle);c++){const base=tt[tt.length-2],copy=tt.slice(1).map(x=>x+base);tt=tt.concat(copy);vv=vv.concat(vv.slice(1));}
           time=tt;voltage=vv;
         }
       }else if(typeSign===2){
@@ -126,7 +105,7 @@
         else{
           let tt=timeRightDown.concat(timeLeftUp.slice(1).map(x=>x+timeRightDown[timeRightDown.length-2]));
           let vv=vRightDown.concat(vLeftUp.slice(1));
-          repeatWholeCycles(tt,vv,cycle,1,0,2);
+          for(let c=1;c<Math.trunc(cycle);c++){const base=tt[tt.length-2],copy=tt.slice(1).map(x=>x+base);tt=tt.concat(copy);vv=vv.concat(vv.slice(1));}
           time=tt;voltage=vv;
         }
       }else if(typeSign===3){
@@ -137,7 +116,7 @@
           const v3=vUp.concat(vRightDown.slice(1));
           let tt=t3.concat(timeLeft.slice(1).map(x=>x+t3[t3.length-2]));
           let vv=v3.concat(vLeft.slice(1));
-          repeatWholeCycles(tt,vv,cycle,2,1,4);
+          for(let c=1;c<Math.trunc(cycle);c++){const oldT=tt.slice(),oldV=vv.slice(),base=oldT[oldT.length-4];tt=oldT.slice(0,-1).concat(oldT.slice(2).map(x=>x+base));vv=oldV.slice(0,-1).concat(oldV.slice(2));}
           time=tt;voltage=vv;
         }
       }else if(typeSign===4){
@@ -148,7 +127,7 @@
           const v4=vDown.concat(vLeftUp.slice(1));
           let tt=t4.concat(timeRight.slice(1).map(x=>x+t4[t4.length-2]));
           let vv=v4.concat(vRight.slice(1));
-          repeatWholeCycles(tt,vv,cycle,2,1,4);
+          for(let c=1;c<Math.trunc(cycle);c++){const oldT=tt.slice(),oldV=vv.slice(),base=oldT[oldT.length-4];tt=oldT.slice(0,-1).concat(oldT.slice(2).map(x=>x+base));vv=oldV.slice(0,-1).concat(oldV.slice(2));}
           time=tt;voltage=vv;
         }
       }
@@ -158,7 +137,6 @@
       else if(cycle===0.5) count=Math.trunc(0.5*count);
       else count=Math.trunc(count*cycle);
       if(count<1) throw new Error('方波数量必须至少为 1。');
-      if(!Number.isSafeInteger(count)||2*count+1>MAX_BOUNDARY_POINTS)throw new Error('脉冲边界点过多，请减少周期数或方波数。');
       let t=0;
       for(let i=0;i<count;i++){
         t+=read_time;time.push(t);voltage.push(Voltage_read);

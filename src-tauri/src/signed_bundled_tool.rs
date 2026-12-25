@@ -364,7 +364,19 @@ impl Authority{
         let key=fixture["publicKey"].as_str().ok_or("Missing disposable public key")?.to_owned();
         let record:Record=serde_json::from_value(fixture["valid"].clone()).map_err(|_|"Invalid disposable signed record")?;
         let product=std::env::var("DKDS_SIGNED_PULSE_PRODUCT").as_deref()==Ok("1");
-        let provider=Provider{root:root.join("host-selector"),key,baseline:Baseline::embedded("3.72.87")?,product,fixture_record:product.then(||record.clone()),startup:Default::default()};
+        let real=std::env::var("DKDS_SIGNED_PULSE_PUBLIC_FEED").as_deref()==Ok("1");
+        let baseline=Baseline::embedded("3.72.87")?;
+        if real{
+            // This option exists only in the already-confined hosted fixture.
+            // Bind it to the reviewed public signer and expected signed
+            // archive, then deliberately leave the fixture download empty:
+            // check/install must fetch and verify the actual fixed HTTPS lane.
+            let reviewed=include_str!("../../updates/bundled-pulse/signing-public-key.pub").trim();
+            if !product||key!=reviewed{return Err("Real public Pulse proof signer mismatch".into());}
+            verify(&record,&key,&baseline)?;
+        }
+        let provider=Provider{root:root.join("host-selector"),key,baseline,product,
+            fixture_record:(product&&!real).then(||record.clone()),startup:Default::default()};
         match fs::create_dir(&provider.root){
             Ok(())=>{if !product{provider.selector().stage(record)?;}},
             Err(e) if e.kind()==ErrorKind::AlreadyExists=>{
@@ -391,7 +403,8 @@ impl Authority{
                 let fixture:Value=serde_json::from_slice(&read_local_bounded(&selector.root.parent().ok_or("Missing product proof root")?.join("fixture.json"),MAX_STATE)?).map_err(|_|"Invalid disposable signed proof")?;
                 let record:Record=serde_json::from_value(fixture["valid"].clone()).map_err(|_|"Invalid disposable signed record")?;
                 let value=verify(&record,selector.key,selector.baseline)?;
-                return Ok(serde_json::json!({"version":value.index.version,"packageDigest":value.digest(),"reopen":false,"product":true}));
+                return Ok(serde_json::json!({"version":value.index.version,"packageDigest":value.digest(),"reopen":false,"product":true,
+                    "realFeed":std::env::var("DKDS_SIGNED_PULSE_PUBLIC_FEED").as_deref()==Ok("1")}));
             }
             let (version,digest)=selector.current(&state)?;Ok(serde_json::json!({"version":version.to_string(),"packageDigest":digest,"reopen":true}))
         })

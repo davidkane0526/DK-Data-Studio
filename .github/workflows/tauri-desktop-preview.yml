@@ -381,6 +381,7 @@ jobs:
         env:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
           DKDS_BUNDLED_HOSTED_WEBVIEW: ${{ contains(github.event.head_commit.message, '[tauri-bundled-webview-proof]') && '1' || '0' }}
+          DKDS_BUNDLED_REAL_FEED: ${{ contains(github.event.head_commit.message, '[tauri-real-pulse-feed-proof]') && '1' || '0' }}
         run: |
           node scripts/prove-tauri-signed-bundled-tool.cjs
           if ($LASTEXITCODE -ne 0) { throw 'Native disposable bundled Pulse proof failed.' }

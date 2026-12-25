@@ -22,7 +22,8 @@ function line(row){console.log(row);lines.push(row);for(const wake of waiters.sp
 readline.createInterface({input:child.stdout}).on('line',line);readline.createInterface({input:child.stderr}).on('line',line);
 child.on('error',err=>{spawnError=err;for(const wake of waiters.splice(0))wake();});
 const done=new Promise(resolve=>child.on('close',(code,signal)=>{exit={code,signal};for(const wake of waiters.splice(0))wake();resolve(exit);}));
-const deadline=Date.now()+180000;
+const realFeed=process.env.DKDS_SIGNED_PULSE_PUBLIC_FEED==='1';
+const deadline=Date.now()+(realFeed?280000:180000);
 async function find(predicate,within=deadline){for(;;){const row=lines.find(predicate);if(row)return row;if(spawnError)throw spawnError;if(exit)throw Error('Pulse product proof exited early '+JSON.stringify(exit));if(Date.now()>within)throw Error('Pulse product proof witness timeout');await new Promise(resolve=>{const timer=setTimeout(resolve,200);waiters.push(()=>{clearTimeout(timer);resolve();});});}}
 function native(action,args=[]){const r=spawnSync('pwsh',['-NoLogo','-NoProfile','-File',input,'-OwnerPid',String(child.pid),'-Action',action,...args],{env,encoding:'utf8',timeout:25000});
  if(r.stdout)process.stdout.write(r.stdout);if(r.stderr)process.stderr.write(r.stderr);if(r.error||r.status!==0)throw Error('Pulse physical input failed: '+action);}
@@ -44,7 +45,7 @@ function native(action,args=[]){const r=spawnSync('pwsh',['-NoLogo','-NoProfile'
    // accepted the click and requested confirmation; an earlier failure gets
    // an exact bounded diagnostic instead of a misleading UIA timeout.
    const offset=lines.indexOf(line);
-   const nativeResult=await find(row=>lines.lastIndexOf(row)>offset&&((row.startsWith('DKDS_PULSE_NATIVE ')&&/dialog-requested$|check-current$|--error$/.test(row))||row==='DKDS_PULSE_DOM '+stage+':ui-failed'||row==='DKDS_PULSE_DOM '+stage+':ui-current'),Date.now()+15000);
+   const nativeResult=await find(row=>lines.lastIndexOf(row)>offset&&((row.startsWith('DKDS_PULSE_NATIVE ')&&/dialog-requested$|check-current$|--error$/.test(row))||row==='DKDS_PULSE_DOM '+stage+':ui-failed'||row==='DKDS_PULSE_DOM '+stage+':ui-current'),Date.now()+(realFeed?90000:15000));
    assert.equal(nativeResult,'DKDS_PULSE_NATIVE dialog-requested','Native signed route did not request confirmation');
    native(stage==='bad'?'CancelShare':'ConfirmShare');
   }

@@ -84,3 +84,11 @@ test('native uses fixed raw branch, no redirects, and protected workflow does no
  assert.doesNotMatch(flow,/DKDS_TAURI_UPDATER_PRIVATE_KEY|DKTS_TAURI_UPDATER_PRIVATE_KEY|deploy-pages/);
  assert.match(fs.readFileSync(path.join(root,'src-tauri/signed-pulse-trust.json'),'utf8'),/"publicKey":null/);
 });
+test('hosted real feed witness uses actual native HTTPS and independently binds real waveform behavior',()=>{
+ const read=p=>fs.readFileSync(path.join(root,p),'utf8');
+ const native=read('src-tauri/src/signed_bundled_tool.rs'),driver=read('scripts/prove-tauri-real-pulse-feed.cjs'),smoke=read('scripts/smoke-tauri-signed-bundled-pulse.js');
+ assert.match(native,/let real=std::env::var\("DKDS_SIGNED_PULSE_PUBLIC_FEED"\)[\s\S]*key!=reviewed[\s\S]*verify\(&record,&key,&baseline\)\?[\s\S]*fixture_record:\(product&&!real\)/);
+ assert.match(driver,/redirect:'error'[\s\S]*dist\.unsignedFiles\(request,baseline,archive\)[\s\S]*DKDS_SIGNED_PULSE_PUBLIC_FEED:'1'/);
+ assert.match(driver,/channel-context-ready/);assert.match(driver,/doesNotMatch\(run\.stdout,\/DKDS_PULSE_NATIVE fixture-context-ready/);
+ assert.match(smoke,/oldWave\.time\.length!==241[\s\S]*legacySegments=JSON\.stringify[\s\S]*newWave\.time\.length!==181[\s\S]*!sameSegments/);
+});

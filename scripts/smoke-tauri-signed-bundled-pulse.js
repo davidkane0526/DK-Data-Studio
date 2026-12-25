@@ -31,6 +31,18 @@ try{
   if(bridge.hasSessions())throw Error('Product proof must begin unopened');
   await wait('ordinary manager UI',()=>window.DKDSPluginManagerUI&&window.DKDSTauriPluginStageHost?.signedPulse?.productAvailable===true);
   const beforeActivity=window.DKDSPlugins.activities.active();
+  let realDomain=null,legacySegments=null,proofScope=null;
+  const cycleParams={voltageMax:4,voltageStep:.5,voltageRead:0,pulseTime:.05,readTime:.05,timeShift:0,cycle:3,ratio:1};
+  if(pending.realFeed){
+   // A disposable synthetic old fragment must survive exact native owner
+   // adoption. This invokes only the normal local waveform domain, no
+   // hardware, task extraction or measurement artifact mutation.
+   proofScope=window.DKDSServices.createScope('hosted.pulse.feed-proof',{dependencies:[id]});
+   realDomain=proofScope.domain.connect(id+'/live');
+   const oldWave=await realDomain.invoke('generate',{channel:'Vd',parameters:cycleParams});
+   if(oldWave.time.length!==241||oldWave.time.at(-1)!==12.05||!await realDomain.invoke('addSegment',{channel:'Vd'}))throw Error('Released baseline waveform contract changed');
+   legacySegments=JSON.stringify(window.DKDSPlugins.project.serialize({}, {onlyPlugin:id,strict:true})[id].channels.Vd.segments);
+  }
   window.DKDSPluginManagerUI.open();
   // Ordinary search narrows the visible manager before the physical update
   // witness. No update/confirmation action is invoked by the fixture.
@@ -104,7 +116,13 @@ try{
   const final=await invoke('activity_signed_bundled_startup',{request:{operation:'list'}});
   const saved=await call('data.artifacts.get',{id:rowId});
   if(final.digest!==pending.packageDigest||final.trialIds.length||window.DKDSPlugins.activities.active()!==beforeActivity||JSON.stringify(saved?.columns?.find(c=>c.id==='I')?.values)!=='[1,3,5]')throw Error('Automatic product update changed selected project or protected row');
-  await invoke('top_fixture_report',{passed:true,message:'PASS real Pulse manager Check, native Cancel and Update, automatic hidden owner, durable signed selection and transient retirement.'});
+  if(pending.realFeed){
+   const newWave=await realDomain.invoke('generate',{channel:'Vd',parameters:cycleParams});
+   const sameSegments=JSON.stringify(window.DKDSPlugins.project.serialize({}, {onlyPlugin:id,strict:true})[id].channels.Vd.segments)===legacySegments;
+   if(newWave.time.length!==181||newWave.voltage.length!==181||newWave.time.at(-1)!==9.05||!sameSegments)throw Error('Real signed Pulse cycle fix or exact saved segment preservation failed');
+   proofScope.dispose();
+   await invoke('top_fixture_report',{passed:true,message:'PASS real Pulse manager Check, native Cancel and Update, automatic hidden owner, actual public signed 1.9.34 fixed cycle waveform and unchanged saved synthetic old segment.'});
+  }else await invoke('top_fixture_report',{passed:true,message:'PASS real Pulse manager Check, native Cancel and Update, automatic hidden owner, durable signed selection and transient retirement.'});
   return;
  }
  if(await window.DKDSPlugins.activities.set(activity)!=='window')throw Error('real old Pulse dedicated window did not open');

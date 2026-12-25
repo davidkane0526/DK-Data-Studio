@@ -1,6 +1,7 @@
 'use strict';
 // Separate signed bundled Pulse proof; disposable hosted keys only.
-// No app/plugin publication, user files, device operation or public endpoint.
+// No app/plugin publication, user files or device operation. Optional hosted
+// real-feed rehearsal consumes only the immutable already-published public lane.
 const fs=require('node:fs'),path=require('node:path'),{spawnSync}=require('node:child_process'),assert=require('node:assert/strict'),{createHash}=require('node:crypto');
 if(process.platform!=='win32'||process.env.GITHUB_ACTIONS!=='true'||process.env.RUNNER_ENVIRONMENT!=='github-hosted'||!process.env.RUNNER_TEMP)throw Error('Disposable hosted Windows proof only');
 const root=path.resolve(__dirname,'..'),dir=fs.mkdtempSync(path.join(process.env.RUNNER_TEMP,'dkds-signed-bundled-pulse-'));
@@ -87,9 +88,15 @@ try{
   }
   console.log('PASS hosted actual signed Pulse first and repeated isolated candidates, main factory and durable restart.');
   const product=path.join(dir,'product');fs.mkdirSync(product);fs.copyFileSync(path.join(dir,'fixture.json'),path.join(product,'fixture.json'));
+  let publicFeedFailure=false;
+  if(process.env.DKDS_BUNDLED_REAL_FEED==='1'){
+   const real=spawnSync(process.execPath,['scripts/prove-tauri-real-pulse-feed.cjs',app],{cwd:root,encoding:'utf8',timeout:360000});
+   if(real.stdout)process.stdout.write(real.stdout);if(real.stderr)process.stderr.write(real.stderr);
+   publicFeedFailure=!!real.error||real.status!==0;
+  }
   const checked=spawnSync(process.execPath,['scripts/prove-tauri-signed-pulse-product.cjs',app,product,first.manifest.version,sha(first.bytes)],{cwd:root,encoding:'utf8',timeout:240000});
   if(checked.stdout)process.stdout.write(checked.stdout);if(checked.stderr)process.stderr.write(checked.stderr);
-  if(checked.error||checked.status!==0)throw Error('Hosted signed Pulse product approval proof failed');
+  if(checked.error||checked.status!==0||publicFeedFailure)throw Error('Hosted signed Pulse product approval proof failed');
  }
 }finally{
  // Restore before cleanup even on a failed candidate/restart or Cargo build.
