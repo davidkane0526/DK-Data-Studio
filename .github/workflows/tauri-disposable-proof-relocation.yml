@@ -1,0 +1,114 @@
+name: DKDS disposable proof relocation
+on:
+  push:
+    branches: [feat/tauri-disposable-proof-relocation]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  paths-and-signature-preflight:
+    if: github.repository == 'davidkane0526/DK-Data-Studio' && github.ref == 'refs/heads/feat/tauri-disposable-proof-relocation'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Exercise relocated follower staging, consent and real project route source contracts
+        run: node --test tests/tauri-project-follower-main-seam.test.cjs tests/tauri-project-follower-browser-diagnostics.test.cjs tests/tauri-lan-proof-confirm.test.cjs scripts/test-tauri-project-follower-pair-ready.cjs
+      - name: Execute unchanged pinned startup signature tests from the relocated directory
+        run: python3 -B -m unittest discover -s tests/fixtures/benchmarks/windows-stable-startup -p 'test_signature_preflight.py'
+  follower:
+    if: github.repository == 'davidkane0526/DK-Data-Studio' && github.ref == 'refs/heads/feat/tauri-disposable-proof-relocation'
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Stage synthetic current project and build actual production native host
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          if ($env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or !$IsWindows) { throw 'Disposable Windows runner only.' }
+          if (Test-Path -LiteralPath 'C:\S4200') { throw 'No KULT or instrument tooling in this proof.' }
+          foreach ($known in @([Environment]::GetFolderPath('ApplicationData'),[Environment]::GetFolderPath('LocalApplicationData'))) {
+            if (!$known -or ![IO.Path]::IsPathFullyQualified($known) -or (Test-Path -LiteralPath (Join-Path $known 'com.dk.datastudio.lanfollowerproof'))) {
+              throw 'Native fixture folder is not disposable.'
+            }
+          }
+          $root = Join-Path $env:RUNNER_TEMP ('dkds-follower-proof-'+[Guid]::NewGuid().ToString('N'))
+          New-Item -ItemType Directory -Path $root | Out-Null
+          npm install --ignore-scripts --no-package-lock --no-audit --no-fund
+          node tests/test-tauri-lan-follower-live-workspace.js
+          node scripts/prepare-tauri-desktop.cjs
+          $overlay = Join-Path $root 'overlay.json'
+          node tests/fixtures/native-proofs/stage-tauri-project-follower-proof.cjs $overlay
+          $env:TAURI_CONFIG = Get-Content -LiteralPath $overlay -Raw
+          rustup toolchain install stable --profile minimal
+          cargo +stable build --locked --release --manifest-path src-tauri/Cargo.toml --features custom-protocol,experimental-top,native-project-sharing --target-dir (Join-Path $root 'target')
+          node tests/fixtures/native-proofs/prove-tauri-project-follower.cjs (Join-Path $root 'target/release/dkds-tauri-desktop.exe')
+  checkpoint:
+    if: github.repository == 'davidkane0526/DK-Data-Studio' && github.ref == 'refs/heads/feat/tauri-disposable-proof-relocation'
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Build a disposable production-owner host and prove non-final checkpoints
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          if (!$IsWindows -or $env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted') { throw 'Disposable Windows runner only.' }
+          if (Test-Path -LiteralPath 'C:\S4200') { throw 'No KULT or instrument tooling in this proof.' }
+          foreach ($known in @([Environment]::GetFolderPath('ApplicationData'),[Environment]::GetFolderPath('LocalApplicationData'))) {
+            if (!$known -or ![IO.Path]::IsPathFullyQualified($known) -or (Test-Path -LiteralPath (Join-Path $known 'com.dk.datastudio.topcheckpointproof'))) { throw 'Pre-existing proof profile.' }
+          }
+          $root = Join-Path $env:RUNNER_TEMP ('dkds-top-checkpoint-build-'+[Guid]::NewGuid().ToString('N'))
+          New-Item -ItemType Directory -Path $root | Out-Null
+          npm install --ignore-scripts --no-package-lock --no-audit --no-fund
+          node --test tests/tauri-activity-host.test.cjs
+          $env:DKDS_TAURI_TOP_PREVIEW = '1'
+          node scripts/prepare-tauri-desktop.cjs
+          $overlay = Join-Path $root 'overlay.json'
+          node tests/fixtures/native-proofs/stage-tauri-top-checkpoint-proof.cjs $overlay
+          $env:TAURI_CONFIG = Get-Content -LiteralPath $overlay -Raw
+          rustup toolchain install stable --profile minimal
+          cargo +stable build --locked --release --manifest-path src-tauri/Cargo.toml --features custom-protocol,experimental-top,native-project-sharing --target-dir (Join-Path $root 'target')
+          node tests/fixtures/native-proofs/prove-tauri-top-checkpoint.cjs (Join-Path $root 'target/release/dkds-tauri-desktop.exe')
+  paired-product:
+    if: github.repository == 'davidkane0526/DK-Data-Studio' && github.ref == 'refs/heads/feat/tauri-disposable-proof-relocation'
+    runs-on: windows-latest
+    timeout-minutes: 25
+    env:
+      DKDS_TAURI_TOP_PREVIEW: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Build non-distributable fixture and exercise actual native paired product
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          node --test tests/tauri-paired-peer-ui.test.cjs tests/mcp-paired-peer-settings.test.cjs
+          npm install --ignore-scripts --no-package-lock --no-audit --no-fund
+          node scripts/prepare-tauri-desktop.cjs
+          rustup toolchain install stable --profile minimal
+          cargo +stable build --locked --release --manifest-path src-tauri/Cargo.toml --features custom-protocol,top-ci,paired-peer
+          ./tests/fixtures/native-proofs/prove-tauri-native-paired-product.ps1
