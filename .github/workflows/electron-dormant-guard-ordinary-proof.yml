@@ -1,0 +1,67 @@
+name: DKDS Electron dormant acquisition guard ordinary proof (unpublished)
+on:
+  push:
+    branches: [feat/electron-dormant-guard-ordinary-proof]
+permissions:
+  contents: read
+jobs:
+  framework:
+    if: github.repository == 'davidkane0526/DK-Data-Studio' && github.ref == 'refs/heads/feat/electron-dormant-guard-ordinary-proof' && github.event_name == 'push'
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify exact proof source and run ordinary framework checks
+        shell: pwsh
+        env:
+          DKDS_TESTS_COLLECT_FAILURES: '1'
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          if (!$IsWindows -or $env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted') { throw 'Hosted fixture only.' }
+          if ((& git rev-parse HEAD).Trim() -cne $env:GITHUB_SHA -or (Test-Path -LiteralPath 'C:\S4200')) { throw 'Exact source/no instrument fixture required.' }
+          foreach ($name in @('WINDOWS_SIGNING_PFX','WINDOWS_SIGNING_PASSWORD','CSC_LINK','CSC_KEY_PASSWORD','WIN_CSC_LINK','WIN_CSC_KEY_PASSWORD','CSC_KEY_LINK')) {
+            if ([Environment]::GetEnvironmentVariable($name)) { throw 'No signing credentials in proof.' }
+          }
+          node tools/updates/resolve-build-identity.cjs
+          if (-not (git show-ref --verify --quiet refs/heads/main)) { git branch main origin/main }
+          npm install --no-audit --no-fund
+          node tests/test-mobile-tcp-gateway.js
+          npm run runtime:build
+          npm run plugin:index
+          node tests/test-plugin-package.js
+          node tests/test-mobile-plugin-package.js
+          node --test tests/test-dormant-acquisition-guard.js tests/test-generated-plugin-native-approval.js tests/test-electron-confirm-owner.js tests/test-plugin-activation-rollback.js tests/test-electron-lan-update-owner.js tests/confirm-window.test.cjs tests/electron-paired-project-native-bindings.test.cjs tests/electron-paired-project-parent-channel.test.cjs tests/paired-helper-lifecycle.test.cjs tests/paired-helper-package-seal.test.cjs
+          node tests/test-workflow-project-lifetime.js
+          npm run check
+      - name: Ordinary unsigned Windows distribution
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          npm run dist
+          if (!(Test-Path -LiteralPath 'dist/win-unpacked/resources/app.asar' -PathType Leaf)) { throw 'Ordinary app.asar missing.' }
+  regression:
+    if: github.repository == 'davidkane0526/DK-Data-Studio' && github.ref == 'refs/heads/feat/electron-dormant-guard-ordinary-proof' && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Actual ordinary test registry and mobile suite
+        env:
+          DKDS_TESTS_COLLECT_FAILURES: '1'
+        run: |
+          npm install --ignore-scripts --no-package-lock --no-audit --no-fund
+          npm test
+          npm run mobile:test
