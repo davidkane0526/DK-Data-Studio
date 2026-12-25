@@ -1,0 +1,87 @@
+name: Shared native Electron product family proof (unsigned/unpublished)
+on:
+  push:
+    branches: [feat/electron-shared-native-brand-proof]
+permissions:
+  contents: read
+jobs:
+  windows:
+    if: ${{ github.repository == 'davidkane0526/DK-Data-Studio' && github.ref == 'refs/heads/feat/electron-shared-native-brand-proof' && contains(github.event.head_commit.message, '[electron-shared-native-brand-proof]') }}
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Exact shared two-brand source, full canonical gates and production parser
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $PSNativeCommandUseErrorActionPreference=$true
+          if (!$IsWindows -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:GITHUB_ACTIONS -cne 'true') { throw 'Hosted Windows only.' }
+          if ((git rev-parse 'HEAD^').Trim() -cne '1e441edf70d383e09e7f0709d0151f60b78ccc01' -or (git rev-parse 'HEAD^^{tree}').Trim() -cne 'd11a2035f916cf2817e265e21a6714bac679d1ff'){throw 'Exact shared product source required.'}
+          foreach ($name in @('WINDOWS_SIGNING_PFX','WINDOWS_SIGNING_PASSWORD','CSC_LINK','CSC_KEY_PASSWORD','WIN_CSC_LINK','WIN_CSC_KEY_PASSWORD','CSC_KEY_LINK')) {if([Environment]::GetEnvironmentVariable($name)){throw 'No signing credentials in proof.'}}
+          git checkout --detach 1e441edf70d383e09e7f0709d0151f60b78ccc01
+          $env:GITHUB_SHA='1e441edf70d383e09e7f0709d0151f60b78ccc01'
+          npm.cmd install --no-audit --no-fund --no-package-lock
+          npm.cmd run check
+          $tokens=$null;$errors=$null
+          [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD 'tools/windows/test-paired-native-owner.ps1'),[ref]$tokens,[ref]$errors)|Out-Null
+          if($errors.Count){$errors|ForEach-Object{Write-Host $_.Message};throw 'Hosted product owner test parser failed.'}
+          $yamlRoot=Join-Path $env:RUNNER_TEMP 'dkds-shared-brand-yaml'
+          npm.cmd install --prefix $yamlRoot --no-save --no-package-lock --no-audit --no-fund js-yaml@4.1.0
+          $env:DKDS_YAML_MODULE=Join-Path $yamlRoot 'node_modules/js-yaml'
+          node -e "const fs=require('node:fs'),a=require('node:assert/strict'),y=require(process.env.DKDS_YAML_MODULE),j=y.load(fs.readFileSync('.github/workflows/build-windows.yml','utf8')).jobs;const pre=j['paired-native-build'].steps.find(s=>s.name==='Exact unsigned normal app and native helper build (no signing credentials)');a(pre.run.includes('DKDS_ELECTRON_PRODUCT_FAMILY'));a(pre.run.includes('paired-native-product.js'));a(pre.run.includes('productFamily -cne'));a.equal(j['paired-native-build'].permissions.contents,'read');a.equal(j['sign-paired-native'].permissions.contents,'read');a.deepEqual(j['build-windows'].needs,['paired-native-build','sign-paired-native']);const sec=Object.values(j).flatMap(x=>x.steps).filter(s=>s.env&&Object.hasOwn(s.env,'WINDOWS_SIGNING_PFX'));a.equal(sec.length,2);const main=j['build-windows'].steps,rep=main.find(s=>s.name==='Verify and repack exact sealed production distribution');a(rep.run.includes('verifyEmbeddedSeal'));a(rep.run.includes('test-paired-native-owner.ps1'));a(main.findIndex(s=>s.name==='Refresh final signed Setup LAN feed metadata and blockmap')>main.findIndex(s=>s.name==='Sign Windows packages with the pinned certificate'));console.log('PASS shared schema2 product identity, existing signer, real owner smoke and final signed feed topology.');"
+      - name: Actual ordinary unsigned DKDS package and shared native c584 seal
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $PSNativeCommandUseErrorActionPreference=$true
+          npm.cmd run runtime:build
+          npm.cmd run styles:build
+          npm.cmd run brand:assets
+          npm.cmd run sdk:authoring
+          node scripts/generate-plugin-index.js
+          node scripts/validate-plugins.js
+          node scripts/prepare-build.js --windows-unpacked
+          node tools/windows/prepare-paired-helper-package.js seal
+          $seal=Get-Content -Raw 'dist/paired-helper-seal.json'|ConvertFrom-Json
+          if($seal.schema -ne 2 -or $seal.productFamily -cne 'dkds' -or $seal.appId -cne 'com.dk.datastudio' -or $seal.parentExe -cne 'DK Data Studio.exe'){throw 'Exact ordinary DKDS seal missing.'}
+          $root=Join-Path $env:RUNNER_TEMP ('dkds-shared-native-'+[Guid]::NewGuid().ToString('N'))
+          New-Item -ItemType Directory -Path $root |Out-Null
+          npm.cmd install --prefix (Join-Path $root 'asar') --no-save --no-package-lock --no-audit --no-fund @electron/asar@3.4.1
+          $env:DKDS_PROOF_ASAR_MODULE=Join-Path $root 'asar/node_modules/@electron/asar'
+          node -e "const fs=require('node:fs'),path=require('node:path'),a=require(process.env.DKDS_PROOF_ASAR_MODULE),archive='dist/win-unpacked/resources/app.asar';const names=new Set(a.listPackage(archive).map(n=>String(n).split(path.sep).join('/').replace(/^[/]+/,'')));for(const p of ['desktop/main-modules/paired-native-signature.ps1','desktop/main-modules/paired-native-signature.js','desktop/main-modules/windows-publisher-pin.js','desktop/main-modules/paired-native-launcher.js','desktop/main-modules/paired-native-product.js','src/core/host/product-profile.js','desktop/preload.js','build-info.json']){if(!names.has(p)||!Buffer.from(a.extractFile(archive,path.join(...p.split('/')))).equals(fs.readFileSync(p)))throw Error('Exact ordinary product ASAR source mismatch: '+p);}console.log('PASS actual shared profile and owner scripts included in ordinary package');"
+          $pin=Get-Content -Raw 'tools/windows/paired-native-source-pin.json'|ConvertFrom-Json
+          if($pin.commit -cne 'c584467bb6dc54cacb20d51c5a70481ab7f90366' -or $pin.tree -cne 'a044c331fe314f48fb5186a2640d72f1f0ee0791'){throw 'Exact shared native source pin required.'}
+          $env:DKDS_ELECTRON_PRODUCT_FAMILY=$seal.productFamily
+          $env:DKDS_ELECTRON_PACKAGE_VERSION=$seal.productVersion
+          $env:DKDS_ELECTRON_PARENT_SHA256=$seal.parentSha256
+          $env:DKDS_ELECTRON_ASAR_SHA256=$seal.asarSha256
+          $env:CARGO_TARGET_DIR=Join-Path $root 'target'
+          $native=Join-Path $root 'native'
+          git fetch --no-tags origin $pin.commit
+          git worktree add --detach $native $pin.commit
+          Push-Location $native
+          try{
+            if((git rev-parse HEAD).Trim() -cne $pin.commit -or (git rev-parse 'HEAD^{tree}').Trim() -cne $pin.tree -or (git rev-parse HEAD:paired-project-core/Cargo.lock).Trim() -cne $pin.standaloneCargoLockBlob -or (git rev-parse HEAD:src-tauri/Cargo.lock).Trim() -cne $pin.coreCargoLockBlob){throw 'Exact native source drift.'}
+            cargo +stable build --locked --release --manifest-path paired-project-core/Cargo.toml --features electron-native-host --bin dkds-paired-project-host
+            git diff --exit-code -- paired-project-core/Cargo.lock src-tauri/Cargo.lock
+          }finally{Pop-Location}
+          $helperDir='dist/paired-helper-build'
+          New-Item -ItemType Directory -Path $helperDir |Out-Null
+          Copy-Item -LiteralPath (Join-Path $root 'target/release/dkds-paired-project-host.exe') -Destination (Join-Path $helperDir 'dkds-paired-project-host.exe')
+          node -e "const fs=require('node:fs'),path=require('node:path'),p=require('./tools/windows/prepare-paired-helper-package'),seal=JSON.parse(fs.readFileSync('dist/paired-helper-seal.json')),unpacked='dist/win-unpacked',src='dist/paired-helper-build/dkds-paired-project-host.exe',helperSha256=p.hashFile(src),record={schema:1,seal,helperSha256};p.copyHelperBytes(unpacked,seal,src,helperSha256);p.verifyEmbeddedSeal(unpacked,record);console.log('PASS actual ordinary schema2 native seal through shared fixed package helper path');const helper=p.verifyStage(unpacked,record);require('./desktop/main-modules/paired-native-signature').verifyPinnedSignature(helper).then(()=>{throw Error('Unsigned helper unexpectedly accepted')},()=>console.log('PASS unsigned native helper denied')).catch(e=>{console.error(e.message);process.exitCode=1;});"
+      - name: Actual derived product profile on a separate synthetic package stage
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $PSNativeCommandUseErrorActionPreference=$true
+          # The already-shipped DKTS .139 retains its full instrument plugin proof.
+          # This disposable fixture verifies the common package API with the exact
+          # generated DKTS product profile, not a new release or new trust.
+          node -e "const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),a=require('node:assert/strict'),sdk=require('./tools/product-profile'),p=require('./tools/windows/prepare-paired-helper-package'),family=require('./desktop/main-modules/paired-native-product'),root=fs.mkdtempSync(path.join(os.tmpdir(),'shared-dkts-family-'));try{fs.mkdirSync(path.join(root,'src/core/host'),{recursive:true});const file=path.join(root,'src/core/host/product-profile.js');sdk.stage(root,{schema:1,name:'DK Test Studio',appId:'studio.dk.test'});const profile=require(file),pkg={productName:'DK Test Studio',build:{appId:'studio.dk.test',productName:'DK Test Studio',win:{executableName:'DK Test Studio'}}};a.equal(family.forPackage(pkg,profile).family,'dkts');const unpacked=path.join(root,'win-unpacked'),resources=path.join(unpacked,'resources');fs.mkdirSync(resources,{recursive:true});fs.writeFileSync(path.join(unpacked,'DK Test Studio.exe'),'synthetic parent');fs.writeFileSync(path.join(resources,'app.asar'),'synthetic archive');const seal=p.makeSeal(unpacked,'0.3.140',profile);a.equal(seal.productFamily,'dkts');a.equal(seal.appId,'studio.dk.test');a(p.verifyParent(unpacked,seal,profile));a.throws(()=>p.verifyParent(unpacked,seal));console.log('PASS existing data-only product profile SDK uses shared DKTS package seal without identity source rewrite.');}finally{fs.rmSync(root,{recursive:true,force:true});}"
