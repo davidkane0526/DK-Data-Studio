@@ -33,7 +33,6 @@ jobs:
     timeout-minutes: 35
     env:
       DKDS_TAURI_TOP_PREVIEW: '1'
-      DKDS_TOP_FOCUS_RUNNER: ${{ runner.environment }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -53,6 +52,8 @@ jobs:
           cargo +stable build --locked --release --manifest-path src-tauri/Cargo.toml --features custom-protocol,top-ci
           if ($LASTEXITCODE -ne 0) { throw 'Hosted TOP compile failed.' }
       - name: Execute unchanged native WebView2 TOP proof
+        env:
+          DKDS_TOP_FOCUS_RUNNER: ${{ runner.environment }}
         run: node scripts/smoke-tauri-top-windows.cjs
   hosted-includes:
     if: github.repository == 'davidkane0526/DK-Data-Studio' && github.ref == 'refs/heads/feat/tauri-native-renderer-relocation-proof'
