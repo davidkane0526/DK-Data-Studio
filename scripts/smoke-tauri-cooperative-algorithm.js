@@ -1,0 +1,62 @@
+// Compiled only into top-ci. All package selection and approval remains native.
+(async()=>{
+  'use strict';
+  const id='com.example.cooperative-algorithm-provider';
+  const invoke=(command,args)=>window.__TAURI__.core.invoke(command,args);
+  const manager=()=>window.DKDSPlugins?.manager;
+  const state=()=>manager()?.get(id);
+  const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+  async function wait(label,fn,timeout=45000){
+    const end=Date.now()+timeout;
+    while(Date.now()<end){const value=await fn();if(value)return value;await sleep(100);}
+    throw Error(label+' timed out');
+  }
+  const native=async()=> (await invoke('plugin_zip_list')).packages.find(row=>row.manifest.id===id);
+  async function select(stage){
+    const selector=stage==='retry'?'[data-plugin-id="com.example.cooperative-algorithm-provider"] .plugin-reload-btn':'#pluginManagerInstallBtn';
+    let trusted=false;
+    const listener=event=>{if(event.target?.closest?.(selector)&&event.isTrusted)trusted=true;};
+    document.addEventListener('click',listener,true);
+    const location=await wait('visible manager action',()=>{
+      const button=document.querySelector(selector);if(!button)return null;
+      if(stage==='retry')button.scrollIntoView({block:'center'});
+      const r=button.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2;
+      if(button.disabled||r.width<20||r.height<10||!button.contains(document.elementFromPoint(x,y)))return null;
+      return {stage,x,y,width:innerWidth,height:innerHeight,scale:devicePixelRatio};
+    });
+    await invoke('top_fixture_report',{passed:false,message:JSON.stringify(location),focusRole:'hot-update-click'});
+    await wait('trusted native mouse click '+stage,()=>trusted);document.removeEventListener('click',listener,true);
+  }
+  try{
+    await wait('core manager',()=>document.readyState==='complete'&&window.DKDSTauriPluginStageHost&&window.DKDSPluginManagerUI&&manager()?.list?.().length);
+    if(state()||await native())throw Error('fresh isolated algorithm fixture required');
+    window.DKDSPluginManagerUI.open();
+    await select('old');
+    await wait('original active algorithm',()=>state()?.version==='1.0.0'&&state().active&&state().enabled===true);
+    const old=await native(),R=window.DKDSScientificAlgorithms,C=window.DKDSCapabilities;
+    const ref=version=>({category:'example-transform',id:'example.cooperative-scale-y',version});
+    const cap=version=>'analysis.algorithm:example-transform:example.cooperative-scale-y@'+version;
+    const source=Object.freeze([2,3]),originalSource=JSON.stringify(source);
+    const result=Object.freeze({rows:R.run(ref('1.0.0'),source),provenance:R.provenance(ref('1.0.0'))});
+    const saved=JSON.stringify(result),stale=C.localProxy(cap('1.0.0'));
+    if(JSON.stringify(result.rows)!=='[4,6]'||old?.manifest.version!=='1.0.0'||!old.scriptBase||!stale)throw Error('old algorithm not active');
+    await select('bad');
+    await wait('failed candidate rollback',()=>state()?.version==='1.0.0'&&state()?.hotUpdateState==='rollback'&&state()?.active===true);
+    const reverted=await native();
+    if(reverted.scriptBase!==old.scriptBase||JSON.stringify(R.run(ref('1.0.0'),source))!=='[4,6]'||window.__dkdsAlgorithmRawLoads!==2)throw Error('rollback failed or replayed old raw script');
+    const inflight=R.run(ref('1.0.0'),{rows:source});
+    await select('good');
+    await wait('busy exact owner defers update',()=>state()?.version==='1.0.0'&&state()?.active===true&&state()?.hotUpdateState==='deferred-active');
+    if((await native()).scriptBase!==old.scriptBase||window.__dkdsAlgorithmRawLoads!==2)throw Error('busy provider was replaced');
+    window.__dkdsAlgorithmProofResolve();
+    if(JSON.stringify(await inflight)!=='[4,6]')throw Error('busy old computation changed');
+    await select('retry');
+    await wait('new active algorithm',()=>state()?.version==='1.2.0'&&state()?.active===true&&!state()?.pendingVersion);
+    const updated=await native(),value=await C.invoke(cap('1.2.0'),'run',source);
+    if(updated?.manifest.version!=='1.2.0'||updated.scriptBase===old.scriptBase||JSON.stringify(value)!=='[6,9]'||JSON.stringify(R.run(ref('1.2.0'),source))!=='[6,9]'||
+       R.diagnose(ref('1.0.0')).status!=='missing-version'||R.list({owner:id}).length!==1||C.list({owner:id}).length!==1||window.__dkdsAlgorithmRawLoads!==3)throw Error('new exact algorithm version not active');
+    let refused=false;try{stale.run(source);}catch{refused=true;}
+    if(!refused||JSON.stringify(source)!==originalSource||JSON.stringify(result)!==saved)throw Error('stale callback allowed or original result changed');
+    await invoke('top_fixture_report',{passed:true,message:'PASS native cooperative algorithm hot update: real SDK ZIP chooser approvals, busy provider deferred then one trusted retry, failed activation rollback without raw replay, new exact registry/RPC method and stale proxy denied, old result/provenance and input unchanged.'});
+  }catch(error){await invoke('top_fixture_report',{passed:false,message:'Native cooperative algorithm hot proof: '+(error?.message||error)});}
+})();

@@ -684,7 +684,7 @@ fn main() {
                 }
                 if phase=="native-extension-hot-proof" {
                     if webview.label()=="main" {
-                        webview.eval(include_str!("../../scripts/smoke-tauri-plugin-hot-fixture.js"))
+                        webview.eval(if std::env::var("DKDS_COOPERATIVE_ALGORITHM_PROOF").as_deref()==Ok("1"){include_str!("../../scripts/smoke-tauri-cooperative-algorithm.js")}else{include_str!("../../scripts/smoke-tauri-plugin-hot-fixture.js")})
                             .expect("launch isolated native extension hot update fixture");
                     }
                     return;
