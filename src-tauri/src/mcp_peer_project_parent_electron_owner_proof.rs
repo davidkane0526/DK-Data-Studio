@@ -229,11 +229,13 @@ mod electron_owner_process_tests{
         writer.write_all(&bytes).ok()?;writer.flush().ok()
     }
     fn read_blocking<R:Read,T:for<'de> Deserialize<'de>>(reader:&mut R,cap:usize)->Option<T>{
-        let mut header=[0;4];reader.read_exact(&mut header).ok()?;
+        let mut header=[0;4];
+        if let Err(e)=reader.read_exact(&mut header){eprintln!("DKDS_ELECTRON_CONTROL_FRAME_DENY=header-read:{:?}",e.kind());return None}
         let size=u32::from_be_bytes(header) as usize;
-        if size==0||size>cap{return None}
-        let mut bytes=vec![0;size];reader.read_exact(&mut bytes).ok()?;
-        serde_json::from_slice(&bytes).ok()
+        if size==0||size>cap{eprintln!("DKDS_ELECTRON_CONTROL_FRAME_DENY=length");return None}
+        let mut bytes=vec![0;size];
+        if let Err(e)=reader.read_exact(&mut bytes){eprintln!("DKDS_ELECTRON_CONTROL_FRAME_DENY=body-read:{:?}",e.kind());return None}
+        match serde_json::from_slice(&bytes){Ok(value)=>Some(value),Err(_)=>{eprintln!("DKDS_ELECTRON_CONTROL_FRAME_DENY=json-shape");None}}
     }
     fn ordinary_script_arg(canonical:&Path)->Option<PathBuf>{
         let raw=canonical.to_str()?;
@@ -324,7 +326,17 @@ mod electron_owner_process_tests{
             assert_eq!(commands.recv_timeout(Duration::from_secs(15)).unwrap(),"finish");
             write_blocking(&mut writer,&serde_json::json!({"kind":"finish"}),HANDSHAKE_CAP).unwrap();
         });
-        let hello=timeout(Duration::from_secs(75),hello).await.unwrap().unwrap().expect("Actual Electron-owned helper Hello");
+        let hello=match timeout(Duration::from_secs(75),hello).await{
+            Ok(Ok(Some(value)))=>value,
+            _=>{
+                match process.0.try_wait(){
+                    Ok(Some(status))=>eprintln!("DKDS_ELECTRON_CONTROL_CHILD_EXIT={:?}",status.code()),
+                    Ok(None)=>eprintln!("DKDS_ELECTRON_CONTROL_CHILD_STILL_ALIVE"),
+                    Err(e)=>eprintln!("DKDS_ELECTRON_CONTROL_CHILD_QUERY={:?}",e.kind()),
+                }
+                panic!("Actual Electron-owned helper Hello not received");
+            }
+        };
         assert_eq!(hello.nonce,nonce);assert_eq!(hello.parent_pid,pid);assert_eq!(hello.parent_created,created);
         assert_ne!(hello.child_pid,pid);assert_ne!(hello.child_pid,0);
         let addr:SocketAddrV4=hello.address.parse().unwrap();assert_eq!(*addr.ip(),Ipv4Addr::LOCALHOST);assert_ne!(addr.port(),0);
