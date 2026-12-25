@@ -461,7 +461,7 @@ app.whenReady().then(async () => {
     pendingPluginInstalls.delete(key);const manifest=pending.pkg.manifest;
     try{
       const plan=pluginInstallPlan(pending.pkg);
-      if(plan.installationKind==='external'&&plan.previousPackage&&pluginHotModule.ordinary(plan.previousPackage.manifest)&&pluginHotModule.ordinary(plan.manifest)){
+      if(plan.installationKind==='external'&&plan.previousPackage&&pluginHotModule.requestsStage(plan.previousPackage.manifest,plan.manifest)){
         const owner=identifyPluginDocument(event);
         if(!owner||owner.owner!==pending.hotOwner?.owner||owner.document!==pending.hotOwner?.document)throw Error('Plugin selection document changed.');
         const staged=pluginHotRuntime.stage(event,plan,pending);

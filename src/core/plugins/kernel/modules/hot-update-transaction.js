@@ -1,7 +1,6 @@
 'use strict';
-// Staged native package selection is not runtime publication. This first
-// tranche intentionally does not unload active or window-owning plugins.
-function create({inspect,eligible,lock,begin,finish,published,remove,load,changed}){
+// Staged native package selection is not runtime publication. Active cooperative owners require a verified lease and rollback callback.
+function create({inspect,eligible,eligibleCandidate,lock,begin,finish,published,remove,load,restore,changed}){
   const pending=new Map(),running=new Set();
   const notify=id=>{try{changed(id);}catch(error){console.error('[DKDS hot update state notification]',error);}};
   function stage(id,version){
@@ -27,9 +26,9 @@ function create({inspect,eligible,lock,begin,finish,published,remove,load,change
       ticket=trial?.ticket;
       if(!ticket)throw Error('未获得原生更新凭证。');
       next=trial.package;
-      if(next?.manifest?.id!==id||next.manifest.version!==p.pendingVersion||!eligible({...before,package:next,manifest:next.manifest}))throw Error('插件更新不符合当前热更新范围。');
-      removed=true;remove(id);
-      await load(next);
+      if(next?.manifest?.id!==id||next.manifest.version!==p.pendingVersion||!(eligibleCandidate?.(before,next)??eligible({...before,package:next,manifest:next.manifest})))throw Error('插件更新不符合当前热更新范围。');
+      removed=true;await remove(id,before,unlock);
+      await load(next,before,unlock);
       const observed=inspect(id);
       if(observed?.package!==next||observed.manifest.version!==p.pendingVersion||!eligible(observed))throw Error('候选插件没有完成注册。');
       commitAttempted=true;
@@ -45,10 +44,10 @@ function create({inspect,eligible,lock,begin,finish,published,remove,load,change
           if(matches(next)){pending.delete(id);notify(id);return {hotUpdateState:'applied',requiresRestart:false};}
           if(!matches(before.package))throw Error('原生版本归属不明确，需重新加载应用文档。');
         }
-        if(removed)remove(id);
+        if(removed)await remove(id,inspect(id),unlock);
         if(ticket&&await finish({ticket,keep:false})!==true)throw Error('原生版本恢复失败。');
         if(removed){
-          await load(before.package);
+          if(restore)await restore(before,unlock);else await load(before.package,before,unlock);
           const restored=inspect(id);
           if(restored?.package!==before.package||restored.manifest.version!==before.manifest.version)throw Error('旧版本没有重新注册。');
         }

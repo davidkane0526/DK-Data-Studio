@@ -10,7 +10,12 @@ const hotLocks=new Set(),inFlight=new Map();
 function assertHotUnlocked(id){if(state.mainHotUpdateHeld||hotLocks.has(id))throw Error('插件正在热更新。');}
 function lockHotUpdate(id){
   if(state.mainHotUpdateHeld||hotLocks.has(id)||inFlight.has(id))return null;
-  hotLocks.add(id);return()=>hotLocks.delete(id);
+  hotLocks.add(id);let held=true;
+  const assert=()=>{if(!held||!hotLocks.has(id))throw Error('插件热更新凭证已失效。');};
+  const unlock=()=>{if(!held)return false;held=false;return hotLocks.delete(id);};
+  unlock.activate=definition=>{assert();if(definition.manifest.id!==id||!require('./algorithm-hot-owner').contract(definition.manifest)||definition.packageSource!=='external')throw Error('Invalid cooperative algorithm activation.');return activateDefinitionInternal(definition,{restoreCurrentProject:false});};
+  unlock.deactivate=()=>{assert();if(active.get(id)?.algorithmOnly!==true)throw Error('Invalid cooperative algorithm deactivation.');return deactivateInternal(id,{captureProject:false,strict:true});};
+  return unlock;
 }
 function lockMainHotUpdate(){
   if(state.mainHotUpdateHeld||hotLocks.size||inFlight.size)return null;
@@ -60,8 +65,20 @@ function configure(next){deps=next;return module.exports;}
       return null;
     }
     disabled.delete(manifest.id);
-    const api = deps.pluginApi.createApi(definition);
+    const algorithmOwner=require('./algorithm-hot-owner'),algorithmOnly=definition.packageSource==='external'&&algorithmOwner.requests(manifest);
+    const baseCleanupCount=(cleanupByPlugin.get(manifest.id)||[]).length;
+    const api = algorithmOnly?null:deps.pluginApi.createApi(definition);
     try {
+      if(algorithmOnly){
+        const scope=algorithmOwner.open(manifest);
+        require('./registry').addCleanup(manifest.id,scope.dispose);
+        const instance=await definition.activate(scope.api);
+        scope.seal(instance);
+        active.set(manifest.id,{manifest,instance:null,baseCleanupCount,algorithmOnly:true});
+        noteActivation(definition);
+        eventEmit('plugin:activated',{id:manifest.id,manifest});eventEmit('plugin:state-changed',{id:manifest.id,reason:'activated'});
+        return null;
+      }
       window.DKDSPluginContract?.assertApi?.(api,manifest);
       // Project the already-loaded project data into the Core Entity graph before
       // plugin activation. Plugins can therefore bind views to canonical artifact
@@ -103,20 +120,22 @@ function configure(next){deps=next;return module.exports;}
     }
   }
 
-  async function deactivateInternal(id, { captureProject=true }={}) {
+  async function deactivateInternal(id, { captureProject=true,strict=false }={}) {
     const row = active.get(id);
     if (!row) return;
     if (captureProject) {
       try { state.host?.captureActiveProjectTab?.(); } catch (err) { console.error('[DKDS plugin capture before deactivate]', err); }
     }
-    try { await row.instance?.deactivate?.(); } catch (err) { console.error(err); }
+    let failure=null;
+    try { await row.instance?.deactivate?.(); } catch (err) { console.error(err);failure=err; }
     for (const fn of (cleanupByPlugin.get(id) || []).reverse()) {
-      try { fn(); } catch (err) { console.error(err); }
+      try { fn(); } catch (err) { console.error(err);failure=failure||err; }
     }
     cleanupByPlugin.delete(id);
     active.delete(id);
     eventEmit('plugin:deactivated', { id });
     eventEmit('plugin:state-changed', { id, reason:'deactivated' });
+    if(strict&&failure)throw failure;
   }
 
   const pluginTypeForManifest=requirePluginType;

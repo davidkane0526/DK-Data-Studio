@@ -72,11 +72,11 @@ test('Core adapter routes only disabled ordinary package through real native sta
  const source=fs.readFileSync(path.join(process.cwd(),'src/core/plugins/kernel/modules/hot-update-adapter.js'),'utf8');
  const f=fixture(),pkg=f.selected,id=pkg.manifest.id,externalPackages=new Map([[id,{...pkg,packageGeneration:generation(pkg)}]]);
  let definition={manifest:pkg.manifest,packageSource:'external'},enabled=false,lock=false;
- const context={state:{},active:new Map(),registries:new Map(),projectSlices:new Map(),cleanupByPlugin:new Map(),externalPackages,removeDefinition:()=>{definition=null;}};
+ const context={state:{},definitions:[],active:new Map(),registries:new Map(),projectSlices:new Map(),cleanupByPlugin:new Map(),externalPackages,removeDefinition:()=>{definition=null;}};
  const bootstrap={definitionById:()=>definition,isDefinitionEnabled:()=>enabled};
  const lifecycle={pluginStateRow:d=>({...d.manifest}),listPluginStates:()=>definition?[definition.manifest]:[]};
  const host={pluginHotBegin:args=>f.native.begin(f.event,args),pluginHotFinish:args=>f.native.finish(f.event,args),pluginExternalList:async()=>({packages:[{...f.selected,packageGeneration:generation(f.selected)}]})};
- const stubs={'./context':context,'./bootstrap':bootstrap,'./lifecycle':lifecycle,'./events/history':{eventEmit(){}},'./hot-update-transaction':{create:transaction}};
+ const stubs={'./context':context,'./bootstrap':bootstrap,'./lifecycle':lifecycle,'./events/history':{eventEmit(){}},'./hot-update-transaction':{create:transaction},'./algorithm-hot-owner':require('../src/core/plugins/kernel/modules/algorithm-hot-owner')};
  const mod={exports:{}};vm.runInNewContext(source,{module:mod,require:id=>stubs[id],window:{electronAPI:host},console});
  const adapter=mod.exports.create({loadPackagedPlugin:async(candidate,kind,{hot})=>{
    assert.equal(kind,'external');assert.equal(hot,true);definition={manifest:candidate.manifest,packageSource:'external'};externalPackages.set(id,candidate);

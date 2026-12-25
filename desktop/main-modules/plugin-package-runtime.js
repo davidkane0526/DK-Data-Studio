@@ -8,6 +8,7 @@ const {readPluginPackageBytes,readValidatedPluginPackageBytes,writePluginPackage
 const {normalizePluginPackage,pluginPackageFileName,validPluginId,referencedPluginAssets}=require('../plugin-package');
 const AlgorithmPackageCatalog=require('../algorithm-package-catalog');
 const PluginOverridePolicy=require('../plugin-override-policy');
+const {algorithmPair,algorithmCommitAuthority}=require('./plugin-hot-runtime');
 const PluginSdkContract=require('../../sdk/contract.json');
 const PlatformPresentation=require('../../sdk/platform-presentation-contract');
 const {MAX_INPUT_BYTES}=require('../../sdk/format2/bounded-input.mjs');
@@ -238,8 +239,9 @@ function createPluginPackageRuntime({app,BrowserWindow,ipcMain}){
     }
     const previousPackage=installedExternalPackage(id);return {pkg,manifest,installationKind:'external',requiresRestart:false,target:path.join(ensureExternalPluginDirectory(),pluginPackageFileName(id)),exists:!!previousPackage,previousPackage,previousVersion:String(previousPackage?.manifest?.version||''),bundledVersion:''};
   }
-  function commitPluginInstall(plan,{generatedBy='',confirmedPlan=null,expectedPrevious}={}){
+  function commitPluginInstall(plan,{generatedBy='',confirmedPlan=null,expectedPrevious,algorithmAuthority}={}){
     const {pkg,target,previousPackage,installationKind,requiresRestart}=plan||{};if(!pkg?.manifest?.id||!target)throw new Error('无效的插件安装计划。');assertUnsignedAllowed(pkg.manifest.id);
+    if(installationKind==='external'&&previousPackage&&algorithmPair(previousPackage.manifest,pkg.manifest)&&algorithmAuthority!==algorithmCommitAuthority)throw Error('Cooperative algorithm updates require the approved idle transaction.');
     // The user's confirmation covers the package that was actually shown,
     // not a different version or replacement installed while the dialog was open.
     const staleExternal=expectedPrevious!==undefined&&(installationKind!=='external'||!previousPackage||
@@ -261,6 +263,7 @@ function createPluginPackageRuntime({app,BrowserWindow,ipcMain}){
       return {ok:true,id:pluginId,retired:true,installationKind:'retired',requiresRestart:false};
     }
     const bundled=isBundledPluginId(pluginId),target=path.join(bundled?ensurePluginOverrideDirectory():ensureExternalPluginDirectory(),pluginPackageFileName(pluginId));
+    if(pkg&&!bundled){const existing=installedExternalPackage(pluginId);if(existing&&algorithmPair(existing.manifest,pkg.manifest))throw Error('Cooperative algorithm replacement requires the approved idle transaction.');}
     if(!pkg){if(fs.existsSync(target))fs.rmSync(target,{force:true});return {ok:true,id:pluginId,installationKind:bundled?'override':'external',requiresRestart:bundled};}
     const normalized=normalizePluginPackage(pkg,{allowBuiltinId:bundled});if(normalized.manifest.id!==pluginId)throw new Error('插件恢复包 ID 不匹配。');atomicWritePluginPackage(target,normalized);return {ok:true,id:pluginId,package:{...normalized,installedPath:target},installationKind:bundled?'override':'external',requiresRestart:bundled};
   }
@@ -277,7 +280,9 @@ function createPluginPackageRuntime({app,BrowserWindow,ipcMain}){
       const installedOverride=readInstalledPluginOverrides().packages.find(row=>String(row?.manifest?.id||'')===id)||null;if(installedOverride&&!PluginOverridePolicy.isNewerThanBuiltin(pkg,String(installedOverride.manifest.version||'0.0.0')))return {installed:false,ignored:true,id,version:pkg.manifest.version,reason:'not-newer-than-installed-override',installedVersion:String(installedOverride.manifest.version||'')};
       target=path.join(ensurePluginOverrideDirectory(),pluginPackageFileName(id));kind='builtin-override';
     }else{
-      const existing=readInstalledExternalPlugins().packages.find(row=>row.manifest.id===id);if(!existing)return {installed:false,ignored:true,id,version:pkg.manifest.version,reason:'external-plugin-not-installed'};target=existing.installedPath;kind='external-update';
+      const existing=readInstalledExternalPlugins().packages.find(row=>row.manifest.id===id);if(!existing)return {installed:false,ignored:true,id,version:pkg.manifest.version,reason:'external-plugin-not-installed'};
+      if(algorithmPair(existing.manifest,pkg.manifest))return {installed:false,ignored:true,id,version:pkg.manifest.version,reason:'cooperative-algorithm-local-update-required'};
+      target=existing.installedPath;kind='external-update';
     }
     const installed={...pkg,installedAt:new Date().toISOString()};atomicWritePluginPackage(target,installed);state[id]={sha256,version:installed.manifest.version,revision:metadata.revision||metadata.publishedAt||installed.installedAt,installedAt:installed.installedAt,kind};writePluginLanState(state);resources?.committed(id);
     const event={id,name:installed.manifest.name,version:installed.manifest.version,kind,sha256,requiresRestart:true};for(const win of BrowserWindow.getAllWindows())if(!win.isDestroyed())win.webContents.send('plugins:lanUpdate',event);return {installed:true,...event};
