@@ -1,4 +1,6 @@
 (() => {
+  // Pin the trusted owner-feed implementation before any plugin runs.
+  const createTableOwnerFeed=window.DKDSDataTableOwnerFactory;
   const ARTIFACT_VERSION=2;
   const STORE_VERSION=2;
   const COLUMN_BUFFER_VERSION=1;
@@ -446,7 +448,7 @@
     const childrenIndex=new Map();
     let batchDepth=0,batchEvents=[],revision=0;
     const kindRevisions=new Map(),artifactRevisions=new Map(),bufferRevisions=new Map(),bufferSnapshots=new WeakMap();
-    const ownerTables=window.DKDSDataTableOwnerFactory?.({map,artifactRevisions,createColumnRangeSnapshot});
+    const ownerTables=createTableOwnerFeed?.({map,artifactRevisions,createColumnRangeSnapshot});
     const typedCtors=Object.freeze({number:Float64Array,float64:Float64Array,float32:typeof Float32Array==='function'?Float32Array:null,int32:typeof Int32Array==='function'?Int32Array:null,uint32:typeof Uint32Array==='function'?Uint32Array:null,int16:typeof Int16Array==='function'?Int16Array:null,uint16:typeof Uint16Array==='function'?Uint16Array:null,int8:typeof Int8Array==='function'?Int8Array:null,uint8:typeof Uint8Array==='function'?Uint8Array:null});
     function createNumericBacking(values,dtype='number'){
       const source=Array.isArray(values)?values:sequenceArray(values),kind=String(dtype||'number').trim().toLowerCase(),Ctor=typedCtors[kind];

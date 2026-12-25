@@ -261,3 +261,24 @@ test('committed results use only exact current public workflow names, retain mea
  assert.equal(owner.committedIndexPage(),null);
  assert.equal(owner.publicTableRange(range),null);
 });
+
+test('trusted owner-feed factory cannot be replaced after model startup',()=>{
+ const local={},ctx=vm.createContext({window:local,queueMicrotask});
+ for(const file of ['table-owner-feed','model'])vm.runInContext(fs.readFileSync(require.resolve('../src/core/data/'+file+'.js'),'utf8'),ctx);
+ const desc=Object.getOwnPropertyDescriptor(local,'DKDSDataTableOwnerFactory');
+ assert.equal(desc.writable,false);assert.equal(desc.configurable,false);assert.equal(desc.enumerable,false);
+ let invoked=0;const substitute=()=>{invoked++;throw Error('Untrusted factory invoked');};
+ assert.equal(Reflect.set(local,'DKDSDataTableOwnerFactory',substitute),false);
+ assert.equal(Reflect.defineProperty(local,'DKDSDataTableOwnerFactory',{value:substitute}),false);
+ const store=local.DKDSData.createStore();
+ store.upsert(local.DKDSData.createTable({id:'fixture',columns:[{id:'v',key:'V',values:[1,2]}]}));
+ assert.equal(store.listReadOnlyTableHeaders({id:'fixture'})[0].rowCount,2);
+ assert.equal(invoked,0);
+ // Pinning also protects later mounts if the companion was provided by an
+ // older loader whose registration was mutable during bootstrap.
+ const legacy={DKDSDataTableOwnerFactory:desc.value},legacyCtx=vm.createContext({window:legacy,queueMicrotask});
+ vm.runInContext(fs.readFileSync(require.resolve('../src/core/data/model.js'),'utf8'),legacyCtx);
+ legacy.DKDSDataTableOwnerFactory=substitute;
+ assert.equal(typeof legacy.DKDSData.createStore().readOnlyTableIndexPage,'function');
+ assert.equal(invoked,0);
+});

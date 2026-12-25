@@ -150,5 +150,5 @@
     return Object.freeze({api,committed,edited,removed});
   }
   if(typeof module==='object'&&module.exports)module.exports=Object.freeze({createTableOwnerFeed});
-  if(typeof window==='object')window.DKDSDataTableOwnerFactory=createTableOwnerFeed;
+  if(typeof window==='object')Object.defineProperty(window,'DKDSDataTableOwnerFactory',{value:createTableOwnerFeed,writable:false,configurable:false});
 })();
