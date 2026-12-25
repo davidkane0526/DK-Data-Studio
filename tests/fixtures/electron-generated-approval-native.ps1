@@ -6,7 +6,7 @@ param(
 $ErrorActionPreference='Stop'
 if(!$IsWindows -or $env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:GITHUB_REF -cne 'refs/heads/feat/electron-generated-approval-proof'){throw 'Disposable hosted Windows only.'}
 $script:ProofPhase='setup-assembly'
-$script:ProofFacts=[ordered]@{owner=0;root=0;candidate=0;geometry=0;hit=0;clicked=0;settings=0;statusStopped=0;statusError=0;fieldId=0;fieldName=0;password=0;fieldEnabled=0;pattern=0;readOnly=0;remote=0;remotePattern=0;remoteBlank=0;valueSet=0;start=0;stop=0;close=0}
+$script:ProofFacts=[ordered]@{owner=0;root=0;candidate=0;geometry=0;hit=0;clicked=0;settings=0;statusStopped=0;statusError=0;fieldId=0;fieldName=0;password=0;fieldEnabled=0;pattern=0;readOnly=0;remote=0;remotePattern=0;remoteBlank=0;valueSet=0;start=0;stop=0;close=0;overlayVisible=0;managerVisible=0;menuVisible=0;refreshed=0;stable=0;pointOwned=0;runtimeMatch=0;idMatch=0}
 function Fact([string]$name,$value){
  if(!$script:ProofFacts.Contains($name)){throw 'Invalid closed proof fact.'}
  $script:ProofFacts[$name]=[int][bool]$value
@@ -21,7 +21,7 @@ function NativeTransient($record){
 }
 function NativeDiagnostic{
  $phase=$script:ProofPhase
- if($phase -cnotin @('setup-assembly','setup-csharp','setup-owner','setup-root','dispatch','manage-menu','settings-menu','settings-ready','settings-stopped','token-field','token-pattern','remote-field','token-value','start-click','stop-ready','settings-close','stop-click','window-close','manual-manager','manual-picker','manual-confirm','generated-review','no-generated')){$phase='unknown'}
+ if($phase -cnotin @('setup-assembly','setup-csharp','setup-owner','setup-root','dispatch','manage-menu','settings-menu','settings-ready','settings-stopped','token-field','token-pattern','remote-field','token-value','start-click','stop-ready','settings-close','stop-click','window-close','manual-manager','manual-picker','manual-confirm','generated-review','no-generated','settings-hidden','manual-manager-overlay','manual-manage-trigger','manual-manager-item','manual-install-cta')){$phase='unknown'}
  $bits=@(foreach($key in $script:ProofFacts.Keys){$key+'='+[int][bool]$script:ProofFacts[$key]})
  Write-Output ('GENERATED_NATIVE_DIAGNOSTIC='+$Action+':phase='+$phase+':'+($bits -join ','))
 }
@@ -151,7 +151,9 @@ function Hit($target,$point){
  if(!$rid){return $false}
  $node=[Windows.Automation.AutomationElement]::FromPoint([System.Windows.Point]::new($point.X,$point.Y))
  for($i=0;$i -lt 8 -and $node;$i++){
-  if(($node.GetRuntimeId()-join ',') -ceq $rid){return (Is-Owned $node.Current.ProcessId)}
+  $owned=Is-Owned $node.Current.ProcessId
+  if($owned){Fact 'pointOwned' $true}
+  if(($node.GetRuntimeId()-join ',') -ceq $rid){Fact 'runtimeMatch' $true;return $owned}
   $node=[Windows.Automation.TreeWalker]::RawViewWalker.GetParent($node)
  }
  return $false
@@ -159,6 +161,7 @@ function Hit($target,$point){
 function Click([IntPtr]$h,[scriptblock]$find,[bool]$review=$false){
  [GeneratedProofInput]::Focus($h,[uint32]$OwnerPid)
  Fact 'candidate' $false;Fact 'geometry' $false;Fact 'hit' $false;Fact 'clicked' $false
+ Fact 'refreshed' $false;Fact 'stable' $false;Fact 'pointOwned' $false;Fact 'runtimeMatch' $false;Fact 'idMatch' $false
  $end=[DateTime]::UtcNow.AddSeconds(18)
  do{
   try{
@@ -172,8 +175,11 @@ function Click([IntPtr]$h,[scriptblock]$find,[bool]$review=$false){
      Start-Sleep -Milliseconds 220
      $fresh=& $find
      if($fresh){
+      Fact 'refreshed' $true
       $r=$fresh.Current.BoundingRectangle
-      if(!$r.IsEmpty -and [Math]::Abs(($r.Left+$r.Width/2)-$pt.X) -le .5 -and [Math]::Abs(($r.Top+$r.Height/2)-$pt.Y) -le .5 -and (Hit $fresh $pt)){
+      $stable=(!$r.IsEmpty -and [Math]::Abs(($r.Left+$r.Width/2)-$pt.X) -le .5 -and [Math]::Abs(($r.Top+$r.Height/2)-$pt.Y) -le .5)
+      if($stable){Fact 'stable' $true}
+      if($stable -and (Hit $fresh $pt)){
        Fact 'hit' $true
        [GeneratedProofInput]::Click($h,[uint32]$OwnerPid,$pt,$root,$review);Fact 'clicked' $true;return
       }
@@ -212,9 +218,17 @@ function McpCloseControl {
   }
  }
 }
+function McpOverlayPresent{
+ $names=@(Nodes (RootElement $root)|ForEach-Object {([string]$_.Current.Name).Trim()})
+ $visible=($names -ccontains 'AI Agent / MCP' -or $names -ccontains '访问 Token' -or $names -ccontains '启动 MCP' -or $names -ccontains 'Start MCP')
+ Fact 'overlayVisible' $visible
+ return $visible
+}
 function CloseMcpSettings {
  $script:ProofPhase='settings-close'
  Click $root { $control=McpCloseControl;if($control){Fact 'close' $true;return $control} }
+ $script:ProofPhase='settings-hidden'
+ $null=Wait-Exact {if(!(McpOverlayPresent)){return $true}} 10
 }
 function StoppedSettings{
  $names=@(Nodes (RootElement $root)|ForEach-Object {([string]$_.Current.Name).Trim()})
@@ -233,10 +247,31 @@ function TokenField{
  Fact 'fieldEnabled' $field.Current.IsEnabled
  if($field.Current.IsPassword -and $field.Current.IsEnabled){return $field}
 }
+function MainNamedControl([string]$id,[string[]]$names){
+ # Browser accessibility may omit the DOM id. Prefer the exact id if
+ # present; otherwise one exact label/role with an empty id is required.
+ $matches=@(Controls (Nodes (RootElement $root)) $names)
+ $identity=@($matches|Where-Object {$_.Current.AutomationId -ceq $id})
+ if($identity.Count){Fact 'idMatch' $true;return (Unique $identity)}
+ $unidentified=@($matches|Where-Object {!$_.Current.AutomationId})
+ return (Unique $unidentified)
+}
 function OpenManager {
- Click $root {MainButton @('软件管理 ▾','软件管理')}
- Click $root {MainButton @('插件管理')}
- $null=Wait-Exact {MainButton @('安装插件')} 30
+ $script:ProofPhase='manual-manager-overlay'
+ $null=Wait-Exact {if(!(McpOverlayPresent)){return $true}} 10
+ $install=MainNamedControl 'pluginManagerInstallBtn' @('安装插件')
+ Fact 'managerVisible' ([bool]$install)
+ if($install){return}
+ $item=MainNamedControl 'pluginManagerBtn' @('插件管理')
+ Fact 'menuVisible' ([bool]$item)
+ if(!$item){
+  $script:ProofPhase='manual-manage-trigger'
+  Click $root {MainNamedControl 'manageMenuBtn' @('软件管理 ▾','软件管理')}
+ }
+ $script:ProofPhase='manual-manager-item'
+ Click $root { $item=MainNamedControl 'pluginManagerBtn' @('插件管理');if($item){Fact 'menuVisible' $true;return $item} }
+ $null=Wait-Exact {MainNamedControl 'pluginManagerInstallBtn' @('安装插件')} 30
+ Fact 'managerVisible' $true
 }
 function ReviewRoot {
  $all=[GeneratedProofInput]::ReviewCount([uint32]$OwnerPid,'确认安装生成插件')
@@ -326,7 +361,7 @@ $script:ProofPhase='dispatch'
    CloseMcpSettings
   }
   'StopMcp' {OpenMcp;$script:ProofPhase='stop-click';Click $root {MainButton @('停止','Stop')};Fact 'stop' $true;CloseMcpSettings}
-  'OpenManager' {$script:ProofPhase='manual-manager';OpenManager;Click $root {MainButton @('安装插件')}}
+  'OpenManager' {OpenManager;$script:ProofPhase='manual-install-cta';Click $root {MainNamedControl 'pluginManagerInstallBtn' @('安装插件')}}
   'PickBaseline' {
    $script:ProofPhase='manual-picker'
    $fixture=[IO.Path]::GetFullPath($PackagePath);$dir=[IO.Path]::GetDirectoryName($fixture)
@@ -383,7 +418,7 @@ $script:ProofPhase='dispatch'
  elseif($_.Exception -is [System.ArgumentException]){$kind='argument'}
  elseif($_.Exception -is [System.Management.Automation.RuntimeException]){$kind='runtime'}
  $phase=$script:ProofPhase
- if($phase -cnotin @('setup-assembly','setup-csharp','setup-owner','setup-root','dispatch','manage-menu','settings-menu','settings-ready','settings-stopped','token-field','token-pattern','remote-field','token-value','start-click','stop-ready','settings-close','stop-click','window-close','manual-manager','manual-picker','manual-confirm','generated-review','no-generated')){$phase='unknown'}
+ if($phase -cnotin @('setup-assembly','setup-csharp','setup-owner','setup-root','dispatch','manage-menu','settings-menu','settings-ready','settings-stopped','token-field','token-pattern','remote-field','token-value','start-click','stop-ready','settings-close','stop-click','window-close','manual-manager','manual-picker','manual-confirm','generated-review','no-generated','settings-hidden','manual-manager-overlay','manual-manage-trigger','manual-manager-item','manual-install-cta')){$phase='unknown'}
  $line=[int]$_.InvocationInfo.ScriptLineNumber
  if($line -lt 0 -or $line -gt 10000){$line=0}
  NativeDiagnostic

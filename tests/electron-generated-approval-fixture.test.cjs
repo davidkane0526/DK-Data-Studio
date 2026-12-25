@@ -49,7 +49,22 @@ test('native geometry initializes RECT before conditional native read and only c
  assert.doesNotMatch(diag,/\.Message|\.Name|TOKEN|Out-String|ScriptStackTrace/);
  const start=body.indexOf('function nativeReceipts'),end=body.indexOf('async function native',start);assert(start>=0&&end>start);
  const receipts=vm.runInNewContext(body.slice(start,end)+';nativeReceipts');
- const facts='owner=0,root=0,candidate=0,geometry=0,hit=0,clicked=0,settings=0,statusStopped=0,statusError=0,fieldId=0,fieldName=0,password=0,fieldEnabled=0,pattern=0,readOnly=0,remote=0,remotePattern=0,remoteBlank=0,valueSet=0,start=0,stop=0,close=0';
+ const facts='owner=0,root=0,candidate=0,geometry=0,hit=0,clicked=0,settings=0,statusStopped=0,statusError=0,fieldId=0,fieldName=0,password=0,fieldEnabled=0,pattern=0,readOnly=0,remote=0,remotePattern=0,remoteBlank=0,valueSet=0,start=0,stop=0,close=0,overlayVisible=0,managerVisible=0,menuVisible=0,refreshed=0,stable=0,pointOwned=0,runtimeMatch=0,idMatch=0';
  const accepted=['GENERATED_NATIVE_INPUT=StartMcp:begin','GENERATED_NATIVE_DIAGNOSTIC=StartMcp:phase=setup-csharp:'+facts,'GENERATED_NATIVE_INPUT=StartMcp:failed:phase=setup-csharp:kind=csharp:line=60'];
  assert.deepEqual(Array.from(receipts('StartMcp',[...accepted,'raw-secret-token=forbidden','GENERATED_NATIVE_INPUT=StartMcp:failed:phase=secret:kind=runtime:line=20','GENERATED_NATIVE_DIAGNOSTIC=StartMcp:phase=dispatch:'+facts+'extra'].join('\r\n'))),accepted);
+});
+
+test('manual manager closes only its own MCP overlay, tracks exact phase and requires a current owned UIA hit',()=>{
+ const start=ui.indexOf('function MainNamedControl('),end=ui.indexOf('function ReviewRoot',start);assert(start>=0&&end>start);
+ const manager=ui.slice(start,end);
+ assert.match(manager,/manual-manager-overlay[\s\S]*Wait-Exact \{if\(!\(McpOverlayPresent\)\)/);
+ assert.match(manager,/AutomationId -ceq \$id/);assert.match(manager,/!\$_.Current.AutomationId/);
+ assert.match(manager,/manual-manage-trigger[\s\S]*MainNamedControl 'manageMenuBtn' @\('软件管理 ▾','软件管理'\)/);
+ assert.match(manager,/manual-manager-item[\s\S]*MainNamedControl 'pluginManagerBtn' @\('插件管理'\)/);
+ assert.match(ui,/manual-install-cta';Click \$root \{MainNamedControl 'pluginManagerInstallBtn' @\('安装插件'\)\}/);
+ assert.match(ui,/settings-hidden'[\s\S]*Wait-Exact \{if\(!\(McpOverlayPresent\)\)/);
+ assert.match(ui,/Fact 'refreshed' \$true[\s\S]*Fact 'stable' \$true[\s\S]*if\(\$stable -and \(Hit \$fresh \$pt\)\)/);
+ assert.match(ui,/if\(\(\$node.GetRuntimeId\(\)-join ','\) -ceq \$rid\)\{Fact 'runtimeMatch' \$true;return \$owned\}/);
+ assert.match(ui,/Fact 'hit' \$true[\s\S]*GeneratedProofInput\]::Click/);
+ assert.doesNotMatch(manager,/InvokePattern|\.Invoke\(|\.click\(|Runtime\.evaluate/);
 });
