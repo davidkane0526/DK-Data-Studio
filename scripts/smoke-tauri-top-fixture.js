@@ -602,8 +602,8 @@
       r=>observed(r,pulse,'window.close',['关闭窗口','Close window']));
     checkReadOnly(second);
     for(const [key,role,names] of [
-      ['pulse-sampler.preview.generate','button',['生成预览','Preview']],
-      ['pulse-sampler.parameter.voltage-max','spinbutton',['脉冲电压上限','Pulse limit']]
+      ['pulse-sampler.analysis.extract','button',['提取稳态电流','Extract steady current']],
+      ['pulse-sampler.analysis.source','combobox',['工程数据','Project data']]
     ]){
       const r=await actual('Focused Pulse Sampler '+key,()=>inspect(key),
         r=>r?.selection==='focused'&&r.frame?.activity===pulse&&r.nodes?.length===1&&

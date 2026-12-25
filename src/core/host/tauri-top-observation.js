@@ -127,7 +127,7 @@
      if(!stillFocused()||!request||typeof request.id!=='string')return;
      transport=request.presentation===true;
      if(!Array.isArray(request.registry)||request.registry.length>32)return;
-     const byDom=new Map(),byRef=new Map(),filters=new Map(),keys=new Set();
+     const byDom=new Map(),byRef=new Map(),filters=new Map(),keys=new Set(),missing=new Set();
      const idPattern=/^[A-Za-z][A-Za-z0-9_-]{0,63}$/;
      const uniqueLiveId=domId=>document.querySelectorAll('[id="'+domId+'"]').length===1;
      // Existing signed Pulse packages have stable direct Unit action IDs but
@@ -152,6 +152,7 @@
          if(!idPattern.test(r.actionId)||r.role!=='button')return;
          const matches=document.querySelectorAll('[data-action-id="'+r.actionId+'"]');
          if(matches.length>1)return;
+         if(matches.length===0){missing.add(r.semanticId);continue;}
          node=matches[0];
          if(!node||!root.contains(node)||!node.matches('button[data-dkds-unit-template="action-v2"]'))continue;
          filter=r.actionId;
@@ -160,6 +161,7 @@
             !['spinbutton','combobox'].includes(r.role))return;
          const labels=[...root.querySelectorAll('label.dkds-field-label')].filter(l=>l.textContent===r.fieldLabel||l.textContent===r.fieldLabelEn);
          if(labels.length>1)return;
+         if(labels.length===0){missing.add(r.semanticId);continue;}
          const label=labels[0],wrap=label?.closest('[data-dkds-unit-template="field-v2"]');
          node=label?.control;
          if(!wrap||!node||!root.contains(wrap)||node.parentElement!==wrap||
@@ -173,8 +175,13 @@
      }
      const args=request.args;
      const exact=args.semantic?request.registry.find(r=>r.semanticId===args.semantic):null;
-     if(args.semantic&&(!exact||!filters.has(exact.semanticId)))return;
-     const s=local.snapshot({...args,semantic:exact?filters.get(exact.semanticId):''});
+     const absent=exact&&missing.has(exact.semanticId);
+     if(args.semantic&&(!exact||(!filters.has(exact.semanticId)&&!absent)))return;
+     const s=local.snapshot({...args,semantic:exact?(filters.get(exact.semanticId)||exact.actionId||exact.fieldLabel):''});
+     // A valid static control may not be mounted yet (e.g. collapsed PRIME).
+     // Report a real empty observation, not an unavailable/timeout or stale
+     // geometry. Ambiguous and wrong-template/owner identities still fail.
+     if(absent){s.nodes=[];s.ancestors=[];s.nextOffset=null;s.truncated=false;s.scanLimited=false;}
      if(!stillFocused())return;
      const parents=s.ancestors.slice(0,160);
      const members=[...s.nodes,...parents].map(n=>n.ref);

@@ -97,7 +97,7 @@ impl Broker {
         }) { return false; }
         let p = s.pending.take().expect("matching pending ticket");
         #[cfg(all(windows,target_arch="x86_64",feature="preview-updater",feature="top-ci"))]
-        let trace_pulse=frame_activity=="pulse-sampler-tool"&&matches!(p.ticket.args.semantic.as_deref(),Some("window.close"|"pulse-sampler.preview.generate"|"pulse-sampler.parameter.voltage-max"));
+        let trace_pulse=frame_activity=="pulse-sampler-tool"&&matches!(p.ticket.args.semantic.as_deref(),Some("window.close"|"pulse-sampler.analysis.extract"|"pulse-sampler.analysis.source"|"pulse-sampler.preview.generate"|"pulse-sampler.parameter.voltage-max"));
         let clean = sanitize(value, frame_activity, &p.ticket.args)
             .map(|snapshot| VerifiedSnapshot { label:p.label, epoch:s.epoch, observed_at:now, observer_ticket:p.ticket.id, snapshot });
         #[cfg(all(windows,target_arch="x86_64",feature="preview-updater",feature="top-ci"))]

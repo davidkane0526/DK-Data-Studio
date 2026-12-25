@@ -141,11 +141,7 @@ try{
    if(await window.DKDSPlugins.activities.set(activity)!=='window')throw Error('Real signed Pulse observation child did not open');
    const focus=await wait('signed Pulse native focus',()=>invoke('top_fixture_report',{passed:false,message:'',focusRole:activity}).catch(()=>null));
    if(!focus.foreground||!focus.documentFocus)throw Error('Signed Pulse owner not physically focused');
-   for(const [semantic,role,names] of [
-     ['window.close','button',['关闭窗口','Close window']],
-     ['pulse-sampler.preview.generate','button',['生成预览','Preview']],
-     ['pulse-sampler.parameter.voltage-max','spinbutton',['脉冲电压上限','Pulse limit']]
-   ]){
+   const observe=async(semantic,role,names)=>{
      let last;
      const tree=await wait('signed Pulse exact read-only '+semantic,async()=>{
        const r=last=await call('ui.controls.tree',{renderer:'focused',semantic,limit:2,includeOffscreen:true});
@@ -169,8 +165,20 @@ try{
      });
      if([...tree.nodes,...(tree.ancestors||[])].some(n=>['invoke','value','controlRef','windowId','itemId'].some(k=>Object.hasOwn(n,k))||
        Object.keys(n.semantic||{}).some(k=>k!=='staticControl')))throw Error('Signed Pulse observation disclosed non-static data or action');
-   }
-   await invoke('top_fixture_report',{passed:true,message:'PASS real Pulse manager Check, native Cancel and Update, automatic hidden owner, actual public signed 1.9.34 fixed cycle waveform and unchanged saved synthetic old segment. Selected signed native focused button and field read-only.'});
+   };
+   await observe('window.close','button',['关闭窗口','Close window']);
+   await observe('pulse-sampler.analysis.extract','button',['提取稳态电流','Extract steady current']);
+   await observe('pulse-sampler.analysis.source','combobox',['工程数据','Project data']);
+   const closed=await wait('unmounted parameter returns no stale geometry',async()=>{
+     const r=await call('ui.controls.tree',{renderer:'focused',semantic:'pulse-sampler.preview.generate',limit:2,includeOffscreen:true});
+     return r?.selection==='focused'&&r.frame?.activity===activity&&r.nodes?.length===0?r:null;
+   });
+   if(closed.ancestors?.length)throw Error('Unmounted parameter supplied a stale control ancestor');
+   const shown=await invoke('top_fixture_report',{passed:false,message:'',focusRole:'pulse-sampler-parameters'});
+   if(!shown.foreground||!shown.documentFocus)throw Error('Exact native Parameters control not clicked');
+   await observe('pulse-sampler.preview.generate','button',['生成预览','Preview']);
+   await observe('pulse-sampler.parameter.voltage-max','spinbutton',['脉冲电压上限','Pulse limit']);
+   await invoke('top_fixture_report',{passed:true,message:'PASS real Pulse manager Check, native Cancel and Update, automatic hidden owner, actual public signed 1.9.34 fixed cycle waveform and unchanged saved synthetic old segment. Selected signed native focused button and field read-only. Unmounted empty, Parameters actual click, analysis and designer controls observed.'});
   }else await invoke('top_fixture_report',{passed:true,message:'PASS real Pulse manager Check, native Cancel and Update, automatic hidden owner, durable signed selection and transient retirement.'});
   return;
  }

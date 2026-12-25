@@ -202,17 +202,17 @@ test('Pulse Unit identities resolve only actual associated controls, never their
   {semanticId:'pulse-sampler.preview.generate',actionId:'generate',role:'button'},
   {semanticId:'pulse-sampler.parameter.voltage-max',fieldLabel:'脉冲电压上限',fieldLabelEn:'Pulse limit',role:'spinbutton'}
  ];
- for(const [mode,semantic,allowed] of [['exact-action',registry[0].semanticId,true],['exact-field',registry[1].semanticId,true],['english-field',registry[1].semanticId,true],['bilingual-duplicate',registry[1].semanticId,false],['paged',null,true],['duplicate',registry[0].semanticId,false],['wrong-page',registry[0].semanticId,false],['wrong-field',registry[1].semanticId,false]]){
+ for(const [mode,semantic,allowed] of [['exact-action',registry[0].semanticId,true],['exact-field',registry[1].semanticId,true],['english-field',registry[1].semanticId,true],['bilingual-duplicate',registry[1].semanticId,false],['unmounted-action',registry[0].semanticId,true],['unmounted-field',registry[1].semanticId,true],['paged',null,true],['duplicate',registry[0].semanticId,false],['wrong-action-template',registry[0].semanticId,false],['wrong-action-owner',registry[0].semanticId,false],['wrong-page',registry[0].semanticId,false],['wrong-field',registry[1].semanticId,false]]){
   const calls=[];
   const f=fixture({pathname:'/src/plugin-window/index.html',invoke:async(cmd,args)=>{
    calls.push({cmd,args:args?plain(args):null});
    return cmd==='activity_controls_take'?{id:'proof',args:{limit:2,semantic},registry}:true;
   }});
-  const wrap={},action={matches:()=>true},field={id:'dkds-unit-field-local',parentElement:wrap,matches:()=>true};
+  const wrap={},action={matches:()=>mode!=='wrong-action-template'},field={id:'dkds-unit-field-local',parentElement:wrap,matches:()=>true};
   const label={textContent:mode==='english-field'?'Pulse limit':'脉冲电压上限',closest:()=>wrap,control:field,htmlFor:mode==='wrong-field'?'wrong':field.id};
-  const root={contains:()=>true,querySelectorAll:()=>mode==='bilingual-duplicate'?[label,{...label,textContent:'Pulse limit'}]:[label]};
+  const root={contains:node=>!(mode==='wrong-action-owner'&&node===action),querySelectorAll:()=>mode==='unmounted-field'?[]:mode==='bilingual-duplicate'?[label,{...label,textContent:'Pulse limit'}]:[label]};
   f.document.getElementById=()=>root;
-  f.document.querySelectorAll=selector=>selector.includes('data-action-id')?(mode==='duplicate'?[action,action]:[action]):[root];
+  f.document.querySelectorAll=selector=>selector.includes('data-action-id')?(mode==='unmounted-action'?[]:mode==='duplicate'?[action,action]:[action]):[root];
   const local=f.window.DKDSAIControls;
   local.frame=()=>({activity:mode==='wrong-page'?'pulse':'pulse-sampler-tool'});
   local.identity=node=>node===action?{ref:'c1',role:'button'}:{ref:'c2',role:'spinbutton'};
@@ -223,7 +223,7 @@ test('Pulse Unit identities resolve only actual associated controls, never their
   assert.equal(calls.length,allowed?2:1,mode);
   if(allowed){
    const snapshot=calls[1].args.snapshot;
-   assert.deepEqual(snapshot.nodes.map(n=>n.staticKey),semantic?[semantic]:registry.map(r=>r.semanticId));
+   assert.deepEqual(snapshot.nodes.map(n=>n.staticKey),mode.startsWith('unmounted-')?[]:semantic?[semantic]:registry.map(r=>r.semanticId));
    assert.doesNotMatch(JSON.stringify(snapshot),/private|dkds-unit-field|Private label|脉冲电压上限/);
   }
  }
