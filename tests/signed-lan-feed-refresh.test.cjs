@@ -1,6 +1,6 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path'),crypto=require('node:crypto'),zlib=require('node:zlib');
-const {refresh}=require('../scripts/refresh-signed-lan-feed.cjs');
+const {refresh}=require('../tools/windows/refresh-signed-lan-feed.cjs');
 const version='3.72.102',url='DK Data Studio-Setup-'+version+'.exe',old=Buffer.alloc(64,7).toString('base64');
 const yaml={load:JSON.parse,dump:m=>JSON.stringify(m)};
 const fixture=()=>{

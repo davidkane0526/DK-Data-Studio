@@ -23,8 +23,8 @@ jobs:
           $ErrorActionPreference='Stop'
           $PSNativeCommandUseErrorActionPreference=$true
           if (!$IsWindows -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:GITHUB_ACTIONS -cne 'true') { throw 'Hosted Windows only.' }
-          $paths=@(& git diff --name-only HEAD^ HEAD)
-          if ((& git rev-parse HEAD^).Trim() -cne '998d64bb28305fcb6a2108d2fa605dc8a9b16617' -or $paths.Count -ne 1 -or $paths[0] -cne '.github/workflows/electron-signed-lan-feed-proof.yml') { throw 'Unexpected exact source.' }
+          $paths=@(& git diff --name-only --no-renames HEAD^ HEAD)
+          if ((& git rev-parse HEAD^).Trim() -cne '7888b5afd954e82b08481ca6e6af79511f7f0000' -or $paths.Count -ne 6 -or @($paths|Where-Object {$_ -notin '.github/workflows/electron-signed-lan-feed-proof.yml','scripts/refresh-signed-lan-feed.cjs','tools/windows/refresh-signed-lan-feed.cjs','tests/signed-lan-feed-refresh.test.cjs','desktop/main-modules/paired-native-signature.js','desktop/main-modules/paired-native-signature.ps1'}).Count -ne 0) { throw 'Unexpected exact source.' }
           foreach ($name in @('WINDOWS_SIGNING_PFX','WINDOWS_SIGNING_PASSWORD','CSC_LINK','CSC_KEY_PASSWORD','WIN_CSC_LINK','WIN_CSC_KEY_PASSWORD','CSC_KEY_LINK')) {
             if ([Environment]::GetEnvironmentVariable($name)) { throw 'No signing credentials.' }
           }
@@ -50,7 +50,7 @@ jobs:
           # Synthetic stale pre-sign feed only; actual old LAN YAML was not
           # retained as an artifact. Exact public signed Setup is unchanged.
           node -e "const fs=require('node:fs'),url='DK Data Studio-Setup-3.72.102.exe',old=Buffer.alloc(64,21).toString('base64');fs.writeFileSync('artifact-windows/latest.yml',JSON.stringify({version:'3.72.102',files:[{url,sha512:old,size:109496000}],path:url,sha512:old,releaseDate:'2026-12-25T00:00:00.000Z'}));fs.writeFileSync('artifact-windows/'+url+'.blockmap','stale synthetic blockmap');"
-          node scripts/refresh-signed-lan-feed.cjs
+          node tools/windows/refresh-signed-lan-feed.cjs
           if ((Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash.ToLowerInvariant() -cne $expectedHash) { throw 'Final signed Setup was modified.' }
           node -e "const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto'),zlib=require('node:zlib'),{createRequire}=require('node:module');const fromBuilder=createRequire(path.join(process.env.DKDS_FINAL_FEED_TOOL_ROOT,'node_modules','app-builder-lib','package.json'));const yaml=fromBuilder('js-yaml');const meta=yaml.load(fs.readFileSync('artifact-windows/latest.yml','utf8'));const setup='artifact-windows/'+meta.path;const hash=crypto.createHash('sha512');const input=fs.createReadStream(setup);input.on('data',b=>hash.update(b));input.on('error',()=>process.exitCode=1);input.on('end',()=>{const bytes=fs.statSync(setup).size,m=JSON.parse(zlib.gunzipSync(fs.readFileSync(setup+'.blockmap')));if(meta.sha512!==hash.digest('base64')||meta.sha512!==meta.files[0].sha512||bytes!==meta.files[0].size||m.version!=='2'||m.files[0].sizes.reduce((a,b)=>a+b,0)!==bytes||meta.releaseDate!=='2026-12-25T00:00:00.000Z')process.exitCode=1;else console.log('PASS independently verified final signed Setup SHA512, size, v2 blockmap coverage and release date');});"
           Write-Host 'PASS exact previously signed .102 Setup, actual pinned electron-builder 26.15.7 map and refreshed generated LAN feed. No signing/publishing.'

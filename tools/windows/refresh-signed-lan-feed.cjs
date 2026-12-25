@@ -2,7 +2,7 @@
 // Build-output-only LAN feed correction after the restricted outer signer.
 // The existing updater and signing policy are not changed.
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto'),zlib=require('node:zlib');
-const {verifyWindowsSigner}=require('../desktop/native-update');
+const {verifyPinnedSignature}=require('../../desktop/main-modules/paired-native-signature');
 const MAX_SETUP=512*1024*1024,MAX_YAML=64*1024,MAX_MAP=8*1024*1024;
 const digest=s=>typeof s==='string'&&/^[A-Za-z0-9+/]{86}==$/.test(s)&&Buffer.from(s,'base64').length===64;
 function ordinaryDir(file){
@@ -40,7 +40,7 @@ function validateMap(file,size){
    item.sizes.some(s=>!Number.isSafeInteger(s)||s<=0||s>32768)||item.checksums.some(s=>typeof s!=='string'||!/^[A-Za-z0-9+/]{24}$/.test(s))||
    item.sizes.reduce((a,b)=>a+b,0)!==size)throw Error('Generated blockmap does not cover final signed Setup.');
 }
-async function refresh(rootInput,{version,yaml,buildBlockMap,verifySigner=verifyWindowsSigner}){
+async function refresh(rootInput,{version,yaml,buildBlockMap,verifySigner=verifyPinnedSignature}){
  const root=ordinaryDir(rootInput),metaFile=childFile(root,'latest.yml',MAX_YAML);
  const original=fs.readFileSync(metaFile,'utf8'),meta=yaml.load(original),entry=validateMeta(meta,version);
  const exe=childFile(root,entry.url,MAX_SETUP),mapFile=childFile(root,entry.url+'.blockmap',MAX_MAP);
@@ -77,7 +77,7 @@ function pinnedTools(){
  return {buildBlockMap:require(path.join(builder,'out','targets','blockmap','blockmap.js')).buildBlockMap,yaml:fromBuilder('js-yaml')};
 }
 async function main(){
- const root=path.resolve(__dirname,'..'),version=require(path.join(root,'package.json')).version;
+ const root=path.resolve(__dirname,'../..'),version=require(path.join(root,'package.json')).version;
  const receipt=await refresh(path.join(root,'artifact-windows'),{version,...pinnedTools()});
  console.log('Final signed LAN Setup metadata and blockmap verified: '+JSON.stringify(receipt));
 }
