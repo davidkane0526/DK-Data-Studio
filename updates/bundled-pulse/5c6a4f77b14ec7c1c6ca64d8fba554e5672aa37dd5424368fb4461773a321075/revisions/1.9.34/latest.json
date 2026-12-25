@@ -1,0 +1,14 @@
+{
+  "schema": "dkds-bundled-tool-channel-v1",
+  "id": "com.dkds.tools.pulse-sampler",
+  "activity": "pulse-sampler-tool",
+  "version": "1.9.34",
+  "apiVersion": "1.19.0",
+  "packageFormat": 2,
+  "bytes": 74369,
+  "sha256": "f9ff3f58cf96770e3d951d5ede9597a2c0d1dcb5906888927205d8a2393984bf",
+  "baselineVersion": "1.9.33",
+  "baselineSha256": "5c6a4f77b14ec7c1c6ca64d8fba554e5672aa37dd5424368fb4461773a321075",
+  "commit": "ed1829bed7a86a7b7c3ac8d248b4be43f2a87a13",
+  "minimumCoreVersion": "3.72.87"
+}
