@@ -538,6 +538,7 @@ async function initializePluginArchitecture(candidate=null){
   deps.references.registerKernelTools(window.DKDSKernel);
   window.DKDSKernel?.configure?.({
     captureWorkflowScope:deps.artifacts.captureWorkflowScope,
+    hasProtectedProject:()=>state.artifactStore?.hasProtectedAcquisition?.()===true||(state.projectTabs||[]).some(tab=>tab.artifactStore?.hasProtectedAcquisition?.()===true),
     captureAiWindowScope:()=>deps.projectTabs.captureProjectScope(),
     aiWindowScope:()=>{const t=activeProjectTab();return t?{tab:t.id,project:t.projectId}:null;},
     projectReferenceAgent:deps.references.agentDispatch,

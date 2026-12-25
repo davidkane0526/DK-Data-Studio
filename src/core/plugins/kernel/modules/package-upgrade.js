@@ -23,7 +23,8 @@ function create({active,externalPackages,commandGet,runCommand,reserveUiCommand,
   function checkCapabilities(row,from){
     const host=window.electronAPI,api=window.DKDSPackageCheck,version=window.DKDS_BUILTIN_PLUGIN_INDEX_META?.appVersion;
     if(!host?.pluginInstallSupportsSnapshot||host.isWebClient||!(host.isElectronApp||host.isNativeClient)||
-       !api?.newerVersion||!api?.sha256Hex||!api?.forPlugin||!window.DKDSUI?.dialogs?.confirm||
+       !api?.newerVersion||!api?.sha256Hex||!api?.forPlugin||
+       (host.isElectronApp?(!host.pluginApproveGeneratedPackage||!host.pluginCancelGeneratedPackage):!window.DKDSUI?.dialogs?.confirm)||
        !host.pluginExternalList||!host.pluginValidateGeneratedPackage||!host.pluginInstallGeneratedPackage||!host.pluginRestorePackage||
        !/^\d+\.\d+\.\d+$/.test(version)||api.newerVersion(row.minimumCore,version)||
        !api.newerVersion(row.version,row.from)||window.DKDSPluginContract?.API_VERSION!==row.apiVersion||
@@ -104,19 +105,24 @@ function create({active,externalPackages,commandGet,runCommand,reserveUiCommand,
       if(plan.installationKind==='override'||plan.requiresRestart||
          (plan.previousVersion!==undefined&&plan.previousVersion!==from))throw changed();
       await ready(ticket);
-      const confirmed=await window.DKDSUI.dialogs.confirm({
-        tone:'warning',title:'更新插件',subtitle:m.name+'  v'+from+' → v'+version,
-        message:row.notice+' 插件包含可执行 JavaScript，可访问其声明的能力和工作区数据。请保存工程，仅在信任来源时安装。无需卸载旧版。',
-        meta:[{label:'插件 ID',value:id},{label:'来源',value:new URL(row.url).hostname},{label:'SHA-256',value:row.sha256}],
-        cancelLabel:'取消',confirmLabel:'安装更新'
-      });
-      if(confirmed!==true)return null;
-      await ready(ticket);
-      ticket.approved=JSON.stringify(pkg);
+      // Electron uses the exact native approval within the generated installer.
+      // Other existing native clients retain their original review UI.
+      if(!window.electronAPI.isElectronApp){
+        const confirmed=await window.DKDSUI.dialogs.confirm({
+          tone:'warning',title:'更新插件',subtitle:m.name+'  v'+from+' → v'+version,
+          message:row.notice+' 插件包含可执行 JavaScript，可访问其声明的能力和工作区数据。请保存工程，仅在信任来源时安装。无需卸载旧版。',
+          meta:[{label:'插件 ID',value:id},{label:'来源',value:new URL(row.url).hostname},{label:'SHA-256',value:row.sha256}],
+          cancelLabel:'取消',confirmLabel:'安装更新'
+        });
+        if(confirmed!==true)return null;
+        await ready(ticket);
+      }
+      ticket.candidate=JSON.stringify(pkg);
       ticket.normalized=JSON.stringify(plan.package||pkg);
       // Install the same verified in-memory model on both platforms. Older
       // plugin commands only accepted file text and cannot consume ZIP bytes.
-      const result=await installGeneratedPluginPackage(pkg);
+      const result=await installGeneratedPluginPackage(pkg,{reviewNotice:row.notice});
+      if(!result)return null;
       const after=current(id);
       if(result?.id!==id||result.version!==version||after?.source!=='external'||
          !after.active||after.version!==version)throw Error('未确认新版本已载入。请重启应用并核对插件版本。');
@@ -126,7 +132,7 @@ function create({active,externalPackages,commandGet,runCommand,reserveUiCommand,
   function pendingFor(pkg){return pending.has(pkg?.manifest?.id);}
   async function beforeCommit(pkg,normalized){
     const id=pkg?.manifest?.id,ticket=pending.get(id);
-    if(!ticket?.approved||ticket.consumed||ticket.approved!==JSON.stringify(pkg)||
+    if(!ticket?.candidate||ticket.consumed||ticket.candidate!==JSON.stringify(pkg)||
        ticket.normalized!==JSON.stringify(normalized))throw changed();
     ticket.consumed=true;
     const previous=(await window.electronAPI.pluginExternalList())?.packages?.filter(row=>row.manifest?.id===id);

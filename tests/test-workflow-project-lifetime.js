@@ -5,7 +5,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
 const read=file=>fs.readFileSync(path.resolve(__dirname,'..',file),'utf8');
 const c={structuredClone,console,dispatchEvent(){},DKDSUI:{dialogs:{show:async()=>'delete'}}};
 c.window=c;c.globalThis=c;vm.createContext(c);
-for(const file of ['data/edit-memory','data/model','project/history','workflow/engine','host/studio-kernel-runtime','services/mcp-runtime']){
+for(const file of ['data/edit-memory','data/table-owner-feed','data/model','project/history','workflow/engine','host/automation-data-policy','host/studio-kernel-runtime','services/mcp-runtime']){
   const name='src/core/'+file+'.js';vm.runInContext(read(name),c,{filename:name});
 }
 global.DKDSStyleGate={KINDS:{RUNTIME_INLINE:'runtime-inline',CONFIG_TOKEN:'config-token'},set(){},remove(){},setToken(){}};
@@ -27,7 +27,9 @@ W.configure({getProvider:()=>W.normalizeProvider('analyzer','orders.mean',{run({
 }}),emit:(name,event)=>{events.push({name,event});onEvent?.(name);}});
 const app=read('src/app/modules/dedicated-plugin-windows.js');
 K.configure({artifacts:owner.artifactHostApi,captureWorkflowScope:owner.captureWorkflowScope,
-  artifactUpsert:artifact=>owner.projectHistoryHostApi().commitArtifactMutation({after:{upserts:[artifact]}})});
+  hasProtectedProject:()=>state.artifactStore?.hasProtectedAcquisition?.()===true||state.projectTabs.some(tab=>tab.artifactStore?.hasProtectedAcquisition?.()===true),
+  artifactUpsert:artifact=>{const previous=owner.artifactHostApi().get(artifact.id);return owner.projectHistoryHostApi().commitArtifactMutation({before:previous?{upserts:[previous]}:{removedIds:[artifact.id]},after:{upserts:[artifact]}});},
+  artifactRemove:id=>{const previous=owner.artifactHostApi().get(id);if(!previous)return false;owner.projectHistoryHostApi().commitArtifactMutation({before:{upserts:[previous]},after:{removedIds:[id]}});return true;}});
 const add=(id,value)=>D.createTable({id,columns:[{key:'sales',unit:'SGD',values:[value]}]});
 const make=(id,value)=>{
   const tab=tabs.blankProjectTab();tab.projectId=id;tab.artifactStore.add(add('clean',value));state.projectTabs.push(tab);
@@ -140,6 +142,63 @@ const terminal=()=>events.filter(row=>/^workflow:(cancelled|failed|completed)$/.
   assert.equal(tabs.activeProjectTab(),b);assert(a.artifactStore.has('owner-only'));
   assert.equal(snapshot(b),other);assert.equal(deltas.length,0,'a source delta was sent under the new tab ID');
   delete c.electronAPI;delete c.DKDSPlugins;go(a);
+
+  // Actual dormant-provider public MCP path. Acquisition enters the same
+  // current Store via local owner history while the real analyzer is pending.
+  const raw=D.createTable({id:'dkts:kxci:legacy-run',semanticType:'science.transport.iv',
+    metadata:{instrument:'KI4200A',rawInstrumentResponse:true,acquisition:{runId:'legacy-run',provenance:'source'},
+      dktsRun:{provenance:'kxci-native-acquisition'}},
+    columns:[{key:'current',values:[-2,0,3]}]});
+  const rpc=(tool,arguments_,generic=false)=>M.handle(JSON.stringify({jsonrpc:'2.0',id:2,method:'tools/call',
+    params:{name:generic?'kernel_call':K.get(tool).mcpName,arguments:generic?{tool,args:arguments_}:arguments_}}));
+  const delayed=rpc('workflow.run',args('acquired-during'));
+  owner.projectHistoryHostApi().commitArtifactMutation({before:{removedIds:[raw.id]},after:{upserts:[raw]}});
+  const beforeAcquisition=snapshot(a),otherAcquisition=snapshot(b);
+  finish('acquired-during',['must-not-appear']);
+  assert.equal((await delayed).result.isError,true);
+  assert.equal(snapshot(a),beforeAcquisition);assert.equal(snapshot(b),otherAcquisition);
+  assert(!a.artifactStore.has('must-not-appear'));
+  assert.equal(terminal().at(-1).event.stage,'publication');
+  assert.equal(terminal().at(-1).name,'workflow:failed');
+  const persisted=projects.makeProject();
+  projects.loadProjectIntoActive(persisted,'fixture-archive-reopen');
+  assert(a.artifactStore.hasProtectedAcquisition(raw.id));
+  const archiveBefore=JSON.stringify(a.artifactStore.get(raw.id));
+  const denyMcp=async(tool,arguments_,generic=false)=>{
+    const result=(await rpc(tool,arguments_,generic)).result;
+    assert.equal(result.isError,true);assert.match(result.content[0].text,/不能用 AI/);
+  };
+  await denyMcp('data.artifacts.remove',{id:raw.id});
+  await denyMcp('data.artifacts.upsert',{artifact:add(raw.id,999)},true);
+  await denyMcp('history.undo',{});
+  await denyMcp('core.capabilities.invoke',{id:'core.project-history',method:'commitArtifactMutation',args:{after:{removedIds:[raw.id]}}},true);
+  assert.equal(JSON.stringify(a.artifactStore.get(raw.id)),archiveBefore);
+  const readBack=await M.handle(JSON.stringify({jsonrpc:'2.0',id:3,method:'resources/read',
+    params:{uri:'dkds://artifact/'+encodeURIComponent(raw.id)}}));
+  assert.equal(JSON.parse(readBack.result.contents[0].text).id,raw.id);
+  assert.equal((await rpc('data.artifacts.upsert',{artifact:add('unrelated-new',1)})).result.isError,false);
+  assert.equal((await rpc('data.artifacts.remove',{id:'unrelated-new'})).result.isError,false);
+  assert.equal(JSON.stringify(a.artifactStore.get(raw.id)),archiveBefore);
+  // Merely switching to an unrelated open tab must not acquire application-wide
+  // executable authority. Ordinary table-local operations and workflows still run.
+  go(b);const protectedTab=snapshot(a);
+  for(const [tool,arguments_] of [
+    ['plugin.package.install',{package:{}}],
+    ['plugin.enable',{id:'fixture.other',enabled:true}],
+    ['plugin.uninstall',{id:'fixture.other'}],
+    ['core.capabilities.invoke',{id:'core.project-history',method:'commitArtifactMutation',args:{}}],
+    ['runtime.automation.run',{}]
+  ])await denyMcp(tool,arguments_,true);
+  assert.equal((await rpc('data.artifacts.upsert',{artifact:add('ordinary-B',8)})).result.isError,false);
+  assert.equal((await rpc('data.artifacts.remove',{id:'ordinary-B'})).result.isError,false);
+  const ordinaryRun=rpc('workflow.run',args('ordinary-B-run'));finish('ordinary-B-run',['ordinary-B-result']);
+  assert.equal((await ordinaryRun).result.isError,false);
+  assert(b.artifactStore.has('ordinary-B-result'));assert.equal(snapshot(a),protectedTab);go(a);
+  // Normal local history (not an AI role) is still allowed to delete and undo.
+  owner.projectHistoryHostApi().commitArtifactMutation({before:{upserts:[a.artifactStore.get(raw.id)]},after:{removedIds:[raw.id]}});
+  assert(!a.artifactStore.has(raw.id));assert(await a.history.undo());
+  assert.equal(JSON.stringify(a.artifactStore.get(raw.id)),archiveBefore);
+  assert(a.artifactStore.hasProtectedAcquisition(raw.id));assert(await a.history.redo());assert(!a.artifactStore.has(raw.id));
 
   // Closing the last tab reuses the visible tab ID, not its owner lifetime.
   await tabs.closeProjectTab(b.id);

@@ -1,5 +1,10 @@
 module.exports = {
   "test": [
+    { "file": "tests/test-generated-plugin-native-approval.js", "args": [] },
+    { "file": "tests/test-plugin-activation-rollback.js", "args": [] },
+    { "file": "tests/test-electron-confirm-owner.js", "args": [] },
+    { "file": "tests/test-electron-lan-update-owner.js", "args": [] },
+    { "file": "tests/test-dormant-acquisition-guard.js", "args": [] },
     { "file": "tests/test-initial-main-window-options.js", "args": [] },
     { "file": "tests/signed-lan-feed-refresh.test.cjs", "args": [] },
     { "file": "tests/electron-lan-project-follower.test.cjs", "args": [] },

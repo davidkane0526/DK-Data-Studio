@@ -5,12 +5,13 @@ const path=require('path');
 const os=require('os');
 const crypto=require('crypto');
 const childProcess=require('child_process');
+const {sameOwner}=require('./plugin-activation-rollback');
 
 const MAX_SOURCE_BYTES=4*1024*1024;
 const SESSION_TTL_MS=30*60*1000;
 const PYTHON_FILES=['dkds_source_import.py','dkds_source_workflow.py','dkds_table_transform.py','dkds_table_transform_task.py','dkds_plugin_gen.py','dkds_portable_task.py'];
 
-function createPluginAuthoringRuntime({app,appRoot,dialog,nativeSaveRuntime,nativeDialogBroker,pluginInstallPlan,commitPluginInstall}){
+function createPluginAuthoringRuntime({app,appRoot,dialog,nativeSaveRuntime,nativeDialogBroker,pluginInstallPlan,commitPluginInstall,identify}){
   const sessions=new Map();
   let pythonCache=null;
   let toolRootCache='';
@@ -184,34 +185,39 @@ function createPluginAuthoringRuntime({app,appRoot,dialog,nativeSaveRuntime,nati
     return {ok:true,package:installed,installationKind:plan.installationKind,requiresRestart:plan.requiresRestart};
   }
 
+  function ownerFor(event){const owner=identify?.(event);if(!owner)throw Error('Plugin authoring requires the current main document.');return owner;}
+  function ownedSession(event,token){const row=session(token);if(!sameOwner(row.owner,ownerFor(event)))throw Error('Plugin authoring document changed.');return row;}
   function installIpc(ipcMain){
     ipcMain.handle('plugins:authoringStatus',async()=>({available:!!resolvePython(),python:resolvePython(),sourceExecuted:false,runtimePythonRequired:false}));
-    ipcMain.handle('plugins:authoringSelectSource',async()=>{
-      const python=resolvePython();
-      if(!python)return {ok:false,error:{code:'PYTHON_AUTHORING_UNAVAILABLE',message:'未找到 Python 3。请安装 Python 3 后重新导入；生成后的插件本身不依赖 Python。'}};
-      const result=await dialog.showOpenDialog({
-        title:'选择 Python / Jupyter 插件源码',properties:['openFile'],
-        filters:[{name:'Python / Jupyter',extensions:['py','ipynb']},{name:'Python',extensions:['py']},{name:'Jupyter Notebook',extensions:['ipynb']}]
-      });
-      if(result.canceled||!result.filePaths.length)return {ok:true,canceled:true};
-      try{return {ok:true,canceled:false,...publicAnalysis(analyzeSource(result.filePaths[0]))};}
-      catch(err){return {ok:false,error:{code:String(err.code||'PLUGIN_AUTHORING_ANALYZE_FAILED'),message:String(err.message||err)}};}
+    ipcMain.handle('plugins:authoringSelectSource',async(event)=>{
+      try{
+        const owner=ownerFor(event),python=resolvePython();
+        if(!python)return {ok:false,error:{code:'PYTHON_AUTHORING_UNAVAILABLE',message:'未找到 Python 3。请安装 Python 3 后重新导入；生成后的插件本身不依赖 Python。'}};
+        const result=await nativeDialogBroker.run(event,{kind:'pluginAuthoringSource',source:'core.plugin-manager.python-authoring'},async parent=>{
+          if(!parent||parent.webContents!==owner.owner)return null;
+          return dialog.showOpenDialog(parent,{title:'选择 Python / Jupyter 插件源码',properties:['openFile'],
+            filters:[{name:'Python / Jupyter',extensions:['py','ipynb']},{name:'Python',extensions:['py']},{name:'Jupyter Notebook',extensions:['ipynb']}]});
+        },{blockedValue:null});
+        if(!result||result.canceled||!result.filePaths.length)return {ok:true,canceled:true};
+        if(!sameOwner(owner,ownerFor(event)))throw Error('Plugin authoring document changed.');
+        const row=analyzeSource(result.filePaths[0]);row.owner=owner;return {ok:true,canceled:false,...publicAnalysis(row)};
+      }catch(err){return {ok:false,error:{code:String(err.code||'PLUGIN_AUTHORING_ANALYZE_FAILED'),message:String(err.message||err)}};}
     });
-    ipcMain.handle('plugins:authoringSelectRoots',async(_event,payload={})=>{
-      try{return {ok:true,...selectRoots(session(payload.token),payload.rootIds)};}
+    ipcMain.handle('plugins:authoringSelectRoots',async(event,payload={})=>{
+      try{return {ok:true,...selectRoots(ownedSession(event,payload.token),payload.rootIds)};}
       catch(err){return {ok:false,error:{code:String(err.code||'PLUGIN_AUTHORING_ROOT_SELECTION_FAILED'),message:String(err.message||err)}};}
     });
-    ipcMain.handle('plugins:authoringBuild',async(_event,payload={})=>{
-      try{return build(session(payload.token),payload.functionId,payload.rootIds);}
+    ipcMain.handle('plugins:authoringBuild',async(event,payload={})=>{
+      try{return build(ownedSession(event,payload.token),payload.functionId,payload.rootIds);}
       catch(err){return {ok:false,error:{code:String(err.code||'PLUGIN_AUTHORING_BUILD_FAILED'),message:String(err.message||err)}};}
     });
-    ipcMain.handle('plugins:authoringInstall',async(_event,payload={})=>{
-      try{return install(session(payload.token));}
+    ipcMain.handle('plugins:authoringInstall',async(event,payload={})=>{
+      try{return install(ownedSession(event,payload.token));}
       catch(err){return {ok:false,error:{code:String(err.code||'PLUGIN_AUTHORING_INSTALL_FAILED'),message:String(err.message||err)}};}
     });
     ipcMain.handle('plugins:authoringExport',async(event,payload={})=>{
-      const row=session(payload.token);
-      if(!row.package)throw new Error('请先构建并验证插件。');
+      const row=ownedSession(event,payload.token),packageModel=row.package;
+      if(!packageModel)throw new Error('请先构建并验证插件。');
       if(!nativeSaveRuntime.authorized(payload,'export')){
         nativeSaveRuntime.blockMissing({...payload,source:payload?.source||'core.plugin-manager.python-authoring'},'export');
         return null;
@@ -225,7 +231,8 @@ function createPluginAuthoringRuntime({app,appRoot,dialog,nativeSaveRuntime,nati
         return parent?dialog.showSaveDialog(parent,options):dialog.showSaveDialog(options);
       },{blockedValue:null});
       if(!result||result.canceled||!result.filePath)return null;
-      fs.writeFileSync(result.filePath,require('../plugin-package-reader').writePluginPackage(row.package));
+      if(ownedSession(event,payload.token).package!==packageModel)throw Error('Plugin authoring package changed.');
+      fs.writeFileSync(result.filePath,require('../plugin-package-reader').writePluginPackage(packageModel));
       return {path:result.filePath,name:path.basename(result.filePath),id:manifest.id,version:manifest.version};
     });
   }
