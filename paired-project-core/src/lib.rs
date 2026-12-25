@@ -19,4 +19,6 @@ mod electron_package_owner;
 #[cfg(feature="electron-native-host")]
 mod electron_local_control;
 #[cfg(feature="electron-native-host")]
+mod electron_owner_handshake;
+#[cfg(feature="electron-native-host")]
 pub fn verify_installed_electron_package_seal()->Option<String>{electron_package_owner::verified_installed_seal()}
