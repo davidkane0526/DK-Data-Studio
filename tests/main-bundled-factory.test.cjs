@@ -7,7 +7,7 @@ const manifest=JSON.parse(fs.readFileSync(path.join(root,'plugin.json'),'utf8'))
 const plain=v=>JSON.parse(JSON.stringify(v));
 const baseOwner={pluginId:ID,projectId:'project',tabId:'tab',ownerId:'tab',activityId:'pulse-sampler-tool'};
 const oldOwner={...baseOwner,sessionId:'child-old',documentGeneration:'child-old-doc',version:manifest.version};
-const nextManifest={...manifest,version:'1.9.33'};
+const parts=manifest.version.split('.').map(Number);const nextManifest={...manifest,version:[parts[0],parts[1],parts[2]+1].join('.')};
 const owner={...baseOwner,sessionId:'child-next',documentGeneration:'child-next-doc',version:nextManifest.version};
 const oldMain={...oldOwner,sessionId:'main',documentGeneration:'main-doc'};
 const nextMain={...oldMain,version:nextManifest.version};
