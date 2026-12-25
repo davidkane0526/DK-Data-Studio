@@ -19,7 +19,8 @@ const PORTABLE=/^DK-Data-Studio-Portable-(\d+\.\d+\.\d+)-(a\d{4,})-x64\.exe$/;
 const SETUP=/^DK-Data-Studio-Setup-(\d+\.\d+\.\d+)-(a\d{4,})-x64\.exe$/;
 // SHA-1 thumbprints of the certificates allowed to sign Windows packages
 // (tools/windows/dk-studio-signing.cer). Empty: no signer check.
-const WINDOWS_SIGNERS=Object.freeze(['1A4C0243E07E5F26E19E2ACACD2589A855D683B6']);
+const {WINDOWS_SIGNERS}=require('./main-modules/windows-publisher-pin');
+const {verifyPinnedSignature}=require('./main-modules/paired-native-signature');
 const LIMIT=180*1024*1024;
 // An NSIS installation keeps its uninstaller next to the application.
 function installedBySetup(dir){
@@ -28,27 +29,21 @@ function installedBySetup(dir){
 }
 // Authenticode of a file: the signer thumbprint and whether the file is intact.
 // A self-signed signer that this PC does not trust reports UnknownError.
-function readWindowsSignature(file){
-  return new Promise((resolve,reject)=>{
-    const child=spawn('powershell.exe',['-NoProfile','-NonInteractive','-Command',
-      '$s=Get-AuthenticodeSignature -LiteralPath $env:DKDS_SIGNED_FILE;'+
-      '[Console]::Out.Write([string]$s.Status+"|"+[string]$s.SignerCertificate.Thumbprint)'],
-    {env:{...process.env,DKDS_SIGNED_FILE:file},stdio:['ignore','pipe','ignore'],windowsHide:true});
-    let out='';
-    child.stdout.on('data',chunk=>{out+=chunk;});
-    child.once('error',reject);
-    child.once('close',()=>{
-      const [status='',thumbprint='']=out.trim().split('|');
-      resolve({status,thumbprint:thumbprint.toUpperCase()});
-    });
-  });
-}
-async function verifyWindowsSigner(file,signers=WINDOWS_SIGNERS,read=readWindowsSignature){
-  if(!signers.length)return true;
-  const {status,thumbprint}=await read(file);
-  if(!['Valid','UnknownError'].includes(status))throw Error('更新文件签名无效（'+(status||'未签名')+'）');
-  if(!signers.includes(thumbprint))throw Error('更新文件不是由固定证书签名的');
-  return true;
+async function verifyWindowsSigner(file,signers=WINDOWS_SIGNERS,read){
+  // Preserve only the explicit dependency-injected historical test seam.
+  // Every production download/installation calls the native OS provider-state
+  // verifier with the fixed publisher pin; generic UnknownError is not a
+  // production acceptance result and module autoload failures cannot masquerade
+  // as an unsigned artifact.
+  if(typeof read==='function'){
+    if(!signers.length)return true;
+    const {status,thumbprint}=await read(file);
+    if(!['Valid','UnknownError'].includes(status))throw Error('更新文件签名无效（'+(status||'未签名')+'）');
+    if(!signers.includes(thumbprint))throw Error('更新文件不是由固定证书签名的');
+    return true;
+  }
+  if(read!==undefined||!Array.isArray(signers)||signers.length!==1||signers[0]!==WINDOWS_SIGNERS[0])throw Error('固定 Windows 签名证书不可用。');
+  return verifyPinnedSignature(file);
 }
 function trusted(url){
   return url.protocol==='https:'&&(

@@ -37,6 +37,10 @@ assert.equal(crypto.createHash('sha1').update(cer).digest('hex').toUpperCase(),p
   await assert.rejects(native.verifyWindowsSigner('x',native.WINDOWS_SIGNERS,read('HashMismatch',pinned)),/签名无效/);
   await assert.rejects(native.verifyWindowsSigner('x',native.WINDOWS_SIGNERS,read('NotSigned','')),/签名无效/);
   assert.equal(await native.verifyWindowsSigner('x',[],read('NotSigned','')),true);
+  // Empty or substituted signer sets are only tolerated by the explicit
+  // injected legacy test seam, never the production native verifier.
+  await assert.rejects(native.verifyWindowsSigner('x',[]),/固定 Windows 签名证书/);
+  await assert.rejects(native.verifyWindowsSigner('x',['0'.repeat(40)]),/固定 Windows 签名证书/);
   // Release workflow ships both editions and signs them before upload.
   const workflow=fs.readFileSync(path.join(root,'.github/workflows/build-windows.yml'),'utf8');
   assert(workflow.includes('DK-Data-Studio-Setup-$env:DKDS_RELEASE_VERSION-$env:DKDS_HOT_BUILD_ID-x64.exe'));
