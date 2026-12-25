@@ -1,0 +1,124 @@
+name: DKDS .102 native owner production source proof (unsigned/unpublished)
+on:
+  push:
+    branches: [feat/electron-paired-project-production-source-proof]
+permissions:
+  contents: read
+jobs:
+  sealed-package:
+    if: github.repository == 'davidkane0526/DK-Data-Studio' && contains(github.event.head_commit.message, '[paired-production-source-proof]')
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Prove immutable actual unpacked Electron bytes, unsigned negative signer, sealed Rust helper and both repacked payloads
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          if (!$IsWindows -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:GITHUB_ACTIONS -cne 'true') { throw 'Hosted Windows only.' }
+          if (Test-Path -LiteralPath 'C:\S4200') { throw 'No instrument environment in this proof.' }
+          foreach ($name in @('WINDOWS_SIGNING_PFX','WINDOWS_SIGNING_PASSWORD','CSC_LINK','CSC_KEY_PASSWORD','WIN_CSC_LINK','WIN_CSC_KEY_PASSWORD','CSC_KEY_LINK')) {
+            if ([Environment]::GetEnvironmentVariable($name)) { throw 'No signing credentials in unsigned proof.' }
+          }
+          $parent = (& git rev-parse HEAD^).Trim()
+          $paths = @(& git diff --name-only HEAD^ HEAD)
+          if ($parent -cne '2459dff41507832d8c88d2d2bd58deac438829e6' -or $paths.Count -ne 1 -or $paths[0] -cne '.github/workflows/electron-paired-project-production-source-proof.yml') { throw 'Unexpected exact source parent or diff.' }
+          if ((& git rev-parse HEAD:paired-project-core/Cargo.lock).Trim() -cne '24647417cc2729de42524f327454bf8db93594f1') { throw 'Exact standalone lock changed.' }
+          $root = Join-Path $env:RUNNER_TEMP ('dkds-sealed-package-proof-' + [Guid]::NewGuid().ToString('N'))
+          New-Item -ItemType Directory -Path $root | Out-Null
+          $electronRoot = Join-Path $root 'electron'
+          git fetch --no-tags origin 7da10c3bf251110440f0fa06dabf0cb330e9bc45
+          git worktree add --detach $electronRoot 7da10c3bf251110440f0fa06dabf0cb330e9bc45
+          Push-Location $electronRoot
+          try {
+            if ((& git rev-parse HEAD).Trim() -cne '7da10c3bf251110440f0fa06dabf0cb330e9bc45') { throw 'Exact Electron package source mismatch.' }
+            npm install --no-audit --no-fund --no-package-lock
+            node --test tests/paired-helper-package-seal.test.cjs tests/electron-lan-project-follower.test.cjs tests/electron-paired-project-parent-channel.test.cjs tests/paired-helper-lifecycle.test.cjs tests/electron-paired-project-view.test.cjs tests/electron-paired-project-native-bindings.test.cjs
+            npm run check
+            npm run runtime:build
+            npm run styles:build
+            npm run brand:assets
+            npm run sdk:authoring
+            node scripts/generate-plugin-index.js
+            node scripts/validate-plugins.js
+            node scripts/prepare-build.js --windows-unpacked
+            node scripts/prepare-paired-helper-package.js seal
+            $seal = Get-Content -Raw 'dist/paired-helper-seal.json' | ConvertFrom-Json
+            $env:DKDS_ELECTRON_PACKAGE_VERSION = $seal.productVersion
+            $env:DKDS_ELECTRON_PARENT_SHA256 = $seal.parentSha256
+            $env:DKDS_ELECTRON_ASAR_SHA256 = $seal.asarSha256
+          } finally { Pop-Location }
+          $env:CARGO_TARGET_DIR = Join-Path $root 'target'
+          rustup toolchain install stable --profile minimal
+          $features = 'electron-native-host'
+          $metadata = Join-Path $root 'sealed-native-metadata.json'
+          cargo +stable metadata --locked --manifest-path paired-project-core/Cargo.toml --features $features --format-version 1 --filter-platform x86_64-pc-windows-msvc | Set-Content -Encoding utf8 $metadata
+          python paired-project-core/verify-core-lock.py src-tauri/Cargo.lock paired-project-core/Cargo.lock $metadata
+          cargo +stable test --locked --manifest-path paired-project-core/Cargo.toml --features $features --lib -- --test-threads=1
+          cargo +stable build --locked --release --manifest-path paired-project-core/Cargo.toml --features $features --bin dkds-paired-project-host
+          Push-Location $electronRoot
+          try {
+            $buildDir = Join-Path $electronRoot 'dist\paired-helper-build'
+            New-Item -ItemType Directory -Path $buildDir | Out-Null
+            $unsigned = Join-Path $buildDir 'dkds-paired-project-host.exe'
+            Copy-Item -LiteralPath (Join-Path $root 'target\release\dkds-paired-project-host.exe') -Destination $unsigned
+            $signature = Get-AuthenticodeSignature -LiteralPath $unsigned
+            if ($signature.Status -ne 'NotSigned' -or $signature.SignerCertificate) { throw 'Expected a truly unsigned proof artifact.' }
+            $PSNativeCommandUseErrorActionPreference = $false
+            $denied = @(& node scripts/prepare-paired-helper-package.js stage 2>&1)
+            $deniedExit = $LASTEXITCODE
+            $PSNativeCommandUseErrorActionPreference = $true
+            $denied | Write-Host
+            if ($deniedExit -eq 0 -or @($denied | Where-Object { ("$($_)").Trim() -ceq '更新文件签名无效（未签名）' }).Count -eq 0 -or (Test-Path -LiteralPath 'dist/win-unpacked/resources/dkds-native') -or (Test-Path -LiteralPath 'dist/paired-helper-stage.json')) { throw 'Production signed staging did not deny the unsigned helper exactly.' }
+            # This unsigned hosted fixture copies only the exact tested bytes
+            # using the pure staging primitive, never the production stage/
+            # repack approval path and never a release or signing environment.
+            node -e "const fs=require('node:fs'),p=require('./scripts/prepare-paired-helper-package');const seal=JSON.parse(fs.readFileSync('dist/paired-helper-seal.json'));const source='dist/paired-helper-build/dkds-paired-project-host.exe';const helperSha256=p.hashFile(source);p.copyHelperBytes('dist/win-unpacked',seal,source,helperSha256);fs.writeFileSync('dist/paired-helper-unsigned-proof.json',JSON.stringify({schema:1,seal,helperSha256}),{flag:'wx'});"
+            $staged = Join-Path $electronRoot 'dist\win-unpacked\resources\dkds-native\dkds-paired-project-host.exe'
+            function Verify-SealedHelper([string]$Path) {
+              $receipt = (& $Path --verify-package-seal | Out-String) | ConvertFrom-Json
+              if ($LASTEXITCODE -ne 0 -or $receipt.schema -ne 1 -or $receipt.productVersion -cne $seal.productVersion -or $receipt.parentSha256 -cne $seal.parentSha256 -or $receipt.asarSha256 -cne $seal.asarSha256) { throw 'Actual embedded package seal mismatch.' }
+            }
+            Verify-SealedHelper $staged
+            $PSNativeCommandUseErrorActionPreference = $false
+            & $unsigned --verify-package-seal
+            $wrongLayoutExit = $LASTEXITCODE
+            & $staged --dkds-paired-project-owner-v1
+            $unattestedOwnerExit = $LASTEXITCODE
+            $PSNativeCommandUseErrorActionPreference = $true
+            if ($wrongLayoutExit -eq 0 -or $unattestedOwnerExit -eq 0) { throw 'Wrong layout or unattested production owner command accepted.' }
+            node -e "const {spawn}=require('node:child_process'),p=process.argv[1];const c=spawn(p,['--dkds-paired-project-owner-v1'],{shell:false,stdio:['pipe','pipe','pipe'],windowsHide:true});let n=0;const t=setTimeout(()=>{c.kill();process.exitCode=1},5000);c.stdout.on('data',b=>n+=b.length);c.stderr.resume();c.on('error',()=>{clearTimeout(t);process.exitCode=1});c.on('exit',(code)=>{clearTimeout(t);if(code===0||n!==0||code===null)process.exitCode=1;else console.log('PASS production actual foreign parent with inherited pipes denied before any witness');});" $staged
+            # Actual unsigned proof transport only. Production repack refuses
+            # unsigned inner helpers. No credentials, no publishing.
+            & npx.cmd --yes --package=electron-builder@26.15.7 electron-builder --win nsis portable --prepackaged dist/win-unpacked --publish never
+            node scripts/verify-dist.js
+            node -e "const fs=require('node:fs'),p=require('./scripts/prepare-paired-helper-package');p.verifyStage('dist/win-unpacked',JSON.parse(fs.readFileSync('dist/paired-helper-unsigned-proof.json')));"
+            Verify-SealedHelper $staged
+            $seven = 'C:\Program Files\7-Zip\7z.exe'
+            if (!(Test-Path -LiteralPath $seven)) { throw 'Exact 7-Zip extraction tool unavailable.' }
+            $assets = @(Get-ChildItem -Path 'dist' -File -Filter '*.exe' | Where-Object { $_.Name -match '(?i)Portable|-Setup-' })
+            if ($assets.Count -ne 2) { throw 'Expected actual Setup and Portable EXE.' }
+            foreach ($asset in $assets) {
+              $kind = if ($asset.Name -match '(?i)Portable') { 'portable' } else { 'setup' }
+              $outer = Join-Path $root ('extract-' + $kind)
+              $inner = Join-Path $root ('payload-' + $kind)
+              New-Item -ItemType Directory -Path $outer,$inner | Out-Null
+              & $seven x -y -bso0 -bsp0 ("-o" + $outer) $asset.FullName
+              $archive = @(Get-ChildItem -LiteralPath $outer -Recurse -File | Where-Object { $_.Name -eq 'app-64.7z' })
+              if ($archive.Count -ne 1) { throw "Exact x64 app archive not found in $kind." }
+              & $seven x -y -bso0 -bsp0 ("-o" + $inner) $archive[0].FullName
+              $env:DKDS_UNSIGNED_PROOF_PAYLOAD = $inner
+              node -e "const fs=require('node:fs'),p=require('./scripts/prepare-paired-helper-package');p.verifyStage(process.env.DKDS_UNSIGNED_PROOF_PAYLOAD,JSON.parse(fs.readFileSync('dist/paired-helper-unsigned-proof.json')));"
+              Verify-SealedHelper (Join-Path $inner 'resources\dkds-native\dkds-paired-project-host.exe')
+              Write-Host "PASS $kind contains exact immutable parent/app.asar/helper bytes; embedded seal verified."
+            }
+          } finally { Pop-Location }
+          git diff --exit-code -- paired-project-core/Cargo.lock
+          Write-Host 'PASS actual unpacked sealed native helper, unsigned production signer denial, exact unsigned NSIS/Portable transport; exact production owner compile and unsealed/foreign parent denial; no credentials, signing, publishing or user data.'
