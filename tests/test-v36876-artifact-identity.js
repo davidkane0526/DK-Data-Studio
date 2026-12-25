@@ -7,7 +7,7 @@ const vm=require('vm');
 const root=path.resolve(__dirname,'..');
 const context={console,structuredClone,ArrayBuffer,Float64Array,Date,Math,JSON,Number,String,Array,Object,Map,Set,WeakMap};
 context.window=context;context.globalThis=context;vm.createContext(context);
-vm.runInContext(fs.readFileSync(path.join(root,'src/core/data/model.js'),'utf8'),context,{filename:'model.js'});
+vm.runInContext(fs.readFileSync(path.join(root,'src/core/data/artifact-store.js'),'utf8'),context,{filename:'artifact-store.js'});vm.runInContext(fs.readFileSync(path.join(root,'src/core/data/model.js'),'utf8'),context,{filename:'model.js'});
 const D=context.DKDSData;
 
 function legacyCanonicalize(value){
@@ -64,7 +64,7 @@ assert(!Object.prototype.hasOwnProperty.call(serialized,'revision')&&!serialized
 assert.strictEqual(restored.fingerprint(source.id),store.fingerprint(source.id),'Save/restore must preserve canonical Artifact identity.');
 assert(restored.artifactRevision(source.id)>0,'Restored Artifacts receive a fresh Store-local change stamp.');
 
-const modelSource=fs.readFileSync(path.join(root,'src/core/data/model.js'),'utf8');
+const modelSource=fs.readFileSync(path.join(root,'src/core/data/artifact-store.js'),'utf8');
 const facadeSource=fs.readFileSync(path.join(root,'src/core/plugins/kernel/modules/plugin-api.js'),'utf8');
 const dataCenterSource=fs.readFileSync(path.join(root,'src/plugins/data-center/feature-runtime.js'),'utf8');
 const dataCenterChartSource=fs.readFileSync(path.join(root,'src/plugins/data-center/chart-runtime.js'),'utf8');

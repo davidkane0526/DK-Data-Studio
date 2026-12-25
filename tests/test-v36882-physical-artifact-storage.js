@@ -6,7 +6,7 @@ const vm=require('vm');
 const root=path.resolve(__dirname,'..');
 const context={console,structuredClone,ArrayBuffer,DataView,Float64Array,Float32Array,Int32Array,Uint32Array,Int16Array,Uint16Array,Int8Array,Uint8Array,Date,Math,JSON,Number,String,Array,Object,Map,Set,WeakMap,Promise};
 context.window=context;context.globalThis=context;vm.createContext(context);
-vm.runInContext(fs.readFileSync(path.join(root,'src/core/data/model.js'),'utf8'),context,{filename:'model.js'});
+vm.runInContext(fs.readFileSync(path.join(root,'src/core/data/artifact-store.js'),'utf8'),context,{filename:'artifact-store.js'});vm.runInContext(fs.readFileSync(path.join(root,'src/core/data/model.js'),'utf8'),context,{filename:'model.js'});
 const D=context.DKDSData;
 
 const table=D.createTable({
@@ -84,7 +84,7 @@ const fallback=D.createStore([invalidInt]);
 assert.strictEqual(fallback.storageProfile().typedColumns,0,'Values that are not exact for the declared integer dtype must stay on lossless Array backing rather than being coerced.');
 assert.deepStrictEqual(Array.from(fallback.get(invalidInt.id).columns[0].values),[1,2.5,3]);
 
-const source=fs.readFileSync(path.join(root,'src/core/data/model.js'),'utf8');
+const source=fs.readFileSync(path.join(root,'src/core/data/artifact-store.js'),'utf8');
 assert(source.includes('createColumnBacking')&&source.includes('materializeStoreArtifact'),'Physical backing must remain an internal Store concern behind the existing Artifact API.');
 assert(!/get\(id\).*Float64Array/.test(source),'Public Store get() must not become a typed-array API.');
 console.log('v3.68.82 Store-owned typed physical table backing + public Artifact parity PASS.');

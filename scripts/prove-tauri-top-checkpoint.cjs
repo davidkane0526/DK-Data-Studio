@@ -12,7 +12,8 @@ async function main(){
  if(!/^dkds-top-checkpoint-[A-Za-z0-9]+$/.test(path.basename(root)))throw Error('Bad disposable profile');
  const home=name=>{const dir=path.join(root,name);fs.mkdirSync(dir);return dir;};
  const modelWindow={};
- for(const name of ['edit-memory','model'])vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../src/core/data',name+'.js'),'utf8'),{window:modelWindow});
+ const modelContext=vm.createContext({window:modelWindow});
+for(const name of ['edit-memory','artifact-store','model'])vm.runInContext(fs.readFileSync(path.join(__dirname,'../src/core/data',name+'.js'),'utf8'),modelContext);
  const D=modelWindow.DKDSData,table=id=>D.createTable({id,name:id,semanticType:'science.transport.iv',columns:[
   {id:'v',key:'Vd',role:'x',values:[0,2]},{id:'i',key:'Id',role:'y',values:[-7,-8]}]});
  const file=label=>({format:'dk-data-studio-project',schemaVersion:3,version:'3.72.89',dataModel:D.serializeStore(D.createStore([table('prior-'+label)]),{includeTransient:false}),plugins:{},host:{projectId:'project-'+label.toLowerCase().repeat(32)}});

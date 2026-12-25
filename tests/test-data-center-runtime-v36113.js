@@ -171,7 +171,7 @@ const views={pageHtml:()=>'',attach:()=>presentationStub};
   // Exercise the mounted Data Center exporter, not the generic Core CSV helper.
   // Reopen its bytes through the registered reader with the original declarations.
   const strict=require('node:assert/strict');
-  for(const file of ['node_modules/d3/dist/d3.min.js','src/core/data/model.js','src/core/data/statistics.js','src/core/host/io-runtime.js','src/plugins/data-center/table-csv.js'])
+  for(const file of ['node_modules/d3/dist/d3.min.js','src/core/data/artifact-store.js','src/core/data/model.js','src/core/data/statistics.js','src/core/host/io-runtime.js','src/plugins/data-center/table-csv.js'])
     vm.runInContext(read(file),sandbox,{filename:file});
   const model=sandbox.window.DKDSData,io=sandbox.window.DKDSIO.createScope(ctx.manifest.id);
   D.COLUMN_BUFFER_DTYPES=model.COLUMN_BUFFER_DTYPES;
@@ -255,7 +255,7 @@ const views={pageHtml:()=>'',attach:()=>presentationStub};
     const src=script.src;
     if(src.startsWith('../core/data/')){
       scriptNames.push(src);
-      if(src.endsWith('/model.js')||src.endsWith('/statistics.js'))vm.runInContext(read(path.join('src/plugin-window',src)),dedicated);
+      if(src.endsWith('/artifact-store.js')||src.endsWith('/model.js')||src.endsWith('/statistics.js'))vm.runInContext(read(path.join('src/plugin-window',src)),dedicated);
     }
     script.onload();
   }}};
@@ -264,6 +264,8 @@ const views={pageHtml:()=>'',attach:()=>presentationStub};
   const loader=dedicated.window.DKDSPluginWindowPackageLoader.create({measure:dedicated.measure,startupProfile:dedicated.startupProfile,readBootstrap:()=>null,setStatus:()=>{},assertCandidateWritable:()=>{}}).loadDependencies;
   const spec=JSON.parse(read('src/plugins/data-center/plugin.json')).window;
   await loader({...spec,dependencies:[...spec.dependencies,'data-model']});
+  strict.equal(scriptNames.filter(p=>p.endsWith('/artifact-store.js')).length,1);
+  strict.ok(scriptNames.indexOf('../core/data/artifact-store.js')<scriptNames.indexOf('../core/data/model.js'));
   strict.equal(scriptNames.filter(p=>p.endsWith('/statistics.js')).length,1);
   strict.equal(dedicated.window.DKDSData.statistics.summaryRows(readings)[0].mean,3);
   // A final bare empty line is discarded by CSV readers. The quoted empty

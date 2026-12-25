@@ -6,7 +6,7 @@ const vm=require('vm');
 const {spawnSync}=require('child_process');
 const ROOT=path.resolve(__dirname,'../..');
 const MIB=1048576;
-function loadData(){const c={console,structuredClone,ArrayBuffer,DataView,Float64Array,Float32Array,Int32Array,Uint32Array,Int16Array,Uint16Array,Int8Array,Uint8Array,Date,Math,JSON,Number,String,Array,Object,Map,Set,WeakMap,Promise};c.window=c;c.globalThis=c;vm.createContext(c);vm.runInContext(fs.readFileSync(path.join(ROOT,'src/core/data/model.js'),'utf8'),c,{filename:'model.js'});return c.DKDSData;}
+function loadData(){const c={console,structuredClone,ArrayBuffer,DataView,Float64Array,Float32Array,Int32Array,Uint32Array,Int16Array,Uint16Array,Int8Array,Uint8Array,Date,Math,JSON,Number,String,Array,Object,Map,Set,WeakMap,Promise};c.window=c;c.globalThis=c;vm.createContext(c);vm.runInContext(fs.readFileSync(path.join(ROOT,'src/core/data/artifact-store.js'),'utf8'),c,{filename:'artifact-store.js'});vm.runInContext(fs.readFileSync(path.join(ROOT,'src/core/data/model.js'),'utf8'),c,{filename:'model.js'});return c.DKDSData;}
 function gc(){for(let i=0;i<4;i++)global.gc?.();}
 function fixture(D,scenario){
   if(scenario==='table'){const n=1000000,x=new Array(n),y=new Array(n);for(let i=0;i<n;i++){x[i]=i*.001;y[i]=Math.sin(i*.001);}return D.createTable({id:'physical:table',columns:[{id:'x',key:'x',dtype:'float64',values:x},{id:'y',key:'y',dtype:'float64',values:y}]});}

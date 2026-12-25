@@ -15,6 +15,7 @@ function gc(){for(let i=0;i<4;i++)global.gc?.();}
 function worker(mode='new',n=100000){
   if(typeof global.gc!=='function')throw new Error('worker requires --expose-gc');
   global.window=globalThis;
+  require(path.join(ROOT,'src/core/data/artifact-store.js'));
   require(path.join(ROOT,'src/core/data/model.js'));
   const D=globalThis.DKDSData;
   require(path.join(ROOT,'src/science/common.js'));

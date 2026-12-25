@@ -7,7 +7,7 @@ const vm=require('vm');
 const root=path.resolve(__dirname,'..');
 const context={console,structuredClone,ArrayBuffer,Float64Array,Date,Math,JSON,Number,String,Array,Object,Map,Set,WeakMap,Promise};
 context.window=context;context.globalThis=context;vm.createContext(context);
-vm.runInContext(fs.readFileSync(path.join(root,'src/core/data/model.js'),'utf8'),context,{filename:'model.js'});
+vm.runInContext(fs.readFileSync(path.join(root,'src/core/data/artifact-store.js'),'utf8'),context,{filename:'artifact-store.js'});vm.runInContext(fs.readFileSync(path.join(root,'src/core/data/model.js'),'utf8'),context,{filename:'model.js'});
 const D=context.DKDSData;
 
 const table=D.createTable({
@@ -77,7 +77,7 @@ assert.strictEqual(afterSave.columns[0].values[2],beforeSave.columns[0].values[2
 assert.strictEqual(afterSave.columns[0].values[3],beforeSave.columns[0].values[3]);
 assert.strictEqual(restored.fingerprint(table.id),beforeFingerprint,'JSON save/restore must preserve the complete logical Artifact identity.');
 
-const modelSource=fs.readFileSync(path.join(root,'src/core/data/model.js'),'utf8');
+const modelSource=fs.readFileSync(path.join(root,'src/core/data/artifact-store.js'),'utf8');
 const facadeSource=fs.readFileSync(path.join(root,'src/core/plugins/kernel/modules/plugin-api.js'),'utf8');
 const hostSource=fs.readFileSync(path.join(root,'src/app/modules/data-artifact-host.js'),'utf8');
 const windowSource=fs.readFileSync(path.join(root,'src/plugin-window/runtime.js'),'utf8');

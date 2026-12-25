@@ -4,7 +4,7 @@
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
 const project=require('../src/core/project/format');
 const c={structuredClone};c.window=c;c.globalThis=c;vm.createContext(c);
-for(const file of ['data/model','data/statistics','workflow/engine','host/studio-kernel-runtime']){
+for(const file of ['data/artifact-store','data/model','data/statistics','workflow/engine','host/studio-kernel-runtime']){
   const filename=path.resolve(__dirname,'../src/core',file+'.js');
   vm.runInContext(fs.readFileSync(filename,'utf8'),c,{filename});
 }

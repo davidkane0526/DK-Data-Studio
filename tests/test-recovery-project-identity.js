@@ -27,7 +27,8 @@ test('injected failure after first real artifact append restores exact persisted
  const module={exports:{}},window={DKDSRecovery:{validProjectId:id=>id==='project-restored'}};
  const load=id=>id==='./context'?{state}:id==='./foundation'?{}:id==='./lan-owner-projection'?Object.freeze({}):assert.fail(id);
  const source=name=>fs.readFileSync(path.join(__dirname,'../src/',name),'utf8');
- for(const file of ['core/data/edit-memory.js','core/data/model.js'])vm.runInNewContext(source(file),{window});
+ const modelContext=vm.createContext({window});
+ for(const file of ['core/data/edit-memory.js','core/data/artifact-store.js','core/data/model.js'])vm.runInContext(source(file),modelContext);
  vm.runInNewContext('(function(module,require,window){'+source('app/modules/project-tabs-history.js')+'\n})')(module,load,window);
  const api=module.exports.configure({projects:{projectSections:()=>({plugins:{fixed:{value:1}},host:{projectId:tab.projectId}})}});
  const live=state.artifactStore=window.DKDSData.createStore();

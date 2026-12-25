@@ -7,7 +7,7 @@ const vm=require('vm');
 const root=path.resolve(__dirname,'..');
 const context={console,structuredClone,ArrayBuffer,Float64Array,Date,Math,JSON,Number,String,Array,Object,Map,Set,WeakMap,Promise};
 context.window=context;context.globalThis=context;vm.createContext(context);
-vm.runInContext(fs.readFileSync(path.join(root,'src/core/data/model.js'),'utf8'),context,{filename:'model.js'});
+vm.runInContext(fs.readFileSync(path.join(root,'src/core/data/artifact-store.js'),'utf8'),context,{filename:'artifact-store.js'});vm.runInContext(fs.readFileSync(path.join(root,'src/core/data/model.js'),'utf8'),context,{filename:'model.js'});
 const D=context.DKDSData;
 
 const source=D.createTable({
@@ -72,7 +72,7 @@ assert.deepStrictEqual(Array.from(lstore.children(parentC.id)).map(a=>a.id),[oth
 assert.deepStrictEqual(Array.from(lstore.parents(child.id)).map(a=>a.id),[parentB.id]);
 assert(lstore.lineage(child.id).ancestors.some(a=>a.id===parentB.id),'Lineage traversal must use the incrementally maintained index correctly.');
 
-const modelSource=fs.readFileSync(path.join(root,'src/core/data/model.js'),'utf8');
+const modelSource=fs.readFileSync(path.join(root,'src/core/data/model.js'),'utf8')+'\n'+fs.readFileSync(path.join(root,'src/core/data/artifact-store.js'),'utf8');
 assert(!/function rebuildRelations\(/.test(modelSource),'Mutation paths must not retain a full-Store lineage rebuild helper.');
 assert(modelSource.includes('updateLineageEdges'),'Store must maintain changed lineage edges incrementally.');
 

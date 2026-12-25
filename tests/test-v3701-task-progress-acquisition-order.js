@@ -27,7 +27,7 @@ function loadTasks(){
 
 function loadData(){
   const context={console,structuredClone,ArrayBuffer,Float32Array,Float64Array,Date,Math,JSON,Number,String,Array,Object,Map,Set,WeakMap};
-  context.window=context;context.globalThis=context;vm.createContext(context);vm.runInContext(read('src/core/data/model.js'),context,{filename:'model.js'});return context.DKDSData;
+  context.window=context;context.globalThis=context;vm.createContext(context);vm.runInContext(read('src/core/data/artifact-store.js'),context,{filename:'artifact-store.js'});vm.runInContext(read('src/core/data/model.js'),context,{filename:'model.js'});return context.DKDSData;
 }
 
 (async()=>{
@@ -118,7 +118,7 @@ function loadData(){
     parseFlexibleData:file=>({datasets:[{name:'json',path:file.path,sourcePath:file.path,sourceName:file.name,vg:null,points:[{v:1,i:2,sourceLine:1}],importSpec:{xHeader:'x',yHeader:'y',xCol:0,yCol:1}}]}),
     createFlexibleDataStream:()=>null
   };
-  vm.createContext(sandbox);vm.runInContext(read('src/core/data/model.js'),sandbox);let definition=null;
+  vm.createContext(sandbox);vm.runInContext(read('src/core/data/artifact-store.js'),sandbox);vm.runInContext(read('src/core/data/model.js'),sandbox);let definition=null;
   sandbox.DKDSPlugins={define:(manifest,activate)=>{definition={manifest,activate};}};
   vm.runInContext(read('src/plugins/flexible-import/plugin.js'),sandbox,{filename:'flexible-import.js'});
   let provider=null;await definition.activate({science:sandbox.DKDSScience,data:{model:sandbox.DKDSData,importers:{register:(id,spec)=>{provider={id,...spec};return provider;}}}});

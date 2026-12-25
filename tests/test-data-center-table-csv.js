@@ -9,7 +9,7 @@ const ctx={console,structuredClone,setTimeout,clearTimeout,
   DKDSPluginModules:{define:(id,k,v)=>{assert.equal(id,owner);modules.set(k,v);}}};
 ctx.window=ctx;ctx.globalThis=ctx;vm.createContext(ctx);
 const load=file=>vm.runInContext(fs.readFileSync(path.join(root,file),'utf8'),ctx,{filename:file});
-for(const file of ['node_modules/d3/dist/d3.min.js','src/core/data/model.js','src/core/data/statistics.js','src/core/data/flow-runtime.js',
+for(const file of ['node_modules/d3/dist/d3.min.js','src/core/data/artifact-store.js','src/core/data/model.js','src/core/data/statistics.js','src/core/data/flow-runtime.js',
   'src/core/host/io-runtime.js','src/core/data/formula-engine.js','src/core/host/studio-kernel-runtime.js',
   'src/core/services/mcp-runtime.js'])load(file);
 const base='src/plugins/data-center/',definition=require('../'+base+'plugin.json');

@@ -2,7 +2,8 @@
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
 const projection=require('../src/app/modules/lan-owner-projection'),{createOwnerProjection}=projection;
 test('native owner projection public contract is immutable',()=>{assert(Object.isFrozen(projection));assert.deepEqual(Object.keys(projection),['createOwnerProjection']);});
-const window={};vm.runInNewContext(fs.readFileSync(require.resolve('../src/core/data/model.js'),'utf8'),{window,queueMicrotask});
+const window={},modelContext=vm.createContext({window,queueMicrotask});
+for(const file of ['../src/core/data/artifact-store.js','../src/core/data/model.js'])vm.runInContext(fs.readFileSync(require.resolve(file),'utf8'),modelContext);
 const serial=value=>JSON.parse(JSON.stringify(value));
 test('reads real Store metadata and bounds selected numeric history, denies late scopes',()=>{
  const data=window.DKDSData,store=data.createStore();

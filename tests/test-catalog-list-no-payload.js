@@ -5,7 +5,7 @@ const root=path.resolve(process.env.DKDS_CATALOG_TEST_ROOT||path.join(__dirname,
 const hostPath=process.env.DKDS_CATALOG_TEST_HOST||path.join(root,'src/app/modules/data-artifact-host.js');
 const window={},context=vm.createContext({window,structuredClone,console});
 function readModel(rel){vm.runInContext(fs.readFileSync(path.join(root,rel),'utf8'),context,{filename:rel});}
-readModel('src/core/data/edit-memory.js');readModel('src/core/data/model.js');readModel('src/core/data/source-catalog.js');
+readModel('src/core/data/edit-memory.js');readModel('src/core/data/artifact-store.js');readModel('src/core/data/model.js');readModel('src/core/data/source-catalog.js');
 const D=window.DKDSData,state={},unknown={id:'ext-artifact',kind:'data.experimental',name:'Future source',rowCount:17,metadata:{importedSource:true,dataAssignments:['ext']},acquisition:{runId:'external',sequenceIndex:1}};
 const create=(id,metadata,extras={})=>D.createTable({id,name:'Measurement '+id,source:{name:'source '+id,path:id+'.csv',acquisition:{runId:'source',sequenceIndex:1}},columns:[{key:'x',name:'X',dtype:'float64',values:[0,2,3]},{key:'y',dtype:'float64',values:[3,7,NaN]}],metadata:{importedSource:true,seriesPath:id+'-path',vg:'4.2',...metadata},...extras});
 const raw=Float64Array.from({length:90000},(_,i)=>i===73?NaN:i),store=D.createStore();

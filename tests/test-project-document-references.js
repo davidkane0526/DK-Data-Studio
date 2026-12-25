@@ -5,6 +5,7 @@ const vm=require('node:vm');
 const test=require('node:test');
 const {webcrypto}=require('node:crypto');
 
+const storeSource=fs.readFileSync('src/core/data/artifact-store.js','utf8');
 const modelSource=fs.readFileSync('src/core/data/model.js','utf8');
 const refsSource=fs.readFileSync('src/app/modules/project-references.js','utf8');
 const ioSource=fs.readFileSync('src/core/host/io-runtime.js','utf8');
@@ -27,6 +28,7 @@ function fixture({tauri=false}={}){
     if(id==='./foundation')return {setStatus:status=>effects.push(status)};
     throw Error(id);
   }});
+  vm.runInContext(storeSource,context);
   vm.runInContext(modelSource,context);
   const D=window.DKDSData;
   function mount(store=D.createStore()){state.artifactStore=store;token={};return store;}

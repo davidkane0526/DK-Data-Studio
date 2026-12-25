@@ -68,7 +68,7 @@ try{
 }
 
 const dataContext={console,structuredClone};dataContext.window=dataContext;dataContext.globalThis=dataContext;vm.createContext(dataContext);
-vm.runInContext(read('src/core/data/model.js'),dataContext,{filename:'model.js'});
+vm.runInContext(read('src/core/data/artifact-store.js'),dataContext,{filename:'artifact-store.js'});vm.runInContext(read('src/core/data/model.js'),dataContext,{filename:'model.js'});
 const table=dataContext.DKDSData.createTable({id:'table:units',columns:[{key:'Vg',unit:'mV',dimension:'voltage',quantity:'gate-voltage',values:[0,1]}]});
 const series=dataContext.DKDSData.createSeries({id:'series:units',x:[0,1],y:[2,3],xUnit:'mV',yUnit:'µA',xDimension:'voltage',yDimension:'electric-current',xQuantity:'gate-voltage'});
 const matrix=dataContext.DKDSData.createMatrix({id:'matrix:units',x:[0],y:[0],z:[[1]],xUnit:'V',yUnit:'V',valueUnit:'%',xDimension:'voltage',yDimension:'voltage',valueDimension:'dimensionless'});

@@ -19,7 +19,7 @@ assert.strictEqual((resonanceWorkspace.peaks||[]).length,(project.peaks||[]).len
 
 const A=require('../src/science/index.js');
 const context={console,structuredClone,setTimeout,clearTimeout,crypto:global.crypto,document:{querySelector:()=>null,querySelectorAll:()=>[]}};context.window=context;context.globalThis=context;vm.createContext(context);
-for(const file of ['src/core/data/model.js','src/core/data/entity-runtime.js'])vm.runInContext(fs.readFileSync(path.join(root,file),'utf8'),context,{filename:file});
+for(const file of ['src/core/data/artifact-store.js','src/core/data/model.js','src/core/data/entity-runtime.js'])vm.runInContext(fs.readFileSync(path.join(root,file),'utf8'),context,{filename:file});
 const D=context.DKDSData,E=context.DKDSEntities;
 const direct=project.datasets;
 const directSweeps=direct.flatMap(ds=>A.buildSweeps(ds));

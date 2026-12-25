@@ -30,7 +30,7 @@ function fixture({protocol='http:',hostname='tauri.localhost',pathname='/src/ind
   win.DKDSPlugins={project:{serialize:()=>liveSlices,restore:value=>{liveSlices=structuredClone(value);}}};
   const context=vm.createContext({window:win,structuredClone,CustomEvent,AbortController,performance:{now:()=>time},
     setTimeout:clock.setTimeout,clearTimeout:clock.clearTimeout});
-  for(const file of ['src/core/data/edit-memory.js','src/core/data/model.js','src/core/project/history.js','src/core/project/format.js','src/core/host/tauri-close-host.js'])
+  for(const file of ['src/core/data/edit-memory.js','src/core/data/artifact-store.js','src/core/data/model.js','src/core/project/history.js','src/core/project/format.js','src/core/host/tauri-close-host.js'])
     vm.runInContext(read(file),context,{filename:file});
   const D=win.DKDSData,state={projectTabs:[],projectTabSeq:0,mainView:{}};
   const foundation={setStatus(){},projectBaseName:value=>value};

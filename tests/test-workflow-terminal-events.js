@@ -14,7 +14,7 @@ class Worker {
 class Clock extends Date { static now(){return 1800000000000;} }
 const ctx={document:{documentElement:{dataset:{dkdsHost:'desktop'}}},console,structuredClone,DOMException,Blob,URL,Worker,setTimeout,clearTimeout,Date:Clock};
 ctx.window=ctx;ctx.globalThis=ctx;vm.createContext(ctx);
-for(const file of ['data/model','data/parameter-schema','execution/task-runtime','workflow/engine','host/studio-kernel-runtime']){
+for(const file of ['data/artifact-store','data/model','data/parameter-schema','execution/task-runtime','workflow/engine','host/studio-kernel-runtime']){
   const filename=path.resolve(__dirname,'../src/core',file+'.js');
   vm.runInContext(fs.readFileSync(filename,'utf8'),ctx,{filename});
 }

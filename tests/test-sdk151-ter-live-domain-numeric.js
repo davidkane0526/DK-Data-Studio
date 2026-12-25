@@ -8,7 +8,7 @@ const Analysis=require('../src/science/index.js');
 
 const context={console,structuredClone,setTimeout,clearTimeout,crypto:global.crypto,DKDSScience:Analysis,document:{querySelector:()=>null,querySelectorAll:()=>[],getElementById:()=>null}};
 context.window=context;context.globalThis=context;vm.createContext(context);
-for(const rel of ['src/core/data/model.js','src/core/performance/runtime.js','src/core/scientific/pipeline-runtime.js','src/core/plugins/module-runtime.js','src/core/services/service-runtime.js','src/plugins/ter-analysis/analysis-service.js','src/plugins/ter-analysis/domain-adapter.js'])vm.runInContext(read(rel),context,{filename:rel});
+for(const rel of ['src/core/data/artifact-store.js','src/core/data/model.js','src/core/performance/runtime.js','src/core/scientific/pipeline-runtime.js','src/core/plugins/module-runtime.js','src/core/services/service-runtime.js','src/plugins/ter-analysis/analysis-service.js','src/plugins/ter-analysis/domain-adapter.js'])vm.runInContext(read(rel),context,{filename:rel});
 
 function sweepDataset(){
   const step=.05,up=Array.from({length:41},(_,i)=>Number((-1+i*step).toFixed(12))),down=up.slice(0,-1).reverse(),points=[];

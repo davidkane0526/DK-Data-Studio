@@ -2,7 +2,7 @@
 // Production Kernel, Store and MCP dispatch; count calls at the renderer boundary.
 const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),path=require('node:path');
 const ctx={console,structuredClone};ctx.window=ctx;vm.createContext(ctx);
-for(const file of ['data/model','scientific/display-runtime','host/studio-kernel-runtime','services/mcp-runtime']){
+for(const file of ['data/artifact-store','data/model','scientific/display-runtime','host/studio-kernel-runtime','services/mcp-runtime']){
   vm.runInContext(fs.readFileSync(path.resolve(__dirname,'../src/core',file+'.js'),'utf8'),ctx,{filename:file});
 }
 const {DKDSData:D,DKDSKernel:K}=ctx,store=D.createStore(),renders=[];

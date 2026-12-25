@@ -15,6 +15,7 @@ const ctx=vm.createContext({
 });
 ctx.window=ctx;ctx.globalThis=ctx;
 
+load('src/core/data/artifact-store.js',ctx);
 load('src/core/data/model.js',ctx);
 load('src/core/data/formula-engine.js',ctx);
 load('src/core/data/parameter-schema.js',ctx);

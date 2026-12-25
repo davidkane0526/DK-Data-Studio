@@ -4,7 +4,7 @@ const path=require('path');
 const vm=require('vm');
 const assert=require('assert');
 const root=path.resolve(__dirname,'..');
-function loadData(){const context={console,structuredClone,ArrayBuffer,Float32Array,Float64Array,Date,Math,JSON,Number,String,Array,Object,Map,Set,WeakMap};context.window=context;context.globalThis=context;vm.createContext(context);vm.runInContext(fs.readFileSync(path.join(root,'src/core/data/model.js'),'utf8'),context,{filename:'model.js'});return context.DKDSData;}
+function loadData(){const context={console,structuredClone,ArrayBuffer,Float32Array,Float64Array,Date,Math,JSON,Number,String,Array,Object,Map,Set,WeakMap};context.window=context;context.globalThis=context;vm.createContext(context);vm.runInContext(fs.readFileSync(path.join(root,'src/core/data/artifact-store.js'),'utf8'),context,{filename:'artifact-store.js'});vm.runInContext(fs.readFileSync(path.join(root,'src/core/data/model.js'),'utf8'),context,{filename:'model.js'});return context.DKDSData;}
 const D=loadData();
 const table=D.createTable({id:'table:range',name:'Range table',semanticType:'science.test',columns:[
   {id:'col:x',key:'x',name:'Bias',unit:'V',dtype:'float64',role:'x',metadata:{sourceHeader:'Voltage'},values:[-0,1,2,NaN,4,5]},
@@ -48,7 +48,7 @@ const empty=store.readColumnRange(table.id,'x',{start:99,limit:2});assert.strict
 assert.strictEqual(store.readColumnRange('missing','x',{limit:2}),null);assert.strictEqual(store.readColumnRange(table.id,'missing',{limit:2}),null);
 const stable=range.artifactRevision;store.upsert({...store.get(other.id),name:'Other changed'});assert.strictEqual(store.artifactRevision(table.id),stable,'Unrelated Artifact edits must not invalidate range revision.');
 const changed=store.get(table.id);changed.columns[0].values[1]=10;store.upsert(changed);assert(store.artifactRevision(table.id)>stable,'Owning Artifact edits must advance range revision.');
-const modelSource=fs.readFileSync(path.join(root,'src/core/data/model.js'),'utf8');
+const modelSource=fs.readFileSync(path.join(root,'src/core/data/artifact-store.js'),'utf8');
 const hostSource=fs.readFileSync(path.join(root,'src/app/modules/data-artifact-host.js'),'utf8');
 const pluginSource=fs.readFileSync(path.join(root,'src/core/plugins/kernel/modules/plugin-api.js'),'utf8');
 const windowSource=fs.readFileSync(path.join(root,'src/plugin-window/runtime.js'),'utf8');

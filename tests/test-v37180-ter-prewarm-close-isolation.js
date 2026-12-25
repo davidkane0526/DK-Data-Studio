@@ -23,6 +23,7 @@ global.d3={select(){return {};}};
 global.CustomEvent=class {constructor(type,init){this.type=type;this.detail=init?.detail;}};
 globalThis.DKDSStyleGate={KINDS:{RUNTIME_INLINE:'runtime',CONFIG_TOKEN:'token'},set(){},remove(){},setToken(){}};
 global.window={dispatchEvent(){},DKDSPlugins:{project:{restorePlugin(){}}}};
+require('../src/core/data/artifact-store.js');
 require('../src/core/data/model.js');
 const dedicated=require('../src/app/modules/dedicated-plugin-windows.js');
 const context=require('../src/app/modules/context.js');

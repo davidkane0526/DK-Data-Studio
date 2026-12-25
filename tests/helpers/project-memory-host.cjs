@@ -4,7 +4,7 @@ module.exports=function host(root=path.resolve(__dirname,'../..'),columns=[]){
   const runtime={console,structuredClone,ArrayBuffer,DataView,Float64Array,Float32Array,Int32Array,Uint32Array,Int16Array,Uint16Array,Int8Array,Uint8Array,Date,Math,JSON,Number,String,Array,Object,Map,Set,WeakMap,Promise};
   runtime.window=runtime;runtime.globalThis=runtime;vm.createContext(runtime);
   const read=p=>fs.readFileSync(path.join(root,p),'utf8');
-  const scripts=['src/core/data/model.js','src/core/project/history.js'];
+  const scripts=['src/core/data/artifact-store.js','src/core/data/model.js','src/core/project/history.js'];
   if(fs.existsSync(path.join(root,'src/core/data/edit-memory.js')))scripts.unshift('src/core/data/edit-memory.js'); // Baseline benchmark supports older releases.
   for(const file of scripts)vm.runInContext(read(file),runtime,{filename:file});
   const D=runtime.DKDSData,fixture={plugin:{ui:{scale:1}},writes:[],events:[]};

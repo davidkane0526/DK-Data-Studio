@@ -83,7 +83,7 @@ assert(transformRuntime.includes('transportDatasetsFromArtifacts')&&transformRun
 const context={window:{},structuredClone:global.structuredClone,performance:{now:()=>Date.now()},console};
 context.window.window=context.window;context.globalThis=context.window;context.window.performance=context.performance;
 vm.createContext(context);
-for(const file of ['src/science/common.js','src/science/peaks.js','src/science/ter.js','src/core/data/model.js','src/core/scientific/pipeline-runtime.js','src/core/scientific/transform-runtime.js'])
+for(const file of ['src/science/common.js','src/science/peaks.js','src/science/ter.js','src/core/data/artifact-store.js','src/core/data/model.js','src/core/scientific/pipeline-runtime.js','src/core/scientific/transform-runtime.js'])
   vm.runInContext(read(file),context,{filename:file});
 const D=context.window.DKDSData,P=context.window.DKDSScientificPipeline,T=context.window.DKDSScientificTransforms;
 T.register('test.v36738','didv',{title:'dI/dV',outputType:'science.transport.didv',fieldType:'science.transport.conductance-field',quantity:'conductance',unit:'A/V',transformKey:'didv',public:true,supportsScalarField:true});

@@ -29,6 +29,7 @@ function resetAppGlobals(){
     },
     DKDSCapabilities:{snapshot:()=>({revision:0,providers:[]})}
   };
+  require('../src/core/data/artifact-store.js');
   require('../src/core/data/model.js');
   const context=require('../src/app/modules/context.js');
   const dedicated=require('../src/app/modules/dedicated-plugin-windows.js');

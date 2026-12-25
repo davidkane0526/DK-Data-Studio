@@ -4,7 +4,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('nod
 const storage=new Map(),io=[],ctx={console,structuredClone,performance,
   localStorage:{getItem:k=>storage.get(k)??null,setItem:(k,v)=>storage.set(k,v)}};
 ctx.window=ctx;vm.createContext(ctx);
-for(const file of ['data/model','host/studio-kernel-runtime','services/connectivity-runtime','services/mcp-runtime']){
+for(const file of ['data/artifact-store','data/model','host/studio-kernel-runtime','services/connectivity-runtime','services/mcp-runtime']){
   vm.runInContext(fs.readFileSync(path.resolve(__dirname,'../src/core',file+'.js'),'utf8'),ctx,{filename:file});
 }
 const {DKDSKernel:K,DKDSConnectivity:C,DKDSMcpRuntime:M,DKDSData:D}=ctx;

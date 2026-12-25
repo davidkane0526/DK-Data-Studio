@@ -108,7 +108,7 @@ const sortedSample=display.sampleTrace(sortedTrace,{pixelWidth:120});
 for(const point of sortedSample.points.filter(row=>row.valid))assert.equal(point.rowId,sortedTrace.rowIds[point.i],'sorting/filtering projections must retain carried source rowId');
 
 const dataContext={console,structuredClone,Date,Math,ArrayBuffer,Float64Array,Float32Array,Int32Array,Uint32Array,Int16Array,Uint16Array,Int8Array,Uint8Array,DataView,crypto:globalThis.crypto};dataContext.window=dataContext;dataContext.globalThis=dataContext;vm.createContext(dataContext);
-vm.runInContext(fs.readFileSync(path.join(root,'src/core/data/model.js'),'utf8'),dataContext,{filename:'model.js'});
+vm.runInContext(fs.readFileSync(path.join(root,'src/core/data/artifact-store.js'),'utf8'),dataContext,{filename:'artifact-store.js'});vm.runInContext(fs.readFileSync(path.join(root,'src/core/data/model.js'),'utf8'),dataContext,{filename:'model.js'});
 const D=dataContext.DKDSData;
 const table=D.createTable({id:'table-A',columns:[{key:'Vd',values:[1,2,3]},{key:'Id',values:[4,5,6]}]});
 assert.equal(D.rowId(table,0),'row:0','DataTable must expose deterministic source row identity without allocating a row-id array');

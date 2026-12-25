@@ -45,7 +45,7 @@ function assert(v,m){if(!v)throw new Error(m);}
   });
   assert(historical.schemaVersion===3&&!Object.prototype.hasOwnProperty.call(historical,'datasets'),'Historical project must cross the Compatibility Gateway into Schema v3 only once.');
   assert(historical.dataModel?.artifacts?.length===1&&historical.dataModel.artifacts[0].kind==='data.table','Historical source data must be materialized as a canonical DataTable.');
-  const dataContext={window:{},console,Date,Math,JSON,Map,Set,WeakMap,structuredClone:global.structuredClone,crypto:global.crypto};dataContext.globalThis=dataContext;dataContext.window.window=dataContext.window;vm.createContext(dataContext);vm.runInContext(read('src/core/data/model.js'),dataContext,{filename:'data-model.js'});
+  const dataContext={window:{},console,Date,Math,JSON,Map,Set,WeakMap,structuredClone:global.structuredClone,crypto:global.crypto};dataContext.globalThis=dataContext;dataContext.window.window=dataContext.window;vm.createContext(dataContext);vm.runInContext(read('src/core/data/artifact-store.js'),dataContext,{filename:'data-artifact-store.js'});vm.runInContext(read('src/core/data/model.js'),dataContext,{filename:'data-model.js'});
   const D=dataContext.window.DKDSData,ownerStore=D.restoreStore(historical.dataModel),liveSnapshot=ownerStore.list({includeTransient:true});
   assert(liveSnapshot.length===1&&liveSnapshot[0].kind==='data.table'&&liveSnapshot[0].transient===false,'Owner live store must restore the canonical persisted source directly.');
   const dataCenterStore=D.restoreStore({schema:2,artifacts:liveSnapshot});assert(dataCenterStore.list({includeTransient:true}).length===1,'Data Center live hydration must restore the owner snapshot without a second dataset reconciliation path.');

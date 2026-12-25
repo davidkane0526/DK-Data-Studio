@@ -33,7 +33,7 @@ function mem(){const row=process.memoryUsage();return {heap:row.heapUsed,rss:row
 function loadData(){
   const context={console,performance,structuredClone,ArrayBuffer,Float64Array,Date,Math,JSON,Number,String,Array,Object,Map,Set,WeakMap};
   context.window=context;context.globalThis=context;vm.createContext(context);
-  vm.runInContext(fs.readFileSync(path.join(ROOT,'src/core/data/model.js'),'utf8'),context,{filename:'src/core/data/model.js'});
+  vm.runInContext(fs.readFileSync(path.join(ROOT,'src/core/data/artifact-store.js'),'utf8'),context,{filename:'src/core/data/artifact-store.js'});vm.runInContext(fs.readFileSync(path.join(ROOT,'src/core/data/model.js'),'utf8'),context,{filename:'src/core/data/model.js'});
   return context.DKDSData;
 }
 

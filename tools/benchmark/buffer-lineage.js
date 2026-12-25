@@ -6,7 +6,7 @@ const vm=require('vm');
 const {performance}=require('perf_hooks');
 const ROOT=path.resolve(__dirname,'../..');
 const MODEL_PATH=process.env.DKDS_MODEL_PATH||path.join(ROOT,'src/core/data/model.js');
-function loadData(){const c={console,performance,structuredClone,ArrayBuffer,Float64Array,Date,Math,JSON,Number,String,Array,Object,Map,Set,WeakMap,Promise};c.window=c;c.globalThis=c;vm.createContext(c);vm.runInContext(fs.readFileSync(MODEL_PATH,'utf8'),c,{filename:'model.js'});return c.DKDSData;}
+function loadData(){const c={console,performance,structuredClone,ArrayBuffer,Float64Array,Date,Math,JSON,Number,String,Array,Object,Map,Set,WeakMap,Promise};c.window=c;c.globalThis=c;vm.createContext(c);const storePath=path.join(path.dirname(MODEL_PATH),'artifact-store.js');if(fs.existsSync(storePath))vm.runInContext(fs.readFileSync(storePath,'utf8'),c,{filename:'artifact-store.js'});vm.runInContext(fs.readFileSync(MODEL_PATH,'utf8'),c,{filename:'model.js'});return c.DKDSData;}
 function q(values,p=.5){const a=[...values].sort((x,y)=>x-y),x=(a.length-1)*p,l=Math.floor(x),h=Math.ceil(x);return a[l]+(a[h]-a[l])*(x-l);}
 function measurePrepared(setup,run,samples=5){const times=[];let last=null;for(let i=0;i<samples;i++){const state=setup();global.gc?.();const t=performance.now();last=run(state);times.push(performance.now()-t);}return {medianMs:+q(times).toFixed(3),p95Ms:+q(times,.95).toFixed(3),last};}
 function makeTable(D,id,parent=null,value=0){return D.createTable({id,lineage:{parents:parent?[parent]:[]},columns:[{id:`col:${id}`,key:'v',dtype:'float64',values:[value]}]});}

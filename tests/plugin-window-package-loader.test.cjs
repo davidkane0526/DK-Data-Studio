@@ -38,12 +38,12 @@ test('dedicated shell mounts the actual loader before runtime, then preserves re
   assert(runtime.includes('window.DKDSPluginWindowPackageLoader.create({'));
   const h=harness();
   await h.api.loadDependencies({dependencies:['data-model','scientific-renderer','science-common','scientific-transform-runtime','data-model','plugin-kernel']});
-  const order=['d3','data-model','data-statistics','science-common','scientific-transform-runtime','platform','state-store','scientific-unit-runtime','scientific-viewport-link-runtime','scientific-legend-link-runtime','entity-runtime','io-runtime','plot-presentation-runtime','native-touch-drag','scientific-display-runtime','heatmap-canvas-runtime','heatmap-selection-overlay-runtime','d3-chart-renderer','chart-export-runtime','chart-runtime','performance-runtime','scientific-plot-runtime','component-runtime','data-flow-runtime','service-runtime','plugin-contract-runtime','plugin-module-runtime','ui-infrastructure','plugin-devtools','capability-runtime','plugin-kernel'];
+  const order=['d3','data-artifact-store','data-model','data-statistics','science-common','scientific-transform-runtime','platform','state-store','scientific-unit-runtime','scientific-viewport-link-runtime','scientific-legend-link-runtime','entity-runtime','io-runtime','plot-presentation-runtime','native-touch-drag','scientific-display-runtime','heatmap-canvas-runtime','heatmap-selection-overlay-runtime','d3-chart-renderer','chart-export-runtime','chart-runtime','performance-runtime','scientific-plot-runtime','component-runtime','data-flow-runtime','service-runtime','plugin-contract-runtime','plugin-module-runtime','ui-infrastructure','plugin-devtools','capability-runtime','plugin-kernel'];
   assert.deepEqual(h.profiles.map(row=>row[0]),order);
   assert.deepEqual(h.scripts,h.profiles.map(row=>row[1]));
   assert.equal(new Set(h.scripts).size,h.scripts.length);
   assert.equal(h.scripts[0],'../../node_modules/d3/dist/d3.min.js');
-  assert.equal(h.scripts[1],'../core/data/model.js');assert.equal(h.scripts[2],'../core/data/statistics.js');
+  assert.equal(h.scripts[1],'../core/data/artifact-store.js');assert.equal(h.scripts[2],'../core/data/model.js');assert.equal(h.scripts[3],'../core/data/statistics.js');
   assert.deepEqual(JSON.parse(JSON.stringify(h.calls[0])),['charts',{preferredRenderer:'d3',host:'dedicated-top'}]);
   assert.equal(h.calls[1][1].activity(),'pending-activity');assert.equal(h.calls[1][1].status,h.status);
   assert.deepEqual(h.calls[2],['remote',{revision:8}]);

@@ -13,8 +13,8 @@ assert(gateway.includes('SCHEMA_VERSION=3')&&gateway.includes('function canonica
 const format=read('src/core/project/format.js');
 assert(format.includes('registerCompatibilityImporter')&&!format.includes('registerMigration')&&!format.includes('applyMigrations'),'Project Format must expose only a generic compatibility-importer registry without a migration registry.');
 for(const token of ['DOMAIN_ROOT_FIELDS','scanVisibility','terMaxSettings','pulseAnalysis'])assert(!format.includes(token),`Core Project Format must not own domain compatibility token ${token}.`);
-const model=read('src/core/data/model.js');
-for(const token of ['fromLegacyDataset','syncLegacyDatasetArtifacts','toLegacyDataset','legacyDatasetsFromArtifacts','removeLegacyDatasets'])assert(!model.includes(token),`Core Data Model must not own removed bridge ${token}.`);
+const store=read('src/core/data/artifact-store.js'),model=read('src/core/data/model.js');
+for(const token of ['fromLegacyDataset','syncLegacyDatasetArtifacts','toLegacyDataset','legacyDatasetsFromArtifacts','removeLegacyDatasets'])assert(!model.includes(token)&&!store.includes(token),`Core Data Model must not own removed bridge ${token}.`);
 assert(model.includes('transportDatasetFromTable')&&model.includes('transportDatasetsFromArtifacts'),'Canonical Data Model must expose ephemeral scientific transport projections.');
 const runtimeRoots=['src/app','src/core','src/plugin-window','src/plugins','desktop'];
 const forbidden=/state\.datasets|syncLegacy|fromLegacyDataset|toLegacyDataset|legacyDatasetsFromArtifacts|legacy-dataset|legacyDatasetPath|sourceExcluded|ui\.workbench|ui\.split|ui\.analysis-workbench|ui\.analysis-surface|runtime\.capabilities\.v2|ui\.chart-surface|onMarkerDrag(?:Preview|Commit|End)?|onWidthDrag(?:Start|Preview|End)?|onWidthWindowCommit|mountExistingSplit|dkds-workbench|dkds-portable-zone/;

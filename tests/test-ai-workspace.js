@@ -6,7 +6,7 @@ const recovery=require('../src/core/project/recovery-runtime');
 const fixture=(db=recovery.memoryStorage())=>{
   const win={crypto:webcrypto,structuredClone,navigator:{onLine:true},console};
   win.window=win;vm.createContext(win);
-  for(const file of ['data/model','data/statistics','host/studio-kernel-runtime'])
+  for(const file of ['data/artifact-store','data/model','data/statistics','host/studio-kernel-runtime'])
     vm.runInContext(fs.readFileSync('src/core/'+file+'.js','utf8'),win);
   const D=win.DKDSData,K=win.DKDSKernel;
   const table=(id,values=[9.123456789012345,8.123456789012345,null])=>

@@ -7,7 +7,7 @@ const vm=require('vm');
 const root=path.resolve(__dirname,'..');
 const runtime={console,structuredClone,ArrayBuffer,Float64Array,Date,Math,JSON,Number,String,Array,Object,Map,Set,WeakMap,Promise};
 runtime.window=runtime;runtime.globalThis=runtime;vm.createContext(runtime);
-for(const file of ['src/core/data/edit-memory.js','src/core/data/model.js','src/core/project/history.js'])vm.runInContext(fs.readFileSync(path.join(root,file),'utf8'),runtime,{filename:file});
+for(const file of ['src/core/data/edit-memory.js','src/core/data/artifact-store.js','src/core/data/model.js','src/core/project/history.js'])vm.runInContext(fs.readFileSync(path.join(root,file),'utf8'),runtime,{filename:file});
 
 global.DKDSStyleGate={KINDS:{RUNTIME_INLINE:'runtime-inline',CONFIG_TOKEN:'config-token'},set(){},remove(){},setToken(){}};
 global.document={querySelector(){return null;}};

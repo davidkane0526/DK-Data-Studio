@@ -14,7 +14,7 @@ function assert(value,message){if(!value)throw new Error(message);}
   assert(sdk.pluginApiVersion==='1.19.0','Core history/tag/toolbar work must not require a Plugin API bump.');
 
   const dataContext={window:{},console,structuredClone:global.structuredClone,crypto:global.crypto};dataContext.window=dataContext;
-  vm.runInNewContext(read('src/core/data/model.js'),dataContext,{filename:'data-model.js'});
+  vm.runInNewContext(read('src/core/data/artifact-store.js'),dataContext,{filename:'data-artifact-store.js'});vm.runInNewContext(read('src/core/data/model.js'),dataContext,{filename:'data-model.js'});
   const D=dataContext.DKDSData;
   assert(JSON.stringify(D.dataTagsFromText('vg=-40V · ig(0.0)'))===JSON.stringify(['vg','ig']),'Transport labels must infer Vg/Ig deterministically.');
   assert(D.dataTagsFromText('grid').length===0,'Tag inference must not misclassify substrings such as grid -> Id.');

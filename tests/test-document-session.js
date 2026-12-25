@@ -11,6 +11,7 @@ function setup(){
   const context=vm.createContext({crypto:webcrypto,window,TextDecoder,structuredClone,
     require(key){if(modules[key])return modules[key];throw Error(key);}});
   const run=name=>vm.runInContext('(()=>{'+source(name)+'\n})();',context,{filename:name});
+  run('core/data/artifact-store');
   run('core/data/model');
   run('core/host/io-runtime');
   for(const id of ['document-reader','document-session','project-references']){

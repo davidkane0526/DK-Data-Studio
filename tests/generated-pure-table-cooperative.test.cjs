@@ -40,7 +40,7 @@ function buildFixture(){
 function createModel(hydrated=null){
   const context={console,structuredClone,ArrayBuffer,Float32Array,Float64Array,Date,Math,JSON,Number,String,Array,Object,Map,Set,WeakMap};
   context.window=context;context.globalThis=context;vm.createContext(context);
-  vm.runInContext(fs.readFileSync(path.join(root,'src/core/data/model.js'),'utf8'),context);
+  vm.runInContext(fs.readFileSync(path.join(root,'src/core/data/artifact-store.js'),'utf8'),context);vm.runInContext(fs.readFileSync(path.join(root,'src/core/data/model.js'),'utf8'),context);
   vm.runInContext(fs.readFileSync(path.join(root,'src/core/data/source-catalog.js'),'utf8'),context);
   const D=context.DKDSData;
   const tables=[D.createTable({id:'raw:a',name:'other.csv',metadata:{importedSource:true},columns:[{id:'signal',key:'signal',values:[4,5,6]}]}),D.createTable({id:'raw:b',name:'measurement.csv',metadata:{importedSource:true,dataAssignments:['*']},columns:[{id:'signal',key:'signal',values:[-1,-3,2]}]})];

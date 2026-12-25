@@ -2,7 +2,7 @@
 const fs=require('fs'),path=require('path'),vm=require('vm'),assert=require('assert');
 const root=path.resolve(__dirname,'..');
 const context={console,structuredClone,ArrayBuffer,Float64Array,Date,Math,JSON,Number,String,Array,Object,Map,Set,WeakMap};context.window=context;context.globalThis=context;vm.createContext(context);
-vm.runInContext(fs.readFileSync(path.join(root,'src/core/data/model.js'),'utf8'),context,{filename:'model.js'});
+vm.runInContext(fs.readFileSync(path.join(root,'src/core/data/artifact-store.js'),'utf8'),context,{filename:'artifact-store.js'});vm.runInContext(fs.readFileSync(path.join(root,'src/core/data/model.js'),'utf8'),context,{filename:'model.js'});
 vm.runInContext(fs.readFileSync(path.join(root,'src/core/data/statistics.js'),'utf8'),context,{filename:'statistics.js'});
 const D=context.DKDSData,table=D.createTable({id:'table:kernel',name:'Kernel table',columns:[{id:'cx',key:'x',name:'X',dtype:'float64',values:[0,1,2,3]},{id:'cy',key:'y',name:'Y',dtype:'float64',values:[10,11,12,13]}]}),store=D.createStore([table]);
 let fullGets=0;const artifacts={...store,get(id){fullGets+=1;return store.get(id);},listMetadata:o=>store.listMetadata(o),columnMetadata:id=>store.columnMetadata(id),readColumnRange:(id,ref,o)=>store.readColumnRange(id,ref,o)};
