@@ -144,6 +144,32 @@ fn actual_owned_hwnd_wgc_to_native_mp4_30fps(){ run_owned_hwnd_wgc_to_native_mp4
 fn actual_owned_hwnd_wgc_to_native_mp4_hd_30fps(){
     run_owned_hwnd_wgc_to_native_mp4_size(30,None,1280,720,false);
 }
+// Explicitly selected benchmark only. The shipping controller and worker
+// continue to admit 15/30 FPS until this and product-size proofs pass.
+#[test]
+#[ignore = "hosted-only, opt-in 30/60 FPS comparison; not a release admission"]
+fn actual_owned_hwnd_wgc_60fps_comparison_experiment(){
+    run_owned_hwnd_wgc_30_60_comparison(640,360);
+}
+#[test]
+#[ignore = "hosted-only, opt-in 30/60 FPS HD comparison; not a release admission"]
+fn actual_owned_hwnd_wgc_hd_60fps_comparison_experiment(){
+    run_owned_hwnd_wgc_30_60_comparison(1280,720);
+}
+fn run_owned_hwnd_wgc_30_60_comparison(width:i32,height:i32){
+    // Require hosted fixture before initializing WinRT/MF. Both frame rates
+    // use the same runner/thread and the handle-backed encoder destination.
+    let _=require_hosted_fixture();
+    let apartment=Apartment::start().unwrap();
+    let mf=encoder::Mf::start().unwrap();
+    let tid=unsafe{windows::Win32::System::Threading::GetCurrentThreadId()};
+    for fps in [30,60]{
+        println!("WGC 30/60 COMPARISON: sourceDimensions={width}x{height} requestedFps={fps} tid={tid}");
+        run_owned_hwnd_wgc_to_native_mp4_size(fps,Some((&apartment,&mf)),width,height,true);
+        assert_eq!(unsafe{windows::Win32::System::Threading::GetCurrentThreadId()},tid);
+    }
+    println!("WGC 30/60 COMPARISON PASS: dimensions={width}x{height} bothRealRateThresholdsMet=true");
+}
 #[test]
 fn actual_owned_hwnd_wgc_repeated_same_thread(){
     let pid=std::process::id();
@@ -172,7 +198,7 @@ fn actual_owned_hwnd_wgc_handle_destination(){
     run_owned_hwnd_wgc_to_native_mp4_size(15,None,640,360,true);
 }
 fn run_owned_hwnd_wgc_to_native_mp4_size(fps:u32,worker:Option<(&Apartment,&encoder::Mf)>,width:i32,height:i32,handle_backed:bool){
-    assert!((width,height)==(640,360)||((width,height)==(1280,720)&&fps==30));
+    assert!((width,height)==(640,360)||((width,height)==(1280,720)&&[30,60].contains(&fps)));
     let hd=(width,height)==(1280,720);
     let tid=unsafe{windows::Win32::System::Threading::GetCurrentThreadId()};
     let phase_log=|name:&str|println!("WGC OWN HWND LIFECYCLE: requestedFps={fps} pid={} tid={tid} phase={name}",std::process::id());
@@ -217,7 +243,7 @@ fn run_owned_hwnd_wgc_to_native_mp4_size(fps:u32,worker:Option<(&Apartment,&enco
     let mut last_accepted=0i64;
     // 15fps keeps the proven existing fixture cadence. Give 30fps capture
     // enough genuine compositor changes rather than synthesize missing samples.
-    let paint_ms=if fps==30{16}else{33};
+    let paint_ms=match fps{60=>8,30=>16,_=>33};
     while began.elapsed()<Duration::from_secs(5){
         let slot=(began.elapsed().as_millis()/paint_ms) as u64;
         if slot!=last_paint{
@@ -284,6 +310,12 @@ fn run_owned_hwnd_wgc_to_native_mp4_size(fps:u32,worker:Option<(&Apartment,&enco
         assert!(accepted>=130&&captured_millifps>=27_000&&decoded_millifps>=27_000,
             "30fps proof insufficient: offers={offers} sourceSpan={source_span} captured={accepted} captureMilliFps={captured_millifps} decodedMilliFps={decoded_millifps}");
     }
+    if fps==60{
+        // At least 90% of target on authentic WGC accepted QPC intervals
+        // AND media-decoder timestamps, never synthesized duplicate slots.
+        assert!(accepted>=260&&captured_millifps>=54_000&&decoded_millifps>=54_000,
+            "60fps experiment insufficient: offers={offers} sourceSpan={source_span} captured={accepted} captureMilliFps={captured_millifps} decodedMilliFps={decoded_millifps}");
+    }
     // Native encoder collision must leave an already committed recording alone.
     phase_log("before-collision-proof");
     let mut duplicate=create(output.path(),w,h,fps,clock.period()).unwrap();
@@ -312,7 +344,9 @@ fn run_owned_hwnd_wgc_to_native_mp4_size(fps:u32,worker:Option<(&Apartment,&enco
     }else{phase_log("session-released-worker-runtime-retained");}
     println!("WGC OWN HWND PHASE TIMING: wallMs={} polls={polls} pollUs={} reads={reads} readConvertUs={} accepted={accepted} encoderPushUs={} requestedFps={fps}",elapsed.as_millis(),poll_time.as_micros(),read_time.as_micros(),encode_time.as_micros());
     println!("WGC OWN HWND QPC COVERAGE: requestedFps={fps} sourceOffers={offers} sourceSpan100ns={source_span} acceptedSpan100ns={last_accepted} captureMilliFps={captured_millifps} decodedMilliFps={decoded_millifps}");
-    if hd{
+    if fps==60{
+        println!("WINDOWS OWN HWND WGC NATIVE MP4 60FPS EXPERIMENT PASS: captured={accepted} decoded={decoded} dropped={} actualQpcDuration100ns={last} dimensions={}x{} softwareD3D={software} noAudio=true noOverwrite=true",clock.dropped,w,h);
+    }else if hd{
         println!("WINDOWS OWN HWND WGC NATIVE MP4 HD 30FPS PROOF PASS: captured={accepted} decoded={decoded} dropped={} actualQpcDuration100ns={last} dimensions={}x{} softwareD3D={software} noAudio=true noOverwrite=true",clock.dropped,w,h);
     }else if fps==15{
         println!("WINDOWS OWN HWND WGC NATIVE MP4 PROOF PASS: captured={accepted} decoded={decoded} dropped={} actualQpcDuration100ns={last} dimensions={}x{} softwareD3D={software} noAudio=true noOverwrite=true",clock.dropped,w,h);
