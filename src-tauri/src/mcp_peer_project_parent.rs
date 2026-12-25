@@ -373,3 +373,9 @@ mod tests{
         }
     }
 }
+
+#[cfg(all(windows,feature="paired-parent-helper-proof"))]
+#[path="mcp_peer_project_parent_helper_proof.rs"]
+mod helper_proof;
+#[cfg(all(windows,feature="paired-parent-helper-proof"))]
+pub(crate) use helper_proof::entry as parent_helper_proof_entry;

@@ -1,0 +1,268 @@
+//! Hosted-only actual process proof. Never a signed/product feature.
+//! No arbitrary arguments, named endpoint from caller, shell or real data.
+use super::{ParentLease,ParentScope,Request,Reply,ReplyKind,Operation,read_frame,write_frame,MAX_REQUEST,MAX_REPLY};
+use super::super::{BoundProject,ProjectPeer,Scope,read_one,wire::ReadLease};
+use super::super::super::super::{Book,Card,DeviceKey,Identity};
+use ring::{rand::SystemRandom,signature::Ed25519KeyPair};
+use serde::{Deserialize,Serialize};
+use sha2::{Digest,Sha256};
+use std::{ffi::OsStr,fs,net::{Ipv4Addr,SocketAddrV4},path::{Path,PathBuf},sync::Arc,time::Duration};
+use tokio::time::{timeout,Instant};
+use windows_sys::Win32::{
+    Foundation::{CloseHandle,FILETIME,HANDLE,INVALID_HANDLE_VALUE},
+    Storage::FileSystem::{GetFileType,FILE_TYPE_PIPE},
+    System::{
+        Console::{GetStdHandle,STD_INPUT_HANDLE,STD_OUTPUT_HANDLE},
+        Diagnostics::ToolHelp::{CreateToolhelp32Snapshot,Process32FirstW,Process32NextW,PROCESSENTRY32W,TH32CS_SNAPPROCESS},
+        Pipes::{GetNamedPipeClientProcessId,GetNamedPipeServerProcessId},
+        Threading::{GetCurrentProcess,GetCurrentProcessId,GetProcessTimes,OpenProcess,QueryFullProcessImageNameW,WaitForSingleObject,PROCESS_QUERY_LIMITED_INFORMATION},
+    },
+};
+const PREFIX:&str="dkds-parent-helper-proof-";
+const ARG:&str="--paired-parent-helper-proof";
+const HANDSHAKE_CAP:usize=2048;
+const SYNCHRONIZE_RIGHT:u32=0x00100000;
+const WAIT_TIMEOUT_VALUE:u32=258;
+
+fn exact_root()->Result<PathBuf,&'static str>{
+    if std::env::var("GITHUB_ACTIONS").as_deref()!=Ok("true")||std::env::var("RUNNER_ENVIRONMENT").as_deref()!=Ok("github-hosted"){return Err("hosted")}
+    let temp=fs::canonicalize(std::env::var_os("RUNNER_TEMP").ok_or("root")?).map_err(|_|"root")?;
+    let root=fs::canonicalize(std::env::var_os("DKDS_PARENT_HELPER_PROOF_ROOT").ok_or("root")?).map_err(|_|"root")?;
+    let name=root.file_name().and_then(OsStr::to_str).ok_or("root")?;
+    if root.parent()!=Some(temp.as_path())||!name.starts_with(PREFIX)||name.len()!=PREFIX.len()+32||
+        !name[PREFIX.len()..].bytes().all(|x|x.is_ascii_hexdigit()){return Err("root")}
+    Ok(root)
+}
+fn exact_helper(root:&Path,path:&Path)->bool{
+    fs::canonicalize(root.join("target/release/dkds-tauri-desktop.exe")).ok().as_deref()==Some(path)
+}
+fn exact_parent(root:&Path,path:&Path)->bool{
+    let Some(name)=path.file_name().and_then(OsStr::to_str) else{return false};
+    let Some(hash)=name.strip_prefix("dkds_tauri_desktop-").and_then(|x|x.strip_suffix(".exe")) else{return false};
+    hash.len()>=12&&hash.len()<=64&&hash.bytes().all(|x|x.is_ascii_hexdigit())&&
+        fs::canonicalize(root.join("target/debug/deps")).ok().as_deref()==path.parent()
+}
+fn creation(handle:HANDLE)->Option<u64>{
+    let mut created:FILETIME=unsafe{std::mem::zeroed()};
+    let mut exit:FILETIME=unsafe{std::mem::zeroed()};let mut kernel:FILETIME=unsafe{std::mem::zeroed()};let mut user:FILETIME=unsafe{std::mem::zeroed()};
+    if unsafe{GetProcessTimes(handle,&mut created,&mut exit,&mut kernel,&mut user)}==0{return None}
+    Some((u64::from(created.dwHighDateTime)<<32)|u64::from(created.dwLowDateTime))
+}
+fn parent_pid()->Option<u32>{
+    let snapshot=unsafe{CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS,0)};
+    if snapshot==INVALID_HANDLE_VALUE{return None}
+    let mut entry:PROCESSENTRY32W=unsafe{std::mem::zeroed()};
+    entry.dwSize=std::mem::size_of::<PROCESSENTRY32W>() as u32;
+    let own=unsafe{GetCurrentProcessId()};
+    let mut result=None;
+    if unsafe{Process32FirstW(snapshot,&mut entry)}!=0{
+        loop{
+            if entry.th32ProcessID==own{result=(entry.th32ParentProcessID!=0).then_some(entry.th32ParentProcessID);break}
+            if unsafe{Process32NextW(snapshot,&mut entry)}==0{break}
+        }
+    }
+    unsafe{CloseHandle(snapshot);}result
+}
+fn image(handle:HANDLE)->Option<PathBuf>{
+    let mut buf=[0u16;32768];let mut n=buf.len() as u32;
+    if unsafe{QueryFullProcessImageNameW(handle,0,buf.as_mut_ptr(),&mut n)}==0||n==0||n as usize>buf.len(){return None}
+    use std::os::windows::ffi::OsStringExt;
+    fs::canonicalize(std::ffi::OsString::from_wide(&buf[..n as usize])).ok()
+}
+struct ParentProcess {handle:isize,pid:u32,created:u64}
+impl ParentProcess {
+    fn capture(root:&Path)->Result<Self,&'static str>{
+        let pid=parent_pid().ok_or("parent-pid")?;
+        let handle=unsafe{OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION|SYNCHRONIZE_RIGHT,0,pid)};
+        if handle.is_null(){return Err("parent-handle")}
+        let result=(||{
+            let created=creation(handle).ok_or("parent-created")?;
+            let path=image(handle).ok_or("parent-image")?;
+            if !exact_parent(root,&path){return Err("parent-image")}
+            if unsafe{WaitForSingleObject(handle,0)}!=WAIT_TIMEOUT_VALUE{return Err("parent-exited")}
+            Ok(created)
+        })();
+        match result{Ok(created)=>Ok(Self{handle:handle as isize,pid,created}),Err(e)=>{unsafe{CloseHandle(handle);}Err(e)}}
+    }
+    fn current(&self)->bool{(unsafe{WaitForSingleObject(self.handle as HANDLE,0)})==WAIT_TIMEOUT_VALUE}
+}
+impl Drop for ParentProcess{fn drop(&mut self){unsafe{CloseHandle(self.handle as HANDLE);}}}
+fn pipe_from_parent(handle:HANDLE,pid:u32)->bool{
+    if handle.is_null()||handle==INVALID_HANDLE_VALUE||(unsafe{GetFileType(handle)})!=FILE_TYPE_PIPE{return false}
+    let mut server=0u32;let mut client=0u32;
+    // Each inherited pipe end must carry an OS-verified peer/creator PID;
+    // no claimed PID or merely pipe type is sufficient.
+    let s=unsafe{GetNamedPipeServerProcessId(handle,&mut server)}!=0;
+    let c=unsafe{GetNamedPipeClientProcessId(handle,&mut client)}!=0;
+    (s&&server==pid)||(c&&client==pid)
+}
+fn exact_pipes(pid:u32)->bool{
+    let input=unsafe{GetStdHandle(STD_INPUT_HANDLE)};let output=unsafe{GetStdHandle(STD_OUTPUT_HANDLE)};
+    input!=output&&pipe_from_parent(input,pid)&&pipe_from_parent(output,pid)
+}
+fn key()->Option<Arc<DeviceKey>>{
+    let raw=Ed25519KeyPair::generate_pkcs8(&SystemRandom::new()).ok()?;
+    DeviceKey::from_pkcs8(raw.as_ref()).ok().map(Arc::new)
+}
+fn identity(public:[u8;32])->Identity{
+    let digest:[u8;32]=Sha256::digest(public).into();
+    let hex:String=digest.iter().map(|b|format!("{b:02x}")).collect();
+    Identity{stable_peer:format!("dkds-{hex}"),user:1}
+}
+fn card(key:&DeviceKey)->Option<Card>{Card::own(identity(key.public_key()),key).ok()}
+fn paired_peer(local:Arc<DeviceKey>,remote:Card)->Option<ProjectPeer>{
+    let remote_identity=identity(remote.public_key);
+    if remote.stable_peer!=remote_identity.stable_peer||remote.user!=remote_identity.user{return None}
+    let fingerprint=remote.fingerprint().ok()?;
+    let empty=Book::empty(local.public_key()).ok()?;
+    // Test-only synthetic cards in this exact disposable proof; no product
+    // approval model or real stored trust is contacted or changed.
+    let book=empty.approve(empty.plan(remote).ok()??,true).ok()??;
+    ProjectPeer::checked(&book,local,remote_identity,book.revision,fingerprint).ok()
+}
+fn scope()->ParentScope{ParentScope::checked("project".into(),"tab-a".into(),8).expect("synthetic scope")}
+#[derive(Debug,Serialize,Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Bootstrap {nonce:[u8;32],parent_pid:u32,parent_created:u64,scope:ParentScope,remote_card:String}
+#[derive(Debug,Serialize,Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Hello {nonce:[u8;32],parent_pid:u32,parent_created:u64,child_pid:u32,card:String,address:String}
+async fn child(root:PathBuf)->Result<(),&'static str>{
+    let exe=fs::canonicalize(std::env::current_exe().map_err(|_|"helper-image")?).map_err(|_|"helper-image")?;
+    if !exact_helper(&root,&exe){return Err("helper-image")}
+    let parent=Arc::new(ParentProcess::capture(&root)?);
+    if !exact_pipes(parent.pid){return Err("parent-pipes")}
+    let mut reader=tokio::io::stdin();let mut writer=tokio::io::stdout();
+    let input:Bootstrap=timeout(Duration::from_secs(5),read_frame(&mut reader,HANDSHAKE_CAP)).await.map_err(|_|"bootstrap-timeout")?.ok_or("bootstrap-frame")?;
+    if input.nonce==[0;32]||input.parent_pid!=parent.pid||input.parent_created!=parent.created||input.scope!=scope()||!parent.current(){return Err("bootstrap-owner")}
+    let local=key().ok_or("key")?;
+    let own=card(&local).ok_or("card")?;
+    let remote=Card::parse(input.remote_card.as_bytes()).map_err(|_|"remote-card")?;
+    let peer=Arc::new(paired_peer(local,remote).ok_or("peer")?);
+    let live_parent=parent.clone();
+    let bound=BoundProject::reserve(Scope::Loopback,0,peer,Arc::new(move||live_parent.current())).map_err(|_|"reserve")?;
+    let hello=Hello{nonce:input.nonce,parent_pid:parent.pid,parent_created:parent.created,
+        child_pid:unsafe{GetCurrentProcessId()},card:serde_json::to_string(&own).map_err(|_|"card")?,address:bound.addr.to_string()};
+    timeout(Duration::from_secs(5),write_frame(&mut writer,&hello,HANDSHAKE_CAP)).await.map_err(|_|"hello")?.ok_or("hello")?;
+    let expiry=Instant::now()+Duration::from_secs(45);
+    let lease=ParentLease::open(reader,writer,input.scope,expiry).ok_or("lease")?;
+    if !lease.confirmed(Instant::now()+Duration::from_secs(5)).await||!parent.current(){return Err("attest")}
+    let endpoint=bound.activate(lease,expiry).map_err(|_|"activate")?;
+    timeout(Duration::from_secs(50),async{
+        while endpoint.running(){tokio::time::sleep(Duration::from_millis(25)).await;}
+    }).await.map_err(|_|"endpoint-timeout")?;
+    endpoint.stop().await;
+    Ok(())
+}
+pub(crate) fn entry()->bool{
+    let run=(||{
+        if std::env::args_os().skip(1).collect::<Vec<_>>()!=vec![std::ffi::OsString::from(ARG)]{return Err("args")}
+        let root=exact_root()?;
+        let runtime=tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|_|"runtime")?;
+        runtime.block_on(child(root))
+    })();
+    if let Err(code)=run{eprintln!("DKDS_PARENT_HELPER_PROOF_DENY={code}");false}else{true}
+}
+
+#[cfg(test)]
+mod helper_process_tests{
+    use super::*;
+    use std::process::Stdio;
+    use tokio::{process::{Child,Command},net::TcpStream};
+    use serde_json::Value;
+    const HEADER:&str=r#"{"id":"iv","name":"Sampling","classification":"dkts-committed","lifetime":1,"revision":2,"rowCount":1,"omittedColumnCount":0,"columns":[{"id":"v","name":"Voltage","unit":"V"}]}"#;
+    const INDEX:&str=r#"{"projectId":"project","revision":2,"total":1,"offset":0,"nextOffset":null,"omittedTableCount":0,"legacyTableCount":0,"tables":[{"id":"iv","name":"Sampling","classification":"dkts-committed","lifetime":1,"revision":2,"rowCount":1,"omittedColumnCount":0,"columns":[{"id":"v","name":"Voltage","unit":"V"}]}]}"#;
+    const WORKFLOWS:&str=r#"{"projectId":"project","revision":2,"total":1,"offset":0,"omitted":0,"nextOffset":null,"rows":[{"workflowId":"flow","workflowName":"Test flow","test":{"id":"test","name":"Sweep","testType":"dc"}}]}"#;
+    const ROWS:&str=r#"{"artifactId":"iv","revision":2,"start":0,"values":[[-3.5]]}"#;
+    const Q_INDEX:&[u8]=b"/api/desktop-project/index?offset=0";
+    const Q_WORKFLOWS:&[u8]=b"/api/desktop-project/workflows?offset=0";
+    const Q_ROWS:&[u8]=b"/api/desktop-project/rows?id=iv&lifetime=1&revision=2&start=0&limit=1";
+    fn value(s:&str)->Value{serde_json::from_str(s).unwrap()}
+    fn spawn(root:&Path,piped:bool)->Child{
+        let expected=fs::canonicalize(root.join("target/release/dkds-tauri-desktop.exe")).unwrap();
+        let owner=fs::canonicalize(std::env::current_exe().unwrap()).unwrap();
+        assert!(exact_helper(root,&expected)&&exact_parent(root,&owner));
+        Command::new(expected).arg(ARG).stdin(if piped{Stdio::piped()}else{Stdio::null()})
+            .stdout(Stdio::piped()).stderr(Stdio::inherit()).kill_on_drop(true).spawn().unwrap()
+    }
+    fn bootstrap(local:&DeviceKey)->Bootstrap{
+        let mut nonce=[0;32];getrandom::fill(&mut nonce).unwrap();assert_ne!(nonce,[0;32]);
+        Bootstrap{nonce,parent_pid:unsafe{GetCurrentProcessId()},parent_created:creation(unsafe{GetCurrentProcess()}).unwrap(),scope:scope(),
+            remote_card:serde_json::to_string(&card(local).unwrap()).unwrap()}
+    }
+    #[tokio::test]
+    #[ignore="hosted exact helper process fixture only"]
+    async fn real_helper_inherited_owner_pipe_interoperates_and_eof_retires_endpoint(){
+        let root=exact_root().unwrap();let local=key().unwrap();let input=bootstrap(&local);
+        let mut child=spawn(&root,true);let child_pid=child.id().unwrap();
+        let mut writer=child.stdin.take().unwrap();let mut reader=child.stdout.take().unwrap();
+        timeout(Duration::from_secs(5),write_frame(&mut writer,&input,HANDSHAKE_CAP)).await.unwrap().unwrap();
+        let hello:Hello=timeout(Duration::from_secs(8),read_frame(&mut reader,HANDSHAKE_CAP)).await.unwrap().expect("Actual verified inherited parent Hello");
+        assert_eq!((hello.nonce,hello.parent_pid,hello.parent_created,hello.child_pid),(input.nonce,input.parent_pid,input.parent_created,child_pid));
+        let addr:SocketAddrV4=hello.address.parse().unwrap();assert_eq!(*addr.ip(),Ipv4Addr::LOCALHOST);assert_ne!(addr.port(),0);
+        let remote=Card::parse(hello.card.as_bytes()).unwrap();
+        let client=paired_peer(local,remote).unwrap();
+        let pump=tokio::spawn(async move{
+            let mut sequence=0;let mut pinned=None;
+            while let Some(request)=read_frame::<_,Request>(&mut reader,MAX_REQUEST).await{
+                assert_eq!(request.scope,scope());assert_eq!(request.sequence,sequence+1);sequence=request.sequence;
+                assert_ne!(request.lease,[0;32]);
+                if let Some(pin)=pinned{assert_eq!(request.lease,pin)}else{pinned=Some(request.lease)}
+                let result=match &request.operation{
+                    Operation::Attest=>ReplyKind::Attested,
+                    Operation::Index{offset:0,revision:None}=>ReplyKind::Index{payload:value(INDEX)},
+                    Operation::Workflows{offset:0,revision:None}=>ReplyKind::Workflows{payload:value(WORKFLOWS)},
+                    Operation::Rows{artifact_id,lifetime:1,revision:2,start:0,limit:1} if artifact_id=="iv"=>
+                        ReplyKind::Rows{header:value(HEADER),payload:value(ROWS)},
+                    _=>panic!("Unexpected helper parent operation"),
+                };
+                let reply=Reply{lease:request.lease,sequence:request.sequence,scope:request.scope,result};
+                if write_frame(&mut writer,&reply,MAX_REPLY).await.is_none(){break}
+            }
+        });
+        // Retry only the OS refusal while the exact reserved endpoint is
+        // waiting for the first native parent attestation. Authentication,
+        // scope or protocol failures are never treated as readiness.
+        let first=timeout(Duration::from_secs(8),async{
+            loop{
+                match read_one(&Scope::Loopback,addr,&client,Q_INDEX,None,||true).await{
+                    Ok(frame)=>break frame,
+                    Err(e) if e.downcast_ref::<std::io::Error>().is_some_and(|io|io.kind()==std::io::ErrorKind::ConnectionRefused)=>
+                        tokio::time::sleep(Duration::from_millis(50)).await,
+                    Err(_)=>panic!("Actual helper TLS initial read denied"),
+                }
+            }
+        }).await.unwrap();
+        assert_eq!(serde_json::from_slice::<Value>(&first.bytes).unwrap(),value(INDEX));
+        let instance=Some(first.instance);
+        let workflows=read_one(&Scope::Loopback,addr,&client,Q_WORKFLOWS,instance,||true).await.unwrap();
+        assert_eq!(serde_json::from_slice::<Value>(&workflows.bytes).unwrap(),value(WORKFLOWS));
+        let rows=read_one(&Scope::Loopback,addr,&client,Q_ROWS,instance,||true).await.unwrap();
+        assert_eq!(serde_json::from_slice::<Value>(&rows.bytes).unwrap(),value(ROWS));
+        pump.abort();let _=pump.await; // both inherited parent pipe ends close
+        let status=timeout(Duration::from_secs(10),child.wait()).await.unwrap().unwrap();
+        assert!(status.success(),"Helper did not retire cleanly on owning parent pipe EOF");
+        match timeout(Duration::from_secs(6),TcpStream::connect(addr)).await{
+            Ok(Err(e)) if e.kind()==std::io::ErrorKind::ConnectionRefused=>{},
+            _=>panic!("Exact helper listening endpoint not explicitly refused after EOF"),
+        }
+    }
+    #[tokio::test]
+    #[ignore="hosted exact helper process fixture only"]
+    async fn real_helper_rejects_wrong_claimed_parent_or_nonpipe_before_hello(){
+        let root=exact_root().unwrap();let local=key().unwrap();
+        for bad in 0..3{
+            let mut child=spawn(&root,bad!=2);
+            let mut reader=child.stdout.take().unwrap();
+            if bad!=2{
+                let mut writer=child.stdin.take().unwrap();let mut input=bootstrap(&local);
+                if bad==0{input.parent_pid=input.parent_pid.wrapping_add(1)}else{input.parent_created^=1}
+                let _=timeout(Duration::from_secs(5),write_frame(&mut writer,&input,HANDSHAKE_CAP)).await;
+            }
+            let hello:Option<Hello>=timeout(Duration::from_secs(8),read_frame(&mut reader,HANDSHAKE_CAP)).await.unwrap();
+            assert!(hello.is_none(),"A wrong parent or non-pipe received helper Hello");
+            let status=timeout(Duration::from_secs(8),child.wait()).await.unwrap().unwrap();
+            assert!(!status.success());
+        }
+    }
+}

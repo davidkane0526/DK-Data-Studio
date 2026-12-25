@@ -412,3 +412,6 @@ mod trust;
 
 #[cfg(all(windows,feature="paired-peer"))]
 pub(crate) use trust::product::Host;
+
+#[cfg(all(windows,feature="paired-parent-helper-proof"))]
+pub(crate) use trust::parent_helper_proof_entry;

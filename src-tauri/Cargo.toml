@@ -48,6 +48,8 @@ ring = "=0.17.14"
 [features]
 companion-loopback = ["dep:rustls","dep:rcgen","dep:tokio-rustls"]
 paired-peer = ["companion-loopback","dep:ring"]
+# Disposable actual inherited-pipe helper proof, never a release feature.
+paired-parent-helper-proof = ["paired-peer","top-ci","tokio/io-std","tokio/process","windows-sys/Win32_System_Diagnostics_ToolHelp","windows-sys/Win32_System_Console"]
 custom-protocol = ["tauri/custom-protocol"]
 experimental-top = []
 # Native owner and project-wide read-only sharing for the signed Windows host.

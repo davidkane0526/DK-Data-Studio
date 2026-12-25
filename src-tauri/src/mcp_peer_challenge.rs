@@ -425,3 +425,6 @@ mod pairing;
 
 #[cfg(all(windows,feature="paired-peer"))]
 pub(crate) use pairing::Host as PairedPeerHost;
+
+#[cfg(all(windows,feature="paired-parent-helper-proof"))]
+pub(crate) use pairing::parent_helper_proof_entry;

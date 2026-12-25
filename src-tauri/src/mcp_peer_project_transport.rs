@@ -16,6 +16,8 @@ mod wire;
 #[allow(dead_code)]
 #[path="mcp_peer_project_parent.rs"]
 mod parent;
+#[cfg(all(windows,feature="paired-parent-helper-proof"))]
+pub(crate) use parent::parent_helper_proof_entry;
 pub(crate) use wire::ProjectPeer;
 use wire::{Instance,serve_one,read_one};
 #[cfg(test)]
@@ -73,7 +75,7 @@ impl BoundProject {
         let live:Current=Arc::new(move || gate.load(Ordering::Acquire) && current() && scope.current());
         Ok(Self{socket,scope,addr,peer,live,running,#[cfg(windows)] native:None})
     }
-    fn activate(self, lease:ProjectReadLease, expiry:Instant)->Result<ProjectEndpoint>{
+    fn activate<L:wire::ReadLease+Clone+'static>(self, lease:L, expiry:Instant)->Result<ProjectEndpoint>{
         use std::sync::atomic::Ordering;
         use tokio::sync::{watch,Semaphore};
         if !(self.live)() || !lease.current() || Instant::now()>=expiry { return Err(reject().into()) }

@@ -336,6 +336,10 @@ async fn top_fixture_report(app: AppHandle, window: WebviewWindow, passed: bool,
 }
 
 fn main() {
+    #[cfg(all(windows,feature="paired-parent-helper-proof"))]
+    if std::env::args_os().nth(1).is_some_and(|arg|arg=="--paired-parent-helper-proof"){
+        std::process::exit(if mcp_peer_challenge::parent_helper_proof_entry(){0}else{1});
+    }
     let launched = std::time::Instant::now();
     startup_trace::start(launched);
     let windows = window_catalog::WindowCatalog::bundled().expect("validate the bundled TOP catalog");
