@@ -1,0 +1,48 @@
+name: DKDS sealed native owner local command proof (unpublished)
+on:
+  push:
+    branches: [feat/tauri-paired-project-local-control-proof]
+permissions:
+  contents: read
+jobs:
+  local-control:
+    if: github.repository == 'davidkane0526/DK-Data-Studio' && contains(github.event.head_commit.message, '[paired-local-control-proof]')
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Prove exact held file identities, native owner lease and closed local command namespace
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          if (!$IsWindows -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:GITHUB_ACTIONS -cne 'true') { throw 'Hosted Windows only.' }
+          if (Test-Path -LiteralPath 'C:\S4200') { throw 'No instrument environment in this proof.' }
+          foreach ($name in @('WINDOWS_SIGNING_PFX','WINDOWS_SIGNING_PASSWORD','CSC_LINK','CSC_KEY_PASSWORD','WIN_CSC_LINK','WIN_CSC_KEY_PASSWORD','CSC_KEY_LINK','DKDS_ELECTRON_PACKAGE_VERSION','DKDS_ELECTRON_PARENT_SHA256','DKDS_ELECTRON_ASAR_SHA256')) {
+            if ([Environment]::GetEnvironmentVariable($name)) { throw 'No signing credentials or embedded package seal in this test.' }
+          }
+          $parent = (& git rev-parse HEAD^).Trim()
+          $paths = @(& git diff --name-only HEAD^ HEAD)
+          if ($parent -cne '925a7d5513311972a8130fbe878b4e509f2e330d' -or $paths.Count -ne 1 -or $paths[0] -cne '.github/workflows/tauri-paired-project-local-control-proof.yml') { throw 'Unexpected exact source parent or diff.' }
+          if ((& git rev-parse HEAD:paired-project-core/Cargo.lock).Trim() -cne '24647417cc2729de42524f327454bf8db93594f1') { throw 'Exact standalone lock changed.' }
+          rustup toolchain install stable --profile minimal
+          $target = Join-Path $env:RUNNER_TEMP ('dkds-paired-local-control-' + [Guid]::NewGuid().ToString('N'))
+          $env:CARGO_TARGET_DIR = $target
+          $metadata = Join-Path $env:RUNNER_TEMP ('dkds-paired-local-control-graph-' + [Guid]::NewGuid().ToString('N') + '.json')
+          cargo +stable metadata --locked --manifest-path paired-project-core/Cargo.toml --features electron-native-host --format-version 1 --filter-platform x86_64-pc-windows-msvc | Set-Content -Encoding utf8 $metadata
+          python paired-project-core/verify-core-lock.py src-tauri/Cargo.lock paired-project-core/Cargo.lock $metadata
+          cargo +stable test --locked --manifest-path paired-project-core/Cargo.toml --features electron-native-host --lib -- --test-threads=1
+          cargo +stable build --locked --manifest-path paired-project-core/Cargo.toml --features electron-native-host --bin dkds-paired-project-host
+          $helper = Join-Path $target 'debug\dkds-paired-project-host.exe'
+          $PSNativeCommandUseErrorActionPreference = $false
+          & $helper --verify-package-seal
+          $unsealed = $LASTEXITCODE
+          & $helper --dkds-paired-project-owner-v1
+          $unimplemented = $LASTEXITCODE
+          $PSNativeCommandUseErrorActionPreference = $true
+          if ($unsealed -eq 0 -or $unimplemented -eq 0) { throw 'Unsealed package or unimplemented owner command was accepted.' }
+          git diff --exit-code -- paired-project-core/Cargo.lock
+          Write-Host 'PASS locked standalone held file/closed command proof; no product owner entry, listener, credentials or publisher.'
