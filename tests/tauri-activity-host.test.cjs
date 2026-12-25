@@ -713,3 +713,39 @@ test('signed candidate rollback reports bounded structural phase but never forei
   assert.equal(JSON.stringify(result).includes('measurement.csv'),false);
  }
 });
+
+test('unopened approved Pulse uses the ordinary project opener then retires only the exact automatic owner on rollback',async()=>{
+ const id='com.dkds.tools.pulse-sampler',old={pluginId:id,ownerId:'tab',projectId:'p',tabId:'tab',activityId:'pulse-sampler-tool',sessionId:'old',documentGeneration:'g1',version:'1.0.0'};
+ const pending={version:'1.1.0',packageDigest:'a'.repeat(64)},checkpoint={owner:old,leaseId:'lease',receipt:'receipt',artifactRevision:1,pluginState:null},seen=[];
+ const workspace={projectId:'p',projectTabId:'tab',pluginId:id,activityId:old.activityId,artifactRevision:1,artifactSnapshot:[],pluginState:null};
+ let operation,phase='failed';
+ const descriptor={owner:{...old,version:pending.version,sessionId:'new',documentGeneration:'g2'},previousOwner:old,ticket:'candidate',packageDigest:pending.packageDigest,checkpointReceipt:'receipt',artifactRevision:1,isolationProven:true,signedBundledFactory:true,manifest:{id,version:pending.version}};
+ const f=fixture('/src/index.html',async(name,args)=>{
+  if(name==='activity_window_open')return {label:'old'};
+  if(name==='activity_hot_main_scope')return 'doc';
+  if(name==='activity_hot_current')return {owner:old,checkpointIdle:true};
+  if(name==='activity_hot_request'){operation=args.operation;return operation;}
+  if(name==='activity_hot_result'){if(operation==='prepare')return {ready:true,owner:old,leaseId:'lease'};if(operation==='checkpoint')return checkpoint;if(operation==='release')return {state:'released'};}
+  if(name==='activity_hot_candidate_stage'||name==='activity_hot_candidate_status')return {...descriptor,state:phase};
+  if(name==='activity_hot_candidate_discard'){phase='discarded';return {...descriptor,state:phase};}
+ },{enabled:true});
+ f.window.DKDSTauriPluginStageHost={signedPulse:{productAvailable:true,approvedOwner:async(...args)=>{seen.push(['approve',...args]);return true;},closeTransient:async(...args)=>{seen.push(['close',...args]);return true;}}};
+ f.window.DKDSPlugins={manager:{get:()=>({active:true,isSuper:false})},activities:{set:async(activity,options)=>{
+  seen.push(['open',activity,json(options)]);await f.host.connect({projectTabId:'tab',artifactRevision:1,artifactSnapshot:[]},()=>true,()=>{},null,null,null,()=>workspace,()=>({...workspace,artifactSnapshot:undefined}));return 'window';
+ }}};
+ f.host.configureMainWorkspaceHotUpdate({stage:()=>assert.fail('failed child never stages main'),verify:()=>false,commit:()=>false,rollback:()=>false,current:()=>null,pending:()=>null});
+ assert.equal((await f.host.updateDedicatedPlugin(id,pending)).state,'rollback');
+ assert.deepEqual(seen,[['approve',pending.version,pending.packageDigest],['open',old.activityId,{automaticPulse:pending}],['close','old',pending.version,pending.packageDigest]]);
+});
+test('no mounted Pulse owner uses only exact-approved restart, never opening another activity',async()=>{
+ const id='com.dkds.tools.pulse-sampler',pending={version:'1.1.0',packageDigest:'a'.repeat(64)},seen=[];
+ const f=fixture('/src/index.html',async()=>assert.fail('no arbitrary IPC'),{enabled:true});
+ f.host.configureMainWorkspaceHotUpdate({stage:()=>false,verify:()=>false,commit:()=>false,rollback:()=>false,current:()=>null,pending:()=>null});
+ let authorized=false;
+ f.window.DKDSTauriPluginStageHost={signedPulse:{productAvailable:true,approvedOwner:async()=>authorized,restartApproved:async(...args)=>{seen.push(args);return true;}}};
+ f.window.DKDSPlugins={manager:{get:()=>({active:true,isSuper:true})},activities:{set:async()=>assert.fail('SUPER activity changed')}};
+ assert.equal((await f.host.updateDedicatedPlugin(id,pending)).reason,'no-open-owner');
+ authorized=true;
+ assert.equal((await f.host.updateDedicatedPlugin(id,pending)).reason,'approved-restart-requested');
+ assert.deepEqual(seen,[[pending.version,pending.packageDigest]]);
+});

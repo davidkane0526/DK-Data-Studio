@@ -86,6 +86,10 @@ try{
    if(reopen)assert.ok(host.stdout.includes('DKDS_SIGNED_PULSE_CHILD_READY '+expected.manifest.version+' '+sha(expected.bytes)),'actual selected native child must complete Ready');
   }
   console.log('PASS hosted actual signed Pulse first and repeated isolated candidates, main factory and durable restart.');
+  const product=path.join(dir,'product');fs.mkdirSync(product);fs.copyFileSync(path.join(dir,'fixture.json'),path.join(product,'fixture.json'));
+  const checked=spawnSync(process.execPath,['scripts/prove-tauri-signed-pulse-product.cjs',app,product,first.manifest.version,sha(first.bytes)],{cwd:root,encoding:'utf8',timeout:240000});
+  if(checked.stdout)process.stdout.write(checked.stdout);if(checked.stderr)process.stderr.write(checked.stderr);
+  if(checked.error||checked.status!==0)throw Error('Hosted signed Pulse product approval proof failed');
  }
 }finally{
  // Restore before cleanup even on a failed candidate/restart or Cargo build.

@@ -10,6 +10,9 @@ pub enum CloseIntent {
     /// The ordinary quit, then a new start in the plugin already selected.
     #[cfg(any(test, feature = "official-hot-main"))]
     Restart,
+    /// Exact approved bundled tool restart without an open owner.
+    #[cfg(all(windows,target_arch="x86_64",feature="preview-updater"))]
+    SignedPulseRestart { version:String, digest:String },
     #[cfg(any(
         test,
         all(windows, target_arch = "x86_64", feature = "preview-updater")

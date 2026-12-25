@@ -695,7 +695,8 @@ purgeRetiredPluginPreferences();
       active:()=>state.activeActivityId,
       set:(id,options={})=>setActiveActivity(id,{
         invoke:options?.invoke!==false,
-        forceEmbedded:options?.forceEmbedded===true||options?.presentation==='embedded'||options?.presentation==='mobile'
+        forceEmbedded:options?.forceEmbedded===true||options?.presentation==='embedded'||options?.presentation==='mobile',
+        automaticPulse:options?.automaticPulse
       }),
       activateEmbedded:(id,options={})=>setActiveActivity(id,{invoke:options?.invoke!==false,forceEmbedded:true}),
       refresh:()=>{renderActivityBar();refreshActivityVisibility();}

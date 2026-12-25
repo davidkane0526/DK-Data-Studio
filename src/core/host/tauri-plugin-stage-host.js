@@ -61,6 +61,18 @@
       pulseProductAvailable=result.productAvailable===true;return result;
     },
     get productAvailable(){return pulseProductAvailable;},
+    async approvedOwner(version,sha256){
+      if(!pulseProductAvailable)return false;
+      return (await pulseInvoke('approved',{version,sha256}))===true;
+    },
+    async closeTransient(label,version,sha256){
+      if(!pulseProductAvailable)return false;
+      return (await pulseInvoke('closeTransient',{label,version,sha256}))===true;
+    },
+    async restartApproved(version,sha256){
+      if(!pulseProductAvailable)return false;
+      return (await pulseInvoke('restart',{version,sha256}))===true;
+    },
     async checkAndStage(event,core){
       if(!pulseProductAvailable||event?.type!=='click'||event.isTrusted!==true||!event.currentTarget?.classList?.contains('plugin-signed-pulse-update-btn'))return null;
       const checked=await pulseInvoke('check');

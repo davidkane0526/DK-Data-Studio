@@ -251,7 +251,7 @@ impl Selector<'_>{
 // durable selection.
 #[derive(Default)]
 pub(crate) struct Authority(std::sync::Mutex<Option<Provider>>);
-struct Provider{root:PathBuf,key:String,baseline:Baseline,product:bool,startup:std::sync::Mutex<Option<Loaded>>}
+struct Provider{root:PathBuf,key:String,baseline:Baseline,product:bool,fixture_record:Option<Record>,startup:std::sync::Mutex<Option<Loaded>>}
 struct Loaded{digest:String,package:crate::plugin_install::Package,trial:bool}
 impl Loaded{
     fn new(value:&VerifiedBundledTool,trial:bool)->Result<Self,String>{
@@ -298,13 +298,13 @@ impl Authority{
         let root=base.join("signed-pulse-tool-v1");
         match fs::create_dir(&root){Ok(())=>(),Err(e) if e.kind()==ErrorKind::AlreadyExists=>(),Err(e)=>return Err(e.to_string())}
         ordinary_dir(&root)?;
-        *held=Some(Provider{root,key,baseline,product:true,startup:Default::default()});Ok(())
+        *held=Some(Provider{root,key,baseline,product:true,fixture_record:None,startup:Default::default()});Ok(())
     }
     pub(crate) fn product_available(&self)->bool{self.0.lock().ok().and_then(|p|p.as_ref().map(|x|x.product)).unwrap_or(false)}
-    fn product_context(&self)->Result<(String,Baseline),String>{
+    fn product_context(&self)->Result<(String,Baseline,Option<Record>),String>{
         let held=self.0.lock().map_err(|_|"Bundled authority unavailable")?;
         let p=held.as_ref().filter(|v|v.product).ok_or("Signed Pulse channel unavailable")?;
-        Ok((p.key.clone(),p.baseline.clone()))
+        Ok((p.key.clone(),p.baseline.clone(),p.fixture_record.clone()))
     }
     fn product_candidate(&self,row:&Index)->Result<Value,String>{
         self.with_provider(|selector|{
@@ -325,7 +325,7 @@ impl Authority{
             }).transpose()
         })
     }
-    fn approved_candidate(&self,requested_version:&str,digest:&str)->Result<bool,String>{
+    pub(crate) fn approved_candidate(&self,requested_version:&str,digest:&str)->Result<bool,String>{
         self.with_provider(|selector|{
             let state=selector.load()?;
             if let Some(p)=state.pending {
@@ -354,9 +354,10 @@ impl Authority{
         let fixture:Value=serde_json::from_slice(&read_local_bounded(&root.join("fixture.json"),MAX_STATE)?).map_err(|_|"Invalid disposable signed proof")?;
         let key=fixture["publicKey"].as_str().ok_or("Missing disposable public key")?.to_owned();
         let record:Record=serde_json::from_value(fixture["valid"].clone()).map_err(|_|"Invalid disposable signed record")?;
-        let provider=Provider{root:root.join("host-selector"),key,baseline:Baseline::embedded("3.72.87")?,product:false,startup:Default::default()};
+        let product=std::env::var("DKDS_SIGNED_PULSE_PRODUCT").as_deref()==Ok("1");
+        let provider=Provider{root:root.join("host-selector"),key,baseline:Baseline::embedded("3.72.87")?,product,fixture_record:product.then(||record.clone()),startup:Default::default()};
         match fs::create_dir(&provider.root){
-            Ok(())=>{provider.selector().stage(record)?;},
+            Ok(())=>{if !product{provider.selector().stage(record)?;}},
             Err(e) if e.kind()==ErrorKind::AlreadyExists=>{
                 ordinary_dir(&provider.root)?;
                 let selector=provider.selector();let state=selector.load()?;
@@ -377,7 +378,25 @@ impl Authority{
         self.with_provider(|selector|{
             let state=selector.load()?;
             if let Some(row)=state.pending.as_ref(){let value=verify(&row.record,selector.key,selector.baseline)?;return Ok(serde_json::json!({"version":value.manifest()["version"],"packageDigest":value.digest(),"reopen":false}));}
+            if std::env::var("DKDS_SIGNED_PULSE_PRODUCT").as_deref()==Ok("1"){
+                let fixture:Value=serde_json::from_slice(&read_local_bounded(&selector.root.parent().ok_or("Missing product proof root")?.join("fixture.json"),MAX_STATE)?).map_err(|_|"Invalid disposable signed proof")?;
+                let record:Record=serde_json::from_value(fixture["valid"].clone()).map_err(|_|"Invalid disposable signed record")?;
+                let value=verify(&record,selector.key,selector.baseline)?;
+                return Ok(serde_json::json!({"version":value.index.version,"packageDigest":value.digest(),"reopen":false,"product":true}));
+            }
             let (version,digest)=selector.current(&state)?;Ok(serde_json::json!({"version":version.to_string(),"packageDigest":digest,"reopen":true}))
+        })
+    }
+    // Only invoked after the ordinary native close handshake accepted the
+    // exact restart intent and the process reached its final Exit event.
+    pub(crate) fn promote_approved_restart(&self,version:&str,digest:&str)->Result<(),String>{
+        if !self.product_available(){return Err("Signed Pulse product channel unavailable".into());}
+        self.with_provider(|selector|{
+            let state=selector.load()?;
+            let pending=state.pending.as_ref().ok_or("No approved Pulse restart")?;
+            let verified=verify(&pending.record,selector.key,selector.baseline)?;
+            if verified.index.version!=version||verified.digest()!=digest{return Err("Approved Pulse restart identity changed".into());}
+            selector.settle(&pending.ticket,digest,true)
         })
     }
     fn with_provider<T>(&self,f:impl FnOnce(&Selector<'_>)->Result<T,String>)->Result<T,String>{
@@ -516,7 +535,7 @@ pub(crate) async fn product_update(app:AppHandle,window:WebviewWindow,install:Op
     let generation=crate::preview_update::host_document_generation(&app).ok_or("Pulse update window unavailable")?;
     product_document(&app,&window,generation)?;
     let authority=app.state::<Authority>();
-    let (key,baseline)=authority.product_context()?;
+    let (key,baseline,fixture)=authority.product_context()?;
     if let Some((v,d))=&install {
         if version(v).is_none()||!hex(d,64){return Err("Invalid Pulse update identity".into());}
         if authority.approved_candidate(v,d)?{return Ok(serde_json::json!({"approved":true,"version":v,"sha256":d}));}
@@ -524,13 +543,18 @@ pub(crate) async fn product_update(app:AppHandle,window:WebviewWindow,install:Op
     if install.is_none(){if let Some(approved)=authority.pending_product()?{return Ok(approved);}}
     let client=reqwest::Client::builder().https_only(true).redirect(reqwest::redirect::Policy::none())
         .connect_timeout(std::time::Duration::from_secs(5)).timeout(std::time::Duration::from_secs(25)).build().map_err(|_|"Pulse update connection unavailable")?;
-    let index=fetch_product(&client,&format!("{}/latest.json",baseline.digest),MAX_INDEX).await?;
-    let signature=String::from_utf8(fetch_product(&client,&format!("{}/latest.json.sig",baseline.digest),MAX_SIGNATURE).await?).map_err(|_|"Invalid Pulse signature encoding")?.trim().to_owned();
+    let (index,signature)=if let Some(record)=fixture.as_ref(){
+        // Only initialized in the isolated, hosted top-ci fixture provider.
+        (decode(&record.index,MAX_INDEX)?,record.signature.clone())
+    }else{
+        (fetch_product(&client,&format!("{}/latest.json",baseline.digest),MAX_INDEX).await?,
+         String::from_utf8(fetch_product(&client,&format!("{}/latest.json.sig",baseline.digest),MAX_SIGNATURE).await?).map_err(|_|"Invalid Pulse signature encoding")?.trim().to_owned())
+    };
     let row=verify_index(&index,&signature,&key,&baseline)?;
     product_document(&app,&window,generation)?;
     let Some((requested,digest))=install else{return authority.product_candidate(&row);};
     if requested!=row.version||digest!=row.sha256{return Err("Pulse update changed; check again".into());}
-    let bytes=fetch_product(&client,&format!("{}/Pulse-Sampler-v{}.dkplugin",baseline.digest,row.version),row.bytes).await?;
+    let bytes=if let Some(record)=fixture.as_ref(){decode(&record.archive,plugin_zip::MAX_INPUT_BYTES)?}else{fetch_product(&client,&format!("{}/Pulse-Sampler-v{}.dkplugin",baseline.digest,row.version),row.bytes).await?};
     let record=Record{index:STANDARD.encode(index),signature,archive:STANDARD.encode(bytes)};
     verify(&record,&key,&baseline)?;
     product_document(&app,&window,generation)?;
@@ -610,6 +634,17 @@ mod tests{
         let selector=Selector{root:dir.path().to_owned(),key:&f.public_key,baseline:&baseline};
         let initial=selector.load().unwrap();
         assert_eq!(selector.current(&initial).unwrap().1,baseline.digest);
+        // An exact approved restart may select only after the normal close;
+        // this native method has no renderer command path.
+        let restart_dir=tempfile::tempdir_in(&root).unwrap();
+        let restart=Authority(std::sync::Mutex::new(Some(Provider{root:restart_dir.path().to_owned(),key:f.public_key.clone(),baseline:baseline.clone(),product:true,fixture_record:None,startup:Default::default()})));
+        restart.with_provider(|s|s.stage(f.valid.clone())).unwrap();
+        let target_version=valid.index.version.clone();let target_digest=valid.digest().to_owned();
+        assert!(restart.promote_approved_restart(&target_version,&"0".repeat(64)).is_err());
+        assert!(restart.startup_list().unwrap()["packages"].as_array().unwrap().is_empty());
+        restart.promote_approved_restart(&target_version,&target_digest).unwrap();
+        let selected=restart.startup_list().unwrap();
+        assert_eq!(selected["digest"],target_digest);assert_eq!(selected["trialIds"],json!([ID]));
         assert!(selector.stage_checked(f.valid.clone(),||Err("stale document".into())).is_err());
         assert!(selector.load().unwrap().pending.is_none());
         assert!(!dir.path().join(SELECTOR).exists());
@@ -628,6 +663,13 @@ mod tests{
             "artifactSnapshot":[{"id":"old","y":[1,2]}],"artifactRevision":4
         })).unwrap(),baseline.spec.clone()).unwrap();
         assert!(old.start_result(true));
+        old.set_automatic_pulse(Some(crate::activity_session::AutomaticPulse{version:valid.index.version.clone(),package_digest:target.clone()}));
+        assert!(old.close_automatic_pulse(&valid.index.version,&target));
+        assert!(!old.close_automatic_pulse(&valid.index.version,&"b".repeat(64)));
+        // Ordinary open clears this marker; exact update cleanup cannot
+        // close a user's now-requested workbench.
+        old.set_automatic_pulse(None);
+        assert!(!old.close_automatic_pulse(&valid.index.version,&target));
         let owner=old.hot_owner_identity().unwrap();
         let lease=old.hot_request(&owner,Operation::Prepare,json!({"owner":owner}),&"a".repeat(32)).unwrap();old.hot_take();
         old.hot_reply(&owner,&lease,json!({"ready":true,"owner":owner,"leaseId":"lease"})).unwrap();old.hot_result(&lease).unwrap();
@@ -679,7 +721,7 @@ mod tests{
         // Generic publication still cannot enable signed bundled rights.
         assert!(!candidate.publish_candidate());assert!(!candidate.live_permission());
         assert_eq!(selector.current(&selector.load().unwrap()).unwrap().1,baseline.digest);
-        let authority=Authority(std::sync::Mutex::new(Some(Provider{root:dir.path().to_owned(),key:f.public_key.clone(),baseline:Baseline::embedded("3.72.87").unwrap(),product:false,startup:Default::default()})));
+        let authority=Authority(std::sync::Mutex::new(Some(Provider{root:dir.path().to_owned(),key:f.public_key.clone(),baseline:Baseline::embedded("3.72.87").unwrap(),product:false,fixture_record:None,startup:Default::default()})));
         assert!(Authority::default().pending(valid.manifest()["version"].as_str().unwrap(),&target).is_err());
         assert!(authority.pending("0.0.0",&target).is_err());
         assert!(authority.pending(valid.manifest()["version"].as_str().unwrap(),&"c".repeat(64)).is_err());

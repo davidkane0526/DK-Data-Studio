@@ -92,7 +92,7 @@ function lightweightActivityProject(tab,pluginId='',options={}){
   };
 }
 
-async function openTauriActivityWindow(host,tab,activityId){
+async function openTauriActivityWindow(host,tab,activityId,automaticPulse){
   const stillCurrent=deps.projectTabs.captureProjectScope();
   const spec=(await host.listPluginWindows()).find(row=>row.activity===activityId);
   const registered=window.DKDSPlugins?.manager?.get?.(spec?.pluginId);
@@ -164,7 +164,8 @@ async function openTauriActivityWindow(host,tab,activityId){
   return host.connect({
     activityId,projectTabId:tab.id,title:tab.title,project,
     artifactSnapshot:live?artifactStore.list({includeTransient:true}):null,
-    artifactRevision:Number(artifactStore.revision?.()||0)
+    artifactRevision:Number(artifactStore.revision?.()||0),
+    ...(automaticPulse?{automaticPulse}: {})
   },apply,setStatus,readAppendedArtifact,()=>stillBound()?saveProject({tab,source:'core.project.top-save'}):null,request=>{
     const scope=request?.scope;
     if(!stillBound()||request?.projectTabId!==tab.id||request.activityId!==activityId||request.pluginId!==pluginId||
@@ -176,12 +177,12 @@ async function openTauriActivityWindow(host,tab,activityId){
   },readHandoffWorkspace,readRouteWitness);
 }
 
-async function openPluginActivityWindow(activityId){
+async function openPluginActivityWindow(activityId,{automaticPulse}={}){
   if(mainCandidateStaged())return false;
   const tab=activeProjectTab();
   if(!tab)return false;
   const native=window.DKDSTauriActivityHost;
-  if(native?.experimentalEnabled)return openTauriActivityWindow(native,tab,activityId);
+  if(native?.experimentalEnabled)return openTauriActivityWindow(native,tab,activityId,automaticPulse);
   if(!window.electronAPI?.openActivityWindow){
     // On web hosts, an unqualified TOP activation calls this opener again.
     return window.DKDSPlugins?.activities?.set?.(activityId,{forceEmbedded:true})??false;

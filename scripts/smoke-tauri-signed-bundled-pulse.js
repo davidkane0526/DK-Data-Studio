@@ -27,6 +27,34 @@ try{
  const table=window.DKDSData.createTable({id:rowId,name:'Synthetic Pulse witness',semanticType:'science.transport.iv',metadata:{synthetic:true},columns:[
  {id:'t',key:'t',name:'Time',unit:'s',role:'x',values:[0,1,2]},{id:'I',key:'I',name:'Current',unit:'A',role:'y',values:[1,3,5]}]});
  await call('data.artifacts.upsert',{artifact:table});
+ if(pending.product){
+  if(bridge.hasSessions())throw Error('Product proof must begin unopened');
+  await wait('ordinary manager UI',()=>window.DKDSPluginManagerUI&&window.DKDSTauriPluginStageHost?.signedPulse?.productAvailable===true);
+  const beforeActivity=window.DKDSPlugins.activities.active();
+  window.DKDSPluginManagerUI.open();
+  async function click(stage){
+   const button=await wait('visible Pulse manager action',()=>{const b=document.querySelector('[data-plugin-id="'+id+'"] .plugin-signed-pulse-update-btn');if(!b||b.disabled)return null;b.scrollIntoView({block:'nearest'});const r=b.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2;return r.width>20&&r.height>10&&b.contains(document.elementFromPoint(x,y))?b:null;});
+   let trusted=false;button.addEventListener('click',event=>{trusted=event.isTrusted;},{once:true,capture:true});
+   const r=button.getBoundingClientRect();
+   await invoke('top_fixture_report',{passed:false,message:JSON.stringify({stage,x:r.left+r.width/2,y:r.top+r.height/2,width:innerWidth,height:innerHeight,scale:devicePixelRatio}),focusRole:'hot-update-click'});
+   await wait('physical '+stage+' click',()=>trusted);return button;
+  }
+  const cancelledButton=await click('bad');
+  await wait('cancel leaves no selected or pending new version',async()=>{
+   const button=document.querySelector('[data-plugin-id="'+id+'"] .plugin-signed-pulse-update-btn');
+   if(!button||button===cancelledButton||button.disabled)return false;
+   const check=await invoke('activity_signed_bundled_startup',{request:{operation:'check'}});
+   return check.version===pending.version&&check.approved!==true&&!bridge.hasSessions()&&plugin().version!==pending.version;
+  });
+  await click('good');
+  await wait('automatic exact signed owner activation',()=>plugin()?.version===pending.version);
+  await wait('transient owner automatically retired',()=>!bridge.hasSessions());
+  const final=await invoke('activity_signed_bundled_startup',{request:{operation:'list'}});
+  const saved=await call('data.artifacts.get',{id:rowId});
+  if(final.digest!==pending.packageDigest||final.trialIds.length||window.DKDSPlugins.activities.active()!==beforeActivity||JSON.stringify(saved?.columns?.find(c=>c.id==='I')?.values)!=='[1,3,5]')throw Error('Automatic product update changed selected project or protected row');
+  await invoke('top_fixture_report',{passed:true,message:'PASS real Pulse manager Check, native Cancel and Update, automatic hidden owner, durable signed selection and transient retirement.'});
+  return;
+ }
  if(await window.DKDSPlugins.activities.set(activity)!=='window')throw Error('real old Pulse dedicated window did not open');
  await wait('real owner transport',()=>bridge.hasSessions());
  // This exact digest and version were obtained by the native disposable

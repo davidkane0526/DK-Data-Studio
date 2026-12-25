@@ -658,7 +658,9 @@
     if(result?.hotUpdateState==='rollback')return result?.hotUpdateReason?'热更新未通过，已保留旧版本；可重试已授权的 ZIP。':'热更新未通过，已恢复旧版本。';
     if(result?.id==='com.dkds.tools.pulse-sampler'&&result?.hotUpdateState!=='applied'){
       if(result.hotUpdateState==='rollback')return '更新未生效，旧版本已保留；可重新检查更新。';
-      if(result.hotUpdateReason==='no-open-owner')return '请打开脉冲与采样处理，再应用已暂存的更新。';
+      if(result.hotUpdateReason==='approved-restart-requested')return '更新已授权，正在按正常项目关闭流程重启。';
+      if(result.hotUpdateReason==='approved-restart-unavailable')return '更新已暂存；当前工作区暂时不能重启，稍后可重试。';
+      if(result.hotUpdateReason==='no-open-owner')return '更新已暂存，暂未取得独立工作区。';
       if(result.hotUpdateState!=='reconcile-required')return '更新已暂存，工具空闲且打开时可重试。';
     }
     if(result?.hotUpdateReason==='no-open-owner')return '该独立工具尚未打开；打开后可重试，或正常重启启用已暂存更新。';

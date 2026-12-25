@@ -287,7 +287,7 @@ async fn top_fixture_report(app: AppHandle, window: WebviewWindow, passed: bool,
         }
         #[cfg(all(windows,feature="top-ci"))]
         if role=="hot-update-click" && !passed
-            && matches!(std::env::var("DKDS_TOP_QA_PHASE").as_deref(),Ok("native-extension-hot-proof"|"native-cooperative-route-proof"))
+            && (matches!(std::env::var("DKDS_TOP_QA_PHASE").as_deref(),Ok("native-extension-hot-proof"|"native-cooperative-route-proof")) || (std::env::var("DKDS_TOP_QA_PHASE").as_deref()==Ok("signed-bundled-pulse-proof") && std::env::var("DKDS_SIGNED_PULSE_PRODUCT").as_deref()==Ok("1")))
             && std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true")
             && std::env::var("RUNNER_ENVIRONMENT").as_deref()==Ok("github-hosted") {
             let row:serde_json::Value=serde_json::from_str(&message).map_err(|_|"invalid fixture geometry")?;
@@ -387,7 +387,7 @@ fn main() {
                 }
 
                 #[cfg(windows)]
-                if matches!(std::env::var("DKDS_TOP_QA_PHASE").as_deref(),Ok("native-extension-hot-proof"|"native-cooperative-route-proof")) {
+                if matches!(std::env::var("DKDS_TOP_QA_PHASE").as_deref(),Ok("native-extension-hot-proof"|"native-cooperative-route-proof"|"signed-bundled-pulse-proof")) {
                     let main=app.get_webview_window("main").ok_or("Missing disposable hot update window")?;
                     main.set_title("DKDS Disposable Hot Update Witness")?;
                 }
@@ -788,7 +788,14 @@ fn main() {
         },
         tauri::RunEvent::Exit=>{
             startup_trace::mark("close-runtime-exit");
-            if app.state::<close_ipc::PendingWindowClose>().restart_approved(){tauri::process::restart(&app.env());}
+            let close=app.state::<close_ipc::PendingWindowClose>();
+            #[cfg(all(windows,target_arch="x86_64",feature="preview-updater"))]
+            if let Some((version,digest))=close.take_pulse_restart(){
+                if app.state::<signed_bundled_tool::Authority>().promote_approved_restart(&version,&digest).is_err(){
+                    eprintln!("Approved Pulse update remains pending after restart selection failure");return;
+                }
+            }
+            if close.restart_approved(){tauri::process::restart(&app.env());}
         },
         _=>(),
     });

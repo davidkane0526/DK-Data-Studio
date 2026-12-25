@@ -6,14 +6,19 @@ use std::{sync::{Mutex,atomic::{AtomicBool,Ordering}}, time::Instant};
 use tauri::{Manager, WebviewWindow, Window};
 
 #[derive(Default)]
-pub struct PendingWindowClose(Mutex<CloseGuard>,AtomicBool,AtomicBool,AtomicBool,AtomicBool,AtomicBool);
+pub struct PendingWindowClose(Mutex<CloseGuard>,AtomicBool,AtomicBool,AtomicBool,AtomicBool,AtomicBool,Mutex<Option<(String,String)>>);
 
 impl PendingWindowClose {
     pub fn quit_authorized(&self)->bool{self.1.load(Ordering::Acquire)}
     fn arm_quit(&self)->bool{!self.1.swap(true,Ordering::AcqRel)}
-    fn cancel_quit(&self){self.1.store(false,Ordering::Release);self.3.store(false,Ordering::Release);self.5.store(false,Ordering::Release);}
+    fn cancel_quit(&self){self.1.store(false,Ordering::Release);self.3.store(false,Ordering::Release);self.5.store(false,Ordering::Release);if let Ok(mut pulse)=self.6.lock(){*pulse=None;}}
     /// True only after the workspace agreed to a restart, never for a plain quit.
     pub fn restart_approved(&self)->bool{self.quit_authorized()&&self.5.load(Ordering::Acquire)}
+    #[cfg(all(windows,target_arch="x86_64",feature="preview-updater"))]
+    pub fn take_pulse_restart(&self)->Option<(String,String)> {
+        if !self.restart_approved(){return None;}
+        self.6.lock().ok()?.take()
+    }
     pub fn take_approved_destroy(&self)->bool{self.quit_authorized()&&!self.3.swap(true,Ordering::AcqRel)}
     fn take_resource_cleanup(&self)->bool{!self.4.swap(true,Ordering::AcqRel)}
     pub fn mark_exit_requested(&self){self.2.store(true,Ordering::Release);}
@@ -152,6 +157,15 @@ pub async fn project_close_response(
             }
             #[cfg(feature = "official-hot-main")]
             state.5.store(restart, Ordering::Release);
+            #[cfg(all(windows,target_arch="x86_64",feature="preview-updater"))]
+            if let CloseIntent::SignedPulseRestart{version,digest}=_intent{
+                if !target.state::<crate::signed_bundled_tool::Authority>().approved_candidate(&version,&digest).unwrap_or(false){
+                    state.cancel_quit();return;
+                }
+                if let Ok(mut pulse)=state.6.lock(){
+                    *pulse=Some((version,digest));state.5.store(true,Ordering::Release);
+                }else{state.cancel_quit();return;}
+            }
             startup_trace::mark("close-authorized");
             // The renderer has approved this one close. Retire MCP pending
             // requests before destroying WebView2, not while asking consent.
@@ -294,6 +308,20 @@ mod tests{
         let mut gate=CloseGuard::default();let now=Instant::now();
         assert!(gate.begin_with_intent("a".into(),CloseIntent::Restart,now));assert_eq!(gate.resolve("a",false,now),None);
         assert!(gate.begin_with_intent("b".into(),CloseIntent::Restart,now));assert_eq!(gate.resolve("b",true,now),Some(CloseIntent::Restart));
+    }
+    #[cfg(all(windows,target_arch="x86_64",feature="preview-updater"))]
+    #[test]
+    fn exact_pulse_restart_request_only_consumed_after_authorized_exit(){
+        let state=PendingWindowClose::default();
+        *state.6.lock().unwrap()=Some(("2.0.0".into(),"a".repeat(64)));
+        state.5.store(true,Ordering::Release);
+        assert!(state.take_pulse_restart().is_none());
+        assert!(state.arm_quit());state.cancel_quit();
+        assert!(state.6.lock().unwrap().is_none());
+        assert!(state.arm_quit());state.5.store(true,Ordering::Release);
+        *state.6.lock().unwrap()=Some(("2.0.0".into(),"a".repeat(64)));
+        assert_eq!(state.take_pulse_restart(),Some(("2.0.0".into(),"a".repeat(64))));
+        assert!(state.take_pulse_restart().is_none());
     }
     #[test]
     fn api_exit_requires_exact_windows_main_only_and_native_quit_reservation(){

@@ -167,24 +167,43 @@ pub async fn activity_window_open(
     if !cfg!(feature = "experimental-top") {
         return Err("Native TOP windows are not enabled in this build".into());
     }
+    let automatic=request.automatic_pulse().cloned();
     let (label,spec) = {
         let mut slot = windows.lock()?;
         if window.state::<crate::close_ipc::PendingWindowClose>().quit_authorized(){
             return Err("主窗口正在退出，不能打开新的独立窗口。".into());
         }
-        if let Some(session) = slot.values().find(|session| session.corresponds_to(&request)) {
+        if let Some(owner)=automatic.as_ref(){
+            #[cfg(all(windows,target_arch="x86_64",feature="preview-updater"))]
+            if request.activity_id()!="pulse-sampler-tool"||!app.state::<crate::signed_bundled_tool::Authority>().product_available()||
+                !app.state::<crate::signed_bundled_tool::Authority>().approved_candidate(&owner.version,&owner.package_digest)?{
+                return Err("Automatic Pulse owner requires exact approved update".into());
+            }
+            #[cfg(not(all(windows,target_arch="x86_64",feature="preview-updater")))]
+            {let _=owner;return Err("Automatic Pulse owner unsupported".into());}
+        }
+        if let Some(session) = slot.values_mut().find(|session| session.corresponds_to(&request)) {
+            let promote=automatic.is_none()&&session.automatic_pulse().is_some();
+            // A person requesting the existing transient tool during its
+            // cooperative lease keeps the final window, even if the old
+            // renderer cannot be focused until the update settles.
+            if promote{session.set_automatic_pulse(None);}
             if !session.can_reopen() {
                 return Err("该独立窗口正在关闭或启动失败，请先关闭后再打开。".into());
             }
             let label = session.label.clone();
             drop(slot);
             if let Some(child) = app.get_webview_window(&label) {
-                if child.is_visible().unwrap_or(false) {
+                if promote{let _=child.show();}
+                if automatic.is_none()&&child.is_visible().unwrap_or(false) {
                     let _ = child.unminimize();
                     let _ = child.set_focus();
                 }
             }
             return Ok(json!({"label":label,"reused":true}));
+        }
+        if automatic.is_some()&&slot.values().any(|session|session.owns_plugin("com.dkds.tools.pulse-sampler")){
+            return Err("Pulse already has an independent owner".into());
         }
         if slot.len() >= MAX_WINDOWS {
             return Err(format!("最多可同时打开 {MAX_WINDOWS} 个独立窗口，请先关闭一个。"));
@@ -226,7 +245,7 @@ pub async fn activity_window_open(
         .title(format!("DK Data Studio · {}", spec["title"].as_str().unwrap_or("插件")))
         .inner_size(dimension("width"), dimension("height"))
         .min_inner_size(dimension("minWidth"), dimension("minHeight"))
-        .visible(true)
+        .visible(automatic.is_none()).focused(automatic.is_none())
         .decorations(false)
         .center()
         .disable_drag_drop_handler()
@@ -510,7 +529,7 @@ pub fn activity_hot_candidate_status(app:AppHandle,window:WebviewWindow,windows:
 }
 #[derive(serde::Deserialize)]
 #[serde(tag="operation",rename_all="camelCase",deny_unknown_fields)]
-pub enum SignedBundledStartupRequest{List,Check,Install{version:String,sha256:String},Settle{version:String,digest:String,#[serde(rename="scriptBase")]script_base:String,keep:bool}}
+pub enum SignedBundledStartupRequest{List,Check,Install{version:String,sha256:String},Approved{version:String,sha256:String},Restart{version:String,sha256:String},CloseTransient{label:String,version:String,sha256:String},Settle{version:String,digest:String,#[serde(rename="scriptBase")]script_base:String,keep:bool}}
 #[tauri::command]
 pub async fn activity_signed_bundled_startup(app:AppHandle,window:WebviewWindow,request:SignedBundledStartupRequest)->Result<Value,String>{
     local_main(&window)?;
@@ -521,6 +540,23 @@ pub async fn activity_signed_bundled_startup(app:AppHandle,window:WebviewWindow,
             value["productAvailable"]=json!(authority.product_available());Ok(value)
         },
         SignedBundledStartupRequest::Check=>crate::signed_bundled_tool::product_update(app.clone(),window,None).await,
+        SignedBundledStartupRequest::Approved{version,sha256}=>Ok(json!(authority.product_available()&&authority.approved_candidate(&version,&sha256)?)),
+        SignedBundledStartupRequest::CloseTransient{label,version,sha256}=>{
+            if !authority.product_available(){return Ok(json!(false));}
+            let windows=app.state::<ActivityWindows>();
+            let action={let mut slot=windows.lock()?;
+                let Some(session)=slot.get_mut(&label).filter(|s|s.close_automatic_pulse(&version,&sha256))else{return Ok(json!(false));};
+                session.set_automatic_pulse(None);session.close(Instant::now())
+            };
+            if let Some(child)=app.get_webview_window(&label){apply_close_action(child,Ok(action));}
+            Ok(json!(true))
+        },
+        SignedBundledStartupRequest::Restart{version,sha256}=>{
+            if !authority.product_available()||!authority.approved_candidate(&version,&sha256)?{return Ok(json!(false));}
+            // Do not close other workspaces or bypass the normal project
+            // save/close guard. Selection is untouched until actual Exit.
+            Ok(json!(crate::close_ipc::request_renderer(&window,crate::close_guard::CloseIntent::SignedPulseRestart{version,digest:sha256}).is_ok()))
+        },
         SignedBundledStartupRequest::Install{version,sha256}=>crate::signed_bundled_tool::product_update(app.clone(),window,Some((version,sha256))).await,
         SignedBundledStartupRequest::Settle{version,digest,script_base,keep}=>authority.startup_settle(&version,&digest,&script_base,keep)
     }}
@@ -641,10 +677,12 @@ pub fn activity_hot_candidate_publish(app:AppHandle,window:WebviewWindow,windows
                 #[cfg(all(windows,target_arch="x86_64",feature="preview-updater"))]
                 {
                     let host=app.state::<crate::signed_bundled_main_factory::Host>();
+                    let automatic=old_session.automatic_pulse();
                     let proof=app.state::<crate::signed_bundled_tool::Authority>().commit(&host,&document_token,&ticket,old_session,slot.get(&label).expect("validated candidate"),&workspace)?;
                     slot.get_mut(&old.session_id).expect("validated original owner").retire_exact(&ticket);
                     let candidate=slot.get_mut(&label).expect("validated candidate");
                     assert!(candidate.publish_signed_bundled_candidate(&proof));
+                    candidate.set_automatic_pulse(automatic);
                     host.finish(&ticket,&document_token);
                     return Ok((candidate.candidate_trial().expect("published candidate").status(),Some(old.session_id)));
                 }
@@ -845,6 +883,9 @@ fn start_close(window: WebviewWindow, windows: &ActivityWindows) {
         let mut slot = windows.lock()?;
         Ok::<_, String>(child_session(window.label(), &mut slot)?.close(Instant::now()))
     })();
+    apply_close_action(window,action);
+}
+fn apply_close_action(window:WebviewWindow,action:Result<CloseAction,String>){
     match action {
         Ok(CloseAction::DestroyLoading) => { let _ = window.destroy(); }
         Ok(CloseAction::Capture) if local_child(&window).is_ok() => {
