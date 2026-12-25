@@ -43,3 +43,12 @@ mod electron_owner_coordinator;
 mod electron_native_profile;
 #[cfg(feature="electron-native-host")]
 pub fn verify_installed_electron_package_seal()->Option<String>{electron_package_owner::verified_installed_seal()}
+
+// Fixed packaged-owner entry: the handshake validates both inherited pipes,
+// signed package seal, exact parent identity and fresh echo before account use.
+#[cfg(all(windows,feature="electron-native-host"))]
+pub fn run_installed_electron_owner()->bool{
+    let Some((control,writer))=electron_owner_handshake::establish() else{return false};
+    let Ok(runtime)=tokio::runtime::Builder::new_current_thread().enable_all().build() else{return false};
+    runtime.block_on(electron_owner_coordinator::run(control,writer,mcp_peer_challenge::local_account::LocalAccount::default()))
+}
