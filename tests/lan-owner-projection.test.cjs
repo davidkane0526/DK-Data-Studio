@@ -1,6 +1,7 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
-const {createOwnerProjection}=require('../src/app/modules/lan-owner-projection');
+const projection=require('../src/app/modules/lan-owner-projection'),{createOwnerProjection}=projection;
+test('native owner projection public contract is immutable',()=>{assert(Object.isFrozen(projection));assert.deepEqual(Object.keys(projection),['createOwnerProjection']);});
 const window={};vm.runInNewContext(fs.readFileSync(require.resolve('../src/core/data/model.js'),'utf8'),{window,queueMicrotask});
 const serial=value=>JSON.parse(JSON.stringify(value));
 test('reads real Store metadata and bounds selected numeric history, denies late scopes',()=>{

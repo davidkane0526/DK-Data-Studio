@@ -1,6 +1,6 @@
 'use strict';
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
-const core=require('../src/core/project/recovery-runtime'),format=require('../src/core/project/format');
+const core=require('../src/core/project/recovery-runtime'),format=require('../src/core/project/format'),lanOwnerProjection=require('../src/app/modules/lan-owner-projection');
 if(!globalThis.crypto)globalThis.crypto=require('node:crypto').webcrypto;
 const state={projectTabSeq:0,projectTabs:[],importDraft:{files:[]},mainView:{}};
 let writes=0,finish;
@@ -11,6 +11,7 @@ function load(name){
  const module={exports:{}};
  const require=id=>{
   if(id==='./context')return {state,$:()=>null};
+  if(id==='./lan-owner-projection')return lanOwnerProjection;
   if(id==='./foundation')return {setStatus(){},projectBaseName:p=>p,snapshotArtifactRows:()=>[],
     diffArtifactRows:()=>({upserts:[],removedIds:[]})};
   throw Error(id);
