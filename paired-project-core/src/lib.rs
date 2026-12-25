@@ -13,3 +13,8 @@ mod lan_project_snapshot;
 mod mcp_peer_challenge;
 #[path="../../src-tauri/src/mcp_peer_requests.rs"]
 mod mcp_peer_requests;
+
+#[cfg(feature="electron-native-host")]
+mod electron_package_owner;
+#[cfg(feature="electron-native-host")]
+pub fn verify_installed_electron_package_seal()->Option<String>{electron_package_owner::verified_installed_seal()}

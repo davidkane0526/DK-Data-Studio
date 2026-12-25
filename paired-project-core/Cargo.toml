@@ -7,6 +7,11 @@ publish = false
 [lib]
 path = "src/lib.rs"
 
+[[bin]]
+name = "dkds-paired-project-host"
+path = "src/bin/paired-project-host.rs"
+required-features = ["electron-native-host"]
+
 [dependencies]
 serde = { version = "=1.0.230", features = ["derive"] }
 serde_json = "=1.0.157"
@@ -26,6 +31,12 @@ windows-sys = { version = "=0.61.2", features = ["Win32_Foundation","Win32_Secur
 default = ["paired-peer"]
 companion-loopback = []
 paired-peer = ["companion-loopback"]
+# Native packaged owner identity; no network/task route starts at load.
+electron-native-host = [
+ "paired-peer", "windows-sys/Win32_Storage_FileSystem",
+ "windows-sys/Win32_System_Console","windows-sys/Win32_System_Diagnostics_ToolHelp",
+ "windows-sys/Win32_System_Pipes","windows-sys/Win32_System_Threading"
+]
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(dkds_tauri_host)'] }
