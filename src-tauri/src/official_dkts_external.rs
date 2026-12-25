@@ -23,8 +23,7 @@ pub(super) fn verify_external_receipt(receipt:&ExternalReceipt,candidate:&crate:
     check_core(&row,&external_floor(&candidate.summary().version)?)?;
     let m=&candidate.files().manifest;
     if row.sha256!=receipt.selected_digest||row.sha256!=candidate.summary().sha256||row.bytes!=candidate.bytes().len()||
-        row.version!=candidate.summary().version||m["id"]!=ID||m["apiVersion"]!=API||m["pluginType"]!="workbench"||
-        m["workspace"]["activity"]!=ACTIVITY||m["window"]["activity"]!=ACTIVITY||m["systemCritical"]==true {
+        row.version!=candidate.summary().version||!crate::plugin_install::exact_external_dkts_manifest(m) {
         return Err("官方外部插件更新记录与所选 ZIP 不符。".into());
     }
     Ok(())
