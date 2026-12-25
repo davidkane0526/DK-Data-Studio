@@ -116,7 +116,7 @@ impl ProjectSlots {
         // Read/select/close do not depend on DKTS status or a running MCP
         // endpoint. Native view lease checks are independent from status.
         match &request {
-            ProjectRequest::Status=>return self.status().await,
+            ProjectRequest::Status{}=>return self.status().await,
             ProjectRequest::ReadIndex{offset,revision}=>return self.read(RemoteRead::Index{offset:*offset,revision:*revision}).await,
             ProjectRequest::ReadWorkflows{offset,revision}=>return self.read(RemoteRead::Workflows{offset:*offset,revision:*revision}).await,
             ProjectRequest::ReadRows{start,limit}=>return self.read(RemoteRead::Rows{start:*start,limit:*limit}).await,
@@ -126,13 +126,13 @@ impl ProjectSlots {
                 if !self.same_view(&receiver,&gate){return Err(deny())}
                 return Ok(json!({"selected":true}));
             }
-            ProjectRequest::StopShare=>{
+            ProjectRequest::StopShare{}=>{
                 let _serial=self.serial.try_lock().map_err(|_|"正在处理工程共享。")?;
                 let share=self.state.lock().map_err(|_|deny())?.share.take();
                 if let Some(share)=share{share.stop().await;}
                 return self.status().await;
             }
-            ProjectRequest::CloseView=>{
+            ProjectRequest::CloseView{}=>{
                 let _serial=self.serial.try_lock().map_err(|_|"正在处理工程共享。")?;
                 self.state.lock().map_err(|_|deny())?.view.take();
                 return self.status().await;
