@@ -1,0 +1,127 @@
+name: DKDS protected signed Pulse tool release
+on:
+  push:
+    branches: [feat/tauri-rust-desktop]
+permissions: {}
+# Same branch publication lock as the existing app/CSS release workflows.
+concurrency:
+  group: dkds-tauri-preview-release
+  cancel-in-progress: false
+jobs:
+  package:
+    if: github.repository == 'davidkane0526/DK-Data-Studio' && contains(github.event.head_commit.message, '[signed-pulse-publish]') && !contains(github.event.head_commit.message, '[signed-pulse-published]')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: rustup toolchain install stable --profile minimal
+      - name: Reproduce exact signed app baseline and reviewed candidate SDK ZIPs (no private key)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/signed-pulse-distribute.cjs prepare "$RUNNER_TEMP" "$RUNNER_TEMP/pulse-unsigned"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pulse-unsigned
+          path: ${{ runner.temp }}/pulse-unsigned/*
+          if-no-files-found: error
+          retention-days: 1
+  sign:
+    needs: package
+    runs-on: windows-latest
+    # One distinct protected environment and signer; never the app/CSS or DKTS signer.
+    environment: dkds-bundled-pulse-release
+    permissions:
+      contents: read
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/download-artifact@v4
+        with:
+          name: pulse-unsigned
+          path: ${{ runner.temp }}/pulse-signed
+      - name: Independently pin unsigned artifacts before exposing signer
+        shell: pwsh
+        env:
+          DKDS_PULSE_TOOL_SIGNING_PUBLIC_KEY_SHA256: ${{ vars.DKDS_PULSE_TOOL_SIGNING_PUBLIC_KEY_SHA256 }}
+        run: |
+          node scripts/signed-pulse-distribute.cjs verify-unsigned "$env:RUNNER_TEMP" "$env:RUNNER_TEMP/pulse-signed"
+          if ($LASTEXITCODE -ne 0) { throw 'Pulse artifact identity verification failed.' }
+          npx --yes --package @tauri-apps/cli@2.12.1 tauri --version
+          if ($LASTEXITCODE -ne 0) { throw 'Pinned signer CLI unavailable.' }
+      - name: Sign only exact descriptor using protected Pulse-only secret
+        shell: pwsh
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.DKDS_PULSE_TOOL_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.DKDS_PULSE_TOOL_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          if (!$env:TAURI_SIGNING_PRIVATE_KEY -or !$env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD) { throw 'Pulse-only signing secrets missing.' }
+          $file = Join-Path $env:RUNNER_TEMP 'pulse-signed/latest.json'
+          $version = (Get-Content -LiteralPath $file -Raw | ConvertFrom-Json).version
+          $sign = & npx --offline --yes --package @tauri-apps/cli@2.12.1 tauri signer sign --app-version $version $file 2>&1
+          if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath "$file.sig")) { throw 'Pulse detached signing failed.' }
+          # Never print signer output, password or key.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pulse-signed
+          path: ${{ runner.temp }}/pulse-signed/*
+          if-no-files-found: error
+          retention-days: 1
+  publish:
+    needs: sign
+    runs-on: ubuntu-latest
+    environment: dkds-bundled-pulse-release
+    permissions:
+      contents: write
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: rustup toolchain install stable --profile minimal
+      - uses: actions/download-artifact@v4
+        with:
+          name: pulse-signed
+          path: ${{ runner.temp }}/pulse-signed
+      - name: Independently reproduce and verify detached signature, then CAS-publish exact immutable bytes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DKDS_PULSE_TOOL_SIGNING_PUBLIC_KEY_SHA256: ${{ vars.DKDS_PULSE_TOOL_SIGNING_PUBLIC_KEY_SHA256 }}
+        run: node scripts/signed-pulse-distribute.cjs publish "$RUNNER_TEMP" "$RUNNER_TEMP/pulse-signed"
+  disposable-rehearsal:
+    if: github.repository == 'davidkane0526/DK-Data-Studio' && contains(github.event.head_commit.message, '[signed-pulse-publisher-proof]') && !contains(github.event.head_commit.message, '[signed-pulse-publish]')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test tests/signed-pulse-release.test.cjs tests/signed-pulse-distribution.test.cjs
+      - run: |
+          rustup toolchain install stable --profile minimal
+          npx --yes --package @tauri-apps/cli@2.12.1 tauri --version
+      - name: Independent disposable signature and immutable publication proof
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: node scripts/prove-signed-pulse-publisher.cjs

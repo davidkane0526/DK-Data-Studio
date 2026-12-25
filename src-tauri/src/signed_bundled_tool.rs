@@ -288,7 +288,16 @@ impl Authority{
         if !matches!(app.config().identifier.as_str(),"com.dk.datastudio.tauripreview"|"studio.dk.test.tauripreview"){return Ok(());}
         let decoded=String::from_utf8(decode(&key,MAX_SIGNATURE)?).map_err(|_|"Invalid bundled tool key")?;
         PublicKey::decode(&decoded).map_err(|_|"Invalid bundled tool key")?;
-        if crate::preview_update::ui_hot_key(app).and_then(|k|decode(&k,MAX_SIGNATURE).ok()).and_then(|b|String::from_utf8(b).ok()).is_some_and(|app_key|app_key.lines().last().map(str::trim)==decoded.lines().last().map(str::trim)){return Err("Bundled tool signer must be independent".into());}
+        let material=|text:&str|->Option<String>{
+            let raw=STANDARD.decode(text.lines().last()?.trim()).ok()?;
+            (raw.len()==42).then(||sha(&raw[10..]))
+        };
+        let active=material(&decoded).ok_or("Invalid bundled tool key material")?;
+        let known_app=crate::preview_update::ui_hot_key(app).and_then(|k|decode(&k,MAX_SIGNATURE).ok()).and_then(|b|String::from_utf8(b).ok()).and_then(|k|material(&k));
+        if known_app.as_deref()==Some(active.as_str())||matches!(active.as_str(),
+            "d9e872dc011f179ae7e99b2b606e72cf6343598327c4e0809bca0d5de7623133"|"97c11aa4ae34ff4f32f3bc97285faf817d8d6fcbfff253f3a35c4a432fc29a22"){
+            return Err("Bundled tool signer must be independent".into());
+        }
         let mut held=self.0.lock().map_err(|_|"Bundled authority unavailable")?;
         if held.is_some(){return Ok(());}
         let baseline=Baseline::embedded(include_str!(concat!(env!("OUT_DIR"),"/signed_pulse_core.txt")))?;
@@ -516,8 +525,8 @@ impl Authority{
     }
 }
 
-// The fixed publisher path is reserved, not deployed by this change.
-const CHANNEL:&str="https://davidkane0526.github.io/DK-Data-Studio/bundled-pulse/";
+// Fixed raw GitHub branch route, dedicated to this signed baseline namespace.
+const CHANNEL:&str="https://raw.githubusercontent.com/davidkane0526/DK-Data-Studio/feat/tauri-rust-desktop/updates/bundled-pulse/";
 async fn fetch_product(client:&reqwest::Client,name:&str,max:usize)->Result<Vec<u8>,String>{
     let mut response=client.get(format!("{CHANNEL}{name}")).send().await.map_err(|_|"Pulse update download failed")?;
     if !response.status().is_success()||response.content_length().is_some_and(|v|v>max as u64){return Err("Pulse update response invalid".into());}
