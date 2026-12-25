@@ -1,5 +1,5 @@
 //! Separate, non-routed project protocol on the existing paired raw-public-key
-//! TLS transport. No listener, Tauri IPC, browser/MCP route, or project write.
+//! TLS transport. No automatic or public listener, Tauri IPC, browser/MCP route, or project write.
 //! A stored status card supplies peer identity only. The caller must hold a
 //! separately consented, attested native ProjectReadLease for this exact peer.
 use super::{reject, Result, Scope};
@@ -10,7 +10,10 @@ use std::{net::{SocketAddr, SocketAddrV4}, sync::Arc, time::Duration};
 use tokio::{io::{AsyncReadExt, AsyncWriteExt}, net::{TcpSocket, TcpStream}, time::{timeout_at, Instant}};
 use tokio_rustls::{TlsAcceptor, TlsConnector};
 
-const ALPN: &[u8] = b"dkds-project-paired/1";
+const ALPN: &[u8] = b"dkds-project-paired/2";
+const BEGIN: u8 = 1;
+const READ: u8 = 2;
+type Instance = [u8;32];
 const QUERY: usize = 768;
 const ROWS: usize = 96 * 1024;
 const CHUNK: usize = 16 * 1024;
@@ -58,16 +61,24 @@ impl ProjectPeer {
     }
 }
 
-fn query_cap(query: &[u8]) -> Option<usize> {
-    if query.is_empty() || query.len() > QUERY {
-        return None;
-    }
+fn query_shape(query: &[u8]) -> Option<(usize,bool)> {
+    if query.is_empty() || query.len() > QUERY { return None; }
     let path = std::str::from_utf8(query).ok()?;
     let (path, params) = path.split_once('?').map_or((path,None), |(p,q)|(p,Some(q)));
+    // Paired whole-project view has no legacy single-table Catalog or
+    // unbound row query. First frame must establish the current index.
     match projection(path, params)? {
-        Projection::Catalog | Projection::Index{..} | Projection::Workflows{..} => Some(PAGE_CAP),
-        Projection::Rows{..} => Some(ROWS),
+        Projection::Index{offset,revision} | Projection::Workflows{offset,revision} =>
+            Some((PAGE_CAP,offset==0 && revision.is_none())),
+        Projection::Rows{lifetime:Some(_),..} => Some((ROWS,false)),
+        _=>None,
     }
+}
+#[cfg(test)]
+fn query_cap(query:&[u8])->Option<usize> { query_shape(query).map(|(cap,_)|cap) }
+struct ProjectFrame {
+    instance:Instance,
+    bytes:Vec<u8>,
 }
 fn exact_socket(tcp: &TcpStream, scope: &Scope, local: SocketAddrV4, remote: SocketAddrV4) -> bool {
     scope.current() && scope.admits(local, remote.into()) &&
@@ -78,12 +89,12 @@ fn exact_socket(tcp: &TcpStream, scope: &Scope, local: SocketAddrV4, remote: Soc
 // One request per authenticated fresh stream. Only an already-owned native
 // endpoint may supply tcp, exact local bind, separately approved project
 // lease, and live local authority callback. There is no listener here.
-pub(crate) async fn serve_one(
+async fn serve_one(
     tcp: TcpStream, scope: &Scope, bound: SocketAddrV4,
-    peer: &ProjectPeer, lease: &ProjectReadLease, current: impl Fn() -> bool,
+    peer: &ProjectPeer, lease: &ProjectReadLease, instance:Instance, current: impl Fn() -> bool,
 ) -> Result<()> {
     let SocketAddr::V4(remote) = tcp.peer_addr()? else { return Err(reject().into()) };
-    if !scope.allows_port(bound.port()) || !exact_socket(&tcp, scope, bound, remote) || !current() {
+    if instance==[0;32] || !scope.allows_port(bound.port()) || !exact_socket(&tcp, scope, bound, remote) || !current() {
         return Err(reject().into());
     }
     let end = Instant::now() + DEADLINE;
@@ -95,12 +106,19 @@ pub(crate) async fn serve_one(
             conn.alpn_protocol() == Some(ALPN) && peer_cert(conn.peer_certificates(), peer.card.public_key)
     };
     if !live(&tls) { return Err(reject().into()) }
+    let mut header=[0;33];
+    timeout_at(end,tls.read_exact(&mut header)).await??;
+    let begin=match header[0] {
+        BEGIN if header[1..]==[0;32]=>true,
+        READ if header[1..]==instance=>false,
+        _=>return Err(reject().into()),
+    };
     let size = timeout_at(end, tls.read_u16()).await?? as usize;
     if size == 0 || size > QUERY { return Err(reject().into()) }
     let mut query = vec![0; size];
     timeout_at(end, tls.read_exact(&mut query)).await??;
-    let cap = query_cap(&query).ok_or_else(reject)?;
-    if !live(&tls) || !lease.confirmed(end).await { return Err(reject().into()) }
+    let (cap,initial) = query_shape(&query).ok_or_else(reject)?;
+    if (begin && !initial) || !live(&tls) || !lease.confirmed(end).await { return Err(reject().into()) }
     let reply = lease.read(&query, end).await.ok_or_else(reject)?;
     // Re-attest the exact native source once more before releasing ANY bytes.
     if reply.is_empty() || reply.len() > cap || !live(&tls) || !lease.confirmed(end).await || !live(&tls) {
@@ -108,7 +126,7 @@ pub(crate) async fn serve_one(
     }
     let mut retired = lease.retired();
     let size = (reply.len() as u32).to_be_bytes();
-    for bytes in std::iter::once(size.as_slice()).chain(reply.chunks(CHUNK)) {
+    for bytes in std::iter::once(instance.as_slice()).chain(std::iter::once(size.as_slice())).chain(reply.chunks(CHUNK)) {
         if !live(&tls) { return Err(reject().into()) }
         tokio::select! {biased;
             _ = retired.wait_for(|flag| *flag) => return Err(reject().into()),
@@ -123,12 +141,12 @@ pub(crate) async fn serve_one(
 // Native-only receiver transport. No renderer release: the future consumer
 // must validate the typed projection, current remote project identity and
 // cursor before displaying data. Existing status connection is not reused.
-pub(crate) async fn read_one(
+async fn read_one(
     scope: &Scope, target: SocketAddrV4, peer: &ProjectPeer,
-    query: &[u8], current: impl Fn() -> bool,
-) -> Result<Vec<u8>> {
-    let cap = query_cap(query).ok_or_else(reject)?;
-    if !current() || !scope.current() || target.port() == 0 || !scope.allows_port(target.port()) {
+    query: &[u8], expected:Option<Instance>, current: impl Fn() -> bool,
+) -> Result<ProjectFrame> {
+    let (cap,initial) = query_shape(query).ok_or_else(reject)?;
+    if (expected.is_none() && !initial) || expected==Some([0;32]) || !current() || !scope.current() || target.port() == 0 || !scope.allows_port(target.port()) {
         return Err(reject().into());
     }
     let end = Instant::now() + DEADLINE;
@@ -146,9 +164,20 @@ pub(crate) async fn read_one(
             conn.alpn_protocol() == Some(ALPN) && peer_cert(conn.peer_certificates(), peer.card.public_key)
     };
     if !live(&tls) { return Err(reject().into()) }
+    let mut header=[0;33];
+    if let Some(instance)=expected {
+        header[0]=READ;
+        header[1..].copy_from_slice(&instance);
+    } else { header[0]=BEGIN; }
+    timeout_at(end,tls.write_all(&header)).await??;
     timeout_at(end, tls.write_u16(query.len() as u16)).await??;
     timeout_at(end, tls.write_all(query)).await??;
     timeout_at(end, tls.flush()).await??;
+    let mut instance=[0;32];
+    timeout_at(end,tls.read_exact(&mut instance)).await??;
+    if instance==[0;32] || expected.is_some_and(|pin|pin!=instance) || !live(&tls) {
+        return Err(reject().into());
+    }
     let size = timeout_at(end, tls.read_u32()).await?? as usize;
     if size == 0 || size > cap || !live(&tls) { return Err(reject().into()) }
     let mut data = vec![0; size];
@@ -159,7 +188,7 @@ pub(crate) async fn read_one(
     if timeout_at(end, tls.read(&mut extra)).await?? != 0 || !live(&tls) {
         return Err(reject().into());
     }
-    Ok(data)
+    Ok(ProjectFrame{instance,bytes:data})
 }
 
 
@@ -207,6 +236,9 @@ impl BoundProject {
         use std::sync::atomic::Ordering;
         use tokio::sync::{watch,Semaphore};
         if !(self.live)() || !lease.current() || Instant::now()>=expiry { return Err(reject().into()) }
+        let mut instance=[0;32];
+        getrandom::fill(&mut instance).map_err(|_|reject())?;
+        if instance==[0;32] {return Err(reject().into())}
         let listener=self.socket.listen(SESSIONS as u32)?;
         if listener.local_addr()?!=self.addr.into() || !(self.live)() || !lease.current() {
             return Err(reject().into());
@@ -244,7 +276,7 @@ impl BoundProject {
                         let (peer,lease,live)=(peer.clone(),lease.clone(),live.clone());
                         jobs.spawn(async move{
                             let _slot=slot;
-                            let _=serve_one(tcp,&scope,addr,&peer,&lease,||live() && Instant::now()<expiry).await;
+                            let _=serve_one(tcp,&scope,addr,&peer,&lease,instance,||live() && Instant::now()<expiry).await;
                         });
                     }
                 }
@@ -331,6 +363,7 @@ pub(crate) struct ProjectReceiver {
     current:Current,
     owner:crate::lan_project_native::ReceiverScope,
     expiry:Instant,
+    instance:tokio::sync::Mutex<Option<Instance>>,
 }
 #[cfg(windows)]
 impl ProjectReceiver {
@@ -345,16 +378,22 @@ impl ProjectReceiver {
         if !answer.map_err(|_|reject())? {return Ok(None)}
         if !current() || !scope.current() ||
             !scope.admits(SocketAddrV4::new(scope.ip(),1),target.into()) || !owner.current().await {return Err(reject().into())}
-        Ok(Some(Self{scope,target,peer,current,owner,expiry:Instant::now()+Duration::from_secs(2*60*60)}))
+        Ok(Some(Self{scope,target,peer,current,owner,expiry:Instant::now()+Duration::from_secs(2*60*60),instance:tokio::sync::Mutex::new(None)}))
     }
     // Still private native transport. A future renderer consumer must use a
     // typed, exact remote project/cursor model and never receive raw bytes.
     pub(crate) async fn read(&self,query:&[u8])->Result<Vec<u8>> {
         let live=||(self.current)() && self.scope.current() && Instant::now()<self.expiry;
+        // Serialize the receiver's initial pin. No retry or error clears a
+        // pinned instance; a replacement endpoint needs a new explicit view.
+        let mut pinned=self.instance.try_lock().map_err(|_|reject())?;
         if !live() || !self.owner.current().await {return Err(reject().into())}
-        let data=read_one(&self.scope,self.target,&self.peer,query,||live()).await?;
+        let frame=read_one(&self.scope,self.target,&self.peer,query,*pinned,||live()).await?;
         if !live() || !self.owner.current().await || !live() {return Err(reject().into())}
-        Ok(data)
+        if let Some(instance)=*pinned {
+            if frame.instance!=instance {return Err(reject().into())}
+        } else { *pinned=Some(frame.instance); }
+        Ok(frame.bytes)
     }
 }
 
@@ -362,12 +401,11 @@ impl ProjectReceiver {
 mod tests {
     use super::*;
     use crate::lan_web::{ProjectOutput, ProjectProvider};
-    use crate::lan_project_snapshot::{Catalog,Page,ProjectIndexPage,WorkflowIndex};
+    use crate::lan_project_snapshot::{Page,ProjectIndexPage,WorkflowIndex};
     use ring::{rand::SystemRandom,signature::Ed25519KeyPair};
     use std::{net::Ipv4Addr, sync::atomic::{AtomicUsize,Ordering}};
     use tokio::{net::TcpListener,sync::{watch,Notify}};
-    const GET: &[u8] = b"/api/desktop-project";
-    const DATA: &[u8] = br#"{"projectId":"project","tables":[{"id":"iv","name":"Sampling","revision":2,"rowCount":1,"omittedColumnCount":0,"columns":[{"id":"v","name":"Voltage","unit":"V"}]}],"workflows":[{"id":"flow","name":"Test flow","pages":[{"id":"test","name":"Sweep","testType":"dc"}]}]}"#;
+    const GET: &[u8] = Q_INDEX;
     const INDEX: &[u8] = br#"{"projectId":"project","revision":2,"total":1,"offset":0,"nextOffset":null,"omittedTableCount":0,"legacyTableCount":0,"tables":[{"id":"iv","name":"Sampling","classification":"dkts-committed","lifetime":1,"revision":2,"rowCount":1,"omittedColumnCount":0,"columns":[{"id":"v","name":"Voltage","unit":"V"}]}]}"#;
     const WORKFLOWS: &[u8] = br#"{"projectId":"project","revision":2,"total":1,"offset":0,"omitted":0,"nextOffset":null,"rows":[{"workflowId":"flow","workflowName":"Test flow","test":{"id":"test","name":"Sweep","testType":"dc"}}]}"#;
     const ROW_PAGE: &[u8] = br#"{"artifactId":"iv","revision":2,"start":0,"values":[[-3.5]]}"#;
@@ -397,7 +435,6 @@ mod tests {
                 hits.fetch_add(1,Ordering::SeqCst);ready.notify_one();
                 if let Some(wait)=wait { wait.notified().await; }
                 match request {
-                    Projection::Catalog=>Catalog::for_analysis(DATA,"project").map(ProjectOutput::Catalog),
                     Projection::Index{offset,revision}=>ProjectIndexPage::checked(INDEX,"project",offset,revision).map(ProjectOutput::Index),
                     Projection::Workflows{offset,revision}=>WorkflowIndex::checked(WORKFLOWS,"project",offset,revision).map(ProjectOutput::Workflows),
                     Projection::Rows{artifact_id,lifetime:Some(1),revision:2,start:0,limit:1} if artifact_id=="iv"=>
@@ -437,13 +474,14 @@ mod tests {
         let (listener,addr)=listener().await;
         let task=tokio::spawn(async move {
             let (tcp,_)=listener.accept().await.unwrap();
-            serve_one(tcp,&Scope::Loopback,addr,&server,&lease,||true).await
+            serve_one(tcp,&Scope::Loopback,addr,&server,&lease,[1;32],||true).await
         });
-        let data=read_one(&Scope::Loopback,addr,&client,GET,||true).await.unwrap();
-        assert!(Catalog::for_analysis(&data,"project").is_some());
+        let frame=read_one(&Scope::Loopback,addr,&client,GET,None,||true).await.unwrap();
+        assert_eq!(frame.instance,[1;32]);
+        assert!(ProjectIndexPage::checked(&frame.bytes,"project",0,None).is_some());
         assert_eq!(hits.load(Ordering::SeqCst),1);
         task.await.unwrap().unwrap();
-        for bad in [b"/mcp".as_slice(),b"PUT /api/desktop-project",b"https://other/api/desktop-project",b"/api/desktop-project?secret=1"] {
+        for bad in [b"/mcp".as_slice(),b"PUT /api/desktop-project",b"https://other/api/desktop-project",b"/api/desktop-project?secret=1",b"/api/desktop-project",b"/api/desktop-project/rows?id=iv&revision=2&start=0&limit=1"] {
             assert!(query_cap(bad).is_none());
         }
     }
@@ -457,7 +495,7 @@ mod tests {
             let (listener,addr)=listener().await;
             let task=tokio::spawn(async move {
                 let (tcp,_)=listener.accept().await.unwrap();
-                serve_one(tcp,&Scope::Loopback,addr,&server,&lease,||true).await
+                serve_one(tcp,&Scope::Loopback,addr,&server,&lease,[1;32],||true).await
             });
             let tcp=TcpStream::connect(addr).await.unwrap();
             let config=if wrong_client {
@@ -468,9 +506,11 @@ mod tests {
             if let Ok(mut tls)=connected {
                 // TLS1.3 may complete on the client before the server reports
                 // a rejected client certificate; still no project bytes.
+                let mut header=[0;33];header[0]=BEGIN;
+                let _=tls.write_all(&header).await;
                 let _=tls.write_u16(GET.len() as u16).await;
                 let _=tls.write_all(GET).await;
-                assert!(tokio::time::timeout(Duration::from_secs(3),tls.read_u32()).await.unwrap().is_err());
+                assert!(tokio::time::timeout(Duration::from_secs(3),tls.read_u8()).await.unwrap().is_err());
             }
             assert!(task.await.unwrap().is_err());
             assert_eq!(hits.load(Ordering::SeqCst),0);
@@ -486,18 +526,20 @@ mod tests {
             let (listener,addr)=listener().await;
             let task=tokio::spawn(async move {
                 let (tcp,_)=listener.accept().await.unwrap();
-                serve_one(tcp,&Scope::Loopback,addr,&server,&lease,||approved).await
+                serve_one(tcp,&Scope::Loopback,addr,&server,&lease,[1;32],||approved).await
             });
             if approved {
                 let tcp=TcpStream::connect(addr).await.unwrap();
                 let mut tls=TlsConnector::from(client.client_tls().unwrap())
                     .connect(rustls::pki_types::ServerName::try_from(NAME).unwrap(),tcp).await.unwrap();
                 let bad=b"/mcp";
+                let mut header=[0;33];header[0]=BEGIN;
+                tls.write_all(&header).await.unwrap();
                 tls.write_u16(bad.len() as u16).await.unwrap();
                 tls.write_all(bad).await.unwrap();
-                assert!(tokio::time::timeout(Duration::from_secs(3),tls.read_u32()).await.unwrap().is_err());
+                assert!(tokio::time::timeout(Duration::from_secs(3),tls.read_u8()).await.unwrap().is_err());
             } else {
-                assert!(read_one(&Scope::Loopback,addr,&client,GET,||true).await.is_err());
+                assert!(read_one(&Scope::Loopback,addr,&client,GET,None,||true).await.is_err());
             }
             assert!(task.await.unwrap().is_err());
             assert_eq!(hits.load(Ordering::SeqCst),0);
@@ -518,14 +560,19 @@ mod tests {
         assert_eq!(endpoint.addr(),addr);assert!(endpoint.running());
         // The shipping whole-project owner actually serves paginated Index,
         // Workflows and lifetime-bound Rows, not the legacy Catalog route.
-        let index=read_one(&Scope::Loopback,addr,&client,Q_INDEX,||true).await.unwrap();
-        assert!(ProjectIndexPage::checked(&index,"project",0,None).is_some());
-        let flows=read_one(&Scope::Loopback,addr,&client,Q_WORKFLOWS,||true).await.unwrap();
-        assert!(WorkflowIndex::checked(&flows,"project",0,None).is_some());
-        let rows=read_one(&Scope::Loopback,addr,&client,Q_ROWS,||true).await.unwrap();
-        assert_eq!(serde_json::from_slice::<serde_json::Value>(&rows).unwrap(),serde_json::from_slice::<serde_json::Value>(ROW_PAGE).unwrap());
+        assert!(read_one(&Scope::Loopback,addr,&client,Q_ROWS,None,||true).await.is_err());
+        assert_eq!(hits.load(Ordering::SeqCst),0);
+        let index=read_one(&Scope::Loopback,addr,&client,Q_INDEX,None,||true).await.unwrap();
+        assert!(ProjectIndexPage::checked(&index.bytes,"project",0,None).is_some());
+        let pinned=Some(index.instance);
+        let flows=read_one(&Scope::Loopback,addr,&client,Q_WORKFLOWS,pinned,||true).await.unwrap();
+        assert_eq!(flows.instance,index.instance);
+        assert!(WorkflowIndex::checked(&flows.bytes,"project",0,None).is_some());
+        let rows=read_one(&Scope::Loopback,addr,&client,Q_ROWS,pinned,||true).await.unwrap();
+        assert_eq!(rows.instance,index.instance);
+        assert_eq!(serde_json::from_slice::<serde_json::Value>(&rows.bytes).unwrap(),serde_json::from_slice::<serde_json::Value>(ROW_PAGE).unwrap());
         // Stale revision never becomes a valid numerical page.
-        assert!(read_one(&Scope::Loopback,addr,&client,b"/api/desktop-project/rows?id=iv&lifetime=1&revision=3&start=0&limit=1",||true).await.is_err());
+        assert!(read_one(&Scope::Loopback,addr,&client,b"/api/desktop-project/rows?id=iv&lifetime=1&revision=3&start=0&limit=1",pinned,||true).await.is_err());
         route.store(false,Ordering::Release);
         tokio::time::timeout(Duration::from_secs(3),async {
             while endpoint.running(){tokio::time::sleep(Duration::from_millis(20)).await}
@@ -533,6 +580,39 @@ mod tests {
         endpoint.stop().await;
         refused(addr).await;
         assert_eq!(hits.load(Ordering::SeqCst),4);
+    }
+    #[tokio::test]
+    async fn same_address_peer_replacement_lease_requires_fresh_initial_view() {
+        let a=identity("server");let b=identity("client");let ka=key();let kb=key();
+        let server=peer(&pair(&ka,&b,&kb),ka.clone(),b);
+        let client=peer(&pair(&kb,&a,&ka),kb,a);
+        let (_old_retire,old_lease,old_hits,_)=lease(None);
+        let (_new_retire,new_lease,new_hits,_)=lease(None);
+        let (listener,addr)=listener().await;
+        // Exact same TCP address and mutually pinned key pair. The second
+        // native share instance represents a replaced lease on that address;
+        // OS TIME_WAIT does not obscure this protocol-level distinction.
+        let task=tokio::spawn(async move {
+            let (tcp,_)=listener.accept().await.unwrap();
+            serve_one(tcp,&Scope::Loopback,addr,&server,&old_lease,[1;32],||true).await.unwrap();
+            let (tcp,_)=listener.accept().await.unwrap();
+            assert!(serve_one(tcp,&Scope::Loopback,addr,&server,&new_lease,[2;32],||true).await.is_err());
+            let (tcp,_)=listener.accept().await.unwrap();
+            serve_one(tcp,&Scope::Loopback,addr,&server,&new_lease,[2;32],||true).await.unwrap();
+        });
+        let first=read_one(&Scope::Loopback,addr,&client,Q_INDEX,None,||true).await.unwrap();
+        assert_eq!(first.instance,[1;32]);
+        assert_eq!(old_hits.load(Ordering::SeqCst),1);
+        _old_retire.send_replace(true);
+        assert!(read_one(&Scope::Loopback,addr,&client,Q_WORKFLOWS,Some(first.instance),||true).await.is_err());
+        assert_eq!(new_hits.load(Ordering::SeqCst),0,"Stale lease must be rejected before provider dispatch");
+        // Only a fresh view opening may omit the pin. ProjectReceiver never
+        // clears its stored pin on failure; the native UI must open anew.
+        let fresh=read_one(&Scope::Loopback,addr,&client,Q_INDEX,None,||true).await.unwrap();
+        assert_eq!(fresh.instance,[2;32]);
+        assert!(ProjectIndexPage::checked(&fresh.bytes,"project",0,None).is_some());
+        assert_eq!(new_hits.load(Ordering::SeqCst),1);
+        task.await.unwrap();
     }
     #[tokio::test]
     async fn revoke_during_read_returns_no_project_bytes() {
@@ -544,9 +624,9 @@ mod tests {
         let (listener,addr)=listener().await;
         let task=tokio::spawn(async move {
             let (tcp,_)=listener.accept().await.unwrap();
-            serve_one(tcp,&Scope::Loopback,addr,&server,&lease,||true).await
+            serve_one(tcp,&Scope::Loopback,addr,&server,&lease,[1;32],||true).await
         });
-        let request=tokio::spawn(async move { read_one(&Scope::Loopback,addr,&client,GET,||true).await });
+        let request=tokio::spawn(async move { read_one(&Scope::Loopback,addr,&client,GET,None,||true).await });
         tokio::time::timeout(Duration::from_secs(3),entered.notified()).await.unwrap();
         retire.send_replace(true);
         assert!(request.await.unwrap().is_err());

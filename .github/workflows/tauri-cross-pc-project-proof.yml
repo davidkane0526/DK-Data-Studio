@@ -42,7 +42,8 @@ jobs:
             'status_protocol_and_wrong_key_never_reach_project_provider',
             'paired_client_malformed_projection_and_unapproved_owner_release_nothing',
             'exact_reserved_endpoint_opens_only_after_lease_and_closes_on_local_revocation',
-            'revoke_during_read_returns_no_project_bytes'
+            'revoke_during_read_returns_no_project_bytes',
+            'same_address_peer_replacement_lease_requires_fresh_initial_view'
           )
           foreach ($name in $required) {
             $found = @($result | Where-Object { $_ -match ('^test .*::' + $name + ' \.\.\. ok$') })
@@ -52,4 +53,4 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Paired project audience proof failed.' }
           $audience | Write-Host
           if (@($audience | Where-Object { $_ -match '^test .*::approval_audience_never_crosses_and_old_retire_cannot_remove_replacement \.\.\. ok$' }).Count -ne 1) { throw 'Missing exact audience retirement witness.' }
-          Write-Host 'PASS paired current project TLS, Index/Workflows/Rows, status isolation, and native lease audience revoke.'
+          Write-Host 'PASS paired current project TLS, Index/Workflows/Rows, exact lease-instance replacement denial, status isolation, and native lease audience revoke.'
