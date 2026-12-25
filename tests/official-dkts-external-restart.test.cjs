@@ -97,7 +97,7 @@ test('tampered or interrupted trial rolls back verified prior, not mutable rende
   if(mode==='tamper'){assert.equal(run.start.state,'rolled-back');assert.equal(host.selectExternal(f.captureBase()),null);}
   else if(mode==='reject'){
    const receipt=f.list(host).officialExternalTrial;const ack=await host.request(f.event,{operation:'settle-external',trialToken:receipt.trialToken,version:receipt.version,keep:false});
-   assert.equal(ack.rolledBack,true);assert.equal(host.selectExternal(f.captureBase()),null);
+   assert.equal(ack.rolledBack,true);assert.equal(ack.package.manifest.version,'0.8.272');assert.equal(ack.package.installedPath,f.basePath);assert.deepEqual(ack.package.files,readPackage(old.archive).files);assert.equal(ack.package.packageGeneration,exposed(readPackage(old.archive)).packageGeneration);assert.equal(host.selectExternal(f.captureBase()),null);
   }else{
    assert.equal(run.start.state,'trial');
    if(mode==='readonly')f.control.lease=false;
@@ -121,6 +121,6 @@ test('consecutive official updates preserve exact previous signed revision on ro
  assert.equal(host.selectExternal(f.captureBase()).revision.digest,next.row.sha256);
  receipt=f.list(host).officialExternalTrial;
  const result=await host.request(f.event,{operation:'settle-external',trialToken:receipt.trialToken,version:receipt.version,keep:false});
- assert.equal(result.sha256,old.row.sha256);assert.equal(host.selectExternal(f.captureBase()).revision.digest,old.row.sha256);
+ assert.equal(result.sha256,old.row.sha256);assert.equal(result.package.manifest.version,'0.8.272');assert.deepEqual(result.package.files,readPackage(old.archive).files);assert.equal(result.package.packageGeneration,exposed(readPackage(old.archive)).packageGeneration);assert.equal(host.selectExternal(f.captureBase()).revision.digest,old.row.sha256);
  f.unchanged();assert(fs.readFileSync(f.archivePath(old.row.sha256)).equals(old.archive));assert(fs.readFileSync(f.archivePath(next.row.sha256)).equals(next.archive));
 });

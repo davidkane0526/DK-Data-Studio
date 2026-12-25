@@ -168,8 +168,9 @@ function create({userData,coreVersion,exactMain,confirm,captureBase,leaseHeld,fe
  }
  function externalList(event,result){
   try{
-   const who=owner(event),c=capture();if(!started||!who||!c)return result;
-   const row=recordFor(c.anchor);if(!row||row.phase!=='trial'||row.serial!==startupTrialSerial)return result;
+   const who=owner(event);if(!started||!who||!startupTrialSerial)return result;
+   const row=readPointer();if(!row||row.phase!=='trial'||row.serial!==startupTrialSerial)return result;
+   const c=capture();if(!c||!same(row.base,c.anchor))return result;
    const picked=verifiedSelection(row,c.anchor);if(!picked.trial)return result;
    const matches=(result?.packages||[]).filter(p=>p.manifest?.id===ID&&p.manifest.version===picked.descriptor.version&&path.resolve(String(p.installedPath||''))===path.resolve(basePath)&&generation(p)===generation(picked.pkg));
    if(matches.length!==1)return result;
@@ -181,10 +182,14 @@ function create({userData,coreVersion,exactMain,confirm,captureBase,leaseHeld,fe
   authority();const who=owner(event),token=trialToken,c=capture();
   if(!token||!who||!sameOwner(token.owner,who)||input.trialToken!==token.token||input.version!==token.version||typeof input.keep!=='boolean'||!c)throw error();
   const row=recordFor(c.anchor);if(row?.phase!=='trial'||row.serial!==startupTrialSerial||row.serial!==token.serial||row.pending.digest!==token.digest||row.pending.version!==token.version)throw error();
-  readArchive(row.current,c.anchor);if(input.keep)readArchive(row.pending,c.anchor);
+  const recovered=readArchive(row.current,c.anchor);if(input.keep)readArchive(row.pending,c.anchor);
   trialToken=null;startupTrialSerial=null;const current=input.keep?row.pending:row.current;
   writePointer(published(row,current));
-  return {ok:true,version:current.version,sha256:current.digest,rolledBack:!input.keep};
+  if(!input.keep){
+   const observed=readArchive(current,c.anchor);if(generation(observed)!==generation(recovered))throw error();
+   return {ok:true,version:current.version,sha256:current.digest,rolledBack:true,package:{...observed,installedAt:c.base.pkg.installedAt||null,installedPath:c.base.installedPath,packageGeneration:generation(observed)}};
+  }
+  return {ok:true,version:current.version,sha256:current.digest,rolledBack:false};
  }
  async function request(event,input){
   if(!started)throw error();authority();const who=owner(event);if(!who||!input||admitted)throw error();
