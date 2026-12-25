@@ -63,7 +63,7 @@ assert(!/\[data-dkds-mobile-region="drawer"\]\[data-dkds-mobile-active="true"\]\
 // no directory, so the Manager must not display a dead button there.
 const manager=read('src/core/plugins/manager-ui.js');
 const nativeShell=read('src/styles/platform/native-client-shell.css');
-assert(packageRuntime.includes('folderAvailable:()=>!!window.electronAPI?.pluginOpenFolder')&&packageRuntime.includes('!window.electronAPI?.isNativeClient'),'Plugin package runtime must expose Desktop-only folder availability.');
+require('./helpers/plugin-folder-capability.cjs').assertFolderAvailability(packageRuntime);
 assert(manager.includes('external?.folderAvailable?.()===true')&&manager.includes('folderBtn.hidden=!folderSupported'),'Plugin Manager must hide the directory action when the platform cannot browse it.');
 assert(nativeShell.includes('grid-template-areas:"search status type count refresh install"')&&!nativeShell.includes('grid-template-areas:"search status type count refresh directory install"'),'Mobile Plugin Manager layout must not reserve an empty/dead directory slot.');
 

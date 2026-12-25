@@ -111,7 +111,8 @@ assert(foundation.includes("panel.classList.add('dkds-mobile-service')")&&!found
 assert(foundation.includes('floating-header drag-handle dkds-surface-header dkds-mobile-service-header'),'Mobile Web Service must use the canonical panel-header chrome instead of a parallel RN/custom title shell.');
 assert(foundation.includes("window.DKDSMaterialSurface?.apply?.(panel,'popover')"),'Web Service panel must consume the same Core popover material role as Theme/Memory/AI.');
 const materialCss=read('src/styles/theme/material-renderer.css');
-assert(nativeCss.includes('.lan-web-panel.dkds-mobile-service')&&nativeCss.includes('.dkds-mobile-service-header')&&nativeCss.includes('.dkds-mobile-service-body')&&materialCss.includes('.floating-panel.dkds-material-role-popover{border-radius:var(--ui-panel-radius)}'),'Mobile Web Service organization must stay inside the canonical rounded/header/body panel shell, with radius owned by Core Material rather than platform CSS.');
+const nativeWorkspaceCss=read('src/styles/platform/native-workspace-presentation.css');
+assert(nativeWorkspaceCss.includes('.lan-web-panel.dkds-mobile-service{overflow:hidden;box-sizing:border-box;display:flex;flex-direction:column}')&&nativeWorkspaceCss.includes('.dkds-mobile-service-header{')&&nativeWorkspaceCss.includes('.dkds-mobile-service-body{')&&materialCss.includes('.floating-panel.dkds-material-role-popover{border-radius:var(--dkds-material-radius,var(--ui-panel-radius))}'),'Mobile Web Service organization must stay inside the canonical rounded/header/body panel shell, with radius owned by Core Material rather than platform CSS.');
 
 
 const resonanceCss=read('src/plugins/resonance-workbench/plugin.css'),resonanceUnits=read('src/plugins/resonance-workbench/unit-presentation.js');

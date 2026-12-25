@@ -22,7 +22,17 @@ assert(!paint.includes('backdrop-filter'),'Accepted flat handle must not reintro
 const ai=read('src/plugins/connectivity-center/plugin.js');
 const aiCss=read('src/plugins/connectivity-center/plugin.css');
 assert(/dkaiMcpCopy[^<]*<\/button><span id="dkaiMcpState" class="dkai-mcp-state dkai-statusline/.test(ai),'MCP status must live in the action row instead of a separate line.');
-assert(ai.includes('const line=lastMcp.running?`运行中${url?` · ${url}`'), 'MCP status must render as one compact line.');
+assert(ai.includes("const mcpPresentation=ctx.modules.require('agentSettings').mcpPresentation;")&&ai.includes("setText('#dkaiMcpState',view.line)")&&ai.includes('el.title=view.title'),'MCP status row must use the shared compact presentation owner.');
+const mcpModules=new Map(),mcpSandbox={window:{DKDSPluginModules:{define:(_id,name,value)=>mcpModules.set(name,value)}}};
+require('vm').runInNewContext(read('src/plugins/connectivity-center/agent-settings.js'),mcpSandbox);
+const mcpPresentation=mcpModules.get('agentSettings').mcpPresentation;
+const sampleUrl='http://127.0.0.1:9000/mcp';
+const running=mcpPresentation({running:true,localUrl:sampleUrl});
+assert.strictEqual(running.line,`运行中 · ${sampleUrl}`);assert.strictEqual(running.copyUrl,sampleUrl);
+const degraded=mcpPresentation({running:true,mailboxAvailable:false,localUrl:sampleUrl,error:'offline'});
+assert.strictEqual(degraded.line,'MCP 转发不可用 · 点击启动 MCP 重连');assert.strictEqual(degraded.copyUrl,'');assert.strictEqual(degraded.degraded,true);
+const stopped=mcpPresentation({running:false,error:'offline'});
+assert.strictEqual(stopped.line,'未启动 · offline');assert.strictEqual(stopped.copyUrl,'');
 assert(aiCss.includes('grid-template-columns:repeat(2,minmax(0,1fr))'),'AI two-column settings grid must allow children to shrink without overlap.');
 assert(aiCss.includes('.dkai-field input,.dkai-field select{width:100%;min-width:0;box-sizing:border-box}'),'AI fields must be width-contained.');
 assert(aiCss.includes('text-overflow:ellipsis;white-space:nowrap')&&aiCss.includes('max-width:min(46%,260px)'),'Long AI/MCP status text must remain bounded and ellipsized inside the dialog.');

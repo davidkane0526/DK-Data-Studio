@@ -26,7 +26,7 @@ function loadPluginModule(relative,moduleId){
   const group=read('src/plugins/resonance-workbench/feature-group-runtime.js');
   const settledRender=group.indexOf('function metricWaveSettled()'),settledInvalidate=group.indexOf('invalidate();',settledRender),settledVisibility=group.indexOf("if(!panel||panel.offsetParent===null||metricRenderRaf)return false;",settledRender);
   assert(settledRender>=0&&settledInvalidate>settledRender&&settledVisibility>settledInvalidate,'Resonance metric completion must invalidate the GroupArea projection before any mounted/visibility render gate.');
-  assert(feature.includes("effect:()=>{groupRuntime.metricWaveSettled?.();}"),'Reactive group invalidation must share the GroupRuntime coalesced settled-metric render owner.');
+  assert(feature.includes("effect:()=>{if(!hot.blocked())groupRuntime.metricWaveSettled?.();}"),'Reactive group invalidation must share the GroupRuntime coalesced settled-metric render owner.');
   assert(group.includes('live.peakMetricSettledRevision'),'Group render identity must carry the settled metric-wave revision so reopen/reprojection cannot reuse a pre-metric blank render.');
   const peakModule=loadPluginModule('src/plugins/resonance-workbench/feature-peak-runtime.js','feature-peak-runtime');
   const p1={id:'p1',sweepId:'s1',v:1,i:2},p2={id:'p2',sweepId:'s2',v:2,i:3},sweeps=new Map([['s1',{id:'s1',step:.1}],['s2',{id:'s2',step:.1}]]),jobs=new Map();

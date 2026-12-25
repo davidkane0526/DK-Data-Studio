@@ -6,7 +6,9 @@ const root=path.resolve(__dirname,'..');
 const read=rel=>fs.readFileSync(path.join(root,rel),'utf8');
 const core=read('src/styles/structure/super-top-contract.css');
 const generic=read('src/styles/structure/schema-and-plugin-ui.css');
-const plugin=read('src/plugins/connectivity-center/plugin.js');
+const pluginEntry=read('src/plugins/connectivity-center/plugin.js');
+assert(pluginEntry.includes("ctx.modules.require('smbPanel').mount("),'Connectivity plugin must mount the canonical SMB panel owner.');
+const plugin=read('src/plugins/connectivity-center/smb-panel.js');
 const css=read('src/plugins/connectivity-center/plugin.css');
 
 assert(generic.includes('.dkds-action-button'),'Generic fallback must still explicitly exclude canonical dkds-action-button controls; otherwise the root-cause check is invalid.');

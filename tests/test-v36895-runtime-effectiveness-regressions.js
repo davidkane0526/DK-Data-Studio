@@ -84,7 +84,25 @@ const tick=()=>new Promise(resolve=>setImmediate(resolve));
   assert(resonanceData.includes("artifacts.list({kind:'data.table',includeTransient:true})"),'Resonance data owner must filter source tables before materialization');
   assert(resonance.includes('DataRuntime.materialize({artifacts,dataModel:D,workspace})'),'Resonance must materialize full source rows only through the dedicated data owner');
   assert(resonance.includes('datasets=DataRuntime.catalog(sourceDatasets)')&&resonanceData.includes('const {points:_points,...metadata}=dataset'),'Resonance must release the full object-per-row source dataset after sweep construction');
-  assert(resonance.includes('signature===derivedArtifactsSignature'),'derived sweep artifacts must not be republished on every UI render');
+  assert(resonance.includes('FeatureContext.createDerivedArtifactSync({artifacts,D,blocked:hot.blocked')&&resonance.includes('syncDerivedArtifacts();'),'Resonance must delegate derived publication to the guarded feature-context owner');
+  const featureContext=loadPluginModule('src/plugins/resonance-workbench/feature-context.js','feature-context');
+  const workspace={peaks:[],activeDetector:'detector',activeMetricAlgorithm:'metric'};
+  const sourceSweeps=[{id:'s1',datasetPath:'source',points:[{v:1,i:2}],direction:1}];
+  const published=[];let batches=0,blocked=false;
+  const api={publish:artifact=>published.push(artifact)};
+  const syncDerived=featureContext.createDerivedArtifactSync({
+    artifacts:{...api,list:()=>[{id:'raw',kind:'data.table',semanticType:'science.transport.iv',metadata:{seriesPath:'source'}}],batch:publish=>{batches++;publish(api);}},
+    D:{createSweep:value=>value,createPeakSet:value=>value},blocked:()=>blocked,getWorkspace:()=>workspace,getSweeps:()=>sourceSweeps,directionName:String
+  });
+  assert.strictEqual(syncDerived(),true);assert.strictEqual(published.length,2);assert.strictEqual(batches,1);
+  assert.deepStrictEqual(published[0].lineage.parents,['raw']);assert.deepStrictEqual(published[1].lineage.parents,['s1']);
+  assert.strictEqual(syncDerived(),false,'unchanged derived sweep/peak set must not republish during UI render');
+  assert.strictEqual(published.length,2);assert.strictEqual(batches,1);
+  workspace.peaks=[{id:'p1',sweepId:'s1'}];
+  assert.strictEqual(syncDerived(),true);assert.strictEqual(published.length,4);assert.strictEqual(batches,2);
+  blocked=true;assert.strictEqual(syncDerived({force:true}),false,'held plugin must not publish even on forced refresh');
+  assert.strictEqual(published.length,4);assert.strictEqual(batches,2);
+  blocked=false;assert.strictEqual(syncDerived({force:true}),true);assert.strictEqual(published.length,6);assert.strictEqual(batches,3);
   const terService=fs.readFileSync(path.resolve(__dirname,'../src/plugins/ter-analysis/analysis-service.js'),'utf8');
   assert(terService.includes("list?.({kind:'data.table',includeTransient:true})"),'TER input materialization must be bounded to source tables');
   const status=fs.readFileSync(path.resolve(__dirname,'../src/plugins/status-monitor/plugin.js'),'utf8');

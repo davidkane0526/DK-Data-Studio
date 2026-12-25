@@ -23,7 +23,7 @@ const {PortableView}=load('src/core/ui/modules/layout/portable-view.js',{'../fou
 const view=Object.create(PortableView.prototype);view.node={classList:classes('dkds-plot-view')};view.allowed=['home','sticky','left','right','global'];view.original={parent:{closest:()=>null,querySelectorAll:()=>[{}]}};
 assert(!view.availablePlacements().includes('sticky'),'Standalone plot must not expose sticky');view.original.parent.closest=()=>grid;assert(view.availablePlacements().includes('sticky'),'A grouped subplot must expose sticky');
 let writes=0;const tab={id:'one',projectPath:'/existing.json',lastSavedFingerprint:'old'},state={activeProjectTabId:'one',projectTabs:[tab]};
-const tabs=load('src/app/modules/project-tabs-history.js',{'./context':{state},'./foundation':{}},{window:{electronAPI:{saveProject(){writes++;}}}});
+const tabs=load('src/app/modules/project-tabs-history.js',{'./context':{state},'./foundation':{},'./lan-owner-projection':require('../src/app/modules/lan-owner-projection')},{window:{electronAPI:{saveProject(){writes++;}}}});
 tabs.configure({projects:{makeProject:()=>({dataModel:{artifacts:[]}})}});
 (async()=>{await tabs.refreshProjectDirty(tab);assert.equal(writes,0,'Dirty-state refresh must never write the opened file');assert(tab.dirty);
 const persistence=load('src/app/modules/project-persistence.js',{'./context':{state:{}},'./foundation':{}},{window:{}},'\nmodule.exports={preserveSavedMetadata};');

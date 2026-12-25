@@ -53,7 +53,7 @@ assert(native.includes('#pluginManagerOpenFolderBtn[hidden]{display:none}'));
 const manager=read('src/core/plugins/manager-ui.js');
 assert(manager.includes('external?.folderAvailable?.()===true')&&manager.includes('folderBtn.hidden=!folderSupported'));
 const packageRuntime=read('src/core/plugins/kernel/modules/package-runtime.js');
-assert(packageRuntime.includes('folderAvailable:()=>!!window.electronAPI?.pluginOpenFolder')&&packageRuntime.includes('!window.electronAPI?.isNativeClient'));
+require('./helpers/plugin-folder-capability.cjs').assertFolderAvailability(packageRuntime);
 assert(native.includes('@media (max-width:1120px)'));
 const index=read('src/index.html');
 assert(index.includes('plugin-manager-search-wrap dkds-material-role-control" data-dkds-component-identity="field"'));

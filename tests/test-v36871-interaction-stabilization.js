@@ -36,10 +36,14 @@ for(const token of [
 for(const token of [
   'contextActions:context=>dataActionItems(contextArtifacts(context.artifact))',
   'selectionRuntime.focusContext(a)',
-  'async function setArtifactsExcluded(rows,value)',
-  'async function deleteArtifacts(rows,{confirm=true}={})',
-  'async function setArtifactAssignments(rows,ids)',
-  'async function toggleAssignmentForArtifacts(rows,targetId)',
+  'async function setArtifactsExcludedImpl(rows,value)',
+  'setArtifactsExcluded=hot.wrap(setArtifactsExcludedImpl)',
+  'async function deleteArtifactsImpl(rows,{confirm=true}={})',
+  'deleteArtifacts=hot.wrap(deleteArtifactsImpl)',
+  'async function setArtifactAssignmentsImpl(rows,ids)',
+  'setArtifactAssignments=hot.wrap(setArtifactAssignmentsImpl)',
+  'async function toggleAssignmentForArtifactsImpl(rows,targetId)',
+  'toggleAssignmentForArtifacts=hot.wrap(toggleAssignmentForArtifactsImpl)',
   '删除选中（${count}）',
   '排除选中（${count}）'
 ])assert(dc.includes(token),`Data Center batch context contract missing: ${token}`);
