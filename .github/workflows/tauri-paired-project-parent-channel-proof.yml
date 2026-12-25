@@ -1,0 +1,49 @@
+name: DKDS bounded helper parent-channel proof (unpublished)
+on:
+  push:
+    branches: [feat/tauri-paired-project-parent-channel-proof]
+permissions:
+  contents: read
+jobs:
+  parent-channel:
+    if: github.repository == 'davidkane0526/DK-Data-Studio' && contains(github.event.head_commit.message, '[paired-parent-channel-proof]')
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify exact fixed parent channel and real existing wire regression
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          if (!$IsWindows -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:GITHUB_ACTIONS -cne 'true') { throw 'Hosted Windows only.' }
+          if (Test-Path -LiteralPath 'C:\S4200') { throw 'No instrument environment in this proof.' }
+          $parent = (& git rev-parse HEAD^).Trim()
+          $paths = @(& git diff --name-only HEAD^ HEAD)
+          if ($parent -cne 'd0b989e14497256d2f166c8b510630f2ccd954f6' -or $paths.Count -ne 1 -or $paths[0] -cne '.github/workflows/tauri-paired-project-parent-channel-proof.yml') { throw 'Unexpected source parent or diff.' }
+          npm install --ignore-scripts --no-package-lock --no-audit --no-fund
+          node scripts/prepare-tauri-desktop.cjs
+          rustup toolchain install stable --profile minimal
+          $features = 'paired-peer,preview-updater,native-project-sharing'
+          $result = @(& cargo +stable test --locked --manifest-path src-tauri/Cargo.toml --features $features project::parent::tests -- --test-threads=1)
+          if ($LASTEXITCODE -ne 0) { throw 'Fixed parent channel proof failed.' }
+          $result | Write-Host
+          $required = @(
+            'parent_channel_exact_scope_fixed_typed_reads_and_unavailable_revision',
+            'parent_channel_rejects_wrong_mount_sequence_or_lease_before_data',
+            'parent_channel_eof_or_explicit_stop_retires_inflight_owner_read',
+            'parent_operation_schema_has_no_command_url_path_or_unbound_range',
+            'parent_channel_idle_eof_retires_without_a_new_remote_read',
+            'parent_channel_rejects_invalid_row_header_dimensions_and_oversize_frame'
+          )
+          foreach ($name in $required) {
+            if (@($result | Where-Object { $_ -match ('^test .*::' + $name + ' \.\.\. ok$') }).Count -ne 1) { throw "Missing exact parent-channel proof: $name" }
+          }
+          cargo +stable test --locked --manifest-path src-tauri/Cargo.toml --features $features endpoint::project::tests -- --test-threads=1
+          Write-Host 'PASS fixed bounded parent channel, exact mount/lease/sequence, typed rows, EOF/stop revocation, and existing paired wire regression.'
