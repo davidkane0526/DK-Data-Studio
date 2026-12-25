@@ -1343,6 +1343,9 @@ pub async fn activity_controls_take(
         .and_then(|main|main.url().ok()).is_some_and(|url|url.as_str()==crate::lan_project_native::TARGET
             || (crate::activity_standard_owner::selected()&&url.as_str()==crate::activity_standard_owner::TARGET));
     Ok(broker.take(window.label(),Instant::now()).map(|ticket| {
+        if registry.iter().any(|row|row.activity=="pulse-sampler-tool")&&matches!(ticket.args.semantic.as_deref(),Some("window.close"|"pulse-sampler.preview.generate"|"pulse-sampler.parameter.voltage-max")){
+            pulse_owner_trace("observation-ticket-taken");
+        }
         json!({"id":ticket.id,"args":ticket.args,"registry":registry,"presentation":presentation})
     }))
 }

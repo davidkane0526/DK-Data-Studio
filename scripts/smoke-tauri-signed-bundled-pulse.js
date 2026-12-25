@@ -142,13 +142,30 @@ try{
    const focus=await wait('signed Pulse native focus',()=>invoke('top_fixture_report',{passed:false,message:'',focusRole:activity}).catch(()=>null));
    if(!focus.foreground||!focus.documentFocus)throw Error('Signed Pulse owner not physically focused');
    for(const [semantic,role,names] of [
+     ['window.close','button',['关闭窗口','Close window']],
      ['pulse-sampler.preview.generate','button',['生成预览','Preview']],
      ['pulse-sampler.parameter.voltage-max','spinbutton',['脉冲电压上限','Pulse limit']]
    ]){
+     let last;
      const tree=await wait('signed Pulse exact read-only '+semantic,async()=>{
-       const r=await call('ui.controls.tree',{renderer:'focused',semantic,limit:2,includeOffscreen:true});
+       const r=last=await call('ui.controls.tree',{renderer:'focused',semantic,limit:2,includeOffscreen:true});
        return r?.selection==='focused'&&r.frame?.activity===activity&&r.nodes?.length===1&&
          r.nodes[0].role===role&&r.nodes[0].semantic?.staticControl===semantic&&names.includes(r.nodes[0].name)?r:null;
+     }).catch(()=>{
+       const reasons=['no-current-project','observer-unavailable','no-verified-observation-owner','focus-or-window-changed',
+         'no-focused-owned-window','focused-window-not-owned','focused-window-not-bundled-or-project-changed',
+         'unknown-static-semantic-filter','focus-changed-or-observer-busy','no-verified-response','project-changed',
+         'no-verified-project-scope','project-scope-changed','native-observer-unavailable'];
+       const node=last?.nodes?.[0];
+       throw Error('Signed Pulse static observation '+semantic+
+         '; focused='+String(last?.selection==='focused')+
+         '; unavailable='+String(last?.state==='unavailable')+
+         '; reason='+(reasons.includes(last?.reason)?last.reason:'other')+
+         '; pulseFrame='+String(last?.frame?.activity===activity)+
+         '; nodes='+Math.min(3,last?.nodes?.length||0)+
+         '; roleMatch='+String(node?.role===role)+
+         '; keyMatch='+String(node?.semantic?.staticControl===semantic)+
+         '; nameMatch='+String(names.includes(node?.name)));
      });
      if([...tree.nodes,...(tree.ancestors||[])].some(n=>['invoke','value','controlRef','windowId','itemId'].some(k=>Object.hasOwn(n,k))||
        Object.keys(n.semantic||{}).some(k=>k!=='staticControl')))throw Error('Signed Pulse observation disclosed non-static data or action');

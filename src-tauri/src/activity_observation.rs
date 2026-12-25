@@ -96,8 +96,14 @@ impl Broker {
             p.label == label && p.ticket.id == id && p.taken && p.expiry > now
         }) { return false; }
         let p = s.pending.take().expect("matching pending ticket");
+        #[cfg(all(windows,target_arch="x86_64",feature="preview-updater",feature="top-ci"))]
+        let trace_pulse=frame_activity=="pulse-sampler-tool"&&matches!(p.ticket.args.semantic.as_deref(),Some("window.close"|"pulse-sampler.preview.generate"|"pulse-sampler.parameter.voltage-max"));
         let clean = sanitize(value, frame_activity, &p.ticket.args)
             .map(|snapshot| VerifiedSnapshot { label:p.label, epoch:s.epoch, observed_at:now, observer_ticket:p.ticket.id, snapshot });
+        #[cfg(all(windows,target_arch="x86_64",feature="preview-updater",feature="top-ci"))]
+        if trace_pulse{
+            crate::signed_bundled_tool::pulse_product_trace(if clean.is_some(){"observation-sanitized"}else{"observation-sanitizer-refused"});
+        }
         let _ = p.send.send(clean);
         true
     }
