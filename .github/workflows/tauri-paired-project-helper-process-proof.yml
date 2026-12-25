@@ -1,0 +1,46 @@
+name: DKDS actual inherited owning-parent helper process proof (unpublished)
+on:
+  push:
+    branches: [feat/tauri-paired-project-helper-process-proof]
+permissions:
+  contents: read
+jobs:
+  helper-process:
+    if: github.repository == 'davidkane0526/DK-Data-Studio' && contains(github.event.head_commit.message, '[paired-helper-process-proof]')
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Compile disposable inherited-pipe helper and require actual process/TLS owner proof
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          if (!$IsWindows -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:GITHUB_ACTIONS -cne 'true') { throw 'Hosted Windows only.' }
+          if (Test-Path -LiteralPath 'C:\S4200') { throw 'No instrument environment in this proof.' }
+          $parent = (& git rev-parse HEAD^).Trim()
+          $paths = @(& git diff --name-only HEAD^ HEAD)
+          if ($parent -cne '41ecaca6de590481e98aa889898058a11e135276' -or $paths.Count -ne 1 -or $paths[0] -cne '.github/workflows/tauri-paired-project-helper-process-proof.yml') { throw 'Unexpected source parent or diff.' }
+          $root = Join-Path $env:RUNNER_TEMP ('dkds-parent-helper-proof-'+[Guid]::NewGuid().ToString('N'))
+          New-Item -ItemType Directory -Path $root | Out-Null
+          $env:DKDS_PARENT_HELPER_PROOF_ROOT = $root
+          $env:CARGO_TARGET_DIR = Join-Path $root 'target'
+          npm install --ignore-scripts --no-package-lock --no-audit --no-fund
+          node scripts/prepare-tauri-desktop.cjs
+          rustup toolchain install stable --profile minimal
+          $features = 'custom-protocol,preview-updater,native-project-sharing,paired-parent-helper-proof'
+          cargo +stable build --locked --release --manifest-path src-tauri/Cargo.toml --features $features
+          if (!(Test-Path -LiteralPath (Join-Path $env:CARGO_TARGET_DIR 'release/dkds-tauri-desktop.exe') -PathType Leaf)){throw 'Missing exact helper fixture binary.'}
+          $result = @(& cargo +stable test --locked --manifest-path src-tauri/Cargo.toml --features $features helper_process_tests -- --ignored --test-threads=1)
+          if ($LASTEXITCODE -ne 0) { throw 'Actual helper process proof failed.' }
+          $result | Write-Host
+          foreach ($name in @('real_helper_inherited_owner_pipe_interoperates_and_eof_retires_endpoint','real_helper_rejects_wrong_claimed_parent_or_nonpipe_before_hello')) {
+            if (@($result | Where-Object { $_ -match ('^test .*::' + $name + ' \.\.\. ok$') }).Count -ne 1) { throw "Missing actual helper proof: $name" }
+          }
+          Write-Host 'PASS actual inherited native helper process, exact owning parent process/pipe, paired TLS typed data, EOF listener closure and wrong-parent refusal.'
