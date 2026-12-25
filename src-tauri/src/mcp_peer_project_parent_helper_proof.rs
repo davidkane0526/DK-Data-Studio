@@ -20,6 +20,9 @@ use windows_sys::Win32::{
 };
 const PREFIX:&str="dkds-parent-helper-proof-";
 const ARG:&str="--paired-parent-helper-proof";
+const NODE_ARG:&str="--paired-parent-node-proof";
+#[derive(Clone,Copy)]
+enum ParentKind { RustHarness, NodeFixture }
 const HANDSHAKE_CAP:usize=2048;
 const SYNCHRONIZE_RIGHT:u32=0x00100000;
 const WAIT_TIMEOUT_VALUE:u32=258;
@@ -49,6 +52,21 @@ fn exact_parent(root:&Path,path:&Path)->bool{
     let Some(hash_dir)=out.parent().filter(|p|p.file_name().and_then(OsStr::to_str)==Some(hash)) else{return false};
     fs::canonicalize(root.join("target/debug/build/dkds-tauri-desktop")).ok().as_deref()==hash_dir.parent()
 }
+fn node_path()->Option<PathBuf>{
+    let cache=fs::canonicalize(PathBuf::from(std::env::var_os("RUNNER_TOOL_CACHE")?).join("node")).ok()?;
+    let node=fs::canonicalize(std::env::var_os("DKDS_PARENT_NODE_EXE")?).ok()?;
+    let relative=node.strip_prefix(cache).ok()?;
+    let parts:Vec<_>=relative.components().collect();
+    if parts.len()!=3{return None}
+    let version=parts[0].as_os_str().to_str()?;
+    let numbers:Vec<_>=version.split('.').collect();
+    if numbers.len()!=3||numbers.iter().any(|n|n.is_empty()||!n.bytes().all(|b|b.is_ascii_digit()))||
+        parts[1].as_os_str()!=OsStr::new("x64")||
+        !parts[2].as_os_str().to_str()?.eq_ignore_ascii_case("node.exe"){return None}
+    Some(node)
+}
+fn exact_node_parent(path:&Path)->bool{node_path().as_deref()==Some(path)}
+fn creation_text(value:u64)->String{format!("{value:016x}")}
 fn creation(handle:HANDLE)->Option<u64>{
     let mut created:FILETIME=unsafe{std::mem::zeroed()};
     let mut exit:FILETIME=unsafe{std::mem::zeroed()};let mut kernel:FILETIME=unsafe{std::mem::zeroed()};let mut user:FILETIME=unsafe{std::mem::zeroed()};
@@ -78,14 +96,15 @@ fn image(handle:HANDLE)->Option<PathBuf>{
 }
 struct ParentProcess {handle:isize,pid:u32,created:u64}
 impl ParentProcess {
-    fn capture(root:&Path)->Result<Self,&'static str>{
+    fn capture(root:&Path,kind:ParentKind)->Result<Self,&'static str>{
         let pid=parent_pid().ok_or("parent-pid")?;
         let handle=unsafe{OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION|SYNCHRONIZE_RIGHT,0,pid)};
         if handle.is_null(){return Err("parent-handle")}
         let result=(||{
             let created=creation(handle).ok_or("parent-created")?;
             let path=image(handle).ok_or("parent-image")?;
-            if !exact_parent(root,&path){return Err("parent-image")}
+            let exact=match kind{ParentKind::RustHarness=>exact_parent(root,&path),ParentKind::NodeFixture=>exact_node_parent(&path)};
+            if !exact{return Err("parent-image")}
             if unsafe{WaitForSingleObject(handle,0)}!=WAIT_TIMEOUT_VALUE{return Err("parent-exited")}
             Ok(created)
         })();
@@ -130,25 +149,25 @@ fn paired_peer(local:Arc<DeviceKey>,remote:Card)->Option<ProjectPeer>{
 fn scope()->ParentScope{ParentScope::checked("project".into(),"tab-a".into(),8).expect("synthetic scope")}
 #[derive(Debug,Serialize,Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Bootstrap {nonce:[u8;32],parent_pid:u32,parent_created:u64,scope:ParentScope,remote_card:String}
+struct Bootstrap {nonce:[u8;32],parent_pid:u32,parent_created:String,scope:ParentScope,remote_card:String}
 #[derive(Debug,Serialize,Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Hello {nonce:[u8;32],parent_pid:u32,parent_created:u64,child_pid:u32,card:String,address:String}
-async fn child(root:PathBuf)->Result<(),&'static str>{
+struct Hello {nonce:[u8;32],parent_pid:u32,parent_created:String,child_pid:u32,card:String,address:String}
+async fn child(root:PathBuf,kind:ParentKind)->Result<(),&'static str>{
     let exe=fs::canonicalize(std::env::current_exe().map_err(|_|"helper-image")?).map_err(|_|"helper-image")?;
     if !exact_helper(&root,&exe){return Err("helper-image")}
-    let parent=Arc::new(ParentProcess::capture(&root)?);
+    let parent=Arc::new(ParentProcess::capture(&root,kind)?);
     if !exact_pipes(parent.pid){return Err("parent-pipes")}
     let mut reader=tokio::io::stdin();let mut writer=tokio::io::stdout();
     let input:Bootstrap=timeout(Duration::from_secs(5),read_frame(&mut reader,HANDSHAKE_CAP)).await.map_err(|_|"bootstrap-timeout")?.ok_or("bootstrap-frame")?;
-    if input.nonce==[0;32]||input.parent_pid!=parent.pid||input.parent_created!=parent.created||input.scope!=scope()||!parent.current(){return Err("bootstrap-owner")}
+    if input.nonce==[0;32]||input.parent_pid!=parent.pid||input.parent_created!=creation_text(parent.created)||input.scope!=scope()||!parent.current(){return Err("bootstrap-owner")}
     let local=key().ok_or("key")?;
     let own=card(&local).ok_or("card")?;
     let remote=Card::parse(input.remote_card.as_bytes()).map_err(|_|"remote-card")?;
     let peer=Arc::new(paired_peer(local,remote).ok_or("peer")?);
     let live_parent=parent.clone();
     let bound=BoundProject::reserve(Scope::Loopback,0,peer,Arc::new(move||live_parent.current())).map_err(|_|"reserve")?;
-    let hello=Hello{nonce:input.nonce,parent_pid:parent.pid,parent_created:parent.created,
+    let hello=Hello{nonce:input.nonce,parent_pid:parent.pid,parent_created:creation_text(parent.created),
         child_pid:unsafe{GetCurrentProcessId()},card:serde_json::to_string(&own).map_err(|_|"card")?,address:bound.addr.to_string()};
     timeout(Duration::from_secs(5),write_frame(&mut writer,&hello,HANDSHAKE_CAP)).await.map_err(|_|"hello")?.ok_or("hello")?;
     let expiry=Instant::now()+Duration::from_secs(45);
@@ -163,10 +182,15 @@ async fn child(root:PathBuf)->Result<(),&'static str>{
 }
 pub(crate) fn entry()->bool{
     let run=(||{
-        if std::env::args_os().skip(1).collect::<Vec<_>>()!=vec![std::ffi::OsString::from(ARG)]{return Err("args")}
+        let args:Vec<_>=std::env::args_os().skip(1).collect();
+        let kind=match args.as_slice(){
+            [arg] if arg.as_os_str()==OsStr::new(ARG)=>ParentKind::RustHarness,
+            [arg] if arg.as_os_str()==OsStr::new(NODE_ARG)=>ParentKind::NodeFixture,
+            _=>return Err("args"),
+        };
         let root=exact_root()?;
         let runtime=tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|_|"runtime")?;
-        runtime.block_on(child(root))
+        runtime.block_on(child(root,kind))
     })();
     if let Err(code)=run{eprintln!("DKDS_PARENT_HELPER_PROOF_DENY={code}");false}else{true}
 }
@@ -220,7 +244,7 @@ mod helper_process_tests{
     }
     fn bootstrap(local:&DeviceKey)->Bootstrap{
         let mut nonce=[0;32];getrandom::fill(&mut nonce).unwrap();assert_ne!(nonce,[0;32]);
-        Bootstrap{nonce,parent_pid:unsafe{GetCurrentProcessId()},parent_created:creation(unsafe{GetCurrentProcess()}).unwrap(),scope:scope(),
+        Bootstrap{nonce,parent_pid:unsafe{GetCurrentProcessId()},parent_created:creation_text(creation(unsafe{GetCurrentProcess()}).unwrap()),scope:scope(),
             remote_card:serde_json::to_string(&card(local).unwrap()).unwrap()}
     }
     #[tokio::test]
@@ -229,7 +253,7 @@ mod helper_process_tests{
         let root=exact_root().unwrap();let local=key().unwrap();let input=bootstrap(&local);
         let mut child=spawn(&root,true);let child_pid=child.0.id();
         let mut writer=child.0.stdin.take().unwrap();let mut reader=child.0.stdout.take().unwrap();
-        let expected=(input.nonce,input.parent_pid,input.parent_created,child_pid);
+        let expected=(input.nonce,input.parent_pid,input.parent_created.clone(),child_pid);
         let (greet,hello)=oneshot::channel();
         let stop=Arc::new(AtomicBool::new(false));let stop_pump=stop.clone();
         let pump=std::thread::spawn(move||{
@@ -291,6 +315,76 @@ mod helper_process_tests{
             _=>panic!("Exact helper listening endpoint not explicitly refused after EOF"),
         }
     }
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct NodeClosed {kind:String,child_pid:u32,reads:u64,attests:u64}
+    fn observed_node_creation(pid:u32,expected:&Path)->u64{
+        let handle=unsafe{OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION|SYNCHRONIZE_RIGHT,0,pid)};
+        assert!(!handle.is_null());
+        let result=(||{
+            assert_eq!(image(handle).as_deref(),Some(expected));
+            assert_eq!(unsafe{WaitForSingleObject(handle,0)},WAIT_TIMEOUT_VALUE);
+            creation(handle).unwrap()
+        })();
+        unsafe{CloseHandle(handle);}result
+    }
+    #[tokio::test]
+    #[ignore="hosted exact Node parent/helper process fixture only"]
+    async fn real_node_parent_exact_channel_interoperates_with_native_tls_and_eof(){
+        let root=exact_root().unwrap();
+        let node=node_path().expect("Exact hosted Node executable");
+        let script=fs::canonicalize(root.join("node-fixture.cjs")).unwrap();
+        assert_eq!(script.parent(),Some(root.as_path()));
+        let mut process=OwnedChild(Command::new(&node).arg(&script).stdin(Stdio::piped())
+            .stdout(Stdio::piped()).stderr(Stdio::inherit()).spawn().unwrap());
+        let node_pid=process.0.id();
+        let node_created=creation_text(observed_node_creation(node_pid,&node));
+        let local=key().unwrap();
+        let mut input=bootstrap(&local);input.parent_pid=node_pid;input.parent_created=node_created.clone();
+        let expected_nonce=input.nonce;
+        let mut writer=process.0.stdin.take().unwrap();let mut reader=process.0.stdout.take().unwrap();
+        let (greet,hello)=oneshot::channel();
+        let (stop,stopped)=std::sync::mpsc::sync_channel::<()>(1);
+        let (closed,finished)=oneshot::channel();
+        let worker=std::thread::spawn(move||{
+            let hello=write_blocking(&mut writer,&input,HANDSHAKE_CAP)
+                .and_then(|_|read_blocking::<_,Hello>(&mut reader,HANDSHAKE_CAP));
+            let ready=hello.is_some();let _=greet.send(hello);
+            if !ready||stopped.recv_timeout(Duration::from_secs(35)).is_err(){return}
+            let result=write_blocking(&mut writer,&serde_json::json!({"kind":"close"}),HANDSHAKE_CAP)
+                .and_then(|_|read_blocking::<_,NodeClosed>(&mut reader,HANDSHAKE_CAP));
+            let _=closed.send(result);
+        });
+        let hello=timeout(Duration::from_secs(15),hello).await.unwrap().unwrap().expect("Actual Node-owned helper Hello");
+        assert_eq!(hello.nonce,expected_nonce);assert_eq!(hello.parent_pid,node_pid);
+        assert_eq!(hello.parent_created,node_created);assert_ne!(hello.child_pid,0);assert_ne!(hello.child_pid,node_pid);
+        let addr:SocketAddrV4=hello.address.parse().unwrap();assert_eq!(*addr.ip(),Ipv4Addr::LOCALHOST);assert_ne!(addr.port(),0);
+        let peer=paired_peer(local,Card::parse(hello.card.as_bytes()).unwrap()).unwrap();
+        let first=timeout(Duration::from_secs(8),async{
+            loop{
+                match read_one(&Scope::Loopback,addr,&peer,Q_INDEX,None,||true).await{
+                    Ok(frame)=>break frame,
+                    Err(e) if e.downcast_ref::<std::io::Error>().is_some_and(|io|io.kind()==std::io::ErrorKind::ConnectionRefused)=>
+                        tokio::time::sleep(Duration::from_millis(50)).await,
+                    Err(_)=>panic!("Node-owned helper initial TLS read denied"),
+                }
+            }
+        }).await.unwrap();
+        assert_eq!(serde_json::from_slice::<Value>(&first.bytes).unwrap(),value(INDEX));
+        let instance=Some(first.instance);
+        let workflow=read_one(&Scope::Loopback,addr,&peer,Q_WORKFLOWS,instance,||true).await.unwrap();
+        assert_eq!(serde_json::from_slice::<Value>(&workflow.bytes).unwrap(),value(WORKFLOWS));
+        let rows=read_one(&Scope::Loopback,addr,&peer,Q_ROWS,instance,||true).await.unwrap();
+        assert_eq!(serde_json::from_slice::<Value>(&rows.bytes).unwrap(),value(ROWS));
+        stop.send(()).unwrap();
+        let closed=timeout(Duration::from_secs(15),finished).await.unwrap().unwrap().expect("Exact Node owner closed helper");
+        assert_eq!(closed.kind,"closed");assert_eq!(closed.child_pid,hello.child_pid);assert_eq!(closed.reads,3);assert!(closed.attests>=3);
+        let status=wait_exit(&mut process,Duration::from_secs(10)).await;worker.join().unwrap();assert!(status.success());
+        match timeout(Duration::from_secs(6),TcpStream::connect(addr)).await{
+            Ok(Err(e)) if e.kind()==std::io::ErrorKind::ConnectionRefused=>{},
+            _=>panic!("Node-owned helper endpoint not explicitly refused after parent EOF"),
+        }
+    }
     #[tokio::test]
     #[ignore="hosted exact helper process fixture only"]
     async fn real_helper_rejects_wrong_claimed_parent_or_nonpipe_before_hello(){
@@ -299,7 +393,7 @@ mod helper_process_tests{
             let mut child=spawn(&root,bad!=2);
             let mut reader=child.0.stdout.take().unwrap();let mut writer=child.0.stdin.take();
             let mut input=bootstrap(&local);
-            if bad==0{input.parent_pid=input.parent_pid.wrapping_add(1)}else if bad==1{input.parent_created^=1}
+            if bad==0{input.parent_pid=input.parent_pid.wrapping_add(1)}else if bad==1{input.parent_created=creation_text(u64::from_str_radix(&input.parent_created,16).unwrap()^1)}
             let (done,answer)=oneshot::channel();
             let worker=std::thread::spawn(move||{
                 if let Some(writer)=writer.as_mut(){let _=write_blocking(writer,&input,HANDSHAKE_CAP);}
