@@ -843,3 +843,47 @@ test('ordinary unopened without a mounted project leaves approved restart alone;
  assert.equal((await f.host.updateDedicatedPlugin(id,pending)).reason,'no-open-owner');
  assert.deepEqual(seen,[[activity,{automaticExternal:{pluginId:id,...pending}}]]);
 });
+
+test('hosted checkpoint fixture seeds only after the actual ordinary native Ready promise, never in staged or Electron routes',async()=>{
+ const {childJS}=require('./fixtures/native-proofs/stage-tauri-top-checkpoint-proof.cjs');
+ const original=fs.readFileSync(path.join(__dirname,'../src/plugin-window/runtime.js'),'utf8').replaceAll('\r\n','\n');
+ const staged=childJS(original);new vm.Script(staged);
+ assert.throws(()=>childJS(staged),/Unique proof seam/);
+ const start=staged.indexOf('    if(candidateStaged())await hotCandidate.reportReady(T&&spec.artifactHydration===\'live\'?appendTauriOwnerArtifact:null);');
+ const end=staged.indexOf('    scheduleDeclaredChartWarmup();',start);
+ assert.ok(start>=0&&end>start);
+ const branch=staged.slice(start,end);
+ function route({candidate=false,native=true,fail=false}={}){
+  let finish,decline;const ready=new Promise((resolve,reject)=>{finish=resolve;decline=reject;});
+  const calls=[],rows=[],append=()=>{};
+  const T=native?{markActivityWindowReady:callback=>{assert.equal(callback,append);calls.push('native-ready');return ready;}}:null;
+  const ctx={T,spec:{artifactHydration:'live'},appendTauriOwnerArtifact:append,candidateStaged:()=>candidate,hotCandidate:{reportReady:callback=>{assert.equal(callback,T?append:null);calls.push('candidate-ready');return Promise.resolve();}},startupProfile:{},bootstrap:{activityId:'data-center'},
+   artifactsApi:{publish:row=>{calls.push('publish');rows.push(row);}},window:{DKDSData:{createTable:row=>row},electronAPI:{markActivityWindowReady:()=>calls.push('electron-ready')}},document:{body:{focus:()=>calls.push('focus')}}};
+  const pending=vm.runInNewContext('(async()=>{'+branch+'})()',ctx);
+  if(fail)decline(Error('native Ready rejected'));
+  return {pending,finish,calls,rows};
+ }
+ const native=route();assert.deepEqual(native.calls,['native-ready']);assert.equal(native.rows.length,0);
+ native.finish();await native.pending;
+ assert.deepEqual(native.calls,['native-ready','publish','publish','publish','focus']);
+ assert.deepEqual(native.rows.map(row=>row.id),['dkts:kxci:checkpoint-fixture-final','checkpoint-fixture-generic','checkpoint-fixture-transient']);
+ assert.equal(native.rows[0].metadata.dktsRun.runState,'completed');assert.equal(native.rows[1].metadata.dktsRun,undefined);assert.equal(native.rows[2].transient,true);
+ const failed=route({fail:true});await assert.rejects(failed.pending,/native Ready rejected/);assert.equal(failed.rows.length,0);
+ const candidate=route({candidate:true});await candidate.pending;assert.deepEqual(candidate.calls,['candidate-ready']);assert.equal(candidate.rows.length,0);
+ const electron=route({native:false});await electron.pending;assert.deepEqual(electron.calls,['electron-ready']);assert.equal(electron.rows.length,0);
+});
+
+test('hosted checkpoint witness acknowledges only rows from the actual native checkpoint receipt callback',()=>{
+ const {childJS}=require('./fixtures/native-proofs/stage-tauri-top-checkpoint-proof.cjs');
+ const source=fs.readFileSync(path.join(__dirname,'../src/plugin-window/runtime.js'),'utf8').replaceAll('\r\n','\n');
+ const staged=childJS(source);
+ const start=staged.indexOf('        for(const row of rows){artifactUpserts.delete(String(row.id));artifactRemovals.delete(String(row.id));}');
+ const end=staged.indexOf('      });',start);
+ assert.ok(start>=0&&end>start);
+ const branch=staged.slice(start,end),final='dkts:kxci:checkpoint-fixture-final',generic='checkpoint-fixture-generic',transient='checkpoint-fixture-transient';
+ const upserts=new Map([final,generic,transient].map(id=>[id,{id}])),removals=new Set([final,generic,transient]),messages=[];
+ const ctx={artifactUpserts:upserts,artifactRemovals:removals,BroadcastChannel:class{constructor(channel){assert.equal(channel,'dkds-checkpoint-proof');}postMessage(message){messages.push(message);}close(){}},setTimeout:fn=>fn()};
+ vm.runInNewContext(branch,{...ctx,rows:[]});assert.deepEqual(messages,[]);assert.equal(upserts.size,3);
+ vm.runInNewContext(branch,{...ctx,rows:[{id:final}]});assert.deepEqual(messages,['auto-ack']);assert.equal(upserts.has(final),false);assert.equal(removals.has(final),false);assert.equal(upserts.has(generic),true);assert.equal(upserts.has(transient),true);
+ vm.runInNewContext(branch,{...ctx,rows:[{id:generic}]});assert.deepEqual(messages,['auto-ack','save-ack']);assert.equal(upserts.has(generic),false);assert.equal(upserts.has(transient),true);assert.equal(removals.has(transient),true);
+});

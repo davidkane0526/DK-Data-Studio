@@ -26,8 +26,9 @@ function instrumentMain(s){
  return s+nativeHelper;
 }
 function childJS(s){
- const paired="    if(T)await T.markActivityWindowReady(spec.artifactHydration==='live'?appendTauriOwnerArtifact:null);\n    else window.electronAPI?.markActivityWindowReady?.({startupProfile});";
- s=replace(s,paired,paired+childAdd);
+ const paired="    if(candidateStaged())await hotCandidate.reportReady(T&&spec.artifactHydration==='live'?appendTauriOwnerArtifact:null);\n    else if(T)await T.markActivityWindowReady(spec.artifactHydration==='live'?appendTauriOwnerArtifact:null);\n    else window.electronAPI?.markActivityWindowReady?.({startupProfile});";
+ const ordinary="    if(candidateStaged())await hotCandidate.reportReady(T&&spec.artifactHydration==='live'?appendTauriOwnerArtifact:null);\n    else if(T){\n      await T.markActivityWindowReady(spec.artifactHydration==='live'?appendTauriOwnerArtifact:null);"+childAdd+"\n    }\n    else window.electronAPI?.markActivityWindowReady?.({startupProfile});";
+ s=replace(s,paired,ordinary);
  const ack="for(const row of rows){artifactUpserts.delete(String(row.id));artifactRemovals.delete(String(row.id));}";
  return replace(s,ack,ack+childAck);
 }
