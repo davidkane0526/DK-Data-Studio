@@ -78,12 +78,12 @@ fn creation(handle:HANDLE)->Option<u64>{
     if unsafe{GetProcessTimes(handle,&mut created,&mut exit,&mut kernel,&mut user)}==0{return None}
     Some((u64::from(created.dwHighDateTime)<<32)|u64::from(created.dwLowDateTime))
 }
-fn parent_pid()->Option<u32>{
+fn parent_pid()->Option<u32>{parent_pid_of(unsafe{GetCurrentProcessId()})}
+fn parent_pid_of(own:u32)->Option<u32>{
     let snapshot=unsafe{CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS,0)};
     if snapshot==INVALID_HANDLE_VALUE{return None}
     let mut entry:PROCESSENTRY32W=unsafe{std::mem::zeroed()};
     entry.dwSize=std::mem::size_of::<PROCESSENTRY32W>() as u32;
-    let own=unsafe{GetCurrentProcessId()};
     let mut result=None;
     if unsafe{Process32FirstW(snapshot,&mut entry)}!=0{
         loop{
@@ -205,6 +205,7 @@ mod electron_owner_process_tests{
     use serde_json::Value;
     use windows_sys::Win32::{
         Foundation::{HWND,RECT},
+        System::Threading::{TerminateProcess,PROCESS_TERMINATE},
         UI::{
             WindowsAndMessaging::{GetWindowThreadProcessId,GetWindowRect,GetForegroundWindow,SetForegroundWindow,SetCursorPos},
             Input::KeyboardAndMouse::{mouse_event,MOUSEEVENTF_LEFTDOWN,MOUSEEVENTF_LEFTUP},
@@ -255,6 +256,44 @@ mod electron_owner_process_tests{
         })();
         unsafe{CloseHandle(handle);}result
     }
+    fn node_path()->Option<PathBuf>{
+        let cache=fs::canonicalize(PathBuf::from(std::env::var_os("RUNNER_TOOL_CACHE")?).join("node")).ok()?;
+        let node=fs::canonicalize(std::env::var_os("DKDS_ELECTRON_OWNER_NODE_EXE")?).ok()?;
+        let rel=node.strip_prefix(cache).ok()?;let parts:Vec<_>=rel.components().collect();
+        if parts.len()!=3{return None}
+        let version=parts[0].as_os_str().to_str()?;
+        let numbers:Vec<_>=version.split('.').collect();
+        if numbers.len()!=3||numbers.iter().any(|n|n.is_empty()||!n.bytes().all(|b|b.is_ascii_digit()))||
+           parts[1].as_os_str()!=OsStr::new("x64")||!parts[2].as_os_str().to_str()?.eq_ignore_ascii_case("node.exe"){return None}
+        Some(node)
+    }
+    struct ObservedElectron{handle:HANDLE,created:u64}
+    impl ObservedElectron{
+        fn capture(pid:u32,expected:&Path,controller:u32)->Self{
+            assert_ne!(pid,controller);assert_eq!(parent_pid_of(pid),Some(controller));
+            let handle=unsafe{OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION|SYNCHRONIZE_RIGHT|PROCESS_TERMINATE,0,pid)};
+            assert!(!handle.is_null());
+            let result=(||{
+                if parent_pid_of(pid)!=Some(controller)||image(handle).as_deref()!=Some(expected)||
+                   unsafe{WaitForSingleObject(handle,0)}!=WAIT_TIMEOUT_VALUE{return None}
+                creation(handle)
+            })();
+            if let Some(created)=result{Self{handle,created}}
+            else{unsafe{CloseHandle(handle);}panic!("Exact spawned Electron process identity denied")}
+        }
+        fn current(&self)->bool{(unsafe{WaitForSingleObject(self.handle,0)})==WAIT_TIMEOUT_VALUE}
+    }
+    impl Drop for ObservedElectron{
+        fn drop(&mut self){
+            // Only the exact disposable spawned Electron handle verified
+            // against the controller PID and staged runtime can be stopped.
+            if self.current(){unsafe{TerminateProcess(self.handle,1);WaitForSingleObject(self.handle,5000);}}
+            unsafe{CloseHandle(self.handle);}
+        }
+    }
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Started{kind:String,electron_pid:u32}
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
     struct Target{kind:String,hwnd:String,x:i32,y:i32}
@@ -294,22 +333,26 @@ mod electron_owner_process_tests{
     async fn real_electron_browserwindow_physical_consent_native_tls_and_scope_revoke(){
         let root=exact_root().unwrap();
         let electron=electron_path(&root).expect("Exact staged Electron executable");
-        let script=fs::canonicalize(root.join("electron/tests/fixtures/electron-paired-project-owner-proof-main.cjs")).unwrap();
+        let node=node_path().expect("Exact hosted controller Node executable");
+        let script=fs::canonicalize(root.join("electron/tests/fixtures/electron-paired-project-owner-proof-controller.cjs")).unwrap();
         assert!(script.starts_with(root.join("electron")));
-        let script_arg=ordinary_script_arg(&script).expect("Canonical ordinary Electron fixture script");
+        let script_arg=ordinary_script_arg(&script).expect("Canonical ordinary controller script");
         let helper=fs::canonicalize(root.join("target/release/dkds-paired-project-electron-proof.exe")).unwrap();
         assert!(exact_helper(&root,&helper));
-        let mut process=OwnedChild(Command::new(&electron).arg("--no-stdio-init").arg(&script_arg).current_dir(root.join("electron"))
+        let mut process=OwnedChild(Command::new(&node).arg(&script_arg).current_dir(root.join("electron"))
             .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::inherit()).spawn().unwrap());
-        let pid=process.0.id();let created=creation_text(observed_creation(pid,&electron));
-        let local=key().unwrap();let mut nonce=[0;32];getrandom::fill(&mut nonce).unwrap();assert_ne!(nonce,[0;32]);
-        let launch=Launch{bootstrap:Bootstrap{nonce,parent_pid:pid,parent_created:created.clone(),scope:scope(),
-            remote_card:serde_json::to_string(&card(&local).unwrap()).unwrap()},helper_sha256:digest_file(&helper).unwrap()};
+        let controller=process.0.id();let _=observed_creation(controller,&node);
         let mut writer=process.0.stdin.take().unwrap();let mut reader=process.0.stdout.take().unwrap();
+        let (started,started_receiver)=oneshot::channel();
+        let (launch_tx,launch_rx)=std::sync::mpsc::sync_channel::<Launch>(1);
         let (greet,hello)=oneshot::channel();
         let (command,commands)=std::sync::mpsc::sync_channel::<&'static str>(1);
         let (advanced,advance)=oneshot::channel();let (closed,finished)=oneshot::channel();
         let worker=thread::spawn(move||{
+            let report=read_blocking::<_,Started>(&mut reader,HANDSHAKE_CAP).expect("Exact controller launch report");
+            assert_eq!(report.kind,"electron-started");let pid=report.electron_pid;
+            started.send(pid).unwrap();
+            let launch=launch_rx.recv_timeout(Duration::from_secs(15)).expect("OS-attested Electron launch");
             write_blocking(&mut writer,&launch,HANDSHAKE_CAP).expect("Fixture launch");
             click(read_blocking(&mut reader,HANDSHAKE_CAP).expect("actual trusted main button"),"main-ready",pid);
             click(read_blocking(&mut reader,HANDSHAKE_CAP).expect("actual native cancel dialog"),"confirm-cancel",pid);
@@ -326,12 +369,19 @@ mod electron_owner_process_tests{
             assert_eq!(commands.recv_timeout(Duration::from_secs(15)).unwrap(),"finish");
             write_blocking(&mut writer,&serde_json::json!({"kind":"finish"}),HANDSHAKE_CAP).unwrap();
         });
+        let pid=timeout(Duration::from_secs(15),started_receiver).await.unwrap().unwrap();
+        let observed=ObservedElectron::capture(pid,&electron,controller);
+        let created=creation_text(observed.created);
+        let local=key().unwrap();let mut nonce=[0;32];getrandom::fill(&mut nonce).unwrap();assert_ne!(nonce,[0;32]);
+        let launch=Launch{bootstrap:Bootstrap{nonce,parent_pid:pid,parent_created:created.clone(),scope:scope(),
+            remote_card:serde_json::to_string(&card(&local).unwrap()).unwrap()},helper_sha256:digest_file(&helper).unwrap()};
+        launch_tx.send(launch).unwrap();
         let hello=match timeout(Duration::from_secs(75),hello).await{
             Ok(Ok(Some(value)))=>value,
             _=>{
                 match process.0.try_wait(){
                     Ok(Some(status))=>eprintln!("DKDS_ELECTRON_CONTROL_CHILD_EXIT={:?}",status.code()),
-                    Ok(None)=>eprintln!("DKDS_ELECTRON_CONTROL_CHILD_STILL_ALIVE"),
+                    Ok(None)=>eprintln!("DKDS_ELECTRON_CONTROL_CONTROLLER_STILL_ALIVE actual_electron_alive={}",observed.current()),
                     Err(e)=>eprintln!("DKDS_ELECTRON_CONTROL_CHILD_QUERY={:?}",e.kind()),
                 }
                 panic!("Actual Electron-owned helper Hello not received");
@@ -379,12 +429,12 @@ mod electron_owner_process_tests{
         let closed=timeout(Duration::from_secs(15),finished).await.unwrap().unwrap().expect("Scope switch revoked actual helper");
         assert_eq!(closed["kind"],"closed");assert_eq!(closed["child_pid"],hello.child_pid);
         assert_eq!(closed["storeCount"],2);assert_eq!(closed["physicalCancelled"],true);assert_eq!(closed["physicalAccepted"],true);
-        assert!(process.0.try_wait().unwrap().is_none(),"Electron parent must remain alive while helper is revoked");
+        assert!(process.0.try_wait().unwrap().is_none()&&observed.current(),"Actual Electron parent must remain alive while helper is revoked");
         match timeout(Duration::from_secs(6),TcpStream::connect(addr)).await{
             Ok(Err(e)) if e.kind()==std::io::ErrorKind::ConnectionRefused=>{},
             _=>panic!("Electron-owned helper listener not explicitly refused after exact scope revoke"),
         }
         command.send("finish").unwrap();
-        let status=wait_exit(&mut process,Duration::from_secs(10)).await;worker.join().unwrap();assert!(status.success());
+        let status=wait_exit(&mut process,Duration::from_secs(10)).await;worker.join().unwrap();assert!(status.success());assert!(!observed.current());
     }
 }
