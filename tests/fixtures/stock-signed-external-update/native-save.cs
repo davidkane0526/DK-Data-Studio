@@ -94,3 +94,11 @@
         StockSaveFilenameEdit(root,dialog,pid)==edit&&StockSaveTextMatches(edit,fixture)&&!System.IO.File.Exists(fixture));
     }finally{SetThreadDpiAwarenessContext(old);}
   }
+
+  // Test-only closed state of the exact previously discovered stock root.
+  public static string StockFocusState(IntPtr root,uint pid){
+    var roots=Roots(pid,"DK Data Studio (Tauri preview)",IntPtr.Zero);
+    if(roots.Length!=1||roots[0]!=root)return "changed";
+    if(!IsWindowEnabled(root))return "disabled";
+    return GetForegroundWindow()==root?"foreground":"inactive";
+  }

@@ -45,10 +45,43 @@ function StockHit($button,[int]$x,[int]$y){
  }
  return $false
 }
+function StockFocusState {
+ return [FollowerNativeInput]::StockFocusState($root,[uint32]$OwnerPid)
+}
+function StockFocus {
+ # The stock root exists before WebView2/parented startup UI is always ready.
+ # Wait on the same exact owned HWND only; no alternate window or input.
+ $end=[DateTime]::UtcNow.AddSeconds(16)
+ $state='unknown';$attempts=0
+ do{
+  $state=StockFocusState
+  if($state -ceq 'changed'){throw 'Exact stock input root changed.'}
+  if($state -ceq 'foreground'){return}
+  if($state -ceq 'inactive' -and $attempts -lt 4){
+   $attempts++
+   try{[FollowerNativeInput]::FocusOwned($root,[uint32]$OwnerPid);return}
+   catch {
+    $err=$_.Exception
+    for($i=0;$i -lt 5 -and $err -and $err -isnot [System.InvalidOperationException];$i++){$err=$err.InnerException}
+    $state=StockFocusState
+    if($state -ceq 'changed'){throw}
+    # Only exact known native focus/readiness failures may be retried;
+    # no physical click has occurred, and the same root is mandatory.
+    if($err -isnot [System.InvalidOperationException] -or
+      !(($err.Message -ceq 'Focus not acquired for exact owned root.' -and $state -cin @('inactive','foreground')) -or
+        ($err.Message -ceq 'Input root changed.' -and $state -ceq 'disabled'))){throw}
+   }
+  }
+  Start-Sleep -Milliseconds 200
+ }while([DateTime]::UtcNow -lt $end)
+ Write-Output ('STOCK_DKTS_FOCUS='+$state+';attempts='+$attempts)
+ throw 'Exact stock input root did not become ready.'
+}
 function StockClick([scriptblock]$find){
- [FollowerNativeInput]::FocusOwned($root,[uint32]$OwnerPid)
+ StockFocus
  $deadline=[DateTime]::UtcNow.AddSeconds(20)
  do {
+  $target=$null
   try {
    $button=& $find
    if($button){
@@ -60,13 +93,19 @@ function StockClick([scriptblock]$find){
      if($fresh){
       $now=$fresh.Current.BoundingRectangle
       if(!$now.IsEmpty -and [Math]::Abs(($now.Left+$now.Width/2)-$point.X) -le .5 -and [Math]::Abs(($now.Top+$now.Height/2)-$point.Y) -le .5 -and (StockHit $fresh $point.X $point.Y)){
-       [FollowerNativeInput]::ClickPulseManager($root,[uint32]$OwnerPid,$now.Left,$now.Top,$now.Width,$now.Height,$point.X,$point.Y)
-       return
+       $target=[pscustomobject]@{rect=$now;point=$point}
       }
      }
     }
    }
-  }catch [Windows.Automation.ElementNotAvailableException]{}
+  }catch{if(!(StockTransient $_)){throw}}
+  if($target){
+   # A physical input is never retried or caught as stale. The existing
+   # native helper revalidates the foreground root and exact geometry.
+   $now=$target.rect;$point=$target.point
+   [FollowerNativeInput]::ClickPulseManager($root,[uint32]$OwnerPid,$now.Left,$now.Top,$now.Width,$now.Height,$point.X,$point.Y)
+   return
+  }
   Start-Sleep -Milliseconds 180
  }while([DateTime]::UtcNow -lt $deadline)
  throw 'Exact current stock proof control not physically hittable.'
@@ -80,9 +119,14 @@ function StockAwait([scriptblock]$probe,[int]$seconds=30){
  throw 'Stock proof expected visible evidence absent.'
 }
 function StockOpenManager{
+ $script:StockPhase='manager-ready'
+ StockFocus
  if(StockOneButton @('安装本地插件 ZIP')){return}
+ $script:StockPhase='manager-trigger'
  StockClick {StockOneButton @('软件管理 ▾','软件管理')}
+ $script:StockPhase='manager-item'
  StockClick {StockOneButton @('插件管理')}
+ $script:StockPhase='manager-await'
  $null=StockAwait {StockOneButton @('安装本地插件 ZIP')} 30
 }
 function StockFindCardOnce{
@@ -586,7 +630,7 @@ catch{
  elseif($_.Exception -is [System.ArgumentException]){$kind='argument'}
  elseif($_.Exception -is [System.Management.Automation.RuntimeException]){$kind='runtime'}
  $phase=$script:StockPhase
- if($phase -cnotin @('dispatch','super-card','super-selector','super-await','super-reopen','workspace-initial','workspace-return','workspace-await','workspace-overflow','offline-await','close-profile','close-tab','close-window','close-await','close-disposition','save-fresh-tab','save-toolbar','save-choice','save-path','save-picker-root','save-picker-edit','save-native','save-readback','clean-close-tab','clean-close-window','update-action','update-ack')){$phase='unknown'}
+ if($phase -cnotin @('dispatch','manager-ready','manager-trigger','manager-item','manager-await','super-card','super-selector','super-await','super-reopen','workspace-initial','workspace-return','workspace-await','workspace-overflow','offline-await','close-profile','close-tab','close-window','close-await','close-disposition','save-fresh-tab','save-toolbar','save-choice','save-path','save-picker-root','save-picker-edit','save-native','save-readback','clean-close-tab','clean-close-window','update-action','update-ack')){$phase='unknown'}
  $line=[int]$_.InvocationInfo.ScriptLineNumber
  if($line -lt 0 -or $line -gt 10000){$line=0}
  if($Action -ceq 'StockSavePicker' -and $root){try{Write-Output ('STOCK_DKTS_SAVE_DIAGNOSTIC='+[FollowerNativeInput]::StockSaveShape($root,[uint32]$OwnerPid))}catch{}}

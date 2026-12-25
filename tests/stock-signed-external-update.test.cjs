@@ -59,3 +59,24 @@ test('native selection strict original before cancel, exact signed trial and kee
  nodes.get(oldFile).bytes=Buffer.alloc(old.length);assert.throws(()=>verify(dir,'after-restart'));nodes.get(oldFile).bytes=old;
  nodes.get(nextFile).link=true;assert.throws(()=>verify(dir,'final-close'),/ordinary/);
 });
+
+test('focus readiness is same exact stock HWND only; physical click outside stale retry',()=>{
+ const a=ui.indexOf('function StockFocusState'),b=ui.indexOf('function StockAwait',a);assert(a>=0&&b>a);
+ const block=ui.slice(a,b);
+ assert.match(block,/AddSeconds\(16\)/);assert.match(block,/\$attempts -lt 4/);
+ assert.match(block,/\$state -ceq 'changed'\)\{throw/);
+ assert.match(block,/\$state -ceq 'inactive' -and \$attempts -lt 4/);
+ assert.match(block,/Focus not acquired for exact owned root\./);
+ assert.match(block,/\$err.Message -ceq 'Input root changed\.' -and \$state -ceq 'disabled'/);
+ assert.match(block,/STOCK_DKTS_FOCUS='\+\$state\+';attempts='\+\$attempts/);
+ const click=block.slice(block.indexOf('function StockClick('));
+ assert.match(click,/StockHit \$fresh \$point.X \$point.Y/);
+ assert.match(click,/\}catch\{if\(!\(StockTransient \$_\)\)\{throw\}\}\s*if\(\$target\)\{/);
+ assert.equal((click.match(/ClickPulseManager\(/g)||[]).length,1);
+ assert.doesNotMatch(click,/InvokePattern|SendKeys|Runtime\.evaluate/);
+ const native=fs.readFileSync(path.join(__dirname,'fixtures/stock-signed-external-update/native-save.cs'),'utf8');
+ assert.match(native,/StockFocusState\(IntPtr root,uint pid\)[\s\S]*Roots\(pid,"DK Data Studio \(Tauri preview\)",IntPtr.Zero\)/);
+ assert.match(native,/roots.Length!=1\|\|roots\[0\]!=root\)return "changed"/);
+ assert.match(native,/!IsWindowEnabled\(root\)\)return "disabled"/);
+ assert.match(native,/GetForegroundWindow\(\)==root\?"foreground":"inactive"/);
+});
